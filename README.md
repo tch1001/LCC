@@ -63,8 +63,14 @@ release packaging.
 lake build          # toolchain pinned in lean-toolchain (elan fetches it)
 ```
 
-No dependencies outside Lean core (no Mathlib, by policy — revisit only if a
-subsystem genuinely needs it).
+One external dependency: **Mathlib** (tag `v4.32.1`, matching the pinned
+toolchain), allowed by user decision on 2026-08-23 after the flocq-reals work
+genuinely needed a real-number layer. Ground rules: Mathlib supplies the ℝ
+substrate (analysis, ordered fields, `Int.log`) for `LCC/Flocq/Reals/`; its own
+floating-point theory (`Mathlib.Data.FP.Basic`) stays unused (see
+docs/flocq-strategy.md §2.1); existing modules do not retroactively grow
+Mathlib imports without need — `by_contra`/`push_neg`-style conveniences are
+not a reason.
 
 ## Porting roadmap (dependency order)
 

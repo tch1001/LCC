@@ -4,3 +4,11 @@ defaultTargets = ["LCC"]
 
 [[lean_lib]]
 name = "LCC"
+
+# Mathlib: allowed by user decision 2026-08-23 (was banned by the original policy).
+# It supplies the real-number substrate for the flocq-reals layer; its own FP theory
+# (Mathlib.Data.FP.Basic) remains unused — see docs/flocq-strategy.md §2.1.
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.32.1"
