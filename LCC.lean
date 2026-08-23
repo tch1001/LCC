@@ -125,6 +125,9 @@ import LCC.Cfrontend.Cexec
 import LCC.Cfrontend.Initializers
 import LCC.Cfrontend.Initializersproof
 import LCC.Cfrontend.Clight
+import LCC.Export.Ctypesdefs
+import LCC.Export.Csyntaxdefs
+import LCC.Export.Clightdefs
 import LCC.Cfrontend.ClightBigstep
 import LCC.Cfrontend.SimplExpr
 import LCC.Cfrontend.SimplExprspec
