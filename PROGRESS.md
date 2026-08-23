@@ -197,6 +197,41 @@ Landed:
   reduction-friendly or we accept exactly two quarantined native_decides there.
   Decide when the interpreter wave lands.
 
+### Wave 2026-08-24 — parser foundations + reals substrate COMPLETE
+(Both agents died once at a session limit and were resumed from their partial
+files; salvage worked — brief the resumption with exact per-file state.)
+
+- **MenhirLib foundations** (7 files, all green, zero drops): Alphabet, FSetAVL
+  (genuinely required — Coq's Validator_complete instantiates FSetAVL/FMapAVL;
+  bare-AVL, soundness-only, kernel-fast), Grammar, Automaton, Validator_classes,
+  Validator_safe, Validator_complete, plus Cparser/Cabs (string:=String,
+  char_code:=Nat, loc:={filename,lineno}; `attribute'` for the keyword clash).
+  Coq derives validators via IsValidator typeclass search + Hint Extern; Lean
+  writes is_safe/is_complete out with the derivation's computational shape and
+  proves soundness directly (mapping table in Validator_*.lean headers).
+  KERNEL-REDUCIBILITY VERIFIED: zero WellFounded/termination_by in the tree;
+  toy automata validate end-to-end by `rfl` (orchestrator reproduced).
+  safe_is_validator / complete_is_validator: [propext, Quot.sound].
+- **Flocq/Reals substrate** (7 files over Mathlib ℝ, all green): Zaux (needed
+  slice), Raux 130/168, Defs 12/12, Round_pred 29/78 (DN/UP/N core),
+  Float_prop 32/36, Generic_fmt COMPLETE minus 4 (incl. full monotonicity
+  family, all five round_*_pt theorems, Znearest theory, Inclusion section),
+  FLT/FLX/FIX 42/65 (minus ulp/succ/pred/NE, queued). Every drop has a
+  TODO(flocq-reals). Docs: docs/progress/Flocq-Reals-substrate.md has the
+  per-file tables, the Mathlib mapping contract, and the B2R-wave briefing.
+- export/ defs landed earlier in the wave (commit 7086cf2).
+- Full build: 1,155 jobs green (Mathlib now in the closure). Top-level
+  theorems unchanged: [propext, Classical.choice, Quot.sound].
+
+### B2R-wave risks (from the substrate agent, keep in the next briefs)
+1. mag 0 = 1 here vs unspecified in Coq — reorganize Binary.v proofs that
+   destruct mag before the x ≠ 0 hypothesis; do not transcribe.
+2. The Zdigits bridge (generic radix vs kernel's Pos.digits2) crosses the
+   canonical_mantissa ↔ canonical equivalence; Digits.v port is the
+   schedule risk — do it FIRST in the next wave.
+3. unfold-round/F2R proofs are defeq-brittle across Mathlib bumps — use the
+   helper lemmas (round_eq_fexp, Znearest_eq_DN/mid/UP, ...).
+
 ### Queue for the next wave
 1. Move the four behaviour sections (`BACKWARD_SIMULATIONS`, `ATOMIC`,
    `INF_SEQ_DECOMP`, `BIGSTEP_BEHAVIORS`) out of `Complements.lean` into

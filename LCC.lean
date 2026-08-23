@@ -30,6 +30,13 @@ import LCC.Common.Determinism
 import LCC.Flocq.Binary
 import LCC.Flocq.Bits
 import LCC.Flocq.Round
+import LCC.Flocq.Reals.Zaux
+import LCC.Flocq.Reals.Raux
+import LCC.Flocq.Reals.Defs
+import LCC.Flocq.Reals.Round_pred
+import LCC.Flocq.Reals.Float_prop
+import LCC.Flocq.Reals.Generic_fmt
+import LCC.Flocq.Reals.FLT
 import LCC.Lib.IEEE754_extra
 import LCC.Lib.Floats
 import LCC.Lib.UnionFind
@@ -142,3 +149,11 @@ import LCC.Cfrontend.Cminorgenproof
 import LCC.Cfrontend.Ctyping
 import LCC.Driver.Compiler
 import LCC.Driver.Complements
+import LCC.MenhirLib.Alphabet
+import LCC.MenhirLib.FSetAVL
+import LCC.MenhirLib.Grammar
+import LCC.MenhirLib.Automaton
+import LCC.MenhirLib.Validator_classes
+import LCC.MenhirLib.Validator_safe
+import LCC.MenhirLib.Validator_complete
+import LCC.Cparser.Cabs
