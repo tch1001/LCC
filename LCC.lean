@@ -30,6 +30,7 @@ import LCC.Common.Determinism
 import LCC.Flocq.Binary
 import LCC.Flocq.Bits
 import LCC.Flocq.Round
+import LCC.Lib.IEEE754_extra
 import LCC.Lib.Floats
 import LCC.Lib.UnionFind
 import LCC.Common.Switch
@@ -137,3 +138,4 @@ import LCC.Cfrontend.Cminorgen
 import LCC.Cfrontend.Cminorgenproof
 import LCC.Cfrontend.Ctyping
 import LCC.Driver.Compiler
+import LCC.Driver.Complements

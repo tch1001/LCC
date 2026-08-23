@@ -273,8 +273,8 @@ theorem transf_ros_correct (bc : block_classification) (rs : regset)
                 obtain ⟨cunit, hptr', hlink⟩ :=
                   function_ptr_translated prog tprog TRANSL hptr
                 refine ⟨cunit, ?_, hlink⟩
-                have heqzero : POfs.eq POfs.zero POfs.zero = true := by
-                  native_decide
+                have heqzero : POfs.eq POfs.zero POfs.zero = true :=
+                  I64.eq_true POfs.zero
                 simp only [Constprop.transf_ros, ha, heqzero,
                   if_true, RTL.find_function,
                   symbols_preserved prog tprog TRANSL id, hs]

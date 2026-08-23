@@ -2461,36 +2461,91 @@ private theorem mul'_eq_low64 (x y : Int32) :
   congr 1 <;> apply BitVec.eq_of_toNat_eq <;> simp
 
 omit [ExternalCalls] in
+/-- Unsigned value of the zero-extended low half. -/
+private theorem toNat_low64 (x : Int32) : (low64 x).toNat = x.toNat := by
+  simp only [low64, BitVec.toNat_setWidth]
+  exact Nat.mod_eq_of_lt (Nat.lt_trans x.isLt (by decide))
+
+omit [ExternalCalls] in
+/-- Unsigned value of a word placed in the high half: no wraparound occurs. -/
+private theorem toNat_high64 (x : Int32) : (high64 x).toNat = x.toNat * 2 ^ 32 := by
+  simp only [high64, BitVec.toNat_shiftLeft, BitVec.toNat_setWidth,
+    Nat.shiftLeft_eq]
+  have hx : x.toNat % 2 ^ 64 = x.toNat :=
+    Nat.mod_eq_of_lt (Nat.lt_trans x.isLt (by decide))
+  rw [hx]
+  refine Nat.mod_eq_of_lt ?_
+  have hlt := x.isLt
+  calc x.toNat * 2 ^ 32 < 2 ^ 32 * 2 ^ 32 :=
+        (Nat.mul_lt_mul_right (by decide)).mpr hlt
+    _ = 2 ^ 64 := by decide
+
+omit [ExternalCalls] in
 private theorem high64_mul_high64 (x y : Int32) :
     high64 x * high64 y = (0#64) := by
-  unfold high64
-  bv_decide
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_mul, toNat_high64, toNat_high64, Nat.mul_mul_mul_comm]
+  show (x.toNat * y.toNat) * (2 ^ 32 * 2 ^ 32) % 2 ^ 64 = 0
+  rw [show (2:Nat) ^ 32 * 2 ^ 32 = 2 ^ 64 by decide, Nat.mul_mod_left]
 
 omit [ExternalCalls] in
 private theorem high64_mul_low64 (x y : Int32) :
     high64 x * low64 y = high64 (I32.mul x y) := by
-  unfold high64 low64 I32.mul
-  bv_decide
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_mul, toNat_high64, toNat_low64, toNat_high64]
+  show x.toNat * 2 ^ 32 * y.toNat % 2 ^ 64 = (x * y).toNat * 2 ^ 32
+  rw [BitVec.toNat_mul, Nat.mul_right_comm x.toNat (2 ^ 32) y.toNat,
+    show (2:Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 by decide, Nat.mul_mod_mul_right]
 
 omit [ExternalCalls] in
 private theorem low64_mul_high64 (x y : Int32) :
     low64 x * high64 y = high64 (I32.mul x y) := by
-  unfold high64 low64 I32.mul
-  bv_decide
+  rw [BitVec.mul_comm, high64_mul_low64]
+  show high64 (y * x) = high64 (x * y)
+  rw [BitVec.mul_comm]
 
 omit [ExternalCalls] in
 private theorem ofwords_sum (hi lo : Int32) :
     I64.ofwords hi lo = high64 hi + low64 lo := by
-  unfold I64.ofwords high64 low64
-  bv_decide
+  apply BitVec.eq_of_toNat_eq
+  have hlo : lo.toNat < 2 ^ 32 := lo.isLt
+  have hhi : hi.toNat < 2 ^ 32 := hi.isLt
+  have hsum : hi.toNat * 2 ^ 32 + lo.toNat < 2 ^ 64 := by
+    have hle : hi.toNat * 2 ^ 32 ≤ (2 ^ 32 - 1) * 2 ^ 32 :=
+      Nat.mul_le_mul_right _ (by omega)
+    have h2 : ((2:Nat) ^ 32 - 1) * 2 ^ 32 = 2 ^ 64 - 2 ^ 32 := by decide
+    omega
+  have hz : ((I64.ofwords hi lo).toNat : Int)
+      = (hi.toNat : Int) * 2 ^ 32 + (lo.toNat : Int) := I64.ofwords_add' lo hi
+  have hnat : (I64.ofwords hi lo).toNat = hi.toNat * 2 ^ 32 + lo.toNat := by
+    omega
+  rw [BitVec.toNat_add, toNat_high64, toNat_low64, hnat]
+  exact (Nat.mod_eq_of_lt hsum).symm
+
+omit [ExternalCalls] in
+/-- Placing a word in the high half is additive. -/
+private theorem high64_add (a b : Int32) :
+    high64 (I32.add a b) = high64 a + high64 b := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_add, toNat_high64, toNat_high64, toNat_high64]
+  show (a + b).toNat * 2 ^ 32 = _
+  rw [BitVec.toNat_add, ← Nat.add_mul,
+    show (2:Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 by decide, Nat.mul_mod_mul_right]
+
+omit [ExternalCalls] in
+private theorem add_shuffle (a b c d : Int64) : a + b + c + d = a + d + b + c := by
+  rw [BitVec.add_assoc, BitVec.add_assoc, BitVec.add_assoc, BitVec.add_assoc]
+  congr 1
+  rw [BitVec.add_comm d (b + c), BitVec.add_assoc]
 
 omit [ExternalCalls] in
 private theorem add_high_words (p : Int64) (c d : Int32) :
     I64.ofwords (I32.add (I32.add (I64.hiword p) c) d)
         (I64.loword p) = p + high64 c + high64 d := by
-  rw [hiword_eq_extract]
-  unfold I64.ofwords I64.loword I32.add high64
-  bv_decide
+  have hp : high64 (I64.hiword p) + low64 (I64.loword p) = p := by
+    rw [← ofwords_sum]
+    exact I64.ofwords_recompose p
+  rw [ofwords_sum, high64_add, high64_add, add_shuffle, hp]
 
 omit [ExternalCalls] in
 private theorem add_reorder (a b p : Int64) :
@@ -3125,16 +3180,95 @@ private def split_high_comparison : Comparison → Comparison
   | c => c
 
 omit [ExternalCalls] in
+/-- Unsigned value of a 64-bit word split into two 32-bit halves. -/
+private theorem toNat_append32 (hi lo : Int32) :
+    (hi ++ lo : BitVec 64).toNat = hi.toNat * 2 ^ 32 + lo.toNat := by
+  have hz : ((I64.ofwords hi lo).toNat : Int)
+      = (hi.toNat : Int) * 2 ^ 32 + (lo.toNat : Int) := I64.ofwords_add' lo hi
+  rw [I64.ofwords_eq_append] at hz
+  omega
+
+omit [ExternalCalls] in
+/-- Signed value of a 64-bit word split into two 32-bit halves: the high half
+    carries the sign. -/
+private theorem toInt_append32 (hi lo : Int32) :
+    (hi ++ lo : BitVec 64).toInt = hi.toInt * 2 ^ 32 + (lo.toNat : Int) := by
+  have hlo : lo.toNat < 2 ^ 32 := lo.isLt
+  have hhi : hi.toNat < 2 ^ 32 := hi.isLt
+  have h1 := BitVec.toInt_eq_msb_cond (hi ++ lo : BitVec 64)
+  have h2 := BitVec.toInt_eq_msb_cond hi
+  rw [BitVec.msb_append, if_neg (by decide : ¬ (32 = 0)), toNat_append32] at h1
+  cases hm : hi.msb
+  · rw [hm] at h1 h2
+    simp only [Bool.false_eq_true, if_false] at h1 h2
+    omega
+  · rw [hm] at h1 h2
+    simp only [if_true] at h1 h2
+    omega
+
+omit [ExternalCalls] in
+private theorem append_eq_iff (h₁ l₁ h₂ l₂ : Int32) :
+    ((h₁ ++ l₁ : BitVec 64) = h₂ ++ l₂) ↔ h₁ = h₂ ∧ l₁ = l₂ := by
+  constructor
+  · intro h
+    have hn := congrArg BitVec.toNat h
+    rw [toNat_append32, toNat_append32] at hn
+    have hl₁ : l₁.toNat < 2 ^ 32 := l₁.isLt
+    have hl₂ : l₂.toNat < 2 ^ 32 := l₂.isLt
+    exact ⟨BitVec.eq_of_toNat_eq (by omega), BitVec.eq_of_toNat_eq (by omega)⟩
+  · rintro ⟨rfl, rfl⟩; rfl
+
+omit [ExternalCalls] in
+/-- Signed comparison of split words: signed on the high half, unsigned on the
+    low half. -/
+private theorem slt_append (h₁ l₁ h₂ l₂ : Int32) :
+    BitVec.slt (h₁ ++ l₁ : BitVec 64) (h₂ ++ l₂)
+      = if h₁ = h₂ then BitVec.ult l₁ l₂ else BitVec.slt h₁ h₂ := by
+  simp only [BitVec.slt_eq_decide, BitVec.ult_eq_decide, toInt_append32]
+  have hl₁ : l₁.toNat < 2 ^ 32 := l₁.isLt
+  have hl₂ : l₂.toNat < 2 ^ 32 := l₂.isLt
+  by_cases he : h₁ = h₂
+  · subst he
+    rw [if_pos rfl]
+    apply Bool.eq_iff_iff.mpr
+    simp only [decide_eq_true_eq]
+    omega
+  · have hne : h₁.toInt ≠ h₂.toInt := fun hc => he (BitVec.toInt_inj.mp hc)
+    have hb₁ := h₁.toInt_lt
+    have hb₂ := h₂.toInt_lt
+    have hb₃ := h₁.le_toInt
+    have hb₄ := h₂.le_toInt
+    simp only [he, if_false]
+    apply Bool.eq_iff_iff.mpr
+    simp only [decide_eq_true_eq]
+    omega
+
+omit [ExternalCalls] in
+private theorem not_slt_swap (a b : Int32) (h : a ≠ b) :
+    (!BitVec.slt b a) = BitVec.slt a b := by
+  have hne : a.toInt ≠ b.toInt := fun hc => h (BitVec.toInt_inj.mp hc)
+  apply Bool.eq_iff_iff.mpr
+  simp only [BitVec.slt_eq_decide, Bool.not_eq_true', decide_eq_false_iff_not,
+    decide_eq_true_eq]
+  omega
+
+omit [ExternalCalls] in
 private theorem decompose_cmp (c : Comparison)
     (hi₁ lo₁ hi₂ lo₂ : Int32) :
     I64.cmp c (I64.ofwords hi₁ lo₁) (I64.ofwords hi₂ lo₂) =
       if I32.eq hi₁ hi₂ then I32.cmpu c lo₁ lo₂
       else I32.cmp (split_high_comparison c) hi₁ hi₂ := by
-  cases c <;>
-    simp only [I64.cmp, I32.cmpu, I32.cmp, i64_eq_decide,
-      i32_eq_decide, I64.lt, I32.ltu, I32.lt,
-      I64.ofwords_eq_append, split_high_comparison] <;>
-    bv_decide
+  by_cases he : hi₁ = hi₂
+  · subst he
+    cases c <;>
+      simp [I64.cmp, I32.cmpu, i64_eq_decide, i32_eq_decide, I64.lt, I32.ltu,
+        I64.ofwords_eq_append, append_eq_iff, slt_append]
+  · have hne2 : hi₂ ≠ hi₁ := fun hc => he hc.symm
+    cases c <;>
+      simp only [I64.cmp, I32.cmpu, I32.cmp, i64_eq_decide, i32_eq_decide,
+        I64.lt, I32.ltu, I32.lt, I64.ofwords_eq_append, split_high_comparison,
+        append_eq_iff, slt_append] <;>
+      simp [he, hne2, not_slt_swap hi₁ hi₂ he, not_slt_swap hi₂ hi₁ hne2]
 
 omit [ExternalCalls] in
 /-- `SplitLongproof.decompose_cmpl_lt_zero`. -/

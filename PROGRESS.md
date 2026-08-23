@@ -102,3 +102,98 @@ Exact next integration sequence:
 Everything needed to resume is in: this file, README.md, docs/progress/*.md,
 in-file `-- TODO` comments, and git history (commit after every wave — check
 `git log` and `git status` for a possibly-uncommitted in-flight wave).
+
+## Audit 2026-08-23 — the sorry/axiom scan was not sufficient
+
+An independent check of the 2026-08-19 checkpoint confirmed the good news: `#print
+axioms LCC.Compiler.transf_c_program_correct` shows **no `sorryAx`**. The top-level
+theorems are genuinely proved, and the `*Oracle` / `*Heuristic` typeclasses are
+`Type`-valued data (faithful stand-ins for CompCert's OCaml-realized `Parameter`s),
+not propositional assumptions smuggled past the grep.
+
+But the protocol's step-2 gate — `grep -rn "sorry\|^axiom"` — **cannot see
+`native_decide` or `bv_decide`**, and 25 such axioms reach the top-level theorem:
+
+| Site | Count | Reaches top theorem |
+|---|---|---|
+| `LCC/X86/ConstpropOpproof.lean` (float ×2 lemmas) | 10 | yes |
+| `LCC/Common/Globalenvs.lean` (`store_zeros_read_as_zero`, 1 site) | 11 axioms | yes |
+| `LCC/X86/SplitLongproof.lean` | 6 | not observed |
+| `LCC/X86/{SelectOp,SelectLong,SelectDiv}proof.lean` | 1 each | yes |
+| `LCC/Backend/Constpropproof.lean` | 1 | yes |
+
+These trust native compiler evaluation rather than the kernel — a materially larger
+TCB than CompCert's Coq proof, which uses no such escape. **Amend the step-2 gate to:**
+
+    grep -rn "sorry\|^axiom\|native_decide\|bv_decide" LCC/
+
+and treat `#print axioms LCC.Compiler.transf_c_program_correct` as the real
+acceptance test: it should list only `propext, Classical.choice, Quot.sound`.
+
+Also found missing, despite the "complete" checkpoint: `driver/Complements.v` (11
+results, incl. `transf_c_program_preservation` — the behaviour-level statement of
+correctness) and `lib/IEEE754_extra.v`. Confirmed NOT missing, merely merged
+elsewhere: `Archi` (into `Common/AST.lean`), `Asmgenproof0` (into
+`X86/Asmgenproof.lean`), `Memtype` (into `Common/Memory.lean`).
+
+### Wave 2026-08-23 — COMPLETE (5/5 landed)
+
+**All 25 native-evaluation axioms are gone.** Verified independently by the
+orchestrator, not merely reported by agents:
+
+    'LCC.Compiler.transf_c_program_correct' depends on axioms:
+      [propext, Classical.choice, Quot.sound]
+    'LCC.Compiler.separate_transf_c_program_correct' depends on axioms:
+      [propext, Classical.choice, Quot.sound]
+    'LCC.Complements.transf_c_program_preservation' depends on axioms:
+      [propext, Classical.choice, Quot.sound]
+
+Those three are Lean's standard axioms. `LCC/Driver/Compiler.lean` was NOT touched
+by this wave, so the footprint got clean by fixing proofs, not by restating goals.
+Full build green (144 jobs); repo-wide scan for
+`sorry|axiom|native_decide|bv_decide` is empty.
+
+Landed:
+- `Globalenvs.store_zeros_read_as_zero` — 11 axioms. Coq closes these 11 chunk
+  cases by plain conversion; the port had reached for the native evaluator where
+  a kernel `rfl` sufficed.
+- `ConstpropOpproof` — 10 axioms. **Root cause worth remembering:** `Pos.ofNat2`
+  (`LCC/Flocq/Bits.lean`) is defined by well-founded recursion, so it compiles to
+  `WellFounded.fix` and the kernel cannot reduce `Pos.ofNat2 (2^52)` — `whnf`
+  sticks on the opaque `Acc.rec`. Plain `decide` does not merely get slow there,
+  it fails. Fix: represent mantissas as structural shifts so no big literal ever
+  enters a proof term. Any future big-literal float goal hits this same wall.
+- 9 `bv_decide` sites across `SplitLongproof` + three `Select*proof` — replaced by
+  a real reconstruction of CompCert's `Z_one_bits` summation argument as induction
+  on prefix length over `BitVec`.
+- `Constpropproof.transf_ros_correct` — 1 axiom; `I64.eq_true` already existed.
+- **`LCC/Driver/Complements.lean` (NEW)** — all 11 results proved, none dropped,
+  statements faithful to `driver/Complements.v`, oracles taken as section
+  `variable [...]` binders (NOT locally-declared instances, which would have
+  pinned the result to a degenerate compiler).
+- **`LCC/Lib/IEEE754_extra.lean` (NEW)** — honest partial: 21 CompCert decls fully
+  proved; `Bexact_inverse_correct` partial; **51 dropped**, grouped under 9
+  `-- TODO(flocq-reals)` comments. A raw TODO count therefore understates the
+  remaining work ~5x.
+
+### Queue for the next wave
+1. Move the four behaviour sections (`BACKWARD_SIMULATIONS`, `ATOMIC`,
+   `INF_SEQ_DECOMP`, `BIGSTEP_BEHAVIORS`) out of `Complements.lean` into
+   `LCC/Common/Behaviors.lean` — they were missing from it entirely and are not
+   Complements-specific. Mechanical move.
+2. Lift `foldr_bits_all` + 3 helpers into `LCC/Lib/Integers.lean` (currently
+   duplicated privately in three `Select*proof` files); closes the existing
+   `TODO: one_bits_decomp` at `Integers.lean:1586` and collapses each
+   `one_bits*_decomp` to one `exact`.
+3. De-privatise `binary_round_aux_exact` / `shr_fexp_exact` in
+   `LCC/Flocq/FloatConv.lean`; delete the duplicates in `ConstpropOpproof.lean`.
+4. Close `Floats.lean:519,735` (`from_parsed`, `exact_inverse`) with the new
+   `Bparse` / `Bexact_inverse`; `X86/SelectDiv.lean:291` duplicates the latter.
+5. Decide the `flocq-reals` question: 51 IEEE754_extra decls and the `B2R`
+   conjuncts of `Bexact_inverse_correct` need a real-number layer. Options are a
+   quarantined axiom set per `docs/flocq-strategy.md`, or relaxing the no-Mathlib
+   policy for this corner. **User decision — do not pick unilaterally.**
+
+Gotchas recorded this wave: `cases` fails on the coinductive `Forever*` predicates
+unless `step`/`ge` are free variables (use the `foreverSilent_inv` helpers);
+`by_contra`/`push_neg` are Mathlib — use `Classical.byContradiction`.

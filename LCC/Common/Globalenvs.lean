@@ -1245,6 +1245,27 @@ theorem store_zeros_loadbytes {m m' : Mem} {b : Block} {p n : Int}
     exfalso
     omega
 
+/-- Decoding `size_chunk_nat chunk` zero bytes yields the chunk's zero value.
+
+    This is the final `f_equal` step of Coq's `Globalenvs.store_zeros_read_as_zero`:
+    `destruct chunk; unfold decode_val, decode_int, rev_if_be;
+     destruct Archi.big_endian; reflexivity`.
+    Every case is a closed computation on numerals (`decode_int` of a list of
+    zero bytes, `Int.repr`, `zero_ext`/`sign_ext`, and `Float32'.of_bits` /
+    `Float.of_bits` at bit pattern `0`, which take the `F754_zero` branch of
+    `Flocq.binary_float_of_bits_aux`), so each closes by kernel `rfl` exactly as
+    Coq closes it by `reflexivity`. -/
+private theorem decode_val_zero_bytes (chunk : MemoryChunk) :
+    decode_val chunk (List.replicate (size_chunk_nat chunk) (.Byte 0#8)) =
+      (match chunk with
+       | .Mbool | .Mint8unsigned | .Mint8signed | .Mint16unsigned
+       | .Mint16signed | .Mint32 => Vzero
+       | .Mint64 => .Vlong 0#64
+       | .Mfloat32 => .Vsingle Float32'.zero
+       | .Mfloat64 => .Vfloat Float.zero
+       | .Many32 | .Many64 => Vundef) := by
+  cases chunk <;> rfl
+
 /-- `Globalenvs.store_zeros_read_as_zero`: bytewise zero filling also gives
     the typed-load characterization required by initializer semantics. -/
 theorem store_zeros_read_as_zero {m m' : Mem} {b : Block} {p n : Int}
@@ -1258,8 +1279,7 @@ theorem store_zeros_read_as_zero {m m' : Mem} {b : Block} {p n : Int}
       exact hq₂)
     simpa [size_chunk_conv] using hread
   rw [Mem.loadbytes_load chunk m' b q _ hbytes halign]
-  congr 1
-  cases chunk <;> native_decide
+  exact congrArg some (decode_val_zero_bytes chunk)
 
 /-- `Globalenvs.store_init_data_unchanged`. -/
 theorem store_init_data_unchanged (ge : T F V) (P : Block → Int → Prop)

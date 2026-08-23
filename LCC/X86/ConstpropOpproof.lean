@@ -179,13 +179,91 @@ private theorem binary_normalize_double_core {prec emax : Nat} (s : Bool)
       unfold binary_round shl_align_fexp shl_align
       rw [if_neg (by omega)]
 
+/-- Flocq `Binary.shr_fexp` on an already-canonical mantissa is the identity:
+`bounded` states that the format's exponent function already fixes `e`, so the
+alignment shift is by zero.  (Coq: the exact half of `binary_round_aux_correct'`,
+which needs no real-number reasoning.) -/
+private theorem shr_fexp_exact {prec emax : Nat} (m : Pos) (e : Int)
+    (h : bounded prec emax m e = true) :
+    shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
+      (⟨(m.toNat : Int), false, false⟩, e) := by
+  have hb : canonical_mantissa prec emax m e = true ∧
+      decide (e ≤ (emax : Int) - (prec : Int)) = true := by
+    simpa only [bounded, Bool.and_eq_true] using h
+  have hcan : fexp prec emax ((m.digits2.toNat : Int) + e) = e := by
+    simpa only [canonical_mantissa, decide_eq_true_eq] using hb.1
+  simp [shr_fexp, zdigits_pos, hcan, shr, shr_record_of_loc]
+
+/-- Rounding an exactly-representable, already-canonical datum is the identity
+(Coq `binary_round_aux_correct'` specialized to `loc_Exact` on a `bounded`
+mantissa/exponent pair). -/
+private theorem binary_round_aux_exact {prec emax : Nat} (s : Bool)
+    (m : Pos) (e : Int) (h : bounded prec emax m e = true) :
+    binary_round_aux prec emax .mode_NE s (m.toNat : Int) e .loc_Exact =
+      .S754_finite s m e := by
+  have hmpos : 0 < m.toNat := Pos.toNat_pos m
+  have hmne : m.toNat ≠ 0 := Nat.ne_of_gt hmpos
+  have hb : canonical_mantissa prec emax m e = true ∧
+      decide (e ≤ (emax : Int) - (prec : Int)) = true := by
+    simpa only [bounded, Bool.and_eq_true] using h
+  have hemax : e ≤ (emax : Int) - (prec : Int) := by
+    simpa only [decide_eq_true_eq] using hb.2
+  have hshr : shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
+      (⟨(m.toNat : Int), false, false⟩, e) := shr_fexp_exact m e h
+  unfold binary_round_aux
+  rw [hshr]
+  simp only [choice_mode, round_N, cond_incr, loc_of_shr_record,
+    Bool.false_eq_true, if_false]
+  rw [hshr]
+  simp [hmpos, hmne, binary_fit_aux, hemax, Pos.ofNat2_toNat]
+
+/-- `2.0` as a mantissa/exponent pair: mantissa `2^(k+1)` (written as the
+shift `xO 1 << k`, which the kernel can evaluate, unlike `Pos.ofNat2`) with
+exponent `-k` is canonical and in range in any format with `prec = k + 2`
+digits.  Pure `digits2` arithmetic — Coq gets the same from unfolding
+`bounded` in `IEEE754_extra.v`. -/
+private theorem two_bounded {prec emax : Nat} (k : Nat) (e : Int)
+    (he : e = -(k : Int))
+    (hprec : (prec : Int) = (k : Int) + 2)
+    (hemax : e ≤ (emax : Int) - (prec : Int)) :
+    bounded prec emax ((Pos.xO Pos.xH).shiftl_nat k) e = true := by
+  have hd := pos_shift_digits (Pos.xO Pos.xH) k
+  have h2 : (Pos.xO Pos.xH).digits2.toNat = 2 := rfl
+  rw [h2] at hd
+  simp only [bounded, canonical_mantissa, hd, fexp, emin, Bool.and_eq_true,
+    decide_eq_true_eq]
+  refine ⟨?_, hemax⟩
+  omega
+
 namespace Float
 
-private def two : Float :=
-  .B754_finite false (Pos.ofNat2 (2 ^ 52)) (-51) (by native_decide)
+/-- The mantissa of the binary64 value `2.0`: `2^52`, as a positive.  Coq writes
+`Z.to_pos (2^52)`; the shift form keeps kernel reduction cheap. -/
+private def twoMant : Pos := (Pos.xO Pos.xH).shiftl_nat 51
+
+private theorem twoMant_bounded : bounded 53 1024 twoMant (-51) = true :=
+  two_bounded 51 (-51) (by decide) (by decide) (by decide)
+
+private def two : Float := .B754_finite false twoMant (-51) twoMant_bounded
 
 private theorem of_int_two : of_int (I32.repr 2) = two := by
-  native_decide
+  have hofNat : Pos.ofNat2 (2 : Int).toNat = Pos.xO Pos.xH :=
+    Pos.ofNat2_toNat (Pos.xO Pos.xH)
+  have halign : shl_align_fexp 53 1024 (Pos.xO Pos.xH) 0 = (twoMant, -51) := by
+    decide
+  have hspec : Flocq.binary_normalize 53 1024 .mode_NE 2 0 false =
+      .S754_finite false twoMant (-51) := by
+    unfold Flocq.binary_normalize
+    rw [if_neg (by decide : ¬ ((2 : Int) = 0)),
+      if_pos (by decide : (0 : Int) < 2), hofNat]
+    unfold binary_round
+    rw [halign]
+    exact binary_round_aux_exact false twoMant (-51) twoMant_bounded
+  show BinaryFloat.BofZ (I32.signed (I32.repr 2)) = two
+  rw [show I32.signed (I32.repr 2) = 2 from by decide]
+  unfold BinaryFloat.BofZ BinaryFloat.binary_normalize
+  rw [hspec]
+  rfl
 
 /-- Floats.v `Float.mul_commut`. -/
 theorem mul_commut (x y : Float)
@@ -242,17 +320,12 @@ private theorem mul2_add_finite (s : Bool) (mant : Pos) (exp : Int)
   rw [hnorm]
   rw [binary_round_aux_shift s (.xO mant) exp 51
     (double_fexp_nonneg mant exp hb)]
+  have hmantNat : (mant.xO.shiftl_nat 51).toNat = mant.toNat * twoMant.toNat := by
+    simp only [twoMant, pos_shift_toNat, Pos.toNat, Nat.mul_one]
+    rw [Nat.mul_comm 2 mant.toNat, Nat.mul_assoc]
   have hmant : ((mant.xO.shiftl_nat 51).toNat : Int) =
-      (mant.toNat : Int) * (Pos.ofNat2 4503599627370496).toNat := by
-    rw [pos_shift_toNat]
-    have hc : (Pos.ofNat2 4503599627370496).toNat =
-        4503599627370496 := by native_decide
-    rw [hc]
-    simp only [Pos.toNat, Int.natCast_mul, Int.natCast_pow]
-    change (2 : Int) * (mant.toNat : Int) * (2 : Int) ^ 51 =
-      (mant.toNat : Int) * 4503599627370496
-    rw [show (2 : Int) ^ 51 = 2251799813685248 by native_decide]
-    omega
+      (mant.toNat : Int) * (twoMant.toNat : Int) := by
+    rw [hmantNat, Int.natCast_mul]
   have hexp : exp - ((51 : Nat) : Int) = exp + -51 := by omega
   rw [hmant, hexp]
 
@@ -269,11 +342,33 @@ end Float
 
 namespace Float32'
 
-private def two : Float32' :=
-  .B754_finite false (Pos.ofNat2 (2 ^ 23)) (-22) (by native_decide)
+/-- The mantissa of the binary32 value `2.0`: `2^23`, as a positive
+(cf. `Float.twoMant`). -/
+private def twoMant : Pos := (Pos.xO Pos.xH).shiftl_nat 22
+
+private theorem twoMant_bounded : bounded 24 128 twoMant (-22) = true :=
+  two_bounded 22 (-22) (by decide) (by decide) (by decide)
+
+private def two : Float32' := .B754_finite false twoMant (-22) twoMant_bounded
 
 private theorem of_int_two : of_int (I32.repr 2) = two := by
-  native_decide
+  have hofNat : Pos.ofNat2 (2 : Int).toNat = Pos.xO Pos.xH :=
+    Pos.ofNat2_toNat (Pos.xO Pos.xH)
+  have halign : shl_align_fexp 24 128 (Pos.xO Pos.xH) 0 = (twoMant, -22) := by
+    decide
+  have hspec : Flocq.binary_normalize 24 128 .mode_NE 2 0 false =
+      .S754_finite false twoMant (-22) := by
+    unfold Flocq.binary_normalize
+    rw [if_neg (by decide : ¬ ((2 : Int) = 0)),
+      if_pos (by decide : (0 : Int) < 2), hofNat]
+    unfold binary_round
+    rw [halign]
+    exact binary_round_aux_exact false twoMant (-22) twoMant_bounded
+  show BinaryFloat.BofZ (I32.signed (I32.repr 2)) = two
+  rw [show I32.signed (I32.repr 2) = 2 from by decide]
+  unfold BinaryFloat.BofZ BinaryFloat.binary_normalize
+  rw [hspec]
+  rfl
 
 /-- Floats.v `Float32.mul_commut`. -/
 theorem mul_commut (x y : Float32')
@@ -330,16 +425,12 @@ private theorem mul2_add_finite (s : Bool) (mant : Pos) (exp : Int)
   rw [hnorm]
   rw [binary_round_aux_shift s (.xO mant) exp 22
     (double_fexp_nonneg mant exp hb)]
+  have hmantNat : (mant.xO.shiftl_nat 22).toNat = mant.toNat * twoMant.toNat := by
+    simp only [twoMant, pos_shift_toNat, Pos.toNat, Nat.mul_one]
+    rw [Nat.mul_comm 2 mant.toNat, Nat.mul_assoc]
   have hmant : ((mant.xO.shiftl_nat 22).toNat : Int) =
-      (mant.toNat : Int) * (Pos.ofNat2 8388608).toNat := by
-    rw [pos_shift_toNat]
-    have hc : (Pos.ofNat2 8388608).toNat = 8388608 := by native_decide
-    rw [hc]
-    simp only [Pos.toNat, Int.natCast_mul, Int.natCast_pow]
-    change (2 : Int) * (mant.toNat : Int) * (2 : Int) ^ 22 =
-      (mant.toNat : Int) * 8388608
-    rw [show (2 : Int) ^ 22 = 4194304 by native_decide]
-    omega
+      (mant.toNat : Int) * (twoMant.toNat : Int) := by
+    rw [hmantNat, Int.natCast_mul]
   have hexp : exp - ((22 : Nat) : Int) = exp + -22 := by omega
   rw [hmant, hexp]
 
@@ -1988,7 +2079,7 @@ theorem make_mulfimm_correct_2 (n : Float) (r₁ r₂ : reg)
     | Vfloat f =>
         simp only [Val.mulf, Val.addf]
         have htwo : (Float.of_int (I32.repr 2)).is_nan = false := by
-          native_decide
+          rw [Float.of_int_two]; rfl
         rw [Float.mul_commut _ _ (Or.inl htwo), Float.mul2_add f]
         exact .lessdef_refl _
     | Vundef => exact .lessdef_undef _
@@ -2042,7 +2133,7 @@ theorem make_mulfsimm_correct_2 (n : Float32') (r₁ r₂ : reg)
     | Vsingle f =>
         simp only [Val.mulfs, Val.addfs]
         have htwo : (Float32'.of_int (I32.repr 2)).is_nan = false := by
-          native_decide
+          rw [Float32'.of_int_two]; rfl
         rw [Float32'.mul_commut _ _ (Or.inl htwo), Float32'.mul2_add f]
         exact .lessdef_refl _
     | Vundef => exact .lessdef_undef _

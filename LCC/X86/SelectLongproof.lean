@@ -1364,16 +1364,88 @@ private theorem one_bits64_range (n : Int64) (i : Int32)
   rw [heq, show I64.iwordsize'.toNat = 64 by decide]
   exact hj'
 
+/-! The next four lemmas are the generic bit-decomposition argument behind
+    `Int64.one_bits_decomp` (Integers.v): folding `1 << j` over the set bit
+    positions `j < k` of `x` rebuilds `x mod 2^k`, hence all of `x` at
+    `k = wordsize`.  Coq proves this through `Z_one_bits`; here the same
+    induction is done directly on `BitVec`. -/
+
 omit [ExternalCalls] hf in
+/-- Pulling the accumulator out of a `+`-fold. -/
+private theorem foldr_bits_init {w : Nat} (g : Nat → BitVec w) (L : List Nat)
+    (a : BitVec w) :
+    L.foldr (fun j acc => g j + acc) a
+      = L.foldr (fun j acc => g j + acc) 0#w + a := by
+  induction L with
+  | nil => simp
+  | cons b L ih => simp only [List.foldr_cons, ih, BitVec.add_assoc]
+
+omit [ExternalCalls] hf in
+private theorem one_shiftLeft_eq (w k : Nat) :
+    (1#w) <<< k = BitVec.ofNat w (2 ^ k) := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.shiftLeft_eq, Nat.mod_mul_mod, Nat.one_mul]
+
+omit [ExternalCalls] hf in
+/-- Folding `g j = 1 << j` over the set bits below `k` yields `x mod 2^k`. -/
+private theorem foldr_bits_gen {w : Nat} (g : Nat → BitVec w) (x : BitVec w)
+    (hg : ∀ j, j < w → g j = (1#w) <<< j) : ∀ k, k ≤ w →
+    ((List.range k).filter (fun j => x.getLsbD j)).foldr
+      (fun j acc => g j + acc) 0#w = BitVec.ofNat w (x.toNat % 2 ^ k) := by
+  intro k
+  induction k with
+  | zero => intro _; simp [Nat.mod_one]
+  | succ k ih =>
+    intro hk
+    rw [List.range_succ, List.filter_append, List.foldr_append]
+    have hmod : x.toNat % 2 ^ (k + 1)
+        = x.toNat % 2 ^ k + (if x.getLsbD k then 2 ^ k else 0) := by
+      rw [Nat.mod_pow_succ]
+      have hbit : x.getLsbD k = decide (x.toNat / 2 ^ k % 2 = 1) := by
+        rw [BitVec.getLsbD, Nat.testBit_eq_decide_div_mod_eq]
+      rw [hbit]
+      have h2 : x.toNat / 2 ^ k % 2 = 0 ∨ x.toNat / 2 ^ k % 2 = 1 := by omega
+      rcases h2 with h | h <;> simp [h]
+    cases hb : x.getLsbD k with
+    | false =>
+      simp only [List.filter_cons, hb, List.filter_nil, Bool.false_eq_true,
+        if_false, List.foldr_nil, ih (Nat.le_of_succ_le hk), hmod]
+      simp
+    | true =>
+      simp only [List.filter_cons, hb, List.filter_nil, if_true, List.foldr_cons,
+        List.foldr_nil, BitVec.add_zero]
+      rw [foldr_bits_init, ih (Nat.le_of_succ_le hk), hmod, hb, if_pos rfl,
+        BitVec.ofNat_add, hg k (Nat.lt_of_lt_of_le (Nat.lt_succ_self k) hk),
+        one_shiftLeft_eq]
+
+omit [ExternalCalls] hf in
+/-- The full-width case: the fold over all set bits of `x` rebuilds `x`. -/
+private theorem foldr_bits_all {w : Nat} (g : Nat → BitVec w) (x : BitVec w)
+    (hg : ∀ j, j < w → g j = (1#w) <<< j) :
+    ((List.range w).filter (fun j => x.getLsbD j)).foldr
+      (fun j acc => g j + acc) 0#w = x := by
+  rw [foldr_bits_gen g x hg w (Nat.le_refl _), Nat.mod_eq_of_lt x.isLt,
+    BitVec.ofNat_toNat, BitVec.setWidth_eq]
+
+omit [ExternalCalls] hf in
+/-- `Integers.v: Int64.one_bits_decomp`. -/
 private theorem one_bits64_decomp (n : Int64) :
     (one_bits64 n).foldr
       (fun i acc => I64.add (I64.shl' I64.one i) acc) I64.zero = n := by
-  rw [one_bits64, List.foldr_map, List.foldr_filter]
-  simp only [I64.wordsize, List.range, List.range.loop, List.foldr_cons,
-    List.foldr_nil]
-  simp only [I64.testbit, I64.add, I64.shl', I64.shl, I64.one, I64.zero,
-    I64.repr, I32.repr, I32.unsigned]
-  bv_decide
+  rw [one_bits64, List.foldr_map]
+  exact foldr_bits_all (fun j => I64.shl' I64.one (I32.repr (j : Int))) n
+    (by
+      intro j hj
+      show (1#64) <<< (I64.repr (I32.unsigned (I32.repr (j : Int)))) = (1#64) <<< j
+      rw [BitVec.shiftLeft_eq']
+      congr 1
+      have hj32 : (I32.repr (j : Int)).toNat = j := by
+        simp only [I32.repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+        exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj (by decide))
+      simp only [I32.unsigned, hj32, I64.repr, BitVec.ofInt_natCast,
+        BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj (by decide)))
 
 omit [ExternalCalls] hf in
 private theorem val_mull_shl_one (x : Val) (i : Int32)
