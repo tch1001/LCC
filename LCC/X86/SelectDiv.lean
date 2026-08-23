@@ -288,20 +288,12 @@ def modls [SplitLong.HelperFunctions] [CompilerOptions] (e₁ e₂ : Expr) : Exp
 
 /-! ## Floating-point division -/
 
-/-- Exact executable form of Flocq's `Bexact_inverse`, used locally because
-    the corresponding `Float.exact_inverse` APIs are not yet exported. -/
+/-- Coq `SelectDiv` uses `Float.exact_inverse`/`Float32.exact_inverse`; both
+    are format instances of `IEEE754_extra.Bexact_inverse`, which this local
+    wrapper defers to (shared definition in `LCC/Lib/IEEE754_extra.lean`). -/
 private def exact_inverse {prec emax : Nat}
     (f : Flocq.BinaryFloat prec emax) : Option (Flocq.BinaryFloat prec emax) :=
-  match f with
-  | .B754_finite s m e _ =>
-      let inverseMantissa := Pos.iterXO (prec - 1) .xH
-      if m = inverseMantissa then
-        let e' := -e - ((prec : Int) - 1) * 2
-        if h : Flocq.bounded prec emax m e' = true then
-          some (.B754_finite s m e' h)
-        else none
-      else none
-  | _ => none
+  Flocq.BinaryFloat.Bexact_inverse f
 
 /-- `SelectDiv.divfimm`. -/
 def divfimm (e : Expr) (n : Float) : Expr :=

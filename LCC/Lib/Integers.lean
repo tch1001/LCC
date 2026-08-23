@@ -297,6 +297,72 @@ private theorem bv_sdiv_ofInt_tdiv {w : Nat} (x y : BitVec w) :
     have := Nat.div_le_self (2 ^ w - x.toNat) (2 ^ w - y.toNat)
     exact (Nat.mod_eq_of_lt (by omega)).symm
 
+/-! ### Bit decomposition — Integers.v `Z_one_bits` summation theory
+
+  The generic argument behind `Int.one_bits_decomp` / `Int64.one_bits'_decomp`:
+  folding `1 <<< j` over the set bit positions `j < k` of `x` rebuilds
+  `x % 2^k`, hence all of `x` at `k = w`.  Coq goes through the `Z_one_bits`
+  summation theory; here the same induction is done directly on `BitVec`.
+  The fold is parameterised by any `g` with `g j = 1 <<< j` for `j < w`, so
+  the one lemma serves both the 32-bit shift shape
+  (`I32.shl I32.one (I32.repr j)`) and the mixed-width 64-bit shape
+  (`I64.shl' I64.one (I32.repr j)`). -/
+
+/-- Pulling the accumulator out of a `+`-fold. -/
+theorem foldr_bits_init {w : Nat} (g : Nat → BitVec w) (L : List Nat)
+    (a : BitVec w) :
+    L.foldr (fun j acc => g j + acc) a
+      = L.foldr (fun j acc => g j + acc) 0#w + a := by
+  induction L with
+  | nil => simp
+  | cons b L ih => simp only [List.foldr_cons, ih, BitVec.add_assoc]
+
+/-- `1 <<< k` is `2 ^ k` (reduced mod `2 ^ w`). -/
+theorem one_shiftLeft_eq (w k : Nat) :
+    (1#w) <<< k = BitVec.ofNat w (2 ^ k) := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.shiftLeft_eq, Nat.mod_mul_mod, Nat.one_mul]
+
+/-- Folding `g j = 1 <<< j` over the set bits below `k` yields `x % 2^k`. -/
+theorem foldr_bits_gen {w : Nat} (g : Nat → BitVec w) (x : BitVec w)
+    (hg : ∀ j, j < w → g j = (1#w) <<< j) : ∀ k, k ≤ w →
+    ((List.range k).filter (fun j => x.getLsbD j)).foldr
+      (fun j acc => g j + acc) 0#w = BitVec.ofNat w (x.toNat % 2 ^ k) := by
+  intro k
+  induction k with
+  | zero => intro _; simp [Nat.mod_one]
+  | succ k ih =>
+    intro hk
+    rw [List.range_succ, List.filter_append, List.foldr_append]
+    have hmod : x.toNat % 2 ^ (k + 1)
+        = x.toNat % 2 ^ k + (if x.getLsbD k then 2 ^ k else 0) := by
+      rw [Nat.mod_pow_succ]
+      have hbit : x.getLsbD k = decide (x.toNat / 2 ^ k % 2 = 1) := by
+        rw [BitVec.getLsbD, Nat.testBit_eq_decide_div_mod_eq]
+      rw [hbit]
+      have h2 : x.toNat / 2 ^ k % 2 = 0 ∨ x.toNat / 2 ^ k % 2 = 1 := by omega
+      rcases h2 with h | h <;> simp [h]
+    cases hb : x.getLsbD k with
+    | false =>
+      simp only [List.filter_cons, hb, List.filter_nil, Bool.false_eq_true,
+        if_false, List.foldr_nil, ih (Nat.le_of_succ_le hk), hmod]
+      simp
+    | true =>
+      simp only [List.filter_cons, hb, List.filter_nil, if_true, List.foldr_cons,
+        List.foldr_nil, BitVec.add_zero]
+      rw [foldr_bits_init, ih (Nat.le_of_succ_le hk), hmod, hb, if_pos rfl,
+        BitVec.ofNat_add, hg k (Nat.lt_of_lt_of_le (Nat.lt_succ_self k) hk),
+        one_shiftLeft_eq]
+
+/-- The full-width case: the fold over all set bits of `x` rebuilds `x`. -/
+theorem foldr_bits_all {w : Nat} (g : Nat → BitVec w) (x : BitVec w)
+    (hg : ∀ j, j < w → g j = (1#w) <<< j) :
+    ((List.range w).filter (fun j => x.getLsbD j)).foldr
+      (fun j acc => g j + acc) 0#w = x := by
+  rw [foldr_bits_gen g x hg w (Nat.le_refl _), Nat.mod_eq_of_lt x.isLt,
+    BitVec.ofNat_toNat, BitVec.setWidth_eq]
+
 namespace I32
 
 /-! ### Parameters — Integers.v `wordsize`, `modulus`, ...
@@ -1583,8 +1649,20 @@ theorem one_bits_range (x i : Int32) (h : i ∈ one_bits x) :
   rw [e, ej]
   simpa using hj'
 
--- TODO: `one_bits_decomp` (x is the sum of `shl one` over `one_bits x`) —
--- needs the `Z_one_bits` summation theory.
+/-- `Int.one_bits_decomp`: `x` is the sum of `shl one i` over its
+    `one_bits` (Coq folds via the `int_of_one_bits` fixpoint, which is
+    exactly this `foldr`). -/
+theorem one_bits_decomp (x : Int32) :
+    (one_bits x).foldr (fun i acc => add (shl one i) acc) zero = x := by
+  rw [one_bits, List.foldr_map]
+  exact foldr_bits_all (fun j => shl one (repr (j : Int))) x
+    (by
+      intro j hj
+      show (1#32) <<< (repr (j : Int)) = (1#32) <<< j
+      rw [BitVec.shiftLeft_eq']
+      congr 1
+      simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj (by decide)))
 
 /-! ### Rotates — Integers.v `rol`, `ror`, `rolm`
 
@@ -3335,6 +3413,44 @@ theorem shr'_zero (x : Int64) : shr' x I32.zero = x := by
 theorem shrx'_zero (x : Int64) : shrx' x I32.zero = x := by
   unfold shrx'
   rw [shl'_zero, divs_one]
+
+/-- `Int64.one_bits'`: the (increasing) list of set bit positions, as 32-bit
+    machine integers (Coq: `map Int.repr (Z_one_bits wordsize (unsigned x) 0)`). -/
+def one_bits' (x : Int64) : List Int32 :=
+  ((List.range wordsize).filter (fun j => testbit x j)).map
+    (fun j : Nat => I32.repr (j : Int))
+
+/-- `Int64.one_bits'_range`: every element is a valid 64-bit shift amount. -/
+theorem one_bits'_range (x : Int64) (i : Int32) (h : i ∈ one_bits' x) :
+    I32.ltu i iwordsize' = true := by
+  simp only [one_bits', List.mem_map, List.mem_filter, List.mem_range] at h
+  obtain ⟨j, ⟨hj, -⟩, rfl⟩ := h
+  simp only [I32.ltu, BitVec.ult_eq_decide, decide_eq_true_eq]
+  have hj' : j < 64 := hj
+  have heq : (I32.repr (j : Int)).toNat = j := by
+    simp only [I32.repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj' (by decide))
+  rw [heq, show iwordsize'.toNat = 64 by decide]
+  exact hj'
+
+/-- `Int64.one_bits'_decomp`: `x` is the sum of `shl' one i` over its
+    `one_bits'` (Coq folds via the `int_of_one_bits'` fixpoint, which is
+    exactly this `foldr`). -/
+theorem one_bits'_decomp (x : Int64) :
+    (one_bits' x).foldr (fun i acc => add (shl' one i) acc) zero = x := by
+  rw [one_bits', List.foldr_map]
+  exact foldr_bits_all (fun j => shl' one (I32.repr (j : Int))) x
+    (by
+      intro j hj
+      show (1#64) <<< (repr (I32.unsigned (I32.repr (j : Int)))) = (1#64) <<< j
+      rw [BitVec.shiftLeft_eq']
+      congr 1
+      have hj32 : (I32.repr (j : Int)).toNat = j := by
+        simp only [I32.repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+        exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj (by decide))
+      simp only [I32.unsigned, hj32, repr, BitVec.ofInt_natCast,
+        BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj (by decide)))
 
 private theorem mixed_count_toNat (y : Int32) :
     (repr (I32.unsigned y)).toNat = y.toNat := by

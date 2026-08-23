@@ -57,7 +57,11 @@ private theorem Zdigits2_pos (m : Pos) :
   change ((Pos.ofNat2 m.toNat).digits2.toNat : Int) = _
   rw [Pos.ofNat2_toNat]
 
-private theorem shr_fexp_exact {prec emax : Nat} (m : Pos) (e : Int)
+/-- Flocq `Binary.shr_fexp` on an already-canonical mantissa is the identity:
+`bounded` states that the format's exponent function already fixes `e`, so the
+alignment shift is by zero.  (Coq: the exact half of `binary_round_aux_correct'`,
+which needs no real-number reasoning.) -/
+theorem shr_fexp_exact {prec emax : Nat} (m : Pos) (e : Int)
     (h : bounded prec emax m e = true) :
     shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
       (⟨(m.toNat : Int), false, false⟩, e) := by
@@ -68,7 +72,10 @@ private theorem shr_fexp_exact {prec emax : Nat} (m : Pos) (e : Int)
     simpa only [canonical_mantissa, decide_eq_true_eq] using hb.1
   simp [shr_fexp, Zdigits2_pos, hcan, shr, shr_record_of_loc]
 
-private theorem binary_round_aux_exact {prec emax : Nat} (s : Bool)
+/-- Rounding an exactly-representable, already-canonical datum is the identity
+(Coq `binary_round_aux_correct'` specialized to `loc_Exact` on a `bounded`
+mantissa/exponent pair). -/
+theorem binary_round_aux_exact {prec emax : Nat} (s : Bool)
     (m : Pos) (e : Int) (h : bounded prec emax m e = true) :
     binary_round_aux prec emax .mode_NE s (m.toNat : Int) e .loc_Exact =
       .S754_finite s m e := by

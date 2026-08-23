@@ -176,6 +176,27 @@ Landed:
   `-- TODO(flocq-reals)` comments. A raw TODO count therefore understates the
   remaining work ~5x.
 
+### Wave 2026-08-23b — cleanup wave COMPLETE (3/4; MenhirLib agent died on session limit, relaunching)
+- Behaviors sections rehomed: Complements.lean 1053 -> 338 lines; bigstep lemmas now
+  stated against Smallstep.BigstepSemantics as Behaviors.v does (more faithful).
+- one_bits consolidation: foldr_bits_all + helpers public in Integers.lean;
+  I32.one_bits_decomp / I64.one_bits'_decomp close the old TODO; three Select*proof
+  files are one-line applications. Left on the table: SelectLong.lean:283 private
+  one_bits' can be re-pointed at I64.one_bits'.
+- Float dedupe: FloatConv's binary_round_aux_exact/shr_fexp_exact de-privatised
+  (note: they live in namespace Float32' — consider rehoming); ConstpropOpproof
+  duplicates deleted; Floats.from_parsed/exact_inverse defined via
+  Bparse/Bexact_inverse (IEEE754_extra now in the root import graph);
+  SelectDiv.exact_inverse re-pointed at the shared def.
+- POLICY CHANGE (user, 2026-08-23): Mathlib is now ALLOWED. Being integrated at tag
+  v4.32.1 (matches pinned toolchain). The real-number layer for flocq-reals TODOs
+  builds on Mathlib's reals; Mathlib's own FP theory remains unusable for our purposes.
+- Parser plan: Parser.v (40,866 lines) is generated data whose proofs are two
+  VM-checked validator booleans + two applications of parse_correct/parse_complete.
+  Lean has no VM-checked kernel cast, so either the validators must stay kernel-
+  reduction-friendly or we accept exactly two quarantined native_decides there.
+  Decide when the interpreter wave lands.
+
 ### Queue for the next wave
 1. Move the four behaviour sections (`BACKWARD_SIMULATIONS`, `ATOMIC`,
    `INF_SEQ_DECOMP`, `BIGSTEP_BEHAVIORS`) out of `Complements.lean` into

@@ -21,6 +21,7 @@ import LCC.Flocq.Binary
 import LCC.Flocq.Bits
 import LCC.Flocq.Round
 import LCC.Lib.Integers
+import LCC.Lib.IEEE754_extra
 
 namespace LCC
 
@@ -516,8 +517,15 @@ def of_single : Float32' → Float := Bconv of_single_nan .mode_NE
 def reduce_nan_payload (p : Pos) : Pos :=
   Pos.shiftr_nat (quiet_nan_64_payload p) 29
 
--- TODO(flocq-strategy, Stage 2+): from_parsed (Bparse), exact_inverse
--- (Bexact_inverse) — see docs/flocq-strategy.md §1.
+/-- Floats.v `Float.from_parsed base intPart expPart := Bparse 53 1024 __ __
+    base intPart expPart` (correctly rounded value of
+    `intPart * base^expPart`, used by the C front-end for FP literals). -/
+def from_parsed (base intPart : Pos) (expPart : Int) : Float :=
+  Bparse base intPart expPart
+
+/-- Floats.v `Float.exact_inverse := Bexact_inverse 53 1024 __ __`
+    (the exactly-representable reciprocal of a power of two, or `none`). -/
+def exact_inverse : Float → Option Float := Bexact_inverse
 
 end Float
 
@@ -732,8 +740,14 @@ def of_long (n : Int64) : Float32' := BofZ (I64.signed n)
 /-- Floats.v `Float32.of_longu`. -/
 def of_longu (n : Int64) : Float32' := BofZ (I64.unsigned n)
 
--- TODO(flocq-strategy, Stage 2+): Float32.from_parsed (Bparse), exact_inverse
--- (Bexact_inverse) — see docs/flocq-strategy.md §1.
+/-- Floats.v `Float32.from_parsed base intPart expPart := Bparse 24 128 __ __
+    base intPart expPart` (cf. `Float.from_parsed` above). -/
+def from_parsed (base intPart : Pos) (expPart : Int) : Float32' :=
+  Bparse base intPart expPart
+
+/-- Floats.v `Float32.exact_inverse := Bexact_inverse 24 128 __ __`. -/
+def exact_inverse : Float32' → Option Float32' := Bexact_inverse
+
 -- NOTE: CompCert's Float32.of_long/of_longu round-to-odd equivalence lemmas
 -- (`of_longu_double_round` etc., via `BofZ_round_odd`) are Stage-2 theorems;
 -- the *definitions* above are already the faithful ones.
