@@ -38,6 +38,8 @@ import LCC.Flocq.Reals.Float_prop
 import LCC.Flocq.Reals.Generic_fmt
 import LCC.Flocq.Reals.FLT
 import LCC.Flocq.Reals.Digits
+import LCC.Flocq.Reals.Ulp
+import LCC.Flocq.Reals.Round_NE
 import LCC.Lib.IEEE754_extra
 import LCC.Lib.Floats
 import LCC.Lib.UnionFind
