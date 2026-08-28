@@ -157,4 +157,7 @@ import LCC.MenhirLib.Automaton
 import LCC.MenhirLib.Validator_classes
 import LCC.MenhirLib.Validator_safe
 import LCC.MenhirLib.Validator_complete
+import LCC.MenhirLib.Interpreter
+import LCC.MenhirLib.Interpreter_correct
+import LCC.MenhirLib.Main
 import LCC.Cparser.Cabs
