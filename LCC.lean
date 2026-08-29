@@ -40,6 +40,11 @@ import LCC.Flocq.Reals.FLT
 import LCC.Flocq.Reals.Digits
 import LCC.Flocq.Reals.Ulp
 import LCC.Flocq.Reals.Round_NE
+import LCC.Flocq.Reals.Bracket
+import LCC.Flocq.Reals.Operations
+import LCC.Flocq.Reals.CalcRound
+import LCC.Flocq.Reals.CalcDiv
+import LCC.Flocq.Reals.CalcSqrt
 import LCC.Lib.IEEE754_extra
 import LCC.Lib.Floats
 import LCC.Lib.UnionFind
