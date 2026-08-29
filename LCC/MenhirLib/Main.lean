@@ -7,16 +7,15 @@
   Conventions and deviations:
   - Coq's functor `Make(Aut)` becomes the namespace `Main` with
     `variable {G : Grammar} (A : Automaton G)`.
-  - `parse_complete` and `unambiguity` need `Interpreter_complete.v`,
-    which is not ported yet; they are deferred with
-    `TODO(menhir-complete)` markers below.  `complete_validator` is
-    already provided (Validator_complete is ported), so adding them
-    later requires no reshaping of this file — only two new theorems
-    delegating to `Interpreter_complete`.
+  - `parse_complete` and `unambiguity` delegate to
+    `Interpreter_complete.lean` (Coq: `Interpreter_complete.Make`);
+    Coq's `inhabited token` hypothesis of `unambiguity` is
+    `Nonempty G.token`.
 
   Coq source: MenhirLib/Main.v.
 -/
 import LCC.MenhirLib.Interpreter_correct
+import LCC.MenhirLib.Interpreter_complete
 import LCC.MenhirLib.Validator_complete
 
 namespace LCC.MenhirLib
@@ -55,24 +54,60 @@ theorem parse_correct (hsafe : safe_validator A () = true)
   Interpreter_correct.parse_correct A init
     (Validator_safe.safe_is_validator A hsafe) buffer log_n_steps
 
--- TODO(menhir-complete): next wave — `Main.parse_complete` (Coq: needs
--- `Interpreter_complete.Make`, not yet ported).  Shape to add here:
---   theorem parse_complete (hsafe : safe_validator A () = true)
---       (init : A.initstate) (log_n_steps : Nat) (word : List G.token)
---       (buffer_end : Buffer G)
---       (hcomp : complete_validator A () = true)
---       (tree : ParseTree G (.NT (A.start_nt init)) word) :
---       match parse A hsafe init log_n_steps (word ++ buffer_end) with
---       | .Fail_pr_full _ _ => False
---       | .Parsed_pr sem_res buffer_end_res =>
---           sem_res = pt_sem tree ∧ buffer_end_res = buffer_end ∧
---           pt_size tree ≤ 2 ^ log_n_steps
---       | .Timeout_pr => 2 ^ log_n_steps < pt_size tree := ...
+/-- `Main.parse_complete`: completeness theorem — when a parse tree for
+    `word` exists and the (boolean, kernel-checkable) completeness
+    validator passes, `parse` cannot fail: it either parses `word`
+    with the tree's semantics, or times out only when the fuel is too
+    small for the tree's size. -/
+theorem parse_complete (hsafe : safe_validator A () = true)
+    (init : A.initstate) (log_n_steps : Nat) (word : List G.token)
+    (buffer_end : Buffer G)
+    (hcomp : complete_validator A () = true)
+    (tree : ParseTree G (.NT (A.start_nt init)) word) :
+    match parse A hsafe init log_n_steps (word ++ buffer_end) with
+    | .Fail_pr_full _ _ => False
+    | .Parsed_pr sem_res buffer_end_res =>
+        sem_res = pt_sem tree ∧ buffer_end_res = buffer_end ∧
+        pt_size tree ≤ 2 ^ log_n_steps
+    | .Timeout_pr => 2 ^ log_n_steps < pt_size tree :=
+  Interpreter_complete.parse_complete A
+    (Validator_safe.safe_is_validator A hsafe) init word buffer_end
+    (Validator_complete.complete_is_validator A hcomp) tree log_n_steps
 
--- TODO(menhir-complete): next wave — `Main.unambiguity` (also needs
--- `parse_complete`; its Coq proof builds the constant buffer
--- `cofix buf_end := tok :: buf_end`, which is `⟨fun _ => tok⟩` with
--- our stream representation).
+/-- `Main.unambiguity`: two parse trees of the same word (for the same
+    entry point) have the same semantics.  Coq's constant buffer
+    `cofix buf_end := tok :: buf_end` is `⟨fun _ => tok⟩` in the
+    stream representation. -/
+theorem unambiguity (hsafe : safe_validator A () = true)
+    (hcomp : complete_validator A () = true) (htok : Nonempty G.token)
+    (init : A.initstate) (word : List G.token)
+    (tree1 tree2 : ParseTree G (.NT (A.start_nt init)) word) :
+    pt_sem tree1 = pt_sem tree2 := by
+  obtain ⟨tok⟩ := htok
+  have hpow : ∀ n : Nat, n < 2 ^ n := by
+    intro n
+    induction n with
+    | zero => decide
+    | succ k ih =>
+        rw [Nat.pow_succ, Nat.mul_two]
+        exact Nat.lt_of_lt_of_le (Nat.succ_lt_succ ih)
+          (Nat.add_le_add_left (Nat.one_le_two_pow) _)
+  have h1 := parse_complete A hsafe init (pt_size tree1) word
+    (⟨fun _ => tok⟩ : Buffer G) hcomp tree1
+  have h2 := parse_complete A hsafe init (pt_size tree1) word
+    (⟨fun _ => tok⟩ : Buffer G) hcomp tree2
+  rcases hp : parse A hsafe init (pt_size tree1)
+      (word ++ (⟨fun _ => tok⟩ : Buffer G)) with ⟨st, tok'⟩ | _ | ⟨sem, buff⟩
+  · rw [hp] at h1
+    exact h1.elim
+  · rw [hp] at h1
+    have h1' : 2 ^ pt_size tree1 < pt_size tree1 := h1
+    exact absurd (Nat.lt_trans h1' (hpow (pt_size tree1)))
+      (Nat.lt_irrefl _)
+  · rw [hp] at h1 h2
+    obtain ⟨e1, _, _⟩ := h1
+    obtain ⟨e2, _, _⟩ := h2
+    exact e1.symm.trans e2
 
 end Main
 
@@ -168,6 +203,72 @@ def toyParseResult : String :=
   | .Fail_pr_full _ _ => "Fail"
 
 #eval toyParseResult
+
+/-! ### Completeness smoke test
+
+    `toyA` carries no LR(1) items (the safety validator does not read
+    them), so it cannot pass the completeness validator; `toyCA` is
+    the same automaton with the single item `S → . [EOF]` in its
+    initial state. -/
+
+/-- The toy automaton, with its LR(1) item filled in so that the
+    completeness validator passes too. -/
+def toyCA : Automaton toyG where
+  noninitstate := Empty
+  NonInitStateAlph := inferInstance
+  initstate := Unit
+  InitStateAlph := inferInstance
+  last_symb_of_non_init_state e := nomatch e
+  start_nt _ := ()
+  action_table _ := .Default_reduce_act ()
+  goto_table _ _ := none
+  past_symb_of_non_init_state e := nomatch e
+  past_state_of_non_init_state e := nomatch e
+  items_of_state _ := [⟨(), 0, [()]⟩]
+  nullable_nterm _ := true
+  first_nterm _ := []
+
+/-- `toyCA` passes the safety validator by kernel reduction. -/
+theorem toyCA_safe : Main.safe_validator toyCA () = true := rfl
+
+/-- `toyCA` passes the completeness validator by kernel reduction. -/
+theorem toyCA_complete : Main.complete_validator toyCA () = true := rfl
+
+/-- A parse tree for the empty word (`S → ε`). -/
+def toyTree : ParseTree toyG (.NT (toyCA.start_nt ())) [] :=
+  .Non_terminal_pt () .Nil_ptl
+
+/-- Kernel-checked: parsing the empty word yields exactly the tree's
+    semantics and leaves the whole buffer. -/
+example :
+    Main.parse toyCA toyCA_safe () 2 (([] : List toyG.token) ++ toyBuffer) =
+      .Parsed_pr (pt_sem toyTree) toyBuffer := rfl
+
+/-- The same fact derived from `Main.parse_complete` (exercising the
+    completeness theorem on a concrete instance): the parse cannot
+    fail, and since it returns `Parsed_pr`, its semantic value is
+    `pt_sem toyTree` and the rest of the input is `toyBuffer`. -/
+example :
+    Main.parse toyCA toyCA_safe () 2 (([] : List toyG.token) ++ toyBuffer) =
+      .Parsed_pr (pt_sem toyTree) toyBuffer := by
+  have h := Main.parse_complete toyCA toyCA_safe () 2 [] toyBuffer
+    toyCA_complete toyTree
+  rcases hp : Main.parse toyCA toyCA_safe () 2
+      (([] : List toyG.token) ++ toyBuffer) with ⟨st, tok⟩ | _ | ⟨sem, buff⟩
+  · rw [hp] at h
+    exact h.elim
+  · rw [hp] at h
+    have h' : 2 ^ 2 < pt_size toyTree := h
+    have hsz : pt_size toyTree = 1 := rfl
+    omega
+  · rw [hp] at h
+    obtain ⟨e1, e2, _⟩ := h
+    rw [e1, e2]
+
+/-- Unambiguity, instantiated on the toy grammar. -/
+example (t1 t2 : ParseTree toyG (.NT (toyCA.start_nt ())) []) :
+    pt_sem t1 = pt_sem t2 :=
+  Main.unambiguity toyCA toyCA_safe toyCA_complete ⟨()⟩ () [] t1 t2
 
 end Main.Tests
 
