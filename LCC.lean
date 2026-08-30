@@ -45,6 +45,7 @@ import LCC.Flocq.Reals.Operations
 import LCC.Flocq.Reals.CalcRound
 import LCC.Flocq.Reals.CalcDiv
 import LCC.Flocq.Reals.CalcSqrt
+import LCC.Flocq.Reals.BSN
 import LCC.Lib.IEEE754_extra
 import LCC.Lib.Floats
 import LCC.Lib.UnionFind

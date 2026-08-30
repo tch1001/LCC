@@ -95,6 +95,21 @@ def Zdigits2 (n : Int) : Int :=
     (Not the same as `FullFloat` from Binary.lean: NaNs carry no payload here —
     payloads re-enter through the NaN handlers of the `Binary.v`-level ops.) -/
 
+/-- `(p <<< n).toNat = p.toNat * 2 ^ n`.
+
+    Shared home for a fact both `LCC/Lib/IEEE754_extra.lean` and
+    `LCC/Flocq/Reals/BSN.lean` needed: each had proved its own copy, and the
+    two collided in the root import closure once BSN was wired in. It lives
+    here because `Pos.shiftl_nat` is defined in this file. -/
+theorem toNat_shiftl_nat (p : Pos) (n : Nat) :
+    (p.shiftl_nat n).toNat = p.toNat * 2 ^ n := by
+  induction n with
+  | zero => simp [Pos.shiftl_nat]
+  | succ n ih =>
+    -- `ring` is unavailable here: this file is core-Lean only (no Mathlib).
+    simp only [Pos.shiftl_nat, Pos.toNat, ih, Nat.pow_succ]
+    simp only [Nat.mul_assoc, Nat.mul_comm]
+
 /-- Coq stdlib `SpecFloat.spec_float`. -/
 inductive SpecFloat : Type where
   | S754_zero (s : Bool)

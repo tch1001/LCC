@@ -445,16 +445,6 @@ end BinaryFloat
     i.e. the positive `2^(prec-1)`. -/
 def Bexact_inverse_mantissa (prec : Nat) : Pos := Pos.shiftl_nat .xH (prec - 1)
 
-/-- `Pos.shiftl_nat` multiplies by `2^n` (auxiliary, matching the `REC` claim
-    inside Coq's `Bexact_inverse_mantissa_value`). -/
-theorem toNat_shiftl_nat (p : Pos) (n : Nat) :
-    (p.shiftl_nat n).toNat = p.toNat * 2 ^ n := by
-  induction n with
-  | zero => simp [Pos.shiftl_nat]
-  | succ n ih =>
-    simp only [Pos.shiftl_nat, Pos.toNat, ih, Nat.pow_succ]
-    simp only [Nat.mul_assoc, Nat.mul_comm]
-
 /-- `Pos.shiftl_nat` adds `n` binary digits (auxiliary, matching the `DIGITS`
     claim inside Coq's `Bexact_inverse_mantissa_digits2_pos`). -/
 theorem digits2_shiftl_nat (p : Pos) (n : Nat) :
