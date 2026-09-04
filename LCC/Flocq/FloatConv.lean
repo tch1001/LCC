@@ -8,44 +8,13 @@
 import LCC.Lib.Floats
 
 namespace LCC
-namespace Float32'
+namespace Flocq
 
-open Flocq
+/-! ### Generic exact-rounding facts (format-independent)
 
-private theorem bounded32_ranges (m : Pos) (e : Int)
-    (h : bounded 24 128 m e = true) :
-    m.digits2.toNat ≤ 24 ∧ -149 ≤ e ∧ e ≤ 104 := by
-  simp only [bounded, Bool.and_eq_true, decide_eq_true_eq,
-    canonical_mantissa, fexp, emin] at h
-  omega
-
-private theorem toNat_shiftl_nat (m : Pos) (n : Nat) :
-    (m.shiftl_nat n).toNat = m.toNat * 2 ^ n := by
-  induction n with
-  | zero => simp [Pos.shiftl_nat]
-  | succ n ih =>
-      simp only [Pos.shiftl_nat, Pos.toNat, ih, Nat.pow_succ]
-      simp only [Nat.mul_assoc, Nat.mul_comm]
-
-private theorem digits2_shiftl_nat (m : Pos) (n : Nat) :
-    (m.shiftl_nat n).digits2.toNat = m.digits2.toNat + n := by
-  induction n with
-  | zero => rfl
-  | succ n ih =>
-      simp only [Pos.shiftl_nat, Pos.digits2, Pos.toNat_succ]
-      rw [ih]
-      omega
-
-private theorem widened_bounded (m : Pos) (e : Int)
-    (h : bounded 24 128 m e = true) :
-    bounded 53 1024
-      (m.shiftl_nat (53 - m.digits2.toNat))
-      (e - (53 - m.digits2.toNat : Nat)) = true := by
-  obtain ⟨hd, hemin, hemax⟩ := bounded32_ranges m e h
-  have hdpos : 0 < m.digits2.toNat := Pos.toNat_pos _
-  simp only [bounded, Bool.and_eq_true, decide_eq_true_eq,
-    canonical_mantissa, fexp, emin, digits2_shiftl_nat]
-  constructor <;> omega
+These are generic over `{prec emax}` and are shared by the binary32/binary64
+conversion proofs below and by `X86/ConstpropOpproof` / `X86/SplitLongproof`.
+They live in `LCC.Flocq` next to `shr_fexp` / `binary_round_aux`. -/
 
 private theorem Zdigits2_pos (m : Pos) :
     Zdigits2 (m.toNat : Int) = (m.digits2.toNat : Int) := by
@@ -94,6 +63,47 @@ theorem binary_round_aux_exact {prec emax : Nat} (s : Bool)
     Bool.false_eq_true, if_false]
   rw [hshr]
   simp [hmpos, hmne, binary_fit_aux, hemax, Pos.ofNat2_toNat]
+
+end Flocq
+
+namespace Float32'
+
+open Flocq
+
+private theorem bounded32_ranges (m : Pos) (e : Int)
+    (h : bounded 24 128 m e = true) :
+    m.digits2.toNat ≤ 24 ∧ -149 ≤ e ∧ e ≤ 104 := by
+  simp only [bounded, Bool.and_eq_true, decide_eq_true_eq,
+    canonical_mantissa, fexp, emin] at h
+  omega
+
+private theorem toNat_shiftl_nat (m : Pos) (n : Nat) :
+    (m.shiftl_nat n).toNat = m.toNat * 2 ^ n := by
+  induction n with
+  | zero => simp [Pos.shiftl_nat]
+  | succ n ih =>
+      simp only [Pos.shiftl_nat, Pos.toNat, ih, Nat.pow_succ]
+      simp only [Nat.mul_assoc, Nat.mul_comm]
+
+private theorem digits2_shiftl_nat (m : Pos) (n : Nat) :
+    (m.shiftl_nat n).digits2.toNat = m.digits2.toNat + n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+      simp only [Pos.shiftl_nat, Pos.digits2, Pos.toNat_succ]
+      rw [ih]
+      omega
+
+private theorem widened_bounded (m : Pos) (e : Int)
+    (h : bounded 24 128 m e = true) :
+    bounded 53 1024
+      (m.shiftl_nat (53 - m.digits2.toNat))
+      (e - (53 - m.digits2.toNat : Nat)) = true := by
+  obtain ⟨hd, hemin, hemax⟩ := bounded32_ranges m e h
+  have hdpos : 0 < m.digits2.toNat := Pos.toNat_pos _
+  simp only [bounded, Bool.and_eq_true, decide_eq_true_eq,
+    canonical_mantissa, fexp, emin, digits2_shiftl_nat]
+  constructor <;> omega
 
 private theorem shl_align_fexp_widen (m : Pos) (e : Int)
     (h : bounded 24 128 m e = true) :

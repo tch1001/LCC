@@ -3665,33 +3665,6 @@ private theorem eval_shllimm64 (le : Letenv) (a : Expr) (n : Int32)
         · exact ⟨Val.shll x (.Vint n), hdefault, .lessdef_refl _⟩
 
 omit [ExternalCalls] [CompilerOptions] [SplitLong.HelperFunctions] in
-private def one_bits64 (n : Int64) : List Int32 :=
-  ((List.range I64.wordsize).filter fun bit => I64.testbit n bit).map
-    fun (bit : Nat) => I32.repr (bit : Int)
-
-omit [ExternalCalls] [CompilerOptions] [SplitLong.HelperFunctions] in
-private theorem one_bits64_range (n : Int64) (i : Int32)
-    (hi : i ∈ one_bits64 n) : I32.ltu i I64.iwordsize' = true := by
-  simp only [one_bits64, List.mem_map, List.mem_filter, List.mem_range] at hi
-  obtain ⟨j, ⟨hj, _⟩, rfl⟩ := hi
-  simp only [I32.ltu, BitVec.ult_eq_decide, decide_eq_true_eq]
-  have hj' : j < 64 := hj
-  have heq : (I32.repr (j : Int)).toNat = j := by
-    simp only [I32.repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
-    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj' (by decide))
-  rw [heq, show I64.iwordsize'.toNat = 64 by decide]
-  exact hj'
-
-omit [ExternalCalls] [CompilerOptions] [SplitLong.HelperFunctions] in
-/-- `Integers.v: Int64.one_bits'_decomp` — the generic bit-decomposition
-    argument now lives in `LCC/Lib/Integers.lean` as `I64.one_bits'_decomp`;
-    `one_bits64` is definitionally `I64.one_bits'`. -/
-private theorem one_bits64_decomp (n : Int64) :
-    (one_bits64 n).foldr
-      (fun i acc => I64.add (I64.shl' I64.one i) acc) I64.zero = n :=
-  I64.one_bits'_decomp n
-
-omit [ExternalCalls] [CompilerOptions] [SplitLong.HelperFunctions] in
 private theorem val_mull_shl_one (x : Val) (i : Int32)
     (hi : I32.ltu i I64.iwordsize' = true) :
     Val.mull x (.Vlong (I64.shl' I64.one i)) = Val.shll x (.Vint i) := by
@@ -3707,16 +3680,7 @@ private theorem eval_mullimm_base64 (le : Letenv) (n : Int64)
     ∃ v, EvalExpr ge sp e mem le (SelectLong.mullimm_base n a) v ∧
       Val.lessdef (Val.mull x (.Vlong n)) v := by
   unfold SelectLong.mullimm_base
-  change ∃ v, EvalExpr ge sp e mem le
-      (match one_bits64 n with
-      | [i] => SelectLong.shllimm a i
-      | [i, j] =>
-          .Elet a (SelectLong.addl
-            (SelectLong.shllimm (.Eletvar 0) i)
-            (SelectLong.shllimm (.Eletvar 0) j))
-      | _ => .Eop (.Omullimm n) (.Econs a .Enil)) v ∧
-    Val.lessdef (Val.mull x (.Vlong n)) v
-  generalize hbits : one_bits64 n = bits
+  generalize hbits : I64.one_bits' n = bits
   cases bits with
   | nil =>
       exact ⟨Val.mull x (.Vlong n),
@@ -3725,8 +3689,8 @@ private theorem eval_mullimm_base64 (le : Letenv) (n : Int64)
   | cons i rest =>
       cases rest with
       | nil =>
-          have hi := one_bits64_range n i (by simp [hbits])
-          have hdecomp := one_bits64_decomp n
+          have hi := I64.one_bits'_range n i (by simp [hbits])
+          have hdecomp := I64.one_bits'_decomp n
           rw [hbits] at hdecomp
           simp only [List.foldr_cons, List.foldr_nil, I64.add_zero] at hdecomp
           obtain ⟨v, hv, lv⟩ := eval_shllimm64 ge sp e mem le a i x ha
@@ -3736,9 +3700,9 @@ private theorem eval_mullimm_base64 (le : Letenv) (n : Int64)
       | cons j rest =>
           cases rest with
           | nil =>
-              have hi := one_bits64_range n i (by simp [hbits])
-              have hj := one_bits64_range n j (by simp [hbits])
-              have hdecomp := one_bits64_decomp n
+              have hi := I64.one_bits'_range n i (by simp [hbits])
+              have hj := I64.one_bits'_range n j (by simp [hbits])
+              have hdecomp := I64.one_bits'_decomp n
               rw [hbits] at hdecomp
               simp only [List.foldr_cons, List.foldr_nil, I64.add_zero] at hdecomp
               have hlet : EvalExpr ge sp e mem (x :: le) (.Eletvar 0) x :=

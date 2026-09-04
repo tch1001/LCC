@@ -18,12 +18,17 @@ program is an acceptable behavior of the C source.
 
 ## Status
 
-Over 200,000 lines of Lean and 4,800 theorem/lemma/remark declarations, with
-**zero `sorry` and zero custom axioms**.  All currently checked-in frontend
-and backend stages are wired through EOF ports into `LCC.lean`, including the
-top-level correctness theorem chain in `LCC.Driver.Compiler`:
-`transf_c_program_correct` and `separate_transf_c_program_correct`.
-The tree is at a commit-ready checkpoint.
+Over 280,000 lines of Lean (47k of them the generated parser tables) and
+more than 8,000 theorem/lemma declarations, with **zero `sorry`, zero
+custom axioms, zero `native_decide`/`bv_decide`**.  Every stage is wired into
+`LCC.lean`; the top-level theorems `LCC.Compiler.transf_c_program_correct`,
+`separate_transf_c_program_correct` and
+`LCC.Complements.transf_c_program_preservation` depend only on
+`propext`, `Classical.choice`, `Quot.sound` (checked with `#print axioms`).
+The verified C parser (`cparser/Parser.v`, menhir-generated) is built and its
+`translation_unit_file_correct`/`_complete` theorems are proved; the Flocq
+real-number theory behind IEEE arithmetic (`Bplus_correct` & co.) and all of
+`lib/IEEE754_extra.v` are ported on top of Mathlib's reals.
 
 | Lean module | CompCert source | Contents |
 |---|---|---|
@@ -51,11 +56,32 @@ The tree is at a commit-ready checkpoint.
 | `LCC.X86.*proof`, `Asm`, `Asmgen` | corresponding x86/backend files | Smart-constructor correctness, complete x86 assembly semantics and generation, plus the Mach-to-Asm simulation through `transf_program_correct` |
 | `LCC.Cfrontend.Ctypes`, `Cop`, `Csyntax`, `Csem`, `Cstrategy`, `Cexec`, `Ctyping` | corresponding `cfrontend/*.v` | C type/layout and operator theory, nondeterministic/strategy/executable semantics, big-step soundness, and source typing/preservation |
 | `LCC.Cfrontend.Initializers*`, `Clight*`, `Csharpminor`, `Cshmgen`, `Cminorgen*` | corresponding frontend files | Initializer translation, Clight/Csharpminor languages, executable lowering passes, and completed Cminor-generation correctness |
-| `LCC.Driver.Compiler` | `driver/Compiler.v` | Full executable whole-compiler pipeline, relational pass composition, `transf_c_program_match`, and complete top-level theorems `transf_c_program_correct` and `separate_transf_c_program_correct` |
+| `LCC.Driver.Compiler`, `Complements` | `driver/Compiler.v`, `driver/Complements.v` | Full executable whole-compiler pipeline, relational pass composition, `transf_c_program_match`, the top-level theorems `transf_c_program_correct` / `separate_transf_c_program_correct`, and the behaviour-level `transf_c_program_preservation` |
+| `LCC.Flocq.Reals.*` | `flocq/Core/*.v`, `Calc/*.v`, `Prop/Round_odd.v` | The real-valued Flocq theory over Mathlib's `ℝ`: Raux, Defs, Round_pred, Float_prop, Generic_fmt, FLT (incl. FIX/FLX), Digits, Ulp, Round_NE, Bracket, Operations, CalcRound/CalcDiv/CalcSqrt, Round_odd |
+| `LCC.Flocq.Reals.BSN`, `BSN_Arith`, `BSN_DivSqrt`, `BSN_Compare` | `flocq/IEEE754/BinarySingleNaN.v` (+ `Binary.v`) | `B2R`, `generic_format_B2R`, `binary_round_aux_correct`, `binary_normalize_correct`, and `Bplus/Bminus/Bmult/Bdiv/Bsqrt/Bfma/Bcompare_correct` against the computable kernel |
+| `LCC.Lib.IEEE754_extra*` | `lib/IEEE754_extra.v` | Kernel half (Mathlib-free) plus the real-valued half: `integer_representable`, `BofZ_*`, `ZofB_*`, `Bconv_*`, `Bexact_inverse_correct`, `Bparse_correct`, `BofZ_round_odd` — 100 % of the file |
+| `LCC.MenhirLib.*` | `MenhirLib/*.v` | Alphabet, FSetAVL, Grammar, Automaton, the safety/completeness validators with soundness, the LR(1) interpreter with `parse_correct`/`parse_complete`/`unambiguity` |
+| `LCC.Cparser.Cabs`, `Parser*` | `cparser/Cabs.v`, `cparser/Parser.v` | C abstract syntax and the generated LR(1) parser: tables (`Parser_tables1..7`), one kernel-checked module per validator conjunct (`Parser_v_*`), and `translation_unit_file` with its correctness and completeness theorems |
+| `LCC.Export.*` | `export/*.v` | `Ctypesdefs`, `Csyntaxdefs`, `Clightdefs` |
 
-Design notes live in `docs/`. Current checkpoint is final frontend/driver
-integration at this stage; next work is parser/external-tooling integration and
-release packaging.
+Design notes live in `docs/`; the per-wave engineering notes in
+`docs/progress/`; the handover protocol in `PROGRESS.md`.
+
+### Coverage: CompCert `.v` files with no same-named Lean module
+
+| `.v` | where it went |
+|---|---|
+| `common/Memtype.v` | merged into `LCC/Common/Memory.lean` |
+| `backend/Asmgenproof0.v` | merged into `LCC/X86/Asmgenproof.lean` |
+| `x86_64/Archi.v` | `Archi` namespace in `LCC/Common/AST.lean` (+ `Lib/Floats.lean`); TODO(archi) to split out |
+| `x86/extractionMachdep.v` | extraction directives only — nothing to port |
+| `flocq/Core/Core.v` | re-export file — nothing to port |
+| `flocq/Core/FIX.v`, `FLX.v` | inside `LCC/Flocq/Reals/FLT.lean` |
+| `flocq/Core/FTZ.v`, `Calc/Plus.v`, `Prop/{Div_sqrt,Mult,Plus}_error.v`, `Double_rounding.v` | unused by CompCert and by the Flocq files it uses — not ported |
+| `flocq/Calc/Div.v`, `Sqrt.v` | `LCC/Flocq/Reals/CalcDiv.lean`, `CalcSqrt.lean` |
+| `flocq/IEEE754/BinarySingleNaN.v` | `LCC/Flocq/Reals/BSN*.lean` (the computable kernel is `LCC/Flocq/Binary.lean` + `Round.lean`) |
+| `flocq/Prop/Relative.v` | its one use (`relative_error_FLT_ex` in `Bsqrt_correct_aux`) was replaced by a direct bound — not ported |
+| `flocq/Prop/Sterbenz.v` | its one use (`ZofB_minus`) has a private `sterbenz_aux` in `IEEE754_extra_reals2.lean` — not ported as a file |
 
 ## Building
 
@@ -79,11 +105,12 @@ not a reason.
 3. **One pass end-to-end** — completed for Cminorgen, RTLgen, and the backend optimization passes
 4. **Frontend** (Csem → Clight → C#minor → Cminor) and **backend** (RTL → … → Asm) passes — all currently integrated stages are complete in-tree
 5. **Driver** — executable pass composition and full `transf_c_program_correct` chain complete
-6. Extraction analogue: LCC is *written in* Lean, so the compiler executes directly (`lake exe`) — no extraction step needed, but the unverified glue (parser, assembler output) still needs building
+6. **Flocq reals + verified parser** — done (2026-08/09): Flocq's real-valued theory over Mathlib, `IEEE754_extra.v` complete, MenhirLib + the generated C parser kernel-checked
+7. Extraction analogue: LCC is *written in* Lean, so the compiler executes directly (`lake exe`) — no extraction step needed, but the unverified glue (lexer/pre-parser feeding `translation_unit_file`, assembler output) still needs building
 
-Open design questions tracked in `docs/`:
-- **Floating point**: port Flocq's 31k lines vs. build on an existing Lean IEEE-754 library (see `docs/flocq-strategy.md`)
-- **Parser**: CompCert uses the verified Menhir LR(1) validator (`MenhirLib/`); Lean has no equivalent — trust a parser initially, port the validator later
+Resolved design questions (history in `docs/`):
+- **Floating point**: computable kernel first, then Flocq's real theory over Mathlib (allowed by user decision 2026-08-23; `docs/flocq-strategy.md`, `docs/progress/Flocq-*.md`)
+- **Parser**: MenhirLib ported in full; the generated automaton is validated by kernel reduction, one process per validator conjunct (`docs/progress/Parser-translation.md`)
 - **License**: CompCert is dual-licensed (INRIA non-commercial / AbsInt commercial); most of `lib/` and `common/` carry LGPL/dual headers — resolve before any public release
 
 ## Conventions

@@ -278,15 +278,9 @@ def subl (e₁ e₂ : Expr) : Expr :=
 
 /-! ## Multiplication and division bases -/
 
-/-- Local exact port of the currently missing `I64.one_bits'`: the increasing
-    list of set-bit positions, represented as 32-bit shift amounts. -/
-private def one_bits' (n : Int64) : List Int32 :=
-  ((List.range I64.wordsize).filter fun bit => I64.testbit n bit).map
-    fun (bit : Nat) => I32.repr (bit : Int)
-
 /-- `SelectLong.mullimm_base`. -/
 def mullimm_base [SplitLong.HelperFunctions] (n : Int64) (e : Expr) : Expr :=
-  match one_bits' n with
+  match I64.one_bits' n with
   | [i] => shllimm e i
   | [i, j] =>
       .Elet e (addl (shllimm (.Eletvar 0) i) (shllimm (.Eletvar 0) j))

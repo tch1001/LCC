@@ -221,7 +221,7 @@ private theorem of_int_two : of_int (I32.repr 2) = two := by
       if_pos (by decide : (0 : Int) < 2), hofNat]
     unfold binary_round
     rw [halign]
-    exact Float32'.binary_round_aux_exact false twoMant (-51) twoMant_bounded
+    exact Flocq.binary_round_aux_exact false twoMant (-51) twoMant_bounded
   show BinaryFloat.BofZ (I32.signed (I32.repr 2)) = two
   rw [show I32.signed (I32.repr 2) = 2 from by decide]
   unfold BinaryFloat.BofZ BinaryFloat.binary_normalize

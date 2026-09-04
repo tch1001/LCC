@@ -18,7 +18,9 @@ The shared conversion layer currently exposes the unsigned 32-bit instance of
 CompCert's `Float32.to_intu_double`.  The two split-long constructors need the
 same exact-widening fact at signed and unsigned 64-bit bounds.  The following
 private lemmas prove the format-independent core constructively: widening a
-finite binary32 value leaves `ZofB` unchanged. -/
+finite binary32 value leaves `ZofB` unchanged.  The generic exact-rounding
+facts (`Flocq.shr_fexp_exact`, `Flocq.binary_round_aux_exact`) are the shared
+ones from `LCC/Flocq/FloatConv.lean`. -/
 
 private theorem float32_bounded_ranges (m : Pos) (e : Int)
     (h : bounded 24 128 m e = true) :
@@ -54,47 +56,6 @@ private theorem float32_widened_bounded (m : Pos) (e : Int)
   simp only [bounded, Bool.and_eq_true, decide_eq_true_eq,
     canonical_mantissa, fexp, emin, pos_digits2_shiftl_nat]
   constructor <;> omega
-
-private theorem Zdigits2_pos (m : Pos) :
-    Zdigits2 (m.toNat : Int) = (m.digits2.toNat : Int) := by
-  have hm : (m.toNat : Int) ≠ 0 := by
-    have := Pos.toNat_pos m
-    omega
-  unfold Zdigits2
-  rw [if_neg hm]
-  change ((Pos.ofNat2 m.toNat).digits2.toNat : Int) = _
-  rw [Pos.ofNat2_toNat]
-
-private theorem shr_fexp_exact {prec emax : Nat} (m : Pos) (e : Int)
-    (h : bounded prec emax m e = true) :
-    shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
-      (⟨(m.toNat : Int), false, false⟩, e) := by
-  have hb : canonical_mantissa prec emax m e = true ∧
-      decide (e ≤ (emax : Int) - (prec : Int)) = true := by
-    simpa only [bounded, Bool.and_eq_true] using h
-  have hcan : fexp prec emax ((m.digits2.toNat : Int) + e) = e := by
-    simpa only [canonical_mantissa, decide_eq_true_eq] using hb.1
-  simp [shr_fexp, Zdigits2_pos, hcan, Flocq.shr, shr_record_of_loc]
-
-private theorem binary_round_aux_exact {prec emax : Nat} (s : Bool)
-    (m : Pos) (e : Int) (h : bounded prec emax m e = true) :
-    binary_round_aux prec emax .mode_NE s (m.toNat : Int) e .loc_Exact =
-      .S754_finite s m e := by
-  have hmpos : 0 < m.toNat := Pos.toNat_pos m
-  have hmne : m.toNat ≠ 0 := Nat.ne_of_gt hmpos
-  have hb : canonical_mantissa prec emax m e = true ∧
-      decide (e ≤ (emax : Int) - (prec : Int)) = true := by
-    simpa only [bounded, Bool.and_eq_true] using h
-  have hemax : e ≤ (emax : Int) - (prec : Int) := by
-    simpa only [decide_eq_true_eq] using hb.2
-  have hshr : shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
-      (⟨(m.toNat : Int), false, false⟩, e) := shr_fexp_exact m e h
-  unfold binary_round_aux
-  rw [hshr]
-  simp only [choice_mode, round_N, cond_incr, loc_of_shr_record,
-    Bool.false_eq_true, if_false]
-  rw [hshr]
-  simp [hmpos, hmne, binary_fit_aux, hemax, Pos.ofNat2_toNat]
 
 private theorem shl_align_fexp_widen (m : Pos) (e : Int)
     (h : bounded 24 128 m e = true) :
@@ -140,7 +101,7 @@ private theorem spec_binary_normalize_widen (s : Bool) (m : Pos) (e : Int)
         (e - (53 - m.digits2.toNat : Nat)) := by
     unfold binary_round
     rw [shl_align_fexp_widen m e h]
-    exact binary_round_aux_exact sign _ _ (float32_widened_bounded m e h)
+    exact Flocq.binary_round_aux_exact sign _ _ (float32_widened_bounded m e h)
   cases s with
   | false =>
       unfold Flocq.binary_normalize cond_Zopp
