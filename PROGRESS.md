@@ -20,8 +20,9 @@ genuinely disjoint.
 
 1. When wave agents finish: `~/.elan/bin/lake build` (full), fix small
    integration issues directly (bigger breakage → dedicated fix-agent).
-2. Audit: `grep -rn "sorry\|^axiom" LCC/` must stay empty (axioms allowed ONLY
-   if quarantined per docs/flocq-strategy.md and user-visible).
+2. Audit: `grep -rn "sorry\|^axiom\|native_decide\|bv_decide" LCC/` must stay
+   empty, and `#print axioms LCC.Compiler.transf_c_program_correct` must list
+   only `propext, Classical.choice, Quot.sound`.
 3. Update the status table below + README table; `git add -A && git commit`
    (message: wave summary; keep the Co-Authored-By/Claude-Session trailer
    convention from `git log`).
@@ -32,11 +33,17 @@ genuinely disjoint.
 
 ## Agent prompt boilerplate (include in every spawn)
 
-- Project: /home/degen2/lcc/lean-c-compiler, Lean 4.32.1, lake, core Lean only
-  (no Mathlib). Coq source of truth: /home/degen2/lcc.
+- Project: /home/degen2/lcc/lean-c-compiler, Lean 4.32.1, lake. Coq source of
+  truth: /home/degen2/lcc. Mathlib (v4.32.1) is a dependency since 2026-08-23
+  (user decision) and may be imported by `LCC/Flocq/Reals/*` and other
+  reals-side files; the computable kernel files (`LCC/Flocq/Binary.lean`,
+  `Round.lean`, `Bits.lean`, `Lib/IEEE754_extra.lean`, `Lib/Floats.lean`) and the
+  compiler proper stay Mathlib-free.
 - Style: namespace LCC, CompCert names kept, every def/theorem doc-commented
   with its .v counterpart, Coq Z→Lean Int. Read 2–3 existing modules first.
-- NO `sorry`, NO axioms: fully prove or drop with `-- TODO(<topic>)` comment.
+- NO `sorry`, NO axioms, NO `native_decide`, NO `bv_decide`: fully prove or drop
+  with `-- TODO(<topic>)` comment. Acceptance test is `#print axioms` on the
+  main theorems: only `[propext, Classical.choice, Quot.sound]`.
 - Build own module: `~/.elan/bin/lake build LCC.<Module>`; on lake lock
   contention (parallel agents) sleep a few seconds and retry. Iterate to green.
 - Edit ONLY your assigned file(s) + your import line in LCC.lean (re-read
@@ -253,3 +260,91 @@ files; salvage worked — brief the resumption with exact per-file state.)
 Gotchas recorded this wave: `cases` fails on the coinductive `Forever*` predicates
 unless `step`/`ge` are free variables (use the `foreverSilent_inv` helpers);
 `by_contra`/`push_neg` are Mathlib — use `Classical.byContradiction`.
+
+### Waves 2026-08-29/30 — Flocq reals + MenhirLib complete (all committed)
+Per-wave detail is in docs/progress/*.md (file named in parentheses):
+- Flocq Digits + kernel digit bridge `Zdigits2_Zdigits` (Flocq-Digits.md).
+- Flocq Ulp 100% and Round_NE 100%, incl. the Rnd_NG half of Round_pred
+  (Flocq-Ulp-RoundNE.md).
+- Flocq Calc layer complete: Bracket, Operations, CalcRound, CalcDiv, CalcSqrt
+  (Flocq-Calc.md; the file also lists the bridges promised to the B2R wave).
+- MenhirLib complete: Interpreter, Interpreter_correct, Interpreter_complete,
+  Main incl. `parse_complete` + `unambiguity` (MenhirLib-interpreter.md,
+  MenhirLib-complete.md).
+- B2R wave 1: `LCC/Flocq/Reals/BSN.lean` — SF2R/B2R, generic_format_B2R,
+  shr_truncate, binary_round_aux_correct, binary_round_correct,
+  binary_normalize_correct, BofZ_correct (Flocq-BSN.md §4 = frontier).
+- Coverage note: `flocq/Prop/*` (Sterbenz, Relative, …) are only used by
+  Flocq-internal proofs that LCC re-derives differently; FIX/FLX live in
+  FLT.lean; Calc/Div,Sqrt are CalcDiv/CalcSqrt; BinarySingleNaN is BSN.lean.
+
+### Wave 2026-08-30/09-04 — the generated C parser (Parser-translation.md)
+`tools/translate_parser.py` translates the 40,866-line menhir-generated
+`cparser/Parser.v` into `LCC/Cparser/Parser_tables1..7.lean` (47k lines, all
+green in <1 min total) and `LCC/Cparser/Parser.lean` (automaton, 13 validator
+conjuncts each closed by `decide +kernel` — ordinary kernel reduction, no
+axioms — `translation_unit_file` + correctness/completeness theorems).
+Representation change that made it feasible: `noninitstate := Fin 664`, all
+state-keyed tables as balanced `if n < k` trees, state sets as bitmasks
+(rationale + measurements in the doc). Cabs.lean `Tenum` fixed to Coq's
+left-nested product. The agent died before building Parser.lean; the
+orchestrator is running that build now (2026-09-04) — expected ~10–15 min,
+~16 GB peak. `Parser.v` is the last `.v` file of cparser/; the lexer and
+Elab are OCaml (unverified) in CompCert too.
+
+### Wave 2026-09-04/05 — COMPLETE: BSN arithmetic, IEEE754_extra reals, Round_odd, verified C parser
+All landed, full build green (1,723 jobs), repo scan for
+`sorry|axiom|native_decide|bv_decide` empty, and (orchestrator-verified)
+`transf_c_program_correct`, `separate_transf_c_program_correct`,
+`transf_c_program_preservation` at `[propext, Classical.choice, Quot.sound]`.
+
+- `LCC/Flocq/Reals/BSN_Arith.lean` (956 ln): shr_limit, Bmult_correct(_aux),
+  Fplus_naive_correct, sign_plus_overflow, Bplus_correct, Bminus_correct,
+  Bplus/Bmult_commut. Nothing dropped. (Flocq-BSN-Arith.md)
+- `BSN_DivSqrt.lean` (520 ln): Bdiv_correct(_aux), Bsqrt_correct(_aux); the
+  shared SF2B-transport lemmas (is_nan/is_finite/Bsign/B2SF_SF2B,
+  B2R_build_nan, B2SF_of_is_nan) live HERE — Arith and Compare import it.
+  Coq's use of Prop/Relative.v was replaced by a direct bound. (…-DivSqrt.md)
+- `BSN_Compare.lean` (734 ln): B2R_Bopp/Babs, Bcompare_correct, Beqb/Bltb/
+  Bleb_correct, Bfma_correct, Bone, Bmax_float, Bnormfr_mantissa. Unported
+  on purpose (CompCert never uses them): Bnearbyint, Btrunc, Bldexp, Bfrexp,
+  Bulp, Bsucc, Bpred. (…-Compare.md)
+- `LCC/Lib/IEEE754_extra_reals.lean` (1,110 ln, 38 decls) +
+  `IEEE754_extra_reals2.lean` (655 ln, 9 CompCert decls): every dropped
+  IEEE754_extra declaration except the Round_odd family. (IEEE754_extra-reals*.md)
+- `LCC/Flocq/Reals/Round_odd.lean` (907 ln, all 40 decls of Prop/Round_odd.v)
+  + `LCC/Lib/IEEE754_extra_odd.lean` (round_odd_flt/fix, Zrnd_odd_int' — the
+  prime because Flocq's own Zrnd_odd_int is a different lemma — and
+  BofZ_round_odd). **IEEE754_extra.v is now 100 % ported.** (Flocq-Round_odd.md)
+- **The verified C parser is built.** Parser-translation.md has the full
+  story: the single-module design was OOM-killed at 58 GB; now one module per
+  validator conjunct (`Parser_v_*.lean`), and `is_non_terminal_closed` alone
+  needed a further state-range split (16 chunks, `Validator_complete_split.lean`
+  provides the `forallb_items`/`&&` factoring and the glue theorem). Per-chunk
+  cost 1.3–1.8 min, 13–19 GB. `parser_safe`/`translation_unit_file_correct`:
+  `[propext, Quot.sound]`; `parser_complete`/`_complete`: standard three.
+  `import LCC.Cparser.Parser` is in LCC.lean. Emitter: `tools/translate_parser.py`.
+  **Never build the parser closure with default `lake` parallelism** — two
+  heavy modules at a time is the limit on 62 GB (drivers in the doc).
+- In flight at commit time: `LCC/Lib/Floats_reals.lean` (real-valued half of
+  lib/Floats.v; agent fixing 5 build errors; NOT wired into LCC.lean yet).
+
+Wave lessons: (1) agents die at session limits mid-file — always build the
+orphaned file yourself first; twice the file was already green or one fix
+away. (2) Sibling agents duplicate helper lemmas (SF2B transport, B2R_of_is_nan)
+and only the root build catches it — dedupe toward one owner file.
+(3) `decide +kernel` memory is per-process, not per-declaration: split modules.
+
+### Queue for the next wave
+1. Land `Floats_reals.lean` (wire + verify), then close its
+   `TODO(floats-wave4)` items with `IEEE754_extra_odd` (int_round_odd_plus,
+   of_long_round_odd) and reals2.
+2. Leftover `TODO(flocq-reals)` markers in Raux/Round_pred/Float_prop/
+   Generic_fmt/FLT — check which are now dead (Ulp/Round_NE landed) and
+   port or delete the markers.
+3. A cleanup pass: `Float32'`-namespaced FloatConv lemmas (rehome),
+   `SelectLong.lean:283` private one_bits' → I64.one_bits'.
+4. Lexer / pre-parser to feed `translation_unit_file` (OCaml-only in CompCert;
+   lowest priority, unverified there too).
+5. Final coverage audit .v ↔ .lean (script the basename diff, explain each
+   merged/absent file in README).

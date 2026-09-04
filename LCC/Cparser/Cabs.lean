@@ -81,7 +81,7 @@ inductive typeSpecifier : Type where
       (fields : Option (List field_group)) (attrs : List attribute')
   /-- `Tenum`. -/
   | Tenum (id : Option string)
-      (items : Option (List (string × Option expression × loc)))
+      (items : Option (List ((string × Option expression) × loc)))
       (attrs : List attribute')
 
 /-- `Cabs.storage`. -/
