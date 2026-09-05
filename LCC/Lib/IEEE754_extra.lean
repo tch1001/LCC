@@ -24,7 +24,9 @@
   * `pos_pow`/`Bparse` (decimal/hex literal parsing) as computable functions.
 
   Everything that mentions `B2R`, `round`, `generic_format` or `Ztrunc` is
-  listed as an explicit `-- TODO(flocq-reals)` below rather than being stated
+  listed as an explicit `-- PORTED(...)` note below (they were TODO markers until
+  `LCC/Lib/IEEE754_extra_reals.lean`, `_reals2.lean` and `_odd.lean` proved
+  every one of them) rather than being stated
   and left unproved.  Nothing in this module uses a proof escape: every
   declaration below is fully proved by the kernel.
 
@@ -78,7 +80,7 @@ theorem is_finite_of_is_finite_pos0 (f : BinaryFloat prec emax)
     (h : f.is_finite_pos0 = true) : f.is_finite = true := by
   cases f <;> first | rfl | exact Bool.noConfusion h
 
--- TODO(flocq-reals): `IEEE754_extra.Bsign_pos0`
+-- PORTED(IEEE754_extra_reals.lean): `IEEE754_extra.Bsign_pos0`
 --   (`is_finite_pos0 x = true → Bsign x = Rlt_bool (B2R x) 0`) and
 --   `IEEE754_extra.B2R_inj_pos0` both quantify over `B2R : binary_float → R`
 --   and use `B2R_Bsign_inj`.  There is no real-number layer in LCC
@@ -97,7 +99,7 @@ end BinaryFloat
   `IEEE754_extra.BofZ` itself is `LCC/Flocq/Round.lean`'s
   `BinaryFloat.binary_normalize mode_NE n 0 false`.
 
-  TODO(flocq-reals): `integer_representable` is defined as
+  PORTED(IEEE754_extra_reals.lean): `integer_representable` is defined as
   `Z.abs n ≤ 2^emax - 2^(emax-prec) ∧ generic_format radix2 fexp (IZR n)`;
   its second conjunct is a real-number predicate, so the definition and the
   whole family that depends on it is out of reach:
@@ -336,7 +338,7 @@ theorem int_round_odd_bits (x y : Int) (p : Nat)
 
   The definitions are in `LCC/Flocq/Round.lean`.
 
-  TODO(flocq-reals): `ZofB_correct` (`ZofB f = if is_finite f then
+  PORTED(IEEE754_extra_reals.lean): `ZofB_correct` (`ZofB f = if is_finite f then
   Some (Ztrunc (B2R f)) else None`) and everything derived from it —
   `Ztrunc_range_pos`, `Ztrunc_range_zero`, `ZofB_range_pos`, `ZofB_range_neg`,
   `ZofB_range_zero`, `ZofB_range_nonneg`, `ZofBofZ_exact`, `Zfloor_minus`,
@@ -433,7 +435,7 @@ theorem Bmult_commut
   unfold Bmult
   rw [hnan, SFmul_comm]
 
--- TODO(flocq-reals): `IEEE754_extra.Bmult2_Bplus` (`x + x = x * 2`) is proved
+-- PORTED(IEEE754_extra_reals2.lean): `IEEE754_extra.Bmult2_Bplus` (`x + x = x * 2`) is proved
 -- from `Bmult_correct`/`Bplus_correct` and `B2R_Bsign_inj`; all three are
 -- real-valued statements of Flocq's `Binary.v` that LCC does not have.
 
@@ -526,7 +528,7 @@ theorem Bexact_inverse_total (hprec : 0 < prec) (s : Bool) (e : Int)
     argument and the result are finite and nonzero, and they have the same
     sign.  The two remaining conjuncts of the Coq statement
     (`B2R f' = / B2R f` and `B2R f ≠ 0`) are real-valued.
-    TODO(flocq-reals): complete once a `B2R` layer exists. -/
+    PORTED(IEEE754_extra_reals.lean): complete once a `B2R` layer exists. -/
 theorem Bexact_inverse_correct_finite_sign (f f' : BinaryFloat prec emax)
     (h : Bexact_inverse f = some f') :
     f.is_finite_strict = true ∧ f'.is_finite_strict = true ∧
@@ -547,7 +549,7 @@ theorem Bexact_inverse_correct_finite_sign (f f' : BinaryFloat prec emax)
       · rw [dif_neg hbd] at h; simp at h
     · rw [if_neg hm] at h; simp at h
 
--- TODO(flocq-reals): `IEEE754_extra.Bdiv_mult_inverse`
+-- PORTED(IEEE754_extra_reals2.lean): `IEEE754_extra.Bdiv_mult_inverse`
 -- (`Bdiv x y = Bmult x z` when `Bexact_inverse y = Some z`) is proved from
 -- `Bdiv_correct`/`Bmult_correct` plus `B2R_Bsign_inj`: real-valued.
 
@@ -606,7 +608,7 @@ def Bparse (base m : Pos) (e : Int) : BinaryFloat prec emax :=
       BSN2B' (SFdiv prec emax .mode_NE (.S754_finite false m 0)
         (.S754_finite false (pos_pow base (Pos.ofNat2 (-e).toNat)) 0))
 
--- TODO(flocq-reals): `IEEE754_extra.Bparse_correct` and its auxiliaries
+-- PORTED(IEEE754_extra_reals.lean): `IEEE754_extra.Bparse_correct` and its auxiliaries
 -- `Zpower_log`, `bpow_log_pos`, `bpow_log_neg`, `round_integer_overflow`,
 -- `round_NE_underflows`, `round_integer_underflow` are all statements about
 -- `round radix2 fexp` on reals.
@@ -617,7 +619,7 @@ end BinaryFloat
 
   `IEEE754_extra.Bconv` is defined in `LCC/Flocq/Round.lean`.
 
-  TODO(flocq-reals): `Bconv_correct`, `Bconv_widen_exact`, `Bconv_BofZ`,
+  PORTED(IEEE754_extra_reals.lean): `Bconv_correct`, `Bconv_widen_exact`, `Bconv_BofZ`,
   `ZofB_Bconv`, `ZofB_range_Bconv`, `Bcompare_Bconv_widen` and
   `Bconv_narrow_widen` are all stated with `B2R`/`round`.  The two instances
   CompCert's x86 selection proof actually needs are proved constructively, at

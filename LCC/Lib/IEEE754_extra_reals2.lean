@@ -2,7 +2,7 @@
   LCC — Lean C Compiler
   Port of the last arithmetic-dependent declarations of CompCert
   `lib/IEEE754_extra.v`: everything that `LCC/Lib/IEEE754_extra_reals.lean`
-  (wave 2) had to leave as `-- TODO(flocq-reals-wave3)` because its Coq proof
+  (wave 2) had to leave as TODO markers (now `PORTED(...)` notes) because its Coq proof
   quotes `Bplus_correct` / `Bminus_correct` / `Bmult_correct` /
   `Bdiv_correct` / `Bcompare_correct`.
 

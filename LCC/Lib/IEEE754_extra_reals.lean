@@ -2,7 +2,7 @@
   LCC — Lean C Compiler
   Port of the *real-valued* half of CompCert `lib/IEEE754_extra.v`:
   everything that `LCC/Lib/IEEE754_extra.lean` (the Mathlib-free kernel file)
-  had to leave as `-- TODO(flocq-reals)` because it mentions `B2R`, `round`,
+  had to leave as TODO markers because it mentions `B2R`, `round`,
   `generic_format` or `Ztrunc`.
 
   Source of truth: /home/degen2/lcc/lib/IEEE754_extra.v (CompCert a354849),
@@ -22,7 +22,8 @@
   (`BSN_Arith`, `BSN_DivSqrt`, `BSN_Compare`): every CompCert lemma whose Coq
   proof quotes `Bplus_correct`/`Bminus_correct`/`Bmult_correct`/
   `Bdiv_correct`/`Bcompare_correct` is left as a
-  `-- TODO(flocq-reals-wave3)` comment at the place where it belongs.
+  `-- PORTED(IEEE754_extra_reals2.lean)` note at the place where it belongs
+  (a TODO until `IEEE754_extra_reals2.lean` landed).
   The one exception is `Bparse_correct`, whose Coq proof uses the *auxiliary*
   `Bdiv_correct_aux` (the `SFdiv_core_binary` + `binary_round_aux` core, not
   `Bdiv` itself): a private copy `SFdiv_core_round_correct` is proved here
@@ -336,14 +337,14 @@ theorem BofZ_finite_equal [PrecGt0 prec] [PrecLtEmax prec emax] (x y : Int)
     BofZ (prec := prec) (emax := emax) x = BofZ y :=
   B2R_inj_pos0 _ _ (BofZ_finite_pos0 x hx) (BofZ_finite_pos0 y hy) h
 
--- TODO(flocq-reals-wave3): `IEEE754_extra.BofZ_plus` (IEEE754_extra.v:300),
+-- PORTED(IEEE754_extra_reals2.lean): `IEEE754_extra.BofZ_plus` (IEEE754_extra.v:300),
 -- `BofZ_minus` (:331), `BofZ_mult` (:365), `BofZ_mult_2p` (:412) are proved from
 -- `Bplus_correct`/`Bminus_correct`/`Bmult_correct` (wave 2, `BSN_Arith.lean`) +
 -- `BofZ_representable`/`BofZ_correct` + `B2R_Bsign_inj`; port them once
 -- `BSN_Arith.lean` lands (their statements are direct: `Bplus nan mode_NE
 -- (BofZ p) (BofZ q) = BofZ (p + q)` under `integer_representable p/q`).
 
--- TODO(flocq-reals): `IEEE754_extra.round_odd_flt` (:492), `round_odd_fix`
+-- PORTED(IEEE754_extra_odd.lean): `IEEE754_extra.round_odd_flt` (:492), `round_odd_fix`
 -- (:507), `Zrnd_odd_int` (:546), `BofZ_round_odd` (:610) need Flocq's
 -- `Round_odd.v` (`Zrnd_odd`, `valid_rnd_odd`, `round_N_odd`), which has no
 -- LCC port yet (`LCC/Flocq/Reals/` has no `Round_odd.lean`).
@@ -491,7 +492,7 @@ theorem ZofBofZ_exact [PrecGt0 prec] [PrecLtEmax prec emax] (n : Int)
 theorem Zfloor_minus (x : ℝ) (n : Int) : Zfloor (x - (n : ℝ)) = Zfloor x - n :=
   Int.floor_sub_intCast x n
 
--- TODO(flocq-reals-wave3): `IEEE754_extra.ZofB_minus` (IEEE754_extra.v:797) and
+-- PORTED(IEEE754_extra_reals2.lean): `IEEE754_extra.ZofB_minus` (IEEE754_extra.v:797) and
 -- `ZofB_range_minus` (:842) need `Bminus_correct` (wave 2, `BSN_Arith.lean`)
 -- and `Sterbenz.sterbenz_aux`; everything else they use (`ZofB_range_nonneg`,
 -- `integer_representable_n`, `BofZ_exact`, `Zfloor_minus`, `Ztrunc_floor`,
@@ -556,7 +557,7 @@ theorem Bexact_inverse_correct [PrecGt0 prec] (f f' : BinaryFloat prec emax)
         · rw [dif_neg hbd] at h; simp at h
       · rw [if_neg hm] at h; simp at h
 
--- TODO(flocq-reals-wave3): `IEEE754_extra.Bdiv_mult_inverse` (IEEE754_extra.v:1037)
+-- PORTED(IEEE754_extra_reals2.lean): `IEEE754_extra.Bdiv_mult_inverse` (IEEE754_extra.v:1037)
 -- needs `Bdiv_correct` (wave 2, `BSN_DivSqrt.lean`) and `Bmult_correct`
 -- (`BSN_Arith.lean`); `IEEE754_extra.Bmult2_Bplus` (:919) needs
 -- `Bplus_correct` + `Bmult_correct`.  Both then close with `B2R_Bsign_inj`
@@ -678,7 +679,7 @@ theorem ZofB_range_Bconv {prec1 emax1 prec2 emax2 : Nat} [PrecGt0 prec1] [PrecGt
   obtain ⟨A, B, C⟩ := ZofB_range_inversion f min1 max1 n h
   exact ZofB_range_intro _ _ _ _ (ZofB_Bconv hprec hemax conv_nan m f n C) (by omega) (by omega)
 
--- TODO(flocq-reals-wave3): `IEEE754_extra.Bcompare_Bconv_widen` (IEEE754_extra.v:1430)
+-- PORTED(IEEE754_extra_reals2.lean): `IEEE754_extra.Bcompare_Bconv_widen` (IEEE754_extra.v:1430)
 -- needs `Bcompare_correct` (wave 2, `BSN_Compare.lean`); its finite case is
 -- `Bconv_widen_exact` (above) + `Bcompare_correct` twice, the rest is a
 -- structural case analysis on the NaN handlers.
