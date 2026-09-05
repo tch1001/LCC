@@ -17,15 +17,27 @@
   - Coq section variables (`beta`, `emin`, `prec`) are explicit arguments;
     `Prec_gt_0` stays a class, used as an instance-implicit.
 
-  Dropped (with reasons):
-  - Everything mentioning `ulp`, `succ`, `pred`, `negligible_exp`
-    (`ulp_FLX_*`, `succ_FLX_*`, `pred_FLX_exact_shift`, `negligible_exp_FLX`,
-    `ulp_FLT_*`, `succ_FLT_*`, `pred_FLT_exact_shift`, `ulp_FLT_pred_pos`,
-    `negligible_exp_FLT`, `ulp_FIX`)
-    -- TODO(flocq-reals): Ulp.v is the next wave; port these with it.
-  - `exists_NE_FLX`, `exists_NE_FLT`, `exists_NE_FIX`
-    -- TODO(flocq-reals): the `Exists_NE` class lives in Round_NE.v
-    (next wave).
+  Coverage (see docs/progress/Flocq-Reals-markers.md).  Everything in
+  FIX.v/FLX.v/FLT.v that does not mention `ulp`/`succ`/`pred`/
+  `negligible_exp`/`Exists_NE` is here.  The rest cannot live in this file
+  (those notions are defined in LCC/Flocq/Reals/Ulp.lean and Round_NE.lean,
+  which import this file):
+  - ported in Ulp.lean (section `Ulp_FIX_FLX_FLT`): `ulp_FIX` (FIX.v:85),
+    `negligible_exp_FLX` (FLX.v:210), `ulp_FLX_0` (:234), `ulp_FLX_1` (:240),
+    `succ_FLX_1` (:246), `negligible_exp_FLT` (FLT.v:262), `ulp_FLT_0`
+    (:282), `ulp_FLT_small` (:305), `ulp_FLT_pred_pos` (:436);
+  - ported in Round_NE.lean: `exists_NE_FIX` (FIX.v:97), `exists_NE_FLX`
+    (FLX.v:364), `exists_NE_FLT` (FLT.v:159);
+  - TODO(flocq-reals): NOT ported anywhere yet — `ulp_FLX_le` (FLX.v:276),
+    `ulp_FLX_ge` (:291), `ulp_FLX_exact_shift` (:305),
+    `succ_FLX_exact_shift` (:320), `pred_FLX_exact_shift` (:344),
+    `ulp_FLT_le` (FLT.v:324), `ulp_FLT_gt` (:349), `ulp_FLT_exact_shift`
+    (:366), `succ_FLT_exact_shift_pos` (:381), `succ_FLT_exact_shift` (:394),
+    `pred_FLT_exact_shift` (:419).  Nothing in Flocq's IEEE754/ layer nor in
+    CompCert's lib/ uses them (they serve Flocq's Prop/ error-analysis
+    files); their home is Ulp.lean's `Ulp_FIX_FLX_FLT` appendix, add them
+    there on demand (all proofs are short given `ulp_neq_0`/`succ_eq_pos`/
+    `mag_mult_bpow`).
 -/
 
 import LCC.Flocq.Reals.Generic_fmt
@@ -85,6 +97,15 @@ theorem FIX_format_satisfies_any : satisfies_any (FIX_format beta emin) :=
     (generic_format_satisfies_any beta (FIX_exp emin))
 
 end RND_FIX
+
+/-- Coq `FIX.round_FIX_IZR`: with `FIX_exp 0` every rounding function fixes
+    the integer part, `round (FIX_exp 0) f x = f x`.  Coq states it for
+    `radix2` only; it holds for every radix and is stated so here
+    (`round_FIX_IZR radix2` is Coq's). -/
+theorem round_FIX_IZR (beta : Radix) (f : ℝ → Int) (x : ℝ) :
+    round beta (FIX_exp 0) f x = ((f x : Int) : ℝ) := by
+  unfold round F2R scaled_mantissa cexp FIX_exp
+  simp only [neg_zero, bpow, zpow_zero, mul_one]
 
 /-! ## Fixed-precision format (no underflow) — Coq `FLX.v` -/
 

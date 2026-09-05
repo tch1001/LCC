@@ -13,12 +13,12 @@
   - Coq `/2` is written `(1/2 : ℝ)` (matching LCC/Flocq/Reals/Raux.lean's
     `Rcompare_floor_ceil_middle`).
 
-  Dropped (with reasons):
-  - `subnormal_exponent` -- TODO(flocq-reals): only used by FTZ/Ulp
-    (not this wave).
-  - `round_N0_pt`, `valid_rnd_N0`, `round_N0_opp` (`Znearest0`)
-    -- TODO(flocq-reals): CompCert never uses round-to-nearest-ties-to-zero;
-    port with the `Rnd_N0` half of Round_pred.v if ever needed.
+  Coverage: every declaration of Generic_fmt.v is ported (including
+  `subnormal_exponent` and the ties-to-zero trio `Znearest0`/`valid_rnd_N0`/
+  `round_N0_pt` + `round_N0_opp`), except the four `only parsing`
+  backward-compatibility notations `rndDN`/`rndUP`/`rndZR`/`rndNA`
+  (Generic_fmt.v:2420-2423, aliases of `Zfloor`/`Zceil`/`Ztrunc`/
+  `ZnearestA` kept for Flocq 1.4 clients) — use the target names.
   - `generic_format_satisfies_any` is stated with the `satisfies_any`
     structure from LCC/Flocq/Reals/Round_pred.lean.
 -/
@@ -1131,7 +1131,7 @@ theorem generic_N_pt_DN_or_UP [Valid_exp fexp] (x f : ℝ)
   · exact Or.inr (Rnd_UP_pt_unique _ x f _ h (round_UP_pt beta fexp x))
 
 /-! ## Exponent-function classes — Coq `Generic_fmt` sections `not_FTZ` and
-    `monotone_exp` (`subnormal_exponent` stays dropped, see header) -/
+    `monotone_exp` -/
 
 /-- Coq `Generic_fmt.Exp_not_FTZ`. -/
 class Exp_not_FTZ : Prop where
@@ -1148,6 +1148,34 @@ instance monotone_exp_not_FTZ [Valid_exp fexp] [Monotone_exp fexp] :
     rcases lt_or_ge (fexp e) e with He | He
     · exact Monotone_exp.monotone_exp (fexp := fexp) _ _ (by omega)
     · exact ((Valid_exp.valid_exp (fexp := fexp) e).2 He).1
+
+/-- Coq `Generic_fmt.subnormal_exponent`: below the flush threshold
+    (`e ≤ fexp e`) any format number can be written with exponent `fexp e`. -/
+theorem subnormal_exponent [Valid_exp fexp] [Exp_not_FTZ fexp] (e : Int) (x : ℝ)
+    (he : e ≤ fexp e) (hx : generic_format beta fexp x) :
+    x = F2R (⟨Ztrunc (x * bpow beta (-(fexp e))), fexp e⟩ : FlocqFloat beta) := by
+  have hle : fexp e ≤ cexp beta fexp x := by
+    have H1 := ((Valid_exp.valid_exp (fexp := fexp) e).2 he).2 (fexp (mag beta x) + 1)
+    have H2 := Exp_not_FTZ.exp_not_FTZ (fexp := fexp) (mag beta x)
+    unfold cexp
+    rcases le_or_gt (fexp e) (fexp (mag beta x)) with h | h
+    · exact h
+    · have := H1 (by omega)
+      omega
+  set m := Ztrunc (scaled_mantissa beta fexp x) with hm_def
+  have hm : x * bpow beta (-(fexp e)) =
+      ((m * Zpower beta.val (cexp beta fexp x - fexp e) : Int) : ℝ) := by
+    conv_lhs => rw [hx]
+    unfold F2R
+    push_cast
+    rw [IZR_Zpower beta (by omega), mul_assoc, ← bpow_plus,
+        show cexp beta fexp x + -(fexp e) = cexp beta fexp x - fexp e by ring]
+  rw [hm, Ztrunc_IZR]
+  unfold F2R
+  push_cast
+  rw [IZR_Zpower beta (by omega), mul_assoc, ← bpow_plus,
+      show cexp beta fexp x - fexp e + fexp e = cexp beta fexp x by ring]
+  exact hx
 
 /-- Coq `Generic_fmt.cexp_le_bpow`. -/
 theorem cexp_le_bpow [Monotone_exp fexp] (x : ℝ) (e : Int) (hx : x ≠ 0)
@@ -1527,6 +1555,50 @@ theorem round_NA_pt [Valid_exp fexp] (x : ℝ) :
     rw [Rnd_N_pt_unique _ x (round beta fexp Zfloor x) (round beta fexp Zceil x)
       g _ (round_DN_pt beta fexp x) (round_UP_pt beta fexp x) Hm Rxg Rxf]
 
+/-- Coq `Generic_fmt.Znearest0` (the `Znearest (fun x => Zlt_bool x 0)`
+    notation): round to nearest, ties toward zero. -/
+def Znearest0 : ℝ → Int := Znearest (fun m => decide (m < 0))
+
+/-- Coq `Generic_fmt.valid_rnd_N0`. -/
+instance valid_rnd_N0 : Valid_rnd Znearest0 := valid_rnd_N _
+
+/-- Coq `Generic_fmt.round_N0_pt`. -/
+theorem round_N0_pt [Valid_exp fexp] (x : ℝ) :
+    Rnd_N0_pt (generic_format beta fexp) x (round beta fexp Znearest0 x) := by
+  have Rxf := round_N_pt beta fexp (fun m => decide (m < 0)) x
+  show Rnd_N0_pt (generic_format beta fexp) x
+    (round beta fexp (Znearest (fun m => decide (m < 0))) x)
+  by_cases Hm : x - round beta fexp Zfloor x = round beta fexp Zceil x - x
+  · apply Rnd_N0_pt_N _ (generic_format_0 beta fexp) x _ Rxf
+    rcases le_or_gt 0 x with Hx | Hx
+    · rw [abs_of_nonneg Hx, abs_of_nonneg
+        (Rnd_N_pt_ge_0 _ (generic_format_0 beta fexp) x _ Hx Rxf)]
+      rw [round_N_middle beta fexp _ x Hm]
+      have hc : (0:Int) ≤ Zfloor (scaled_mantissa beta fexp x) := by
+        apply Zfloor_lub
+        unfold scaled_mantissa
+        push_cast
+        exact mul_nonneg Hx (bpow_ge_0 beta _)
+      rw [if_neg (by simpa using not_lt.mpr hc)]
+      exact (round_DN_pt beta fexp x).2.1
+    · rw [abs_of_neg Hx, abs_of_nonpos
+        (Rnd_N_pt_le_0 _ (generic_format_0 beta fexp) x _ Hx.le Rxf)]
+      apply neg_le_neg
+      rw [round_N_middle beta fexp _ x Hm]
+      have hsm : scaled_mantissa beta fexp x < 0 := by
+        unfold scaled_mantissa
+        have hb := bpow_gt_0 beta (-(cexp beta fexp x))
+        nlinarith
+      have hc : Zfloor (scaled_mantissa beta fexp x) < 0 := by
+        have h1 : ((Zfloor (scaled_mantissa beta fexp x) : Int) : ℝ) < 0 :=
+          lt_of_le_of_lt (Zfloor_lb _) hsm
+        exact_mod_cast h1
+      rw [if_pos (by simpa using hc)]
+      exact (round_UP_pt beta fexp x).2.1
+  · refine ⟨Rxf, fun g Rxg => ?_⟩
+    rw [Rnd_N_pt_unique _ x (round beta fexp Zfloor x) (round beta fexp Zceil x)
+      g _ (round_DN_pt beta fexp x) (round_UP_pt beta fexp x) Hm Rxg Rxf]
+
 /-- Coq `Generic_fmt.Znearest_opp`. -/
 theorem Znearest_opp (choice : Int → Bool) (x : ℝ) :
     Znearest choice (-x) = -(Znearest (fun t => !(choice (-(t+1)))) x) := by
@@ -1590,6 +1662,23 @@ theorem round_NA_opp (x : ℝ) :
     rfl
   · rw [decide_eq_false (show ¬(0 ≤ t) by omega),
         decide_eq_true (show (0:Int) ≤ -(t+1) by omega)]
+    rfl
+
+/-- Coq `Generic_fmt.round_N0_opp`. -/
+theorem round_N0_opp (x : ℝ) :
+    round beta fexp Znearest0 (-x) = -(round beta fexp Znearest0 x) := by
+  show round beta fexp (Znearest (fun m => decide (m < 0))) (-x) = _
+  rw [round_N_opp beta fexp (fun m => decide (m < 0)) x]
+  congr 1
+  apply round_ext
+  intro y
+  apply Znearest_ext
+  intro t
+  rcases lt_or_ge t 0 with h | h
+  · rw [decide_eq_true h, decide_eq_false (show ¬(-(t+1) < 0) by omega)]
+    rfl
+  · rw [decide_eq_false (show ¬(t < 0) by omega),
+        decide_eq_true (show -(t+1) < 0 by omega)]
     rfl
 
 /-- Coq `Generic_fmt.round_N_small_pos`. -/

@@ -20,18 +20,29 @@
   - `Rcompare` returns Lean `Ordering` (kernel convention, LCC/Flocq/Binary.lean);
     `Rle_bool`/`Rlt_bool`/`Req_bool` are `decide` on the classical order.
 
-  Dropped (with reasons; see docs/progress/Flocq-Reals-substrate.md):
-  - `exp_le`, `bpow_exp` (Coq-`exp`-specific; `mag` no longer needs them);
-  - `sqrt_*`, `Rcompare_sqr`, `mag_sqrt`, `sqrt_bpow`, `sqrt_bpow_ge`
-    -- TODO(flocq-reals): needed by the Calc/Sqrt correctness wave; port with
-    `Real.sqrt` (`Mathlib.Analysis.SpecialFunctions.Sqrt`) at that point.
-  - `mag_mult`, `mag_plus`, `mag_minus`, `mag_minus_lb`, `mag_plus_ge`,
-    `mag_div` -- TODO(flocq-reals): only used by the error-analysis Prop files
-    (not needed by CompCert) and `Ulp`; port on demand.
-  - `LPO`, `LPO_min`, `LPO_Z` (classical choice gadgets used only to *define*
-    Coq's `mag`; Lean uses `Int.log`).
-  - `Rmult_min_distr_*`, `Rmin_opp`, `Rmax_opp`, `Rmin_compare`
-    (Mathlib: `min_mul_mul_right`-style lemmas cover these on demand).
+  Coverage (see docs/progress/Flocq-Reals-markers.md): every Raux.v
+  declaration is here except the following, each either ported elsewhere or
+  deliberately dropped:
+  - ported elsewhere: `Rcompare_sqr` (Raux.v:587) and `mag_sqrt` (Raux.v:2116)
+    in LCC/Flocq/Reals/CalcSqrt.lean (they need `Real.sqrt`); `mag_div`
+    (Raux.v:2067) in LCC/Flocq/Reals/CalcDiv.lean.
+  - `sqrt_ge_0` (Raux.v:195), `sqrt_neg` (:206), `sqrt_bpow` (:1563),
+    `sqrt_bpow_ge` (:1572): not ported here on purpose — they would pull
+    `Mathlib.Analysis.Real.Sqrt` (topology) into the base of the whole
+    substrate.  `sqrt_ge_0`/`sqrt_neg` are Mathlib `Real.sqrt_nonneg` /
+    `Real.sqrt_eq_zero'.mpr` (CalcSqrt/BSN_DivSqrt use those directly);
+    `sqrt_bpow`/`sqrt_bpow_ge` are used only by Prop/Div_sqrt_error.v (not
+    ported; nothing CompCert needs).  If ever wanted, they belong in
+    CalcSqrt.lean's prelude.
+  - `exp_le` (Raux.v:161), `bpow_exp` (:1526): Coq-`exp`/`ln`-specific
+    (only used to build Coq's `mag`; ours is `Int.log`-based).
+  - `IZR_Zpower_pos` (:1352), `bpow_powerRZ` (:1368): about Coq's
+    `positive`/`powerRZ` encodings; `bpow` *is* `zpow` here, and `IZR_Zpower`
+    / `IZR_Zpower_nat` cover the integer-power casts.
+  - `mag_prop` (:1583): Coq's sig-type packaging of `mag`; here `mag` is a
+    plain function and `bpow_mag_le`/`bpow_mag_gt` are its two bounds.
+  - `LPO_min`/`LPO`/`LPO_Z` are ported as classical disjunctions (the Coq
+    versions are `sumor` gadgets with a decidability hypothesis).
 -/
 
 import LCC.Flocq.Reals.Zaux
@@ -861,6 +872,242 @@ theorem cond_Ropp_mult_r (b : Bool) (x y : ℝ) :
 theorem cond_Ropp_plus (b : Bool) (x y : ℝ) :
     cond_Ropp b (x + y) = cond_Ropp b x + cond_Ropp b y := by
   cases b <;> simp [cond_Ropp] <;> ring
+
+/-! ## Appendix: the `Raux.v` declarations deferred from wave 1
+    (`Rmissing` extras, the `*_spec` inductive views, `Rmin_compare`,
+    `IZR_Zpower_nat`, the `mag` arithmetic bounds, the `Bool` section, and
+    the `LPO` gadgets as classical disjunctions).  Coq home cited on each. -/
+
+section Raux_appendix
+
+/-- Coq `Raux.Rabs_minus_le`. -/
+theorem Rabs_minus_le {x y : ℝ} (hy : 0 ≤ y) (hxy : y ≤ 2 * x) : |x - y| ≤ x := by
+  rw [abs_le]
+  exact ⟨by linarith, by linarith⟩
+
+/-- Coq `Raux.Rmult_neq_reg_r`. -/
+theorem Rmult_neq_reg_r {r1 r2 r3 : ℝ} (h : r2 * r1 ≠ r3 * r1) : r2 ≠ r3 :=
+  fun he => h (by rw [he])
+
+/-- Coq `Raux.Rmult_neq_compat_r`. Mathlib: `mul_right_cancel₀`. -/
+theorem Rmult_neq_compat_r {r1 r2 r3 : ℝ} (hr : r1 ≠ 0) (h : r2 ≠ r3) :
+    r2 * r1 ≠ r3 * r1 :=
+  fun he => h (mul_right_cancel₀ hr he)
+
+/-- Coq `Raux.Rmult_min_distr_r`. -/
+theorem Rmult_min_distr_r {r : ℝ} (r1 r2 : ℝ) (hr : 0 ≤ r) :
+    min r1 r2 * r = min (r1 * r) (r2 * r) := by
+  rcases le_total r1 r2 with h | h
+  · rw [min_eq_left h, min_eq_left (mul_le_mul_of_nonneg_right h hr)]
+  · rw [min_eq_right h, min_eq_right (mul_le_mul_of_nonneg_right h hr)]
+
+/-- Coq `Raux.Rmult_min_distr_l`. -/
+theorem Rmult_min_distr_l {r : ℝ} (r1 r2 : ℝ) (hr : 0 ≤ r) :
+    r * min r1 r2 = min (r * r1) (r * r2) := by
+  rw [mul_comm, Rmult_min_distr_r r1 r2 hr, mul_comm r1, mul_comm r2]
+
+/-- Coq `Raux.Rmin_opp`. -/
+theorem Rmin_opp (x y : ℝ) : min (-x) (-y) = -max x y := by
+  rcases le_total x y with h | h
+  · rw [max_eq_right h, min_eq_right (neg_le_neg h)]
+  · rw [max_eq_left h, min_eq_left (neg_le_neg h)]
+
+/-- Coq `Raux.Rmax_opp`. -/
+theorem Rmax_opp (x y : ℝ) : max (-x) (-y) = -min x y := by
+  rcases le_total x y with h | h
+  · rw [min_eq_left h, max_eq_left (neg_le_neg h)]
+  · rw [min_eq_right h, max_eq_right (neg_le_neg h)]
+
+/-- Coq `Raux.Rinv_lt`. Mathlib: `one_div_lt_one_div_of_lt`. -/
+theorem Rinv_lt {x y : ℝ} (hx : 0 < x) (hxy : x < y) : y⁻¹ < x⁻¹ := by
+  rw [inv_eq_one_div, inv_eq_one_div]
+  exact one_div_lt_one_div_of_lt hx hxy
+
+/-- Coq `Raux.Rinv_le`. Mathlib: `one_div_le_one_div_of_le`. -/
+theorem Rinv_le {x y : ℝ} (hx : 0 < x) (hxy : x ≤ y) : y⁻¹ ≤ x⁻¹ := by
+  rw [inv_eq_one_div, inv_eq_one_div]
+  exact one_div_le_one_div_of_le hx hxy
+
+/-- Coq `Raux.Rsqr_le_abs_0_alt` (Coq `x²` is `x * x`). Mathlib: `sq_le_sq`. -/
+theorem Rsqr_le_abs_0_alt {x y : ℝ} (h : x * x ≤ y * y) : x ≤ |y| := by
+  rw [← sq, ← sq] at h
+  exact le_trans (le_abs_self x) (sq_le_sq.mp h)
+
+/-- Coq `Raux.Rcompare_prop`: the case-analysis view of `Rcompare`. -/
+inductive Rcompare_prop (x y : ℝ) : Ordering → Prop
+  | Rcompare_Lt_ : x < y → Rcompare_prop x y .lt
+  | Rcompare_Eq_ : x = y → Rcompare_prop x y .eq
+  | Rcompare_Gt_ : y < x → Rcompare_prop x y .gt
+
+/-- Coq `Raux.Rcompare_spec`. -/
+theorem Rcompare_spec (x y : ℝ) : Rcompare_prop x y (Rcompare x y) := by
+  rcases lt_trichotomy x y with h | h | h
+  · rw [Rcompare_Lt h]; exact .Rcompare_Lt_ h
+  · rw [Rcompare_Eq h]; exact .Rcompare_Eq_ h
+  · rw [Rcompare_Gt h]; exact .Rcompare_Gt_ h
+
+/-- Coq `Raux.Rmin_compare`. -/
+theorem Rmin_compare (x y : ℝ) :
+    min x y = match Rcompare x y with | .lt => x | .eq => x | .gt => y := by
+  rcases lt_trichotomy x y with h | h | h
+  · rw [Rcompare_Lt h]; exact min_eq_left h.le
+  · rw [Rcompare_Eq h]; exact min_eq_left h.le
+  · rw [Rcompare_Gt h]; exact min_eq_right h.le
+
+/-- Coq `Raux.Rle_bool_prop`. -/
+inductive Rle_bool_prop (x y : ℝ) : Bool → Prop
+  | Rle_bool_true_ : x ≤ y → Rle_bool_prop x y true
+  | Rle_bool_false_ : y < x → Rle_bool_prop x y false
+
+/-- Coq `Raux.Rle_bool_spec`. -/
+theorem Rle_bool_spec (x y : ℝ) : Rle_bool_prop x y (Rle_bool x y) := by
+  rcases le_or_gt x y with h | h
+  · rw [Rle_bool_true h]; exact .Rle_bool_true_ h
+  · rw [Rle_bool_false h]; exact .Rle_bool_false_ h
+
+/-- Coq `Raux.Rlt_bool_prop`. -/
+inductive Rlt_bool_prop (x y : ℝ) : Bool → Prop
+  | Rlt_bool_true_ : x < y → Rlt_bool_prop x y true
+  | Rlt_bool_false_ : y ≤ x → Rlt_bool_prop x y false
+
+/-- Coq `Raux.Rlt_bool_spec`. -/
+theorem Rlt_bool_spec (x y : ℝ) : Rlt_bool_prop x y (Rlt_bool x y) := by
+  rcases lt_or_ge x y with h | h
+  · rw [Rlt_bool_true h]; exact .Rlt_bool_true_ h
+  · rw [Rlt_bool_false h]; exact .Rlt_bool_false_ h
+
+/-- Coq `Raux.Req_bool_prop`. -/
+inductive Req_bool_prop (x y : ℝ) : Bool → Prop
+  | Req_bool_true_ : x = y → Req_bool_prop x y true
+  | Req_bool_false_ : x ≠ y → Req_bool_prop x y false
+
+/-- Coq `Raux.Req_bool_spec`. -/
+theorem Req_bool_spec (x y : ℝ) : Req_bool_prop x y (Req_bool x y) := by
+  by_cases h : x = y
+  · rw [Req_bool_true h]; exact .Req_bool_true_ h
+  · rw [Req_bool_false h]; exact .Req_bool_false_ h
+
+variable (r : Radix)
+
+/-- Coq `Raux.IZR_Zpower_nat` (Coq's `Zpower_nat r e` is the integer power
+    with a `nat` exponent, here `r.val ^ e`). -/
+theorem IZR_Zpower_nat (e : ℕ) : ((r.val ^ e : Int) : ℝ) = bpow r (e : Int) := by
+  unfold bpow
+  rw [zpow_natCast]
+  push_cast
+  rfl
+
+/-- Coq `Raux.mag_mult`. -/
+theorem mag_mult (x y : ℝ) (hx : x ≠ 0) (hy : y ≠ 0) :
+    mag r x + mag r y - 1 ≤ mag r (x * y) ∧ mag r (x * y) ≤ mag r x + mag r y := by
+  have Hx1 := bpow_mag_le r x hx
+  have Hx2 := bpow_mag_gt r x
+  have Hy1 := bpow_mag_le r y hy
+  have Hy2 := bpow_mag_gt r y
+  have hxy : bpow r (mag r x + mag r y - 1 - 1) ≤ |x * y| := by
+    rw [show mag r x + mag r y - 1 - 1 = (mag r x - 1) + (mag r y - 1) by ring,
+        bpow_plus, abs_mul]
+    exact mul_le_mul Hx1 Hy1 (bpow_ge_0 r _) (abs_nonneg x)
+  have hxy2 : |x * y| < bpow r (mag r x + mag r y) := by
+    rw [abs_mul, bpow_plus]
+    exact mul_lt_mul'' Hx2 Hy2 (abs_nonneg x) (abs_nonneg y)
+  exact ⟨mag_ge_bpow r _ _ hxy, mag_le_bpow r _ _ (mul_ne_zero hx hy) hxy2⟩
+
+/-- Coq `Raux.mag_plus`. -/
+theorem mag_plus (x y : ℝ) (hy : 0 < y) (hxy : y ≤ x) :
+    mag r x ≤ mag r (x + y) ∧ mag r (x + y) ≤ mag r x + 1 := by
+  have hx : 0 < x := lt_of_lt_of_le hy hxy
+  have Hex0 := bpow_mag_le r x hx.ne'
+  have Hex1 := bpow_mag_gt r x
+  rw [abs_of_pos hx] at Hex0 Hex1
+  have hr : (2:ℝ) ≤ r.val := by exact_mod_cast r.prop
+  have Haxy : |x + y| < bpow r (mag r x + 1) := by
+    rw [abs_of_pos (by linarith), bpow_plus_1]
+    calc x + y ≤ 2 * x := by linarith
+      _ < 2 * bpow r (mag r x) := by linarith
+      _ ≤ (r.val : ℝ) * bpow r (mag r x) :=
+          mul_le_mul_of_nonneg_right hr (bpow_ge_0 r _)
+  have Haxy2 : bpow r (mag r x - 1) ≤ |x + y| := by
+    rw [abs_of_pos (by linarith)]
+    linarith
+  exact ⟨mag_ge_bpow r _ _ Haxy2,
+    mag_le_bpow r _ _ (show (0:ℝ) < x + y by linarith).ne' Haxy⟩
+
+/-- Coq `Raux.mag_minus`. -/
+theorem mag_minus (x y : ℝ) (hy : 0 < y) (hxy : y < x) :
+    mag r (x - y) ≤ mag r x :=
+  mag_le r (x - y) x (by linarith) (by linarith)
+
+/-- Coq `Raux.mag_minus_lb`. -/
+theorem mag_minus_lb (x y : ℝ) (hx : 0 < x) (hy : 0 < y)
+    (hln : mag r y ≤ mag r x - 2) : mag r x - 1 ≤ mag r (x - y) := by
+  have hr : (2:ℝ) ≤ r.val := by exact_mod_cast r.prop
+  have Hex := bpow_mag_le r x hx.ne'
+  have Hey := bpow_mag_gt r y
+  rw [abs_of_pos hx] at Hex
+  rw [abs_of_pos hy] at Hey
+  have Hbx : bpow r (mag r x - 2) + bpow r (mag r x - 2) ≤ x := by
+    have h1 : bpow r (mag r x - 1) = (r.val : ℝ) * bpow r (mag r x - 2) := by
+      rw [show mag r x - 1 = (mag r x - 2) + 1 by ring, bpow_plus_1]
+    have h2 := mul_le_mul_of_nonneg_right hr (bpow_ge_0 r (mag r x - 2))
+    linarith
+  have Hby : y < bpow r (mag r x - 2) :=
+    lt_of_lt_of_le Hey (bpow_le r (by omega))
+  apply mag_ge_bpow
+  rw [show mag r x - 1 - 1 = mag r x - 2 by ring, abs_of_pos (by linarith)]
+  linarith
+
+/-- Coq `Raux.mag_plus_ge`. -/
+theorem mag_plus_ge (x y : ℝ) (hx : x ≠ 0) (hm : mag r y ≤ mag r x - 2) :
+    mag r x - 1 ≤ mag r (x + y) := by
+  by_cases hy : y = 0
+  · rw [hy, add_zero]; omega
+  · rw [← mag_abs r x, ← mag_abs r y] at hm
+    have hax : 0 < |x| := abs_pos.mpr hx
+    have hay : 0 < |y| := abs_pos.mpr hy
+    have hlt : |y| < |x| := lt_mag r |y| |x| hax (by omega)
+    have h1 := mag_minus_lb r |x| |y| hax hay hm
+    rw [mag_abs] at h1
+    refine le_trans h1 (mag_le_abs r _ _ (sub_pos.mpr hlt).ne' ?_)
+    rw [abs_of_pos (sub_pos.mpr hlt)]
+    have := abs_sub_abs_le_abs_sub x (-y)
+    rwa [abs_neg, sub_neg_eq_add] at this
+
+/-- Coq `Raux.eqb_sym` (Coq `Bool.eqb` is Lean's `==` on `Bool`). -/
+theorem eqb_sym (x y : Bool) : (x == y) = (y == x) := by
+  cases x <;> cases y <;> rfl
+
+/-- Coq `Raux.eqb_false`. -/
+theorem eqb_false (x y : Bool) (h : x = !y) : (x == y) = false := by
+  subst h; cases y <;> rfl
+
+/-- Coq `Raux.eqb_true`. -/
+theorem eqb_true (x y : Bool) (h : x = y) : (x == y) = true := by
+  subst h; cases x <;> rfl
+
+/-- Coq `Raux.LPO_min`, as a classical disjunction (Coq's `sumor`/`sig`
+    gadget needs the decidability hypothesis `∀ n, P n ∨ ¬P n`; Lean is
+    classical here, so it is dropped).  Mathlib: `Nat.find`. -/
+theorem LPO_min (P : ℕ → Prop) :
+    (∃ n, P n ∧ ∀ i, i < n → ¬P i) ∨ ∀ n, ¬P n := by
+  classical
+  by_cases h : ∃ n, P n
+  · exact Or.inl ⟨Nat.find h, Nat.find_spec h, fun i hi => Nat.find_min h hi⟩
+  · exact Or.inr (fun n hn => h ⟨n, hn⟩)
+
+/-- Coq `Raux.LPO`, as a classical disjunction. -/
+theorem LPO (P : ℕ → Prop) : (∃ n, P n) ∨ ∀ n, ¬P n := by
+  rcases LPO_min P with ⟨n, hn, _⟩ | h
+  · exact Or.inl ⟨n, hn⟩
+  · exact Or.inr h
+
+/-- Coq `Raux.LPO_Z`, as a classical disjunction. -/
+theorem LPO_Z (P : Int → Prop) : (∃ n, P n) ∨ ∀ n, ¬P n := by
+  by_cases h : ∃ n, P n
+  · exact Or.inl h
+  · exact Or.inr (fun n hn => h ⟨n, hn⟩)
+
+end Raux_appendix
 
 end
 

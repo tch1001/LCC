@@ -4,15 +4,11 @@
 
   Source of truth: /home/degen2/lcc/flocq/Core/Float_prop.v
 
-  Dropped (with reasons):
-  - `Zdigits_mag`, `mag_F2R_Zdigits`, `mag_F2R_bounds_Zdigits`
-    -- TODO(flocq-reals): they need `Zdigits` for a generic radix, i.e. a port
-    of `Core/Digits.v` (the kernel's `Zdigits2` in LCC/Flocq/Round.lean is
-    radix-2 only).  The Binary-correctness wave needs these; port Digits.v
-    first (statement-level dependencies only, the proofs here go through
-    unchanged once `Zdigits_correct`/`Zdigits_gt_0` exist).
-  - `float_distribution_pos` -- TODO(flocq-reals): only used by `Calc/Bracket.v`
-    (next wave); port together with Bracket.
+  Coverage: all 36 declarations of Float_prop.v are ported.  The three
+  `Zdigits`-flavoured ones (`Zdigits_mag`, `mag_F2R_Zdigits`,
+  `mag_F2R_bounds_Zdigits`; Float_prop.v:464-495) are ported in
+  LCC/Flocq/Reals/Bracket.lean (prelude), because they need `Zdigits` from
+  LCC/Flocq/Reals/Digits.lean, which imports this file.
 -/
 
 import LCC.Flocq.Reals.Defs
@@ -285,6 +281,28 @@ theorem mag_F2R (m e : Int) (hm : m ≠ 0) :
     mag beta (F2R (⟨m, e⟩ : FlocqFloat beta)) = mag beta (m : ℝ) + e := by
   unfold F2R
   exact mag_mult_bpow beta _ e (by exact_mod_cast hm)
+
+/-- Coq `Float_prop.float_distribution_pos`: a float strictly between
+    `⟨m1, e1⟩` and `⟨m1 + 1, e1⟩` (with `0 < m1`) has a smaller exponent and
+    the same `mag`-of-mantissa-plus-exponent.  (Unused in Flocq 4.2.2 itself;
+    ported for completeness of this file.) -/
+theorem float_distribution_pos (m1 e1 m2 e2 : Int) (hp1 : 0 < m1)
+    (h : F2R (⟨m1, e1⟩ : FlocqFloat beta) < F2R (⟨m2, e2⟩ : FlocqFloat beta) ∧
+         F2R (⟨m2, e2⟩ : FlocqFloat beta) < F2R (⟨m1 + 1, e1⟩ : FlocqFloat beta)) :
+    e2 < e1 ∧ e1 + mag beta (m1 : ℝ) = e2 + mag beta (m2 : ℝ) := by
+  obtain ⟨H12, H21⟩ := h
+  have He : e2 < e1 := by
+    by_contra H0
+    rw [F2R_change_exp beta e1 m2 e2 (not_lt.mp H0)] at H12 H21
+    have h1 := lt_F2R beta e1 m1 _ H12
+    have h2 := lt_F2R beta e1 _ (m1 + 1) H21
+    omega
+  refine ⟨He, ?_⟩
+  have hp2 : 0 < m2 :=
+    gt_0_F2R beta m2 e2 (lt_trans (F2R_gt_0 beta ⟨m1, e1⟩ hp1) H12)
+  rw [add_comm e1, add_comm e2, ← mag_F2R beta m1 e1 hp1.ne',
+      ← mag_F2R beta m2 e2 hp2.ne']
+  exact (mag_F2R_bounds beta _ m1 e1 hp1 ⟨H12.le, H21⟩).symm
 
 end
 

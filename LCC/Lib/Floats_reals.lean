@@ -15,21 +15,26 @@
     `Float.of_int`, `Float.to_intu`, `Float.from_words`, `Float32'.of_double`, …)
     and the theorems already there (`cmp_*`, `of_to_bits`, `to_of_bits`,
     `cmpOfComparison_*`, `normalized_nan`, `expand_nan_proof`).
-  * `LCC/Lib/IEEE754_extra_reals.lean` — `integer_representable_n`/`_n2p`,
+  * `LCC/Lib/IEEE754_extra_reals.lean` — `integer_representable_n`/`_n2p`/`_2p`,
     `BofZ_exact`/`BofZ_representable`, `ZofB_correct`, `ZofB_range_pos`,
     `Bconv_BofZ`, `ZofB_range_Bconv`.
+  * `LCC/Lib/IEEE754_extra_reals2.lean` — `BofZ_plus`/`BofZ_minus`/`BofZ_mult`,
+    `ZofB_range_minus`, `Bmult2_Bplus`, `Bdiv_mult_inverse`,
+    `Bcompare_Bconv_widen`.
   * `LCC/Flocq/Reals/BSN.lean` (`B2R`, `B2R_Bsign_inj`), `BSN_Arith.lean`
     (`Bplus_commut`, `Bmult_commut`), `BSN_Compare.lean` (`Bcompare_correct`),
     `BSN_DivSqrt.lean` (transport lemmas).
 
   ## What is deferred — `TODO(floats-wave4)`
 
-  Two sibling files are being produced concurrently and are NOT imported
-  here: `LCC/Lib/IEEE754_extra_reals2.lean` (`BofZ_plus/minus/mult/mult_2p`,
+  `LCC/Lib/IEEE754_extra_reals2.lean` (`BofZ_plus/minus/mult/mult_2p`,
   `ZofB_minus`, `ZofB_range_minus`, `Bmult2_Bplus`, `Bdiv_mult_inverse`,
-  `Bcompare_Bconv_widen`) and `LCC/Lib/IEEE754_extra_odd.lean`
-  (`round_odd_flt/fix`, `Zrnd_odd_int`, `BofZ_round_odd`).  Every Floats.v
-  theorem whose Coq proof needs one of those is left as a
+  `Bcompare_Bconv_widen`) is imported and every Floats.v theorem that only
+  needed it is proved.  The sibling file `LCC/Lib/IEEE754_extra_odd.lean`
+  (`round_odd_flt/fix`, `Zrnd_odd_int`, `BofZ_round_odd`) is being produced
+  concurrently and is NOT imported here: every Floats.v theorem whose Coq
+  proof needs it (`of_longu_of_long_2`, `int_round_odd_plus`,
+  `of_long_round_odd`, `of_longu_double_2`, `of_long_double_2`) is left as a
   `-- TODO(floats-wave4): <name> — needs <lemma>` comment at the place where
   it belongs, with its intended Lean statement, so the next agent only has to
   prove it.
@@ -52,10 +57,18 @@
   * The `cmp_of_comparison_*` family already exists in `Floats.lean` under the
     Lean-style names `cmpOfComparison_*`; CompCert-named aliases are provided
     here for search-and-replace porting.
+  * Coq's `Int64.ofwords_add''` (signed value from the two halves) is not in
+    `Integers.lean`; a private copy `Float.ofwords_add''` is proved here from
+    `I64.ofwords_add'` + `BitVec.toInt_eq_toNat_cond`.
+  * `ox8000_0000_signed_unsigned` must not go through `BitVec.toNat_add`
+    (`% 2^32` on `Nat`): the kernel then hits "deep recursion" when checking
+    the `omega` certificate; the `Int`-level `I32.add_unsigned` +
+    `I32.unsigned_repr_eq` route is fine.
 -/
 
 import LCC.Lib.Floats
 import LCC.Lib.IEEE754_extra_reals
+import LCC.Lib.IEEE754_extra_reals2
 import LCC.Flocq.Reals.BSN_Arith
 import LCC.Flocq.Reals.BSN_DivSqrt
 import LCC.Flocq.Reals.BSN_Compare
@@ -83,6 +96,12 @@ private theorem bpow2_52 : bpow radix2 52 = (((2 : Int) ^ 52 : Int) : ℝ) := by
 
 private theorem bpow2_84 : bpow radix2 84 = (((2 : Int) ^ 84 : Int) : ℝ) := by
   exact_mod_cast bpow2_natCast 84
+
+/-- Coq's `compute_this`/`smart_omega` numerals, for `omega`. -/
+private theorem two_pow_52 : (2 : Int) ^ 52 = 4503599627370496 := by norm_num
+private theorem two_pow_53 : (2 : Int) ^ 53 = 9007199254740992 := by norm_num
+private theorem two_pow_32 : (2 : Int) ^ 32 = 4294967296 := by norm_num
+private theorem two_pow_84 : (2 : Int) ^ 84 = 19342813113834066795298816 := by norm_num
 
 /-! ## Top-level lemmas — Floats.v:34–105 -/
 
@@ -183,24 +202,21 @@ theorem mul_commut (x y : Float) (h : x.is_nan = false ∨ y.is_nan = false) :
   apply Bmult_commut
   cases x <;> cases y <;> first | rfl | (simp [is_nan] at h)
 
--- TODO(floats-wave4): `Float.mul2_add` (Floats.v:372) — needs
--- `IEEE754_extra.Bmult2_Bplus` (IEEE754_extra.v:919, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem mul2_add (f : Float) : add f f = mul f (of_int (I32.repr 2))
--- Proof: `apply Bmult2_Bplus`, then the NaN-handler side condition
--- `∀ x y, x.is_nan = true → y.is_nan = false → binop_nan x y = binop_nan x x`
--- by `cases x` (only `B754_nan` survives) + `Archi.choose_nan_64` picking the
--- head of `cons_pl x (cons_pl y [])` = `cons_pl x []` (x86_64 `choose_nan_64_idem`
--- is `rfl` here because `choose_nan_64` is "first NaN argument").
+/-- Floats.v `Float.mul2_add` (Floats.v:372). -/
+theorem mul2_add (f : Float) : add f f = mul f (of_int (I32.repr 2)) := by
+  unfold add mul of_int
+  rw [show I32.signed (I32.repr 2) = 2 by decide]
+  apply Bmult2_Bplus
+  intro x y hx _
+  cases x <;> first | rfl | (simp [is_nan] at hx)
 
--- TODO(floats-wave4): `Float.div_mul_inverse` (Floats.v:385) — needs
--- `IEEE754_extra.Bdiv_mult_inverse` (IEEE754_extra.v:1040, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem div_mul_inverse (x y z : Float) (h : exact_inverse y = some z) :
---       div x y = mul x z
--- Proof: `apply Bdiv_mult_inverse _ _ _ _ h`, NaN-handler side condition
--- `∀ x y z, x.is_nan = true → y.is_nan = false → z.is_nan = false →
---   binop_nan x y = binop_nan x z` by `cases x; cases y; cases z`.
+/-- Floats.v `Float.div_mul_inverse` (Floats.v:385). -/
+theorem div_mul_inverse (x y z : Float) (h : exact_inverse y = some z) :
+    div x y = mul x z := by
+  unfold div mul
+  refine Bdiv_mult_inverse _ _ _ _ _ _ ?_ h
+  intro x y z hx _ _
+  cases x <;> first | rfl | (simp [is_nan] at hx)
 
 /-! ### Comparisons — Floats.v:396–437: all seven `cmp_*` theorems are
     already in `LCC/Lib/Floats.lean` (`Float.cmp_swap`, `cmp_ne_eq`,
@@ -216,6 +232,24 @@ def ox8000_0000 : Int32 := I32.repr I32.half_modulus
 def ox7FFF_FFFF : Int32 := I32.repr I32.max_signed
 
 private theorem unsigned_ox8000_0000 : I32.unsigned ox8000_0000 = 2147483648 := by decide
+private theorem signed_ox8000_0000 : I32.signed ox8000_0000 = -2147483648 := by decide
+
+/-- `Int.ltu x y = false` reads `unsigned y ≤ unsigned x` (Coq: `unfold Int.ltu;
+    destruct zlt`). -/
+private theorem ltu_false (x y : Int32) (h : I32.ltu x y = false) :
+    I32.unsigned y ≤ I32.unsigned x := by
+  simp only [I32.ltu, BitVec.ult_eq_decide, decide_eq_false_iff_not, not_lt] at h
+  simp only [I32.unsigned]
+  omega
+
+/-- `signed x = unsigned x - modulus` at or above the half-modulus (the second
+    branch of Coq's `Int.signed`). -/
+private theorem signed_of_half_le (x : Int32) (h : I32.half_modulus ≤ I32.unsigned x) :
+    I32.signed x = I32.unsigned x - I32.modulus := by
+  have hx := x.isLt
+  simp only [I32.unsigned, I32.signed, I32.half_modulus, I32.modulus,
+    BitVec.toInt_eq_toNat_cond] at *
+  split <;> omega
 
 /-- Floats.v `Float.of_intu_of_int_1` (Floats.v:467). -/
 theorem of_intu_of_int_1 (x : Int32) (h : I32.ltu x ox8000_0000 = true) :
@@ -225,25 +259,63 @@ theorem of_intu_of_int_1 (x : Int32) (h : I32.ltu x ox8000_0000 = true) :
   unfold of_intu of_int
   rw [I32.signed_eq_unsigned x (by simp only [I32.max_signed]; omega)]
 
--- TODO(floats-wave4): `Float.of_intu_of_int_2` (Floats.v:477) — needs
--- `IEEE754_extra.BofZ_plus` (IEEE754_extra.v:323, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem of_intu_of_int_2 (x : Int32) (h : I32.ltu x ox8000_0000 = false) :
---       of_intu x = add (of_int (I32.sub x ox8000_0000)) (of_intu ox8000_0000)
--- Proof: `unfold add of_intu of_int; rw [BofZ_plus _ _ Ry R8]` with
--- `Ry := Flocq.integer_representable_n 53 1024 (I32.signed y) (I32.signed_range …)`,
--- `R8 := integer_representable_2p 53 1024 31 (by norm_num)` (and
--- `unsigned_ox8000_0000`), then `congr 1` and `I32.signed_repr` on
--- `y = I32.sub x ox8000_0000` using `unsigned x ≥ 2^31` from `h`.
+/-- Floats.v `Float.of_intu_of_int_2` (Floats.v:477). -/
+theorem of_intu_of_int_2 (x : Int32) (h : I32.ltu x ox8000_0000 = false) :
+    of_intu x = add (of_int (I32.sub x ox8000_0000)) (of_intu ox8000_0000) := by
+  have hx := I32.unsigned_range x
+  simp only [I32.modulus] at hx
+  have hge := ltu_false _ _ h
+  rw [unsigned_ox8000_0000] at hge
+  have hy := I32.signed_range (I32.sub x ox8000_0000)
+  simp only [I32.min_signed, I32.max_signed] at hy
+  have Ry : integer_representable 53 1024 (I32.signed (I32.sub x ox8000_0000)) :=
+    Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩
+  have R8 : integer_representable 53 1024 (I32.unsigned ox8000_0000) := by
+    rw [unsigned_ox8000_0000]
+    exact integer_representable_2p 53 1024 31 (by norm_num)
+  unfold add of_intu of_int
+  rw [BofZ_plus _ _ _ Ry R8]
+  congr 1
+  have hsx := signed_of_half_le x (by simp only [I32.half_modulus]; exact hge)
+  simp only [I32.modulus] at hsx
+  rw [I32.sub_signed, signed_ox8000_0000, hsx,
+    I32.signed_repr _ (by simp only [I32.min_signed]; omega)
+      (by simp only [I32.max_signed]; omega), unsigned_ox8000_0000]
+  ring
 
--- TODO(floats-wave4): `Float.of_intu_of_int_3` (Floats.v:496) — needs
--- `IEEE754_extra.BofZ_minus` (IEEE754_extra.v:353, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem of_intu_of_int_3 (x : Int32) :
---       of_intu x = sub (of_int (I32.and x ox7FFF_FFFF)) (of_int (I32.and x ox8000_0000))
--- Proof: `unfold sub of_int; rw [BofZ_minus _ _ (R _) (R _)]`, then the
--- integer identity `unsigned x = signed (x &&& 0x7FFF_FFFF) - signed (x &&& 0x8000_0000)`
--- (bit-level, `I32.and`, `BitVec.toInt_eq_toNat_cond`).
+/-- Floats.v `Float.of_intu_of_int_3` (Floats.v:496).  Coq's `bit_solve` case analysis
+    (`EITHER`) is replaced by `BitVec.and_twoPow` + `Nat.and_two_pow_sub_one_eq_mod`
+    on the unsigned values. -/
+theorem of_intu_of_int_3 (x : Int32) :
+    of_intu x = sub (of_int (I32.and x ox7FFF_FFFF)) (of_int (I32.and x ox8000_0000)) := by
+  have R : ∀ n : Int32, integer_representable 53 1024 (I32.signed n) := fun n => by
+    have h := I32.signed_range n
+    simp only [I32.min_signed, I32.max_signed] at h
+    exact Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩
+  unfold sub of_int
+  rw [BofZ_minus _ _ _ (R _) (R _)]
+  unfold of_intu
+  congr 1
+  have hx := x.isLt
+  have hlo : (I32.and x ox7FFF_FFFF).toNat = x.toNat % 2 ^ 31 := by
+    show (x &&& ox7FFF_FFFF).toNat = _
+    rw [BitVec.toNat_and, show ox7FFF_FFFF.toNat = 2 ^ 31 - 1 by decide,
+      Nat.and_two_pow_sub_one_eq_mod]
+  have hhi : (I32.and x ox8000_0000).toNat = if x.getLsbD 31 then 2 ^ 31 else 0 := by
+    show (x &&& ox8000_0000).toNat = _
+    rw [show ox8000_0000 = BitVec.twoPow 32 31 by decide, BitVec.and_twoPow]
+    split <;> simp [BitVec.toNat_twoPow]
+  rw [show x.getLsbD 31 = decide (x.toNat / 2 ^ 31 % 2 = 1) from
+    Nat.testBit_eq_decide_div_mod_eq] at hhi
+  simp only [I32.unsigned, I32.signed]
+  rw [BitVec.toInt_eq_toNat_cond (I32.and x ox7FFF_FFFF),
+    BitVec.toInt_eq_toNat_cond (I32.and x ox8000_0000), hlo, hhi]
+  have e31 : (2 : Nat) ^ 31 = 2147483648 := by norm_num
+  have e32 : (2 : Nat) ^ 32 = 4294967296 := by norm_num
+  simp only [e31, e32, decide_eq_true_eq] at *
+  split_ifs <;> omega
 
 private theorem cmp_Clt_Bcompare (x y : Float) (h : cmp .Clt x y = true) :
     Bcompare x y = some .lt := by
@@ -288,17 +360,50 @@ theorem to_intu_to_int_1 (x : Float) (n : Int32)
       (by simp only [I32.max_signed]; omega), ← hn]
     rfl
 
--- TODO(floats-wave4): `Float.to_intu_to_int_2` (Floats.v:566) — needs
--- `IEEE754_extra.ZofB_range_minus` (IEEE754_extra.v:872, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem to_intu_to_int_2 (x : Float) (n : Int32)
---       (h1 : cmp .Clt x (of_intu ox8000_0000) = false) (h2 : to_intu x = some n) :
---       to_int (sub x (of_intu ox8000_0000)) = some (I32.sub n ox8000_0000)
--- Proof: as `to_intu_to_int_1` for the setup (`ZofB_range_inversion`, `BofZ_exact`
--- on `2^31`, `ZofB_correct` for `FINx`), then `B2R x ≥ 2^31` from
--- `Bcompare_correct` + `h1` (the `Rcompare` is `.eq` or `.gt`), then
--- `ZofB_range_minus hz (by …) (…) : ZofB_range (sub x y) min_signed max_signed = some (p - 2^31)`
--- and `I32.unsigned_repr`/`I32.sub` on the integer side.
+/-- Floats.v `Float.to_intu_to_int_2` (Floats.v:566). -/
+theorem to_intu_to_int_2 (x : Float) (n : Int32)
+    (h1 : cmp .Clt x (of_intu ox8000_0000) = false) (h2 : to_intu x = some n) :
+    to_int (sub x (of_intu ox8000_0000)) = some (I32.sub n ox8000_0000) := by
+  unfold to_intu at h2
+  cases hz : ZofB_range x 0 I32.max_unsigned with
+  | none => rw [hz] at h2; simp at h2
+  | some p =>
+    rw [hz] at h2
+    have hn : I32.repr p = n := Option.some.inj h2
+    obtain ⟨A, B, C⟩ := ZofB_range_inversion x _ _ p hz
+    obtain ⟨EQy, FINy, _⟩ := BofZ_exact (prec := 53) (emax := 1024) (I32.unsigned ox8000_0000)
+      (by rw [unsigned_ox8000_0000]; norm_num)
+    have EQy' : (of_intu ox8000_0000).B2R = ((I32.unsigned ox8000_0000 : Int) : ℝ) := EQy
+    have FINy' : (of_intu ox8000_0000).is_finite = true := FINy
+    have FINx : x.is_finite = true := by
+      rw [ZofB_correct] at C
+      split at C
+      · assumption
+      · simp at C
+    have GE : ((2147483648 : Int) : ℝ) ≤ x.B2R := by
+      unfold cmp compare at h1
+      rw [Bcompare_correct x _ FINx FINy', EQy', unsigned_ox8000_0000] at h1
+      generalize hc : Rcompare x.B2R (((2147483648 : Int)) : ℝ) = o at h1
+      cases o with
+      | lt => simp [cmpOfComparison] at h1
+      | eq => exact (Rcompare_Eq_inv hc).ge
+      | gt => exact (Rcompare_Gt_inv hc).le
+    have EQ : ZofB_range (sub x (of_intu ox8000_0000)) I32.min_signed I32.max_signed =
+        some (p - 2147483648) := by
+      unfold sub of_intu
+      rw [unsigned_ox8000_0000]
+      have hz' : ZofB_range x 0 (2 * 2147483648 - 1) = some p := by
+        rw [show (2 * 2147483648 - 1 : Int) = I32.max_unsigned by norm_num [I32.max_unsigned]]
+        exact hz
+      have := ZofB_range_minus binop_nan .mode_NE x p 2147483648 hz' (by norm_num) GE
+      rw [show (-2147483648 : Int) = I32.min_signed by norm_num [I32.min_signed],
+        show (2147483648 - 1 : Int) = I32.max_signed by norm_num [I32.max_signed]] at this
+      exact this
+    unfold to_int
+    rw [EQ, Option.map_some, ← hn]
+    congr 1
+    show BitVec.ofInt 32 (p - 2147483648) = BitVec.ofInt 32 p - BitVec.ofInt 32 2147483648
+    rw [Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg, ← BitVec.sub_eq_add_neg]
 
 /-! ### `from_words` as an integer conversion — Floats.v:603–683 -/
 
@@ -306,11 +411,6 @@ theorem to_intu_to_int_1 (x : Float) (n : Int32)
 def ox4330_0000 : Int32 := I32.repr 1127219200
 
 private theorem unsigned_ox4330_0000 : I32.unsigned ox4330_0000 = 1127219200 := by decide
-
-private theorem two_pow_52 : (2 : Int) ^ 52 = 4503599627370496 := by norm_num
-private theorem two_pow_53 : (2 : Int) ^ 53 = 9007199254740992 := by norm_num
-private theorem two_pow_32 : (2 : Int) ^ 32 = 4294967296 := by norm_num
-private theorem two_pow_84 : (2 : Int) ^ 84 = 19342813113834066795298816 := by norm_num
 
 /-- Floats.v `Float.split_bits_or` (Floats.v:605). -/
 theorem split_bits_or (x : Int32) :
@@ -370,14 +470,22 @@ theorem from_words_eq (x : Int32) :
     rw [two_pow_52]
     omega
 
--- TODO(floats-wave4): `Float.of_intu_from_words` (Floats.v:647) — needs
--- `IEEE754_extra.BofZ_minus` (IEEE754_extra.v:353, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem of_intu_from_words (x : Int32) :
---       of_intu x = sub (from_words ox4330_0000 x) (from_words ox4330_0000 I32.zero)
--- Proof: `rw [from_words_eq, from_words_eq]; unfold sub; rw [BofZ_minus _ _ R1 R2]`
--- with `R1/R2 := Flocq.integer_representable_n 53 1024 _ …`, then
--- `unfold of_intu; congr 1; rw [I32.unsigned_zero]; ring`.
+/-- Floats.v `Float.of_intu_from_words` (Floats.v:647). -/
+theorem of_intu_from_words (x : Int32) :
+    of_intu x = sub (from_words ox4330_0000 x) (from_words ox4330_0000 I32.zero) := by
+  have hx := I32.unsigned_range x
+  simp only [I32.modulus] at hx
+  rw [from_words_eq, from_words_eq]
+  unfold sub
+  rw [BofZ_minus _ _ _
+    (Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [two_pow_52, two_pow_53]; omega, by rw [two_pow_52, two_pow_53]; omega⟩)
+    (Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [I32.unsigned_zero]; norm_num, by rw [I32.unsigned_zero]; norm_num⟩)]
+  unfold of_intu
+  congr 1
+  rw [I32.unsigned_zero]
+  ring
 
 /-- Floats.v `Float.ox8000_0000_signed_unsigned` (Floats.v:658). -/
 theorem ox8000_0000_signed_unsigned (x : Int32) :
@@ -388,15 +496,22 @@ theorem ox8000_0000_signed_unsigned (x : Int32) :
   simp only [I32.unsigned, I32.signed, I32.half_modulus, I32.modulus, BitVec.toInt_eq_toNat_cond]
   split <;> omega
 
--- TODO(floats-wave4): `Float.of_int_from_words` (Floats.v:670) — needs
--- `IEEE754_extra.BofZ_minus` (IEEE754_extra.v:353, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem of_int_from_words (x : Int32) :
---       of_int x = sub (from_words ox4330_0000 (I32.add x ox8000_0000))
---                      (from_words ox4330_0000 ox8000_0000)
--- Proof: `rw [from_words_eq, from_words_eq, ox8000_0000_signed_unsigned,
--- unsigned_ox8000_0000]; unfold sub; rw [BofZ_minus _ _ R1 R2]; unfold of_int;
--- congr 1; simp only [I32.half_modulus]; ring`.
+/-- Floats.v `Float.of_int_from_words` (Floats.v:670). -/
+theorem of_int_from_words (x : Int32) :
+    of_int x = sub (from_words ox4330_0000 (I32.add x ox8000_0000))
+                   (from_words ox4330_0000 ox8000_0000) := by
+  have hx := I32.signed_range x
+  simp only [I32.min_signed, I32.max_signed] at hx
+  rw [from_words_eq, from_words_eq, ox8000_0000_signed_unsigned, unsigned_ox8000_0000]
+  simp only [I32.half_modulus]
+  unfold sub
+  rw [BofZ_minus _ _ _
+    (Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [two_pow_52, two_pow_53]; omega, by rw [two_pow_52, two_pow_53]; omega⟩)
+    (Flocq.integer_representable_n 53 1024 _ ⟨by norm_num, by norm_num⟩)]
+  unfold of_int
+  congr 1
+  ring
 
 /-- Floats.v `Float.ox4530_0000 := Int.repr 1160773632` (Floats.v:685). -/
 def ox4530_0000 : Int32 := I32.repr 1160773632
@@ -465,48 +580,144 @@ theorem from_words_eq' (x : Int32) :
     rw [two_pow_84, two_pow_32]
     omega
 
--- TODO(floats-wave4): `Float.of_longu_from_words` (Floats.v:734) — needs
--- `IEEE754_extra.BofZ_minus` and `BofZ_plus` (IEEE754_extra.v:353/323,
--- `IEEE754_extra_reals2.lean`).  Intended statement:
---   theorem of_longu_from_words (l : Int64) :
---       of_longu l =
---         add (sub (from_words ox4530_0000 (I64.hiword l))
---                  (from_words ox4530_0000 (I32.repr (2 ^ 20))))
---             (from_words ox4330_0000 (I64.loword l))
--- Proof: `rw [from_words_eq, from_words_eq', from_words_eq']`, `unfold sub add`,
--- `rw [BofZ_minus _ _ R1 R2, BofZ_plus _ _ R3 R4]` with the four
--- `integer_representable_n2p`/`_n` side conditions of the Coq proof, then
--- `unfold of_longu; congr 1; rw [← I64.ofwords_recompose l, I64.ofwords_add']; ring`.
+/-- Floats.v `Float.of_longu_from_words` (Floats.v:734). Coq's `two_p 20` is `(2 : Int) ^ 20`. -/
+theorem of_longu_from_words (l : Int64) :
+    of_longu l =
+      add (sub (from_words ox4530_0000 (I64.hiword l))
+               (from_words ox4530_0000 (I32.repr (2 ^ 20))))
+          (from_words ox4330_0000 (I64.loword l)) := by
+  have hh := I32.unsigned_range (I64.hiword l)
+  have hl := I32.unsigned_range (I64.loword l)
+  simp only [I32.modulus] at hh hl
+  have hdec := I64.ofwords_add' (I64.loword l) (I64.hiword l)
+  rw [I64.ofwords_recompose] at hdec
+  have p20 : I32.unsigned (I32.repr (2 ^ 20)) = 1048576 := by
+    rw [show ((2 : Int) ^ 20) = 1048576 by norm_num]; decide
+  rw [from_words_eq, from_words_eq', from_words_eq', p20]
+  have R1 : integer_representable 53 1024 (2 ^ 84 + I32.unsigned (I64.hiword l) * 2 ^ 32) := by
+    rw [show (2 : Int) ^ 84 + I32.unsigned (I64.hiword l) * 2 ^ 32 =
+      (2 ^ 52 + I32.unsigned (I64.hiword l)) * 2 ^ 32 by ring]
+    exact integer_representable_n2p 53 1024 _ 32
+      ⟨by rw [two_pow_52, two_pow_53]; omega, by rw [two_pow_52, two_pow_53]; omega⟩
+      (by norm_num)
+  have R2 : integer_representable 53 1024 (2 ^ 84 + 1048576 * 2 ^ 32) := by
+    rw [show (2 : Int) ^ 84 + 1048576 * 2 ^ 32 = (2 ^ 52 + 1048576) * 2 ^ 32 by ring]
+    exact integer_representable_n2p 53 1024 _ 32 ⟨by norm_num, by norm_num⟩ (by norm_num)
+  have R3 : integer_representable 53 1024 ((I32.unsigned (I64.hiword l) - 1048576) * 2 ^ 32) :=
+    integer_representable_n2p 53 1024 _ 32
+      ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩ (by norm_num)
+  have R4 : integer_representable 53 1024 (2 ^ 52 + I32.unsigned (I64.loword l)) :=
+    Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [two_pow_52, two_pow_53]; omega, by rw [two_pow_52, two_pow_53]; omega⟩
+  unfold sub
+  rw [BofZ_minus _ _ _ R1 R2,
+    show (2 : Int) ^ 84 + I32.unsigned (I64.hiword l) * 2 ^ 32 - (2 ^ 84 + 1048576 * 2 ^ 32) =
+      (I32.unsigned (I64.hiword l) - 1048576) * 2 ^ 32 by ring]
+  unfold add
+  rw [BofZ_plus _ _ _ R3 R4]
+  unfold of_longu
+  congr 1
+  rw [hdec, two_pow_52, two_pow_32]
+  ring
 
--- TODO(floats-wave4): `Float.of_long_from_words` (Floats.v:766) — needs
--- `BofZ_minus`/`BofZ_plus`.  Intended statement:
---   theorem of_long_from_words (l : Int64) :
---       of_long l =
---         add (sub (from_words ox4530_0000 (I32.add (I64.hiword l) ox8000_0000))
---                  (from_words ox4530_0000 (I32.repr (2 ^ 20 + 2 ^ 31))))
---             (from_words ox4330_0000 (I64.loword l))
--- Proof: as `of_longu_from_words` plus `ox8000_0000_signed_unsigned` and the
--- signed decomposition `I64.signed l = I32.signed (hiword l) * 2^32 + I32.unsigned (loword l)`
--- (Coq `Int64.ofwords_add''`, not yet in `Integers.lean`; prove it from
--- `BitVec.toInt_eq_toNat_cond` + `I64.ofwords_add'`).
+/-- Coq `Int64.ofwords_add''` (Integers.v), not yet in `Integers.lean`: the
+    signed value of a 64-bit integer from its halves. -/
+private theorem ofwords_add'' (l : Int64) :
+    I64.signed l = I32.signed (I64.hiword l) * 2 ^ 32 + I32.unsigned (I64.loword l) := by
+  have hdec := I64.ofwords_add' (I64.loword l) (I64.hiword l)
+  rw [I64.ofwords_recompose] at hdec
+  have hL := l.isLt
+  have hH := (I64.hiword l).isLt
+  have hl := (I64.loword l).isLt
+  simp only [I64.unsigned, I64.signed, I32.unsigned, I32.signed, BitVec.toInt_eq_toNat_cond] at *
+  split <;> split <;> omega
+
+/-- Floats.v `Float.of_long_from_words` (Floats.v:766). -/
+theorem of_long_from_words (l : Int64) :
+    of_long l =
+      add (sub (from_words ox4530_0000 (I32.add (I64.hiword l) ox8000_0000))
+               (from_words ox4530_0000 (I32.repr (2 ^ 20 + 2 ^ 31))))
+          (from_words ox4330_0000 (I64.loword l)) := by
+  have hh := I32.signed_range (I64.hiword l)
+  have hl := I32.unsigned_range (I64.loword l)
+  simp only [I32.min_signed, I32.max_signed] at hh
+  simp only [I32.modulus] at hl
+  have hdec := ofwords_add'' l
+  have p : I32.unsigned (I32.repr (2 ^ 20 + 2 ^ 31)) = 2148532224 := by
+    rw [show ((2 : Int) ^ 20 + 2 ^ 31) = 2148532224 by norm_num]; decide
+  rw [from_words_eq, from_words_eq', from_words_eq', p, ox8000_0000_signed_unsigned]
+  simp only [I32.half_modulus]
+  have R1 : integer_representable 53 1024
+      (2 ^ 84 + (I32.signed (I64.hiword l) + 2147483648) * 2 ^ 32) := by
+    rw [show (2 : Int) ^ 84 + (I32.signed (I64.hiword l) + 2147483648) * 2 ^ 32 =
+      (2 ^ 52 + I32.signed (I64.hiword l) + 2147483648) * 2 ^ 32 by ring]
+    exact integer_representable_n2p 53 1024 _ 32
+      ⟨by rw [two_pow_52, two_pow_53]; omega, by rw [two_pow_52, two_pow_53]; omega⟩
+      (by norm_num)
+  have R2 : integer_representable 53 1024 (2 ^ 84 + 2148532224 * 2 ^ 32) := by
+    rw [show (2 : Int) ^ 84 + 2148532224 * 2 ^ 32 = (2 ^ 52 + 2148532224) * 2 ^ 32 by ring]
+    exact integer_representable_n2p 53 1024 _ 32 ⟨by norm_num, by norm_num⟩ (by norm_num)
+  have R3 : integer_representable 53 1024 ((I32.signed (I64.hiword l) - 1048576) * 2 ^ 32) :=
+    integer_representable_n2p 53 1024 _ 32
+      ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩ (by norm_num)
+  have R4 : integer_representable 53 1024 (2 ^ 52 + I32.unsigned (I64.loword l)) :=
+    Flocq.integer_representable_n 53 1024 _
+      ⟨by rw [two_pow_52, two_pow_53]; omega, by rw [two_pow_52, two_pow_53]; omega⟩
+  unfold sub
+  rw [BofZ_minus _ _ _ R1 R2,
+    show (2 : Int) ^ 84 + (I32.signed (I64.hiword l) + 2147483648) * 2 ^ 32 -
+        (2 ^ 84 + 2148532224 * 2 ^ 32) =
+      (I32.signed (I64.hiword l) - 1048576) * 2 ^ 32 by ring]
+  unfold add
+  rw [BofZ_plus _ _ _ R3 R4]
+  unfold of_long
+  congr 1
+  rw [hdec, two_pow_52, two_pow_32]
+  ring
 
 /-! ### 64-bit conversions from 32-bit halves — Floats.v:805–850 -/
 
--- TODO(floats-wave4): `Float.of_longu_decomp` (Floats.v:805) — needs
--- `IEEE754_extra.BofZ_mult` and `BofZ_plus` (IEEE754_extra.v:386/323,
--- `IEEE754_extra_reals2.lean`).  Intended statement:
---   theorem of_longu_decomp (l : Int64) :
---       of_longu l = add (mul (of_intu (I64.hiword l)) (BofZ (2 ^ 32)))
---                        (of_intu (I64.loword l))
--- Proof: `unfold of_longu of_intu add mul; rw [BofZ_mult _ _ R1 R2 (by norm_num),
--- BofZ_plus _ _ R3 R4]; congr 1; rw [← I64.ofwords_recompose l, I64.ofwords_add']`.
+/-- Floats.v `Float.of_longu_decomp` (Floats.v:805). -/
+theorem of_longu_decomp (l : Int64) :
+    of_longu l = add (mul (of_intu (I64.hiword l)) (BofZ (2 ^ 32)))
+                     (of_intu (I64.loword l)) := by
+  have hh := I32.unsigned_range (I64.hiword l)
+  have hl := I32.unsigned_range (I64.loword l)
+  simp only [I32.modulus] at hh hl
+  have hdec := I64.ofwords_add' (I64.loword l) (I64.hiword l)
+  rw [I64.ofwords_recompose] at hdec
+  unfold of_longu of_intu add mul
+  rw [BofZ_mult _ _ _
+      (Flocq.integer_representable_n 53 1024 _
+        ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩)
+      (integer_representable_2p 53 1024 32 (by norm_num)) (by norm_num),
+    BofZ_plus _ _ _
+      (integer_representable_n2p 53 1024 _ 32
+        ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩ (by norm_num))
+      (Flocq.integer_representable_n 53 1024 _
+        ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩),
+    hdec]
 
--- TODO(floats-wave4): `Float.of_long_decomp` (Floats.v:828) — needs
--- `BofZ_mult`/`BofZ_plus`.  Intended statement:
---   theorem of_long_decomp (l : Int64) :
---       of_long l = add (mul (of_int (I64.hiword l)) (BofZ (2 ^ 32)))
---                       (of_intu (I64.loword l))
--- Proof: as `of_longu_decomp` with the signed decomposition (`Int64.ofwords_add''`).
+/-- Floats.v `Float.of_long_decomp` (Floats.v:828). -/
+theorem of_long_decomp (l : Int64) :
+    of_long l = add (mul (of_int (I64.hiword l)) (BofZ (2 ^ 32)))
+                    (of_intu (I64.loword l)) := by
+  have hh := I32.signed_range (I64.hiword l)
+  have hl := I32.unsigned_range (I64.loword l)
+  simp only [I32.min_signed, I32.max_signed] at hh
+  simp only [I32.modulus] at hl
+  have hdec := ofwords_add'' l
+  unfold of_long of_int of_intu add mul
+  rw [BofZ_mult _ _ _
+      (Flocq.integer_representable_n 53 1024 _
+        ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩)
+      (integer_representable_2p 53 1024 32 (by norm_num)) (by norm_num),
+    BofZ_plus _ _ _
+      (integer_representable_n2p 53 1024 _ 32
+        ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩ (by norm_num))
+      (Flocq.integer_representable_n 53 1024 _
+        ⟨by rw [two_pow_53]; omega, by rw [two_pow_53]; omega⟩),
+    hdec]
 
 /-! ### Unsigned ↔ signed long conversions — Floats.v:855–930 -/
 
@@ -524,8 +735,9 @@ theorem of_longu_of_long_1 (x : Int64) (h : I64.ltu x (I64.repr I64.half_modulus
   rw [BitVec.toInt_eq_toNat_of_lt hlt]
 
 -- TODO(floats-wave4): `Float.of_longu_of_long_2` (Floats.v:865) — needs
--- `IEEE754_extra.BofZ_mult_2p` (IEEE754_extra.v:415, `IEEE754_extra_reals2.lean`)
--- and `IEEE754_extra.BofZ_round_odd` (IEEE754_extra.v:609, `IEEE754_extra_odd.lean`).
+-- `IEEE754_extra.BofZ_round_odd` (IEEE754_extra.v:609, `IEEE754_extra_odd.lean`,
+-- not yet imported); `IEEE754_extra.BofZ_mult_2p` is available from
+-- `IEEE754_extra_reals2.lean`.
 -- Intended statement:
 --   theorem of_longu_of_long_2 (x : Int64)
 --       (h : I64.ltu x (I64.repr I64.half_modulus) = false) :
@@ -633,33 +845,35 @@ theorem mul_commut (x y : Float32') (h : x.is_nan = false ∨ y.is_nan = false) 
   apply Bmult_commut
   cases x <;> cases y <;> first | rfl | (simp [is_nan] at h)
 
--- TODO(floats-wave4): `Float32.mul2_add` (Floats.v:1127) — needs
--- `IEEE754_extra.Bmult2_Bplus` (IEEE754_extra.v:919, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem mul2_add (f : Float32') : add f f = mul f (of_int (I32.repr 2))
--- Proof: as `Float.mul2_add` with `Archi.choose_nan_32`.
+/-- Floats.v `Float32.mul2_add` (Floats.v:1127). -/
+theorem mul2_add (f : Float32') : add f f = mul f (of_int (I32.repr 2)) := by
+  unfold add mul of_int
+  rw [show I32.signed (I32.repr 2) = 2 by decide]
+  apply Bmult2_Bplus
+  intro x y hx _
+  cases x <;> first | rfl | (simp [is_nan] at hx)
 
--- TODO(floats-wave4): `Float32.div_mul_inverse` (Floats.v:1140) — needs
--- `IEEE754_extra.Bdiv_mult_inverse` (IEEE754_extra.v:1040, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem div_mul_inverse (x y z : Float32') (h : exact_inverse y = some z) :
---       div x y = mul x z
+/-- Floats.v `Float32.div_mul_inverse` (Floats.v:1140). -/
+theorem div_mul_inverse (x y z : Float32') (h : exact_inverse y = some z) :
+    div x y = mul x z := by
+  unfold div mul
+  refine Bdiv_mult_inverse _ _ _ _ _ _ ?_ h
+  intro x y z hx _ _
+  cases x <;> first | rfl | (simp [is_nan] at hx)
 
 /-! ### Comparisons — Floats.v:1151–1192 are in `LCC/Lib/Floats.lean`
     (`Float32'.cmp_swap`, …, `cmp_lt_gt_false`), as are `of_to_bits`/`to_of_bits`
     (Floats.v:1204–1222). -/
 
--- TODO(floats-wave4): `Float32.cmp_double` (Floats.v:1194) — needs
--- `IEEE754_extra.Bcompare_Bconv_widen` (IEEE754_extra.v:1429, `IEEE754_extra_reals2.lean`).
--- Intended statement:
---   theorem cmp_double (f1 f2 : Float32') (c : Comparison) :
---       cmp c f1 f2 = Float.cmp c (to_double f1) (to_double f2)
--- Proof: `unfold cmp Float.cmp compare Float.compare to_double Float.of_single;
--- congr 1; symm; exact Bcompare_Bconv_widen (by norm_num) (by norm_num) _ _ f1 f2`.
+/-- Floats.v `Float32.cmp_double` (Floats.v:1194). -/
+theorem cmp_double (f1 f2 : Float32') (c : Comparison) :
+    cmp c f1 f2 = Float.cmp c (to_double f1) (to_double f2) := by
+  unfold cmp Float.cmp compare Float.compare to_double Float.of_single
+  congr 1
+  symm
+  exact Bcompare_Bconv_widen (by norm_num) (by norm_num) _ _ f1 f2
 
 /-! ### Conversions from ints via doubles — Floats.v:1225–1240 -/
-
-private theorem two_pow_53 : (2 : Int) ^ 53 = 9007199254740992 := by norm_num
 
 /-- Floats.v `Float32.of_int_double` (Floats.v:1225). -/
 theorem of_int_double (n : Int32) : of_int n = of_double (Float.of_int n) := by

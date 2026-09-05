@@ -55,6 +55,7 @@ import LCC.Lib.IEEE754_extra_reals
 import LCC.Lib.IEEE754_extra_reals2
 import LCC.Lib.IEEE754_extra_odd
 import LCC.Lib.Floats
+import LCC.Lib.Floats_reals
 import LCC.Lib.UnionFind
 import LCC.Common.Switch
 import LCC.Common.Switchaux
