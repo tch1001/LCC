@@ -72,6 +72,13 @@ theorem Rnd_NG_pt_unique (F : ℝ → Prop) (P : ℝ → ℝ → Prop)
     · exact h2b f1 h1a
   · exact (h1b f2 h2a).symm
 
+/-- Coq `Round_pred.Rnd_NG_unique` (Round_pred.v:778; lives here, not in
+    Round_pred.lean, because it needs `Rnd_NG_pt_unique` above). -/
+theorem Rnd_NG_unique (F : ℝ → Prop) (P : ℝ → ℝ → Prop)
+    (hP : Rnd_NG_pt_unique_prop F P) (rnd1 rnd2 : ℝ → ℝ)
+    (h1 : Rnd_NG F P rnd1) (h2 : Rnd_NG F P rnd2) (x : ℝ) : rnd1 x = rnd2 x :=
+  Rnd_NG_pt_unique F P hP x _ _ (h1 x) (h2 x)
+
 /-- Coq `Round_pred.Rnd_NG_pt_monotone`. -/
 theorem Rnd_NG_pt_monotone (F : ℝ → Prop) (P : ℝ → ℝ → Prop)
     (hP : Rnd_NG_pt_unique_prop F P) :

@@ -18,27 +18,6 @@ import LCC.Common.Values
 
 namespace LCC
 
-/-! ## Architecture parameters (continued)
-
-  Memdata.v additionally consumes `Archi.big_endian`, `Archi.align_int64`
-  and `Archi.align_float64` from the per-target `Archi` module
-  (`x86/Archi.v` for our x86-64 target).
-  TODO(archi): move to a dedicated `LCC/Archi.lean` once target
-  configuration is ported (cf. the `Archi` section of LCC/Common/AST.lean);
-  keep proofs below insensitive to the values where cheap. -/
-namespace Archi
-
-/-- `Archi.big_endian`: x86 is little-endian. -/
-def big_endian : Bool := false
-
-/-- `Archi.align_int64`: natural alignment of 64-bit integers (x86-64 ABI). -/
-def align_int64 : Int := 8
-
-/-- `Archi.align_float64`: natural alignment of 64-bit floats (x86-64 ABI). -/
-def align_float64 : Int := 8
-
-end Archi
-
 /-! ## Properties of memory chunks
 
   Memory reads and writes are performed by quantities called memory chunks,

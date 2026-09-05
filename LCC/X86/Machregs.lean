@@ -12,21 +12,6 @@ import LCC.Lib.Maps
 
 namespace LCC
 
-/-! ## Remaining x86-64 architecture parameters -/
-
-namespace Archi
-
-/-- `x86_64/Archi.v` `splitlong`: 64-bit integers are native on this target. -/
-def splitlong : Bool := !ptr64
-
-theorem splitlong_ptr32 (h : splitlong = true) : ptr64 = false := by
-  simp [splitlong, ptr64] at h
-
-/-- ABI selector.  LCC currently targets the ELF/System-V x86-64 ABI. -/
-def win64 : Bool := false
-
-end Archi
-
 /-! ## Machine registers -/
 
 /-- `Machregs.mreg`: allocatable x86 registers and the x87 stack top. -/

@@ -474,4 +474,11 @@ theorem rev {l : List A} (h : ListNorepet l) : ListNorepet l.reverse := by
 
 end ListNorepet
 
+/-! ## Definitions and theorems over the type `Z` -/
+
+/-- `Coqlib.Zdivide_dec`: divisibility on `Int` is decidable
+    (used by `Mem.valid_access_dec`). -/
+instance Zdivide_dec (p q : Int) : Decidable (p ∣ q) :=
+  decidable_of_iff (q % p = 0) Int.dvd_iff_emod_eq_zero.symm
+
 end LCC

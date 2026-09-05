@@ -9,10 +9,10 @@
     are `export`ed so that `Vint`, `Vptr`, ... read as in CompCert.
   - `Val.eq` (sumbool) → the derived `DecidableEq Val` instance.
   - CompCert functorizes `Ptrofs` over `Archi.ptr64`. Here `Archi.ptr64 = true`
-    and `Ptrofs := BitVec 64 = Int64` (LCC/Common/AST.lean), so the thin
-    namespace `POfs` below aliases the `I64` operations; downstream code reads
-    `POfs.add` where CompCert reads `Ptrofs.add`.
-    TODO(archi): revisit if a 32-bit target is ever configured.
+    (LCC/X86/Archi.lean) and `Ptrofs := BitVec 64 = Int64`
+    (LCC/Lib/Integers.lean), so the thin namespace `POfs` below aliases the
+    `I64` operations; downstream code reads `POfs.add` where CompCert reads
+    `Ptrofs.add`.  A 32-bit target would need a different `POfs`.
   - Operation definitions keep Coq's `if Archi.ptr64 then … else …` structure
     (our value is definitionally `true`, so everything still reduces) to keep a
     32-bit port possible; proofs, however, freely exploit `ptr64 = true`.
@@ -24,20 +24,6 @@
 import LCC.Common.AST
 
 namespace LCC
-
-/-! ## Missing `Int`/`Int64` operations
-
-  Operations of Integers.v used by Values.v that LCC/Lib/Integers.lean does
-  not provide yet. They are defined here, in the `I64` namespace, with
-  their CompCert names. (`I32.mulhs`/`I32.mulhu` used to be gap-filled here
-  and now live in Integers.lean.)
-  TODO(integers): move to LCC/Lib/Integers.lean with the rest of the module. -/
-
-namespace I32
-
--- `mulhs`/`mulhu` moved to LCC/Lib/Integers.lean (wave-4 Integers extension).
-
-end I32
 
 /-! ## Blocks -/
 

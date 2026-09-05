@@ -246,11 +246,6 @@ instance range_perm_dec (m : Mem) (b : Block) (lo hi : Int) (k : PermKind)
       · intro h n hn
         exact h (lo + n) (by omega))
 
-/-- Coqlib.v `Zdivide_dec` (needed for `valid_access_dec`).
-    TODO(coqlib): move to LCC/Lib/Coqlib.lean. -/
-instance Zdivide_dec (p q : Int) : Decidable (p ∣ q) :=
-  decidable_of_iff (q % p = 0) Int.dvd_iff_emod_eq_zero.symm
-
 /-- Memory.v `Mem.valid_access`: a memory access of chunk `chunk` is
     possible in `m` at `(b, ofs)` with current permission `p`: the whole
     range has permission `p` and the offset is properly aligned. -/

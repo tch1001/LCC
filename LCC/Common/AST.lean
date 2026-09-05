@@ -13,36 +13,21 @@
   - This CompCert revision (a354849) uses `xtype` where older releases had
     `rettype`; `proj_rettype` is `proj_xtype` here.
   - `size_chunk`/`align_chunk` and friends live in `common/Memdata.v`, not
-    `AST.v`; they belong to a future `LCC/Common/Memdata.lean`.
+    `AST.v`; they live in `LCC/Common/Memdata.lean`.
+  - The per-target `Archi` parameters (`Archi.ptr64`, ...) come from
+    `LCC/X86/Archi.lean`; `Ptrofs` lives in `LCC/Lib/Integers.lean`.
+  - `PTree_Properties.of_list` and its lemmas (used by `prog_defmap`) live
+    in `LCC/Lib/Maps.lean`.
 -/
 import LCC.Lib.Positive
 import LCC.Lib.Coqlib
 import LCC.Lib.Maps
 import LCC.Lib.Integers
 import LCC.Lib.Floats
+import LCC.X86.Archi
 import LCC.Common.Errors
 
 namespace LCC
-
-/-! ## Architecture parameters
-
-  CompCert's `Archi` module is per-target (`x86/Archi.v`, ...). LCC targets
-  x86-64 for now.
-  TODO(archi): move to a dedicated `LCC/Archi.lean` once target
-  configuration is ported; keep proofs below insensitive to the value where
-  cheap (CompCert proves them by `destruct Archi.ptr64`). -/
-namespace Archi
-
-/-- `Archi.ptr64`: pointers are 64 bits wide (x86-64). -/
-def ptr64 : Bool := true
-
-end Archi
-
-/-- CompCert `Ptrofs.int`: machine integers as wide as a pointer
-    (`if Archi.ptr64 then 64 else 32` bits, hence 64 here).
-    TODO(archi): move alongside `Int32`/`Int64` in `LCC.Lib.Integers`
-    once the `Archi` module has a proper home. -/
-abbrev Ptrofs := BitVec 64
 
 /-! ## Syntactic elements -/
 
@@ -351,148 +336,6 @@ variable {F V : Type u}
 /-- `AST.prog_defs_names`. -/
 def prog_defs_names (p : Program F V) : List Ident :=
   p.prog_defs.map Prod.fst
-
-namespace PTree
-
-/-! `PTree_Properties.of_list` and the lemmas about it that `AST.v` uses
-    for `prog_defmap`.
-    TODO(maps): move to `LCC/Lib/Maps.lean` when the rest of
-    `PTree_Properties` (fold/elements-based) is ported. -/
-
-variable {A : Type u}
-
-/-- `PTree_Properties.of_list`: build a trie from an association list;
-    if several entries share a key, the last one wins. -/
-def of_list (l : List (Pos × A)) : t A :=
-  l.foldl (fun m kv => set kv.1 kv.2 m) (empty A)
-
-private theorem foldl_set_in {l : List (Pos × A)} :
-    ∀ {m : t A} {id : Pos} {v : A},
-    get id (l.foldl (fun m kv => set kv.1 kv.2 m) m) = some v →
-    (id, v) ∈ l ∨ get id m = some v := by
-  induction l with
-  | nil => exact fun h => Or.inr h
-  | cons kv l' ih =>
-    intro m id v h
-    obtain ⟨k, x⟩ := kv
-    simp only [List.foldl_cons] at h
-    rcases ih h with hmem | hget
-    · exact Or.inl (List.mem_cons_of_mem _ hmem)
-    · rw [gsspec] at hget
-      split at hget
-      · rename_i e
-        cases hget
-        subst e
-        exact Or.inl (List.Mem.head _)
-      · exact Or.inr hget
-
-private theorem foldl_set_dom {l : List (Pos × A)} :
-    ∀ {m : t A} {id : Pos},
-    (id ∈ l.map Prod.fst ∨ ∃ v, get id m = some v) →
-    ∃ v, get id (l.foldl (fun m kv => set kv.1 kv.2 m) m) = some v := by
-  induction l with
-  | nil =>
-    intro m id h
-    rcases h with h | h
-    · simp at h
-    · exact h
-  | cons kv l' ih =>
-    intro m id h
-    obtain ⟨k, x⟩ := kv
-    simp only [List.foldl_cons]
-    apply ih
-    by_cases e : id = k
-    · subst e
-      exact Or.inr ⟨x, gss id x m⟩
-    · rcases h with h | ⟨v, hv⟩
-      · simp only [List.map_cons, List.mem_cons] at h
-        rcases h with h | h
-        · exact absurd h e
-        · exact Or.inl h
-      · exact Or.inr ⟨v, by rw [gso id k x m e]; exact hv⟩
-
-private theorem foldl_set_notin {l : List (Pos × A)} :
-    ∀ {m : t A} {id : Pos}, id ∉ l.map Prod.fst →
-    get id (l.foldl (fun m kv => set kv.1 kv.2 m) m) = get id m := by
-  induction l with
-  | nil => exact fun _ => rfl
-  | cons kv l' ih =>
-    intro m id h
-    obtain ⟨k, x⟩ := kv
-    simp only [List.map_cons, List.mem_cons, not_or] at h
-    obtain ⟨hne, hnin⟩ := h
-    simp only [List.foldl_cons]
-    rw [ih hnin, gso id k x m hne]
-
-/-- `PTree_Properties.in_of_list`. -/
-theorem in_of_list {l : List (Pos × A)} {id : Pos} {v : A}
-    (h : get id (of_list l) = some v) : (id, v) ∈ l := by
-  rcases foldl_set_in h with hmem | hget
-  · exact hmem
-  · rw [gempty] at hget; cases hget
-
-/-- `PTree_Properties.of_list_dom`. -/
-theorem of_list_dom {l : List (Pos × A)} {id : Pos}
-    (h : id ∈ l.map Prod.fst) : ∃ v, get id (of_list l) = some v :=
-  foldl_set_dom (Or.inl h)
-
-/-- `PTree_Properties.of_list_unique`. -/
-theorem of_list_unique (id : Pos) (g : A) (l1 l2 : List (Pos × A))
-    (h : id ∉ l2.map Prod.fst) :
-    get id (of_list (l1 ++ (id, g) :: l2)) = some g := by
-  unfold of_list
-  rw [List.foldl_append]
-  simp only [List.foldl_cons]
-  rw [foldl_set_notin h, gss]
-
-private theorem foldl_set_norepet {l : List (Pos × A)} :
-    ∀ {m : t A} {id : Pos} {v : A},
-    (l.map Prod.fst).Nodup → (id, v) ∈ l →
-    get id (l.foldl (fun m kv => set kv.1 kv.2 m) m) = some v := by
-  induction l with
-  | nil => intro _ _ _ _ hin; cases hin
-  | cons kv l' ih =>
-    intro m id v hnr hin
-    obtain ⟨k, x⟩ := kv
-    simp only [List.map_cons, List.nodup_cons] at hnr
-    obtain ⟨hknotin, hnr'⟩ := hnr
-    simp only [List.foldl_cons]
-    rcases List.mem_cons.mp hin with heq | hmem
-    · cases heq
-      rw [foldl_set_notin hknotin, gss]
-    · exact ih hnr' hmem
-
-/-- `PTree_Properties.of_list_norepet`. -/
-theorem of_list_norepet {l : List (Pos × A)} {id : Pos} {v : A}
-    (hnr : (l.map Prod.fst).Nodup) (hin : (id, v) ∈ l) :
-    get id (of_list l) = some v :=
-  foldl_set_norepet hnr hin
-
-/-- `PTree_Properties.of_list_elements`: rebuilding a tree from its canonical
-    element list preserves every lookup. -/
-theorem of_list_elements (m : t A) (id : Pos) :
-    get id (of_list (elements m)) = get id m := by
-  cases hm : get id m with
-  | none =>
-      cases hl : get id (of_list (elements m)) with
-      | none => rfl
-      | some v =>
-          have hin : (id, v) ∈ elements m := in_of_list hl
-          have horig := elements_complete m id v hin
-          rw [hm] at horig
-          contradiction
-  | some v =>
-      have toNodup : ∀ {l : List Pos}, ListNorepet l → l.Nodup := by
-        intro l hnr'
-        induction hnr' with
-        | nil => exact .nil
-        | cons hnot _ ih =>
-            exact .cons (fun a ha he => by subst a; exact hnot ha) ih
-      have hnr : ((elements m).map Prod.fst).Nodup :=
-        toNodup (elements_keys_norepet m)
-      exact of_list_norepet hnr (elements_correct m id v hm)
-
-end PTree
 
 /-- `AST.prog_defmap`: the definition map of a program, mapping names of
     globals to their definitions. If several definitions have the same

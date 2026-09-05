@@ -11,10 +11,8 @@
     `Rnd_NG_pt_monotone`, `Rnd_NG_pt_refl`, `Rnd_NG_pt_opp_inv`;
     Round_pred.v:701-753) is ported in LCC/Flocq/Reals/Round_NE.lean (that
     wave's decision; Round_NE.lean sits above this file);
-  - TODO(flocq-reals): `Rnd_NG_unique` (Round_pred.v:778) is not ported
-    anywhere yet — it is the one-line function corollary of
-    `Rnd_NG_pt_unique` and, like it, belongs in Round_NE.lean (cannot be
-    stated here); nothing in Flocq or CompCert uses it.
+  - `Rnd_NG_unique` (Round_pred.v:778) is ported in Round_NE.lean too, right
+    after `Rnd_NG_pt_unique` (its one-line corollary; cannot be stated here).
   - `Rnd_NA_pt_unique_prop`/`Rnd_N0_pt_unique_prop` are stated with
     `Rnd_NG_pt_unique_prop` unfolded (definitional), and the NA/N0
     uniqueness/monotonicity proofs are direct instead of going through the

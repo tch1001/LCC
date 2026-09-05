@@ -75,6 +75,10 @@ def swapComparison : Comparison → Comparison
 abbrev Int32 := BitVec 32
 /-- CompCert `Int64.int`. -/
 abbrev Int64 := BitVec 64
+/-- CompCert `Ptrofs.int`: machine integers as wide as a pointer
+    (`if Archi.ptr64 then 64 else 32` bits; `Archi.ptr64 = true` for the
+    x86-64 target of `LCC/X86/Archi.lean`, hence 64). -/
+abbrev Ptrofs := BitVec 64
 /-- CompCert 16-bit machine integers (functor at `Wordsize_16`). -/
 abbrev Int16 := BitVec 16
 /-- CompCert `Byte.int` (functor at `Wordsize_8`). -/

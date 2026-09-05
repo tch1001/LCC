@@ -15,6 +15,7 @@ import LCC.Lib.Postorder
 import LCC.Lib.Parmov
 import LCC.Common.Errors
 import LCC.Common.Subtyping
+import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST
 import LCC.Common.Linking
@@ -39,6 +40,7 @@ import LCC.Flocq.Reals.Generic_fmt
 import LCC.Flocq.Reals.FLT
 import LCC.Flocq.Reals.Digits
 import LCC.Flocq.Reals.Ulp
+import LCC.Flocq.Reals.FLT_ulp
 import LCC.Flocq.Reals.Round_NE
 import LCC.Flocq.Reals.Round_odd
 import LCC.Flocq.Reals.Bracket

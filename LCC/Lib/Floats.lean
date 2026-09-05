@@ -3,8 +3,9 @@
   Thin start of CompCert's lib/Floats.v: the `Float`/`Float32` types and the
   cheap, computable operations (neg/abs/compare/bit-casts).
 
-  Source of truth: /home/degen2/lcc/lib/Floats.v (+ /home/degen2/lcc/x86_64/Archi.v
-  for the NaN policy constants), on top of the Flocq kernel in LCC/Flocq/.
+  Source of truth: /home/degen2/lcc/lib/Floats.v, on top of the Flocq kernel
+  in LCC/Flocq/; the x86_64 NaN policy constants (`Archi.default_nan_64`,
+  `Archi.choose_nan_64`, ...) come from LCC/X86/Archi.lean.
 
   In scope now that LCC/Flocq/Round.lean provides the computable kernel ops:
   `add`/`sub`/`mul`/`div`/`fma`/`sqrt` (Flocq `Bplus`/…/`Bsqrt` at `mode_NE`
@@ -22,53 +23,9 @@ import LCC.Flocq.Bits
 import LCC.Flocq.Round
 import LCC.Lib.Integers
 import LCC.Lib.IEEE754_extra
+import LCC.X86.Archi
 
 namespace LCC
-
-/-- Coq `iter_nat n _ xO xH`-style payload builder: `iterXO n p = 2^n * p`.
-    Used for the architecture-default quiet-NaN payloads. -/
-def Pos.iterXO : Nat → Pos → Pos
-  | 0, p => p
-  | n + 1, p => .xO (iterXO n p)
-
-/-! ## Architecture NaN policy — x86_64/Archi.v
-    TODO: move into a proper per-architecture `Archi` module when one exists. -/
-
-namespace Archi
-
-/-- x86_64 Archi.v `default_nan_64 := (true, iter_nat 51 _ xO xH)`:
-    negative quiet NaN, payload `2^51` (the quiet bit alone). -/
-def default_nan_64 : Bool × Pos := (true, Pos.iterXO 51 .xH)
-
-/-- x86_64 Archi.v `default_nan_32 := (true, iter_nat 22 _ xO xH)`. -/
-def default_nan_32 : Bool × Pos := (true, Pos.iterXO 22 .xH)
-
-/-- x86_64 Archi.v `choose_nan_64`: "always choose the first NaN argument, if any". -/
-def choose_nan_64 (l : List (Bool × Pos)) : Bool × Pos :=
-  match l with
-  | [] => default_nan_64
-  | n :: _ => n
-
-/-- x86_64 Archi.v `choose_nan_32`. -/
-def choose_nan_32 (l : List (Bool × Pos)) : Bool × Pos :=
-  match l with
-  | [] => default_nan_32
-  | n :: _ => n
-
-/-- x86_64 Archi.v `fma_order`: the order in which `fma` examines its arguments
-    when selecting a NaN payload (identity on x86). -/
-def fma_order {A : Type} (x y z : A) : A × A × A := (x, y, z)
-
-/-- x86_64 Archi.v `fma_invalid_mul_is_nan`. -/
-def fma_invalid_mul_is_nan : Bool := false
-
-/-- x86_64 Archi.v `float_of_single_preserves_sNaN`. -/
-def float_of_single_preserves_sNaN : Bool := false
-
-/-- x86_64 Archi.v `float_conversion_default_nan`. -/
-def float_conversion_default_nan : Bool := false
-
-end Archi
 
 /-! ## The CompCert float types -/
 

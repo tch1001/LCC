@@ -28,16 +28,12 @@
     (:282), `ulp_FLT_small` (:305), `ulp_FLT_pred_pos` (:436);
   - ported in Round_NE.lean: `exists_NE_FIX` (FIX.v:97), `exists_NE_FLX`
     (FLX.v:364), `exists_NE_FLT` (FLT.v:159);
-  - TODO(flocq-reals): NOT ported anywhere yet — `ulp_FLX_le` (FLX.v:276),
-    `ulp_FLX_ge` (:291), `ulp_FLX_exact_shift` (:305),
+  - ported in LCC/Flocq/Reals/FLT_ulp.lean (above Ulp.lean): `ulp_FLX_le`
+    (FLX.v:276), `ulp_FLX_ge` (:291), `ulp_FLX_exact_shift` (:305),
     `succ_FLX_exact_shift` (:320), `pred_FLX_exact_shift` (:344),
     `ulp_FLT_le` (FLT.v:324), `ulp_FLT_gt` (:349), `ulp_FLT_exact_shift`
     (:366), `succ_FLT_exact_shift_pos` (:381), `succ_FLT_exact_shift` (:394),
-    `pred_FLT_exact_shift` (:419).  Nothing in Flocq's IEEE754/ layer nor in
-    CompCert's lib/ uses them (they serve Flocq's Prop/ error-analysis
-    files); their home is Ulp.lean's `Ulp_FIX_FLX_FLT` appendix, add them
-    there on demand (all proofs are short given `ulp_neq_0`/`succ_eq_pos`/
-    `mag_mult_bpow`).
+    `pred_FLT_exact_shift` (:419).
 -/
 
 import LCC.Flocq.Reals.Generic_fmt
