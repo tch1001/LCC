@@ -335,16 +335,24 @@ away. (2) Sibling agents duplicate helper lemmas (SF2B transport, B2R_of_is_nan)
 and only the root build catches it — dedupe toward one owner file.
 (3) `decide +kernel` memory is per-process, not per-declaration: split modules.
 
+### Follow-ups 2026-09-05 (commits 350b80b, c55b6a3, 0fb21cc)
+- Cleanup: FloatConv's generic rounding lemmas rehomed to `LCC.Flocq`;
+  `SelectLong` uses `I64.one_bits'`; X86 proof files lost their private
+  copies (cleanup-2026-09-05.md). README rewritten: status, module table,
+  coverage audit of every `.v` without a same-named `.lean`.
+- Flocq substrate markers closed (+71 decls; Flocq-Reals-markers.md). Two
+  precise markers remain: `Rnd_NG_unique`, and 11 FLX/FLT ulp/succ/pred
+  exact-shift lemmas that need Ulp above FLT.
+- `LCC/Lib/Floats_reals.lean` green and wired (53 public theorems;
+  Floats-reals.md). 5 `TODO(floats-wave4)` items need `IEEE754_extra_odd`
+  — agent in flight at commit time.
+- Full build 1,724 jobs; standard axioms throughout.
+
 ### Queue for the next wave
-1. Land `Floats_reals.lean` (wire + verify), then close its
-   `TODO(floats-wave4)` items with `IEEE754_extra_odd` (int_round_odd_plus,
-   of_long_round_odd) and reals2.
-2. Leftover `TODO(flocq-reals)` markers in Raux/Round_pred/Float_prop/
-   Generic_fmt/FLT — check which are now dead (Ulp/Round_NE landed) and
-   port or delete the markers.
-3. A cleanup pass: `Float32'`-namespaced FloatConv lemmas (rehome),
-   `SelectLong.lean:283` private one_bits' → I64.one_bits'.
-4. Lexer / pre-parser to feed `translation_unit_file` (OCaml-only in CompCert;
-   lowest priority, unverified there too).
-5. Final coverage audit .v ↔ .lean (script the basename diff, explain each
-   merged/absent file in README).
+1. Land the 5 odd-dependent Floats theorems (agent in flight).
+2. `LCC/Flocq/Reals/FLT_ulp.lean` (new, imports Ulp): the 11 FLX/FLT
+   exact-shift lemmas + `Rnd_NG_unique` (agent in flight).
+3. Close the 1-each `TODO(maps)`/`TODO(integers)`/`TODO(coqlib)` markers and
+   decide the 4 `TODO(archi)` (split `Archi` into `LCC/X86/Archi.lean`).
+4. Lexer / pre-parser to feed `translation_unit_file` (OCaml-only in
+   CompCert; lowest priority, unverified there too).
