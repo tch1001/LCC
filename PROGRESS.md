@@ -348,11 +348,33 @@ and only the root build catches it — dedupe toward one owner file.
   — agent in flight at commit time.
 - Full build 1,724 jobs; standard axioms throughout.
 
-### Queue for the next wave
-1. Land the 5 odd-dependent Floats theorems (agent in flight).
-2. `LCC/Flocq/Reals/FLT_ulp.lean` (new, imports Ulp): the 11 FLX/FLT
-   exact-shift lemmas + `Rnd_NG_unique` (agent in flight).
-3. Close the 1-each `TODO(maps)`/`TODO(integers)`/`TODO(coqlib)` markers and
-   decide the 4 `TODO(archi)` (split `Archi` into `LCC/X86/Archi.lean`).
-4. Lexer / pre-parser to feed `translation_unit_file` (OCaml-only in
-   CompCert; lowest priority, unverified there too).
+### 2026-09-05 wrap-up (commits b3882ae, 91cd19a, and this one)
+- Archi module (`LCC/X86/Archi.lean`), stray "move to" markers closed;
+  `FLT_ulp.lean` closes the last substrate markers; the 17 discharged
+  IEEE754_extra TODOs are now `PORTED(...)` pointers.
+- `Floats_reals.lean` complete: all 47 real-valued lib/Floats.v theorems
+  proved (58 public theorems incl. aliases), round-to-odd family via
+  `IEEE754_extra_odd`. Needs `Mathlib.Data.Int.Bitwise` (core has no Int
+  bitwise ops). Gotchas in Floats-reals.md §4 (`exponentiation.threshold`
+  for `2^1024` in norm_num; `BitVec.toNat_add_of_lt` avoids the kernel
+  deep-recursion trap).
+- **`grep -rn "TODO(" LCC/` is EMPTY.** Full build 1,733 jobs; standard
+  axioms on the top-level theorems and every spot-checked new declaration.
+
+### State of the port (2026-09-05)
+Every `.v` of CompCert's x86_64 build that has proof content is ported
+(README "Coverage" table explains the remaining basename mismatches), with
+Flocq's real theory and the verified parser included. What is NOT Lean:
+the OCaml parts of CompCert (lexer/pre-parser, Elab, C2C, the assembler
+printer, the driver) — CompCert does not verify them either.
+
+### Queue for the next wave (user decisions, do not pick unilaterally)
+1. Unverified glue in Lean so `lake exe` can run end to end: a C lexer +
+   pre-parser feeding `translation_unit_file`, an Elab (Cabs → Csyntax)
+   pass, and an Asm printer. Large (Elab.ml alone is ~3k lines of OCaml);
+   not part of the proof port.
+2. Hygiene: 74 pre-existing linter warnings (unused simp args etc.) in
+   `Flocq/Reals/*`, `IEEE754_extra_reals`, `Cparser/*`.
+3. Parser build cost: `is_goto_past_state` (28 GB) and the 16 ntc chunks
+   dominate; a `Nat`-keyed item map instead of AVL-with-`Comparable`
+   could cut both, if ever needed.

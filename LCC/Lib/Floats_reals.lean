@@ -25,19 +25,16 @@
     (`Bplus_commut`, `Bmult_commut`), `BSN_Compare.lean` (`Bcompare_correct`),
     `BSN_DivSqrt.lean` (transport lemmas).
 
-  ## What is deferred — `TODO(floats-wave4)`
+  ## Round-to-odd (wave 4, closed)
 
-  `LCC/Lib/IEEE754_extra_reals2.lean` (`BofZ_plus/minus/mult/mult_2p`,
-  `ZofB_minus`, `ZofB_range_minus`, `Bmult2_Bplus`, `Bdiv_mult_inverse`,
-  `Bcompare_Bconv_widen`) is imported and every Floats.v theorem that only
-  needed it is proved.  The sibling file `LCC/Lib/IEEE754_extra_odd.lean`
-  (`round_odd_flt/fix`, `Zrnd_odd_int`, `BofZ_round_odd`) is being produced
-  concurrently and is NOT imported here: every Floats.v theorem whose Coq
-  proof needs it (`of_longu_of_long_2`, `int_round_odd_plus`,
-  `of_long_round_odd`, `of_longu_double_2`, `of_long_double_2`) is left as a
-  `-- TODO(floats-wave4): <name> — needs <lemma>` comment at the place where
-  it belongs, with its intended Lean statement, so the next agent only has to
-  prove it.
+  `LCC/Lib/IEEE754_extra_odd.lean` (`round_odd_flt/fix`, `Zrnd_odd_int'`,
+  `BofZ_round_odd`) is imported; the five Floats.v theorems whose Coq proofs
+  need it (`Float.of_longu_of_long_2`, `Float32.int_round_odd_plus`,
+  `of_long_round_odd`, `of_longu_double_2`, `of_long_double_2`) are proved
+  here.  Coq's `Z.land`/`Z.lor` (in `int_round_odd_plus`/`of_long_round_odd`)
+  are Mathlib's `Int.land`/`Int.lor` (`Mathlib.Data.Int.Bitwise`; core Lean
+  has no bitwise `Int` operations), and their bit-level proofs go through the
+  kernel's `int_round_odd_bits` with the bridge `Zbits.Ztestbit = Int.testBit`.
 
   ## Adaptations
 
@@ -69,6 +66,8 @@
 import LCC.Lib.Floats
 import LCC.Lib.IEEE754_extra_reals
 import LCC.Lib.IEEE754_extra_reals2
+import LCC.Lib.IEEE754_extra_odd
+import Mathlib.Data.Int.Bitwise
 import LCC.Flocq.Reals.BSN_Arith
 import LCC.Flocq.Reals.BSN_DivSqrt
 import LCC.Flocq.Reals.BSN_Compare
@@ -102,6 +101,22 @@ private theorem two_pow_52 : (2 : Int) ^ 52 = 4503599627370496 := by norm_num
 private theorem two_pow_53 : (2 : Int) ^ 53 = 9007199254740992 := by norm_num
 private theorem two_pow_32 : (2 : Int) ^ 32 = 4294967296 := by norm_num
 private theorem two_pow_84 : (2 : Int) ^ 84 = 19342813113834066795298816 := by norm_num
+private theorem two_pow_64_nat : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
+
+/-- `q ||| 1` sets the low bit (Coq's `Z.lor _ 1` in `int_round_odd_shifts`). -/
+private theorem lor_one_eq (q : Nat) : q ||| 1 = if q % 2 = 1 then q else q + 1 := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or]
+  cases i with
+  | zero => simp only [Nat.testBit_zero]; split_ifs <;> simp <;> omega
+  | succ i =>
+    rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]
+    have : (1 : Nat) / 2 = 0 := rfl
+    rw [this, Nat.zero_testBit, Bool.or_false]
+    split_ifs with h
+    · rfl
+    · congr 1; omega
 
 /-! ## Top-level lemmas — Floats.v:34–105 -/
 
@@ -734,18 +749,52 @@ theorem of_longu_of_long_1 (x : Int64) (h : I64.ltu x (I64.repr I64.half_modulus
   simp only [I64.unsigned, I64.signed]
   rw [BitVec.toInt_eq_toNat_of_lt hlt]
 
--- TODO(floats-wave4): `Float.of_longu_of_long_2` (Floats.v:865) — needs
--- `IEEE754_extra.BofZ_round_odd` (IEEE754_extra.v:609, `IEEE754_extra_odd.lean`,
--- not yet imported); `IEEE754_extra.BofZ_mult_2p` is available from
--- `IEEE754_extra_reals2.lean`.
--- Intended statement:
---   theorem of_longu_of_long_2 (x : Int64)
---       (h : I64.ltu x (I64.repr I64.half_modulus) = false) :
---       of_longu x = mul (of_long (I64.or (I64.shru x I64.one) (I64.and x I64.one)))
---                        (of_int (I32.repr 2))
--- Proof: the bit-level identity `I64.signed n * 2 = int_round_odd (I64.unsigned x) 1`
--- via `int_round_odd_bits` (`LCC/Lib/IEEE754_extra.lean`) + `BitVec.getLsbD` lemmas
--- for `I64.or`/`shru`/`and`, then `BofZ_mult_2p` and `BofZ_round_odd (p := 1)`.
+/-- Floats.v `Float.of_longu_of_long_2` (Floats.v:865). -/
+theorem of_longu_of_long_2 (x : Int64)
+    (h : I64.ltu x (I64.repr I64.half_modulus) = false) :
+    of_longu x = mul (of_long (I64.or (I64.shru x I64.one) (I64.and x I64.one)))
+                     (of_int (I32.repr 2)) := by
+  have hx := x.isLt
+  rw [two_pow_64_nat] at hx
+  have hge : 9223372036854775808 ≤ x.toNat := by
+    simp only [I64.ltu, BitVec.ult_eq_decide, decide_eq_false_iff_not, not_lt] at h
+    have h8 : (I64.repr I64.half_modulus).toNat = 9223372036854775808 := by decide
+    omega
+  -- the value of `n := x >> 1 | x & 1` (Coq's `NB`)
+  have hnat : (I64.or (I64.shru x I64.one) (I64.and x I64.one)).toNat =
+      if x.toNat % 2 = 0 then x.toNat / 2
+      else if (x.toNat / 2) % 2 = 1 then x.toNat / 2 else x.toNat / 2 + 1 := by
+    simp only [I64.or, I64.shru, I64.and, BitVec.toNat_or, BitVec.toNat_and,
+      BitVec.ushiftRight_eq', BitVec.toNat_ushiftRight]
+    have h1 : I64.one.toNat = 1 := by decide
+    rw [h1, Nat.shiftRight_eq_div_pow, Nat.and_one_is_mod, pow_one]
+    rcases Nat.mod_two_eq_zero_or_one x.toNat with h0 | h0
+    · rw [h0, Nat.or_zero, if_pos rfl]
+    · rw [h0, lor_one_eq, if_neg (by decide : ¬ (1 : Nat) = 0)]
+  generalize I64.or (I64.shru x I64.one) (I64.and x I64.one) = n at hnat
+  have hlt : 2 * n.toNat < 2 ^ 64 := by rw [two_pow_64_nat, hnat]; split_ifs <;> omega
+  have hsn : I64.signed n = (n.toNat : Int) := BitVec.toInt_eq_toNat_of_lt hlt
+  -- Coq's `EQ`
+  have EQ : I64.signed n * 2 = int_round_odd (I64.unsigned x) ((1 : Nat) : Int) := by
+    rw [hsn]
+    unfold int_round_odd
+    rw [Int.toNat_natCast, pow_one]
+    simp only [I64.unsigned]
+    rw [hnat]
+    split_ifs <;> omega
+  have big : (18446744073709551616 : Int) ≤ 2 ^ 1024 - 2 ^ (1024 - 53) := by
+    set_option exponentiation.threshold 2048 in norm_num
+  unfold of_longu of_long mul of_int
+  have h2 : I32.signed (I32.repr 2) = 2 ^ 1 := by decide
+  rw [h2, BofZ_mult_2p binop_nan _ 1
+      (abs_le.mpr ⟨by rw [hsn]; omega, by rw [hsn]; omega⟩)
+      (by rw [hsn, two_pow_53, abs_of_nonneg (by omega), hnat]; split_ifs <;> omega)
+      (by norm_num),
+    pow_one, EQ]
+  exact BofZ_round_odd (I64.unsigned x) 1 (by norm_num)
+    (abs_le.mpr ⟨by simp only [I64.unsigned]; omega, by simp only [I64.unsigned]; omega⟩)
+    (by norm_num)
+    (by simp only [I64.unsigned]; rw [abs_of_nonneg (by omega)]; norm_num; omega)
 
 /-! ### 32-bit conversions through 64-bit ones — Floats.v:937–1002 -/
 
@@ -951,27 +1000,145 @@ theorem to_longu_double (f : Float32') (n : Int64) (h : to_longu f = some n) :
 
 /-! ### Conversions from 64-bit ints via doubles (round to odd) — Floats.v:1283–1448 -/
 
--- TODO(floats-wave4): `Float32.int_round_odd_plus` (Floats.v:1288) — a pure
--- integer bit-level identity (`Z.land`/`Z.lor` on `Int`, via
--- `int_round_odd_bits` of `LCC/Lib/IEEE754_extra.lean`).  Not attempted here
--- because its only client is `of_long_round_odd` (below), which needs
--- wave 4's `BofZ_round_odd`.  Intended statement:
---   theorem int_round_odd_plus (p : Nat) (n : Int) :
---       int_round_odd n p = (n ||| (n &&& (2 ^ p - 1) + (2 ^ p - 1))) &&& (-(2 ^ p))
--- Proof: `int_round_odd_bits n _ p` with the three bit conditions from
--- `Int.testBit_land`/`Int.testBit_lor`/`Int.testBit_neg`-style lemmas
--- (`Zbits.Ztestbit` is `decide ((x >>> i) % 2 = 1)`).
+/-- `Zbits.Ztestbit` (Coq `Z.testbit`) is Mathlib's `Int.testBit`. -/
+private theorem Ztestbit_eq_testBit (x : Int) (i : Nat) :
+    Zbits.Ztestbit x i = Int.testBit x i := by
+  cases x with
+  | ofNat m => exact Zbits.Ztestbit_natCast m i
+  | negSucc m =>
+    show decide ((Int.negSucc m >>> i) % 2 = 1) = !m.testBit i
+    have hs : Int.negSucc m >>> i = Int.negSucc (m >>> i) := rfl
+    rw [hs, Nat.testBit_eq_decide_div_mod_eq, Nat.shiftRight_eq_div_pow, Int.negSucc_eq]
+    generalize m / 2 ^ i = k
+    rcases Nat.mod_two_eq_zero_or_one k with hk | hk
+    · simp [hk]; omega
+    · simp [hk]; omega
 
--- TODO(floats-wave4): `Float32.of_long_round_odd` (Floats.v:1329) — needs
--- `IEEE754_extra.BofZ_round_odd` (IEEE754_extra.v:609, `IEEE754_extra_odd.lean`)
--- and `int_round_odd_plus` (above).  Intended statement:
---   theorem of_long_round_odd (n : Int) (conv_nan : Float → { x : Float32' // x.is_nan = true })
---       (h : 2 ^ 36 ≤ |n| ∧ |n| < 2 ^ 64) :
---       BofZ (prec := 24) (emax := 128) n =
---         Bconv conv_nan .mode_NE
---           (BofZ (prec := 53) (emax := 1024) ((n ||| (n &&& 2047 + 2047)) &&& (-2048)))
--- Proof: `rw [← int_round_odd_plus 11]`, `int_round_odd_le` bounds, `Bconv_BofZ`
--- (`integer_representable_n2p_wide 53 1024 _ 11`), then `BofZ_round_odd (p := 11)`.
+/-- Coq `Z.bits_opp` + `Z.ones_spec_*`: the bits of `-(2^p)`. -/
+private theorem testBit_neg_two_pow (p i : Nat) :
+    Int.testBit (-(2 : Int) ^ p) i = decide (p ≤ i) := by
+  have e : (-(2 : Int) ^ p) = Int.negSucc (2 ^ p - 1) := by
+    rw [Int.negSucc_eq, Nat.cast_sub Nat.one_le_two_pow]; push_cast; ring
+  rw [e]
+  show (!((2 ^ p - 1).testBit i)) = decide (p ≤ i)
+  rw [Nat.testBit_two_pow_sub_one, ← decide_not, decide_eq_decide]
+  exact Nat.not_lt
+
+/-- Coq `Z.land_ones`: `Z.land n (2^p - 1) = n mod 2^p`. -/
+private theorem land_two_pow_sub_one (n : Int) (p : Nat) :
+    Int.land n ((2 : Int) ^ p - 1) = n % 2 ^ p := by
+  have e : ((2 : Int) ^ p - 1) = Int.ofNat (2 ^ p - 1) := by
+    rw [Int.ofNat_eq_natCast, Nat.cast_sub Nat.one_le_two_pow]; push_cast; ring
+  have hP : (0 : Nat) < 2 ^ p := Nat.two_pow_pos p
+  rw [e]
+  cases n with
+  | ofNat m =>
+    show Int.ofNat (m &&& (2 ^ p - 1)) = _
+    rw [Nat.and_two_pow_sub_one_eq_mod, Int.ofNat_eq_natCast, Int.ofNat_eq_natCast]
+    push_cast; rfl
+  | negSucc m =>
+    show Int.ofNat (Nat.ldiff (2 ^ p - 1) m) = _
+    have hb : Nat.ldiff (2 ^ p - 1) m = 2 ^ p - (m % 2 ^ p + 1) := by
+      apply Nat.eq_of_testBit_eq
+      intro i
+      rw [Nat.testBit_ldiff, Nat.testBit_two_pow_sub_one,
+        Nat.testBit_two_pow_sub_succ (Nat.mod_lt m hP), Nat.testBit_mod_two_pow]
+      by_cases hi : i < p <;> simp [hi]
+    rw [hb, Int.ofNat_eq_natCast]
+    have hm := Nat.mod_lt m hP
+    have hdiv := Nat.div_add_mod m (2 ^ p)
+    have hPI : ((2 ^ p : Nat) : Int) = (2 : Int) ^ p := by push_cast; rfl
+    rw [Nat.cast_sub (by omega), Nat.cast_add, Nat.cast_one, Int.negSucc_eq, ← hPI]
+    have hdivI : ((2 ^ p : Nat) : Int) * ((m / 2 ^ p : Nat) : Int) + ((m % 2 ^ p : Nat) : Int)
+        = (m : Int) := by exact_mod_cast hdiv
+    have : (-((m : Int) + 1)) = ((2 ^ p : Nat) : Int) - ((m % 2 ^ p : Nat) : Int) - 1
+        + ((2 ^ p : Nat) : Int) * (-((m / 2 ^ p : Nat) : Int) - 1) := by
+      linarith [hdivI]
+    rw [this, Int.add_mul_emod_self_left, Int.emod_eq_of_lt (by omega) (by omega)]
+    omega
+
+/-- Floats.v `Float32.int_round_odd_plus` (Floats.v:1288).  Coq's `Z.land`/`Z.lor`
+    are Mathlib's `Int.land`/`Int.lor`; `p : Nat` for Coq's `0 <= p`. -/
+theorem int_round_odd_plus (p : Nat) (n : Int) :
+    int_round_odd n p =
+      Int.land (Int.lor n (Int.land n (2 ^ p - 1) + (2 ^ p - 1))) (-(2 : Int) ^ p) := by
+  have hP : (0 : Int) < 2 ^ p := by positivity
+  have hPn : (0 : Nat) < 2 ^ p := Nat.two_pow_pos p
+  have hPI : ((2 ^ p : Nat) : Int) = (2 : Int) ^ p := by push_cast; rfl
+  rw [land_two_pow_sub_one]
+  have B := Int.emod_nonneg n hP.ne'
+  have B' := Int.emod_lt_of_pos n hP
+  -- `m := n mod 2^p + (2^p - 1)` as a natural number
+  set r : Nat := (n % 2 ^ p).toNat with hr
+  have hrI : n % 2 ^ p = (r : Int) := (Int.toNat_of_nonneg B).symm
+  have hrlt : r < 2 ^ p := by omega
+  have hm : n % 2 ^ p + (2 ^ p - 1) = Int.ofNat (r + (2 ^ p - 1)) := by
+    rw [Int.ofNat_eq_natCast, hrI, Nat.cast_add, Nat.cast_sub Nat.one_le_two_pow]; push_cast; ring
+  rw [hm]
+  -- bits of `m`
+  have D : (r + (2 ^ p - 1)).testBit p = decide (r ≠ 0) := by
+    rw [Nat.testBit_eq_decide_div_mod_eq, decide_eq_decide]
+    rcases Nat.eq_zero_or_pos r with h0 | h0
+    · rw [h0, Nat.zero_add, Nat.div_eq_of_lt (by omega)]; simp
+    · rw [Nat.div_eq_of_lt_le (k := 1) (by omega) (by omega)]; simp; omega
+  have E : ∀ i, p < i → (r + (2 ^ p - 1)).testBit i = false := by
+    intro i hi
+    apply Nat.testBit_lt_two_pow
+    calc r + (2 ^ p - 1) < 2 ^ p + 2 ^ p := by omega
+      _ = 2 ^ (p + 1) := by ring
+      _ ≤ 2 ^ i := Nat.pow_le_pow_right (by norm_num) hi
+  have tb : ∀ i, (Int.ofNat (r + (2 ^ p - 1))).testBit i = (r + (2 ^ p - 1)).testBit i :=
+    fun _ => rfl
+  apply int_round_odd_bits
+  · intro i hi
+    rw [Ztestbit_eq_testBit, Int.testBit_land, testBit_neg_two_pow]
+    simp [Nat.not_le.mpr hi]
+  · rw [Ztestbit_eq_testBit, Ztestbit_eq_testBit, Int.testBit_land, Int.testBit_lor,
+      testBit_neg_two_pow]
+    rw [tb, D, hrI]
+    by_cases h0 : r = 0
+    · simp [h0]
+    · simp [h0]
+  · intro i hi
+    rw [Ztestbit_eq_testBit, Ztestbit_eq_testBit, Int.testBit_land, Int.testBit_lor,
+      testBit_neg_two_pow]
+    rw [tb, E i hi]
+    simp [hi.le]
+
+/-- Floats.v `Float32.of_long_round_odd` (Floats.v:1329). -/
+theorem of_long_round_odd (n : Int) (conv_nan : Float → { x : Float32' // x.is_nan = true })
+    (h : 2 ^ 36 ≤ |n| ∧ |n| < 2 ^ 64) :
+    BofZ (prec := 24) (emax := 128) n =
+      Bconv conv_nan .mode_NE
+        (BofZ (prec := 53) (emax := 1024)
+          (Int.land (Int.lor n (Int.land n 2047 + 2047)) (-2048))) := by
+  have plus := int_round_odd_plus 11 n
+  rw [show (2 : Int) ^ 11 - 1 = 2047 by norm_num, show -(2 : Int) ^ 11 = -2048 by norm_num,
+    Nat.cast_ofNat] at plus
+  rw [← plus]
+  have habs := abs_le.mp h.2.le
+  have hlo : -(2 : Int) ^ 64 ≤ int_round_odd n 11 := by
+    have := int_round_odd_exact 11 (-(2 ^ 64)) (by norm_num)
+      ⟨-(2 ^ 53), by rw [show ((11 : Int)).toNat = 11 from rfl]; norm_num⟩
+    rw [← this]
+    exact int_round_odd_le _ _ _ (by norm_num) habs.1
+  have hhi : int_round_odd n 11 ≤ 2 ^ 64 := by
+    have := int_round_odd_exact 11 (2 ^ 64) (by norm_num)
+      ⟨2 ^ 53, by rw [show ((11 : Int)).toNat = 11 from rfl]; norm_num⟩
+    rw [← this]
+    exact int_round_odd_le _ _ _ (by norm_num) habs.2
+  have hrep : integer_representable 53 1024 (int_round_odd n 11) := by
+    unfold int_round_odd at hlo hhi ⊢
+    rw [show ((11 : Int)).toNat = 11 from rfl] at hlo hhi ⊢
+    generalize (if n % 2 ^ 11 = 0 ∨ n / 2 ^ 11 % 2 = 1 then n / 2 ^ 11 else n / 2 ^ 11 + 1) = q
+      at hlo hhi ⊢
+    refine integer_representable_n2p_wide 53 1024 q 11 ⟨?_, ?_⟩ (by norm_num)
+    · rw [two_pow_53]; norm_num at hlo; omega
+    · rw [two_pow_53]; norm_num at hhi; omega
+  rw [Bconv_BofZ conv_nan _ hrep]
+  have big : (2 : Int) ^ 64 ≤ 2 ^ 128 - 2 ^ (128 - 24) := by norm_num
+  exact BofZ_round_odd n 11 (by norm_num)
+    (abs_le.mpr ⟨by linarith, by linarith⟩) (by norm_num) h.1
 
 /-- Floats.v `Float32.of_longu_double_1` (Floats.v:1350). -/
 theorem of_longu_double_1 (n : Int64) (h : I64.unsigned n ≤ 2 ^ 53) :
@@ -982,16 +1149,83 @@ theorem of_longu_double_1 (n : Int64) (h : I64.unsigned n ≤ 2 ^ 53) :
   exact Bconv_BofZ Float.to_single_nan _
     (Flocq.integer_representable_n 53 1024 _ ⟨by rw [two_pow_53]; omega, h⟩)
 
--- TODO(floats-wave4): `Float32.of_longu_double_2` (Floats.v:1359) — needs
--- `of_long_round_odd` (above, wave 4).  Intended statement:
---   theorem of_longu_double_2 (n : Int64) (h : 2 ^ 36 ≤ I64.unsigned n) :
---       of_longu n = of_double (Float.of_longu
---         (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
---                  (I64.repr (-2048))))
--- Proof: `unfold of_longu; rw [of_long_round_odd _ Float.to_single_nan ⟨h, …⟩]`,
--- then `congr 2` and the `Int64` bit identity `I64.unsigned (… &&& …) = (unsigned n ||| …) &&& -2048`
--- (`BitVec.toNat_and/or`, `I64.unsigned_repr` on the `2047` mask, `int_round_odd_le`
--- for the range).
+/-- Coq's `Int64.bit_solve` step shared by `of_longu_double_2`/`of_long_double_2`:
+    the unsigned value of the masked word is the round-to-odd of the unsigned
+    value of `n` on 11 bits. -/
+private theorem unsigned_round_odd_mask (n : Int64) :
+    I64.unsigned (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
+                          (I64.repr (-2048))) = int_round_odd (I64.unsigned n) 11 := by
+  have h2047 : I64.repr 2047 = BitVec.ofNat 64 2047 := by decide
+  have h2047n : (I64.repr 2047).toNat = 2047 := by decide
+  have hM : I64.repr (-2048) = ~~~ (BitVec.ofNat 64 2047) := by decide
+  have hbits2047 : ∀ i, (BitVec.ofNat 64 2047).getLsbD i = (decide (i < 64) && decide (i < 11)) := by
+    intro i
+    rw [BitVec.getLsbD_ofNat, show (2047 : Nat) = 2 ^ 11 - 1 from rfl, Nat.testBit_two_pow_sub_one]
+  -- the value of the low word `n & 2047 + 2047`
+  have hr : (I64.and n (I64.repr 2047)).toNat = n.toNat % 2048 := by
+    rw [I64.and, BitVec.toNat_and, h2047n,
+      show (2047 : Nat) = 2 ^ 11 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+  have ht : (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)).toNat = n.toNat % 2048 + 2047 := by
+    rw [I64.add, BitVec.toNat_add_of_lt (by rw [hr, h2047n, two_pow_64_nat]; omega), hr, h2047n]
+  have hrlt : n.toNat % 2048 < 2048 := Nat.mod_lt _ (by norm_num)
+  have tb : ∀ (y : Int64) i, Zbits.Ztestbit (I64.unsigned y) i = y.getLsbD i :=
+    fun y i => Zbits.Ztestbit_natCast y.toNat i
+  have key : ∀ i, (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
+      (I64.repr (-2048))).getLsbD i =
+      ((n.getLsbD i || (n.toNat % 2048 + 2047).testBit i) && (decide (i < 64) && decide (11 ≤ i))) := by
+    intro i
+    rw [I64.and, I64.or, BitVec.getLsbD_and, BitVec.getLsbD_or, hM, BitVec.getLsbD_not, hbits2047,
+      show (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)).getLsbD i
+        = (n.toNat % 2048 + 2047).testBit i from by rw [← ht]; rfl]
+    by_cases hi : i < 64 <;> by_cases hi' : 11 ≤ i <;> simp [hi, hi']
+    all_goals omega
+  symm
+  have key2 : int_round_odd (I64.unsigned n) ((11 : Nat) : Int) =
+      I64.unsigned (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
+        (I64.repr (-2048))) := by
+    refine int_round_odd_bits _ _ 11 ?_ ?_ ?_
+    · intro i hi
+      rw [tb, key]
+      simp [Nat.not_le.mpr hi]
+    · rw [tb, tb, key]
+      have D : (n.toNat % 2048 + 2047).testBit 11 = decide (n.toNat % 2048 ≠ 0) := by
+        rw [Nat.testBit_eq_decide_div_mod_eq, decide_eq_decide]
+        omega
+      rw [D]
+      simp only [I64.unsigned]
+      by_cases h0 : n.toNat % 2048 = 0
+      · have : ((n.toNat : Nat) : Int) % 2048 = 0 := by omega
+        simp [h0, this]
+      · have : ¬ ((n.toNat : Nat) : Int) % 2048 = 0 := by omega
+        simp [h0, this]
+    · intro i hi
+      rw [tb, tb, key]
+      have E : (n.toNat % 2048 + 2047).testBit i = false := by
+        apply Nat.testBit_lt_two_pow
+        calc n.toNat % 2048 + 2047 < 2 ^ 12 := by omega
+          _ ≤ 2 ^ i := Nat.pow_le_pow_right (by norm_num) hi
+      rw [E]
+      by_cases h64 : i < 64
+      · simp [h64, hi.le]
+      · simp [h64, BitVec.getLsbD_of_ge n i (by omega)]
+  exact_mod_cast key2
+
+/-- Floats.v `Float32.of_longu_double_2` (Floats.v:1359). -/
+theorem of_longu_double_2 (n : Int64) (h : 2 ^ 36 ≤ I64.unsigned n) :
+    of_longu n = of_double (Float.of_longu
+      (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
+               (I64.repr (-2048)))) := by
+  have hr := I64.unsigned_range n
+  simp only [I64.modulus] at hr
+  unfold of_longu of_double Float.to_single Float.of_longu
+  rw [of_long_round_odd _ Float.to_single_nan
+    ⟨by rw [abs_of_nonneg hr.1]; exact h, by rw [abs_of_nonneg hr.1]; norm_num; omega⟩]
+  congr 2
+  rw [unsigned_round_odd_mask]
+  have plus := int_round_odd_plus 11 (I64.unsigned n)
+  rw [show (2 : Int) ^ 11 - 1 = 2047 by norm_num, show -(2 : Int) ^ 11 = -2048 by norm_num,
+    Nat.cast_ofNat] at plus
+  exact plus.symm
 
 /-- Floats.v `Float32.of_long_double_1` (Floats.v:1397). -/
 theorem of_long_double_1 (n : Int64) (h : |I64.signed n| ≤ 2 ^ 53) :
@@ -1002,14 +1236,32 @@ theorem of_long_double_1 (n : Int64) (h : |I64.signed n| ≤ 2 ^ 53) :
   exact Bconv_BofZ Float.to_single_nan _
     (Flocq.integer_representable_n 53 1024 _ ⟨h'.1, h'.2⟩)
 
--- TODO(floats-wave4): `Float32.of_long_double_2` (Floats.v:1405) — needs
--- `of_long_round_odd` (above, wave 4).  Intended statement:
---   theorem of_long_double_2 (n : Int64) (h : 2 ^ 36 ≤ |I64.signed n|) :
---       of_long n = of_double (Float.of_long
---         (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
---                  (I64.repr (-2048))))
--- Proof: as `of_longu_double_2` with `I64.signed_repr` and the signed bit identity
--- (Coq: `Int64.bits_signed`, `eqmod_divides` on the low 11 bits).
+/-- Floats.v `Float32.of_long_double_2` (Floats.v:1405). -/
+theorem of_long_double_2 (n : Int64) (h : 2 ^ 36 ≤ |I64.signed n|) :
+    of_long n = of_double (Float.of_long
+      (I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
+               (I64.repr (-2048)))) := by
+  have hr := I64.signed_range n
+  simp only [I64.min_signed, I64.max_signed] at hr
+  unfold of_long of_double Float.to_single Float.of_long
+  rw [of_long_round_odd _ Float.to_single_nan ⟨h, by rw [abs_lt]; norm_num; omega⟩]
+  congr 2
+  have plus := int_round_odd_plus 11 (I64.signed n)
+  rw [show (2 : Int) ^ 11 - 1 = 2047 by norm_num, show -(2 : Int) ^ 11 = -2048 by norm_num,
+    Nat.cast_ofNat] at plus
+  rw [← plus]
+  -- signed vs unsigned: `int_round_odd` commutes with subtracting `2^64` (Coq: `eqmod_divides`)
+  have hm := unsigned_round_odd_mask n
+  generalize I64.and (I64.or n (I64.add (I64.and n (I64.repr 2047)) (I64.repr 2047)))
+    (I64.repr (-2048)) = m at hm
+  have hn := n.isLt
+  have hm' := m.isLt
+  rw [two_pow_64_nat] at hn hm'
+  simp only [I64.signed, I64.unsigned, BitVec.toInt_eq_toNat_cond, two_pow_64_nat] at hm ⊢
+  unfold int_round_odd at hm ⊢
+  rw [show ((11 : Int)).toNat = 11 from rfl] at hm ⊢
+  norm_num at hm ⊢
+  split_ifs at hm ⊢ <;> omega
 
 end Float32'
 
