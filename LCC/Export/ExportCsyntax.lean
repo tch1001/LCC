@@ -45,68 +45,121 @@ def nameIncrOrDecr : incr_or_decr → String
   | .Decr => "Decr"
 
 mutual
-  partial def expr (atom : Ident → String) : Csyntax.expr → String
-    | .Eval v t => "(Eval " ++ val v ++ " " ++ typ atom t ++ ")"
-    | .Evar id t => "(Evar " ++ ident atom id ++ " " ++ typ atom t ++ ")"
-    | .Efield a f t => "(Efield " ++ expr atom a ++ " " ++ ident atom f ++ " " ++ typ atom t ++ ")"
-    | .Evalof l t => "(Evalof " ++ expr atom l ++ " " ++ typ atom t ++ ")"
-    | .Ederef a t => "(Ederef " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Eaddrof a t => "(Eaddrof " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Eunop op a t => "(Eunop " ++ nameUnop op ++ " " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Ebinop op a1 a2 t =>
-        "(Ebinop " ++ nameBinop op ++ " " ++ expr atom a1 ++ " " ++
-          expr atom a2 ++ " " ++ typ atom t ++ ")"
-    | .Ecast a t => "(Ecast " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Eseqand a1 a2 t => "(Eseqand " ++ expr atom a1 ++ " " ++ expr atom a2 ++ " " ++ typ atom t ++ ")"
-    | .Eseqor a1 a2 t => "(Eseqor " ++ expr atom a1 ++ " " ++ expr atom a2 ++ " " ++ typ atom t ++ ")"
-    | .Econdition a1 a2 a3 t =>
-        "(Econdition " ++ expr atom a1 ++ " " ++ expr atom a2 ++ " " ++
-          expr atom a3 ++ " " ++ typ atom t ++ ")"
-    | .Esizeof t1 t => "(Esizeof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
-    | .Ealignof t1 t => "(Ealignof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
-    | .Eassign l r t => "(Eassign " ++ expr atom l ++ " " ++ expr atom r ++ " " ++ typ atom t ++ ")"
-    | .Eassignop op l r tr t =>
-        "(Eassignop " ++ nameBinop op ++ " " ++ expr atom l ++ " " ++
-          expr atom r ++ " " ++ typ atom tr ++ " " ++ typ atom t ++ ")"
-    | .Epostincr id l t => "(Epostincr " ++ nameIncrOrDecr id ++ " " ++ expr atom l ++ " " ++ typ atom t ++ ")"
-    | .Ecomma a1 a2 t => "(Ecomma " ++ expr atom a1 ++ " " ++ expr atom a2 ++ " " ++ typ atom t ++ ")"
-    | .Ecall r args t => "(Ecall " ++ expr atom r ++ " " ++ exprlist atom args ++ " " ++ typ atom t ++ ")"
-    | .Ebuiltin ef tys args t =>
-        "(Ebuiltin " ++ externalFunction ef ++ " " ++ typlist atom tys ++ " " ++
-          exprlist atom args ++ " " ++ typ atom t ++ ")"
-    | .Eloc b ofs bf t =>
-        "(Eloc " ++ positive b ++ " " ++ coqptrofs ofs ++ " " ++ bitfield bf ++
-          " " ++ typ atom t ++ ")"
-    | .Eparen r tc t => "(Eparen " ++ expr atom r ++ " " ++ typ atom tc ++ " " ++ typ atom t ++ ")"
+  private def exprSize : Csyntax.expr → Nat
+    | .Eval _ _ | .Evar _ _ | .Esizeof _ _ | .Ealignof _ _ | .Eloc _ _ _ _ => 1
+    | .Efield e _ _ | .Evalof e _ | .Ederef e _ | .Eaddrof e _
+    | .Eunop _ e _ | .Ecast e _ | .Epostincr _ e _ | .Eparen e _ _ => 1 + exprSize e
+    | .Ebinop _ e₁ e₂ _ | .Eseqand e₁ e₂ _ | .Eseqor e₁ e₂ _
+    | .Eassign e₁ e₂ _ | .Eassignop _ e₁ e₂ _ _ | .Ecomma e₁ e₂ _ =>
+        1 + exprSize e₁ + exprSize e₂
+    | .Econdition e₁ e₂ e₃ _ => 1 + exprSize e₁ + exprSize e₂ + exprSize e₃
+    | .Ecall e args _ => 1 + exprSize e + exprlistSize args
+    | .Ebuiltin _ _ args _ => 1 + exprlistSize args
 
-  partial def exprlist (atom : Ident → String) : Csyntax.exprlist → String
+  private def exprlistSize : Csyntax.exprlist → Nat
+    | .Enil => 1
+    | .Econs e rest => 1 + exprSize e + exprlistSize rest
+
+  private def statementSize : Csyntax.statement → Nat
+    | .Sskip | .Sbreak | .Scontinue | .Sgoto _ => 1
+    | .Sdo e | .Sreturn (some e) => 1 + exprSize e
+    | .Sreturn none => 1
+    | .Ssequence s₁ s₂ => 1 + statementSize s₁ + statementSize s₂
+    | .Sifthenelse e s₁ s₂ => 1 + exprSize e + statementSize s₁ + statementSize s₂
+    | .Swhile e s | .Sdowhile e s => 1 + exprSize e + statementSize s
+    | .Sfor s₁ e s₂ s₃ => 1 + statementSize s₁ + exprSize e + statementSize s₂ + statementSize s₃
+    | .Sswitch e cases => 1 + exprSize e + labeledStatementsSize cases
+    | .Slabel _ s => 1 + statementSize s
+
+  private def labeledStatementsSize : Csyntax.labeled_statements → Nat
+    | .LSnil => 1
+    | .LScons _ s rest => 1 + statementSize s + labeledStatementsSize rest
+end
+
+mutual
+  private def exprFuel (fuel : Nat) (atom : Ident → String) (e : Csyntax.expr) : String :=
+    match fuel with
+    | 0 => "<csyntax-expression-depth-exhausted>"
+    | fuel + 1 =>
+        match e with
+        | .Eval v t => "(Eval " ++ val v ++ " " ++ typ atom t ++ ")"
+        | .Evar id t => "(Evar " ++ ident atom id ++ " " ++ typ atom t ++ ")"
+        | .Efield a f t => "(Efield " ++ exprFuel fuel atom a ++ " " ++ ident atom f ++ " " ++ typ atom t ++ ")"
+        | .Evalof l t => "(Evalof " ++ exprFuel fuel atom l ++ " " ++ typ atom t ++ ")"
+        | .Ederef a t => "(Ederef " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Eaddrof a t => "(Eaddrof " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Eunop op a t => "(Eunop " ++ nameUnop op ++ " " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Ebinop op a1 a2 t =>
+            "(Ebinop " ++ nameBinop op ++ " " ++ exprFuel fuel atom a1 ++ " " ++
+              exprFuel fuel atom a2 ++ " " ++ typ atom t ++ ")"
+        | .Ecast a t => "(Ecast " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Eseqand a1 a2 t => "(Eseqand " ++ exprFuel fuel atom a1 ++ " " ++ exprFuel fuel atom a2 ++ " " ++ typ atom t ++ ")"
+        | .Eseqor a1 a2 t => "(Eseqor " ++ exprFuel fuel atom a1 ++ " " ++ exprFuel fuel atom a2 ++ " " ++ typ atom t ++ ")"
+        | .Econdition a1 a2 a3 t =>
+            "(Econdition " ++ exprFuel fuel atom a1 ++ " " ++ exprFuel fuel atom a2 ++ " " ++
+              exprFuel fuel atom a3 ++ " " ++ typ atom t ++ ")"
+        | .Esizeof t1 t => "(Esizeof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
+        | .Ealignof t1 t => "(Ealignof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
+        | .Eassign l r t => "(Eassign " ++ exprFuel fuel atom l ++ " " ++ exprFuel fuel atom r ++ " " ++ typ atom t ++ ")"
+        | .Eassignop op l r tr t =>
+            "(Eassignop " ++ nameBinop op ++ " " ++ exprFuel fuel atom l ++ " " ++
+              exprFuel fuel atom r ++ " " ++ typ atom tr ++ " " ++ typ atom t ++ ")"
+        | .Epostincr id l t => "(Epostincr " ++ nameIncrOrDecr id ++ " " ++ exprFuel fuel atom l ++ " " ++ typ atom t ++ ")"
+        | .Ecomma a1 a2 t => "(Ecomma " ++ exprFuel fuel atom a1 ++ " " ++ exprFuel fuel atom a2 ++ " " ++ typ atom t ++ ")"
+        | .Ecall r args t => "(Ecall " ++ exprFuel fuel atom r ++ " " ++ exprlistFuel fuel atom args ++ " " ++ typ atom t ++ ")"
+        | .Ebuiltin ef tys args t =>
+            "(Ebuiltin " ++ externalFunction ef ++ " " ++ typlist atom tys ++ " " ++
+              exprlistFuel fuel atom args ++ " " ++ typ atom t ++ ")"
+        | .Eloc b ofs bf t =>
+            "(Eloc " ++ positive b ++ " " ++ coqptrofs ofs ++ " " ++ bitfield bf ++
+              " " ++ typ atom t ++ ")"
+        | .Eparen r tc t => "(Eparen " ++ exprFuel fuel atom r ++ " " ++ typ atom tc ++ " " ++ typ atom t ++ ")"
+
+  private def exprlistFuel (fuel : Nat) (atom : Ident → String) : Csyntax.exprlist → String
     | .Enil => "Enil"
-    | .Econs r rl => "(Econs " ++ expr atom r ++ " " ++ exprlist atom rl ++ ")"
+    | .Econs r rl => "(Econs " ++ exprFuel fuel atom r ++ " " ++ exprlistFuel fuel atom rl ++ ")"
 
-  partial def statement (atom : Ident → String) : Csyntax.statement → String
-    | .Sskip => "Sskip"
-    | .Sdo e => "(Sdo " ++ expr atom e ++ ")"
-    | .Ssequence s1 s2 => "(Ssequence " ++ statement atom s1 ++ " " ++ statement atom s2 ++ ")"
-    | .Sifthenelse e s1 s2 =>
-        "(Sifthenelse " ++ expr atom e ++ " " ++ statement atom s1 ++ " " ++ statement atom s2 ++ ")"
-    | .Swhile e s => "(Swhile " ++ expr atom e ++ " " ++ statement atom s ++ ")"
-    | .Sdowhile e s => "(Sdowhile " ++ expr atom e ++ " " ++ statement atom s ++ ")"
-    | .Sfor s1 e s2 s3 =>
-        "(Sfor " ++ statement atom s1 ++ " " ++ expr atom e ++ " " ++
-          statement atom s2 ++ " " ++ statement atom s3 ++ ")"
-    | .Sbreak => "Sbreak"
-    | .Scontinue => "Scontinue"
-    | .Sreturn e => "(Sreturn " ++ printOption (expr atom) e ++ ")"
-    | .Sswitch e cases => "(Sswitch " ++ expr atom e ++ " " ++ labeledStatements atom cases ++ ")"
-    | .Slabel lbl s => "(Slabel " ++ ident atom lbl ++ " " ++ statement atom s ++ ")"
-    | .Sgoto lbl => "(Sgoto " ++ ident atom lbl ++ ")"
+  private def statementFuel (fuel : Nat) (atom : Ident → String) (s : Csyntax.statement) : String :=
+    match fuel with
+    | 0 => "<csyntax-statement-depth-exhausted>"
+    | fuel + 1 =>
+        match s with
+        | .Sskip => "Sskip"
+        | .Sdo e => "(Sdo " ++ exprFuel fuel atom e ++ ")"
+        | .Ssequence s1 s2 => "(Ssequence " ++ statementFuel fuel atom s1 ++ " " ++ statementFuel fuel atom s2 ++ ")"
+        | .Sifthenelse e s1 s2 =>
+            "(Sifthenelse " ++ exprFuel fuel atom e ++ " " ++ statementFuel fuel atom s1 ++ " " ++ statementFuel fuel atom s2 ++ ")"
+        | .Swhile e s => "(Swhile " ++ exprFuel fuel atom e ++ " " ++ statementFuel fuel atom s ++ ")"
+        | .Sdowhile e s => "(Sdowhile " ++ exprFuel fuel atom e ++ " " ++ statementFuel fuel atom s ++ ")"
+        | .Sfor s1 e s2 s3 =>
+            "(Sfor " ++ statementFuel fuel atom s1 ++ " " ++ exprFuel fuel atom e ++ " " ++
+              statementFuel fuel atom s2 ++ " " ++ statementFuel fuel atom s3 ++ ")"
+        | .Sbreak => "Sbreak"
+        | .Scontinue => "Scontinue"
+        | .Sreturn e => "(Sreturn " ++ printOption (exprFuel fuel atom) e ++ ")"
+        | .Sswitch e cases => "(Sswitch " ++ exprFuel fuel atom e ++ " " ++ labeledStatementsFuel fuel atom cases ++ ")"
+        | .Slabel lbl s => "(Slabel " ++ ident atom lbl ++ " " ++ statementFuel fuel atom s ++ ")"
+        | .Sgoto lbl => "(Sgoto " ++ ident atom lbl ++ ")"
 
-  partial def labeledStatements (atom : Ident → String) : Csyntax.labeled_statements → String
+  private def labeledStatementsFuel (fuel : Nat) (atom : Ident → String) :
+      Csyntax.labeled_statements → String
     | .LSnil => "LSnil"
     | .LScons lbl s rest =>
-        "(LScons " ++ printOption coqZ lbl ++ " " ++ statement atom s ++ " " ++
-          labeledStatements atom rest ++ ")"
+        "(LScons " ++ printOption coqZ lbl ++ " " ++ statementFuel fuel atom s ++ " " ++
+          labeledStatementsFuel fuel atom rest ++ ")"
 end
+
+def expr (atom : Ident → String) (e : Csyntax.expr) : String :=
+  exprFuel (exprSize e + 1) atom e
+
+def exprlist (atom : Ident → String) (e : Csyntax.exprlist) : String :=
+  exprlistFuel (exprlistSize e + 1) atom e
+
+def statement (atom : Ident → String) (s : Csyntax.statement) : String :=
+  statementFuel (statementSize s + 1) atom s
+
+def labeledStatements (atom : Ident → String) (s : Csyntax.labeled_statements) : String :=
+  labeledStatementsFuel (labeledStatementsSize s + 1) atom s
 
 def printFunction (atom : Ident → String) (id : Ident) (f : Csyntax.function) : String :=
   "Definition f" ++ ident atom id ++ " := {|\n" ++

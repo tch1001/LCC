@@ -1111,3 +1111,11 @@ The remaining DWARF generation path advanced:
 All new debug modules compile strictly and build standalone. The adapter keeps
 target-section/name services explicit; no active frontend/backend file or
 `LCC.lean` was changed.
+
+### Continuation checkpoint 45 (2026-09-07)
+
+The export serializers were tightened for the verified boundary: recursive
+`Ctypes`, Csyntax, and Clight printers now use structural size functions and
+explicit fuel instead of `partial def`. Output guards and strict compilation
+remain green, and a broad `sorry|axiom|native_decide|bv_decide|partial|unsafe`
+scan over `LCC/Debug` and `LCC/Export` is clean.

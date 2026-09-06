@@ -27,16 +27,32 @@ def signedness : Ctypes.signedness → String
   | .Unsigned => "Unsigned"
 
 mutual
-  partial def typ (atom : Ident → String) (t : Ctypes.type) : String :=
-    match attr_of_type t with
-    | { attr_volatile := false, attr_alignas := none } => rtyp atom t
-    | { attr_volatile := true, attr_alignas := none } => "(tvolatile " ++ rtyp atom t ++ ")"
-    | { attr_volatile := false, attr_alignas := some n } =>
-        "(talignas " ++ coqN n ++ " " ++ rtyp atom t ++ ")"
-    | { attr_volatile := true, attr_alignas := some n } =>
-        "(tvolatile_alignas " ++ coqN n ++ " " ++ rtyp atom t ++ ")"
+  private def typSize : Ctypes.type → Nat
+    | .Tvoid => 1
+    | .Tint _ _ _ | .Tlong _ _ | .Tfloat _ _ | .Tstruct _ _ | .Tunion _ _ => 1
+    | .Tpointer t _ | .Tarray t _ _ => 1 + typSize t
+    | .Tfunction args res _ => 1 + typelistSize args + typSize res
 
-  partial def rtyp (atom : Ident → String) : Ctypes.type → String
+  private def typelistSize : List Ctypes.type → Nat
+    | [] => 0
+    | t :: rest => typSize t + typelistSize rest
+end
+
+mutual
+  private def typFuel (fuel : Nat) (atom : Ident → String) (t : Ctypes.type) : String :=
+    match fuel with
+    | 0 => "tvoid"
+    | fuel + 1 =>
+        match attr_of_type t with
+        | { attr_volatile := false, attr_alignas := none } => rtypFuel fuel atom t
+        | { attr_volatile := true, attr_alignas := none } =>
+            "(tvolatile " ++ rtypFuel fuel atom t ++ ")"
+        | { attr_volatile := false, attr_alignas := some n } =>
+            "(talignas " ++ coqN n ++ " " ++ rtypFuel fuel atom t ++ ")"
+        | { attr_volatile := true, attr_alignas := some n } =>
+            "(tvolatile_alignas " ++ coqN n ++ " " ++ rtypFuel fuel atom t ++ ")"
+
+  private def rtypFuel (fuel : Nat) (atom : Ident → String) : Ctypes.type → String
     | .Tvoid => "tvoid"
     | .Tint sz sg _ =>
         match sz, sg with
@@ -49,18 +65,24 @@ mutual
         | .IBool, _ => "tbool"
     | .Tlong sg _ => if sg = .Signed then "tlong" else "tulong"
     | .Tfloat sz _ => if sz = .F32 then "tfloat" else "tdouble"
-    | .Tpointer t _ => "(tptr " ++ typ atom t ++ ")"
-    | .Tarray t sz _ => "(tarray " ++ typ atom t ++ " " ++ coqZ sz ++ ")"
+    | .Tpointer t _ => "(tptr " ++ typFuel fuel atom t ++ ")"
+    | .Tarray t sz _ => "(tarray " ++ typFuel fuel atom t ++ " " ++ coqZ sz ++ ")"
     | .Tfunction args res cc =>
-        "(Tfunction " ++ typlist atom args ++ " " ++ typ atom res ++ " " ++
+        "(Tfunction " ++ typlistFuel fuel atom args ++ " " ++ typFuel fuel atom res ++ " " ++
           callconv cc ++ ")"
     | .Tstruct id _ => "(Tstruct " ++ positive id ++ " noattr)"
     | .Tunion id _ => "(Tunion " ++ positive id ++ " noattr)"
 
-  partial def typlist (atom : Ident → String) : List Ctypes.type → String
+  private def typlistFuel (fuel : Nat) (atom : Ident → String) : List Ctypes.type → String
     | [] => "nil"
-    | ts => printList (typ atom) ts
+    | ts => printList (typFuel fuel atom) ts
 end
+
+def typ (atom : Ident → String) (t : Ctypes.type) : String :=
+  typFuel (typSize t + 1) atom t
+
+def typlist (atom : Ident → String) (ts : List Ctypes.type) : String :=
+  printList (typ atom) ts
 
 def bitfield : Ctypes.bitfield → String
   | .Full => "Full"

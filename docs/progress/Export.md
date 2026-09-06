@@ -15,7 +15,8 @@ The pure export stack is now available as:
 The OCaml `Format` output channel and mutable Camlcoq atom tables are replaced
 by returned `String` values and explicit `Ident → String` atom functions.
 The serializers retain the source constructor names and list/option shapes,
-including generated `Csyntax.program` envelopes.
+including generated `Csyntax.program` envelopes. Recursive type and AST
+printers use explicit structural-size fuel; no `partial` recursion is needed.
 
 Verification:
 

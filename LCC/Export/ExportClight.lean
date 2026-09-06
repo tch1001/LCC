@@ -42,60 +42,112 @@ def nameBinop : binary_operation → String
   | .Oge => "Oge"
 
 mutual
-  partial def expr (atom : Ident → String) : Clight.expr → String
-    | .Evar id t => "(Evar " ++ ident atom id ++ " " ++ typ atom t ++ ")"
-    | .Etempvar id t => "(Etempvar " ++ ident atom id ++ " " ++ typ atom t ++ ")"
-    | .Ederef a t => "(Ederef " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Efield a f t => "(Efield " ++ expr atom a ++ " " ++ ident atom f ++ " " ++ typ atom t ++ ")"
-    | .Econst_int n t => "(Econst_int " ++ coqint n ++ " " ++ typ atom t ++ ")"
-    | .Econst_float n t => "(Econst_float " ++ coqfloat n ++ " " ++ typ atom t ++ ")"
-    | .Econst_long n t => "(Econst_long " ++ coqint64 n ++ " " ++ typ atom t ++ ")"
-    | .Econst_single n t => "(Econst_single " ++ coqsingle n ++ " " ++ typ atom t ++ ")"
-    | .Eunop op a t => "(Eunop " ++ nameUnop op ++ " " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Eaddrof a t => "(Eaddrof " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Ebinop op a1 a2 t =>
-        "(Ebinop " ++ nameBinop op ++ " " ++ expr atom a1 ++ " " ++ expr atom a2 ++
-          " " ++ typ atom t ++ ")"
-    | .Ecast a t => "(Ecast " ++ expr atom a ++ " " ++ typ atom t ++ ")"
-    | .Esizeof t1 t => "(Esizeof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
-    | .Ealignof t1 t => "(Ealignof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
+  private def exprSize : Clight.expr → Nat
+    | .Econst_int .. | .Econst_float .. | .Econst_single .. | .Econst_long ..
+    | .Evar .. | .Etempvar .. | .Esizeof .. | .Ealignof .. => 1
+    | .Ederef e _ | .Eaddrof e _ | .Eunop _ e _ | .Ecast e _ => 1 + exprSize e
+    | .Ebinop _ e₁ e₂ _ => 1 + exprSize e₁ + exprSize e₂
+    | .Efield e _ _ => 1 + exprSize e
 
-  partial def exprList (atom : Ident → String) (es : List Clight.expr) : String :=
-    printList (expr atom) es
+  private def exprListSize : List Clight.expr → Nat
+    | [] => 1
+    | e :: rest => 1 + exprSize e + exprListSize rest
 
-  partial def stmt (atom : Ident → String) : Clight.statement → String
-    | .Sskip => "Sskip"
-    | .Sassign e1 e2 => "(Sassign " ++ expr atom e1 ++ " " ++ expr atom e2 ++ ")"
-    | .Sset id e => "(Sset " ++ ident atom id ++ " " ++ expr atom e ++ ")"
-    | .Scall id e args =>
-        "(Scall " ++ printOption (ident atom) id ++ " " ++ expr atom e ++ " " ++
-          exprList atom args ++ ")"
-    | .Sbuiltin id ef tys args =>
-        "(Sbuiltin " ++ printOption (ident atom) id ++ " " ++ externalFunction ef ++ " " ++
-          typlist atom tys ++ " " ++ exprList atom args ++ ")"
-    | .Ssequence .Sskip s2 => stmt atom s2
-    | .Ssequence s1 .Sskip => stmt atom s1
-    | .Ssequence s1 s2 => "(Ssequence " ++ stmt atom s1 ++ " " ++ stmt atom s2 ++ ")"
-    | .Sifthenelse e s1 s2 =>
-        "(Sifthenelse " ++ expr atom e ++ " " ++ stmt atom s1 ++ " " ++ stmt atom s2 ++ ")"
-    | .Sloop (.Ssequence (.Sifthenelse e .Sskip .Sbreak) s) .Sskip =>
-        "(Swhile " ++ expr atom e ++ " " ++ stmt atom s ++ ")"
-    | .Sloop (.Ssequence (.Ssequence .Sskip (.Sifthenelse e .Sskip .Sbreak)) s) .Sskip =>
-        "(Swhile " ++ expr atom e ++ " " ++ stmt atom s ++ ")"
-    | .Sloop s1 s2 => "(Sloop " ++ stmt atom s1 ++ " " ++ stmt atom s2 ++ ")"
-    | .Sbreak => "Sbreak"
-    | .Scontinue => "Scontinue"
-    | .Sswitch e cases => "(Sswitch " ++ expr atom e ++ " " ++ lblstmts atom cases ++ ")"
-    | .Sreturn e => "(Sreturn " ++ printOption (expr atom) e ++ ")"
-    | .Slabel lbl s => "(Slabel " ++ ident atom lbl ++ " " ++ stmt atom s ++ ")"
-    | .Sgoto lbl => "(Sgoto " ++ ident atom lbl ++ ")"
+  private def stmtSize : Clight.statement → Nat
+    | .Sskip | .Sbreak | .Scontinue | .Sgoto _ => 1
+    | .Sassign e₁ e₂ => 1 + exprSize e₁ + exprSize e₂
+    | .Sset _ e => 1 + exprSize e
+    | .Scall _ e es => 1 + exprSize e + exprListSize es
+    | .Sbuiltin _ _ _ es => 1 + exprListSize es
+    | .Ssequence s₁ s₂ | .Sloop s₁ s₂ => 1 + stmtSize s₁ + stmtSize s₂
+    | .Sifthenelse e s₁ s₂ => 1 + exprSize e + stmtSize s₁ + stmtSize s₂
+    | .Sswitch e labels => 1 + exprSize e + lblstmtsSize labels
+    | .Sreturn none => 1
+    | .Sreturn (some e) => 1 + exprSize e
+    | .Slabel _ s => 1 + stmtSize s
 
-  partial def lblstmts (atom : Ident → String) : Clight.labeled_statements → String
+  private def lblstmtsSize : Clight.labeled_statements → Nat
+    | .LSnil => 1
+    | .LScons _ s rest => 1 + stmtSize s + lblstmtsSize rest
+end
+
+mutual
+  private def exprFuel (fuel : Nat) (atom : Ident → String) (e : Clight.expr) : String :=
+    match fuel with
+    | 0 => "<clight-expression-depth-exhausted>"
+    | fuel + 1 =>
+        match e with
+        | .Evar id t => "(Evar " ++ ident atom id ++ " " ++ typ atom t ++ ")"
+        | .Etempvar id t => "(Etempvar " ++ ident atom id ++ " " ++ typ atom t ++ ")"
+        | .Ederef a t => "(Ederef " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Efield a f t => "(Efield " ++ exprFuel fuel atom a ++ " " ++ ident atom f ++ " " ++ typ atom t ++ ")"
+        | .Econst_int n t => "(Econst_int " ++ coqint n ++ " " ++ typ atom t ++ ")"
+        | .Econst_float n t => "(Econst_float " ++ coqfloat n ++ " " ++ typ atom t ++ ")"
+        | .Econst_long n t => "(Econst_long " ++ coqint64 n ++ " " ++ typ atom t ++ ")"
+        | .Econst_single n t => "(Econst_single " ++ coqsingle n ++ " " ++ typ atom t ++ ")"
+        | .Eunop op a t => "(Eunop " ++ nameUnop op ++ " " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Eaddrof a t => "(Eaddrof " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Ebinop op a1 a2 t =>
+            "(Ebinop " ++ nameBinop op ++ " " ++ exprFuel fuel atom a1 ++ " " ++ exprFuel fuel atom a2 ++
+              " " ++ typ atom t ++ ")"
+        | .Ecast a t => "(Ecast " ++ exprFuel fuel atom a ++ " " ++ typ atom t ++ ")"
+        | .Esizeof t1 t => "(Esizeof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
+        | .Ealignof t1 t => "(Ealignof " ++ typ atom t1 ++ " " ++ typ atom t ++ ")"
+
+  private def exprListFuel (fuel : Nat) (atom : Ident → String) : List Clight.expr → String
+    | [] => "nil"
+    | es => "(" ++ join " :: " (es.map (exprFuel fuel atom)) ++ " :: nil)"
+
+  private def stmtFuel (fuel : Nat) (atom : Ident → String) (s : Clight.statement) : String :=
+    match fuel with
+    | 0 => "<clight-statement-depth-exhausted>"
+    | fuel + 1 =>
+        match s with
+        | .Sskip => "Sskip"
+        | .Sassign e1 e2 => "(Sassign " ++ exprFuel fuel atom e1 ++ " " ++ exprFuel fuel atom e2 ++ ")"
+        | .Sset id e => "(Sset " ++ ident atom id ++ " " ++ exprFuel fuel atom e ++ ")"
+        | .Scall id e args =>
+            "(Scall " ++ printOption (ident atom) id ++ " " ++ exprFuel fuel atom e ++ " " ++
+              exprListFuel fuel atom args ++ ")"
+        | .Sbuiltin id ef tys args =>
+            "(Sbuiltin " ++ printOption (ident atom) id ++ " " ++ externalFunction ef ++ " " ++
+              typlist atom tys ++ " " ++ exprListFuel fuel atom args ++ ")"
+        | .Ssequence .Sskip s2 => stmtFuel fuel atom s2
+        | .Ssequence s1 .Sskip => stmtFuel fuel atom s1
+        | .Ssequence s1 s2 => "(Ssequence " ++ stmtFuel fuel atom s1 ++ " " ++ stmtFuel fuel atom s2 ++ ")"
+        | .Sifthenelse e s1 s2 =>
+            "(Sifthenelse " ++ exprFuel fuel atom e ++ " " ++ stmtFuel fuel atom s1 ++ " " ++ stmtFuel fuel atom s2 ++ ")"
+        | .Sloop (.Ssequence (.Sifthenelse e .Sskip .Sbreak) s) .Sskip =>
+            "(Swhile " ++ exprFuel fuel atom e ++ " " ++ stmtFuel fuel atom s ++ ")"
+        | .Sloop (.Ssequence (.Ssequence .Sskip (.Sifthenelse e .Sskip .Sbreak)) s) .Sskip =>
+            "(Swhile " ++ exprFuel fuel atom e ++ " " ++ stmtFuel fuel atom s ++ ")"
+        | .Sloop s1 s2 => "(Sloop " ++ stmtFuel fuel atom s1 ++ " " ++ stmtFuel fuel atom s2 ++ ")"
+        | .Sbreak => "Sbreak"
+        | .Scontinue => "Scontinue"
+        | .Sswitch e cases => "(Sswitch " ++ exprFuel fuel atom e ++ " " ++ lblstmtsFuel fuel atom cases ++ ")"
+        | .Sreturn e => "(Sreturn " ++ printOption (exprFuel fuel atom) e ++ ")"
+        | .Slabel lbl s => "(Slabel " ++ ident atom lbl ++ " " ++ stmtFuel fuel atom s ++ ")"
+        | .Sgoto lbl => "(Sgoto " ++ ident atom lbl ++ ")"
+
+  private def lblstmtsFuel (fuel : Nat) (atom : Ident → String) :
+      Clight.labeled_statements → String
     | .LSnil => "LSnil"
     | .LScons lbl s rest =>
-        "(LScons " ++ printOption coqZ lbl ++ " " ++ stmt atom s ++ " " ++
-          lblstmts atom rest ++ ")"
+        "(LScons " ++ printOption coqZ lbl ++ " " ++ stmtFuel fuel atom s ++ " " ++
+          lblstmtsFuel fuel atom rest ++ ")"
 end
+
+def expr (atom : Ident → String) (e : Clight.expr) : String :=
+  exprFuel (exprSize e + 1) atom e
+
+def exprList (atom : Ident → String) (es : List Clight.expr) : String :=
+  exprListFuel (exprListSize es + 1) atom es
+
+def stmt (atom : Ident → String) (s : Clight.statement) : String :=
+  stmtFuel (stmtSize s + 1) atom s
+
+def lblstmts (atom : Ident → String) (s : Clight.labeled_statements) : String :=
+  lblstmtsFuel (lblstmtsSize s + 1) atom s
 
 def printFunction (atom : Ident → String) (id : Ident) (f : Clight.function) : String :=
   "Definition f" ++ ident atom id ++ " := {|\n" ++

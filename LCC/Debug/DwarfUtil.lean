@@ -90,8 +90,7 @@ def entry_iter_sib (f : Option reference → dw_entry → Unit)
   walk_actions f g (2 * entry_tree_size entry + 1) [.enter none entry]
 
 /-! `entry_fold` uses the recursive size functions generated for the nested
-    `dw_entry`/`List dw_entry` datatype as its well-founded measures.  This
-    keeps the fold structural without relying on a partial definition. -/
+    `dw_entry`/`List dw_entry` datatype as its well-founded measures. -/
 
 mutual
   private def entry_fold_entry (f : α → dw_tag → α) (acc : α) : dw_entry → α
