@@ -7,7 +7,8 @@ generic preprocessing command-line actions, pure preprocessor command-vector
 construction, stdout/file redirection, verbose/response-file configuration,
 and removal of a named output after a failing preprocessor command. Actions
 thread the existing `CommonOptions.State`, so `-I` also preserves CompCert's
-forwarding of include paths to the assembler.
+forwarding of both exact `-I <dir>` and prefix `-I<dir>` include paths to the
+assembler.
 
 The verified lexer, pre-parser, and LR parser are now connected by
 `LCC.Cparser.Parse`, which produces Cabs definitions from preprocessed text or

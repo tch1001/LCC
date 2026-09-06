@@ -86,6 +86,13 @@ private def addPreproAndAssembler (key value : String) (state : CommonOptions.St
         prepro_options := value :: key :: state.flags.prepro_options
         assembler_options := value :: key :: state.flags.assembler_options } }
 
+private def addPreproAndAssemblerValue (value : String) (state : CommonOptions.State) :
+    CommonOptions.State :=
+  { state with flags :=
+      { state.flags with
+        prepro_options := value :: state.flags.prepro_options
+        assembler_options := value :: state.flags.assembler_options } }
+
 private def addPreproList (values : List String) (state : CommonOptions.State) :
     CommonOptions.State :=
   { state with flags :=
@@ -118,7 +125,7 @@ private def gnuPreproActions : List (pattern × action CommonOptions.State) :=
 def prepro_actions_for (config : Configuration.Config) :
     List (pattern × action CommonOptions.State) :=
   [ (.Exact "-I", .String (addPreproAndAssembler "-I"))
-  , (.Prefix "-I", .Self addPrepro)
+  , (.Prefix "-I", .Self addPreproAndAssemblerValue)
   , (.Exact "-D", .String (addPreproPair "-D"))
   , (.Prefix "-D", .Self addPrepro)
   , (.Exact "-U", .String (addPreproPair "-U"))
@@ -210,6 +217,14 @@ private def exampleParsed : CommonOptions.State :=
     ["header.h", "-include", "b", "a", "-DDEBUG", "inc", "-I"]
 
 #guard exampleParsed.flags.assembler_options = ["inc", "-I"]
+
+private def examplePrefixInclude : CommonOptions.State :=
+  match Commandline.parse_args prepro_actions ["-Iinc"] {} with
+  | .ok state => state
+  | .error _ => {}
+
+#guard examplePrefixInclude.flags.prepro_options = ["-Iinc"]
+#guard examplePrefixInclude.flags.assembler_options = ["-Iinc"]
 
 #guard (preprocess_command Configuration.defaultConfig Clflags.defaultFlags "input.c") =
     Configuration.defaultConfig.prepro ++

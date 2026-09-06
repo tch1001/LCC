@@ -1388,3 +1388,11 @@ total complement atom. Inclusive ranges, escaped class characters, matcher
 fuel, and command-line action behavior remain unchanged. Strict/runtime checks
 pass without touching the parallel agent's frontend, allocator, or shared-
 printer files.
+
+### Continuation checkpoint 74 (2026-09-07)
+
+`LCC.Driver.Frontend` now forwards prefix include options (`-I<dir>`) to both
+the preprocessor and assembler option streams, matching CompCert's exact-
+option behavior. Kernel-checked command-line examples cover the forwarding;
+the parallel agent's dirty frontend elaboration, allocator, and integration
+files remain untouched.
