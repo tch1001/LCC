@@ -25,7 +25,7 @@
   - `bits_signed`/`bits_below` (the former needs the infinite signed-integer
     bit function, while this module's bit indices are `Nat`), `shrx`/`shr_carry`,
     `mulhu`/`mulhs`, carry/borrow/overflow flags, `one_bits` decomposition
-    theorems, and the `shru_shl`/`shr_shl` case-split theorems — TODO.
+    theorems; the remaining carry/borrow and `one_bits` gaps are deferred.
 
   This slice adds: the bit-level `testbit` theory, `zero_ext`/`sign_ext`,
   shift composition, rotates (`rol`/`ror`/`rolm`), `is_power2`/`one_bits`,
@@ -2387,6 +2387,127 @@ theorem zero_ext_sign_ext (n : Nat) (x : Int32) (h : 0 < n) :
 theorem sign_ext_equal_if_zero_equal (n : Nat) (x y : Int32) (h : 0 < n)
     (heq : zero_ext n x = zero_ext n y) : sign_ext n x = sign_ext n y := by
   rw [← sign_ext_zero_ext n x h, ← sign_ext_zero_ext n y h, heq]
+
+private theorem sub_toNat_of_le (a b : Int32) (h : b.toNat ≤ a.toNat) :
+    (sub a b).toNat = a.toNat - b.toNat := by
+  have hsub : (sub a b).toNat = (2 ^ 32 - b.toNat + a.toNat) % 2 ^ 32 :=
+    BitVec.toNat_sub a b
+  rw [hsub]
+  have ha := a.isLt
+  have hb := b.isLt
+  omega
+
+/-- `Int.shru_shl`: logical right shift after a left shift, split at the
+    ordering of the two in-range shift counts. -/
+theorem shru_shl (x y z : Int32)
+    (hy : ltu y iwordsize = true) (hz : ltu z iwordsize = true) :
+    shru (shl x y) z =
+      if ltu z y then
+        shl (zero_ext (wordsize - y.toNat) x) (sub y z)
+      else
+        zero_ext (wordsize - z.toNat) (shru x (sub z y)) := by
+  have hy' : y.toNat < wordsize := ltu_iwordsize_inv y hy
+  have hz' : z.toNat < wordsize := ltu_iwordsize_inv z hz
+  have hzy : ltu z y = decide (z.toNat < y.toNat) := by
+    simp [ltu, BitVec.ult_eq_decide]
+  apply same_bits_eq
+  intro i hi
+  rw [bits_shru _ _ _ hi]
+  by_cases hzy' : z.toNat < y.toNat
+  · have hzyT : ltu z y = true := by
+      rw [hzy]
+      exact decide_eq_true hzy'
+    simp [hzyT]
+    have hsub : (sub y z).toNat = y.toNat - z.toNat :=
+      sub_toNat_of_le y z (Nat.le_of_lt hzy')
+    by_cases hc : i + z.toNat < wordsize
+    · simp only [decide_eq_true hc, Bool.true_and]
+      rw [bits_shl x y (i + z.toNat) hc,
+        bits_shl _ _ _ hi, hsub]
+      by_cases hiy : i < y.toNat - z.toNat
+      · rw [if_pos (by omega), if_pos hiy]
+      · rw [if_neg (by omega), if_neg hiy, bits_zero_ext,
+          if_pos (by omega)]
+        congr 1
+        omega
+    · simp only [decide_eq_false hc, Bool.false_and]
+      rw [bits_shl _ _ _ hi, hsub,
+        if_neg (by omega), bits_zero_ext, if_neg (by omega)]
+  · have hzyF : ltu z y = false := by
+      rw [hzy]
+      exact decide_eq_false hzy'
+    simp [hzyF]
+    have hsub : (sub z y).toNat = z.toNat - y.toNat :=
+      sub_toNat_of_le z y (Nat.le_of_not_gt hzy')
+    by_cases hc : i + z.toNat < wordsize
+    · simp only [decide_eq_true hc, Bool.true_and]
+      rw [bits_shl x y (i + z.toNat) hc,
+        if_neg (by omega), bits_zero_ext, if_pos (by omega),
+        bits_shru x (sub z y) i hi, hsub, if_pos (by omega)]
+      congr 1
+      omega
+    · simp only [decide_eq_false hc, Bool.false_and]
+      rw [bits_zero_ext, if_neg (by omega)]
+
+/-- `Int.shr_shl`: arithmetic right shift after a left shift, split at the
+    ordering of the two in-range shift counts. -/
+theorem shr_shl (x y z : Int32)
+    (hy : ltu y iwordsize = true) (hz : ltu z iwordsize = true) :
+    shr (shl x y) z =
+      if ltu z y then
+        shl (sign_ext (wordsize - y.toNat) x) (sub y z)
+      else
+        sign_ext (wordsize - z.toNat) (shr x (sub z y)) := by
+  have hy' : y.toNat < wordsize := ltu_iwordsize_inv y hy
+  have hz' : z.toNat < wordsize := ltu_iwordsize_inv z hz
+  have hzy : ltu z y = decide (z.toNat < y.toNat) := by
+    simp [ltu, BitVec.ult_eq_decide]
+  apply same_bits_eq
+  intro i hi
+  rw [bits_shr _ _ _ hi]
+  by_cases hzy' : z.toNat < y.toNat
+  · have hzyT : ltu z y = true := by
+      rw [hzy]
+      exact decide_eq_true hzy'
+    simp [hzyT]
+    have hsub : (sub y z).toNat = y.toNat - z.toNat :=
+      sub_toNat_of_le y z (Nat.le_of_lt hzy')
+    have hw : wordsize - y.toNat > 0 := by omega
+    by_cases hc : i + z.toNat < wordsize
+    · rw [if_pos hc, bits_shl x y (i + z.toNat) hc,
+        bits_shl _ _ _ hi, hsub]
+      by_cases hiy : i < y.toNat - z.toNat
+      · rw [if_pos (by omega), if_pos hiy]
+      · rw [if_neg (by omega), if_neg hiy, bits_sign_ext _ _ _
+          (by omega) hw, if_pos (by omega)]
+        congr 1
+        omega
+    · rw [if_neg hc, bits_shl x y (wordsize - 1) (by omega),
+        if_neg (by omega), bits_shl _ _ _ hi, hsub,
+        if_neg (by omega), bits_sign_ext _ _ _ (by omega) hw,
+        if_neg (by omega)]
+      congr 1
+      omega
+  · have hzyF : ltu z y = false := by
+      rw [hzy]
+      exact decide_eq_false hzy'
+    simp [hzyF]
+    have hsub : (sub z y).toNat = z.toNat - y.toNat :=
+      sub_toNat_of_le z y (Nat.le_of_not_gt hzy')
+    have hw : wordsize - z.toNat > 0 := by omega
+    by_cases hc : i + z.toNat < wordsize
+    · rw [if_pos hc, bits_shl x y (i + z.toNat) hc,
+        if_neg (by omega), bits_sign_ext _ _ _ hi hw,
+        if_pos (by omega), bits_shr x (sub z y) i hi, hsub,
+        if_pos (by omega)]
+      congr 1
+      omega
+    · rw [if_neg hc, bits_shl x y (wordsize - 1) (by omega),
+        if_neg (by omega), bits_sign_ext _ _ _ hi hw,
+        if_neg (by omega), bits_shr x (sub z y) (wordsize - z.toNat - 1)
+          (by omega), hsub, if_pos (by omega)]
+      congr 1
+      omega
 
 /-- `Int.zero_ext_shru_shl`: zero-extension via shift up then logical
     shift down. -/

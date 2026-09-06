@@ -642,6 +642,34 @@ def SF2B (nan : { x : BinaryFloat prec emax // x.is_nan = true }) :
     if h : bounded prec emax m e = true then .B754_finite s m e h
     else build_nan nan
 
+/-- A zero `SpecFloat` is materialized as a non-NaN zero. -/
+theorem SF2B_zero_not_nan
+    (nan : { x : BinaryFloat prec emax // x.is_nan = true }) (s : Bool) :
+    (SF2B nan (.S754_zero s)).is_nan = false := by
+  rfl
+
+/-- An infinity `SpecFloat` is materialized as a non-NaN infinity. -/
+theorem SF2B_infinity_not_nan
+    (nan : { x : BinaryFloat prec emax // x.is_nan = true }) (s : Bool) :
+    (SF2B nan (.S754_infinity s)).is_nan = false := by
+  rfl
+
+/-- A bounded finite `SpecFloat` is materialized as a non-NaN finite float. -/
+theorem SF2B_finite_not_nan
+    (nan : { x : BinaryFloat prec emax // x.is_nan = true })
+    (s : Bool) (m : Pos) (e : Int)
+    (h : bounded prec emax m e = true) :
+    (SF2B nan (.S754_finite s m e)).is_nan = false := by
+  simp [SF2B, h, BinaryFloat.is_nan]
+
+/-- A bounded finite `SpecFloat` remains finite after payload materialization. -/
+theorem SF2B_finite_is_finite
+    (nan : { x : BinaryFloat prec emax // x.is_nan = true })
+    (s : Bool) (m : Pos) (e : Int)
+    (h : bounded prec emax m e = true) :
+    (SF2B nan (.S754_finite s m e)).is_finite = true := by
+  simp [SF2B, h, BinaryFloat.is_finite]
+
 /-- `B2SF` and `SF2B` round-trip on non-NaN values (special case of Coq
     `BinarySingleNaN.SF2B_B2SF` through the `B2BSN`/`BSN2B` embedding). -/
 theorem SF2B_B2SF (nan) (x : BinaryFloat prec emax) (h : x.is_nan = false) :

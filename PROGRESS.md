@@ -1545,3 +1545,13 @@ the IEEE754 kernel exposes the successful-result shape of `Bexact_inverse`.
 Strict checks and focused builds pass for the affected modules; the full
 repository build is the remaining verification step, with active
 frontend/backend edits preserved.
+
+### Continuation checkpoint 91 (2026-09-07)
+
+The I32 integer bridge now proves the exact `shru_shl` and `shr_shl` shift
+composition laws, including their zero- and sign-extension case splits. The
+rounding payload bridge exposes bounded `SF2B` non-NaN/finite invariants, and
+the IEEE754 kernel proves that `BSN2B'`, `BofZ`, and `Bparse` never produce a
+NaN under the totalized computable definitions. Strict checks, focused builds,
+and the full repository build all pass across 1,818 jobs; active
+frontend/backend edits remain untouched.

@@ -50,6 +50,11 @@ The full unsigned product bridge is now proved as well:
 `I64.mul'_mulhu` reconstructs the 64-bit product of two 32-bit words from
 `I32.mulhu` and `I32.mul`, using the Euclidean quotient/remainder identity.
 
+The shift-composition pair is now proved for I32 as well:
+`I32.shru_shl` gives the zero-extension split for logical right-after-left
+shifts, and `I32.shr_shl` gives the corresponding sign-extension split for
+arithmetic right shifts.
+
 Verified with:
 
 ```text

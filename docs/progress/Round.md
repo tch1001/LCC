@@ -41,3 +41,8 @@ either finite or infinite and never NaN.
 The fitting step now exposes the corresponding `binary_fit_aux_not_nan`
 invariant: its finite branch is manifestly non-NaN, and its overflow branch
 reuses the overflow classifier theorem.
+
+The payload bridge now also exposes the constructor-level invariants
+`SF2B_zero_not_nan`, `SF2B_infinity_not_nan`, `SF2B_finite_not_nan`, and
+`SF2B_finite_is_finite`, making the bounded finite materialization cases
+available without opening the dependent implementation.

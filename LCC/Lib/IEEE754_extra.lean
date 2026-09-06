@@ -619,6 +619,18 @@ def BSN2B' : SpecFloat → BinaryFloat prec emax
     if h : bounded prec emax m e = true then .B754_finite s m e h
     else .B754_zero false                  -- unreachable pending Stage-2 proofs
 
+/-- The proof-erased materializer never produces a NaN.  The `S754_nan` and
+    failed-bounded branches are deliberately totalized to positive zero. -/
+theorem BSN2B'_not_nan (x : SpecFloat) :
+    (BSN2B' (prec := prec) (emax := emax) x).is_nan = false := by
+  cases x with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan => rfl
+  | S754_finite s m e =>
+    by_cases hb : bounded prec emax m e = true <;>
+      simp [BinaryFloat.is_nan, BSN2B', hb]
+
 /-- `IEEE754_extra.Bparse base m e`: the float closest to `m * base ^ e`,
     computed with round-to-odd then round-to-nearest-even, with the very large
     and very small exponents short-circuited to `+∞` and `+0.0`.
@@ -636,6 +648,35 @@ def Bparse (base m : Pos) (e : Int) : BinaryFloat prec emax :=
     else
       BSN2B' (SFdiv prec emax .mode_NE (.S754_finite false m 0)
         (.S754_finite false (pos_pow base (Pos.ofNat2 (-e).toNat)) 0))
+
+theorem BofZ_not_nan (n : Int) :
+    (BofZ (prec := prec) (emax := emax) n).is_nan = false := by
+  unfold BofZ binary_normalize
+  cases h : Flocq.binary_normalize prec emax .mode_NE n 0 false with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan => rfl
+  | S754_finite s m e =>
+    by_cases hb : bounded prec emax m e = true <;>
+      simp [BinaryFloat.is_nan, hb]
+
+/-- The computable parser's totalized result is never a NaN. -/
+theorem Bparse_not_nan (base m : Pos) (e : Int) :
+    (Bparse (prec := prec) (emax := emax) base m e).is_nan = false := by
+  unfold Bparse
+  by_cases h0 : e = 0
+  · simp [h0, BofZ_not_nan]
+  · rw [if_neg h0]
+    by_cases hp : 0 < e
+    · rw [if_pos hp]
+      by_cases hb : e * Zlog2 (base.toNat : Int) < (emax : Int)
+      · simp [hb, BofZ_not_nan]
+      · simp [hb, is_nan]
+    · rw [if_neg hp]
+      by_cases hs : e * Zlog2 (base.toNat : Int) + Zlog2_up (m.toNat : Int) <
+          emin prec emax
+      · simp [hs, is_nan]
+      · simp [hs, BSN2B'_not_nan]
 
 -- PORTED(IEEE754_extra_reals.lean): `IEEE754_extra.Bparse_correct` and its auxiliaries
 -- `Zpower_log`, `bpow_log_pos`, `bpow_log_neg`, `round_integer_overflow`,
