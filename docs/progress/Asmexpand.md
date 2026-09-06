@@ -15,7 +15,9 @@ Files:
 
 Build: `lake build LCC.Backend.Asmexpandaux` and `lake build LCC.X86.Asmexpand`
 both green (Lean 4.32.1).  Zero `sorry`, zero `axiom`, no `native_decide` /
-`bv_decide`.  `LCC.lean` not touched; the import lines to add after
+`bv_decide`.  The small-copy loop is now structurally recursive over explicit
+fuel derived from the requested byte count, so this module no longer relies on
+Lean's partial-definition escape for that code-generation path.  `LCC.lean` not touched; the import lines to add after
 `import LCC.X86.Asmgen` (Asmexpand imports Asmgen) are:
 
 ```lean
@@ -71,7 +73,7 @@ OCaml global `ref`s → a record threaded through a state monad:
 | `offset_addressing`, `linear_addr`, `global_addr` | same | done |
 | `emit_leaq` (via `Asmgen.normalize_addrmode_64`), `emit_lea` | same | done |
 | `addressing_of_builtin_arg` | same (`assert false` → `throw`) | done |
-| `expand_builtin_memcpy_small` (inner `copy`) | `memcpy_small_copy` + `expand_builtin_memcpy_small` | done |
+| `expand_builtin_memcpy_small` (inner `copy`) | `memcpy_small_copy_fuel` + `memcpy_small_copy` + `expand_builtin_memcpy_small` | done; kernel-checked fuel |
 | `expand_builtin_memcpy_big` | same | done |
 | `expand_builtin_memcpy` (≤ 32 small / > 32 big) | same | done |
 | `expand_builtin_vload_common`, `expand_builtin_vload` | same | done |

@@ -1219,3 +1219,12 @@ The completed standalone OCaml glue modules `Inliningaux`, `Machregsnames`,
 `LCC.lean`. Their explicit configurations/hooks keep the active frontend,
 driver, and C2C work untouched; each module passed strict warning-as-error
 compilation before integration.
+
+### Continuation checkpoint 54 (2026-09-07)
+
+The x86 assembly-expansion memcpy loop no longer uses Lean's partial-definition
+escape. `LCC.X86.Asmexpand.memcpy_small_copy_fuel` recurses structurally on
+explicit fuel, and the OCaml-compatible wrapper supplies `sz.toNat + 1`; the
+fuel-exhaustion branch is an explicit error for malformed direct calls. The
+module passes strict warning-as-error compilation, with the other agent's
+frontend, driver, allocator, and shared-printer files left untouched.

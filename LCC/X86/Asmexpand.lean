@@ -164,33 +164,50 @@ def addressing_of_builtin_arg : BuiltinArg preg → EmitM addrmode
   Unaligned memory accesses are quite fast on IA32, so use large memory
   accesses regardless of alignment. -/
 
-/-- The inner `copy src dst sz` loop of `expand_builtin_memcpy_small`.
-    The `!Clflags.option_ffpu` (`Pmovsq` via XMM7) branch is only reachable
-    when `Archi.ptr64 = false`; it is kept, guarded by `ffpu`. -/
-partial def memcpy_small_copy (ffpu : Bool) (src dst : addrmode) (sz : Int) :
-    EmitM Unit := do
-  if sz ≥ 8 && Archi.ptr64 then
-    emit (.Pmovq_rm RCX src)
-    emit (.Pmovq_mr dst RCX)
-    memcpy_small_copy ffpu (offset_addressing src _8z) (offset_addressing dst _8z) (sz - 8)
-  else if sz ≥ 8 && ffpu then
-    emit (.Pmovsq_rm XMM7 src)
-    emit (.Pmovsq_mr dst XMM7)
-    memcpy_small_copy ffpu (offset_addressing src _8z) (offset_addressing dst _8z) (sz - 8)
-  else if sz ≥ 4 then
-    emit (.Pmovl_rm RCX src)
-    emit (.Pmovl_mr dst RCX)
-    memcpy_small_copy ffpu (offset_addressing src _4z) (offset_addressing dst _4z) (sz - 4)
-  else if sz ≥ 2 then
-    emit (.Pmovw_rm RCX src)
-    emit (.Pmovw_mr dst RCX)
-    memcpy_small_copy ffpu (offset_addressing src _2z) (offset_addressing dst _2z) (sz - 2)
-  else if sz ≥ 1 then
-    emit (.Pmovb_rm RCX src)
-    emit (.Pmovb_mr dst RCX)
-    memcpy_small_copy ffpu (offset_addressing src _1z) (offset_addressing dst _1z) (sz - 1)
-  else
-    pure ()
+/-- Total version of the inner `copy src dst sz` loop from
+    `expand_builtin_memcpy_small`.  The OCaml loop decreases a nonnegative
+    size by at least one on every recursive call.  We expose that measure as
+    explicit fuel, so termination is checked by the kernel instead of being
+    hidden behind `partial def`.  The public wrapper supplies `sz.toNat + 1`;
+    the zero-fuel branch is therefore unreachable for the intended call but
+    remains an explicit error for malformed direct uses. -/
+private def memcpy_small_copy_fuel (fuel : Nat) (ffpu : Bool)
+    (src dst : addrmode) (sz : Int) : EmitM Unit :=
+  match fuel with
+  | 0 => throw "Asmexpand.memcpy_small_copy: fuel exhausted"
+  | fuel + 1 => do
+    if sz ≥ 8 && Archi.ptr64 then
+      emit (.Pmovq_rm RCX src)
+      emit (.Pmovq_mr dst RCX)
+      memcpy_small_copy_fuel fuel ffpu
+        (offset_addressing src _8z) (offset_addressing dst _8z) (sz - 8)
+    else if sz ≥ 8 && ffpu then
+      emit (.Pmovsq_rm XMM7 src)
+      emit (.Pmovsq_mr dst XMM7)
+      memcpy_small_copy_fuel fuel ffpu
+        (offset_addressing src _8z) (offset_addressing dst _8z) (sz - 8)
+    else if sz ≥ 4 then
+      emit (.Pmovl_rm RCX src)
+      emit (.Pmovl_mr dst RCX)
+      memcpy_small_copy_fuel fuel ffpu
+        (offset_addressing src _4z) (offset_addressing dst _4z) (sz - 4)
+    else if sz ≥ 2 then
+      emit (.Pmovw_rm RCX src)
+      emit (.Pmovw_mr dst RCX)
+      memcpy_small_copy_fuel fuel ffpu
+        (offset_addressing src _2z) (offset_addressing dst _2z) (sz - 2)
+    else if sz ≥ 1 then
+      emit (.Pmovb_rm RCX src)
+      emit (.Pmovb_mr dst RCX)
+      memcpy_small_copy_fuel fuel ffpu
+        (offset_addressing src _1z) (offset_addressing dst _1z) (sz - 1)
+    else
+      pure ()
+
+/-- The OCaml-compatible entry point for the small-copy loop. -/
+def memcpy_small_copy (ffpu : Bool) (src dst : addrmode) (sz : Int) :
+    EmitM Unit :=
+  memcpy_small_copy_fuel (sz.toNat + 1) ffpu src dst sz
 
 /-- `expand_builtin_memcpy_small sz al src dst`. -/
 def expand_builtin_memcpy_small (sz _al : Int) (src dst : BuiltinArg preg) :
