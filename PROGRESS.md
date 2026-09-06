@@ -1483,3 +1483,14 @@ The same Nat-indexed unsigned bit-inclusion theorem is now proved for
 `Nat.le_of_testBit` and fixed-width out-of-range-bit elimination, with no
 evaluator or axiom escape. Strict, focused, and full-build verification is
 being run before checkpoint commit; active integration files remain untouched.
+
+### Continuation checkpoint 85 (2026-09-07)
+
+Three independent real-free parity slices are now verified. `Int32.ror_rol_neg`
+proves the negative-rotation identity under the concrete 32-bit modulus;
+`Flocq.Round` proves `cond_incr_bounds` and `choice_mode_bounds`; and the
+binary64/binary32 float kernel exposes real-free counterparts of CompCert's
+`add_commut` and `mul_commut` under the non-NaN-handler ambiguity condition.
+Strict module checks and focused builds pass. The full build is being rerun
+after resolving existing declaration-name overlap, while the active
+frontend/backend integration files remain untouched.

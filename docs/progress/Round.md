@@ -1,0 +1,21 @@
+# Flocq rounding-kernel structural bounds
+
+Added two real-free invariants to `LCC/Flocq/Round.lean`, corresponding to
+`Calc/Round.le_cond_incr_le` and `BinarySingleNaN.le_choice_mode_le`:
+
+- `cond_incr_bounds` proves that `cond_incr b m` lies between `m` and
+  `m + 1`.
+- `choice_mode_bounds` lifts that bound through all five IEEE-754 rounding
+  modes, showing that the payload-free rounded mantissa is either unchanged
+  or incremented once.
+
+The latter is the discrete mantissa invariant needed by the later
+`binary_round_aux` correctness proof.  It is proved without real arithmetic,
+`sorry`, or axioms.  Verification:
+
+```text
+lake env lean -DwarningAsError=true LCC/Flocq/Round.lean
+lake build LCC.Flocq.Round
+```
+
+Both checks pass.

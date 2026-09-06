@@ -234,6 +234,29 @@ def choice_mode (m : Mode) (sx : Bool) (mx : Int) (lx : Location) : Int :=
   | .mode_UP => cond_incr (round_sign_UP sx lx) mx
   | .mode_NA => cond_incr (round_N true lx) mx
 
+/-! The next bound is the arithmetic invariant consumed by the later
+    `binary_round_aux` correctness proof: rounding can only retain the
+    truncated mantissa or increment it once. -/
+
+/-- Coq `Calc/Round.le_cond_incr_le`: `cond_incr` changes an integer by at
+    most one, independently of the rounding mode or location. -/
+theorem cond_incr_bounds (b : Bool) (m : Int) :
+    m ≤ cond_incr b m ∧ cond_incr b m ≤ m + 1 := by
+  cases b <;> simp [cond_incr] <;> omega
+
+/-- Coq `BinarySingleNaN.le_choice_mode_le`: every mode's rounded mantissa
+    is either the input mantissa or its successor.  This is a structural
+    invariant of the payload-free rounding pipeline and uses no real-valued
+    correctness assumptions. -/
+theorem choice_mode_bounds (m : Mode) (sx : Bool) (mx : Int) (lx : Location) :
+    mx ≤ choice_mode m sx mx lx ∧ choice_mode m sx mx lx ≤ mx + 1 := by
+  cases m <;> simp only [choice_mode]
+  · exact cond_incr_bounds _ _
+  · exact ⟨Int.le_refl _, by omega⟩
+  · exact cond_incr_bounds _ _
+  · exact cond_incr_bounds _ _
+  · exact cond_incr_bounds _ _
+
 /-- Flocq `BinarySingleNaN.overflow_to_inf`: does overflow produce an infinity
     (rather than the largest finite float) in mode `m` at sign `s`? -/
 def overflow_to_inf (m : Mode) (s : Bool) : Bool :=

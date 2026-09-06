@@ -394,6 +394,48 @@ def div : Float → Float → Float := Bdiv binop_nan .mode_NE
     single rounding). -/
 def fma : Float → Float → Float → Float := Bfma fma_nan .mode_NE
 
+/-! ### Commutativity properties — real-free kernel counterparts -/
+
+/-- Real-free counterpart of CompCert `Float.add_commut`: addition is commutative when NaN
+    propagation does not have to choose between two NaN operands. -/
+theorem add_commut_real_free (x y : Float)
+    (h : x.is_nan = false ∨ y.is_nan = false) : add x y = add y x := by
+  apply Bplus_commut binop_nan .mode_NE x y
+  unfold binop_nan
+  cases x with
+  | B754_zero sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_64]
+  | B754_infinity sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_64]
+  | B754_finite sx mx ex hx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_64]
+  | B754_nan sx px hx =>
+    cases y with
+    | B754_zero sy => simp [cons_pl, Archi.choose_nan_64] at h ⊢
+    | B754_infinity sy => simp [cons_pl, Archi.choose_nan_64] at h ⊢
+    | B754_finite sy my ey hy => simp [cons_pl, Archi.choose_nan_64] at h ⊢
+    | B754_nan sy py hy => simp [is_nan] at h
+
+/-- Real-free counterpart of CompCert `Float.mul_commut`: multiplication is commutative when NaN
+    propagation does not have to choose between two NaN operands. -/
+theorem mul_commut_real_free (x y : Float)
+    (h : x.is_nan = false ∨ y.is_nan = false) : mul x y = mul y x := by
+  apply Bmult_commut binop_nan .mode_NE x y
+  unfold binop_nan
+  cases x with
+  | B754_zero sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_64]
+  | B754_infinity sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_64]
+  | B754_finite sx mx ex hx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_64]
+  | B754_nan sx px hx =>
+    cases y with
+    | B754_zero sy => simp [cons_pl, Archi.choose_nan_64] at h ⊢
+    | B754_infinity sy => simp [cons_pl, Archi.choose_nan_64] at h ⊢
+    | B754_finite sy my ey hy => simp [cons_pl, Archi.choose_nan_64] at h ⊢
+    | B754_nan sy py hy => simp [is_nan] at h
+
 /-! ### Conversions to/from integers — Floats.v via IEEE754_extra `BofZ`/`ZofB_range` -/
 
 /-- Floats.v `Float.to_int := option_map Int.repr (ZofB_range f min_signed max_signed)`. -/
@@ -666,6 +708,48 @@ def div : Float32' → Float32' → Float32' := Bdiv binop_nan .mode_NE
 
 /-- Floats.v `Float32.fma := Bfma 24 128 fma_nan mode_NE`. -/
 def fma : Float32' → Float32' → Float32' → Float32' := Bfma fma_nan .mode_NE
+
+/-! ### Commutativity properties — real-free kernel counterparts -/
+
+/-- Real-free counterpart of CompCert `Float32.add_commut`: addition is commutative when NaN
+    propagation does not have to choose between two NaN operands. -/
+theorem add_commut_real_free (x y : Float32')
+    (h : x.is_nan = false ∨ y.is_nan = false) : add x y = add y x := by
+  apply Bplus_commut binop_nan .mode_NE x y
+  unfold binop_nan
+  cases x with
+  | B754_zero sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_32]
+  | B754_infinity sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_32]
+  | B754_finite sx mx ex hx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_32]
+  | B754_nan sx px hx =>
+    cases y with
+    | B754_zero sy => simp [cons_pl, Archi.choose_nan_32] at h ⊢
+    | B754_infinity sy => simp [cons_pl, Archi.choose_nan_32] at h ⊢
+    | B754_finite sy my ey hy => simp [cons_pl, Archi.choose_nan_32] at h ⊢
+    | B754_nan sy py hy => simp [is_nan] at h
+
+/-- Real-free counterpart of CompCert `Float32.mul_commut`: multiplication is commutative when NaN
+    propagation does not have to choose between two NaN operands. -/
+theorem mul_commut_real_free (x y : Float32')
+    (h : x.is_nan = false ∨ y.is_nan = false) : mul x y = mul y x := by
+  apply Bmult_commut binop_nan .mode_NE x y
+  unfold binop_nan
+  cases x with
+  | B754_zero sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_32]
+  | B754_infinity sx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_32]
+  | B754_finite sx mx ex hx =>
+    cases y <;> simp [cons_pl, Archi.choose_nan_32]
+  | B754_nan sx px hx =>
+    cases y with
+    | B754_zero sy => simp [cons_pl, Archi.choose_nan_32] at h ⊢
+    | B754_infinity sy => simp [cons_pl, Archi.choose_nan_32] at h ⊢
+    | B754_finite sy my ey hy => simp [cons_pl, Archi.choose_nan_32] at h ⊢
+    | B754_nan sy py hy => simp [is_nan] at h
 
 /-! ### Conversions to/from integers — Floats.v `Float32.of_int` … `to_longu` -/
 

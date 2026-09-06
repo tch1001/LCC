@@ -21,6 +21,11 @@ over a 32- or 64-bit word implies unsigned order via the kernel theorem
 infinite signed-integer bit function, whereas this module's `testbit` is
 defined on fixed-width `Int32`/`Int64` values with `Nat` indices.
 
+The fixed-width `Int32.ror_rol_neg` identity is also ported: rotating by a
+negative amount is equivalent to rotating in the opposite direction. Its
+proof discharges CompCert's `(zwordsize | modulus)` side condition with the
+concrete 32-bit modulus and uses the `BitVec` bit specifications.
+
 Verified with:
 
 ```text

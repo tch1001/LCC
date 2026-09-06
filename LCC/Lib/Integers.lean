@@ -2147,8 +2147,22 @@ theorem shrx_shr_2 (x y : Int32) (h : ltu y (repr 31) = true) :
   · simp only [if_true]
     rw [shru_mone_sub_iwordsize y h]
 
--- TODO: `ror_rol_neg` — needs `(zwordsize | modulus)` reasoning, not
--- needed yet.
+/-! `Int.ror_rol_neg`: the right rotation amount can be negated.
+
+  CompCert states this under `zwordsize | modulus`; for the fixed 32-bit
+  representation that divisibility is definitional arithmetic. -/
+theorem ror_rol_neg (x y : Int32) :
+    ror x y = rol x (neg y) := by
+  apply same_bits_eq
+  intro i hi
+  rw [bits_ror _ _ _ hi, bits_rol _ _ _ hi]
+  congr 1
+  have hpow : 32 ∣ 2 ^ 32 := by decide
+  simp only [wordsize, neg]
+  change (i + y.toNat) % 32 =
+    (i + 32 - ((-y).toNat % 32)) % 32
+  rw [BitVec.toNat_neg, Nat.mod_mod_of_dvd _ hpow]
+  omega
 
 /-! ### Zero and sign extensions — Integers.v `zero_ext`, `sign_ext`
 
