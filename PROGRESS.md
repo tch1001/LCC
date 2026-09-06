@@ -368,6 +368,54 @@ Flocq's real theory and the verified parser included. What is NOT Lean:
 the OCaml parts of CompCert (lexer/pre-parser, Elab, C2C, the assembler
 printer, the driver) — CompCert does not verify them either.
 
+## Phase 2 (user decision 2026-09-06): port CompCert's OCaml so LCC runs end to end
+
+The user wants "literally a C compiler at the end of the day": everything
+CompCert does in OCaml (because Coq extracts to OCaml) gets written in Lean,
+so `lake exe lcc file.c` works. This is UNVERIFIED GLUE, exactly as in
+CompCert; the verified core is untouched. ~30k lines of OCaml, ~18k on the
+critical path. File headers say "Port of <X>.ml (OCaml, unverified in
+CompCert too)". Glue rules: pure Lean, `partial def` OK, no sorry/axiom/
+native_decide/bv_decide, OCaml names kept, doc-comment ↔ OCaml counterpart,
+mutable OCaml state → StateM/Except, one docs/progress/<X>.md per file group.
+
+Pipeline (CompCert `driver/Frontend.ml`, `cparser/Parse.ml`, `driver/Driver.ml`):
+`gcc -E` → Lexer (Lexer.mll) → pre-parser (pre_parser.mly, classifies
+identifiers) → verified `translation_unit_file` → Elab (Cabs → C AST) →
+Unblock → [SwitchNorm] → [PackedStructs] → [StructPassing] → Rename →
+C2C (C AST → Csyntax) → verified `transf_c_program` (oracles: Regalloc,
+RTLgenaux, Selectionaux, Linearizeaux, Inliningaux, …) → Asmexpand →
+PrintAsm/TargetPrinter → `as`/`ld`.
+
+### Wave OC-1 — IN FLIGHT (7 agents, disjoint new files)
+1. `LCC/Cparser/Lexer.lean` ← Lexer.mll (interface: `LCC/Cparser/Pretoken.lean`,
+   written by the orchestrator: `PreToken = tok Parser.token | name id loc`).
+2. `LCC/Cparser/Preparser.lean` ← pre_parser.mly + Lexer.mll's context machinery;
+   `classify : List PreToken → Except String (List Parser.token)`.
+3. `LCC/Cparser/{C,Diagnostics,Machine,Env,Cutil,Ceval}.lean` ← C.mli, Diagnostics,
+   Machine, Env, Cutil, Ceval (foundation for Elab/C2C).
+4. `LCC/Backend/{XTL,Splitting,IRC,Regalloc}.lean` + `instance RegallocOracle`.
+5. `LCC/Backend/{RTLgenaux,Selectionaux,Linearizeaux,Inliningaux}.lean`,
+   `LCC/Common/{Switchaux,Sections}.lean`, `LCC/X86/{CBuiltins,Machregsaux}.lean`,
+   `LCC/Driver/Clflags.lean` + the instances of every oracle typeclass.
+6. `LCC/Backend/Asmexpandaux.lean`, `LCC/X86/Asmexpand.lean`.
+7. `LCC/Backend/{PrintAsmaux,PrintAsm}.lean`, `LCC/X86/{PrintOp,TargetPrinter}.lean`.
+
+### Wave OC-2 (after OC-1; depends on 3)
+- `Elab.lean` ← Elab.ml (3,360 lines; may need 2 agents by section: declarations/
+  types vs expressions/statements, agreed interface first).
+- Transformations: Unblock, SwitchNorm, PackedStructs, StructPassing, Rename,
+  Cleanup, Cflow, Checks, Transform (cparser/*.ml).
+- `LCC/Cfrontend/C2C.lean` ← C2C.ml (1,574) + CPragmas.
+
+### Wave OC-3 — driver and end-to-end
+- `LCC/Driver/{Driver,Frontend,Driveraux,Commandline,Configuration,Assembler,Linker}.lean`,
+  `Main.lean`, `[[lean_exe]] lcc` in lakefile; `gcc -E`/`as`/`ld` via `IO.Process`.
+- Differential testing against CompCert: build ccomp here (opam has ocamlopt at
+  ~/.opam/cuda-parser; needs menhir) and diff `-S` output on `test/`.
+- Optional later: Interp.ml (reference interpreter), debug/ (DWARF), export/ (clightgen),
+  the Print* dumps for `-dclight` etc.
+
 ### Queue for the next wave (user decisions, do not pick unilaterally)
 1. Unverified glue in Lean so `lake exe` can run end to end: a C lexer +
    pre-parser feeding `translation_unit_file`, an Elab (Cabs → Csyntax)
