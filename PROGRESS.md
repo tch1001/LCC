@@ -1617,3 +1617,13 @@ correct `PTree.combine` fallback; the existing `lub` semantics are unchanged.
 Strict checks and focused builds pass for both clean slices, and the full
 repository build remains green. The six concurrent Claude-owned files remain
 untouched.
+
+### Continuation checkpoint 97 (2026-09-07)
+
+The parser runtime now exposes an explicit `parse_tokens` fuel boundary and
+derives the normal `parse_string` fuel from the token stream instead of using
+the fixed `50` exponent. This removes the old input-size-independent parser
+ceiling while keeping the verified LR(1) parser and its timeout diagnostics
+unchanged. Strict checks and a focused parser build pass; the full build is
+the remaining verification step. The six concurrent Claude-owned files remain
+untouched.

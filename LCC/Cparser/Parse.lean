@@ -82,15 +82,32 @@ private def nthOrEof : List token → Nat → token
 private def bufferOfList (tokens : List token) : Interpreter.Buffer grammar :=
   { buf := fun n => nthOrEof tokens n }
 
-/-- Parse a preprocessed C string through the verified LR(1) parser. -/
-def parse_string (filename text : String) : Except String (List definition) := do
-  let tokens ← tokens_stream filename text
-  match Parser.translation_unit_file 50 (bufferOfList tokens) with
+/-- The parser's fuel is a logarithmic-step exponent.  The old port used the
+    fixed constant `50`, which made the entry point silently size-limited even
+    though the verified Menhir completeness theorem accepts arbitrary fuel.
+    The default now grows with the token stream rather than imposing a fixed
+    global ceiling; callers with a tighter parse-tree bound can use the
+    explicit-fuel entry point below. -/
+private def parserLogFuel (tokens : List token) : Nat :=
+  tokens.length + 32
+
+/-- Parse an already-tokenized preprocessed source with explicit parser fuel.
+    Keeping this boundary public lets callers with a known parse-tree bound
+    select the same kernel-checked fuel parameter used by Menhir. -/
+def parse_tokens (filename : String) (tokens : List token) (logFuel : Nat) :
+    Except String (List definition) :=
+  match Parser.translation_unit_file logFuel (bufferOfList tokens) with
   | .Parsed_pr ast _ => pure ast
   | .Fail_pr_full _ _ =>
       .error s!"{filename}: internal error while parsing"
   | .Timeout_pr =>
       .error s!"{filename}: parser timed out"
+
+/-- Parse a preprocessed C string through the verified LR(1) parser.  Fuel is
+    derived from the token stream rather than fixed globally. -/
+def parse_string (filename text : String) : Except String (List definition) := do
+  let tokens ← tokens_stream filename text
+  parse_tokens filename tokens (parserLogFuel tokens)
 
 /-! ## C-AST emulation pipeline -/
 
@@ -153,6 +170,7 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard match check_preprocessed "t.i" "int\\\nx;" with | .error _ => true | .ok _ => false
 #guard match check_preprocessed "t.i" "int??/\nx;" with | .error _ => true | .ok _ => false
 #guard (tokens_stream "t.i" "int x;").isOk
+#guard parserLogFuel (List.replicate 32 (.EOF ())) > 50
 #guard (transform_program false none false false ([] : LCC.C.program)).run {} |>.isOk
 #guard (transform_program false (some false) false false ([] : LCC.C.program)).run {} |>.isOk
 
