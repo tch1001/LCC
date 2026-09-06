@@ -411,8 +411,11 @@ PrintAsm/TargetPrinter → `as`/`ld`.
 ### Wave OC-3 — driver and end-to-end
 - `LCC/Driver/{Driver,Frontend,Driveraux,Commandline,Configuration,Assembler,Linker}.lean`,
   `Main.lean`, `[[lean_exe]] lcc` in lakefile; `gcc -E`/`as`/`ld` via `IO.Process`.
-- Differential testing against CompCert: build ccomp here (opam has ocamlopt at
-  ~/.opam/cuda-parser; needs menhir) and diff `-S` output on `test/`.
+- Differential testing against CompCert: **`~/lcc/ccomp` (CompCert 3.17) is built**
+  (2026-09-06, `eval $(opam env --switch=default --set-switch) && make -j16 all`;
+  rebuild the same way if needed). Use `ccomp -S`, and `-dparse -dc -dclight
+  -dcminor -drtl -dltl -dmach -dasm` dumps, as stage-by-stage oracles for the
+  Lean pipeline on `~/lcc/test/`.
 - Optional later: Interp.ml (reference interpreter), debug/ (DWARF), export/ (clightgen),
   the Print* dumps for `-dclight` etc.
 
