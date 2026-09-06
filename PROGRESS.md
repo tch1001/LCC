@@ -1380,3 +1380,11 @@ instead of only literal endpoints. The existing total parser, matcher fuel,
 and command-line action behavior remain unchanged. Strict and runtime checks
 pass without touching the parallel agent's frontend, allocator, or shared-
 printer files.
+
+### Continuation checkpoint 73 (2026-09-07)
+
+`LCC.Commandline` regexp classes now also support `[^...]` negation via a
+total complement atom. Inclusive ranges, escaped class characters, matcher
+fuel, and command-line action behavior remain unchanged. Strict/runtime checks
+pass without touching the parallel agent's frontend, allocator, or shared-
+printer files.

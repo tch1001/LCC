@@ -27,6 +27,7 @@ inductive regex_atom : Type where
   | any
   | literal (c : Char)
   | oneOf (chars : List Char)
+  | notOneOf (chars : List Char)
 
 inductive regex_quantifier : Type where
   | once
@@ -48,13 +49,17 @@ private def charRange (first last : Char) : List Char :=
   else
     [first, '-', last]
 
-private def parseClass : List Char → List Char → Option (List Char × List Char)
+private def parseClassChars : List Char → List Char → Option (List Char × List Char)
   | [], _ => none
   | ']' :: rest, acc => some (acc.reverse, rest)
-  | '\\' :: c :: rest, acc => parseClass rest (c :: acc)
+  | '\\' :: c :: rest, acc => parseClassChars rest (c :: acc)
   | c :: '-' :: d :: rest, acc =>
-      parseClass rest ((charRange c d).reverse ++ acc)
-  | c :: rest, acc => parseClass rest (c :: acc)
+      parseClassChars rest ((charRange c d).reverse ++ acc)
+  | c :: rest, acc => parseClassChars rest (c :: acc)
+
+private def parseClass : List Char → Option (Bool × List Char × List Char)
+  | '^' :: rest => (parseClassChars rest []).map fun (chars, tail) => (true, chars, tail)
+  | chars => (parseClassChars chars []).map fun (chars, tail) => (false, chars, tail)
 
 private def quantifier : List Char → regex_quantifier × List Char
   | '*' :: rest => (.star, rest)
@@ -129,12 +134,13 @@ mutual
             parseRegexLoop fuel afterQuantifier stopAtGroupEnd
               (.repeat (.atom .any) q :: acc)
         | '[' :: rest =>
-            match parseClass rest [] with
+            match parseClass rest with
             | none => none
-            | some (chars, tail) =>
+            | some (negated, chars, tail) =>
                 let (q, afterQuantifier) := quantifier tail
+                let atom := if negated then .notOneOf chars else .oneOf chars
                 parseRegexLoop fuel afterQuantifier stopAtGroupEnd
-                  (.repeat (.atom (.oneOf chars)) q :: acc)
+                  (.repeat (.atom atom) q :: acc)
         | '|' :: rest =>
             match parseRegexFuel fuel rest stopAtGroupEnd with
             | none => none
@@ -174,6 +180,7 @@ private def atomMatches : regex_atom → Char → Bool
   | .any, _ => true
   | .literal wanted, actual => wanted == actual
   | .oneOf chars, actual => chars.any (· == actual)
+  | .notOneOf chars, actual => !(chars.any (· == actual))
 
 /- The backtracking is over tokens and input characters, so it is finite for
    the one-character atoms produced above.  The explicit fuel bounds the
