@@ -1,8 +1,9 @@
 # `LCC/Cparser/Preparser.lean` — port of `cparser/pre_parser.mly` (+ `Lexer.mll` contexts)
 
 Status: **green** (`lake build LCC.Cparser.Preparser`, Lean 4.32.1), no
-`sorry`/`axiom`/`native_decide`/`bv_decide`; `partial def` for the grammar
-functions.  Unverified glue (CompCert's pre-parser is unverified OCaml too).
+`sorry`/`axiom`/`native_decide`/`bv_decide`; the mutually recursive
+grammar is kernel-checked with explicit fuel.  Unverified glue (CompCert's
+pre-parser is unverified OCaml too).
 Not yet imported from `LCC.lean`; add `import LCC.Cparser.Preparser` after
 `import LCC.Cparser.Lexer`.
 
@@ -34,8 +35,15 @@ computed from the context *when the parser asks for the second token*, so
 that reductions triggered by the `PRE_NAME` lookahead run first.
 
 The Lean port is a recursive-descent transcription of that grammar
-(`mutual` block of `partial def`s, one per nonterminal, each doc-commented
-with the rule it transcribes) over a state `St = {input, out, ctx}`:
+(`mutual` block of fuel-indexed definitions, one per nonterminal, each
+doc-commented with the rule it transcribes) over a state
+`St = {input, out, ctx}`:
+
+- Every grammar definition pattern-matches its `Nat` fuel argument.  The
+  successor branch passes the predecessor to recursive nonterminals, so Lean's
+  kernel checks termination without `partial`.  `classify` supplies
+  `1024 * (input length + 1)` fuel; exhaustion is a located pre-parser
+  error rather than nontermination.
 
 - `ctx : Std.HashSet String` is `types_context`; `saveCtx`/`restoreCtx`
   are `save_context ()` and the closure it returns; `declareVarname` /
@@ -137,8 +145,8 @@ error cases).
 
 - `/-! … -/` module docs are commands and cannot appear inside a `mutual`
   block (this was the "invalid mutual block" error): use `-- …` comments.
-- `translationUnitFile.run` does not resolve through the `abbrev M`;
-  write `StateT.run translationUnitFile s`.
+- `translationUnitFile` takes an explicit fuel argument; the public
+  `classify` wrapper supplies it before calling `StateT.run`.
 - `save_context` in `function_definition1`'s K&R alternative is taken
   *before* `declaration_list` (whose `init_declarator`s `declare_varname`
   the parameters); the body restores it, so `functionBody` takes the
