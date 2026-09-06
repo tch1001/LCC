@@ -1565,3 +1565,15 @@ theorem instead of a private duplicate. README status claims were corrected to
 record the remaining parser-elaboration, C2C, register-allocation, and driver
 integration work. Strict checks and focused builds pass for all changed
 modules; the full build is the final verification step for this checkpoint.
+
+### Continuation checkpoint 93 (2026-09-07)
+
+The GNU debug-to-assembly path now preserves CompCert's epilogue ordering for
+source-file enumeration. `TargetPrinter.print_epilogue_core` leaves the final
+`.text` switch to `PrintAsm`, which folds the explicit collector file list
+through `Fileinfo.print_file`; `DebugToAsm.renderGnuProgram` supplies that list
+to the new debug-aware rendering boundary. The separate Diab rendering path
+continues without GNU `.file` directives. `PrintAsmaux` also now ports
+`Fileinfo.print_file_line_d2` and its `last_file` state for Diab source
+locations. Strict checks and focused builds pass; the concurrent
+frontend/elaboration/allocator worktree files remain untouched.

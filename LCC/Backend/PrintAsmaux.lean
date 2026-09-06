@@ -129,6 +129,8 @@ structure PState : Type where
   need_masks : Bool := false
   /-- `Fileinfo.filename_info` (file → number), most recent first. -/
   filename_info : List (String × Nat) := []
+  /-- `Fileinfo.last_file`, used by the Diab `.d2file` renderer. -/
+  last_file : String := ""
   /-- `AisAnnot.ais_annot_list`, most recent first. -/
   ais_annot_list : List (List AisAnnot) := []
 
@@ -621,7 +623,8 @@ def print_nonexec_stack_note : PM Unit :=
 /-! ### Fileinfo (`backend/Fileinfo.ml`) -/
 
 /-- `Fileinfo.reset_filenames`. -/
-def reset_filenames : PM Unit := modify fun st => { st with filename_info := [] }
+def reset_filenames : PM Unit :=
+  modify fun st => { st with filename_info := [], last_file := "" }
 
 /-- `Fileinfo.close_filenames` (no file buffers to close here). -/
 def close_filenames : PM Unit := reset_filenames
@@ -647,6 +650,24 @@ def print_file_line (_pref : String) (file : String) (line : Nat) : PM Unit := d
   if (← getCfg).option_g ∧ file ≠ "" then
     let filenum ← print_file file
     emit s!"\t.loc\t{filenum} {line}\n"
+
+/-- `Fileinfo.print_file_line_d2`: emit Diab C 5 DWARF2-style directives.
+
+As in the OCaml implementation, a new file is registered without emitting a
+GNU `.file` directive, `.d2file` is emitted only when the source file changes,
+and `.d2line` is emitted for every enabled non-empty source location.  The
+`pref` argument is retained for source compatibility; copying source lines
+would require the omitted `Printlines` file buffers. -/
+def print_file_line_d2 (_pref : String) (file : String) (line : Nat) : PM Unit := do
+  if (← getCfg).option_g ∧ file ≠ "" then
+    match (← get).filename_info.lookup file with
+    | some _ => pure ()
+    | none => let _ ← enter_filename file; pure ()
+    let previous := (← get).last_file
+    if file ≠ previous then
+      emit s!"\t.d2file\t{quote_string file}\n"
+    emit s!"\t.d2line\t{line}\n"
+    modify fun st => { st with last_file := file }
 
 /-! ### AisAnnot (`backend/AisAnnot.ml`) -/
 

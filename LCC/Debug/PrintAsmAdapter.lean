@@ -46,11 +46,23 @@ def renderProgramWithDebug (cfg : Config) (program : Asm.program)
   let (_, state) := (PrintAsm.print_program_with hook program) { cfg := cfg.asm }
   state.buf
 
+/-- Render GNU debug output while preserving the collector's `.file`
+    enumeration at the target epilogue boundary. -/
+def renderProgramWithDebugFiles (cfg : Config) (files : List String)
+    (program : Asm.program) (entries : Option DwarfTypes.debug_entries) : String :=
+  let hook := entries.map (debugHook cfg)
+  PrintAsm.renderProgramWithFiles cfg.asm files hook program
+
 /-- Effectful form exposing the actual hook connection to callers that need to
     compose additional assembly output before taking the final buffer. -/
 def printProgramWithDebug (cfg : Config) (program : Asm.program)
     (entries : Option DwarfTypes.debug_entries) : PrintAsmaux.PM Unit :=
   PrintAsm.print_program_with (entries.map (debugHook cfg)) program
+
+/-- Effectful GNU-debug form with explicit source-file enumeration. -/
+def printProgramWithDebugFiles (cfg : Config) (files : List String)
+    (program : Asm.program) (entries : Option DwarfTypes.debug_entries) : PrintAsmaux.PM Unit :=
+  PrintAsm.print_program_with_files files (entries.map (debugHook cfg)) program
 
 #guard (target {}).pointerSize == 8
 

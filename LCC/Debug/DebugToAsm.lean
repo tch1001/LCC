@@ -53,13 +53,17 @@ private def applyDiabMetadata (naming : DebugInformationAdapter.Naming)
     state
 
 private def renderGenerated (asmConfig : PrintAsmAdapter.Config)
+    (files : Option (List String))
     (program : Asm.program)
     (generated : Except String (DwarfTypes.debug_entries × Dwarfgen.State)) :
     Except String String :=
   match generated with
   | .error message => .error message
   | .ok (entries, _) =>
-      .ok (PrintAsmAdapter.renderProgramWithDebug asmConfig program (some entries))
+      match files with
+      | some files =>
+          .ok (PrintAsmAdapter.renderProgramWithDebugFiles asmConfig files program (some entries))
+      | none => .ok (PrintAsmAdapter.renderProgramWithDebug asmConfig program (some entries))
 
 /-- Generate GNU DWARF data from the explicit collector and render the whole
     x86 assembly program, preserving generator failures as `Except` errors. -/
@@ -72,7 +76,7 @@ def renderGnuProgram (asmConfig : PrintAsmAdapter.Config)
   else
     let (_, metadata) := PrintAsm.renderProgramWithMetadata asmConfig.asm none program
     let state := applyGnuMetadata naming state metadata
-    renderGenerated asmConfig program
+    renderGenerated asmConfig (some state.all_files) program
       (DebugInformationAdapter.runGnu dwarfConfig dwarfTarget state naming variableSection)
 
 /-- Diab counterpart of `renderGnuProgram`. -/
@@ -85,7 +89,7 @@ def renderDiabProgram (asmConfig : PrintAsmAdapter.Config)
   else
     let (_, metadata) := PrintAsm.renderProgramWithMetadata asmConfig.asm none program
     let state := applyDiabMetadata naming state metadata
-    renderGenerated asmConfig program
+    renderGenerated asmConfig none program
       (DebugInformationAdapter.runDiab dwarfConfig dwarfTarget state naming variableSection)
 
 end DebugToAsm

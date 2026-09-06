@@ -9,6 +9,9 @@ pure `DwarfPrinter` boundary.
   `PrintAsm.DebugHook` state action;
 - `printProgramWithDebug` and `renderProgramWithDebug` expose effectful and
   pure-string forms respectively.
+- `printProgramWithDebugFiles` and `renderProgramWithDebugFiles` preserve the
+  GNU collector's source-file enumeration, emitting `.file` directives before
+  the epilogue's final `.text` switch.
 
 The collector/generator remains an explicit upstream input: this adapter does
 not fabricate debug entries or mutate `DebugInformation.State`. It also does

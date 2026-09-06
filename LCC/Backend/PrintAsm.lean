@@ -238,13 +238,26 @@ private def print_ais_annotations : PM Unit := do
 /-- Optional hook for the DWARF generator, kept outside this pure printer. -/
 abbrev DebugHook := PM Unit
 
-/-- Render an assembly program using an optional debug-emission hook. -/
-def print_program_with (debugHook : Option DebugHook) (p : Asm.program) : PM Unit := do
+/-- Emit the source files collected by CompCert's debug implementation.
+    `Target.print_epilogue_core` deliberately leaves the final `.text` switch
+    to this boundary so the `.file` directives occur in the same position as
+    the OCaml `Debug.compute_gnu_file_enum` callback. -/
+private def print_gnu_files (files : List String) : PM Unit := do
+  for file in files do
+    let _ ← print_file file
+
+/-- Render an assembly program with an optional debug-emission hook and the
+    source files known to the GNU debug collector. -/
+def print_program_with_files (files : List String) (debugHook : Option DebugHook)
+    (p : Asm.program) : PM Unit := do
   reset_filenames
   print_version_and_options TargetPrinter.comment
   TargetPrinter.print_prologue
   for entry in p.prog_defs do print_globdef entry
-  TargetPrinter.print_epilogue
+  TargetPrinter.print_epilogue_core
+  if (← getCfg).option_g then
+    print_gnu_files files
+    TargetPrinter.«section» .Section_text
   print_ais_annotations
   print_nonexec_stack_note
   if (← getCfg).option_g then
@@ -252,6 +265,10 @@ def print_program_with (debugHook : Option DebugHook) (p : Asm.program) : PM Uni
     | some hook => hook
     | none => pure ()
   close_filenames
+
+/-- Render an assembly program using an optional debug-emission hook. -/
+def print_program_with (debugHook : Option DebugHook) (p : Asm.program) : PM Unit :=
+  print_program_with_files [] debugHook p
 
 /-! Run the complete printer while collecting the debugger events emitted by
 the OCaml implementation.  The optional hook is still run after the assembly
@@ -298,6 +315,15 @@ def print_program (p : Asm.program) : PM Unit :=
 def renderProgram (cfg : PrintAsmaux.Config := {}) (p : Asm.program) : String :=
   let (_, state) := print_program p { cfg := cfg }
   state.buf
+
+/-- Run the printer with GNU debug source files and return its output. -/
+def renderProgramWithFiles (cfg : PrintAsmaux.Config := {}) (files : List String)
+    (debugHook : Option DebugHook) (p : Asm.program) : String :=
+  let (_, state) := print_program_with_files files debugHook p { cfg := cfg }
+  state.buf
+
+#guard (renderProgramWithFiles { option_g := true } ["source.c"] none metadataSmokeProgram).contains
+  "\t.file\t1 \"source.c\"\n"
 
 end PrintAsm
 end LCC

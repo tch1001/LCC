@@ -621,10 +621,12 @@ def print_prologue : PM Unit := do
     «section» .Section_text
     cfi_section
 
-/-- `Target.print_epilogue`.  Deviation: with `-g`, the OCaml also runs
-    `Debug.compute_gnu_file_enum` to number every source file with a
-    `.file` directive; the `Debug` module is not ported. -/
-def print_epilogue : PM Unit := do
+/-! The target epilogue is split so the outer printer can perform the
+    `Debug.compute_gnu_file_enum` callback at the same point as CompCert's
+    OCaml printer, before switching back to `.text`. -/
+
+/-- Target epilogue content that does not depend on debug-file enumeration. -/
+def print_epilogue_core : PM Unit := do
   if (← get).need_masks then
     «section» (.Section_literal 16)
     print_align 16
@@ -633,6 +635,10 @@ def print_epilogue : PM Unit := do
     emit s!"{raw_symbol "__negs_mask"}:\t.long   0x80000000, 0, 0, 0\n"
     emit s!"{raw_symbol "__abss_mask"}:\t.long   0x7FFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF\n"
   ELF_System.print_epilogue
+
+/-- `Target.print_epilogue` for callers without a debug collector. -/
+def print_epilogue : PM Unit := do
+  print_epilogue_core
   if (← getCfg).option_g then
     «section» .Section_text
 
