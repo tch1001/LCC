@@ -58,7 +58,7 @@ OCaml global `ref`s → a record threaded through a state monad:
 | `expand_scope` | `expand_scope hooks …` | done |
 | `translate_annot` | `translate_annot` | done |
 | `builtin_nop`, `lbl_follows` | same | done |
-| `expand_debug` (kinds 1–6, `move_debug`) | `expand_debug hooks …` (`partial`) | done |
+| `expand_debug` (kinds 1–6, `move_debug`) | `expand_debug_fuel` + `expand_debug hooks …` | done; explicit instruction fuel |
 | `expand_simple` | `expand_simple` | done |
 | `expand` | `expand [CompilerOptions]` | done |
 | `BRANCH_INFORMATION`, `Branch_relaxation` (`set_label_positions`, `get_label_position`, `need_relaxation`, `do_relaxation`, `relaxation`) | `BranchInformation` structure + `Branch_relaxation.*` | done (not instantiated by x86, as in CompCert) |

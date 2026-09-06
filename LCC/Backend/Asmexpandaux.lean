@@ -192,9 +192,12 @@ def lbl_follows : List Instruction → Bool
   | .Plabel _ :: _ => true
   | _ => false
 
-/-- `Asmexpandaux.expand_debug id sp preg simple l` (with `-g`). -/
-partial def expand_debug (hooks : DebugHooks) (id : Ident) (sp : Int)
-    (preg : preg → Int) (simple : Instruction → EmitM Unit)
+/-- Fuelled implementation of `expand_debug`.  The source routine consumes
+    one instruction from its input on every recursive call; explicit list
+    fuel makes that fact visible to the kernel while preserving its stateful
+    label/debug-hook behaviour. -/
+private def expand_debug_fuel (fuel : Nat) (hooks : DebugHooks) (id : Ident)
+    (sp : Int) (preg : preg → Int) (simple : Instruction → EmitM Unit)
     (l : List Instruction) : EmitM Unit := do
   let get_lbl : Option label → EmitM label
     | none => do
@@ -202,49 +205,55 @@ partial def expand_debug (hooks : DebugHooks) (id : Ident) (sp : Int)
       emit (.Plabel lbl)
       return lbl
     | some lbl => pure lbl
-  let rec aux (lbl : Option label) (scopes : List Int) :
-      List Instruction → EmitM Unit
-    | [] => pure ()
-    | (i@(.Pbuiltin (.EF_debug kind txt _x) args _)) :: rest => do
-      match kind.toNat with
-      | 1 =>
-        emit i; aux lbl scopes rest
-      | 2 =>
-        aux lbl scopes rest
-      | 3 =>
-        match translate_annot sp preg args with
-        | some a =>
-          let lbl ← get_lbl lbl
-          hooks.start_live_range id txt lbl a
-          aux (some lbl) scopes rest
-        | none => aux lbl scopes rest
-      | 4 =>
-        let lbl ← get_lbl lbl
-        hooks.end_live_range id txt lbl
-        aux (some lbl) scopes rest
-      | 5 =>
-        match translate_annot sp preg args with
-        | some a =>
-          hooks.stack_variable id txt a
-          aux lbl scopes rest
-        | _ => aux lbl scopes rest
-      | 6 =>
-        let lbl ← get_lbl lbl
-        let scopes' ← args.mapM fun
-          | .BA_int x => pure (I32.signed x)
-          | _ => throw "Asmexpandaux.expand_debug: ill-formed scope annotation"
-        expand_scope hooks id lbl scopes scopes'
-        aux (some lbl) scopes' rest
-      | _ =>
-        aux none scopes rest
-    | (annot@(.Pbuiltin (.EF_annot kind _ _) _ _)) :: rest => do
-      simple annot
-      if kind.toNat = 2 && lbl_follows rest then simple builtin_nop
-      aux none scopes rest
-    | .Plabel lbl :: rest => do
-      simple (.Plabel lbl); aux (some lbl) scopes rest
-    | i :: rest => do
-      simple i; aux none scopes rest
+  let rec aux (fuel : Nat) (lbl : Option label) (scopes : List Int)
+      (l : List Instruction) : EmitM Unit :=
+    match fuel with
+    | 0 => pure ()
+    | fuel + 1 =>
+      match l with
+      | [] => pure ()
+      | i :: rest => do
+        match i with
+        | .Pbuiltin (.EF_debug kind txt _x) args _ =>
+          match kind.toNat with
+          | 1 =>
+            emit i; aux fuel lbl scopes rest
+          | 2 =>
+            aux fuel lbl scopes rest
+          | 3 =>
+            match translate_annot sp preg args with
+            | some a =>
+              let lbl ← get_lbl lbl
+              hooks.start_live_range id txt lbl a
+              aux fuel (some lbl) scopes rest
+            | none => aux fuel lbl scopes rest
+          | 4 =>
+            let lbl ← get_lbl lbl
+            hooks.end_live_range id txt lbl
+            aux fuel (some lbl) scopes rest
+          | 5 =>
+            match translate_annot sp preg args with
+            | some a =>
+              hooks.stack_variable id txt a
+              aux fuel lbl scopes rest
+            | _ => aux fuel lbl scopes rest
+          | 6 =>
+            let lbl ← get_lbl lbl
+            let scopes' ← args.mapM fun
+              | .BA_int x => pure (I32.signed x)
+              | _ => throw "Asmexpandaux.expand_debug: ill-formed scope annotation"
+            expand_scope hooks id lbl scopes scopes'
+            aux fuel (some lbl) scopes' rest
+          | _ =>
+            aux fuel none scopes rest
+        | .Pbuiltin (.EF_annot kind _ _) _ _ =>
+          simple i
+          if kind.toNat = 2 && lbl_follows rest then simple builtin_nop
+          aux fuel none scopes rest
+        | .Plabel lbl =>
+          simple (.Plabel lbl); aux fuel (some lbl) scopes rest
+        | _ =>
+          simple i; aux fuel none scopes rest
   -- We need to move all closing debug annotations before the last real
   -- statement.
   let rec move_debug (acc bcc : List Instruction) :
@@ -258,7 +267,14 @@ partial def expand_debug (hooks : DebugHooks) (id : Ident) (sp : Int)
       -- We found the first non debug location
       (((b :: bcc).reverse ++ acc.reverse) ++ rest).reverse
     | [] => acc.reverse  -- This actually can never happen
-  aux none [] (move_debug [] [] l.reverse)
+  let moved := move_debug [] [] l.reverse
+  aux fuel none [] moved
+
+/-- `Asmexpandaux.expand_debug id sp preg simple l` (with `-g`). -/
+def expand_debug (hooks : DebugHooks) (id : Ident) (sp : Int)
+    (preg : preg → Int) (simple : Instruction → EmitM Unit)
+    (l : List Instruction) : EmitM Unit :=
+  expand_debug_fuel (l.length + 1) hooks id sp preg simple l
 
 /-- `Asmexpandaux.expand_simple simple l` (without `-g`). -/
 def expand_simple (simple : Instruction → EmitM Unit) :

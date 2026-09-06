@@ -1253,3 +1253,11 @@ Join-point discovery now uses an explicit finite CFG worklist, while basic
 block construction retains its source-compatible helper APIs over fuelled
 workers bounded by the function's code, instruction, and successor counts.
 The standalone module remains outside the parallel agent's dirty set.
+
+### Continuation checkpoint 58 (2026-09-07)
+
+`LCC.Backend.Asmexpandaux.expand_debug` now uses an explicit instruction-list
+fuel worker while retaining its public signature and all debug-hook behavior.
+This removes the partial-definition escape from the active x86 debug-expansion
+path; the generic branch-relaxation fixpoint remains a separately documented
+future totalization target.
