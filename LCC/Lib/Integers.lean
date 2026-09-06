@@ -2745,6 +2745,32 @@ theorem same_bits_eq (x y : Int64)
     (h : ∀ i : Nat, i < wordsize → testbit x i = testbit y i) : x = y :=
   BitVec.eq_of_getLsbD_eq fun i hi => h i hi
 
+/-! `Int64.bits_le` — bitwise inclusion implies unsigned order. -/
+
+theorem bits_le (x y : Int64)
+    (h : ∀ i : Nat, i < wordsize → testbit x i = true → testbit y i = true) :
+    unsigned x ≤ unsigned y := by
+  have hnat : x.toNat ≤ y.toNat := by
+    apply Nat.le_of_testBit
+    intro i hxi
+    by_cases hi : i < wordsize
+    · have hxi' : testbit x i = true := by
+        change x.toNat.testBit i = true
+        exact hxi
+      have hyi := h i hi hxi'
+      change y.toNat.testBit i = true at hyi
+      exact hyi
+    · have hfalse : testbit x i = false := by
+        show x.getLsbD i = false
+        exact BitVec.getLsbD_of_ge x i (Nat.le_of_not_gt hi)
+      have hfalse' : x.toNat.testBit i = false := by
+        change x.toNat.testBit i = false at hfalse
+        exact hfalse
+      rw [hfalse'] at hxi
+      cases hxi
+  change (x.toNat : Int) ≤ (y.toNat : Int)
+  exact_mod_cast hnat
+
 /-- `Int64.bits_mone`: every in-range bit of minus one is set. -/
 theorem bits_mone (i : Nat) (h : i < wordsize) : testbit mone i = true := by
   have h' : i < 64 := h

@@ -1475,3 +1475,11 @@ order, with out-of-range bits discharged by `bits_above`. The original
 `bits_signed` statement remains explicitly deferred because the current Lean
 representation has no infinite signed-integer bit function. Strict and
 focused integer builds pass; active integration files remain untouched.
+
+### Continuation checkpoint 84 (2026-09-07)
+
+The same Nat-indexed unsigned bit-inclusion theorem is now proved for
+`Int64.bits_le`, completing the fixed-width 32/64-bit pair. The proof uses
+`Nat.le_of_testBit` and fixed-width out-of-range-bit elimination, with no
+evaluator or axiom escape. Strict, focused, and full-build verification is
+being run before checkpoint commit; active integration files remain untouched.

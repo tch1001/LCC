@@ -13,12 +13,13 @@ nonzero-divisor and non-overflow hypotheses. The local proofs establish the
 signed-word join and quotient-range facts directly in this module, without
 depending on X86-private models.
 
-The Nat-indexed `bits_le` theorem is also ported: bit inclusion over the
-32-bit word implies unsigned order via the kernel theorem
-`Nat.le_of_testBit`, with out-of-range bits discharged by `bits_above`.
+The Nat-indexed `bits_le` theorem is ported for both widths: bit inclusion
+over a 32- or 64-bit word implies unsigned order via the kernel theorem
+`Nat.le_of_testBit`. For 32-bit words, out-of-range bits are discharged by
+`bits_above`; the 64-bit analogue uses `BitVec.getLsbD_of_ge` directly.
 `bits_signed` remains deferred because its CompCert statement uses the
 infinite signed-integer bit function, whereas this module's `testbit` is
-defined only on `Int32` and `Nat` indices.
+defined on fixed-width `Int32`/`Int64` values with `Nat` indices.
 
 Verified with:
 
