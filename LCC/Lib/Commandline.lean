@@ -70,51 +70,76 @@ private def alternativeNode (left right : regex_node) : regex_node :=
    alternation, e.g. [\(ccomp\|msvc\|vi\)].  This parser deliberately
    implements that syntax plus the atom/class/quantifier subset used by the
    command-line specifications. -/
-private partial def parseRegex (chars : List Char) (stopAtGroupEnd : Bool) :
-    Option (regex_node × List Char) :=
-  let rec loop (remaining : List Char) (acc : List regex_node) :
+mutual
+  private def parseRegexFuel (fuel : Nat) (chars : List Char) (stopAtGroupEnd : Bool) :
       Option (regex_node × List Char) :=
-    match remaining with
-    | [] =>
-        if stopAtGroupEnd then none
-        else some (sequenceNode acc, [])
-    | '\\' :: ')' :: rest =>
-        if stopAtGroupEnd then some (sequenceNode acc, rest) else none
-    | '\\' :: '|' :: rest =>
-        match parseRegex rest stopAtGroupEnd with
-        | none => none
-        | some (right, tail) =>
-            let left := sequenceNode acc
-            some (alternativeNode left right, tail)
-    | '\\' :: '(' :: rest =>
-        match parseRegex rest true with
-        | none => none
-        | some (group, tail) =>
-            let (q, afterQuantifier) := quantifier tail
-            loop afterQuantifier (regex_node.repeat group q :: acc)
-    | '\\' :: c :: rest =>
-        let (q, afterQuantifier) := quantifier rest
-        loop afterQuantifier (.repeat (.atom (.literal c)) q :: acc)
-    | '\\' :: [] => none
-    | '.' :: rest =>
-        let (q, afterQuantifier) := quantifier rest
-        loop afterQuantifier (.repeat (.atom .any) q :: acc)
-    | '[' :: rest =>
-        match parseClass rest [] with
-        | none => none
-        | some (chars, tail) =>
-            let (q, afterQuantifier) := quantifier tail
-            loop afterQuantifier (.repeat (.atom (.oneOf chars)) q :: acc)
-    | '|' :: rest =>
-        match parseRegex rest stopAtGroupEnd with
-        | none => none
-        | some (right, tail) =>
-            let left := sequenceNode acc
-            some (alternativeNode left right, tail)
-    | c :: rest =>
-        let (q, afterQuantifier) := quantifier rest
-        loop afterQuantifier (.repeat (.atom (.literal c)) q :: acc)
-  loop chars []
+    match fuel with
+    | 0 =>
+        match chars with
+        | [] =>
+            if stopAtGroupEnd then none else some (.sequence [], [])
+        | _ => none
+    | fuel + 1 => parseRegexLoop fuel chars stopAtGroupEnd []
+
+  private def parseRegexLoop (fuel : Nat) (remaining : List Char) (stopAtGroupEnd : Bool)
+      (acc : List regex_node) : Option (regex_node × List Char) :=
+    match fuel with
+    | 0 =>
+        match remaining with
+        | [] =>
+            if stopAtGroupEnd then none else some (sequenceNode acc, [])
+        | _ => none
+    | fuel + 1 =>
+        match remaining with
+        | [] =>
+            if stopAtGroupEnd then none
+            else some (sequenceNode acc, [])
+        | '\\' :: ')' :: rest =>
+            if stopAtGroupEnd then some (sequenceNode acc, rest) else none
+        | '\\' :: '|' :: rest =>
+            match parseRegexFuel fuel rest stopAtGroupEnd with
+            | none => none
+            | some (right, tail) =>
+                let left := sequenceNode acc
+                some (alternativeNode left right, tail)
+        | '\\' :: '(' :: rest =>
+            match parseRegexFuel fuel rest true with
+            | none => none
+            | some (group, tail) =>
+                let (q, afterQuantifier) := quantifier tail
+                parseRegexLoop fuel afterQuantifier stopAtGroupEnd
+                  (regex_node.repeat group q :: acc)
+        | '\\' :: c :: rest =>
+            let (q, afterQuantifier) := quantifier rest
+            parseRegexLoop fuel afterQuantifier stopAtGroupEnd
+              (.repeat (.atom (.literal c)) q :: acc)
+        | '\\' :: [] => none
+        | '.' :: rest =>
+            let (q, afterQuantifier) := quantifier rest
+            parseRegexLoop fuel afterQuantifier stopAtGroupEnd
+              (.repeat (.atom .any) q :: acc)
+        | '[' :: rest =>
+            match parseClass rest [] with
+            | none => none
+            | some (chars, tail) =>
+                let (q, afterQuantifier) := quantifier tail
+                parseRegexLoop fuel afterQuantifier stopAtGroupEnd
+                  (.repeat (.atom (.oneOf chars)) q :: acc)
+        | '|' :: rest =>
+            match parseRegexFuel fuel rest stopAtGroupEnd with
+            | none => none
+            | some (right, tail) =>
+                let left := sequenceNode acc
+                some (alternativeNode left right, tail)
+        | c :: rest =>
+            let (q, afterQuantifier) := quantifier rest
+            parseRegexLoop fuel afterQuantifier stopAtGroupEnd
+              (.repeat (.atom (.literal c)) q :: acc)
+end
+
+private def parseRegex (chars : List Char) (stopAtGroupEnd : Bool) :
+    Option (regex_node × List Char) :=
+  parseRegexFuel (chars.length + 1) chars stopAtGroupEnd
 
 private def stripLeadingAnchor : List Char → List Char
   | '^' :: rest => rest
@@ -141,41 +166,45 @@ private def atomMatches : regex_atom → Char → Bool
   | .oneOf chars, actual => chars.any (· == actual)
 
 /- The backtracking is over tokens and input characters, so it is finite for
-   the one-character atoms produced above.  `partial` keeps the translation
-   close to the regexp engine used by OCaml's `Str` module. -/
+   the one-character atoms produced above.  The explicit fuel bounds the
+   mutually recursive AST/input search while retaining all successful paths
+   for regexps produced by the source-shaped parser. -/
 mutual
-  private partial def matchNode : regex_node → List Char → List (List Char)
-    | .atom atom, input =>
+  private def matchNodeFuel : Nat → regex_node → List Char → List (List Char)
+    | 0, _, _ => []
+    | _ + 1, .atom atom, input =>
         match input with
         | c :: tail => if atomMatches atom c then [tail] else []
         | [] => []
-    | .sequence nodes, input =>
-        nodes.foldl (fun inputs node => inputs.flatMap (matchNode node)) [input]
-    | .alternative nodes, input =>
-        nodes.flatMap (fun node => matchNode node input)
-    | .repeat node quantifier, input =>
+    | fuel + 1, .sequence nodes, input =>
+        nodes.foldl (fun inputs node => inputs.flatMap (matchNodeFuel fuel node)) [input]
+    | fuel + 1, .alternative nodes, input =>
+        nodes.flatMap (fun node => matchNodeFuel fuel node input)
+    | fuel + 1, .repeat node quantifier, input =>
         match quantifier with
-        | .once => matchNode node input
-        | .optional => input :: matchNode node input
-        | .star => matchStar input.length.succ node input
+        | .once => matchNodeFuel fuel node input
+        | .optional => input :: matchNodeFuel fuel node input
+        | .star => matchStarFuel fuel node input
         | .plus =>
-            (matchNode node input).flatMap (fun rest =>
-              matchStar input.length node rest)
+            (matchNodeFuel fuel node input).flatMap (fun rest =>
+              matchStarFuel fuel node rest)
 
-  private partial def matchStar : Nat → regex_node → List Char → List (List Char)
+  private def matchStarFuel : Nat → regex_node → List Char → List (List Char)
     | 0, _, input => [input]
     | fuel + 1, node, input =>
-        let progressed := (matchNode node input).filter (fun rest =>
+        let progressed := (matchNodeFuel fuel node input).filter (fun rest =>
           rest.length < input.length)
-        input :: progressed.flatMap (fun rest => matchStar fuel node rest)
+        input :: progressed.flatMap (fun rest => matchStarFuel fuel node rest)
 end
 
 private def regexpMatches (regexp text : String) : Bool :=
   match compileRegex regexp with
   | none => false
   | some (full, node) =>
-      if full then (matchNode node text.toList).any List.isEmpty
-      else !(matchNode node text.toList).isEmpty
+      let input := text.toList
+      let fuel := regexp.length * (input.length + 1) + 1
+      if full then (matchNodeFuel fuel node input).any List.isEmpty
+      else !(matchNodeFuel fuel node input).isEmpty
 
 def match_pattern (text : String) : pattern → Bool
   | .Exact expected => text == expected

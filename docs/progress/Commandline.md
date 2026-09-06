@@ -18,3 +18,14 @@ state and `Except CmdError`. A standalone executable smoke test covers mixed
 flags, regex matching, grouped alternatives, strict unknown-argument
 handling, and invalid integer arguments. The module remains outside
 `LCC.lean` until the driver integration wave is coordinated.
+
+The finite regexp parser and matcher are now total. Regex parsing consumes
+fuel derived from the pattern text, and AST/input backtracking consumes a
+pattern-and-input-derived bound while retaining the source-shaped successful
+match paths. Argument parsing and the action algebra remain unchanged.
+
+Checked with:
+
+```text
+lake env lean -DwarningAsError=true LCC/Lib/Commandline.lean
+```

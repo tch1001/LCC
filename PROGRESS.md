@@ -1328,3 +1328,12 @@ while preserving configuration grammar, duplicate-key precedence, line
 continuations, quote escapes, and source-shaped diagnostics. Strict compilation
 and runtime grammar/error checks pass; the parallel agent's frontend, driver,
 allocator, and shared-printer files remain untouched.
+
+### Continuation checkpoint 67 (2026-09-07)
+
+`LCC.Commandline` no longer relies on partial recursion. The source-shaped
+regexp parser uses pattern-derived fuel, and regex AST/input backtracking uses
+an explicit finite bound; exact-pattern precedence, grouped alternatives,
+repetition, action threading, integer diagnostics, and argv bounds are
+preserved. Strict/runtime checks and the full build pass without touching the
+parallel agent's frontend, driver, allocator, or shared-printer files.
