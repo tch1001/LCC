@@ -1096,3 +1096,18 @@ with an explicit IO adapter. Its mutable source tables are explicit state and
 its tree traversals are structurally terminating. Strict compilation and the
 focused module build pass; no active backend/frontend file or `LCC.lean` was
 changed.
+
+### Continuation checkpoint 44 (2026-09-07)
+
+The remaining DWARF generation path advanced:
+
+- `LCC.Debug.DebugInformation` ports the explicit-state collector and
+  state-passing default implementation;
+- `LCC.Debug.Dwarfgen` ports type/location/range generation and DIAB/GNU
+  compilation-unit assembly with explicit target/configuration services;
+- `LCC.Debug.DebugInformationAdapter` connects collector state to the
+  generator's read-only information boundary and exposes `runDiab`/`runGnu`.
+
+All new debug modules compile strictly and build standalone. The adapter keeps
+target-section/name services explicit; no active frontend/backend file or
+`LCC.lean` was changed.
