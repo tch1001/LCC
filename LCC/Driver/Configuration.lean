@@ -107,7 +107,7 @@ private def parseResponseStyle (table : Readconfig.Table) : Except Error respons
   | "diab" => pure .Diab
   | value => badConfig "response_file_style" [value]
 
-private partial def directoryOfAux (chars : List Char) (acc : List Char)
+private def directoryOfAux (chars : List Char) (acc : List Char)
     (lastDirectory : Option (List Char)) : String :=
   match chars with
   | [] =>
@@ -150,7 +150,7 @@ def configCandidates (argv : Array String) (envConfig : Option String)
           , absolutePath shareDir iniName
           , absolutePath (absolutePath shareDir "compcert") iniName ]
 
-private partial def firstExisting (candidates : List String) : IO (Option String) := do
+private def firstExisting (candidates : List String) : IO (Option String) := do
   match candidates with
   | [] => pure none
   | candidate :: rest =>

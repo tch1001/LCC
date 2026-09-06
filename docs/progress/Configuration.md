@@ -19,3 +19,14 @@ The process-global OCaml constants become `Configuration.Config`; pure
 conversion is exposed by `fromTable`, while `loadFile` and `loadLocated` keep
 filesystem effects explicit. The module remains standalone until assembler,
 linker, and driver integration is coordinated.
+
+The configuration path is now total: directory extraction is a structural
+character-list walk, and first-existing candidate selection is a structural
+IO list walk. Path resolution, candidate order, and the pure table conversion
+are unchanged.
+
+Checked with:
+
+```text
+lake env lean -DwarningAsError=true LCC/Driver/Configuration.lean
+```
