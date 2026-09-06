@@ -473,6 +473,19 @@ def divu (x y : Int32) : Int32 := x / y
 /-- `Int.modu`: unsigned modulus; `modu x zero = x`. -/
 def modu (x y : Int32) : Int32 := x % y
 
+/-- `Int.divmodu2`: unsigned division of a two-word numerator.
+
+    This is the 32-bit instance of CompCert's `divmodu2`: the high word
+    contributes `unsigned nhi * modulus` to the mathematical numerator,
+    and the result is rejected when the quotient does not fit in one word. -/
+def divmodu2 (nhi nlo d : Int32) : Option (Int32 × Int32) :=
+  if d = zero then none
+  else
+    let n := unsigned nhi * modulus + unsigned nlo
+    let q := n / unsigned d
+    let r := n % unsigned d
+    if q ≤ max_unsigned then some (repr q, repr r) else none
+
 /-- `Int.and`. -/
 def and (x y : Int32) : Int32 := x &&& y
 /-- `Int.or`. -/
@@ -893,7 +906,40 @@ theorem mods_mone (x : Int32) : mods x mone = zero := by
   rw [mods_divs, divs_mone, ← neg_mul_distr_l, mul_mone, neg_involutive,
     sub_idem]
 
--- TODO (later slice): `divmodu2_divu_modu`, `divmods2_divs_mods`.
+/-! The zero-high-word case is the form used by the x86 unsigned divide
+    instruction when its double-width numerator is just one word. -/
+
+/-- `Int.divmodu2_divu_modu`: dividing a zero-high-word numerator agrees
+    with ordinary unsigned division and modulus. -/
+theorem divmodu2_divu_modu (n d : Int32) (hd : d ≠ zero) :
+    divmodu2 zero n d = some (divu n d, modu n d) := by
+  unfold divmodu2
+  rw [if_neg hd]
+  simp only [unsigned_zero, Int.zero_mul, Int.zero_add]
+  have hdpos : 0 < unsigned d := by
+    have h := unsigned_range d
+    have hne : unsigned d ≠ 0 := by
+      intro hz
+      apply hd
+      calc
+        d = repr (unsigned d) := (repr_unsigned d).symm
+        _ = repr 0 := by rw [hz]
+        _ = zero := rfl
+    omega
+  have hq : unsigned n / unsigned d ≤ max_unsigned := by
+    have hq' : unsigned n / unsigned d ≤ unsigned n := by
+      apply Int.ofNat_le.mpr
+      simpa [unsigned] using (Nat.div_le_self n.toNat d.toNat)
+    have hnmax : unsigned n ≤ max_unsigned := (unsigned_range_2 n).2
+    omega
+  rw [if_pos hq]
+  have hdiv : repr (unsigned n / unsigned d) = divu n d := by
+    rw [← repr_unsigned (divu n d)]
+    simp [divu, unsigned, BitVec.toNat_udiv]
+  have hmod : repr (unsigned n % unsigned d) = modu n d := by
+    rw [← repr_unsigned (modu n d)]
+    simp [modu, unsigned, BitVec.toNat_umod, Int.natCast_emod]
+  rw [hdiv, hmod]
 
 /-! ### Properties of bitwise and, or, xor -/
 

@@ -1428,3 +1428,13 @@ and struct-passing passes, the always-on final Rename pass, and diagnostic
 checkpoints after each enabled pass. Strict compilation and the focused lake
 build pass; the active parallel agent's frontend, allocator, elaborator, and
 shared integration files remain untouched.
+
+### Continuation checkpoint 79 (2026-09-07)
+
+`LCC.Lib.Integers` now defines CompCert's 32-bit `divmodu2` and proves
+`divmodu2_divu_modu` without axioms or evaluator escapes. The theorem covers
+the zero-high-word case used by x86 unsigned division, including the quotient
+fit bound and the `BitVec`/CompCert division-remainder correspondence.
+Strict compilation and the focused `LCC.Lib.Integers` build pass. The x86
+`movsq?` audit found no missing feature: CompCert's `Pmovsq` is scalar XMM
+`movq`, and its source retains the same TODO.
