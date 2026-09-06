@@ -20,7 +20,8 @@
     `Splitting.Solver`, reusing `make_predecessors`, `exit_points` and
     `NodeSetBackward` from `Kildall.lean`.  The Coq solver returns `None`
     after a fuel bound (`PrimIter`); the OCaml then `assert false`s.
-    Ours iterates to the fixpoint (`partial def`) and always returns a map.
+    Ours iterates to the fixpoint with the same explicit fuel bound and always
+    returns a map, preserving the state effects of live-range unification.
 -/
 import LCC.Backend.XTL
 import LCC.Backend.Liveness
@@ -77,14 +78,23 @@ def setKind (lr : LR) (k : LiveRangeKind) : SplitM Unit :=
       { st with ranges := st.ranges.set lr { st.ranges[lr] with kind := k } }
     else st
 
-/-- `Splitting.repr`, with path compression. -/
-partial def repr (lr : LR) : SplitM LR := do
-  match (← getRange lr).kind with
-  | .Link lr' =>
-      let lr'' ← repr lr'
-      setKind lr (.Link lr'')
-      return lr''
-  | _ => return lr
+/-! `Splitting.repr`, with path compression.  A well-formed union-find graph
+    has strictly shorter links at each recursive step.  The explicit bound is
+    the current range-table size, so malformed direct states still have a
+    total, deterministic result. -/
+private def repr_fuel (fuel : Nat) (lr : LR) : SplitM LR := do
+  match fuel with
+  | 0 => return lr
+  | fuel + 1 =>
+      match (← getRange lr).kind with
+      | .Link lr' =>
+          let lr'' ← repr_fuel fuel lr'
+          setKind lr (.Link lr'')
+          return lr''
+      | _ => return lr
+
+def repr (lr : LR) : SplitM LR := do
+  repr_fuel ((← get).ranges.size + 1) lr
 
 /-- `Splitting.same_range`. -/
 def same_range (lr1 lr2 : LR) : SplitM Bool := do
@@ -243,13 +253,24 @@ def step (preds : PTree.t (List Pos)) (transf : Pos → LRMap.t → SplitM LRMap
           let out ← transf n (abstr_value n s)
           return .inr (← propagate_succ_list { s with worklist := rem } out l)
 
-/-- `Kildall.Dataflow_Solver.fixpoint_from` (`PrimIter.iterate`), unbounded. -/
-partial def fixpoint_from (preds : PTree.t (List Pos))
+/-! `Kildall.Dataflow_Solver.fixpoint_from` (`PrimIter.iterate`).  The source
+    OCaml loop is unbounded but CompCert's corresponding Coq iterator uses
+    `PrimIter.num_iterations`; explicit Nat fuel gives the same totalized
+    contract here while retaining the state effects of live-range unification. -/
+private def fixpoint_from_fuel (fuel : Nat) (preds : PTree.t (List Pos))
     (transf : Pos → LRMap.t → SplitM LRMap.t) (s : State) :
     SplitM (PMap.t LRMap.t) := do
-  match ← step preds transf s with
-  | .inl res => return res
-  | .inr s' => fixpoint_from preds transf s'
+  match fuel with
+  | 0 => return (LRMap.bot, s.aval)
+  | fuel + 1 =>
+      match ← step preds transf s with
+      | .inl res => return res
+      | .inr s' => fixpoint_from_fuel fuel preds transf s'
+
+def fixpoint_from (preds : PTree.t (List Pos))
+    (transf : Pos → LRMap.t → SplitM LRMap.t) (s : State) :
+    SplitM (PMap.t LRMap.t) :=
+  fixpoint_from_fuel PrimIter.num_iterations preds transf s
 
 /-- `Kildall.Backward_Dataflow_Solver.fixpoint`. -/
 def fixpoint (code : PTree.t Instruction) (transf : Pos → LRMap.t → SplitM LRMap.t) :

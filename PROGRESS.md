@@ -1276,3 +1276,10 @@ and switch-case rendering. Type, expression-list, expression, and mutually
 recursive statement heights supply explicit fuel; the existing public printer
 APIs and CompCert formatting branches remain intact, including inline assembly
 and C declarator handling.
+
+### Continuation checkpoint 61 (2026-09-07)
+
+`LCC.Backend.Splitting` no longer relies on partial recursion for live-range
+path compression or the monadic backward-dataflow fixpoint. `repr` is bounded
+by the live-range table, and `fixpoint_from` uses CompCert's existing
+`PrimIter.num_iterations` fuel while preserving the public state-monad APIs.
