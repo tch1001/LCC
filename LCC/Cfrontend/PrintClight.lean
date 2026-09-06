@@ -86,26 +86,17 @@ private def typedValue (v : Val) (ty : Ctypes.type) : String :=
   | .Vptr b ofs, _ => "<ptr" ++ toString b.toNat ++ "+" ++ toString (I64.signed ofs) ++ ">"
   | .Vundef, _ => "<undef>"
 
-mutual
-  partial def renderExprList (cfg : PrintConfig) : List expr → String
-    | [] => ""
-    | [e] => renderExpr cfg 2 e
-    | e :: rest => renderExpr cfg 2 e ++ ", " ++ renderExprList cfg rest
+private def exprFuel : expr → Nat
+  | .Econst_int .. | .Econst_float .. | .Econst_single .. | .Econst_long ..
+  | .Evar .. | .Etempvar .. | .Esizeof .. | .Ealignof .. => 1
+  | .Ederef a _ | .Eaddrof a _ | .Eunop _ a _ | .Ecast a _ | .Efield a _ _ =>
+      exprFuel a + 1
+  | .Ebinop _ a₁ a₂ _ => max (exprFuel a₁) (exprFuel a₂) + 1
 
-  partial def extendedAsm (cfg : PrintConfig) (text : String)
-      (result : Option expr) (args : List expr) (clobbers : List String) : String :=
-    let resultText := match result with
-      | none => ""
-      | some e => " \"=r\"(" ++ renderExpr cfg 0 e ++ ")"
-    let inputs := args.map (fun e => "\"r\"(" ++ renderExpr cfg 0 e ++ ")")
-    let inputText := if inputs.isEmpty then "" else " " ++ String.intercalate ", " inputs
-    let clobberText := if clobbers.isEmpty then ""
-      else " : " ++ String.intercalate ", " (clobbers.map quote)
-    "asm volatile (" ++ quote text ++ " :" ++ resultText ++ " :" ++ inputText ++
-      clobberText ++ ")"
-
-  partial def renderExpr (cfg : PrintConfig) (parent : Nat) : expr → String
-    | e =>
+private def renderExprFuel (fuel : Nat) (cfg : PrintConfig) (parent : Nat) (e : expr) : String :=
+  match fuel with
+  | 0 => "<?>"
+  | fuel + 1 =>
       let (prec, assoc) := precedence e
       let (leftPrec, rightPrec) := match assoc with
         | .LtoR => (prec, prec + 1)
@@ -114,8 +105,8 @@ mutual
       let body := match e with
         | .Evar id _ => cfg.atom id
         | .Etempvar id _ => tempName cfg id
-        | .Ederef a _ => "*" ++ renderExpr cfg prec a
-        | .Efield a f _ => renderExpr cfg prec a ++ "." ++ cfg.atom f
+        | .Ederef a _ => "*" ++ renderExprFuel fuel cfg prec a
+        | .Efield a f _ => renderExprFuel fuel cfg prec a ++ "." ++ cfg.atom f
         | .Econst_int n (.Tint .I32 .Unsigned _) => PrintAsmaux.uint32_dec n ++ "U"
         | .Econst_int n _ => PrintAsmaux.coqint n
         | .Econst_float f _ => PrintAsmaux.float_g18 f
@@ -124,14 +115,34 @@ mutual
         | .Econst_long n _ => PrintAsmaux.coqint64 n ++ "LL"
         | .Esizeof ty _ => "sizeof(" ++ PrintCsyntax.name_type cfg.atom ty ++ ")"
         | .Ealignof ty _ => "__alignof__(" ++ PrintCsyntax.name_type cfg.atom ty ++ ")"
-        | .Eunop .Oabsfloat a _ => "__builtin_fabs(" ++ renderExpr cfg 2 a ++ ")"
-        | .Eunop op a _ => name_unop op ++ renderExpr cfg prec a
-        | .Eaddrof a _ => "&" ++ renderExpr cfg prec a
-        | .Ebinop op a1 a2 _ => renderExpr cfg leftPrec a1 ++ " " ++ name_binop op ++ " " ++
-            renderExpr cfg rightPrec a2
-        | .Ecast a ty => "(" ++ PrintCsyntax.name_type cfg.atom ty ++ ") " ++ renderExpr cfg prec a
+        | .Eunop .Oabsfloat a _ => "__builtin_fabs(" ++ renderExprFuel fuel cfg 2 a ++ ")"
+        | .Eunop op a _ => name_unop op ++ renderExprFuel fuel cfg prec a
+        | .Eaddrof a _ => "&" ++ renderExprFuel fuel cfg prec a
+        | .Ebinop op a₁ a₂ _ => renderExprFuel fuel cfg leftPrec a₁ ++ " " ++ name_binop op ++ " " ++
+            renderExprFuel fuel cfg rightPrec a₂
+        | .Ecast a ty => "(" ++ PrintCsyntax.name_type cfg.atom ty ++ ") " ++
+            renderExprFuel fuel cfg prec a
       if prec < parent then "(" ++ body ++ ")" else body
-end
+
+def renderExpr (cfg : PrintConfig) (parent : Nat) (e : expr) : String :=
+  renderExprFuel (exprFuel e) cfg parent e
+
+def renderExprList (cfg : PrintConfig) : List expr → String
+  | [] => ""
+  | [e] => renderExpr cfg 2 e
+  | e :: rest => renderExpr cfg 2 e ++ ", " ++ renderExprList cfg rest
+
+def extendedAsm (cfg : PrintConfig) (text : String)
+    (result : Option expr) (args : List expr) (clobbers : List String) : String :=
+  let resultText := match result with
+    | none => ""
+    | some e => " \"=r\"(" ++ renderExpr cfg 0 e ++ ")"
+  let inputs := args.map (fun e => "\"r\"(" ++ renderExpr cfg 0 e ++ ")")
+  let inputText := if inputs.isEmpty then "" else " " ++ String.intercalate ", " inputs
+  let clobberText := if clobbers.isEmpty then ""
+    else " : " ++ String.intercalate ", " (clobbers.map quote)
+  "asm volatile (" ++ quote text ++ " :" ++ resultText ++ " :" ++ inputText ++
+    clobberText ++ ")"
 
 def print_expr (cfg : PrintConfig) (e : expr) : String := renderExpr cfg 0 e
 
@@ -140,57 +151,107 @@ private def caseLabel : Option Int → String
   | some n => "case " ++ toString n
 
 mutual
-  partial def print_stmt_for (cfg : PrintConfig) : statement → String
-    | .Sskip => "(void)0"
-    | .Sset id e => tempName cfg id ++ " = " ++ print_expr cfg e
-    | .Sassign e1 e2 => print_expr cfg e1 ++ " = " ++ print_expr cfg e2
-    | .Ssequence .Sskip s2 => print_stmt_for cfg s2
-    | .Ssequence s1 s2 => print_stmt_for cfg s1 ++ ", " ++ print_stmt_for cfg s2
-    | .Scall none fn args => renderExpr cfg 15 fn ++ "(" ++ renderExprList cfg args ++ ")"
-    | .Scall (some id) fn args => tempName cfg id ++ " = " ++ renderExpr cfg 15 fn ++
-        "(" ++ renderExprList cfg args ++ ")"
-    | .Sbuiltin none ef _ args => "builtin " ++ PrintAST.name_of_external cfg.atom ef ++
-        "(" ++ renderExprList cfg args ++ ");"
-    | .Sbuiltin (some id) ef _ args => tempName cfg id ++ " = builtin " ++
-        PrintAST.name_of_external cfg.atom ef ++ "(" ++ renderExprList cfg args ++ ");"
-    | s => "({ " ++ print_stmt cfg s ++ " })"
+  private def stmtFuel : statement → Nat
+    | .Sskip | .Sbreak | .Scontinue | .Sgoto _ => 1
+    | .Sassign lhs rhs => max (exprFuel lhs) (exprFuel rhs) + 1
+    | .Sset _ rhs => exprFuel rhs + 1
+    | .Scall _ fn _ => exprFuel fn + 1
+    | .Sbuiltin _ _ _ _ => 1
+    | .Ssequence first second => max (stmtFuel first) (stmtFuel second) + 1
+    | .Sifthenelse cond ifso ifnot =>
+        max (exprFuel cond) (max (stmtFuel ifso) (stmtFuel ifnot)) + 1
+    | .Sloop body iter => max (stmtFuel body) (stmtFuel iter) + 1
+    | .Sreturn none => 1
+    | .Sreturn (some result) => exprFuel result + 1
+    | .Sswitch arg cases => max (exprFuel arg) (casesFuel cases) + 1
+    | .Slabel _ body => stmtFuel body + 1
 
-  partial def printCases (cfg : PrintConfig) : Clight.labeled_statements → String
-    | .LSnil => ""
-    | .LScons key .Sskip rest => caseLabel key ++ ": " ++ printCases cfg rest
-    | .LScons key body rest => caseLabel key ++ ": " ++ print_stmt cfg body ++ " " ++
-        printCases cfg rest
+  private def casesFuel : Clight.labeled_statements → Nat
+    | .LSnil => 1
+    | .LScons _ body tail => max (stmtFuel body) (casesFuel tail) + 1
 
-  partial def print_stmt (cfg : PrintConfig) : statement → String
-    | .Sskip => "/*skip*/;"
-    | .Sassign e1 e2 => print_expr cfg e1 ++ " = " ++ print_expr cfg e2 ++ ";"
-    | .Sset id e => tempName cfg id ++ " = " ++ print_expr cfg e ++ ";"
-    | .Scall none fn args => renderExpr cfg 15 fn ++ "(" ++ renderExprList cfg args ++ ");"
-    | .Scall (some id) fn args => tempName cfg id ++ " = " ++ renderExpr cfg 15 fn ++
-        "(" ++ renderExprList cfg args ++ ");"
-    | .Sbuiltin none ef _ args => "builtin " ++ PrintAST.name_of_external cfg.atom ef ++
-        "(" ++ renderExprList cfg args ++ ");"
-    | .Sbuiltin (some id) ef _ args => tempName cfg id ++ " = builtin " ++
-        PrintAST.name_of_external cfg.atom ef ++ "(" ++ renderExprList cfg args ++ ");"
-    | .Ssequence .Sskip s2 => print_stmt cfg s2
-    | .Ssequence s1 .Sskip => print_stmt cfg s1
-    | .Ssequence s1 s2 => print_stmt cfg s1 ++ " " ++ print_stmt cfg s2
-    | .Sifthenelse e s1 .Sskip => "if (" ++ print_expr cfg e ++ ") { " ++ print_stmt cfg s1 ++ " }"
-    | .Sifthenelse e .Sskip s2 => "if (! " ++ renderExpr cfg 15 e ++ ") { " ++
-        print_stmt cfg s2 ++ " }"
-    | .Sifthenelse e s1 s2 => "if (" ++ print_expr cfg e ++ ") { " ++ print_stmt cfg s1 ++
-        " } else { " ++ print_stmt cfg s2 ++ " }"
-    | .Sloop body .Sskip => "while (1) { " ++ print_stmt cfg body ++ " }"
-    | .Sloop body iter => "for (; 1; " ++ print_stmt_for cfg iter ++ ") { " ++
-        print_stmt cfg body ++ " }"
-    | .Sbreak => "break;"
-    | .Scontinue => "continue;"
-    | .Sswitch e cases => "switch (" ++ print_expr cfg e ++ ") { " ++ printCases cfg cases ++ " }"
-    | .Sreturn none => "return;"
-    | .Sreturn (some e) => "return " ++ print_expr cfg e ++ ";"
-    | .Slabel lbl s => cfg.atom lbl ++ ": " ++ print_stmt cfg s
-    | .Sgoto lbl => "goto " ++ cfg.atom lbl ++ ";"
+  private def print_stmt_for_fuel (fuel : Nat) (cfg : PrintConfig) : statement → String
+    | s =>
+        match fuel with
+        | 0 => "(void)0"
+        | fuel + 1 =>
+            match s with
+            | .Sskip => "(void)0"
+            | .Sset id e => tempName cfg id ++ " = " ++ print_expr cfg e
+            | .Sassign e1 e2 => print_expr cfg e1 ++ " = " ++ print_expr cfg e2
+            | .Ssequence .Sskip s2 => print_stmt_for_fuel fuel cfg s2
+            | .Ssequence s1 s2 => print_stmt_for_fuel fuel cfg s1 ++ ", " ++
+                print_stmt_for_fuel fuel cfg s2
+            | .Scall none fn args => renderExpr cfg 15 fn ++ "(" ++ renderExprList cfg args ++ ")"
+            | .Scall (some id) fn args => tempName cfg id ++ " = " ++ renderExpr cfg 15 fn ++
+                "(" ++ renderExprList cfg args ++ ")"
+            | .Sbuiltin none ef _ args => "builtin " ++ PrintAST.name_of_external cfg.atom ef ++
+                "(" ++ renderExprList cfg args ++ ");"
+            | .Sbuiltin (some id) ef _ args => tempName cfg id ++ " = builtin " ++
+                PrintAST.name_of_external cfg.atom ef ++ "(" ++ renderExprList cfg args ++ ");"
+            | s => "({ " ++ print_stmt_fuel fuel cfg s ++ " })"
+
+  private def printCases_fuel (fuel : Nat) (cfg : PrintConfig) :
+      Clight.labeled_statements → String
+    | cases =>
+        match fuel with
+        | 0 => ""
+        | fuel + 1 =>
+            match cases with
+            | .LSnil => ""
+            | .LScons key .Sskip rest => caseLabel key ++ ": " ++
+                printCases_fuel fuel cfg rest
+            | .LScons key body rest => caseLabel key ++ ": " ++
+                print_stmt_fuel fuel cfg body ++ " " ++ printCases_fuel fuel cfg rest
+
+  private def print_stmt_fuel (fuel : Nat) (cfg : PrintConfig) : statement → String
+    | s =>
+        match fuel with
+        | 0 => "/*skip*/;"
+        | fuel + 1 =>
+            match s with
+            | .Sskip => "/*skip*/;"
+            | .Sassign e1 e2 => print_expr cfg e1 ++ " = " ++ print_expr cfg e2 ++ ";"
+            | .Sset id e => tempName cfg id ++ " = " ++ print_expr cfg e ++ ";"
+            | .Scall none fn args => renderExpr cfg 15 fn ++ "(" ++ renderExprList cfg args ++ ");"
+            | .Scall (some id) fn args => tempName cfg id ++ " = " ++ renderExpr cfg 15 fn ++
+                "(" ++ renderExprList cfg args ++ ");"
+            | .Sbuiltin none ef _ args => "builtin " ++ PrintAST.name_of_external cfg.atom ef ++
+                "(" ++ renderExprList cfg args ++ ");"
+            | .Sbuiltin (some id) ef _ args => tempName cfg id ++ " = builtin " ++
+                PrintAST.name_of_external cfg.atom ef ++ "(" ++ renderExprList cfg args ++ ");"
+            | .Ssequence .Sskip s2 => print_stmt_fuel fuel cfg s2
+            | .Ssequence s1 .Sskip => print_stmt_fuel fuel cfg s1
+            | .Ssequence s1 s2 => print_stmt_fuel fuel cfg s1 ++ " " ++
+                print_stmt_fuel fuel cfg s2
+            | .Sifthenelse e s1 .Sskip => "if (" ++ print_expr cfg e ++ ") { " ++
+                print_stmt_fuel fuel cfg s1 ++ " }"
+            | .Sifthenelse e .Sskip s2 => "if (! " ++ renderExpr cfg 15 e ++ ") { " ++
+                print_stmt_fuel fuel cfg s2 ++ " }"
+            | .Sifthenelse e s1 s2 => "if (" ++ print_expr cfg e ++ ") { " ++
+                print_stmt_fuel fuel cfg s1 ++ " } else { " ++
+                print_stmt_fuel fuel cfg s2 ++ " }"
+            | .Sloop body .Sskip => "while (1) { " ++ print_stmt_fuel fuel cfg body ++ " }"
+            | .Sloop body iter => "for (; 1; " ++ print_stmt_for_fuel fuel cfg iter ++
+                ") { " ++ print_stmt_fuel fuel cfg body ++ " }"
+            | .Sbreak => "break;"
+            | .Scontinue => "continue;"
+            | .Sswitch e cases => "switch (" ++ print_expr cfg e ++ ") { " ++
+                printCases_fuel fuel cfg cases ++ " }"
+            | .Sreturn none => "return;"
+            | .Sreturn (some e) => "return " ++ print_expr cfg e ++ ";"
+            | .Slabel lbl s => cfg.atom lbl ++ ": " ++ print_stmt_fuel fuel cfg s
+            | .Sgoto lbl => "goto " ++ cfg.atom lbl ++ ";"
 end
+
+def print_stmt_for (cfg : PrintConfig) (s : statement) : String :=
+  print_stmt_for_fuel (stmtFuel s) cfg s
+
+def printCases (cfg : PrintConfig) (cases : Clight.labeled_statements) : String :=
+  printCases_fuel (casesFuel cases) cfg cases
+
+def print_stmt (cfg : PrintConfig) (s : statement) : String :=
+  print_stmt_fuel (stmtFuel s) cfg s
 
 private def nameParam (cfg : PrintConfig) : ClightVersion → Ident → String
   | .Clight1 => cfg.atom

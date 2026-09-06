@@ -1261,3 +1261,10 @@ fuel worker while retaining its public signature and all debug-hook behavior.
 This removes the partial-definition escape from the active x86 debug-expansion
 path; the generic branch-relaxation fixpoint remains a separately documented
 future totalization target.
+
+### Continuation checkpoint 59 (2026-09-07)
+
+`LCC.Cfrontend.PrintClight` now has total expression, statement, and switch-case
+rendering. Explicit syntax-tree fuel preserves the existing public printer
+helpers and formatting branches while making this frontend diagnostic module
+strictly warning-as-error compilable without `partial` definitions.

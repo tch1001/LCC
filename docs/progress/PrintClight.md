@@ -16,3 +16,9 @@ Completed:
 
 The OCaml formatter's break hints are represented by deterministic spaces;
 the printer remains unverified glue, as in CompCert.
+
+The expression and statement printers now use explicit structural fuel rather
+than Lean's `partial` escape. Expression height bounds precedence-aware
+recursive rendering, while mutually recursive statements and switch cases use
+the corresponding syntax-tree height; the existing `renderExpr`, `print_stmt`,
+and `printCases` APIs and output branches are preserved.
