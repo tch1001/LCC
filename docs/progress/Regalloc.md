@@ -10,6 +10,10 @@ Status (checkpoint, in progress):
 | File | Status |
 |---|---|
 | `LCC/Backend/XTL.lean` | builds |
-| `LCC/Backend/Splitting.lean` | todo |
-| `LCC/Backend/IRC.lean` | todo |
+| `LCC/Backend/Splitting.lean` | builds |
+| `LCC/Backend/IRC.lean` | builds |
 | `LCC/Backend/Regalloc.lean` | todo |
+
+IRC gotchas: inside `namespace LCC` the name `Float` is `LCC.Float`
+(Flocq binary64), so spill costs use `_root_.Float`; `Array.setD` does
+not exist (use `setIfInBounds`).

@@ -1,0 +1,195 @@
+/-
+  LCC — Lean C Compiler
+  Port of `cparser/ErrorReports.ml` (OCaml, unverified diagnostic glue).
+
+  CompCert's generated pre-parser reports syntax errors using a two-token
+  buffer, source spans from `Lexing.position`, a Menhir state number, and the
+  generated `pre_parser_messages` table.  The verified parser in this
+  repository has a different, proof-oriented result type, so this module
+  keeps the diagnostic contract in a small explicit data model that the
+  eventual driver can populate.
+-/
+import LCC.Cparser.PreParserMessages
+
+namespace LCC.Cparser.ErrorReports
+
+/-! ## Source positions and parser stack -/
+
+/-- Lean counterpart of the part of `Lexing.position` used by CompCert. -/
+structure Position where
+  filename : String := ""
+  line : Nat := 1
+  beginningOfLine : Nat := 0
+  character : Nat := 0
+deriving Repr, DecidableEq, Inhabited
+
+/-- A source span stored in a pre-parser stack element. -/
+structure Element where
+  start : Position
+  stop : Position
+deriving Repr, DecidableEq, Inhabited
+
+/-- The two-place token buffer used while reporting syntax errors. -/
+inductive Buffer (α : Type) where
+  | Zero
+  | One (invalid : α)
+  | Two (valid invalid : α)
+deriving Repr, DecidableEq
+
+/-- Push one item into the sliding two-place buffer. -/
+def update (buffer : Buffer α) (value : α) : Buffer α :=
+  match buffer with
+  | .Zero => .One value
+  | .One previous => .Two previous value
+  | .Two _ previous => .Two previous value
+
+/-- A small explicit representation of the part of a Menhir error checkpoint
+    needed by `ErrorReports`. `stack[0]` is the topmost known element, as in
+    the OCaml interpreter's `get` operation. -/
+structure Checkpoint where
+  state : Nat
+  stack : List Element := []
+deriving Repr, Inhabited
+
+/-! ## Buffer rendering -/
+
+/-- Render the location around the invalid token. -/
+def showBuffer (render : α → String) : Buffer α → String
+  | .Zero => ""
+  | .One invalid => s!"before '{render invalid}'"
+  | .Two valid invalid =>
+      s!"after '{render valid}' and before '{render invalid}'"
+
+/-- The most recently read item, if one exists. -/
+def last? : Buffer α → Option α
+  | .Zero => none
+  | .One invalid => some invalid
+  | .Two _ invalid => some invalid
+
+/-! ## Source-text normalization -/
+
+private def isSpace (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+private def compressChars : List Char → Bool → List Char
+  | [], _ => []
+  | c :: rest, inSpace =>
+      if isSpace c then
+        if inSpace then compressChars rest true
+        else ' ' :: compressChars rest true
+      else
+        c :: compressChars rest false
+
+/-- Replace every run of spaces, tabs, and line endings with one space. -/
+def compress (text : String) : String :=
+  String.ofList (compressChars text.toList false)
+
+/-- Replace control and non-ASCII characters by a dot. -/
+def sanitize (text : String) : String :=
+  String.ofList (text.toList.map fun c =>
+    if c.toNat < 32 || c.toNat ≥ 127 then '.' else c)
+
+private def extractChars (text : String) (start stop : Nat) : String :=
+  let chars := text.toList
+  if start ≤ stop && stop ≤ chars.length then
+    String.ofList ((chars.drop start).take (stop - start))
+  else
+    "???"
+
+/-- Extract a source fragment by character offsets. Invalid spans use the
+    non-fatal `???` fallback of the OCaml implementation. -/
+def extract (text : String) (start stop : Position) : String :=
+  extractChars text start.character stop.character
+
+/-- Keep at most `2 * k + 3` characters, replacing the middle by `...`. -/
+def shorten (k : Nat) (text : String) : String :=
+  let chars := text.toList
+  if chars.length ≤ 2 * k + 3 then
+    text
+  else
+    String.ofList (chars.take k) ++ "..." ++ String.ofList (chars.drop (chars.length - k))
+
+/-! ## `$n` stack-fragment substitution -/
+
+private def decimalDigit (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat) else none
+
+private def readDigits : List Char → Nat → Nat × List Char
+  | [], value => (value, [])
+  | c :: rest, value =>
+      match decimalDigit c with
+      | some digit => readDigits rest (10 * value + digit)
+      | none => (value, c :: rest)
+
+private def listGet? : List α → Nat → Option α
+  | [], _ => none
+  | value :: _, 0 => some value
+  | _ :: rest, n + 1 => listGet? rest n
+
+private def range (text : String) (checkpoint : Checkpoint) (index : Nat) : String :=
+  match listGet? checkpoint.stack index with
+  | none => "???"
+  | some element =>
+      let fragment := extract text element.start element.stop
+      "'" ++ shorten 30 (sanitize (compress fragment)) ++ "'"
+
+private def fragmentsChars : Nat → String → Checkpoint → List Char → List Char
+  | 0, _, _, _ => []
+  | _ + 1, _, _, [] => []
+  | fuel + 1, text, checkpoint, '$' :: rest =>
+      let (index, remaining) := readDigits rest 0
+      if remaining.length = rest.length then
+        '$' :: fragmentsChars fuel text checkpoint rest
+      else
+        (range text checkpoint index).toList ++ fragmentsChars fuel text checkpoint remaining
+  | fuel + 1, text, checkpoint, c :: rest =>
+      c :: fragmentsChars fuel text checkpoint rest
+
+/-- Replace `$0`, `$1`, ... in a generated message with source-stack ranges. -/
+def fragments (text : String) (checkpoint : Checkpoint) (message : String) : String :=
+  String.ofList (fragmentsChars (message.toList.length + 1) text checkpoint message.toList)
+
+/-! ## Complete report -/
+
+private def positionText (position : Position) : String :=
+  let column := position.character - position.beginningOfLine + 1
+  s!"{position.filename}:{position.line}:{column}"
+
+private def messageFor (state : Nat) (text : String) (checkpoint : Checkpoint) : String :=
+  match PreParserMessages.message state with
+  | some message => fragments text checkpoint message
+  | none =>
+      s!"This is an unknown syntax error ({state}).\nPlease report this problem to the compiler vendor.\n"
+
+/-- Construct the source-location-rich syntax error text emitted by CompCert.
+    The explicit fallback for an empty token buffer keeps this glue total on
+    malformed caller state; normal parser failures always supply at least one
+    buffered token. -/
+def report (text : String) (buffer : Buffer (Position × Position))
+    (checkpoint : Checkpoint) : String :=
+  let defaultPosition : Position := { filename := "", line := 0 }
+  let invalid := (last? buffer).getD (defaultPosition, defaultPosition)
+  let position := invalid.1
+  let render : Position × Position → String := fun span => extract text span.1 span.2
+  let contextText := showBuffer render buffer
+  s!"{positionText position}: syntax error {contextText}.\n{messageFor checkpoint.state text checkpoint}"
+
+/-! ## Focused behavior checks -/
+
+private def p (n : Nat) : Position :=
+  { filename := "test.c", line := 1, beginningOfLine := 0, character := n }
+
+private def cp : Checkpoint :=
+  { state := 402, stack := [{ start := p 0, stop := p 5 }] }
+
+#guard decide (update (.Zero : Buffer Nat) 1 = .One 1)
+#guard decide (update (update (.Zero : Buffer Nat) 1) 2 = .Two 1 2)
+#guard showBuffer (fun n : Nat => toString n) (.Two 1 2) == "after '1' and before '2'"
+#guard compress "a  \t b\n c" == "a b c"
+#guard sanitize "a\n\x7f" == "a.."
+#guard shorten 2 "abcdefgh" == "ab...gh"
+#guard fragments "int x" cp "before $0" == "before 'int x'"
+#guard (messageFor 402 "int x" cp).contains "$0" == false
+#guard (report "int x" (.One (p 0, p 3)) cp).contains "test.c:1:1: syntax error"
+
+end LCC.Cparser.ErrorReports

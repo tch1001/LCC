@@ -88,14 +88,14 @@ def preg_annot : preg → String
   | _ => "<bad preg>"
 
 /-- `TargetPrinter.ais_int64_reg_name`. -/
-def ais_int64_reg_name : ireg → String
+def ais_int64_reg_name : Asm.ireg → String
   | .RAX => "rax" | .RBX => "rbx" | .RCX => "rcx" | .RDX => "rdx"
   | .RSI => "rsi" | .RDI => "rdi" | .RBP => "rbp" | .RSP => "rsp"
   | .R8 => "r8" | .R9 => "r9" | .R10 => "r10" | .R11 => "r11"
   | .R12 => "r12" | .R13 => "r13" | .R14 => "r14" | .R15 => "r15"
 
 /-- `TargetPrinter.ais_int32_reg_name`. -/
-def ais_int32_reg_name : ireg → String
+def ais_int32_reg_name : Asm.ireg → String
   | .RAX => "eax" | .RBX => "ebx" | .RCX => "ecx" | .RDX => "edx"
   | .RSI => "esi" | .RDI => "edi" | .RBP => "ebp" | .RSP => "esp"
   | .R8 => "r8d" | .R9 => "r9d" | .R10 => "r10d" | .R11 => "r11d"
@@ -132,7 +132,7 @@ def symbol (symb : Ident) : PM String := elf_symbol symb
 /-- `ELF_System.symbol_paren`: protect a leading `$`. -/
 def symbol_paren (symb : Ident) : PM String := do
   let s ← extern_atom symb
-  return if s.length > 0 ∧ s.get 0 = '$' then s!"({s})" else s
+  return if s.startsWith "$" then s!"({s})" else s
 
 /-- `ELF_System.symbol_function`: `@PLT` suffix for relocatable symbols. -/
 def symbol_function (symb : Ident) : PM String := do
@@ -147,10 +147,10 @@ def label (lbl : Nat) : String := elf_label lbl
 def name_of_section (common : Bool) : SectionName → String
   | .Section_text => ".text"
   | .Section_data i | .Section_small_data i =>
-    variable_section ".data" (bss := some ".bss") (common := common) i
+    variable_section ".data" (some ".bss") none common i
   | .Section_const i | .Section_small_const i =>
-    variable_section ".section      .rodata"
-      (reloc := some ".section    .data.rel.ro,\"aw\",@progbits") (common := common) i
+    variable_section ".section      .rodata" none
+      (some ".section    .data.rel.ro,\"aw\",@progbits") common i
   | .Section_string sz => elf_mergeable_string_section sz ".section\t.rodata"
   | .Section_literal sz => elf_mergeable_literal_section sz ".section\t.rodata"
   | .Section_jumptable => ".section\t.rodata"
@@ -197,12 +197,35 @@ def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit := do
 
 end ELF_System
 
-/-! ### `Target(ELF_System)` -/
+/-! ### `Target(ELF_System)`
 
-open ELF_System
+The OCaml functor does `open System`; here the `System` functions the
+`Target` body uses are re-exported under their OCaml names first. -/
 
+/-- `Target.comment`. -/
+def comment : String := ELF_System.comment
+/-- `System.raw_symbol`. -/
+def raw_symbol (s : String) : String := ELF_System.raw_symbol s
 /-- `Target.symbol`. -/
 def symbol (symb : Ident) : PM String := ELF_System.symbol symb
+/-- `System.symbol_paren`. -/
+def symbol_paren (symb : Ident) : PM String := ELF_System.symbol_paren symb
+/-- `System.symbol_function`. -/
+def symbol_function (symb : Ident) : PM String := ELF_System.symbol_function symb
+/-- `Target.label`. -/
+def label (lbl : Nat) : String := ELF_System.label lbl
+/-- `Target.print_align`. -/
+def print_align (n : Nat) : PM Unit := ELF_System.print_align n
+/-- `System.print_mov_rs`. -/
+def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := ELF_System.print_mov_rs rd id
+/-- `Target.print_fun_info`. -/
+def print_fun_info (name : Ident) : PM Unit := ELF_System.print_fun_info name
+/-- `Target.print_var_info`. -/
+def print_var_info (name : Ident) : PM Unit := ELF_System.print_var_info name
+/-- `Target.default_falignment`. -/
+def default_falignment : Nat := 16
+/-- `Target.address`. -/
+def address : String := if Archi.ptr64 then ".quad" else ".long"
 
 /-- `Target.addressing_gen`. -/
 def addressing_gen (ireg : Asm.ireg → String) : addrmode → PM String
@@ -254,13 +277,20 @@ def name_of_neg_condition : testcond → String
 def name_of_section (sec : SectionName) : PM String := do
   return ELF_System.name_of_section (← getCfg).option_fcommon sec
 
-/-- `Target.section`. -/
-def section (sec : SectionName) : PM Unit := do
+/-- `Target.section` (`section` is a Lean keyword, hence the guillemets). -/
+def «section» (sec : SectionName) : PM Unit := do
   emit s!"\t{← name_of_section sec}\n"
 
 /-- `Target.print_file_line`: `.file`/`.loc` directives. -/
 def print_file_line (file : String) (line : Nat) : PM Unit :=
   PrintAsmaux.print_file_line comment file line
+
+/-- `System.print_comm_decl`. -/
+def print_comm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit :=
+  ELF_System.print_comm_decl name sz al
+/-- `System.print_lcomm_decl`. -/
+def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit :=
+  ELF_System.print_lcomm_decl name sz al
 
 /-- `Target.rip_rel`. -/
 def rip_rel : String := if Archi.ptr64 then "(%rip)" else ""
@@ -479,12 +509,12 @@ def print_instruction : instruction → PM Unit
       emit s!"\tjmp\t*{label l}(, {ireg r}, 4)\n"
   | .Pcall_s f sg => do
     emit s!"\tcall\t{← symbol_function f}\n"
-    if !Archi.ptr64 ∧ sg.sig_cc.cc_structret then emit "\tpushl\t%eax\n"
+    if !Archi.ptr64 && sg.sig_cc.cc_structret then emit "\tpushl\t%eax\n"
   | .Pcall_r r sg => do
     emit s!"\tcall\t*{ireg r}\n"
-    if !Archi.ptr64 ∧ sg.sig_cc.cc_structret then emit "\tpushl\t%eax\n"
+    if !Archi.ptr64 && sg.sig_cc.cc_structret then emit "\tpushl\t%eax\n"
   | .Pret => do
-    if !Archi.ptr64 ∧ (← get).current_function_sig.sig_cc.cc_structret then
+    if !Archi.ptr64 && (← get).current_function_sig.sig_cc.cc_structret then
       emit "\tmovl\t4(%esp), %eax\n"
       emit "\tret\t$4\n"
     else
@@ -547,7 +577,7 @@ def print_instruction : instruction → PM Unit
         AisAnnot.add_ais_annot lbl preg_ais_annot sp txt args
       | _ => assert_false "EF_annot kind"
     | .EF_debug kind txt _ =>
-      print_debug_info comment print_file_line preg_annot "%esp"
+      print_debug_info comment TargetPrinter.print_file_line preg_annot "%esp"
         kind.toNat (← extern_atom txt) args
     | .EF_inline_asm txt sg _ =>
       emit s!"{comment} begin inline assembly\n\t"
@@ -560,7 +590,7 @@ def print_instruction : instruction → PM Unit
 def print_jumptable (jmptbl : SectionName) : PM Unit := do
   let tables := (← get).jumptables
   if tables ≠ [] then
-    section jmptbl
+    «section» jmptbl
     print_align 4
     for (lbl, tbl) in tables do
       emit s!"{label lbl}:"
@@ -570,9 +600,6 @@ def print_jumptable (jmptbl : SectionName) : PM Unit := do
         else
           emit s!"\t.long\t{label (← transl_label l)}\n"
     modify fun st => { st with jumptables := [] }
-
-/-- `Target.print_align`. -/
-def print_align (n : Nat) : PM Unit := ELF_System.print_align n
 
 /-- `Target.print_comm_symb`. -/
 def print_comm_symb (sz : Int) (name : Ident) (align : Nat) : PM Unit := do
@@ -587,17 +614,11 @@ def print_instructions (fn : Asm.function) : PM Unit := do
 /-- `Target.print_optional_fun_info`. -/
 def print_optional_fun_info : PM Unit := pure ()
 
-/-- `Target.print_fun_info`. -/
-def print_fun_info (name : Ident) : PM Unit := ELF_System.print_fun_info name
-
-/-- `Target.print_var_info`. -/
-def print_var_info (name : Ident) : PM Unit := ELF_System.print_var_info name
-
 /-- `Target.print_prologue`. -/
 def print_prologue : PM Unit := do
   modify fun st => { st with need_masks := false }
   if (← getCfg).option_g then
-    section .Section_text
+    «section» .Section_text
     cfi_section
 
 /-- `Target.print_epilogue`.  Deviation: with `-g`, the OCaml also runs
@@ -605,7 +626,7 @@ def print_prologue : PM Unit := do
     `.file` directive; the `Debug` module is not ported. -/
 def print_epilogue : PM Unit := do
   if (← get).need_masks then
-    section (.Section_literal 16)
+    «section» (.Section_literal 16)
     print_align 16
     emit s!"{raw_symbol "__negd_mask"}:\t.quad   0x8000000000000000, 0\n"
     emit s!"{raw_symbol "__absd_mask"}:\t.quad   0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF\n"
@@ -613,16 +634,7 @@ def print_epilogue : PM Unit := do
     emit s!"{raw_symbol "__abss_mask"}:\t.long   0x7FFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF\n"
   ELF_System.print_epilogue
   if (← getCfg).option_g then
-    section .Section_text
-
-/-- `Target.default_falignment`. -/
-def default_falignment : Nat := 16
-
-/-- `Target.label`. -/
-def label (lbl : Nat) : String := ELF_System.label lbl
-
-/-- `Target.address`. -/
-def address : String := if Archi.ptr64 then ".quad" else ".long"
+    «section» .Section_text
 
 end TargetPrinter
 end LCC

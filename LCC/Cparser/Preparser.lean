@@ -17,7 +17,7 @@
   effects run at the same points (see the doc-comment of every function
   for the rule it transcribes).  Entry point: `classify`.
 -/
-import LCC.Cparser.Pretoken
+import LCC.Cparser.Lexer
 import Std.Data.HashSet
 
 set_option linter.unusedVariables false
@@ -806,7 +806,7 @@ partial def expression : M Unit := do
     assignmentExpression
     if !(← accept .COMMA) then break
 
-/-! ### Declaration specifiers -/
+-- ### Declaration specifiers
 
 /-- `declaration_specifiers(phantom)`, `declaration_specifiers_typedef`
     and `specifier_qualifier_list(phantom)`, merged into one loop that
@@ -961,7 +961,7 @@ partial def staticAssertDeclaration : M Unit := do
   stringLiteralsList
   expect .RPAREN; expect .SEMICOLON
 
-/-! ### Declarators -/
+-- ### Declarators
 
 /-- `type_qualifier_list: type_qualifier+` (`type_qualifier` =
     `type_qualifier_noattr | attribute_specifier`); returns whether it was
@@ -1135,7 +1135,7 @@ partial def typeName : M Unit := do
   if k == .STAR || k == .LPAREN || k == .LBRACK then
     discard (declarator .abstractOnly)
 
-/-! ### Initializers -/
+-- ### Initializers
 
 /-- `c_initializer: assignment_expression | LBRACE initializer_list COMMA?
     RBRACE`. -/
@@ -1164,7 +1164,7 @@ partial def designator : M Unit := do
   if (← accept .LBRACK) then constantExpression; expect .RBRACK
   else expect .DOT; discard otherIdentifier
 
-/-! ### Declarations -/
+-- ### Declarations
 
 /-- `init_declarator: declare_varname(declarator_noattrend) save_context
     attribute_specifier_list (EQ c_initializer)?`. -/
@@ -1208,7 +1208,7 @@ partial def declaration : M Unit := do
     if isTypedef then typedefDeclaratorListOpt
     else initDeclaratorListTail true
 
-/-! ### Statements -/
+-- ### Statements
 
 /-- `statement`. -/
 partial def statement : M Unit := do
@@ -1339,7 +1339,7 @@ partial def asmFlags : M Unit := do
     stringLiteralsList
     if !(← accept .COMMA) then break
 
-/-! ### External declarations -/
+-- ### External declarations
 
 /-- `kr_param_declaration: declaration_specifiers(declaration(block_item))
     init_declarator_list? SEMICOLON`. -/
@@ -1355,12 +1355,12 @@ partial def declarationList : M Unit := do
 
 /-- The semantic action of `function_definition1` followed by
     `function_definition: ctx = function_definition1 compound_statement
-    { ctx () }`: `ctx` is the `save_context` taken just before the action,
-    which (re)installs the parameter context for a `Decl_fun` declarator
-    (then re-declares the function name as a variable) or declares the K&R
-    parameter names, and is restored after the body. -/
-partial def functionBody (func : Decl) : M Unit := do
-  let ctx ← saveCtx
+    { ctx () }`: `ctx` is the `save_context` of `function_definition1`
+    (taken after the attributes, or before the K&R `declaration_list`);
+    the action (re)installs the parameter context for a `Decl_fun`
+    declarator (then re-declares the function name as a variable) or
+    declares the K&R parameter names; `ctx` is restored after the body. -/
+partial def functionBody (ctx : Ctx) (func : Decl) : M Unit := do
   match func.kind with
   | .fn c =>
     restoreCtx c
@@ -1390,18 +1390,18 @@ partial def translationItem : M Unit := do
     else
       let d ← declaratorNoattrend .declOnly
       if let some i := d.id then declareVarname i.id
-      let _ ← saveCtx
+      let ctx ← saveCtx
       let k ← peek
       if k.isAttrStart || k == .LBRACE then
         attributeSpecifierList
-        if (← peek) == .LBRACE then functionBody d
+        if (← peek) == .LBRACE then functionBody (← saveCtx) d
         else
           if (← accept .EQ) then cInitializer
           initDeclaratorListTail false
       else if (← peekC).startsDeclSpecs then
         -- `function_definition1: ... ctx = save_context declaration_list`
         declarationList
-        functionBody d
+        functionBody ctx d
       else
         if (← accept .EQ) then cInitializer
         initDeclaratorListTail false
@@ -1424,8 +1424,175 @@ end
     token list for `LCC.Cparser.Parser.translation_unit_file`, ending with
     `EOF`.  The initial typedef names are `builtinTypedefs`. -/
 def classify (toks : List PreToken) : Except String (List token) :=
-  match (translationUnitFile.run { input := toks, out := #[], ctx := initCtx }) with
+  match StateT.run translationUnitFile { input := toks, out := #[], ctx := initCtx } with
   | .ok ((), s) => .ok s.out.toList
   | .error e => .error e
+
+/-! ## Tests -/
+
+section Tests
+
+open LCC.Cparser.Lexer (tokenize)
+
+/-- Location on line `n` of the test file `"t"`. -/
+private def L (n : Nat) : loc := { filename := "t", lineno := n }
+
+/-- A keyword/punctuator pre-token on line 1. -/
+private def T (t : loc → token) : PreToken := .tok (t (L 1))
+
+/-- An identifier pre-token on line 1. -/
+private def N (id : String) : PreToken := .name id (L 1)
+
+/-- Every identifier token of a classified stream, rendered `V:x` (variable),
+    `T:x` (typedef name) or `O:x` (other); all other tokens dropped. -/
+private def idClasses : Except String (List token) → Except String (List String)
+  | .error e => .error e
+  | .ok ts => .ok (ts.filterMap fun
+      | .VAR_NAME (id, _) => some s!"V:{id}"
+      | .TYPEDEF_NAME (id, _) => some s!"T:{id}"
+      | .OTHER_NAME (id, _) => some s!"O:{id}"
+      | _ => none)
+
+/-- Classes of the identifiers of a whole program (lexer + pre-parser). -/
+private def cls (text : String) : Except String (List String) :=
+  idClasses (tokenize "t" text >>= classify)
+
+/-- Does the pre-parser reject the program? -/
+private def rejects (text : String) : Bool :=
+  match tokenize "t" text >>= classify with
+  | .error _ => true
+  | .ok _ => false
+
+-- NB: the *declared* name of a `typedef` is a `declarator_identifier`, so
+-- it comes out as `VAR_NAME` (`direct_declarator: VAR_NAME` in the verified
+-- grammar); only its later uses are `TYPEDEF_NAME`s.  Same in CompCert.
+
+-- Hand-written token list: `typedef int T; T x;` — full output, incl. EOF
+-- and pass-through of the other tokens.
+#guard classify [T .TYPEDEF, T .INT, N "T", T .SEMICOLON, N "T", N "x", T .SEMICOLON,
+                 .tok (.EOF ())] =
+  .ok [.TYPEDEF (L 1), .INT (L 1), .VAR_NAME ("T", L 1), .SEMICOLON (L 1),
+       .TYPEDEF_NAME ("T", L 1), .VAR_NAME ("x", L 1), .SEMICOLON (L 1), .EOF ()]
+
+-- Without a trailing EOF pre-token, one is appended; an empty input is fine.
+#guard classify [T .INT, N "x", T .SEMICOLON] =
+  .ok [.INT (L 1), .VAR_NAME ("x", L 1), .SEMICOLON (L 1), .EOF ()]
+#guard classify [] = .ok [.EOF ()]
+
+-- Hand-written token list: shadowing in a block, `{ T T; }`.
+#guard idClasses (classify [T .TYPEDEF, T .INT, N "T", T .SEMICOLON,
+   T .VOID, N "f", T .LPAREN, T .VOID, T .RPAREN, T .LBRACE,
+     N "T", N "T", T .SEMICOLON,        -- `T T;`  declares a variable T
+     N "T", T .EQ, .tok (.CONSTANT (.CONST_INT "1", L 1)), T .SEMICOLON,
+   T .RBRACE,
+   N "T", N "y", T .SEMICOLON,          -- T is a typedef name again
+   .tok (.EOF ())]) =
+  .ok ["V:T", "V:f", "T:T", "V:T", "V:T", "T:T", "V:y"]
+
+-- The same, end to end, plus a nested block and a redeclaration in the
+-- enclosing scope after the inner one ends.
+#guard cls "typedef int T; void f(void) { T T; T = 1; { T; } } T y;" =
+  .ok ["V:T", "V:f", "T:T", "V:T", "V:T", "V:T", "T:T", "V:y"]
+
+-- A typedef name in the declaration specifiers followed by the same name
+-- as declarator: `T T;` at file scope, then `T` is a variable.
+#guard cls "typedef int T; T T; int u = T;" = .ok ["V:T", "T:T", "V:T", "V:u", "V:T"]
+
+-- Function parameter named like a typedef; the parameter scope ends with
+-- the parameter list for a prototype, and covers the body for a definition.
+#guard cls "typedef int T; int f(T T); int g(T x) { T y; return x + y; }" =
+  .ok ["V:T", "V:f", "T:T", "V:T", "V:g", "T:T", "V:x", "T:T", "V:y", "V:x", "V:y"]
+#guard cls "typedef int T; int f(T T) { return T; } T z;" =
+  .ok ["V:T", "V:f", "T:T", "V:T", "V:T", "T:T", "V:z"]
+
+-- Struct tags, member names and typedef names are different namespaces.
+#guard cls "typedef struct T T; struct T { T *next; int T; }; T v; int i = v.T + v.next->T;" =
+  .ok ["O:T", "V:T", "O:T", "T:T", "V:next", "V:T", "T:T", "V:v", "V:i", "V:v", "O:T",
+       "V:v", "O:next", "O:T"]
+#guard cls "struct s; union u { struct s *p; }; enum e { A, B = 3, C }; enum e x = B;" =
+  .ok ["O:s", "O:u", "O:s", "V:p", "O:e", "V:A", "V:B", "V:C", "O:e", "V:x", "V:B"]
+
+-- An enumeration constant shadows a typedef name from its own `=` on.
+#guard cls "typedef int T; enum { T = 1, U = T }; int w = T;" =
+  .ok ["V:T", "V:T", "V:U", "V:T", "V:w", "V:T"]
+
+-- 6.7.7 6: `unsigned t:4` declares a member `t`; `const t:5` is unnamed.
+#guard cls "typedef signed int t; struct tag { unsigned t:4; const t:5; };" =
+  .ok ["V:t", "O:tag", "V:t", "T:t"]
+
+-- `int f(int (t))` with `t` a typedef name: `t` is the type of the
+-- parameter of the anonymous function parameter (lowPrec1); with `a` a
+-- plain identifier it is the parameter name.
+#guard cls "typedef int t; int f(int (t)); int g(int (a));" =
+  .ok ["V:t", "V:f", "T:t", "V:g", "V:a"]
+
+-- K&R definitions: identifier list, declaration list (which may use and
+-- shadow typedef names); the typedef is visible again afterwards.
+#guard cls "typedef int T; int f(a, b) int a; T b; { return a + b; } T q;" =
+  .ok ["V:T", "V:f", "V:a", "V:b", "V:a", "T:T", "V:b", "V:a", "V:b", "T:T", "V:q"]
+#guard cls "typedef int T; int f(a, T) int a; int T; { return a + T; } T q;" =
+  .error "t:1: syntax error (pre-parser): unexpected typedef name, expected a variable name"
+#guard cls "int f() { return 0; } int g(void);" = .ok ["V:f", "V:g"]
+
+-- Labels and `goto` targets are `OTHER_NAME`s, even when named like a
+-- typedef; `case`/`default` still work.
+#guard cls "typedef int T; void f(int x) { T: switch (x) { case 1: goto T; default: x = sizeof(T); } }" =
+  .ok ["V:T", "V:f", "V:x", "O:T", "V:x", "O:T", "V:x", "T:T"]
+
+-- Block-scope typedef, restored at the end of the block; `for` header
+-- declarations open a scope too.
+#guard cls "int T; void f(void) { typedef int T; T a; for (T i = 0; i < a; i++) ; } int b = T;" =
+  .ok ["V:T", "V:f", "V:T", "T:T", "V:a", "T:T", "V:i", "V:i", "V:a", "V:i", "V:b", "V:T"]
+
+-- Expressions: casts, sizeof/_Alignof on types and objects, compound
+-- literals, `_Generic`, `__builtin_offsetof`, `__builtin_va_arg`,
+-- designated initializers, the conditional operator.
+#guard cls "typedef int T; T t = (T) 1 + sizeof (T) + sizeof t + _Alignof(T);" =
+  .ok ["V:T", "T:T", "V:t", "T:T", "T:T", "V:t", "T:T"]
+#guard cls "typedef struct { int a, b; } S; S s = (S){ .b = 1, .a = 2 }; int x = (S){1}.a;" =
+  .ok ["V:a", "V:b", "V:S", "T:S", "V:s", "T:S", "O:b", "O:a", "V:x", "T:S", "O:a"]
+#guard cls "typedef int T; int x = _Generic(1, T: 1, default: 2); int y = __builtin_offsetof(struct s, m.n[1]);" =
+  .ok ["V:T", "V:x", "T:T", "V:y", "O:s", "O:m", "O:n"]
+#guard cls "void f(__builtin_va_list ap) { int x = __builtin_va_arg(ap, int); x = x ? x : -x; }" =
+  .ok ["V:f", "T:__builtin_va_list", "V:ap", "V:x", "V:ap", "V:x", "V:x", "V:x", "V:x"]
+
+-- Attributes: words are `OTHER_NAME`s; the first argument of a
+-- `format`-style attribute is re-classified as a variable (even a typedef
+-- name); `_Alignas` accepts a type or an expression; `__packed__`.
+#guard cls "typedef int printf; int f(const char *, ...) __attribute__((format(printf, 1, 2), noreturn, unused));" =
+  .ok ["V:printf", "V:f", "O:format", "V:printf", "O:noreturn", "O:unused"]
+#guard cls "typedef int T; struct __attribute__((packed)) s { _Alignas(T) char c; _Alignas(8) T d; } __packed__(1);" =
+  .ok ["V:T", "O:packed", "O:s", "T:T", "V:c", "T:T", "V:d"]
+#guard cls "__attribute__((aligned(4))) int x __attribute__(()) = 1;" = .ok ["O:aligned", "V:x"]
+
+-- asm statements: operand names are `OTHER_NAME`s, expressions are parsed.
+#guard cls "void f(int a) { int r; __asm__ volatile (\"mov %1, %0\" : [out] \"=r\"(r) : [in] \"r\"(a) : \"memory\"); asm(\"nop\"); }" =
+  .ok ["V:f", "V:a", "V:r", "O:out", "V:r", "O:in", "V:a"]
+
+-- Nested declarators: function pointers, arrays, parameters of parameters;
+-- the body of `g` sees the context of its innermost parameter list.
+#guard cls "typedef int T; T (*fp)(T, int (*)(T)); int (*arr[3])[4]; int (*g(T x))(void) { return 0; }" =
+  .ok ["V:T", "T:T", "V:fp", "T:T", "T:T", "V:arr", "V:g", "T:T", "V:x"]
+#guard cls "typedef int T; int (*g(int T))(void) { return T; } T after;" =
+  .ok ["V:T", "V:g", "V:T", "V:T", "T:T", "V:after"]
+
+-- `_Static_assert`, `#pragma`, stray `;`, `extern`/`static`/`inline`.
+#guard cls "_Static_assert(1, \"ok\"); ; extern int e; static inline int h(void) { _Static_assert(2, \"x\"); return e; }" =
+  .ok ["V:e", "V:h", "V:e"]
+#guard cls "#pragma pack(1)\nint x; void f(void) {\n#pragma foo\n x = 1; }" = .ok ["V:x", "V:f", "V:x"]
+
+-- The dangling `else` and the `do`/`while` context handling.
+#guard cls "void f(int a) { if (a) if (a) a = 1; else a = 2; do a--; while (a); while (a) {} }" =
+  .ok ["V:f", "V:a", "V:a", "V:a", "V:a", "V:a", "V:a", "V:a", "V:a"]
+
+-- Syntax errors are reported (a typedef name cannot be used as a value;
+-- assignment to a cast; unbalanced input; unknown type name).
+#guard rejects "typedef int T; int x = T;"
+#guard rejects "int x; void f(void) { (int) x = 1; }"
+#guard rejects "int f(void) {"
+#guard rejects "int x; T y;"
+#guard cls "typedef int T; int x = T;" = .error "t:1: syntax error (pre-parser): unexpected typedef name in expression"
+
+end Tests
 
 end LCC.Cparser.Preparser

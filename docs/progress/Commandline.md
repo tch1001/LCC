@@ -1,0 +1,20 @@
+# Commandline
+
+`LCC.Lib.Commandline` ports `lib/Commandline.ml`, retaining the precedence
+and error behavior needed by the CompCert driver and diagnostics.
+
+## Covered surface
+
+- exact, strict prefix, strict suffix, and source-shaped `_Regexp` patterns;
+- the `Str` regexp forms used by CompCert: anchors, character classes,
+  wildcards, escaped literals, repetition, escaped groups, and alternation;
+- `Set`, `Unset`, `Self`, `String`, `Integer`, `Ignore`, and `Unit` actions;
+- exact-pattern precedence, state-threaded argument parsing, inclusive
+  `parse_array` bounds, argv-style `parse_cmdline`, and structured errors;
+- `longopt` and `longopt_int`, including invalid-integer diagnostics.
+
+OCaml's mutable refs and exception-based callbacks become explicit caller
+state and `Except CmdError`. A standalone executable smoke test covers mixed
+flags, regex matching, grouped alternatives, strict unknown-argument
+handling, and invalid integer arguments. The module remains outside
+`LCC.lean` until the driver integration wave is coordinated.

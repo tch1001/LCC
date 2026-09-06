@@ -79,7 +79,7 @@ structure Node : Type where
   /-- number of defs and uses -/
   accesses : Int
   /-- estimated cost of spilling -/
-  spillcost : Float
+  spillcost : _root_.Float
   /-- all nodes it interferes with -/
   adjlist : List NodeId
   /-- number of adjacent nodes -/
@@ -330,7 +330,7 @@ def remove_reserved (l : List mreg) : List mreg := l
 def max_int : Int := 4611686018427387903
 
 /-- OCaml `infinity`. -/
-def infinity : Float := 1.0 / 0.0
+def infinity : _root_.Float := 1.0 / 0.0
 
 /-! ## Initialize and return an empty graph -/
 
@@ -385,8 +385,8 @@ def init (costs : reg → var_stats) : graph :=
 /-! ## Create nodes corresponding to XTL variables -/
 
 /-- `IRC.weightedSpillCost`. -/
-def weightedSpillCost (st : var_stats) : Float :=
-  if st.cost < max_int then Float.ofInt st.cost else infinity
+def weightedSpillCost (st : var_stats) : _root_.Float :=
+  if st.cost < max_int then _root_.Float.ofInt st.cost else infinity
 
 /-- Allocate a node; returns its index (= `ident`). -/
 def pushNode (mk : Nat → Node) : IRCM NodeId :=
@@ -767,9 +767,9 @@ def selectSpill : IRCM NodeId := do
   let g ← get
   -- Find a spillable node of minimal cost
   let (n, _cost) ← DLinkNode.fold
-    (fun n (best : NodeId × Float) => do
+    (fun n (best : NodeId × _root_.Float) => do
       let N ← getNode n
-      let deg := Float.ofInt N.degree
+      let deg := _root_.Float.ofInt N.degree
       let deg2 := deg * deg
       -- if n.spillcost /. deg2 <= best_cost
       if N.spillcost ≤ best.2 * deg2
@@ -833,10 +833,9 @@ def find_reg (conflicts : Regset) (regclass : Nat) : IRCM (Option loc) := do
   let preferred_reg := g.preferred_registers.getD regclass #[]
   let remaining_reg := g.remaining_registers.getD regclass #[]
   let start := g.start_points.getD regclass 0
+  let newStart : Nat := if start + 1 < preferred_reg.size then start + 1 else 0
   let bump : IRCM Unit :=
-    modify fun g =>
-      { g with start_points := g.start_points.setD regclass
-          (if start + 1 < preferred_reg.size then start + 1 else 0) }
+    modify fun g => { g with start_points := g.start_points.setIfInBounds regclass newStart }
   match find preferred_reg start preferred_reg.size with
   | some l => bump; return some l
   | none =>

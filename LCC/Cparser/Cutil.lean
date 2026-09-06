@@ -923,4 +923,96 @@ end
 
 def default_init (env : Env.t) (t : typ) : Option init := defaultInitFuel 256 env t
 
+/-! ## `combine_types` (OCaml `Cutil.combine_types`)
+
+Added for `Elab` (which needs the combined type, not just the Boolean
+`compatible_types`).  A faithful port of the OCaml function: `Incompat`
+becomes `none`.  Recursion is fuel-bounded like the rest of this file. -/
+
+private def combAttr (m : attr_handling) (a1 a2 : attributes) : Option attributes :=
+  if a1 == a2 then some a2 else
+  match m with
+  | .AttrCompat =>
+      let (a1std, a1other) := a1.partition attrIsStandard
+      let (a2std, a2other) := a2.partition attrIsStandard
+      if a1std == a2std then some (add_attributes a1std (add_attributes a1other a2other))
+      else none
+  | .AttrIgnoreTop | .AttrIgnoreAll => some (add_attributes a1 a2)
+
+private def combArraySize : Option Int → Option Int → Option (Option Int)
+  | none, sz2 => some sz2
+  | sz1, none => some sz1
+  | some n1, some n2 => if n1 == n2 then some (some n2) else none
+
+/-- OCaml inner `comp_conv`: an unprototyped declaration is only compatible
+    with a prototype whose parameters are unaffected by default argument
+    promotion. -/
+private def combConv (env : Env.t) (p : ident × typ) : Bool :=
+  match unroll env p.2 with
+  | .TInt k _ =>
+      match k with
+      | .IBool | .IChar | .ISChar | .IUChar | .IShort | .IUShort => false
+      | _ => true
+  | .TFloat .FFloat _ => false
+  | _ => true
+
+private def combineFuel : Nat → attr_handling → Env.t → typ → typ → Option typ
+  | 0, _, _, _, _ => none
+  | fuel + 1, m, env, t1, t2 =>
+      match t1, t2 with
+      | .TVoid a1, .TVoid a2 => (combAttr m a1 a2).map .TVoid
+      | .TInt ik1 a1, .TInt ik2 a2 =>
+          if ik1 == ik2 then (combAttr m a1 a2).map (.TInt ik2) else none
+      | .TFloat fk1 a1, .TFloat fk2 a2 =>
+          if fk1 == fk2 then (combAttr m a1 a2).map (.TFloat fk2) else none
+      | .TPtr ty1 a1, .TPtr ty2 a2 => do
+          let m' := if m == .AttrIgnoreTop then .AttrCompat else m
+          let ty ← combineFuel fuel m' env ty1 ty2
+          let a ← combAttr m a1 a2
+          return .TPtr ty a
+      | .TArray ty1 sz1 a1, .TArray ty2 sz2 a2 => do
+          let ty ← combineFuel fuel m env ty1 ty2
+          let sz ← combArraySize sz1 sz2
+          let a ← combAttr m a1 a2
+          return .TArray ty sz a
+      | .TFun ty1 params1 vararg1 a1, .TFun ty2 params2 vararg2 a2 => do
+          let pv : Option (Option (List (ident × typ)) × Bool) :=
+            match params1, params2 with
+            | none, none => some (none, false)
+            | none, some l2 => if l2.all (combConv env) then some (params2, vararg2) else none
+            | some l1, none => if l1.all (combConv env) then some (params1, vararg1) else none
+            | some l1, some l2 =>
+                if l1.length != l2.length then none
+                else if vararg1 != vararg2 then none
+                else
+                  let ps : Option (List (ident × typ)) :=
+                    (List.zip l1 l2).mapM fun ((_, ty1), (id2, ty2)) =>
+                      (combineFuel fuel .AttrIgnoreTop env ty1 ty2).map fun ty => (id2, ty)
+                  ps.map fun ps => (some ps, vararg2)
+          let (params, vararg) ← pv
+          let m' := if m == .AttrIgnoreTop then .AttrCompat else m
+          let ty ← combineFuel fuel m' env ty1 ty2
+          let a ← combAttr m a1 a2
+          return .TFun ty params vararg a
+      | .TNamed _ _, _ => combineFuel fuel m env (unroll env t1) t2
+      | _, .TNamed _ _ => combineFuel fuel m env t1 (unroll env t2)
+      | .TStruct s1 a1, .TStruct s2 a2 =>
+          if s1 == s2 then (combAttr m a1 a2).map (.TStruct s2) else none
+      | .TUnion s1 a1, .TUnion s2 a2 =>
+          if s1 == s2 then (combAttr m a1 a2).map (.TUnion s2) else none
+      | .TEnum s1 a1, .TEnum s2 a2 =>
+          if s1 == s2 then (combAttr m a1 a2).map (.TEnum s2) else none
+      | .TEnum s a1, .TInt ik a2 =>
+          if ik == enum_ikind then (combAttr m a1 a2).map (.TEnum s) else none
+      | .TInt ik a2, .TEnum s a1 =>
+          if ik == enum_ikind then (combAttr m a1 a2).map (.TEnum s) else none
+      | _, _ => none
+
+/-- OCaml `Cutil.combine_types mode env t1 t2`: check that `t1` and `t2`
+    are compatible and produce a type that combines the information in
+    both (e.g. the prototype of a prototyped declaration is kept when
+    combined with an unprototyped one).  `none` ↔ OCaml `Incompat`. -/
+def combine_types (mode : attr_handling) (env : Env.t) (t1 t2 : typ) : Option typ :=
+  combineFuel 256 mode env t1 t2
+
 end LCC.Cparser.Cutil

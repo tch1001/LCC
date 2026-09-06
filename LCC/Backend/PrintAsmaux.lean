@@ -26,58 +26,28 @@
 -/
 import LCC.X86.Asm
 import LCC.Common.Memdata
+import LCC.Common.Sections
 
 namespace LCC
 namespace PrintAsmaux
 
-/-! ### Sections — to be unified with LCC.Common.Sections
+/-! ### Sections (shared with `LCC.Common.Sections`)
 
-A sibling port of `common/Sections.ml` produces `LCC.Common.Sections`; this
-file must not import it, so the two types the printer needs are declared
-here with the OCaml constructor names.  Once unified, replace these with
-`abbrev`s to the shared definitions. -/
+The section types are those of the `common/Sections.ml` port; the OCaml
+constructor names are unchanged, so `Section_text`, `Section_data Init`, ...
+read exactly as in the printers. -/
 
 /-- `Sections.initialized`. -/
-inductive Initialized : Type where
-  | Uninit       -- uninitialized data area
-  | Init         -- initialized with fixed, non-relocatable data
-  | Init_reloc   -- initialized with relocatable data (symbol addresses)
-  deriving DecidableEq, Repr
+abbrev Initialized := Sections.Initialized
 
 /-- `Sections.section_name`. -/
-inductive SectionName : Type where
-  | Section_text
-  | Section_data (i : Initialized)
-  | Section_small_data (i : Initialized)
-  | Section_const (i : Initialized)
-  | Section_small_const (i : Initialized)
-  | Section_string (sz : Nat)   -- character size; zero if unknown
-  | Section_literal (sz : Nat)  -- literal size; zero if unknown
-  | Section_jumptable
-  | Section_user (name : String) (writable : Bool) (executable : Bool)
-  | Section_debug_abbrev
-  | Section_debug_info (s : Option String)
-  | Section_debug_loc
-  | Section_debug_line (s : Option String)
-  | Section_debug_ranges
-  | Section_debug_str
-  | Section_ais_annotation
-  deriving DecidableEq, Repr
-
-/-- `Sections.with_size`. -/
-def SectionName.with_size (sz : Nat) : SectionName → SectionName
-  | .Section_string _ => .Section_string sz
-  | .Section_literal _ => .Section_literal sz
-  | sec => sec
+abbrev SectionName := Sections.SectionName
 
 /-! ### Printer configuration (replaces CompCert's global tables) -/
 
-/-- `C2C.atom_literal`'s result type (`String_literal` matters for `.ascii`). -/
-inductive AtomLiteral : Type where
-  | No_literal
-  | String_literal
-  | Wide_string_literal
-  deriving DecidableEq, Repr
+/-- `C2C.atom_literal`'s result type (`String_literal` matters for `.ascii`);
+    shared with the `C2C` port in `LCC.Common.Sections`. -/
+abbrev AtomLiteral := C2C.LiteralStatus
 
 /-- The oracles the OCaml printer reads from global mutable tables.  Every
     field defaults to what a fresh `ccomp` run would answer for an atom

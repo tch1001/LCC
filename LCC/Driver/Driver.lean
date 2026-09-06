@@ -1,0 +1,487 @@
+/-
+  LCC — Lean C Compiler
+  Port of the pure command-line and input-dispatch layer of
+  `driver/Driver.ml`.
+
+  CompCert's executable driver stores options, deferred actions, and counters
+  in process-global refs.  This Lean port gathers them in `State`, composes
+  the already-ported frontend/assembler/linker option specifications, and
+  produces an explicit `CompilationPlan`.  External process execution and the
+  still-integration-dependent C-to-assembly callback remain separate IO/runtime
+  layers.
+-/
+import LCC.Driver.Clflags
+import LCC.Driver.CommonOptions
+import LCC.Driver.Configuration
+import LCC.Driver.Driveraux
+import LCC.Driver.Frontend
+import LCC.Driver.Assembler
+import LCC.Driver.Linker
+import LCC.Driver.DebugInit
+import LCC.Driver.Version
+import LCC.Lib.Commandline
+import LCC.Cparser.Diagnostics
+
+namespace LCC.Driver
+
+open LCC
+open LCC.Commandline
+open LCC.CommonOptions
+open LCC.Cparser
+
+/-! ## Driver state and input actions -/
+
+def tool_name : String := "C verified compiler"
+
+inductive InputKind : Type where
+  | c
+  | preprocessedC
+  | asm
+  | preprocessedAsm
+  | header
+  deriving Repr, DecidableEq, Inhabited
+
+structure InputAction : Type where
+  kind : InputKind
+  filename : String
+  deriving Repr, DecidableEq, Inhabited
+
+inductive InterpreterMode : Type where
+  | First
+  | Random
+  | All
+  deriving Repr, DecidableEq, Inhabited
+
+structure State : Type where
+  common : CommonOptions.State := {}
+  linker : Driveraux.ActionState := {}
+  pending : List InputAction := []
+  numSourceFiles : Nat := 0
+  numInputFiles : Nat := 0
+  helpRequested : Bool := false
+  dumpMnemonics : Option String := none
+  sdumpSuffix : String := ".json"
+  sdumpFolder : Option String := none
+  interpreterTrace : Nat := 1
+  interpreterMode : InterpreterMode := .First
+  deriving Inhabited
+
+def defaultState : State := {}
+
+private def updateCommon (f : CommonOptions.State → CommonOptions.State)
+    (s : State) : State :=
+  { s with common := f s.common }
+
+private def liftCommonAction : action CommonOptions.State → action State
+  | .Set f => .Set (updateCommon f)
+  | .Unset f => .Unset (updateCommon f)
+  | .Self f => .Self fun text s => updateCommon (f text) s
+  | .String f => .String fun value s => updateCommon (f value) s
+  | .Integer f => .Integer fun value s => updateCommon (f value) s
+  | .SelfResult f => .SelfResult fun text s =>
+      match f text s.common with
+      | .ok s' => .ok (updateCommon (fun _ => s') s)
+      | .error e => .error e
+  | .Ignore => .Ignore
+  | .Unit f => .Unit (updateCommon f)
+
+private def liftCommonSpec (spec : List (pattern × action CommonOptions.State)) :
+    List (pattern × action State) :=
+  spec.map fun (p, a) => (p, liftCommonAction a)
+
+private def assemblerView (s : State) : Assembler.State :=
+  { flags := s.common.flags
+    gnuToolchain := Configuration.defaultConfig.gnuToolchain }
+
+private def updateAssembler (f : Assembler.State → Assembler.State) (s : State) : State :=
+  let a := f (assemblerView s)
+  { s with common := { s.common with flags := a.flags } }
+
+private def liftAssemblerAction : action Assembler.State → action State
+  | .Set f => .Set (updateAssembler f)
+  | .Unset f => .Unset (updateAssembler f)
+  | .Self f => .Self fun text s => updateAssembler (f text) s
+  | .String f => .String fun value s => updateAssembler (f value) s
+  | .Integer f => .Integer fun value s => updateAssembler (f value) s
+  | .SelfResult f => .SelfResult fun text s =>
+      match f text (assemblerView s) with
+      | .ok s' => .ok (updateAssembler (fun _ => s') s)
+      | .error e => .error e
+  | .Ignore => .Ignore
+  | .Unit f => .Unit (updateAssembler f)
+
+private def liftAssemblerSpec (spec : List (pattern × action Assembler.State)) :
+    List (pattern × action State) :=
+  spec.map fun (p, a) => (p, liftAssemblerAction a)
+
+private def updateLinker (f : Driveraux.ActionState → Driveraux.ActionState)
+    (s : State) : State :=
+  { s with linker := f s.linker }
+
+private def liftLinkerAction : action Driveraux.ActionState → action State
+  | .Set f => .Set (updateLinker f)
+  | .Unset f => .Unset (updateLinker f)
+  | .Self f => .Self fun text s => updateLinker (f text) s
+  | .String f => .String fun value s => updateLinker (f value) s
+  | .Integer f => .Integer fun value s => updateLinker (f value) s
+  | .SelfResult f => .SelfResult fun text s =>
+      match f text s.linker with
+      | .ok s' => .ok (updateLinker (fun _ => s') s)
+      | .error e => .error e
+  | .Ignore => .Ignore
+  | .Unit f => .Unit (updateLinker f)
+
+private def liftLinkerSpec (spec : List (pattern × action Driveraux.ActionState)) :
+    List (pattern × action State) :=
+  spec.map fun (p, a) => (p, liftLinkerAction a)
+
+/-! ## Diagnostics and common driver mutations -/
+
+private def runDiag (d : Diagnostics.Diag α) (state : Diagnostics.DiagState) :
+    Diagnostics.DiagState :=
+  match Diagnostics.Diag.run d state with
+  | .ok (_, state') => state'
+  | .error abort => abort.state
+
+private def processDiagnosticOption (argument : String) (s : State) :
+    Except CmdError State :=
+  let diagnostics := runDiag (Diagnostics.process_option argument) s.common.diagnostics
+  .ok { s with common := { s.common with diagnostics := diagnostics } }
+
+private def diagnosticActions : List (pattern × action State) :=
+  [ (.Exact "-Wfatal-errors", .SelfResult processDiagnosticOption)
+  , (.Exact "-fdiagnostics-color", .SelfResult processDiagnosticOption)
+  , (.Exact "-fno-diagnostics-color", .SelfResult processDiagnosticOption)
+  , (.Exact "-Werror", .SelfResult processDiagnosticOption)
+  , (.Exact "-Wall", .SelfResult processDiagnosticOption)
+  , (.Exact "-w", .SelfResult processDiagnosticOption)
+  , (.Exact "-fdiagnostics-show-option", .SelfResult processDiagnosticOption)
+  , (.Exact "-fno-diagnostics-show-option", .SelfResult processDiagnosticOption)
+  , (.Prefix "-fmax-errors=", .SelfResult processDiagnosticOption)
+  , (.Prefix "-fdiagnostics-format=", .SelfResult processDiagnosticOption)
+  , (.Prefix "-Werror=", .SelfResult processDiagnosticOption)
+  , (.Prefix "-Wno-error=", .SelfResult processDiagnosticOption)
+  , (.Prefix "-Wno-", .SelfResult processDiagnosticOption)
+  , (.Prefix "-W", .SelfResult processDiagnosticOption) ]
+
+private def setFlag (f : Clflags → Clflags) (s : State) : State :=
+  updateCommon (fun c => { c with flags := f c.flags }) s
+
+private def liftFlagsAction : action Clflags → action State
+  | .Set f => .Set (setFlag f)
+  | .Unset f => .Unset (setFlag f)
+  | .Self f => .Self fun text s => setFlag (f text) s
+  | .String f => .String fun value s => setFlag (f value) s
+  | .Integer f => .Integer fun value s => setFlag (f value) s
+  | .SelfResult f => .SelfResult fun text s =>
+      match f text s.common.flags with
+      | .ok flags => .ok (setFlag (fun _ => flags) s)
+      | .error e => .error e
+  | .Ignore => .Ignore
+  | .Unit f => .Unit (setFlag f)
+
+private def liftFlagsSpec (spec : List (pattern × action Clflags)) :
+    List (pattern × action State) :=
+  spec.map fun (p, a) => (p, liftFlagsAction a)
+
+private def setBool (f : Bool → Clflags → Clflags) (value : Bool) : State → State :=
+  setFlag (f value)
+
+private def fOpt (name : String) (f : Bool → Clflags → Clflags) :
+    List (pattern × action State) :=
+  [ (.Exact ("-f" ++ name), .Set (setBool f true))
+  , (.Exact ("-fno-" ++ name), .Set (setBool f false)) ]
+
+private def setPic (value : Bool) (s : State) : State :=
+  if Configuration.defaultConfig.picSupported then
+    setBool (fun x flags => { flags with option_fpic := x }) value s
+  else s
+
+private def setPie (value : Bool) (s : State) : State :=
+  if Configuration.defaultConfig.picSupported then
+    setBool (fun x flags => { flags with option_fpie := x }) value s
+  else s
+
+private def unsetPic (s : State) : State :=
+  setBool (fun x flags => { flags with option_fpic := x }) false s
+
+private def unsetPie (s : State) : State :=
+  setBool (fun x flags => { flags with option_fpie := x }) false s
+
+private def alignmentError (_optionName value : String) (s : State) : State :=
+  let diagnostics := runDiag
+    (Diagnostics.error Diagnostics.no_loc
+      s!"requested alignment {value} is not a power of 2") s.common.diagnostics
+  { s with common := { s.common with diagnostics := diagnostics } }
+
+private def isPowerOfTwo (n : Int) : Bool :=
+  n > 0 && n.toNat &&& (n.toNat - 1) == 0
+
+private def setFunctionAlignment (n : Int) (s : State) : State :=
+  if isPowerOfTwo n then
+    setFlag (fun flags => { flags with option_falignfunctions := some n.toNat }) s
+  else alignmentError "-falign-functions" (toString n) s
+
+private def setBranchAlignment (n : Int) (s : State) : State :=
+  if isPowerOfTwo n then
+    setFlag (fun flags => { flags with option_falignbranchtargets := n.toNat }) s
+  else alignmentError "-falign-branch-targets" (toString n) s
+
+private def setConditionalAlignment (n : Int) (s : State) : State :=
+  if isPowerOfTwo n then
+    setFlag (fun flags => { flags with option_faligncondbranchs := n.toNat }) s
+  else alignmentError "-falign-cond-branches" (toString n) s
+
+private def setAllOptimizations (value : Bool) (s : State) : State :=
+  setFlag (fun flags =>
+    { flags with
+      option_ftailcalls := value
+      option_fifconversion := value
+      option_fconstprop := value
+      option_fcse := value
+      option_fredundancy := value
+      option_finline := value
+      option_finline_functions_called_once := value }) s
+
+private def setLanguageFlags (value : Bool) (s : State) : State :=
+  updateCommon (fun c =>
+    { c with flags :=
+      { c.flags with
+        option_flongdouble := value
+        option_fstruct_passing := value
+        option_fvararg_calls := value
+        option_funprototyped := value
+        option_fpacked_structs := value
+        option_finline_asm := value
+        option_funstructured_switch := value } }) s
+
+private def setMain (name : String) (s : State) :=
+  setFlag (fun flags => { flags with main_function_name := name }) s
+
+/-! ## Input and linker action recording -/
+
+private def pushInput (kind : InputKind) (filename : String) (s : State) : State :=
+  { s with
+    pending := { kind, filename } :: s.pending
+    numSourceFiles := s.numSourceFiles + 1
+    numInputFiles := s.numInputFiles + 1 }
+
+private def pushLinkerInput (filename : String) (s : State) : State :=
+  { s with
+    linker := Driveraux.push_linker_arg filename s.linker
+    numInputFiles := s.numInputFiles + 1 }
+
+private def pushSdumpFolder (folder : String) (s : State) : State :=
+  { s with sdumpFolder := some folder }
+
+private def addToolchainOption (value : String) (s : State) : State :=
+  { s with
+    common :=
+      { s.common with
+        flags :=
+          { s.common.flags with
+            prepro_options := value :: "-t" :: s.common.flags.prepro_options
+            assembler_options := value :: "-t" :: s.common.flags.assembler_options } }
+    linker := Driveraux.push_linker_arg value
+      (Driveraux.push_linker_arg "-t" s.linker) }
+
+private def targetActions (config : Configuration.Config) : List (pattern × action State) :=
+  if config.gnuToolchain then []
+  else [(.Exact "-t", .String addToolchainOption)]
+
+private def inputActions : List (pattern × action State) :=
+  [ (.Suffix ".c", .Self (pushInput .c))
+  , (.Suffix ".i", .Self (pushInput .preprocessedC))
+  , (.Suffix ".p", .Self (pushInput .preprocessedC))
+  , (.Suffix ".s", .Self (pushInput .asm))
+  , (.Suffix ".S", .Self (pushInput .preprocessedAsm))
+  , (.Suffix ".sx", .Self (pushInput .preprocessedAsm))
+  , (.Suffix ".h", .Self (pushInput .header))
+  , (.Suffix ".o", .Self pushLinkerInput)
+  , (.Suffix ".a", .Self pushLinkerInput)
+  , (.Regexp ".*\\.o\\.", .Self pushLinkerInput)
+  , (.Suffix ".so", .Self pushLinkerInput) ]
+
+/-! ## Full driver specification -/
+
+private def driverSpecificActions : List (pattern × action State) :=
+  [ (.Exact "-help", .Unit fun s => { s with helpRequested := true })
+  , (.Exact "--help", .Unit fun s => { s with helpRequested := true })
+  , (.Exact "-c", .Set (setBool (fun x f => { f with option_c := x }) true))
+  , (.Exact "-E", .Set (setBool (fun x f => { f with option_E := x }) true))
+  , (.Exact "-S", .Set (setBool (fun x f => { f with option_S := x }) true))
+  , (.Exact "-o", .String fun value s => setFlag (fun f => { f with option_o := some value }) s)
+  , (.Prefix "-o", .Self fun argument s =>
+      setFlag (fun f => { f with option_o := some (argument.drop 2).toString }) s)
+  , (.Exact "-O0", .Unit (setAllOptimizations false))
+  , (.Exact "-O", .Unit (setAllOptimizations true))
+  , (.Regexp "-O[123]$", .Unit (setAllOptimizations true))
+  , (.Exact "-Os", .Set (setBool (fun x f => { f with option_Osize := x }) true))
+  , (.Exact "-Obranchless", .Set (setBool (fun x f => { f with option_Obranchless := x }) true))
+  , (.Exact "-ffloat-const-prop", .Integer fun n s =>
+      setFlag (fun f => { f with option_ffloatconstprop := n.toNat }) s)
+  , (.Exact "-fsmall-data", .Integer fun n s =>
+      setFlag (fun f => { f with option_small_data := n.toNat }) s)
+  , (.Exact "-fsmall-const", .Integer fun n s =>
+      setFlag (fun f => { f with option_small_const := n.toNat }) s)
+  , (.Exact "-falign-functions", .Integer setFunctionAlignment)
+  , (.Exact "-falign-branch-targets", .Integer setBranchAlignment)
+  , (.Exact "-falign-cond-branches", .Integer setConditionalAlignment)
+  , (.Exact "-fpic", .Unit (setPic true))
+  , (.Exact "-fPIC", .Unit (setPic true))
+  , (.Exact "-fno-pic", .Unit unsetPic)
+  , (.Exact "-fno-PIC", .Unit unsetPic)
+  , (.Exact "-fpie", .Unit (setPie true))
+  , (.Exact "-fPIE", .Unit (setPie true))
+  , (.Exact "-fno-pie", .Unit unsetPie)
+  , (.Exact "-fno-PIE", .Unit unsetPie)
+  , (.Exact "-dprepro", .Set (setBool (fun x f => { f with option_dprepro := x }) true))
+  , (.Exact "-dparse", .Set (setBool (fun x f => { f with option_dparse := x }) true))
+  , (.Exact "-dc", .Set (setBool (fun x f => { f with option_dcmedium := x }) true))
+  , (.Exact "-dclight", .Set (setBool (fun x f => { f with option_dclight := x }) true))
+  , (.Exact "-dcminor", .Set (setBool (fun x f => { f with option_dcminor := x }) true))
+  , (.Exact "-drtl", .Set (setBool (fun x f => { f with option_drtl := x }) true))
+  , (.Exact "-dltl", .Set (setBool (fun x f => { f with option_dltl := x }) true))
+  , (.Exact "-dalloctrace", .Set (setBool (fun x f => { f with option_dalloctrace := x }) true))
+  , (.Exact "-dmach", .Set (setBool (fun x f => { f with option_dmach := x }) true))
+  , (.Exact "-dasm", .Set (setBool (fun x f => { f with option_dasm := x }) true))
+  , (.Exact "-dall", .Unit fun s =>
+      setFlag (fun f =>
+        { f with
+          option_dprepro := true
+          option_dparse := true
+          option_dcmedium := true
+          option_dclight := true
+          option_dcminor := true
+          option_drtl := true
+          option_dltl := true
+          option_dalloctrace := true
+          option_dmach := true
+          option_dasm := true }) s)
+  , (.Exact "-sdump", .Set (setBool (fun x f => { f with option_sdump := x }) true))
+  , (.Exact "-sdump-suffix", .String fun value s =>
+      { setFlag (fun f => { f with option_sdump := true }) s with sdumpSuffix := value })
+  , (.Exact "-sdump-folder", .String fun value s => pushSdumpFolder value s)
+  , (.Exact "-interp", .Set (setBool (fun x f => { f with option_interp := x }) true))
+  , (.Exact "-quiet", .Unit fun s => { s with interpreterTrace := 0 })
+  , (.Exact "-trace", .Unit fun s => { s with interpreterTrace := 2 })
+  , (.Exact "-random", .Unit fun s => { s with interpreterMode := .Random })
+  , (.Exact "-all", .Unit fun s => { s with interpreterMode := .All })
+  , (.Exact "-main", .String setMain)
+  , (.Prefix "-", .SelfResult fun argument _ =>
+      .error (.invalid s!"Unknown option `{argument}'")) ] ++
+  fOpt "common" (fun value f => { f with option_fcommon := value }) ++
+  fOpt "tailcalls" (fun value f => { f with option_ftailcalls := value }) ++
+  fOpt "if-conversion" (fun value f => { f with option_fifconversion := value }) ++
+  fOpt "const-prop" (fun value f => { f with option_fconstprop := value }) ++
+  fOpt "cse" (fun value f => { f with option_fcse := value }) ++
+  fOpt "redundancy" (fun value f => { f with option_fredundancy := value }) ++
+  fOpt "inline" (fun value f => { f with option_finline := value }) ++
+  fOpt "inline-functions-called-once"
+    (fun value f => { f with option_finline_functions_called_once := value }) ++
+  fOpt "fpu" (fun value f => { f with option_ffpu := value })
+
+def actions (config : Configuration.Config := Configuration.defaultConfig) :
+    List (pattern × action State) :=
+  liftCommonSpec (version_options tool_name) ++
+  liftCommonSpec (CommonOptions.general_options ++ CommonOptions.language_support_options) ++
+  liftCommonSpec (Frontend.prepro_actions_for config) ++
+  liftAssemblerSpec (Assembler.assembler_actions_for config.gnuToolchain) ++
+  liftLinkerSpec (Linker.linker_actions_for config) ++
+  liftFlagsSpec (DebugInit.debugging_actions_for config.gnuToolchain) ++
+  diagnosticActions ++ targetActions config ++
+  (if Version.buildnr != "" then
+    [(.Exact "-dump-mnemonics", .String fun value s =>
+      { s with dumpMnemonics := some value })]
+   else []) ++
+  driverSpecificActions ++ inputActions
+
+/-! ## Parsing and validation -/
+
+def parse (argv : List String) (config : Configuration.Config := Configuration.defaultConfig)
+    (state : State := {}) : Except CmdError State :=
+  Commandline.parse_cmdline (actions config) argv state
+
+def parseArray (argv : Array String) (config : Configuration.Config := Configuration.defaultConfig)
+    (state : State := {}) : Except CmdError State :=
+  parse argv.toList config state
+
+def nolink (flags : Clflags) : Bool :=
+  flags.option_c || flags.option_S || flags.option_E || flags.option_interp
+
+inductive ObjectTarget : Type where
+  | named (filename : String)
+  | temporary
+  deriving Repr, DecidableEq, Inhabited
+
+def object_filename (s : State) (source : String) : ObjectTarget :=
+  if nolink s.common.flags then
+    .named (Driveraux.output_filename s.common.flags s.common.flags.option_c source ".o")
+  else .temporary
+
+def planned_inputs (s : State) : List InputAction := s.pending.reverse
+
+def linker_arguments (s : State) : List String := Driveraux.perform_actions s.linker
+
+def validate (s : State) : Except CmdError State :=
+  if s.numInputFiles = 0 then
+    .error (.invalid "no input file")
+  else if !s.common.flags.option_E &&
+      s.pending.any (·.kind == .header) then
+    let filename := s.pending.find? (·.kind == .header) |>.map (·.filename) |>.getD ""
+    .error (.invalid s!"input file {filename} ignored (not in -E mode)")
+  else if nolink s.common.flags && s.common.flags.option_o.isSome && s.numSourceFiles ≥ 2 then
+    .error (.invalid "ambiguous '-o' option (multiple source files)")
+  else if !s.common.flags.option_interp && s.common.flags.main_function_name != "main" then
+    .error (.invalid "option '-main' requires option '-interp'")
+  else .ok s
+
+def parseAndValidate (argv : List String)
+    (config : Configuration.Config := Configuration.defaultConfig)
+    (state : State := {}) : Except CmdError State := do
+  validate (← parse argv config state)
+
+def usage_string (config : Configuration.Config := Configuration.defaultConfig) : String :=
+  CommonOptions.version_string tool_name ++
+  "Usage: ccomp [options] <source files>\n" ++
+  "Recognized source files: .c .i .p .s .S .sx .o .a .h\n" ++
+  "  -c             Compile to object file only\n" ++
+  "  -E             Preprocess only\n" ++
+  "  -S             Compile to assembler only\n" ++
+  "  -o <file>      Generate output in <file>\n" ++
+  Frontend.prepro_help config ++
+  CommonOptions.language_support_help ++
+  DebugInit.debugging_help config.gnuToolchain ++
+  Assembler.assembler_help ++
+  Linker.linker_help config ++
+  CommonOptions.general_help ++
+  Diagnostics.warning_help
+
+/-! ## Focused source-compatible contracts -/
+
+private def parsed : State :=
+  match parse ["ccomp", "-O0", "-I", "inc", "-c", "-o", "out.o", "unit.c"] with
+  | .ok state => state
+  | .error _ => {}
+
+#guard parsed.common.flags.option_ftailcalls == false
+#guard parsed.common.flags.prepro_options == ["inc", "-I"]
+#guard parsed.common.flags.option_c == true
+#guard parsed.common.flags.option_o == some "out.o"
+#guard planned_inputs parsed == [{ kind := .c, filename := "unit.c" }]
+#guard object_filename parsed "unit.c" == .named "out.o"
+#guard nolink parsed.common.flags == true
+#guard match parse ["ccomp", "-g2", "unit.c"] with
+  | .ok s => s.common.flags.option_g && s.common.flags.option_gdepth == 2
+  | .error _ => false
+#guard usage_string.contains "-gdwarf-3"
+#guard match parseAndValidate ["ccomp", "header.h"] with
+  | .ok _ => false
+  | .error _ => true
+#guard match parse ["ccomp", "-t", "tof", "unit.c"]
+    { Configuration.defaultConfig with gnuToolchain := false } with
+  | .ok s => s.common.flags.prepro_options == ["tof", "-t"] &&
+      linker_arguments s == ["-t", "tof"]
+  | .error _ => false
+
+end LCC.Driver
