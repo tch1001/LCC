@@ -16,3 +16,16 @@ parsing the argv range, matching CompCert's command-line entry path. An
 executable smoke test covers nested files, quoting round trips, cycle errors,
 and expanded command-line parsing. These support modules remain outside
 `LCC.lean` until driver integration is coordinated with the parallel wave.
+
+The response-file implementation is now total as well. GNU scanning uses
+explicit input-length fuel, and `@file` expansion is an iterative worklist:
+each pending argument carries its current response-file ancestry, preserving
+CompCert's branch-local cycle detection and left-to-right expansion order
+without a fixed nesting limit. File errors and cycle errors remain reported
+through the existing typed `Except` boundary.
+
+Checked with:
+
+```text
+lake env lean -DwarningAsError=true LCC/Lib/Responsefile.lean
+```

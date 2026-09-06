@@ -1310,3 +1310,12 @@ whitespace, quote, and escape behavior while using explicit fuel for
 double-quoted reprocessing and top-level suffix traversal.  Strict compilation
 passes, with the parallel agent's frontend, driver, allocator, and shared
 printer files untouched.
+
+### Continuation checkpoint 65 (2026-09-07)
+
+`LCC.Responsefile` no longer relies on partial recursion. GNU response-file
+lexing uses explicit fuel, while recursive `@file` expansion is implemented as
+an iterative worklist carrying per-branch ancestry. Expansion order,
+cycle-detection scope, quoting helpers, and typed IO errors are preserved;
+strict compilation and the full build pass without touching the parallel
+agent's frontend, driver, allocator, or shared-printer files.
