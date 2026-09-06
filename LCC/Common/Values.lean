@@ -112,19 +112,19 @@ theorem neg_involutive (x : Ptrofs) : neg (neg x) = x := I64.neg_involutive x
 theorem sub_add_opp (x y : Ptrofs) : sub x y = add x (neg y) :=
   I64.sub_add_opp x y
 
-/-- `Ptrofs.sub_add_l` (cf. `I32.sub_add_l`; not yet in `I64`). -/
+/-- `Ptrofs.sub_add_l` (cf. `I64.sub_add_l`). -/
 theorem sub_add_l (x y z : Ptrofs) : sub (add x y) z = add (sub x z) y := by
   show x + y - z = x - z + y
   rw [BitVec.sub_eq_add_neg, BitVec.sub_eq_add_neg, BitVec.add_assoc,
     BitVec.add_comm y (-z), ← BitVec.add_assoc]
 
-/-- `Ptrofs.sub_add_r` (cf. `I32.sub_add_r`; not yet in `I64`). -/
+/-- `Ptrofs.sub_add_r` (cf. `I64.sub_add_r`). -/
 theorem sub_add_r (x y z : Ptrofs) : sub x (add y z) = add (sub x z) (neg y) := by
   show x - (y + z) = x - z + -y
   rw [BitVec.sub_eq_add_neg, BitVec.neg_add, BitVec.sub_eq_add_neg,
     BitVec.sub_eq_add_neg, BitVec.add_comm (-y) (-z), ← BitVec.add_assoc]
 
-/-- `Ptrofs.sub_shifted` (cf. `I32.sub_shifted`; not yet in `I64`). -/
+/-- `Ptrofs.sub_shifted` (cf. `I64.sub_shifted`). -/
 theorem sub_shifted (x y z : Ptrofs) : sub (add x z) (add y z) = sub x y := by
   show x + z - (y + z) = x - y
   rw [BitVec.sub_eq_iff_eq_add, ← BitVec.add_assoc, BitVec.sub_add_cancel]
@@ -1323,13 +1323,7 @@ theorem of_bool_is_bool (b : Bool) : is_bool (of_bool b) = true := by
 
 /-- Values.v `Val.norm_bool_idem`. -/
 theorem norm_bool_idem (v : Val) : norm_bool (norm_bool v) = norm_bool v := by
-  by_cases h : is_bool v = true
-  · have h1 : norm_bool v = v := by rw [norm_bool, if_pos h]
-    rw [h1]
-    exact h1
-  · have h1 : norm_bool v = Vundef := by rw [norm_bool, if_neg h]
-    rw [h1]
-    rfl
+  rcases norm_bool_cases v with A | A | A <;> rw [A] <;> decide
 
 /-- Values.v `Val.notbool_negb_1`. -/
 theorem notbool_negb_1 (b : Bool) : of_bool (!b) = notbool (of_bool b) := by

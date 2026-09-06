@@ -20,15 +20,12 @@ program is an acceptable behavior of the C source.
 
 Over 280,000 lines of Lean (47k of them the generated parser tables) and
 more than 8,000 theorem/lemma declarations, with **zero `sorry`, zero
-custom axioms, zero `native_decide`/`bv_decide`**.  Every stage is wired into
-`LCC.lean`; the top-level theorems `LCC.Compiler.transf_c_program_correct`,
-`separate_transf_c_program_correct` and
-`LCC.Complements.transf_c_program_preservation` depend only on
-`propext`, `Classical.choice`, `Quot.sound` (checked with `#print axioms`).
-The verified C parser (`cparser/Parser.v`, menhir-generated) is built and its
-`translation_unit_file_correct`/`_complete` theorems are proved; the Flocq
-real-number theory behind IEEE arithmetic (`Bplus_correct` & co.) and all of
-`lib/IEEE754_extra.v` are ported on top of Mathlib's reals.
+custom axioms, zero `native_decide`/`bv_decide`**. The repository builds as a
+single root, and the existing compiler-correctness chain and Flocq real-number
+theory are present. The full end-to-end port is still in progress: C parser
+elaboration/C2C conversion and register allocation contain explicit
+TODOs/partial definitions, and executable driver/assembler integration still
+needs completion and audit.
 
 | Lean module | CompCert source | Contents |
 |---|---|---|
@@ -108,8 +105,8 @@ not a reason.
 1. **`lib/`** — Coqlib, Maps (PTree/PMap), Integers, Floats, Iteration, Lattice, Ordered, UnionFind
 2. **`common/`** — AST, Values, Memdata, Memory, Globalenvs, Events, Smallstep, Behaviors, Determinism, Linking
 3. **One pass end-to-end** — completed for Cminorgen, RTLgen, and the backend optimization passes
-4. **Frontend** (Csem → Clight → C#minor → Cminor) and **backend** (RTL → … → Asm) passes — all currently integrated stages are complete in-tree
-5. **Driver** — executable pass composition and full `transf_c_program_correct` chain complete
+4. **Frontend** (Csem → Clight → C#minor → Cminor) and **backend** (RTL → … → Asm) passes — continue closing parser elaboration, C2C, and register-allocation gaps
+5. **Driver** — finish executable pass composition and audit the full `transf_c_program_correct` chain against the completed frontend/backend
 6. **Flocq reals + verified parser** — done (2026-08/09): Flocq's real-valued theory over Mathlib, `IEEE754_extra.v` complete, MenhirLib + the generated C parser kernel-checked
 7. Extraction analogue: LCC is *written in* Lean, so the compiler executes directly (`lake exe`) — no extraction step needed, but the unverified glue (lexer/pre-parser feeding `translation_unit_file`, assembler output) still needs building
 

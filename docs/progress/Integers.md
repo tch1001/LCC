@@ -55,6 +55,10 @@ The shift-composition pair is now proved for I32 as well:
 shifts, and `I32.shr_shl` gives the corresponding sign-extension split for
 arithmetic right shifts.
 
+The signed word reconstruction theorem `I64.ofwords_add''` is now also part
+of the shared integer bridge, exposing a signed high word plus unsigned low
+word decomposition for downstream float conversions.
+
 Verified with:
 
 ```text

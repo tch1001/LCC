@@ -833,12 +833,6 @@ theorem decode_encode_val_similar (v1 : Val) (chunk1 chunk2 : MemoryChunk)
     simp_all [decode_encode_val, Val.load_result, type_of_chunk, size_chunk,
       Archi.ptr64]
 
-/-- Idempotence of `Val.norm_bool` (helper; Values.v `Val.norm_bool_idem`
-    is stated in Values.v but not yet ported in LCC/Common/Values.lean). -/
-private theorem norm_bool_idem (v : Val) :
-    Val.norm_bool (Val.norm_bool v) = Val.norm_bool v := by
-  rcases Val.norm_bool_cases v with A | A | A <;> rw [A] <;> decide
-
 /-- `Memdata.decode_val_xtype` (`decode_val_rettype` in older CompCert). -/
 theorem decode_val_xtype (chunk : MemoryChunk) (cl : List Memval) :
     Val.has_rettype (decode_val chunk cl) (xtype_of_chunk chunk) := by
@@ -939,7 +933,7 @@ theorem decode_val_cast (chunk : MemoryChunk) (l : List Memval) :
      cases hpb : proj_bytes l with
      | some bl =>
          simp [Val.sign_ext, Val.zero_ext, I32.sign_ext_idem,
-           I32.zero_ext_idem, norm_bool_idem]
+           I32.zero_ext_idem, Val.norm_bool_idem]
      | none => rfl)
 
 /-! ## Pointers cannot be forged -/

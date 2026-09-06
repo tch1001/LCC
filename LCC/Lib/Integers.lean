@@ -4175,6 +4175,22 @@ theorem ofwords_add' (lo hi : Int32) :
     simp only [max_unsigned]
     omega
 
+/-! The signed counterpart of `ofwords_add'`, used by the float conversion
+    proofs in `Floats.v`. -/
+
+/-- `Int64.ofwords_add''`: the signed value of a 64-bit integer is obtained
+    from the signed high word and unsigned low word. -/
+theorem ofwords_add'' (l : Int64) :
+    signed l = I32.signed (hiword l) * 2 ^ 32 + I32.unsigned (loword l) := by
+  have hdec := ofwords_add' (loword l) (hiword l)
+  rw [ofwords_recompose] at hdec
+  have hL := l.isLt
+  have hH := (hiword l).isLt
+  have hl := (loword l).isLt
+  simp only [I64.unsigned, I64.signed, I32.unsigned, I32.signed,
+    BitVec.toInt_eq_toNat_cond] at *
+  split <;> split <;> omega
+
 /-- `Int64.decompose_and`: bitwise conjunction distributes over the two
     32-bit halves of an assembled word. -/
 theorem decompose_and (xh xl yh yl : Int32) :

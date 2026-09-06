@@ -54,9 +54,8 @@
   * The `cmp_of_comparison_*` family already exists in `Floats.lean` under the
     Lean-style names `cmpOfComparison_*`; CompCert-named aliases are provided
     here for search-and-replace porting.
-  * Coq's `Int64.ofwords_add''` (signed value from the two halves) is not in
-    `Integers.lean`; a private copy `Float.ofwords_add''` is proved here from
-    `I64.ofwords_add'` + `BitVec.toInt_eq_toNat_cond`.
+  * Coq's `Int64.ofwords_add''` (signed value from the two halves) is shared
+    from `Integers.lean` as `I64.ofwords_add''`.
   * `ox8000_0000_signed_unsigned` must not go through `BitVec.toNat_add`
     (`% 2^32` on `Nat`): the kernel then hits "deep recursion" when checking
     the `omega` certificate; the `Int`-level `I32.add_unsigned` +
@@ -635,18 +634,6 @@ theorem of_longu_from_words (l : Int64) :
   rw [hdec, two_pow_52, two_pow_32]
   ring
 
-/-- Coq `Int64.ofwords_add''` (Integers.v), not yet in `Integers.lean`: the
-    signed value of a 64-bit integer from its halves. -/
-private theorem ofwords_add'' (l : Int64) :
-    I64.signed l = I32.signed (I64.hiword l) * 2 ^ 32 + I32.unsigned (I64.loword l) := by
-  have hdec := I64.ofwords_add' (I64.loword l) (I64.hiword l)
-  rw [I64.ofwords_recompose] at hdec
-  have hL := l.isLt
-  have hH := (I64.hiword l).isLt
-  have hl := (I64.loword l).isLt
-  simp only [I64.unsigned, I64.signed, I32.unsigned, I32.signed, BitVec.toInt_eq_toNat_cond] at *
-  split <;> split <;> omega
-
 /-- Floats.v `Float.of_long_from_words` (Floats.v:766). -/
 theorem of_long_from_words (l : Int64) :
     of_long l =
@@ -657,7 +644,7 @@ theorem of_long_from_words (l : Int64) :
   have hl := I32.unsigned_range (I64.loword l)
   simp only [I32.min_signed, I32.max_signed] at hh
   simp only [I32.modulus] at hl
-  have hdec := ofwords_add'' l
+  have hdec := I64.ofwords_add'' l
   have p : I32.unsigned (I32.repr (2 ^ 20 + 2 ^ 31)) = 2148532224 := by
     rw [show ((2 : Int) ^ 20 + 2 ^ 31) = 2148532224 by norm_num]; decide
   rw [from_words_eq, from_words_eq', from_words_eq', p, ox8000_0000_signed_unsigned]
@@ -721,7 +708,7 @@ theorem of_long_decomp (l : Int64) :
   have hl := I32.unsigned_range (I64.loword l)
   simp only [I32.min_signed, I32.max_signed] at hh
   simp only [I32.modulus] at hl
-  have hdec := ofwords_add'' l
+  have hdec := I64.ofwords_add'' l
   unfold of_long of_int of_intu add mul
   rw [BofZ_mult _ _ _
       (Flocq.integer_representable_n 53 1024 _

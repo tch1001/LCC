@@ -1555,3 +1555,13 @@ the IEEE754 kernel proves that `BSN2B'`, `BofZ`, and `Bparse` never produce a
 NaN under the totalized computable definitions. Strict checks, focused builds,
 and the full repository build all pass across 1,818 jobs; active
 frontend/backend edits remain untouched.
+
+### Continuation checkpoint 92 (2026-09-07)
+
+The signed 64-bit word bridge `I64.ofwords_add''` is now part of the integer
+module and is reused by the real-valued float conversion proofs. The common
+value layer now exposes `Val.norm_bool_idem`, and `Memdata` uses that shared
+theorem instead of a private duplicate. README status claims were corrected to
+record the remaining parser-elaboration, C2C, register-allocation, and driver
+integration work. Strict checks and focused builds pass for all changed
+modules; the full build is the final verification step for this checkpoint.

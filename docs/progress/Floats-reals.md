@@ -294,3 +294,7 @@ The five wave-4 theorems (session B):
 ```
 
 No `sorryAx`, nothing beyond `[propext, Classical.choice, Quot.sound]`.
+
+The signed 64-bit word reconstruction bridge is now shared with the integer
+port as `I64.ofwords_add''`; `Floats_reals.lean` consumes that theorem instead
+of carrying a private duplicate proof.
