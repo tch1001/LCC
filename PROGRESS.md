@@ -1503,3 +1503,14 @@ The next clean-module batch is verified: `Int64.decompose_shl_1` and
 `shl_align`. Strict and focused checks pass; the full build is being rerun
 before commit, with the active frontend/backend integration files still
 untouched. The rerun completes successfully across all 1818 jobs.
+
+### Continuation checkpoint 87 (2026-09-07)
+
+The 64-bit decomposition coverage now includes both cross-half shift families:
+`decompose_shl_1/2` and `decompose_shru_1/2` are kernel-proved. The Flocq
+payload-level kernel also proves NaN propagation for subtraction,
+multiplication, and division on either operand. The stale float-header TODO
+for `Bparse`/`Bexact_inverse` is corrected because those definitions are
+already ported. Focused verification is complete and the full build is being
+rerun before commit; active frontend/backend edits remain untouched. The
+rerun completes successfully across all 1818 jobs.

@@ -14,8 +14,8 @@
   `ZofB_range` from lib/IEEE754_extra.v), and the `quiet_nan_64/32` payload
   normalization (`P_mod_two_p`).  Definitions only — the `*_correct` theorem
   layer is Stage 2 (docs/flocq-strategy.md §3); validation is `#guard`-based in
-  LCC/Flocq/Tests.lean.  Still TODO: `from_parsed` (`Bparse`) and
-  `exact_inverse` (`Bexact_inverse`).
+  LCC/Flocq/Tests.lean.  `from_parsed` (`Bparse`) and `exact_inverse`
+  (`Bexact_inverse`) are also ported as computable definitions.
 -/
 
 import LCC.Flocq.Binary

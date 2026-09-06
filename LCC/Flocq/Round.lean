@@ -743,6 +743,96 @@ theorem is_nan_Bplus_r (plus_nan m) (x y : BinaryFloat prec emax)
   | B754_infinity _ => simp [is_nan] at h
   | B754_finite _ _ _ _ => simp [is_nan] at h
 
+/-! The corresponding payload-level clauses for subtraction, multiplication,
+    and division.  These are the NaN branches of Flocq's `Bminus_correct`,
+    `Bmult_correct`, and `Bdiv_correct`; no real-valued correctness theorem is
+    needed because the payload-free operations already expose the structural
+    NaN cases. -/
+
+/-- Flocq `Binary.Bminus` of a NaN left operand is NaN. -/
+theorem is_nan_Bminus_l (minus_nan m) (x y : BinaryFloat prec emax)
+    (h : x.is_nan = true) : (Bminus minus_nan m x y).is_nan = true := by
+  cases x with
+  | B754_nan s pl hp =>
+    unfold Bminus
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFsub_nan_l]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bminus` of a NaN right operand is NaN. -/
+theorem is_nan_Bminus_r (minus_nan m) (x y : BinaryFloat prec emax)
+    (h : y.is_nan = true) : (Bminus minus_nan m x y).is_nan = true := by
+  cases y with
+  | B754_nan s pl hp =>
+    unfold Bminus
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFsub_nan_r]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bmult` of a NaN left operand is NaN. -/
+theorem is_nan_Bmult_l (mult_nan m) (x y : BinaryFloat prec emax)
+    (h : x.is_nan = true) : (Bmult mult_nan m x y).is_nan = true := by
+  cases x with
+  | B754_nan s pl hp =>
+    unfold Bmult
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFmul_nan_l]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bmult` of a NaN right operand is NaN. -/
+theorem is_nan_Bmult_r (mult_nan m) (x y : BinaryFloat prec emax)
+    (h : y.is_nan = true) : (Bmult mult_nan m x y).is_nan = true := by
+  cases y with
+  | B754_nan s pl hp =>
+    unfold Bmult
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFmul_nan_r]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bdiv` of a NaN left operand is NaN. -/
+theorem is_nan_Bdiv_l (div_nan m) (x y : BinaryFloat prec emax)
+    (h : x.is_nan = true) : (Bdiv div_nan m x y).is_nan = true := by
+  cases x with
+  | B754_nan s pl hp =>
+    unfold Bdiv
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFdiv_nan_l]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bdiv` of a NaN right operand is NaN. -/
+theorem is_nan_Bdiv_r (div_nan m) (x y : BinaryFloat prec emax)
+    (h : y.is_nan = true) : (Bdiv div_nan m x y).is_nan = true := by
+  cases y with
+  | B754_nan s pl hp =>
+    unfold Bdiv
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFdiv_nan_r]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
 /-- `Bsqrt` of NaN is NaN. -/
 theorem is_nan_Bsqrt_nan (sqrt_nan m) (x : BinaryFloat prec emax)
     (h : x.is_nan = true) : (Bsqrt sqrt_nan m x).is_nan = true := by

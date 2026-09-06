@@ -31,6 +31,11 @@ proved: `I64.decompose_shl_1` handles shifts below 32 bits crossing from the
 low half into the high half, and `I64.decompose_shl_2` handles shifts from 32
 through 63 bits by moving the low half and clearing the result's low half.
 
+The corresponding logical-right-shift pair is now proved as well:
+`I64.decompose_shru_1` handles high-to-low cross-half propagation for shifts
+below 32, while `I64.decompose_shru_2` moves the high half into the low half
+and clears the high half for shifts from 32 through 63.
+
 Verified with:
 
 ```text

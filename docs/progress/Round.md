@@ -24,3 +24,8 @@ The alignment API now also exposes two structural invariants:
 `shl_align_snd_of_le` identifies the requested exponent when alignment shifts
 down, and `shl_align_eq_self_of_not_lt` proves the no-op branch when the target
 exponent is not lower.
+
+The payload-level arithmetic wrappers also expose the six structural NaN
+clauses `is_nan_Bminus_l/r`, `is_nan_Bmult_l/r`, and `is_nan_Bdiv_l/r`.
+These follow directly from the payload-free `SpecFloat` NaN cases and require
+no real-valued correctness assumptions.
