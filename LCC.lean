@@ -113,6 +113,8 @@ import LCC.X86.SelectLong
 import LCC.X86.SelectDiv
 import LCC.X86.Asm
 import LCC.X86.Asmgen
+import LCC.Backend.Asmexpandaux
+import LCC.X86.Asmexpand
 import LCC.Lib.BoolEqual
 import LCC.Lib.Decidableplus
 import LCC.Common.Builtins
