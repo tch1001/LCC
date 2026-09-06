@@ -17,7 +17,10 @@ Build: `lake build LCC.Backend.Asmexpandaux` and `lake build LCC.X86.Asmexpand`
 both green (Lean 4.32.1).  Zero `sorry`, zero `axiom`, no `native_decide` /
 `bv_decide`.  The small-copy loop is now structurally recursive over explicit
 fuel derived from the requested byte count, so this module no longer relies on
-Lean's partial-definition escape for that code-generation path.  `LCC.lean` not touched; the import lines to add after
+Lean's partial-definition escape for that code-generation path. The generic
+branch-relaxation loop is also totalized with CompCert's `PrimIter` bound;
+exhaustion returns the current function, matching the source iterator's
+bounded failure boundary. `LCC.lean` not touched; the import lines to add after
 `import LCC.X86.Asmgen` (Asmexpand imports Asmgen) are:
 
 ```lean

@@ -1283,3 +1283,11 @@ and C declarator handling.
 path compression or the monadic backward-dataflow fixpoint. `repr` is bounded
 by the live-range table, and `fixpoint_from` uses CompCert's existing
 `PrimIter.num_iterations` fuel while preserving the public state-monad APIs.
+
+### Continuation checkpoint 62 (2026-09-07)
+
+`LCC.Backend.Asmexpandaux.Branch_relaxation.relaxation` now uses an explicit
+`PrimIter.num_iterations` worker instead of `partial` recursion. The existing
+label-position, need-relaxation, instruction-rewrite, and emitter-reset
+behavior is preserved, with deterministic current-function fallback at fuel
+exhaustion.

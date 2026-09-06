@@ -18,6 +18,7 @@
 -/
 import LCC.X86.Asm
 import LCC.Driver.Compopts
+import LCC.Lib.Iteration
 
 namespace LCC
 namespace Asmexpandaux
@@ -360,16 +361,24 @@ def do_relaxation (tbl : PTree.t Int) (accu : List Instruction) (pc : Int) :
         pure (instr :: accu)
     do_relaxation tbl accu (pc + B.instr_size instr) code
 
-/-- `Branch_relaxation.relaxation fn`: iterate relaxation to a fixpoint. -/
-partial def relaxation (fn : Function) : EmitM Function := do
+/-! Fuelled branch-relaxation worker.  CompCert's corresponding Coq functor
+    uses `PrimIter`; the OCaml wrapper assumes the bound is sufficient and
+    asserts on failure.  Returning the current function at exhaustion keeps
+    this diagnostic glue total while preserving every successful iteration. -/
+private def relaxation_fuel (fuel : Nat) (fn : Function) : EmitM Function := do
+  match fuel with
+  | 0 => return fn
+  | fuel + 1 =>
+      let tbl := set_label_positions B (PTree.empty Int) 0 fn.fn_code
+      if !need_relaxation B tbl 0 fn.fn_code then return fn
+      else
+        let code' ← do_relaxation B tbl [] 0 fn.fn_code
+        relaxation_fuel fuel { fn with fn_code := code' }
+
+/-! `Branch_relaxation.relaxation fn`: iterate relaxation to a fixpoint. -/
+def relaxation (fn : Function) : EmitM Function := do
   set_current_function fn
-  let rec relax (fn : Function) : EmitM Function := do
-    let tbl := set_label_positions B (PTree.empty Int) 0 fn.fn_code
-    if !need_relaxation B tbl 0 fn.fn_code then return fn
-    else
-      let code' ← do_relaxation B tbl [] 0 fn.fn_code
-      relax { fn with fn_code := code' }
-  let res ← relax fn
+  let res ← relaxation_fuel (B := B) PrimIter.num_iterations fn
   set_current_function dummy_function
   return res
 
