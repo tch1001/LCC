@@ -120,31 +120,36 @@ def transf_rtl_program [CompilerPrinters] [CompilerOptions]
     [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
     (prog : RTL.program) : Res Asm.program := do
   let p₀ := print (print_RTL 0) prog
-  let p₁ := total_if optim_tailcalls Tailcall.transf_program p₀
+  let p₁ := total_if optim_tailcalls
+    (time "Tail calls" Tailcall.transf_program) p₀
   let p₁ := print (print_RTL 1) p₁
-  let p₂ ← Inlining.transf_program p₁
+  let p₂ ← time "Inlining" Inlining.transf_program p₁
   let p₂ := print (print_RTL 2) p₂
-  let p₃ := Renumber.transf_program p₂
+  let p₃ := time "Renumbering" Renumber.transf_program p₂
   let p₃ := print (print_RTL 3) p₃
-  let p₄ := total_if optim_constprop Constprop.transf_program p₃
+  let p₄ := total_if optim_constprop
+    (time "Constant propagation" Constprop.transf_program) p₃
   let p₄ := print (print_RTL 4) p₄
-  let p₅ := total_if optim_constprop Renumber.transf_program p₄
+  let p₅ := total_if optim_constprop
+    (time "Renumbering" Renumber.transf_program) p₄
   let p₅ := print (print_RTL 5) p₅
-  let p₆ ← partial_if optim_CSE CSE.transf_program p₅
+  let p₆ ← partial_if optim_CSE (time "CSE" CSE.transf_program) p₅
   let p₆ := print (print_RTL 6) p₆
-  let p₇ ← partial_if optim_redundancy Deadcode.transf_program p₆
+  let p₇ ← partial_if optim_redundancy
+    (time "Redundancy elimination" Deadcode.transf_program) p₆
   let p₇ := print (print_RTL 7) p₇
-  let p₈ ← Unusedglob.transform_program p₇
+  let p₈ ← time "Unused globals" Unusedglob.transform_program p₇
   let p₈ := print (print_RTL 8) p₈
-  let p₉ ← Allocation.transf_program p₈
+  let p₉ ← time "Register allocation" Allocation.transf_program p₈
   let p₉ := print print_LTL p₉
-  let p₁₀ := Tunneling.tunnel_program p₉
-  let p₁₁ ← Linearize.transf_program p₁₀
-  let p₁₂ := CleanupLabels.transf_program p₁₁
-  let p₁₃ ← partial_if debug Debugvar.transf_program p₁₂
-  let p₁₄ ← Stacking.transf_program p₁₃
+  let p₁₀ := time "Branch tunneling" Tunneling.tunnel_program p₉
+  let p₁₁ ← time "CFG linearization" Linearize.transf_program p₁₀
+  let p₁₂ := time "Label cleanup" CleanupLabels.transf_program p₁₁
+  let p₁₃ ← partial_if debug
+    (time "Debugging info for local variables" Debugvar.transf_program) p₁₂
+  let p₁₄ ← time "Mach generation" Stacking.transf_program p₁₃
   let p₁₄ := print print_Mach p₁₄
-  Asmgen.transf_program p₁₄
+  time "Asm generation" Asmgen.transf_program p₁₄
 
 /-- `Compiler.transf_cminor_program`. -/
 def transf_cminor_program [CompilerPrinters] [CompilerOptions]
@@ -153,8 +158,8 @@ def transf_cminor_program [CompilerPrinters] [CompilerOptions]
     [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
     (prog : Cminor.program) : Res Asm.program := do
   let p₀ := print print_Cminor prog
-  let p₁ ← Selection.sel_program p₀
-  let p₂ ← RTLgen.transl_program p₁
+  let p₁ ← time "Instruction selection" Selection.sel_program p₀
+  let p₂ ← time "RTL generation" RTLgen.transl_program p₁
   transf_rtl_program p₂
 
 /-- `Compiler.transf_clight_program`. -/
@@ -164,9 +169,9 @@ def transf_clight_program [CompilerPrinters] [CompilerOptions]
     [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
     (prog : Clight.program) : Res Asm.program := do
   let p₀ := print print_Clight prog
-  let p₁ ← SimplLocals.transf_program p₀
-  let p₂ ← Cshmgen.transl_program p₁
-  let p₃ ← Cminorgen.transl_program p₂
+  let p₁ ← time "Simplification of locals" SimplLocals.transf_program p₀
+  let p₂ ← time "C#minor generation" Cshmgen.transl_program p₁
+  let p₃ ← time "Cminor generation" Cminorgen.transl_program p₂
   transf_cminor_program p₃
 
 /-- `Compiler.transf_c_program`. -/
@@ -175,7 +180,7 @@ def transf_c_program [CompilerPrinters] [CompilerOptions]
     [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
     [Inlining.InliningOracle] [Linearize.EnumerationOracle]
     [Allocation.RegallocOracle] (prog : Csyntax.program) : Res Asm.program := do
-  let p₀ ← SimplExpr.transl_program prog
+  let p₀ ← time "Clight generation" SimplExpr.transl_program prog
   transf_clight_program p₀
 
 /-- `Compiler.transl_init`. -/
@@ -188,6 +193,13 @@ def cexec_do_step := Cexec.do_step
 theorem print_identity {A : Type} (printer : A → Unit) (prog : A) :
     print printer prog = prog := by
   simp [print]
+
+/-- The source-level `time` combinator is observationally transparent.  Its
+    named wrapper is retained in every pipeline so an eventual extracted
+    runtime can attach the CompCert timing implementation without changing
+    the verified pass composition. -/
+theorem time_identity {A B : Type} (name : String) (f : A → B) (value : A) :
+    time name f value = f value := rfl
 
 /-- `Compiler.compose_print_identity`. -/
 theorem compose_print_identity {A : Type} (x : Res A) (printer : A → Unit) :
@@ -376,7 +388,7 @@ theorem transf_rtl_program_match [CompilerPrinters] [CompilerOptions]
     (@compose_passes (Language_gen RTL.program inferInstance)
       (Language_gen Asm.program inferInstance) rtl_passes).pass_match prog tp := by
   unfold transf_rtl_program at h
-  simp [print] at h
+  simp [print, time] at h
   let p₁ := total_if optim_tailcalls Tailcall.transf_program prog
   cases h₂ : Inlining.transf_program p₁ with
   | error msg => simp [p₁, h₂] at h
@@ -461,7 +473,7 @@ theorem transf_cminor_program_match [CompilerPrinters] [CompilerOptions]
       (Language_gen Asm.program inferInstance) backend_passes).pass_match
         prog tp := by
   unfold transf_cminor_program at h
-  simp [print] at h
+  simp [print, time] at h
   cases h₁ : Selection.sel_program prog with
   | error msg => simp [h₁] at h
   | ok p₁ =>
@@ -484,12 +496,13 @@ theorem transf_c_program_match [CompilerPrinters] [CompilerOptions]
     {prog : Csyntax.program} {tprog : Asm.program}
     (h : transf_c_program prog = .ok tprog) : match_prog prog tprog := by
   unfold transf_c_program at h
+  simp [time] at h
   cases h₁ : SimplExpr.transl_program prog with
   | error msg => simp [h₁] at h
   | ok p₁ =>
     simp [h₁] at h
     unfold transf_clight_program at h
-    simp [print] at h
+    simp [print, time] at h
     cases h₂ : SimplLocals.transf_program p₁ with
     | error msg => simp [h₂] at h
     | ok p₂ =>

@@ -24,6 +24,19 @@ Implemented from `driver/Compiler.v`:
 - top-level driver theorem chain (`transf_c_program_correct` and
   `separate_transf_c_program_correct`) through `Semantics` relation composition.
 
+The executable pipelines also retain CompCert's named `time` wrappers around
+every timed pass, including the frontend stages and final Asm generation.
+Lean's source-level `time` remains definitionally transparent (`time_identity`),
+so this preserves the verified pure pipeline while keeping the extraction
+boundary available for the runtime timing implementation.
+
+Focused verification for this parity slice:
+
+```text
+lake env lean -DwarningAsError=true LCC/Driver/Compiler.lean
+lake build LCC.Driver.Compiler
+```
+
 The remaining source tail is complete in this checkpoint.  The file now has
 no placeholders, no custom axioms, no `unsafe`, and no elaboration-limit
 workarounds.
