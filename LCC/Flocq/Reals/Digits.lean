@@ -30,7 +30,6 @@
 
   Deliberate drops (not ported; `grep` over flocq/{Core,Calc,IEEE754} shows
   `Zdigit`, `Zscale`, `Zslice` are never used outside Core/Digits.v itself):
-  `Zsum_digit`, `Zsum_digit_digit`, `Zdigit_ext` (digit extensionality),
   `ZOmod_plus_pow_digit`, `ZOdiv_plus_pow_digit`, `Zdigit_plus`, and the
   three slice-recombination lemmas proved from them (`Zslice_slice`,
   `Zslice_div_pow_scale`, `Zplus_slice`).  Port with the Calc wave if a
@@ -270,6 +269,83 @@ theorem Zdigit_mod_pow_out (beta : Radix) (n k k' : Int) (h : 0 ≤ k' ∧ k' �
     rw [abs_eq_natAbs']
     omega
   rw [ZOdiv_small_abs _ _ (lt_of_lt_of_le habs (Zpower_le beta k' k h.2)), Int.zero_tmod]
+
+/-! ## Reconstruction from digits — Coq `Digits.v`, `Zsum_digit` -/
+
+/-- Coq `Digits.Zsum_digit`: the first `k` radix digits, weighted by their
+    powers of `beta`.  The Coq `%Z` annotation in the source is a type
+    annotation, not an additional remainder operation. -/
+def Zsum_digit (beta : Radix) (f : Int → Int) : Nat → Int
+  | 0 => 0
+  | k + 1 => Zsum_digit beta f k + f (k : Int) * Zpower beta.val (k : Int)
+
+/-- Coq `Digits.Zsum_digit_digit`: summing the first `k` digits reconstructs
+    the remainder modulo `beta^k`. -/
+theorem Zsum_digit_digit (beta : Radix) (n : Int) (k : Nat) :
+    Zsum_digit beta (Zdigit beta n) k = n.tmod (Zpower beta.val (k : Int)) := by
+  induction k with
+  | zero =>
+      simp [Zsum_digit, Zpower_of_nonneg]
+  | succ k ih =>
+      have hk : (0 : Int) ≤ k := by omega
+      have hp : 0 ≤ Zpower beta.val (k : Int) := Zpower_ge_0 beta (k : Int)
+      have hb : 0 ≤ beta.val := le_trans (by norm_num) beta.prop
+      have hstep : Zpower beta.val (k + 1 : Nat) =
+          Zpower beta.val (k : Int) * beta.val := by
+        rw [show (k + 1 : Nat) = k + 1 by rfl]
+        rw [show ((k + 1 : Nat) : Int) = (k : Int) + 1 by omega,
+          Zpower_plus beta.val (k : Int) 1 hk zero_le_one, Zpower_1]
+      have hdiv : (n.tdiv (Zpower beta.val (k : Int))).tmod beta.val =
+          (n.tmod (Zpower beta.val (k : Int) * beta.val)).tdiv
+            (Zpower beta.val (k : Int)) := by
+        symm
+        exact ZOdiv_mod_mult n (Zpower beta.val (k : Int)) beta.val hp
+          hb
+      have hrem : (n.tmod (Zpower beta.val (k : Int) * beta.val)).tmod
+          (Zpower beta.val (k : Int)) = n.tmod (Zpower beta.val (k : Int)) := by
+        rw [show Zpower beta.val (k : Int) * beta.val =
+            beta.val * Zpower beta.val (k : Int) by ring]
+        exact ZOmod_mod_mult n beta.val (Zpower beta.val (k : Int))
+      simp only [Zsum_digit, ih, hstep, Zdigit]
+      rw [hdiv, ← hrem]
+      exact Int.tmod_add_tdiv_mul (n.tmod
+        (Zpower beta.val (k : Int) * beta.val)) (Zpower beta.val (k : Int))
+
+/-- Coq `Digits.Zdigit_ext`: nonnegative-rank digits determine an integer. -/
+theorem Zdigit_ext (beta : Radix) (n1 n2 : Int)
+    (h : ∀ k : Int, 0 ≤ k → Zdigit beta n1 k = Zdigit beta n2 k) :
+    n1 = n2 := by
+  let e : Int := max |n1| |n2|
+  have he1 : |n1| ≤ e := le_max_left _ _
+  have he2 : |n2| ≤ e := le_max_right _ _
+  have he : 0 ≤ e := le_trans (abs_nonneg n1) he1
+  have hpow1 : |n1| < Zpower beta.val e := by
+    exact lt_of_le_of_lt he1 (Zpower_gt_id beta e)
+  have hpow2 : |n2| < Zpower beta.val e := by
+    exact lt_of_le_of_lt he2 (Zpower_gt_id beta e)
+  have hrem1 : n1.tmod (Zpower beta.val e) = n1 := by
+    exact ZOmod_small_abs n1 _ hpow1
+  have hrem2 : n2.tmod (Zpower beta.val e) = n2 := by
+    exact ZOmod_small_abs n2 _ hpow2
+  have hk : ∀ k : Nat, Zsum_digit beta (Zdigit beta n1) k =
+      Zsum_digit beta (Zdigit beta n2) k := by
+    intro k
+    induction k with
+    | zero => rfl
+    | succ k ih =>
+        simp only [Zsum_digit, ih]
+        rw [h (k : Int) (by omega)]
+  have hs1 := Zsum_digit_digit beta n1 e.toNat
+  have hs2 := Zsum_digit_digit beta n2 e.toNat
+  have hecast : (e.toNat : Int) = e := by omega
+  calc
+    n1 = n1.tmod (Zpower beta.val e) := hrem1.symm
+    _ = Zsum_digit beta (Zdigit beta n1) e.toNat := by
+      simpa [hecast] using hs1.symm
+    _ = Zsum_digit beta (Zdigit beta n2) e.toNat := hk e.toNat
+    _ = n2.tmod (Zpower beta.val e) := by
+      simpa [hecast] using hs2
+    _ = n2 := hrem2
 
 /-! ## Shifts — Coq `Digits.v` `Zscale` -/
 

@@ -1637,3 +1637,13 @@ boundary. It deliberately does not guess equality for proof-carrying
 `Csem.state` values; no distinct successor is silently discarded. Strict
 checks and a focused interpreter build pass. The concurrent frontend/backend
 and parser files remain outside this slice.
+
+### Continuation checkpoint 99 (2026-09-07)
+
+The Flocq digit layer now proves finite radix-digit reconstruction
+(`Zsum_digit_digit`) and digit extensionality (`Zdigit_ext`), removing another
+deliberate drop from `Core/Digits.v`. The cparser deLexer port now also has the
+one-line stdin/stdout runtime entry point from the OCaml utility, with pure
+line handling and ordinary IO errors for EOF or unknown terminals. Strict
+checks, focused builds, and the full 1,819-job repository build pass. The
+concurrent frontend/backend/parser files remain outside these slices.
