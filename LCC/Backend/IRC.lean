@@ -241,12 +241,20 @@ def pick (dl : NodeId) : IRCM NodeId := do
   remove n dl
   return n
 
-/-- The elements of the list, head first (the order of `iter`/`fold`). -/
-partial def toList (dl : NodeId) : IRCM (List NodeId) := do
-  let rec go (n : NodeId) (acc : List NodeId) : IRCM (List NodeId) := do
-    if n == dl then return acc.reverse
-    else go (← getNode n).nnext (n :: acc)
-  go (← getNode dl).nnext []
+/-- The elements of the list, head first (the order of `iter`/`fold`).
+
+    The explicit fuel is one larger than the node store, which is enough for
+    every well-formed sentinel list and also gives malformed state a total
+    fallback instead of relying on a partial recursive definition. -/
+def toList (dl : NodeId) : IRCM (List NodeId) := do
+  let fuel := (← get).nodes.size + 1
+  let rec go (fuel : Nat) (n : NodeId) (acc : List NodeId) : IRCM (List NodeId) := do
+    match fuel with
+    | 0 => return acc.reverse
+    | fuel + 1 =>
+        if n == dl then return acc.reverse
+        else go fuel (← getNode n).nnext (n :: acc)
+  go fuel (← getNode dl).nnext []
 
 /-- `DLinkNode.fold`. -/
 def fold (f : NodeId → α → IRCM α) (dl : NodeId) (accu : α) : IRCM α := do
@@ -672,17 +680,30 @@ def addWorkList (u : NodeId) : IRCM Unit := do
     let g ← get
     DLinkNode.move u g.freezeWorklist g.simplifyWorklist
 
-/-- `IRC.getAlias`: the canonical representative of a possibly coalesced node. -/
-partial def getAlias (n : NodeId) : IRCM NodeId := do
-  match (← getNode n).alias with
-  | none => return n
-  | some n' => getAlias n'
+/-- `IRC.getAlias`: the canonical representative of a possibly coalesced node.
+    The node-store bound covers the acyclic alias chains created by `combine`;
+    the fallback makes malformed or cyclic state total. -/
+def getAlias (n : NodeId) : IRCM NodeId := do
+  let fuel := (← get).nodes.size + 1
+  let rec go (fuel : Nat) (n : NodeId) : IRCM NodeId := do
+    match fuel with
+    | 0 => return n
+    | fuel + 1 =>
+        match (← getNode n).alias with
+        | none => return n
+        | some n' => go fuel n'
+  go fuel n
 
 /-- Pure `getAlias` over a finished graph. -/
-partial def getAliasPure (g : graph) (n : NodeId) : NodeId :=
-  match (g.nodes.getD n default).alias with
-  | none => n
-  | some n' => getAliasPure g n'
+def getAliasPure (g : graph) (n : NodeId) : NodeId :=
+  let rec go (fuel : Nat) (n : NodeId) : NodeId :=
+    match fuel with
+    | 0 => n
+    | fuel + 1 =>
+        match (g.nodes.getD n default).alias with
+        | none => n
+        | some n' => go fuel n'
+  go (g.nodes.size + 1) n
 
 /-- `IRC.combine`: combine two nodes. -/
 def combine (u v : NodeId) : IRCM Unit := do
@@ -786,22 +807,32 @@ def selectSpill : IRCM NodeId := do
   return n
 
 /-- `IRC.nodeOrder`: produce the order of nodes that we'll use for coloring. -/
-partial def nodeOrder (stack : List NodeId) : IRCM (List NodeId) := do
+def nodeOrder (stack : List NodeId) : IRCM (List NodeId) := do
   let g ← get
-  if ← DLinkNode.notempty g.simplifyWorklist then
-    let n ← simplify
-    nodeOrder (n :: stack)
-  else if ← DLinkMove.notempty g.worklistMoves then
-    coalesce
-    nodeOrder stack
-  else if ← DLinkNode.notempty g.freezeWorklist then
-    freeze
-    nodeOrder stack
-  else if ← DLinkNode.notempty g.spillWorklist then
-    let n ← selectSpill
-    nodeOrder (n :: stack)
-  else
-    return stack
+  -- Every normal iteration consumes a worklist node or move.  The product
+  -- bound also leaves ample room for the intermediate moves between those
+  -- consumptions while making malformed cyclic list state total.
+  let fuel := (g.nodes.size + 1) * (g.moves.size + 1)
+  let rec go (fuel : Nat) (stack : List NodeId) : IRCM (List NodeId) := do
+    match fuel with
+    | 0 => return stack
+    | fuel + 1 =>
+        let g ← get
+        if ← DLinkNode.notempty g.simplifyWorklist then
+          let n ← simplify
+          go fuel (n :: stack)
+        else if ← DLinkMove.notempty g.worklistMoves then
+          coalesce
+          go fuel stack
+        else if ← DLinkNode.notempty g.freezeWorklist then
+          freeze
+          go fuel stack
+        else if ← DLinkNode.notempty g.spillWorklist then
+          let n ← selectSpill
+          go fuel (n :: stack)
+        else
+          return stack
+  go fuel stack
 
 /-! ## Assigning colors
 

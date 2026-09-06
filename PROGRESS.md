@@ -1355,3 +1355,11 @@ dropped, leading/trailing empty fields are omitted, internal empty fields are
 retained, and deferred actions preserve command-line order. Strict/runtime
 checks pass without touching the parallel agent's frontend, allocator, or
 shared-printer files.
+
+### Continuation checkpoint 70 (2026-09-07)
+
+`LCC.Backend.IRC` no longer relies on partial recursion for linked-list
+snapshots, coalescing alias lookup, or allocator node ordering. Explicit graph-
+derived fuel preserves the normal well-formed traversal behavior and makes
+malformed cyclic state total. Strict compilation passes without touching the
+parallel agent's frontend, allocator, or shared-printer files.
