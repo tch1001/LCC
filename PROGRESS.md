@@ -1291,3 +1291,13 @@ by the live-range table, and `fixpoint_from` uses CompCert's existing
 label-position, need-relaxation, instruction-rewrite, and emitter-reset
 behavior is preserved, with deterministic current-function fallback at fuel
 exhaustion.
+
+### Continuation checkpoint 63 (2026-09-07)
+
+`LCC.Cparser.Env.find_member` no longer relies on mutually recursive `partial`
+definitions.  Its anonymous-struct/union search now uses explicit fuel derived
+from the supplied members and all composite member lists in the finite tag
+environment, preserving the public API and access-path order while making
+malformed cyclic environments terminate.  The module passes strict
+warning-as-error compilation; the parallel agent's frontend, driver, allocator,
+and shared-printer files remain untouched.

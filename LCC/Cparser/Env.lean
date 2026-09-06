@@ -264,28 +264,55 @@ def tag_id : typ → Option ident
   | .TUnion id _ => some id
   | _ => none
 
+/-!
+  `find_member` follows anonymous struct/union members.  The C type
+  checker guarantees that this graph is finite for a well-formed
+  environment, but the recursive shape is not structurally recursive in
+  Lean: an anonymous member jumps from one member list to another through
+  `env_tag`.  Keep the executable search total by supplying a conservative
+  bound containing every member slot stored in the environment.  On an
+  ill-formed cyclic environment the bounded search returns `none`, which is
+  the same observable result as a failed lookup and avoids an unchecked
+  recursion assumption.
+-/
+private def member_search_fuel (env : t) (members : List field) : Nat :=
+  let tagged_members := env.env_tag.toList.foldl
+    (fun n (_, bindings) =>
+      n + bindings.foldl (fun n (_, ci) => n + ci.ci_members.length + 1) 0)
+    0
+  members.length + tagged_members + 1
+
 mutual
 
-/-- Inner `member` of OCaml `Env.find_member`: scan a member list for
-    `m`, descending into anonymous members. -/
-private partial def find_member_in (env : t) (m : String) (acc : List field) :
+/-- Fuel-bounded inner `member` search corresponding to OCaml's
+    `Env.find_member`. -/
+private def find_member_in (fuel : Nat) (env : t) (m : String) (acc : List field) :
     List field → Option (List field)
   | [] => none
   | f :: rest =>
-      if f.fld_name == m then some (f :: acc)
-      else if f.fld_anonymous then
-        match find_member_tag env m acc f with
-        | some r => some r
-        | none => find_member_in env m acc rest
-      else find_member_in env m acc rest
+      match fuel with
+      | 0 => none
+      | fuel + 1 =>
+          if f.fld_name == m then some (f :: acc)
+          else if f.fld_anonymous then
+            match find_member_tag fuel env m acc f with
+            | some r => some r
+            | none => find_member_in fuel env m acc rest
+          else find_member_in fuel env m acc rest
 
-/-- Inner `tag` of OCaml `Env.find_member`: descend into the anonymous
-    struct/union member `fld`. -/
-private partial def find_member_tag (env : t) (m : String) (acc : List field) (fld : field) :
-    Option (List field) := do
-  let id ← tag_id fld.fld_typ
-  let ci ← IdentMap.find id env.env_tag
-  find_member_in env m (fld :: acc) ci.ci_members
+/-- Fuel-bounded inner `tag` search corresponding to the anonymous-member
+    descent in OCaml's `Env.find_member`. -/
+private def find_member_tag (fuel : Nat) (env : t) (m : String) (acc : List field)
+    (fld : field) : Option (List field) :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 =>
+      match tag_id fld.fld_typ with
+      | none => none
+      | some id =>
+          match IdentMap.find id env.env_tag with
+          | none => none
+          | some ci => find_member_in fuel env m (fld :: acc) ci.ci_members
 
 end
 
@@ -294,7 +321,7 @@ end
     access path, innermost field first (as OCaml: `f :: acc`), or `none`
     (OCaml `Not_found`). -/
 def find_member (env : t) (ci : List field) (m : String) : Option (List field) :=
-  find_member_in env m [] ci
+  find_member_in (member_search_fuel env ci) env m [] ci
 
 /-- OCaml `Env.find_struct_member env (id, m)`. -/
 def find_struct_member (env : t) (id : ident) (m : String) : M (List field) :=
