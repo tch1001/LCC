@@ -36,6 +36,11 @@ The corresponding logical-right-shift pair is now proved as well:
 below 32, while `I64.decompose_shru_2` moves the high half into the low half
 and clears the high half for shifts from 32 through 63.
 
+The arithmetic-right-shift pair is now covered too: `I64.decompose_shr_1`
+preserves the sign-propagating high half for shifts below 32, and
+`I64.decompose_shr_2` handles shifts from 32 through 63 using the sign-filled
+high word and the shifted high half in the low word.
+
 Verified with:
 
 ```text

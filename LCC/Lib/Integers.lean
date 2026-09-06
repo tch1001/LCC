@@ -4360,6 +4360,130 @@ theorem decompose_shru_2 (x : Int64) (y : Int32)
     simp
     exact BitVec.getLsbD_of_ge x _ (by omega)
 
+/-! ### Arithmetic-right-shift decomposition — `Integers.v` `decompose_shr_1/2` -/
+
+/-- `Int64.decompose_shr_1`: an arithmetic right shift below 32 crosses from
+    the high half into the low half, retaining the high sign bit. -/
+theorem decompose_shr_1 (xh xl y : Int32)
+    (hy : 0 ≤ I32.unsigned y ∧ I32.unsigned y < 32) :
+    shr' (ofwords xh xl) y =
+      ofwords (I32.shr xh y)
+        (I32.or (I32.shru xl y)
+          (I32.shl xh (I32.sub I32.iwordsize y))) := by
+  have hyt : y.toNat < 32 := by
+    simp only [I32.unsigned] at hy
+    omega
+  have hsub : (I32.sub I32.iwordsize y).toNat = 32 - y.toNat := by
+    change (I32.iwordsize - y).toNat = 32 - y.toNat
+    rw [BitVec.toNat_sub]
+    have hi : I32.iwordsize.toNat = 32 := by decide
+    rw [hi]
+    have hylt := y.isLt
+    omega
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi64
+  rw [ofwords_eq_append]
+  simp only [shr', shr, BitVec.sshiftRight_eq', mixed_count_toNat]
+  rw [BitVec.getLsbD_sshiftRight]
+  rw [ofwords_eq_append]
+  simp only [BitVec.getLsbD_append, I32.or, BitVec.getLsbD_or,
+    I32.shru, BitVec.ushiftRight_eq', I32.shl, BitVec.shiftLeft_eq',
+    I32.shr, BitVec.sshiftRight_eq']
+  rw [BitVec.getLsbD_ushiftRight, hsub]
+  have hadd : y.toNat + i = i + y.toNat := Nat.add_comm _ _
+  rw [hadd]
+  by_cases hilow : i < 32
+  · have hiin : ¬ 64 ≤ i := by omega
+    have htotal : i + y.toNat < 64 := by omega
+    simp only [hilow, if_pos]
+    by_cases hcross : i + y.toNat < 32
+    · have hshift : i < 32 - y.toNat := by omega
+      simp [hcross, hshift, hiin, htotal]
+    · have hshift : ¬ i < 32 - y.toNat := by omega
+      have heq : i + y.toNat - 32 = i - (32 - y.toNat) := by omega
+      have hloout : 32 ≤ i + y.toNat := by omega
+      rw [BitVec.getLsbD_of_ge xl _ hloout]
+      simp [hcross, hshift, heq, hiin, htotal]
+      exact fun _ => hilow
+  · have hj : i - 32 < 32 := by omega
+    have hiin : ¬ 64 ≤ i := by omega
+    have hjin : ¬ 32 ≤ i - 32 := by omega
+    simp only [hilow, if_false]
+    rw [BitVec.getLsbD_sshiftRight]
+    by_cases hrange : i + y.toNat < 64
+    · have hjrange : i - 32 + y.toNat < 32 := by omega
+      have hif : ¬ i + y.toNat < 32 := by omega
+      have heq : i + y.toNat - 32 = i - 32 + y.toNat := by omega
+      have hadd2 : y.toNat + (i - 32) = i - 32 + y.toNat :=
+        Nat.add_comm _ _
+      simp [hif, hrange, hjrange, heq, hadd2, hiin, hjin]
+    · have hjrange' : ¬ y.toNat + (i - 32) < 32 := by omega
+      have hif : ¬ i + y.toNat < 32 := by omega
+      have hmsb : (xh ++ xl).msb = xh.msb := by
+        rw [BitVec.msb_append]
+        simp
+      simp [hrange, hjrange', hiin, hjin, hmsb,
+        BitVec.msb_eq_getLsbD_last]
+
+/-- `Int64.decompose_shr_2`: an arithmetic right shift from 32 through 63
+    produces sign bits in the high half and shifts the high half into the low
+    half. -/
+theorem decompose_shr_2 (x : Int64) (y : Int32)
+    (hy : 32 ≤ I32.unsigned y ∧ I32.unsigned y < 64) :
+    shr' x y =
+      ofwords
+        (I32.shr (hiword x) (I32.sub I32.iwordsize I32.one))
+        (I32.shr (hiword x) (I32.sub y I32.iwordsize)) := by
+  have hylo : 32 ≤ y.toNat := by
+    simp only [I32.unsigned] at hy
+    omega
+  have hyhi : y.toNat < 64 := by
+    simp only [I32.unsigned] at hy
+    omega
+  have hsub : (I32.sub y I32.iwordsize).toNat = y.toNat - 32 := by
+    change (y - I32.iwordsize).toNat = y.toNat - 32
+    rw [BitVec.toNat_sub]
+    have hi : I32.iwordsize.toNat = 32 := by decide
+    rw [hi]
+    have hylt := y.isLt
+    omega
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi64
+  simp only [shr', shr, BitVec.sshiftRight_eq', mixed_count_toNat]
+  rw [BitVec.getLsbD_sshiftRight, ofwords_eq_append]
+  simp only [BitVec.getLsbD_append, I32.shr, BitVec.sshiftRight_eq',
+    hiword]
+  rw [BitVec.getLsbD_sshiftRight, BitVec.getLsbD_sshiftRight, hsub]
+  have h31 : (I32.sub I32.iwordsize I32.one).toNat = 31 := by decide
+  rw [h31]
+  have hadd : y.toNat + i = i + y.toNat := Nat.add_comm _ _
+  rw [hadd]
+  have hiin : ¬ 64 ≤ i := by omega
+  have hmsb : x.msb = (x.extractLsb' 32 32).msb := by
+    rw [BitVec.msb_extractLsb']
+    simp only [show decide (0 < 32) = true by decide,
+      show decide (32 + 32 ≤ 64) = true by decide,
+      Bool.true_and, show 64 - (32 + 32) = 0 by decide]
+    exact BitVec.msb_eq_getMsbD_zero x
+  by_cases hilow : i < 32
+  · have hin : ¬ 32 ≤ i := by omega
+    by_cases hrange : i + y.toNat < 64
+    · have hc : y.toNat - 32 + i < 32 := by omega
+      have heq : 32 + (y.toNat - 32 + i) = i + y.toNat := by omega
+      simp [hilow, hiin, hin, hrange, hc, heq]
+    · have hc : ¬ y.toNat - 32 + i < 32 := by omega
+      simp [hilow, hiin, hin, hrange, hc, hmsb,
+        BitVec.msb_eq_getLsbD_last]
+  · have hj : i - 32 < 32 := by omega
+    have hjin : ¬ 32 ≤ i - 32 := by omega
+    have hrange : ¬ i + y.toNat < 64 := by omega
+    by_cases hjzero : i - 32 = 0
+    · simp [hilow, hiin, hrange, hjzero, hmsb,
+        BitVec.msb_eq_getLsbD_last]
+    · have h31range : ¬ 31 + (i - 32) < 32 := by omega
+      simp [hilow, hiin, hjin, hrange, h31range, hmsb,
+        BitVec.msb_eq_getLsbD_last]
+
 end I64
 
 end LCC

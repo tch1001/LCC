@@ -29,3 +29,7 @@ The payload-level arithmetic wrappers also expose the six structural NaN
 clauses `is_nan_Bminus_l/r`, `is_nan_Bmult_l/r`, and `is_nan_Bdiv_l/r`.
 These follow directly from the payload-free `SpecFloat` NaN cases and require
 no real-valued correctness assumptions.
+
+The same structural treatment now covers fused multiply-add:
+`SFfma_nan_l/r/s` and `is_nan_Bfma_l/r/s` prove propagation from either
+product operand or the addend.

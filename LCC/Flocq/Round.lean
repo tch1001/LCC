@@ -573,6 +573,22 @@ theorem SFdiv_nan_r (prec emax m x) : SFdiv prec emax m x .S754_nan = .S754_nan 
   cases x <;> rfl
 theorem SFsqrt_nan (prec emax m) : SFsqrt prec emax m .S754_nan = .S754_nan := rfl
 
+/-- Flocq `BinarySingleNaN.Bfma` propagates a NaN in its left product operand.
+    This is the structural NaN clause and does not use real-valued correctness. -/
+theorem SFfma_nan_l (prec emax m y z) :
+    SFfma prec emax m .S754_nan y z = .S754_nan := by
+  rfl
+
+/-- Flocq `BinarySingleNaN.Bfma` propagates a NaN in its right product operand. -/
+theorem SFfma_nan_r (prec emax m x z) :
+    SFfma prec emax m x .S754_nan z = .S754_nan := by
+  cases x <;> rfl
+
+/-- Flocq `BinarySingleNaN.Bfma` propagates a NaN in its addend. -/
+theorem SFfma_nan_s (prec emax m x y) :
+    SFfma prec emax m x y .S754_nan = .S754_nan := by
+  cases x <;> cases y <;> rfl
+
 /-! ## Back to payload-carrying floats — Flocq `IEEE754/Binary.v`
 
     Flocq keeps NaN payloads out of the arithmetic core: `Binary.Bplus plus_nan m x y`
@@ -828,6 +844,48 @@ theorem is_nan_Bdiv_r (div_nan m) (x y : BinaryFloat prec emax)
     rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
         from rfl,
       SFdiv_nan_r]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bfma` of a NaN left operand is NaN. -/
+theorem is_nan_Bfma_l (fma_nan m) (x y z : BinaryFloat prec emax)
+    (h : x.is_nan = true) : (Bfma fma_nan m x y z).is_nan = true := by
+  cases x with
+  | B754_nan s pl hp =>
+    unfold Bfma
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFfma_nan_l]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bfma` of a NaN right operand is NaN. -/
+theorem is_nan_Bfma_r (fma_nan m) (x y z : BinaryFloat prec emax)
+    (h : y.is_nan = true) : (Bfma fma_nan m x y z).is_nan = true := by
+  cases y with
+  | B754_nan s pl hp =>
+    unfold Bfma
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFfma_nan_r]
+    exact is_nan_SF2B_nan _
+  | B754_zero _ => simp [is_nan] at h
+  | B754_infinity _ => simp [is_nan] at h
+  | B754_finite _ _ _ _ => simp [is_nan] at h
+
+/-- Flocq `Binary.Bfma` of a NaN addend is NaN. -/
+theorem is_nan_Bfma_s (fma_nan m) (x y z : BinaryFloat prec emax)
+    (h : z.is_nan = true) : (Bfma fma_nan m x y z).is_nan = true := by
+  cases z with
+  | B754_nan s pl hp =>
+    unfold Bfma
+    rw [show (BinaryFloat.B754_nan s pl hp : BinaryFloat prec emax).B2SF = .S754_nan
+        from rfl,
+      SFfma_nan_s]
     exact is_nan_SF2B_nan _
   | B754_zero _ => simp [is_nan] at h
   | B754_infinity _ => simp [is_nan] at h

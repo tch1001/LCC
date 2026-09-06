@@ -1514,3 +1514,13 @@ for `Bparse`/`Bexact_inverse` is corrected because those definitions are
 already ported. Focused verification is complete and the full build is being
 rerun before commit; active frontend/backend edits remain untouched. The
 rerun completes successfully across all 1818 jobs.
+
+### Continuation checkpoint 88 (2026-09-07)
+
+The remaining 64-bit shift decomposition pair is now kernel-proved:
+`decompose_shr_1/2` covers arithmetic-right shifts below and above the
+32-bit-half boundary. The Flocq rounding kernel now also proves structural
+FMA NaN propagation for both product operands and the addend. Strict and
+focused checks pass; the full build is being run before commit, with active
+frontend/backend edits preserved. The full build completes successfully across
+all 1818 jobs.
