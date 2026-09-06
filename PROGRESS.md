@@ -1245,3 +1245,11 @@ a private worker with fuel bounded by the finite CFG `PTree`; single-
 predecessor successor propagation and the generic monadic transfer interface
 are unchanged. Strict compilation passes without modifying the parallel
 agent's active `IRC`, `Regalloc`, or shared-printer files.
+
+### Continuation checkpoint 57 (2026-09-07)
+
+`LCC.Backend.Linearizeaux` no longer relies on partial recursive definitions.
+Join-point discovery now uses an explicit finite CFG worklist, while basic
+block construction retains its source-compatible helper APIs over fuelled
+workers bounded by the function's code, instruction, and successor counts.
+The standalone module remains outside the parallel agent's dirty set.

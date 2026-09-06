@@ -9,8 +9,8 @@
 
   The OCaml uses mutable `IntSet` references and recursion over the CFG.  The
   Lean port threads explicit state (`PTree.t Unit` sets keyed by node) and
-  uses `partial def` for the CFG traversals, exactly as the OCaml recursion is
-  not structurally bounded.
+  bounds each CFG traversal by a finite fuel computed from the function's
+  code tree.
 -/
 import LCC.Backend.Linearize
 
@@ -35,31 +35,54 @@ structure JoinState : Type where
   reached : IntSet
   reached_twice : IntSet
 
-mutual
-  /-- `traverse` inside `Linearizeaux.join_points`. -/
-  partial def join_traverse (f : LTL.Function) (st : JoinState)
-      (pc : LTL.node) : JoinState :=
-    if IntSet.mem pc st.reached then
-      if !IntSet.mem pc st.reached_twice then
-        { st with reached_twice := IntSet.add pc st.reached_twice }
-      else st
-    else
-      let st := { st with reached := IntSet.add pc st.reached }
-      match PTree.get pc f.fn_code with
-      | none => st
-      | some b => join_traverse_succs f st (LTL.successors_block b)
+/-- A finite bound for the worklist traversal used by `join_points`.  Each
+    CFG node contributes one possible work item plus its outgoing edges; the
+    extra factor also covers malformed blocks and repeated edge entries. -/
+private def traversalFuel (f : LTL.Function) : Nat :=
+  1 + 8 * (PTree.elements f.fn_code).foldl
+    (fun n (_pc, b) => n + 1 + (LTL.successors_block b).length) 0
 
-  /-- `traverse_succs` inside `Linearizeaux.join_points`. -/
-  partial def join_traverse_succs (f : LTL.Function) (st : JoinState) :
-      List LTL.node → JoinState
-    | [] => st
-    | pc :: l => join_traverse_succs f (join_traverse f st pc) l
-end
+/-- Fuelled worklist form of `traverse`/`traverse_succs`.  The sets in
+    `JoinState` make the order of worklist processing irrelevant to the
+    resulting join-point set, while the explicit fuel makes termination
+    kernel-checkable even for malformed cyclic input. -/
+private def join_traverse_fuel : Nat → LTL.Function → List LTL.node →
+    JoinState → JoinState
+  | 0, _, _, st => st
+  | _fuel + 1, _, [], st => st
+  | fuel + 1, f, pc :: work, st =>
+      if IntSet.mem pc st.reached then
+        if !IntSet.mem pc st.reached_twice then
+          join_traverse_fuel fuel f work
+            { st with reached_twice := IntSet.add pc st.reached_twice }
+        else
+          join_traverse_fuel fuel f work st
+      else
+        let st := { st with reached := IntSet.add pc st.reached }
+        match PTree.get pc f.fn_code with
+        | none => join_traverse_fuel fuel f work st
+        | some b =>
+            join_traverse_fuel fuel f
+              (LTL.successors_block b ++ work) st
+
+/-- `Linearizeaux.traverse`, retained as a public single-node helper for
+    source compatibility. -/
+def join_traverse (f : LTL.Function) (st : JoinState)
+    (pc : LTL.node) : JoinState :=
+  join_traverse_fuel (traversalFuel f) f [pc] st
+
+/-- `Linearizeaux.traverse_succs`, retained as a public helper. -/
+def join_traverse_succs (f : LTL.Function) (st : JoinState) :
+    List LTL.node → JoinState
+  | [] => st
+  | pc :: l =>
+      join_traverse_fuel (traversalFuel f) f (pc :: l) st
 
 /-- `Linearizeaux.join_points`: reachable nodes with more than one
     predecessor. -/
 def join_points (f : LTL.Function) : IntSet :=
-  (join_traverse f ⟨IntSet.empty, IntSet.empty⟩ f.fn_entrypoint).reached_twice
+  (join_traverse_fuel (traversalFuel f) f [f.fn_entrypoint]
+    ⟨IntSet.empty, IntSet.empty⟩).reached_twice
 
 /-! ## Basic blocks -/
 
@@ -81,64 +104,109 @@ def end_block (st : BlockState) (blk : List LTL.node) (minpc : Nat) :
 /-- The OCaml `max_int` seed for the running minimum PC. -/
 def max_int : Nat := 2 ^ 62 - 1
 
-mutual
-  /-- `start_block` inside `Linearizeaux.basic_blocks`: `pc` is the function
-      entry point, a join point, or the successor of a conditional test. -/
-  partial def start_block (f : LTL.Function) (joins : IntSet)
-      (st : BlockState) (pc : LTL.node) : BlockState :=
-    if !IntSet.mem pc st.visited then
-      in_block f joins { st with visited := IntSet.add pc st.visited }
-        [] max_int pc
-    else st
+/-! The block walk is mutually recursive in the source.  Every worker call
+    consumes one unit of the shared finite fuel; the public wrappers below
+    preserve the original APIs. -/
 
-  /-- `start_block` iterated over a list (`List.iter start_block tbl`). -/
-  partial def start_blocks (f : LTL.Function) (joins : IntSet)
+private def blockFuel (f : LTL.Function) : Nat :=
+  1 + 16 * (PTree.elements f.fn_code).foldl
+    (fun n (_pc, b) => n + 1 + b.length + (LTL.successors_block b).length) 0
+
+mutual
+  private def start_block_fuel (fuel : Nat) (f : LTL.Function) (joins : IntSet)
+      (st : BlockState) (pc : LTL.node) : BlockState :=
+    match fuel with
+    | 0 => st
+    | fuel + 1 =>
+        if !IntSet.mem pc st.visited then
+          in_block_fuel fuel f joins
+            { st with visited := IntSet.add pc st.visited } [] max_int pc
+        else st
+
+  private def start_blocks_fuel (fuel : Nat) (f : LTL.Function) (joins : IntSet)
       (st : BlockState) : List LTL.node → BlockState
     | [] => st
-    | pc :: l => start_blocks f joins (start_block f joins st pc) l
+    | pc :: l =>
+        match fuel with
+        | 0 => st
+        | fuel + 1 =>
+            start_blocks_fuel fuel f joins
+              (start_block_fuel fuel f joins st pc) l
 
-  /-- `in_block` inside `Linearizeaux.basic_blocks`: add `pc` to the block
-      and check its successors.  A missing block (the OCaml `assert false`)
-      simply ends the current block. -/
-  partial def in_block (f : LTL.Function) (joins : IntSet) (st : BlockState)
-      (blk : List LTL.node) (minpc : Nat) (pc : LTL.node) : BlockState :=
-    let blk := pc :: blk
-    let minpc := min pc.toNat minpc
-    match PTree.get pc f.fn_code with
-    | none => end_block st blk minpc
-    | some b => do_instr_list f joins st blk minpc b
-
-  /-- `do_instr_list` inside `in_block`.  An empty instruction list (the OCaml
-      `assert false`) ends the current block. -/
-  partial def do_instr_list (f : LTL.Function) (joins : IntSet)
-      (st : BlockState) (blk : List LTL.node) (minpc : Nat) :
-      LTL.bblock → BlockState
-    | [] => end_block st blk minpc
-    | .Lbranch s :: _ => next_in_block f joins st blk minpc s
-    | .Ltailcall _ _ :: _ => end_block st blk minpc
-    | .Lcond _ _ ifso ifnot :: _ =>
-        let st := end_block st blk minpc
-        let st := start_block f joins st ifso
-        start_block f joins st ifnot
-    | .Ljumptable _ tbl :: _ =>
-        start_blocks f joins (end_block st blk minpc) tbl
-    | .Lreturn :: _ => end_block st blk minpc
-    | _ :: b' => do_instr_list f joins st blk minpc b'
-
-  /-- `next_in_block` inside `Linearizeaux.basic_blocks`: at a join point end
-      the block and start a new one, otherwise extend the block. -/
-  partial def next_in_block (f : LTL.Function) (joins : IntSet)
+  private def in_block_fuel (fuel : Nat) (f : LTL.Function) (joins : IntSet)
       (st : BlockState) (blk : List LTL.node) (minpc : Nat) (pc : LTL.node) :
       BlockState :=
-    if IntSet.mem pc joins then
-      start_block f joins (end_block st blk minpc) pc
-    else in_block f joins st blk minpc pc
+    match fuel with
+    | 0 => st
+    | fuel + 1 =>
+        let blk := pc :: blk
+        let minpc := min pc.toNat minpc
+        match PTree.get pc f.fn_code with
+        | none => end_block st blk minpc
+        | some b => do_instr_list_fuel fuel f joins st blk minpc b
+
+  private def do_instr_list_fuel (fuel : Nat) (f : LTL.Function)
+      (joins : IntSet) (st : BlockState) (blk : List LTL.node)
+      (minpc : Nat) : LTL.bblock → BlockState
+    | b =>
+        match fuel with
+        | 0 => st
+        | fuel + 1 =>
+            match b with
+            | [] => end_block st blk minpc
+            | .Lbranch s :: _ => next_in_block_fuel fuel f joins st blk minpc s
+            | .Ltailcall _ _ :: _ => end_block st blk minpc
+            | .Lcond _ _ ifso ifnot :: _ =>
+                let st := end_block st blk minpc
+                let st := start_block_fuel fuel f joins st ifso
+                start_block_fuel fuel f joins st ifnot
+            | .Ljumptable _ tbl :: _ =>
+                start_blocks_fuel fuel f joins (end_block st blk minpc) tbl
+            | .Lreturn :: _ => end_block st blk minpc
+            | _ :: b' => do_instr_list_fuel fuel f joins st blk minpc b'
+
+  private def next_in_block_fuel (fuel : Nat) (f : LTL.Function)
+      (joins : IntSet) (st : BlockState) (blk : List LTL.node)
+      (minpc : Nat) (pc : LTL.node) : BlockState :=
+    match fuel with
+    | 0 => st
+    | fuel + 1 =>
+        if IntSet.mem pc joins then
+          start_block_fuel fuel f joins (end_block st blk minpc) pc
+        else in_block_fuel fuel f joins st blk minpc pc
 end
+
+/-- Public single-node block starter, retaining the source-level helper API. -/
+def start_block (f : LTL.Function) (joins : IntSet)
+    (st : BlockState) (pc : LTL.node) : BlockState :=
+  start_block_fuel (blockFuel f) f joins st pc
+
+/-- Public list block starter, retaining the source-level helper API. -/
+def start_blocks (f : LTL.Function) (joins : IntSet)
+    (st : BlockState) : List LTL.node → BlockState
+  | [] => st
+  | pcs => start_blocks_fuel (blockFuel f) f joins st pcs
+
+/-- Public block walker, retaining the source-level helper API. -/
+def in_block (f : LTL.Function) (joins : IntSet) (st : BlockState)
+    (blk : List LTL.node) (minpc : Nat) (pc : LTL.node) : BlockState :=
+  in_block_fuel (blockFuel f) f joins st blk minpc pc
+
+/-- Public instruction-list walker, retaining the source-level helper API. -/
+def do_instr_list (f : LTL.Function) (joins : IntSet) (st : BlockState)
+    (blk : List LTL.node) (minpc : Nat) (b : LTL.bblock) : BlockState :=
+  do_instr_list_fuel (blockFuel f) f joins st blk minpc b
+
+/-- Public successor walker, retaining the source-level helper API. -/
+def next_in_block (f : LTL.Function) (joins : IntSet) (st : BlockState)
+    (blk : List LTL.node) (minpc : Nat) (pc : LTL.node) : BlockState :=
+  next_in_block_fuel (blockFuel f) f joins st blk minpc pc
 
 /-- `Linearizeaux.basic_blocks`: cut the reachable code into basic blocks,
     each annotated with the minimum PC of its nodes. -/
 def basic_blocks (f : LTL.Function) (joins : IntSet) : List Block :=
-  (start_block f joins ⟨[], IntSet.empty⟩ f.fn_entrypoint).blocks
+  (start_block_fuel (blockFuel f) f joins
+    ⟨[], IntSet.empty⟩ f.fn_entrypoint).blocks
 
 /-- `Linearizeaux.flatten_blocks`: flatten the blocks in decreasing order of
     their minimum PC. -/
