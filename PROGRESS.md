@@ -1192,3 +1192,12 @@ instead of inventing fallback debug data.
 
 The module compiles strictly and remains new-file-only relative to the active
 frontend, driver, and shared printer work.
+
+### Continuation checkpoint 51 (2026-09-07)
+
+The completed assembly/debug boundary is now wired into `LCC.lean`: the x86
+target printer, `PrintAsm`, the DWARF model/generator/adapter, and
+`DebugToAsm` are available from the umbrella module. The integration is
+limited to those completed modules; the other agent's active frontend,
+driver, register-allocation, and shared-printer edits remain unmodified and
+unstaged.

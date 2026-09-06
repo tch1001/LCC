@@ -220,3 +220,15 @@ import LCC.Cparser.SwitchNorm
 import LCC.Cparser.PackedStructs
 import LCC.Cparser.Rename
 import LCC.Cparser.Cleanup
+import LCC.X86.TargetPrinter
+import LCC.Backend.PrintAsm
+import LCC.Debug.Debug
+import LCC.Debug.DebugTypes
+import LCC.Debug.DwarfTypes
+import LCC.Debug.DwarfUtil
+import LCC.Debug.DwarfPrinter
+import LCC.Debug.Dwarfgen
+import LCC.Debug.DebugInformation
+import LCC.Debug.DebugInformationAdapter
+import LCC.Debug.PrintAsmAdapter
+import LCC.Debug.DebugToAsm

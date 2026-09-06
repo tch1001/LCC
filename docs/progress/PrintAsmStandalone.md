@@ -18,8 +18,8 @@ The port includes:
 
 The DWARF generator remains an explicit `DebugHook`; connecting it to the
 active driver/debug pipeline belongs to the shared integration wave. This file
-does not modify `PrintAsmaux`, `TargetPrinter`, `LCC.lean`, or active driver
-and frontend files.
+does not modify `PrintAsmaux`, `TargetPrinter`, or active driver and frontend
+files. The completed printer and debug adapters are now imported by `LCC.lean`.
 
 Verification:
 
