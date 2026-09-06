@@ -1301,3 +1301,12 @@ environment, preserving the public API and access-path order while making
 malformed cyclic environments terminate.  The module passes strict
 warning-as-error compilation; the parallel agent's frontend, driver, allocator,
 and shared-printer files remain untouched.
+
+### Continuation checkpoint 64 (2026-09-07)
+
+`LCC.Tokenize` no longer relies on `partial` recursion.  The standalone
+CompCert configuration-string lexer keeps its identifier, punctuation,
+whitespace, quote, and escape behavior while using explicit fuel for
+double-quoted reprocessing and top-level suffix traversal.  Strict compilation
+passes, with the parallel agent's frontend, driver, allocator, and shared
+printer files untouched.
