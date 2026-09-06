@@ -22,7 +22,9 @@ handling, and invalid integer arguments. The module remains outside
 The finite regexp parser and matcher are now total. Regex parsing consumes
 fuel derived from the pattern text, and AST/input backtracking consumes a
 pattern-and-input-derived bound while retaining the source-shaped successful
-match paths. Argument parsing and the action algebra remain unchanged.
+match paths. Character classes support inclusive ranges such as `[0-9]` and
+`[a-zA-Z]`, matching the `Str` forms used by the driver. Argument parsing and
+the action algebra remain unchanged.
 
 Checked with:
 

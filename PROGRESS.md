@@ -1371,3 +1371,12 @@ annotation rendering is structural, and the annotation, inline-assembly, and
 AisAnnot template splitters use input-derived fuel while preserving delimiter
 recognition and fragment order. Strict/runtime checks pass without touching the
 parallel agent's frontend, allocator, or shared-printer files.
+
+### Continuation checkpoint 72 (2026-09-07)
+
+`LCC.Commandline` character classes now expand inclusive ranges, so source-
+shaped expressions such as `[0-9]` and `[a-zA-Z]` match interior characters
+instead of only literal endpoints. The existing total parser, matcher fuel,
+and command-line action behavior remain unchanged. Strict and runtime checks
+pass without touching the parallel agent's frontend, allocator, or shared-
+printer files.

@@ -40,10 +40,20 @@ inductive regex_node : Type where
   | alternative (nodes : List regex_node)
   | repeat (node : regex_node) (quantifier : regex_quantifier)
 
+private def charRange (first last : Char) : List Char :=
+  let lo := first.toNat
+  let hi := last.toNat
+  if lo ≤ hi then
+    (List.range' lo (hi - lo + 1)).map Char.ofNat
+  else
+    [first, '-', last]
+
 private def parseClass : List Char → List Char → Option (List Char × List Char)
   | [], _ => none
   | ']' :: rest, acc => some (acc.reverse, rest)
   | '\\' :: c :: rest, acc => parseClass rest (c :: acc)
+  | c :: '-' :: d :: rest, acc =>
+      parseClass rest ((charRange c d).reverse ++ acc)
   | c :: rest, acc => parseClass rest (c :: acc)
 
 private def quantifier : List Char → regex_quantifier × List Char
