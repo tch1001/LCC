@@ -40,6 +40,28 @@ variable (beta : Radix)
 
 /-! ## Prelude: squares and square roots — Coq `Core/Raux.v` -/
 
+/-- Coq `Raux.sqrt_ge_0`: the real square root is nonnegative. -/
+theorem sqrt_ge_0 (x : ℝ) : 0 ≤ Real.sqrt x := Real.sqrt_nonneg x
+
+/-- Coq `Raux.sqrt_neg`: the square root of a nonpositive real is zero. -/
+theorem sqrt_neg {x : ℝ} (hx : x ≤ 0) : Real.sqrt x = 0 :=
+  Real.sqrt_eq_zero'.mpr hx
+
+/-- Coq `Raux.sqrt_bpow`: the square root of an even radix power. -/
+theorem sqrt_bpow (e : Int) :
+    Real.sqrt (bpow beta (2 * e)) = bpow beta e := by
+  rw [show (2 : Int) * e = e + e by ring, bpow_plus]
+  exact Real.sqrt_mul_self (bpow_ge_0 beta e)
+
+/-- Coq `Raux.sqrt_bpow_ge`: halving an exponent gives a lower bound for
+    the square root of the corresponding radix power. -/
+theorem sqrt_bpow_ge (e : Int) :
+    bpow beta (e / 2) ≤ Real.sqrt (bpow beta e) := by
+  rw [← Real.sqrt_mul_self (bpow_ge_0 beta (e / 2))]
+  apply Real.sqrt_le_sqrt
+  rw [← bpow_plus]
+  exact bpow_le beta (by omega)
+
 /-- Coq `Raux.Rcompare_sqr`: comparing squares is comparing absolute
     values. -/
 theorem Rcompare_sqr (x y : ℝ) :

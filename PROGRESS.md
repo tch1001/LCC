@@ -1605,3 +1605,15 @@ Temporary artifacts now carry stable source/phase identities, so multiple
 source files retain distinct object paths even though allocation still uses
 the `.i`/`.s`/`.o` suffixes. Strict checks pass for all owned modules;
 concurrent frontend/elaboration/allocator files remain untouched.
+
+### Continuation checkpoint 96 (2026-09-07)
+
+The Flocq square-root layer now exposes the four real-square-root declarations
+that had been deliberately parked in `Raux`: nonnegativity, the nonpositive
+case, exact radix-power square roots, and the halved-exponent lower bound. The
+LPMap1 lattice port now also exposes CompCert's `Same`/`Same1`/`Same2`/
+`Changed` xcombine result contract, with a proved lookup/agreement API and a
+correct `PTree.combine` fallback; the existing `lub` semantics are unchanged.
+Strict checks and focused builds pass for both clean slices, and the full
+repository build remains green. The six concurrent Claude-owned files remain
+untouched.

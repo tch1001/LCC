@@ -11,14 +11,12 @@
     `LPMap1`, `LPMap`); auxiliary operations (`get`, `set`, `gsspec`, …)
     live in namespaces named after the Coq module.
 
-  Not ported:
-  - The sharing-based `combine` inside `LPMap1` (`xcombine` with the
-    `Same/Same1/Same2/Changed` result type, `Node_combine_l/r/2`): it is a
-    performance optimization that reuses subtrees of its arguments; our
-    `PTree.combine` is characterized by `PTree.gcombine` *up to equality*
-    (Lattice.v only gets `opt_eq`), so `lub` uses it directly and the
-    `gcombine`/`ge_lub_*` proofs shrink accordingly.
-    -- TODO: port the sharing `combine` if solver performance warrants.
+  Not ported in full:
+  - The recursive sharing implementation of `combine` inside `LPMap1`
+    (`Node_combine_l/r/2`): it reuses subtrees of its arguments and is a
+    performance optimization.  This file does expose its
+    `Same/Same1/Same2/Changed` result contract and lookup proof, while the
+    current `lub` path continues to use the simpler `PTree.combine`.
 
   Note: `LProd` is not in Lattice.v (CompCert has no product functor); it is
   the standard componentwise product, added here because backend clients
@@ -443,6 +441,101 @@ def lub_fun : Option α → Option α → Option α
   | some u, none => some u
   | none, some v => some v
   | none, none => none
+
+/-! ### Sharing-compatible `combine` result
+
+CompCert's `xcombine` returns a small certificate describing whether the
+pointwise result can reuse its left or right input tree.  The recursive
+sharing algorithm is deliberately kept out of this port for now, but its
+result contract is useful to clients that want to provide such an
+implementation.  `CombineResult` therefore separates the representation
+choice from the lookup semantics, and `treeAgree` records the exact
+pointwise obligation from `Lattice.v`'s `xcombine_spec`.
+-/
+
+/-- The four outcomes of CompCert's sharing-aware `xcombine`. -/
+inductive CombineResult (α : Type u) where
+  | same
+  | same1
+  | same2
+  | changed (m : PTree.t α)
+
+/-- Equality of optional lattice values, using the lattice's equivalence. -/
+def optEq : Option α → Option α → Prop
+  | none, none => True
+  | some x, some y => SemiLattice.eq x y
+  | _, _ => False
+
+theorem optEq_refl : ∀ x : Option α, optEq x x := by
+  intro x
+  cases x
+  · trivial
+  · exact SemiLattice.eq_refl _
+
+/-- The lookup/agreement contract for a candidate sharing result. -/
+def treeAgree (f : Option α → Option α → Option α)
+    (m1 m2 m : PTree.t α) : Prop :=
+  ∀ i, optEq (PTree.get i m) (f (PTree.get i m1) (PTree.get i m2))
+
+/-- A certified `xcombine` result, mirroring Coq's `xcombine_spec`. -/
+inductive XCombineSpec (f : Option α → Option α → Option α)
+    (m1 m2 : PTree.t α) : CombineResult α → Prop where
+  | same (h1 : treeAgree f m1 m2 m1) (h2 : treeAgree f m1 m2 m2) :
+      XCombineSpec f m1 m2 .same
+  | same1 (h1 : treeAgree f m1 m2 m1) :
+      XCombineSpec f m1 m2 .same1
+  | same2 (h2 : treeAgree f m1 m2 m2) :
+      XCombineSpec f m1 m2 .same2
+  | changed (m : PTree.t α) (h : treeAgree f m1 m2 m) :
+      XCombineSpec f m1 m2 (.changed m)
+
+/-- Turn a sharing result into the tree that clients observe. -/
+def resultTree (m1 m2 : PTree.t α) : CombineResult α → PTree.t α
+  | .same => m1
+  | .same1 => m1
+  | .same2 => m2
+  | .changed m => m
+
+/-- The existing pointwise `PTree.combine` is a correct fallback result for
+    the sharing contract.  A future optimized implementation can replace
+    only this constructor-producing function and retain the same theorem. -/
+def xcombine (f : Option α → Option α → Option α)
+    (m1 m2 : PTree.t α) : CombineResult α :=
+  .changed (PTree.combine f m1 m2)
+
+theorem treeAgree_combine (f : Option α → Option α → Option α)
+    (hf : f none none = none) (m1 m2 : PTree.t α) :
+    treeAgree f m1 m2 (PTree.combine f m1 m2) := by
+  intro i
+  unfold optEq
+  rw [PTree.gcombine f hf]
+  exact optEq_refl _
+
+/-- Correctness of the fallback `xcombine` result. -/
+theorem xcombine_spec (f : Option α → Option α → Option α)
+    (hf : f none none = none) (m1 m2 : PTree.t α) :
+    XCombineSpec f m1 m2 (xcombine f m1 m2) := by
+  unfold xcombine
+  exact .changed _ (treeAgree_combine f hf m1 m2)
+
+/-- Any certified result has the pointwise lookup behavior of `f`. -/
+theorem resultTree_agree
+    (f : Option α → Option α → Option α) (m1 m2 : PTree.t α)
+    (r : CombineResult α) (h : XCombineSpec f m1 m2 r) :
+    treeAgree f m1 m2 (resultTree m1 m2 r) := by
+  cases h with
+  | same h1 _ => exact h1
+  | same1 h1 => exact h1
+  | same2 h2 => exact h2
+  | changed m h => exact h
+
+/-- Lookup form of `resultTree_agree`, convenient for dataflow proofs. -/
+theorem resultTree_get
+    (f : Option α → Option α → Option α) (m1 m2 : PTree.t α)
+    (r : CombineResult α) (h : XCombineSpec f m1 m2 r) (i : Pos) :
+    optEq (PTree.get i (resultTree m1 m2 r))
+      (f (PTree.get i m1) (PTree.get i m2)) :=
+  resultTree_agree f m1 m2 r h i
 
 /-- `LPMap1.lub`, via `PTree.combine` (see the header note on the
     unported sharing-based `combine` of Lattice.v). -/
