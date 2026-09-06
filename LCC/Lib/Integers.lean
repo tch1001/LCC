@@ -4552,6 +4552,58 @@ theorem decompose_sub (xh xl yh yl : Int32) :
     omega]
   simp only [Int.add_mul_bmod_self_right]
 
+/-! ### Full unsigned product decomposition — `Integers.v` `mul'_mulhu` -/
+
+/-- The full product of two 32-bit words is the assembled high/low pair
+    formed by `mulhu` and ordinary word multiplication. -/
+theorem mul'_mulhu (x y : Int32) :
+    mul' x y = ofwords (I32.mulhu x y) (I32.mul x y) := by
+  rw [ofwords_add]
+  apply BitVec.eq_of_toInt_eq
+  simp only [mul', repr, BitVec.toInt_ofInt]
+  have hlow : I32.unsigned (I32.mul x y) =
+      (I32.unsigned x * I32.unsigned y) % I32.modulus := by
+    simp only [I32.mul, I32.unsigned]
+    rw [BitVec.toNat_mul]
+    norm_cast
+  have hhigh : I32.unsigned (I32.mulhu x y) =
+      (I32.unsigned x * I32.unsigned y).fdiv I32.modulus := by
+    have hx := I32.unsigned_range x
+    have hy := I32.unsigned_range y
+    have hp0 : 0 ≤ I32.unsigned x * I32.unsigned y :=
+      Int.mul_nonneg hx.1 hy.1
+    have hp_lt : I32.unsigned x * I32.unsigned y <
+        I32.modulus * I32.modulus := by
+      calc
+        I32.unsigned x * I32.unsigned y ≤
+            I32.unsigned x * I32.modulus := by
+          exact Int.mul_le_mul_of_nonneg_left (Int.le_of_lt hy.2) hx.1
+        _ < I32.modulus * I32.modulus := by
+          exact Int.mul_lt_mul_of_pos_right hx.2 I32.modulus_pos
+    have hq_lt :
+        (I32.unsigned x * I32.unsigned y).fdiv I32.modulus < I32.modulus := by
+      rw [Int.fdiv_eq_ediv_of_nonneg _ (by omega)]
+      apply (Int.ediv_lt_iff_lt_mul I32.modulus_pos).2
+      simpa [Int.mul_comm] using hp_lt
+    have hq0 : 0 ≤ (I32.unsigned x * I32.unsigned y).fdiv I32.modulus := by
+      rw [Int.fdiv_eq_ediv_of_nonneg _ (by omega)]
+      exact Int.ediv_nonneg hp0 (by omega)
+    unfold I32.mulhu
+    rw [I32.unsigned_repr]
+    · exact hq0
+    · simp only [I32.max_unsigned, I32.modulus] at hq_lt ⊢
+      omega
+  rw [hlow, hhigh]
+  have hprod := Int.mul_ediv_add_emod
+    (I32.unsigned x * I32.unsigned y) I32.modulus
+  have hprod' :
+      (I32.unsigned x * I32.unsigned y).fdiv I32.modulus * (2 : Int) ^ 32 +
+        I32.unsigned x * I32.unsigned y % I32.modulus =
+      I32.unsigned x * I32.unsigned y := by
+    rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt I32.modulus_pos)]
+    simpa [I32.modulus, Int.mul_comm] using hprod
+  rw [hprod']
+
 end I64
 
 end LCC

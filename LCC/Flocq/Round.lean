@@ -287,6 +287,17 @@ def binary_fit_aux (prec emax : Nat) (m : Mode) (sx : Bool) (mx : Pos) (ex : Int
   if ex ≤ (emax : Int) - (prec : Int) then .S754_finite sx mx ex
   else binary_overflow prec emax m sx
 
+/-- The fitting step has the same non-NaN classification as overflow:
+    it returns either a finite canonical value or `binary_overflow`. -/
+theorem binary_fit_aux_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int) :
+    (binary_fit_aux prec emax m sx mx ex).is_nan = false := by
+  unfold binary_fit_aux
+  by_cases h : ex ≤ (emax : Int) - (prec : Int)
+  · simp [h, SpecFloat.is_nan]
+  · rw [if_neg h]
+    exact binary_overflow_not_nan prec emax m sx
+
 /-- Flocq `BinarySingleNaN.binary_round_aux` (stdlib `SpecFloat.binary_round_aux`
     is the `mode_NE` case): align to `fexp`, apply the mode's rounding choice,
     re-align (the increment may carry into one more digit), classify.

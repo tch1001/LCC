@@ -1535,3 +1535,13 @@ Two independent clean-module parity slices also landed: `Round.lean` proves
 positive-left-factor corollary `BofZ_mult_of_pos_left`. Strict checks pass for
 all three modules; the full build is the remaining verification step, with
 active frontend/backend edits preserved.
+
+### Continuation checkpoint 90 (2026-09-07)
+
+The 64-bit word bridge now also proves `I64.mul'_mulhu`, reconstructing a
+full 32×32 unsigned product from its high and low words. `Flocq.Round` proves
+that `binary_fit_aux` preserves the non-NaN classification of overflow, and
+the IEEE754 kernel exposes the successful-result shape of `Bexact_inverse`.
+Strict checks and focused builds pass for the affected modules; the full
+repository build is the remaining verification step, with active
+frontend/backend edits preserved.

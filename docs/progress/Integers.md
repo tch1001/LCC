@@ -46,6 +46,10 @@ The arithmetic word-assembly pair is now covered for addition and subtraction:
 forms of 64-bit addition and subtraction directly from the 32-bit unsigned
 carry/borrow identities and `BitVec` modular arithmetic.
 
+The full unsigned product bridge is now proved as well:
+`I64.mul'_mulhu` reconstructs the 64-bit product of two 32-bit words from
+`I32.mulhu` and `I32.mul`, using the Euclidean quotient/remainder identity.
+
 Verified with:
 
 ```text

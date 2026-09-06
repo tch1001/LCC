@@ -524,6 +524,35 @@ theorem Bexact_inverse_total (hprec : 0 < prec) (s : Bool) (e : Int)
   refine ⟨hb', ?_⟩
   simp [Bexact_inverse, hb']
 
+/- The converse shape invariant for a successful `Bexact_inverse` call. -/
+theorem Bexact_inverse_result_shape (f f' : BinaryFloat prec emax)
+    (h : Bexact_inverse f = some f') :
+    ∃ (s : Bool) (e : Int)
+      (hb : bounded prec emax (Bexact_inverse_mantissa prec) e = true)
+      (hb' : bounded prec emax (Bexact_inverse_mantissa prec)
+        (-e - ((prec : Int) - 1) * 2) = true),
+      f = .B754_finite s (Bexact_inverse_mantissa prec) e hb ∧
+      f' = .B754_finite s (Bexact_inverse_mantissa prec)
+        (-e - ((prec : Int) - 1) * 2) hb' := by
+  cases f with
+  | B754_zero s => simp [Bexact_inverse] at h
+  | B754_infinity s => simp [Bexact_inverse] at h
+  | B754_nan s payload hp => simp [Bexact_inverse] at h
+  | B754_finite s m e hb0 =>
+    simp only [Bexact_inverse] at h
+    by_cases hm : m = Bexact_inverse_mantissa prec
+    · rw [if_pos hm] at h
+      by_cases hbd : bounded prec emax m (-e - ((prec : Int) - 1) * 2) = true
+      · rw [dif_pos hbd] at h
+        subst m
+        have hf' := Option.some.inj h
+        subst f'
+        exact ⟨s, e, hb0, hbd, rfl, rfl⟩
+      · rw [dif_neg hbd] at h
+        simp at h
+    · rw [if_neg hm] at h
+      simp at h
+
 /-- The real-free fragment of `IEEE754_extra.Bexact_inverse_correct`: the
     argument and the result are finite and nonzero, and they have the same
     sign.  The two remaining conjuncts of the Coq statement

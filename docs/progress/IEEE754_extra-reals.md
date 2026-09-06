@@ -23,6 +23,9 @@ Import line for `LCC.lean` (applied): `import LCC.Lib.IEEE754_extra_reals`.
   `ZofB_range_neg`, `ZofB_range_zero`, `ZofB_range_nonneg`, `ZofBofZ_exact`,
   `Zfloor_minus`, `ZofB_range_correct`.
 - `Bexact_inverse_correct` (full statement incl. the `B2R` conjuncts).
+- The source-backed `Bexact_inverse_result_shape` invariant in the kernel
+  half, characterizing every successful inverse result as a finite float with
+  the expected mantissa and reciprocal exponent.
 - `Bconv_correct`, `Bconv_widen_exact`, `Bconv_BofZ`, `ZofB_Bconv`,
   `ZofB_range_Bconv`, `Bconv_narrow_widen`.
 - `Zpower_log`, `bpow_log_pos`, `bpow_log_neg`, `round_integer_overflow`,
@@ -45,11 +48,10 @@ overflow branches via `B2SF`; `Bparse_correct`'s overflow branch stated as
 core `Nat.log2` lemmas.
 
 ## Left (with the file's TODO markers)
-- `TODO(flocq-reals-wave3)`: `BofZ_plus`, `BofZ_minus`, `BofZ_mult`,
-  `BofZ_mult_2p`, `ZofB_minus`, `ZofB_range_minus`, `Bmult2_Bplus`,
-  `Bdiv_mult_inverse`, `Bcompare_Bconv_widen` — need `Bplus/Bmult/Bdiv/
-  Bcompare_correct`, now in `BSN_Arith`/`BSN_DivSqrt`/`BSN_Compare`;
-  being ported in `LCC/Lib/IEEE754_extra_reals2.lean`.
+- The former `TODO(flocq-reals-wave3)` group is now proved in
+  `LCC/Lib/IEEE754_extra_reals2.lean`: `BofZ_plus`, `BofZ_minus`,
+  `BofZ_mult`, `BofZ_mult_2p`, `ZofB_minus`, `ZofB_range_minus`,
+  `Bmult2_Bplus`, `Bdiv_mult_inverse`, and `Bcompare_Bconv_widen`.
 - `TODO(flocq-reals)`: `round_odd_flt`, `round_odd_fix`, `Zrnd_odd_int`,
   `BofZ_round_odd` — need `Prop/Round_odd.v`; being ported in
   `LCC/Flocq/Reals/Round_odd.lean` + `LCC/Lib/IEEE754_extra_odd.lean`.

@@ -37,3 +37,7 @@ product operand or the addend.
 The overflow classifier now also has the structural theorem
 `binary_overflow_not_nan`, proving that every rounding-mode overflow result is
 either finite or infinite and never NaN.
+
+The fitting step now exposes the corresponding `binary_fit_aux_not_nan`
+invariant: its finite branch is manifestly non-NaN, and its overflow branch
+reuses the overflow classifier theorem.
