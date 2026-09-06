@@ -2574,6 +2574,18 @@ def mods (x y : Int64) : Int64 := BitVec.srem x y
 def divu (x y : Int64) : Int64 := x / y
 /-- `Int64.modu`. -/
 def modu (x y : Int64) : Int64 := x % y
+/-- `Int64.divmodu2`: unsigned division of a two-word numerator.
+
+    The high word contributes `unsigned nhi * modulus` to the mathematical
+    numerator.  As in CompCert's `divmodu2`, division by zero and quotients
+    that do not fit in one word return `none`. -/
+def divmodu2 (nhi nlo d : Int64) : Option (Int64 × Int64) :=
+  if d = zero then none
+  else
+    let n := unsigned nhi * modulus + unsigned nlo
+    let q := n / unsigned d
+    let r := n % unsigned d
+    if q ≤ max_unsigned then some (repr q, repr r) else none
 
 /-- `Int64.and`. -/
 def and (x y : Int64) : Int64 := x &&& y
@@ -2999,6 +3011,41 @@ theorem mods_mone (x : Int64) : mods x mone = zero := by
   have hm : (mone : Int64).msb = true := by decide
   have hnm : -(mone : Int64) = one := by decide
   cases hx : x.msb <;> simp [mods, BitVec.srem_eq, hm, hx, hnm, one_def, zero_def]
+
+/-! The zero-high-word case is the form used by the x86 unsigned divide
+    instruction when its double-width numerator is just one word. -/
+
+/-- `Int64.divmodu2_divu_modu`: dividing a zero-high-word numerator agrees
+    with ordinary unsigned division and modulus. -/
+theorem divmodu2_divu_modu (n d : Int64) (hd : d ≠ zero) :
+    divmodu2 zero n d = some (divu n d, modu n d) := by
+  unfold divmodu2
+  rw [if_neg hd]
+  simp only [unsigned_zero, Int.zero_mul, Int.zero_add]
+  have hdpos : 0 < unsigned d := by
+    have h := unsigned_range d
+    have hne : unsigned d ≠ 0 := by
+      intro hz
+      apply hd
+      calc
+        d = repr (unsigned d) := (repr_unsigned d).symm
+        _ = repr 0 := by rw [hz]
+        _ = zero := rfl
+    omega
+  have hq : unsigned n / unsigned d ≤ max_unsigned := by
+    have hq' : unsigned n / unsigned d ≤ unsigned n := by
+      apply Int.ofNat_le.mpr
+      simpa [unsigned] using (Nat.div_le_self n.toNat d.toNat)
+    have hnmax : unsigned n ≤ max_unsigned := (unsigned_range_2 n).2
+    omega
+  rw [if_pos hq]
+  have hdiv : repr (unsigned n / unsigned d) = divu n d := by
+    rw [← repr_unsigned (divu n d)]
+    simp [divu, unsigned, BitVec.toNat_udiv]
+  have hmod : repr (unsigned n % unsigned d) = modu n d := by
+    rw [← repr_unsigned (modu n d)]
+    simp [modu, unsigned, BitVec.toNat_umod, Int.natCast_emod]
+  rw [hdiv, hmod]
 
 /-- Normalization: `not` is `BitVec` complement (cf. I32 `not_def`). -/
 theorem not_def (x : Int64) : not x = ~~~x := by

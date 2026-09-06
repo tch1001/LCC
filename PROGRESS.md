@@ -1438,3 +1438,12 @@ fit bound and the `BitVec`/CompCert division-remainder correspondence.
 Strict compilation and the focused `LCC.Lib.Integers` build pass. The x86
 `movsq?` audit found no missing feature: CompCert's `Pmovsq` is scalar XMM
 `movq`, and its source retains the same TODO.
+
+### Continuation checkpoint 80 (2026-09-07)
+
+The same verified unsigned extended-division support now exists for
+`Int64.divmodu2`, with `Int64.divmodu2_divu_modu` proved by the kernel. Both
+32-bit and 64-bit zero-high-word cases are covered, and the full repository
+build passes all 1818 jobs. The signed `divmods2` family remains the next
+integer-semantics gap; active frontend/backend integration files remain
+untouched.
