@@ -1396,3 +1396,10 @@ the preprocessor and assembler option streams, matching CompCert's exact-
 option behavior. Kernel-checked command-line examples cover the forwarding;
 the parallel agent's dirty frontend elaboration, allocator, and integration
 files remain untouched.
+
+### Continuation checkpoint 75 (2026-09-07)
+
+`LCC.Driver.Linker.linker_help` now preserves CompCert's complete
+`-nostartfiles` description, including suppression of standard libraries. A
+kernel-checked help-text guard passes; active parallel frontend, allocator, and
+integration files remain untouched.
