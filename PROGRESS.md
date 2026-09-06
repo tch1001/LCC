@@ -1466,3 +1466,12 @@ helper names to the public I32/I64 operations, while `Asmgenproof1` uses the
 four public zero-high/sign-extended correctness lemmas and no longer carries
 duplicate division models. Strict focused builds pass; the active
 Elab/C2C/Regalloc/Asmexpandaux files remain untouched.
+
+### Continuation checkpoint 83 (2026-09-07)
+
+The Nat-indexed counterpart of CompCert's `Int.bits_le` is now proved for
+`Int32`: inclusion of every set bit within the word implies unsigned numeric
+order, with out-of-range bits discharged by `bits_above`. The original
+`bits_signed` statement remains explicitly deferred because the current Lean
+representation has no infinite signed-integer bit function. Strict and
+focused integer builds pass; active integration files remain untouched.

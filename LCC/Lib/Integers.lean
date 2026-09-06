@@ -22,8 +22,8 @@
   Not ported so far (subsumed or deferred):
   - the `eqm` (equality-modulo) machinery: subsumed by `BitVec`'s
     `ofInt_add`/`ofInt_mul`/... congruence lemmas;
-  - `bits_signed`/`bits_below` (core Lean has no `Int.testBit` and bit
-    indices here are `Nat`), `shrx`/`shr_carry`,
+  - `bits_signed`/`bits_below` (the former needs the infinite signed-integer
+    bit function, while this module's bit indices are `Nat`), `shrx`/`shr_carry`,
     `mulhu`/`mulhs`, carry/borrow/overflow flags, `one_bits` decomposition
     theorems, and the `shru_shl`/`shr_shl` case-split theorems — TODO.
 
@@ -1225,8 +1225,32 @@ theorem bits_not (x : Int32) (i : Nat) (h : i < wordsize) :
   show (~~~x).getLsbD i = !(x.getLsbD i)
   simp [h']
 
--- TODO: `bits_signed`, `bits_le` — need an `Int.testBit` / `Nat.testBit`
--- comparison theory not available in core Lean.
+-- `bits_signed` still needs the infinite signed-integer bit function; the
+-- order theorem below is the Nat-indexed counterpart that is available here.
+
+/-! `Int.bits_le` — bitwise inclusion implies unsigned order. -/
+
+theorem bits_le (x y : Int32)
+    (h : ∀ i : Nat, i < wordsize → testbit x i = true → testbit y i = true) :
+    unsigned x ≤ unsigned y := by
+  have hnat : x.toNat ≤ y.toNat := by
+    apply Nat.le_of_testBit
+    intro i hxi
+    by_cases hi : i < wordsize
+    · have hxi' : testbit x i = true := by
+        change x.toNat.testBit i = true
+        exact hxi
+      have hyi := h i hi hxi'
+      change y.toNat.testBit i = true at hyi
+      exact hyi
+    · have hfalse : testbit x i = false := bits_above x i (Nat.le_of_not_gt hi)
+      have hfalse' : x.toNat.testBit i = false := by
+        change x.toNat.testBit i = false at hfalse
+        exact hfalse
+      rw [hfalse'] at hxi
+      cases hxi
+  change (x.toNat : Int) ≤ (y.toNat : Int)
+  exact_mod_cast hnat
 
 /-- `Int.bits_shl`. -/
 theorem bits_shl (x y : Int32) (i : Nat) (h : i < wordsize) :
