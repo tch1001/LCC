@@ -1,8 +1,9 @@
 /-
   LCC — Lean C Compiler
   Port of x86/TargetPrinter.ml (OCaml, unverified in CompCert too):
-  printing x86-64 assembly code in GNU `as` (AT&T) syntax, ELF/Linux
-  flavour only (`ELF_System` + the `Target` functor, flattened).
+  printing x86-64 assembly code in GNU `as` (AT&T) syntax.  The three
+  x86 platform systems from the OCaml printer are represented explicitly;
+  the default configuration still selects the ELF/Linux system.
 
   Source of truth: /home/degen2/lcc/x86/TargetPrinter.ml
 
@@ -10,7 +11,11 @@
   - `Archi.ptr64 = true` in LCC, so every `if Archi.ptr64` branch is
     taken as written in the OCaml (the 32-bit branches are kept where they
     are one-liners, guarded by `Archi.ptr64`, and dropped otherwise).
-  - `MacOS_System` and `Cygwin_System` are not ported.
+  - `MacOS_System` and `Cygwin_System` are ported below, together with the
+    source-level platform selector.  The shared printer state predates the
+    selector and has no indirect-symbol table, so Cygwin derives its deferred
+    `.refptr` declarations from the already-emitted `movq` records at its
+    epilogue boundary.
   - All output goes through `PrintAsmaux.emit` in the `PM` state monad;
     the mutable OCaml refs (`need_masks`, `jumptables`, the literal
     tables, ...) live in `PrintAsmaux.PState`.
@@ -197,31 +202,306 @@ def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit := do
 
 end ELF_System
 
-/-! ### `Target(ELF_System)`
+/-! ### Printer functions for macOS (`MacOS_System`)
 
-The OCaml functor does `open System`; here the `System` functions the
-`Target` body uses are re-exported under their OCaml names first. -/
+The helpers below are the macOS branches of `backend/PrintAsmaux.ml` and the
+corresponding `SYSTEM` implementation in `x86/TargetPrinter.ml`.  The
+unsupported-section cases are totalized as assembler comments: the OCaml
+implementation raises `assert false` there, while the Lean printer keeps its
+pure rendering boundary total and makes the unsupported input visible. -/
+
+/-- macOS literal sections, for the sizes accepted by CompCert. -/
+def macos_mergeable_literal_section (sz : Nat) : String :=
+  match sz with
+  | 0 => ".const"
+  | 4 | 8 | 16 => s!".literal{sz}"
+  | _ => ".const"
+
+/-- macOS string sections, for the sizes accepted by CompCert. -/
+def macos_mergeable_string_section (sz : Nat) : String :=
+  match sz with
+  | 0 | 2 | 4 => ".const"
+  | 1 => ".cstring"
+  | _ => ".const"
+
+namespace MacOS_System
+
+def comment : String := "##"
+
+def raw_symbol (s : String) : String := "_" ++ s
+
+def symbol (symb : Ident) : PM String := do
+  return raw_symbol (← extern_atom symb)
+
+/-- macOS's leading underscore also protects an atom beginning with `$`. -/
+def symbol_paren (symb : Ident) : PM String := symbol symb
+
+def symbol_function (symb : Ident) : PM String := symbol symb
+
+def label (lbl : Nat) : String := "L" ++ toString lbl
+
+def name_of_section (common : Bool) : SectionName → String
+  | .Section_text => ".text"
+  | .Section_data i | .Section_small_data i =>
+    variable_section ".data" none none common i
+  | .Section_const i | .Section_small_const i =>
+    variable_section ".const" none (some ".const_data") common i
+  | .Section_string sz => macos_mergeable_string_section sz
+  | .Section_literal sz => macos_mergeable_literal_section sz
+  | .Section_jumptable => ".text"
+  | .Section_user s writable executable =>
+    s!".section\t\"{s}\", {if writable then "__DATA" else "__TEXT"}, {if executable then "regular, pure_instructions" else "regular"}"
+  | .Section_debug_info _ => ".section\t__DWARF,__debug_info,regular,debug"
+  | .Section_debug_loc => ".section\t__DWARF,__debug_loc,regular,debug"
+  | .Section_debug_line _ => ".section\t__DWARF,__debug_line,regular,debug"
+  | .Section_debug_str => ".section\t__DWARF,__debug_str,regular,debug"
+  | .Section_debug_ranges => ".section\t__DWARF,__debug_ranges,regular,debug"
+  | .Section_debug_abbrev => ".section\t__DWARF,__debug_abbrev,regular,debug"
+  | .Section_ais_annotation => "## unsupported section: Section_ais_annotation"
+
+def stack_alignment : Nat := 16
+
+def print_align (n : Nat) : PM Unit := emit s!"\t.align\t{log2 n}\n"
+
+def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := do
+  emit s!"\tmovq    {← symbol id}@GOTPCREL(%rip), {ireg64 rd}\n"
+
+def print_fun_info (_name : Ident) : PM Unit := pure ()
+
+def print_var_info (_name : Ident) : PM Unit := pure ()
+
+def print_epilogue : PM Unit := pure ()
+
+def print_comm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit := do
+  emit s!"\t.comm\t{← symbol name}, {sz}, {log2 al}\n"
+
+def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit := do
+  emit s!"\t.lcomm\t{← symbol name}, {sz}, {log2 al}\n"
+
+end MacOS_System
+
+/-! ### Printer functions for Cygwin (`Cygwin_System`)
+
+Cygwin keeps the COFF-compatible section spelling used by the OCaml target.
+The OCaml code stores names for indirect references in a `StringSet` and
+flushes that set from `print_epilogue`.  `PState` is shared with the earlier
+ELF port and intentionally has no such field.  We preserve the same output
+ordering by recovering only the exact `movq .refptr...(%rip)` records emitted
+by this system, then sorting and deduplicating them before the flush. -/
+
+namespace Cygwin_System
+
+def comment : String := "#"
+
+def symbol_prefix : String := ""
+
+def raw_symbol (s : String) : String := symbol_prefix ++ s
+
+def symbol (symb : Ident) : PM String := do
+  return raw_symbol (← extern_atom symb)
+
+def symbol_paren (symb : Ident) : PM String := do
+  let s ← extern_atom symb
+  if s.startsWith "$" then return "(" ++ raw_symbol s ++ ")"
+  else return raw_symbol s
+
+def symbol_function (symb : Ident) : PM String := symbol_paren symb
+
+def label (lbl : Nat) : String := "L" ++ toString lbl
+
+def name_of_section (common : Bool) : SectionName → String
+  | .Section_text => ".text"
+  | .Section_data i | .Section_small_data i =>
+    variable_section ".data" (some ".bss") none common i
+  | .Section_const i | .Section_small_const i =>
+    variable_section ".section\t.rdata,\"dr\"" none none common i
+  | .Section_string _ | .Section_literal _ => ".section\t.rdata,\"dr\""
+  | .Section_jumptable => ".text"
+  | .Section_user s writable executable =>
+    s!".section\t{s}, \"{if executable then "xr" else if writable then "d" else "dr"}\"\n"
+  | .Section_debug_info _ => ".section\t.debug_info,\"dr\""
+  | .Section_debug_loc => ".section\t.debug_loc,\"dr\""
+  | .Section_debug_line _ => ".section\t.debug_line,\"dr\""
+  | .Section_debug_abbrev => ".section\t.debug_abbrev,\"dr\""
+  | .Section_debug_ranges => ".section\t.debug_ranges,\"dr\""
+  | .Section_debug_str => "# unsupported section: Section_debug_str"
+  | .Section_ais_annotation => "# unsupported section: Section_ais_annotation"
+
+def stack_alignment : Nat := 8
+
+def print_align (n : Nat) : PM Unit := emit s!"\t.balign\t{n}\n"
+
+def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := do
+  if Archi.ptr64 then
+    let s ← extern_atom id
+    emit s!"\tmovq\t.refptr.{s}(%rip), {ireg rd}\n"
+  else
+    emit "# <assert false: Cygwin print_mov_rs requires ptr64>\n"
+
+def print_fun_info (_name : Ident) : PM Unit := pure ()
+
+def print_var_info (_name : Ident) : PM Unit := pure ()
+
+private def refptr_names (buf : String) : List String :=
+  let marker := "\tmovq\t.refptr."
+  (buf.splitOn "\n").filterMap fun line =>
+    if line.startsWith marker then
+      match (line.drop marker.length).toString.splitOn "(%rip)" with
+      | name :: _ :: _ => some name
+      | _ => none
+    else none
+
+private def declare_indirect_symbol (s : String) : PM Unit := do
+  emit s!"\t.section\t.rdata$.refptr.{s}, \"dr\"\n"
+  emit s!"\t.globl\t.refptr.{s}\n"
+  emit "\t.linkonce\tdiscard\n"
+  emit s!".refptr.{s}:\n"
+  emit s!"\t.quad\t{s}\n"
+
+def print_epilogue : PM Unit := do
+  let names := ((refptr_names (← get).buf).eraseDups).mergeSort (fun a b => a ≤ b)
+  for name in names do declare_indirect_symbol name
+
+def print_comm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit := do
+  emit s!"\t.comm   {← symbol name}, {sz}, {log2 al}\n"
+
+def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit := do
+  emit s!"\t.lcomm   {← symbol name}, {sz}, {if Archi.ptr64 then al else log2 al}\n"
+
+end Cygwin_System
+
+/-! ### Platform dispatch
+
+`PrintAsmaux.Config` predates CompCert's run-time `Configuration.system`
+field, so the dispatch is exposed as a pure platform selector and the
+existing zero-argument printer surface uses the configured target constant.
+The default is still ELF/Linux; callers that carry a parsed configuration can
+select a platform explicitly with `platform_of_string` and
+`platform_system`. -/
+
+inductive Platform : Type where
+  | ELF
+  | MacOS
+  | Cygwin
+  deriving DecidableEq, Repr, Inhabited
+
+def platform_of_string : String → Option Platform
+  | "linux" | "bsd" => some .ELF
+  | "macos" => some .MacOS
+  | "cygwin" => some .Cygwin
+  | _ => none
+
+def platform_of_configuration : Option Platform :=
+  platform_of_string Configuration.system
+
+structure PlatformSystem : Type where
+  comment : String
+  raw_symbol : String → String
+  symbol : Ident → PM String
+  symbol_paren : Ident → PM String
+  symbol_function : Ident → PM String
+  label : Nat → String
+  name_of_section : Bool → SectionName → String
+  stack_alignment : Nat
+  print_align : Nat → PM Unit
+  print_mov_rs : Asm.ireg → Ident → PM Unit
+  print_fun_info : Ident → PM Unit
+  print_var_info : Ident → PM Unit
+  print_epilogue : PM Unit
+  print_comm_decl : Ident → Int → Nat → PM Unit
+  print_lcomm_decl : Ident → Int → Nat → PM Unit
+
+def ELF_System.platform_system : PlatformSystem :=
+  { comment := ELF_System.comment
+    raw_symbol := ELF_System.raw_symbol
+    symbol := ELF_System.symbol
+    symbol_paren := ELF_System.symbol_paren
+    symbol_function := ELF_System.symbol_function
+    label := ELF_System.label
+    name_of_section := ELF_System.name_of_section
+    stack_alignment := ELF_System.stack_alignment
+    print_align := ELF_System.print_align
+    print_mov_rs := ELF_System.print_mov_rs
+    print_fun_info := ELF_System.print_fun_info
+    print_var_info := ELF_System.print_var_info
+    print_epilogue := ELF_System.print_epilogue
+    print_comm_decl := ELF_System.print_comm_decl
+    print_lcomm_decl := ELF_System.print_lcomm_decl }
+
+def MacOS_System.platform_system : PlatformSystem :=
+  { comment := MacOS_System.comment
+    raw_symbol := MacOS_System.raw_symbol
+    symbol := MacOS_System.symbol
+    symbol_paren := MacOS_System.symbol_paren
+    symbol_function := MacOS_System.symbol_function
+    label := MacOS_System.label
+    name_of_section := MacOS_System.name_of_section
+    stack_alignment := MacOS_System.stack_alignment
+    print_align := MacOS_System.print_align
+    print_mov_rs := MacOS_System.print_mov_rs
+    print_fun_info := MacOS_System.print_fun_info
+    print_var_info := MacOS_System.print_var_info
+    print_epilogue := MacOS_System.print_epilogue
+    print_comm_decl := MacOS_System.print_comm_decl
+    print_lcomm_decl := MacOS_System.print_lcomm_decl }
+
+def Cygwin_System.platform_system : PlatformSystem :=
+  { comment := Cygwin_System.comment
+    raw_symbol := Cygwin_System.raw_symbol
+    symbol := Cygwin_System.symbol
+    symbol_paren := Cygwin_System.symbol_paren
+    symbol_function := Cygwin_System.symbol_function
+    label := Cygwin_System.label
+    name_of_section := Cygwin_System.name_of_section
+    stack_alignment := Cygwin_System.stack_alignment
+    print_align := Cygwin_System.print_align
+    print_mov_rs := Cygwin_System.print_mov_rs
+    print_fun_info := Cygwin_System.print_fun_info
+    print_var_info := Cygwin_System.print_var_info
+    print_epilogue := Cygwin_System.print_epilogue
+    print_comm_decl := Cygwin_System.print_comm_decl
+    print_lcomm_decl := Cygwin_System.print_lcomm_decl }
+
+def platform_system : Platform → PlatformSystem
+  | .ELF => ELF_System.platform_system
+  | .MacOS => MacOS_System.platform_system
+  | .Cygwin => Cygwin_System.platform_system
+
+/-- Source-level equivalent of `TargetPrinter.sel_target`. -/
+def sel_target : String → Option PlatformSystem := fun system => do
+  platform_system <$> platform_of_string system
+
+private def active_system : PlatformSystem :=
+  platform_system (platform_of_configuration.getD .ELF)
+
+/-! ### `Target(System)`
+
+The OCaml functor does `open System`; here the selected platform's functions
+are re-exported under their OCaml names.  With the generated default
+configuration this is definitionally the ELF system, while
+`platform_of_string`/`sel_target` expose the other two systems to callers
+that carry an explicit platform choice. -/
 
 /-- `Target.comment`. -/
-def comment : String := ELF_System.comment
+def comment : String := active_system.comment
 /-- `System.raw_symbol`. -/
-def raw_symbol (s : String) : String := ELF_System.raw_symbol s
+def raw_symbol (s : String) : String := active_system.raw_symbol s
 /-- `Target.symbol`. -/
-def symbol (symb : Ident) : PM String := ELF_System.symbol symb
+def symbol (symb : Ident) : PM String := active_system.symbol symb
 /-- `System.symbol_paren`. -/
-def symbol_paren (symb : Ident) : PM String := ELF_System.symbol_paren symb
+def symbol_paren (symb : Ident) : PM String := active_system.symbol_paren symb
 /-- `System.symbol_function`. -/
-def symbol_function (symb : Ident) : PM String := ELF_System.symbol_function symb
+def symbol_function (symb : Ident) : PM String := active_system.symbol_function symb
 /-- `Target.label`. -/
-def label (lbl : Nat) : String := ELF_System.label lbl
+def label (lbl : Nat) : String := active_system.label lbl
 /-- `Target.print_align`. -/
-def print_align (n : Nat) : PM Unit := ELF_System.print_align n
+def print_align (n : Nat) : PM Unit := active_system.print_align n
 /-- `System.print_mov_rs`. -/
-def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := ELF_System.print_mov_rs rd id
+def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := active_system.print_mov_rs rd id
 /-- `Target.print_fun_info`. -/
-def print_fun_info (name : Ident) : PM Unit := ELF_System.print_fun_info name
+def print_fun_info (name : Ident) : PM Unit := active_system.print_fun_info name
 /-- `Target.print_var_info`. -/
-def print_var_info (name : Ident) : PM Unit := ELF_System.print_var_info name
+def print_var_info (name : Ident) : PM Unit := active_system.print_var_info name
 /-- `Target.default_falignment`. -/
 def default_falignment : Nat := 16
 /-- `Target.address`. -/
@@ -275,7 +555,7 @@ def name_of_neg_condition : testcond → String
 /-- `Target.name_of_section` (reads `Clflags.option_fcommon` from the
     configuration). -/
 def name_of_section (sec : SectionName) : PM String := do
-  return ELF_System.name_of_section (← getCfg).option_fcommon sec
+  return active_system.name_of_section (← getCfg).option_fcommon sec
 
 /-- `Target.section` (`section` is a Lean keyword, hence the guillemets). -/
 def «section» (sec : SectionName) : PM Unit := do
@@ -287,10 +567,10 @@ def print_file_line (file : String) (line : Nat) : PM Unit :=
 
 /-- `System.print_comm_decl`. -/
 def print_comm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit :=
-  ELF_System.print_comm_decl name sz al
+  active_system.print_comm_decl name sz al
 /-- `System.print_lcomm_decl`. -/
 def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit :=
-  ELF_System.print_lcomm_decl name sz al
+  active_system.print_lcomm_decl name sz al
 
 /-- `Target.rip_rel`. -/
 def rip_rel : String := if Archi.ptr64 then "(%rip)" else ""
@@ -634,13 +914,25 @@ def print_epilogue_core : PM Unit := do
     emit s!"{raw_symbol "__absd_mask"}:\t.quad   0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF\n"
     emit s!"{raw_symbol "__negs_mask"}:\t.long   0x80000000, 0, 0, 0\n"
     emit s!"{raw_symbol "__abss_mask"}:\t.long   0x7FFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF\n"
-  ELF_System.print_epilogue
+  active_system.print_epilogue
 
 /-- `Target.print_epilogue` for callers without a debug collector. -/
 def print_epilogue : PM Unit := do
   print_epilogue_core
   if (← getCfg).option_g then
     «section» .Section_text
+
+/-! ### Focused platform checks -/
+
+#guard platform_of_string "linux" == some .ELF
+#guard platform_of_string "bsd" == some .ELF
+#guard platform_of_string "macos" == some .MacOS
+#guard platform_of_string "cygwin" == some .Cygwin
+#guard platform_of_string "unsupported" == none
+#guard MacOS_System.name_of_section true (.Section_literal 8) == ".literal8"
+#guard MacOS_System.name_of_section true (.Section_string 1) == ".cstring"
+#guard Cygwin_System.name_of_section true (.Section_user "x" true false) ==
+  ".section\tx, \"d\"\n"
 
 end TargetPrinter
 end LCC

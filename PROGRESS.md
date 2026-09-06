@@ -1647,3 +1647,15 @@ one-line stdin/stdout runtime entry point from the OCaml utility, with pure
 line handling and ordinary IO errors for EOF or unknown terminals. Strict
 checks, focused builds, and the full 1,819-job repository build pass. The
 concurrent frontend/backend/parser files remain outside these slices.
+
+### Continuation checkpoint 100 (2026-09-07)
+
+The x86 target printer now includes the ELF, macOS, and Cygwin system
+surfaces, including platform-specific sections, symbol conventions, alignment,
+and Cygwin indirect-reference declarations with explicit platform dispatch.
+Flocq's computable rounding layer now proves bounded overflow/fitting results
+and rules out the proof-erased NaN fallback when materializing a canonical
+`binary_fit_aux` result. Strict checks, focused builds, and the full 1,819-job
+repository build pass. Parsed driver configuration is not yet threaded into
+the printer state, and concurrent frontend/backend/parser files remain
+outside these slices.

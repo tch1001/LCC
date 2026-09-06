@@ -280,12 +280,96 @@ theorem binary_overflow_not_nan (prec emax : Nat) (m : Mode) (s : Bool) :
   unfold binary_overflow
   cases h : overflow_to_inf m s <;> rfl
 
+/-! ### Structural validity of the overflow result
+
+    `binary_overflow` is also used as the finite-valued branch of
+    `binary_fit_aux`.  Its constructor is proof-erased at this layer, so the
+    payload-level materializer must re-check `bounded`.  The following small
+    arithmetic lemma supplies exactly the validity fact that Coq obtains from
+    `BinarySingleNaN.binary_overflow_correct`. -/
+
+/-- The largest finite result selected by overflow is a bounded float.
+    The hypotheses are the format side conditions used by Flocq's
+    `binary_overflow_correct`: positive precision and a strictly larger
+    maximum exponent. -/
+theorem binary_overflow_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (s : Bool) :
+    SpecFloat.valid_binary prec emax (binary_overflow prec emax m s) = true := by
+  by_cases hi : overflow_to_inf m s = true
+  · simp [binary_overflow, hi, SpecFloat.valid_binary]
+  · have hi' : overflow_to_inf m s = false := by
+      cases h : overflow_to_inf m s <;> simp_all
+    simp only [binary_overflow, hi', SpecFloat.valid_binary]
+    let q : Nat := 2 ^ prec - 1
+    have hqpos : 0 < q := by
+      dsimp [q]
+      have hp : 0 < 2 ^ prec := Nat.pow_pos (by decide)
+      have hp2 : 2 ≤ 2 ^ prec := by
+        have h := Nat.pow_le_pow_right (n := 2) (by decide) hprec
+        simpa using h
+      omega
+    have hq_lt : q < 2 ^ prec := by
+      dsimp [q]
+      omega
+    have hq_prev : 2 ^ (prec - 1) ≤ q := by
+      dsimp [q]
+      have hp : 0 < 2 ^ (prec - 1) := Nat.pow_pos (by decide)
+      have hs : prec - 1 + 1 = prec := Nat.sub_add_cancel hprec
+      have hpow : 2 ^ (prec - 1) * 2 = 2 ^ prec := by
+        calc
+          2 ^ (prec - 1) * 2 = 2 ^ (prec - 1 + 1) := by rw [Nat.pow_succ]
+          _ = 2 ^ prec := by rw [hs]
+      omega
+    have hto : (Pos.ofNat2 q).toNat = q := Pos.toNat_ofNat2 q hqpos
+    have hdigit : (Pos.ofNat2 q).digits2.toNat = prec := by
+      have hd := Pos.digits2_eq (p := Pos.ofNat2 q) (k := prec - 1)
+        (by rw [hto]; exact hq_prev)
+        (by rw [hto, Nat.sub_add_cancel hprec]; exact hq_lt)
+      rw [Nat.sub_add_cancel hprec] at hd
+      exact hd
+    have hcanon :
+        canonical_mantissa prec emax (Pos.ofNat2 q)
+          ((emax : Int) - (prec : Int)) = true := by
+      unfold canonical_mantissa
+      rw [decide_eq_true_eq]
+      simp only [hdigit]
+      simp only [fexp, emin]
+      have hfirst :
+          (prec : Int) + ((emax : Int) - (prec : Int)) - (prec : Int)
+            = (emax : Int) - (prec : Int) := by
+        omega
+      rw [hfirst]
+      apply Int.max_eq_left
+      omega
+    dsimp [q] at hto hcanon
+    simp [bounded, hcanon]
+
 /-- Flocq `BinarySingleNaN.binary_fit_aux`: accept a canonical mantissa/exponent
     pair or overflow. -/
 def binary_fit_aux (prec emax : Nat) (m : Mode) (sx : Bool) (mx : Pos) (ex : Int) :
     SpecFloat :=
   if ex ≤ (emax : Int) - (prec : Int) then .S754_finite sx mx ex
   else binary_overflow prec emax m sx
+
+/-! `binary_fit_aux` has only two result-producing branches: a finite value
+    whose exponent is explicitly below the overflow threshold, or
+    `binary_overflow`.  Consequently its validity can be discharged without
+    any real-valued rounding theorem once its input is known canonical. -/
+
+/-- A canonical input to `binary_fit_aux` always yields a valid `SpecFloat`.
+    This is the validity half of Flocq's `binary_fit_aux_correct`, isolated
+    from its real-number value equation. -/
+theorem binary_fit_aux_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int)
+    (hcanon : canonical_mantissa prec emax mx ex = true) :
+    SpecFloat.valid_binary prec emax
+        (binary_fit_aux prec emax m sx mx ex) = true := by
+  unfold binary_fit_aux
+  by_cases hb : ex ≤ (emax : Int) - (prec : Int)
+  · simp [SpecFloat.valid_binary, bounded, hcanon, hb]
+  · rw [if_neg hb]
+    exact binary_overflow_valid_binary prec emax hprec hmax m sx
 
 /-- The fitting step has the same non-NaN classification as overflow:
     it returns either a finite canonical value or `binary_overflow`. -/
@@ -778,6 +862,28 @@ theorem SF2B_finite_is_finite
     (h : bounded prec emax m e = true) :
     (SF2B nan (.S754_finite s m e)).is_finite = true := by
   simp [SF2B, h, BinaryFloat.is_finite]
+
+/-- Materializing a canonical `binary_fit_aux` result cannot take the
+    proof-erased finite fallback in `SF2B`.  The only potentially ambiguous
+    constructor is the finite one; `binary_fit_aux_valid_binary` proves its
+    `bounded` check, while `binary_fit_aux_not_nan` rules out the NaN case. -/
+theorem SF2B_binary_fit_aux_not_nan
+    (nan : { x : BinaryFloat prec emax // x.is_nan = true })
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int)
+    (hcanon : canonical_mantissa prec emax mx ex = true) :
+    (SF2B nan (binary_fit_aux prec emax m sx mx ex)).is_nan = false := by
+  have hv := binary_fit_aux_valid_binary prec emax hprec hmax m sx mx ex hcanon
+  have hn := binary_fit_aux_not_nan prec emax m sx mx ex
+  cases hfit : binary_fit_aux prec emax m sx mx ex with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan =>
+      simp [hfit, SpecFloat.is_nan] at hn
+  | S754_finite s mm ee =>
+      have hv' : bounded prec emax mm ee = true := by
+        simpa [hfit, SpecFloat.valid_binary] using hv
+      simp [SF2B, hv', BinaryFloat.is_nan]
 
 /-- `B2SF` and `SF2B` round-trip on non-NaN values (special case of Coq
     `BinarySingleNaN.SF2B_B2SF` through the `B2BSN`/`BSN2B` embedding). -/
