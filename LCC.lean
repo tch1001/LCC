@@ -183,3 +183,5 @@ import LCC.MenhirLib.Interpreter_complete
 import LCC.MenhirLib.Main
 import LCC.Cparser.Cabs
 import LCC.Cparser.Parser
+import LCC.Cparser.Pretoken
+import LCC.Cparser.Lexer
