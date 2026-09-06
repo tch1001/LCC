@@ -23,7 +23,7 @@
   - the `eqm` (equality-modulo) machinery: subsumed by `BitVec`'s
     `ofInt_add`/`ofInt_mul`/... congruence lemmas;
   - `bits_signed`/`bits_below` (core Lean has no `Int.testBit` and bit
-    indices here are `Nat`), `divmodu2`/`divmods2`, `shrx`/`shr_carry`,
+    indices here are `Nat`), `shrx`/`shr_carry`,
     `mulhu`/`mulhs`, carry/borrow/overflow flags, `one_bits` decomposition
     theorems, and the `shru_shl`/`shr_shl` case-split theorems — TODO.
 
@@ -485,6 +485,19 @@ def divmodu2 (nhi nlo d : Int32) : Option (Int32 × Int32) :=
     let q := n / unsigned d
     let r := n % unsigned d
     if q ≤ max_unsigned then some (repr q, repr r) else none
+
+/-- `Int.divmods2`: signed division of a signed two-word numerator.
+
+    The high word is sign-extended before it is joined with the low word.
+    As in CompCert, division by zero and a quotient outside the signed word
+    range return `none`. -/
+def divmods2 (nhi nlo d : Int32) : Option (Int32 × Int32) :=
+  if d = zero then none
+  else
+    let n := signed nhi * modulus + unsigned nlo
+    let q := n.tdiv (signed d)
+    let r := n.tmod (signed d)
+    if min_signed ≤ q ∧ q ≤ max_signed then some (repr q, repr r) else none
 
 /-- `Int.and`. -/
 def and (x y : Int32) : Int32 := x &&& y
@@ -1971,6 +1984,64 @@ theorem shr_lt_zero (x : Int32) :
       simpa [BitVec.msb_eq_getLsbD_last] using hx
     · left; omega
 
+/-- The sign-extended high word used by `divmods2` reconstructs the
+    signed interpretation of its low word. -/
+private theorem signed_join_divmods2 (x : Int32) :
+    signed (if lt x zero then mone else zero) * modulus + unsigned x = signed x := by
+  by_cases hn : lt x zero = true
+  · rw [if_pos hn, signed_mone]
+    have hneg : signed x < 0 := by
+      simpa [lt, signed, zero_def, BitVec.slt_eq_decide] using hn
+    have hrange := signed_range x
+    simp only [min_signed, max_signed] at hrange
+    have hu : unsigned x = signed x + modulus := by
+      calc
+        unsigned x = unsigned (repr (signed x)) := by rw [repr_signed]
+        _ = signed x % modulus := unsigned_repr_eq _
+        _ = signed x + modulus := by
+          rw [Int.emod_eq_add_self_emod]
+          exact Int.emod_eq_of_lt
+            (by simp only [modulus]; omega)
+            (by simp only [modulus]; omega)
+    omega
+  · rw [if_neg (by simpa using hn), signed_zero]
+    have hnonneg : 0 ≤ signed x := by
+      have hn' : ¬signed x < 0 := by
+        simpa [lt, signed, zero_def, BitVec.slt_eq_decide,
+          decide_eq_false_iff_not] using hn
+      omega
+    rw [signed_eq_unsigned x ((signed_positive x).mp hnonneg)]
+    omega
+
+private theorem signed_div_range_divmods2 (x d : Int32)
+    (hover : x ≠ repr min_signed ∨ d ≠ mone) :
+    min_signed ≤ (signed x).tdiv (signed d) ∧
+      (signed x).tdiv (signed d) ≤ max_signed := by
+  have hmin : repr min_signed = BitVec.intMin 32 := by decide
+  have hmone : mone = -1#32 := mone_def
+  have hover' : x ≠ BitVec.intMin 32 ∨ d ≠ -1#32 := by
+    simpa [hmin, hmone] using hover
+  have hdiv := BitVec.toInt_sdiv_of_ne_or_ne x d hover'
+  have hrange := signed_range (divs x d)
+  simpa [signed, divs, hdiv] using hrange
+
+private theorem repr_signed_tmod_divmods2 (x d : Int32) :
+    repr ((signed x).tmod (signed d)) = mods x d := by
+  rw [← repr_signed (mods x d)]
+  congr 1
+  exact (BitVec.toInt_srem x d).symm
+
+/-- `Int.divmods2_divs_mods`: the sign-extended two-word numerator
+    agrees with ordinary signed division and remainder. -/
+theorem divmods2_divs_mods (n d : Int32) (hd : d ≠ zero)
+    (hover : n ≠ repr min_signed ∨ d ≠ mone) :
+    divmods2 (if lt n zero then mone else zero) n d =
+      some (divs n d, mods n d) := by
+  simp only [divmods2, hd, if_false]
+  rw [signed_join_divmods2]
+  rw [if_pos (signed_div_range_divmods2 n d hover)]
+  rw [← divs_signed, repr_signed_tmod_divmods2]
+
 /-- Normalization used in `Int.shrx_shr_2`: for an in-range exponent,
     `iwordsize - y` represents the natural difference `32 - y`. -/
 theorem sub_iwordsize_toNat (y : Int32) (h : ltu y (repr 31) = true) :
@@ -2586,6 +2657,19 @@ def divmodu2 (nhi nlo d : Int64) : Option (Int64 × Int64) :=
     let q := n / unsigned d
     let r := n % unsigned d
     if q ≤ max_unsigned then some (repr q, repr r) else none
+
+/-- `Int64.divmods2`: signed division of a signed two-word numerator.
+
+    The high word is sign-extended before it is joined with the low word.
+    As in CompCert, division by zero and a quotient outside the signed word
+    range return `none`. -/
+def divmods2 (nhi nlo d : Int64) : Option (Int64 × Int64) :=
+  if d = zero then none
+  else
+    let n := signed nhi * modulus + unsigned nlo
+    let q := n.tdiv (signed d)
+    let r := n.tmod (signed d)
+    if min_signed ≤ q ∧ q ≤ max_signed then some (repr q, repr r) else none
 
 /-- `Int64.and`. -/
 def and (x y : Int64) : Int64 := x &&& y
@@ -3227,6 +3311,81 @@ theorem shr_lt_zero (x : Int64) :
       subst i
       simpa [BitVec.msb_eq_getLsbD_last] using hx
     · left; omega
+
+/-- The nonnegative signed interpretation agrees with the unsigned one
+    whenever the latter is in the signed range. -/
+private theorem signed_eq_unsigned_divmods2 (x : Int64)
+    (h : unsigned x ≤ max_signed) : signed x = unsigned x := by
+  simp only [unsigned, max_signed] at h
+  have e : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
+  have h₂ : 2 * x.toNat < 2 ^ 64 := by omega
+  simp only [signed, unsigned, BitVec.toInt_eq_toNat_of_lt h₂]
+
+private theorem signed_positive_divmods2 (x : Int64) :
+    0 ≤ signed x ↔ unsigned x ≤ max_signed := by
+  have h := x.isLt
+  have e : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
+  simp only [signed, unsigned, max_signed, BitVec.toInt_eq_toNat_cond]
+  split <;> omega
+
+/-- The sign-extended high word used by `divmods2` reconstructs the
+    signed interpretation of its low word. -/
+private theorem signed_join_divmods2 (x : Int64) :
+    signed (if lt x zero then mone else zero) * modulus + unsigned x = signed x := by
+  by_cases hn : lt x zero = true
+  · rw [if_pos hn, signed_mone]
+    have hneg : signed x < 0 := by
+      simpa [lt, signed, zero_def, BitVec.slt_eq_decide] using hn
+    have hrange := signed_range x
+    simp only [min_signed, max_signed] at hrange
+    have hu : unsigned x = signed x + modulus := by
+      calc
+        unsigned x = unsigned (repr (signed x)) := by rw [repr_signed]
+        _ = signed x % modulus := unsigned_repr_eq _
+        _ = signed x + modulus := by
+          rw [Int.emod_eq_add_self_emod]
+          exact Int.emod_eq_of_lt
+            (by simp only [modulus]; omega)
+            (by simp only [modulus]; omega)
+    omega
+  · rw [if_neg (by simpa using hn), signed_zero]
+    have hnonneg : 0 ≤ signed x := by
+      have hn' : ¬signed x < 0 := by
+        simpa [lt, signed, zero_def, BitVec.slt_eq_decide,
+          decide_eq_false_iff_not] using hn
+      omega
+    rw [show signed x = unsigned x from
+      signed_eq_unsigned_divmods2 x ((signed_positive_divmods2 x).mp hnonneg)]
+    omega
+
+private theorem signed_div_range_divmods2 (x d : Int64)
+    (hover : x ≠ repr min_signed ∨ d ≠ mone) :
+    min_signed ≤ (signed x).tdiv (signed d) ∧
+      (signed x).tdiv (signed d) ≤ max_signed := by
+  have hmin : repr min_signed = BitVec.intMin 64 := by decide
+  have hmone : mone = -1#64 := mone_def
+  have hover' : x ≠ BitVec.intMin 64 ∨ d ≠ -1#64 := by
+    simpa [hmin, hmone] using hover
+  have hdiv := BitVec.toInt_sdiv_of_ne_or_ne x d hover'
+  have hrange := signed_range (divs x d)
+  simpa [signed, divs, hdiv] using hrange
+
+private theorem repr_signed_tmod_divmods2 (x d : Int64) :
+    repr ((signed x).tmod (signed d)) = mods x d := by
+  rw [← repr_signed (mods x d)]
+  congr 1
+  exact (BitVec.toInt_srem x d).symm
+
+/-- `Int64.divmods2_divs_mods`: the sign-extended two-word numerator
+    agrees with ordinary signed division and remainder. -/
+theorem divmods2_divs_mods (n d : Int64) (hd : d ≠ zero)
+    (hover : n ≠ repr min_signed ∨ d ≠ mone) :
+    divmods2 (if lt n zero then mone else zero) n d =
+      some (divs n d, mods n d) := by
+  simp only [divmods2, hd, if_false]
+  rw [signed_join_divmods2]
+  rw [if_pos (signed_div_range_divmods2 n d hover)]
+  rw [← divs_signed, repr_signed_tmod_divmods2]
 
 /-- `Int64.shrx_shr`: truncating signed division as arithmetic shift of a
     corrected negative dividend. -/

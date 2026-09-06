@@ -1447,3 +1447,13 @@ The same verified unsigned extended-division support now exists for
 build passes all 1818 jobs. The signed `divmods2` family remains the next
 integer-semantics gap; active frontend/backend integration files remain
 untouched.
+
+### Continuation checkpoint 81 (2026-09-07)
+
+The signed extended-division family is now complete for the two machine
+widths: `I32.divmods2`/`divmods2_divs_mods` and
+`I64.divmods2`/`divmods2_divs_mods` match CompCert's sign-extended numerator,
+quotient-fit guard, and non-overflow hypotheses. Their helper proofs are
+local to `LCC.Lib.Integers`, independent of X86-private models. Strict,
+focused, and full 1818-job builds pass; the active frontend/backend files
+remain untouched.
