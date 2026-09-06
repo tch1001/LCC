@@ -167,8 +167,20 @@ private def constant (atom : Ident → String) : Constant → String
       else "(" ++ quote (atom id) ++ " + " ++ toString offset ++ ")"
   | .Oaddrstack ofs => "&" ++ toString (I64.signed ofs)
 
-private partial def render_expr (atom : Ident → String) (parent : Nat) : Expr → String
-  | e =>
+private def exprFuel : Expr → Nat
+  | .Evar _ | .Econst _ => 1
+  | .Eunop _ arg | .Eload _ arg => exprFuel arg + 1
+  | .Ebinop _ arg₁ arg₂ => max (exprFuel arg₁) (exprFuel arg₂) + 1
+
+/-- Fuelled version of the Cminor expression printer.  The source formatter
+    is recursive over expressions, but precedence causes the recursive calls
+    to be hidden inside a computed body.  A height bound makes that recursion
+    explicit and kernel-checked; `print_expr` supplies the exact tree height. -/
+private def render_expr_fuel (fuel : Nat) (atom : Ident → String) (parent : Nat)
+    (e : Expr) : String :=
+  match fuel with
+  | 0 => "<?>"
+  | fuel + 1 =>
       let (prec, assoc) := precedence e
       let (leftPrec, rightPrec) :=
         match assoc with
@@ -179,17 +191,18 @@ private partial def render_expr (atom : Ident → String) (parent : Nat) : Expr 
         | .Evar id => ident_name atom id
         | .Econst c => constant atom c
         | .Eunop op arg =>
-            name_of_unop op ++ " " ++ render_expr atom prec arg
+            name_of_unop op ++ " " ++ render_expr_fuel fuel atom prec arg
         | .Ebinop op arg₁ arg₂ =>
-            render_expr atom leftPrec arg₁ ++ " " ++ name_of_binop op ++ " " ++
-              render_expr atom rightPrec arg₂
+            render_expr_fuel fuel atom leftPrec arg₁ ++ " " ++ name_of_binop op ++
+              " " ++ render_expr_fuel fuel atom rightPrec arg₂
         | .Eload chunk addr =>
-            PrintAST.name_of_chunk chunk ++ "[" ++ render_expr atom 0 addr ++ "]"
+            PrintAST.name_of_chunk chunk ++ "[" ++
+              render_expr_fuel fuel atom 0 addr ++ "]"
       if prec < parent then "(" ++ body ++ ")" else body
 
 /-- Render a Cminor expression with C-like precedence. -/
 def print_expr (atom : Ident → String) (e : Expr) : String :=
-  render_expr atom 0 e
+  render_expr_fuel (exprFuel e) atom 0 e
 
 private def print_exprs (atom : Ident → String) (es : List Expr) : String :=
   String.intercalate ", " (es.map (print_expr atom))

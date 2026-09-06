@@ -1228,3 +1228,11 @@ explicit fuel, and the OCaml-compatible wrapper supplies `sz.toNat + 1`; the
 fuel-exhaustion branch is an explicit error for malformed direct calls. The
 module passes strict warning-as-error compilation, with the other agent's
 frontend, driver, allocator, and shared-printer files left untouched.
+
+### Continuation checkpoint 55 (2026-09-07)
+
+The Cminor diagnostic printer's recursive expression walk is now also
+structurally terminating. `LCC.Backend.PrintCminor.exprFuel` computes an
+expression-height bound and `render_expr_fuel` consumes it while preserving
+the existing public `print_expr` output contract. Strict compilation is
+checked without touching the parallel agent's active files.
