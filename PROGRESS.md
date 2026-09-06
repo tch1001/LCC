@@ -1086,3 +1086,13 @@ applies `Clightnorm.normProgram` before Clight serialization when
 `-normalize` is selected. Existing call sites remain source-compatible via
 the default empty atom state. Strict compilation and the focused export-driver
 build pass; no shared import or active pipeline file was changed.
+
+### Continuation checkpoint 43 (2026-09-07)
+
+The DWARF emission boundary is now ported as `LCC.Debug.DwarfPrinter`:
+target callbacks, abbreviation emission, DIE attributes, locations, ranges,
+strings, and Diab/GNU debug entries are represented as a pure string printer
+with an explicit IO adapter. Its mutable source tables are explicit state and
+its tree traversals are structurally terminating. Strict compilation and the
+focused module build pass; no active backend/frontend file or `LCC.lean` was
+changed.
