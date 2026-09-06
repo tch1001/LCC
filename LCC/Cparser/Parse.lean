@@ -14,12 +14,19 @@ import LCC.Cparser.Lexer
 import LCC.Cparser.Preparser
 import LCC.Cparser.Parser
 import LCC.MenhirLib.Interpreter
+import LCC.Cparser.Diagnostics
+import LCC.Cparser.Unblock
+import LCC.Cparser.SwitchNorm
+import LCC.Cparser.PackedStructs
+import LCC.Cparser.StructPassing
+import LCC.Cparser.Rename
 
 namespace LCC.Cparser.Parse
 
 open LCC.Cparser
 open LCC.Cparser.Parser
 open LCC.MenhirLib
+open LCC.Cparser.Diagnostics
 
 /-! ## Preprocessed-source checks -/
 
@@ -85,6 +92,45 @@ def parse_string (filename text : String) : Except String (List definition) := d
   | .Timeout_pr =>
       .error s!"{filename}: parser timed out"
 
+/-! ## C-AST emulation pipeline -/
+
+/-- Run a total C-to-C pass and then perform CompCert's diagnostic checkpoint.
+    The OCaml `Parse.transform_program` checks diagnostics after every pass so
+    an error from one emulation is reported before a later pass runs. -/
+private def runTotalPass (pass : LCC.C.program → LCC.C.program)
+    (p : LCC.C.program) : Diagnostics.Diag LCC.C.program := do
+  let p' := pass p
+  Diagnostics.check_errors
+  pure p'
+
+/-- Run switch normalization and perform the same diagnostic checkpoint as
+    CompCert's `run_opt_pass3`.  `none` is `\`Off`, `some false` is `\`Partial`,
+    and `some true` is `\`Full`. -/
+private def runSwitchPass (supportUnstructured : Bool) (p : LCC.C.program) :
+    Diagnostics.Diag LCC.C.program := do
+  let p' ← SwitchNorm.program supportUnstructured p
+  Diagnostics.check_errors
+  pure p'
+
+/-- CompCert's `Parse.transform_program`.
+
+    The `switchNorm` option uses `none` for `\`Off`, `some false` for
+    `\`Partial`, and `some true` for `\`Full`.  Switch normalization, packed
+    structs, and struct passing imply `Unblock`, exactly as in the OCaml
+    driver.  Every enabled pass is followed by the source diagnostic check;
+    the final alpha-renaming pass is always run. -/
+def transform_program (unblock : Bool) (switchNorm : Option Bool)
+    (structPassing packedStructs : Bool) (p : LCC.C.program) :
+    Diagnostics.Diag LCC.C.program := do
+  let unblock := unblock || switchNorm.isSome || packedStructs
+  let p ← if unblock then runTotalPass Unblock.program p else pure p
+  let p ← match switchNorm with
+    | none => pure p
+    | some supportUnstructured => runSwitchPass supportUnstructured p
+  let p ← if packedStructs then runTotalPass PackedStructs.program p else pure p
+  let p ← if structPassing then runTotalPass StructPassing.program p else pure p
+  runTotalPass Rename.program p
+
 /-! ## File entry points -/
 
 /-- Read a complete source file, matching `Parse.read_file`. -/
@@ -107,5 +153,7 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard match check_preprocessed "t.i" "int\\\nx;" with | .error _ => true | .ok _ => false
 #guard match check_preprocessed "t.i" "int??/\nx;" with | .error _ => true | .ok _ => false
 #guard (tokens_stream "t.i" "int x;").isOk
+#guard (transform_program false none false false ([] : LCC.C.program)).run {} |>.isOk
+#guard (transform_program false (some false) false false ([] : LCC.C.program)).run {} |>.isOk
 
 end LCC.Cparser.Parse

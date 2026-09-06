@@ -1418,3 +1418,13 @@ now kernel-checked with explicit fuel; the public `classify` API and normal
 parser behavior are preserved. Strict compilation, focused build, and parser
 smoke tests pass. The parallel agent's frontend, allocator, and integration
 files remain untouched.
+
+### Continuation checkpoint 78 (2026-09-07)
+
+`LCC.Cparser.Parse` now exposes CompCert's C-AST emulation pipeline after the
+verified parser boundary. `transform_program` preserves the implied Unblock
+rule, switch normalization's Off/Partial/Full modes, optional packed-struct
+and struct-passing passes, the always-on final Rename pass, and diagnostic
+checkpoints after each enabled pass. Strict compilation and the focused lake
+build pass; the active parallel agent's frontend, allocator, elaborator, and
+shared integration files remain untouched.
