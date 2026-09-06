@@ -1268,3 +1268,11 @@ future totalization target.
 rendering. Explicit syntax-tree fuel preserves the existing public printer
 helpers and formatting branches while making this frontend diagnostic module
 strictly warning-as-error compilable without `partial` definitions.
+
+### Continuation checkpoint 60 (2026-09-07)
+
+`LCC.Cfrontend.PrintCsyntax` now has total declarator, expression, statement,
+and switch-case rendering. Type, expression-list, expression, and mutually
+recursive statement heights supply explicit fuel; the existing public printer
+APIs and CompCert formatting branches remain intact, including inline assembly
+and C declarator handling.

@@ -15,3 +15,8 @@ Completed:
 
 Formatter break hints are rendered as deterministic spaces. The module is
 unverified diagnostic glue, matching the status of the OCaml source.
+
+The recursive declarator, expression, statement, and switch-case printers now
+use explicit syntax-tree fuel. Public APIs and formatting branches are
+preserved, while the former `partial` definitions are replaced by total,
+kernel-checked workers with exact fuel derived from their input trees.
