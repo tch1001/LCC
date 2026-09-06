@@ -9,7 +9,8 @@ errors in a `CompilationPlan`-style interface without process-global refs.
 Covered driver behavior includes:
 
 - `-c`, `-E`, `-S`, `-o`, optimization, PIC/PIE, alignment, tracing, sdump,
-  interpreter, and `-f` option families;
+  interpreter, and `-f` option families, including the legacy `-fsse` alias
+  for the FPU option;
 - diagnostics options and debug options;
 - `.c`, preprocessed C, assembly, preprocessed assembly, headers, objects,
   archives, shared objects, and `.o.*` input dispatch;

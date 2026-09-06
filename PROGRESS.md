@@ -1403,3 +1403,10 @@ files remain untouched.
 `-nostartfiles` description, including suppression of standard libraries. A
 kernel-checked help-text guard passes; active parallel frontend, allocator, and
 integration files remain untouched.
+
+### Continuation checkpoint 76 (2026-09-07)
+
+`LCC.Driver.Driver` now includes CompCert's legacy `-fsse` and `-fno-sse`
+aliases, both mapped to the existing FPU flag. Kernel-checked parser guards
+cover both settings; the active parallel frontend, allocator, integration, and
+pre-parser files remain untouched.

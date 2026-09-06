@@ -379,7 +379,9 @@ private def driverSpecificActions : List (pattern × action State) :=
   fOpt "inline" (fun value f => { f with option_finline := value }) ++
   fOpt "inline-functions-called-once"
     (fun value f => { f with option_finline_functions_called_once := value }) ++
-  fOpt "fpu" (fun value f => { f with option_ffpu := value })
+  fOpt "fpu" (fun value f => { f with option_ffpu := value }) ++
+  -- GCC/CompCert compatibility alias retained by `driver/Driver.ml`.
+  fOpt "sse" (fun value f => { f with option_ffpu := value })
 
 def actions (config : Configuration.Config := Configuration.defaultConfig) :
     List (pattern × action State) :=
@@ -482,6 +484,12 @@ private def parsed : State :=
     { Configuration.defaultConfig with gnuToolchain := false } with
   | .ok s => s.common.flags.prepro_options == ["tof", "-t"] &&
       linker_arguments s == ["-t", "tof"]
+  | .error _ => false
+#guard match parse ["ccomp", "-fsse", "unit.c"] with
+  | .ok s => s.common.flags.option_ffpu
+  | .error _ => false
+#guard match parse ["ccomp", "-fno-sse", "unit.c"] with
+  | .ok s => !s.common.flags.option_ffpu
   | .error _ => false
 
 end LCC.Driver
