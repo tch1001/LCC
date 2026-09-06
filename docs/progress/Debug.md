@@ -8,9 +8,8 @@ Ports the typed seam from `debug/Debug.ml`/`.mli`:
   implementation reference;
 - the source default no-op implementation, including `exists_section = true`.
 
-`DwarfTypes.debug_entries` is retained as an opaque typed boundary because the
-DWARF data model itself is a separate unported source module. This preserves
-the callback type without fabricating a debug-entry representation.
+`DwarfTypes.debug_entries` is now the typed callback result. The DWARF data
+model is ported separately from the filesystem-writing printer and generator.
 
 Verification:
 

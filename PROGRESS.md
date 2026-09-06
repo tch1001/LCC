@@ -1058,3 +1058,22 @@ Parallel independent work also completed two executable-boundary slices:
 Both modules compile strictly. The debug entry payload remains opaque until
 the separate DWARF type modules are ported; no shared import or active
 frontend/backend file was changed.
+
+### Continuation checkpoint 41 (2026-09-06)
+
+The debug data-model wave is now available:
+
+- `LCC.Debug.DwarfTypes` ports DWARF encodings, locations, ranges, tag
+  payloads, entry trees, target tables, and the target-printer interface;
+- `LCC.Debug.DebugTypes` ports source-debug type/global/local metadata;
+- `LCC.Debug.DwarfUtil` ports entry construction/traversal/folding, form/tag
+  codes, operation codes, and LEB/location sizing;
+- `LCC.Export.Clightnorm` ports Clight load naming, statement/function/program
+  normalization, explicit temporary state, and canonical temporary bounds.
+
+All four new modules plus the integrated `LCC.Debug.Debug` compile strictly
+and build standalone. `DwarfUtil.entry_iter_sib` remains explicitly marked
+as unverified glue because its callback traversal is represented with Lean's
+finite-tree `partial` recursion; the typed data model, fold, arithmetic, and
+all compiler-correctness proof modules remain free of proof escapes. No
+active frontend/backend file or `LCC.lean` was changed.

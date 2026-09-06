@@ -9,33 +9,28 @@
   the corresponding types, but threads the selected implementation through
   `StateT` instead of using a process-global reference.
 
-  `DwarfTypes.debug_entries` has not yet been ported elsewhere in LCC.  The
-  opaque `DebugEntries` type preserves the type of `generate_debug_info`
-  without inventing a representation for the eventual DWARF data.
+  `DwarfTypes.debug_entries` is imported as the typed result of
+  `generate_debug_info`; the printer/generator implementations remain a
+  separate boundary.
 -/
 import LCC.Common.AST
 import LCC.Common.Sections
 import LCC.Cparser.C
 import LCC.Cparser.Env
+import LCC.Debug.DwarfTypes
 
 namespace LCC
 namespace Debug
 
 open C
 
-/-! ## The not-yet-ported DWARF result type -/
+/-! ## DWARF result type -/
 
-/--
-  Placeholder for CompCert `DwarfTypes.debug_entries`.
-
-  This is intentionally opaque: the callback remains statically typed, while
-  construction and consumption stay in the future `DwarfTypes` port rather
-  than being silently replaced by an unrelated Lean representation.
--/
-opaque DebugEntries : Type := Unit
+/-- Source-compatible alias for `DwarfTypes.debug_entries`. -/
+abbrev DebugEntries := DwarfTypes.debug_entries
 
 /-- Source-compatible lower-case alias for `DwarfTypes.debug_entries`. -/
-abbrev debug_entries := DebugEntries
+abbrev debug_entries := DwarfTypes.debug_entries
 
 /-! ## The implementation callback record -/
 
