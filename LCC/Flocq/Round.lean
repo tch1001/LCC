@@ -301,6 +301,22 @@ def binary_round_aux (prec emax : Nat) (m : Mode) (sx : Bool) (mx ex : Int)
 def shl_align (mx : Pos) (ex ex' : Int) : Pos × Int :=
   if ex' < ex then (Pos.shiftl_nat mx (ex - ex').toNat, ex') else (mx, ex)
 
+/-- If the requested exponent is not higher than the source exponent, alignment
+    always exposes that requested exponent.  In the strict case this is the
+    shifted branch; at equality the no-op branch has the same projection. -/
+theorem shl_align_snd_of_le (mx : Pos) (ex ex' : Int) (h : ex' ≤ ex) :
+    (shl_align mx ex ex').2 = ex' := by
+  by_cases hlt : ex' < ex
+  · simp [shl_align, hlt]
+  · have heq : ex' = ex := Int.le_antisymm h (Int.le_of_not_gt hlt)
+    subst ex'
+    simp [shl_align]
+
+/-- When the target exponent is not lower, `shl_align` is a genuine no-op. -/
+theorem shl_align_eq_self_of_not_lt (mx : Pos) (ex ex' : Int) (h : ¬ ex' < ex) :
+    shl_align mx ex ex' = (mx, ex) := by
+  simp [shl_align, h]
+
 /-- Flocq `BinarySingleNaN.shl_align_fexp` (stdlib inlines this in
     `binary_round`): align the mantissa to the format's canonical exponent. -/
 def shl_align_fexp (prec emax : Nat) (mx : Pos) (ex : Int) : Pos × Int :=

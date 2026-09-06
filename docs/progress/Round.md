@@ -19,3 +19,8 @@ lake build LCC.Flocq.Round
 ```
 
 Both checks pass.
+
+The alignment API now also exposes two structural invariants:
+`shl_align_snd_of_le` identifies the requested exponent when alignment shifts
+down, and `shl_align_eq_self_of_not_lt` proves the no-op branch when the target
+exponent is not lower.

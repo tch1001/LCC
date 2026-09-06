@@ -26,6 +26,11 @@ negative amount is equivalent to rotating in the opposite direction. Its
 proof discharges CompCert's `(zwordsize | modulus)` side condition with the
 concrete 32-bit modulus and uses the `BitVec` bit specifications.
 
+The first two remaining 64-bit decomposition arithmetic lemmas are now
+proved: `I64.decompose_shl_1` handles shifts below 32 bits crossing from the
+low half into the high half, and `I64.decompose_shl_2` handles shifts from 32
+through 63 bits by moving the low half and clearing the result's low half.
+
 Verified with:
 
 ```text

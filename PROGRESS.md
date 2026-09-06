@@ -1494,3 +1494,12 @@ binary64/binary32 float kernel exposes real-free counterparts of CompCert's
 Strict module checks and focused builds pass. The full build is being rerun
 after resolving existing declaration-name overlap, while the active
 frontend/backend integration files remain untouched.
+
+### Continuation checkpoint 86 (2026-09-07)
+
+The next clean-module batch is verified: `Int64.decompose_shl_1` and
+`decompose_shl_2` now cover both cross-half shift regimes, while
+`Flocq.Round` exposes the exponent projection and no-op invariants of
+`shl_align`. Strict and focused checks pass; the full build is being rerun
+before commit, with the active frontend/backend integration files still
+untouched. The rerun completes successfully across all 1818 jobs.
