@@ -13,13 +13,16 @@ The port includes:
   literal `.ascii` output and common/local common symbols;
 - global-definition traversal and AIS annotation section emission;
 - version/options, non-executable-stack, and optional debug-emission hooks;
+- `renderProgramWithMetadata`, which exposes the symbol, function-address,
+  and source-label events that CompCert sends to its debug backend;
 - `renderProgram`, a pure string adapter for callers that own filesystem or
   process IO.
 
-The DWARF generator remains an explicit `DebugHook`; connecting it to the
-active driver/debug pipeline belongs to the shared integration wave. This file
-does not modify `PrintAsmaux`, `TargetPrinter`, or active driver and frontend
-files. The completed printer and debug adapters are now imported by `LCC.lean`.
+The DWARF generator remains an explicit `DebugHook`; the metadata adapter keeps
+the printer independent of mutable debug state while preserving the event
+ordering needed by DWARF. This file does not modify `PrintAsmaux`,
+`TargetPrinter`, or active driver and frontend files. The completed printer and
+debug adapters are imported by `LCC.lean`.
 
 Verification:
 

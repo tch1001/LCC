@@ -1201,3 +1201,13 @@ target printer, `PrintAsm`, the DWARF model/generator/adapter, and
 limited to those completed modules; the other agent's active frontend,
 driver, register-allocation, and shared-printer edits remain unmodified and
 unstaged.
+
+### Continuation checkpoint 52 (2026-09-07)
+
+The assembly/debug boundary now preserves the printer-side debug events that
+CompCert uses for DWARF: `PrintAsm.renderProgramWithMetadata` records printed
+symbols, function high/low labels, and per-function source-label translations.
+`DebugToAsm.renderGnuProgram` and `renderDiabProgram` apply those events to
+the explicit `DebugInformation.State` before generating DWARF, then perform a
+deterministic final render with the debug hook. Kernel-checked metadata smoke
+guards cover symbols, function ranges, and labels.

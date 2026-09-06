@@ -140,6 +140,82 @@ private def print_globdef (entry : Ident × Globdef Asm.fundef Unit) : PM Unit :
   | .Gfun (.External _) => pure ()
   | .Gvar v => print_var name v
 
+/-! ## Debugger-facing print metadata
+
+The OCaml printer sends three events to `Debug`: printed symbols, function
+address labels, and the translation of source labels.  The ordinary printer
+above deliberately has no mutable debug dependency, so this companion trace
+is returned as a value.  A caller can fold it into its chosen explicit debug
+state before emitting DWARF.
+-/
+
+structure FunctionAddress : Type where
+  name : Ident
+  sectionName : Sections.SectionName
+  high : Int
+  low : Int
+
+structure LabelAddress : Type where
+  function : Ident
+  source : Pos
+  printed : Int
+
+structure DebugMetadata : Type where
+  symbols : List Ident := []
+  functions : List FunctionAddress := []
+  labels : List LabelAddress := []
+
+private abbrev TracePM := StateM (PState × DebugMetadata)
+
+private def liftPM {α : Type} (action : PM α) : TracePM α := fun state =>
+  let (value, printerState) := action state.1
+  (value, (printerState, state.2))
+
+private def recordSymbol (name : Ident) : TracePM Unit :=
+  modify fun (printerState, metadata) =>
+    (printerState, { metadata with symbols := name :: metadata.symbols })
+
+private def trace_function (name : Ident) (fn : Asm.function) : TracePM Unit := do
+  let before ← get
+  let cfg := before.1.cfg
+  let textSection := (function_sections cfg name).1
+  recordSymbol name
+  liftPM (print_function name fn)
+  let after ← get
+  let metadata :=
+    if cfg.option_g then
+      let start := before.1.next_label
+      let labels := PTree.elements after.1.current_function_labels
+      let addresses := labels.map fun (source, printed) =>
+        { function := name
+          source := source
+          printed := Int.ofNat printed }
+      { after.2 with
+          functions :=
+            { name := name, sectionName := textSection
+              high := Int.ofNat (start + 1), low := Int.ofNat start } ::
+              after.2.functions
+          labels := addresses ++ after.2.labels }
+    else
+      after.2
+  set (after.1, metadata)
+
+private def trace_var (name : Ident) (v : Globvar Unit) : TracePM Unit := do
+  if v.gvar_init.isEmpty then
+    pure ()
+  else
+    recordSymbol name
+    liftPM (print_var name v)
+
+private def trace_globdef (entry : Ident × Globdef Asm.fundef Unit) : TracePM Unit := do
+  let (name, definition) := entry
+  match definition with
+  | .Gfun (.Internal fn) =>
+      if !(← liftPM getCfg).atom_is_iso_inline_definition name then
+        trace_function name fn
+  | .Gfun (.External _) => pure ()
+  | .Gvar v => trace_var name v
+
 /-! ## AIS annotation section -/
 
 private def print_ais_annotations : PM Unit := do
@@ -176,6 +252,43 @@ def print_program_with (debugHook : Option DebugHook) (p : Asm.program) : PM Uni
     | some hook => hook
     | none => pure ()
   close_filenames
+
+/-! Run the complete printer while collecting the debugger events emitted by
+the OCaml implementation.  The optional hook is still run after the assembly
+body, exactly where `PrintAsm.print_program` emits DWARF. -/
+private def print_program_with_metadata (debugHook : Option DebugHook) (p : Asm.program) :
+    TracePM Unit := do
+  liftPM reset_filenames
+  liftPM (print_version_and_options TargetPrinter.comment)
+  liftPM TargetPrinter.print_prologue
+  for entry in p.prog_defs do trace_globdef entry
+  liftPM TargetPrinter.print_epilogue
+  liftPM print_ais_annotations
+  liftPM print_nonexec_stack_note
+  if (← liftPM getCfg).option_g then
+    match debugHook with
+    | some hook => liftPM hook
+    | none => pure ()
+  liftPM close_filenames
+
+/-! Pure adapter returning both assembly text and the metadata needed by an
+explicit debug-information collector. -/
+def renderProgramWithMetadata (cfg : PrintAsmaux.Config := {})
+    (debugHook : Option DebugHook) (p : Asm.program) : String × DebugMetadata :=
+  let (_, state) := print_program_with_metadata debugHook p ({ cfg := cfg }, {})
+  (state.1.buf, state.2)
+
+private def metadataSmokeProgram : Asm.program :=
+  { prog_defs :=
+      [(Pos.xH, .Gfun (.Internal
+        { fn_sig := signature_main, fn_code := [.Plabel Pos.xH] }))]
+    prog_public := [Pos.xH]
+    prog_main := Pos.xH }
+
+#guard (renderProgramWithMetadata { option_g := true } none metadataSmokeProgram).2.symbols =
+  [Pos.xH]
+#guard (renderProgramWithMetadata { option_g := true } none metadataSmokeProgram).2.functions.length = 1
+#guard (renderProgramWithMetadata { option_g := true } none metadataSmokeProgram).2.labels.length = 1
 
 /-- Source-compatible pure printer entry point without a debug hook. -/
 def print_program (p : Asm.program) : PM Unit :=

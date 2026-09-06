@@ -17,6 +17,41 @@ open DebugInformation
 open DebugInformationAdapter
 open Dwarfgen
 
+private def markPrintedSymbols (naming : DebugInformationAdapter.Naming)
+    (state : DebugInformation.State) (metadata : PrintAsm.DebugMetadata) :
+    DebugInformation.State :=
+  metadata.symbols.foldl
+    (fun state atom => DebugInformation.symbol_printed (naming.atomName atom) state)
+    state
+
+private def applyGnuMetadata (naming : DebugInformationAdapter.Naming)
+    (state : DebugInformation.State) (metadata : PrintAsm.DebugMetadata) :
+    DebugInformation.State :=
+  let state := markPrintedSymbols naming state metadata
+  let state := metadata.functions.reverse.foldl
+    (fun state function =>
+      DebugInformation.gnu_add_fun_addr function.name function.sectionName
+        (function.high, function.low) state)
+    state
+  metadata.labels.foldl
+    (fun state label =>
+      DebugInformation.add_label label.function label.source label.printed state)
+    state
+
+private def applyDiabMetadata (naming : DebugInformationAdapter.Naming)
+    (state : DebugInformation.State) (metadata : PrintAsm.DebugMetadata) :
+    DebugInformation.State :=
+  let state := markPrintedSymbols naming state metadata
+  let state := metadata.functions.reverse.foldl
+    (fun state function =>
+      DebugInformation.diab_add_fun_addr function.name function.sectionName
+        (function.high, function.low) state)
+    state
+  metadata.labels.foldl
+    (fun state label =>
+      DebugInformation.add_label label.function label.source label.printed state)
+    state
+
 private def renderGenerated (asmConfig : PrintAsmAdapter.Config)
     (program : Asm.program)
     (generated : Except String (DwarfTypes.debug_entries × Dwarfgen.State)) :
@@ -32,16 +67,26 @@ def renderGnuProgram (asmConfig : PrintAsmAdapter.Config)
     (dwarfConfig : Dwarfgen.Configuration) (dwarfTarget : Dwarfgen.Target)
     (state : DebugInformation.State) (naming : DebugInformationAdapter.Naming)
     (variableSection : String) (program : Asm.program) : Except String String :=
-  renderGenerated asmConfig program
-    (DebugInformationAdapter.runGnu dwarfConfig dwarfTarget state naming variableSection)
+  if !asmConfig.asm.option_g then
+    .ok (PrintAsm.renderProgram asmConfig.asm program)
+  else
+    let (_, metadata) := PrintAsm.renderProgramWithMetadata asmConfig.asm none program
+    let state := applyGnuMetadata naming state metadata
+    renderGenerated asmConfig program
+      (DebugInformationAdapter.runGnu dwarfConfig dwarfTarget state naming variableSection)
 
 /-- Diab counterpart of `renderGnuProgram`. -/
 def renderDiabProgram (asmConfig : PrintAsmAdapter.Config)
     (dwarfConfig : Dwarfgen.Configuration) (dwarfTarget : Dwarfgen.Target)
     (state : DebugInformation.State) (naming : DebugInformationAdapter.Naming)
     (variableSection : String) (program : Asm.program) : Except String String :=
-  renderGenerated asmConfig program
-    (DebugInformationAdapter.runDiab dwarfConfig dwarfTarget state naming variableSection)
+  if !asmConfig.asm.option_g then
+    .ok (PrintAsm.renderProgram asmConfig.asm program)
+  else
+    let (_, metadata) := PrintAsm.renderProgramWithMetadata asmConfig.asm none program
+    let state := applyDiabMetadata naming state metadata
+    renderGenerated asmConfig program
+      (DebugInformationAdapter.runDiab dwarfConfig dwarfTarget state naming variableSection)
 
 end DebugToAsm
 end Debug
