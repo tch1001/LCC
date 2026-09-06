@@ -1346,3 +1346,12 @@ definitions; path resolution, candidate ordering, pure `.ini` conversion, and
 filesystem error boundaries are preserved. Strict/runtime checks and the full
 build pass without touching the parallel agent's frontend, allocator, or
 shared-printer work.
+
+### Continuation checkpoint 69 (2026-09-07)
+
+`LCC.Driveraux.explode_comma_option` no longer depends on a partial character
+walk. The driver utility remains behaviorally unchanged: option prefixes are
+dropped, leading/trailing empty fields are omitted, internal empty fields are
+retained, and deferred actions preserve command-line order. Strict/runtime
+checks pass without touching the parallel agent's frontend, allocator, or
+shared-printer files.

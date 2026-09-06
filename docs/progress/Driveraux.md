@@ -20,3 +20,13 @@ target configuration.
 
 The module remains outside `LCC.lean` until the driver integration wave is
 coordinated with the parallel frontend/backend agents.
+
+The comma-option splitter is now total as well: its character-list traversal
+is an ordinary structural definition, with the existing prefix-dropping and
+empty-field behavior unchanged.
+
+Checked with:
+
+```text
+lake env lean -DwarningAsError=true LCC/Driver/Driveraux.lean
+```

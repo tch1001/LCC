@@ -150,7 +150,7 @@ def output_filename_default (flags : Clflags) (defaultFile : String) : String :=
 
 /-! ## Deferred linker actions -/
 
-private partial def splitComma (chars : List Char) (current : List Char)
+private def splitComma (chars : List Char) (current : List Char)
     (parts : List String) : List String :=
   match chars with
   | [] =>
