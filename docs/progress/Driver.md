@@ -22,9 +22,16 @@ External process execution remains in `Driveraux`, `Frontend`, `Assembler`,
 and `Linker`; C-to-assembly execution is intentionally left as the callback
 boundary needed by the active `Elab`/`C2C` integration.
 
+The driver now also exposes `CompilationPlan`: a typed, pure schedule for
+preprocessing, the pending C-to-assembly callback, assembly, interpretation,
+and optional linking. `Artifact` distinguishes stdout, named outputs, and
+temporary files, while `LinkInput` preserves generated artifacts separately
+from explicit linker arguments. The runtime can execute this plan once the
+active elaboration/C2C boundary is connected.
+
 Verification:
 
 - `lake build LCC.Driver.Driver`
 - `lake env lean -DwarningAsError=true LCC/Driver/Driver.lean`
 - focused guards for option order, output naming, debug flags, input dispatch,
-  and usage text
+  usage text, and representative `CompilationPlan` phase counts

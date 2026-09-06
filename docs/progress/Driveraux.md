@@ -12,6 +12,8 @@ layer used for external tools and intermediate files.
 - deferred linker actions with source-order preservation;
 - `explode_comma_option`, matching OCaml `Str.split` by dropping the option
   prefix, omitting leading/trailing empty fields, and retaining internal ones.
+- response-file writing now uses the CompCert GNU and Diab quoting rules
+  independently, rather than applying one common double-quoted format.
 
 Lean makes process effects explicit through `IO`; the response-file mode and
 the former mutable action list are represented by `Config` and `ActionState`.

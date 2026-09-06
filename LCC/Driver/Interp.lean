@@ -36,7 +36,7 @@ private def signedWithPlus (n : Int) : String :=
 
 /-- Render an identifier and pointer offset as used by `print_id_ofs`. -/
 def print_id_ofs (atom : Ident → String) (id : Ident) (ofs : Ptrofs) : String :=
-  let n := POfs.unsigned ofs
+  let n := I64.signed ofs
   " " ++ atom id ++ if n = 0 then "" else signedWithPlus n
 
 /-- Render an observable event value without exposing raw memory blocks. -/
@@ -60,10 +60,10 @@ def print_event (atom : Ident → String) : Event → String
         print_eventval atom res
   | .Event_vload chunk id ofs res =>
       "volatile load " ++ PrintAST.name_of_chunk chunk ++ "[&" ++ atom id ++
-        signedWithPlus (POfs.unsigned ofs) ++ "] -> " ++ print_eventval atom res
+        signedWithPlus (I64.signed ofs) ++ "] -> " ++ print_eventval atom res
   | .Event_vstore chunk id ofs arg =>
       "volatile store " ++ PrintAST.name_of_chunk chunk ++ "[&" ++ atom id ++
-        signedWithPlus (POfs.unsigned ofs) ++ "] <- " ++ print_eventval atom arg
+        signedWithPlus (I64.signed ofs) ++ "] <- " ++ print_eventval atom arg
   | .Event_annot text args =>
       "annotation \"" ++ text ++ "\" " ++ joinEventvals atom args
 
@@ -282,9 +282,13 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
 /-! ## Focused contracts -/
 
 #guard print_id_ofs (fun _ => "main") (.xH) (POfs.zero) == " main"
+#guard print_id_ofs (fun _ => "main") (.xH) (POfs.repr (-1)) == " main-1"
 #guard print_eventval (fun _ => "main") (.EVlong (I64.repr 7)) == "7LL"
 #guard print_event (fun _ => "main")
     (.Event_annot "hello" [.EVint (I32.repr 1)]) == "annotation \"hello\" 1"
+#guard print_event (fun _ => "main")
+    (.Event_vload .Mint8unsigned (.xH) (POfs.repr (-1)) (.EVint (I32.repr 0))) ==
+      "volatile load int8u[&main-1] -> 0"
 #guard (convert_external_args
     ({ genv_genv := Genv.empty_genv [],
        genv_cenv := PTree.empty Ctypes.composite } : Csem.genv)

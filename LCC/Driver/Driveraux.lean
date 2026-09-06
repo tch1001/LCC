@@ -7,6 +7,7 @@
   process/file globals are represented by explicit arguments and `IO` actions.
 -/
 import LCC.Driver.Clflags
+import LCC.Lib.Responsefile
 
 namespace LCC.Driveraux
 
@@ -33,10 +34,19 @@ private def quoteForLog (s : String) : String :=
     "\"" ++ s ++ "\""
   else s
 
-private def quoteResponse (s : String) : String :=
-  let body := s.toList.foldl (fun out c =>
-    out ++ if c == '"' || c == '\\' then "\\" ++ s!"{c}" else s!"{c}") ""
-  "\"" ++ body ++ "\""
+private def responseFileQuote : response_file_style → String → String
+  | .Gnu => Responsefile.gnu_quote
+  | .Diab => Responsefile.diab_quote
+  | .Unsupported => id
+
+private def responseFileContents (style : response_file_style) (args : List String) : String :=
+  String.intercalate " " ((args.drop 1).map (responseFileQuote style))
+
+/- The two target syntaxes intentionally differ: GNU escapes whitespace and
+  quotes with backslashes, while Diab only adds double quotes when needed. -/
+#guard responseFileContents .Gnu ["cc", "a b"] == "a\\ b"
+#guard responseFileContents .Diab ["dcc", "a b"] == "\"a b\""
+#guard responseFileContents .Diab ["dcc", "a\\b"] == "a\\b"
 
 private def commandName (args : List String) : Option String := args.head?
 
@@ -76,11 +86,7 @@ private def commandWithResponseFile (cfg : Config) (stdout : Option System.FileP
     | throw (IO.userError "cannot execute an empty command")
   let (handle, response) ← IO.FS.createTempFile
   handle.flush
-  let quote := match cfg.responseFileStyle with
-    | .Gnu => quoteResponse
-    | .Diab => quoteResponse
-    | .Unsupported => id
-  let contents := String.intercalate " " ((args.drop 1).map quote)
+  let contents := responseFileContents cfg.responseFileStyle args
   IO.FS.writeFile response contents
   let rspPrefix := match cfg.responseFileStyle with
     | .Gnu => "@"

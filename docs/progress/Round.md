@@ -42,6 +42,16 @@ The fitting step now exposes the corresponding `binary_fit_aux_not_nan`
 invariant: its finite branch is manifestly non-NaN, and its overflow branch
 reuses the overflow classifier theorem.
 
+The rounding kernel now proves the structural non-NaN invariant for its
+intended nonnegative-mantissa inputs.  `shr_1_nonneg` and
+`repeat_shr_1_nonneg` show that right shifts preserve nonnegativity;
+`shr_nonneg` and `shr_fexp_nonneg` lift that fact through alignment; and
+`binary_round_aux_not_nan` uses `choice_mode_bounds` to show that the final
+negative-mantissa branch is unreachable.  The same result is exposed for
+`binary_round_not_nan` and `binary_normalize_not_nan`, so the totalized NaN
+fallback in those definitions is now ruled out structurally, without proving
+the large real-valued `binary_round_aux_correct` theorem.
+
 The payload bridge now also exposes the constructor-level invariants
 `SF2B_zero_not_nan`, `SF2B_infinity_not_nan`, `SF2B_finite_not_nan`, and
 `SF2B_finite_is_finite`, making the bounded finite materialization cases

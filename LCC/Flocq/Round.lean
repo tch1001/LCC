@@ -313,6 +313,91 @@ def binary_round_aux (prec emax : Nat) (m : Mode) (sx : Bool) (mx ex : Int)
     binary_fit_aux prec emax m sx (Pos.ofNat2 mrs''.shr_m.toNat) e''
   else .S754_nan  -- Coq's `Zneg` branch; unreachable (mantissas stay nonnegative)
 
+/-! ### Nonnegative-mantissa invariants
+
+    The executable definition above retains Coq's totalized negative-mantissa
+    branch.  The branch is unreachable for the inputs produced by the IEEE-754
+    pipeline: `shr_1` divides a nonnegative mantissa by two, and the rounding
+    choice can only leave it unchanged or add one.  The following lemmas make
+    that invariant explicit without using any real-valued correctness theorem.
+-/
+
+/-- One right shift preserves a nonnegative mantissa. -/
+theorem shr_1_nonneg (mrs : ShrRecord) (h : 0 ≤ mrs.shr_m) :
+    0 ≤ (shr_1 mrs).shr_m := by
+  unfold shr_1
+  exact Int.tdiv_nonneg h (by omega)
+
+/-- Repeated right shifts preserve a nonnegative mantissa. -/
+theorem repeat_shr_1_nonneg : ∀ (n : Nat) (mrs : ShrRecord),
+    0 ≤ mrs.shr_m → 0 ≤ (Nat.repeat shr_1 n mrs).shr_m := by
+  intro n
+  induction n with
+  | zero =>
+    intro mrs h
+    simpa only [Nat.repeat] using h
+  | succ n ih =>
+    intro mrs h
+    rw [show Nat.repeat shr_1 (n + 1) mrs =
+      shr_1 (Nat.repeat shr_1 n mrs) from rfl]
+    exact shr_1_nonneg _ (ih mrs h)
+
+/-- The `shr` operation preserves a nonnegative mantissa. -/
+theorem shr_nonneg (mrs : ShrRecord) (e n : Int) (h : 0 ≤ mrs.shr_m) :
+    0 ≤ (shr mrs e n).1.shr_m := by
+  unfold shr
+  by_cases hn : 0 < n
+  · rw [if_pos hn]
+    exact repeat_shr_1_nonneg n.toNat mrs h
+  · rw [if_neg hn]
+    exact h
+
+/-- Alignment to `fexp` preserves a nonnegative mantissa. -/
+theorem shr_fexp_nonneg (prec emax : Nat) (m e : Int) (l : Location)
+    (h : 0 ≤ m) :
+    0 ≤ (shr_fexp prec emax m e l).1.shr_m := by
+  apply shr_nonneg (shr_record_of_loc m l) e _
+  cases l with
+  | loc_Exact => exact h
+  | loc_Inexact o => cases o <;> exact h
+
+/-- Rounding an intended nonnegative mantissa never enters the totalized NaN
+    branch of `binary_round_aux`. -/
+theorem binary_round_aux_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
+    (mx ex : Int) (lx : Location) (h : 0 ≤ mx) :
+    (binary_round_aux prec emax m sx mx ex lx).is_nan = false := by
+  have hfirst : 0 ≤ (shr_fexp prec emax mx ex lx).1.shr_m :=
+    shr_fexp_nonneg prec emax mx ex lx h
+  have hchoice :
+      0 ≤ choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+        (loc_of_shr_record (shr_fexp prec emax mx ex lx).1) := by
+    have hb := choice_mode_bounds m sx
+      (shr_fexp prec emax mx ex lx).1.shr_m
+      (loc_of_shr_record (shr_fexp prec emax mx ex lx).1)
+    omega
+  have hsecond :
+      0 ≤ (shr_fexp prec emax
+        (choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+          (loc_of_shr_record (shr_fexp prec emax mx ex lx).1))
+        (shr_fexp prec emax mx ex lx).2 .loc_Exact).1.shr_m :=
+    shr_fexp_nonneg prec emax _ _ .loc_Exact hchoice
+  unfold binary_round_aux
+  dsimp only
+  by_cases hz :
+      (shr_fexp prec emax
+        (choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+          (loc_of_shr_record (shr_fexp prec emax mx ex lx).1))
+        (shr_fexp prec emax mx ex lx).2 .loc_Exact).1.shr_m = 0
+  · simp [hz, SpecFloat.is_nan]
+  · have hpos : 0 <
+        (shr_fexp prec emax
+          (choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+            (loc_of_shr_record (shr_fexp prec emax mx ex lx).1))
+          (shr_fexp prec emax mx ex lx).2 .loc_Exact).1.shr_m := by
+      omega
+    simp only [if_neg hz, if_pos hpos]
+    exact binary_fit_aux_not_nan prec emax m sx _ _
+
 /-- Coq stdlib `SpecFloat.shl_align`: shift the mantissa left so the exponent
     drops to `ex'` (no-op when `ex ≤ ex'`).
     Coq: `match ex' - ex with Zneg d => (Pos.iter xO mx d, ex') | _ => (mx, ex)`. -/
@@ -356,6 +441,30 @@ def binary_normalize (prec emax : Nat) (m : Mode) (mz e : Int) (szero : Bool) :
   if mz = 0 then .S754_zero szero
   else if 0 < mz then binary_round prec emax m false (Pos.ofNat2 mz.toNat) e
   else binary_round prec emax m true (Pos.ofNat2 (-mz).toNat) e
+
+/-- An exact positive/negative mantissa passed through `binary_round` cannot
+    produce NaN; its mantissa conversion is positive by construction. -/
+theorem binary_round_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int) :
+    (binary_round prec emax m sx mx ex).is_nan = false := by
+  unfold binary_round
+  apply binary_round_aux_not_nan
+  exact Int.natCast_nonneg _
+
+/-- The normalizer never produces a NaN: both nonzero branches feed
+    `binary_round` a positive `Pos` mantissa, and the zero branch is explicit. -/
+theorem binary_normalize_not_nan (prec emax : Nat) (m : Mode)
+    (mz e : Int) (szero : Bool) :
+    (binary_normalize prec emax m mz e szero).is_nan = false := by
+  unfold binary_normalize
+  by_cases hz : mz = 0
+  · simp [hz, SpecFloat.is_nan]
+  · rw [if_neg hz]
+    by_cases hp : 0 < mz
+    · rw [if_pos hp]
+      exact binary_round_not_nan prec emax m false (Pos.ofNat2 mz.toNat) e
+    · rw [if_neg hp]
+      exact binary_round_not_nan prec emax m true (Pos.ofNat2 (-mz).toNat) e
 
 /-! ## Mode-parameterized arithmetic on `SpecFloat`
     Bodies are Flocq `BinarySingleNaN.Bplus`/`Bminus`/`Bmult`/`Bdiv`/`Bsqrt`/`Bfma`

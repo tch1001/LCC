@@ -1577,3 +1577,15 @@ continues without GNU `.file` directives. `PrintAsmaux` also now ports
 `Fileinfo.print_file_line_d2` and its `last_file` state for Diab source
 locations. Strict checks and focused builds pass; the concurrent
 frontend/elaboration/allocator worktree files remain untouched.
+
+### Continuation checkpoint 94 (2026-09-07)
+
+The driver now exposes a typed pure `CompilationPlan` covering preprocessing,
+the C-to-assembly callback boundary, assembly, interpretation, and optional
+linking, with explicit stdout/named/temporary artifacts and linker inputs.
+Response-file quoting now follows the target-specific GNU and Diab rules, and
+interpreter event rendering preserves signed `Ptrofs` offsets. The Flocq
+rounding kernel proves nonnegativity through right-shift/alignment and rules
+out the totalized NaN fallback for `binary_round_aux`, `binary_round`, and
+`binary_normalize`. Strict checks and focused builds pass for all owned
+modules; the concurrent frontend/elaboration/allocator files remain untouched.

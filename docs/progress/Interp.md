@@ -6,6 +6,8 @@ Ports the executable, source-level interpreter boundary from
 Covered behavior:
 
 - source-compatible event and event-value rendering, including pointer offsets;
+- signed `Ptrofs` offsets are rendered with `I64.signed` (while memory replay
+  retains unsigned offsets), matching `camlint_of_coqint` in `Interp.ml`;
 - conversion of C values to observable external-call arguments;
 - the interpreter world program, with volatile globals made writable and other
   global initializers cleared;
@@ -27,6 +29,9 @@ Verification:
 
 - `lake env lean -DwarningAsError=true LCC/Driver/Interp.lean`
 - focused kernel-evaluated rendering and external-argument guards
+
+The negative-offset guards cover the signed rendering contract (`-1` remains
+`-1` rather than becoming the 64-bit unsigned representation).
 
 This module is standalone and does not modify the active frontend elaborator,
 register allocator, assembly printer, or shared `LCC.lean` import list.
