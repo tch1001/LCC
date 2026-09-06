@@ -1627,3 +1627,13 @@ ceiling while keeping the verified LR(1) parser and its timeout diagnostics
 unchanged. Strict checks and a focused parser build pass; the full build is
 the remaining verification step. The six concurrent Claude-owned files remain
 untouched.
+
+### Continuation checkpoint 98 (2026-09-07)
+
+The interpreter now exposes a total, explicitly bounded `Mode.All` successor
+enumerator. `explore_all_fuel` preserves state IDs, reduction rules,
+termination codes, stuck states, and an unfinished frontier at the fuel
+boundary. It deliberately does not guess equality for proof-carrying
+`Csem.state` values; no distinct successor is silently discarded. Strict
+checks and a focused interpreter build pass. The concurrent frontend/backend
+and parser files remain outside this slice.

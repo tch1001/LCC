@@ -262,6 +262,96 @@ def choose (mode : Mode) (index : Nat) (steps : List Successor) : Option Success
   | .Random, _ => steps[index % steps.length]?
   | .All, _ => none
 
+/-! ## Bounded all-successor exploration -/
+
+structure FrontierState : Type where
+  id : Nat
+  state : Csem.state
+  world : World
+
+structure AllTransition : Type where
+  sourceId : Nat
+  rule : String
+  targetId : Nat
+
+structure ExplorationReport : Type where
+  transitions : List AllTransition
+  terminated : List (Nat × Int32)
+  stuck : List Nat
+  frontier : List FrontierState
+
+private structure FrontierAdvance : Type where
+  next : List FrontierState
+  transitions : List AllTransition
+  terminated : List (Nat × Int32)
+  stuck : List Nat
+  nextId : Nat
+
+private def assignSuccessors (sourceId : Nat) :
+    Nat → List Successor → Nat × List FrontierState × List AllTransition
+  | nextId, [] => (nextId, [], [])
+  | nextId, step :: rest =>
+      let target : FrontierState :=
+        { id := nextId, state := step.state, world := step.world }
+      let (nextId', states, transitions) := assignSuccessors sourceId (nextId + 1) rest
+      (nextId', target :: states,
+        { sourceId := sourceId, rule := step.rule, targetId := target.id } :: transitions)
+
+private def advanceFrontier (ge : Csem.genv) (external inlineAsm : Cexec.ExternalRunner)
+    (frontier : List FrontierState) (nextId : Nat) : FrontierAdvance :=
+  match frontier with
+  | [] => { next := [], transitions := [], terminated := [], stuck := [], nextId := nextId }
+  | entry :: rest =>
+      let head : FrontierAdvance :=
+        match do_step ge external inlineAsm entry.world entry.state with
+        | .terminated code =>
+            { next := [], transitions := [], terminated := [(entry.id, code)], stuck := [],
+              nextId := nextId }
+        | .stuck =>
+            { next := [], transitions := [], terminated := [], stuck := [entry.id], nextId := nextId }
+        | .successors steps =>
+            let (nextId', states, transitions) := assignSuccessors entry.id nextId steps
+            { next := states, transitions := transitions, terminated := [], stuck := [],
+              nextId := nextId' }
+      let tail := advanceFrontier ge external inlineAsm rest head.nextId
+      { next := head.next ++ tail.next
+        transitions := head.transitions ++ tail.transitions
+        terminated := head.terminated ++ tail.terminated
+        stuck := head.stuck ++ tail.stuck
+        nextId := tail.nextId }
+
+private def firstUnusedId : List FrontierState → Nat
+  | [] => 0
+  | entry :: rest => max (entry.id + 1) (firstUnusedId rest)
+
+/-- Explore every successor for a bounded number of rounds.
+
+    CompCert's OCaml `All` mode deduplicates states with a structural map and
+    runs until the frontier is empty.  `Csem.state` intentionally has no
+    executable equality (its memory contains proof-carrying fields), so this
+    Lean boundary keeps all successors and makes the round bound explicit.
+    It therefore never silently identifies distinct states: callers can use
+    the returned IDs and transitions to perform a separately verified
+    deduplication once a target-specific state comparator is supplied. -/
+def explore_all_fuel (fuel : Nat) (ge : Csem.genv)
+    (external inlineAsm : Cexec.ExternalRunner)
+    (initial : List FrontierState) : ExplorationReport :=
+  let rec loop : Nat → List FrontierState → Nat → ExplorationReport → ExplorationReport
+    | 0, frontier, _, report => { report with frontier := frontier }
+    | fuel + 1, frontier, nextId, report =>
+        let advanced := advanceFrontier ge external inlineAsm frontier nextId
+        let report' : ExplorationReport :=
+          { transitions := report.transitions ++ advanced.transitions
+            terminated := report.terminated ++ advanced.terminated
+            stuck := report.stuck ++ advanced.stuck
+            frontier := advanced.next }
+        if advanced.next.isEmpty then
+          { report' with frontier := [] }
+        else
+          loop fuel advanced.next advanced.nextId report'
+  loop fuel initial (firstUnusedId initial)
+    { transitions := [], terminated := [], stuck := [], frontier := initial }
+
 structure Initial : Type where
   program : Csyntax.program
   ge : Csem.genv
