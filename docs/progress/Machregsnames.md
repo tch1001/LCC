@@ -19,5 +19,5 @@ state is introduced.
 
 Verification: `lake env lean -DwarningAsError=true LCC/Backend/Machregsnames.lean`.
 
-The module is standalone and does not modify `LCC.lean`, `PROGRESS.md`,
-`README.md`, or existing agent files.
+The module is now imported by `LCC.lean`; it remains independent of the
+active frontend and driver files.

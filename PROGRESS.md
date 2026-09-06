@@ -1211,3 +1211,11 @@ symbols, function high/low labels, and per-function source-label translations.
 the explicit `DebugInformation.State` before generating DWARF, then perform a
 deterministic final render with the debug hook. Kernel-checked metadata smoke
 guards cover symbols, function ranges, and labels.
+
+### Continuation checkpoint 53 (2026-09-07)
+
+The completed standalone OCaml glue modules `Inliningaux`, `Machregsnames`,
+`Fileinfo`, `AisAnnot`, `ExtendedAsm`, and x86 `CBuiltins` are now imported by
+`LCC.lean`. Their explicit configurations/hooks keep the active frontend,
+driver, and C2C work untouched; each module passed strict warning-as-error
+compilation before integration.

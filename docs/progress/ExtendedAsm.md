@@ -41,5 +41,5 @@ Focused compilation:
 lake env lean -DwarningAsError=true LCC/Cparser/ExtendedAsm.lean
 ```
 
-The module is intentionally not added to `LCC.lean`; integration belongs to a
-later coordinated change.
+The module is imported by `LCC.lean`; its target hooks remain explicit so it
+does not depend on the active C2C implementation.

@@ -232,3 +232,9 @@ import LCC.Debug.DebugInformation
 import LCC.Debug.DebugInformationAdapter
 import LCC.Debug.PrintAsmAdapter
 import LCC.Debug.DebugToAsm
+import LCC.Backend.Inliningaux
+import LCC.Backend.Machregsnames
+import LCC.Backend.Fileinfo
+import LCC.Backend.AisAnnot
+import LCC.Cparser.ExtendedAsm
+import LCC.X86.CBuiltins

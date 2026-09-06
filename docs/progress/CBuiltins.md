@@ -15,8 +15,8 @@ The 32-bit and Win64 branches remain represented in the definition to mirror
 the OCaml source.
 
 The existing equivalent declarations embedded in `LCC/Cfrontend/C2C.lean`
-were not edited. This module is not wired into `C2C`; doing so would require
-changing another agent's file, which is outside this task's boundary.
+were not edited. This module is imported by `LCC.lean` but is not wired into
+the active C2C implementation, preserving that agent's ownership boundary.
 
 Validation: run
 
