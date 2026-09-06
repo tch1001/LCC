@@ -25,6 +25,10 @@ character-list walk, and first-existing candidate selection is a structural
 IO list walk. Path resolution, candidate order, and the pure table conversion
 are unchanged.
 
+Directory extraction also matches OCaml `Filename.dirname` for ordinary,
+root, and trailing-separator paths: separators are not retained in
+`iniDir`, while the root directory remains `/`.
+
 Checked with:
 
 ```text

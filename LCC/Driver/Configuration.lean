@@ -107,20 +107,30 @@ private def parseResponseStyle (table : Readconfig.Table) : Except Error respons
   | "diab" => pure .Diab
   | value => badConfig "response_file_style" [value]
 
+private def isPathSeparator (c : Char) : Bool :=
+  c == '/' || c == '\\'
+
+private def trimTrailingSeparators (chars : List Char) : List Char :=
+  chars.reverse.dropWhile isPathSeparator |>.reverse
+
 private def directoryOfAux (chars : List Char) (acc : List Char)
     (lastDirectory : Option (List Char)) : String :=
   match chars with
   | [] =>
       match lastDirectory with
-      | some value => String.ofList value.reverse
+      | some value =>
+          let directory := trimTrailingSeparators value.reverse
+          if directory.isEmpty then "/" else String.ofList directory
       | none => "."
   | c :: rest =>
       let acc' := c :: acc
-      let lastDirectory' := if c == '/' then some acc' else lastDirectory
+      -- Store the characters before the separator, matching
+      -- `Filename.dirname` rather than retaining the separator itself.
+      let lastDirectory' := if isPathSeparator c then some acc else lastDirectory
       directoryOfAux rest acc' lastDirectory'
 
 private def directoryOf (path : String) : String :=
-  directoryOfAux path.toList [] none
+  directoryOfAux (trimTrailingSeparators path.toList) [] none
 
 /-- Search argv in the same last-match-wins manner as the OCaml `for` loop. -/
 def search_argv (key : String) (argv : Array String) : Option String :=
@@ -264,5 +274,9 @@ def asm_supports_cfi : Bool := defaultConfig.asmSupportsCfi
 def response_file_style_default : response_file_style := defaultConfig.responseFileStyle
 def gnu_toolchain : Bool := defaultConfig.gnuToolchain
 def elf_target : Bool := defaultConfig.elfTarget
+
+#guard directoryOf "/tmp/compcert.ini" = "/tmp"
+#guard directoryOf "compcert.ini" = "."
+#guard directoryOf "/tmp/" = "/"
 
 end LCC.Configuration
