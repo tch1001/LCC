@@ -1168,3 +1168,16 @@ produces the expected CompCert header and GNU-stack note. It does not modify
 the active `PrintAsmaux`, `TargetPrinter`, frontend, driver, or shared import
 files; the DWARF hook remains explicit until the other agent's shared printer
 integration is complete.
+
+### Continuation checkpoint 49 (2026-09-07)
+
+`LCC.Debug.PrintAsmAdapter` now connects the pure DWARF emission boundary to
+the standalone x86 assembly printer. It derives x86 ELF target spelling from
+explicit assembly configuration and turns optional `debug_entries` into the
+printer's `DebugHook`; both effectful and pure-string entry points are
+available. The collector and generator remain explicit inputs, so no mutable
+debug state or unverified entry fabrication is introduced.
+
+The adapter compiles strictly, builds standalone, and passes an empty-program
+render smoke test. It is a new file only and leaves the active shared printer,
+frontend, driver, and `LCC.lean` files untouched.
