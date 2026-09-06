@@ -48,11 +48,12 @@ real-number theory behind IEEE arithmetic (`Bplus_correct` & co.) and all of
 | `LCC.Common.Separation`, `Determinism`, `Subtyping` | corresponding `common/*.v` | Separation assertions and frame rules, deterministic-world behavior uniqueness, and executable subtyping solver |
 | `LCC.Backend.Registers`, `Lattice`, `Kildall`, `Liveness` | corresponding `backend/lib/*.v` | Register maps/sets, finite-set semilattice, forward/backward worklist solvers, and executable RTL liveness analysis |
 | `LCC.Backend.Cminor`, `CminorSel`, `Cminortyping` | corresponding `backend/*.v` | Complete Cminor/CminorSel syntax and semantics, lifting/binding infrastructure, big-step soundness, executable typing, and subject reduction |
-| `LCC.X86.Op`, `SelectOp`, `SplitLong`, `SelectLong`, `SelectDiv` | corresponding `x86/backend/*.v` | x86-64 operation semantics plus the architecture-specific smart-constructor and division-selection stack |
+| `LCC.X86.Op`, `SelectOp`, `SplitLong`, `SelectLong`, `SelectDiv`, `CBuiltins` | corresponding `x86/backend/*.v`, `x86/CBuiltins.ml` | x86-64 operation semantics, smart constructors, division selection, and processor-dependent builtin declarations |
 | `LCC.X86.Machregs`, `Conventions1`; `LCC.Backend.Locations`, `Conventions` | corresponding `x86/backend/*.v` | Machine registers, locations/locmaps, ELF64 calling convention, argument layout, and tail-call feasibility |
 | `LCC.Backend.RTL`, `RTLgen` | corresponding `backend/*.v` | Complete RTL language/semantics/analyses and executable proof-carrying CminorSel-to-RTL CFG generation |
 | `LCC.Backend.Renumber`, `Tailcall`, `Inlining`, `Unusedglob` | corresponding `backend/*.v` | Executable CFG renumbering, tail-call optimization, bounded inlining, and unused-global elimination |
 | `LCC.Backend.Inliningaux`, `Machregsnames`, `Fileinfo` | corresponding `backend/*.ml` | Explicit-state OCaml inlining heuristics, x86 register-name lookup, and pure GNU/Diab file-line directive rendering; standalone glue modules not yet wired into `LCC.lean` |
+| `LCC.Backend.PrintAST`, `AisAnnot` | `common/PrintAST.ml`, `backend/AisAnnot.ml` | Pure AST/builtin pretty-print helpers and explicit-state AIS annotation parsing/rendering/validation |
 | `LCC.Backend.*proof` | corresponding backend correctness files | Forward simulations for RTL generation, renumbering, tail calls, inlining, constant propagation, CSE, dead-code and unused-global elimination, allocation, tunneling, linearization, label cleanup, debugging, and stacking |
 | `LCC.X86.*proof`, `Asm`, `Asmgen` | corresponding x86/backend files | Smart-constructor correctness, complete x86 assembly semantics and generation, plus the Mach-to-Asm simulation through `transf_program_correct` |
 | `LCC.Cfrontend.Ctypes`, `Cop`, `Csyntax`, `Csem`, `Cstrategy`, `Cexec`, `Ctyping` | corresponding `cfrontend/*.v` | C type/layout and operator theory, nondeterministic/strategy/executable semantics, big-step soundness, and source typing/preservation |
@@ -64,7 +65,7 @@ real-number theory behind IEEE arithmetic (`Bplus_correct` & co.) and all of
 | `LCC.Flocq.Reals.BSN`, `BSN_Arith`, `BSN_DivSqrt`, `BSN_Compare` | `flocq/IEEE754/BinarySingleNaN.v` (+ `Binary.v`) | `B2R`, `generic_format_B2R`, `binary_round_aux_correct`, `binary_normalize_correct`, and `Bplus/Bminus/Bmult/Bdiv/Bsqrt/Bfma/Bcompare_correct` against the computable kernel |
 | `LCC.Lib.IEEE754_extra*` | `lib/IEEE754_extra.v` | Kernel half (Mathlib-free) plus the real-valued half: `integer_representable`, `BofZ_*`, `ZofB_*`, `Bconv_*`, `Bexact_inverse_correct`, `Bparse_correct`, `BofZ_round_odd` — 100 % of the file |
 | `LCC.MenhirLib.*` | `MenhirLib/*.v` | Alphabet, FSetAVL, Grammar, Automaton, the safety/completeness validators with soundness, the LR(1) interpreter with `parse_correct`/`parse_complete`/`unambiguity` |
-| `LCC.Cparser.Cabs`, `Parser*` | `cparser/Cabs.v`, `cparser/Parser.v` | C abstract syntax and the generated LR(1) parser: tables (`Parser_tables1..7`), one kernel-checked module per validator conjunct (`Parser_v_*`), and `translation_unit_file` with its correctness and completeness theorems |
+| `LCC.Cparser.Cabs`, `Parser*`, `ExtendedAsm` | `cparser/Cabs.v`, `cparser/Parser.v`, `cparser/ExtendedAsm.ml` | C abstract syntax, generated LR(1) parser, and explicit-hook GCC extended-asm lowering |
 | `LCC.Export.*` | `export/*.v` | `Ctypesdefs`, `Csyntaxdefs`, `Clightdefs` |
 
 Design notes live in `docs/`; the per-wave engineering notes in

@@ -1138,3 +1138,19 @@ All four changed/new modules compile with warning-as-error. The three glue
 modules remain intentionally outside `LCC.lean` and avoid the active frontend,
 backend-printer, and driver worktree files; `Fileinfo` documents its deliberate
 filesystem/source-buffer boundary.
+
+### Continuation checkpoint 47 (2026-09-07)
+
+The following OCaml-side boundaries are now available and strict-clean:
+
+- `LCC.Backend.AisAnnot` ports AIS annotation parsing, rendering, JSON
+  fragments, validation, diagnostics, and persistent accumulation state;
+- `LCC.Cparser.ExtendedAsm` ports GCC extended-asm operand transformation,
+  clobber checks, placeholder substitution, and explicit x86 target hooks;
+- `LCC.X86.CBuiltins` ports x86 `va_list` metadata, processor-dependent
+  builtin declarations, and `asm_mem_argument`.
+
+The existing `LCC.Backend.PrintAST` was audited against `common/PrintAST.ml`
+and confirmed complete; its missing progress note was added. These modules
+remain standalone and do not edit `LCC.lean` or the active C2C, preparser,
+assembler-printer, driver, or register-allocation files.
