@@ -1072,8 +1072,7 @@ The debug data-model wave is now available:
   normalization, explicit temporary state, and canonical temporary bounds.
 
 All four new modules plus the integrated `LCC.Debug.Debug` compile strictly
-and build standalone. `DwarfUtil.entry_iter_sib` remains explicitly marked
-as unverified glue because its callback traversal is represented with Lean's
-finite-tree `partial` recursion; the typed data model, fold, arithmetic, and
-all compiler-correctness proof modules remain free of proof escapes. No
-active frontend/backend file or `LCC.lean` was changed.
+and build standalone. `DwarfUtil.entry_iter_sib` uses an explicit finite
+action stack with structural fuel derived from the entry tree, so the slice
+contains no partial recursion or proof escape. No active frontend/backend
+file or `LCC.lean` was changed.

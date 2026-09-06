@@ -3,10 +3,10 @@
   Pure port of CompCert `debug/DwarfUtil.ml`.
 
   The source utility module is deliberately small but is shared by both
-  DWARF printers.  Folds and arithmetic helpers are structural/pure; the
-  callback-based tree walk is an explicit finite-tree traversal retained as
-  unverified glue because its effectful callback shape is not proof-relevant.
-  No OCaml-style mutable counters or references are retained.
+  DWARF printers.  Folds, arithmetic helpers, and the callback-based tree
+  walk are structural/pure; the walk uses an explicit finite action stack and
+  fuel derived from the entry tree size.  No OCaml-style mutable counters or
+  references are retained.
 -/
 import LCC.Debug.DwarfTypes
 
@@ -38,19 +38,56 @@ def list_iter_with_next (f : Option reference → dw_entry → Unit) :
       list_iter_with_next f (next :: rest)
 
 /-! Iterate a tree in depth-first order, passing each node's next sibling to
-    `f` and calling `g` after that node's subtree. -/
+    `f` and calling `g` after that node's subtree.  An explicit fuel budget
+    makes the stack traversal structurally terminating; twice the recursive
+    entry size is enough for one enter/leave action per node. -/
 
-partial def entry_iter_sib (f : Option reference → dw_entry → Unit)
+private inductive walk_action : Type where
+  | enter (sibling : Option reference) (entry : dw_entry)
+  | leave (entry : dw_entry)
+
+private def child_actions (children : List dw_entry) : List walk_action :=
+  let next_siblings : List (Option reference) :=
+    (children.drop 1).map (fun child => some child.id) ++ [none]
+  (children.zip next_siblings).flatMap fun (child, sibling) =>
+    [.enter sibling child, .leave child]
+
+mutual
+  private def entry_tree_size : dw_entry → Nat
+    | ⟨_, children, _⟩ => 1 + entry_tree_size_list children
+  termination_by entry => dw_entry._sizeOf_1 entry
+  decreasing_by
+    unfold dw_entry._sizeOf_1 dw_entry._sizeOf_2
+    dsimp
+    omega
+
+  private def entry_tree_size_list : List dw_entry → Nat
+    | [] => 0
+    | child :: rest => entry_tree_size child + entry_tree_size_list rest
+  termination_by entries => dw_entry._sizeOf_2 entries
+  decreasing_by
+    all_goals
+      unfold dw_entry._sizeOf_2
+      try unfold dw_entry._sizeOf_1
+      dsimp
+      omega
+end
+
+private def walk_actions (f : Option reference → dw_entry → Unit)
+    (g : dw_entry → Unit) : Nat → List walk_action → Unit
+  | 0, _ => ()
+  | _fuel + 1, [] => ()
+  | fuel + 1, .enter sibling entry :: rest =>
+      let _ := f sibling entry
+      walk_actions f g fuel
+        (child_actions entry.children ++ (.leave entry :: rest))
+  | fuel + 1, .leave entry :: rest =>
+      let _ := g entry
+      walk_actions f g fuel rest
+
+def entry_iter_sib (f : Option reference → dw_entry → Unit)
     (g : dw_entry → Unit) (entry : dw_entry) : Unit :=
-  let rec visit_entry (sibling : Option reference) (current : dw_entry) : Unit :=
-    let _ := f sibling current
-    let next_siblings :=
-      (current.children.drop 1).map (fun child => some child.id) ++ [none]
-    let _ : Id Unit := (current.children.zip next_siblings).forM
-      (fun (child, next) => visit_entry next child)
-    let _ := g current
-    ()
-  visit_entry none entry
+  walk_actions f g (2 * entry_tree_size entry + 1) [.enter none entry]
 
 /-! `entry_fold` uses the recursive size functions generated for the nested
     `dw_entry`/`List dw_entry` datatype as its well-founded measures.  This
