@@ -1154,3 +1154,17 @@ The existing `LCC.Backend.PrintAST` was audited against `common/PrintAST.ml`
 and confirmed complete; its missing progress note was added. These modules
 remain standalone and do not edit `LCC.lean` or the active C2C, preparser,
 assembler-printer, driver, or register-allocation files.
+
+### Continuation checkpoint 48 (2026-09-07)
+
+The pending assembly-program printer boundary is now available as
+`LCC.Backend.PrintAsm`. It renders x86 functions, globals, initializers,
+literal pools, jump tables, AIS annotations, CFI/version/stack-note output,
+and optional debug hooks through the existing explicit `PrintAsmaux.PM`
+state. `renderProgram` provides a pure string adapter for eventual driver IO.
+
+The module builds strictly and standalone, and an empty-program smoke test
+produces the expected CompCert header and GNU-stack note. It does not modify
+the active `PrintAsmaux`, `TargetPrinter`, frontend, driver, or shared import
+files; the DWARF hook remains explicit until the other agent's shared printer
+integration is complete.
