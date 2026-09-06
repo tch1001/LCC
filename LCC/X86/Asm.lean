@@ -525,44 +525,20 @@ def exec_store (ge : genv) (chunk : MemoryChunk) (m : Mem)
   | some m' => .Next (nextinstr_nf (undef_regs destroyed rs)) m'
   | none => .Stuck
 
--- The corresponding executable helpers are still absent from the current
--- shared `Integers` layer.  These are the exact definitions from
--- `Integers.Make`, specialized to 32 and 64 bits.
+-- Keep the helper names used by `exec_instr` while delegating to the public
+-- executable integer operations.  These wrappers preserve the CompCert
+-- instruction semantics without maintaining a second implementation here.
 private def divmodu2_32 (nhi nlo d : Int32) : Option (Int32 × Int32) :=
-  if d = I32.zero then none
-  else
-    let n := I32.unsigned nhi * I32.modulus + I32.unsigned nlo
-    let q := n / I32.unsigned d
-    let r := n % I32.unsigned d
-    if q ≤ I32.max_unsigned then some (I32.repr q, I32.repr r) else none
+  I32.divmodu2 nhi nlo d
 
 private def divmods2_32 (nhi nlo d : Int32) : Option (Int32 × Int32) :=
-  if d = I32.zero then none
-  else
-    let n := I32.signed nhi * I32.modulus + I32.unsigned nlo
-    let q := n.tdiv (I32.signed d)
-    let r := n.tmod (I32.signed d)
-    if I32.min_signed ≤ q ∧ q ≤ I32.max_signed then
-      some (I32.repr q, I32.repr r)
-    else none
+  I32.divmods2 nhi nlo d
 
 private def divmodu2_64 (nhi nlo d : Int64) : Option (Int64 × Int64) :=
-  if d = I64.zero then none
-  else
-    let n := I64.unsigned nhi * I64.modulus + I64.unsigned nlo
-    let q := n / I64.unsigned d
-    let r := n % I64.unsigned d
-    if q ≤ I64.max_unsigned then some (I64.repr q, I64.repr r) else none
+  I64.divmodu2 nhi nlo d
 
 private def divmods2_64 (nhi nlo d : Int64) : Option (Int64 × Int64) :=
-  if d = I64.zero then none
-  else
-    let n := I64.signed nhi * I64.modulus + I64.unsigned nlo
-    let q := n.tdiv (I64.signed d)
-    let r := n.tmod (I64.signed d)
-    if I64.min_signed ≤ q ∧ q ≤ I64.max_signed then
-      some (I64.repr q, I64.repr r)
-    else none
+  I64.divmods2 nhi nlo d
 
 private def exec_allocframe_result (stackBlock : Block) (rs : regset) :
     Option Mem → Outcome

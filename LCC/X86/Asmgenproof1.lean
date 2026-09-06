@@ -2867,207 +2867,10 @@ theorem exec_one_nf_set_correct {genv : Asm.genv} {fn : Asm.Function}
 
 /-! ## Integer division instructions
 
-`Asm` keeps its executable two-word division helpers private.  The models
-below repeat those exact definitions so their mathematical specifications can
-be established here and then folded definitionally back into `exec_instr`.
-This is the constructive content of the four `divmod*` facts used by the
-upstream operation proof. -/
-
-private def divmodu2_32_model
-    (nhi nlo d : Int32) : Option (Int32 × Int32) :=
-  if d = I32.zero then none
-  else
-    let n := I32.unsigned nhi * I32.modulus + I32.unsigned nlo
-    let q := n / I32.unsigned d
-    let r := n % I32.unsigned d
-    if q ≤ I32.max_unsigned then some (I32.repr q, I32.repr r) else none
-
-private theorem repr_unsigned_div32 (n d : Int32) :
-    I32.repr (I32.unsigned n / I32.unsigned d) = I32.divu n d := by
-  rw [← I32.repr_unsigned (I32.divu n d)]
-  congr 1
-
-private theorem repr_unsigned_mod32 (n d : Int32) :
-    I32.repr (I32.unsigned n % I32.unsigned d) = I32.modu n d := by
-  rw [← I32.repr_unsigned (I32.modu n d)]
-  congr 1
-
-private def divmods2_32_model
-    (nhi nlo d : Int32) : Option (Int32 × Int32) :=
-  if d = I32.zero then none
-  else
-    let n := I32.signed nhi * I32.modulus + I32.unsigned nlo
-    let q := n.tdiv (I32.signed d)
-    let r := n.tmod (I32.signed d)
-    if I32.min_signed ≤ q ∧ q ≤ I32.max_signed then
-      some (I32.repr q, I32.repr r)
-    else none
-
-private theorem signed_join32 (x : Int32) :
-    I32.signed (I32.shr x (I32.repr 31)) * I32.modulus +
-        I32.unsigned x = I32.signed x := by
-  rw [show I32.repr 31 = I32.repr (I32.wordsize - 1) by rfl,
-    I32.shr_lt_zero]
-  by_cases hn : I32.lt x I32.zero = true
-  · rw [if_pos hn, I32.signed_mone]
-    have hneg : I32.signed x < 0 := by
-      simpa [I32.lt, I32.signed, I32.zero_def, BitVec.slt_eq_decide]
-        using hn
-    have hrange := I32.signed_range x
-    simp only [I32.min_signed, I32.max_signed] at hrange
-    have hu : I32.unsigned x = I32.signed x + I32.modulus := by
-      calc
-        I32.unsigned x = I32.unsigned (I32.repr (I32.signed x)) := by
-          rw [I32.repr_signed]
-        _ = I32.signed x % I32.modulus := I32.unsigned_repr_eq _
-        _ = I32.signed x + I32.modulus := by
-          rw [Int.emod_eq_add_self_emod]
-          exact Int.emod_eq_of_lt
-            (by simp only [I32.modulus]; omega)
-            (by simp only [I32.modulus]; omega)
-    omega
-  · rw [if_neg (by simpa using hn), I32.signed_zero]
-    have hnonneg : 0 ≤ I32.signed x := by
-      have hn' : ¬I32.signed x < 0 := by
-        simpa [I32.lt, I32.signed, I32.zero_def, BitVec.slt_eq_decide,
-          decide_eq_false_iff_not] using hn
-      omega
-    rw [I32.signed_eq_unsigned x ((I32.signed_positive x).mp hnonneg)]
-    omega
-
-private theorem signed_div_range32 (x d : Int32)
-    (hover : x ≠ I32.repr I32.min_signed ∨ d ≠ I32.mone) :
-    I32.min_signed ≤ (I32.signed x).tdiv (I32.signed d) ∧
-      (I32.signed x).tdiv (I32.signed d) ≤ I32.max_signed := by
-  have hmin : I32.repr I32.min_signed = BitVec.intMin 32 := by decide
-  have hmone : I32.mone = -1#32 := I32.mone_def
-  have hover' : x ≠ BitVec.intMin 32 ∨ d ≠ -1#32 := by
-    simpa [hmin, hmone] using hover
-  have hdiv := BitVec.toInt_sdiv_of_ne_or_ne x d hover'
-  have hrange := I32.signed_range (I32.divs x d)
-  simpa [I32.signed, I32.divs, hdiv] using hrange
-
-private theorem repr_signed_tmod32 (x d : Int32) :
-    I32.repr ((I32.signed x).tmod (I32.signed d)) = I32.mods x d := by
-  rw [← I32.repr_signed (I32.mods x d)]
-  congr 1
-  exact (BitVec.toInt_srem x d).symm
-
-private theorem divmods2_32_model_correct (x d : Int32)
-    (hd : d ≠ I32.zero)
-    (hover : x ≠ I32.repr I32.min_signed ∨ d ≠ I32.mone) :
-    divmods2_32_model (I32.shr x (I32.repr 31)) x d =
-      some (I32.divs x d, I32.mods x d) := by
-  simp only [divmods2_32_model, hd, if_false]
-  rw [signed_join32]
-  rw [if_pos (signed_div_range32 x d hover)]
-  rw [← I32.divs_signed, repr_signed_tmod32]
-
-private def divmodu2_64_model
-    (nhi nlo d : Int64) : Option (Int64 × Int64) :=
-  if d = I64.zero then none
-  else
-    let n := I64.unsigned nhi * I64.modulus + I64.unsigned nlo
-    let q := n / I64.unsigned d
-    let r := n % I64.unsigned d
-    if q ≤ I64.max_unsigned then some (I64.repr q, I64.repr r) else none
-
-private theorem repr_unsigned_div64 (n d : Int64) :
-    I64.repr (I64.unsigned n / I64.unsigned d) = I64.divu n d := by
-  rw [← I64.repr_unsigned (I64.divu n d)]
-  congr 1
-
-private theorem repr_unsigned_mod64 (n d : Int64) :
-    I64.repr (I64.unsigned n % I64.unsigned d) = I64.modu n d := by
-  rw [← I64.repr_unsigned (I64.modu n d)]
-  congr 1
-
-private def divmods2_64_model
-    (nhi nlo d : Int64) : Option (Int64 × Int64) :=
-  if d = I64.zero then none
-  else
-    let n := I64.signed nhi * I64.modulus + I64.unsigned nlo
-    let q := n.tdiv (I64.signed d)
-    let r := n.tmod (I64.signed d)
-    if I64.min_signed ≤ q ∧ q ≤ I64.max_signed then
-      some (I64.repr q, I64.repr r)
-    else none
-
-private theorem i64_signed_eq_unsigned (x : Int64)
-    (h : I64.unsigned x ≤ I64.max_signed) :
-    I64.signed x = I64.unsigned x := by
-  simp only [I64.unsigned, I64.max_signed] at h
-  have e : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
-  have h₂ : 2 * x.toNat < 2 ^ 64 := by omega
-  simp only [I64.signed, I64.unsigned, BitVec.toInt_eq_toNat_of_lt h₂]
-
-private theorem i64_signed_positive (x : Int64) :
-    0 ≤ I64.signed x ↔ I64.unsigned x ≤ I64.max_signed := by
-  have h := x.isLt
-  have e : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
-  simp only [I64.signed, I64.unsigned, I64.max_signed,
-    BitVec.toInt_eq_toNat_cond]
-  split <;> omega
-
-private theorem signed_join64 (x : Int64) :
-    I64.signed (I64.shr x (I64.repr 63)) * I64.modulus +
-        I64.unsigned x = I64.signed x := by
-  rw [show I64.repr 63 = I64.repr (I64.wordsize - 1) by rfl,
-    I64.shr_lt_zero]
-  by_cases hn : I64.lt x I64.zero = true
-  · rw [if_pos hn, I64.signed_mone]
-    have hneg : I64.signed x < 0 := by
-      simpa [I64.lt, I64.signed, I64.zero_def, BitVec.slt_eq_decide]
-        using hn
-    have hrange := I64.signed_range x
-    simp only [I64.min_signed, I64.max_signed] at hrange
-    have hu : I64.unsigned x = I64.signed x + I64.modulus := by
-      calc
-        I64.unsigned x = I64.unsigned (I64.repr (I64.signed x)) := by
-          rw [I64.repr_signed]
-        _ = I64.signed x % I64.modulus := I64.unsigned_repr_eq _
-        _ = I64.signed x + I64.modulus := by
-          rw [Int.emod_eq_add_self_emod]
-          exact Int.emod_eq_of_lt
-            (by simp only [I64.modulus]; omega)
-            (by simp only [I64.modulus]; omega)
-    omega
-  · rw [if_neg (by simpa using hn), I64.signed_zero]
-    have hnonneg : 0 ≤ I64.signed x := by
-      have hn' : ¬I64.signed x < 0 := by
-        simpa [I64.lt, I64.signed, I64.zero_def, BitVec.slt_eq_decide,
-          decide_eq_false_iff_not] using hn
-      omega
-    rw [i64_signed_eq_unsigned x ((i64_signed_positive x).mp hnonneg)]
-    omega
-
-private theorem signed_div_range64 (x d : Int64)
-    (hover : x ≠ I64.repr I64.min_signed ∨ d ≠ I64.mone) :
-    I64.min_signed ≤ (I64.signed x).tdiv (I64.signed d) ∧
-      (I64.signed x).tdiv (I64.signed d) ≤ I64.max_signed := by
-  have hmin : I64.repr I64.min_signed = BitVec.intMin 64 := by decide
-  have hmone : I64.mone = -1#64 := I64.mone_def
-  have hover' : x ≠ BitVec.intMin 64 ∨ d ≠ -1#64 := by
-    simpa [hmin, hmone] using hover
-  have hdiv := BitVec.toInt_sdiv_of_ne_or_ne x d hover'
-  have hrange := I64.signed_range (I64.divs x d)
-  simpa [I64.signed, I64.divs, hdiv] using hrange
-
-private theorem repr_signed_tmod64 (x d : Int64) :
-    I64.repr ((I64.signed x).tmod (I64.signed d)) = I64.mods x d := by
-  rw [← I64.repr_signed (I64.mods x d)]
-  congr 1
-  exact (BitVec.toInt_srem x d).symm
-
-private theorem divmods2_64_model_correct (x d : Int64)
-    (hd : d ≠ I64.zero)
-    (hover : x ≠ I64.repr I64.min_signed ∨ d ≠ I64.mone) :
-    divmods2_64_model (I64.shr x (I64.repr 63)) x d =
-      some (I64.divs x d, I64.mods x d) := by
-  simp only [divmods2_64_model, hd, if_false]
-  rw [signed_join64]
-  rw [if_pos (signed_div_range64 x d hover)]
-  rw [← I64.divs_signed, repr_signed_tmod64]
+The executable `Asm` semantics use the same two-word division definitions as
+the public `I32` and `I64` integer layers.  The zero-high-word and
+sign-extended cases below now use their verified public specifications
+directly, so this proof does not maintain a second division model. -/
 
 /-- Exact unsigned 32-bit division instruction semantics with a zero high
 word. -/
@@ -3083,21 +2886,15 @@ theorem exec_pdivl_correct {genv : Asm.genv} {fn : Asm.Function}
           (Asm.Pregmap.set (.IR .RAX) (.Vint (I32.divu n d)) rs))) m := by
   change (match rs (.IR .RDX), rs (.IR .RAX), rs (.IR r) with
     | .Vint nh, .Vint nl, .Vint dd =>
-        match divmodu2_32_model nh nl dd with
+        match I32.divmodu2 nh nl dd with
         | some (q, rr) => Asm.Outcome.Next (Asm.nextinstr_nf
             (Asm.Pregmap.set (.IR .RDX) (.Vint rr)
               (Asm.Pregmap.set (.IR .RAX) (.Vint q) rs))) m
         | none => Asm.Outcome.Stuck
     | _, _, _ => Asm.Outcome.Stuck) = _
   rw [hdx, hax, hr]
-  simp only [divmodu2_32_model, hd, if_false, I32.unsigned_zero,
-    Int.zero_mul, Int.zero_add]
-  have hq : I32.unsigned n / I32.unsigned d ≤ I32.max_unsigned := by
-    calc
-      I32.unsigned n / I32.unsigned d ≤ I32.unsigned n :=
-        Int.ediv_le_self _ (I32.unsigned_range_2 n).1
-      _ ≤ I32.max_unsigned := (I32.unsigned_range_2 n).2
-  rw [if_pos hq, repr_unsigned_div32, repr_unsigned_mod32]
+  simp only
+  rw [I32.divmodu2_divu_modu n d hd]
 
 /-- Exact signed 32-bit division instruction semantics after sign extension. -/
 theorem exec_pidivl_correct {genv : Asm.genv} {fn : Asm.Function}
@@ -3113,7 +2910,7 @@ theorem exec_pidivl_correct {genv : Asm.genv} {fn : Asm.Function}
           (Asm.Pregmap.set (.IR .RAX) (.Vint (I32.divs n d)) rs))) m := by
   change (match rs (.IR .RDX), rs (.IR .RAX), rs (.IR r) with
     | .Vint nh, .Vint nl, .Vint dd =>
-        match divmods2_32_model nh nl dd with
+        match I32.divmods2 nh nl dd with
         | some (q, rr) => Asm.Outcome.Next (Asm.nextinstr_nf
             (Asm.Pregmap.set (.IR .RDX) (.Vint rr)
               (Asm.Pregmap.set (.IR .RAX) (.Vint q) rs))) m
@@ -3121,7 +2918,12 @@ theorem exec_pidivl_correct {genv : Asm.genv} {fn : Asm.Function}
     | _, _, _ => Asm.Outcome.Stuck) = _
   rw [hdx, hax, hr]
   simp only
-  rw [divmods2_32_model_correct n d hd hover]
+  have hsign : I32.shr n (I32.repr 31) =
+      if I32.lt n I32.zero then I32.mone else I32.zero := by
+    rw [show I32.repr 31 = I32.repr (I32.wordsize - 1) by rfl,
+      I32.shr_lt_zero]
+  rw [hsign]
+  rw [I32.divmods2_divs_mods n d hd hover]
 
 /-- Exact unsigned 64-bit division instruction semantics with a zero high
 word. -/
@@ -3137,21 +2939,15 @@ theorem exec_pdivq_correct {genv : Asm.genv} {fn : Asm.Function}
           (Asm.Pregmap.set (.IR .RAX) (.Vlong (I64.divu n d)) rs))) m := by
   change (match rs (.IR .RDX), rs (.IR .RAX), rs (.IR r) with
     | .Vlong nh, .Vlong nl, .Vlong dd =>
-        match divmodu2_64_model nh nl dd with
+        match I64.divmodu2 nh nl dd with
         | some (q, rr) => Asm.Outcome.Next (Asm.nextinstr_nf
             (Asm.Pregmap.set (.IR .RDX) (.Vlong rr)
               (Asm.Pregmap.set (.IR .RAX) (.Vlong q) rs))) m
         | none => Asm.Outcome.Stuck
     | _, _, _ => Asm.Outcome.Stuck) = _
   rw [hdx, hax, hr]
-  simp only [divmodu2_64_model, hd, if_false, I64.unsigned_zero,
-    Int.zero_mul, Int.zero_add]
-  have hq : I64.unsigned n / I64.unsigned d ≤ I64.max_unsigned := by
-    calc
-      I64.unsigned n / I64.unsigned d ≤ I64.unsigned n :=
-        Int.ediv_le_self _ (I64.unsigned_range_2 n).1
-      _ ≤ I64.max_unsigned := (I64.unsigned_range_2 n).2
-  rw [if_pos hq, repr_unsigned_div64, repr_unsigned_mod64]
+  simp only
+  rw [I64.divmodu2_divu_modu n d hd]
 
 /-- Exact signed 64-bit division instruction semantics after sign extension. -/
 theorem exec_pidivq_correct {genv : Asm.genv} {fn : Asm.Function}
@@ -3167,7 +2963,7 @@ theorem exec_pidivq_correct {genv : Asm.genv} {fn : Asm.Function}
           (Asm.Pregmap.set (.IR .RAX) (.Vlong (I64.divs n d)) rs))) m := by
   change (match rs (.IR .RDX), rs (.IR .RAX), rs (.IR r) with
     | .Vlong nh, .Vlong nl, .Vlong dd =>
-        match divmods2_64_model nh nl dd with
+        match I64.divmods2 nh nl dd with
         | some (q, rr) => Asm.Outcome.Next (Asm.nextinstr_nf
             (Asm.Pregmap.set (.IR .RDX) (.Vlong rr)
               (Asm.Pregmap.set (.IR .RAX) (.Vlong q) rs))) m
@@ -3175,7 +2971,12 @@ theorem exec_pidivq_correct {genv : Asm.genv} {fn : Asm.Function}
     | _, _, _ => Asm.Outcome.Stuck) = _
   rw [hdx, hax, hr]
   simp only
-  rw [divmods2_64_model_correct n d hd hover]
+  have hsign : I64.shr n (I64.repr 63) =
+      if I64.lt n I64.zero then I64.mone else I64.zero := by
+    rw [show I64.repr 63 = I64.repr (I64.wordsize - 1) by rfl,
+      I64.shr_lt_zero]
+  rw [hsign]
+  rw [I64.divmods2_divs_mods n d hd hover]
 
 /-! ## Complete division sequences -/
 

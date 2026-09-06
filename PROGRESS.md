@@ -1457,3 +1457,12 @@ quotient-fit guard, and non-overflow hypotheses. Their helper proofs are
 local to `LCC.Lib.Integers`, independent of X86-private models. Strict,
 focused, and full 1818-job builds pass; the active frontend/backend files
 remain untouched.
+
+### Continuation checkpoint 82 (2026-09-07)
+
+The x86 executable semantics and correctness proofs now consume the public
+verified extended-division layer. `LCC.X86.Asm` delegates all four private
+helper names to the public I32/I64 operations, while `Asmgenproof1` uses the
+four public zero-high/sign-extended correctness lemmas and no longer carries
+duplicate division models. Strict focused builds pass; the active
+Elab/C2C/Regalloc/Asmexpandaux files remain untouched.
