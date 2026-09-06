@@ -1410,3 +1410,11 @@ integration files remain untouched.
 aliases, both mapped to the existing FPU flag. Kernel-checked parser guards
 cover both settings; the active parallel frontend, allocator, integration, and
 pre-parser files remain untouched.
+
+### Continuation checkpoint 77 (2026-09-07)
+
+`LCC.Cparser.Preparser`'s entire 69-function mutually recursive grammar is
+now kernel-checked with explicit fuel; the public `classify` API and normal
+parser behavior are preserved. Strict compilation, focused build, and parser
+smoke tests pass. The parallel agent's frontend, allocator, and integration
+files remain untouched.
