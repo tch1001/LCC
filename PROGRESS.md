@@ -1076,3 +1076,13 @@ and build standalone. `DwarfUtil.entry_iter_sib` uses an explicit finite
 action stack with structural fuel derived from the entry tree, so the slice
 contains no partial recursion or proof escape. No active frontend/backend
 file or `LCC.lean` was changed.
+
+### Continuation checkpoint 42 (2026-09-06)
+
+The export-driver normalization flag is now executable in the pure boundary:
+`LCC.Export.ExportDriver.renderProgram` accepts explicit `Camlcoq.AtomState`,
+selects canonical versus short temporary naming from the driver state, and
+applies `Clightnorm.normProgram` before Clight serialization when
+`-normalize` is selected. Existing call sites remain source-compatible via
+the default empty atom state. Strict compilation and the focused export-driver
+build pass; no shared import or active pipeline file was changed.

@@ -16,6 +16,7 @@ import LCC.Driver.Frontend
 import LCC.Driver.Version
 import LCC.Lib.Commandline
 import LCC.Cparser.Diagnostics
+import LCC.Export.Clightnorm
 import LCC.Export.ExportCsyntax
 import LCC.Export.ExportClight
 
@@ -338,12 +339,17 @@ def selectedAtom (state : State) (canonical short : Ident → String) : Ident �
     verified frontend pass. -/
 def renderProgram (state : State) (canonical short : Ident → String)
     (identifiers : List (Ident × String)) (sourceFile : String)
-    (program : Program) : Except String String :=
+    (program : Program) (atoms : Camlcoq.AtomState := Camlcoq.emptyAtomState) :
+    Except String String :=
   let atom := selectedAtom state canonical short
   match state.mode, program with
   | .Csyntax, .csyntax program =>
       .ok (ExportCsyntax.printProgram atom identifiers sourceFile program)
   | .Clight, .clight program =>
+      let atoms :=
+        { atoms with useCanonicalAtoms := state.atomNaming == .canonical }
+      let program :=
+        if state.normalize then Clightnorm.normProgram atoms program else program
       .ok (ExportClight.printProgram atom identifiers sourceFile state.normalize program)
   | .Csyntax, .clight _ => .error "Csyntax export requested for a Clight program"
   | .Clight, .csyntax _ => .error "Clight export requested for a Csyntax program"
