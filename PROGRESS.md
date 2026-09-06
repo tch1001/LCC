@@ -1319,3 +1319,12 @@ an iterative worklist carrying per-branch ancestry. Expansion order,
 cycle-detection scope, quoting helpers, and typed IO errors are preserved;
 strict compilation and the full build pass without touching the parallel
 agent's frontend, driver, allocator, or shared-printer files.
+
+### Continuation checkpoint 66 (2026-09-07)
+
+`LCC.Readconfig` no longer relies on partial recursion. Its value scanner and
+mutually recursive comment/line/binding parser use explicit input-derived fuel,
+while preserving configuration grammar, duplicate-key precedence, line
+continuations, quote escapes, and source-shaped diagnostics. Strict compilation
+and runtime grammar/error checks pass; the parallel agent's frontend, driver,
+allocator, and shared-printer files remain untouched.

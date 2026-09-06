@@ -76,71 +76,74 @@ private def finishValue (remaining : List Char) (line : Nat) (inWord : Bool)
   let (_, _, words') := stash inWord buffer words
   { remaining := remaining, line := line, words := words'.reverse }
 
-private partial def scanValue (filename : String) (mode : valueMode)
+private def scanValue (fuel : Nat) (filename : String) (mode : valueMode)
     (chars : List Char) (line : Nat) (inWord : Bool) (buffer : List Char)
     (words : List String) : Except Error ValueResult :=
-  match mode with
-  | .unquoted =>
-      match chars with
-      | [] => .ok (finishValue [] line inWord buffer words)
-      | '\n' :: rest => .ok (finishValue rest (line + 1) inWord buffer words)
-      | '\\' :: rest =>
-          match consumeNewline rest with
-          | some remaining => scanValue filename .unquoted remaining (line + 1)
-              inWord buffer words
-          | none =>
-              match rest with
-              | [] => .error { filename, line, detail := "lone \\ (backslash) at end of file" }
-              | c :: remaining =>
-                  scanValue filename .unquoted remaining line true (c :: buffer) words
-      | c :: rest =>
-          if isHorizontal c then
-            let (inWord', buffer', words') := stash inWord buffer words
-            scanValue filename .unquoted rest line inWord' buffer' words'
-          else if c == '\'' then
-            scanValue filename .single rest line true buffer words
-          else if c == '"' then
-            scanValue filename .double rest line true buffer words
-          else
-            scanValue filename .unquoted rest line true (c :: buffer) words
-  | .single =>
-      match chars with
-      | [] => .error { filename, line, detail := "unterminated quote" }
-      | '\'' :: rest => scanValue filename .unquoted rest line inWord buffer words
-      | _ =>
-          match consumeNewline chars with
-          | some remaining =>
-              scanValue filename .single remaining (line + 1) true ('\n' :: buffer) words
-          | none =>
-              match chars with
-              | c :: rest => scanValue filename .single rest line true (c :: buffer) words
-              | [] => .error { filename, line, detail := "unterminated quote" }
-  | .double =>
-      match chars with
-      | [] => .error { filename, line, detail := "unterminated quote" }
-      | '"' :: rest => scanValue filename .unquoted rest line inWord buffer words
-      | '\\' :: rest =>
-          match consumeNewline rest with
-          | some remaining =>
-              scanValue filename .double remaining (line + 1) true buffer words
-          | none =>
-              match rest with
-              | c :: remaining =>
-                  if c == '$' || c == '`' || c == '"' || c == '\\' then
-                    scanValue filename .double remaining line true (c :: buffer) words
-                  else
-                    scanValue filename .double (c :: remaining) line true ('\\' :: buffer) words
-              | [] => .error { filename, line, detail := "unterminated quote" }
-      | _ =>
-          match consumeNewline chars with
-          | some remaining =>
-              scanValue filename .double remaining (line + 1) true ('\n' :: buffer) words
-          | none =>
-              match chars with
-              | c :: rest => scanValue filename .double rest line true (c :: buffer) words
-              | [] => .error { filename, line, detail := "unterminated quote" }
+  match fuel with
+  | 0 => .error { filename, line, detail := "configuration parser fuel exhausted" }
+  | fuel + 1 =>
+      match mode with
+      | .unquoted =>
+          match chars with
+          | [] => .ok (finishValue [] line inWord buffer words)
+          | '\n' :: rest => .ok (finishValue rest (line + 1) inWord buffer words)
+          | '\\' :: rest =>
+              match consumeNewline rest with
+              | some remaining => scanValue fuel filename .unquoted remaining (line + 1)
+                  inWord buffer words
+              | none =>
+                  match rest with
+                  | [] => .error { filename, line, detail := "lone \\ (backslash) at end of file" }
+                  | c :: remaining =>
+                      scanValue fuel filename .unquoted remaining line true (c :: buffer) words
+          | c :: rest =>
+              if isHorizontal c then
+                let (inWord', buffer', words') := stash inWord buffer words
+                scanValue fuel filename .unquoted rest line inWord' buffer' words'
+              else if c == '\'' then
+                scanValue fuel filename .single rest line true buffer words
+              else if c == '"' then
+                scanValue fuel filename .double rest line true buffer words
+              else
+                scanValue fuel filename .unquoted rest line true (c :: buffer) words
+      | .single =>
+          match chars with
+          | [] => .error { filename, line, detail := "unterminated quote" }
+          | '\'' :: rest => scanValue fuel filename .unquoted rest line inWord buffer words
+          | _ =>
+              match consumeNewline chars with
+              | some remaining =>
+                  scanValue fuel filename .single remaining (line + 1) true ('\n' :: buffer) words
+              | none =>
+                  match chars with
+                  | c :: rest => scanValue fuel filename .single rest line true (c :: buffer) words
+                  | [] => .error { filename, line, detail := "unterminated quote" }
+      | .double =>
+          match chars with
+          | [] => .error { filename, line, detail := "unterminated quote" }
+          | '"' :: rest => scanValue fuel filename .unquoted rest line inWord buffer words
+          | '\\' :: rest =>
+              match consumeNewline rest with
+              | some remaining =>
+                  scanValue fuel filename .double remaining (line + 1) true buffer words
+              | none =>
+                  match rest with
+                  | c :: remaining =>
+                      if c == '$' || c == '`' || c == '"' || c == '\\' then
+                        scanValue fuel filename .double remaining line true (c :: buffer) words
+                      else
+                        scanValue fuel filename .double (c :: remaining) line true ('\\' :: buffer) words
+                  | [] => .error { filename, line, detail := "unterminated quote" }
+          | _ =>
+              match consumeNewline chars with
+              | some remaining =>
+                  scanValue fuel filename .double remaining (line + 1) true ('\n' :: buffer) words
+              | none =>
+                  match chars with
+                  | c :: rest => scanValue fuel filename .double rest line true (c :: buffer) words
+                  | [] => .error { filename, line, detail := "unterminated quote" }
 
-private partial def takeKey (chars : List Char) (buffer : List Char) :
+private def takeKey (chars : List Char) (buffer : List Char) :
     String × List Char :=
   match chars with
   | c :: rest =>
@@ -149,45 +152,55 @@ private partial def takeKey (chars : List Char) (buffer : List Char) :
   | [] => (String.ofList buffer.reverse, [])
 
 mutual
-  private partial def skipComment (filename : String) (chars : List Char) (line : Nat)
+  private def skipComment (fuel : Nat) (filename : String) (chars : List Char) (line : Nat)
       (table : Table) : Except Error Table :=
-    match chars with
-    | [] => .ok table
-    | '\n' :: rest => parseFile filename rest (line + 1) table
-    | _ :: rest => skipComment filename rest line table
-
-  private partial def parseBinding (filename : String) (chars : List Char) (line : Nat)
-      (table : Table) : Except Error Table :=
-    let (key, afterKey) := takeKey chars []
-    let afterWhitespace := consumeHorizontal afterKey
-    match afterWhitespace with
-    | '=' :: rest =>
-        match scanValue filename .unquoted rest line false [] [] with
-        | .error error => .error error
-        | .ok result =>
-            parseFile filename result.remaining result.line (addBinding table key result.words)
-    | _ => .error { filename, line, detail := "ill-formed line" }
-
-  private partial def parseFile (filename : String) (chars : List Char) (line : Nat)
-      (table : Table) : Except Error Table :=
-    match chars with
-    | [] => .ok table
-    | '#' :: rest => skipComment filename rest line table
-    | c :: _ =>
-        let afterWhitespace :=
-          if isHorizontal c then consumeHorizontal chars else chars
-        match afterWhitespace with
+    match fuel with
+    | 0 => .error { filename, line, detail := "configuration parser fuel exhausted" }
+    | fuel + 1 =>
+        match chars with
         | [] => .ok table
-        | '#' :: _ => .error { filename, line, detail := "ill-formed line" }
-        | first :: _ =>
-            if isIdentStart first then parseBinding filename afterWhitespace line table
-            else .error { filename, line, detail := "ill-formed line" }
+        | '\n' :: rest => parseFile fuel filename rest (line + 1) table
+        | _ :: rest => skipComment fuel filename rest line table
+
+  private def parseBinding (fuel : Nat) (filename : String) (chars : List Char) (line : Nat)
+      (table : Table) : Except Error Table :=
+    match fuel with
+    | 0 => .error { filename, line, detail := "configuration parser fuel exhausted" }
+    | fuel + 1 =>
+        let (key, afterKey) := takeKey chars []
+        let afterWhitespace := consumeHorizontal afterKey
+        match afterWhitespace with
+        | '=' :: rest =>
+            match scanValue (rest.length + 1) filename .unquoted rest line false [] [] with
+            | .error error => .error error
+            | .ok result =>
+                parseFile fuel filename result.remaining result.line
+                  (addBinding table key result.words)
+        | _ => .error { filename, line, detail := "ill-formed line" }
+
+  private def parseFile (fuel : Nat) (filename : String) (chars : List Char) (line : Nat)
+      (table : Table) : Except Error Table :=
+    match fuel with
+    | 0 => .error { filename, line, detail := "configuration parser fuel exhausted" }
+    | fuel + 1 =>
+        match chars with
+        | [] => .ok table
+        | '#' :: rest => skipComment fuel filename rest line table
+        | c :: _ =>
+            let afterWhitespace :=
+              if isHorizontal c then consumeHorizontal chars else chars
+            match afterWhitespace with
+            | [] => .ok table
+            | '#' :: _ => .error { filename, line, detail := "ill-formed line" }
+            | first :: _ =>
+                if isIdentStart first then parseBinding fuel filename afterWhitespace line table
+                else .error { filename, line, detail := "ill-formed line" }
 end
 
 /-- Parse a configuration file's contents with the supplied filename for
     diagnostics. -/
 def parse (filename contents : String) : Except Error Table :=
-  parseFile filename contents.toList 1 {}
+  parseFile (contents.toList.length + 1) filename contents.toList 1 {}
 
 /-- Read and parse a configuration file.  Filesystem failures remain `IO`
     errors; lexical failures are returned as the source-shaped `Error`. -/

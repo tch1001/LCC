@@ -13,3 +13,15 @@ OCaml's mutable process-wide table is an explicit `Table`; `parse` is pure and
 `read_config_file` adds the filesystem boundary through `IO`. The module is
 ready for the subsequent `Configuration` driver integration and remains
 outside `LCC.lean` for now.
+
+The parser is now total. Value scanning consumes explicit fuel bounded by the
+remaining value text, and comment/line/binding recursion consumes fuel bounded
+by the original file contents. The existing public APIs and all source-shaped
+diagnostics are preserved; the fuel-exhaustion diagnostic is only a defensive
+fallback for unreachable malformed direct-worker calls.
+
+Checked with:
+
+```text
+lake env lean -DwarningAsError=true LCC/Lib/Readconfig.lean
+```
