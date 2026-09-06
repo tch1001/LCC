@@ -362,6 +362,27 @@ theorem BofZ_mult_2p [PrecGt0 prec] [PrecLtEmax prec emax]
     rw [A, B, C, D, E, F, H4, H5, xor_decide_lt_mul x (2 ^ p) h2p] at hc
     exact Bmult_eq_BofZ_of_spec _ _ hc
 
+/-! A symmetric positive-factor corollary of the source `BofZ_mult` theorem.
+    The positivity requirement remains on the factor supplied to
+    `BofZ_mult`, so this does not alter the signed-zero behavior of IEEE
+    multiplication at zero. -/
+
+/-- `BofZ_mult` with its positive factor on the left, using the source
+    `Bmult_commut` bridge (IEEE754_extra.v:365, 904). -/
+theorem BofZ_mult_of_pos_left [PrecGt0 prec] [PrecLtEmax prec emax]
+    (mult_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (p q : Int) (hp : integer_representable prec emax p)
+    (hq : integer_representable prec emax q) (hp0 : 0 < p)
+    (NAN : ∀ x y : BinaryFloat prec emax, mult_nan x y = mult_nan y x) :
+    Bmult mult_nan .mode_NE (BofZ p) (BofZ q) = BofZ (p * q) := by
+  calc
+    Bmult mult_nan .mode_NE (BofZ p) (BofZ q) =
+        Bmult mult_nan .mode_NE (BofZ q) (BofZ p) :=
+      Bmult_commut mult_nan .mode_NE (BofZ p) (BofZ q) (NAN _ _)
+    _ = BofZ (q * p) := BofZ_mult mult_nan q p hq hp hp0
+    _ = BofZ (p * q) := by rw [Int.mul_comm]
+
 end BinaryFloat
 
 /-! ## `ZofB` and subtraction — IEEE754_extra.v:797–885 -/

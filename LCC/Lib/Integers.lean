@@ -4484,6 +4484,74 @@ theorem decompose_shr_2 (x : Int64) (y : Int32)
       simp [hilow, hiin, hjin, hrange, h31range, hmsb,
         BitVec.msb_eq_getLsbD_last]
 
+/-! ### Arithmetic decomposition — `Integers.v` `decompose_add` -/
+
+/-- `Int64.decompose_add`: addition of assembled words splits into a
+    low-word sum and a high-word sum with the low-word carry. -/
+theorem decompose_add (xh xl yh yl : Int32) :
+    add (ofwords xh xl) (ofwords yh yl) =
+      ofwords (I32.add (I32.add xh yh) (I32.add_carry xl yl I32.zero))
+        (I32.add xl yl) := by
+  rw [ofwords_add, ofwords_add, ofwords_add]
+  simp only [add, repr, BitVec.ofInt_add]
+  rw [← BitVec.ofInt_add, ← BitVec.ofInt_add, ← BitVec.ofInt_add,
+    ← BitVec.ofInt_add]
+  apply BitVec.eq_of_toInt_eq
+  simp only [BitVec.toInt_ofInt]
+  have hlow := I32.unsigned_add_carry xl yl
+  have hhigh := I32.unsigned_add_carry xh yh
+  have houter := I32.unsigned_add_carry (I32.add xh yh)
+    (I32.add_carry xl yl I32.zero)
+  rw [show I32.unsigned (I32.add (I32.add xh yh)
+      (I32.add_carry xl yl I32.zero)) * 2 ^ 32 +
+      I32.unsigned (I32.add xl yl) =
+      (I32.unsigned xh * 2 ^ 32 + I32.unsigned xl +
+        (I32.unsigned yh * 2 ^ 32 + I32.unsigned yl)) -
+        (I32.unsigned (I32.add_carry (I32.add xh yh)
+          (I32.add_carry xl yl I32.zero) I32.zero) +
+          I32.unsigned (I32.add_carry xh yh I32.zero)) * (2 ^ 64 : Nat) by
+    rw [hlow, houter, hhigh]
+    have hp32 : (2 : Int) ^ 32 = 4294967296 := by decide
+    simp only [I32.modulus, hp32]
+    omega]
+  simp only [Int.sub_mul_bmod_self_right]
+
+/-! ### Arithmetic decomposition — `Integers.v` `decompose_sub` -/
+
+/-- `Int64.decompose_sub`: subtraction of assembled words splits into a
+    low-word difference and a high-word difference with the low-word borrow. -/
+theorem decompose_sub (xh xl yh yl : Int32) :
+    sub (ofwords xh xl) (ofwords yh yl) =
+      ofwords (I32.sub (I32.sub xh yh) (I32.sub_borrow xl yl I32.zero))
+        (I32.sub xl yl) := by
+  rw [ofwords_add, ofwords_add, ofwords_add]
+  simp only [sub, repr]
+  have hsub (a b : Int) : BitVec.ofInt 64 a - BitVec.ofInt 64 b =
+      BitVec.ofInt 64 (a - b) := by
+    symm
+    rw [Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg,
+      BitVec.sub_eq_add_neg]
+  rw [hsub]
+  apply BitVec.eq_of_toInt_eq
+  simp only [BitVec.toInt_ofInt]
+  have hlow := I32.unsigned_sub_borrow xl yl
+  have hhigh := I32.unsigned_sub_borrow xh yh
+  have houter := I32.unsigned_sub_borrow (I32.sub xh yh)
+    (I32.sub_borrow xl yl I32.zero)
+  rw [show I32.unsigned (I32.sub (I32.sub xh yh)
+      (I32.sub_borrow xl yl I32.zero)) * 2 ^ 32 +
+      I32.unsigned (I32.sub xl yl) =
+      (I32.unsigned xh * 2 ^ 32 + I32.unsigned xl -
+        (I32.unsigned yh * 2 ^ 32 + I32.unsigned yl)) +
+        (I32.unsigned (I32.sub_borrow (I32.sub xh yh)
+          (I32.sub_borrow xl yl I32.zero) I32.zero) +
+          I32.unsigned (I32.sub_borrow xh yh I32.zero)) * (2 ^ 64 : Nat) by
+    rw [hlow, houter, hhigh]
+    have hp32 : (2 : Int) ^ 32 = 4294967296 := by decide
+    simp only [I32.modulus, hp32]
+    omega]
+  simp only [Int.add_mul_bmod_self_right]
+
 end I64
 
 end LCC

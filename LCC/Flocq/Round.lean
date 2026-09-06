@@ -273,6 +273,13 @@ def binary_overflow (prec emax : Nat) (m : Mode) (s : Bool) : SpecFloat :=
   if overflow_to_inf m s then .S754_infinity s
   else .S754_finite s (Pos.ofNat2 (2 ^ prec - 1)) ((emax : Int) - (prec : Int))
 
+/-- Coq `BinarySingleNaN.is_nan_binary_overflow`: overflow classification
+    produces either an infinity or a finite value, never a NaN. -/
+theorem binary_overflow_not_nan (prec emax : Nat) (m : Mode) (s : Bool) :
+    (binary_overflow prec emax m s).is_nan = false := by
+  unfold binary_overflow
+  cases h : overflow_to_inf m s <;> rfl
+
 /-- Flocq `BinarySingleNaN.binary_fit_aux`: accept a canonical mantissa/exponent
     pair or overflow. -/
 def binary_fit_aux (prec emax : Nat) (m : Mode) (sx : Bool) (mx : Pos) (ex : Int) :

@@ -41,6 +41,11 @@ preserves the sign-propagating high half for shifts below 32, and
 `I64.decompose_shr_2` handles shifts from 32 through 63 using the sign-filled
 high word and the shifted high half in the low word.
 
+The arithmetic word-assembly pair is now covered for addition and subtraction:
+`I64.decompose_add` and `I64.decompose_sub` prove the low-word carry/borrow
+forms of 64-bit addition and subtraction directly from the 32-bit unsigned
+carry/borrow identities and `BitVec` modular arithmetic.
+
 Verified with:
 
 ```text

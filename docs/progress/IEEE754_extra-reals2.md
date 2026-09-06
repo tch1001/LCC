@@ -55,6 +55,7 @@ Coq source of truth: `/home/degen2/lcc/lib/IEEE754_extra.v`
 | **`BofZ_plus`** | l.300 | `Bplus plus_nan .mode_NE (BofZ p) (BofZ q) = BofZ (p + q)` under `integer_representable p/q` |
 | **`BofZ_minus`** | l.331 | idem with `Bminus` / `p - q` |
 | **`BofZ_mult`** | l.365 | idem with `Bmult` / `p * q`, extra `0 < q` |
+| **`BofZ_mult_of_pos_left`** | derived | symmetric positive-factor corollary via `Bmult_commut` |
 | **`BofZ_mult_2p`** | l.412 | `Bmult mult_nan .mode_NE (BofZ x) (BofZ (2^p)) = BofZ (x * 2^p)`; `p : Nat` (Coq `0 <= p`), `(p : Int) ≤ emax - 1` |
 
 ### §2 `ZofB` and subtraction

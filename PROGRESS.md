@@ -1524,3 +1524,14 @@ FMA NaN propagation for both product operands and the addend. Strict and
 focused checks pass; the full build is being run before commit, with active
 frontend/backend edits preserved. The full build completes successfully across
 all 1818 jobs.
+
+### Continuation checkpoint 89 (2026-09-07)
+
+The 64-bit word bridge now has kernel-proved arithmetic decomposition for both
+addition and subtraction: `I64.decompose_add` and `I64.decompose_sub` account
+for the low-word carry/borrow through the existing `I32` unsigned identities.
+Two independent clean-module parity slices also landed: `Round.lean` proves
+`binary_overflow_not_nan`, and `IEEE754_extra_reals2.lean` exposes the
+positive-left-factor corollary `BofZ_mult_of_pos_left`. Strict checks pass for
+all three modules; the full build is the remaining verification step, with
+active frontend/backend edits preserved.

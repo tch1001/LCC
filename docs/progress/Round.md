@@ -33,3 +33,7 @@ no real-valued correctness assumptions.
 The same structural treatment now covers fused multiply-add:
 `SFfma_nan_l/r/s` and `is_nan_Bfma_l/r/s` prove propagation from either
 product operand or the addend.
+
+The overflow classifier now also has the structural theorem
+`binary_overflow_not_nan`, proving that every rounding-mode overflow result is
+either finite or infinite and never NaN.
