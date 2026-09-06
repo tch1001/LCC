@@ -429,3 +429,284 @@ PrintAsm/TargetPrinter → `as`/`ld`.
 3. Parser build cost: `is_goto_past_state` (28 GB) and the 16 ntc chunks
    dominate; a `Nat`-keyed item map instead of AVL-with-`Comparable`
    could cut both, if ever needed.
+
+### Continuation checkpoint 2026-09-06
+
+Two disjoint OCaml-glue modules were added without touching the other
+agent's in-flight OC-1 files or the shared `LCC.lean` import list:
+
+- `LCC.Cparser.Cabshelper` ports `cparser/Cabshelper.ml`, including all
+  specifier predicates and Cabs location extractors;
+- `LCC.Backend.PrintRTL` ports `backend/PrintRTL.ml`, including all RTL
+  instruction forms, builtin rendering, CFG ordering, and a pure
+  `print_if` replacement.
+
+Both modules build standalone; the root `lake build LCC` remains green.
+They are intentionally not imported into `LCC.lean` until the OC-1 wave is
+integrated, avoiding a concurrent import-list edit.
+
+### Continuation checkpoint 2 (2026-09-06)
+
+The next independent backend-diagnostics slice is also complete:
+
+- `LCC.Backend.PrintAST` ports the shared type/chunk/external/builtin
+  rendering helpers from `common/PrintAST.ml`;
+- `LCC.Backend.PrintLTL` ports the LTL dump printer;
+- `LCC.Backend.PrintMach` ports the Mach dump printer.
+
+All three build standalone, and smoke tests produce the expected minimal
+LTL/Mach function dumps. The files remain outside `LCC.lean` until the
+in-flight OC-1 integration can update the shared import list safely.
+
+### Continuation checkpoint 3 (2026-09-06)
+
+The XTL diagnostic slice is complete:
+
+- `LCC.Backend.PrintXTL` ports the register-allocation dump printer,
+  including typed pseudo-registers, optional allocation annotations,
+  liveness sets, parallel moves, builtins, and jump tables;
+- the RTL, LTL, and XTL printers now explicitly sort CFG entries in
+  CompCert's descending program-point order rather than depending on map
+  traversal order.
+
+Focused builds and a smoke test for allocated/unallocated XTL output pass.
+The module remains outside `LCC.lean` until the in-flight OC-1 integration
+can update the shared import list safely.
+
+### Continuation checkpoint 4 (2026-09-06)
+
+The independent Cminor diagnostics slice is complete:
+
+- `LCC.Backend.PrintCminor` ports the Cminor expression, statement,
+  function, global-variable, and initialization-data printer;
+- C-like precedence/associativity and CompCert's identifier quoting rules
+  are preserved, with formatter break hints rendered as deterministic text;
+- focused compilation and a smoke test over a small Cminor program pass.
+
+This file also remains outside `LCC.lean` until the OC-1 integration can
+update the shared import list without conflicting with the parallel agent.
+
+### Continuation checkpoint 5 (2026-09-06)
+
+The small JSON serialization helper is complete:
+
+- `LCC.Backend.Json` ports `backend/Json.ml` as pure string functions;
+- its mutable generated-ID counter is represented by `StateM`, with a pure
+  `run` helper for callers that want a fresh counter;
+- focused compilation and JSON object/array/counter smoke tests pass.
+
+It is not yet wired into `LCC.lean`, preserving the parallel agent's shared
+import-list ownership.
+
+### Continuation checkpoint 6 (2026-09-06)
+
+The next C-front-end diagnostic slice is complete:
+
+- `LCC.Cfrontend.PrintCsyntax` ports Csyntax declarations, expressions,
+  statements, functions, globals, composites, and initialization data;
+- its mutable C2C naming facts are represented by explicit `PrintConfig`;
+- focused compilation and expression/declarator/function smoke tests pass.
+
+It remains outside `LCC.lean` until the shared OC-1 integration point is
+safe to update.
+
+### Continuation checkpoint 7 (2026-09-06)
+
+The Clight diagnostic family is now covered:
+
+- `LCC.Cfrontend.PrintClight` ports the Clight printer for both Clight1 and
+  Clight2, including temporaries, structured control flow, globals, and
+  composite declarations;
+- it reuses the Csyntax declarator and string-initializer helpers while
+  keeping naming and literal facts explicit;
+- focused compilation and a small function smoke test pass.
+
+The new frontend printers remain outside `LCC.lean` to avoid competing with
+the parallel agent's integration work.
+
+### Continuation checkpoint 8 (2026-09-06)
+
+The C intermediate-AST diagnostic printer is now ported:
+
+- `LCC.Cparser.Cprint` ports `cparser/Cprint.ml`/`.mli`, including C
+  constants, declarators, precedence-aware expressions, initializers,
+  statements, functions, composites, enums, pragmas, and programs;
+- the OCaml formatter state and mutable debug switches are explicit Lean
+  configuration, with deterministic pure `String` output;
+- source-compatible aliases and a focused smoke test cover the public printer
+  surface.
+
+This file remains outside `LCC.lean`; the shared import list is still owned by
+the parallel OC-1 integration work.
+
+### Continuation checkpoint 9 (2026-09-06)
+
+The frontend control-flow analysis is now ported:
+
+- `LCC.Cparser.Cflow` ports `cparser/Cflow.ml`, including conservative
+  return/fall-through analysis, loops, switch labels, gotos, `noreturn`
+  calls, and the goto-label fixpoint;
+- evaluator/type-unrolling services are explicit `Config` hooks, keeping
+  this file disjoint from the parallel Cutil/Ceval foundation work;
+- a structural fuel bound was verified on nested sequences and goto labels,
+  and constant-condition loop smoke tests pass.
+
+The module remains outside `LCC.lean` until the OC-1 import integration is
+complete.
+
+### Continuation checkpoint 10 (2026-09-06)
+
+The first C-level declaration transformation is now ported:
+
+- `LCC.Cparser.Cleanup` ports `cparser/Cleanup.ml`, collecting references
+  through the full C AST, saturating externally visible roots, and removing
+  unreachable globals;
+- mutable `IdentSet`/debug state is represented by pure identifier-list
+  threading and bounded structural recursion;
+- smoke tests verify that a visible `main` retains a referenced static helper
+  while dead static functions and variables are removed.
+
+The module is disjoint from the parallel OC-1 files and remains outside the
+shared `LCC.lean` import list.
+
+### Continuation checkpoint 11 (2026-09-06)
+
+The foundational C utility layer is now ported:
+
+- `LCC.Cparser.Cutil` covers attributes, typedef unrolling, type
+  compatibility/classification, machine-dependent sizes and layouts, C
+  conversions, l-value/assignment predicates, constructors, substitution,
+  and default initialization;
+- OCaml exceptions and mutable configuration are represented by total,
+  fuel-bounded pure Lean functions over the existing `Env` and `Machine`
+  interfaces;
+- focused semantic smoke tests cover typedefs, sizes, conversions, casts,
+  struct offsets, null-pointer assignment, and default initializers.
+
+The new file and its progress note are disjoint from the parallel agent's
+files and remain outside the shared `LCC.lean` import list.
+
+### Continuation checkpoint 12 (2026-09-06)
+
+The generic C-to-C transformation framework is now ported:
+
+- `LCC.Cparser.Transform` ports fresh temporary allocation, l-value
+  binding, assignment/increment expansion, statement traversal, function
+  temporary collection, and configurable program traversal;
+- mutable temporary refs become explicit `TempState`/`TempM`, impossible
+  operator cases return `Option`, and structural traversals use fuel;
+- focused smoke tests cover temporary creation, expression expansion,
+  statement/location preservation, and program order.
+
+### Continuation checkpoint 13 (2026-09-06)
+
+The C front-end checking layer is now ported:
+
+- `LCC.Cparser.Checks` covers source-ordered AST folds, evolving-environment
+  program traversal, unknown-attribute diagnostics, unused-variable checks,
+  non-stack-local analysis, safe-expression analysis, and non-linear
+  conditional diagnostics;
+- diagnostic effects are explicit `Diagnostics.Diag` computations, while the
+  initial environment and branchless-codegen flag are explicit in
+  `CheckConfig`;
+- focused smoke tests produce the expected unknown-attribute, unused-variable,
+  and non-linear-conditional warnings, plus identifier-set results.
+
+It remains outside `LCC.lean` to avoid competing with parallel integration.
+
+### Continuation checkpoint 14 (2026-09-06)
+
+The switch-normalization pass is now ported:
+
+- `LCC.Cparser.SwitchNorm` normalizes structured switches and lowers
+  unstructured switches with generated labels, case dispatch, end labels,
+  and loop-sensitive break substitution;
+- the OCaml global label counter and diagnostics side effects are explicit
+  `LabelState`/`SwitchM` and `Diagnostics.Diag` state;
+- focused smoke tests cover structured normalization, unsupported
+  unstructured-switch diagnostics, and the enabled lowering path.
+
+It remains outside `LCC.lean` to avoid competing with parallel integration.
+
+### Continuation checkpoint 15 (2026-09-06)
+
+The compile-time C evaluator is now ported:
+
+- `LCC.Cparser.Ceval` covers signed/unsigned 64-bit constant arithmetic,
+  normalization, casts, `sizeof`/`alignof`, conditional expressions, and
+  the public `integer_expr`/`constant_expr` helpers;
+- ISO C constant-initializer, constant-expression, and lvalue recognition
+  is implemented with explicit environment lookup and bounded recursion;
+- focused semantic smoke tests cover integer wrapping, signed and unsigned
+  division, string-to-pointer constants, and static versus automatic
+  lvalue recognition.
+
+It remains outside `LCC.lean` to avoid competing with parallel integration.
+
+### Continuation checkpoint 16 (2026-09-06)
+
+The C identifier-renaming pass is now ported:
+
+- `LCC.Cparser.Rename` covers builtin/public-name reservation, collision-free
+  renaming, and identifier rewriting across the complete elaborated C AST;
+- explicit rename state replaces OCaml's persistent maps and global builtin
+  refs, with `programWithInitial` available for the eventual driver while the
+  source-shaped `program` API remains available;
+- focused smoke tests cover public and builtin collisions, parameter/local
+  scope threading, and rewritten variable references.
+
+It remains outside `LCC.lean` to avoid competing with parallel integration.
+
+### Continuation checkpoint 17 (2026-09-06)
+
+The Cminor if-conversion heuristic layer is now ported:
+
+- `LCC.Backend.Selectionaux` covers operation/expression costs, branch-cost
+  criteria, x86-64 conditional-move support, successor-pattern detection,
+  and the flag-dependent optimization heuristic;
+- explicit `Config` replaces the OCaml global if-conversion flags, while
+  impossible assertion branches are totalized as zero-cost fallbacks;
+- focused smoke tests cover costs, CminorSel pattern recognition,
+  optimization criteria, and the enabled/disabled/branchless flag paths.
+
+It remains outside `LCC.lean` to avoid competing with parallel integration.
+
+### Continuation checkpoint 18 (2026-09-06)
+
+The C block/initializer simplification pass is now ported:
+
+- `LCC.Cparser.Unblock` lowers scalar, array, struct, and union initializers;
+  removes block declarations; and collects generated local/global variables;
+- compound literals are expanded with explicit state for fresh identifiers,
+  declaration accumulators, scope IDs, and optional debug annotations;
+- `Config` and `programWithDebug` expose the initial environment, fresh-name
+  seed, `-g` behavior, and debug scope events without mutable global refs;
+- focused smoke tests cover local declaration lowering, global compound-literal
+  ordering, debug annotations, and scope events.
+
+It remains outside `LCC.lean` to avoid competing with the parallel integration.
+
+### Continuation checkpoint 19 (2026-09-06)
+
+The packed-struct and byte-swapped-field pass is now ported:
+
+- `LCC.Cparser.PackedStructs` handles packed-attribute alignment, persistent
+  byte-swapped-field tracking, transformed l-value accesses, and aggregate
+  initializer byte swapping;
+- explicit `Config` replaces the OCaml global reversed-builtin flag and
+  initial environment, while the existing `Transform` state handles generated
+  temporaries;
+- focused smoke tests cover packed alignment, `__builtin_bswap32` reads, and
+  32-bit constant initializer conversion.
+
+It remains outside `LCC.lean` to avoid competing with parallel integration.
+
+### Orchestrator integration note (2026-09-06, session with the OC-1 wave)
+Thanks to the parallel continuation session for the transformations and
+printers. Coordination: this session owns `LCC.lean` and the commits, and
+has agents IN FLIGHT on: `Cparser/Preparser.lean`, `Backend/{IRC,Regalloc}.lean`,
+`Backend/{Inliningaux}.lean` + `Common/Switchaux.lean` + `X86/CBuiltins.lean`,
+`X86/TargetPrinter.lean` + `Backend/PrintAsm.lean`, and (wave OC-2)
+`Cparser/Elab.lean` and `Cfrontend/C2C.lean`. Please do not edit those.
+Everything standalone-built on disk is being wired into `LCC.lean` and
+committed now.

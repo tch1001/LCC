@@ -1,0 +1,1431 @@
+/-
+  LCC — Lean C Compiler
+  Port of cparser/pre_parser.mly + Lexer.mll context machinery (OCaml,
+  unverified in CompCert too).
+
+  The verified LR(1) parser (`LCC.Cparser.Parser`) cannot resolve the
+  typedef-name ambiguity of C by itself: an identifier must arrive as
+  `TYPEDEF_NAME`, `VAR_NAME` or `OTHER_NAME`.  CompCert runs a first,
+  unverified menhir pass (`pre_parser.mly`) whose semantic actions
+  classify every identifier while tracking scopes (`save_context`),
+  `typedef` declarations (`declare_typename`) and shadowing
+  (`declare_varname`); `Lexer.tokens_stream` then replays the recorded
+  tokens with their final classification.
+
+  This file is a recursive-descent transcription of that grammar: each
+  nonterminal is a `partial def` over a token cursor, and the same side
+  effects run at the same points (see the doc-comment of every function
+  for the rule it transcribes).  Entry point: `classify`.
+-/
+import LCC.Cparser.Pretoken
+import Std.Data.HashSet
+
+set_option linter.unusedVariables false
+
+namespace LCC.Cparser.Preparser
+
+open LCC.Cparser (loc PreToken)
+open LCC.Cparser.Parser (token)
+
+/-! ## Token kinds -/
+
+/-- Token kinds (payload-free view of `Parser.token`, plus `NAME` for a
+    not-yet-classified identifier). Used for lookahead decisions. -/
+inductive TK : Type where
+  | XOR_ASSIGN
+  | WHILE
+  | VOLATILE
+  | VOID
+  | VAR_NAME
+  | UNSIGNED
+  | UNION
+  | UNDERSCORE_BOOL
+  | TYPEDEF_NAME
+  | TYPEDEF
+  | TILDE
+  | SWITCH
+  | SUB_ASSIGN
+  | STRUCT
+  | STRING_LITERAL
+  | STATIC_ASSERT
+  | STATIC
+  | STAR
+  | SLASH
+  | SIZEOF
+  | SIGNED
+  | SHORT
+  | SEMICOLON
+  | RPAREN
+  | RIGHT_ASSIGN
+  | RIGHT
+  | RETURN
+  | RESTRICT
+  | REGISTER
+  | RBRACK
+  | RBRACE
+  | QUESTION
+  | PTR
+  | PRAGMA
+  | PLUS
+  | PERCENT
+  | PACKED
+  | OTHER_NAME
+  | OR_ASSIGN
+  | NORETURN
+  | NEQ
+  | MUL_ASSIGN
+  | MOD_ASSIGN
+  | MINUS
+  | LT
+  | LPAREN
+  | LONG
+  | LEQ
+  | LEFT_ASSIGN
+  | LEFT
+  | LBRACK
+  | LBRACE
+  | INT
+  | INLINE
+  | INC
+  | IF_
+  | HAT
+  | GT
+  | GOTO
+  | GEQ
+  | GENERIC
+  | FOR
+  | FLOAT16
+  | FLOAT
+  | EXTERN
+  | EQEQ
+  | EQ
+  | EOF
+  | ENUM
+  | ELSE
+  | ELLIPSIS
+  | DOUBLE
+  | DOT
+  | DO
+  | DIV_ASSIGN
+  | DEFAULT
+  | DEC
+  | CONTINUE
+  | CONSTANT
+  | CONST
+  | COMMA
+  | COLON
+  | CHAR
+  | CASE
+  | BUILTIN_VA_ARG
+  | BUILTIN_OFFSETOF
+  | BREAK
+  | BARBAR
+  | BAR
+  | BANG
+  | AUTO
+  | ATTRIBUTE
+  | ASM
+  | AND_ASSIGN
+  | ANDAND
+  | AND
+  | ALIGNOF
+  | ALIGNAS
+  | ADD_ASSIGN
+  | NAME
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Printable name of a token kind (for error messages). -/
+def TK.toString : TK → String
+  | .XOR_ASSIGN => "XOR_ASSIGN"
+  | .WHILE => "WHILE"
+  | .VOLATILE => "VOLATILE"
+  | .VOID => "VOID"
+  | .VAR_NAME => "VAR_NAME"
+  | .UNSIGNED => "UNSIGNED"
+  | .UNION => "UNION"
+  | .UNDERSCORE_BOOL => "UNDERSCORE_BOOL"
+  | .TYPEDEF_NAME => "TYPEDEF_NAME"
+  | .TYPEDEF => "TYPEDEF"
+  | .TILDE => "TILDE"
+  | .SWITCH => "SWITCH"
+  | .SUB_ASSIGN => "SUB_ASSIGN"
+  | .STRUCT => "STRUCT"
+  | .STRING_LITERAL => "STRING_LITERAL"
+  | .STATIC_ASSERT => "STATIC_ASSERT"
+  | .STATIC => "STATIC"
+  | .STAR => "STAR"
+  | .SLASH => "SLASH"
+  | .SIZEOF => "SIZEOF"
+  | .SIGNED => "SIGNED"
+  | .SHORT => "SHORT"
+  | .SEMICOLON => "SEMICOLON"
+  | .RPAREN => "RPAREN"
+  | .RIGHT_ASSIGN => "RIGHT_ASSIGN"
+  | .RIGHT => "RIGHT"
+  | .RETURN => "RETURN"
+  | .RESTRICT => "RESTRICT"
+  | .REGISTER => "REGISTER"
+  | .RBRACK => "RBRACK"
+  | .RBRACE => "RBRACE"
+  | .QUESTION => "QUESTION"
+  | .PTR => "PTR"
+  | .PRAGMA => "PRAGMA"
+  | .PLUS => "PLUS"
+  | .PERCENT => "PERCENT"
+  | .PACKED => "PACKED"
+  | .OTHER_NAME => "OTHER_NAME"
+  | .OR_ASSIGN => "OR_ASSIGN"
+  | .NORETURN => "NORETURN"
+  | .NEQ => "NEQ"
+  | .MUL_ASSIGN => "MUL_ASSIGN"
+  | .MOD_ASSIGN => "MOD_ASSIGN"
+  | .MINUS => "MINUS"
+  | .LT => "LT"
+  | .LPAREN => "LPAREN"
+  | .LONG => "LONG"
+  | .LEQ => "LEQ"
+  | .LEFT_ASSIGN => "LEFT_ASSIGN"
+  | .LEFT => "LEFT"
+  | .LBRACK => "LBRACK"
+  | .LBRACE => "LBRACE"
+  | .INT => "INT"
+  | .INLINE => "INLINE"
+  | .INC => "INC"
+  | .IF_ => "IF_"
+  | .HAT => "HAT"
+  | .GT => "GT"
+  | .GOTO => "GOTO"
+  | .GEQ => "GEQ"
+  | .GENERIC => "GENERIC"
+  | .FOR => "FOR"
+  | .FLOAT16 => "FLOAT16"
+  | .FLOAT => "FLOAT"
+  | .EXTERN => "EXTERN"
+  | .EQEQ => "EQEQ"
+  | .EQ => "EQ"
+  | .EOF => "EOF"
+  | .ENUM => "ENUM"
+  | .ELSE => "ELSE"
+  | .ELLIPSIS => "ELLIPSIS"
+  | .DOUBLE => "DOUBLE"
+  | .DOT => "DOT"
+  | .DO => "DO"
+  | .DIV_ASSIGN => "DIV_ASSIGN"
+  | .DEFAULT => "DEFAULT"
+  | .DEC => "DEC"
+  | .CONTINUE => "CONTINUE"
+  | .CONSTANT => "CONSTANT"
+  | .CONST => "CONST"
+  | .COMMA => "COMMA"
+  | .COLON => "COLON"
+  | .CHAR => "CHAR"
+  | .CASE => "CASE"
+  | .BUILTIN_VA_ARG => "BUILTIN_VA_ARG"
+  | .BUILTIN_OFFSETOF => "BUILTIN_OFFSETOF"
+  | .BREAK => "BREAK"
+  | .BARBAR => "BARBAR"
+  | .BAR => "BAR"
+  | .BANG => "BANG"
+  | .AUTO => "AUTO"
+  | .ATTRIBUTE => "ATTRIBUTE"
+  | .ASM => "ASM"
+  | .AND_ASSIGN => "AND_ASSIGN"
+  | .ANDAND => "ANDAND"
+  | .AND => "AND"
+  | .ALIGNOF => "ALIGNOF"
+  | .ALIGNAS => "ALIGNAS"
+  | .ADD_ASSIGN => "ADD_ASSIGN"
+  | .NAME => "identifier"
+
+instance : ToString TK := ⟨TK.toString⟩
+
+/-- Kind and location of a verified-parser token. -/
+def tokInfo : token → TK × loc
+  | .XOR_ASSIGN l => (.XOR_ASSIGN, l)
+  | .WHILE l => (.WHILE, l)
+  | .VOLATILE l => (.VOLATILE, l)
+  | .VOID l => (.VOID, l)
+  | .VAR_NAME (_, l) => (.VAR_NAME, l)
+  | .UNSIGNED l => (.UNSIGNED, l)
+  | .UNION l => (.UNION, l)
+  | .UNDERSCORE_BOOL l => (.UNDERSCORE_BOOL, l)
+  | .TYPEDEF_NAME (_, l) => (.TYPEDEF_NAME, l)
+  | .TYPEDEF l => (.TYPEDEF, l)
+  | .TILDE l => (.TILDE, l)
+  | .SWITCH l => (.SWITCH, l)
+  | .SUB_ASSIGN l => (.SUB_ASSIGN, l)
+  | .STRUCT l => (.STRUCT, l)
+  | .STRING_LITERAL (_, l) => (.STRING_LITERAL, l)
+  | .STATIC_ASSERT l => (.STATIC_ASSERT, l)
+  | .STATIC l => (.STATIC, l)
+  | .STAR l => (.STAR, l)
+  | .SLASH l => (.SLASH, l)
+  | .SIZEOF l => (.SIZEOF, l)
+  | .SIGNED l => (.SIGNED, l)
+  | .SHORT l => (.SHORT, l)
+  | .SEMICOLON l => (.SEMICOLON, l)
+  | .RPAREN l => (.RPAREN, l)
+  | .RIGHT_ASSIGN l => (.RIGHT_ASSIGN, l)
+  | .RIGHT l => (.RIGHT, l)
+  | .RETURN l => (.RETURN, l)
+  | .RESTRICT l => (.RESTRICT, l)
+  | .REGISTER l => (.REGISTER, l)
+  | .RBRACK l => (.RBRACK, l)
+  | .RBRACE l => (.RBRACE, l)
+  | .QUESTION l => (.QUESTION, l)
+  | .PTR l => (.PTR, l)
+  | .PRAGMA (_, l) => (.PRAGMA, l)
+  | .PLUS l => (.PLUS, l)
+  | .PERCENT l => (.PERCENT, l)
+  | .PACKED l => (.PACKED, l)
+  | .OTHER_NAME (_, l) => (.OTHER_NAME, l)
+  | .OR_ASSIGN l => (.OR_ASSIGN, l)
+  | .NORETURN l => (.NORETURN, l)
+  | .NEQ l => (.NEQ, l)
+  | .MUL_ASSIGN l => (.MUL_ASSIGN, l)
+  | .MOD_ASSIGN l => (.MOD_ASSIGN, l)
+  | .MINUS l => (.MINUS, l)
+  | .LT l => (.LT, l)
+  | .LPAREN l => (.LPAREN, l)
+  | .LONG l => (.LONG, l)
+  | .LEQ l => (.LEQ, l)
+  | .LEFT_ASSIGN l => (.LEFT_ASSIGN, l)
+  | .LEFT l => (.LEFT, l)
+  | .LBRACK l => (.LBRACK, l)
+  | .LBRACE l => (.LBRACE, l)
+  | .INT l => (.INT, l)
+  | .INLINE l => (.INLINE, l)
+  | .INC l => (.INC, l)
+  | .IF_ l => (.IF_, l)
+  | .HAT l => (.HAT, l)
+  | .GT l => (.GT, l)
+  | .GOTO l => (.GOTO, l)
+  | .GEQ l => (.GEQ, l)
+  | .GENERIC l => (.GENERIC, l)
+  | .FOR l => (.FOR, l)
+  | .FLOAT16 l => (.FLOAT16, l)
+  | .FLOAT l => (.FLOAT, l)
+  | .EXTERN l => (.EXTERN, l)
+  | .EQEQ l => (.EQEQ, l)
+  | .EQ l => (.EQ, l)
+  | .EOF _ => (.EOF, default)
+  | .ENUM l => (.ENUM, l)
+  | .ELSE l => (.ELSE, l)
+  | .ELLIPSIS l => (.ELLIPSIS, l)
+  | .DOUBLE l => (.DOUBLE, l)
+  | .DOT l => (.DOT, l)
+  | .DO l => (.DO, l)
+  | .DIV_ASSIGN l => (.DIV_ASSIGN, l)
+  | .DEFAULT l => (.DEFAULT, l)
+  | .DEC l => (.DEC, l)
+  | .CONTINUE l => (.CONTINUE, l)
+  | .CONSTANT (_, l) => (.CONSTANT, l)
+  | .CONST l => (.CONST, l)
+  | .COMMA l => (.COMMA, l)
+  | .COLON l => (.COLON, l)
+  | .CHAR l => (.CHAR, l)
+  | .CASE l => (.CASE, l)
+  | .BUILTIN_VA_ARG l => (.BUILTIN_VA_ARG, l)
+  | .BUILTIN_OFFSETOF l => (.BUILTIN_OFFSETOF, l)
+  | .BREAK l => (.BREAK, l)
+  | .BARBAR l => (.BARBAR, l)
+  | .BAR l => (.BAR, l)
+  | .BANG l => (.BANG, l)
+  | .AUTO l => (.AUTO, l)
+  | .ATTRIBUTE l => (.ATTRIBUTE, l)
+  | .ASM l => (.ASM, l)
+  | .AND_ASSIGN l => (.AND_ASSIGN, l)
+  | .ANDAND l => (.ANDAND, l)
+  | .AND l => (.AND, l)
+  | .ALIGNOF l => (.ALIGNOF, l)
+  | .ALIGNAS l => (.ALIGNAS, l)
+  | .ADD_ASSIGN l => (.ADD_ASSIGN, l)
+
+/-- Kind and location of a pre-token; an unclassified identifier is `NAME`. -/
+def preInfo : PreToken → TK × loc
+  | .name _ l => (.NAME, l)
+  | .tok t => tokInfo t
+
+/-! ## Identifier classes and contexts (OCaml `Pre_parser_aux` / `Lexer.mll`) -/
+
+/-- OCaml `Pre_parser_aux.identifier_type`. -/
+inductive IdKind : Type where
+  | varId | typedefId | otherId
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The verified-parser token for a classified identifier
+    (OCaml `Lexer.tokens_stream`, the `VAR_NAME | TYPEDEF_NAME` case). -/
+def mkName (k : IdKind) (id : String) (l : loc) : token :=
+  match k with
+  | .varId => .VAR_NAME (id, l)
+  | .typedefId => .TYPEDEF_NAME (id, l)
+  | .otherId => .OTHER_NAME (id, l)
+
+/-- OCaml `Lexer.types_context : SSet.t ref`: the set of identifiers that
+    currently denote typedef names.  Saving a context is just keeping the
+    (persistent) value. -/
+abbrev Ctx := Std.HashSet String
+
+/-- OCaml `CBuiltins.builtins.builtin_typedefs` (x86): the typedef names in
+    scope before any declaration (`Lexer.init_ctx`). -/
+def builtinTypedefs : List String := ["__builtin_va_list"]
+
+/-- OCaml `Lexer.init_ctx`. -/
+def initCtx : Ctx := Std.HashSet.ofList builtinTypedefs
+
+/-- A reference to an already emitted identifier token: the OCaml
+    `identifier_type ref` cell of `VAR_NAME`/`TYPEDEF_NAME` becomes an index
+    into the output array (`set_id_type` patches that slot). -/
+structure IdRef where
+  id : String
+  loc : loc
+  idx : Nat
+  deriving Repr, Inhabited
+
+/-- OCaml `'id fun_declarator_ctx` (pre_parser.mly header): what
+    `direct_declarator` learnt about the declarator, used by
+    `function_definition1` to set up the context of the function body. -/
+inductive DeclKind : Type where
+  /-- `Decl_ident`: a bare identifier so far. -/
+  | ident
+  /-- `Decl_other`: not a plain function declarator (pointer, array, nested). -/
+  | other
+  /-- `Decl_fun ctx`: `ident ( parameter_type_list )`; `ctx` restores the
+      context in which the parameters are declared. -/
+  | fn (ctx : Ctx)
+  /-- `Decl_krfun ids`: `ident ( identifier_list? )`, K&R style. -/
+  | krfun (ids : List String)
+
+/-- Result of a declarator: the declared identifier (`none` for an abstract
+    declarator) and its `DeclKind`. -/
+structure Decl where
+  id : Option IdRef
+  kind : DeclKind
+
+/-- How a declarator position may be filled (which of the grammar's
+    `declarator` / `abstract_declarator` families are live there). -/
+structure DeclMode where
+  /-- A `declarator` (with identifier) is allowed here. -/
+  allowName : Bool
+  /-- An `abstract_declarator` is allowed here. -/
+  allowAbstract : Bool
+  deriving Repr, Inhabited
+
+/-- `init_declarator`, `typedef_declarator`, `struct_declarator`,
+    `function_definition`: identifier required. -/
+def DeclMode.declOnly : DeclMode := ⟨true, false⟩
+/-- `parameter_declaration`: `declarator` or `abstract_declarator`. -/
+def DeclMode.param : DeclMode := ⟨true, true⟩
+/-- `type_name`: abstract declarators only. -/
+def DeclMode.abstractOnly : DeclMode := ⟨false, true⟩
+
+/-! ## Parser state and monad -/
+
+/-- State of the pre-parser: the remaining input (whose head is replaced
+    in place by its classified form the first time the parser looks at an
+    identifier — this is the OCaml lexer's `PRE_NAME` / second-token
+    protocol: the kind of an identifier is decided when the parser asks
+    for it, after the reductions triggered by the `PRE_NAME` lookahead),
+    the tokens emitted so far and the current typedef-name context. -/
+structure St where
+  input : List PreToken
+  out : Array token
+  ctx : Ctx
+
+/-- The pre-parser monad: state + located error messages. -/
+abbrev M := StateT St (Except String)
+
+/-- Location of the current token (for error messages). -/
+def curLoc : M loc := do
+  match (← get).input with
+  | t :: _ => pure (preInfo t).2
+  | [] => pure default
+
+/-- Raise a located syntax error. -/
+def fail (msg : String) : M α := do
+  let l ← curLoc
+  throw s!"{l.filename}:{l.lineno}: syntax error (pre-parser): {msg}"
+
+/-- Raw kind of the current token: `NAME` for an identifier that has not
+    been classified yet.  Never classifies. -/
+def peek : M TK := do
+  match (← get).input with
+  | t :: _ => pure (preInfo t).1
+  | [] => pure .EOF
+
+/-- Raw kind of the token after the current one (only ever used to look for
+    a punctuator, so it never needs classification). -/
+def peek2 : M TK := do
+  match (← get).input with
+  | _ :: t :: _ => pure (preInfo t).1
+  | _ => pure .EOF
+
+/-- OCaml `Lexer.lexer` (the `Some id` branch): classify the identifier at
+    the head of the input according to the current context, memoizing the
+    result in the input list.  Returns the (possibly already classified)
+    kind of the current token. -/
+def peekC : M TK := do
+  let s ← get
+  match s.input with
+  | .name id l :: rest =>
+    let t := if s.ctx.contains id then token.TYPEDEF_NAME (id, l) else token.VAR_NAME (id, l)
+    set { s with input := .tok t :: rest }
+    pure (tokInfo t).1
+  | t :: _ => pure (preInfo t).1
+  | [] => pure .EOF
+
+/-- Is this (classified) kind an identifier token? -/
+def TK.isName : TK → Bool
+  | .NAME | .VAR_NAME | .TYPEDEF_NAME => true
+  | _ => false
+
+/-- Consume the current token and emit it (identifiers are classified
+    first).  Returns the index of the emitted token. -/
+def next : M Nat := do
+  let _ ← peekC
+  let s ← get
+  match s.input with
+  | .tok t :: rest =>
+    set { s with input := rest, out := s.out.push t }
+    pure s.out.size
+  | .name _ _ :: _ => fail "internal: unclassified identifier"
+  | [] => fail "unexpected end of input"
+
+/-- Consume the current token, which must be of kind `k`. -/
+def expect (k : TK) : M Unit := do
+  let k' ← peek
+  if k' == k then discard next
+  else fail s!"unexpected {k'}, expected {k}"
+
+/-- Consume the current token if it is of kind `k`. -/
+def accept (k : TK) : M Bool := do
+  if (← peek) == k then discard next; pure true else pure false
+
+/-- OCaml `set_id_type`: re-classify an already emitted identifier. -/
+def setIdType (r : IdRef) (k : IdKind) : M Unit :=
+  modify fun s => { s with out := s.out.set! r.idx (mkName k r.id r.loc) }
+
+/-- `general_identifier: typedef_name | var_name`: consume an identifier
+    (of either classification) and return a reference to it. -/
+def generalIdentifier : M IdRef := do
+  let k ← peekC
+  match (← get).input with
+  | .tok (.VAR_NAME (id, l)) :: _ | .tok (.TYPEDEF_NAME (id, l)) :: _ =>
+    let idx ← next
+    pure { id, loc := l, idx }
+  | _ => fail s!"unexpected {k}, expected identifier"
+
+/-- `var_name: PRE_NAME VAR_NAME`: an identifier that is not a typedef name. -/
+def varName : M IdRef := do
+  let k ← peekC
+  if k == .VAR_NAME then generalIdentifier
+  else if k == .TYPEDEF_NAME then fail "unexpected typedef name, expected a variable name"
+  else fail s!"unexpected {k}, expected identifier"
+
+/-- `typedef_name: PRE_NAME TYPEDEF_NAME`. -/
+def typedefName : M IdRef := do
+  let k ← peekC
+  if k == .TYPEDEF_NAME then generalIdentifier
+  else fail s!"unexpected {k}, expected typedef name"
+
+/-- `%inline other_identifier`: a `general_identifier` re-classified as
+    `OtherId` (tags, members, labels, attribute words, asm operand names). -/
+def otherIdentifier : M IdRef := do
+  let i ← generalIdentifier
+  setIdType i .otherId
+  pure i
+
+/-- OCaml `Lexer.save_context`: capture the current context; restoring it
+    is `restoreCtx`. -/
+def saveCtx : M Ctx := do pure (← get).ctx
+
+/-- The closure returned by OCaml `save_context ()`. -/
+def restoreCtx (c : Ctx) : M Unit := modify fun s => { s with ctx := c }
+
+/-- OCaml `Lexer.declare_varname`: `id` no longer denotes a type. -/
+def declareVarname (id : String) : M Unit :=
+  modify fun s => { s with ctx := s.ctx.erase id }
+
+/-- OCaml `Lexer.declare_typename`: `id` now denotes a type. -/
+def declareTypename (id : String) : M Unit :=
+  modify fun s => { s with ctx := s.ctx.insert id }
+
+/-! ## Token classes used for lookahead decisions -/
+
+/-- `storage_class_specifier_no_typedef`. -/
+def TK.isStorageNoTypedef : TK → Bool
+  | .EXTERN | .STATIC | .AUTO | .REGISTER => true
+  | _ => false
+
+/-- `type_qualifier_noattr`. -/
+def TK.isTypeQualNoattr : TK → Bool
+  | .CONST | .RESTRICT | .VOLATILE => true
+  | _ => false
+
+/-- First tokens of `attribute_specifier`. -/
+def TK.isAttrStart : TK → Bool
+  | .ATTRIBUTE | .PACKED | .ALIGNAS => true
+  | _ => false
+
+/-- `function_specifier`. -/
+def TK.isFunSpec : TK → Bool
+  | .INLINE | .NORETURN => true
+  | _ => false
+
+/-- Keyword alternatives of `type_specifier_no_typedef_name` (without the
+    `struct_or_union_specifier` / `enum_specifier` ones). -/
+def TK.isTypeKeyword : TK → Bool
+  | .VOID | .CHAR | .SHORT | .INT | .LONG | .FLOAT | .FLOAT16 | .DOUBLE
+  | .SIGNED | .UNSIGNED | .UNDERSCORE_BOOL => true
+  | _ => false
+
+/-- First tokens of `type_specifier_no_typedef_name`. -/
+def TK.isTypeSpecNoTypedefName (k : TK) : Bool :=
+  k.isTypeKeyword || k == .STRUCT || k == .UNION || k == .ENUM
+
+/-- First tokens of `%inline declaration_specifier_no_type`. -/
+def TK.isDeclSpecNoType (k : TK) : Bool :=
+  k.isStorageNoTypedef || k.isTypeQualNoattr || k.isFunSpec || k.isAttrStart
+
+/-- First tokens of `type_name` / `specifier_qualifier_list` (on a
+    classified kind). -/
+def TK.startsTypeName (k : TK) : Bool :=
+  k.isTypeQualNoattr || k.isAttrStart || k.isTypeSpecNoTypedefName || k == .TYPEDEF_NAME
+
+/-- First tokens of `declaration_specifiers(_)` (on a classified kind):
+    what can start a `parameter_declaration` or a `kr_param_declaration`. -/
+def TK.startsDeclSpecs (k : TK) : Bool :=
+  k.isDeclSpecNoType || k.isTypeSpecNoTypedefName || k == .TYPEDEF_NAME
+
+/-- First tokens of `declaration(_)` (on a classified kind). -/
+def TK.startsDeclaration (k : TK) : Bool :=
+  k.startsDeclSpecs || k == .TYPEDEF || k == .STATIC_ASSERT
+
+/-- `assignment_operator`. -/
+def TK.isAssignOp : TK → Bool
+  | .EQ | .MUL_ASSIGN | .DIV_ASSIGN | .MOD_ASSIGN | .ADD_ASSIGN | .SUB_ASSIGN
+  | .LEFT_ASSIGN | .RIGHT_ASSIGN | .AND_ASSIGN | .XOR_ASSIGN | .OR_ASSIGN => true
+  | _ => false
+
+/-- `unary_operator`. -/
+def TK.isUnaryOp : TK → Bool
+  | .AND | .STAR | .PLUS | .MINUS | .TILDE | .BANG => true
+  | _ => false
+
+/-! ## Grammar
+
+Every function below transcribes one nonterminal of `pre_parser.mly`
+(named in its doc-comment).  Expression functions return `true` when the
+expression parsed is a bare `unary_expression` (so that
+`assignment_expression: unary_expression assignment_operator ...` can be
+checked as the LR grammar does). -/
+
+/-- `string_literals_list: STRING_LITERAL+`.  The literals are passed
+    through unmerged; concatenation is the driver's job (OCaml does it in
+    `Lexer.tokens_stream`). -/
+def stringLiteralsList : M Unit := do
+  expect .STRING_LITERAL
+  while (← peek) == .STRING_LITERAL do discard next
+
+mutual
+
+/-- `primary_expression` without the `LPAREN` alternatives (those are
+    handled in `postfixExpression` / `castExpression` together with the
+    type-name forms). -/
+partial def primaryExpression : M Unit := do
+  match ← peekC with
+  | .VAR_NAME => discard next
+  | .TYPEDEF_NAME => fail "unexpected typedef name in expression"
+  | .CONSTANT => discard next
+  | .STRING_LITERAL => stringLiteralsList
+  | .GENERIC => genericSelection
+  | k => fail s!"unexpected {k} in expression"
+
+/-- `generic_selection: GENERIC LPAREN assignment_expression COMMA
+    generic_assoc_list RPAREN`, with `generic_assoc_list` /
+    `generic_association` inlined. -/
+partial def genericSelection : M Unit := do
+  expect .GENERIC; expect .LPAREN
+  assignmentExpression
+  expect .COMMA
+  repeat
+    if (← peek) == .DEFAULT then discard next else typeName
+    expect .COLON
+    assignmentExpression
+    if !(← accept .COMMA) then break
+  expect .RPAREN
+
+/-- The left-recursive suffixes of `postfix_expression`:
+    `[expression]`, `(argument_expression_list?)`, `. other_identifier`,
+    `-> other_identifier`, `++`, `--`. -/
+partial def postfixSuffixes : M Unit := do
+  repeat
+    match ← peek with
+    | .LBRACK => discard next; expression; expect .RBRACK
+    | .LPAREN =>
+      discard next
+      if (← peek) != .RPAREN then argumentExpressionList
+      expect .RPAREN
+    | .DOT | .PTR => discard next; discard otherIdentifier
+    | .INC | .DEC => discard next
+    | _ => break
+
+/-- `LBRACE initializer_list COMMA? RBRACE` of a compound literal. -/
+partial def compoundLiteralBody : M Unit := do
+  expect .LBRACE
+  initializerList
+  expect .RBRACE
+
+/-- `postfix_expression`. -/
+partial def postfixExpression : M Unit := do
+  match ← peek with
+  | .BUILTIN_VA_ARG =>
+    discard next; expect .LPAREN; assignmentExpression; expect .COMMA; typeName; expect .RPAREN
+  | .BUILTIN_OFFSETOF =>
+    discard next; expect .LPAREN; typeName; expect .COMMA
+    discard otherIdentifier
+    while (← peek) == .LBRACK || (← peek) == .DOT do designator
+    expect .RPAREN
+  | .LPAREN =>
+    discard next
+    if (← peekC).startsTypeName then
+      typeName; expect .RPAREN; compoundLiteralBody
+    else
+      expression; expect .RPAREN
+  | _ => primaryExpression
+  postfixSuffixes
+
+/-- `argument_expression_list`. -/
+partial def argumentExpressionList : M Unit := do
+  repeat
+    assignmentExpression
+    if !(← accept .COMMA) then break
+
+/-- `unary_expression`.  Returns `true` (it always is one). -/
+partial def unaryExpression : M Unit := do
+  match ← peek with
+  | .INC | .DEC => discard next; unaryExpression
+  | .SIZEOF =>
+    discard next
+    if (← peek) == .LPAREN then
+      -- `SIZEOF LPAREN type_name RPAREN` vs `SIZEOF unary_expression`
+      discard next
+      if (← peekC).startsTypeName then
+        typeName; expect .RPAREN
+        -- `sizeof (T){...}`: the compound-literal shift wins over the reduce
+        if (← peek) == .LBRACE then compoundLiteralBody; postfixSuffixes
+      else
+        expression; expect .RPAREN; postfixSuffixes
+    else unaryExpression
+  | .ALIGNOF => discard next; expect .LPAREN; typeName; expect .RPAREN
+  | k =>
+    if k.isUnaryOp then discard next; discard castExpression
+    else postfixExpression
+
+/-- `cast_expression: unary_expression | LPAREN type_name RPAREN
+    cast_expression`.  Returns whether the result is a `unary_expression`. -/
+partial def castExpression : M Bool := do
+  if (← peek) == .LPAREN then
+    discard next
+    if (← peekC).startsTypeName then
+      typeName; expect .RPAREN
+      if (← peek) == .LBRACE then
+        compoundLiteralBody; postfixSuffixes; pure true
+      else
+        discard castExpression; pure false
+    else
+      expression; expect .RPAREN; postfixSuffixes; pure true
+  else
+    unaryExpression; pure true
+
+/-- One left-associative binary level (`multiplicative_expression` ...
+    `logical_or_expression`): `sub (op sub)*`. -/
+partial def binaryLevel (ops : List TK) (sub : M Bool) : M Bool := do
+  let mut u ← sub
+  while ops.contains (← peek) do
+    discard next
+    discard sub
+    u := false
+  pure u
+
+/-- `multiplicative_expression`. -/
+partial def multiplicativeExpression : M Bool :=
+  binaryLevel [.STAR, .SLASH, .PERCENT] castExpression
+/-- `additive_expression`. -/
+partial def additiveExpression : M Bool :=
+  binaryLevel [.PLUS, .MINUS] multiplicativeExpression
+/-- `shift_expression`. -/
+partial def shiftExpression : M Bool :=
+  binaryLevel [.LEFT, .RIGHT] additiveExpression
+/-- `relational_expression`. -/
+partial def relationalExpression : M Bool :=
+  binaryLevel [.LT, .GT, .LEQ, .GEQ] shiftExpression
+/-- `equality_expression`. -/
+partial def equalityExpression : M Bool :=
+  binaryLevel [.EQEQ, .NEQ] relationalExpression
+/-- `and_expression`. -/
+partial def andExpression : M Bool :=
+  binaryLevel [.AND] equalityExpression
+/-- `exclusive_or_expression`. -/
+partial def exclusiveOrExpression : M Bool :=
+  binaryLevel [.HAT] andExpression
+/-- `inclusive_or_expression`. -/
+partial def inclusiveOrExpression : M Bool :=
+  binaryLevel [.BAR] exclusiveOrExpression
+/-- `logical_and_expression`. -/
+partial def logicalAndExpression : M Bool :=
+  binaryLevel [.ANDAND] inclusiveOrExpression
+/-- `logical_or_expression`. -/
+partial def logicalOrExpression : M Bool :=
+  binaryLevel [.BARBAR] logicalAndExpression
+
+/-- `conditional_expression`. -/
+partial def conditionalExpression : M Bool := do
+  let u ← logicalOrExpression
+  if (← peek) == .QUESTION then
+    discard next; expression; expect .COLON; discard conditionalExpression
+    pure false
+  else pure u
+
+/-- `%inline constant_expression: conditional_expression`. -/
+partial def constantExpression : M Unit := discard conditionalExpression
+
+/-- `assignment_expression: conditional_expression | unary_expression
+    assignment_operator assignment_expression`. -/
+partial def assignmentExpression : M Unit := do
+  let u ← conditionalExpression
+  let k ← peek
+  if k.isAssignOp then
+    if !u then fail s!"unexpected {k}: the left-hand side of an assignment must be a unary expression"
+    discard next
+    assignmentExpression
+
+/-- `expression: assignment_expression (COMMA assignment_expression)*`. -/
+partial def expression : M Unit := do
+  repeat
+    assignmentExpression
+    if !(← accept .COMMA) then break
+
+/-! ### Declaration specifiers -/
+
+/-- `declaration_specifiers(phantom)`, `declaration_specifiers_typedef`
+    and `specifier_qualifier_list(phantom)`, merged into one loop that
+    enforces the same constraint: exactly one "type" is given, and if it is
+    a `typedef_name` no other type specifier follows it (6.7.7 6: in
+    `unsigned t:4` a typedef name `t` after a type specifier is a
+    declarator).
+
+    - `allowTypedef`: the `TYPEDEF` keyword may occur (once) —
+      `declaration(_)`, not `parameter_declaration` / `kr_param_declaration`;
+    - `allowStorage`: storage-class and function specifiers may occur —
+      `declaration_specifiers`, not `specifier_qualifier_list`.
+
+    Returns whether `TYPEDEF` was seen (i.e. which of `declaration`'s
+    alternatives applies). -/
+partial def declarationSpecifiers (allowTypedef allowStorage : Bool) : M Bool := do
+  -- `seenType`: none | some true (typedef_name) | some false (other type specifier)
+  let mut seenType : Option Bool := none
+  let mut hasTypedef := false
+  repeat
+    let k ← peekC
+    if allowStorage && (k.isStorageNoTypedef || k.isFunSpec) then discard next
+    else if k.isTypeQualNoattr then discard next
+    else if k.isAttrStart then attributeSpecifier
+    else if k == .TYPEDEF && allowTypedef && !hasTypedef then discard next; hasTypedef := true
+    else if k == .TYPEDEF_NAME && seenType.isNone then discard next; seenType := some true
+    else if k.isTypeKeyword && seenType != some true then discard next; seenType := some false
+    else if (k == .STRUCT || k == .UNION) && seenType != some true then
+      structOrUnionSpecifier; seenType := some false
+    else if k == .ENUM && seenType != some true then enumSpecifier; seenType := some false
+    else break
+  if seenType.isNone then
+    fail s!"unexpected {← peek}, expected a type specifier"
+  pure hasTypedef
+
+/-- `struct_or_union_specifier: struct_or_union attribute_specifier_list
+    other_identifier? LBRACE struct_declaration_list RBRACE
+    | struct_or_union attribute_specifier_list other_identifier`. -/
+partial def structOrUnionSpecifier : M Unit := do
+  discard next -- STRUCT | UNION
+  attributeSpecifierList
+  if (← peek).isName then
+    discard otherIdentifier
+    if (← accept .LBRACE) then structDeclarationList; expect .RBRACE
+  else
+    expect .LBRACE; structDeclarationList; expect .RBRACE
+
+/-- `struct_declaration_list: struct_declaration*`. -/
+partial def structDeclarationList : M Unit := do
+  while (← peek) != .RBRACE && (← peek) != .EOF do structDeclaration
+
+/-- `struct_declaration: specifier_qualifier_list(struct_declaration)
+    struct_declarator_list? SEMICOLON | static_assert_declaration`. -/
+partial def structDeclaration : M Unit := do
+  if (← peek) == .STATIC_ASSERT then staticAssertDeclaration
+  else
+    discard (declarationSpecifiers false false)
+    if (← peek) != .SEMICOLON then
+      repeat
+        structDeclarator
+        if !(← accept .COMMA) then break
+    expect .SEMICOLON
+
+/-- `struct_declarator: declarator | declarator? COLON constant_expression`. -/
+partial def structDeclarator : M Unit := do
+  if (← peek) != .COLON then discard (declarator .declOnly)
+  if (← accept .COLON) then constantExpression
+
+/-- `enum_specifier: ENUM attribute_specifier_list other_identifier? LBRACE
+    enumerator_list COMMA? RBRACE | ENUM attribute_specifier_list
+    other_identifier`. -/
+partial def enumSpecifier : M Unit := do
+  expect .ENUM
+  attributeSpecifierList
+  if (← peek).isName then
+    discard otherIdentifier
+    if (← accept .LBRACE) then enumeratorList; expect .RBRACE
+  else
+    expect .LBRACE; enumeratorList; expect .RBRACE
+
+/-- `enumerator_list: declare_varname(enumerator) (COMMA
+    declare_varname(enumerator))*` (with the trailing `COMMA?` of
+    `enum_specifier`). -/
+partial def enumeratorList : M Unit := do
+  repeat
+    enumerator
+    if !(← accept .COMMA) then break
+    if (← peek) == .RBRACE then break
+
+/-- `enumerator: enumeration_constant (EQ constant_expression)?` wrapped in
+    `declare_varname(_)`; `enumeration_constant: general_identifier
+    { set_id_type i VarId }`. -/
+partial def enumerator : M Unit := do
+  let i ← generalIdentifier
+  setIdType i .varId
+  if (← accept .EQ) then constantExpression
+  declareVarname i.id
+
+/-- `attribute_specifier_list: attribute_specifier*`. -/
+partial def attributeSpecifierList : M Unit := do
+  while (← peek).isAttrStart do attributeSpecifier
+
+/-- `attribute_specifier: ATTRIBUTE LPAREN LPAREN gcc_attribute_list RPAREN
+    RPAREN | PACKED LPAREN argument_expression_list RPAREN | ALIGNAS LPAREN
+    argument_expression_list RPAREN | ALIGNAS LPAREN type_name RPAREN`. -/
+partial def attributeSpecifier : M Unit := do
+  match ← peek with
+  | .ATTRIBUTE =>
+    discard next; expect .LPAREN; expect .LPAREN
+    gccAttributeList
+    expect .RPAREN; expect .RPAREN
+  | .PACKED =>
+    discard next; expect .LPAREN; argumentExpressionList; expect .RPAREN
+  | .ALIGNAS =>
+    discard next; expect .LPAREN
+    if (← peekC).startsTypeName then typeName else argumentExpressionList
+    expect .RPAREN
+  | k => fail s!"unexpected {k}, expected an attribute"
+
+/-- `gcc_attribute_list: gcc_attribute (COMMA gcc_attribute)*`. -/
+partial def gccAttributeList : M Unit := do
+  repeat
+    gccAttribute
+    if !(← accept .COMMA) then break
+
+/-- `gcc_attribute: | gcc_attribute_word | gcc_attribute_word LPAREN
+    argument_expression_list? RPAREN | gcc_attribute_word LPAREN typedef_name
+    COMMA argument_expression_list RPAREN { set_id_type i VarId }`;
+    `gcc_attribute_word: other_identifier | CONST | PACKED`. -/
+partial def gccAttribute : M Unit := do
+  let k ← peek
+  if k.isName then discard otherIdentifier
+  else if k == .CONST || k == .PACKED then discard next
+  else return -- empty attribute
+  if (← accept .LPAREN) then
+    let k2 ← peekC
+    if k2 == .TYPEDEF_NAME then
+      -- GCC's `format(printf, 1, 2)` where the first word is a typedef name
+      let i ← typedefName
+      expect .COMMA
+      argumentExpressionList
+      setIdType i .varId
+    else if k2 != .RPAREN then argumentExpressionList
+    expect .RPAREN
+
+/-- `static_assert_declaration: STATIC_ASSERT LPAREN constant_expression
+    COMMA string_literals_list RPAREN SEMICOLON`. -/
+partial def staticAssertDeclaration : M Unit := do
+  expect .STATIC_ASSERT; expect .LPAREN
+  constantExpression
+  expect .COMMA
+  stringLiteralsList
+  expect .RPAREN; expect .SEMICOLON
+
+/-! ### Declarators -/
+
+/-- `type_qualifier_list: type_qualifier+` (`type_qualifier` =
+    `type_qualifier_noattr | attribute_specifier`); returns whether it was
+    non-empty. -/
+partial def typeQualifierListOpt : M Bool := do
+  let mut some := false
+  repeat
+    let k ← peek
+    if k.isTypeQualNoattr then discard next; some := true
+    else if k.isAttrStart then attributeSpecifier; some := true
+    else break
+  pure some
+
+/-- `pointer: (STAR type_qualifier_list?)+` / `pointer1*`; returns whether
+    at least one `STAR` was consumed. -/
+partial def pointerOpt : M Bool := do
+  let mut some := false
+  while (← peek) == .STAR do
+    discard next
+    discard typeQualifierListOpt
+    some := true
+  pure some
+
+/-- The array suffixes of `direct_declarator` / `direct_abstract_declarator`:
+    `LBRACK type_qualifier_list? optional(assignment_expression, RBRACK)`,
+    `LBRACK STATIC type_qualifier_list? assignment_expression RBRACK`,
+    `LBRACK type_qualifier_list STATIC assignment_expression RBRACK`. -/
+partial def arraySuffix : M Unit := do
+  expect .LBRACK
+  if (← accept .STATIC) then
+    discard typeQualifierListOpt
+    assignmentExpression
+  else
+    discard typeQualifierListOpt
+    if (← accept .STATIC) then assignmentExpression
+    else if (← peek) != .RBRACK then assignmentExpression
+  expect .RBRACK
+
+/-- `declarator: declarator_noattrend attribute_specifier_list` (for a
+    named declarator; an abstract declarator carries no attributes). -/
+partial def declarator (mode : DeclMode) : M Decl := do
+  let d ← declaratorNoattrend mode
+  if d.id.isSome then attributeSpecifierList
+  pure d
+
+/-- `declarator_noattrend: direct_declarator | pointer direct_declarator`
+    and `abstract_declarator(phantom): pointer | ioption(pointer)
+    direct_abstract_declarator`.  A pointer turns `Decl_ident` into
+    `Decl_other`. -/
+partial def declaratorNoattrend (mode : DeclMode) : M Decl := do
+  let hasPtr ← pointerOpt
+  let k ← peek
+  if mode.allowAbstract && hasPtr && !(k.isName || k == .LPAREN || k == .LBRACK) then
+    -- `abstract_declarator: pointer`
+    pure { id := none, kind := .other }
+  else
+    let d ← directDeclarator mode
+    match hasPtr, d.kind with
+    | true, .ident => pure { d with kind := .other }
+    | _, _ => pure d
+
+/-- `direct_declarator` and `direct_abstract_declarator`, unified.
+
+    Head:
+    - `declarator_identifier { set_id_type i VarId; (i, Decl_ident) }`
+      (a `TYPEDEF_NAME` here is the `low_prec` case: the identifier is being
+      redeclared);
+    - `LPAREN save_context declarator RPAREN` /
+      `LPAREN save_context abstract_declarator(type_name) RPAREN` — the
+      grouping parentheses — unless, where an abstract declarator is
+      allowed, the token after `LPAREN` is `RPAREN` or starts a
+      `parameter_declaration` (a `TYPEDEF_NAME` in particular: the
+      `%prec lowPrec1` resolution of `int f(int (t))`), which is the
+      `direct_abstract_declarator: LPAREN context_parameter_type_list? RPAREN`
+      alternative;
+    - `LBRACK ...` (abstract only).
+
+    Suffixes: array suffixes (`Decl_ident` becomes `Decl_other`) and
+    parameter lists `LPAREN context_parameter_type_list RPAREN`
+    (`Decl_ident` becomes `Decl_fun ctx`) or, for a named declarator,
+    `LPAREN save_context identifier_list? RPAREN` (`Decl_krfun il`). -/
+partial def directDeclarator (mode : DeclMode) : M Decl := do
+  let k ← peekC
+  let mut d : Decl ← do
+    if k.isName then
+      if !mode.allowName then fail s!"unexpected {k} in an abstract declarator"
+      let i ← generalIdentifier
+      setIdType i .varId
+      pure { id := some i, kind := .ident }
+    else if k == .LPAREN then
+      discard next
+      let k2 ← peekC
+      if mode.allowAbstract && (k2 == .RPAREN || k2.startsDeclSpecs) then
+        if k2 != .RPAREN then discard contextParameterTypeList
+        expect .RPAREN
+        pure { id := none, kind := .other }
+      else
+        let _ ← saveCtx -- `save_context` (its value is unused)
+        let d ← declarator mode
+        expect .RPAREN
+        pure d
+    else if k == .LBRACK && mode.allowAbstract then
+      pure { id := none, kind := .other }
+    else fail s!"unexpected {k}, expected a declarator"
+  repeat
+    match ← peek with
+    | .LBRACK =>
+      arraySuffix
+      if let .ident := d.kind then d := { d with kind := .other }
+    | .LPAREN =>
+      discard next
+      let k2 ← peekC
+      if k2 == .RPAREN then
+        discard next
+        if let .ident := d.kind then d := { d with kind := .krfun [] }
+      else if k2 == .VAR_NAME && d.id.isSome then
+        let _ ← saveCtx
+        let il ← identifierList
+        expect .RPAREN
+        if let .ident := d.kind then d := { d with kind := .krfun il }
+      else
+        let c ← contextParameterTypeList
+        expect .RPAREN
+        if let .ident := d.kind then d := { d with kind := .fn c }
+    | _ => break
+  pure d
+
+/-- `identifier_list: var_name (COMMA var_name)*` (K&R parameter names),
+    in source order. -/
+partial def identifierList : M (List String) := do
+  let mut acc := []
+  repeat
+    let i ← varName
+    acc := i.id :: acc
+    if !(← accept .COMMA) then break
+  pure acc.reverse
+
+/-- `context_parameter_type_list: ctx1 = save_context parameter_type_list
+    ctx2 = save_context { ctx1 (); ctx2 }`: the parameters are declared
+    (removed from the typedef names), the context is restored, and the
+    parameter context is returned for a possible function body. -/
+partial def contextParameterTypeList : M Ctx := do
+  let ctx1 ← saveCtx
+  parameterTypeList
+  let ctx2 ← saveCtx
+  restoreCtx ctx1
+  pure ctx2
+
+/-- `parameter_type_list: parameter_list | parameter_list COMMA ELLIPSIS`. -/
+partial def parameterTypeList : M Unit := do
+  repeat
+    parameterDeclaration
+    if !(← accept .COMMA) then break
+    if (← accept .ELLIPSIS) then break
+
+/-- `parameter_declaration: declaration_specifiers(parameter_declaration)
+    declare_varname(declarator) | declaration_specifiers(parameter_declaration)
+    abstract_declarator(parameter_declaration)?`. -/
+partial def parameterDeclaration : M Unit := do
+  discard (declarationSpecifiers false true)
+  let k ← peekC
+  if k.isName || k == .STAR || k == .LPAREN || k == .LBRACK then
+    let d ← declarator .param
+    if let some i := d.id then declareVarname i.id
+
+/-- `type_name: specifier_qualifier_list(type_name)
+    abstract_declarator(type_name)?`. -/
+partial def typeName : M Unit := do
+  discard (declarationSpecifiers false false)
+  let k ← peek
+  if k == .STAR || k == .LPAREN || k == .LBRACK then
+    discard (declarator .abstractOnly)
+
+/-! ### Initializers -/
+
+/-- `c_initializer: assignment_expression | LBRACE initializer_list COMMA?
+    RBRACE`. -/
+partial def cInitializer : M Unit := do
+  if (← accept .LBRACE) then initializerList; expect .RBRACE
+  else assignmentExpression
+
+/-- `initializer_list: designation? c_initializer (COMMA designation?
+    c_initializer)*`, with the trailing `COMMA?` of its callers. -/
+partial def initializerList : M Unit := do
+  repeat
+    if (← peek) == .LBRACK || (← peek) == .DOT then designation
+    cInitializer
+    if !(← accept .COMMA) then break
+    if (← peek) == .RBRACE then break
+
+/-- `designation: designator_list EQ`. -/
+partial def designation : M Unit := do
+  repeat
+    designator
+    if (← peek) != .LBRACK && (← peek) != .DOT then break
+  expect .EQ
+
+/-- `designator: LBRACK constant_expression RBRACK | DOT other_identifier`. -/
+partial def designator : M Unit := do
+  if (← accept .LBRACK) then constantExpression; expect .RBRACK
+  else expect .DOT; discard otherIdentifier
+
+/-! ### Declarations -/
+
+/-- `init_declarator: declare_varname(declarator_noattrend) save_context
+    attribute_specifier_list (EQ c_initializer)?`. -/
+partial def initDeclarator : M Unit := do
+  let d ← declaratorNoattrend .declOnly
+  if let some i := d.id then declareVarname i.id
+  let _ ← saveCtx
+  attributeSpecifierList
+  if (← accept .EQ) then cInitializer
+
+/-- `init_declarator_list? SEMICOLON` (the tail of `declaration`, after the
+    first `init_declarator` if `first` is `false`). -/
+partial def initDeclaratorListTail (first : Bool) : M Unit := do
+  if first && (← peek) == .SEMICOLON then discard next
+  else
+    if first then initDeclarator
+    while (← accept .COMMA) do initDeclarator
+    expect .SEMICOLON
+
+/-- `typedef_declarator: declare_typename(declarator)`. -/
+partial def typedefDeclarator : M Unit := do
+  let d ← declarator .declOnly
+  if let some i := d.id then declareTypename i.id
+
+/-- `typedef_declarator_list? SEMICOLON` (the tail of the
+    `declaration_specifiers_typedef` alternative of `declaration`). -/
+partial def typedefDeclaratorListOpt : M Unit := do
+  if (← peek) != .SEMICOLON then
+    repeat
+      typedefDeclarator
+      if !(← accept .COMMA) then break
+  expect .SEMICOLON
+
+/-- `declaration(block_item)`: `declaration_specifiers init_declarator_list?
+    SEMICOLON | declaration_specifiers_typedef typedef_declarator_list?
+    SEMICOLON | static_assert_declaration`. -/
+partial def declaration : M Unit := do
+  if (← peek) == .STATIC_ASSERT then staticAssertDeclaration
+  else
+    let isTypedef ← declarationSpecifiers true true
+    if isTypedef then typedefDeclaratorListOpt
+    else initDeclaratorListTail true
+
+/-! ### Statements -/
+
+/-- `statement`. -/
+partial def statement : M Unit := do
+  let k ← peek
+  if k.isName && (← peek2) == .COLON then
+    -- `labeled_statement: other_identifier COLON statement`
+    discard otherIdentifier; expect .COLON; statement
+  else
+    match k with
+    | .CASE => discard next; constantExpression; expect .COLON; statement
+    | .DEFAULT => discard next; expect .COLON; statement
+    | .LBRACE => compoundStatement
+    | .IF_ =>
+      -- `selection_statement: save_context ifelse_statement1 statement
+      --  | save_context IF LPAREN expression RPAREN save_context statement`
+      -- `ifelse_statement1: IF LPAREN expression RPAREN ctx = save_context
+      --  statement ELSE { ctx () }`
+      let ctx ← saveCtx
+      discard next; expect .LPAREN; expression; expect .RPAREN
+      let ctx2 ← saveCtx
+      statement
+      if (← peek) == .ELSE then
+        restoreCtx ctx2
+        discard next
+        statement
+      restoreCtx ctx
+    | .SWITCH =>
+      let ctx ← saveCtx
+      discard next; expect .LPAREN; expression; expect .RPAREN
+      statement
+      restoreCtx ctx
+    | .WHILE =>
+      -- `iteration_statement: save_context WHILE LPAREN expression RPAREN statement`
+      let ctx ← saveCtx
+      discard next; expect .LPAREN; expression; expect .RPAREN
+      statement
+      restoreCtx ctx
+    | .DO =>
+      -- `save_context do_statement1 WHILE LPAREN expression RPAREN SEMICOLON`,
+      -- `do_statement1: save_context DO statement { ctx () }`
+      let ctx ← saveCtx
+      discard next
+      statement
+      restoreCtx ctx
+      expect .WHILE; expect .LPAREN; expression; expect .RPAREN; expect .SEMICOLON
+      restoreCtx ctx
+    | .FOR =>
+      -- `save_context FOR LPAREN for_statement_header
+      --  optional(expression, SEMICOLON) optional(expression, RPAREN) statement`
+      let ctx ← saveCtx
+      discard next; expect .LPAREN
+      forStatementHeader
+      if (← peek) != .SEMICOLON then expression
+      expect .SEMICOLON
+      if (← peek) != .RPAREN then expression
+      expect .RPAREN
+      statement
+      restoreCtx ctx
+    | .GOTO => discard next; discard otherIdentifier; expect .SEMICOLON
+    | .CONTINUE | .BREAK => discard next; expect .SEMICOLON
+    | .RETURN =>
+      discard next
+      if (← peek) != .SEMICOLON then expression
+      expect .SEMICOLON
+    | .ASM => asmStatement
+    | .SEMICOLON => discard next
+    | _ => expression; expect .SEMICOLON -- `expression_statement`
+
+/-- `for_statement_header: optional(expression, SEMICOLON) |
+    declaration(block_item)`. -/
+partial def forStatementHeader : M Unit := do
+  if (← peekC).startsDeclaration then declaration
+  else
+    if (← peek) != .SEMICOLON then expression
+    expect .SEMICOLON
+
+/-- `compound_statement: ctx = save_context LBRACE block_item_list? RBRACE
+    { ctx () }`. -/
+partial def compoundStatement : M Unit := do
+  let ctx ← saveCtx
+  expect .LBRACE
+  while (← peek) != .RBRACE && (← peek) != .EOF do blockItem
+  expect .RBRACE
+  restoreCtx ctx
+
+/-- `block_item: declaration(block_item) | statement | PRAGMA`.  A
+    (typedef) name followed by `COLON` is a label. -/
+partial def blockItem : M Unit := do
+  let k ← peek
+  if k == .PRAGMA then discard next
+  else if k.isName && (← peek2) == .COLON then statement
+  else if (← peekC).startsDeclaration then declaration
+  else statement
+
+/-- `asm_statement: ASM asm_attributes LPAREN string_literals_list
+    asm_arguments RPAREN SEMICOLON`; `asm_attributes: (CONST | VOLATILE)*`. -/
+partial def asmStatement : M Unit := do
+  expect .ASM
+  while (← peek) == .CONST || (← peek) == .VOLATILE do discard next
+  expect .LPAREN
+  stringLiteralsList
+  asmArguments
+  expect .RPAREN; expect .SEMICOLON
+
+/-- `asm_arguments: | COLON asm_operands | COLON asm_operands COLON
+    asm_operands | COLON asm_operands COLON asm_operands COLON asm_flags`. -/
+partial def asmArguments : M Unit := do
+  if (← accept .COLON) then
+    asmOperands
+    if (← accept .COLON) then
+      asmOperands
+      if (← accept .COLON) then asmFlags
+
+/-- `asm_operands: | asm_operands_ne`; `asm_operands_ne: asm_operand (COMMA
+    asm_operand)*`; `asm_operand: asm_op_name string_literals_list LPAREN
+    expression RPAREN`; `asm_op_name: | LBRACK other_identifier RBRACK`. -/
+partial def asmOperands : M Unit := do
+  if (← peek) == .LBRACK || (← peek) == .STRING_LITERAL then
+    repeat
+      if (← accept .LBRACK) then discard otherIdentifier; expect .RBRACK
+      stringLiteralsList
+      expect .LPAREN; expression; expect .RPAREN
+      if !(← accept .COMMA) then break
+
+/-- `asm_flags: string_literals_list (COMMA string_literals_list)*`. -/
+partial def asmFlags : M Unit := do
+  repeat
+    stringLiteralsList
+    if !(← accept .COMMA) then break
+
+/-! ### External declarations -/
+
+/-- `kr_param_declaration: declaration_specifiers(declaration(block_item))
+    init_declarator_list? SEMICOLON`. -/
+partial def krParamDeclaration : M Unit := do
+  discard (declarationSpecifiers false true)
+  initDeclaratorListTail true
+
+/-- `declaration_list: kr_param_declaration+`. -/
+partial def declarationList : M Unit := do
+  repeat
+    krParamDeclaration
+    if !(← peekC).startsDeclSpecs then break
+
+/-- The semantic action of `function_definition1` followed by
+    `function_definition: ctx = function_definition1 compound_statement
+    { ctx () }`: `ctx` is the `save_context` taken just before the action,
+    which (re)installs the parameter context for a `Decl_fun` declarator
+    (then re-declares the function name as a variable) or declares the K&R
+    parameter names, and is restored after the body. -/
+partial def functionBody (func : Decl) : M Unit := do
+  let ctx ← saveCtx
+  match func.kind with
+  | .fn c =>
+    restoreCtx c
+    if let some i := func.id then declareVarname i.id
+  | .krfun il => for id in il do declareVarname id
+  | _ => pure ()
+  compoundStatement
+  restoreCtx ctx
+
+/-- `external_declaration: function_definition | declaration(external_declaration)
+    | PRAGMA` and `translation_item: external_declaration | SEMICOLON`.
+
+    `function_definition1` and `declaration` share the prefix
+    `declaration_specifiers declare_varname(declarator_noattrend)
+    save_context attribute_specifier_list`; the next token then decides:
+    `LBRACE` — function body; the start of a `kr_param_declaration` — K&R
+    `declaration_list` then the body; otherwise the rest of an
+    `init_declarator_list`. -/
+partial def translationItem : M Unit := do
+  match ← peek with
+  | .SEMICOLON | .PRAGMA => discard next
+  | .STATIC_ASSERT => staticAssertDeclaration
+  | _ =>
+    let isTypedef ← declarationSpecifiers true true
+    if isTypedef then typedefDeclaratorListOpt
+    else if (← peek) == .SEMICOLON then discard next
+    else
+      let d ← declaratorNoattrend .declOnly
+      if let some i := d.id then declareVarname i.id
+      let _ ← saveCtx
+      let k ← peek
+      if k.isAttrStart || k == .LBRACE then
+        attributeSpecifierList
+        if (← peek) == .LBRACE then functionBody d
+        else
+          if (← accept .EQ) then cInitializer
+          initDeclaratorListTail false
+      else if (← peekC).startsDeclSpecs then
+        -- `function_definition1: ... ctx = save_context declaration_list`
+        declarationList
+        functionBody d
+      else
+        if (← accept .EQ) then cInitializer
+        initDeclaratorListTail false
+
+/-- `translation_unit_file: translation_item* EOF`. -/
+partial def translationUnitFile : M Unit := do
+  while (← peek) != .EOF do translationItem
+  match (← get).input with
+  | [] => modify fun s => { s with out := s.out.push (.EOF ()) }
+  | _ :: rest =>
+    discard next
+    if !rest.isEmpty then fail "tokens after EOF"
+
+end
+
+/-! ## Entry point -/
+
+/-- Run the pre-parser (OCaml `Lexer.tokens_stream` minus string-literal
+    concatenation): classify every identifier of `toks` and return the
+    token list for `LCC.Cparser.Parser.translation_unit_file`, ending with
+    `EOF`.  The initial typedef names are `builtinTypedefs`. -/
+def classify (toks : List PreToken) : Except String (List token) :=
+  match (translationUnitFile.run { input := toks, out := #[], ctx := initCtx }) with
+  | .ok ((), s) => .ok s.out.toList
+  | .error e => .error e
+
+end LCC.Cparser.Preparser

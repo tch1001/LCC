@@ -1,0 +1,305 @@
+/-
+  LCC — Lean C Compiler
+  Port of `cfrontend/PrintClight.ml` (OCaml, unverified diagnostic glue).
+
+  This printer shares C declarator rules with PrintCsyntax, but keeps the
+  Clight-specific temporary naming, expression forms, and structured loops.
+-/
+import LCC.Cfrontend.Clight
+import LCC.Cfrontend.PrintCsyntax
+import LCC.Backend.PrintAST
+import LCC.Backend.PrintAsmaux
+
+namespace LCC
+namespace PrintClight
+
+open Clight Ctypes Cop
+
+inductive ClightVersion where
+  | Clight1
+  | Clight2
+  deriving DecidableEq, Repr
+
+structure PrintConfig where
+  atom : Ident → String
+  temp : Ident → String := fun id => "$" ++ toString id.toNat
+  atom_is_static : Ident → Bool := fun _ => false
+  atom_literal : PrintCsyntax.LiteralKind := .No_literal
+
+private def quote (s : String) : String := "\"" ++ s ++ "\""
+
+private def tempName (cfg : PrintConfig) (id : Ident) : String := cfg.temp id
+
+private def name_unop : unary_operation → String
+  | .Onotbool => "!"
+  | .Onotint => "~"
+  | .Oneg => "-"
+  | .Oabsfloat => "__builtin_fabs"
+
+private def name_binop : binary_operation → String
+  | .Oadd => "+"
+  | .Osub => "-"
+  | .Omul => "*"
+  | .Odiv => "/"
+  | .Omod => "%"
+  | .Oand => "&"
+  | .Oor => "|"
+  | .Oxor => "^"
+  | .Oshl => "<<"
+  | .Oshr => ">>"
+  | .Oeq => "=="
+  | .One => "!="
+  | .Olt => "<"
+  | .Ogt => ">"
+  | .Ole => "<="
+  | .Oge => ">="
+
+private inductive Associativity where
+  | LtoR | RtoL | NA
+  deriving Inhabited
+
+private def precedence : expr → Nat × Associativity
+  | .Evar .. | .Etempvar .. | .Econst_int .. | .Econst_float ..
+  | .Econst_single .. | .Econst_long .. => (16, .NA)
+  | .Ederef .. | .Esizeof .. | .Ealignof .. | .Eunop .. | .Eaddrof .. => (15, .RtoL)
+  | .Efield .. => (16, .LtoR)
+  | .Ecast .. => (14, .RtoL)
+  | .Ebinop op _ _ _ =>
+      match op with
+      | .Omul | .Odiv | .Omod => (13, .LtoR)
+      | .Oadd | .Osub => (12, .LtoR)
+      | .Oshl | .Oshr => (11, .LtoR)
+      | .Olt | .Ogt | .Ole | .Oge => (10, .LtoR)
+      | .Oeq | .One => (9, .LtoR)
+      | .Oand => (8, .LtoR)
+      | .Oxor => (7, .LtoR)
+      | .Oor => (6, .LtoR)
+
+private def typedValue (v : Val) (ty : Ctypes.type) : String :=
+  match v, ty with
+  | .Vint n, .Tint .I32 .Unsigned _ => PrintAsmaux.uint32_dec n ++ "U"
+  | .Vint n, _ => PrintAsmaux.coqint n
+  | .Vfloat f, _ => PrintAsmaux.float_g18 f
+  | .Vsingle f, _ => PrintAsmaux.single_g18 f ++ "f"
+  | .Vlong n, .Tlong .Unsigned _ => PrintAsmaux.uint64_dec n ++ "LLU"
+  | .Vlong n, _ => PrintAsmaux.coqint64 n ++ "LL"
+  | .Vptr b ofs, _ => "<ptr" ++ toString b.toNat ++ "+" ++ toString (I64.signed ofs) ++ ">"
+  | .Vundef, _ => "<undef>"
+
+mutual
+  partial def renderExprList (cfg : PrintConfig) : List expr → String
+    | [] => ""
+    | [e] => renderExpr cfg 2 e
+    | e :: rest => renderExpr cfg 2 e ++ ", " ++ renderExprList cfg rest
+
+  partial def extendedAsm (cfg : PrintConfig) (text : String)
+      (result : Option expr) (args : List expr) (clobbers : List String) : String :=
+    let resultText := match result with
+      | none => ""
+      | some e => " \"=r\"(" ++ renderExpr cfg 0 e ++ ")"
+    let inputs := args.map (fun e => "\"r\"(" ++ renderExpr cfg 0 e ++ ")")
+    let inputText := if inputs.isEmpty then "" else " " ++ String.intercalate ", " inputs
+    let clobberText := if clobbers.isEmpty then ""
+      else " : " ++ String.intercalate ", " (clobbers.map quote)
+    "asm volatile (" ++ quote text ++ " :" ++ resultText ++ " :" ++ inputText ++
+      clobberText ++ ")"
+
+  partial def renderExpr (cfg : PrintConfig) (parent : Nat) : expr → String
+    | e =>
+      let (prec, assoc) := precedence e
+      let (leftPrec, rightPrec) := match assoc with
+        | .LtoR => (prec, prec + 1)
+        | .RtoL => (prec + 1, prec)
+        | .NA => (prec, prec)
+      let body := match e with
+        | .Evar id _ => cfg.atom id
+        | .Etempvar id _ => tempName cfg id
+        | .Ederef a _ => "*" ++ renderExpr cfg prec a
+        | .Efield a f _ => renderExpr cfg prec a ++ "." ++ cfg.atom f
+        | .Econst_int n (.Tint .I32 .Unsigned _) => PrintAsmaux.uint32_dec n ++ "U"
+        | .Econst_int n _ => PrintAsmaux.coqint n
+        | .Econst_float f _ => PrintAsmaux.float_g18 f
+        | .Econst_single f _ => PrintAsmaux.single_g18 f ++ "f"
+        | .Econst_long n (.Tlong .Unsigned _) => PrintAsmaux.uint64_dec n ++ "LLU"
+        | .Econst_long n _ => PrintAsmaux.coqint64 n ++ "LL"
+        | .Esizeof ty _ => "sizeof(" ++ PrintCsyntax.name_type cfg.atom ty ++ ")"
+        | .Ealignof ty _ => "__alignof__(" ++ PrintCsyntax.name_type cfg.atom ty ++ ")"
+        | .Eunop .Oabsfloat a _ => "__builtin_fabs(" ++ renderExpr cfg 2 a ++ ")"
+        | .Eunop op a _ => name_unop op ++ renderExpr cfg prec a
+        | .Eaddrof a _ => "&" ++ renderExpr cfg prec a
+        | .Ebinop op a1 a2 _ => renderExpr cfg leftPrec a1 ++ " " ++ name_binop op ++ " " ++
+            renderExpr cfg rightPrec a2
+        | .Ecast a ty => "(" ++ PrintCsyntax.name_type cfg.atom ty ++ ") " ++ renderExpr cfg prec a
+      if prec < parent then "(" ++ body ++ ")" else body
+end
+
+def print_expr (cfg : PrintConfig) (e : expr) : String := renderExpr cfg 0 e
+
+private def caseLabel : Option Int → String
+  | none => "default"
+  | some n => "case " ++ toString n
+
+mutual
+  partial def print_stmt_for (cfg : PrintConfig) : statement → String
+    | .Sskip => "(void)0"
+    | .Sset id e => tempName cfg id ++ " = " ++ print_expr cfg e
+    | .Sassign e1 e2 => print_expr cfg e1 ++ " = " ++ print_expr cfg e2
+    | .Ssequence .Sskip s2 => print_stmt_for cfg s2
+    | .Ssequence s1 s2 => print_stmt_for cfg s1 ++ ", " ++ print_stmt_for cfg s2
+    | .Scall none fn args => renderExpr cfg 15 fn ++ "(" ++ renderExprList cfg args ++ ")"
+    | .Scall (some id) fn args => tempName cfg id ++ " = " ++ renderExpr cfg 15 fn ++
+        "(" ++ renderExprList cfg args ++ ")"
+    | .Sbuiltin none ef _ args => "builtin " ++ PrintAST.name_of_external cfg.atom ef ++
+        "(" ++ renderExprList cfg args ++ ");"
+    | .Sbuiltin (some id) ef _ args => tempName cfg id ++ " = builtin " ++
+        PrintAST.name_of_external cfg.atom ef ++ "(" ++ renderExprList cfg args ++ ");"
+    | s => "({ " ++ print_stmt cfg s ++ " })"
+
+  partial def printCases (cfg : PrintConfig) : Clight.labeled_statements → String
+    | .LSnil => ""
+    | .LScons key .Sskip rest => caseLabel key ++ ": " ++ printCases cfg rest
+    | .LScons key body rest => caseLabel key ++ ": " ++ print_stmt cfg body ++ " " ++
+        printCases cfg rest
+
+  partial def print_stmt (cfg : PrintConfig) : statement → String
+    | .Sskip => "/*skip*/;"
+    | .Sassign e1 e2 => print_expr cfg e1 ++ " = " ++ print_expr cfg e2 ++ ";"
+    | .Sset id e => tempName cfg id ++ " = " ++ print_expr cfg e ++ ";"
+    | .Scall none fn args => renderExpr cfg 15 fn ++ "(" ++ renderExprList cfg args ++ ");"
+    | .Scall (some id) fn args => tempName cfg id ++ " = " ++ renderExpr cfg 15 fn ++
+        "(" ++ renderExprList cfg args ++ ");"
+    | .Sbuiltin none ef _ args => "builtin " ++ PrintAST.name_of_external cfg.atom ef ++
+        "(" ++ renderExprList cfg args ++ ");"
+    | .Sbuiltin (some id) ef _ args => tempName cfg id ++ " = builtin " ++
+        PrintAST.name_of_external cfg.atom ef ++ "(" ++ renderExprList cfg args ++ ");"
+    | .Ssequence .Sskip s2 => print_stmt cfg s2
+    | .Ssequence s1 .Sskip => print_stmt cfg s1
+    | .Ssequence s1 s2 => print_stmt cfg s1 ++ " " ++ print_stmt cfg s2
+    | .Sifthenelse e s1 .Sskip => "if (" ++ print_expr cfg e ++ ") { " ++ print_stmt cfg s1 ++ " }"
+    | .Sifthenelse e .Sskip s2 => "if (! " ++ renderExpr cfg 15 e ++ ") { " ++
+        print_stmt cfg s2 ++ " }"
+    | .Sifthenelse e s1 s2 => "if (" ++ print_expr cfg e ++ ") { " ++ print_stmt cfg s1 ++
+        " } else { " ++ print_stmt cfg s2 ++ " }"
+    | .Sloop body .Sskip => "while (1) { " ++ print_stmt cfg body ++ " }"
+    | .Sloop body iter => "for (; 1; " ++ print_stmt_for cfg iter ++ ") { " ++
+        print_stmt cfg body ++ " }"
+    | .Sbreak => "break;"
+    | .Scontinue => "continue;"
+    | .Sswitch e cases => "switch (" ++ print_expr cfg e ++ ") { " ++ printCases cfg cases ++ " }"
+    | .Sreturn none => "return;"
+    | .Sreturn (some e) => "return " ++ print_expr cfg e ++ ";"
+    | .Slabel lbl s => cfg.atom lbl ++ ": " ++ print_stmt cfg s
+    | .Sgoto lbl => "goto " ++ cfg.atom lbl ++ ";"
+end
+
+private def nameParam (cfg : PrintConfig) : ClightVersion → Ident → String
+  | .Clight1 => cfg.atom
+  | .Clight2 => cfg.temp
+
+private def paramsText (cfg : PrintConfig) (version : ClightVersion)
+    (name : String) (params : List (Ident × Ctypes.type)) (cc : CallingConvention) : String :=
+  let ps := match params with
+    | [] => if cc.cc_vararg.isSome then "..." else "void"
+    | _ =>
+        let base := String.intercalate ", " (params.map (fun (id, ty) =>
+          PrintCsyntax.name_cdecl cfg.atom (nameParam cfg version id) ty))
+        if cc.cc_vararg.isSome then base ++ ",..." else base
+  name ++ "(" ++ ps ++ ")"
+
+def print_function (cfg : PrintConfig) (version : ClightVersion)
+    (id : Ident) (f : Clight.function) : String :=
+  let header := PrintCsyntax.name_cdecl cfg.atom
+    (paramsText cfg version (cfg.atom id) f.fn_params f.fn_callconv) f.fn_return
+  let vars := f.fn_vars.map (fun (id, ty) => PrintCsyntax.name_cdecl cfg.atom (cfg.atom id) ty ++ ";")
+  let temps := f.fn_temps.map (fun (id, ty) =>
+    "register " ++ PrintCsyntax.name_cdecl cfg.atom (tempName cfg id) ty ++ ";")
+  let declarations := String.intercalate " " (vars ++ temps)
+  header ++ " { " ++ (if declarations.isEmpty then "" else declarations ++ " ") ++
+    print_stmt cfg f.fn_body ++ " }"
+
+private def printInit (cfg : PrintConfig) : InitData → String
+  | .Init_int8 n | .Init_int16 n | .Init_int32 n => PrintAsmaux.coqint n
+  | .Init_int64 n => PrintAsmaux.coqint64 n ++ "LL"
+  | .Init_float32 n => PrintAsmaux.single_F15 n
+  | .Init_float64 n => PrintAsmaux.float_F15 n
+  | .Init_space n => "/* skip " ++ toString n ++ " */"
+  | .Init_addrof id ofs =>
+      let off := I64.signed ofs
+      if off = 0 then "&" ++ cfg.atom id
+      else "(void *)((char *)&" ++ cfg.atom id ++ " + " ++ toString off ++ ")"
+
+private def printGlobvar (cfg : PrintConfig) (id : Ident) (v : Globvar Ctypes.type) : String :=
+  let name := if v.gvar_readonly then "const " ++ cfg.atom id else cfg.atom id
+  match v.gvar_init with
+  | [] => "extern " ++ PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ ";"
+  | [.Init_space _] => PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ ";"
+  | xs =>
+      let rhs := match cfg.atom_literal with
+        | .String_literal =>
+            match PrintCsyntax.string_of_init xs with
+            | some text => quote text
+            | none => "{" ++ String.intercalate ", " (xs.map (printInit cfg)) ++ "}"
+        | .No_literal => "{" ++ String.intercalate ", " (xs.map (printInit cfg)) ++ "}"
+      PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ " = " ++ rhs ++ ";"
+
+private def structOrUnion : Ctypes.struct_or_union → String
+  | .Struct => "struct"
+  | .Union => "union"
+
+private def printCompositeDecl (cfg : PrintConfig) : Ctypes.composite_definition → String
+  | .Composite id su _ _ => structOrUnion su ++ " " ++ cfg.atom id ++ ";"
+
+private def printCompositeDef (cfg : PrintConfig) : Ctypes.composite_definition → String
+  | .Composite id su members a =>
+      let header := match su with
+        | .Struct => PrintCsyntax.name_type cfg.atom (.Tstruct id a)
+        | .Union => PrintCsyntax.name_type cfg.atom (.Tunion id a)
+      header ++ " { " ++ String.intercalate " " (members.map (fun m =>
+          match m with
+          | .Member_plain mid ty => PrintCsyntax.name_cdecl cfg.atom (cfg.atom mid) ty ++ ";"
+          | .Member_bitfield mid sz sg aattr width _ =>
+              PrintCsyntax.name_cdecl cfg.atom (cfg.atom mid) (.Tint sz sg aattr) ++ " : " ++ toString width ++ ";")) ++ " };"
+
+private def printGlobdef (cfg : PrintConfig) (version : ClightVersion)
+    (entry : Ident × Globdef (Ctypes.fundef Clight.function) Ctypes.type) : String :=
+  let (id, gd) := entry
+  match gd with
+  | .Gfun (.Internal f) => print_function cfg version id f
+  | .Gfun (.External _ _ _ _) => ""
+  | .Gvar v => printGlobvar cfg id v
+
+private def printGlobdecl (cfg : PrintConfig)
+    (entry : Ident × Globdef (Ctypes.fundef Clight.function) Ctypes.type) : String :=
+  let (id, gd) := entry
+  match gd with
+  | .Gfun (.External ef args res cc) =>
+      match ef with
+      | .EF_external _ _ | .EF_runtime _ _ | .EF_malloc | .EF_free =>
+          "extern " ++ PrintCsyntax.name_cdecl cfg.atom (cfg.atom id) (.Tfunction args res cc) ++ ";"
+      | _ => ""
+  | .Gfun (.Internal _) | .Gvar _ => ""
+
+def print_program_with (cfg : PrintConfig) (version : ClightVersion)
+    (prog : Clight.program) : String :=
+  let decls := prog.prog_types.map (printCompositeDecl cfg)
+  let defs := prog.prog_types.map (printCompositeDef cfg)
+  let globdecls := (prog.prog_defs.map (printGlobdecl cfg)).filter (fun s => !s.isEmpty)
+  let globdefs := (prog.prog_defs.map (printGlobdef cfg version)).filter (fun s => !s.isEmpty)
+  String.intercalate "\n" (decls ++ defs ++ globdecls ++ globdefs) ++ "\n"
+
+def print_program (atom : Ident → String) (version : ClightVersion)
+    (prog : Clight.program) : String :=
+  print_program_with { atom := atom } version prog
+
+def print_if (destination : Option String) (prog : Clight.program) :
+    Option (String × String) :=
+  destination.map (fun file =>
+    (file, print_program (fun id => "$" ++ toString id.toNat) .Clight1 prog))
+
+def print_if_2 (destination : Option String) (prog : Clight.program) :
+    Option (String × String) :=
+  destination.map (fun file =>
+    (file, print_program (fun id => "$" ++ toString id.toNat) .Clight2 prog))
+
+end PrintClight
+end LCC
