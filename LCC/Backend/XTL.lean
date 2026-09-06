@@ -326,28 +326,44 @@ section TransformBasicBlocks
 
 variable {m : Type → Type} [Monad m] {σ : Type}
 
+/-- Fuelled worker for `transform_block`.  The OCaml implementation follows
+    single-predecessor chains; predecessor counts ensure that a reachable
+    chain cannot visit more CFG nodes than occur in `f.fn_code`.  Making that
+    bound explicit replaces the non-structural recursive escape with a
+    kernel-checked definition. -/
+private def transform_block_fuel [Inhabited (m (PTree.t block))]
+    (fuel : Nat) (f : xfunction) (bbmap : PMap.t Nat)
+    (transf : node → block → σ → m (block × σ))
+    (st : σ) (newcode : PTree.t block) (pc : node) (bb : block) :
+    m (PTree.t block) :=
+  match fuel with
+  | 0 => pure newcode
+  | fuel + 1 => do
+      let (bb', st') ← transf pc bb st
+      -- Record new code after transformation
+      let newcode' := PTree.set pc bb' newcode
+      -- Propagate outgoing state to all successors
+      (successors_block bb).foldlM
+        (fun newcode s =>
+          if PMap.get s bbmap ≠ 1 then pure newcode
+          else
+            match PTree.get s f.fn_code with
+            | none => pure newcode
+            | some bb =>
+                transform_block_fuel fuel f bbmap transf st' newcode s bb)
+        newcode'
+
 /-- `transform_block` / `transform_successor` from
     `XTL.transform_basic_blocks`, following the chain of single-predecessor
-    successors.  Each node is transformed at most once (guaranteed by the
-    predecessor counts), hence the recursion is well-founded in practice;
-    it is `partial` because that argument is not structural. -/
-partial def transform_block [Inhabited (m (PTree.t block))]
+    successors.  The public OCaml-shaped signature is retained; the finite
+    CFG supplies the worker's termination bound. -/
+def transform_block [Inhabited (m (PTree.t block))]
     (f : xfunction) (bbmap : PMap.t Nat)
     (transf : node → block → σ → m (block × σ))
     (st : σ) (newcode : PTree.t block) (pc : node) (bb : block) :
-    m (PTree.t block) := do
-  let (bb', st') ← transf pc bb st
-  -- Record new code after transformation
-  let newcode' := PTree.set pc bb' newcode
-  -- Propagate outgoing state to all successors
-  (successors_block bb).foldlM
-    (fun newcode s =>
-      if PMap.get s bbmap ≠ 1 then pure newcode
-      else
-        match PTree.get s f.fn_code with
-        | none => pure newcode
-        | some bb => transform_block f bbmap transf st' newcode s bb)
-    newcode'
+    m (PTree.t block) :=
+  transform_block_fuel ((PTree.elements f.fn_code).length + 1)
+    f bbmap transf st newcode pc bb
 
 /-- `XTL.transform_basic_blocks`.  First arg is the transfer function
     `(node, block, state before) → (transformed block, state after)`,

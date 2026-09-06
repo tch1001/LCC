@@ -1236,3 +1236,12 @@ structurally terminating. `LCC.Backend.PrintCminor.exprFuel` computes an
 expression-height bound and `render_expr_fuel` consumes it while preserving
 the existing public `print_expr` output contract. Strict compilation is
 checked without touching the parallel agent's active files.
+
+### Continuation checkpoint 56 (2026-09-07)
+
+The XTL extended-basic-block transformer on the register-allocation path is
+now total. `transform_block` keeps its existing public signature while using
+a private worker with fuel bounded by the finite CFG `PTree`; single-
+predecessor successor propagation and the generic monadic transfer interface
+are unchanged. Strict compilation passes without modifying the parallel
+agent's active `IRC`, `Regalloc`, or shared-printer files.
