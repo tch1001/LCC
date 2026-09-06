@@ -1363,3 +1363,11 @@ snapshots, coalescing alias lookup, or allocator node ordering. Explicit graph-
 derived fuel preserves the normal well-formed traversal behavior and makes
 malformed cyclic state total. Strict compilation passes without touching the
 parallel agent's frontend, allocator, or shared-printer files.
+
+### Continuation checkpoint 71 (2026-09-07)
+
+`LCC.Backend.PrintAsmaux` no longer relies on partial recursion. Builtin
+annotation rendering is structural, and the annotation, inline-assembly, and
+AisAnnot template splitters use input-derived fuel while preserving delimiter
+recognition and fragment order. Strict/runtime checks pass without touching the
+parallel agent's frontend, allocator, or shared-printer files.

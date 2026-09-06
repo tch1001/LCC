@@ -379,7 +379,7 @@ def single_F15 (n : Float32') : String :=
 /-! ### Programmer-supplied annotations (`__builtin_annot`) -/
 
 /-- `PrintAsmaux.annot_arg`. -/
-partial def annot_arg (preg_string : Asm.preg → String) (sp_reg_name : String)
+def annot_arg (preg_string : Asm.preg → String) (sp_reg_name : String)
     (atom : Ident → String) : BuiltinArg Asm.preg → String
   | .BA x => preg_string x
   | .BA_int n => coqint n
@@ -401,21 +401,24 @@ partial def annot_arg (preg_string : Asm.preg → String) (sp_reg_name : String)
 
 /-- Split a template on `Str.regexp "%%\\|%[1-9][0-9]*"` (`Str.full_split`):
     `Sum.inl` = `Str.Text`, `Sum.inr` = `Str.Delim`. -/
-partial def split_annot_params (s : String) : List (Sum String String) :=
-  let rec go (cs : List Char) (text : List Char) (acc : List (Sum String String)) :
-      List (Sum String String) :=
+def split_annot_params (s : String) : List (Sum String String) :=
+  let rec go (fuel : Nat) (cs : List Char) (text : List Char)
+      (acc : List (Sum String String)) : List (Sum String String) :=
     let flush := if text.isEmpty then acc else .inl (String.ofList text.reverse) :: acc
-    match cs with
-    | [] => flush.reverse
-    | '%' :: '%' :: rest => go rest [] (.inr "%%" :: flush)
-    | '%' :: c :: rest =>
-      if '1' ≤ c ∧ c ≤ '9' then
-        let digits := (c :: rest).takeWhile Char.isDigit
-        let rest' := (c :: rest).dropWhile Char.isDigit
-        go rest' [] (.inr (String.ofList ('%' :: digits)) :: flush)
-      else go (c :: rest) ('%' :: text) acc
-    | c :: rest => go rest (c :: text) acc
-  go s.toList [] []
+    match fuel with
+    | 0 => flush.reverse
+    | fuel + 1 =>
+      match cs with
+      | [] => flush.reverse
+      | '%' :: '%' :: rest => go fuel rest [] (.inr "%%" :: flush)
+      | '%' :: c :: rest =>
+        if '1' ≤ c ∧ c ≤ '9' then
+          let digits := (c :: rest).takeWhile Char.isDigit
+          let rest' := (c :: rest).dropWhile Char.isDigit
+          go fuel rest' [] (.inr (String.ofList ('%' :: digits)) :: flush)
+        else go fuel (c :: rest) ('%' :: text) acc
+      | c :: rest => go fuel rest (c :: text) acc
+  go (s.toList.length + 1) s.toList [] []
 
 /-- `PrintAsmaux.annot_text`. -/
 def annot_text (preg_string : Asm.preg → String) (sp_reg_name : String)
@@ -494,26 +497,29 @@ def builtin_arg_of_res : BuiltinRes Asm.preg → Option (BuiltinArg Asm.preg)
   | _ => none
 
 /-- Split on `Str.regexp "%%\\|%[QR]?[0-9]+"`. -/
-partial def split_asm_params (s : String) : List (Sum String String) :=
-  let rec go (cs : List Char) (text : List Char) (acc : List (Sum String String)) :
-      List (Sum String String) :=
+def split_asm_params (s : String) : List (Sum String String) :=
+  let rec go (fuel : Nat) (cs : List Char) (text : List Char)
+      (acc : List (Sum String String)) : List (Sum String String) :=
     let flush := if text.isEmpty then acc else .inl (String.ofList text.reverse) :: acc
-    match cs with
-    | [] => flush.reverse
-    | '%' :: '%' :: rest => go rest [] (.inr "%%" :: flush)
-    | '%' :: rest =>
-      let (modif, rest1) :=
-        match rest with
-        | 'Q' :: r => (['Q'], r)
-        | 'R' :: r => (['R'], r)
-        | r => ([], r)
-      let digits := rest1.takeWhile Char.isDigit
-      if digits.isEmpty then go rest ('%' :: text) acc
-      else
-        go (rest1.dropWhile Char.isDigit) []
-          (.inr (String.ofList ('%' :: modif ++ digits)) :: flush)
-    | c :: rest => go rest (c :: text) acc
-  go s.toList [] []
+    match fuel with
+    | 0 => flush.reverse
+    | fuel + 1 =>
+      match cs with
+      | [] => flush.reverse
+      | '%' :: '%' :: rest => go fuel rest [] (.inr "%%" :: flush)
+      | '%' :: rest =>
+        let (modif, rest1) :=
+          match rest with
+          | 'Q' :: r => (['Q'], r)
+          | 'R' :: r => (['R'], r)
+          | r => ([], r)
+        let digits := rest1.takeWhile Char.isDigit
+        if digits.isEmpty then go fuel rest ('%' :: text) acc
+        else
+          go fuel (rest1.dropWhile Char.isDigit) []
+            (.inr (String.ofList ('%' :: modif ++ digits)) :: flush)
+      | c :: rest => go fuel rest (c :: text) acc
+  go (s.toList.length + 1) s.toList [] []
 
 /-- `PrintAsmaux.print_inline_asm`. -/
 def print_inline_asm (print_preg : Typ → Asm.preg → String) (txt : String)
@@ -666,7 +672,7 @@ def bad_lval_arg : BuiltinArg Asm.preg → Bool
   | _ => false
 
 /-- `AisAnnot.ais_expr_arg`. -/
-partial def ais_expr_arg (preg_string : Asm.preg → _root_.String) (sp_reg_name : _root_.String) :
+def ais_expr_arg (preg_string : Asm.preg → _root_.String) (sp_reg_name : _root_.String) :
     BuiltinArg Asm.preg → List AisAnnot :=
   let preg (r : Asm.preg) := s!"reg(\"{preg_string r}\")"
   let sp := s!"reg(\"{sp_reg_name}\")"
@@ -690,22 +696,26 @@ partial def ais_expr_arg (preg_string : Asm.preg → _root_.String) (sp_reg_name
   ais_arg
 
 /-- Split on `Str.regexp "%%\\|%[el][0-9]+\\|%here\\|\007"`. -/
-partial def split_ais_params (s : _root_.String) : List (Sum _root_.String _root_.String) :=
-  let rec go (cs : List Char) (text : List Char) (acc : List (Sum _root_.String _root_.String)) :
-      List (Sum _root_.String _root_.String) :=
+def split_ais_params (s : _root_.String) : List (Sum _root_.String _root_.String) :=
+  let rec go (fuel : Nat) (cs : List Char) (text : List Char)
+      (acc : List (Sum _root_.String _root_.String)) : List (Sum _root_.String _root_.String) :=
     let flush := if text.isEmpty then acc else .inl (String.ofList text.reverse) :: acc
-    match cs with
-    | [] => flush.reverse
-    | '%' :: '%' :: rest => go rest [] (.inr "%%" :: flush)
-    | '%' :: 'h' :: 'e' :: 'r' :: 'e' :: rest => go rest [] (.inr "%here" :: flush)
-    | '%' :: t :: rest =>
-      if (t = 'e' ∨ t = 'l') ∧ !(rest.takeWhile Char.isDigit).isEmpty then
-        let digits := rest.takeWhile Char.isDigit
-        go (rest.dropWhile Char.isDigit) [] (.inr (String.ofList ('%' :: t :: digits)) :: flush)
-      else go (t :: rest) ('%' :: text) acc
-    | '\x07' :: rest => go rest [] (.inr "\x07" :: flush)
-    | c :: rest => go rest (c :: text) acc
-  go s.toList [] []
+    match fuel with
+    | 0 => flush.reverse
+    | fuel + 1 =>
+      match cs with
+      | [] => flush.reverse
+      | '%' :: '%' :: rest => go fuel rest [] (.inr "%%" :: flush)
+      | '%' :: 'h' :: 'e' :: 'r' :: 'e' :: rest => go fuel rest [] (.inr "%here" :: flush)
+      | '%' :: t :: rest =>
+        if (t = 'e' ∨ t = 'l') ∧ !(rest.takeWhile Char.isDigit).isEmpty then
+          let digits := rest.takeWhile Char.isDigit
+          go fuel (rest.dropWhile Char.isDigit) []
+            (.inr (String.ofList ('%' :: t :: digits)) :: flush)
+        else go fuel (t :: rest) ('%' :: text) acc
+      | '\x07' :: rest => go fuel rest [] (.inr "\x07" :: flush)
+      | c :: rest => go fuel rest (c :: text) acc
+  go (s.toList.length + 1) s.toList [] []
 
 /-- The inner `merge` of `AisAnnot.ais_annot_txt`: concatenate adjacent
     `String` fragments, accumulating in reverse order. -/
