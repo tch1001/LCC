@@ -1119,3 +1119,22 @@ The export serializers were tightened for the verified boundary: recursive
 explicit fuel instead of `partial def`. Output guards and strict compilation
 remain green, and a broad `sorry|axiom|native_decide|bv_decide|partial|unsafe`
 scan over `LCC/Debug` and `LCC/Export` is clean.
+
+### Continuation checkpoint 46 (2026-09-07)
+
+The next OCaml glue wave is available as standalone, strict-clean modules:
+
+- `LCC.Backend.Inliningaux` ports the RTL call/address-taken analysis and
+  inlining heuristic with explicit command-line/atom configuration;
+- `LCC.Backend.Machregsnames` ports x86 machine-register name lookup using
+  persistent association lists;
+- `LCC.Backend.Fileinfo` ports filename numbering and GNU/Diab file-line
+  directive rendering through explicit persistent state.
+
+The local `LCC.Debug.DebugInformation.insert_type` entry point also now derives
+its total fuel from the finite generated representation of the complete C type,
+covering nested parameters and attributes instead of relying on `100000`.
+All four changed/new modules compile with warning-as-error. The three glue
+modules remain intentionally outside `LCC.lean` and avoid the active frontend,
+backend-printer, and driver worktree files; `Fileinfo` documents its deliberate
+filesystem/source-buffer boundary.

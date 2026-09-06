@@ -180,6 +180,13 @@ private def insert_type_entry (type_info : debug_types) (ty : C.typ) (state : St
     types := add id type_info state.types
     lookup_types := add name id state.lookup_types })
 
+/- The collector's recursive walk crosses nested C types, function parameter
+   lists, and attribute lists.  The generated structural representation is a
+   total, conservative bound for all of those finite subterms, so the public
+   entry point does not depend on an arbitrary machine-sized constant. -/
+private def typFuelSize (ty : C.typ) : Nat :=
+  (reprStr ty).length + 1
+
 /- A fuel parameter makes the mutually recursive type/attribute walk total.
    It is initialized from the structural size of the input, so every recursive
    descent through a finite C type has enough fuel without an untrusted
@@ -265,7 +272,7 @@ where
           | (some (.Attr _ _), child) => attr_aux fuel child state
           | (none, child) => type_aux fuel child state
 def insert_type (ty : C.typ) (state : State) : Int × State :=
-  type_aux 100000 ty state
+  type_aux (typFuelSize ty + 1) ty state
 
 private def update_type (id : Int) (f : debug_types → Option debug_types) (state : State) : State :=
   match lookup id state.types with

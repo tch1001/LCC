@@ -12,9 +12,11 @@
 - the complete state-passing `Implem` record and `default_debug` callbacks are
   available without process-global references.
 
-`insert_type` uses a total fuel bound and reports malformed lookup situations
-through `Option`; the existing C type input is finite and no proof escape is
-introduced. `DebugInformationAdapter` connects this state to `Dwarfgen`.
+`insert_type` uses a conservative bound derived from the generated structural
+representation of the finite C type, covering nested parameter and attribute
+walks without an arbitrary machine-sized constant. It reports malformed
+lookup situations through `Option`; no proof escape is introduced.
+`DebugInformationAdapter` connects this state to `Dwarfgen`.
 
 Verification:
 
