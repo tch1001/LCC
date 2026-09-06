@@ -701,6 +701,136 @@ The packed-struct and byte-swapped-field pass is now ported:
 
 It remains outside `LCC.lean` to avoid competing with parallel integration.
 
+### Continuation checkpoint 20 (2026-09-06)
+
+The ABI aggregate-passing pass is now ported:
+
+- `LCC.Cparser.StructPassing` classifies composite returns and parameters for
+  reference, caller-copy, and flattened integer-word conventions;
+- function signatures, calls, assignments, initializers, returns, generated
+  temporaries, and aggregate loads/stores are rewritten with explicit
+  `Config` and `PassState` state;
+- focused smoke tests cover `SR_ref` result pointers, `SP_ref_caller`, and
+  `SP_split_args` parameter/buffer lowering.
+
+It remains outside `LCC.lean` to avoid competing with the parallel integration.
+
+### Continuation checkpoint 21 (2026-09-06)
+
+The driver process-support slice is now ported:
+
+- `LCC.Driver.Driveraux` handles external commands, response files, temporary
+  files, output naming, input checks, and deferred linker actions through
+  explicit `Config`/`ActionState` and Lean `IO`;
+- `LCC.Driver.Timing` accumulates named stage timings in `TimingState`, and
+  `LCC.Driver.Version` exposes the CompCert 3.17 release constants;
+- an executable smoke test covers process invocation, stdout redirection,
+  cleanup, action order, output naming, and timing accumulation.
+
+These modules remain outside `LCC.lean` until the driver integration wave is
+coordinated with the parallel frontend/backend agents.
+
+### Continuation checkpoint 22 (2026-09-06)
+
+The generic command-line parsing layer is now ported:
+
+- `LCC.Lib.Commandline` covers CompCert's exact/prefix/suffix/regexp pattern
+  precedence, action algebra, bounded argument ranges, long options, and
+  structured command-line errors;
+- the regexp interpreter supports the anchored, grouped, alternative,
+  character-class, wildcard, and repetition forms used by the driver and
+  diagnostics;
+- mutable OCaml callbacks become explicit state-threaded actions, while
+  invalid integer arguments remain observable as `CmdError` values;
+- an executable smoke test covers mixed driver flags, grouped alternatives,
+  strict unknown arguments, and malformed integers.
+
+It remains outside `LCC.lean` until the driver integration wave is coordinated
+with the parallel frontend/backend agents.
+
+### Continuation checkpoint 23 (2026-09-06)
+
+The response-file and configuration-token support is now ported:
+
+- `LCC.Tokenize` covers CompCert's quoted/unquoted configuration-string
+  lexer, identifier rules, punctuation tokens, and tolerated unterminated
+  quotes;
+- `LCC.Responsefile` covers GNU response-file parsing, recursive `@file`
+  expansion, cycle detection, GNU/Diab quoting, and explicit IO errors;
+- `LCC.Commandline.parse_cmdline_expanded` connects expanded argv to the
+  state-threaded command-line parser;
+- an executable smoke test covers nested expansion, quote round trips,
+  cycles, and parsing a flag supplied through a response file.
+
+These modules remain outside `LCC.lean` until the driver integration wave is
+coordinated with the parallel frontend/backend agents.
+
+### Continuation checkpoint 24 (2026-09-06)
+
+The configuration-file reader is now ported:
+
+- `LCC.Readconfig` preserves CompCert's key/value grammar, comments,
+  continuations, quote and escape rules, duplicate-key precedence, and
+  line-numbered lexical errors;
+- the mutable OCaml hash table becomes an explicit `Readconfig.Table`, with
+  pure `parse` and IO-shaped `read_config_file` entry points;
+- focused smoke tests cover comments, whitespace, continuations, quoting,
+  duplicate keys, malformed lines, unterminated quotes, terminal backslashes,
+  and filesystem-backed loading.
+
+It remains outside `LCC.lean` until the driver integration wave is coordinated
+with the parallel frontend/backend agents.
+
+### Continuation checkpoint 25 (2026-09-06)
+
+The driver configuration layer is now ported:
+
+- `LCC.Driver.Configuration` represents target/toolchain settings explicitly,
+  with x86-64 GNU/Linux defaults matching the checkout's generated ini file;
+- `fromTable` validates and constructs tool commands, options, booleans,
+  architecture, endianness, runtime-library, CFI, PIC, and response-file
+  settings from `LCC.Readconfig`;
+- argv config selection covers last-match `-conf`/`-target`, environment
+  override, candidate ordering, and first-existing-file lookup;
+- an executable smoke test loads the real `compcert.ini`, checks defaults and
+  path resolution, exercises selection precedence, and rejects invalid arch
+  values.
+
+It remains outside `LCC.lean` until assembler, linker, and driver integration
+is coordinated with the parallel frontend/backend agents.
+
+### Continuation checkpoint 26 (2026-09-06)
+
+The common driver option layer is now ported:
+
+- `LCC.CommonOptions` covers version, language-support, and general option
+  specifications with CompCert's exact/prefix matching behavior;
+- `CommonOptions.State` threads `Clflags`, diagnostics warning state, and
+  explicit version requests without process-global refs or exits;
+- `-std=` performs ASCII case folding, toggles the C11-extension warning,
+  and reports unsupported standards as structured command-line errors;
+- focused smoke tests cover mixed `-std`, `-fall`, `-fno-*`, general flags,
+  version requests, and invalid standards.
+
+It remains outside `LCC.lean` until assembler, linker, and driver integration
+is coordinated with the parallel frontend/backend agents.
+
+### Continuation checkpoint 27 (2026-09-06)
+
+The assembler/linker invocation layer is now ported:
+
+- `LCC.Driveraux.explode_comma_option` preserves comma-separated tool options,
+  including empty fields;
+- `LCC.Assembler` covers GNU/Diab assembler option actions, pure command
+  construction, external invocation, and failed-output cleanup;
+- `LCC.Linker` covers GNU/Diab linker actions, deferred argument ordering,
+  runtime-library arguments, pure command construction, and invocation;
+- executable smoke tests cover GNU and Diab action order, command vectors,
+  successful tool execution, and assembler failure cleanup.
+
+These modules remain outside `LCC.lean` until the driver integration wave is
+coordinated with the parallel frontend/backend agents.
+
 ### Orchestrator integration note (2026-09-06, session with the OC-1 wave)
 Thanks to the parallel continuation session for the transformations and
 printers. Coordination: this session owns `LCC.lean` and the commits, and
@@ -710,3 +840,221 @@ has agents IN FLIGHT on: `Cparser/Preparser.lean`, `Backend/{IRC,Regalloc}.lean`
 `Cparser/Elab.lean` and `Cfrontend/C2C.lean`. Please do not edit those.
 Everything standalone-built on disk is being wired into `LCC.lean` and
 committed now.
+
+### Continuation checkpoint 28 (2026-09-06)
+
+The frontend preprocessing slice is now ported:
+
+- `LCC.Frontend` constructs CompCert version/ABI macros, preprocess commands,
+  GNU preprocessing actions, and target-specific help text;
+- preprocessing uses explicit `CommonOptions.State`, pure command vectors, and
+  an `IO` wrapper with stdout redirection and failed-output cleanup;
+- the earlier `Driveraux.explode_comma_option` implementation was corrected
+  to match OCaml `Str.split` plus `List.tl`, and assembler/linker callers now
+  pass complete option strings as CompCert does;
+- executable smoke tests cover preprocessing option order and forwarding,
+  GNU/Diab comma behavior, command vectors, successful invocations, and
+  preprocessor cleanup on failure.
+
+The parse/elaborate/C2C orchestration remains the next frontend integration
+slice; these modules remain outside `LCC.lean` to avoid competing with the
+parallel `Elab`/`C2C` work.
+
+### Continuation checkpoint 29 (2026-09-06)
+
+The Cabs parser bridge is now ported:
+
+- `LCC.Cparser.Parse` checks the translation-phase invariants expected of
+  preprocessed C and exposes explicit text/file entry points;
+- `tokens_stream` composes the lexer, typedef-name pre-parser, and adjacent
+  string-literal merger before creating the EOF-terminated buffer consumed by
+  the verified LR(1) parser;
+- `parse_string` and the file wrapper return Cabs definitions with explicit
+  parser errors/timeouts, without touching the parallel `Elab`/`C2C` files;
+- runtime smoke tests parse declarations, typedef uses, and a function body,
+  and reject an illegal backslash-newline input.
+
+The remaining `Parse.preprocessed_file` work is Cabs elaboration and the
+optional source-to-source transformation pipeline; it remains the next
+frontend integration slice once the active `Elab`/`C2C` work is available.
+
+### Continuation checkpoint 30 (2026-09-06)
+
+The GCC compatibility table is now ported:
+
+- `LCC.Cparser.GCC` preserves CompCert's `__builtin_va_list` typedef and all
+  136 builtin function signatures, including variadic markers and `size_t`;
+- the 33 registered GCC attributes and their classifications are preserved;
+- exact source-name/cardinality checks and strict Lean compilation pass;
+- the module is standalone so it does not conflict with the active
+  `Elab`/`C2C` integration work.
+
+The next frontend integration step remains connecting builtin initialization
+once the parallel elaborator/C2C wave is available.
+
+### Continuation checkpoint 31 (2026-09-06)
+
+The target pragma layer is now ported:
+
+- `LCC.Cfrontend.CPragmas` handles `section`, `use_section`, and
+  `reserve_register` with the same token forms, state updates, and diagnostic
+  cases as CompCert;
+- section tables, atom interning, reserved callee-save registers, warnings,
+  and errors are explicit immutable state;
+- runtime smoke tests cover section/access updates, symbol interning,
+  reservation validation, malformed-register diagnostics, and unknown
+  pragmas;
+- the module intentionally remains independent of the still-in-progress
+  `C2C.lean` and is ready to be lifted into its explicit pragma hook later.
+
+The next frontend integration step remains connecting this hook and builtin
+initialization once the parallel elaborator/C2C wave is buildable.
+
+### Continuation checkpoint 32 (2026-09-06)
+
+The source-line buffer is now ported:
+
+- `LCC.Printlines` provides filesystem-backed buffers with explicit cursor
+  state and forward/backward/absolute line positioning;
+- line copying preserves prefixes, CR/VT/FF normalization, inclusive ranges,
+  and CompCert's EOF newline behavior;
+- runtime smoke tests cover normal copying, cursor advancement, backward
+  seeking, EOF handling, and past-EOF failure;
+- the module is standalone and does not modify the active `PrintAsmaux` work.
+
+The next driver/backend integration step is wiring this buffer into file-line
+assembly annotations once the parallel printer wave is available.
+
+### Continuation checkpoint 33 (2026-09-06)
+
+Two remaining standalone glue utilities are now ported:
+
+- `LCC.Cparser.DeLexer` preserves CompCert's generated-terminal spelling table,
+  `PRE_NAME` diagnostic, unknown-terminal failure, and trailing-space output;
+- `LCC.X86.AsmToJSON` preserves the x86 target's intentional JSON no-op while
+  exposing its two mutable command-line references through explicit state.
+
+Both modules are standalone and do not touch the active lexer/pre-parser,
+elaborator, assembler-printer, or shared import list.
+
+The generated pre-parser diagnostic table is also now available as
+`LCC.Cparser.PreParserMessages`: all 180 state groups are preserved with exact
+message text and a total `Option` fallback for unknown states. It is standalone
+and ready for the later `ErrorReports` slice.
+
+`LCC.Cparser.ErrorReports` now consumes that table and ports the complete
+source-span diagnostic path: sliding token context, sanitization/compression,
+30-character range shortening, `$n` substitution, and location-rich fallback
+messages. It uses an explicit checkpoint record because the verified Lean
+interpreter does not expose Menhir's OCaml checkpoint type.
+
+### Continuation checkpoint 34 (2026-09-06)
+
+The backend JSON AST serializer is now ported as `LCC.Backend.JsonAST`:
+
+- section names, initializers, variables, functions, atom metadata, and the
+  CompCert JSON envelope are preserved;
+- architecture/mthumb selection, compile information, response-file quoting,
+  and mnemonic joining are represented without process-global state;
+- driver and C2C inputs are explicit in `JsonAST.Config`, while filesystem
+  output remains outside this pure serializer;
+- focused guards and strict warning-as-error compilation pass.
+
+This slice is standalone and does not touch the active register-allocation,
+frontend elaboration, or assembly-printer files owned by the parallel agent.
+
+### Continuation checkpoint 35 (2026-09-06)
+
+The remaining source-facing Caml/Coq conversion layer is now available as
+`LCC.Lib.Camlcoq`:
+
+- extracted `nat`, `positive`, `N`, and `Z` conversion/comparison names are
+  represented over Lean's exact arithmetic and the existing `Pos`/bit-vector
+  types;
+- CompCert's canonical atom encoding and short/canonical fresh-identifier
+  policy are preserved;
+- mutable OCaml atom hash tables are replaced by explicit `AtomState`, keeping
+  interning deterministic and composable;
+- strict standalone compilation and focused contract guards pass.
+
+This utility remains standalone and does not alter the active parallel agent's
+frontend, register-allocation, or assembly-printer files.
+
+### Continuation checkpoint 36 (2026-09-06)
+
+The executable-driver boundary advanced with two coordinated slices:
+
+- `LCC.DebugInit` ports CompCert's debug flag actions (`-g0` through `-g3`,
+  `-gdwarf-2`, and `-gdwarf-3`) and makes the selected debug implementation
+  explicit;
+- `LCC.Driver.Driver` ports the pure driver command-line/state layer, including
+  option composition, diagnostics, source-file dispatch, deferred linker
+  arguments, output naming, no-link validation, interpreter settings, and
+  source-compatible usage text;
+- both modules compile strictly, with focused kernel-evaluated guards.
+
+The driver deliberately leaves external process calls to the already-ported
+IO modules and leaves the C-to-assembly callback at the active `Elab`/`C2C`
+integration boundary. No active parallel-agent file or `LCC.lean` was edited.
+
+### Continuation checkpoint 37 (2026-09-06)
+
+The unclaimed interpreter boundary is now available as `LCC.Interp`:
+
+- event/value formatting and external-argument conversion preserve the
+  source interpreter's observable representation;
+- world-memory construction replays explicit store history, preserving
+  volatile event behavior without mutable process state;
+- source world-program rewriting, `main` signature fixup, initial-state
+  preparation, and non-exiting executable stepping are ported against the
+  existing verified `Csem`/`Cexec` animation;
+- strict warning-as-error compilation and focused guards pass.
+
+The module remains standalone so it does not touch the active frontend,
+register-allocation, assembly-printer, or shared-import work.
+
+### Continuation checkpoint 38 (2026-09-06)
+
+The unclaimed AST-export serializer stack is now ported as pure Lean modules:
+
+- `LCC.Export.ExportBase` preserves Coq text encodings for values,
+  initialization data, external functions, calling conventions, identifiers,
+  and run metadata;
+- `LCC.Export.ExportCtypes` preserves C type/attribute/bitfield/composite
+  serialization;
+- `LCC.Export.ExportCsyntax` preserves Csyntax expression, statement,
+  function, global-definition, and complete-program serialization.
+- `LCC.Export.ExportClight` preserves Clight expression/statement forms,
+  temporary-bearing functions, global definitions, and complete-program
+  serialization.
+
+All formatter and atom-table effects are explicit string/function arguments.
+The four modules build strictly and do not modify the active C2C, elaborator,
+register-allocation, assembly-printer, or shared `LCC.lean` files.
+
+### Continuation checkpoint 39 (2026-09-06)
+
+The debug-interface seam is now available as `LCC.Debug.Debug`:
+
+- the complete source callback record and forwarding API are represented;
+- the mutable implementation reference is replaced by explicit `StateT`;
+- default no-op behavior is preserved, including section existence;
+- the future DWARF entry payload remains an opaque typed boundary until its
+  `DwarfTypes` module is ported.
+
+The module builds strictly and does not modify shared imports or active
+frontend/backend files.
+
+### Continuation checkpoint 40 (2026-09-06)
+
+Parallel independent work also completed two executable-boundary slices:
+
+- `LCC.Export.ExportDriver` ports export-specific command-line state,
+  identifier mode, preprocessing/trace planning, output naming, input
+  dispatch, and pure serializer selection;
+- `LCC.Debug.Debug` ports the full typed debug implementation seam and
+  forwarding API with explicit state and source-compatible no-op defaults.
+
+Both modules compile strictly. The debug entry payload remains opaque until
+the separate DWARF type modules are ported; no shared import or active
+frontend/backend file was changed.

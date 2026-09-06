@@ -1,0 +1,230 @@
+/-
+  LCC — Lean C Compiler
+  Port of CompCert `export/ExportBase.ml`.
+
+  The OCaml exporter writes through `Format` and consults mutable atom tables.
+  This port returns the generated Coq text and takes the atom-name function
+  explicitly, so export output is deterministic and usable from pure code.
+-/
+import LCC.Common.AST
+import LCC.Common.Values
+import LCC.Backend.PrintAsmaux
+import LCC.Driver.Configuration
+import LCC.Driver.Version
+
+namespace LCC
+namespace ExportBase
+
+/-! ## Small text combinators -/
+
+def join (sep : String) : List String → String
+  | [] => ""
+  | [x] => x
+  | x :: xs => x ++ sep ++ join sep xs
+
+def printOption (f : α → String) : Option α → String
+  | none => "None"
+  | some x => "(Some " ++ f x ++ ")"
+
+def printPair (f : α → String) (g : β → String) (p : α × β) : String :=
+  "(" ++ f p.1 ++ ", " ++ g p.2 ++ ")"
+
+def printList (f : α → String) : List α → String
+  | [] => "nil"
+  | xs => "(" ++ join " :: " (xs.map f) ++ " :: nil)"
+
+/-! ## Numbers and strings -/
+
+def coqint (n : Int32) : String :=
+  "(Int.repr " ++ PrintAsmaux.coqint n ++ ")"
+
+def coqptrofs (n : Ptrofs) : String :=
+  "(Ptrofs.repr " ++ toString (I64.signed n) ++ ")"
+
+def coqint64 (n : Int64) : String :=
+  "(Int64.repr " ++ PrintAsmaux.coqint64 n ++ ")"
+
+def coqfloat (n : Float) : String :=
+  "(Float.of_bits " ++ coqint64 (Float.to_bits n) ++ ")"
+
+def coqsingle (n : Float32') : String :=
+  "(Float32.of_bits " ++ coqint (Float32'.to_bits n) ++ ")"
+
+def positive (n : Pos) : String := toString n.toNat ++ "%positive"
+
+def coqN (n : Nat) : String := toString n ++ "%N"
+
+def coqZ (n : Int) : String :=
+  if n < 0 then "(" ++ toString n ++ ")" else toString n
+
+private def escapeChar (c : Char) : String :=
+  match c with
+  | '"' => "\\\""
+  | '\\' => "\\\\"
+  | '\n' => "\\n"
+  | '\r' => "\\r"
+  | '\t' => "\\t"
+  | _ => s!"{c}"
+
+def coqString (s : String) : String :=
+  "\"" ++ (s.toList.map escapeChar).foldl (· ++ ·) "" ++ "\""
+
+/-! ## Identifier names -/
+
+private def sanitizeChar (c : Char) : Option Char :=
+  if c.isAlphanum || c = '_' then some c
+  else if c = ' ' || c = '$' then some '_'
+  else none
+
+def sanitize (s : String) : Option String := do
+  let chars ← s.toList.mapM sanitizeChar
+  if chars.isEmpty then some "empty_ident" else some ("_" ++ String.ofList chars)
+
+def ident (atom : Ident → String) (id : Ident) : String :=
+  match sanitize (atom id) with
+  | some s => s
+  | none => positive id
+
+/-! ## AST names and external functions -/
+
+def asttype : Typ → String
+  | .Tint => "AST.Tint"
+  | .Tfloat => "AST.Tfloat"
+  | .Tlong => "AST.Tlong"
+  | .Tsingle => "AST.Tsingle"
+  | .Tany32 => "AST.Tany32"
+  | .Tany64 => "AST.Tany64"
+
+def astxtype : Xtype → String
+  | .Xbool => "AST.Xbool"
+  | .Xint8signed => "AST.Xint8signed"
+  | .Xint8unsigned => "AST.Xint8unsigned"
+  | .Xint16signed => "AST.Xint16signed"
+  | .Xint16unsigned => "AST.Xint16unsigned"
+  | .Xint => "AST.Xint"
+  | .Xfloat => "AST.Xfloat"
+  | .Xlong => "AST.Xlong"
+  | .Xsingle => "AST.Xsingle"
+  | .Xptr => "AST.Xptr"
+  | .Xany32 => "AST.Xany32"
+  | .Xany64 => "AST.Xany64"
+  | .Xvoid => "AST.Xvoid"
+
+def nameOfChunk : MemoryChunk → String
+  | .Mbool => "Mbool"
+  | .Mint8signed => "Mint8signed"
+  | .Mint8unsigned => "Mint8unsigned"
+  | .Mint16signed => "Mint16signed"
+  | .Mint16unsigned => "Mint16unsigned"
+  | .Mint32 => "Mint32"
+  | .Mint64 => "Mint64"
+  | .Mfloat32 => "Mfloat32"
+  | .Mfloat64 => "Mfloat64"
+  | .Many32 => "Many32"
+  | .Many64 => "Many64"
+
+def callconv (cc : CallingConvention) : String :=
+  if cc = cc_default then "cc_default"
+  else "{|cc_vararg := " ++ printOption coqZ cc.cc_vararg ++
+    "; cc_unproto := " ++ toString cc.cc_unproto ++
+    "; cc_structret := " ++ toString cc.cc_structret ++ "|}"
+
+def signature (sg : Signature) : String :=
+  "(mksignature " ++ printList astxtype sg.sig_args ++ " " ++
+    astxtype sg.sig_res ++ " " ++ callconv sg.sig_cc ++ ")"
+
+def externalFunction : ExternalFunction → String
+  | .EF_external name sg => "(EF_external " ++ coqString name ++ " " ++ signature sg ++ ")"
+  | .EF_builtin name sg => "(EF_builtin " ++ coqString name ++ " " ++ signature sg ++ ")"
+  | .EF_runtime name sg => "(EF_runtime " ++ coqString name ++ " " ++ signature sg ++ ")"
+  | .EF_vload chunk => "(EF_vload " ++ nameOfChunk chunk ++ ")"
+  | .EF_vstore chunk => "(EF_vstore " ++ nameOfChunk chunk ++ ")"
+  | .EF_malloc => "EF_malloc"
+  | .EF_free => "EF_free"
+  | .EF_memcpy sz al => "(EF_memcpy " ++ coqZ sz ++ " " ++ coqZ al ++ ")"
+  | .EF_annot kind text targs =>
+      "(EF_annot " ++ positive kind ++ " " ++ coqString text ++ " " ++
+        printList asttype targs ++ ")"
+  | .EF_annot_val kind text targ =>
+      "(EF_annot_val " ++ positive kind ++ " " ++ coqString text ++ " " ++
+        asttype targ ++ ")"
+  | .EF_debug kind text targs =>
+      "(EF_debug " ++ positive kind ++ " " ++ positive text ++ " " ++
+        printList asttype targs ++ ")"
+  | .EF_inline_asm text sg clobbers =>
+      "(EF_inline_asm " ++ coqString text ++ " " ++ signature sg ++ " " ++
+        printList coqString clobbers ++ ")"
+
+/-! ## Global values -/
+
+def initData : InitData → String
+  | .Init_int8 n => "Init_int8 " ++ coqint n
+  | .Init_int16 n => "Init_int16 " ++ coqint n
+  | .Init_int32 n => "Init_int32 " ++ coqint n
+  | .Init_int64 n => "Init_int64 " ++ coqint64 n
+  | .Init_float32 n => "Init_float32 " ++ coqsingle n
+  | .Init_float64 n => "Init_float64 " ++ coqfloat n
+  | .Init_space n => "Init_space " ++ coqZ n
+  | .Init_addrof id ofs => "Init_addrof " ++ positive id ++ " " ++ coqptrofs ofs
+
+def printVariable (atom : Ident → String) (printInfo : α → String)
+    (id : Ident) (v : Globvar α) : String :=
+  "Definition v" ++ ident atom id ++ " := {|\n" ++
+    "  gvar_info := " ++ printInfo v.gvar_info ++ ";\n" ++
+    "  gvar_init := " ++ printList initData v.gvar_init ++ ";\n" ++
+    "  gvar_readonly := " ++ toString v.gvar_readonly ++ ";\n" ++
+    "  gvar_volatile := " ++ toString v.gvar_volatile ++ "\n" ++
+    "|}.\n\n"
+
+def val : Val → String
+  | .Vundef => "Vundef"
+  | .Vint i => "(Vint " ++ coqint i ++ ")"
+  | .Vlong l => "(Vlong " ++ coqint64 l ++ ")"
+  | .Vfloat f => "(Vfloat " ++ coqfloat f ++ ")"
+  | .Vsingle f => "(Vsingle " ++ coqsingle f ++ ")"
+  | .Vptr b ofs => "(Vptr " ++ positive b ++ " " ++ coqptrofs ofs ++ ")"
+
+/-! ## Run metadata and identifier definitions -/
+
+structure GenInfo where
+  sourceFile : String
+  normalized : Option Bool := none
+  version : String := Version.version
+  buildNumber : String := Version.buildnr
+  tag : String := Version.tag
+  branch : String := Version.branch
+  arch : String := Configuration.defaultConfig.arch
+  model : String := Configuration.defaultConfig.model
+  abi : String := Configuration.defaultConfig.abi
+  bitsize : Nat := if Archi.ptr64 then 64 else 32
+  bigEndian : Bool := Archi.big_endian
+
+def printGenInfo (info : GenInfo) : String :=
+  "Module Info.\n" ++
+  "Definition version := " ++ coqString info.version ++ ".\n" ++
+  "Definition build_number := " ++ coqString info.buildNumber ++ ".\n" ++
+  "Definition build_tag := " ++ coqString info.tag ++ ".\n" ++
+  "Definition build_branch := " ++ coqString info.branch ++ ".\n" ++
+  "Definition arch := " ++ coqString info.arch ++ ".\n" ++
+  "Definition model := " ++ coqString info.model ++ ".\n" ++
+  "Definition abi := " ++ coqString info.abi ++ ".\n" ++
+  "Definition bitsize := " ++ toString info.bitsize ++ ".\n" ++
+  "Definition big_endian := " ++ toString info.bigEndian ++ ".\n" ++
+  "Definition source_file := " ++ coqString info.sourceFile ++ ".\n" ++
+  (match info.normalized with
+   | none => ""
+   | some b => "Definition normalized := " ++ toString b ++ ".\n") ++
+  "End Info.\n\n"
+
+def defineIdentifiers (atom : Ident → String) (ids : List (Ident × String)) : String :=
+  ids.map (fun (id, name) =>
+    match sanitize name with
+    | some safe =>
+        if atom id == name then
+          "Definition " ++ safe ++ " : ident := $\"" ++ name ++ "\".\n"
+        else
+          "Definition " ++ safe ++ " : ident := " ++ positive id ++ ".\n"
+    | none => "") |>.foldl (· ++ ·) ""
+
+end ExportBase
+end LCC
