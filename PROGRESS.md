@@ -1181,3 +1181,14 @@ debug state or unverified entry fabrication is introduced.
 The adapter compiles strictly, builds standalone, and passes an empty-program
 render smoke test. It is a new file only and leaves the active shared printer,
 frontend, driver, and `LCC.lean` files untouched.
+
+### Continuation checkpoint 50 (2026-09-07)
+
+`LCC.Debug.DebugToAsm` now composes the complete pure debug emission chain:
+`DebugInformation.State` → `Dwarfgen` (`runGnu`/`runDiab`) → `DwarfPrinter` →
+`PrintAsm`. It exposes `renderGnuProgram` and `renderDiabProgram` as
+`Except String String`, preserving generator failures for the eventual driver
+instead of inventing fallback debug data.
+
+The module compiles strictly and remains new-file-only relative to the active
+frontend, driver, and shared printer work.
