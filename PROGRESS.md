@@ -1589,3 +1589,19 @@ rounding kernel proves nonnegativity through right-shift/alignment and rules
 out the totalized NaN fallback for `binary_round_aux`, `binary_round`, and
 `binary_normalize`. Strict checks and focused builds pass for all owned
 modules; the concurrent frontend/elaboration/allocator files remain untouched.
+
+### Continuation checkpoint 95 (2026-09-07)
+
+The pure driver schedule now preserves command-line order across generated
+source artifacts and transformed linker arguments. A new `Driver.Plan` module
+provides the bounded IO executor: typed callbacks receive resolved paths,
+temporary files are allocated and cleaned up, and invalid stdout/temporary
+artifact flows are rejected before execution. Flocq now ports
+`relative_error_FLT_ex` and integrates it into the existing division/square
+root dependency chain. The lexer also exposes strict `ByteArray` UTF-8 entry
+points that reject malformed, truncated, overlong, surrogate, and
+out-of-range sequences before delegating valid text to the existing lexer.
+Temporary artifacts now carry stable source/phase identities, so multiple
+source files retain distinct object paths even though allocation still uses
+the `.i`/`.s`/`.o` suffixes. Strict checks pass for all owned modules;
+concurrent frontend/elaboration/allocator files remain untouched.

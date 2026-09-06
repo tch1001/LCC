@@ -31,12 +31,13 @@
     at the end).  Here both `error` and `fatal_error` stop the lexer and
     return `Except.error`.  Warnings are collected (see `run`) and
     otherwise ignored by `tokenize`.
-  - The input is a Lean `String`, i.e. a sequence of Unicode scalar
-    values, whereas ocamllex works on bytes.  The UTF-8 decoding done by
-    the OCaml `char` rule is therefore already done by whoever produced
-    the `String`; the "Invalid UTF8 encoding"/"Overlong UTF-8" paths of
-    `check_utf8` are unreachable (a `Char` is always a valid scalar value)
-    and are not ported.
+  - The existing String APIs accept a Lean `String`, i.e. a sequence of
+    Unicode scalar values, whereas ocamllex works on bytes.  The
+    ByteArray-oriented `runBytes`/`tokenizeBytes` APIs below provide the raw
+    input path: they strictly decode UTF-8 and reject malformed, overlong,
+    surrogate, and out-of-range sequences before delegating to the String
+    lexer.  Thus the old String API cannot itself expose invalid-byte errors,
+    while the byte API reports them as `LexError`.
   - `Cabs.loc` in Lean only carries `filename` and `lineno` (no `byteno`,
     no `ident`).
   - `char_code` is `Nat`, not `int64`: values of `\x` escapes are kept
@@ -890,6 +891,120 @@ def tokenize (filename : String) (text : String) : Except String (List PreToken)
   | .ok (toks, _) => .ok toks
   | .error e => .error (toString e)
 
+/-! ## Strict ByteArray entry points
+
+The compiler-facing input path is often a byte buffer rather than a Lean
+`String`.  `String.ofUTF8` is deliberately not used here: this decoder keeps
+the OCaml lexer boundary explicit and rejects every non-canonical UTF-8
+sequence before handing the resulting scalar string to the existing lexer.
+-/
+
+structure Utf8Error where
+  byteOffset : Nat
+  line : Nat
+  msg : String
+deriving Repr, DecidableEq
+
+def utf8Failure {α : Type} (byteOffset line : Nat) (msg : String) : Except Utf8Error α :=
+  .error { byteOffset, line, msg }
+
+def isUtf8Continuation (b : UInt8) : Bool :=
+  0x80 ≤ b.toNat && b.toNat ≤ 0xBF
+
+/-- Validate a decoded scalar and retain the reason when the encoding is not
+    canonical.  The lower bound catches overlong encodings; the other checks
+    are the Unicode scalar-value restrictions. -/
+def decodeUtf8Scalar (byteOffset line minimum value : Nat) : Except Utf8Error Char :=
+  if value < minimum then
+    utf8Failure byteOffset line "overlong UTF-8 encoding"
+  else if value ≥ 0xD800 && value ≤ 0xDFFF then
+    utf8Failure byteOffset line "UTF-8 encoding of a surrogate"
+  else if value > 0x10FFFF then
+    utf8Failure byteOffset line "UTF-8 code point out of range"
+  else
+    .ok (Char.ofNat value)
+
+/-- Consume exactly `count` continuation bytes.  The returned list is in
+    source order, and `byteOffset` points at the next byte to inspect. -/
+def takeUtf8Continuations (byteOffset line : Nat) : Nat → List UInt8 →
+    Except Utf8Error (List Nat × List UInt8)
+  | 0, rest => .ok ([], rest)
+  | _ + 1, [] => utf8Failure byteOffset line "truncated UTF-8 sequence"
+  | count + 1, b :: rest =>
+      if isUtf8Continuation b then
+        match takeUtf8Continuations (byteOffset + 1) line count rest with
+        | .ok (tail, rest') => .ok (b.toNat :: tail, rest')
+        | .error e => .error e
+      else
+        utf8Failure byteOffset line "malformed UTF-8 continuation byte"
+
+def decodeUtf8Bytes (bytes : List UInt8) : Except Utf8Error String :=
+  go (bytes.length + 1) bytes 0 1 []
+where
+  /-- Fuel decreases once per decoded scalar.  A valid scalar consumes at
+      least one byte, so the initial `length + 1` fuel is sufficient. -/
+  go : Nat → List UInt8 → Nat → Nat → List Char → Except Utf8Error String
+  | 0, _, byteOffset, line, _ =>
+      utf8Failure byteOffset line "internal UTF-8 decoder fuel exhausted"
+  | _ + 1, [], _, _, acc => .ok (String.ofList acc.reverse)
+  | fuel + 1, b :: rest, byteOffset, line, acc =>
+      let first := b.toNat
+      if first ≤ 0x7F then
+        let line' := if first == 0x0A then line + 1 else line
+        go fuel rest (byteOffset + 1) line' (Char.ofNat first :: acc)
+      else if first < 0xC0 then
+        utf8Failure byteOffset line "malformed UTF-8 sequence"
+      else if first ≤ 0xC1 then
+        match takeUtf8Continuations (byteOffset + 1) line 1 rest with
+        | .error e => .error e
+        | .ok _ => utf8Failure byteOffset line "overlong UTF-8 encoding"
+      else if first ≤ 0xDF then
+        match takeUtf8Continuations (byteOffset + 1) line 1 rest with
+        | .error e => .error e
+        | .ok ([c₁], rest') => do
+            let c ← decodeUtf8Scalar byteOffset line 0x80
+              ((first - 0xC0) * 0x40 + (c₁ - 0x80))
+            go fuel rest' (byteOffset + 2) line (c :: acc)
+        | .ok _ => utf8Failure byteOffset line "internal UTF-8 decoder error"
+      else if first ≤ 0xEF then
+        match takeUtf8Continuations (byteOffset + 1) line 2 rest with
+        | .error e => .error e
+        | .ok ([c₁, c₂], rest') => do
+            let c ← decodeUtf8Scalar byteOffset line 0x800
+              ((first - 0xE0) * 0x1000 + (c₁ - 0x80) * 0x40 + (c₂ - 0x80))
+            go fuel rest' (byteOffset + 3) line (c :: acc)
+        | .ok _ => utf8Failure byteOffset line "internal UTF-8 decoder error"
+      else if first ≤ 0xF4 then
+        match takeUtf8Continuations (byteOffset + 1) line 3 rest with
+        | .error e => .error e
+        | .ok ([c₁, c₂, c₃], rest') => do
+            let c ← decodeUtf8Scalar byteOffset line 0x10000
+              ((first - 0xF0) * 0x40000 + (c₁ - 0x80) * 0x1000 +
+                (c₂ - 0x80) * 0x40 + (c₃ - 0x80))
+            go fuel rest' (byteOffset + 4) line (c :: acc)
+        | .ok _ => utf8Failure byteOffset line "internal UTF-8 decoder error"
+      else
+        utf8Failure byteOffset line "UTF-8 code point out of range"
+
+def utf8ErrorToLexError (filename : String) (e : Utf8Error) : LexError :=
+  { loc := { filename, lineno := e.line },
+    msg := s!"{e.msg} at byte offset {e.byteOffset}" }
+
+/-- Structured lexer entry point for raw UTF-8 bytes.  Successful decoding is
+    delegated to `run`, so tokenization and the existing String API stay in
+    one implementation. -/
+def runBytes (cfg : Config) (filename : String) (bytes : ByteArray) :
+    Except LexError (List PreToken × List Warning) :=
+  match decodeUtf8Bytes bytes.toList with
+  | .ok text => run cfg filename text
+  | .error e => .error (utf8ErrorToLexError filename e)
+
+/-- String-rendering ByteArray counterpart of `tokenize`. -/
+def tokenizeBytes (filename : String) (bytes : ByteArray) : Except String (List PreToken) :=
+  match runBytes {} filename bytes with
+  | .ok (toks, _) => .ok toks
+  | .error e => .error (toString e)
+
 /-! ## String literal concatenation (OCaml `tokens_stream`/`doConcat`)
 
 In CompCert, adjacent string literals are *not* merged by the lexer rules
@@ -1200,6 +1315,21 @@ private def warns (text : String) : Except LexError (List Warning) := (run {} "t
 -- Diab configuration: `__extension__` is not ignored (it is an identifier).
 #guard (run { ignoreExtension := false } "t" "__extension__").map (·.1) =
   .ok [.name "__extension__" (L 1), T (.EOF ())]
+
+-- Raw UTF-8 bytes use the same lexer after strict decoding.
+#guard (runBytes {} "t" ([0x22, 0xC3, 0xA9, 0x22] : List UInt8).toByteArray).isOk = true
+#guard tokenizeBytes "t" ([0x69, 0x6E, 0x74, 0x20, 0x78, 0x3B] : List UInt8).toByteArray =
+  tokenize "t" "int x;"
+#guard runBytes {} "t" ([0xE2, 0x28, 0xA1] : List UInt8).toByteArray =
+  .error { loc := L 1, msg := "malformed UTF-8 continuation byte at byte offset 1" }
+#guard runBytes {} "t" ([0xC0, 0x80] : List UInt8).toByteArray =
+  .error { loc := L 1, msg := "overlong UTF-8 encoding at byte offset 0" }
+#guard runBytes {} "t" ([0xED, 0xA0, 0x80] : List UInt8).toByteArray =
+  .error { loc := L 1, msg := "UTF-8 encoding of a surrogate at byte offset 0" }
+#guard runBytes {} "t" ([0xF4, 0x90, 0x80, 0x80] : List UInt8).toByteArray =
+  .error { loc := L 1, msg := "UTF-8 code point out of range at byte offset 0" }
+#guard runBytes {} "t" ([0x0A, 0xE2, 0x82] : List UInt8).toByteArray =
+  .error { loc := L 2, msg := "truncated UTF-8 sequence at byte offset 3" }
 
 -- Kernel-checked examples.
 example : tk "int x;" =

@@ -11,6 +11,9 @@ add `import LCC.Cparser.Lexer` after `import LCC.Cparser.Parser`.
 namespace LCC.Cparser.Lexer
 def tokenize (filename text : String) : Except String (List PreToken)
 def run (cfg : Config) (filename text : String) : Except LexError (List PreToken × List Warning)
+def tokenizeBytes (filename : String) (bytes : ByteArray) : Except String (List PreToken)
+def runBytes (cfg : Config) (filename : String) (bytes : ByteArray) :
+  Except LexError (List PreToken × List Warning)
 def concatStringLiterals : List Parser.token → Except LexError (List Parser.token)
 ```
 
@@ -20,6 +23,12 @@ def concatStringLiterals : List Parser.token → Except LexError (List Parser.to
 - `Config` holds the two machine-dependent parameters the `.mll` reads from
   `Cutil`/`Configuration`: `wcharSize` (4; 2 on Windows — decides `L"..."`
   encoding) and `ignoreExtension` (`__extension__` skipped unless `diab`).
+- `runBytes`/`tokenizeBytes` accept raw UTF-8 in a `ByteArray`.  A structural,
+  fuel-bounded decoder rejects malformed continuation bytes, truncated
+  sequences, overlong encodings, surrogate code points, and values above
+  `U+10FFFF` as `LexError`; valid input is then delegated to `run`/`tokenize`.
+  The error location retains the decoded line and the message includes the
+  byte offset.  The existing `String` APIs are unchanged.
 
 ## What is ported (OCaml name → Lean name)
 
@@ -55,10 +64,11 @@ is an integer, `0e5` a float, `123abc`/`1..2`/`42lL` are errors).
   and keeps lexing (returning a dummy token); here both `error` and
   `fatal_error` stop with `Except.error`.  Warnings are collected in
   order by `run` (dropped by `tokenize`).
-- **Input is a `String`** (Unicode scalars), not bytes: the UTF-8 decoding
-  of the `char` rule is already done; the `Invalid UTF8 encoding` /
-  `Overlong UTF-8` warnings are unreachable and not ported (the
-  surrogate/out-of-range check of `check_utf8` is kept).
+- **String and byte entry points.**  The original `tokenize`/`run` APIs still
+  accept a `String` of Unicode scalars, so their invalid-byte paths remain
+  unreachable.  `tokenizeBytes`/`runBytes` provide the byte-oriented path and
+  reject malformed, overlong, surrogate, and out-of-range UTF-8 before
+  delegating to those APIs.
 - `Cabs.loc` has only `filename`/`lineno` (no `byteno`/`ident`).
 - `char_code = Nat`: `\x` escape values stay unsigned (OCaml `Int64`
   would wrap past 2^63); values ≥ 2^64 are the OCaml "overflow" error.
@@ -73,7 +83,7 @@ is an integer, `0e5` a float, `123abc`/`1..2`/`42lL` are errors).
 
 ## Tests
 
-`section Tests` at the end of the file: 37 `#guard`s (compiled) and two
+`section Tests` at the end of the file: 44 `#guard`s (compiled) and two
 `example … := by decide` (kernel).  Covered: keywords/GCC keywords/
 `__extension__` (both configs), all punctuators incl. digraphs and
 longest match, identifiers with `$` (+ warning; lone `$` error),
@@ -87,7 +97,9 @@ and line counting, `# n "file"` markers, `#pragma` text (leading
 whitespace stripped, trailing kept — matches `ccomp`), unrecognized `#`
 lines (warning), `#` outside line start, EOF inside `#` line, reserved
 keywords, the rendered `tokenize` error, and `concatStringLiterals`
-(encoding combination, empty-tail rule, mixed-encoding error).
+(encoding combination, empty-tail rule, mixed-encoding error), and strict
+`ByteArray` UTF-8 decoding (valid input, malformed continuation, overlong,
+surrogate, out-of-range, and truncated sequences).
 
 ## Gotchas found while finishing the port
 

@@ -33,18 +33,20 @@
     the handler as an argument and transport the SF-level result through
     `B2R_SF2B` (BSN.lean) and the three `SF2B` transport lemmas proved here
     (Coq `is_finite_SF2B`, `Bsign_SF2B`, `B2SF_SF2B`).
-  - **`relative_error_FLT_ex` (Prop/Relative.v) is not ported.**  Coq uses it
-    in `Bsqrt_correct_aux` to show the rounded square root does not overflow.
-    We instead bound `round (sqrt x) ≤ bpow k` with `k = mag (sqrt x) =
-    (Zdigits mx + ex + 1) / 2` (`mag_sqrt_F2R`), which is in the format
-    (`generic_format_bpow`) and satisfies `k < emax` because `bounded`
-    gives `Zdigits mx + ex ≤ emax` and `emax ≥ 2`.
+  - **`relative_error_FLT_ex` (Prop/Relative.v) is ported in
+    `Reals/Relative.lean`.**  `Bsqrt_correct_aux` retains the direct
+    `round (sqrt x) ≤ bpow k` argument because it gives the exact no-overflow
+    bound needed there, with `k = mag (sqrt x) = (Zdigits mx + ex + 1) / 2`
+    (`mag_sqrt_F2R`), which is in the format (`generic_format_bpow`) and
+    satisfies `k < emax` because `bounded` gives `Zdigits mx + ex ≤ emax`
+    and `emax ≥ 2`.
   - `xorb` is `Bool.xor` (as in the kernel's `SFdiv`).
 -/
 
 import LCC.Flocq.Reals.BSN
 import LCC.Flocq.Reals.CalcDiv
 import LCC.Flocq.Reals.CalcSqrt
+import LCC.Flocq.Reals.Relative
 
 namespace LCC.Flocq
 
@@ -355,8 +357,8 @@ theorem SFsqrt_core_binary_eq (prec emax : Nat) (m e : Int) :
 /-- Coq `BinarySingleNaN.Bsqrt_correct_aux` (l.2355), equation-passing style
     for Coq's `let '(mz, ez, lz) := SFsqrt_core_binary … in`.
     Adaptation: the no-overflow bound is proved via `mag_sqrt_F2R` +
-    `round_le_generic` on `bpow ((Zdigits mx + ex + 1) / 2)` instead of
-    Coq's `relative_error_FLT_ex` (Prop/Relative.v, not ported). -/
+    `round_le_generic` on `bpow ((Zdigits mx + ex + 1) / 2)`; the now-ported
+    `relative_error_FLT_ex` is stronger than the local bound needed here. -/
 theorem Bsqrt_correct_aux (prec emax : Nat) [PrecGt0 prec] [PrecLtEmax prec emax]
     (m : Mode) (mx : Pos) (ex : Int) (Hx : bounded prec emax mx ex = true)
     (mz ez : Int) (lz : Location)

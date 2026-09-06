@@ -46,6 +46,14 @@ structure InputAction : Type where
   filename : String
   deriving Repr, DecidableEq, Inhabited
 
+/-- Command-line order of source inputs and deferred linker arguments.  The
+    original OCaml driver stores both in one action list; keeping this small
+    sum type lets the pure plan retain that observable ordering. -/
+inductive OrderedInput : Type where
+  | source (input : InputAction)
+  | linker (argument : String)
+  deriving Repr, DecidableEq, Inhabited
+
 inductive InterpreterMode : Type where
   | First
   | Random
@@ -56,6 +64,7 @@ structure State : Type where
   common : CommonOptions.State := {}
   linker : Driveraux.ActionState := {}
   pending : List InputAction := []
+  inputOrder : List OrderedInput := []
   numSourceFiles : Nat := 0
   numInputFiles : Nat := 0
   helpRequested : Bool := false
@@ -114,9 +123,20 @@ private def liftAssemblerSpec (spec : List (pattern × action Assembler.State)) 
     List (pattern × action State) :=
   spec.map fun (p, a) => (p, liftAssemblerAction a)
 
+private def updateLinkerWithOrder (before after : Driveraux.ActionState)
+    (s : State) : State :=
+  let added :=
+    if before.actions.length ≤ after.actions.length then
+      let count := after.actions.length - before.actions.length
+      (after.actions.take count).reverse.map
+        (fun action => .linker (action.transform action.argument))
+    else
+      []
+  { s with linker := after, inputOrder := added.reverse ++ s.inputOrder }
+
 private def updateLinker (f : Driveraux.ActionState → Driveraux.ActionState)
     (s : State) : State :=
-  { s with linker := f s.linker }
+  updateLinkerWithOrder s.linker (f s.linker) s
 
 private def liftLinkerAction : action Driveraux.ActionState → action State
   | .Set f => .Set (updateLinker f)
@@ -263,12 +283,14 @@ private def setMain (name : String) (s : State) :=
 private def pushInput (kind : InputKind) (filename : String) (s : State) : State :=
   { s with
     pending := { kind, filename } :: s.pending
+    inputOrder := .source { kind, filename } :: s.inputOrder
     numSourceFiles := s.numSourceFiles + 1
     numInputFiles := s.numInputFiles + 1 }
 
 private def pushLinkerInput (filename : String) (s : State) : State :=
   { s with
     linker := Driveraux.push_linker_arg filename s.linker
+    inputOrder := .linker filename :: s.inputOrder
     numInputFiles := s.numInputFiles + 1 }
 
 private def pushSdumpFolder (folder : String) (s : State) : State :=
@@ -283,7 +305,8 @@ private def addToolchainOption (value : String) (s : State) : State :=
             prepro_options := value :: "-t" :: s.common.flags.prepro_options
             assembler_options := value :: "-t" :: s.common.flags.assembler_options } }
     linker := Driveraux.push_linker_arg value
-      (Driveraux.push_linker_arg "-t" s.linker) }
+      (Driveraux.push_linker_arg "-t" s.linker)
+    inputOrder := .linker value :: .linker "-t" :: s.inputOrder }
 
 private def targetActions (config : Configuration.Config) : List (pattern × action State) :=
   if config.gnuToolchain then []
@@ -425,6 +448,12 @@ def planned_inputs (s : State) : List InputAction := s.pending.reverse
 
 def linker_arguments (s : State) : List String := Driveraux.perform_actions s.linker
 
+private def planned_order (s : State) : List OrderedInput :=
+  if s.inputOrder.isEmpty then
+    (planned_inputs s).map .source ++ (linker_arguments s).map .linker
+  else
+    s.inputOrder.reverse
+
 /-! ## Explicit compilation schedule
 
 CompCert's driver executes source actions while parsing the command line, then
@@ -434,12 +463,13 @@ we expose the same schedule as a typed pure plan.  The eventual runtime owns
 the filesystem and process steps; the compiler frontend supplies the
 `compileC` callback at the `Cabs → Csyntax` boundary. -/
 
-/-- A file produced by a planned phase.  Temporary files retain their suffix
-    so the runtime can allocate them with `Driveraux.tmp_file`. -/
+/-- A file produced by a planned phase.  Temporary files carry a stable plan
+    identity as well as their suffix, so two source files cannot alias one
+    another.  The suffix is retained for `Driveraux.tmp_file`. -/
 inductive Artifact : Type where
   | stdout
   | named (path : String)
-  | temporary (suffix : String)
+  | temporary (identity : Nat) (suffix : String)
   deriving Repr, DecidableEq, Inhabited
 
 /-- A linker input is either a generated artifact or an explicit command-line
@@ -467,33 +497,41 @@ structure CompilationPlan : Type where
 private def outputArtifact (path : String) : Artifact :=
   if path == "-" then .stdout else .named path
 
-private def objectArtifact (s : State) (source : String) : Artifact :=
+private def temporaryIdentity (sourceIndex phase : Nat) : Nat :=
+  sourceIndex * 3 + phase
+
+private def temporaryArtifact (sourceIndex phase : Nat) (suffix : String) : Artifact :=
+  .temporary (temporaryIdentity sourceIndex phase) suffix
+
+private def objectArtifact (s : State) (source : String) (sourceIndex : Nat) : Artifact :=
   match object_filename s source with
   | .named filename => .named filename
-  | .temporary => .temporary ".o"
+  | .temporary => temporaryArtifact sourceIndex 2 ".o"
 
-private def preprocessedArtifact (s : State) (source : String) : Artifact :=
+private def preprocessedArtifact (s : State) (source : String) (sourceIndex : Nat) : Artifact :=
   if s.common.flags.option_dprepro then
     .named (Driveraux.output_filename s.common.flags false source ".i")
   else
-    .temporary ".i"
+    temporaryArtifact sourceIndex 0 ".i"
 
-private def compileObjectPlan (s : State) (source : String) (input : Artifact) :
+private def compileObjectPlan (s : State) (source : String) (sourceIndex : Nat)
+    (input : Artifact) :
     List PlanAction × Artifact :=
   let asm :=
     if s.common.flags.option_dasm then
       .named (Driveraux.output_filename s.common.flags false source ".s")
     else
-      .temporary ".s"
-  let obj := objectArtifact s source
+      temporaryArtifact sourceIndex 1 ".s"
+  let obj := objectArtifact s source sourceIndex
   ([.compileC source input asm, .assemble asm obj], obj)
 
-private def planC (s : State) (source : String) : List PlanAction × Option Artifact :=
+private def planC (s : State) (source : String) (sourceIndex : Nat) :
+    List PlanAction × Option Artifact :=
   if s.common.flags.option_E then
     ([.preprocess source
         (outputArtifact (Driveraux.output_filename_default s.common.flags "-"))], none)
   else
-    let pre := preprocessedArtifact s source
+    let pre := preprocessedArtifact s source sourceIndex
     let prep := .preprocess source pre
     if s.common.flags.option_interp then
       ([prep, .interpret source pre], none)
@@ -501,10 +539,10 @@ private def planC (s : State) (source : String) : List PlanAction × Option Arti
       let asm := .named (Driveraux.output_filename s.common.flags true source ".s")
       ([prep, .compileC source pre asm], none)
     else
-      let (rest, obj) := compileObjectPlan s source pre
+      let (rest, obj) := compileObjectPlan s source sourceIndex pre
       (prep :: rest, some obj)
 
-private def planPreprocessedC (s : State) (source : String) :
+private def planPreprocessedC (s : State) (source : String) (sourceIndex : Nat) :
     List PlanAction × Option Artifact :=
   let input := .named source
   if s.common.flags.option_interp then
@@ -513,21 +551,22 @@ private def planPreprocessedC (s : State) (source : String) :
     let asm := .named (Driveraux.output_filename s.common.flags true source ".s")
     ([.compileC source input asm], none)
   else
-    let (actions, obj) := compileObjectPlan s source input
+    let (actions, obj) := compileObjectPlan s source sourceIndex input
     (actions, some obj)
 
-private def planAssembly (s : State) (source : String) : List PlanAction × Option Artifact :=
-  let obj := objectArtifact s source
+private def planAssembly (s : State) (source : String) (sourceIndex : Nat) :
+    List PlanAction × Option Artifact :=
+  let obj := objectArtifact s source sourceIndex
   ([.assemble (.named source) obj], some obj)
 
-private def planPreprocessedAssembly (s : State) (source : String) :
+private def planPreprocessedAssembly (s : State) (source : String) (sourceIndex : Nat) :
     List PlanAction × Option Artifact :=
   if s.common.flags.option_E then
     ([.preprocess source
         (outputArtifact (Driveraux.output_filename_default s.common.flags "-"))], none)
   else
-    let pre := .temporary ".s"
-    let obj := objectArtifact s source
+    let pre := temporaryArtifact sourceIndex 0 ".s"
+    let obj := objectArtifact s source sourceIndex
     ([.preprocess source pre, .assemble pre obj], some obj)
 
 private def planHeader (s : State) (source : String) : Except CmdError (List PlanAction × Option Artifact) :=
@@ -537,13 +576,13 @@ private def planHeader (s : State) (source : String) : Except CmdError (List Pla
   else
     .error (.invalid s!"input file {source} ignored (not in -E mode)")
 
-private def planInput (s : State) (input : InputAction) :
+private def planInput (s : State) (input : InputAction) (sourceIndex : Nat) :
     Except CmdError (List PlanAction × Option Artifact) :=
   match input.kind with
-  | .c => .ok (planC s input.filename)
-  | .preprocessedC => .ok (planPreprocessedC s input.filename)
-  | .asm => .ok (planAssembly s input.filename)
-  | .preprocessedAsm => .ok (planPreprocessedAssembly s input.filename)
+  | .c => .ok (planC s input.filename sourceIndex)
+  | .preprocessedC => .ok (planPreprocessedC s input.filename sourceIndex)
+  | .asm => .ok (planAssembly s input.filename sourceIndex)
+  | .preprocessedAsm => .ok (planPreprocessedAssembly s input.filename sourceIndex)
   | .header => planHeader s input.filename
 
 /-- Construct the pure phase schedule for a validated command line. -/
@@ -563,17 +602,22 @@ def validate (s : State) : Except CmdError State :=
 /-- Construct the pure phase schedule for a validated command line. -/
 def compilation_plan (s : State) : Except CmdError CompilationPlan := do
   let s ← validate s
-  let (phaseActions, outputs) ←
-    (planned_inputs s).foldlM
-      (fun (acc : List PlanAction × List Artifact) input => do
-        let (actions, output) ← planInput s input
-        let outputs := match output with
-          | some artifact => acc.2 ++ [artifact]
-          | none => acc.2
-        pure (acc.1 ++ actions, outputs))
-      ([], [])
-  let linkInputs := outputs.map LinkInput.artifact ++
-    (linker_arguments s).map LinkInput.argument
+  let (phaseActions, outputs, linkInputs, _) ←
+    (planned_order s).foldlM
+      (fun (acc : List PlanAction × List Artifact × List LinkInput × Nat) event => do
+        let (actionsSoFar, outputsSoFar, linkInputsSoFar, sourceIndex) := acc
+        match event with
+        | .linker argument =>
+          pure (actionsSoFar, outputsSoFar, linkInputsSoFar ++ [.argument argument], sourceIndex)
+        | .source input =>
+          let (actions, output) ← planInput s input sourceIndex
+          let (newOutputs, newLinkInputs) := match output with
+            | some artifact =>
+              ([artifact], [.artifact artifact])
+            | none => ([], [])
+          pure (actionsSoFar ++ actions, outputsSoFar ++ newOutputs,
+            linkInputsSoFar ++ newLinkInputs, sourceIndex + 1))
+      ([], [], [], 0)
   let linkActions :=
     if nolink s.common.flags || linkInputs.isEmpty then []
     else [.link (.named (Driveraux.output_filename_default s.common.flags "a.out")) linkInputs]
@@ -620,6 +664,24 @@ private def parsed : State :=
 #guard match parse ["ccomp", "unit.c"] with
   | .ok state => match compilation_plan state with
       | .ok plan => plan.actions.length == 4
+      | .error _ => false
+  | .error _ => false
+#guard match parse ["ccomp", "one.c", "lib.o", "-lfoo", "two.c"] with
+  | .ok state => match compilation_plan state with
+      | .ok plan =>
+        plan.sourceOutputs == [.temporary 2 ".o", .temporary 5 ".o"] &&
+        plan.actions ==
+          [ .preprocess "one.c" (.temporary 0 ".i")
+          , .compileC "one.c" (.temporary 0 ".i") (.temporary 1 ".s")
+          , .assemble (.temporary 1 ".s") (.temporary 2 ".o")
+          , .preprocess "two.c" (.temporary 3 ".i")
+          , .compileC "two.c" (.temporary 3 ".i") (.temporary 4 ".s")
+          , .assemble (.temporary 4 ".s") (.temporary 5 ".o")
+          , .link (.named "a.out")
+              [ .artifact (.temporary 2 ".o")
+              , .argument "lib.o"
+              , .argument "-lfoo"
+              , .artifact (.temporary 5 ".o") ] ]
       | .error _ => false
   | .error _ => false
 #guard match parse ["ccomp", "-g2", "unit.c"] with

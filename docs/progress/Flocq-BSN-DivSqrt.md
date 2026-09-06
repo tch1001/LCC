@@ -25,7 +25,14 @@ import LCC.Flocq.Reals.BSN_DivSqrt
 The file imports `LCC.Flocq.Reals.BSN`, `LCC.Flocq.Reals.CalcDiv` and
 `LCC.Flocq.Reals.CalcSqrt` (BSN.lean itself only imports CalcRound).
 Coq source of truth: `/home/degen2/lcc/flocq/IEEE754/BinarySingleNaN.v`.
-**No existing file was edited.**
+The existing `BSN_DivSqrt.lean` header/import was updated when the relative
+error helper was integrated.
+
+The previously missing `Prop/Relative.v` helper
+`relative_error_FLT_ex` is now available as
+`LCC.Flocq.Reals.Relative.relative_error_FLT_ex`; `BSN_DivSqrt` imports that
+module while retaining its sharper direct no-overflow bound in
+`Bsqrt_correct_aux`.
 
 ## 1. What is proved (file order)
 
