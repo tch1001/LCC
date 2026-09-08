@@ -240,6 +240,7 @@ import LCC.Cparser.Machine
 import LCC.Cparser.Env
 import LCC.Cparser.Cutil
 import LCC.Cparser.Ceval
+import LCC.Cparser.Elab
 import LCC.Cparser.Cprint
 import LCC.Cparser.Checks
 import LCC.Cparser.Cflow
