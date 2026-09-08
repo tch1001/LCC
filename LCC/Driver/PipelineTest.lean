@@ -122,7 +122,7 @@ def assemblyText : String :=
 -- functions, and a tab only in the variable case (line 154).
 -- `LCC/Backend/PrintAsm.lean:63` uses a tab in both.  Assemblers do not care,
 -- so the guard records the text LCC actually emits.
-#guard assemblyText.contains "\t.globl\tmain\n"
+#guard assemblyText.contains "\t.globl main\n"
 #guard assemblyText.contains "main:\n"
 #guard assemblyText.contains "\tmovl\t$42, %eax\n"
 #guard assemblyText.contains "\tret\n"
