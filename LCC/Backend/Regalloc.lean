@@ -32,7 +32,11 @@
     `IRC.graph`); `find_coloring` runs it and returns the pure colouring.
   - `max_age`/`max_num_eqs` (global refs, set per spilling round) are
     parameters of `spill_instr`/`spill_block`.
-  - `make_parmove`'s arrays and `status` live in a small `StateM`.
+  - `make_parmove`'s arrays (`src`, `status`) and its reversed `code`
+    accumulator live in a small record (`ParmoveState`) threaded through
+    the pure functions `Parmove.move_one`/`Parmove.move_loop`.
+  - The `Bad_LTL` and `Timeout` exceptions become `Errors.Error` messages
+    (`Regalloc.Bad_LTL`, `Regalloc.Timeout`), raised through `RM`.
   - Tracing (`option_dalloctrace`, `PrintXTL`) is dropped; the
     `assert false`/`printf` paths of `tospill_instr` are silent (a bad
     allocation surfaces as `Bad_LTL` or is rejected by the validator).
@@ -788,7 +792,600 @@ def find_coloring (f : xfunction) (liveness : PMap.t VSet) : var → loc :=
 
 end Interferences
 
--- TODO(regalloc-next): spilling, XTL → LTL, regalloc entry
+/-! ## Determination of variables that need spill code insertion -/
+
+/-- `Regalloc.is_reg`. -/
+def is_reg (alloc : var → loc) (v : var) : Bool :=
+  match alloc v with
+  | .R _ => true
+  | .S _ _ _ => false
+
+/-- `Regalloc.add_tospill`. -/
+def add_tospill (alloc : var → loc) (v : var) (ts : VSet) : VSet :=
+  match alloc v with
+  | .R _ => ts
+  | .S _ _ _ => VSet.add v ts
+
+/-- `Regalloc.addlist_tospill` (`List.fold_right`). -/
+def addlist_tospill (alloc : var → loc) (vl : List var) (ts : VSet) : VSet :=
+  vl.foldr (add_tospill alloc) ts
+
+/-- `Regalloc.addros_tospill`. -/
+def addros_tospill (alloc : var → loc) (ros : Sum var Ident) (ts : VSet) : VSet :=
+  match ros with
+  | .inl v => add_tospill alloc v ts
+  | .inr _ => ts
+
+/-- `Regalloc.tospill_instr`.  The `Xreload`/`Xspill` cases print an error
+    message and `assert false` in the OCaml when the destination (resp. the
+    source) was spilled; as announced in the header, such paths are silent
+    here — a bad allocation shows up later as `Bad_LTL` or is rejected by the
+    validator. -/
+def tospill_instr (alloc : var → loc) (instr : Instruction) (ts : VSet) : VSet :=
+  match instr with
+  | .Xmove src dst =>
+      if is_reg alloc src || is_reg alloc dst || alloc src == alloc dst
+      then ts
+      else VSet.add src (VSet.add dst ts)
+  | .Xreload _ _ => ts            -- assert (is_reg alloc dst)
+  | .Xspill _ _ => ts             -- assert (is_reg alloc src)
+  | .Xparmove _ _ _ _ => ts       -- assert (is_reg alloc itmp && is_reg alloc ftmp)
+  | .Xop _ args res =>
+      addlist_tospill alloc args (add_tospill alloc res ts)
+  | .Xload _ _ args dst =>
+      addlist_tospill alloc args (add_tospill alloc dst ts)
+  | .Xstore _ _ args src =>
+      addlist_tospill alloc args (add_tospill alloc src ts)
+  | .Xcall _ vos _ _ => addros_tospill alloc vos ts
+  | .Xtailcall _ vos _ => addros_tospill alloc vos ts
+  | .Xbuiltin (.EF_annot _ _ _) _ _ => ts
+  | .Xbuiltin (.EF_debug _ _ _) _ _ => ts
+  | .Xbuiltin _ args res =>
+      addlist_tospill alloc (params_of_builtin_args args)
+        (addlist_tospill alloc (params_of_builtin_res res) ts)
+  | .Xbranch _ => ts
+  | .Xcond _ args _ _ => addlist_tospill alloc args ts
+  | .Xjumptable arg _ => add_tospill alloc arg ts
+  | .Xreturn _ => ts
+
+/-- `Regalloc.tospill_block`. -/
+def tospill_block (alloc : var → loc) : block → VSet → VSet
+  | [], ts => ts
+  | instr :: blk', ts => tospill_block alloc blk' (tospill_instr alloc instr ts)
+
+/-- `Regalloc.tospill_function`. -/
+def tospill_function (f : xfunction) (alloc : var → loc) : VSet :=
+  PTree.fold1 (fun ts blk => tospill_block alloc blk ts) f.fn_code VSet.empty
+
+/-! ## Spilling
+
+  We follow a semi-naive spilling strategy.  By default, we spill at every
+  definition of a variable that could not be allocated a register, and we
+  reload before every use.  However, we also maintain a list of equations of
+  the form `spilled-var = temp` that keep track of variables that were
+  recently spilled or reloaded.  Based on these equations, we can avoid
+  reloading a spilled variable if its value is still available in a
+  temporary register. -/
+
+/-- The equations `(spilled variable, temporary, date)` threaded through
+    `spill_block`. -/
+abbrev Eqs := List (var × var × Nat)
+
+/-- `Regalloc.find_reg_containing`. -/
+def find_reg_containing (v : var) : Eqs → Option var
+  | [] => none
+  | (v', t, _) :: eqs => if v' = v then some t else find_reg_containing v eqs
+
+/-- `Regalloc.add`. -/
+def add (v t : var) (eqs : Eqs) : Eqs := (v, t, 0) :: eqs
+
+/-- `Regalloc.kill`. -/
+def kill (x : var) (eqs : Eqs) : Eqs :=
+  eqs.filter (fun (v, t, _) => !(v == x) && !(t == x))
+
+/-- `Regalloc.reload_var`. -/
+def reload_var (tospill : VSet) (eqs : Eqs) (v : var) :
+    TempM (var × List Instruction × Eqs) := do
+  if !VSet.mem v tospill then
+    return (v, [], eqs)
+  else
+    match find_reg_containing v eqs with
+    | some t =>
+        -- reusing the temporary `t` for `v`
+        return (t, [], eqs)
+    | none =>
+        let t ← new_temp (typeof v)
+        return (t, [.Xreload v t], add v t eqs)
+
+/-- `Regalloc.reload_vars`. -/
+def reload_vars (tospill : VSet) (eqs : Eqs) :
+    List var → TempM (List var × List Instruction × Eqs)
+  | [] => return ([], [], eqs)
+  | v1 :: vs => do
+      let (t1, c1, eqs1) ← reload_var tospill eqs v1
+      let (ts, cs, eqs2) ← reload_vars tospill eqs1 vs
+      return (t1 :: ts, c1 ++ cs, eqs2)
+
+/-- `Regalloc.reload_arg`. -/
+def reload_arg (tospill : VSet) (eqs : Eqs) :
+    BuiltinArg var → TempM (BuiltinArg var × List Instruction × Eqs)
+  | .BA v => do
+      let (t, c1, eqs1) ← reload_var tospill eqs v
+      return (.BA t, c1, eqs1)
+  | .BA_splitlong hi lo => do
+      let (hi', c1, eqs1) ← reload_arg tospill eqs hi
+      let (lo', c2, eqs2) ← reload_arg tospill eqs1 lo
+      return (.BA_splitlong hi' lo', c1 ++ c2, eqs2)
+  | .BA_addptr a1 a2 => do
+      let (a1', c1, eqs1) ← reload_arg tospill eqs a1
+      let (a2', c2, eqs2) ← reload_arg tospill eqs1 a2
+      return (.BA_addptr a1' a2', c1 ++ c2, eqs2)
+  | a => return (a, [], eqs)
+
+/-- `Regalloc.reload_args`. -/
+def reload_args (tospill : VSet) (eqs : Eqs) :
+    List (BuiltinArg var) → TempM (List (BuiltinArg var) × List Instruction × Eqs)
+  | [] => return ([], [], eqs)
+  | a1 :: al => do
+      let (t1, c1, eqs1) ← reload_arg tospill eqs a1
+      let (tl, cl, eqs2) ← reload_args tospill eqs1 al
+      return (t1 :: tl, c1 ++ cl, eqs2)
+
+/-- `Regalloc.save_var`. -/
+def save_var (tospill : VSet) (eqs : Eqs) (v : var) :
+    TempM (var × List Instruction × Eqs) := do
+  if !VSet.mem v tospill then
+    return (v, [], kill v eqs)
+  else
+    let t ← new_temp (typeof v)
+    return (t, [.Xspill t v], add v t (kill v eqs))
+
+/-- `Regalloc.save_res`. -/
+def save_res (tospill : VSet) (eqs : Eqs) :
+    BuiltinRes var → TempM (BuiltinRes var × List Instruction × Eqs)
+  | .BR v => do
+      let (t, c1, eqs1) ← save_var tospill eqs v
+      return (.BR t, c1, eqs1)
+  | .BR_none => return (.BR_none, [], eqs)
+  | .BR_splitlong hi lo => do
+      let (hi', c1, eqs1) ← save_res tospill eqs hi
+      let (lo', c2, eqs2) ← save_res tospill eqs1 lo
+      return (.BR_splitlong hi' lo', c1 ++ c2, eqs2)
+
+/-- `Regalloc.trim`: trimming equations when we have too many or when they
+    are too old.  The goal is to limit the live range of unspillable
+    temporaries.  By setting `max_age` to zero, we can effectively
+    deactivate the reuse strategy and fall back to a naive "reload at every
+    use" strategy.  The OCaml globals `max_age`/`max_num_eqs` are parameters
+    here (`max_num_eqs` is the initial `count`). -/
+def trim (max_age : Nat) : Nat → Eqs → Eqs
+  | 0, _ => []
+  | _, [] => []
+  | count + 1, (v, t, date) :: eqs' =>
+      if date ≤ max_age
+      then (v, t, date + 1) :: trim max_age count eqs'
+      else []
+
+/-- `Regalloc.spill_instr`: insertion of spill and reload instructions.
+    The `Xreload`/`Xspill` cases are `assert false` in the OCaml (the input
+    of a spilling round never contains them); they are the identity here. -/
+def spill_instr (max_age max_num_eqs : Nat) (tospill : VSet) (eqs0 : Eqs)
+    (instr : Instruction) : TempM (List Instruction × Eqs) := do
+  let eqs := trim max_age max_num_eqs eqs0
+  match instr with
+  | .Xmove src dst =>
+      if VSet.mem src tospill && VSet.mem dst tospill then
+        let (src', c1, eqs1) ← reload_var tospill eqs src
+        return (c1 ++ [.Xspill src' dst], add dst src' (kill dst eqs1))
+      else
+        return ([instr], kill dst eqs)
+  | .Xreload _ _ => return ([instr], eqs)   -- assert false
+  | .Xspill _ _ => return ([instr], eqs)    -- assert false
+  | .Xparmove _ dsts _ _ =>
+      return ([instr], dsts.foldr kill eqs)
+  | .Xop op args res =>
+      match is_two_address op args with
+      | none => do
+          let (args', c1, eqs1) ← reload_vars tospill eqs args
+          let (res', c2, eqs2) ← save_var tospill eqs1 res
+          return (c1 ++ .Xop op args' res' :: c2, eqs2)
+      | some (arg1, argl) =>
+          match VSet.mem res tospill, VSet.mem arg1 tospill with
+          | false, false => do
+              let (argl', c1, eqs1) ← reload_vars tospill eqs argl
+              return (c1 ++ [.Xop op (arg1 :: argl') res], kill res eqs1)
+          | true, false => do
+              let tmp ← new_temp (typeof res)
+              let (argl', c1, eqs1) ← reload_vars tospill eqs argl
+              return (c1 ++ [.Xmove arg1 tmp, .Xop op (tmp :: argl') tmp,
+                             .Xspill tmp res],
+                      add res tmp (kill res eqs1))
+          | false, true => do
+              let eqs1 := add arg1 res (kill res eqs)
+              let (argl', c1, eqs2) ← reload_vars tospill eqs1 argl
+              -- PR#113, PR#122: `Xreload` here causes `res` to become
+              -- unspillable in the future.  This is too strong, hence the
+              -- `Xmove`.  Alternatively, this `false, true` case could be
+              -- removed and the `true, true` case below used instead.
+              return (.Xmove arg1 res :: (c1 ++ [.Xop op (res :: argl') res]),
+                      kill res eqs2)
+          | true, true => do
+              let tmp ← new_temp (typeof res)
+              let eqs1 := add arg1 tmp eqs
+              let (argl', c1, eqs2) ← reload_vars tospill eqs1 argl
+              return (.Xreload arg1 tmp ::
+                        (c1 ++ [.Xop op (tmp :: argl') tmp, .Xspill tmp res]),
+                      add res tmp (kill tmp (kill res eqs2)))
+  | .Xload chunk addr args dst => do
+      let (args', c1, eqs1) ← reload_vars tospill eqs args
+      let (dst', c2, eqs2) ← save_var tospill eqs1 dst
+      return (c1 ++ .Xload chunk addr args' dst' :: c2, eqs2)
+  | .Xstore chunk addr args src => do
+      let (args', c1, eqs1) ← reload_vars tospill eqs args
+      let (src', c2, eqs2) ← reload_var tospill eqs1 src
+      return (c1 ++ c2 ++ [.Xstore chunk addr args' src'], eqs2)
+  | .Xcall sg (.inl v) args res => do
+      let (v', c1, _) ← reload_var tospill eqs v
+      return (c1 ++ [.Xcall sg (.inl v') args res], [])
+  | .Xcall _ (.inr _) _ _ => return ([instr], [])
+  | .Xtailcall sg (.inl v) args => do
+      let (v', c1, _) ← reload_var tospill eqs v
+      return (c1 ++ [.Xtailcall sg (.inl v') args], [])
+  | .Xtailcall _ (.inr _) _ => return ([instr], [])
+  | .Xbuiltin (.EF_annot _ _ _) _ _ => return ([instr], eqs)
+  | .Xbuiltin (.EF_debug _ _ _) _ _ => return ([instr], eqs)
+  | .Xbuiltin ef args res => do
+      let (args', c1, eqs1) ← reload_args tospill eqs args
+      let (res', c2, eqs2) ← save_res tospill eqs1 res
+      return (c1 ++ .Xbuiltin ef args' res' :: c2, eqs2)
+  | .Xbranch _ => return ([instr], eqs)
+  | .Xcond cond args s1 s2 => do
+      let (args', c1, eqs1) ← reload_vars tospill eqs args
+      return (c1 ++ [.Xcond cond args' s1 s2], eqs1)
+  | .Xjumptable arg tbl => do
+      let (arg', c1, eqs1) ← reload_var tospill eqs arg
+      return (c1 ++ [.Xjumptable arg' tbl], eqs1)
+  | .Xreturn _ => return ([instr], [])
+
+/-- `Regalloc.spill_block`. -/
+def spill_block (max_age max_num_eqs : Nat) (tospill : VSet) (pc : node) :
+    block → Eqs → TempM (block × Eqs)
+  | [], eqs => return ([], eqs)
+  | instr :: blk', eqs => do
+      let (c1, eqs1) ← spill_instr max_age max_num_eqs tospill eqs instr
+      let (c2, eqs2) ← spill_block max_age max_num_eqs tospill pc blk' eqs1
+      return (c1 ++ c2, eqs2)
+
+private instance : Inhabited (TempM (PTree.t block)) :=
+  ⟨fun st => (PTree.empty _, st)⟩
+
+/-- `Regalloc.spill_function`.  The OCaml sets the globals `max_num_eqs`
+    and `max_age` here; they are passed explicitly instead. -/
+def spill_function (f : xfunction) (tospill : VSet) (round : Nat) :
+    TempM xfunction :=
+  let max_num_eqs := 3
+  let max_age := if round ≤ 10 then 3 else if round ≤ 20 then 1 else 0
+  transform_basic_blocks (spill_block max_age max_num_eqs tospill) [] f
+
+/-! ## Generation of LTL from XTL
+
+  Apply a register allocation to an XTL function, producing an LTL function.
+  Fail with `Bad_LTL` if some pseudoregisters were mapped to stack locations
+  while machine registers were expected, or in other words if spilling and
+  reloading code must be inserted. -/
+
+/-- The OCaml exception `Regalloc.Bad_LTL`, as an error message: it is
+    caught in `regalloc` and turned into exactly this `Errors.Error`. -/
+def Bad_LTL : Errmsg := msg "bad LTL after spilling"
+
+/-- `Regalloc.mreg_of`. -/
+def mreg_of (alloc : var → loc) (v : var) : Res mreg :=
+  match alloc v with
+  | .R mr => .ok mr
+  | .S _ _ _ => .error Bad_LTL
+
+/-- `Regalloc.mregs_of`. -/
+def mregs_of (alloc : var → loc) (vl : List var) : Res (List mreg) :=
+  vl.mapM (mreg_of alloc)
+
+/-- `Regalloc.mros_of`. -/
+def mros_of (alloc : var → loc) : Sum var Ident → Res (Sum mreg Ident)
+  | .inl v => do return .inl (← mreg_of alloc v)
+  | .inr id => return .inr id
+
+/-- `AST.map_builtin_res` in the error monad (the OCaml one raises
+    `Bad_LTL` through `mreg_of`). -/
+def map_builtin_res_res (f : var → Res mreg) :
+    BuiltinRes var → Res (BuiltinRes mreg)
+  | .BR v => do return .BR (← f v)
+  | .BR_none => return .BR_none
+  | .BR_splitlong hi lo => do
+      return .BR_splitlong (← map_builtin_res_res f hi) (← map_builtin_res_res f lo)
+
+/-- `Regalloc.make_move`. -/
+def make_move (src dst : loc) (k : List LTL.Instruction) :
+    Res (List LTL.Instruction) :=
+  match src, dst with
+  | .R rsrc, .R rdst =>
+      if rsrc = rdst then .ok k else .ok (.Lop .Omove [rsrc] rdst :: k)
+  | .R rsrc, .S sl ofs ty => .ok (.Lsetstack rsrc sl ofs ty :: k)
+  | .S sl ofs ty, .R rdst => .ok (.Lgetstack sl ofs ty rdst :: k)
+  | .S sl1 ofs1 ty1, .S sl2 ofs2 ty2 =>
+      if sl1 = sl2 && ofs1 = ofs2 && ty1 = ty2 then .ok k else .error Bad_LTL
+
+/-- `Regalloc.parmove_status`. -/
+inductive parmove_status : Type where
+  | To_move
+  | Being_moved
+  | Moved
+  deriving DecidableEq, Inhabited
+
+/-- The mutable arrays of `Regalloc.make_parmove` (`src`, `status`) and its
+    `code` accumulator (kept reversed, as in the OCaml). -/
+structure ParmoveState : Type where
+  src : Array loc
+  status : Array parmove_status
+  code : List LTL.Instruction
+  deriving Inhabited
+
+namespace Parmove
+
+/-- `temp_for`: class 0 is integer, class 1 is float (`assert false`
+    otherwise; `class_of_type`/`class_of_loc` never return anything else). -/
+def temp_for (itmp ftmp : mreg) (cls : Nat) : mreg :=
+  if cls = 1 then ftmp else itmp
+
+/-- `add_move`. -/
+def add_move (itmp ftmp : mreg) (s d : loc) (st : ParmoveState) : ParmoveState :=
+  match s, d with
+  | .R rs, .R rd => { st with code := .Lop .Omove [rs] rd :: st.code }
+  | .R rs, .S sl ofs ty => { st with code := .Lsetstack rs sl ofs ty :: st.code }
+  | .S sl ofs ty, .R rd => { st with code := .Lgetstack sl ofs ty rd :: st.code }
+  | .S sls ofss tys, .S sld ofsd tyd =>
+      let tmp := temp_for itmp ftmp (IRC.class_of_type tys)
+      -- code will be reversed at the end
+      { st with code := .Lsetstack tmp sld ofsd tyd ::
+                        .Lgetstack sls ofss tys tmp :: st.code }
+
+mutual
+
+/-- `move_one` of `Regalloc.make_parmove`. -/
+partial def move_one (n : Nat) (dst : Array loc) (itmp ftmp : mreg) (i : Nat)
+    (st : ParmoveState) : ParmoveState :=
+  if st.src[i]! = dst[i]! then st else
+    let st := { st with status := st.status.set! i .Being_moved }
+    let st := move_loop n dst itmp ftmp i (List.range n) st
+    let st := add_move itmp ftmp st.src[i]! dst[i]! st
+    { st with status := st.status.set! i .Moved }
+
+/-- The `for j = 0 to n - 1` loop of `move_one`. -/
+partial def move_loop (n : Nat) (dst : Array loc) (itmp ftmp : mreg) (i : Nat) :
+    List Nat → ParmoveState → ParmoveState
+  | [], st => st
+  | j :: js, st =>
+      let st :=
+        if st.src[j]! = dst[i]! then
+          match st.status[j]! with
+          | .To_move => move_one n dst itmp ftmp j st
+          | .Being_moved =>
+              let tmp : loc := .R (temp_for itmp ftmp (IRC.class_of_loc st.src[j]!))
+              let st := add_move itmp ftmp st.src[j]! tmp st
+              { st with src := st.src.set! j tmp }
+          | .Moved => st
+        else st
+      move_loop n dst itmp ftmp i js st
+
+end
+
+end Parmove
+
+/-- `Regalloc.make_parmove`: sequentialize a parallel move.  Lists of
+    different lengths (`assert false` in the OCaml) are truncated to the
+    shorter one by `Array.size`. -/
+def make_parmove (srcs dsts : List loc) (itmp ftmp : mreg)
+    (k : List LTL.Instruction) : List LTL.Instruction :=
+  let src := srcs.toArray
+  let dst := dsts.toArray
+  let n := min src.size dst.size
+  let st0 : ParmoveState :=
+    { src := src, status := Array.replicate n .To_move, code := [] }
+  let st := (List.range n).foldl
+    (fun st i => if st.status[i]! = .To_move
+                 then Parmove.move_one n dst itmp ftmp i st else st) st0
+  st.code.reverseAux k
+
+/-- `Regalloc.transl_instr`. -/
+def transl_instr (alloc : var → loc) (instr : Instruction)
+    (k : List LTL.Instruction) : Res (List LTL.Instruction) :=
+  match instr with
+  | .Xmove src dst | .Xreload src dst | .Xspill src dst =>
+      make_move (alloc src) (alloc dst) k
+  | .Xparmove srcs dsts itmp ftmp => do
+      return make_parmove (srcs.map alloc) (dsts.map alloc)
+        (← mreg_of alloc itmp) (← mreg_of alloc ftmp) k
+  | .Xop op args res => do
+      let rargs ← mregs_of alloc args
+      let rres ← mreg_of alloc res
+      match is_two_address op rargs with
+      | none => return .Lop op rargs rres :: k
+      | some (rarg1, rargl) =>
+          if rarg1 = rres then
+            return .Lop op rargs rres :: k
+          else
+            return .Lop .Omove [rarg1] rres :: .Lop op (rres :: rargl) rres :: k
+  | .Xload chunk addr args dst => do
+      return .Lload chunk addr (← mregs_of alloc args) (← mreg_of alloc dst) :: k
+  | .Xstore chunk addr args src => do
+      return .Lstore chunk addr (← mregs_of alloc args) (← mreg_of alloc src) :: k
+  | .Xcall sg vos _ _ => do
+      return .Lcall sg (← mros_of alloc vos) :: k
+  | .Xtailcall sg vos _ => do
+      return [.Ltailcall sg (← mros_of alloc vos)]
+  | .Xbuiltin ef args res => do
+      return .Lbuiltin ef (args.map (map_builtin_arg alloc))
+        (← map_builtin_res_res (mreg_of alloc) res) :: k
+  | .Xbranch s => return [.Lbranch s]
+  | .Xcond cond args s1 s2 => do
+      return [.Lcond cond (← mregs_of alloc args) s1 s2]
+  | .Xjumptable arg tbl => do
+      return [.Ljumptable (← mreg_of alloc arg) tbl]
+  | .Xreturn _ => return [.Lreturn]
+
+/-- `Regalloc.transl_block`. -/
+def transl_block (alloc : var → loc) : block → Res (List LTL.Instruction)
+  | [] => return []
+  | instr :: blk' => do transl_instr alloc instr (← transl_block alloc blk')
+
+/-- `Regalloc.transl_function`. -/
+def transl_function (fn : xfunction) (alloc : var → loc) : Res LTL.Function := do
+  return { fn_sig := fn.fn_sig,
+           fn_stacksize := fn.fn_stacksize,
+           fn_entrypoint := fn.fn_entrypoint,
+           fn_code := ← mapCodeM (transl_block alloc) fn.fn_code }
+
+/-! ## All together -/
+
+/-- The monad of the allocator's driver: the fresh-temporary supply of
+    `XTL.TempM` on top of the error monad `Res`, which plays the role of the
+    OCaml exceptions `Timeout` and `Bad_LTL`. -/
+abbrev RM := StateT XTL.TempState Res
+
+/-- Run a temporary-allocating computation in `RM`. -/
+def liftT (x : TempM α) : RM α := fun st => .ok (Id.run (x.run st))
+
+/-- Run an `Errors.res` computation in `RM`. -/
+def liftR (r : Res α) : RM α := fun st => do return (← r, st)
+
+/-- Raise an `Errors.Error`. -/
+def rmError (e : Errmsg) : RM α := fun _ => .error e
+
+/-- The OCaml exception `Regalloc.Timeout`, as the error message `regalloc`
+    turns it into. -/
+def Timeout : Errmsg := msg "spilling fails to converge"
+
+/-- `Regalloc.success`: the candidate allocation is good, emit LTL.  (The
+    OCaml also dumps the result when `-dalloctrace` is given.) -/
+def success (f : xfunction) (alloc : var → loc) : Res LTL.Function :=
+  transl_function f alloc
+
+/-- `Regalloc.more_rounds`: insert spill and reload code for the variables
+    of `ts` and try again.  `fuel` mirrors the `count >= 40` bound: `count`
+    grows by one per round, so the fuel never runs out first. -/
+def more_rounds : Nat → xfunction → VSet → Nat → RM LTL.Function
+  | 0, _, _, _ => rmError Timeout
+  | fuel + 1, f, ts, count =>
+      if count ≥ 40 then rmError Timeout else do
+        let f' ← liftT (spill_function f ts count)
+        let liveness ← liftR (liveness_analysis f')
+        let alloc := find_coloring f' liveness
+        let ts' := tospill_function f' alloc
+        if VSet.is_empty ts' then
+          liftR (success f' alloc)
+        else
+          -- note: the next round restarts from the *original* `f`, with the
+          -- accumulated set of variables to spill
+          more_rounds fuel f (VSet.union ts ts') (count + 1)
+
+/-- `Regalloc.first_round`. -/
+def first_round (f : xfunction) (liveness : PMap.t VSet) : RM LTL.Function :=
+  let alloc := find_coloring f liveness
+  let ts := tospill_function f alloc
+  if VSet.is_empty ts then liftR (success f alloc) else more_rounds 40 f ts 1
+
+/-- The body of `Regalloc.regalloc`, in `RM`. -/
+def regalloc_aux (f : RTL.Function) : RM LTL.Function := do
+  let _ ← liftT reset_temps
+  let f1 ← liftT (Splitting.rename_function f)
+  match RTLtyping.type_function f1 with
+  | .error m => rmError (.MSG "RTL code after splitting is ill-typed:" :: m)
+  | .ok tyenv => do
+      let f2 ← liftT (function_of_RTL_function f1 tyenv)
+      let liveness ← liftR (liveness_analysis f2)
+      let f3 := dead_code_elimination f2 liveness
+      first_round f3 liveness
+
+/-- `Regalloc.regalloc`: the register allocator proper.  The OCaml
+    `Type_error_at pc` handler has no counterpart: `XTL.type_function` is
+    never called from this file (it is a debugging aid used by the tracing
+    code, which is dropped here). -/
+def regalloc (f : RTL.Function) : Res LTL.Function :=
+  match (regalloc_aux f).run XTL.initTemps with
+  | .ok (tf, _) => .ok tf
+  | .error e => .error e
+
+/-- The instance the verified validator `Allocation.transf_function` runs
+    on: `Allocation.check_function` rejects a wrong allocation, so nothing
+    above depends on the correctness of this file. -/
+instance : Allocation.RegallocOracle := ⟨regalloc⟩
+
+/-! ## Tests
+
+  Two hand-built RTL functions run through `regalloc` and through the
+  verified validator `Allocation.transf_function` (= `regalloc` followed by
+  `Allocation.check_function`), which is the only thing that makes the
+  output of this file trustworthy.  `#eval` uses the compiler, so the
+  `_root_.Float` spill costs of `IRC` evaluate; `#guard_msgs` turns each
+  `#eval` into a regression check. -/
+
+section Tests
+
+/-- Positive literal, for readability of the test CFGs. -/
+private def pos (n : Nat) : Pos := Pos.ofNat n
+
+/-- `int test_f(int x) { return x; }`, compiled to
+    `2: x1 := x0; goto 1` / `1: return x1`. -/
+private def test_f : RTL.Function :=
+  { fn_sig := { sig_args := [.Xint], sig_res := .Xint, sig_cc := cc_default },
+    fn_params := [pos 2],
+    fn_stacksize := 0,
+    fn_code :=
+      PTree.set (pos 2)
+          (RTL.Instruction.Iop .Omove [pos 2] (pos 3) (pos 1))
+        (PTree.set (pos 1)
+          (RTL.Instruction.Ireturn (some (pos 3))) (PTree.empty _)),
+    fn_entrypoint := pos 2 }
+
+/-- `int test_g(int x, int y) { if (x == y) return x * y; else return x; }`.
+    `Omul` is a two-address operation, so this exercises `is_two_address`
+    both in `add_interfs_instr` and in `transl_instr`. -/
+private def test_g : RTL.Function :=
+  { fn_sig := { sig_args := [.Xint, .Xint], sig_res := .Xint,
+                sig_cc := cc_default },
+    fn_params := [pos 1, pos 2],
+    fn_stacksize := 0,
+    fn_code :=
+      PTree.set (pos 5)
+          (RTL.Instruction.Icond (.Ccomp .Ceq) [pos 1, pos 2] (pos 4) (pos 3))
+        (PTree.set (pos 4)
+            (RTL.Instruction.Iop .Omul [pos 1, pos 2] (pos 3) (pos 2))
+          (PTree.set (pos 3)
+              (RTL.Instruction.Iop .Omove [pos 1] (pos 3) (pos 2))
+            (PTree.set (pos 2)
+              (RTL.Instruction.Ireturn (some (pos 3))) (PTree.empty _)))),
+    fn_entrypoint := pos 5 }
+
+/-- Report of one allocation: how many LTL blocks came out, and whether the
+    verified validator accepted them. -/
+private def test_report (f : RTL.Function) : String :=
+  match regalloc f with
+  | .error e => s!"regalloc failed: {repr e}"
+  | .ok tf =>
+      let n := (PTree.elements tf.fn_code).length
+      match Allocation.transf_function f with
+      | .error e => s!"{n} blocks, validator rejected: {repr e}"
+      | .ok _ => s!"{n} blocks, validator ok"
+
+/-- info: "3 blocks, validator ok" -/
+#guard_msgs in
+#eval test_report test_f
+
+/-- info: "5 blocks, validator ok" -/
+#guard_msgs in
+#eval test_report test_g
+
+end Tests
+
+-- TODO(regalloc-next): nothing left, the port of Regalloc.ml is complete
 
 end Regalloc
 end LCC
