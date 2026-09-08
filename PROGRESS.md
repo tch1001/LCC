@@ -1667,3 +1667,15 @@ typeclass instances (InliningOracle, IfConversionHeuristic,
 SymbolRelocationOracle, HelperFunctions, CompilerPrinters, InternStringOracle)
 in `Backend/{Inliningaux,Selectionaux,RTLgenaux,Asmexpandaux}.lean`,
 `X86/CBuiltins.lean`, `Cfrontend/Atoms.lean`, `Driver/Clflags.lean`.
+
+### OC-1 status 2026-09-08 (this session)
+Green and committed: Lexer, Preparser, Parse (lex→classify→verified parse to
+Cabs), C AST foundation, all transformations (parallel session), IR
+printers, Regalloc (XTL/Splitting/IRC/Regalloc, validated by the ported
+checker), all oracle instances (Backend-oracles.md), Asmexpand, TargetPrinter
++ PrintAsm, Sections, driver layer (parallel session). Full build 1,820 jobs;
+`transf_c_program_correct` still quantifies over all nine oracle classes.
+IN FLIGHT: `Cparser/Elab.lean` (+Cutil/Ceval), `Cfrontend/C2C.lean`, and the
+executable (`LCCMain.lean`, `LCC/Driver/Pipeline.lean`, `[[lean_exe]] lcc`)
+with an end-to-end backend test on a hand-built Csyntax `main` returning 42.
+Subagents now run on Opus (Fable session caps were killing them mid-file).
