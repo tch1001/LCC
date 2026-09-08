@@ -10,6 +10,7 @@ import LCC.Lib.Ordered
 import LCC.Lib.FSetAVLplus
 import LCC.Lib.Heaps
 import LCC.Lib.Iteration
+import LCC.Lib.Mergesort
 import LCC.Lib.Wfsimpl
 import LCC.Lib.Postorder
 import LCC.Lib.Parmov

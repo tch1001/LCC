@@ -1479,7 +1479,7 @@ theorem build_compilenv_sound {fn : Csharpminor.Function}
     cenv_compat cenv fn.fn_vars sz ∧ cenv_separated cenv fn.fn_vars := by
   let sorted := VarSort.sort fn.fn_vars
   have hperm : sorted.Perm fn.fn_vars := by
-    exact List.mergeSort_perm fn.fn_vars VarOrder.leb
+    exact VarSort.sort_perm fn.fn_vars
   have hnrSorted : ListNorepet (sorted.map Prod.fst) := by
     apply permutation_norepet (hperm.map Prod.fst).symm hnr
   have hassign : assign_variables (PTree.empty Int, 0) sorted = (cenv, sz) := by
@@ -1545,7 +1545,7 @@ theorem build_compilenv_domain {fn : Csharpminor.Function}
   rcases assign_variables_domain hfinal with hempty | hsorted
   · exact False.elim (hempty rfl)
   · have hperm : sorted.Perm fn.fn_vars :=
-      List.mergeSort_perm fn.fn_vars VarOrder.leb
+      VarSort.sort_perm fn.fn_vars
     exact (hperm.map Prod.fst).mem_iff.mp hsorted
 
 omit TRANSL in

@@ -7,6 +7,7 @@
   converted to Cminor block/exit tables.
 -/
 import LCC.Cfrontend.Csharpminor
+import LCC.Lib.Mergesort
 
 namespace LCC
 namespace Cminorgen
@@ -175,9 +176,20 @@ end VarOrder
 
 namespace VarSort
 
-/-- `Mergesort.Sort(VarOrder).sort`. -/
+/-- `Mergesort.Sort(VarOrder).sort`.
+
+  This is Coq's `Coq.Sorting.Mergesort` bottom-up mergesort (ported in
+  `LCC/Lib/Mergesort.lean`), *not* `List.mergeSort`: the two differ on
+  elements with equal keys, and CompCert's stack-slot offsets depend on
+  which one is used. -/
 def sort (variables : List VarOrder.t) : List VarOrder.t :=
-  variables.mergeSort VarOrder.leb
+  Mergesort.sort VarOrder.leb variables
+
+/-- `VarSort.sort` is a permutation of its argument
+  (`Mergesort.Sort(VarOrder).Permuted_sort`). -/
+theorem sort_perm (variables : List VarOrder.t) :
+    (sort variables).Perm variables :=
+  Mergesort.sort_perm VarOrder.leb variables
 
 end VarSort
 
