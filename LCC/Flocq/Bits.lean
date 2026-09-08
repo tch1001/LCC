@@ -32,56 +32,11 @@ namespace LCC
 
 namespace Pos
 
-/-- Conversion `Nat → Pos` by binary decomposition (logarithmic, unlike the
-    unary `Pos.ofNat` in Positive.lean — needed here because decoded mantissas
-    are up to 2^52). Sends `0` to `1`, like Coq's positives conventions;
-    the decoder only applies it to positive numbers. -/
-def ofNat2 (n : Nat) : Pos :=
-  if h : n ≤ 1 then .xH
-  else if n % 2 = 0 then .xO (ofNat2 (n / 2)) else .xI (ofNat2 (n / 2))
-  decreasing_by all_goals omega
-
-/-- `ofNat2` is a right inverse of `toNat` on positive naturals
-    (Coq `Z2Pos.id`, specialized to the binary decomposition used here). -/
-theorem toNat_ofNat2 : ∀ n : Nat, 0 < n → (ofNat2 n).toNat = n := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | _ n ih =>
-    intro hn
-    unfold ofNat2
-    split
-    · next h =>
-      have hn1 : n = 1 := by omega
-      subst hn1; rfl
-    · next h =>
-      split
-      · next heven =>
-        simp only [toNat]
-        rw [ih (n / 2) (by omega) (by omega)]
-        omega
-      · next hodd =>
-        simp only [toNat]
-        rw [ih (n / 2) (by omega) (by omega)]
-        omega
-
-/-- `ofNat2` is a left inverse of `toNat` (Coq `Pos2Z.id` composed with the
-    positivity of `toNat`). -/
-theorem ofNat2_toNat : ∀ p : Pos, ofNat2 p.toNat = p := by
-  intro p
-  induction p with
-  | xH => unfold ofNat2; rfl
-  | xO p ih =>
-    have hp := toNat_pos p
-    show ofNat2 (2 * p.toNat) = _
-    unfold ofNat2
-    rw [dif_neg (by omega), if_pos (by omega)]
-    rw [show 2 * p.toNat / 2 = p.toNat by omega, ih]
-  | xI p ih =>
-    have hp := toNat_pos p
-    show ofNat2 (2 * p.toNat + 1) = _
-    unfold ofNat2
-    rw [dif_neg (by omega), if_neg (by omega)]
-    rw [show (2 * p.toNat + 1) / 2 = p.toNat by omega, ih]
+/-  `Pos.ofNat2` (binary `Nat → Pos`) and its inverse lemmas `toNat_ofNat2` /
+    `ofNat2_toNat` used to live here; they moved to LCC/Lib/Positive.lean so
+    that the `@[csimp]` bridge `Pos.ofNat_eq_ofNat2` is visible to every
+    compiled module (see docs/progress/Positive-csimp.md).  The names are
+    unchanged, so all uses below and downstream still resolve. -/
 
 /-- The two-sided digit bound behind Flocq `Digits.Zdigits_correct`
     (specialized to radix 2 and positives, in a subtraction-free formulation):
