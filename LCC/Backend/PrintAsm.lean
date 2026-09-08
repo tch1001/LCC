@@ -60,7 +60,7 @@ private def print_function (name : Ident) (fn : Asm.function) : PM Unit := do
   let alignment := (← getCfg).option_falignfunctions.getD TargetPrinter.default_falignment
   TargetPrinter.print_align alignment
   if !(← getCfg).atom_is_static name then
-    emit s!"\t.globl\t{← TargetPrinter.symbol name}\n"
+    emit s!"\t.globl {← TargetPrinter.symbol name}\n"
   TargetPrinter.print_optional_fun_info
   let debug := (← getCfg).option_g
   let (start, finish) ←
@@ -126,7 +126,7 @@ private def print_var (name : Ident) (v : Globvar Unit) : PM Unit := do
       emit s!"{nameSec}\n"
       TargetPrinter.print_align align
       if !(← getCfg).atom_is_static name then
-        emit s!"\t.globl\t{← TargetPrinter.symbol name}\n"
+        emit s!"\t.globl {← TargetPrinter.symbol name}\n"
       emit s!"{← TargetPrinter.symbol name}:\n"
       print_init_data name v.gvar_init
       TargetPrinter.print_var_info name
