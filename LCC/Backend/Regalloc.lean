@@ -635,8 +635,8 @@ def spill_costs (f : xfunction) : reg → IRC.var_stats :=
 
 /-! ## Construction and coloring of the interference graph -/
 
-open IRC (IRCM) in
 section Interferences
+open IRC (IRCM)
 
 /-- `Regalloc.add_interfs_def`. -/
 def add_interfs_def (res : var) (live : VSet) : IRCM Unit :=
@@ -787,6 +787,8 @@ def find_coloring (f : xfunction) (liveness : PMap.t VSet) : var → loc :=
   Id.run (build.run' (IRC.init (spill_costs f)))
 
 end Interferences
+
+-- TODO(regalloc-next): spilling, XTL → LTL, regalloc entry
 
 end Regalloc
 end LCC

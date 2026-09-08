@@ -20,6 +20,7 @@ import LCC.Cparser.SwitchNorm
 import LCC.Cparser.PackedStructs
 import LCC.Cparser.StructPassing
 import LCC.Cparser.Rename
+import Mathlib.Data.Nat.Log
 
 namespace LCC.Cparser.Parse
 
@@ -85,11 +86,20 @@ private def bufferOfList (tokens : List token) : Interpreter.Buffer grammar :=
 /-- The parser's fuel is a logarithmic-step exponent.  The old port used the
     fixed constant `50`, which made the entry point silently size-limited even
     though the verified Menhir completeness theorem accepts arbitrary fuel.
-    The default now grows with the token stream rather than imposing a fixed
-    global ceiling; callers with a tighter parse-tree bound can use the
-    explicit-fuel entry point below. -/
-private def parserLogFuel (tokens : List token) : Nat :=
-  tokens.length + 32
+    Retaining that baseline and adding the base-2 logarithm of the token count
+    gives a total, kernel-reducible policy that grows with the input without
+    turning the exponent into a linear quantity.  The `+ 1` handles the empty
+    token list without a special case. -/
+def parser_log_fuel (tokens : List token) : Nat :=
+  50 + Nat.log2 (tokens.length + 1)
+
+theorem parser_log_fuel_mono {tokens₁ tokens₂ : List token}
+    (h : tokens₁.length ≤ tokens₂.length) :
+    parser_log_fuel tokens₁ ≤ parser_log_fuel tokens₂ := by
+  unfold parser_log_fuel
+  apply Nat.add_le_add_left
+  simpa only [Nat.log2_eq_log_two] using
+    (Nat.log_monotone (b := 2) (Nat.add_le_add_right h 1))
 
 /-- Parse an already-tokenized preprocessed source with explicit parser fuel.
     Keeping this boundary public lets callers with a known parse-tree bound
@@ -103,11 +113,17 @@ def parse_tokens (filename : String) (tokens : List token) (logFuel : Nat) :
   | .Timeout_pr =>
       .error s!"{filename}: parser timed out"
 
+/-- Parse a preprocessed C string with an explicitly selected log fuel. -/
+def parse_string_with_fuel (logFuel : Nat) (filename text : String) :
+    Except String (List definition) := do
+  let tokens ← tokens_stream filename text
+  parse_tokens filename tokens logFuel
+
 /-- Parse a preprocessed C string through the verified LR(1) parser.  Fuel is
     derived from the token stream rather than fixed globally. -/
 def parse_string (filename text : String) : Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parse_tokens filename tokens (parserLogFuel tokens)
+  parse_tokens filename tokens (parser_log_fuel tokens)
 
 /-! ## C-AST emulation pipeline -/
 
@@ -170,7 +186,11 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard match check_preprocessed "t.i" "int\\\nx;" with | .error _ => true | .ok _ => false
 #guard match check_preprocessed "t.i" "int??/\nx;" with | .error _ => true | .ok _ => false
 #guard (tokens_stream "t.i" "int x;").isOk
-#guard parserLogFuel (List.replicate 32 (.EOF ())) > 50
+#guard parser_log_fuel ([] : List token) = 50
+#guard parser_log_fuel (List.replicate 64 (.EOF ())) = 56
+#guard parser_log_fuel (List.replicate 64 (.EOF ())) > parser_log_fuel ([] : List token)
+#guard (parse_string_with_fuel 50 "t.i" "int x;").isOk
+#guard (parse_string "t.i" "int x;").isOk
 #guard (transform_program false none false false ([] : LCC.C.program)).run {} |>.isOk
 #guard (transform_program false (some false) false false ([] : LCC.C.program)).run {} |>.isOk
 

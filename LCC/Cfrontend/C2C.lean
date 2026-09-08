@@ -42,6 +42,7 @@ import LCC.Cparser.Env
 import LCC.Cparser.Ceval
 import LCC.Cparser.Machine
 import LCC.Cparser.Diagnostics
+import LCC.Cparser.Cprint
 import LCC.Cfrontend.Csyntax
 import LCC.Cfrontend.Ctyping
 import LCC.Cfrontend.Initializers
@@ -135,7 +136,7 @@ instance : Inhabited State := ⟨{}⟩
 
 /-- The translation monad: the OCaml global state on top of the
     diagnostics monad (whose `Abort` exception is `fatal_error`). -/
-abbrev C2CM (α : Type) : Type := StateT State Diag
+abbrev C2CM (α : Type) : Type := StateT State Diag α
 
 instance [Inhabited α] : Inhabited (C2CM α) := ⟨pure default⟩
 instance : Inhabited Ctypes.type := ⟨.Tvoid⟩
@@ -151,13 +152,13 @@ instance : Inhabited Ctypes.composite_definition :=
 /-- `Camlcoq.intern_string`. -/
 def intern_string (s : String) : C2CM Ident := do
   let st ← get
-  let (a, atoms) := st.atoms.intern_string s
+  let (a, atoms) := Atoms.intern_string st.atoms s
   set { st with atoms }
   pure a
 
 /-- `Camlcoq.extern_atom`. -/
 def extern_atom (a : Ident) : C2CM String :=
-  return (← get).atoms.extern_atom a
+  return Atoms.extern_atom (← get).atoms a
 
 /-- `Hashtbl.add decl_atom id info`. -/
 def add_decl_atom (id : Ident) (info : AtomInfo) : C2CM Unit :=
@@ -209,7 +210,7 @@ def string_of_errmsg (msg : Errmsg) : C2CM String := do
   let atoms := (← get).atoms
   pure <| String.join <| msg.map fun
     | .MSG s => s
-    | .CTX i => atoms.extern_atom i
+    | .CTX i => Atoms.extern_atom atoms i
     | .POS i => toString i.toNat
 
 /-! ## Processor-dependent builtins (`x86/CBuiltins.ml`) -/
@@ -653,7 +654,7 @@ partial def projFunType (env : Env.t) (ty : C.typ) :
 
 /-- `C2C.string_of_type`. -/
 def string_of_type (ty : C.typ) : String :=
-  Cprint.typ Cprint.defaultConfig ty
+  Cprint.typ {} ty
 
 /-- `C2C.is_int64`.  (The OCaml `assert false` case answers `false`.) -/
 def is_int64 (env : Env.t) (ty : C.typ) : Bool :=
@@ -671,7 +672,7 @@ partial def gensym_string_literal : C2CM String := do
   let n := st.stringNum + 1
   set { st with stringNum := n }
   let name := s!"__stringlit_{n}"
-  if st.atoms.mem name then gensym_string_literal else pure name
+  if Atoms.mem st.atoms name then gensym_string_literal else pure name
 
 /-- `C2C.is_C_string`. -/
 def is_C_string (s : String) : Bool := !s.contains '\x00'
@@ -818,7 +819,7 @@ def convertFloat (f : C.float_cst) (kind : C.fkind) : C2CM expr := do
     | .FDouble | .FLongDouble =>
         pure (Ctyping.econst_float Float.zero)
   else
-    let c0 := f.exp.get 0
+    let c0 := f.exp.toList.headD ' '
     let sgExp := c0 == '+' || c0 == '-'
     let exp : Int := z_of_str false f.exp (if sgExp then 1 else 0)
     let exp := if c0 == '-' then -exp else exp

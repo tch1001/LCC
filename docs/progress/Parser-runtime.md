@@ -1,19 +1,15 @@
-# Parser runtime fuel boundary
+# Parser runtime
 
-`LCC.Cparser.Parse` no longer hard-codes parser fuel to `50`. The new public
-`parse_tokens` boundary accepts an explicit logarithmic fuel exponent, while
-`parse_string` derives a size-sensitive default from the token stream. This
-keeps the parser kernel-checked and removes the old input-size-independent
-limit from the normal driver path.
+The parser bridge now derives Menhir's `log_fuel` from the finite token stream
+instead of using one fixed exponent. `parser_log_fuel` retains the historical
+baseline of `50` and adds `Nat.log2 (tokens.length + 1)`. The policy is total,
+kernel-reducible, and monotone in the token-list length, as shown by
+`parser_log_fuel_mono`; larger streams therefore receive a larger step budget
+at the logarithm's boundaries and never receive less, while the exponent
+remains logarithmic in the stream size.
 
-The explicit boundary is useful for callers that already have a verified
-parse-tree size bound. The default is deliberately an executable policy, not
-a replacement for such a proof: a future driver can pass its own bound
-directly to `parse_tokens` when it has one.
-
-Verification:
-
-```text
-lake env lean -DwarningAsError=true LCC/Cparser/Parse.lean
-lake build LCC.Cparser.Parse
-```
+`parse_tokens` and `parse_string_with_fuel` are explicit-fuel entry points for
+callers that have their own parser budget. The ordinary `parse_string` path
+lexes and classifies once, then uses `parser_log_fuel` for the verified LR(1)
+interpreter. Focused guards cover the historical 50 baseline, growth at 64
+tokens, explicit-fuel parsing, and the ordinary `int x;` path.

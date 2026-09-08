@@ -64,7 +64,7 @@ OCaml global `ref`s → a record threaded through a state monad:
 | `expand_debug` (kinds 1–6, `move_debug`) | `expand_debug_fuel` + `expand_debug hooks …` | done; explicit instruction fuel |
 | `expand_simple` | `expand_simple` | done |
 | `expand` | `expand [CompilerOptions]` | done |
-| `BRANCH_INFORMATION`, `Branch_relaxation` (`set_label_positions`, `get_label_position`, `need_relaxation`, `do_relaxation`, `relaxation`) | `BranchInformation` structure + `Branch_relaxation.*` | done (not instantiated by x86, as in CompCert) |
+| `BRANCH_INFORMATION`, `Branch_relaxation` (`set_label_positions`, `get_label_position`, `need_relaxation`, `do_relaxation`, `relaxation`) | `BranchInformation` structure + `Branch_relaxation.*` | done; fixpoint worker now follows the OCaml stop/relax condition (not instantiated by x86, as in CompCert) |
 
 ## Coverage — `Asmexpand.ml`
 
@@ -77,7 +77,7 @@ OCaml global `ref`s → a record threaded through a state monad:
 | `emit_leaq` (via `Asmgen.normalize_addrmode_64`), `emit_lea` | same | done |
 | `addressing_of_builtin_arg` | same (`assert false` → `throw`) | done |
 | `expand_builtin_memcpy_small` (inner `copy`) | `memcpy_small_copy_fuel` + `memcpy_small_copy` + `expand_builtin_memcpy_small` | done; kernel-checked fuel |
-| `expand_builtin_memcpy_big` | same | done |
+| `expand_builtin_memcpy_big` | same | done; the source-level `movsq?` TODO is intentionally preserved |
 | `expand_builtin_memcpy` (≤ 32 small / > 32 big) | same | done |
 | `expand_builtin_vload_common`, `expand_builtin_vload` | same | done |
 | `expand_builtin_vstore_common`, `expand_builtin_vstore` | same | done |
@@ -139,6 +139,13 @@ Unsupported / not applicable:
   `Pmovsq` branch of `memcpy_small` is dead on `ptr64 = true` (the
   `sz ≥ 8 && Archi.ptr64` branch always fires first), so it is compiled
   with `ffpu := true`.
+- **`movsq?`.**  The x86 CompCert instruction type has no string
+  `movsq` instruction (`Prep_movsl` is the only repeated string move).
+  `Pmovsq_rm`/`Pmovsq_mr` are scalar XMM `movq` transfers, not string
+  moves.  Therefore `expand_builtin_memcpy_big` deliberately remains
+  the OCaml implementation: adding a `movsq` path here would require
+  changing the instruction semantics and printer, and would not be a
+  parity-preserving `Asmexpand` change.
 - **`intern_string`.**  No global atom table in LCC; `InternStringOracle`
   must be supplied by the driver (the only string interned is
   `"__compcert_va_saveregs"`).  `PrintAsmaux.lean` has the reverse map

@@ -370,10 +370,11 @@ private def relaxation_fuel (fuel : Nat) (fn : Function) : EmitM Function := do
   | 0 => return fn
   | fuel + 1 =>
       let tbl := set_label_positions B (PTree.empty Int) 0 fn.fn_code
-      if !need_relaxation B tbl 0 fn.fn_code then return fn
-      else
+      if !need_relaxation B tbl 0 fn.fn_code then
         let code' ← do_relaxation B tbl [] 0 fn.fn_code
         relaxation_fuel fuel { fn with fn_code := code' }
+      else
+        return fn
 
 /-! `Branch_relaxation.relaxation fn`: iterate relaxation to a fixpoint. -/
 def relaxation (fn : Function) : EmitM Function := do

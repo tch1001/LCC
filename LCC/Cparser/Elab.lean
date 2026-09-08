@@ -433,7 +433,7 @@ def elab_float_constant (f : floatInfo) : float_cst × fkind :=
   (v, ty)
 
 /-- Uppercase hexadecimal rendering (OCaml `%LX`). -/
-def hexUpper (n : Nat) : String := (Nat.toDigits 16 n).asString.toUpper
+def hexUpper (n : Nat) : String := (String.ofList (Nat.toDigits 16 n)).toUpper
 
 /-- OCaml `check_char_range loc ikind chars`. -/
 def check_char_range (l : loc) (ik : ikind) (chars : List char_code) : ElabM Unit := do
@@ -477,7 +477,7 @@ def elab_char_constant (l : loc) (enc : encoding) (chars : List char_code) : Ela
   --   L character constant -> represent at type wchar_t
   --   u character constant -> represent at type char16_t
   --   U character constant -> represent at type char32_t
-  let ik := if enc.isNone && len > 1 then .IInt else ikind_of_encoding enc
+  let ik := if encoding.isNone enc && len > 1 then .IInt else ikind_of_encoding enc
   let v' := Ceval.normalize_int v ik
   if v' != v then
     warning l .Constant_conversion
@@ -491,7 +491,7 @@ def elab_string_literal (l : loc) (enc : encoding) (chars : List char_code) : El
   check_char_range l ik chars
   match enc with
   | .EncNone | .EncUTF8 =>
-      return .CStr (String.mk (chars.map fun c => Char.ofNat (c % 256)))
+      return .CStr (String.ofList (chars.map fun c => Char.ofNat (c % 256)))
   | .EncWide | .EncU16 | .EncU32 =>
       return .CWStr (chars.map fun c => signed64 (Int.ofNat c)) ik
 
