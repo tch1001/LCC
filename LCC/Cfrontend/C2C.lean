@@ -4,9 +4,9 @@
   translation from the elaborated C AST (`LCC.Cparser.C`, the output of
   `Elab` and the C-level transformations) to CompCert C (`LCC.Csyntax`).
   Source of truth: /home/degen2/lcc/cfrontend/C2C.ml (1,574 lines) and the
-  helpers it pulls in: `cparser/ExtendedAsm.ml` (193 lines, ported here as
-  the `ExtendedAsm` section since no separate Lean module exists) and the
-  processor-dependent `x86/CBuiltins.ml` (the `CBuiltins` section).
+  helpers it pulls in: `cparser/ExtendedAsm.ml` (ported separately as
+  `LCC/Cparser/ExtendedAsm.lean`) and the processor-dependent
+  `x86/CBuiltins.ml` (the `CBuiltins` section of this file).
 
   UNVERIFIED GLUE.  No proofs live here.  Progress notes:
   docs/progress/C2C.md.
@@ -29,13 +29,24 @@
     live in `LCC/Common/Sections.lean` (namespace `LCC.C2C`) because the
     backend oracles need them; this file fills the table and re-exports
     the names.
-  * `Debug.*` calls (DWARF debug-info bookkeeping) and
-    `AisAnnot.validate_ais_annot` have no Lean counterpart yet and are
-    dropped (they do not influence the generated program).
+  * `Debug.*` calls (DWARF debug-info bookkeeping, hence also
+    `debug_set_struct_ofs`) and `AisAnnot.validate_ais_annot` have no Lean
+    counterpart yet and are dropped (they do not influence the generated
+    program).
+  * `process_pragma_hook` is not a ref: `convertGlobdecls` and
+    `convertProgram` take the hook as an argument; `process_pragma` is the
+    adapter for `CPragmas.process_pragma`.
+  * `Env.set_builtins` returns a value in the Lean `Env`, so
+    `convertProgram` takes the resulting `Env.Initial` as an argument
+    instead of reading OCaml's `Env.Init` globals.
+  * OCaml evaluates function arguments right-to-left; the port evaluates
+    sub-expressions in left-to-right source order.  Only the numbering of
+    the atoms created on the fly (`__stringlit_N`) can differ.
   * OCaml `assert false` becomes an `error` diagnostic plus a harmless
     default value.
 -/
 import Std.Data.HashMap
+import Std.Data.HashSet
 import LCC.Cparser.C
 import LCC.Cparser.Cutil
 import LCC.Cparser.Env
@@ -43,10 +54,12 @@ import LCC.Cparser.Ceval
 import LCC.Cparser.Machine
 import LCC.Cparser.Diagnostics
 import LCC.Cparser.Cprint
+import LCC.Cparser.ExtendedAsm
 import LCC.Cfrontend.Csyntax
 import LCC.Cfrontend.Ctyping
 import LCC.Cfrontend.Initializers
 import LCC.Cfrontend.Atoms
+import LCC.Cfrontend.CPragmas
 import LCC.Common.Sections
 import LCC.Common.Memdata
 import LCC.X86.Machregsaux
@@ -212,6 +225,29 @@ def string_of_errmsg (msg : Errmsg) : C2CM String := do
     | .MSG s => s
     | .CTX i => Atoms.extern_atom atoms i
     | .POS i => toString i.toNat
+
+/-! ## The pragma hook installed by `CPragmas` -/
+
+/-- `CPragmas.process_pragma`, seen as the `C2C.process_pragma_hook` that
+    `Frontend` installs (OCaml `CPragmas.initialize ()` does
+    `C2C.process_pragma_hook := process_pragma`).  `CPragmas.State` is the
+    projection of `C2C.State` on the section, atom and reserved-register
+    fields; the diagnostics that the pure hook accumulates are replayed
+    here as `Diagnostics` messages at the current location. -/
+def process_pragma : PragmaHook := fun name => do
+  let st ← get
+  let cst : CPragmas.State :=
+    { sections := st.sections
+      atoms := st.atoms
+      reserved_registers := st.reserved_registers }
+  let (cst', recognized) := CPragmas.process_pragma name cst
+  set { st with sections := cst'.sections, atoms := cst'.atoms,
+                reserved_registers := cst'.reserved_registers }
+  for m in CPragmas.messages_in_order cst' do
+    match m.kind with
+    | .error => error m.text
+    | .warning => warning .Unnamed m.text
+  pure recognized
 
 /-! ## Processor-dependent builtins (`x86/CBuiltins.ml`) -/
 
@@ -838,6 +874,858 @@ def convertFloat (f : C.float_cst) (kind : C.fkind) : C2CM expr := do
         let f := Float.from_parsed base (Pos.ofNat mant) exp
         checkFloatOverflow f "double"
         pure (Ctyping.econst_float f)
+
+/-! ### Expressions -/
+
+/-- `C2C.check_volatile_bitfield`. -/
+def check_volatile_bitfield (env : Env.t) (e : C.exp) : C2CM Unit := do
+  if Cutil.is_bitfield env e
+      && (Cutil.attributes_of_type env e.etyp).contains .AVolatile then
+    warning .Unnamed
+      "access to a volatile bit field, the 'volatile' qualifier is ignored"
+
+/-- `C2C.ezero`. -/
+def ezero : expr := .Eval (.Vint I32.zero) type_int32s
+
+/-- `C2C.ewrap`. -/
+def ewrap : Res expr → C2CM expr
+  | .ok e => pure e
+  | .error msg => do
+      error s!"retyping error: {← string_of_errmsg msg}"
+      pure ezero
+
+/-- The `Cop` operator matching a `C` arithmetic, bitwise, shift or
+    comparison operator (the first `C.EBinop` case of `convertExpr`);
+    `none` for the operators that `convertExpr` handles separately. -/
+def convertBinaryOp : C.binary_operator → Option binary_operation
+  | .Oadd => some .Oadd
+  | .Osub => some .Osub
+  | .Omul => some .Omul
+  | .Odiv => some .Odiv
+  | .Omod => some .Omod
+  | .Oand => some .Oand
+  | .Oor  => some .Oor
+  | .Oxor => some .Oxor
+  | .Oshl => some .Oshl
+  | .Oshr => some .Oshr
+  | .Oeq  => some .Oeq
+  | .One  => some .One
+  | .Olt  => some .Olt
+  | .Ogt  => some .Ogt
+  | .Ole  => some .Ole
+  | .Oge  => some .Oge
+  | _ => none
+
+/-- The `Cop` operator underlying a `C` compound assignment (the
+    `C.Oadd_assign`, ... case of `convertExpr`). -/
+def convertBinaryAssignOp : C.binary_operator → Option binary_operation
+  | .Oadd_assign => some .Oadd
+  | .Osub_assign => some .Osub
+  | .Omul_assign => some .Omul
+  | .Odiv_assign => some .Odiv
+  | .Omod_assign => some .Omod
+  | .Oand_assign => some .Oand
+  | .Oor_assign  => some .Oor
+  | .Oxor_assign => some .Oxor
+  | .Oshl_assign => some .Oshl
+  | .Oshr_assign => some .Oshr
+  | _ => none
+
+mutual
+
+/-- `C2C.convertExpr`.
+
+    The OCaml evaluates the arguments of `Ctyping.exxx` right-to-left (the
+    usual OCaml order); the port evaluates the sub-expressions in
+    left-to-right source order, which is the order used everywhere in this
+    file.  Only the numbering of the atoms created on the fly (string
+    literals) can differ. -/
+partial def convertExpr (env : Env.t) (e : C.exp) : C2CM expr := do
+  match e.edesc with
+  | .EConst (.CStr _) | .EConst (.CWStr _ _) | .EVar _
+  | .EUnop .Oderef _ | .EUnop (.Odot _) _ | .EUnop (.Oarrow _) _
+  | .EBinop .Oindex _ _ _ =>
+      let l ← convertLvalue env e
+      check_volatile_bitfield env e
+      ewrap (Ctyping.evalof l)
+
+  | .EConst (.CInt i k _) =>
+      let sg : signedness := if Cutil.is_signed_ikind k then .Signed else .Unsigned
+      if Cutil.sizeof_ikind k == 8 then
+        pure (Ctyping.econst_long (convertInt64 i) sg)
+      else
+        pure (Ctyping.econst_int (convertInt32 i) sg)
+  | .EConst (.CFloat f k) =>
+      match k with
+      | .FLongDouble =>
+          if !(← getFlags).option_flongdouble then
+            unsupported "'long double' floating-point constant"
+          convertFloat f k
+      | _ => convertFloat f k
+  | .EConst (.CEnum _ i) =>
+      pure (Ctyping.econst_int (convertInt32 i) .Signed)
+  | .ESizeof ty1 => return Ctyping.esizeof (← convertTyp env ty1)
+  | .EAlignof ty1 => return Ctyping.ealignof (← convertTyp env ty1)
+
+  | .EUnop .Ominus e1 => ewrap (Ctyping.eunop .Oneg (← convertExpr env e1))
+  | .EUnop .Oplus e1 => convertExpr env e1
+  | .EUnop .Olognot e1 => ewrap (Ctyping.eunop .Onotbool (← convertExpr env e1))
+  | .EUnop .Onot e1 => ewrap (Ctyping.eunop .Onotint (← convertExpr env e1))
+  | .EUnop .Oaddrof e1 => ewrap (Ctyping.eaddrof (← convertLvalue env e1))
+  | .EUnop .Opreincr e1 => ewrap (Ctyping.epreincr (← convertLvalue env e1))
+  | .EUnop .Opredecr e1 => ewrap (Ctyping.epredecr (← convertLvalue env e1))
+  | .EUnop .Opostincr e1 => ewrap (Ctyping.epostincr (← convertLvalue env e1))
+  | .EUnop .Opostdecr e1 => ewrap (Ctyping.epostdecr (← convertLvalue env e1))
+
+  | .EBinop .Oassign e1 e2 _ =>
+      let e1' ← convertLvalue env e1
+      let e2' ← convertExpr env e2
+      if Cutil.is_composite_type env e1.etyp
+          && (Cutil.attributes_of_type env e1.etyp).contains .AVolatile then
+        warning .Unnamed
+          "assignment to an lvalue of volatile composite type, the 'volatile' qualifier is ignored"
+      if Cutil.is_composite_type env e2.etyp
+          && (Cutil.attributes_of_type env e2.etyp).contains .AVolatile then
+        warning .Unnamed
+          "assignment of a value of volatile composite type, the 'volatile' qualifier is ignored"
+      check_volatile_bitfield env e1
+      ewrap (Ctyping.eassign e1' e2')
+  | .EBinop .Ocomma e1 e2 _ =>
+      let e1' ← convertExpr env e1
+      let e2' ← convertExpr env e2
+      ewrap (Ctyping.ecomma e1' e2')
+  | .EBinop .Ologand e1 e2 _ =>
+      let e1' ← convertExpr env e1
+      let e2' ← convertExpr env e2
+      ewrap (Ctyping.eseqand e1' e2')
+  | .EBinop .Ologor e1 e2 _ =>
+      let e1' ← convertExpr env e1
+      let e2' ← convertExpr env e2
+      ewrap (Ctyping.eseqor e1' e2')
+  | .EBinop op e1 e2 _ =>
+      match convertBinaryOp op, convertBinaryAssignOp op with
+      | some op', _ =>
+          let e1' ← convertExpr env e1
+          let e2' ← convertExpr env e2
+          ewrap (Ctyping.ebinop op' e1' e2')
+      | _, some op' =>
+          let e1' ← convertLvalue env e1
+          let e2' ← convertExpr env e2
+          check_volatile_bitfield env e1
+          ewrap (Ctyping.eassignop op' e1' e2')
+      | _, _ =>
+          -- `assert false` (`C.Oindex` is handled as an lvalue above)
+          error "illegal binary operator"
+          pure ezero
+
+  | .EConditional e1 e2 e3 =>
+      let e1' ← convertExpr env e1
+      let e2' ← convertExpr env e2
+      let e3' ← convertExpr env e3
+      ewrap (Ctyping.econdition e1' e2' e3')
+  | .ECast ty1 e1 =>
+      let ty1' ← convertTyp env ty1
+      let e1' ← convertExpr env e1
+      ewrap (Ctyping.ecast ty1' e1')
+  | .ECompound _ _ =>
+      unsupported "compound literals"
+      pure ezero
+
+  | .ECall fn args => convertCall env e fn args
+
+/-- The `C.ECall` cases of `C2C.convertExpr` that are not one of the
+    specially-treated built-in functions. -/
+partial def convertCallDefault (env : Env.t) (e fn : C.exp) (args : List C.exp) :
+    C2CM expr := do
+  match projFunType env fn.etyp with
+  | none => error "wrong type for function part of a call"
+  | some (_tres, targs, va) =>
+      if targs.isNone && !(← getFlags).option_funprototyped then
+        unsupported "call to unprototyped function (consider adding option [-funprototyped])"
+      if va && !(← getFlags).option_fvararg_calls then
+        unsupported "call to variable-argument function (consider adding option [-fvararg-calls])"
+  checkResultType env e.etyp
+  args.forM fun arg => checkArgumentType env arg.etyp
+  let fn' ← convertExpr env fn
+  let args' ← convertExprList env args
+  ewrap (Ctyping.ecall fn' args')
+
+/-- The `C.ECall` cases of `C2C.convertExpr`: the built-in functions that
+    are expanded here, then the general case. -/
+partial def convertCall (env : Env.t) (e fn : C.exp) (args : List C.exp) :
+    C2CM expr := do
+  match fn.edesc, args with
+  | .EVar ⟨"__builtin_debug", _⟩, args =>
+      if args.length < 2 then
+        error "too few arguments to function call, expected at least 2, have 0"
+        pure ezero
+      else
+        let (kind, args1) ←
+          match args with
+          | .mk (.EConst (.CInt n _ _)) _ :: rem =>
+              if n != 0 then pure (n, rem) else do
+                error "argument 1 of '__builtin_debug' must be a non-zero constant"
+                pure ((1 : Int), rem)
+          | _ :: rem => do
+              error "argument 1 of '__builtin_debug' must be a non-zero constant"
+              pure ((1 : Int), rem)
+          | [] => pure ((1 : Int), [])   -- caught earlier
+        let (text, args2) ←
+          match args1 with
+          | .mk (.EConst (.CStr txt)) _ :: rem => pure (txt, rem)
+          | .mk (.EVar id) _ :: rem => pure (id.name, rem)
+          | _ :: rem => do
+              error "argument 2 of '__builtin_debug' must be either a string literal or a variable"
+              pure ("", rem)
+          | [] => pure ("", [])          -- caught earlier
+        let targs2 ← convertTypAnnotArgs env args2
+        let txt' ← intern_string text
+        let args2' ← convertExprList env args2
+        let ty ← convertTyp env e.etyp
+        pure (.Ebuiltin (.EF_debug (Pos.ofNat kind.toNat) txt'
+                           (targs2.map typ_of_type)) targs2 args2' ty)
+
+  | .EVar ⟨"__builtin_annot", _⟩, .mk (.EConst (.CStr txt)) _ :: args1 =>
+      let targs1 ← convertTypAnnotArgs env args1
+      let args1' ← convertExprList env args1
+      let ty ← convertTyp env e.etyp
+      pure (.Ebuiltin (.EF_annot (Pos.ofNat 1) txt (targs1.map typ_of_type))
+              targs1 args1' ty)
+  | .EVar ⟨"__builtin_annot", _⟩, _ =>
+      error "argument 1 of '__builtin_annot' must be a string literal"
+      pure ezero
+
+  | .EVar ⟨"__builtin_annot_intval", _⟩, [.mk (.EConst (.CStr txt)) _, arg] =>
+      let targ ← convertTyp env (Cutil.default_argument_conversion env arg.etyp)
+      let args' ← convertExprList env [arg]
+      let ty ← convertTyp env e.etyp
+      pure (.Ebuiltin (.EF_annot_val (Pos.ofNat 1) txt (typ_of_type targ))
+              [targ] args' ty)
+  | .EVar ⟨"__builtin_annot_intval", _⟩, _ =>
+      error "argument 1 of '__builtin_annot_intval' must be a string literal"
+      pure ezero
+
+  -- `AisAnnot.validate_ais_annot` has no Lean counterpart and is dropped.
+  | .EVar ⟨"__builtin_ais_annot", _⟩, .mk (.EConst (.CStr txt)) _ :: args1 =>
+      if !elf_target then convertCallDefault env e fn args else
+      let st ← get
+      let (file, line) := st.currentLocation
+      let loc_string := s!"# file:{file} line:{line} function:{st.currentFunction}\n"
+      let targs1 ← convertTypAnnotArgs env args1
+      let args1' ← convertExprList env args1
+      let ty ← convertTyp env e.etyp
+      pure (.Ebuiltin
+              (.EF_annot (Pos.ofNat 2) (loc_string ++ txt)
+                 (targs1.map typ_of_type)) targs1 args1' ty)
+  | .EVar ⟨"__builtin_ais_annot", _⟩, _ =>
+      if !elf_target then convertCallDefault env e fn args else do
+      error "argument 1 of '__builtin_ais_annot' must be a string literal"
+      pure ezero
+
+  | .EVar ⟨"__builtin_memcpy_aligned", _⟩, args =>
+      make_builtin_memcpy (← convertExprList env args)
+
+  | .EVar ⟨"__builtin_fabs", _⟩, [arg] =>
+      ewrap (Ctyping.eunop .Oabsfloat (← convertExpr env arg))
+
+  | .EVar ⟨"__builtin_va_start", _⟩, [arg] =>
+      let fn' ← convertExpr env fn
+      let arg' ← va_list_ptr (← convertExpr env arg)
+      let ty ← convertTyp env e.etyp
+      pure (.Ecall fn' (.Econs arg' .Enil) ty)
+
+  | .EVar ⟨"__builtin_va_arg", _⟩, [arg1, _arg2] =>
+      let ty ← convertTyp env e.etyp
+      make_builtin_va_arg ty (← convertExpr env arg1)
+
+  | .EVar ⟨"__builtin_va_end", _⟩, [arg] =>
+      return .Ecast (← convertExpr env arg) .Tvoid
+
+  | .EVar ⟨"__builtin_va_copy", _⟩, [arg1, arg2] =>
+      let dst ← convertExpr env arg1
+      let src ← convertExpr env arg2
+      let dst' ← va_list_ptr dst
+      let src' ← va_list_ptr src
+      pure (.Ebuiltin (.EF_memcpy (Int.ofNat CBuiltins.size_va_list) 4)
+              [.Tpointer .Tvoid noattr, .Tpointer .Tvoid noattr]
+              (.Econs dst' (.Econs src' .Enil)) .Tvoid)
+
+  | .EVar ⟨"__builtin_sel", _⟩, [arg1, arg2, arg3] =>
+      let arg1' ← convertExpr env arg1
+      let arg2' ← convertExpr env arg2
+      let arg3' ← convertExpr env arg3
+      ewrap (Ctyping.eselection arg1' arg2' arg3')
+
+  | .EVar ⟨"__builtin_expect", _⟩, [arg1, _arg2] =>
+      convertExpr env arg1
+
+  | .EVar ⟨"printf", _⟩, args =>
+      if !(← getFlags).option_interp then convertCallDefault env e fn args else
+      let targs ← convertTypArgs env [] args
+      let tres ← convertTyp env e.etyp
+      let sg := signature_of_type targs tres
+                  { cc_vararg := some 1, cc_unproto := false, cc_structret := false }
+      let args' ← convertExprList env args
+      pure (.Ebuiltin (.EF_external "printf" sg) targs args' tres)
+
+  | _, _ => convertCallDefault env e fn args
+
+/-- `C2C.convertLvalue`. -/
+partial def convertLvalue (env : Env.t) (e : C.exp) : C2CM expr := do
+  match e.edesc with
+  | .EVar id =>
+      return .Evar (← intern_string id.name) (← convertTyp env e.etyp)
+  | .EUnop .Oderef e1 =>
+      ewrap (Ctyping.ederef (← convertExpr env e1))
+  | .EUnop (.Odot id) e1 =>
+      let e1' ← convertExpr env e1
+      let id' ← intern_string id
+      ewrap (Ctyping.efield (← getCompEnv) e1' id')
+  | .EUnop (.Oarrow id) e1 =>
+      let e1' ← convertExpr env e1
+      let e2' ← ewrap (Ctyping.ederef e1')
+      let e3' ← ewrap (Ctyping.evalof e2')
+      let id' ← intern_string id
+      ewrap (Ctyping.efield (← getCompEnv) e3' id')
+  | .EBinop .Oindex e1 e2 _ =>
+      let e1' ← convertExpr env e1
+      let e2' ← convertExpr env e2
+      let e3' ← ewrap (Ctyping.ebinop .Oadd e1' e2')
+      ewrap (Ctyping.ederef e3')
+  | .EConst (.CStr s) =>
+      let ty := typeStringLiteral s
+      return .Evar (← name_for_string_literal s) ty
+  | .EConst (.CWStr s ik) =>
+      let ty := typeWideStringLiteral s ik
+      return .Evar (← name_for_wide_string_literal s ik) ty
+  | _ =>
+      error "illegal lvalue"
+      pure ezero
+
+/-- `C2C.convertExprList`. -/
+partial def convertExprList (env : Env.t) : List C.exp → C2CM exprlist
+  | [] => pure .Enil
+  | e1 :: el' => return .Econs (← convertExpr env e1) (← convertExprList env el')
+
+end
+
+/-! ### Extended assembly -/
+
+/-- `C2C.convertAsm`: lower a GCC extended `asm` statement (already
+    normalized by `LCC.Cparser.ExtendedAsm.transf_asm`) to an `EF_inline_asm`
+    builtin call, plus an assignment to the output operand if there is one. -/
+def convertAsm (loc : location) (env : Env.t) (txt : String)
+    (outputs inputs : List C.asm_operand) (clobber : List String) : C2CM expr := do
+  let (txt', output', inputs') ←
+    ExtendedAsm.transf_asm loc env txt outputs inputs clobber
+  let clobber' := clobber.map String.toUpper
+  let ty_res : C.typ :=
+    match output' with
+    | none => .TVoid []
+    | some e => e.etyp
+  -- Build the `Ebuiltin` expression
+  let tinputs ← convertTypAnnotArgs env inputs'
+  let toutput ← convertTyp env ty_res
+  let inputs'' ← convertExprList env inputs'
+  let e : expr :=
+    .Ebuiltin (.EF_inline_asm txt' (signature_of_type tinputs toutput cc_default)
+                 clobber')
+      tinputs inputs'' toutput
+  -- Add an assignment to the output, if any
+  match output' with
+  | none => pure e
+  | some lhs => return .Eassign (← convertLvalue env lhs) e (typeof e)
+
+/-! ### Statements -/
+
+/-- `C2C.swrap`. -/
+def swrap : Res statement → C2CM statement
+  | .ok s => pure s
+  | .error msg => do
+      error s!"retyping error: {← string_of_errmsg msg}"
+      pure .Sskip
+
+mutual
+
+/-- `C2C.convertStmt`. -/
+partial def convertStmt (env : Env.t) (s : C.stmt) : C2CM statement := do
+  updateLoc s.sloc
+  match s.sdesc with
+  | .Sskip => pure .Sskip
+  | .Sdo e => swrap (Ctyping.sdo (← convertExpr env e))
+  | .Sseq s1 s2 =>
+      let s1' ← convertStmt env s1
+      let s2' ← convertStmt env s2
+      pure (.Ssequence s1' s2')
+  | .Sif e s1 s2 =>
+      let te ← convertExpr env e
+      let s1' ← convertStmt env s1
+      let s2' ← convertStmt env s2
+      swrap (Ctyping.sifthenelse te s1' s2')
+  | .Swhile e s1 =>
+      let te ← convertExpr env e
+      swrap (Ctyping.swhile te (← convertStmt env s1))
+  | .Sdowhile s1 e =>
+      let te ← convertExpr env e
+      swrap (Ctyping.sdowhile te (← convertStmt env s1))
+  | .Sfor s1 e s2 s3 =>
+      let te ← convertExpr env e
+      let s1' ← convertStmt env s1
+      let s2' ← convertStmt env s2
+      let s3' ← convertStmt env s3
+      swrap (Ctyping.sfor s1' te s2' s3')
+  | .Sbreak => pure .Sbreak
+  | .Scontinue => pure .Scontinue
+  | .Sswitch e s1 =>
+      let te ← convertExpr env e
+      let sl ← convertSwitch env (is_int64 env e.etyp) s1
+      swrap (Ctyping.sswitch te sl)
+  | .Slabeled (.Slabel lbl) s1 =>
+      return .Slabel (← intern_string lbl) (← convertStmt env s1)
+  | .Slabeled (.Scase _ _) _ =>
+      unsupported "'case' statement not in 'switch' statement"
+      pure .Sskip
+  | .Slabeled .Sdefault _ =>
+      unsupported "'default' statement not in 'switch' statement"
+      pure .Sskip
+  | .Sgoto lbl => return .Sgoto (← intern_string lbl)
+  | .Sreturn none => pure (.Sreturn none)
+  | .Sreturn (some e) => return .Sreturn (some (← convertExpr env e))
+  | .Sblock _ =>
+      unsupported "nested blocks"
+      pure .Sskip
+  | .Sdecl _ =>
+      unsupported "inner declarations"
+      pure .Sskip
+  | .Sasm _attrs txt outputs inputs clobber =>
+      if !(← getFlags).option_finline_asm then
+        unsupported "inline 'asm' statement (consider adding option [-finline-asm])"
+      return .Sdo (← convertAsm s.sloc env txt outputs inputs clobber)
+
+/-- `C2C.convertSwitch`.  The OCaml `assert false` (the body of a `switch`
+    is not a sequence of labeled statements, which `SwitchNorm` guarantees)
+    is reported as an error. -/
+partial def convertSwitch (env : Env.t) (is_64 : Bool) (s : C.stmt) :
+    C2CM labeled_statements := do
+  match s.sdesc with
+  | .Sskip => pure .LSnil
+  | .Slabeled lbl s1 => convertSwitchCase env is_64 lbl s1 .LSnil
+  | .Sseq (.mk (.Slabeled lbl s1) _) rem =>
+      convertSwitchCase env is_64 lbl s1 (← convertSwitch env is_64 rem)
+  | _ =>
+      error "ill-formed 'switch' statement"
+      pure .LSnil
+
+/-- `C2C.convertSwitchCase`. -/
+partial def convertSwitchCase (env : Env.t) (is_64 : Bool) (lbl : C.slabel)
+    (s : C.stmt) (k : labeled_statements) : C2CM labeled_statements := do
+  let lbl' : Option Int ←
+    match lbl with
+    | .Sdefault => pure none
+    | .Scase _ v =>
+        pure (some (if is_64 then I64.unsigned (I64.repr v)
+                    else I32.unsigned (I32.repr v)))
+    | .Slabel _ => do
+        -- `assert false`
+        error "ill-formed 'switch' statement"
+        pure none
+  return .LScons lbl' (← convertStmt env s) k
+
+end
+
+/-! ### Function definitions -/
+
+/-- The type of the CompCert C global definitions produced here. -/
+abbrev globdef := Globdef Csyntax.fundef Ctypes.type
+
+/-- `C2C.convertFundef`.  (The `Debug.atom_parameter`,
+    `Debug.atom_local_variable` and `Debug.atom_global` calls are dropped.) -/
+def convertFundef (loc : location) (env : Env.t) (fd : C.fundef) :
+    C2CM (Ident × globdef) := do
+  checkFunctionType env fd.fd_ret (some fd.fd_params)
+  updateFunction fd.fd_name.name
+  if fd.fd_vararg && !(← getFlags).option_fvararg_calls then
+    unsupported "variable-argument function (consider adding option [-fvararg-calls])"
+  let ret ← convertTyp env fd.fd_ret
+  let params ← fd.fd_params.mapM fun (id, ty) => do
+    let id' ← intern_string id.name
+    return (id', ← convertTyp env ty)
+  let vars ← fd.fd_locals.mapM fun d => do
+    if d.sto == .Storage_extern || d.sto == .Storage_static then
+      unsupported "'static' or 'extern' local variable"
+    if d.init.isSome then
+      unsupported "initialized local variable"
+    let id' ← intern_string d.id.name
+    return (id', ← convertTyp env d.ty)
+  let body' ← convertStmt env fd.fd_body
+  let id' ← intern_string fd.fd_name.name
+  let noinline :=
+    !(Cutil.find_custom_attributes ["noinline", "__noinline__"] fd.fd_attrib).isEmpty
+  let inline : InlineStatus :=
+    if noinline || fd.fd_vararg then    -- PR#15
+      .Noinline
+    else if fd.fd_inline then
+      .Inline
+    else
+      .No_specifier
+  let sections := (← get).sections
+  add_decl_atom id'
+    { a_storage := fd.fd_storage
+      a_defined := true
+      a_alignment := none
+      a_size := none
+      -- the OCaml `assert false` of `Sections.for_function` becomes `[]`
+      a_sections := (Sections.for_function sections id' fd.fd_attrib).getD []
+      a_access := .Access_default
+      a_inline := inline
+      a_literal := .No_literal
+      a_loc := loc }
+  pure (id', .Gfun (.Internal
+    { fn_return := ret
+      fn_callconv :=
+        convertCallconv fd.fd_ret (some fd.fd_params) fd.fd_vararg fd.fd_attrib
+      fn_params := params
+      fn_vars := vars
+      fn_body := body' }))
+
+/-! ### External function declaration -/
+
+/-- `C2C.re_builtin`, as a prefix test. -/
+def re_builtin (name : String) : Bool := "__builtin_".isPrefixOf name
+
+/-- `C2C.convertFundecl`. -/
+def convertFundecl (env : Env.t) (d : C.decl) : C2CM (Ident × globdef) := do
+  let (args, res, cconv) ←
+    match ← convertTyp env d.ty with
+    | .Tfunction args res cconv => pure (args, res, cconv)
+    | _ => do
+        -- `assert false`
+        error "function declaration with a non-function type"
+        pure ([], Ctypes.type.Tvoid, cc_default)
+  let name := d.id.name
+  let id' ← intern_string name
+  let sg := signature_of_type args res cconv
+  let ef : ExternalFunction :=
+    if name == "malloc" then .EF_malloc else
+    if name == "free" then .EF_free else
+    if re_builtin name && builtins.builtin_functions.any (·.1 == name)
+    then .EF_builtin name sg
+    else .EF_external name sg
+  pure (id', .Gfun (.External ef args res cconv))
+
+/-! ### Initializers -/
+
+mutual
+
+/-- `C2C.convertInit`. -/
+partial def convertInit (env : Env.t) (i : C.init) :
+    C2CM Initializers.initializer := do
+  match i with
+  | .Init_single e => return .Init_single (← convertExpr env e)
+  | .Init_array il => return .Init_array (← convertInitList env il.reverse .Init_nil)
+  | .Init_struct _ flds =>
+      return .Init_struct (← convertInitList env (flds.reverse.map Prod.snd) .Init_nil)
+  | .Init_union _ fld i =>
+      return .Init_union (← intern_string fld.fld_name) (← convertInit env i)
+
+/-- `C2C.convertInitList`. -/
+partial def convertInitList (env : Env.t) (il : List C.init)
+    (accu : Initializers.initializer_list) : C2CM Initializers.initializer_list := do
+  match il with
+  | [] => pure accu
+  | i :: il' => convertInitList env il' (.Init_cons (← convertInit env i) accu)
+
+end
+
+/-- `C2C.convertInitializer`. -/
+def convertInitializer (env : Env.t) (ty : C.typ) (i : C.init) :
+    C2CM (List InitData) := do
+  let ce ← getCompEnv
+  let ty' ← convertTyp env ty
+  let i' ← convertInit env i
+  match Initializers.transl_init ce ty' i' with
+  | .ok init => pure init
+  | .error msg =>
+      error s!"initializer element is not a compile-time constant ({← string_of_errmsg msg})"
+      pure []
+
+/-! ### Global variables -/
+
+/-- `C2C.convertGlobvar`.  (`Debug.atom_global` is dropped.) -/
+def convertGlobvar (loc : location) (env : Env.t) (d : C.decl) :
+    C2CM (Ident × globdef) := do
+  let sto := d.sto
+  let ty := d.ty
+  let optinit := d.init
+  let id' ← intern_string d.id.name
+  let ty' ← convertTyp env ty
+  let ce ← getCompEnv
+  let sz := Ctypes.sizeof ce ty'
+  let al := max (Ctypes.alignof ce ty') (min_safe_alignment sz)
+  let attr := Cutil.attributes_of_type env ty
+  let init' ← match optinit with
+    | none => pure (if sto == .Storage_extern then [] else [InitData.Init_space sz])
+    | some i => convertInitializer env ty i
+  let initialized : Sections.Initialized :=
+    if optinit.isNone then .Uninit
+    else if init'.any (fun | .Init_addrof _ _ => true | _ => false) then .Init_reloc
+    else .Init
+  -- the OCaml `Sections.for_variable` reads the attributes and the size out
+  -- of `env` and `ty`; here they are arguments.  Its `assert false` becomes
+  -- "no section".
+  let (section', access) :=
+    match Sections.for_variable (← getFlags) (← get).sections id' attr
+            (Cutil.sizeof env ty) initialized with
+    | some (sec, acc) => ([sec], acc)
+    | none => ([], Sections.AccessMode.Access_default)
+  if sz > 0xFFFFFFFF then
+    error s!"'{d.id.name}' is too big ({sz} bytes)"
+  if sto != .Storage_extern && Cutil.incomplete_type env ty then
+    error s!"'{d.id.name}' has incomplete type"
+  add_decl_atom id'
+    { a_storage := sto
+      a_defined := optinit.isSome
+      a_alignment := some al.toNat
+      a_size := some sz
+      a_sections := section'
+      a_access := access
+      a_inline := .No_specifier
+      a_literal := .No_literal
+      a_loc := loc }
+  let volatile := attr.contains .AVolatile
+  let readonly := attr.contains .AConst && !volatile
+  pure (id', .Gvar { gvar_info := ty', gvar_init := init',
+                     gvar_readonly := readonly, gvar_volatile := volatile })
+
+/-! ### Global declarations -/
+
+/-- `C2C.convertGlobdecls`: convert a list of global declarations.  The
+    result is a list of CompCert C global declarations (functions +
+    variables).  The OCaml `!process_pragma_hook` is the explicit `hook`
+    argument. -/
+partial def convertGlobdecls (hook : PragmaHook) (env : Env.t)
+    (res : List (Ident × globdef)) (gl : C.program) :
+    C2CM (List (Ident × globdef)) := do
+  match gl with
+  | [] => pure res.reverse
+  | g :: gl' =>
+      updateLoc g.gloc
+      match g.gdesc with
+      | .Gdecl d =>
+          -- Functions become external declarations.
+          -- Other types become variable declarations.
+          match Cutil.unroll env d.ty with
+          | .TFun _tres targs _va _a =>
+              if targs.isNone then
+                warning .Unnamed
+                  s!"'{d.id.name}' is declared without a function prototype"
+              convertGlobdecls hook env ((← convertFundecl env d) :: res) gl'
+          | _ =>
+              convertGlobdecls hook env ((← convertGlobvar g.gloc env d) :: res) gl'
+      | .Gfundef fd =>
+          convertGlobdecls hook env ((← convertFundef g.gloc env fd) :: res) gl'
+      | .Gcompositedecl .. | .Gcompositedef .. | .Gtypedef .. | .Genumdef .. =>
+          -- Composites are treated in a separate pass, typedefs are
+          -- unrolled, and enum tags are folded.  So we just skip their
+          -- declarations.
+          convertGlobdecls hook env res gl'
+      | .Gpragma s =>
+          if !(← hook s) then
+            warning .Unknown_pragmas "unknown pragma ignored"
+          convertGlobdecls hook env res gl'
+
+/-- `C2C.convertCompositedefs`: convert struct and union declarations.  The
+    result is a list of CompCert C composite declarations. -/
+partial def convertCompositedefs (env : Env.t) (res : List composite_definition)
+    (gl : C.program) : C2CM (List composite_definition) := do
+  match gl with
+  | [] => pure res.reverse
+  | g :: gl' =>
+      updateLoc g.gloc
+      match g.gdesc with
+      | .Gcompositedef su id a m =>
+          convertCompositedefs env ((← convertCompositedef env su id a m) :: res) gl'
+      | _ => convertCompositedefs env res gl'
+
+/-! ### Helper functions (for varargs and for int64 arithmetic) -/
+
+/-- `C2C.helper_functions`. -/
+def helper_functions : List (String × Ctypes.type × List Ctypes.type) := [
+  ("__compcert_va_int32", .Tint .I32 .Unsigned noattr, [.Tpointer .Tvoid noattr]),
+  ("__compcert_va_int64", .Tlong .Unsigned noattr, [.Tpointer .Tvoid noattr]),
+  ("__compcert_va_float64", .Tfloat .F64 noattr, [.Tpointer .Tvoid noattr]),
+  ("__compcert_va_composite", .Tpointer .Tvoid noattr,
+     [.Tpointer .Tvoid noattr, convertIkind (Cutil.size_t_ikind ()) noattr]),
+  ("__compcert_i64_dtos", .Tlong .Signed noattr, [.Tfloat .F64 noattr]),
+  ("__compcert_i64_dtou", .Tlong .Unsigned noattr, [.Tfloat .F64 noattr]),
+  ("__compcert_i64_stod", .Tfloat .F64 noattr, [.Tlong .Signed noattr]),
+  ("__compcert_i64_utod", .Tfloat .F64 noattr, [.Tlong .Unsigned noattr]),
+  ("__compcert_i64_stof", .Tfloat .F32 noattr, [.Tlong .Signed noattr]),
+  ("__compcert_i64_utof", .Tfloat .F32 noattr, [.Tlong .Unsigned noattr]),
+  ("__compcert_i64_sdiv", .Tlong .Signed noattr,
+     [.Tlong .Signed noattr, .Tlong .Signed noattr]),
+  ("__compcert_i64_udiv", .Tlong .Unsigned noattr,
+     [.Tlong .Unsigned noattr, .Tlong .Unsigned noattr]),
+  ("__compcert_i64_smod", .Tlong .Signed noattr,
+     [.Tlong .Signed noattr, .Tlong .Signed noattr]),
+  ("__compcert_i64_umod", .Tlong .Unsigned noattr,
+     [.Tlong .Unsigned noattr, .Tlong .Unsigned noattr]),
+  ("__compcert_i64_shl", .Tlong .Signed noattr,
+     [.Tlong .Signed noattr, .Tint .I32 .Signed noattr]),
+  ("__compcert_i64_shr", .Tlong .Unsigned noattr,
+     [.Tlong .Unsigned noattr, .Tint .I32 .Signed noattr]),
+  ("__compcert_i64_sar", .Tlong .Signed noattr,
+     [.Tlong .Signed noattr, .Tint .I32 .Signed noattr]),
+  ("__compcert_i64_smulh", .Tlong .Signed noattr,
+     [.Tlong .Signed noattr, .Tlong .Signed noattr]),
+  ("__compcert_i64_umulh", .Tlong .Unsigned noattr,
+     [.Tlong .Unsigned noattr, .Tlong .Unsigned noattr]) ]
+
+/-- `C2C.helper_function_declaration`. -/
+def helper_function_declaration :
+    String × Ctypes.type × List Ctypes.type → C2CM (Ident × globdef)
+  | (name, tyres, tyargs) => do
+      let ef : ExternalFunction :=
+        .EF_runtime name (signature_of_type tyargs tyres cc_default)
+      return ((← intern_string name), .Gfun (.External ef tyargs tyres cc_default))
+
+/-- `C2C.add_helper_functions`. -/
+def add_helper_functions (globs : List (Ident × globdef)) :
+    C2CM (List (Ident × globdef)) := do
+  return (← helper_functions.mapM helper_function_declaration) ++ globs
+
+/-! ### Environment of typedefs, structs, unions and enums -/
+
+/-- `C2C.translEnv`. -/
+def translEnv (env : Env.t) : C.program → Env.t
+  | [] => env
+  | g :: gl =>
+      let env' :=
+        match g.gdesc with
+        | .Gcompositedecl su id attr =>
+            Env.add_composite env id (Cutil.composite_info_decl su attr)
+        | .Gcompositedef su id attr fld =>
+            Env.add_composite env id (Cutil.composite_info_def env su attr fld)
+        | .Gtypedef id ty => Env.add_typedef env id ty
+        | .Genumdef id attr members =>
+            Env.add_enum env id { ei_members := members, ei_attr := attr }
+        | _ => env
+      translEnv env' gl
+
+/-! ### Elimination of multiple declarations of globals -/
+
+/-- `C2C.IdentSet`. -/
+abbrev IdentSet := Std.HashSet C.ident
+
+/-- `C2C.cleanupGlobals`. -/
+def cleanupGlobals (p : C.program) : C2CM C.program := do
+  -- First pass: determine what is defined
+  let mut strong : IdentSet := {}   -- def functions or variables with inits
+  let mut weak : IdentSet := {}     -- variables without inits
+  let mut extern : IdentSet := {}   -- extern decls (never read back, as in the OCaml)
+  for g in p do
+    updateLoc g.gloc
+    match g.gdesc with
+    | .Gfundef fd =>
+        if strong.contains fd.fd_name then
+          error s!"multiple definitions of {fd.fd_name.name}"
+        strong := strong.insert fd.fd_name
+    | .Gdecl d =>
+        match d.sto, d.init with
+        | .Storage_extern, _ => extern := extern.insert d.id
+        | _, some _ =>
+            if strong.contains d.id then
+              error s!"multiple definitions of {d.id.name}"
+            strong := strong.insert d.id
+        | _, none => weak := weak.insert d.id
+    | _ => pure ()
+  let _ := extern
+  -- Second pass: keep the "best" definition for each identifier
+  let mut defs : IdentSet := {}
+  let mut accu : C.program := []
+  for g in p.reverse do
+    updateLoc g.gloc
+    match g.gdesc with
+    | .Gdecl d =>
+        let better_def_exists :=
+          if d.sto == .Storage_extern then
+            strong.contains d.id || weak.contains d.id
+          else if d.init.isNone then
+            strong.contains d.id
+          else
+            false
+        if defs.contains d.id || better_def_exists then
+          pure ()
+        else
+          defs := defs.insert d.id
+          accu := g :: accu
+    | .Gfundef fd =>
+        defs := defs.insert fd.fd_name
+        accu := g :: accu
+    | _ =>
+        accu := g :: accu
+  pure accu
+
+/-! ### The list of public (non-static) names -/
+
+/-- `C2C.public_globals`. -/
+def public_globals (atoms : AtomTable) (gl : List (Ident × globdef)) : List Ident :=
+  gl.foldl (fun accu (id, _) => if atom_is_static atoms id then accu else id :: accu) []
+
+/-! ### Conversion of a `C.program` into a `Csyntax.program` -/
+
+/-- `C2C.convertProgram`.
+
+    The OCaml reads the initial environment out of the global state of
+    `Env` (set by `Env.set_builtins C2C.builtins` in `Frontend`); here the
+    result of `Env.set_builtins` is the explicit `init` argument, and the
+    pragma hook (`CPragmas.process_pragma`) is the explicit `hook`
+    argument.  `debug_set_struct_ofs` / `debug_set_struct_mem_ofs` only
+    feed the `Debug` module and are dropped.  The final `Camlcoq` atom
+    table is the `atoms` field of the resulting `State`. -/
+def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
+    C2CM Csyntax.program := do
+  Diagnostics.reset
+  modify fun st =>
+    { st with stringNum := 0, decl_atom := emptyAtoms,
+              stringTable := {}, wstringTable := {} }
+  let p ← cleanupGlobals (Env.initial_declarations init ++ p)
+  let env := translEnv Env.empty p
+  let typs ← convertCompositedefs env [] p
+  match build_composite_env typs with
+  | .error msg =>
+      fatal_error s!"incorrect struct or union definition: {← string_of_errmsg msg}"
+  | .ok ce =>
+      modify fun st => { st with comp_env := ce }
+      let gl1 ← convertGlobdecls hook env [] p
+      let gl2 ← globals_for_strings gl1
+      let gl3 ← add_helper_functions gl2
+      modify fun st => { st with comp_env := PTree.empty composite }
+      let main ← intern_string (← getFlags).main_function_name
+      let publics := public_globals (← get).decl_atom gl3
+      -- `Ctypes.program` carries the proof that `prog_comp_env` is built
+      -- from `prog_types`, so the record is built by `make_program`
+      -- (which recomputes `build_composite_env typs = OK ce`).
+      match make_program typs gl3 publics main with
+      | .error msg =>
+          fatal_error s!"incorrect struct or union definition: {← string_of_errmsg msg}"
+      | .ok p' =>
+          Diagnostics.check_errors
+          pure p'
+
+/-! ## Focused checks -/
+
+#guard re_builtin "__builtin_fabs"
+#guard !re_builtin "malloc"
+#guard convertBinaryOp .Oadd == some .Oadd
+#guard convertBinaryOp .Oadd_assign == none
+#guard convertBinaryAssignOp .Oshr_assign == some .Oshr
+#guard convertBinaryAssignOp .Oshr == none
+#guard z_of_str true "ff" 0 == 255
+#guard z_of_str false "123" 1 == 23
+#guard helper_functions.length == 19
+#guard builtins.builtin_functions.any (·.1 == "__builtin_memcpy_aligned")
+#guard builtins.builtin_typedefs.any (·.1 == "__builtin_va_list")
 
 end C2C
 end Cfrontend

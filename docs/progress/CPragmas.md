@@ -15,6 +15,8 @@ Completed:
 - explicit reset and diagnostic ordering.
 
 The adapter state contains `Sections.State`, `Atoms.Table`, reserved machine
-registers, and retained diagnostics. The parallel `C2C` file is not imported
-because it is still under construction; once it is buildable, this pure hook
-can be lifted directly into its `PragmaHook` monad.
+registers, and retained diagnostics. `LCC.Cfrontend.C2C` imports this module
+and lifts the pure hook into its `PragmaHook` monad as
+`C2C.process_pragma`, which projects `C2C.State` onto `CPragmas.State` and
+replays the retained messages as `Diagnostics` errors and warnings at the
+current location.

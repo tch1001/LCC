@@ -3,11 +3,12 @@
   Port of `cfrontend/CPragmas.ml`.
 
   CompCert installs this module through the mutable
-  `C2C.process_pragma_hook` reference.  The parallel C2C port is still being
-  completed, so this file deliberately exposes the same behavior as a pure
-  state transformer.  Its `State` is an adapter-friendly record containing
-  exactly the section, atom, register, and diagnostic state that the eventual
-  C2C hook must thread.
+  `C2C.process_pragma_hook` reference.  Here the same behavior is a pure
+  state transformer: its `State` is an adapter-friendly record containing
+  exactly the section, atom, register, and diagnostic state that the C2C
+  hook threads.  `LCC.Cfrontend.C2C.process_pragma` is that adapter — it
+  runs `process_pragma` on the projection of `C2C.State` and replays the
+  retained messages as `Diagnostics` messages.
 -/
 import LCC.Common.Sections
 import LCC.Lib.Tokenize

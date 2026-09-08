@@ -127,6 +127,7 @@ import LCC.Backend.IRC
 import LCC.Backend.JsonAST
 import LCC.X86.AsmToJSON
 import LCC.Cfrontend.Atoms
+import LCC.Cfrontend.C2C
 import LCC.Cfrontend.CPragmas
 import LCC.Lib.Camlcoq
 import LCC.Lib.Commandline
