@@ -1693,3 +1693,13 @@ IN FLIGHT (this session; do not edit): the front-end hookup in
 (`docs/progress/Frontend-e2e.md`).
 Still OCaml-only in CompCert and not ported: `debug/` (DWARF), `export/`
 (clightgen), `driver/Interp.ml` runtime wiring (ported, out of the exe closure).
+
+### 2026-09-08 — MILESTONE: `lcc` compiles real C; 35/35 tests match ccomp (ce429c7)
+`tests/c` + `tests/run.sh` (run it after any change: `bash tests/run.sh`).
+Remaining .s differences (Frontend-e2e.md): IRC register-colour choice (most
+files), Cminorgen stack-slot order (Lean mergeSort vs Coq Mergesort on equal
+keys), `__stringlit_N` numbering (OCaml Hashtbl order), parse-error text.
+IN FLIGHT (this session; do not edit): `Lib/Positive.lean` (csimp Pos.ofNat →
+binary), `Backend/{IRC,Regalloc}.lean` (iteration-order fidelity),
+`Backend/Cminorgen.lean` + `Cminorgenproof.lean` (sort-order fidelity),
+`tests/c` extension with larger programs.
