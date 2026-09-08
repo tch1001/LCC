@@ -1679,3 +1679,17 @@ IN FLIGHT: `Cparser/Elab.lean` (+Cutil/Ceval), `Cfrontend/C2C.lean`, and the
 executable (`LCCMain.lean`, `LCC/Driver/Pipeline.lean`, `[[lean_exe]] lcc`)
 with an end-to-end backend test on a hand-built Csyntax `main` returning 42.
 Subagents now run on Opus (Fable session caps were killing them mid-file).
+
+### 2026-09-08 — MILESTONE: `lake exe lcc` builds and the backend runs end to end
+Commits 42a0445 (Elab complete), ae00589 (C2C complete), 3c77244 (executable),
+29b9957/eba14ec (.globl fix). `lcc --backend-selftest` takes a hand-built
+Csyntax `main`, runs transf_c_program → Asmexpand → PrintAsm, assembles and
+links with gcc, and the binary exits 42; the `.s` is now byte-identical to
+`ccomp -S`. Exe closure: 173 modules, no Mathlib, ~90 s native build.
+Pipeline.md has the details and two driver sharp edges (argv[0], stdlib path).
+IN FLIGHT (this session; do not edit): the front-end hookup in
+`Driver/Pipeline.lean` + removing Mathlib from `Cparser/Parse.lean`/`Ceval.lean`
++ a `tests/c/` corpus with `tests/run.sh` diffing `lcc` against `ccomp`
+(`docs/progress/Frontend-e2e.md`).
+Still OCaml-only in CompCert and not ported: `debug/` (DWARF), `export/`
+(clightgen), `driver/Interp.ml` runtime wiring (ported, out of the exe closure).
