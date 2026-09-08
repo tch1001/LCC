@@ -123,10 +123,10 @@ private def print_var (name : Ident) (v : Globvar Unit) : PM Unit := do
       | [.Init_space size] => TargetPrinter.print_comm_symb size name align
       | _ => TargetPrinter.assert_false "COMM variable without a single Init_space"
     else
-      emit s!"{nameSec}\n"
+      emit s!"\t{nameSec}\n"
       TargetPrinter.print_align align
       if !(← getCfg).atom_is_static name then
-        emit s!"\t.globl {← TargetPrinter.symbol name}\n"
+        emit s!"\t.globl\t{← TargetPrinter.symbol name}\n"
       emit s!"{← TargetPrinter.symbol name}:\n"
       print_init_data name v.gvar_init
       TargetPrinter.print_var_info name
