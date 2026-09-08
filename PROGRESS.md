@@ -1659,3 +1659,11 @@ and rules out the proof-erased NaN fallback when materializing a canonical
 repository build pass. Parsed driver configuration is not yet threaded into
 the printer state, and concurrent frontend/backend/parser files remain
 outside these slices.
+
+### In flight 2026-09-08 (OC-1 wave session; please do not edit these files)
+`Cparser/Elab.lean` (+Cutil/Ceval additions), `Cfrontend/C2C.lean`,
+`Backend/Regalloc.lean` (tail: spilling, XTL→LTL, entry), and the oracle
+typeclass instances (InliningOracle, IfConversionHeuristic,
+SymbolRelocationOracle, HelperFunctions, CompilerPrinters, InternStringOracle)
+in `Backend/{Inliningaux,Selectionaux,RTLgenaux,Asmexpandaux}.lean`,
+`X86/CBuiltins.lean`, `Cfrontend/Atoms.lean`, `Driver/Clflags.lean`.
