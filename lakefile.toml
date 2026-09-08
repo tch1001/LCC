@@ -12,3 +12,12 @@ name = "LCC"
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
 rev = "v4.32.1"
+
+# The executable driver (UNVERIFIED GLUE, see docs/progress/Pipeline.md).
+# `LCCMain` deliberately imports only the computational modules — the pure
+# driver layer, the verified compiler, the x86 expander and the assembly
+# printer — and never `LCC`, whose proof files pull in Mathlib and would
+# force native compilation of the whole Mathlib closure.
+[[lean_exe]]
+name = "lcc"
+root = "LCCMain"
