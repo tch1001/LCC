@@ -83,6 +83,37 @@ def print_LTL [p : CompilerPrinters] : LTL.program → Unit := p.printLTL
 /-- `Compiler.print_Mach`. -/
 def print_Mach [p : CompilerPrinters] : Mach.program → Unit := p.printMach
 
+/-- The printers as no-ops.
+
+    `extraction/extraction.v` binds the five parameters to the OCaml
+    pretty-printers, which write a file when the corresponding
+    `-dclight`/`-dcminor`/`-drtl`/`-dltl`/`-dmach` option is set and do
+    nothing otherwise:
+
+    ```
+    Extract Constant Compiler.print_Clight => "PrintClight.print_if".
+    Extract Constant Compiler.print_Cminor => "PrintCminor.print_if".
+    Extract Constant Compiler.print_RTL    => "PrintRTL.print_if".
+    Extract Constant Compiler.print_LTL    => "PrintLTL.print_if".
+    Extract Constant Compiler.print_Mach   => "PrintMach.print_if".
+    ```
+
+    Those printers are ported and available to the driver — `print_if` and
+    `print_program` in `LCC/Cfrontend/PrintClight.lean`,
+    `LCC/Backend/PrintCminor.lean`, `LCC/Backend/PrintRTL.lean`,
+    `LCC/Backend/PrintLTL.lean` and `LCC/Backend/PrintMach.lean` — but they
+    are *pure*: each `print_if` returns the file name and the text to write
+    (`Option (String × String)`) instead of performing the write.  Since the
+    class returns `Unit`, no `Unit`-valued instance can carry that output, so
+    this instance is the faithful "all dump options off" behaviour and the
+    driver calls the `print_if` functions itself where it does I/O. -/
+instance instCompilerPrintersNone : CompilerPrinters where
+  printClight _ := ()
+  printCminor _ := ()
+  printRTL _ _ := ()
+  printLTL _ := ()
+  printMach _ := ()
+
 /-- `Compiler.apply_total`. -/
 def apply_total {A B : Type} (x : Res A) (f : A → B) : Res B :=
   match x with

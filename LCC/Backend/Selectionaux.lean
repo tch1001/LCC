@@ -9,6 +9,7 @@
 -/
 import LCC.Backend.Cminor
 import LCC.Backend.CminorSel
+import LCC.Backend.Selection
 import LCC.X86.Archi
 
 namespace LCC.Backend.Selectionaux
@@ -111,5 +112,27 @@ def if_conversion_heuristic (cfg : Config) (id : Ident) (_cond ifso ifnot : Cmin
   else
     fast_cmove ty && cost_criterion ifso ifnot &&
       optimization_criterion id ifso ifnot kont
+
+/-! ## The `Selection` oracle
+
+  `extraction/extraction.v`:
+
+  ```
+  Extract Constant Selection.if_conversion_heuristic =>
+    "Selectionaux.if_conversion_heuristic".
+  ```
+
+  The OCaml function reads the mutable `Clflags` refs; here the two flags it
+  needs are the explicit `Config` argument, so the oracle is built from one. -/
+
+/-- CompCert's `Selectionaux.if_conversion_heuristic` as a
+    `Selection.IfConversionHeuristic`, for the given flag settings. -/
+@[reducible] def mkIfConversionHeuristic (cfg : Config) : LCC.Selection.IfConversionHeuristic where
+  allow := if_conversion_heuristic cfg
+
+/-- The heuristic with CompCert's initial flag values
+    (`-fif-conversion` on, `-Obranchless` off). -/
+instance instIfConversionHeuristic : LCC.Selection.IfConversionHeuristic :=
+  mkIfConversionHeuristic defaultConfig
 
 end LCC.Backend.Selectionaux

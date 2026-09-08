@@ -16,6 +16,7 @@
   String)`); the `Except String` layer plays the role of the OCaml
   exceptions (`Asmexpand.Error`, `invalid_arg`, `assert false`).
 -/
+import LCC.Cfrontend.Atoms
 import LCC.X86.Asm
 import LCC.Driver.Compopts
 import LCC.Lib.Iteration
@@ -386,4 +387,30 @@ def relaxation (fn : Function) : EmitM Function := do
 end Branch_relaxation
 
 end Asmexpandaux
+
+/-! ## `InternStringOracle` from the front end's atom table -/
+
+namespace Atoms
+
+/-- A finished atom table as the interning oracle the assembly expander
+    needs, i.e. `Camlcoq.intern_string` restricted to reading.
+
+    Deviation from OCaml: `Camlcoq.intern_string` *allocates* a new atom for
+    a name it has never seen; a pure function cannot update the table, so a
+    name that the front end never interned is mapped to
+    `Camlcoq.first_unused_ident`, the atom the OCaml table would hand out
+    next.  Every helper name `Asmexpand` interns
+    (`__compcert_va_saveregs`, the `__compcert_i64_*` helpers, ...) is
+    declared by `C2C` in the program being compiled, so the fallback is not
+    reached on a well-formed unit; several unknown names would collapse onto
+    one atom. -/
+@[reducible] def Table.toOracle (t : Table) :
+    Asmexpandaux.InternStringOracle where
+  intern_string s :=
+    match Atoms.lookup t s with
+    | some a => a
+    | none => Atoms.first_unused_ident t
+
+end Atoms
+
 end LCC

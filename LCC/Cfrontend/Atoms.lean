@@ -16,8 +16,11 @@
   which is the right interface for passes that only look names up.  It
   cannot *allocate* atoms, so the front end needs the table itself.  A
   finished `Table` can be turned into such an oracle with
-  `Table.toOracle` (unknown names map to a fresh-looking but unregistered
-  ident, mirroring the fact that the OCaml oracle would allocate on demand).
+  `Table.toOracle`, which is defined next to the class in
+  `LCC/Backend/Asmexpandaux.lean` (this module must stay free of backend
+  imports).  Unknown names map to `first_unused_ident`, a fresh-looking but
+  unregistered ident, mirroring the fact that the OCaml oracle would
+  allocate on demand.
 -/
 import Std.Data.HashMap
 import LCC.Common.AST

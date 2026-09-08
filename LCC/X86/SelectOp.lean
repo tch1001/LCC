@@ -23,6 +23,40 @@ def symbol_is_relocatable [oracle : SymbolRelocationOracle]
     (id : Ident) : Bool :=
   oracle.symbol_is_relocatable id
 
+/-- CompCert's implementation of the oracle, from `x86/extractionMachdep.v`:
+
+    ```
+    Extract Constant SelectOp.symbol_is_relocatable =>
+      "match Configuration.system with
+        | ""macos"" -> C2C.atom_is_external
+        | ""cygwin"" -> if Archi.ptr64 then C2C.atom_is_external else (fun _ -> false)
+        | _ -> C2C.atom_needs_GOT_access".
+    ```
+
+    Both branches read the mutable `C2C.decl_atom` table and the `Clflags`
+    refs, which are explicit values in LCC, so they are taken as arguments:
+    the driver passes `LCC.C2C.atom_is_external flags atoms` and
+    `LCC.C2C.atom_needs_GOT_access flags atoms` (`LCC/Common/Sections.lean`)
+    together with `Configuration.system`. -/
+@[reducible] def mkSymbolRelocationOracle (system : String)
+    (atom_is_external atom_needs_GOT_access : Ident → Bool) :
+    SymbolRelocationOracle where
+  symbol_is_relocatable :=
+    match system with
+    | "macos" => atom_is_external
+    | "cygwin" => if Archi.ptr64 then atom_is_external else fun _ => false
+    | _ => atom_needs_GOT_access
+
+/-- The oracle used when the driver supplies nothing: ELF (`system` other
+    than `macos`/`cygwin`) with neither `-fPIC` nor `-fPIE`, where
+    `C2C.atom_needs_GOT_access` is constantly `false` and no symbol is
+    accessed through the GOT.  `atom_is_external` is `fun _ => true`, the
+    value it takes on an empty `C2C.decl_atom` (`Not_found -> true`), so the
+    ELF branch is the only one that stays faithful here; a PIC/PIE build must
+    use `mkSymbolRelocationOracle` with the real table. -/
+instance instSymbolRelocationOracleDefault : SymbolRelocationOracle :=
+  mkSymbolRelocationOracle "linux" (fun _ => true) (fun _ => false)
+
 /-- `SelectOp.Olea_ptr`. -/
 def Olea_ptr (addr : Addressing) : Operation :=
   if Archi.ptr64 then .Oleal addr else .Olea addr

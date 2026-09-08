@@ -7,6 +7,7 @@
   `inlining_config`, so the analysis and heuristic remain total and easy to
   reason about.
 -/
+import LCC.Backend.Inlining
 import LCC.Backend.RTL
 import LCC.Common.Sections
 import LCC.Driver.Clflags
@@ -164,6 +165,37 @@ def should_inline (cfg : inlining_config) (io : inlining_info)
     | .No_specifier => static_called_once cfg id io
   else
     false
+
+/-! ## The `Inlining` oracle
+
+  `extraction/extraction.v` binds the three `Inlining.v` parameters to this
+  module:
+
+  ```
+  Extract Inlined Constant Inlining.should_inline => "Inliningaux.should_inline".
+  Extract Inlined Constant Inlining.inlining_info => "Inliningaux.inlining_info".
+  Extract Inlined Constant Inlining.inlining_analysis => "Inliningaux.inlining_analysis".
+  ```
+
+  In OCaml the analysis and the heuristic read the mutable `Clflags` refs and
+  the mutable `C2C.decl_atom` table; here they read an explicit
+  `inlining_config`, so the oracle is built from one. -/
+
+/-- CompCert's `Inliningaux` analysis and heuristic as an
+    `Inlining.InliningOracle`, for the given configuration (command-line
+    flags and `C2C.decl_atom` contents). -/
+@[reducible] def mkInliningOracle (cfg : inlining_config) : Inlining.InliningOracle where
+  Info := inlining_info
+  analyze := inlining_analysis cfg
+  shouldInline := should_inline cfg
+
+/-- The oracle used when no configuration is supplied: CompCert's initial
+    flag values (`-finline`, `-finline-functions-called-once` both on) and an
+    empty `C2C.decl_atom`, i.e. no `inline`/`noinline` specifier and no
+    `static` function is known.  The driver builds its own oracle with
+    `mkInliningOracle` once `C2C` has run. -/
+instance instInliningOracle : Inlining.InliningOracle :=
+  mkInliningOracle default_config
 
 end Inliningaux
 end LCC

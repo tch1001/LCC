@@ -2,6 +2,7 @@
   LCC — Lean C Compiler
   Port of CompCert `backend/SplitLong.v`.
 -/
+import LCC.Cfrontend.Atoms
 import LCC.X86.SelectOp
 
 namespace LCC
@@ -28,6 +29,78 @@ class HelperFunctions : Type where
   i64_sar : Ident
   i64_umulh : Ident
   i64_smulh : Ident
+
+/-- The names of the fifteen `__compcert_i64_*` run-time helpers, in the
+    order in which `Selection.get_helpers` (`backend/Selection.v`) looks them
+    up.  `cfrontend/C2C.ml` declares the same names as `EF_runtime`
+    externals, so both ends must agree on their atoms. -/
+def helper_names : List String :=
+  ["__compcert_i64_dtos",
+   "__compcert_i64_dtou",
+   "__compcert_i64_stod",
+   "__compcert_i64_utod",
+   "__compcert_i64_stof",
+   "__compcert_i64_utof",
+   "__compcert_i64_sdiv",
+   "__compcert_i64_udiv",
+   "__compcert_i64_smod",
+   "__compcert_i64_umod",
+   "__compcert_i64_shl",
+   "__compcert_i64_shr",
+   "__compcert_i64_sar",
+   "__compcert_i64_umulh",
+   "__compcert_i64_smulh"]
+
+/-- Intern the fifteen helper names in the front end's atom table
+    (`Camlcoq.intern_string`, `LCC/Cfrontend/Atoms.lean`) and read off the
+    `helper_functions` record.  Passing `C2C`'s table returns exactly the
+    atoms `C2C` gave those names; passing a table that does not know them
+    allocates fresh atoms, as `Camlcoq.intern_string` does.  The returned
+    table carries any newly allocated atoms. -/
+@[reducible] def mkHelperFunctions (t : Atoms.Table) : HelperFunctions × Atoms.Table :=
+  let (i64_dtos, t) := Atoms.intern_string t "__compcert_i64_dtos"
+  let (i64_dtou, t) := Atoms.intern_string t "__compcert_i64_dtou"
+  let (i64_stod, t) := Atoms.intern_string t "__compcert_i64_stod"
+  let (i64_utod, t) := Atoms.intern_string t "__compcert_i64_utod"
+  let (i64_stof, t) := Atoms.intern_string t "__compcert_i64_stof"
+  let (i64_utof, t) := Atoms.intern_string t "__compcert_i64_utof"
+  let (i64_sdiv, t) := Atoms.intern_string t "__compcert_i64_sdiv"
+  let (i64_udiv, t) := Atoms.intern_string t "__compcert_i64_udiv"
+  let (i64_smod, t) := Atoms.intern_string t "__compcert_i64_smod"
+  let (i64_umod, t) := Atoms.intern_string t "__compcert_i64_umod"
+  let (i64_shl, t) := Atoms.intern_string t "__compcert_i64_shl"
+  let (i64_shr, t) := Atoms.intern_string t "__compcert_i64_shr"
+  let (i64_sar, t) := Atoms.intern_string t "__compcert_i64_sar"
+  let (i64_umulh, t) := Atoms.intern_string t "__compcert_i64_umulh"
+  let (i64_smulh, t) := Atoms.intern_string t "__compcert_i64_smulh"
+  ({
+    i64_dtos := i64_dtos
+    i64_dtou := i64_dtou
+    i64_stod := i64_stod
+    i64_utod := i64_utod
+    i64_stof := i64_stof
+    i64_utof := i64_utof
+    i64_sdiv := i64_sdiv
+    i64_udiv := i64_udiv
+    i64_smod := i64_smod
+    i64_umod := i64_umod
+    i64_shl := i64_shl
+    i64_shr := i64_shr
+    i64_sar := i64_sar
+    i64_umulh := i64_umulh
+    i64_smulh := i64_smulh
+  }, t)
+
+/-- The helper identifiers used when the driver supplies nothing: the fifteen
+    names interned, in `helper_names` order, into an empty atom table, i.e.
+    atoms `1`…`15`.
+
+    The real pipeline does **not** use this instance: `Selection.sel_program`
+    calls `Selection.get_helpers`, which finds the identifiers of the
+    `EF_runtime` declarations in the program being compiled and passes the
+    resulting record explicitly to `sel_fundef`. -/
+instance instHelperFunctions : HelperFunctions :=
+  (mkHelperFunctions Atoms.empty).1
 
 def sig_l_l : Signature := ⟨[Xlong], Xlong, cc_default⟩
 def sig_l_f : Signature := ⟨[Xlong], Xfloat, cc_default⟩
