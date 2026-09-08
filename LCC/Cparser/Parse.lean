@@ -20,7 +20,6 @@ import LCC.Cparser.SwitchNorm
 import LCC.Cparser.PackedStructs
 import LCC.Cparser.StructPassing
 import LCC.Cparser.Rename
-import Mathlib.Data.Nat.Log
 
 namespace LCC.Cparser.Parse
 
@@ -98,8 +97,10 @@ theorem parser_log_fuel_mono {tokens₁ tokens₂ : List token}
     parser_log_fuel tokens₁ ≤ parser_log_fuel tokens₂ := by
   unfold parser_log_fuel
   apply Nat.add_le_add_left
-  simpa only [Nat.log2_eq_log_two] using
-    (Nat.log_monotone (b := 2) (Nat.add_le_add_right h 1))
+  have h₁ : tokens₁.length + 1 ≠ 0 := Nat.succ_ne_zero _
+  have h₂ : tokens₂.length + 1 ≠ 0 := Nat.succ_ne_zero _
+  exact (Nat.le_log2 h₂).2
+    (Nat.le_trans (Nat.log2_self_le h₁) (Nat.add_le_add_right h 1))
 
 /-- Parse an already-tokenized preprocessed source with explicit parser fuel.
     Keeping this boundary public lets callers with a known parse-tree bound

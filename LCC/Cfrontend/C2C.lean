@@ -867,11 +867,16 @@ def convertFloat (f : C.float_cst) (kind : C.fkind) : C2CM expr := do
         unsupported "'_Float16' type"
         pure (Ctyping.econst_single (Float.to_single Float.zero))
     | .FFloat =>
-        let f := Float32'.from_parsed base (Pos.ofNat mant) exp
+        -- `Pos.ofNat` (LCC/Lib/Positive.lean) is *unary* — `succ` applied
+        -- `n` times — so a decimal mantissa such as `314159265` costs
+        -- 3·10^8 nested calls and blows the stack.  `Pos.ofNat2`
+        -- (LCC/Flocq/Bits.lean) is the binary conversion, proved equal by
+        -- `Pos.toNat_ofNat2`.  See `docs/progress/Frontend-e2e.md`.
+        let f := Float32'.from_parsed base (Pos.ofNat2 mant) exp
         checkFloatOverflow f "float"
         pure (Ctyping.econst_single f)
     | .FDouble | .FLongDouble =>
-        let f := Float.from_parsed base (Pos.ofNat mant) exp
+        let f := Float.from_parsed base (Pos.ofNat2 mant) exp
         checkFloatOverflow f "double"
         pure (Ctyping.econst_float f)
 

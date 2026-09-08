@@ -464,10 +464,17 @@ private def stringOfInit : List InitData → Option String
   | .Init_int8 n :: rest => (stringOfInit rest).map (fun tail => stringChar n ++ tail)
   | _ => none
 
-/-- Render an initialization list as a C string literal payload when all
-    elements are byte initializers; a trailing NUL is omitted. -/
+/-- OCaml `PrintCsyntax.string_of_init`: render an initialization list as a
+    string literal payload when all elements are byte initializers.
+
+    Every byte is rendered, the trailing NUL included: `chop_last_nul` is
+    applied by `print_globvar` alone, where the `"…"` of the emitted C
+    source supplies the terminator itself.  `PrintAsm.print_init_data`,
+    the other caller, emits `.ascii "…"`, which does *not*, so dropping the
+    NUL here truncated every string literal in the generated assembly by one
+    byte (`docs/progress/Frontend-e2e.md`). -/
 def string_of_init (xs : List InitData) : Option String :=
-  stringOfInit (chopLastNul xs)
+  stringOfInit xs
 
 private def printInit (atom : Ident → String) : InitData → String
   | .Init_int8 n => PrintAsmaux.coqint n

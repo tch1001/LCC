@@ -8,7 +8,6 @@
   normalization at the boundaries where the OCaml implementation relies on
   `Int64` wraparound.
 -/
-import Mathlib.Data.Int.Bitwise
 import LCC.Cparser.C
 import LCC.Cparser.Cutil
 import LCC.Cparser.Env
@@ -43,6 +42,15 @@ private def unsignedDiv (n d : Int) : Int :=
 
 private def unsignedMod (n d : Int) : Int :=
   signed64 (unsigned64 n % unsigned64 d)
+
+/-- Two's-complement bitwise operation on the 64-bit window this file works
+    in.  Both operands are first reduced to their unsigned 64-bit
+    representative (`0 ≤ · < 2^64`, so `Int.toNat` is exact), the core
+    `Nat` operation is applied, and the result is renormalized.  This is
+    what OCaml's `Int64.logand`/`logor`/`logxor` compute; it replaces
+    `Mathlib.Data.Int.Bitwise`, which is not in the executable's closure. -/
+private def bitwise64 (f : Nat → Nat → Nat) (n1 n2 : Int) : Int :=
+  signed64 (Int.ofNat (f (unsigned64 n1).toNat (unsigned64 n2).toNat))
 
 /-! ## Values and integer normalization -/
 
@@ -109,7 +117,7 @@ private def unop (env : Env.t) (op : unary_operator) (tyRes _ty : typ)
     | .Ominus, .TInt _ _, .I n => some (.I (signed64 (-n)))
     | .Oplus, .TInt _ _, .I n => some (.I n)
     | .Olognot, _, _ => some (.I (if booleanValue v then 0 else 1))
-    | .Onot, _, .I n => some (.I (signed64 (~~~n)))
+    | .Onot, _, .I n => some (.I (signed64 (-n - 1)))
     | _, _, _ => none
   res?.bind (castValue env tyRes)
 
@@ -163,15 +171,15 @@ private def binop (env : Env.t) (op : binary_operator) (tyOp tyRes ty1 ty2 : typ
         | _, _ => none
     | .Oand =>
         match v1, v2 with
-        | .I n1, .I n2 => some (.I (signed64 (Int.land n1 n2)))
+        | .I n1, .I n2 => some (.I (bitwise64 Nat.land n1 n2))
         | _, _ => none
     | .Oor =>
         match v1, v2 with
-        | .I n1, .I n2 => some (.I (signed64 (Int.lor n1 n2)))
+        | .I n1, .I n2 => some (.I (bitwise64 Nat.lor n1 n2))
         | _, _ => none
     | .Oxor =>
         match v1, v2 with
-        | .I n1, .I n2 => some (.I (signed64 (Int.xor n1 n2)))
+        | .I n1, .I n2 => some (.I (bitwise64 Nat.xor n1 n2))
         | _, _ => none
     | .Oshl =>
         match v1, v2 with

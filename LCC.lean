@@ -249,6 +249,7 @@ import LCC.Cparser.Unblock
 import LCC.Cparser.SwitchNorm
 import LCC.Cparser.PackedStructs
 import LCC.Cparser.Rename
+import LCC.Cparser.Parse
 import LCC.Cparser.Cleanup
 import LCC.X86.TargetPrinter
 import LCC.Backend.PrintAsm

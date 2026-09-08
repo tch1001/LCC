@@ -596,7 +596,8 @@ def elab_gcc_attr (ee : ExprElab) (l : loc) (env : Env.t) : gcc_attribute → El
         return []
 
 /-- OCaml `is_power_of_two`. -/
-def is_power_of_two (n : Int) : Bool := n > 0 && Int.land n (n - 1) == 0
+def is_power_of_two (n : Int) : Bool :=
+  n > 0 && Nat.land n.toNat (n.toNat - 1) == 0
 
 /-- OCaml `check_alignment loc n`: check an alignment parameter. -/
 def check_alignment (l : loc) (n : Int) : ElabM Bool := do
@@ -2697,8 +2698,10 @@ def elab_for_expr (ctx : elab_context) (l : loc) (env : Env.t) :
       let (a, env) ← elab_expr ctx l env a
       return (⟨.Sdo a, elab_loc l⟩, env)
 
-set_option linter.style.nameCheck false in
-/-- OCaml `__func__type_and_init s` (section 6.4.2.2). -/
+/-- OCaml `__func__type_and_init s` (section 6.4.2.2).  (The Mathlib
+    `linter.style.nameCheck` `set_option` that used to guard this leading-
+    underscore name is gone with the Mathlib import; core Lean does not
+    register that linter.) -/
 def __func__type_and_init (s : String) : typ × init :=
   (.TArray (.TInt .IChar [.AConst]) (some (Int.ofNat (s.length + 1))) [],
    init_char_array_string none s)

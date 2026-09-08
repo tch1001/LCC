@@ -13,9 +13,11 @@
     assembly, assembling, linking — over the real filesystem, using
     `Frontend.preprocess`, `Assembler.assemble` and `Linker.linker`.
 
-  The front end (`Cparser.Elab`, `Cfrontend.C2C`) is being written in
-  parallel and is *not* imported here; the single hook it has to fill is
-  `FrontEnd.parse` / `parse_c_file` below, marked `FRONT-END HOOK`.
+  * `parse_c_file` is `driver/Frontend.ml`'s function of the same name:
+    `Parse.preprocessed_file` (check → `Parse.parse_string` →
+    `Elab.elab_file` → `Parse.transform_program`) followed by
+    `C2C.convertProgram`, with the `Diagnostics.Diag` state run here and
+    its messages printed to stderr.
 
   Nothing in this file is imported by a proof; `IO` is confined to the
   second half.
@@ -30,6 +32,10 @@ import LCC.Driver.Driver
 import LCC.X86.Asmexpand
 import LCC.Backend.PrintAsm
 import LCC.Cfrontend.Atoms
+import LCC.Cparser.Parse
+import LCC.Cparser.Elab
+import LCC.Cfrontend.C2C
+import LCC.Cfrontend.PrintCsyntax
 
 namespace LCC
 namespace Pipeline
@@ -65,14 +71,69 @@ structure Options : Type where
   config : Configuration.Config := Configuration.defaultConfig
   /-- `Commandline.argv.(1..)`, echoed in the `# Command line:` banner. -/
   argv : List String := []
+  /-- `Diagnostics`' global refs, as configured by `-W…`/`-fdiagnostics-…`
+      (`CommonOptions.State.diagnostics`). -/
+  diagnostics : Cparser.Diagnostics.DiagState := {}
   deriving Inhabited
 
-/-- The `PrintAsmaux.Config` corresponding to a set of options and a finished
-    atom table.  The `atom_*` fields are the `C2C` per-atom attributes; until
-    `C2C` is wired they keep their CompCert-neutral defaults, which is exactly
-    what a unit with no `static`/`section`/`aligned` declarations produces. -/
-def printerConfig (atoms : Atoms.Table) (opts : Options := {}) : PrintAsmaux.Config :=
+/-- `SelectOp.symbol_is_relocatable`, from `x86/extractionMachdep.v`:
+
+    ```
+    match Configuration.system with
+    | "macos" -> C2C.atom_is_external
+    | "cygwin" -> if Archi.ptr64 then C2C.atom_is_external else (fun _ -> false)
+    | _ -> C2C.atom_needs_GOT_access
+    ```
+
+    Both branches read `C2C.decl_atom`, which is the table the front end
+    fills, so it is an argument here.  This is what puts (or does not put)
+    `@PLT` on calls, and what makes `Constprop` use `Oindirectsymbol`. -/
+def symbolIsRelocatable (opts : Options) (declAtom : LCC.C2C.AtomTable) :
+    Ident → Bool :=
+  match opts.config.system with
+  | "macos" => LCC.C2C.atom_is_external opts.flags declAtom
+  | "cygwin" =>
+      if Archi.ptr64 then LCC.C2C.atom_is_external opts.flags declAtom
+      else fun _ => false
+  | _ => LCC.C2C.atom_needs_GOT_access opts.flags declAtom
+
+/-- `PrintAsm.get_section_names`: `C2C.atom_sections` for a function is the
+    triple `[text; literal; jumptable]`; anything else selects the printer's
+    fallback. -/
+def functionSections (declAtom : LCC.C2C.AtomTable) (id : Ident) :
+    Option (Sections.SectionName × Sections.SectionName × Sections.SectionName) :=
+  match LCC.C2C.atom_sections declAtom id with
+  | [text, literal, jumptable] => some (text, literal, jumptable)
+  | _ => none
+
+/-- `PrintAsm.print_var`: `C2C.atom_sections` for a variable is a
+    singleton; anything else selects `Section_data Init`. -/
+def variableSection (declAtom : LCC.C2C.AtomTable) (id : Ident) :
+    Option Sections.SectionName :=
+  match LCC.C2C.atom_sections declAtom id with
+  | [section_] => some section_
+  | _ => none
+
+/-- The `PrintAsmaux.Config` corresponding to a set of options, a finished
+    atom table and the `C2C.decl_atom` table the front end filled.
+
+    The `atom_*` fields are exactly the `C2C` per-atom queries of
+    `LCC/Common/Sections.lean`; with the default (empty) `decl_atom` they
+    answer as OCaml's `Not_found` branches do, which is what a hand-built
+    unit such as `LCC/Driver/PipelineTest.lean` needs. -/
+def printerConfig (atoms : Atoms.Table) (opts : Options := {})
+    (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms) : PrintAsmaux.Config :=
   { atomTable := Atoms.extern_atom atoms
+    atom_is_static := LCC.C2C.atom_is_static declAtom
+    atom_alignof := LCC.C2C.atom_alignof declAtom
+    atom_location := fun id =>
+      let (file, line) := Cfrontend.C2C.atom_location declAtom id
+      if file == "" && line == -1 then none else some (file, line.toNat)
+    atom_is_iso_inline_definition := LCC.C2C.atom_is_iso_inline_definition declAtom
+    atom_literal := Cfrontend.C2C.atom_literal declAtom
+    fun_sections := functionSections declAtom
+    var_section := variableSection declAtom
+    symbol_is_relocatable := symbolIsRelocatable opts declAtom
     option_g := opts.flags.option_g
     option_fcommon := opts.flags.option_fcommon
     option_falignfunctions := opts.flags.option_falignfunctions
@@ -92,6 +153,28 @@ per-compilation-unit are supplied here from the atom table:
 * `SimplExpr.FreshIdentOracle` = `Camlcoq.first_unused_ident`;
 * `Asmexpandaux.InternStringOracle` = `Camlcoq.intern_string`, read-only
   (`Atoms.Table.toOracle`). -/
+
+/-- The names `Asmexpand` interns while expanding pseudo-instructions.  On
+    x86 there is exactly one, `Pcall_s (intern_string "__compcert_va_saveregs")`
+    in `x86/Asmexpand.ml` (`expand_builtin_va_start_32`/`_64`); it is *not*
+    among the symbols `C2C` declares, so it is unknown to the front end's
+    atom table.
+
+    OCaml's `Camlcoq.intern_string` allocates a fresh atom for it, and at
+    that point `next_atom` still holds `first_unused_ident ()` — nothing has
+    been interned since `C2C` finished, because the verified passes generate
+    their temporaries from that base without touching `Camlcoq`.  So the
+    name gets exactly the atom `Atoms.Table.toOracle` already returns for an
+    unknown name; registering it here just teaches `extern_atom` (and hence
+    the printer) the name, turning `call ($66)@PLT` into
+    `call __compcert_va_saveregs@PLT`.  The table `SimplExpr.FreshIdentOracle`
+    reads is deliberately the *unextended* one, as in CompCert. -/
+def asmexpandInternedNames : List String := ["__compcert_va_saveregs"]
+
+/-- The atom table the assembly printer reads: the front end's, plus the
+    names `Asmexpand` interns (see `asmexpandInternedNames`). -/
+def withExpanderAtoms (atoms : Atoms.Table) : Atoms.Table :=
+  asmexpandInternedNames.foldl (fun t s => (Atoms.intern_string t s).2) atoms
 
 /-- `Camlcoq.first_unused_ident` over an explicit atom table.  This is the
     instance `docs/progress/Backend-oracles.md` lists as missing; it is
@@ -114,61 +197,168 @@ per-compilation-unit are supplied here from the atom table:
       ... PrintAsm.print_program oc asm ...
     ``` -/
 def compile_csyntax (p : Csyntax.program) (atoms : Atoms.Table)
-    (opts : Options := {}) : Except String String :=
+    (opts : Options := {}) (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms) :
+    Except String String :=
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SimplExpr.FreshIdentOracle := freshIdentOracle atoms
   letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle atoms
+  letI : SelectOp.SymbolRelocationOracle :=
+    ⟨symbolIsRelocatable opts declAtom⟩
+  -- `Selectionaux.if_conversion_heuristic` reads two `Clflags` refs.
+  letI : Selection.IfConversionHeuristic :=
+    Backend.Selectionaux.mkIfConversionHeuristic
+      { option_fifconversion := opts.flags.option_fifconversion
+        option_Obranchless := opts.flags.option_Obranchless }
+  -- `Inliningaux.should_inline` reads `Clflags` *and* `C2C.decl_atom`
+  -- (`atom_inline`, `atom_is_static`); with the default empty table no
+  -- `static` function is ever inlined, which is the whole of the
+  -- `-finline-functions-called-once` heuristic.
+  letI : Inlining.InliningOracle :=
+    Inliningaux.mkInliningOracle { flags := opts.flags, atoms := declAtom }
+  -- `Selection.get_helpers` must find the same atoms `C2C` gave the fifteen
+  -- `__compcert_i64_*` `EF_runtime` declarations.
+  letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
   match Compiler.apply_partial (Compiler.transf_c_program p)
       (Asmexpand.expand_program (hooks := {})) with
   | .error m => .error (errmsgToString atoms m)
-  | .ok asm => .ok (PrintAsm.renderProgram (printerConfig atoms opts) asm)
+  | .ok asm =>
+      .ok (PrintAsm.renderProgram
+        (printerConfig (withExpanderAtoms atoms) opts declAtom) asm)
 
 /-! ## IO layer
 
 Everything below performs process and filesystem effects, exactly as
 `driver/Driver.ml` does. -/
 
-/-- FRONT-END HOOK.
+/-! ### The C front end
 
-    The C front end — `Cparser.Parse` (lexer + verified LR parser, already
-    ported), `Cparser.Elab` (`Cabs` → `C.program`) and `Cfrontend.C2C`
-    (`C.program` → `Csyntax.program` + the atom table) — is being completed
-    in parallel.  Wiring it means providing this one record; nothing else in
-    this file or in `LCCMain.lean` changes.
+`driver/Frontend.ml`'s `parse_c_file`, `cparser/Parse.ml`'s
+`preprocessed_file` and `cfrontend/C2C.ml`'s `convertProgram`, in that
+order.  OCaml's global state is threaded explicitly:
+
+* `Diagnostics`' refs are `Cparser.Diagnostics.DiagState`, run here;
+* `Env.Init` (`Env.set_builtins C2C.builtins`) is a value, shared by
+  `Elab` (through `Elab.ElabState.initial`) and `C2C.convertProgram`;
+* `Env.gensym` is `Elab.ElabState.gensym`, seeded with the counter
+  `set_builtins` left behind;
+* `Camlcoq`'s atom table is `C2C.State.atoms`, returned to the caller
+  because `PrintAsm` and the backend oracles read it.
+-/
+
+/-- OCaml `Env.set_builtins Builtins.builtins` at program start: the
+    initial environment holding the compiler builtins, plus the identifier
+    counter it consumed. -/
+def initialEnv : Cparser.Env.Initial × Cparser.Env.Gensym :=
+  Id.run (StateT.run
+    (Cparser.Env.set_builtins (m := StateT Cparser.Env.Gensym Id)
+      Cfrontend.C2C.builtins) {})
+
+/-- `Parse.preprocessed_file` followed by `C2C.convertProgram`, in the
+    diagnostics monad.
+
+    ```
+    read_file sourcefile
+    |> check_preprocessed name |> check_errors
+    |> parse_string name |> Elab.elab_file |> check_errors
+    |> transform_program ~unblock ~switch_norm ~struct_passing ~packed_structs
+    |> check_errors
+    |> C2C.convertProgram
+    ```
+
+    `Frontend.parse_c_file` fixes `unblock = true` and
+    `switch_norm = if !option_funstructured_switch then `Full else `Partial`
+    (`some true` / `some false` here). -/
+def frontEnd (flags : Clflags) (sourcename text : String) :
+    Cparser.Diagnostics.Diag (LCC.C.program × Csyntax.program × Cfrontend.C2C.State) := do
+  Cparser.Diagnostics.reset
+  -- `Diagnostics.fatal_error_raw` appends `"Fatal error; compilation
+  -- aborted.\n"` to its format string, whose callers all end in a newline.
+  let text ← match Cparser.Parse.check_preprocessed sourcename text with
+    | .ok t => pure t
+    | .error m => Cparser.Diagnostics.fatal_error_raw (m ++ "\n")
+  let ast ← match Cparser.Parse.parse_string sourcename text with
+    | .ok a => pure a
+    | .error m => Cparser.Diagnostics.fatal_error_raw (m ++ "\n")
+  let (init, gensym) := initialEnv
+  let (p, _) ← StateT.run (Cparser.Elab.elab_file ast)
+    { gensym := gensym, initial := init }
+  Cparser.Diagnostics.check_errors
+  let p ← Cparser.Parse.transform_program true
+    (some flags.option_funstructured_switch)
+    flags.option_fstruct_passing flags.option_fpacked_structs p
+  Cparser.Diagnostics.check_errors
+  let (csyntax, st) ← StateT.run
+    (Cfrontend.C2C.convertProgram init Cfrontend.C2C.process_pragma p)
+    { flags := flags }
+  pure (p, csyntax, st)
+
+/-- The exception message `parse_c_file` throws after printing the
+    diagnostics of a failed compilation.  `LCCMain` turns it into exit
+    status 2, which is what `Driver.ml` returns when `Diagnostics.Abort`
+    escapes.  The diagnostics themselves are already on stderr, so the
+    driver must not print this text. -/
+def frontEndErrorMessage : String := "lcc: front-end errors (already reported)"
+
+/-- The front end proper: everything CompCert does between the
+    preprocessor output and `Compiler.transf_c_program`.
 
     The atom table is returned alongside the program because LCC has no
     global `Camlcoq` tables: the printer and the backend oracles read it
     (see `LCC/Cfrontend/Atoms.lean`). -/
 structure FrontEnd : Type where
-  /-- `Parse.preprocessed_file` ∘ `Elab.elab_file` ∘ `C2C.convertProgram`:
-      preprocessed source text to CompCert C plus its atom table. -/
-  parse : (sourcename : String) → (text : String) → IO (Csyntax.program × Atoms.Table)
+  /-- `Parse.preprocessed_file` ∘ `C2C.convertProgram`: preprocessed
+      source text to CompCert C, the `Camlcoq` atom table and the
+      `C2C.decl_atom` attribute table the assembly printer reads. -/
+  parse : (opts : Options) → (sourcename : String) → (text : String) →
+    IO (Csyntax.program × Atoms.Table × LCC.C2C.AtomTable)
 
-/-- FRONT-END HOOK, default implementation.
+/-- `-dparse` / `-dc`: the two dumps `Driver.compile_c_file` arms with
+    `set_dest` that this build can produce cheaply.  `-dclight`, `-dcminor`,
+    `-drtl`, `-dltl`, `-dmach` and `-dalloctrace` go through
+    `Compiler.CompilerPrinters`, whose Lean signature is
+    `program → Unit` (a pure, effect-free hook); wiring them needs an
+    `IO`-carrying printer class and is left for later. -/
+def writeDumps (opts : Options) (sourcename : String)
+    (cAst : LCC.C.program) (csyntax : Csyntax.program) (atoms : Atoms.Table) :
+    IO Unit := do
+  if opts.flags.option_dparse then
+    IO.FS.writeFile
+      ⟨Driveraux.output_filename opts.flags false sourcename ".parsed.c"⟩
+      (Cparser.Cprint.print_if cAst)
+  if opts.flags.option_dcmedium then
+    IO.FS.writeFile
+      ⟨Driveraux.output_filename opts.flags false sourcename ".compcert.c"⟩
+      (PrintCsyntax.print_program (Atoms.extern_atom atoms) csyntax)
 
-    `LCC.Cparser.Parse.parse_preprocessed_text` already produces the `Cabs`
-    translation unit for this text, and is deliberately *not* called here:
-    `LCC/Cparser/Parse.lean` imports `Mathlib.Data.Nat.Log` (for the
-    `parser_log_fuel` monotonicity lemma), which drags ~1770 Mathlib modules
-    into the executable's native-compilation closure.  See
-    `docs/progress/Pipeline.md`.  Once `Elab`/`C2C` land, replace this
-    definition's body by
+/-- `Frontend.parse_c_file`: run `frontEnd` over the preprocessed text,
+    print every diagnostic it produced on stderr (CompCert prints them as
+    they are emitted; they are buffered here), and either return the
+    CompCert C program with its atom table or fail.
 
-    ```
-    let ast ← IO.ofExcept (Parse.parse_preprocessed_text sourcename text)
-    let (p, atoms) ← IO.ofExcept (C2C.convertProgram (Elab.elab_file ast))
-    pure (p, atoms)
-    ```
+    `Driver.ml` lets `Diagnostics.Abort` escape to `main`, which exits with
+    status 2; here the abort becomes `frontEndErrorMessage`, which
+    `LCCMain` maps to the same status after `runPlan`'s `finally` has
+    removed the temporaries. -/
+def parse_c_file (opts : Options) (sourcename : String) (text : String) :
+    IO (Csyntax.program × Atoms.Table × LCC.C2C.AtomTable) := do
+  let result := Cparser.Diagnostics.Diag.run (frontEnd opts.flags sourcename text)
+    { opts.diagnostics with messages := #[] }
+  let stderr ← IO.getStderr
+  for message in Cparser.Diagnostics.Diag.renderedMessages result do
+    stderr.putStrLn message
+  match result with
+  | .error abort => do
+      -- `Driver.ml`: `| Abort -> error_summary (); exit 2`.  `check_errors`
+      -- has already recorded its own summary and reset the counter, so this
+      -- only fires for `fatal_error`/`fatal_error_raw`.
+      if abort.state.num_errors > 0 then
+        stderr.putStrLn (Cparser.Diagnostics.summary_line abort.state.num_errors)
+      throw (IO.userError frontEndErrorMessage)
+  | .ok ((cAst, csyntax, st), _) => do
+      writeDumps opts sourcename cAst csyntax st.atoms
+      pure (csyntax, st.atoms, st.decl_atom)
 
-    and add the two imports. -/
-def parse_c_file (sourcename : String) (_text : String) :
-    IO (Csyntax.program × Atoms.Table) :=
-  throw (IO.userError
-    s!"{sourcename}: front end (Elab/C2C) not wired yet — \
-       LCC.Pipeline.parse_c_file is a stub; the backend (Compiler → Asmexpand \
-       → PrintAsm) is reachable through LCC.Pipeline.compile_csyntax")
-
-/-- The default front end: the not-yet-wired stub above. -/
+/-- The default front end. -/
 def defaultFrontEnd : FrontEnd := { parse := parse_c_file }
 
 /-- Names of the temporary files a plan has materialised so far, keyed by the
@@ -186,7 +376,8 @@ structure Session : Type where
 def Session.flags (s : Session) : Clflags := s.state.common.flags
 
 def Session.options (s : Session) : Options :=
-  { flags := s.flags, config := s.config, argv := s.argv }
+  { flags := s.flags, config := s.config, argv := s.argv
+    diagnostics := s.state.common.diagnostics }
 
 /-- Resolve an artifact to a file name.  `"-"` denotes standard output, the
     same convention `Frontend.preprocess` uses.  Temporaries are created on
@@ -218,8 +409,8 @@ def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Un
   let text ←
     if preprocessed == "-" then (← IO.getStdin).readToEnd
     else IO.FS.readFile ⟨preprocessed⟩
-  let (program, atoms) ← s.frontEnd.parse sourcename text
-  match compile_csyntax program atoms s.options with
+  let (program, atoms, declAtom) ← s.frontEnd.parse s.options sourcename text
+  match compile_csyntax program atoms s.options declAtom with
   | .error message =>
       if output != "-" then Driveraux.safe_remove ⟨output⟩
       throw (IO.userError s!"{sourcename}: {message}")

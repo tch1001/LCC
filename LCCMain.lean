@@ -11,9 +11,9 @@
   proof files depend on Mathlib and would drag the entire Mathlib closure into
   native compilation; see `docs/progress/Pipeline.md`.
 
-  The C front end (`Cparser.Elab`, `Cfrontend.C2C`) is being written in
-  parallel; until it lands, `LCC.Pipeline.parse_c_file` throws and every other
-  phase — preprocessing, assembling, linking, and the whole backend — works.
+  The C front end (`Cparser.Parse`, `Cparser.Elab`, `Cfrontend.C2C`) is now
+  wired through `LCC.Pipeline.parse_c_file`; see
+  `docs/progress/Frontend-e2e.md`.
 -/
 import LCC.Driver.Pipeline
 import LCC.Driver.PipelineTest
@@ -105,7 +105,10 @@ def runDriver (argv : List String) : IO UInt32 := do
           Pipeline.runPlan state plan config Pipeline.defaultFrontEnd argv
           pure 0
         catch e =>
-          reportError (toString e)
+          -- The front end has already printed its diagnostics; CompCert's
+          -- `main` exits with status 2 when `Diagnostics.Abort` escapes.
+          if toString e == Pipeline.frontEndErrorMessage then pure 2
+          else reportError (toString e)
 
 def main (argv : List String) : IO UInt32 := do
   match argv with
