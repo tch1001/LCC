@@ -11,8 +11,13 @@ The x86 assembly program type supplies `Unit` for global-variable payloads, so
 the port serializes `Asm.program` without inventing a C type. Filesystem output
 remains the caller's responsibility, keeping this layer pure.
 
+`Init_addrof` offsets pass through signed low-32-bit `Json.pp_int`, matching
+the extracted OCaml serializer even though Lean represents `Ptrofs` at 64
+bits.
+
 Verification:
 
 - `lake build LCC.Backend.JsonAST`
 - `lake env lean -DwarningAsError=true LCC/Backend/JsonAST.lean`
-- focused `#guard` checks for mnemonic joining and top-level JSON fields
+- focused `#guard` checks for mnemonic joining, signed address offsets, and
+  top-level JSON fields

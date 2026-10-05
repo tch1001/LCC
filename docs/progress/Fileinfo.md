@@ -10,16 +10,17 @@ Completed:
   `last_file` marker;
 - GNU `.loc` and Diab `.d2file`/`.d2line` rendering, including the OCaml
   first-use/repeated-file behavior and `option_g`/empty-file guards;
+- `option_S`/`option_dasm`-gated `Printlines` cursors backed by explicit source
+  contents, with source lines appended after GNU and Diab directives;
 - CompCert-compatible names where practical (`enter_filename`, `print_file`,
   `print_file_line`, and `print_file_line_d2`), with returned state and text
   instead of an output channel or global mutation;
 - C-string quoting used by the directives.
 
-The `Printlines.filebuf` dependency is intentionally not imported. This
-module performs no filesystem IO: `pref` is accepted by the line renderers
-for source compatibility, but source-line comment copying is an explicit
-boundary limitation. `PrintAsmaux.lean` and `Printlines.lean` are left
-unchanged.
+The module performs no filesystem IO: callers preload `State.source_files`,
+and missing files reproduce the source's failed-open behavior by retaining an
+explicit empty cursor. Duplicate registrations shadow older filename numbers
+and cursors like `Hashtbl.add`/`Hashtbl.find`.
 
 Verification:
 

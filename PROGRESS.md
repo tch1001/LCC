@@ -1768,3 +1768,16 @@ The interpreter now follows the source pattern-match order for integer/float
 length diagnostics and preserves the raw, flag-ignoring string/pointer paths.
 Strict checks and focused builds pass for the owned modules. The rolling worker
 wave and Claude's allocator/corpus work remain disjoint and in flight.
+
+### Continuation checkpoint 105 (2026-10-05)
+
+ABI and serialization parity advance in five isolated modules. Structure
+passing now follows OCaml's observable right-to-left effect order, reverse
+flattened-parameter allocation, repeated pointer/array inner rewrites, and the
+source's double `_res` fresh allocation. Assembly auxiliaries gate the GNU
+non-executable-stack note on Linux/BSD. JSON helpers expose left-to-right
+effectful array rendering, while JSON AST address offsets use signed low 32
+bits. Standalone Fileinfo now carries explicit `Printlines` source cursors,
+appends source text after GNU/Diab directives under `-S`/`-dasm`, and preserves
+duplicate-binding shadowing. Strict checks and focused builds pass; the final
+aggregate build waits for the active rolling workers and Claude-owned files.

@@ -131,7 +131,10 @@ private def ppAddrOf (cfg : Config) (address : Ident × Ptrofs) : String :=
   let (name, offset) := address
   Json.pp_jobject_start ++
     ppSectionMember true "Addr" (Json.pp_atom cfg.atom name) ++
-    ppSectionMember false "Offset" (Json.pp_jint (I64.signed offset)) ++
+    -- Upstream passes the extracted `Ptrofs.int` to `Json.pp_int`.
+    -- Extraction represents both integer types as `Z`, but `pp_int` then
+    -- converts through OCaml `int32`, so only the signed low 32 bits remain.
+    ppSectionMember false "Offset" (Json.pp_int (BitVec.setWidth 32 offset)) ++
     Json.pp_jobject_end
 
 def pp_init_data (cfg : Config) : InitData → String
@@ -225,6 +228,8 @@ def pp_ast (cfg : Config) (pp_inst : Asm.code → String)
 /-! ## Focused contract checks -/
 
 #guard pp_mnemonics ["mov", "ret"] == "mov\nret"
+#guard (pp_init_data { atom := fun _ => "target" }
+  (.Init_addrof (Pos.ofNat 1) (I64.repr 0xFFFFFFFF))).contains "\"Offset\" :-1"
 #guard (pp_ast {} (fun _ => "")
   { prog_defs := [], prog_public := [], prog_main := Pos.ofNat 1 } "unit.c").contains "CompCertJDUMPRelease"
 #guard (pp_ast {} (fun _ => "")

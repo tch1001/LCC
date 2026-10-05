@@ -85,6 +85,8 @@ structure Config : Type where
   option_falignfunctions : Option Nat := none
   /-- `Configuration.asm_supports_cfi`. -/
   asm_supports_cfi : Bool := true
+  /-- `Configuration.system` (controls the ELF non-executable-stack note). -/
+  system : String := Configuration.system
   /-- `Version.version` (CompCert's `VERSION` file says 3.17). -/
   version : String := "3.17"
   /-- `Version.buildnr`, `Version.tag`, `Version.branch`. -/
@@ -616,9 +618,23 @@ def elf_mergeable_string_section (sz : Nat) (sec : String) : String :=
   | 1 | 2 | 4 => s!"{sec}.str{sz}.{sz},\"aMS\",@progbits,{sz}"
   | _ => sec
 
-/-- `PrintAsmaux.print_nonexec_stack_note` (Linux/BSD). -/
-def print_nonexec_stack_note : PM Unit :=
-  emit "\n\t.section .note.GNU-stack,\"\",%progbits\n"
+/-- `PrintAsmaux.print_nonexec_stack_note`: emit the ELF stack marker only
+    for the two systems selected by the OCaml implementation. -/
+def print_nonexec_stack_note : PM Unit := do
+  match (← getCfg).system with
+  | "linux" | "bsd" => emit "\n\t.section .note.GNU-stack,\"\",%progbits\n"
+  | _ => pure ()
+
+private def render_nonexec_stack_note (system : String) : String :=
+  let (_, st) := print_nonexec_stack_note { cfg := { system := system } }
+  st.buf
+
+#guard render_nonexec_stack_note "linux" =
+  "\n\t.section .note.GNU-stack,\"\",%progbits\n"
+#guard render_nonexec_stack_note "bsd" =
+  "\n\t.section .note.GNU-stack,\"\",%progbits\n"
+#guard render_nonexec_stack_note "macos" = ""
+#guard render_nonexec_stack_note "cygwin" = ""
 
 /-! ### Fileinfo (`backend/Fileinfo.ml`) -/
 

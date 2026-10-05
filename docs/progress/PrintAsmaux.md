@@ -11,6 +11,10 @@ new files without GNU `.file`, then emits `.d2file` only when the source file
 changes followed by `.d2line` for each enabled location.  Source-line copying
 remains outside this IO-free port.
 
+Printer configuration now carries `Configuration.system`; the
+`.note.GNU-stack` marker is emitted for Linux and BSD only, and is absent on
+macOS, Cygwin, and unsupported systems as in `PrintAsmaux.ml`.
+
 Checked with:
 
 ```text

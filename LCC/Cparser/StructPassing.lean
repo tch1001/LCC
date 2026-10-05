@@ -70,8 +70,9 @@ private def listMapN (f : Nat → α) : Nat → Nat → List α
 private def listMapNM (f : Nat → M α) : Nat → Nat → M (List α)
   | _, 0 => pure []
   | i, n + 1 => do
-      let x ← f i
       let xs ← listMapNM f (i + 1) n
+      -- OCaml evaluates the tail of `f i :: map (i + 1)` first.
+      let x ← f i
       pure (x :: xs)
 
 /-! ## ABI classification -/
@@ -233,16 +234,27 @@ mutual
             match classifyReturn cfg env ret with
             | .scalar => pure (.TFun ret' (some args') vararg attrs)
             | .ref => do
+                -- Keep both consecutive `Env.fresh_ident "_res"` calls from
+                -- the OCaml source.  The first result is discarded there,
+                -- but the allocation remains observable in later stamps.
+                let _ ← freshIdent "_res"
                 let res ← freshIdent "_res"
                 pure (.TFun (.TVoid []) (some ((res, .TPtr ret' [] ) :: args')) vararg
                   (add_attributes attrs attrStructret))
             | .value result _ _ => pure (.TFun result (some args') vararg attrs)
         | .TPtr inner attrs => do
             let inner' ← transfTypeFuel fuel cfg env inner
-            pure (if inner' == inner then ty else .TPtr inner' attrs)
+            if inner' == inner then pure ty
+            else
+              -- Preserve the second `transf_type env t1` performed by the
+              -- OCaml source after its change test.  It is observable because
+              -- transforming a function type can allocate a hidden result ID.
+              pure (.TPtr (← transfTypeFuel fuel cfg env inner) attrs)
         | .TArray inner size attrs => do
             let inner' ← transfTypeFuel fuel cfg env inner
-            pure (if inner' == inner then ty else .TArray inner' size attrs)
+            if inner' == inner then pure ty
+            else
+              pure (.TArray (← transfTypeFuel fuel cfg env inner) size attrs)
         | _ => pure ty
   termination_by fuel => fuel
 
@@ -295,22 +307,30 @@ mutual
         | .EBinop .Oassign lhs ⟨.ECall fn args, callTy⟩ _ =>
             transfCallFuel fuel cfg env ctx (some (← transfExprFuel fuel cfg env .Val lhs)) fn args callTy
         | .EBinop .Ocomma e1 e2 _ =>
-            pure (ecomma (← transfExprFuel fuel cfg env .Effects e1)
-              (← transfExprFuel fuel cfg env ctx e2))
-        | .EBinop op e1 e2 opTy =>
-            pure ⟨.EBinop op (← transfExprFuel fuel cfg env .Val e1)
-              (← transfExprFuel fuel cfg env .Val e2)
-              (← transfTypeFuel fuel cfg env opTy), newTy⟩
-        | .EConditional c e1 e2 =>
-            pure ⟨.EConditional (← transfExprFuel fuel cfg env .Val c)
-              (← transfExprFuel fuel cfg env ctx e1)
-              (← transfExprFuel fuel cfg env ctx e2), newTy⟩
-        | .ECast ty e1 =>
-            pure ⟨.ECast (← transfTypeFuel fuel cfg env ty)
-              (← transfExprFuel fuel cfg env .Val e1), newTy⟩
-        | .ECompound ty init =>
-            pure ⟨.ECompound (← transfTypeFuel fuel cfg env ty)
-              (← transfInitFuel fuel cfg env init), newTy⟩
+            -- Constructor/function arguments in the OCaml pass are evaluated
+            -- right-to-left.  The order matters here because recursive calls
+            -- allocate fresh identifiers and temporaries.
+            let e2' ← transfExprFuel fuel cfg env ctx e2
+            let e1' ← transfExprFuel fuel cfg env .Effects e1
+            pure (ecomma e1' e2')
+        | .EBinop op e1 e2 opTy => do
+            let opTy' ← transfTypeFuel fuel cfg env opTy
+            let e2' ← transfExprFuel fuel cfg env .Val e2
+            let e1' ← transfExprFuel fuel cfg env .Val e1
+            pure ⟨.EBinop op e1' e2' opTy', newTy⟩
+        | .EConditional c e1 e2 => do
+            let e2' ← transfExprFuel fuel cfg env ctx e2
+            let e1' ← transfExprFuel fuel cfg env ctx e1
+            let c' ← transfExprFuel fuel cfg env .Val c
+            pure ⟨.EConditional c' e1' e2', newTy⟩
+        | .ECast ty e1 => do
+            let e1' ← transfExprFuel fuel cfg env .Val e1
+            let ty' ← transfTypeFuel fuel cfg env ty
+            pure ⟨.ECast ty' e1', newTy⟩
+        | .ECompound ty init => do
+            let init' ← transfInitFuel fuel cfg env init
+            let ty' ← transfTypeFuel fuel cfg env ty
+            pure ⟨.ECompound ty' init', newTy⟩
         | .ECall fn args => transfCallFuel fuel cfg env ctx none fn args e.etyp
   termination_by fuel => fuel
 
@@ -397,10 +417,12 @@ mutual
   private def transfDeclFuel : Nat → Config → Env.t → location → decl → M decl
     | 0, _, _, _, d => pure d
     | fuel + 1, cfg, env, _, d => do
-        let ty' ← transfTypeFuel fuel cfg env d.ty
         let init' ← match d.init with
           | none => pure none
           | some i => some <$> transfInitFuel fuel cfg env i
+        -- The initializer is the rightmost effectful component of the OCaml
+        -- declaration tuple, so it is transformed before the declared type.
+        let ty' ← transfTypeFuel fuel cfg env d.ty
         pure (.mk d.sto d.id ty' init')
   private def transfInitFuel : Nat → Config → Env.t → init → M init
     | 0, _, _, i => pure i
@@ -431,31 +453,31 @@ mutual
             let e' ← transfExprFuel fuel cfg env .Effects e
             pure ⟨.Sdo e', s.sloc⟩
         | .Sseq a b =>
-            let a' ← transfStmtFuel fuel cfg env optRes a
             let b' ← transfStmtFuel fuel cfg env optRes b
+            let a' ← transfStmtFuel fuel cfg env optRes a
             pure ⟨.Sseq a' b', s.sloc⟩
         | .Sif e a b =>
-            let e' ← transfExprFuel fuel cfg env .Val e
-            let a' ← transfStmtFuel fuel cfg env optRes a
             let b' ← transfStmtFuel fuel cfg env optRes b
+            let a' ← transfStmtFuel fuel cfg env optRes a
+            let e' ← transfExprFuel fuel cfg env .Val e
             pure ⟨.Sif e' a' b', s.sloc⟩
         | .Swhile e body =>
-            let e' ← transfExprFuel fuel cfg env .Val e
             let body' ← transfStmtFuel fuel cfg env optRes body
+            let e' ← transfExprFuel fuel cfg env .Val e
             pure ⟨.Swhile e' body', s.sloc⟩
         | .Sdowhile body e =>
-            let body' ← transfStmtFuel fuel cfg env optRes body
             let e' ← transfExprFuel fuel cfg env .Val e
+            let body' ← transfStmtFuel fuel cfg env optRes body
             pure ⟨.Sdowhile body' e', s.sloc⟩
         | .Sfor init e next body =>
-            let init' ← transfStmtFuel fuel cfg env optRes init
-            let e' ← transfExprFuel fuel cfg env .Val e
-            let next' ← transfStmtFuel fuel cfg env optRes next
             let body' ← transfStmtFuel fuel cfg env optRes body
+            let next' ← transfStmtFuel fuel cfg env optRes next
+            let e' ← transfExprFuel fuel cfg env .Val e
+            let init' ← transfStmtFuel fuel cfg env optRes init
             pure ⟨.Sfor init' e' next' body', s.sloc⟩
         | .Sswitch e body =>
-            let e' ← transfExprFuel fuel cfg env .Val e
             let body' ← transfStmtFuel fuel cfg env optRes body
+            let e' ← transfExprFuel fuel cfg env .Val e
             pure ⟨.Sswitch e' body', s.sloc⟩
         | .Slabeled label body =>
             let body' ← transfStmtFuel fuel cfg env optRes body
@@ -489,8 +511,8 @@ mutual
             let transformOperand (op : asm_operand) : M asm_operand := do
               let e' ← transfExprFuel fuel cfg env .Val op.2.2
               pure (op.1, op.2.1, e')
-            let outputs' ← outputs.mapM transformOperand
             let inputs' ← inputs.mapM transformOperand
+            let outputs' ← outputs.mapM transformOperand
             pure ⟨.Sasm attrs template outputs' inputs' clobbers, s.sloc⟩
   termination_by fuel => fuel
 
@@ -601,5 +623,99 @@ def programWithConfig (cfg : Config) (p : program) : program :=
 
 def program (p : program) : program :=
   programWithConfig {} p
+
+/-! ## Focused state-order parity checks -/
+
+private def testIdent (name : String) (stamp : Nat) : ident :=
+  { name := name, stamp := stamp }
+
+private def testField : field :=
+  { fld_name := "word", fld_typ := uint, fld_bitfield := none, fld_anonymous := false }
+
+private def testComposite (id : ident) : globdecl :=
+  { gdesc := .Gcompositedef .Struct id [] [testField], gloc := ("order.c", 1) }
+
+private def testStructCall (structId functionId : ident) : exp :=
+  let structTy : typ := .TStruct structId []
+  let functionTy : typ := .TFun structTy (some []) false []
+  ⟨.ECall ⟨.EVar functionId, functionTy⟩ [], structTy⟩
+
+private def stateOrderProgram : LCC.C.program :=
+  let structA := testIdent "A" 100
+  let structB := testIdent "B" 101
+  let structC := testIdent "C" 102
+  let callA := testStructCall structA (testIdent "makeA" 110)
+  let callB := testStructCall structB (testIdent "makeB" 111)
+  let callC := testStructCall structC (testIdent "makeC" 112)
+  let comma := ecomma callA callB
+  let loc : location := ("order.c", 2)
+  let body : stmt := ⟨.Sseq ⟨.Sdo comma, loc⟩ ⟨.Sdo callC, loc⟩, loc⟩
+  [ testComposite structA
+  , testComposite structB
+  , testComposite structC
+  , { gdesc := .Gfundef
+        { fd_storage := .Storage_default
+          fd_inline := false
+          fd_name := testIdent "order" 120
+          fd_attrib := []
+          fd_ret := .TVoid []
+          fd_params := []
+          fd_vararg := false
+          fd_locals := []
+          fd_body := body }
+      gloc := loc } ]
+
+private def generatedTempStructs : List ident :=
+  let cfg : Config := { initialGensym := { next := 1000 } }
+  match (programWithConfig cfg stateOrderProgram).getLast? with
+  | some { gdesc := .Gfundef f, .. } =>
+      f.fd_locals.filterMap fun d => match d.ty with
+        | .TStruct id _ => some id
+        | _ => none
+  | _ => []
+
+-- `transf_stmt` visits the right statement first, and `ecomma` transforms its
+-- right operand first.  `get_temps` therefore exposes C, B, A in that order.
+#guard generatedTempStructs =
+  [testIdent "C" 102, testIdent "B" 101, testIdent "A" 100]
+
+private def flattenedParamStamps : List Nat :=
+  let structId := testIdent "Pair" 200
+  let paramId := testIdent "pair" 201
+  let functionId := testIdent "takePair" 202
+  let pairTy : typ := .TStruct structId []
+  let functionTy : typ := .TFun (.TVoid []) (some [(paramId, pairTy)]) false []
+  let p : LCC.C.program :=
+    [ { gdesc := .Gcompositedef .Struct structId []
+          [{ testField with fld_name := "first" }, { testField with fld_name := "second" }]
+        gloc := ("order.c", 3) }
+    , { gdesc := .Gdecl (.mk .Storage_extern functionId functionTy none)
+        gloc := ("order.c", 4) } ]
+  let cfg : Config :=
+    { initialGensym := { next := 2000 }, structPassingStyle := .SP_split_args }
+  match (programWithConfig cfg p).getLast? with
+  | some { gdesc := .Gdecl d, .. } =>
+      match d.ty with
+      | .TFun _ (some params) _ _ => params.map (fun (id, _) => id.stamp)
+      | _ => []
+  | _ => []
+
+-- `list_map_n` builds its tail before invoking `fresh_ident` for its head.
+#guard flattenedParamStamps = [2002, 2001]
+
+private def pointerResultStamp : Option Nat :=
+  let structId := testIdent "Result" 300
+  let env := Env.add_composite Env.empty structId
+    (composite_info_def Env.empty .Struct [] [testField])
+  let functionTy : typ := .TFun (.TStruct structId []) (some []) false []
+  let cfg : Config := {}
+  let (ty, _) := (transfType cfg env (.TPtr functionTy [])) (initialState cfg)
+  match ty with
+  | .TPtr (.TFun _ (some ((id, _) :: _)) _ _) _ => some id.stamp
+  | _ => none
+
+-- Each function-type rewrite performs the source's two `_res` allocations,
+-- and the pointer branch rewrites its changed inner type a second time.
+#guard pointerResultStamp = some 4
 
 end LCC.Cparser.StructPassing

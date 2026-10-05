@@ -27,7 +27,12 @@ focused tests.
 Recursive traversals use explicit fuel and total fallbacks for malformed
 hand-built ASTs; valid elaborated C follows the source transformation. Focused
 smoke tests cover reference returns, caller-side references, flattened
-arguments, generated temporaries, and rewritten function signatures.
+arguments, generated temporaries, and rewritten function signatures. Stateful
+subterms are visited in OCaml's observable right-to-left constructor order;
+flattened parameters allocate identifiers tail-first; and pointer/array type
+rewrites preserve the source's repeated inner transformation. Function-type
+reference returns also retain both consecutive `_res` allocations present in
+the OCaml source, including the discarded first identifier.
 
 The module remains outside `LCC.lean` to avoid competing with the parallel
 agent's shared integration work.
