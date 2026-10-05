@@ -27,11 +27,6 @@
     Proof pattern: `tdiv`/`tmod` are odd in the dividend (`Int.neg_tdiv`/
     `Int.neg_tmod`), so prove the nonnegative case — where they agree with
     `ediv`/`emod` or reduce to `Nat` — and lift.
-
-  Deliberate drops (not ported; `grep` over flocq/{Core,Calc,IEEE754} shows
-  `Zdigit`, `Zscale`, `Zslice` are never used outside Core/Digits.v itself):
-  the three slice-recombination lemmas (`Zslice_slice`,
-  `Zslice_div_pow_scale`, `Zplus_slice`).
 -/
 
 import LCC.Flocq.Reals.Zaux
@@ -682,6 +677,31 @@ theorem Zsame_sign_slice (beta : Radix) (n k k' : Int) :
       rwa [neg_mul_neg] at h2
   · rw [mul_zero]
 
+/-- Coq `Digits.Zslice_slice`: taking a slice of a slice starts at the sum of
+    the two offsets and is bounded by both remaining lengths. -/
+theorem Zslice_slice (beta : Radix) (n k1 k2 k1' k2' : Int)
+    (hk1' : 0 ≤ k1' ∧ k1' ≤ k2) :
+    Zslice beta (Zslice beta n k1 k2) k1' k2' =
+      Zslice beta n (k1 + k1') (min (k2 - k1') k2') := by
+  rcases le_or_gt 0 k2' with hk2' | hk2'
+  · apply Zdigit_ext
+    intro k hk
+    rcases le_or_gt (min (k2 - k1') k2') k with hk' | hk'
+    · rw [Zdigit_slice_out beta n (k1 + k1') (min (k2 - k1') k2') k hk']
+      rcases le_or_gt k2' k with hk'' | hk''
+      · exact Zdigit_slice_out beta (Zslice beta n k1 k2) k1' k2' k hk''
+      · rw [Zdigit_slice beta (Zslice beta n k1 k2) k1' k2' k ⟨hk, hk''⟩]
+        apply Zdigit_slice_out
+        omega
+    · rw [Zdigit_slice beta (Zslice beta n k1 k2) k1' k2' k
+          ⟨hk, lt_of_lt_of_le hk' (min_le_right _ _)⟩,
+        Zdigit_slice beta n (k1 + k1') (min (k2 - k1') k2') k ⟨hk, hk'⟩,
+        Zdigit_slice beta n k1 k2 (k1' + k) (by omega)]
+      congr 1
+      ring
+  · have hmin : min (k2 - k1') k2' < 0 := lt_of_le_of_lt (min_le_right _ _) hk2'
+    simp [Zslice, show ¬0 ≤ k2' by omega, show ¬0 ≤ min (k2 - k1') k2' by omega]
+
 /-- Coq `Digits.Zslice_mul_pow`: `Zslice (n * beta^k) k1 k2 = Zslice n (k1 - k) k2`
     for `0 ≤ k`. -/
 theorem Zslice_mul_pow (beta : Radix) (n k k1 k2 : Int) (hk : 0 ≤ k) :
@@ -712,6 +732,88 @@ theorem Zslice_scale (beta : Radix) (n k k1 k2 : Int) (hk1 : 0 ≤ k1) :
       Zslice_mul_pow beta n k k1 k2 hk]
   · rw [show Zscale beta n k = n.tdiv (Zpower beta.val (-k)) from if_neg hk,
       Zslice_div_pow beta n (-k) k1 k2 (by omega) hk1, sub_eq_add_neg]
+
+/-- Coq `Digits.Zslice_div_pow_scale`: slicing a quotient by `beta^k` is the
+    same as right-shifting the corresponding longer slice. -/
+theorem Zslice_div_pow_scale (beta : Radix) (n k k1 k2 : Int) (hk : 0 ≤ k) :
+    Zslice beta (n.tdiv (Zpower beta.val k)) k1 k2 =
+      Zscale beta (Zslice beta n k (k1 + k2)) (-k1) := by
+  apply Zdigit_ext
+  intro k' hk'
+  rw [Zdigit_scale beta (Zslice beta n k (k1 + k2)) (-k1) k' hk',
+    show k' - -k1 = k1 + k' by ring]
+  rcases le_or_gt k2 k' with hk2 | hk2
+  · rw [Zdigit_slice_out beta (n.tdiv (Zpower beta.val k)) k1 k2 k' hk2,
+      Zdigit_slice_out beta n k (k1 + k2) (k1 + k') (by omega)]
+  · rw [Zdigit_slice beta (n.tdiv (Zpower beta.val k)) k1 k2 k' ⟨hk', hk2⟩]
+    rcases le_or_gt 0 (k1 + k') with hk1' | hk1'
+    · rw [Zdigit_slice beta n k (k1 + k2) (k1 + k') ⟨hk1', by omega⟩,
+        Zdigit_div_pow beta n (k1 + k') k hk1' hk]
+      congr 1
+      ring
+    · rw [Zdigit_lt beta _ (k1 + k') hk1', Zdigit_lt beta _ (k1 + k') hk1']
+
+/-- Coq `Digits.Zplus_slice`: two adjacent slices recombine after shifting the
+    upper slice back to its original rank. -/
+theorem Zplus_slice (beta : Radix) (n k l1 l2 : Int) (hl1 : 0 ≤ l1) (hl2 : 0 ≤ l2) :
+    Zslice beta n k l1 + Zscale beta (Zslice beta n (k + l1) l2) l1 =
+      Zslice beta n k (l1 + l2) := by
+  have hsign :
+      0 ≤ Zslice beta n k l1 * Zscale beta (Zslice beta n (k + l1) l2) l1 := by
+    rw [show Zscale beta (Zslice beta n (k + l1) l2) l1 =
+        Zslice beta n (k + l1) l2 * Zpower beta.val l1 from if_pos hl1,
+      ← mul_assoc]
+    rcases lt_trichotomy n 0 with hn | hn | hn
+    · have hu : Zslice beta n k l1 ≤ 0 := by
+        apply le_of_not_gt
+        intro hu
+        exact (not_lt_of_ge (Zsame_sign_slice beta n k l1))
+          (mul_neg_of_neg_of_pos hn hu)
+      have hv : Zslice beta n (k + l1) l2 ≤ 0 := by
+        apply le_of_not_gt
+        intro hv
+        exact (not_lt_of_ge (Zsame_sign_slice beta n (k + l1) l2))
+          (mul_neg_of_neg_of_pos hn hv)
+      exact mul_nonneg (mul_nonneg_of_nonpos_of_nonpos hu hv) (Zpower_ge_0 beta l1)
+    · subst n
+      simp [Zslice_0]
+    · have hu : 0 ≤ Zslice beta n k l1 := by
+        apply le_of_not_gt
+        intro hu
+        exact (not_lt_of_ge (Zsame_sign_slice beta n k l1))
+          (mul_neg_of_pos_of_neg hn hu)
+      have hv : 0 ≤ Zslice beta n (k + l1) l2 := by
+        apply le_of_not_gt
+        intro hv
+        exact (not_lt_of_ge (Zsame_sign_slice beta n (k + l1) l2))
+          (mul_neg_of_pos_of_neg hn hv)
+      exact mul_nonneg (mul_nonneg hu hv) (Zpower_ge_0 beta l1)
+  have hdisjoint : ∀ j : Int, 0 ≤ j →
+      Zdigit beta (Zslice beta n k l1) j = 0 ∨
+        Zdigit beta (Zscale beta (Zslice beta n (k + l1) l2) l1) j = 0 := by
+    intro j hj
+    rw [Zdigit_scale beta (Zslice beta n (k + l1) l2) l1 j hj]
+    rcases le_or_gt l1 j with hj1 | hj1
+    · left
+      exact Zdigit_slice_out beta n k l1 j hj1
+    · right
+      exact Zdigit_lt beta _ (j - l1) (by omega)
+  apply Zdigit_ext
+  intro j hj
+  rw [Zdigit_plus beta _ _ hsign hdisjoint j,
+    Zdigit_scale beta (Zslice beta n (k + l1) l2) l1 j hj]
+  rcases le_or_gt (l1 + l2) j with hj2 | hj2
+  · rw [Zdigit_slice_out beta n k (l1 + l2) j hj2,
+      Zdigit_slice_out beta n k l1 j (by omega),
+      Zdigit_slice_out beta n (k + l1) l2 (j - l1) (by omega), zero_add]
+  · rw [Zdigit_slice beta n k (l1 + l2) j ⟨hj, hj2⟩]
+    rcases le_or_gt l1 j with hj1 | hj1
+    · rw [Zdigit_slice_out beta n k l1 j hj1,
+        Zdigit_slice beta n (k + l1) l2 (j - l1) ⟨by omega, by omega⟩, zero_add]
+      congr 1
+      ring
+    · rw [Zdigit_slice beta n k l1 j ⟨hj, hj1⟩,
+        Zdigit_lt beta _ (j - l1) (by omega), add_zero]
 
 /-! ## Number of digits — Coq `Digits.v` `Zdigits` -/
 

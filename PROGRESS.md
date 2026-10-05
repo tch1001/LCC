@@ -1814,3 +1814,14 @@ signed low 32 bits instead of interpreting the full target pointer width.
 Focused guards exercise control and non-ASCII escaping, atom propagation,
 signed integer widths, offset truncation, and nested builtin arguments and
 results. Strict compilation and the 46-job focused build pass.
+
+### Continuation checkpoint 109 (2026-10-05)
+
+Flocq's remaining signed slice-recombination surface is proved in source
+order. `Zslice_slice` composes nested slices, `Zslice_div_pow_scale` relates a
+truncated quotient slice to a scaled longer slice, and `Zplus_slice` recombines
+adjacent slices after restoring the upper rank. The proofs retain generic
+radices, signed indices, and truncated integer semantics, using digit
+extensionality and an explicit same-sign argument rather than an escape hatch.
+The old deliberate-drop note is removed. Warning-as-error compilation and the
+954-job focused build pass.
