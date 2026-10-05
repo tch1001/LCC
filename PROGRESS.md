@@ -1939,3 +1939,15 @@ both `-S` and `-dasm`, and the source-observable order from function symbol
 through `.file`, `.loc`, copied comment, and `.cfi_startproc`. Strict PrintAsm
 compilation and the focused Fileinfo build pass. Pipeline forwarding of the
 two flags and source contents remains deliberately separate from this commit.
+
+### Continuation checkpoint 120 (2026-10-05)
+
+Assembly expansion no longer has to discard its five `Debug.*` side effects.
+The emitter carries an explicit `DebugInformation.State`,
+`DebugHooks.ofDebugInformation` adapts every scope/live-range/stack-variable
+callback, and `expand_programWithDebug` threads and returns that state across
+definitions in source order. Existing `expand_program` behavior and its no-op
+default remain API-compatible. Kernel guards exercise all five callbacks and
+pin scope ranges, variable live ranges, labels, locations, and callback order.
+Both changed modules pass warning-as-error elaboration; their focused Lake
+build awaits the active shared Round proof repair before aggregate checking.

@@ -777,5 +777,160 @@ def expand_program [CompilerOptions] [InternStringOracle]
     (hooks : DebugHooks := {}) (p : Asm.program) : Res Asm.program :=
   transform_partial_program2 (expand_fundef hooks) (fun _ v => .ok v) p
 
+/-! ## Explicit debug-state entry point -/
+
+/-- Successful output of debug-aware assembly expansion. -/
+structure ExpansionResult : Type where
+  program : Asm.program
+  debugState : Debug.DebugInformation.State
+
+/-- Expand one function while applying the source `Debug.*` callbacks to an
+    explicit collector state. -/
+def expand_functionWithDebug [CompilerOptions] [InternStringOracle]
+    (id : Ident) (fn : Function)
+    (debugState : Debug.DebugInformation.State := Debug.DebugInformation.initial_state)
+    (debug : Debug.DebugInformation.Implem := Debug.DebugInformation.default_debug) :
+    Res (Function × Debug.DebugInformation.State) :=
+  let hooks := DebugHooks.ofDebugInformation debug
+  let m : EmitM Function := do
+    set_current_function fn
+    expand hooks id (int_reg_to_dwarf RSP) preg_to_dwarf expand_instruction fn.fn_code
+    get_current_function
+  match m.runWithDebug debugState with
+  | .ok result => .ok result
+  | .error s => .error (msg s)
+
+/-- Expand one function definition and return the updated collector state. -/
+def expand_fundefWithDebug [CompilerOptions] [InternStringOracle]
+    (id : Ident) (fd : fundef)
+    (debugState : Debug.DebugInformation.State := Debug.DebugInformation.initial_state)
+    (debug : Debug.DebugInformation.Implem := Debug.DebugInformation.default_debug) :
+    Res (fundef × Debug.DebugInformation.State) :=
+  match fd with
+  | .Internal fn =>
+    match expand_functionWithDebug id fn debugState debug with
+    | .ok (tf, state) => .ok (.Internal tf, state)
+    | .error messages => .error messages
+  | .External ef => .ok (.External ef, debugState)
+
+/-- Source-order traversal underlying `expand_programWithDebug`. -/
+private def expand_globdefsWithDebug [CompilerOptions] [InternStringOracle]
+    (debug : Debug.DebugInformation.Implem) :
+    List (Ident × Globdef fundef Unit) → Debug.DebugInformation.State →
+      Res (List (Ident × Globdef fundef Unit) × Debug.DebugInformation.State)
+  | [], state => .ok ([], state)
+  | (id, .Gfun fd) :: rest, state =>
+    match expand_fundefWithDebug id fd state debug with
+    | .error messages =>
+      .error (.MSG "In function " :: .CTX id :: .MSG ": " :: messages)
+    | .ok (tfd, state') =>
+      match expand_globdefsWithDebug debug rest state' with
+      | .error messages => .error messages
+      | .ok (trest, finalState) =>
+        .ok ((id, .Gfun tfd) :: trest, finalState)
+  | (id, .Gvar v) :: rest, state =>
+    match expand_globdefsWithDebug debug rest state with
+    | .error messages => .error messages
+    | .ok (trest, finalState) =>
+      .ok ((id, .Gvar v) :: trest, finalState)
+
+/-- Expand a program and expose the post-expansion debug collector state.
+    The legacy `expand_program` remains unchanged and defaults to no-op hooks. -/
+def expand_programWithDebug [CompilerOptions] [InternStringOracle]
+    (p : Asm.program)
+    (debugState : Debug.DebugInformation.State := Debug.DebugInformation.initial_state)
+    (debug : Debug.DebugInformation.Implem := Debug.DebugInformation.default_debug) :
+    Res ExpansionResult :=
+  match expand_globdefsWithDebug debug p.prog_defs debugState with
+  | .error messages => .error messages
+  | .ok (defs, finalState) =>
+    .ok { program := ⟨defs, p.prog_public, p.prog_main⟩,
+          debugState := finalState }
+
+/-! ## Debug-bookkeeping guards -/
+
+private def debugGuardInstruction (kind : Nat) (text : Ident)
+    (args : List (BuiltinArg preg)) : Instruction :=
+  .Pbuiltin (.EF_debug (Pos.ofNat kind) text []) args .BR_none
+
+/-- Exercise all five callbacks through the public debug-aware program API.
+    The inserted real instructions force three successive generated labels,
+    making callback order observable in the returned ranges. -/
+private def debugBookkeepingGuardState : Option Debug.DebugInformation.State :=
+  let functionId := Pos.ofNat 10
+  let rangeVariable := Pos.ofNat 11
+  let stackVariable := Pos.ofNat 12
+  let scopeId : Int := 9
+  let scopeDebugId : Int := 41
+  let fn : Function :=
+    { fn_sig := signature_main
+      fn_code :=
+        [ debugGuardInstruction 6 functionId [.BA_int (I32.repr scopeId)]
+        , debugGuardInstruction 3 rangeVariable [.BA (.IR RAX)]
+        , .Pnop
+        , debugGuardInstruction 4 rangeVariable []
+        , debugGuardInstruction 5 stackVariable [.BA (.IR RBX)]
+        , .Pnop
+        , debugGuardInstruction 6 functionId []
+        , .Pret ] }
+  let program : Asm.program :=
+    ⟨[(functionId, .Gfun (.Internal fn))], [functionId], functionId⟩
+  let initialState : Debug.DebugInformation.State :=
+    { Debug.DebugInformation.initial_state with
+      atom_to_scope := [((functionId, scopeId), scopeDebugId)] }
+  letI : CompilerOptions :=
+    { optimForSize := false
+      propagateFloatConstants := false
+      generateFloatConstants := false
+      vaStrict := false
+      optimTailcalls := false
+      optimConstprop := false
+      optimCSE := false
+      optimRedundancy := false
+      thumb := false
+      debug := true }
+  letI : InternStringOracle := { intern_string := fun _ => Pos.xH }
+  match expand_programWithDebug program initialState with
+  | .ok result => some result.debugState
+  | .error _ => none
+
+/- `open_scope` then `close_scope` records the first and third labels. -/
+#guard
+  match debugBookkeepingGuardState with
+  | some state =>
+    match state.scope_ranges with
+    | [(scope, [range])] =>
+      scope == 41 && range.start_addr == some (Pos.ofNat 1) &&
+        range.end_addr == some (Pos.ofNat 3)
+    | _ => false
+  | none => false
+
+/- `start_live_range` then `end_live_range` records the first and second
+    labels, before the later stack-variable callback. -/
+#guard
+  match debugBookkeepingGuardState with
+  | some state =>
+    match state.var_locations with
+    | [_stackEntry,
+       ((functionId, var), .RangeLoc [range])] =>
+      functionId == Pos.ofNat 10 && var == Pos.ofNat 11 &&
+        range.range_start == some (Pos.ofNat 1) &&
+        range.range_end == some (Pos.ofNat 2) &&
+        range.var_loc == (7, .BA 0)
+    | _ => false
+  | none => false
+
+/- The kind-5 callback runs last and installs the function-wide location at
+    the head of the returned collector table. -/
+#guard
+  match debugBookkeepingGuardState with
+  | some state =>
+    match state.var_locations with
+    | [((functionId, var), .FunctionLoc location), _rangeEntry] =>
+      functionId == Pos.ofNat 10 && var == Pos.ofNat 12 &&
+        location == (7, .BA 3)
+    | _ => false
+  | none => false
+
 end Asmexpand
 end LCC

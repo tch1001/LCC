@@ -17,6 +17,7 @@
   exceptions (`Asmexpand.Error`, `invalid_arg`, `assert false`).
 -/
 import LCC.Cfrontend.Atoms
+import LCC.Debug.DebugInformation
 import LCC.X86.Asm
 import LCC.Driver.Compopts
 import LCC.Lib.Iteration
@@ -62,6 +63,11 @@ structure Emitter : Type where
       `PrintAsmaux.current_function_stacksize` is its `int32` twin used by
       the 32-bit code paths).  Set by `Pallocframe`, read by `va_start`. -/
   current_function_stacksize : Int := 0
+  /-- Pure state of the debug-information collector.  Legacy expansion uses
+      no-op hooks and ignores this field; debug-aware entry points seed and
+      return it explicitly. -/
+  debug_state : Debug.DebugInformation.State :=
+    Debug.DebugInformation.initial_state
 
 instance : Inhabited Emitter := ⟨{}⟩
 
@@ -72,6 +78,13 @@ abbrev EmitM := StateT Emitter (Except String)
     (`current_function = dummy_function`, empty buffer). -/
 def EmitM.run' (m : EmitM α) : Except String α :=
   (m.run {}).map Prod.fst
+
+/-- Run an emitter computation with an explicit debug collector state and
+    return the state produced by its hooks. -/
+def EmitM.runWithDebug (m : EmitM α) (debugState : Debug.DebugInformation.State) :
+    Except String (α × Debug.DebugInformation.State) :=
+  (m.run { debug_state := debugState }).map fun (value, emitter) =>
+    (value, emitter.debug_state)
 
 /-! ## Buffering the expanded code -/
 
@@ -152,6 +165,28 @@ structure DebugHooks : Type where
   /-- `Debug.stack_variable (id, txt) (sp, arg)`. -/
   stack_variable : Ident → Ident → Int × BuiltinArg Int → EmitM Unit :=
     fun _ _ _ => pure ()
+
+/-- Lift one pure `DebugInformation` collector action into the emitter. -/
+private def runDebugInformation (action : Debug.DebugInformation.M Unit) : EmitM Unit :=
+  modify fun emitter =>
+    let (_, debugState) := action emitter.debug_state
+    { emitter with debug_state := debugState }
+
+/-- Adapt the five source `Debug.*` callbacks used by `Asmexpandaux.ml` to
+    the explicit-state `DebugInformation.Implem` interface. -/
+def DebugHooks.ofDebugInformation
+    (debug : Debug.DebugInformation.Implem := Debug.DebugInformation.default_debug) :
+    DebugHooks where
+  open_scope := fun id scope lbl =>
+    runDebugInformation (debug.open_scope id scope lbl)
+  close_scope := fun id scope lbl =>
+    runDebugInformation (debug.close_scope id scope lbl)
+  start_live_range := fun id var lbl location =>
+    runDebugInformation (debug.start_live_range (id, var) lbl location)
+  end_live_range := fun id var lbl =>
+    runDebugInformation (debug.end_live_range (id, var) lbl)
+  stack_variable := fun id var location =>
+    runDebugInformation (debug.stack_variable (id, var) location)
 
 /-- `Asmexpandaux.expand_scope id lbl oldscopes newscopes`: open the scopes
     of `newscopes` not in `oldscopes`, close those of `oldscopes` not in

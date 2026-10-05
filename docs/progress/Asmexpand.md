@@ -33,6 +33,18 @@ Entry point: `LCC.Asmexpand.expand_program [CompilerOptions]
 Res Asm.program` — same shape as the OCaml
 `expand_program : Asm.program -> Asm.program Errors.res`.
 
+Debug-aware companion: `LCC.Asmexpand.expand_programWithDebug p state debug`
+returns `Res ExpansionResult`, pairing the expanded program with the final
+`DebugInformation.State`.  It traverses definitions in source order and uses
+`DebugHooks.ofDebugInformation` to adapt the five source callbacks to the pure
+`DebugInformation.Implem` state-passing API.  The existing `expand_program`
+signature and its default no-op hooks remain unchanged.
+
+Three kernel `#guard`s run a synthetic debug-enabled function through that
+companion API.  They check that scope open/close yields label range 1–3, live
+range start/end yields 1–2, and the later stack-variable callback installs its
+function-wide location in the returned collector state.
+
 ## Design
 
 OCaml global `ref`s → a record threaded through a state monad:
@@ -45,7 +57,7 @@ OCaml global `ref`s → a record threaded through a state monad:
 | `Asmexpand.current_function_stacksize : int64 ref` and `PrintAsmaux.current_function_stacksize : int32 ref` | `Emitter.current_function_stacksize : Int` (one field for both) |
 | `exception Error`, `invalid_arg`, `assert false` | `throw : String` in `EmitM := StateT Emitter (Except String)` |
 | `Camlcoq.intern_string` | `class InternStringOracle` (`String → Ident`), supplied by the executable driver, like `SelectOp.SymbolRelocationOracle` |
-| `Debug.open_scope` / `close_scope` / `start_live_range` / `end_live_range` / `stack_variable` | `DebugHooks` record of `EmitM` callbacks, default = no-op |
+| `Debug.open_scope` / `close_scope` / `start_live_range` / `end_live_range` / `stack_variable` | `DebugHooks` record of `EmitM` callbacks, default = no-op; `DebugHooks.ofDebugInformation` threads the real collector state |
 | `!Clflags.option_g` | `Compopts.debug ()` via `[CompilerOptions]` |
 
 `expand_function` wraps `EmitM.run'` and maps any `throw` to
@@ -158,9 +170,11 @@ Unsupported / not applicable:
   (`int_reg_to_dwarf_32` on R8–R15, `float_reg_to_dwarf_32` on
   XMM8–XMM15, `preg_to_dwarf` on PC/ST0/CR/RA); these are the dead 32-bit
   tables or registers that never appear in debug annotations.
-- **`Debug` module** is not ported; `expand_debug` keeps its code-shaping
-  behaviour (label materialisation, dropping kind-2, `move_debug`) and
-  routes the five `Debug.*` calls through `DebugHooks` (default no-op).
+- **Debug state.** `expand_debug` keeps its code-shaping behaviour (label
+  materialisation, dropping kind-2, `move_debug`) and routes the five
+  `Debug.*` calls through `DebugHooks`.  The compatibility path still defaults
+  to no-op hooks; `expand_programWithDebug` installs the source-faithful
+  `DebugInformation` hooks and returns their final explicit state.
 - 32-bit and win64 code paths (`sp_adjustment_32`, `_win64`,
   `va_start_32/win64`, `fixup_funcall_win64`, the `Pleal`/`Psubl_ri`
   frame code) are ported verbatim but dead (`Archi.ptr64 = true`,
