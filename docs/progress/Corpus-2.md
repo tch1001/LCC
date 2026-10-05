@@ -1,5 +1,11 @@
 # Corpus 2 — larger, CompCert-`test/c`-style programs
 
+Historical report. The fresh Wave 132 run now includes 66 programs: 65 match
+CompCert behavior, while `48_vm` times out at 180 seconds for both assembly
+and compile/link. Its stricter harness reports that as failure. See
+`Wave132-Corpus.md`; the older status and timings below describe their original
+run and do not certify the current executable.
+
 Status: **GREEN for behaviour, RED for compile time.**  `tests/c/` grows from
 35 to **65** programs; the 30 new ones (`36_aes` … `65_macros`, 32–178 lines
 each, 3 650 lines in total) are written in the spirit of CompCert's own

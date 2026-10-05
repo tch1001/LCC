@@ -1,20 +1,20 @@
 # Standalone frontend hook
 
-Status: implemented in `LCC/Driver/FrontendHook.lean` and intentionally not
-installed as `Pipeline.defaultFrontEnd` in this slice.
+Status: integrated by `Pipeline.defaultFrontEnd` in Wave 132, with strict
+checks and the combined library/executable build passing. See
+`Wave132-Pipeline.md` for retained debug state and remaining boundaries.
 
 ## Scope
 
 The module composes the existing `LCC.Cparser.Parse`, `LCC.Cparser.Elab`, and
-`LCC.Cfrontend.C2C` ports into a standalone `LCC.Pipeline.FrontEnd` value:
+`LCC.Cfrontend.C2C` ports into a standalone frontend value:
 
 ```lean
-LCC.Driver.FrontendHook.frontEnd : LCC.Pipeline.FrontEnd
+LCC.Driver.FrontendHook.frontEnd : LCC.Driver.FrontendHook.FrontEnd
 ```
 
-The import path is `LCC.Driver.Pipeline`; its declarations currently live in
-the namespace `LCC.Pipeline`, hence the apparent difference between the file
-name and the fully qualified type above.
+The import path is `LCC.Driver.FrontendHook`. It is independent of Pipeline;
+Pipeline adapts its own options and dump callback to this interface.
 
 The implementation is split at the effect boundary:
 
@@ -28,8 +28,9 @@ The implementation is split at the effect boundary:
 - `parse` and `frontEnd` use `noDumps`, while `frontEndWith` lets an integrating
   driver provide dump behavior without coupling this module to
   `Pipeline.writeDumps`;
-- `frontEnd` (also exported as `hook`) packages `parse` in the exact
-  `Pipeline.FrontEnd` structure expected by `Pipeline.runPlan`.
+- `parseTranslationWith` retains Elab state, Unblock debug events, and the
+  full C2C state; `frontEnd` packages that richer callback, while `parse`
+  preserves the tuple projection for existing standalone callers.
 
 No mutable frontend globals are introduced. The builtin environment and its
 gensym counter, diagnostics state, elaborator state, pragma/section state, and
@@ -43,14 +44,15 @@ The composition follows `cparser/Parse.ml` and `driver/Frontend.ml`:
 1. reset diagnostics;
 2. check and parse preprocessed source text;
 3. run `Elab.elab_file`, then `Diagnostics.check_errors`;
-4. run `Parse.transform_program` with `unblock = true`, partial/full switch
+4. run the same pass order as `Parse.transform_program`, retaining Unblock
+   debug events, with partial/full switch
    normalization from `option_funstructured_switch`, and the configured
    struct-passing and packed-struct passes;
 5. perform the outer transformation checkpoint;
-6. call `C2C.convertProgram` with the same `Env.Initial` used by Elab and with
-   `C2C.process_pragma`;
-7. return `C2C.State.atoms` and `C2C.State.decl_atom` directly alongside the
-   converted program.
+6. call `C2C.convertProgramWithDebugEvents` with the same `Env.Initial` used
+   by Elab, its debug collector, Unblock events, and `C2C.process_pragma`;
+7. retain the complete translation; the compatibility projection returns
+   `C2C.State.atoms` and `C2C.State.decl_atom` alongside the converted program.
 
 The IO boundary starts from `Options.diagnostics` but clears its message
 buffer, preserving warning activation, `-Werror`, fatal/max-error behavior,

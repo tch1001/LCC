@@ -1,5 +1,9 @@
 # Wave 132 — Clightgen runtime
 
+Final parent integration: `lake build LCC lcc clightgen` passed all 2,119 jobs
+after the frontend-hook regression was repaired. The executable checks below
+use the freshly linked clightgen binary.
+
 Scope: `LCC/Export/Runtime.lean` and `ClightgenMain.lean`.
 
 ## Implemented

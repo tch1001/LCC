@@ -1,5 +1,10 @@
 # Wave 132 — Positive performance audit
 
+Final parent integration: the fresh library and both executables passed the
+2,119-job build. The 66-case corpus matches on 65 cases; `48_vm` still exceeds
+the 180-second compile limit, so the isolated operation speedups below must not
+be represented as a complete compiler performance fix.
+
 Label: `PositivePerformance`
 
 ## Outcome

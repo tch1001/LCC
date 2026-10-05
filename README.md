@@ -33,6 +33,11 @@ through elaboration, Unblock, and C2C. Remaining parity work includes consuming
 that state in the final assembly/debug path, Cleanup removal-event handoff,
 executable interpreter integration, and large-function compilation performance.
 
+Latest validation (Wave 132): the full library plus both executables builds
+successfully; 65 of 66 corpus programs match CompCert's output and exit status.
+The VM case exceeds a 180-second compilation limit. See
+`docs/progress/Wave132-Corpus.md` for the complete receipt and remaining work.
+
 | Lean module | CompCert source | Contents |
 |---|---|---|
 | `LCC.Lib.Positive` | Coq stdlib `BinPos` | `Pos` binary positives (map keys, identifiers) |

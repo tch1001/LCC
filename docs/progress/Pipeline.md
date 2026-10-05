@@ -1,10 +1,11 @@
 # `lcc` executable — backend pipeline glue
 
-Status: GREEN.  `lake exe lcc` exists and the **backend** half of the compiler
-runs end to end: a `Csyntax.program` is compiled to x86-64 ELF assembly, and
-that assembly assembles, links and executes.  The front end (`Cparser.Elab`,
-`Cfrontend.C2C`) is being written in parallel and is reached through a single
-hook.
+Wave 132 status: `lake build LCC lcc clightgen` passes, and the executable
+uses the single-pass FrontendHook plus typed compiler traces and dump-write
+receipts. CLI and assembly smoke checks pass; the current differential corpus
+receipt is in `Wave132-Corpus.md`. The detailed integration record is
+`Wave132-Pipeline.md`. The sections below retain the original backend design
+and its historical staging notes.
 
 UNVERIFIED GLUE, in the same sense as CompCert's `driver/Driver.ml`: the
 OCaml original is not part of the verified development either.  No `sorry`,

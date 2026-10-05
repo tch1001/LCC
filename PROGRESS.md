@@ -9,13 +9,23 @@ an opt-in located-token API; its focused build now takes about three seconds.
 LCCMain, FrontendHook, Pipeline, and Parse pass, as do the driver CLI,
 pipeline dump/failure/debug-assembly smoke tests, backend self-test, and
 fake-compiler harness self-tests. All three top-level preservation theorems
-still have exactly the three standard axioms. The fresh 66-program corpus is
-in progress; case 48 still exceeds a 180-second assembly compilation limit.
+still have exactly the three standard axioms. The fresh 66-program corpus
+completed: 65 match CompCert's exit status and stdout, while case 48 times out
+at 180 seconds in both assembly and compile/link phases. The new layout and
+300-element initializer case is byte-identical and exits 0. Full receipts,
+binary hashes, and exact next steps are in `docs/progress/Wave132-Corpus.md`.
+The corpus suite correctly exits nonzero for the VM timeout; it is not green.
 
 Additional integrated work includes typed trace IO, clightgen timings and
 temporary names, complete frontend debug-state retention, and a proved
 `@[csimp]` binary implementation for inlining's formerly unary positive
 addition. Existing proof equations remain unchanged.
+
+Recovery: implementation is checkpointed in `0112e93`, `ad5cb0c`, and
+`eabca7d`. Start the next wave with per-pass profiling of `tests/c/48_vm.c`,
+then executable interpreter integration and the remaining Cleanup/debug
+handoff. Do not regenerate parser validators or weaken the timeout/behavior
+checks to make the corpus appear green. All 21 workers are closed.
 
 User requested 21 parallel GPT-5.6 Sol subagents. Twenty managed workers and
 one standalone read-only Sol audit worker were launched; the managed worker cap
