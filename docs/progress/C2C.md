@@ -92,13 +92,15 @@ bookkeeping, see "Deliberate omissions").  The module builds green with
 | `debug_set_struct_mem_ofs`, `debug_set_struct_ofs` | — | dropped, see below |
 | `convertProgram` | same (+ `Env.Initial` and `PragmaHook` arguments) | |
 
-## Deliberate omissions
+## Deliberate omissions and integration boundaries
 
 * All `Debug.*` calls (DWARF bookkeeping) and therefore
   `debug_set_struct_mem_ofs` / `debug_set_struct_ofs`: there is no Lean
   `Debug` module, and they do not influence the generated program.
-* `AisAnnot.validate_ais_annot` in the `__builtin_ais_annot` case: no Lean
-  `AisAnnot` module; it only emits warnings.
+* `AisAnnot.validate_ais_annot` is now connected in the
+`__builtin_ais_annot` case. Its pure validation result is replayed through
+`Cparser.Diagnostics`, preserving ordinary errors plus the
+`Wrong_ais_parameter`/`Unused_ais_parameter` warning categories.
 
 ## Hooking it up
 

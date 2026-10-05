@@ -1792,3 +1792,14 @@ their default `$<id>` fallback remains unchanged. The x86 Mach-O target also
 prints custom sections in segment-then-section order. Every owned file passes
 warning-as-error compilation and its focused build; PrintOp and the remaining
 rolling slices are still in flight and will receive aggregate verification.
+
+### Continuation checkpoint 107 (2026-10-05)
+
+AIS annotation validation is now connected at its original C2C call site.
+The pure `AisAnnot.validate_ais_annot` result is replayed through the parser's
+diagnostics monad before annotation conversion, preserving source locations,
+ordinary validation errors, and the `-Wwrong-ais-parameter` and
+`-Wunused-ais-parameter` warning classes without changing generated programs.
+A focused replay guard checks error/warning counts, ordering, and warning-key
+rendering. Strict compilation and the 55-job focused C2C build pass; DWARF
+bookkeeping remains the only documented C2C side-effect boundary.

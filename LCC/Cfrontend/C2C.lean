@@ -30,9 +30,9 @@
     backend oracles need them; this file fills the table and re-exports
     the names.
   * `Debug.*` calls (DWARF debug-info bookkeeping, hence also
-    `debug_set_struct_ofs`) and `AisAnnot.validate_ais_annot` have no Lean
-    counterpart yet and are dropped (they do not influence the generated
-    program).
+    `debug_set_struct_ofs`) remain an explicit integration boundary.  AIS
+    annotation validation is wired to the pure `LCC.AisAnnot` port and its
+    diagnostics are replayed through `Cparser.Diagnostics`.
   * `process_pragma_hook` is not a ref: `convertGlobdecls` and
     `convertProgram` take the hook as an argument; `process_pragma` is the
     adapter for `CPragmas.process_pragma`.
@@ -62,6 +62,7 @@ import LCC.Cfrontend.Atoms
 import LCC.Cfrontend.CPragmas
 import LCC.Common.Sections
 import LCC.Common.Memdata
+import LCC.Backend.AisAnnot
 import LCC.X86.Machregsaux
 import LCC.Driver.Clflags
 
@@ -217,6 +218,22 @@ def unsupported (msg : String) : C2CM Unit :=
 /-- `C2C.warning t msg`. -/
 def warning (t : Diagnostics.warning_type) (msg : String) : C2CM Unit := do
   Diagnostics.warning (← get).currentLocation t msg
+
+private def aisWarningType : AisAnnot.DiagnosticKind → Diagnostics.warning_type
+  | .Unused_ais_parameter => .Unused_ais_parameter
+  | _ => .Wrong_ais_parameter
+
+/-- Replay the pure AIS validator's diagnostics at their original source
+    locations.  Validation errors are ordinary C2C errors; the two source
+    warning classes retain their `-W...` categories. -/
+private def reportAisDiagnostics (diagnostics : List AisAnnot.Diagnostic) :
+    C2CM Unit := do
+  for diagnostic in diagnostics do
+    match diagnostic.severity with
+    | .Error => Diagnostics.error diagnostic.loc diagnostic.message
+    | .Warning =>
+        Diagnostics.warning diagnostic.loc (aisWarningType diagnostic.kind)
+          diagnostic.message
 
 /-- `C2C.string_of_errmsg`. -/
 def string_of_errmsg (msg : Errmsg) : C2CM String := do
@@ -1110,10 +1127,11 @@ partial def convertCall (env : Env.t) (e fn : C.exp) (args : List C.exp) :
       error "argument 1 of '__builtin_annot_intval' must be a string literal"
       pure ezero
 
-  -- `AisAnnot.validate_ais_annot` has no Lean counterpart and is dropped.
   | .EVar ⟨"__builtin_ais_annot", _⟩, .mk (.EConst (.CStr txt)) _ :: args1 =>
       if !elf_target then convertCallDefault env e fn args else
       let st ← get
+      reportAisDiagnostics
+        (AisAnnot.validate_ais_annot env st.currentLocation txt args1).diagnostics
       let (file, line) := st.currentLocation
       let loc_string := s!"# file:{file} line:{line} function:{st.currentFunction}\n"
       let targs1 ← convertTypAnnotArgs env args1
@@ -1731,6 +1749,25 @@ def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
 #guard helper_functions.length == 19
 #guard builtins.builtin_functions.any (·.1 == "__builtin_memcpy_aligned")
 #guard builtins.builtin_typedefs.any (·.1 == "__builtin_va_list")
+
+private def aisDiagnosticReplayCheck : C2CM Unit :=
+  reportAisDiagnostics
+    [ { severity := .Warning
+        kind := .Unused_ais_parameter
+        loc := ("ais.c", 7)
+        message := "unused parameter 0 of ais annotation" }
+    , { severity := .Error
+        kind := .Floating_point_parameter
+        loc := ("ais.c", 7)
+        message := "floating point parameter" } ]
+
+#guard match Diagnostics.Diag.run (StateT.run aisDiagnosticReplayCheck {}) with
+  | .ok ((_, _), diagnostics) =>
+      diagnostics.num_warnings = 1 && diagnostics.num_errors = 1 &&
+        diagnostics.messages.size = 2 &&
+        diagnostics.messages[0]!.key = some "-Wunused-ais-parameter" &&
+        diagnostics.messages[1]!.kind = .ErrorMsg
+  | .error _ => false
 
 end C2C
 end Cfrontend
