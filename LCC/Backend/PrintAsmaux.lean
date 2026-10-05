@@ -27,6 +27,7 @@
 import LCC.X86.Asm
 import LCC.Common.Memdata
 import LCC.Common.Sections
+import LCC.Backend.Fileinfo
 
 namespace LCC
 namespace PrintAsmaux
@@ -79,6 +80,10 @@ structure Config : Type where
   symbol_is_relocatable : Ident → Bool := fun _ => false
   /-- `Clflags.option_g`. -/
   option_g : Bool := false
+  /-- `Clflags.option_S`; enables source comments in assembly output. -/
+  option_S : Bool := false
+  /-- `Clflags.option_dasm`; also enables source comments. -/
+  option_dasm : Bool := false
   /-- `Clflags.option_fcommon` (default `true`). -/
   option_fcommon : Bool := true
   /-- `Clflags.option_falignfunctions`. -/
@@ -131,6 +136,12 @@ structure PState : Type where
   need_masks : Bool := false
   /-- `Fileinfo.filename_info` (file → number), most recent first. -/
   filename_info : List (String × Nat) := []
+  /-- Per-binding immutable `Printlines` cursors, aligned with
+      `filename_info`. -/
+  filebuf_info : List (String × Option Printlines.Filebuf) := []
+  /-- Source contents supplied at the pure printer boundary.  The newest
+      binding wins, as with OCaml's filename table. -/
+  source_files : List (String × String) := []
   /-- `Fileinfo.last_file`, used by the Diab `.d2file` renderer. -/
   last_file : String := ""
   /-- `AisAnnot.ais_annot_list`, most recent first. -/
@@ -638,52 +649,120 @@ private def render_nonexec_stack_note (system : String) : String :=
 
 /-! ### Fileinfo (`backend/Fileinfo.ml`) -/
 
+/-- View the Fileinfo-owned portion of the printer state through the shared
+    immutable implementation in `LCC.Backend.Fileinfo`. -/
+private def toFileinfoState (st : PState) : Fileinfo.State :=
+  { filename_info := st.filename_info
+    filebuf_info := st.filebuf_info
+    source_files := st.source_files
+    last_file := st.last_file
+    config :=
+      { option_g := st.cfg.option_g
+        option_S := st.cfg.option_S
+        option_dasm := st.cfg.option_dasm } }
+
+/-- Replace only the Fileinfo-owned portion of `PState`. -/
+private def ofFileinfoState (st : PState) (fileinfo : Fileinfo.State) : PState :=
+  { st with
+    filename_info := fileinfo.filename_info
+    filebuf_info := fileinfo.filebuf_info
+    source_files := fileinfo.source_files
+    last_file := fileinfo.last_file }
+
 /-- `Fileinfo.reset_filenames`. -/
 def reset_filenames : PM Unit :=
-  modify fun st => { st with filename_info := [], last_file := "" }
+  modify fun st => ofFileinfoState st (Fileinfo.reset_filenames (toFileinfoState st))
 
-/-- `Fileinfo.close_filenames` (no file buffers to close here). -/
-def close_filenames : PM Unit := reset_filenames
+/-- `Fileinfo.close_filenames`.  Immutable buffers are closed by dropping all
+    cursors, while caller-supplied source contents remain available. -/
+def close_filenames : PM Unit :=
+  modify fun st => ofFileinfoState st (Fileinfo.close_filenames (toFileinfoState st))
 
-/-- `Fileinfo.enter_filename` (without the `Printlines` source buffer). -/
+/-- `Fileinfo.enter_filename`. -/
 def enter_filename (f : String) : PM Nat :=
   modifyGet fun st =>
-    let num := st.filename_info.length + 1
-    (num, { st with filename_info := (f, num) :: st.filename_info })
+    let (fileinfo, num) := Fileinfo.enter_filename (toFileinfoState st) f
+    (num, ofFileinfoState st fileinfo)
 
 /-- `Fileinfo.print_file`: emit the `.file` directive on first use. -/
-def print_file (file : String) : PM Nat := do
-  match (← get).filename_info.lookup file with
-  | some n => return n
-  | none =>
-    let filenum ← enter_filename file
-    emit s!"\t.file\t{filenum} {quote_string file}\n"
-    return filenum
+def print_file (file : String) : PM Nat :=
+  modifyGet fun st =>
+    let rendered := Fileinfo.print_file (toFileinfoState st) file
+    (rendered.number,
+      { ofFileinfoState st rendered.state with buf := st.buf ++ rendered.text })
 
-/-- `Fileinfo.print_file_line` (the `Printlines.copy` of the source line as
-    a comment is not reproduced: it needs file IO). -/
-def print_file_line (_pref : String) (file : String) (line : Nat) : PM Unit := do
-  if (← getCfg).option_g ∧ file ≠ "" then
-    let filenum ← print_file file
-    emit s!"\t.loc\t{filenum} {line}\n"
+/-- `Fileinfo.print_file_line`: emit GNU directives followed by the requested
+    source line when `option_S` or `option_dasm` opened a supplied source. -/
+def print_file_line (pref : String) (file : String) (line : Nat) : PM Unit :=
+  modify fun st =>
+    let rendered := Fileinfo.print_file_line (toFileinfoState st) pref file line
+    { ofFileinfoState st rendered.state with buf := st.buf ++ rendered.text }
 
 /-- `Fileinfo.print_file_line_d2`: emit Diab C 5 DWARF2-style directives.
 
 As in the OCaml implementation, a new file is registered without emitting a
 GNU `.file` directive, `.d2file` is emitted only when the source file changes,
-and `.d2line` is emitted for every enabled non-empty source location.  The
-`pref` argument is retained for source compatibility; copying source lines
-would require the omitted `Printlines` file buffers. -/
-def print_file_line_d2 (_pref : String) (file : String) (line : Nat) : PM Unit := do
-  if (← getCfg).option_g ∧ file ≠ "" then
-    match (← get).filename_info.lookup file with
-    | some _ => pure ()
-    | none => let _ ← enter_filename file; pure ()
-    let previous := (← get).last_file
-    if file ≠ previous then
-      emit s!"\t.d2file\t{quote_string file}\n"
-    emit s!"\t.d2line\t{line}\n"
-    modify fun st => { st with last_file := file }
+and `.d2line` is emitted for every enabled non-empty source location. -/
+def print_file_line_d2 (pref : String) (file : String) (line : Nat) : PM Unit :=
+  modify fun st =>
+    let rendered := Fileinfo.print_file_line_d2 (toFileinfoState st) pref file line
+    { ofFileinfoState st rendered.state with buf := st.buf ++ rendered.text }
+
+/-! Focused guards for the explicit Fileinfo boundary. -/
+
+#guard
+  let action : PM Unit := do
+    print_file_line "# " "main.c" 2
+    print_file_line "# " "main.c" 1
+  let (_, st) := action
+    { cfg := { option_g := true, option_S := true }
+      source_files := [("main.c", "one\r\ntwo\n")] }
+  st.buf =
+    "\t.file\t1 \"main.c\"\n\t.loc\t1 2\n# two\n\t.loc\t1 1\n# one \n"
+
+#guard
+  let action : PM Unit := do
+    print_file_line_d2 "; " "main.c" 1
+    print_file_line_d2 "; " "main.c" 1
+  let (_, st) := action
+    { cfg := { option_g := true, option_dasm := true }
+      source_files := [("main.c", "return;\n")] }
+  st.buf =
+    "\t.d2file\t\"main.c\"\n\t.d2line\t1\n; return;\n\t.d2line\t1\n; return;\n"
+
+#guard
+  let action : PM Nat := do
+    let _ ← enter_filename "same.c"
+    modify fun st => { st with source_files := [] }
+    let number ← enter_filename "same.c"
+    print_file_line "# " "same.c" 1
+    return number
+  let (number, st) := action
+    { cfg := { option_g := true, option_S := true }
+      source_files := [("same.c", "shadowed\n")] }
+  number = 2 ∧ st.buf = "\t.loc\t2 1\n"
+
+#guard
+  let action : PM Nat := do
+    let _ ← enter_filename "main.c"
+    reset_filenames
+    let number ← enter_filename "main.c"
+    close_filenames
+    return number
+  let (number, st) := action
+    { cfg := { option_g := true, option_S := true }
+      source_files := [("main.c", "line\n")] }
+  number = 1 ∧ st.filename_info = [] ∧ st.filebuf_info = [] ∧ st.last_file = "" ∧
+    st.source_files = [("main.c", "line\n")]
+
+#guard
+  let (_, st) := print_file_line "# " "main.c" 4
+    { cfg := { option_g := true, option_S := true }
+      source_files := [("main.c", "one\ntwo\n")] }
+  st.buf = "\t.file\t1 \"main.c\"\n\t.loc\t1 4\n" ∧
+    st.filebuf_info.head?.bind (fun (file, cursor) =>
+      cursor.map fun buf => (file, buf.offset, buf.lineno)) =
+        some ("main.c", 0, 1)
 
 /-! ### AisAnnot (`backend/AisAnnot.ml`) -/
 

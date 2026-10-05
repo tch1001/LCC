@@ -1905,3 +1905,15 @@ reverse accumulator order. The existing `program : program → program` API is
 unchanged as a projection. Mixed guards pin retention, event kinds, and event
 ordering; warning-as-error compilation and the focused Cleanup build pass
 without proof or evaluator escapes.
+
+### Continuation checkpoint 117 (2026-10-05)
+
+The assembly printer's Fileinfo boundary now carries the complete immutable
+source-line state instead of omitting `Printlines.copy`. `PrintAsmaux.Config`
+exposes `-S`/`-dasm`, `PState` stores supplied source contents and per-binding
+cursors, and GNU/Diab file-line rendering delegates to the shared Fileinfo
+implementation. Guards cover backward cursor movement, missing lines,
+duplicate failed opens, numbering, reset/close, and Diab output. Existing
+printer signatures remain compatible. Strict compilation and focused
+PrintAsmaux/PrintAsm builds pass; whole-program source-content and driver
+option forwarding are isolated follow-up boundaries.
