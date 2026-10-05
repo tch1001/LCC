@@ -9,6 +9,7 @@
   saturation, and traversal behavior.
 -/
 import LCC.Cparser.C
+import LCC.Debug.DebugInformation
 
 namespace LCC.Cparser.Cleanup
 
@@ -283,6 +284,25 @@ def programWithEvents (p : program) : Result :=
   let refs := saturate fuel p refs
   simplifyGlobdecls p refs [] []
 
+/-- Replay debug-removal events from left to right against an explicit debug
+    collector state. -/
+def replayRemovalEvents (events : List RemovalEvent)
+    (state : LCC.Debug.DebugInformation.State) :
+    LCC.Debug.DebugInformation.State :=
+  events.foldl (fun state event =>
+    match event with
+    | .globalDeclaration id =>
+        LCC.Debug.DebugInformation.remove_unused id state
+    | .functionDefinition id =>
+        LCC.Debug.DebugInformation.remove_unused_function id state) state
+
+/-- Remove unreachable declarations and replay the corresponding debug-table
+    removals in traversal order. -/
+def programWithDebug (p : program) (state : LCC.Debug.DebugInformation.State) :
+    program × LCC.Debug.DebugInformation.State :=
+  let result := programWithEvents p
+  (result.cleanedProgram, replayRemovalEvents result.removalEvents state)
+
 /-- Remove declarations that cannot be reached from externally visible
     globals.  The result follows CompCert's source accumulator order. -/
 def program (p : program) : program :=
@@ -315,6 +335,7 @@ private def guardKeptFunctionId := guardIdent "kept_function" 7002
 private def guardRemovedFunctionId := guardIdent "removed_function" 7003
 private def guardKeptDeclId := guardIdent "kept_decl" 7004
 private def guardRemovedDeclBId := guardIdent "removed_b" 7005
+private def guardUnrelatedDeclId := guardIdent "unrelated" 7006
 
 private def guardRemovedDeclA :=
   guardGlobalDecl .Storage_static guardRemovedDeclAId 1
@@ -331,6 +352,9 @@ private def guardKeptDecl :=
 private def guardRemovedDeclB :=
   guardGlobalDecl .Storage_static guardRemovedDeclBId 5
 
+private def guardUnrelatedDecl :=
+  guardGlobalDecl .Storage_static guardUnrelatedDeclId 6
+
 private def guardMixedProgram : C.program :=
   [guardRemovedDeclA, guardKeptFunction, guardRemovedFunction,
     guardKeptDecl, guardRemovedDeclB]
@@ -345,5 +369,36 @@ private def guardMixedProgram : C.program :=
 
 #guard program guardMixedProgram ==
   (programWithEvents guardMixedProgram).cleanedProgram
+
+private def guardDebugState : LCC.Debug.DebugInformation.State :=
+  (guardMixedProgram ++ [guardUnrelatedDecl]).foldl
+    (fun state declaration =>
+      LCC.Debug.DebugInformation.insert_global_declaration
+        LCC.Cparser.Env.empty declaration state)
+    LCC.Debug.DebugInformation.initial_state
+
+private def guardDefinitionNames
+    (state : LCC.Debug.DebugInformation.State) : List String :=
+  state.definitions.map fun entry =>
+    match entry.2 with
+    | .GlobalVariable information => information.gvar_name
+    | .Function information => information.fun_name
+
+private def guardDefinitionStamps
+    (state : LCC.Debug.DebugInformation.State) : List Int :=
+  state.stamp_to_definition.map Prod.fst
+
+private def guardDebugResult :=
+  programWithDebug guardMixedProgram guardDebugState
+
+#guard guardDebugResult.1 == [guardKeptDecl, guardKeptFunction]
+
+#guard guardDefinitionNames guardDebugResult.2 ==
+  [guardUnrelatedDeclId.name, guardKeptDeclId.name, guardKeptFunctionId.name]
+
+#guard guardDefinitionStamps guardDebugResult.2 ==
+  [Int.ofNat guardUnrelatedDeclId.stamp,
+    Int.ofNat guardKeptDeclId.stamp,
+    Int.ofNat guardKeptFunctionId.stamp]
 
 end LCC.Cparser.Cleanup

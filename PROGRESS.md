@@ -2003,3 +2003,15 @@ hits are pre-existing/actively owned `partial def` groups in C2C, Elab, and
 Regalloc plus comments mentioning banned evaluators; the next rolling wave is
 assigned to the disjoint C2C/Elab groups and the remaining sound parity
 boundaries.
+
+### Continuation checkpoint 125 (2026-10-05)
+
+Two proof-carrying runtime boundaries are closed. `IEEE754_extra` now proves
+validity of the exact finite division used by `Bparse`, including the
+zero-quotient-at-`emin` case, and exposes `Bparse_proved` with an equivalence
+theorem to the generic compatibility API. Cleanup can now replay its ordered
+typed removal events directly over an explicit `DebugInformation.State`, so
+removed globals and functions disappear from the collector while retained and
+unrelated entries survive. Both owned modules pass warning-as-error
+elaboration and their focused builds; no proof escape or external-owned file
+is included in this checkpoint.

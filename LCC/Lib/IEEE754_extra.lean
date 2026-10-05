@@ -125,6 +125,149 @@ private theorem bparse_digits_ge (q : Int) (p : Nat) (hq : 0 < q) (hp : 0 < p)
     dsimp [d] at hpow
     omega
 
+/-- At the minimum exponent, a zero quotient is still a valid input to
+    round-to-nearest-even: it rounds either to zero or to the least positive
+    subnormal. -/
+private theorem bparse_binary_round_aux_zero_emin_valid
+    (hprec : 0 < prec) (hmax : prec < emax) (l : Location) :
+    SpecFloat.valid_binary prec emax
+      (binary_round_aux prec emax .mode_NE false 0 (emin prec emax) l) = true := by
+  have hzzero : Zdigits2 0 = 0 := by simp [Zdigits2]
+  have hfzero : fexp prec emax (Zdigits2 0 + emin prec emax) = emin prec emax := by
+    rw [hzzero, Int.zero_add]
+    unfold fexp
+    exact Int.max_eq_right (by omega)
+  have hshrzero (l' : Location) :
+      shr_fexp prec emax 0 (emin prec emax) l' =
+        (shr_record_of_loc 0 l', emin prec emax) := by
+    unfold shr_fexp
+    rw [hfzero]
+    simp [shr]
+  have hzone : Zdigits2 1 = 1 := by
+    simpa only [Pos.toNat, Pos.digits2, Int.natCast_one] using
+      (Zdigits2_pos_toNat_round Pos.xH)
+  have hfone : fexp prec emax (Zdigits2 1 + emin prec emax) = emin prec emax := by
+    rw [hzone]
+    unfold fexp
+    exact Int.max_eq_right (by omega)
+  have hshrone :
+      shr_fexp prec emax 1 (emin prec emax) .loc_Exact =
+        (shr_record_of_loc 1 .loc_Exact, emin prec emax) := by
+    unfold shr_fexp
+    rw [hfone]
+    simp [shr]
+  have hofone : Pos.ofNat2 1 = .xH := by
+    simpa only [Pos.toNat] using (Pos.ofNat2_toNat Pos.xH)
+  have hcanon :
+      canonical_mantissa prec emax (Pos.ofNat2 1) (emin prec emax) = true := by
+    unfold canonical_mantissa
+    rw [decide_eq_true_eq]
+    rw [hofone]
+    simpa only [Pos.digits2, Pos.toNat, Int.natCast_one, hzone] using hfone
+  have hfit := binary_fit_aux_valid_binary prec emax hprec hmax .mode_NE false
+    (Pos.ofNat2 1) (emin prec emax) hcanon
+  unfold binary_round_aux
+  rw [hshrzero l]
+  cases l with
+  | loc_Exact =>
+      simp [choice_mode, cond_incr, round_N, shr_record_of_loc, loc_of_shr_record,
+        hshrzero, SpecFloat.valid_binary]
+  | loc_Inexact o =>
+      cases o with
+      | lt =>
+          simp [choice_mode, cond_incr, round_N, shr_record_of_loc,
+            loc_of_shr_record, hshrzero, SpecFloat.valid_binary]
+      | eq =>
+          simp [choice_mode, cond_incr, round_N, shr_record_of_loc,
+            loc_of_shr_record, hshrzero, SpecFloat.valid_binary]
+      | gt =>
+          simpa [choice_mode, cond_incr, round_N, shr_record_of_loc,
+            loc_of_shr_record, hshrone, hofone] using hfit
+
+/-- The exact finite/finite division performed by the negative-exponent
+    branch of `Bparse` always produces a valid payload-free float under
+    Flocq's format assumptions. -/
+theorem bparse_SFdiv_valid_binary (hprec : 0 < prec) (hmax : prec < emax)
+    (a b : Pos) :
+    SpecFloat.valid_binary prec emax
+      (SFdiv prec emax .mode_NE (.S754_finite false a 0)
+        (.S754_finite false b 0)) = true := by
+  rcases hcore : SFdiv_core_binary prec emax (a.toNat : Int) 0
+      (b.toNat : Int) 0 with ⟨q, ez, l⟩
+  have hresult :
+      SFdiv prec emax .mode_NE (.S754_finite false a 0)
+          (.S754_finite false b 0) =
+        binary_round_aux prec emax .mode_NE false q ez l := by
+    simp [SFdiv, hcore]
+  rw [hresult]
+  have hshape := hcore
+  simp only [SFdiv_core_binary, Int.add_zero, Int.sub_zero, Prod.mk.injEq] at hshape
+  obtain ⟨hq, hez, hl⟩ := hshape
+  have hezle : ez ≤ 0 := by
+    rw [← hez]
+    exact Int.min_le_right _ _
+  have hqeq : q =
+      ((a.toNat : Int) * (2 : Int) ^ (-ez).toNat) / (b.toNat : Int) := by
+    rw [← hq, hez]
+    by_cases hneg : ez < 0
+    · simp [hneg]
+    · have hzero : ez = 0 := by omega
+      simp [hzero]
+  have hqnonneg : 0 ≤ q := by
+    rw [hqeq]
+    apply Int.ediv_nonneg
+    · exact Int.mul_nonneg (Int.natCast_nonneg _) (Int.pow_nonneg (by omega))
+    · exact Int.natCast_nonneg _
+  have heminle : emin prec emax ≤ 0 := by
+    unfold emin
+    omega
+  by_cases hezmin : ez = emin prec emax
+  · by_cases hqzero : q = 0
+    · rw [hqzero, hezmin]
+      exact bparse_binary_round_aux_zero_emin_valid hprec hmax l
+    · have hqpos : 0 < q := by omega
+      apply binary_round_aux_valid_binary prec emax hprec hmax .mode_NE false
+        q ez l hqpos
+      rw [hezmin]
+      unfold fexp
+      exact Int.le_max_right _ _
+  · have hezNormal :
+        ez ≤ Zdigits2 (a.toNat : Int) - Zdigits2 (b.toNat : Int) - (prec : Int) := by
+      by_cases hn : emin prec emax ≤
+          Zdigits2 (a.toNat : Int) - Zdigits2 (b.toNat : Int) - (prec : Int)
+      · rw [← hez]
+        unfold fexp
+        rw [Int.max_eq_left hn]
+        exact Int.min_le_left _ _
+      · have hmaxeq : max
+            (Zdigits2 (a.toNat : Int) - Zdigits2 (b.toNat : Int) - (prec : Int))
+            (emin prec emax) = emin prec emax := Int.max_eq_right (by omega)
+        have : ez = emin prec emax := by
+          rw [← hez]
+          unfold fexp
+          rw [hmaxeq, Int.min_eq_left heminle]
+        exact (hezmin this).elim
+    have hscaleI :
+        (prec : Int) + (b.digits2.toNat : Int) ≤
+          (a.digits2.toNat : Int) + (-ez) := by
+      rw [Zdigits2_pos_toNat_round a, Zdigits2_pos_toNat_round b] at hezNormal
+      omega
+    have hnegcast : ((-ez).toNat : Int) = -ez :=
+      Int.toNat_of_nonneg (by omega)
+    have hscale :
+        prec + b.digits2.toNat ≤ a.digits2.toNat + (-ez).toNat := by
+      apply Int.ofNat_le.mp
+      simpa only [Int.natCast_add, hnegcast] using hscaleI
+    have hlower := bparse_scaled_div_lower a b (-ez).toNat prec hprec hscale
+    rw [← hqeq] at hlower
+    have hpowpos : (0 : Int) < (2 : Int) ^ (prec - 1) := Int.pow_pos (by omega)
+    have hqpos : 0 < q := Int.lt_of_lt_of_le hpowpos hlower
+    have hdigits := bparse_digits_ge q prec hqpos hprec hlower
+    apply binary_round_aux_valid_binary prec emax hprec hmax .mode_NE false
+      q ez l hqpos
+    unfold fexp
+    exact Int.le_trans (by omega) (Int.le_max_left _ _)
+
 /-- The finite-by-finite division shape used by `Bparse` cannot take
     `binary_round_aux`'s totalized negative-mantissa/NaN branch. -/
 theorem bparse_SFdiv_not_nan (a b : Pos) :
@@ -752,6 +895,19 @@ theorem BSN2B'_not_nan (x : SpecFloat) :
     by_cases hb : bounded prec emax m e = true <;>
       simp [BinaryFloat.is_nan, BSN2B', hb]
 
+/-- On valid non-NaN inputs, the legacy checked materializer agrees with the
+    proof-carrying materializer from `Round`. -/
+theorem BSN2B'_eq_SF2B_valid_non_nan (x : SpecFloat)
+    (hv : SpecFloat.valid_binary prec emax x = true) (hn : x.is_nan = false) :
+    BSN2B' (prec := prec) (emax := emax) x = SF2B_valid_non_nan x hv hn := by
+  cases x with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan => simp [SpecFloat.is_nan] at hn
+  | S754_finite s mm ee =>
+      have hb : bounded prec emax mm ee = true := hv
+      simp only [BSN2B', dif_pos hb, SF2B_valid_non_nan]
+
 /-- `IEEE754_extra.Bparse base m e`: the float closest to `m * base ^ e`,
     computed with round-to-odd then round-to-nearest-even, with the very large
     and very small exponents short-circuited to `+∞` and `+0.0`.
@@ -769,6 +925,51 @@ def Bparse (base m : Pos) (e : Int) : BinaryFloat prec emax :=
     else
       BSN2B' (SFdiv prec emax .mode_NE (.S754_finite false m 0)
         (.S754_finite false (pos_pow base (Pos.ofNat2 (-e).toNat)) 0))
+
+/-- Proof-carrying `Bparse` under Flocq's format hypotheses.  Its division
+    branch contains neither an executable boundedness check nor an invalid
+    finite/NaN fallback.  The generic `Bparse` above remains available for
+    callers whose format parameters are not accompanied by these proofs. -/
+def Bparse_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (base m : Pos) (e : Int) : BinaryFloat prec emax :=
+  if e = 0 then
+    BofZ (m.toNat : Int)
+  else if 0 < e then
+    if e * Zlog2 (base.toNat : Int) < (emax : Int) then
+      BofZ ((m.toNat : Int) * ((pos_pow base (Pos.ofNat2 e.toNat)).toNat : Int))
+    else .B754_infinity false
+  else
+    if e * Zlog2 (base.toNat : Int) + Zlog2_up (m.toNat : Int) < emin prec emax then
+      .B754_zero false
+    else
+      let divisor := pos_pow base (Pos.ofNat2 (-e).toNat)
+      let z := SFdiv prec emax .mode_NE (.S754_finite false m 0)
+        (.S754_finite false divisor 0)
+      SF2B_valid_non_nan z
+        (bparse_SFdiv_valid_binary hprec hmax m divisor)
+        (bparse_SFdiv_not_nan m divisor)
+
+/-- The generic and proof-carrying parsers agree whenever the format satisfies
+    Flocq's standard assumptions. -/
+theorem Bparse_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (base m : Pos) (e : Int) :
+    Bparse (prec := prec) (emax := emax) base m e =
+      Bparse_proved hprec hmax base m e := by
+  unfold Bparse Bparse_proved
+  by_cases hzero : e = 0
+  · simp [hzero]
+  · simp only [if_neg hzero]
+    by_cases hpos : 0 < e
+    · simp only [if_pos hpos]
+    · simp only [if_neg hpos]
+      by_cases hsmall :
+          e * Zlog2 (base.toNat : Int) + Zlog2_up (m.toNat : Int) < emin prec emax
+      · simp only [if_pos hsmall]
+      · simp only [if_neg hsmall]
+        exact BSN2B'_eq_SF2B_valid_non_nan _
+          (bparse_SFdiv_valid_binary hprec hmax m
+            (pos_pow base (Pos.ofNat2 (-e).toNat)))
+          (bparse_SFdiv_not_nan m (pos_pow base (Pos.ofNat2 (-e).toNat)))
 
 theorem BofZ_not_nan (n : Int) :
     (BofZ (prec := prec) (emax := emax) n).is_nan = false := by
