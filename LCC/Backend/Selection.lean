@@ -193,31 +193,6 @@ def classify_call (defmap : PTree.t globdef) (e : Cminor.Expr) : CallKind :=
 
 /-! ## Builtin arguments and known builtins -/
 
-/-- Exact local port of `Op.builtin_arg_ok_1`.  The current public Op API
-    does not yet export this executable constraint checker. -/
-private def builtin_arg_ok_1 {A : Type} (ba : BuiltinArg A)
-    (c : BuiltinArgConstraint) : Bool :=
-  match c, ba with
-  | .OK_all, _ => true
-  | .OK_const, .BA_int _ => true
-  | .OK_const, .BA_long _ => true
-  | .OK_const, .BA_float _ => true
-  | .OK_const, .BA_single _ => true
-  | .OK_addrstack, .BA_addrstack _ => true
-  | .OK_addressing, .BA_addrstack _ => true
-  | .OK_addressing, .BA_addrglobal _ _ => true
-  | .OK_addressing, .BA_addptr (.BA _) (.BA_int _) => true
-  | .OK_addressing, .BA_addptr (.BA _) (.BA_long _) => true
-  | _, _ => false
-
-/-- Exact local port of `Op.builtin_arg_ok`. -/
-private def builtin_arg_ok {A : Type} (ba : BuiltinArg A)
-    (c : BuiltinArgConstraint) : Bool :=
-  match ba with
-  | .BA _ => true
-  | .BA_splitlong (.BA _) (.BA _) => true
-  | _ => builtin_arg_ok_1 ba c
-
 /-- `Selection.sel_builtin_arg`. -/
 def sel_builtin_arg [SelectOp.SymbolRelocationOracle]
     [SplitLong.HelperFunctions] [CompilerOptions]

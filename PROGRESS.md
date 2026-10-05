@@ -1882,3 +1882,15 @@ maps. Both `LPMap1.lub` and `LPMap.lub` route through this implementation, so
 unchanged tries are reused with the same four outcomes as extracted
 `Lattice.ml`. Guards cover every reuse class plus rebuilt lookups. Strict
 compilation and the focused Lattice build pass without proof escapes.
+
+### Continuation checkpoint 115 (2026-10-05)
+
+Two source-ownership mismatches are closed without widening the active
+frontend integration boundary. Selection now consumes the public
+`Op.builtin_arg_ok` implementation, as `Selection.v` does, instead of carrying
+a stale private copy. Debug-information collection now keeps an initialized
+`extern` global marked external, matching `DebugInformation.ml`; focused
+guards cover extern declarations with and without initializers plus static and
+default storage. Warning-as-error checks pass for Selection, Selectionproof,
+and DebugInformation. Full focused rebuilds remain deferred until the active
+Flocq worker finishes replacing its shared `Round` object file.

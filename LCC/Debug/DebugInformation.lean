@@ -455,7 +455,7 @@ def insert_global_declaration (env : Env.t) (dec : C.globdecl) (state : State) :
               | .Storage_extern, none => true
               | _, _ => false
             let external := match declaration.sto with
-              | .Storage_extern => match declaration.init with | none => true | some _ => false
+              | .Storage_extern => true
               | .Storage_static => false
               | _ => true
             let type_state := insert_type declaration.ty state
@@ -575,6 +575,21 @@ def insert_global_declaration (env : Env.t) (dec : C.globdecl) (state : State) :
             (fun enum => { enum with enum_file_loc := some dec.gloc, enum_enumerators := enumerators })
             type_state.2
   | .Gpragma _ => state
+
+private def global_declaration_flags (storage : C.storage) (initializer : Option C.init) :
+    Option (Bool × Bool) :=
+  let source_id : C.ident := { name := "g", stamp := 1 }
+  let declaration : C.globdecl :=
+    { gdesc := .Gdecl (.mk storage source_id (.TInt .IInt []) initializer)
+      gloc := ("test.c", 1) }
+  let state := insert_global_declaration Env.empty declaration initial_state
+  (find_global_variable state (stamp source_id)).map fun entry =>
+    (entry.2.gvar_declaration, entry.2.gvar_external)
+
+#guard global_declaration_flags .Storage_extern (some default) = some (false, true)
+#guard global_declaration_flags .Storage_extern none = some (true, true)
+#guard global_declaration_flags .Storage_static (some default) = some (false, false)
+#guard global_declaration_flags .Storage_default (some default) = some (false, true)
 
 /-! ## Atoms, fields, functions, locals, and scopes -/
 
