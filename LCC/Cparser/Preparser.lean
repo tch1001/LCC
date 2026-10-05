@@ -431,9 +431,28 @@ structure St where
   input : List PreToken
   out : Array token
   ctx : Ctx
+  /-- Last token consumed by the recursive-descent pre-parser.  CompCert's
+      incremental Menhir driver keeps the same information in its two-token
+      error buffer.  It has no effect on identifier classification. -/
+  previous : Option token := none
+
+/-- Structured form of a recursive-descent pre-parser failure.  `classify`
+    still renders this to its historical `String` API; source-aware callers
+    can use `classifyDetailed` without reparsing an error string. -/
+structure ParseError where
+  loc : loc
+  previous : Option token := none
+  invalid : Option PreToken := none
+  message : String
+deriving Repr
+
+def ParseError.render (error : ParseError) : String :=
+  s!"{error.loc.filename}:{error.loc.lineno}: syntax error (pre-parser): {error.message}"
+
+instance : ToString ParseError := ⟨ParseError.render⟩
 
 /-- The pre-parser monad: state + located error messages. -/
-abbrev M := StateT St (Except String)
+abbrev M := StateT St (Except ParseError)
 
 /-- Location of the current token (for error messages). -/
 def curLoc : M loc := do
@@ -443,8 +462,14 @@ def curLoc : M loc := do
 
 /-- Raise a located syntax error. -/
 def fail (msg : String) : M α := do
+  let state ← get
   let l ← curLoc
-  throw s!"{l.filename}:{l.lineno}: syntax error (pre-parser): {msg}"
+  let error : ParseError :=
+    { loc := l
+      previous := state.previous
+      invalid := state.input.head?
+      message := msg }
+  throw error
 
 /-- Raw kind of the current token: `NAME` for an identifier that has not
     been classified yet.  Never classifies. -/
@@ -486,7 +511,7 @@ def next : M Nat := do
   let s ← get
   match s.input with
   | .tok t :: rest =>
-    set { s with input := rest, out := s.out.push t }
+    set { s with input := rest, out := s.out.push t, previous := some t }
     pure s.out.size
   | .name _ _ :: _ => fail "internal: unclassified identifier"
   | [] => fail "unexpected end of input"
@@ -1627,14 +1652,23 @@ end
 
 /-! ## Entry point -/
 
+/-- Structured counterpart of `classify`.  Successful output is identical;
+    failures retain the actual previous/current token context for the
+    source-aware driver. -/
+def classifyDetailed (toks : List PreToken) : Except ParseError (List token) :=
+  match StateT.run (translationUnitFile (toks.length * 1024 + 1024)) { input := toks, out := #[], ctx := initCtx } with
+  | .ok ((), s) => .ok s.out.toList
+  | .error error => .error error
+
 /-- Run the pre-parser (OCaml `Lexer.tokens_stream` minus string-literal
     concatenation): classify every identifier of `toks` and return the
     token list for `LCC.Cparser.Parser.translation_unit_file`, ending with
-    `EOF`.  The initial typedef names are `builtinTypedefs`. -/
+    `EOF`.  The initial typedef names are `builtinTypedefs`.  The historical
+    string-shaped error API is preserved exactly. -/
 def classify (toks : List PreToken) : Except String (List token) :=
-  match StateT.run (translationUnitFile (toks.length * 1024 + 1024)) { input := toks, out := #[], ctx := initCtx } with
-  | .ok ((), s) => .ok s.out.toList
-  | .error e => .error e
+  match classifyDetailed toks with
+  | .ok tokens => .ok tokens
+  | .error error => .error (toString error)
 
 /-! ## Tests -/
 

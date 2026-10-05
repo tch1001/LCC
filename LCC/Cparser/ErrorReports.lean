@@ -6,8 +6,8 @@
   buffer, source spans from `Lexing.position`, a Menhir state number, and the
   generated `pre_parser_messages` table.  The verified parser in this
   repository has a different, proof-oriented result type, so this module
-  keeps the diagnostic contract in a small explicit data model that the
-  eventual driver can populate.
+  keeps both the exact checkpoint-based contract and an explicitly reduced
+  line/token context for callers that cannot recover stack spans.
 -/
 import LCC.Cparser.PreParserMessages
 
@@ -188,6 +188,54 @@ def report (text : String) (buffer : Buffer (Position × Position))
   let contextText := showBuffer render buffer
   s!"{positionText position}: syntax error {contextText}.\n{messageFor checkpoint.state text checkpoint}"
 
+/-! ## Reports without an incremental-parser checkpoint -/
+
+/-- The diagnostic information that remains available when a parser does not
+    expose Menhir's incremental checkpoint.  In particular, `line` is exact,
+    while `column = none` records that the token type carried no byte offset.
+    `tokens` contains actual token descriptions, not reconstructed source
+    spans. -/
+structure LineContext where
+  filename : String
+  line : Nat
+  column : Option Nat := none
+  tokens : Buffer String := .Zero
+  state : Option Nat := none
+  explanation : String := ""
+deriving Repr, DecidableEq
+
+private def linePositionText (context : LineContext) : String :=
+  match context.column with
+  | some column => s!"{context.filename}:{context.line}:{column}"
+  | none => s!"{context.filename}:{context.line}"
+
+private def sourceLine? (text : String) : Nat → Option String
+  | 0 => none
+  | line + 1 => listGet? (text.splitOn "\n") line
+
+private def terminated (text : String) : String :=
+  if text.isEmpty || text.endsWith "\n" then text else text ++ "\n"
+
+/-- Construct an honest source-line report when only a failing line, token
+    context, and (optionally) an automaton state are available.  This is the
+    diagnostic boundary used by the verified parser: unlike `report`, it does
+    not pretend that a parser stack or token byte span was recovered.
+
+    Supplying `none` for `text` is useful for the public token-list API, whose
+    callers need not retain the source text. -/
+def reportLineContext (text : Option String) (context : LineContext) : String :=
+  let tokenContext := showBuffer id context.tokens
+  let whereText := if tokenContext.isEmpty then "" else " " ++ tokenContext
+  let explanation := terminated context.explanation
+  let stateText := match context.state with
+    | none => ""
+    | some state => s!"Parser state: {state}.\n"
+  let sourceText := match text.bind (sourceLine? · context.line) with
+    | none => ""
+    | some line =>
+        "Source line: '" ++ shorten 60 (sanitize (compress line)) ++ "'.\n"
+  s!"{linePositionText context}: syntax error{whereText}.\n{explanation}{stateText}{sourceText}"
+
 /-! ## Focused behavior checks -/
 
 private def p (n : Nat) : Position :=
@@ -211,5 +259,13 @@ private def cp : Checkpoint :=
 #guard (report "int x" (.One (p 0, p 3)) cp).contains "test.c:1:1: syntax error"
 #guard report "é x" (.Two (p 0, p 2) (p 3, p 4)) { state := 100000 } ==
   "test.c:1:4: syntax error after 'é' and before 'x'.\nThis is an unknown syntax error (100000).\nPlease report this problem to the compiler vendor.\n"
+#guard reportLineContext (some "int x = ;\n")
+    { filename := "test.c", line := 1, tokens := .Two "x" ";",
+      state := some 588, explanation := "expected an initializer" } ==
+  "test.c:1: syntax error after 'x' and before ';'.\nexpected an initializer\nParser state: 588.\nSource line: 'int x = ;'.\n"
+#guard reportLineContext none
+    { filename := "test.c", line := 3, column := some 8,
+      tokens := .One "end of input" } ==
+  "test.c:3:8: syntax error before 'end of input'.\n"
 
 end LCC.Cparser.ErrorReports

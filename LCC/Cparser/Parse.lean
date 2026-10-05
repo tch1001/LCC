@@ -13,6 +13,8 @@
 import LCC.Cparser.Lexer
 import LCC.Cparser.Preparser
 import LCC.Cparser.Parser
+import LCC.Cparser.DeLexer
+import LCC.Cparser.ErrorReports
 import LCC.MenhirLib.Interpreter
 import LCC.Cparser.Diagnostics
 import LCC.Cparser.Unblock
@@ -60,11 +62,77 @@ def check_preprocessed (filename text : String) : Except String String :=
 
 /-! ## Lexer/pre-parser to verified-parser bridge -/
 
+/-- Source-oriented spelling of a verified-parser token.  Payload-bearing
+    tokens retain their actual identifier where possible; generated terminal
+    names are decoded with the same table as CompCert's `deLexer`. -/
+private def tokenSourceText (tok : token) : String :=
+  match tok with
+  | .VAR_NAME (id, _) | .TYPEDEF_NAME (id, _) | .OTHER_NAME (id, _) => id
+  | .EOF _ => "end of input"
+  | _ =>
+      let diagnosticName := Lexer.tokenToString tok
+      (DeLexer.tokenText diagnosticName).getD diagnosticName
+
+private def preTokenSourceText : Option PreToken → String
+  | none => "end of input"
+  | some (.name id _) => id
+  | some (.tok tok) => tokenSourceText tok
+
+private def preTokenDiagnosticText : Option PreToken → String
+  | none => "EOF"
+  | some (.name id location) => s!"NAME({id})@{location.lineno}"
+  | some (.tok (.EOF _)) => "EOF"
+  | some (.tok tok) =>
+      s!"{Lexer.tokenToString tok}@{(Preparser.tokInfo tok).2.lineno}"
+
+private def sourceEndPosition (text : String) : Nat × Nat :=
+  text.toUTF8.toList.foldl (fun (line, column) (byte : UInt8) =>
+    if byte.toNat == 10 then (line + 1, 1) else (line, column + 1)) (1, 1)
+
+private def sourcePosition (filename : String) (text : Option String)
+    (location : Option loc) : String × Nat × Option Nat :=
+  match location with
+  | some location =>
+      let actualFilename := if location.filename.isEmpty then filename else location.filename
+      (actualFilename, location.lineno, none)
+  | none =>
+      match text with
+      | some source =>
+          let (line, column) := sourceEndPosition source
+          (filename, line, some column)
+      | none => (filename, 0, none)
+
+private def tokenLocation? : token → Option loc
+  | .EOF _ => none
+  | tok => some (Preparser.tokInfo tok).2
+
+private def preTokenLocation? : Option PreToken → Option loc
+  | none | some (.tok (.EOF _)) => none
+  | some token => some (Preparser.preInfo token).2
+
+private def preparserFailureReport (filename text : String)
+    (error : Preparser.ParseError) : String :=
+  let invalidText := preTokenSourceText error.invalid
+  let tokenBuffer := match error.previous with
+    | none => ErrorReports.Buffer.One invalidText
+    | some previous => .Two (tokenSourceText previous) invalidText
+  let (actualFilename, line, column) :=
+    sourcePosition filename (some text) (preTokenLocation? error.invalid)
+  ErrorReports.reportLineContext (some text)
+    { filename := actualFilename
+      line := line
+      column := column
+      tokens := tokenBuffer
+      explanation := error.message ++ "\nPre-parser token: " ++
+        preTokenDiagnosticText error.invalid ++ "." }
+
 /-- `Lexer.tokens_stream`: lex, classify typedef names, and merge adjacent
     string literals before feeding the verified parser. -/
 def tokens_stream (filename text : String) : Except String (List token) := do
   let preTokens ← Lexer.tokenize filename text
-  let classified ← Preparser.classify preTokens
+  let classified ← match Preparser.classifyDetailed preTokens with
+    | .ok tokens => pure tokens
+    | .error error => .error (preparserFailureReport filename text error)
   match Lexer.concatStringLiterals classified with
   | .ok tokens => pure tokens
   | .error error => .error (toString error)
@@ -102,29 +170,69 @@ theorem parser_log_fuel_mono {tokens₁ tokens₂ : List token}
   exact (Nat.le_log2 h₂).2
     (Nat.le_trans (Nat.log2_self_le h₁) (Nat.add_le_add_right h 1))
 
+/-- Recover Menhir's original numeric state from the compact verified-parser
+    representation.  The generated Coq automaton numbers the initial state
+    `0` and non-initial states `1 .. 665`, with unreachable state `410`
+    omitted.  The Lean translation stores those non-initial states in reverse
+    `Numbered.inj` order as `Fin 664`; this is the inverse of that compression,
+    not merely `Fin.val`.
+
+    These are verified-parser state numbers.  They must not be used to index
+    `PreParserMessages`, whose numbers belong to CompCert's distinct
+    diagnostic pre-parser automaton. -/
+def parser_state_number : Parser.state → Nat
+  | .Init _ => 0
+  | .Ninit state =>
+      if state.val < 255 then 665 - state.val else 664 - state.val
+
+private def parserFailureReport (filename : String) (text : Option String)
+    (state : Parser.state) (tok : token) : String :=
+  let (actualFilename, line, column) :=
+    sourcePosition filename text (tokenLocation? tok)
+  ErrorReports.reportLineContext text
+    { filename := actualFilename
+      line := line
+      column := column
+      tokens := .One (tokenSourceText tok)
+      state := some (parser_state_number state)
+      explanation := s!"Verified parser rejected lookahead token {Lexer.tokenToString tok}.\n" ++
+        "Parser-stack fragments and the token byte span are unavailable in ParseResult." }
+
+private def parseTokensCore (filename : String) (text : Option String)
+    (tokens : List token) (logFuel : Nat) : Except String (List definition) :=
+  match Parser.translation_unit_file logFuel (bufferOfList tokens) with
+  | .Parsed_pr ast _ => pure ast
+  | .Fail_pr_full state tok =>
+      .error (parserFailureReport filename text state tok)
+  | .Timeout_pr =>
+      .error s!"{filename}: parser timed out"
+
+/-- Source-aware token-list parser.  Successful behavior is identical to
+    `parse_tokens`; on failure the retained source provides the exact source
+    line (and exact EOF column), while non-EOF token columns remain explicitly
+    unavailable because `Cabs.loc` stores only filename and line. -/
+def parse_tokens_with_source (filename text : String) (tokens : List token)
+    (logFuel : Nat) : Except String (List definition) :=
+  parseTokensCore filename (some text) tokens logFuel
+
 /-- Parse an already-tokenized preprocessed source with explicit parser fuel.
     Keeping this boundary public lets callers with a known parse-tree bound
     select the same kernel-checked fuel parameter used by Menhir. -/
 def parse_tokens (filename : String) (tokens : List token) (logFuel : Nat) :
     Except String (List definition) :=
-  match Parser.translation_unit_file logFuel (bufferOfList tokens) with
-  | .Parsed_pr ast _ => pure ast
-  | .Fail_pr_full _ _ =>
-      .error s!"{filename}: internal error while parsing"
-  | .Timeout_pr =>
-      .error s!"{filename}: parser timed out"
+  parseTokensCore filename none tokens logFuel
 
 /-- Parse a preprocessed C string with an explicitly selected log fuel. -/
 def parse_string_with_fuel (logFuel : Nat) (filename text : String) :
     Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parse_tokens filename tokens logFuel
+  parse_tokens_with_source filename text tokens logFuel
 
 /-- Parse a preprocessed C string through the verified LR(1) parser.  Fuel is
     derived from the token stream rather than fixed globally. -/
 def parse_string (filename text : String) : Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parse_tokens filename tokens (parser_log_fuel tokens)
+  parse_tokens_with_source filename text tokens (parser_log_fuel tokens)
 
 /-! ## C-AST emulation pipeline -/
 
@@ -187,11 +295,34 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard match check_preprocessed "t.i" "int\\\nx;" with | .error _ => true | .ok _ => false
 #guard match check_preprocessed "t.i" "int??/\nx;" with | .error _ => true | .ok _ => false
 #guard (tokens_stream "t.i" "int x;").isOk
+#guard sourceEndPosition "é" = (1, 3)
+#guard sourceEndPosition "a\né" = (2, 3)
 #guard parser_log_fuel ([] : List token) = 50
 #guard parser_log_fuel (List.replicate 64 (.EOF ())) = 56
 #guard parser_log_fuel (List.replicate 64 (.EOF ())) > parser_log_fuel ([] : List token)
+#guard parser_state_number (.Init .Init'0) = 0
+#guard parser_state_number (.Ninit (Parser.nis 0)) = 665
+#guard parser_state_number (.Ninit (Parser.nis 254)) = 411
+#guard parser_state_number (.Ninit (Parser.nis 255)) = 409
+#guard parser_state_number (.Ninit (Parser.nis 663)) = 1
 #guard (parse_string_with_fuel 50 "t.i" "int x;").isOk
 #guard (parse_string "t.i" "int x;").isOk
+#guard match parse_string "bad.c" "int x = ;" with
+  | .error message => message.contains "bad.c:1: syntax error" &&
+      message.contains "Source line: 'int x = ;'" &&
+      message.contains "Pre-parser token: SEMICOLON@1"
+  | .ok _ => false
+#guard match parse_tokens_with_source "bad.c" "return" [.RETURN { filename := "bad.c", lineno := 1 }, .EOF ()] 50 with
+  | .error message => message.contains "bad.c:1: syntax error before 'return'" &&
+      message.contains "lookahead token RETURN" && message.contains "Parser state: 0" &&
+      !message.contains "internal error while parsing"
+  | .ok _ => false
+#guard match parse_tokens_with_source "bad.c" "int x"
+    [.INT { filename := "bad.c", lineno := 1 },
+     .VAR_NAME ("x", { filename := "bad.c", lineno := 1 }), .EOF ()] 50 with
+  | .error message => message.contains "bad.c:1:6: syntax error before 'end of input'" &&
+      message.contains "token EOF"
+  | .ok _ => false
 #guard (transform_program false none false false ([] : LCC.C.program)).run {} |>.isOk
 #guard (transform_program false (some false) false false ([] : LCC.C.program)).run {} |>.isOk
 

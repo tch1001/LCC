@@ -2051,3 +2051,16 @@ configuration. Its outcome-projection theorem is definitionally tied to
 unchanged. The new module is root-exported; effectful artifact writes remain a
 small Pipeline integration step while that file is concurrently owned. Strict
 compilation and the 157-job focused build pass.
+
+### Continuation checkpoint 129 (2026-10-05)
+
+Parser failures now retain the strongest diagnostics supported by the Lean
+front end's actual data. The preparser records the previous token and exposes
+structured failure classification; the verified parser reports its concrete
+automaton state, lookahead spelling, source-end position, and available line
+context while preserving the legacy string API. An inverse parser-state
+mapping and source-aware token entry point keep these reports executable.
+Non-EOF byte spans and parser-stack fragments remain explicit limitations
+because the current token locations and parser failure payload do not carry
+them. All three parser modules pass warning-as-error elaboration and their
+120-job focused build.
