@@ -271,3 +271,9 @@ import LCC.Backend.Fileinfo
 import LCC.Backend.AisAnnot
 import LCC.Cparser.ExtendedAsm
 import LCC.X86.CBuiltins
+import LCC.Export.ExportBase
+import LCC.Export.ExportCtypes
+import LCC.Export.ExportCsyntax
+import LCC.Export.ExportClight
+import LCC.Export.Clightnorm
+import LCC.Export.ExportDriver

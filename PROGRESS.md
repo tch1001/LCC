@@ -1917,3 +1917,14 @@ duplicate failed opens, numbering, reset/close, and Diab output. Existing
 printer signatures remain compatible. Strict compilation and focused
 PrintAsmaux/PrintAsm builds pass; whole-program source-content and driver
 option forwarding are isolated follow-up boundaries.
+
+### Continuation checkpoint 118 (2026-10-05)
+
+The completed Export surface is now part of the public `LCC` root. All nine
+modules—generated definition helpers, serializers, Clight normalization, and
+the pure export-driver planner—are reachable through dependency-ordered root
+imports with no cycle or back-edge. Their 73-module closure and all nine
+focused targets build successfully, and the README now distinguishes this API
+exposure from executable export-tool integration. The README also reflects
+the existing x86-64 executable pipeline while retaining the concrete debug,
+interpreter, and concurrent frontend/allocator parity boundaries.

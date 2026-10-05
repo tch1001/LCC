@@ -22,10 +22,15 @@ Over 280,000 lines of Lean (47k of them the generated parser tables) and
 more than 8,000 theorem/lemma declarations, with **zero `sorry`, zero
 custom axioms, zero `native_decide`/`bv_decide`**. The repository builds as a
 single root, and the existing compiler-correctness chain and Flocq real-number
-theory are present. The full end-to-end port is still in progress: C parser
-elaboration/C2C conversion and register allocation contain explicit
-TODOs/partial definitions, and executable driver/assembler integration still
-needs completion and audit.
+theory are present. The root also exposes the completed pure Export
+serializers, Clight normalizer, and IO-free driver-planning API; this is
+import-level API exposure, not executable `clightgen` integration. The full
+end-to-end port is still in progress. The x86-64 executable path now reaches
+preprocessing, parsing, verified compilation, assembly emission, assembly, and
+linking, and is under corpus testing. Remaining parity work includes threading
+complete debug declaration/scope state through elaboration and C2C, finishing
+the interpreter and OCaml-side-effect audit, and integrating the concurrent
+register-allocation/frontend changes.
 
 | Lean module | CompCert source | Contents |
 |---|---|---|
@@ -57,14 +62,14 @@ needs completion and audit.
 | `LCC.Cfrontend.Ctypes`, `Cop`, `Csyntax`, `Csem`, `Cstrategy`, `Cexec`, `Ctyping` | corresponding `cfrontend/*.v` | C type/layout and operator theory, nondeterministic/strategy/executable semantics, big-step soundness, and source typing/preservation |
 | `LCC.Cfrontend.Initializers*`, `Clight*`, `Csharpminor`, `Cshmgen`, `Cminorgen*` | corresponding frontend files | Initializer translation, Clight/Csharpminor languages, executable lowering passes, and completed Cminor-generation correctness |
 | `LCC.Driver.Compiler`, `Complements` | `driver/Compiler.v`, `driver/Complements.v` | Full executable whole-compiler pipeline, relational pass composition, `transf_c_program_match`, the top-level theorems `transf_c_program_correct` / `separate_transf_c_program_correct`, and the behaviour-level `transf_c_program_preservation` |
-| `LCC.Export.ExportBase`, `ExportCtypes`, `ExportCsyntax`, `ExportClight`, `ExportDriver` | `export/*.ml` / export interfaces | Pure serializers for CompCert's C types, Csyntax, and Clight trees, plus explicit export-driver option and output planning; these are standalone glue modules and are not yet wired into `LCC.lean` |
+| `LCC.Export.ExportBase`, `ExportCtypes`, `ExportCsyntax`, `ExportClight`, `Clightnorm`, `ExportDriver` | `export/*.ml` / export interfaces | Root-exported pure Coq-source serializers for CompCert's C types, Csyntax, and Clight trees, explicit-state Clight normalization, and IO-free export option/output planning; the imports do not provide runtime parser, preprocessor, or file-output integration |
 | `LCC.Debug.Debug`, `DebugInformation`, `DwarfTypes`, `DebugTypes`, `DwarfUtil`, `Dwarfgen`, `DwarfPrinter`, `DebugInformationAdapter`, `PrintAsmAdapter`, `DebugToAsm` | `debug/Debug.ml`, `DebugInformation.ml`, `DwarfTypes.mli`, `DebugTypes.mli`, `DwarfUtil.ml`, `Dwarfgen.ml`, `DwarfPrinter.ml` | Explicit-state debug collection, DWARF/source-debug models, entry traversal/generation, target-parameterized emission, collector-to-generator adaptation, and end-to-end assembly-printer hookup |
 | `LCC.Flocq.Reals.*` | `flocq/Core/*.v`, `Calc/*.v`, `Prop/Round_odd.v` | The real-valued Flocq theory over Mathlib's `ℝ`: Raux, Defs, Round_pred, Float_prop, Generic_fmt, FLT (incl. FIX/FLX), Digits, Ulp, Round_NE, Bracket, Operations, CalcRound/CalcDiv/CalcSqrt, Round_odd |
 | `LCC.Flocq.Reals.BSN`, `BSN_Arith`, `BSN_DivSqrt`, `BSN_Compare` | `flocq/IEEE754/BinarySingleNaN.v` (+ `Binary.v`) | `B2R`, `generic_format_B2R`, `binary_round_aux_correct`, `binary_normalize_correct`, and `Bplus/Bminus/Bmult/Bdiv/Bsqrt/Bfma/Bcompare_correct` against the computable kernel |
 | `LCC.Lib.IEEE754_extra*` | `lib/IEEE754_extra.v` | Kernel half (Mathlib-free) plus the real-valued half: `integer_representable`, `BofZ_*`, `ZofB_*`, `Bconv_*`, `Bexact_inverse_correct`, `Bparse_correct`, `BofZ_round_odd` — 100 % of the file |
 | `LCC.MenhirLib.*` | `MenhirLib/*.v` | Alphabet, FSetAVL, Grammar, Automaton, the safety/completeness validators with soundness, the LR(1) interpreter with `parse_correct`/`parse_complete`/`unambiguity` |
 | `LCC.Cparser.Cabs`, `Parser*`, `ExtendedAsm` | `cparser/Cabs.v`, `cparser/Parser.v`, `cparser/ExtendedAsm.ml` | C abstract syntax, generated LR(1) parser, and explicit-hook GCC extended-asm lowering |
-| `LCC.Export.*` | `export/*.v` | `Ctypesdefs`, `Csyntaxdefs`, `Clightdefs` |
+| `LCC.Export.Ctypesdefs`, `Csyntaxdefs`, `Clightdefs` | `export/*.v` | Generated-program type helpers, program constructors, and scoped identifier notations |
 
 Design notes live in `docs/`; the per-wave engineering notes in
 `docs/progress/`; the handover protocol in `PROGRESS.md`.
