@@ -55,6 +55,101 @@ namespace BinaryFloat
 
 variable {prec emax : Nat}
 
+/-! ### Proof-carrying materialization for the division in `Bparse`
+
+The real-valued port obtains these obligations from `Bdiv_correct_aux`.  Here
+we keep the dependency direction of the computable layer and prove only the
+integer digit bound needed by `binary_round_aux_valid_binary`. -/
+
+/-- Scaling a positive numerator enough to expose `p` quotient bits gives a
+    quotient of at least `2^(p-1)`. -/
+private theorem bparse_scaled_div_lower (a b : Pos) (k p : Nat) (hp : 0 < p)
+    (hscale : p + b.digits2.toNat ≤ a.digits2.toNat + k) :
+    (2 : Int) ^ (p - 1) ≤
+      ((a.toNat : Int) * (2 : Int) ^ k) / (b.toNat : Int) := by
+  have haPos : (0 : Int) < (a.toNat : Int) := by
+    exact Int.ofNat_lt.mpr (Pos.toNat_pos a)
+  have hbPos : (0 : Int) < (b.toNat : Int) := by
+    exact Int.ofNat_lt.mpr (Pos.toNat_pos b)
+  have haBounds := pow_Zdigits2_bounds (a.toNat : Int) haPos
+  have hbBounds := pow_Zdigits2_bounds (b.toNat : Int) hbPos
+  have haLow : (2 : Int) ^ (a.digits2.toNat - 1) ≤ (a.toNat : Int) := by
+    simpa [Int.toNat_natCast, Pos.ofNat2_toNat] using haBounds.1
+  have hbHigh : (b.toNat : Int) < (2 : Int) ^ b.digits2.toNat := by
+    simpa [Int.toNat_natCast, Pos.ofNat2_toNat] using hbBounds.2
+  have hexp : p - 1 + b.digits2.toNat ≤ a.digits2.toNat - 1 + k := by omega
+  have hpowNat : (2 : Nat) ^ (p - 1 + b.digits2.toNat) ≤
+      2 ^ (a.digits2.toNat - 1 + k) :=
+    Nat.pow_le_pow_right (by decide) hexp
+  have hpow : (2 : Int) ^ (p - 1 + b.digits2.toNat) ≤
+      2 ^ (a.digits2.toNat - 1 + k) := by
+    calc
+      (2 : Int) ^ (p - 1 + b.digits2.toNat) =
+          ((2 : Nat) ^ (p - 1 + b.digits2.toNat) : Int) :=
+        (Int.natCast_pow 2 _).symm
+      _ ≤ ((2 : Nat) ^ (a.digits2.toNat - 1 + k) : Int) :=
+        Int.ofNat_le.mpr hpowNat
+      _ = (2 : Int) ^ (a.digits2.toNat - 1 + k) := Int.natCast_pow 2 _
+  have htargetPos : (0 : Int) < (2 : Int) ^ (p - 1) := Int.pow_pos (by omega)
+  have hkNonneg : (0 : Int) ≤ (2 : Int) ^ k :=
+    Int.le_of_lt (Int.pow_pos (by omega))
+  apply (Int.le_ediv_iff_mul_le hbPos).mpr
+  apply Int.le_of_lt
+  calc
+    (2 : Int) ^ (p - 1) * (b.toNat : Int) <
+        2 ^ (p - 1) * 2 ^ b.digits2.toNat :=
+      Int.mul_lt_mul_of_pos_left hbHigh htargetPos
+    _ = 2 ^ (p - 1 + b.digits2.toNat) := by rw [Int.pow_add]
+    _ ≤ 2 ^ (a.digits2.toNat - 1 + k) := hpow
+    _ = 2 ^ (a.digits2.toNat - 1) * 2 ^ k := by rw [Int.pow_add]
+    _ ≤ (a.toNat : Int) * 2 ^ k :=
+      Int.mul_le_mul_of_nonneg_right haLow hkNonneg
+
+/-- A positive integer above `2^(p-1)` has at least `p` binary digits. -/
+private theorem bparse_digits_ge (q : Int) (p : Nat) (hq : 0 < q) (hp : 0 < p)
+    (hlower : (2 : Int) ^ (p - 1) ≤ q) :
+    (p : Int) ≤ Zdigits2 q := by
+  rw [Zdigits2_eq_of_pos q hq]
+  let d := (Pos.ofNat2 q.toNat).digits2.toNat
+  have hd := pow_Zdigits2_bounds q hq
+  by_cases hpd : p ≤ d
+  · exact Int.ofNat_le.mpr hpd
+  · have hdp : d ≤ p - 1 := by omega
+    have hpowNat : (2 : Nat) ^ d ≤ 2 ^ (p - 1) :=
+      Nat.pow_le_pow_right (by decide) hdp
+    have hpow : (2 : Int) ^ d ≤ 2 ^ (p - 1) := by
+      calc
+        (2 : Int) ^ d = ((2 : Nat) ^ d : Int) := (Int.natCast_pow 2 d).symm
+        _ ≤ ((2 : Nat) ^ (p - 1) : Int) := Int.ofNat_le.mpr hpowNat
+        _ = (2 : Int) ^ (p - 1) := Int.natCast_pow 2 _
+    dsimp [d] at hpow
+    omega
+
+/-- The finite-by-finite division shape used by `Bparse` cannot take
+    `binary_round_aux`'s totalized negative-mantissa/NaN branch. -/
+theorem bparse_SFdiv_not_nan (a b : Pos) :
+    (SFdiv prec emax .mode_NE (.S754_finite false a 0)
+      (.S754_finite false b 0)).is_nan = false := by
+  unfold SFdiv SFdiv_core_binary
+  dsimp only
+  apply binary_round_aux_not_nan
+  apply Int.ediv_nonneg
+  · split
+    · exact Int.mul_nonneg (Int.natCast_nonneg _) (Int.pow_nonneg (by omega))
+    · split
+      · exact Int.natCast_nonneg _
+      · have hmin : min
+            (fexp prec emax (Zdigits2 (a.toNat : Int) - Zdigits2 (b.toNat : Int))) 0 ≤
+            0 := by
+          by_cases h : fexp prec emax
+              (Zdigits2 (a.toNat : Int) - Zdigits2 (b.toNat : Int)) ≤ 0
+          · rw [Int.min_eq_left h]
+            exact h
+          · rw [Int.min_eq_right (by omega)]
+            exact Int.le_refl 0
+        omega
+  · exact Int.natCast_nonneg _
+
 /-- `IEEE754_extra.is_finite_not_is_nan`. -/
 theorem is_finite_not_is_nan (f : BinaryFloat prec emax) (h : f.is_finite = true) :
     f.is_nan = false := by

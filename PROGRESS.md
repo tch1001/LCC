@@ -1978,3 +1978,15 @@ single-path API because its source algorithm needs a verified executable
 equality for proof-carrying states; the existing bounded, non-deduplicating
 frontier API is retained. Strict compilation and the 58-job focused build
 pass.
+
+### Continuation checkpoint 123 (2026-10-05)
+
+The remaining `Bparse` materialization proof now has its first three
+integer-only invariants. The scaled finite quotient is bounded below by the
+precision power, that bound yields the required `Zdigits2` inequality, and
+the exact finite/finite `SFdiv` shape used by literal parsing is proved
+non-NaN. The final switch from `BSN2B'` to `SF2B_valid_non_nan` is not yet
+made: validity still needs the `binary_round_aux` exponent precondition,
+especially the zero quotient at `emin`. This checkpoint records the honest
+supporting slice rather than hiding that branch. Strict compilation and the
+8-job focused IEEE754_extra build pass.
