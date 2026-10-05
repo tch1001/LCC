@@ -28,7 +28,7 @@ state (`Clflags` refs, `C2C.decl_atom`, the `Camlcoq` atom tables).
 | `Asmexpandaux.InternStringOracle` | `LCC/Backend/Asmexpandaux.lean:38` | *(none — built per unit)*, bridge `Atoms.Table.toOracle` | `LCC/Backend/Asmexpandaux.lean` | `Camlcoq.intern_string` |
 | `CompilerOptions` (`Compopts`) | `LCC/Driver/Compopts.lean:15` | `instCompilerOptionsDefault` (+ `Clflags.compilerOptions`) | `LCC/Driver/Clflags.lean` | `Extract Constant Compopts.* => "fun _ -> !Clflags.option_*"` |
 | `Allocation.RegallocOracle` | `LCC/Backend/Allocation.lean:1214` | `instance : RegallocOracle` | `LCC/Backend/Regalloc.lean:1315` | `Regalloc.regalloc` (owned by the Regalloc port) |
-| `SimplExpr.FreshIdentOracle` | `LCC/Cfrontend/SimplExpr.lean:58` | **missing** | — | `Camlcoq.first_unused_ident` |
+| `SimplExpr.FreshIdentOracle` | `LCC/Cfrontend/SimplExpr.lean:58` | `Pipeline.freshIdentOracle` (per unit) | `LCC/Driver/Pipeline.lean` | `Camlcoq.first_unused_ident` |
 
 `ExternalCalls`, `Cstrategy.StrategyDecisions` and `Cexec.ImmSafeDecisions`
 are semantic/proof-side interfaces, not extraction oracles, and are out of
@@ -118,13 +118,14 @@ once `C2C` has returned its table.
 - **`mk…` definitions are `@[reducible]`**, as Lean requires for
   definitions of class type (same style as `Clflags.compilerOptions`).
 
-## Remaining gap
+### `SimplExpr` — `Pipeline.freshIdentOracle`
 
-`SimplExpr.FreshIdentOracle` (`LCC/Cfrontend/SimplExpr.lean:58`,
-`Camlcoq.first_unused_ident`) still has no instance; the natural one is
-`Atoms.first_unused_ident` applied to the front end's table, which — like
-`InternStringOracle` — is per-unit and therefore best installed by the
-driver rather than declared globally.
+`Pipeline.freshIdentOracle atoms` supplies `Camlcoq.first_unused_ident` as
+`Atoms.first_unused_ident atoms` at the compilation-unit boundary. It is
+installed locally beside `Atoms.Table.toOracle`, because the next fresh atom
+depends on the table produced by C2C; a global default would be unsound across
+units. All extraction-oracle classes now have their intended default or
+per-unit realization.
 
 ## Build status
 

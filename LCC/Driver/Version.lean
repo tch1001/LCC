@@ -10,4 +10,9 @@ def buildnr : String := ""
 def tag : String := ""
 def branch : String := ""
 
+#guard version == "3.17"
+#guard buildnr == ""
+#guard tag == ""
+#guard branch == ""
+
 end LCC.Version

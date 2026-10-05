@@ -67,4 +67,47 @@ def thumb [o : CompilerOptions] (_ : Unit) : Bool := o.thumb
 /-- `Compopts.debug`. -/
 def debug [o : CompilerOptions] (_ : Unit) : Bool := o.debug
 
+/-! ## Query contract -/
+
+/-- The ten `Compopts` queries expose exactly the corresponding fields of the
+    explicit compiler configuration. -/
+theorem compilerOptions_query_spec [o : CompilerOptions] :
+    optim_for_size () = o.optimForSize ∧
+    propagate_float_constants () = o.propagateFloatConstants ∧
+    generate_float_constants () = o.generateFloatConstants ∧
+    va_strict () = o.vaStrict ∧
+    optim_tailcalls () = o.optimTailcalls ∧
+    optim_constprop () = o.optimConstprop ∧
+    optim_CSE () = o.optimCSE ∧
+    optim_redundancy () = o.optimRedundancy ∧
+    thumb () = o.thumb ∧
+    debug () = o.debug := by
+  simp [optim_for_size, propagate_float_constants, generate_float_constants,
+    va_strict, optim_tailcalls, optim_constprop, optim_CSE, optim_redundancy,
+    thumb, debug]
+
+@[reducible] private def querySmokeOptions : CompilerOptions where
+  optimForSize := true
+  propagateFloatConstants := false
+  generateFloatConstants := true
+  vaStrict := false
+  optimTailcalls := true
+  optimConstprop := false
+  optimCSE := true
+  optimRedundancy := false
+  thumb := true
+  debug := false
+
+#guard
+  @optim_for_size querySmokeOptions () &&
+  !@propagate_float_constants querySmokeOptions () &&
+  @generate_float_constants querySmokeOptions () &&
+  !@va_strict querySmokeOptions () &&
+  @optim_tailcalls querySmokeOptions () &&
+  !@optim_constprop querySmokeOptions () &&
+  @optim_CSE querySmokeOptions () &&
+  !@optim_redundancy querySmokeOptions () &&
+  @thumb querySmokeOptions () &&
+  !@debug querySmokeOptions ()
+
 end LCC

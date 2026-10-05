@@ -1846,3 +1846,28 @@ padding. The source's argument and length-modifier dispatch is retained,
 including intentionally unsupported `%A`. Focused guards cover the boundary
 cases, and a 693-case corpus matched OCaml 4.07.1 byte-for-byte. Strict
 compilation and the 56-job focused interpreter build pass.
+
+### Continuation checkpoint 112 (2026-10-05)
+
+Debug initialization now exposes source-shaped `init_debug`, `init_none`, and
+`init` selection, defaults to `Configuration.gnu_toolchain`, and retains the
+former `implementation` API as an alias. Guards cover all debug depths, `-g0`
+field preservation, DWARF versions, non-GNU rejection, exact help text, and
+GNU/Diab/disabled dispatch. Version metadata is pinned by executable guards.
+The oracle inventory is also corrected: Pipeline already installs the
+per-compilation-unit `SimplExpr.FreshIdentOracle`, so every extraction oracle
+has a default or per-unit realization. Both driver modules pass strict and
+focused builds; concrete debug callback installation remains coordinated with
+the active frontend/debug integration slice.
+
+### Continuation checkpoint 113 (2026-10-05)
+
+Driver timing now uses process user-plus-system CPU milliseconds instead of a
+wall clock, retains accumulated time across caught exceptions through a scoped
+reference, and renders OCaml's `%7.2fs  %s` layout with nearest-even rounding.
+Pure extracted functions and effectful Lean actions have separate timing APIs;
+`runAndPrint` supplies the explicit safe counterpart of `at_exit`. Compopts is
+audited declaration-by-declaration at 10/10 parameters, with a theorem and
+mixed executable guard pinning every query-to-field mapping. Strict checks and
+focused builds pass for both modules; automatic global exit registration and
+driver call-site wiring remain explicit integration choices.
