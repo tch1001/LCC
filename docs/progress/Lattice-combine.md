@@ -1,7 +1,8 @@
-# LPMap1 sharing-compatible combine surface
+# LPMap1 sharing-aware combine
 
-The Lean lattice port now exposes the semantic contract of CompCert's
-`LPMap1` `xcombine` result without changing the existing `lub` implementation.
+The Lean lattice port now implements CompCert's extracted sharing-aware
+`LPMap1.xcombine` and routes both finite-map lattice `lub` implementations
+through it.
 
 `LCC.Lib.Lattice` adds:
 
@@ -9,20 +10,23 @@ The Lean lattice port now exposes the semantic contract of CompCert's
   and `changed`;
 - `LPMap1.optEq` and `LPMap1.treeAgree`, the pointwise lookup relation used by
   Coq's `xcombine_spec`;
-- `LPMap1.XCombineSpec` and `LPMap1.resultTree`, which let a future sharing
-  implementation certify that reusing either input tree is semantically safe;
-- `LPMap1.treeAgree_combine`, `xcombine_spec`, `resultTree_agree`, and
-  `resultTree_get`.
+- `LPMap1.XCombineSpec` and `LPMap1.resultTree`, which certify that reusing
+  either input tree is semantically safe;
+- source-shaped `opt_beq`, `Node_combine_l/r/2` logic, structural
+  `xcombine`, and materializing `combine`;
+- `xcombine_spec`, `gcombine`, `gcombine_bot`, and `gcombine_top`, which pin
+  lookup behavior through both bottom- and top-defaulting map lattices.
 
-The supplied `LPMap1.xcombine` is intentionally a correctness-preserving
-fallback that returns `changed (PTree.combine f m1 m2)`. The recursive
-`Node_combine_l/r/2` sharing algorithm remains out of scope for this bounded
-slice; clients can replace only the result-producing function once structural
-sharing is worth pursuing. Existing `LPMap1.lub` and all lattice semantics are
-unchanged.
+The implementation follows `lib/Lattice.v` and the extracted
+`extraction/Lattice.ml`: unchanged subtrees return `same`, `same1`, or
+`same2`, while only genuinely changed nodes are rebuilt. Focused guards cover
+all reuse outcomes and rebuilt-map lookups. `LPMap1.lub` and `LPMap.lub` retain
+their proved lattice semantics while recovering CompCert's allocation
+behavior.
 
 Verification:
 
 ```text
 lake env lean -DwarningAsError=true LCC/Lib/Lattice.lean
+lake build LCC.Lib.Lattice
 ```

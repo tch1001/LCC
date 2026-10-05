@@ -1871,3 +1871,14 @@ audited declaration-by-declaration at 10/10 parameters, with a theorem and
 mixed executable guard pinning every query-to-field mapping. Strict checks and
 focused builds pass for both modules; automatic global exit registration and
 driver call-site wiring remain explicit integration choices.
+
+### Continuation checkpoint 114 (2026-10-05)
+
+The map lattices now use CompCert's full sharing-aware combination algorithm
+rather than a semantic `PTree.combine` fallback. The port includes
+`Node_combine_l/r/2`, structural `xcombine`, `combine`, `opt_beq`, all reuse
+certificates, and verified lookup contracts for bottom- and top-defaulting
+maps. Both `LPMap1.lub` and `LPMap.lub` route through this implementation, so
+unchanged tries are reused with the same four outcomes as extracted
+`Lattice.ml`. Guards cover every reuse class plus rebuilt lookups. Strict
+compilation and the focused Lattice build pass without proof escapes.
