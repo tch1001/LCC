@@ -184,6 +184,228 @@ theorem cmpOfComparison_lt_gt_false (x : Option Ordering)
   | none => exact Bool.noConfusion h1
   | some o => cases o <;> simp [cmpOfComparison] at h1 h2
 
+/-! ### Real-free support for `mul2_add`
+
+The real-valued Flocq theorem used by CompCert ultimately says that doubling a
+finite mantissa and multiplying it by the canonical representation of `2.0`
+take the same exact-rounding path.  The helpers below establish that fact
+directly over the executable kernel, uniformly for binary64 and binary32. -/
+
+section Mul2AddRealFreeHelpers
+
+open Flocq
+
+private theorem mul2_pos_shift_toNat (m : Pos) (n : Nat) :
+    (m.shiftl_nat n).toNat = m.toNat * 2 ^ n := by
+  induction n with
+  | zero => simp [Pos.shiftl_nat]
+  | succ n ih =>
+      simp only [Pos.shiftl_nat, Pos.toNat, ih, Nat.pow_succ]
+      simp only [Nat.mul_assoc, Nat.mul_comm]
+
+private theorem mul2_pos_shift_digits (m : Pos) (n : Nat) :
+    (m.shiftl_nat n).digits2.toNat = m.digits2.toNat + n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+      simp only [Pos.shiftl_nat, Pos.digits2, Pos.toNat_succ, ih]
+      omega
+
+private theorem mul2_zdigits_pos (m : Pos) :
+    Zdigits2 (m.toNat : Int) = (m.digits2.toNat : Int) := by
+  have hm : (m.toNat : Int) ≠ 0 := by
+    have := Pos.toNat_pos m
+    omega
+  unfold Zdigits2
+  rw [if_neg hm]
+  change ((Pos.ofNat2 m.toNat).digits2.toNat : Int) = _
+  rw [Pos.ofNat2_toNat]
+
+private theorem mul2_repeat_apply {A : Type} (f : A → A) (n : Nat) (x : A) :
+    Nat.repeat f n (f x) = f (Nat.repeat f n x) := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+      simp only [Nat.repeat]
+      rw [ih]
+
+private theorem mul2_repeat_add {A : Type} (f : A → A) (a b : Nat) (x : A) :
+    Nat.repeat f (a + b) x = Nat.repeat f a (Nat.repeat f b x) := by
+  induction a with
+  | zero => simp [Nat.repeat]
+  | succ a ih =>
+      simp only [Nat.succ_add, Nat.repeat]
+      rw [ih]
+
+private theorem mul2_shr_1_double (m : Nat) :
+    shr_1 ⟨((m * 2 : Nat) : Int), false, false⟩ =
+      ⟨(m : Int), false, false⟩ := by
+  unfold shr_1
+  congr 1
+  · rw [Int.tdiv_eq_ediv_of_nonneg (Int.natCast_nonneg _)]
+    change ((m * 2 : Nat) : Int) / ((2 : Nat) : Int) = (m : Int)
+    rw [← Int.natCast_ediv]
+    simp
+  · rw [Int.tmod_eq_emod_of_nonneg (Int.natCast_nonneg _)]
+    rw [show (2 : Int) = ((2 : Nat) : Int) by rfl, ← Int.natCast_emod]
+    simp
+
+private theorem mul2_repeat_shift_cancel (m n : Nat) :
+    Nat.repeat shr_1 n ⟨((m * 2 ^ n : Nat) : Int), false, false⟩ =
+      ⟨(m : Int), false, false⟩ := by
+  induction n with
+  | zero => simp [Nat.repeat]
+  | succ n ih =>
+      rw [Nat.repeat]
+      have harg : m * 2 ^ (n + 1) = (m * 2 ^ n) * 2 := by
+        simp only [Nat.pow_succ, Nat.mul_assoc]
+      rw [harg, ← mul2_repeat_apply shr_1 n
+        ⟨(((m * 2 ^ n) * 2 : Nat) : Int), false, false⟩,
+        mul2_shr_1_double]
+      exact ih
+
+private theorem mul2_repeat_shift_prefix (m k n : Nat) :
+    Nat.repeat shr_1 (k + n)
+        ⟨((m * 2 ^ n : Nat) : Int), false, false⟩ =
+      Nat.repeat shr_1 k ⟨(m : Int), false, false⟩ := by
+  rw [mul2_repeat_add, mul2_repeat_shift_cancel]
+
+private theorem mul2_shr_of_nonneg (mrs : ShrRecord) (e n : Int) (hn : 0 ≤ n) :
+    shr mrs e n = (Nat.repeat shr_1 n.toNat mrs, e + n) := by
+  unfold shr
+  by_cases hp : 0 < n
+  · rw [if_pos hp]
+  · have hz : n = 0 := by omega
+    subst n
+    simp [Nat.repeat]
+
+private theorem mul2_shr_fexp_shift {prec emax : Nat} (p : Pos) (e : Int)
+    (k : Nat)
+    (hn : 0 ≤ fexp prec emax ((p.digits2.toNat : Int) + e) - e) :
+    shr_fexp prec emax (p.toNat : Int) e .loc_Exact =
+      shr_fexp prec emax ((p.shiftl_nat k).toNat : Int)
+        (e - (k : Int)) .loc_Exact := by
+  unfold shr_fexp
+  rw [mul2_zdigits_pos, mul2_zdigits_pos, mul2_pos_shift_digits]
+  let n := fexp prec emax ((p.digits2.toNat : Int) + e) - e
+  have harg :
+      ((p.digits2.toNat + k : Nat) : Int) + (e - (k : Int)) =
+        (p.digits2.toNat : Int) + e := by
+    omega
+  have hcount :
+      fexp prec emax
+          (((p.digits2.toNat + k : Nat) : Int) + (e - (k : Int))) -
+          (e - (k : Int)) = n + (k : Int) := by
+    rw [harg]
+    dsimp only [n]
+    omega
+  rw [hcount, mul2_shr_of_nonneg _ _ _ hn,
+    mul2_shr_of_nonneg _ _ _ (by omega : 0 ≤ n + (k : Int))]
+  apply Prod.ext
+  · have hnat : (n + (k : Int)).toNat = n.toNat + k := by omega
+    rw [hnat, mul2_pos_shift_toNat]
+    exact (mul2_repeat_shift_prefix p.toNat n.toNat k).symm
+  · omega
+
+private theorem mul2_binary_round_aux_shift {prec emax : Nat} (s : Bool)
+    (p : Pos) (e : Int) (k : Nat)
+    (hn : 0 ≤ fexp prec emax ((p.digits2.toNat : Int) + e) - e) :
+    binary_round_aux prec emax .mode_NE s (p.toNat : Int) e .loc_Exact =
+      binary_round_aux prec emax .mode_NE s
+        ((p.shiftl_nat k).toNat : Int) (e - (k : Int)) .loc_Exact := by
+  unfold binary_round_aux
+  rw [mul2_shr_fexp_shift p e k hn]
+
+private theorem mul2_double_fexp_nonneg {prec emax : Nat} (p : Pos) (e : Int)
+    (hb : bounded prec emax p e = true) :
+    0 ≤ fexp prec emax (((Pos.xO p).digits2.toNat : Int) + e) - e := by
+  have hcan : fexp prec emax ((p.digits2.toNat : Int) + e) = e := by
+    simpa only [bounded, Bool.and_eq_true, canonical_mantissa,
+      decide_eq_true_eq] using (Bool.and_eq_true_iff.mp hb).1
+  simp only [Pos.digits2, Pos.toNat_succ]
+  unfold fexp at hcan ⊢
+  rw [Int.max_def] at hcan ⊢
+  split at hcan <;> split <;> omega
+
+private theorem mul2_binary_normalize_double {prec emax : Nat} (s : Bool)
+    (p : Pos) (e : Int) (hb : bounded prec emax p e = true) :
+    Flocq.binary_normalize prec emax .mode_NE
+        (cond_Zopp s (p.toNat : Int) + cond_Zopp s (p.toNat : Int)) e false =
+      binary_round_aux prec emax .mode_NE s
+        ((Pos.xO p).toNat : Int) e .loc_Exact := by
+  have hdouble : 0 < ((Pos.xO p).toNat : Int) := by
+    have := Pos.toNat_pos (.xO p)
+    omega
+  have hfe : e ≤ fexp prec emax (((Pos.xO p).digits2.toNat : Int) + e) := by
+    have := mul2_double_fexp_nonneg p e hb
+    omega
+  have hsum : (p.toNat : Int) + (p.toNat : Int) =
+      ((Pos.xO p).toNat : Int) := by
+    simp only [Pos.toNat]
+    omega
+  cases s with
+  | false =>
+      simp only [cond_Zopp, Bool.false_eq_true, if_false, hsum]
+      unfold Flocq.binary_normalize
+      rw [if_neg (by omega : ((Pos.xO p).toNat : Int) ≠ 0),
+        if_pos hdouble, Int.toNat_natCast, Pos.ofNat2_toNat]
+      unfold binary_round shl_align_fexp shl_align
+      rw [if_neg (by omega)]
+  | true =>
+      simp only [cond_Zopp, if_true, ← Int.neg_add, hsum]
+      unfold Flocq.binary_normalize
+      rw [if_neg (by omega : -((Pos.xO p).toNat : Int) ≠ 0),
+        if_neg (by omega : ¬ 0 < -((Pos.xO p).toNat : Int))]
+      simp only [Int.neg_neg, Int.toNat_natCast, Pos.ofNat2_toNat]
+      unfold binary_round shl_align_fexp shl_align
+      rw [if_neg (by omega)]
+
+private theorem mul2_shr_fexp_exact {prec emax : Nat} (m : Pos) (e : Int)
+    (h : bounded prec emax m e = true) :
+    shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
+      (⟨(m.toNat : Int), false, false⟩, e) := by
+  have hb : canonical_mantissa prec emax m e = true ∧
+      decide (e ≤ (emax : Int) - (prec : Int)) = true := by
+    simpa only [bounded, Bool.and_eq_true] using h
+  have hcan : fexp prec emax ((m.digits2.toNat : Int) + e) = e := by
+    simpa only [canonical_mantissa, decide_eq_true_eq] using hb.1
+  simp [shr_fexp, mul2_zdigits_pos, hcan, shr, shr_record_of_loc]
+
+private theorem mul2_binary_round_aux_exact {prec emax : Nat} (s : Bool)
+    (m : Pos) (e : Int) (h : bounded prec emax m e = true) :
+    binary_round_aux prec emax .mode_NE s (m.toNat : Int) e .loc_Exact =
+      .S754_finite s m e := by
+  have hmpos : 0 < m.toNat := Pos.toNat_pos m
+  have hmne : m.toNat ≠ 0 := Nat.ne_of_gt hmpos
+  have hb : canonical_mantissa prec emax m e = true ∧
+      decide (e ≤ (emax : Int) - (prec : Int)) = true := by
+    simpa only [bounded, Bool.and_eq_true] using h
+  have hemax : e ≤ (emax : Int) - (prec : Int) := by
+    simpa only [decide_eq_true_eq] using hb.2
+  have hshr : shr_fexp prec emax (m.toNat : Int) e .loc_Exact =
+      (⟨(m.toNat : Int), false, false⟩, e) := mul2_shr_fexp_exact m e h
+  unfold binary_round_aux
+  rw [hshr]
+  simp only [choice_mode, round_N, cond_incr, loc_of_shr_record,
+    Bool.false_eq_true, if_false]
+  rw [hshr]
+  simp [hmpos, hmne, binary_fit_aux, hemax, Pos.ofNat2_toNat]
+
+private theorem mul2_two_bounded {prec emax : Nat} (k : Nat) (e : Int)
+    (he : e = -(k : Int))
+    (hprec : (prec : Int) = (k : Int) + 2)
+    (hemax : e ≤ (emax : Int) - (prec : Int)) :
+    bounded prec emax ((Pos.xO Pos.xH).shiftl_nat k) e = true := by
+  have hd := mul2_pos_shift_digits (Pos.xO Pos.xH) k
+  have h2 : (Pos.xO Pos.xH).digits2.toNat = 2 := rfl
+  rw [h2] at hd
+  simp only [bounded, canonical_mantissa, hd, fexp, emin, Bool.and_eq_true,
+    decide_eq_true_eq]
+  refine ⟨?_, hemax⟩
+  omega
+
+end Mul2AddRealFreeHelpers
+
 /-! ## Double-precision floats — Floats.v `Module Float` -/
 
 namespace Float
@@ -466,6 +688,105 @@ def of_long (n : Int64) : Float := BofZ (I64.signed n)
 
 /-- Floats.v `Float.of_longu`. -/
 def of_longu (n : Int64) : Float := BofZ (I64.unsigned n)
+
+/-! ### Doubling by addition — real-free `Float.mul2_add` -/
+
+private def mul2_two_mantissa : Pos := (Pos.xO Pos.xH).shiftl_nat 51
+
+private theorem mul2_two_mantissa_bounded :
+    bounded 53 1024 mul2_two_mantissa (-51) = true :=
+  mul2_two_bounded 51 (-51) (by decide) (by decide) (by decide)
+
+private def mul2_two : Float :=
+  .B754_finite false mul2_two_mantissa (-51) mul2_two_mantissa_bounded
+
+private theorem mul2_of_int_two : of_int (I32.repr 2) = mul2_two := by
+  have hofNat : Pos.ofNat2 (2 : Int).toNat = Pos.xO Pos.xH :=
+    Pos.ofNat2_toNat (Pos.xO Pos.xH)
+  have halign :
+      shl_align_fexp 53 1024 (Pos.xO Pos.xH) 0 = (mul2_two_mantissa, -51) := by
+    decide
+  have hspec : Flocq.binary_normalize 53 1024 .mode_NE 2 0 false =
+      .S754_finite false mul2_two_mantissa (-51) := by
+    unfold Flocq.binary_normalize
+    rw [if_neg (by decide : ¬ ((2 : Int) = 0)),
+      if_pos (by decide : (0 : Int) < 2), hofNat]
+    unfold binary_round
+    rw [halign]
+    exact mul2_binary_round_aux_exact false mul2_two_mantissa (-51)
+      mul2_two_mantissa_bounded
+  show BinaryFloat.BofZ (I32.signed (I32.repr 2)) = mul2_two
+  rw [show I32.signed (I32.repr 2) = 2 from by decide]
+  unfold BinaryFloat.BofZ BinaryFloat.binary_normalize
+  rw [hspec]
+  rfl
+
+private theorem mul2_add_zero (s : Bool) :
+    add (.B754_zero s) (.B754_zero s) =
+      mul (.B754_zero s) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  simp [add, mul, mul2_two, Bplus, Bmult, B2SF, SF2B, SFadd, SFmul]
+
+private theorem mul2_add_infinity (s : Bool) :
+    add (.B754_infinity s) (.B754_infinity s) =
+      mul (.B754_infinity s) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  simp [add, mul, mul2_two, Bplus, Bmult, B2SF, SF2B, SFadd, SFmul]
+
+private theorem mul2_add_nan (s : Bool) (p : Pos)
+    (hp : nan_pl 53 p = true) :
+    add (.B754_nan s p hp) (.B754_nan s p hp) =
+      mul (.B754_nan s p hp) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  simp [add, mul, mul2_two, Bplus, Bmult, B2SF, SF2B, SFadd, SFmul,
+    binop_nan, cons_pl, Archi.choose_nan_64]
+
+private theorem mul2_add_finite (s : Bool) (mant : Pos) (exp : Int)
+    (hb : bounded 53 1024 mant exp = true) :
+    add (.B754_finite s mant exp hb) (.B754_finite s mant exp hb) =
+      mul (.B754_finite s mant exp hb) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  have hnan :
+      binop_nan (.B754_finite s mant exp hb)
+          (.B754_finite s mant exp hb) =
+        binop_nan (.B754_finite s mant exp hb) mul2_two := by
+    rfl
+  simp only [add, mul, Bplus, Bmult, B2SF, SFadd, SFmul, Int.min_self,
+    Fplus_naive, shl_align, Int.lt_irrefl, if_false, mul2_two, Bool.xor_false]
+  rw [hnan]
+  apply congrArg (SF2B (binop_nan (.B754_finite s mant exp hb) mul2_two))
+  have hnorm :
+      Flocq.binary_normalize 53 1024 .mode_NE
+          ((if s = true then -(mant.toNat : Int) else mant.toNat) +
+            if s = true then -(mant.toNat : Int) else mant.toNat)
+          exp false =
+        binary_round_aux 53 1024 .mode_NE s
+          ((Pos.xO mant).toNat : Int) exp .loc_Exact := by
+    simpa only [cond_Zopp] using mul2_binary_normalize_double s mant exp hb
+  simp only [cond_Zopp,
+    show (Mode.mode_NE == Mode.mode_DN) = false by rfl]
+  rw [hnorm]
+  rw [mul2_binary_round_aux_shift s (.xO mant) exp 51
+    (mul2_double_fexp_nonneg mant exp hb)]
+  have hmantNat :
+      (mant.xO.shiftl_nat 51).toNat = mant.toNat * mul2_two_mantissa.toNat := by
+    simp only [mul2_two_mantissa, mul2_pos_shift_toNat, Pos.toNat, Nat.mul_one]
+    rw [Nat.mul_comm 2 mant.toNat, Nat.mul_assoc]
+  have hmant : ((mant.xO.shiftl_nat 51).toNat : Int) =
+      (mant.toNat : Int) * (mul2_two_mantissa.toNat : Int) := by
+    rw [hmantNat, Int.natCast_mul]
+  have hexp : exp - ((51 : Nat) : Int) = exp + -51 := by omega
+  rw [hmant, hexp]
+
+/-- Real-free counterpart of CompCert `Float.mul2_add`: diagonal addition is
+    multiplication by the exactly represented integer `2`. -/
+theorem mul2_add_real_free (f : Float) :
+    add f f = mul f (of_int (I32.repr 2)) := by
+  cases f with
+  | B754_zero s => exact mul2_add_zero s
+  | B754_infinity s => exact mul2_add_infinity s
+  | B754_nan s p hp => exact mul2_add_nan s p hp
+  | B754_finite s mant exp hb => exact mul2_add_finite s mant exp hb
 
 /-! ### NaN payload policy for single ↔ double conversion — Floats.v
     `expand_nan_payload`/`expand_nan`/`of_single_nan` (the `to_single` direction
@@ -780,6 +1101,105 @@ def of_long (n : Int64) : Float32' := BofZ (I64.signed n)
 
 /-- Floats.v `Float32.of_longu`. -/
 def of_longu (n : Int64) : Float32' := BofZ (I64.unsigned n)
+
+/-! ### Doubling by addition — real-free `Float32.mul2_add` -/
+
+private def mul2_two_mantissa : Pos := (Pos.xO Pos.xH).shiftl_nat 22
+
+private theorem mul2_two_mantissa_bounded :
+    bounded 24 128 mul2_two_mantissa (-22) = true :=
+  mul2_two_bounded 22 (-22) (by decide) (by decide) (by decide)
+
+private def mul2_two : Float32' :=
+  .B754_finite false mul2_two_mantissa (-22) mul2_two_mantissa_bounded
+
+private theorem mul2_of_int_two : of_int (I32.repr 2) = mul2_two := by
+  have hofNat : Pos.ofNat2 (2 : Int).toNat = Pos.xO Pos.xH :=
+    Pos.ofNat2_toNat (Pos.xO Pos.xH)
+  have halign :
+      shl_align_fexp 24 128 (Pos.xO Pos.xH) 0 = (mul2_two_mantissa, -22) := by
+    decide
+  have hspec : Flocq.binary_normalize 24 128 .mode_NE 2 0 false =
+      .S754_finite false mul2_two_mantissa (-22) := by
+    unfold Flocq.binary_normalize
+    rw [if_neg (by decide : ¬ ((2 : Int) = 0)),
+      if_pos (by decide : (0 : Int) < 2), hofNat]
+    unfold binary_round
+    rw [halign]
+    exact mul2_binary_round_aux_exact false mul2_two_mantissa (-22)
+      mul2_two_mantissa_bounded
+  show BinaryFloat.BofZ (I32.signed (I32.repr 2)) = mul2_two
+  rw [show I32.signed (I32.repr 2) = 2 from by decide]
+  unfold BinaryFloat.BofZ BinaryFloat.binary_normalize
+  rw [hspec]
+  rfl
+
+private theorem mul2_add_zero (s : Bool) :
+    add (.B754_zero s) (.B754_zero s) =
+      mul (.B754_zero s) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  simp [add, mul, mul2_two, Bplus, Bmult, B2SF, SF2B, SFadd, SFmul]
+
+private theorem mul2_add_infinity (s : Bool) :
+    add (.B754_infinity s) (.B754_infinity s) =
+      mul (.B754_infinity s) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  simp [add, mul, mul2_two, Bplus, Bmult, B2SF, SF2B, SFadd, SFmul]
+
+private theorem mul2_add_nan (s : Bool) (p : Pos)
+    (hp : nan_pl 24 p = true) :
+    add (.B754_nan s p hp) (.B754_nan s p hp) =
+      mul (.B754_nan s p hp) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  simp [add, mul, mul2_two, Bplus, Bmult, B2SF, SF2B, SFadd, SFmul,
+    binop_nan, cons_pl, Archi.choose_nan_32]
+
+private theorem mul2_add_finite (s : Bool) (mant : Pos) (exp : Int)
+    (hb : bounded 24 128 mant exp = true) :
+    add (.B754_finite s mant exp hb) (.B754_finite s mant exp hb) =
+      mul (.B754_finite s mant exp hb) (of_int (I32.repr 2)) := by
+  rw [mul2_of_int_two]
+  have hnan :
+      binop_nan (.B754_finite s mant exp hb)
+          (.B754_finite s mant exp hb) =
+        binop_nan (.B754_finite s mant exp hb) mul2_two := by
+    rfl
+  simp only [add, mul, Bplus, Bmult, B2SF, SFadd, SFmul, Int.min_self,
+    Fplus_naive, shl_align, Int.lt_irrefl, if_false, mul2_two, Bool.xor_false]
+  rw [hnan]
+  apply congrArg (SF2B (binop_nan (.B754_finite s mant exp hb) mul2_two))
+  have hnorm :
+      Flocq.binary_normalize 24 128 .mode_NE
+          ((if s = true then -(mant.toNat : Int) else mant.toNat) +
+            if s = true then -(mant.toNat : Int) else mant.toNat)
+          exp false =
+        binary_round_aux 24 128 .mode_NE s
+          ((Pos.xO mant).toNat : Int) exp .loc_Exact := by
+    simpa only [cond_Zopp] using mul2_binary_normalize_double s mant exp hb
+  simp only [cond_Zopp,
+    show (Mode.mode_NE == Mode.mode_DN) = false by rfl]
+  rw [hnorm]
+  rw [mul2_binary_round_aux_shift s (.xO mant) exp 22
+    (mul2_double_fexp_nonneg mant exp hb)]
+  have hmantNat :
+      (mant.xO.shiftl_nat 22).toNat = mant.toNat * mul2_two_mantissa.toNat := by
+    simp only [mul2_two_mantissa, mul2_pos_shift_toNat, Pos.toNat, Nat.mul_one]
+    rw [Nat.mul_comm 2 mant.toNat, Nat.mul_assoc]
+  have hmant : ((mant.xO.shiftl_nat 22).toNat : Int) =
+      (mant.toNat : Int) * (mul2_two_mantissa.toNat : Int) := by
+    rw [hmantNat, Int.natCast_mul]
+  have hexp : exp - ((22 : Nat) : Int) = exp + -22 := by omega
+  rw [hmant, hexp]
+
+/-- Real-free counterpart of CompCert `Float32.mul2_add`: diagonal addition
+    is multiplication by the exactly represented integer `2`. -/
+theorem mul2_add_real_free (f : Float32') :
+    add f f = mul f (of_int (I32.repr 2)) := by
+  cases f with
+  | B754_zero s => exact mul2_add_zero s
+  | B754_infinity s => exact mul2_add_infinity s
+  | B754_nan s p hp => exact mul2_add_nan s p hp
+  | B754_finite s mant exp hb => exact mul2_add_finite s mant exp hb
 
 /-- Floats.v `Float32.from_parsed base intPart expPart := Bparse 24 128 __ __
     base intPart expPart` (cf. `Float.from_parsed` above). -/

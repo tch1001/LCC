@@ -1721,3 +1721,22 @@ surface.  Driver configuration validation now reports `pic_supported` before
 strict warning-as-error compilation; focused builds reported green except for
 one cache-churn retry to be covered by the serialized aggregate verification.
 The concurrent allocator/frontend/corpus files remain untouched.
+
+### Continuation checkpoint 102 (2026-10-05)
+
+Driver/runtime parity advances on eight independent surfaces.  The typed plan
+executor now checks named/preprocessor inputs at CompCert's first-use boundary;
+ARM configurations expose source-shaped `-mthumb`/`-marm` dispatch and help;
+linker help and GNU/Diab `-Xassembler` forwarding match their OCaml paths; and
+`Driveraux.print_error` renders `MSG`/`CTX`/signed `POS` fragments purely.
+Command-line regexes now reproduce OCaml `Str` newline behavior for `.` and
+trailing `$`, while nested response-file expansion preserves source order.
+The float kernel proves real-free binary64/binary32 `mul2_add`.  The reference
+interpreter now has bounded C-string extraction, the complete source conversion
+parser with executable integer/string/pointer/`%g` formatting, symbol-only
+external-argument conversion, and a pure `printf` external runner that returns
+both emitted text and its syscall trace/result.  Exact `%a`/`%e`/`%f` rendering
+and the final IO/process-exit loop remain explicit follow-up work.  All owned
+files pass strict warning-as-error compilation and their focused builds; the
+rolling worker wave and the separate allocator/frontend/corpus edits continue
+outside this checkpoint.

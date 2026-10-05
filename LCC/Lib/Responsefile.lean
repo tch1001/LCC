@@ -109,7 +109,7 @@ private def expandAll (arguments : List String) : IO (Except Error (List String)
           else
             try
               let contents ← IO.FS.readFile (System.FilePath.mk filename)
-              let nested := (parseGNU contents).reverse.map
+              let nested := (parseGNU contents).map
                 (fun nestedArgument => (filename :: seen, nestedArgument))
               pending := nested ++ pending
             catch error =>

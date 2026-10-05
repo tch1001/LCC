@@ -177,10 +177,17 @@ private def compileRegex (text : String) : Option (Bool × regex_node) :=
   | _ => none
 
 private def atomMatches : regex_atom → Char → Bool
-  | .any, _ => true
+  | .any, actual => actual != '\n'
   | .literal wanted, actual => wanted == actual
   | .oneOf chars, actual => chars.any (· == actual)
   | .notOneOf chars, actual => !(chars.any (· == actual))
+
+/-- `Str` treats `$` as end-of-line: it also matches immediately before a
+    newline, even when more input follows that newline. -/
+private def atEndOfLine : List Char → Bool
+  | [] => true
+  | '\n' :: _ => true
+  | _ => false
 
 /- The backtracking is over tokens and input characters, so it is finite for
    the one-character atoms produced above.  The explicit fuel bounds the
@@ -220,7 +227,7 @@ private def regexpMatches (regexp text : String) : Bool :=
   | some (full, node) =>
       let input := text.toList
       let fuel := regexp.length * (input.length + 1) + 1
-      if full then (matchNodeFuel fuel node input).any List.isEmpty
+      if full then (matchNodeFuel fuel node input).any atEndOfLine
       else !(matchNodeFuel fuel node input).isEmpty
 
 def match_pattern (text : String) : pattern → Bool

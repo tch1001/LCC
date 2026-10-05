@@ -309,8 +309,21 @@ private def addToolchainOption (value : String) (s : State) : State :=
     inputOrder := .linker value :: .linker "-t" :: s.inputOrder }
 
 private def targetActions (config : Configuration.Config) : List (pattern × action State) :=
-  if config.gnuToolchain then []
-  else [(.Exact "-t", .String addToolchainOption)]
+  let processorActions :=
+    if config.arch == "arm" then
+      if config.model == "armv6" then
+        [(.Exact "-marm", .Ignore)]
+      else
+        [ (.Exact "-mthumb", .Set
+            (setBool (fun value flags => { flags with option_mthumb := value }) true))
+        , (.Exact "-marm", .Unset
+            (setBool (fun value flags => { flags with option_mthumb := value }) false)) ]
+    else
+      []
+  let toolchainActions :=
+    if config.gnuToolchain then []
+    else [(.Exact "-t", .String addToolchainOption)]
+  processorActions ++ toolchainActions
 
 private def inputActions : List (pattern × action State) :=
   [ (.Suffix ".c", .Self (pushInput .c))
@@ -628,6 +641,14 @@ def parseAndValidate (argv : List String)
     (state : State := {}) : Except CmdError State := do
   validate (← parse argv config state)
 
+def target_help (config : Configuration.Config := Configuration.defaultConfig) : String :=
+  if config.arch == "arm" && config.model != "armv6" then
+    "Target processor options:\n" ++
+    "  -mthumb        Use Thumb2 instruction encoding\n" ++
+    "  -marm          Use classic ARM instruction encoding\n"
+  else
+    ""
+
 def usage_string (config : Configuration.Config := Configuration.defaultConfig) : String :=
   CommonOptions.version_string tool_name ++
   "Usage: ccomp [options] <source files>\n" ++
@@ -639,6 +660,7 @@ def usage_string (config : Configuration.Config := Configuration.defaultConfig) 
   Frontend.prepro_help config ++
   CommonOptions.language_support_help ++
   DebugInit.debugging_help config.gnuToolchain ++
+  target_help config ++
   Assembler.assembler_help ++
   Linker.linker_help config ++
   CommonOptions.general_help ++
@@ -702,5 +724,18 @@ private def parsed : State :=
 #guard match parse ["ccomp", "-fno-sse", "unit.c"] with
   | .ok s => !s.common.flags.option_ffpu
   | .error _ => false
+#guard match parse ["ccomp", "-mthumb", "unit.c"]
+    { Configuration.defaultConfig with arch := "arm", model := "armv7" } with
+  | .ok s => s.common.flags.option_mthumb
+  | .error _ => false
+#guard match parse ["ccomp", "-mthumb", "-marm", "unit.c"]
+    { Configuration.defaultConfig with arch := "arm", model := "armv7" } with
+  | .ok s => !s.common.flags.option_mthumb
+  | .error _ => false
+#guard match parse ["ccomp", "-mthumb", "unit.c"] with
+  | .ok _ => false
+  | .error _ => true
+#guard (target_help
+  { Configuration.defaultConfig with arch := "arm", model := "armv7" }).contains "-mthumb"
 
 end LCC.Driver

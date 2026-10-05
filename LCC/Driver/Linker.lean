@@ -83,7 +83,8 @@ def linker (executable : String) (files : List String) (flags : Clflags := {})
 def gnu_linker_help : String :=
   "  -nodefaultlibs Do not use the standard system libraries when\n" ++
   "                 linking\n" ++
-  "  -nostdlib      Do not use the standard system startup files or libraries\n" ++
+  "  -nostdlib      Do not use the standard system startup files or\n" ++
+  "                 libraries when linking\n" ++
   "  -no-pie        Do not produce a position-independent executable\n" ++
   "  -pie           Produce a position-independent executable\n" ++
   "  -shared        Produce a shared library instead of an executable\n"
@@ -92,18 +93,38 @@ def linker_help (config : Configuration.Config := Configuration.defaultConfig) :
   "Linking options:\n" ++
   "  -l<lib>        Link library <lib>\n" ++
   "  -L<dir>        Add <dir> to search path for libraries\n" ++
-  "  -nostartfiles  Do not use the standard system startup files or libraries\n" ++
+  "  -nostartfiles  Do not use the standard system startup files when\n" ++
+  "                 linking\n" ++
   (if config.gnuToolchain then gnu_linker_help else "") ++
   "  -s             Remove all symbol table and relocation information from the\n" ++
   "                 executable\n" ++
   "  -static        Prevent linking with the shared libraries\n" ++
   "  -T <file>      Use <file> as linker command file\n" ++
-  "  -Wl,<opt>      Pass <opt> to the linker\n" ++
-  "  -WUl,<opt>     Pass <opt> to the gcc or dcc used for linking\n" ++
+  "  -Wl,<opt>      Pass option <opt> to the linker\n" ++
+  "  -WUl,<opt>     Pass option <opt> to the gcc or dcc used for linking\n" ++
   "  -Xlinker <opt> Pass <opt> as an option to the linker\n" ++
   "  -u <symb>      Pretend the symbol <symb> is undefined to force linking of\n" ++
   "                 library modules to define it.\n"
 
-#guard (linker_help {}).contains "-nostartfiles  Do not use the standard system startup files or libraries"
+private def commonLinkerHelpPrefix : String :=
+  "Linking options:\n" ++
+  "  -l<lib>        Link library <lib>\n" ++
+  "  -L<dir>        Add <dir> to search path for libraries\n" ++
+  "  -nostartfiles  Do not use the standard system startup files when\n" ++
+  "                 linking\n"
+
+private def commonLinkerHelpSuffix : String :=
+  "  -s             Remove all symbol table and relocation information from the\n" ++
+  "                 executable\n" ++
+  "  -static        Prevent linking with the shared libraries\n" ++
+  "  -T <file>      Use <file> as linker command file\n" ++
+  "  -Wl,<opt>      Pass option <opt> to the linker\n" ++
+  "  -WUl,<opt>     Pass option <opt> to the gcc or dcc used for linking\n" ++
+  "  -Xlinker <opt> Pass <opt> as an option to the linker\n" ++
+  "  -u <symb>      Pretend the symbol <symb> is undefined to force linking of\n" ++
+  "                 library modules to define it.\n"
+
+#guard linker_help {} == commonLinkerHelpPrefix ++ gnu_linker_help ++ commonLinkerHelpSuffix
+#guard linker_help { gnuToolchain := false } == commonLinkerHelpPrefix ++ commonLinkerHelpSuffix
 
 end LCC.Linker

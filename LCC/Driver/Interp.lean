@@ -121,10 +121,266 @@ def do_events (w : World) : Trace → Option World
       let w' ← do_event w event
       do_events w' events
 
+/-! ## Reading C strings from memory -/
+
+/-- Read a NUL-terminated byte string through an abstract byte loader.
+
+    This is the total counterpart of `Interp.ml`'s local recursive
+    `extract_string` worker.  `fuel` bounds the number of bytes inspected,
+    including the terminating NUL; exhaustion, an unreadable byte, or a
+    value outside the unsigned-byte range all return `none`.  Keeping the
+    loader abstract makes the termination boundary independently testable. -/
+def extract_string_with (fuel : Nat) (loadByte : Int → Option Nat)
+    (start : Int) : Option String :=
+  let rec loop : Nat → Int → List Char → Option String
+    | 0, _, _ => none
+    | fuel + 1, ofs, chars => do
+        let byte ← loadByte ofs
+        if byte = 0 then
+          some (String.ofList chars.reverse)
+        else if byte < 256 then
+          loop fuel (ofs + 1) (Char.ofNat byte :: chars)
+        else
+          none
+  loop fuel start []
+
+/-- `Interp.ml`'s `extract_string`, with an explicit byte bound so malformed
+    or unterminated memory cannot introduce partial recursion. -/
+def extract_string (fuel : Nat) (m : Mem) (blk : Block) (ofs : Ptrofs) :
+    Option String :=
+  extract_string_with fuel (fun pos => do
+    let value ← Mem.load .Mint8unsigned m blk pos
+    match value with
+    | .Vint byte => some byte.toNat
+    | _ => none) (POfs.unsigned ofs)
+
+/-! ## Pure `printf` formatting -/
+
+/-- One conversion recognized by `Interp.ml`'s `re_conversion`. -/
+structure PrintfConversion where
+  flags : List Char
+  width : Option Nat
+  precision : Option Nat
+  length : String
+  conversion : Char
+  deriving Repr, DecidableEq
+
+private def decimalOfChars (chars : List Char) : Nat :=
+  chars.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0
+
+private def isPrintfFlag (c : Char) : Bool :=
+  c == '-' || c == '+' || c == '0' || c == '#' || c == ' '
+
+private def isPrintfConversion (c : Char) : Bool :=
+  "aAcdeEfgGinopsuxX%".toList.contains c
+
+/-- Parse the characters after a percent sign using the same grammar as the
+    OCaml regular expression: flags, decimal width, optional precision,
+    optional C length modifier, then one ISO C99 conversion character. -/
+def parse_printf_conversion (chars : List Char) :
+    Option (PrintfConversion × List Char) :=
+  let (flags, afterFlags) := chars.span isPrintfFlag
+  let (widthChars, afterWidth) := afterFlags.span Char.isDigit
+  let width := if widthChars.isEmpty then none else some (decimalOfChars widthChars)
+  let (precision, afterPrecision) : Option Nat × List Char :=
+    match afterWidth with
+    | '.' :: rest =>
+        let (digits, rest') := rest.span Char.isDigit
+        (some (decimalOfChars digits), rest')
+    | _ => (none, afterWidth)
+  let (length, afterLength) : String × List Char :=
+    match afterPrecision with
+    | 'h' :: 'h' :: rest => ("hh", rest)
+    | 'l' :: 'l' :: rest => ("ll", rest)
+    | c :: rest =>
+        if "lhjztL".toList.contains c then (String.ofList [c], rest)
+        else ("", afterPrecision)
+    | [] => ("", [])
+  match afterLength with
+  | conversion :: rest =>
+      if isPrintfConversion conversion then
+        let spec : PrintfConversion :=
+          { flags := flags
+            width := width
+            precision := precision
+            length := length
+            conversion := conversion }
+        some (spec, rest)
+      else
+        none
+  | [] => none
+
+private def repeatChar (c : Char) (count : Nat) : String :=
+  String.ofList (List.replicate count c)
+
+private def upperHexDigit : Char → Char
+  | 'a' => 'A'
+  | 'b' => 'B'
+  | 'c' => 'C'
+  | 'd' => 'D'
+  | 'e' => 'E'
+  | 'f' => 'F'
+  | c => c
+
+private def unsignedDigits (base : Nat) (upper : Bool) (value : Nat) : String :=
+  let chars := Nat.toDigits base value
+  let chars := if chars.isEmpty then ['0'] else chars
+  String.ofList (if upper then chars.map upperHexDigit else chars)
+
+private def conversionDigits (spec : PrintfConversion) (base : Nat)
+    (upper : Bool) (value : Nat) : String :=
+  let raw := unsignedDigits base upper value
+  match spec.precision with
+  | some 0 => if value = 0 then "" else raw
+  | some precision => repeatChar '0' (precision - raw.length) ++ raw
+  | none => raw
+
+private def applyNumericWidth (spec : PrintfConversion) (sign leader digits : String) : String :=
+  let core := sign ++ leader ++ digits
+  let width := spec.width.getD 0
+  let padding := width - core.length
+  if spec.flags.contains '-' then
+    core ++ repeatChar ' ' padding
+  else if spec.flags.contains '0' && spec.precision.isNone then
+    sign ++ leader ++ repeatChar '0' padding ++ digits
+  else
+    repeatChar ' ' padding ++ core
+
+private def applyTextWidth (spec : PrintfConversion) (text : String) : String :=
+  let padding := spec.width.getD 0 - text.length
+  if spec.flags.contains '-' then text ++ repeatChar ' ' padding
+  else repeatChar ' ' padding ++ text
+
+private def formatSignedInteger (spec : PrintfConversion) (value : Int) : String :=
+  let negative := value < 0
+  let sign :=
+    if negative then "-"
+    else if spec.flags.contains '+' then "+"
+    else if spec.flags.contains ' ' then " "
+    else ""
+  applyNumericWidth spec sign "" (conversionDigits spec 10 false value.natAbs)
+
+private def formatUnsignedInteger (spec : PrintfConversion) (value : Nat) : String :=
+  let (base, upper) :=
+    match spec.conversion with
+    | 'o' => (8, false)
+    | 'x' => (16, false)
+    | 'X' => (16, true)
+    | _ => (10, false)
+  let leader :=
+    if !spec.flags.contains '#' || value = 0 then ""
+    else match spec.conversion with
+      | 'o' => "0"
+      | 'x' => "0x"
+      | 'X' => "0X"
+      | _ => ""
+  applyNumericWidth spec "" leader (conversionDigits spec base upper value)
+
+private def int32Length (length : String) : Bool :=
+  ["", "h", "hh", "l", "z", "t"].contains length
+
+private def int64Length (length : String) : Bool :=
+  ["ll", "j"].contains length
+
+/-- Format one `printf` argument.  Integer, character, string, pointer, `%g`,
+    and `%G` conversions are executable; unsupported float presentations keep
+    the source interpreter's visible `<unrecognized format>` diagnostic rather
+    than silently choosing a different decimal convention. -/
+def format_printf_value (maxStringBytes : Nat) (m : Mem)
+    (spec : PrintfConversion) (arg : Val) : String :=
+  match spec.conversion with
+  | 'd' | 'i' =>
+      match arg with
+      | .Vint value =>
+          if int32Length spec.length then formatSignedInteger spec (I32.signed value)
+          else "<unrecognized format>"
+      | .Vlong value =>
+          if int64Length spec.length then formatSignedInteger spec (I64.signed value)
+          else "<int argument expected>"
+      | _ => "<int argument expected>"
+  | 'u' | 'o' | 'x' | 'X' =>
+      match arg with
+      | .Vint value =>
+          if int32Length spec.length then formatUnsignedInteger spec value.toNat
+          else "<unrecognized format>"
+      | .Vlong value =>
+          if int64Length spec.length then formatUnsignedInteger spec value.toNat
+          else "<int argument expected>"
+      | _ => "<int argument expected>"
+  | 'c' =>
+      match arg with
+      | .Vint value =>
+          if int32Length spec.length then
+            applyTextWidth spec (String.ofList [Char.ofNat (value.toNat % 256)])
+          else "<unrecognized format>"
+      | _ => "<int argument expected>"
+  | 's' =>
+      if spec.length.isEmpty then
+        match arg with
+        | .Vptr blk ofs =>
+            match extract_string maxStringBytes m blk ofs with
+            | none => "<bad string>"
+            | some text =>
+                let text := match spec.precision with
+                  | none => text
+                  | some precision => String.ofList (text.toList.take precision)
+                applyTextWidth spec text
+        | _ => "<pointer argument expected>"
+      else
+        "<unrecognized format>"
+  | 'p' =>
+      if spec.length.isEmpty then
+        match arg with
+        | .Vptr blk ofs =>
+            applyTextWidth spec
+              ("<" ++ toString (Pos.toNat blk) ++ signedWithPlus (I64.signed ofs) ++ ">")
+        | .Vint value => formatUnsignedInteger { spec with conversion := 'x' } value.toNat
+        | _ => "<int or pointer argument expected>"
+      else
+        "<unrecognized format>"
+  | 'g' | 'G' =>
+      if spec.length.isEmpty || spec.length = "l" then
+        match arg with
+        | .Vfloat value =>
+            let precision := spec.precision.getD 6
+            let text := PrintAsmaux.FloatFormat.formatBinary precision value
+            let text := if spec.conversion = 'G' then
+              String.ofList (text.toList.map fun c =>
+                if c = 'e' then 'E' else if c = 'i' then 'I' else if c = 'n' then 'N' else c)
+              else text
+            applyTextWidth spec text
+        | _ => "<float argument expected>"
+      else
+        "<unrecognized format>"
+  | _ => "<unrecognized format>"
+
+/-- Pure `Interp.ml` `do_printf`: scan a format string, consume arguments,
+    and return the bytes that the eventual IO boundary should emit. -/
+def do_printf (maxStringBytes : Nat) (m : Mem) (format : String)
+    (args : List Val) : String :=
+  let rec scan : Nat → List Char → List Val → List String → String
+    | 0, remaining, _, pieces =>
+        String.intercalate "" (pieces.reverse) ++ String.ofList remaining
+    | _ + 1, [], _, pieces => String.intercalate "" pieces.reverse
+    | fuel + 1, '%' :: rest, values, pieces =>
+        match parse_printf_conversion rest with
+        | none => scan fuel rest values ("%" :: pieces)
+        | some (spec, rest') =>
+            if spec.conversion = '%' then
+              scan fuel rest' values ("%" :: pieces)
+            else match values with
+              | [] => scan fuel rest' [] ("<missing argument>" :: pieces)
+              | value :: values' =>
+                  scan fuel rest' values'
+                    (format_printf_value maxStringBytes m spec value :: pieces)
+    | fuel + 1, c :: rest, values, pieces =>
+        scan fuel rest values (String.ofList [c] :: pieces)
+  scan (format.toList.length + 1) format.toList args []
+
 /-! ## External-argument conversion -/
 
-/-- Convert a C value to an observable external-call argument. -/
-def convert_external_arg (ge : Csem.genv) (v : Val) (_ty : Ctypes.type) :
+private def convert_external_arg_with {Ty : Type}
+    (invertSymbol : Block → Option Ident) (v : Val) (_ty : Ty) :
     Option Eventval :=
   match v with
   | .Vint i => some (.EVint i)
@@ -132,8 +388,76 @@ def convert_external_arg (ge : Csem.genv) (v : Val) (_ty : Ctypes.type) :
   | .Vsingle f => some (.EVsingle f)
   | .Vlong n => some (.EVlong n)
   | .Vptr b ofs =>
-      (Genv.invert_symbol ge.genv_genv b).map (fun id => .EVptr_global id ofs)
+      (invertSymbol b).map (fun id => .EVptr_global id ofs)
   | .Vundef => none
+
+/-- Convert one C value through the symbol-only environment supplied to a
+    `Cexec.ExternalRunner`.  As in `Interp.ml`, the C type is intentionally
+    ignored: this adapter accepts pointers to static globals as well as the
+    public globals accepted by the semantic event converter. -/
+def convert_external_arg_senv {Ty : Type} (ge : Senv.T) (v : Val) (ty : Ty) :
+    Option Eventval :=
+  convert_external_arg_with ge.invert_symbol v ty
+
+def convert_external_args_senv {Ty : Type} (ge : Senv.T) :
+    List Val → List Ty → Option (List Eventval)
+  | [], [] => some []
+  | v :: vs, ty :: tys => do
+      let ev ← convert_external_arg_senv ge v ty
+      let evs ← convert_external_args_senv ge vs tys
+      some (ev :: evs)
+  | _, _ => none
+
+/-! ## Source-interpreter external functions -/
+
+/-- A pure external-call result keeps the text emitted by `printf` alongside
+    the semantic tuple consumed by `Cexec.ExternalRunner`. -/
+structure ExternalCallResult : Type where
+  output : String
+  world : World
+  trace : Trace
+  value : Val
+  memory : Mem
+
+/-- Pure implementation of `Interp.ml`'s `do_external_function`.
+
+    Only `printf` is intercepted, exactly as in the source interpreter.  The
+    returned `output` is for the IO driver; `trace`, `value`, and `memory`
+    provide the executable semantic result. -/
+def emulate_external_function (maxStringBytes : Nat) (id : String)
+    (sg : Signature) (ge : Senv.T) (w : World) (args : List Val) (m : Mem) :
+    Option ExternalCallResult :=
+  match id, args with
+  | "printf", .Vptr blk ofs :: rest => do
+      let format ← extract_string maxStringBytes m blk ofs
+      let output := do_printf maxStringBytes m format rest
+      let result := I32.repr (output.toList.length : Int)
+      let eventArgs ← convert_external_args_senv ge args sg.sig_args
+      some
+        { output := output
+          world := w
+          trace := [.Event_syscall id eventArgs (.EVint result)]
+          value := .Vint result
+          memory := m }
+  | _, _ => none
+
+/-- Semantic projection of `emulate_external_function`, ready to pass to
+    `Cexec.do_step`.  An IO-level interpreter should call the pure emulator
+    when it also needs to emit `ExternalCallResult.output`. -/
+def do_external_function (maxStringBytes : Nat) : Cexec.ExternalRunner :=
+  fun id sg ge w args m => do
+    let result ← emulate_external_function maxStringBytes id sg ge w args m
+    some (result.world, result.trace, result.value, result.memory)
+
+/-- CompCert's source interpreter does not emulate inline assembly. -/
+def do_inline_assembly : Cexec.ExternalRunner :=
+  fun _ _ _ _ _ _ => none
+
+/-- Full-global-environment convenience wrapper retained for callers that
+    prepare execution through `Csem.genv`. -/
+def convert_external_arg (ge : Csem.genv) (v : Val) (ty : Ctypes.type) :
+    Option Eventval :=
+  convert_external_arg_senv (Genv.to_senv ge.genv_genv) v ty
 
 def convert_external_args (ge : Csem.genv) :
     List Val → List Ctypes.type → Option (List Eventval)
@@ -379,6 +703,28 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
 #guard print_event (fun _ => "main")
     (.Event_vload .Mint8unsigned (.xH) (POfs.repr (-1)) (.EVint (I32.repr 0))) ==
       "volatile load int8u[&main-1] -> 0"
+#guard extract_string_with 3 (fun ofs =>
+    if ofs = 10 then some 'H'.toNat
+    else if ofs = 11 then some 'i'.toNat
+    else if ofs = 12 then some 0
+    else none) 10 == some "Hi"
+#guard extract_string_with 2 (fun ofs =>
+    if ofs = 10 then some 'H'.toNat
+    else if ofs = 11 then some 'i'.toNat
+    else if ofs = 12 then some 0
+    else none) 10 == none
+#guard extract_string_with 2 (fun ofs => if ofs = 0 then some 256 else some 0) 0 == none
+#guard match parse_printf_conversion "08llx!".toList with
+  | some (spec, ['!']) =>
+      spec.flags = ['0'] && spec.width = some 8 && spec.precision = none &&
+        spec.length = "ll" && spec.conversion = 'x'
+  | _ => false
+#guard do_printf 8 Mem.empty "%+05d %#x %% %c"
+    [.Vint (I32.repr 7), .Vint (I32.repr 42), .Vint (I32.repr 65)] ==
+      "+0007 0x2a % A"
+#guard do_printf 8 Mem.empty "%08X" [.Vint (I32.repr 42)] == "0000002A"
+#guard do_printf 8 Mem.empty "%d:%d" [.Vint (I32.repr 1)] ==
+  "1:<missing argument>"
 #guard (convert_external_args
     ({ genv_genv := Genv.empty_genv [],
        genv_cenv := PTree.empty Ctypes.composite } : Csem.genv)

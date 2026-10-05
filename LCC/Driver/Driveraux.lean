@@ -7,6 +7,8 @@
   process/file globals are represented by explicit arguments and `IO` actions.
 -/
 import LCC.Driver.Clflags
+import LCC.Common.Errors
+import LCC.Lib.Camlcoq
 import LCC.Lib.Responsefile
 
 namespace LCC.Driveraux
@@ -153,6 +155,23 @@ def output_filename (flags : Clflags) (final : Bool) (sourceFile suffix : String
 /-- CompCert `Driveraux.output_filename_default`. -/
 def output_filename_default (flags : Clflags) (defaultFile : String) : String :=
   flags.option_o.getD defaultFile
+
+/-! ## Error-message rendering -/
+
+private def errorFragment (externAtom : Pos → String) : Errcode → String
+  | .MSG text => text
+  | .CTX id => externAtom id
+  | .POS id => toString (I32.signed (Camlcoq.P.toInt32 id))
+
+/-- Pure counterpart of CompCert `Driveraux.print_error`.  The atom-name
+    lookup hidden in OCaml's global `Camlcoq` table is an explicit argument;
+    message fragments are concatenated without separators or a newline. -/
+def print_error (externAtom : Pos → String) (message : Errmsg) : String :=
+  String.join (message.map (errorFragment externAtom))
+
+#guard print_error (fun id => "$" ++ toString id.toNat)
+    [.MSG "At ", .CTX (Pos.ofNat 7), .MSG ", PC ", .POS (Pos.ofNat 2147483648)] ==
+  "At $7, PC -2147483648"
 
 /-! ## Deferred linker actions -/
 

@@ -106,6 +106,7 @@ private def lookupOutput (artifact : Artifact) : RuntimeState → Option FileArt
 private def runtimeError {α : Type} (message : String) : IO α :=
   throw (IO.userError message)
 
+/-- Resolve a file input, checking an external named path at its first use. -/
 private def resolveInput (artifact : Artifact) (state : RuntimeState) : IO FileArtifact :=
   match artifact with
   | .stdout => runtimeError "stdout cannot be consumed as a file artifact"
@@ -116,7 +117,9 @@ private def resolveInput (artifact : Artifact) (state : RuntimeState) : IO FileA
   | .named path =>
       match lookupOutput artifact state with
       | some file => pure file
-      | none => pure (fileArtifact artifact path)
+      | none => do
+          Driveraux.ensure_inputfile_exists path
+          pure (fileArtifact artifact path)
 
 private structure PreparedOutput : Type where
   output : FileArtifact
@@ -183,6 +186,7 @@ private def executeAction (executor : PlanExecutor) (action : PlanAction)
     (state : RuntimeState) : IO RuntimeState :=
   match action with
   | .preprocess source output => do
+      Driveraux.ensure_inputfile_exists source
       let (resolved, next) ← preparePreprocessOutput output state
       runWithPreparedOutput next (executor.preprocess source resolved)
   | .compileC source preprocessed output => do
@@ -219,7 +223,9 @@ private def executeActions (executor : PlanExecutor) : List PlanAction → Runti
 
     Temporary outputs are allocated on first production and removed after the
     whole plan succeeds (or when an action fails). Named inputs may refer to
-    files supplied from outside the plan; temporary inputs may not. -/
+    files supplied from outside the plan; temporary inputs may not. External
+    inputs are checked before the corresponding callback and output allocation,
+    matching CompCert's source-action boundary. -/
 def execute_plan (executor : PlanExecutor) (plan : CompilationPlan) : IO Unit := do
   if !actions_are_well_ordered plan.actions then
     runtimeError "compilation plan contains an invalid action order or artifact flow"
