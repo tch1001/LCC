@@ -48,9 +48,12 @@ private def attrText : attributes → String
 
 private def locationText (cfg : Config) (l : location) : String :=
   if cfg.printLineNumbers && l.2 >= 0 then
-    "# " ++ toString l.2 ++ " \"" ++ l.1 ++ "\" "
+    "# " ++ toString l.2 ++ " \"" ++ l.1 ++ "\"\n"
   else
     ""
+
+private def indentation (n : Nat) : String :=
+  String.ofList (List.replicate n ' ')
 
 /-- Print an identifier using the selected Cprint debugging mode. -/
 def printIdent (cfg : Config) (i : ident) : String :=
@@ -156,7 +159,9 @@ def dclFuel : Nat → Config → Bool → typ → String → String
   | _ + 1, _, _, .TFloat k a, n => nameOfFkind k ++ attrText a ++ n
   | fuel + 1, cfg, ppIndication, .TPtr t a, n =>
       let n' := match t with
-        | .TFun .. | .TArray .. => " ( *" ++ attrText a ++ n ++ ")"
+        -- `cparser/Cprint.ml:143` is `fprintf pp " (*%a%t)"` — no space between
+        -- the parenthesis and the star.
+        | .TFun .. | .TArray .. => " (*" ++ attrText a ++ n ++ ")"
         | _ => " *" ++ attrText a ++ n
       dclFuel fuel cfg ppIndication t n'
   | fuel + 1, cfg, ppIndication, .TArray t size a, n =>
@@ -324,10 +329,12 @@ mutual
   def printInitFuel : Nat → Config → init → String
     | 0, _, _ => ""
     | fuel + 1, cfg, .Init_single e => printExpFuel fuel cfg 2 e
+    -- `cparser/Cprint.ml:355,359` print `"%a,@ "` for *every* element, so the
+    -- comma and the break follow the last one too: `{1, 2, 3, }`.
     | fuel + 1, cfg, .Init_array il =>
-        "{" ++ joinSep ", " (il.map (printInitFuel fuel cfg)) ++ "}"
+        "{" ++ String.join (il.map (fun i => printInitFuel fuel cfg i ++ ", ")) ++ "}"
     | fuel + 1, cfg, .Init_struct _ il =>
-        "{" ++ joinSep ", " (il.map (fun p => printInitFuel fuel cfg p.2)) ++ "}"
+        "{" ++ String.join (il.map (fun p => printInitFuel fuel cfg p.2 ++ ", ")) ++ "}"
     | fuel + 1, cfg, .Init_union _ f i =>
         "{." ++ f.fld_name ++ " = " ++ printInitFuel fuel cfg i ++ "}"
 
@@ -396,41 +403,51 @@ private def isSkip (s : stmt) : Bool :=
   | .Sskip => true
   | _ => false
 
+private def logicalNot (e : exp) : exp :=
+  .mk (.EUnop .Olognot e) (.TInt .IInt [])
+
 mutual
 
-  /-- Print a C statement, including its optional source-location prefix. -/
-  def printStmtFuel : Nat → Config → stmt → String
-    | 0, _, _ => ""
-    | fuel + 1, cfg, s =>
+  private def printStmtAtFuel : Nat → Config → Nat → stmt → String
+    | 0, _, _, _ => ""
+    | fuel + 1, cfg, column, s =>
+    let margin := indentation column
     let locPrefix := locationText cfg s.sloc
     let body := match s.sdesc with
       | .Sskip => "/*skip*/;"
       | .Sdo e => print_expr cfg e ++ ";"
-      | .Sseq s1 s2 => printStmtFuel fuel cfg s1 ++ " " ++ printStmtFuel fuel cfg s2
+      | .Sseq s1 s2 =>
+          ((printStmtAtFuel fuel cfg column s1).drop column).toString ++ "\n" ++
+            printStmtAtFuel fuel cfg column s2
       | .Sif e s1 s2 =>
           if isSkip s2 then
-            "if (" ++ print_expr cfg e ++ ") { " ++ printStmtBlockFuel fuel cfg s1 ++ " }"
+            "if (" ++ print_expr cfg e ++ ") {\n" ++
+              printStmtBlockAtFuel fuel cfg (column + 2) s1 ++ "\n" ++ margin ++ "}"
           else if isSkip s1 then
-            "if (!" ++ print_expr cfg e ++ ") { " ++ printStmtBlockFuel fuel cfg s2 ++ " }"
+            "if (" ++ print_expr cfg (logicalNot e) ++ ") {\n" ++
+              printStmtBlockAtFuel fuel cfg (column + 2) s2 ++ "\n" ++ margin ++ "}"
           else
-            "if (" ++ print_expr cfg e ++ ") { " ++ printStmtBlockFuel fuel cfg s1 ++
-              " } else { " ++ printStmtBlockFuel fuel cfg s2 ++ " }"
-      | .Swhile e s1 => "while (" ++ print_expr cfg e ++ ") { " ++
-          printStmtBlockFuel fuel cfg s1 ++ " }"
-      | .Sdowhile s1 e => "do { " ++ printStmtBlockFuel fuel cfg s1 ++ " } while(" ++
-          print_expr cfg e ++ ");"
+            "if (" ++ print_expr cfg e ++ ") {\n" ++
+              printStmtBlockAtFuel fuel cfg (column + 2) s1 ++ "\n" ++ margin ++
+              "} else {\n" ++ printStmtBlockAtFuel fuel cfg (column + 2) s2 ++
+              "\n" ++ margin ++ "}"
+      | .Swhile e s1 => "while (" ++ print_expr cfg e ++ ") {\n" ++
+          printStmtBlockAtFuel fuel cfg (column + 2) s1 ++ "\n" ++ margin ++ "}"
+      | .Sdowhile s1 e => "do {\n" ++ printStmtBlockAtFuel fuel cfg (column + 2) s1 ++
+          "\n" ++ margin ++ "} while(" ++ print_expr cfg e ++ ");"
       | .Sfor e1 e2 e3 s1 => "for (" ++ printOptExpFuel fuel cfg e1 ++ "; " ++
-          print_expr cfg e2 ++ "; " ++ printOptExpFuel fuel cfg e3 ++ ") { " ++
-          printStmtBlockFuel fuel cfg s1 ++ " }"
+          print_expr cfg e2 ++ "; " ++ printOptExpFuel fuel cfg e3 ++ ") {\n" ++
+          printStmtBlockAtFuel fuel cfg (column + 2) s1 ++ "\n" ++ margin ++ "}"
       | .Sbreak => "break;"
       | .Scontinue => "continue;"
-      | .Sswitch e s1 => "switch (" ++ print_expr cfg e ++ ") { " ++
-          printStmtBlockFuel fuel cfg s1 ++ " }"
-      | .Slabeled l s1 => labelText cfg l ++ ": " ++ printStmtFuel fuel cfg s1
+      | .Sswitch e s1 => "switch (" ++ print_expr cfg e ++ ") {\n" ++
+          printStmtBlockAtFuel fuel cfg (column + 2) s1 ++ "\n" ++ margin ++ "}"
+      | .Slabeled l s1 => labelText cfg l ++ ":\n" ++ printStmtAtFuel fuel cfg column s1
       | .Sgoto l => "goto " ++ l ++ ";"
       | .Sreturn none => "return;"
       | .Sreturn (some e) => "return " ++ print_expr cfg e ++ ";"
-      | .Sblock _ => "{ " ++ printStmtBlockFuel fuel cfg s ++ " }"
+      | .Sblock _ => "{\n" ++ printStmtBlockAtFuel fuel cfg (column + 2) s ++
+          "\n" ++ margin ++ "}"
       | .Sdecl d => full_decl cfg d
       | .Sasm a txt outputs inputs flags =>
           "asm" ++ attrText a ++ "(" ++ constWithConfig cfg (.CStr txt) ++
@@ -438,17 +455,17 @@ mutual
              else " :" ++ asmOperands cfg outputs ++ " :" ++
                asmOperands cfg inputs ++ (if flags.isEmpty then ")" else
                  " : " ++ asmFlags flags ++ ")")) ++ ";"
-    locPrefix ++ body
+    margin ++ locPrefix ++ (if locPrefix.isEmpty then "" else margin) ++ body
 
-  def printStmtBlockFuel : Nat → Config → stmt → String
-    | 0, _, _ => ""
-    | fuel + 1, cfg, s =>
+  private def printStmtBlockAtFuel : Nat → Config → Nat → stmt → String
+    | 0, _, _, _ => ""
+    | fuel + 1, cfg, column, s =>
     match s.sdesc with
     | .Sblock [] => ""
     | .Sblock (x :: xs) =>
-        xs.foldl (fun acc y => acc ++ " " ++ printStmtFuel fuel cfg y)
-          (printStmtFuel fuel cfg x)
-    | _ => printStmtFuel fuel cfg s
+        xs.foldl (fun acc y => acc ++ "\n" ++ printStmtAtFuel fuel cfg column y)
+          (printStmtAtFuel fuel cfg column x)
+    | _ => printStmtAtFuel fuel cfg column s
 
   def printOptExpFuel : Nat → Config → stmt → String
     | 0, _, _ => ""
@@ -457,9 +474,16 @@ mutual
     | .Sskip => "/*nothing*/"
     | _ => match expOfStmt s with
       | some e => print_expr cfg e
-      | none => "{ " ++ printStmtFuel fuel cfg s ++ " }"
+      | none => "({ " ++ printStmtAtFuel fuel cfg 0 s ++ " })"
 
 end
+
+/-- Print a C statement with the source formatter's forced vertical breaks. -/
+def printStmtFuel (fuel : Nat) (cfg : Config) (s : stmt) : String :=
+  printStmtAtFuel fuel cfg 0 s
+
+def printStmtBlockFuel (fuel : Nat) (cfg : Config) (s : stmt) : String :=
+  printStmtBlockAtFuel fuel cfg 0 s
 
 def printStmt (cfg : Config) (s : stmt) : String :=
   printStmtFuel 10000 cfg s
@@ -472,10 +496,12 @@ def printOptExp (cfg : Config) (s : stmt) : String :=
 
 /-- Print a function definition. -/
 def fundef (cfg : Config) (f : fundef) : String :=
-  (if f.fd_inline then "inline " else "") ++ storageText f.fd_storage ++
-    simple_decl cfg (f.fd_name, .TFun f.fd_ret (some f.fd_params) f.fd_vararg f.fd_attrib) ++
-    " { " ++ joinSep " " (f.fd_locals.map (full_decl cfg)) ++
-    (if f.fd_locals.isEmpty then "" else " ") ++ printStmtBlock cfg f.fd_body ++ " }"
+  let header := (if f.fd_inline then "inline " else "") ++ storageText f.fd_storage ++
+    simple_decl cfg (f.fd_name, .TFun f.fd_ret (some f.fd_params) f.fd_vararg f.fd_attrib)
+  let locals := f.fd_locals.map (fun d => indentation 2 ++ full_decl cfg d)
+  let body := printStmtBlockAtFuel 10000 cfg 2 f.fd_body
+  let contents := locals ++ if body.isEmpty then [] else [body]
+  header ++ "\n{\n" ++ joinSep "\n" contents ++ "\n}"
 
 /-- Print a struct/union field declaration. -/
 def field (cfg : Config) (f : field) : String :=
@@ -494,20 +520,79 @@ def globdecl (cfg : Config) (g : globdecl) : String :=
       (match su with | .Struct => "struct" | .Union => "union") ++ attrText a ++
         " " ++ printIdent cfg i ++ ";"
   | .Gcompositedef su i a fs =>
+      let fields := fs.map (fun f => indentation 2 ++ field cfg f)
       (match su with | .Struct => "struct" | .Union => "union") ++ attrText a ++
-        " " ++ printIdent cfg i ++ " { " ++ joinSep " " (fs.map (field cfg)) ++ " };"
+        " " ++ printIdent cfg i ++ " {\n" ++ joinSep "\n" fields ++
+        (if fields.isEmpty then "};" else "\n};")
   | .Gtypedef i t => "typedef " ++ simple_decl cfg (i, t) ++ ";"
   | .Genumdef i a items =>
-      "enum" ++ attrText a ++ " " ++ printIdent cfg i ++ " { " ++
-        joinSep ", " (items.map (fun item =>
-          printIdent cfg item.1 ++ match item.2.2 with
+      -- `cparser/Cprint.ml:556` prints `","` after *every* enumerator,
+      -- the last one included.
+      let values := items.map (fun item => indentation 2 ++
+          printIdent cfg item.1 ++ (match item.2.2 with
           | none => ""
-          | some e => " = " ++ print_expr cfg e)) ++ " };"
+          | some e => " = " ++ print_expr cfg e) ++ ",")
+      "enum" ++ attrText a ++ " " ++ printIdent cfg i ++ " {\n" ++
+        joinSep "\n" values ++ (if values.isEmpty then "};" else "\n};")
   | .Gpragma s => "#pragma " ++ s
 
 /-- Print a complete C intermediate-language program. -/
 def printProgram (cfg : Config) (p : program) : String :=
-  joinSep "\n" (p.map (globdecl cfg)) ++ if p.isEmpty then "" else "\n"
+  joinSep "\n\n" (p.map (globdecl cfg)) ++ if p.isEmpty then "\n" else "\n\n\n"
+
+private def guardLoc : location := ("", -1)
+private def guardInt : typ := .TInt .IInt []
+private def guardIdent (name : String) : ident := { name, stamp := 0 }
+private def guardVar (name : String) : exp := .mk (.EVar (guardIdent name)) guardInt
+private def guardConst (value : Int) : exp :=
+  .mk (.EConst (.CInt value .IInt "")) guardInt
+private def guardBinary (op : binary_operator) (left right : exp) : exp :=
+  .mk (.EBinop op left right guardInt) guardInt
+private def guardStmt (description : stmt_desc) : stmt := .mk description guardLoc
+
+private def guardLayoutStmt : stmt :=
+  let x := guardVar "x"
+  let less := guardBinary .Olt x (guardVar "y")
+  let assign := guardBinary .Oassign x (guardConst 1)
+  let increment := exp.mk (.EUnop .Opostincr x) guardInt
+  guardStmt (.Sif less (guardStmt .Sskip) (guardStmt (.Sblock [
+    guardStmt (.Sdo assign),
+    guardStmt (.Swhile less (guardStmt (.Sblock [guardStmt (.Sdo increment)])))
+  ])))
+
+#guard printStmt defaultConfig guardLayoutStmt =
+  "if (!(x < y)) {\n  x = 1;\n  while (x < y) {\n    x++;\n  }\n}"
+#guard printOptExp defaultConfig (guardStmt .Sbreak) = "({ break; })"
+
+private def guardFunction : LCC.C.fundef :=
+  { fd_storage := .Storage_default
+    fd_inline := false
+    fd_name := guardIdent "f"
+    fd_attrib := []
+    fd_ret := guardInt
+    fd_params := []
+    fd_vararg := false
+    fd_locals := [.mk .Storage_default (guardIdent "x") guardInt none]
+    fd_body := guardStmt (.Sblock [
+      guardStmt (.Sdo (guardBinary .Oassign (guardVar "x") (guardConst 1))),
+      guardStmt (.Sreturn (some (guardVar "x")))
+    ]) }
+
+#guard fundef defaultConfig guardFunction =
+  "int f(void)\n{\n  int x;\n  x = 1;\n  return x;\n}"
+
+private def guardComposite : LCC.C.globdecl :=
+  { gdesc := .Gcompositedef .Struct (guardIdent "S") [] [
+      { fld_name := "a", fld_typ := guardInt, fld_bitfield := none, fld_anonymous := false },
+      { fld_name := "b", fld_typ := guardInt, fld_bitfield := some 3, fld_anonymous := false }
+    ]
+    gloc := guardLoc }
+
+#guard globdecl defaultConfig guardComposite =
+  "struct S {\n  int a;\n  int b : 3;\n};"
+#guard printProgram defaultConfig [guardComposite] =
+  "struct S {\n  int a;\n  int b : 3;\n};\n\n\n"
+#guard printProgram defaultConfig [] = "\n"
 
 /-! Source-compatible spellings from `Cprint.mli`.  They are kept below the
     implementation so names such as `typ` and `program` do not shadow the

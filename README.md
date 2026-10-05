@@ -18,10 +18,11 @@ program is an acceptable behavior of the C source.
 
 ## Status
 
-Over 280,000 lines of Lean (47k of them the generated parser tables) and
-more than 8,000 theorem/lemma declarations, with **zero `sorry`, zero
-custom axioms, zero `native_decide`/`bv_decide`**. The repository builds as a
-single root, and the existing compiler-correctness chain and Flocq real-number
+Over 330,000 lines of Lean (47k of them the generated parser tables) and
+more than 6,000 theorem/lemma declarations, with **zero `sorry`, zero
+custom axioms, zero `native_decide`/`bv_decide`**. The library root and
+executable targets are checked at integration checkpoints; see `PROGRESS.md`
+for the current wave's build state. The compiler-correctness chain and Flocq real-number
 theory are present. The root also exposes the completed pure Export
 serializers, Clight normalizer, and IO-free driver-planning API; this is
 import-level API exposure, not executable `clightgen` integration. The full

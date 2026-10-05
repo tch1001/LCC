@@ -45,6 +45,18 @@ def information (state : DebugInformation.State) (naming : Naming) :
     atom_name := naming.atomName
     is_symbol_printed := fun name => DebugInformation.is_symbol_printed state name }
 
+/-- Bind the Diab source-file numbering callback to the collector table.
+
+    In CompCert, `Dwarfgen.diab_file_loc` reads
+    `DebugInformation.diab_file_loc` directly.  The remaining target services
+    stay explicit, but file numbers must come from the same state snapshot as
+    definitions, scopes, and address translations. -/
+def targetWithState (state : DebugInformation.State) (target : Dwarfgen.Target) :
+    Dwarfgen.Target :=
+  { target with
+    diab_file_number := fun sectionName fileName =>
+      DebugInformation.diab_file_loc state sectionName fileName }
+
 /-! A direct state-to-generator runner keeps the generator's explicit error
     result and counter state visible to callers. -/
 
@@ -53,7 +65,8 @@ def runDiab (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
     (variableSection : String) :
     Except String (DwarfTypes.debug_entries × Dwarfgen.State) :=
   Dwarfgen.run
-    (Dwarfgen.gen_diab_debug_info config target (information state naming)
+    (Dwarfgen.gen_diab_debug_info config (targetWithState state target)
+      (information state naming)
       naming.sectionOfAtom variableSection)
 
 def runGnu (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
@@ -67,6 +80,34 @@ def runGnu (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
 #guard (information DebugInformation.initial_state
   { sectionOfAtom := fun _ => ""
     atomName := fun _ => "" }).file_name == ""
+
+private def guardTarget : Dwarfgen.Target :=
+  { file_loc := fun _ => none
+    diab_file_number := fun _ _ => some 99
+    gnu_file_loc := fun _ => none
+    string_entry := DwarfTypes.string_const.Simple_string }
+
+#guard
+  let state : DebugInformation.State :=
+    { DebugInformation.initial_state with
+      file_numbers := [((".text", "main.c"), 7)] }
+  let target := targetWithState state guardTarget
+  target.diab_file_number ".text" "main.c" == some 7 &&
+    target.diab_file_number ".text" "missing.c" == none
+
+#guard
+  let state : DebugInformation.State :=
+    { DebugInformation.initial_state with
+      label_translation := [((Pos.xH, Pos.xH), 113)]
+      scope_ranges :=
+        [(5, [{ start_addr := some Pos.xH, end_addr := some Pos.xH }])] }
+  let info := information state
+    { sectionOfAtom := fun _ => ".text"
+      atomName := fun _ => "main" }
+  info.translate_label Pos.xH Pos.xH == some 113 &&
+    ((info.get_scope_ranges 5).bind List.head?).map
+      (fun range => (range.start_addr, range.end_addr)) ==
+        some (some Pos.xH, some Pos.xH)
 
 end DebugInformationAdapter
 end Debug

@@ -38,12 +38,12 @@ private def emit_constants (literalSection : Sections.SectionName) : PM Unit := 
     TargetPrinter.print_align 8
     for (n, lbl) in st.literal64_labels.reverse do
       let (hi, lo) := splitlong n
-      emit s!"{TargetPrinter.label lbl}:\t.long\t0x{hex64 hi}, 0x{hex64 lo}\n"
+      emit s!"{← TargetPrinter.configured_label lbl}:\t.long\t0x{hex64 hi}, 0x{hex64 lo}\n"
   if !st.literal32_labels.isEmpty then
     TargetPrinter.«section» (Sections.with_size 4 literalSection)
     TargetPrinter.print_align 4
     for (n, lbl) in st.literal32_labels.reverse do
-      emit s!"{TargetPrinter.label lbl}:\t.long\t0x{hex32 n}\n"
+      emit s!"{← TargetPrinter.configured_label lbl}:\t.long\t0x{hex32 n}\n"
   reset_literals
 
 private def print_location (loc : Option (String × Nat)) : PM Unit := do
@@ -80,7 +80,7 @@ private def print_function (name : Ident) (fn : Asm.function) : PM Unit := do
     else
       pure (none, none)
   match start with
-  | some label => emit s!"{TargetPrinter.label label}:\n"
+  | some label => emit s!"{← TargetPrinter.configured_label label}:\n"
   | none => pure ()
   emit s!"{← TargetPrinter.symbol name}:\n"
   print_location ((← getCfg).atom_location name)
@@ -88,7 +88,7 @@ private def print_function (name : Ident) (fn : Asm.function) : PM Unit := do
   TargetPrinter.print_instructions fn
   cfi_endproc
   match finish with
-  | some label => emit s!"{TargetPrinter.label label}:\n"
+  | some label => emit s!"{← TargetPrinter.configured_label label}:\n"
   | none => pure ()
   TargetPrinter.print_fun_info name
   emit_constants literalSection
@@ -102,10 +102,10 @@ private def print_init_with (symbol : Ident → PM String) : InitData → PM Uni
       let (hi, lo) := splitlong n
       emit s!"\t.long\t0x{hex64 hi}, 0x{hex64 lo}\n"
   | .Init_float32 n =>
-      emit s!"\t.long\t0x{hex32 (Float32'.to_bits n)} {TargetPrinter.comment} {single_g18 n}\n"
+      do emit s!"\t.long\t0x{hex32 (Float32'.to_bits n)} {← TargetPrinter.configured_comment} {single_g18 n}\n"
   | .Init_float64 n =>
       let (hi, lo) := splitlong (Float.to_bits n)
-      emit s!"\t.long\t0x{hex64 hi}, 0x{hex64 lo} {TargetPrinter.comment} {float_g18 n}\n"
+      do emit s!"\t.long\t0x{hex64 hi}, 0x{hex64 lo} {← TargetPrinter.configured_comment} {float_g18 n}\n"
   | .Init_space n =>
       if n > 0 then emit s!"\t.space\t{n}\n" else pure ()
   | .Init_addrof symb ofs => do
@@ -239,7 +239,7 @@ private def print_ais_annotations : PM Unit := do
         match part with
         | .Label lbl =>
             emit s!"\t.byte 7,{if Archi.ptr64 then 8 else 4}\n"
-            emit s!"\t{TargetPrinter.address} {TargetPrinter.label lbl}\n"
+            emit s!"\t{TargetPrinter.address} {← TargetPrinter.configured_label lbl}\n"
         | .Symbol symb =>
             emit s!"\t.byte 7,{if Archi.ptr64 then 8 else 4}\n"
             emit s!"\t{TargetPrinter.address} {← TargetPrinter.symbol symb}\n"
@@ -250,6 +250,34 @@ private def print_ais_annotations : PM Unit := do
 /-- Optional hook for the DWARF generator, kept outside this pure printer. -/
 abbrev DebugHook := PM Unit
 
+/-- Source-shaped debug-generation hook.  The OCaml `print_program` passes
+    `Debug.generate_debug_info` both its local `atom_to_s` callback and the
+    target spelling of `Section_text`; this hook makes those two arguments
+    explicit without changing the existing already-generated `DebugHook`
+    boundary. -/
+abbrev DebugGenerationHook := (Ident → String) → String → PM Unit
+
+/-- The two target-sensitive arguments supplied to
+    `Debug.generate_debug_info` by `PrintAsm.print_program`.
+
+    `Config` stores the function triple and variable singleton views of
+    `C2C.atom_sections` separately.  A configured function text section takes
+    precedence, then a configured variable section, and an atom absent from
+    both views uses `Section_text`, matching the source's empty-list case. -/
+private def debug_generation_arguments : PM ((Ident → String) × String) := do
+  let cfg ← getCfg
+  let target ← TargetPrinter.configured_system
+  let renderSection := target.name_of_section cfg.option_fcommon
+  let atomToSection := fun name =>
+    let selectedSection :=
+      match cfg.fun_sections name with
+      | some (text, _, _) => text
+      | none => cfg.var_section name |>.getD .Section_text
+    match selectedSection with
+    | .Section_user sectionName _ _ => sectionName
+    | selectedSection => renderSection selectedSection
+  return (atomToSection, renderSection .Section_text)
+
 /-- Emit the source files collected by CompCert's debug implementation.
     `Target.print_epilogue_core` deliberately leaves the final `.text` switch
     to this boundary so the `.file` directives occur in the same position as
@@ -258,12 +286,13 @@ private def print_gnu_files (files : List String) : PM Unit := do
   for file in files do
     let _ ← print_file file
 
-/-- Render an assembly program with an optional debug-emission hook and the
-    source files known to the GNU debug collector. -/
-def print_program_with_files (files : List String) (debugHook : Option DebugHook)
+/-- Render an assembly program with the source files known to the GNU debug
+    collector and an optional source-shaped debug-generation hook. -/
+def print_program_with_debug_generation (files : List String)
+    (debugHook : Option DebugGenerationHook)
     (p : Asm.program) : PM Unit := do
   reset_filenames
-  print_version_and_options TargetPrinter.comment
+  print_version_and_options (← TargetPrinter.configured_comment)
   TargetPrinter.print_prologue
   for entry in p.prog_defs do print_globdef entry
   TargetPrinter.print_epilogue_core
@@ -274,9 +303,18 @@ def print_program_with_files (files : List String) (debugHook : Option DebugHook
   print_nonexec_stack_note
   if (← getCfg).option_g then
     match debugHook with
-    | some hook => hook
+    | some hook =>
+        let (atomToSection, textSection) ← debug_generation_arguments
+        hook atomToSection textSection
     | none => pure ()
   close_filenames
+
+/-- Render an assembly program with an optional already-generated debug hook
+    and the source files known to the GNU debug collector. -/
+def print_program_with_files (files : List String) (debugHook : Option DebugHook)
+    (p : Asm.program) : PM Unit :=
+  let generationHook := debugHook.map fun hook _ _ => hook
+  print_program_with_debug_generation files generationHook p
 
 /-- Render an assembly program using an optional debug-emission hook. -/
 def print_program_with (debugHook : Option DebugHook) (p : Asm.program) : PM Unit :=
@@ -288,7 +326,7 @@ body, exactly where `PrintAsm.print_program` emits DWARF. -/
 private def print_program_with_metadata (debugHook : Option DebugHook) (p : Asm.program) :
     TracePM Unit := do
   liftPM reset_filenames
-  liftPM (print_version_and_options TargetPrinter.comment)
+  liftPM (TargetPrinter.configured_comment >>= print_version_and_options)
   liftPM TargetPrinter.print_prologue
   for entry in p.prog_defs do trace_globdef entry
   liftPM TargetPrinter.print_epilogue
@@ -344,6 +382,14 @@ def renderProgramWithFiles (cfg : PrintAsmaux.Config := {}) (files : List String
   let (_, state) := print_program_with_files files debugHook p { cfg := cfg }
   state.buf
 
+/-- Run the printer with the source-shaped debug-generation callback used by
+    `PrintAsm.print_program` and return its output. -/
+def renderProgramWithDebugGeneration (cfg : PrintAsmaux.Config := {})
+    (files : List String) (debugHook : Option DebugGenerationHook)
+    (p : Asm.program) : String :=
+  let (_, state) := print_program_with_debug_generation files debugHook p { cfg := cfg }
+  state.buf
+
 #guard (renderProgramWithFiles { option_g := true } ["source.c"] none metadataSmokeProgram).contains
   "\t.file\t1 \"source.c\"\n"
 
@@ -391,6 +437,49 @@ private def renderInitWith (symbol : Ident → PM String) (cfg : PrintAsmaux.Con
 
 private def emptySmokeProgram : Asm.program :=
   { prog_defs := [], prog_public := [], prog_main := Pos.xH }
+
+private def debugSectionFunction : Ident := Pos.xH
+private def debugSectionVariable : Ident := Pos.xO Pos.xH
+private def debugSectionMissing : Ident := Pos.xI Pos.xH
+
+private def debugGenerationSmokeConfig (enabled : Bool) : PrintAsmaux.Config :=
+  { option_g := enabled
+    fun_sections := fun name =>
+      if name == debugSectionFunction then
+        some (.Section_user "custom_text" false true,
+          .Section_literal 0, .Section_jumptable)
+      else none
+    var_section := fun name =>
+      if name == debugSectionVariable then some (.Section_data .Init) else none }
+
+private def debugGenerationSmokeHook : DebugGenerationHook :=
+  fun atomToSection textSection => do
+    let label ← new_label
+    emit s!"# debug hook {atomToSection debugSectionFunction}|{atomToSection debugSectionVariable}|{atomToSection debugSectionMissing}|{textSection}|{label}\n"
+    let _ ← print_file "hook.c"
+
+private def debugGenerationSmokeState : PState :=
+  let (_, state) :=
+    print_program_with_debug_generation ["collector.c"] (some debugGenerationSmokeHook)
+      emptySmokeProgram
+      { cfg := debugGenerationSmokeConfig true
+        source_files := [("hook.c", "hook source\n")] }
+  state
+
+/- The callback arguments reproduce `PrintAsm.ml`'s local `atom_to_s` cases:
+   raw user-section name, target-rendered standard section, and `.text`
+   fallback.  Hook effects occur after GNU file enumeration and survive the
+   final `Fileinfo.close_filenames`, while the file cursors are closed. -/
+#guard debugGenerationSmokeState.buf.endsWith
+  "# debug hook custom_text|.data|.text|.text|100\n\t.file\t2 \"hook.c\"\n"
+#guard debugGenerationSmokeState.next_label = 101
+#guard debugGenerationSmokeState.filename_info = []
+#guard debugGenerationSmokeState.filebuf_info = []
+#guard debugGenerationSmokeState.source_files = [("hook.c", "hook source\n")]
+
+/- `Clflags.option_g` gates both `Debug.generate_debug_info` and its effects. -/
+#guard !(renderProgramWithDebugGeneration (debugGenerationSmokeConfig false) []
+    (some debugGenerationSmokeHook) emptySmokeProgram).contains "# debug hook"
 
 #guard (renderProgram { system := "linux" } emptySmokeProgram).contains
   "\t.section .note.GNU-stack,\"\",%progbits\n"

@@ -23,13 +23,20 @@ structure Config : Type where
   verbose : Bool := false
   pointerSize : Int := if Archi.ptr64 then 8 else 4
 
-/-- x86 ELF DWARF spelling derived from the assembly printer configuration. -/
+/-- Evaluate a target-selection callback under the assembly configuration.
+    These callbacks only read configuration when used by the DWARF adapter. -/
+private def evalTarget {α : Type} (cfg : PrintAsmaux.Config)
+    (action : PrintAsmaux.PM α) : α :=
+  (action { cfg := cfg }).1
+
+/-- Platform-selected x86 DWARF spelling derived from the assembly printer
+    configuration. -/
 def target (cfg : Config) : DwarfPrinter.Target :=
-  { label := fun address => TargetPrinter.label address.toNat
-    sectionName := fun sec =>
-      TargetPrinter.ELF_System.name_of_section cfg.asm.option_fcommon sec
-    symbol := cfg.asm.atomTable
-    comment := TargetPrinter.comment
+  { label := fun address =>
+      evalTarget cfg.asm (TargetPrinter.configured_label address.toNat)
+    sectionName := fun sec => evalTarget cfg.asm (TargetPrinter.name_of_section sec)
+    symbol := fun atom => evalTarget cfg.asm (TargetPrinter.symbol atom)
+    comment := evalTarget cfg.asm TargetPrinter.configured_comment
     address := TargetPrinter.address
     pointerSize := cfg.pointerSize
     dwarfVersion := cfg.dwarfVersion
@@ -65,6 +72,29 @@ def printProgramWithDebugFiles (cfg : Config) (files : List String)
   PrintAsm.print_program_with_files files (entries.map (debugHook cfg)) program
 
 #guard (target {}).pointerSize == 8
+
+#guard
+  let elf := target
+    { asm := { system := "linux", atomTable := fun _ => "entry" } }
+  elf.label 17 == ".L17" &&
+    elf.sectionName (.Section_debug_info none) ==
+      ".section\t.debug_info,\"\",@progbits" &&
+    elf.symbol Pos.xH == "entry" && elf.comment == "#"
+
+#guard
+  let macos := target
+    { asm := { system := "macos", atomTable := fun _ => "entry" } }
+  macos.label 17 == "L17" &&
+    macos.sectionName (.Section_debug_info none) ==
+      ".section\t__DWARF,__debug_info,regular,debug" &&
+    macos.symbol Pos.xH == "_entry" && macos.comment == "##"
+
+#guard
+  let cygwin := target
+    { asm := { system := "cygwin", atomTable := fun _ => "entry" } }
+  cygwin.label 17 == "L17" &&
+    cygwin.sectionName (.Section_debug_info none) == ".section\t.debug_info,\"dr\"" &&
+    cygwin.symbol Pos.xH == "entry" && cygwin.comment == "#"
 
 end PrintAsmAdapter
 end Debug

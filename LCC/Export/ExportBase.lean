@@ -85,6 +85,49 @@ def ident (atom : Ident → String) (id : Ident) : String :=
   | some s => s
   | none => positive id
 
+/-- Pure replacement for `ExportBase.temp_names`.  Entries associate a
+    compiler-generated identifier with the Coq name emitted for it. -/
+abbrev TemporaryNames := List (Ident × String)
+
+def findTemporaryName : TemporaryNames → Ident → Option String
+  | [], _ => none
+  | (candidate, name) :: rest, id =>
+      if candidate == id then some name else findTemporaryName rest id
+
+/-- `ExportBase.name_temporary`'s spelling, relative to the value returned by
+    `Camlcoq.first_unused_ident`. -/
+def generatedTemporaryName (firstUnused id : Ident) : String :=
+  let displacement := Int.ofNat id.toNat - Int.ofNat firstUnused.toNat + 1
+  "_t'" ++ toString displacement
+
+/-- `ExportBase.ident` with an explicit pure temporary-name table.  Atom names
+    retain priority, including the positive fallback for unsanitizable atoms. -/
+def identWithTemporaries (atom : Ident → String) (temporaries : TemporaryNames)
+    (id : Ident) : String :=
+  match sanitize (atom id) with
+  | some name => name
+  | none => (findTemporaryName temporaries id).getD (positive id)
+
+/-- Pure `ExportBase.name_temporary`.  The source atom table is represented by
+    its finite identifier list, and the mutable temporary table by the result. -/
+def nameTemporary (sourceIdentifiers : List Ident) (firstUnused id : Ident)
+    (temporaries : TemporaryNames) : TemporaryNames :=
+  if sourceIdentifiers.any (fun sourceId => sourceId == id) ||
+      (findTemporaryName temporaries id).isSome then
+    temporaries
+  else
+    (id, generatedTemporaryName firstUnused id) :: temporaries
+
+def nameOptionalTemporary (sourceIdentifiers : List Ident) (firstUnused : Ident)
+    (temporaries : TemporaryNames) : Option Ident → TemporaryNames
+  | none => temporaries
+  | some id => nameTemporary sourceIdentifiers firstUnused id temporaries
+
+/-! Source-name aliases retained for mechanical correspondence. -/
+
+abbrev name_temporary := nameTemporary
+abbrev name_opt_temporary := nameOptionalTemporary
+
 /-! ## AST names and external functions -/
 
 def asttype : Typ → String
@@ -225,6 +268,32 @@ def defineIdentifiers (atom : Ident → String) (ids : List (Ident × String)) :
         else
           "Definition " ++ safe ++ " : ident := " ++ positive id ++ ".\n"
     | none => "") |>.foldl (· ++ ·) ""
+
+/-- Emit `ExportBase.temp_names` after source atoms, sorted lexicographically
+    by generated name as in `iter_hashtbl_sorted`. -/
+def defineTemporaryIdentifiers (temporaries : TemporaryNames) : String :=
+  let sorted := temporaries.mergeSort fun left right => decide (left.2 ≤ right.2)
+  sorted.map (fun (id, name) =>
+    "Definition " ++ name ++ " : ident := " ++ positive id ++ ".\n")
+    |>.foldl (· ++ ·) ""
+
+def defineIdentifiersWithTemporaries (atom : Ident → String)
+    (ids : List (Ident × String)) (temporaries : TemporaryNames) : String :=
+  defineIdentifiers atom ids ++ defineTemporaryIdentifiers temporaries
+
+/-! ## Focused contracts -/
+
+#guard generatedTemporaryName (Pos.ofNat 128) (Pos.ofNat 128) == "_t'1"
+#guard generatedTemporaryName (Pos.ofNat 128) (Pos.ofNat 137) == "_t'10"
+#guard identWithTemporaries (fun _ => "#")
+    [(Pos.ofNat 128, "_t'1")] (Pos.ofNat 128) == "_t'1"
+#guard nameTemporary [Pos.ofNat 128] (Pos.ofNat 128) (Pos.ofNat 128) [] == []
+#guard nameTemporary [] (Pos.ofNat 128) (Pos.ofNat 128) [] ==
+  [(Pos.ofNat 128, "_t'1")]
+#guard defineTemporaryIdentifiers
+    [(Pos.ofNat 129, "_t'2"), (Pos.ofNat 137, "_t'10")] ==
+  "Definition _t'10 : ident := 137%positive.\n" ++
+  "Definition _t'2 : ident := 129%positive.\n"
 
 end ExportBase
 end LCC

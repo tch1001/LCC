@@ -25,6 +25,23 @@ axiom checks still report only `propext`, `Classical.choice`, and `Quot.sound`.
 The aggregate tree is not yet green: its initial build failed in the
 pre-existing Elab totalization work, and the remaining workers are active.
 
+Second verified Wave 132 checkpoint: a combined focused build passed all
+114 jobs for IRC, Regalloc, PrintAsm, Splitting, Cutil, Cprint, Elab, Unblock,
+C2C, Interp, the debug adapters, and both changed export serializers. This
+includes the repair of Elab's pre-existing build failures, total parallel-move
+scheduling, source-accurate struct/bitfield layout, source-derived Unblock
+budgets, explicit declaration/debug callbacks, platform-aware DWARF spelling,
+and generated Clight temporary names. The top-level audit is saved in
+`docs/progress/Wave132-TrustAudit.md`.
+
+Aggregate/native integration is still pending. The first native build was
+intentionally stopped when the in-flight Lexer change consumed more than
+17 GB during elaboration/code generation; its worker is reducing that change.
+The failed command was `lake build lcc clightgen`; the diagnostic was
+`LCC.Cparser.Lexer: Lean exited with code 143`, recorded in
+`/tmp/lcc-wave132/native-build.log`. Do not treat the older cached executable
+as validation of the current Pipeline or Runtime sources.
+
 **Purpose:** living handover document. Any agent (or fresh Claude session) must be
 able to resume the port from this file alone. Updated and committed after every
 wave. If you are a fresh session: read this file, README.md, and

@@ -73,10 +73,13 @@ private def attrIsStandard (a : attribute') : Bool :=
 
 private def classOfName (name : String) : attribute_class :=
   match normalizeAttrName name with
-  | "packed" | "aligned" => .Attr_struct
-  | "unused" | "used" | "noinline" | "always_inline" => .Attr_object
-  | "nonnull" | "nothrow" | "pure" | "const" => .Attr_function
-  | "vector_size" | "mode" => .Attr_type
+  | "aligned" | "may_alias" | "visibility" => .Attr_type
+  | "packed" | "designated_init" => .Attr_struct
+  | "cdecl" | "stdcall" | "fastcall" | "thiscall" | "const" => .Attr_function
+  | "noreturn" | "cleanup" | "common" | "nocommon" | "deprecated" | "section"
+  | "shared" | "tls_model" | "unused" | "used" | "weak" | "dllimport" | "dllexport"
+  | "alway_inline" | "gnu_inline" | "artificial" | "flatten" | "error" | "warning"
+  | "constructor" | "destructor" | "externally_visible" | "interrupt" => .Attr_name
   | _ => .Attr_unknown
 
 private def classOfAttribute : attribute' → attribute_class
@@ -105,8 +108,16 @@ def attr_inherited_by_members : attribute' → Bool
   | .AConst | .AVolatile | .ARestrict => true
   | .AAlignas _ | .Attr _ _ => false
 
+private def insertAttribute (a : attribute') : attributes → attributes
+  | [] => [a]
+  | b :: rest =>
+      match compare a b with
+      | .lt => a :: b :: rest
+      | .eq => b :: rest
+      | .gt => b :: insertAttribute a rest
+
 def add_attributes (xs ys : attributes) : attributes :=
-  ys.foldl (fun acc a => if acc.any (fun x => x == a) then acc else acc ++ [a]) xs
+  ys.foldl (fun acc a => insertAttribute a acc) xs
 
 def remove_attributes (xs ys : attributes) : attributes :=
   xs.filter (fun a => !ys.any (fun b => a == b))
@@ -435,34 +446,109 @@ def alignof (env : Env.t) (t : typ) : Option Nat := alignofFuel 256 env t
 
 def align := alignas
 
+/-- OCaml `Cutil.alignof_struct_union`: natural composite alignment before
+    applying packing or a composite-level alignment attribute.  Unnamed
+    bit-fields do not contribute to the composite alignment. -/
+private def alignof_struct_union (env : Env.t) (members : List field) : Option Nat :=
+  members.foldl (init := some 1) fun current member => do
+    let current ← current
+    if member.fld_name == "" then return current
+    let memberAlign ← alignof env member.fld_typ
+    return max current memberAlign
+
+/-- OCaml `Cutil.sizeof_union`: maximum member size before final alignment. -/
+private def sizeof_union (env : Env.t) (members : List field) : Option Nat :=
+  members.foldl (init := some 0) fun current member => do
+    let current ← current
+    let memberSize ← sizeof env member.fld_typ
+    return max current memberSize
+
+/-- OCaml `Cutil.sizeof_layout_struct`: bit-level struct size and byte offsets
+    of non-bit-field members, including packed fields and zero-width
+    bit-fields. -/
+private def sizeof_layout_struct (env : Env.t) (members : List field)
+    (maxFieldAlign : Nat) : Option (Nat × List (String × Nat)) :=
+  let fieldAlign (alignment : Nat) : Nat :=
+    if maxFieldAlign > 0 && alignment > maxFieldAlign then maxFieldAlign else alignment
+  let alignBitOffset (position alignment : Nat) : Nat :=
+    align position (8 * fieldAlign alignment)
+  let recordField (name : String) (position : Nat) : String × Nat :=
+    (name, position / 8)
+  let layoutMember (position : Nat) (offsets : List (String × Nat))
+      (member : field) : Option (Nat × List (String × Nat)) := do
+    let memberAlign ← alignof env member.fld_typ
+    let memberSize ← sizeof env member.fld_typ
+    match member.fld_bitfield with
+    | none =>
+        let position := alignBitOffset position memberAlign
+        return (position + memberSize * 8, recordField member.fld_name position :: offsets)
+    | some width =>
+        if alignas_attribute (attributes_of_type env member.fld_typ) != 0 then none
+        else
+          let unitBits := memberAlign * 8
+          if unitBits == 0 then none
+          else
+            let currentUnit := position / unitBits * unitBits
+            let nextUnit := currentUnit + memberSize * 8
+            let nextPosition :=
+              if width ≤ 0 then align position unitBits
+              else
+                let width := width.toNat
+                if position + width ≤ nextUnit then position + width else nextUnit + width
+            return (nextPosition, offsets)
+  let rec layout (position : Nat) (offsets : List (String × Nat)) :
+      List field → Option (Nat × List (String × Nat))
+    | [] => some (position, offsets)
+    | [member] =>
+        match member.fld_typ with
+        | .TArray _ none _ => do
+            let memberAlign ← alignof env member.fld_typ
+            let position := alignBitOffset position memberAlign
+            return (position, recordField member.fld_name position :: offsets)
+        | _ => do
+            let (position, offsets) ← layoutMember position offsets member
+            layout position offsets []
+    | member :: rest => do
+        let (position, offsets) ← layoutMember position offsets member
+        layout position offsets rest
+  layout 0 [] members
+
+/-- OCaml `Cutil.sizeof_struct`: struct size before final composite alignment. -/
+private def sizeof_struct (env : Env.t) (members : List field)
+    (maxFieldAlign : Nat) : Option Nat := do
+  let (bitSize, _) ← sizeof_layout_struct env members maxFieldAlign
+  return (bitSize + 7) / 8
+
+/-- OCaml `Cutil.struct_layout`: byte offsets of all non-bit-field members. -/
+private def struct_layout (env : Env.t) (attrs : attributes)
+    (members : List field) : List (String × Nat) :=
+  let (maxFieldAlign, _, _) := packing_parameters attrs
+  let maxFieldAlign := if maxFieldAlign > 0 then maxFieldAlign.toNat else 0
+  (sizeof_layout_struct env members maxFieldAlign).map Prod.snd |>.getD []
+
 def composite_info_decl (su : struct_or_union) (attrs : attributes) : Env.composite_info :=
   { ci_kind := su, ci_members := [], ci_alignof := none, ci_sizeof := none, ci_attr := attrs }
 
 def composite_info_def (env : Env.t) (su : struct_or_union) (attrs : attributes)
     (fields : List field) : Env.composite_info :=
-  let attrAlignment := alignas_attribute attrs
-  let natural := fields.foldl (init := some 1) fun current f => do
-    let n ← current
-    if f.fld_name == "" then return n
-    let a ←
-      match f.fld_typ with
-      | .TInt k _ => some (alignof_ikind k)
-      | .TFloat k _ => some (alignof_fkind k)
-      | _ => (alignof env f.fld_typ)
-    return max n a
-  let natural := natural.map (fun n => if attrAlignment > 0 then attrAlignment.toNat else n)
-  let size := match su with
-    | .Union => fields.foldl (init := some 0) fun current f => do
-        let n ← current
-        let s ← sizeof env f.fld_typ
-        return max n s
-    | .Struct => fields.foldl (init := some 0) fun current f => do
-        let n ← current
-        let a ← alignof env f.fld_typ
-        let s ← sizeof env f.fld_typ
-        return align n a + s
-  { ci_kind := su, ci_members := fields, ci_alignof := natural,
-    ci_sizeof := do let s ← size; let a ← natural; return align s a,
+  let (maxFieldAlign, minStructAlign, _) := packing_parameters attrs
+  let maxFieldAlign := if maxFieldAlign > 0 then maxFieldAlign.toNat else 0
+  let minStructAlign := if minStructAlign > 0 then minStructAlign.toNat else 0
+  let attrAlign := alignas_attribute attrs
+  let naturalAlign := alignof_struct_union env fields
+  let compositeAlign :=
+    if attrAlign > 0 then some attrAlign.toNat
+    else if su == .Union then naturalAlign
+    else naturalAlign.map fun alignment =>
+      let alignment :=
+        if maxFieldAlign > 0 && alignment > maxFieldAlign then maxFieldAlign else alignment
+      if minStructAlign > 0 && alignment < minStructAlign then minStructAlign else alignment
+  let size :=
+    match su with
+    | .Struct => sizeof_struct env fields maxFieldAlign
+    | .Union => sizeof_union env fields
+  { ci_kind := su, ci_members := fields, ci_alignof := compositeAlign,
+    ci_sizeof := do let size ← size; let alignment ← compositeAlign; return align size alignment,
     ci_attr := attrs }
 
 def offsetof (env : Env.t) (t : typ) (f : field) : Nat :=
@@ -472,14 +558,81 @@ def offsetof (env : Env.t) (t : typ) (f : field) : Nat :=
       match struct? env id with
       | none => 0
       | some ci =>
-          let rec go (pos : Nat) : List field → Nat
-            | [] => 0
-            | x :: xs =>
-                let off := align pos ((alignof env x.fld_typ).getD 1)
-                if x.fld_name == f.fld_name then off
-                else go (off + (sizeof env x.fld_typ).getD 0) xs
-          go 0 ci.ci_members
+          (struct_layout env ci.ci_attr ci.ci_members).find?
+            (fun entry => entry.1 == f.fld_name) |>.map Prod.snd |>.getD 0
   | _ => 0
+
+/-! ## Focused attribute and composite-layout guards -/
+
+#guard add_attributes [.AVolatile] [.AConst] = [.AConst, .AVolatile]
+#guard class_of_attribute (.Attr "__aligned__" [.AInt 8]) = .Attr_type
+#guard class_of_attribute (.Attr "__unused__" []) = .Attr_name
+
+private def layoutGuardInt : typ := .TInt .IInt []
+private def layoutGuardChar : typ := .TInt .IChar []
+private def layoutGuardField (name : String) (ty : typ)
+    (bitfield : Option Int := none) (anonymous : Bool := false) : field :=
+  { fld_name := name, fld_typ := ty, fld_bitfield := bitfield, fld_anonymous := anonymous }
+
+private def layoutGuardBitfields : List field :=
+  [ layoutGuardField "head" layoutGuardInt
+  , layoutGuardField "low" layoutGuardInt (some 3)
+  , layoutGuardField "high" layoutGuardInt (some 5)
+  , layoutGuardField "tail" layoutGuardChar ]
+
+private def layoutGuardBitfieldInfo : Env.composite_info :=
+  composite_info_def Env.empty .Struct [] layoutGuardBitfields
+
+#guard layoutGuardBitfieldInfo.ci_alignof = some 4
+#guard layoutGuardBitfieldInfo.ci_sizeof = some 8
+#guard struct_layout Env.empty [] layoutGuardBitfields = [("tail", 5), ("head", 0)]
+
+private def layoutGuardZeroWidth : List field :=
+  [ layoutGuardField "a" layoutGuardChar
+  , layoutGuardField "" layoutGuardInt (some 0)
+  , layoutGuardField "b" layoutGuardChar ]
+
+#guard (composite_info_def Env.empty .Struct [] layoutGuardZeroWidth).ci_sizeof = some 5
+#guard struct_layout Env.empty [] layoutGuardZeroWidth = [("b", 4), ("a", 0)]
+
+private def layoutGuardPackedAttrs : attributes := [.Attr "packed" []]
+private def layoutGuardPackedFields : List field :=
+  [layoutGuardField "byte" layoutGuardChar, layoutGuardField "word" layoutGuardInt]
+
+#guard (composite_info_def Env.empty .Struct layoutGuardPackedAttrs
+  layoutGuardPackedFields).ci_alignof = some 1
+#guard (composite_info_def Env.empty .Struct layoutGuardPackedAttrs
+  layoutGuardPackedFields).ci_sizeof = some 5
+#guard struct_layout Env.empty layoutGuardPackedAttrs layoutGuardPackedFields =
+  [("word", 1), ("byte", 0)]
+#guard (composite_info_def Env.empty .Union layoutGuardPackedAttrs
+  layoutGuardPackedFields).ci_alignof = some 4
+
+private def layoutGuardFlexibleFields : List field :=
+  [ layoutGuardField "count" layoutGuardInt
+  , layoutGuardField "data" (.TArray layoutGuardChar none []) ]
+
+#guard (composite_info_def Env.empty .Struct [] layoutGuardFlexibleFields).ci_sizeof = some 4
+#guard struct_layout Env.empty [] layoutGuardFlexibleFields = [("data", 4), ("count", 0)]
+
+private def layoutGuardInnerId : ident := { name := "", stamp := 9100 }
+private def layoutGuardOuterId : ident := { name := "outer", stamp := 9101 }
+private def layoutGuardInnerField : field := layoutGuardField "value" layoutGuardInt
+private def layoutGuardInnerInfo : Env.composite_info :=
+  composite_info_def Env.empty .Struct [] [layoutGuardInnerField]
+private def layoutGuardAnonymousField : field :=
+  layoutGuardField "<anon>_0" (.TStruct layoutGuardInnerId []) none true
+private def layoutGuardOuterFields : List field :=
+  [layoutGuardField "tag" layoutGuardChar, layoutGuardAnonymousField]
+private def layoutGuardAnonymousEnv : Env.t :=
+  let env := Env.add_composite Env.empty layoutGuardInnerId layoutGuardInnerInfo
+  let outerInfo := composite_info_def env .Struct [] layoutGuardOuterFields
+  Env.add_composite env layoutGuardOuterId outerInfo
+
+#guard offsetof layoutGuardAnonymousEnv (.TStruct layoutGuardOuterId [])
+  layoutGuardAnonymousField = 4
+#guard (Env.find_struct_member layoutGuardAnonymousEnv layoutGuardOuterId "value").toOption ==
+  some [layoutGuardInnerField, layoutGuardAnonymousField]
 
 def cautious_mul (a : Int) (b : Int) : Option Int :=
   if b == 0 then some 0 else some (a * b)
@@ -607,7 +760,18 @@ def argument_conversion (env : Env.t) (t : typ) : typ :=
   match u with
   | .TArray u _ attrs => .TPtr u attrs
   | .TFun _ _ _ _ => .TPtr u []
-  | u => u
+  -- `cparser/Cutil.ml:967` is `| _ -> t (* preserve typedefs *)`: the
+  -- *original* type is returned, not the unrolled one, so a parameter
+  -- declared `size_t n` keeps the name `size_t` in the elaborated AST.
+  | _ => t
+
+private def argumentConversionGuardId : ident := { name := "size_t", stamp := 9200 }
+private def argumentConversionGuardType : typ := .TNamed argumentConversionGuardId [.AConst]
+private def argumentConversionGuardEnv : Env.t :=
+  Env.add_typedef Env.empty argumentConversionGuardId (.TInt .IULong [])
+
+#guard argument_conversion argumentConversionGuardEnv argumentConversionGuardType ==
+  argumentConversionGuardType
 
 def default_argument_conversion (env : Env.t) (t : typ) : typ :=
   match unary_conversion env t with

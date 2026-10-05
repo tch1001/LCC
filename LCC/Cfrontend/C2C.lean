@@ -29,10 +29,12 @@
     live in `LCC/Common/Sections.lean` (namespace `LCC.C2C`) because the
     backend oracles need them; this file fills the table and re-exports
     the names.
-  * `Debug.*` calls (DWARF debug-info bookkeeping, hence also
-    `debug_set_struct_ofs`) remain an explicit integration boundary.  AIS
-    annotation validation is wired to the pure `LCC.AisAnnot` port and its
-    diagnostics are replayed through `Cparser.Diagnostics`.
+  * `Debug.*` bookkeeping is threaded through `State.debugState`.  The
+    collector is persistent and explicit; callers that collected source
+    declarations seed that field, while its default empty state preserves
+    the previous API.  AIS annotation validation is wired to the pure
+    `LCC.AisAnnot` port and its diagnostics are replayed through
+    `Cparser.Diagnostics`.
   * `process_pragma_hook` is not a ref: `convertGlobdecls` and
     `convertProgram` take the hook as an argument; `process_pragma` is the
     adapter for `CPragmas.process_pragma`.
@@ -55,6 +57,7 @@ import LCC.Cparser.Machine
 import LCC.Cparser.Diagnostics
 import LCC.Cparser.Cprint
 import LCC.Cparser.ExtendedAsm
+import LCC.Cparser.Unblock
 import LCC.Cfrontend.Csyntax
 import LCC.Cfrontend.Ctyping
 import LCC.Cfrontend.Initializers
@@ -65,6 +68,7 @@ import LCC.Common.Memdata
 import LCC.Backend.AisAnnot
 import LCC.X86.Machregsaux
 import LCC.Driver.Clflags
+import LCC.Debug.DebugInformation
 
 namespace LCC
 namespace Cfrontend
@@ -74,6 +78,7 @@ open LCC.Cparser
 open LCC.Cparser.Diagnostics (Diag)
 open LCC.Ctypes LCC.Csyntax LCC.Cop
 open LCC.C (location)
+open LCC.Debug
 
 /-! ## Extracting information about global variables from their atom
 
@@ -145,6 +150,15 @@ structure State : Type where
   /-- `CPragmas.reserved_registers` (kept here so that the pragma hook,
       which runs inside `C2CM`, can update it). -/
   reserved_registers : List mreg := []
+  /-- Persistent counterpart of the selected `Debug.implem` collector.
+      Source declaration collection happens before C2C, so callers can seed
+      this field; the empty default keeps every existing state literal and
+      conversion entry point usable without debug integration. -/
+  debugState : DebugInformation.State := DebugInformation.initial_state
+  /-- Explicit callback implementation paired with `debugState`.  The
+      default is the real persistent collector; callers can replace it with
+      another implementation without changing any conversion API. -/
+  debugImplementation : DebugInformation.Implem := DebugInformation.default_debug
 
 instance : Inhabited State := ⟨{}⟩
 
@@ -183,6 +197,107 @@ def getFlags : C2CM Clflags := return (← get).flags
 
 /-- `!comp_env`. -/
 def getCompEnv : C2CM composite_env := return (← get).comp_env
+
+/-- Project the explicit debug-information state from a C2C run. -/
+def getDebugState : C2CM DebugInformation.State := return (← get).debugState
+
+/-- Replace the explicit debug-information state before or during a C2C run. -/
+def setDebugState (debugState : DebugInformation.State) : C2CM Unit :=
+  modify fun st => { st with debugState }
+
+/-- Project the selected explicit debug callback implementation. -/
+def getDebugImplementation : C2CM DebugInformation.Implem :=
+  return (← get).debugImplementation
+
+/-- Select the callback implementation used with `debugState`. -/
+def setDebugImplementation (debugImplementation : DebugInformation.Implem) : C2CM Unit :=
+  modify fun st => { st with debugImplementation }
+
+/-- Run one callback against the explicit collector state.  In the OCaml
+    driver `-g0` installs `Debug.no_debug`; retaining both callback and state
+    unchanged here is its explicit-state equivalent. -/
+def runDebugCallback
+    (callback : DebugInformation.Implem → DebugInformation.M Unit) : C2CM Unit := do
+  let st ← get
+  if st.flags.option_g then
+    let (_, debugState) := callback st.debugImplementation st.debugState
+    set { st with debugState }
+
+/-! ## Debug declaration and scope boundary
+
+These entry points let the elaboration/unblocking side of the frontend feed
+the same explicit callback/state pair that C2C later completes with atoms and
+member layouts.  They do not change the legacy conversion signatures. -/
+
+namespace DebugCallbacks
+
+/-- `Debug.insert_global_declaration`. -/
+def insert_global_declaration (env : Env.t) (declaration : C.globdecl) : C2CM Unit :=
+  runDebugCallback fun debug => debug.insert_global_declaration env declaration
+
+/-- `Debug.insert_local_declaration`. -/
+def insert_local_declaration (storage : C.storage) (id : C.ident)
+    (ty : C.typ) (loc : C.location) : C2CM Unit :=
+  runDebugCallback fun debug => debug.insert_local_declaration storage id ty loc
+
+/-- `Debug.enter_function_scope`. -/
+def enter_function_scope (functionId scopeId : Nat) : C2CM Unit :=
+  runDebugCallback fun debug =>
+    debug.enter_function_scope (Int.ofNat functionId) (Int.ofNat scopeId)
+
+/-- `Debug.enter_scope`. -/
+def enter_scope (functionId parentId scopeId : Nat) : C2CM Unit :=
+  runDebugCallback fun debug =>
+    debug.enter_scope (Int.ofNat functionId) (Int.ofNat parentId) (Int.ofNat scopeId)
+
+/-- `Debug.add_lvar_scope`. -/
+def add_lvar_scope (functionId : Nat) (variableId : C.ident) (scopeId : Nat) :
+    C2CM Unit :=
+  runDebugCallback fun debug =>
+    debug.add_lvar_scope (Int.ofNat functionId) variableId (Int.ofNat scopeId)
+
+/-- Replay the scope callback emitted by `Unblock.programWithDebug`. -/
+def replayUnblockEvent : Unblock.DebugEvent → C2CM Unit
+  | .localDecl functionId id scopeId => add_lvar_scope functionId id scopeId
+  | .enterFunctionScope functionId scopeId => enter_function_scope functionId scopeId
+  | .enterScope functionId parentId scopeId => enter_scope functionId parentId scopeId
+
+/-- Replay `Unblock` callbacks in their source execution order. -/
+def replayUnblockEvents (events : List Unblock.DebugEvent) : C2CM Unit :=
+  events.forM replayUnblockEvent
+
+/-- `Debug.atom_global`. -/
+def atom_global (id : C.ident) (atom : Ident) : C2CM Unit :=
+  runDebugCallback fun debug => debug.atom_global id atom
+
+/-- `Debug.set_composite_size`. -/
+def set_composite_size (id : C.ident) (atom : Ident) (su : C.struct_or_union)
+    (size : Option Int) : C2CM Unit :=
+  runDebugCallback fun debug => debug.set_composite_size id atom su size
+
+/-- `Debug.set_member_atom`. -/
+def set_member_atom (strId : Ident) (field : String) (fieldId : Ident) : C2CM Unit :=
+  runDebugCallback fun debug => debug.set_member_atom strId field fieldId
+
+/-- `Debug.set_member_offset`. -/
+def set_member_offset (strId fieldId : Ident) (offset : Int) : C2CM Unit :=
+  runDebugCallback fun debug => debug.set_member_offset strId fieldId offset
+
+/-- `Debug.set_bitfield_offset`. -/
+def set_bitfield_offset (strId fieldId : Ident) (bitOffset byteOffset size : Int) :
+    C2CM Unit :=
+  runDebugCallback fun debug =>
+    debug.set_bitfield_offset strId fieldId bitOffset byteOffset size
+
+/-- `Debug.atom_parameter`. -/
+def atom_parameter (functionId parameterId : C.ident) (atom : Ident) : C2CM Unit :=
+  runDebugCallback fun debug => debug.atom_parameter functionId parameterId atom
+
+/-- `Debug.atom_local_variable`. -/
+def atom_local_variable (id : C.ident) (atom : Ident) : C2CM Unit :=
+  runDebugCallback fun debug => debug.atom_local_variable id atom
+
+end DebugCallbacks
 
 /-- The pragma hook `C2C.process_pragma_hook` (overridden by `CPragmas`):
     given the pragma text, process it and say whether it was recognized.
@@ -733,10 +848,11 @@ def convertTypAnnotArgs (env : Env.t) : List C.exp → C2CM (List Ctypes.type)
       return (← convertTyp env (Cutil.unary_conversion env e1.etyp)) ::
         (← convertTypAnnotArgs env el)
 
-/-- `C2C.convertField`.  (`Debug.set_member_atom` is dropped.) -/
-def convertField (env : Env.t) (_sid : Ident) (f : C.field) : C2CM member := do
+/-- `C2C.convertField`. -/
+def convertField (env : Env.t) (sid : Ident) (f : C.field) : C2CM member := do
   let id ← intern_string f.fld_name
   let ty ← convertTyp env f.fld_typ f.fld_bitfield
+  DebugCallbacks.set_member_atom sid f.fld_name id
   match f.fld_bitfield with
   | none => pure (.Member_plain id ty)
   | some w =>
@@ -744,7 +860,7 @@ def convertField (env : Env.t) (_sid : Ident) (f : C.field) : C2CM member := do
       | .Tint sz sg a => pure (.Member_bitfield id sz sg a w (f.fld_name == ""))
       | _ => fatal_error "bitfield must have type int"
 
-/-- `C2C.convertCompositedef`.  (`Debug.set_composite_size` is dropped.) -/
+/-- `C2C.convertCompositedef`. -/
 def convertCompositedef (env : Env.t) (su : C.struct_or_union) (id : C.ident)
     (attr : C.attributes) (members : List C.field) : C2CM composite_definition := do
   if !(Cutil.find_custom_attributes ["packed", "__packed__"] attr).isEmpty then
@@ -754,6 +870,12 @@ def convertCompositedef (env : Env.t) (su : C.struct_or_union) (id : C.ident)
     match su with
     | .Struct => .Struct
     | .Union => .Union
+  let sourceType : C.typ :=
+    match su with
+    | .Struct => .TStruct id attr
+    | .Union => .TUnion id attr
+  DebugCallbacks.set_composite_size id intern_name su
+    ((Cutil.sizeof env sourceType).map Int.ofNat)
   let ms ← members.mapM (convertField env intern_name)
   pure (.Composite intern_name su' ms (convertAttr attr))
 
@@ -1559,8 +1681,7 @@ end
 /-- The type of the CompCert C global definitions produced here. -/
 abbrev globdef := Globdef Csyntax.fundef Ctypes.type
 
-/-- `C2C.convertFundef`.  (The `Debug.atom_parameter`,
-    `Debug.atom_local_variable` and `Debug.atom_global` calls are dropped.) -/
+/-- `C2C.convertFundef`. -/
 def convertFundef (loc : location) (env : Env.t) (fd : C.fundef) :
     C2CM (Ident × globdef) := do
   checkFunctionType env fd.fd_ret (some fd.fd_params)
@@ -1570,6 +1691,7 @@ def convertFundef (loc : location) (env : Env.t) (fd : C.fundef) :
   let ret ← convertTyp env fd.fd_ret
   let params ← fd.fd_params.mapM fun (id, ty) => do
     let id' ← intern_string id.name
+    DebugCallbacks.atom_parameter fd.fd_name id id'
     return (id', ← convertTyp env ty)
   let vars ← fd.fd_locals.mapM fun d => do
     if d.sto == .Storage_extern || d.sto == .Storage_static then
@@ -1577,6 +1699,7 @@ def convertFundef (loc : location) (env : Env.t) (fd : C.fundef) :
     if d.init.isSome then
       unsupported "initialized local variable"
     let id' ← intern_string d.id.name
+    DebugCallbacks.atom_local_variable d.id id'
     return (id', ← convertTyp env d.ty)
   let body' ← convertStmt env fd.fd_body
   let id' ← intern_string fd.fd_name.name
@@ -1589,6 +1712,7 @@ def convertFundef (loc : location) (env : Env.t) (fd : C.fundef) :
       .Inline
     else
       .No_specifier
+  DebugCallbacks.atom_global fd.fd_name id'
   let sections := (← get).sections
   add_decl_atom id'
     { a_storage := fd.fd_storage
@@ -1727,13 +1851,14 @@ def convertInitializer (env : Env.t) (ty : C.typ) (i : C.init) :
 
 /-! ### Global variables -/
 
-/-- `C2C.convertGlobvar`.  (`Debug.atom_global` is dropped.) -/
+/-- `C2C.convertGlobvar`. -/
 def convertGlobvar (loc : location) (env : Env.t) (d : C.decl) :
     C2CM (Ident × globdef) := do
   let sto := d.sto
   let ty := d.ty
   let optinit := d.init
   let id' ← intern_string d.id.name
+  DebugCallbacks.atom_global d.id id'
   let ty' ← convertTyp env ty
   let ce ← getCompEnv
   let sz := Ctypes.sizeof ce ty'
@@ -1948,6 +2073,46 @@ def cleanupGlobals (p : C.program) : C2CM C.program := do
 def public_globals (atoms : AtomTable) (gl : List (Ident × globdef)) : List Ident :=
   gl.foldl (fun accu (id, _) => if atom_is_static atoms id then accu else id :: accu) []
 
+/-! ### Completing struct-member debug locations -/
+
+/-- `C2C.debug_set_struct_mem_ofs`.  `Ctypes.layout_struct` reports a
+    little-endian bit position from the least-significant end of the storage
+    unit.  The debug format expects the target-dependent position used by the
+    OCaml callback, so the x86 configuration reverses that position. -/
+def debug_set_struct_mem_ofs (sid : Ident)
+    (layout : Ident × Int × Ctypes.bitfield) : C2CM Unit := do
+  let (id, byteOfs, bits) := layout
+  match bits with
+  | .Full =>
+      DebugCallbacks.set_member_offset sid id byteOfs
+  | .Bits sz _ bitPos width =>
+      let storageBits := Ctypes.bitalignof_intsize sz
+      let bitPos :=
+        if !Machine.config.bitfields_msb_first then
+          storageBits - bitPos - width
+        else
+          bitPos
+      DebugCallbacks.set_bitfield_offset sid id bitPos byteOfs (storageBits / 8)
+
+/-- `C2C.debug_set_struct_ofs`.  The layout list is deliberately consumed in
+    the order returned by `Ctypes.layout_struct` (reverse member order, just
+    like the extracted OCaml function).  A layout error is ignored exactly as
+    upstream does.  That fallback is only reachable for malformed hand-built
+    C ASTs (for example, an over-wide bitfield); elaboration rejects those
+    before C2C. -/
+def debug_set_struct_ofs (env : composite_env)
+    (types : List composite_definition) : C2CM Unit := do
+  if (← getFlags).option_g then
+    for type in types do
+      match type with
+      | .Composite sid .Struct members _ =>
+          match Ctypes.layout_struct env members with
+          | .ok layout =>
+              for memberLayout in layout do
+                debug_set_struct_mem_ofs sid memberLayout
+          | .error _ => pure ()
+      | .Composite _ .Union _ _ => pure ()
+
 /-! ### Conversion of a `C.program` into a `Csyntax.program` -/
 
 /-- `C2C.convertProgram`.
@@ -1956,8 +2121,9 @@ def public_globals (atoms : AtomTable) (gl : List (Ident × globdef)) : List Ide
     `Env` (set by `Env.set_builtins C2C.builtins` in `Frontend`); here the
     result of `Env.set_builtins` is the explicit `init` argument, and the
     pragma hook (`CPragmas.process_pragma`) is the explicit `hook`
-    argument.  `debug_set_struct_ofs` / `debug_set_struct_mem_ofs` only
-    feed the `Debug` module and are dropped.  The final `Camlcoq` atom
+    argument.  Debug callbacks update the explicit `State.debugState`; its
+    empty default preserves the old call pattern, and callers can project the
+    completed collector from the resulting state.  The final `Camlcoq` atom
     table is the `atoms` field of the resulting `State`. -/
 def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
     C2CM Csyntax.program := do
@@ -1986,8 +2152,18 @@ def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
       | .error msg =>
           fatal_error s!"incorrect struct or union definition: {← string_of_errmsg msg}"
       | .ok p' =>
+          debug_set_struct_ofs ce typs
           Diagnostics.check_errors
           pure p'
+
+/-- Debug-aware companion to `convertProgram`.  The caller seeds
+    `State.debugState` with the collector returned by elaboration; this entry
+    point replays `Unblock.programWithDebug`'s ordered scope events into that
+    same state before running the unchanged C2C conversion. -/
+def convertProgramWithDebugEvents (init : Env.Initial) (hook : PragmaHook)
+    (events : List Unblock.DebugEvent) (p : C.program) : C2CM Csyntax.program := do
+  DebugCallbacks.replayUnblockEvents events
+  convertProgram init hook p
 
 /-! ## Focused checks -/
 
@@ -2007,6 +2183,11 @@ private def c2cNoErrors {α : Type} (m : C2CM α) (st : State := {}) : Bool :=
   match Diagnostics.Diag.run (StateT.run m st) with
   | .ok ((_, _), diagnostics) => diagnostics.num_errors == 0
   | .error _ => false
+
+private def c2cChecks (m : C2CM Bool) (st : State := {}) : Bool :=
+  match Diagnostics.Diag.run (StateT.run m st) with
+  | .ok ((true, _), diagnostics) => diagnostics.num_errors == 0
+  | _ => false
 
 private def c2cHasErrors {α : Type} (m : C2CM α) (st : State := {}) : Bool :=
   match Diagnostics.Diag.run (StateT.run m st) with
@@ -2082,6 +2263,276 @@ private def stringCollisionCheck : C2CM Bool := do
   let name ← gensym_string_literal
   pure (name == "__stringlit_3" && (← get).stringNum == 3)
 
+/-! Debug callback guards.  These start from the state that source
+    declaration collection supplies; C2C only fills atoms, sizes, and final
+    member locations, exactly like the OCaml pass. -/
+
+private abbrev GuardFieldSummary :=
+  String × Option String × Option Int × Option Int × Option Int
+
+private def guardAtomName (atoms : Atoms.Table) : Option Ident → Option String
+  | none => none
+  | some atom => some (Atoms.extern_atom atoms atom)
+
+private def guardCompositeSummary (atoms : Atoms.Table) (name : String) :
+    List (Int × DebugTypes.debug_types) →
+      Option (Option Int × List GuardFieldSummary)
+  | [] => none
+  | (_, .CompositeType composite) :: rest =>
+      if composite.ct_name == name then
+        some (composite.ct_sizeof, composite.ct_members.map fun field =>
+          (field.cfd_name, guardAtomName atoms field.cfd_atom,
+            field.cfd_byte_offset, field.cfd_bit_offset, field.cfd_byte_size))
+      else
+        guardCompositeSummary atoms name rest
+  | _ :: rest => guardCompositeSummary atoms name rest
+
+private def guardFunctionSummary (atoms : Atoms.Table) (name : String) :
+    List (Int × DebugTypes.definition_type) →
+      Option (Option String × List (Option String))
+  | [] => none
+  | (_, .Function function) :: rest =>
+      if function.fun_name == name then
+        some (guardAtomName atoms function.fun_atom,
+          function.fun_parameter.map fun parameter =>
+            guardAtomName atoms parameter.parameter_atom)
+      else
+        guardFunctionSummary atoms name rest
+  | _ :: rest => guardFunctionSummary atoms name rest
+
+private def guardFunctionScope (name : String) :
+    List (Int × DebugTypes.definition_type) → Option (Option Int)
+  | [] => none
+  | (_, .Function function) :: rest =>
+      if function.fun_name == name then some function.fun_scope
+      else guardFunctionScope name rest
+  | _ :: rest => guardFunctionScope name rest
+
+private def guardGlobalSummary (atoms : Atoms.Table) (name : String) :
+    List (Int × DebugTypes.definition_type) → Option (Option String)
+  | [] => none
+  | (_, .GlobalVariable info) :: rest =>
+      if info.gvar_name == name then
+        some (guardAtomName atoms info.gvar_atom)
+      else
+        guardGlobalSummary atoms name rest
+  | _ :: rest => guardGlobalSummary atoms name rest
+
+private def guardLocalSummary (atoms : Atoms.Table) (name : String) :
+    List (Int × DebugTypes.local_information) → Option (Option String)
+  | [] => none
+  | (_, .LocalVariable info) :: rest =>
+      if info.lvar_name == name then
+        some (guardAtomName atoms info.lvar_atom)
+      else
+        guardLocalSummary atoms name rest
+  | _ :: rest => guardLocalSummary atoms name rest
+
+private def guardLocalInformation (id : Int) :
+    List (Int × DebugTypes.local_information) → Option DebugTypes.local_information
+  | [] => none
+  | (candidate, information) :: rest =>
+      if candidate == id then some information else guardLocalInformation id rest
+
+private def guardScopeTree (atoms : Atoms.Table) (root : Int)
+    (locals : List (Int × DebugTypes.local_information)) : Bool :=
+  match guardLocalInformation root locals with
+  | some (.Scope rootScope) =>
+      match rootScope.scope_variables with
+      | [child] =>
+          match guardLocalInformation child locals with
+          | some (.Scope childScope) =>
+              match childScope.scope_variables with
+              | [localId] =>
+                  match guardLocalInformation localId locals with
+                  | some (.LocalVariable information) =>
+                      information.lvar_name == "debug_local" &&
+                        guardAtomName atoms information.lvar_atom == some "debug_local"
+                  | _ => false
+              | _ => false
+          | _ => false
+      | _ => false
+  | _ => false
+
+private def debugInnerId := guardIdent "debug_inner" 9400
+private def debugOuterId := guardIdent "debug_outer" 9401
+
+private def debugInnerFields : List C.field :=
+  [ { fld_name := "head", fld_typ := guardIntType,
+      fld_bitfield := none, fld_anonymous := false }
+  , { fld_name := "low", fld_typ := guardIntType,
+      fld_bitfield := some 3, fld_anonymous := false }
+  , { fld_name := "high", fld_typ := guardIntType,
+      fld_bitfield := some 5, fld_anonymous := false } ]
+
+private def debugOuterFields : List C.field :=
+  [ { fld_name := "nested", fld_typ := .TStruct debugInnerId [],
+      fld_bitfield := none, fld_anonymous := false }
+  , { fld_name := "tail", fld_typ := guardIntType,
+      fld_bitfield := none, fld_anonymous := false } ]
+
+private def debugCompositeEnv : Env.t :=
+  let inner := Cutil.composite_info_def Env.empty .Struct [] debugInnerFields
+  let env := Env.add_composite Env.empty debugInnerId inner
+  let outer := Cutil.composite_info_def env .Struct [] debugOuterFields
+  Env.add_composite env debugOuterId outer
+
+private def debugCompositeDeclaration (id : C.ident) (fields : List C.field)
+    (line : Int) : C.globdecl :=
+  { gdesc := .Gcompositedef .Struct id [] fields
+    gloc := ("c2c-debug-guard.c", line) }
+
+private def debugCompositeSeed : DebugInformation.State :=
+  let inner := debugCompositeDeclaration debugInnerId debugInnerFields 1
+  let outer := debugCompositeDeclaration debugOuterId debugOuterFields 2
+  let state := DebugInformation.insert_global_declaration
+    debugCompositeEnv inner DebugInformation.initial_state
+  DebugInformation.insert_global_declaration debugCompositeEnv outer state
+
+private def debugCompositeCheck : C2CM Bool := do
+  let inner ← convertCompositedef debugCompositeEnv .Struct debugInnerId [] debugInnerFields
+  let outer ← convertCompositedef debugCompositeEnv .Struct debugOuterId [] debugOuterFields
+  match build_composite_env [inner, outer] with
+  | .error _ => pure false
+  | .ok env =>
+      debug_set_struct_ofs env [inner, outer]
+      let state ← get
+      let innerSummary := guardCompositeSummary state.atoms debugInnerId.name
+        state.debugState.types
+      let outerSummary := guardCompositeSummary state.atoms debugOuterId.name
+        state.debugState.types
+      pure <| innerSummary == some (some 8,
+          [ ("head", some "head", some 0, none, none)
+          , ("low", some "low", some 4, some 29, some 4)
+          , ("high", some "high", some 4, some 24, some 4) ]) &&
+        outerSummary == some (some 12,
+          [ ("nested", some "nested", some 0, none, none)
+          , ("tail", some "tail", some 8, none, none) ])
+
+private def malformedCompositeId := guardIdent "debug_malformed" 9410
+
+private def malformedCompositeFields : List C.field :=
+  [ { fld_name := "too_wide", fld_typ := guardIntType,
+      fld_bitfield := some 40, fld_anonymous := false } ]
+
+private def malformedCompositeEnv : Env.t :=
+  Env.add_composite Env.empty malformedCompositeId
+    (Cutil.composite_info_def Env.empty .Struct [] malformedCompositeFields)
+
+private def malformedCompositeSeed : DebugInformation.State :=
+  DebugInformation.insert_global_declaration malformedCompositeEnv
+    (debugCompositeDeclaration malformedCompositeId malformedCompositeFields 3)
+    DebugInformation.initial_state
+
+private def malformedCompositeCheck : C2CM Bool := do
+  let composite ← convertCompositedef malformedCompositeEnv .Struct
+    malformedCompositeId [] malformedCompositeFields
+  match build_composite_env [composite] with
+  | .error _ => pure false
+  | .ok env =>
+      debug_set_struct_ofs env [composite]
+      let state ← get
+      pure <| guardCompositeSummary state.atoms malformedCompositeId.name
+        state.debugState.types == some (some 12,
+          [("too_wide", some "too_wide", none, none, none)])
+
+private def debugFunctionId := guardIdent "debug_function" 9420
+private def debugParameterId := guardIdent "debug_parameter" 9421
+private def debugLocalId := guardIdent "debug_local" 9422
+private def debugGlobalId := guardIdent "debug_global" 9423
+
+private def debugFunction : C.fundef :=
+  { fd_storage := .Storage_default
+    fd_inline := false
+    fd_name := debugFunctionId
+    fd_attrib := []
+    fd_ret := guardIntType
+    fd_params := [(debugParameterId, guardIntType)]
+    fd_vararg := false
+    fd_locals := [.mk .Storage_default debugLocalId guardIntType none]
+    fd_body := .mk .Sskip guardLoc }
+
+private def debugGlobal : C.decl :=
+  .mk .Storage_default debugGlobalId guardIntType none
+
+private def debugAtomSeed : DebugInformation.State :=
+  let functionState := DebugInformation.insert_global_declaration Env.empty
+    { gdesc := .Gfundef debugFunction, gloc := guardLoc }
+    DebugInformation.initial_state
+  let localState := DebugInformation.insert_local_declaration .Storage_default
+    debugLocalId guardIntType guardLoc functionState
+  DebugInformation.insert_global_declaration Env.empty
+    { gdesc := .Gdecl debugGlobal, gloc := guardLoc } localState
+
+private def debugAtomCheck (enabled : Bool) : C2CM Bool := do
+  let _ ← convertFundef guardLoc Env.empty debugFunction
+  let _ ← convertGlobvar guardLoc Env.empty debugGlobal
+  let state ← get
+  let functionSummary := guardFunctionSummary state.atoms debugFunctionId.name
+    state.debugState.definitions
+  let localSummary := guardLocalSummary state.atoms debugLocalId.name
+    state.debugState.local_variables
+  let globalSummary := guardGlobalSummary state.atoms debugGlobalId.name
+    state.debugState.definitions
+  if enabled then
+    pure <| functionSummary == some (some "debug_function", [some "debug_parameter"]) &&
+      localSummary == some (some "debug_local") &&
+      globalSummary == some (some "debug_global")
+  else
+    pure <| functionSummary == some (none, [none]) &&
+      localSummary == some none && globalSummary == some none
+
+private def tracedDebugAction (marker : String)
+    (action : DebugInformation.M Unit) : DebugInformation.M Unit :=
+  fun state =>
+    let (_, state) := action state
+    ((), { state with file_name := state.file_name ++ marker })
+
+/-- A guard-only implementation that delegates to the real collector and
+    leaves callback-order markers in `file_name`. -/
+private def tracingDebugImplementation : DebugInformation.Implem :=
+  let debug := DebugInformation.default_debug
+  { debug with
+    insert_global_declaration := fun env declaration =>
+      tracedDebugAction "D" (debug.insert_global_declaration env declaration)
+    insert_local_declaration := fun storage id ty loc =>
+      tracedDebugAction "L" (debug.insert_local_declaration storage id ty loc)
+    enter_function_scope := fun functionId scopeId =>
+      tracedDebugAction "F" (debug.enter_function_scope functionId scopeId)
+    enter_scope := fun functionId parentId scopeId =>
+      tracedDebugAction "S" (debug.enter_scope functionId parentId scopeId)
+    add_lvar_scope := fun functionId variableId scopeId =>
+      tracedDebugAction "A" (debug.add_lvar_scope functionId variableId scopeId)
+    atom_global := fun id atom =>
+      tracedDebugAction "G" (debug.atom_global id atom) }
+
+private def debugBoundaryCheck (enabled : Bool) : C2CM Bool := do
+  setDebugImplementation tracingDebugImplementation
+  DebugCallbacks.insert_global_declaration Env.empty
+    { gdesc := .Gfundef debugFunction, gloc := guardLoc }
+  DebugCallbacks.insert_local_declaration .Storage_default debugLocalId guardIntType guardLoc
+  DebugCallbacks.replayUnblockEvents
+    [ .enterFunctionScope debugFunctionId.stamp 51
+    , .enterScope debugFunctionId.stamp 51 52
+    , .localDecl debugFunctionId.stamp debugLocalId 52 ]
+  let _ ← convertFundef guardLoc Env.empty debugFunction
+  let state ← get
+  if enabled then
+    let functionSummary := guardFunctionSummary state.atoms debugFunctionId.name
+      state.debugState.definitions
+    let functionScope := guardFunctionScope debugFunctionId.name
+      state.debugState.definitions
+    let scopeTree := match functionScope with
+      | some (some root) => guardScopeTree state.atoms root state.debugState.local_variables
+      | _ => false
+    pure <| state.debugState.file_name == "DLFSAG" &&
+      functionSummary == some (some "debug_function", [some "debug_parameter"]) &&
+      scopeTree
+  else
+    pure <| state.debugState.file_name == "" &&
+      state.debugState.definitions.isEmpty && state.debugState.local_variables.isEmpty &&
+      state.debugState.scope_to_local.isEmpty
+
 #guard c2cNoErrors (convertExpr Env.empty nestedBuiltinExpr)
 #guard c2cNoErrors (convertInit Env.empty nestedInit)
 #guard c2cNoErrors (convertStmt Env.empty normalizedSwitch)
@@ -2089,6 +2540,15 @@ private def stringCollisionCheck : C2CM Bool := do
   | .ok ((true, _), diagnostics) => diagnostics.num_errors == 0
   | _ => false
 #guard c2cNoErrors stringCollisionCheck stringCollisionState
+#guard c2cChecks debugCompositeCheck
+  { flags := { option_g := true }, debugState := debugCompositeSeed }
+#guard c2cChecks malformedCompositeCheck
+  { flags := { option_g := true }, debugState := malformedCompositeSeed }
+#guard c2cChecks (debugAtomCheck true)
+  { flags := { option_g := true }, debugState := debugAtomSeed }
+#guard c2cChecks (debugAtomCheck false) { debugState := debugAtomSeed }
+#guard c2cChecks (debugBoundaryCheck true) { flags := { option_g := true } }
+#guard c2cChecks (debugBoundaryCheck false)
 
 -- Malformed direct inputs take explicit diagnostic paths instead of looping.
 #guard c2cAborts

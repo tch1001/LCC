@@ -166,7 +166,7 @@ def lub_opt_range (olr1 olr2 : Option LR) : SplitM (Option LR) := do
 
 /-- `LRMap.lub` (`RMap.merge lub_opt_range m1 m2`).
 
-    OCaml 4.07's `Map.merge` recursively constructs
+    The reference OCaml 5.4.0 `Map.merge` recursively constructs
     `concat_or_join (merge left) key (f key ...) (merge right)`.  Its
     right-to-left argument evaluation therefore invokes the effectful
     `lub_opt_range` callbacks in descending key order.  Bindings present

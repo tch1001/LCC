@@ -137,8 +137,73 @@ mutual
 
 end
 
+mutual
+
+  private def expWork : exp → Nat
+    | ⟨desc, _⟩ =>
+        1 + match desc with
+          | .EConst _ | .ESizeof _ | .EAlignof _ | .EVar _ => 0
+          | .EUnop _ e => expWork e
+          | .EBinop _ first second _ => expWork first + expWork second
+          | .EConditional condition ifTrue ifFalse =>
+              expWork condition + expWork ifTrue + expWork ifFalse
+          | .ECast _ e => expWork e
+          | .ECompound _ initializer => initWork initializer
+          | .ECall function arguments => expWork function + expListWork arguments
+
+  private def expListWork : List exp → Nat
+    | [] => 0
+    | e :: rest => expWork e + expListWork rest
+
+  private def initWork : init → Nat
+    | .Init_single e => 1 + expWork e
+    | .Init_array initializers => 1 + initListWork initializers
+    | .Init_struct _ fields => 1 + fieldInitListWork fields
+    | .Init_union _ _ initializer => 1 + initWork initializer
+
+  private def initListWork : List init → Nat
+    | [] => 0
+    | initializer :: rest => initWork initializer + initListWork rest
+
+  private def fieldInitListWork : List (field × init) → Nat
+    | [] => 0
+    | (_, initializer) :: rest => initWork initializer + fieldInitListWork rest
+
+end
+
+private def initializerLoweringBudgetFuel : Nat → Env.t → typ → init → Nat
+  | 0, _, _, i => initWork i + 1
+  | fuel + 1, env, ty, i =>
+      match i with
+      | .Init_single _ => 1
+      | .Init_array il =>
+          match unroll env ty with
+          | .TArray tyElt (some sz) _ =>
+              let count := sz.toNat
+              let explicit := il.take count
+              let explicitBudget := explicit.foldl
+                (fun budget item =>
+                  budget + initializerLoweringBudgetFuel fuel env tyElt item)
+                0
+              let defaultBudget :=
+                match default_init env tyElt with
+                | some item => initializerLoweringBudgetFuel fuel env tyElt item
+                | none => 1
+              1 + count + explicitBudget +
+                (count - explicit.length) * defaultBudget
+          | _ => initWork i + 1
+      | .Init_struct _ fields =>
+          fields.foldl
+            (fun budget item =>
+              budget + initializerLoweringBudgetFuel fuel env item.1.fld_typ item.2)
+            1
+      | .Init_union _ field item =>
+          1 + initializerLoweringBudgetFuel fuel env field.fld_typ item
+
 private def localInitializer (env : Env.t) (path : exp) (i : init) (k : List exp) : M (List exp) :=
-  localInitializerFuel 256 env path i k
+  localInitializerFuel
+    (initWork i + initializerLoweringBudgetFuel 256 env path.etyp i + 1)
+    env path i k
 
 private def processCompoundLiteral (isLocal : Bool) (env : Env.t) (ty : typ)
     (i : init) : M (List exp × exp) := do
@@ -187,9 +252,13 @@ mutual
               let (e2', i2) ← expandInnerFuel fuel isLocal env e2
               pure (⟨.EBinop op e1' e2' opTy, ty⟩, combinePending i1 i2)
         | ⟨.EConditional c e1 e2, ty⟩ => do
-            let (c', ic) ← expandInnerFuel fuel isLocal env c
-            let e1' ← expandExprFuel fuel isLocal env e1
+            -- `cparser/Unblock.ml` builds `EConditional(expand e1, expand_expr e2,
+            -- expand_expr e3)`; OCaml evaluates constructor arguments **right to
+            -- left**, so the else-branch is expanded first and the condition last.
+            -- Only the fresh-identifier order for `__compound` observes this.
             let e2' ← expandExprFuel fuel isLocal env e2
+            let e1' ← expandExprFuel fuel isLocal env e1
+            let (c', ic) ← expandInnerFuel fuel isLocal env c
             pure (⟨.EConditional c' e1' e2', ty⟩, ic)
         | ⟨.ECast ty e1, resultTy⟩ => do
             let (e1', i1) ← expandInnerFuel fuel isLocal env e1
@@ -199,13 +268,15 @@ mutual
             let (inits, e') ← processCompoundLiteral isLocal env ty i'
             pure (e', inits)
         | ⟨.ECall fn args, ty⟩ => do
-            let (fn', ifn) ← expandInnerFuel fuel isLocal env fn
+            -- `ECall(expand e1, List.map expand el)`: OCaml evaluates the argument
+            -- list first (left to right within it) and the callee expression last.
             let (args', iargs) ← args.foldlM
               (fun (acc : List exp × List exp) arg => do
                 let (arg', ia) ← expandInnerFuel fuel isLocal env arg
                 pure (acc.1 ++ [arg'], combinePending acc.2 ia))
               ([], [])
-            pure (⟨.ECall fn' args', ty⟩, combinePending ifn iargs)
+            let (fn', ifn) ← expandInnerFuel fuel isLocal env fn
+            pure (⟨.ECall fn' args', ty⟩, combinePending iargs ifn)
   termination_by fuel => fuel
 
   private def expandInitFuel : Nat → Bool → Env.t → init → M init
@@ -232,10 +303,10 @@ mutual
 end
 
 private def expandExpr (isLocal : Bool) (env : Env.t) (e : exp) : M exp :=
-  expandExprFuel 256 isLocal env e
+  expandExprFuel (expWork e + 1) isLocal env e
 
 private def expandInit (isLocal : Bool) (env : Env.t) (i : init) : M init :=
-  expandInitFuel 256 isLocal env i
+  expandInitFuel (initWork i + 1) isLocal env i
 
 /-! ## Debug annotations -/
 
@@ -302,31 +373,31 @@ mutual
             let e' ← expandExpr true env e
             addLineno ctx previous s.sloc ⟨.Sdo e', s.sloc⟩
         | .Sseq s1 s2 => do
-            let s1' ← unblockStmtFuel fuel env ctx previous s1
             let s2' ← unblockStmtFuel fuel env ctx s1.sloc s2
+            let s1' ← unblockStmtFuel fuel env ctx previous s1
             pure ⟨.Sseq s1' s2', s.sloc⟩
         | .Sif c s1 s2 => do
-            let c' ← expandExpr true env c
-            let s1' ← unblockStmtFuel fuel env ctx s.sloc s1
             let s2' ← unblockStmtFuel fuel env ctx s.sloc s2
+            let s1' ← unblockStmtFuel fuel env ctx s.sloc s1
+            let c' ← expandExpr true env c
             addLineno ctx previous s.sloc ⟨.Sif c' s1' s2', s.sloc⟩
         | .Swhile c body => do
-            let c' ← expandExpr true env c
             let body' ← unblockStmtFuel fuel env ctx s.sloc body
+            let c' ← expandExpr true env c
             addLineno ctx previous s.sloc ⟨.Swhile c' body', s.sloc⟩
         | .Sdowhile body c => do
-            let body' ← unblockStmtFuel fuel env ctx s.sloc body
             let c' ← expandExpr true env c
+            let body' ← unblockStmtFuel fuel env ctx s.sloc body
             addLineno ctx previous s.sloc ⟨.Sdowhile body' c', s.sloc⟩
         | .Sfor init c next body => do
-            let init' ← unblockStmtFuel fuel env ctx s.sloc init
-            let c' ← expandExpr true env c
-            let next' ← unblockStmtFuel fuel env ctx s.sloc next
             let body' ← unblockStmtFuel fuel env ctx s.sloc body
+            let next' ← unblockStmtFuel fuel env ctx s.sloc next
+            let c' ← expandExpr true env c
+            let init' ← unblockStmtFuel fuel env ctx s.sloc init
             addLineno ctx previous s.sloc ⟨.Sfor init' c' next' body', s.sloc⟩
         | .Sswitch e body => do
-            let e' ← expandExpr true env e
             let body' ← unblockStmtFuel fuel env ctx s.sloc body
+            let e' ← expandExpr true env e
             addLineno ctx previous s.sloc ⟨.Sswitch e' body', s.sloc⟩
         | .Slabeled label body => do
             let body' ←
@@ -353,8 +424,8 @@ mutual
             let expandOperand (op : asm_operand) : M asm_operand := do
               let e' ← expandExpr true env op.2.2
               pure (op.1, op.2.1, e')
-            let outputs' ← outputs.mapM expandOperand
             let inputs' ← inputs.mapM expandOperand
+            let outputs' ← outputs.mapM expandOperand
             addLineno ctx previous s.sloc
               ⟨.Sasm attrs template outputs' inputs' clobbers, s.sloc⟩
   termination_by fuel => fuel
@@ -371,17 +442,55 @@ mutual
                 let processed ← processDecl s.sloc env ctx d tail
                 addLineno ctx previous s.sloc processed
             | _ => do
-                let head ← unblockStmtFuel fuel env ctx previous s
+                -- `sseq s.sloc (unblock_stmt … s) (unblock_block … sl)`: OCaml
+                -- evaluates the *tail* of the block before the head, so the
+                -- declarations hoisted out of later statements are pushed onto
+                -- `local_variables` first and the list comes out in source order.
                 let tail ← unblockBlockFuel fuel env ctx s.sloc rest
+                let head ← unblockStmtFuel fuel env ctx previous s
                 pure (sseq s.sloc head tail)
   termination_by fuel => fuel
+
+end
+
+mutual
+
+  private def stmtWork : stmt → Nat
+    | ⟨desc, _⟩ =>
+        1 + match desc with
+          | .Sskip | .Sbreak | .Scontinue | .Sgoto _ | .Sreturn none => 0
+          | .Sdo e | .Sreturn (some e) => expWork e
+          | .Sseq first second => stmtWork first + stmtWork second
+          | .Sif condition ifTrue ifFalse =>
+              expWork condition + stmtWork ifTrue + stmtWork ifFalse
+          | .Swhile condition body => expWork condition + stmtWork body
+          | .Sdowhile body condition => stmtWork body + expWork condition
+          | .Sfor initializer condition step body =>
+              stmtWork initializer + expWork condition + stmtWork step + stmtWork body
+          | .Sswitch e body => expWork e + stmtWork body
+          | .Slabeled _ body => stmtWork body
+          | .Sblock statements => stmtListWork statements
+          | .Sdecl declaration =>
+              match declaration.init with
+              | none => 0
+              | some initializer => initWork initializer
+          | .Sasm _ _ outputs inputs _ =>
+              asmOperandListWork outputs + asmOperandListWork inputs
+
+  private def stmtListWork : List stmt → Nat
+    | [] => 0
+    | statement :: rest => stmtWork statement + stmtListWork rest
+
+  private def asmOperandListWork : List asm_operand → Nat
+    | [] => 0
+    | operand :: rest => expWork operand.2.2 + asmOperandListWork rest
 
 end
 
 private def unblockFundef (env : Env.t) (f : fundef) : M fundef := do
   modify fun st => { st with
     localVariables := [], currentFunction := f.fd_name.stamp }
-  let body ← unblockStmtFuel 256 env [] no_loc f.fd_body
+  let body ← unblockStmtFuel (stmtWork f.fd_body + 1) env [] no_loc f.fd_body
   let st ← get
   modify fun st => { st with localVariables := [] }
   pure { f with fd_locals := f.fd_locals ++ st.localVariables, fd_body := body }
@@ -435,7 +544,7 @@ private def initialState (cfg : Config) : PassState :=
 /-- Run the pass and expose the debug bookkeeping for clients that need it. -/
 def programWithDebug (cfg : Config) (p : program) : program × List DebugEvent :=
   let st0 := initialState cfg
-  let (rest, st) := (unblockGlobFuel 256 cfg.initial [] p) st0
+  let (rest, st) := (unblockGlobFuel (p.length + 1) cfg.initial [] p) st0
   let debugDecl : globdecl :=
     { gloc := no_loc,
       gdesc := .Gdecl (.mk .Storage_extern st.debugId st.debugType none) }
@@ -448,5 +557,77 @@ def programWithConfig (cfg : Config) (p : program) : program :=
 /-- Default x86-64 C-front-end configuration. -/
 def program (p : program) : program :=
   programWithConfig {} p
+
+/-! ## Regression guards -/
+
+private def guardIdent (name : String) (stamp : Nat) : ident := { name, stamp }
+
+private def guardIntType : typ := .TInt .IInt []
+
+private def guardDecl (name : String) (stamp : Nat) (ty : typ)
+    (initializer : Option init := none) : stmt :=
+  ⟨.Sdecl (.mk .Storage_default (guardIdent name stamp) ty initializer), no_loc⟩
+
+private def guardFunction (body : stmt) : globdecl :=
+  { gloc := no_loc
+    gdesc := .Gfundef
+      { fd_storage := .Storage_default
+        fd_inline := false
+        fd_name := guardIdent "guard" 9000
+        fd_attrib := []
+        fd_ret := .TVoid []
+        fd_params := []
+        fd_vararg := false
+        fd_locals := []
+        fd_body := body } }
+
+private def guardFunctionResult (body : stmt) : Option fundef :=
+  match program [guardFunction body] with
+  | _ :: ⟨.Gfundef function, _⟩ :: _ => some function
+  | _ => none
+
+private def guardLocalNames (body : stmt) : List String :=
+  match guardFunctionResult body with
+  | some function => function.fd_locals.map (fun declaration => declaration.id.name)
+  | none => []
+
+private def countAssignments : stmt → Nat
+  | ⟨.Sdo ⟨.EBinop .Oassign _ _ _, _⟩, _⟩ => 1
+  | ⟨.Sseq first second, _⟩ => countAssignments first + countAssignments second
+  | _ => 0
+
+private def guardAssignmentCount (body : stmt) : Nat :=
+  match guardFunctionResult body with
+  | some function => countAssignments function.fd_body
+  | none => 0
+
+private def guardScopeBody : stmt :=
+  ⟨.Sblock
+    [guardDecl "outer_a" 9001 guardIntType,
+      ⟨.Sblock [guardDecl "inner" 9002 guardIntType], no_loc⟩,
+      guardDecl "outer_b" 9003 guardIntType],
+    no_loc⟩
+
+#guard guardLocalNames guardScopeBody == ["outer_a", "inner", "outer_b"]
+
+#guard (programWithDebug {} [guardFunction guardScopeBody]).2 ==
+  [.enterFunctionScope 9000 1,
+    .localDecl 9000 (guardIdent "outer_b" 9003) 1,
+    .enterScope 9000 1 2,
+    .localDecl 9000 (guardIdent "inner" 9002) 2,
+    .localDecl 9000 (guardIdent "outer_a" 9001) 1]
+
+private def guardLongBlock : stmt :=
+  ⟨.Sblock (List.replicate 300 sskip ++ [guardDecl "after_300" 9004 guardIntType]),
+    no_loc⟩
+
+#guard guardLocalNames guardLongBlock == ["after_300"]
+
+private def guardLargeArrayBody : stmt :=
+  let arrayType : typ := .TArray guardIntType (some 300) []
+  let initializer : init := .Init_array [.Init_single (intconst 7 .IInt)]
+  ⟨.Sblock [guardDecl "large_array" 9005 arrayType (some initializer)], no_loc⟩
+
+#guard guardAssignmentCount guardLargeArrayBody == 300
 
 end LCC.Cparser.Unblock

@@ -1193,6 +1193,677 @@ def explore_all_fuel (fuel : Nat) (ge : Csem.genv)
   loop fuel initial (firstUnusedId initial)
     { transitions := [], terminated := [], stuck := [], frontier := initial }
 
+/-! ## OCaml runtime state comparison
+
+`Interp.ml` uses OCaml's polymorphic structural comparison for the data parts
+of states.  This is deliberately *not* an equality decision procedure for the
+Lean representation: in particular, memory permissions are omitted and a
+`Kcall` context is observed only by applying it to `some_expr`.  The exact,
+proof-carrying `StateComparator` API remains separate below.
+
+The small key language records the extracted OCaml representation.  OCaml
+orders immediate constructors before heap blocks, assigns separate constructor
+tags within those two classes, and compares block fields lexicographically.
+Strings retain their primitive lexicographic comparison. -/
+
+private inductive OcamlRuntimeValue : Type where
+  | immediate (tag : Nat)
+  | block (tag : Nat) (fields : List OcamlRuntimeValue)
+  | text (value : String)
+  deriving Ord
+
+private def ocamlImmediate (tag : Nat) : OcamlRuntimeValue :=
+  .immediate tag
+
+private def ocamlBlock (tag : Nat)
+    (fields : List OcamlRuntimeValue) : OcamlRuntimeValue :=
+  .block tag fields
+
+private def ocamlRecord (fields : List OcamlRuntimeValue) : OcamlRuntimeValue :=
+  ocamlBlock 0 fields
+
+private def ocamlBoolKey : Bool → OcamlRuntimeValue
+  | false => ocamlImmediate 0
+  | true => ocamlImmediate 1
+
+/-- Extracted Coq `nat` is unary (`O | S`), so its structural order is the
+    ordinary natural-number order. -/
+private def ocamlNatKey : Nat → OcamlRuntimeValue
+  | 0 => ocamlImmediate 0
+  | n + 1 => ocamlBlock 0 [ocamlNatKey n]
+
+/-- Runtime shape of extracted Coq `positive`: `xH` is the sole immediate;
+    block tag 0 is `xI` and block tag 1 is `xO`.  This intentionally differs
+    from the declaration order of Lean's `Pos`. -/
+private def ocamlPosKey : Pos → OcamlRuntimeValue
+  | .xH => ocamlImmediate 0
+  | .xI p => ocamlBlock 0 [ocamlPosKey p]
+  | .xO p => ocamlBlock 1 [ocamlPosKey p]
+
+/-- Runtime shape of extracted Coq `N`, used by `attr_alignas`. -/
+private def ocamlNKey : Nat → OcamlRuntimeValue
+  | 0 => ocamlImmediate 0
+  | n + 1 => ocamlBlock 0 [ocamlPosKey (Pos.ofNat2 (n + 1))]
+
+/-- Runtime shape of extracted Coq `Z`, rather than Lean's numeric `Int`
+    ordering. -/
+private def ocamlIntKey : Int → OcamlRuntimeValue
+  | .ofNat 0 => ocamlImmediate 0
+  | .ofNat (n + 1) => ocamlBlock 0 [ocamlPosKey (Pos.ofNat2 (n + 1))]
+  | .negSucc n => ocamlBlock 1 [ocamlPosKey (Pos.ofNat2 (n + 1))]
+
+/-- CompCert machine integers extract to their canonical unsigned Coq `Z`.
+    Their polymorphic structural order is therefore `Z0 | Zpos positive`, not
+    unsigned numeric order. -/
+private def ocamlWordKey {width : Nat} (word : BitVec width) :
+    OcamlRuntimeValue :=
+  ocamlNKey word.toNat
+
+private def ocamlOptionKey (key : A → OcamlRuntimeValue) :
+    Option A → OcamlRuntimeValue
+  | none => ocamlImmediate 0
+  | some value => ocamlBlock 0 [key value]
+
+private def ocamlListKey (key : A → OcamlRuntimeValue) :
+    List A → OcamlRuntimeValue
+  | [] => ocamlImmediate 0
+  | value :: rest => ocamlBlock 0 [key value, ocamlListKey key rest]
+
+private def ocamlPairKey (leftKey : A → OcamlRuntimeValue)
+    (rightKey : B → OcamlRuntimeValue) (pair : A × B) : OcamlRuntimeValue :=
+  ocamlRecord [leftKey pair.1, rightKey pair.2]
+
+private def ocamlTypKey : Typ → OcamlRuntimeValue
+  | .Tint => ocamlImmediate 0
+  | .Tfloat => ocamlImmediate 1
+  | .Tlong => ocamlImmediate 2
+  | .Tsingle => ocamlImmediate 3
+  | .Tany32 => ocamlImmediate 4
+  | .Tany64 => ocamlImmediate 5
+
+private def ocamlXtypeKey : Xtype → OcamlRuntimeValue
+  | .Xbool => ocamlImmediate 0
+  | .Xint8signed => ocamlImmediate 1
+  | .Xint8unsigned => ocamlImmediate 2
+  | .Xint16signed => ocamlImmediate 3
+  | .Xint16unsigned => ocamlImmediate 4
+  | .Xint => ocamlImmediate 5
+  | .Xfloat => ocamlImmediate 6
+  | .Xlong => ocamlImmediate 7
+  | .Xsingle => ocamlImmediate 8
+  | .Xptr => ocamlImmediate 9
+  | .Xany32 => ocamlImmediate 10
+  | .Xany64 => ocamlImmediate 11
+  | .Xvoid => ocamlImmediate 12
+
+private def ocamlCallingConventionKey
+    (cc : CallingConvention) : OcamlRuntimeValue :=
+  ocamlRecord
+    [ocamlOptionKey ocamlIntKey cc.cc_vararg,
+     ocamlBoolKey cc.cc_unproto,
+     ocamlBoolKey cc.cc_structret]
+
+private def ocamlSignatureKey (signature : Signature) : OcamlRuntimeValue :=
+  ocamlRecord
+    [ocamlListKey ocamlXtypeKey signature.sig_args,
+     ocamlXtypeKey signature.sig_res,
+     ocamlCallingConventionKey signature.sig_cc]
+
+private def ocamlMemoryChunkKey : MemoryChunk → OcamlRuntimeValue
+  | .Mbool => ocamlImmediate 0
+  | .Mint8signed => ocamlImmediate 1
+  | .Mint8unsigned => ocamlImmediate 2
+  | .Mint16signed => ocamlImmediate 3
+  | .Mint16unsigned => ocamlImmediate 4
+  | .Mint32 => ocamlImmediate 5
+  | .Mint64 => ocamlImmediate 6
+  | .Mfloat32 => ocamlImmediate 7
+  | .Mfloat64 => ocamlImmediate 8
+  | .Many32 => ocamlImmediate 9
+  | .Many64 => ocamlImmediate 10
+
+private def ocamlExternalFunctionKey : ExternalFunction → OcamlRuntimeValue
+  | .EF_external name signature =>
+      ocamlBlock 0 [.text name, ocamlSignatureKey signature]
+  | .EF_builtin name signature =>
+      ocamlBlock 1 [.text name, ocamlSignatureKey signature]
+  | .EF_runtime name signature =>
+      ocamlBlock 2 [.text name, ocamlSignatureKey signature]
+  | .EF_vload chunk => ocamlBlock 3 [ocamlMemoryChunkKey chunk]
+  | .EF_vstore chunk => ocamlBlock 4 [ocamlMemoryChunkKey chunk]
+  | .EF_malloc => ocamlImmediate 0
+  | .EF_free => ocamlImmediate 1
+  | .EF_memcpy size align =>
+      ocamlBlock 5 [ocamlIntKey size, ocamlIntKey align]
+  | .EF_annot kind text args =>
+      ocamlBlock 6
+        [ocamlPosKey kind, .text text, ocamlListKey ocamlTypKey args]
+  | .EF_annot_val kind text arg =>
+      ocamlBlock 7 [ocamlPosKey kind, .text text, ocamlTypKey arg]
+  | .EF_inline_asm text signature clobbers =>
+      ocamlBlock 8
+        [.text text, ocamlSignatureKey signature,
+         ocamlListKey OcamlRuntimeValue.text clobbers]
+  | .EF_debug kind text args =>
+      ocamlBlock 9
+        [ocamlPosKey kind, ocamlPosKey text, ocamlListKey ocamlTypKey args]
+
+private def ocamlSignednessKey : Ctypes.signedness → OcamlRuntimeValue
+  | .Signed => ocamlImmediate 0
+  | .Unsigned => ocamlImmediate 1
+
+private def ocamlIntsizeKey : Ctypes.intsize → OcamlRuntimeValue
+  | .I8 => ocamlImmediate 0
+  | .I16 => ocamlImmediate 1
+  | .I32 => ocamlImmediate 2
+  | .IBool => ocamlImmediate 3
+
+private def ocamlFloatsizeKey : Ctypes.floatsize → OcamlRuntimeValue
+  | .F32 => ocamlImmediate 0
+  | .F64 => ocamlImmediate 1
+
+private def ocamlAttrKey (attr : Ctypes.attr) : OcamlRuntimeValue :=
+  ocamlRecord
+    [ocamlBoolKey attr.attr_volatile,
+     ocamlOptionKey ocamlNKey attr.attr_alignas]
+
+mutual
+  private def ocamlTypeKey : Ctypes.type → OcamlRuntimeValue
+    | .Tvoid => ocamlImmediate 0
+    | .Tint size signed attr =>
+        ocamlBlock 0
+          [ocamlIntsizeKey size, ocamlSignednessKey signed, ocamlAttrKey attr]
+    | .Tlong signed attr =>
+        ocamlBlock 1 [ocamlSignednessKey signed, ocamlAttrKey attr]
+    | .Tfloat size attr =>
+        ocamlBlock 2 [ocamlFloatsizeKey size, ocamlAttrKey attr]
+    | .Tpointer element attr =>
+        ocamlBlock 3 [ocamlTypeKey element, ocamlAttrKey attr]
+    | .Tarray element size attr =>
+        ocamlBlock 4
+          [ocamlTypeKey element, ocamlIntKey size, ocamlAttrKey attr]
+    | .Tfunction args result cc =>
+        ocamlBlock 5
+          [ocamlTypeListKey args, ocamlTypeKey result,
+           ocamlCallingConventionKey cc]
+    | .Tstruct id attr =>
+        ocamlBlock 6 [ocamlPosKey id, ocamlAttrKey attr]
+    | .Tunion id attr =>
+        ocamlBlock 7 [ocamlPosKey id, ocamlAttrKey attr]
+  termination_by type => sizeOf type
+
+  private def ocamlTypeListKey : List Ctypes.type → OcamlRuntimeValue
+    | [] => ocamlImmediate 0
+    | type :: rest =>
+        ocamlBlock 0 [ocamlTypeKey type, ocamlTypeListKey rest]
+  termination_by types => sizeOf types
+end
+
+private def ocamlBitfieldKey : Ctypes.bitfield → OcamlRuntimeValue
+  | .Full => ocamlImmediate 0
+  | .Bits size signed position width =>
+      ocamlBlock 0
+        [ocamlIntsizeKey size, ocamlSignednessKey signed,
+         ocamlIntKey position, ocamlIntKey width]
+
+private def ocamlUnaryOperationKey : Cop.unary_operation → OcamlRuntimeValue
+  | .Onotbool => ocamlImmediate 0
+  | .Onotint => ocamlImmediate 1
+  | .Oneg => ocamlImmediate 2
+  | .Oabsfloat => ocamlImmediate 3
+
+private def ocamlBinaryOperationKey : Cop.binary_operation → OcamlRuntimeValue
+  | .Oadd => ocamlImmediate 0
+  | .Osub => ocamlImmediate 1
+  | .Omul => ocamlImmediate 2
+  | .Odiv => ocamlImmediate 3
+  | .Omod => ocamlImmediate 4
+  | .Oand => ocamlImmediate 5
+  | .Oor => ocamlImmediate 6
+  | .Oxor => ocamlImmediate 7
+  | .Oshl => ocamlImmediate 8
+  | .Oshr => ocamlImmediate 9
+  | .Oeq => ocamlImmediate 10
+  | .One => ocamlImmediate 11
+  | .Olt => ocamlImmediate 12
+  | .Ogt => ocamlImmediate 13
+  | .Ole => ocamlImmediate 14
+  | .Oge => ocamlImmediate 15
+
+private def ocamlIncrOrDecrKey : Cop.incr_or_decr → OcamlRuntimeValue
+  | .Incr => ocamlImmediate 0
+  | .Decr => ocamlImmediate 1
+
+private def ocamlFloatKey {precision exponent : Nat} :
+    Flocq.BinaryFloat precision exponent → OcamlRuntimeValue
+  | .B754_zero sign => ocamlBlock 0 [ocamlBoolKey sign]
+  | .B754_infinity sign => ocamlBlock 1 [ocamlBoolKey sign]
+  | .B754_nan sign payload _ =>
+      ocamlBlock 2 [ocamlBoolKey sign, ocamlPosKey payload]
+  | .B754_finite sign mantissa exponent _ =>
+      ocamlBlock 3
+        [ocamlBoolKey sign, ocamlPosKey mantissa, ocamlIntKey exponent]
+
+private def ocamlValKey : Val → OcamlRuntimeValue
+  | .Vundef => ocamlImmediate 0
+  | .Vint value => ocamlBlock 0 [ocamlWordKey value]
+  | .Vlong value => ocamlBlock 1 [ocamlWordKey value]
+  | .Vfloat value => ocamlBlock 2 [ocamlFloatKey value]
+  | .Vsingle value => ocamlBlock 3 [ocamlFloatKey value]
+  | .Vptr block offset =>
+      ocamlBlock 4 [ocamlPosKey block, ocamlWordKey offset]
+
+private def ocamlQuantityKey : Quantity → OcamlRuntimeValue
+  | .Q32 => ocamlImmediate 0
+  | .Q64 => ocamlImmediate 1
+
+private def ocamlMemvalKey : Memval → OcamlRuntimeValue
+  | .Undef => ocamlImmediate 0
+  | .Byte value => ocamlBlock 0 [ocamlWordKey value]
+  | .Fragment value quantity index =>
+      ocamlBlock 1
+        [ocamlValKey value, ocamlQuantityKey quantity, ocamlNatKey index]
+
+mutual
+  private def ocamlExprKey : Csyntax.expr → OcamlRuntimeValue
+    | .Eval value type =>
+        ocamlBlock 0 [ocamlValKey value, ocamlTypeKey type]
+    | .Evar id type =>
+        ocamlBlock 1 [ocamlPosKey id, ocamlTypeKey type]
+    | .Efield left field type =>
+        ocamlBlock 2
+          [ocamlExprKey left, ocamlPosKey field, ocamlTypeKey type]
+    | .Evalof left type =>
+        ocamlBlock 3 [ocamlExprKey left, ocamlTypeKey type]
+    | .Ederef right type =>
+        ocamlBlock 4 [ocamlExprKey right, ocamlTypeKey type]
+    | .Eaddrof left type =>
+        ocamlBlock 5 [ocamlExprKey left, ocamlTypeKey type]
+    | .Eunop operation right type =>
+        ocamlBlock 6
+          [ocamlUnaryOperationKey operation, ocamlExprKey right,
+           ocamlTypeKey type]
+    | .Ebinop operation left right type =>
+        ocamlBlock 7
+          [ocamlBinaryOperationKey operation, ocamlExprKey left,
+           ocamlExprKey right, ocamlTypeKey type]
+    | .Ecast right type =>
+        ocamlBlock 8 [ocamlExprKey right, ocamlTypeKey type]
+    | .Eseqand left right type =>
+        ocamlBlock 9
+          [ocamlExprKey left, ocamlExprKey right, ocamlTypeKey type]
+    | .Eseqor left right type =>
+        ocamlBlock 10
+          [ocamlExprKey left, ocamlExprKey right, ocamlTypeKey type]
+    | .Econdition condition ifTrue ifFalse type =>
+        ocamlBlock 11
+          [ocamlExprKey condition, ocamlExprKey ifTrue,
+           ocamlExprKey ifFalse, ocamlTypeKey type]
+    | .Esizeof measured type =>
+        ocamlBlock 12 [ocamlTypeKey measured, ocamlTypeKey type]
+    | .Ealignof measured type =>
+        ocamlBlock 13 [ocamlTypeKey measured, ocamlTypeKey type]
+    | .Eassign left right type =>
+        ocamlBlock 14
+          [ocamlExprKey left, ocamlExprKey right, ocamlTypeKey type]
+    | .Eassignop operation left right resultType type =>
+        ocamlBlock 15
+          [ocamlBinaryOperationKey operation, ocamlExprKey left,
+           ocamlExprKey right, ocamlTypeKey resultType, ocamlTypeKey type]
+    | .Epostincr direction left type =>
+        ocamlBlock 16
+          [ocamlIncrOrDecrKey direction, ocamlExprKey left,
+           ocamlTypeKey type]
+    | .Ecomma left right type =>
+        ocamlBlock 17
+          [ocamlExprKey left, ocamlExprKey right, ocamlTypeKey type]
+    | .Ecall function args type =>
+        ocamlBlock 18
+          [ocamlExprKey function, ocamlExprListKey args, ocamlTypeKey type]
+    | .Ebuiltin function typeArgs args type =>
+        ocamlBlock 19
+          [ocamlExternalFunctionKey function,
+           ocamlTypeListKey typeArgs,
+           ocamlExprListKey args, ocamlTypeKey type]
+    | .Eloc block offset bitfield type =>
+        ocamlBlock 20
+          [ocamlPosKey block, ocamlWordKey offset,
+           ocamlBitfieldKey bitfield, ocamlTypeKey type]
+    | .Eparen right castType type =>
+        ocamlBlock 21
+          [ocamlExprKey right, ocamlTypeKey castType, ocamlTypeKey type]
+
+  private def ocamlExprListKey : Csyntax.exprlist → OcamlRuntimeValue
+    | .Enil => ocamlImmediate 0
+    | .Econs expression rest =>
+        ocamlBlock 0 [ocamlExprKey expression, ocamlExprListKey rest]
+end
+
+mutual
+  private def ocamlStatementKey : Csyntax.statement → OcamlRuntimeValue
+    | .Sskip => ocamlImmediate 0
+    | .Sdo expression => ocamlBlock 0 [ocamlExprKey expression]
+    | .Ssequence first second =>
+        ocamlBlock 1 [ocamlStatementKey first, ocamlStatementKey second]
+    | .Sifthenelse condition ifTrue ifFalse =>
+        ocamlBlock 2
+          [ocamlExprKey condition, ocamlStatementKey ifTrue,
+           ocamlStatementKey ifFalse]
+    | .Swhile condition body =>
+        ocamlBlock 3 [ocamlExprKey condition, ocamlStatementKey body]
+    | .Sdowhile condition body =>
+        ocamlBlock 4 [ocamlExprKey condition, ocamlStatementKey body]
+    | .Sfor init condition iteration body =>
+        ocamlBlock 5
+          [ocamlStatementKey init, ocamlExprKey condition,
+           ocamlStatementKey iteration, ocamlStatementKey body]
+    | .Sbreak => ocamlImmediate 1
+    | .Scontinue => ocamlImmediate 2
+    | .Sreturn result =>
+        ocamlBlock 6 [ocamlOptionKey ocamlExprKey result]
+    | .Sswitch argument cases =>
+        ocamlBlock 7 [ocamlExprKey argument, ocamlLabeledStatementsKey cases]
+    | .Slabel label body =>
+        ocamlBlock 8 [ocamlPosKey label, ocamlStatementKey body]
+    | .Sgoto label => ocamlBlock 9 [ocamlPosKey label]
+
+  private def ocamlLabeledStatementsKey :
+      Csyntax.labeled_statements → OcamlRuntimeValue
+    | .LSnil => ocamlImmediate 0
+    | .LScons key body rest =>
+        ocamlBlock 0
+          [ocamlOptionKey ocamlIntKey key, ocamlStatementKey body,
+           ocamlLabeledStatementsKey rest]
+end
+
+private def ocamlFunctionKey (function : Csyntax.function) : OcamlRuntimeValue :=
+  let parameterKey := ocamlPairKey ocamlPosKey ocamlTypeKey
+  ocamlRecord
+    [ocamlTypeKey function.fn_return,
+     ocamlCallingConventionKey function.fn_callconv,
+     ocamlListKey parameterKey function.fn_params,
+     ocamlListKey parameterKey function.fn_vars,
+     ocamlStatementKey function.fn_body]
+
+private def ocamlFundefKey : Csyntax.fundef → OcamlRuntimeValue
+  | .Internal function => ocamlBlock 0 [ocamlFunctionKey function]
+  | .External function args result cc =>
+      ocamlBlock 1
+        [ocamlExternalFunctionKey function, ocamlTypeListKey args,
+         ocamlTypeKey result, ocamlCallingConventionKey cc]
+
+private def ocamlPTreePrimeKey (key : A → OcamlRuntimeValue) :
+    PTree.tree' A → OcamlRuntimeValue
+  | .Node001 right => ocamlBlock 0 [ocamlPTreePrimeKey key right]
+  | .Node010 value => ocamlBlock 1 [key value]
+  | .Node011 value right =>
+      ocamlBlock 2 [key value, ocamlPTreePrimeKey key right]
+  | .Node100 left => ocamlBlock 3 [ocamlPTreePrimeKey key left]
+  | .Node101 left right =>
+      ocamlBlock 4
+        [ocamlPTreePrimeKey key left, ocamlPTreePrimeKey key right]
+  | .Node110 left value =>
+      ocamlBlock 5 [ocamlPTreePrimeKey key left, key value]
+  | .Node111 left value right =>
+      ocamlBlock 6
+        [ocamlPTreePrimeKey key left, key value,
+         ocamlPTreePrimeKey key right]
+
+private def ocamlPTreeKey (key : A → OcamlRuntimeValue) :
+    PTree.t A → OcamlRuntimeValue
+  | .Empty => ocamlImmediate 0
+  | .Nodes tree => ocamlBlock 0 [ocamlPTreePrimeKey key tree]
+
+private def ocamlPMapKey (key : A → OcamlRuntimeValue)
+    (map : PMap.t A) : OcamlRuntimeValue :=
+  ocamlPairKey key (ocamlPTreeKey key) map
+
+private def ocamlEnvBindingKey
+    (binding : Block × Ctypes.type) : OcamlRuntimeValue :=
+  ocamlPairKey ocamlPosKey ocamlTypeKey binding
+
+private def ocamlEnvKey (environment : Csem.env) : OcamlRuntimeValue :=
+  ocamlPTreeKey ocamlEnvBindingKey environment
+
+private def ocamlZMapMemvalKey (map : ZMap.t Memval) : OcamlRuntimeValue :=
+  ocamlPMapKey ocamlMemvalKey map
+
+private def ocamlMemContentsKey
+    (contents : PMap.t (ZMap.t Memval)) : OcamlRuntimeValue :=
+  ocamlPMapKey ocamlZMapMemvalKey contents
+
+/-- The fixed expression used by `Interp.ml` to observe a `Kcall` context
+    closure before structural comparison. -/
+def some_expr : Csyntax.expr :=
+  .Eval (.Vint I32.zero) .Tvoid
+
+/-- Source constructor rank for continuations. -/
+def rank_cont : Csem.cont → Nat
+  | .Kstop => 0
+  | .Kdo _ => 1
+  | .Kseq .. => 2
+  | .Kifthenelse .. => 3
+  | .Kwhile1 .. => 4
+  | .Kwhile2 .. => 5
+  | .Kdowhile1 .. => 6
+  | .Kdowhile2 .. => 7
+  | .Kfor2 .. => 8
+  | .Kfor3 .. => 9
+  | .Kfor4 .. => 10
+  | .Kswitch1 .. => 11
+  | .Kswitch2 _ => 12
+  | .Kreturn _ => 13
+  | .Kcall .. => 14
+
+/-- Faithful sign-valued port of `Interp.ml`'s `compare_cont`.
+
+    In particular, the source has no same-constructor case for `Kswitch2`:
+    two such continuations fall through to equal constructor ranks, so their
+    nested continuations are intentionally not compared. -/
+def compare_cont : Csem.cont → Csem.cont → Ordering
+  | .Kstop, .Kstop => .eq
+  | .Kdo leftCont, .Kdo rightCont =>
+      compare_cont leftCont rightCont
+  | .Kseq leftStatement leftCont, .Kseq rightStatement rightCont =>
+      match compare (ocamlStatementKey leftStatement)
+          (ocamlStatementKey rightStatement) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kifthenelse leftIfTrue leftIfFalse leftCont,
+      .Kifthenelse rightIfTrue rightIfFalse rightCont =>
+      match compare
+          (ocamlRecord
+            [ocamlStatementKey leftIfTrue, ocamlStatementKey leftIfFalse])
+          (ocamlRecord
+            [ocamlStatementKey rightIfTrue, ocamlStatementKey rightIfFalse]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kwhile1 leftExpr leftStatement leftCont,
+      .Kwhile1 rightExpr rightStatement rightCont =>
+      match compare
+          (ocamlRecord [ocamlExprKey leftExpr, ocamlStatementKey leftStatement])
+          (ocamlRecord [ocamlExprKey rightExpr, ocamlStatementKey rightStatement]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kwhile2 leftExpr leftStatement leftCont,
+      .Kwhile2 rightExpr rightStatement rightCont =>
+      match compare
+          (ocamlRecord [ocamlExprKey leftExpr, ocamlStatementKey leftStatement])
+          (ocamlRecord [ocamlExprKey rightExpr, ocamlStatementKey rightStatement]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kdowhile1 leftExpr leftStatement leftCont,
+      .Kdowhile1 rightExpr rightStatement rightCont =>
+      match compare
+          (ocamlRecord [ocamlExprKey leftExpr, ocamlStatementKey leftStatement])
+          (ocamlRecord [ocamlExprKey rightExpr, ocamlStatementKey rightStatement]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kdowhile2 leftExpr leftStatement leftCont,
+      .Kdowhile2 rightExpr rightStatement rightCont =>
+      match compare
+          (ocamlRecord [ocamlExprKey leftExpr, ocamlStatementKey leftStatement])
+          (ocamlRecord [ocamlExprKey rightExpr, ocamlStatementKey rightStatement]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kfor2 leftExpr leftIteration leftBody leftCont,
+      .Kfor2 rightExpr rightIteration rightBody rightCont =>
+      match compare
+          (ocamlRecord
+            [ocamlExprKey leftExpr, ocamlStatementKey leftIteration,
+             ocamlStatementKey leftBody])
+          (ocamlRecord
+            [ocamlExprKey rightExpr, ocamlStatementKey rightIteration,
+             ocamlStatementKey rightBody]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kfor3 leftExpr leftIteration leftBody leftCont,
+      .Kfor3 rightExpr rightIteration rightBody rightCont =>
+      match compare
+          (ocamlRecord
+            [ocamlExprKey leftExpr, ocamlStatementKey leftIteration,
+             ocamlStatementKey leftBody])
+          (ocamlRecord
+            [ocamlExprKey rightExpr, ocamlStatementKey rightIteration,
+             ocamlStatementKey rightBody]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kfor4 leftExpr leftIteration leftBody leftCont,
+      .Kfor4 rightExpr rightIteration rightBody rightCont =>
+      match compare
+          (ocamlRecord
+            [ocamlExprKey leftExpr, ocamlStatementKey leftIteration,
+             ocamlStatementKey leftBody])
+          (ocamlRecord
+            [ocamlExprKey rightExpr, ocamlStatementKey rightIteration,
+             ocamlStatementKey rightBody]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kswitch1 leftCases leftCont, .Kswitch1 rightCases rightCont =>
+      match compare (ocamlLabeledStatementsKey leftCases)
+          (ocamlLabeledStatementsKey rightCases) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | .Kswitch2 _, .Kswitch2 _ => .eq
+  | .Kreturn leftCont, .Kreturn rightCont =>
+      compare_cont leftCont rightCont
+  | .Kcall leftFunction leftEnv leftContext leftType leftCont,
+      .Kcall rightFunction rightEnv rightContext rightType rightCont =>
+      match compare
+          (ocamlRecord
+            [ocamlFunctionKey leftFunction, ocamlEnvKey leftEnv,
+             ocamlExprKey (leftContext some_expr), ocamlTypeKey leftType])
+          (ocamlRecord
+            [ocamlFunctionKey rightFunction, ocamlEnvKey rightEnv,
+             ocamlExprKey (rightContext some_expr), ocamlTypeKey rightType]) with
+      | .eq => compare_cont leftCont rightCont
+      | result => result
+  | left, right => compare (rank_cont left) (rank_cont right)
+
+/-- `compare_mem` assumes `nextblock` was compared first and intentionally
+    compares only `mem_contents`, exactly as the OCaml source does. -/
+def compare_mem (left right : Mem) : Ordering :=
+  compare (ocamlMemContentsKey left.mem_contents)
+    (ocamlMemContentsKey right.mem_contents)
+
+/-- Source state-constructor rank.  `Stuckstate = 4` is a total Lean
+    extension; the OCaml function asserts because stuck transitions never
+    enter its `StateMap`. -/
+def rank_state : Csem.state → Nat
+  | .State .. => 0
+  | .ExprState .. => 1
+  | .Callstate .. => 2
+  | .Returnstate .. => 3
+  | .Stuckstate => 4
+
+/-- Memory projection for active states.  Returning `none` totalizes the
+    source's unreachable `assert false` case. -/
+def mem_state : Csem.state → Option Mem
+  | .State _ _ _ _ memory
+  | .ExprState _ _ _ _ memory
+  | .Callstate _ _ _ memory
+  | .Returnstate _ _ memory => some memory
+  | .Stuckstate => none
+
+/-- Concrete port of `Interp.ml`'s runtime state comparator.
+
+    Active states compare `nextblock` numerically first (`Camlcoq.P.compare`),
+    then source-selected structural fields, continuations, and memory
+    contents.  The result `.eq` is only OCaml runtime equivalence; it carries
+    no claim of propositional equality between Lean states. -/
+def compare_state (left right : Csem.state) : Ordering :=
+  match mem_state left, mem_state right with
+  | none, none => .eq
+  | none, some _ => compare (rank_state left) (rank_state right)
+  | some _, none => compare (rank_state left) (rank_state right)
+  | some leftMemory, some rightMemory =>
+      match compare leftMemory.nextblock.toNat rightMemory.nextblock.toNat with
+      | .lt => .lt
+      | .gt => .gt
+      | .eq =>
+          match left, right with
+          | .State leftFunction leftStatement leftCont leftEnv _,
+              .State rightFunction rightStatement rightCont rightEnv _ =>
+              match compare
+                  (ocamlRecord
+                    [ocamlFunctionKey leftFunction,
+                     ocamlStatementKey leftStatement,
+                     ocamlEnvKey leftEnv])
+                  (ocamlRecord
+                    [ocamlFunctionKey rightFunction,
+                     ocamlStatementKey rightStatement,
+                     ocamlEnvKey rightEnv]) with
+              | .lt => .lt
+              | .gt => .gt
+              | .eq =>
+                  match compare_cont leftCont rightCont with
+                  | .lt => .lt
+                  | .gt => .gt
+                  | .eq => compare_mem leftMemory rightMemory
+          | .ExprState leftFunction leftExpr leftCont leftEnv _,
+              .ExprState rightFunction rightExpr rightCont rightEnv _ =>
+              match compare
+                  (ocamlRecord
+                    [ocamlFunctionKey leftFunction, ocamlExprKey leftExpr,
+                     ocamlEnvKey leftEnv])
+                  (ocamlRecord
+                    [ocamlFunctionKey rightFunction, ocamlExprKey rightExpr,
+                     ocamlEnvKey rightEnv]) with
+              | .lt => .lt
+              | .gt => .gt
+              | .eq =>
+                  match compare_cont leftCont rightCont with
+                  | .lt => .lt
+                  | .gt => .gt
+                  | .eq => compare_mem leftMemory rightMemory
+          | .Callstate leftFundef leftArgs leftCont _,
+              .Callstate rightFundef rightArgs rightCont _ =>
+              match compare
+                  (ocamlRecord
+                    [ocamlFundefKey leftFundef,
+                     ocamlListKey ocamlValKey leftArgs])
+                  (ocamlRecord
+                    [ocamlFundefKey rightFundef,
+                     ocamlListKey ocamlValKey rightArgs]) with
+              | .lt => .lt
+              | .gt => .gt
+              | .eq =>
+                  match compare_cont leftCont rightCont with
+                  | .lt => .lt
+                  | .gt => .gt
+                  | .eq => compare_mem leftMemory rightMemory
+          | .Returnstate leftResult leftCont _,
+              .Returnstate rightResult rightCont _ =>
+              match compare (ocamlValKey leftResult) (ocamlValKey rightResult) with
+              | .lt => .lt
+              | .gt => .gt
+              | .eq =>
+                  match compare_cont leftCont rightCont with
+                  | .lt => .lt
+                  | .gt => .gt
+                  | .eq => compare_mem leftMemory rightMemory
+          | _, _ => compare (rank_state left) (rank_state right)
+
 /-! ## Comparator-verified `All` exploration -/
 
 /-- Executable equality at the `Csem.state` boundary.
@@ -1454,6 +2125,162 @@ def explore_all_fuel_with (fuel : Nat) (comparator : StateComparator)
       capturedOutput := ""
       frontier := initial }
 
+/-! ## Source `StateMap` exploration with the OCaml runtime comparator -/
+
+/-- Find the first next-level representative that the concrete OCaml runtime
+    comparator identifies with `candidate`.  Unlike `findComparedState`, this
+    returns no equality proof: `.eq` here is intentionally coarser than Lean
+    propositional equality. -/
+private def findOcamlComparedState (candidate : Csem.state) :
+    List FrontierState → Option FrontierState
+  | [] => none
+  | entry :: rest =>
+      if compare_state candidate entry.state = .eq then
+        some entry
+      else
+        findOcamlComparedState candidate rest
+
+/-- Add reductions in source order using `compare_state = .eq` as the
+    concrete `StateMap` key equivalence.  The first representative owns both
+    the ID and world for the whole next level. -/
+private def addOcamlComparedSuccessors (time sourceId : Nat) :
+    List Successor → DeduplicatingAdvanceAcc → DeduplicatingAdvanceAcc
+  | [], acc => acc
+  | step :: rest, acc =>
+      match findOcamlComparedState step.state acc.nextRev with
+      | some representative =>
+          let transition : AllExecutionTransition :=
+            { time := time
+              sourceId := sourceId
+              rule := step.rule
+              trace := step.trace
+              targetId := representative.id }
+          addOcamlComparedSuccessors time sourceId rest
+            { acc with transitionsRev := transition :: acc.transitionsRev }
+      | none =>
+          let target : FrontierState :=
+            { id := acc.nextId, state := step.state, world := step.world }
+          let transition : AllExecutionTransition :=
+            { time := time
+              sourceId := sourceId
+              rule := step.rule
+              trace := step.trace
+              targetId := target.id }
+          addOcamlComparedSuccessors time sourceId rest
+            { acc with
+              nextRev := target :: acc.nextRev
+              transitionsRev := transition :: acc.transitionsRev
+              nextId := acc.nextId + 1 }
+
+/-- One complete OCaml-comparator level.  Traversal, callback capture,
+    termination/stuck reporting, reversal, and ID allocation are kept
+    source-shaped and parallel to `advanceFrontierWith`; only the deliberately
+    unproved key equivalence differs. -/
+private def advanceFrontierOcaml (time : Nat) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks)
+    (frontier : List FrontierState) : DeduplicatingAdvance :=
+  let external := semanticExternalRunner callbacks.external
+  let rec visit : List FrontierState → DeduplicatingAdvanceAcc →
+      DeduplicatingAdvance
+    | [], acc =>
+        { next := acc.nextRev.reverse
+          transitions := acc.transitionsRev.reverse
+          terminated := acc.terminatedRev.reverse
+          stuck := acc.stuckRev.reverse
+          callbackOutputs := acc.callbackOutputsRev.reverse
+          capturedOutput := String.intercalate "" acc.outputRev.reverse }
+    | entry :: rest, acc =>
+        let captured := do_step_capturing ge callbacks entry.world entry.state
+        let callbackOutputsRev :=
+          if captured.output.isEmpty then
+            acc.callbackOutputsRev
+          else
+            { time := time, stateId := entry.id, output := captured.output } ::
+              acc.callbackOutputsRev
+        let acc :=
+          { acc with
+            callbackOutputsRev := callbackOutputsRev
+            outputRev := captured.output :: acc.outputRev }
+        match captured.step with
+        | .terminated code =>
+            let termination : AllTerminationReport :=
+              { time := time
+                stateId := entry.id
+                code := code
+                state := entry.state
+                world := entry.world
+                output := captured.output }
+            visit rest
+              { acc with terminatedRev := termination :: acc.terminatedRev }
+        | .stuck =>
+            let stuck : AllStuckReport :=
+              { time := time
+                stateId := entry.id
+                state := entry.state
+                world := entry.world
+                output := captured.output
+                stuckExpressions :=
+                  diagnose_stuck_state ge external callbacks.inlineAsm
+                    entry.world entry.state }
+            visit rest { acc with stuckRev := stuck :: acc.stuckRev }
+        | .successors successors =>
+            visit rest
+              (addOcamlComparedSuccessors time entry.id successors acc)
+  visit frontier
+    { nextRev := []
+      transitionsRev := []
+      terminatedRev := []
+      stuckRev := []
+      callbackOutputsRev := []
+      outputRev := []
+      nextId := 1 }
+
+/-- Bounded `Mode.All` exploration using the concrete comparator ported from
+    `Interp.ml`.
+
+    This API reproduces source `StateMap` behavior but is intentionally not an
+    alias for `explore_all_fuel_with`: comparator equality may merge
+    propositionally unequal Lean states.  Current states and reductions are
+    visited in source order, IDs restart at 1 for each generated level, and a
+    duplicate retains the first representative's ID and world. -/
+def explore_all_fuel_ocaml (fuel : Nat) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks)
+    (initial : List FrontierState) : AllExecutionReport :=
+  let rec loop : Nat → Nat → List FrontierState → AllExecutionReport →
+      AllExecutionReport
+    | 0, time, frontier, report =>
+        { report with
+          status := if frontier.isEmpty then .completed else .fuelExhausted
+          time := time
+          frontier := frontier }
+    | remaining + 1, time, frontier, report =>
+        if frontier.isEmpty then
+          { report with status := .completed, time := time, frontier := [] }
+        else
+          let advanced := advanceFrontierOcaml time ge callbacks frontier
+          let report' : AllExecutionReport :=
+            { status := if advanced.next.isEmpty then .completed else .fuelExhausted
+              time := time + 1
+              transitions := report.transitions ++ advanced.transitions
+              terminated := report.terminated ++ advanced.terminated
+              stuck := report.stuck ++ advanced.stuck
+              callbackOutputs := report.callbackOutputs ++ advanced.callbackOutputs
+              capturedOutput := report.capturedOutput ++ advanced.capturedOutput
+              frontier := advanced.next }
+          if advanced.next.isEmpty then
+            report'
+          else
+            loop remaining (time + 1) advanced.next report'
+  loop fuel 0 initial
+    { status := if initial.isEmpty then .completed else .fuelExhausted
+      time := 0
+      transitions := []
+      terminated := []
+      stuck := []
+      callbackOutputs := []
+      capturedOutput := ""
+      frontier := initial }
+
 structure Initial : Type where
   program : Csyntax.program
   ge : Csem.genv
@@ -1507,10 +2334,10 @@ def prepareDetailed (prog : Csyntax.program) (generatedMainId : Ident) :
 /-- Bounded, non-exiting whole-program execution for `First` and `Random`
     modes.  `Config.trace` controls only eventual presentation in the OCaml
     driver, so the pure report deliberately retains every transition and
-    event.  `All` mode returns `unsupportedAllMode` and remains available
-    through `execute_all_fuel` when a verified state comparator is available.
-    The older `explore_all_fuel` API remains non-deduplicating for source
-    compatibility. -/
+    event.  `All` mode returns `unsupportedAllMode`; use `execute_all_fuel`
+    with an exact proof-carrying comparator, or `execute_all_fuel_ocaml` for
+    the source runtime equivalence.  The older `explore_all_fuel` API remains
+    non-deduplicating for source compatibility. -/
 def execute_fuel (fuel : Nat) (config : Config) (callbacks : ExecutionCallbacks)
     (prog : Csyntax.program) (generatedMainId : Ident) :
     Except PreparationError ExecutionReport :=
@@ -1533,6 +2360,19 @@ def execute_all_fuel (fuel : Nat) (comparator : StateComparator)
   | .error error => .error error
   | .ok initial =>
       .ok (explore_all_fuel_with fuel comparator initial.ge callbacks
+        [{ id := 1, state := initial.state, world := initial.world }])
+
+/-- Bounded, non-exiting whole-program `Mode.All` execution with the concrete
+    OCaml runtime comparator.  Preparation and report data are identical to
+    `execute_all_fuel`; only the explicitly non-proof-carrying deduplication
+    equivalence differs. -/
+def execute_all_fuel_ocaml (fuel : Nat) (callbacks : ExecutionCallbacks)
+    (prog : Csyntax.program) (generatedMainId : Ident) :
+    Except PreparationError AllExecutionReport :=
+  match prepareDetailed prog generatedMainId with
+  | .error error => .error error
+  | .ok initial =>
+      .ok (explore_all_fuel_ocaml fuel initial.ge callbacks
         [{ id := 1, state := initial.state, world := initial.world }])
 
 /-! ## Focused contracts -/
@@ -1620,6 +2460,102 @@ def execute_all_fuel (fuel : Nat) (comparator : StateComparator)
     ({ genv_genv := Genv.empty_genv [],
        genv_cenv := PTree.empty Ctypes.composite } : Csem.genv)
     [] []) == some []
+#guard
+  let function : Csyntax.function :=
+    { fn_return := .Tvoid
+      fn_callconv := cc_default
+      fn_params := []
+      fn_vars := []
+      fn_body := .Sskip }
+  let environment : Csem.env := PTree.empty (Block × Ctypes.type)
+  let expression := some_expr
+  let statement : Csyntax.statement := .Sskip
+  [rank_cont .Kstop,
+   rank_cont (.Kdo .Kstop),
+   rank_cont (.Kseq statement .Kstop),
+   rank_cont (.Kifthenelse statement statement .Kstop),
+   rank_cont (.Kwhile1 expression statement .Kstop),
+   rank_cont (.Kwhile2 expression statement .Kstop),
+   rank_cont (.Kdowhile1 expression statement .Kstop),
+   rank_cont (.Kdowhile2 expression statement .Kstop),
+   rank_cont (.Kfor2 expression statement statement .Kstop),
+   rank_cont (.Kfor3 expression statement statement .Kstop),
+   rank_cont (.Kfor4 expression statement statement .Kstop),
+   rank_cont (.Kswitch1 .LSnil .Kstop),
+   rank_cont (.Kswitch2 .Kstop),
+   rank_cont (.Kreturn .Kstop),
+   rank_cont (.Kcall function environment (fun value => value) .Tvoid .Kstop)] ==
+    List.range 15
+#guard
+  let function : Csyntax.function :=
+    { fn_return := .Tvoid
+      fn_callconv := cc_default
+      fn_params := []
+      fn_vars := []
+      fn_body := .Sskip }
+  let environment : Csem.env := PTree.empty (Block × Ctypes.type)
+  compare_cont
+      (.Kcall function environment (fun value => value) .Tvoid .Kstop)
+      (.Kcall function environment (fun _ => some_expr) .Tvoid .Kstop) == .eq
+#guard
+  compare_cont (.Kswitch2 (.Kdo .Kstop))
+      (.Kswitch2 (.Kreturn .Kstop)) == .eq
+#guard
+  let (allocated, block) := Mem.alloc Mem.empty 0 1
+  match Mem.store .Mint8unsigned allocated block 0 (.Vint (I32.repr 0)),
+      Mem.store .Mint8unsigned allocated block 0 (.Vint (I32.repr 1)) with
+  | some zeros, some ones =>
+      compare_mem zeros ones == .lt && compare_mem ones zeros == .gt
+  | _, _ => false
+#guard
+  let (allocated, block) := Mem.alloc Mem.empty 0 1
+  match Mem.drop_perm allocated block 0 1 .Readable with
+  | some readOnly =>
+      compare_mem allocated readOnly == .eq &&
+      compare_state (.Returnstate .Vundef .Kstop allocated)
+        (.Returnstate .Vundef .Kstop readOnly) == .eq
+  | none => false
+#guard
+  let (allocated, _) := Mem.alloc Mem.empty 0 0
+  compare_state (.Returnstate .Vundef .Kstop Mem.empty)
+      (.Returnstate .Vundef .Kstop allocated) == .lt
+#guard
+  let ge : Csem.genv :=
+    { genv_genv := Genv.empty_genv []
+      genv_cenv := PTree.empty Ctypes.composite }
+  let firstWorld := world ge Mem.empty
+  let laterWorld : World :=
+    { firstWorld with
+      history := [.syscall "later" [] (.EVint I32.zero)] }
+  let duplicateState : Csem.state :=
+    .Returnstate .Vundef (.Kswitch2 (.Kreturn .Kstop)) Mem.empty
+  let firstState : Csem.state :=
+    .Returnstate .Vundef (.Kswitch2 .Kstop) Mem.empty
+  let secondState : Csem.state :=
+    .Returnstate (.Vint I32.zero) .Kstop Mem.empty
+  let steps : List Successor :=
+    [{ rule := "first", trace := [], state := firstState, world := firstWorld },
+     { rule := "duplicate", trace := [], state := duplicateState, world := laterWorld },
+     { rule := "second", trace := [], state := secondState, world := laterWorld }]
+  let initial : DeduplicatingAdvanceAcc :=
+    { nextRev := []
+      transitionsRev := []
+      terminatedRev := []
+      stuckRev := []
+      callbackOutputsRev := []
+      outputRev := []
+      nextId := 1 }
+  let result := addOcamlComparedSuccessors 3 7 steps initial
+  match result.nextRev.reverse, result.transitionsRev.reverse with
+  | [first, second], [firstTransition, duplicateTransition, secondTransition] =>
+      first.id == 1 && first.world.history.isEmpty && second.id == 2 &&
+      result.nextId == 3 &&
+      firstTransition.time == 3 && firstTransition.sourceId == 7 &&
+      firstTransition.rule == "first" && firstTransition.targetId == 1 &&
+      duplicateTransition.rule == "duplicate" &&
+      duplicateTransition.targetId == 1 &&
+      secondTransition.rule == "second" && secondTransition.targetId == 2
+  | _, _ => false
 #guard
   let ge : Csem.genv :=
     { genv_genv := Genv.empty_genv []

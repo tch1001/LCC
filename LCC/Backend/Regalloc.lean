@@ -124,8 +124,11 @@ private def finish_parmove (srcs' dsts' : List var) (k : List Instruction) :
   | [], [] => return k
   | [src], [dst] => move src dst k
   | _, _ =>
-      let itmp ← new_temp Tint
+      -- `Xparmove(srcs', dsts', new_temp Tint, new_temp Tfloat)`: OCaml
+      -- evaluates constructor arguments right to left, so the float
+      -- temporary is allocated *first* and gets the lower number.
       let ftmp ← new_temp Tfloat
+      let itmp ← new_temp Tint
       return .Xparmove srcs' dsts' itmp ftmp :: k
 
 /-- `Regalloc.parmove_regs2locs`: move pseudo-registers `srcs` to the
@@ -362,9 +365,13 @@ where
 def next_pc (f : RTL.Function) : node :=
   PTree.fold (fun npc pc _ => if Pos.lt pc npc then npc else pc.succ) f.fn_code .xH
 
-/-- Monadic `PTree.map1`, visiting keys in increasing order. -/
+/-- Monadic `PTree.map1`.
+
+    `PTree.map1'` builds `Node111 (map1' f l) (f x) (map1' f r)` and OCaml
+    evaluates constructor arguments **right to left**, so the effects run
+    right subtree, node, left subtree — the reverse of `PTree.elements`. -/
 def mapCodeM [Monad m] (g : A → m B) (c : PTree.t A) : m (PTree.t B) :=
-  (PTree.elements c).foldlM
+  (PTree.elements c).reverse.foldlM
     (fun acc (pi : Pos × A) => do return PTree.set pi.1 (← g pi.2) acc)
     (PTree.empty _)
 
@@ -1147,35 +1154,73 @@ def add_move (itmp ftmp : mreg) (s d : loc) (st : ParmoveState) : ParmoveState :
       { st with code := .Lsetstack tmp sld ofsd tyd ::
                         .Lgetstack sls ofss tys tmp :: st.code }
 
-mutual
+/-- Pending calls in the recursive `move_one`/`move_loop` traversal of
+    `Regalloc.make_parmove`. -/
+inductive Task : Type where
+  | moveOne (i : Nat)
+  | moveLoop (i : Nat) (remaining : List Nat)
+  | finish (i : Nat)
+
+/-- Conservative execution budget for one `move_one` traversal.  The two
+    quadratic terms budget, respectively, loop tasks and trivial calls to
+    identity moves; the remaining linear slack budgets entry and finish
+    tasks.  Structural recursion in this budget is kernel checked, but its
+    nonexhaustion is not stated as a theorem.  The zero-fuel case gives
+    malformed direct calls a total fallback. -/
+def fuel (n : Nat) : Nat :=
+  2 * (n + 1) * (n + 3) + 1
+
+/-- Execute the pending recursive calls of `Regalloc.make_parmove`.
+
+    The task stack is the OCaml call stack made explicit: a `moveOne` task
+    marks its source, runs the complete `moveLoop`, then executes `finish`;
+    a recursive dependency is pushed ahead of the loop continuation. -/
+def run (n : Nat) (dst : Array loc) (itmp ftmp : mreg) :
+    Nat → List Task → ParmoveState → ParmoveState
+  | 0, _, st => st
+  | _ + 1, [], st => st
+  | remainingFuel + 1, task :: tasks, st =>
+      match task with
+      | .moveOne i =>
+          if st.src[i]! = dst[i]! then
+            run n dst itmp ftmp remainingFuel tasks st
+          else
+            let st := { st with status := st.status.set! i .Being_moved }
+            run n dst itmp ftmp remainingFuel
+              (.moveLoop i (List.range n) :: .finish i :: tasks) st
+      | .moveLoop _ [] =>
+          run n dst itmp ftmp remainingFuel tasks st
+      | .moveLoop i (j :: js) =>
+          let tasks := .moveLoop i js :: tasks
+          if st.src[j]! = dst[i]! then
+            match st.status[j]! with
+            | .To_move =>
+                run n dst itmp ftmp remainingFuel (.moveOne j :: tasks) st
+            | .Being_moved =>
+                let tmp : loc :=
+                  .R (temp_for itmp ftmp (IRC.class_of_loc st.src[j]!))
+                let st := add_move itmp ftmp st.src[j]! tmp st
+                let st := { st with src := st.src.set! j tmp }
+                run n dst itmp ftmp remainingFuel tasks st
+            | .Moved =>
+                run n dst itmp ftmp remainingFuel tasks st
+          else
+            run n dst itmp ftmp remainingFuel tasks st
+      | .finish i =>
+          let st := add_move itmp ftmp st.src[i]! dst[i]! st
+          let st := { st with status := st.status.set! i .Moved }
+          run n dst itmp ftmp remainingFuel tasks st
 
 /-- `move_one` of `Regalloc.make_parmove`. -/
-partial def move_one (n : Nat) (dst : Array loc) (itmp ftmp : mreg) (i : Nat)
+def move_one (n : Nat) (dst : Array loc) (itmp ftmp : mreg) (i : Nat)
     (st : ParmoveState) : ParmoveState :=
-  if st.src[i]! = dst[i]! then st else
-    let st := { st with status := st.status.set! i .Being_moved }
-    let st := move_loop n dst itmp ftmp i (List.range n) st
-    let st := add_move itmp ftmp st.src[i]! dst[i]! st
-    { st with status := st.status.set! i .Moved }
+  run n dst itmp ftmp (fuel n) [.moveOne i] st
 
-/-- The `for j = 0 to n - 1` loop of `move_one`. -/
-partial def move_loop (n : Nat) (dst : Array loc) (itmp ftmp : mreg) (i : Nat) :
-    List Nat → ParmoveState → ParmoveState
-  | [], st => st
-  | j :: js, st =>
-      let st :=
-        if st.src[j]! = dst[i]! then
-          match st.status[j]! with
-          | .To_move => move_one n dst itmp ftmp j st
-          | .Being_moved =>
-              let tmp : loc := .R (temp_for itmp ftmp (IRC.class_of_loc st.src[j]!))
-              let st := add_move itmp ftmp st.src[j]! tmp st
-              { st with src := st.src.set! j tmp }
-          | .Moved => st
-        else st
-      move_loop n dst itmp ftmp i js st
-
-end
+/-- The `for j = 0 to n - 1` loop of `move_one`.  The public wrapper includes
+    the supplied list length in its conservative execution budget. -/
+def move_loop (n : Nat) (dst : Array loc) (itmp ftmp : mreg) (i : Nat)
+    (js : List Nat) (st : ParmoveState) : ParmoveState :=
+  run n dst itmp ftmp (fuel (n + js.length)) [.moveLoop i js] st
 
 end Parmove
 
@@ -1193,6 +1238,29 @@ def make_parmove (srcs dsts : List loc) (itmp ftmp : mreg)
     (fun st i => if st.status[i]! = .To_move
                  then Parmove.move_one n dst itmp ftmp i st else st) st0
   st.code.reverseAux k
+
+-- An integer-register cycle is broken with the integer scratch register.
+#guard make_parmove [.R .AX, .R .BX] [.R .BX, .R .AX] .CX .X2 [] =
+  [.Lop .Omove [.AX] .CX, .Lop .Omove [.BX] .AX, .Lop .Omove [.CX] .BX]
+
+-- A floating-register cycle is broken with the floating scratch register.
+#guard make_parmove [.R .X0, .R .X1] [.R .X1, .R .X0] .CX .X2 [] =
+  [.Lop .Omove [.X0] .X2, .Lop .Omove [.X1] .X0, .Lop .Omove [.X2] .X1]
+
+-- A long dependency chain is emitted tail-first, matching the recursive
+-- source traversal rather than the input order.
+#guard make_parmove
+    [.R .AX, .R .BX, .R .CX, .R .DX, .R .SI, .R .DI]
+    [.R .BX, .R .CX, .R .DX, .R .SI, .R .DI, .R .R8] .R9 .X2 [] =
+  [.Lop .Omove [.DI] .R8, .Lop .Omove [.SI] .DI,
+   .Lop .Omove [.DX] .SI, .Lop .Omove [.CX] .DX,
+   .Lop .Omove [.BX] .CX, .Lop .Omove [.AX] .BX]
+
+-- Identity moves remain pending when revisited through duplicate destinations,
+-- but emit no code; the nonidentity moves retain source order.
+#guard make_parmove [.R .AX, .R .BX, .R .CX]
+    [.R .AX, .R .AX, .R .AX] .DX .X2 [] =
+  [.Lop .Omove [.BX] .AX, .Lop .Omove [.CX] .AX]
 
 /-- `Regalloc.transl_instr`. -/
 def transl_instr (alloc : var → loc) (instr : Instruction)

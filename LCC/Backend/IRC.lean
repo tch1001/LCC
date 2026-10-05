@@ -22,8 +22,9 @@
   - Everything runs in `IRCM := StateM graph`; `coloring` returns a pure
     `var → loc` closure over the final graph.
   - `raise Exit` in the coalescing criteria becomes early `return`.
-  - `Hashtbl.iter` in `initialNodePartition` (unspecified order) is
-    iteration over `nodes` in creation order.
+  - `Hashtbl.iter` in `initialNodePartition` is reproduced from the OCaml
+    runtime hash and bucket order, using `nodes` only to recover insertion
+    order.
   - `CPragmas.reserved_registers` does not exist in LCC: `remove_reserved`
     is the identity.  The "spilling unspillable" `printf` warning is dropped.
   - Spill costs are `Float`s as in OCaml (`infinity` for unspillable).
@@ -183,6 +184,12 @@ abbrev IRCM := StateM graph
 /-- `DLinkNode.dummy` / `DLinkMove.dummy` live at index 0. -/
 def dummyNode : NodeId := 0
 def dummyMove : MoveId := 0
+
+/-- Index of the first genuine graph node in `graph.nodes`: the dummy and
+    the four node worklist sentinels come first (see `init`).  Nodes from
+    this index on are exactly the entries of `varTable`, in the order
+    `nodeOfVar` added them. -/
+def firstGraphNode : NodeId := 5
 
 /-! ## Elementary accessors -/
 
@@ -546,6 +553,173 @@ def nodeMoves (n : NodeId) : IRCM (List MoveId) := do
 def moveRelated (n : NodeId) : IRCM Bool := do
   (← getNode n).movelist.anyM moveIsActiveOrWorklist
 
+/-! ## OCaml `Hashtbl` iteration order
+
+  `initialNodePartition` walks `g.varTable` with `Hashtbl.iter`, and the
+  order it yields decides the order in which nodes enter the three
+  worklists — hence, in the end, which colour each node receives.  That
+  order is *not* insertion order: `Hashtbl.iter` scans the bucket array
+  from index 0 upwards and, inside a bucket, from the most recently added
+  binding to the oldest.  The bucket of a key is
+  `Hashtbl.hash key land (Array.length data - 1)`, and `Hashtbl.hash` is
+  `caml_hash` (a MurmurHash3 variant, `runtime/hash.c`) applied to the
+  *runtime representation* of the key.  Both are reproduced here.  The
+  hash was checked against OCaml 5.4 (the compiler that builds `ccomp`)
+  on every `XTL.var` shape the allocator builds: `V(r, ty)` for
+  `1 ≤ r ≤ 400` and every `ty`, `L(R mr)` for every `mr`, and
+  `L(S(sl, ofs, ty))` for every `sl`, `ty` and `-40 ≤ ofs ≤ 200`. -/
+
+/-- The OCaml runtime representation of a value, restricted to what
+    `XTL.var` needs: unboxed immediates (constant constructors) and boxed
+    blocks (non-constant constructors). -/
+inductive OCamlValue : Type where
+  /-- a constant constructor, i.e. the unboxed value word `2 * n + 1` -/
+  | imm (n : Nat)
+  /-- a block with the given tag and fields -/
+  | block (tag : Nat) (fields : List OCamlValue)
+  deriving Inhabited
+
+namespace OCamlValue
+
+private def rotl32 (x : UInt32) (n : UInt32) : UInt32 :=
+  (x <<< n) ||| (x >>> (32 - n))
+
+/-- The `MIX` macro of `runtime/hash.c`. -/
+private def mix (h d : UInt32) : UInt32 :=
+  let d := d * 0xcc9e2d51
+  let d := rotl32 d 15
+  let d := d * 0x1b873593
+  let h := h ^^^ d
+  let h := rotl32 h 13
+  h * 5 + 0xe6546b64
+
+/-- `caml_hash_mix_intnat` for a small non-negative immediate: the value
+    word is `2 * n + 1`, whose bits 32… are 0, so `(d >> 32) ^ (d >> 63) ^ d`
+    is just `d`. -/
+private def mixImm (h : UInt32) (n : Nat) : UInt32 :=
+  mix h (UInt32.ofNat (2 * n + 1))
+
+/-- The `FINAL_MIX` macro of `runtime/hash.c`. -/
+private def finalMix (h : UInt32) : UInt32 :=
+  let h := h ^^^ (h >>> 16)
+  let h := h * 0x85ebca6b
+  let h := h ^^^ (h >>> 13)
+  let h := h * 0xc2b2ae35
+  h ^^^ (h >>> 16)
+
+/-- `caml_hash` with `Hashtbl.hash`'s parameters (`count = 10`,
+    `limit = 100`, `seed = 0`): a breadth-first walk of the value that
+    mixes in every immediate it meets and the header
+    (`wosize <<< 10 ||| tag`, colour bits cleared) of every block, and
+    stops after 10 immediates or 100 queued values. -/
+def camlHash (obj : OCamlValue) : Nat := Id.run do
+  let sz := 100
+  let mut num : Nat := 10
+  let mut h : UInt32 := 0
+  let mut q : Array OCamlValue := #[obj]
+  let mut rd : Nat := 0
+  for _ in [0:sz] do
+    if rd ≥ q.size || num == 0 then break
+    let v := q[rd]!
+    rd := rd + 1
+    match v with
+    | .imm n => h := mixImm h n; num := num - 1
+    | .block tag fields =>
+        h := mix h (UInt32.ofNat (fields.length * 1024 + tag))
+        for f in fields do
+          if q.size < sz then q := q.push f
+  return (finalMix h).toNat % 1073741824
+
+end OCamlValue
+
+/-- Runtime representation of a Coq `positive`: `XI` is the tag-0 block,
+    `XO` the tag-1 block, `XH` the constant constructor 0. -/
+def ovOfPos : Pos → OCamlValue
+  | .xH => .imm 0
+  | .xI p => .block 0 [ovOfPos p]
+  | .xO p => .block 1 [ovOfPos p]
+
+/-- Runtime representation of the Coq `positive` denoted by `n > 0`. -/
+def ovOfPosNat (n : Nat) : OCamlValue :=
+  if n ≤ 1 then .imm 0
+  else if n % 2 == 1 then .block 0 [ovOfPosNat (n / 2)]
+  else .block 1 [ovOfPosNat (n / 2)]
+decreasing_by
+  all_goals exact Nat.div_lt_self (by omega) (by omega)
+
+/-- Runtime representation of a Coq `Z`: `Z0` is the constant constructor
+    0, `Zpos` the tag-0 block, `Zneg` the tag-1 block. -/
+def ovOfZ (z : Int) : OCamlValue :=
+  if z == 0 then .imm 0
+  else if z > 0 then .block 0 [ovOfPosNat z.toNat]
+  else .block 1 [ovOfPosNat (-z).toNat]
+
+/-- Runtime representation of a `Machregs.mreg` (all constructors are
+    constant; the indices follow `x86/Machregs.v`'s declaration order). -/
+def ovOfMreg : mreg → OCamlValue
+  | .AX => .imm 0  | .BX => .imm 1  | .CX => .imm 2  | .DX => .imm 3
+  | .SI => .imm 4  | .DI => .imm 5  | .BP => .imm 6
+  | .R8 => .imm 7  | .R9 => .imm 8  | .R10 => .imm 9 | .R11 => .imm 10
+  | .R12 => .imm 11 | .R13 => .imm 12 | .R14 => .imm 13 | .R15 => .imm 14
+  | .X0 => .imm 15 | .X1 => .imm 16 | .X2 => .imm 17 | .X3 => .imm 18
+  | .X4 => .imm 19 | .X5 => .imm 20 | .X6 => .imm 21 | .X7 => .imm 22
+  | .X8 => .imm 23 | .X9 => .imm 24 | .X10 => .imm 25 | .X11 => .imm 26
+  | .X12 => .imm 27 | .X13 => .imm 28 | .X14 => .imm 29 | .X15 => .imm 30
+  | .FP0 => .imm 31
+
+/-- Runtime representation of an `AST.typ`. -/
+def ovOfTyp : Typ → OCamlValue
+  | .Tint => .imm 0 | .Tfloat => .imm 1 | .Tlong => .imm 2
+  | .Tsingle => .imm 3 | .Tany32 => .imm 4 | .Tany64 => .imm 5
+
+/-- Runtime representation of a `Locations.slot`. -/
+def ovOfSlot : slot → OCamlValue
+  | .Local => .imm 0 | .Incoming => .imm 1 | .Outgoing => .imm 2
+
+/-- Runtime representation of a `Locations.loc`. -/
+def ovOfLoc : loc → OCamlValue
+  | .R r => .block 0 [ovOfMreg r]
+  | .S sl ofs ty => .block 1 [ovOfSlot sl, ovOfZ ofs, ovOfTyp ty]
+
+/-- Runtime representation of an `XTL.var`. -/
+def ovOfVar : var → OCamlValue
+  | .V r ty => .block 0 [ovOfPos r, ovOfTyp ty]
+  | .L l => .block 1 [ovOfLoc l]
+
+/-- `Hashtbl.hash` of an `XTL.var`. -/
+def hashVar (v : var) : Nat := OCamlValue.camlHash (ovOfVar v)
+
+/-- OCaml's `Hashtbl.iter` order for a table created by
+    `Hashtbl.create 253` (`power_2_above 16 253 = 256` buckets, doubling
+    as soon as `size > 2 * length data`) and filled by `Hashtbl.add` with
+    the given `(hash, value)` entries, in order.  `add` conses the new
+    binding at the head of its bucket; `resize` walks the old buckets in
+    order and *appends* each binding at the tail of its new bucket; `iter`
+    scans the buckets from 0 upwards, following each chain head first.
+
+    During resize, cons each binding into its destination and reverse every
+    destination bucket once.  This is equivalent to OCaml's mutable tail
+    pointers but remains linear under heavy hash collisions. -/
+def ocamlHashtblOrder {α : Type} (entries : Array (Nat × α)) : Array α :=
+  Id.run do
+    let mut data : Array (List (Nat × α)) := Array.replicate 256 []
+    let mut size : Nat := 0
+    for e in entries do
+      data := data.modify (e.1 % data.size) (e :: ·)
+      size := size + 1
+      if size > 2 * data.size then
+        let nsize := 2 * data.size
+        let mut nd : Array (List (Nat × α)) := Array.replicate nsize []
+        for b in data do
+          for k in b do
+            nd := nd.modify (k.1 % nsize) (k :: ·)
+        data := nd.map List.reverse
+    let mut out : Array α := #[]
+    for b in data do
+      for k in b do
+        out := out.push k.2
+    return out
+
 /-! ## Initial partition of nodes into spill / freeze / simplify -/
 
 /-- `IRC.initialNodePartition`. -/
@@ -563,8 +737,16 @@ def initialNodePartition : IRCM Unit := do
         else
           DLinkNode.insert n g.simplifyWorklist
     | _ => pure ()   -- Colored: nothing; others: `assert false`
-  let ids := (← get).varTable.fold (fun acc _ n => n :: acc) []
-  for n in ids.mergeSort (fun a b => a ≤ b) do
+  -- `g.nodes` holds the five worklist sentinels at indices 0…4 followed by
+  -- the graph nodes in `varTable` insertion order: `nodeOfVar` creates a
+  -- node exactly when it adds its variable to the table.  Replaying
+  -- OCaml's bucket layout over that sequence gives `Hashtbl.iter`'s order.
+  let g ← get
+  let entries : Array (Nat × NodeId) :=
+    (Array.range g.nodes.size).filterMap fun i =>
+      if i < firstGraphNode then none
+      else some (hashVar (g.nodes.getD i default).var, i)
+  for n in ocamlHashtblOrder entries do
     part_node n
 
 /-! ## Simplification -/
@@ -647,9 +829,13 @@ def canCoalesceGeorge (u v : NodeId) : IRCM Bool := do
   for t in ← adjacent v do
     let T ← getNode t
     if T.nstate == .Colored then
-      if U.nstate == .Colored || (← interfere t u) then pure () else return false
+      if U.nstate == .Colored then pure ()
+      else if ← interfere t u then pure ()
+      else return false
     else
-      if T.degree < k || (← interfere t u) then pure () else return false
+      if T.degree < k then pure ()
+      else if ← interfere t u then pure ()
+      else return false
   return true
 
 /-- `IRC.thresholdGeorge`. -/
@@ -666,19 +852,26 @@ def canCoalesce (u v : NodeId) : IRCM Bool := do
     canCoalesceGeorge u v
   else if ← canCoalesceBriggs u v then
     return true
+  else if !(U.spillcost < infinity) then
+    return false
+  else if !(V.spillcost < infinity) then
+    return false
   else
-    return (U.spillcost < infinity && V.spillcost < infinity &&
-      ((V.accesses ≤ thresholdGeorge && (← canCoalesceGeorge u v))
-       || (U.accesses ≤ thresholdGeorge && (← canCoalesceGeorge v u))))
+    if V.accesses ≤ thresholdGeorge then
+      if ← canCoalesceGeorge u v then return true
+    if U.accesses ≤ thresholdGeorge then
+      canCoalesceGeorge v u
+    else
+      return false
 
 /-- `IRC.addWorkList`: update worklists after a move was processed. -/
 def addWorkList (u : NodeId) : IRCM Unit := do
   let U ← getNode u
-  if U.nstate != .Colored
-     && U.degree < (← numAvail U.regclass)
-     && !(← moveRelated u) then
-    let g ← get
-    DLinkNode.move u g.freezeWorklist g.simplifyWorklist
+  if U.nstate == .Colored then return
+  if U.degree ≥ (← numAvail U.regclass) then return
+  if ← moveRelated u then return
+  let g ← get
+  DLinkNode.move u g.freezeWorklist g.simplifyWorklist
 
 /-- `IRC.getAlias`: the canonical representative of a possibly coalesced node.
     The node-store bound covers the acyclic alias chains created by `combine`;
@@ -743,7 +936,11 @@ def coalesce : IRCM Unit := do
   if u == v then
     DLinkMove.insert m g.coalescedMoves
     addWorkList u
-  else if (← getNode v).nstate == .Colored || (← interfere u v) then
+  else if (← getNode v).nstate == .Colored then
+    DLinkMove.insert m g.constrainedMoves
+    addWorkList u
+    addWorkList v
+  else if ← interfere u v then
     DLinkMove.insert m g.constrainedMoves
     addWorkList u
     addWorkList v
@@ -766,10 +963,10 @@ def freezeMoves (u : NodeId) : IRCM Unit := do
     let g ← get
     DLinkMove.move m g.activeMoves g.frozenMoves
     let V ← getNode v
-    if !(← moveRelated v)
-       && V.degree < (← numAvail V.regclass)
-       && V.nstate != .Colored then
-      DLinkNode.move v g.freezeWorklist g.simplifyWorklist
+    if ← moveRelated v then return
+    if V.degree ≥ (← numAvail V.regclass) then return
+    if V.nstate == .Colored then return
+    DLinkNode.move v g.freezeWorklist g.simplifyWorklist
   for m in ← nodeMoves u do
     freeze m
 
@@ -985,6 +1182,69 @@ def coloring : IRCM (var → loc) := do
     assign_color n
   let g ← get
   return location_of_var g
+
+/-! ## Deterministic parity guards -/
+
+private def parityVars : List var :=
+  [.V .xH .Tint,
+   .V (.xO .xH) .Tfloat,
+   .V (.xI (.xO .xH)) .Tlong,
+   .L (.R .AX),
+   .L (.R .FP0),
+   .L (.S .Local 0 .Tint),
+   .L (.S .Outgoing (-3) .Tfloat)]
+
+-- Values printed by OCaml 5.4.0 `Hashtbl.hash` for `parityVars`.
+#guard parityVars.map hashVar ==
+  [543159235, 774394802, 501451436, 395588075,
+   939827953, 306483719, 293124223]
+
+#guard ocamlHashtblOrder
+    #[(543159235, 0), (774394802, 1), (501451436, 2),
+      (395588075, 3), (939827953, 4), (306483719, 5),
+      (293124223, 6)] ==
+  #[5, 6, 2, 1, 0, 3, 4]
+
+private def resizeEntries : Array (Nat × Nat) :=
+  (Array.range 514).map fun i => (if i % 2 == 0 then 0 else 256, i)
+
+private def resizeOrder : List Nat :=
+  ((List.range 257).reverse.map fun i => 2 * i) ++
+  ((List.range 257).reverse.map fun i => 2 * i + 1)
+
+-- Entry 512 triggers the 256 → 512 bucket resize; entry 513 is then
+-- consed onto bucket 256.  This pins both resize stability and post-resize
+-- insertion order under a maximally colliding pre-resize bucket.
+#guard (ocamlHashtblOrder resizeEntries).toList == resizeOrder
+
+private def parityStats (_ : reg) : var_stats :=
+  { cost := 1, usedefs := 1 }
+
+private def rotationVars : List var :=
+  [.V .xH .Tint, .V (.xO .xH) .Tint, .V (.xI (.xO .xH)) .Tint]
+
+private def rotationColors : List loc :=
+  let action : IRCM (var → loc) := do
+    for v in rotationVars do
+      let _ ← nodeOfVar v
+    coloring
+  let (color, _) := action.run (init parityStats)
+  rotationVars.map color
+
+-- OCaml bucket order is the reverse of creation order for these variables;
+-- `nodeOrder` restores that order for coloring, rotating AX, CX, DX.
+#guard rotationColors == [.R .DX, .R .CX, .R .AX]
+
+private def coalescedColors : List loc :=
+  let v1 : var := .V .xH .Tint
+  let v2 : var := .V (.xO .xH) .Tint
+  let action : IRCM (var → loc) := do
+    add_pref v1 v2
+    coloring
+  let (color, _) := action.run (init parityStats)
+  [color v1, color v2]
+
+#guard coalescedColors == [.R .AX, .R .AX]
 
 end IRC
 end LCC

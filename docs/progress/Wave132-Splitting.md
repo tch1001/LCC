@@ -14,9 +14,10 @@ uses Patricia-tree structural order.  This was observable because `LRMap.lub`
 calls the stateful `unify` operation.
 
 `LRMap.elements` now sorts bindings into numeric register order.  `LRMap.beq`
-uses that source order, and `LRMap.lub` reverses it because OCaml 4.07 evaluates
+uses that source order, and `LRMap.lub` reverses it because OCaml 5.4.0 evaluates
 the arguments of `Map.merge`'s `concat_or_join` right-to-left.  A direct OCaml
-4.07 probe confirmed callback order `3, 2, 1` for keys `1, 2, 3`.  The focused
+5.4.0 probe under the reference opam `default` switch confirmed callback order
+`3, 2, 1` for keys `1, 2, 3`.  The focused
 Lean guard shares one left live range across two bindings and pins the resulting
 representative, distinguishing the corrected descending order from the old
 Patricia traversal.
@@ -40,6 +41,9 @@ The XTL ordering guard pins `xH < xI _ < xO _` for pseudo-registers.
 
 - `lake env lean -DwarningAsError=true LCC/Backend/XTL.lean`
 - `lake env lean -DwarningAsError=true LCC/Backend/Splitting.lean`
+- `opam exec --switch=default -- ocaml` — OCaml 5.4.0 `Map.merge` callback
+  probe returned `3, 2, 1` for keys `1, 2, 3`; its installed `stdlib/map.ml`
+  retains the audited `concat_or_join (merge left) ... (merge right)` form.
 - `flock /tmp/lcc-wave132-build.lock ~/.elan/bin/lake build LCC.Backend.XTL LCC.Backend.Splitting`
   — passed, 41 jobs.
 - `git diff --check -- LCC/Backend/Splitting.lean LCC/Backend/XTL.lean`

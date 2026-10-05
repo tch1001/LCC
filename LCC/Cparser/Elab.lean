@@ -18,8 +18,10 @@
     `Wrong_attr_arg`, `Exit`, `No_default_init`, `Overflow`/`Bad_digit`
     → local `Except`/`Option` results.  `Abort` is the `Diag` monad's
     exception.
-  - `Debug.insert_*_declaration` (DWARF debug-info bookkeeping) has no
-    counterpart; the `debuginfo` flag of `emit_elab` is kept but unused.
+  - `Debug.insert_*_declaration` updates an explicit
+    `DebugInformation.State` when `ElabState.debugEnabled` is true.  This
+    replaces the source's process-global callback implementation and lets the
+    caller thread declaration and scope state into later frontend passes.
   - Byte strings (`CStr`) are Lean `String`s whose characters are the
     byte values 0..255 (Latin-1 view), so `String.length` is the byte
     count as in OCaml.
@@ -40,6 +42,7 @@ import LCC.Cparser.Cprint
 import LCC.Cparser.Cflow
 import LCC.Cparser.Checks
 import LCC.Cparser.Cleanup
+import LCC.Debug.DebugInformation
 
 namespace LCC.Cparser.Elab
 
@@ -47,6 +50,13 @@ open LCC.C
 open LCC.Cparser
 open LCC.Cparser.Cutil
 open LCC.Cparser.Diagnostics (warning_type)
+
+deriving instance Repr for floatInfo, encoding, structOrUnion, typeSpecifier,
+  storage, cvspec, funspec, spec_elem, decl_type, parameter, field_group, name,
+  init_name, Cparser.binary_operator, Cparser.unary_operator, expression,
+  constant, init_expression, initwhat, attribute', gcc_attribute,
+  gcc_attribute_word, Cparser.asm_operand, definition, statement, for_clause
+deriving instance Repr for type_name
 
 /-! Name-resolution note: the `Cabs` types live directly in
 `LCC.Cparser`, the enclosing namespace, so a bare `storage`, `constant`,
@@ -62,6 +72,14 @@ structure ElabState : Type where
   gensym : Env.Gensym := {}
   /-- OCaml `Env.Init` (the builtins), read by `Env.initial`/`is_builtin`. -/
   initial : Env.Initial := {}
+  /-- Whether source `Debug.insert_*_declaration` callbacks are active.  The
+      default preserves the former no-op behavior and CompCert's `-g0` path. -/
+  debugEnabled : Bool := false
+  /-- Persistent declaration/type/local/scope state shared with C2C and the
+      later debug pipeline.  Existing scope records are preserved while Elab
+      appends its declaration effects. -/
+  debugState : LCC.Debug.DebugInformation.State :=
+    LCC.Debug.DebugInformation.initial_state
   /-- OCaml `top_declarations`: buffering of the result (reversed). -/
   top_declarations : List globdecl := []
   /-- OCaml `top_environment`: records the top declarations of functions
@@ -89,6 +107,21 @@ instance (priority := low) : MonadStateOf Env.Gensym ElabM where
     set { s with gensym := g }
     return a
 
+/-- Read the explicit debug collector state for handoff to later frontend
+    passes. -/
+def getDebugState : ElabM LCC.Debug.DebugInformation.State :=
+  return (← getThe ElabState).debugState
+
+/-- Replace the explicit debug collector state, e.g. with compiler-unit or
+    pre-Elab scope metadata prepared by a driver. -/
+def setDebugState (debugState : LCC.Debug.DebugInformation.State) : ElabM Unit :=
+  modifyThe ElabState fun state => { state with debugState }
+
+/-- Enable or disable the declaration callbacks without discarding collector
+    state already produced by another frontend phase. -/
+def setDebugEnabled (enabled : Bool) : ElabM Unit :=
+  modifyThe ElabState fun state => { state with debugEnabled := enabled }
+
 /-! ## Utility functions -/
 
 /-- OCaml `elab_loc`: translation of locations. -/
@@ -98,6 +131,52 @@ def elab_loc (l : loc) : location := (l.filename, Int.ofNat l.lineno)
     `Diagnostics.fatal_error`). -/
 def fatal_error (l : loc) (msg : String) : ElabM α :=
   Diagnostics.fatal_error (elab_loc l) msg
+
+/-- A conservative recursion budget derived from the complete source subtree.
+    The multiplier covers the small, fixed number of elaborator helper calls
+    made for each source constructor; the budget therefore grows with input
+    nesting instead of imposing a fixed limit on valid C programs. -/
+private def sourceRecursionFuel (sourceSize : Nat) : Nat :=
+  64 * (sourceSize + 1)
+
+/-- Consume one unit of elaboration fuel.  Exhaustion is an explicit fatal
+    diagnostic, never a successful truncated elaboration.  Returning the
+    predecessor together with its proof lets Lean check every recursive SCC. -/
+private def takeRecursionFuel (l : loc) (what : String) :
+    (fuel : Nat) → ElabM { next : Nat // next < fuel }
+  | 0 => fatal_error l s!"{what} recursion exceeded its source-derived bound"
+  | fuel + 1 => pure ⟨fuel, Nat.lt_succ_self fuel⟩
+
+/-! Executable source-derived bounds for recursive elaboration.  The generated
+    `SizeOf` functions for the mutually recursive `Cabs` family are useful to
+    the termination checker but are not code-generated.  The textual
+    representation is executable and contains every constructor and child, so
+    its length is a conservative recursion-depth bound after multiplication by
+    `sourceRecursionFuel`. -/
+
+private def representedSourceSize [Repr α] (source : α) : Nat :=
+  (reprStr source).length + 1
+
+private def sourceSizeSpecElems (specs : List spec_elem) : Nat := representedSourceSize specs
+private def sourceSizeDecl (decl : decl_type) : Nat := representedSourceSize decl
+private def sourceSizeParameter (param : parameter) : Nat := representedSourceSize param
+private def sourceSizeParameters (params : List parameter) : Nat := representedSourceSize params
+private def sourceSizeNames (names : List name) : Nat := representedSourceSize names
+private def sourceSizeFieldGroup (group : field_group) : Nat := representedSourceSize group
+private def sourceSizeFieldGroups (groups : List field_group) : Nat := representedSourceSize groups
+private def sourceSizeExpression (expr : expression) : Nat := representedSourceSize expr
+private def sourceSizeGenericAssocs
+    (assocs : List (Option type_name × expression)) : Nat := representedSourceSize assocs
+private def sourceSizeInit (init : init_expression) : Nat := representedSourceSize init
+private def sourceSizeInitItems
+    (items : List (List initwhat × init_expression)) : Nat := representedSourceSize items
+private def sourceSizeInitWhats (items : List initwhat) : Nat := representedSourceSize items
+private def sourceSizeDefinition (definition : definition) : Nat := representedSourceSize definition
+private def sourceSizeDefinitions (definitions : List definition) : Nat :=
+  representedSourceSize definitions
+private def sourceSizeStatement (statement : statement) : Nat := representedSourceSize statement
+private def sourceSizeStatements (statements : List statement) : Nat :=
+  representedSourceSize statements
 
 /-- OCaml `error loc fmt`. -/
 def error (l : loc) (msg : String) : ElabM Unit :=
@@ -143,14 +222,19 @@ def is_global_defined (name : String) : ElabM Bool :=
   return (← getThe ElabState).global_defines.contains name
 
 /-- OCaml `emit_elab ?debuginfo ?linkage env loc td`: buffer a global
-    declaration; with `linkage`, also record it in `top_environment`.
-    (`env` and `debuginfo` only served `Debug`, which has no
-    counterpart.) -/
-def emit_elab (_env : Env.t) (l : loc) (td : globdecl_desc)
-    (_debuginfo : Bool := true) (linkage : Bool := false) : ElabM Unit := do
+    declaration; when enabled, run `Debug.insert_global_declaration`; with
+    `linkage`, also record it in `top_environment`. -/
+def emit_elab (env : Env.t) (l : loc) (td : globdecl_desc)
+    (debuginfo : Bool := true) (linkage : Bool := false) : ElabM Unit := do
   let dec : globdecl := { gdesc := td, gloc := elab_loc l }
   modifyThe ElabState fun s =>
-    let s := { s with top_declarations := dec :: s.top_declarations }
+    let debugState :=
+      if s.debugEnabled && debuginfo then
+        LCC.Debug.DebugInformation.insert_global_declaration env dec s.debugState
+      else s.debugState
+    let s := { s with
+      top_declarations := dec :: s.top_declarations
+      debugState := debugState }
     if linkage then
       match td with
       | .Gdecl (.mk sto id ty _) =>
@@ -160,6 +244,18 @@ def emit_elab (_env : Env.t) (l : loc) (td : globdecl_desc)
               Env.add_ident s.top_environment f.fd_name f.fd_storage (fundef_typ f) }
       | _ => s
     else s
+
+/-- Source `Debug.insert_local_declaration`, routed through Elab's explicit
+    collector state. -/
+private def insertLocalDebugDeclaration (declaration : decl) (loc : location) :
+    ElabM Unit :=
+  modifyThe ElabState fun state =>
+    if state.debugEnabled then
+      let debugState :=
+        LCC.Debug.DebugInformation.insert_local_declaration declaration.sto
+          declaration.id declaration.ty loc state.debugState
+      { state with debugState := debugState }
+    else state
 
 /-- OCaml `reset ()`. -/
 def reset : ElabM Unit :=
@@ -747,7 +843,7 @@ def check_bitfield (l : loc) (env : Env.t) (id : String) (ty : typ) (ik : ikind)
 /-! ### Elaboration of type specifiers, declarators, struct/union/enum
 
 C99 sections 6.7.2, 6.7.5.  In OCaml this is one big `let rec … and …`;
-here it is one `mutual` block of `partial def`s.  The OCaml optional
+here it is one total, source-fuelled `mutual` block.  The OCaml optional
 arguments `?only`, `?fundef`, `?param` become explicit `Bool`
 parameters, and the forward reference `!elab_expr_f` becomes the
 explicit `ee : ExprElab` parameter. -/
@@ -761,8 +857,35 @@ def decl_type_is_JUSTBASE : decl_type → Bool
 /-- The `duplicate` local function of OCaml `elab_struct_or_union_info`:
     check that no member name occurs twice, looking through anonymous
     members (`env'` of the OCaml code is `envp` here). -/
-partial def check_duplicate_members (l : loc) (env envp : Env.t)
+private def compositeBindingCount (env : Env.t) : Nat :=
+  env.env_tag.toList.foldl (fun n (_, bindings) => n + bindings.length) 0
+
+/-- Number of member slots reached by the OCaml anonymous-member expansion.
+    The depth bound contains every composite binding, hence covers every
+    acyclic (well-formed) C environment; cyclic hand-built environments are
+    cut off before this sizing pass can recurse forever. -/
+private def expandedMemberCount (env envp : Env.t) : Nat → List field → Nat
+  | 0, fields => fields.length
+  | depth + 1, fields =>
+      fields.foldl (fun count fld =>
+        let nested :=
+          if fld.fld_anonymous then
+            match unroll env fld.fld_typ with
+            | .TStruct id _ =>
+                match Env.find_struct envp id with
+                | .ok ci => expandedMemberCount env envp depth ci.ci_members
+                | .error _ => 0
+            | .TUnion id _ =>
+                match Env.find_union envp id with
+                | .ok ci => expandedMemberCount env envp depth ci.ci_members
+                | .error _ => 0
+            | _ => 0
+          else 0
+        count + nested + 1) 0
+
+private def checkDuplicateMembersFuel (fuel : Nat) (l : loc) (env envp : Env.t)
     (acc : List String) (fields : List field) : ElabM Unit := do
+  let nextFuel ← takeRecursionFuel l "recursive declarator member" fuel
   match fields with
   | [] => pure ()
   | fld :: rest =>
@@ -778,18 +901,27 @@ partial def check_duplicate_members (l : loc) (env envp : Env.t)
               let un ← wrap l (Env.find_union envp id)
               pure (un.ci_members ++ rest)
           | _ => pure rest
-        check_duplicate_members l env envp acc rest
+        checkDuplicateMembersFuel nextFuel.val l env envp acc rest
       else if fld.fld_name != "" then do
         if acc.contains fld.fld_name then
           error l s!"duplicate member '{pp_field fld.fld_name}'"
-        check_duplicate_members l env envp (fld.fld_name :: acc) rest
+        checkDuplicateMembersFuel nextFuel.val l env envp (fld.fld_name :: acc) rest
       else
-        check_duplicate_members l env envp acc rest
+        checkDuplicateMembersFuel nextFuel.val l env envp acc rest
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
+
+/-- Public OCaml-compatible duplicate-member check. -/
+def check_duplicate_members (l : loc) (env envp : Env.t)
+    (acc : List String) (fields : List field) : ElabM Unit :=
+  let depth := compositeBindingCount envp + 1
+  checkDuplicateMembersFuel (expandedMemberCount env envp depth fields + 1)
+    l env envp acc fields
 
 /-- The `check_incomplete` local function of OCaml
     `elab_struct_or_union_info`.  C99: `ty[]` is allowed as the last
     field of a struct, provided it is not the only field. -/
-partial def check_incomplete_members (kind : struct_or_union) (l : loc) (env envp : Env.t)
+def check_incomplete_members (kind : struct_or_union) (l : loc) (env envp : Env.t)
     (only : Bool) (fields : List field) : ElabM Unit := do
   match fields with
   | [] => pure ()
@@ -832,9 +964,11 @@ mutual
     elaborated type, new env)`.  `only` is true if this is a standalone
     struct or union declaration, without variable names.
     C99 section 6.7.2. -/
-partial def elab_specifier (ee : ExprElab) (only : Bool) (l : loc) (env : Env.t)
+private def elabSpecifierFuel (fuel : Nat) (ee : ExprElab) (only : Bool)
+    (l : loc) (env : Env.t)
     (specifier : List spec_elem) :
     ElabM (C.storage × Bool × Bool × Bool × typ × Env.t) := do
+  let nextFuel ← takeRecursionFuel l "declarator" fuel
   -- We first divide the parts of the specifier as follows:
   --   - a storage class
   --   - a set of attributes (const, volatile, restrict)
@@ -936,14 +1070,16 @@ partial def elab_specifier (ee : ExprElab) (only : Bool) (l : loc) (env : Env.t)
   | [.Tstruct_union .STRUCT id optmembers a] => do
       let (ta, attr') := get_definition_attrs optmembers.isSome
       let a' := add_attributes ta (← elab_attributes ee env a)
-      let (id', env') ← elab_struct_or_union ee only .Struct l id optmembers a' env
+      let (id', env') ←
+        elabStructOrUnionFuel nextFuel.val ee only .Struct l id optmembers a' env
       let ty : typ := .TStruct id' attr'
       restrict_check ty
       return (sto, inline, noreturn, typedef, ty, env')
   | [.Tstruct_union .UNION id optmembers a] => do
       let (ta, attr') := get_definition_attrs optmembers.isSome
       let a' := add_attributes ta (← elab_attributes ee env a)
-      let (id', env') ← elab_struct_or_union ee only .Union l id optmembers a' env
+      let (id', env') ←
+        elabStructOrUnionFuel nextFuel.val ee only .Union l id optmembers a' env
       let ty : typ := .TUnion id' attr'
       restrict_check ty
       return (sto, inline, noreturn, typedef, ty, env')
@@ -956,16 +1092,18 @@ partial def elab_specifier (ee : ExprElab) (only : Bool) (l : loc) (env : Env.t)
       return (sto, inline, noreturn, typedef, ty, env')
   -- Specifier doesn't make sense
   | _ => fatal_error l "illegal combination of type specifiers"
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_cvspec env cv`: elaboration of a type qualifier. -/
-partial def elab_cvspec (ee : ExprElab) (env : Env.t) : cvspec → ElabM attributes
+def elab_cvspec (ee : ExprElab) (env : Env.t) : cvspec → ElabM attributes
   | .CV_CONST => return [.AConst]
   | .CV_VOLATILE => return [.AVolatile]
   | .CV_RESTRICT => return [.ARestrict]
   | .CV_ATTR attr => elab_attribute ee env attr
 
 /-- OCaml `elab_cvspecs env cv_specs`. -/
-partial def elab_cvspecs (ee : ExprElab) (env : Env.t) (cv_specs : List cvspec) :
+def elab_cvspecs (ee : ExprElab) (env : Env.t) (cv_specs : List cvspec) :
     ElabM attributes := do
   let mut res : attributes := []
   for cv in cv_specs do
@@ -973,7 +1111,7 @@ partial def elab_cvspecs (ee : ExprElab) (env : Env.t) (cv_specs : List cvspec) 
   return res
 
 /-- OCaml `elab_return_type loc env ty`. -/
-partial def elab_return_type (l : loc) (env : Env.t) (ty : typ) : ElabM Unit := do
+def elab_return_type (l : loc) (env : Env.t) (ty : typ) : ElabM Unit := do
   match unroll env ty with
   | .TArray _ _ _ => error l s!"function cannot return array type {print_typ env ty}"
   | .TFun _ _ _ _ => error l s!"function cannot return function type {print_typ env ty}"
@@ -990,11 +1128,15 @@ partial def elab_return_type (l : loc) (env : Env.t) (ty : typ) : ElabM Unit := 
 
     `param` is true if we are elaborating a parameter of a function
     prototype; it is used for checking `static` array declarators. -/
-partial def elab_type_declarator (ee : ExprElab) (fundef param : Bool) (l : loc)
+private def elabTypeDeclaratorFuel (fuel : Nat) (ee : ExprElab)
+    (fundef param : Bool) (l : loc)
     (env : Env.t) (ty : typ) :
     decl_type → ElabM ((typ × Option (List String)) × Env.t)
-  | .JUSTBASE => return ((ty, none), env)
+  | .JUSTBASE => do
+      let _ ← takeRecursionFuel l "declarator" fuel
+      return ((ty, none), env)
   | .ARRAY d cv_specs static sz => do
+      let nextFuel ← takeRecursionFuel l "declarator" fuel
       let (ty, a) := get_nontype_attrs env ty
       let a := add_attributes a (← elab_cvspecs ee env cv_specs)
       if incomplete_type env ty then
@@ -1024,18 +1166,20 @@ partial def elab_type_declarator (ee : ExprElab) (fundef param : Bool) (l : loc)
                 error l "size of array is not a compile-time constant"
                 -- produces better error messages later
                 pure (some 1)
-      elab_type_declarator ee fundef param l env (.TArray ty sz' a) d
+      elabTypeDeclaratorFuel nextFuel.val ee fundef param l env (.TArray ty sz' a) d
   | .PTR cv_specs d => do
+      let nextFuel ← takeRecursionFuel l "declarator" fuel
       let (ty, a) := get_nontype_attrs env ty
       let a := add_attributes a (← elab_cvspecs ee env cv_specs)
       if is_function_type env ty && incl_attributes [.ARestrict] a then
         error l
           s!"pointer to function type {print_typ env ty} may not be 'restrict' qualified"
-      elab_type_declarator ee fundef param l env (.TPtr ty a) d
+      elabTypeDeclaratorFuel nextFuel.val ee fundef param l env (.TPtr ty a) d
   | .PROTO d (params, vararg) => do
+      let nextFuel ← takeRecursionFuel l "declarator" fuel
       elab_return_type l env ty
       let (ty, a) := get_nontype_attrs env ty
-      let (params', env') ← elab_parameters ee l env params
+      let (params', env') ← elabParametersFuel nextFuel.val ee l env params
       let funty : typ := .TFun ty (some params') vararg a
       -- For a function declaration (`fundef = false` or `d ≠ JUSTBASE`),
       -- the scope introduced to treat parameters ends here, so we discard
@@ -1046,8 +1190,9 @@ partial def elab_type_declarator (ee : ExprElab) (fundef param : Bool) (l : loc)
       if fundef && decl_type_is_JUSTBASE d then
         return ((funty, none), env')
       else
-        elab_type_declarator ee fundef param l env funty d
+        elabTypeDeclaratorFuel nextFuel.val ee fundef param l env funty d
   | .PROTO_OLD d params => do
+      let nextFuel ← takeRecursionFuel l "declarator" fuel
       elab_return_type l env ty
       let (ty, a) := get_nontype_attrs env ty
       let funty : typ := .TFun ty none false a
@@ -1061,14 +1206,18 @@ partial def elab_type_declarator (ee : ExprElab) (fundef param : Bool) (l : loc)
       else do
         if !params.isEmpty then
           fatal_error l "illegal old-style K&R function definition"
-        elab_type_declarator ee fundef param l env funty d
+        elabTypeDeclaratorFuel nextFuel.val ee fundef param l env funty d
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_parameters loc env params`: elaboration of the
     parameters in a prototype. -/
-partial def elab_parameters (ee : ExprElab) (l : loc) (env : Env.t)
+private def elabParametersFuel (fuel : Nat) (ee : ExprElab) (l : loc) (env : Env.t)
     (params : List parameter) : ElabM (List (ident × typ) × Env.t) := do
+  let nextFuel ← takeRecursionFuel l "declarator" fuel
   -- Prototype introduces a new scope
-  let (vars, env) ← mmap (fun e p => elab_parameter ee e p) (← Env.new_scope env) params
+  let (vars, env) ← mmap (fun e p => elabParameterFuel nextFuel.val ee e p)
+    (← Env.new_scope env) params
   -- Catch the special case `f(t)` where `t` is void or a typedef to void
   match vars with
   | [(id, t)] =>
@@ -1078,16 +1227,21 @@ partial def elab_parameters (ee : ExprElab) (l : loc) (env : Env.t)
       if vars.any (fun (id, t) => id.name == "" && is_void_type env t) then
         error l "'void' must be the only parameter"
       return (vars, env)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_parameter env (PARAM (spec, id, decl, attr, loc))`:
     elaboration of a function parameter. -/
-partial def elab_parameter (ee : ExprElab) (env : Env.t) :
+private def elabParameterFuel (fuel : Nat) (ee : ExprElab) (env : Env.t) :
     parameter → ElabM ((ident × typ) × Env.t)
   | .PARAM spec id decl attr l => do
-      let (sto, inl, noret, tydef, bty, env1) ← elab_specifier ee false l env spec
+      let nextFuel ← takeRecursionFuel l "declarator" fuel
+      let (sto, inl, noret, tydef, bty, env1) ←
+        elabSpecifierFuel nextFuel.val ee false l env spec
       if tydef then
         error l "'typedef' used in function parameter"
-      let ((ty, _), _) ← elab_type_declarator ee false true l env1 bty decl
+      let ((ty, _), _) ←
+        elabTypeDeclaratorFuel nextFuel.val ee false true l env1 bty decl
       let ty := add_attributes_type (← elab_attributes ee env attr) ty
       if sto != .Storage_default && sto != .Storage_register then
         -- NB: 'auto' not allowed
@@ -1110,6 +1264,8 @@ partial def elab_parameter (ee : ExprElab) (env : Env.t) :
         else error l "alignment specified for unnamed parameter"
       let (id', env2) ← Env.enter_ident env1 id sto ty1
       return ((id', ty1), env2)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_fundef_name env spec (Name (s, decl, attr, loc))`:
     elaboration of a (specifier, Cabs `name`) pair as found in a function
@@ -1119,47 +1275,58 @@ partial def elab_parameter (ee : ExprElab) (env : Env.t) :
     (`kr_params = none`) the new scope includes bindings for the function
     parameters and the struct/unions they may define; for a K&R function
     the new scope is empty. -/
-partial def elab_fundef_name (ee : ExprElab) (env : Env.t) (spec : List spec_elem) :
+def elab_fundef_name (ee : ExprElab) (env : Env.t) (spec : List spec_elem) :
     name → ElabM (ident × C.storage × Bool × Bool × typ × Option (List String) × Env.t × Env.t)
   | .Name s decl attr l => do
-      let (sto, inl, noret, tydef, bty, env') ← elab_specifier ee false l env spec
+      let fuel := sourceRecursionFuel (sourceSizeSpecElems spec + sourceSizeDecl decl)
+      let (sto, inl, noret, tydef, bty, env') ←
+        elabSpecifierFuel fuel ee false l env spec
       if tydef then
         error l "'typedef' is forbidden here"
       let id ← Env.fresh_ident s
-      let ((ty, kr_params), env'') ← elab_type_declarator ee true true l env' bty decl
+      let ((ty, kr_params), env'') ←
+        elabTypeDeclaratorFuel fuel ee true true l env' bty decl
       let a ← elab_attributes ee env attr
       return (id, sto, inl, noret, add_attributes_type a ty, kr_params, env', env'')
 
 /-- OCaml `elab_name_group loc env (spec, namelist)`: elaboration of a
     name group, C99 section 6.7.6. -/
-partial def elab_name_group (ee : ExprElab) (l : loc) (env : Env.t)
+private def elabNameGroupFuel (fuel : Nat) (ee : ExprElab) (l : loc) (env : Env.t)
     (spec : List spec_elem) (namelist : List name) :
     ElabM ((List (String × typ) × Env.t) × C.storage) := do
-  let (sto, inl, noret, tydef, bty, env') ← elab_specifier ee false l env spec
+  let nextFuel ← takeRecursionFuel l "declarator" fuel
+  let (sto, inl, noret, tydef, bty, env') ←
+    elabSpecifierFuel nextFuel.val ee false l env spec
   if tydef then error l "'typedef' is forbidden here"
   if inl then error l "'inline' is forbidden here"
   if noret then error l "'_Noreturn' is forbidden here"
   let elab_one_name (env : Env.t) : name → ElabM ((String × typ) × Env.t)
     | .Name id decl attr l => do
-        let ((ty, _), env1) ← elab_type_declarator ee false false l env bty decl
+        let ((ty, _), env1) ←
+          elabTypeDeclaratorFuel nextFuel.val ee false false l env bty decl
         let a ← elab_attributes ee env attr
         return ((id, add_attributes_type a ty), env1)
   let r ← mmap elab_one_name env' namelist
   return (r, sto)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_field_group env fg`: elaboration of a field group. -/
-partial def elab_field_group (ee : ExprElab) (env : Env.t) :
+private def elabFieldGroupFuel (fuel : Nat) (ee : ExprElab) (env : Env.t) :
     field_group → ElabM (List field × Env.t)
   | .Field_group_static_assert e loc_exp msg loc_msg l => do
+      let _ ← takeRecursionFuel l "declarator" fuel
       elab_static_assert ee env e loc_exp msg loc_msg l
       return ([], env)
   | .Field_group spec fieldlist l => do
+      let nextFuel ← takeRecursionFuel l "declarator" fuel
       let fieldlist : List (name × Option expression) :=
         fieldlist.map fun (n, x) =>
           match n with
           | none => (.Name "" .JUSTBASE [] l, x)
           | some n => (n, x)
-      let ((names, envg), sto) ← elab_name_group ee l env spec (fieldlist.map (·.1))
+      let ((names, envg), sto) ←
+        elabNameGroupFuel nextFuel.val ee l env spec (fieldlist.map (·.1))
       if sto != .Storage_default then
         -- This should actually never be triggered, caught by the pre-parser
         error l "non-default storage in struct or union"
@@ -1207,14 +1374,18 @@ partial def elab_field_group (ee : ExprElab) (env : Env.t) :
           return (some { fld_name := id, fld_typ := ty, fld_bitfield := optbitsize',
                          fld_anonymous := id == "" && anon_composite }, env')
       mmap2_filter elab_bitfield envg fieldlist names
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_struct_or_union_info kind loc env members attrs`:
     elaboration of the members of a struct or union,
     C99 section 6.7.2.1. -/
-partial def elab_struct_or_union_info (ee : ExprElab) (kind : struct_or_union) (l : loc)
+private def elabStructOrUnionInfoFuel (fuel : Nat) (ee : ExprElab)
+    (kind : struct_or_union) (l : loc)
     (env : Env.t) (members : List field_group) (attrs : attributes) :
     ElabM (Env.composite_info × Env.t) := do
-  let (m, envp) ← mmap (fun e fg => elab_field_group ee e fg) env members
+  let nextFuel ← takeRecursionFuel l "declarator" fuel
+  let (m, envp) ← mmap (fun e fg => elabFieldGroupFuel nextFuel.val ee e fg) env members
   let m := name_anonymous_members m.flatten
   check_duplicate_members l env envp [] m
   -- Check for incomplete types
@@ -1231,12 +1402,16 @@ partial def elab_struct_or_union_info (ee : ExprElab) (kind : struct_or_union) (
     warn_if_reduced_alignment l ci.ci_alignof ci_nat.ci_alignof
   -- Final result
   return (composite_info_def envp kind attrs m, envp)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_struct_or_union only kind loc tag optmembers attrs env`:
     elaboration of a struct or union, C99 section 6.7.2.1. -/
-partial def elab_struct_or_union (ee : ExprElab) (only : Bool) (kind : struct_or_union)
+private def elabStructOrUnionFuel (fuel : Nat) (ee : ExprElab) (only : Bool)
+    (kind : struct_or_union)
     (l : loc) (tag : Option String) (optmembers : Option (List field_group))
     (attrs : attributes) (env : Env.t) : ElabM (ident × Env.t) := do
+  let nextFuel ← takeRecursionFuel l "declarator" fuel
   let warn_attrs : ElabM Unit :=
     if !attrs.isEmpty then
       warning l .Ignored_attributes "attribute declaration must precede definition"
@@ -1265,7 +1440,8 @@ partial def elab_struct_or_union (ee : ExprElab) (only : Bool) (kind : struct_or
     -- emit a declaration so that inner structs and unions can refer to it
     emit_elab env' l (.Gcompositedecl kind tag' attrs)
     -- elaborate the members
-    let (ci2, env'') ← elab_struct_or_union_info ee kind l env' members attrs
+    let (ci2, env'') ←
+      elabStructOrUnionInfoFuel nextFuel.val ee kind l env' members attrs
     -- emit a definition
     emit_elab env'' l (.Gcompositedef kind tag' attrs ci2.ci_members)
     -- Replace infos but keep same ident
@@ -1289,7 +1465,8 @@ partial def elab_struct_or_union (ee : ExprElab) (only : Bool) (kind : struct_or
           fatal_error l
             s!"use of '{tag}' with tag type that does not match previous declaration"
         -- finishing the definition of an incomplete struct or union
-        let (ci', env') ← elab_struct_or_union_info ee kind l env members attrs
+        let (ci', env') ←
+          elabStructOrUnionInfoFuel nextFuel.val ee kind l env members attrs
         -- Emit a global definition for it
         emit_elab env' l (.Gcompositedef kind tag' attrs ci'.ci_members)
         -- Replace infos but keep same ident
@@ -1299,10 +1476,12 @@ partial def elab_struct_or_union (ee : ExprElab) (only : Bool) (kind : struct_or
       else def_complete members
   | none, none => decl_incomplete
   | none, some members => def_complete members
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_enum_item env ((s, exp), loc) nextval`: elaboration of an
     enum item, C99 section 6.7.2.2. -/
-partial def elab_enum_item (ee : ExprElab) (env : Env.t)
+def elab_enum_item (ee : ExprElab) (env : Env.t)
     (item : (String × Option expression) × loc) (nextval : Int) :
     ElabM (enumerator × Int × Env.t) := do
   let ((s, optexp), l) := item
@@ -1327,7 +1506,7 @@ partial def elab_enum_item (ee : ExprElab) (env : Env.t)
   return ((id, v, exp'), v + 1, env')
 
 /-- The `elab_members` local function of OCaml `elab_enum`. -/
-partial def elab_enum_members (ee : ExprElab) (env : Env.t) (nextval : Int) :
+def elab_enum_members (ee : ExprElab) (env : Env.t) (nextval : Int) :
     List ((String × Option expression) × loc) → ElabM (List enumerator × Env.t)
   | [] => return ([], env)
   | hd :: tl => do
@@ -1337,7 +1516,7 @@ partial def elab_enum_members (ee : ExprElab) (env : Env.t) (nextval : Int) :
 
 /-- OCaml `elab_enum only loc tag optmembers attrs env`: elaboration of
     an enumeration declaration, C99 section 6.7.2.2. -/
-partial def elab_enum (ee : ExprElab) (only : Bool) (l : loc) (tag : Option String)
+def elab_enum (ee : ExprElab) (only : Bool) (l : loc) (tag : Option String)
     (optmembers : Option (List ((String × Option expression) × loc)))
     (attrs : attributes) (env : Env.t) : ElabM (ident × Env.t) := do
   let tag ←
@@ -1363,6 +1542,53 @@ partial def elab_enum (ee : ExprElab) (only : Bool) (l : loc) (tag : Option Stri
       return (tag', env'')
 
 end
+
+/-! The public declaration APIs retain the OCaml-port signatures.  Their
+    workers share a budget derived from the complete declarator subtree. -/
+
+def elab_specifier (ee : ExprElab) (only : Bool) (l : loc) (env : Env.t)
+    (specifier : List spec_elem) :
+    ElabM (C.storage × Bool × Bool × Bool × typ × Env.t) :=
+  elabSpecifierFuel (sourceRecursionFuel (sourceSizeSpecElems specifier))
+    ee only l env specifier
+
+def elab_type_declarator (ee : ExprElab) (fundef param : Bool) (l : loc)
+    (env : Env.t) (ty : typ) (decl : decl_type) :
+    ElabM ((typ × Option (List String)) × Env.t) :=
+  elabTypeDeclaratorFuel (sourceRecursionFuel (sourceSizeDecl decl))
+    ee fundef param l env ty decl
+
+def elab_parameters (ee : ExprElab) (l : loc) (env : Env.t)
+    (params : List parameter) : ElabM (List (ident × typ) × Env.t) :=
+  elabParametersFuel (sourceRecursionFuel (sourceSizeParameters params)) ee l env params
+
+def elab_parameter (ee : ExprElab) (env : Env.t) (param : parameter) :
+    ElabM ((ident × typ) × Env.t) :=
+  elabParameterFuel (sourceRecursionFuel (sourceSizeParameter param)) ee env param
+
+def elab_name_group (ee : ExprElab) (l : loc) (env : Env.t)
+    (spec : List spec_elem) (namelist : List name) :
+    ElabM ((List (String × typ) × Env.t) × C.storage) :=
+  elabNameGroupFuel
+    (sourceRecursionFuel (sourceSizeSpecElems spec + sourceSizeNames namelist))
+    ee l env spec namelist
+
+def elab_field_group (ee : ExprElab) (env : Env.t) (group : field_group) :
+    ElabM (List field × Env.t) :=
+  elabFieldGroupFuel (sourceRecursionFuel (sourceSizeFieldGroup group)) ee env group
+
+def elab_struct_or_union_info (ee : ExprElab) (kind : struct_or_union) (l : loc)
+    (env : Env.t) (members : List field_group) (attrs : attributes) :
+    ElabM (Env.composite_info × Env.t) :=
+  elabStructOrUnionInfoFuel (sourceRecursionFuel (sourceSizeFieldGroups members))
+    ee kind l env members attrs
+
+def elab_struct_or_union (ee : ExprElab) (only : Bool) (kind : struct_or_union)
+    (l : loc) (tag : Option String) (optmembers : Option (List field_group))
+    (attrs : attributes) (env : Env.t) : ElabM (ident × Env.t) :=
+  elabStructOrUnionFuel
+    (sourceRecursionFuel (sourceSizeFieldGroups (optmembers.getD [])))
+    ee only kind l tag optmembers attrs env
 
 /-- OCaml `elab_type loc env spec decl`: elaboration of a naked type,
     e.g. in a cast. -/
@@ -1432,6 +1658,12 @@ abbrev InitM (α : Type) : Type := ExceptT InitExc ElabM α
 
 instance : Inhabited (InitM α) := ⟨throw .Exit⟩
 
+/-- Lift the common recursion guard through the initializer's exception
+    transformer. -/
+private def takeInitRecursionFuel (l : loc) (what : String) :
+    (fuel : Nat) → InitM { next : Nat // next < fuel }
+  | fuel => liftM (takeRecursionFuel l what fuel)
+
 /-- `Cutil.default_init`, raising OCaml's `No_default_init`. -/
 def default_init' (env : Env.t) (ty : typ) : InitM init :=
   match default_init env ty with
@@ -1481,8 +1713,15 @@ def at_top : zipstate → Bool
   | (.Ztop _ _, _) => true
   | _ => false
 
+/-- Number of zipper ancestors.  Rebuilding an initializer at an ancestor
+    always removes exactly one zipper frame. -/
+private def zipDepth : zipinit → Nat
+  | .Ztop _ _ => 0
+  | .Zarray z _ _ _ _ _ _ | .Zstruct z _ _ _ _ | .Zunion z _ _ =>
+      zipDepth z + 1
+
 /-- OCaml `I.to_top`: put the current point back to the top. -/
-partial def to_top : zipstate → zipstate
+def to_top : zipstate → zipstate
   | zi@(.Ztop _ _, _) => zi
   | (.Zarray z _ _ _ before _ after, i) =>
       to_top (z, .Init_array (before.reverse ++ (i :: after)))
@@ -1490,6 +1729,8 @@ partial def to_top : zipstate → zipstate
       to_top (z, .Init_struct id (before.reverse ++ ((fld, i) :: after)))
   | (.Zunion z id fld, i) =>
       to_top (z, .Init_union id fld i)
+termination_by zi => zipDepth zi.1
+decreasing_by all_goals simp [zipDepth]
 
 /-- OCaml `I.to_init`: extract the initializer corresponding to the
     current state. -/
@@ -1504,7 +1745,7 @@ def typeof : zipstate → typ
 
 /-- OCaml `I.zipname`: the name of the path leading to the current
     point, for error reporting. -/
-partial def zipname : zipinit → String
+def zipname : zipinit → String
   | .Ztop nm _ => nm
   | .Zarray z _ _ _ _ idx _ => s!"{zipname z}[{idx}]"
   | .Zstruct z _ _ fld _ => s!"{zipname z}.{fld.fld_name}"
@@ -1530,7 +1771,7 @@ def il_tail : List init → List init
 /-- OCaml `I.next`: advance the current point to the next point in
     right-up order.  `NotFound` if there is no next point, i.e. we are at
     top. -/
-partial def next : zipstate → IResult zipstate
+def next : zipstate → IResult zipstate
   | (.Ztop _ _, _) => .NotFound
   | (.Zarray z ty sz dfl before idx after, i) =>
       let idx' := idx + 1
@@ -1543,6 +1784,8 @@ partial def next : zipstate → IResult zipstate
       .OK (.Zstruct z id ((fld, i) :: before) fld1 after, i1)
   | (.Zunion z id fld, i) =>
       next (z, .Init_union id fld i)
+termination_by zi => zipDepth zi.1
+decreasing_by all_goals simp [zipDepth]
 
 /-- `Env.find_union`, raising OCaml's `Env.Error`. -/
 def find_union' (env : Env.t) (id : ident) : InitM Env.composite_info :=
@@ -1584,13 +1827,25 @@ def first (env : Env.t) (zi : zipstate) : InitM (IResult zipstate) := do
   | .TUnion _ _, .Init_single _ => return .Unsupported
   | _, _ => return .OK (z, i)
 
-/-- The `loop` local function of OCaml `I.index`. -/
-partial def indexLoop (z : zipinit) (ty : typ) (sz : Option Int) (dfl : init) (n : Int)
-    (p : Int) (before after : List init) : IResult zipstate :=
+/-- Structurally recursive worker for the `loop` local function of OCaml
+    `I.index`.  `remaining` is exactly the nonnegative distance from `p` to
+    `n`; zero with unequal indices guards malformed internal calls. -/
+private def indexLoopFuel (remaining : Nat) (z : zipinit) (ty : typ)
+    (sz : Option Int) (dfl : init) (n p : Int) (before after : List init) :
+    IResult zipstate :=
   if p == n then
     .OK (.Zarray z ty sz dfl before n (il_tail after), il_head dfl after)
   else
-    indexLoop z ty sz dfl n (p + 1) (il_head dfl after :: before) (il_tail after)
+    match remaining with
+    | 0 => .NotFound
+    | remaining + 1 =>
+        indexLoopFuel remaining z ty sz dfl n (p + 1)
+          (il_head dfl after :: before) (il_tail after)
+
+/-- The `loop` local function of OCaml `I.index`. -/
+def indexLoop (z : zipinit) (ty : typ) (sz : Option Int) (dfl : init) (n : Int)
+    (p : Int) (before after : List init) : IResult zipstate :=
+  indexLoopFuel (n - p).toNat z ty sz dfl n p before after
 
 /-- OCaml `I.index env zi n`: move to the `n`-th element of the current
     point, which must be an array. -/
@@ -1611,51 +1866,96 @@ def has_member (env : Env.t) (nm : String) (ty : typ) : Bool :=
   | .TUnion id _ => (Env.find_union_member env id nm).toOption.isSome
   | _ => false
 
+/-- Every recursive anonymous-member descent follows a source-declared
+    composite member.  Valid C composite graphs are acyclic by value, so all
+    member slots in the current environment give a conservative bound. -/
+private def memberRecursionFuel (env : Env.t) : Nat :=
+  let slots := env.env_tag.toList.foldl
+    (fun n (_, bindings) =>
+      n + bindings.foldl (fun n (_, ci) => n + ci.ci_members.length + 1) 0)
+    0
+  sourceRecursionFuel slots
+
+private def memberGuardLoc : loc := { filename := "<initializer>", lineno := 0 }
+
 mutual
 
 /-- OCaml `I.member env zi name`: move to the member named `name` of the
     current point, which must be a struct or a union. -/
-partial def member (env : Env.t) (zi : zipstate) (nm : String) :
+private def memberFuel (fuel : Nat) (env : Env.t) (zi : zipstate) (nm : String) :
     InitM (IResult zipstate) := do
+  let nextFuel ←
+    takeInitRecursionFuel memberGuardLoc "initializer member designator" fuel
   let (z, i) := zi
   match unroll env (typeof zi), i with
-  | .TStruct id _, .Init_struct _ flds => memberStruct env z id nm [] flds
+  | .TStruct id _, .Init_struct _ flds =>
+      memberStructFuel nextFuel.val env z id nm [] flds
   | .TUnion id _, .Init_union _ fld i =>
       -- matches in the most recently activated field, propagating the
       -- current initializer
       if fld.fld_name == nm then return .OK (.Zunion z id fld, i)
       else if fld.fld_anonymous && has_member env nm fld.fld_typ then
-        member env (.Zunion z id fld, i) nm
+        memberFuel nextFuel.val env (.Zunion z id fld, i) nm
       else
         -- matches in another field, creation of a new default initializer
-        memberUnionFind env z id nm (← find_union' env id).ci_members
+        memberUnionFindFuel nextFuel.val env z id nm (← find_union' env id).ci_members
   -- Previous whole-struct initialization, see `first`.
   | .TStruct _ _, .Init_single _ => return .Unsupported
   | .TUnion _ _, .Init_single _ => return .Unsupported
   | _, _ => return .NotFound
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- The `find` local function of the `TStruct` case of OCaml `I.member`. -/
-partial def memberStruct (env : Env.t) (z : zipinit) (id : ident) (nm : String)
+private def memberStructFuel (fuel : Nat) (env : Env.t) (z : zipinit)
+    (id : ident) (nm : String)
     (before : List (field × init)) : List (field × init) → InitM (IResult zipstate)
   | [] => return .NotFound
-  | (fld, i) :: after =>
+  | (fld, i) :: after => do
+      let nextFuel ←
+        takeInitRecursionFuel memberGuardLoc "initializer member designator" fuel
       if fld.fld_name == nm then return .OK (.Zstruct z id before fld after, i)
       else if fld.fld_anonymous && has_member env nm fld.fld_typ then
-        member env (.Zstruct z id before fld after, i) nm
-      else memberStruct env z id nm ((fld, i) :: before) after
+        memberFuel nextFuel.val env (.Zstruct z id before fld after, i) nm
+      else memberStructFuel nextFuel.val env z id nm ((fld, i) :: before) after
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- The `find` local function of the `TUnion` case of OCaml `I.member`. -/
-partial def memberUnionFind (env : Env.t) (z : zipinit) (id : ident) (nm : String) :
+private def memberUnionFindFuel (fuel : Nat) (env : Env.t) (z : zipinit)
+    (id : ident) (nm : String) :
     List field → InitM (IResult zipstate)
   | [] => return .NotFound
   | fld1 :: rem => do
+      let nextFuel ←
+        takeInitRecursionFuel memberGuardLoc "initializer member designator" fuel
       if fld1.fld_name == nm then
         return .OK (.Zunion z id fld1, ← default_init' env fld1.fld_typ)
       else if fld1.fld_anonymous && has_member env nm fld1.fld_typ then
-        member env (.Zunion z id fld1, ← default_init' env fld1.fld_typ) nm
-      else memberUnionFind env z id nm rem
+        memberFuel nextFuel.val env
+          (.Zunion z id fld1, ← default_init' env fld1.fld_typ) nm
+      else memberUnionFindFuel nextFuel.val env z id nm rem
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 end
+
+/-- OCaml `I.member env zi name`: move to the member named `name` of the
+    current point, which must be a struct or a union. -/
+def member (env : Env.t) (zi : zipstate) (nm : String) :
+    InitM (IResult zipstate) :=
+  memberFuel (memberRecursionFuel env) env zi nm
+
+/-- The `find` local function of the `TStruct` case of OCaml `I.member`. -/
+def memberStruct (env : Env.t) (z : zipinit) (id : ident) (nm : String)
+    (before : List (field × init)) (fields : List (field × init)) :
+    InitM (IResult zipstate) :=
+  memberStructFuel (memberRecursionFuel env) env z id nm before fields
+
+/-- The `find` local function of the `TUnion` case of OCaml `I.member`. -/
+def memberUnionFind (env : Env.t) (z : zipinit) (id : ident) (nm : String)
+    (fields : List field) : InitM (IResult zipstate) :=
+  memberUnionFindFuel (memberRecursionFuel env) env z id nm fields
 
 end I
 
@@ -1666,12 +1966,34 @@ def string_init_of_item : init_expression → Option (encoding × List char_code
   | .COMPOUND_INIT [(_, .SINGLE_INIT (.CONSTANT (.CONST_STRING w s)))] => some (w, s)
   | _ => none
 
+/-- Structural type depth relevant when a brace-elided initializer drills
+    through nested arrays.  Composite-member descent is accounted for
+    separately from the environment's source-declared member slots. -/
+private def initializerTypeDepth : typ → Nat
+  | .TPtr ty _ | .TArray ty _ _ | .TFun ty _ _ _ => initializerTypeDepth ty + 1
+  | _ => 1
+
+private def compositeMemberSlots (env : Env.t) : Nat :=
+  env.env_tag.toList.foldl
+    (fun n (_, bindings) =>
+      n + bindings.foldl (fun n (_, ci) => n + ci.ci_members.length + 1) 0)
+    0
+
+/-- A source-derived bound for initializer control recursion.  Each source
+    initializer item can drill through at most the direct type depth plus all
+    source-declared composite member slots. -/
+private def initializerRecursionFuel (env : Env.t) (zi : I.zipstate)
+    (sourceNodes : Nat) : Nat :=
+  sourceRecursionFuel
+    ((sourceNodes + 1) *
+      (initializerTypeDepth (I.typeof zi) + compositeMemberSlots env + 1))
+
 mutual
 
 /-- OCaml `elab_designator loc env zi desig`: interpret the given
     designator, moving the initialization state `zi` "down"
     accordingly. -/
-partial def elab_designator (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate) :
+def elab_designator (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate) :
     List initwhat → InitM I.zipstate
   | [] => return zi
   | .INFIELD_INIT nm :: desig' => do
@@ -1703,9 +2025,11 @@ partial def elab_designator (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zips
     initializations described by the list `il` over the initialization
     state `zi`.  `first` is true if we are at the beginning of a braced
     initializer.  Returns the final initializer. -/
-partial def elab_list (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
+private def elabListFuel (fuel : Nat) (ee : ExprElab) (l : loc)
+    (env : Env.t) (zi : I.zipstate)
     (il : List (List initwhat × init_expression)) (first : Bool) :
     InitM (init × Env.t) := do
+  let nextFuel ← takeInitRecursionFuel l "initializer" fuel
   match il with
   | [] =>
       -- All initialization items consumed.
@@ -1716,20 +2040,25 @@ partial def elab_list (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
         | .NotFound => do
             warning l .Unnamed s!"excess elements in initializer for {I.name zi}"
             return (I.to_init zi, env)
-        | .OK zi' => elab_item ee l env zi' item il'
+        | .OK zi' => elabItemFuel nextFuel.val ee l env zi' item il'
         | .Unsupported => do
             error l
               s!"unsupported reinitialization of {I.name zi} that was previously initialized as a whole"
             throw .Exit
       else
-        elab_item ee l env (← elab_designator ee l env (I.to_top zi) desig) item il'
+        elabItemFuel nextFuel.val ee l env
+          (← elab_designator ee l env (I.to_top zi) desig) item il'
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_item env zi item il` (local to `elab_init`): perform the
     initialization described by `item` for the current subobject of state
     `zi`; continue initializing with the list `il`. -/
-partial def elab_item (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
+private def elabItemFuel (fuel : Nat) (ee : ExprElab) (l : loc)
+    (env : Env.t) (zi : I.zipstate)
     (item : init_expression) (il : List (List initwhat × init_expression)) :
     InitM (init × Env.t) := do
+  let nextFuel ← takeInitRecursionFuel l "initializer" fuel
   let ty := I.typeof zi
   -- The three general cases of the OCaml match, used as a fallthrough
   -- for the string-literal special case below.
@@ -1738,15 +2067,16 @@ partial def elab_item (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
     -- Brace-enclosed compound initializer
     | .COMPOUND_INIT il' => do
         -- Process the brace-enclosed stuff, obtaining its initializer
-        let (ini', env') ← elab_list ee l env (← I.top env (I.name zi) ty) il' true
+        let (ini', env') ←
+          elabListFuel nextFuel.val ee l env (← I.top env (I.name zi) ty) il' true
         -- Initialize current subobject with this state, and continue
-        elab_list ee l env' (I.set zi ini') il false
+        elabListFuel nextFuel.val ee l env' (I.set zi ini') il false
     -- Single expression
     | .SINGLE_INIT a => do
         let (a', env') ← ee l env a
-        elab_single ee l env' zi a' il
+        elabSingleFuel nextFuel.val ee l env' zi a' il
     -- No initializer: can this happen?
-    | .NO_INIT => elab_list ee l env zi il false
+    | .NO_INIT => elabListFuel nextFuel.val ee l env zi il false
   -- Special case char array = "string literal"
   --          or wchar array = L"wide string literal"
   match string_init_of_item item, unroll env ty with
@@ -1760,11 +2090,12 @@ partial def elab_item (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
                 if !I.index_below (Int.ofNat str.toList.length - 1) sz then
                   warning l .Unnamed
                     s!"initializer string for array of chars {I.name zi} is too long"
-                elab_list ee l env (I.set zi (init_char_array_string sz str)) il false
+                elabListFuel nextFuel.val ee l env
+                  (I.set zi (init_char_array_string sz str)) il false
             | _ => do
                 error l
                   "initialization of an array of non-char elements with a string literal"
-                elab_list ee l env zi il false
+                elabListFuel nextFuel.val ee l env zi il false
         | .CWStr chars ik =>
             match unroll env ty_elt with
             | .TInt _ _ =>
@@ -1772,23 +2103,28 @@ partial def elab_item (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
                   if !I.index_below (Int.ofNat chars.length - 1) sz then
                     warning l .Unnamed
                       s!"initializer string for array of wide chars {I.name zi} is too long"
-                  elab_list ee l env (I.set zi (init_int_array_wstring sz chars)) il false
+                  elabListFuel nextFuel.val ee l env
+                    (I.set zi (init_int_array_wstring sz chars)) il false
                 else do
                   error l "type mismatch between array destination and wide string literal"
-                  elab_list ee l env zi il false
+                  elabListFuel nextFuel.val ee l env zi il false
             | _ => do
                 error l "type mismatch between array destination and wide string literal"
-                elab_list ee l env zi il false
+                elabListFuel nextFuel.val ee l env zi il false
         -- OCaml: assert false (`elab_string_literal` returns `CStr`/`CWStr`)
         | _ => general
       else general
   | _, _ => general
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_single env zi a il` (local to `elab_init`): perform
     initialization by a single expression `a` for the current subobject
     of state `zi`; continue initializing with the list `il`. -/
-partial def elab_single (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
+private def elabSingleFuel (fuel : Nat) (ee : ExprElab) (l : loc)
+    (env : Env.t) (zi : I.zipstate)
     (a : exp) (il : List (List initwhat × init_expression)) : InitM (init × Env.t) := do
+  let nextFuel ← takeInitRecursionFuel l "initializer" fuel
   let ty := I.typeof zi
   -- This is an aggregate.  At top, explicit `{ }` are required;
   -- otherwise we need to drill into the aggregate, recursively.
@@ -1797,7 +2133,7 @@ partial def elab_single (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate
       error l "invalid initializer, an initializer list was expected"
       throw .Exit
     match ← I.first env zi with
-    | .OK zi' => elab_single ee l env zi' a il
+    | .OK zi' => elabSingleFuel nextFuel.val ee l env zi' a il
     | .NotFound => do
         error l
           s!"initializer for aggregate {I.name zi} with no elements requires explicit braces"
@@ -1810,23 +2146,48 @@ partial def elab_single (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate
   -- This is a scalar: do direct initialization and continue
   | .TInt _ _ | .TEnum _ _ | .TFloat _ _ | .TPtr _ _ => do
       check_init_type l env a ty
-      elab_list ee l env (I.set zi (.Init_single a)) il false
+      elabListFuel nextFuel.val ee l env (I.set zi (.Init_single a)) il false
   | .TStruct _ _ | .TUnion _ _ =>
       -- A composite that can be initialized directly from the
       -- expression: do as above.  Otherwise, an aggregate.
       if compatible_types .AttrIgnoreTop env ty a.etyp then
-        elab_list ee l env (I.set zi (.Init_single a)) il false
+        elabListFuel nextFuel.val ee l env (I.set zi (.Init_single a)) il false
       else aggregate
   | .TArray _ _ _ => aggregate
   | _ => do
       error l s!"impossible to initialize {I.name zi} of type {print_typ env ty}"
       throw .Exit
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 end
 
+/-- OCaml `elab_list env zi il first` (local to `elab_init`). -/
+def elab_list (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
+    (il : List (List initwhat × init_expression)) (first : Bool) :
+    InitM (init × Env.t) :=
+  elabListFuel (initializerRecursionFuel env zi (sourceSizeInitItems il))
+    ee l env zi il first
+
+/-- OCaml `elab_item env zi item il` (local to `elab_init`). -/
+def elab_item (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
+    (item : init_expression) (il : List (List initwhat × init_expression)) :
+    InitM (init × Env.t) :=
+  elabItemFuel
+    (initializerRecursionFuel env zi
+      (sourceSizeInit item + sourceSizeInitItems il))
+    ee l env zi item il
+
+/-- OCaml `elab_single env zi a il` (local to `elab_init`). -/
+def elab_single (ee : ExprElab) (l : loc) (env : Env.t) (zi : I.zipstate)
+    (a : exp) (il : List (List initwhat × init_expression)) :
+    InitM (init × Env.t) :=
+  elabSingleFuel (initializerRecursionFuel env zi (sourceSizeInitItems il))
+    ee l env zi a il
+
 /-- OCaml `elab_init loc env root ty_root ie`: elaboration of an
     initialization expression; returns the corresponding initializer. -/
-partial def elab_init (ee : ExprElab) (l : loc) (env : Env.t) (root : String)
+def elab_init (ee : ExprElab) (l : loc) (env : Env.t) (root : String)
     (ty_root : typ) (ie : init_expression) : InitM (init × Env.t) := do
   if is_function_type env ty_root then do
     error l "illegal initializer (only variables can be initialized)"
@@ -1961,7 +2322,7 @@ def offset_of_list (l : loc) (acc : Int) (env : Env.t) (ty : typ) :
 
 /-- OCaml `elab_arguments argno args params vararg` (local to
     `elab_expr`): type-checking of function arguments. -/
-partial def elab_arguments (l : loc) (argno : Nat) (args : List exp) (env : Env.t)
+def elab_arguments (l : loc) (argno : Nat) (args : List exp) (env : Env.t)
     (params : List (ident × typ)) (vararg : Bool) : ElabM (List exp × Env.t) := do
   match args, params with
   | [], [] => return ([], env)
@@ -1996,9 +2357,17 @@ partial def elab_arguments (l : loc) (argno : Nat) (args : List exp) (env : Env.
 
 mutual
 
+/-- Fuel gate for expression elaboration. -/
+private def elabExprFuel (fuel : Nat) (ctx : elab_context) (l : loc)
+    (env : Env.t) (a : expression) : ElabM (exp × Env.t) := do
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  elabExprCore nextFuel.val ctx l env a
+termination_by 3 * fuel
+decreasing_by all_goals omega
+
 /-- OCaml `elab_expr ctx loc env a` (and its inner `elab env`):
     elaboration of expressions, C99 section 6.5. -/
-partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
+private def elabExprCore (fuel : Nat) (ctx : elab_context) (l : loc) (env : Env.t) :
     expression → ElabM (exp × Env.t)
 
   -- 6.5.1 Primary expressions
@@ -2016,8 +2385,8 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
   -- 6.5.1.1 Generic selection
   | .GENERIC a1 assoc => do
       warning l .Celeven_extension "'_Generic' is a C11 extension"
-      let (b1, env) ← elab_expr ctx l env a1
-      let (bssoc, env) ← elab_generic_association ctx l env assoc
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (bssoc, env) ← elabGenericAssociationFuel fuel ctx l env assoc
       let ty := erase_attributes_type env (pointer_decay env b1.etyp)
       let exact_match : (Option typ × exp) → Bool
         | (none, _) => false
@@ -2040,8 +2409,8 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
 
   -- 6.5.2 Postfix expressions
   | .INDEX a1 a2 => do            -- `e1[e2]`
-      let (b1, env) ← elab_expr ctx l env a1
-      let (b2, env) ← elab_expr ctx l env a2
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
       let tres ←
         match unroll env b1.etyp, unroll env b2.etyp with
         | .TPtr t _, .TInt _ _ | .TPtr t _, .TEnum _ _
@@ -2051,7 +2420,7 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
         | _, _ => fatal_error l "subscripted value is neither an array nor pointer"
       return (⟨.EBinop .Oindex b1 b2 (.TPtr tres []), tres⟩, env)
   | .MEMBEROF a1 fieldname => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       let (fld, attrs) ←
         match unroll env b1.etyp with
         | .TStruct id attrs => do
@@ -2063,7 +2432,7 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
               s!"request for member '{fieldname}' in something not a structure or union"
       return (member_access_dot env attrs b1 fld, env)
   | .MEMBEROFPTR a1 fieldname => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       let (fld, attrs) ←
         match unroll env b1.etyp with
         | .TPtr t _ | .TArray t _ _ =>
@@ -2087,11 +2456,11 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
   | .CALL (.VARIABLE "__builtin_va_start") args => do
       if !ctx.ctx_vararg then
         error l "'va_start' used in function with fixed args"
-      let (b1, env) ← elab_expr ctx l env (.VARIABLE "__builtin_va_start")
+      let (b1, env) ← elabExprFuel fuel ctx l env (.VARIABLE "__builtin_va_start")
       match args with
       | [a2, a3] => do
-          let (b2, env) ← elab_expr ctx l env a2
-          let (_b3, env) ← elab_expr ctx l env a3
+          let (b2, env) ← elabExprFuel fuel ctx l env a2
+          let (_b3, env) ← elabExprFuel fuel ctx l env a3
           return (⟨.ECall b1 [b2], .TVoid []⟩, env)
       | _ => fatal_error l "'__builtin_va_start' expects 2 arguments"
   | .BUILTIN_VA_ARG a2 a3 => do
@@ -2099,8 +2468,8 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
         match ← wrap l (Env.lookup_ident env "__builtin_va_arg") with
         | (id, .II_ident _ ty) => pure (⟨.EVar id, ty⟩ : exp)
         | _ => fatal_error l "'__builtin_va_arg' is not a function"  -- OCaml: assert false
-      let (b2, env) ← elab_expr ctx l env a2
-      let (b3, env) ← elab_expr ctx l env (.TYPE_SIZEOF a3)
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
+      let (b3, env) ← elabExprFuel fuel ctx l env (.TYPE_SIZEOF a3)
       let ty ←
         match b3.edesc with
         | .ESizeof ty => pure ty
@@ -2113,17 +2482,17 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
   | .CALL (.VARIABLE "__builtin_constant_p") al => do
       match al with
       | [a1] => do
-          let (b1, env) ← elab_expr ctx l env a1
+          let (b1, env) ← elabExprFuel fuel ctx l env a1
           let v : Int := if Ceval.is_constant_expr env b1 then 1 else 0
           return (intconst v .IInt, env)
       | _ => fatal_error l "'__builtin_constant_p' expects one argument"
   | .CALL (.VARIABLE "__builtin_sel") al => do
       match al with
       | [a1, a2, a3] => do
-          let (b0, env) ← elab_expr ctx l env (.VARIABLE "__builtin_sel")
-          let (b1, env) ← elab_expr ctx l env a1
-          let (b2, env) ← elab_expr ctx l env a2
-          let (b3, env) ← elab_expr ctx l env a3
+          let (b0, env) ← elabExprFuel fuel ctx l env (.VARIABLE "__builtin_sel")
+          let (b1, env) ← elabExprFuel fuel ctx l env a1
+          let (b2, env) ← elabExprFuel fuel ctx l env a2
+          let (b3, env) ← elabExprFuel fuel ctx l env a3
           if !is_scalar_type env b1.etyp then
             error l
               s!"first argument of '__builtin_sel' is not a scalar type (invalid {print_typ env b1.etyp})"
@@ -2168,10 +2537,10 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
               -- Emit an extern declaration for it
               emit_elab env l (.Gdecl ⟨sto, id, ty, none⟩) (linkage := linkage)
               return (⟨.EVar id, ty⟩, env)
-            else elab_expr ctx l env a1
-        | _ => elab_expr ctx l env a1
+            else elabExprFuel fuel ctx l env a1
+        | _ => elabExprFuel fuel ctx l env a1
       let (bl, env) ← mmap (fun e a => do
-        let (b, e) ← elab_expr ctx l e a; return (b, e)) env al
+        let (b, e) ← elabExprFuel fuel ctx l e a; return (b, e)) env al
       -- Extract type information
       let (res, args, vararg) ←
         match unroll env b1.etyp with
@@ -2197,13 +2566,13 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
         | some proto => elab_arguments l 1 bl env proto vararg
       return (⟨.ECall b1 bl', res⟩, env)
 
-  | .UNARY .POSINCR a1 => elab_pre_post_incr_decr ctx l env .Opostincr "increment" a1
-  | .UNARY .POSDECR a1 => elab_pre_post_incr_decr ctx l env .Opostdecr "decrement" a1
+  | .UNARY .POSINCR a1 => elabPrePostIncrDecrFuel fuel ctx l env .Opostincr "increment" a1
+  | .UNARY .POSDECR a1 => elabPrePostIncrDecrFuel fuel ctx l env .Opostdecr "decrement" a1
 
   -- 6.5.4 Cast operators
   | .CAST (spec, dcl) (.SINGLE_INIT a1) => do
-      let (ty, env) ← elab_type elab_expr_f l env spec dcl
-      let (b1, env) ← elab_expr ctx l env a1
+      let (ty, env) ← elab_type (elabExprFFuel fuel) l env spec dcl
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if !valid_cast env b1.etyp ty then
         match unroll env b1.etyp, unroll env ty with
         | _, .TStruct _ _ | _, .TUnion _ _ | _, .TVoid _ =>
@@ -2222,17 +2591,17 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
 
   -- 6.5.2.5 Compound literals
   | .CAST (spec, dcl) ie => do
-      let (ty, env) ← elab_type elab_expr_f l env spec dcl
+      let (ty, env) ← elab_type (elabExprFFuel fuel) l env spec dcl
       if !is_array_type env ty && incomplete_type env ty then
         fatal_error l
           s!"ill-formed compound literal with incomplete type {print_typ env ty}"
-      match ← elab_initializer elab_expr_f l env "<compound literal>" ty ie with
+      match ← elab_initializer (elabExprFFuel fuel) l env "<compound literal>" ty ie with
       | (ty', some i, env') => return (⟨.ECompound ty' i, ty'⟩, env')
       | (_, none, _) => fatal_error l "ill-formed compound literal"
 
   -- 6.5.3 Unary expressions
   | .EXPR_SIZEOF a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if incomplete_type env b1.etyp then
         fatal_error l
           s!"invalid application of 'sizeof' to an incomplete type {print_typ env b1.etyp}"
@@ -2240,49 +2609,49 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
         fatal_error l "invalid application of 'sizeof' to a bit-field"
       return (⟨.ESizeof b1.etyp, .TInt (size_t_ikind ()) []⟩, env)
   | .TYPE_SIZEOF (spec, dcl) => do
-      let (ty, env') ← elab_type elab_expr_f l env spec dcl
+      let (ty, env') ← elab_type (elabExprFFuel fuel) l env spec dcl
       if incomplete_type env' ty then
         fatal_error l
           s!"invalid application of 'sizeof' to an incomplete type {print_typ env ty}"
       return (⟨.ESizeof ty, .TInt (size_t_ikind ()) []⟩, env')
   | .ALIGNOF (spec, dcl) => do
-      let (ty, env') ← elab_type elab_expr_f l env spec dcl
+      let (ty, env') ← elab_type (elabExprFFuel fuel) l env spec dcl
       warning l .Celeven_extension "'_Alignof' is a C11 extension"
       if incomplete_type env' ty then
         fatal_error l
           s!"invalid application of 'alignof' to an incomplete type {print_typ env ty}"
       return (⟨.EAlignof ty, .TInt (size_t_ikind ()) []⟩, env')
   | .BUILTIN_OFFSETOF (spec, dcl) mem => do
-      let (ty, env) ← elab_type elab_expr_f l env spec dcl
+      let (ty, env) ← elab_type (elabExprFFuel fuel) l env spec dcl
       if incomplete_type env ty then
         fatal_error l s!"offsetof of incomplete type {print_typ env ty}"
-      let (env, offset, _) ← offsetof_fold ctx l (env, 0, ty) mem
+      let (env, offset, _) ← offsetofFoldFuel fuel ctx l (env, 0, ty) mem
       let size_t := size_t_ikind ()
       let offset := Ceval.normalize_int offset size_t
       return (⟨.EConst (.CInt offset size_t ""), .TInt size_t []⟩, env)
 
   | .UNARY .PLUS a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if !is_arith_type env b1.etyp then
         fatal_error l s!"invalid argument type {print_typ env b1.etyp} to unary '+'"
       return (⟨.EUnop .Oplus b1, unary_conversion env b1.etyp⟩, env)
   | .UNARY .MINUS a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if !is_arith_type env b1.etyp then
         fatal_error l s!"invalid argument type {print_typ env b1.etyp} to unary '-'"
       return (⟨.EUnop .Ominus b1, unary_conversion env b1.etyp⟩, env)
   | .UNARY .BNOT a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if !is_integer_type env b1.etyp then
         fatal_error l s!"invalid argument type {print_typ env b1.etyp} to unary '~'"
       return (⟨.EUnop .Onot b1, unary_conversion env b1.etyp⟩, env)
   | .UNARY .NOT a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if !is_scalar_type env b1.etyp then
         fatal_error l s!"invalid argument type {print_typ env b1.etyp} to unary '!'"
       return (⟨.EUnop .Olognot b1, .TInt .IInt []⟩, env)
   | .UNARY .ADDROF a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       if !(is_lvalue b1 || is_function_type env b1.etyp) then
         error l s!"argument of '&' is not an lvalue (invalid {print_typ env b1.etyp})"
       match b1.edesc with
@@ -2306,7 +2675,7 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
       | _ => pure ()
       return (⟨.EUnop .Oaddrof b1, .TPtr b1.etyp []⟩, env)
   | .UNARY .MEMOF a1 => do
-      let (b1, env) ← elab_expr ctx l env a1
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
       match unroll env b1.etyp with
       -- `*` applied to a function type has no effect
       | .TFun _ _ _ _ => return (b1, env)
@@ -2314,16 +2683,16 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
       | _ =>
           fatal_error l
             s!"argument of unary '*' is not a pointer ({print_typ env b1.etyp} invalid)"
-  | .UNARY .PREINCR a1 => elab_pre_post_incr_decr ctx l env .Opreincr "increment" a1
-  | .UNARY .PREDECR a1 => elab_pre_post_incr_decr ctx l env .Opredecr "decrement" a1
+  | .UNARY .PREINCR a1 => elabPrePostIncrDecrFuel fuel ctx l env .Opreincr "increment" a1
+  | .UNARY .PREDECR a1 => elabPrePostIncrDecrFuel fuel ctx l env .Opredecr "decrement" a1
 
   -- 6.5.5 to 6.5.12  Binary operator expressions
-  | .BINARY .MUL a1 a2 => elab_binary_arithmetic ctx l env "*" .Omul a1 a2
-  | .BINARY .DIV a1 a2 => elab_binary_arithmetic ctx l env "/" .Odiv a1 a2
-  | .BINARY .MOD a1 a2 => elab_binary_integer ctx l env "%" .Omod a1 a2
+  | .BINARY .MUL a1 a2 => elabBinaryArithmeticFuel fuel ctx l env "*" .Omul a1 a2
+  | .BINARY .DIV a1 a2 => elabBinaryArithmeticFuel fuel ctx l env "/" .Odiv a1 a2
+  | .BINARY .MOD a1 a2 => elabBinaryIntegerFuel fuel ctx l env "%" .Omod a1 a2
   | .BINARY .ADD a1 a2 => do
-      let (b1, env) ← elab_expr ctx l env a1
-      let (b2, env) ← elab_expr ctx l env a2
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
       let tyres ←
         if is_arith_type env b1.etyp && is_arith_type env b2.etyp then
           pure (binary_conversion env b1.etyp b2.etyp)
@@ -2341,8 +2710,8 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
           pure (.TPtr ty [])
       return (⟨.EBinop .Oadd b1 b2 tyres, tyres⟩, env)
   | .BINARY .SUB a1 a2 => do
-      let (b1, env) ← elab_expr ctx l env a1
-      let (b2, env) ← elab_expr ctx l env a2
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
       let (tyop, tyres) ←
         if is_arith_type env b1.etyp && is_arith_type env b2.etyp then
           let tyres := binary_conversion env b1.etyp b2.etyp
@@ -2367,27 +2736,27 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
               fatal_error l
                 s!"invalid operands to binary '-' ({print_typ env b1.etyp} and {print_typ env b2.etyp})"
       return (⟨.EBinop .Osub b1 b2 tyop, tyres⟩, env)
-  | .BINARY .SHL a1 a2 => elab_shift ctx l env "<<" .Oshl a1 a2
-  | .BINARY .SHR a1 a2 => elab_shift ctx l env ">>" .Oshr a1 a2
-  | .BINARY .EQ a1 a2 => elab_comparison ctx l env .Oeq a1 a2
-  | .BINARY .NE a1 a2 => elab_comparison ctx l env .One a1 a2
-  | .BINARY .LT a1 a2 => elab_comparison ctx l env .Olt a1 a2
-  | .BINARY .GT a1 a2 => elab_comparison ctx l env .Ogt a1 a2
-  | .BINARY .LE a1 a2 => elab_comparison ctx l env .Ole a1 a2
-  | .BINARY .GE a1 a2 => elab_comparison ctx l env .Oge a1 a2
-  | .BINARY .BAND a1 a2 => elab_binary_integer ctx l env "&" .Oand a1 a2
-  | .BINARY .BOR a1 a2 => elab_binary_integer ctx l env "|" .Oor a1 a2
-  | .BINARY .XOR a1 a2 => elab_binary_integer ctx l env "^" .Oxor a1 a2
+  | .BINARY .SHL a1 a2 => elabShiftFuel fuel ctx l env "<<" .Oshl a1 a2
+  | .BINARY .SHR a1 a2 => elabShiftFuel fuel ctx l env ">>" .Oshr a1 a2
+  | .BINARY .EQ a1 a2 => elabComparisonFuel fuel ctx l env .Oeq a1 a2
+  | .BINARY .NE a1 a2 => elabComparisonFuel fuel ctx l env .One a1 a2
+  | .BINARY .LT a1 a2 => elabComparisonFuel fuel ctx l env .Olt a1 a2
+  | .BINARY .GT a1 a2 => elabComparisonFuel fuel ctx l env .Ogt a1 a2
+  | .BINARY .LE a1 a2 => elabComparisonFuel fuel ctx l env .Ole a1 a2
+  | .BINARY .GE a1 a2 => elabComparisonFuel fuel ctx l env .Oge a1 a2
+  | .BINARY .BAND a1 a2 => elabBinaryIntegerFuel fuel ctx l env "&" .Oand a1 a2
+  | .BINARY .BOR a1 a2 => elabBinaryIntegerFuel fuel ctx l env "|" .Oor a1 a2
+  | .BINARY .XOR a1 a2 => elabBinaryIntegerFuel fuel ctx l env "^" .Oxor a1 a2
 
   -- 6.5.13 and 6.5.14 Logical operator expressions
-  | .BINARY .AND a1 a2 => elab_logical_operator ctx l env "&&" .Ologand a1 a2
-  | .BINARY .OR a1 a2 => elab_logical_operator ctx l env "||" .Ologor a1 a2
+  | .BINARY .AND a1 a2 => elabLogicalOperatorFuel fuel ctx l env "&&" .Ologand a1 a2
+  | .BINARY .OR a1 a2 => elabLogicalOperatorFuel fuel ctx l env "||" .Ologor a1 a2
 
   -- 6.5.15 Conditional expressions
   | .QUESTION a1 a2 a3 => do
-      let (b1, env) ← elab_expr ctx l env a1
-      let (b2, env) ← elab_expr ctx l env a2
-      let (b3, env) ← elab_expr ctx l env a3
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
+      let (b3, env) ← elabExprFuel fuel ctx l env a3
       if !is_scalar_type env b1.etyp then
         error l
           s!"first argument of '?:' is not a scalar type (invalid {print_typ env b1.etyp})"
@@ -2423,8 +2792,8 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
 
   -- 6.5.16 Assignment expressions
   | .BINARY .ASSIGN a1 a2 => do
-      let (b1, env) ← elab_expr ctx l env a1
-      let (b2, env) ← elab_expr ctx l env a2
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
       if (attributes_of_type env b1.etyp).contains .AConst then
         error l "left-hand side of assignment has 'const' type"
       if !is_modifiable_lvalue env b1 then
@@ -2441,30 +2810,36 @@ partial def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) :
           error l
             s!"assigning to {print_typ env b1.etyp} from incompatible type {print_typ env b2.etyp}"
       return (⟨.EBinop .Oassign b1 b2 b1.etyp, b1.etyp⟩, env)
-  | .BINARY .ADD_ASSIGN a1 a2 => elab_assign_op ctx l env .ADD .Oadd_assign a1 a2
-  | .BINARY .SUB_ASSIGN a1 a2 => elab_assign_op ctx l env .SUB .Osub_assign a1 a2
-  | .BINARY .MUL_ASSIGN a1 a2 => elab_assign_op ctx l env .MUL .Omul_assign a1 a2
-  | .BINARY .DIV_ASSIGN a1 a2 => elab_assign_op ctx l env .DIV .Odiv_assign a1 a2
-  | .BINARY .MOD_ASSIGN a1 a2 => elab_assign_op ctx l env .MOD .Omod_assign a1 a2
-  | .BINARY .BAND_ASSIGN a1 a2 => elab_assign_op ctx l env .BAND .Oand_assign a1 a2
-  | .BINARY .BOR_ASSIGN a1 a2 => elab_assign_op ctx l env .BOR .Oor_assign a1 a2
-  | .BINARY .XOR_ASSIGN a1 a2 => elab_assign_op ctx l env .XOR .Oxor_assign a1 a2
-  | .BINARY .SHL_ASSIGN a1 a2 => elab_assign_op ctx l env .SHL .Oshl_assign a1 a2
-  | .BINARY .SHR_ASSIGN a1 a2 => elab_assign_op ctx l env .SHR .Oshr_assign a1 a2
+  | .BINARY .ADD_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .ADD .Oadd_assign a1 a2
+  | .BINARY .SUB_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .SUB .Osub_assign a1 a2
+  | .BINARY .MUL_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .MUL .Omul_assign a1 a2
+  | .BINARY .DIV_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .DIV .Odiv_assign a1 a2
+  | .BINARY .MOD_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .MOD .Omod_assign a1 a2
+  | .BINARY .BAND_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .BAND .Oand_assign a1 a2
+  | .BINARY .BOR_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .BOR .Oor_assign a1 a2
+  | .BINARY .XOR_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .XOR .Oxor_assign a1 a2
+  | .BINARY .SHL_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .SHL .Oshl_assign a1 a2
+  | .BINARY .SHR_ASSIGN a1 a2 => elabAssignOpFuel fuel ctx l env .SHR .Oshr_assign a1 a2
 
   -- 6.5.17 Sequential expressions
   | .BINARY .COMMA a1 a2 => do
-      let (b1, env) ← elab_expr ctx l env a1
-      let (b2, env) ← elab_expr ctx l env a2
+      let (b1, env) ← elabExprFuel fuel ctx l env a1
+      let (b2, env) ← elabExprFuel fuel ctx l env a2
       let ty2 := pointer_decay env b2.etyp
       return (⟨.EBinop .Ocomma b1 b2 ty2, ty2⟩, env)
+termination_by 3 * fuel + 2
+decreasing_by all_goals omega
 
-/-- OCaml `!elab_expr_f`, filled in as `elab_expr ctx_constexp`. -/
-partial def elab_expr_f : ExprElab := fun l env a => elab_expr ctx_constexp l env a
+/-- Fuel-threaded form of OCaml's `elab_expr_f` callback. -/
+private def elabExprFFuel (fuel : Nat) : ExprElab := fun l env a => do
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  elabExprFuel nextFuel.val ctx_constexp l env a
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- The last case of the OCaml `?:` match, used as a fallthrough for the
     two `is_literal_0` guards. -/
-partial def elab_question_default (l : loc) (env : Env.t) (b1 b2 b3 : exp) :
+def elab_question_default (l : loc) (env : Env.t) (b1 b2 b3 : exp) :
     ElabM (exp × Env.t) := do
   let ty1 := pointer_decay env b2.etyp
   let ty2 := pointer_decay env b3.etyp
@@ -2475,9 +2850,11 @@ partial def elab_question_default (l : loc) (env : Env.t) (b1 b2 b3 : exp) :
   | some tyres => return (⟨.EConditional b1 b2 b3, tyres⟩, env)
 
 /-- OCaml `elab_pre_post_incr_decr env op msg a1`. -/
-partial def elab_pre_post_incr_decr (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabPrePostIncrDecrFuel (fuel : Nat) (ctx : elab_context)
+    (l : loc) (env : Env.t)
     (op : C.unary_operator) (msg : String) (a1 : expression) : ElabM (exp × Env.t) := do
-  let (b1, env) ← elab_expr ctx l env a1
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  let (b1, env) ← elabExprFuel nextFuel.val ctx l env a1
   if !is_modifiable_lvalue env b1 then
     error l "expression is not assignable"
   if !is_scalar_type env b1.etyp then
@@ -2486,48 +2863,64 @@ partial def elab_pre_post_incr_decr (ctx : elab_context) (l : loc) (env : Env.t)
   | .TPtr ty _ | .TArray ty _ _ => check_ptr_arith l env ty s!"unary {msg}"
   | _ => pure ()
   return (⟨.EUnop op b1, b1.etyp⟩, env)
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- OCaml `elab_binary_integer env msg op a1 a2`: elaboration of binary
     operators over integers. -/
-partial def elab_binary_integer (ctx : elab_context) (l : loc) (env : Env.t) (msg : String)
+private def elabBinaryIntegerFuel (fuel : Nat) (ctx : elab_context)
+    (l : loc) (env : Env.t) (msg : String)
     (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) := do
-  let (b1, env) ← elab_expr ctx l env a1
-  let (b2, env) ← elab_expr ctx l env a2
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  let (b1, env) ← elabExprFuel nextFuel.val ctx l env a1
+  let (b2, env) ← elabExprFuel nextFuel.val ctx l env a2
   if !(is_integer_type env b1.etyp && is_integer_type env b2.etyp) then
     fatal_error l
       s!"invalid operands to binary '{msg}' ({print_typ env b1.etyp} and {print_typ env b2.etyp})"
   let tyres := binary_conversion env b1.etyp b2.etyp
   return (⟨.EBinop op b1 b2 tyres, tyres⟩, env)
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- OCaml `elab_binary_arithmetic env msg op a1 a2`: elaboration of
     binary operators over arithmetic types. -/
-partial def elab_binary_arithmetic (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabBinaryArithmeticFuel (fuel : Nat) (ctx : elab_context)
+    (l : loc) (env : Env.t)
     (msg : String) (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) := do
-  let (b1, env) ← elab_expr ctx l env a1
-  let (b2, env) ← elab_expr ctx l env a2
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  let (b1, env) ← elabExprFuel nextFuel.val ctx l env a1
+  let (b2, env) ← elabExprFuel nextFuel.val ctx l env a2
   if !(is_arith_type env b1.etyp && is_arith_type env b2.etyp) then
     fatal_error l
       s!"invalid operands to binary '{msg}' ({print_typ env b1.etyp} and {print_typ env b2.etyp})"
   let tyres := binary_conversion env b1.etyp b2.etyp
   return (⟨.EBinop op b1 b2 tyres, tyres⟩, env)
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- OCaml `elab_shift env msg op a1 a2`: elaboration of shift
     operators. -/
-partial def elab_shift (ctx : elab_context) (l : loc) (env : Env.t) (msg : String)
+private def elabShiftFuel (fuel : Nat) (ctx : elab_context) (l : loc)
+    (env : Env.t) (msg : String)
     (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) := do
-  let (b1, env) ← elab_expr ctx l env a1
-  let (b2, env) ← elab_expr ctx l env a2
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  let (b1, env) ← elabExprFuel nextFuel.val ctx l env a1
+  let (b2, env) ← elabExprFuel nextFuel.val ctx l env a2
   if !(is_integer_type env b1.etyp && is_integer_type env b2.etyp) then
     fatal_error l
       s!"invalid operands to '{msg}' ({print_typ env b1.etyp} and {print_typ env b2.etyp})"
   let tyres := unary_conversion env b1.etyp
   return (⟨.EBinop op b1 b2 tyres, tyres⟩, env)
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- OCaml `elab_comparison env op a1 a2`: elaboration of comparisons. -/
-partial def elab_comparison (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabComparisonFuel (fuel : Nat) (ctx : elab_context) (l : loc)
+    (env : Env.t)
     (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) := do
-  let (b1, env) ← elab_expr ctx l env a1
-  let (b2, env) ← elab_expr ctx l env a2
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  let (b1, env) ← elabExprFuel nextFuel.val ctx l env a1
+  let (b2, env) ← elabExprFuel nextFuel.val ctx l env a2
   let resdesc ←
     match pointer_decay env b1.etyp, pointer_decay env b2.etyp with
     | .TInt _ _, .TInt _ _ | .TInt _ _, .TFloat _ _ | .TInt _ _, .TEnum _ _
@@ -2566,24 +2959,32 @@ partial def elab_comparison (ctx : elab_context) (l : loc) (env : Env.t)
         fatal_error l
           s!"illegal comparison between types {print_typ env b1.etyp} and {print_typ env b2.etyp}"
   return (⟨resdesc, .TInt .IInt []⟩, env)
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- OCaml `elab_logical_operator env msg op a1 a2`: elaboration of `&&`
     and `||`. -/
-partial def elab_logical_operator (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabLogicalOperatorFuel (fuel : Nat) (ctx : elab_context)
+    (l : loc) (env : Env.t)
     (msg : String) (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) := do
-  let (b1, env) ← elab_expr ctx l env a1
-  let (b2, env) ← elab_expr ctx l env a2
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  let (b1, env) ← elabExprFuel nextFuel.val ctx l env a1
+  let (b2, env) ← elabExprFuel nextFuel.val ctx l env a2
   if !(is_scalar_type env b1.etyp && is_scalar_type env b2.etyp) then
     fatal_error l
       s!"invalid operands to binary '{msg}' ({print_typ env b1.etyp} and {print_typ env b2.etyp})"
   return (⟨.EBinop op b1 b2 (.TInt .IInt []), .TInt .IInt []⟩, env)
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- The compound-assignment case of OCaml `elab_expr` (`+=`, `-=`, …):
     elaborate `a1 sop a2`, then check assignability. -/
-partial def elab_assign_op (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabAssignOpFuel (fuel : Nat) (ctx : elab_context) (l : loc)
+    (env : Env.t)
     (sop : Cparser.binary_operator) (top : C.binary_operator) (a1 a2 : expression) :
     ElabM (exp × Env.t) := do
-  match ← elab_expr ctx l env (.BINARY sop a1 a2) with
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  match ← elabExprFuel nextFuel.val ctx l env (.BINARY sop a1 a2) with
   | (b, env) =>
       match b.edesc, b.etyp with
       | .EBinop _ b1 b2 _, ty => do
@@ -2605,13 +3006,17 @@ partial def elab_assign_op (ctx : elab_context) (l : loc) (env : Env.t)
           return (⟨.EBinop top b1 b2 ty, b1.etyp⟩, env)
       -- OCaml: assert false
       | _, _ => fatal_error l "ill-formed compound assignment"
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- The `offset_of_member` fold of the `BUILTIN_OFFSETOF` case of OCaml
     `elab_expr`. -/
-partial def offsetof_fold (ctx : elab_context) (l : loc) (acc : Env.t × Int × typ) :
+private def offsetofFoldFuel (fuel : Nat) (ctx : elab_context) (l : loc)
+    (acc : Env.t × Int × typ) :
     List initwhat → ElabM (Env.t × Int × typ)
   | [] => return acc
   | mem :: rest => do
+      let nextFuel ← takeRecursionFuel l "expression" fuel
       let (env, off_accu, ty) := acc
       let acc' ←
         match mem, unroll env ty with
@@ -2627,7 +3032,7 @@ partial def offsetof_fold (ctx : elab_context) (l : loc) (acc : Env.t × Int × 
             let (off, ty) ← offset_of_list l 0 env ty flds
             pure (env, off_accu + off, ty)
         | .ATINDEX_INIT e, .TArray sub_ty _ _ => do
-            let (e, env) ← elab_expr ctx l env e
+            let (e, env) ← elabExprFuel nextFuel.val ctx l env e
             let n ←
               match Ceval.integer_expr env e with
               | none =>
@@ -2645,27 +3050,35 @@ partial def offsetof_fold (ctx : elab_context) (l : loc) (acc : Env.t × Int × 
               | some s => pure (off_accu + s)
             pure (env, off_accu, sub_ty)
         | .ATINDEX_INIT _, _ => fatal_error l "subscripted value is not an array"
-      offsetof_fold ctx l acc' rest
+      offsetofFoldFuel nextFuel.val ctx l acc' rest
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- OCaml `elab_generic_association env assoc` (with its inner
     `elab_gen`): elaboration of `_Generic` association lists. -/
-partial def elab_generic_association (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabGenericAssociationFuel (fuel : Nat) (ctx : elab_context)
+    (l : loc) (env : Env.t)
     (assoc : List (Option type_name × expression)) :
-    ElabM (List (Option typ × exp) × Env.t) :=
-  elab_gen ctx l env [] assoc
+    ElabM (List (Option typ × exp) × Env.t) := do
+  let nextFuel ← takeRecursionFuel l "expression" fuel
+  elabGenFuel nextFuel.val ctx l env [] assoc
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 /-- The `elab_gen` local function of OCaml `elab_generic_association`. -/
-partial def elab_gen (ctx : elab_context) (l : loc) (env : Env.t)
+private def elabGenFuel (fuel : Nat) (ctx : elab_context) (l : loc) (env : Env.t)
     (accu : List (Option typ × exp)) :
     List (Option type_name × expression) → ElabM (List (Option typ × exp) × Env.t)
   | [] => return (accu.reverse, env)
   | (none, a) :: rest => do
+      let nextFuel ← takeRecursionFuel l "expression" fuel
       if accu.any (fun (oty, _) => oty.isNone) then
         error l "duplicate default generic association"
-      let (b, env) ← elab_expr ctx l env a
-      elab_gen ctx l env ((none, b) :: accu) rest
+      let (b, env) ← elabExprFuel nextFuel.val ctx l env a
+      elabGenFuel nextFuel.val ctx l env ((none, b) :: accu) rest
   | (some (spec, dcl), a) :: rest => do
-      let (ty, env) ← elab_type elab_expr_f l env spec dcl
+      let nextFuel ← takeRecursionFuel l "expression" fuel
+      let (ty, env) ← elab_type (elabExprFFuel nextFuel.val) l env spec dcl
       if is_function_type env ty then
         error l s!"function type {print_typ env ty} in generic association"
       else if incomplete_type env ty then
@@ -2677,10 +3090,94 @@ partial def elab_gen (ctx : elab_context) (l : loc) (env : Env.t)
             if compatible_types .AttrCompat env ty ty' then
               error l
                 s!"type {print_typ env ty} in generic association compatible with previously specified type {print_typ env ty'}"
-      let (b, env) ← elab_expr ctx l env a
-      elab_gen ctx l env ((some ty, b) :: accu) rest
+      let (b, env) ← elabExprFuel nextFuel.val ctx l env a
+      elabGenFuel nextFuel.val ctx l env ((some ty, b) :: accu) rest
+termination_by 3 * fuel + 1
+decreasing_by all_goals omega
 
 end
+
+/-! Public expression APIs retain their OCaml-port signatures. -/
+
+/-- OCaml `elab_expr ctx loc env a`: elaboration of expressions. -/
+def elab_expr (ctx : elab_context) (l : loc) (env : Env.t) (a : expression) :
+    ElabM (exp × Env.t) :=
+  elabExprFuel (sourceRecursionFuel (sourceSizeExpression a)) ctx l env a
+
+/-- OCaml `!elab_expr_f`, filled in as `elab_expr ctx_constexp`. -/
+def elab_expr_f : ExprElab := fun l env a => elab_expr ctx_constexp l env a
+
+/-- OCaml `elab_pre_post_incr_decr env op msg a1`. -/
+def elab_pre_post_incr_decr (ctx : elab_context) (l : loc) (env : Env.t)
+    (op : C.unary_operator) (msg : String) (a1 : expression) : ElabM (exp × Env.t) :=
+  elabPrePostIncrDecrFuel (sourceRecursionFuel (sourceSizeExpression a1))
+    ctx l env op msg a1
+
+/-- OCaml `elab_binary_integer env msg op a1 a2`. -/
+def elab_binary_integer (ctx : elab_context) (l : loc) (env : Env.t)
+    (msg : String) (op : C.binary_operator) (a1 a2 : expression) :
+    ElabM (exp × Env.t) :=
+  elabBinaryIntegerFuel
+    (sourceRecursionFuel (sourceSizeExpression a1 + sourceSizeExpression a2))
+    ctx l env msg op a1 a2
+
+/-- OCaml `elab_binary_arithmetic env msg op a1 a2`. -/
+def elab_binary_arithmetic (ctx : elab_context) (l : loc) (env : Env.t)
+    (msg : String) (op : C.binary_operator) (a1 a2 : expression) :
+    ElabM (exp × Env.t) :=
+  elabBinaryArithmeticFuel
+    (sourceRecursionFuel (sourceSizeExpression a1 + sourceSizeExpression a2))
+    ctx l env msg op a1 a2
+
+/-- OCaml `elab_shift env msg op a1 a2`. -/
+def elab_shift (ctx : elab_context) (l : loc) (env : Env.t) (msg : String)
+    (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) :=
+  elabShiftFuel
+    (sourceRecursionFuel (sourceSizeExpression a1 + sourceSizeExpression a2))
+    ctx l env msg op a1 a2
+
+/-- OCaml `elab_comparison env op a1 a2`. -/
+def elab_comparison (ctx : elab_context) (l : loc) (env : Env.t)
+    (op : C.binary_operator) (a1 a2 : expression) : ElabM (exp × Env.t) :=
+  elabComparisonFuel
+    (sourceRecursionFuel (sourceSizeExpression a1 + sourceSizeExpression a2))
+    ctx l env op a1 a2
+
+/-- OCaml `elab_logical_operator env msg op a1 a2`. -/
+def elab_logical_operator (ctx : elab_context) (l : loc) (env : Env.t)
+    (msg : String) (op : C.binary_operator) (a1 a2 : expression) :
+    ElabM (exp × Env.t) :=
+  elabLogicalOperatorFuel
+    (sourceRecursionFuel (sourceSizeExpression a1 + sourceSizeExpression a2))
+    ctx l env msg op a1 a2
+
+/-- The compound-assignment case of OCaml `elab_expr`. -/
+def elab_assign_op (ctx : elab_context) (l : loc) (env : Env.t)
+    (sop : Cparser.binary_operator) (top : C.binary_operator) (a1 a2 : expression) :
+    ElabM (exp × Env.t) :=
+  elabAssignOpFuel
+    (sourceRecursionFuel (1 + sourceSizeExpression a1 + sourceSizeExpression a2))
+    ctx l env sop top a1 a2
+
+/-- The `offset_of_member` fold of OCaml's `BUILTIN_OFFSETOF` case. -/
+def offsetof_fold (ctx : elab_context) (l : loc) (acc : Env.t × Int × typ)
+    (members : List initwhat) : ElabM (Env.t × Int × typ) :=
+  offsetofFoldFuel (sourceRecursionFuel (sourceSizeInitWhats members))
+    ctx l acc members
+
+/-- OCaml `elab_generic_association env assoc`. -/
+def elab_generic_association (ctx : elab_context) (l : loc) (env : Env.t)
+    (assoc : List (Option type_name × expression)) :
+    ElabM (List (Option typ × exp) × Env.t) :=
+  elabGenericAssociationFuel
+    (sourceRecursionFuel (sourceSizeGenericAssocs assoc)) ctx l env assoc
+
+/-- The `elab_gen` local function of OCaml `elab_generic_association`. -/
+def elab_gen (ctx : elab_context) (l : loc) (env : Env.t)
+    (accu : List (Option typ × exp)) (assoc : List (Option type_name × expression)) :
+    ElabM (List (Option typ × exp) × Env.t) :=
+  elabGenFuel (sourceRecursionFuel (sourceSizeGenericAssocs assoc))
+    ctx l env accu assoc
 
 /-- OCaml `elab_opt_expr ctx loc env`. -/
 def elab_opt_expr (ctx : elab_context) (l : loc) (env : Env.t) :
@@ -2937,7 +3434,7 @@ def elab_asm_operand (ctx : elab_context) (l : loc) (env : Env.t) :
       return ((label, s, e'), env)
 
 /-- The `do_stmt` local function of OCaml `stmt_labels`. -/
-partial def stmt_labels_do (lbls : Std.TreeSet String compare) :
+def stmt_labels_do (lbls : Std.TreeSet String compare) :
     statement → ElabM (Std.TreeSet String compare)
   | .BLOCK b _ => b.foldlM stmt_labels_do lbls
   | .If _ s1 (some s2) _ => do stmt_labels_do (← stmt_labels_do lbls s1) s2
@@ -2966,38 +3463,53 @@ def ctx_loop (ctx : elab_context) : elab_context :=
 def ctx_switch (ctx : elab_context) (ty : typ) : elab_context :=
   { ctx with ctx_break := true, ctx_in_switch := some ty }
 
+/-- Total worker for the `check` local function of OCaml
+    `check_switch_cases`; `cases` and `default` are the two OCaml `ref`s,
+    threaded. -/
+private def checkSwitchCasesGoFuel : Nat →
+    (Std.TreeSet Int compare × Bool) → stmt →
+    ElabM (Std.TreeSet Int compare × Bool)
+  | 0, _, s => Diagnostics.fatal_error s.sloc
+      "switch-case traversal exceeded its source-derived bound"
+  | fuel + 1, acc, s => do
+      match s.sdesc with
+      | .Sskip | .Sdo _ | .Sbreak | .Scontinue | .Sgoto _ | .Sreturn _
+      | .Sdecl _ | .Sasm _ _ _ _ _ => return acc
+      -- already checked during elaboration of this switch
+      | .Sswitch _ _ => return acc
+      | .Sseq s1 s2 =>
+          checkSwitchCasesGoFuel fuel (← checkSwitchCasesGoFuel fuel acc s1) s2
+      | .Sif _ s1 s2 =>
+          checkSwitchCasesGoFuel fuel (← checkSwitchCasesGoFuel fuel acc s1) s2
+      | .Swhile _ s1 => checkSwitchCasesGoFuel fuel acc s1
+      | .Sdowhile s1 _ => checkSwitchCasesGoFuel fuel acc s1
+      | .Sfor s1 _ s2 s3 =>
+          checkSwitchCasesGoFuel fuel
+            (← checkSwitchCasesGoFuel fuel (← checkSwitchCasesGoFuel fuel acc s1) s2) s3
+      | .Sblock sl => sl.foldlM (checkSwitchCasesGoFuel fuel) acc
+      | .Slabeled lbl s1 => do
+          let (cases, dflt) := acc
+          let acc ←
+            match lbl with
+            | .Slabel _ => pure (cases, dflt)
+            | .Scase _ n =>
+                if cases.contains n then do
+                  Diagnostics.error s.sloc s!"duplicate case value '{n}'"
+                  pure (cases, dflt)
+                else pure (cases.insert n, dflt)
+            | .Sdefault =>
+                if dflt then do
+                  Diagnostics.error s.sloc "multiple default labels in one switch"
+                  pure (cases, dflt)
+                else pure (cases, true)
+          checkSwitchCasesGoFuel fuel acc s1
+termination_by fuel => fuel
+
 /-- The `check` local function of OCaml `check_switch_cases`; `cases` and
-    `default` are the two OCaml `ref`s, threaded. -/
-partial def check_switch_cases_go (acc : Std.TreeSet Int compare × Bool) (s : stmt) :
-    ElabM (Std.TreeSet Int compare × Bool) := do
-  match s.sdesc with
-  | .Sskip | .Sdo _ | .Sbreak | .Scontinue | .Sgoto _ | .Sreturn _
-  | .Sdecl _ | .Sasm _ _ _ _ _ => return acc
-  -- already checked during elaboration of this switch
-  | .Sswitch _ _ => return acc
-  | .Sseq s1 s2 => check_switch_cases_go (← check_switch_cases_go acc s1) s2
-  | .Sif _ s1 s2 => check_switch_cases_go (← check_switch_cases_go acc s1) s2
-  | .Swhile _ s1 => check_switch_cases_go acc s1
-  | .Sdowhile s1 _ => check_switch_cases_go acc s1
-  | .Sfor s1 _ s2 s3 =>
-      check_switch_cases_go (← check_switch_cases_go (← check_switch_cases_go acc s1) s2) s3
-  | .Sblock sl => sl.foldlM check_switch_cases_go acc
-  | .Slabeled lbl s1 => do
-      let (cases, dflt) := acc
-      let acc ←
-        match lbl with
-        | .Slabel _ => pure (cases, dflt)
-        | .Scase _ n =>
-            if cases.contains n then do
-              Diagnostics.error s.sloc s!"duplicate case value '{n}'"
-              pure (cases, dflt)
-            else pure (cases.insert n, dflt)
-        | .Sdefault =>
-            if dflt then do
-              Diagnostics.error s.sloc "multiple default labels in one switch"
-              pure (cases, dflt)
-            else pure (cases, true)
-      check_switch_cases_go acc s1
+    `default` are threaded explicitly. -/
+def check_switch_cases_go (acc : Std.TreeSet Int compare × Bool) (s : stmt) :
+    ElabM (Std.TreeSet Int compare × Bool) :=
+  checkSwitchCasesGoFuel (sourceRecursionFuel (representedSourceSize s)) acc s
 
 /-- OCaml `check_switch_cases switch_body`: check the uniqueness of
     `case` and `default` in a `switch`. -/
@@ -3042,8 +3554,9 @@ mutual
       declaration for the function, so as to support recursive calls.  In
       addition, it contains declarations for function parameters and
       structs and unions defined in the parameter list. -/
-partial def elab_fundef (genv : Env.t) (spec : List spec_elem) (nm : name)
+private def elabFundefFuel (fuel : Nat) (genv : Env.t) (spec : List spec_elem) (nm : name)
     (defs : List definition) (body : statement) (l : loc) : ElabM Env.t := do
+  let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
   let (fun_id, sto, inline, noret, ty, kr_params, genv, lenv) ←
     elab_fundef_name elab_expr_f genv spec nm
   if Env.is_builtin (← getThe ElabState).initial fun_id.name then
@@ -3110,9 +3623,10 @@ partial def elab_fundef (genv : Env.t) (spec : List spec_elem) (nm : name)
   let (func_id, _, lenv, func_ty, _) ←
     enter_or_refine_ident true l lenv "__func__" .Storage_static func_ty
   emit_elab lenv l (.Gdecl ⟨.Storage_static, func_id, func_ty, some func_init⟩)
-    (_debuginfo := false)
+    (debuginfo := false)
   -- Elaborate function body
-  let body1 ← elab_funbody ty_ret vararg (inline && sto != .Storage_static) lenv body
+  let body1 ← elabFunbodyFuel nextFuel.val ty_ret vararg
+    (inline && sto != .Storage_static) lenv body
   -- Analyse it for returns
   let (can_return, can_fallthrough) := Cflow.function_returns (cflow_config lenv) body1
   -- Special treatment of the "main" function.
@@ -3163,9 +3677,11 @@ partial def elab_fundef (genv : Env.t) (spec : List spec_elem) (nm : name)
       fd_body := body3 }
   emit_elab genv l (.Gfundef fn) (linkage := true)
   return genv
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- The `elab_one_name` local function of OCaml `elab_decdef`. -/
-partial def elab_decdef_one (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
+def elab_decdef_one (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
     (sto : C.storage) (inl noret tydef : Bool) (bty : typ)
     (acc : List decl × Env.t) : init_name → ElabM (List decl × Env.t)
   | .Init_name (.Name id decl attr l) init => do
@@ -3193,7 +3709,7 @@ partial def elab_decdef_one (for_loop : Bool) (loc_al : Bool) (nonstatic_inline 
 
 /-- OCaml `elab_decdef for_loop local nonstatic_inline env (spec,
     namelist) loc`. -/
-partial def elab_decdef (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
+def elab_decdef (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
     (env : Env.t) (spec : List spec_elem) (namelist : List init_name) (l : loc) :
     ElabM (List decl × Env.t) := do
   let (sto, inl, noret, tydef, bty, env') ←
@@ -3216,13 +3732,15 @@ partial def elab_decdef (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bo
   return (decls.reverse, env')
 
 /-- OCaml `elab_definition for_loop local nonstatic_inline env def`. -/
-partial def elab_definition (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
+private def elabDefinitionFuel (fuel : Nat) (for_loop : Bool) (loc_al : Bool)
+    (nonstatic_inline : Bool)
     (env : Env.t) : definition → ElabM (List decl × Env.t)
   -- `int f(int x) { … }` / `int f(x, y) double y; { … }`
   | .FUNDEF spec nm defs body l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       -- This should actually never be triggered, caught by the pre-parser
       if loc_al then error l "function definition is not allowed here"
-      let env1 ← elab_fundef env spec nm defs body l
+      let env1 ← elabFundefFuel nextFuel.val env spec nm defs body l
       return ([], env1)
   -- `int x = 12, y[10], *z`
   | .DECDEF (spec, namelist) l =>
@@ -3238,10 +3756,12 @@ partial def elab_definition (for_loop : Bool) (loc_al : Bool) (nonstatic_inline 
   | .STATIC_ASSERT e loc_exp msg loc_msg l => do
       elab_static_assert elab_expr_f env e loc_exp msg loc_msg l
       return ([], env)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_stmt env ctx s`: elaboration of statements, C99
     section 6.8. -/
-partial def elab_stmt (env : Env.t) (ctx : elab_context) :
+private def elabStmtFuel (fuel : Nat) (env : Env.t) (ctx : elab_context) :
     statement → ElabM (stmt × Env.t)
 
   -- 6.8.3 Expression statements
@@ -3251,9 +3771,11 @@ partial def elab_stmt (env : Env.t) (ctx : elab_context) :
 
   -- 6.8.1 Labeled statements
   | .LABEL lbl s1 l => do
-      let (s1, env) ← elab_stmt env ctx s1
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
+      let (s1, env) ← elabStmtFuel nextFuel.val env ctx s1
       return (⟨.Slabeled (.Slabel lbl) s1, elab_loc l⟩, env)
   | .CASE a s1 l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       let (a', env) ← elab_expr ctx l env a
       let a' :=
         match ctx.ctx_in_switch with
@@ -3268,46 +3790,53 @@ partial def elab_stmt (env : Env.t) (ctx : elab_context) :
             error l "expression of 'case' label is not an integer constant expression"
             pure 0
         | some n => pure n
-      let (s1, env) ← elab_stmt env ctx s1
+      let (s1, env) ← elabStmtFuel nextFuel.val env ctx s1
       return (⟨.Slabeled (.Scase a' n) s1, elab_loc l⟩, env)
   | .DEFAULT s1 l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       if ctx.ctx_in_switch.isNone then
         error l "'case' statement not in switch statement"
-      let (s1, env) ← elab_stmt env ctx s1
+      let (s1, env) ← elabStmtFuel nextFuel.val env ctx s1
       return (⟨.Slabeled .Sdefault s1, elab_loc l⟩, env)
 
   -- 6.8.2 Compound statements
-  | .BLOCK b l => elab_block l env ctx b
+  | .BLOCK b l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
+      elabBlockFuel nextFuel.val l env ctx b
 
   -- 6.8.4 Conditional statements
   | .If a s1 s2 l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       let (a', env') ← elab_expr ctx l (← Env.new_scope env) a
       if !is_scalar_type env' a'.etyp then
         error l
           s!"controlling expression of 'if' does not have scalar type ({print_typ env' a'.etyp} invalid)"
-      let s1' ← elab_stmt_new_scope env' ctx s1
+      let s1' ← elabStmtNewScopeFuel nextFuel.val env' ctx s1
       let s2' ←
         match s2 with
         | none => pure sskip
-        | some s2 => elab_stmt_new_scope env' ctx s2
+        | some s2 => elabStmtNewScopeFuel nextFuel.val env' ctx s2
       return (⟨.Sif a' s1' s2', elab_loc l⟩, env)
 
   -- 6.8.5 Iterative statements
   | .WHILE a s1 l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       let (a', env') ← elab_expr ctx l (← Env.new_scope env) a
       if !is_scalar_type env' a'.etyp then
         error l
           s!"controlling expression of 'while' does not have scalar type ({print_typ env' a'.etyp} invalid)"
-      let s1' ← elab_stmt_new_scope env' (ctx_loop ctx) s1
+      let s1' ← elabStmtNewScopeFuel nextFuel.val env' (ctx_loop ctx) s1
       return (⟨.Swhile a' s1', elab_loc l⟩, env)
   | .DOWHILE a s1 l => do
-      let s1' ← elab_stmt_new_scope env (ctx_loop ctx) s1
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
+      let s1' ← elabStmtNewScopeFuel nextFuel.val env (ctx_loop ctx) s1
       let (a', env') ← elab_expr ctx l (← Env.new_scope env) a
       if !is_scalar_type env' a'.etyp then
         error l
           s!"controlling expression of 'while' does not have scalar type ({print_typ env' a'.etyp} invalid)"
       return (⟨.Sdowhile s1' a', elab_loc l⟩, env)
   | .FOR fc a2 a3 s1 l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       let env' ← Env.new_scope env
       let (a1', env_decls, decls') ←
         match fc with
@@ -3318,7 +3847,8 @@ partial def elab_stmt (env : Env.t) (ctx : elab_context) :
             let (a1, env) ← elab_for_expr ctx l env' none
             pure (a1, env, none)
         | some (.FC_DECL d) => do
-            let (dcl, env') ← elab_definition true true ctx.ctx_nonstatic_inline env' d
+            let (dcl, env') ← elabDefinitionFuel nextFuel.val true true
+              ctx.ctx_nonstatic_inline env' d
             let dloc := elab_loc (get_definitionloc d)
             pure (sskip, env', some (dcl.map fun d => (⟨.Sdecl d, dloc⟩ : stmt)))
       let (a2', env_test) ←
@@ -3329,7 +3859,7 @@ partial def elab_stmt (env : Env.t) (ctx : elab_context) :
         error l
           s!"controlling expression of 'for' does not have scalar type ({print_typ env a2'.etyp} invalid)"
       let (a3', env_for) ← elab_for_expr ctx l env_test a3
-      let s1' ← elab_stmt_new_scope env_for (ctx_loop ctx) s1
+      let s1' ← elabStmtNewScopeFuel nextFuel.val env_for (ctx_loop ctx) s1
       let sfor : stmt := ⟨.Sfor a1' a2' a3' s1', elab_loc l⟩
       match decls' with
       | none => return (sfor, env)
@@ -3337,11 +3867,13 @@ partial def elab_stmt (env : Env.t) (ctx : elab_context) :
 
   -- 6.8.4 Switch statement
   | .SWITCH a s1 l => do
+      let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
       let (a', env') ← elab_expr ctx l (← Env.new_scope env) a
       if !is_integer_type env' a'.etyp then
         error l
           s!"controlling expression of 'switch' does not have integer type ({print_typ env' a'.etyp} invalid)"
-      let s1' ← elab_stmt_new_scope env' (ctx_switch ctx (unary_conversion env a'.etyp)) s1
+      let s1' ← elabStmtNewScopeFuel nextFuel.val env'
+        (ctx_switch ctx (unary_conversion env a'.etyp)) s1
       check_switch_cases s1'
       return (⟨.Sswitch a' s1', elab_loc l⟩, env)
 
@@ -3404,42 +3936,62 @@ partial def elab_stmt (env : Env.t) (ctx : elab_context) :
   | .DEFINITION d => do
       error (get_definitionloc d) "ill-placed definition"
       return (sskip, env)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_stmt_new_scope env ctx s`: elaborate a statement as a
     block whose scope is a strict subset of the scope of its enclosing
     block. -/
-partial def elab_stmt_new_scope (env : Env.t) (ctx : elab_context) (s : statement) :
+private def elabStmtNewScopeFuel (fuel : Nat) (env : Env.t)
+    (ctx : elab_context) (s : statement) :
     ElabM stmt := do
-  return (← elab_stmt (← Env.new_scope env) ctx s).1
+  let nextFuel ← takeRecursionFuel (get_statementloc s)
+    "function/statement elaboration" fuel
+  return (← elabStmtFuel nextFuel.val (← Env.new_scope env) ctx s).1
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_block loc env ctx b`. -/
-partial def elab_block (l : loc) (env : Env.t) (ctx : elab_context)
+private def elabBlockFuel (fuel : Nat) (l : loc) (env : Env.t) (ctx : elab_context)
     (b : List statement) : ElabM (stmt × Env.t) := do
-  let (b', _) ← elab_block_body (← Env.new_scope env) ctx b
+  let nextFuel ← takeRecursionFuel l "function/statement elaboration" fuel
+  let (b', _) ← elabBlockBodyFuel nextFuel.val (← Env.new_scope env) ctx b
   return (⟨.Sblock b', elab_loc l⟩, env)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_block_body env ctx sl`. -/
-partial def elab_block_body (env : Env.t) (ctx : elab_context) :
+private def elabBlockBodyFuel (fuel : Nat) (env : Env.t) (ctx : elab_context) :
     List statement → ElabM (List stmt × Env.t)
   | [] => return ([], env)
   | .DEFINITION d :: sl1 => do
-      let (dcl, env') ← elab_definition false true ctx.ctx_nonstatic_inline env d
-      let dloc := elab_loc (get_definitionloc d)
-      -- (OCaml also calls `Debug.insert_local_declaration`, which has no
-      -- counterpart here.)
+      let sourceLoc := get_definitionloc d
+      let nextFuel ← takeRecursionFuel sourceLoc "function/statement elaboration" fuel
+      let (dcl, env') ← elabDefinitionFuel nextFuel.val false true
+        ctx.ctx_nonstatic_inline env d
+      let dloc := elab_loc sourceLoc
+      for declaration in dcl do
+        insertLocalDebugDeclaration declaration dloc
       let dcl := dcl.map fun d => (⟨.Sdecl d, dloc⟩ : stmt)
-      let (sl1', env') ← elab_block_body env' ctx sl1
+      let (sl1', env') ← elabBlockBodyFuel nextFuel.val env' ctx sl1
       return (dcl ++ sl1', env')
   | s :: sl1 => do
-      let (s', env) ← elab_stmt env ctx s
-      let (sl1', env) ← elab_block_body env ctx sl1
+      let nextFuel ← takeRecursionFuel (get_statementloc s)
+        "function/statement elaboration" fuel
+      let (s', env) ← elabStmtFuel nextFuel.val env ctx s
+      let (sl1', env) ← elabBlockBodyFuel nextFuel.val env ctx sl1
       return (s' :: sl1', env)
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 /-- OCaml `elab_funbody return_typ vararg nonstatic_inline env b`:
     elaboration of a function body; returns the corresponding C
     statement. -/
-partial def elab_funbody (return_typ : typ) (vararg nonstatic_inline : Bool)
+private def elabFunbodyFuel (fuel : Nat) (return_typ : typ)
+    (vararg nonstatic_inline : Bool)
     (env : Env.t) (b : statement) : ElabM stmt := do
+  let nextFuel ← takeRecursionFuel (get_statementloc b)
+    "function/statement elaboration" fuel
   let ctx : elab_context :=
     { ctx_return_typ := return_typ
       ctx_labels := ← stmt_labels b
@@ -3453,11 +4005,59 @@ partial def elab_funbody (return_typ : typ) (vararg nonstatic_inline : Bool)
   -- must be used for the body.
   match b with
   | .BLOCK b l => do
-      let (b', _) ← elab_block_body env ctx b
+      let (b', _) ← elabBlockBodyFuel nextFuel.val env ctx b
       return ⟨.Sblock b', elab_loc l⟩
   | _ => fatal_error (get_statementloc b) "function body is not a block"  -- OCaml: assert false
+termination_by fuel
+decreasing_by all_goals exact nextFuel.property
 
 end
+
+/-! Public statement and definition APIs retain their OCaml-port signatures. -/
+
+/-- OCaml `elab_fundef genv spec name defs body loc`. -/
+def elab_fundef (genv : Env.t) (spec : List spec_elem) (nm : name)
+    (defs : List definition) (body : statement) (l : loc) : ElabM Env.t :=
+  elabFundefFuel
+    (sourceRecursionFuel
+      (sourceSizeSpecElems spec + representedSourceSize nm +
+        sourceSizeDefinitions defs + sourceSizeStatement body))
+    genv spec nm defs body l
+
+/-- OCaml `elab_definition for_loop local nonstatic_inline env def`. -/
+def elab_definition (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
+    (env : Env.t) (definition : definition) : ElabM (List decl × Env.t) :=
+  elabDefinitionFuel (sourceRecursionFuel (sourceSizeDefinition definition))
+    for_loop loc_al nonstatic_inline env definition
+
+/-- OCaml `elab_stmt env ctx s`: elaboration of statements, C99 section 6.8. -/
+def elab_stmt (env : Env.t) (ctx : elab_context) (statement : statement) :
+    ElabM (stmt × Env.t) :=
+  elabStmtFuel (sourceRecursionFuel (sourceSizeStatement statement)) env ctx statement
+
+/-- OCaml `elab_stmt_new_scope env ctx s`. -/
+def elab_stmt_new_scope (env : Env.t) (ctx : elab_context) (statement : statement) :
+    ElabM stmt :=
+  elabStmtNewScopeFuel (sourceRecursionFuel (sourceSizeStatement statement))
+    env ctx statement
+
+/-- OCaml `elab_block loc env ctx b`. -/
+def elab_block (l : loc) (env : Env.t) (ctx : elab_context)
+    (statements : List statement) : ElabM (stmt × Env.t) :=
+  elabBlockFuel (sourceRecursionFuel (sourceSizeStatements statements))
+    l env ctx statements
+
+/-- OCaml `elab_block_body env ctx sl`. -/
+def elab_block_body (env : Env.t) (ctx : elab_context)
+    (statements : List statement) : ElabM (List stmt × Env.t) :=
+  elabBlockBodyFuel (sourceRecursionFuel (sourceSizeStatements statements))
+    env ctx statements
+
+/-- OCaml `elab_funbody return_typ vararg nonstatic_inline env b`. -/
+def elab_funbody (return_typ : typ) (vararg nonstatic_inline : Bool)
+    (env : Env.t) (body : statement) : ElabM stmt :=
+  elabFunbodyFuel (sourceRecursionFuel (sourceSizeStatement body))
+    return_typ vararg nonstatic_inline env body
 
 /-- OCaml `!elab_funbody_f`, filled in as `elab_funbody`. -/
 def elab_funbody_f : FunbodyElab := elab_funbody
@@ -3477,6 +4077,38 @@ def elab_file (prog : List definition) : ElabM program := do
   Checks.unknown_attrs_program p cfg
   Checks.non_linear_conditional p cfg
   return p
+
+/-! ## Focused debug-state checks -/
+
+private def debugCallbackCounts (enabled : Bool) : Option (Nat × Nat × Nat) :=
+  let sourceLoc : loc := { filename := "debug-state.c", lineno := 7 }
+  let globalId : ident := { name := "global", stamp := 11 }
+  let hiddenId : ident := { name := "__func__", stamp := 12 }
+  let localId : ident := { name := "local", stamp := 13 }
+  let intType : typ := .TInt .IInt []
+  let globalDecl : decl := .mk .Storage_default globalId intType none
+  let hiddenDecl : decl := .mk .Storage_static hiddenId intType none
+  let localDecl : decl := .mk .Storage_auto localId intType none
+  let seededDebug := LCC.Debug.DebugInformation.enter_function_scope 41 9
+    LCC.Debug.DebugInformation.initial_state
+  let action : ElabM Unit := do
+    emit_elab Env.empty sourceLoc (.Gdecl globalDecl)
+    emit_elab Env.empty sourceLoc (.Gdecl hiddenDecl) (debuginfo := false)
+    insertLocalDebugDeclaration localDecl (elab_loc sourceLoc)
+  match Diagnostics.Diag.run
+      (StateT.run action { debugEnabled := enabled, debugState := seededDebug }) with
+  | .error _ => none
+  | .ok ((_, state), _) =>
+      some (state.debugState.definitions.length,
+        state.debugState.local_variables.length, state.top_declarations.length)
+
+-- Enabled callbacks add exactly one visible global and one local while
+-- retaining the pre-existing function-scope record.  The hidden declaration
+-- remains buffered in the C program but honors `debuginfo := false`.
+#guard debugCallbackCounts true == some (1, 2, 2)
+
+-- The default `-g0`-compatible mode leaves the same seeded scope untouched.
+#guard debugCallbackCounts false == some (0, 1, 2)
 
 
 
