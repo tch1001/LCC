@@ -51,6 +51,15 @@ private def print_location (loc : Option (String × Nat)) : PM Unit := do
   | some (file, line) => TargetPrinter.print_file_line file line
   | none => pure ()
 
+/-- The target-specific spelling of a symbol plus a signed pointer offset.
+    This is local to `PrintAsm` in the OCaml source: importantly, it calls
+    `Target.symbol`, not the ELF-only `PrintAsmaux.elf_symbol_offset`. -/
+private def symbol_offset (symbol : Ident → PM String) (symb : Ident)
+    (ofs : Ptrofs) : PM String := do
+  let name ← symbol symb
+  let offset := I64.signed ofs
+  return if offset ≠ 0 then name ++ " + " ++ toString offset else name
+
 /-! ## Functions and initializers -/
 
 private def print_function (name : Ident) (fn : Asm.function) : PM Unit := do
@@ -85,7 +94,7 @@ private def print_function (name : Ident) (fn : Asm.function) : PM Unit := do
   emit_constants literalSection
   TargetPrinter.print_jumptable jumpSection
 
-private def print_init : InitData → PM Unit
+private def print_init_with (symbol : Ident → PM String) : InitData → PM Unit
   | .Init_int8 n => emit s!"\t.byte\t{coqint n}\n"
   | .Init_int16 n => emit s!"\t.short\t{coqint n}\n"
   | .Init_int32 n => emit s!"\t.long\t{coqint n}\n"
@@ -100,8 +109,11 @@ private def print_init : InitData → PM Unit
   | .Init_space n =>
       if n > 0 then emit s!"\t.space\t{n}\n" else pure ()
   | .Init_addrof symb ofs => do
-      let value ← elf_symbol_offset symb ofs
+      let value ← symbol_offset symbol symb ofs
       emit s!"\t{TargetPrinter.address}\t{value}\n"
+
+private def print_init : InitData → PM Unit :=
+  print_init_with TargetPrinter.symbol
 
 private def print_init_data (name : Ident) (data : List InitData) : PM Unit := do
   if ((← getCfg).atom_literal name = .String_literal) then
@@ -324,6 +336,24 @@ def renderProgramWithFiles (cfg : PrintAsmaux.Config := {}) (files : List String
 
 #guard (renderProgramWithFiles { option_g := true } ["source.c"] none metadataSmokeProgram).contains
   "\t.file\t1 \"source.c\"\n"
+
+private def renderInitWith (symbol : Ident → PM String) (cfg : PrintAsmaux.Config)
+    (init : InitData) : String :=
+  let (_, state) := print_init_with symbol init { cfg := cfg }
+  state.buf
+
+#guard renderInitWith TargetPrinter.MacOS_System.symbol
+    { atomTable := fun _ => "target" }
+    (.Init_addrof Pos.xH (I64.repr (-8))) =
+  "\t.quad\t_target + -8\n"
+
+private def emptySmokeProgram : Asm.program :=
+  { prog_defs := [], prog_public := [], prog_main := Pos.xH }
+
+#guard (renderProgram { system := "linux" } emptySmokeProgram).contains
+  "\t.section .note.GNU-stack,\"\",%progbits\n"
+#guard !(renderProgram { system := "macos" } emptySmokeProgram).contains
+  ".note.GNU-stack"
 
 end PrintAsm
 end LCC

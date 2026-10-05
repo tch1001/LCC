@@ -1825,3 +1825,13 @@ radices, signed indices, and truncated integer semantics, using digit
 extensionality and an explicit same-sign argument rather than an escape hatch.
 The old deliberate-drop note is removed. Warning-as-error compilation and the
 954-job focused build pass.
+
+### Continuation checkpoint 110 (2026-10-05)
+
+Assembly address initializers now use the selected target printer's symbol
+spelling, as `backend/PrintAsm.ml` does, instead of the ELF-only symbol-offset
+helper. This restores Mach-O underscore prefixes while retaining signed
+64-bit pointer offsets and the source's ` + -n` formatting. Focused guards pin
+the macOS negative-offset case and confirm that the GNU-stack note is emitted
+for Linux but omitted for macOS. Warning-as-error compilation and the 52-job
+focused PrintAsm build pass.

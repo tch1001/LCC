@@ -1,7 +1,7 @@
-# x86 ELF assembly printer port (PrintAsmaux / PrintOp / TargetPrinter / PrintAsm)
+# x86 assembly printer port (PrintAsmaux / PrintOp / TargetPrinter / PrintAsm)
 
-Status: GREEN for the pure x86 ELF printer boundary; filesystem-backed source
-line copying and full driver wiring remain outside this module.
+Status: GREEN for the pure x86 ELF/Mach-O printer boundary; filesystem-backed
+source line copying and full driver wiring remain outside this module.
 
 Files (all under `LCC/`, pure Lean, no IO, `StateM`-based `emit`):
 
@@ -24,3 +24,9 @@ pi, 1.5e300, 1e-7, 1, 2, 0, -0, 0.1, 12345, inf, nan, denormal min,
 The printer now also exposes `renderProgramWithFiles`: GNU debug source files
 are passed through `Fileinfo.print_file` at the CompCert epilogue boundary,
 before the final `.text` switch.
+
+Address initializers now route symbol spelling through the selected target
+printer, matching `PrintAsm.ml`'s local `Target.symbol` callback rather than
+the ELF-only `elf_symbol_offset` helper. A Mach-O guard covers underscore
+prefixing plus a negative pointer offset. Linux/macOS rendering guards also
+pin the system-gated GNU-stack note behavior.
