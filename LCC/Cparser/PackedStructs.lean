@@ -13,6 +13,7 @@
 -/
 import LCC.Cparser.Ceval
 import LCC.Cparser.Transform
+import LCC.Cfrontend.C2C
 
 namespace LCC.Cparser.PackedStructs
 
@@ -24,10 +25,21 @@ open LCC.Cparser.Transform
 
 /-! ## Explicit configuration and byte-swapped-field set -/
 
+/-- The immutable counterpart of the `Env.initial()` that the OCaml pass
+    reads from global front-end state.  In Lean the builtin table is explicit,
+    so the source-compatible `program` entry point reconstructs the same
+    target environment instead of silently starting from `Env.empty`. -/
+private def defaultInitial : Env.Initial × Env.Gensym :=
+  Id.run (StateT.run
+    (Env.set_builtins (m := StateT Env.Gensym Id) LCC.Cfrontend.C2C.builtins) {})
+
+private def defaultEnv : Env.t :=
+  Env.initial defaultInitial.1
+
 structure Config : Type where
   /-- Environment containing the builtins and composite definitions already
       installed by the front end. -/
-  initial : Env.t := Env.empty
+  initial : Env.t := defaultEnv
   /-- CompCert uses the reversed read/write builtins on PowerPC. -/
   useReversed : Bool := false
 deriving Inhabited
@@ -372,5 +384,53 @@ def programWithConfig (cfg : Config) (p : program) : program :=
 
 def program (p : program) : program :=
   programWithConfig {} p
+
+/-! ## Focused executable parity check -/
+
+private def testStructId : ident := { name := "packed_words", stamp := 1000 }
+private def testParamId : ident := { name := "p", stamp := 1001 }
+private def testFunctionId : ident := { name := "read_word", stamp := 1002 }
+private def testUInt : typ := .TInt .IUInt []
+private def testField : field :=
+  { fld_name := "word", fld_typ := testUInt, fld_bitfield := none, fld_anonymous := false }
+
+private def byteSwappedReadProgram : LCC.C.program :=
+  let structTy : typ := .TStruct testStructId []
+  let base : exp := ⟨.EVar testParamId, structTy⟩
+  let read : exp := ⟨.EUnop (.Odot testField.fld_name) base, testUInt⟩
+  [ { gdesc := .Gcompositedef .Struct testStructId
+        [.Attr "packed" [.AInt 1, .AInt 0, .AInt 1]] [testField]
+      gloc := ("packed.c", 1) }
+  , { gdesc := .Gfundef
+        { fd_storage := .Storage_default
+          fd_inline := false
+          fd_name := testFunctionId
+          fd_attrib := []
+          fd_ret := testUInt
+          fd_params := [(testParamId, structTy)]
+          fd_vararg := false
+          fd_locals := []
+          fd_body := ⟨.Sreturn (some read), ("packed.c", 2)⟩ }
+      gloc := ("packed.c", 2) } ]
+
+private def returnedCallName : LCC.C.program → Option String
+  | _ :: g :: [] =>
+      match g.gdesc with
+      | .Gfundef f =>
+          match f.fd_body.sdesc with
+          | .Sreturn (some e) =>
+              match e.edesc with
+              | .ECall fn [_] =>
+                  match fn.edesc with
+                  | .EVar id => some id.name
+                  | _ => none
+              | _ => none
+          | _ => none
+      | _ => none
+  | _ => none
+
+-- `PackedStructs.ml` starts from `Env.initial()`, so the ordinary entry point
+-- must find the builtin and turn a swapped 32-bit load into this call.
+#guard returnedCallName (program byteSwappedReadProgram) = some "__builtin_bswap32"
 
 end LCC.Cparser.PackedStructs

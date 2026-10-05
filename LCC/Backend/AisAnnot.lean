@@ -197,7 +197,9 @@ private def parameter_at : List α → Nat → Option α
 /-! ## Expression/lvalue rendering -/
 
 def offset (ofs : Ptrofs) : String :=
-  let signedOfs := I64.signed ofs
+  -- OCaml uses `camlint_of_coqint` and `%ld` here, so even on the 64-bit
+  -- target AIS offsets are formatted from the low 32 bits.
+  let signedOfs := I32.signed (BitVec.setWidth 32 ofs)
   if signedOfs = 0 then "" else s!" + {signedOfs}"
 
 def size_chunk (c : MemoryChunk) : String := toString (LCC.size_chunk c)
@@ -472,6 +474,8 @@ def validate_ais_annot (env : Env.t) (loc : C.location) (txt : String)
 #eval split_ais_params "a%%b%here%c%e1%d\x07"
 
 #guard offset (0 : Ptrofs) = ""
+#guard offset (0x00000000ffffffff : Ptrofs) = " + -1"
+#guard offset (0x0000000100000001 : Ptrofs) = " + 1"
 #guard (ais_expr_arg (fun (_ : Nat) => "r0") "sp" (.BA_int (0 : Int32))).isOk
 #eval (json_ais_annot (fun (_ : Nat) => "r0") "sp" "x%here" []).value
 

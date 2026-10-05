@@ -6,6 +6,11 @@ positions and parser stack spans, source extraction, whitespace compression,
 sanitization, middle shortening, `$n` stack-fragment substitution, generated
 state-message lookup, and the final `file:line:column` report format.
 
+Positions and extraction use UTF-8 byte offsets, matching OCaml
+`Lexing.position`. Sanitization is likewise byte-oriented: every byte outside
+printable ASCII becomes `.`, while invalid or split-code-point spans retain
+the source reporter's non-fatal `???` fallback.
+
 The verified LR interpreter in this repository exposes a proof-oriented parse
 result rather than Menhir's OCaml checkpoint type. Therefore the module
 defines a small `Checkpoint` containing exactly the state number and source

@@ -285,46 +285,49 @@ private def int64Length (length : String) : Bool :=
 /-- Format one `printf` argument.  Integer, character, string, pointer, `%g`,
     and `%G` conversions are executable; unsupported float presentations keep
     the source interpreter's visible `<unrecognized format>` diagnostic rather
-    than silently choosing a different decimal convention. -/
+    than silently choosing a different decimal convention.  The order of the
+    length/argument checks mirrors `Interp.ml`'s pattern match, including its
+    two historically unterminated diagnostic strings. -/
 def format_printf_value (maxStringBytes : Nat) (m : Mem)
     (spec : PrintfConversion) (arg : Val) : String :=
   match spec.conversion with
   | 'd' | 'i' =>
-      match arg with
-      | .Vint value =>
-          if int32Length spec.length then formatSignedInteger spec (I32.signed value)
-          else "<unrecognized format>"
-      | .Vlong value =>
-          if int64Length spec.length then formatSignedInteger spec (I64.signed value)
-          else "<int argument expected>"
-      | _ => "<int argument expected>"
+      if int32Length spec.length then
+        match arg with
+        | .Vint value => formatSignedInteger spec (I32.signed value)
+        | _ => "<int argument expected>"
+      else if int64Length spec.length then
+        match arg with
+        | .Vlong value => formatSignedInteger spec (I64.signed value)
+        | _ => "<long long argument expected"
+      else
+        "<unrecognized format>"
   | 'u' | 'o' | 'x' | 'X' =>
-      match arg with
-      | .Vint value =>
-          if int32Length spec.length then formatUnsignedInteger spec value.toNat
-          else "<unrecognized format>"
-      | .Vlong value =>
-          if int64Length spec.length then formatUnsignedInteger spec value.toNat
-          else "<int argument expected>"
-      | _ => "<int argument expected>"
+      if int32Length spec.length then
+        match arg with
+        | .Vint value => formatUnsignedInteger spec value.toNat
+        | _ => "<int argument expected>"
+      else if int64Length spec.length then
+        match arg with
+        | .Vlong value => formatUnsignedInteger spec value.toNat
+        | _ => "<long long argument expected"
+      else
+        "<unrecognized format>"
   | 'c' =>
-      match arg with
-      | .Vint value =>
-          if int32Length spec.length then
+      if int32Length spec.length then
+        match arg with
+        | .Vint value =>
             applyTextWidth spec (String.ofList [Char.ofNat (value.toNat % 256)])
-          else "<unrecognized format>"
-      | _ => "<int argument expected>"
+        | _ => "<int argument expected>"
+      else
+        "<unrecognized format>"
   | 's' =>
       if spec.length.isEmpty then
         match arg with
         | .Vptr blk ofs =>
             match extract_string maxStringBytes m blk ofs with
             | none => "<bad string>"
-            | some text =>
-                let text := match spec.precision with
-                  | none => text
-                  | some precision => String.ofList (text.toList.take precision)
-                applyTextWidth spec text
+            | some text => text
         | _ => "<pointer argument expected>"
       else
         "<unrecognized format>"
@@ -332,16 +335,16 @@ def format_printf_value (maxStringBytes : Nat) (m : Mem)
       if spec.length.isEmpty then
         match arg with
         | .Vptr blk ofs =>
-            applyTextWidth spec
-              ("<" ++ toString (Pos.toNat blk) ++ signedWithPlus (I64.signed ofs) ++ ">")
+            "<" ++ toString (Pos.toNat blk) ++ signedWithPlus (I64.signed ofs) ++ ">"
         | .Vint value => formatUnsignedInteger { spec with conversion := 'x' } value.toNat
         | _ => "<int or pointer argument expected>"
       else
         "<unrecognized format>"
-  | 'g' | 'G' =>
-      if spec.length.isEmpty || spec.length = "l" then
-        match arg with
-        | .Vfloat value =>
+  | 'f' | 'e' | 'E' | 'g' | 'G' | 'a' =>
+      match arg with
+      | .Vfloat value =>
+          if spec.length.isEmpty || spec.length = "l" then
+            if spec.conversion = 'g' || spec.conversion = 'G' then
             let precision := spec.precision.getD 6
             let text := PrintAsmaux.FloatFormat.formatBinary precision value
             let text := if spec.conversion = 'G' then
@@ -349,9 +352,13 @@ def format_printf_value (maxStringBytes : Nat) (m : Mem)
                 if c = 'e' then 'E' else if c = 'i' then 'I' else if c = 'n' then 'N' else c)
               else text
             applyTextWidth spec text
-        | _ => "<float argument expected>"
-      else
-        "<unrecognized format>"
+            else
+              "<unrecognized format>"
+          else
+            "<unrecognized format>"
+      | _ =>
+          if spec.length.isEmpty then "<float argument expected"
+          else "<unrecognized format>"
   | _ => "<unrecognized format>"
 
 /-- Pure `Interp.ml` `do_printf`: scan a format string, consume arguments,
@@ -725,6 +732,11 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
 #guard do_printf 8 Mem.empty "%08X" [.Vint (I32.repr 42)] == "0000002A"
 #guard do_printf 8 Mem.empty "%d:%d" [.Vint (I32.repr 1)] ==
   "1:<missing argument>"
+#guard do_printf 8 Mem.empty "%lld" [.Vint (I32.repr 1)] ==
+  "<long long argument expected"
+#guard do_printf 8 Mem.empty "%f" [.Vint (I32.repr 1)] ==
+  "<float argument expected"
+#guard do_printf 8 Mem.empty "%20p" [.Vptr .xH POfs.zero] == "<1+0>"
 #guard (convert_external_args
     ({ genv_genv := Genv.empty_genv [],
        genv_cenv := PTree.empty Ctypes.composite } : Csem.genv)

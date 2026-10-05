@@ -97,13 +97,31 @@ def is_reg_pair (env : Env.t) (ty : typ) : Bool :=
 private def is_ascii_letter (c : Char) : Bool :=
   ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
 
+/- `Str`'s `$` matches both the end of the string and the position before a
+newline.  Therefore, after one required letter, the source regexps accept
+either more letters, end of input, or a newline followed by arbitrary text. -/
+private def ascii_letters_to_line_end : List Char → Bool
+  | [] => true
+  | '\n' :: _ => true
+  | c :: rest => is_ascii_letter c && ascii_letters_to_line_end rest
+
+private def is_valid_constraint_body : List Char → Bool
+  | [] => false
+  | c :: rest => is_ascii_letter c && ascii_letters_to_line_end rest
+
 private def is_valid_input_constraint (constraint : String) : Bool :=
-  !constraint.isEmpty && constraint.toList.all is_ascii_letter
+  is_valid_constraint_body constraint.toList
 
 private def is_valid_output_constraint (constraint : String) : Bool :=
-  constraint.startsWith "=" &&
-    let rest := constraint.toList.drop 1
-    !rest.isEmpty && rest.all is_ascii_letter
+  match constraint.toList with
+  | '=' :: rest => is_valid_constraint_body rest
+  | _ => false
+
+#guard is_valid_input_constraint "rm"
+#guard is_valid_input_constraint "r\nignored"
+#guard !is_valid_input_constraint "r ignored"
+#guard is_valid_output_constraint "=m\nignored"
+#guard !is_valid_output_constraint "=\nr"
 
 /-! ## Input and output transformation -/
 

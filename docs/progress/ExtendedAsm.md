@@ -11,6 +11,11 @@ module.  It lowers GCC extended asm to the CompCert-supported shape:
 - diagnostics for unsupported constraints, invalid constants, bad clobbers,
   excess outputs, and unknown placeholders.
 
+Constraint recognition preserves OCaml `Str` end-of-line behavior: the final
+`$` accepts either string end or the position before `\n`, including the
+source regex's otherwise surprising acceptance of trailing text after that
+newline.
+
 The public helpers retain the CompCert names `name_of_label`,
 `set_label_reg`, `set_label_regpair`, `set_label_mem`, `set_label_const`,
 `transf_inputs`, `transf_outputs`, `check_clobbers`,

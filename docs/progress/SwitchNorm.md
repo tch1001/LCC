@@ -17,5 +17,7 @@ The OCaml global label counter is an explicit `LabelState` threaded through a
 `SwitchM` computation. Unsupported unstructured switches are reported via
 `Diagnostics.Diag`; the returned transformed program remains available when
 diagnostics are non-fatal. Assertion-only malformed-body paths are totalized
-with bounded traversal and conservative preservation of the original node.
-
+with conservative preservation of the original node. Switch flattening, case
+collection/substitution, and skip/debug recognition now recurse structurally;
+they no longer stop silently at the former 10,000-step implementation bound.
+Focused guards exercise inputs beyond that old cutoff.

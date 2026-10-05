@@ -1754,3 +1754,17 @@ artifact; C type identifiers consistently use atom names; and both Csyntax and
 Clight `mkprogram` terms include the final `Logic.I` proof argument.  Strict
 checks and focused builds pass for every owned module.  Active parser/frontend
 workers and Claude's allocator/corpus edits remain outside this checkpoint.
+
+### Continuation checkpoint 104 (2026-10-05)
+
+Parser/runtime parity advances across six source boundaries. Error reporting
+now treats lexer positions and sanitization as UTF-8 byte operations, including
+safe `???` fallback for invalid spans. Extended-assembly constraints reproduce
+OCaml `Str`'s before-newline `$` behavior. Switch normalization removes four
+artificial 10,000-step cutoffs in favor of total structural recursion, while
+the default packed-structure pass reconstructs the builtin environment needed
+to emit byte-swap calls. AIS offsets use signed low-32-bit OCaml formatting.
+The interpreter now follows the source pattern-match order for integer/float
+length diagnostics and preserves the raw, flag-ignoring string/pointer paths.
+Strict checks and focused builds pass for the owned modules. The rolling worker
+wave and Claude's allocator/corpus work remain disjoint and in flight.

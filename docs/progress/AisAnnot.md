@@ -15,6 +15,8 @@ Completed:
   and reset;
 - C-expression validation for floating-point and volatile parameters, plus
   unused-parameter reporting.
+- pointer offsets reproduce `camlint_of_coqint`/`%ld` by formatting the signed
+  low 32 bits, including truncation of wider `Ptrofs` values.
 
 Intentional boundaries:
 

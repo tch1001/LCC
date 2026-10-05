@@ -6,8 +6,8 @@
   the unstructured-switch flag and generated-label counter in global refs and
   uses assertions for impossible malformed switch bodies.  Lean threads the
   label counter explicitly, reports unsupported switches through Diagnostics,
-  and uses bounded structural traversals with total fallback behavior for the
-  assertion-only cases.
+  and uses total structural traversals with conservative fallback behavior for
+  the assertion-only cases.
 -/
 import LCC.Cparser.C
 import LCC.Cparser.Cutil
@@ -32,23 +32,15 @@ inductive switchbody : Type where
   | Stmt (s : stmt)
 deriving Repr
 
-private def flattenSwitchFuel : Nat → List stmt → List switchbody
-  | 0, _ => []
-  | fuel + 1, [] => []
-  | fuel + 1, s :: rest =>
-      match s.sdesc with
-      | .Sseq s1 s2 => flattenSwitchFuel fuel (s1 :: s2 :: rest)
-      | .Slabeled (.Scase e n) s1 =>
-          .Label (.Case e n) s.sloc :: flattenSwitchFuel fuel (s1 :: rest)
-      | .Slabeled .Sdefault s1 =>
-          .Label .Default s.sloc :: flattenSwitchFuel fuel (s1 :: rest)
-      | .Slabeled (.Slabel label) s1 =>
-          .Stmt ⟨.Slabeled (.Slabel label) sskip, s.sloc⟩ ::
-            flattenSwitchFuel fuel (s1 :: rest)
-      | _ => .Stmt s :: flattenSwitchFuel fuel rest
-
-private def flattenSwitch (body : stmt) : List switchbody :=
-  flattenSwitchFuel 10000 [body]
+private def flattenSwitch : stmt → List switchbody
+  | ⟨.Sseq s1 s2, _⟩ => flattenSwitch s1 ++ flattenSwitch s2
+  | ⟨.Slabeled (.Scase e n) s, loc⟩ =>
+      .Label (.Case e n) loc :: flattenSwitch s
+  | ⟨.Slabeled .Sdefault s, loc⟩ =>
+      .Label .Default loc :: flattenSwitch s
+  | ⟨.Slabeled (.Slabel label) s, loc⟩ =>
+      .Stmt ⟨.Slabeled (.Slabel label) sskip, loc⟩ :: flattenSwitch s
+  | s => [.Stmt s]
 
 private def groupSwitch : List switchbody → stmt × List (switchlabel × location × stmt)
   | [] => (sskip, [])
@@ -74,25 +66,23 @@ private def makeNormalizedSwitch (e : exp)
     (cases : List (switchlabel × location × stmt)) : stmt_desc :=
   .Sswitch e (makeSequence (cases.map makeSLabeled))
 
-private def allCasesFuel : Nat → List switchlabel → stmt → List switchlabel
-  | 0, acc, _ => acc
-  | fuel + 1, acc, s =>
-      match s.sdesc with
-      | .Sseq s1 s2 => allCasesFuel fuel (allCasesFuel fuel acc s1) s2
-      | .Sif _ s1 s2 => allCasesFuel fuel (allCasesFuel fuel acc s1) s2
-      | .Swhile _ s1 => allCasesFuel fuel acc s1
-      | .Sdowhile s1 _ => allCasesFuel fuel acc s1
-      | .Sfor s1 _ s2 s3 =>
-          allCasesFuel fuel (allCasesFuel fuel (allCasesFuel fuel acc s1) s2) s3
-      | .Sswitch _ _ => acc
-      | .Slabeled (.Scase e n) s1 => allCasesFuel fuel (.Case e n :: acc) s1
-      | .Slabeled .Sdefault s1 => allCasesFuel fuel (.Default :: acc) s1
-      | .Slabeled (.Slabel _) s1 => allCasesFuel fuel acc s1
-      | .Sblock _ => acc
-      | _ => acc
+private def allCasesAux : List switchlabel → stmt → List switchlabel
+  | acc, ⟨.Sseq s1 s2, _⟩ => allCasesAux (allCasesAux acc s1) s2
+  | acc, ⟨.Sif _ s1 s2, _⟩ => allCasesAux (allCasesAux acc s1) s2
+  | acc, ⟨.Swhile _ s, _⟩ => allCasesAux acc s
+  | acc, ⟨.Sdowhile s _, _⟩ => allCasesAux acc s
+  | acc, ⟨.Sfor s1 _ s2 s3, _⟩ =>
+      allCasesAux (allCasesAux (allCasesAux acc s1) s2) s3
+  | acc, ⟨.Sswitch _ _, _⟩ => acc
+  | acc, ⟨.Slabeled (.Scase e n) s, _⟩ =>
+      allCasesAux (.Case e n :: acc) s
+  | acc, ⟨.Slabeled .Sdefault s, _⟩ => allCasesAux (.Default :: acc) s
+  | acc, ⟨.Slabeled (.Slabel _) s, _⟩ => allCasesAux acc s
+  | acc, ⟨.Sblock _, _⟩ => acc
+  | acc, _ => acc
 
 private def allCases (s : stmt) : List switchlabel :=
-  (allCasesFuel 10000 [] s).reverse
+  (allCasesAux [] s).reverse
 
 private def findLabel (table : List (switchlabel × String))
     (sw : switchlabel) : Option String :=
@@ -109,46 +99,38 @@ private def substituteLabel (table : List (switchlabel × String)) : slabel → 
       | none => .Sdefault
   | .Slabel lbl => .Slabel lbl
 
-private def substituteCasesFuel : Nat → List (switchlabel × String) → String → Bool → stmt → stmt
-  | 0, _, _, _, s => s
-  | fuel + 1, table, endLabel, inLoop, s =>
-      let desc := match s.sdesc with
-        | .Sseq s1 s2 =>
-            .Sseq (substituteCasesFuel fuel table endLabel inLoop s1)
-              (substituteCasesFuel fuel table endLabel inLoop s2)
-        | .Sif e s1 s2 =>
-            .Sif e (substituteCasesFuel fuel table endLabel inLoop s1)
-              (substituteCasesFuel fuel table endLabel inLoop s2)
-        | .Swhile e s1 =>
-            .Swhile e (substituteCasesFuel fuel table endLabel true s1)
-        | .Sdowhile s1 e =>
-            .Sdowhile (substituteCasesFuel fuel table endLabel true s1) e
-        | .Sfor s1 e s2 s3 =>
-            .Sfor (substituteCasesFuel fuel table endLabel inLoop s1) e
-              (substituteCasesFuel fuel table endLabel inLoop s2)
-              (substituteCasesFuel fuel table endLabel true s3)
-        | .Sbreak => if inLoop then .Sbreak else .Sgoto endLabel
-        | .Slabeled l s1 =>
-            .Slabeled (substituteLabel table l)
-              (substituteCasesFuel fuel table endLabel inLoop s1)
-        | .Sblock _ => s.sdesc
-        | sd => sd
-      ⟨desc, s.sloc⟩
+private def substituteCasesAux (table : List (switchlabel × String))
+    (endLabel : String) (inLoop : Bool) : stmt → stmt
+  | ⟨.Sseq s1 s2, loc⟩ =>
+      ⟨.Sseq (substituteCasesAux table endLabel inLoop s1)
+        (substituteCasesAux table endLabel inLoop s2), loc⟩
+  | ⟨.Sif e s1 s2, loc⟩ =>
+      ⟨.Sif e (substituteCasesAux table endLabel inLoop s1)
+        (substituteCasesAux table endLabel inLoop s2), loc⟩
+  | ⟨.Swhile e s, loc⟩ =>
+      ⟨.Swhile e (substituteCasesAux table endLabel true s), loc⟩
+  | ⟨.Sdowhile s e, loc⟩ =>
+      ⟨.Sdowhile (substituteCasesAux table endLabel true s) e, loc⟩
+  | ⟨.Sfor s1 e s2 s3, loc⟩ =>
+      ⟨.Sfor (substituteCasesAux table endLabel inLoop s1) e
+        (substituteCasesAux table endLabel inLoop s2)
+        (substituteCasesAux table endLabel true s3), loc⟩
+  | ⟨.Sbreak, loc⟩ =>
+      ⟨if inLoop then .Sbreak else .Sgoto endLabel, loc⟩
+  | ⟨.Slabeled label s, loc⟩ =>
+      ⟨.Slabeled (substituteLabel table label)
+        (substituteCasesAux table endLabel inLoop s), loc⟩
+  | s@(⟨.Sblock _, _⟩) => s
+  | s => s
 
 private def substituteCases (table : List (switchlabel × String))
     (body : stmt) (endLabel : String) : stmt :=
-  substituteCasesFuel 10000 table endLabel false body
+  substituteCasesAux table endLabel false body
 
-private def isSkipOrDebugFuel : Nat → stmt → Bool
-  | 0, _ => false
-  | fuel + 1, s =>
-      match s.sdesc with
-      | .Sseq a b => isSkipOrDebugFuel fuel a && isSkipOrDebugFuel fuel b
-      | .Sskip => true
-      | _ => is_debug_stmt s
-
-private def isSkipOrDebug (s : stmt) : Bool :=
-  isSkipOrDebugFuel 10000 s
+private def isSkipOrDebug : stmt → Bool
+  | ⟨.Sseq a b, _⟩ => isSkipOrDebug a && isSkipOrDebug b
+  | ⟨.Sskip, _⟩ => true
+  | s => is_debug_stmt s
 
 /-! ## Label state and transformation -/
 
@@ -247,5 +229,31 @@ private def transformProgram (supportUnstructured : Bool) : List globdecl →
 def program (unstructured : Bool) (p : List globdecl) :
     Diagnostics.Diag (List globdecl) :=
   runSwitchM (transformProgram unstructured p)
+
+/-! ## Regression tests -/
+
+private def deeplyNestedSkips : Nat → stmt
+  | 0 => sskip
+  | n + 1 => ⟨.Sseq sskip (deeplyNestedSkips n), LCC.Cparser.Cutil.no_loc⟩
+
+private def deeplyNestedCases : Nat → stmt
+  | 0 => sskip
+  | n + 1 =>
+      ⟨.Slabeled (.Scase default 0) (deeplyNestedCases n),
+        LCC.Cparser.Cutil.no_loc⟩
+
+private def countNestedCases : stmt → Nat
+  | ⟨.Slabeled (.Scase _ _) s, _⟩ => countNestedCases s + 1
+  | ⟨.Slabeled _ s, _⟩ => countNestedCases s
+  | _ => 0
+
+-- These guards exceed the former 10,000-step cutoff.
+#guard isSkipOrDebug (deeplyNestedSkips 10001)
+#guard
+  let body := deeplyNestedCases 10001
+  (flattenSwitch body).length == 10002 &&
+    (allCases body).length == 10001 &&
+    countNestedCases
+      (substituteCases [(.Case default 0, "@case")] body "@end") == 0
 
 end LCC.Cparser.SwitchNorm

@@ -15,7 +15,9 @@ namespace LCC.Cparser.ErrorReports
 
 /-! ## Source positions and parser stack -/
 
-/-- Lean counterpart of the part of `Lexing.position` used by CompCert. -/
+/-- Lean counterpart of the part of `Lexing.position` used by CompCert.
+    `character` and `beginningOfLine` are absolute UTF-8 byte offsets, matching
+    OCaml's `pos_cnum` and `pos_bol`. -/
 structure Position where
   filename : String := ""
   line : Nat := 1
@@ -84,22 +86,34 @@ private def compressChars : List Char → Bool → List Char
 def compress (text : String) : String :=
   String.ofList (compressChars text.toList false)
 
-/-- Replace control and non-ASCII characters by a dot. -/
+/-- Replace every control or non-ASCII UTF-8 byte by a dot, matching OCaml's
+    byte-oriented `String.map`. -/
 def sanitize (text : String) : String :=
-  String.ofList (text.toList.map fun c =>
-    if c.toNat < 32 || c.toNat ≥ 127 then '.' else c)
+  String.ofList (text.toUTF8.toList.map fun byte =>
+    if byte.toNat < 32 || byte.toNat ≥ 127 then '.' else Char.ofNat byte.toNat)
 
-private def extractChars (text : String) (start stop : Nat) : String :=
-  let chars := text.toList
-  if start ≤ stop && stop ≤ chars.length then
-    String.ofList ((chars.drop start).take (stop - start))
+private def extractBytes (text : String) (start stop : Nat) : String :=
+  let startPos : String.Pos.Raw := ⟨start⟩
+  let stopPos : String.Pos.Raw := ⟨stop⟩
+  if start ≤ stop then
+    if hStart : startPos.IsValid text then
+      if hStop : stopPos.IsValid text then
+        text.extract
+          ({ offset := startPos, isValid := hStart } : text.Pos)
+          ({ offset := stopPos, isValid := hStop } : text.Pos)
+      else
+        "???"
+    else
+      "???"
   else
     "???"
 
-/-- Extract a source fragment by character offsets. Invalid spans use the
-    non-fatal `???` fallback of the OCaml implementation. -/
+/-- Extract a source fragment by UTF-8 byte offsets. Out-of-bounds or reversed
+    spans use the non-fatal `???` fallback of the OCaml implementation. Since
+    Lean strings must remain valid UTF-8, split-code-point spans use the same
+    fallback; lexer-produced spans always lie on code-point boundaries. -/
 def extract (text : String) (start stop : Position) : String :=
-  extractChars text start.character stop.character
+  extractBytes text start.character stop.character
 
 /-- Keep at most `2 * k + 3` characters, replacing the middle by `...`. -/
 def shorten (k : Nat) (text : String) : String :=
@@ -187,9 +201,15 @@ private def cp : Checkpoint :=
 #guard showBuffer (fun n : Nat => toString n) (.Two 1 2) == "after '1' and before '2'"
 #guard compress "a  \t b\n c" == "a b c"
 #guard sanitize "a\n\x7f" == "a.."
+#guard sanitize "é" == ".."
+#guard extract "é int" (p 3) (p 6) == "int"
+#guard extract "é" (p 1) (p 2) == "???"
 #guard shorten 2 "abcdefgh" == "ab...gh"
 #guard fragments "int x" cp "before $0" == "before 'int x'"
+#guard fragments "é" { state := 0, stack := [{ start := p 0, stop := p 2 }] } "$0" == "'..'"
 #guard (messageFor 402 "int x" cp).contains "$0" == false
 #guard (report "int x" (.One (p 0, p 3)) cp).contains "test.c:1:1: syntax error"
+#guard report "é x" (.Two (p 0, p 2) (p 3, p 4)) { state := 100000 } ==
+  "test.c:1:4: syntax error after 'é' and before 'x'.\nThis is an unknown syntax error (100000).\nPlease report this problem to the compiler vendor.\n"
 
 end LCC.Cparser.ErrorReports

@@ -16,9 +16,11 @@ Covered behavior:
   invalid byte values;
 - pure parsing of the source interpreter's C99 `printf` conversion grammar,
   with executable integer, character, bounded string, pointer, `%g`/`%G`,
-  width, flag, and precision handling; unsupported floating presentations
-  remain visible as `<unrecognized format>` pending their exact decimal/hex
-  rendering slice;
+  width, flag, and precision handling; the source's exact length/argument
+  dispatch and diagnostic spellings are preserved, and its intentionally raw
+  string/pointer branches ignore numeric formatting flags just like OCaml;
+  unsupported floating presentations remain visible as
+  `<unrecognized format>` pending their exact decimal/hex rendering slice;
 - pure `printf` external-call emulation returning both emitted text and the
   `World × Trace × Val × Mem` semantic result, plus its ready-to-use
   `Cexec.ExternalRunner` projection and the source-faithful rejecting inline-
