@@ -1894,3 +1894,14 @@ guards cover extern declarations with and without initializers plus static and
 default storage. Warning-as-error checks pass for Selection, Selectionproof,
 and DebugInformation. Full focused rebuilds remain deferred until the active
 Flocq worker finishes replacing its shared `Round` object file.
+
+### Continuation checkpoint 116 (2026-10-05)
+
+Cleanup now preserves its previously omitted debug-removal effects at a pure
+boundary. `programWithEvents` returns the cleaned C program together with
+typed global-declaration and function-definition removal events in OCaml's
+forward effect order, while retained declarations keep the source pass's
+reverse accumulator order. The existing `program : program → program` API is
+unchanged as a projection. Mixed guards pin retention, event kinds, and event
+ordering; warning-as-error compilation and the focused Cleanup build pass
+without proof or evaluator escapes.

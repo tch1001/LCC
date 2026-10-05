@@ -4,9 +4,9 @@
   elimination pass).
 
   The OCaml implementation uses mutable `IdentSet` and debug tables.  This
-  port threads a duplicate-free identifier list explicitly and makes the
-  debug side effect an optional report, while retaining the source pass's
-  reachability and saturation behavior.
+  port threads a duplicate-free identifier list explicitly and reports debug
+  removals as typed events, while retaining the source pass's reachability,
+  saturation, and traversal behavior.
 -/
 import LCC.Cparser.C
 
@@ -239,20 +239,111 @@ private def keepGlobdecl (refs : IdSet) (g : globdecl) : Bool :=
       idMem id refs || items.any (fun x => idMem x.1 refs)
   | .Gpragma _ => true
 
+/-! ## Pure debug-removal boundary -/
+
+/-- The two debug-table effects performed by OCaml's `remove_unused_debug`.
+    No event is produced for removed composites, typedefs, or enums. -/
+inductive RemovalEvent : Type where
+  /-- A removed `Gdecl`, corresponding to `Debug.remove_unused`. -/
+  | globalDeclaration (id : ident)
+  /-- A removed `Gfundef`, corresponding to `Debug.remove_unused_function`. -/
+  | functionDefinition (id : ident)
+deriving Repr, DecidableEq, Inhabited
+
+/-- Pure result of cleanup, including the ordered debug-removal boundary. -/
+structure Result : Type where
+  cleanedProgram : program
+  /-- Events are in the order in which OCaml's `simpl_globdecls` performs
+      the corresponding debug calls. -/
+  removalEvents : List RemovalEvent
+deriving Repr, BEq, Inhabited
+
 private def simplifyGlobdecls (p : program) (refs : IdSet)
-    (accu : program) : program :=
+    (accu : program) (eventsRev : List RemovalEvent) : Result :=
   match p with
-  | [] => accu
+  | [] =>
+      { cleanedProgram := accu
+        removalEvents := eventsRev.reverse }
   | g :: rest =>
-      if keepGlobdecl refs g then simplifyGlobdecls rest refs (g :: accu)
-      else simplifyGlobdecls rest refs accu
+      if keepGlobdecl refs g then
+        simplifyGlobdecls rest refs (g :: accu) eventsRev
+      else
+        let eventsRev := match g.gdesc with
+          | .Gdecl d => .globalDeclaration d.id :: eventsRev
+          | .Gfundef f => .functionDefinition f.fd_name :: eventsRev
+          | _ => eventsRev
+        simplifyGlobdecls rest refs accu eventsRev
+
+/-- Remove declarations unreachable from externally visible globals and
+    expose the debug-removal calls as ordered, typed events.  The cleaned AST
+    retains CompCert's accumulator order; events retain effect order. -/
+def programWithEvents (p : program) : Result :=
+  let fuel := p.length + 1
+  let refs := addInitial p []
+  let refs := saturate fuel p refs
+  simplifyGlobdecls p refs [] []
 
 /-- Remove declarations that cannot be reached from externally visible
     globals.  The result follows CompCert's source accumulator order. -/
 def program (p : program) : program :=
-  let fuel := p.length + 1
-  let refs := addInitial p []
-  let refs := saturate fuel p refs
-  simplifyGlobdecls p refs []
+  (programWithEvents p).cleanedProgram
+
+/-! ## Executable regression guards -/
+
+private def guardIdent (name : String) (stamp : Nat) : ident :=
+  { name, stamp }
+
+private def guardGlobalDecl (sto : storage) (id : ident) (line : Int) : globdecl :=
+  { gdesc := .Gdecl (.mk sto id (.TInt .IInt []) none)
+    gloc := ("cleanup-guard.c", line) }
+
+private def guardGlobalFundef (sto : storage) (id : ident) (line : Int) : globdecl :=
+  { gdesc := .Gfundef
+      { fd_storage := sto
+        fd_inline := false
+        fd_name := id
+        fd_attrib := []
+        fd_ret := .TInt .IInt []
+        fd_params := []
+        fd_vararg := false
+        fd_locals := []
+        fd_body := .mk .Sskip ("cleanup-guard.c", line) }
+    gloc := ("cleanup-guard.c", line) }
+
+private def guardRemovedDeclAId := guardIdent "removed_a" 7001
+private def guardKeptFunctionId := guardIdent "kept_function" 7002
+private def guardRemovedFunctionId := guardIdent "removed_function" 7003
+private def guardKeptDeclId := guardIdent "kept_decl" 7004
+private def guardRemovedDeclBId := guardIdent "removed_b" 7005
+
+private def guardRemovedDeclA :=
+  guardGlobalDecl .Storage_static guardRemovedDeclAId 1
+
+private def guardKeptFunction :=
+  guardGlobalFundef .Storage_default guardKeptFunctionId 2
+
+private def guardRemovedFunction :=
+  guardGlobalFundef .Storage_static guardRemovedFunctionId 3
+
+private def guardKeptDecl :=
+  guardGlobalDecl .Storage_default guardKeptDeclId 4
+
+private def guardRemovedDeclB :=
+  guardGlobalDecl .Storage_static guardRemovedDeclBId 5
+
+private def guardMixedProgram : C.program :=
+  [guardRemovedDeclA, guardKeptFunction, guardRemovedFunction,
+    guardKeptDecl, guardRemovedDeclB]
+
+#guard (programWithEvents guardMixedProgram).cleanedProgram ==
+  [guardKeptDecl, guardKeptFunction]
+
+#guard (programWithEvents guardMixedProgram).removalEvents ==
+  [.globalDeclaration guardRemovedDeclAId,
+    .functionDefinition guardRemovedFunctionId,
+    .globalDeclaration guardRemovedDeclBId]
+
+#guard program guardMixedProgram ==
+  (programWithEvents guardMixedProgram).cleanedProgram
 
 end LCC.Cparser.Cleanup
