@@ -2039,3 +2039,15 @@ comparator is still an explicit boundary because C states contain
 function-valued contexts and memory access maps; the source-shaped OCaml
 comparison remains a follow-up runtime-parity path. Strict compilation and the
 58-job focused interpreter build pass.
+
+### Continuation checkpoint 128 (2026-10-05)
+
+The extraction-printer boundary now has a pure, typed compiler trace.
+`CompilerTrace.transf_c_program` executes the verified pass composition once,
+retains every reached Clight, Cminor, numbered RTL, LTL, and Mach hook even if
+a later pass fails, and renders enabled dump artifacts with explicit naming
+configuration. Its outcome-projection theorem is definitionally tied to
+`Compiler.transf_c_program`, so the existing correctness theorem applies
+unchanged. The new module is root-exported; effectful artifact writes remain a
+small Pipeline integration step while that file is concurrently owned. Strict
+compilation and the 157-job focused build pass.

@@ -212,6 +212,7 @@ import LCC.Cfrontend.Cminorgen
 import LCC.Cfrontend.Cminorgenproof
 import LCC.Cfrontend.Ctyping
 import LCC.Driver.Compiler
+import LCC.Driver.CompilerTrace
 import LCC.Driver.Complements
 import LCC.MenhirLib.Alphabet
 import LCC.MenhirLib.FSetAVL
