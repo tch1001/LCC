@@ -1167,15 +1167,13 @@ private def firstUnusedId : List FrontierState → Nat
   | [] => 0
   | entry :: rest => max (entry.id + 1) (firstUnusedId rest)
 
-/-- Explore every successor for a bounded number of rounds.
+/-- Explore every successor for a bounded number of rounds without
+    deduplication.
 
-    CompCert's OCaml `All` mode deduplicates states with a structural map and
-    runs until the frontier is empty.  `Csem.state` intentionally has no
-    executable equality (its memory contains proof-carrying fields), so this
-    Lean boundary keeps all successors and makes the round bound explicit.
-    It therefore never silently identifies distinct states: callers can use
-    the returned IDs and transitions to perform a separately verified
-    deduplication once a target-specific state comparator is supplied. -/
+    This is the original compatibility API.  It deliberately gives every
+    successor a fresh, globally unused ID.  Comparator-verified, per-level
+    deduplication matching `Interp.ml`'s `StateMap` traversal is provided by
+    `explore_all_fuel_with` below. -/
 def explore_all_fuel (fuel : Nat) (ge : Csem.genv)
     (external inlineAsm : Cexec.ExternalRunner)
     (initial : List FrontierState) : ExplorationReport :=
@@ -1194,6 +1192,267 @@ def explore_all_fuel (fuel : Nat) (ge : Csem.genv)
           loop fuel advanced.next advanced.nextId report'
   loop fuel initial (firstUnusedId initial)
     { transitions := [], terminated := [], stuck := [], frontier := initial }
+
+/-! ## Comparator-verified `All` exploration -/
+
+/-- Executable equality at the `Csem.state` boundary.
+
+    `same_refl` prevents false negatives for equal states, while
+    `eq_of_same` prevents the explorer from merging unequal states.  Together
+    they make `same` an exact Boolean decision procedure for propositional
+    state equality without postulating a global `DecidableEq Csem.state`. -/
+structure StateComparator : Type where
+  same : Csem.state → Csem.state → Bool
+  same_refl : ∀ state, same state state = true
+  eq_of_same : ∀ {left right}, same left right = true → left = right
+
+namespace StateComparator
+
+@[simp] theorem same_self (comparator : StateComparator) (state : Csem.state) :
+    comparator.same state state = true :=
+  comparator.same_refl state
+
+/-- The proof fields of `StateComparator` expose its full equality contract. -/
+theorem same_eq_true_iff (comparator : StateComparator)
+    (left right : Csem.state) :
+    comparator.same left right = true ↔ left = right := by
+  constructor
+  · exact comparator.eq_of_same
+  · intro h
+    subst right
+    exact comparator.same_refl left
+
+end StateComparator
+
+/-- Why comparator-driven `All` exploration stopped.  `completed` means that
+    the successor frontier became empty; otherwise the explicit round bound
+    was reached. -/
+inductive AllExecutionStatus : Type where
+  | completed
+  | fuelExhausted
+  deriving DecidableEq, Repr
+
+/-- One source-ordered transition between two OCaml-style numbered levels. -/
+structure AllExecutionTransition : Type where
+  time : Nat
+  sourceId : Nat
+  rule : String
+  trace : Trace
+  targetId : Nat
+
+/-- Callback-owned bytes produced while stepping one numbered state. -/
+structure AllCallbackOutput : Type where
+  time : Nat
+  stateId : Nat
+  output : String
+
+/-- A final state encountered during bounded `All` exploration. -/
+structure AllTerminationReport : Type where
+  time : Nat
+  stateId : Nat
+  code : Int32
+  state : Csem.state
+  world : World
+  output : String
+
+/-- An undefined state encountered during bounded `All` exploration. -/
+structure AllStuckReport : Type where
+  time : Nat
+  stateId : Nat
+  state : Csem.state
+  world : World
+  output : String
+  stuckExpressions : List Csyntax.expr
+
+/-- Complete driver-visible result of bounded comparator-driven `All`
+    exploration.  IDs are local to `time`; every generated level starts at ID
+    1, and `execute_all_fuel` also seeds its initial level at ID 1. -/
+structure AllExecutionReport : Type where
+  status : AllExecutionStatus
+  time : Nat
+  transitions : List AllExecutionTransition
+  terminated : List AllTerminationReport
+  stuck : List AllStuckReport
+  callbackOutputs : List AllCallbackOutput
+  capturedOutput : String
+  frontier : List FrontierState
+
+private structure DeduplicatingAdvance : Type where
+  next : List FrontierState
+  transitions : List AllExecutionTransition
+  terminated : List AllTerminationReport
+  stuck : List AllStuckReport
+  callbackOutputs : List AllCallbackOutput
+  capturedOutput : String
+
+private structure DeduplicatingAdvanceAcc : Type where
+  nextRev : List FrontierState
+  transitionsRev : List AllExecutionTransition
+  terminatedRev : List AllTerminationReport
+  stuckRev : List AllStuckReport
+  callbackOutputsRev : List AllCallbackOutput
+  outputRev : List String
+  nextId : Nat
+
+/-- An existing representative accompanied by the equality that makes reuse
+    of its ID sound. -/
+private structure MatchedFrontierState (candidate : Csem.state) : Type where
+  entry : FrontierState
+  state_eq : candidate = entry.state
+
+/-- Find the already-numbered representative of a state in the next level.
+    The list contains only first representatives; its order is immaterial to
+    equality lookup and is reversed only to make insertion constant-time. -/
+private def findComparedState (comparator : StateComparator)
+    (candidate : Csem.state) : List FrontierState →
+    Option (MatchedFrontierState candidate)
+  | [] => none
+  | entry :: rest =>
+      if hsame : comparator.same candidate entry.state = true then
+        some { entry := entry, state_eq := comparator.eq_of_same hsame }
+      else
+        findComparedState comparator candidate rest
+
+/-- Add one source state's reductions to a shared next-level accumulator.
+    A repeated state targets its first ID and leaves that representative's
+    world untouched. -/
+private def addComparedSuccessors (comparator : StateComparator)
+    (time sourceId : Nat) : List Successor →
+    DeduplicatingAdvanceAcc → DeduplicatingAdvanceAcc
+  | [], acc => acc
+  | step :: rest, acc =>
+      match findComparedState comparator step.state acc.nextRev with
+      | some matched =>
+          let transition : AllExecutionTransition :=
+            { time := time
+              sourceId := sourceId
+              rule := step.rule
+              trace := step.trace
+              targetId := matched.entry.id }
+          addComparedSuccessors comparator time sourceId rest
+            { acc with transitionsRev := transition :: acc.transitionsRev }
+      | none =>
+          let target : FrontierState :=
+            { id := acc.nextId, state := step.state, world := step.world }
+          let transition : AllExecutionTransition :=
+            { time := time
+              sourceId := sourceId
+              rule := step.rule
+              trace := step.trace
+              targetId := target.id }
+          addComparedSuccessors comparator time sourceId rest
+            { acc with
+              nextRev := target :: acc.nextRev
+              transitionsRev := transition :: acc.transitionsRev
+              nextId := acc.nextId + 1 }
+
+/-- Advance one complete level in source order.  The `nextId := 1` seed and
+    shared accumulator reproduce `StateMap.empty` plus `numseen := 1` from
+    `Interp.ml`; reversing at the end reproduces its `List.rev nextstates`. -/
+private def advanceFrontierWith (comparator : StateComparator)
+    (time : Nat) (ge : Csem.genv) (callbacks : ExecutionCallbacks)
+    (frontier : List FrontierState) : DeduplicatingAdvance :=
+  let external := semanticExternalRunner callbacks.external
+  let rec visit : List FrontierState → DeduplicatingAdvanceAcc →
+      DeduplicatingAdvance
+    | [], acc =>
+        { next := acc.nextRev.reverse
+          transitions := acc.transitionsRev.reverse
+          terminated := acc.terminatedRev.reverse
+          stuck := acc.stuckRev.reverse
+          callbackOutputs := acc.callbackOutputsRev.reverse
+          capturedOutput := String.intercalate "" acc.outputRev.reverse }
+    | entry :: rest, acc =>
+        let captured := do_step_capturing ge callbacks entry.world entry.state
+        let callbackOutputsRev :=
+          if captured.output.isEmpty then
+            acc.callbackOutputsRev
+          else
+            { time := time, stateId := entry.id, output := captured.output } ::
+              acc.callbackOutputsRev
+        let acc :=
+          { acc with
+            callbackOutputsRev := callbackOutputsRev
+            outputRev := captured.output :: acc.outputRev }
+        match captured.step with
+        | .terminated code =>
+            let termination : AllTerminationReport :=
+              { time := time
+                stateId := entry.id
+                code := code
+                state := entry.state
+                world := entry.world
+                output := captured.output }
+            visit rest
+              { acc with terminatedRev := termination :: acc.terminatedRev }
+        | .stuck =>
+            let stuck : AllStuckReport :=
+              { time := time
+                stateId := entry.id
+                state := entry.state
+                world := entry.world
+                output := captured.output
+                stuckExpressions :=
+                  diagnose_stuck_state ge external callbacks.inlineAsm
+                    entry.world entry.state }
+            visit rest { acc with stuckRev := stuck :: acc.stuckRev }
+        | .successors successors =>
+            visit rest
+              (addComparedSuccessors comparator time entry.id successors acc)
+  visit frontier
+    { nextRev := []
+      transitionsRev := []
+      terminatedRev := []
+      stuckRev := []
+      callbackOutputsRev := []
+      outputRev := []
+      nextId := 1 }
+
+/-- Explore every successor for at most `fuel` complete levels, using an exact
+    executable state comparator for the per-level `StateMap` operation.
+
+    Current states and their reductions are visited in source order.  Equal
+    next states share the first assigned ID and retain the first successor's
+    world.  IDs restart at 1 on each level, so transitions carry their source
+    `time`.  Callback bytes, traces, final states, and stuck diagnostics remain
+    explicit data even though this pure API never prints or exits. -/
+def explore_all_fuel_with (fuel : Nat) (comparator : StateComparator)
+    (ge : Csem.genv) (callbacks : ExecutionCallbacks)
+    (initial : List FrontierState) : AllExecutionReport :=
+  let rec loop : Nat → Nat → List FrontierState → AllExecutionReport →
+      AllExecutionReport
+    | 0, time, frontier, report =>
+        { report with
+          status := if frontier.isEmpty then .completed else .fuelExhausted
+          time := time
+          frontier := frontier }
+    | remaining + 1, time, frontier, report =>
+        if frontier.isEmpty then
+          { report with status := .completed, time := time, frontier := [] }
+        else
+          let advanced := advanceFrontierWith comparator time ge callbacks frontier
+          let report' : AllExecutionReport :=
+            { status := if advanced.next.isEmpty then .completed else .fuelExhausted
+              time := time + 1
+              transitions := report.transitions ++ advanced.transitions
+              terminated := report.terminated ++ advanced.terminated
+              stuck := report.stuck ++ advanced.stuck
+              callbackOutputs := report.callbackOutputs ++ advanced.callbackOutputs
+              capturedOutput := report.capturedOutput ++ advanced.capturedOutput
+              frontier := advanced.next }
+          if advanced.next.isEmpty then
+            report'
+          else
+            loop remaining (time + 1) advanced.next report'
+  loop fuel 0 initial
+    { status := if initial.isEmpty then .completed else .fuelExhausted
+      time := 0
+      transitions := []
+      terminated := []
+      stuck := []
+      callbackOutputs := []
+      capturedOutput := ""
+      frontier := initial }
 
 structure Initial : Type where
   program : Csyntax.program
@@ -1249,8 +1508,9 @@ def prepareDetailed (prog : Csyntax.program) (generatedMainId : Ident) :
     modes.  `Config.trace` controls only eventual presentation in the OCaml
     driver, so the pure report deliberately retains every transition and
     event.  `All` mode returns `unsupportedAllMode` and remains available
-    separately through `explore_all_fuel`, whose lack of state deduplication
-    is explicit in its contract. -/
+    through `execute_all_fuel` when a verified state comparator is available.
+    The older `explore_all_fuel` API remains non-deduplicating for source
+    compatibility. -/
 def execute_fuel (fuel : Nat) (config : Config) (callbacks : ExecutionCallbacks)
     (prog : Csyntax.program) (generatedMainId : Ident) :
     Except PreparationError ExecutionReport :=
@@ -1259,6 +1519,21 @@ def execute_fuel (fuel : Nat) (config : Config) (callbacks : ExecutionCallbacks)
   | .ok initial =>
       .ok (explore_one_fuel fuel config.mode initial.ge callbacks
         initial.state initial.world)
+
+/-- Bounded, non-exiting whole-program execution of `Mode.All`.
+
+    Preparation is identical to `execute_fuel`.  The initial state is numbered
+    `0.1`; `explore_all_fuel_with` then resets successor numbering to 1 at
+    every level and applies the supplied proof-carrying comparator exactly as
+    the OCaml interpreter applies its `StateMap`. -/
+def execute_all_fuel (fuel : Nat) (comparator : StateComparator)
+    (callbacks : ExecutionCallbacks) (prog : Csyntax.program)
+    (generatedMainId : Ident) : Except PreparationError AllExecutionReport :=
+  match prepareDetailed prog generatedMainId with
+  | .error error => .error error
+  | .ok initial =>
+      .ok (explore_all_fuel_with fuel comparator initial.ge callbacks
+        [{ id := 1, state := initial.state, world := initial.world }])
 
 /-! ## Focused contracts -/
 

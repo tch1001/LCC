@@ -2026,3 +2026,16 @@ underflow), square root, and fused multiply-add. `Bmult_proved`,
 addition/subtraction/normalization APIs, each with an equivalence theorem to
 its compatible generic API. Strict elaboration and focused Round and
 IEEE754-extra builds pass without proof escapes.
+
+### Continuation checkpoint 127 (2026-10-05)
+
+The interpreter now exposes proof-carrying, source-ordered `Mode.All`
+exploration. A caller-supplied exact `StateComparator` drives per-level
+deduplication, first-representative ID/world reuse, OCaml-style level-local
+numbering, and complete transition, callback-output, termination, stuck, and
+frontier reports. `execute_all_fuel` includes whole-program preparation while
+the older non-deduplicating API remains compatible. A concrete exact
+comparator is still an explicit boundary because C states contain
+function-valued contexts and memory access maps; the source-shaped OCaml
+comparison remains a follow-up runtime-parity path. Strict compilation and the
+58-job focused interpreter build pass.
