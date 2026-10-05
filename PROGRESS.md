@@ -1835,3 +1835,14 @@ helper. This restores Mach-O underscore prefixes while retaining signed
 the macOS negative-offset case and confirm that the GNU-stack note is emitted
 for Linux but omitted for macOS. Warning-as-error compilation and the 52-job
 focused PrintAsm build pass.
+
+### Continuation checkpoint 111 (2026-10-05)
+
+The source interpreter's floating `printf` boundary is now executable without
+an FFI escape. Exact natural-number formatting covers `%f`, `%e/%E`, `%g/%G`,
+and lowercase `%a`, with half-even rounding, signed zero, subnormals,
+infinities/NaNs, alternate forms, case, precision, and sign/width/zero/left
+padding. The source's argument and length-modifier dispatch is retained,
+including intentionally unsupported `%A`. Focused guards cover the boundary
+cases, and a 693-case corpus matched OCaml 4.07.1 byte-for-byte. Strict
+compilation and the 56-job focused interpreter build pass.

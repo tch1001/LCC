@@ -15,12 +15,14 @@ Covered behavior:
   CompCert memory, with focused guards for success, fuel exhaustion, and
   invalid byte values;
 - pure parsing of the source interpreter's C99 `printf` conversion grammar,
-  with executable integer, character, bounded string, pointer, `%g`/`%G`,
-  width, flag, and precision handling; the source's exact length/argument
-  dispatch and diagnostic spellings are preserved, and its intentionally raw
-  string/pointer branches ignore numeric formatting flags just like OCaml;
-  unsupported floating presentations remain visible as
-  `<unrecognized format>` pending their exact decimal/hex rendering slice;
+  with executable integer, character, bounded string, pointer, and exact
+  `%f`/`%e`/`%E`/`%g`/`%G`/`%a` formatting. Floating conversion uses natural
+  arithmetic and half-even rounding, including signed zero, subnormals,
+  special values, alternate forms, precision, and sign/width/zero padding;
+  the source's exact length/argument dispatch and diagnostic spellings are
+  preserved, its intentionally raw string/pointer branches ignore numeric
+  formatting flags just like OCaml, and `%A` remains source-faithfully
+  unrecognized;
 - pure `printf` external-call emulation returning both emitted text and the
   `World × Trace × Val × Mem` semantic result, plus its ready-to-use
   `Cexec.ExternalRunner` projection and the source-faithful rejecting inline-
@@ -46,7 +48,12 @@ the IO driver only needs to emit `ExternalCallResult.output`.  No `sorry`,
 Verification:
 
 - `lake env lean -DwarningAsError=true LCC/Driver/Interp.lean`
+- `lake build LCC.Driver.Interp`
 - focused kernel-evaluated rendering and external-argument guards
+
+A 693-case floating-format differential corpus matched OCaml 4.07.1's
+`caml_format_float` byte-for-byte across finite values, zeros, subnormals,
+infinities/NaNs, ties, alternate forms, precision, and padding.
 
 The negative-offset guards cover the signed rendering contract (`-1` remains
 `-1` rather than becoming the 64-bit unsigned representation).

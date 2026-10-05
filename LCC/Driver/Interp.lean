@@ -251,6 +251,191 @@ private def applyTextWidth (spec : PrintfConversion) (text : String) : String :=
   if spec.flags.contains '-' then text ++ repeatChar ' ' padding
   else repeatChar ' ' padding ++ text
 
+private def floatSign (spec : PrintfConversion) (negative : Bool) : String :=
+  if negative then "-"
+  else if spec.flags.contains '+' then "+"
+  else if spec.flags.contains ' ' then " "
+  else ""
+
+/-- Width handling for C floating conversions.  Unlike integer conversions,
+    an explicit precision does not disable zero padding.  The `0x` leader of
+    `%a` stays before that padding, while infinities and NaNs are always padded
+    with spaces by the C runtime. -/
+private def applyFloatWidth (spec : PrintfConversion) (special : Bool)
+    (sign leader digits : String) : String :=
+  let core := sign ++ leader ++ digits
+  let padding := spec.width.getD 0 - core.length
+  if spec.flags.contains '-' then
+    core ++ repeatChar ' ' padding
+  else if spec.flags.contains '0' && !special then
+    sign ++ leader ++ repeatChar '0' padding ++ digits
+  else
+    repeatChar ' ' padding ++ core
+
+/-- Round `numerator / denominator` to the nearest natural, resolving exact
+    halves toward an even result.  All uses below provide a positive power of
+    two as `denominator`. -/
+private def roundNatDivEven (numerator denominator : Nat) : Nat :=
+  let quotient := numerator / denominator
+  let remainder := numerator % denominator
+  if denominator < 2 * remainder ||
+      (denominator = 2 * remainder && quotient % 2 = 1) then
+    quotient + 1
+  else
+    quotient
+
+private def paddedNatDigits (base width value : Nat) : List Char :=
+  let digits := Nat.toDigits base value
+  let digits := if digits.isEmpty then ['0'] else digits
+  List.replicate (width - digits.length) '0' ++ digits
+
+/-- Exact `round (m * 2^e * 10^precision)` using only natural arithmetic. -/
+private def scaledFixed (precision m : Nat) (e : Int) : Nat :=
+  if e ≥ 0 then
+    m * 2 ^ e.toNat * 10 ^ precision
+  else
+    let denominatorBits := (-e).toNat
+    if denominatorBits ≤ precision then
+      m * 5 ^ denominatorBits * 10 ^ (precision - denominatorBits)
+    else
+      roundNatDivEven (m * 5 ^ precision) (2 ^ (denominatorBits - precision))
+
+private def formatFixedMagnitude (precision : Nat) (alternate : Bool)
+    (m : Nat) (e : Int) : String :=
+  let digits := paddedNatDigits 10 (precision + 1) (scaledFixed precision m e)
+  let integerLength := digits.length - precision
+  let integerPart := String.ofList (digits.take integerLength)
+  if precision = 0 then
+    integerPart ++ if alternate then "." else ""
+  else
+    integerPart ++ "." ++ String.ofList (digits.drop integerLength)
+
+private def decimalExponent (upper : Bool) (exponent : Int) : String :=
+  let magnitude := exponent.natAbs
+  let digits := (if magnitude < 10 then "0" else "") ++ toString magnitude
+  (if upper then "E" else "e") ++ (if exponent < 0 then "-" else "+") ++ digits
+
+private def roundedDecimalDigits (precision m : Nat) (e : Int) : List Nat × Int :=
+  let (digits, exponent) := PrintAsmaux.FloatFormat.digitsOf m e
+  PrintAsmaux.FloatFormat.roundTo precision digits exponent
+
+private def padDecimalDigits (precision : Nat) (digits : List Nat) : List Nat :=
+  digits ++ List.replicate (precision - digits.length) 0
+
+private def formatScientificMagnitude (precision : Nat) (alternate upper zero : Bool)
+    (m : Nat) (e : Int) : String :=
+  let significant := precision + 1
+  let (digits, exponent) :=
+    if zero then ([0], 0) else roundedDecimalDigits significant m e
+  let digits := padDecimalDigits significant digits
+  let leading := PrintAsmaux.FloatFormat.digitsToString (digits.take 1)
+  let fractional := digits.drop 1
+  let decimal :=
+    if precision = 0 then
+      if alternate then "." else ""
+    else
+      "." ++ PrintAsmaux.FloatFormat.digitsToString fractional
+  leading ++ decimal ++ decimalExponent upper exponent
+
+private def formatGeneralMagnitude (precision : Nat) (alternate upper zero : Bool)
+    (m : Nat) (e : Int) : String :=
+  let precision := if precision = 0 then 1 else precision
+  if zero then
+    if alternate then "0." ++ repeatChar '0' (precision - 1) else "0"
+  else
+    let (digits, exponent) := roundedDecimalDigits precision m e
+    let digits := padDecimalDigits precision digits
+    let digits := if alternate then digits else PrintAsmaux.FloatFormat.stripZeros digits
+    if exponent < -4 || (precision : Int) ≤ exponent then
+      let leading := PrintAsmaux.FloatFormat.digitsToString (digits.take 1)
+      let fractional := digits.drop 1
+      let decimal :=
+        if fractional.isEmpty then
+          if alternate then "." else ""
+        else
+          "." ++ PrintAsmaux.FloatFormat.digitsToString fractional
+      leading ++ decimal ++ decimalExponent upper exponent
+    else if exponent ≥ 0 then
+      let integerLength := exponent.toNat + 1
+      let integerDigits :=
+        digits.take integerLength ++ List.replicate (integerLength - digits.length) 0
+      let fractional := digits.drop integerLength
+      let decimal :=
+        if fractional.isEmpty then
+          if alternate then "." else ""
+        else
+          "." ++ PrintAsmaux.FloatFormat.digitsToString fractional
+      PrintAsmaux.FloatFormat.digitsToString integerDigits ++ decimal
+    else
+      "0." ++ repeatChar '0' ((-exponent).toNat - 1) ++
+        PrintAsmaux.FloatFormat.digitsToString digits
+
+private def formatHexExponent (exponent : Int) : String :=
+  "p" ++ (if exponent < 0 then "-" else "+") ++ toString exponent.natAbs
+
+/-- C `%a` magnitude for a binary64 value.  Thirteen hexadecimal fractional
+    digits encode all 52 fraction bits.  An omitted precision strips only
+    trailing zero nibbles; an explicit precision rounds halves to even and
+    then prints exactly that many digits. -/
+private def formatHexMagnitude (precision : Option Nat) (alternate zero : Bool)
+    (m : Nat) (e : Int) : String :=
+  let precisionValue := precision.getD 13
+  let fractionBits := 4 * precisionValue
+  let roundedMantissa :=
+    if fractionBits < 52 then
+      roundNatDivEven m (2 ^ (52 - fractionBits))
+    else
+      m * 2 ^ (fractionBits - 52)
+  let digits := paddedNatDigits 16 (precisionValue + 1) roundedMantissa
+  let leading := String.ofList (digits.take 1)
+  let fractional := digits.drop 1
+  let fractional :=
+    if precision.isSome then fractional
+    else fractional.reverse.dropWhile (· = '0') |>.reverse
+  let decimal :=
+    if fractional.isEmpty then
+      if alternate then "." else ""
+    else
+      "." ++ String.ofList fractional
+  let exponent : Int :=
+    if zero then 0
+    else if m < 2 ^ 52 then -1022
+    else e + 52
+  leading ++ decimal ++ formatHexExponent exponent
+
+private def formatFiniteFloat (spec : PrintfConversion) (negative zero : Bool)
+    (m : Nat) (e : Int) : String :=
+  let alternate := spec.flags.contains '#'
+  let sign := floatSign spec negative
+  match spec.conversion with
+  | 'f' =>
+      let magnitude := formatFixedMagnitude (spec.precision.getD 6) alternate m e
+      applyFloatWidth spec false sign "" magnitude
+  | 'e' | 'E' =>
+      let magnitude := formatScientificMagnitude (spec.precision.getD 6) alternate
+        (spec.conversion = 'E') zero m e
+      applyFloatWidth spec false sign "" magnitude
+  | 'g' | 'G' =>
+      let magnitude := formatGeneralMagnitude (spec.precision.getD 6) alternate
+        (spec.conversion = 'G') zero m e
+      applyFloatWidth spec false sign "" magnitude
+  | 'a' =>
+      let magnitude := formatHexMagnitude spec.precision alternate zero m e
+      applyFloatWidth spec false sign "0x" magnitude
+  | _ => "<unrecognized format>"
+
+private def formatFloat (spec : PrintfConversion) (value : Float) : String :=
+  match value with
+  | .B754_zero negative => formatFiniteFloat spec negative true 0 0
+  | .B754_finite negative mantissa exponent _ =>
+      formatFiniteFloat spec negative false mantissa.toNat exponent
+  | .B754_infinity negative =>
+      let text := if spec.conversion = 'E' || spec.conversion = 'G' then "INF" else "inf"
+      applyFloatWidth spec true (floatSign spec negative) "" text
+  | .B754_nan negative _ _ =>
+      let text := if spec.conversion = 'E' || spec.conversion = 'G' then "NAN" else "nan"
+      applyFloatWidth spec true (floatSign spec negative) "" text
+
 private def formatSignedInteger (spec : PrintfConversion) (value : Int) : String :=
   let negative := value < 0
   let sign :=
@@ -282,12 +467,9 @@ private def int32Length (length : String) : Bool :=
 private def int64Length (length : String) : Bool :=
   ["ll", "j"].contains length
 
-/-- Format one `printf` argument.  Integer, character, string, pointer, `%g`,
-    and `%G` conversions are executable; unsupported float presentations keep
-    the source interpreter's visible `<unrecognized format>` diagnostic rather
-    than silently choosing a different decimal convention.  The order of the
-    length/argument checks mirrors `Interp.ml`'s pattern match, including its
-    two historically unterminated diagnostic strings. -/
+/-- Format one `printf` argument.  The order of the length/argument checks
+    mirrors `Interp.ml`'s pattern match, including its two historically
+    unterminated diagnostic strings. -/
 def format_printf_value (maxStringBytes : Nat) (m : Mem)
     (spec : PrintfConversion) (arg : Val) : String :=
   match spec.conversion with
@@ -344,16 +526,7 @@ def format_printf_value (maxStringBytes : Nat) (m : Mem)
       match arg with
       | .Vfloat value =>
           if spec.length.isEmpty || spec.length = "l" then
-            if spec.conversion = 'g' || spec.conversion = 'G' then
-            let precision := spec.precision.getD 6
-            let text := PrintAsmaux.FloatFormat.formatBinary precision value
-            let text := if spec.conversion = 'G' then
-              String.ofList (text.toList.map fun c =>
-                if c = 'e' then 'E' else if c = 'i' then 'I' else if c = 'n' then 'N' else c)
-              else text
-            applyTextWidth spec text
-            else
-              "<unrecognized format>"
+            formatFloat spec value
           else
             "<unrecognized format>"
       | _ =>
@@ -736,6 +909,49 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
   "<long long argument expected"
 #guard do_printf 8 Mem.empty "%f" [.Vint (I32.repr 1)] ==
   "<float argument expected"
+#guard do_printf 8 Mem.empty "%.0f %.0f"
+    [.Vfloat (Float.of_bits 0x4004000000000000#64),
+     .Vfloat (Float.of_bits 0x400C000000000000#64)] == "2 4"
+#guard do_printf 8 Mem.empty "%+08.2f %-#10.0f"
+    [.Vfloat (Float.of_bits 0x3FF8000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF8000000000000#64)] == "+0001.50 2.        "
+#guard do_printf 8 Mem.empty "%#.0f"
+    [.Vfloat (Float.of_bits 0x8000000000000000#64)] == "-0."
+#guard do_printf 8 Mem.empty "%.0e %#.0E"
+    [.Vfloat (Float.of_bits 0x3FF8000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF8000000000000#64)] == "2e+00 2.E+00"
+#guard do_printf 8 Mem.empty "%.6e"
+    [.Vfloat (Float.of_bits 0x0000000000000001#64)] == "4.940656e-324"
+#guard do_printf 8 Mem.empty "%#.6g %+.10G"
+    [.Vfloat (Float.of_bits 0x3FF8000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF8000000000000#64)] == "1.50000 +1.5"
+#guard do_printf 8 Mem.empty "%+010.4G"
+    [.Vfloat (Float.of_bits 0x3FF8000000000000#64)] == "+0000001.5"
+#guard do_printf 8 Mem.empty "%.4g"
+    [.Vfloat (Float.of_bits 0x40C387C000000000#64)] == "1e+04"
+#guard do_printf 8 Mem.empty "%+08f % 08E"
+    [.Vfloat (Float.of_bits 0x7FF0000000000000#64),
+     .Vfloat (Float.of_bits 0xFFF8000000000001#64)] == "    +inf     -NAN"
+#guard do_printf 8 Mem.empty "%a %.0a %#a"
+    [.Vfloat (Float.of_bits 0x3FF8000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF8000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF0000000000000#64)] ==
+      "0x1.8p+0 0x2p+0 0x1.p+0"
+#guard do_printf 8 Mem.empty "%.1a %.1a"
+    [.Vfloat (Float.of_bits 0x3FF0800000000000#64),
+     .Vfloat (Float.of_bits 0x3FF1800000000000#64)] == "0x1.0p+0 0x1.2p+0"
+#guard do_printf 8 Mem.empty "%a %.0a %.14a"
+    [.Vfloat (Float.of_bits 0x000FFFFFFFFFFFFF#64),
+     .Vfloat (Float.of_bits 0x000FFFFFFFFFFFFF#64),
+     .Vfloat (Float.of_bits 0x000FFFFFFFFFFFFF#64)] ==
+      "0x0.fffffffffffffp-1022 0x1p-1022 0x0.fffffffffffff0p-1022"
+#guard do_printf 8 Mem.empty "%+020a"
+    [.Vfloat (Float.of_bits 0x3FF8000000000000#64)] == "+0x000000000001.8p+0"
+#guard do_printf 8 Mem.empty "%lf %Lf %A"
+    [.Vfloat (Float.of_bits 0x3FF0000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF0000000000000#64),
+     .Vfloat (Float.of_bits 0x3FF0000000000000#64)] ==
+      "1.000000 <unrecognized format> <unrecognized format>"
 #guard do_printf 8 Mem.empty "%20p" [.Vptr .xH POfs.zero] == "<1+0>"
 #guard (convert_external_args
     ({ genv_genv := Genv.empty_genv [],
