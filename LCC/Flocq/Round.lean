@@ -280,6 +280,14 @@ theorem binary_overflow_not_nan (prec emax : Nat) (m : Mode) (s : Bool) :
   unfold binary_overflow
   cases h : overflow_to_inf m s <;> rfl
 
+/-- The overflow classifier preserves the requested sign in both its infinity
+    and largest-finite branches.  This is the real-free sign component used by
+    `BinarySingleNaN.binary_fit_aux_correct`. -/
+theorem binary_overflow_sign (prec emax : Nat) (m : Mode) (s : Bool) :
+    (binary_overflow prec emax m s).sign = s := by
+  unfold binary_overflow
+  cases h : overflow_to_inf m s <;> rfl
+
 /-! ### Structural validity of the overflow result
 
     `binary_overflow` is also used as the finite-valued branch of
@@ -382,6 +390,18 @@ theorem binary_fit_aux_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
   · rw [if_neg h]
     exact binary_overflow_not_nan prec emax m sx
 
+/-- Fitting a mantissa or classifying it as overflow never changes
+    its sign.  This isolates the computable sign conjunct of Flocq's
+    `binary_fit_aux_correct` from that theorem's real-valued equation. -/
+theorem binary_fit_aux_sign (prec emax : Nat) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int) :
+    (binary_fit_aux prec emax m sx mx ex).sign = sx := by
+  unfold binary_fit_aux
+  by_cases h : ex ≤ (emax : Int) - (prec : Int)
+  · simp [h, SpecFloat.sign]
+  · rw [if_neg h]
+    exact binary_overflow_sign prec emax m sx
+
 /-- Flocq `BinarySingleNaN.binary_round_aux` (stdlib `SpecFloat.binary_round_aux`
     is the `mode_NE` case): align to `fexp`, apply the mode's rounding choice,
     re-align (the increment may carry into one more digit), classify.
@@ -482,6 +502,45 @@ theorem binary_round_aux_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
     simp only [if_neg hz, if_pos hpos]
     exact binary_fit_aux_not_nan prec emax m sx _ _
 
+/-- For the nonnegative mantissas admitted by the rounding pipeline,
+    `binary_round_aux` preserves the requested sign through zero, finite, and
+    overflow results.  The unreachable negative-mantissa branch is discharged
+    by the same structural bound as `binary_round_aux_not_nan`. -/
+theorem binary_round_aux_sign (prec emax : Nat) (m : Mode) (sx : Bool)
+    (mx ex : Int) (lx : Location) (h : 0 ≤ mx) :
+    (binary_round_aux prec emax m sx mx ex lx).sign = sx := by
+  have hfirst : 0 ≤ (shr_fexp prec emax mx ex lx).1.shr_m :=
+    shr_fexp_nonneg prec emax mx ex lx h
+  have hchoice :
+      0 ≤ choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+        (loc_of_shr_record (shr_fexp prec emax mx ex lx).1) := by
+    have hb := choice_mode_bounds m sx
+      (shr_fexp prec emax mx ex lx).1.shr_m
+      (loc_of_shr_record (shr_fexp prec emax mx ex lx).1)
+    omega
+  have hsecond :
+      0 ≤ (shr_fexp prec emax
+        (choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+          (loc_of_shr_record (shr_fexp prec emax mx ex lx).1))
+        (shr_fexp prec emax mx ex lx).2 .loc_Exact).1.shr_m :=
+    shr_fexp_nonneg prec emax _ _ .loc_Exact hchoice
+  unfold binary_round_aux
+  dsimp only
+  by_cases hz :
+      (shr_fexp prec emax
+        (choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+          (loc_of_shr_record (shr_fexp prec emax mx ex lx).1))
+        (shr_fexp prec emax mx ex lx).2 .loc_Exact).1.shr_m = 0
+  · simp [hz, SpecFloat.sign]
+  · have hpos : 0 <
+        (shr_fexp prec emax
+          (choice_mode m sx (shr_fexp prec emax mx ex lx).1.shr_m
+            (loc_of_shr_record (shr_fexp prec emax mx ex lx).1))
+          (shr_fexp prec emax mx ex lx).2 .loc_Exact).1.shr_m := by
+      omega
+    simp only [if_neg hz, if_pos hpos]
+    exact binary_fit_aux_sign prec emax m sx _ _
+
 /-- Coq stdlib `SpecFloat.shl_align`: shift the mantissa left so the exponent
     drops to `ex'` (no-op when `ex ≤ ex'`).
     Coq: `match ex' - ex with Zneg d => (Pos.iter xO mx d, ex') | _ => (mx, ex)`. -/
@@ -535,6 +594,14 @@ theorem binary_round_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
   apply binary_round_aux_not_nan
   exact Int.natCast_nonneg _
 
+/-- Rounding an exact positive mantissa preserves its supplied sign. -/
+theorem binary_round_sign (prec emax : Nat) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int) :
+    (binary_round prec emax m sx mx ex).sign = sx := by
+  unfold binary_round
+  apply binary_round_aux_sign
+  exact Int.natCast_nonneg _
+
 /-- The normalizer never produces a NaN: both nonzero branches feed
     `binary_round` a positive `Pos` mantissa, and the zero branch is explicit. -/
 theorem binary_normalize_not_nan (prec emax : Nat) (m : Mode)
@@ -549,6 +616,24 @@ theorem binary_normalize_not_nan (prec emax : Nat) (m : Mode)
       exact binary_round_not_nan prec emax m false (Pos.ofNat2 mz.toNat) e
     · rw [if_neg hp]
       exact binary_round_not_nan prec emax m true (Pos.ofNat2 (-mz).toNat) e
+
+/-- The sign selected by normalization is the explicit zero sign for a zero
+    mantissa and otherwise the sign of the exact integer mantissa.  This is the
+    real-free counterpart of the sign clause in `binary_normalize_correct`. -/
+theorem binary_normalize_sign (prec emax : Nat) (m : Mode)
+    (mz e : Int) (szero : Bool) :
+    (binary_normalize prec emax m mz e szero).sign =
+      if mz = 0 then szero else decide (mz < 0) := by
+  unfold binary_normalize
+  by_cases hz : mz = 0
+  · simp [hz, SpecFloat.sign]
+  · rw [if_neg hz]
+    by_cases hp : 0 < mz
+    · rw [if_pos hp, binary_round_sign]
+      simp [hz, show ¬mz < 0 by omega]
+    · have hn : mz < 0 := by omega
+      rw [if_neg hp, binary_round_sign]
+      simp [hz, hn]
 
 /-! ## Mode-parameterized arithmetic on `SpecFloat`
     Bodies are Flocq `BinarySingleNaN.Bplus`/`Bminus`/`Bmult`/`Bdiv`/`Bsqrt`/`Bfma`

@@ -586,15 +586,41 @@ end BinaryFloat
 
 /-! ## Conversion from scientific notation — `Bparse` -/
 
-/-- `IEEE754_extra.pos_pow`: exponentiation of positives.
-    Deviation: Coq uses Russian-peasant exponentiation on the binary
-    representation; we compute in `Nat` and convert back, which by
-    `pos_pow_spec` is the same positive. -/
-def pos_pow (x y : Pos) : Pos := Pos.ofNat2 (x.toNat ^ y.toNat)
+/-- The `Nat`-valued core of CompCert's Russian-peasant exponentiation.
+    Recursing on the binary representation of `y` is logarithmic in its value,
+    unlike recursing on `y.toNat`. -/
+private def posPowNat (x : Nat) : Pos → Nat
+  | .xH => x
+  | .xO y =>
+      let z := posPowNat x y
+      z * z
+  | .xI y =>
+      let z := posPowNat x y
+      x * (z * z)
+
+private theorem posPowNat_spec (x : Nat) (y : Pos) :
+    posPowNat x y = x ^ y.toNat := by
+  induction y with
+  | xH => simp [posPowNat, Pos.toNat]
+  | xO y ih =>
+    simp only [posPowNat, ih, Pos.toNat]
+    rw [show 2 * y.toNat = y.toNat + y.toNat by omega, Nat.pow_add]
+  | xI y ih =>
+    simp only [posPowNat, ih, Pos.toNat]
+    rw [show 2 * y.toNat + 1 = y.toNat + y.toNat + 1 by omega,
+      Nat.pow_succ, Nat.pow_add]
+    ac_rfl
+
+/-- `IEEE754_extra.pos_pow`: Russian-peasant exponentiation of positives,
+    following the source recursion on the binary exponent. -/
+def pos_pow (x y : Pos) : Pos := Pos.ofNat2 (posPowNat x.toNat y)
 
 /-- `IEEE754_extra.pos_pow_spec`. -/
 theorem pos_pow_spec (x y : Pos) : (pos_pow x y).toNat = x.toNat ^ y.toNat := by
-  exact Pos.toNat_ofNat2 _ (Nat.pow_pos (Pos.toNat_pos x))
+  unfold pos_pow
+  rw [Pos.toNat_ofNat2 _ (by
+    rw [posPowNat_spec]
+    exact Nat.pow_pos (Pos.toNat_pos x)), posPowNat_spec]
 
 /-- Coq stdlib `Z.log2` (`0` on non-positive arguments). -/
 def Zlog2 (n : Int) : Int := if n ≤ 0 then 0 else (Nat.log2 n.toNat : Int)
@@ -699,14 +725,17 @@ end BinaryFloat
 
 /-! ## Validation
 
-  `Bparse` is the only genuinely new *computation* in this file (everything else
-  is either a projection or an integer identity), and it exercises the
+  The first guard exercises `pos_pow` at an exponent whose numeric value is far
+  too large for value-linear recursion.  `Bparse` then exercises the
   `SFdiv`/`binary_round` pipeline of `LCC/Flocq/Round.lean`.  The expected bit
   patterns below are x86-64 hardware doubles (`(0.1 : Float).toBits`, …); a
   failing `#guard` fails elaboration, so these run on every build.
   More kernel tests live in `LCC/Flocq/Tests.lean`. -/
 
 section Validation
+
+-- The exponent is 2^60, but its binary representation has only 61 constructors.
+#guard pos_pow .xH (Pos.shiftl_nat .xH 60) = .xH
 
 private def bparse64 (m : Nat) (e : Int) : BitVec 64 :=
   bits_of_b64 (BinaryFloat.Bparse (prec := 53) (emax := 1024)

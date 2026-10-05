@@ -1703,3 +1703,21 @@ IN FLIGHT (this session; do not edit): `Lib/Positive.lean` (csimp Pos.ofNat →
 binary), `Backend/{IRC,Regalloc}.lean` (iteration-order fidelity),
 `Backend/Cminorgen.lean` + `Cminorgenproof.lean` (sort-order fidelity),
 `tests/c` extension with larger programs.
+
+### Continuation checkpoint 101 (2026-10-05)
+
+The first rolling parity batch lands six disjoint source-faithful slices.
+`I32` and `I64` now expose CompCert's executable `is_false`, `is_true`, and
+`notbool` family with both logical bridge theorems.  Flocq's digit layer now
+proves nonoverlapping same-sign remainder/quotient distribution and
+`Zdigit_plus`; only the three slice-recombination declarations remain in that
+source group.  The computable rounding layer proves sign preservation through
+overflow, fitting, auxiliary rounding, exact rounding, and normalization.
+`IEEE754_extra.pos_pow` now uses source-shaped logarithmic binary
+exponentiation while preserving its specification theorem, and the reals
+layer includes the upstream integer-exponent `Float32'.int_round_odd_plus_int`
+surface.  Driver configuration validation now reports `pic_supported` before
+`response_file_style`, matching OCaml binding order.  Every owned file passes
+strict warning-as-error compilation; focused builds reported green except for
+one cache-churn retry to be covered by the serialized aggregate verification.
+The concurrent allocator/frontend/corpus files remain untouched.

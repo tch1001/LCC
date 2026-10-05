@@ -571,6 +571,16 @@ def cmpu : Comparison → Int32 → Int32 → Bool
   | .Cgt, x, y => ltu y x
   | .Cge, x, y => !(ltu x y)
 
+/-- `Int.is_false`: an integer is logically false exactly when it is zero. -/
+def is_false (x : Int32) : Prop := x = zero
+
+/-- `Int.is_true`: an integer is logically true exactly when it is nonzero. -/
+def is_true (x : Int32) : Prop := x ≠ zero
+
+/-- `Int.notbool`: boolean negation on the zero/nonzero interpretation of an
+    integer, with a canonical zero-or-one result. -/
+def notbool (x : Int32) : Int32 := if eq x zero then one else zero
+
 /-! ### Properties of the coercions between `Int` and `Int32`
   Integers.v section "Properties of the coercions between [Z] and [int]". -/
 
@@ -2644,6 +2654,19 @@ theorem translate_cmp (c : Comparison) (x y d : Int32)
     simp only [cmp, translate_eq, translate_lt x y d hx hy,
       translate_lt y x d hy hx]
 
+/-- `Int.notbool_isfalse_istrue`: negating logical false produces logical
+    true. -/
+theorem notbool_isfalse_istrue (x : Int32) (h : is_false x) :
+    is_true (notbool x) := by
+  subst x
+  simpa [is_true, notbool, eq_true] using one_not_zero
+
+/-- `Int.notbool_istrue_isfalse`: negating logical true produces logical
+    false. -/
+theorem notbool_istrue_isfalse (x : Int32) (h : is_true x) :
+    is_false (notbool x) := by
+  simp [is_false, notbool, eq_false x zero h]
+
 /-- Signed value of a subtraction: exact, wrapped up, or wrapped down
     (private; Coq reasons with `eqm` instead). -/
 private theorem signed_sub_cases (x y : Int32) :
@@ -2779,6 +2802,16 @@ def cmpu : Comparison → Int64 → Int64 → Bool
   | .Cle, x, y => !(ltu y x)
   | .Cgt, x, y => ltu y x
   | .Cge, x, y => !(ltu x y)
+
+/-- `Int64.is_false`: an integer is logically false exactly when it is zero. -/
+def is_false (x : Int64) : Prop := x = zero
+
+/-- `Int64.is_true`: an integer is logically true exactly when it is nonzero. -/
+def is_true (x : Int64) : Prop := x ≠ zero
+
+/-- `Int64.notbool`: boolean negation on the zero/nonzero interpretation of an
+    integer, with a canonical zero-or-one result. -/
+def notbool (x : Int64) : Int64 := if eq x zero then one else zero
 
 /-- `Int64.neg`. -/
 def neg (x : Int64) : Int64 := -x
@@ -3183,6 +3216,19 @@ theorem translate_cmpu (c : Comparison) (x y d : Int64)
   cases c <;>
     simp only [cmpu, translate_eq, translate_ltu x y d hx hy,
       translate_ltu y x d hy hx]
+
+/-- `Int64.notbool_isfalse_istrue`: negating logical false produces logical
+    true. -/
+theorem notbool_isfalse_istrue (x : Int64) (h : is_false x) :
+    is_true (notbool x) := by
+  subst x
+  simpa [is_true, notbool, eq_true] using one_not_zero
+
+/-- `Int64.notbool_istrue_isfalse`: negating logical true produces logical
+    false. -/
+theorem notbool_istrue_isfalse (x : Int64) (h : is_true x) :
+    is_false (notbool x) := by
+  simp [is_false, notbool, eq_false x zero h]
 
 /-! ### Main algebraic laws (functor-instantiated in CompCert) -/
 

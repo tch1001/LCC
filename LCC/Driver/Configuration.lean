@@ -221,8 +221,8 @@ def fromTable (iniFileName iniDir : String) (table : Readconfig.Table) :
   let hasRuntimeLib ← getBoolConfig table "has_runtime_lib"
   let hasStandardHeaders ← getBoolConfig table "has_standard_headers"
   let asmSupportsCfi ← getBoolConfig table "asm_supports_cfi"
-  let responseFileStyle ← parseResponseStyle table
   let picSupported ← getBoolConfig table "pic_supported"
+  let responseFileStyle ← parseResponseStyle table
   let stdlibPath ←
     if hasRuntimeLib then
       absolutePath iniDir <$> getConfigString table "stdlib_path"
@@ -278,5 +278,28 @@ def elf_target : Bool := defaultConfig.elfTarget
 #guard directoryOf "/tmp/compcert.ini" = "/tmp"
 #guard directoryOf "compcert.ini" = "."
 #guard directoryOf "/tmp/" = "/"
+
+-- Top-level OCaml bindings fail in source order: `pic_supported` is read
+-- before `response_file_style`.
+#guard
+  match fromTable "compcert.ini" "." {
+      bindings :=
+        [ ("prepro", ["cc"])
+        , ("asm", ["as"])
+        , ("linker", ["ld"])
+        , ("arch", ["x86"])
+        , ("model", ["64"])
+        , ("abi", ["standard"])
+        , ("endianness", ["little"])
+        , ("system", ["linux"])
+        , ("has_runtime_lib", ["false"])
+        , ("has_standard_headers", ["true"])
+        , ("asm_supports_cfi", ["true"])
+        , ("pic_supported", ["invalid"])
+        , ("response_file_style", ["invalid"]) ] } with
+  | .error error =>
+      error.detail ==
+        "invalid value `invalid` for configuration option `pic_supported`"
+  | .ok _ => false
 
 end LCC.Configuration

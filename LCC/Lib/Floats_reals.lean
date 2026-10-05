@@ -1092,6 +1092,17 @@ theorem int_round_odd_plus (p : Nat) (n : Int) :
     rw [tb, E i hi]
     simp [hi.le]
 
+/-- Source-faithful integer-exponent form of Floats.v `Float32.int_round_odd_plus`
+    (Floats.v:1288).  The existing theorem above is the convenient natural-exponent
+    specialization; Coq quantifies `p : Z` and assumes `0 <= p`. -/
+theorem int_round_odd_plus_int (p n : Int) (hp : 0 ≤ p) :
+    int_round_odd n p =
+      Int.land
+        (Int.lor n
+          (Int.land n ((2 : Int) ^ p.toNat - 1) + ((2 : Int) ^ p.toNat - 1)))
+        (-((2 : Int) ^ p.toNat)) := by
+  simpa [Int.toNat_of_nonneg hp] using int_round_odd_plus p.toNat n
+
 /-- Floats.v `Float32.of_long_round_odd` (Floats.v:1329). -/
 theorem of_long_round_odd (n : Int) (conv_nan : Float → { x : Float32' // x.is_nan = true })
     (h : 2 ^ 36 ≤ |n| ∧ |n| < 2 ^ 64) :

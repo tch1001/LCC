@@ -30,10 +30,8 @@
 
   Deliberate drops (not ported; `grep` over flocq/{Core,Calc,IEEE754} shows
   `Zdigit`, `Zscale`, `Zslice` are never used outside Core/Digits.v itself):
-  `ZOmod_plus_pow_digit`, `ZOdiv_plus_pow_digit`, `Zdigit_plus`, and the
-  three slice-recombination lemmas proved from them (`Zslice_slice`,
-  `Zslice_div_pow_scale`, `Zplus_slice`).  Port with the Calc wave if a
-  proof there turns out to want them.
+  the three slice-recombination lemmas (`Zslice_slice`,
+  `Zslice_div_pow_scale`, `Zplus_slice`).
 -/
 
 import LCC.Flocq.Reals.Zaux
@@ -346,6 +344,202 @@ theorem Zdigit_ext (beta : Radix) (n1 n2 : Int)
     _ = n2.tmod (Zpower beta.val e) := by
       simpa [hecast] using hs2
     _ = n2 := hrem2
+
+/-! ## Addition without digit overlap — Coq `Digits.v` -/
+
+/-- Coq `Digits.ZOmod_plus_pow_digit`: when `u` and `v` have the same sign
+    and no nonzero digits overlap below rank `n`, truncated remainder modulo
+    `beta^n` distributes over their sum. -/
+theorem ZOmod_plus_pow_digit (beta : Radix) (u v n : Int) (huv : 0 ≤ u * v)
+    (hd : ∀ k : Int, 0 ≤ k ∧ k < n →
+      Zdigit beta u k = 0 ∨ Zdigit beta v k = 0) :
+    (u + v).tmod (Zpower beta.val n) =
+      u.tmod (Zpower beta.val n) + v.tmod (Zpower beta.val n) := by
+  rcases lt_or_ge n 0 with hn | hn
+  · rw [Zpower_of_neg _ hn, Int.tmod_zero, Int.tmod_zero, Int.tmod_zero]
+  have hbeta : 0 < beta.val := lt_of_lt_of_le (by norm_num) beta.prop
+  have hdigit_abs_lt : ∀ a k : Int, |Zdigit beta a k| < beta.val := by
+    intro a k
+    unfold Zdigit
+    have hmod := Int.natAbs_tmod (a.tdiv (Zpower beta.val k)) beta.val
+    have hlt : (a.tdiv (Zpower beta.val k)).natAbs % beta.val.natAbs <
+        beta.val.natAbs := Nat.mod_lt _ (by omega)
+    rw [abs_eq_natAbs']
+    omega
+  have hsum : ∀ p : Nat, (p : Int) ≤ n →
+      |Zsum_digit beta (Zdigit beta u) p +
+          Zsum_digit beta (Zdigit beta v) p| <
+        Zpower beta.val (p : Int) := by
+    intro p
+    induction p with
+    | zero =>
+        intro _
+        simp [Zsum_digit, Zpower_of_nonneg]
+    | succ p ih =>
+        intro hpn
+        have hp0 : (0 : Int) ≤ p := by omega
+        have hppow : 0 ≤ Zpower beta.val (p : Int) := Zpower_ge_0 beta (p : Int)
+        have hdisj := hd (p : Int) (by omega)
+        have hdsum :
+            |Zdigit beta u (p : Int) + Zdigit beta v (p : Int)| ≤ beta.val - 1 := by
+          rcases hdisj with hu0 | hv0
+          · rw [hu0, zero_add]
+            have := hdigit_abs_lt v (p : Int)
+            omega
+          · rw [hv0, add_zero]
+            have := hdigit_abs_lt u (p : Int)
+            omega
+        have hrearr :
+            Zsum_digit beta (Zdigit beta u) (p + 1) +
+                Zsum_digit beta (Zdigit beta v) (p + 1) =
+              (Zsum_digit beta (Zdigit beta u) p +
+                  Zsum_digit beta (Zdigit beta v) p) +
+                (Zdigit beta u (p : Int) + Zdigit beta v (p : Int)) *
+                  Zpower beta.val (p : Int) := by
+          simp only [Zsum_digit]
+          ring
+        have hstep : Zpower beta.val ((p + 1 : Nat) : Int) =
+            Zpower beta.val (p : Int) * beta.val := by
+          rw [show ((p + 1 : Nat) : Int) = (p : Int) + 1 by omega,
+            Zpower_plus beta.val (p : Int) 1 hp0 zero_le_one, Zpower_1]
+        rw [hrearr]
+        calc
+          |(Zsum_digit beta (Zdigit beta u) p +
+                Zsum_digit beta (Zdigit beta v) p) +
+              (Zdigit beta u (p : Int) + Zdigit beta v (p : Int)) *
+                Zpower beta.val (p : Int)| ≤
+              |Zsum_digit beta (Zdigit beta u) p +
+                Zsum_digit beta (Zdigit beta v) p| +
+              |(Zdigit beta u (p : Int) + Zdigit beta v (p : Int)) *
+                Zpower beta.val (p : Int)| := abs_add_le _ _
+          _ = |Zsum_digit beta (Zdigit beta u) p +
+                Zsum_digit beta (Zdigit beta v) p| +
+              |Zdigit beta u (p : Int) + Zdigit beta v (p : Int)| *
+                Zpower beta.val (p : Int) := by
+                  rw [abs_mul, abs_of_nonneg hppow]
+          _ < Zpower beta.val (p : Int) +
+              (beta.val - 1) * Zpower beta.val (p : Int) :=
+                add_lt_add_of_lt_of_le (ih (by omega))
+                  (mul_le_mul_of_nonneg_right hdsum hppow)
+          _ = Zpower beta.val ((p + 1 : Nat) : Int) := by
+                rw [hstep]
+                ring
+  have hncast : (n.toNat : Int) = n := by omega
+  have hrem :
+      |u.tmod (Zpower beta.val n) + v.tmod (Zpower beta.val n)| <
+        Zpower beta.val n := by
+    have h := hsum n.toNat (by omega)
+    rw [Zsum_digit_digit, Zsum_digit_digit, hncast] at h
+    exact h
+  have add_tmod_of_nonneg : ∀ a b : Int, 0 ≤ a → 0 ≤ b →
+      |a.tmod (Zpower beta.val n) + b.tmod (Zpower beta.val n)| <
+          Zpower beta.val n →
+      (a + b).tmod (Zpower beta.val n) =
+        a.tmod (Zpower beta.val n) + b.tmod (Zpower beta.val n) := by
+    intro a b ha hb hab
+    have hta := Int.tmod_eq_emod_of_nonneg ha (b := Zpower beta.val n)
+    have htb := Int.tmod_eq_emod_of_nonneg hb (b := Zpower beta.val n)
+    have hab0 : 0 ≤ a.tmod (Zpower beta.val n) + b.tmod (Zpower beta.val n) :=
+      add_nonneg (Int.tmod_nonneg _ ha) (Int.tmod_nonneg _ hb)
+    rw [abs_of_nonneg hab0] at hab
+    calc
+      (a + b).tmod (Zpower beta.val n) = (a + b) % Zpower beta.val n :=
+        Int.tmod_eq_emod_of_nonneg (add_nonneg ha hb)
+      _ = (a % Zpower beta.val n + b % Zpower beta.val n) %
+          Zpower beta.val n := Int.add_emod a b _
+      _ = a % Zpower beta.val n + b % Zpower beta.val n := by
+        rw [Int.emod_eq_of_lt (by simpa [← hta, ← htb] using hab0)
+          (by simpa [← hta, ← htb] using hab)]
+      _ = a.tmod (Zpower beta.val n) + b.tmod (Zpower beta.val n) := by
+        rw [hta, htb]
+  rcases lt_or_ge u 0 with hu | hu
+  · have hv : v ≤ 0 := by
+      by_contra hv
+      exact (not_lt_of_ge huv) (mul_neg_of_neg_of_pos hu (lt_of_not_ge hv))
+    have hneg :
+        |(-u).tmod (Zpower beta.val n) + (-v).tmod (Zpower beta.val n)| <
+          Zpower beta.val n := by
+      rw [Int.neg_tmod, Int.neg_tmod, ← neg_add, abs_neg]
+      exact hrem
+    have h := add_tmod_of_nonneg (-u) (-v) (by omega) (by omega) hneg
+    rw [show -u + -v = -(u + v) by ring,
+      Int.neg_tmod, Int.neg_tmod, Int.neg_tmod] at h
+    omega
+  · rcases eq_or_lt_of_le hu with rfl | hu
+    · simp
+    · have hv : 0 ≤ v := by
+        by_contra hv
+        exact (not_lt_of_ge huv) (mul_neg_of_pos_of_neg hu (lt_of_not_ge hv))
+      exact add_tmod_of_nonneg u v hu.le hv hrem
+
+/-- Coq `Digits.ZOdiv_plus_pow_digit`: under the same no-overlap hypotheses,
+    truncated quotient by `beta^n` distributes over addition. -/
+theorem ZOdiv_plus_pow_digit (beta : Radix) (u v n : Int) (huv : 0 ≤ u * v)
+    (hd : ∀ k : Int, 0 ≤ k ∧ k < n →
+      Zdigit beta u k = 0 ∨ Zdigit beta v k = 0) :
+    (u + v).tdiv (Zpower beta.val n) =
+      u.tdiv (Zpower beta.val n) + v.tdiv (Zpower beta.val n) := by
+  rcases lt_or_ge n 0 with hn | hn
+  · simp [Zpower_of_neg _ hn]
+  have hp : 0 < Zpower beta.val n := Zpower_gt_0 beta n hn
+  have hmod := ZOmod_plus_pow_digit beta u v n huv hd
+  apply Int.eq_of_mul_eq_mul_right hp.ne'
+  calc
+    (u + v).tdiv (Zpower beta.val n) * Zpower beta.val n =
+        (u + v) - (u + v).tmod (Zpower beta.val n) :=
+      Int.tdiv_mul_self _ _
+    _ = (u - u.tmod (Zpower beta.val n)) +
+        (v - v.tmod (Zpower beta.val n)) := by rw [hmod]; ring
+    _ = u.tdiv (Zpower beta.val n) * Zpower beta.val n +
+        v.tdiv (Zpower beta.val n) * Zpower beta.val n := by
+      rw [Int.tdiv_mul_self, Int.tdiv_mul_self]
+    _ = (u.tdiv (Zpower beta.val n) + v.tdiv (Zpower beta.val n)) *
+        Zpower beta.val n := by ring
+
+/-- Coq `Digits.Zdigit_plus`: same-sign integers whose nonnegative-rank
+    nonzero digits never overlap add digitwise, without carries. -/
+theorem Zdigit_plus (beta : Radix) (u v : Int) (huv : 0 ≤ u * v)
+    (hd : ∀ k : Int, 0 ≤ k →
+      Zdigit beta u k = 0 ∨ Zdigit beta v k = 0) (k : Int) :
+    Zdigit beta (u + v) k = Zdigit beta u k + Zdigit beta v k := by
+  rcases lt_or_ge k 0 with hk | hk
+  · rw [Zdigit_lt beta _ k hk, Zdigit_lt beta u k hk,
+      Zdigit_lt beta v k hk, zero_add]
+  unfold Zdigit
+  rw [ZOdiv_plus_pow_digit beta u v k huv (by
+    intro j hj
+    exact hd j hj.1)]
+  let p := Zpower beta.val k
+  have hp0 : 0 ≤ p := Zpower_ge_0 beta k
+  have hqsign : 0 ≤ (u.tdiv p) * (v.tdiv p) := by
+    rcases lt_or_ge u 0 with hu | hu
+    · have hv : v ≤ 0 := by
+        by_contra hv
+        exact (not_lt_of_ge huv) (mul_neg_of_neg_of_pos hu (lt_of_not_ge hv))
+      have hqu : u.tdiv p ≤ 0 := by
+        have h := Int.tdiv_nonneg (a := -u) (b := p) (by omega) hp0
+        rw [Int.neg_tdiv] at h
+        omega
+      have hqv : v.tdiv p ≤ 0 := by
+        have h := Int.tdiv_nonneg (a := -v) (b := p) (by omega) hp0
+        rw [Int.neg_tdiv] at h
+        omega
+      exact mul_nonneg_of_nonpos_of_nonpos hqu hqv
+    · rcases eq_or_lt_of_le hu with rfl | hu
+      · simp
+      · have hv : 0 ≤ v := by
+          by_contra hv
+          exact (not_lt_of_ge huv) (mul_neg_of_pos_of_neg hu (lt_of_not_ge hv))
+        exact mul_nonneg (Int.tdiv_nonneg hu.le hp0) (Int.tdiv_nonneg hv hp0)
+  have hqdigits : ∀ j : Int, 0 ≤ j ∧ j < 1 →
+      Zdigit beta (u.tdiv p) j = 0 ∨ Zdigit beta (v.tdiv p) j = 0 := by
+    intro j hj
+    dsimp [p]
+    rw [Zdigit_div_pow beta u j k hj.1 hk,
+      Zdigit_div_pow beta v j k hj.1 hk]
+    exact hd (j + k) (by omega)
+  simpa only [Zpower_1] using
+    ZOmod_plus_pow_digit beta (u.tdiv p) (v.tdiv p) 1 hqsign hqdigits
 
 /-! ## Shifts — Coq `Digits.v` `Zscale` -/
 
