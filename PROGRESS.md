@@ -1803,3 +1803,14 @@ ordinary validation errors, and the `-Wwrong-ais-parameter` and
 A focused replay guard checks error/warning counts, ordering, and warning-key
 rendering. Strict compilation and the 55-job focused C2C build pass; DWARF
 bookkeeping remains the only documented C2C side-effect boundary.
+
+### Continuation checkpoint 108 (2026-10-05)
+
+The shared AST printer now reproduces OCaml `%S` escaping over UTF-8 bytes for
+external-function names and debug atoms, including named control escapes and
+three-digit decimal escapes. Builtin stack/global pointer offsets now follow
+the extracted `Ptrofs.int` through `camlint_of_coqint` behavior and print their
+signed low 32 bits instead of interpreting the full target pointer width.
+Focused guards exercise control and non-ASCII escaping, atom propagation,
+signed integer widths, offset truncation, and nested builtin arguments and
+results. Strict compilation and the 46-job focused build pass.
