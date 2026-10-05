@@ -185,6 +185,40 @@ def parser_state_number : Parser.state → Nat
   | .Ninit state =>
       if state.val < 255 then 665 - state.val else 664 - state.val
 
+private def terminalSourceTexts : List String :=
+  ["+=", "_Alignas", "__alignof__", "&", "&&", "&=", "__asm", "__attribute",
+   "auto", "!", "|", "||", "break", "__builtin_offsetof", "__builtin_va_arg",
+   "case", "char", ":", ",", "const", "constant", "continue", "--", "default",
+   "/=", "do", ".", "double", "...", "else", "enum", "end of input", "=", "==",
+   "extern", "float", "_Float16", "for", "_Generic", ">=", "goto", ">", "^", "if",
+   "++", "inline", "int", "{", "[", "<<", "<<=", "<=", "long", "(", "<", "-",
+   "%=", "*=", "!=", "_Noreturn", "|=", "identifier", "__packed__", "%", "+",
+   "#pragma", "->", "?", "}", "]", "register", "restrict", "return", ">>", ">>=",
+   ")", ";", "short", "signed", "sizeof", "/", "*", "static", "_Static_assert",
+   "string literal", "struct", "-=", "switch", "~", "typedef", "typedef name", "_Bool",
+   "union", "unsigned", "identifier", "void", "volatile", "while", "^="]
+
+/-- Source-oriented names of the terminals for which the failing verified
+    parser state has an immediate shift or reduce action.  This is exact state
+    context from the generated LR table; it does not attempt to reconstruct
+    the unavailable semantic stack. -/
+def parser_state_lookaheads (state : Parser.state) : List String :=
+  match Parser.automaton.action_table state with
+  | .Default_reduce_act _ => []
+  | .Lookahead_act action =>
+      (List.range 99).filterMap fun index =>
+        let terminal := Parser.terminalSurj index
+        match action terminal with
+        | .Fail_act => none
+        | .Shift_act _ _ | .Reduce_act _ =>
+            terminalSourceTexts[Parser.terminalInj terminal]?
+
+private def parserStateContext (state : Parser.state) : String :=
+  match parser_state_lookaheads state with
+  | [] => ""
+  | lookaheads =>
+      "Immediate parser actions exist for: " ++ String.intercalate ", " lookaheads ++ ".\n"
+
 private def parserFailureReport (filename : String) (text : Option String)
     (state : Parser.state) (tok : token) : String :=
   let (actualFilename, line, column) :=
@@ -196,6 +230,7 @@ private def parserFailureReport (filename : String) (text : Option String)
       tokens := .One (tokenSourceText tok)
       state := some (parser_state_number state)
       explanation := s!"Verified parser rejected lookahead token {Lexer.tokenToString tok}.\n" ++
+        parserStateContext state ++
         "Parser-stack fragments and the token byte span are unavailable in ParseResult." }
 
 private def parseTokensCore (filename : String) (text : Option String)
@@ -305,6 +340,9 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard parser_state_number (.Ninit (Parser.nis 254)) = 411
 #guard parser_state_number (.Ninit (Parser.nis 255)) = 409
 #guard parser_state_number (.Ninit (Parser.nis 663)) = 1
+#guard (parser_state_lookaheads (.Init .Init'0)).contains "int"
+#guard (parser_state_lookaheads (.Init .Init'0)).contains "end of input"
+#guard !(parser_state_lookaheads (.Init .Init'0)).contains "return"
 #guard (parse_string_with_fuel 50 "t.i" "int x;").isOk
 #guard (parse_string "t.i" "int x;").isOk
 #guard match parse_string "bad.c" "int x = ;" with
@@ -315,6 +353,8 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard match parse_tokens_with_source "bad.c" "return" [.RETURN { filename := "bad.c", lineno := 1 }, .EOF ()] 50 with
   | .error message => message.contains "bad.c:1: syntax error before 'return'" &&
       message.contains "lookahead token RETURN" && message.contains "Parser state: 0" &&
+      message.contains "Immediate parser actions exist for:" && message.contains "int" &&
+      !message.contains "Immediate parser actions exist for: return" &&
       !message.contains "internal error while parsing"
   | .ok _ => false
 #guard match parse_tokens_with_source "bad.c" "int x"

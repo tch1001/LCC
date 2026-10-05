@@ -6,9 +6,10 @@
   `LCC/Driver/Driver.lean`:
 
   * `compile_csyntax` is `Driver.compile_c_ast` minus its front end: the
-    verified `Compiler.transf_c_program`, then the x86 pseudo-instruction
-    expander `Asmexpand.expand_program`, then the ELF assembly printer
-    `PrintAsm.print_program`.  It is pure (`Except String String`).
+    verified compiler trace, then the x86 pseudo-instruction expander
+    `Asmexpand.expand_program`, then the ELF assembly printer
+    `PrintAsm.print_program`.  It is pure (`Except String String`); the IO
+    layer writes enabled typed trace artifacts before finishing expansion.
   * `runPlan` executes a `Driver.CompilationPlan` — preprocessing, C-to-
     assembly, assembling, linking — over the real filesystem, using
     `Frontend.preprocess`, `Assembler.assemble` and `Linker.linker`.
@@ -23,6 +24,8 @@
   second half.
 -/
 import LCC.Driver.Compiler
+import LCC.Driver.CompilerTraceIO
+import LCC.Driver.FrontendHook
 import LCC.Backend.RTLgenaux
 import LCC.Backend.Selectionaux
 import LCC.Backend.Inliningaux
@@ -183,6 +186,67 @@ def withExpanderAtoms (atoms : Atoms.Table) : Atoms.Table :=
 @[reducible] def freshIdentOracle (atoms : Atoms.Table) : SimplExpr.FreshIdentOracle where
   first_unused_ident _ := Atoms.first_unused_ident atoms
 
+/-- Run CompCert's verified C-to-Asm passes once while retaining every typed
+    extraction-printer hook reached before success or failure. -/
+def compile_csyntaxTrace (p : Csyntax.program) (atoms : Atoms.Table)
+    (opts : Options := {}) (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms) :
+    CompilerTrace.Run Asm.program :=
+  letI : CompilerOptions := Clflags.compilerOptions opts.flags
+  letI : SimplExpr.FreshIdentOracle := freshIdentOracle atoms
+  letI : SelectOp.SymbolRelocationOracle :=
+    ⟨symbolIsRelocatable opts declAtom⟩
+  letI : Selection.IfConversionHeuristic :=
+    Backend.Selectionaux.mkIfConversionHeuristic
+      { option_fifconversion := opts.flags.option_fifconversion
+        option_Obranchless := opts.flags.option_Obranchless }
+  letI : Inlining.InliningOracle :=
+    Inliningaux.mkInliningOracle { flags := opts.flags, atoms := declAtom }
+  letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
+  CompilerTrace.transf_c_program p
+
+/-- Finish a traced verified compiler result with the unverified x86
+    pseudo-instruction expander and assembly renderer. -/
+def finish_csyntax (compiler : Res Asm.program) (atoms : Atoms.Table)
+    (opts : Options := {}) (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms) :
+    Except String String :=
+  letI : CompilerOptions := Clflags.compilerOptions opts.flags
+  letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle atoms
+  match compiler with
+  | .error message => .error (errmsgToString atoms message)
+  | .ok program =>
+      match Asmexpand.expand_program (hooks := {}) program with
+      | .error message => .error (errmsgToString atoms message)
+      | .ok asm =>
+          .ok (PrintAsm.renderProgram
+            (printerConfig (withExpanderAtoms atoms) opts declAtom) asm)
+
+/-- `PrintClight.temp_name`: prepend `$` to registered source names, while an
+    unregistered compiler-generated temporary is exactly `$<positive>`. -/
+def clightTempName (atoms : Atoms.Table) (id : Ident) : String :=
+  match PTree.get id atoms.string_of_atom with
+  | some name => "$" ++ name
+  | none => "$" ++ toString id.toNat
+
+private def clightTempGuard : Ident × Atoms.Table :=
+  Atoms.intern_string {} "source"
+
+#guard clightTempName clightTempGuard.2 clightTempGuard.1 == "$source"
+#guard clightTempName clightTempGuard.2
+  (Atoms.first_unused_ident clightTempGuard.2) == "$2"
+
+/-- Rendering inputs for the typed extraction-printer events of one source
+    file.  The current `PrintClight` adapter has one literal mode for the
+    whole program, so this selects its conservative non-literal form. -/
+def compilerTraceConfig (opts : Options) (sourcename : String)
+    (atoms : Atoms.Table) (declAtom : LCC.C2C.AtomTable) :
+    CompilerTrace.RenderConfig :=
+  { atom := Atoms.extern_atom atoms
+    temp := clightTempName atoms
+    atomIsStatic := LCC.C2C.atom_is_static declAtom
+    clightLiteral := .No_literal
+    clightVersion := .Clight1
+    destinations := CompilerTrace.Destinations.forSource opts.flags sourcename }
+
 /-- CompCert C to x86-64 ELF assembly text.
 
     `Driver.compile_c_ast` in OCaml, minus the front end and minus the file
@@ -199,31 +263,8 @@ def withExpanderAtoms (atoms : Atoms.Table) : Atoms.Table :=
 def compile_csyntax (p : Csyntax.program) (atoms : Atoms.Table)
     (opts : Options := {}) (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms) :
     Except String String :=
-  letI : CompilerOptions := Clflags.compilerOptions opts.flags
-  letI : SimplExpr.FreshIdentOracle := freshIdentOracle atoms
-  letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle atoms
-  letI : SelectOp.SymbolRelocationOracle :=
-    ⟨symbolIsRelocatable opts declAtom⟩
-  -- `Selectionaux.if_conversion_heuristic` reads two `Clflags` refs.
-  letI : Selection.IfConversionHeuristic :=
-    Backend.Selectionaux.mkIfConversionHeuristic
-      { option_fifconversion := opts.flags.option_fifconversion
-        option_Obranchless := opts.flags.option_Obranchless }
-  -- `Inliningaux.should_inline` reads `Clflags` *and* `C2C.decl_atom`
-  -- (`atom_inline`, `atom_is_static`); with the default empty table no
-  -- `static` function is ever inlined, which is the whole of the
-  -- `-finline-functions-called-once` heuristic.
-  letI : Inlining.InliningOracle :=
-    Inliningaux.mkInliningOracle { flags := opts.flags, atoms := declAtom }
-  -- `Selection.get_helpers` must find the same atoms `C2C` gave the fifteen
-  -- `__compcert_i64_*` `EF_runtime` declarations.
-  letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
-  match Compiler.apply_partial (Compiler.transf_c_program p)
-      (Asmexpand.expand_program (hooks := {})) with
-  | .error m => .error (errmsgToString atoms m)
-  | .ok asm =>
-      .ok (PrintAsm.renderProgram
-        (printerConfig (withExpanderAtoms atoms) opts declAtom) asm)
+  finish_csyntax (compile_csyntaxTrace p atoms opts declAtom).outcome
+    atoms opts declAtom
 
 /-! ## IO layer
 
@@ -249,9 +290,7 @@ order.  OCaml's global state is threaded explicitly:
     initial environment holding the compiler builtins, plus the identifier
     counter it consumed. -/
 def initialEnv : Cparser.Env.Initial × Cparser.Env.Gensym :=
-  Id.run (StateT.run
-    (Cparser.Env.set_builtins (m := StateT Cparser.Env.Gensym Id)
-      Cfrontend.C2C.builtins) {})
+  Driver.FrontendHook.initialEnvironment
 
 /-- `Parse.preprocessed_file` followed by `C2C.convertProgram`, in the
     diagnostics monad.
@@ -270,34 +309,15 @@ def initialEnv : Cparser.Env.Initial × Cparser.Env.Gensym :=
     (`some true` / `some false` here). -/
 def frontEnd (flags : Clflags) (sourcename text : String) :
     Cparser.Diagnostics.Diag (LCC.C.program × Csyntax.program × Cfrontend.C2C.State) := do
-  Cparser.Diagnostics.reset
-  -- `Diagnostics.fatal_error_raw` appends `"Fatal error; compilation
-  -- aborted.\n"` to its format string, whose callers all end in a newline.
-  let text ← match Cparser.Parse.check_preprocessed sourcename text with
-    | .ok t => pure t
-    | .error m => Cparser.Diagnostics.fatal_error_raw (m ++ "\n")
-  let ast ← match Cparser.Parse.parse_string sourcename text with
-    | .ok a => pure a
-    | .error m => Cparser.Diagnostics.fatal_error_raw (m ++ "\n")
-  let (init, gensym) := initialEnv
-  let (p, _) ← StateT.run (Cparser.Elab.elab_file ast)
-    { gensym := gensym, initial := init }
-  Cparser.Diagnostics.check_errors
-  let p ← Cparser.Parse.transform_program true
-    (some flags.option_funstructured_switch)
-    flags.option_fstruct_passing flags.option_fpacked_structs p
-  Cparser.Diagnostics.check_errors
-  let (csyntax, st) ← StateT.run
-    (Cfrontend.C2C.convertProgram init Cfrontend.C2C.process_pragma p)
-    { flags := flags }
-  pure (p, csyntax, st)
+  let translation ← Driver.FrontendHook.translate flags sourcename text
+  pure (translation.cAst, translation.csyntax, translation.c2cState)
 
 /-- The exception message `parse_c_file` throws after printing the
     diagnostics of a failed compilation.  `LCCMain` turns it into exit
     status 2, which is what `Driver.ml` returns when `Diagnostics.Abort`
     escapes.  The diagnostics themselves are already on stderr, so the
     driver must not print this text. -/
-def frontEndErrorMessage : String := "lcc: front-end errors (already reported)"
+def frontEndErrorMessage : String := Driver.FrontendHook.frontEndErrorMessage
 
 /-- The front end proper: everything CompCert does between the
     preprocessor output and `Compiler.transf_c_program`.
@@ -307,56 +327,58 @@ def frontEndErrorMessage : String := "lcc: front-end errors (already reported)"
     (see `LCC/Cfrontend/Atoms.lean`). -/
 structure FrontEnd : Type where
   /-- `Parse.preprocessed_file` ∘ `C2C.convertProgram`: preprocessed
-      source text to CompCert C, the `Camlcoq` atom table and the
-      `C2C.decl_atom` attribute table the assembly printer reads. -/
+      source text to a complete retained translation, including Elab and C2C
+      debug state plus the atom tables read by the backend. -/
   parse : (opts : Options) → (sourcename : String) → (text : String) →
-    IO (Csyntax.program × Atoms.Table × LCC.C2C.AtomTable)
+    IO Driver.FrontendHook.Translation
 
-/-- `-dparse` / `-dc`: the two dumps `Driver.compile_c_file` arms with
-    `set_dest` that this build can produce cheaply.  `-dclight`, `-dcminor`,
-    `-drtl`, `-dltl`, `-dmach` and `-dalloctrace` go through
-    `Compiler.CompilerPrinters`, whose Lean signature is
-    `program → Unit` (a pure, effect-free hook); wiring them needs an
-    `IO`-carrying printer class and is left for later. -/
+/-- `-dparse` / `-dc`: the two frontend dumps `Driver.compile_c_file` arms
+    with `set_dest`.  Backend typed dumps are written separately from the
+    single `CompilerTrace` run; `-dalloctrace` remains unsupported. -/
 def writeDumps (opts : Options) (sourcename : String)
-    (cAst : LCC.C.program) (csyntax : Csyntax.program) (atoms : Atoms.Table) :
-    IO Unit := do
+    (cAst : LCC.C.program) (csyntax : Csyntax.program) (atoms : Atoms.Table)
+    (declAtom : LCC.C2C.AtomTable) : IO Unit := do
   if opts.flags.option_dparse then
     IO.FS.writeFile
       ⟨Driveraux.output_filename opts.flags false sourcename ".parsed.c"⟩
       (Cparser.Cprint.print_if cAst)
   if opts.flags.option_dcmedium then
+    -- `cfrontend/PrintCsyntax.ml` reads two `C2C` oracles: `atom_is_static`
+    -- (the `static`/`extern` linkage of the forward declarations) and
+    -- `atom_literal` (whether a `Gvar` initializer is printed as a quoted
+    -- string).  With the structure defaults the dump declared every
+    -- `static` as `extern` and printed every string literal as a list of
+    -- `.byte`-style integers.  `String_literal` alone selects the quoted
+    -- form; OCaml compares `= C2C.String_literal`, so a wide string keeps
+    -- the composite-initializer form.
+    let config : PrintCsyntax.PrintConfig :=
+      { atom := Atoms.extern_atom atoms
+        atom_is_static := LCC.C2C.atom_is_static declAtom
+        atom_literal := fun id =>
+          match Cfrontend.C2C.atom_literal declAtom id with
+          | .String_literal => .String_literal
+          | _ => .No_literal }
     IO.FS.writeFile
       ⟨Driveraux.output_filename opts.flags false sourcename ".compcert.c"⟩
-      (PrintCsyntax.print_program (Atoms.extern_atom atoms) csyntax)
+      (PrintCsyntax.print_program_with config csyntax)
 
 /-- `Frontend.parse_c_file`: run `frontEnd` over the preprocessed text,
     print every diagnostic it produced on stderr (CompCert prints them as
-    they are emitted; they are buffered here), and either return the
-    CompCert C program with its atom table or fail.
+    they are emitted; they are buffered here), and either return the complete
+    retained frontend translation or fail.
 
     `Driver.ml` lets `Diagnostics.Abort` escape to `main`, which exits with
     status 2; here the abort becomes `frontEndErrorMessage`, which
     `LCCMain` maps to the same status after `runPlan`'s `finally` has
     removed the temporaries. -/
 def parse_c_file (opts : Options) (sourcename : String) (text : String) :
-    IO (Csyntax.program × Atoms.Table × LCC.C2C.AtomTable) := do
-  let result := Cparser.Diagnostics.Diag.run (frontEnd opts.flags sourcename text)
-    { opts.diagnostics with messages := #[] }
-  let stderr ← IO.getStderr
-  for message in Cparser.Diagnostics.Diag.renderedMessages result do
-    stderr.putStrLn message
-  match result with
-  | .error abort => do
-      -- `Driver.ml`: `| Abort -> error_summary (); exit 2`.  `check_errors`
-      -- has already recorded its own summary and reset the counter, so this
-      -- only fires for `fatal_error`/`fatal_error_raw`.
-      if abort.state.num_errors > 0 then
-        stderr.putStrLn (Cparser.Diagnostics.summary_line abort.state.num_errors)
-      throw (IO.userError frontEndErrorMessage)
-  | .ok ((cAst, csyntax, st), _) => do
-      writeDumps opts sourcename cAst csyntax st.atoms
-      pure (csyntax, st.atoms, st.decl_atom)
+    IO Driver.FrontendHook.Translation :=
+  Driver.FrontendHook.parseTranslationWith
+    (fun _ source translation =>
+      writeDumps opts source translation.cAst translation.csyntax
+        translation.c2cState.atoms translation.c2cState.decl_atom)
+    { flags := opts.flags, diagnostics := opts.diagnostics }
+    sourcename text
 
 /-- The default front end. -/
 def defaultFrontEnd : FrontEnd := { parse := parse_c_file }
@@ -404,17 +426,63 @@ def Session.cleanup (s : Session) : IO Unit := do
 def emitAssembly (path text : String) : IO Unit :=
   if path == "-" then IO.print text else IO.FS.writeFile ⟨path⟩ text
 
+private def dumpDestinationText (destination : CompilerTraceIO.Destination) : String :=
+  s!"{CompilerTraceIO.stageName destination.stage}='{destination.filename}'"
+
+private def dumpDestinationsText (destinations : List CompilerTraceIO.Destination) : String :=
+  String.intercalate ", " (destinations.map dumpDestinationText)
+
+/-- Render the complete failed dump receipt rather than losing the prefix
+    that reached the filesystem before the error. -/
+def dumpFailureMessage (failure : CompilerTraceIO.Failure) : String :=
+  let written :=
+    if failure.written.isEmpty then "none"
+    else dumpDestinationsText failure.written
+  let unwritten :=
+    if failure.unwritten.isEmpty then "none"
+    else dumpDestinationsText failure.unwritten
+  s!"{failure.error.message}; written: {written}; unwritten: {unwritten}"
+
+#guard dumpFailureMessage
+    { written := [{ stage := .clight, filename := "unit.light.c" }]
+      error := .io { stage := .cminor, filename := "unit.cm" } "permission denied"
+      unwritten :=
+        [{ stage := .cminor, filename := "unit.cm" },
+         { stage := .rtl 0, filename := "unit.rtl.0" }] } ==
+  "cannot write Cminor dump to 'unit.cm': permission denied; " ++
+  "written: Clight='unit.light.c'; " ++
+  "unwritten: Cminor='unit.cm', RTL 0='unit.rtl.0'"
+
+private def removeFailedAssembly (output : String) : IO Unit := do
+  if output != "-" then Driveraux.safe_remove ⟨output⟩
+
 /-- `Driver.compile_c_file`: preprocessed source in, assembly file out. -/
 def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Unit := do
   let text ←
     if preprocessed == "-" then (← IO.getStdin).readToEnd
     else IO.FS.readFile ⟨preprocessed⟩
-  let (program, atoms, declAtom) ← s.frontEnd.parse s.options sourcename text
-  match compile_csyntax program atoms s.options declAtom with
-  | .error message =>
-      if output != "-" then Driveraux.safe_remove ⟨output⟩
-      throw (IO.userError s!"{sourcename}: {message}")
-  | .ok assembly => emitAssembly output assembly
+  let translation ← s.frontEnd.parse s.options sourcename text
+  let program := translation.csyntax
+  let atoms := translation.c2cState.atoms
+  let declAtom := translation.c2cState.decl_atom
+  let trace := compile_csyntaxTrace program atoms s.options declAtom
+  let traced ← CompilerTraceIO.writeRun
+    (compilerTraceConfig s.options sourcename atoms declAtom) trace
+  match traced.dumps with
+  | .error failure => do
+      removeFailedAssembly output
+      let compilerFailure := match traced.compiler with
+        | .ok _ => ""
+        | .error message =>
+            "; compiler also failed: " ++ errmsgToString atoms message
+      throw (IO.userError
+        s!"{sourcename}: {dumpFailureMessage failure}{compilerFailure}")
+  | .ok _ =>
+      match finish_csyntax traced.compiler atoms s.options declAtom with
+      | .error message => do
+          removeFailedAssembly output
+          throw (IO.userError s!"{sourcename}: {message}")
+      | .ok assembly => emitAssembly output assembly
 
 /-- Execute one planned phase. -/
 def runAction (s : Session) : PlanAction → IO Unit

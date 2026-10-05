@@ -39,7 +39,8 @@
     lexer.  Thus the old String API cannot itself expose invalid-byte errors,
     while the byte API reports them as `LexError`.
   - `Cabs.loc` in Lean only carries `filename` and `lineno` (no `byteno`,
-    no `ident`).
+    no `ident`).  The additive `runLocated`/`runBytesLocated` APIs retain
+    exact UTF-8 byte spans separately without changing token payloads.
   - `char_code` is `Nat`, not `int64`: values of `\x` escapes are kept
     unsigned (`\xFFFFFFFFFFFFFFFF` is 2^64-1, where OCaml's `Int64`
     would wrap to -1).
@@ -134,6 +135,30 @@ deriving Repr, DecidableEq
 
 instance : ToString Warning :=
   ⟨fun w => s!"{w.loc.filename}:{w.loc.lineno}: warning: {w.msg} [-W{w.kind}]"⟩
+
+/-- Lean counterpart of the `Lexing.position` fields retained by CompCert's
+    two-token diagnostic buffer.  Offsets are absolute UTF-8 byte offsets. -/
+structure SourcePosition where
+  filename : String
+  line : Nat
+  beginningOfLine : Nat
+  byteOffset : Nat
+deriving Repr, DecidableEq
+
+def SourcePosition.column (position : SourcePosition) : Nat :=
+  position.byteOffset - position.beginningOfLine + 1
+
+/-- Half-open UTF-8 byte span of one emitted pre-token. -/
+structure TokenSpan where
+  start : SourcePosition
+  stop : SourcePosition
+deriving Repr, DecidableEq
+
+/-- Existing public pre-token payload paired with its source span. -/
+structure LocatedPreToken where
+  token : PreToken
+  span : TokenSpan
+deriving Repr, DecidableEq
 
 /-- Lexer state: the part of `Lexing.lexbuf.lex_curr_p` that CompCert
     uses (`pos_fname`, `pos_lnum`), plus the accumulated warnings
@@ -857,6 +882,77 @@ def nextToken (cfg : Config) : Nat → Bool → List Char → M (PreToken × Lis
     | .emit t rest lb => pure (t, rest, lb)
     | .skip rest lb => nextToken cfg fuel lb rest
 
+/-- Position-preserving counterpart of `nextToken`.  It returns the suffix
+    at the token's `lexeme_start_p` plus the logical filename and line there.
+    This is a separate path so the legacy lexer state and `run` evaluator stay
+    unchanged. -/
+def nextTokenLocated (cfg : Config) : Nat → Bool → List Char →
+    M (PreToken × List Char × Bool × List Char × String × Nat)
+  | 0, _, _ => internalError "nextTokenLocated: out of fuel"
+  | fuel + 1, lineBegin, cs => do
+    if lineBegin then
+      let trimmed ← skipLineBegin cs
+      match trimmed with
+      | '#' :: afterHash =>
+        let start ← get
+        match ← hash afterHash with
+        | (some token, rest) =>
+          pure (token, rest, true, afterHash, start.filename, start.lineno)
+        | (none, rest) => nextTokenLocated cfg fuel true rest
+      | _ =>
+        let start ← get
+        match ← initial cfg trimmed with
+        | .emit token rest nextLineBegin =>
+          pure (token, rest, nextLineBegin, trimmed, start.filename, start.lineno)
+        | .skip rest nextLineBegin => nextTokenLocated cfg fuel nextLineBegin rest
+    else
+      let start ← get
+      match ← initial cfg cs with
+      | .emit token rest nextLineBegin =>
+        pure (token, rest, nextLineBegin, cs, start.filename, start.lineno)
+      | .skip rest nextLineBegin => nextTokenLocated cfg fuel nextLineBegin rest
+
+def utf8ByteLength (c : Char) : Nat :=
+  if c.toNat ≤ 0x7F then 1
+  else if c.toNat ≤ 0x7FF then 2
+  else if c.toNat ≤ 0xFFFF then 3
+  else 4
+
+def utf8ByteLengthList (cs : List Char) : Nat :=
+  cs.foldl (fun length c => length + utf8ByteLength c) 0
+
+def beginningOfLineAt (bytes : List UInt8) (byteOffset : Nat) : Nat :=
+  ((bytes.take byteOffset).foldl
+    (fun position byte =>
+      let nextOffset := position.1 + 1
+      (nextOffset, if byte.toNat == 0x0A then nextOffset else position.2))
+    (0, 0)).2
+
+def sourcePositionAt (bytes : List UInt8) (filename : String) (line byteOffset : Nat) :
+    SourcePosition :=
+  { filename, line, beginningOfLine := beginningOfLineAt bytes byteOffset, byteOffset }
+
+/-- Located token loop.  Byte offsets are recovered from source suffixes, so
+    multibyte characters affect columns exactly as in OCaml's byte-oriented
+    `Lexing.position` without enlarging the legacy scanner state. -/
+def tokenizeLocatedLoop (cfg : Config) (bytes : List UInt8) (totalBytes : Nat) :
+    Nat → Bool → List Char → List LocatedPreToken → M (List LocatedPreToken)
+  | 0, _, _, _ => internalError "tokenizeLocatedLoop: out of fuel"
+  | fuel + 1, lineBegin, cs, acc => do
+    let (token, rest, nextLineBegin, startChars, startFile, startLine) ←
+      nextTokenLocated cfg (cs.length + 1) lineBegin cs
+    let stopState ← get
+    let startOffset := totalBytes - utf8ByteLengthList startChars
+    let stopOffset := totalBytes - utf8ByteLengthList rest
+    let located :=
+      { token
+        span :=
+          { start := sourcePositionAt bytes startFile startLine startOffset
+            stop := sourcePositionAt bytes stopState.filename stopState.lineno stopOffset } }
+    match token with
+    | .tok (.EOF ()) => pure (located :: acc).reverse
+    | _ => tokenizeLocatedLoop cfg bytes totalBytes fuel nextLineBegin rest (located :: acc)
+
 /-- Token loop: `nextToken` until `EOF` (included).  Every non-`EOF` token
     consumes at least one character, so `fuel = input length + 1`
     suffices. -/
@@ -877,6 +973,18 @@ def run (cfg : Config) (filename : String) (text : String) :
   let cs := text.toList
   match (tokenizeLoop cfg (cs.length + 1) true cs []).run { filename, lineno := 1 } with
   | .ok (toks, st) => .ok (toks, st.warnings.reverse)
+  | .error e => .error e
+
+/-- Additive source-position-preserving entry point.  Its token projection and
+    warnings are the same as `run`; existing token and public run APIs are
+    unchanged.  Spans are half-open absolute UTF-8 byte ranges. -/
+def runLocated (cfg : Config) (filename : String) (text : String) :
+    Except LexError (List LocatedPreToken × List Warning) :=
+  let cs := text.toList
+  let bytes := text.toUTF8.toList
+  match (tokenizeLocatedLoop cfg bytes bytes.length (cs.length + 1) true cs []).run
+      { filename, lineno := 1 } with
+  | .ok (tokens, st) => .ok (tokens, st.warnings.reverse)
   | .error e => .error e
 
 /-- Main entry point: the token sequence CompCert's `Lexer.mll` produces
@@ -997,6 +1105,14 @@ def runBytes (cfg : Config) (filename : String) (bytes : ByteArray) :
     Except LexError (List PreToken × List Warning) :=
   match decodeUtf8Bytes bytes.toList with
   | .ok text => run cfg filename text
+  | .error e => .error (utf8ErrorToLexError filename e)
+
+/-- Raw-byte counterpart of `runLocated`; decoding remains as strict as
+    `runBytes`, and successful tokens carry exact source-byte spans. -/
+def runBytesLocated (cfg : Config) (filename : String) (bytes : ByteArray) :
+    Except LexError (List LocatedPreToken × List Warning) :=
+  match decodeUtf8Bytes bytes.toList with
+  | .ok text => runLocated cfg filename text
   | .error e => .error (utf8ErrorToLexError filename e)
 
 /-- String-rendering ByteArray counterpart of `tokenize`. -/
@@ -1146,6 +1262,13 @@ private def tk (text : String) : Except LexError (List PreToken) := (run {} "t" 
 
 /-- The warnings of a successful run. -/
 private def warns (text : String) : Except LexError (List Warning) := (run {} "t" text).map (·.2)
+
+private def locatedByteSpans (text : String) : Except LexError (List (Nat × Nat)) :=
+  (runLocated {} "t" text).map fun result =>
+    result.1.map fun located => (located.span.start.byteOffset, located.span.stop.byteOffset)
+
+private def locatedTokens (text : String) : Except LexError (List PreToken × List Warning) :=
+  (runLocated {} "t" text).map fun result => (result.1.map (·.token), result.2)
 
 -- Declarations, keywords, punctuators, identifiers.
 #guard tokenize "t" "int x = 1;" =
@@ -1312,12 +1435,31 @@ private def warns (text : String) : Except LexError (List Warning) := (run {} "t
   .ok [T (.PRAGMA ("once", L 1)), .name "y" { filename := "h", lineno := 3 }, T (.EOF ())]
 #guard warns "a$b" = .ok [{ loc := L 1, kind := "Dollar_in_identifier", msg := "'$' in identifier" }]
 
+-- Located scanning is opt-in: non-ASCII source columns and token ends are
+-- UTF-8 byte based, while the legacy `run` path above remains unchanged.
+#guard locatedByteSpans "\"é\" x" = .ok [(0, 4), (5, 6), (6, 6)]
+#guard match runLocated {} "t" "# 10 \"f\"\n\"é\"" with
+  | .ok (first :: _, _) =>
+      first.span.start ==
+        { filename := "f", line := 10, beginningOfLine := 9, byteOffset := 9 } &&
+      first.span.stop ==
+        { filename := "f", line := 10, beginningOfLine := 9, byteOffset := 13 } &&
+      first.span.start.column == 1 && first.span.stop.column == 5
+  | _ => false
+#guard locatedTokens "a /* x\n */\n#pragma once\n\"é\"" =
+  run {} "t" "a /* x\n */\n#pragma once\n\"é\""
+
 -- Diab configuration: `__extension__` is not ignored (it is an identifier).
 #guard (run { ignoreExtension := false } "t" "__extension__").map (·.1) =
   .ok [.name "__extension__" (L 1), T (.EOF ())]
 
 -- Raw UTF-8 bytes use the same lexer after strict decoding.
 #guard (runBytes {} "t" ([0x22, 0xC3, 0xA9, 0x22] : List UInt8).toByteArray).isOk = true
+#guard match runBytesLocated {} "t"
+    ([0x22, 0xC3, 0xA9, 0x22] : List UInt8).toByteArray with
+  | .ok (first :: _, _) =>
+      first.span.start.byteOffset == 0 && first.span.stop.byteOffset == 4
+  | _ => false
 #guard tokenizeBytes "t" ([0x69, 0x6E, 0x74, 0x20, 0x78, 0x3B] : List UInt8).toByteArray =
   tokenize "t" "int x;"
 #guard runBytes {} "t" ([0xE2, 0x28, 0xA1] : List UInt8).toByteArray =

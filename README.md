@@ -23,15 +23,15 @@ more than 6,000 theorem/lemma declarations, with **zero `sorry`, zero
 custom axioms, zero `native_decide`/`bv_decide`**. The library root and
 executable targets are checked at integration checkpoints; see `PROGRESS.md`
 for the current wave's build state. The compiler-correctness chain and Flocq real-number
-theory are present. The root also exposes the completed pure Export
-serializers, Clight normalizer, and IO-free driver-planning API; this is
-import-level API exposure, not executable `clightgen` integration. The full
+theory are present. The root also exposes the Export serializers, Clight
+normalizer, driver-planning API, and executable frontend/export adapters.
+Both `lcc` and `clightgen` build and have executable smoke tests. The full
 end-to-end port is still in progress. The x86-64 executable path now reaches
 preprocessing, parsing, verified compilation, assembly emission, assembly, and
-linking, and is under corpus testing. Remaining parity work includes threading
-complete debug declaration/scope state through elaboration and C2C, finishing
-the interpreter and OCaml-side-effect audit, and integrating the concurrent
-register-allocation/frontend changes.
+linking, and is under corpus testing. Debug declaration/scope state now passes
+through elaboration, Unblock, and C2C. Remaining parity work includes consuming
+that state in the final assembly/debug path, Cleanup removal-event handoff,
+executable interpreter integration, and large-function compilation performance.
 
 | Lean module | CompCert source | Contents |
 |---|---|---|
@@ -95,6 +95,7 @@ Design notes live in `docs/`; the per-wave engineering notes in
 
 ```sh
 lake build          # toolchain pinned in lean-toolchain (elan fetches it)
+lake build lcc clightgen
 ```
 
 One external dependency: **Mathlib** (tag `v4.32.1`, matching the pinned

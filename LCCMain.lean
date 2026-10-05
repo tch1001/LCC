@@ -17,6 +17,7 @@
 -/
 import LCC.Driver.Pipeline
 import LCC.Driver.PipelineTest
+import LCC.Lib.Responsefile
 
 open LCC
 
@@ -35,12 +36,30 @@ default instead of being fatal. -/
 def commandLine (argv : List String) : List String := "lcc" :: argv
 
 def loadConfiguration (argv : List String) : IO Configuration.Config := do
-  let exeDir ← try pure (← IO.appPath).toString catch _ => pure "."
+  let app ← try IO.appPath catch _ => pure (System.FilePath.mk ".")
+  let exeDir := app.parent.getD (System.FilePath.mk ".") |>.toString
   let cwd ← try pure (← IO.currentDir).toString catch _ => pure "."
   let envConfig ← IO.getEnv "COMPCERT_CONFIG"
-  match ← Configuration.loadLocated (commandLine argv).toArray envConfig cwd exeDir with
-  | .ok config => pure config
-  | .error _ => pure Configuration.defaultConfig
+  let arguments := (commandLine argv).toArray
+  match ← Configuration.locateConfigFile arguments envConfig cwd exeDir with
+  | some filename =>
+      match ← Configuration.loadFile filename with
+      | .ok config => pure config
+      | .error error => throw (IO.userError error.message)
+  | none =>
+      if (Configuration.search_argv "-conf" arguments).isSome ||
+          (Configuration.search_argv "-target" arguments).isSome || envConfig.isSome then
+        throw (IO.userError "cannot find compcert.ini configuration file")
+      else
+        pure Configuration.defaultConfig
+
+/-- Initialize the configuration-backed flags before applying Driver.ml options. -/
+def initialDriverState (config : Configuration.Config) : Driver.State :=
+  { common :=
+      { flags :=
+          { Clflags.defaultFlags with
+            stdlib_path := config.stdlibPath
+            use_standard_headers := config.hasStandardHeaders } } }
 
 /-! ## Backend self-test
 
@@ -86,29 +105,31 @@ def reportError (message : String) : IO UInt32 := do
   pure 1
 
 def runDriver (argv : List String) : IO UInt32 := do
-  let config ← loadConfiguration argv
-  match Driver.parse (commandLine argv) config {} with
-  | .error error => reportError error.message
-  | .ok state =>
-    if state.helpRequested then
-      IO.print (Driver.usage_string config)
-      return 0
-    match state.common.versionRequest with
-    | some toolName =>
-        IO.print (CommonOptions.version_string toolName)
-        return 0
-    | none =>
-    match Driver.compilation_plan state with
+  try
+    let expanded ← Responsefile.expandArgs argv
+    let arguments ← match expanded with
+      | .ok arguments => pure arguments
+      | .error error => throw (IO.userError error.message)
+    let config ← loadConfiguration arguments
+    match Driver.parse (commandLine arguments) config (initialDriverState config) with
     | .error error => reportError error.message
-    | .ok plan =>
-        try
-          Pipeline.runPlan state plan config Pipeline.defaultFrontEnd argv
+    | .ok state =>
+      if state.helpRequested then
+        IO.print (Driver.usage_string config)
+        return 0
+      match state.common.versionRequest with
+      | some toolName =>
+          IO.print (CommonOptions.version_string toolName)
+          return 0
+      | none =>
+      match Driver.compilation_plan state with
+      | .error error => reportError error.message
+      | .ok plan =>
+          Pipeline.runPlan state plan config Pipeline.defaultFrontEnd arguments
           pure 0
-        catch e =>
-          -- The front end has already printed its diagnostics; CompCert's
-          -- `main` exits with status 2 when `Diagnostics.Abort` escapes.
-          if toString e == Pipeline.frontEndErrorMessage then pure 2
-          else reportError (toString e)
+  catch error =>
+    if toString error == Pipeline.frontEndErrorMessage then pure 2
+    else reportError (toString error)
 
 def main (argv : List String) : IO UInt32 := do
   match argv with

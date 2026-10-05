@@ -76,6 +76,13 @@ The proof ends at the pre-expansion `Asm.program`.
 
 ## Integration-state caveat
 
+Post-audit parent validation: the live integration subsequently passed
+`lake build LCC lcc clightgen` (2,119 jobs), strict checks of the executable
+entry point and frontend/pipeline adapters, and renewed checks of all three
+top-level theorem axiom lists. CLI, backend, dump-write failure, and debug
+assembly smoke checks passed against the freshly rebuilt executable. The
+snapshot caveat below describes the earlier audit, not that later validation.
+
 The tree was changing during the audit. The live `Pipeline.lean` trace integration is uncommitted and newer than both the cached `Pipeline.olean` and `.lake/build/bin/lcc`. At the final check:
 
 - current `Pipeline.lean`: 2026-10-06 01:58

@@ -1,10 +1,25 @@
 # LCC Porting Progress & Handover
 
-### Wave 132 in flight (2026-10-06)
+### Wave 132 (2026-10-06)
+
+Integration update: all 21 GPT-5.6 Sol workers have finished. The lexer
+build-cost problem is resolved by preserving the legacy scanner and providing
+an opt-in located-token API; its focused build now takes about three seconds.
+`lake build LCC lcc clightgen` passes all 2,119 jobs. Strict checks for
+LCCMain, FrontendHook, Pipeline, and Parse pass, as do the driver CLI,
+pipeline dump/failure/debug-assembly smoke tests, backend self-test, and
+fake-compiler harness self-tests. All three top-level preservation theorems
+still have exactly the three standard axioms. The fresh 66-program corpus is
+in progress; case 48 still exceeds a 180-second assembly compilation limit.
+
+Additional integrated work includes typed trace IO, clightgen timings and
+temporary names, complete frontend debug-state retention, and a proved
+`@[csimp]` binary implementation for inlining's formerly unary positive
+addition. Existing proof equations remain unchanged.
 
 User requested 21 parallel GPT-5.6 Sol subagents. Twenty managed workers and
-one standalone read-only Sol audit worker are active; the managed worker cap
-is twenty. Assignments are disjoint: Regalloc; IRC; Elab; C2C; Pipeline and
+one standalone read-only Sol audit worker were launched; the managed worker cap
+is twenty. Assignments were disjoint: Regalloc; IRC; Elab; C2C; Pipeline and
 FrontendHook; Interp; clightgen Runtime; Lexer; Preparser/Parse/ErrorReports;
 PrintCsyntax; Cprint; TargetPrinter; PrintAsm; Unblock; Cutil; Splitting/XTL;
 Positive performance; differential harness; debug adapters; ExportClight and

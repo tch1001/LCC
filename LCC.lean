@@ -278,3 +278,6 @@ import LCC.Export.ExportCsyntax
 import LCC.Export.ExportClight
 import LCC.Export.Clightnorm
 import LCC.Export.ExportDriver
+import LCC.Driver.FrontendHook
+import LCC.Driver.Pipeline
+import LCC.Export.Runtime

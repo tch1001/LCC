@@ -21,3 +21,7 @@ rev = "v4.32.1"
 [[lean_exe]]
 name = "lcc"
 root = "LCCMain"
+
+[[lean_exe]]
+name = "clightgen"
+root = "ClightgenMain"

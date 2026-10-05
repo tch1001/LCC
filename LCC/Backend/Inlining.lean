@@ -148,6 +148,27 @@ theorem toNat_posAdd (p amount : Pos) :
     (posAdd p amount).toNat = p.toNat + amount.toNat := by
   exact toNat_advancePos amount.toNat p
 
+/-- Logarithmic compiled implementation of CompCert's `Pos.add`.  The public
+    `posAdd` remains successor-based so its existing equations and proofs stay
+    unchanged; `posAdd_eq_posAdd2` redirects generated code to this definition. -/
+private def posAdd2 (p amount : Pos) : Pos :=
+  Pos.ofNat2 (p.toNat + amount.toNat)
+
+private theorem toNat_posAdd2 (p amount : Pos) :
+    (posAdd2 p amount).toNat = p.toNat + amount.toNat := by
+  unfold posAdd2
+  apply Pos.toNat_ofNat2
+  have hp := Pos.toNat_pos p
+  omega
+
+/-- The proof-visible successor implementation of positive addition equals its
+    logarithmic compiled implementation. -/
+@[csimp]
+theorem posAdd_eq_posAdd2 : @posAdd = @posAdd2 := by
+  funext p amount
+  apply Pos.toNat_injective
+  rw [toNat_posAdd, toNat_posAdd2]
+
 private theorem le_posAdd (p amount : Pos) : Pos.le p (posAdd p amount) := by
   unfold Pos.le
   rw [toNat_posAdd]

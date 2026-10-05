@@ -314,6 +314,16 @@ iteration order the Lean port cannot reproduce.  Backend, not front end.
 
 ### (b) Stack-slot assignment — 2 tests, `LCC/Cfrontend/Cminorgen.lean:180`
 
+> **Superseded, 2026-09-08** — see `docs/progress/Corpus-2.md` §4.1.  Most
+> of this divergence was *not* Coq's `Mergesort`: `LCC/Cparser/Unblock.lean`
+> hoisted block-local declarations in the wrong order, because
+> `cparser/Unblock.ml` relies on OCaml's right-to-left evaluation of
+> constructor arguments to visit the tail of a block before its head.  With
+> that fixed `12_struct_ptr` is byte-identical to `ccomp` and
+> `11_struct_value` differs only in register colours.  The analysis below
+> is kept because the `Mergesort` observation itself is correct and may
+> still matter for functions whose locals really do compare equal.
+
 `Cminorgen.build_compilenv` sorts the local variables before assigning
 offsets:
 
