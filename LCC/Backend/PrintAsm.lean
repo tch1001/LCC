@@ -328,6 +328,16 @@ def renderProgram (cfg : PrintAsmaux.Config := {}) (p : Asm.program) : String :=
   let (_, state) := print_program p { cfg := cfg }
   state.buf
 
+/-- Run the printer with caller-supplied source contents.
+
+    `sources` replaces the filesystem reads performed by `Fileinfo.ml` when
+    `option_S` or `option_dasm` is enabled.  Bindings are ordered newest first,
+    so the first entry for a filename wins. -/
+def renderProgramWithSources (cfg : PrintAsmaux.Config := {})
+    (sources : List (String × String)) (p : Asm.program) : String :=
+  let (_, state) := print_program p { cfg := cfg, source_files := sources }
+  state.buf
+
 /-- Run the printer with GNU debug source files and return its output. -/
 def renderProgramWithFiles (cfg : PrintAsmaux.Config := {}) (files : List String)
     (debugHook : Option DebugHook) (p : Asm.program) : String :=
@@ -336,6 +346,38 @@ def renderProgramWithFiles (cfg : PrintAsmaux.Config := {}) (files : List String
 
 #guard (renderProgramWithFiles { option_g := true } ["source.c"] none metadataSmokeProgram).contains
   "\t.file\t1 \"source.c\"\n"
+
+private def sourceLineSmokeConfig (optionS optionDasm : Bool) : PrintAsmaux.Config :=
+  { atomTable := fun _ => "source_fn"
+    atom_location := fun _ => some ("source.c", 2)
+    option_g := true
+    option_S := optionS
+    option_dasm := optionDasm }
+
+private def sourceLineSmokeOutput : String :=
+  renderProgramWithSources (sourceLineSmokeConfig true false)
+    [("source.c", "first line\nnewest binding\n"),
+     ("source.c", "first line\nolder binding\n")]
+    metadataSmokeProgram
+
+/- `PrintAsm.ml` prints the function location before `cfi_startproc`, while
+   `Fileinfo.ml` prints first-use `.file`, `.loc`, then the source comment. -/
+#guard sourceLineSmokeOutput.contains
+  "source_fn:\n\t.file\t1 \"source.c\"\n\t.loc\t1 2\n#newest binding\n\t.cfi_startproc\n"
+#guard !sourceLineSmokeOutput.contains "older binding"
+
+/- A failed OCaml source-file open suppresses only `Printlines.copy`; the
+   location directives and their position before CFI remain unchanged. -/
+#guard (renderProgramWithSources (sourceLineSmokeConfig true false) []
+    metadataSmokeProgram).contains
+  "source_fn:\n\t.file\t1 \"source.c\"\n\t.loc\t1 2\n\t.cfi_startproc\n"
+
+/- `option_dasm` opens the same source-line cursor as `option_S`.  The active
+   x86 target still uses GNU `.loc`; Diab targets select `print_file_line_d2`
+   in their own target printer. -/
+#guard (renderProgramWithSources (sourceLineSmokeConfig false true)
+    [("source.c", "first line\ndasm source\n")] metadataSmokeProgram).contains
+  "\t.loc\t1 2\n#dasm source\n\t.cfi_startproc\n"
 
 private def renderInitWith (symbol : Ident → PM String) (cfg : PrintAsmaux.Config)
     (init : InitData) : String :=

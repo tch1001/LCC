@@ -1928,3 +1928,14 @@ focused targets build successfully, and the README now distinguishes this API
 exposure from executable export-tool integration. The README also reflects
 the existing x86-64 executable pipeline while retaining the concrete debug,
 interpreter, and concurrent frontend/allocator parity boundaries.
+
+### Continuation checkpoint 119 (2026-10-05)
+
+Whole-program assembly rendering can now consume source contents through the
+public pure `PrintAsm.renderProgramWithSources` boundary. It initializes the
+Fileinfo cursors added in checkpoint 117 while preserving every existing
+printer API. Guards pin newest-binding shadowing, missing-source behavior,
+both `-S` and `-dasm`, and the source-observable order from function symbol
+through `.file`, `.loc`, copied comment, and `.cfi_startproc`. Strict PrintAsm
+compilation and the focused Fileinfo build pass. Pipeline forwarding of the
+two flags and source contents remains deliberately separate from this commit.
