@@ -1,5 +1,30 @@
 # LCC Porting Progress & Handover
 
+### Wave 132 in flight (2026-10-06)
+
+User requested 21 parallel GPT-5.6 Sol subagents. Twenty managed workers and
+one standalone read-only Sol audit worker are active; the managed worker cap
+is twenty. Assignments are disjoint: Regalloc; IRC; Elab; C2C; Pipeline and
+FrontendHook; Interp; clightgen Runtime; Lexer; Preparser/Parse/ErrorReports;
+PrintCsyntax; Cprint; TargetPrinter; PrintAsm; Unblock; Cutil; Splitting/XTL;
+Positive performance; differential harness; debug adapters; ExportClight and
+ExportBase; independent compiler trust audit. The orchestrator owns root
+imports, LCCMain, aggregate builds, integration, and checkpoint records.
+
+The starting tree contains substantial uncommitted work from earlier
+sessions, including the 65-program corpus and clightgen runtime. Preserve it.
+The initial tracked diff and status were captured in
+`/tmp/lcc-wave132/preexisting.patch` and `preexisting-status.txt`. New workers
+write their individual receipts to `docs/progress/Wave132-*.md`.
+
+First verified Wave 132 checkpoint: PrintCsyntax escaping/initializer rendering,
+Splitting/XTL map effect ordering, and TargetPrinter Cygwin inline-assembly
+reference collection. Each changed module passed focused Lake builds and
+strict direct elaboration. The three top-level compiler preservation theorem
+axiom checks still report only `propext`, `Classical.choice`, and `Quot.sound`.
+The aggregate tree is not yet green: its initial build failed in the
+pre-existing Elab totalization work, and the remaining workers are active.
+
 **Purpose:** living handover document. Any agent (or fresh Claude session) must be
 able to resume the port from this file alone. Updated and committed after every
 wave. If you are a fresh session: read this file, README.md, and

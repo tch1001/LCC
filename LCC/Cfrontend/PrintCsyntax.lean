@@ -28,7 +28,29 @@ structure PrintConfig where
   atom_is_static : Ident → Bool := fun _ => false
   atom_literal : Ident → LiteralKind := fun _ => .No_literal
 
-private def quote (s : String) : String := "\"" ++ s ++ "\""
+private def quoteLiteralPayload (s : String) : String := "\"" ++ s ++ "\""
+
+private def decimal3 (n : Nat) : String :=
+  let digits := Nat.toDigits 10 n
+  String.ofList (List.replicate (3 - digits.length) '0' ++ digits)
+
+/-- OCaml `Format`'s `%S` escaping, applied to the UTF-8 bytes of a Lean
+    string.  This is used for annotation text, inline assembly, and clobber
+    names; string-literal globals already contain C escapes and use
+    `quoteLiteralPayload` instead. -/
+private def quote (s : String) : String :=
+  let body := s.toUTF8.toList.foldl (fun (acc : String) byte =>
+    let n := byte.toNat
+    acc ++
+      if n = '"'.toNat then "\\\""
+      else if n = '\\'.toNat then "\\\\"
+      else if n = '\n'.toNat then "\\n"
+      else if n = '\t'.toNat then "\\t"
+      else if n = '\r'.toNat then "\\r"
+      else if n = 8 then "\\b"
+      else if 0x20 ≤ n ∧ n ≤ 0x7e then (Char.ofNat n).toString
+      else "\\" ++ decimal3 n) ""
+  "\"" ++ body ++ "\""
 
 private def attrText (a : Ctypes.attr) : String :=
   let volatile := if a.attr_volatile then " volatile" else ""
@@ -434,7 +456,7 @@ def name_function_parameters (atom : Ident → String) (funName : String)
     | _ =>
         let base := String.intercalate ", " (params.map (fun (id, ty) => name_cdecl atom (atom id) ty))
         if cc.cc_vararg.isSome then base ++ ",..." else base
-  funName ++ "(" ++ (if cc.cc_unproto then "" else paramText) ++ ")"
+  funName ++ "(" ++ paramText ++ ")"
 
 def print_function (atom : Ident → String) (id : Ident) (f : Csyntax.function) : String :=
   let header := name_cdecl atom
@@ -490,7 +512,11 @@ private def printInit (atom : Ident → String) : InitData → String
       else "(void *)((char *)&" ++ atom id ++ " + " ++ toString off ++ ")"
 
 private def printCompositeInit (atom : Ident → String) (xs : List InitData) : String :=
-  "{" ++ String.intercalate ", " (xs.map (printInit atom)) ++ "}"
+  let printItem (init : InitData) : String :=
+    printInit atom init ++ match init with
+      | .Init_space _ => " "
+      | _ => ", "
+  "{ " ++ String.join (xs.map printItem) ++ "}"
 
 private def printGlobvar (config : PrintConfig) (id : Ident) (v : Globvar Ctypes.type) : String :=
   let name := config.atom id
@@ -507,7 +533,7 @@ private def printGlobvar (config : PrintConfig) (id : Ident) (v : Globvar Ctypes
             match config.atom_literal id with
             | .String_literal =>
                 match stringOfInit (chopLastNul xs) with
-                | some text => quote text
+                | some text => quoteLiteralPayload text
                 | none => printCompositeInit config.atom xs
             | .No_literal => printCompositeInit config.atom xs
       name_cdecl config.atom name v.gvar_info ++ " = " ++ rhs ++ ";"
@@ -519,7 +545,15 @@ private def printGlobdecl (config : PrintConfig)
   | .Gfun (.Internal f) =>
       (if config.atom_is_static id then "static " else "extern ") ++
         name_cdecl config.atom (config.atom id) (Csyntax.type_of_function f) ++ ";"
-  | .Gfun (.External ..) | .Gvar _ => ""
+  -- `cfrontend/PrintCsyntax.ml:515` (`print_globvardecl`): every `Gvar`
+  -- gets a forward declaration too, `const`-prefixed when the variable is
+  -- read-only and `static`/`extern` according to `C2C.atom_is_static`.
+  | .Gvar v =>
+      let name := config.atom id
+      let name := if v.gvar_readonly then "const " ++ name else name
+      (if config.atom_is_static id then "static " else "extern ") ++
+        name_cdecl config.atom name v.gvar_info ++ ";"
+  | .Gfun (.External ..) => ""
 
 private def printGlobdef (config : PrintConfig)
     (entry : Ident × Globdef (Ctypes.fundef Csyntax.function) Ctypes.type) : String :=
@@ -565,6 +599,20 @@ def print_program (atom : Ident → String) (prog : Csyntax.program) : String :=
 def print_if (destination : Option String) (prog : Csyntax.program) :
     Option (String × String) :=
   destination.map (fun file => (file, print_program (fun id => "$" ++ toString id.toNat) prog))
+
+/-! Focused parity guards for source-sensitive rendering. -/
+
+#guard quote "line\n\"quoted\"\\tail\x01" =
+  "\"line\\n\\\"quoted\\\"\\\\tail\\001\""
+
+#guard printCompositeInit (fun _ => "unused")
+    [.Init_int8 I32.one, .Init_space 3, .Init_int16 (I32.repr 2)] =
+  "{ 1, /* skip 3 */ 2, }"
+
+#guard name_function_parameters (fun id => "$" ++ toString id.toNat) "f"
+    [(Pos.ofNat 1, type_int32s)]
+    { cc_default with cc_unproto := true } =
+  "f(int $1)"
 
 end PrintCsyntax
 end LCC

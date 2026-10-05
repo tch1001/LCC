@@ -342,14 +342,31 @@ def print_fun_info (_name : Ident) : PM Unit := pure ()
 
 def print_var_info (_name : Ident) : PM Unit := pure ()
 
-private def refptr_names (buf : String) : List String :=
+private def refptr_name (line : String) : Option String :=
   let marker := "\tmovq\t.refptr."
-  (buf.splitOn "\n").filterMap fun line =>
-    if line.startsWith marker then
-      match (line.drop marker.length).toString.splitOn "(%rip)" with
-      | name :: _ :: _ => some name
-      | _ => none
-    else none
+  if line.startsWith marker then
+    match (line.drop marker.length).toString.splitOn "(%rip), %" with
+    | [name, reg] =>
+      if ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
+          "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"].contains reg then
+        some name
+      else none
+    | _ => none
+  else none
+
+private def refptr_names (buf : String) : List String :=
+  let (_, names) := (buf.splitOn "\n").foldl (fun (inInlineAsm, names) line =>
+    if line = "# begin inline assembly" then
+      (true, names)
+    else if line = "# end inline assembly" then
+      (false, names)
+    else if inInlineAsm then
+      (true, names)
+    else
+      (false, match refptr_name line with
+        | some name => name :: names
+        | none => names)) (false, [])
+  names.reverse
 
 private def declare_indirect_symbol (s : String) : PM Unit := do
   emit s!"\t.section\t.rdata$.refptr.{s}, \"dr\"\n"
@@ -372,12 +389,11 @@ end Cygwin_System
 
 /-! ### Platform dispatch
 
-`PrintAsmaux.Config` predates CompCert's run-time `Configuration.system`
-field, so the dispatch is exposed as a pure platform selector and the
-existing zero-argument printer surface uses the configured target constant.
-The default is still ELF/Linux; callers that carry a parsed configuration can
-select a platform explicitly with `platform_of_string` and
-`platform_system`. -/
+CompCert chooses the `SYSTEM` module once in `sel_target`, immediately before
+printing a program.  The Lean printer makes the same choice from the explicit
+`PrintAsmaux.Config.system` carried by `PM`.  The pure compatibility constants
+below still describe the build-time default target; all stateful rendering
+uses `configured_system` instead. -/
 
 inductive Platform : Type where
   | ELF
@@ -471,37 +487,62 @@ def platform_system : Platform → PlatformSystem
 def sel_target : String → Option PlatformSystem := fun system => do
   platform_system <$> platform_of_string system
 
-private def active_system : PlatformSystem :=
+private def default_system : PlatformSystem :=
   platform_system (platform_of_configuration.getD .ELF)
+
+/-- Resolve the per-render system.  `sel_target` remains the checked explicit
+    API; the total printer falls back to ELF for an unsupported string because
+    its historical `PM` surface has no error channel. -/
+def system_of_string (system : String) : PlatformSystem :=
+  (sel_target system).getD ELF_System.platform_system
+
+/-- Select the target system from the immutable printer configuration. -/
+def configured_system : PM PlatformSystem := do
+  return system_of_string (← getCfg).system
 
 /-! ### `Target(System)`
 
 The OCaml functor does `open System`; here the selected platform's functions
-are re-exported under their OCaml names.  With the generated default
-configuration this is definitionally the ELF system, while
-`platform_of_string`/`sel_target` expose the other two systems to callers
-that carry an explicit platform choice. -/
+are re-exported under their OCaml names.  Pure constants retain their previous
+build-target meaning.  Operations in `PM` select from `Config.system`, and
+`platform_of_string`/`sel_target` retain the checked explicit platform API. -/
 
 /-- `Target.comment`. -/
-def comment : String := active_system.comment
+def comment : String := default_system.comment
+/-- Per-render `Target.comment`. -/
+def configured_comment : PM String := do
+  return (← configured_system).comment
 /-- `System.raw_symbol`. -/
-def raw_symbol (s : String) : String := active_system.raw_symbol s
+def raw_symbol (s : String) : String := default_system.raw_symbol s
+/-- Per-render `System.raw_symbol`. -/
+def configured_raw_symbol (s : String) : PM String := do
+  return (← configured_system).raw_symbol s
 /-- `Target.symbol`. -/
-def symbol (symb : Ident) : PM String := active_system.symbol symb
+def symbol (symb : Ident) : PM String := do
+  (← configured_system).symbol symb
 /-- `System.symbol_paren`. -/
-def symbol_paren (symb : Ident) : PM String := active_system.symbol_paren symb
+def symbol_paren (symb : Ident) : PM String := do
+  (← configured_system).symbol_paren symb
 /-- `System.symbol_function`. -/
-def symbol_function (symb : Ident) : PM String := active_system.symbol_function symb
+def symbol_function (symb : Ident) : PM String := do
+  (← configured_system).symbol_function symb
 /-- `Target.label`. -/
-def label (lbl : Nat) : String := active_system.label lbl
+def label (lbl : Nat) : String := default_system.label lbl
+/-- Per-render `Target.label`. -/
+def configured_label (lbl : Nat) : PM String := do
+  return (← configured_system).label lbl
 /-- `Target.print_align`. -/
-def print_align (n : Nat) : PM Unit := active_system.print_align n
+def print_align (n : Nat) : PM Unit := do
+  (← configured_system).print_align n
 /-- `System.print_mov_rs`. -/
-def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := active_system.print_mov_rs rd id
+def print_mov_rs (rd : Asm.ireg) (id : Ident) : PM Unit := do
+  (← configured_system).print_mov_rs rd id
 /-- `Target.print_fun_info`. -/
-def print_fun_info (name : Ident) : PM Unit := active_system.print_fun_info name
+def print_fun_info (name : Ident) : PM Unit := do
+  (← configured_system).print_fun_info name
 /-- `Target.print_var_info`. -/
-def print_var_info (name : Ident) : PM Unit := active_system.print_var_info name
+def print_var_info (name : Ident) : PM Unit := do
+  (← configured_system).print_var_info name
 /-- `Target.default_falignment`. -/
 def default_falignment : Nat := 16
 /-- `Target.address`. -/
@@ -555,7 +596,7 @@ def name_of_neg_condition : testcond → String
 /-- `Target.name_of_section` (reads `Clflags.option_fcommon` from the
     configuration). -/
 def name_of_section (sec : SectionName) : PM String := do
-  return active_system.name_of_section (← getCfg).option_fcommon sec
+  return (← configured_system).name_of_section (← getCfg).option_fcommon sec
 
 /-- `Target.section` (`section` is a Lean keyword, hence the guillemets). -/
 def «section» (sec : SectionName) : PM Unit := do
@@ -563,14 +604,14 @@ def «section» (sec : SectionName) : PM Unit := do
 
 /-- `Target.print_file_line`: `.file`/`.loc` directives. -/
 def print_file_line (file : String) (line : Nat) : PM Unit :=
-  PrintAsmaux.print_file_line comment file line
+  do PrintAsmaux.print_file_line (← configured_comment) file line
 
 /-- `System.print_comm_decl`. -/
 def print_comm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit :=
-  active_system.print_comm_decl name sz al
+  do (← configured_system).print_comm_decl name sz al
 /-- `System.print_lcomm_decl`. -/
 def print_lcomm_decl (name : Ident) (sz : Int) (al : Nat) : PM Unit :=
-  active_system.print_lcomm_decl name sz al
+  do (← configured_system).print_lcomm_decl name sz al
 
 /-- `Target.rip_rel`. -/
 def rip_rel : String := if Archi.ptr64 then "(%rip)" else ""
@@ -585,11 +626,11 @@ def intconst64 (n : Int64) : PM String := do
   else
     -- put the constant in memory and use a PC-relative memory operand
     let lbl ← label_literal64 n1
-    return s!"{label lbl}(%rip)"
+    return s!"{← configured_label lbl}(%rip)"
 
 /-- Comment emitted where the OCaml printer would `assert false`. -/
 def assert_false (what : String) : PM Unit :=
-  emit s!"{comment} <assert false: {what}>\n"
+  do emit s!"{← configured_comment} <assert false: {what}>\n"
 
 /-! ### Printing of instructions
 
@@ -631,7 +672,7 @@ def print_instruction : instruction → PM Unit
   | .Pmovsd_fi rd n => do
     let b := Float.to_bits n
     let lbl ← label_literal64 b
-    emit s!"\tmovsd\t{label lbl}{rip_rel}, {freg rd} {comment} {float_g18 n}\n"
+    emit s!"\tmovsd\t{← configured_label lbl}{rip_rel}, {freg rd} {← configured_comment} {float_g18 n}\n"
   | .Pmovsd_fm rd a | .Pmovsd_fm_a rd a => do
     emit s!"\tmovsd\t{← addressing a}, {freg rd}\n"
   | .Pmovsd_mf a r1 | .Pmovsd_mf_a a r1 => do
@@ -639,7 +680,7 @@ def print_instruction : instruction → PM Unit
   | .Pmovss_fi rd n => do
     let b := Float32'.to_bits n
     let lbl ← label_literal32 b
-    emit s!"\tmovss\t{label lbl}{rip_rel}, {freg rd} {comment} {single_g18 n}\n"
+    emit s!"\tmovss\t{← configured_label lbl}{rip_rel}, {freg rd} {← configured_comment} {single_g18 n}\n"
   | .Pmovss_fm rd a => do emit s!"\tmovss\t{← addressing a}, {freg rd}\n"
   | .Pmovss_mf a r1 => do emit s!"\tmovss\t{freg r1}, {← addressing a}\n"
   | .Pfldl_m a => do emit s!"\tfldl\t{← addressing a}\n"
@@ -745,10 +786,10 @@ def print_instruction : instruction → PM Unit
   | .Pdivd_ff rd r1 => emit s!"\tdivsd\t{freg r1}, {freg rd}\n"
   | .Pnegd rd => do
     modify fun st => { st with need_masks := true }
-    emit s!"\txorpd\t{raw_symbol "__negd_mask"}{rip_rel}, {freg rd}\n"
+    emit s!"\txorpd\t{← configured_raw_symbol "__negd_mask"}{rip_rel}, {freg rd}\n"
   | .Pabsd rd => do
     modify fun st => { st with need_masks := true }
-    emit s!"\tandpd\t{raw_symbol "__absd_mask"}{rip_rel}, {freg rd}\n"
+    emit s!"\tandpd\t{← configured_raw_symbol "__absd_mask"}{rip_rel}, {freg rd}\n"
   | .Pcomisd_ff r1 r2 => emit s!"\tcomisd\t{freg r2}, {freg r1}\n"
   | .Pxorpd_f rd => emit s!"\txorpd\t{freg rd}, {freg rd}\n"
   | .Padds_ff rd r1 => emit s!"\taddss\t{freg r1}, {freg rd}\n"
@@ -757,36 +798,36 @@ def print_instruction : instruction → PM Unit
   | .Pdivs_ff rd r1 => emit s!"\tdivss\t{freg r1}, {freg rd}\n"
   | .Pnegs rd => do
     modify fun st => { st with need_masks := true }
-    emit s!"\txorpd\t{raw_symbol "__negs_mask"}{rip_rel}, {freg rd}\n"
+    emit s!"\txorpd\t{← configured_raw_symbol "__negs_mask"}{rip_rel}, {freg rd}\n"
   | .Pabss rd => do
     modify fun st => { st with need_masks := true }
-    emit s!"\tandpd\t{raw_symbol "__abss_mask"}{rip_rel}, {freg rd}\n"
+    emit s!"\tandpd\t{← configured_raw_symbol "__abss_mask"}{rip_rel}, {freg rd}\n"
   | .Pcomiss_ff r1 r2 => emit s!"\tcomiss\t{freg r2}, {freg r1}\n"
   | .Pxorps_f rd => emit s!"\txorpd\t{freg rd}, {freg rd}\n"
   -- Branches and calls
-  | .Pjmp_l l => do emit s!"\tjmp\t{label (← transl_label l)}\n"
+  | .Pjmp_l l => do emit s!"\tjmp\t{← configured_label (← transl_label l)}\n"
   | .Pjmp_s f _ => do emit s!"\tjmp\t{← symbol_function f}\n"
   | .Pjmp_r r _ => emit s!"\tjmp\t*{ireg r}\n"
   | .Pjcc c l => do
     let l ← transl_label l
-    emit s!"\tj{name_of_condition c}\t{label l}\n"
+    emit s!"\tj{name_of_condition c}\t{← configured_label l}\n"
   | .Pjcc2 c1 c2 l => do
     let l ← transl_label l
     let l' ← new_label
-    emit s!"\tj{name_of_neg_condition c1}\t{label l'}\n"
-    emit s!"\tj{name_of_condition c2}\t{label l}\n"
-    emit s!"{label l'}:\n"
+    emit s!"\tj{name_of_neg_condition c1}\t{← configured_label l'}\n"
+    emit s!"\tj{name_of_condition c2}\t{← configured_label l}\n"
+    emit s!"{← configured_label l'}:\n"
   | .Pjmptbl r tbl => do
     let l ← new_label
     modify fun st => { st with jumptables := (l, tbl) :: st.jumptables }
     if Archi.ptr64 then
       let (tmp1, tmp2) := if r = .RAX then (Ireg.RDX, Ireg.RAX) else (Ireg.RAX, Ireg.RDX)
-      emit s!"\tleaq\t{label l}(%rip), {ireg tmp1}\n"
+      emit s!"\tleaq\t{← configured_label l}(%rip), {ireg tmp1}\n"
       emit s!"\tmovslq\t({ireg tmp1}, {ireg r}, 4), {ireg tmp2}\n"
       emit s!"\taddq\t{ireg tmp2}, {ireg tmp1}\n"
       emit s!"\tjmp\t*{ireg tmp1}\n"
     else
-      emit s!"\tjmp\t*{label l}(, {ireg r}, 4)\n"
+      emit s!"\tjmp\t*{← configured_label l}(, {ireg r}, 4)\n"
   | .Pcall_s f sg => do
     emit s!"\tcall\t{← symbol_function f}\n"
     if !Archi.ptr64 && sg.sig_cc.cc_structret then emit "\tpushl\t%eax\n"
@@ -840,7 +881,7 @@ def print_instruction : instruction → PM Unit
   | .Psubl_ri res n => emit s!"\tsubl\t${coqint n}, {ireg32 res}\n"
   | .Psubq_ri res n => do emit s!"\tsubq\t{← intconst64 n}, {ireg64 res}\n"
   -- Pseudo-instructions
-  | .Plabel l => do emit s!"{label (← transl_label l)}:\n"
+  | .Plabel l => do emit s!"{← configured_label (← transl_label l)}:\n"
   | .Pallocframe _ _ _ => assert_false "Pallocframe (Asmexpand should have expanded it)"
   | .Pfreeframe _ _ _ => assert_false "Pfreeframe (Asmexpand should have expanded it)"
   | .Pbuiltin ef args res => do
@@ -849,20 +890,20 @@ def print_instruction : instruction → PM Unit
       match kind.toNat with
       | 1 =>
         let annot := annot_text preg_annot "esp" (← getCfg).atomTable txt args
-        emit s!"{comment} annotation: {quote_string annot}\n"
+        emit s!"{← configured_comment} annotation: {quote_string annot}\n"
       | 2 =>
         let lbl ← new_label
-        emit s!"{label lbl}:\n"
+        emit s!"{← configured_label lbl}:\n"
         let sp := if Archi.ptr64 then "rsp" else "esp"
         AisAnnot.add_ais_annot lbl preg_ais_annot sp txt args
       | _ => assert_false "EF_annot kind"
-    | .EF_debug kind txt _ =>
-      print_debug_info comment TargetPrinter.print_file_line preg_annot "%esp"
+    | .EF_debug kind txt _ => do
+      print_debug_info (← configured_comment) TargetPrinter.print_file_line preg_annot "%esp"
         kind.toNat (← extern_atom txt) args
-    | .EF_inline_asm txt sg _ =>
-      emit s!"{comment} begin inline assembly\n\t"
+    | .EF_inline_asm txt sg _ => do
+      emit s!"{← configured_comment} begin inline assembly\n\t"
       print_inline_asm preg_asm txt sg args res
-      emit s!"{comment} end inline assembly\n"
+      emit s!"{← configured_comment} end inline assembly\n"
     | _ => assert_false "Pbuiltin (Asmexpand should have expanded it)"
 
 /-- `Target.print_jumptable`.  Tables are printed most recent first, as
@@ -873,12 +914,12 @@ def print_jumptable (jmptbl : SectionName) : PM Unit := do
     «section» jmptbl
     print_align 4
     for (lbl, tbl) in tables do
-      emit s!"{label lbl}:"
+      emit s!"{← configured_label lbl}:"
       for l in tbl do
         if Archi.ptr64 then
-          emit s!"\t.long\t{label (← transl_label l)} - {label lbl}\n"
+          emit s!"\t.long\t{← configured_label (← transl_label l)} - {← configured_label lbl}\n"
         else
-          emit s!"\t.long\t{label (← transl_label l)}\n"
+          emit s!"\t.long\t{← configured_label (← transl_label l)}\n"
     modify fun st => { st with jumptables := [] }
 
 /-- `Target.print_comm_symb`. -/
@@ -910,11 +951,11 @@ def print_epilogue_core : PM Unit := do
   if (← get).need_masks then
     «section» (.Section_literal 16)
     print_align 16
-    emit s!"{raw_symbol "__negd_mask"}:\t.quad   0x8000000000000000, 0\n"
-    emit s!"{raw_symbol "__absd_mask"}:\t.quad   0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF\n"
-    emit s!"{raw_symbol "__negs_mask"}:\t.long   0x80000000, 0, 0, 0\n"
-    emit s!"{raw_symbol "__abss_mask"}:\t.long   0x7FFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF\n"
-  active_system.print_epilogue
+    emit s!"{← configured_raw_symbol "__negd_mask"}:\t.quad   0x8000000000000000, 0\n"
+    emit s!"{← configured_raw_symbol "__absd_mask"}:\t.quad   0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF\n"
+    emit s!"{← configured_raw_symbol "__negs_mask"}:\t.long   0x80000000, 0, 0, 0\n"
+    emit s!"{← configured_raw_symbol "__abss_mask"}:\t.long   0x7FFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF\n"
+  (← configured_system).print_epilogue
 
 /-- `Target.print_epilogue` for callers without a debug collector. -/
 def print_epilogue : PM Unit := do
@@ -923,6 +964,18 @@ def print_epilogue : PM Unit := do
     «section» .Section_text
 
 /-! ### Focused platform checks -/
+
+private def evalPrinter {α : Type} (cfg : Config) (action : PM α) : α :=
+  (action { cfg := cfg }).1
+
+private def renderPrinter (cfg : Config) (action : PM Unit) : String :=
+  (action { cfg := cfg }).2.buf
+
+private def cygwinRefptrCheck : String :=
+  renderPrinter { system := "cygwin", atomTable := fun _ => "real_target" } do
+    emit "# begin inline assembly\n\tmovq\t.refptr.inline_only(%rip), %rax\n# end inline assembly\n"
+    print_mov_rs .RDX .xH
+    print_epilogue_core
 
 #guard platform_of_string "linux" == some .ELF
 #guard platform_of_string "bsd" == some .ELF
@@ -937,6 +990,32 @@ def print_epilogue : PM Unit := do
   ".section\t\"__TEXT\", __my_text, regular, pure_instructions"
 #guard Cygwin_System.name_of_section true (.Section_user "x" true false) ==
   ".section\tx, \"d\"\n"
+#guard renderPrinter { system := "linux" }
+    («section» (.Section_user "name with space" false false)) =
+  "\t.section\t\"name with space\",\"a\",@progbits\n"
+#guard renderPrinter { system := "cygwin" }
+    («section» (.Section_user "name.with$dollar" false true)) =
+  "\t.section\tname.with$dollar, \"xr\"\n\n"
+#guard evalPrinter { system := "linux", atomTable := fun _ => "$cash" }
+    (addressing (.Addrmode none none (.inr (.xH, POfs.zero)))) =
+  "($cash)(%rip)"
+#guard evalPrinter { system := "linux", atomTable := fun _ => "$cash" }
+    (addressing (.Addrmode none none (.inr (.xH, POfs.repr (-8))))) =
+  "($cash + -8)(%rip)"
+#guard evalPrinter { system := "macos", atomTable := fun _ => "$cash" }
+    (addressing (.Addrmode none none (.inr (.xH, POfs.zero)))) =
+  "_$cash(%rip)"
+#guard renderPrinter { system := "macos", atomTable := fun _ => "$cash" }
+    (print_lcomm_decl .xH 9 8) =
+  "\t.lcomm\t_$cash, 9, 3\n"
+#guard cygwinRefptrCheck =
+  "# begin inline assembly\n\tmovq\t.refptr.inline_only(%rip), %rax\n# end inline assembly\n" ++
+  "\tmovq\t.refptr.real_target(%rip), %rdx\n" ++
+  "\t.section\t.rdata$.refptr.real_target, \"dr\"\n" ++
+  "\t.globl\t.refptr.real_target\n" ++
+  "\t.linkonce\tdiscard\n" ++
+  ".refptr.real_target:\n" ++
+  "\t.quad\treal_target\n"
 
 end TargetPrinter
 end LCC

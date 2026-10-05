@@ -140,6 +140,12 @@ abbrev t := RMap LR
 /-- `LRMap.bot`. -/
 def bot : t := PTree.empty _
 
+/-- Bindings in `Map.Make(P)` order, i.e. increasing numeric register order.
+    A `PTree`'s structural traversal order is different for sparse keys. -/
+def elements (m : t) : List (Pos × LR) :=
+  List.mergeSort (PTree.elements m)
+    (fun a b => decide (a.1.toNat ≤ b.1.toNat))
+
 /-- `LRMap.beq` (`RMap.equal same_range`). -/
 def beq (m1 m2 : t) : SplitM Bool := do
   let rec go : List (Pos × LR) → List (Pos × LR) → SplitM Bool
@@ -149,7 +155,7 @@ def beq (m1 m2 : t) : SplitM Bool := do
         if !(← same_range l1 l2) then return false
         go r1 r2
     | _, _ => return false
-  go (PTree.elements m1) (PTree.elements m2)
+  go (elements m1) (elements m2)
 
 /-- `LRMap.lub_opt_range`: unify when both present, prefer the left. -/
 def lub_opt_range (olr1 olr2 : Option LR) : SplitM (Option LR) := do
@@ -158,9 +164,16 @@ def lub_opt_range (olr1 olr2 : Option LR) : SplitM (Option LR) := do
   | some _, none => return olr1
   | none, _ => return olr2
 
-/-- `LRMap.lub` (`RMap.merge lub_opt_range m1 m2`). -/
+/-- `LRMap.lub` (`RMap.merge lub_opt_range m1 m2`).
+
+    OCaml 4.07's `Map.merge` recursively constructs
+    `concat_or_join (merge left) key (f key ...) (merge right)`.  Its
+    right-to-left argument evaluation therefore invokes the effectful
+    `lub_opt_range` callbacks in descending key order.  Bindings present
+    only on the left have no effects, so traversing the numerically ordered
+    right-map bindings in reverse reproduces all observable unifications. -/
 def lub (m1 m2 : t) : SplitM t :=
-  (PTree.elements m2).foldlM
+  (elements m2).reverse.foldlM
     (fun acc (kl : Pos × LR) => do
       match ← lub_opt_range (PTree.get kl.1 acc) (some kl.2) with
       | some lr => return PTree.set kl.1 lr acc
@@ -315,40 +328,54 @@ def ren_builtin_arg (f : reg → SplitM reg) : BuiltinArg reg → SplitM (Builti
   | .BA_loadglobal chunk id ofs => return .BA_loadglobal chunk id ofs
   | .BA_addrglobal id ofs => return .BA_addrglobal id ofs
   | .BA_splitlong hi lo => do
-      return .BA_splitlong (← ren_builtin_arg f hi) (← ren_builtin_arg f lo)
+      -- right-to-left, as OCaml evaluates constructor arguments
+      let lo' ← ren_builtin_arg f lo
+      return .BA_splitlong (← ren_builtin_arg f hi) lo'
   | .BA_addptr a1 a2 => do
-      return .BA_addptr (← ren_builtin_arg f a1) (← ren_builtin_arg f a2)
+      let a2' ← ren_builtin_arg f a2
+      return .BA_addptr (← ren_builtin_arg f a1) a2'
 
 /-- Monadic `AST.map_builtin_res`. -/
 def ren_builtin_res (f : reg → SplitM reg) : BuiltinRes reg → SplitM (BuiltinRes reg)
   | .BR x => do return .BR (← f x)
   | .BR_none => return .BR_none
   | .BR_splitlong hi lo => do
-      return .BR_splitlong (← ren_builtin_res f hi) (← ren_builtin_res f lo)
+      let lo' ← ren_builtin_res f lo
+      return .BR_splitlong (← ren_builtin_res f hi) lo'
 
-/-- `Splitting.ren_instr`.  Evaluation order (uses renamed before the
-    result) follows the OCaml right-to-left tuple evaluation only up to the
-    fresh-register numbering; the resulting code is equivalent. -/
+/-- `Splitting.ren_instr`.
+
+    Fresh XTL registers are numbered in the order `reg_for` demands them,
+    so this function has to follow OCaml's **right-to-left** evaluation of
+    constructor arguments: in `Iop(op, ren_regs before args, ren_reg after
+    res, s)` the result is renamed *before* the arguments.  Getting this
+    backwards permutes the whole XTL numbering, and hence — through
+    `Hashtbl.hash` in `IRC.initialNodePartition` — the colouring. -/
 def ren_instr (f : RTL.Function) (maps : PMap.t LRMap.t) (pc : Pos)
     (i : Instruction) : SplitM Instruction := do
   let after := PMap.get pc maps
   let before ← transfer f pc after
   match i with
   | .Inop s => return .Inop s
-  | .Iop op args res s =>
-      return .Iop op (← ren_regs before args) (← ren_reg after res) s
-  | .Iload chunk addr args dst s =>
-      return .Iload chunk addr (← ren_regs before args) (← ren_reg after dst) s
-  | .Istore chunk addr args src s =>
-      return .Istore chunk addr (← ren_regs before args) (← ren_reg before src) s
-  | .Icall sg ros args res s =>
-      return .Icall sg (← ren_ros before ros) (← ren_regs before args)
-        (← ren_reg after res) s
-  | .Itailcall sg ros args =>
-      return .Itailcall sg (← ren_ros before ros) (← ren_regs before args)
-  | .Ibuiltin ef args res s =>
-      return .Ibuiltin ef (← args.mapM (ren_builtin_arg (ren_reg before)))
-        (← ren_builtin_res (ren_reg after) res) s
+  | .Iop op args res s => do
+      let res' ← ren_reg after res
+      return .Iop op (← ren_regs before args) res' s
+  | .Iload chunk addr args dst s => do
+      let dst' ← ren_reg after dst
+      return .Iload chunk addr (← ren_regs before args) dst' s
+  | .Istore chunk addr args src s => do
+      let src' ← ren_reg before src
+      return .Istore chunk addr (← ren_regs before args) src' s
+  | .Icall sg ros args res s => do
+      let res' ← ren_reg after res
+      let args' ← ren_regs before args
+      return .Icall sg (← ren_ros before ros) args' res' s
+  | .Itailcall sg ros args => do
+      let args' ← ren_regs before args
+      return .Itailcall sg (← ren_ros before ros) args'
+  | .Ibuiltin ef args res s => do
+      let res' ← ren_builtin_res (ren_reg after) res
+      return .Ibuiltin ef (← args.mapM (ren_builtin_arg (ren_reg before))) res' s
   | .Icond cond args s1 s2 =>
       return .Icond cond (← ren_regs before args) s1 s2
   | .Ijumptable arg tbl =>
@@ -356,10 +383,15 @@ def ren_instr (f : RTL.Function) (maps : PMap.t LRMap.t) (pc : Pos)
   | .Ireturn none => return .Ireturn none
   | .Ireturn (some arg) => return .Ireturn (some (← ren_reg before arg))
 
-/-- Monadic `PTree.map`, visiting keys in increasing order. -/
+/-- Monadic `PTree.map`.
+
+    `PTree.map'` builds `Node111 (map' f l …) (f (prev i) x) (map' f r …)`,
+    and OCaml evaluates the arguments of a constructor **right to left**, so
+    the effects run in the order *right subtree, node, left subtree* — the
+    exact reverse of `PTree.elements`, which is the in-order traversal. -/
 def mapCodeM (g : Pos → Instruction → SplitM Instruction) (c : PTree.t Instruction) :
     SplitM (PTree.t Instruction) :=
-  (PTree.elements c).foldlM
+  (PTree.elements c).reverse.foldlM
     (fun acc (pi : Pos × Instruction) => do return PTree.set pi.1 (← g pi.1 pi.2) acc)
     (PTree.empty _)
 
@@ -368,8 +400,10 @@ def rename_function' (f : RTL.Function) : SplitM RTL.Function := do
   modify fun st => { st with live_range_cache := {} }   -- Hashtbl.clear
   let maps ← analysis f
   let before_entrypoint ← transfer f f.fn_entrypoint (PMap.get f.fn_entrypoint maps)
-  let params ← ren_regs before_entrypoint f.fn_params
+  -- OCaml evaluates record fields right to left, so `fn_code` — the
+  -- `PTree.map` that renames the body — runs *before* `fn_params`.
   let code ← mapCodeM (ren_instr f maps) f.fn_code
+  let params ← ren_regs before_entrypoint f.fn_params
   return { fn_sig := f.fn_sig,
            fn_params := params,
            fn_stacksize := f.fn_stacksize,
@@ -382,6 +416,63 @@ def rename_function (f : RTL.Function) : XTL.TempM RTL.Function :=
   modifyGet fun temps =>
     let (f', st) := Id.run ((rename_function' f).run { temps := temps })
     (f', st.temps)
+
+/-! ## Focused parity guards -/
+
+section Tests
+
+private def testPos (n : Nat) : Pos := Pos.ofNat n
+
+/-- A branch whose arms rejoin before a back edge to the entry, with a
+    separate return edge from the join. -/
+private def branchLoopJoinFunction : RTL.Function :=
+  let a := testPos 10
+  let b := testPos 11
+  let c := testPos 12
+  { fn_sig := signature_main
+    fn_params := [a, b]
+    fn_stacksize := 0
+    fn_code :=
+      PTree.set (testPos 1) (.Icond (.Ccomp .Ceq) [a, b] (testPos 2) (testPos 3)) <|
+      PTree.set (testPos 2) (.Iop .Omove [a] c (testPos 4)) <|
+      PTree.set (testPos 3) (.Iop .Omove [b] c (testPos 4)) <|
+      PTree.set (testPos 4) (.Icond (.Ccomp .Ceq) [c, a] (testPos 1) (testPos 5)) <|
+      PTree.set (testPos 5) (.Ireturn (some c)) (PTree.empty _)
+    fn_entrypoint := testPos 1 }
+
+private def branchLoopJoinLiveShape : Bool :=
+  let action : SplitM (PMap.t LRMap.t) := analysis branchLoopJoinFunction
+  let (maps, _) := Id.run (action.run {})
+  let regsAt (pc : Pos) := LRMap.elements (PMap.get pc maps) |>.map Prod.fst
+  regsAt (testPos 1) == [testPos 10, testPos 11] &&
+  regsAt (testPos 2) == [testPos 10, testPos 11, testPos 12] &&
+  regsAt (testPos 3) == [testPos 10, testPos 11, testPos 12] &&
+  regsAt (testPos 4) == [testPos 10, testPos 11, testPos 12] &&
+  regsAt (testPos 5) == []
+
+#guard branchLoopJoinLiveShape
+
+/-- Two overlapping bindings share their left live range.  Descending
+    callback order makes the lower-key right range the final representative;
+    ascending order would incorrectly leave the higher-key range there. -/
+private def lubRepresentativeOrder : Nat × Nat × Nat :=
+  let action : SplitM (Nat × Nat × Nat) := do
+    let shared ← new_range (testPos 20)
+    let low ← new_range (testPos 21)
+    let high ← new_range (testPos 22)
+    let left :=
+      PTree.set (testPos 1) shared <|
+      PTree.set (testPos 2) shared (PTree.empty _)
+    let right :=
+      PTree.set (testPos 1) low <|
+      PTree.set (testPos 2) high (PTree.empty _)
+    let _ ← LRMap.lub left right
+    return (← repr shared, ← repr low, ← repr high)
+  (Id.run (action.run {})).1
+
+#guard lubRepresentativeOrder == (1, 1, 1)
+
+end Tests
 
 end Splitting
 end LCC

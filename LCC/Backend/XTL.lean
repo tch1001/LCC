@@ -14,8 +14,10 @@
     through the state monad `XTL.TempM := StateM TempState`.  `reset_temps`
     is `set initTemps`.
   - `VSet` (`Set.Make` over `var` with polymorphic `compare`) is
-    `Std.TreeSet Var` with a derived structural `Ord`, so iteration order is
-    deterministic like OCaml's.
+    `Std.TreeSet Var` ordered by `instOrdVar`, which reproduces OCaml's
+    polymorphic comparison exactly (see the section before `VSet`), so the
+    iteration order — which decides the order in which interference-graph
+    nodes are created — is CompCert's.
   - `transform_basic_blocks` is generic in the transfer function's monad,
     because the only client (`Regalloc.spill_function`) allocates temps.
 -/
@@ -48,7 +50,7 @@ open Typ
 inductive Var : Type where
   | V (r : reg) (ty : Typ)
   | L (l : loc)
-  deriving DecidableEq, Repr, Ord, Hashable
+  deriving DecidableEq, Repr, Hashable
 
 /-- Coq/OCaml-style lower-case alias. -/
 abbrev var := Var
@@ -122,6 +124,71 @@ def vlocpairs : List (Rpair loc) → List var
 def is_stack_reg : var → Bool
   | .L (.R r) => LCC.is_stack_reg r
   | _ => false
+
+/-! ## OCaml's polymorphic `compare` on variables
+
+  `Regalloc.ml` builds `VSet` as `Set.Make(struct type t = var
+  let compare = compare end)`, i.e. with OCaml's *structural* polymorphic
+  comparison, and the iteration order of those sets decides the order in
+  which `add_interfs_*` creates the interference-graph nodes.  Structural
+  comparison is not the numeric one: constant constructors compare as
+  their index and always sort before blocks, and two blocks compare first
+  on their tag (the constructor's index among the non-constant ones) and
+  then field by field.  For a Coq `positive` that gives
+  `xH < xI _ < xO _` — `xI` is declared first in `BinNums.v` — so the
+  order is a bit-reversed one, nothing like `Pos.compare`.  Likewise a
+  Coq `Z` orders as `Z0 < Zpos _ < Zneg _`.  `Mreg`, `Slot` and `Typ` have
+  only constant constructors, so their derived `Ord` (declaration order)
+  is already the right one. -/
+
+/-- OCaml's polymorphic `compare` on a Coq `positive`. -/
+def posCompare : Pos → Pos → Ordering
+  | .xH,   .xH   => .eq
+  | .xH,   _     => .lt
+  | _,     .xH   => .gt
+  | .xI p, .xI q => posCompare p q
+  | .xI _, .xO _ => .lt
+  | .xO _, .xI _ => .gt
+  | .xO p, .xO q => posCompare p q
+
+/-- OCaml's polymorphic `compare` on the Coq `positive`s denoted by two
+    strictly positive natural numbers. -/
+def posNatCompare (m n : Nat) : Ordering :=
+  if m ≤ 1 then (if n ≤ 1 then .eq else .lt)
+  else if n ≤ 1 then .gt
+  else
+    match m % 2 == 1, n % 2 == 1 with
+    | true,  false => .lt
+    | false, true  => .gt
+    | _,     _     => posNatCompare (m / 2) (n / 2)
+decreasing_by all_goals exact Nat.div_lt_self (by omega) (by omega)
+
+/-- OCaml's polymorphic `compare` on a Coq `Z` (represented here by an
+    `Int`): `Z0 < Zpos _ < Zneg _`. -/
+def zCompare (a b : Int) : Ordering :=
+  if a == 0 then (if b == 0 then .eq else .lt)
+  else if b == 0 then .gt
+  else if a > 0 then
+    (if b > 0 then posNatCompare a.toNat b.toNat else .lt)
+  else
+    (if b > 0 then .gt else posNatCompare (-a).toNat (-b).toNat)
+
+/-- OCaml's polymorphic `compare` on a `Locations.loc`. -/
+def locCompare : loc → loc → Ordering
+  | .R r₁, .R r₂ => compare r₁ r₂
+  | .R _, .S .. => .lt
+  | .S .., .R _ => .gt
+  | .S sl₁ o₁ ty₁, .S sl₂ o₂ ty₂ =>
+      (compare sl₁ sl₂).then ((zCompare o₁ o₂).then (compare ty₁ ty₂))
+
+/-- OCaml's polymorphic `compare` on an `XTL.var`: `V` is the tag-0 block
+    and `L` the tag-1 one, so every `V` sorts before every `L`. -/
+instance instOrdVar : Ord Var where
+  compare
+    | .V r₁ ty₁, .V r₂ ty₂ => (posCompare r₁ r₂).then (compare ty₁ ty₂)
+    | .V _ _, .L _ => .lt
+    | .L _, .V _ _ => .gt
+    | .L l₁, .L l₂ => locCompare l₁ l₂
 
 /-! ## Sets of variables (`XTL.VSet`) -/
 
@@ -382,6 +449,52 @@ def transform_basic_blocks [Inhabited (m (PTree.t block))]
   return { f with fn_code := newcode }
 
 end TransformBasicBlocks
+
+/-! ## Focused parity guards -/
+
+section Tests
+
+private def testPos (n : Nat) : Pos := Pos.ofNat n
+
+private def branchLoopJoinFunction : xfunction :=
+  { fn_sig := signature_main
+    fn_stacksize := 0
+    fn_code :=
+      PTree.set (testPos 1) [.Xcond (.Ccomp .Ceq) [] (testPos 2) (testPos 3)] <|
+      PTree.set (testPos 2) [.Xbranch (testPos 4)] <|
+      PTree.set (testPos 3) [.Xbranch (testPos 4)] <|
+      PTree.set (testPos 4) [.Xcond (.Ccomp .Ceq) [] (testPos 1) (testPos 5)] <|
+      PTree.set (testPos 5) [.Xreturn []] (PTree.empty _)
+    fn_entrypoint := testPos 1 }
+
+private def branchLoopJoinCounts : List Nat :=
+  let counts := basic_blocks_map branchLoopJoinFunction
+  [testPos 1, testPos 2, testPos 3, testPos 4, testPos 5].map fun pc =>
+    PMap.get pc counts
+
+#guard branchLoopJoinCounts == [3, 1, 1, 2, 1]
+
+private def traceTransform (pc : node) (bb : block) (st : Nat) :
+    StateM (List (Pos × Nat)) (block × Nat) := do
+  modify fun trace => trace ++ [(pc, st)]
+  return (bb, st + 1)
+
+private instance : Inhabited (StateM (List (Pos × Nat)) (PTree.t block)) :=
+  ⟨fun trace => (PTree.empty _, trace)⟩
+
+private def branchLoopJoinTrace : List (Pos × Nat) :=
+  let action := transform_basic_blocks traceTransform 0 branchLoopJoinFunction
+  (Id.run (action.run [])).2
+
+#guard branchLoopJoinTrace ==
+  [(testPos 4, 0), (testPos 5, 1), (testPos 1, 0),
+   (testPos 2, 1), (testPos 3, 1)]
+
+#guard VSet.elements (VSet.of_list
+  [.V (testPos 2) .Tint, .V (testPos 3) .Tint, .V (testPos 1) .Tint]) ==
+  [.V (testPos 1) .Tint, .V (testPos 3) .Tint, .V (testPos 2) .Tint]
+
+end Tests
 
 end XTL
 end LCC
