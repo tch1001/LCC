@@ -195,7 +195,7 @@ def printProgram (atom : Ident → String) (identifiers : List (Ident × String)
     printList (ident atom) prog.prog_public ++ ".\n\n" ++
   "Definition prog : Clight.program :=\n" ++
     "  mkprogram composites global_definitions public_idents " ++
-    ident atom prog.prog_main ++ ".\n"
+    ident atom prog.prog_main ++ " Logic.I.\n"
 
 /-! ## Focused contracts -/
 
@@ -204,6 +204,11 @@ def printProgram (atom : Ident → String) (identifiers : List (Ident × String)
 #guard expr (fun _ => "x") (.Econst_int (I32.repr 3) type_int32s) ==
   "(Econst_int (Int.repr 3) tint)"
 #guard lblstmts (fun _ => "x") .LSnil == "LSnil"
+#guard match Ctypes.make_program (F := Clight.function) [] [] [] (.xH) with
+  | .ok p =>
+      (printProgram (fun _ => "main") [] "unit.c" false p).endsWith
+        "mkprogram composites global_definitions public_idents _main Logic.I.\n"
+  | .error _ => false
 
 end ExportClight
 end LCC

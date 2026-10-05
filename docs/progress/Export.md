@@ -17,6 +17,9 @@ by returned `String` values and explicit `Ident → String` atom functions.
 The serializers retain the source constructor names and list/option shapes,
 including generated `Csyntax.program` envelopes. Recursive type and AST
 printers use explicit structural-size fuel; no `partial` recursion is needed.
+The Csyntax envelope now also emits the final `Logic.I` proof argument to
+`mkprogram`, matching `ExportCsyntax.ml` and making the generated Coq term
+well-formed rather than stopping one constructor argument early.
 
 Verification:
 

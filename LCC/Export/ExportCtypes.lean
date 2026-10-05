@@ -70,8 +70,8 @@ mutual
     | .Tfunction args res cc =>
         "(Tfunction " ++ typlistFuel fuel atom args ++ " " ++ typFuel fuel atom res ++ " " ++
           callconv cc ++ ")"
-    | .Tstruct id _ => "(Tstruct " ++ positive id ++ " noattr)"
-    | .Tunion id _ => "(Tunion " ++ positive id ++ " noattr)"
+    | .Tstruct id _ => "(Tstruct " ++ ident atom id ++ " noattr)"
+    | .Tunion id _ => "(Tunion " ++ ident atom id ++ " noattr)"
 
   private def typlistFuel (fuel : Nat) (atom : Ident → String) : List Ctypes.type → String
     | [] => "nil"
@@ -91,22 +91,29 @@ def bitfield : Ctypes.bitfield → String
         coqZ pos ++ " " ++ coqZ width ++ ")"
 
 def printMember (atom : Ident → String) : Ctypes.member → String
-  | .Member_plain id ty => "(Member_plain " ++ positive id ++ " " ++ typ atom ty ++ ")"
+  | .Member_plain id ty => "(Member_plain " ++ ident atom id ++ " " ++ typ atom ty ++ ")"
   | .Member_bitfield id sz sg a width padding =>
-      "(Member_bitfield " ++ positive id ++ " " ++ intsize sz ++ " " ++
+      "(Member_bitfield " ++ ident atom id ++ " " ++ intsize sz ++ " " ++
         signedness sg ++ " " ++ printAttribute a ++ " " ++ coqZ width ++ " " ++
         toString padding ++ ")"
 
 def printCompositeDefinition (atom : Ident → String)
     : Ctypes.composite_definition → String
   | .Composite id su members a =>
-      "(Composite " ++ positive id ++ " " ++
+      "(Composite " ++ ident atom id ++ " " ++
         (match su with | .Struct => "Struct" | .Union => "Union") ++ " " ++
         printList (printMember atom) members ++ " " ++ printAttribute a ++ ")"
 
 def printCompositeDefinitions (atom : Ident → String)
     (types : List Ctypes.composite_definition) : String :=
   printList (printCompositeDefinition atom) types
+
+/-! ## Focused contract -/
+
+#guard
+  printCompositeDefinition (fun _ => "node")
+    (.Composite .xH .Struct [.Member_plain .xH (.Tunion .xH noattr)] noattr) ==
+      "(Composite _node Struct ((Member_plain _node (Tunion _node noattr)) :: nil) noattr)"
 
 end ExportCtypes
 end LCC

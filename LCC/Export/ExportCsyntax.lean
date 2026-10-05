@@ -206,7 +206,7 @@ def printProgram (atom : Ident → String) (identifiers : List (Ident × String)
     (printList (ident atom) prog.prog_public) ++ ".\n\n" ++
   "Definition prog : Csyntax.program :=\n" ++
     "  mkprogram composites global_definitions public_idents " ++
-    ident atom prog.prog_main ++ ".\n"
+    ident atom prog.prog_main ++ " Logic.I.\n"
 
 /-! ## Focused contracts -/
 
@@ -215,6 +215,11 @@ def printProgram (atom : Ident → String) (identifiers : List (Ident × String)
 #guard expr (fun _ => "x") (.Eval (.Vint (I32.repr 1)) type_int32s) ==
   "(Eval (Vint (Int.repr 1)) tint)"
 #guard labeledStatements (fun _ => "x") .LSnil == "LSnil"
+#guard match Ctypes.make_program (F := Csyntax.function) [] [] [] (.xH) with
+  | .ok p =>
+      (printProgram (fun _ => "main") [] "unit.c" p).endsWith
+        "mkprogram composites global_definitions public_idents _main Logic.I.\n"
+  | .error _ => false
 
 end ExportCsyntax
 end LCC

@@ -276,7 +276,9 @@ def planInput (state : State) (input : InputFile) : ExportPlan :=
         mode := state.mode
         normalize := state.normalize
         atomNaming := state.atomNaming
-        traces := traceOutputs flags input.filename }
+        -- `process_i_file` calls `compile_c_file` directly: unlike the `.c`
+        -- path, it never creates a preprocessor output even under `-dprepro`.
+        traces := { traceOutputs flags input.filename with preprocessed := none } }
 
 def plans (state : State) : List ExportPlan :=
   (planned_inputs state).map (planInput state)
@@ -386,6 +388,13 @@ private def keptPrepro : State :=
 
 #guard (plans keptPrepro).head?.map (·.preprocess) ==
   some (some { source := "src/main.c", destination := .file "main.i" })
+
+private def alreadyPreprocessed : State :=
+  match parse ["clightgen", "-dprepro", "src/main.i"] with
+  | .ok state => state
+  | .error _ => {}
+
+#guard (plans alreadyPreprocessed).head?.map (·.traces.preprocessed) == some none
 #guard output_filename {} "src/main.c" == "src/main.v"
 #guard output_filename { option_o := some "chosen.v" } "src/main.c" == "chosen.v"
 #guard match parseAndValidate ["clightgen"] with

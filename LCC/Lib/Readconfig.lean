@@ -190,7 +190,7 @@ mutual
             let afterWhitespace :=
               if isHorizontal c then consumeHorizontal chars else chars
             match afterWhitespace with
-            | [] => .ok table
+            | [] => .error { filename, line, detail := "ill-formed line" }
             | '#' :: _ => .error { filename, line, detail := "ill-formed line" }
             | first :: _ =>
                 if isIdentStart first then parseBinding fuel filename afterWhitespace line table

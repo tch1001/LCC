@@ -1740,3 +1740,17 @@ and the final IO/process-exit loop remain explicit follow-up work.  All owned
 files pass strict warning-as-error compilation and their focused builds; the
 rolling worker wave and the separate allocator/frontend/corpus edits continue
 outside this checkpoint.
+
+### Continuation checkpoint 103 (2026-10-05)
+
+Frontend, debug, and Coq-export parity advances across nine isolated fixes.
+Preprocessing now flushes and aborts on buffered diagnostics before launching
+an external command, and readconfig reports horizontal-whitespace-at-EOF as an
+ill-formed line.  Debug source files retain `Set.Make(String)` lexical order,
+the DWARF statement-list label is source-accurate, and generated GNU/Diab DIEs,
+definitions, compilation units, and multi-section ranges reproduce OCaml fold
+ordering.  Already-preprocessed export inputs no longer invent a `-dprepro`
+artifact; C type identifiers consistently use atom names; and both Csyntax and
+Clight `mkprogram` terms include the final `Logic.I` proof argument.  Strict
+checks and focused builds pass for every owned module.  Active parser/frontend
+workers and Claude's allocator/corpus edits remain outside this checkpoint.

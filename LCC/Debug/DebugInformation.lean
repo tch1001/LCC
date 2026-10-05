@@ -54,6 +54,16 @@ private def member [BEq α] (key : α) : List α → Bool
 private def add_member [BEq α] (key : α) (xs : List α) : List α :=
   if member key xs then xs else key :: xs
 
+/-- `Set.Make(String).add`, represented as an ordered duplicate-free list.
+    Keeping the order here preserves the traversal order of the OCaml source
+    for GNU file directives and Diab file-number allocation. -/
+private def add_file_member (file : String) : List String → List String
+  | [] => [file]
+  | current :: rest =>
+      if file == current then current :: rest
+      else if file < current then file :: current :: rest
+      else current :: add_file_member file rest
+
 private def list_replace (condition : α → Bool) (f : α → α) : List α → List α
   | [] => []
   | x :: xs => (if condition x then f x else x) :: list_replace condition f xs
@@ -362,7 +372,11 @@ private def find_scope (state : State) (function_id scope_id : Int) :
       | _ => none
 
 private def add_file (file : String) (state : State) : State :=
-  { state with all_files := add_member file state.all_files }
+  { state with all_files := add_file_member file state.all_files }
+
+#guard
+  let state := add_file "m.c" (add_file "z.c" (add_file "a.c" initial_state))
+  (add_file "m.c" state).all_files == ["a.c", "m.c", "z.c"]
 
 private def replace_global_variable (id : Int) (v : global_variable_information)
     (state : State) : State :=

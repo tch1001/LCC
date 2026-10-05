@@ -15,6 +15,7 @@ import LCC.Driver.Version
 import LCC.Lib.Commandline
 import LCC.Cparser.Cprint
 import LCC.Cparser.Cutil
+import LCC.Cparser.Diagnostics
 
 namespace LCC.Frontend
 
@@ -159,10 +160,29 @@ private def driverConfig (config : Configuration.Config) (flags : Clflags) :
       | .Diab => .Diab
       | .Unsupported => .Unsupported }
 
+private def preprocessingAbortMessage : String :=
+  -- Keep this equal to `Pipeline.frontEndErrorMessage`.  Importing Pipeline
+  -- here would create a cycle because Pipeline executes `Frontend.preprocess`.
+  "lcc: front-end errors (already reported)"
+
+/-- CompCert's `Frontend.preprocess` calls `Diagnostics.raise_on_errors`
+    before starting an external process.  Diagnostics are buffered in Lean,
+    so render them here before translating the abort to the IO boundary. -/
+private def raiseOnErrorsBeforePreprocessing (state : CommonOptions.State) : IO Unit := do
+  match Diagnostics.Diag.run Diagnostics.raise_on_errors state.diagnostics with
+  | .ok _ => pure ()
+  | .error abort =>
+      let stderr ← IO.getStderr
+      for message in abort.state.messages do
+        stderr.putStrLn (message.render abort.state.diagnostics_format)
+      stderr.putStrLn (Diagnostics.summary_line abort.state.num_errors)
+      throw (IO.userError preprocessingAbortMessage)
+
 /-- Execute the configured preprocessor.  A `"-"` output name means stdout;
     nonzero exits remove a named output before reporting the failure. -/
 def preprocess (ifile ofile : String) (state : CommonOptions.State := {})
     (config : Configuration.Config := Configuration.defaultConfig) : IO Unit := do
+  raiseOnErrorsBeforePreprocessing state
   let output := if ofile == "-" then none else some (System.FilePath.mk ofile)
   let exitCode ← Driveraux.command (preprocess_command config state.flags ifile)
     (stdout := output) (cfg := driverConfig config state.flags)

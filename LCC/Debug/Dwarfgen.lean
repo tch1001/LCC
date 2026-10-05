@@ -424,14 +424,14 @@ private def gen_types (config : Configuration) (info : Information)
   let result ← mmap (fun (id, typ) => infotype_to_entry config encoder id typ) selected
   let state ← get
   match state.subrange_type with
-  | none => pure result.reverse
+  | none => pure result
   | some id => do
       let name ← encoder.string_entry "sizetype"
       let size_entry := new_entry id (.DW_TAG_base_type
         { base_type_byte_size := config.sizeof_size_t
           base_type_encoding := some (encoding_of_ikind config config.size_t_ikind)
           base_type_name := name })
-      pure (size_entry :: result.reverse)
+      pure (size_entry :: result)
 
 /-! ## Definitions, locations, and lexical ranges -/
 
@@ -722,7 +722,7 @@ private def process_definitions_aux (config : Configuration) (info : Information
     (entries : List dw_entry) (acc : Accumulator) :
     List (reference × definition_type) →
     GenM (List dw_entry × Accumulator)
-  | [] => pure (entries.reverse, acc)
+  | [] => pure (entries, acc)
   | (id, definition) :: rest => do
       let generated ← definition_to_entry config info encoder section_of_atom acc id definition
       match generated with
@@ -781,7 +781,9 @@ private def process_diab_groups (config : Configuration) (target : Target)
       let entry ← diab_gen_compilation_section config target info section_name
         definitions section_of_atom
       let tail ← process_diab_groups config target info section_of_atom rest
-      pure (entry :: tail)
+      -- `StringMap.fold` visits ascending keys while the source callback
+      -- prepends each generated unit to its accumulator.
+      pure (tail ++ [entry])
 
 /-- Pure/stateful port of `gen_diab_debug_info`. -/
 def gen_diab_debug_info (config : Configuration) (target : Target)
@@ -793,13 +795,13 @@ def gen_diab_debug_info (config : Configuration) (target : Target)
 
 private def collect_section_ranges (info : Information) :
     Option (List (Int × Int)) :=
-  let rec collect : List (String × Int) → Option (List (Int × Int))
-    | [] => some []
-    | (name, low) :: rest => do
+  let rec collect : List (String × Int) → List (Int × Int) →
+      Option (List (Int × Int))
+    | [], ranges => some ranges
+    | (name, low) :: rest, ranges => do
         let high ← info.section_end name
-        let tail ← collect rest
-        pure ((low, high) :: tail)
-  collect info.section_starts
+        collect rest ((low, high) :: ranges)
+  collect info.section_starts []
 
 private def initial_gnu_range (config : Configuration) (info : Information) :
     dw_range × Accumulator × Option Int :=
@@ -822,7 +824,7 @@ private def process_gnu_definitions_aux (config : Configuration) (info : Informa
     (acc : Accumulator) :
     List (reference × definition_type) →
     GenM (List dw_entry × Accumulator × List String)
-  | [] => pure (entries.reverse, acc, sections)
+  | [] => pure (entries, acc, sections)
   | (id, definition) :: rest => do
       let section_name ← definition_section info variable_section definition
       let generated ← definition_to_entry config info encoder section_of_atom acc id definition

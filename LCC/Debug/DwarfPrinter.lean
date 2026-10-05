@@ -527,7 +527,7 @@ def printCompilationUnit (value : dw_tag_compile_unit) : PrinterM Unit := do
   printString "DW_AT_name" value.compile_unit_name
   printString "DW_AT_producer" value.compile_unit_prod_name
   let stmt := (← get).debugStmtList
-  printData4Addr "Offset Into Abbrev. Section" stmt
+  printData4Addr "DW_AT_stmt_list" stmt
 
 def printEnumerationType (value : dw_tag_enumeration_type) : PrinterM Unit := do
   printFileLoc value.enumeration_file_loc

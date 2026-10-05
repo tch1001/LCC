@@ -11,6 +11,9 @@ Ports the pure planning boundary from `export/ExportDriver.ml`:
 - serializer selection for the Csyntax and Clight exporters;
 - Clight normalization is applied when requested, with explicit atom state
   controlling the generated temporary namespace.
+- `.i`/`.p` inputs now suppress the `-dprepro` trace artifact exactly like
+  upstream `process_i_file`, which enters `compile_c_file` directly and never
+  runs the preprocessor; `.c -dprepro` continues to retain its `.i` output.
 
 Filesystem IO, parsing, and the C-to-Clight transformation remain explicit
 callback/driver boundaries; the command-line decisions, normalization, and
