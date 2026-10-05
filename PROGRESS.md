@@ -2079,3 +2079,15 @@ guards cover deep expressions and initializers, normalized switches, typedef
 chains and cycles, and atom-name collisions. Warning-as-error elaboration and
 the 55-job focused build pass; C2C debug-information callbacks remain the next
 separate integration boundary.
+
+### Continuation checkpoint 131 (2026-10-05)
+
+Typed compiler traces now have an explicit filesystem boundary. The new
+`CompilerTraceIO` adapter renders and writes every hook reached before a later
+compiler failure, preserves deterministic event order, and returns compiler
+and dump-write outcomes independently. Write receipts identify the completed
+prefix and failed/unattempted suffix; empty or duplicate destinations are
+rejected before IO, and an injectable writer keeps tests free of process
+globals. The adapter deliberately remains separate from the concurrently
+owned executable pipeline. Warning-as-error elaboration and the 158-job
+focused build pass.
