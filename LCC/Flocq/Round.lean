@@ -934,6 +934,96 @@ theorem binary_round_aux_valid_binary (prec emax : Nat)
       exact binary_fit_aux_valid_binary prec emax hprec hmax m sx
         (Pos.ofNat2 mrs2.shr_m.toNat) e2 hcan2
 
+/-- Nonnegative inputs at or below their canonical exponent produce valid
+    rounding results.  The positive case is the main rounding theorem; the
+    zero case necessarily aligns to `emin`, where its rounding choice is zero
+    or one and both outcomes are valid. -/
+theorem binary_round_aux_valid_binary_of_nonneg (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (sx : Bool)
+    (mx ex : Int) (lx : Location) (hmx : 0 ≤ mx)
+    (hex : ex ≤ fexp prec emax (Zdigits2 mx + ex)) :
+    SpecFloat.valid_binary prec emax
+      (binary_round_aux prec emax m sx mx ex lx) = true := by
+  by_cases hm : mx = 0
+  · subst mx
+    have htarget : fexp prec emax (Zdigits2 0 + ex) = emin prec emax := by
+      rw [show Zdigits2 0 = 0 from rfl, Int.zero_add] at hex ⊢
+      unfold fexp at hex ⊢
+      by_cases hle : ex - (prec : Int) ≤ emin prec emax
+      · exact Int.max_eq_right hle
+      · have hm := Int.max_eq_left (by omega : emin prec emax ≤ ex - (prec : Int))
+        rw [hm] at hex
+        omega
+    have he : ex ≤ emin prec emax := by rwa [htarget] at hex
+    have hzero : fexp prec emax (Zdigits2 0 + emin prec emax) = emin prec emax := by
+      rw [show Zdigits2 0 = 0 from rfl, Int.zero_add]
+      unfold fexp
+      apply Int.max_eq_right
+      omega
+    have hzdigits1 : Zdigits2 1 = 1 := by
+      have h := Zdigits2_pos_toNat_round .xH
+      change Zdigits2 1 = 1 at h
+      exact h
+    have hone : fexp prec emax (Zdigits2 1 + emin prec emax) = emin prec emax := by
+      rw [hzdigits1]
+      unfold fexp
+      apply Int.max_eq_right
+      omega
+    have hshr0 : shr_fexp prec emax 0 (emin prec emax) .loc_Exact =
+        (⟨0, false, false⟩, emin prec emax) := by
+      unfold shr_fexp
+      rw [hzero]
+      simp [shr, shr_record_of_loc]
+    have hshr1 : shr_fexp prec emax 1 (emin prec emax) .loc_Exact =
+        (⟨1, false, false⟩, emin prec emax) := by
+      unfold shr_fexp
+      rw [hone]
+      simp [shr, shr_record_of_loc]
+    have hcanon : canonical_mantissa prec emax .xH (emin prec emax) = true := by
+      unfold canonical_mantissa
+      rw [decide_eq_true_eq]
+      change fexp prec emax (1 + emin prec emax) = emin prec emax
+      simpa only [hzdigits1] using hone
+    have hofNat1 : Pos.ofNat2 1 = .xH := by
+      simpa only [Pos.toNat] using (Pos.ofNat2_toNat .xH)
+    rcases hfirst : shr_fexp prec emax 0 ex lx with ⟨mrs, e'⟩
+    have hmrs : mrs.shr_m = 0 := by
+      have hz := shr_fexp_mantissa_zero prec emax ex lx
+      rw [hfirst] at hz
+      exact hz
+    have he' : e' = emin prec emax := by
+      unfold shr_fexp at hfirst
+      rw [htarget] at hfirst
+      unfold shr at hfirst
+      by_cases hs : 0 < emin prec emax - ex
+      · rw [if_pos hs] at hfirst
+        simp only [Prod.mk.injEq] at hfirst
+        omega
+      · rw [if_neg hs] at hfirst
+        simp only [Prod.mk.injEq] at hfirst
+        omega
+    have hchoice : choice_mode m sx 0 (loc_of_shr_record mrs) = 0 ∨
+        choice_mode m sx 0 (loc_of_shr_record mrs) = 1 := by
+      have hb := choice_mode_bounds m sx 0 (loc_of_shr_record mrs)
+      omega
+    rcases hchoice with hc | hc
+    · unfold binary_round_aux
+      rw [hfirst]
+      simp only
+      rw [hmrs, he', hc, hshr0]
+      rfl
+    · unfold binary_round_aux
+      rw [hfirst]
+      simp only
+      rw [hmrs, he', hc, hshr1]
+      rw [if_neg (by decide : (1 : Int) ≠ 0), if_pos (by decide : (0 : Int) < 1)]
+      rw [show (1 : Int).toNat = 1 from rfl, hofNat1]
+      exact
+        binary_fit_aux_valid_binary prec emax hprec hmax m sx .xH
+          (emin prec emax) hcanon
+  · exact binary_round_aux_valid_binary prec emax hprec hmax m sx mx ex lx
+      (by omega) hex
+
 /-- Rounding an intended nonnegative mantissa never enters the totalized NaN
     branch of `binary_round_aux`. -/
 theorem binary_round_aux_not_nan (prec emax : Nat) (m : Mode) (sx : Bool)
@@ -1271,6 +1361,163 @@ def SFmul (prec emax : Nat) (m : Mode) (x y : SpecFloat) : SpecFloat :=
     binary_round_aux prec emax m (Bool.xor sx sy)
       ((mx.toNat : Int) * (my.toNat : Int)) (ex + ey) .loc_Exact
 
+/-- The radix-2 digit count of a positive product loses at most one digit
+    from the sum of the operand digit counts.  This is the integer-only
+    specialization of Flocq `Digits.Zdigits_mult_ge` used by multiplication. -/
+theorem Zdigits2_mul_ge (a b : Int) (ha : 0 < a) (hb : 0 < b) :
+    Zdigits2 a + Zdigits2 b - 1 ≤ Zdigits2 (a * b) := by
+  let pa := Pos.ofNat2 a.toNat
+  let pb := Pos.ofNat2 b.toNat
+  let pc := Pos.ofNat2 (a * b).toNat
+  let da := pa.digits2.toNat
+  let db := pb.digits2.toNat
+  let dc := pc.digits2.toNat
+  have haCast : (a.toNat : Int) = a := Int.toNat_of_nonneg (by omega)
+  have hbCast : (b.toNat : Int) = b := Int.toNat_of_nonneg (by omega)
+  have hab : 0 < a * b := Int.mul_pos ha hb
+  have habCast : ((a * b).toNat : Int) = a * b :=
+    Int.toNat_of_nonneg (by omega)
+  have haNat : 0 < a.toNat := by
+    apply Int.ofNat_lt.mp
+    simpa [haCast] using ha
+  have hbNat : 0 < b.toNat := by
+    apply Int.ofNat_lt.mp
+    simpa [hbCast] using hb
+  have habNat : 0 < (a * b).toNat := by
+    apply Int.ofNat_lt.mp
+    simpa [habCast] using hab
+  have hpa : pa.toNat = a.toNat := Pos.toNat_ofNat2 _ haNat
+  have hpb : pb.toNat = b.toNat := Pos.toNat_ofNat2 _ hbNat
+  have hpc : pc.toNat = (a * b).toNat := Pos.toNat_ofNat2 _ habNat
+  have hmulNat : (a * b).toNat = a.toNat * b.toNat := by
+    apply Int.natCast_inj.mp
+    rw [habCast, Int.natCast_mul, haCast, hbCast]
+  have hda : 0 < da := Pos.toNat_pos pa.digits2
+  have hdb : 0 < db := Pos.toNat_pos pb.digits2
+  have hlowA : 2 ^ (da - 1) ≤ a.toNat := by
+    have hs := (Pos.digits2_spec pa).1
+    have hp : 2 ^ (da - 1) * 2 = 2 ^ da := by
+      rw [← Nat.pow_succ, Nat.succ_eq_add_one, Nat.sub_add_cancel hda]
+    rw [← hp, hpa] at hs
+    omega
+  have hlowB : 2 ^ (db - 1) ≤ b.toNat := by
+    have hs := (Pos.digits2_spec pb).1
+    have hp : 2 ^ (db - 1) * 2 = 2 ^ db := by
+      rw [← Nat.pow_succ, Nat.succ_eq_add_one, Nat.sub_add_cancel hdb]
+    rw [← hp, hpb] at hs
+    omega
+  have hlow : 2 ^ ((da - 1) + (db - 1)) ≤ (a * b).toNat := by
+    rw [Nat.pow_add, hmulNat]
+    exact Nat.mul_le_mul hlowA hlowB
+  have hupper : (a * b).toNat < 2 ^ dc := by
+    have hs := (Pos.digits2_spec pc).2
+    rwa [hpc] at hs
+  have hdigitsNat : da + db - 1 ≤ dc := by
+    have hk : da + db - 1 = (da - 1) + (db - 1) + 1 := by omega
+    rw [hk]
+    by_cases hg : (da - 1) + (db - 1) + 1 ≤ dc
+    · exact hg
+    · have hdc : dc ≤ (da - 1) + (db - 1) := by omega
+      have hp := Nat.pow_le_pow_right (n := 2) (by decide) hdc
+      omega
+  rw [Zdigits2_eq_of_pos a ha, Zdigits2_eq_of_pos b hb,
+    Zdigits2_eq_of_pos (a * b) hab]
+  change (da : Int) + (db : Int) - 1 ≤ (dc : Int)
+  have hi := Int.ofNat_le.mpr hdigitsNat
+  omega
+
+/-- A bounded finite mantissa is either subnormal (its exponent is `emin`) or
+    has exactly `prec` digits.  This is the discrete case split hidden in the
+    equation defining `canonical_mantissa`. -/
+theorem bounded_exponent_eq_emin_or_digits_eq (prec emax : Nat)
+    (mx : Pos) (ex : Int) (h : bounded prec emax mx ex = true) :
+    ex = emin prec emax ∨ mx.digits2.toNat = prec := by
+  simp only [bounded, canonical_mantissa, fexp, Bool.and_eq_true,
+    decide_eq_true_eq] at h
+  rcases h with ⟨hcan, _⟩
+  by_cases hle : (mx.digits2.toNat : Int) + ex - (prec : Int) ≤ emin prec emax
+  · left
+    have hm := Int.max_eq_right hle
+    omega
+  · right
+    have hm := Int.max_eq_left (by omega : emin prec emax ≤
+      (mx.digits2.toNat : Int) + ex - (prec : Int))
+    have hd : (mx.digits2.toNat : Int) = (prec : Int) := by omega
+    exact Int.ofNat_inj.mp hd
+
+/-- The exact product exponent is at or below its canonical exponent.  This
+    is the arithmetic precondition consumed by `binary_round_aux_valid_binary`
+    in the finite multiplication branch. -/
+theorem SFmul_round_exponent_le (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax)
+    (mx my : Pos) (ex ey : Int)
+    (hx : bounded prec emax mx ex = true)
+    (hy : bounded prec emax my ey = true) :
+    ex + ey ≤ fexp prec emax
+      (Zdigits2 ((mx.toNat : Int) * (my.toNat : Int)) + (ex + ey)) := by
+  have hmx : (0 : Int) < (mx.toNat : Int) := Int.ofNat_lt.mpr (Pos.toNat_pos mx)
+  have hmy : (0 : Int) < (my.toNat : Int) := Int.ofNat_lt.mpr (Pos.toNat_pos my)
+  have hxy := Zdigits2_mul_ge (mx.toNat : Int) (my.toNat : Int) hmx hmy
+  have hdxEq : Zdigits2 (mx.toNat : Int) = (mx.digits2.toNat : Int) :=
+    Zdigits2_pos_toNat_round mx
+  have hdyEq : Zdigits2 (my.toNat : Int) = (my.digits2.toNat : Int) :=
+    Zdigits2_pos_toNat_round my
+  rw [hdxEq, hdyEq] at hxy
+  have hdx : (0 : Int) < Zdigits2 (mx.toNat : Int) := by
+    rw [hdxEq]
+    exact Int.ofNat_lt.mpr (Pos.toNat_pos mx.digits2)
+  have hdy : (0 : Int) < Zdigits2 (my.toNat : Int) := by
+    rw [hdyEq]
+    exact Int.ofNat_lt.mpr (Pos.toNat_pos my.digits2)
+  have hem : emin prec emax ≤ 0 := by
+    unfold emin
+    omega
+  rcases bounded_exponent_eq_emin_or_digits_eq prec emax mx ex hx with
+      hex | hdxprec <;>
+    rcases bounded_exponent_eq_emin_or_digits_eq prec emax my ey hy with
+      hey | hdyprec
+  · rw [hex, hey]
+    unfold fexp
+    exact Int.le_trans (by omega) (Int.le_max_right _ _)
+  · have hprod : (prec : Int) ≤
+        Zdigits2 ((mx.toNat : Int) * (my.toNat : Int)) := by
+      have : Zdigits2 (my.toNat : Int) = (prec : Int) := by
+        rw [hdyEq, hdyprec]
+      omega
+    unfold fexp
+    exact Int.le_trans (by omega) (Int.le_max_left _ _)
+  · have hprod : (prec : Int) ≤
+        Zdigits2 ((mx.toNat : Int) * (my.toNat : Int)) := by
+      have : Zdigits2 (mx.toNat : Int) = (prec : Int) := by
+        rw [hdxEq, hdxprec]
+      omega
+    unfold fexp
+    exact Int.le_trans (by omega) (Int.le_max_left _ _)
+  · have hprod : (prec : Int) ≤
+        Zdigits2 ((mx.toNat : Int) * (my.toNat : Int)) := by
+      have hxprec : Zdigits2 (mx.toNat : Int) = (prec : Int) := by
+        rw [hdxEq, hdxprec]
+      have hyprec : Zdigits2 (my.toNat : Int) = (prec : Int) := by
+        rw [hdyEq, hdyprec]
+      omega
+    unfold fexp
+    exact Int.le_trans (by omega) (Int.le_max_left _ _)
+
+/-- Valid payload-free operands give a valid multiplication result. -/
+theorem SFmul_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (x y : SpecFloat)
+    (hx : SpecFloat.valid_binary prec emax x = true)
+    (hy : SpecFloat.valid_binary prec emax y = true) :
+    SpecFloat.valid_binary prec emax (SFmul prec emax m x y) = true := by
+  cases x <;> cases y <;>
+    simp_all [SFmul, SpecFloat.valid_binary]
+  rename_i sx mx ex sy my ey
+  apply binary_round_aux_valid_binary prec emax hprec hmax m (Bool.xor sx sy)
+  · exact Int.mul_pos
+      (Int.ofNat_lt.mpr (Pos.toNat_pos mx))
+      (Int.ofNat_lt.mpr (Pos.toNat_pos my))
+  · exact SFmul_round_exponent_le prec emax hprec hmax mx my ex ey hx hy
+
 /-- Coq stdlib `SpecFloat.new_location_even` (= Flocq `Calc/Bracket.v`
     `new_location_even` with inner location `loc_Exact`). -/
 def new_location_even (nb_steps k : Int) : Location :=
@@ -1308,6 +1555,133 @@ def SFdiv_core_binary (prec emax : Nat) (m1 e1 m2 e2 : Int) : Int × Int × Loca
   let r := m' % m2
   (q, e', new_location m2 r)
 
+/-- The division core returns a nonnegative mantissa at or below its canonical
+    exponent.  Above `emin`, scaling guarantees at least `prec` quotient bits;
+    at or below `emin`, the FLT exponent floor itself supplies the bound. -/
+theorem SFdiv_core_nonneg_exponent_le (prec emax : Nat) (hprec : 0 < prec)
+    (m1 e1 m2 e2 : Int) (hm1 : 0 < m1) (hm2 : 0 < m2) :
+    let core := SFdiv_core_binary prec emax m1 e1 m2 e2
+    0 ≤ core.1 ∧
+      core.2.1 ≤ fexp prec emax (Zdigits2 core.1 + core.2.1) := by
+  let d1 := Zdigits2 m1
+  let d2 := Zdigits2 m2
+  let t := e1 - e2
+  let k := d1 + e1 - (d2 + e2)
+  let e' := min (fexp prec emax k) t
+  let s := t - e'
+  let m' := if 0 < s then m1 * 2 ^ s.toNat else if s == 0 then m1 else 0
+  let q := m' / m2
+  change 0 ≤ q ∧ e' ≤ fexp prec emax (Zdigits2 q + e')
+  have heLeft : e' ≤ fexp prec emax k := by
+    dsimp [e']
+    exact Int.min_le_left _ _
+  have heRight : e' ≤ t := by
+    dsimp [e']
+    exact Int.min_le_right _ _
+  have hs : 0 ≤ s := by dsimp [s]; omega
+  have hsCast : (s.toNat : Int) = s := Int.toNat_of_nonneg hs
+  have hm' : m' = m1 * 2 ^ s.toNat := by
+    dsimp [m']
+    by_cases hp : 0 < s
+    · rw [if_pos hp]
+    · have hz : s = 0 := by omega
+      simp [hz]
+  have hm'nonneg : 0 ≤ m' := by
+    rw [hm']
+    exact Int.mul_nonneg (Int.le_of_lt hm1) (Int.pow_nonneg (by omega))
+  have hqnonneg : 0 ≤ q := by
+    dsimp [q]
+    exact Int.ediv_nonneg hm'nonneg (Int.le_of_lt hm2)
+  constructor
+  · exact hqnonneg
+  · by_cases hemin : e' ≤ emin prec emax
+    · exact Int.le_trans hemin (Int.le_max_right _ _)
+    · have heNormal : e' ≤ k - (prec : Int) := by
+        unfold fexp at heLeft
+        by_cases hk : k - (prec : Int) ≤ emin prec emax
+        · rw [Int.max_eq_right hk] at heLeft
+          omega
+        · rwa [Int.max_eq_left (by omega)] at heLeft
+      let p1 := Pos.ofNat2 m1.toNat
+      let p2 := Pos.ofNat2 m2.toNat
+      let n1 := p1.digits2.toNat
+      let n2 := p2.digits2.toNat
+      let ns := s.toNat
+      have hd1 : d1 = (n1 : Int) := by
+        dsimp [d1, n1, p1]
+        exact Zdigits2_eq_of_pos m1 hm1
+      have hd2 : d2 = (n2 : Int) := by
+        dsimp [d2, n2, p2]
+        exact Zdigits2_eq_of_pos m2 hm2
+      have hn1 : 0 < n1 := Pos.toNat_pos p1.digits2
+      have hn2 : 0 < n2 := Pos.toNat_pos p2.digits2
+      have hprecScale : (prec : Int) ≤ (n1 : Int) + s - (n2 : Int) := by
+        dsimp [k, t] at heNormal
+        rw [hd1, hd2] at heNormal
+        omega
+      have hindex : prec - 1 + n2 ≤ n1 - 1 + ns := by
+        apply Int.ofNat_le.mp
+        rw [Int.natCast_add, Int.natCast_add,
+          Int.natCast_sub (by omega : 1 ≤ prec),
+          Int.natCast_sub (by omega : 1 ≤ n1)]
+        change (prec : Int) - 1 + (n2 : Int) ≤
+          (n1 : Int) - 1 + (ns : Int)
+        have hns : (ns : Int) = s := by exact hsCast
+        omega
+      have hlower1 : (2 : Int) ^ (n1 - 1) ≤ m1 := by
+        have hb := pow_Zdigits2_bounds m1 hm1
+        change (2 : Int) ^ (n1 - 1) ≤ m1 ∧ m1 < (2 : Int) ^ n1 at hb
+        exact hb.1
+      have hupper2 : m2 ≤ (2 : Int) ^ n2 := by
+        have hb := pow_Zdigits2_bounds m2 hm2
+        change (2 : Int) ^ (n2 - 1) ≤ m2 ∧ m2 < (2 : Int) ^ n2 at hb
+        omega
+      have hpowNat := Nat.pow_le_pow_right (n := 2) (by decide) hindex
+      have hpow : (2 : Int) ^ (prec - 1 + n2) ≤
+          (2 : Int) ^ (n1 - 1 + ns) := by
+        calc
+          (2 : Int) ^ (prec - 1 + n2) =
+              ((2 ^ (prec - 1 + n2) : Nat) : Int) := by
+                simp [Int.natCast_pow]
+          _ ≤ ((2 ^ (n1 - 1 + ns) : Nat) : Int) := Int.ofNat_le.mpr hpowNat
+          _ = (2 : Int) ^ (n1 - 1 + ns) := Int.natCast_pow 2 _
+      have hmul : (2 : Int) ^ (prec - 1) * m2 ≤ m1 * 2 ^ ns := by
+        calc
+          (2 : Int) ^ (prec - 1) * m2 ≤
+              (2 : Int) ^ (prec - 1) * 2 ^ n2 :=
+                Int.mul_le_mul_of_nonneg_left hupper2 (Int.pow_nonneg (by omega))
+          _ = (2 : Int) ^ (prec - 1 + n2) := by rw [Int.pow_add]
+          _ ≤ (2 : Int) ^ (n1 - 1 + ns) := hpow
+          _ = (2 : Int) ^ (n1 - 1) * 2 ^ ns := by rw [Int.pow_add]
+          _ ≤ m1 * 2 ^ ns :=
+            Int.mul_le_mul_of_nonneg_right hlower1 (Int.pow_nonneg (by omega))
+      have hqLower : (2 : Int) ^ (prec - 1) ≤ q := by
+        dsimp [q]
+        rw [hm']
+        change (2 : Int) ^ (prec - 1) ≤ m1 * 2 ^ ns / m2
+        exact (Int.le_ediv_iff_mul_le hm2).2 hmul
+      have hqpos : 0 < q := Int.lt_of_lt_of_le (Int.pow_pos (by omega)) hqLower
+      have hqDigits : (prec : Int) ≤ Zdigits2 q := by
+        rw [Zdigits2_eq_of_pos q hqpos]
+        let pq := Pos.ofNat2 q.toNat
+        let nq := pq.digits2.toNat
+        change (prec : Int) ≤ (nq : Int)
+        by_cases hd : prec ≤ nq
+        · exact Int.ofNat_le.mpr hd
+        · have hnq : nq ≤ prec - 1 := by omega
+          have hpNat := Nat.pow_le_pow_right (n := 2) (by decide) hnq
+          have hp : (2 : Int) ^ nq ≤ (2 : Int) ^ (prec - 1) := by
+            calc
+              (2 : Int) ^ nq = ((2 ^ nq : Nat) : Int) := by
+                simp [Int.natCast_pow]
+              _ ≤ ((2 ^ (prec - 1) : Nat) : Int) := Int.ofNat_le.mpr hpNat
+              _ = (2 : Int) ^ (prec - 1) := Int.natCast_pow 2 _
+          have hupper := (pow_Zdigits2_bounds q hqpos).2
+          change q < (2 : Int) ^ nq at hupper
+          omega
+      unfold fexp
+      exact Int.le_trans (by omega) (Int.le_max_left _ _)
+
 /-- Flocq `BinarySingleNaN.Bdiv` on `SpecFloat` (stdlib `SFdiv` at `mode_NE`). -/
 def SFdiv (prec emax : Nat) (m : Mode) (x y : SpecFloat) : SpecFloat :=
   match x, y with
@@ -1323,6 +1697,27 @@ def SFdiv (prec emax : Nat) (m : Mode) (x y : SpecFloat) : SpecFloat :=
   | .S754_finite sx mx ex, .S754_finite sy my ey =>
     let (mz, ez, lz) := SFdiv_core_binary prec emax (mx.toNat : Int) ex (my.toNat : Int) ey
     binary_round_aux prec emax m (Bool.xor sx sy) mz ez lz
+
+/-- Valid payload-free operands give a valid division result.  The finite core
+    invariant includes gradual-underflow quotients whose integer mantissa is
+    zero but whose location remains inexact. -/
+theorem SFdiv_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (x y : SpecFloat)
+    (hx : SpecFloat.valid_binary prec emax x = true)
+    (hy : SpecFloat.valid_binary prec emax y = true) :
+    SpecFloat.valid_binary prec emax (SFdiv prec emax m x y) = true := by
+  cases x <;> cases y <;>
+    simp_all [SFdiv, SpecFloat.valid_binary]
+  rename_i sx mx ex sy my ey
+  rcases hcore : SFdiv_core_binary prec emax (mx.toNat : Int) ex
+      (my.toNat : Int) ey with ⟨mz, ez, lz⟩
+  have hc := SFdiv_core_nonneg_exponent_le prec emax hprec
+    (mx.toNat : Int) ex (my.toNat : Int) ey
+    (Int.ofNat_lt.mpr (Pos.toNat_pos mx))
+    (Int.ofNat_lt.mpr (Pos.toNat_pos my))
+  rw [hcore] at hc
+  exact binary_round_aux_valid_binary_of_nonneg prec emax hprec hmax m
+    (Bool.xor sx sy) mz ez lz hc.1 hc.2
 
 /-- Coq stdlib `SpecFloat.SFsqrt_core_binary` (= Flocq
     `BinarySingleNaN.Fsqrt_core_binary`): scale to an even exponent giving at
@@ -1342,6 +1737,142 @@ def SFsqrt_core_binary (prec emax : Nat) (m e : Int) : Int × Int × Location :=
     if r == 0 then .loc_Exact else .loc_Inexact (if r ≤ q then .lt else .gt)
   (q, e', l)
 
+private theorem nat_le_sqrt_of_sq_le (a n : Nat) (h : a * a ≤ n) :
+    a ≤ n.sqrt := by
+  by_cases ha : a ≤ n.sqrt
+  · exact ha
+  · have hs : n.sqrt + 1 ≤ a := by omega
+    have hm := Nat.mul_le_mul hs hs
+    have hn : n < (n.sqrt + 1) * (n.sqrt + 1) := by
+      simpa only [Nat.succ_eq_add_one] using Nat.lt_succ_sqrt n
+    have hbad : n < a * a := Nat.lt_of_lt_of_le hn hm
+    exact (Nat.not_lt_of_ge h hbad).elim
+
+/-- The square-root core returns a nonnegative mantissa at or below its
+    canonical exponent.  If its chosen exponent is above `emin`, the scaled
+    radicand forces the integer square root to contain at least `prec` bits. -/
+theorem SFsqrt_core_nonneg_exponent_le (prec emax : Nat) (hprec : 0 < prec)
+    (m e : Int) (hm : 0 < m) :
+    let core := SFsqrt_core_binary prec emax m e
+    0 ≤ core.1 ∧
+      core.2.1 ≤ fexp prec emax (Zdigits2 core.1 + core.2.1) := by
+  let d := Zdigits2 m
+  let k := (d + e + 1) / 2
+  let e' := min (fexp prec emax k) (e / 2)
+  let s := e - 2 * e'
+  let m' := if 0 < s then m * 2 ^ s.toNat else if s == 0 then m else 0
+  let q : Int := (m'.toNat.sqrt : Int)
+  change 0 ≤ q ∧ e' ≤ fexp prec emax (Zdigits2 q + e')
+  have heLeft : e' ≤ fexp prec emax k := by
+    dsimp [e']
+    exact Int.min_le_left _ _
+  have heRight : e' ≤ e / 2 := by
+    dsimp [e']
+    exact Int.min_le_right _ _
+  have hs : 0 ≤ s := by
+    dsimp [s]
+    omega
+  have hsCast : (s.toNat : Int) = s := Int.toNat_of_nonneg hs
+  have hm' : m' = m * 2 ^ s.toNat := by
+    dsimp [m']
+    by_cases hp : 0 < s
+    · rw [if_pos hp]
+    · have hz : s = 0 := by omega
+      simp [hz]
+  have hm'nonneg : 0 ≤ m' := by
+    rw [hm']
+    exact Int.mul_nonneg (Int.le_of_lt hm) (Int.pow_nonneg (by omega))
+  have hqnonneg : 0 ≤ q := by
+    dsimp [q]
+    exact Int.natCast_nonneg _
+  constructor
+  · exact hqnonneg
+  · by_cases hemin : e' ≤ emin prec emax
+    · exact Int.le_trans hemin (Int.le_max_right _ _)
+    · have heNormal : e' ≤ k - (prec : Int) := by
+        unfold fexp at heLeft
+        by_cases hk : k - (prec : Int) ≤ emin prec emax
+        · rw [Int.max_eq_right hk] at heLeft
+          omega
+        · rwa [Int.max_eq_left (by omega)] at heLeft
+      let p := Pos.ofNat2 m.toNat
+      let n := p.digits2.toNat
+      let ns := s.toNat
+      have hd : d = (n : Int) := by
+        dsimp [d, n, p]
+        exact Zdigits2_eq_of_pos m hm
+      have hn : 0 < n := Pos.toNat_pos p.digits2
+      have hkUpper : 2 * k ≤ d + e + 1 := by
+        dsimp [k]
+        omega
+      have hscale : 2 * (prec : Int) - 2 ≤ (n : Int) - 1 + s := by
+        rw [hd] at hkUpper
+        omega
+      have hindex : 2 * (prec - 1) ≤ n - 1 + ns := by
+        apply Int.ofNat_le.mp
+        rw [Int.natCast_mul, Int.natCast_sub (by omega : 1 ≤ prec),
+          Int.natCast_add, Int.natCast_sub (by omega : 1 ≤ n)]
+        change 2 * ((prec : Int) - 1) ≤ (n : Int) - 1 + (ns : Int)
+        have hns : (ns : Int) = s := hsCast
+        omega
+      have hlower : (2 : Int) ^ (n - 1) ≤ m := by
+        have hb := pow_Zdigits2_bounds m hm
+        change (2 : Int) ^ (n - 1) ≤ m ∧ m < (2 : Int) ^ n at hb
+        exact hb.1
+      have hpowNat := Nat.pow_le_pow_right (n := 2) (by decide) hindex
+      have hpow : (2 : Int) ^ (2 * (prec - 1)) ≤
+          (2 : Int) ^ (n - 1 + ns) := by
+        calc
+          (2 : Int) ^ (2 * (prec - 1)) =
+              ((2 ^ (2 * (prec - 1)) : Nat) : Int) := by
+                simp [Int.natCast_pow]
+          _ ≤ ((2 ^ (n - 1 + ns) : Nat) : Int) := Int.ofNat_le.mpr hpowNat
+          _ = (2 : Int) ^ (n - 1 + ns) := Int.natCast_pow 2 _
+      have hsquare : (2 : Int) ^ (prec - 1) * (2 : Int) ^ (prec - 1) ≤ m' := by
+        calc
+          (2 : Int) ^ (prec - 1) * (2 : Int) ^ (prec - 1) =
+              (2 : Int) ^ ((prec - 1) + (prec - 1)) := by rw [Int.pow_add]
+          _ = (2 : Int) ^ (2 * (prec - 1)) := by
+            congr 1
+            omega
+          _ ≤ (2 : Int) ^ (n - 1 + ns) := hpow
+          _ = (2 : Int) ^ (n - 1) * 2 ^ ns := by rw [Int.pow_add]
+          _ ≤ m * 2 ^ ns :=
+            Int.mul_le_mul_of_nonneg_right hlower (Int.pow_nonneg (by omega))
+          _ = m' := by rw [hm']
+      have hsquareNat : 2 ^ (prec - 1) * 2 ^ (prec - 1) ≤ m'.toNat := by
+        apply Int.ofNat_le.mp
+        rw [Int.toNat_of_nonneg hm'nonneg]
+        exact hsquare
+      have hsqrt := nat_le_sqrt_of_sq_le (2 ^ (prec - 1)) m'.toNat hsquareNat
+      have hqLower : (2 : Int) ^ (prec - 1) ≤ q := by
+        calc
+          (2 : Int) ^ (prec - 1) = ((2 ^ (prec - 1) : Nat) : Int) := by
+            simp [Int.natCast_pow]
+          _ ≤ (m'.toNat.sqrt : Int) := Int.ofNat_le.mpr hsqrt
+          _ = q := rfl
+      have hqpos : 0 < q := Int.lt_of_lt_of_le (Int.pow_pos (by omega)) hqLower
+      have hqDigits : (prec : Int) ≤ Zdigits2 q := by
+        rw [Zdigits2_eq_of_pos q hqpos]
+        let pq := Pos.ofNat2 q.toNat
+        let nq := pq.digits2.toNat
+        change (prec : Int) ≤ (nq : Int)
+        by_cases hdq : prec ≤ nq
+        · exact Int.ofNat_le.mpr hdq
+        · have hnq : nq ≤ prec - 1 := by omega
+          have hpNat := Nat.pow_le_pow_right (n := 2) (by decide) hnq
+          have hp : (2 : Int) ^ nq ≤ (2 : Int) ^ (prec - 1) := by
+            calc
+              (2 : Int) ^ nq = ((2 ^ nq : Nat) : Int) := by
+                simp [Int.natCast_pow]
+              _ ≤ ((2 ^ (prec - 1) : Nat) : Int) := Int.ofNat_le.mpr hpNat
+              _ = (2 : Int) ^ (prec - 1) := Int.natCast_pow 2 _
+          have hupper := (pow_Zdigits2_bounds q hqpos).2
+          change q < (2 : Int) ^ nq at hupper
+          omega
+      unfold fexp
+      exact Int.le_trans (by omega) (Int.le_max_left _ _)
+
 /-- Flocq `BinarySingleNaN.Bsqrt` on `SpecFloat` (stdlib `SFsqrt` at `mode_NE`). -/
 def SFsqrt (prec emax : Nat) (m : Mode) (x : SpecFloat) : SpecFloat :=
   match x with
@@ -1353,6 +1884,27 @@ def SFsqrt (prec emax : Nat) (m : Mode) (x : SpecFloat) : SpecFloat :=
   | .S754_finite false mx ex =>
     let (mz, ez, lz) := SFsqrt_core_binary prec emax (mx.toNat : Int) ex
     binary_round_aux prec emax m false mz ez lz
+
+/-- A valid payload-free operand gives a valid square-root result. -/
+theorem SFsqrt_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (x : SpecFloat)
+    (hx : SpecFloat.valid_binary prec emax x = true) :
+    SpecFloat.valid_binary prec emax (SFsqrt prec emax m x) = true := by
+  cases x with
+  | S754_nan => rfl
+  | S754_infinity sx => cases sx <;> rfl
+  | S754_zero sx => rfl
+  | S754_finite sx mx ex =>
+      cases sx
+      · rcases hcore : SFsqrt_core_binary prec emax (mx.toNat : Int) ex with
+          ⟨mz, ez, lz⟩
+        have hc := SFsqrt_core_nonneg_exponent_le prec emax hprec
+          (mx.toNat : Int) ex (Int.ofNat_lt.mpr (Pos.toNat_pos mx))
+        rw [hcore] at hc
+        simp only [SFsqrt, hcore]
+        exact binary_round_aux_valid_binary_of_nonneg prec emax hprec hmax m
+          false mz ez lz hc.1 hc.2
+      · rfl
 
 /-! ### Fused multiply-add — Flocq `BinarySingleNaN.Bfma` on `SpecFloat`.
     Uses the exact float arithmetic of `Calc/Operations.v`; a Flocq
@@ -1421,6 +1973,28 @@ def SFfma (prec emax : Nat) (m : Mode) (x y z : SpecFloat) : SpecFloat :=
       let Z := (cond_Zopp sz (mz.toNat : Int), ez)
       let (mr, er) := Fplus (Fmult X Y) Z
       binary_normalize prec emax m mr er (SFfma_szero m x y z)
+
+private theorem valid_binary_ite_infinity_nan (prec emax : Nat)
+    (p : Prop) [Decidable p] (s : Bool) :
+    SpecFloat.valid_binary prec emax
+      (if p then .S754_infinity s else .S754_nan) = true := by
+  by_cases h : p <;> simp [h, SpecFloat.valid_binary]
+
+/-- Valid payload-free operands give a valid fused multiply-add result.  The
+    two finite arithmetic branches compute exactly and then use the already
+    proved normalizer validity theorem; every other branch is structural. -/
+theorem SFfma_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode)
+    (x y z : SpecFloat)
+    (hx : SpecFloat.valid_binary prec emax x = true)
+    (hy : SpecFloat.valid_binary prec emax y = true)
+    (hz : SpecFloat.valid_binary prec emax z = true) :
+    SpecFloat.valid_binary prec emax (SFfma prec emax m x y z) = true := by
+  cases x <;> cases y <;> cases z <;>
+    simp_all [SFfma, SpecFloat.valid_binary]
+  all_goals try exact valid_binary_ite_infinity_nan prec emax _ _
+  all_goals
+    apply binary_normalize_valid_binary prec emax hprec hmax
 
 /-! ### Cheap structural lemmas: NaN operands give NaN results (special cases of
     the Coq `is_nan_*`/`*_correct` family; everything here is by computation). -/
@@ -1690,11 +2264,47 @@ def Bmult (mult_nan : BinaryFloat prec emax → BinaryFloat prec emax →
     (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (mult_nan x y) (SFmul prec emax m x.B2SF y.B2SF)
 
+/-- Proof-carrying `Bmult` under Flocq's format hypotheses. -/
+def Bmult_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (mult_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
+  SF2B_valid (mult_nan x y) (SFmul prec emax m x.B2SF y.B2SF)
+    (SFmul_valid_binary prec emax hprec hmax m x.B2SF y.B2SF
+      (valid_binary_B2SF_round x) (valid_binary_B2SF_round y))
+
+/-- The total and proof-carrying multiplications agree on well-formed formats. -/
+theorem Bmult_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (mult_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) :
+    Bmult mult_nan m x y = Bmult_proved hprec hmax mult_nan m x y := by
+  unfold Bmult Bmult_proved
+  exact SF2B_eq_SF2B_valid _ _ _
+
 /-- Flocq `Binary.Bdiv`. -/
 def Bdiv (div_nan : BinaryFloat prec emax → BinaryFloat prec emax →
       { x : BinaryFloat prec emax // x.is_nan = true })
     (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (div_nan x y) (SFdiv prec emax m x.B2SF y.B2SF)
+
+/-- Proof-carrying `Bdiv` under Flocq's format hypotheses. -/
+def Bdiv_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (div_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
+  SF2B_valid (div_nan x y) (SFdiv prec emax m x.B2SF y.B2SF)
+    (SFdiv_valid_binary prec emax hprec hmax m x.B2SF y.B2SF
+      (valid_binary_B2SF_round x) (valid_binary_B2SF_round y))
+
+/-- The total and proof-carrying divisions agree on well-formed formats. -/
+theorem Bdiv_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (div_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) :
+    Bdiv div_nan m x y = Bdiv_proved hprec hmax div_nan m x y := by
+  unfold Bdiv Bdiv_proved
+  exact SF2B_eq_SF2B_valid _ _ _
 
 /-- Flocq `Binary.Bsqrt`. -/
 def Bsqrt (sqrt_nan : BinaryFloat prec emax →
@@ -1702,11 +2312,48 @@ def Bsqrt (sqrt_nan : BinaryFloat prec emax →
     (m : Mode) (x : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (sqrt_nan x) (SFsqrt prec emax m x.B2SF)
 
+/-- Proof-carrying `Bsqrt` under Flocq's format hypotheses. -/
+def Bsqrt_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (sqrt_nan : BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x : BinaryFloat prec emax) : BinaryFloat prec emax :=
+  SF2B_valid (sqrt_nan x) (SFsqrt prec emax m x.B2SF)
+    (SFsqrt_valid_binary prec emax hprec hmax m x.B2SF
+      (valid_binary_B2SF_round x))
+
+/-- The total and proof-carrying square roots agree on well-formed formats. -/
+theorem Bsqrt_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (sqrt_nan : BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x : BinaryFloat prec emax) :
+    Bsqrt sqrt_nan m x = Bsqrt_proved hprec hmax sqrt_nan m x := by
+  unfold Bsqrt Bsqrt_proved
+  exact SF2B_eq_SF2B_valid _ _ _
+
 /-- Flocq `Binary.Bfma`. -/
 def Bfma (fma_nan : BinaryFloat prec emax → BinaryFloat prec emax →
       BinaryFloat prec emax → { x : BinaryFloat prec emax // x.is_nan = true })
     (m : Mode) (x y z : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (fma_nan x y z) (SFfma prec emax m x.B2SF y.B2SF z.B2SF)
+
+/-- Proof-carrying `Bfma` under Flocq's format hypotheses. -/
+def Bfma_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (fma_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      BinaryFloat prec emax → { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y z : BinaryFloat prec emax) : BinaryFloat prec emax :=
+  SF2B_valid (fma_nan x y z) (SFfma prec emax m x.B2SF y.B2SF z.B2SF)
+    (SFfma_valid_binary prec emax hprec hmax m x.B2SF y.B2SF z.B2SF
+      (valid_binary_B2SF_round x) (valid_binary_B2SF_round y)
+      (valid_binary_B2SF_round z))
+
+/-- The total and proof-carrying fused multiply-adds agree on well-formed formats. -/
+theorem Bfma_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (fma_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      BinaryFloat prec emax → { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y z : BinaryFloat prec emax) :
+    Bfma fma_nan m x y z = Bfma_proved hprec hmax fma_nan m x y z := by
+  unfold Bfma Bfma_proved
+  exact SF2B_eq_SF2B_valid _ _ _
 
 /-- Proof-carrying Flocq `Binary.binary_normalize`.  The format hypotheses are
     Flocq's section assumptions; their proofs and the result proofs erase, so

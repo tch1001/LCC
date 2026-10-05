@@ -2015,3 +2015,14 @@ removed globals and functions disappear from the collector while retained and
 unrelated entries survive. Both owned modules pass warning-as-error
 elaboration and their focused builds; no proof escape or external-owned file
 is included in this checkpoint.
+
+### Continuation checkpoint 126 (2026-10-05)
+
+The fallback-free computable Flocq path now covers every arithmetic operation.
+Integer-only digit, exponent, division-core, and square-root-core bounds prove
+validity for multiplication, division (including zero-mantissa gradual
+underflow), square root, and fused multiply-add. `Bmult_proved`,
+`Bdiv_proved`, `Bsqrt_proved`, and `Bfma_proved` join the existing proved
+addition/subtraction/normalization APIs, each with an equivalence theorem to
+its compatible generic API. Strict elaboration and focused Round and
+IEEE754-extra builds pass without proof escapes.
