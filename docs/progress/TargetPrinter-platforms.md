@@ -15,6 +15,10 @@ routes through the selected system; the generated Lean configuration still
 has `Configuration.system = "linux"`, so existing ELF output is unchanged.
 The parsed driver configuration is not yet threaded into `PrintAsmaux.Config`.
 
+Mach-O user sections emit the segment (`__DATA`/`__TEXT`) before the custom
+section name, followed by the regular/pure-instructions attributes in the
+same order as `TargetPrinter.ml`.
+
 The OCaml Cygwin implementation stores indirect symbols in a mutable
 `StringSet`.  The shared Lean `PState` has no such field, so the Cygwin
 epilogue reconstructs the exact `.refptr` names from its emitted `movq` lines,

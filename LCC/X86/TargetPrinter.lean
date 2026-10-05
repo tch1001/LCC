@@ -250,7 +250,7 @@ def name_of_section (common : Bool) : SectionName → String
   | .Section_literal sz => macos_mergeable_literal_section sz
   | .Section_jumptable => ".text"
   | .Section_user s writable executable =>
-    s!".section\t\"{s}\", {if writable then "__DATA" else "__TEXT"}, {if executable then "regular, pure_instructions" else "regular"}"
+    s!".section\t\"{if writable then "__DATA" else "__TEXT"}\", {s}, {if executable then "regular, pure_instructions" else "regular"}"
   | .Section_debug_info _ => ".section\t__DWARF,__debug_info,regular,debug"
   | .Section_debug_loc => ".section\t__DWARF,__debug_loc,regular,debug"
   | .Section_debug_line _ => ".section\t__DWARF,__debug_line,regular,debug"
@@ -931,6 +931,10 @@ def print_epilogue : PM Unit := do
 #guard platform_of_string "unsupported" == none
 #guard MacOS_System.name_of_section true (.Section_literal 8) == ".literal8"
 #guard MacOS_System.name_of_section true (.Section_string 1) == ".cstring"
+#guard MacOS_System.name_of_section true (.Section_user "__my_data" true false) ==
+  ".section\t\"__DATA\", __my_data, regular"
+#guard MacOS_System.name_of_section true (.Section_user "__my_text" false true) ==
+  ".section\t\"__TEXT\", __my_text, regular, pure_instructions"
 #guard Cygwin_System.name_of_section true (.Section_user "x" true false) ==
   ".section\tx, \"d\"\n"
 

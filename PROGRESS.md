@@ -1781,3 +1781,14 @@ bits. Standalone Fileinfo now carries explicit `Printlines` source cursors,
 appends source text after GNU/Diab directives under `-S`/`-dasm`, and preserves
 duplicate-binding shadowing. Strict checks and focused builds pass; the final
 aggregate build waits for the active rolling workers and Claude-owned files.
+
+### Continuation checkpoint 106 (2026-10-05)
+
+All five diagnostic IR printers now preserve their source formatting and
+symbol tables. Cminor no longer prints OCaml Format's zero-width `@,` break as
+a comma. RTL, LTL, Mach, and XTL thread the supplied `extern_atom` equivalent
+through operations, addresses, calls, externals, and builtin/debug symbols;
+their default `$<id>` fallback remains unchanged. The x86 Mach-O target also
+prints custom sections in segment-then-section order. Every owned file passes
+warning-as-error compilation and its focused build; PrintOp and the remaining
+rolling slices are still in flight and will receive aggregate verification.

@@ -19,3 +19,7 @@ expression's tree height, with the public `print_expr` API unchanged.
 
 The formatter's line-breaking hints are represented by deterministic spaces;
 the module remains unverified diagnostic glue, as in CompCert.
+
+Call, tail-call, and builtin syntax treats OCaml Format's `@,` as a zero-width
+break rather than a literal comma, so callees now join directly to their
+argument lists exactly as in the source printer.

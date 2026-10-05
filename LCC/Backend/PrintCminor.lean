@@ -227,16 +227,18 @@ def print_stmt (atom : Ident → String) : Stmt → String
   | .Sassign id rhs => s!"{ident_name atom id} = {print_expr atom rhs};"
   | .Sstore chunk addr rhs =>
       s!"{PrintAST.name_of_chunk chunk}[{print_expr atom addr}] = {print_expr atom rhs};"
+  -- CompCert's `@,` between the callee and arguments is a zero-width
+  -- formatter break, not a literal comma.
   | .Scall none sg fn args =>
-      s!"{print_expr atom fn},({print_exprs atom args}) : {print_sig sg};"
+      s!"{print_expr atom fn}({print_exprs atom args}) : {print_sig sg};"
   | .Scall (some id) sg fn args =>
-      s!"{ident_name atom id} = {print_expr atom fn},({print_exprs atom args}) : {print_sig sg};"
+      s!"{ident_name atom id} = {print_expr atom fn}({print_exprs atom args}) : {print_sig sg};"
   | .Stailcall sg fn args =>
-      s!"tailcall {print_expr atom fn},({print_exprs atom args}) : {print_sig sg};"
+      s!"tailcall {print_expr atom fn}({print_exprs atom args}) : {print_sig sg};"
   | .Sbuiltin none ef args =>
-      s!"builtin {PrintAST.name_of_external atom ef},({print_exprs atom args}) : {print_sig (ef_sig ef)};"
+      s!"builtin {PrintAST.name_of_external atom ef}({print_exprs atom args}) : {print_sig (ef_sig ef)};"
   | .Sbuiltin (some id) ef args =>
-      s!"{ident_name atom id} = builtin {PrintAST.name_of_external atom ef},({print_exprs atom args}) : {print_sig (ef_sig ef)};"
+      s!"{ident_name atom id} = builtin {PrintAST.name_of_external atom ef}({print_exprs atom args}) : {print_sig (ef_sig ef)};"
   | .Sseq s1 s2 =>
       if just_skips s1 && just_skips s2 then ""
       else if just_skips s1 then print_stmt atom s2
@@ -310,6 +312,32 @@ def print_program (atom : Ident → String) (prog : Cminor.program) : String :=
 def print_if (destination : Option String) (prog : Cminor.program) :
     Option (String × String) :=
   destination.map (fun file => (file, print_program defaultAtom prog))
+
+private def callSyntaxGuardSig : Signature :=
+  ⟨[.Xint], .Xvoid, cc_default⟩
+
+private def callSyntaxGuardFn : Expr := .Evar .xH
+
+private def callSyntaxGuardArgs : List Expr := [.Evar (.xO .xH)]
+
+private def callSyntaxGuardExternal : ExternalFunction :=
+  .EF_external "probe" callSyntaxGuardSig
+
+#guard print_stmt defaultAtom
+    (.Scall none callSyntaxGuardSig callSyntaxGuardFn callSyntaxGuardArgs) =
+  "$1($2) : int -> void;"
+#guard print_stmt defaultAtom
+    (.Scall (some (.xI .xH)) callSyntaxGuardSig callSyntaxGuardFn callSyntaxGuardArgs) =
+  "$3 = $1($2) : int -> void;"
+#guard print_stmt defaultAtom
+    (.Stailcall callSyntaxGuardSig callSyntaxGuardFn callSyntaxGuardArgs) =
+  "tailcall $1($2) : int -> void;"
+#guard print_stmt defaultAtom
+    (.Sbuiltin none callSyntaxGuardExternal callSyntaxGuardArgs) =
+  "builtin extern \"probe\"($2) : int -> void;"
+#guard print_stmt defaultAtom
+    (.Sbuiltin (some (.xI .xH)) callSyntaxGuardExternal callSyntaxGuardArgs) =
+  "$3 = builtin extern \"probe\"($2) : int -> void;"
 
 end PrintCminor
 end LCC

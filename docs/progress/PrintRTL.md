@@ -13,6 +13,10 @@ Completed:
 - pure `print_if`, returning `(filename, contents)` instead of writing an
   OCaml output channel.
 
+The caller-supplied atom resolver is threaded through operations, addressing,
+direct calls/tail calls, externals, and builtin arguments/results; symbol
+references no longer fall back to `$<id>` inside instruction bodies.
+
 The printer is intentionally unverified glue, as in CompCert. It has no
 untrusted declarations or proof escapes and builds independently of the in-flight C parser
 foundation files.
