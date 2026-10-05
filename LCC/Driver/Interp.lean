@@ -599,6 +599,59 @@ structure ExternalCallResult : Type where
   value : Val
   memory : Mem
 
+/-- One attempted callback invocation.  OCaml emits `printf` output before it
+    converts the call arguments to an observable event, so `output` can be
+    nonempty even when `result` is `none` and execution becomes stuck. -/
+structure ExternalCallAttempt : Type where
+  output : String
+  result : Option ExternalCallResult
+
+/-- An external runner that keeps non-semantic output as explicit data.
+
+    `Cexec.ExternalRunner` deliberately returns only the semantic result.
+    Keeping this richer callback at the interpreter boundary lets a driver
+    capture `printf` bytes without a mutable formatter or an IO effect hidden
+    inside executable semantics. -/
+abbrev CapturingExternalRunner := String → Signature → Senv.T → World →
+  List Val → Mem → ExternalCallAttempt
+
+/-- Forget only the captured output when entering `Cexec`. -/
+def semanticExternalRunner (external : CapturingExternalRunner) :
+    Cexec.ExternalRunner :=
+  fun id sg ge w args m => do
+    let result ← (external id sg ge w args m).result
+    some (result.world, result.trace, result.value, result.memory)
+
+/-- C `printf` returns the number of bytes emitted.  Lean strings are UTF-8,
+    so scalar-counting `String.toList.length` would disagree with OCaml's
+    `String.length` on non-ASCII output. -/
+private def printfReturnValue (output : String) : Int32 :=
+  I32.repr (output.toUTF8.size : Int)
+
+/-- Output-preserving implementation of `Interp.ml`'s callback, including
+    the source ordering where formatted bytes precede event conversion. -/
+def emulate_external_attempt (maxStringBytes : Nat) (id : String)
+    (sg : Signature) (ge : Senv.T) (w : World) (args : List Val) (m : Mem) :
+    ExternalCallAttempt :=
+  match id, args with
+  | "printf", .Vptr blk ofs :: rest =>
+      match extract_string maxStringBytes m blk ofs with
+      | none => { output := "", result := none }
+      | some format =>
+          let output := do_printf maxStringBytes m format rest
+          let value := printfReturnValue output
+          match convert_external_args_senv ge args sg.sig_args with
+          | none => { output := output, result := none }
+          | some eventArgs =>
+              { output := output
+                result := some
+                  { output := output
+                    world := w
+                    trace := [.Event_syscall id eventArgs (.EVint value)]
+                    value := .Vint value
+                    memory := m } }
+  | _, _ => { output := "", result := none }
+
 /-- Pure implementation of `Interp.ml`'s `do_external_function`.
 
     Only `printf` is intercepted, exactly as in the source interpreter.  The
@@ -607,27 +660,13 @@ structure ExternalCallResult : Type where
 def emulate_external_function (maxStringBytes : Nat) (id : String)
     (sg : Signature) (ge : Senv.T) (w : World) (args : List Val) (m : Mem) :
     Option ExternalCallResult :=
-  match id, args with
-  | "printf", .Vptr blk ofs :: rest => do
-      let format ← extract_string maxStringBytes m blk ofs
-      let output := do_printf maxStringBytes m format rest
-      let result := I32.repr (output.toList.length : Int)
-      let eventArgs ← convert_external_args_senv ge args sg.sig_args
-      some
-        { output := output
-          world := w
-          trace := [.Event_syscall id eventArgs (.EVint result)]
-          value := .Vint result
-          memory := m }
-  | _, _ => none
+  (emulate_external_attempt maxStringBytes id sg ge w args m).result
 
 /-- Semantic projection of `emulate_external_function`, ready to pass to
     `Cexec.do_step`.  An IO-level interpreter should call the pure emulator
     when it also needs to emit `ExternalCallResult.output`. -/
 def do_external_function (maxStringBytes : Nat) : Cexec.ExternalRunner :=
-  fun id sg ge w args m => do
-    let result ← emulate_external_function maxStringBytes id sg ge w args m
-    some (result.world, result.trace, result.value, result.memory)
+  semanticExternalRunner (emulate_external_attempt maxStringBytes)
 
 /-- CompCert's source interpreter does not emulate inline assembly. -/
 def do_inline_assembly : Cexec.ExternalRunner :=
@@ -721,6 +760,123 @@ def fixup_main (prog : Csyntax.program) (generatedMainId : Ident) :
               (call_other_main_function prog.prog_main mainTy tyRes))
         | _ => none
 
+/-! ## Stuck-expression diagnostics -/
+
+private def hasStuckReduction {A : Type} : Cexec.reducts A → Bool
+  | [] => false
+  | (_, .Stuckred) :: _ => true
+  | _ :: rest => hasStuckReduction rest
+
+mutual
+  private def diagnosticExprFuel : Csyntax.expr → Nat
+    | .Eval .. | .Evar .. | .Esizeof .. | .Ealignof .. | .Eloc .. => 1
+    | .Efield expression _ _ | .Evalof expression _ | .Ederef expression _
+    | .Eaddrof expression _ | .Eunop _ expression _ | .Ecast expression _
+    | .Epostincr _ expression _ | .Eparen expression _ _ =>
+        diagnosticExprFuel expression + 1
+    | .Ebinop _ left right _ | .Eseqand left right _ | .Eseqor left right _
+    | .Eassign left right _ | .Eassignop _ left right _ _
+    | .Ecomma left right _ =>
+        max (diagnosticExprFuel left) (diagnosticExprFuel right) + 1
+    | .Econdition condition ifTrue ifFalse _ =>
+        max (diagnosticExprFuel condition)
+          (max (diagnosticExprFuel ifTrue) (diagnosticExprFuel ifFalse)) + 1
+    | .Ecall function args _ =>
+        max (diagnosticExprFuel function) (diagnosticListFuel args) + 1
+    | .Ebuiltin _ _ args _ => diagnosticListFuel args + 1
+
+  private def diagnosticListFuel : Csyntax.exprlist → Nat
+    | .Enil => 1
+    | .Econs first rest =>
+        max (diagnosticExprFuel first) (diagnosticListFuel rest) + 1
+end
+
+mutual
+  /-- Collect the innermost stuck subexpressions using the same strict
+      recursive cases as `Interp.ml`'s `diagnose_stuck_expr`. -/
+  private def diagnoseStuckExprAux (ge : Csem.genv)
+      (external inlineAsm : Cexec.ExternalRunner) (w : World)
+      (e : Csem.env) (m : Mem) : Nat → Csem.kind →
+      Csyntax.expr → List Csyntax.expr
+    | 0, _, _ => []
+    | fuel + 1, evaluationKind, expression =>
+        let nested :=
+          match evaluationKind, expression with
+          | .LV, .Ederef operand _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV operand
+          | .LV, .Efield operand _ _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV operand
+          | .RV, .Evalof operand _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .LV operand
+          | .RV, .Eaddrof operand _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .LV operand
+          | .RV, .Eunop _ operand _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV operand
+          | .RV, .Ebinop _ left right _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV left ++
+                diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV right
+          | .RV, .Ecast operand _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV operand
+          | .RV, .Econdition condition _ _ _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV condition
+          | .RV, .Eassign left right _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .LV left ++
+                diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV right
+          | .RV, .Eassignop _ left right _ _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .LV left ++
+                diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV right
+          | .RV, .Epostincr _ operand _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .LV operand
+          | .RV, .Ecomma first _ _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV first
+          | .RV, .Eparen operand _ _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV operand
+          | .RV, .Ecall function args _ =>
+              diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV function ++
+                diagnoseStuckListAux ge external inlineAsm w e m fuel args
+          | .RV, .Ebuiltin _ _ args _ =>
+              diagnoseStuckListAux ge external inlineAsm w e m fuel args
+          | _, _ => []
+        if nested.isEmpty then
+          if hasStuckReduction
+              (Cexec.step_expr ge external inlineAsm e w evaluationKind expression m) then
+            [expression]
+          else
+            []
+        else
+          nested
+
+  /-- Strict argument-list half of `diagnoseStuckExprAux`. -/
+  private def diagnoseStuckListAux (ge : Csem.genv)
+      (external inlineAsm : Cexec.ExternalRunner) (w : World)
+      (e : Csem.env) (m : Mem) : Nat → Csyntax.exprlist → List Csyntax.expr
+    | 0, _ => []
+    | _ + 1, .Enil => []
+    | fuel + 1, .Econs first rest =>
+        diagnoseStuckExprAux ge external inlineAsm w e m fuel .RV first ++
+          diagnoseStuckListAux ge external inlineAsm w e m fuel rest
+end
+
+/-- Pure diagnostic counterpart of `Interp.ml`'s formatter-mutating helper.
+    Every returned expression is one the source interpreter would print as a
+    stuck subexpression; the list fixes a deterministic syntactic order. -/
+def diagnose_stuck_expr (ge : Csem.genv)
+    (external inlineAsm : Cexec.ExternalRunner) (w : World)
+    (_function : Csyntax.function) (expression : Csyntax.expr)
+    (_continuation : Csem.cont) (e : Csem.env) (m : Mem) :
+    List Csyntax.expr :=
+  diagnoseStuckExprAux ge external inlineAsm w e m (diagnosticExprFuel expression)
+    .RV expression
+
+/-- Diagnose a stuck expression state; other state forms have no
+    subexpression diagnostic in the OCaml interpreter. -/
+def diagnose_stuck_state (ge : Csem.genv)
+    (external inlineAsm : Cexec.ExternalRunner) (w : World) :
+    Csem.state → List Csyntax.expr
+  | .ExprState function expression continuation e m =>
+      diagnose_stuck_expr ge external inlineAsm w function expression continuation e m
+  | _ => []
+
 /-! ## Verified executable stepping, without process exits -/
 
 structure Successor : Type where
@@ -765,6 +921,189 @@ def choose (mode : Mode) (index : Nat) (steps : List Successor) : Option Success
   | .First, step :: _ => some step
   | .Random, _ => steps[index % steps.length]?
   | .All, _ => none
+
+@[simp] theorem choose_first_cons (index : Nat) (step : Successor)
+    (steps : List Successor) :
+    choose .First index (step :: steps) = some step := rfl
+
+theorem choose_random_cons_isSome (index : Nat) (step : Successor)
+    (steps : List Successor) :
+    (choose .Random index (step :: steps)).isSome = true := by
+  unfold choose
+  have hlt : index % (step :: steps).length < (step :: steps).length :=
+    Nat.mod_lt index (by simp)
+  rw [List.getElem?_eq_getElem hlt]
+  rfl
+
+/-! ## Bounded single-execution exploration -/
+
+/-- Pure effects required by the single-path execution loop.  An IO caller
+    can obtain entropy before invoking the loop and expose it through
+    `randomIndex`; no random generator, formatter, or mutable output buffer is
+    hidden in the semantics.  The callback's second argument is always the
+    positive number of available successors. -/
+structure ExecutionCallbacks : Type where
+  external : CapturingExternalRunner
+  inlineAsm : Cexec.ExternalRunner
+  randomIndex : Nat → Nat → Nat
+
+/-- Source-interpreter callbacks.  The supplied random callback is consulted
+    only in `Mode.Random`; `Mode.First` remains deterministic. -/
+def sourceExecutionCallbacks (maxStringBytes : Nat)
+    (randomIndex : Nat → Nat → Nat) : ExecutionCallbacks :=
+  { external := emulate_external_attempt maxStringBytes
+    inlineAsm := do_inline_assembly
+    randomIndex := randomIndex }
+
+inductive ExecutionStatus : Type where
+  | terminated (code : Int32)
+  | stuck
+  | fuelExhausted
+  | unsupportedAllMode
+  | selectionFailed
+  deriving DecidableEq, Repr
+
+/-- One selected source transition and all of its driver-visible effects. -/
+structure ExecutionStep : Type where
+  time : Nat
+  choice : Nat
+  rule : String
+  trace : Trace
+  state : Csem.state
+  world : World
+  output : String
+
+/-- Result of a bounded `First` or `Random` execution.
+
+    `state` and `world` are the exact stopping configuration; `steps` keeps
+    transition rules, traces, successor states, and post-event worlds in
+    chronological order.  `capturedOutput` concatenates callback output in
+    source order, including `printf` bytes emitted before an eventual stuck
+    result. -/
+structure ExecutionReport : Type where
+  status : ExecutionStatus
+  time : Nat
+  state : Csem.state
+  world : World
+  steps : List ExecutionStep
+  capturedOutput : String
+  stuckExpressions : List Csyntax.expr
+
+private def finishExecution (status : ExecutionStatus) (time : Nat)
+    (state : Csem.state) (w : World) (stepsRev : List ExecutionStep)
+    (outputRev : List String) (stuckExpressions : List Csyntax.expr := []) :
+    ExecutionReport :=
+  { status := status
+    time := time
+    state := state
+    world := w
+    steps := stepsRev.reverse
+    capturedOutput := String.intercalate "" outputRev.reverse
+    stuckExpressions := stuckExpressions }
+
+/-- Run the capturing callback exactly when `Cexec.do_external` delegates to
+    it.  Built-ins handled by CompCert itself and all other external-function
+    forms have no callback-owned output. -/
+private def capturedExternalAttempt (external : CapturingExternalRunner)
+    (ge : Csem.genv) (w : World) (args : List Val) (m : Mem) :
+    ExternalFunction → ExternalCallAttempt
+  | .EF_external name signature =>
+      external name signature (Genv.to_senv ge.genv_genv) w args m
+  | .EF_builtin name signature | .EF_runtime name signature =>
+      match lookup_builtin_function name signature with
+      | some _ => { output := "", result := none }
+      | none => external name signature (Genv.to_senv ge.genv_genv) w args m
+  | _ => { output := "", result := none }
+
+/-- A semantic step paired with callback-owned output produced while
+    computing it. -/
+structure CapturingStepResult : Type where
+  step : StepResult
+  output : String
+
+/-- Output-preserving `do_step` for the single-execution driver.
+
+    Ordinary C calls to `printf` enter an external `Callstate`.  This wrapper
+    evaluates the rich callback once, then gives `Cexec` a pure replay of its
+    semantic projection.  Thus a future IO boundary may emit the returned
+    bytes exactly once, and output remains available even when the callback's
+    semantic result is `none`. -/
+def do_step_capturing (ge : Csem.genv) (callbacks : ExecutionCallbacks)
+    (w : World) (state : Csem.state) : CapturingStepResult :=
+  match state with
+  | .Callstate (.External externalFunction _ _ _) args _ m =>
+      let attempt :=
+        capturedExternalAttempt callbacks.external ge w args m externalFunction
+      let replay := semanticExternalRunner (fun _ _ _ _ _ _ => attempt)
+      { step := do_step ge replay callbacks.inlineAsm w state
+        output := attempt.output }
+  | _ =>
+      { step := do_step ge (semanticExternalRunner callbacks.external)
+          callbacks.inlineAsm w state
+        output := "" }
+
+/-- Fuel-bounded counterpart of `Interp.ml`'s `explore_one`.
+
+    Fuel counts selected transitions.  Terminal and stuck configurations are
+    still classified after the last allowed transition.  Random selection is
+    normalized modulo the nonempty successor count, matching the range
+    guarantee of OCaml's `Random.int`.  `Mode.All` is rejected explicitly;
+    use `explore_all_fuel` for the intentionally non-deduplicating frontier
+    API below. -/
+def explore_one_fuel (fuel : Nat) (mode : Mode) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks) (initialState : Csem.state)
+    (initialWorld : World) : ExecutionReport :=
+  let external := semanticExternalRunner callbacks.external
+  let rec loop : Nat → Nat → Csem.state → World → List ExecutionStep →
+      List String → ExecutionReport
+    | remaining, time, state, w, stepsRev, outputRev =>
+        let captured := do_step_capturing ge callbacks w state
+        match captured.step with
+        | .terminated code =>
+            finishExecution (.terminated code) time state w stepsRev outputRev
+        | .stuck =>
+            let outputRev :=
+              if captured.output.isEmpty then outputRev else captured.output :: outputRev
+            finishExecution .stuck time state w stepsRev outputRev
+              (diagnose_stuck_state ge external callbacks.inlineAsm w state)
+        | .successors successors =>
+            match remaining with
+            | 0 =>
+                finishExecution .fuelExhausted time state w stepsRev outputRev
+            | remaining + 1 =>
+                let rawIndex :=
+                  match mode with
+                  | .First => 0
+                  | .Random => callbacks.randomIndex time successors.length
+                  | .All => 0
+                match choose mode rawIndex successors with
+                | none =>
+                    finishExecution .selectionFailed time state w stepsRev outputRev
+                | some successor =>
+                    let selectedIndex :=
+                      match mode with
+                      | .Random => rawIndex % successors.length
+                      | _ => 0
+                    let executed : ExecutionStep :=
+                      { time := time
+                        choice := selectedIndex
+                        rule := successor.rule
+                        trace := successor.trace
+                        state := successor.state
+                        world := successor.world
+                        output := captured.output }
+                    loop remaining (time + 1) successor.state successor.world
+                      (executed :: stepsRev) (captured.output :: outputRev)
+  match mode with
+  | .All =>
+      finishExecution .unsupportedAllMode 0 initialState initialWorld [] []
+  | .First => loop fuel 0 initialState initialWorld [] []
+  | .Random => loop fuel 0 initialState initialWorld [] []
+
+@[simp] theorem explore_one_fuel_all_status (fuel : Nat) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks) (state : Csem.state) (w : World) :
+    (explore_one_fuel fuel .All ge callbacks state w).status =
+      .unsupportedAllMode := rfl
 
 /-! ## Bounded all-successor exploration -/
 
@@ -873,6 +1212,54 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
   let (ge, state) ← Cexec.do_initial_state prog'
   some { program := prog', ge := ge, state := state, world := (world worldGe worldMem) }
 
+/-- Source-level preparation failures that OCaml reported before entering an
+    exploration loop. -/
+inductive PreparationError : Type where
+  | noEntryFunction
+  | wrongEntryType
+  | worldMemoryUndefined
+  | initialStateUndefined
+  deriving DecidableEq, Repr
+
+/-- Diagnostic-preserving version of `prepare`.  The order of world-memory
+    and semantic-state initialization matches `Interp.ml`'s `execute`. -/
+def prepareDetailed (prog : Csyntax.program) (generatedMainId : Ident) :
+    Except PreparationError Initial :=
+  match find_main_function prog.prog_main prog.prog_defs with
+  | none => .error .noEntryFunction
+  | some _ =>
+      match fixup_main prog generatedMainId with
+      | none => .error .wrongEntryType
+      | some prog' =>
+          let worldProg := world_program prog'
+          let worldGe := Csem.globalenv worldProg
+          match Genv.init_mem (Ctypes.program_of_program worldProg) with
+          | none => .error .worldMemoryUndefined
+          | some worldMem =>
+              match Cexec.do_initial_state prog' with
+              | none => .error .initialStateUndefined
+              | some (ge, state) =>
+                  .ok
+                    { program := prog'
+                      ge := ge
+                      state := state
+                      world := world worldGe worldMem }
+
+/-- Bounded, non-exiting whole-program execution for `First` and `Random`
+    modes.  `Config.trace` controls only eventual presentation in the OCaml
+    driver, so the pure report deliberately retains every transition and
+    event.  `All` mode returns `unsupportedAllMode` and remains available
+    separately through `explore_all_fuel`, whose lack of state deduplication
+    is explicit in its contract. -/
+def execute_fuel (fuel : Nat) (config : Config) (callbacks : ExecutionCallbacks)
+    (prog : Csyntax.program) (generatedMainId : Ident) :
+    Except PreparationError ExecutionReport :=
+  match prepareDetailed prog generatedMainId with
+  | .error error => .error error
+  | .ok initial =>
+      .ok (explore_one_fuel fuel config.mode initial.ge callbacks
+        initial.state initial.world)
+
 /-! ## Focused contracts -/
 
 #guard print_id_ofs (fun _ => "main") (.xH) (POfs.zero) == " main"
@@ -902,6 +1289,7 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
 #guard do_printf 8 Mem.empty "%+05d %#x %% %c"
     [.Vint (I32.repr 7), .Vint (I32.repr 42), .Vint (I32.repr 65)] ==
       "+0007 0x2a % A"
+#guard printfReturnValue (do_printf 8 Mem.empty "é" []) == I32.repr 2
 #guard do_printf 8 Mem.empty "%08X" [.Vint (I32.repr 42)] == "0000002A"
 #guard do_printf 8 Mem.empty "%d:%d" [.Vint (I32.repr 1)] ==
   "1:<missing argument>"
@@ -957,5 +1345,21 @@ def prepare (prog : Csyntax.program) (generatedMainId : Ident) :
     ({ genv_genv := Genv.empty_genv [],
        genv_cenv := PTree.empty Ctypes.composite } : Csem.genv)
     [] []) == some []
+#guard
+  let ge : Csem.genv :=
+    { genv_genv := Genv.empty_genv []
+      genv_cenv := PTree.empty Ctypes.composite }
+  let signature : Signature := ⟨[], .Xint, cc_default⟩
+  let callbacks : ExecutionCallbacks :=
+    { external := fun _ _ _ _ _ _ =>
+        { output := "printed before failure", result := none }
+      inlineAsm := do_inline_assembly
+      randomIndex := fun _ _ => 0 }
+  let state : Csem.state :=
+    .Callstate
+      (.External (.EF_external "printf" signature) [] type_int32s cc_default)
+      [] .Kstop Mem.empty
+  let report := explore_one_fuel 1 .First ge callbacks state (world ge Mem.empty)
+  report.capturedOutput == "printed before failure"
 end Interp
 end LCC

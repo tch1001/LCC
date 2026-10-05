@@ -34,8 +34,15 @@ Covered behavior:
 - explicit world construction and trace replay;
 - a non-exiting `Cexec` step adapter returning termination, stuck behavior, or
   world-updated successors;
+- source-faithful recursive stuck-subexpression diagnostics;
+- output-preserving external-call attempts, including `printf` bytes emitted
+  before argument-to-event conversion makes a semantic call stuck;
+- bounded `First`/`Random` single-path execution reports containing selected
+  rules, traces, successor states, worlds, output, termination/stuck/fuel
+  status, and detailed preparation errors;
 - executable preparation using the verified C semantics' initial-state
-  constructor.
+  constructor. `printf` return values count UTF-8 bytes exactly as OCaml's
+  `String.length`, including non-ASCII output.
 
 OCaml's process-global `trace`, `mode`, formatter, and recursive world are
 represented by explicit `Config`, `Mode`, `World`, and result values. The
@@ -57,6 +64,12 @@ infinities/NaNs, ties, alternate forms, precision, and padding.
 
 The negative-offset guards cover the signed rendering contract (`-1` remains
 `-1` rather than becoming the 64-bit unsigned representation).
+
+`Mode.All` remains explicit rather than pretending to have source parity:
+CompCert structurally deduplicates states, while proof-carrying Lean memories
+do not yet have a verified executable equality. `explore_all_fuel` therefore
+keeps every state and an explicit bound; `execute_fuel` reports
+`unsupportedAllMode` until that comparator is supplied.
 
 This module is standalone and does not modify the active frontend elaborator,
 register allocator, assembly printer, or shared `LCC.lean` import list.

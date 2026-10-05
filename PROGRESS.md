@@ -1964,3 +1964,17 @@ and unreachable fallback values, with equivalence theorems to the compatible
 legacy APIs. The legacy signatures remain total for malformed format
 parameters, where validity can actually fail. Strict compilation and the
 focused Round build pass with no proof escapes.
+
+### Continuation checkpoint 122 (2026-10-05)
+
+The source interpreter now has a bounded, non-exiting execution API for
+`First` and `Random` modes. It preserves reduction rules, traces, successor
+states, worlds, termination/stuck/fuel status, detailed initialization
+failures, stuck-subexpression diagnostics, and callback-owned output—including
+bytes emitted before a failed `printf` event conversion. `printf` return and
+event lengths now use UTF-8 byte count like OCaml `String.length`; a non-ASCII
+guard pins the distinction. `Mode.All` remains explicitly unsupported by the
+single-path API because its source algorithm needs a verified executable
+equality for proof-carrying states; the existing bounded, non-deduplicating
+frontier API is retained. Strict compilation and the 58-job focused build
+pass.
