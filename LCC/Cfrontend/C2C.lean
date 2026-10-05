@@ -8,8 +8,8 @@
   `LCC/Cparser/ExtendedAsm.lean`) and the processor-dependent
   `x86/CBuiltins.ml` (the `CBuiltins` section of this file).
 
-  UNVERIFIED GLUE.  No proofs live here.  Progress notes:
-  docs/progress/C2C.md.
+  UNVERIFIED GLUE.  Only recursion-decrease proofs live here; there are no
+  semantic correctness claims.  Progress notes: docs/progress/C2C.md.
 
   Conventions of the port:
   * The OCaml module keeps its state in global mutable tables (`decl_atom`,
@@ -595,56 +595,116 @@ def checkFunctionType (env : Env.t) (tres : C.typ)
 
 mutual
 
-/-- `C2C.convertTyp env ?bitwidth t`. -/
-partial def convertTyp (env : Env.t) (t : C.typ) (bitwidth : Option Int := none) :
-    C2CM Ctypes.type := do
-  match t with
-  | .TVoid _ => pure .Tvoid
-  | .TInt ik a => pure (convertIkind ik (convertAttr a))
-  | .TFloat fk a => convertFkind fk (convertAttr a)
-  | .TPtr ty a => return .Tpointer (← convertTyp env ty) (convertAttr a)
-  | .TArray ty none a =>
-      -- Cparser verified that the type ty[] occurs only in
-      -- contexts that are safe for Clight, so just treat as ty[0].
-      -- (warning "array type of unspecified size";)
-      return .Tarray (← convertTyp env ty) 0 (convertAttr a)
-  | .TArray ty (some sz) a =>
-      return .Tarray (← convertTyp env ty) (convertIntZ sz) (convertAttr a)
-  | .TFun tres targs va a =>
-      checkFunctionType env tres targs
-      let args ← match targs with
-        | none => pure []
-        | some tl => convertParams env tl
-      let res ← convertTyp env tres
-      pure (.Tfunction args res (convertCallconv tres targs va a))
-  | .TNamed _ _ => convertTyp env (Cutil.unroll env t) bitwidth
-  | .TStruct id a => return .Tstruct (← intern_string id.name) (convertAttr a)
-  | .TUnion id a => return .Tunion (← intern_string id.name) (convertAttr a)
-  | .TEnum id a =>
-      let ik ← match bitwidth with
-        | none => pure Cutil.enum_ikind
-        | some w => do
-            let info ← match Env.find_enum env id with
-              | .ok info => pure info
-              | .error e => fatal_error (Env.error_message e)
-            let representable (sg : Bool) : Bool :=
-              info.ei_members.all fun (_, v, _) =>
-                Cutil.int_representable v w.toNat sg
-            if representable false then
-              pure (Cutil.unsigned_ikind_of Cutil.enum_ikind)
-            else if representable true then
-              pure (Cutil.signed_ikind_of Cutil.enum_ikind)
-            else
-              pure Cutil.enum_ikind
-      pure (convertIkind ik (convertAttr a))
+/-- Executable node count for source types.  The compiler-generated `SizeOf`
+    instance for this nested inductive is proof-only, so fuel uses this
+    structurally recursive count instead. -/
+private def typNodes : C.typ → Nat
+  | .TVoid _ | .TInt _ _ | .TFloat _ _ | .TNamed _ _
+  | .TStruct _ _ | .TUnion _ _ | .TEnum _ _ => 1
+  | .TPtr ty _ | .TArray ty _ _ => typNodes ty + 1
+  | .TFun ret none _ _ => typNodes ret + 1
+  | .TFun ret (some params) _ _ => typNodes ret + paramTypeNodes params + 1
 
-/-- `C2C.convertParams`. -/
-partial def convertParams (env : Env.t) : List (C.ident × C.typ) →
-    C2CM (List Ctypes.type)
-  | [] => pure []
-  | (_, ty) :: rem => return (← convertTyp env ty) :: (← convertParams env rem)
+/-- Executable node count for a function parameter list. -/
+private def paramTypeNodes : List (C.ident × C.typ) → Nat
+  | [] => 1
+  | (_, ty) :: params => typNodes ty + paramTypeNodes params + 1
 
 end
+
+/-
+  A source-produced environment has an acyclic typedef graph.  Along any
+  recursive conversion path, every syntactic type node and every typedef body
+  can therefore be visited at most once.  Their aggregate executable node
+  count, plus one, is a conservative bound.  The zero case below is reachable
+  for a malformed cyclic environment; it fails explicitly instead of looping.
+-/
+private def typedefBodiesSize (env : Env.t) : Nat :=
+  env.env_typedef.toList.foldl
+    (fun n (_, bindings) =>
+      bindings.foldl (fun n (_, ty) => n + typNodes ty) n)
+    0
+
+private def typTraversalFuel (env : Env.t) (t : C.typ) : Nat :=
+  typNodes t + typedefBodiesSize env + 1
+
+private def paramsTraversalFuel (env : Env.t)
+    (params : List (C.ident × C.typ)) : Nat :=
+  paramTypeNodes params + typedefBodiesSize env + 1
+
+mutual
+
+private def convertTypFuel : Nat → Env.t → C.typ → Option Int → C2CM Ctypes.type
+  | 0, _, _, _ =>
+      fatal_error "malformed type: cyclic typedef expansion"
+  | fuel + 1, env, t, bitwidth => do
+      match t with
+      | .TVoid _ => pure .Tvoid
+      | .TInt ik a => pure (convertIkind ik (convertAttr a))
+      | .TFloat fk a => convertFkind fk (convertAttr a)
+      | .TPtr ty a =>
+          return .Tpointer (← convertTypFuel fuel env ty none) (convertAttr a)
+      | .TArray ty none a =>
+          -- Cparser verified that the type ty[] occurs only in
+          -- contexts that are safe for Clight, so just treat as ty[0].
+          -- (warning "array type of unspecified size";)
+          return .Tarray (← convertTypFuel fuel env ty none) 0 (convertAttr a)
+      | .TArray ty (some sz) a =>
+          return .Tarray (← convertTypFuel fuel env ty none) (convertIntZ sz)
+            (convertAttr a)
+      | .TFun tres targs va a =>
+          checkFunctionType env tres targs
+          let args ← match targs with
+            | none => pure []
+            | some tl => convertParamsFuel fuel env tl
+          let res ← convertTypFuel fuel env tres none
+          pure (.Tfunction args res (convertCallconv tres targs va a))
+      | .TNamed id a =>
+          match Env.find_typedef env id with
+          | .ok ty =>
+              convertTypFuel fuel env (Cutil.add_attributes_type a ty) bitwidth
+          | .error e => fatal_error (Env.error_message e)
+      | .TStruct id a =>
+          return .Tstruct (← intern_string id.name) (convertAttr a)
+      | .TUnion id a =>
+          return .Tunion (← intern_string id.name) (convertAttr a)
+      | .TEnum id a =>
+          let ik ← match bitwidth with
+            | none => pure Cutil.enum_ikind
+            | some w => do
+                let info ← match Env.find_enum env id with
+                  | .ok info => pure info
+                  | .error e => fatal_error (Env.error_message e)
+                let representable (sg : Bool) : Bool :=
+                  info.ei_members.all fun (_, v, _) =>
+                    Cutil.int_representable v w.toNat sg
+                if representable false then
+                  pure (Cutil.unsigned_ikind_of Cutil.enum_ikind)
+                else if representable true then
+                  pure (Cutil.signed_ikind_of Cutil.enum_ikind)
+                else
+                  pure Cutil.enum_ikind
+          pure (convertIkind ik (convertAttr a))
+
+private def convertParamsFuel : Nat → Env.t → List (C.ident × C.typ) →
+    C2CM (List Ctypes.type)
+  | 0, _, _ => fatal_error "malformed type: cyclic typedef expansion"
+  | _ + 1, _, [] => pure []
+  | fuel + 1, env, (_, ty) :: rem =>
+      return (← convertTypFuel fuel env ty none) ::
+        (← convertParamsFuel fuel env rem)
+
+end
+
+/-- `C2C.convertTyp env ?bitwidth t`. -/
+def convertTyp (env : Env.t) (t : C.typ) (bitwidth : Option Int := none) :
+    C2CM Ctypes.type :=
+  convertTypFuel (typTraversalFuel env t) env t bitwidth
+
+/-- `C2C.convertParams`. -/
+def convertParams (env : Env.t) (params : List (C.ident × C.typ)) :
+    C2CM (List Ctypes.type) :=
+  convertParamsFuel (paramsTraversalFuel env params) env params
 
 /-- `C2C.convertTypArgs`: convert types for the arguments to a function
     call.  The types for fixed arguments are taken from the function
@@ -697,13 +757,26 @@ def convertCompositedef (env : Env.t) (su : C.struct_or_union) (id : C.ident)
   let ms ← members.mapM (convertField env intern_name)
   pure (.Composite intern_name su' ms (convertAttr attr))
 
+/-- Bounded worker for `projFunType`.  Exhaustion denotes a malformed cyclic
+    typedef graph; the elaborator never produces one. -/
+private def projFunTypeFuel : Nat → Env.t → C.typ →
+    Option (C.typ × Option (List (C.ident × C.typ)) × Bool)
+  | 0, _, _ => none
+  | fuel + 1, env, ty =>
+      match ty with
+      | .TFun res args vararg _ => some (res, args, vararg)
+      | .TPtr ty' _ => projFunTypeFuel fuel env ty'
+      | .TNamed id a =>
+          match Env.find_typedef env id with
+          | .ok ty' =>
+              projFunTypeFuel fuel env (Cutil.add_attributes_type a ty')
+          | .error _ => none
+      | _ => none
+
 /-- `C2C.projFunType`. -/
-partial def projFunType (env : Env.t) (ty : C.typ) :
+def projFunType (env : Env.t) (ty : C.typ) :
     Option (C.typ × Option (List (C.ident × C.typ)) × Bool) :=
-  match Cutil.unroll env ty with
-  | .TFun res args vararg _ => some (res, args, vararg)
-  | .TPtr ty' _ => projFunType env ty'
-  | _ => none
+  projFunTypeFuel (typTraversalFuel env ty) env ty
 
 /-- `C2C.string_of_type`. -/
 def string_of_type (ty : C.typ) : String :=
@@ -718,14 +791,24 @@ def is_int64 (env : Env.t) (ty : C.typ) : Bool :=
 
 /-! ### String literals -/
 
+/-- Worker for `gensym_string_literal`.  Candidate suffixes strictly increase,
+    while the atom table is unchanged during the search.  Therefore a table
+    with `n` names can collide with at most `n` candidates, and `n + 1` fuel
+    makes the fallback unreachable for every `Atoms.Table`. -/
+private def gensymStringLiteralFuel : Nat → C2CM String
+  | 0 => fatal_error "internal error: exhausted fresh string-literal names"
+  | fuel + 1 => do
+      let st ← get
+      let n := st.stringNum + 1
+      set { st with stringNum := n }
+      let name := s!"__stringlit_{n}"
+      if Atoms.mem st.atoms name then gensymStringLiteralFuel fuel else pure name
+
 /-- `C2C.gensym_string_literal`: a fresh `__stringlit_N` name, making sure
     the name is not already used in the source program. -/
-partial def gensym_string_literal : C2CM String := do
+def gensym_string_literal : C2CM String := do
   let st ← get
-  let n := st.stringNum + 1
-  set { st with stringNum := n }
-  let name := s!"__stringlit_{n}"
-  if Atoms.mem st.atoms name then gensym_string_literal else pure name
+  gensymStringLiteralFuel (st.atoms.atom_of_string.size + 1)
 
 /-- `C2C.is_C_string`. -/
 def is_C_string (s : String) : Bool := !s.contains '\x00'
@@ -955,6 +1038,27 @@ def convertBinaryAssignOp : C.binary_operator → Option binary_operation
 
 mutual
 
+/-- Executable size measure for expression conversion.  Compound initializers
+    are leaves here because `convertExpr` rejects compound literals. -/
+private def expNodes : C.exp → Nat
+  | .mk desc _ => expDescNodes desc + 1
+
+private def expDescNodes : C.exp_desc → Nat
+  | .EUnop _ e | .ECast _ e => expNodes e + 1
+  | .EBinop _ e1 e2 _ => expNodes e1 + expNodes e2 + 1
+  | .EConditional e1 e2 e3 =>
+      expNodes e1 + expNodes e2 + expNodes e3 + 1
+  | .ECall fn args => expNodes fn + expListNodes args + 1
+  | _ => 1
+
+private def expListNodes : List C.exp → Nat
+  | [] => 1
+  | e :: es => expNodes e + expListNodes es + 1
+
+end
+
+mutual
+
 /-- `C2C.convertExpr`.
 
     The OCaml evaluates the arguments of `Ctyping.exxx` right-to-left (the
@@ -962,46 +1066,59 @@ mutual
     left-to-right source order, which is the order used everywhere in this
     file.  Only the numbering of the atoms created on the fly (string
     literals) can differ. -/
-partial def convertExpr (env : Env.t) (e : C.exp) : C2CM expr := do
-  match e.edesc with
-  | .EConst (.CStr _) | .EConst (.CWStr _ _) | .EVar _
-  | .EUnop .Oderef _ | .EUnop (.Odot _) _ | .EUnop (.Oarrow _) _
-  | .EBinop .Oindex _ _ _ =>
-      let l ← convertLvalue env e
+private def convertExprFuel (fuel : Nat) (env : Env.t) (e : C.exp) :
+    C2CM expr :=
+  match fuel with
+| 0 => fatal_error "internal error: exhausted expression-conversion fuel"
+| fuel + 1 => do
+  match e with
+  | .mk (.EConst (.CStr _)) _ | .mk (.EConst (.CWStr _ _)) _
+  | .mk (.EVar _) _ | .mk (.EUnop .Oderef _) _
+  | .mk (.EUnop (.Odot _) _) _ | .mk (.EUnop (.Oarrow _) _) _
+  | .mk (.EBinop .Oindex _ _ _) _ =>
+      let l ← convertLvalueFuel fuel env e
       check_volatile_bitfield env e
       ewrap (Ctyping.evalof l)
 
-  | .EConst (.CInt i k _) =>
+  | .mk (.EConst (.CInt i k _)) _ =>
       let sg : signedness := if Cutil.is_signed_ikind k then .Signed else .Unsigned
       if Cutil.sizeof_ikind k == 8 then
         pure (Ctyping.econst_long (convertInt64 i) sg)
       else
         pure (Ctyping.econst_int (convertInt32 i) sg)
-  | .EConst (.CFloat f k) =>
+  | .mk (.EConst (.CFloat f k)) _ =>
       match k with
       | .FLongDouble =>
           if !(← getFlags).option_flongdouble then
             unsupported "'long double' floating-point constant"
           convertFloat f k
       | _ => convertFloat f k
-  | .EConst (.CEnum _ i) =>
+  | .mk (.EConst (.CEnum _ i)) _ =>
       pure (Ctyping.econst_int (convertInt32 i) .Signed)
-  | .ESizeof ty1 => return Ctyping.esizeof (← convertTyp env ty1)
-  | .EAlignof ty1 => return Ctyping.ealignof (← convertTyp env ty1)
+  | .mk (.ESizeof ty1) _ => return Ctyping.esizeof (← convertTyp env ty1)
+  | .mk (.EAlignof ty1) _ => return Ctyping.ealignof (← convertTyp env ty1)
 
-  | .EUnop .Ominus e1 => ewrap (Ctyping.eunop .Oneg (← convertExpr env e1))
-  | .EUnop .Oplus e1 => convertExpr env e1
-  | .EUnop .Olognot e1 => ewrap (Ctyping.eunop .Onotbool (← convertExpr env e1))
-  | .EUnop .Onot e1 => ewrap (Ctyping.eunop .Onotint (← convertExpr env e1))
-  | .EUnop .Oaddrof e1 => ewrap (Ctyping.eaddrof (← convertLvalue env e1))
-  | .EUnop .Opreincr e1 => ewrap (Ctyping.epreincr (← convertLvalue env e1))
-  | .EUnop .Opredecr e1 => ewrap (Ctyping.epredecr (← convertLvalue env e1))
-  | .EUnop .Opostincr e1 => ewrap (Ctyping.epostincr (← convertLvalue env e1))
-  | .EUnop .Opostdecr e1 => ewrap (Ctyping.epostdecr (← convertLvalue env e1))
+  | .mk (.EUnop .Ominus e1) _ =>
+      ewrap (Ctyping.eunop .Oneg (← convertExprFuel fuel env e1))
+  | .mk (.EUnop .Oplus e1) _ => convertExprFuel fuel env e1
+  | .mk (.EUnop .Olognot e1) _ =>
+      ewrap (Ctyping.eunop .Onotbool (← convertExprFuel fuel env e1))
+  | .mk (.EUnop .Onot e1) _ =>
+      ewrap (Ctyping.eunop .Onotint (← convertExprFuel fuel env e1))
+  | .mk (.EUnop .Oaddrof e1) _ =>
+      ewrap (Ctyping.eaddrof (← convertLvalueFuel fuel env e1))
+  | .mk (.EUnop .Opreincr e1) _ =>
+      ewrap (Ctyping.epreincr (← convertLvalueFuel fuel env e1))
+  | .mk (.EUnop .Opredecr e1) _ =>
+      ewrap (Ctyping.epredecr (← convertLvalueFuel fuel env e1))
+  | .mk (.EUnop .Opostincr e1) _ =>
+      ewrap (Ctyping.epostincr (← convertLvalueFuel fuel env e1))
+  | .mk (.EUnop .Opostdecr e1) _ =>
+      ewrap (Ctyping.epostdecr (← convertLvalueFuel fuel env e1))
 
-  | .EBinop .Oassign e1 e2 _ =>
-      let e1' ← convertLvalue env e1
-      let e2' ← convertExpr env e2
+  | .mk (.EBinop .Oassign e1 e2 _) _ =>
+      let e1' ← convertLvalueFuel fuel env e1
+      let e2' ← convertExprFuel fuel env e2
       if Cutil.is_composite_type env e1.etyp
           && (Cutil.attributes_of_type env e1.etyp).contains .AVolatile then
         warning .Unnamed
@@ -1012,27 +1129,27 @@ partial def convertExpr (env : Env.t) (e : C.exp) : C2CM expr := do
           "assignment of a value of volatile composite type, the 'volatile' qualifier is ignored"
       check_volatile_bitfield env e1
       ewrap (Ctyping.eassign e1' e2')
-  | .EBinop .Ocomma e1 e2 _ =>
-      let e1' ← convertExpr env e1
-      let e2' ← convertExpr env e2
+  | .mk (.EBinop .Ocomma e1 e2 _) _ =>
+      let e1' ← convertExprFuel fuel env e1
+      let e2' ← convertExprFuel fuel env e2
       ewrap (Ctyping.ecomma e1' e2')
-  | .EBinop .Ologand e1 e2 _ =>
-      let e1' ← convertExpr env e1
-      let e2' ← convertExpr env e2
+  | .mk (.EBinop .Ologand e1 e2 _) _ =>
+      let e1' ← convertExprFuel fuel env e1
+      let e2' ← convertExprFuel fuel env e2
       ewrap (Ctyping.eseqand e1' e2')
-  | .EBinop .Ologor e1 e2 _ =>
-      let e1' ← convertExpr env e1
-      let e2' ← convertExpr env e2
+  | .mk (.EBinop .Ologor e1 e2 _) _ =>
+      let e1' ← convertExprFuel fuel env e1
+      let e2' ← convertExprFuel fuel env e2
       ewrap (Ctyping.eseqor e1' e2')
-  | .EBinop op e1 e2 _ =>
+  | .mk (.EBinop op e1 e2 _) _ =>
       match convertBinaryOp op, convertBinaryAssignOp op with
       | some op', _ =>
-          let e1' ← convertExpr env e1
-          let e2' ← convertExpr env e2
+          let e1' ← convertExprFuel fuel env e1
+          let e2' ← convertExprFuel fuel env e2
           ewrap (Ctyping.ebinop op' e1' e2')
       | _, some op' =>
-          let e1' ← convertLvalue env e1
-          let e2' ← convertExpr env e2
+          let e1' ← convertLvalueFuel fuel env e1
+          let e2' ← convertExprFuel fuel env e2
           check_volatile_bitfield env e1
           ewrap (Ctyping.eassignop op' e1' e2')
       | _, _ =>
@@ -1040,25 +1157,28 @@ partial def convertExpr (env : Env.t) (e : C.exp) : C2CM expr := do
           error "illegal binary operator"
           pure ezero
 
-  | .EConditional e1 e2 e3 =>
-      let e1' ← convertExpr env e1
-      let e2' ← convertExpr env e2
-      let e3' ← convertExpr env e3
+  | .mk (.EConditional e1 e2 e3) _ =>
+      let e1' ← convertExprFuel fuel env e1
+      let e2' ← convertExprFuel fuel env e2
+      let e3' ← convertExprFuel fuel env e3
       ewrap (Ctyping.econdition e1' e2' e3')
-  | .ECast ty1 e1 =>
+  | .mk (.ECast ty1 e1) _ =>
       let ty1' ← convertTyp env ty1
-      let e1' ← convertExpr env e1
+      let e1' ← convertExprFuel fuel env e1
       ewrap (Ctyping.ecast ty1' e1')
-  | .ECompound _ _ =>
+  | .mk (.ECompound _ _) _ =>
       unsupported "compound literals"
       pure ezero
 
-  | .ECall fn args => convertCall env e fn args
+  | .mk (.ECall fn args) _ => convertCallFuel fuel env e fn args
 
 /-- The `C.ECall` cases of `C2C.convertExpr` that are not one of the
     specially-treated built-in functions. -/
-partial def convertCallDefault (env : Env.t) (e fn : C.exp) (args : List C.exp) :
-    C2CM expr := do
+private def convertCallDefaultFuel (fuel : Nat) (env : Env.t) (e fn : C.exp)
+    (args : List C.exp) : C2CM expr :=
+  match fuel with
+| 0 => fatal_error "internal error: exhausted expression-conversion fuel"
+| fuel + 1 => do
   match projFunType env fn.etyp with
   | none => error "wrong type for function part of a call"
   | some (_tres, targs, va) =>
@@ -1068,16 +1188,19 @@ partial def convertCallDefault (env : Env.t) (e fn : C.exp) (args : List C.exp) 
         unsupported "call to variable-argument function (consider adding option [-fvararg-calls])"
   checkResultType env e.etyp
   args.forM fun arg => checkArgumentType env arg.etyp
-  let fn' ← convertExpr env fn
-  let args' ← convertExprList env args
+  let fn' ← convertExprFuel fuel env fn
+  let args' ← convertExprListFuel fuel env args
   ewrap (Ctyping.ecall fn' args')
 
 /-- The `C.ECall` cases of `C2C.convertExpr`: the built-in functions that
     are expanded here, then the general case. -/
-partial def convertCall (env : Env.t) (e fn : C.exp) (args : List C.exp) :
-    C2CM expr := do
-  match fn.edesc, args with
-  | .EVar ⟨"__builtin_debug", _⟩, args =>
+private def convertCallFuel (fuel : Nat) (env : Env.t) (e fn : C.exp)
+    (args : List C.exp) : C2CM expr :=
+  match fuel with
+| 0 => fatal_error "internal error: exhausted expression-conversion fuel"
+| fuel + 1 => do
+  match fn, args with
+  | .mk (.EVar ⟨"__builtin_debug", _⟩) _, args =>
       if args.length < 2 then
         error "too few arguments to function call, expected at least 2, have 0"
         pure ezero
@@ -1102,123 +1225,130 @@ partial def convertCall (env : Env.t) (e fn : C.exp) (args : List C.exp) :
           | [] => pure ("", [])          -- caught earlier
         let targs2 ← convertTypAnnotArgs env args2
         let txt' ← intern_string text
-        let args2' ← convertExprList env args2
+        let args2' ← convertExprListFuel fuel env args2
         let ty ← convertTyp env e.etyp
         pure (.Ebuiltin (.EF_debug (Pos.ofNat kind.toNat) txt'
                            (targs2.map typ_of_type)) targs2 args2' ty)
 
-  | .EVar ⟨"__builtin_annot", _⟩, .mk (.EConst (.CStr txt)) _ :: args1 =>
+  | .mk (.EVar ⟨"__builtin_annot", _⟩) _,
+      .mk (.EConst (.CStr txt)) _ :: args1 =>
       let targs1 ← convertTypAnnotArgs env args1
-      let args1' ← convertExprList env args1
+      let args1' ← convertExprListFuel fuel env args1
       let ty ← convertTyp env e.etyp
       pure (.Ebuiltin (.EF_annot (Pos.ofNat 1) txt (targs1.map typ_of_type))
               targs1 args1' ty)
-  | .EVar ⟨"__builtin_annot", _⟩, _ =>
+  | .mk (.EVar ⟨"__builtin_annot", _⟩) _, _ =>
       error "argument 1 of '__builtin_annot' must be a string literal"
       pure ezero
 
-  | .EVar ⟨"__builtin_annot_intval", _⟩, [.mk (.EConst (.CStr txt)) _, arg] =>
+  | .mk (.EVar ⟨"__builtin_annot_intval", _⟩) _,
+      [.mk (.EConst (.CStr txt)) _, arg] =>
       let targ ← convertTyp env (Cutil.default_argument_conversion env arg.etyp)
-      let args' ← convertExprList env [arg]
+      let args' ← convertExprListFuel fuel env [arg]
       let ty ← convertTyp env e.etyp
       pure (.Ebuiltin (.EF_annot_val (Pos.ofNat 1) txt (typ_of_type targ))
               [targ] args' ty)
-  | .EVar ⟨"__builtin_annot_intval", _⟩, _ =>
+  | .mk (.EVar ⟨"__builtin_annot_intval", _⟩) _, _ =>
       error "argument 1 of '__builtin_annot_intval' must be a string literal"
       pure ezero
 
-  | .EVar ⟨"__builtin_ais_annot", _⟩, .mk (.EConst (.CStr txt)) _ :: args1 =>
-      if !elf_target then convertCallDefault env e fn args else
+  | .mk (.EVar ⟨"__builtin_ais_annot", _⟩) _,
+      .mk (.EConst (.CStr txt)) _ :: args1 =>
+      if !elf_target then convertCallDefaultFuel fuel env e fn args else
       let st ← get
       reportAisDiagnostics
         (AisAnnot.validate_ais_annot env st.currentLocation txt args1).diagnostics
       let (file, line) := st.currentLocation
       let loc_string := s!"# file:{file} line:{line} function:{st.currentFunction}\n"
       let targs1 ← convertTypAnnotArgs env args1
-      let args1' ← convertExprList env args1
+      let args1' ← convertExprListFuel fuel env args1
       let ty ← convertTyp env e.etyp
       pure (.Ebuiltin
               (.EF_annot (Pos.ofNat 2) (loc_string ++ txt)
                  (targs1.map typ_of_type)) targs1 args1' ty)
-  | .EVar ⟨"__builtin_ais_annot", _⟩, _ =>
-      if !elf_target then convertCallDefault env e fn args else do
+  | .mk (.EVar ⟨"__builtin_ais_annot", _⟩) _, _ =>
+      if !elf_target then convertCallDefaultFuel fuel env e fn args else do
       error "argument 1 of '__builtin_ais_annot' must be a string literal"
       pure ezero
 
-  | .EVar ⟨"__builtin_memcpy_aligned", _⟩, args =>
-      make_builtin_memcpy (← convertExprList env args)
+  | .mk (.EVar ⟨"__builtin_memcpy_aligned", _⟩) _, args =>
+      make_builtin_memcpy (← convertExprListFuel fuel env args)
 
-  | .EVar ⟨"__builtin_fabs", _⟩, [arg] =>
-      ewrap (Ctyping.eunop .Oabsfloat (← convertExpr env arg))
+  | .mk (.EVar ⟨"__builtin_fabs", _⟩) _, [arg] =>
+      ewrap (Ctyping.eunop .Oabsfloat (← convertExprFuel fuel env arg))
 
-  | .EVar ⟨"__builtin_va_start", _⟩, [arg] =>
-      let fn' ← convertExpr env fn
-      let arg' ← va_list_ptr (← convertExpr env arg)
+  | .mk (.EVar ⟨"__builtin_va_start", _⟩) _, [arg] =>
+      let fn' ← convertExprFuel fuel env fn
+      let arg' ← va_list_ptr (← convertExprFuel fuel env arg)
       let ty ← convertTyp env e.etyp
       pure (.Ecall fn' (.Econs arg' .Enil) ty)
 
-  | .EVar ⟨"__builtin_va_arg", _⟩, [arg1, _arg2] =>
+  | .mk (.EVar ⟨"__builtin_va_arg", _⟩) _, [arg1, _arg2] =>
       let ty ← convertTyp env e.etyp
-      make_builtin_va_arg ty (← convertExpr env arg1)
+      make_builtin_va_arg ty (← convertExprFuel fuel env arg1)
 
-  | .EVar ⟨"__builtin_va_end", _⟩, [arg] =>
-      return .Ecast (← convertExpr env arg) .Tvoid
+  | .mk (.EVar ⟨"__builtin_va_end", _⟩) _, [arg] =>
+      return .Ecast (← convertExprFuel fuel env arg) .Tvoid
 
-  | .EVar ⟨"__builtin_va_copy", _⟩, [arg1, arg2] =>
-      let dst ← convertExpr env arg1
-      let src ← convertExpr env arg2
+  | .mk (.EVar ⟨"__builtin_va_copy", _⟩) _, [arg1, arg2] =>
+      let dst ← convertExprFuel fuel env arg1
+      let src ← convertExprFuel fuel env arg2
       let dst' ← va_list_ptr dst
       let src' ← va_list_ptr src
       pure (.Ebuiltin (.EF_memcpy (Int.ofNat CBuiltins.size_va_list) 4)
               [.Tpointer .Tvoid noattr, .Tpointer .Tvoid noattr]
               (.Econs dst' (.Econs src' .Enil)) .Tvoid)
 
-  | .EVar ⟨"__builtin_sel", _⟩, [arg1, arg2, arg3] =>
-      let arg1' ← convertExpr env arg1
-      let arg2' ← convertExpr env arg2
-      let arg3' ← convertExpr env arg3
+  | .mk (.EVar ⟨"__builtin_sel", _⟩) _, [arg1, arg2, arg3] =>
+      let arg1' ← convertExprFuel fuel env arg1
+      let arg2' ← convertExprFuel fuel env arg2
+      let arg3' ← convertExprFuel fuel env arg3
       ewrap (Ctyping.eselection arg1' arg2' arg3')
 
-  | .EVar ⟨"__builtin_expect", _⟩, [arg1, _arg2] =>
-      convertExpr env arg1
+  | .mk (.EVar ⟨"__builtin_expect", _⟩) _, [arg1, _arg2] =>
+      convertExprFuel fuel env arg1
 
-  | .EVar ⟨"printf", _⟩, args =>
-      if !(← getFlags).option_interp then convertCallDefault env e fn args else
+  | .mk (.EVar ⟨"printf", _⟩) _, args =>
+      if !(← getFlags).option_interp then convertCallDefaultFuel fuel env e fn args else
       let targs ← convertTypArgs env [] args
       let tres ← convertTyp env e.etyp
       let sg := signature_of_type targs tres
                   { cc_vararg := some 1, cc_unproto := false, cc_structret := false }
-      let args' ← convertExprList env args
+      let args' ← convertExprListFuel fuel env args
       pure (.Ebuiltin (.EF_external "printf" sg) targs args' tres)
 
-  | _, _ => convertCallDefault env e fn args
+  | _, _ => convertCallDefaultFuel fuel env e fn args
 
 /-- `C2C.convertLvalue`. -/
-partial def convertLvalue (env : Env.t) (e : C.exp) : C2CM expr := do
-  match e.edesc with
-  | .EVar id =>
+private def convertLvalueFuel (fuel : Nat) (env : Env.t) (e : C.exp) :
+    C2CM expr :=
+  match fuel with
+| 0 => fatal_error "internal error: exhausted expression-conversion fuel"
+| fuel + 1 => do
+  match e with
+  | .mk (.EVar id) _ =>
       return .Evar (← intern_string id.name) (← convertTyp env e.etyp)
-  | .EUnop .Oderef e1 =>
-      ewrap (Ctyping.ederef (← convertExpr env e1))
-  | .EUnop (.Odot id) e1 =>
-      let e1' ← convertExpr env e1
+  | .mk (.EUnop .Oderef e1) _ =>
+      ewrap (Ctyping.ederef (← convertExprFuel fuel env e1))
+  | .mk (.EUnop (.Odot id) e1) _ =>
+      let e1' ← convertExprFuel fuel env e1
       let id' ← intern_string id
       ewrap (Ctyping.efield (← getCompEnv) e1' id')
-  | .EUnop (.Oarrow id) e1 =>
-      let e1' ← convertExpr env e1
+  | .mk (.EUnop (.Oarrow id) e1) _ =>
+      let e1' ← convertExprFuel fuel env e1
       let e2' ← ewrap (Ctyping.ederef e1')
       let e3' ← ewrap (Ctyping.evalof e2')
       let id' ← intern_string id
       ewrap (Ctyping.efield (← getCompEnv) e3' id')
-  | .EBinop .Oindex e1 e2 _ =>
-      let e1' ← convertExpr env e1
-      let e2' ← convertExpr env e2
+  | .mk (.EBinop .Oindex e1 e2 _) _ =>
+      let e1' ← convertExprFuel fuel env e1
+      let e2' ← convertExprFuel fuel env e2
       let e3' ← ewrap (Ctyping.ebinop .Oadd e1' e2')
       ewrap (Ctyping.ederef e3')
-  | .EConst (.CStr s) =>
+  | .mk (.EConst (.CStr s)) _ =>
       let ty := typeStringLiteral s
       return .Evar (← name_for_string_literal s) ty
-  | .EConst (.CWStr s ik) =>
+  | .mk (.EConst (.CWStr s ik)) _ =>
       let ty := typeWideStringLiteral s ik
       return .Evar (← name_for_wide_string_literal s ik) ty
   | _ =>
@@ -1226,11 +1356,41 @@ partial def convertLvalue (env : Env.t) (e : C.exp) : C2CM expr := do
       pure ezero
 
 /-- `C2C.convertExprList`. -/
-partial def convertExprList (env : Env.t) : List C.exp → C2CM exprlist
-  | [] => pure .Enil
-  | e1 :: el' => return .Econs (← convertExpr env e1) (← convertExprList env el')
+private def convertExprListFuel : Nat → Env.t → List C.exp → C2CM exprlist
+  | 0, _, _ => fatal_error "internal error: exhausted expression-conversion fuel"
+  | _ + 1, _, [] => pure .Enil
+  | fuel + 1, env, e1 :: el' =>
+      return .Econs (← convertExprFuel fuel env e1) (← convertExprListFuel fuel env el')
 
 end
+
+/- Eight fuel steps per counted node covers the dispatcher transitions
+   (`convertExpr` → lvalue/call/default/list) as well as structural descent.
+   Consequently these wrappers cannot exhaust fuel on any finite `C.exp`; the
+   fallback above only protects malformed direct calls to the private workers. -/
+private def expressionFuel (nodes : Nat) : Nat := 8 * nodes + 8
+
+/-- `C2C.convertExpr`. -/
+def convertExpr (env : Env.t) (e : C.exp) : C2CM expr :=
+  convertExprFuel (expressionFuel (expNodes e)) env e
+
+/-- The general `C.ECall` conversion. -/
+def convertCallDefault (env : Env.t) (e fn : C.exp) (args : List C.exp) :
+    C2CM expr :=
+  convertCallDefaultFuel
+    (expressionFuel (expNodes fn + expListNodes args)) env e fn args
+
+/-- The special and general `C.ECall` conversion. -/
+def convertCall (env : Env.t) (e fn : C.exp) (args : List C.exp) : C2CM expr :=
+  convertCallFuel (expressionFuel (expNodes fn + expListNodes args)) env e fn args
+
+/-- `C2C.convertLvalue`. -/
+def convertLvalue (env : Env.t) (e : C.exp) : C2CM expr :=
+  convertLvalueFuel (expressionFuel (expNodes e)) env e
+
+/-- `C2C.convertExprList`. -/
+def convertExprList (env : Env.t) (es : List C.exp) : C2CM exprlist :=
+  convertExprListFuel (expressionFuel (expListNodes es)) env es
 
 /-! ### Extended assembly -/
 
@@ -1270,77 +1430,112 @@ def swrap : Res statement → C2CM statement
 
 mutual
 
+/-- Executable size measure for statement and switch conversion.  Nested
+    blocks are leaves because this pass rejects them before descending. -/
+private def stmtNodes : C.stmt → Nat
+  | .mk desc _ => stmtDescNodes desc + 1
+
+private def stmtDescNodes : C.stmt_desc → Nat
+  | .Sseq s1 s2 | .Sif _ s1 s2 => stmtNodes s1 + stmtNodes s2 + 1
+  | .Swhile _ s | .Sdowhile s _ | .Sswitch _ s | .Slabeled _ s =>
+      stmtNodes s + 1
+  | .Sfor s1 _ s2 s3 => stmtNodes s1 + stmtNodes s2 + stmtNodes s3 + 1
+  | _ => 1
+
+end
+
+private theorem stmtNodes_pos (s : C.stmt) : 0 < stmtNodes s := by
+  rcases s with ⟨desc, loc⟩
+  cases desc <;> simp [stmtNodes, stmtDescNodes] <;> omega
+
+mutual
+
 /-- `C2C.convertStmt`. -/
-partial def convertStmt (env : Env.t) (s : C.stmt) : C2CM statement := do
+def convertStmt (env : Env.t) (s : C.stmt) : C2CM statement := do
   updateLoc s.sloc
-  match s.sdesc with
-  | .Sskip => pure .Sskip
-  | .Sdo e => swrap (Ctyping.sdo (← convertExpr env e))
-  | .Sseq s1 s2 =>
+  match s with
+  | .mk .Sskip _ => pure .Sskip
+  | .mk (.Sdo e) _ => swrap (Ctyping.sdo (← convertExpr env e))
+  | .mk (.Sseq s1 s2) _ =>
       let s1' ← convertStmt env s1
       let s2' ← convertStmt env s2
       pure (.Ssequence s1' s2')
-  | .Sif e s1 s2 =>
+  | .mk (.Sif e s1 s2) _ =>
       let te ← convertExpr env e
       let s1' ← convertStmt env s1
       let s2' ← convertStmt env s2
       swrap (Ctyping.sifthenelse te s1' s2')
-  | .Swhile e s1 =>
+  | .mk (.Swhile e s1) _ =>
       let te ← convertExpr env e
       swrap (Ctyping.swhile te (← convertStmt env s1))
-  | .Sdowhile s1 e =>
+  | .mk (.Sdowhile s1 e) _ =>
       let te ← convertExpr env e
       swrap (Ctyping.sdowhile te (← convertStmt env s1))
-  | .Sfor s1 e s2 s3 =>
+  | .mk (.Sfor s1 e s2 s3) _ =>
       let te ← convertExpr env e
       let s1' ← convertStmt env s1
       let s2' ← convertStmt env s2
       let s3' ← convertStmt env s3
       swrap (Ctyping.sfor s1' te s2' s3')
-  | .Sbreak => pure .Sbreak
-  | .Scontinue => pure .Scontinue
-  | .Sswitch e s1 =>
+  | .mk .Sbreak _ => pure .Sbreak
+  | .mk .Scontinue _ => pure .Scontinue
+  | .mk (.Sswitch e s1) _ =>
       let te ← convertExpr env e
       let sl ← convertSwitch env (is_int64 env e.etyp) s1
       swrap (Ctyping.sswitch te sl)
-  | .Slabeled (.Slabel lbl) s1 =>
+  | .mk (.Slabeled (.Slabel lbl) s1) _ =>
       return .Slabel (← intern_string lbl) (← convertStmt env s1)
-  | .Slabeled (.Scase _ _) _ =>
+  | .mk (.Slabeled (.Scase _ _) _) _ =>
       unsupported "'case' statement not in 'switch' statement"
       pure .Sskip
-  | .Slabeled .Sdefault _ =>
+  | .mk (.Slabeled .Sdefault _) _ =>
       unsupported "'default' statement not in 'switch' statement"
       pure .Sskip
-  | .Sgoto lbl => return .Sgoto (← intern_string lbl)
-  | .Sreturn none => pure (.Sreturn none)
-  | .Sreturn (some e) => return .Sreturn (some (← convertExpr env e))
-  | .Sblock _ =>
+  | .mk (.Sgoto lbl) _ => return .Sgoto (← intern_string lbl)
+  | .mk (.Sreturn none) _ => pure (.Sreturn none)
+  | .mk (.Sreturn (some e)) _ => return .Sreturn (some (← convertExpr env e))
+  | .mk (.Sblock _) _ =>
       unsupported "nested blocks"
       pure .Sskip
-  | .Sdecl _ =>
+  | .mk (.Sdecl _) _ =>
       unsupported "inner declarations"
       pure .Sskip
-  | .Sasm _attrs txt outputs inputs clobber =>
+  | .mk (.Sasm _attrs txt outputs inputs clobber) _ =>
       if !(← getFlags).option_finline_asm then
         unsupported "inline 'asm' statement (consider adding option [-finline-asm])"
       return .Sdo (← convertAsm s.sloc env txt outputs inputs clobber)
+termination_by (stmtNodes s, 0)
+decreasing_by
+  all_goals
+    try have hs1 := stmtNodes_pos s1
+    try have hs2 := stmtNodes_pos s2
+    try have hs3 := stmtNodes_pos s3
+    simp_all [stmtNodes, stmtDescNodes]
+    exact Prod.Lex.left _ _ (by omega)
 
 /-- `C2C.convertSwitch`.  The OCaml `assert false` (the body of a `switch`
     is not a sequence of labeled statements, which `SwitchNorm` guarantees)
     is reported as an error. -/
-partial def convertSwitch (env : Env.t) (is_64 : Bool) (s : C.stmt) :
+def convertSwitch (env : Env.t) (is_64 : Bool) (s : C.stmt) :
     C2CM labeled_statements := do
-  match s.sdesc with
-  | .Sskip => pure .LSnil
-  | .Slabeled lbl s1 => convertSwitchCase env is_64 lbl s1 .LSnil
-  | .Sseq (.mk (.Slabeled lbl s1) _) rem =>
+  match s with
+  | .mk .Sskip _ => pure .LSnil
+  | .mk (.Slabeled lbl s1) _ => convertSwitchCase env is_64 lbl s1 .LSnil
+  | .mk (.Sseq (.mk (.Slabeled lbl s1) _) rem) _ =>
       convertSwitchCase env is_64 lbl s1 (← convertSwitch env is_64 rem)
   | _ =>
       error "ill-formed 'switch' statement"
       pure .LSnil
+termination_by (stmtNodes s, 0)
+decreasing_by
+  all_goals
+    try have hs1 := stmtNodes_pos s1
+    try have hrem := stmtNodes_pos rem
+    simp_all [stmtNodes, stmtDescNodes]
+    exact Prod.Lex.left _ _ (by omega)
 
 /-- `C2C.convertSwitchCase`. -/
-partial def convertSwitchCase (env : Env.t) (is_64 : Bool) (lbl : C.slabel)
+def convertSwitchCase (env : Env.t) (is_64 : Bool) (lbl : C.slabel)
     (s : C.stmt) (k : labeled_statements) : C2CM labeled_statements := do
   let lbl' : Option Int ←
     match lbl with
@@ -1353,6 +1548,9 @@ partial def convertSwitchCase (env : Env.t) (is_64 : Bool) (lbl : C.slabel)
         error "ill-formed 'switch' statement"
         pure none
   return .LScons lbl' (← convertStmt env s) k
+termination_by (stmtNodes s, 1)
+decreasing_by
+  exact Prod.Lex.right _ (by omega)
 
 end
 
@@ -1440,23 +1638,78 @@ def convertFundecl (env : Env.t) (d : C.decl) : C2CM (Ident × globdef) := do
 
 mutual
 
+/-- Executable size measures for structurally recursive initializer
+    conversion.  Expressions are handled by the separate expression measure. -/
+private def initNodes : C.init → Nat
+  | .Init_single _ => 1
+  | .Init_array il => initListNodes il + 1
+  | .Init_struct _ flds => fieldInitListNodes flds + 1
+  | .Init_union _ _ i => initNodes i + 1
+
+private def initListNodes : List C.init → Nat
+  | [] => 1
+  | i :: il => initNodes i + initListNodes il + 1
+
+private def fieldInitListNodes : List (C.field × C.init) → Nat
+  | [] => 1
+  | (_, i) :: flds => initNodes i + fieldInitListNodes flds + 1
+
+end
+
+mutual
+
 /-- `C2C.convertInit`. -/
-partial def convertInit (env : Env.t) (i : C.init) :
+def convertInit (env : Env.t) (i : C.init) :
     C2CM Initializers.initializer := do
   match i with
   | .Init_single e => return .Init_single (← convertExpr env e)
-  | .Init_array il => return .Init_array (← convertInitList env il.reverse .Init_nil)
+  | .Init_array il =>
+      return .Init_array (← convertInitListReverse env il .Init_nil)
   | .Init_struct _ flds =>
-      return .Init_struct (← convertInitList env (flds.reverse.map Prod.snd) .Init_nil)
+      return .Init_struct (← convertFieldInitListReverse env flds .Init_nil)
   | .Init_union _ fld i =>
       return .Init_union (← intern_string fld.fld_name) (← convertInit env i)
+termination_by initNodes i
+decreasing_by
+  all_goals simp_all [initNodes] <;> omega
 
 /-- `C2C.convertInitList`. -/
-partial def convertInitList (env : Env.t) (il : List C.init)
+def convertInitList (env : Env.t) (il : List C.init)
     (accu : Initializers.initializer_list) : C2CM Initializers.initializer_list := do
   match il with
   | [] => pure accu
   | i :: il' => convertInitList env il' (.Init_cons (← convertInit env i) accu)
+termination_by initListNodes il
+decreasing_by
+  all_goals simp_all [initListNodes] <;> omega
+
+/-- Convert an initializer list from right to left while preserving its order
+    in the result.  This is the structurally recursive form of the OCaml
+    `convertInitList (List.rev il) Init_nil`, including its state-effect order. -/
+private def convertInitListReverse (env : Env.t) (il : List C.init)
+    (accu : Initializers.initializer_list) : C2CM Initializers.initializer_list := do
+  match il with
+  | [] => pure accu
+  | i :: il' =>
+      let rest ← convertInitListReverse env il' accu
+      return .Init_cons (← convertInit env i) rest
+termination_by initListNodes il
+decreasing_by
+  all_goals simp_all [initListNodes] <;> omega
+
+/-- Struct-field counterpart of `convertInitListReverse`; it avoids building
+    the intermediate `List.rev_map snd` while retaining OCaml evaluation order. -/
+private def convertFieldInitListReverse (env : Env.t)
+    (flds : List (C.field × C.init))
+    (accu : Initializers.initializer_list) : C2CM Initializers.initializer_list := do
+  match flds with
+  | [] => pure accu
+  | (_, i) :: flds' =>
+      let rest ← convertFieldInitListReverse env flds' accu
+      return .Init_cons (← convertInit env i) rest
+termination_by fieldInitListNodes flds
+decreasing_by
+  all_goals simp_all [fieldInitListNodes] <;> omega
 
 end
 
@@ -1526,7 +1779,7 @@ def convertGlobvar (loc : location) (env : Env.t) (d : C.decl) :
     result is a list of CompCert C global declarations (functions +
     variables).  The OCaml `!process_pragma_hook` is the explicit `hook`
     argument. -/
-partial def convertGlobdecls (hook : PragmaHook) (env : Env.t)
+def convertGlobdecls (hook : PragmaHook) (env : Env.t)
     (res : List (Ident × globdef)) (gl : C.program) :
     C2CM (List (Ident × globdef)) := do
   match gl with
@@ -1559,7 +1812,7 @@ partial def convertGlobdecls (hook : PragmaHook) (env : Env.t)
 
 /-- `C2C.convertCompositedefs`: convert struct and union declarations.  The
     result is a list of CompCert C composite declarations. -/
-partial def convertCompositedefs (env : Env.t) (res : List composite_definition)
+def convertCompositedefs (env : Env.t) (res : List composite_definition)
     (gl : C.program) : C2CM (List composite_definition) := do
   match gl with
   | [] => pure res.reverse
@@ -1749,6 +2002,99 @@ def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
 #guard helper_functions.length == 19
 #guard builtins.builtin_functions.any (·.1 == "__builtin_memcpy_aligned")
 #guard builtins.builtin_typedefs.any (·.1 == "__builtin_va_list")
+
+private def c2cNoErrors {α : Type} (m : C2CM α) (st : State := {}) : Bool :=
+  match Diagnostics.Diag.run (StateT.run m st) with
+  | .ok ((_, _), diagnostics) => diagnostics.num_errors == 0
+  | .error _ => false
+
+private def c2cHasErrors {α : Type} (m : C2CM α) (st : State := {}) : Bool :=
+  match Diagnostics.Diag.run (StateT.run m st) with
+  | .ok ((_, _), diagnostics) => diagnostics.num_errors > 0
+  | .error _ => false
+
+private def c2cAborts {α : Type} (m : C2CM α) (st : State := {}) : Bool :=
+  match Diagnostics.Diag.run (StateT.run m st) with
+  | .ok _ => false
+  | .error _ => true
+
+private def guardIdent (name : String) (stamp : Nat) : C.ident :=
+  { name, stamp }
+
+private def guardIntType : C.typ := .TInt .IInt []
+
+private def guardIntExpr (n : Int) : C.exp :=
+  .mk (.EConst (.CInt n .IInt (toString n))) guardIntType
+
+private def nestedUnaryExpr : Nat → C.exp → C.exp
+  | 0, e => e
+  | n + 1, e => nestedUnaryExpr n (.mk (.EUnop .Oplus e) e.etyp)
+
+private def nestedBuiltinExpr : C.exp :=
+  let arg := nestedUnaryExpr 64 (guardIntExpr 7)
+  let fnTy := C.typ.TFun guardIntType
+    (some [(guardIdent "value" 9101, guardIntType),
+           (guardIdent "expected" 9102, guardIntType)]) false []
+  let fn := C.exp.mk (.EVar (guardIdent "__builtin_expect" 9100)) fnTy
+  .mk (.ECall fn [arg, guardIntExpr 7]) guardIntType
+
+private def nestedInit : C.init :=
+  .Init_array
+    [.Init_array
+      [.Init_single (nestedUnaryExpr 16 (guardIntExpr 1)),
+       .Init_array [.Init_single (guardIntExpr 2)]]]
+
+private def guardLoc : location := ("c2c-guard.c", 1)
+
+private def normalizedSwitch : C.stmt :=
+  let first := C.stmt.mk
+    (.Slabeled (.Scase (guardIntExpr 1) 1)
+      (.mk (.Sdo (nestedUnaryExpr 8 (guardIntExpr 11))) guardLoc)) guardLoc
+  let last := C.stmt.mk (.Slabeled .Sdefault (.mk .Sskip guardLoc)) guardLoc
+  .mk (.Sswitch (guardIntExpr 1) (.mk (.Sseq first last) guardLoc)) guardLoc
+
+private def nestedTypedefEnv : Env.t :=
+  let terminal := guardIdent "guard_terminal" 9202
+  let pointer := guardIdent "guard_pointer" 9201
+  let root := guardIdent "guard_root" 9200
+  let env := Env.add_typedef Env.empty terminal guardIntType
+  let env := Env.add_typedef env pointer (.TPtr (.TNamed terminal []) [])
+  Env.add_typedef env root (.TNamed pointer [])
+
+private def nestedTypedefCheck : C2CM Bool := do
+  let ty ← convertTyp nestedTypedefEnv (.TNamed (guardIdent "guard_root" 9200) [])
+  pure <| match ty with
+    | .Tpointer (.Tint .I32 .Signed _) _ => true
+    | _ => false
+
+private def cyclicTypedefEnv : Env.t :=
+  let a := guardIdent "guard_cycle_a" 9300
+  let b := guardIdent "guard_cycle_b" 9301
+  let env := Env.add_typedef Env.empty a (.TNamed b [])
+  Env.add_typedef env b (.TNamed a [])
+
+private def stringCollisionState : State :=
+  let (_, atoms) := Atoms.intern_string {} "__stringlit_1"
+  let (_, atoms) := Atoms.intern_string atoms "__stringlit_2"
+  { atoms }
+
+private def stringCollisionCheck : C2CM Bool := do
+  let name ← gensym_string_literal
+  pure (name == "__stringlit_3" && (← get).stringNum == 3)
+
+#guard c2cNoErrors (convertExpr Env.empty nestedBuiltinExpr)
+#guard c2cNoErrors (convertInit Env.empty nestedInit)
+#guard c2cNoErrors (convertStmt Env.empty normalizedSwitch)
+#guard match Diagnostics.Diag.run (StateT.run nestedTypedefCheck {}) with
+  | .ok ((true, _), diagnostics) => diagnostics.num_errors == 0
+  | _ => false
+#guard c2cNoErrors stringCollisionCheck stringCollisionState
+
+-- Malformed direct inputs take explicit diagnostic paths instead of looping.
+#guard c2cAborts
+  (convertTyp cyclicTypedefEnv (.TNamed (guardIdent "guard_cycle_a" 9300) []))
+#guard c2cAborts (convertExprFuel 0 Env.empty (guardIntExpr 0))
+#guard c2cHasErrors (convertSwitch Env.empty false (.mk (.Sdo (guardIntExpr 0)) guardLoc))
 
 private def aisDiagnosticReplayCheck : C2CM Unit :=
   reportAisDiagnostics

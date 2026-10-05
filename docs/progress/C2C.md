@@ -3,11 +3,18 @@
 `LCC/Cfrontend/C2C.lean` ports `cfrontend/C2C.ml` (1,574 lines), the
 translation from the elaborated C AST (`LCC.C`, produced by `Elab` and the
 C-level transformations) to CompCert C (`LCC.Csyntax`).  It is **unverified
-glue** — it is unverified in CompCert too — so no proofs live here.
+glue** — it is unverified in CompCert too.  The only proofs in this module are
+kernel-checked recursion-decrease obligations; there are no semantic
+correctness claims.
 
 Status: **complete** (every OCaml definition is ported except the `Debug`
-bookkeeping, see "Deliberate omissions").  The module builds green with
-`lake build LCC.Cfrontend.C2C`.
+bookkeeping, see "Deliberate omissions"), with no unchecked recursive
+declarations.  The module passes strict compilation and its focused build:
+
+```text
+lake env lean -DwarningAsError=true LCC/Cfrontend/C2C.lean
+lake build LCC.Cfrontend.C2C
+```
 
 ## Conventions of the port
 
@@ -47,6 +54,34 @@ bookkeeping, see "Deliberate omissions").  The module builds green with
   (`LCC/Cparser/ExtendedAsm.lean`); the processor-dependent
   `x86/CBuiltins.ml` is the `CBuiltins` section of this file.
 
+## Total recursion and malformed inputs
+
+All conversion APIs retain their original names and argument order.  Their
+implementations are total as follows:
+
+* `convertTyp` / `convertParams` use explicit fuel computed from the source
+  type or parameter list plus the node counts of every typedef body in the
+  finite environment.  An acyclic elaborator-produced typedef graph cannot
+  exhaust this bound.  A hand-built cyclic graph aborts with the explicit
+  diagnostic `malformed type: cyclic typedef expansion`.
+* `projFunType` uses the same bound.  Its existing `Option` API reports a
+  malformed cycle or missing typedef as `none`.
+* `gensym_string_literal` gets one more attempt than the atom table has names.
+  Candidate suffixes strictly increase while that table is unchanged, so the
+  fatal exhaustion branch is unreachable for every atom table.
+* The mutually recursive expression/lvalue/call/list converter uses eight
+  fuel steps per executable AST node, plus eight.  This dominates every
+  dispatcher transition and structural descent; the private zero-fuel branch
+  is therefore unreachable through the public APIs on finite source ASTs.
+* Statements/switches and initializers use executable structural node measures
+  with kernel-checked decrease obligations.  Global declaration passes recurse
+  structurally on the remaining declaration list.
+
+Malformed direct inputs are not assigned invented semantics: cyclic aliases
+and impossible fuel exhaustion abort explicitly, while malformed normalized
+switch shapes retain the OCaml assertion boundary as an error diagnostic and
+harmless empty switch body.
+
 ## Coverage
 
 | `C2C.ml` | Lean | Notes |
@@ -67,15 +102,15 @@ bookkeeping, see "Deliberate omissions").  The module builds green with
 | `log2`, `convertAttr`, `convertCallconv` | same | |
 | `convertIkind`, `convertFkind` | same | |
 | `checkResultType`, `checkArgumentType`, `checkFunctionType` | same | |
-| `convertTyp`, `convertParams` | same (mutual `partial def`) | |
+| `convertTyp`, `convertParams` | same public APIs, bounded mutual workers | typedef cycles abort explicitly |
 | `convertTypArgs`, `convertTypAnnotArgs` | same | |
 | `convertField`, `convertCompositedef` | same | `Debug.set_member_atom` / `set_composite_size` dropped |
-| `projFunType`, `string_of_type`, `is_int64` | same | |
-| `gensym_string_literal`, `is_C_string`, `name_for_string_literal`, `typeStringLiteral`, `global_for_string` | same | |
+| `projFunType`, `string_of_type`, `is_int64` | same | `projFunType` has a finite typedef bound |
+| `gensym_string_literal`, `is_C_string`, `name_for_string_literal`, `typeStringLiteral`, `global_for_string` | same | fresh-name search is bounded by atom-table cardinality + 1 |
 | `is_C_wide_string`, `name_for_wide_string_literal`, `typeWideStringLiteral`, `global_for_wide_string`, `globals_for_strings` | same | `Hashtbl.fold` order → `Std.HashMap.fold` order |
 | `z_of_str`, `checkFloatOverflow`, `convertFloat` | same | |
 | `check_volatile_bitfield`, `ezero`, `ewrap` | same | |
-| `convertExpr` | `convertExpr` + `convertBinaryOp` / `convertBinaryAssignOp` | operator tables factored out of the two big `EBinop` cases |
+| `convertExpr` | `convertExpr` + `convertBinaryOp` / `convertBinaryAssignOp` | operator tables factored out of the two big `EBinop` cases; public API wraps a node-count fuel worker |
 | `convertExpr`'s `ECall` cases | `convertCall`, `convertCallDefault` | `__builtin_debug`, `__builtin_annot`, `__builtin_annot_intval`, `__builtin_ais_annot`, `__builtin_memcpy_aligned`, `__builtin_fabs`, `__builtin_va_start` / `_va_arg` / `_va_end` / `_va_copy`, `__builtin_sel`, `__builtin_expect`, `printf` under `-interp` |
 | `convertLvalue`, `convertExprList` | same | |
 | `convertAsm` | same | calls `LCC.Cparser.ExtendedAsm.transf_asm` |
@@ -124,7 +159,11 @@ and use `C2C.attributes` for `Cutil.attribute_class` lookups.
 
 ## Focused checks
 
-The file ends with `#guard`s on the pure helpers: `re_builtin`,
-`convertBinaryOp` / `convertBinaryAssignOp`, `z_of_str`, the length of
-`helper_functions`, and the presence of `__builtin_memcpy_aligned` and the
-`__builtin_va_list` typedef in `builtins`.
+The file ends with `#guard`s on the pure helpers plus conversion behavior.  The
+conversion guards cover a 64-level nested builtin expression, nested aggregate
+initializers, a representative normalized switch, a typedef chain, two
+pre-existing string-literal-name collisions, cyclic typedef rejection, the
+private zero-fuel diagnostic, and malformed switch rejection.  Existing guards
+still cover `re_builtin`, the binary-operator tables, `z_of_str`, helper count,
+AIS diagnostic replay, `__builtin_memcpy_aligned`, and the
+`__builtin_va_list` typedef.

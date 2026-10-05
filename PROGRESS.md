@@ -2064,3 +2064,18 @@ Non-EOF byte spans and parser-stack fragments remain explicit limitations
 because the current token locations and parser failure payload do not carry
 them. All three parser modules pass warning-as-error elaboration and their
 120-job focused build.
+
+### Continuation checkpoint 130 (2026-10-05)
+
+The C-to-Csyntax conversion layer has no remaining unchecked recursive
+definitions. Typedef expansion and function-type projection use bounds derived
+from the source type and finite typedef environment; fresh string-literal
+search is bounded by atom-table cardinality; expression, lvalue, call, and
+argument conversion use a source-node bound; statements, normalized switches,
+initializers, and global passes use kernel-checked structural measures. Public
+APIs and conversion order are retained, while malformed cyclic typedefs and
+impossible private fuel exhaustion take explicit diagnostic paths. Focused
+guards cover deep expressions and initializers, normalized switches, typedef
+chains and cycles, and atom-name collisions. Warning-as-error elaboration and
+the 55-job focused build pass; C2C debug-information callbacks remain the next
+separate integration boundary.
