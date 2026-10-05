@@ -1951,3 +1951,16 @@ default remain API-compatible. Kernel guards exercise all five callbacks and
 pin scope ranges, variable live ranges, labels, locations, and callback order.
 Both changed modules pass warning-as-error elaboration; their focused Lake
 build awaits the active shared Round proof repair before aggregate checking.
+
+### Continuation checkpoint 121 (2026-10-05)
+
+The computable Flocq kernel now has a fallback-free proof-carrying path for
+normalization, addition, and subtraction. New integer mantissa, shift, digit,
+and exponent bounds prove validity through `binary_round_aux`, alignment,
+normalization, `SFadd`, and `SFsub`. `SF2B_valid` and
+`SF2B_valid_non_nan` materialize those results directly; `Bplus_proved`,
+`Bminus_proved`, and `binary_normalize_proved` avoid runtime validity checks
+and unreachable fallback values, with equivalence theorems to the compatible
+legacy APIs. The legacy signatures remain total for malformed format
+parameters, where validity can actually fail. Strict compilation and the
+focused Round build pass with no proof escapes.

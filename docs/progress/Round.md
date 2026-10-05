@@ -56,3 +56,20 @@ The payload bridge now also exposes the constructor-level invariants
 `SF2B_zero_not_nan`, `SF2B_infinity_not_nan`, `SF2B_finite_not_nan`, and
 `SF2B_finite_is_finite`, making the bounded finite materialization cases
 available without opening the dependent implementation.
+
+The integer validity layer is now strong enough to construct proof-carrying
+payload floats without an executable boundedness re-check. Mantissa-shift and
+digit bounds establish `binary_round_aux_valid_binary`, which lifts through
+alignment to `binary_round_valid_binary` and
+`binary_normalize_valid_binary`; addition and subtraction have matching
+`SFadd_valid_binary` / `SFsub_valid_binary` results. `SF2B_valid` and
+`SF2B_valid_non_nan` consume those proofs directly, and the new
+`Bplus_proved`, `Bminus_proved`, and `binary_normalize_proved` entry points
+contain neither an invalid-finite check nor a fallback result. Equivalence
+theorems connect each proof-carrying entry point to the existing total API.
+
+The existing unconstrained names remain total for compatibility: callers can
+supply malformed format parameters, for which validity is genuinely false,
+so deleting their fallback unconditionally would be unsound. Multiplication,
+division, square root, and fused multiply-add still use that checked legacy
+route until their finite-result bound invariants are proved.

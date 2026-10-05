@@ -30,9 +30,11 @@
     `m * 2 ^ s.toNat` (Coq `Z.shiftl_mul_pow2`), `Zpos (Pos.mul mx my)` is written as
     multiplication of the `Int` images, and `Z.sqrtrem` is `Nat.sqrt` + a subtraction.
   - Flocq builds well-formed results via `..._correct` proofs (`SF2B _ (proj1 …)`).
-    We instead re-check the decidable `bounded` at runtime with an unreachable
-    fallback, exactly like `binary_float_of_bits` in LCC/Flocq/Bits.lean.
-    TODO(flocq-strategy §2): prove `binary_round_aux_correct` & co. and drop the checks.
+    This file proves the integer-only validity projections for overflow, fitting,
+    rounding, and normalization and exposes proof-carrying materializers.  The
+    legacy total interfaces still accept unconstrained format parameters or an
+    arbitrary `SpecFloat`; those boundaries necessarily retain their checks for
+    invalid inputs (the Flocq section hypotheses are not present in their types).
 -/
 
 import LCC.Flocq.Binary
@@ -446,6 +448,18 @@ theorem repeat_shr_1_nonneg : ∀ (n : Nat) (mrs : ShrRecord),
       shr_1 (Nat.repeat shr_1 n mrs) from rfl]
     exact shr_1_nonneg _ (ih mrs h)
 
+/-- Repeated right shifts leave a zero mantissa at zero. -/
+theorem repeat_shr_1_mantissa_zero : ∀ (n : Nat) (mrs : ShrRecord),
+    mrs.shr_m = 0 → (Nat.repeat shr_1 n mrs).shr_m = 0 := by
+  intro n
+  induction n with
+  | zero => intro mrs h; exact h
+  | succ n ih =>
+    intro mrs h
+    rw [show Nat.repeat shr_1 (n + 1) mrs =
+      shr_1 (Nat.repeat shr_1 n mrs) from rfl]
+    simp [shr_1, ih mrs h]
+
 /-- The `shr` operation preserves a nonnegative mantissa. -/
 theorem shr_nonneg (mrs : ShrRecord) (e n : Int) (h : 0 ≤ mrs.shr_m) :
     0 ≤ (shr mrs e n).1.shr_m := by
@@ -464,6 +478,461 @@ theorem shr_fexp_nonneg (prec emax : Nat) (m e : Int) (l : Location)
   cases l with
   | loc_Exact => exact h
   | loc_Inexact o => cases o <;> exact h
+
+/-- Alignment cannot turn a zero mantissa into a nonzero one. -/
+theorem shr_fexp_mantissa_zero (prec emax : Nat) (e : Int) (l : Location) :
+    (shr_fexp prec emax 0 e l).1.shr_m = 0 := by
+  unfold shr_fexp shr
+  by_cases h : 0 < fexp prec emax (Zdigits2 0 + e) - e
+  · rw [if_pos h]
+    apply repeat_shr_1_mantissa_zero
+    cases l with
+    | loc_Exact => rfl
+    | loc_Inexact o => cases o <;> rfl
+  · rw [if_neg h]
+    cases l with
+    | loc_Exact => rfl
+    | loc_Inexact o => cases o <;> rfl
+
+/-- One right shift brackets its input between the two adjacent multiples of
+    the shifted mantissa.  This is the arithmetic part of Flocq
+    `BinarySingleNaN.le_shr1_le`, kept in the computable layer so validity of
+    rounding results does not depend on the real-valued development. -/
+theorem shr_1_bounds (mrs : ShrRecord) (h : 0 ≤ mrs.shr_m) :
+    2 * (shr_1 mrs).shr_m ≤ mrs.shr_m ∧
+      mrs.shr_m < 2 * ((shr_1 mrs).shr_m + 1) := by
+  obtain ⟨m, r, s⟩ := mrs
+  simp only at h
+  have hd : m.tdiv 2 = m / 2 := Int.tdiv_eq_ediv_of_nonneg h
+  simp only [shr_1, hd]
+  omega
+
+/-- Repeating `shr_1` brackets the original mantissa by the corresponding
+    power-of-two multiples of the final mantissa. -/
+theorem repeat_shr_1_bounds : ∀ (n : Nat) (mrs : ShrRecord),
+    0 ≤ mrs.shr_m →
+      2 ^ n * (Nat.repeat shr_1 n mrs).shr_m ≤ mrs.shr_m ∧
+        mrs.shr_m < 2 ^ n * ((Nat.repeat shr_1 n mrs).shr_m + 1) := by
+  intro n
+  induction n with
+  | zero =>
+    intro mrs h
+    simp only [Nat.repeat, Int.pow_zero, Int.one_mul]
+    exact ⟨Int.le_refl _, by omega⟩
+  | succ n ih =>
+    intro mrs h
+    have hnonneg := repeat_shr_1_nonneg n mrs h
+    have hi := ih mrs h
+    have hs := shr_1_bounds (Nat.repeat shr_1 n mrs) hnonneg
+    have hp : (0 : Int) ≤ 2 ^ n :=
+      Int.le_of_lt (Int.pow_pos (n := (2 : Int)) (by omega))
+    have hlo : 2 ^ n * (2 * (shr_1 (Nat.repeat shr_1 n mrs)).shr_m) ≤
+        2 ^ n * (Nat.repeat shr_1 n mrs).shr_m :=
+      Int.mul_le_mul_of_nonneg_left hs.1 hp
+    have hhi : 2 ^ n * ((Nat.repeat shr_1 n mrs).shr_m + 1) ≤
+        2 ^ n * (2 * ((shr_1 (Nat.repeat shr_1 n mrs)).shr_m + 1)) :=
+      Int.mul_le_mul_of_nonneg_left (by omega) hp
+    rw [show Nat.repeat shr_1 (n + 1) mrs =
+      shr_1 (Nat.repeat shr_1 n mrs) from rfl]
+    rw [Int.pow_succ]
+    constructor
+    · rw [Int.mul_assoc]
+      exact Int.le_trans hlo hi.1
+    · rw [Int.mul_assoc]
+      exact Int.lt_of_lt_of_le hi.2 hhi
+
+/-- On a positive integer, `Zdigits2` is the digit count of the positive
+    obtained from its natural magnitude. -/
+theorem Zdigits2_eq_of_pos (m : Int) (h : 0 < m) :
+    Zdigits2 m = ((Pos.ofNat2 m.toNat).digits2.toNat : Int) := by
+  have hn : m.natAbs = m.toNat := by
+    apply Int.natCast_inj.mp
+    rw [Int.natAbs_of_nonneg (by omega), Int.toNat_of_nonneg (by omega)]
+  simp [Zdigits2, show m ≠ 0 by omega, hn]
+
+/-- `Zdigits2` of the `Int` image of a `Pos` is its stored digit count. -/
+theorem Zdigits2_pos_toNat_round (p : Pos) :
+    Zdigits2 (p.toNat : Int) = (p.digits2.toNat : Int) := by
+  have hp : (0 : Int) < (p.toNat : Int) := by
+    exact Int.ofNat_lt.mpr (Pos.toNat_pos p)
+  rw [Zdigits2_eq_of_pos _ hp]
+  have hnat : ((p.toNat : Int).toNat) = p.toNat := by
+    apply Int.natCast_inj.mp
+    rw [Int.toNat_of_nonneg (by omega)]
+  rw [hnat, Pos.ofNat2_toNat]
+
+/-- The power-of-two interval characterized by `Zdigits2`, specialized to a
+    positive `Int` and stated over `Int` for the exponent arithmetic below. -/
+theorem pow_Zdigits2_bounds (m : Int) (h : 0 < m) :
+    let d := (Pos.ofNat2 m.toNat).digits2.toNat
+    (2 : Int) ^ (d - 1) ≤ m ∧ m < (2 : Int) ^ d := by
+  let p := Pos.ofNat2 m.toNat
+  let d := p.digits2.toNat
+  have hmcast : (m.toNat : Int) = m := Int.toNat_of_nonneg (by omega)
+  have hmn : 0 < m.toNat := by
+    apply Int.ofNat_lt.mp
+    simpa [hmcast] using h
+  have hto : p.toNat = m.toNat := Pos.toNat_ofNat2 _ hmn
+  have hs := Pos.digits2_spec p
+  have hdpos : 0 < d := Pos.toNat_pos p.digits2
+  have hpows : 2 ^ (d - 1) * 2 = 2 ^ d := by
+    rw [← Nat.pow_succ, Nat.succ_eq_add_one, Nat.sub_add_cancel hdpos]
+  have hlo : 2 ^ (d - 1) ≤ m.toNat := by
+    have hslo := hs.1
+    rw [← hpows, hto] at hslo
+    omega
+  have hhi : m.toNat < 2 ^ d := by
+    rw [← hto]
+    exact hs.2
+  change (2 : Int) ^ (d - 1) ≤ m ∧ m < (2 : Int) ^ d
+  constructor
+  · calc
+      (2 : Int) ^ (d - 1) = ((2 ^ (d - 1) : Nat) : Int) := by
+        simp [Int.natCast_pow]
+      _ ≤ (m.toNat : Int) := Int.ofNat_le.mpr hlo
+      _ = m := hmcast
+  · calc
+      m = (m.toNat : Int) := hmcast.symm
+      _ < ((2 ^ d : Nat) : Int) := Int.ofNat_lt.mpr hhi
+      _ = (2 : Int) ^ d := Int.natCast_pow 2 d
+
+/-- The binary exponent function is monotone. -/
+theorem fexp_mono (prec emax : Nat) {a b : Int} (h : a ≤ b) :
+    fexp prec emax a ≤ fexp prec emax b := by
+  unfold fexp
+  rw [Int.max_le]
+  exact ⟨Int.le_trans (by omega) (Int.le_max_left _ _), Int.le_max_right _ _⟩
+
+/-- Binary digit count is monotone on positive integers. -/
+theorem Zdigits2_mono_pos {a b : Int} (ha : 0 < a) (hab : a ≤ b) :
+    Zdigits2 a ≤ Zdigits2 b := by
+  have hb : 0 < b := Int.lt_of_lt_of_le ha hab
+  let pa := Pos.ofNat2 a.toNat
+  let pb := Pos.ofNat2 b.toNat
+  have hacast : (a.toNat : Int) = a := Int.toNat_of_nonneg (by omega)
+  have hbcast : (b.toNat : Int) = b := Int.toNat_of_nonneg (by omega)
+  have han : 0 < a.toNat := by
+    apply Int.ofNat_lt.mp
+    simpa [hacast] using ha
+  have hbn : 0 < b.toNat := by
+    apply Int.ofNat_lt.mp
+    simpa [hbcast] using hb
+  have htoa : pa.toNat = a.toNat := Pos.toNat_ofNat2 _ han
+  have htob : pb.toNat = b.toNat := Pos.toNat_ofNat2 _ hbn
+  have habn : a.toNat ≤ b.toNat := by
+    apply Int.ofNat_le.mp
+    simpa [hacast, hbcast] using hab
+  have hfit : pa.toNat < 2 ^ pb.digits2.toNat := by
+    have hs := (Pos.digits2_spec pb).2
+    rw [htob] at hs
+    rw [htoa]
+    omega
+  rw [Zdigits2_eq_of_pos a ha, Zdigits2_eq_of_pos b hb]
+  exact Int.ofNat_le.mpr (Pos.digits2_le_iff.mpr hfit)
+
+/-- If `shr_fexp` starts from a positive mantissa at or below its target
+    exponent, every positive result is canonical.  This is the integer-only
+    validity component of Flocq's `truncate_correct_format`. -/
+theorem shr_fexp_canonical_of_pos (prec emax : Nat) (hprec : 0 < prec)
+    (m e : Int) (l : Location) (hm : 0 < m)
+    (he : e ≤ fexp prec emax (Zdigits2 m + e))
+    (mrs : ShrRecord) (e' : Int)
+    (hs : shr_fexp prec emax m e l = (mrs, e'))
+    (hmrs : 0 < mrs.shr_m) :
+    canonical_mantissa prec emax (Pos.ofNat2 mrs.shr_m.toNat) e' = true := by
+  let p := Pos.ofNat2 m.toNat
+  let d := p.digits2.toNat
+  let target := fexp prec emax ((d : Int) + e)
+  have hzd : Zdigits2 m = (d : Int) := by
+    dsimp [d, p]
+    exact Zdigits2_eq_of_pos m hm
+  have he' : e ≤ target := by
+    dsimp [target]
+    rwa [hzd] at he
+  have htdef : target =
+      max ((d : Int) + e - (prec : Int)) (emin prec emax) := rfl
+  have htleft : (d : Int) + e - (prec : Int) ≤ target := by
+    rw [htdef]
+    exact Int.le_max_left _ _
+  have htemin : emin prec emax ≤ target := by
+    rw [htdef]
+    exact Int.le_max_right _ _
+  have hbase : (shr_record_of_loc m l).shr_m = m := by
+    cases l with
+    | loc_Exact => rfl
+    | loc_Inexact o => cases o <;> rfl
+  unfold shr_fexp at hs
+  rw [hzd] at hs
+  change shr (shr_record_of_loc m l) e (target - e) = (mrs, e') at hs
+  unfold shr at hs
+  by_cases hn : 0 < target - e
+  · rw [if_pos hn] at hs
+    simp only [Prod.mk.injEq] at hs
+    let n := (target - e).toNat
+    have hncast : (n : Int) = target - e :=
+      Int.toNat_of_nonneg (by omega)
+    have hb := repeat_shr_1_bounds n (shr_record_of_loc m l) (by rw [hbase]; omega)
+    rw [hs.1, hbase] at hb
+    have hpows := pow_Zdigits2_bounds m hm
+    change (2 : Int) ^ (d - 1) ≤ m ∧ m < (2 : Int) ^ d at hpows
+    have hdleI : (d : Int) ≤ (n : Int) + (prec : Int) := by
+      rw [hncast]
+      omega
+    have hdle : d ≤ n + prec := by
+      apply Int.ofNat_le.mp
+      rw [Int.natCast_add]
+      exact hdleI
+    have hpownat : 2 ^ d ≤ 2 ^ (n + prec) :=
+      Nat.pow_le_pow_right (n := 2) (by omega) hdle
+    have hpow : (2 : Int) ^ d ≤ (2 : Int) ^ (n + prec) := by
+      calc
+        (2 : Int) ^ d = ((2 ^ d : Nat) : Int) := by simp [Int.natCast_pow]
+        _ ≤ ((2 ^ (n + prec) : Nat) : Int) := Int.ofNat_le.mpr hpownat
+        _ = (2 : Int) ^ (n + prec) := Int.natCast_pow 2 (n + prec)
+    have hmupper : m < (2 : Int) ^ n * (2 : Int) ^ prec := by
+      rw [← Int.pow_add]
+      exact Int.lt_of_lt_of_le hpows.2 hpow
+    have hprod : (2 : Int) ^ n * mrs.shr_m <
+        (2 : Int) ^ n * (2 : Int) ^ prec :=
+      Int.lt_of_le_of_lt hb.1 hmupper
+    have hpowpos : (0 : Int) < 2 ^ n := Int.pow_pos (by omega)
+    have hmrsupperI : mrs.shr_m < (2 : Int) ^ prec :=
+      (Int.mul_lt_mul_left hpowpos).mp hprod
+    have hmrsCast : (mrs.shr_m.toNat : Int) = mrs.shr_m :=
+      Int.toNat_of_nonneg (by omega)
+    have hmrsNatPos : 0 < mrs.shr_m.toNat := by
+      apply Int.ofNat_lt.mp
+      simpa [hmrsCast] using hmrs
+    have hmrsupper : mrs.shr_m.toNat < 2 ^ prec := by
+      apply Int.ofNat_lt.mp
+      calc
+        (mrs.shr_m.toNat : Int) = mrs.shr_m := hmrsCast
+        _ < (2 : Int) ^ prec := hmrsupperI
+        _ = ((2 ^ prec : Nat) : Int) := by simp [Int.natCast_pow]
+    have hmrsTo : (Pos.ofNat2 mrs.shr_m.toNat).toNat = mrs.shr_m.toNat :=
+      Pos.toNat_ofNat2 _ hmrsNatPos
+    have hdleprec : (Pos.ofNat2 mrs.shr_m.toNat).digits2.toNat ≤ prec :=
+      Pos.digits2_le_iff.mpr (by rw [hmrsTo]; exact hmrsupper)
+    rw [← hs.2]
+    have hout : e + (target - e) = target := by omega
+    rw [hout]
+    by_cases hsub : target = emin prec emax
+    · unfold canonical_mantissa
+      rw [decide_eq_true_eq, hsub]
+      unfold fexp
+      apply Int.max_eq_right
+      have hdleprecI :
+          ((Pos.ofNat2 mrs.shr_m.toNat).digits2.toNat : Int) ≤ (prec : Int) :=
+        Int.ofNat_le.mpr hdleprec
+      omega
+    · have hnormal : emin prec emax ≤ (d : Int) + e - (prec : Int) := by
+        by_cases hle : emin prec emax ≤ (d : Int) + e - (prec : Int)
+        · exact hle
+        · have hmaxeq : max ((d : Int) + e - (prec : Int)) (emin prec emax) =
+              emin prec emax := Int.max_eq_right (by omega)
+          exact (hsub (by rw [htdef, hmaxeq])).elim
+      have htarget : target = (d : Int) + e - (prec : Int) := by
+        rw [htdef, Int.max_eq_left hnormal]
+      have hnEqI : (n : Int) = (d : Int) - (prec : Int) := by
+        rw [hncast, htarget]
+        omega
+      have hprecd : prec < d := by
+        apply Int.ofNat_lt.mp
+        omega
+      have hnEq : n = d - prec := by
+        apply Int.natCast_inj.mp
+        rw [Int.natCast_sub (Nat.le_of_lt hprecd)]
+        exact hnEqI
+      have hdEq : d - 1 = n + (prec - 1) := by omega
+      have hlowerProd : (2 : Int) ^ n * (2 : Int) ^ (prec - 1) ≤ m := by
+        rw [← Int.pow_add, ← hdEq]
+        exact hpows.1
+      have hlowerMul : (2 : Int) ^ n * (2 : Int) ^ (prec - 1) <
+          (2 : Int) ^ n * (mrs.shr_m + 1) :=
+        Int.lt_of_le_of_lt hlowerProd hb.2
+      have hlowerI : (2 : Int) ^ (prec - 1) ≤ mrs.shr_m := by
+        have hlt := (Int.mul_lt_mul_left hpowpos).mp hlowerMul
+        omega
+      have hlower : 2 ^ (prec - 1) ≤ mrs.shr_m.toNat := by
+        apply Int.ofNat_le.mp
+        calc
+          ((2 ^ (prec - 1) : Nat) : Int) = (2 : Int) ^ (prec - 1) :=
+            Int.natCast_pow 2 (prec - 1)
+          _ ≤ mrs.shr_m := hlowerI
+          _ = (mrs.shr_m.toNat : Int) := hmrsCast.symm
+      have hdigit := Pos.digits2_eq (p := Pos.ofNat2 mrs.shr_m.toNat)
+        (k := prec - 1)
+        (by rw [hmrsTo]; exact hlower)
+        (by rw [hmrsTo, Nat.sub_add_cancel hprec]; exact hmrsupper)
+      rw [Nat.sub_add_cancel hprec] at hdigit
+      unfold canonical_mantissa
+      rw [decide_eq_true_eq, hdigit]
+      unfold fexp
+      have hcalc : (prec : Int) + target - (prec : Int) = target := by omega
+      rw [hcalc]
+      exact Int.max_eq_left (by omega)
+  · rw [if_neg hn] at hs
+    simp only [Prod.mk.injEq] at hs
+    have htarget : target = e := by omega
+    rw [← hs.1, ← hs.2, hbase]
+    unfold canonical_mantissa
+    rw [decide_eq_true_eq, ← Zdigits2_eq_of_pos m hm]
+    rw [hzd]
+    change target = e
+    exact htarget
+
+/-- Under the same alignment precondition, a positive mantissa can be shifted
+    all the way to zero only at the minimum exponent.  This is the zero case
+    paired with `shr_fexp_canonical_of_pos`. -/
+theorem shr_fexp_zero_exponent_of_pos (prec emax : Nat) (hprec : 0 < prec)
+    (m e : Int) (l : Location) (hm : 0 < m)
+    (he : e ≤ fexp prec emax (Zdigits2 m + e))
+    (mrs : ShrRecord) (e' : Int)
+    (hs : shr_fexp prec emax m e l = (mrs, e'))
+    (hz : mrs.shr_m = 0) :
+    e' = emin prec emax := by
+  let p := Pos.ofNat2 m.toNat
+  let d := p.digits2.toNat
+  let target := fexp prec emax ((d : Int) + e)
+  have hzd : Zdigits2 m = (d : Int) := by
+    dsimp [d, p]
+    exact Zdigits2_eq_of_pos m hm
+  have he' : e ≤ target := by
+    dsimp [target]
+    rwa [hzd] at he
+  have htdef : target =
+      max ((d : Int) + e - (prec : Int)) (emin prec emax) := rfl
+  have hbase : (shr_record_of_loc m l).shr_m = m := by
+    cases l with
+    | loc_Exact => rfl
+    | loc_Inexact o => cases o <;> rfl
+  unfold shr_fexp at hs
+  rw [hzd] at hs
+  change shr (shr_record_of_loc m l) e (target - e) = (mrs, e') at hs
+  unfold shr at hs
+  by_cases hn : 0 < target - e
+  · rw [if_pos hn] at hs
+    simp only [Prod.mk.injEq] at hs
+    let n := (target - e).toNat
+    have hncast : (n : Int) = target - e :=
+      Int.toNat_of_nonneg (by omega)
+    rw [← hs.2]
+    have hout : e + (target - e) = target := by omega
+    rw [hout]
+    by_cases hsub : target = emin prec emax
+    · exact hsub
+    · have hnormal : emin prec emax ≤ (d : Int) + e - (prec : Int) := by
+        by_cases hle : emin prec emax ≤ (d : Int) + e - (prec : Int)
+        · exact hle
+        · have hmaxeq : max ((d : Int) + e - (prec : Int)) (emin prec emax) =
+              emin prec emax := Int.max_eq_right (by omega)
+          exact (hsub (by rw [htdef, hmaxeq])).elim
+      have htarget : target = (d : Int) + e - (prec : Int) := by
+        rw [htdef, Int.max_eq_left hnormal]
+      have hnEqI : (n : Int) = (d : Int) - (prec : Int) := by
+        rw [hncast, htarget]
+        omega
+      have hprecd : prec < d := by
+        apply Int.ofNat_lt.mp
+        omega
+      have hnEq : n = d - prec := by
+        apply Int.natCast_inj.mp
+        rw [Int.natCast_sub (Nat.le_of_lt hprecd)]
+        exact hnEqI
+      have hdEq : d - 1 = n + (prec - 1) := by omega
+      have hb := repeat_shr_1_bounds n (shr_record_of_loc m l) (by rw [hbase]; omega)
+      rw [hs.1, hbase, hz] at hb
+      have hpows := pow_Zdigits2_bounds m hm
+      change (2 : Int) ^ (d - 1) ≤ m ∧ m < (2 : Int) ^ d at hpows
+      have hlowerProd : (2 : Int) ^ n * (2 : Int) ^ (prec - 1) ≤ m := by
+        rw [← Int.pow_add, ← hdEq]
+        exact hpows.1
+      have hpowNonneg : (0 : Int) ≤ 2 ^ n :=
+        Int.le_of_lt (Int.pow_pos (n := (2 : Int)) (by omega))
+      have hfactor : (1 : Int) ≤ 2 ^ (prec - 1) := by
+        have hp : (0 : Int) < 2 ^ (prec - 1) := Int.pow_pos (by omega)
+        omega
+      have hmul : (2 : Int) ^ n ≤ (2 : Int) ^ n * (2 : Int) ^ (prec - 1) := by
+        calc
+          (2 : Int) ^ n = (2 : Int) ^ n * 1 := by simp
+          _ ≤ (2 : Int) ^ n * (2 : Int) ^ (prec - 1) :=
+            Int.mul_le_mul_of_nonneg_left hfactor hpowNonneg
+      have : (2 : Int) ^ n < (2 : Int) ^ n :=
+        Int.lt_of_le_of_lt (Int.le_trans hmul hlowerProd) (by simpa using hb.2)
+      exact (Int.lt_irrefl _ this).elim
+  · rw [if_neg hn] at hs
+    simp only [Prod.mk.injEq] at hs
+    have hmrsEq : mrs.shr_m = m := by rw [← hs.1, hbase]
+    omega
+
+/-- A positive input satisfying Flocq's exponent precondition makes
+    `binary_round_aux` return a valid `SpecFloat`.  This is the validity
+    projection of `BinarySingleNaN.binary_round_aux_correct`, proved without
+    the real-valued rounding equation. -/
+theorem binary_round_aux_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (sx : Bool)
+    (mx ex : Int) (lx : Location) (hmx : 0 < mx)
+    (hex : ex ≤ fexp prec emax (Zdigits2 mx + ex)) :
+    SpecFloat.valid_binary prec emax
+      (binary_round_aux prec emax m sx mx ex lx) = true := by
+  rcases hfirst : shr_fexp prec emax mx ex lx with ⟨mrs1, e1⟩
+  let mc := choice_mode m sx mrs1.shr_m (loc_of_shr_record mrs1)
+  have hmrs1nonneg : 0 ≤ mrs1.shr_m := by
+    have h := shr_fexp_nonneg prec emax mx ex lx (by omega)
+    rw [hfirst] at h
+    exact h
+  have hmcbounds : mrs1.shr_m ≤ mc ∧ mc ≤ mrs1.shr_m + 1 := by
+    dsimp [mc]
+    exact choice_mode_bounds m sx mrs1.shr_m (loc_of_shr_record mrs1)
+  have hmcNonneg : 0 ≤ mc := Int.le_trans hmrs1nonneg hmcbounds.1
+  rcases hsecond : shr_fexp prec emax mc e1 .loc_Exact with ⟨mrs2, e2⟩
+  have hmrs2nonneg : 0 ≤ mrs2.shr_m := by
+    have h := shr_fexp_nonneg prec emax mc e1 .loc_Exact hmcNonneg
+    rw [hsecond] at h
+    exact h
+  have hresult : binary_round_aux prec emax m sx mx ex lx =
+      (if mrs2.shr_m = 0 then .S754_zero sx
+       else if 0 < mrs2.shr_m then
+         binary_fit_aux prec emax m sx (Pos.ofNat2 mrs2.shr_m.toNat) e2
+       else .S754_nan) := by
+    simp [binary_round_aux, hfirst, mc, hsecond]
+  by_cases hmcz : mc = 0
+  · have hmrs2z : mrs2.shr_m = 0 := by
+      calc
+        mrs2.shr_m = (shr_fexp prec emax mc e1 .loc_Exact).1.shr_m := by
+          rw [hsecond]
+        _ = (shr_fexp prec emax 0 e1 .loc_Exact).1.shr_m := by rw [hmcz]
+        _ = 0 := shr_fexp_mantissa_zero prec emax e1 .loc_Exact
+    rw [hresult]
+    simp [hmrs2z, SpecFloat.valid_binary]
+  · have hmcpos : 0 < mc := by omega
+    have hmcExp : e1 ≤ fexp prec emax (Zdigits2 mc + e1) := by
+      by_cases hmrs1z : mrs1.shr_m = 0
+      · have hemin := shr_fexp_zero_exponent_of_pos prec emax hprec mx ex lx hmx
+          hex mrs1 e1 hfirst hmrs1z
+        have hmcOne : mc = 1 := by omega
+        rw [hemin, hmcOne]
+        unfold fexp
+        exact Int.le_max_right _ _
+      · have hmrs1pos : 0 < mrs1.shr_m := by omega
+        have hcan1 := shr_fexp_canonical_of_pos prec emax hprec mx ex lx hmx
+          hex mrs1 e1 hfirst hmrs1pos
+        have heq1 : fexp prec emax (Zdigits2 mrs1.shr_m + e1) = e1 := by
+          simp only [canonical_mantissa, decide_eq_true_eq] at hcan1
+          rwa [← Zdigits2_eq_of_pos mrs1.shr_m hmrs1pos] at hcan1
+        have hdigit := Zdigits2_mono_pos hmrs1pos hmcbounds.1
+        have hmono := fexp_mono prec emax (show
+          Zdigits2 mrs1.shr_m + e1 ≤ Zdigits2 mc + e1 by omega)
+        rwa [heq1] at hmono
+    rw [hresult]
+    by_cases hmrs2z : mrs2.shr_m = 0
+    · simp [hmrs2z, SpecFloat.valid_binary]
+    · have hmrs2pos : 0 < mrs2.shr_m := by omega
+      have hcan2 := shr_fexp_canonical_of_pos prec emax hprec mc e1 .loc_Exact
+        hmcpos hmcExp mrs2 e2 hsecond hmrs2pos
+      simp only [if_neg hmrs2z, if_pos hmrs2pos]
+      exact binary_fit_aux_valid_binary prec emax hprec hmax m sx
+        (Pos.ofNat2 mrs2.shr_m.toNat) e2 hcan2
 
 /-- Rounding an intended nonnegative mantissa never enters the totalized NaN
     branch of `binary_round_aux`. -/
@@ -547,6 +1016,15 @@ theorem binary_round_aux_sign (prec emax : Nat) (m : Mode) (sx : Bool)
 def shl_align (mx : Pos) (ex ex' : Int) : Pos × Int :=
   if ex' < ex then (Pos.shiftl_nat mx (ex - ex').toNat, ex') else (mx, ex)
 
+/-- Left-shifting a positive by `n` adds exactly `n` binary digits. -/
+theorem digits2_shiftl_nat_round (p : Pos) (n : Nat) :
+    (p.shiftl_nat n).digits2.toNat = p.digits2.toNat + n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    simp only [Pos.shiftl_nat, Pos.digits2, Pos.toNat_succ, ih]
+    omega
+
 /-- If the requested exponent is not higher than the source exponent, alignment
     always exposes that requested exponent.  In the strict case this is the
     shifted branch; at equality the no-op branch has the same projection. -/
@@ -568,6 +1046,37 @@ theorem shl_align_eq_self_of_not_lt (mx : Pos) (ex ex' : Int) (h : ¬ ex' < ex) 
 def shl_align_fexp (prec emax : Nat) (mx : Pos) (ex : Int) : Pos × Int :=
   shl_align mx ex (fexp prec emax ((mx.digits2.toNat : Int) + ex))
 
+/-- `shl_align_fexp` establishes the exponent precondition consumed by
+    `binary_round_aux_valid_binary`.  This is the integer component of Flocq
+    `BinarySingleNaN.shl_align_fexp_correct`. -/
+theorem shl_align_fexp_exponent_le (prec emax : Nat) (mx : Pos) (ex : Int)
+    (mx' : Pos) (ex' : Int)
+    (hs : shl_align_fexp prec emax mx ex = (mx', ex')) :
+    ex' ≤ fexp prec emax ((mx'.digits2.toNat : Int) + ex') := by
+  let d := mx.digits2.toNat
+  let target := fexp prec emax ((d : Int) + ex)
+  unfold shl_align_fexp at hs
+  change shl_align mx ex target = (mx', ex') at hs
+  unfold shl_align at hs
+  by_cases hlt : target < ex
+  · rw [if_pos hlt] at hs
+    simp only [Prod.mk.injEq] at hs
+    rw [← hs.1, ← hs.2, digits2_shiftl_nat_round]
+    let n := (ex - target).toNat
+    have hncast : (n : Int) = ex - target :=
+      Int.toNat_of_nonneg (by omega)
+    change target ≤ fexp prec emax (((d + n : Nat) : Int) + target)
+    rw [Int.natCast_add, hncast]
+    have harg : (d : Int) + (ex - target) + target = (d : Int) + ex := by omega
+    rw [harg]
+    change target ≤ target
+    exact Int.le_refl target
+  · rw [if_neg hlt] at hs
+    simp only [Prod.mk.injEq] at hs
+    rw [← hs.1, ← hs.2]
+    change ex ≤ target
+    omega
+
 /-- Flocq `BinarySingleNaN.binary_round` (stdlib `SpecFloat.binary_round` at
     `mode_NE`): round an exact `±mx·2^ex`. -/
 def binary_round (prec emax : Nat) (m : Mode) (sx : Bool) (mx : Pos) (ex : Int) :
@@ -584,6 +1093,43 @@ def binary_normalize (prec emax : Nat) (m : Mode) (mz e : Int) (szero : Bool) :
   if mz = 0 then .S754_zero szero
   else if 0 < mz then binary_round prec emax m false (Pos.ofNat2 mz.toNat) e
   else binary_round prec emax m true (Pos.ofNat2 (-mz).toNat) e
+
+/-- Rounding a positive mantissa produces a valid `SpecFloat` under Flocq's
+    format side conditions.  This is the validity projection of
+    `BinarySingleNaN.binary_round_correct`. -/
+theorem binary_round_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (sx : Bool)
+    (mx : Pos) (ex : Int) :
+    SpecFloat.valid_binary prec emax (binary_round prec emax m sx mx ex) = true := by
+  rcases hsa : shl_align_fexp prec emax mx ex with ⟨mz, ez⟩
+  have hpre := shl_align_fexp_exponent_le prec emax mx ex mz ez hsa
+  have hmz : (0 : Int) < (mz.toNat : Int) :=
+    Int.ofNat_lt.mpr (Pos.toNat_pos mz)
+  unfold binary_round
+  rw [hsa]
+  apply binary_round_aux_valid_binary prec emax hprec hmax m sx
+    (mz.toNat : Int) ez .loc_Exact hmz
+  rwa [Zdigits2_pos_toNat_round]
+
+/-- Normalization produces a valid `SpecFloat` under Flocq's format side
+    conditions.  Both nonzero branches reduce to `binary_round`; zero is valid
+    by construction. -/
+theorem binary_normalize_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode)
+    (mz e : Int) (szero : Bool) :
+    SpecFloat.valid_binary prec emax
+      (binary_normalize prec emax m mz e szero) = true := by
+  unfold binary_normalize
+  by_cases hz : mz = 0
+  · simp [hz, SpecFloat.valid_binary]
+  · rw [if_neg hz]
+    by_cases hp : 0 < mz
+    · rw [if_pos hp]
+      exact binary_round_valid_binary prec emax hprec hmax m false
+        (Pos.ofNat2 mz.toNat) e
+    · rw [if_neg hp]
+      exact binary_round_valid_binary prec emax hprec hmax m true
+        (Pos.ofNat2 (-mz).toNat) e
 
 /-- An exact positive/negative mantissa passed through `binary_round` cannot
     produce NaN; its mantissa conversion is positive by construction. -/
@@ -663,6 +1209,21 @@ def SFadd (prec emax : Nat) (m : Mode) (x y : SpecFloat) : SpecFloat :=
     binary_normalize prec emax m (Fplus_naive sx mx ex sy my ey ez) ez
       (m == .mode_DN)
 
+/-- Valid inputs give a valid addition result.  All genuinely arithmetic
+    finite cases go through `binary_normalize_valid_binary`; the remaining
+    branches preserve an input or return a trivially valid class. -/
+theorem SFadd_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (x y : SpecFloat)
+    (hx : SpecFloat.valid_binary prec emax x = true)
+    (hy : SpecFloat.valid_binary prec emax y = true) :
+    SpecFloat.valid_binary prec emax (SFadd prec emax m x y) = true := by
+  cases x <;> cases y <;>
+    simp_all [SFadd, SpecFloat.valid_binary]
+  all_goals try
+    rename_i sx sy
+    by_cases h : sx = sy <;> simp [h]
+  exact binary_normalize_valid_binary prec emax hprec hmax _ _ _ _
+
 /-- Flocq `BinarySingleNaN.Bminus` on `SpecFloat` (stdlib `SFsub` at `mode_NE`). -/
 def SFsub (prec emax : Nat) (m : Mode) (x y : SpecFloat) : SpecFloat :=
   match x, y with
@@ -678,6 +1239,19 @@ def SFsub (prec emax : Nat) (m : Mode) (x y : SpecFloat) : SpecFloat :=
     let ez := min ex ey
     binary_normalize prec emax m (Fplus_naive sx mx ex (!sy) my ey ez) ez
       (m == .mode_DN)
+
+/-- Valid inputs give a valid subtraction result. -/
+theorem SFsub_valid_binary (prec emax : Nat)
+    (hprec : 0 < prec) (hmax : prec < emax) (m : Mode) (x y : SpecFloat)
+    (hx : SpecFloat.valid_binary prec emax x = true)
+    (hy : SpecFloat.valid_binary prec emax y = true) :
+    SpecFloat.valid_binary prec emax (SFsub prec emax m x y) = true := by
+  cases x <;> cases y <;>
+    simp_all [SFsub, SpecFloat.valid_binary]
+  all_goals try
+    rename_i sx sy
+    by_cases h : sx = !sy <;> simp [h]
+  exact binary_normalize_valid_binary prec emax hprec hmax _ _ _ _
 
 /-- Flocq `BinarySingleNaN.Bmult` on `SpecFloat` (stdlib `SFmul` at `mode_NE`).
     Deviation: Coq's finite case passes `Zpos (mx * my)`; we multiply the `Int`
@@ -905,12 +1479,80 @@ def B2SF : BinaryFloat prec emax → SpecFloat
   | .B754_nan _ _ _ => .S754_nan
   | .B754_finite s m e _ => .S754_finite s m e
 
-/-- Flocq `Binary.BSN2B` (composed with `BinarySingleNaN.SF2B`): re-attach
-    proofs, materializing `S754_nan` through the given NaN handler result.
-    Deviation: Flocq transports a `valid_binary` proof; we re-check the
-    decidable `bounded` at runtime.  The `else` branch is unreachable (Coq's
-    `SF2B'` maps it to NaN, so we do too) — TODO(flocq-strategy §2): prove
-    `binary_round_aux_correct` etc. and switch to the proof-carrying `SF2B`. -/
+/-- Forgetting a payload float preserves its constructor-carried validity.
+    This is the kernel-local counterpart of Flocq
+    `BinarySingleNaN.valid_binary_B2SF`. -/
+theorem valid_binary_B2SF_round (x : BinaryFloat prec emax) :
+    SpecFloat.valid_binary prec emax x.B2SF = true := by
+  cases x with
+  | B754_zero s => rfl
+  | B754_infinity s => rfl
+  | B754_nan s pl hp => rfl
+  | B754_finite s m e hb => exact hb
+
+/-- Flocq `BinarySingleNaN.SF2B`: re-attach the finite well-formedness proof
+    supplied by the caller and materialize `S754_nan` through the handler.
+    Unlike the legacy total `SF2B` below, this construction performs no
+    executable validity check and has no invalid-finite fallback. -/
+def SF2B_valid (nan : { x : BinaryFloat prec emax // x.is_nan = true }) :
+    (x : SpecFloat) → SpecFloat.valid_binary prec emax x = true →
+      BinaryFloat prec emax
+  | .S754_zero s, _ => .B754_zero s
+  | .S754_infinity s, _ => .B754_infinity s
+  | .S754_nan, _ => build_nan nan
+  | .S754_finite s m e, h => .B754_finite s m e h
+
+/-- Proof-carrying materialization when NaN has separately been ruled out.
+    The impossible `S754_nan` branch is eliminated by the supplied proof, so
+    no NaN handler or fallback value is needed. -/
+def SF2B_valid_non_nan :
+    (x : SpecFloat) → SpecFloat.valid_binary prec emax x = true →
+      x.is_nan = false → BinaryFloat prec emax
+  | .S754_zero s, _, _ => .B754_zero s
+  | .S754_infinity s, _, _ => .B754_infinity s
+  | .S754_nan, _, h => Bool.noConfusion h
+  | .S754_finite s m e, h, _ => .B754_finite s m e h
+
+/-- The proof-carrying non-NaN materializer forgets back to its exact
+    `SpecFloat` input. -/
+theorem B2SF_SF2B_valid_non_nan (x : SpecFloat)
+    (hv : SpecFloat.valid_binary prec emax x = true) (hn : x.is_nan = false) :
+    (SF2B_valid_non_nan x hv hn).B2SF = x := by
+  cases x with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan => simp [SpecFloat.is_nan] at hn
+  | S754_finite s m e => rfl
+
+private def materialize_zero_fallback : SpecFloat → BinaryFloat prec emax
+  | .S754_zero s => .B754_zero s
+  | .S754_infinity s => .B754_infinity s
+  | .S754_nan => .B754_zero false
+  | .S754_finite s m e =>
+    if h : bounded prec emax m e = true then .B754_finite s m e h
+    else .B754_zero false
+
+/-- The zero-fallback materialization used by the legacy normalizer agrees
+    with the proof-carrying materializer whenever validity and non-NaN are
+    available. -/
+theorem materialize_eq_SF2B_valid_non_nan (x : SpecFloat)
+    (hv : SpecFloat.valid_binary prec emax x = true) (hn : x.is_nan = false) :
+    materialize_zero_fallback x = SF2B_valid_non_nan x hv hn := by
+  cases x with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan => simp [SpecFloat.is_nan] at hn
+  | S754_finite s m e =>
+      have hb : bounded prec emax m e = true := hv
+      change (if h : bounded prec emax m e = true then B754_finite s m e h
+        else B754_zero false) = B754_finite s m e _
+      rw [dif_pos hb]
+
+/-- Total proof-erased counterpart of Flocq `Binary.BSN2B` composed with
+    `BinarySingleNaN.SF2B'`: re-attach proofs when the raw `SpecFloat` is
+    valid, and map an invalid finite input to the supplied NaN.  The check is
+    semantically necessary for this unconstrained signature; verified callers
+    can use `SF2B_valid` to erase it. -/
 def SF2B (nan : { x : BinaryFloat prec emax // x.is_nan = true }) :
     SpecFloat → BinaryFloat prec emax
   | .S754_zero s => .B754_zero s
@@ -919,6 +1561,20 @@ def SF2B (nan : { x : BinaryFloat prec emax // x.is_nan = true }) :
   | .S754_finite s m e =>
     if h : bounded prec emax m e = true then .B754_finite s m e h
     else build_nan nan
+
+/-- On a valid `SpecFloat`, the legacy total materializer agrees with the
+    proof-carrying one; in particular its executable finite check succeeds. -/
+theorem SF2B_eq_SF2B_valid
+    (nan : { x : BinaryFloat prec emax // x.is_nan = true })
+    (x : SpecFloat) (h : SpecFloat.valid_binary prec emax x = true) :
+    SF2B nan x = SF2B_valid nan x h := by
+  cases x with
+  | S754_zero s => rfl
+  | S754_infinity s => rfl
+  | S754_nan => rfl
+  | S754_finite s m e =>
+      simp only [SpecFloat.valid_binary] at h
+      simp only [SF2B, SF2B_valid, h, dite_true]
 
 /-- A zero `SpecFloat` is materialized as a non-NaN zero. -/
 theorem SF2B_zero_not_nan
@@ -986,11 +1642,47 @@ def Bplus (plus_nan : BinaryFloat prec emax → BinaryFloat prec emax →
     (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (plus_nan x y) (SFadd prec emax m x.B2SF y.B2SF)
 
+/-- Proof-carrying `Bplus` under Flocq's format hypotheses. -/
+def Bplus_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (plus_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
+  SF2B_valid (plus_nan x y) (SFadd prec emax m x.B2SF y.B2SF)
+    (SFadd_valid_binary prec emax hprec hmax m x.B2SF y.B2SF
+      (valid_binary_B2SF_round x) (valid_binary_B2SF_round y))
+
+/-- The total and proof-carrying additions agree on well-formed formats. -/
+theorem Bplus_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (plus_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) :
+    Bplus plus_nan m x y = Bplus_proved hprec hmax plus_nan m x y := by
+  unfold Bplus Bplus_proved
+  exact SF2B_eq_SF2B_valid _ _ _
+
 /-- Flocq `Binary.Bminus`. -/
 def Bminus (minus_nan : BinaryFloat prec emax → BinaryFloat prec emax →
       { x : BinaryFloat prec emax // x.is_nan = true })
     (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (minus_nan x y) (SFsub prec emax m x.B2SF y.B2SF)
+
+/-- Proof-carrying `Bminus` under Flocq's format hypotheses. -/
+def Bminus_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (minus_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) : BinaryFloat prec emax :=
+  SF2B_valid (minus_nan x y) (SFsub prec emax m x.B2SF y.B2SF)
+    (SFsub_valid_binary prec emax hprec hmax m x.B2SF y.B2SF
+      (valid_binary_B2SF_round x) (valid_binary_B2SF_round y))
+
+/-- The total and proof-carrying subtractions agree on well-formed formats. -/
+theorem Bminus_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (minus_nan : BinaryFloat prec emax → BinaryFloat prec emax →
+      { x : BinaryFloat prec emax // x.is_nan = true })
+    (m : Mode) (x y : BinaryFloat prec emax) :
+    Bminus minus_nan m x y = Bminus_proved hprec hmax minus_nan m x y := by
+  unfold Bminus Bminus_proved
+  exact SF2B_eq_SF2B_valid _ _ _
 
 /-- Flocq `Binary.Bmult`. -/
 def Bmult (mult_nan : BinaryFloat prec emax → BinaryFloat prec emax →
@@ -1016,11 +1708,21 @@ def Bfma (fma_nan : BinaryFloat prec emax → BinaryFloat prec emax →
     (m : Mode) (x y z : BinaryFloat prec emax) : BinaryFloat prec emax :=
   SF2B (fma_nan x y z) (SFfma prec emax m x.B2SF y.B2SF z.B2SF)
 
+/-- Proof-carrying Flocq `Binary.binary_normalize`.  The format hypotheses are
+    Flocq's section assumptions; their proofs and the result proofs erase, so
+    this contains neither a boundedness test nor a zero/NaN fallback. -/
+def binary_normalize_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (m : Mode) (mz e : Int) (szero : Bool) : BinaryFloat prec emax :=
+  let x := Flocq.binary_normalize prec emax m mz e szero
+  SF2B_valid_non_nan x
+    (Flocq.binary_normalize_valid_binary prec emax hprec hmax m mz e szero)
+    (Flocq.binary_normalize_not_nan prec emax m mz e szero)
+
 /-- Flocq `Binary.binary_normalize`: round an exact `m·2^e` into a
-    `binary_float`.  The result is never NaN (Coq `is_nan_binary_normalize`),
-    which is how Coq's proof-carrying `BSN2B'` avoids needing a NaN handler.
-    Deviation: both the `S754_nan` case and a failed `bounded` re-check fall
-    back to `+0.0`; both branches are unreachable (Stage-2 TODO as for `SF2B`). -/
+    `binary_float`.  This legacy unconstrained entry point preserves the
+    original total behavior for malformed format parameters.  Under Flocq's
+    format assumptions it agrees with fallback-free `binary_normalize_proved`
+    by `binary_normalize_eq_proved` below. -/
 def binary_normalize (m : Mode) (mz e : Int) (szero : Bool) :
     BinaryFloat prec emax :=
   match Flocq.binary_normalize prec emax m mz e szero with
@@ -1029,7 +1731,22 @@ def binary_normalize (m : Mode) (mz e : Int) (szero : Bool) :
   | .S754_nan => .B754_zero false  -- unreachable: Coq `is_nan_binary_normalize`
   | .S754_finite s mm ee =>
     if h : bounded prec emax mm ee = true then .B754_finite s mm ee h
-    else .B754_zero false  -- unreachable pending `binary_round_correct` (Stage 2)
+    else .B754_zero false
+
+/-- With Flocq's format hypotheses, both fallback branches in the legacy
+    payload normalizer are unreachable and it is definitionally represented
+    by the proof-carrying construction. -/
+theorem binary_normalize_eq_proved (hprec : 0 < prec) (hmax : prec < emax)
+    (m : Mode) (mz e : Int) (szero : Bool) :
+    binary_normalize (prec := prec) (emax := emax) m mz e szero =
+      binary_normalize_proved hprec hmax m mz e szero := by
+  have hv := Flocq.binary_normalize_valid_binary prec emax hprec hmax m mz e szero
+  have hn := Flocq.binary_normalize_not_nan prec emax m mz e szero
+  unfold binary_normalize binary_normalize_proved
+  change materialize_zero_fallback
+      (Flocq.binary_normalize prec emax m mz e szero) =
+    SF2B_valid_non_nan (Flocq.binary_normalize prec emax m mz e szero) _ _
+  exact materialize_eq_SF2B_valid_non_nan _ hv hn
 
 /-! ### The CompCert extra layer — /home/degen2/lcc/lib/IEEE754_extra.v -/
 
