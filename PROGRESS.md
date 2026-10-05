@@ -1990,3 +1990,16 @@ made: validity still needs the `binary_round_aux` exponent precondition,
 especially the zero quotient at `emin`. This checkpoint records the honest
 supporting slice rather than hiding that branch. Strict compilation and the
 8-job focused IEEE754_extra build pass.
+
+### Continuation checkpoint 124 (2026-10-05)
+
+The integrated rolling wave passes a serialized full repository build:
+`lake build` completed all 1,830 jobs, including the concurrently modified
+frontend and allocator modules. Every owned Lean file also passed direct
+warning-as-error elaboration after rebuilding the new Asmexpandaux dependency.
+`#print axioms LCC.Compiler.transf_c_program_correct` remains exactly
+`[propext, Classical.choice, Quot.sound]`. The only whole-tree escape scan
+hits are pre-existing/actively owned `partial def` groups in C2C, Elab, and
+Regalloc plus comments mentioning banned evaluators; the next rolling wave is
+assigned to the disjoint C2C/Elab groups and the remaining sound parity
+boundaries.
