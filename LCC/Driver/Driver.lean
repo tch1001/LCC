@@ -79,6 +79,18 @@ structure State : Type where
 
 def defaultState : State := {}
 
+/-- Successful actions that the OCaml driver performs immediately while
+    walking the command line. -/
+inductive ImmediateAction : Type where
+  | help
+  | version (toolName : String)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The immediate action requested by a partially parsed driver state. -/
+def immediateAction (s : State) : Option ImmediateAction :=
+  if s.helpRequested then some .help
+  else s.common.versionRequest.map .version
+
 private def updateCommon (f : CommonOptions.State → CommonOptions.State)
     (s : State) : State :=
   { s with common := f s.common }
@@ -167,8 +179,39 @@ private def runDiag (d : Diagnostics.Diag α) (state : Diagnostics.DiagState) :
 
 private def processDiagnosticOption (argument : String) (s : State) :
     Except CmdError State :=
-  let diagnostics := runDiag (Diagnostics.process_option argument) s.common.diagnostics
-  .ok { s with common := { s.common with diagnostics := diagnostics } }
+  match Diagnostics.Diag.run (Diagnostics.process_option argument) s.common.diagnostics with
+  | .ok (true, diagnostics) =>
+      .ok { s with common := { s.common with diagnostics := diagnostics } }
+  | .ok (false, _) =>
+      .error (.invalid s!"Unknown option `{argument}'")
+  | .error abort =>
+      .ok { s with common := { s.common with diagnostics := abort.state } }
+
+private def processMaxErrors (argument : String) (s : State) : Except CmdError State :=
+  let value := (argument.drop "-fmax-errors=".length).toString
+  match value.toInt? with
+  | none => .error (.integerArgument "-fmax-errors" value)
+  | some limit =>
+      let maxError := if limit > 0 then limit.toNat else 0
+      .ok { s with common := { s.common with diagnostics :=
+        { s.common.diagnostics with max_error := maxError } } }
+
+private def processDiagnosticFormat (argument : String) (s : State) : Except CmdError State :=
+  let value := (argument.drop "-fdiagnostics-format=".length).toString
+  match Diagnostics.parse_loc_format value with
+  | some format =>
+      .ok { s with common := { s.common with diagnostics :=
+        { s.common.diagnostics with diagnostics_format := format } } }
+  | none =>
+      .error (.invalid s!"Invalid value '{value}' in '-fdiagnostics-format={value}'")
+
+private def processWarningAsError (argument : String) (s : State) : Except CmdError State :=
+  let warning := (argument.drop "-Werror=".length).toString
+  match Diagnostics.warning_of_string warning with
+  | some _ => processDiagnosticOption argument s
+  | none =>
+      let diagnostics := runDiag (Diagnostics.unknown_warning argument) s.common.diagnostics
+      .ok { s with common := { s.common with diagnostics := diagnostics } }
 
 private def diagnosticActions : List (pattern × action State) :=
   [ (.Exact "-Wfatal-errors", .SelfResult processDiagnosticOption)
@@ -179,11 +222,14 @@ private def diagnosticActions : List (pattern × action State) :=
   , (.Exact "-w", .SelfResult processDiagnosticOption)
   , (.Exact "-fdiagnostics-show-option", .SelfResult processDiagnosticOption)
   , (.Exact "-fno-diagnostics-show-option", .SelfResult processDiagnosticOption)
-  , (.Prefix "-fmax-errors=", .SelfResult processDiagnosticOption)
-  , (.Prefix "-fdiagnostics-format=", .SelfResult processDiagnosticOption)
-  , (.Prefix "-Werror=", .SelfResult processDiagnosticOption)
+  , (.Prefix "-fmax-errors=", .SelfResult processMaxErrors)
+  , (.Regexp "-fdiagnostics-format=\\(ccomp\\|msvc\\|vi\\)",
+      .SelfResult processDiagnosticFormat)
+  , (.Exact "-Werror=", .SelfResult processWarningAsError)
+  , (.Prefix "-Werror=", .SelfResult processWarningAsError)
   , (.Prefix "-Wno-error=", .SelfResult processDiagnosticOption)
   , (.Prefix "-Wno-", .SelfResult processDiagnosticOption)
+  , (.Exact "-W", .SelfResult processDiagnosticOption)
   , (.Prefix "-W", .SelfResult processDiagnosticOption) ]
 
 private def setFlag (f : Clflags → Clflags) (s : State) : State :=
@@ -442,9 +488,46 @@ def actions (config : Configuration.Config := Configuration.defaultConfig) :
 
 /-! ## Parsing and validation -/
 
+private def parseArguments (spec : List (pattern × action State)) :
+    List String → State → Except CmdError State
+  | [], state => .ok state
+  | argument :: rest, state =>
+      if (immediateAction state).isSome then
+        .ok state
+      else
+        match Commandline.find_action argument spec with
+        | none => .error (.unknown argument)
+        | some (.Set update) => parseArguments spec rest (update state)
+        | some (.Unset update) => parseArguments spec rest (update state)
+        | some (.Self update) => parseArguments spec rest (update argument state)
+        | some (.SelfResult update) =>
+            match update argument state with
+            | .ok state => parseArguments spec rest state
+            | .error error => .error error
+        | some (.String update) =>
+            match rest with
+            | value :: remaining => parseArguments spec remaining (update value state)
+            | [] => .error (.expectsArgument argument)
+        | some (.Integer update) =>
+            match rest with
+            | value :: remaining =>
+                match value.toInt? with
+                | some number => parseArguments spec remaining (update number state)
+                | none => .error (.integerArgument argument value)
+            | [] => .error (.expectsArgument argument)
+        | some .Ignore =>
+            match rest with
+            | _ :: remaining => parseArguments spec remaining state
+            | [] => .error (.expectsArgument argument)
+        | some (.Unit update) => parseArguments spec rest (update state)
+
+/-- Parse in command-line order and stop as soon as help or version requests
+    immediate successful exit.  This mirrors the source actions, which call
+    `exit 0` from inside `Commandline.parse_cmdline`. -/
 def parse (argv : List String) (config : Configuration.Config := Configuration.defaultConfig)
     (state : State := {}) : Except CmdError State :=
-  Commandline.parse_cmdline (actions config) argv state
+  if argv.isEmpty then .ok state
+  else parseArguments (actions config) (argv.drop 1) state
 
 def parseArray (argv : Array String) (config : Configuration.Config := Configuration.defaultConfig)
     (state : State := {}) : Except CmdError State :=
@@ -657,7 +740,8 @@ def compilation_plan (s : State) : Except CmdError CompilationPlan := do
 def parseAndValidate (argv : List String)
     (config : Configuration.Config := Configuration.defaultConfig)
     (state : State := {}) : Except CmdError State := do
-  validate (← parse argv config state)
+  let state ← parse argv config state
+  if (immediateAction state).isSome then pure state else validate state
 
 def target_help (config : Configuration.Config := Configuration.defaultConfig) : String :=
   if config.arch == "arm" && config.model != "armv6" then
@@ -784,5 +868,30 @@ private def parsed : State :=
   | .error (.invalid message) => message.contains "only valid"
   | _ => false
 #guard usage_string.contains "-interp-string-limit <n>"
+#guard match parse ["ccomp", "-help", "-unknown"] with
+  | .ok state => immediateAction state == some .help
+  | .error _ => false
+#guard match parse ["ccomp", "--version", "-help"] with
+  | .ok state => immediateAction state == some (.version tool_name)
+  | .error _ => false
+#guard match parse ["ccomp", "-unknown", "-help"] with
+  | .error (.invalid _) => true
+  | _ => false
+#guard match parse ["ccomp", "-o", "-help"] with
+  | .ok state => immediateAction state == none && state.common.flags.option_o == some "-help"
+  | .error _ => false
+#guard match parse ["ccomp", "-fmax-errors=abc", "-version"] with
+  | .error (.integerArgument "-fmax-errors" "abc") => true
+  | _ => false
+#guard match parse ["ccomp", "-fmax-errors=-1", "-version"] with
+  | .ok state => state.common.diagnostics.max_error == 0 &&
+      immediateAction state == some (.version tool_name)
+  | .error _ => false
+#guard match parse ["ccomp", "-fdiagnostics-format=bogus", "-version"] with
+  | .error (.invalid message) => message.contains "Unknown option"
+  | _ => false
+#guard match parse ["ccomp", "-Werror=bogus", "unit.c"] with
+  | .ok state => state.common.diagnostics.messages.size == 1
+  | .error _ => false
 
 end LCC.Driver

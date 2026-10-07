@@ -72,6 +72,20 @@ expect_diagnostic() {
   fi
 }
 
+expect_stdout_pattern() {
+  local pattern="$1"
+  if ! grep -Eiq -- "$pattern" "$last_stdout"; then
+    fail_case "missing stdout matching: $pattern"
+  fi
+}
+
+reject_diagnostic() {
+  local pattern="$1"
+  if grep -Eiq -- "$pattern" "$last_stdout" "$last_stderr"; then
+    fail_case "unexpected diagnostic matching: $pattern"
+  fi
+}
+
 expect_limit_failure() {
   if [ "$last_status" -eq 0 ] || [ "$last_status" -eq 126 ]; then
     fail_case "execution limit must be a nonzero driver error, got $last_status"
@@ -96,6 +110,11 @@ EOF
 cat >"$work/string-limit.c" <<'EOF'
 extern int printf(const char *, ...);
 int main(void) { return printf("1234\n"); }
+EOF
+
+cat >"$work/string-argument-limit.c" <<'EOF'
+extern int printf(const char *, ...);
+int main(void) { return printf("%s\n", "1234"); }
 EOF
 
 cat >"$work/stuck.c" <<'EOF'
@@ -145,6 +164,21 @@ run_lcc printf -interp -quiet -interp-fuel 10000 -interp-string-limit 256 \
 expect_status 4
 expect_stdout $'p=7\n'
 
+run_lcc printf-trace1 -interp -interp-fuel 10000 -interp-string-limit 256 \
+  "$work/printf.c"
+expect_status 4
+expect_stdout_pattern '^p=7$'
+expect_stdout_pattern 'observable event: extcall printf'
+expect_stdout_pattern 'program terminated \(exit code = 4\)'
+
+run_lcc printf-trace2 -interp -trace -interp-fuel 10000 \
+  -interp-string-limit 256 "$work/printf.c"
+expect_status 4
+expect_stdout_pattern '^Time [0-9]+: in function'
+expect_stdout_pattern '^--\[[^]]+\]-->$'
+expect_stdout_pattern 'observable event: extcall printf'
+expect_stdout_pattern 'program terminated \(exit code = 4\)'
+
 # The bound counts the terminating NUL: six bytes succeed and five become stuck.
 run_lcc string-limit-ok -interp -quiet -interp-fuel 10000 \
   -interp-string-limit 6 "$work/string-limit.c"
@@ -153,8 +187,30 @@ expect_stdout $'1234\n'
 
 run_lcc string-limit-stuck -interp -quiet -interp-fuel 10000 \
   -interp-string-limit 5 "$work/string-limit.c"
-expect_status 126
+expect_status 1
 expect_stdout ''
+expect_diagnostic 'C-string byte limit exhausted after 5 bytes'
+reject_diagnostic 'undefined behavior|stuck'
+
+run_lcc string-limit-zero-rejected -interp -quiet -interp-fuel 10000 \
+  -interp-string-limit 0 "$work/string-limit.c"
+expect_status 2
+expect_diagnostic 'positive.*-interp-string-limit|-interp-string-limit.*positive'
+
+# Upstream's printf formatter deliberately renders a failed %s read as
+# <bad string> and continues.  Only format-pointer exhaustion aborts the
+# callback and becomes the typed string-limit completion above.
+run_lcc string-argument-limit -interp -quiet -interp-fuel 10000 \
+  -interp-string-limit 4 "$work/string-argument-limit.c"
+expect_status 13
+expect_stdout $'<bad string>\n'
+reject_diagnostic 'C-string byte limit|undefined behavior|stuck'
+
+run_lcc string-limit-trace -interp -interp-fuel 10000 \
+  -interp-string-limit 5 "$work/string-limit.c"
+expect_status 1
+expect_diagnostic 'C-string byte limit exhausted after 5 bytes'
+reject_diagnostic 'undefined behavior|stuck'
 
 run_lcc stuck -interp -quiet -interp-fuel 10000 -interp-string-limit 256 \
   "$work/stuck.c"
@@ -165,6 +221,7 @@ run_lcc stuck-diagnostic -interp -interp-fuel 10000 -interp-string-limit 256 \
   "$work/stuck.c"
 expect_status 126
 expect_diagnostic 'undefined behavior|stuck'
+reject_diagnostic 'C-string byte limit'
 
 # Bound exhaustion must fail as a driver limit, never as successful termination
 # or undefined behavior.  Exercise both execution engines.
@@ -175,6 +232,20 @@ expect_limit_failure
 run_lcc all-limit -interp -quiet -all -interp-fuel 1 -interp-string-limit 256 \
   "$work/loop.c"
 expect_limit_failure
+
+run_lcc all-string-limit -interp -quiet -all -interp-fuel 10000 \
+  -interp-string-limit 5 "$work/string-limit.c"
+expect_status 1
+expect_stdout ''
+expect_diagnostic 'C-string byte limit exhausted after 5 bytes'
+reject_diagnostic 'undefined behavior|stuck'
+
+run_lcc all-string-limit-multiple -interp -quiet -all -interp-fuel 10000 \
+  -interp-string-limit 5 "$work/string-limit.c" "$work/printf.c"
+expect_status 1
+expect_stdout ''
+expect_diagnostic 'C-string byte limit exhausted after 5 bytes'
+reject_diagnostic 'undefined behavior|stuck'
 
 run_lcc first-multiple -interp -quiet -interp-fuel 10000 -interp-string-limit 256 \
   "$work/return.c" "$work/printf.c"

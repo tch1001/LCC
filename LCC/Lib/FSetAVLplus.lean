@@ -5,9 +5,9 @@
   CompCert extends Coq's AVL finite-set functor with interval operations.
   Lean's `Std.TreeSet` supplies the same balanced-search-tree foundation;
   this module gives it a CompCert-shaped, generic API and proves the public
-  interval specifications.  The interval functions below use the standard
-  tree traversal operations.  Their semantics are therefore independent of
-  the monotonicity hypotheses needed by CompCert's pruning implementation.
+  interval specifications.  The interval functions below inspect the
+  size-balanced tree directly and use the same ordered pruning decisions as
+  CompCert's implementation.
 -/
 import LCC.Lib.Ordered
 import Std.Data.TreeSet.Lemmas
@@ -515,110 +515,356 @@ theorem max_elt_3 {s : t A} (h : max_elt s = none) : Empty s := by
 
 /-! ## Interval operations (`FSetAVLplus.v`) -/
 
+private abbrev RawTree (A : Type u) :=
+  Std.DTreeMap.Internal.Impl A (fun _ => Unit)
+
+private def rawKeys : RawTree A → List A
+  | .leaf => []
+  | .inner _ x _ l r => rawKeys l ++ x :: rawKeys r
+
+private theorem rawKeys_eq_keys (m : RawTree A) :
+    rawKeys m = m.keys := by
+  rw [Std.DTreeMap.Internal.Impl.keys_eq_keys]
+  induction m with
+  | leaf => rfl
+  | inner size x value l r ihl ihr =>
+      simp [rawKeys, Std.Internal.List.keys_eq_map, ihl, ihr]
+
+private def rawMemBetween (aboveLowBound belowHighBound : A → Bool) :
+    RawTree A → Bool
+  | .leaf => false
+  | .inner _ x _ l r =>
+      if aboveLowBound x then
+        if belowHighBound x then true
+        else rawMemBetween aboveLowBound belowHighBound l
+      else
+        rawMemBetween aboveLowBound belowHighBound r
+
+private def rawElementsBetween (aboveLowBound belowHighBound : A → Bool) :
+    RawTree A → List A
+  | .leaf => []
+  | .inner _ x _ l r =>
+      if aboveLowBound x then
+        if belowHighBound x then
+          rawElementsBetween aboveLowBound belowHighBound l ++
+            x :: rawElementsBetween aboveLowBound belowHighBound r
+        else
+          rawElementsBetween aboveLowBound belowHighBound l
+      else
+        rawElementsBetween aboveLowBound belowHighBound r
+
+private def rawForAllBetween (pred aboveLowBound belowHighBound : A → Bool) :
+    RawTree A → Bool
+  | .leaf => true
+  | .inner _ x _ l r =>
+      if aboveLowBound x then
+        if belowHighBound x then
+          rawForAllBetween pred aboveLowBound belowHighBound l && pred x &&
+            rawForAllBetween pred aboveLowBound belowHighBound r
+        else
+          rawForAllBetween pred aboveLowBound belowHighBound l
+      else
+        rawForAllBetween pred aboveLowBound belowHighBound r
+
+private local instance instOrdOrderedType : Ord A := ⟨O.compare⟩
+private local instance instBEqOrderedType : BEq A := beqOfOrd
+private local instance instTransOrdOrderedType : Std.TransOrd A :=
+  instTransCmpOrderedType
+private local instance instLawfulEqOrdOrderedType : Std.LawfulEqOrd A :=
+  instLawfulEqCmpOrderedType
+
+private theorem lt_of_mem_left {size : Nat} {root : A} {value : Unit}
+    {l r : RawTree A}
+    (hordered : (Std.DTreeMap.Internal.Impl.inner size root value l r).Ordered)
+    {x : A} (hx : x ∈ rawKeys l) : O.lt x root := by
+  rw [rawKeys_eq_keys, Std.DTreeMap.Internal.Impl.keys_eq_keys,
+    Std.Internal.List.keys_eq_map] at hx
+  obtain ⟨⟨key, value⟩, hmem, hkey⟩ := List.mem_map.mp hx
+  subst x
+  exact O.compare_lt (hordered.compare_left hmem)
+
+private theorem lt_of_mem_right {size : Nat} {root : A} {value : Unit}
+    {l r : RawTree A}
+    (hordered : (Std.DTreeMap.Internal.Impl.inner size root value l r).Ordered)
+    {x : A} (hx : x ∈ rawKeys r) : O.lt root x := by
+  rw [rawKeys_eq_keys, Std.DTreeMap.Internal.Impl.keys_eq_keys,
+    Std.Internal.List.keys_eq_map] at hx
+  obtain ⟨⟨key, value⟩, hmem, hkey⟩ := List.mem_map.mp hx
+  subst x
+  exact O.compare_lt (hordered.compare_right hmem)
+
+private theorem mem_rawElementsBetween_sound
+    (aboveLowBound belowHighBound : A → Bool) (m : RawTree A) {x : A}
+    (h : x ∈ rawElementsBetween aboveLowBound belowHighBound m) :
+    x ∈ rawKeys m ∧ aboveLowBound x = true ∧ belowHighBound x = true := by
+  induction m with
+  | leaf => simp [rawElementsBetween] at h
+  | inner size root value l r ihl ihr =>
+      cases habove : aboveLowBound root <;>
+        cases hbelow : belowHighBound root
+      · obtain ⟨hkey, ha, hb⟩ :=
+          ihr (by simpa [rawElementsBetween, habove] using h)
+        exact ⟨by simp [rawKeys, hkey], ha, hb⟩
+      · obtain ⟨hkey, ha, hb⟩ :=
+          ihr (by simpa [rawElementsBetween, habove] using h)
+        exact ⟨by simp [rawKeys, hkey], ha, hb⟩
+      · obtain ⟨hkey, ha, hb⟩ :=
+          ihl (by simpa [rawElementsBetween, habove, hbelow] using h)
+        exact ⟨by simp [rawKeys, hkey], ha, hb⟩
+      · simp only [rawElementsBetween, habove, hbelow, ↓reduceIte,
+          List.mem_append, List.mem_cons] at h
+        rcases h with h | rfl | h
+        · obtain ⟨hkey, ha, hb⟩ := ihl h
+          exact ⟨by simp [rawKeys, hkey], ha, hb⟩
+        · exact ⟨by simp [rawKeys], habove, hbelow⟩
+        · obtain ⟨hkey, ha, hb⟩ := ihr h
+          exact ⟨by simp [rawKeys, hkey], ha, hb⟩
+
+private theorem mem_rawElementsBetween_complete
+    (aboveLowBound belowHighBound : A → Bool)
+    (aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
+      aboveLowBound x₁ = true → aboveLowBound x₂ = true)
+    (belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
+      belowHighBound x₁ = true → belowHighBound x₂ = true)
+    (m : RawTree A) (hordered : m.Ordered) {x : A}
+    (hx : x ∈ rawKeys m) (habove : aboveLowBound x = true)
+    (hbelow : belowHighBound x = true) :
+    x ∈ rawElementsBetween aboveLowBound belowHighBound m := by
+  induction m generalizing x with
+  | leaf => simp [rawKeys] at hx
+  | inner size root value l r ihl ihr =>
+      simp only [rawKeys, List.mem_append, List.mem_cons] at hx
+      cases hrootAbove : aboveLowBound root
+      · have hxRight : x ∈ rawKeys r := by
+          rcases hx with hxLeft | rfl | hxRight
+          · have hxr := lt_of_mem_left hordered hxLeft
+            have := aboveMonotone x root (Or.inr hxr) habove
+            simp [hrootAbove] at this
+          · have : False := by simpa [hrootAbove] using habove
+            exact this.elim
+          · exact hxRight
+        simpa [rawElementsBetween, hrootAbove] using
+          ihr hordered.right hxRight habove hbelow
+      · cases hrootBelow : belowHighBound root
+        · have hxLeft : x ∈ rawKeys l := by
+            rcases hx with hxLeft | rfl | hxRight
+            · exact hxLeft
+            · have : False := by simpa [hrootBelow] using hbelow
+              exact this.elim
+            · have hxr := lt_of_mem_right hordered hxRight
+              have := belowMonotone x root (Or.inr hxr) hbelow
+              simp [hrootBelow] at this
+          simpa [rawElementsBetween, hrootAbove, hrootBelow] using
+            ihl hordered.left hxLeft habove hbelow
+        · simp only [rawElementsBetween, hrootAbove, hrootBelow, ↓reduceIte,
+            List.mem_append, List.mem_cons]
+          rcases hx with hxLeft | rfl | hxRight
+          · exact Or.inl (ihl hordered.left hxLeft habove hbelow)
+          · exact Or.inr (Or.inl rfl)
+          · exact Or.inr (Or.inr (ihr hordered.right hxRight habove hbelow))
+
+private theorem rawMemBetween_eq_true_iff
+    (aboveLowBound belowHighBound : A → Bool) (m : RawTree A) :
+    rawMemBetween aboveLowBound belowHighBound m = true ↔
+      ∃ x, x ∈ rawElementsBetween aboveLowBound belowHighBound m := by
+  induction m with
+  | leaf => simp [rawMemBetween, rawElementsBetween]
+  | inner size root value l r ihl ihr =>
+      cases habove : aboveLowBound root <;> cases hbelow : belowHighBound root
+      · simp [rawMemBetween, rawElementsBetween, habove, hbelow, ihr]
+      · simp [rawMemBetween, rawElementsBetween, habove, hbelow, ihr]
+      · simp [rawMemBetween, rawElementsBetween, habove, hbelow, ihl]
+      · constructor
+        · intro _
+          exact ⟨root, by simp [rawElementsBetween, habove, hbelow]⟩
+        · intro _
+          simp [rawMemBetween, habove, hbelow]
+
+private theorem rawForAllBetween_eq_list_all
+    (pred aboveLowBound belowHighBound : A → Bool) (m : RawTree A) :
+    rawForAllBetween pred aboveLowBound belowHighBound m =
+      (rawElementsBetween aboveLowBound belowHighBound m).all pred := by
+  induction m with
+  | leaf => rfl
+  | inner size root value l r ihl ihr =>
+      cases habove : aboveLowBound root <;>
+        cases hbelow : belowHighBound root <;>
+        simp [rawForAllBetween, rawElementsBetween, habove, hbelow, ihl, ihr,
+          Bool.and_assoc]
+
+private theorem mem_rawKeys_iff {x : A} {s : t A} :
+    x ∈ rawKeys s.inner.inner.inner ↔ In x s := by
+  rw [rawKeys_eq_keys]
+  exact Std.TreeSet.mem_toList
+
+private theorem mem_ofList_iff {x : A} {l : List A} :
+    In x (Std.TreeSet.ofList l O.compare) ↔ x ∈ l := by
+  change x ∈ Std.TreeSet.ofList l O.compare ↔ x ∈ l
+  simpa only [List.contains_iff_mem] using
+    (Std.TreeSet.mem_ofList (cmp := O.compare) (l := l) (k := x))
+
+private theorem tree_ordered (s : t A) : s.inner.inner.inner.Ordered :=
+  s.inner.inner.wf.ordered
+
 /-- Whether some set element lies in the given interval. -/
 def mem_between (aboveLowBound belowHighBound : A → Bool) (s : t A) : Bool :=
-  s.toList.any fun x => aboveLowBound x && belowHighBound x
+  rawMemBetween aboveLowBound belowHighBound s.inner.inner.inner
 
 /-- Set elements lying in the given interval. -/
 def elements_between (aboveLowBound belowHighBound : A → Bool)
     (s : t A) : t A :=
-  filter (fun x => aboveLowBound x && belowHighBound x) s
+  Std.TreeSet.ofList
+    (rawElementsBetween aboveLowBound belowHighBound s.inner.inner.inner)
+    O.compare
 
 /-- Whether all set elements in the interval satisfy `pred`. -/
 def for_all_between (pred aboveLowBound belowHighBound : A → Bool)
     (s : t A) : Bool :=
-  s.toList.all fun x => !(aboveLowBound x && belowHighBound x) || pred x
+  rawForAllBetween pred aboveLowBound belowHighBound s.inner.inner.inner
 
 /-- Partition into the elements inside and outside the interval. -/
 def partition_between (aboveLowBound belowHighBound : A → Bool)
     (s : t A) : t A × t A :=
-  (filter (fun x => aboveLowBound x && belowHighBound x) s,
-   filter (fun x => !aboveLowBound x || !belowHighBound x) s)
+  let inside := elements_between aboveLowBound belowHighBound s
+  (inside, diff s inside)
 
 /-- `FSetAVLplus.mem_between_1`. -/
 theorem mem_between_1 (aboveLowBound belowHighBound : A → Bool) (s : t A)
     (h : mem_between aboveLowBound belowHighBound s = true) :
     ∃ x, In x s ∧ aboveLowBound x = true ∧ belowHighBound x = true := by
-  simp only [mem_between, List.any_eq_true, Bool.and_eq_true] at h
-  obtain ⟨x, hx, habove, hbelow⟩ := h
-  exact ⟨x, in_elements.mp hx, habove, hbelow⟩
+  have hraw := (rawMemBetween_eq_true_iff aboveLowBound belowHighBound _).mp h
+  obtain ⟨x, hx⟩ := hraw
+  obtain ⟨hkey, habove, hbelow⟩ :=
+    mem_rawElementsBetween_sound aboveLowBound belowHighBound _ hx
+  exact ⟨x, mem_rawKeys_iff.mp hkey, habove, hbelow⟩
 
-/-- `FSetAVLplus.mem_between_2`.  The monotonicity assumptions of the AVL
-    pruning algorithm are unnecessary for this traversal-based definition. -/
+/-- `FSetAVLplus.mem_between_2`. -/
 theorem mem_between_2 (aboveLowBound belowHighBound : A → Bool)
-    (_aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
+    (aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
       aboveLowBound x₁ = true → aboveLowBound x₂ = true)
-    (_belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
+    (belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
       belowHighBound x₁ = true → belowHighBound x₂ = true)
     (x : A) (s : t A) (hx : In x s)
     (habove : aboveLowBound x = true) (hbelow : belowHighBound x = true) :
     mem_between aboveLowBound belowHighBound s = true := by
-  simp only [mem_between, List.any_eq_true, Bool.and_eq_true]
-  exact ⟨x, in_elements.mpr hx, habove, hbelow⟩
+  apply (rawMemBetween_eq_true_iff aboveLowBound belowHighBound _).mpr
+  exact ⟨x, mem_rawElementsBetween_complete aboveLowBound belowHighBound
+    aboveMonotone belowMonotone _ (tree_ordered s)
+    (mem_rawKeys_iff.mpr hx) habove hbelow⟩
 
 /-- `FSetAVLplus.elements_between_iff`. -/
 theorem elements_between_iff (aboveLowBound belowHighBound : A → Bool)
-    (_aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
+    (aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
       aboveLowBound x₁ = true → aboveLowBound x₂ = true)
-    (_belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
+    (belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
       belowHighBound x₁ = true → belowHighBound x₂ = true)
     (x : A) (s : t A) :
     In x (elements_between aboveLowBound belowHighBound s) ↔
       In x s ∧ aboveLowBound x = true ∧ belowHighBound x = true := by
-  simp [elements_between, in_filter, Bool.and_eq_true]
+  rw [elements_between, mem_ofList_iff]
+  constructor
+  · intro hx
+    obtain ⟨hkey, habove, hbelow⟩ :=
+      mem_rawElementsBetween_sound aboveLowBound belowHighBound _ hx
+    exact ⟨mem_rawKeys_iff.mp hkey, habove, hbelow⟩
+  · rintro ⟨hx, habove, hbelow⟩
+    exact mem_rawElementsBetween_complete aboveLowBound belowHighBound
+      aboveMonotone belowMonotone _ (tree_ordered s)
+      (mem_rawKeys_iff.mpr hx) habove hbelow
 
 /-- `FSetAVLplus.for_all_between_iff`. -/
 theorem for_all_between_iff (pred aboveLowBound belowHighBound : A → Bool)
     (_predCompat : ∀ x₁ x₂, x₁ = x₂ → pred x₁ = pred x₂)
-    (_aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
+    (aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
       aboveLowBound x₁ = true → aboveLowBound x₂ = true)
-    (_belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
+    (belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
       belowHighBound x₁ = true → belowHighBound x₂ = true)
     (s : t A) :
     for_all_between pred aboveLowBound belowHighBound s = true ↔
       ∀ x, In x s → aboveLowBound x = true → belowHighBound x = true →
         pred x = true := by
-  simp only [for_all_between, List.all_eq_true]
+  rw [for_all_between, rawForAllBetween_eq_list_all]
+  simp only [List.all_eq_true]
   constructor
   · intro h x hx habove hbelow
-    have hp := h x (in_elements.mpr hx)
-    simp [habove, hbelow] at hp
-    exact hp
+    exact h x (mem_rawElementsBetween_complete aboveLowBound belowHighBound
+      aboveMonotone belowMonotone _ (tree_ordered s)
+      (mem_rawKeys_iff.mpr hx) habove hbelow)
   · intro h x hx
-    by_cases habove : aboveLowBound x = true
-    · by_cases hbelow : belowHighBound x = true
-      · simp [habove, hbelow, h x (in_elements.mp hx) habove hbelow]
-      · have : belowHighBound x = false := by
-          cases h : belowHighBound x <;> simp_all
-        simp [habove, this]
-    · have : aboveLowBound x = false := by
-        cases h : aboveLowBound x <;> simp_all
-      simp [this]
+    obtain ⟨hkey, habove, hbelow⟩ :=
+      mem_rawElementsBetween_sound aboveLowBound belowHighBound _ hx
+    exact h x (mem_rawKeys_iff.mp hkey) habove hbelow
 
 /-- `FSetAVLplus.partition_between_iff_1`. -/
 theorem partition_between_iff_1
     (aboveLowBound belowHighBound : A → Bool)
-    (_aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
+    (aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
       aboveLowBound x₁ = true → aboveLowBound x₂ = true)
-    (_belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
+    (belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
       belowHighBound x₁ = true → belowHighBound x₂ = true)
     (x : A) (s : t A) :
     In x (partition_between aboveLowBound belowHighBound s).1 ↔
       In x s ∧ aboveLowBound x = true ∧ belowHighBound x = true := by
-  simp [partition_between, in_filter, Bool.and_eq_true]
+  simpa [partition_between] using
+    elements_between_iff aboveLowBound belowHighBound aboveMonotone
+      belowMonotone x s
 
 /-- `FSetAVLplus.partition_between_iff_2`. -/
 theorem partition_between_iff_2
     (aboveLowBound belowHighBound : A → Bool)
-    (_aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
+    (aboveMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₁ x₂ →
       aboveLowBound x₁ = true → aboveLowBound x₂ = true)
-    (_belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
+    (belowMonotone : ∀ x₁ x₂, x₁ = x₂ ∨ O.lt x₂ x₁ →
       belowHighBound x₁ = true → belowHighBound x₂ = true)
     (x : A) (s : t A) :
     In x (partition_between aboveLowBound belowHighBound s).2 ↔
       In x s ∧
         (aboveLowBound x = false ∨ belowHighBound x = false) := by
-  simp [partition_between, in_filter, Bool.or_eq_true]
+  rw [partition_between, in_diff]
+  rw [elements_between_iff aboveLowBound belowHighBound aboveMonotone
+    belowMonotone x s]
+  constructor
+  · rintro ⟨hx, hnot⟩
+    refine ⟨hx, ?_⟩
+    cases habove : aboveLowBound x <;> cases hbelow : belowHighBound x
+    · exact Or.inl rfl
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+    · exact (hnot ⟨hx, habove, hbelow⟩).elim
+  · rintro ⟨hx, houtside⟩
+    refine ⟨hx, ?_⟩
+    rintro ⟨_, habove, hbelow⟩
+    rcases houtside with haboveFalse | hbelowFalse
+    · simp [habove] at haboveFalse
+    · simp [hbelow] at hbelowFalse
+
+/-! ### Concrete interval-boundary regressions -/
+
+private def intervalRegressionSet : t Int :=
+  Std.TreeSet.ofList [0, 1, 2, 3, 4] OrderedType.compare
+
+private def regressionAboveOne (x : Int) : Bool := decide (1 ≤ x)
+
+private def regressionBelowThree (x : Int) : Bool := decide (x ≤ 3)
+
+example :
+    mem_between regressionAboveOne regressionBelowThree intervalRegressionSet = true := by
+  decide
+
+example :
+    (elements_between regressionAboveOne regressionBelowThree
+      intervalRegressionSet).toList = [1, 2, 3] := by
+  decide
+
+example :
+    (partition_between regressionAboveOne regressionBelowThree
+      intervalRegressionSet).2.toList = [0, 4] := by
+  decide
+
+example :
+    for_all_between (fun x : Int => decide (x < 3)) regressionAboveOne
+      regressionBelowThree intervalRegressionSet = false := by
+  decide
 
 end FSetAVLplus
 end LCC

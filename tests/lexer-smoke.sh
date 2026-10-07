@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+compiler="${LCC:-$root/.lake/build/bin/lcc}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+unset COMPCERT_CONFIG
+
+fail() {
+  printf 'lexer smoke: %s\n' "$*" >&2
+  exit 1
+}
+
+expect_failure() {
+  local source_file="$1"
+  local expected="$2"
+  local output_file="$work/$(basename "$source_file").out"
+
+  if "$compiler" -S "$source_file" -o "$work/out.s" >"$output_file" 2>&1; then
+    fail "unexpected success for $(basename "$source_file")"
+  fi
+  if ! grep -Fq "$expected" "$output_file"; then
+    cat "$output_file" >&2
+    fail "missing diagnostic: $expected"
+  fi
+}
+
+test -x "$compiler" || fail "no executable compiler at $compiler"
+
+printf '%s\n' '# 73 "mapped.c"' > "$work/escape.i"
+printf '%s' 'char *ok = "é"; char *bad = "x\q";' >> "$work/escape.i"
+expect_failure "$work/escape.i" \
+  "mapped.c:73:34: error: incorrect escape sequence '\\q'"
+
+printf '%s\n' '# 80 "literal.c"' > "$work/literal.i"
+printf '%s' 'char *s = "é' >> "$work/literal.i"
+expect_failure "$work/literal.i" \
+  "literal.c:80:14: error: missing terminating '\"' character"
+
+printf '%s\n' '# 90 "comment.c"' 'int x; /* α' > "$work/comment.i"
+printf '%s' 'still open' >> "$work/comment.i"
+expect_failure "$work/comment.i" \
+  'comment.c:91:11: error: unterminated comment'
+
+printf '%s\n' 'lexer smoke checks passed'

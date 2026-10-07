@@ -89,7 +89,7 @@ def declare_attributes (registry : attribute_registry)
     (xs : List (String × attribute_class)) : attribute_registry :=
   xs.foldl (fun acc entry => declare_attribute acc entry.1 entry.2) registry
 
-/-- The GCC attribute classes used by the legacy stateless Lean API. -/
+/-- The GCC attribute classes exposed by `Cparser.GCC`. -/
 def builtin_attribute_declarations : List (String × attribute_class) := [
   ("aligned", .Attr_type),
   ("may_alias", .Attr_type),
@@ -130,15 +130,30 @@ def builtin_attribute_declarations : List (String × attribute_class) := [
 def builtin_attribute_registry : attribute_registry :=
   declare_attributes empty_attribute_registry builtin_attribute_declarations
 
+/-- The custom attributes installed by upstream `Frontend.init` from
+    `C2C.attributes`.  This is the default registry for the CompCert frontend. -/
+def frontend_attribute_declarations : List (String × attribute_class) := [
+  ("packed", .Attr_struct),
+  ("noreturn", .Attr_function),
+  ("noinline", .Attr_function),
+  ("aligned", .Attr_name),
+  ("section", .Attr_object),
+  ("unused", .Attr_object) ]
+
+/-- Immutable counterpart of the registry produced by upstream
+    `Cutil.declare_attributes C2C.attributes`. -/
+def frontend_attribute_registry : attribute_registry :=
+  declare_attributes empty_attribute_registry frontend_attribute_declarations
+
 /-- Registry-aware counterpart of OCaml `Cutil.class_of_attribute`. -/
 def class_of_attribute_in (registry : attribute_registry) : attribute' → attribute_class
   | .AConst | .AVolatile | .ARestrict => .Attr_type
   | .AAlignas _ => .Attr_object
   | .Attr name _ => (registry.get? (normalizeAttrName name)).getD .Attr_unknown
 
-/-- Classify using the legacy fixed GCC defaults. -/
+/-- Classify using the attributes installed by the CompCert frontend. -/
 def class_of_attribute : attribute' → attribute_class :=
-  class_of_attribute_in builtin_attribute_registry
+  class_of_attribute_in frontend_attribute_registry
 
 /-- Registry-aware form of the array-placement classification used by
     `add_attributes_type_in`. -/
@@ -203,9 +218,9 @@ def add_attributes_type_in (registry : attribute_registry) (attr : attributes) :
   | .TUnion id a => .TUnion id (add_attributes attr a)
   | .TEnum id a => .TEnum id (add_attributes attr a)
 
-/-- Add attributes using the legacy fixed GCC classification defaults. -/
+/-- Add attributes using the CompCert frontend classification defaults. -/
 def add_attributes_type (attr : attributes) (t : typ) : typ :=
-  add_attributes_type_in builtin_attribute_registry attr t
+  add_attributes_type_in frontend_attribute_registry attr t
 
 private def typedef? (env : Env.t) (id : ident) : Option typ :=
   match Env.find_typedef env id with
@@ -619,8 +634,10 @@ def offsetof (env : Env.t) (t : typ) (f : field) : Nat :=
 /-! ## Focused attribute and composite-layout guards -/
 
 #guard add_attributes [.AVolatile] [.AConst] = [.AConst, .AVolatile]
-#guard class_of_attribute (.Attr "__aligned__" [.AInt 8]) = .Attr_type
-#guard class_of_attribute (.Attr "__unused__" []) = .Attr_name
+#guard class_of_attribute (.Attr "__aligned__" [.AInt 8]) = .Attr_name
+#guard class_of_attribute (.Attr "__unused__" []) = .Attr_object
+#guard class_of_attribute (.Attr "noinline" []) = .Attr_function
+#guard class_of_attribute (.Attr "mystery" []) = .Attr_unknown
 
 private def attributeGuardRegistry : attribute_registry :=
   declare_attributes builtin_attribute_registry [
@@ -636,6 +653,9 @@ private def attributeGuardAligned : attribute' := .Attr "__aligned__" [.AInt 8]
 #guard class_of_attribute_in attributeGuardRegistry (.Attr "noinline" []) = .Attr_function
 #guard class_of_attribute_in attributeGuardRegistry (.Attr "duplicate" []) = .Attr_object
 #guard add_attributes_type [attributeGuardAligned] (.TArray (.TInt .IInt []) none []) ==
+  .TArray (.TInt .IInt []) none [attributeGuardAligned]
+#guard add_attributes_type_in builtin_attribute_registry [attributeGuardAligned]
+    (.TArray (.TInt .IInt []) none []) ==
   .TArray (.TInt .IInt [attributeGuardAligned]) none []
 #guard add_attributes_type_in attributeGuardRegistry [attributeGuardAligned]
     (.TArray (.TInt .IInt []) none []) ==

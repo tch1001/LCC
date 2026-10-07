@@ -151,4 +151,35 @@ def «initialize» : State := {}
 #guard (process_pragma "section MYSEC .text .bss near-data WX" {}).2
 #guard !(process_pragma "not_a_pragma" {}).2
 
+private def validRegisterState : State :=
+  (process_pragma "reserve_register rbx" {}).1
+
+private def unknownRegisterState : State :=
+  (process_pragma "reserve_register not-a-register" {}).1
+
+private def callerSaveRegisterState : State :=
+  (process_pragma "reserve_register RAX" {}).1
+
+private def multipleRegisterState : State :=
+  let st := (process_pragma "reserve_register rbx" {}).1
+  (process_pragma "reserve_register R12" st).1
+
+-- Register lookup is case-insensitive, but only callee-save registers can
+-- become allocator reservations on the selected x86-64 ABI.
+#guard validRegisterState.reserved_registers == [.BX]
+#guard validRegisterState.messages.isEmpty
+#guard unknownRegisterState.reserved_registers.isEmpty
+#guard (messages_in_order unknownRegisterState).map (·.kind) == [.error]
+#guard (messages_in_order unknownRegisterState).map (·.text) ==
+  ["unknown register in `reserve_register' pragma"]
+#guard callerSaveRegisterState.reserved_registers.isEmpty
+#guard (messages_in_order callerSaveRegisterState).map (·.kind) == [.error]
+#guard (messages_in_order callerSaveRegisterState).map (·.text) ==
+  ["cannot reserve this register (not a callee-save)"]
+
+-- Source pragmas accumulate exactly as upstream's consing ref does.  A
+-- compilation-unit reset clears only those processor-dependent reservations.
+#guard multipleRegisterState.reserved_registers == [.R12, .BX]
+#guard (reset multipleRegisterState).reserved_registers.isEmpty
+
 end LCC.Cfrontend.CPragmas

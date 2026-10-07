@@ -2047,6 +2047,147 @@ def compare_state (left right : Csem.state) : Ordering :=
                   | .eq => compare_mem leftMemory rightMemory
           | _, _ => compare (rank_state left) (rank_state right)
 
+/-! ## Pure state and trace rendering -/
+
+/-- All process-global inputs used by `Interp.ml`'s state printer, made
+    explicit for a pure rendering boundary. -/
+structure RenderContext : Type where
+  atom : Ident → String
+  program : Csyntax.program
+  ge : Csem.genv
+
+private def sameFunction (left right : Csyntax.function) : Bool :=
+  compare (ocamlFunctionKey left) (ocamlFunctionKey right) == .eq
+
+private def sameFundef (left right : Csyntax.fundef) : Bool :=
+  compare (ocamlFundefKey left) (ocamlFundefKey right) == .eq
+
+/-- Find the source name of a function definition.  Extracted OCaml uses
+    physical identity here; the value-based Lean port uses the same structural
+    representation already used by the source-runtime state comparator. -/
+def name_of_fundef (atom : Ident → String) (program : Csyntax.program)
+    (fd : Csyntax.fundef) : String :=
+  let rec find : List (Ident × Globdef Csyntax.fundef Ctypes.type) → String
+    | [] => "<unknown function>"
+    | (id, .Gfun candidate) :: rest =>
+        if sameFundef fd candidate then atom id else find rest
+    | (_, .Gvar _) :: rest => find rest
+  find program.prog_defs
+
+/-- Find the source name of an internal function value. -/
+def name_of_function (atom : Ident → String) (program : Csyntax.program)
+    (function : Csyntax.function) : String :=
+  let rec find : List (Ident × Globdef Csyntax.fundef Ctypes.type) → String
+    | [] => "<unknown function>"
+    | (id, .Gfun (.Internal candidate)) :: rest =>
+        if sameFunction function candidate then atom id else find rest
+    | _ :: rest => find rest
+  find program.prog_defs
+
+/-- Invert the block component of a local-variable environment. -/
+def invert_local_variable (environment : Csem.env) (block : Block) : Option Ident :=
+  PTree.fold
+    (fun result id binding => if block = binding.1 then some id else result)
+    environment none
+
+/-- Render pointer provenance, preferring a local variable over a global
+    symbol exactly as the source interpreter's pointer hook does. -/
+def render_pointer (atom : Ident → String) (ge : Csem.genv)
+    (environment : Csem.env) (pointer : Block × Ptrofs) : String :=
+  match invert_local_variable environment pointer.1 with
+  | some id => print_id_ofs atom id pointer.2
+  | none =>
+      match Genv.invert_symbol ge.genv_genv pointer.1 with
+      | some id => print_id_ofs atom id pointer.2
+      | none => ""
+
+/-- Render an untyped semantic value as `PrintCsyntax.print_value`. -/
+def render_value (context : RenderContext) (environment : Csem.env)
+    (value : Val) : String :=
+  PrintCsyntax.renderExpr context.atom
+    (render_pointer context.atom context.ge environment) 0
+    (.Eval value .Tvoid)
+
+private def renderValueList (context : RenderContext) (values : List Val) : String :=
+  String.intercalate ", "
+    (values.map (render_value context (PTree.empty (Block × Ctypes.type))))
+
+/-- Render one semantic state in the compact textual form used by
+    `Interp.ml`'s full trace and undefined-behavior diagnostics. -/
+def render_state (context : RenderContext) : Csem.state → String
+  | .State function statement _ environment _ =>
+      "in function " ++ name_of_function context.atom context.program function ++
+        ", statement " ++
+        PrintCsyntax.print_stmt context.atom
+          (render_pointer context.atom context.ge environment) statement
+  | .ExprState function expression _ environment _ =>
+      "in function " ++ name_of_function context.atom context.program function ++
+        ", expression " ++
+        PrintCsyntax.renderExpr context.atom
+          (render_pointer context.atom context.ge environment) 0 expression
+  | .Callstate function arguments _ _ =>
+      "calling " ++ name_of_fundef context.atom context.program function ++
+        "(" ++ renderValueList context arguments ++ ")"
+  | .Returnstate result _ _ =>
+      "returning " ++
+        render_value context (PTree.empty (Block × Ctypes.type)) result
+  | .Stuckstate => "stuck after an undefined expression"
+
+private def renderStuckExpression (context : RenderContext) (state : Csem.state)
+    (expression : Csyntax.expr) : String :=
+  let environment :=
+    match state with
+    | .State _ _ _ environment _ | .ExprState _ _ _ environment _ => environment
+    | _ => PTree.empty (Block × Ctypes.type)
+  "Stuck subexpression: " ++
+    PrintCsyntax.renderExpr context.atom
+      (render_pointer context.atom context.ge environment) 0 expression ++ "\n"
+
+/-- Render one source-ordered presentation item at an explicit trace level.
+    Level 0 retains callback bytes and fatal diagnostics, level 1 adds
+    observable events and termination, and level 2 adds states and reduction
+    arrows.  Levels above 2 have the same behavior as level 2, as upstream. -/
+def render_presentation_event (traceLevel : Nat) (context : RenderContext) :
+    PresentationEvent → String
+  | .state point state _ =>
+      if traceLevel < 2 then ""
+      else
+        match point.stateId with
+        | none => "Time " ++ toString point.time ++ ": " ++ render_state context state ++ "\n"
+        | some stateId =>
+            "State " ++ toString point.time ++ "." ++ toString stateId ++ ": " ++
+              render_state context state ++ "\n"
+  | .callback _ output => output
+  | .observable point event =>
+      if traceLevel < 1 then ""
+      else
+        "Time " ++ toString point.time ++ ": observable event: " ++
+          print_event context.atom event ++ "\n"
+  | .selectedTransition _ _ rule =>
+      if traceLevel < 2 then "" else "--[" ++ rule ++ "]-->\n"
+  | .allTransition point rule targetId =>
+      if traceLevel < 2 then ""
+      else
+        "Transition state " ++ toString point.time ++ "." ++
+          (point.stateId.map toString).getD "?" ++ " --[" ++ rule ++
+          "]--> state " ++ toString (point.time + 1) ++ "." ++
+          toString targetId ++ "\n"
+  | .terminated point code =>
+      if traceLevel < 1 then ""
+      else
+        "Time " ++ toString point.time ++
+          ": program terminated (exit code = " ++ toString (I32.signed code) ++ ")\n"
+  | .stuck _ state _ expressions =>
+      "Stuck state: " ++ render_state context state ++ "\n" ++
+        String.join (expressions.map (renderStuckExpression context state)) ++
+        "ERROR: Undefined behavior\n"
+
+/-- Render a complete recorded execution without rerunning callbacks or
+    semantic transitions. -/
+def render_presentation (traceLevel : Nat) (context : RenderContext)
+    (events : List PresentationEvent) : String :=
+  String.join (events.map (render_presentation_event traceLevel context))
+
 /-! ## Comparator-verified `All` exploration -/
 
 /-- Executable equality at the `Csem.state` boundary.
@@ -2806,6 +2947,92 @@ def execute_all_fuel_ocaml_early (fuel : Nat) (callbacks : ExecutionCallbacks)
 #guard print_event (fun _ => "main")
     (.Event_vload .Mint8unsigned (.xH) (POfs.repr (-1)) (.EVint (I32.repr 0))) ==
       "volatile load int8u[&main-1] -> 0"
+#guard
+  let function : Csyntax.function :=
+    { fn_return := .Tvoid
+      fn_callconv := cc_default
+      fn_params := []
+      fn_vars := []
+      fn_body := .Sskip }
+  match Ctypes.make_program []
+      [(.xH, .Gfun (.Internal function))] [.xH] .xH with
+  | .error _ => false
+  | .ok sourceProgram =>
+      let ge := Csem.globalenv sourceProgram
+      let context : RenderContext :=
+        { atom := fun id => if id = .xH then "main" else "local"
+          program := sourceProgram
+          ge := ge }
+      let environment : Csem.env :=
+        PTree.set (.xO .xH) (.xH, .Tvoid)
+          (PTree.empty (Block × Ctypes.type))
+      let state : Csem.state :=
+        .ExprState function
+          (.Eval (.Vptr .xH (POfs.repr 4)) .Tvoid)
+          .Kstop environment Mem.empty
+      render_state context state ==
+        "in function main, expression <ptr local+4>"
+#guard
+  match Ctypes.make_program (F := Csyntax.function) [] [] [] .xH with
+  | .error _ => false
+  | .ok sourceProgram =>
+      let context : RenderContext :=
+        { atom := fun _ => "main"
+          program := sourceProgram
+          ge :=
+            { genv_genv := Genv.empty_genv []
+              genv_cenv := PTree.empty Ctypes.composite } }
+      let point : PresentationPoint := { time := 3, stateId := none }
+      let state : Csem.state :=
+        .Returnstate (.Vint (I32.repr 7)) .Kstop Mem.empty
+      render_presentation 2 context
+          [.state point state (world context.ge Mem.empty),
+           .selectedTransition point 0 "red"] ==
+        "Time 3: returning 7\n--[red]-->\n"
+#guard
+  match Ctypes.make_program (F := Csyntax.function) [] [] [] .xH with
+  | .error _ => false
+  | .ok sourceProgram =>
+      let context : RenderContext :=
+        { atom := fun _ => "main"
+          program := sourceProgram
+          ge :=
+            { genv_genv := Genv.empty_genv []
+              genv_cenv := PTree.empty Ctypes.composite } }
+      render_presentation_event 2 context
+          (.allTransition { time := 4, stateId := some 2 } "step" 1) ==
+        "Transition state 4.2 --[step]--> state 5.1\n"
+#guard
+  match Ctypes.make_program (F := Csyntax.function) [] [] [] .xH with
+  | .error _ => false
+  | .ok sourceProgram =>
+      let context : RenderContext :=
+        { atom := fun _ => "main"
+          program := sourceProgram
+          ge :=
+            { genv_genv := Genv.empty_genv []
+              genv_cenv := PTree.empty Ctypes.composite } }
+      let point : PresentationPoint := { time := 5, stateId := none }
+      let event : PresentationEvent :=
+        .observable point (.Event_annot "guard" [.EVint (I32.repr 1)])
+      render_presentation_event 0 context event == "" &&
+        render_presentation_event 1 context event ==
+          "Time 5: observable event: annotation \"guard\" 1\n"
+#guard
+  match Ctypes.make_program (F := Csyntax.function) [] [] [] .xH with
+  | .error _ => false
+  | .ok sourceProgram =>
+      let context : RenderContext :=
+        { atom := fun _ => "main"
+          program := sourceProgram
+          ge :=
+            { genv_genv := Genv.empty_genv []
+              genv_cenv := PTree.empty Ctypes.composite } }
+      let point : PresentationPoint := { time := 6, stateId := none }
+      let state : Csem.state := .Returnstate .Vundef .Kstop Mem.empty
+      render_presentation_event 0 context
+          (.stuck point state (world context.ge Mem.empty) []) ==
+        "Stuck state: returning <undef>\nERROR: Undefined behavior\n"
 #guard extract_string_with 3 (fun ofs =>
     if ofs = 10 then some 'H'.toNat
     else if ofs = 11 then some 'i'.toNat

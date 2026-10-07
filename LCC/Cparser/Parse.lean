@@ -173,55 +173,91 @@ private structure LocatedToken where
   token : token
   span : Lexer.TokenSpan
 
-private def attachTokenSpans : List token → List Lexer.LocatedPreToken →
+private def eofToken : token := .EOF ()
+
+private structure LocatedStringRun where
+  location : loc
+  contents : List (encoding × List char_code)
+  span : Lexer.TokenSpan
+  rest : List Lexer.LocatedPreToken
+
+private def takeLocatedStringRun : List Lexer.LocatedPreToken → Option LocatedStringRun
+  | [] => none
+  | first :: rest =>
+      match first.token with
+      | .tok (.STRING_LITERAL ((firstEncoding, firstContents), location)) =>
+          let rec go (values : List (encoding × List char_code))
+              (stop : Lexer.SourcePosition) : List Lexer.LocatedPreToken → LocatedStringRun
+            | located :: locatedRest =>
+                match located.token with
+                | .tok (.STRING_LITERAL ((nextEncoding, nextContents), _)) =>
+                    go ((nextEncoding, nextContents) :: values) located.span.stop locatedRest
+                | _ =>
+                    { location
+                      contents := values.reverse
+                      span := { start := first.span.start, stop }
+                      rest := located :: locatedRest }
+            | [] =>
+                { location
+                  contents := values.reverse
+                  span := { start := first.span.start, stop }
+                  rest := [] }
+          some (go [(firstEncoding, firstContents)] first.span.stop rest)
+      | _ => none
+
+private def preTokenMatches (expected : token) : PreToken → Bool
+  | .name id location =>
+      match expected with
+      | .VAR_NAME (expectedId, expectedLocation)
+      | .TYPEDEF_NAME (expectedId, expectedLocation)
+      | .OTHER_NAME (expectedId, expectedLocation) =>
+          id == expectedId && location == expectedLocation
+      | _ => false
+  | .tok actual => decide (actual = expected)
+
+/-- Attach lexer spans directly to an already classified parser stream.
+    Identifier classifications are accepted from `expected`; all source
+    spelling and locations must still match.  String runs are merged before
+    comparison, so this also works when the malformed source cannot be
+    classified by the pre-parser a second time. -/
+private def attachLocatedParserTokens : List token → List Lexer.LocatedPreToken →
     Option (List LocatedToken)
   | [], [] => some []
-  | token :: tokens, located :: locatedTokens => do
-      let rest ← attachTokenSpans tokens locatedTokens
-      pure ({ token, span := located.span } :: rest)
-  | _, _ => none
+  | expected :: expectedRest, located =>
+      match expected with
+      | .STRING_LITERAL _ => do
+          let run ← takeLocatedStringRun located
+          let (encoding, contents) ← (Lexer.mergeRun run.location run.contents).toOption
+          let actual := token.STRING_LITERAL ((encoding, contents), run.location)
+          if decide (actual = expected) then
+            let rest ← attachLocatedParserTokens expectedRest run.rest
+            pure ({ token := expected, span := run.span } :: rest)
+          else
+            none
+      | _ =>
+          match located with
+          | [] => none
+          | first :: locatedRest =>
+              if preTokenMatches expected first.token then do
+                let rest ← attachLocatedParserTokens expectedRest locatedRest
+                pure ({ token := expected, span := first.span } :: rest)
+              else
+                none
+  | [], _ => none
 
-private def concatLocatedStringLiterals (tokens : List LocatedToken) :
-    Except Lexer.LexError (List LocatedToken) :=
-  go none tokens
-where
-  flush (pending : Option
-      (loc × List (encoding × List char_code) × Lexer.TokenSpan))
-      (tokens : List LocatedToken) : Except Lexer.LexError (List LocatedToken) :=
-    match pending with
-    | none => pure tokens
-    | some (location, run, span) => do
-        let (encoding, contents) ← Lexer.mergeRun location run.reverse
-        pure ({ token := .STRING_LITERAL ((encoding, contents), location), span } :: tokens)
-  go (pending : Option
-      (loc × List (encoding × List char_code) × Lexer.TokenSpan)) :
-      List LocatedToken → Except Lexer.LexError (List LocatedToken)
-    | [] => flush pending []
-    | located :: rest =>
-        match located.token with
-        | .STRING_LITERAL ((encoding, contents), location) =>
-            match pending with
-            | none => go (some (location, [(encoding, contents)], located.span)) rest
-            | some (firstLocation, run, span) =>
-                let mergedSpan : Lexer.TokenSpan :=
-                  { start := span.start, stop := located.span.stop }
-                go (some (firstLocation, (encoding, contents) :: run, mergedSpan)) rest
-        | _ => do
-            let tail ← go none rest
-            flush pending (located :: tail)
+private def hasTrailingEof : List token → Bool
+  | [] => false
+  | [.EOF _] => true
+  | _ :: rest => hasTrailingEof rest
+
+private def withTrailingEof (tokens : List token) : List token :=
+  if hasTrailingEof tokens then tokens else tokens ++ [eofToken]
 
 private def locatedParserSpans (filename text : String) (expected : List token) :
     Option (List Lexer.TokenSpan) := do
   let (locatedPreTokens, _) ← (Lexer.runLocated {} filename text).toOption
-  let classified ← (Preparser.classifyDetailed (locatedPreTokens.map (·.token))).toOption
-  let located ← attachTokenSpans classified locatedPreTokens
-  let merged ← (concatLocatedStringLiterals located).toOption
-  if decide (merged.map (·.token) = expected) then
-    pure (merged.map (·.span))
-  else
-    none
-
-private def eofToken : token := .EOF ()
+  let located ← attachLocatedParserTokens (withTrailingEof expected) locatedPreTokens
+  pure (located.map (·.span))
 
 private def nthOrEof : List token → Nat → token
   | [], _ => eofToken
@@ -390,12 +426,13 @@ private def parseSourceTokensCore (filename text : String)
       .error s!"{filename}: parser timed out"
 
 /-- Source-aware token-list parser.  Successful behavior is identical to
-    `parse_tokens`; on failure the retained source provides the exact source
-    line (and exact EOF column), while non-EOF token columns remain explicitly
-    unavailable because `Cabs.loc` stores only filename and line. -/
+    `parse_tokens`; on failure an opt-in located lexer pass validates the
+    supplied token stream against the source and recovers exact spans.  If the
+    two do not correspond, the report honestly falls back to token-carried
+    lines (and a physical EOF position). -/
 def parse_tokens_with_source (filename text : String) (tokens : List token)
     (logFuel : Nat) : Except String (List definition) :=
-  parseTokensCore filename (some text) tokens logFuel
+  parseSourceTokensCore filename text tokens logFuel
 
 /-- Parse an already-tokenized preprocessed source with explicit parser fuel.
     Keeping this boundary public lets callers with a known parse-tree bound
@@ -504,6 +541,20 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
           | some span => span.start.byteOffset == 10 && span.stop.byteOffset == 17
           | none => false
       | none => false
+#guard match parse_tokens_with_source "physical.i" "# 40 \"mapped.c\"\nint x"
+    [.INT { filename := "mapped.c", lineno := 40 },
+     .VAR_NAME ("x", { filename := "mapped.c", lineno := 40 })] 50 with
+  | .error message =>
+      message.contains "mapped.c:40:6: syntax error after 'x' and before ''" &&
+      message.contains "Source line: 'int x'"
+  | .ok _ => false
+#guard match parse_tokens_with_source "physical.i" "# 12 \"mapped.c\"\n\"a\" \"b\""
+    [.STRING_LITERAL ((.EncNone, [97, 98]), { filename := "mapped.c", lineno := 12 }),
+     .EOF ()] 50 with
+  | .error message =>
+      message.contains "mapped.c:12:1: syntax error before '\"a\" \"b\"'" &&
+      message.contains "Source line: '\"a\" \"b\"'"
+  | .ok _ => false
 #guard (parse_string_with_fuel 50 "t.i" "int x;").isOk
 #guard (parse_string "t.i" "int x;").isOk
 #guard match parse_string "bad.c" "int x = ;" with
@@ -522,7 +573,7 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
   | .error message => message.contains "bad.c:1:14: syntax error after '{' and before ''"
   | .ok _ => false
 #guard match parse_tokens_with_source "bad.c" "return" [.RETURN { filename := "bad.c", lineno := 1 }, .EOF ()] 50 with
-  | .error message => message.contains "bad.c:1: syntax error before 'return'" &&
+  | .error message => message.contains "bad.c:1:1: syntax error before 'return'" &&
       message.contains "lookahead token RETURN" && message.contains "Parser state: 0" &&
       message.contains "Immediate parser actions exist for:" && message.contains "int" &&
       !message.contains "Immediate parser actions exist for: return" &&
@@ -531,7 +582,7 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard match parse_tokens_with_source "bad.c" "int x"
     [.INT { filename := "bad.c", lineno := 1 },
      .VAR_NAME ("x", { filename := "bad.c", lineno := 1 }), .EOF ()] 50 with
-  | .error message => message.contains "bad.c:1:6: syntax error before 'end of input'" &&
+  | .error message => message.contains "bad.c:1:6: syntax error after 'x' and before ''" &&
       message.contains "token EOF"
   | .ok _ => false
 #guard (transform_program false none false false ([] : LCC.C.program)).run {} |>.isOk

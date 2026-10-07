@@ -997,9 +997,10 @@ theorem reg_unconstrained_sound {r : reg} {e : Allocation.eqs}
   have hsel := (select_reg_charact r q).2 heq
   have hmem : Allocation.EqSet.mem_between
       (Allocation.select_reg_l r) (Allocation.select_reg_h r) e.eqs1 = true := by
-    simp only [Allocation.EqSet.mem_between, FSetAVLplus.mem_between,
-      List.any_eq_true, Bool.and_eq_true]
-    exact ⟨q, FSetAVLplus.in_elements.mpr hq, hsel.1, hsel.2⟩
+    exact FSetAVLplus.mem_between_2
+      (Allocation.select_reg_l r) (Allocation.select_reg_h r)
+      (select_reg_l_monotone r) (select_reg_h_monotone r)
+      q e.eqs1 hq hsel.1 hsel.2
   unfold Allocation.reg_unconstrained at hun
   rw [hmem] at hun
   contradiction
@@ -1130,9 +1131,20 @@ theorem loc_unconstrained_sound {l : loc} {e : Allocation.eqs}
         (fun x : Allocation.equation_by_loc => Allocation.select_loc_l l x.val)
         (fun x : Allocation.equation_by_loc => Allocation.select_loc_h l x.val)
         e.eqs2 = true := by
-      simp only [FSetAVLplus.mem_between, List.any_eq_true, Bool.and_eq_true]
-      exact ⟨Allocation.EqSet2.wrap q, FSetAVLplus.in_elements.mpr hq₂,
-        hinside.1, hinside.2⟩
+      exact FSetAVLplus.mem_between_2 _ _
+        (by
+          intro x y hxy
+          exact select_loc_l_monotone l x.val y.val (by
+            rcases hxy with rfl | hxy
+            · exact Or.inl rfl
+            · exact Or.inr hxy))
+        (by
+          intro x y hxy
+          exact select_loc_h_monotone l x.val y.val (by
+            rcases hxy with rfl | hxy
+            · exact Or.inl rfl
+            · exact Or.inr hxy))
+        (Allocation.EqSet2.wrap q) e.eqs2 hq₂ hinside.1 hinside.2
     unfold Allocation.loc_unconstrained at hun
     rw [hmem] at hun
     contradiction

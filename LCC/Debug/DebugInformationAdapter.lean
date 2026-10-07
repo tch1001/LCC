@@ -21,6 +21,12 @@ structure Naming : Type where
   atomName : Ident → String
   localEntryFuel : Nat := 0
 
+/-- Source files observed by the collector, in its stable enumeration order.
+    IO callers can use this list to preload optional source-copy contents
+    without exposing filesystem effects to the collector or DWARF generator. -/
+def sourceFileNames (state : DebugInformation.State) : List String :=
+  state.all_files
+
 def information (state : DebugInformation.State) (naming : Naming) :
     Dwarfgen.Information :=
   { file_name := state.file_name
@@ -116,6 +122,54 @@ private def guardTarget : Dwarfgen.Target :=
     ((info.get_scope_ranges 5).bind List.head?).map
       (fun range => (range.start_addr, range.end_addr)) ==
         some (some Pos.xH, some Pos.xH)
+
+private def guardFunction : Ident := Pos.xH
+private def guardVariable : Ident := Pos.xO Pos.xH
+private def guardOuterLabel : Pos := Pos.xI Pos.xH
+private def guardInnerLabel : Pos := Pos.xO (Pos.xO Pos.xH)
+
+#guard
+  let state : DebugInformation.State :=
+    { DebugInformation.initial_state with
+      all_files := ["first.c", "second.c"]
+      local_variables :=
+        [(10, .Scope { scope_variables := [11, 12] }),
+         (11, .LocalVariable
+           { lvar_name := "x", lvar_atom := some guardVariable
+             lvar_file_loc := ("first.c", 4), lvar_type := 1
+             lvar_static := false }),
+         (12, .Scope { scope_variables := [13] }),
+         (13, .LocalVariable
+           { lvar_name := "q", lvar_atom := none
+             lvar_file_loc := ("second.c", 9), lvar_type := 1
+             lvar_static := false })]
+      var_locations :=
+        [((guardFunction, guardVariable),
+          .RangeLoc
+            [{ range_start := some guardOuterLabel
+               range_end := some guardInnerLabel
+               var_loc := (7, .BA 0) }])]
+      label_translation :=
+        [((guardFunction, guardOuterLabel), 21),
+         ((guardFunction, guardInnerLabel), 34)]
+      scope_ranges :=
+        [(12,
+          [{ start_addr := some guardOuterLabel
+             end_addr := some guardInnerLabel }])] }
+  let info := information state
+    { sectionOfAtom := fun _ => ".text"
+      atomName := fun _ => "f" }
+  sourceFileNames state == ["first.c", "second.c"] &&
+    (match info.get_local_variable 10, info.get_local_variable 12,
+        info.variable_location guardFunction guardVariable with
+      | some (.Scope outer), some (.Scope inner), some (.RangeLoc [range]) =>
+          outer.scope_variables == [11, 12] &&
+            inner.scope_variables == [13] &&
+            range.range_start == some guardOuterLabel &&
+            range.range_end == some guardInnerLabel
+      | _, _, _ => false) &&
+    info.translate_label guardFunction guardOuterLabel == some 21 &&
+    info.translate_label guardFunction guardInnerLabel == some 34
 
 end DebugInformationAdapter
 end Debug

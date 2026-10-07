@@ -352,7 +352,8 @@ def renderProgram (state : State) (canonical short : Ident → String)
         { atoms with useCanonicalAtoms := state.atomNaming == .canonical }
       let program :=
         if state.normalize then Clightnorm.normProgram atoms program else program
-      .ok (ExportClight.printProgram atom identifiers sourceFile state.normalize program)
+      .ok (ExportClight.printProgram atom identifiers sourceFile state.normalize program
+        (firstUnused := some (Camlcoq.firstUnusedIdent atoms)))
   | .Csyntax, .clight _ => .error "Csyntax export requested for a Clight program"
   | .Clight, .csyntax _ => .error "Clight export requested for a Csyntax program"
 
@@ -400,6 +401,29 @@ private def alreadyPreprocessed : State :=
 #guard match parseAndValidate ["clightgen"] with
   | .ok _ => false
   | .error _ => true
+
+private def temporaryRenderFunction : Clight.function :=
+  { fn_return := Ctypes.type_int32s
+    fn_callconv := cc_default
+    fn_params := []
+    fn_vars := []
+    fn_temps := [(Pos.ofNat 128, Ctypes.type_int32s)]
+    fn_body := .Sreturn (some (.Etempvar (Pos.ofNat 128) Ctypes.type_int32s)) }
+
+private def renderAtom (id : Ident) : String :=
+  if id == Pos.ofNat 1 then "main" else "#"
+
+#guard match Ctypes.make_program (F := Clight.function) []
+    [(Pos.ofNat 1, .Gfun (.Internal temporaryRenderFunction))]
+    [Pos.ofNat 1] (Pos.ofNat 1) with
+  | .ok program =>
+      match renderProgram {} renderAtom renderAtom [(Pos.ofNat 1, "main")]
+          "temps.c" (.clight program) with
+      | .ok output =>
+          output.contains "Definition _t'1 : ident := 128%positive." &&
+            output.contains "fn_temps := ((_t'1, tint) :: nil);"
+      | .error _ => false
+  | .error _ => false
 
 end ExportDriver
 end LCC

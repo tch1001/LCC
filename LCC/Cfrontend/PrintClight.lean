@@ -26,7 +26,14 @@ structure PrintConfig where
   atom_is_static : Ident → Bool := fun _ => false
   atom_literal : Ident → PrintCsyntax.LiteralKind := fun _ => .No_literal
 
-private def quote (s : String) : String := "\"" ++ s ++ "\""
+private def quoteLiteralPayload (s : String) : String := "\"" ++ s ++ "\""
+
+private def prefixOperator (op operand : String) : String :=
+  let merges :=
+    (op.endsWith "+" && operand.startsWith "+") ||
+    (op.endsWith "-" && operand.startsWith "-") ||
+    (op.endsWith "&" && operand.startsWith "&")
+  op ++ (if merges then " " else "") ++ operand
 
 private def tempName (cfg : PrintConfig) (id : Ident) : String := cfg.temp id
 
@@ -116,8 +123,8 @@ private def renderExprFuel (fuel : Nat) (cfg : PrintConfig) (parent : Nat) (e : 
         | .Esizeof ty _ => "sizeof(" ++ PrintCsyntax.name_type cfg.atom ty ++ ")"
         | .Ealignof ty _ => "__alignof__(" ++ PrintCsyntax.name_type cfg.atom ty ++ ")"
         | .Eunop .Oabsfloat a _ => "__builtin_fabs(" ++ renderExprFuel fuel cfg 2 a ++ ")"
-        | .Eunop op a _ => name_unop op ++ renderExprFuel fuel cfg prec a
-        | .Eaddrof a _ => "&" ++ renderExprFuel fuel cfg prec a
+        | .Eunop op a _ => prefixOperator (name_unop op) (renderExprFuel fuel cfg prec a)
+        | .Eaddrof a _ => prefixOperator "&" (renderExprFuel fuel cfg prec a)
         | .Ebinop op a₁ a₂ _ => renderExprFuel fuel cfg leftPrec a₁ ++ " " ++ name_binop op ++ " " ++
             renderExprFuel fuel cfg rightPrec a₂
         | .Ecast a ty => "(" ++ PrintCsyntax.name_type cfg.atom ty ++ ") " ++
@@ -140,8 +147,8 @@ def extendedAsm (cfg : PrintConfig) (text : String)
   let inputs := args.map (fun e => "\"r\"(" ++ renderExpr cfg 0 e ++ ")")
   let inputText := if inputs.isEmpty then "" else " " ++ String.intercalate ", " inputs
   let clobberText := if clobbers.isEmpty then ""
-    else " : " ++ String.intercalate ", " (clobbers.map quote)
-  "asm volatile (" ++ quote text ++ " :" ++ resultText ++ " :" ++ inputText ++
+    else " : " ++ String.intercalate ", " (clobbers.map PrintCsyntax.quoteCString)
+  "asm volatile (" ++ PrintCsyntax.quoteCString text ++ " :" ++ resultText ++ " :" ++ inputText ++
     clobberText ++ ")"
 
 def print_expr (cfg : PrintConfig) (e : expr) : String := renderExpr cfg 0 e
@@ -289,18 +296,28 @@ private def printInit (cfg : PrintConfig) : InitData → String
       if off = 0 then "&" ++ cfg.atom id
       else "(void *)((char *)&" ++ cfg.atom id ++ " + " ++ toString off ++ ")"
 
+private def printCompositeInit (cfg : PrintConfig) (xs : List InitData) : String :=
+  let printItem (init : InitData) : String :=
+    printInit cfg init ++ match init with
+      | .Init_space _ => " "
+      | _ => ", "
+  "{ " ++ String.join (xs.map printItem) ++ "}"
+
 private def printGlobvar (cfg : PrintConfig) (id : Ident) (v : Globvar Ctypes.type) : String :=
   let name := if v.gvar_readonly then "const " ++ cfg.atom id else cfg.atom id
   match v.gvar_init with
   | [] => "extern " ++ PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ ";"
   | [.Init_space _] => PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ ";"
   | xs =>
-      let rhs := match cfg.atom_literal id with
-        | .String_literal =>
-            match PrintCsyntax.string_of_init xs with
-            | some text => quote text
-            | none => "{" ++ String.intercalate ", " (xs.map (printInit cfg)) ++ "}"
-        | .No_literal => "{" ++ String.intercalate ", " (xs.map (printInit cfg)) ++ "}"
+      let rhs := match v.gvar_info, xs with
+        | .Tint .., [init] | .Tlong .., [init] | .Tfloat .., [init]
+        | .Tpointer .., [init] | .Tfunction .., [init] => printInit cfg init
+        | _, init => match cfg.atom_literal id with
+          | .String_literal =>
+              match PrintCsyntax.string_literal_of_init init with
+              | some text => quoteLiteralPayload text
+              | none => printCompositeInit cfg init
+          | .No_literal => printCompositeInit cfg init
       PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ " = " ++ rhs ++ ";"
 
 private def structOrUnion : Ctypes.struct_or_union → String
@@ -338,7 +355,9 @@ private def printGlobdecl (cfg : PrintConfig)
       | .EF_external _ _ | .EF_runtime _ _ | .EF_malloc | .EF_free =>
           "extern " ++ PrintCsyntax.name_cdecl cfg.atom (cfg.atom id) (.Tfunction args res cc) ++ ";"
       | _ => ""
-  | .Gfun (.Internal _) | .Gvar _ => ""
+  | .Gfun (.Internal f) =>
+      PrintCsyntax.name_cdecl cfg.atom (cfg.atom id) (Clight.type_of_function f) ++ ";"
+  | .Gvar _ => ""
 
 def print_program_with (cfg : PrintConfig) (version : ClightVersion)
     (prog : Clight.program) : String :=
@@ -380,15 +399,40 @@ private def literalGuardConfig : PrintConfig :=
       if id == stringLiteralGuardId then .String_literal else .No_literal }
 
 #guard printGlobvar literalGuardConfig ordinaryLiteralGuardId literalGuardVar =
-  "unsigned char const ordinary[2] = {65, 0};"
+  "unsigned char const ordinary[2] = { 65, 0, };"
 
 #guard printGlobvar literalGuardConfig stringLiteralGuardId literalGuardVar =
-  "unsigned char const stringlit[2] = \"A\\000\";"
+  "unsigned char const stringlit[2] = \"A\";"
 
 #guard printGlobvar
     { atom := fun _ => "default_literal_mode" }
     stringLiteralGuardId literalGuardVar =
-  "unsigned char const default_literal_mode[2] = {65, 0};"
+  "unsigned char const default_literal_mode[2] = { 65, 0, };"
+
+#guard printCompositeInit { atom := fun _ => "unused" }
+    [.Init_int8 I32.one, .Init_space 3, .Init_int16 (I32.repr 2)] =
+  "{ 1, /* skip 3 */ 2, }"
+
+private def printerGuardFunction : Clight.function :=
+  { fn_return := type_int32s
+    fn_callconv := cc_default
+    fn_params := []
+    fn_vars := []
+    fn_temps := []
+    fn_body := .Sreturn (some (.Econst_int I32.zero type_int32s)) }
+
+#guard printGlobdecl { atom := fun _ => "helper" }
+    (Pos.ofNat 17, .Gfun (.Internal printerGuardFunction)) =
+  "int helper(void);"
+
+private def unaryGuardExpr : expr :=
+  .Eunop .Oneg (.Eunop .Oneg (.Evar (Pos.ofNat 18) type_int32s) type_int32s) type_int32s
+
+#guard print_expr { atom := fun _ => "x" } unaryGuardExpr = "- -x"
+
+#guard extendedAsm { atom := fun _ => "x" } "line\n\"q\"\\tail"
+    none [] ["cc\n\"x\""] =
+  "asm volatile (\"line\\n\\\"q\\\"\\\\tail\" : : : \"cc\\n\\\"x\\\"\")"
 
 end PrintClight
 end LCC

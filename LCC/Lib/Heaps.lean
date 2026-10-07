@@ -2,14 +2,9 @@
   LCC — Lean C Compiler
   Port of the client-visible part of CompCert `lib/Heaps.v`.
 
-  CompCert implements `SplayHeapSet` with Okasaki's splay partitioning.
-  This bounded port keeps the same abstract set API and its proved
-  specifications, while using the simpler (unbalanced) binary-search-tree
-  insertion below.  In particular, duplicate insertions are idempotent and
-  `findMin`/`findMax` really select the least/greatest element.  The choice of
-  balancing is unobservable to clients such as `Kildall.NodeSetForward` and
-  `Kildall.NodeSetBackward`; the splay rotations can therefore be introduced
-  later without changing their proofs or interfaces.
+  CompCert implements `SplayHeapSet` with Okasaki's splay partitioning.  This
+  port uses the same partitioning insertion, including duplicate elimination,
+  and keeps the same abstract set API and proved specifications.
 -/
 import LCC.Lib.Ordered
 
@@ -46,15 +41,43 @@ def bst : heap α → Prop
   | .empty => True
   | .node l x r => bst l ∧ bst r ∧ ltHeap l x ∧ gtHeap r x
 
-/-- Ordered insertion with duplicate elimination.  It has the same abstract
-    behavior as CompCert's splaying `R.insert`. -/
-def insert (x : α) : heap α → heap α
-  | .empty => .node .empty x .empty
-  | .node l y r =>
-      match O.compare x y with
-      | .lt => .node (insert x l) y r
-      | .eq => .node l y r
-      | .gt => .node l y (insert x r)
+/-- Split a search tree around `pivot`, using Okasaki's top-down splay
+    partitioning.  The first result contains values below `pivot`; the second
+    contains values above it.  A value equal to `pivot` is omitted. -/
+def partition (pivot : α) : heap α → heap α × heap α
+  | .empty => (.empty, .empty)
+  | h@(.node a x b) =>
+      match O.compare x pivot with
+      | .eq => (a, b)
+      | .lt =>
+          match b with
+          | .empty => (h, .empty)
+          | .node b₁ y b₂ =>
+              match O.compare y pivot with
+              | .eq => (.node a x b₁, b₂)
+              | .lt =>
+                  let (small, big) := partition pivot b₂
+                  (.node (.node a x b₁) y small, big)
+              | .gt =>
+                  let (small, big) := partition pivot b₁
+                  (.node a x small, .node big y b₂)
+      | .gt =>
+          match a with
+          | .empty => (.empty, h)
+          | .node a₁ y a₂ =>
+              match O.compare y pivot with
+              | .eq => (a₁, .node a₂ x b)
+              | .lt =>
+                  let (small, big) := partition pivot a₂
+                  (.node a₁ y small, .node big x b)
+              | .gt =>
+                  let (small, big) := partition pivot a₁
+                  (small, .node big y (.node a₂ x b))
+
+/-- Splay-heap insertion with duplicate elimination. -/
+def insert (x : α) (h : heap α) : heap α :=
+  let (small, big) := partition x h
+  .node small x big
 
 /-- Find the leftmost element. -/
 def findMin : heap α → Option α
@@ -66,7 +89,8 @@ def findMin : heap α → Option α
 def deleteMin : heap α → heap α
   | .empty => .empty
   | .node .empty _ r => r
-  | .node l x r => .node (deleteMin l) x r
+  | .node (.node .empty _ b) y c => .node b y c
+  | .node (.node a x b) y c => .node (deleteMin a) x (.node b y c)
 
 /-- Find the rightmost element. -/
 def findMax : heap α → Option α
@@ -78,97 +102,65 @@ def findMax : heap α → Option α
 def deleteMax : heap α → heap α
   | .empty => .empty
   | .node l _ .empty => l
-  | .node l x r => .node l x (deleteMax r)
+  | .node b x (.node c _ .empty) => .node b x c
+  | .node a x (.node b y c) => .node (.node a x b) y (deleteMax c)
 
 /-! ### Membership and invariant lemmas -/
+
+/-- Each output of `partition` contains only elements of its input. -/
+theorem partition_subset (pivot : α) (h : heap α) (z : α) :
+    (mem z (partition pivot h).1 → mem z h) ∧
+    (mem z (partition pivot h).2 → mem z h) := by
+  fun_induction partition pivot h <;> simp_all [mem] <;> grind
+
+theorem partition_fst_subset {pivot : α} {h small big : heap α}
+    (hp : partition pivot h = (small, big)) {z : α} (hz : mem z small) : mem z h := by
+  have hs := (partition_subset pivot h z).1
+  rw [hp] at hs
+  exact hs hz
+
+theorem partition_snd_subset {pivot : α} {h small big : heap α}
+    (hp : partition pivot h = (small, big)) {z : α} (hz : mem z big) : mem z h := by
+  have hs := (partition_subset pivot h z).2
+  rw [hp] at hs
+  exact hs hz
+
+/-- Apart from the pivot, `partition` preserves every input element. -/
+theorem mem_partition (pivot : α) (h : heap α) (z : α) (hne : z ≠ pivot) :
+    mem z h ↔ mem z (partition pivot h).1 ∨ mem z (partition pivot h).2 := by
+  fun_induction partition pivot h <;> simp_all [mem] <;>
+    grind [OrderedType.compare_eq]
 
 /-- Raw membership characterization of insertion. -/
 theorem mem_insert (x : α) (h : heap α) (y : α) :
     mem y (insert x h) ↔ y = x ∨ mem y h := by
-  induction h with
-  | empty => simp [insert, mem]
-  | node l z r ihl ihr =>
-    cases hc : O.compare x z with
-    | lt =>
-      simp only [insert, hc, mem, ihl]
-      constructor
-      · intro h
-        rcases h with hy | hy | hy
-        · rcases hy with hy | hy
-          · exact Or.inl hy
-          · exact Or.inr (Or.inl hy)
-        · exact Or.inr (Or.inr (Or.inl hy))
-        · exact Or.inr (Or.inr (Or.inr hy))
-      · intro h
-        rcases h with hy | hy | hy | hy
-        · exact Or.inl (Or.inl hy)
-        · exact Or.inl (Or.inr hy)
-        · exact Or.inr (Or.inl hy)
-        · exact Or.inr (Or.inr hy)
-    | eq =>
-      have hxz : x = z := O.compare_eq hc
-      subst z
-      simp only [insert, hc, mem]
-      constructor
-      · exact fun h => Or.inr h
-      · intro h
-        rcases h with hy | hy
-        · exact Or.inr (Or.inl hy)
-        · exact hy
-    | gt =>
-      simp only [insert, hc, mem, ihr]
-      constructor
-      · intro h
-        rcases h with hy | hy | hy
-        · exact Or.inr (Or.inl hy)
-        · exact Or.inr (Or.inr (Or.inl hy))
-        · rcases hy with hy | hy
-          · exact Or.inl hy
-          · exact Or.inr (Or.inr (Or.inr hy))
-      · intro h
-        rcases h with hy | hy | hy | hy
-        · exact Or.inr (Or.inr (Or.inl hy))
+  simp only [insert, mem]
+  constructor
+  · intro hy
+    rcases hy with hy | hy | hy
+    · exact Or.inr ((partition_subset x h y).1 hy)
+    · exact Or.inl hy
+    · exact Or.inr ((partition_subset x h y).2 hy)
+  · intro hy
+    rcases hy with rfl | hy
+    · exact Or.inr (Or.inl rfl)
+    · by_cases hne : y = x
+      · exact Or.inr (Or.inl hne)
+      · rcases (mem_partition x h y hne).mp hy with hy | hy
         · exact Or.inl hy
-        · exact Or.inr (Or.inl hy)
-        · exact Or.inr (Or.inr (Or.inr hy))
+        · exact Or.inr (Or.inr hy)
 
 omit O in
 /-- Deleting the minimum never introduces an element. -/
 theorem mem_deleteMin_subset (h : heap α) (y : α) :
     mem y (deleteMin h) → mem y h := by
-  induction h with
-  | empty => simp [deleteMin, mem]
-  | node l x r ihl _ =>
-    cases l with
-    | empty =>
-      simp only [deleteMin, mem]
-      exact fun hr => Or.inr (Or.inr hr)
-    | node ll lx lr =>
-      simp only [deleteMin, mem]
-      intro h
-      rcases h with hl | hx | hr
-      · exact Or.inl (ihl hl)
-      · exact Or.inr (Or.inl hx)
-      · exact Or.inr (Or.inr hr)
+  fun_induction deleteMin h <;> simp_all [mem] <;> grind
 
 omit O in
 /-- Deleting the maximum never introduces an element. -/
 theorem mem_deleteMax_subset (h : heap α) (y : α) :
     mem y (deleteMax h) → mem y h := by
-  induction h with
-  | empty => simp [deleteMax, mem]
-  | node l x r _ ihr =>
-    cases r with
-    | empty =>
-      simp only [deleteMax, mem]
-      exact fun hl => Or.inl hl
-    | node rl rx rr =>
-      simp only [deleteMax, mem]
-      intro h
-      rcases h with hl | hx | hr
-      · exact Or.inl hl
-      · exact Or.inr (Or.inl hx)
-      · exact Or.inr (Or.inr (ihr hr))
+  fun_induction deleteMax h <;> simp_all [mem] <;> grind
 
 omit O in
 /-- `findMin` returns `none` exactly on the empty raw heap. -/
@@ -234,118 +226,183 @@ omit O in
 /-- Membership after deleting the minimum, CompCert `R.In_deleteMin`. -/
 theorem mem_deleteMin {h : heap α} {x : α} (hf : findMin h = some x) (y : α) :
     mem y h ↔ y = x ∨ mem y (deleteMin h) := by
-  induction h generalizing x with
-  | empty => simp [findMin] at hf
-  | node l z r ihl _ =>
-    cases l with
-    | empty =>
-      simp only [findMin, Option.some.injEq] at hf
-      subst x
-      simp [mem, deleteMin]
-    | node ll lz lr =>
-      simp only [findMin] at hf
-      simp only [deleteMin, mem]
-      have ih := ihl hf
-      constructor
-      · intro h
-        rcases h with hl | hz | hr
-        · rcases ih.mp hl with hy | hy
-          · exact Or.inl hy
-          · exact Or.inr (Or.inl hy)
-        · exact Or.inr (Or.inr (Or.inl hz))
-        · exact Or.inr (Or.inr (Or.inr hr))
-      · intro h
-        rcases h with hy | hl | hz | hr
-        · exact Or.inl (ih.mpr (Or.inl hy))
-        · exact Or.inl (ih.mpr (Or.inr hl))
-        · exact Or.inr (Or.inl hz)
-        · exact Or.inr (Or.inr hr)
+  fun_induction deleteMin h generalizing x <;>
+    simp_all [findMin, mem] <;> grind
 
 omit O in
 /-- Membership after deleting the maximum, CompCert `R.In_deleteMax`. -/
 theorem mem_deleteMax {h : heap α} {x : α} (hf : findMax h = some x) (y : α) :
     mem y h ↔ y = x ∨ mem y (deleteMax h) := by
-  induction h generalizing x with
-  | empty => simp [findMax] at hf
-  | node l z r _ ihr =>
-    cases r with
-    | empty =>
-      simp only [findMax, Option.some.injEq] at hf
-      subst x
-      simpa [mem, deleteMax] using
-        (or_comm : mem y l ∨ y = z ↔ y = z ∨ mem y l)
-    | node rl rz rr =>
-      simp only [findMax] at hf
-      simp only [deleteMax, mem]
-      have ih := ihr hf
+  fun_induction deleteMax h generalizing x <;>
+    simp_all [findMax, mem] <;> grind
+
+/-- The two outputs of `partition` lie on the proper sides of the pivot. -/
+theorem partition_split (pivot : α) (h : heap α) (hb : bst h) :
+    ltHeap (partition pivot h).1 pivot ∧ gtHeap (partition pivot h).2 pivot := by
+  fun_induction partition pivot h with
+  | case5 a x hcx b₁ y b₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hbb with ⟨hbb₁, hbb₂, hlb₁y, hgb₂y⟩
+      have his := ih hbb₂
+      rw [hp] at his
+      have hxp : O.lt x pivot := O.compare_lt hcx
+      have hyp : O.lt y pivot := O.compare_lt hcy
+      simp only [ltHeap, gtHeap, mem]
+      refine ⟨?_, his.2⟩
+      intro z hz
+      rcases hz with (hz | rfl | hz) | rfl | hz
+      · exact O.lt_trans (hlax z hz) hxp
+      · exact hxp
+      · exact O.lt_trans (hlb₁y z hz) hyp
+      · exact hyp
+      · exact his.1 z hz
+  | case6 a x hcx b₁ y b₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hbb with ⟨hbb₁, hbb₂, hlb₁y, hgb₂y⟩
+      have his := ih hbb₁
+      rw [hp] at his
+      have hxp : O.lt x pivot := O.compare_lt hcx
+      have hpy : O.lt pivot y := O.compare_gt hcy
+      simp only [ltHeap, gtHeap, mem]
       constructor
-      · intro h
-        rcases h with hl | hz | hr
-        · exact Or.inr (Or.inl hl)
-        · exact Or.inr (Or.inr (Or.inl hz))
-        · rcases ih.mp hr with hy | hy
-          · exact Or.inl hy
-          · exact Or.inr (Or.inr (Or.inr hy))
-      · intro h
-        rcases h with hy | hl | hz | hr
-        · exact Or.inr (Or.inr (ih.mpr (Or.inl hy)))
-        · exact Or.inl hl
-        · exact Or.inr (Or.inl hz)
-        · exact Or.inr (Or.inr (ih.mpr (Or.inr hr)))
+      · intro z hz
+        rcases hz with hz | rfl | hz
+        · exact O.lt_trans (hlax z hz) hxp
+        · exact hxp
+        · exact his.1 z hz
+      · intro z hz
+        rcases hz with hz | rfl | hz
+        · exact his.2 z hz
+        · exact hpy
+        · exact O.lt_trans hpy (hgb₂y z hz)
+  | case9 x b hcx a₁ y a₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hba with ⟨hba₁, hba₂, hla₁y, hga₂y⟩
+      have his := ih hba₂
+      rw [hp] at his
+      have hyp : O.lt y pivot := O.compare_lt hcy
+      have hpx : O.lt pivot x := O.compare_gt hcx
+      simp only [ltHeap, gtHeap, mem]
+      constructor
+      · intro z hz
+        rcases hz with hz | rfl | hz
+        · exact O.lt_trans (hla₁y z hz) hyp
+        · exact hyp
+        · exact his.1 z hz
+      · intro z hz
+        rcases hz with hz | rfl | hz
+        · exact his.2 z hz
+        · exact hpx
+        · exact O.lt_trans hpx (hgbx z hz)
+  | case10 x b hcx a₁ y a₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hba with ⟨hba₁, hba₂, hla₁y, hga₂y⟩
+      have his := ih hba₁
+      rw [hp] at his
+      have hpy : O.lt pivot y := O.compare_gt hcy
+      have hpx : O.lt pivot x := O.compare_gt hcx
+      simp only [ltHeap, gtHeap, mem]
+      refine ⟨his.1, ?_⟩
+      intro z hz
+      rcases hz with hz | rfl | (hz | rfl | hz)
+      · exact his.2 z hz
+      · exact hpy
+      · exact O.lt_trans hpy (hga₂y z hz)
+      · exact hpx
+      · exact O.lt_trans hpx (hgbx z hz)
+  | _ =>
+      simp_all [bst, ltHeap, gtHeap, mem] <;>
+      grind [OrderedType.compare_lt, OrderedType.compare_gt,
+        OrderedType.compare_eq, OrderedType.lt_trans]
+
+/-- Partitioning preserves the search-tree invariant in both outputs. -/
+theorem partition_bst (pivot : α) (h : heap α) (hb : bst h) :
+    bst (partition pivot h).1 ∧ bst (partition pivot h).2 := by
+  fun_induction partition pivot h with
+  | case5 a x hcx b₁ y b₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hbb with ⟨hbb₁, hbb₂, hlb₁y, hgb₂y⟩
+      have hib := ih hbb₂
+      rw [hp] at hib
+      have hxy : O.lt x y := hgbx y (Or.inr (Or.inl rfl))
+      simp only [bst]
+      refine ⟨⟨⟨hba, hbb₁, hlax, ?_⟩, hib.1, ?_, ?_⟩, hib.2⟩
+      · intro z hz
+        exact hgbx z (Or.inl hz)
+      · intro z hz
+        rcases hz with hz | rfl | hz
+        · exact O.lt_trans (hlax z hz) hxy
+        · exact hxy
+        · exact hlb₁y z hz
+      · intro z hz
+        exact hgb₂y z (partition_fst_subset hp hz)
+  | case6 a x hcx b₁ y b₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hbb with ⟨hbb₁, hbb₂, hlb₁y, hgb₂y⟩
+      have hib := ih hbb₁
+      rw [hp] at hib
+      simp only [bst]
+      constructor
+      · refine ⟨hba, hib.1, hlax, ?_⟩
+        intro z hz
+        exact hgbx z (Or.inl (partition_fst_subset hp hz))
+      · refine ⟨hib.2, hbb₂, ?_, hgb₂y⟩
+        intro z hz
+        exact hlb₁y z (partition_snd_subset hp hz)
+  | case9 x b hcx a₁ y a₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hba with ⟨hba₁, hba₂, hla₁y, hga₂y⟩
+      have hia := ih hba₂
+      rw [hp] at hia
+      simp only [bst]
+      constructor
+      · refine ⟨hba₁, hia.1, hla₁y, ?_⟩
+        intro z hz
+        exact hga₂y z (partition_fst_subset hp hz)
+      · refine ⟨hia.2, hbb, ?_, hgbx⟩
+        intro z hz
+        exact hlax z (Or.inr (Or.inr (partition_snd_subset hp hz)))
+  | case10 x b hcx a₁ y a₂ hcy small big hp _ ih =>
+      rcases hb with ⟨hba, hbb, hlax, hgbx⟩
+      rcases hba with ⟨hba₁, hba₂, hla₁y, hga₂y⟩
+      have hia := ih hba₁
+      rw [hp] at hia
+      have hyx : O.lt y x := hlax y (Or.inr (Or.inl rfl))
+      have hba₂xb : bst (.node a₂ x b) := by
+        refine ⟨hba₂, hbb, ?_, hgbx⟩
+        intro z hz
+        exact hlax z (Or.inr (Or.inr hz))
+      simp only [bst]
+      refine ⟨hia.1, ⟨hia.2, hba₂xb, ?_, ?_⟩⟩
+      · intro z hz
+        exact hla₁y z (partition_snd_subset hp hz)
+      · intro z hz
+        rcases hz with hz | rfl | hz
+        · exact hga₂y z hz
+        · exact hyx
+        · exact O.lt_trans hyx (hgbx z hz)
+  | _ =>
+      simp_all [bst, ltHeap, gtHeap, mem] <;>
+      grind [OrderedType.compare_lt, OrderedType.compare_gt,
+        OrderedType.compare_eq, OrderedType.lt_trans]
 
 /-- Insertion preserves the binary-search-tree invariant. -/
 theorem insert_bst (x : α) (h : heap α) (hb : bst h) : bst (insert x h) := by
-  induction h with
-  | empty => simp [insert, bst, ltHeap, gtHeap, mem]
-  | node l y r ihl ihr =>
-    rcases hb with ⟨hbl, hbr, hlt, hgt⟩
-    cases hc : O.compare x y with
-    | lt =>
-      have hxy : O.lt x y := O.compare_lt hc
-      simp only [insert, hc, bst]
-      refine ⟨ihl hbl, hbr, ?_, hgt⟩
-      intro z hz
-      rcases (mem_insert x l z).mp hz with rfl | hz
-      · exact hxy
-      · exact hlt z hz
-    | eq =>
-      simpa only [insert, hc, bst] using ⟨hbl, hbr, hlt, hgt⟩
-    | gt =>
-      have hyx : O.lt y x := O.compare_gt hc
-      simp only [insert, hc, bst]
-      refine ⟨hbl, ihr hbr, hlt, ?_⟩
-      intro z hz
-      rcases (mem_insert x r z).mp hz with rfl | hz
-      · exact hyx
-      · exact hgt z hz
+  have hbst := partition_bst x h hb
+  have hsplit := partition_split x h hb
+  exact ⟨hbst.1, hbst.2, hsplit.1, hsplit.2⟩
 
 /-- Deleting the minimum preserves the search-tree invariant. -/
 theorem deleteMin_bst (h : heap α) (hb : bst h) : bst (deleteMin h) := by
-  induction h with
-  | empty => trivial
-  | node l x r ihl _ =>
-    rcases hb with ⟨hbl, hbr, hlt, hgt⟩
-    cases l with
-    | empty => exact hbr
-    | node ll lx lr =>
-      simp only [deleteMin, bst]
-      refine ⟨ihl hbl, hbr, ?_, hgt⟩
-      intro y hy
-      exact hlt y (mem_deleteMin_subset _ _ hy)
+  fun_induction deleteMin h <;>
+    simp_all [bst, ltHeap, gtHeap, mem] <;>
+    grind [mem_deleteMin_subset, OrderedType.lt_trans]
 
 /-- Deleting the maximum preserves the search-tree invariant. -/
 theorem deleteMax_bst (h : heap α) (hb : bst h) : bst (deleteMax h) := by
-  induction h with
-  | empty => trivial
-  | node l x r _ ihr =>
-    rcases hb with ⟨hbl, hbr, hlt, hgt⟩
-    cases r with
-    | empty => exact hbl
-    | node rl rx rr =>
-      simp only [deleteMax, bst]
-      refine ⟨hbl, ihr hbr, hlt, ?_⟩
-      intro y hy
-      exact hgt y (mem_deleteMax_subset _ _ hy)
+  fun_induction deleteMax h <;>
+    simp_all [bst, ltHeap, gtHeap, mem] <;>
+    grind [mem_deleteMax_subset, OrderedType.lt_trans]
 
 /-- The leftmost element is least in a search tree. -/
 theorem findMin_min {h : heap α} {x : α} (hf : findMin h = some x)
@@ -394,6 +451,55 @@ theorem findMax_max {h : heap α} {x : α} (hf : findMax h = some x)
       · subst y
         exact Or.inr hzx
       · exact ihr hf hbr y hr
+
+/-! Kernel regression guards for the formerly quadratic ordered-insert path. -/
+
+private def insertAll (xs : List Pos) : heap Pos :=
+  xs.foldl (fun h x => insert x h) .empty
+
+private def orderedValuesGuard : List Pos :=
+  (List.range 64).map (fun n => Pos.ofNat (n + 1))
+
+private def ascendingInsertGuard : heap Pos :=
+  insertAll orderedValuesGuard
+
+private def descendingInsertGuard : heap Pos :=
+  insertAll orderedValuesGuard.reverse
+
+private def rootValue : heap Pos → Option Pos
+  | .empty => none
+  | .node _ x _ => some x
+
+private def leftIsEmpty : heap Pos → Bool
+  | .node .empty _ _ => true
+  | _ => false
+
+private def rightIsEmpty : heap Pos → Bool
+  | .node _ _ .empty => true
+  | _ => false
+
+private def drainMinGuard : Nat → heap Pos → List Pos
+  | 0, _ => []
+  | n + 1, h =>
+      match findMin h with
+      | none => []
+      | some x => x :: drainMinGuard n (deleteMin h)
+
+private def drainMaxGuard : Nat → heap Pos → List Pos
+  | 0, _ => []
+  | n + 1, h =>
+      match findMax h with
+      | none => []
+      | some x => x :: drainMaxGuard n (deleteMax h)
+
+#guard rootValue ascendingInsertGuard == some (Pos.ofNat 64)
+#guard rightIsEmpty ascendingInsertGuard
+#guard rootValue descendingInsertGuard == some (Pos.ofNat 1)
+#guard leftIsEmpty descendingInsertGuard
+#guard drainMinGuard 64 ascendingInsertGuard == orderedValuesGuard
+#guard drainMaxGuard 64 ascendingInsertGuard == orderedValuesGuard.reverse
+#guard drainMinGuard 64 descendingInsertGuard == orderedValuesGuard
+#guard drainMaxGuard 64 descendingInsertGuard == orderedValuesGuard.reverse
 
 end Raw
 

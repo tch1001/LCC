@@ -139,7 +139,8 @@ def translate (flags : Clflags) (sourcename text : String) :
   let (csyntax, c2cState) ← StateT.run
     (Cfrontend.C2C.convertProgramWithDebugEvents initial
       Cfrontend.C2C.process_pragma transformed.unblockEvents transformed.program)
-    { flags, debugState := elabState.debugState }
+    { flags, debugState := elabState.debugState,
+      attributeRegistry := elabState.attributeRegistry }
   pure
     { cAst := transformed.program
       csyntax

@@ -128,6 +128,10 @@ def elf_target : Bool :=
 structure State : Type where
   /-- The command-line flags (`Clflags`), read-only. -/
   flags : Clflags := {}
+  /-- Immutable custom-attribute classification shared with elaboration.
+      Upstream initializes this registry once in `Frontend.init`; keeping it
+      in the per-unit state also supports caller-provided extensions. -/
+  attributeRegistry : Cutil.attribute_registry := Cutil.frontend_attribute_registry
   /-- `Camlcoq`'s atom table (`intern_string` / `extern_atom`). -/
   atoms : Atoms.Table := {}
   /-- `C2C.decl_atom`. -/
@@ -161,6 +165,17 @@ structure State : Type where
   debugImplementation : DebugInformation.Implem := DebugInformation.default_debug
 
 instance : Inhabited State := ⟨{}⟩
+
+/-- Immutable pragma-derived metadata retained after one C2C translation.
+    Keeping this projection separate from the full translator state gives the
+    backend a narrow per-compilation-unit handoff. -/
+structure PragmaMetadata : Type where
+  reserved_registers : List mreg := []
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Project the pragma metadata produced by this compilation unit. -/
+def State.pragmaMetadata (st : State) : PragmaMetadata :=
+  { reserved_registers := st.reserved_registers }
 
 /-- The translation monad: the OCaml global state on top of the
     diagnostics monad (whose `Abort` exception is `fatal_error`). -/
@@ -380,6 +395,11 @@ def process_pragma : PragmaHook := fun name => do
     | .error => error m.text
     | .warning => warning .Unnamed m.text
   pure recognized
+
+/-- Reset processor-dependent reservations at a compilation-unit boundary,
+    matching `Frontend.parse_c_file`'s call to `CPragmas.reset ()`. -/
+def resetPragmaReservations : C2CM Unit :=
+  modify fun st => { st with reserved_registers := [] }
 
 /-! ## Processor-dependent builtins (`x86/CBuiltins.ml`) -/
 
@@ -777,7 +797,9 @@ private def convertTypFuel : Nat → Env.t → C.typ → Option Int → C2CM Cty
       | .TNamed id a =>
           match Env.find_typedef env id with
           | .ok ty =>
-              convertTypFuel fuel env (Cutil.add_attributes_type a ty) bitwidth
+              let registry := (← get).attributeRegistry
+              convertTypFuel fuel env
+                (Cutil.add_attributes_type_in registry a ty) bitwidth
           | .error e => fatal_error (Env.error_message e)
       | .TStruct id a =>
           return .Tstruct (← intern_string id.name) (convertAttr a)
@@ -881,24 +903,30 @@ def convertCompositedef (env : Env.t) (su : C.struct_or_union) (id : C.ident)
 
 /-- Bounded worker for `projFunType`.  Exhaustion denotes a malformed cyclic
     typedef graph; the elaborator never produces one. -/
-private def projFunTypeFuel : Nat → Env.t → C.typ →
+private def projFunTypeFuel : Nat → Cutil.attribute_registry → Env.t → C.typ →
     Option (C.typ × Option (List (C.ident × C.typ)) × Bool)
-  | 0, _, _ => none
-  | fuel + 1, env, ty =>
+  | 0, _, _, _ => none
+  | fuel + 1, registry, env, ty =>
       match ty with
       | .TFun res args vararg _ => some (res, args, vararg)
-      | .TPtr ty' _ => projFunTypeFuel fuel env ty'
+      | .TPtr ty' _ => projFunTypeFuel fuel registry env ty'
       | .TNamed id a =>
           match Env.find_typedef env id with
           | .ok ty' =>
-              projFunTypeFuel fuel env (Cutil.add_attributes_type a ty')
+              projFunTypeFuel fuel registry env
+                (Cutil.add_attributes_type_in registry a ty')
           | .error _ => none
       | _ => none
+
+/-- Registry-aware form of `C2C.projFunType`. -/
+def projFunTypeIn (registry : Cutil.attribute_registry) (env : Env.t) (ty : C.typ) :
+    Option (C.typ × Option (List (C.ident × C.typ)) × Bool) :=
+  projFunTypeFuel (typTraversalFuel env ty) registry env ty
 
 /-- `C2C.projFunType`. -/
 def projFunType (env : Env.t) (ty : C.typ) :
     Option (C.typ × Option (List (C.ident × C.typ)) × Bool) :=
-  projFunTypeFuel (typTraversalFuel env ty) env ty
+  projFunTypeIn Cutil.frontend_attribute_registry env ty
 
 /-- `C2C.string_of_type`. -/
 def string_of_type (ty : C.typ) : String :=
@@ -1301,7 +1329,7 @@ private def convertCallDefaultFuel (fuel : Nat) (env : Env.t) (e fn : C.exp)
   match fuel with
 | 0 => fatal_error "internal error: exhausted expression-conversion fuel"
 | fuel + 1 => do
-  match projFunType env fn.etyp with
+  match projFunTypeIn (← get).attributeRegistry env fn.etyp with
   | none => error "wrong type for function part of a call"
   | some (_tres, targs, va) =>
       if targs.isNone && !(← getFlags).option_funprototyped then
@@ -2128,6 +2156,7 @@ def debug_set_struct_ofs (env : composite_env)
 def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
     C2CM Csyntax.program := do
   Diagnostics.reset
+  resetPragmaReservations
   modify fun st =>
     { st with stringNum := 0, decl_atom := emptyAtoms,
               stringTable := {}, wstringTable := {} }
@@ -2178,6 +2207,8 @@ def convertProgramWithDebugEvents (init : Env.Initial) (hook : PragmaHook)
 #guard helper_functions.length == 19
 #guard builtins.builtin_functions.any (·.1 == "__builtin_memcpy_aligned")
 #guard builtins.builtin_typedefs.any (·.1 == "__builtin_va_list")
+#guard ({ reserved_registers := [.BX, .R12] : State }).pragmaMetadata ==
+  { reserved_registers := [.BX, .R12] }
 
 private def c2cNoErrors {α : Type} (m : C2CM α) (st : State := {}) : Bool :=
   match Diagnostics.Diag.run (StateT.run m st) with
@@ -2248,6 +2279,22 @@ private def nestedTypedefCheck : C2CM Bool := do
     | .Tpointer (.Tint .I32 .Signed _) _ => true
     | _ => false
 
+private def attributeTypedefId := guardIdent "guard_attribute_array" 9250
+
+private def attributeTypedefEnv : Env.t :=
+  Env.add_typedef Env.empty attributeTypedefId
+    (.TArray guardIntType (some 4) [])
+
+private def attributeTypedefUse : C.typ :=
+  .TNamed attributeTypedefId [.Attr "aligned" [.AInt 16]]
+
+private def attributeRegistryCheck : C2CM Bool := do
+  let ty ← convertTyp attributeTypedefEnv attributeTypedefUse
+  pure <| match ty with
+    | .Tarray (.Tint .I32 .Signed elementAttr) 4 arrayAttr =>
+        elementAttr.attr_alignas == some 4 && arrayAttr.attr_alignas.isNone
+    | _ => false
+
 private def cyclicTypedefEnv : Env.t :=
   let a := guardIdent "guard_cycle_a" 9300
   let b := guardIdent "guard_cycle_b" 9301
@@ -2262,6 +2309,18 @@ private def stringCollisionState : State :=
 private def stringCollisionCheck : C2CM Bool := do
   let name ← gensym_string_literal
   pure (name == "__stringlit_3" && (← get).stringNum == 3)
+
+private def pragmaGlob (line : Int) (text : String) : C.globdecl :=
+  { gdesc := .Gpragma text, gloc := ("pragma-guard.c", line) }
+
+private def pragmaScopeCheck : C2CM Bool := do
+  let _ ← convertProgram {} process_pragma
+    [pragmaGlob 1 "reserve_register rbx", pragmaGlob 2 "reserve_register R12"]
+  let first := (← get).pragmaMetadata
+  let _ ← convertProgram {} process_pragma []
+  let second := (← get).pragmaMetadata
+  pure <| first.reserved_registers == [.R12, .BX] &&
+    second == ({} : PragmaMetadata)
 
 /-! Debug callback guards.  These start from the state that source
     declaration collection supplies; C2C only fills atoms, sizes, and final
@@ -2539,7 +2598,12 @@ private def debugBoundaryCheck (enabled : Bool) : C2CM Bool := do
 #guard match Diagnostics.Diag.run (StateT.run nestedTypedefCheck {}) with
   | .ok ((true, _), diagnostics) => diagnostics.num_errors == 0
   | _ => false
+#guard c2cChecks attributeRegistryCheck
+  { attributeRegistry :=
+      Cutil.declare_attribute Cutil.frontend_attribute_registry
+        "aligned" .Attr_type }
 #guard c2cNoErrors stringCollisionCheck stringCollisionState
+#guard c2cChecks pragmaScopeCheck { reserved_registers := [.R13] }
 #guard c2cChecks debugCompositeCheck
   { flags := { option_g := true }, debugState := debugCompositeSeed }
 #guard c2cChecks malformedCompositeCheck

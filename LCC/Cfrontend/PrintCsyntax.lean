@@ -34,11 +34,10 @@ private def decimal3 (n : Nat) : String :=
   let digits := Nat.toDigits 10 n
   String.ofList (List.replicate (3 - digits.length) '0' ++ digits)
 
-/-- OCaml `Format`'s `%S` escaping, applied to the UTF-8 bytes of a Lean
-    string.  This is used for annotation text, inline assembly, and clobber
-    names; string-literal globals already contain C escapes and use
-    `quoteLiteralPayload` instead. -/
-private def quote (s : String) : String :=
+/-- Quote arbitrary text as a C byte-string, matching OCaml `Format.%S` over
+    the UTF-8 bytes of a Lean string.  String-literal globals already contain
+    C escapes and use `quoteLiteralPayload` instead. -/
+def quoteCString (s : String) : String :=
   let body := s.toUTF8.toList.foldl (fun (acc : String) byte =>
     let n := byte.toNat
     acc ++
@@ -51,6 +50,13 @@ private def quote (s : String) : String :=
       else if 0x20 ≤ n ∧ n ≤ 0x7e then (Char.ofNat n).toString
       else "\\" ++ decimal3 n) ""
   "\"" ++ body ++ "\""
+
+private def prefixOperator (op operand : String) : String :=
+  let merges :=
+    (op.endsWith "+" && operand.startsWith "+") ||
+    (op.endsWith "-" && operand.startsWith "-") ||
+    (op.endsWith "&" && operand.startsWith "&")
+  op ++ (if merges then " " else "") ++ operand
 
 private def attrText (a : Ctypes.attr) : String :=
   let volatile := if a.attr_volatile then " volatile" else ""
@@ -240,8 +246,9 @@ mutual
           | .Ealignof ty _ => "__alignof__(" ++ name_type atom ty ++ ")"
           | .Eunop .Oabsfloat a _ => "__builtin_fabs(" ++
               renderExprFuel fuel atom pointer 2 a ++ ")"
-          | .Eunop op a _ => name_unop op ++ renderExprFuel fuel atom pointer prec a
-          | .Eaddrof a _ => "&" ++ renderExprFuel fuel atom pointer prec a
+          | .Eunop op a _ => prefixOperator (name_unop op)
+              (renderExprFuel fuel atom pointer prec a)
+          | .Eaddrof a _ => prefixOperator "&" (renderExprFuel fuel atom pointer prec a)
           | .Epostincr id a _ => renderExprFuel fuel atom pointer prec a ++
               match id with | .Incr => "++" | .Decr => "--"
           | .Ebinop op a₁ a₂ _ =>
@@ -256,8 +263,8 @@ mutual
                 (fun arg => "\"r\"(" ++ renderExprFuel fuel atom pointer 0 arg ++ ")")
               let argsText := if argList.isEmpty then "" else " " ++ String.intercalate ", " argList
               let clobberText := if clob.isEmpty then ""
-                else " : " ++ String.intercalate ", " (clob.map quote)
-              "asm volatile (" ++ quote txt ++ " :" ++ resultText ++
+                else " : " ++ String.intercalate ", " (clob.map quoteCString)
+              "asm volatile (" ++ quoteCString txt ++ " :" ++ resultText ++
                 " :" ++ argsText ++ clobberText ++ ")"
           | .Eassign a₁ a₂ _ =>
               renderExprFuel fuel atom pointer leftPrec a₁ ++ " = " ++
@@ -280,11 +287,11 @@ mutual
               "__builtin_memcpy_aligned(" ++ toString sz ++ ", " ++ toString al ++ ", " ++
                 renderExprListFuel fuel atom pointer args ++ ")"
           | .Ebuiltin (.EF_annot _ txt _) _ args _ =>
-              "__builtin_annot(" ++ quote txt ++
+              "__builtin_annot(" ++ quoteCString txt ++
                 (if (exprlistToList args).isEmpty then "" else ", " ++
                   renderExprListFuel fuel atom pointer args) ++ ")"
           | .Ebuiltin (.EF_annot_val _ txt _) _ args _ =>
-              "__builtin_annot_intval(" ++ quote txt ++
+              "__builtin_annot_intval(" ++ quoteCString txt ++
                 (if (exprlistToList args).isEmpty then "" else ", " ++
                   renderExprListFuel fuel atom pointer args) ++ ")"
           | .Ebuiltin (.EF_external name _) _ args _ => name ++ "(" ++
@@ -296,10 +303,10 @@ mutual
                 (fun arg => "\"r\"(" ++ renderExprFuel fuel atom pointer 0 arg ++ ")")
               let argsText := if argList.isEmpty then "" else " " ++ String.intercalate ", " argList
               let clobberText := if clob.isEmpty then ""
-                else " : " ++ String.intercalate ", " (clob.map quote)
-              "asm volatile (" ++ quote txt ++ " : :" ++ argsText ++ clobberText ++ ")"
+                else " : " ++ String.intercalate ", " (clob.map quoteCString)
+              "asm volatile (" ++ quoteCString txt ++ " : :" ++ argsText ++ clobberText ++ ")"
           | .Ebuiltin (.EF_debug kind txt _) _ args _ =>
-              "__builtin_debug(" ++ toString kind.toNat ++ "," ++ quote (atom txt) ++
+              "__builtin_debug(" ++ toString kind.toNat ++ "," ++ quoteCString (atom txt) ++
                 (if (exprlistToList args).isEmpty then "" else ", " ++
                   renderExprListFuel fuel atom pointer args) ++ ")"
           | .Ebuiltin (.EF_builtin name _) _ args _ => name ++ "(" ++
@@ -340,8 +347,8 @@ def extendedAsm (atom : Ident → String)
     (fun e => "\"r\"(" ++ renderExpr atom pointer 0 e ++ ")")
   let argsText := if argList.isEmpty then "" else " " ++ String.intercalate ", " argList
   let clobberText := if clobbers.isEmpty then ""
-    else " : " ++ String.intercalate ", " (clobbers.map quote)
-  "asm volatile (" ++ quote text ++ " :" ++ resultText ++
+    else " : " ++ String.intercalate ", " (clobbers.map quoteCString)
+  "asm volatile (" ++ quoteCString text ++ " :" ++ resultText ++
     " :" ++ argsText ++ clobberText ++ ")"
 
 def print_expr (atom : Ident → String) (e : expr) : String :=
@@ -498,6 +505,12 @@ private def stringOfInit : List InitData → Option String
 def string_of_init (xs : List InitData) : Option String :=
   stringOfInit xs
 
+/-- Render the payload of a C string initializer.  The source-level literal
+    supplies one terminating NUL, so one final byte-zero initializer is
+    removed before escaping. -/
+def string_literal_of_init (xs : List InitData) : Option String :=
+  stringOfInit (chopLastNul xs)
+
 private def printInit (atom : Ident → String) : InitData → String
   | .Init_int8 n => PrintAsmaux.coqint n
   | .Init_int16 n => PrintAsmaux.coqint n
@@ -532,7 +545,7 @@ private def printGlobvar (config : PrintConfig) (id : Ident) (v : Globvar Ctypes
         | _, xs =>
             match config.atom_literal id with
             | .String_literal =>
-                match stringOfInit (chopLastNul xs) with
+                match string_literal_of_init xs with
                 | some text => quoteLiteralPayload text
                 | none => printCompositeInit config.atom xs
             | .No_literal => printCompositeInit config.atom xs
@@ -602,8 +615,18 @@ def print_if (destination : Option String) (prog : Csyntax.program) :
 
 /-! Focused parity guards for source-sensitive rendering. -/
 
-#guard quote "line\n\"quoted\"\\tail\x01" =
+#guard quoteCString "line\n\"quoted\"\\tail\x01" =
   "\"line\\n\\\"quoted\\\"\\\\tail\\001\""
+
+private def unaryGuardId : Ident := Pos.ofNat 31
+private def unaryGuardExpr : expr :=
+  .Eunop .Oneg (.Eunop .Oneg (.Evar unaryGuardId type_int32s) type_int32s) type_int32s
+
+#guard print_expr (fun _ => "x") unaryGuardExpr = "- -x"
+
+#guard extendedAsm (fun _ => "x") (fun _ => "") "line\n\"q\"\\tail"
+    none .Enil ["cc\n\"x\""] =
+  "asm volatile (\"line\\n\\\"q\\\"\\\\tail\" : : : \"cc\\n\\\"x\\\"\")"
 
 #guard printCompositeInit (fun _ => "unused")
     [.Init_int8 I32.one, .Init_space 3, .Init_int16 (I32.repr 2)] =

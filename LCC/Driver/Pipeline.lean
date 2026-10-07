@@ -35,6 +35,7 @@ import LCC.Backend.Selectionaux
 import LCC.Backend.Inliningaux
 import LCC.Backend.Linearizeaux
 import LCC.Backend.Regalloc
+import LCC.Backend.RegallocProfile
 import LCC.Driver.Driver
 import LCC.X86.Asmexpand
 import LCC.Backend.PrintAsm
@@ -201,7 +202,8 @@ def withExpanderAtoms (atoms : Atoms.Table) : Atoms.Table :=
 /-- Run CompCert's verified C-to-Asm passes once while retaining every typed
     extraction-printer hook reached before success or failure. -/
 def compile_csyntaxTrace (p : Csyntax.program) (atoms : Atoms.Table)
-    (opts : Options := {}) (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms) :
+    (opts : Options := {}) (declAtom : LCC.C2C.AtomTable := LCC.C2C.emptyAtoms)
+    (allocatorConfig : IRC.Config := IRC.defaultConfig) :
     CompilerTrace.Run Asm.program :=
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SimplExpr.FreshIdentOracle := freshIdentOracle atoms
@@ -214,12 +216,14 @@ def compile_csyntaxTrace (p : Csyntax.program) (atoms : Atoms.Table)
   letI : Inlining.InliningOracle :=
     Inliningaux.mkInliningOracle { flags := opts.flags, atoms := declAtom }
   letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
+  letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config allocatorConfig⟩
   CompilerTrace.transf_c_program p
 
 /-- Effectful timing counterpart using the same per-unit compiler oracles. -/
 def compile_csyntaxProfile (profile : CompilerProfile.Config)
     (program : Csyntax.program) (atoms : Atoms.Table) (opts : Options)
-    (declAtom : LCC.C2C.AtomTable) : IO (CompilerTrace.Run Asm.program) :=
+    (declAtom : LCC.C2C.AtomTable)
+    (allocatorConfig : IRC.Config := IRC.defaultConfig) : IO (CompilerTrace.Run Asm.program) :=
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SimplExpr.FreshIdentOracle := freshIdentOracle atoms
   letI : SelectOp.SymbolRelocationOracle := ⟨symbolIsRelocatable opts declAtom⟩
@@ -230,7 +234,12 @@ def compile_csyntaxProfile (profile : CompilerProfile.Config)
   letI : Inlining.InliningOracle :=
     Inliningaux.mkInliningOracle { flags := opts.flags, atoms := declAtom }
   letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
-  CompilerProfile.transf_c_program profile program
+  letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config allocatorConfig⟩
+  let detailed :=
+    { profile with
+      allocationOracle := profile.allocationOracle.orElse (fun _ =>
+        some (fun name function => RegallocProfile.run profile name function allocatorConfig)) }
+  CompilerProfile.transf_c_program detailed program
 
 /-- Finish a traced verified compiler result with the unverified x86
     pseudo-instruction expander and assembly renderer. -/
@@ -250,7 +259,8 @@ def finish_csyntax (compiler : Res Asm.program) (atoms : Atoms.Table)
 
 /-- Consume the real frontend collector when finishing a debug compilation. -/
 def finish_translation (compiler : Res Asm.program)
-    (frontend : Cfrontend.C2C.State) (opts : Options) (cwd : String) :
+    (frontend : Cfrontend.C2C.State) (opts : Options) (cwd : String)
+    (sources : List (String × String) := []) :
     Except String String :=
   if !opts.flags.option_g then
     finish_csyntax compiler frontend.atoms opts frontend.decl_atom
@@ -265,7 +275,8 @@ def finish_translation (compiler : Res Asm.program)
         let printerAtoms := withExpanderAtoms frontend.atoms
         let base : Debug.PrintAsmAdapter.Config :=
           { asm := printerConfig printerAtoms opts frontend.decl_atom }
-        match Debug.Runtime.expandAndRender generation frontend printerAtoms base program with
+        match Debug.Runtime.expandAndRenderWithSources generation frontend printerAtoms base
+            sources program with
         | .ok assembly => .ok assembly
         | .error (.expansion messages) => .error (errmsgToString frontend.atoms messages)
         | .error (.generation message) => .error message
@@ -384,8 +395,7 @@ structure FrontEnd : Type where
     IO Driver.FrontendHook.Translation
 
 /-- `-dparse` / `-dc`: the two frontend dumps `Driver.compile_c_file` arms
-    with `set_dest`.  Backend typed dumps are written separately from the
-    single `CompilerTrace` run; `-dalloctrace` remains unsupported. -/
+    with `set_dest`. Backend and allocator dumps are written separately. -/
 def writeDumps (opts : Options) (sourcename : String)
     (cAst : LCC.C.program) (csyntax : Csyntax.program) (atoms : Atoms.Table)
     (declAtom : LCC.C2C.AtomTable) : IO Unit := do
@@ -525,18 +535,41 @@ def dumpFailureMessage (failure : CompilerTraceIO.Failure) : String :=
 private def removeFailedAssembly (output : String) : IO Unit := do
   if output != "-" then Driveraux.safe_remove ⟨output⟩
 
+private def loadDebugSources (frontend : Cfrontend.C2C.State) :
+    IO (List (String × String)) := do
+  let mut sources := []
+  for filename in Debug.Runtime.sourceFilesToLoad frontend do
+    try
+      sources := (filename, ← IO.FS.readFile ⟨filename⟩) :: sources
+    catch _ => pure ()
+  pure sources.reverse
+
 /-- `Driver.compile_c_file`: preprocessed source in, assembly file out. -/
 def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Unit := do
   let text ←
     if preprocessed == "-" then (← IO.getStdin).readToEnd
     else IO.FS.readFile ⟨preprocessed⟩
-  let translation ← s.frontEnd.parse s.options sourcename text
+  let translation ← (Timing.timeIO s.flags "C frontend"
+    (fun _ => s.frontEnd.parse s.options sourcename text) ()).run s.timers
   let program := translation.csyntax
   let atoms := translation.c2cState.atoms
   let declAtom := translation.c2cState.decl_atom
-  let trace ← if s.flags.option_timings || s.profilePasses then
-      compile_csyntaxProfile s.profileConfig program atoms s.options declAtom
-    else pure (compile_csyntaxTrace program atoms s.options declAtom)
+  let allocatorConfig : IRC.Config :=
+    { reserved_registers := translation.c2cState.pragmaMetadata.reserved_registers }
+  let trace ← if s.flags.option_dalloctrace then do
+      let destination := Driveraux.output_filename s.flags false sourcename ".alloctrace"
+      IO.FS.withFile ⟨destination⟩ .write fun handle => do
+        let profile := { s.profileConfig with allocationOracle := some (fun _ function => do
+          let allocated ← IO.lazyPure fun _ =>
+            Regalloc.regalloc_with_trace function true allocatorConfig
+          if let some output := allocated.trace then
+            handle.putStr output
+            handle.flush
+          pure allocated.result) }
+        compile_csyntaxProfile profile program atoms s.options declAtom allocatorConfig
+    else if s.flags.option_timings || s.profilePasses then
+      compile_csyntaxProfile s.profileConfig program atoms s.options declAtom allocatorConfig
+    else pure (compile_csyntaxTrace program atoms s.options declAtom allocatorConfig)
   let traced ← CompilerTraceIO.writeRun
     (compilerTraceConfig s.options sourcename atoms declAtom) trace
   match traced.dumps with
@@ -550,7 +583,11 @@ def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Un
         s!"{sourcename}: {dumpFailureMessage failure}{compilerFailure}")
   | .ok _ =>
       let cwd := (← IO.currentDir).toString
-      match finish_translation traced.compiler translation.c2cState s.options cwd with
+      let sources ← loadDebugSources translation.c2cState
+      let rendered ← (Timing.timeIO s.flags "Assembly emission"
+        (fun _ => IO.lazyPure fun _ =>
+          finish_translation traced.compiler translation.c2cState s.options cwd sources) ()).run s.timers
+      match rendered with
       | .error message => do
           removeFailedAssembly output
           throw (IO.userError s!"{sourcename}: {message}")
@@ -607,11 +644,12 @@ def runPlan (state : Driver.State) (plan : CompilationPlan)
   let profilePasses := (← IO.getEnv "LCC_PROFILE_PASSES") == some "1"
   let session : Session := { temporaries, timers, profilePasses, frontEnd, state, config, argv }
   try
-    for action in plan.actions do
-      match ← runAction session action with
-      | some status => return status
-      | none => pure ()
-    pure 0
+    (Timing.timeIO session.flags "Total compilation time" (fun _ => do
+      for action in plan.actions do
+        match ← runAction session action with
+        | some status => return status
+        | none => pure ()
+      pure 0) ()).run timers
   finally
     try session.cleanup
     finally (Timing.print_timers session.flags).run timers

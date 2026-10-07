@@ -131,6 +131,16 @@ def gnuTarget (state : DebugInformation.State) (target : Dwarfgen.Target) :
       (gnuFileNumber state.all_files file).map fun number =>
         .Gnu_file_loc number line }
 
+/-- Source files whose contents an IO caller may preload for `-S`/`-dasm`
+    source comments. Missing files can be omitted from the resulting bindings;
+    `.file`, `.loc`, and DWARF metadata remain independent of source copying. -/
+def sourceFilesToLoad (frontend : Cfrontend.C2C.State) : List String :=
+  if frontend.flags.option_g &&
+      (frontend.flags.option_S || frontend.flags.option_dasm) then
+    DebugInformationAdapter.sourceFileNames frontend.debugState
+  else
+    []
+
 /-- Inputs that cannot be recovered from the C2C collector or assembly
     printer.  They remain explicit rather than being filled with target
     guesses. -/
@@ -170,20 +180,27 @@ def generationConfig (flags : Clflags) (config : Configuration.Config)
         string_entry := DwarfTypes.string_const.Simple_string } }
 
 /-- Emit an already-expanded assembly program from its post-expansion
-    collector.  GNU file locations are bound here; Diab consumes only the
-    real target-epilogue tables already present in `state`. -/
-def renderExpandedProgram (generation : GenerationConfig)
+    collector, with optional source contents for assembly comments. GNU file
+    locations are bound here; Diab consumes only the real target-epilogue
+    tables already present in `state`. -/
+def renderExpandedProgramWithSources (generation : GenerationConfig)
     (assembly : PrintAsmAdapter.Config) (state : DebugInformation.State)
-    (program : Asm.program) : Except String String :=
+    (sources : List (String × String)) (program : Asm.program) : Except String String :=
   match generation.implementation with
-  | .none => .ok (PrintAsm.renderProgram assembly.asm program)
+  | .none => .ok (PrintAsm.renderProgramWithSources assembly.asm sources program)
   | .gnu =>
-      DebugToAsm.renderGnuProgram assembly generation.dwarf
+      DebugToAsm.renderGnuProgramWithSources assembly generation.dwarf
         (gnuTarget state generation.target) state (naming assembly)
-        (textSection assembly) program
+        (textSection assembly) sources program
   | .diab =>
       DebugToAsm.renderDiabProgram assembly generation.dwarf generation.target
         state (naming assembly) (textSection assembly) program
+
+/-- Emit an already-expanded program without source-copy contents. -/
+def renderExpandedProgram (generation : GenerationConfig)
+    (assembly : PrintAsmAdapter.Config) (state : DebugInformation.State)
+    (program : Asm.program) : Except String String :=
+  renderExpandedProgramWithSources generation assembly state [] program
 
 /-- Failures from the two independent runtime phases. -/
 inductive Error : Type where
@@ -193,19 +210,26 @@ inductive Error : Type where
 /-- Carry the retained C2C collector through debug-aware x86 expansion and
     then generate and print debug assembly from the resulting real scope,
     live-range, stack-location, symbol, function-range, and label events. -/
-def expandAndRender [CompilerOptions] [Asmexpandaux.InternStringOracle]
+def expandAndRenderWithSources [CompilerOptions] [Asmexpandaux.InternStringOracle]
     (generation : GenerationConfig) (frontend : Cfrontend.C2C.State)
     (printerAtoms : Atoms.Table) (base : PrintAsmAdapter.Config)
-    (program : Asm.program) : Except Error String :=
+    (sources : List (String × String)) (program : Asm.program) : Except Error String :=
   match Asmexpand.expand_programWithDebug program frontend.debugState
       frontend.debugImplementation with
   | .error messages => .error (.expansion messages)
   | .ok expanded =>
-      match renderExpandedProgram generation
+      match renderExpandedProgramWithSources generation
           (assemblyConfig frontend printerAtoms base)
-          expanded.debugState expanded.program with
+          expanded.debugState sources expanded.program with
       | .error message => .error (.generation message)
       | .ok output => .ok output
+
+/-- Expand and render without source-copy contents. -/
+def expandAndRender [CompilerOptions] [Asmexpandaux.InternStringOracle]
+    (generation : GenerationConfig) (frontend : Cfrontend.C2C.State)
+    (printerAtoms : Atoms.Table) (base : PrintAsmAdapter.Config)
+    (program : Asm.program) : Except Error String :=
+  expandAndRenderWithSources generation frontend printerAtoms base [] program
 
 private def guardAtomTable : Ident × Atoms.Table :=
   Atoms.intern_string {} "runtime_entry"
@@ -231,6 +255,25 @@ private def guardFrontend : Cfrontend.C2C.State :=
 
 #guard gnuFileNumber ["a.c", "main.c", "z.c"] "main.c" == some 2
 #guard gnuFileNumber ["a.c", "main.c", "z.c"] "missing.c" == none
+
+#guard
+  sourceFilesToLoad
+    { flags := { option_g := true, option_S := true }
+      debugState :=
+        { DebugInformation.initial_state with all_files := ["a.c", "b.c"] } } ==
+    ["a.c", "b.c"]
+
+#guard
+  sourceFilesToLoad
+    { flags := { option_g := true }
+      debugState :=
+        { DebugInformation.initial_state with all_files := ["a.c", "b.c"] } } == []
+
+#guard
+  sourceFilesToLoad
+    { flags := { option_S := true }
+      debugState :=
+        { DebugInformation.initial_state with all_files := ["a.c", "b.c"] } } == []
 
 end Runtime
 end Debug

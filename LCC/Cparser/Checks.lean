@@ -5,8 +5,9 @@
   The OCaml implementation reports diagnostics through global state and uses
   the initial typing environment held by Env.Init.  This port makes both
   inputs explicit: warnings run in Diagnostics.Diag, and CheckConfig carries
-  the initial Env.t plus the branchless-codegen flag.  The checks themselves
-  remain structural and preserve the source traversal order.
+  the initial Env.t, immutable custom-attribute registry, and branchless-
+  codegen flag.  The checks themselves remain structural and preserve the
+  source traversal order.
 -/
 import LCC.Cparser.C
 import LCC.Cparser.Env
@@ -172,6 +173,9 @@ private def iterInitM : Nat → (exp → Diagnostics.Diag Unit) →
 structure CheckConfig where
   /-- The environment corresponding to `Env.Init.initial ()` in OCaml. -/
   initialEnv : Env.t := Env.empty
+  /-- Immutable counterpart of the custom attribute table initialized by
+      upstream `Frontend.init`. -/
+  attributeRegistry : attribute_registry := frontend_attribute_registry
   /-- OCaml `Clflags.option_Obranchless`. -/
   option_Obranchless : Bool := false
 deriving Inhabited
@@ -227,48 +231,73 @@ private def traverseProgram (cfg : CheckConfig) (p : program)
 
 /-! ## Unknown attributes -/
 
-private def unknownAttrs (loc : location) (attrs : attributes) : Diagnostics.Diag Unit := do
+private def unknownAttrs (registry : attribute_registry) (loc : location)
+    (attrs : attributes) : Diagnostics.Diag Unit := do
   for attr in attrs do
-    if class_of_attribute attr == .Attr_unknown then
+    if class_of_attribute_in registry attr == .Attr_unknown then
       warning loc .Unknown_attribute
         s!"unknown attribute '{name_of_attribute attr}' ignored"
 
-private def unknownAttrsTyp (env : Env.t) (loc : location) (ty : typ) : Diagnostics.Diag Unit :=
-  unknownAttrs loc (attributes_of_type env ty)
+private def unknownAttrsTyp (registry : attribute_registry) (env : Env.t)
+    (loc : location) (ty : typ) : Diagnostics.Diag Unit :=
+  unknownAttrs registry loc (attributes_of_type env ty)
 
-private def unknownAttrsDecl (env : Env.t) (loc : location) (d : decl) : Diagnostics.Diag Unit :=
-  unknownAttrsTyp env loc d.ty
+private def unknownAttrsDecl (registry : attribute_registry) (env : Env.t)
+    (loc : location) (d : decl) : Diagnostics.Diag Unit :=
+  unknownAttrsTyp registry env loc d.ty
 
-private def unknownAttrsStmt (env : Env.t) (s : stmt) : Diagnostics.Diag Unit :=
+private def unknownAttrsStmt (registry : attribute_registry) (env : Env.t)
+    (s : stmt) : Diagnostics.Diag Unit :=
   iterStmtM 10000
-    (fun loc e => unknownAttrsTyp env loc e.etyp)
-    (fun loc d => unknownAttrsDecl env loc d) s
+    (fun loc e => unknownAttrsTyp registry env loc e.etyp)
+    (fun loc d => unknownAttrsDecl registry env loc d) s
 
 def unknown_attrs_program (p : program) (cfg : CheckConfig := {}) : Diagnostics.Diag Unit := do
+  let registry := cfg.attributeRegistry
   let onDecl := fun (env : Env.t) (loc : location) (d : decl) =>
-    unknownAttrsDecl env loc d
+    unknownAttrsDecl registry env loc d
   let onFundef := fun (env : Env.t) (loc : location) (f : fundef) => do
     for (_, ty) in f.fd_params do
-      unknownAttrsTyp env loc ty
-    unknownAttrs loc f.fd_attrib
-    unknownAttrsStmt env f.fd_body
+      unknownAttrsTyp registry env loc ty
+    unknownAttrs registry loc f.fd_attrib
+    unknownAttrsStmt registry env f.fd_body
     for d in f.fd_locals do
-      unknownAttrsDecl env loc d
+      unknownAttrsDecl registry env loc d
   let onCompositeDecl := fun (_env : Env.t) (loc : location)
       (_su : struct_or_union) (_id : ident) (attrs : attributes) =>
-    unknownAttrs loc attrs
+    unknownAttrs registry loc attrs
   let onCompositeDef := fun (env : Env.t) (loc : location)
       (_su : struct_or_union) (_id : ident) (attrs : attributes) (fields : List field) => do
-    unknownAttrs loc attrs
+    unknownAttrs registry loc attrs
     for fld in fields do
-      unknownAttrsTyp env loc fld.fld_typ
+      unknownAttrsTyp registry env loc fld.fld_typ
   let onTypedef := fun (env : Env.t) (loc : location)
-      (_id : ident) (ty : typ) => unknownAttrsTyp env loc ty
+      (_id : ident) (ty : typ) => unknownAttrsTyp registry env loc ty
   let onEnum := fun (_env : Env.t) (loc : location)
       (_id : ident) (attrs : attributes) (_members : List enumerator) =>
-    unknownAttrs loc attrs
+    unknownAttrs registry loc attrs
   traverseProgram cfg p onDecl onFundef onCompositeDecl onCompositeDef
     onTypedef onEnum (fun _ _ _ => pure ())
+
+private def unknownAttrsRegistryGuard : Option (Nat × List String) :=
+  let registered : attribute' := .Attr "wave134_registered" []
+  let unknown : attribute' := .Attr "wave134_unknown" []
+  let registry :=
+    declare_attribute frontend_attribute_registry "wave134_registered" .Attr_object
+  let declaration : globdecl :=
+    { gdesc := .Gdecl
+        (.mk .Storage_default { name := "guard", stamp := 134 }
+          (.TInt .IInt [registered, unknown]) none)
+      gloc := ("checks-attributes.c", 7) }
+  match Diagnostics.Diag.run
+      (unknown_attrs_program [declaration] { attributeRegistry := registry }) with
+  | .error _ => none
+  | .ok (_, state) =>
+      some (state.num_warnings, state.messages.toList.map (·.text))
+
+-- A per-run declaration suppresses only its own unknown-attribute warning.
+#guard unknownAttrsRegistryGuard ==
+  some (1, ["unknown attribute 'wave134_unknown' ignored"])
 
 /-! ## Unused variables and parameters -/
 

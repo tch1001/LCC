@@ -267,6 +267,7 @@ import LCC.Debug.PrintAsmAdapter
 import LCC.Debug.DebugToAsm
 import LCC.Backend.Inliningaux
 import LCC.Backend.Regalloc
+import LCC.Backend.RegallocProfile
 import LCC.Backend.Machregsnames
 import LCC.Backend.Fileinfo
 import LCC.Backend.AisAnnot

@@ -60,10 +60,18 @@ def renderProgramWithDebug (cfg : Config) (program : Asm.program)
 
 /-- Render GNU debug output while preserving the collector's `.file`
     enumeration at the target epilogue boundary. -/
-def renderProgramWithDebugFiles (cfg : Config) (files : List String)
+def renderProgramWithDebugFilesAndSources (cfg : Config) (files : List String)
+    (sources : List (String × String))
     (program : Asm.program) (entries : Option DwarfTypes.debug_entries) : String :=
   let hook := entries.map (debugHook cfg)
-  PrintAsm.renderProgramWithFiles cfg.asm files hook program
+  let (_, state) := PrintAsm.print_program_with_files files hook program
+    { cfg := cfg.asm, source_files := sources }
+  state.buf
+
+/-- Render GNU debug output without preloaded source-copy contents. -/
+def renderProgramWithDebugFiles (cfg : Config) (files : List String)
+    (program : Asm.program) (entries : Option DwarfTypes.debug_entries) : String :=
+  renderProgramWithDebugFilesAndSources cfg files [] program entries
 
 /-- Effectful form exposing the actual hook connection to callers that need to
     compose additional assembly output before taking the final buffer. -/
@@ -72,9 +80,16 @@ def printProgramWithDebug (cfg : Config) (program : Asm.program)
   PrintAsm.print_program_with (entries.map (debugHook cfg)) program
 
 /-- Effectful GNU-debug form with explicit source-file enumeration. -/
+def printProgramWithDebugFilesAndSources (cfg : Config) (files : List String)
+    (sources : List (String × String))
+    (program : Asm.program) (entries : Option DwarfTypes.debug_entries) : PrintAsmaux.PM Unit := do
+  modify fun state => { state with source_files := sources }
+  PrintAsm.print_program_with_files files (entries.map (debugHook cfg)) program
+
+/-- Effectful GNU-debug form without preloaded source-copy contents. -/
 def printProgramWithDebugFiles (cfg : Config) (files : List String)
     (program : Asm.program) (entries : Option DwarfTypes.debug_entries) : PrintAsmaux.PM Unit :=
-  PrintAsm.print_program_with_files files (entries.map (debugHook cfg)) program
+  printProgramWithDebugFilesAndSources cfg files [] program entries
 
 #guard (target {}).pointerSize == 8
 
@@ -100,6 +115,24 @@ def printProgramWithDebugFiles (cfg : Config) (files : List String)
   cygwin.label 17 == "L17" &&
     cygwin.sectionName (.Section_debug_info none) == ".section\t.debug_info,\"dr\"" &&
     cygwin.symbol Pos.xH == "entry" && cygwin.comment == "#"
+
+private def sourceCopyProgram : Asm.program :=
+  { prog_defs :=
+      [(Pos.xH, .Gfun (.Internal { fn_sig := signature_main, fn_code := [] }))]
+    prog_public := [Pos.xH]
+    prog_main := Pos.xH }
+
+#guard
+  let cfg : Config :=
+    { asm :=
+        { atomTable := fun _ => "f"
+          atom_location := fun _ => some ("short.c", 2)
+          option_g := true
+          option_S := true } }
+  (renderProgramWithDebugFilesAndSources cfg ["short.c"]
+    [("short.c", "int f(void) {\n  return 0;\n}\n")]
+    sourceCopyProgram none).contains
+      "f:\n\t.file\t1 \"short.c\"\n\t.loc\t1 2\n#  return 0;\n\t.cfi_startproc\n"
 
 end PrintAsmAdapter
 end Debug

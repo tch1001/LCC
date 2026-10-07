@@ -20,6 +20,9 @@ program is an acceptable behavior of the C source.
 
 Wave134 (2026-10-08) is in progress with nineteen explicitly GPT-5.6 Sol
 workers. The release target remains x86-64 Linux with the standard ABI.
+The integrated build passes 2,135 jobs; all 84 corpus programs and twelve
+additional upstream regressions/benchmarks match reference behavior. The VM
+compile timeout is fixed: normal compilation takes about 0.6 seconds.
 Production readiness is not yet established; the new acceptance matrix is
 in `docs/production-readiness.md`. Current integration work and validation
 boundaries are recorded in `docs/progress/Wave134-Integration.md`.

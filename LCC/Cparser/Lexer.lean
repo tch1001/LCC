@@ -115,27 +115,6 @@ structure Config where
   ignoreExtension : Bool := true
 deriving Repr
 
-/-- A lexer error.  OCaml: `Diagnostics.fatal_error (file, line) msg` /
-    `Diagnostics.error (file, line) msg`. -/
-structure LexError where
-  loc : loc
-  msg : String
-deriving Repr, DecidableEq
-
-instance : ToString LexError :=
-  ⟨fun e => s!"{e.loc.filename}:{e.loc.lineno}: error: {e.msg}"⟩
-
-/-- A lexer warning (OCaml: `Diagnostics.warning (file, line) kind msg`);
-    `kind` is the `Diagnostics.warning_type` constructor name. -/
-structure Warning where
-  loc : loc
-  kind : String
-  msg : String
-deriving Repr, DecidableEq
-
-instance : ToString Warning :=
-  ⟨fun w => s!"{w.loc.filename}:{w.loc.lineno}: warning: {w.msg} [-W{w.kind}]"⟩
-
 /-- Lean counterpart of the `Lexing.position` fields retained by CompCert's
     two-token diagnostic buffer.  Offsets are absolute UTF-8 byte offsets. -/
 structure SourcePosition where
@@ -154,6 +133,34 @@ structure TokenSpan where
   stop : SourcePosition
 deriving Repr, DecidableEq
 
+/-- A lexer error.  OCaml: `Diagnostics.fatal_error (file, line) msg` /
+    `Diagnostics.error (file, line) msg`.  The position and span are populated
+    by the opt-in located path; the legacy `run` path leaves them absent. -/
+structure LexError where
+  loc : loc
+  msg : String
+  position : Option SourcePosition := none
+  span : Option TokenSpan := none
+deriving Repr, DecidableEq
+
+instance : ToString LexError :=
+  ⟨fun e =>
+    match e.position with
+    | some position =>
+        s!"{position.filename}:{position.line}:{position.column}: error: {e.msg}"
+    | none => s!"{e.loc.filename}:{e.loc.lineno}: error: {e.msg}"⟩
+
+/-- A lexer warning (OCaml: `Diagnostics.warning (file, line) kind msg`);
+    `kind` is the `Diagnostics.warning_type` constructor name. -/
+structure Warning where
+  loc : loc
+  kind : String
+  msg : String
+deriving Repr, DecidableEq
+
+instance : ToString Warning :=
+  ⟨fun w => s!"{w.loc.filename}:{w.loc.lineno}: warning: {w.msg} [-W{w.kind}]"⟩
+
 /-- Existing public pre-token payload paired with its source span. -/
 structure LocatedPreToken where
   token : PreToken
@@ -169,8 +176,19 @@ structure St where
   warnings : List Warning := []
 deriving Repr
 
-/-- The lexing monad: state `St`, failing with a `LexError`. -/
-abbrev M (α : Type) := StateT St (Except LexError) α
+private structure ErrorHint where
+  startLoc : Option loc := none
+  startRemainingBytes : Nat := 0
+  stopRemainingBytes : Nat
+
+private structure ScanError where
+  error : LexError
+  hint : Option ErrorHint := none
+
+/-- The lexing monad: state `St`, failing with an internal error that can carry
+    suffix-based byte offsets.  Public entry points erase those hints unless
+    the caller explicitly requests locations. -/
+abbrev M (α : Type) := StateT St (Except ScanError) α
 
 /-- OCaml `currentLoc`: the location of the token being produced.  ocamllex
     takes it from `lexeme_start_p`; since every rule starts a new lexeme
@@ -180,7 +198,7 @@ def currentLoc (st : St) : loc := { filename := st.filename, lineno := st.lineno
 /-- OCaml `fatal_error lb fmt`: abort lexing. -/
 def fatalError (msg : String) : M α := do
   let st ← get
-  throw { loc := currentLoc st, msg }
+  throw { error := { loc := currentLoc st, msg } }
 
 /-- OCaml `error lb fmt`.  Deviation: in CompCert `Diagnostics.error`
     records the error and lexing continues (compilation fails later); here
@@ -220,6 +238,44 @@ def isIdentChar (c : Char) : Bool := isIdentNondigit c || c.isDigit
     `'\011'`/`'\012'` are *decimal* escapes: VT and FF). -/
 def isWs (c : Char) : Bool :=
   c == ' ' || c == '\t' || c == '\x0b' || c == '\x0c' || c == '\r'
+
+def utf8ByteLength (c : Char) : Nat :=
+  if c.toNat ≤ 0x7F then 1
+  else if c.toNat ≤ 0x7FF then 2
+  else if c.toNat ≤ 0xFFFF then 3
+  else 4
+
+def utf8ByteLengthList (cs : List Char) : Nat :=
+  cs.foldl (fun length c => length + utf8ByteLength c) 0
+
+private def errorAtStop (msg : String) (stop : List Char) : M α := do
+  let st ← get
+  throw
+    { error := { loc := currentLoc st, msg }
+      hint := some { stopRemainingBytes := utf8ByteLengthList stop } }
+
+private def errorAtRange (msg : String) (start stop : List Char) : M α := do
+  let st ← get
+  throw
+    { error := { loc := currentLoc st, msg }
+      hint := some
+        { startLoc := some (currentLoc st)
+          startRemainingBytes := utf8ByteLengthList start
+          stopRemainingBytes := utf8ByteLengthList stop } }
+
+private def withErrorStart (start : List Char) (action : M α) : M α :=
+  fun st =>
+    match action st with
+    | .ok result => .ok result
+    | .error failure =>
+        match failure.hint with
+        | some hint =>
+            let hint := if hint.startLoc.isSome then hint else
+              { hint with
+                startLoc := some (currentLoc st)
+                startRemainingBytes := utf8ByteLengthList start }
+            .error { failure with hint := some hint }
+        | none => .error failure
 
 /-- Value of a digit in base ≤ 16. -/
 def digitVal (c : Char) : Nat :=
@@ -381,13 +437,15 @@ def checkUtf8 (min x : Nat) : M Chr := do
     warning "Invalid_UTF8" s!"Overlong UTF-8 encoding for Unicode value U+{hexUpper x}"
   pure (.Chr x)
 
+def validUniversalCharacter (x : Nat) : Bool :=
+  !(x > 0x10FFFF
+    || (x ≥ 0xD800 && x ≤ 0xDFFF)
+    || (x < 0xA0 && x != 0x24 && x != 0x40 && x != 0x60))
+
 /-- OCaml `check_universal_character lexbuf x`. -/
 def checkUniversalCharacter (x : Nat) : M Chr :=
-  if x > 0x10FFFF
-     || (x ≥ 0xD800 && x ≤ 0xDFFF)
-     || (x < 0xA0 && x != 0x24 && x != 0x40 && x != 0x60)
-  then error s!"Wrong universal character name U+{hexUpper x}"
-  else pure (.Chr x)
+  if validUniversalCharacter x then pure (.Chr x)
+  else error s!"Wrong universal character name U+{hexUpper x}"
 
 /-- OCaml `add_char_utf8 x accu`: push the UTF-8 encoding of `x` onto the
     (reversed) accumulator. -/
@@ -450,21 +508,27 @@ def char (cs : List Char) : M (Chr × List Char) :=
   | '\\' :: 'u' :: rest =>
     -- universal_character_name: "\\u" hex_quad
     let (h, r) := takeUpTo 4 isHexDigit rest
-    if h.length = 4 then do pure (← checkUniversalCharacter (natOfDigits 16 h), r)
-    else error "incomplete universal character name"
+    if h.length = 4 then
+      let value := natOfDigits 16 h
+      if validUniversalCharacter value then pure (.Chr value, r)
+      else errorAtRange s!"Wrong universal character name U+{hexUpper value}" cs r
+    else errorAtRange "incomplete universal character name" cs rest
   | '\\' :: 'U' :: rest =>
     -- universal_character_name: "\\U" hex_quad hex_quad
     let (h, r) := takeUpTo 8 isHexDigit rest
-    if h.length = 8 then do pure (← checkUniversalCharacter (natOfDigits 16 h), r)
-    else error "incomplete universal character name"
+    if h.length = 8 then
+      let value := natOfDigits 16 h
+      if validUniversalCharacter value then pure (.Chr value, r)
+      else errorAtRange s!"Wrong universal character name U+{hexUpper value}" cs r
+    else errorAtRange "incomplete universal character name" cs rest
   | '\\' :: 'x' :: rest =>
     -- hexadecimal_escape_sequence: "\\x" hexadecimal_digit+
     let (h, r) := rest.span isHexDigit
-    if h.isEmpty then error "incorrect escape sequence '\\x'"
+    if h.isEmpty then errorAtRange "incorrect escape sequence '\\x'" cs rest
     else
       let v := natOfDigits 16 h
       -- `Int64.of_string` fails beyond 64 bits
-      if v ≥ 2 ^ 64 then error "overflow in hexadecimal escape sequence"
+      if v ≥ 2 ^ 64 then errorAtRange "overflow in hexadecimal escape sequence" cs r
       else pure (.Esc v, r)
   | '\\' :: c :: rest =>
     if isOctalDigit c then
@@ -474,7 +538,7 @@ def char (cs : List Char) : M (Chr × List Char) :=
     else if isSimpleEscape c then
       pure (.Esc (convertEscape c), rest)
     else
-      error s!"incorrect escape sequence '\\{c}'"
+      errorAtRange s!"incorrect escape sequence '\\{c}'" cs rest
   | c :: rest =>
     -- A lone trailing `\` falls in this case too (as in ocamllex, where
     -- `['\x00'-'\x7F']` matches the backslash byte); the caller then
@@ -494,7 +558,7 @@ def charLiteral (cfg : Config) (accu : List char_code) : Nat → List Char → M
   | fuel + 1, cs =>
     match cs with
     | '\'' :: rest => pure (accu.reverse, rest)
-    | '\n' :: _ | [] => fatalError "missing terminating \"'\" character"
+    | '\n' :: _ | [] => errorAtStop "missing terminating \"'\" character" cs
     | _ => do
       let (c, rest) ← char cs
       charLiteral cfg (addChar cfg .EncU32 c accu) fuel rest
@@ -507,7 +571,7 @@ def stringLiteral (cfg : Config) (enc : encoding) (accu : List char_code) :
   | fuel + 1, cs =>
     match cs with
     | '"' :: rest => pure (accu.reverse, rest)
-    | '\n' :: _ | [] => fatalError "missing terminating '\"' character"
+    | '\n' :: _ | [] => errorAtStop "missing terminating '\"' character" cs
     | _ => do
       let (c, rest) ← char cs
       stringLiteral cfg enc (addChar cfg enc c accu) fuel rest
@@ -723,7 +787,7 @@ where
     newlines.  Deviation: "unterminated comment" is an `error` in CompCert
     (lexing continues to `EOF`); here it aborts. -/
 def multilineComment : List Char → M (List Char)
-  | [] => error "unterminated comment"
+  | [] => errorAtStop "unterminated comment" []
   | '*' :: '/' :: rest => pure rest
   | '\n' :: rest => do newLine; multilineComment rest
   | _ :: rest => multilineComment rest
@@ -818,7 +882,8 @@ def initial (cfg : Config) (cs : List Char) : M Step := do
   match cs with
   | [] => pure (.emit (.tok (.EOF ())) [] false)
   | '\n' :: rest => do newLine; pure (.skip rest true)
-  | '/' :: '*' :: rest => do pure (.skip (← multilineComment rest) false)
+  | '/' :: '*' :: rest => do
+      pure (.skip (← withErrorStart cs (multilineComment rest)) false)
   | '/' :: '/' :: rest => do pure (.skip (← singlelineComment rest) true)
   | c :: rest =>
     if isWs c then pure (.skip (rest.dropWhile isWs) false)
@@ -830,10 +895,12 @@ def initial (cfg : Config) (cs : List Char) : M Step := do
       | none =>
         match literalPrefix cs with
         | some (enc, false, rest') => do
-          let (chars, rest'') ← charLiteral cfg [] (rest'.length + 1) rest'
+          let (chars, rest'') ←
+            withErrorStart cs (charLiteral cfg [] (rest'.length + 1) rest')
           pure (.emit (.tok (.CONSTANT (.CONST_CHAR enc chars, l))) rest'' false)
         | some (enc, true, rest') => do
-          let (chars, rest'') ← stringLiteral cfg enc [] (rest'.length + 1) rest'
+          let (chars, rest'') ←
+            withErrorStart cs (stringLiteral cfg enc [] (rest'.length + 1) rest')
           pure (.emit (.tok (.STRING_LITERAL ((enc, chars), l))) rest'' false)
         | none =>
           match punctuator cs with
@@ -912,15 +979,6 @@ def nextTokenLocated (cfg : Config) : Nat → Bool → List Char →
         pure (token, rest, nextLineBegin, cs, start.filename, start.lineno)
       | .skip rest nextLineBegin => nextTokenLocated cfg fuel nextLineBegin rest
 
-def utf8ByteLength (c : Char) : Nat :=
-  if c.toNat ≤ 0x7F then 1
-  else if c.toNat ≤ 0x7FF then 2
-  else if c.toNat ≤ 0xFFFF then 3
-  else 4
-
-def utf8ByteLengthList (cs : List Char) : Nat :=
-  cs.foldl (fun length c => length + utf8ByteLength c) 0
-
 def beginningOfLineAt (bytes : List UInt8) (byteOffset : Nat) : Nat :=
   ((bytes.take byteOffset).foldl
     (fun position byte =>
@@ -931,6 +989,18 @@ def beginningOfLineAt (bytes : List UInt8) (byteOffset : Nat) : Nat :=
 def sourcePositionAt (bytes : List UInt8) (filename : String) (line byteOffset : Nat) :
     SourcePosition :=
   { filename, line, beginningOfLine := beginningOfLineAt bytes byteOffset, byteOffset }
+
+private def locateScanError (bytes : List UInt8) (totalBytes : Nat)
+    (failure : ScanError) : LexError :=
+  match failure.hint with
+  | some { startLoc := some startLoc, startRemainingBytes, stopRemainingBytes } =>
+      let startOffset := totalBytes - startRemainingBytes
+      let stopOffset := totalBytes - stopRemainingBytes
+      let start := sourcePositionAt bytes startLoc.filename startLoc.lineno startOffset
+      let stop := sourcePositionAt bytes failure.error.loc.filename
+        failure.error.loc.lineno stopOffset
+      { failure.error with position := some stop, span := some { start, stop } }
+  | _ => failure.error
 
 /-- Located token loop.  Byte offsets are recovered from source suffixes, so
     multibyte characters affect columns exactly as in OCaml's byte-oriented
@@ -973,7 +1043,7 @@ def run (cfg : Config) (filename : String) (text : String) :
   let cs := text.toList
   match (tokenizeLoop cfg (cs.length + 1) true cs []).run { filename, lineno := 1 } with
   | .ok (toks, st) => .ok (toks, st.warnings.reverse)
-  | .error e => .error e
+  | .error failure => .error failure.error
 
 /-- Additive source-position-preserving entry point.  Its token projection and
     warnings are the same as `run`; existing token and public run APIs are
@@ -985,19 +1055,24 @@ def runLocated (cfg : Config) (filename : String) (text : String) :
   match (tokenizeLocatedLoop cfg bytes bytes.length (cs.length + 1) true cs []).run
       { filename, lineno := 1 } with
   | .ok (tokens, st) => .ok (tokens, st.warnings.reverse)
-  | .error e => .error e
+  | .error failure => .error (locateScanError bytes bytes.length failure)
 
 /-- Main entry point: the token sequence CompCert's `Lexer.mll` produces
     for the preprocessed C text `text` of file `filename` (default
     `Config`), ending with `EOF`.  Identifiers are `PreToken.name`;
     adjacent string literals are *not* merged (see
     `concatStringLiterals`).  Errors are rendered as
-    `file:line: error: msg` (`ToString LexError`); use `run` to get the
-    structured `LexError` and the warnings. -/
+    `file:line:column: error: msg` for failures with a precise located span,
+    falling back to `file:line: error: msg` otherwise.  Successful scans use
+    the lightweight `run` path; only failures are replayed through
+    `runLocated`. -/
 def tokenize (filename : String) (text : String) : Except String (List PreToken) :=
   match run {} filename text with
   | .ok (toks, _) => .ok toks
-  | .error e => .error (toString e)
+  | .error fallback =>
+      match runLocated {} filename text with
+      | .error located => .error (toString located)
+      | .ok _ => .error (toString fallback)
 
 /-! ## Strict ByteArray entry points
 
@@ -1119,7 +1194,10 @@ def runBytesLocated (cfg : Config) (filename : String) (bytes : ByteArray) :
 def tokenizeBytes (filename : String) (bytes : ByteArray) : Except String (List PreToken) :=
   match runBytes {} filename bytes with
   | .ok (toks, _) => .ok toks
-  | .error e => .error (toString e)
+  | .error fallback =>
+      match runBytesLocated {} filename bytes with
+      | .error located => .error (toString located)
+      | .ok _ => .error (toString fallback)
 
 /-! ## String literal concatenation (OCaml `tokens_stream`/`doConcat`)
 
@@ -1402,7 +1480,8 @@ private def locatedTokens (text : String) : Except LexError (List PreToken × Li
 -- The rendered error of `tokenize`.
 #guard tokenize "t" "08" =
   .error "t:1: error: invalid numerical constant '08' These characters form a preprocessor number, but not a constant"
-#guard tokenize "f.c" "# 5 \"g.h\"\n\"abc" = .error "g.h:5: error: missing terminating '\"' character"
+#guard tokenize "f.c" "# 5 \"g.h\"\n\"abc" =
+  .error "g.h:5:5: error: missing terminating '\"' character"
 
 -- Same length, earlier rule wins: `0x1e5` is an integer, `0e5` a float;
 -- `0x1p1` is only a hexadecimal float.
@@ -1449,6 +1528,56 @@ private def locatedTokens (text : String) : Except LexError (List PreToken × Li
 #guard locatedTokens "a /* x\n */\n#pragma once\n\"é\"" =
   run {} "t" "a /* x\n */\n#pragma once\n\"é\""
 
+-- Located failures retain CompCert's logical filename/line while columns and
+-- half-open spans use physical UTF-8 byte offsets.  An invalid escape covers
+-- only the two-byte escape, not its surrounding literal.
+#guard match runLocated {} "t" "# 7 \"mapped.c\"\n\"é\\q\"" with
+  | .error failure =>
+      failure.loc == { filename := "mapped.c", lineno := 7 } &&
+      failure.position == some
+        { filename := "mapped.c", line := 7, beginningOfLine := 15, byteOffset := 20 } &&
+      failure.span == some
+        { start := { filename := "mapped.c", line := 7, beginningOfLine := 15, byteOffset := 18 }
+          stop := { filename := "mapped.c", line := 7, beginningOfLine := 15, byteOffset := 20 } }
+  | _ => false
+
+-- ocamllex's incomplete-UCN rule consumes exactly `\u`; following hex digits
+-- remain outside that malformed escape.  The diagnostic span mirrors it.
+#guard match runLocated {} "t" "\"\\u12\"" with
+  | .error failure =>
+      failure.position.map (·.column) == some 4 &&
+      failure.span.map (fun span =>
+        (span.start.byteOffset, span.stop.byteOffset)) == some (1, 3)
+  | _ => false
+
+-- Missing literal terminators and unterminated comments cover the whole
+-- malformed construct.  A comment may end on a later remapped logical line.
+#guard match runLocated {} "t" "\"éx" with
+  | .error failure =>
+      failure.position.map (·.column) == some 5 &&
+      failure.span.map (fun span =>
+        (span.start.byteOffset, span.stop.byteOffset)) == some (0, 4)
+  | _ => false
+#guard match runLocated {} "t" "# 20 \"m.c\"\n/* α\nx" with
+  | .error failure =>
+      failure.loc == { filename := "m.c", lineno := 21 } &&
+      failure.position == some
+        { filename := "m.c", line := 21, beginningOfLine := 17, byteOffset := 18 } &&
+      failure.span == some
+        { start := { filename := "m.c", line := 20, beginningOfLine := 11, byteOffset := 11 }
+          stop := { filename := "m.c", line := 21, beginningOfLine := 17, byteOffset := 18 } }
+  | _ => false
+
+-- The public string API keeps the successful fast path and replays only a
+-- failure to render the precise located point used by the driver CLI.
+#guard tokenize "input.i"
+    "# 73 \"mapped.c\"\nchar *ok = \"é\"; char *bad = \"x\\q\";" =
+  .error "mapped.c:73:34: error: incorrect escape sequence '\\q'"
+#guard tokenize "input.i" "# 80 \"literal.c\"\nchar *s = \"é" =
+  .error "literal.c:80:14: error: missing terminating '\"' character"
+#guard tokenize "input.i" "# 90 \"comment.c\"\nint x; /* α\nstill open" =
+  .error "comment.c:91:11: error: unterminated comment"
+
 -- Diab configuration: `__extension__` is not ignored (it is an identifier).
 #guard (run { ignoreExtension := false } "t" "__extension__").map (·.1) =
   .ok [.name "__extension__" (L 1), T (.EOF ())]
@@ -1462,6 +1591,8 @@ private def locatedTokens (text : String) : Except LexError (List PreToken × Li
   | _ => false
 #guard tokenizeBytes "t" ([0x69, 0x6E, 0x74, 0x20, 0x78, 0x3B] : List UInt8).toByteArray =
   tokenize "t" "int x;"
+#guard tokenizeBytes "t" "\"é\\q\"".toUTF8 =
+  .error "t:1:6: error: incorrect escape sequence '\\q'"
 #guard runBytes {} "t" ([0xE2, 0x28, 0xA1] : List UInt8).toByteArray =
   .error { loc := L 1, msg := "malformed UTF-8 continuation byte at byte offset 1" }
 #guard runBytes {} "t" ([0xC0, 0x80] : List UInt8).toByteArray =

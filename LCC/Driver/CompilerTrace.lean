@@ -395,8 +395,8 @@ private def mixedLiteralGuardConfig : RenderConfig :=
       | some result =>
           result.filename == "mixed.light.c" &&
           result.contents ==
-            "unsigned char const ordinary[2] = {65, 0};\n" ++
-            "unsigned char const stringlit[2] = \"A\\000\";\n"
+            "unsigned char const ordinary[2] = { 65, 0, };\n" ++
+            "unsigned char const stringlit[2] = \"A\";\n"
 
 end CompilerTrace
 end LCC

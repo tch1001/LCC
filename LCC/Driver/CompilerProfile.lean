@@ -31,6 +31,7 @@ inductive PassEvent : Type where
 structure Config : Type where
   emit : PassEvent → IO Unit
   clockMs : IO Nat := IO.monoMsNow
+  allocationOracle : Option (Ident → RTL.Function → IO (Res LTL.Function)) := none
 
 /-- Print profiler progress to standard error and flush each line immediately.
     A timeout therefore leaves the name of the pass that was in progress. -/
@@ -134,8 +135,18 @@ private def allocationFunction (config : Config) [Allocation.RegallocOracle]
   let suffix := s!" (${name.toNat})"
   let environment ← allocationPhase config ("Allocation typing" ++ suffix)
     (fun _ => RTLtyping.type_function function)
-  let allocated ← allocationPhase config ("Allocation oracle" ++ suffix)
-    (fun _ => Allocation.regalloc function)
+  let allocated ← match config.allocationOracle with
+    | none =>
+        allocationPhase config ("Allocation oracle" ++ suffix)
+          (fun _ => Allocation.regalloc function)
+    | some oracle => do
+        config.emit (.started ("Allocation oracle" ++ suffix))
+        let start ← config.clockMs
+        let result ← oracle name function
+        complete config ("Allocation oracle" ++ suffix) start
+        match result with
+        | .ok allocated => pure allocated
+        | .error message => throw message
   let _ ← allocationPhase config ("Allocation validation" ++ suffix)
     (fun _ => Allocation.check_function function allocated environment)
   pure allocated

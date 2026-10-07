@@ -642,10 +642,13 @@ def charge_block (costs : Costs) (blk : block) : Costs :=
 
 end SpillCosts
 
+/-- The complete spill-cost table computed by `Regalloc.spill_costs`. -/
+def spill_cost_table (f : xfunction) : Costs :=
+  PTree.fold1 SpillCosts.charge_block f.fn_code (PTree.empty _)
+
 /-- `Regalloc.spill_costs`: the cost function pseudoreg → stats. -/
 def spill_costs (f : xfunction) : reg → IRC.var_stats :=
-  let costs := PTree.fold1 SpillCosts.charge_block f.fn_code (PTree.empty _)
-  SpillCosts.get_stats costs
+  SpillCosts.get_stats (spill_cost_table f)
 
 /-! ## Construction and coloring of the interference graph -/
 
@@ -789,10 +792,10 @@ def add_interfs_block : block → VSet → IRCM VSet
       add_interfs_instr instr live'
       return live_before instr live'
 
-/-- Configured form of `Regalloc.find_coloring`, carrying the explicit IRC
-    boundary for pragma-reserved machine registers. -/
-def find_coloring_with_config (config : IRC.Config) (f : xfunction)
-    (liveness : PMap.t VSet) : var → loc :=
+/-- Materialize the colored graph before creating its lookup closure. Returning
+    graph data prevents native uncurrying from repeating allocation per lookup. -/
+@[noinline] def coloring_graph_with_costs (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) (costs : Costs) : IRC.graph :=
   let build : IRCM (var → loc) := do
     for (pc, blk) in PTree.elements f.fn_code do
       let _ ← add_interfs_block blk (PMap.get pc liveness)
@@ -800,7 +803,24 @@ def find_coloring_with_config (config : IRC.Config) (f : xfunction)
       (transfer_live f f.fn_entrypoint (PMap.get f.fn_entrypoint liveness))
       destroyed_at_function_entry
     IRC.coloring
-  Id.run (build.run' (IRC.initWithConfig config (spill_costs f)))
+  (Id.run (build.run (IRC.initWithConfig config (SpillCosts.get_stats costs)))).2
+
+/-- Materialized coloring with the configured allocator's spill-cost analysis. -/
+def coloring_graph (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) : IRC.graph :=
+  coloring_graph_with_costs config f liveness (spill_cost_table f)
+
+/-- Lookup interface over a materialized coloring. Allocation rounds bind the
+    graph separately so every lookup shares the same computed graph. -/
+def find_coloring_with_costs (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) (costs : Costs) : var → loc :=
+  IRC.location_of_var (coloring_graph_with_costs config f liveness costs)
+
+/-- Configured form of `Regalloc.find_coloring`, carrying the explicit IRC
+    boundary for pragma-reserved machine registers. -/
+def find_coloring_with_config (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) : var → loc :=
+  find_coloring_with_costs config f liveness (spill_cost_table f)
 
 /-- `Regalloc.find_coloring`: build and colour the graph with the legacy empty
     reserved-register configuration. -/
@@ -1355,7 +1375,8 @@ def more_rounds : Nat → xfunction → VSet → Nat → RM LTL.Function
       if count ≥ 40 then rmError Timeout else do
         let f' ← liftT (spill_function f ts count)
         let liveness ← liftR (liveness_analysis f')
-        let alloc := find_coloring f' liveness
+        let graph := coloring_graph IRC.defaultConfig f' liveness
+        let alloc := IRC.location_of_var graph
         let ts' := tospill_function f' alloc
         if VSet.is_empty ts' then
           liftR (success f' alloc)
@@ -1366,7 +1387,8 @@ def more_rounds : Nat → xfunction → VSet → Nat → RM LTL.Function
 
 /-- `Regalloc.first_round`. -/
 def first_round (f : xfunction) (liveness : PMap.t VSet) : RM LTL.Function :=
-  let alloc := find_coloring f liveness
+  let graph := coloring_graph IRC.defaultConfig f liveness
+  let alloc := IRC.location_of_var graph
   let ts := tospill_function f alloc
   if VSet.is_empty ts then liftR (success f alloc) else more_rounds 40 f ts 1
 
@@ -1400,7 +1422,8 @@ def more_rounds_with_config (config : IRC.Config) :
       if count ≥ 40 then rmError Timeout else do
         let f' ← liftT (spill_function f ts count)
         let liveness ← liftR (liveness_analysis f')
-        let alloc := find_coloring_with_config config f' liveness
+        let graph := coloring_graph config f' liveness
+        let alloc := IRC.location_of_var graph
         let ts' := tospill_function f' alloc
         if VSet.is_empty ts' then
           liftR (success f' alloc)
@@ -1410,7 +1433,8 @@ def more_rounds_with_config (config : IRC.Config) :
 /-- Configured first allocation round. -/
 def first_round_with_config (config : IRC.Config) (f : xfunction)
     (liveness : PMap.t VSet) : RM LTL.Function :=
-  let alloc := find_coloring_with_config config f liveness
+  let graph := coloring_graph config f liveness
+  let alloc := IRC.location_of_var graph
   let ts := tospill_function f alloc
   if VSet.is_empty ts then
     liftR (success f alloc)
@@ -1450,22 +1474,41 @@ theorem regalloc_with_config_default (f : RTL.Function) :
 
   CompCert's `-dalloctrace` writes the intermediate XTL and candidate LTL
   functions to a formatter while allocation runs.  The API below exposes the
-  same source-shaped dump as data.  Under the default IRC configuration, its
-  `result` field reduces to the legacy `regalloc` result, so tracing cannot alter
-  the oracle consumed by the verified validator.  Trace construction reruns the
-  deterministic allocator only when requested; this keeps all diagnostic state
-  out of the allocator's established result path. -/
+  same source-shaped dump as data.  Traced allocation is a single allocator run:
+  every colouring used to render the trace is also the colouring used to produce
+  the returned candidate. -/
+
+/-- The last allocator boundary reached by a traced run.  Failure stages are
+    explicit because a source-shaped dump can legitimately be empty when RTL
+    typing or initial liveness fails. -/
+inductive AllocationTraceStage : Type where
+  | disabled
+  | rtlTyping
+  | initialLiveness
+  | spill (round : Nat)
+  | spillLiveness (round : Nat)
+  | ltlTranslation
+  | complete
+  deriving Repr, DecidableEq
 
 /-- Result of `regalloc_with_trace`: the configured allocator result and an
-    optional source-shaped `-dalloctrace` dump. -/
+    optional source-shaped `-dalloctrace` dump, plus the exact last stage. -/
 structure AllocationTraceResult where
   result : Res LTL.Function
   trace : Option String
+  stage : AllocationTraceStage
 
-/-- Private state used while replaying the allocator's diagnostic boundaries. -/
+/-- Private state threaded through a single traced allocator run. -/
 private structure AllocationTraceState where
   temps : XTL.TempState
   output : String := ""
+
+/-- Internal completion record.  Unlike `StateT _ Res`, it retains partial
+    trace output when allocation returns an error. -/
+private structure AllocationTraceRun where
+  result : Res LTL.Function
+  state : AllocationTraceState
+  stage : AllocationTraceStage
 
 /-- Default pure spelling for atoms in allocation traces. -/
 private def allocationTraceAtom (id : Ident) : String :=
@@ -1477,8 +1520,7 @@ private def appendAllocationTrace (state : AllocationTraceState) (text : String)
   { state with output := state.output ++ text }
 
 /-- Source `spill_costs` trace listing pseudoregisters with infinite cost. -/
-private def unspillableAllocationTrace (f : xfunction) : String :=
-  let costs := PTree.fold1 SpillCosts.charge_block f.fn_code (PTree.empty _)
+private def unspillableAllocationTrace (costs : Costs) : String :=
   let vars := (PTree.elements costs).foldl (fun output entry =>
     let (r, stats) := entry
     if stats.cost = IRC.max_int then output ++ s!"x{r.toNat} " else output) ""
@@ -1497,27 +1539,44 @@ private def candidateAllocationTrace (f : LTL.Function) : String :=
 
 /-- Source `success` trace boundary; failed LTL translation emits no candidate. -/
 private def traceAllocationSuccess (f : xfunction) (alloc : var → loc)
-    (state : AllocationTraceState) : AllocationTraceState :=
-  match transl_function f alloc with
-  | .error _ => state
+    (state : AllocationTraceState) : AllocationTraceRun :=
+  match success f alloc with
+  | .error error =>
+      { result := .error error, state := state, stage := .ltlTranslation }
   | .ok candidate =>
-      appendAllocationTrace state
-        ("-------------- Candidate allocation\n\n" ++
-          candidateAllocationTrace candidate)
+      { result := .ok candidate
+        state := appendAllocationTrace state
+          ("-------------- Candidate allocation\n\n" ++
+            candidateAllocationTrace candidate)
+        stage := .complete }
+
+/-- Compute spill costs and colouring once, appending the diagnostic view of
+    the same costs before returning the colouring used by allocation. -/
+private def traceFindColoring (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) (state : AllocationTraceState) :
+    (var → loc) × AllocationTraceState :=
+  let costs := spill_cost_table f
+  let state := appendAllocationTrace state (unspillableAllocationTrace costs)
+  let graph := coloring_graph_with_costs config f liveness costs
+  (IRC.location_of_var graph, state)
 
 /-- Source `more_rounds` trace boundaries, with the same forty-round limit. -/
 private def traceMoreAllocationRounds (config : IRC.Config) :
-    Nat → xfunction → VSet → Nat → AllocationTraceState → AllocationTraceState
-  | 0, _, _, _, state => state
+    Nat → xfunction → VSet → Nat → AllocationTraceState → AllocationTraceRun
+  | 0, _, _, count, state =>
+      { result := .error Timeout, state := state, stage := .spill count }
   | fuel + 1, f, tospill, count, state =>
-      if count ≥ 40 then state else
+      if count ≥ 40 then
+        { result := .error Timeout, state := state, stage := .spill count }
+      else
         let (f', temps) := Id.run ((spill_function f tospill count).run state.temps)
         let state := { state with temps := temps }
         match liveness_analysis f' with
-        | .error _ => state
+        | .error error =>
+            { result := .error error, state := state,
+              stage := .spillLiveness count }
         | .ok liveness =>
-            let state := appendAllocationTrace state (unspillableAllocationTrace f')
-            let alloc := find_coloring_with_config config f' liveness
+            let (alloc, state) := traceFindColoring config f' liveness state
             let state := appendAllocationTrace state
               (s!"-------------- After register allocation (round {count})\n\n" ++
                 PrintXTL.print_function f' (some alloc) (some liveness)
@@ -1535,9 +1594,8 @@ private def traceMoreAllocationRounds (config : IRC.Config) :
 /-- Source `first_round` trace boundaries. -/
 private def traceFirstAllocationRound (config : IRC.Config) (f : xfunction)
     (liveness : PMap.t VSet) (state : AllocationTraceState) :
-    AllocationTraceState :=
-  let state := appendAllocationTrace state (unspillableAllocationTrace f)
-  let alloc := find_coloring_with_config config f liveness
+    AllocationTraceRun :=
+  let (alloc, state) := traceFindColoring config f liveness state
   let state := appendAllocationTrace state
     ("-------------- After initial register allocation\n\n" ++
       PrintXTL.print_function f (some alloc) (some liveness) allocationTraceAtom)
@@ -1547,43 +1605,49 @@ private def traceFirstAllocationRound (config : IRC.Config) (f : xfunction)
   else
     traceMoreAllocationRounds config 40 f tospill 1 state
 
-/-- Replay the source `-dalloctrace` printer as a pure string. -/
-private def allocationTrace (config : IRC.Config) (f : RTL.Function) : String :=
+/-- Run allocation once while collecting the source `-dalloctrace` text. -/
+private def runAllocationWithTrace (config : IRC.Config)
+    (f : RTL.Function) : AllocationTraceRun :=
   let (_, temps) := Id.run (reset_temps.run XTL.initTemps)
   let (f1, temps) := Id.run ((Splitting.rename_function f).run temps)
   match RTLtyping.type_function f1 with
-  | .error _ => ""
+  | .error messages =>
+      { result := .error (.MSG "RTL code after splitting is ill-typed:" :: messages)
+        state := { temps := temps }
+        stage := .rtlTyping }
   | .ok tyenv =>
       let (f2, temps) := Id.run ((function_of_RTL_function f1 tyenv).run temps)
       match liveness_analysis f2 with
-      | .error _ => ""
+      | .error error =>
+          { result := .error error
+            state := { temps := temps }
+            stage := .initialLiveness }
       | .ok liveness =>
           let f3 := dead_code_elimination f2 liveness
           let state : AllocationTraceState :=
             { temps := temps
               output := "-------------- Initial XTL\n\n" ++
                 PrintXTL.print_function f3 (atom := allocationTraceAtom) }
-          (traceFirstAllocationRound config f3 liveness state).output
+          traceFirstAllocationRound config f3 liveness state
 
 /-- Run register allocation and optionally return the source-shaped
     `-dalloctrace` text.  `config` exposes IRC's reserved-register boundary;
-    with tracing disabled, no diagnostic replay occurs. -/
+    with tracing disabled, the established allocator path is used. -/
 def regalloc_with_trace (f : RTL.Function) (emitTrace : Bool := true)
     (config : IRC.Config := IRC.defaultConfig) : AllocationTraceResult :=
-  { result := regalloc_with_config config f
-    trace := if emitTrace then some (allocationTrace config f) else none }
+  if emitTrace then
+    let run := runAllocationWithTrace config f
+    { result := run.result, trace := some run.state.output, stage := run.stage }
+  else
+    { result := regalloc_with_config config f, trace := none,
+      stage := .disabled }
 
-/-- The optional trace API returns the result of its explicit configuration. -/
-theorem regalloc_with_trace_config_result (f : RTL.Function) (emitTrace : Bool)
+/-- Disabling trace collection preserves the configured allocator result by
+    definition and performs no traced allocation run. -/
+theorem regalloc_with_trace_disabled_result (f : RTL.Function)
     (config : IRC.Config) :
-    (regalloc_with_trace f emitTrace config).result =
+    (regalloc_with_trace f false config).result =
       regalloc_with_config config f := rfl
-
-/-- The optional trace API preserves the legacy result under its default IRC
-    configuration. -/
-theorem regalloc_with_trace_result (f : RTL.Function) (emitTrace : Bool) :
-    (regalloc_with_trace f emitTrace).result = regalloc f := by
-  simp [regalloc_with_trace, regalloc_with_config]
 
 /-- The instance the verified validator `Allocation.transf_function` runs
     on: `Allocation.check_function` rejects a wrong allocation, so nothing
@@ -1636,6 +1700,17 @@ private def test_g : RTL.Function :=
               (RTL.Instruction.Ireturn (some (pos 3))) (PTree.empty _)))),
     fn_entrypoint := pos 5 }
 
+/-- A parameter typed as float but returned from an integer-returning function,
+    rejected at the post-splitting RTL typing boundary. -/
+private def test_ill_typed : RTL.Function :=
+  { fn_sig := { sig_args := [.Xfloat], sig_res := .Xint,
+                sig_cc := cc_default },
+    fn_params := [pos 1],
+    fn_stacksize := 0,
+    fn_code := PTree.set (pos 1)
+      (RTL.Instruction.Ireturn (some (pos 1))) (PTree.empty _),
+    fn_entrypoint := pos 1 }
+
 /-- Report of one allocation: how many LTL blocks came out, and whether the
     verified validator accepted them. -/
 private def test_report (f : RTL.Function) : String :=
@@ -1663,11 +1738,15 @@ private def trace_headings (result : AllocationTraceResult) : List String :=
 
 #guard (regalloc_with_trace test_f false).trace = none
 
+#guard (regalloc_with_trace test_f false).stage = .disabled
+
 #guard trace_headings (regalloc_with_trace test_f) =
   ["-------------- Initial XTL",
    "------------------ Unspillable variables --------------",
    "-------------- After initial register allocation",
    "-------------- Candidate allocation"]
+
+#guard (regalloc_with_trace test_f).stage = .complete
 
 /-- XTL instruction lines carrying allocation annotations. -/
 private def allocated_trace_lines (result : AllocationTraceResult) : List String :=
@@ -1693,14 +1772,36 @@ private def validator_accepts (f : RTL.Function)
    "    2:\tx1{EAX} = x2{EAX}; ",
    "    1:\tEAX = x1{EAX}; return EAX"]
 
-#guard validator_accepts test_f (regalloc_with_trace test_f false
+#guard validator_accepts test_f (regalloc_with_trace test_f)
+
+#guard validator_accepts test_f (regalloc_with_trace test_f
   (config := { reserved_registers := [.DI] }))
+
+/-- Enabled tracing must return the same concrete candidate or error as the
+    established configured allocator path. -/
+private def traced_result_agrees (f : RTL.Function) (config : IRC.Config) : Bool :=
+  match (regalloc_with_trace f true config).result,
+      regalloc_with_config config f with
+  | .ok traced, .ok established =>
+      candidateAllocationTrace traced == candidateAllocationTrace established
+  | .error traced, .error established =>
+      toString (repr traced) == toString (repr established)
+  | _, _ => false
+
+#guard traced_result_agrees test_f IRC.defaultConfig
+
+#guard traced_result_agrees test_f { reserved_registers := [.DI] }
+
+#guard traced_result_agrees test_ill_typed IRC.defaultConfig
+
+#guard (regalloc_with_trace test_ill_typed).stage = .rtlTyping
+
+#guard (regalloc_with_trace test_ill_typed).trace = some ""
 
 end Tests
 
--- TODO(regalloc-trace-wiring): the driver must opt into `regalloc_with_trace`
--- and route its returned string to the requested `-dalloctrace` destination;
--- parser pragmas must separately populate `IRC.Config.reserved_registers`.
+-- The driver consumes `regalloc_with_trace` only for `-dalloctrace`; the
+-- returned candidate still crosses `Allocation.check_function`.
 
 end Regalloc
 end LCC

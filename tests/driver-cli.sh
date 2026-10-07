@@ -13,6 +13,15 @@ printf '@"%s"\n' "$work/version.args" > "$work/nested.args"
 "$compiler" "@$work/nested.args" > "$work/response.out"
 cmp "$work/direct.out" "$work/response.out"
 
+"$compiler" -version -help > "$work/version-first.out"
+cmp "$work/direct.out" "$work/version-first.out"
+"$compiler" -help -version > "$work/help-first.out"
+grep -Fq 'Usage: ccomp' "$work/help-first.out"
+"$compiler" -help -unknown-wave134-option > "$work/help-before-error.out"
+grep -Fq 'Usage: ccomp' "$work/help-before-error.out"
+"$compiler" --version -fmax-errors=not-a-number > "$work/version-before-error.out"
+cmp "$work/direct.out" "$work/version-before-error.out"
+
 mkdir -p "$work/response space"
 printf '%s\n' 'int main(void) { return 0; }' > "$work/response space/quoted source.c"
 printf '%s\n' \
@@ -43,6 +52,14 @@ expect_failure 'cannot find compcert.ini' -conf "$work/missing.ini" -version
 expect_failure 'cannot find compcert.ini' -target lcc_missing_target_wave132 -version
 printf '%s\n' 'arch=x86' > "$work/invalid.ini"
 expect_failure 'configuration option' -conf "$work/invalid.ini" -version
+expect_failure 'Unknown option `-unknown-wave134-option' -unknown-wave134-option -help
+expect_failure 'no input file' -o -help
+expect_failure 'argument to option `-fmax-errors' -fmax-errors=not-a-number -version
+expect_failure 'Unknown option `-fdiagnostics-format=bogus' \
+  -fdiagnostics-format=bogus -version
+expect_failure "Invalid value 'ccompjunk'" -fdiagnostics-format=ccompjunk -version
+"$compiler" -fmax-errors=-1 -version > "$work/negative-max-errors.out"
+cmp "$work/direct.out" "$work/negative-max-errors.out"
 
 mkdir -p "$work/library/include" "$work/override/include"
 printf '%s\n' '#define LCC_CONFIG_PROBE 132' > "$work/library/include/lcc_config_probe.h"
@@ -64,6 +81,12 @@ if grep -Fq $'\t.comm\tpropagated_common' "$work/options.s"; then
   printf '%s\n' '-fno-common did not reach the assembly printer' >&2
   exit 1
 fi
+"$compiler" -Werror=wave134 -S "$work/options.c" -o "$work/warning-option.s" \
+  2> "$work/warning-option.err"
+grep -Fq 'Unknown warning option -Werror=wave134, ignored.' "$work/warning-option.err"
+expect_failure 'Unknown warning option -Werror=wave134, ignored.' \
+  -Werror -Werror=wave134 -S "$work/options.c" -o "$work/warning-error.s"
+test ! -e "$work/warning-error.s"
 
 expect_failure 'no input file'
 expect_failure "ambiguous '-o' option" -S -o "$work/ambiguous.s" \

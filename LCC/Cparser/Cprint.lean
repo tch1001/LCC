@@ -27,12 +27,6 @@ private def joinSep (sep : String) : List String → String
   | [] => ""
   | x :: xs => xs.foldl (fun acc y => acc ++ sep ++ y) x
 
-private def locationText (cfg : Config) (l : location) : String :=
-  if cfg.printLineNumbers && l.2 >= 0 then
-    "# " ++ toString l.2 ++ " \"" ++ l.1 ++ "\"\n"
-  else
-    ""
-
 private def indentation (n : Nat) : String :=
   String.ofList (List.replicate n ' ')
 
@@ -45,12 +39,9 @@ def printIdent (cfg : Config) (i : ident) : String :=
   else
     i.name
 
-private def hexDigit (n : Nat) : Char :=
-  if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
-
-private def hex2 (n : Int) : String :=
-  let u := n.toNat % 256
-  String.ofList [hexDigit (u / 16), hexDigit (u % 16)]
+private def hexAtLeast2 (n : Int) : String :=
+  let digits := Nat.toDigits 16 n.toNat
+  String.ofList (List.replicate (2 - digits.length) '0' ++ digits)
 
 private def escapedChar (c : Char) : String :=
   match c with
@@ -69,6 +60,19 @@ private def escapedChar (c : Char) : String :=
 
 private def quotedString (s : String) : String :=
   "\"" ++ s.toList.foldl (fun acc c => acc ++ escapedChar c) "" ++ "\""
+
+private def locationText (cfg : Config) (l : location) : String :=
+  if cfg.printLineNumbers && l.2 >= 0 then
+    "# " ++ toString l.2 ++ " " ++ quotedString l.1 ++ "\n"
+  else
+    ""
+
+private def prefixOperator (op operand : String) : String :=
+  let merges :=
+    (op.endsWith "+" && operand.startsWith "+") ||
+    (op.endsWith "-" && operand.startsWith "-") ||
+    (op.endsWith "&" && operand.startsWith "&")
+  op ++ (if merges then " " else "") ++ operand
 
 /-- Print a C constant, preserving source spellings where C stores them. -/
 def constWithConfig (cfg : Config) : constant → String
@@ -95,7 +99,7 @@ def constWithConfig (cfg : Config) : constant → String
         if c >= 32 && c <= 126 && c != 34 && c != 92 then
           acc ++ String.ofList [Char.ofNat c.toNat]
         else
-          acc ++ "\" \"\\x" ++ hex2 c ++ "\" \"") "" ++ "\""
+          acc ++ "\" \"\\x" ++ hexAtLeast2 c ++ "\" \"") "" ++ "\""
   | .CEnum i _ => printIdent cfg i
 
 /-- Default-config constant printer, matching the OCaml module defaults. -/
@@ -246,14 +250,14 @@ mutual
       | .EVar i => printIdent cfg i
       | .ESizeof t => "sizeof(" ++ printType cfg t ++ ")"
       | .EAlignof t => "__alignof(" ++ printType cfg t ++ ")"
-      | .EUnop .Ominus a => "-" ++ printExpFuel fuel cfg p a
-      | .EUnop .Oplus a => "+" ++ printExpFuel fuel cfg p a
-      | .EUnop .Olognot a => "!" ++ printExpFuel fuel cfg p a
-      | .EUnop .Onot a => "~" ++ printExpFuel fuel cfg p a
-      | .EUnop .Oderef a => "*" ++ printExpFuel fuel cfg p a
-      | .EUnop .Oaddrof a => "&" ++ printExpFuel fuel cfg p a
-      | .EUnop .Opreincr a => "++" ++ printExpFuel fuel cfg p a
-      | .EUnop .Opredecr a => "--" ++ printExpFuel fuel cfg p a
+      | .EUnop .Ominus a => prefixOperator "-" (printExpFuel fuel cfg p a)
+      | .EUnop .Oplus a => prefixOperator "+" (printExpFuel fuel cfg p a)
+      | .EUnop .Olognot a => prefixOperator "!" (printExpFuel fuel cfg p a)
+      | .EUnop .Onot a => prefixOperator "~" (printExpFuel fuel cfg p a)
+      | .EUnop .Oderef a => prefixOperator "*" (printExpFuel fuel cfg p a)
+      | .EUnop .Oaddrof a => prefixOperator "&" (printExpFuel fuel cfg p a)
+      | .EUnop .Opreincr a => prefixOperator "++" (printExpFuel fuel cfg p a)
+      | .EUnop .Opredecr a => prefixOperator "--" (printExpFuel fuel cfg p a)
       | .EUnop .Opostincr a => printExpFuel fuel cfg p a ++ "++"
       | .EUnop .Opostdecr a => printExpFuel fuel cfg p a ++ "--"
       | .EUnop (.Odot s) a => printExpFuel fuel cfg p a ++ "." ++ s
@@ -548,6 +552,17 @@ private def guardStmt (description : stmt_desc) : stmt := .mk description guardL
 #guard printType defaultConfig (.TInt .IInt [
     .Attr "annot" [.AIdent "tag", .AString "line\n\"quoted\"\\tail\x01"]]) =
   "int __attribute__((annot(tag, \"line\\n\\\"quoted\\\"\\\\tail\\001\")))"
+
+#guard const (.CWStr [0x20ac] .IInt) = "L\"\" \"\\x20ac\" \"\""
+
+private def guardNestedMinus : exp :=
+  .mk (.EUnop .Ominus (.mk (.EUnop .Ominus (guardVar "x")) guardInt)) guardInt
+
+#guard print_expr defaultConfig guardNestedMinus = "- -x"
+
+#guard printStmt { printLineNumbers := true }
+    (.mk .Sskip ("dir/\"quoted\"\\file.c", 7)) =
+  "# 7 \"dir/\\\"quoted\\\"\\\\file.c\"\n/*skip*/;"
 
 private def guardLayoutStmt : stmt :=
   let x := guardVar "x"

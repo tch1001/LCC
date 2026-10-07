@@ -2,6 +2,18 @@
 
 ### Wave 134 (2026-10-08, in progress)
 
+Candidate 2 milestone: full build passes 2,135 jobs, and all five principal
+theorem axiom sets remain standard. All 84 corpus programs now match stdout
+and exit status; the VM timeout is resolved (0.58 seconds normal compilation).
+Generated native C showed graph reconstruction/coloring at every allocation
+lookup; parent now materializes the colored graph once per round, including
+configured and traced paths. Twelve additional upstream regression/benchmark
+programs pass. Twelve focused suites pass, while printer-smoke and the four
+remaining assembly-classification receipts are still being finalized. See
+`docs/progress/Wave134-Integration.md` for hashes, exact trust boundaries and
+all remaining gates. This is a validated integration milestone, not yet a
+production-readiness claim.
+
 User requested nineteen more GPT-5.6 agents and continued work toward a
 production-ready CompCert replacement. Exactly nineteen managed workers were
 launched with explicit `gpt-5.6-sol` and high reasoning; no Astra workers were

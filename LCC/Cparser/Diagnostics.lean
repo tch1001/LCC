@@ -171,6 +171,10 @@ structure Message : Type where
   /-- The `[-W...]` key, if any (`key_of_warning`). -/
   key : Option String
   text : String
+  /-- `true` for output that OCaml writes outside the normal
+      location/severity formatter, such as `fatal_error_raw` and error
+      summaries. -/
+  raw : Bool := false
 deriving Repr, Inhabited
 
 /-- OCaml `Diagnostics.no_loc`: location used for unknown locations. -/
@@ -199,13 +203,15 @@ def pp_loc (fmt : loc_format := .Default) : location → String
 /-- Render a message the way OCaml's `error`/`warning`/`fatal_error`
     print it (without colour codes). -/
 def Message.render (m : Message) (fmt : loc_format := .Default) : String :=
-  let head := match m.kind with
-    | .WarningMsg => "warning: "
-    | .ErrorMsg | .FatalErrorMsg | .SuppressedMsg => "error: "
-  let key := match m.key with
-    | none => ""
-    | some s => s!" [{s}]"
-  s!"{pp_loc fmt m.loc}{head}{m.text}{key}"
+  if m.raw then m.text
+  else
+    let head := match m.kind with
+      | .WarningMsg => "warning: "
+      | .ErrorMsg | .FatalErrorMsg | .SuppressedMsg => "error: "
+    let key := match m.key with
+      | none => ""
+      | some s => s!" [{s}]"
+    s!"{pp_loc fmt m.loc}{head}{m.text}{key}"
 
 /-! ## State -/
 
@@ -370,7 +376,7 @@ def fatal_error_raw (msg : String) : Diag α := do
   let s := { s with num_errors := s.num_errors + 1,
                     messages := s.messages.push
                       { kind := .FatalErrorMsg, loc := no_loc, key := none,
-                        text := msg ++ "Fatal error; compilation aborted." } }
+                        text := msg ++ "Fatal error; compilation aborted.", raw := true } }
   set s
   throw ⟨s⟩
 
@@ -395,13 +401,17 @@ def reset : Diag Unit := modify DiagState.reset
 def summary_line (n : Nat) : String :=
   s!"{n} error{if n == 1 then "" else "s"} detected."
 
-/-- OCaml `Diagnostics.error_summary`: if errors occurred, return the
-    summary line (OCaml prints it) and reset the error counter. -/
+/-- OCaml `Diagnostics.error_summary`: if errors occurred, buffer and return
+    the summary line (OCaml prints it), then reset the error counter. -/
 def error_summary : Diag (Option String) := do
   let s ← get
   if s.num_errors > 0 then
-    set { s with num_errors := 0 }
-    pure (some (summary_line s.num_errors))
+    let line := summary_line s.num_errors
+    set { s with num_errors := 0,
+                 messages := s.messages.push
+                   { kind := .ErrorMsg, loc := no_loc, key := none,
+                     text := line, raw := true } }
+    pure (some line)
   else pure none
 
 /-- OCaml `Diagnostics.check_errors`: if errors occurred, record the
@@ -412,7 +422,7 @@ def check_errors : Diag Unit := do
     let s := { s with num_errors := 0,
                       messages := s.messages.push
                         { kind := .FatalErrorMsg, loc := no_loc, key := none,
-                          text := summary_line s.num_errors } }
+                          text := summary_line s.num_errors, raw := true } }
     set s
     throw ⟨s⟩
 

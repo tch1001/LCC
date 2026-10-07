@@ -72,6 +72,9 @@ structure ElabState : Type where
   gensym : Env.Gensym := {}
   /-- OCaml `Env.Init` (the builtins), read by `Env.initial`/`is_builtin`. -/
   initial : Env.Initial := {}
+  /-- Immutable counterpart of the custom attribute table initialized by
+      upstream `Frontend.init`.  Callers can replace or extend it per run. -/
+  attributeRegistry : attribute_registry := frontend_attribute_registry
   /-- Whether source `Debug.insert_*_declaration` callbacks are active.  The
       default preserves the former no-op behavior and CompCert's `-g0` path. -/
   debugEnabled : Bool := false
@@ -125,6 +128,15 @@ def setDebugState (debugState : LCC.Debug.DebugInformation.State) : ElabM Unit :
     state already produced by another frontend phase. -/
 def setDebugEnabled (enabled : Bool) : ElabM Unit :=
   modifyThe ElabState fun state => { state with debugEnabled := enabled }
+
+/-- Replace the per-run custom attribute registry without process-global
+    mutation. -/
+def setAttributeRegistry (registry : attribute_registry) : ElabM Unit :=
+  modifyThe ElabState fun state => { state with attributeRegistry := registry }
+
+/-- Apply top-level attributes with the current per-run classification. -/
+private def addAttributesType (attrs : attributes) (ty : typ) : ElabM typ := do
+  return add_attributes_type_in (← getThe ElabState).attributeRegistry attrs ty
 
 /-! ## Utility functions -/
 
@@ -817,14 +829,23 @@ def typespec_le (t1 t2 : typeSpecifier) : Bool := typespec_rank t1 ≤ typespec_
     attributes from the given type and return those attributes
     separately.  If the type is a function type, keep function-related
     attributes attached to the type. -/
-def get_nontype_attrs (env : Env.t) (ty : typ) : typ × attributes :=
+def get_nontype_attrs_in (registry : attribute_registry) (env : Env.t)
+    (ty : typ) : typ × attributes :=
   let to_be_removed (a : C.attribute') : Bool :=
-    match class_of_attribute a with
+    match class_of_attribute_in registry a with
     | .Attr_type => false
     | .Attr_function => !is_function_type env ty
     | _ => true
   let nta := (attributes_of_type_no_expand ty).filter to_be_removed
   (remove_attributes_type env nta ty, nta)
+
+/-- Stateless wrapper using the attributes installed by upstream
+    `Frontend.init`.  Elaboration itself uses the registry in `ElabState`. -/
+def get_nontype_attrs (env : Env.t) (ty : typ) : typ × attributes :=
+  get_nontype_attrs_in frontend_attribute_registry env ty
+
+private def getNontypeAttrs (env : Env.t) (ty : typ) : ElabM (typ × attributes) := do
+  return get_nontype_attrs_in (← getThe ElabState).attributeRegistry env ty
 
 /-- OCaml `check_bitfield loc env id ty ik n`: auxiliary for elaborating
     bitfield declarations. -/
@@ -982,6 +1003,7 @@ private def elabSpecifierFuel (fuel : Nat) (ee : ExprElab) (only : Bool)
     (specifier : List spec_elem) :
     ElabM (C.storage × Bool × Bool × Bool × typ × Env.t) := do
   let nextFuel ← takeRecursionFuel l "declarator" fuel
+  let attributeRegistry := (← getThe ElabState).attributeRegistry
   -- We first divide the parts of the specifier as follows:
   --   - a storage class
   --   - a set of attributes (const, volatile, restrict)
@@ -1029,14 +1051,15 @@ private def elabSpecifierFuel (fuel : Nat) (ee : ExprElab) (only : Bool)
           s!"pointer to function type {print_typ env ty} may not be 'restrict' qualified"
   let simple (ty : typ) : ElabM (C.storage × Bool × Bool × Bool × typ × Env.t) := do
     restrict_check ty
-    return (sto, inline, noreturn, typedef, add_attributes_type attr ty, env)
+    return (sto, inline, noreturn, typedef,
+      add_attributes_type_in attributeRegistry attr ty, env)
   -- Partition `attr` into name- and struct-related attributes, which are
   -- applied to the struct/union/enum being defined, and other attributes,
   -- which are applied to the variable being defined.  If `optmembers` is
   -- `none`, name-related attributes are not returned but kept in `attr`.
   let get_definition_attrs (has_members : Bool) : attributes × attributes :=
     attr.partition fun a =>
-      match class_of_attribute a with
+      match class_of_attribute_in attributeRegistry a with
       | .Attr_struct => true
       | .Attr_name => has_members
       | _ => false
@@ -1150,7 +1173,7 @@ private def elabTypeDeclaratorFuel (fuel : Nat) (ee : ExprElab)
       return ((ty, none), env)
   | .ARRAY d cv_specs static sz => do
       let nextFuel ← takeRecursionFuel l "declarator" fuel
-      let (ty, a) := get_nontype_attrs env ty
+      let (ty, a) ← getNontypeAttrs env ty
       let a := add_attributes a (← elab_cvspecs ee env cv_specs)
       if incomplete_type env ty then
         error l s!"array type has incomplete element type {print_typ env ty}"
@@ -1182,7 +1205,7 @@ private def elabTypeDeclaratorFuel (fuel : Nat) (ee : ExprElab)
       elabTypeDeclaratorFuel nextFuel.val ee fundef param l env (.TArray ty sz' a) d
   | .PTR cv_specs d => do
       let nextFuel ← takeRecursionFuel l "declarator" fuel
-      let (ty, a) := get_nontype_attrs env ty
+      let (ty, a) ← getNontypeAttrs env ty
       let a := add_attributes a (← elab_cvspecs ee env cv_specs)
       if is_function_type env ty && incl_attributes [.ARestrict] a then
         error l
@@ -1191,7 +1214,7 @@ private def elabTypeDeclaratorFuel (fuel : Nat) (ee : ExprElab)
   | .PROTO d (params, vararg) => do
       let nextFuel ← takeRecursionFuel l "declarator" fuel
       elab_return_type l env ty
-      let (ty, a) := get_nontype_attrs env ty
+      let (ty, a) ← getNontypeAttrs env ty
       let (params', env') ← elabParametersFuel nextFuel.val ee l env params
       let funty : typ := .TFun ty (some params') vararg a
       -- For a function declaration (`fundef = false` or `d ≠ JUSTBASE`),
@@ -1207,7 +1230,7 @@ private def elabTypeDeclaratorFuel (fuel : Nat) (ee : ExprElab)
   | .PROTO_OLD d params => do
       let nextFuel ← takeRecursionFuel l "declarator" fuel
       elab_return_type l env ty
-      let (ty, a) := get_nontype_attrs env ty
+      let (ty, a) ← getNontypeAttrs env ty
       let funty : typ := .TFun ty none false a
       -- For consistency with the `PROTO` case above, for a function
       -- definition we open a new scope, even though we do not add any
@@ -1255,7 +1278,7 @@ private def elabParameterFuel (fuel : Nat) (ee : ExprElab) (env : Env.t) :
         error l "'typedef' used in function parameter"
       let ((ty, _), _) ←
         elabTypeDeclaratorFuel nextFuel.val ee false true l env1 bty decl
-      let ty := add_attributes_type (← elab_attributes ee env attr) ty
+      let ty ← addAttributesType (← elab_attributes ee env attr) ty
       if sto != .Storage_default && sto != .Storage_register then
         -- NB: 'auto' not allowed
         error l s!"invalid storage class {name_of_storage_class sto} for function parameter"
@@ -1300,7 +1323,8 @@ def elab_fundef_name (ee : ExprElab) (env : Env.t) (spec : List spec_elem) :
       let ((ty, kr_params), env'') ←
         elabTypeDeclaratorFuel fuel ee true true l env' bty decl
       let a ← elab_attributes ee env attr
-      return (id, sto, inl, noret, add_attributes_type a ty, kr_params, env', env'')
+      let ty ← addAttributesType a ty
+      return (id, sto, inl, noret, ty, kr_params, env', env'')
 
 /-- OCaml `elab_name_group loc env (spec, namelist)`: elaboration of a
     name group, C99 section 6.7.6. -/
@@ -1318,7 +1342,8 @@ private def elabNameGroupFuel (fuel : Nat) (ee : ExprElab) (l : loc) (env : Env.
         let ((ty, _), env1) ←
           elabTypeDeclaratorFuel nextFuel.val ee false false l env bty decl
         let a ← elab_attributes ee env attr
-        return ((id, add_attributes_type a ty), env1)
+        let ty ← addAttributesType a ty
+        return ((id, ty), env1)
   let r ← mmap elab_one_name env' namelist
   return (r, sto)
 termination_by fuel
@@ -2303,24 +2328,35 @@ def check_static_var (ctx : elab_context) (l : loc) (env : Env.t) (id : ident)
 /-- The `access` local function of the `MEMBEROF` case of OCaml
     `elab_expr`.  A field of a const/volatile struct or union is itself
     const/volatile. -/
-def member_access_dot (env : Env.t) (attrs : attributes) (b1 : exp) : List field → exp
+def member_access_dot_in (registry : attribute_registry) (env : Env.t)
+    (attrs : attributes) (b1 : exp) : List field → exp
   | [] => b1
   | fld :: rest =>
-      let b := member_access_dot env attrs b1 rest
+      let b := member_access_dot_in registry env attrs b1 rest
       ⟨.EUnop (.Odot fld.fld_name) b,
-       add_attributes_type (attrs.filter attr_inherited_by_members) (type_of_member env fld)⟩
+       add_attributes_type_in registry (attrs.filter attr_inherited_by_members)
+         (type_of_member env fld)⟩
+
+def member_access_dot (env : Env.t) (attrs : attributes) (b1 : exp) : List field → exp :=
+  member_access_dot_in frontend_attribute_registry env attrs b1
 
 /-- The `access` local function of the `MEMBEROFPTR` case of OCaml
     `elab_expr` (the `[]` case is `assert false` in OCaml). -/
-def member_access_arrow (env : Env.t) (attrs : attributes) (b1 : exp) : List field → exp
+def member_access_arrow_in (registry : attribute_registry) (env : Env.t)
+    (attrs : attributes) (b1 : exp) : List field → exp
   | [] => b1
   | [fld] =>
       ⟨.EUnop (.Oarrow fld.fld_name) b1,
-       add_attributes_type (attrs.filter attr_inherited_by_members) (type_of_member env fld)⟩
+       add_attributes_type_in registry (attrs.filter attr_inherited_by_members)
+         (type_of_member env fld)⟩
   | fld :: rest =>
-      let b := member_access_arrow env attrs b1 rest
+      let b := member_access_arrow_in registry env attrs b1 rest
       ⟨.EUnop (.Odot fld.fld_name) b,
-       add_attributes_type (attrs.filter attr_inherited_by_members) (type_of_member env fld)⟩
+       add_attributes_type_in registry (attrs.filter attr_inherited_by_members)
+         (type_of_member env fld)⟩
+
+def member_access_arrow (env : Env.t) (attrs : attributes) (b1 : exp) : List field → exp :=
+  member_access_arrow_in frontend_attribute_registry env attrs b1
 
 /-- The `offset_of_list` local function of the `BUILTIN_OFFSETOF` case of
     OCaml `elab_expr`. -/
@@ -2443,7 +2479,8 @@ private def elabExprCore (fuel : Nat) (ctx : elab_context) (l : loc) (env : Env.
         | _ =>
             fatal_error l
               s!"request for member '{fieldname}' in something not a structure or union"
-      return (member_access_dot env attrs b1 fld, env)
+      let registry := (← getThe ElabState).attributeRegistry
+      return (member_access_dot_in registry env attrs b1 fld, env)
   | .MEMBEROFPTR a1 fieldname => do
       let (b1, env) ← elabExprFuel fuel ctx l env a1
       let (fld, attrs) ←
@@ -2459,7 +2496,8 @@ private def elabExprCore (fuel : Nat) (ctx : elab_context) (l : loc) (env : Env.
                   s!"request for member '{fieldname}' in something not a structure or union"
         | _ =>
             fatal_error l s!"member reference type {print_typ env b1.etyp} is not a pointer"
-      return (member_access_arrow env attrs b1 fld, env)
+      let registry := (← getThe ElabState).attributeRegistry
+      return (member_access_arrow_in registry env attrs b1 fld, env)
 
   -- Hack to treat `vararg.h` functions the GCC way.  Helps with testing.
   --   `va_start(ap,n)`  (preprocessing) → `__builtin_va_start(ap, arg)`
@@ -3226,13 +3264,14 @@ an `ExprElab` parameter. -/
 /-- OCaml `enter_typedef loc env sto (s, ty, init)`. -/
 def enter_typedef (l : loc) (env : Env.t) (_sto : C.storage)
     (s : String) (ty : typ) (init : init_expression) : ElabM Env.t := do
+  let attributeRegistry := (← getThe ElabState).attributeRegistry
   match init with
   | .NO_INIT => pure ()
   | _ => error l "initializer in typedef"
   if has_std_alignas env ty then
     error l s!"alignment specified for typedef '{s}'"
   for a in attributes_of_type_no_expand ty do
-    match class_of_attribute a with
+    match class_of_attribute_in attributeRegistry a with
     | .Attr_object | .Attr_struct =>
         error l s!"attribute '{name_of_attribute a}' not allowed in 'typedef'"
     | _ => pure ()
@@ -3605,7 +3644,7 @@ private def elabFundefFuel (fuel : Nat) (genv : Env.t) (spec : List spec_elem) (
     | _, _ => fatal_error l "wrong type for function definition"
   -- Add the noreturn to the function type since for calls we only check
   -- for noreturn attributes in the type of the function call.
-  let ty := if noret then add_attributes_type [.Attr "noreturn" []] ty else ty
+  let ty ← if noret then addAttributesType [.Attr "noreturn" []] ty else pure ty
   -- Extract infos from the type of the function.
   let (ty_ret, params, vararg) ←
     match ty with
@@ -3714,7 +3753,7 @@ def elab_decdef_one (for_loop : Bool) (loc_al : Bool) (nonstatic_inline : Bool)
       let a' := if noret then add_attributes [.Attr "noreturn" []] a else a
       if has_std_alignas env ty && has_fun_typ then
         error l s!"alignment specified for function '{id}'"
-      let ty' := add_attributes_type a' ty
+      let ty' ← addAttributesType a' ty
       if tydef then
         return (decls, ← enter_typedef l env1 sto id ty' init)
       else
@@ -4085,13 +4124,38 @@ def elab_file (prog : List definition) : ElabM program := do
   for d in prog do
     env := (← elab_definition false false false env d).2
   let p ← elaborated_program
-  let cfg : Checks.CheckConfig := { initialEnv := Env.initial (← getThe ElabState).initial }
+  let state ← getThe ElabState
+  let cfg : Checks.CheckConfig :=
+    { initialEnv := Env.initial state.initial
+      attributeRegistry := state.attributeRegistry }
   Checks.unused_variables p cfg
   Checks.unknown_attrs_program p cfg
   Checks.non_linear_conditional p cfg
   return p
 
-/-! ## Focused debug-state checks -/
+/-! ## Focused state checks -/
+
+private def attributeRegistryGuardResult :
+    Option (attribute_class × attribute_class × typ) :=
+  let registered : C.attribute' := .Attr "wave134_array" []
+  let unknown : C.attribute' := .Attr "wave134_unknown" []
+  let registry :=
+    declare_attribute frontend_attribute_registry "wave134_array" .Attr_name
+  let action : ElabM (attribute_class × attribute_class × typ) := do
+    setAttributeRegistry registry
+    let currentRegistry := (← getThe ElabState).attributeRegistry
+    let placed ← addAttributesType [registered] (.TArray (.TInt .IInt []) none [])
+    return (class_of_attribute_in currentRegistry registered,
+      class_of_attribute_in currentRegistry unknown, placed)
+  match Diagnostics.Diag.run (StateT.run action {}) with
+  | .error _ => none
+  | .ok ((result, _), _) => some result
+
+-- Per-run declarations are recognized and determine placement without making
+-- an unrelated spelling known.
+#guard attributeRegistryGuardResult == some
+  (.Attr_name, .Attr_unknown,
+    .TArray (.TInt .IInt []) none [.Attr "wave134_array" []])
 
 private def debugCallbackCounts (enabled : Bool) : Option (Nat × Nat × Nat) :=
   let sourceLoc : loc := { filename := "debug-state.c", lineno := 7 }
