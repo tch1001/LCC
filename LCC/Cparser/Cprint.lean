@@ -27,25 +27,6 @@ private def joinSep (sep : String) : List String → String
   | [] => ""
   | x :: xs => xs.foldl (fun acc y => acc ++ sep ++ y) x
 
-private def attrArgText : attr_arg → String
-  | .AIdent s => s
-  | .AInt n => toString n
-  | .AString s => "\"" ++ s ++ "\""
-
-private def attributeText : attribute' → String
-  | .AConst => "const"
-  | .AVolatile => "volatile"
-  | .ARestrict => "restrict"
-  | .AAlignas n => "_Alignas(" ++ toString n ++ ")"
-  | .Attr name [] => "__attribute__((" ++ name ++ "))"
-  | .Attr name args =>
-      "__attribute__((" ++ name ++ "(" ++
-        joinSep "," (args.map attrArgText) ++ ")))"
-
-private def attrText : attributes → String
-  | [] => ""
-  | xs => xs.foldl (fun acc a => acc ++ " " ++ attributeText a) ""
-
 private def locationText (cfg : Config) (l : location) : String :=
   if cfg.printLineNumbers && l.2 >= 0 then
     "# " ++ toString l.2 ++ " \"" ++ l.1 ++ "\"\n"
@@ -124,6 +105,20 @@ private def attrArg : attr_arg → String
   | .AIdent s => s
   | .AInt n => toString n
   | .AString s => const (.CStr s)
+
+private def attributeText : attribute' → String
+  | .AConst => "const"
+  | .AVolatile => "volatile"
+  | .ARestrict => "restrict"
+  | .AAlignas n => "_Alignas(" ++ toString n ++ ")"
+  | .Attr name [] => "__attribute__((" ++ name ++ "))"
+  | .Attr name args =>
+      "__attribute__((" ++ name ++ "(" ++
+        joinSep ", " (args.map attrArg) ++ ")))"
+
+private def attrText : attributes → String
+  | [] => ""
+  | xs => xs.foldl (fun acc a => acc ++ " " ++ attributeText a) ""
 
 private def nameOfIkind : ikind → String
   | .IBool => "_Bool"
@@ -549,6 +544,10 @@ private def guardConst (value : Int) : exp :=
 private def guardBinary (op : binary_operator) (left right : exp) : exp :=
   .mk (.EBinop op left right guardInt) guardInt
 private def guardStmt (description : stmt_desc) : stmt := .mk description guardLoc
+
+#guard printType defaultConfig (.TInt .IInt [
+    .Attr "annot" [.AIdent "tag", .AString "line\n\"quoted\"\\tail\x01"]]) =
+  "int __attribute__((annot(tag, \"line\\n\\\"quoted\\\"\\\\tail\\001\")))"
 
 private def guardLayoutStmt : stmt :=
   let x := guardVar "x"

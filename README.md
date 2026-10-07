@@ -18,6 +18,11 @@ program is an acceptable behavior of the C source.
 
 ## Status
 
+Wave133 (2026-10-07) is in progress with 25 GPT-5.6 Sol workers. Initial
+focused checks cover interpreter-limit options, attribute handling, C-printer
+escaping and explicit allocator register reservations. The last full-build
+and differential-corpus receipt remains Wave132 until integration completes.
+
 Over 330,000 lines of Lean (47k of them the generated parser tables) and
 more than 6,000 theorem/lemma declarations, with **zero `sorry`, zero
 custom axioms, zero `native_decide`/`bv_decide`**. The library root and

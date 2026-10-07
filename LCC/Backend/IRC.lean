@@ -25,8 +25,10 @@
   - `Hashtbl.iter` in `initialNodePartition` is reproduced from the OCaml
     runtime hash and bucket order, using `nodes` only to recover insertion
     order.
-  - `CPragmas.reserved_registers` does not exist in LCC: `remove_reserved`
-    is the identity.  The "spilling unspillable" `printf` warning is dropped.
+  - `CPragmas.reserved_registers` is represented by an explicit `Config`;
+    `init` retains the source-compatible empty default, while
+    `initWithConfig` lets callers supply reserved registers.  The "spilling
+    unspillable" `printf` warning is dropped.
   - Spill costs are `Float`s as in OCaml (`infinity` for unspillable).
 -/
 import LCC.Backend.XTL
@@ -338,8 +340,22 @@ def class_of_loc : loc → Nat
 /-- `IRC.no_spill_class`. -/
 def no_spill_class : Nat := 2
 
-/-- `IRC.remove_reserved`: LCC has no `CPragmas.reserved_registers`. -/
-def remove_reserved (l : List mreg) : List mreg := l
+/-- Immutable inputs corresponding to the mutable configuration read by
+    CompCert's unverified IRC allocator. -/
+structure Config : Type where
+  /-- `CPragmas.reserved_registers`. -/
+  reserved_registers : List mreg := []
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Allocator configuration used when no pragma-derived configuration has
+    been wired into the caller. -/
+def defaultConfig : Config := {}
+
+/-- `IRC.remove_reserved`.  The optional second argument preserves the old
+    empty-reservation behavior for direct callers. -/
+def remove_reserved (l : List mreg)
+    (reserved_registers : List mreg := []) : List mreg :=
+  l.filter fun r => !reserved_registers.contains r
 
 /-- OCaml `max_int` (63-bit). -/
 def max_int : Int := 4611686018427387903
@@ -349,14 +365,18 @@ def infinity : _root_.Float := 1.0 / 0.0
 
 /-! ## Initialize and return an empty graph -/
 
-/-- `IRC.init`.  The five node sentinels and the six move sentinels are
-    allocated at fixed indices (dummy first). -/
-def init (costs : reg → var_stats) : graph :=
+/-- Configured form of `IRC.init`.  The five node sentinels and the six move
+    sentinels are allocated at fixed indices (dummy first). -/
+def initWithConfig (config : Config) (costs : reg → var_stats) : graph :=
   let aregs := allocatable_registers ()
-  let int_preferred_regs := remove_reserved aregs.preferred_int_regs
-  let float_preferred_regs := remove_reserved aregs.preferred_float_regs
-  let int_remaining_regs := remove_reserved aregs.remaining_int_regs
-  let float_remaining_regs := remove_reserved aregs.remaining_float_regs
+  let int_preferred_regs :=
+    remove_reserved aregs.preferred_int_regs config.reserved_registers
+  let float_preferred_regs :=
+    remove_reserved aregs.preferred_float_regs config.reserved_registers
+  let int_remaining_regs :=
+    remove_reserved aregs.remaining_int_regs config.reserved_registers
+  let float_remaining_regs :=
+    remove_reserved aregs.remaining_float_regs config.reserved_registers
   let nodes : Array Node :=
     #[emptyNode .Colored 0,            -- dummy
       emptyNode .SimplifyWorklist 1,
@@ -396,6 +416,11 @@ def init (costs : reg → var_stats) : graph :=
     frozenMoves := 3,
     worklistMoves := 4,
     activeMoves := 5 }
+
+/-- `IRC.init` with no reserved registers, preserving the behavior of callers
+    that do not yet supply pragma-derived allocator configuration. -/
+def init (costs : reg → var_stats) : graph :=
+  initWithConfig defaultConfig costs
 
 /-! ## Create nodes corresponding to XTL variables -/
 
@@ -1219,6 +1244,24 @@ private def resizeOrder : List Nat :=
 
 private def parityStats (_ : reg) : var_stats :=
   { cost := 1, usedefs := 1 }
+
+private def reservedSelection (reserved : mreg) : Option loc :=
+  let aregs := allocatable_registers ()
+  let registers :=
+    if class_of_reg reserved = 0 then
+      aregs.preferred_int_regs ++ aregs.remaining_int_regs
+    else
+      aregs.preferred_float_regs ++ aregs.remaining_float_regs
+  let conflicts := registers.foldl (fun conflicts r =>
+    if r = reserved then conflicts else conflicts.insert r) {}
+  let action : IRCM (Option loc) := find_reg conflicts (class_of_reg reserved)
+  (action.run (initWithConfig { reserved_registers := [reserved] } parityStats)).1
+
+-- Make a reserved register the only conflict-free candidate.  Selection must
+-- still fail rather than choose it, for preferred and remaining pools alike.
+#guard reservedSelection .AX == none
+#guard reservedSelection .BX == none
+#guard reservedSelection .X0 == none
 
 private def rotationVars : List var :=
   [.V .xH .Tint, .V (.xO .xH) .Tint, .V (.xI (.xO .xH)) .Tint]

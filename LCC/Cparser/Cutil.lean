@@ -5,7 +5,7 @@
   This is the C-type and C-AST utility layer.  The OCaml implementation
   relies on exceptions, mutable attribute registration, and a machine
   configuration reference.  Lean uses total lookups with conservative
-  fallbacks, pure canonical attribute classification, and the fixed target
+  fallbacks, an explicit immutable attribute registry, and the fixed target
   configuration from \`Cparser.Machine\`.
 -/
 import Std.Data.TreeMap
@@ -71,29 +71,79 @@ private def attrIsStandard (a : attribute') : Bool :=
   | .AConst | .AVolatile | .ARestrict => true
   | .AAlignas _ | .Attr _ _ => false
 
-private def classOfName (name : String) : attribute_class :=
-  match normalizeAttrName name with
-  | "aligned" | "may_alias" | "visibility" => .Attr_type
-  | "packed" | "designated_init" => .Attr_struct
-  | "cdecl" | "stdcall" | "fastcall" | "thiscall" | "const" => .Attr_function
-  | "noreturn" | "cleanup" | "common" | "nocommon" | "deprecated" | "section"
-  | "shared" | "tls_model" | "unused" | "used" | "weak" | "dllimport" | "dllexport"
-  | "alway_inline" | "gnu_inline" | "artificial" | "flatten" | "error" | "warning"
-  | "constructor" | "destructor" | "externally_visible" | "interrupt" => .Attr_name
-  | _ => .Attr_unknown
+/-- Pure counterpart of OCaml's mutable `attr_class` hash table. -/
+abbrev attribute_registry := Std.TreeMap String attribute_class compare
 
-private def classOfAttribute : attribute' → attribute_class
+/-- Empty custom-attribute registry, corresponding to the initial OCaml table. -/
+def empty_attribute_registry : attribute_registry := Std.TreeMap.empty
+
+/-- Pure counterpart of OCaml `Cutil.declare_attribute`.
+    Attribute names are normalized at registration time. -/
+def declare_attribute (registry : attribute_registry) (name : String)
+    (cls : attribute_class) : attribute_registry :=
+  registry.insert (normalizeAttrName name) cls
+
+/-- Pure counterpart of OCaml `Cutil.declare_attributes`.
+    Later declarations replace earlier declarations of the same normalized name. -/
+def declare_attributes (registry : attribute_registry)
+    (xs : List (String × attribute_class)) : attribute_registry :=
+  xs.foldl (fun acc entry => declare_attribute acc entry.1 entry.2) registry
+
+/-- The GCC attribute classes used by the legacy stateless Lean API. -/
+def builtin_attribute_declarations : List (String × attribute_class) := [
+  ("aligned", .Attr_type),
+  ("may_alias", .Attr_type),
+  ("visibility", .Attr_type),
+  ("packed", .Attr_struct),
+  ("designated_init", .Attr_struct),
+  ("cdecl", .Attr_function),
+  ("stdcall", .Attr_function),
+  ("fastcall", .Attr_function),
+  ("thiscall", .Attr_function),
+  ("const", .Attr_function),
+  ("noreturn", .Attr_name),
+  ("cleanup", .Attr_name),
+  ("common", .Attr_name),
+  ("nocommon", .Attr_name),
+  ("deprecated", .Attr_name),
+  ("section", .Attr_name),
+  ("shared", .Attr_name),
+  ("tls_model", .Attr_name),
+  ("unused", .Attr_name),
+  ("used", .Attr_name),
+  ("weak", .Attr_name),
+  ("dllimport", .Attr_name),
+  ("dllexport", .Attr_name),
+  ("alway_inline", .Attr_name),
+  ("gnu_inline", .Attr_name),
+  ("artificial", .Attr_name),
+  ("flatten", .Attr_name),
+  ("error", .Attr_name),
+  ("warning", .Attr_name),
+  ("constructor", .Attr_name),
+  ("destructor", .Attr_name),
+  ("externally_visible", .Attr_name),
+  ("interrupt", .Attr_name) ]
+
+/-- Immutable form of the fixed GCC table previously built into
+    `class_of_attribute`. -/
+def builtin_attribute_registry : attribute_registry :=
+  declare_attributes empty_attribute_registry builtin_attribute_declarations
+
+/-- Registry-aware counterpart of OCaml `Cutil.class_of_attribute`. -/
+def class_of_attribute_in (registry : attribute_registry) : attribute' → attribute_class
   | .AConst | .AVolatile | .ARestrict => .Attr_type
   | .AAlignas _ => .Attr_object
-  | .Attr name _ => classOfName name
+  | .Attr name _ => (registry.get? (normalizeAttrName name)).getD .Attr_unknown
 
-private def attrArrayApplicable (a : attribute') : Bool :=
-  classOfAttribute a != .Attr_type
+/-- Classify using the legacy fixed GCC defaults. -/
+def class_of_attribute : attribute' → attribute_class :=
+  class_of_attribute_in builtin_attribute_registry
 
-def declare_attribute (_name : String) (_cls : attribute_class) : Unit := ()
-def declare_attributes (_xs : List (String × attribute_class)) : Unit := ()
-
-def class_of_attribute := classOfAttribute
+/-- Registry-aware form of the array-placement classification used by
+    `add_attributes_type_in`. -/
+def attr_array_applicable_in (registry : attribute_registry) (a : attribute') : Bool :=
+  class_of_attribute_in registry a != .Attr_type
 
 def name_of_attribute : attribute' → String
   | .AConst => "const"
@@ -139,19 +189,23 @@ def remove_custom_attributes (names : List String) : attributes → attributes
       else .Attr name args :: remove_custom_attributes names rest
   | a :: rest => a :: remove_custom_attributes names rest
 
-def add_attributes_type (attr : attributes) : typ → typ
+def add_attributes_type_in (registry : attribute_registry) (attr : attributes) : typ → typ
   | .TVoid a => .TVoid (add_attributes attr a)
   | .TInt k a => .TInt k (add_attributes attr a)
   | .TFloat k a => .TFloat k (add_attributes attr a)
   | .TPtr t a => .TPtr t (add_attributes attr a)
   | .TArray t n a =>
-      let (arrayAttrs, elementAttrs) := attr.partition attrArrayApplicable
-      .TArray (add_attributes_type elementAttrs t) n (add_attributes arrayAttrs a)
+      let (arrayAttrs, elementAttrs) := attr.partition (attr_array_applicable_in registry)
+      .TArray (add_attributes_type_in registry elementAttrs t) n (add_attributes arrayAttrs a)
   | .TFun ret params vararg a => .TFun ret params vararg (add_attributes attr a)
   | .TNamed id a => .TNamed id (add_attributes attr a)
   | .TStruct id a => .TStruct id (add_attributes attr a)
   | .TUnion id a => .TUnion id (add_attributes attr a)
   | .TEnum id a => .TEnum id (add_attributes attr a)
+
+/-- Add attributes using the legacy fixed GCC classification defaults. -/
+def add_attributes_type (attr : attributes) (t : typ) : typ :=
+  add_attributes_type_in builtin_attribute_registry attr t
 
 private def typedef? (env : Env.t) (id : ident) : Option typ :=
   match Env.find_typedef env id with
@@ -567,6 +621,25 @@ def offsetof (env : Env.t) (t : typ) (f : field) : Nat :=
 #guard add_attributes [.AVolatile] [.AConst] = [.AConst, .AVolatile]
 #guard class_of_attribute (.Attr "__aligned__" [.AInt 8]) = .Attr_type
 #guard class_of_attribute (.Attr "__unused__" []) = .Attr_name
+
+private def attributeGuardRegistry : attribute_registry :=
+  declare_attributes builtin_attribute_registry [
+    ("__aligned__", .Attr_name),
+    ("noinline", .Attr_function),
+    ("duplicate", .Attr_type),
+    ("__duplicate__", .Attr_object) ]
+
+private def attributeGuardAligned : attribute' := .Attr "__aligned__" [.AInt 8]
+
+#guard class_of_attribute_in empty_attribute_registry attributeGuardAligned = .Attr_unknown
+#guard class_of_attribute_in attributeGuardRegistry attributeGuardAligned = .Attr_name
+#guard class_of_attribute_in attributeGuardRegistry (.Attr "noinline" []) = .Attr_function
+#guard class_of_attribute_in attributeGuardRegistry (.Attr "duplicate" []) = .Attr_object
+#guard add_attributes_type [attributeGuardAligned] (.TArray (.TInt .IInt []) none []) ==
+  .TArray (.TInt .IInt [attributeGuardAligned]) none []
+#guard add_attributes_type_in attributeGuardRegistry [attributeGuardAligned]
+    (.TArray (.TInt .IInt []) none []) ==
+  .TArray (.TInt .IInt []) none [attributeGuardAligned]
 
 private def layoutGuardInt : typ := .TInt .IInt []
 private def layoutGuardChar : typ := .TInt .IChar []

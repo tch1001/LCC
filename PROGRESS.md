@@ -1,5 +1,33 @@
 # LCC Porting Progress & Handover
 
+### Wave 133 (2026-10-07, in progress)
+
+User requested 25 parallel GPT-5.6 Sol workers. Twenty managed Sol workers
+and five standalone `codex exec --model gpt-5.6-sol` audit/validation workers
+are running; the managed agent cap remains twenty. No Astra workers were
+launched. The starting nested repository checkpoint is `8f4e0b3` and was clean.
+
+Priorities: locate the VM compile-time bottleneck using per-pass timing;
+connect explicitly bounded interpreter execution and typed process exits;
+complete cleanup/debug handoffs; close concrete parser, printer, allocator,
+export, response-file and CLI gaps; expand the differential corpus. Parent
+owns Pipeline/LCCMain, root imports, aggregate validation and checkpointing.
+Workers own disjoint files and individual `docs/progress/Wave133-*.md` notes.
+Standalone receipts/logs are under `/tmp/lcc-wave133/`. Focused Lake builds
+are serialized by `/tmp/lcc-wave133-build.lock` to control memory use.
+
+The prior validated baseline remains Wave132: 2,119 build jobs, standard
+axioms only, and 65/66 corpus cases matching with `48_vm` timing out. Do not
+claim Wave133 validation until fresh integration results are recorded.
+
+First focused checkpoint: Cprint attribute escaping/separators, explicit
+interpreter limit parsing/validation, immutable custom-attribute registration,
+and allocator reserved-register filtering. Each changed module passed its
+focused build; the combined Cprint/IRC/Driver rebuild passed 62 jobs. Runtime
+interpreter wiring, pragma-to-allocator wiring and custom-registry threading
+remain separate integration boundaries. Aggregate validation is pending while
+other workers edit dependent modules.
+
 ### Wave 132 (2026-10-06)
 
 Integration update: all 21 GPT-5.6 Sol workers have finished. The lexer

@@ -73,6 +73,8 @@ structure State : Type where
   sdumpFolder : Option String := none
   interpreterTrace : Nat := 1
   interpreterMode : InterpreterMode := .First
+  interpreterFuel : Option Nat := none
+  interpreterStringLimit : Option Nat := none
   deriving Inhabited
 
 def defaultState : State := {}
@@ -399,6 +401,10 @@ private def driverSpecificActions : List (pattern × action State) :=
       { setFlag (fun f => { f with option_sdump := true }) s with sdumpSuffix := value })
   , (.Exact "-sdump-folder", .String fun value s => pushSdumpFolder value s)
   , (.Exact "-interp", .Set (setBool (fun x f => { f with option_interp := x }) true))
+  , (.Exact "-interp-fuel", .Integer fun value s =>
+      { s with interpreterFuel := some value.toNat })
+  , (.Exact "-interp-string-limit", .Integer fun value s =>
+      { s with interpreterStringLimit := some value.toNat })
   , (.Exact "-quiet", .Unit fun s => { s with interpreterTrace := 0 })
   , (.Exact "-trace", .Unit fun s => { s with interpreterTrace := 2 })
   , (.Exact "-random", .Unit fun s => { s with interpreterMode := .Random })
@@ -610,6 +616,18 @@ def validate (s : State) : Except CmdError State :=
     .error (.invalid "ambiguous '-o' option (multiple source files)")
   else if !s.common.flags.option_interp && s.common.flags.main_function_name != "main" then
     .error (.invalid "option '-main' requires option '-interp'")
+  else if s.interpreterFuel == some 0 then
+    .error (.invalid "argument to option '-interp-fuel' must be a positive integer")
+  else if s.interpreterStringLimit == some 0 then
+    .error (.invalid "argument to option '-interp-string-limit' must be a positive integer")
+  else if s.common.flags.option_interp && s.interpreterFuel.isNone then
+    .error (.invalid "option '-interp' requires a positive '-interp-fuel N' limit")
+  else if s.common.flags.option_interp && s.interpreterStringLimit.isNone then
+    .error (.invalid "option '-interp' requires a positive '-interp-string-limit N' limit")
+  else if !s.common.flags.option_interp && s.interpreterFuel.isSome then
+    .error (.invalid "option '-interp-fuel' is only valid with option '-interp'")
+  else if !s.common.flags.option_interp && s.interpreterStringLimit.isSome then
+    .error (.invalid "option '-interp-string-limit' is only valid with option '-interp'")
   else .ok s
 
 /-- Construct the pure phase schedule for a validated command line. -/
@@ -664,7 +682,16 @@ def usage_string (config : Configuration.Config := Configuration.defaultConfig) 
   Assembler.assembler_help ++
   Linker.linker_help config ++
   CommonOptions.general_help ++
-  Diagnostics.warning_help
+  Diagnostics.warning_help ++
+  "Interpreter mode:\n" ++
+  "  -interp        Execute given .c files using the reference interpreter\n" ++
+  "  -interp-fuel <n>  Stop after <n> transitions (frontier levels with -all); <n> must be positive\n" ++
+  "  -interp-string-limit <n>  Limit interpreted C-string reads to <n> bytes; <n> must be positive\n" ++
+  "  -quiet         Suppress diagnostic messages for the interpreter\n" ++
+  "  -trace         Have the interpreter produce a detailed trace of reductions\n" ++
+  "  -random        Randomize execution order\n" ++
+  "  -all           Simulate all possible execution orders\n" ++
+  "  -main <name>   Start executing at function <name> instead of main()\n"
 
 /-! ## Focused source-compatible contracts -/
 
@@ -737,5 +764,25 @@ private def parsed : State :=
   | .error _ => true
 #guard (target_help
   { Configuration.defaultConfig with arch := "arm", model := "armv7" }).contains "-mthumb"
+#guard match parseAndValidate
+    ["ccomp", "-interp", "-interp-fuel", "100", "-interp-string-limit", "4096", "unit.c"] with
+  | .ok s => s.interpreterFuel == some 100 && s.interpreterStringLimit == some 4096
+  | .error _ => false
+#guard match parseAndValidate
+    ["ccomp", "-interp", "-interp-fuel", "0", "-interp-string-limit", "4096", "unit.c"] with
+  | .error (.invalid message) => message.contains "positive integer"
+  | _ => false
+#guard match parseAndValidate
+    ["ccomp", "-interp", "-interp-fuel", "many", "-interp-string-limit", "4096", "unit.c"] with
+  | .error (.integerArgument "-interp-fuel" "many") => true
+  | _ => false
+#guard match parseAndValidate ["ccomp", "-interp", "unit.c"] with
+  | .error (.invalid message) => message.contains "-interp-fuel N"
+  | _ => false
+#guard match parseAndValidate
+    ["ccomp", "-interp-fuel", "100", "-interp-string-limit", "4096", "unit.c"] with
+  | .error (.invalid message) => message.contains "only valid"
+  | _ => false
+#guard usage_string.contains "-interp-string-limit <n>"
 
 end LCC.Driver
