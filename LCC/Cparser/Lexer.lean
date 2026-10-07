@@ -527,8 +527,13 @@ def addChar (cfg : Config) (enc : encoding) (c : Chr) (accu : List char_code) : 
 
 /-- Take up to `n` leading characters satisfying `p`. -/
 def takeUpTo (n : Nat) (p : Char → Bool) (cs : List Char) : List Char × List Char :=
-  let pre := (cs.takeWhile p).take n
-  (pre, cs.drop pre.length)
+  match n, cs with
+  | remaining + 1, head :: tail =>
+      if p head then
+        let (taken, rest) := takeUpTo remaining p tail
+        (head :: taken, rest)
+      else ([], cs)
+  | _, _ => ([], cs)
 
 /-- OCaml rule `char`: read one character or escape sequence of a char or
     string literal.  The input is non-empty (callers check for `'`, `"`,
@@ -537,14 +542,14 @@ def takeUpTo (n : Nat) (p : Char → Bool) (cs : List Char) : List Char × List 
     character name), `\x` + hex digits, `\` + 1–3 octal digits, simple
     escapes, then the error cases `\u`/`\U` (incomplete) and `\c`
     (incorrect escape); anything else is a plain character. -/
-def char (cs : List Char) : M (Chr × List Char) :=
+private def charWithLength (cs : List Char) : M (Chr × List Char × Nat) :=
   match cs with
   | '\\' :: 'u' :: rest =>
     -- universal_character_name: "\\u" hex_quad
     let (h, r) := takeUpTo 4 isHexDigit rest
     if h.length = 4 then
       let value := natOfDigits 16 h
-      if validUniversalCharacter value then pure (.Chr value, r)
+      if validUniversalCharacter value then pure (.Chr value, r, 6)
       else errorAtRange s!"Wrong universal character name U+{hexUpper value}" cs r
     else errorAtRange "incomplete universal character name" cs rest
   | '\\' :: 'U' :: rest =>
@@ -552,7 +557,7 @@ def char (cs : List Char) : M (Chr × List Char) :=
     let (h, r) := takeUpTo 8 isHexDigit rest
     if h.length = 8 then
       let value := natOfDigits 16 h
-      if validUniversalCharacter value then pure (.Chr value, r)
+      if validUniversalCharacter value then pure (.Chr value, r, 10)
       else errorAtRange s!"Wrong universal character name U+{hexUpper value}" cs r
     else errorAtRange "incomplete universal character name" cs rest
   | '\\' :: 'x' :: rest =>
@@ -563,52 +568,61 @@ def char (cs : List Char) : M (Chr × List Char) :=
       let v := natOfDigits 16 h
       -- `Int64.of_string` fails beyond 64 bits
       if v ≥ 2 ^ 64 then errorAtRange "overflow in hexadecimal escape sequence" cs r
-      else pure (.Esc v, r)
+      else pure (.Esc v, r, h.length + 2)
   | '\\' :: c :: rest =>
     if isOctalDigit c then
       -- octal_escape_sequence: 1 to 3 octal digits
       let (o, r) := takeUpTo 3 isOctalDigit (c :: rest)
-      pure (.Esc (natOfDigits 8 o), r)
+      pure (.Esc (natOfDigits 8 o), r, o.length + 1)
     else if isSimpleEscape c then
-      pure (.Esc (convertEscape c), rest)
+      pure (.Esc (convertEscape c), rest, 2)
     else
       errorAtRange s!"incorrect escape sequence '\\{c}'" cs rest
   | c :: rest =>
     -- A lone trailing `\` falls in this case too (as in ocamllex, where
     -- `['\x00'-'\x7F']` matches the backslash byte); the caller then
     -- reports the missing terminator.
-    if c.toNat ≤ 0x7F then pure (.Chr c.toNat, rest)
+    if c.toNat ≤ 0x7F then pure (.Chr c.toNat, rest, 1)
     else do
       -- Multi-byte UTF-8 sequences are already decoded in a Lean `String`.
       let min := if c.toNat ≤ 0x7FF then 0x80 else if c.toNat ≤ 0xFFFF then 0x800 else 0x10000
-      pure (← checkUtf8 min c.toNat, rest)
+      pure (← checkUtf8 min c.toNat, rest, 1)
   | [] => internalError "char on empty input"
+
+def char (cs : List Char) : M (Chr × List Char) := do
+  let (value, rest, _) ← charWithLength cs
+  pure (value, rest)
+
+private def literalWithLength (cfg : Config) (enc : encoding) (terminator : Char)
+    (missing outOfFuel : String) :
+    Nat → List Char → List char_code → Nat → M (List char_code × List Char × Nat)
+  | 0, _, _, _ => internalError outOfFuel
+  | fuel + 1, cs, accu, consumed =>
+    match cs with
+    | '\n' :: _ | [] => errorAtStop missing cs
+    | head :: rest => do
+        if head == terminator then pure (accu.reverse, rest, consumed + 1)
+        else
+          let (value, rest, width) ← charWithLength cs
+          literalWithLength cfg enc terminator missing outOfFuel fuel rest
+            (addChar cfg enc value accu) (consumed + width)
 
 /-- OCaml rule `char_literal startp accu`: the body of `'...'` after the
     opening quote.  Characters of char literals are *not* encoded
     (`add_char Cabs.EncU32`). -/
-def charLiteral (cfg : Config) (accu : List char_code) : Nat → List Char → M (List char_code × List Char)
-  | 0, _ => internalError "charLiteral: out of fuel"
-  | fuel + 1, cs =>
-    match cs with
-    | '\'' :: rest => pure (accu.reverse, rest)
-    | '\n' :: _ | [] => errorAtStop "missing terminating \"'\" character" cs
-    | _ => do
-      let (c, rest) ← char cs
-      charLiteral cfg (addChar cfg .EncU32 c accu) fuel rest
+def charLiteral (cfg : Config) (accu : List char_code) (fuel : Nat) (cs : List Char) :
+    M (List char_code × List Char) := do
+  let (value, rest, _) ← literalWithLength cfg .EncU32 '\''
+    "missing terminating \"'\" character" "charLiteral: out of fuel" fuel cs accu 0
+  pure (value, rest)
 
 /-- OCaml rule `string_literal startp enc accu`: the body of `"..."`
     after the opening quote; characters are encoded according to `enc`. -/
-def stringLiteral (cfg : Config) (enc : encoding) (accu : List char_code) :
-    Nat → List Char → M (List char_code × List Char)
-  | 0, _ => internalError "stringLiteral: out of fuel"
-  | fuel + 1, cs =>
-    match cs with
-    | '"' :: rest => pure (accu.reverse, rest)
-    | '\n' :: _ | [] => errorAtStop "missing terminating '\"' character" cs
-    | _ => do
-      let (c, rest) ← char cs
-      stringLiteral cfg enc (addChar cfg enc c accu) fuel rest
+def stringLiteral (cfg : Config) (enc : encoding) (accu : List char_code)
+    (fuel : Nat) (cs : List Char) : M (List char_code × List Char) := do
+  let (value, rest, _) ← literalWithLength cfg enc '"'
+    "missing terminating '\"' character" "stringLiteral: out of fuel" fuel cs accu 0
+  pure (value, rest)
 
 /-- The `(""|"L"|"u"|"U") "'"` and `(""|"L"|"u"|"U"|"u8") "\""` patterns of
     rule `initial`: encoding prefix + opening quote.  Returns the encoding,
@@ -642,26 +656,18 @@ def ppNumber (cs : List Char) : Option (List Char × List Char) :=
   match start with
   | none => none
   | some (pre, r) =>
-    let (body, rest) := go r.length r
+    let (body, rest) := go [] false r
     some (pre ++ body, rest)
 where
   /-- Greedy scan of the `( ... )*` part (greedy = longest here, since the
       language of the star is prefix-closed at every consumption step). -/
-  go : Nat → List Char → List Char × List Char
-    | 0, r => ([], r)
-    | fuel + 1, r =>
-      match r with
-      | c :: s :: r' =>
-        if (c == 'e' || c == 'E' || c == 'p' || c == 'P') && (s == '+' || s == '-') then
-          let (b, rest) := go fuel r'
-          (c :: s :: b, rest)
-        else if c.isAlphanum || c == '_' || c == '.' then
-          let (b, rest) := go fuel (s :: r')
-          (c :: b, rest)
-        else ([], r)
-      | [c] =>
-        if c.isAlphanum || c == '_' || c == '.' then ([c], []) else ([], r)
-      | [] => ([], [])
+  go (accu : List Char) (allowSign : Bool) : List Char → List Char × List Char
+    | [] => (accu.reverse, [])
+    | head :: tail =>
+      if head.isAlphanum || head == '_' || head == '.' ||
+          (allowSign && (head == '+' || head == '-')) then
+        go (head :: accu) (head == 'e' || head == 'E' || head == 'p' || head == 'P') tail
+      else (accu.reverse, head :: tail)
 
 /-- `integer_suffix`, enumerated: `unsigned_suffix long_suffix? |
     unsigned_suffix long_long_suffix | long_suffix unsigned_suffix? |
@@ -806,31 +812,41 @@ def punctuators : List (String × (loc → token)) :=
     (",", .COMMA), (".", .DOT) ]
 
 /-- Longest punctuator at the start of the input, with the rest. -/
-def punctuator (cs : List Char) : Option ((loc → token) × List Char) :=
+private def punctuatorWithLength (cs : List Char) : Option ((loc → token) × List Char × Nat) :=
   go punctuators
 where
-  go : List (String × (loc → token)) → Option ((loc → token) × List Char)
+  go : List (String × (loc → token)) → Option ((loc → token) × List Char × Nat)
     | [] => none
     | (s, mk) :: ps =>
       let sl := s.toList
-      if sl.isPrefixOf cs then some (mk, cs.drop sl.length) else go ps
+      if sl.isPrefixOf cs then some (mk, cs.drop sl.length, sl.length) else go ps
+
+def punctuator (cs : List Char) : Option ((loc → token) × List Char) := do
+  let (constructor, rest, _) ← punctuatorWithLength cs
+  pure (constructor, rest)
 
 /-! ## Comments and `#` lines -/
 
 /-- OCaml rule `multiline_comment`: skip to the closing `*/`, counting
     newlines.  Deviation: "unterminated comment" is an `error` in CompCert
     (lexing continues to `EOF`); here it aborts. -/
-def multilineComment : List Char → M (List Char)
+private def multilineCommentWithLength (consumed : Nat) : List Char → M (List Char × Nat)
   | [] => errorAtStop "unterminated comment" []
-  | '*' :: '/' :: rest => pure rest
-  | '\n' :: rest => do newLine; multilineComment rest
-  | _ :: rest => multilineComment rest
+  | '*' :: '/' :: rest => pure (rest, consumed + 2)
+  | '\n' :: rest => do newLine; multilineCommentWithLength (consumed + 1) rest
+  | _ :: rest => multilineCommentWithLength (consumed + 1) rest
+
+def multilineComment (cs : List Char) : M (List Char) :=
+  (multilineCommentWithLength 0 cs).map (·.1)
 
 /-- OCaml rule `singleline_comment`: skip to and including the newline. -/
-def singlelineComment : List Char → M (List Char)
-  | [] => pure []
-  | '\n' :: rest => do newLine; pure rest
-  | _ :: rest => singlelineComment rest
+private def singlelineCommentWithLength (consumed : Nat) : List Char → M (List Char × Nat)
+  | [] => pure ([], consumed)
+  | '\n' :: rest => do newLine; pure (rest, consumed + 1)
+  | _ :: rest => singlelineCommentWithLength (consumed + 1) rest
+
+def singlelineComment (cs : List Char) : M (List Char) :=
+  (singlelineCommentWithLength 0 cs).map (·.1)
 
 /-- First alternative of rule `hash` (without the trailing newline):
     `whitespace+ (digit+ as n) whitespace* "\"" ([^ '\n' '\"']* as file) "\"" [^ '\n']*`.
@@ -869,7 +885,7 @@ def ocamlMaxInt : Nat := 4611686018427387903
     token if the line is a `#pragma`, and the input after the line.  All
     three alternatives consume the whole line including its newline; at
     end of input without a newline it is a fatal error. -/
-def hash (cs : List Char) : M (Option PreToken × List Char) := do
+private def hashWithLength (cs : List Char) : M (Option PreToken × List Char × Nat) := do
   let (line, rest) := cs.span (· != '\n')
   match rest with
   | [] => fatalError "unexpected end of file"
@@ -884,17 +900,21 @@ def hash (cs : List Char) : M (Option PreToken × List Char) := do
                 pure (← get).lineno
               else pure n
       modify fun st => { st with filename := String.ofList file, lineno := n }
-      pure (none, after)
+      pure (none, after, line.length + 1)
     | none =>
       match pragmaLine line with
       | some s => do
         let l := currentLoc (← get)
         newLine
-        pure (some (.tok (.PRAGMA (String.ofList s, l))), after)
+        pure (some (.tok (.PRAGMA (String.ofList s, l))), after, line.length + 1)
       | none => do
         warning "Unnamed" "unrecognized '#' line"
         newLine
-        pure (none, after)
+        pure (none, after, line.length + 1)
+
+def hash (cs : List Char) : M (Option PreToken × List Char) := do
+  let (value, rest, _) ← hashWithLength cs
+  pure (value, rest)
 
 /-! ## Rules `initial` / `initial_linebegin` and the token loop -/
 
@@ -911,62 +931,80 @@ inductive Step where
     newline, whitespace, comments, numbers (a pp-number is never shorter
     than a punctuator starting with `.`), literal prefixes (`L'` beats the
     identifier `L`), punctuators, identifiers, EOF, invalid symbol. -/
-def initial (cfg : Config) (cs : List Char) : M Step := do
+private def initialWithFuel (cfg : Config) (fuel : Nat) (cs : List Char) : M (Step × Nat) := do
   let l := currentLoc (← get)
   match cs with
-  | [] => pure (.emit (.tok (.EOF ())) [] false)
-  | '\n' :: rest => do newLine; pure (.skip rest true)
+  | [] => pure (.emit (.tok (.EOF ())) [] false, 0)
+  | '\n' :: rest => do newLine; pure (.skip rest true, 1)
   | '/' :: '*' :: rest => do
-      pure (.skip (← withErrorStart cs (multilineComment rest)) false)
-  | '/' :: '/' :: rest => do pure (.skip (← singlelineComment rest) true)
+      let (rest, consumed) ← withErrorStart cs (multilineCommentWithLength 2 rest)
+      pure (.skip rest false, consumed)
+  | '/' :: '/' :: rest => do
+      let (rest, consumed) ← singlelineCommentWithLength 2 rest
+      pure (.skip rest true, consumed)
   | c :: rest =>
-    if isWs c then pure (.skip (rest.dropWhile isWs) false)
+    if isWs c then
+      let (whitespace, rest) := rest.span isWs
+      pure (.skip rest false, whitespace.length + 1)
     else
       match ppNumber cs with
       | some (num, rest') => do
         let cst ← numberConstant num
-        pure (.emit (.tok (.CONSTANT (cst, l))) rest' false)
+        pure (.emit (.tok (.CONSTANT (cst, l))) rest' false, num.length)
       | none =>
         match literalPrefix cs with
         | some (enc, false, rest') => do
-          let (chars, rest'') ←
-            withErrorStart cs (charLiteral cfg [] (rest'.length + 1) rest')
-          pure (.emit (.tok (.CONSTANT (.CONST_CHAR enc chars, l))) rest'' false)
+          let (chars, rest'', consumed) ← withErrorStart cs
+            (literalWithLength cfg .EncU32 '\'' "missing terminating \"'\" character"
+              "charLiteral: out of fuel" fuel rest' [] (if enc == .EncNone then 1 else 2))
+          pure (.emit (.tok (.CONSTANT (.CONST_CHAR enc chars, l))) rest'' false, consumed)
         | some (enc, true, rest') => do
-          let (chars, rest'') ←
-            withErrorStart cs (stringLiteral cfg enc [] (rest'.length + 1) rest')
-          pure (.emit (.tok (.STRING_LITERAL ((enc, chars), l))) rest'' false)
+          let (chars, rest'', consumed) ← withErrorStart cs
+            (literalWithLength cfg enc '"' "missing terminating '\"' character"
+              "stringLiteral: out of fuel" fuel rest' []
+              (if enc == .EncNone then 1 else if enc == .EncUTF8 then 3 else 2))
+          pure (.emit (.tok (.STRING_LITERAL ((enc, chars), l))) rest'' false, consumed)
         | none =>
-          match punctuator cs with
-          | some (mk, rest') => pure (.emit (.tok (mk l)) rest' false)
+          match punctuatorWithLength cs with
+          | some (mk, rest', consumed) => pure (.emit (.tok (mk l)) rest' false, consumed)
           | none =>
             if isIdentNondigit c then
               let (idChars, rest') := cs.span isIdentChar
               let id := String.ofList idChars
               if cfg.ignoreExtension && id == "__extension__" then
-                pure (.skip rest' false)   -- `ignored_keywords`
+                pure (.skip rest' false, idChars.length)
               else do
-                pure (.emit (← identOrKeyword idChars) rest' false)
+                pure (.emit (← identOrKeyword idChars) rest' false, idChars.length)
             else
               fatalError s!"invalid symbol {ocamlCharLiteral c}"
 
+def initial (cfg : Config) (cs : List Char) : M Step :=
+  (initialWithFuel cfg (cs.length + 1) cs).map (·.1)
+
 /-- The whitespace-skipping part of rule `initial_linebegin`. -/
-def skipLineBegin : List Char → M (List Char)
-  | '\n' :: rest => do newLine; skipLineBegin rest
-  | c :: rest => if isWs c then skipLineBegin rest else pure (c :: rest)
-  | [] => pure []
+private def skipLineBeginWithLength (consumed : Nat) : List Char → M (List Char × Nat)
+  | '\n' :: rest => do newLine; skipLineBeginWithLength (consumed + 1) rest
+  | c :: rest =>
+      if isWs c then skipLineBeginWithLength (consumed + 1) rest else pure (c :: rest, consumed)
+  | [] => pure ([], consumed)
+
+def skipLineBegin (cs : List Char) : M (List Char) :=
+  (skipLineBeginWithLength 0 cs).map (·.1)
 
 /-- OCaml rule `initial_linebegin`, one step: skip whitespace and
     newlines; a `#` starts a `hash` line; otherwise fall through to
     `initial`. -/
-def initialLinebegin (cfg : Config) (cs : List Char) : M Step := do
+private def initialLinebeginWithFuel (cfg : Config) (fuel : Nat) (cs : List Char) : M Step := do
   let cs ← skipLineBegin cs
   match cs with
   | '#' :: rest => do
     match ← hash rest with
     | (some t, rest') => pure (.emit t rest' true)
     | (none, rest') => pure (.skip rest' true)
-  | _ => initial cfg cs
+  | _ => (initialWithFuel cfg fuel cs).map (·.1)
+
+def initialLinebegin (cfg : Config) (cs : List Char) : M Step :=
+  initialLinebeginWithFuel cfg (cs.length + 1) cs
 
 /-- OCaml `lexer : lexbuf -> Pre_parser.token` (the first one): produce
     the next token, starting in `initial_linebegin` mode iff at the
@@ -975,43 +1013,70 @@ def initialLinebegin (cfg : Config) (cs : List Char) : M Step := do
     `PRAGMA`, whose rule consumes the newline).  `fuel` must exceed the
     length of the input: every `Step.skip` consumes at least one
     character. -/
-def nextToken (cfg : Config) : Nat → Bool → List Char → M (PreToken × List Char × Bool)
+private def nextTokenWithBound (cfg : Config) (bound : Nat) :
+    Nat → Bool → List Char → M (PreToken × List Char × Bool)
   | 0, _, _ => internalError "nextToken: out of fuel"
   | fuel + 1, lineBegin, cs => do
-    let step ← if lineBegin then initialLinebegin cfg cs else initial cfg cs
+    let step ← if lineBegin then initialLinebeginWithFuel cfg bound cs
+      else (initialWithFuel cfg bound cs).map (·.1)
     match step with
     | .emit t rest lb => pure (t, rest, lb)
-    | .skip rest lb => nextToken cfg fuel lb rest
+    | .skip rest lb => nextTokenWithBound cfg bound fuel lb rest
+
+def nextToken (cfg : Config) (fuel : Nat) (lineBegin : Bool) (cs : List Char) :
+    M (PreToken × List Char × Bool) :=
+  nextTokenWithBound cfg (cs.length + 1) fuel lineBegin cs
+
+private structure LocatedScan where
+  token : PreToken
+  rest : List Char
+  lineBegin : Bool
+  startChars : List Char
+  startLoc : loc
+  skipped : Nat
+  consumed : Nat
+
+private def nextTokenLocatedWithLength (cfg : Config) (bound : Nat) :
+    Nat → Bool → List Char → Nat → M LocatedScan
+  | 0, _, _, _ => internalError "nextTokenLocated: out of fuel"
+  | fuel + 1, lineBegin, cs, skipped => do
+    if lineBegin then
+      let (trimmed, whitespace) ← skipLineBeginWithLength 0 cs
+      match trimmed with
+      | '#' :: afterHash =>
+        let start ← get
+        match ← hashWithLength afterHash with
+        | (some token, rest, consumed) =>
+          pure { token, rest, lineBegin := true, startChars := afterHash
+                 startLoc := currentLoc start, skipped := skipped + whitespace + 1, consumed }
+        | (none, rest, consumed) =>
+            nextTokenLocatedWithLength cfg bound fuel true rest (skipped + whitespace + 1 + consumed)
+      | _ =>
+        let start ← get
+        match ← initialWithFuel cfg bound trimmed with
+        | (.emit token rest nextLineBegin, consumed) =>
+          pure { token, rest, lineBegin := nextLineBegin, startChars := trimmed
+                 startLoc := currentLoc start, skipped := skipped + whitespace, consumed }
+        | (.skip rest nextLineBegin, consumed) =>
+          nextTokenLocatedWithLength cfg bound fuel nextLineBegin rest (skipped + whitespace + consumed)
+    else
+      let start ← get
+      match ← initialWithFuel cfg bound cs with
+      | (.emit token rest nextLineBegin, consumed) =>
+        pure { token, rest, lineBegin := nextLineBegin, startChars := cs
+               startLoc := currentLoc start, skipped, consumed }
+      | (.skip rest nextLineBegin, consumed) =>
+        nextTokenLocatedWithLength cfg bound fuel nextLineBegin rest (skipped + consumed)
 
 /-- Position-preserving counterpart of `nextToken`.  It returns the suffix
     at the token's `lexeme_start_p` plus the logical filename and line there.
     This is a separate path so the legacy lexer state and `run` evaluator stay
     unchanged. -/
-def nextTokenLocated (cfg : Config) : Nat → Bool → List Char →
-    M (PreToken × List Char × Bool × List Char × String × Nat)
-  | 0, _, _ => internalError "nextTokenLocated: out of fuel"
-  | fuel + 1, lineBegin, cs => do
-    if lineBegin then
-      let trimmed ← skipLineBegin cs
-      match trimmed with
-      | '#' :: afterHash =>
-        let start ← get
-        match ← hash afterHash with
-        | (some token, rest) =>
-          pure (token, rest, true, afterHash, start.filename, start.lineno)
-        | (none, rest) => nextTokenLocated cfg fuel true rest
-      | _ =>
-        let start ← get
-        match ← initial cfg trimmed with
-        | .emit token rest nextLineBegin =>
-          pure (token, rest, nextLineBegin, trimmed, start.filename, start.lineno)
-        | .skip rest nextLineBegin => nextTokenLocated cfg fuel nextLineBegin rest
-    else
-      let start ← get
-      match ← initial cfg cs with
-      | .emit token rest nextLineBegin =>
-        pure (token, rest, nextLineBegin, cs, start.filename, start.lineno)
-      | .skip rest nextLineBegin => nextTokenLocated cfg fuel nextLineBegin rest
+def nextTokenLocated (cfg : Config) (fuel : Nat) (lineBegin : Bool) (cs : List Char) :
+    M (PreToken × List Char × Bool × List Char × String × Nat) := do
+  let result ← nextTokenLocatedWithLength cfg (cs.length + 1) fuel lineBegin cs 0
+  pure (result.token, result.rest, result.lineBegin, result.startChars,
+    result.startLoc.filename, result.startLoc.lineno)
 
 def beginningOfLineAt (bytes : List UInt8) (byteOffset : Nat) : Nat :=
   ((bytes.take byteOffset).foldl
@@ -1036,37 +1101,61 @@ private def locateScanError (bytes : List UInt8) (totalBytes : Nat)
       { failure.error with position := some stop, span := some { start, stop } }
   | _ => failure.error
 
-/-- Located token loop.  Byte offsets are recovered from source suffixes, so
-    multibyte characters affect columns exactly as in OCaml's byte-oriented
-    `Lexing.position` without enlarging the legacy scanner state. -/
-def tokenizeLocatedLoop (cfg : Config) (bytes : List UInt8) (totalBytes : Nat) :
-    Nat → Bool → List Char → List LocatedPreToken → M (List LocatedPreToken)
-  | 0, _, _, _ => internalError "tokenizeLocatedLoop: out of fuel"
-  | fuel + 1, lineBegin, cs, acc => do
-    let (token, rest, nextLineBegin, startChars, startFile, startLine) ←
-      nextTokenLocated cfg (cs.length + 1) lineBegin cs
+private def advanceBytes (byteOffset beginningOfLine : Nat) :
+    Nat → List Char → Nat × Nat
+  | 0, _ | _, [] => (byteOffset, beginningOfLine)
+  | count + 1, head :: rest =>
+      let nextOffset := byteOffset + utf8ByteLength head
+      advanceBytes nextOffset (if head == '\n' then nextOffset else beginningOfLine) count rest
+
+private def tokenizeLocatedLoopFrom (cfg : Config) (bound : Nat) :
+    Nat → Bool → List Char → List LocatedPreToken → Nat → Nat → M (List LocatedPreToken)
+  | 0, _, _, _, _, _ => internalError "tokenizeLocatedLoop: out of fuel"
+  | fuel + 1, lineBegin, cs, acc, byteOffset, beginningOfLine => do
+    let result ← nextTokenLocatedWithLength cfg bound bound lineBegin cs 0
     let stopState ← get
-    let startOffset := totalBytes - utf8ByteLengthList startChars
-    let stopOffset := totalBytes - utf8ByteLengthList rest
+    let (startOffset, startBeginningOfLine) :=
+      advanceBytes byteOffset beginningOfLine result.skipped cs
+    let (stopOffset, stopBeginningOfLine) :=
+      advanceBytes startOffset startBeginningOfLine result.consumed result.startChars
     let located :=
-      { token
+      { token := result.token
         span :=
-          { start := sourcePositionAt bytes startFile startLine startOffset
-            stop := sourcePositionAt bytes stopState.filename stopState.lineno stopOffset } }
-    match token with
+          { start := { filename := result.startLoc.filename, line := result.startLoc.lineno
+                       beginningOfLine := startBeginningOfLine, byteOffset := startOffset }
+            stop := { filename := stopState.filename, line := stopState.lineno
+                      beginningOfLine := stopBeginningOfLine, byteOffset := stopOffset } } }
+    match result.token with
     | .tok (.EOF ()) => pure (located :: acc).reverse
-    | _ => tokenizeLocatedLoop cfg bytes totalBytes fuel nextLineBegin rest (located :: acc)
+    | _ =>
+        tokenizeLocatedLoopFrom cfg bound fuel result.lineBegin result.rest (located :: acc)
+          stopOffset stopBeginningOfLine
+
+/-- Located token loop.  The physical cursor advances over each consumed
+    character once, counting UTF-8 bytes as OCaml's `Lexing.position` does.
+    The legacy scanner state and lightweight successful path stay unchanged. -/
+def tokenizeLocatedLoop (cfg : Config) (bytes : List UInt8) (totalBytes : Nat)
+    (fuel : Nat) (lineBegin : Bool) (cs : List Char) (acc : List LocatedPreToken) :
+    M (List LocatedPreToken) :=
+  let byteOffset := totalBytes - utf8ByteLengthList cs
+  tokenizeLocatedLoopFrom cfg (cs.length + 1) fuel lineBegin cs acc byteOffset
+    (beginningOfLineAt bytes byteOffset)
 
 /-- Token loop: `nextToken` until `EOF` (included).  Every non-`EOF` token
     consumes at least one character, so `fuel = input length + 1`
     suffices. -/
-def tokenizeLoop (cfg : Config) : Nat → Bool → List Char → List PreToken → M (List PreToken)
+private def tokenizeLoopWithBound (cfg : Config) (bound : Nat) :
+    Nat → Bool → List Char → List PreToken → M (List PreToken)
   | 0, _, _, _ => internalError "tokenizeLoop: out of fuel"
   | fuel + 1, lineBegin, cs, acc => do
-    let (t, rest, lb) ← nextToken cfg (cs.length + 1) lineBegin cs
+    let (t, rest, lb) ← nextTokenWithBound cfg bound bound lineBegin cs
     match t with
     | .tok (.EOF ()) => pure (t :: acc).reverse
-    | _ => tokenizeLoop cfg fuel lb rest (t :: acc)
+    | _ => tokenizeLoopWithBound cfg bound fuel lb rest (t :: acc)
+
+def tokenizeLoop (cfg : Config) (fuel : Nat) (lineBegin : Bool) (cs : List Char)
+    (acc : List PreToken) : M (List PreToken) :=
+  tokenizeLoopWithBound cfg (cs.length + 1) fuel lineBegin cs acc
 
 /-- Run the lexer on the whole text (OCaml `init filename` + repeated
     `lexer`): the token list ending with `EOF`, plus the warnings in
@@ -1075,7 +1164,8 @@ def tokenizeLoop (cfg : Config) : Nat → Bool → List Char → List PreToken �
 def run (cfg : Config) (filename : String) (text : String) :
     Except LexError (List PreToken × List Warning) :=
   let cs := text.toList
-  match (tokenizeLoop cfg (cs.length + 1) true cs []).run { filename, lineno := 1 } with
+  let bound := cs.length + 1
+  match (tokenizeLoopWithBound cfg bound bound true cs []).run { filename, lineno := 1 } with
   | .ok (toks, st) => .ok (toks, st.warnings.reverse)
   | .error failure => .error failure.error
 
@@ -1381,6 +1471,65 @@ private def locatedByteSpans (text : String) : Except LexError (List (Nat × Nat
 
 private def locatedTokens (text : String) : Except LexError (List PreToken × List Warning) :=
   (runLocated {} "t" text).map fun result => (result.1.map (·.token), result.2)
+
+private def referenceLocatedLoop (bytes : List UInt8) :
+    Nat → Bool → List Char → List LocatedPreToken → M (List LocatedPreToken)
+  | 0, _, _, _ => internalError "referenceLocatedLoop: out of fuel"
+  | fuel + 1, lineBegin, cs, acc => do
+      let (token, rest, nextLineBegin, startChars, startFile, startLine) ←
+        nextTokenLocated {} (cs.length + 1) lineBegin cs
+      let stopState ← get
+      let located :=
+        { token
+          span :=
+            { start := sourcePositionAt bytes startFile startLine
+                (bytes.length - utf8ByteLengthList startChars)
+              stop := sourcePositionAt bytes stopState.filename stopState.lineno
+                (bytes.length - utf8ByteLengthList rest) } }
+      match token with
+      | .tok (.EOF ()) => pure (located :: acc).reverse
+      | _ => referenceLocatedLoop bytes fuel nextLineBegin rest (located :: acc)
+
+private def matchesReferencePositions (text : String) : Bool :=
+  let cs := text.toList
+  match (referenceLocatedLoop text.toUTF8.toList (cs.length + 1) true cs []).run
+      { filename := "t", lineno := 1 } with
+  | .ok (tokens, state) => runLocated {} "t" text == .ok (tokens, state.warnings.reverse)
+  | .error _ => false
+
+#guard ["", " \n\t", "x++ >>= <: :> <% %>", "0x1p+2 .1E-2 0xe 12ULL",
+    "__extension__ a$b /* α\n😀 */ y // é\nz", "#pragma once\n# 42 \"f\"\n\"é\"",
+    "u8\"😀\" L'α' u\"\\u00e9\\U0001F600\\x41\\1234\" U\"x\"",
+    "\"\\\\\\\"\\n\" '' '\\e'", "# unknown\n\n# 3 \"g\"\nx"].all matchesReferencePositions
+
+#guard ppNumber "0e++2".toList == some ("0e+".toList, "+2".toList)
+#guard ppNumber "0e-p+2!".toList == some ("0e-p+2".toList, "!".toList)
+#guard ppNumber "0e.+2".toList == some ("0e.".toList, "+2".toList)
+#guard takeUpTo 3 isHexDigit "abcdef!".toList == ("abc".toList, "def!".toList)
+#guard let text := String.join (List.replicate 64 "x 0 'a' u8\"é\" /* α */\n")
+  locatedTokens text == run {} "t" text &&
+    (run {} "t" text).map (fun result => result.1.length) == .ok 257 &&
+    (locatedByteSpans text).map List.getLast? == .ok (some (text.utf8ByteSize, text.utf8ByteSize))
+#guard match (charLiteral {} [] 0 "'".toList).run { filename := "t", lineno := 1 } with
+  | .error failure => failure.error.msg == "internal lexer error: charLiteral: out of fuel"
+  | _ => false
+#guard match (stringLiteral {} .EncNone [] 1 "a\"".toList).run { filename := "t", lineno := 1 } with
+  | .error failure => failure.error.msg == "internal lexer error: stringLiteral: out of fuel"
+  | _ => false
+#guard match (nextToken {} 1 false "'abcd'".toList).run { filename := "t", lineno := 1 } with
+  | .ok ((.tok (.CONSTANT (.CONST_CHAR .EncNone [97, 98, 99, 100], _)), [], false), _) => true
+  | _ => false
+#guard match (nextTokenLocated {} 1 true " \n\"abcd\"".toList).run
+    { filename := "t", lineno := 1 } with
+  | .ok ((.tok (.STRING_LITERAL ((.EncNone, [97, 98, 99, 100]), _)), [], false, _, _, 2), _) => true
+  | _ => false
+#guard match (tokenizeLoop {} 1 true "'abcd'".toList []).run { filename := "t", lineno := 1 } with
+  | .error failure => failure.error.msg == "internal lexer error: tokenizeLoop: out of fuel"
+  | _ => false
+#guard match (tokenizeLocatedLoop {} "'abcd'".toUTF8.toList 6 1 true "'abcd'".toList []).run
+    { filename := "t", lineno := 1 } with
+  | .error failure => failure.error.msg == "internal lexer error: tokenizeLocatedLoop: out of fuel"
+  | _ => false
 
 -- OCaml `%C` / `Char.escaped` compatibility.  Double quote is printable in a
 -- single-quoted character rendering; single quote and backslash are escaped.

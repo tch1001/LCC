@@ -1,0 +1,76 @@
+name: Candidate acceptance gates
+
+on:
+  workflow_dispatch:
+    inputs:
+      compcert_root:
+        description: Absolute path to the built upstream CompCert checkout
+        required: true
+        type: string
+      install_root:
+        description: Absolute path to the independently staged LCC installation
+        required: true
+        type: string
+      mode:
+        description: Engineering validation or additional distribution authorization
+        required: true
+        default: engineering
+        type: choice
+        options:
+          - engineering
+          - distribution
+      approval_dir:
+        description: Distribution mode only; commit-bound authorization records
+        required: false
+        type: string
+      upstream_clightgen:
+        description: Absolute path to the upstream clightgen executable
+        required: true
+        type: string
+      upstream_test_dir:
+        description: External clone of the pinned CompCert-small-tests suite
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Full x86-64 Linux candidate validation
+    runs-on: [self-hosted, linux, x64, lcc-release]
+    timeout-minutes: 720
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: leanprover/lean-action@v1
+        with:
+          build: false
+      - name: Run all candidate gates
+        env:
+          COMPCERT_ROOT: ${{ inputs.compcert_root }}
+          RELEASE_INSTALL_ROOT: ${{ inputs.install_root }}
+          RELEASE_APPROVAL_DIR: ${{ inputs.approval_dir }}
+          UPSTREAM_CLIGHTGEN: ${{ inputs.upstream_clightgen }}
+          UPSTREAM_TEST_DIR: ${{ inputs.upstream_test_dir }}
+          RELEASE_ARTIFACT_DIR: ${{ runner.temp }}/lcc-release-validation
+        run: |
+          arguments=()
+          if [ "${{ inputs.mode }}" = distribution ]; then
+            arguments+=(--distribution)
+          fi
+          tools/validate-release.sh "${arguments[@]}"
+      - name: Upload validation receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcc-release-validation-${{ github.sha }}
+          path: ${{ runner.temp }}/lcc-release-validation
+          if-no-files-found: error
+          retention-days: 90

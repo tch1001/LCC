@@ -23,7 +23,7 @@
   `elements_between_iff`, `for_all_between_iff`, and partition specifications
   without `sorry`, custom axioms, decision-procedure proof escapes, or unsafe
   code.
-- Added executable kernel-checked regressions for inclusive lower/upper
+- Added executable regressions for inclusive lower/upper
   boundaries, exact retained elements, partition complement, and a predicate
   failure at the upper boundary.
 - Replaced two `Allocproof` implementation-unfolding arguments with

@@ -1,14 +1,53 @@
-name: Lean Action CI
+name: Build and baseline checks
 
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: baseline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: Lean library and executables
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@v5
       - uses: leanprover/lean-action@v1
+        with:
+          build-args: LCC lcc clightgen
+      - name: Check release-validator syntax
+        run: bash -n tools/validate-release.sh
+      - name: Exercise fail-closed release preflight
+        env:
+          RELEASE_ARTIFACT_DIR: ${{ runner.temp }}/release-validator-selftest
+          COMPCERT_ROOT: ${{ runner.temp }}/missing-compcert
+          RELEASE_INSTALL_ROOT: ${{ runner.temp }}/missing-install
+          UPSTREAM_CLIGHTGEN: ${{ runner.temp }}/missing-clightgen
+          UPSTREAM_TEST_DIR: ${{ runner.temp }}/missing-upstream-tests
+          LCC_RELEASE_VALIDATION_LOCK: ${{ runner.temp }}/release-validator-selftest.lock
+        run: |
+          set +e
+          tools/validate-release.sh >"$RUNNER_TEMP/release-validator-selftest.console" 2>&1
+          status=$?
+          set -e
+          test "$status" -ne 0
+          test -s "$RELEASE_ARTIFACT_DIR/metadata/regression-inventory.txt"
+          test "$(wc -l < "$RELEASE_ARTIFACT_DIR/metadata/regression-inventory.txt")" \
+            -eq "$(find tests -maxdepth 1 -type f -name '*.sh' ! -name run.sh | wc -l)"
+          grep -Fxq 'tests/input-robustness.sh' \
+            "$RELEASE_ARTIFACT_DIR/metadata/regression-inventory.txt"
+          grep -Fq $'integrity\tBLOCKED' "$RELEASE_ARTIFACT_DIR/gates.tsv"
+          grep -Fxq 'mode=engineering' "$RELEASE_ARTIFACT_DIR/release-result.txt"
+          ! grep -q 'RELEASE_APPROVAL_DIR is required' \
+            "$RELEASE_ARTIFACT_DIR/logs/preflight.log"
+          sha256sum -c "$RELEASE_ARTIFACT_DIR/artifacts.sha256"
+      - name: Exercise the differential harness
+        run: bash tests/harness-selftest.sh

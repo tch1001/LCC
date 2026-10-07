@@ -515,8 +515,9 @@ def next : M Nat := do
   let s ← get
   match s.input with
   | .tok t :: rest =>
+    let index := s.out.size
     set { s with input := rest, out := s.out.push t, previous := some t }
-    pure s.out.size
+    pure index
   | .name _ _ :: _ => fail "internal: unclassified identifier"
   | [] => fail "unexpected end of input"
 

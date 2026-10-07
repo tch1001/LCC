@@ -53,9 +53,12 @@ with quiet/default/full reduction traces. Allocation tracing and pragma
 reservations are wired. Loaded PIC configuration and large-literal performance
 are fixed with focused regressions. The full debug corpus now passes 84/84,
 and diagnostics color passes real terminal/pipe checks. Remaining integration
-work includes a large-file lexer slowdown found by the complete upstream
-regression suite (93/94 pass), independent readiness review, and final
-clean-candidate release gates. Canonical export now emits both modes for all
+work includes large-file parser performance found by the complete upstream
+regression suite (93/94 pass) and final clean-candidate release gates. The
+lexer and pre-parser quadratic paths are fixed; stream-tail closure growth
+still blocks the large floating-point case. Independent readiness review
+preserves the checker and now includes a rejected-oracle regression.
+Canonical export now emits both modes for all
 84 corpus sources; twelve representative generated modules typecheck in Coq.
 
 The interpreter requires explicit limits, for example

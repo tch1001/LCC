@@ -18,10 +18,16 @@ The debug fixes pass the full 84-case debug corpus; diagnostics color passes
 real terminal/pipe checks. Canonical export now passes all 168 corpus emissions
 and twelve real Coq typechecks, including representative prior failures.
 The complete upstream regression runner passes 93/94 cases; `floats.c`
-times out after 180 seconds because the lexer repeatedly measures the entire
-remaining input. GDB confirms that root cause; the original Lexer Sol worker
-is fixing it without raising the timeout. Independent readiness review and
-final clean-candidate engineering gates remain in progress. See
+still times out after 180 seconds. Linear lexer scanning is implemented and
+validated independently (118,914 tokens in 2.175 seconds), and the pre-parser
+no longer copies its output array on every append. Integrated profiling then
+exposed a second parser bottleneck: nested stream-tail closures plus linear
+token-list indexing. Array lookup has an explicit semantic equality proof;
+a proof-preserving cursor implementation is being developed by the resumed
+original ProofAudit Sol worker. No timeout has been raised. Independent
+readiness review found no checker bypass; its fail-closed scanner fixes and
+negative allocator-oracle regression pass. Final clean-candidate engineering
+gates remain pending. See
 `docs/progress/Wave134-Integration.md` for hashes, exact trust boundaries and
 all remaining gates. This is a validated integration milestone, not yet a
 production-readiness claim.

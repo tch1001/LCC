@@ -264,11 +264,24 @@ private def nthOrEof : List token → Nat → token
   | token :: _, 0 => token
   | _ :: rest, n + 1 => nthOrEof rest n
 
+@[noinline] private def bufferOfArray (tokens : Array token) : Interpreter.Buffer grammar :=
+  { buf := fun index => tokens[index]?.getD eofToken }
+
 /-- Turn the finite token list into the stream-shaped buffer expected by the
     kernel-checked Menhir interpreter.  EOF is repeated beyond the list, as
     in CompCert's coinductive `buffer_end`. -/
 private def bufferOfList (tokens : List token) : Interpreter.Buffer grammar :=
-  { buf := fun n => nthOrEof tokens n }
+  bufferOfArray tokens.toArray
+
+private theorem bufferOfList_spec (tokens : List token) (index : Nat) :
+    (bufferOfList tokens).buf index = nthOrEof tokens index := by
+  simp only [bufferOfList, bufferOfArray, List.getElem?_toArray]
+  induction tokens generalizing index with
+  | nil => rfl
+  | cons first rest inductionHypothesis =>
+      cases index with
+      | zero => rfl
+      | succ index => exact inductionHypothesis index
 
 private def parserStepShifts (stack : Interpreter.stack Parser.automaton)
     (buffer : Interpreter.Buffer Parser.grammar) : Bool :=

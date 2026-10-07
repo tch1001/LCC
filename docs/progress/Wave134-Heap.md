@@ -18,7 +18,7 @@
 - Replaced the one-level recursive `deleteMin` and `deleteMax` with CompCert's
   rotation-aware forms and reproved subset, exact membership, and BST
   preservation specifications for both directions.
-- Added kernel guards over 64 ascending and 64 descending `Pos` insertions.
+- Added executable guards over 64 ascending and 64 descending `Pos` insertions.
   Root-shape guards catch restoration of the old ordered linear-path insertion;
   four full-drain guards check minimum and maximum drains from both insertion
   orders against the complete expected sequence.
@@ -43,7 +43,7 @@ remain near-linear over the measured range.
 ## Validation
 
 - `flock /tmp/lcc-wave134-build.lock lake env lean LCC/Lib/Heaps.lean`
-  succeeded, including all eight kernel guards.
+  succeeded, including all eight executable guards.
 - `flock /tmp/lcc-wave134-build.lock lake build LCC.Lib.Heaps` succeeded
   (`Build completed successfully (6 jobs)`).
 - `git diff --check -- LCC/Lib/Heaps.lean` succeeded.

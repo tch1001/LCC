@@ -4,6 +4,28 @@ Date: 2026-10-08 (Asia/Singapore).
 
 Status: in progress; production readiness is not established.
 
+## Frontend and readiness checkpoint
+
+`full-build5.log` passes all 2,135 jobs, including explicit Lexer, Preparser,
+Parse, and PipelineTest targets. The repeated canonical proof gate
+(`proof-boundary-build5-retry.log`) retains exactly the standard three axioms
+for all five principal results. An initial parent command accidentally nested
+the script's own build lock and was stopped; the retry uses the script's lock
+correctly and is the completed receipt.
+
+The scanner self-test and invalid-allocation-oracle regression pass. Lexer
+smoke covers a 12,000-line invalid-input replay with bounded controlled failure.
+No blanket large-translation-unit claim is made: the upstream floating case
+still exceeds 180 seconds. After the lexer, pre-parser, and array-lookup fixes,
+`gdb-array-compressed.log` finds 13,871 nested stream applications above
+`Interpreter.step` at eight seconds. Eliminating that chain while preserving
+the verified parser's result is the immediate remaining implementation task.
+
+The default fail-closed engineering validator, complete upstream runner,
+negative allocation test, and source-scanner failure self-test are now checked
+in. Its complete clean-commit acceptance run has not yet passed. The optional
+distribution authorization mode has not been requested or exercised.
+
 ## Integrated candidate 2
 
 ### Later focused fixes, not yet a release candidate
@@ -17,9 +39,9 @@ Debug scope traversal uses a structural bound and missing ranges follow the
 upstream empty-range behavior; the complete debug corpus is now 84/84, with
 readelf accepting all objects and focused GDB checks passing.
 
-Export canonical replay fixes and a complete upstream regression runner are
-still in progress. The nineteen-worker pool reuses the original Corpus and
-ProofAudit workers for expanded regression and independent readiness review;
+Export canonical replay fixes and the complete upstream regression runner
+are implemented. The nineteen-worker pool reuses the original Corpus and
+ProofAudit workers for expanded regression and proof-preserving parser work;
 no additional unique workers or alternate models are introduced. Final
 clean-source gate validation has not yet run. Later focused receipts do not
 retroactively change the immutable candidate2 hashes or historical failures.
@@ -39,16 +61,25 @@ SHA-256 is `0c16d59d9bc7b7e8c358b56384fbf03501d53c8345e2b391ea0f7daa0c12c55d`.
 The complete pinned upstream regression run selects all 94 fixed-target
 `TESTS`, `TESTS_COMP`, `TESTS_DIFF`, and `EXTRAS` cases, excluding only upstream's
 explicit `funct1` known failure. The immutable exploratory run passes 93/94;
-only `floats.c` compilation times out at 180 seconds. GDB shows the lexer
-recomputing `List.length` on the whole remaining source per token. The original
-Lexer worker is fixing that quadratic behavior. The runner preserves exact
+only `floats.c` compilation times out at 180 seconds. The lexer suffix scans
+are now fixed: the standalone 118,914-token scan takes 2.175 seconds. Parent
+also fixed `Preparser.next` retaining the old output array across every push:
+computing its old size before the push removes prefix copying, confirmed in
+generated C. The combined snapshot still times out; deeper GDB traces now show
+over 2,000 nested `lean_apply_1` calls in the parser stream path. Array-backed
+token lookup has a semantic equality proof, while the original ProofAudit
+worker is implementing an equivalent cursor-based verified parsing loop.
+The runner preserves exact
 upstream fixture selection and `Runtest` comparisons; it neither normalizes
 floating output nor silently omits failures. Artifacts are under
 `/tmp/lcc-wave134/upstream-regression-explore.iGfi3s/`.
 
-The proof-source scanner now explicitly requires `perl` and `rg`; a missing
-search executable fails rather than looking like a clean scan. A synthetic
-missing-`rg` PATH test returns 1 with the expected diagnostic.
+The proof-source scanner now explicitly requires `perl` and `rg`; missing or
+failing scan tools cannot look like a clean scan. The new self-test checks
+failed stripping and search errors as well as successful scanning. Independent
+review found no allocation-checker bypass; a deliberately invalid allocation
+oracle is rejected in both pure and effectful/profiled routes. Executable
+`#guard` checks are explicitly distinguished from kernel proof witnesses.
 
 The source-aligned full build passes **2,135 jobs**. The five principal
 theorem queries in `tests/ProofBoundary.lean` report exactly

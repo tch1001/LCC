@@ -131,11 +131,24 @@ forbidden_pattern='\b(sorry|admit|sorryAx|axiom|opaque|unsafe|native_decide|bv_d
 scan_failed=0
 
 for source_path in "${boundary_sources[@]}"; do
-  if matches="$(strip_lean_comments_and_strings < "$source_path" |
-      rg -n --pcre2 "$forbidden_pattern")"; then
-    printf '%s\n%s\n' "forbidden proof escape in $source_path:" "$matches" >&2
-    scan_failed=1
+  if ! stripped_source="$(strip_lean_comments_and_strings < "$source_path")"; then
+    printf 'proof source stripping failed: %s\n' "$source_path" >&2
+    exit 1
   fi
+  search_status=0
+  matches="$(printf '%s\n' "$stripped_source" | rg -n --pcre2 "$forbidden_pattern")" ||
+    search_status=$?
+  case "$search_status" in
+    0)
+      printf '%s\n%s\n' "forbidden proof escape in $source_path:" "$matches" >&2
+      scan_failed=1
+      ;;
+    1) ;;
+    *)
+      printf 'proof source search failed: %s (status %s)\n' "$source_path" "$search_status" >&2
+      exit 1
+      ;;
+  esac
 done
 
 if ((scan_failed != 0)); then

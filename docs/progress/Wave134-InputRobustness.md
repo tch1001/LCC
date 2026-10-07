@@ -14,7 +14,7 @@ Two independent quadratic paths were fixed, without enlarging input limits:
 - `Elab.init_char_array_string` and `init_int_array_wstring` indexed a linked
   list once per output element. GDB confirmed the narrow-string probe spending
   time in `List.get!`. One materialized array now gives constant-time indexing;
-  truncation, zero padding, negative sizes, and wide values have kernel guards.
+  truncation, zero padding, negative sizes, and wide values have executable guards.
 
 `lake build LCC.Cparser.Elab LCC.Cfrontend.PrintCsyntax lcc clightgen` passes
 585 jobs. The preserved focused compiler is

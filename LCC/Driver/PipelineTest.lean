@@ -16,8 +16,8 @@
     body `return 42`;
   * no composites.
 
-  The `#guard`s at the end are kernel-checked and run the whole verified
-  backend on this program at elaboration time.
+  The `#guard`s at the end execute the backend on this program during
+  elaboration. They are regression tests, not kernel proof witnesses.
 -/
 import LCC.Driver.Pipeline
 

@@ -16,10 +16,11 @@ expect_failure() {
   local source_file="$1"
   local expected="$2"
   local output_file="$work/$(basename "$source_file").out"
+  local status=0
 
-  if "$compiler" -S "$source_file" -o "$work/out.s" >"$output_file" 2>&1; then
-    fail "unexpected success for $(basename "$source_file")"
-  fi
+  timeout --kill-after=2s 10s "$compiler" -S "$source_file" -o "$work/out.s" \
+    >"$output_file" 2>&1 || status=$?
+  test "$status" -eq 2 || fail "expected controlled error for $(basename "$source_file"), got $status"
   if ! grep -Fq "$expected" "$output_file"; then
     cat "$output_file" >&2
     fail "missing diagnostic: $expected"
@@ -57,5 +58,12 @@ expect_failure "$work/backslash.i" "invalid symbol '\\\\'"
 
 printf 'é' > "$work/nonascii.i"
 expect_failure "$work/nonascii.i" "invalid symbol '\\195'"
+
+awk 'BEGIN {
+  for (line = 0; line < 12000; line++) print "name 0 1.25e-2 '\''a'\'' u8\"é\" /* α */"
+}' > "$work/bulk.i"
+printf '%s\n' '# 99 "bulk.c"' '"é\q"' >> "$work/bulk.i"
+test "$(wc -c < "$work/bulk.i")" -le 1048576 || fail 'bulk fixture exceeds 1 MiB'
+expect_failure "$work/bulk.i" "bulk.c:99:6: error: incorrect escape sequence '\\q'"
 
 printf '%s\n' 'lexer smoke checks passed'
