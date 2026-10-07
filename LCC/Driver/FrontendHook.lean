@@ -22,7 +22,8 @@ structure Translation : Type where
   cAst : LCC.C.program
   csyntax : Csyntax.program
   /-- The complete elaborator state, retained for driver-side debug adapters
-      that need the effects accumulated while producing `cAst`. -/
+      that need the effects accumulated while producing `cAst`, including
+      Cleanup's declaration removals replayed into its debug collector. -/
   elabState : Cparser.Elab.ElabState
   /-- Ordered scope effects emitted by the mandatory Unblock pass and replayed
       into C2C's debug collector. -/
@@ -94,13 +95,24 @@ def transformWithDebug (flags : Clflags) (initial : Cparser.Env.Initial)
   let program ← runTotalPass Cparser.Rename.program program
   pure { program, unblockEvents }
 
+/-- Apply the exact removal callbacks retained by Elab's single Cleanup run.
+    Keeping the stream in `ElabState` makes this a state-only handoff: the
+    discarded declarations are neither reconstructed nor cleaned a second
+    time. -/
+private def replayElabCleanupRemovals
+    (elabState : Cparser.Elab.ElabState) : Cparser.Elab.ElabState :=
+  { elabState with
+    debugState := Cparser.Cleanup.replayRemovalEvents
+      elabState.cleanupRemovalEvents elabState.debugState }
+
 /-- Pure composition of `Parse.preprocessed_file` and `C2C.convertProgram`.
 
     This follows the OCaml ordering: reset diagnostics, check and parse the
-    preprocessed text, elaborate, checkpoint diagnostics, run the configured
-    C-to-C emulations with their own checkpoints, checkpoint once more, then
-    invoke C2C with the pragma hook installed by `CPragmas.initialize` in the
-    OCaml driver. -/
+    preprocessed text, initialize the debug collector under `-g`, elaborate,
+    replay Elab's retained Cleanup removals, checkpoint diagnostics, run the
+    configured C-to-C emulations with their own checkpoints, checkpoint once
+    more, then invoke C2C with the pragma hook installed by
+    `CPragmas.initialize` in the OCaml driver. -/
 def translate (flags : Clflags) (sourcename text : String) :
     Cparser.Diagnostics.Diag Translation := do
   Cparser.Diagnostics.reset
@@ -111,8 +123,16 @@ def translate (flags : Clflags) (sourcename text : String) :
     | .ok ast => pure ast
     | .error message => Cparser.Diagnostics.fatal_error_raw (message ++ "\n")
   let (initial, gensym) := initialEnvironment
+  let debugState :=
+    if flags.option_g then
+      LCC.Debug.DebugInformation.init sourcename
+        (LCC.Debug.DebugInformation.initial_state
+          { builtin_typedefs := Cfrontend.C2C.builtins.builtin_typedefs })
+    else
+      LCC.Debug.DebugInformation.initial_state
   let (cAst, elabState) ← StateT.run (Cparser.Elab.elab_file ast)
-    { initial, gensym, debugEnabled := flags.option_g }
+    { initial, gensym, debugEnabled := flags.option_g, debugState }
+  let elabState := replayElabCleanupRemovals elabState
   Cparser.Diagnostics.check_errors
   let transformed ← transformWithDebug flags initial elabState cAst
   Cparser.Diagnostics.check_errors
@@ -225,6 +245,8 @@ private def staticObjectResult : RunResult :=
   | .ok (translation, diagnostics) =>
       let (_, atoms, declAtom) := translation.toCallbackOutput
       diagnostics.num_errors == 0 &&
+        translation.elabState.debugState.file_name == "" &&
+        translation.elabState.debugState.all_files.isEmpty &&
         match Atoms.lookup atoms "answer" with
         | some id => LCC.C2C.atom_is_static declAtom id
         | none => false
@@ -242,9 +264,42 @@ private def debugResult : RunResult :=
 #guard match debugResult with
   | .ok (translation, diagnostics) =>
       diagnostics.num_errors == 0 &&
+        translation.elabState.debugState.file_name == "frontend-hook-debug.c" &&
+        translation.elabState.debugState.all_files == ["frontend-hook-debug.c"] &&
         !translation.elabState.debugState.definitions.isEmpty &&
         !translation.unblockEvents.isEmpty &&
+        translation.c2cState.debugState.file_name == "frontend-hook-debug.c" &&
+        translation.c2cState.debugState.all_files == ["frontend-hook-debug.c"] &&
         !translation.c2cState.debugState.definitions.isEmpty
+  | .error _ => false
+
+private def hasDebugDefinition (name : String)
+    (state : LCC.Debug.DebugInformation.State) : Bool :=
+  state.definitions.any fun entry =>
+    match entry.2 with
+    | .GlobalVariable information => information.gvar_name == name
+    | .Function information => information.fun_name == name
+
+private def cleanupDebugResult : RunResult :=
+  run debugOptions "frontend-hook-cleanup.c"
+    "static int discarded; int retained = 42; int main(void) { return retained; }"
+
+-- Cleanup's real removal stream is replayed once before Unblock/C2C.  The
+-- discarded static must be absent from both retained collectors, while live
+-- declarations survive; the preceding guard pins the ordered Unblock handoff.
+#guard match cleanupDebugResult with
+  | .ok (translation, diagnostics) =>
+      diagnostics.num_errors == 0 &&
+        (match translation.elabState.cleanupRemovalEvents with
+        | [.globalDeclaration hidden, .globalDeclaration discarded] =>
+            hidden.name == "__func__" && discarded.name == "discarded"
+        | _ => false) &&
+        !hasDebugDefinition "discarded" translation.elabState.debugState &&
+        hasDebugDefinition "retained" translation.elabState.debugState &&
+        hasDebugDefinition "main" translation.elabState.debugState &&
+        !hasDebugDefinition "discarded" translation.c2cState.debugState &&
+        hasDebugDefinition "retained" translation.c2cState.debugState &&
+        hasDebugDefinition "main" translation.c2cState.debugState
   | .error _ => false
 
 private def warningAsErrorOptions : Options :=

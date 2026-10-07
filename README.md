@@ -18,10 +18,10 @@ program is an acceptable behavior of the C source.
 
 ## Status
 
-Wave133 (2026-10-07) is in progress with 25 GPT-5.6 Sol workers. Initial
-focused checks cover interpreter-limit options, attribute handling, C-printer
-escaping and explicit allocator register reservations. The last full-build
-and differential-corpus receipt remains Wave132 until integration completes.
+Wave133 (2026-10-07): all 25 GPT-5.6 Sol workers finished. The full library
+and both executables build (2,133 jobs). Interpreter, debug, export, driver,
+pipeline and harness smoke checks pass; export output also passes actual Coq
+typechecking. The expanded 72-case differential corpus is being validated.
 
 Over 330,000 lines of Lean (47k of them the generated parser tables) and
 more than 6,000 theorem/lemma declarations, with **zero `sorry`, zero
@@ -33,10 +33,12 @@ normalizer, driver-planning API, and executable frontend/export adapters.
 Both `lcc` and `clightgen` build and have executable smoke tests. The full
 end-to-end port is still in progress. The x86-64 executable path now reaches
 preprocessing, parsing, verified compilation, assembly emission, assembly, and
-linking, and is under corpus testing. Debug declaration/scope state now passes
-through elaboration, Unblock, and C2C. Remaining parity work includes consuming
-that state in the final assembly/debug path, Cleanup removal-event handoff,
-executable interpreter integration, and large-function compilation performance.
+linking, and is under corpus testing. Debug state now passes through Cleanup,
+Unblock, C2C and debug-aware assembly expansion into GNU DWARF emission.
+The executable interpreter supports explicitly bounded First/Random/All modes
+with quiet/default traces; full reduction traces remain unsupported. Remaining
+work includes large-function allocation performance, broader debug coverage,
+allocation-trace/pragma wiring, and smaller CLI/printer parity gaps.
 
 Latest validation (Wave 132): the full library plus both executables builds
 successfully; 65 of 66 corpus programs match CompCert's output and exit status.

@@ -8,7 +8,6 @@
 -/
 import LCC.Common.AST
 import LCC.Common.Values
-import LCC.Backend.PrintAsmaux
 import LCC.Driver.Configuration
 import LCC.Driver.Version
 
@@ -35,14 +34,17 @@ def printList (f : α → String) : List α → String
 
 /-! ## Numbers and strings -/
 
+private def parenthesizeNegative (n : Int) : String :=
+  if n < 0 then "(" ++ toString n ++ ")" else toString n
+
 def coqint (n : Int32) : String :=
-  "(Int.repr " ++ PrintAsmaux.coqint n ++ ")"
+  "(Int.repr " ++ parenthesizeNegative (I32.signed n) ++ ")"
 
 def coqptrofs (n : Ptrofs) : String :=
-  "(Ptrofs.repr " ++ toString (I64.signed n) ++ ")"
+  "(Ptrofs.repr " ++ toString (I64.unsigned n) ++ ")"
 
 def coqint64 (n : Int64) : String :=
-  "(Int64.repr " ++ PrintAsmaux.coqint64 n ++ ")"
+  "(Int64.repr " ++ parenthesizeNegative (I64.signed n) ++ ")"
 
 def coqfloat (n : Float) : String :=
   "(Float.of_bits " ++ coqint64 (Float.to_bits n) ++ ")"
@@ -200,7 +202,7 @@ def externalFunction : ExternalFunction → String
 
 /-! ## Global values -/
 
-def initData : InitData → String
+def initData (atom : Ident → String) : InitData → String
   | .Init_int8 n => "Init_int8 " ++ coqint n
   | .Init_int16 n => "Init_int16 " ++ coqint n
   | .Init_int32 n => "Init_int32 " ++ coqint n
@@ -208,13 +210,13 @@ def initData : InitData → String
   | .Init_float32 n => "Init_float32 " ++ coqsingle n
   | .Init_float64 n => "Init_float64 " ++ coqfloat n
   | .Init_space n => "Init_space " ++ coqZ n
-  | .Init_addrof id ofs => "Init_addrof " ++ positive id ++ " " ++ coqptrofs ofs
+  | .Init_addrof id ofs => "Init_addrof " ++ ident atom id ++ " " ++ coqptrofs ofs
 
 def printVariable (atom : Ident → String) (printInfo : α → String)
     (id : Ident) (v : Globvar α) : String :=
   "Definition v" ++ ident atom id ++ " := {|\n" ++
     "  gvar_info := " ++ printInfo v.gvar_info ++ ";\n" ++
-    "  gvar_init := " ++ printList initData v.gvar_init ++ ";\n" ++
+    "  gvar_init := " ++ printList (initData atom) v.gvar_init ++ ";\n" ++
     "  gvar_readonly := " ++ toString v.gvar_readonly ++ ";\n" ++
     "  gvar_volatile := " ++ toString v.gvar_volatile ++ "\n" ++
     "|}.\n\n"
@@ -283,6 +285,12 @@ def defineIdentifiersWithTemporaries (atom : Ident → String)
 
 /-! ## Focused contracts -/
 
+#guard coqint (I32.repr (-1)) == "(Int.repr (-1))"
+#guard coqptrofs (I64.repr (-1)) == "(Ptrofs.repr 18446744073709551615)"
+#guard coqint64 (I64.repr (-1)) == "(Int64.repr (-1))"
+#guard initData (fun _ => "target")
+    (.Init_addrof (Pos.ofNat 1) (I64.repr (-4))) ==
+  "Init_addrof _target (Ptrofs.repr 18446744073709551612)"
 #guard generatedTemporaryName (Pos.ofNat 128) (Pos.ofNat 128) == "_t'1"
 #guard generatedTemporaryName (Pos.ofNat 128) (Pos.ofNat 137) == "_t'10"
 #guard identWithTemporaries (fun _ => "#")

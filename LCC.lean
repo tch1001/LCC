@@ -280,4 +280,7 @@ import LCC.Export.Clightnorm
 import LCC.Export.ExportDriver
 import LCC.Driver.FrontendHook
 import LCC.Driver.Pipeline
+import LCC.Driver.CompilerProfile
+import LCC.Driver.InterpRuntime
+import LCC.Debug.Runtime
 import LCC.Export.Runtime

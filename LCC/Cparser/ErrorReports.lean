@@ -204,6 +204,15 @@ structure LineContext where
   explanation : String := ""
 deriving Repr, DecidableEq
 
+/-- Diagnostic context backed by exact source spans.  This is the reduced
+    counterpart of `report` for callers that know the invalid token's span
+    but do not have an incremental Menhir stack checkpoint. -/
+structure LocatedContext where
+  spans : Buffer (Position × Position)
+  state : Option Nat := none
+  explanation : String := ""
+deriving Repr, DecidableEq
+
 private def linePositionText (context : LineContext) : String :=
   match context.column with
   | some column => s!"{context.filename}:{context.line}:{column}"
@@ -212,6 +221,11 @@ private def linePositionText (context : LineContext) : String :=
 private def sourceLine? (text : String) : Nat → Option String
   | 0 => none
   | line + 1 => listGet? (text.splitOn "\n") line
+
+private def sourceLineAtPosition (text : String) (position : Position) : String :=
+  let bytes := text.toUTF8.toList
+  let lineLength := ((bytes.drop position.beginningOfLine).takeWhile (· != 0x0A)).length
+  extractBytes text position.beginningOfLine (position.beginningOfLine + lineLength)
 
 private def terminated (text : String) : String :=
   if text.isEmpty || text.endsWith "\n" then text else text ++ "\n"
@@ -235,6 +249,25 @@ def reportLineContext (text : Option String) (context : LineContext) : String :=
     | some line =>
         "Source line: '" ++ shorten 60 (sanitize (compress line)) ++ "'.\n"
   s!"{linePositionText context}: syntax error{whereText}.\n{explanation}{stateText}{sourceText}"
+
+/-- Construct a source-span-backed syntax report without claiming access to
+    parser stack fragments.  Token context is extracted from the original
+    UTF-8 source, and the invalid token's start position supplies the exact
+    filename, line, and byte-oriented column. -/
+def reportLocatedContext (text : String) (context : LocatedContext) : String :=
+  let defaultPosition : Position := { filename := "", line := 0 }
+  let invalid := (last? context.spans).getD (defaultPosition, defaultPosition)
+  let render : Position × Position → String := fun span => extract text span.1 span.2
+  let tokenContext := showBuffer render context.spans
+  let whereText := if tokenContext.isEmpty then "" else " " ++ tokenContext
+  let explanation := terminated context.explanation
+  let stateText := match context.state with
+    | none => ""
+    | some state => s!"Parser state: {state}.\n"
+  let line := sourceLineAtPosition text invalid.1
+  let sourceText :=
+    "Source line: '" ++ shorten 60 (sanitize (compress line)) ++ "'.\n"
+  s!"{positionText invalid.1}: syntax error{whereText}.\n{explanation}{stateText}{sourceText}"
 
 /-! ## Focused behavior checks -/
 
@@ -267,5 +300,9 @@ private def cp : Checkpoint :=
     { filename := "test.c", line := 3, column := some 8,
       tokens := .One "end of input" } ==
   "test.c:3:8: syntax error before 'end of input'.\n"
+#guard reportLocatedContext "int x = ;\n"
+    { spans := .Two (p 6, p 7) (p 8, p 9),
+      explanation := "expected an initializer" } ==
+  "test.c:1:9: syntax error after '=' and before ';'.\nexpected an initializer\nSource line: 'int x = ;'.\n"
 
 end LCC.Cparser.ErrorReports

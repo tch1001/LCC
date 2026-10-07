@@ -37,9 +37,10 @@
     the pure functions `Parmove.move_one`/`Parmove.move_loop`.
   - The `Bad_LTL` and `Timeout` exceptions become `Errors.Error` messages
     (`Regalloc.Bad_LTL`, `Regalloc.Timeout`), raised through `RM`.
-  - Tracing (`option_dalloctrace`, `PrintXTL`) is dropped; the
-    `assert false`/`printf` paths of `tospill_instr` are silent (a bad
-    allocation surfaces as `Bad_LTL` or is rejected by the validator).
+  - `regalloc_with_trace` provides the source `-dalloctrace` dumps as an
+    optional pure string result.  The `assert false`/`printf` paths of
+    `tospill_instr` remain silent (a bad allocation surfaces as `Bad_LTL`
+    or is rejected by the validator).
   - OCaml evaluates function arguments right to left, which fixes the
     numbering of temporaries; the port allocates temporaries in reading
     order.  Only the numbering differs, never the code shape.
@@ -51,6 +52,8 @@ import LCC.Backend.RTLtyping
 import LCC.Backend.LTL
 import LCC.Backend.Conventions
 import LCC.Backend.Allocation
+import LCC.Backend.PrintXTL
+import LCC.Backend.PrintLTL
 
 namespace LCC
 namespace Regalloc
@@ -786,8 +789,10 @@ def add_interfs_block : block → VSet → IRCM VSet
       add_interfs_instr instr live'
       return live_before instr live'
 
-/-- `Regalloc.find_coloring`: build the interference graph and colour it. -/
-def find_coloring (f : xfunction) (liveness : PMap.t VSet) : var → loc :=
+/-- Configured form of `Regalloc.find_coloring`, carrying the explicit IRC
+    boundary for pragma-reserved machine registers. -/
+def find_coloring_with_config (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) : var → loc :=
   let build : IRCM (var → loc) := do
     for (pc, blk) in PTree.elements f.fn_code do
       let _ ← add_interfs_block blk (PMap.get pc liveness)
@@ -795,7 +800,12 @@ def find_coloring (f : xfunction) (liveness : PMap.t VSet) : var → loc :=
       (transfer_live f f.fn_entrypoint (PMap.get f.fn_entrypoint liveness))
       destroyed_at_function_entry
     IRC.coloring
-  Id.run (build.run' (IRC.init (spill_costs f)))
+  Id.run (build.run' (IRC.initWithConfig config (spill_costs f)))
+
+/-- `Regalloc.find_coloring`: build and colour the graph with the legacy empty
+    reserved-register configuration. -/
+def find_coloring (f : xfunction) (liveness : PMap.t VSet) : var → loc :=
+  find_coloring_with_config IRC.defaultConfig f liveness
 
 end Interferences
 
@@ -1375,11 +1385,205 @@ def regalloc_aux (f : RTL.Function) : RM LTL.Function := do
 /-- `Regalloc.regalloc`: the register allocator proper.  The OCaml
     `Type_error_at pc` handler has no counterpart: `XTL.type_function` is
     never called from this file (it is a debugging aid used by the tracing
-    code, which is dropped here). -/
+    code; the pure trace replay below does not add that extra check). -/
 def regalloc (f : RTL.Function) : Res LTL.Function :=
   match (regalloc_aux f).run XTL.initTemps with
   | .ok (tf, _) => .ok tf
   | .error e => .error e
+
+/-- Configured spilling rounds.  This is intentionally separate from the
+    legacy driver so its validator-facing default path remains unchanged. -/
+def more_rounds_with_config (config : IRC.Config) :
+    Nat → xfunction → VSet → Nat → RM LTL.Function
+  | 0, _, _, _ => rmError Timeout
+  | fuel + 1, f, ts, count =>
+      if count ≥ 40 then rmError Timeout else do
+        let f' ← liftT (spill_function f ts count)
+        let liveness ← liftR (liveness_analysis f')
+        let alloc := find_coloring_with_config config f' liveness
+        let ts' := tospill_function f' alloc
+        if VSet.is_empty ts' then
+          liftR (success f' alloc)
+        else
+          more_rounds_with_config config fuel f (VSet.union ts ts') (count + 1)
+
+/-- Configured first allocation round. -/
+def first_round_with_config (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) : RM LTL.Function :=
+  let alloc := find_coloring_with_config config f liveness
+  let ts := tospill_function f alloc
+  if VSet.is_empty ts then
+    liftR (success f alloc)
+  else
+    more_rounds_with_config config 40 f ts 1
+
+/-- Configured allocator body, exposing IRC's reserved-register boundary. -/
+def regalloc_aux_with_config (config : IRC.Config) (f : RTL.Function) :
+    RM LTL.Function := do
+  let _ ← liftT reset_temps
+  let f1 ← liftT (Splitting.rename_function f)
+  match RTLtyping.type_function f1 with
+  | .error m => rmError (.MSG "RTL code after splitting is ill-typed:" :: m)
+  | .ok tyenv => do
+      let f2 ← liftT (function_of_RTL_function f1 tyenv)
+      let liveness ← liftR (liveness_analysis f2)
+      let f3 := dead_code_elimination f2 liveness
+      first_round_with_config config f3 liveness
+
+/-- Run allocation with explicit IRC configuration.  The default configuration
+    dispatches to `regalloc` itself for exact legacy compatibility. -/
+def regalloc_with_config (config : IRC.Config) (f : RTL.Function) :
+    Res LTL.Function :=
+  if config = IRC.defaultConfig then
+    regalloc f
+  else
+    match (regalloc_aux_with_config config f).run XTL.initTemps with
+    | .ok (tf, _) => .ok tf
+    | .error e => .error e
+
+/-- Empty IRC configuration preserves the legacy allocator result exactly. -/
+theorem regalloc_with_config_default (f : RTL.Function) :
+    regalloc_with_config IRC.defaultConfig f = regalloc f := by
+  simp [regalloc_with_config]
+
+/-! ## Optional allocation trace
+
+  CompCert's `-dalloctrace` writes the intermediate XTL and candidate LTL
+  functions to a formatter while allocation runs.  The API below exposes the
+  same source-shaped dump as data.  Under the default IRC configuration, its
+  `result` field reduces to the legacy `regalloc` result, so tracing cannot alter
+  the oracle consumed by the verified validator.  Trace construction reruns the
+  deterministic allocator only when requested; this keeps all diagnostic state
+  out of the allocator's established result path. -/
+
+/-- Result of `regalloc_with_trace`: the configured allocator result and an
+    optional source-shaped `-dalloctrace` dump. -/
+structure AllocationTraceResult where
+  result : Res LTL.Function
+  trace : Option String
+
+/-- Private state used while replaying the allocator's diagnostic boundaries. -/
+private structure AllocationTraceState where
+  temps : XTL.TempState
+  output : String := ""
+
+/-- Default pure spelling for atoms in allocation traces. -/
+private def allocationTraceAtom (id : Ident) : String :=
+  "$" ++ toString id.toNat
+
+/-- Append text to the pure allocation-trace state. -/
+private def appendAllocationTrace (state : AllocationTraceState) (text : String) :
+    AllocationTraceState :=
+  { state with output := state.output ++ text }
+
+/-- Source `spill_costs` trace listing pseudoregisters with infinite cost. -/
+private def unspillableAllocationTrace (f : xfunction) : String :=
+  let costs := PTree.fold1 SpillCosts.charge_block f.fn_code (PTree.empty _)
+  let vars := (PTree.elements costs).foldl (fun output entry =>
+    let (r, stats) := entry
+    if stats.cost = IRC.max_int then output ++ s!"x{r.toNat} " else output) ""
+  "------------------ Unspillable variables --------------\n\n" ++
+    vars ++ "\n\n"
+
+/-- Render the source's `VSet.iter PrintXTL.var` spill remainder. -/
+private def remainingSpillTrace (vars : VSet) : String :=
+  vars.elements.foldl (fun output v => output ++ PrintXTL.var v ++ " ") ""
+
+/-- Render the source's synthetic candidate function named `f`, while leaving
+    atom spellings inside the function under the existing LTL formatter. -/
+private def candidateAllocationTrace (f : LTL.Function) : String :=
+  let rendered := PrintLTL.print_function allocationTraceAtom .xH f
+  "f" ++ rendered.drop (allocationTraceAtom (.xH)).length
+
+/-- Source `success` trace boundary; failed LTL translation emits no candidate. -/
+private def traceAllocationSuccess (f : xfunction) (alloc : var → loc)
+    (state : AllocationTraceState) : AllocationTraceState :=
+  match transl_function f alloc with
+  | .error _ => state
+  | .ok candidate =>
+      appendAllocationTrace state
+        ("-------------- Candidate allocation\n\n" ++
+          candidateAllocationTrace candidate)
+
+/-- Source `more_rounds` trace boundaries, with the same forty-round limit. -/
+private def traceMoreAllocationRounds (config : IRC.Config) :
+    Nat → xfunction → VSet → Nat → AllocationTraceState → AllocationTraceState
+  | 0, _, _, _, state => state
+  | fuel + 1, f, tospill, count, state =>
+      if count ≥ 40 then state else
+        let (f', temps) := Id.run ((spill_function f tospill count).run state.temps)
+        let state := { state with temps := temps }
+        match liveness_analysis f' with
+        | .error _ => state
+        | .ok liveness =>
+            let state := appendAllocationTrace state (unspillableAllocationTrace f')
+            let alloc := find_coloring_with_config config f' liveness
+            let state := appendAllocationTrace state
+              (s!"-------------- After register allocation (round {count})\n\n" ++
+                PrintXTL.print_function f' (some alloc) (some liveness)
+                  allocationTraceAtom)
+            let remaining := tospill_function f' alloc
+            if VSet.is_empty remaining then
+              traceAllocationSuccess f' alloc state
+            else
+              let state := appendAllocationTrace state
+                ("--- Remain to be spilled:\n" ++ remainingSpillTrace remaining ++
+                  "\n\n")
+              traceMoreAllocationRounds config fuel f
+                (VSet.union tospill remaining) (count + 1) state
+
+/-- Source `first_round` trace boundaries. -/
+private def traceFirstAllocationRound (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) (state : AllocationTraceState) :
+    AllocationTraceState :=
+  let state := appendAllocationTrace state (unspillableAllocationTrace f)
+  let alloc := find_coloring_with_config config f liveness
+  let state := appendAllocationTrace state
+    ("-------------- After initial register allocation\n\n" ++
+      PrintXTL.print_function f (some alloc) (some liveness) allocationTraceAtom)
+  let tospill := tospill_function f alloc
+  if VSet.is_empty tospill then
+    traceAllocationSuccess f alloc state
+  else
+    traceMoreAllocationRounds config 40 f tospill 1 state
+
+/-- Replay the source `-dalloctrace` printer as a pure string. -/
+private def allocationTrace (config : IRC.Config) (f : RTL.Function) : String :=
+  let (_, temps) := Id.run (reset_temps.run XTL.initTemps)
+  let (f1, temps) := Id.run ((Splitting.rename_function f).run temps)
+  match RTLtyping.type_function f1 with
+  | .error _ => ""
+  | .ok tyenv =>
+      let (f2, temps) := Id.run ((function_of_RTL_function f1 tyenv).run temps)
+      match liveness_analysis f2 with
+      | .error _ => ""
+      | .ok liveness =>
+          let f3 := dead_code_elimination f2 liveness
+          let state : AllocationTraceState :=
+            { temps := temps
+              output := "-------------- Initial XTL\n\n" ++
+                PrintXTL.print_function f3 (atom := allocationTraceAtom) }
+          (traceFirstAllocationRound config f3 liveness state).output
+
+/-- Run register allocation and optionally return the source-shaped
+    `-dalloctrace` text.  `config` exposes IRC's reserved-register boundary;
+    with tracing disabled, no diagnostic replay occurs. -/
+def regalloc_with_trace (f : RTL.Function) (emitTrace : Bool := true)
+    (config : IRC.Config := IRC.defaultConfig) : AllocationTraceResult :=
+  { result := regalloc_with_config config f
+    trace := if emitTrace then some (allocationTrace config f) else none }
+
+/-- The optional trace API returns the result of its explicit configuration. -/
+theorem regalloc_with_trace_config_result (f : RTL.Function) (emitTrace : Bool)
+    (config : IRC.Config) :
+    (regalloc_with_trace f emitTrace config).result =
+      regalloc_with_config config f := rfl
+
+/-- The optional trace API preserves the legacy result under its default IRC
+    configuration. -/
+theorem regalloc_with_trace_result (f : RTL.Function) (emitTrace : Bool) :
+    (regalloc_with_trace f emitTrace).result = regalloc f := by
+  simp [regalloc_with_trace, regalloc_with_config]
 
 /-- The instance the verified validator `Allocation.transf_function` runs
     on: `Allocation.check_function` rejects a wrong allocation, so nothing
@@ -1451,9 +1655,52 @@ private def test_report (f : RTL.Function) : String :=
 #guard_msgs in
 #eval test_report test_g
 
+/-- Extract source-style section headings from an optional allocation trace. -/
+private def trace_headings (result : AllocationTraceResult) : List String :=
+  match result.trace with
+  | none => []
+  | some trace => (trace.splitOn "\n").filter (fun line => line.startsWith "---")
+
+#guard (regalloc_with_trace test_f false).trace = none
+
+#guard trace_headings (regalloc_with_trace test_f) =
+  ["-------------- Initial XTL",
+   "------------------ Unspillable variables --------------",
+   "-------------- After initial register allocation",
+   "-------------- Candidate allocation"]
+
+/-- XTL instruction lines carrying allocation annotations. -/
+private def allocated_trace_lines (result : AllocationTraceResult) : List String :=
+  match result.trace with
+  | none => []
+  | some trace =>
+      (trace.splitOn "\n").filter (fun line : String =>
+        line.startsWith "    " && line.contains '{')
+
+/-- Whether a configured allocator result passes the verified checker. -/
+private def validator_accepts (f : RTL.Function)
+    (result : AllocationTraceResult) : Bool :=
+  match RTLtyping.type_function f, result.result with
+  | .ok env, .ok allocated =>
+      match Allocation.check_function f allocated env with
+      | .ok _ => true
+      | .error _ => false
+  | _, _ => false
+
+#guard allocated_trace_lines (regalloc_with_trace test_f
+    (config := { reserved_registers := [.DI] })) =
+  ["    3:\tx2{EAX} = EDI; ",
+   "    2:\tx1{EAX} = x2{EAX}; ",
+   "    1:\tEAX = x1{EAX}; return EAX"]
+
+#guard validator_accepts test_f (regalloc_with_trace test_f false
+  (config := { reserved_registers := [.DI] }))
+
 end Tests
 
--- TODO(regalloc-next): nothing left, the port of Regalloc.ml is complete
+-- TODO(regalloc-trace-wiring): the driver must opt into `regalloc_with_trace`
+-- and route its returned string to the requested `-dalloctrace` destination;
+-- parser pragmas must separately populate `IRC.Config.reserved_registers`.
 
 end Regalloc
 end LCC

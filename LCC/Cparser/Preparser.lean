@@ -443,6 +443,9 @@ structure ParseError where
   loc : loc
   previous : Option token := none
   invalid : Option PreToken := none
+  /-- Zero-based position of `invalid` in the original pre-token stream.
+      When the failure is at implicit end of input, this is the stream length. -/
+  tokenIndex : Nat := 0
   message : String
 deriving Repr
 
@@ -468,6 +471,7 @@ def fail (msg : String) : M α := do
     { loc := l
       previous := state.previous
       invalid := state.input.head?
+      tokenIndex := state.out.size
       message := msg }
   throw error
 
@@ -1833,6 +1837,12 @@ private def rejects (text : String) : Bool :=
 #guard rejects "int x; void f(void) { (int) x = 1; }"
 #guard rejects "int f(void) {"
 #guard rejects "int x; T y;"
+#guard match tokenize "t" "int x = ;" with
+  | .error _ => false
+  | .ok tokens =>
+      match classifyDetailed tokens with
+      | .error error => error.tokenIndex == 3
+      | .ok _ => false
 #guard cls "typedef int T; int x = T;" = .error "t:1: syntax error (pre-parser): unexpected typedef name in expression"
 
 end Tests

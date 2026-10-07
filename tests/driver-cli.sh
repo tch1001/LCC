@@ -13,6 +13,16 @@ printf '@"%s"\n' "$work/version.args" > "$work/nested.args"
 "$compiler" "@$work/nested.args" > "$work/response.out"
 cmp "$work/direct.out" "$work/response.out"
 
+mkdir -p "$work/response space"
+printf '%s\n' 'int main(void) { return 0; }' > "$work/response space/quoted source.c"
+printf '%s\n' \
+  '-S' \
+  "\"$work/response space/quoted source.c\"" \
+  '-o' \
+  "\"$work/response space/quoted output.s\"" > "$work/quoted.args"
+"$compiler" "@$work/quoted.args"
+test -s "$work/response space/quoted output.s"
+
 expect_failure() {
   local expected="$1"
   shift
@@ -44,4 +54,118 @@ printf '%s\n' "-conf \"$work/custom.ini\" -E \"$work/probe.c\"" > "$work/preproc
 grep -Fq 'int probe = 132;' "$work/preprocess.out"
 "$compiler" -conf "$work/custom.ini" -stdlib "$work/override" -E "$work/probe.c" > "$work/override.out"
 grep -Fq 'int probe = 133;' "$work/override.out"
+
+printf '%s\n' \
+  'int propagated_common;' \
+  'int main(void) { return propagated_common; }' > "$work/options.c"
+"$compiler" -fno-common -falign-functions 32 -S "$work/options.c" -o "$work/options.s"
+grep -Fq $'\t.align\t32' "$work/options.s"
+if grep -Fq $'\t.comm\tpropagated_common' "$work/options.s"; then
+  printf '%s\n' '-fno-common did not reach the assembly printer' >&2
+  exit 1
+fi
+
+expect_failure 'no input file'
+expect_failure "ambiguous '-o' option" -S -o "$work/ambiguous.s" \
+  "$work/options.c" "$work/probe.c"
+printf '%s\n' 'int ignored;' > "$work/ignored.h"
+expect_failure 'ignored (not in -E mode)' "$work/ignored.h"
+
+tool_log="$work/tool.log"
+cat > "$work/tool-wrapper" <<'TOOL_WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="$1"
+shift
+{
+  printf 'BEGIN %s\n' "$mode"
+  for argument in "$@"; do
+    printf 'ARG %s\n' "$argument"
+  done
+  printf '%s\n' END
+} >> "${TOOL_LOG:?}"
+
+case "$mode" in
+  prepro | assembler)
+    exec gcc "$@"
+    ;;
+  linker)
+    output=""
+    previous=""
+    for argument in "$@"; do
+      if [ "$previous" = -o ]; then
+        output="$argument"
+        previous=""
+      elif [ "$argument" = -o ]; then
+        previous=-o
+      fi
+    done
+    [ -n "$output" ]
+    printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$output"
+    chmod +x "$output"
+    ;;
+  *)
+    exit 97
+    ;;
+esac
+TOOL_WRAPPER
+chmod +x "$work/tool-wrapper"
+
+sed \
+  -e "s|^prepro=.*|prepro=$work/tool-wrapper prepro|" \
+  -e "s|^asm=.*|asm=$work/tool-wrapper assembler|" \
+  -e "s|^linker=.*|linker=$work/tool-wrapper linker|" \
+  -e 's|^has_runtime_lib=.*|has_runtime_lib=false|' \
+  -e 's|^has_standard_headers=.*|has_standard_headers=false|' \
+  "$root/../compcert.ini" > "$work/tools.ini"
+
+mkdir "$work/propagated-include"
+printf '%s\n' 'int first(void) { return PROPAGATED_VALUE; }' > "$work/first.c"
+printf '%s\n' 'int first(void);' 'int main(void) { return first() == 133 ? 0 : 1; }' > "$work/second.c"
+: > "$work/middle.o"
+: > "$tool_log"
+TOOL_LOG="$tool_log" "$compiler" \
+  -conf "$work/tools.ini" \
+  -std=c11 -DPROPAGATED_VALUE=133 -I"$work/propagated-include" \
+  -Wa,--fatal-warnings -Xassembler --noexecstack \
+  "$work/first.c" "$work/middle.o" -Wl,--as-needed "$work/second.c" -lprobe \
+  -o "$work/ordered.out"
+test -x "$work/ordered.out"
+
+stage_args() {
+  local stage="$1"
+  awk -v stage="$stage" '
+    $0 == "BEGIN " stage { active = 1; next }
+    $0 == "END" { active = 0; next }
+    active && index($0, "ARG ") == 1 { print substr($0, 5) }
+  ' "$tool_log"
+}
+
+stage_arg_count() {
+  local stage="$1" expected="$2"
+  stage_args "$stage" | awk -v expected="$expected" '$0 == expected { count++ } END { print count + 0 }'
+}
+
+test "$(stage_arg_count prepro -std=c11)" -eq 2
+test "$(stage_arg_count prepro -DPROPAGATED_VALUE=133)" -eq 2
+test "$(stage_arg_count prepro "-I$work/propagated-include")" -eq 2
+test "$(stage_arg_count assembler "-I$work/propagated-include")" -eq 2
+test "$(stage_arg_count assembler -Wa,--fatal-warnings)" -eq 2
+test "$(stage_arg_count assembler -Xassembler)" -eq 2
+test "$(stage_arg_count assembler --noexecstack)" -eq 2
+
+mapfile -t linker_args < <(stage_args linker)
+test "${#linker_args[@]}" -eq 8
+test "${linker_args[0]}" = -m64
+test "${linker_args[1]}" = -o
+test "${linker_args[2]}" = "$work/ordered.out"
+[[ "${linker_args[3]}" == *.o ]]
+test "${linker_args[4]}" = "$work/middle.o"
+test "${linker_args[5]}" = -Wl,--as-needed
+[[ "${linker_args[6]}" == *.o ]]
+test "${linker_args[7]}" = -lprobe
+test "${linker_args[3]}" != "${linker_args[6]}"
+test ! -e "${linker_args[3]}"
+test ! -e "${linker_args[6]}"
 printf '%s\n' 'driver CLI checks passed'

@@ -74,7 +74,13 @@ def renderGnuProgram (asmConfig : PrintAsmAdapter.Config)
   if !asmConfig.asm.option_g then
     .ok (PrintAsm.renderProgram asmConfig.asm program)
   else
-    let (_, metadata) := PrintAsm.renderProgramWithMetadata asmConfig.asm none program
+    let (_, metadata) := PrintAsm.renderProgramWithFilesAndMetadata
+      asmConfig.asm state.all_files none program
+    let fileLocation := fun (file, line) =>
+      (metadata.fileNumbers.find? (fun entry => entry.1 == file)).map fun entry =>
+        DwarfTypes.file_loc.Gnu_file_loc (Int.ofNat entry.2) line
+    let dwarfTarget := { dwarfTarget with
+      file_loc := fileLocation, gnu_file_loc := fileLocation }
     let state := applyGnuMetadata naming state metadata
     renderGenerated asmConfig (some state.all_files) program
       (DebugInformationAdapter.runGnu dwarfConfig dwarfTarget state naming variableSection)

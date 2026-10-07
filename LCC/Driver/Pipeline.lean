@@ -25,6 +25,10 @@
 -/
 import LCC.Driver.Compiler
 import LCC.Driver.CompilerTraceIO
+import LCC.Driver.CompilerProfile
+import LCC.Driver.InterpRuntime
+import LCC.Driver.Timing
+import LCC.Debug.Runtime
 import LCC.Driver.FrontendHook
 import LCC.Backend.RTLgenaux
 import LCC.Backend.Selectionaux
@@ -138,14 +142,22 @@ def printerConfig (atoms : Atoms.Table) (opts : Options := {})
     var_section := variableSection declAtom
     symbol_is_relocatable := symbolIsRelocatable opts declAtom
     option_g := opts.flags.option_g
+    option_S := opts.flags.option_S
+    option_dasm := opts.flags.option_dasm
     option_fcommon := opts.flags.option_fcommon
     option_falignfunctions := opts.flags.option_falignfunctions
     asm_supports_cfi := opts.config.asmSupportsCfi
+    system := opts.config.system
     version := Version.version
     buildnr := Version.buildnr
     tag := Version.tag
     branch := Version.branch
     argv := opts.argv }
+
+#guard (printerConfig {} { flags := { option_S := true } }).option_S
+#guard (printerConfig {} { flags := { option_dasm := true } }).option_dasm
+#guard (printerConfig {} { config :=
+    { Configuration.defaultConfig with system := "cygwin" } }).system == "cygwin"
 
 /-! ## The pure backend pipeline
 
@@ -204,6 +216,22 @@ def compile_csyntaxTrace (p : Csyntax.program) (atoms : Atoms.Table)
   letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
   CompilerTrace.transf_c_program p
 
+/-- Effectful timing counterpart using the same per-unit compiler oracles. -/
+def compile_csyntaxProfile (profile : CompilerProfile.Config)
+    (program : Csyntax.program) (atoms : Atoms.Table) (opts : Options)
+    (declAtom : LCC.C2C.AtomTable) : IO (CompilerTrace.Run Asm.program) :=
+  letI : CompilerOptions := Clflags.compilerOptions opts.flags
+  letI : SimplExpr.FreshIdentOracle := freshIdentOracle atoms
+  letI : SelectOp.SymbolRelocationOracle := ⟨symbolIsRelocatable opts declAtom⟩
+  letI : Selection.IfConversionHeuristic :=
+    Backend.Selectionaux.mkIfConversionHeuristic
+      { option_fifconversion := opts.flags.option_fifconversion
+        option_Obranchless := opts.flags.option_Obranchless }
+  letI : Inlining.InliningOracle :=
+    Inliningaux.mkInliningOracle { flags := opts.flags, atoms := declAtom }
+  letI : SplitLong.HelperFunctions := (SplitLong.mkHelperFunctions atoms).1
+  CompilerProfile.transf_c_program profile program
+
 /-- Finish a traced verified compiler result with the unverified x86
     pseudo-instruction expander and assembly renderer. -/
 def finish_csyntax (compiler : Res Asm.program) (atoms : Atoms.Table)
@@ -220,6 +248,28 @@ def finish_csyntax (compiler : Res Asm.program) (atoms : Atoms.Table)
           .ok (PrintAsm.renderProgram
             (printerConfig (withExpanderAtoms atoms) opts declAtom) asm)
 
+/-- Consume the real frontend collector when finishing a debug compilation. -/
+def finish_translation (compiler : Res Asm.program)
+    (frontend : Cfrontend.C2C.State) (opts : Options) (cwd : String) :
+    Except String String :=
+  if !opts.flags.option_g then
+    finish_csyntax compiler frontend.atoms opts frontend.decl_atom
+  else
+    letI : CompilerOptions := Clflags.compilerOptions opts.flags
+    letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle frontend.atoms
+    match compiler with
+    | .error message => .error (errmsgToString frontend.atoms message)
+    | .ok program =>
+        let generation := Debug.Runtime.generationConfig opts.flags opts.config cwd
+          frontend.debugState
+        let printerAtoms := withExpanderAtoms frontend.atoms
+        let base : Debug.PrintAsmAdapter.Config :=
+          { asm := printerConfig printerAtoms opts frontend.decl_atom }
+        match Debug.Runtime.expandAndRender generation frontend printerAtoms base program with
+        | .ok assembly => .ok assembly
+        | .error (.expansion messages) => .error (errmsgToString frontend.atoms messages)
+        | .error (.generation message) => .error message
+
 /-- `PrintClight.temp_name`: prepend `$` to registered source names, while an
     unregistered compiler-generated temporary is exactly `$<positive>`. -/
 def clightTempName (atoms : Atoms.Table) (id : Ident) : String :=
@@ -234,16 +284,17 @@ private def clightTempGuard : Ident × Atoms.Table :=
 #guard clightTempName clightTempGuard.2
   (Atoms.first_unused_ident clightTempGuard.2) == "$2"
 
-/-- Rendering inputs for the typed extraction-printer events of one source
-    file.  The current `PrintClight` adapter has one literal mode for the
-    whole program, so this selects its conservative non-literal form. -/
+/-- Rendering inputs for the typed extraction-printer events of one source. -/
 def compilerTraceConfig (opts : Options) (sourcename : String)
     (atoms : Atoms.Table) (declAtom : LCC.C2C.AtomTable) :
     CompilerTrace.RenderConfig :=
   { atom := Atoms.extern_atom atoms
     temp := clightTempName atoms
     atomIsStatic := LCC.C2C.atom_is_static declAtom
-    clightLiteral := .No_literal
+    clightLiteral := fun id =>
+      match Cfrontend.C2C.atom_literal declAtom id with
+      | .String_literal => .String_literal
+      | _ => .No_literal
     clightVersion := .Clight1
     destinations := CompilerTrace.Destinations.forSource opts.flags sourcename }
 
@@ -390,12 +441,30 @@ abbrev Temporaries := Std.HashMap Nat System.FilePath
 /-- The mutable part of a plan execution: allocated temporaries. -/
 structure Session : Type where
   temporaries : IO.Ref Temporaries
+  timers : IO.Ref Timing.TimingState
+  profilePasses : Bool := false
   frontEnd : FrontEnd
   state : Driver.State
   config : Configuration.Config
   argv : List String
 
 def Session.flags (s : Session) : Clflags := s.state.common.flags
+
+/-- Source-compatible CPU milliseconds used for the `-timings` summary. -/
+private def cpuTimeMs : IO Nat := do
+  let usage ← Std.Internal.UV.System.getrusage
+  pure (usage.userTime.toNat + usage.systemTime.toNat)
+
+/-- Route pass timings to the per-plan accumulator and optional diagnostics. -/
+def Session.profileConfig (session : Session) : CompilerProfile.Config :=
+  { clockMs := if session.flags.option_timings then cpuTimeMs else IO.monoMsNow
+    emit := fun event => do
+      if session.profilePasses then CompilerProfile.Config.stderr.emit event
+      match event with
+      | .started _ => pure ()
+      | .finished stage elapsedMs =>
+          if session.flags.option_timings then
+            (Timing.add_to_timer stage elapsedMs).run session.timers }
 
 def Session.options (s : Session) : Options :=
   { flags := s.flags, config := s.config, argv := s.argv
@@ -465,7 +534,9 @@ def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Un
   let program := translation.csyntax
   let atoms := translation.c2cState.atoms
   let declAtom := translation.c2cState.decl_atom
-  let trace := compile_csyntaxTrace program atoms s.options declAtom
+  let trace ← if s.flags.option_timings || s.profilePasses then
+      compile_csyntaxProfile s.profileConfig program atoms s.options declAtom
+    else pure (compile_csyntaxTrace program atoms s.options declAtom)
   let traced ← CompilerTraceIO.writeRun
     (compilerTraceConfig s.options sourcename atoms declAtom) trace
   match traced.dumps with
@@ -478,44 +549,70 @@ def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Un
       throw (IO.userError
         s!"{sourcename}: {dumpFailureMessage failure}{compilerFailure}")
   | .ok _ =>
-      match finish_csyntax traced.compiler atoms s.options declAtom with
+      let cwd := (← IO.currentDir).toString
+      match finish_translation traced.compiler translation.c2cState s.options cwd with
       | .error message => do
           removeFailedAssembly output
           throw (IO.userError s!"{sourcename}: {message}")
       | .ok assembly => emitAssembly output assembly
 
-/-- Execute one planned phase. -/
-def runAction (s : Session) : PlanAction → IO Unit
+/-- Execute one planned phase, retaining an interpreter process exit code. -/
+def runAction (s : Session) : PlanAction → IO (Option UInt32)
   | .preprocess source output => do
       Driveraux.ensure_inputfile_exists source
       Frontend.preprocess source (← s.artifactPath output) s.state.common s.config
+      pure none
   | .compileC source preprocessed output => do
       compileCFile s source (← s.artifactPath preprocessed) (← s.artifactPath output)
-  | .interpret source _ =>
-      throw (IO.userError
-        s!"{source}: -interp is not available in this build (LCC.Driver.Interp is \
-           not linked into the executable)")
+      pure none
+  | .interpret source preprocessed => do
+      let executionFuel ← match s.state.interpreterFuel with
+        | some limit => pure limit
+        | none => throw (IO.userError "-interp requires -interp-fuel N")
+      let maxStringBytes ← match s.state.interpreterStringLimit with
+        | some limit => pure limit
+        | none => throw (IO.userError "-interp requires -interp-string-limit N")
+      let input ← s.artifactPath preprocessed
+      let text ← if input == "-" then (← IO.getStdin).readToEnd
+        else IO.FS.readFile ⟨input⟩
+      let translation ← s.frontEnd.parse s.options source text
+      let mode := match s.state.interpreterMode with
+        | .First => Interp.Mode.First
+        | .Random => Interp.Mode.Random
+        | .All => Interp.Mode.All
+      let status ← InterpRuntime.run
+        { executionFuel, maxStringBytes, mode, trace := s.state.interpreterTrace }
+        translation.csyntax translation.c2cState.atoms
+      pure (some status)
   | .assemble input output => do
       Assembler.assemble (← s.artifactPath input) (← s.artifactPath output)
         s.flags s.config
+      pure none
   | .link executable files => do
       let names ← files.mapM fun
         | .artifact file => s.artifactPath file
         | .argument text => pure text
       Linker.linker (← s.artifactPath executable) names s.flags s.config
+      pure none
 
 /-- Execute a whole `Driver.CompilationPlan`, then delete the temporaries —
     including on failure, as CompCert's `at_exit` handler does. -/
 def runPlan (state : Driver.State) (plan : CompilationPlan)
     (config : Configuration.Config := Configuration.defaultConfig)
-    (frontEnd : FrontEnd := defaultFrontEnd) (argv : List String := []) : IO Unit := do
+    (frontEnd : FrontEnd := defaultFrontEnd) (argv : List String := []) : IO UInt32 := do
   let temporaries ← IO.mkRef ({} : Temporaries)
-  let session : Session := { temporaries, frontEnd, state, config, argv }
+  let timers ← IO.mkRef ({} : Timing.TimingState)
+  let profilePasses := (← IO.getEnv "LCC_PROFILE_PASSES") == some "1"
+  let session : Session := { temporaries, timers, profilePasses, frontEnd, state, config, argv }
   try
     for action in plan.actions do
-      runAction session action
+      match ← runAction session action with
+      | some status => return status
+      | none => pure ()
+    pure 0
   finally
-    session.cleanup
+    try session.cleanup
+    finally (Timing.print_timers session.flags).run timers
 
 end Pipeline
 end LCC

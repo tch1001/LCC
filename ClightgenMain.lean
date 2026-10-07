@@ -29,6 +29,54 @@ def clightgenError (message : String) : IO UInt32 := do
   IO.eprintln s!"clightgen: error: {message}"
   pure 2
 
+private def clightgenExitRequested (state : ExportDriver.State) : Bool :=
+  state.helpRequested || state.common.versionRequest.isSome
+
+/-- Parse until an option requests immediate successful exit.  The OCaml
+    help/version actions call `exit 0` while `parse_cmdline` is still walking
+    the arguments, so later malformed options are deliberately not observed. -/
+private def parseClightgenArguments
+    (spec : List (Commandline.pattern × Commandline.action ExportDriver.State)) :
+    List String → ExportDriver.State → Except Commandline.CmdError ExportDriver.State
+  | [], state => .ok state
+  | argument :: rest, state =>
+      if clightgenExitRequested state then
+        .ok state
+      else
+        match Commandline.find_action argument spec with
+        | none => .error (.unknown argument)
+        | some (.Set update) => parseClightgenArguments spec rest (update state)
+        | some (.Unset update) => parseClightgenArguments spec rest (update state)
+        | some (.Self update) =>
+            parseClightgenArguments spec rest (update argument state)
+        | some (.SelfResult update) =>
+            match update argument state with
+            | .ok state => parseClightgenArguments spec rest state
+            | .error error => .error error
+        | some (.String update) =>
+            match rest with
+            | value :: remaining =>
+                parseClightgenArguments spec remaining (update value state)
+            | [] => .error (.expectsArgument argument)
+        | some (.Integer update) =>
+            match rest with
+            | value :: remaining =>
+                match value.toInt? with
+                | some number =>
+                    parseClightgenArguments spec remaining (update number state)
+                | none => .error (.integerArgument argument value)
+            | [] => .error (.expectsArgument argument)
+        | some .Ignore =>
+            match rest with
+            | _ :: remaining => parseClightgenArguments spec remaining state
+            | [] => .error (.expectsArgument argument)
+        | some (.Unit update) => parseClightgenArguments spec rest (update state)
+
+private def parseClightgenCommandLine (arguments : List String)
+    (config : Configuration.Config) : Except Commandline.CmdError ExportDriver.State :=
+  parseClightgenArguments (ExportDriver.actions config) arguments
+    (Clightgen.initialState config)
+
 def runClightgen (argv : List String) : IO UInt32 := do
   try
     let expanded ← Responsefile.expandArgs argv
@@ -36,8 +84,10 @@ def runClightgen (argv : List String) : IO UInt32 := do
       | .ok arguments => pure arguments
       | .error error => throw (IO.userError error.message)
     let config ← loadClightgenConfiguration arguments
-    match ExportDriver.parse (clightgenCommandLine arguments) config
-        (Clightgen.initialState config) with
+    match Configuration.validateTarget config with
+    | .ok () => pure ()
+    | .error message => throw (IO.userError message)
+    match parseClightgenCommandLine arguments config with
     | .error error => clightgenError error.message
     | .ok state =>
         if state.helpRequested then
@@ -48,6 +98,10 @@ def runClightgen (argv : List String) : IO UInt32 := do
             IO.print (CommonOptions.version_string toolName)
             return 0
         | none =>
+            for message in state.common.diagnostics.messages do
+              IO.eprintln (message.render state.common.diagnostics.diagnostics_format)
+            let state := { state with common := { state.common with
+              diagnostics := { state.common.diagnostics with messages := #[] } } }
             Clightgen.run state config
             pure 0
   catch error =>
@@ -56,3 +110,28 @@ def runClightgen (argv : List String) : IO UInt32 := do
 
 def main (argv : List String) : IO UInt32 :=
   runClightgen argv
+
+private def parsedHelpBeforeError : Bool :=
+  match parseClightgenCommandLine ["-help", "-unknown"] Configuration.defaultConfig with
+  | .ok state => state.helpRequested
+  | .error _ => false
+
+private def parsedVersionBeforeError : Bool :=
+  match parseClightgenCommandLine ["--version", "-unknown"] Configuration.defaultConfig with
+  | .ok state => state.common.versionRequest == some ExportDriver.tool_name
+  | .error _ => false
+
+private def errorBeforeHelp : Bool :=
+  match parseClightgenCommandLine ["-unknown", "-help"] Configuration.defaultConfig with
+  | .error (.invalid _) => true
+  | _ => false
+
+private def helpConsumedAsOutput : Bool :=
+  match parseClightgenCommandLine ["-o", "-help"] Configuration.defaultConfig with
+  | .ok state => !state.helpRequested && state.common.flags.option_o == some "-help"
+  | .error _ => false
+
+#guard parsedHelpBeforeError
+#guard parsedVersionBeforeError
+#guard errorBeforeHelp
+#guard helpConsumedAsOutput

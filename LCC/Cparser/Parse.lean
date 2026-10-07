@@ -110,7 +110,25 @@ private def preTokenLocation? : Option PreToken → Option loc
   | none | some (.tok (.EOF _)) => none
   | some token => some (Preparser.preInfo token).2
 
-private def preparserFailureReport (filename text : String)
+private def errorPosition (position : Lexer.SourcePosition) : ErrorReports.Position :=
+  { filename := position.filename
+    line := position.line
+    beginningOfLine := position.beginningOfLine
+    character := position.byteOffset }
+
+private def errorSpan (span : Lexer.TokenSpan) : ErrorReports.Position × ErrorReports.Position :=
+  (errorPosition span.start, errorPosition span.stop)
+
+private def spanBufferAt (spans : List Lexer.TokenSpan) (index : Nat) :
+    Option (ErrorReports.Buffer (ErrorReports.Position × ErrorReports.Position)) := do
+  let invalid ← spans[index]?
+  match index with
+  | 0 => pure (.One (errorSpan invalid))
+  | previousIndex + 1 =>
+      let previous ← spans[previousIndex]?
+      pure (.Two (errorSpan previous) (errorSpan invalid))
+
+private def preparserLineFailureReport (filename text : String)
     (error : Preparser.ParseError) : String :=
   let invalidText := preTokenSourceText error.invalid
   let tokenBuffer := match error.previous with
@@ -126,6 +144,20 @@ private def preparserFailureReport (filename text : String)
       explanation := error.message ++ "\nPre-parser token: " ++
         preTokenDiagnosticText error.invalid ++ "." }
 
+private def preparserFailureReport (filename text : String)
+    (error : Preparser.ParseError) : String :=
+  let fallback := preparserLineFailureReport filename text error
+  match Lexer.runLocated {} filename text with
+  | .error _ => fallback
+  | .ok (tokens, _) =>
+      match spanBufferAt (tokens.map (·.span)) error.tokenIndex with
+      | none => fallback
+      | some spans =>
+          ErrorReports.reportLocatedContext text
+            { spans
+              explanation := error.message ++ "\nPre-parser token: " ++
+                preTokenDiagnosticText error.invalid ++ "." }
+
 /-- `Lexer.tokens_stream`: lex, classify typedef names, and merge adjacent
     string literals before feeding the verified parser. -/
 def tokens_stream (filename text : String) : Except String (List token) := do
@@ -136,6 +168,58 @@ def tokens_stream (filename text : String) : Except String (List token) := do
   match Lexer.concatStringLiterals classified with
   | .ok tokens => pure tokens
   | .error error => .error (toString error)
+
+private structure LocatedToken where
+  token : token
+  span : Lexer.TokenSpan
+
+private def attachTokenSpans : List token → List Lexer.LocatedPreToken →
+    Option (List LocatedToken)
+  | [], [] => some []
+  | token :: tokens, located :: locatedTokens => do
+      let rest ← attachTokenSpans tokens locatedTokens
+      pure ({ token, span := located.span } :: rest)
+  | _, _ => none
+
+private def concatLocatedStringLiterals (tokens : List LocatedToken) :
+    Except Lexer.LexError (List LocatedToken) :=
+  go none tokens
+where
+  flush (pending : Option
+      (loc × List (encoding × List char_code) × Lexer.TokenSpan))
+      (tokens : List LocatedToken) : Except Lexer.LexError (List LocatedToken) :=
+    match pending with
+    | none => pure tokens
+    | some (location, run, span) => do
+        let (encoding, contents) ← Lexer.mergeRun location run.reverse
+        pure ({ token := .STRING_LITERAL ((encoding, contents), location), span } :: tokens)
+  go (pending : Option
+      (loc × List (encoding × List char_code) × Lexer.TokenSpan)) :
+      List LocatedToken → Except Lexer.LexError (List LocatedToken)
+    | [] => flush pending []
+    | located :: rest =>
+        match located.token with
+        | .STRING_LITERAL ((encoding, contents), location) =>
+            match pending with
+            | none => go (some (location, [(encoding, contents)], located.span)) rest
+            | some (firstLocation, run, span) =>
+                let mergedSpan : Lexer.TokenSpan :=
+                  { start := span.start, stop := located.span.stop }
+                go (some (firstLocation, (encoding, contents) :: run, mergedSpan)) rest
+        | _ => do
+            let tail ← go none rest
+            flush pending (located :: tail)
+
+private def locatedParserSpans (filename text : String) (expected : List token) :
+    Option (List Lexer.TokenSpan) := do
+  let (locatedPreTokens, _) ← (Lexer.runLocated {} filename text).toOption
+  let classified ← (Preparser.classifyDetailed (locatedPreTokens.map (·.token))).toOption
+  let located ← attachTokenSpans classified locatedPreTokens
+  let merged ← (concatLocatedStringLiterals located).toOption
+  if decide (merged.map (·.token) = expected) then
+    pure (merged.map (·.span))
+  else
+    none
 
 private def eofToken : token := .EOF ()
 
@@ -149,6 +233,39 @@ private def nthOrEof : List token → Nat → token
     in CompCert's coinductive `buffer_end`. -/
 private def bufferOfList (tokens : List token) : Interpreter.Buffer grammar :=
   { buf := fun n => nthOrEof tokens n }
+
+private def parserStepShifts (stack : Interpreter.stack Parser.automaton)
+    (buffer : Interpreter.Buffer Parser.grammar) : Bool :=
+  match Parser.automaton.action_table
+      (Interpreter.state_of_stack Parser.automaton .Init'0 stack) with
+  | .Default_reduce_act _ => false
+  | .Lookahead_act action =>
+      match action (Parser.grammar.token_term buffer.head) with
+      | .Shift_act _ _ => true
+      | .Reduce_act _ | .Fail_act => false
+
+private def traceParserFailure :
+    (steps tokenIndex : Nat) →
+    (stack : Interpreter.stack Parser.automaton) →
+    (buffer : Interpreter.Buffer Parser.grammar) →
+    Interpreter.thunkP
+      (Interpreter.StackInvariant Parser.automaton .Init'0 stack) →
+    Option Nat
+  | 0, _, _, _, _ => none
+  | steps + 1, tokenIndex, stack, buffer, invariant =>
+      let shifted := parserStepShifts stack buffer
+      match Interpreter.parse_fix Parser.automaton
+          (Validator_safe.safe_is_validator Parser.automaton Parser.parser_safe) .Init'0
+          stack buffer 0 invariant with
+      | ⟨.Fail_sr_full _ _, _⟩ => some tokenIndex
+      | ⟨.Accept_sr _ _, _⟩ => none
+      | ⟨.Progress_sr nextStack nextBuffer, preserves⟩ =>
+          traceParserFailure steps (if shifted then tokenIndex + 1 else tokenIndex)
+            nextStack nextBuffer (fun _ => preserves nextStack nextBuffer rfl)
+
+private def parserFailureIndex (tokens : List token) (logFuel : Nat) : Option Nat :=
+  traceParserFailure (2 ^ logFuel) 0 [] (bufferOfList tokens)
+    (fun _ => Interpreter.parse_subproof Parser.automaton .Init'0)
 
 /-- The parser's fuel is a logarithmic-step exponent.  The old port used the
     fixed constant `50`, which made the entry point silently size-limited even
@@ -219,6 +336,15 @@ private def parserStateContext (state : Parser.state) : String :=
   | lookaheads =>
       "Immediate parser actions exist for: " ++ String.intercalate ", " lookaheads ++ ".\n"
 
+private def parserFailureExplanation (state : Parser.state) (tok : token)
+    (hasSpan : Bool) : String :=
+  s!"Verified parser rejected lookahead token {Lexer.tokenToString tok}.\n" ++
+    parserStateContext state ++
+    if hasSpan then
+      "Parser-stack fragments are unavailable in ParseResult."
+    else
+      "Parser-stack fragments and the token byte span are unavailable in ParseResult."
+
 private def parserFailureReport (filename : String) (text : Option String)
     (state : Parser.state) (tok : token) : String :=
   let (actualFilename, line, column) :=
@@ -229,9 +355,21 @@ private def parserFailureReport (filename : String) (text : Option String)
       column := column
       tokens := .One (tokenSourceText tok)
       state := some (parser_state_number state)
-      explanation := s!"Verified parser rejected lookahead token {Lexer.tokenToString tok}.\n" ++
-        parserStateContext state ++
-        "Parser-stack fragments and the token byte span are unavailable in ParseResult." }
+      explanation := parserFailureExplanation state tok false }
+
+private def locatedParserFailureReport (filename text : String)
+    (tokens : List token) (logFuel : Nat) (state : Parser.state) (tok : token) : String :=
+  let fallback := parserFailureReport filename (some text) state tok
+  match parserFailureIndex tokens logFuel with
+  | none => fallback
+  | some tokenIndex =>
+      match locatedParserSpans filename text tokens >>= (spanBufferAt · tokenIndex) with
+      | none => fallback
+      | some spans =>
+          ErrorReports.reportLocatedContext text
+            { spans
+              state := some (parser_state_number state)
+              explanation := parserFailureExplanation state tok true }
 
 private def parseTokensCore (filename : String) (text : Option String)
     (tokens : List token) (logFuel : Nat) : Except String (List definition) :=
@@ -239,6 +377,15 @@ private def parseTokensCore (filename : String) (text : Option String)
   | .Parsed_pr ast _ => pure ast
   | .Fail_pr_full state tok =>
       .error (parserFailureReport filename text state tok)
+  | .Timeout_pr =>
+      .error s!"{filename}: parser timed out"
+
+private def parseSourceTokensCore (filename text : String)
+    (tokens : List token) (logFuel : Nat) : Except String (List definition) :=
+  match Parser.translation_unit_file logFuel (bufferOfList tokens) with
+  | .Parsed_pr ast _ => pure ast
+  | .Fail_pr_full state tok =>
+      .error (locatedParserFailureReport filename text tokens logFuel state tok)
   | .Timeout_pr =>
       .error s!"{filename}: parser timed out"
 
@@ -261,13 +408,13 @@ def parse_tokens (filename : String) (tokens : List token) (logFuel : Nat) :
 def parse_string_with_fuel (logFuel : Nat) (filename text : String) :
     Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parse_tokens_with_source filename text tokens logFuel
+  parseSourceTokensCore filename text tokens logFuel
 
 /-- Parse a preprocessed C string through the verified LR(1) parser.  Fuel is
     derived from the token stream rather than fixed globally. -/
 def parse_string (filename text : String) : Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parse_tokens_with_source filename text tokens (parser_log_fuel tokens)
+  parseSourceTokensCore filename text tokens (parser_log_fuel tokens)
 
 /-! ## C-AST emulation pipeline -/
 
@@ -343,12 +490,36 @@ def parse_preprocessed_text (filename text : String) : Except String (List defin
 #guard (parser_state_lookaheads (.Init .Init'0)).contains "int"
 #guard (parser_state_lookaheads (.Init .Init'0)).contains "end of input"
 #guard !(parser_state_lookaheads (.Init .Init'0)).contains "return"
+#guard parserFailureIndex
+    [.RETURN { filename := "bad.c", lineno := 1 }, .EOF ()] 50 = some 0
+#guard parserFailureIndex
+    [.INT { filename := "bad.c", lineno := 1 },
+     .VAR_NAME ("x", { filename := "bad.c", lineno := 1 }), .EOF ()] 50 = some 2
+#guard match tokens_stream "t.i" "char *x = \"a\" \"b\";" with
+  | .error _ => false
+  | .ok tokens =>
+      match locatedParserSpans "t.i" "char *x = \"a\" \"b\";" tokens with
+      | some spans =>
+          match spans[4]? with
+          | some span => span.start.byteOffset == 10 && span.stop.byteOffset == 17
+          | none => false
+      | none => false
 #guard (parse_string_with_fuel 50 "t.i" "int x;").isOk
 #guard (parse_string "t.i" "int x;").isOk
 #guard match parse_string "bad.c" "int x = ;" with
-  | .error message => message.contains "bad.c:1: syntax error" &&
+  | .error message => message.contains "bad.c:1:9: syntax error after '=' and before ';'" &&
       message.contains "Source line: 'int x = ;'" &&
       message.contains "Pre-parser token: SEMICOLON@1"
+  | .ok _ => false
+#guard match parse_string "bad.c" "/* é */ int x = ;" with
+  | .error message => message.contains "bad.c:1:18: syntax error after '=' and before ';'"
+  | .ok _ => false
+#guard match parse_string "bad.c" "# 10 \"mapped.c\"\nint x = ;" with
+  | .error message => message.contains "mapped.c:10:9: syntax error after '=' and before ';'" &&
+      message.contains "Source line: 'int x = ;'"
+  | .ok _ => false
+#guard match parse_string "bad.c" "int f(void) {" with
+  | .error message => message.contains "bad.c:1:14: syntax error after '{' and before ''"
   | .ok _ => false
 #guard match parse_tokens_with_source "bad.c" "return" [.RETURN { filename := "bad.c", lineno := 1 }, .EOF ()] 50 with
   | .error message => message.contains "bad.c:1: syntax error before 'return'" &&

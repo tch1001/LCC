@@ -973,6 +973,29 @@ structure ExecutionStep : Type where
   world : World
   output : String
 
+/-- Location of one item in the source interpreter's presentation order.
+    Single-path execution uses `stateId := none`; `All` uses the source-level
+    state number displayed as `time.stateId`. -/
+structure PresentationPoint : Type where
+  time : Nat
+  stateId : Option Nat
+
+/-- Ordered, renderer-independent effects produced by the interpreter driver.
+
+    Callback bytes are explicit even on a final stuck step.  Observable events
+    are individual trace elements in the order in which `do_events` visits
+    them.  Keeping states and stopping reports as data lets the IO adapter
+    apply trace-level filtering without rerunning semantics. -/
+inductive PresentationEvent : Type where
+  | state (point : PresentationPoint) (state : Csem.state) (world : World)
+  | callback (point : PresentationPoint) (output : String)
+  | observable (point : PresentationPoint) (event : Event)
+  | selectedTransition (point : PresentationPoint) (choice : Nat) (rule : String)
+  | allTransition (point : PresentationPoint) (rule : String) (targetId : Nat)
+  | terminated (point : PresentationPoint) (code : Int32)
+  | stuck (point : PresentationPoint) (state : Csem.state) (world : World)
+      (stuckExpressions : List Csyntax.expr)
+
 /-- Result of a bounded `First` or `Random` execution.
 
     `state` and `world` are the exact stopping configuration; `steps` keeps
@@ -989,6 +1012,12 @@ structure ExecutionReport : Type where
   capturedOutput : String
   stuckExpressions : List Csyntax.expr
 
+/-- A compatibility `ExecutionReport` paired with exact source-ordered data
+    for the IO presentation layer. -/
+structure OrderedExecutionReport : Type where
+  report : ExecutionReport
+  presentation : List PresentationEvent
+
 private def finishExecution (status : ExecutionStatus) (time : Nat)
     (state : Csem.state) (w : World) (stepsRev : List ExecutionStep)
     (outputRev : List String) (stuckExpressions : List Csyntax.expr := []) :
@@ -1000,6 +1029,27 @@ private def finishExecution (status : ExecutionStatus) (time : Nat)
     steps := stepsRev.reverse
     capturedOutput := String.intercalate "" outputRev.reverse
     stuckExpressions := stuckExpressions }
+
+private def presentationPoint (time : Nat) (stateId : Option Nat := none) :
+    PresentationPoint :=
+  { time := time, stateId := stateId }
+
+private def addCallbackPresentationRev (point : PresentationPoint)
+    (output : String) (eventsRev : List PresentationEvent) :
+    List PresentationEvent :=
+  if output.isEmpty then eventsRev else .callback point output :: eventsRev
+
+private def addTracePresentationRev (point : PresentationPoint) (trace : Trace)
+    (eventsRev : List PresentationEvent) : List PresentationEvent :=
+  trace.foldl (fun eventsRev event => .observable point event :: eventsRev) eventsRev
+
+private def addSuccessorTracePresentationRev (point : PresentationPoint)
+    (successors : List Successor) (eventsRev : List PresentationEvent) :
+    List PresentationEvent :=
+  successors.foldl
+    (fun eventsRev successor =>
+      addTracePresentationRev point successor.trace eventsRev)
+    eventsRev
 
 /-- Run the capturing callback exactly when `Cexec.do_external` delegates to
     it.  Built-ins handled by CompCert itself and all other external-function
@@ -1021,6 +1071,55 @@ structure CapturingStepResult : Type where
   step : StepResult
   output : String
 
+mutual
+  /-- Capture external builtin redexes in `Cexec.step_expr` evaluation order.
+      Callbacks are pure; the semantic step uses their unchanged projections. -/
+  private def expressionCallbackOutput (ge : Csem.genv)
+      (external : CapturingExternalRunner) (world : World) (memory : Mem) :
+      Nat → Csem.kind → Csyntax.expr → String
+    | 0, _, _ => ""
+    | fuel + 1, kind, expression =>
+        match kind, expression with
+        | .LV, .Ederef operand _ | .LV, .Efield operand _ _ =>
+            expressionCallbackOutput ge external world memory fuel .RV operand
+        | .RV, .Evalof operand _ | .RV, .Eaddrof operand _
+        | .RV, .Epostincr _ operand _ =>
+            expressionCallbackOutput ge external world memory fuel .LV operand
+        | .RV, .Eunop _ operand _ | .RV, .Ecast operand _
+        | .RV, .Eparen operand _ _ | .RV, .Econdition operand _ _ _
+        | .RV, .Eseqand operand _ _ | .RV, .Eseqor operand _ _
+        | .RV, .Ecomma operand _ _ =>
+            expressionCallbackOutput ge external world memory fuel .RV operand
+        | .RV, .Ebinop _ left right _ =>
+            expressionCallbackOutput ge external world memory fuel .RV left ++
+              expressionCallbackOutput ge external world memory fuel .RV right
+        | .RV, .Eassign left right _ | .RV, .Eassignop _ left right _ _ =>
+            expressionCallbackOutput ge external world memory fuel .LV left ++
+              expressionCallbackOutput ge external world memory fuel .RV right
+        | .RV, .Ecall function arguments _ =>
+            expressionCallbackOutput ge external world memory fuel .RV function ++
+              argumentCallbackOutput ge external world memory fuel arguments
+        | .RV, .Ebuiltin externalFunction argumentTypes arguments _ =>
+            match Cexec.is_val_list arguments with
+            | none => argumentCallbackOutput ge external world memory fuel arguments
+            | some values =>
+                match Cexec.sem_cast_arguments values argumentTypes memory with
+                | none => ""
+                | some arguments =>
+                    (capturedExternalAttempt external ge world arguments memory
+                      externalFunction).output
+        | _, _ => ""
+
+  /-- Argument-list traversal paired with `expressionCallbackOutput`. -/
+  private def argumentCallbackOutput (ge : Csem.genv)
+      (external : CapturingExternalRunner) (world : World) (memory : Mem) :
+      Nat → Csyntax.exprlist → String
+    | 0, _ | _ + 1, .Enil => ""
+    | fuel + 1, .Econs first rest =>
+        expressionCallbackOutput ge external world memory fuel .RV first ++
+          argumentCallbackOutput ge external world memory fuel rest
+end
+
 /-- Output-preserving `do_step` for the single-execution driver.
 
     Ordinary C calls to `printf` enter an external `Callstate`.  This wrapper
@@ -1037,6 +1136,11 @@ def do_step_capturing (ge : Csem.genv) (callbacks : ExecutionCallbacks)
       let replay := semanticExternalRunner (fun _ _ _ _ _ _ => attempt)
       { step := do_step ge replay callbacks.inlineAsm w state
         output := attempt.output }
+  | .ExprState _ expression _ _ memory =>
+      { step := do_step ge (semanticExternalRunner callbacks.external)
+          callbacks.inlineAsm w state
+        output := expressionCallbackOutput ge callbacks.external w memory
+          (diagnosticExprFuel expression) .RV expression }
   | _ =>
       { step := do_step ge (semanticExternalRunner callbacks.external)
           callbacks.inlineAsm w state
@@ -1099,6 +1203,85 @@ def explore_one_fuel (fuel : Nat) (mode : Mode) (ge : Csem.genv)
       finishExecution .unsupportedAllMode 0 initialState initialWorld [] []
   | .First => loop fuel 0 initialState initialWorld [] []
   | .Random => loop fuel 0 initialState initialWorld [] []
+
+/-- Source-ordered counterpart of `explore_one_fuel` for an IO adapter.
+
+    The compatibility report is unchanged.  Presentation starts with each
+    pre-step state.  Callback bytes precede all observable events from the
+    computed successor list, and the selected-transition marker follows those
+    events exactly as in `Interp.ml`.  A stuck callback is retained before the
+    stuck report; a successful step rejected by the fuel bound contributes no
+    callback bytes because no transition is committed. -/
+def explore_one_fuel_ordered (fuel : Nat) (mode : Mode) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks) (initialState : Csem.state)
+    (initialWorld : World) : OrderedExecutionReport :=
+  let external := semanticExternalRunner callbacks.external
+  let finish (status : ExecutionStatus) (time : Nat) (state : Csem.state)
+      (w : World) (stepsRev : List ExecutionStep) (outputRev : List String)
+      (presentationRev : List PresentationEvent)
+      (stuckExpressions : List Csyntax.expr := []) : OrderedExecutionReport :=
+    { report := finishExecution status time state w stepsRev outputRev stuckExpressions
+      presentation := presentationRev.reverse }
+  let rec loop : Nat → Nat → Csem.state → World → List ExecutionStep →
+      List String → List PresentationEvent → OrderedExecutionReport
+    | remaining, time, state, w, stepsRev, outputRev, presentationRev =>
+        let point := presentationPoint time
+        let presentationRev := .state point state w :: presentationRev
+        let captured := do_step_capturing ge callbacks w state
+        match captured.step with
+        | .terminated code =>
+            finish (.terminated code) time state w stepsRev outputRev
+              (.terminated point code :: presentationRev)
+        | .stuck =>
+            let outputRev :=
+              if captured.output.isEmpty then outputRev else captured.output :: outputRev
+            let presentationRev :=
+              addCallbackPresentationRev point captured.output presentationRev
+            let stuckExpressions :=
+              diagnose_stuck_state ge external callbacks.inlineAsm w state
+            finish .stuck time state w stepsRev outputRev
+              (.stuck point state w stuckExpressions :: presentationRev)
+              stuckExpressions
+        | .successors successors =>
+            match remaining with
+            | 0 =>
+                finish .fuelExhausted time state w stepsRev outputRev presentationRev
+            | remaining + 1 =>
+                let rawIndex :=
+                  match mode with
+                  | .First => 0
+                  | .Random => callbacks.randomIndex time successors.length
+                  | .All => 0
+                match choose mode rawIndex successors with
+                | none =>
+                    finish .selectionFailed time state w stepsRev outputRev presentationRev
+                | some successor =>
+                    let selectedIndex :=
+                      match mode with
+                      | .Random => rawIndex % successors.length
+                      | _ => 0
+                    let executed : ExecutionStep :=
+                      { time := time
+                        choice := selectedIndex
+                        rule := successor.rule
+                        trace := successor.trace
+                        state := successor.state
+                        world := successor.world
+                        output := captured.output }
+                    let presentationRev :=
+                      addCallbackPresentationRev point captured.output presentationRev
+                    let presentationRev :=
+                      addSuccessorTracePresentationRev point successors presentationRev
+                    let presentationRev :=
+                      .selectedTransition point selectedIndex successor.rule :: presentationRev
+                    loop remaining (time + 1) successor.state successor.world
+                      (executed :: stepsRev) (captured.output :: outputRev) presentationRev
+  match mode with
+  | .All =>
+      { report := finishExecution .unsupportedAllMode 0 initialState initialWorld [] []
+        presentation := [] }
+  | .First => loop fuel 0 initialState initialWorld [] [] []
+  | .Random => loop fuel 0 initialState initialWorld [] [] []
 
 @[simp] theorem explore_one_fuel_all_status (fuel : Nat) (ge : Csem.genv)
     (callbacks : ExecutionCallbacks) (state : Csem.state) (w : World) :
@@ -1948,6 +2131,31 @@ structure AllExecutionReport : Type where
   capturedOutput : String
   frontier : List FrontierState
 
+/-- Process-level outcome for the source-order `All` runtime.  Unlike
+    `AllExecutionStatus`, this records the first undefined state as a distinct
+    stopping reason. -/
+inductive AllRuntimeStatus : Type where
+  | completed
+  | stuck
+  | fuelExhausted
+  deriving DecidableEq, Repr
+
+/-- Early-stopping `All` result for the IO adapter.
+
+    `stuck` is the unique first source-ordered undefined state when `status`
+    is `.stuck`.  `frontier` is meaningful on fuel exhaustion and is empty for
+    process-ending completion or undefined behavior. -/
+structure AllRuntimeReport : Type where
+  status : AllRuntimeStatus
+  time : Nat
+  transitions : List AllExecutionTransition
+  terminated : List AllTerminationReport
+  stuck : Option AllStuckReport
+  callbackOutputs : List AllCallbackOutput
+  capturedOutput : String
+  presentation : List PresentationEvent
+  frontier : List FrontierState
+
 private structure DeduplicatingAdvance : Type where
   next : List FrontierState
   transitions : List AllExecutionTransition
@@ -1964,6 +2172,15 @@ private structure DeduplicatingAdvanceAcc : Type where
   callbackOutputsRev : List AllCallbackOutput
   outputRev : List String
   nextId : Nat
+
+private structure EarlyDeduplicatingAdvance : Type where
+  next : List FrontierState
+  transitions : List AllExecutionTransition
+  terminated : List AllTerminationReport
+  stuck : Option AllStuckReport
+  callbackOutputs : List AllCallbackOutput
+  capturedOutput : String
+  presentation : List PresentationEvent
 
 /-- An existing representative accompanied by the equality that makes reuse
     of its ID sound. -/
@@ -2235,6 +2452,169 @@ private def advanceFrontierOcaml (time : Nat) (ge : Csem.genv)
       outputRev := []
       nextId := 1 }
 
+private def addOcamlComparedSuccessorsEarly (point : PresentationPoint)
+    (sourceId : Nat) : List Successor → DeduplicatingAdvanceAcc →
+    List PresentationEvent → DeduplicatingAdvanceAcc × List PresentationEvent
+  | [], acc, presentationRev => (acc, presentationRev)
+  | step :: rest, acc, presentationRev =>
+      match findOcamlComparedState step.state acc.nextRev with
+      | some representative =>
+          let transition : AllExecutionTransition :=
+            { time := point.time
+              sourceId := sourceId
+              rule := step.rule
+              trace := step.trace
+              targetId := representative.id }
+          addOcamlComparedSuccessorsEarly point sourceId rest
+            { acc with transitionsRev := transition :: acc.transitionsRev }
+            (.allTransition point step.rule representative.id :: presentationRev)
+      | none =>
+          let target : FrontierState :=
+            { id := acc.nextId, state := step.state, world := step.world }
+          let transition : AllExecutionTransition :=
+            { time := point.time
+              sourceId := sourceId
+              rule := step.rule
+              trace := step.trace
+              targetId := target.id }
+          addOcamlComparedSuccessorsEarly point sourceId rest
+            { acc with
+              nextRev := target :: acc.nextRev
+              transitionsRev := transition :: acc.transitionsRev
+              nextId := acc.nextId + 1 }
+            (.allTransition point step.rule target.id :: presentationRev)
+
+/-- Advance one source level, aborting immediately on the first undefined
+    state.  All level-state presentation records are emitted before stepping,
+    matching `explore_all`; no callback or transition belonging to a later
+    state is evaluated after the stop. -/
+private def advanceFrontierOcamlEarly (time : Nat) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks)
+    (frontier : List FrontierState) : EarlyDeduplicatingAdvance :=
+  let external := semanticExternalRunner callbacks.external
+  let finish (acc : DeduplicatingAdvanceAcc) (stuck : Option AllStuckReport)
+      (presentationRev : List PresentationEvent) : EarlyDeduplicatingAdvance :=
+    { next := acc.nextRev.reverse
+      transitions := acc.transitionsRev.reverse
+      terminated := acc.terminatedRev.reverse
+      stuck := stuck
+      callbackOutputs := acc.callbackOutputsRev.reverse
+      capturedOutput := String.intercalate "" acc.outputRev.reverse
+      presentation := presentationRev.reverse }
+  let initialPresentationRev :=
+    frontier.foldl
+      (fun presentationRev entry =>
+        .state (presentationPoint time (some entry.id)) entry.state entry.world ::
+          presentationRev)
+      []
+  let rec visit : List FrontierState → DeduplicatingAdvanceAcc →
+      List PresentationEvent → EarlyDeduplicatingAdvance
+    | [], acc, presentationRev => finish acc none presentationRev
+    | entry :: rest, acc, presentationRev =>
+        let point := presentationPoint time (some entry.id)
+        let captured := do_step_capturing ge callbacks entry.world entry.state
+        let callbackOutputsRev :=
+          if captured.output.isEmpty then
+            acc.callbackOutputsRev
+          else
+            { time := time, stateId := entry.id, output := captured.output } ::
+              acc.callbackOutputsRev
+        let acc :=
+          { acc with
+            callbackOutputsRev := callbackOutputsRev
+            outputRev := captured.output :: acc.outputRev }
+        let presentationRev :=
+          addCallbackPresentationRev point captured.output presentationRev
+        match captured.step with
+        | .terminated code =>
+            let termination : AllTerminationReport :=
+              { time := time
+                stateId := entry.id
+                code := code
+                state := entry.state
+                world := entry.world
+                output := captured.output }
+            visit rest
+              { acc with terminatedRev := termination :: acc.terminatedRev }
+              (.terminated point code :: presentationRev)
+        | .stuck =>
+            let stuckExpressions :=
+              diagnose_stuck_state ge external callbacks.inlineAsm
+                entry.world entry.state
+            let stuck : AllStuckReport :=
+              { time := time
+                stateId := entry.id
+                state := entry.state
+                world := entry.world
+                output := captured.output
+                stuckExpressions := stuckExpressions }
+            finish acc (some stuck)
+              (.stuck point entry.state entry.world stuckExpressions :: presentationRev)
+        | .successors successors =>
+            let presentationRev :=
+              addSuccessorTracePresentationRev point successors presentationRev
+            let (acc, presentationRev) :=
+              addOcamlComparedSuccessorsEarly point entry.id successors acc presentationRev
+            visit rest acc presentationRev
+  visit frontier
+    { nextRev := []
+      transitionsRev := []
+      terminatedRev := []
+      stuckRev := []
+      callbackOutputsRev := []
+      outputRev := []
+      nextId := 1 }
+    initialPresentationRev
+
+/-- Bounded source-runtime `All` exploration with process-level early stop.
+
+    The first source-ordered undefined state ends the run immediately.  Its
+    own callback bytes are retained because `printf` precedes semantic failure
+    in `Interp.ml`; callbacks for all later states are neither evaluated nor
+    reported. -/
+def explore_all_fuel_ocaml_early (fuel : Nat) (ge : Csem.genv)
+    (callbacks : ExecutionCallbacks)
+    (initial : List FrontierState) : AllRuntimeReport :=
+  let rec loop : Nat → Nat → List FrontierState → AllRuntimeReport →
+      AllRuntimeReport
+    | 0, time, frontier, report =>
+        { report with
+          status := if frontier.isEmpty then .completed else .fuelExhausted
+          time := time
+          frontier := frontier }
+    | remaining + 1, time, frontier, report =>
+        if frontier.isEmpty then
+          { report with status := .completed, time := time, frontier := [] }
+        else
+          let advanced := advanceFrontierOcamlEarly time ge callbacks frontier
+          let report' : AllRuntimeReport :=
+            { status := if advanced.next.isEmpty then .completed else .fuelExhausted
+              time := time + 1
+              transitions := report.transitions ++ advanced.transitions
+              terminated := report.terminated ++ advanced.terminated
+              stuck := advanced.stuck
+              callbackOutputs := report.callbackOutputs ++ advanced.callbackOutputs
+              capturedOutput := report.capturedOutput ++ advanced.capturedOutput
+              presentation := report.presentation ++ advanced.presentation
+              frontier := advanced.next }
+          match advanced.stuck with
+          | some _ => { report' with status := .stuck, time := time, frontier := [] }
+          | none =>
+              if advanced.next.isEmpty then
+                report'
+              else
+                loop remaining (time + 1) advanced.next report'
+  loop fuel 0 initial
+    { status := if initial.isEmpty then .completed else .fuelExhausted
+      time := 0
+      transitions := []
+      terminated := []
+      stuck := none
+      callbackOutputs := []
+      capturedOutput := ""
+      presentation := []
+      frontier := initial }
+
 /-- Bounded `Mode.All` exploration using the concrete comparator ported from
     `Interp.ml`.
 
@@ -2331,6 +2711,19 @@ def prepareDetailed (prog : Csyntax.program) (generatedMainId : Ident) :
                       state := state
                       world := world worldGe worldMem }
 
+/-- Prepared execution context plus a source-ordered single-path report.  The
+    retained fixed-up program and global environment are the inputs needed by
+    the state renderer in the IO adapter. -/
+structure OrderedExecutionRun : Type where
+  initial : Initial
+  execution : OrderedExecutionReport
+
+/-- Prepared execution context plus an early-stopping source-runtime `All`
+    report. -/
+structure AllRuntimeRun : Type where
+  initial : Initial
+  execution : AllRuntimeReport
+
 /-- Bounded, non-exiting whole-program execution for `First` and `Random`
     modes.  `Config.trace` controls only eventual presentation in the OCaml
     driver, so the pure report deliberately retains every transition and
@@ -2346,6 +2739,20 @@ def execute_fuel (fuel : Nat) (config : Config) (callbacks : ExecutionCallbacks)
   | .ok initial =>
       .ok (explore_one_fuel fuel config.mode initial.ge callbacks
         initial.state initial.world)
+
+/-- Ordered-presentation variant of `execute_fuel`.  Existing callers can
+    continue using `execute_fuel`; the IO adapter uses this result to render
+    trace levels without re-executing callbacks or semantic steps. -/
+def execute_fuel_ordered (fuel : Nat) (config : Config)
+    (callbacks : ExecutionCallbacks) (prog : Csyntax.program)
+    (generatedMainId : Ident) : Except PreparationError OrderedExecutionRun :=
+  match prepareDetailed prog generatedMainId with
+  | .error error => .error error
+  | .ok initial =>
+      .ok
+        { initial := initial
+          execution := explore_one_fuel_ordered fuel config.mode initial.ge callbacks
+            initial.state initial.world }
 
 /-- Bounded, non-exiting whole-program execution of `Mode.All`.
 
@@ -2374,6 +2781,20 @@ def execute_all_fuel_ocaml (fuel : Nat) (callbacks : ExecutionCallbacks)
   | .ok initial =>
       .ok (explore_all_fuel_ocaml fuel initial.ge callbacks
         [{ id := 1, state := initial.state, world := initial.world }])
+
+/-- Process-level `Mode.All` runner for the IO adapter.  It uses the concrete
+    OCaml comparator, retains the fixed-up rendering context, and stops at the
+    first source-ordered undefined state. -/
+def execute_all_fuel_ocaml_early (fuel : Nat) (callbacks : ExecutionCallbacks)
+    (prog : Csyntax.program) (generatedMainId : Ident) :
+    Except PreparationError AllRuntimeRun :=
+  match prepareDetailed prog generatedMainId with
+  | .error error => .error error
+  | .ok initial =>
+      .ok
+        { initial := initial
+          execution := explore_all_fuel_ocaml_early fuel initial.ge callbacks
+            [{ id := 1, state := initial.state, world := initial.world }] }
 
 /-! ## Focused contracts -/
 
@@ -2572,5 +2993,68 @@ def execute_all_fuel_ocaml (fuel : Nat) (callbacks : ExecutionCallbacks)
       [] .Kstop Mem.empty
   let report := explore_one_fuel 1 .First ge callbacks state (world ge Mem.empty)
   report.capturedOutput == "printed before failure"
+#guard
+  let ge : Csem.genv :=
+    { genv_genv := Genv.empty_genv []
+      genv_cenv := PTree.empty Ctypes.composite }
+  let callbacks : ExecutionCallbacks :=
+    { external := fun _ _ _ _ _ _ => { output := "", result := none }
+      inlineAsm := do_inline_assembly
+      randomIndex := fun _ _ => 0 }
+  let state : Csem.state :=
+    .Returnstate (.Vint (I32.repr 7)) .Kstop Mem.empty
+  let ordered :=
+    explore_one_fuel_ordered 0 .First ge callbacks state (world ge Mem.empty)
+  match ordered.report.status, ordered.presentation with
+  | .terminated code,
+      [.state statePoint _ _, .terminated terminationPoint eventCode] =>
+      code == I32.repr 7 && eventCode == code &&
+        statePoint.time == 0 && statePoint.stateId.isNone &&
+        terminationPoint.time == 0 && terminationPoint.stateId.isNone
+  | _, _ => false
+#guard
+  let ge : Csem.genv :=
+    { genv_genv := Genv.empty_genv []
+      genv_cenv := PTree.empty Ctypes.composite }
+  let signature : Signature := ⟨[], .Xint, cc_default⟩
+  let callbacks : ExecutionCallbacks :=
+    { external := fun name _ _ _ _ _ => { output := name, result := none }
+      inlineAsm := do_inline_assembly
+      randomIndex := fun _ _ => 0 }
+  let stuckState (name : String) : Csem.state :=
+    .Callstate
+      (.External (.EF_external name signature) [] type_int32s cc_default)
+      [] .Kstop Mem.empty
+  let initialWorld := world ge Mem.empty
+  let report := explore_all_fuel_ocaml_early 1 ge callbacks
+    [{ id := 1, state := stuckState "first", world := initialWorld },
+     { id := 2, state := stuckState "after-stuck", world := initialWorld }]
+  match report.status, report.stuck, report.callbackOutputs, report.presentation with
+  | .stuck, some stuck, [callback],
+      [.state firstPoint _ _, .state secondPoint _ _,
+       .callback callbackPoint "first", .stuck stuckPoint _ _ _] =>
+      report.capturedOutput == "first" && report.transitions.isEmpty &&
+        report.frontier.isEmpty && stuck.stateId == 1 && callback.stateId == 1 &&
+        callback.output == "first" && firstPoint.stateId == some 1 &&
+        secondPoint.stateId == some 2 && callbackPoint.stateId == some 1 &&
+        stuckPoint.stateId == some 1
+  | _, _, _, _ => false
+private def builtinCaptureGuard (shortCircuit : Bool) : String :=
+  let environment : Csem.genv :=
+    { genv_genv := Genv.empty_genv []
+      genv_cenv := PTree.empty Ctypes.composite }
+  let signature : Signature := ⟨[], .Xint, cc_default⟩
+  let call (name : String) : Csyntax.expr :=
+    .Ebuiltin (.EF_external name signature) [] .Enil type_int32s
+  let expression := if shortCircuit then
+      Csyntax.expr.Eseqand (.Eval (.Vint I32.zero) type_int32s) (call "skipped") type_int32s
+    else Csyntax.expr.Ebinop .Oadd (call "first") (call "second") type_int32s
+  expressionCallbackOutput environment
+    (fun name _ _ _ _ _ => { output := name, result := none })
+    (world environment Mem.empty) Mem.empty (diagnosticExprFuel expression) .RV expression
+
+#guard builtinCaptureGuard false == "firstsecond"
+#guard builtinCaptureGuard true == ""
+
 end Interp
 end LCC

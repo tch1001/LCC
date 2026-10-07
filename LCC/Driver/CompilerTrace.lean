@@ -282,7 +282,7 @@ structure RenderConfig : Type where
   atom : Ident → String
   temp : Ident → String
   atomIsStatic : Ident → Bool
-  clightLiteral : PrintCsyntax.LiteralKind
+  clightLiteral : Ident → PrintCsyntax.LiteralKind := fun _ => .No_literal
   clightVersion : PrintClight.ClightVersion
   destinations : Destinations
 
@@ -356,6 +356,47 @@ private def allDumpFlags : Clflags :=
 
 #guard rtlDestination (some "demo.rtl") 8 = some "demo.rtl.8"
 #guard successfulHookOrder.length = 13
+
+private def ordinaryLiteralGuardId : Ident := Pos.ofNat 1
+private def stringLiteralGuardId : Ident := Pos.ofNat 2
+
+private def literalGuardVar : Globvar Ctypes.type :=
+  { gvar_info := .Tarray (.Tint .I8 .Unsigned Ctypes.noattr) 2 Ctypes.noattr
+    gvar_init := [.Init_int8 (I32.repr 65), .Init_int8 I32.zero]
+    gvar_readonly := true
+    gvar_volatile := false }
+
+private def mixedLiteralGuardProgram : Res Clight.program :=
+  Ctypes.make_program (F := Clight.function) []
+    [ (ordinaryLiteralGuardId, .Gvar literalGuardVar)
+    , (stringLiteralGuardId, .Gvar literalGuardVar) ]
+    [] ordinaryLiteralGuardId
+
+private def mixedLiteralGuardConfig : RenderConfig :=
+  { atom := fun id =>
+      if id == ordinaryLiteralGuardId then "ordinary" else "stringlit"
+    temp := numericAtom
+    atomIsStatic := fun _ => false
+    clightLiteral := fun id =>
+      if id == stringLiteralGuardId then .String_literal else .No_literal
+    clightVersion := .Clight1
+    destinations :=
+      { clight := some "mixed.light.c"
+        cminor := none
+        rtl := none
+        ltl := none
+        mach := none } }
+
+#guard match mixedLiteralGuardProgram with
+  | .error _ => false
+  | .ok program =>
+      match renderEvent mixedLiteralGuardConfig (.clight program) with
+      | none => false
+      | some result =>
+          result.filename == "mixed.light.c" &&
+          result.contents ==
+            "unsigned char const ordinary[2] = {65, 0};\n" ++
+            "unsigned char const stringlit[2] = \"A\\000\";\n"
 
 end CompilerTrace
 end LCC

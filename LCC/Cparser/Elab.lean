@@ -80,6 +80,10 @@ structure ElabState : Type where
       appends its declaration effects. -/
   debugState : LCC.Debug.DebugInformation.State :=
     LCC.Debug.DebugInformation.initial_state
+  /-- Ordered callbacks emitted by the cleanup pass that produced the current
+      elaborated program.  The order is exactly `Cleanup.programWithEvents`'s
+      traversal order so later frontend stages can replay the real removals. -/
+  cleanupRemovalEvents : List Cleanup.RemovalEvent := []
   /-- OCaml `top_declarations`: buffering of the result (reversed). -/
   top_declarations : List globdecl := []
   /-- OCaml `top_environment`: records the top declarations of functions
@@ -260,14 +264,23 @@ private def insertLocalDebugDeclaration (declaration : decl) (loc : location) :
 /-- OCaml `reset ()`. -/
 def reset : ElabM Unit :=
   modifyThe ElabState fun s =>
-    { s with top_declarations := [], top_environment := Env.empty, global_defines := {} }
+    { s with
+      cleanupRemovalEvents := []
+      top_declarations := []
+      top_environment := Env.empty
+      global_defines := {} }
 
 /-- OCaml `elaborated_program ()`: take the buffered declarations,
-    reverse them and eliminate unreferenced declarations. -/
+    reverse them, eliminate unreferenced declarations, and retain the exact
+    ordered debug-removal callbacks for the frontend handoff. -/
 def elaborated_program : ElabM program := do
   let p := (← getThe ElabState).top_declarations
-  modifyThe ElabState fun s => { s with top_declarations := [] }
-  return Cleanup.program p
+  let result := Cleanup.programWithEvents p
+  modifyThe ElabState fun s =>
+    { s with
+      cleanupRemovalEvents := result.removalEvents
+      top_declarations := [] }
+  return result.cleanedProgram
 
 /-- OCaml `mmap`: monadic map for functions `env -> 'a -> 'b * env`. -/
 def mmap (f : Env.t → α → ElabM (β × Env.t)) (env : Env.t) :
@@ -4109,6 +4122,67 @@ private def debugCallbackCounts (enabled : Bool) : Option (Nat × Nat × Nat) :=
 
 -- The default `-g0`-compatible mode leaves the same seeded scope untouched.
 #guard debugCallbackCounts false == some (0, 1, 2)
+
+private def cleanupGuardIdent (name : String) (stamp : Nat) : ident :=
+  { name, stamp }
+
+private def cleanupGuardDeclaration (sto : C.storage) (id : ident) : globdecl :=
+  { gdesc := .Gdecl (.mk sto id (.TInt .IInt []) none)
+    gloc := ("elab-cleanup.c", Int.ofNat id.stamp) }
+
+private def cleanupGuardFunction (id : ident) : globdecl :=
+  { gdesc := .Gfundef
+      { fd_storage := .Storage_static
+        fd_inline := false
+        fd_name := id
+        fd_attrib := []
+        fd_ret := .TInt .IInt []
+        fd_params := []
+        fd_vararg := false
+        fd_locals := []
+        fd_body := .mk .Sskip ("elab-cleanup.c", Int.ofNat id.stamp) }
+    gloc := ("elab-cleanup.c", Int.ofNat id.stamp) }
+
+private def cleanupGuardRemovedDeclId := cleanupGuardIdent "removed_decl" 8101
+private def cleanupGuardKeptDeclId := cleanupGuardIdent "kept_decl" 8102
+private def cleanupGuardRemovedFunctionId := cleanupGuardIdent "removed_function" 8103
+
+private def cleanupGuardBuffer : List globdecl :=
+  [cleanupGuardFunction cleanupGuardRemovedFunctionId,
+    cleanupGuardDeclaration .Storage_default cleanupGuardKeptDeclId,
+    cleanupGuardDeclaration .Storage_static cleanupGuardRemovedDeclId]
+
+private def cleanupGuardResult :
+    Option (program × List Cleanup.RemovalEvent × Bool) :=
+  let staleEvent : Cleanup.RemovalEvent :=
+    .globalDeclaration (cleanupGuardIdent "stale" 8199)
+  match Diagnostics.Diag.run
+      (StateT.run elaborated_program
+        { cleanupRemovalEvents := [staleEvent]
+          top_declarations := cleanupGuardBuffer }) with
+  | .error _ => none
+  | .ok ((cleanedProgram, state), _) =>
+      some (cleanedProgram, state.cleanupRemovalEvents,
+        state.top_declarations.isEmpty)
+
+-- The legacy program projection is unchanged, while stale events are replaced
+-- by Cleanup's real declaration/function callback order and the buffer clears.
+#guard cleanupGuardResult == some
+  (Cleanup.program cleanupGuardBuffer,
+    [.functionDefinition cleanupGuardRemovedFunctionId,
+      .globalDeclaration cleanupGuardRemovedDeclId],
+    true)
+
+private def cleanupResetGuard : Bool :=
+  match Diagnostics.Diag.run
+      (StateT.run reset
+        { cleanupRemovalEvents :=
+            [.globalDeclaration cleanupGuardRemovedDeclId] }) with
+  | .error _ => false
+  | .ok ((_, state), _) => state.cleanupRemovalEvents.isEmpty
+
+-- Reusing an elaborator state for a new file cannot leak prior removals.
+#guard cleanupResetGuard
 
 
 

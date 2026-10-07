@@ -69,16 +69,16 @@ private def getBoolConfig (table : Readconfig.Table) (key : String) : Except Err
   | value => badConfig key [value]
 
 private def isAbsolute (path : String) : Bool :=
-  path.startsWith "/" || path.startsWith "\\"
+  path.startsWith "/"
 
 /-- The POSIX path resolution needed by CompCert's generated `.ini` files. -/
 def absolutePath (base path : String) : String :=
-  if isAbsolute path || base.isEmpty || base == "." then path
+  if isAbsolute path || base.isEmpty then path
   else if base.endsWith "/" then base ++ path
   else base ++ "/" ++ path
 
 private def hasDirectory (path : String) : Bool :=
-  path.any (fun c => c == '/' || c == '\\')
+  path.any (fun c => c == '/')
 
 private def toolAbsolutePath (iniDir : String) (tools : List String) : List String :=
   match tools with
@@ -108,7 +108,7 @@ private def parseResponseStyle (table : Readconfig.Table) : Except Error respons
   | value => badConfig "response_file_style" [value]
 
 private def isPathSeparator (c : Char) : Bool :=
-  c == '/' || c == '\\'
+  c == '/'
 
 private def trimTrailingSeparators (chars : List Char) : List Char :=
   chars.reverse.dropWhile isPathSeparator |>.reverse
@@ -155,7 +155,7 @@ def configCandidates (argv : Array String) (envConfig : Option String)
           let iniName := match search_argv "-target" argv with
             | some target => target ++ ".ini"
             | none => "compcert.ini"
-          let shareDir := absolutePath (directoryOf exeDir) "share"
+          let shareDir := absolutePath (absolutePath exeDir "..") "share"
           [ absolutePath exeDir iniName
           , absolutePath shareDir iniName
           , absolutePath (absolutePath shareDir "compcert") iniName ]
@@ -196,6 +196,27 @@ def defaultConfig : Config :=
     gnuToolchain := true
     elfTarget := true }
 
+/-- Reject configurations incompatible with this build's fixed C/Asm target. -/
+def validateTarget (config : Config) : Except String Unit :=
+  if config.arch == "x86" && config.model == "64" && config.abi == "standard" &&
+      config.system == "linux" && !config.isBigEndian then
+    .ok ()
+  else
+    .error "this build supports only little-endian x86-64 Linux with the standard ABI"
+
+#guard match validateTarget defaultConfig with
+  | .ok () => true
+  | .error _ => false
+#guard match validateTarget { defaultConfig with arch := "arm" } with
+  | .error _ => true
+  | .ok () => false
+#guard match validateTarget { defaultConfig with model := "32" } with
+  | .error _ => true
+  | .ok () => false
+#guard match validateTarget { defaultConfig with isBigEndian := true } with
+  | .error _ => true
+  | .ok () => false
+
 /-! ## Pure configuration construction -/
 
 /-- Convert a parsed `.ini` table into the driver configuration. -/
@@ -220,14 +241,14 @@ def fromTable (iniFileName iniDir : String) (table : Readconfig.Table) :
   let system ← getConfigString table "system"
   let hasRuntimeLib ← getBoolConfig table "has_runtime_lib"
   let hasStandardHeaders ← getBoolConfig table "has_standard_headers"
-  let asmSupportsCfi ← getBoolConfig table "asm_supports_cfi"
-  let picSupported ← getBoolConfig table "pic_supported"
-  let responseFileStyle ← parseResponseStyle table
   let stdlibPath ←
     if hasRuntimeLib then
       absolutePath iniDir <$> getConfigString table "stdlib_path"
     else
       pure ""
+  let asmSupportsCfi ← getBoolConfig table "asm_supports_cfi"
+  let picSupported ← getBoolConfig table "pic_supported"
+  let responseFileStyle ← parseResponseStyle table
   pure
     { iniFileName
       iniDir
@@ -278,6 +299,33 @@ def elf_target : Bool := defaultConfig.elfTarget
 #guard directoryOf "/tmp/compcert.ini" = "/tmp"
 #guard directoryOf "compcert.ini" = "."
 #guard directoryOf "/tmp/" = "/"
+#guard absolutePath "." "tool" = "./tool"
+#guard absolutePath "/cfg" "\\tool" = "/cfg/\\tool"
+#guard
+  configCandidates #["ccomp"] none "." "/opt/cc/bin" ==
+    [ "/opt/cc/bin/compcert.ini"
+    , "/opt/cc/bin/../share/compcert.ini"
+    , "/opt/cc/bin/../share/compcert/compcert.ini" ]
+
+-- `stdlib_path` is initialized before the assembler capability flags in OCaml.
+#guard
+  match fromTable "compcert.ini" "." {
+      bindings :=
+        [ ("prepro", ["cc"])
+        , ("asm", ["as"])
+        , ("linker", ["ld"])
+        , ("arch", ["x86"])
+        , ("model", ["64"])
+        , ("abi", ["standard"])
+        , ("endianness", ["little"])
+        , ("system", ["linux"])
+        , ("has_runtime_lib", ["true"])
+        , ("has_standard_headers", ["true"])
+        , ("asm_supports_cfi", ["invalid"])
+        , ("pic_supported", ["true"])
+        , ("response_file_style", ["gnu"]) ] } with
+  | .error error => error.detail == "configuration option `stdlib_path` is not set"
+  | .ok _ => false
 
 -- Top-level OCaml bindings fail in source order: `pic_supported` is read
 -- before `response_file_style`.

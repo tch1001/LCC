@@ -89,6 +89,13 @@ def Error.message : Error → String
   | .cycle filename => "cycle in response files: " ++ filename
   | .io filename message => "cannot read response file " ++ filename ++ ": " ++ message
 
+/- OCaml `Str` makes `.` stop at a newline and lets `$` match immediately
+   before one.  Thus `@foo\nignored`, although unusual, names `foo`. -/
+private def responseFilename? (argument : String) : Option String :=
+  match argument.toList with
+  | '@' :: filename => some (String.ofList (filename.takeWhile (fun c => c != '\n')))
+  | _ => none
+
 private def expandAll (arguments : List String) : IO (Except Error (List String)) := do
   /- Each pending argument carries the response-file path that led to it.
      Keeping that path with the work item preserves CompCert's per-branch
@@ -102,8 +109,8 @@ private def expandAll (arguments : List String) : IO (Except Error (List String)
     | [] => pure ()
     | (seen, argument) :: rest =>
         pending := rest
-        if argument.startsWith "@" then
-          let filename := (argument.drop 1).toString
+        match responseFilename? argument with
+        | some filename =>
           if seen.contains filename then
             failure := some (.cycle filename)
           else
@@ -114,7 +121,7 @@ private def expandAll (arguments : List String) : IO (Except Error (List String)
               pending := nested ++ pending
             catch error =>
               failure := some (.io filename (toString error))
-        else
+        | none =>
           output := argument :: output
   match failure with
   | some error => pure (.error error)
@@ -137,6 +144,9 @@ private def needsGnuEscape (c : Char) : Bool :=
   c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\\' ||
     c == '\'' || c == '"'
 
+private def needsDiabQuote (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"'
+
 /-- Quote an argument using GNU `writeargv` conventions. -/
 def gnu_quote (argument : String) : String :=
   argument.toList.foldl (fun output c =>
@@ -145,10 +155,16 @@ def gnu_quote (argument : String) : String :=
 
 /-- Quote an argument using Diab response-file conventions. -/
 def diab_quote (argument : String) : String :=
-  if argument.any (fun c => isWhitespace c || c == '"') then
+  if argument.any needsDiabQuote then
     "\"" ++ argument.toList.foldl (fun output c =>
       output ++ if c == '"' then "\\\"" else String.singleton c) "" ++ "\""
   else
     argument
+
+#guard parseGNU "\"@nested\nignored\" tail" = ["@nested\nignored", "tail"]
+#guard responseFilename? "@nested\nignored" = some "nested"
+#guard
+  let argument := String.ofList ['a', Char.ofNat 12, 'b']
+  diab_quote argument == argument
 
 end LCC.Responsefile

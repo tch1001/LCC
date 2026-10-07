@@ -102,7 +102,7 @@ def backendSelftest (directory : String) : IO UInt32 := do
 
 def reportError (message : String) : IO UInt32 := do
   IO.eprintln s!"lcc: error: {message}"
-  pure 1
+  pure 2
 
 def runDriver (argv : List String) : IO UInt32 := do
   try
@@ -111,6 +111,9 @@ def runDriver (argv : List String) : IO UInt32 := do
       | .ok arguments => pure arguments
       | .error error => throw (IO.userError error.message)
     let config ← loadConfiguration arguments
+    match Configuration.validateTarget config with
+    | .ok () => pure ()
+    | .error message => throw (IO.userError message)
     match Driver.parse (commandLine arguments) config (initialDriverState config) with
     | .error error => reportError error.message
     | .ok state =>
@@ -122,11 +125,15 @@ def runDriver (argv : List String) : IO UInt32 := do
           IO.print (CommonOptions.version_string toolName)
           return 0
       | none =>
+      for message in state.common.diagnostics.messages do
+        IO.eprintln (message.render state.common.diagnostics.diagnostics_format)
+      if state.common.diagnostics.num_errors > 0 then return 2
+      let state := { state with common := { state.common with
+        diagnostics := { state.common.diagnostics with messages := #[] } } }
       match Driver.compilation_plan state with
       | .error error => reportError error.message
       | .ok plan =>
           Pipeline.runPlan state plan config Pipeline.defaultFrontEnd arguments
-          pure 0
   catch error =>
     if toString error == Pipeline.frontEndErrorMessage then pure 2
     else reportError (toString error)

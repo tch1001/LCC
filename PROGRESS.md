@@ -2,6 +2,29 @@
 
 ### Wave 133 (2026-10-07, in progress)
 
+Integration checkpoint: all 25 Sol workers have finished and the managed
+workers are closed. `lake build LCC lcc clightgen` passes 2,133 jobs. The
+fresh interpreter CLI, debug-info, export, driver, pipeline and harness smoke
+suites pass. Export output is actually checked by installed Rocq/Coq 9.1.1.
+Debug smoke now finds a C-level function DIE, not only assembler line info.
+The new 72-case differential corpus is running; no final corpus claim yet.
+
+The executable now runs explicitly bounded First/Random/All interpreter modes
+with ordered callback output and typed early process exits. `-trace` level 2
+is explicitly rejected, not silently approximated. Parent fixed builtin
+expression callback capture exposed by the printf CLI regression. `-timings`
+now uses per-pass CPU clocks; `LCC_PROFILE_PASSES=1` adds flushed diagnostic
+boundaries. Profiling narrows the VM timeout to the allocation oracle for
+function atom `$71`, before that function's verified validator starts.
+
+The debug collector now reaches debug-aware expansion and GNU DWARF emission.
+Parent added the concrete target factory, builtin typedef dependencies, and
+actual first-use `.file` numbering captured before printer cleanup. The
+standalone audit notes retain their earlier snapshots, with parent updates at
+the top. Dynamic target configuration is rejected unless it matches this
+fixed x86-64 Linux/standard-ABI build. Ordinary lcc errors now return 2 and
+command-line diagnostics are emitted/checked before executing the plan.
+
 User requested 25 parallel GPT-5.6 Sol workers. Twenty managed Sol workers
 and five standalone `codex exec --model gpt-5.6-sol` audit/validation workers
 are running; the managed agent cap remains twenty. No Astra workers were

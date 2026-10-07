@@ -176,6 +176,7 @@ structure DebugMetadata : Type where
   symbols : List Ident := []
   functions : List FunctionAddress := []
   labels : List LabelAddress := []
+  fileNumbers : List (String × Nat) := []
 
 private abbrev TracePM := StateM (PState × DebugMetadata)
 
@@ -323,26 +324,38 @@ def print_program_with (debugHook : Option DebugHook) (p : Asm.program) : PM Uni
 /-! Run the complete printer while collecting the debugger events emitted by
 the OCaml implementation.  The optional hook is still run after the assembly
 body, exactly where `PrintAsm.print_program` emits DWARF. -/
-private def print_program_with_metadata (debugHook : Option DebugHook) (p : Asm.program) :
+private def print_program_with_metadata (files : List String)
+    (debugHook : Option DebugHook) (p : Asm.program) :
     TracePM Unit := do
   liftPM reset_filenames
   liftPM (TargetPrinter.configured_comment >>= print_version_and_options)
   liftPM TargetPrinter.print_prologue
   for entry in p.prog_defs do trace_globdef entry
-  liftPM TargetPrinter.print_epilogue
+  liftPM TargetPrinter.print_epilogue_core
+  if (← liftPM getCfg).option_g then
+    liftPM (print_gnu_files files)
+    liftPM (TargetPrinter.«section» .Section_text)
   liftPM print_ais_annotations
   liftPM print_nonexec_stack_note
   if (← liftPM getCfg).option_g then
     match debugHook with
     | some hook => liftPM hook
     | none => pure ()
+  modify fun state => (state.1, { state.2 with fileNumbers := state.1.filename_info })
   liftPM close_filenames
 
 /-! Pure adapter returning both assembly text and the metadata needed by an
 explicit debug-information collector. -/
 def renderProgramWithMetadata (cfg : PrintAsmaux.Config := {})
     (debugHook : Option DebugHook) (p : Asm.program) : String × DebugMetadata :=
-  let (_, state) := print_program_with_metadata debugHook p ({ cfg := cfg }, {})
+  let (_, state) := print_program_with_metadata [] debugHook p ({ cfg := cfg }, {})
+  (state.1.buf, state.2)
+
+/-- Retain the actual first-use `.file` table before printer cleanup. -/
+def renderProgramWithFilesAndMetadata (cfg : PrintAsmaux.Config)
+    (files : List String) (debugHook : Option DebugHook) (program : Asm.program) :
+    String × DebugMetadata :=
+  let (_, state) := print_program_with_metadata files debugHook program ({ cfg }, {})
   (state.1.buf, state.2)
 
 private def metadataSmokeProgram : Asm.program :=
@@ -356,6 +369,13 @@ private def metadataSmokeProgram : Asm.program :=
   [Pos.xH]
 #guard (renderProgramWithMetadata { option_g := true } none metadataSmokeProgram).2.functions.length = 1
 #guard (renderProgramWithMetadata { option_g := true } none metadataSmokeProgram).2.labels.length = 1
+
+#guard
+  let metadata := (renderProgramWithFilesAndMetadata
+    { option_g := true, atom_location := fun _ => some ("z.c", 3) }
+    ["a.h", "z.c"] none metadataSmokeProgram).2
+  (metadata.fileNumbers.find? (fun entry => entry.1 == "z.c")).map Prod.snd == some 1 &&
+    (metadata.fileNumbers.find? (fun entry => entry.1 == "a.h")).map Prod.snd == some 2
 
 /-- Source-compatible pure printer entry point without a debug hook. -/
 def print_program (p : Asm.program) : PM Unit :=

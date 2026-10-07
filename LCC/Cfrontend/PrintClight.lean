@@ -24,7 +24,7 @@ structure PrintConfig where
   atom : Ident → String
   temp : Ident → String := fun id => "$" ++ toString id.toNat
   atom_is_static : Ident → Bool := fun _ => false
-  atom_literal : PrintCsyntax.LiteralKind := .No_literal
+  atom_literal : Ident → PrintCsyntax.LiteralKind := fun _ => .No_literal
 
 private def quote (s : String) : String := "\"" ++ s ++ "\""
 
@@ -295,7 +295,7 @@ private def printGlobvar (cfg : PrintConfig) (id : Ident) (v : Globvar Ctypes.ty
   | [] => "extern " ++ PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ ";"
   | [.Init_space _] => PrintCsyntax.name_cdecl cfg.atom name v.gvar_info ++ ";"
   | xs =>
-      let rhs := match cfg.atom_literal with
+      let rhs := match cfg.atom_literal id with
         | .String_literal =>
             match PrintCsyntax.string_of_init xs with
             | some text => quote text
@@ -361,6 +361,34 @@ def print_if_2 (destination : Option String) (prog : Clight.program) :
     Option (String × String) :=
   destination.map (fun file =>
     (file, print_program (fun id => "$" ++ toString id.toNat) .Clight2 prog))
+
+/-! Focused guards for per-global literal classification. -/
+
+private def ordinaryLiteralGuardId : Ident := Pos.ofNat 1
+private def stringLiteralGuardId : Ident := Pos.ofNat 2
+
+private def literalGuardVar : Globvar Ctypes.type :=
+  { gvar_info := .Tarray (.Tint .I8 .Unsigned noattr) 2 noattr
+    gvar_init := [.Init_int8 (I32.repr 65), .Init_int8 I32.zero]
+    gvar_readonly := true
+    gvar_volatile := false }
+
+private def literalGuardConfig : PrintConfig :=
+  { atom := fun id =>
+      if id == ordinaryLiteralGuardId then "ordinary" else "stringlit"
+    atom_literal := fun id =>
+      if id == stringLiteralGuardId then .String_literal else .No_literal }
+
+#guard printGlobvar literalGuardConfig ordinaryLiteralGuardId literalGuardVar =
+  "unsigned char const ordinary[2] = {65, 0};"
+
+#guard printGlobvar literalGuardConfig stringLiteralGuardId literalGuardVar =
+  "unsigned char const stringlit[2] = \"A\\000\";"
+
+#guard printGlobvar
+    { atom := fun _ => "default_literal_mode" }
+    stringLiteralGuardId literalGuardVar =
+  "unsigned char const default_literal_mode[2] = {65, 0};"
 
 end PrintClight
 end LCC
