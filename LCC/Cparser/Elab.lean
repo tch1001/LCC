@@ -1646,26 +1646,42 @@ def elab_type (ee : ExprElab) (l : loc) (env : Env.t) (spec : List spec_elem)
 
 /-- OCaml `init_char_array_string opt_size s`. -/
 def init_char_array_string (opt_size : Option Int) (s : String) : init :=
-  let cs := s.toList
-  let len : Int := Int.ofNat cs.length
+  let chars := s.toList.toArray
+  let len : Int := Int.ofNat chars.size
   let size := match opt_size with
     | some sz => sz
     | none => len + 1  -- include final 0 character
   let n : Nat := if size < 0 then 0 else size.toNat
   .Init_array ((List.range n).map fun i =>
-    let c : Int := if Int.ofNat i < len then Int.ofNat (cs[i]!).toNat else 0
+    let c : Int := if Int.ofNat i < len then Int.ofNat (chars[i]!).toNat else 0
     .Init_single (intconst c .IInt))
 
 /-- OCaml `init_int_array_wstring opt_size s`. -/
 def init_int_array_wstring (opt_size : Option Int) (s : List Int) : init :=
-  let len : Int := Int.ofNat s.length
+  let chars := s.toArray
+  let len : Int := Int.ofNat chars.size
   let size := match opt_size with
     | some sz => sz
     | none => len + 1  -- include final 0 character
   let n : Nat := if size < 0 then 0 else size.toNat
   .Init_array ((List.range n).map fun i =>
-    let c : Int := if Int.ofNat i < len then s[i]! else 0
+    let c : Int := if Int.ofNat i < len then chars[i]! else 0
     .Init_single (intconst c .IInt))
+
+#guard init_char_array_string none "AB" ==
+  .Init_array ([65, 66, 0].map (fun value => .Init_single (intconst value .IInt)))
+#guard init_char_array_string (some 1) "AB" ==
+  .Init_array [.Init_single (intconst 65 .IInt)]
+#guard init_char_array_string (some 4) "AB" ==
+  .Init_array ([65, 66, 0, 0].map (fun value => .Init_single (intconst value .IInt)))
+#guard init_char_array_string (some (-1)) "AB" == .Init_array []
+#guard init_int_array_wstring none [65, 8364] ==
+  .Init_array ([65, 8364, 0].map (fun value => .Init_single (intconst value .IInt)))
+#guard init_int_array_wstring (some 1) [65, 8364] ==
+  .Init_array [.Init_single (intconst 65 .IInt)]
+#guard init_int_array_wstring (some 4) [65, 8364] ==
+  .Init_array ([65, 8364, 0, 0].map (fun value => .Init_single (intconst value .IInt)))
+#guard init_int_array_wstring (some (-1)) [65, 8364] == .Init_array []
 
 /-- OCaml `check_init_type loc env a ty`. -/
 def check_init_type (l : loc) (env : Env.t) (a : exp) (ty : typ) : ElabM Unit := do

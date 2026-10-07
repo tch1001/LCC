@@ -6,6 +6,26 @@ Status: in progress; production readiness is not established.
 
 ## Integrated candidate 2
 
+### Later focused fixes, not yet a release candidate
+
+The next integration root build passes 2,135 jobs (`full-build3.log`). Both
+large-input quadratic paths are fixed: the 256 KiB array and pointer literal
+compile/run with exact byte checks in 2.45/2.35 seconds. Loaded PIC settings
+and help coverage pass custom-configuration regressions. Diagnostics color
+passes real PTY and redirected-stderr tests, including explicit disabling.
+Debug scope traversal uses a structural bound and missing ranges follow the
+upstream empty-range behavior; the complete debug corpus is now 84/84, with
+readelf accepting all objects and focused GDB checks passing.
+
+Export canonical replay fixes and a complete upstream regression runner are
+still in progress. The nineteen-worker pool reuses the original Corpus and
+ProofAudit workers for expanded regression and independent readiness review;
+no additional unique workers or alternate models are introduced. Final
+clean-source gate validation has not yet run. Later focused receipts do not
+retroactively change the immutable candidate2 hashes or historical failures.
+
+### Candidate 2 baseline receipt
+
 The source-aligned full build passes **2,135 jobs**. The five principal
 theorem queries in `tests/ProofBoundary.lean` report exactly
 `[propext, Classical.choice, Quot.sound]`. No proof escapes were introduced.
@@ -19,12 +39,11 @@ clightgen  3b4f219afd0c0684f1e4a5a8db8c7b7d3f164c11b70a0f73fe7fae2653a3205d
 ```
 
 The complete **84-case** corpus now matches upstream stdout and exit status,
-including `48_vm`. There are 46 byte-identical assemblies, 34 further
-whitespace/register/order classifications, and four residual string-label
-differences. The ordinary harness still exits nonzero until those four
-classifications are integrated. Independent constrained string-block review
-passes for all four, preserving instruction order and checking object text;
-it does not treat arbitrary instruction reordering as equivalence.
+including `48_vm`. There are 46 byte-identical assemblies and 38 constrained
+string-label differences. The full harness is now green. Independent
+string-block review passes for the four previously unexplained cases,
+preserving instruction order and checking object text. Whole-file sorting
+is removed: arbitrary instruction reordering is not accepted as equivalence.
 
 All **12 additional pinned upstream regressions/benchmarks** pass against
 both CompCert and their checked-in expected stdout. The upstream test revision
@@ -33,14 +52,32 @@ is `3cee71da48df9585167d151076371ef3835bb82c`, cloned under
 submodule is uninitialized. The first attempt without `UPSTREAM_TEST_DIR`
 failed closed; the subsequent complete run used that explicit path.
 
-Twelve of thirteen focused candidate suites pass: allocator tracing and
+All thirteen focused candidate suites pass: allocator tracing and
 reservations, timings, interpreter, driver, pipeline, debug, export, lexer,
-parser errors, diagnostics, negative C, and installation. Printer-smoke
-currently exits nonzero and is being investigated; it is not waived.
+parser errors, diagnostics, negative C, installation, and printers. The printer
+smoke failure was an invalid namespace in the test probe; correcting the
+probe makes both exact output and actual C syntax checks pass.
 The expanded GNU debug check actually stops GDB at a source line and reads
 the expected named parameter and optimized nested locals. Four export modes
 pass real Coq typechecking. Installation tests exercise relocation,
 reproducible archives, conflicts and safe uninstall.
+
+Broader follow-up coverage finds real remaining blockers: the full `-g`
+corpus passes 81/84, with local-scope traversal/range failures in queens,
+mandelbrot and sorts; default canonical clightgen replay rejects several
+representative inputs; loaded `pic_supported=false` is ignored; and a
+256 KiB string literal reveals quadratic assembly rendering. These fixes
+are in progress, not waived. The diagnostics color gap and final clean
+engineering gate run remain pending too.
+
+The deterministic generated-C suite compares 48 functions across two
+translation units against GCC, CompCert and a Python semantic oracle.
+Mixed-object tests pass scalar/variadic GCC interoperability and aggregate
+LCC/CompCert interoperability. GCC aggregate interoperability under
+`-fstruct-passing` fails in upstream CompCert too; retained diagnostic cases
+make this inherited ABI boundary explicit, not a claimed supported feature.
+The standalone driver deliberately rejects non-UTF-8 input with status 2;
+upstream byte-preserving acceptance is not claimed.
 
 ### Allocator root cause and measured fix
 

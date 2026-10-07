@@ -10,8 +10,8 @@
     of that lives in a pure `DiagState`, and reporting functions run in the
     `Diag` monad (`StateT DiagState (Except Abort)`).  Messages are
     accumulated (in emission order) in `DiagState.messages` instead of being
-    printed; `Message.render` produces the exact text OCaml would print
-    (default location format, no colours).
+    printed; `Message.render` produces the exact uncoloured text OCaml would
+    print, while `Message.renderColor` reproduces its ANSI styling.
   - OCaml's `exception Abort` becomes the exception type of the monad.  It
     carries the `DiagState` at the time of the abort (so the messages
     emitted so far, including the fatal one, survive the `throw`).
@@ -184,10 +184,8 @@ def no_loc : location := ("", -1)
     whole (line `-10`, printed without a line number). -/
 def file_loc (file : String) : location := (file, -10)
 
-/-- OCaml `Diagnostics.pp_loc`: render a location prefix.  Returns
-    `"file:line: "` (line omitted for `file_loc`), or `"ccomp: "` for an
-    unknown location. -/
-def pp_loc (fmt : loc_format := .Default) : location → String
+/-- The text of OCaml `Diagnostics.pp_loc`, excluding its trailing space. -/
+private def loc_text (fmt : loc_format) : location → String
   | (filename, lineno) =>
     let lineno :=
       if lineno == -10 then "" else
@@ -196,9 +194,20 @@ def pp_loc (fmt : loc_format := .Default) : location → String
       | .MSVC => s!"({lineno})"
       | .Vi => s!" +{lineno}"
     if filename != "" && filename != "cabs loc unknown" then
-      s!"{filename}{lineno}: "
+      s!"{filename}{lineno}:"
     else
-      "ccomp: "
+      "ccomp:"
+
+/-- OCaml `Diagnostics.pp_loc`: render a location prefix.  Returns
+    `"file:line: "` (line omitted for `file_loc`), or `"ccomp: "` for an
+    unknown location. -/
+def pp_loc (fmt : loc_format := .Default) (loc : location) : String :=
+  loc_text fmt loc ++ " "
+
+private def ansiBold : String := "\x1b[1m"
+private def ansiRed : String := "\x1b[31;1m"
+private def ansiMagenta : String := "\x1b[35;1m"
+private def ansiReset : String := "\x1b[0m"
 
 /-- Render a message the way OCaml's `error`/`warning`/`fatal_error`
     print it (without colour codes). -/
@@ -212,6 +221,29 @@ def Message.render (m : Message) (fmt : loc_format := .Default) : String :=
       | none => ""
       | some s => s!" [{s}]"
     s!"{pp_loc fmt m.loc}{head}{m.text}{key}"
+
+/-- Render with the same ANSI SGR boundaries as OCaml `Diagnostics`: the
+    location is bold, errors are bright red, warnings are bright magenta, and
+    the diagnostic text plus warning key are bold. Raw messages remain
+    byte-for-byte unchanged. -/
+def Message.renderColor (m : Message) (fmt : loc_format := .Default) : String :=
+  if m.raw then m.text
+  else
+    let (severityColor, head) := match m.kind with
+      | .WarningMsg => (ansiMagenta, "warning:")
+      | .ErrorMsg | .FatalErrorMsg | .SuppressedMsg => (ansiRed, "error:")
+    let key := match m.key with
+      | none => ""
+      | some s => s!" [{s}]"
+    s!"{ansiBold}{loc_text fmt m.loc}{ansiReset} " ++
+      s!"{severityColor}{head}{ansiReset} {ansiBold}{m.text}{key}{ansiReset}"
+
+/-- Upstream's initial colour capability test, factored as a pure predicate
+    so runtime initialization can stay in the IO-owning driver layer. -/
+def terminalSupportsColor (stderrIsTty : Bool) (term : Option String) : Bool :=
+  stderrIsTty && match term with
+    | some value => !value.isEmpty && value != "dumb"
+    | none => false
 
 /-! ## State -/
 
@@ -230,6 +262,9 @@ structure DiagState : Type where
   diagnostics_show_option : Bool := true
   /-- OCaml `diagnostics_format`. -/
   diagnostics_format : loc_format := .Default
+  /-- OCaml `color_diagnostics`, initialized by the runtime from stderr and
+      `TERM`; pure/default uses remain uncoloured. -/
+  color_diagnostics : Bool := false
   /-- OCaml `active_warnings`. -/
   active_warnings : List warning_type :=
     (all_warnings.filter (·.2)).map (·.1)
@@ -260,6 +295,17 @@ def Diag.renderedMessages (r : Except Abort (α × DiagState)) : List String :=
     | .ok (_, s) => s
     | .error a => a.state
   st.messages.toList.map (·.render st.diagnostics_format)
+
+/-- All messages rendered for stderr. Unlike `renderedMessages`, this honors
+    runtime colour capability stored in `DiagState`; raw messages are never
+    styled. -/
+def Diag.renderedTerminalMessages (r : Except Abort (α × DiagState)) : List String :=
+  let st := match r with
+    | .ok (_, s) => s
+    | .error a => a.state
+  st.messages.toList.map fun message =>
+    if st.color_diagnostics then message.renderColor st.diagnostics_format
+    else message.render st.diagnostics_format
 
 /-! ## Pure state operations (also used for option processing) -/
 
@@ -486,7 +532,7 @@ def process_option (opt : String) : Diag Bool := do
   match opt with
   | "-Wfatal-errors" => apply fun s => { s with error_fatal := true }
   | "-fdiagnostics-color" => pure true
-  | "-fno-diagnostics-color" => pure true
+  | "-fno-diagnostics-color" => apply fun s => { s with color_diagnostics := false }
   | "-Werror" => apply DiagState.werror
   | "-Wall" => apply DiagState.wall
   | "-w" => apply DiagState.wnothing

@@ -534,6 +534,23 @@ private def function_parameter_to_entry (config : Configuration) (info : Informa
       formal_parameter_location := location_value })
   pure (entry, up_locs (up_typs acc parameter.parameter_type) location_list)
 
+private def translate_scope_range_endpoints
+    (translate : DwarfTypes.positive → Option Int)
+    (start_addr end_addr : Option DwarfTypes.positive) : Option (Int × Int) := do
+  let low ← start_addr
+  let high ← end_addr
+  let low' ← translate low
+  let high' ← translate high
+  pure (low', high')
+
+#guard
+  translate_scope_range_endpoints (fun _ => some 1) (some Pos.xH) none == none
+
+#guard
+  translate_scope_range_endpoints
+    (fun label => if label == Pos.xH then some 4 else some 9)
+    (some Pos.xH) (some (Pos.xO Pos.xH)) == some (4, 9)
+
 private def scope_range (config : Configuration) (info : Information)
     (function_id : DwarfTypes.atom) (scope_id : Int) (acc : Accumulator) :
     GenM (dw_range × Accumulator) := do
@@ -541,32 +558,31 @@ private def scope_range (config : Configuration) (info : Information)
   | none => pure (.Empty, acc)
   | some [] => pure (.Empty, acc)
   | some ranges =>
-      let labels (range : DebugTypes.scope_range) : GenM (Int × Int) := do
-        let low ← get_opt range.start_addr "scope range start"
-        let high ← get_opt range.end_addr "scope range end"
-        let low' ← get_opt (info.translate_label function_id low)
-          "translated scope range start"
-        let high' ← get_opt (info.translate_label function_id high)
-          "translated scope range end"
-        pure (low', high')
+      let labels (start_addr end_addr : Option DwarfTypes.positive) : Option (Int × Int) :=
+        translate_scope_range_endpoints (info.translate_label function_id) start_addr end_addr
       match ranges with
       | [] => pure (.Empty, acc)
       | [range] =>
-          let (low, high) ← labels range
-          pure (.Pc_pair low high, acc)
+          match labels range.start_addr range.end_addr with
+          | none => pure (.Empty, acc)
+          | some (low, high) => pure (.Pc_pair low high, acc)
       | first :: rest =>
-          if config.option_gdwarf > 2 then do
-            let translated ← mmap labels ranges
-            let range_entry := match (← get_current_section_start) with
-              | none => .AddressRange translated
-              | some start => .OffsetRange start translated
-            let (offset, acc') := up_ranges acc range_entry
-            pure (offset, acc')
-          else do
+          if config.option_gdwarf > 2 then
+            let translated : Option (List (Int × Int)) :=
+              ranges.mapM (fun range => labels range.start_addr range.end_addr)
+            match translated with
+            | none => pure (.Empty, acc)
+            | some translated => do
+                let range_entry := match (← get_current_section_start) with
+                  | none => .AddressRange translated
+                  | some start => .OffsetRange start translated
+                let (offset, acc') := up_ranges acc range_entry
+                pure (offset, acc')
+          else
             let last := (rest.reverse).head?.getD first
-            let (low, _) ← labels last
-            let (_, high) ← labels first
-            pure (.Pc_pair low high, acc)
+            match labels last.start_addr first.end_addr with
+            | none => pure (.Empty, acc)
+            | some (low, high) => pure (.Pc_pair low high, acc)
 
 private def local_variable_to_entry (config : Configuration) (info : Information)
     (encoder : Encoder) (function_id : DwarfTypes.atom) (acc : Accumulator)

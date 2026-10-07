@@ -8,8 +8,16 @@ and exit status; the VM timeout is resolved (0.58 seconds normal compilation).
 Generated native C showed graph reconstruction/coloring at every allocation
 lookup; parent now materializes the colored graph once per round, including
 configured and traced paths. Twelve additional upstream regression/benchmark
-programs pass. Twelve focused suites pass, while printer-smoke and the four
-remaining assembly-classification receipts are still being finalized. See
+programs pass. All thirteen focused suites pass; assembly classification is
+green with 46 identical and 38 constrained string-label-only differences.
+Broader audits found three debug-corpus failures, default canonical export
+replay failures, an ignored loaded PIC setting, and quadratic long-literal
+printing. The two long-input quadratic paths now pass byte-exact executable
+checks in about 2.5 seconds; PIC configuration/help are fixed and focused-green.
+The debug fixes pass the full 84-case debug corpus; diagnostics color passes
+real terminal/pipe checks. Canonical export fixes, the complete upstream
+regression suite, independent readiness review, and final clean-candidate
+engineering gates remain in progress. See
 `docs/progress/Wave134-Integration.md` for hashes, exact trust boundaries and
 all remaining gates. This is a validated integration milestone, not yet a
 production-readiness claim.

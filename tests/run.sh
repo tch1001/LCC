@@ -23,8 +23,9 @@
 #               with a space instead of a tab for variables)
 #   registers   identical once register names are also normalised — the
 #               register allocator picked other colours
-#   ordering    identical once the lines are also sorted — mostly the order
-#               of `__stringlit_N` globals (OCaml `Hashtbl.fold` order)
+#   string-labels
+#               identical after only complete `.rodata.str1.1` literal-block
+#               permutation and content-based `__stringlit_N` renaming
 #   DIFF(n)     a real difference; see docs/progress/Frontend-e2e.md
 #
 # Every compiler invocation and every test binary runs under `timeout`.
@@ -47,13 +48,14 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 
-CCOMP="${CCOMP:-/home/degen2/lcc/ccomp}"
+CCOMP="${CCOMP:-$root/../ccomp}"
 LCC="${LCC:-$root/.lake/build/bin/lcc}"
-RUNTIME="${RUNTIME:-/home/degen2/lcc/runtime}"
+RUNTIME="${RUNTIME:-$root/../runtime}"
 TIMEOUT="${TIMEOUT:-600}"
 RUNTIMEOUT="${RUNTIMEOUT:-120}"
 TIMEOUT_KILL_AFTER="${TIMEOUT_KILL_AFTER:-5}"
 TEST_DIR="${TEST_DIR:-$here/c}"
+ASSEMBLY_NORMALIZER="$here/assembly-normalize.py"
 
 verbose=0
 selectors=()
@@ -100,6 +102,10 @@ done
 [ -d "$TEST_DIR" ] || { echo "no test corpus at $TEST_DIR" >&2; exit 1; }
 command -v timeout >/dev/null 2>&1 || { echo "no timeout command" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "no python3 command" >&2; exit 1; }
+[ -r "$ASSEMBLY_NORMALIZER" ] || {
+  echo "no assembly normalizer at $ASSEMBLY_NORMALIZER" >&2
+  exit 1
+}
 timeout --kill-after="$TIMEOUT_KILL_AFTER" "$TIMEOUT" true >/dev/null 2>&1 || {
   echo "invalid TIMEOUT or TIMEOUT_KILL_AFTER" >&2
   exit 1
@@ -327,8 +333,9 @@ for src in "${sources[@]}"; do
       asmws="tabs"
     elif diff -q <(normr "$ref_dir/u.s") <(normr "$new_dir/u.s") >/dev/null; then
       asmws="registers"
-    elif diff -q <(normr "$ref_dir/u.s" | sort) <(normr "$new_dir/u.s" | sort) >/dev/null; then
-      asmws="ordering"
+    elif python3 -B "$ASSEMBLY_NORMALIZER" "$ref_dir/u.s" "$new_dir/u.s" \
+        >"$new_dir/string-labels.out" 2>"$new_dir/string-labels.err"; then
+      asmws="string-labels"
     else
       asmws="DIFF($(diff <(normr "$ref_dir/u.s") <(normr "$new_dir/u.s") | grep -c '^[<>]'))"
       note="asm differs"
@@ -338,7 +345,7 @@ for src in "${sources[@]}"; do
     fi
   fi
   case "$asm" in identical) pass_asm=$((pass_asm+1));; *) fail_asm=$((fail_asm+1));; esac
-  case "$asmws" in identical|tabs|registers|ordering) pass_ws=$((pass_ws+1));; *) fail_ws=$((fail_ws+1));; esac
+  case "$asmws" in identical|tabs|registers|string-labels) pass_ws=$((pass_ws+1));; *) fail_ws=$((fail_ws+1));; esac
 
   # --- full compile, link and run --------------------------------------
   run_timed "$TIMEOUT" "$ref_dir" "$ref_dir/C.out" "$ref_dir/C.err" \
@@ -453,7 +460,7 @@ done
 if ! {
   printf '%s\n' "--------------------------------------------------------------------------------------"
   printf 'assembly byte-identical:             %s   differing: %s\n' "$pass_asm" "$fail_asm"
-  printf 'assembly explained (tabs/regs/order): %s   unexplained: %s\n' "$pass_ws" "$fail_ws"
+  printf 'assembly explained (tabs/regs/string-labels): %s   unexplained: %s\n' "$pass_ws" "$fail_ws"
   printf 'run matches (status + stdout):       %s   differing: %s\n' "$pass_run" "$fail_run"
   printf 'tests selected:                       %s\n' "$expected_rows"
   printf 'receipt rows:                         %s   complete and unique\n' "$receipt_rows"

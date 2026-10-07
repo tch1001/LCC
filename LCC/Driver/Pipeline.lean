@@ -333,6 +333,22 @@ def compile_csyntax (p : Csyntax.program) (atoms : Atoms.Table)
 Everything below performs process and filesystem effects, exactly as
 `driver/Driver.ml` does. -/
 
+/-! ### Diagnostic runtime initialization -/
+
+/-- Initialize OCaml `Diagnostics.color_diagnostics`: colour is available only
+    when stderr is a TTY and `TERM` is set to a nonempty value other than
+    `dumb`. This must run before command-line parsing so
+    `-fno-diagnostics-color` can clear the detected capability; upstream's
+    positive option deliberately does not force colour on an incapable
+    stream. -/
+def initializeDiagnosticsColor (state : Driver.State) : IO Driver.State := do
+  let stderr ← IO.getStderr
+  let stderrIsTty ← stderr.isTty
+  let term ← IO.getEnv "TERM"
+  let enabled := Cparser.Diagnostics.terminalSupportsColor stderrIsTty term
+  pure { state with common := { state.common with diagnostics :=
+    { state.common.diagnostics with color_diagnostics := enabled } } }
+
 /-! ### The C front end
 
 `driver/Frontend.ml`'s `parse_c_file`, `cparser/Parse.ml`'s
@@ -433,13 +449,24 @@ def writeDumps (opts : Options) (sourcename : String)
     `LCCMain` maps to the same status after `runPlan`'s `finally` has
     removed the temporaries. -/
 def parse_c_file (opts : Options) (sourcename : String) (text : String) :
-    IO Driver.FrontendHook.Translation :=
-  Driver.FrontendHook.parseTranslationWith
-    (fun _ source translation =>
-      writeDumps opts source translation.cAst translation.csyntax
-        translation.c2cState.atoms translation.c2cState.decl_atom)
-    { flags := opts.flags, diagnostics := opts.diagnostics }
-    sourcename text
+    IO Driver.FrontendHook.Translation := do
+  let result := Driver.FrontendHook.run
+    { flags := opts.flags, diagnostics := opts.diagnostics } sourcename text
+  let lines := Cparser.Diagnostics.Diag.renderedTerminalMessages result
+  let lines := match result with
+    | .error abort =>
+        if abort.state.num_errors > 0 then
+          lines ++ [Cparser.Diagnostics.summary_line abort.state.num_errors]
+        else lines
+    | .ok _ => lines
+  let stderr ← IO.getStderr
+  for line in lines do stderr.putStrLn line
+  match result with
+  | .error _ => throw (IO.userError frontEndErrorMessage)
+  | .ok (translation, _) => do
+      writeDumps opts sourcename translation.cAst translation.csyntax
+        translation.c2cState.atoms translation.c2cState.decl_atom
+      pure translation
 
 /-- The default front end. -/
 def defaultFrontEnd : FrontEnd := { parse := parse_c_file }

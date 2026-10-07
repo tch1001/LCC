@@ -47,6 +47,9 @@ make_test 13_signal_vs_status signal-vs-status
 make_test 14_lcc_link_signal lcc-link-signal
 make_test 15_lcc_link_exit_124 lcc-link-exit-124
 make_test 16_lcc_asm_exit_143 lcc-asm-exit-143
+make_test 17_string_labels string-labels-pass
+make_test 18_string_content string-labels-content
+make_test 19_instruction_order string-labels-order
 
 fake_cc="$scratch/fake-cc"
 cat >"$fake_cc" <<'FAKE_CC'
@@ -101,6 +104,41 @@ if [ "$assembly" -eq 1 ]; then
     lcc-asm-signal:lcc) kill -TERM "$$" ;;
     lcc-asm-exit-124:lcc) printf 'deliberate exit 124\n' >&2; exit 124 ;;
     lcc-asm-exit-143:lcc) printf 'deliberate exit 143\n' >&2; exit 143 ;;
+  esac
+  case "$mode" in
+    string-labels-pass|string-labels-content|string-labels-order)
+      if [ "$side" = ref ]; then
+        payload1='"alpha\000"'
+        payload2='"beta\000"'
+        reference1=__stringlit_1
+        reference2=__stringlit_2
+      else
+        payload1='"beta\000"'
+        [ "$mode" = string-labels-content ] && payload1='"gamma\000"'
+        payload2='"alpha\000"'
+        reference1=__stringlit_2
+        reference2=__stringlit_1
+        if [ "$mode" = string-labels-order ]; then
+          reference1=__stringlit_1
+          reference2=__stringlit_2
+        fi
+      fi
+      {
+        printf '%s\n' $'\t.section\t.rodata.str1.1,"aMS",@progbits,1'
+        printf '%s\n' $'\t.align\t1' '__stringlit_1:'
+        printf '\t.ascii\t%s\n' "$payload1"
+        printf '%s\n' $'\t.type\t__stringlit_1, @object' $'\t.size\t__stringlit_1, . - __stringlit_1'
+        printf '%s\n' $'\t.section\t.rodata.str1.1,"aMS",@progbits,1'
+        printf '%s\n' $'\t.align\t1' '__stringlit_2:'
+        printf '\t.ascii\t%s\n' "$payload2"
+        printf '%s\n' $'\t.type\t__stringlit_2, @object' $'\t.size\t__stringlit_2, . - __stringlit_2'
+        printf '%s\n' $'\t.text' 'probe:'
+        printf '\tleaq\t%s(%%rip), %%rdi\n' "$reference1"
+        printf '\tleaq\t%s(%%rip), %%rsi\n' "$reference2"
+        printf '%s\n' $'\tret'
+      } >"$output"
+      exit 0
+      ;;
   esac
   printf 'same assembly\n' >"$output"
   exit 0
@@ -272,5 +310,20 @@ assert_output 'LCC-FAIL'
 assert_output 'deliberate exit 143'
 assert_not_output 'LCC-TIMEOUT'
 assert_not_output 'LCC-SIGNAL'
+
+run_case 0 17_string_labels
+assert_output 'string-labels'
+assert_output 'assembly explained (tabs/regs/string-labels): 1   unexplained: 0'
+assert_not_output ' ordering '
+
+run_case 1 18_string_content
+assert_output 'asm differs'
+assert_not_output ' string-labels '
+assert_not_output ' ordering '
+
+run_case 1 19_instruction_order
+assert_output 'asm differs'
+assert_not_output ' string-labels '
+assert_not_output ' ordering '
 
 echo 'harness selftest: ok'

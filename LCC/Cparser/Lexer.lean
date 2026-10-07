@@ -248,6 +248,40 @@ def utf8ByteLength (c : Char) : Nat :=
 def utf8ByteLengthList (cs : List Char) : Nat :=
   cs.foldl (fun length c => length + utf8ByteLength c) 0
 
+private def threeDigitDecimal (byte : Nat) : String :=
+  String.ofList
+    [ Char.ofNat ('0'.toNat + byte / 100)
+    , Char.ofNat ('0'.toNat + (byte / 10) % 10)
+    , Char.ofNat ('0'.toNat + byte % 10) ]
+
+/-- OCaml `Printf`'s `%C` conversion uses `Char.escaped` inside single quotes:
+    mnemonic escapes for common controls, escaped quote/backslash, printable
+    ASCII as-is, and exactly three decimal digits for every other byte. -/
+private def ocamlEscapedByte : Nat → String
+  | 8 => "\\b"
+  | 9 => "\\t"
+  | 10 => "\\n"
+  | 13 => "\\r"
+  | 39 => "\\'"
+  | 92 => "\\\\"
+  | byte =>
+      if 32 ≤ byte && byte ≤ 126 then String.singleton (Char.ofNat byte)
+      else "\\" ++ threeDigitDecimal byte
+
+private def utf8LeadingByte (c : Char) : Nat :=
+  let value := c.toNat
+  if value ≤ 0x7F then value
+  else if value ≤ 0x7FF then 0xC0 + value / 0x40
+  else if value ≤ 0xFFFF then 0xE0 + value / 0x1000
+  else 0xF0 + value / 0x40000
+
+/-- Byte-oriented rendering of the invalid-symbol character, matching the
+    `%C` in CompCert's `fatal_error lexbuf "invalid symbol %C" c`.  Lean has
+    already decoded valid UTF-8 scalars, so non-ASCII input is represented by
+    the first source byte that ocamllex would reject. -/
+private def ocamlCharLiteral (c : Char) : String :=
+  "'" ++ ocamlEscapedByte (utf8LeadingByte c) ++ "'"
+
 private def errorAtStop (msg : String) (stop : List Char) : M α := do
   let st ← get
   throw
@@ -914,7 +948,7 @@ def initial (cfg : Config) (cs : List Char) : M Step := do
               else do
                 pure (.emit (← identOrKeyword idChars) rest' false)
             else
-              fatalError s!"invalid symbol '{c}'"
+              fatalError s!"invalid symbol {ocamlCharLiteral c}"
 
 /-- The whitespace-skipping part of rule `initial_linebegin`. -/
 def skipLineBegin : List Char → M (List Char)
@@ -1348,6 +1382,21 @@ private def locatedByteSpans (text : String) : Except LexError (List (Nat × Nat
 private def locatedTokens (text : String) : Except LexError (List PreToken × List Warning) :=
   (runLocated {} "t" text).map fun result => (result.1.map (·.token), result.2)
 
+-- OCaml `%C` / `Char.escaped` compatibility.  Double quote is printable in a
+-- single-quoted character rendering; single quote and backslash are escaped.
+#guard ocamlCharLiteral (Char.ofNat 0) = "'\\000'"
+#guard ocamlCharLiteral (Char.ofNat 1) = "'\\001'"
+#guard ocamlCharLiteral (Char.ofNat 8) = "'\\b'"
+#guard ocamlCharLiteral (Char.ofNat 9) = "'\\t'"
+#guard ocamlCharLiteral (Char.ofNat 10) = "'\\n'"
+#guard ocamlCharLiteral (Char.ofNat 13) = "'\\r'"
+#guard ocamlCharLiteral '"' = "'\"'"
+#guard ocamlCharLiteral '\'' = "'\\''"
+#guard ocamlCharLiteral '\\' = "'\\\\'"
+#guard ocamlCharLiteral (Char.ofNat 127) = "'\\127'"
+#guard ocamlCharLiteral 'é' = "'\\195'"
+#guard ocamlCharLiteral '😀' = "'\\240'"
+
 -- Declarations, keywords, punctuators, identifiers.
 #guard tokenize "t" "int x = 1;" =
   .ok [T (.INT (L 1)), .name "x" (L 1), T (.EQ (L 1)),
@@ -1455,6 +1504,14 @@ private def locatedTokens (text : String) : Except LexError (List PreToken × Li
 -- `#` is only special at the beginning of a line.
 #guard tk "x # 1 \"f\"\n" = .error { loc := L 1, msg := "invalid symbol '#'" }
 #guard tk "# 1 \"f\"" = .error { loc := L 1, msg := "unexpected end of file" }
+
+-- Invalid symbols use byte-oriented OCaml `%C` escaping, never raw controls.
+#guard tk (String.singleton (Char.ofNat 0)) =
+  .error { loc := L 1, msg := "invalid symbol '\\000'" }
+#guard tk (String.singleton (Char.ofNat 1)) =
+  .error { loc := L 1, msg := "invalid symbol '\\001'" }
+#guard tk "\\" = .error { loc := L 1, msg := "invalid symbol '\\\\'" }
+#guard tk "é" = .error { loc := L 1, msg := "invalid symbol '\\195'" }
 
 -- Reserved keywords and a lone `$`.
 #guard tk "_Complex" = .error { loc := L 1, msg := "illegal use of reserved keyword `_Complex'" }

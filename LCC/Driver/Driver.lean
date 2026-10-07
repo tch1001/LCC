@@ -260,15 +260,22 @@ private def fOpt (name : String) (f : Bool → Clflags → Clflags) :
   [ (.Exact ("-f" ++ name), .Set (setBool f true))
   , (.Exact ("-fno-" ++ name), .Set (setBool f false)) ]
 
-private def setPic (value : Bool) (s : State) : State :=
-  if Configuration.defaultConfig.picSupported then
-    setBool (fun x flags => { flags with option_fpic := x }) value s
-  else s
+private def unsupportedPicOption (optionName : String) (s : State) : State :=
+  let diagnostics := runDiag
+    (Diagnostics.warning Diagnostics.no_loc .Unnamed
+      s!"option {optionName} not supported on this platform, ignored")
+    s.common.diagnostics
+  { s with common := { s.common with diagnostics := diagnostics } }
 
-private def setPie (value : Bool) (s : State) : State :=
-  if Configuration.defaultConfig.picSupported then
+private def setPic (config : Configuration.Config) (value : Bool) (s : State) : State :=
+  if config.picSupported then
+    setBool (fun x flags => { flags with option_fpic := x }) value s
+  else unsupportedPicOption "-fpic" s
+
+private def setPie (config : Configuration.Config) (value : Bool) (s : State) : State :=
+  if config.picSupported then
     setBool (fun x flags => { flags with option_fpie := x }) value s
-  else s
+  else unsupportedPicOption "-fpie" s
 
 private def unsetPic (s : State) : State :=
   setBool (fun x flags => { flags with option_fpic := x }) false s
@@ -388,7 +395,8 @@ private def inputActions : List (pattern × action State) :=
 
 /-! ## Full driver specification -/
 
-private def driverSpecificActions : List (pattern × action State) :=
+private def driverSpecificActions (config : Configuration.Config) :
+    List (pattern × action State) :=
   [ (.Exact "-help", .Unit fun s => { s with helpRequested := true })
   , (.Exact "--help", .Unit fun s => { s with helpRequested := true })
   , (.Exact "-c", .Set (setBool (fun x f => { f with option_c := x }) true))
@@ -411,12 +419,12 @@ private def driverSpecificActions : List (pattern × action State) :=
   , (.Exact "-falign-functions", .Integer setFunctionAlignment)
   , (.Exact "-falign-branch-targets", .Integer setBranchAlignment)
   , (.Exact "-falign-cond-branches", .Integer setConditionalAlignment)
-  , (.Exact "-fpic", .Unit (setPic true))
-  , (.Exact "-fPIC", .Unit (setPic true))
+  , (.Exact "-fpic", .Unit (setPic config true))
+  , (.Exact "-fPIC", .Unit (setPic config true))
   , (.Exact "-fno-pic", .Unit unsetPic)
   , (.Exact "-fno-PIC", .Unit unsetPic)
-  , (.Exact "-fpie", .Unit (setPie true))
-  , (.Exact "-fPIE", .Unit (setPie true))
+  , (.Exact "-fpie", .Unit (setPie config true))
+  , (.Exact "-fPIE", .Unit (setPie config true))
   , (.Exact "-fno-pie", .Unit unsetPie)
   , (.Exact "-fno-PIE", .Unit unsetPie)
   , (.Exact "-dprepro", .Set (setBool (fun x f => { f with option_dprepro := x }) true))
@@ -484,7 +492,7 @@ def actions (config : Configuration.Config := Configuration.defaultConfig) :
     [(.Exact "-dump-mnemonics", .String fun value s =>
       { s with dumpMnemonics := some value })]
    else []) ++
-  driverSpecificActions ++ inputActions
+  driverSpecificActions config ++ inputActions
 
 /-! ## Parsing and validation -/
 
@@ -751,6 +759,58 @@ def target_help (config : Configuration.Config := Configuration.defaultConfig) :
   else
     ""
 
+def optimization_help : String :=
+  "Optimization options: (use -fno-<opt> to turn off -f<opt>)\n" ++
+  "  -O             Optimize the compiled code [on by default]\n" ++
+  "  -O0            Do not optimize the compiled code\n" ++
+  "  -O1 -O2 -O3    Synonymous for -O\n" ++
+  "  -Os            Optimize for code size in preference to code speed\n" ++
+  "  -Obranchless   Prefer branch-free instruction sequences\n" ++
+  "  -ftailcalls    Optimize function calls in tail position [on]\n" ++
+  "  -fconst-prop   Perform global constant propagation [on]\n" ++
+  "  -ffloat-const-prop <n>  Control float constant propagation\n" ++
+  "                 (0: none, 1: limited, 2: full; default is full)\n" ++
+  "  -fcse          Perform common subexpression elimination [on]\n" ++
+  "  -fredundancy   Perform redundancy elimination [on]\n" ++
+  "  -finline       Perform inlining of functions [on]\n" ++
+  "  -finline-functions-called-once  Integrate functions used by one caller [on]\n" ++
+  "  -fif-conversion  Generate conditional moves where profitable [on]\n"
+
+def code_generation_help (config : Configuration.Config := Configuration.defaultConfig) : String :=
+  let picHelp :=
+    if config.picSupported then
+      "  -fpic / -fPIC  Generate position-independent code [off]\n" ++
+      "  -fpie / -fPIE  Generate position-independent executables [on]\n"
+    else
+      "  -fpic / -fPIC  Unsupported by this configuration; ignored with a warning\n" ++
+      "  -fpie / -fPIE  Unsupported by this configuration; ignored with a warning\n"
+  "Code generation options: (use -fno-<opt> to turn off -f<opt>)\n" ++
+  picHelp ++
+  "  -fcommon       Put uninitialized globals in the common section [on]\n" ++
+  "  -falign-functions <n>  Align function entry points to <n> bytes\n" ++
+  "  -fsmall-data <n>  Compatibility option; no effect on x86-64\n" ++
+  "  -fsmall-const <n>  Compatibility option; no effect on x86-64\n" ++
+  "  -falign-branch-targets <n>  PowerPC-only compatibility option; no effect on x86-64\n" ++
+  "  -falign-cond-branches <n>  PowerPC-only compatibility option; no effect on x86-64\n" ++
+  "  -ffpu / -fsse  Compatibility options; no effect on x86-64\n"
+
+def tracing_help : String :=
+  "Tracing options:\n" ++
+  "  -dprepro       Save preprocessed C in <file>.i\n" ++
+  "  -dparse        Save parsed and elaborated C in <file>.parsed.c\n" ++
+  "  -dc            Save generated CompCert C in <file>.compcert.c\n" ++
+  "  -dclight       Save generated Clight in <file>.light.c\n" ++
+  "  -dcminor       Save generated Cminor in <file>.cm\n" ++
+  "  -drtl          Save RTL stages in <file>.rtl.<n>\n" ++
+  "  -dltl          Save LTL after register allocation in <file>.ltl\n" ++
+  "  -dalloctrace   Save register-allocation trace in <file>.alloctrace\n" ++
+  "  -dmach         Save generated Mach code in <file>.mach\n" ++
+  "  -dasm          Save generated assembly in <file>.s\n" ++
+  "  -dall          Enable all -d dump options above\n" ++
+  "  -sdump         Unsupported on x86-64; accepted as a compatibility no-op\n" ++
+  "  -sdump-suffix <suffix>  Configure the unsupported x86-64 JSON dump\n" ++
+  "  -sdump-folder <dir>  Configure the unsupported x86-64 JSON dump\n"
+
 def usage_string (config : Configuration.Config := Configuration.defaultConfig) : String :=
   CommonOptions.version_string tool_name ++
   "Usage: ccomp [options] <source files>\n" ++
@@ -762,9 +822,12 @@ def usage_string (config : Configuration.Config := Configuration.defaultConfig) 
   Frontend.prepro_help config ++
   CommonOptions.language_support_help ++
   DebugInit.debugging_help config.gnuToolchain ++
+  optimization_help ++
+  code_generation_help config ++
   target_help config ++
   Assembler.assembler_help ++
   Linker.linker_help config ++
+  tracing_help ++
   CommonOptions.general_help ++
   Diagnostics.warning_help ++
   "Interpreter mode:\n" ++

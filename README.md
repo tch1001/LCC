@@ -49,18 +49,21 @@ preprocessing, parsing, verified compilation, assembly emission, assembly, and
 linking, and is under corpus testing. Debug state now passes through Cleanup,
 Unblock, C2C and debug-aware assembly expansion into GNU DWARF emission.
 The executable interpreter supports explicitly bounded First/Random/All modes
-with quiet/default traces; full reduction traces remain unsupported. Remaining
-work includes large-function allocation performance, broader debug coverage,
-allocation-trace/pragma wiring, and smaller CLI/printer parity gaps.
+with quiet/default/full reduction traces. Allocation tracing and pragma
+reservations are wired. Loaded PIC configuration and large-literal performance
+are fixed with focused regressions. The full debug corpus now passes 84/84,
+and diagnostics color passes real terminal/pipe checks. Remaining integration
+work includes canonical export replay, the complete upstream regression suite,
+independent readiness review, and final clean-candidate release gates.
 
 The interpreter requires explicit limits, for example
 `lcc -interp -quiet -interp-fuel 10000 -interp-string-limit 4096 input.c`.
 Fuel counts transitions, or frontier levels with `-all`; string limits bound
-individual interpreted C-string reads. `-trace` reduction-state rendering is
-not yet supported. `-timings` reports backend CPU times; setting
+individual interpreted C-string reads. `-trace` renders reduction states.
+`-timings` reports frontend, backend and assembly CPU times; setting
 `LCC_PROFILE_PASSES=1` additionally emits flushed pass/subphase diagnostics.
 
-Latest validation (Wave 132): the full library plus both executables builds
+Historical validation (Wave 132): the full library plus both executables builds
 successfully; 65 of 66 corpus programs match CompCert's output and exit status.
 The VM case exceeds a 180-second compilation limit. See
 `docs/progress/Wave132-Corpus.md` for the complete receipt and remaining work.

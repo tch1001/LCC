@@ -21,6 +21,12 @@ structure Naming : Type where
   atomName : Ident → String
   localEntryFuel : Nat := 0
 
+/-- Structural recursion bound for the mutually recursive local-entry walk.
+    Each table entry can consume one step in `collect_local_entries` and one
+    step in `local_to_entry`; the final extra step also covers an empty tail. -/
+def localEntryFuelBound (state : DebugInformation.State) : Nat :=
+  2 * state.local_variables.length + 1
+
 /-- Source files observed by the collector, in its stable enumeration order.
     IO callers can use this list to preload optional source-copy contents
     without exposing filesystem effects to the collector or DWARF generator. -/
@@ -40,7 +46,7 @@ def information (state : DebugInformation.State) (naming : Naming) :
     get_scope_ranges := fun id => DebugInformation.get_scope_ranges state id
     get_local_variable := fun id => DebugInformation.get_local_variable state id
     local_entry_fuel :=
-      if naming.localEntryFuel = 0 then state.local_variables.length + 1
+      if naming.localEntryFuel = 0 then localEntryFuelBound state
       else naming.localEntryFuel
     section_start := fun name => DebugInformation.section_start state name
     section_end := fun name => DebugInformation.section_end state name
@@ -94,6 +100,25 @@ def runGnu (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
 #guard (information DebugInformation.initial_state
   { sectionOfAtom := fun _ => ""
     atomName := fun _ => "" }).file_name == ""
+
+#guard
+  let state : DebugInformation.State :=
+    { DebugInformation.initial_state with
+      local_variables :=
+        [(1, .Scope { scope_variables := [2] }),
+         (2, .Scope { scope_variables := [3] }),
+         (3, .LocalVariable
+           { lvar_name := "x", lvar_atom := none
+             lvar_file_loc := ("bound.c", 1), lvar_type := 1
+             lvar_static := false })] }
+  localEntryFuelBound state == 7 &&
+    (information state
+      { sectionOfAtom := fun _ => ".text"
+        atomName := fun _ => "f" }).local_entry_fuel == 7 &&
+    (information state
+      { sectionOfAtom := fun _ => ".text"
+        atomName := fun _ => "f"
+        localEntryFuel := 4 }).local_entry_fuel == 4
 
 private def guardTarget : Dwarfgen.Target :=
   { file_loc := fun _ => none

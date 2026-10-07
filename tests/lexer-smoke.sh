@@ -43,4 +43,19 @@ printf '%s' 'still open' >> "$work/comment.i"
 expect_failure "$work/comment.i" \
   'comment.c:91:11: error: unterminated comment'
 
+printf '\000' > "$work/nul.i"
+expect_failure "$work/nul.i" "invalid symbol '\\000'"
+if od -An -tu1 "$work/nul.i.out" | grep -Eq '(^|[[:space:]])0([[:space:]]|$)'; then
+  fail 'NUL diagnostic contains a raw zero byte'
+fi
+
+printf '\001' > "$work/control.i"
+expect_failure "$work/control.i" "invalid symbol '\\001'"
+
+printf '\\' > "$work/backslash.i"
+expect_failure "$work/backslash.i" "invalid symbol '\\\\'"
+
+printf 'é' > "$work/nonascii.i"
+expect_failure "$work/nonascii.i" "invalid symbol '\\195'"
+
 printf '%s\n' 'lexer smoke checks passed'

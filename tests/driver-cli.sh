@@ -17,6 +17,15 @@ cmp "$work/direct.out" "$work/response.out"
 cmp "$work/direct.out" "$work/version-first.out"
 "$compiler" -help -version > "$work/help-first.out"
 grep -Fq 'Usage: ccomp' "$work/help-first.out"
+grep -Fq 'Optimization options:' "$work/help-first.out"
+grep -Fq -- '-ffloat-const-prop <n>' "$work/help-first.out"
+grep -Fq 'Code generation options:' "$work/help-first.out"
+grep -Fq -- '-falign-functions <n>' "$work/help-first.out"
+grep -Fq 'Tracing options:' "$work/help-first.out"
+grep -Fq -- '-dalloctrace' "$work/help-first.out"
+grep -Fq -- '-sdump         Unsupported on x86-64' "$work/help-first.out"
+grep -Fq -- '-ffpu / -fsse  Compatibility options; no effect on x86-64' \
+  "$work/help-first.out"
 "$compiler" -help -unknown-wave134-option > "$work/help-before-error.out"
 grep -Fq 'Usage: ccomp' "$work/help-before-error.out"
 "$compiler" --version -fmax-errors=not-a-number > "$work/version-before-error.out"
@@ -71,6 +80,41 @@ printf '%s\n' "-conf \"$work/custom.ini\" -E \"$work/probe.c\"" > "$work/preproc
 grep -Fq 'int probe = 132;' "$work/preprocess.out"
 "$compiler" -conf "$work/custom.ini" -stdlib "$work/override" -E "$work/probe.c" > "$work/override.out"
 grep -Fq 'int probe = 133;' "$work/override.out"
+
+sed 's/^pic_supported=true$/pic_supported=false/' "$root/../compcert.ini" > "$work/no-pic.ini"
+"$compiler" -conf "$work/no-pic.ini" -help > "$work/no-pic-help.out"
+grep -Fq -- '-fpic / -fPIC  Unsupported by this configuration' "$work/no-pic-help.out"
+printf '%s\n' \
+  'extern int external_value;' \
+  'int read_external(void) { return external_value; }' > "$work/external.c"
+"$compiler" -conf "$work/no-pic.ini" -S "$work/external.c" -o "$work/no-pic-default.s" \
+  2> "$work/no-pic-default.err"
+test ! -s "$work/no-pic-default.err"
+if grep -Fq 'GOTPCREL' "$work/no-pic-default.s"; then
+  printf '%s\n' 'pic_supported=false did not disable the default PIE mode' >&2
+  exit 1
+fi
+"$compiler" -conf "$work/no-pic.ini" -fpic -S "$work/external.c" -o "$work/no-pic-fpic.s" \
+  2> "$work/no-pic-fpic.err"
+grep -Fq 'option -fpic not supported on this platform, ignored' "$work/no-pic-fpic.err"
+test "$(grep -Fc 'option -fpic not supported on this platform, ignored' \
+  "$work/no-pic-fpic.err")" -eq 1
+if grep -Fq 'GOTPCREL' "$work/no-pic-fpic.s"; then
+  printf '%s\n' '-fpic changed code generation despite pic_supported=false' >&2
+  exit 1
+fi
+"$compiler" -conf "$work/no-pic.ini" -fPIE -S "$work/external.c" -o "$work/no-pic-fpie.s" \
+  2> "$work/no-pic-fpie.err"
+grep -Fq 'option -fpie not supported on this platform, ignored' "$work/no-pic-fpie.err"
+test "$(grep -Fc 'option -fpie not supported on this platform, ignored' \
+  "$work/no-pic-fpie.err")" -eq 1
+if grep -Fq 'GOTPCREL' "$work/no-pic-fpie.s"; then
+  printf '%s\n' '-fPIE changed code generation despite pic_supported=false' >&2
+  exit 1
+fi
+"$compiler" -conf "$root/../compcert.ini" -fpic -S "$work/external.c" \
+  -o "$work/pic-supported.s"
+grep -Fq 'GOTPCREL' "$work/pic-supported.s"
 
 printf '%s\n' \
   'int propagated_common;' \

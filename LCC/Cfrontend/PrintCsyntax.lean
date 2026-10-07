@@ -488,10 +488,13 @@ private def chopLastNul (xs : List InitData) : List InitData :=
   | .Init_int8 n :: rest => if I32.eq n I32.zero then rest.reverse else xs
   | _ => xs
 
-private def stringOfInit : List InitData → Option String
-  | [] => some ""
-  | .Init_int8 n :: rest => (stringOfInit rest).map (fun tail => stringChar n ++ tail)
-  | _ => none
+private def stringOfInitAux : List InitData → String → Option String
+  | [], text => some text
+  | .Init_int8 value :: rest, text => stringOfInitAux rest (text ++ stringChar value)
+  | _, _ => none
+
+private def stringOfInit (data : List InitData) : Option String :=
+  stringOfInitAux data ""
 
 /-- OCaml `PrintCsyntax.string_of_init`: render an initialization list as a
     string literal payload when all elements are byte initializers.
@@ -617,6 +620,15 @@ def print_if (destination : Option String) (prog : Csyntax.program) :
 
 #guard quoteCString "line\n\"quoted\"\\tail\x01" =
   "\"line\\n\\\"quoted\\\"\\\\tail\\001\""
+
+#guard string_of_init [] = some ""
+#guard string_of_init
+    ([65, 0, 34, 92, 255, 66, 0].map (fun value => .Init_int8 (I32.repr value))) =
+  some "A\\000\\042\\134\\377B\\000"
+#guard string_literal_of_init
+    ([65, 0, 66, 0].map (fun value => .Init_int8 (I32.repr value))) =
+  some "A\\000B"
+#guard string_of_init [.Init_int8 I32.one, .Init_int16 I32.zero] = none
 
 private def unaryGuardId : Ident := Pos.ofNat 31
 private def unaryGuardExpr : expr :=

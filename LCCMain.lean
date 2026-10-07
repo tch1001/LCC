@@ -59,7 +59,8 @@ def initialDriverState (config : Configuration.Config) : Driver.State :=
       { flags :=
           { Clflags.defaultFlags with
             stdlib_path := config.stdlibPath
-            use_standard_headers := config.hasStandardHeaders } } }
+            use_standard_headers := config.hasStandardHeaders
+            option_fpie := config.picSupported } } }
 
 /-! ## Backend self-test
 
@@ -114,7 +115,8 @@ def runDriver (argv : List String) : IO UInt32 := do
     match Configuration.validateTarget config with
     | .ok () => pure ()
     | .error message => throw (IO.userError message)
-    match Driver.parse (commandLine arguments) config (initialDriverState config) with
+    let initialState ← Pipeline.initializeDiagnosticsColor (initialDriverState config)
+    match Driver.parse (commandLine arguments) config initialState with
     | .error error => reportError error.message
     | .ok state =>
       if state.helpRequested then
@@ -126,7 +128,9 @@ def runDriver (argv : List String) : IO UInt32 := do
           return 0
       | none =>
       for message in state.common.diagnostics.messages do
-        IO.eprintln (message.render state.common.diagnostics.diagnostics_format)
+        IO.eprintln (if state.common.diagnostics.color_diagnostics then
+          message.renderColor state.common.diagnostics.diagnostics_format
+          else message.render state.common.diagnostics.diagnostics_format)
       if state.common.diagnostics.num_errors > 0 then return 2
       let state := { state with common := { state.common with
         diagnostics := { state.common.diagnostics with messages := #[] } } }

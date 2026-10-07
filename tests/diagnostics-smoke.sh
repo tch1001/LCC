@@ -4,6 +4,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+overlay="$work/lean-overlay"
+mkdir -p "$overlay/LCC"
+cp -rs "$root/.lake/build/lib/lean/LCC/." "$overlay/LCC/"
+unlink "$overlay/LCC/Cparser/Diagnostics.olean"
 
 probe="$work/DiagnosticsSmoke.lean"
 cat > "$probe" <<'LEAN'
@@ -22,6 +26,9 @@ def expect (label : String) (condition : Bool) : IO Unit :=
 def rendered (result : Except Abort (α × DiagState)) : List String :=
   Diag.renderedMessages result
 
+def renderedTerminal (result : Except Abort (α × DiagState)) : List String :=
+  Diag.renderedTerminalMessages result
+
 def testLocations : IO Unit := do
   let path := "dir with space/a%b\\c.c"
   let warningMessage : Message :=
@@ -39,6 +46,51 @@ def testLocations : IO Unit := do
   expect "unknown location" (pp_loc .Default no_loc == "ccomp: ")
   expect "cabs unknown location"
     (pp_loc .Default ("cabs loc unknown", 99) == "ccomp: ")
+
+def testColor : IO Unit := do
+  let warningMessage : Message :=
+    { kind := .WarningMsg, loc := ("color.c", 7), key := some "-Wliteral-range",
+      text := "out of range" }
+  let errorMessage : Message :=
+    { kind := .ErrorMsg, loc := no_loc, key := none, text := "bad" }
+  expect "plain rendering remains uncolored"
+    (warningMessage.render == "color.c:7: warning: out of range [-Wliteral-range]" &&
+      !warningMessage.render.contains '\x1b')
+  expect "warning ANSI boundaries" (warningMessage.renderColor ==
+    "\x1b[1mcolor.c:7:\x1b[0m \x1b[35;1mwarning:\x1b[0m " ++
+      "\x1b[1mout of range [-Wliteral-range]\x1b[0m")
+  expect "error ANSI boundaries" (errorMessage.renderColor ==
+    "\x1b[1mccomp:\x1b[0m \x1b[31;1merror:\x1b[0m \x1b[1mbad\x1b[0m")
+  let rawMessage : Message :=
+    { kind := .FatalErrorMsg, loc := no_loc, key := none,
+      text := "raw\nmessage", raw := true }
+  expect "raw output is never colored"
+    (rawMessage.renderColor == "raw\nmessage" && !rawMessage.renderColor.contains '\x1b')
+  expect "TTY color capability"
+    (terminalSupportsColor true (some "xterm-256color"))
+  expect "non-TTY disables color"
+    (!terminalSupportsColor false (some "xterm-256color"))
+  expect "dumb terminal disables color" (!terminalSupportsColor true (some "dumb"))
+  expect "empty terminal disables color" (!terminalSupportsColor true (some ""))
+  expect "missing terminal disables color" (!terminalSupportsColor true none)
+  let colored := Diag.run (error ("color.c", 8) "bad") { color_diagnostics := true }
+  expect "plain buffer API remains parseable"
+    (rendered colored == ["color.c:8: error: bad"])
+  expect "terminal buffer API honors color"
+    (renderedTerminal colored ==
+      ["\x1b[1mcolor.c:8:\x1b[0m \x1b[31;1merror:\x1b[0m \x1b[1mbad\x1b[0m"])
+  let disabled := Diag.run (process_option "-fno-diagnostics-color")
+    { color_diagnostics := true }
+  match disabled with
+  | .error _ => fail "diagnostics smoke test failed: disabling color aborted"
+  | .ok (recognized, state) =>
+      expect "disable color option" (recognized && !state.color_diagnostics)
+  let positive := Diag.run (process_option "-fdiagnostics-color")
+  match positive with
+  | .error _ => fail "diagnostics smoke test failed: color option aborted"
+  | .ok (recognized, state) =>
+      expect "positive color option does not force incapable output"
+        (recognized && !state.color_diagnostics)
 
 def testErrorLimits : IO Unit := do
   let limitTwo := Diag.run (do
@@ -132,6 +184,7 @@ def testRawAndSummary : IO Unit := do
 
 def run : IO Unit := do
   testLocations
+  testColor
   testErrorLimits
   testWarningsAndFatal
   testRawAndSummary
@@ -142,5 +195,94 @@ end DiagnosticsSmoke
 def main : IO Unit := DiagnosticsSmoke.run
 LEAN
 
+runtimeColorChecks() {
+  local compiler="${LCC:-$root/.lake/build/bin/lcc}"
+  local config="${COMPCERT_CONFIG:-$root/../compcert.ini}"
+  local escape=$'\033'
+
+  command -v script >/dev/null 2>&1 || {
+    printf '%s\n' 'diagnostics runtime color checks require script(1)' >&2
+    exit 1
+  }
+  command -v timeout >/dev/null 2>&1 || {
+    printf '%s\n' 'diagnostics runtime color checks require timeout(1)' >&2
+    exit 1
+  }
+  test -x "$compiler"
+  test -r "$config"
+
+  printf '%s\n' \
+    'char *pointer = 1;' \
+    'int main(void) { return pointer != 0; }' > "$work/color-probe.c"
+
+  runPty() {
+    local term="$1"
+    local output="$2"
+    shift 2
+    local command
+    local quoted
+    printf -v command 'TERM=%q COMPCERT_CONFIG=%q' "$term" "$config"
+    for argument in "$compiler" "$@"; do
+      printf -v quoted '%q' "$argument"
+      command+=" $quoted"
+    done
+    timeout --kill-after=2s 30s script -qefc "$command" "$output" >/dev/null
+  }
+
+  TERM=xterm-256color COMPCERT_CONFIG="$config" \
+    timeout --kill-after=2s 30s "$compiler" \
+      -fdiagnostics-color -Wwave134-color-probe -S "$work/color-probe.c" \
+      -o "$work/plain.s" >"$work/plain.out" 2>"$work/plain.err"
+  grep -Eiq 'warning|unknown warning' "$work/plain.err"
+  grep -Fq 'color-probe.c' "$work/plain.err"
+  if grep -Fq "$escape" "$work/plain.err"; then
+    printf '%s\n' 'diagnostics pipe output unexpectedly contains ANSI escapes' >&2
+    exit 1
+  fi
+
+  runPty xterm-256color "$work/xterm.typescript" \
+    -fdiagnostics-color -Wwave134-color-probe -S "$work/color-probe.c" \
+    -o "$work/xterm.s"
+  grep -Eiq 'warning|unknown warning' "$work/xterm.typescript"
+  grep -Fq "$escape" "$work/xterm.typescript"
+  grep -F 'color-probe.c' "$work/xterm.typescript" > "$work/xterm-frontend-lines"
+  grep -Fq "$escape" "$work/xterm-frontend-lines"
+
+  runPty dumb "$work/dumb.typescript" \
+    -fdiagnostics-color -Wwave134-color-probe -S "$work/color-probe.c" \
+    -o "$work/dumb.s"
+  grep -Eiq 'warning|unknown warning' "$work/dumb.typescript"
+  grep -Fq 'color-probe.c' "$work/dumb.typescript"
+  if grep -Fq "$escape" "$work/dumb.typescript"; then
+    printf '%s\n' 'TERM=dumb diagnostics unexpectedly contain ANSI escapes' >&2
+    exit 1
+  fi
+
+  runPty xterm-256color "$work/disabled.typescript" \
+    -fno-diagnostics-color -Wwave134-color-probe -S "$work/color-probe.c" \
+    -o "$work/disabled.s"
+  grep -Eiq 'warning|unknown warning' "$work/disabled.typescript"
+  grep -Fq 'color-probe.c' "$work/disabled.typescript"
+  if grep -Fq "$escape" "$work/disabled.typescript"; then
+    printf '%s\n' '-fno-diagnostics-color did not suppress ANSI escapes' >&2
+    exit 1
+  fi
+
+  printf '%s\n' 'diagnostics runtime color checks passed'
+}
+
 cd "$root"
-flock /tmp/lcc-wave134-build.lock lake env lean --run "$probe"
+lean_path="$(lake env printenv LEAN_PATH)"
+lean_bin="$(command -v lean)"
+flock /tmp/lcc-wave134-build.lock \
+  env LEAN_PATH="$overlay:$lean_path" "$lean_bin" -DwarningAsError=true \
+    -o "$overlay/LCC/Cparser/Diagnostics.olean" LCC/Cparser/Diagnostics.lean
+flock /tmp/lcc-wave134-build.lock \
+  env LEAN_PATH="$overlay:$lean_path" "$lean_bin" --run "$probe"
+
+if [ "${DIAGNOSTICS_RUNTIME_CHECK:-1}" = 1 ]; then
+  runtimeColorChecks
+else
+  printf '%s\n' \
+    'diagnostics runtime color checks skipped (DIAGNOSTICS_RUNTIME_CHECK=0)'
+fi
