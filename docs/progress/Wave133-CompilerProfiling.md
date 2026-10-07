@@ -1,5 +1,7 @@
 # Wave 133 — compiler profiling
 
+Final parent integration: -timings uses process CPU clocks and prints accumulated backend times. LCC_PROFILE_PASSES=1 emits flushed boundaries. Allocation is subdivided into typing/oracle/validation without rerunning any stage. The VM stalls in the oracle for main ($71), before its validator. Timing smoke compares generated assembly with the ordinary pipeline and passes.
+
 Label: `CompilerProfiling`
 
 ## Scope

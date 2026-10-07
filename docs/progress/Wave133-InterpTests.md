@@ -1,5 +1,7 @@
 # Wave 133 — Interpreter CLI regression suite
 
+Final parent integration: the fresh executable passes this suite, including parent-added First/All multi-input cases. The printf output loss found by this suite was fixed at expression callback capture; limits and trace-2 rejection remain explicit.
+
 Label: `InterpTests`
 
 ## Scope

@@ -168,4 +168,14 @@ test "${linker_args[7]}" = -lprobe
 test "${linker_args[3]}" != "${linker_args[6]}"
 test ! -e "${linker_args[3]}"
 test ! -e "${linker_args[6]}"
+sed 's/^arch=.*/arch=arm/' "$root/../compcert.ini" > "$work/unsupported.ini"
+expect_failure 'supports only little-endian x86-64 Linux' \
+  -conf "$work/unsupported.ini" -version
+printf '%s\n' 'int main(void) { return 0; }' > "$work/alignment.i"
+expect_failure 'requested alignment 3 is not a power of 2' \
+  -falign-functions 3 -S "$work/alignment.i" -o "$work/alignment.s"
+test ! -e "$work/alignment.s"
+status=0
+"$compiler" -unknown-wave133-option > "$work/status.out" 2>&1 || status=$?
+test "$status" -eq 2
 printf '%s\n' 'driver CLI checks passed'

@@ -580,10 +580,12 @@ def runAction (s : Session) : PlanAction → IO (Option UInt32)
         | .First => Interp.Mode.First
         | .Random => Interp.Mode.Random
         | .All => Interp.Mode.All
-      let status ← InterpRuntime.run
+      let result ← InterpRuntime.runDetailed
         { executionFuel, maxStringBytes, mode, trace := s.state.interpreterTrace }
         translation.csyntax translation.c2cState.atoms
-      pure (some status)
+      match result.completion with
+      | .allCompleted => pure none
+      | completion => pure (some completion.exitStatus)
   | .assemble input output => do
       Assembler.assemble (← s.artifactPath input) (← s.artifactPath output)
         s.flags s.config

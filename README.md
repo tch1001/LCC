@@ -21,7 +21,11 @@ program is an acceptable behavior of the C source.
 Wave133 (2026-10-07): all 25 GPT-5.6 Sol workers finished. The full library
 and both executables build (2,133 jobs). Interpreter, debug, export, driver,
 pipeline and harness smoke checks pass; export output also passes actual Coq
-typechecking. The expanded 72-case differential corpus is being validated.
+typechecking. The expanded corpus matches CompCert's stdout and exit status
+on 71 of 72 programs; `48_vm` still times out during register allocation.
+The full matrix precedes the final debug-counter and multi-input interpreter
+fixes; targeted suites pass again after those fixes. See
+`docs/progress/Wave133-Integration.md` for exact artifacts and limits.
 
 Over 330,000 lines of Lean (47k of them the generated parser tables) and
 more than 6,000 theorem/lemma declarations, with **zero `sorry`, zero
@@ -39,6 +43,13 @@ The executable interpreter supports explicitly bounded First/Random/All modes
 with quiet/default traces; full reduction traces remain unsupported. Remaining
 work includes large-function allocation performance, broader debug coverage,
 allocation-trace/pragma wiring, and smaller CLI/printer parity gaps.
+
+The interpreter requires explicit limits, for example
+`lcc -interp -quiet -interp-fuel 10000 -interp-string-limit 4096 input.c`.
+Fuel counts transitions, or frontier levels with `-all`; string limits bound
+individual interpreted C-string reads. `-trace` reduction-state rendering is
+not yet supported. `-timings` reports backend CPU times; setting
+`LCC_PROFILE_PASSES=1` additionally emits flushed pass/subphase diagnostics.
 
 Latest validation (Wave 132): the full library plus both executables builds
 successfully; 65 of 66 corpus programs match CompCert's output and exit status.

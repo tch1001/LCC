@@ -43,8 +43,13 @@ def target (cfg : Config) : DwarfPrinter.Target :=
     verbose := cfg.verbose }
 
 /-- Convert already-generated DWARF entries into the assembly printer hook. -/
-def debugHook (cfg : Config) (entries : DwarfTypes.debug_entries) : PrintAsm.DebugHook :=
-  PrintAsmaux.emit (DwarfPrinter.print_debug (target cfg) entries)
+def debugHook (cfg : Config) (entries : DwarfTypes.debug_entries) : PrintAsm.DebugHook := do
+  let state ← get
+  let (_, printed) := (DwarfPrinter.printDebugM entries).run
+    { target := target cfg, nextLabel := Int.ofNat state.next_label }
+  set { state with
+    buf := state.buf ++ printed.output
+    next_label := printed.nextLabel.toNat }
 
 /-- Render an assembly program with optional already-generated DWARF entries. -/
 def renderProgramWithDebug (cfg : Config) (program : Asm.program)

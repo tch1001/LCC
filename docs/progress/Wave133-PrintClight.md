@@ -1,5 +1,7 @@
 # Wave 133 — PrintClight
 
+Final parent integration: Pipeline now supplies the C2C-backed per-global literal lookup; the full library/executable build passes.
+
 ## Scope
 
 Owned files: `LCC/Cfrontend/PrintClight.lean` and

@@ -1,5 +1,7 @@
 # Wave 133 — Debug runtime bridge
 
+Final parent integration: Runtime is root-exported and called by Pipeline. A concrete target factory is installed. GNU decl-file references use the actual first-use printer table, not sorted collector order. Dwarfgen continues the collector ID supply, and DWARF printing consumes the assembly label supply. The strengthened GNU smoke requires function/parameter/local DIEs and passes; source-copy comments and Diab remain incomplete.
+
 Label: `DebugBridge`
 
 ## Scope

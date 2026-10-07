@@ -60,6 +60,12 @@ def targetWithState (state : DebugInformation.State) (target : Dwarfgen.Target) 
 /-! A direct state-to-generator runner keeps the generator's explicit error
     result and counter state visible to callers. -/
 
+/-- `Dwarfgen` shares `DebugInformation.next_id` with the source collector. -/
+def generatorState (state : DebugInformation.State) : Dwarfgen.State :=
+  { next_id := state.next_id }
+
+#guard (generatorState { DebugInformation.initial_state with next_id := 42 }).next_id == 42
+
 def runDiab (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
     (state : DebugInformation.State) (naming : Naming)
     (variableSection : String) :
@@ -68,6 +74,7 @@ def runDiab (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
     (Dwarfgen.gen_diab_debug_info config (targetWithState state target)
       (information state naming)
       naming.sectionOfAtom variableSection)
+    (generatorState state)
 
 def runGnu (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
     (state : DebugInformation.State) (naming : Naming)
@@ -76,6 +83,7 @@ def runGnu (config : Dwarfgen.Configuration) (target : Dwarfgen.Target)
   Dwarfgen.run
     (Dwarfgen.gen_gnu_debug_info config target (information state naming)
       naming.sectionOfAtom variableSection)
+    (generatorState state)
 
 #guard (information DebugInformation.initial_state
   { sectionOfAtom := fun _ => ""

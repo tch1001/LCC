@@ -57,7 +57,7 @@ printf '%s\n' \
 
 (
   cd "$work"
-  "$compiler" -g -S debug-info-probe.c -o lcc-g.s
+  "$compiler" -g -fno-inline -S debug-info-probe.c -o lcc-g.s
   "$compiler" -g0 -S debug-info-probe.c -o lcc-g0.s
 )
 
@@ -120,16 +120,13 @@ if command -v "$objdump_tool" >/dev/null 2>&1; then
   grep -Fq 'debug-info-probe.c' "$work/lcc-g.lines" ||
     fail 'LCC line table does not identify the probe source'
 
-  if grep -Fq 'DW_TAG_subprogram' "$work/lcc-g.info"; then
-    printf '%s\n' 'objdump: LCC emits a C-level function DIE'
-  elif grep -Eq 'DW_AT_producer.*GNU AS' "$work/lcc-g.info" &&
-      grep -Eq 'DW_AT_language.*assembler' "$work/lcc-g.info"; then
-    boundary \
-      "LCC DWARF is assembler-generated line information only; no DW_TAG_subprogram, parameter, or local-variable parity"
-  else
-    boundary \
-      "LCC DWARF has a compile unit and line table but no DW_TAG_subprogram, parameter, or local-variable parity"
-  fi
+  grep -Fq 'DW_TAG_subprogram' "$work/lcc-g.info" ||
+    fail 'LCC DWARF lacks a C-level function DIE'
+  grep -Fq 'DW_TAG_formal_parameter' "$work/lcc-g.info" ||
+    fail 'LCC DWARF lacks a parameter DIE'
+  grep -Fq 'DW_TAG_variable' "$work/lcc-g.info" ||
+    fail 'LCC DWARF lacks a local-variable DIE'
+  printf '%s\n' 'objdump: LCC emits C-level function, parameter and local-variable DIEs'
 else
   boundary "objdump is unavailable; DWARF semantic content was not checked"
 fi
@@ -138,4 +135,4 @@ if [ "$inspected" -eq 0 ]; then
   boundary "neither readelf nor objdump is available; only GCC assembly acceptance was checked"
 fi
 
-printf '%s\n' 'debug-info smoke: available checks completed (C-level DWARF parity not claimed)'
+printf '%s\n' 'debug-info smoke: available checks passed (complete debugger parity not claimed)'

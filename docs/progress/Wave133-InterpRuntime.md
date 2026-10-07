@@ -1,5 +1,7 @@
 # Wave 133 — InterpRuntime
 
+Final parent integration: Pipeline is connected. First/Random termination ends the plan; successful All exploration continues to subsequent sources, matching Interp.ml. New multi-input tests pass. Parent added pure builtin-expression callback capture because C2C lowers interpreted printf to Ebuiltin, not only external Callstate.
+
 Label: `InterpRuntime`
 
 ## Scope

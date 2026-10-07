@@ -176,4 +176,14 @@ run_lcc all-limit -interp -quiet -all -interp-fuel 1 -interp-string-limit 256 \
   "$work/loop.c"
 expect_limit_failure
 
+run_lcc first-multiple -interp -quiet -interp-fuel 10000 -interp-string-limit 256 \
+  "$work/return.c" "$work/printf.c"
+expect_status 42
+expect_stdout ''
+
+run_lcc all-multiple -interp -quiet -all -interp-fuel 10000 -interp-string-limit 256 \
+  "$work/printf.c" "$work/printf.c"
+expect_status 0
+expect_stdout $'p=7\np=7\n'
+
 printf '%s\n' 'interpreter CLI checks passed'

@@ -1,5 +1,7 @@
 # Wave 133 — Frontend Cleanup Debug Handoff
 
+Final parent integration: the initialized collector includes C2C builtin typedef dependencies, and its final state is consumed by debug-aware assembly expansion and GNU DWARF emission.
+
 ## Scope
 
 Owned implementation file: `LCC/Driver/FrontendHook.lean`.

@@ -1,13 +1,17 @@
 # LCC Porting Progress & Handover
 
-### Wave 133 (2026-10-07, in progress)
+### Wave 133 (2026-10-07)
 
 Integration checkpoint: all 25 Sol workers have finished and the managed
 workers are closed. `lake build LCC lcc clightgen` passes 2,133 jobs. The
 fresh interpreter CLI, debug-info, export, driver, pipeline and harness smoke
 suites pass. Export output is actually checked by installed Rocq/Coq 9.1.1.
-Debug smoke now finds a C-level function DIE, not only assembler line info.
-The new 72-case differential corpus is running; no final corpus claim yet.
+Debug smoke now requires function, parameter and local-variable DIEs, not
+only assembler line info. The 72-case corpus matches on 71 programs; `48_vm`
+still times out at 180 seconds for both assembly and compile/link. This full
+matrix uses the first integrated binary; the final debug-counter and All-mode
+multi-input fixes have fresh targeted checks. The exact artifact boundary,
+hashes, receipts and next steps are in `docs/progress/Wave133-Integration.md`.
 
 The executable now runs explicitly bounded First/Random/All interpreter modes
 with ordered callback output and typed early process exits. `-trace` level 2
@@ -15,7 +19,8 @@ is explicitly rejected, not silently approximated. Parent fixed builtin
 expression callback capture exposed by the printf CLI regression. `-timings`
 now uses per-pass CPU clocks; `LCC_PROFILE_PASSES=1` adds flushed diagnostic
 boundaries. Profiling narrows the VM timeout to the allocation oracle for
-function atom `$71`, before that function's verified validator starts.
+`main` (atom `$71`), before that function's verified validator starts.
+Frontend atom lookup verified the name; the allocator input includes inlining.
 
 The debug collector now reaches debug-aware expansion and GNU DWARF emission.
 Parent added the concrete target factory, builtin typedef dependencies, and
@@ -24,10 +29,22 @@ standalone audit notes retain their earlier snapshots, with parent updates at
 the top. Dynamic target configuration is rejected unless it matches this
 fixed x86-64 Linux/standard-ABI build. Ordinary lcc errors now return 2 and
 command-line diagnostics are emitted/checked before executing the plan.
+Stronger final tests exposed and fixed shared-counter handoffs: Dwarfgen now
+starts at the collector's `next_id`, and DWARF labels consume the assembly
+printer's actual fresh-label supply. Successful All exploration continues to
+the next source; First/Random termination still exits the plan immediately.
+Both cases are covered by multi-input interpreter tests. Seven focused shell
+suites pass, including the new timing/assembly-equivalence smoke test.
+
+Recovery checkpoints: `c1d0bdc` and `f402dcc`, followed by the final validation
+checkpoint. All workers are closed. Next: profile inside register allocation
+for the inlined VM `main` (splitting, XTL conversion/liveness, graph coloring,
+spill rounds). Do not replace the verified allocation checker, weaken the
+timeout harness, or assume the static heap audit proves the measured cause.
 
 User requested 25 parallel GPT-5.6 Sol workers. Twenty managed Sol workers
 and five standalone `codex exec --model gpt-5.6-sol` audit/validation workers
-are running; the managed agent cap remains twenty. No Astra workers were
+were launched; the managed agent cap remains twenty. No Astra workers were
 launched. The starting nested repository checkpoint is `8f4e0b3` and was clean.
 
 Priorities: locate the VM compile-time bottleneck using per-pass timing;
@@ -39,9 +56,9 @@ Workers own disjoint files and individual `docs/progress/Wave133-*.md` notes.
 Standalone receipts/logs are under `/tmp/lcc-wave133/`. Focused Lake builds
 are serialized by `/tmp/lcc-wave133-build.lock` to control memory use.
 
-The prior validated baseline remains Wave132: 2,119 build jobs, standard
-axioms only, and 65/66 corpus cases matching with `48_vm` timing out. Do not
-claim Wave133 validation until fresh integration results are recorded.
+At wave start, the validated baseline was Wave132: 2,119 build jobs,
+standard axioms only, and 65/66 corpus cases matching with `48_vm` timing
+out. The integration receipt above supersedes that starting baseline.
 
 First focused checkpoint: Cprint attribute escaping/separators, explicit
 interpreter limit parsing/validation, immutable custom-attribute registration,

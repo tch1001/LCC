@@ -1,5 +1,7 @@
 # Wave 133 — DebugTests
 
+Final parent integration: this characterization became a regression gate. With inlining disabled, GNU tools must find function, parameter and local-variable DIEs. The stronger test exposed a generator-ID collision; seeding from the collector and sharing assembly fresh labels fixed it. The final rebuilt executable passes.
+
 ## Scope
 
 Added the focused end-to-end debug-information characterization in

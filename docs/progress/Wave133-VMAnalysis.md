@@ -1,5 +1,7 @@
 Integration note: fresh pass profiling subsequently localized the timeout to the register-allocation ORACLE for function atom $71, before its validator starts. The heap and interval-set findings below are static candidates, not established causes of this specific timeout. Earlier optimization passes complete quickly.
 
+Final dynamic refinement: atom $71 resolves to main in the VM frontend table. The measured stall is in that function's allocation oracle, after inlining, not in Allocation.check_function. Profile the oracle's own splitting/liveness/coloring/spill phases next.
+
 # Wave 133 VM compilation performance analysis
 
 ## Scope and constraints
@@ -265,4 +267,3 @@ validator's whole-set interval scans are the next strongest source-level
 regression. Together they explain the observed superlinear single-function
 curve, flat memory, and weak response to disabling individual optimization
 passes substantially better than the small dense switches alone.
-

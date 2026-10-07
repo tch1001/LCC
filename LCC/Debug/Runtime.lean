@@ -117,14 +117,13 @@ private def fileNumberAux (file : String) : List String → Nat → Option Int
       if current == file then some (Int.ofNat number)
       else fileNumberAux file rest (number + 1)
 
-/-- GNU `.file` number assigned by `PrintAsm.print_gnu_files` to a collector
-    file list.  `DebugInformation` keeps this list sorted and duplicate-free. -/
+/-- Collector-only enumeration; actual `.file` numbers also depend on first
+    use in function bodies and are recovered by the final metadata render. -/
 def gnuFileNumber (files : List String) (file : String) : Option Int :=
   fileNumberAux file files 1
 
-/-- Bind GNU source locations to the exact `.file` enumeration that the final
-    assembly render emits.  This deliberately overrides any unrelated
-    caller-provided `gnu_file_loc` table. -/
+/-- Preliminary collector locations. `DebugToAsm.renderGnuProgram` replaces
+    these with the actual printer table before generating any DWARF entries. -/
 def gnuTarget (state : DebugInformation.State) (target : Dwarfgen.Target) :
     Dwarfgen.Target :=
   { target with
