@@ -18,6 +18,12 @@ program is an acceptable behavior of the C source.
 
 ## Status
 
+Wave134 (2026-10-08) is in progress with nineteen explicitly GPT-5.6 Sol
+workers. The release target remains x86-64 Linux with the standard ABI.
+Production readiness is not yet established; the new acceptance matrix is
+in `docs/production-readiness.md`. Current integration work and validation
+boundaries are recorded in `docs/progress/Wave134-Integration.md`.
+
 Wave133 (2026-10-07): all 25 GPT-5.6 Sol workers finished. The full library
 and both executables build (2,133 jobs). Interpreter, debug, export, driver,
 pipeline and harness smoke checks pass; export output also passes actual Coq

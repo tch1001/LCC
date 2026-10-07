@@ -31,6 +31,7 @@ make_test() {
 }
 
 make_test 01_pass pass '-fselftest -DVALUE=7'
+make_test 01_pass_extra plain-pass
 make_test 02_ref_asm_fail ref-asm-fail
 make_test 03_lcc_link_fail lcc-link-fail
 make_test 04_ref_link_fail ref-link-fail
@@ -40,6 +41,12 @@ make_test 07_runtime_timeout runtime-timeout
 make_test 08_runtime_signal runtime-signal
 make_test 09_exit_124 exit-124
 make_test 10_lcc_no_asm lcc-no-asm
+make_test 11_lcc_asm_signal lcc-asm-signal
+make_test 12_lcc_asm_exit_124 lcc-asm-exit-124
+make_test 13_signal_vs_status signal-vs-status
+make_test 14_lcc_link_signal lcc-link-signal
+make_test 15_lcc_link_exit_124 lcc-link-exit-124
+make_test 16_lcc_asm_exit_143 lcc-asm-exit-143
 
 fake_cc="$scratch/fake-cc"
 cat >"$fake_cc" <<'FAKE_CC'
@@ -91,6 +98,9 @@ if [ "$assembly" -eq 1 ]; then
     ref-asm-fail:ref) exit 41 ;;
     lcc-asm-timeout:lcc) sleep 2 ;;
     lcc-no-asm:lcc) exit 0 ;;
+    lcc-asm-signal:lcc) kill -TERM "$$" ;;
+    lcc-asm-exit-124:lcc) printf 'deliberate exit 124\n' >&2; exit 124 ;;
+    lcc-asm-exit-143:lcc) printf 'deliberate exit 143\n' >&2; exit 143 ;;
   esac
   printf 'same assembly\n' >"$output"
   exit 0
@@ -100,6 +110,8 @@ case "$mode:$side" in
   lcc-link-fail:lcc) exit 42 ;;
   ref-link-fail:ref) exit 43 ;;
   lcc-no-exe:lcc) exit 0 ;;
+  lcc-link-signal:lcc) kill -KILL "$$" ;;
+  lcc-link-exit-124:lcc) printf 'deliberate exit 124\n' >&2; exit 124 ;;
 esac
 
 {
@@ -107,6 +119,13 @@ esac
   case "$mode" in
     runtime-timeout) printf '%s\n' 'sleep 2' ;;
     runtime-signal) printf '%s\n' 'kill -SEGV "$$"' ;;
+    signal-vs-status)
+      if [ "$side" = ref ]; then
+        printf '%s\n' 'kill -TERM "$$"'
+      else
+        printf '%s\n' 'exit 143'
+      fi
+      ;;
     exit-124) printf '%s\n' 'printf "exit 124\n"' 'exit 124' ;;
     *) printf '%s\n' 'printf "pass\n"' 'exit 42' ;;
   esac
@@ -136,6 +155,7 @@ run_case() {
   set -e
   if [ "$actual_status" -ne "$expected_status" ]; then
     sed -n '1,120p' "$last_output" >&2
+    sed -n '1,120p' "$fake_log" >&2
     fail "expected status $expected_status, got $actual_status for: $*"
   fi
 }
@@ -147,16 +167,46 @@ assert_output() {
   }
 }
 
+assert_not_output() {
+  if grep -F -- "$1" "$last_output" >/dev/null; then
+    sed -n '1,120p' "$last_output" >&2
+    fail "unexpected output: $1"
+  fi
+}
+
 : >"$fake_log"
 run_case 0 01_pass 01_pass
 assert_output 'ok exit=42'
 assert_output 'tests selected:                       1'
+assert_output 'receipt rows:                         1   complete and unique'
+[ "$(grep -c '^01_pass ' "$last_output")" -eq 1 ] || \
+  fail "exact selection did not emit exactly one 01_pass row"
+[ "$(grep -c '^01_pass_extra ' "$last_output")" -eq 0 ] || \
+  fail "exact selection accidentally included a substring match"
 [ "$(wc -l <"$fake_log")" -eq 4 ] || fail "duplicate filter ran a test more than once"
 [ "$(grep -c -- '<-fselftest><-DVALUE=7>' "$fake_log")" -eq 4 ] || \
   fail "FLAGS were not preserved across all compiler invocations"
 
+: >"$fake_log"
+run_case 0 01_pass --glob '01_pass*' --glob '*pass_extra.c'
+assert_output 'tests selected:                       2'
+assert_output 'receipt rows:                         2   complete and unique'
+[ "$(wc -l <"$fake_log")" -eq 8 ] || \
+  fail "overlapping exact/glob selectors were not deduplicated"
+[ "$(grep -c '^01_pass ' "$last_output")" -eq 1 ] || fail "missing exact glob receipt row"
+[ "$(grep -c '^01_pass_extra ' "$last_output")" -eq 1 ] || fail "missing pattern receipt row"
+
+run_case 0 01_pass.c
+assert_output 'tests selected:                       1'
+
+run_case 2 pass
+assert_output 'no test named: pass'
+
 run_case 2 does-not-exist
-assert_output 'no tests match filter: does-not-exist'
+assert_output 'no test named: does-not-exist'
+
+run_case 2 --glob 'does-not-exist*'
+assert_output 'no tests match glob: does-not-exist*'
 
 run_case 1 02_ref_asm_fail
 assert_output 'CCOMP-FAIL'
@@ -172,17 +222,55 @@ assert_output 'LCC-NO-EXE'
 
 run_case 1 06_lcc_asm_timeout
 assert_output 'LCC-TIMEOUT'
+assert_not_output 'LCC-SIGNAL'
 
 run_case 1 07_runtime_timeout
 assert_output 'BOTH-RUN-TIMEOUT'
+assert_not_output 'RUNTIME-SIGNAL'
 
 run_case 1 08_runtime_signal
 assert_output 'RUNTIME-SIGNAL'
+assert_output 'termination ref=signal:11 lcc=signal:11'
+assert_not_output 'RUN-TIMEOUT'
 
 run_case 0 09_exit_124
 assert_output 'ok exit=124'
+assert_not_output 'RUN-TIMEOUT'
+assert_not_output 'RUNTIME-SIGNAL'
 
 run_case 1 10_lcc_no_asm
 assert_output 'LCC-NO-ASM'
+
+run_case 1 11_lcc_asm_signal
+assert_output 'LCC-SIGNAL'
+assert_output 'terminated by signal 15'
+assert_not_output 'LCC-TIMEOUT'
+
+run_case 1 12_lcc_asm_exit_124
+assert_output 'LCC-FAIL'
+assert_output 'deliberate exit 124'
+assert_not_output 'LCC-TIMEOUT'
+assert_not_output 'LCC-SIGNAL'
+
+run_case 1 13_signal_vs_status
+assert_output 'RUNTIME-SIGNAL'
+assert_output 'termination ref=signal:15 lcc=exit:143'
+
+run_case 1 14_lcc_link_signal
+assert_output 'LCC-SIGNAL'
+assert_output 'compile/link terminated by signal 9'
+assert_not_output 'LCC-TIMEOUT'
+
+run_case 1 15_lcc_link_exit_124
+assert_output 'LCC-COMPILE/LINK-FAIL'
+assert_output 'deliberate exit 124'
+assert_not_output 'LCC-TIMEOUT'
+assert_not_output 'LCC-SIGNAL'
+
+run_case 1 16_lcc_asm_exit_143
+assert_output 'LCC-FAIL'
+assert_output 'deliberate exit 143'
+assert_not_output 'LCC-TIMEOUT'
+assert_not_output 'LCC-SIGNAL'
 
 echo 'harness selftest: ok'

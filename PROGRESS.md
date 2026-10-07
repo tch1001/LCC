@@ -1,5 +1,34 @@
 # LCC Porting Progress & Handover
 
+### Wave 134 (2026-10-08, in progress)
+
+User requested nineteen more GPT-5.6 agents and continued work toward a
+production-ready CompCert replacement. Exactly nineteen managed workers were
+launched with explicit `gpt-5.6-sol` and high reasoning; no Astra workers were
+launched. Starting checkpoint `1be3c00` was clean. The immediate release target
+is the existing x86-64 little-endian Linux standard ABI, not unimplemented
+architectures. Production readiness remains unclaimed until explicit release
+gates and compatibility work are complete.
+
+Parent owns allocation subphase profiling, Pipeline/FrontendHook/Main/root
+integration and checkpoints. Workers own disjoint heap/interval improvements,
+pragma/attribute handoffs, driver options, interpreter rendering/runtime,
+debug/export, corpus/harness, installation/release gates, allocation tracing,
+diagnostics/printers/lexer/parser, and an independent proof-boundary gate.
+Builds are serialized with `/tmp/lcc-wave134-build.lock`; logs and probes live
+under `/tmp/lcc-wave134/`. The initial critical path is the measured allocator
+oracle timeout for inlined VM `main`; checker replacement or relaxed timeouts
+are not acceptable fixes.
+
+First validated slice: exact corpus selection and typed exit/signal/timeout
+receipts pass the expanded fake-compiler harness; twelve new ABI, varargs,
+aggregate, floating, volatile, builtin and preprocessor cases match the
+Wave133 binaries and upstream. This expands the corpus inventory to 84, but
+does not establish a passing integrated 84-case run. Aggregate builds are
+currently red while interval-set clients and allocation-trace proofs are
+adapted. Staged install/package tests pass against the prior binaries; final
+source-aligned executable validation remains pending.
+
 ### Wave 133 (2026-10-07)
 
 Integration checkpoint: all 25 Sol workers have finished and the managed

@@ -28,11 +28,17 @@
 #   DIFF(n)     a real difference; see docs/progress/Frontend-e2e.md
 #
 # Every compiler invocation and every test binary runs under `timeout`.
-# Completion markers distinguish a real timeout from a program that exits
-# with status 124.  A successful compiler must also produce the requested
+# Typed completion markers distinguish ordinary exit statuses, signals, and
+# real timeouts.  A successful compiler must also produce the requested
 # assembly file or executable before the harness compares or runs it.
 #
-# Usage: tests/run.sh [-v] [name-filter ...]
+# Selection is exact by default: each NAME must equal a test's basename
+# (`01_return42.c`) or stem (`01_return42`).  Intentional shell-pattern
+# selection against basenames or stems is available as `--glob PATTERN`;
+# quote PATTERN at the shell.
+# Repeated and overlapping selectors are deduplicated.
+#
+# Usage: tests/run.sh [-v] [NAME ...] [--glob PATTERN ...]
 #   TIMEOUT=<seconds>  per-compiler-invocation limit (default 600)
 #   RUNTIMEOUT=<secs>  per-test-binary limit (default 120)
 #   TEST_DIR=<path>     corpus directory (default tests/c; used by selftest)
@@ -50,7 +56,44 @@ TIMEOUT_KILL_AFTER="${TIMEOUT_KILL_AFTER:-5}"
 TEST_DIR="${TEST_DIR:-$here/c}"
 
 verbose=0
-if [ "${1:-}" = "-v" ]; then verbose=1; shift; fi
+selectors=()
+selector_kinds=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -v)
+      verbose=1
+      shift
+      ;;
+    --glob)
+      [ $# -ge 2 ] || { echo "--glob requires a pattern" >&2; exit 2; }
+      selectors+=("$2")
+      selector_kinds+=(glob)
+      shift 2
+      ;;
+    --glob=*)
+      selectors+=("${1#--glob=}")
+      selector_kinds+=(glob)
+      shift
+      ;;
+    --)
+      shift
+      while [ $# -gt 0 ]; do
+        selectors+=("$1")
+        selector_kinds+=(exact)
+        shift
+      done
+      ;;
+    -*)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      selectors+=("$1")
+      selector_kinds+=(exact)
+      shift
+      ;;
+  esac
+done
 
 [ -x "$CCOMP" ] || { echo "no ccomp at $CCOMP" >&2; exit 1; }
 [ -x "$LCC" ]   || { echo "no lcc at $LCC (run: lake build lcc)" >&2; exit 1; }
@@ -72,12 +115,39 @@ trap 'rm -rf "$work"' EXIT
 sources=()
 declare -A seen_sources=()
 shopt -s nullglob
-if [ $# -gt 0 ]; then
-  for pat in "$@"; do
-    matches=("$TEST_DIR"/*"$pat"*.c)
-    if [ ${#matches[@]} -eq 0 ]; then
-      echo "no tests match filter: $pat" >&2
-      exit 2
+all_sources=("$TEST_DIR"/*.c)
+if [ ${#selectors[@]} -gt 0 ]; then
+  for selector_index in "${!selectors[@]}"; do
+    selector="${selectors[$selector_index]}"
+    selector_kind="${selector_kinds[$selector_index]}"
+    matches=()
+    if [ "$selector_kind" = exact ]; then
+      if [ "$(basename -- "$selector")" != "$selector" ] ||
+         [[ "$selector" == *$'\t'* || "$selector" == *$'\r'* || "$selector" == *$'\n'* ]]; then
+        echo "invalid test name: $selector" >&2
+        exit 2
+      fi
+      case "$selector" in
+        *.c) candidate="$TEST_DIR/$selector" ;;
+        *) candidate="$TEST_DIR/$selector.c" ;;
+      esac
+      [ -f "$candidate" ] && matches+=("$candidate")
+      if [ ${#matches[@]} -eq 0 ]; then
+        echo "no test named: $selector" >&2
+        exit 2
+      fi
+    else
+      for candidate in "${all_sources[@]}"; do
+        candidate_basename="$(basename "$candidate")"
+        candidate_stem="${candidate_basename%.c}"
+        if [[ "$candidate_basename" == $selector || "$candidate_stem" == $selector ]]; then
+          matches+=("$candidate")
+        fi
+      done
+      if [ ${#matches[@]} -eq 0 ]; then
+        echo "no tests match glob: $selector" >&2
+        exit 2
+      fi
     fi
     for f in "${matches[@]}"; do
       if [ -z "${seen_sources[$f]+x}" ]; then
@@ -87,7 +157,7 @@ if [ $# -gt 0 ]; then
     done
   done
 else
-  sources=("$TEST_DIR"/*.c)
+  sources=("${all_sources[@]}")
 fi
 shopt -u nullglob
 [ ${#sources[@]} -gt 0 ] || { echo "no C tests in $TEST_DIR" >&2; exit 2; }
@@ -95,32 +165,69 @@ shopt -u nullglob
 timed_status=0
 timed_completed=0
 timed_out=0
+timed_kind=""
+timed_sequence=0
 run_timed() {
   local limit="$1" run_dir="$2" stdout_file="$3" stderr_file="$4"
   shift 4
-  local status_file="$run_dir/.timed-status"
+  local meta_file
   local wrapper_status
+  local meta_extra
+  local meta_valid
 
-  rm -f "$status_file"
-  timeout --kill-after="$TIMEOUT_KILL_AFTER" "$limit" bash -c '
-    status_file=$1
-    run_dir=$2
-    shift 2
-    cd "$run_dir" || exit 125
-    "$@"
-    status=$?
-    printf "%s\n" "$status" >"$status_file" || exit 125
-    exit "$status"
-  ' bash "$status_file" "$run_dir" "$@" >"$stdout_file" 2>"$stderr_file"
+  timed_sequence=$((timed_sequence+1))
+  meta_file="$work/timed-$timed_sequence.meta"
+  rm -f "$meta_file" "$meta_file.tmp"
+
+  timeout --kill-after="$TIMEOUT_KILL_AFTER" "$limit" python3 -c '
+import os
+import subprocess
+import sys
+
+meta_path = sys.argv[1]
+os.chdir(sys.argv[2])
+result = subprocess.run(sys.argv[3:])
+if result.returncode < 0:
+    kind = "signal"
+    code = -result.returncode
+else:
+    kind = "exit"
+    code = result.returncode
+with open(meta_path + ".tmp", "x", encoding="ascii") as meta:
+    meta.write(f"{kind} {code}\n")
+os.replace(meta_path + ".tmp", meta_path)
+' "$meta_file" "$run_dir" "$@" >"$stdout_file" 2>"$stderr_file"
   wrapper_status=$?
 
-  if [ -r "$status_file" ] && IFS= read -r timed_status <"$status_file"; then
-    timed_completed=1
-    timed_out=0
-  else
-    timed_status=$wrapper_status
-    timed_completed=0
+  timed_status=$wrapper_status
+  timed_completed=0
+  timed_out=0
+  timed_kind="harness-failure"
+  meta_valid=0
+  if [ -r "$meta_file" ] && read -r timed_kind timed_status meta_extra <"$meta_file" &&
+     [ -z "${meta_extra:-}" ] && [[ "$timed_status" =~ ^[0-9]+$ ]]; then
+    case "$timed_kind" in
+      exit)
+        if [ "$timed_status" -le 255 ]; then
+          meta_valid=1
+        fi
+        ;;
+      signal)
+        if [ "$timed_status" -ge 1 ] && [ "$timed_status" -le 127 ]; then
+          meta_valid=1
+        fi
+        ;;
+    esac
+  fi
+  if [ "$wrapper_status" -eq 124 ] || [ "$wrapper_status" -eq 137 ]; then
     timed_out=1
+    timed_kind="harness-failure"
+    timed_status=$wrapper_status
+  elif [ "$wrapper_status" -eq 0 ] && [ "$meta_valid" -eq 1 ]; then
+    timed_completed=1
+  else
+    timed_kind="harness-failure"
+    timed_status=$wrapper_status
   fi
 }
 
@@ -130,37 +237,13 @@ runtime_completed=0
 runtime_timed_out=0
 run_executable() {
   local run_dir="$1"
-  local meta_file="$run_dir/run.meta"
-  rm -f "$meta_file"
   run_timed "$RUNTIMEOUT" "$run_dir" "$run_dir/run.out" "$run_dir/run.err" \
-    python3 -c '
-import subprocess
-import sys
-
-meta_path = sys.argv[1]
-result = subprocess.run(sys.argv[2:])
-if result.returncode < 0:
-    kind = "signal"
-    code = -result.returncode
-    shell_status = 128 + code
-else:
-    kind = "exit"
-    code = result.returncode
-    shell_status = code
-with open(meta_path, "w", encoding="ascii") as meta:
-    meta.write(f"{kind} {code}\n")
-raise SystemExit(shell_status)
-' "$meta_file" ./u.exe
+    ./u.exe
 
   runtime_completed=$timed_completed
   runtime_timed_out=$timed_out
   runtime_status=$timed_status
-  runtime_kind=""
-  if [ "$runtime_completed" -eq 1 ]; then
-    if ! read -r runtime_kind runtime_status <"$meta_file"; then
-      runtime_kind="harness-failure"
-    fi
-  fi
+  runtime_kind=$timed_kind
 }
 
 diagnostic() {
@@ -168,6 +251,9 @@ diagnostic() {
 }
 
 pass_asm=0; fail_asm=0; pass_ws=0; fail_ws=0; pass_run=0; fail_run=0
+receipt_rows=0
+declare -A emitted_sources=()
+declare -A emitted_names=()
 norm()  { sed -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^[[:space:]]*//' "$1"; }
 normr() { sed -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^[[:space:]]*//' \
               -e 's/%[a-z0-9]*/%R/g' "$1"; }
@@ -194,17 +280,25 @@ for src in "${sources[@]}"; do
 
   run_timed "$TIMEOUT" "$ref_dir" "$ref_dir/S.out" "$ref_dir/S.err" \
     "$CCOMP" "${extra[@]}" -S u.c -o u.s
-  rc_ref_s=$timed_status; completed_ref_s=$timed_completed; timeout_ref_s=$timed_out
+  rc_ref_s=$timed_status; kind_ref_s=$timed_kind
+  completed_ref_s=$timed_completed; timeout_ref_s=$timed_out
   run_timed "$TIMEOUT" "$new_dir" "$new_dir/S.out" "$new_dir/S.err" \
     "$LCC" "${extra[@]}" -S u.c -o u.s
-  rc_new_s=$timed_status; completed_new_s=$timed_completed; timeout_new_s=$timed_out
+  rc_new_s=$timed_status; kind_new_s=$timed_kind
+  completed_new_s=$timed_completed; timeout_new_s=$timed_out
 
   asm="?"; asmws="-"
   note=""
   if [ "$timeout_ref_s" -eq 1 ]; then
     asm="CCOMP-TIMEOUT"
     note="ccomp did not finish within ${TIMEOUT}s"
-  elif [ "$completed_ref_s" -ne 1 ] || [ "$rc_ref_s" -ne 0 ]; then
+  elif [ "$completed_ref_s" -ne 1 ]; then
+    asm="CCOMP-HARNESS-FAIL"
+    note="could not obtain ccomp assembly status (wrapper exit $rc_ref_s)"
+  elif [ "$kind_ref_s" = signal ]; then
+    asm="CCOMP-SIGNAL"
+    note="ccomp assembly terminated by signal $rc_ref_s"
+  elif [ "$rc_ref_s" -ne 0 ]; then
     asm="CCOMP-FAIL"
     note="$(diagnostic "$ref_dir/S.out" "$ref_dir/S.err")"
   elif [ ! -f "$ref_dir/u.s" ]; then
@@ -213,7 +307,13 @@ for src in "${sources[@]}"; do
   elif [ "$timeout_new_s" -eq 1 ]; then
     asm="LCC-TIMEOUT"
     note="lcc did not finish within ${TIMEOUT}s"
-  elif [ "$completed_new_s" -ne 1 ] || [ "$rc_new_s" -ne 0 ]; then
+  elif [ "$completed_new_s" -ne 1 ]; then
+    asm="LCC-HARNESS-FAIL"
+    note="could not obtain lcc assembly status (wrapper exit $rc_new_s)"
+  elif [ "$kind_new_s" = signal ]; then
+    asm="LCC-SIGNAL"
+    note="lcc assembly terminated by signal $rc_new_s"
+  elif [ "$rc_new_s" -ne 0 ]; then
     asm="LCC-FAIL"
     note="$(diagnostic "$new_dir/S.out" "$new_dir/S.err")"
   elif [ ! -f "$new_dir/u.s" ]; then
@@ -243,16 +343,24 @@ for src in "${sources[@]}"; do
   # --- full compile, link and run --------------------------------------
   run_timed "$TIMEOUT" "$ref_dir" "$ref_dir/C.out" "$ref_dir/C.err" \
     "$CCOMP" "${extra[@]}" u.c -o u.exe "-L$RUNTIME"
-  rc_ref_c=$timed_status; completed_ref_c=$timed_completed; timeout_ref_c=$timed_out
+  rc_ref_c=$timed_status; kind_ref_c=$timed_kind
+  completed_ref_c=$timed_completed; timeout_ref_c=$timed_out
   run_timed "$TIMEOUT" "$new_dir" "$new_dir/C.out" "$new_dir/C.err" \
     "$LCC" "${extra[@]}" u.c -o u.exe "-L$RUNTIME"
-  rc_new_c=$timed_status; completed_new_c=$timed_completed; timeout_new_c=$timed_out
+  rc_new_c=$timed_status; kind_new_c=$timed_kind
+  completed_new_c=$timed_completed; timeout_new_c=$timed_out
 
   run="?"
   if [ "$timeout_ref_c" -eq 1 ]; then
     run="CCOMP-TIMEOUT"
     [ -n "$note" ] || note="ccomp compile/link exceeded ${TIMEOUT}s"
-  elif [ "$completed_ref_c" -ne 1 ] || [ "$rc_ref_c" -ne 0 ]; then
+  elif [ "$completed_ref_c" -ne 1 ]; then
+    run="CCOMP-HARNESS-FAIL"
+    [ -n "$note" ] || note="could not obtain ccomp compile/link status (wrapper exit $rc_ref_c)"
+  elif [ "$kind_ref_c" = signal ]; then
+    run="CCOMP-SIGNAL"
+    [ -n "$note" ] || note="ccomp compile/link terminated by signal $rc_ref_c"
+  elif [ "$rc_ref_c" -ne 0 ]; then
     run="CCOMP-COMPILE/LINK-FAIL"
     [ -n "$note" ] || note="$(diagnostic "$ref_dir/C.out" "$ref_dir/C.err")"
   elif [ ! -x "$ref_dir/u.exe" ]; then
@@ -261,7 +369,13 @@ for src in "${sources[@]}"; do
   elif [ "$timeout_new_c" -eq 1 ]; then
     run="LCC-TIMEOUT"
     [ -n "$note" ] || note="lcc compile/link exceeded ${TIMEOUT}s"
-  elif [ "$completed_new_c" -ne 1 ] || [ "$rc_new_c" -ne 0 ]; then
+  elif [ "$completed_new_c" -ne 1 ]; then
+    run="LCC-HARNESS-FAIL"
+    [ -n "$note" ] || note="could not obtain lcc compile/link status (wrapper exit $rc_new_c)"
+  elif [ "$kind_new_c" = signal ]; then
+    run="LCC-SIGNAL"
+    [ -n "$note" ] || note="lcc compile/link terminated by signal $rc_new_c"
+  elif [ "$rc_new_c" -ne 0 ]; then
     run="LCC-COMPILE/LINK-FAIL"
     [ -n "$note" ] || note="$(diagnostic "$new_dir/C.out" "$new_dir/C.err")"
   elif [ ! -x "$new_dir/u.exe" ]; then
@@ -305,12 +419,46 @@ for src in "${sources[@]}"; do
   fi
   case "$run" in ok*) pass_run=$((pass_run+1));; *) fail_run=$((fail_run+1));; esac
 
-  printf '%-26s %-11s %-11s %-22s %s\n' "$name" "$asm" "$asmws" "$run" "$note"
+  if [ -n "${emitted_sources[$src]+x}" ] || [ -n "${emitted_names[$name]+x}" ]; then
+    echo "internal error: duplicate receipt row for $src" >&2
+    exit 1
+  fi
+  if ! printf '%-26s %-11s %-11s %-22s %s\n' "$name" "$asm" "$asmws" "$run" "$note"; then
+    echo "failed to write receipt row for $src" >&2
+    exit 1
+  fi
+  emitted_sources[$src]=1
+  emitted_names[$name]=1
+  receipt_rows=$((receipt_rows+1))
 done
 
-printf '%s\n' "--------------------------------------------------------------------------------------"
-echo "assembly byte-identical:             $pass_asm   differing: $fail_asm"
-echo "assembly explained (tabs/regs/order): $pass_ws   unexplained: $fail_ws"
-echo "run matches (status + stdout):       $pass_run   differing: $fail_run"
-echo "tests selected:                       ${#sources[@]}"
+expected_rows=${#sources[@]}
+if [ "$receipt_rows" -ne "$expected_rows" ] || [ "$test_index" -ne "$expected_rows" ]; then
+  echo "internal error: receipt has $receipt_rows rows for $expected_rows selected tests" >&2
+  exit 1
+fi
+if [ $((pass_asm+fail_asm)) -ne "$expected_rows" ] ||
+   [ $((pass_ws+fail_ws)) -ne "$expected_rows" ] ||
+   [ $((pass_run+fail_run)) -ne "$expected_rows" ]; then
+  echo "internal error: receipt counters do not cover every selected test" >&2
+  exit 1
+fi
+for src in "${sources[@]}"; do
+  if [ -z "${emitted_sources[$src]+x}" ]; then
+    echo "internal error: no receipt row for $src" >&2
+    exit 1
+  fi
+done
+
+if ! {
+  printf '%s\n' "--------------------------------------------------------------------------------------"
+  printf 'assembly byte-identical:             %s   differing: %s\n' "$pass_asm" "$fail_asm"
+  printf 'assembly explained (tabs/regs/order): %s   unexplained: %s\n' "$pass_ws" "$fail_ws"
+  printf 'run matches (status + stdout):       %s   differing: %s\n' "$pass_run" "$fail_run"
+  printf 'tests selected:                       %s\n' "$expected_rows"
+  printf 'receipt rows:                         %s   complete and unique\n' "$receipt_rows"
+}; then
+  echo "failed to write receipt summary" >&2
+  exit 1
+fi
 [ $fail_ws -eq 0 ] && [ $fail_run -eq 0 ]
