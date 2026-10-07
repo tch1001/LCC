@@ -37,9 +37,10 @@ def initialState (config : Configuration.Config) : ExportDriver.State :=
 `Cfrontend.Atoms` is deliberately the short, sequential atom table used by
 the compiler executable.  `clightgen`, however, defaults to Camlcoq's
 canonical string encoding.  The first successful front-end run discovers
-the complete finite set of names.  Replaying only `C2C.convertProgram` from
-the same elaborated C tree with this pre-populated table gives the program
-the exact canonical identifiers; it is not merely a printer substitution.
+the complete finite set of names and unit-local literal cache.  Replaying
+`C2C` from the same elaborated C tree with canonical atoms and that cache
+gives the program the exact canonical identifiers; it is not merely a
+printer substitution.
 -/
 
 /-- Add every discovered string to a Camlcoq canonical table. -/
@@ -60,6 +61,57 @@ def canonicalAtomTable (table : Atoms.Table) : Atoms.Table :=
     emitting a mixed-mode AST. -/
 def allAtomsCanonical (table : Atoms.Table) : Bool :=
   (Atoms.elements table).all fun entry => entry.1 == Camlcoq.posOfString entry.2
+
+/-- Rebuild a table with compact identifiers while preserving its set of
+    names.  The discovery pass only needs process-wide name occupancy; using
+    compact identifiers prevents canonical positives from colliding with its
+    sequential fallback allocations. -/
+def compactAtomTable (table : Atoms.Table) : Atoms.Table :=
+  (Atoms.elements table).foldl (fun result entry =>
+    (Atoms.intern_string result entry.2).2) {}
+
+private def canonicalIdentFrom (atoms : Atoms.Table) (id : Ident) : Ident :=
+  match PTree.get id atoms.string_of_atom with
+  | some name => Camlcoq.posOfString name
+  | none => id
+
+/-- Preserve the discovery pass's string-literal cache while replacing every
+    cached identifier by its canonical encoding.  Reusing this cache during
+    replay is essential: preloading `__stringlit_N` atoms and then asking C2C
+    to generate them afresh makes its collision check choose different names. -/
+private def canonicalStringTable (state : Cfrontend.C2C.State) :
+    Std.HashMap String Ident :=
+  state.stringTable.fold (init := ({} : Std.HashMap String Ident))
+    fun result literal id =>
+      result.insert literal (canonicalIdentFrom state.atoms id)
+
+private def canonicalWideStringTable (state : Cfrontend.C2C.State) :
+    Std.HashMap (List Int × C.ikind) Ident :=
+  state.wstringTable.fold
+      (init := ({} : Std.HashMap (List Int × C.ikind) Ident)) fun result literal id =>
+    result.insert literal (canonicalIdentFrom state.atoms id)
+
+/-- String-literal cache hits do not recreate their `decl_atom` metadata, so
+    carry exactly those discovered entries into the canonical replay. -/
+private def canonicalLiteralDeclAtoms (state : Cfrontend.C2C.State) :
+    Cfrontend.C2C.AtomTable :=
+  (Atoms.elements state.atoms).foldl (fun result entry =>
+    match PTree.get entry.1 state.decl_atom with
+    | some info =>
+        if info.a_literal == .No_literal then result
+        else PTree.set (Camlcoq.posOfString entry.2) info result
+    | none => result) Cfrontend.C2C.emptyAtoms
+
+private def canonicalReplayState (flags : Clflags)
+    (attributeRegistry : Cparser.Cutil.attribute_registry) (base : Atoms.Table)
+    (discovered : Cfrontend.C2C.State) : Cfrontend.C2C.State :=
+  { flags := flags
+    attributeRegistry := attributeRegistry
+    atoms := extendCanonicalAtomTable base discovered.atoms
+    decl_atom := canonicalLiteralDeclAtoms discovered
+    stringNum := discovered.stringNum
+    stringTable := canonicalStringTable discovered
+    wstringTable := canonicalWideStringTable discovered }
 
 /-- Identifier definitions are emitted in name order, as by
     `ExportBase.iter_hashtbl_sorted`. -/
@@ -134,7 +186,8 @@ def errmsgToString (atoms : Atoms.Table) (message : Errmsg) : String :=
 def discoverFrontEnd (flags : Clflags) (initial : Cparser.Env.Initial)
     (gensym : Cparser.Env.Gensym) (sourcename text : String) :
     Diagnostics.Diag
-      (LCC.C.program × Csyntax.program × Cfrontend.C2C.State × Cparser.Env.Gensym) := do
+      (LCC.C.program × Csyntax.program × Cfrontend.C2C.State ×
+        Cparser.Elab.ElabState) := do
   Diagnostics.reset
   let text ← match Cparser.Parse.check_preprocessed sourcename text with
     | .ok checked => pure checked
@@ -151,13 +204,13 @@ def discoverFrontEnd (flags : Clflags) (initial : Cparser.Env.Initial)
   Diagnostics.check_errors
   let (csyntax, c2cState) ← StateT.run
     (Cfrontend.C2C.convertProgram initial Cfrontend.C2C.process_pragma program)
-    { flags := flags }
-  pure (program, csyntax, c2cState, elabState.gensym)
+    { flags := flags, attributeRegistry := elabState.attributeRegistry }
+  pure (program, csyntax, c2cState, elabState)
 
 private def printMessages
     (result : Except Diagnostics.Abort (α × Diagnostics.DiagState)) : IO Unit := do
   let stderr ← IO.getStderr
-  for message in Diagnostics.Diag.renderedMessages result do
+  for message in Diagnostics.Diag.renderedTerminalMessages result do
     stderr.putStrLn message
 
 /-- Internal exception marker. Diagnostics have already been rendered. -/
@@ -183,12 +236,12 @@ private def requireFrontEndStage
     names used by CompCert's `Parse.preprocessed_file` and `Frontend.parse_c_file`.
     The canonical replay is timed separately under the same C2C timer below,
     so the reported total includes all work performed by this runtime. -/
-private def discoverFrontEndTimed (flags : Clflags)
+private def discoverFrontEndTimed (flags : Clflags) (atoms : Atoms.Table)
     (initial : Cparser.Env.Initial) (gensym : Cparser.Env.Gensym)
     (diagnostics : Diagnostics.DiagState) (sourcename text : String) :
     Timing.TimingM
       (LCC.C.program × Csyntax.program × Cfrontend.C2C.State ×
-        Cparser.Env.Gensym) := do
+        Cparser.Elab.ElabState) := do
   let checked := Diagnostics.Diag.run (do
     Diagnostics.reset
     match Cparser.Parse.check_preprocessed sourcename text with
@@ -231,9 +284,11 @@ private def discoverFrontEndTimed (flags : Clflags)
     Diagnostics.Diag.run
       (StateT.run
         (Cfrontend.C2C.convertProgram initial Cfrontend.C2C.process_pragma program)
-        { flags := flags }) diagnostics) (program, diagnostics)
+        { flags := flags, atoms := atoms,
+          attributeRegistry := elabState.attributeRegistry }) diagnostics)
+      (program, diagnostics)
   let ((csyntax, c2cState), diagnostics) ← requireFrontEndStage converted
-  let result := (program, csyntax, c2cState, elabState.gensym)
+  let result := (program, csyntax, c2cState, elabState)
   liftTimingIO (printMessages (.ok (result, diagnostics)))
   pure result
 
@@ -283,27 +338,38 @@ private def parseSourceTimed (state : ExportDriver.State)
     (runtime : RuntimeState)
     (sourcename text : String) : Timing.TimingM FrontEndUnit := do
   let diagnostics := { state.common.diagnostics with messages := #[] }
-  let (cAst, _, discoveredState, gensym) ←
-    discoverFrontEndTimed state.common.flags initial runtime.gensym diagnostics
-      sourcename text
+  let discoveryAtoms := match state.atomNaming with
+    | .short => runtime.atoms
+    | .canonical => compactAtomTable runtime.atoms
+  let (cAst, _, discoveredState, elabState) ←
+    discoverFrontEndTimed state.common.flags discoveryAtoms initial runtime.gensym
+      diagnostics sourcename text
   -- Camlcoq's atom tables live for the whole process.  Replaying C2C from
   -- the accumulated table preserves that behavior across multiple input
   -- files in both naming modes.
-  let replayAtoms := match state.atomNaming with
-    | .short => runtime.atoms
-    | .canonical => extendCanonicalAtomTable runtime.atoms discoveredState.atoms
+  let replayState := match state.atomNaming with
+    | .short =>
+        { flags := state.common.flags, atoms := runtime.atoms,
+          attributeRegistry := elabState.attributeRegistry }
+    | .canonical =>
+        canonicalReplayState state.common.flags elabState.attributeRegistry
+          runtime.atoms discoveredState
   let replay ← Timing.time state.common.flags "CompCert C generation" (fun input =>
     let (cAst, diagnostics) := input
+    let convert := match state.atomNaming with
+      | .short =>
+          Cfrontend.C2C.convertProgram initial Cfrontend.C2C.process_pragma cAst
+      | .canonical =>
+          Cfrontend.C2C.convertProgramWithLiteralCache initial
+            Cfrontend.C2C.process_pragma cAst
     Diagnostics.Diag.run
-        (StateT.run
-          (Cfrontend.C2C.convertProgram initial Cfrontend.C2C.process_pragma cAst)
-          { flags := state.common.flags, atoms := replayAtoms })
+        (StateT.run convert replayState)
         diagnostics) (cAst, diagnostics)
   let ((program, replayState), _) ← requireFrontEndStage replay
   if state.atomNaming == .canonical && !allAtomsCanonical replayState.atoms then
     liftTimingIO (fatalCompilation state.common.diagnostics sourcename
       "canonical atom discovery/replay mismatch")
-  let unit := FrontEndUnit.mk cAst program replayState gensym
+  let unit := FrontEndUnit.mk cAst program replayState elabState.gensym
   liftTimingIO (writeDumps state sourcename unit)
   pure unit
 
@@ -480,6 +546,14 @@ private def twoShortAtoms : Atoms.Table :=
   "Definition _main : ident := 7%positive.\n"
 #guard (freshIdentOracle .canonical twoShortAtoms).first_unused_ident () ==
   Pos.ofNat 128
+
+private def customAttributeRegistry : Cparser.Cutil.attribute_registry :=
+  Cparser.Cutil.declare_attribute Cparser.Cutil.frontend_attribute_registry
+    "wave134_export" .Attr_name
+
+#guard Cparser.Cutil.class_of_attribute_in
+    (canonicalReplayState {} customAttributeRegistry {} {}).attributeRegistry
+      (.Attr "wave134_export" []) == .Attr_name
 
 end Clightgen
 end LCC

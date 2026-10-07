@@ -26,6 +26,30 @@ retroactively change the immutable candidate2 hashes or historical failures.
 
 ### Candidate 2 baseline receipt
 
+The later full build also passes after canonical export integration:
+`full-build4.log` reports 2,135 jobs and `proof-boundary-final-source.log`
+reports the same five standard axiom sets. The export replay now preserves
+canonicalized unit-local literal caches and metadata through a shared C2C
+conversion body, retaining strict canonical validation. All 168 canonical
+corpus emissions pass; twelve representative modules pass Coq checking.
+The final focused CLI fix rejects accumulated command-line errors before
+clearing diagnostic messages for `.c`, `.i`, and `.p` inputs. Its clightgen
+SHA-256 is `0c16d59d9bc7b7e8c358b56384fbf03501d53c8345e2b391ea0f7daa0c12c55d`.
+
+The complete pinned upstream regression run selects all 94 fixed-target
+`TESTS`, `TESTS_COMP`, `TESTS_DIFF`, and `EXTRAS` cases, excluding only upstream's
+explicit `funct1` known failure. The immutable exploratory run passes 93/94;
+only `floats.c` compilation times out at 180 seconds. GDB shows the lexer
+recomputing `List.length` on the whole remaining source per token. The original
+Lexer worker is fixing that quadratic behavior. The runner preserves exact
+upstream fixture selection and `Runtest` comparisons; it neither normalizes
+floating output nor silently omits failures. Artifacts are under
+`/tmp/lcc-wave134/upstream-regression-explore.iGfi3s/`.
+
+The proof-source scanner now explicitly requires `perl` and `rg`; a missing
+search executable fails rather than looking like a clean scan. A synthetic
+missing-`rg` PATH test returns 1 with the expected diagnostic.
+
 The source-aligned full build passes **2,135 jobs**. The five principal
 theorem queries in `tests/ProofBoundary.lean` report exactly
 `[propext, Classical.choice, Quot.sound]`. No proof escapes were introduced.

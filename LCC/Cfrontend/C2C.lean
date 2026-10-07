@@ -2143,23 +2143,10 @@ def debug_set_struct_ofs (env : composite_env)
 
 /-! ### Conversion of a `C.program` into a `Csyntax.program` -/
 
-/-- `C2C.convertProgram`.
-
-    The OCaml reads the initial environment out of the global state of
-    `Env` (set by `Env.set_builtins C2C.builtins` in `Frontend`); here the
-    result of `Env.set_builtins` is the explicit `init` argument, and the
-    pragma hook (`CPragmas.process_pragma`) is the explicit `hook`
-    argument.  Debug callbacks update the explicit `State.debugState`; its
-    empty default preserves the old call pattern, and callers can project the
-    completed collector from the resulting state.  The final `Camlcoq` atom
-    table is the `atoms` field of the resulting `State`. -/
-def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
-    C2CM Csyntax.program := do
-  Diagnostics.reset
-  resetPragmaReservations
-  modify fun st =>
-    { st with stringNum := 0, decl_atom := emptyAtoms,
-              stringTable := {}, wstringTable := {} }
+/-- Shared body of `convertProgram` after compilation-unit mutable state has
+    been prepared by the selected entry point. -/
+private def convertProgramCore (init : Env.Initial) (hook : PragmaHook)
+    (p : C.program) : C2CM Csyntax.program := do
   let p ← cleanupGlobals (Env.initial_declarations init ++ p)
   let env := translEnv Env.empty p
   let typs ← convertCompositedefs env [] p
@@ -2184,6 +2171,37 @@ def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
           debug_set_struct_ofs ce typs
           Diagnostics.check_errors
           pure p'
+
+/-- `C2C.convertProgram`.
+
+    The OCaml reads the initial environment out of the global state of
+    `Env` (set by `Env.set_builtins C2C.builtins` in `Frontend`); here the
+    result of `Env.set_builtins` is the explicit `init` argument, and the
+    pragma hook (`CPragmas.process_pragma`) is the explicit `hook`
+    argument.  Debug callbacks update the explicit `State.debugState`; its
+    empty default preserves the old call pattern, and callers can project the
+    completed collector from the resulting state.  The final `Camlcoq` atom
+    table is the `atoms` field of the resulting `State`. -/
+def convertProgram (init : Env.Initial) (hook : PragmaHook) (p : C.program) :
+    C2CM Csyntax.program := do
+  Diagnostics.reset
+  resetPragmaReservations
+  modify fun st =>
+    { st with stringNum := 0, decl_atom := emptyAtoms,
+              stringTable := {}, wstringTable := {} }
+  convertProgramCore init hook p
+
+/-- Canonical-export replay entry point.  The caller supplies the exact
+    unit-local `stringTable`, `wstringTable`, `stringNum`, and literal-only
+    `decl_atom` metadata discovered by an earlier conversion.  Retaining that
+    cache makes `name_for_string_literal` reuse the same fresh names while the
+    shared conversion body and all normal per-unit pragma resets remain
+    identical to `convertProgram`. -/
+def convertProgramWithLiteralCache (init : Env.Initial) (hook : PragmaHook)
+    (p : C.program) : C2CM Csyntax.program := do
+  Diagnostics.reset
+  resetPragmaReservations
+  convertProgramCore init hook p
 
 /-- Debug-aware companion to `convertProgram`.  The caller seeds
     `State.debugState` with the collector returned by elaboration; this entry

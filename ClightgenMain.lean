@@ -73,9 +73,19 @@ private def parseClightgenArguments
         | some (.Unit update) => parseClightgenArguments spec rest (update state)
 
 private def parseClightgenCommandLine (arguments : List String)
-    (config : Configuration.Config) : Except Commandline.CmdError ExportDriver.State :=
-  parseClightgenArguments (ExportDriver.actions config) arguments
-    (Clightgen.initialState config)
+    (config : Configuration.Config)
+    (initial : ExportDriver.State := Clightgen.initialState config) :
+    Except Commandline.CmdError ExportDriver.State :=
+  parseClightgenArguments (ExportDriver.actions config) arguments initial
+
+private def initializeDiagnosticsColor
+    (state : ExportDriver.State) : IO ExportDriver.State := do
+  let stderr ← IO.getStderr
+  let stderrIsTty ← stderr.isTty
+  let term ← IO.getEnv "TERM"
+  let enabled := Cparser.Diagnostics.terminalSupportsColor stderrIsTty term
+  pure { state with common := { state.common with diagnostics :=
+    { state.common.diagnostics with color_diagnostics := enabled } } }
 
 def runClightgen (argv : List String) : IO UInt32 := do
   try
@@ -87,7 +97,8 @@ def runClightgen (argv : List String) : IO UInt32 := do
     match Configuration.validateTarget config with
     | .ok () => pure ()
     | .error message => throw (IO.userError message)
-    match parseClightgenCommandLine arguments config with
+    let initial ← initializeDiagnosticsColor (Clightgen.initialState config)
+    match parseClightgenCommandLine arguments config initial with
     | .error error => clightgenError error.message
     | .ok state =>
         if state.helpRequested then
@@ -99,7 +110,10 @@ def runClightgen (argv : List String) : IO UInt32 := do
             return 0
         | none =>
             for message in state.common.diagnostics.messages do
-              IO.eprintln (message.render state.common.diagnostics.diagnostics_format)
+              IO.eprintln (if state.common.diagnostics.color_diagnostics then
+                message.renderColor state.common.diagnostics.diagnostics_format
+              else message.render state.common.diagnostics.diagnostics_format)
+            if state.common.diagnostics.num_errors > 0 then return 2
             let state := { state with common := { state.common with
               diagnostics := { state.common.diagnostics with messages := #[] } } }
             Clightgen.run state config

@@ -4,6 +4,13 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
+for command_name in perl rg; do
+  command -v "$command_name" >/dev/null 2>&1 || {
+    printf 'proof boundary requires %s\n' "$command_name" >&2
+    exit 1
+  }
+done
+
 scan_only=0
 case "${1:-}" in
   "") ;;

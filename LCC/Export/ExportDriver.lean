@@ -99,9 +99,44 @@ private def runDiag {α} (diagnostic : Diagnostics.Diag α)
 
 private def processDiagnosticOption (argument : String) (state : State) :
     Except CmdError State :=
-  let diagnostics := runDiag (Diagnostics.process_option argument)
-    state.common.diagnostics
-  .ok { state with common := { state.common with diagnostics := diagnostics } }
+  match Diagnostics.Diag.run (Diagnostics.process_option argument)
+      state.common.diagnostics with
+  | .ok (true, diagnostics) =>
+      .ok { state with common := { state.common with diagnostics := diagnostics } }
+  | .ok (false, _) =>
+      .error (.invalid s!"Unknown option `{argument}'")
+  | .error abort =>
+      .ok { state with common := { state.common with diagnostics := abort.state } }
+
+private def processMaxErrors (argument : String) (state : State) :
+    Except CmdError State :=
+  let value := (argument.drop "-fmax-errors=".length).toString
+  match value.toInt? with
+  | none => .error (.integerArgument "-fmax-errors" value)
+  | some limit =>
+      let maxError := if limit > 0 then limit.toNat else 0
+      .ok { state with common := { state.common with diagnostics :=
+        { state.common.diagnostics with max_error := maxError } } }
+
+private def processDiagnosticFormat (argument : String) (state : State) :
+    Except CmdError State :=
+  let value := (argument.drop "-fdiagnostics-format=".length).toString
+  match Diagnostics.parse_loc_format value with
+  | some format =>
+      .ok { state with common := { state.common with diagnostics :=
+        { state.common.diagnostics with diagnostics_format := format } } }
+  | none =>
+      .error (.invalid s!"Invalid value '{value}' in '-fdiagnostics-format={value}'")
+
+private def processWarningAsError (argument : String) (state : State) :
+    Except CmdError State :=
+  let warning := (argument.drop "-Werror=".length).toString
+  match Diagnostics.warning_of_string warning with
+  | some _ => processDiagnosticOption argument state
+  | none =>
+      let diagnostics := runDiag (Diagnostics.unknown_warning argument)
+        state.common.diagnostics
+      .ok { state with common := { state.common with diagnostics := diagnostics } }
 
 private def diagnosticActions : List (pattern × action State) :=
   [ (.Exact "-Wfatal-errors", .SelfResult processDiagnosticOption)
@@ -112,9 +147,11 @@ private def diagnosticActions : List (pattern × action State) :=
   , (.Exact "-w", .SelfResult processDiagnosticOption)
   , (.Exact "-fdiagnostics-show-option", .SelfResult processDiagnosticOption)
   , (.Exact "-fno-diagnostics-show-option", .SelfResult processDiagnosticOption)
-  , (.Prefix "-fmax-errors=", .SelfResult processDiagnosticOption)
-  , (.Prefix "-fdiagnostics-format=", .SelfResult processDiagnosticOption)
-  , (.Prefix "-Werror=", .SelfResult processDiagnosticOption)
+  , (.Prefix "-fmax-errors=", .SelfResult processMaxErrors)
+  , (.Regexp "-fdiagnostics-format=\\(ccomp\\|msvc\\|vi\\)",
+      .SelfResult processDiagnosticFormat)
+  , (.Exact "-Werror=", .SelfResult processWarningAsError)
+  , (.Prefix "-Werror=", .SelfResult processWarningAsError)
   , (.Prefix "-Wno-error=", .SelfResult processDiagnosticOption)
   , (.Prefix "-Wno-", .SelfResult processDiagnosticOption)
   , (.Prefix "-W", .SelfResult processDiagnosticOption) ]
@@ -401,6 +438,18 @@ private def alreadyPreprocessed : State :=
 #guard match parseAndValidate ["clightgen"] with
   | .ok _ => false
   | .error _ => true
+#guard match parse ["clightgen", "-fmax-errors=bogus", "--version"] with
+  | .error (.integerArgument "-fmax-errors" "bogus") => true
+  | _ => false
+#guard match parse ["clightgen", "-fdiagnostics-format=bogus", "--version"] with
+  | .error (.invalid _) => true
+  | _ => false
+#guard match parse ["clightgen", "-fdiagnostics-format=ccompjunk", "--version"] with
+  | .error (.invalid _) => true
+  | _ => false
+#guard match parse ["clightgen", "-fmax-errors=-1", "--version"] with
+  | .ok state => state.common.diagnostics.max_error == 0
+  | .error _ => false
 
 private def temporaryRenderFunction : Clight.function :=
   { fn_return := Ctypes.type_int32s

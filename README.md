@@ -53,8 +53,10 @@ with quiet/default/full reduction traces. Allocation tracing and pragma
 reservations are wired. Loaded PIC configuration and large-literal performance
 are fixed with focused regressions. The full debug corpus now passes 84/84,
 and diagnostics color passes real terminal/pipe checks. Remaining integration
-work includes canonical export replay, the complete upstream regression suite,
-independent readiness review, and final clean-candidate release gates.
+work includes a large-file lexer slowdown found by the complete upstream
+regression suite (93/94 pass), independent readiness review, and final
+clean-candidate release gates. Canonical export now emits both modes for all
+84 corpus sources; twelve representative generated modules typecheck in Coq.
 
 The interpreter requires explicit limits, for example
 `lcc -interp -quiet -interp-fuel 10000 -interp-string-limit 4096 input.c`.

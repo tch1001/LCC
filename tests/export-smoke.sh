@@ -54,6 +54,126 @@ COMPCERT_CONFIG="$config" "$compiler" -csyntax \
 COMPCERT_CONFIG="$config" "$compiler" -csyntax -short-idents \
   -o "$work/generated-csyntax-short.v" "$work/probe.c"
 
+generate_canonical_regression() {
+  local name="$1"
+  local source="$2"
+  shift 2
+  for mode in clight csyntax; do
+    COMPCERT_CONFIG="$config" "$compiler" "-$mode" "$@" \
+      -o "$work/regression-$name-$mode.v" "$source"
+    grep -Fq 'Definition prog :' "$work/regression-$name-$mode.v"
+  done
+}
+
+generate_canonical_regression struct "$root/tests/c/77_struct_roundtrip.c" \
+  -fstruct-passing
+generate_canonical_regression printf "$root/tests/c/15_printf.c"
+generate_canonical_regression knr "$root/tests/c/64_knr.c"
+generate_canonical_regression macro "$root/tests/c/84_preprocessor_conditionals.c" \
+  -std=c11 -DWAVE_LEVEL=4 -DWAVE_NAME=sol
+
+expect_cli_failure() {
+  local expected="$1"
+  shift
+  if COMPCERT_CONFIG="$config" "$compiler" "$@" \
+      >"$work/diagnostic.stdout" 2>"$work/diagnostic.stderr"; then
+    printf 'diagnostic option unexpectedly succeeded: %s\n' "$*" >&2
+    exit 1
+  fi
+  grep -Fq "$expected" "$work/diagnostic.stderr"
+}
+
+expect_cli_failure 'argument to option `-fmax-errors' \
+  -fmax-errors=not-a-number --version
+expect_cli_failure "Unknown option \`-fdiagnostics-format=bogus'" \
+  -fdiagnostics-format=bogus --version
+expect_cli_failure "Invalid value 'ccompjunk'" \
+  -fdiagnostics-format=ccompjunk --version
+COMPCERT_CONFIG="$config" "$compiler" -fmax-errors=-1 --version \
+  >"$work/negative-max-errors.stdout"
+
+cat > "$work/pending-diagnostic.c" <<'EOF'
+int main(void) { return 42; }
+EOF
+cp "$work/pending-diagnostic.c" "$work/pending-diagnostic.i"
+cp "$work/pending-diagnostic.c" "$work/pending-diagnostic.p"
+
+expect_pending_diagnostic_failure() {
+  local suffix="$1"
+  local output="$work/pending-diagnostic-$suffix.v"
+  set +e
+  COMPCERT_CONFIG="$config" "$compiler" -Werror -Wwave134-unknown \
+    -o "$output" "$work/pending-diagnostic.$suffix" \
+    >"$work/pending-diagnostic-$suffix.stdout" \
+    2>"$work/pending-diagnostic-$suffix.stderr"
+  local status=$?
+  set -e
+  if [ "$status" -ne 2 ]; then
+    printf 'pending diagnostic for .%s exited %s instead of 2\n' \
+      "$suffix" "$status" >&2
+    exit 1
+  fi
+  grep -Fq 'Unknown warning option -Wwave134-unknown' \
+    "$work/pending-diagnostic-$suffix.stderr"
+  if grep -Fq 'front-end errors (already reported)' \
+      "$work/pending-diagnostic-$suffix.stderr"; then
+    printf 'internal front-end marker leaked for .%s\n' "$suffix" >&2
+    exit 1
+  fi
+  if grep -Fq 'error detected.' "$work/pending-diagnostic-$suffix.stderr"; then
+    printf 'front-end summary leaked for pre-run .%s error\n' "$suffix" >&2
+    exit 1
+  fi
+  if [ -e "$output" ]; then
+    printf 'pending diagnostic still generated %s\n' "$output" >&2
+    exit 1
+  fi
+}
+
+for suffix in c i p; do
+  expect_pending_diagnostic_failure "$suffix"
+done
+
+cat > "$work/preprocess-failure.c" <<'EOF'
+#include "wave134_export_missing_header.h"
+int main(void) { return 42; }
+EOF
+set +e
+COMPCERT_CONFIG="$config" "$compiler" -o "$work/preprocess-failure.v" \
+  "$work/preprocess-failure.c" >"$work/preprocess-failure.stdout" \
+  2>"$work/preprocess-failure.stderr"
+preprocess_status=$?
+set -e
+if [ "$preprocess_status" -ne 2 ]; then
+  printf 'preprocessor failure exited %s instead of 2\n' "$preprocess_status" >&2
+  exit 1
+fi
+grep -Fq 'wave134_export_missing_header.h' "$work/preprocess-failure.stderr"
+if grep -Fq 'front-end errors (already reported)' "$work/preprocess-failure.stderr"; then
+  printf '%s\n' 'internal front-end marker leaked for preprocessor failure' >&2
+  exit 1
+fi
+if [ -e "$work/preprocess-failure.v" ]; then
+  printf '%s\n' 'preprocessor failure generated an export' >&2
+  exit 1
+fi
+
+mkdir -p "$work/multi"
+cat > "$work/multi/first.c" <<'EOF'
+#include <stdio.h>
+int main(void) { return printf("first literal\n"); }
+EOF
+cat > "$work/multi/second.c" <<'EOF'
+#include <stdio.h>
+int main(void) { return printf("second literal\n"); }
+EOF
+(
+  cd "$work/multi"
+  COMPCERT_CONFIG="$config" "$compiler" first.c second.c
+)
+grep -Fq '$"__stringlit_1"' "$work/multi/first.v"
+grep -Fq '$"__stringlit_2"' "$work/multi/second.v"
+
 grep -Fq 'Definition _t'"'"'1 : ident := 128%positive.' "$work/generated-clight.v"
 grep -Fq 'Init_int32 (Int.repr (-1))' "$work/generated-clight.v"
 grep -Fq 'Init_int64 (Int64.repr (-2))' "$work/generated-clight.v"
@@ -205,6 +325,21 @@ From exportcheck Require Import Csyntaxdefs.' \
     "$work/generated-csyntax$suffix.v" > "$coqwork/generated_csyntax_$naming.v"
 done
 
+for name in struct printf knr macro; do
+  sed \
+    -e '2cFrom compcert.lib Require Import Coqlib Integers Floats.\
+From compcert.common Require Import AST.\
+From compcert.cfrontend Require Import Ctypes Cop Clight.\
+From exportcheck Require Import Clightdefs.' \
+    "$work/regression-$name-clight.v" > "$coqwork/regression_${name}_clight.v"
+  sed \
+    -e '2cFrom compcert.lib Require Import Coqlib Integers Floats.\
+From compcert.common Require Import AST Values.\
+From compcert.cfrontend Require Import Ctypes Cop Csyntax.\
+From exportcheck Require Import Csyntaxdefs.' \
+    "$work/regression-$name-csyntax.v" > "$coqwork/regression_${name}_csyntax.v"
+done
+
 coqflags=(
   -q
   -w -deprecated-from-Coq
@@ -230,4 +365,9 @@ for mode in clight csyntax; do
     "${coqc[@]}" "${coqflags[@]}" "$coqwork/generated_${mode}_${naming}.v"
   done
 done
-printf '%s\n' 'export smoke checks passed (four Coq typechecks passed)'
+for name in struct printf knr macro; do
+  for mode in clight csyntax; do
+    "${coqc[@]}" "${coqflags[@]}" "$coqwork/regression_${name}_${mode}.v"
+  done
+done
+printf '%s\n' 'export smoke checks passed (twelve Coq typechecks passed)'
