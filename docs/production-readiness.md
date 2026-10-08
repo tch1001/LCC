@@ -5,18 +5,25 @@ replacement for the matching CompCert compiler. It separately defines an
 optional public-distribution authorization layer. A build or selected smoke
 tests are not production-readiness evidence.
 
-LCC is **not yet accepted for production engineering use**. The known scoped
-implementation/coverage blockers are closed, but a single clean-commit
-`tools/validate-release.sh` receipt is still required. The evidence table
-records historical and current results without turning separate runs into a
-false green.
+Candidate **`7b3f15a5c94d213274b18f6a2fb82dd273d2074b` passes engineering
+acceptance for the bounded x86-64 Linux standard-ABI scope below**. All 11
+gates pass in one clean-commit `tools/validate-release.sh` invocation, with
+process status 0 and exact completion of all 28 discovered regression suites.
+The accepted receipt is
+`/home/degen2/.local/share/lcc/receipts/wave134-7b3f15a-engineering`, completed
+at `2026-10-08T03:08:09Z`. Parent verification checks all 10,160 artifact hashes;
+the manifest digest is
+`f062beaf68939c5ba0b75ac5d86e0178ec2f00e1e1d820ccf25fd4e1e70cb864`.
+This is not blanket platform/ABI compatibility, a wholly verified native
+toolchain, or public-distribution authorization. Documentation-only successor
+commits record, rather than change, the validated candidate's identity.
 
 The first integrated receipt at `9400e0b` is rejected: its printed PASS covered
 only 8 of 28 smoke suites because a terminal test consumed the runner's shared
 inventory stdin. The original receipt remains unmodified with an adjacent
 invalidation notice. The corrected runner freezes the list in memory, gives
 children closed input, and requires a byte-exact successful-completion ledger.
-All 50 runner fault/control tests pass; fresh combined acceptance is pending.
+All 50 runner fault/control tests and the fresh combined acceptance run pass.
 Proof-source import discovery, sorting, and missing-local-file errors also
 fail closed, with reproducible fault tests and a repeated canonical axiom run.
 
@@ -42,24 +49,25 @@ as snapshot evidence rather than candidate validation.
 
 ## Acceptance matrix
 
-The last column records current verified evidence, not a final acceptance
-result. Separate Candidate 2 runs cannot replace one clean-commit receipt.
+The last column records evidence from the single accepted receipt above.
+Historical separate runs are supporting evidence, not substitutes for this
+combined validation.
 
 | Gate | Mandatory acceptance criterion | Automated evidence | Current verified evidence |
 |---|---|---|---|
-| Provenance | Clean index/worktree at a concrete commit; all tracked source bytes hashed. | `provenance`, `source-files.sha256` | Pending: no final all-gate run exists for a clean integrated commit. |
-| Build | Pinned toolchain builds `LCC`, `lcc`, and `clightgen` from the candidate commit. | `tools/build.sh` serializes generated leaf certificates before the root build. | `parser-validators-chunked-build.log` passes all 73 leaf certificates and the 2,233-job root/executable build. The cursor candidate also passes the canonical five axiom queries. The final clean candidate must repeat both inside the validator. |
-| Proof-source hygiene | The local Lean import closure discovered from `LCC.Driver.Complements` and `LCC.Driver.CompilerTrace` contains none of the forbidden tokens scanned by the canonical tool: proof placeholders, custom axiom/opaque declarations, unsafe or partial declarations, native decision escapes, `implemented_by`, or `extern`. The tool also rejects its explicit list of runtime/executable modules if imported into that closure. | `tools/check-proof-boundary.sh` source scan | Candidate 2 passed the canonical scanner. This is not a claim about unscanned dependencies or every code-generation override in the toolchain. |
-| Principal theorem axioms | The canonical five results—compiler correctness, separate compilation, behavior preservation, behavior refinement, and `CompilerTrace` outcome equivalence—depend on exactly `propext`, `Classical.choice`, and `Quot.sound`. | `tools/check-proof-boundary.sh` running `tests/ProofBoundary.lean` | `proof-boundary-cursor-candidate.log` passes all five with exactly the standard three axioms. The parser cursor and state-range bridges have separate kernel-checked receipts. No allocator-trace theorem is substituted for these results. |
-| Complete corpus | Every checked-in corpus source is selected without filters; the corpus never shrinks below 84 cases and numeric prefixes remain contiguous; both compilers finish within the limits; LCC matches exit status and stdout; every assembly difference has a reviewed classification and evidence. | Full `tests/run.sh` log, inventory, and assembly-review regression | Candidate 2 passed 84/84: 46 assemblies were byte-identical and all 38 differences were classified as constrained string-label/layout variation. The four formerly unexplained cases passed independent canonical and object-text review. Assembly text differences require review; they are not automatically wrong code. |
-| Export corpus | Default canonical `clightgen` emits both Clight and Csyntax for every corpus source with its declared flags, within 90 seconds per emission, without source or compiler mutation. Focused generated modules receive real Coq checking. | `export-corpus.sh` inventory/results/hashes plus `export-smoke.sh` Coq logs | The immutable root-fix `clightgen` passed all 168 canonical emissions—84 sources in both modes. The focused suite passed 12 real Coq checks and upstream-fragment comparisons. This is serializer/coverage evidence, not a semantic proof or Coq typecheck of all 168 files. |
-| Smoke and regressions | Every dynamically discovered top-level `tests/*.sh` regression except separately gated `tests/run.sh` passes. Missing tools and required external inputs fail closed; no suite is omitted by a fixed allowlist. Production upstream coverage includes every fixed-target case named by upstream `TESTS`, `TESTS_COMP`, `TESTS_DIFF`, and `EXTRAS`, preserving Makefile/Runtests semantics and excluding only upstream `FAILURES`. | Frozen regression inventory plus one combined log per suite | The cursor candidate passes all 94 upstream cases, including floats: 70 executable cases and 24 assembly-only cases, with only upstream `funct1` excluded. All 188 compiler invocations and source/binary stability checks pass. The 100,132-token scaling test passes too. Historical 84/84 debug, 168 exports, ABI, generated-C, installation, and focused CLI receipts remain separate evidence; all 28 discovered regression scripts must pass together in the final validator. |
-| Installation | An independently staged prefix contains byte-identical candidate binaries, auto-discovered configuration at `share/compcert.ini`, runtime library, and headers; `lcc` compiles/links/runs outside both source trees and `clightgen` emits nonempty output. | `installation` log and installed-input hashes | Hardened installation validation passed after symlink and manifest fixes, including relocation, reproducibility, conflict, safe uninstall, and outside-tree probes; final all-gate repetition is pending. |
-| Platform and ABI | Runner and output are little-endian ELF64 x86-64 Linux with 64-bit pointers and the standard/System V ABI; incompatible target configuration is rejected; supported mixed-object directions pass. | Host/config assertions, driver and ABI regressions, `readelf` | The latest ABI receipt has 40 passes: 12 same-compiler controls plus 28 required mixed-object checks, with zero required failures. Eight retained GCC aggregate diagnostics reproduce upstream's incompatible private aggregate convention and are an explicit exclusion, not passes. |
-| Unsupported features | No engineering blocker remains. Supported and excluded behavior is explicit and tested; advertised supported options are effective or fail clearly rather than being silently ignored. | Blocker ledger and regression suites | The cursor candidate passes the previously failing floating case in 5.29 seconds, the 100,132-token scaling fixture in 4.571 seconds, and all 94 upstream cases. Earlier focused PIC/help, diagnostics-color, debug, large-input, and `clightgen` CLI blockers are closed. The ledger is empty; final combined acceptance remains pending. |
-| Performance | Under the provisional engineering criteria, `01_return42`, `44_sorts`, and `48_vm` each compile to assembly in at most 30 seconds and at no more than 20x upstream time, using a 0.1-second reference floor and 180-second hard timeout. | Raw GNU `time` files and `performance.tsv` | The prior VM blocker is fixed: normal/profile/trace runs measured 0.58/0.59/0.61 seconds and emitted matching assembly after banner removal. The complete provisional gate has not yet run in a clean receipt. |
+| Provenance | Clean index/worktree at a concrete commit; all tracked source bytes hashed. | `provenance`, `source-files.sha256` | PASS at `7b3f15a`; HEAD, index/worktree and tracked bytes remain unchanged through final integrity. |
+| Build | Pinned toolchain builds `LCC`, `lcc`, and `clightgen` from the candidate commit. | `tools/build.sh` serializes generated leaf certificates before the root build. | PASS: all 73 leaf certificate targets and the 2,233-job root/executable build, with two threads and a 40 GiB per-process virtual-memory limit. The source-aligned cold proof rebuild is retained separately. |
+| Proof-source hygiene | The local Lean import closure discovered from `LCC.Driver.Complements` and `LCC.Driver.CompilerTrace` contains none of the forbidden tokens scanned by the canonical tool: proof placeholders, custom axiom/opaque declarations, unsafe or partial declarations, native decision escapes, `implemented_by`, or `extern`. The tool also rejects its explicit list of runtime/executable modules if imported into that closure. | `tools/check-proof-boundary.sh` source scan | PASS: 157 local modules. Discovery/sorting/missing-file/stripper/search fault checks also pass. This does not cover unscanned dependencies or every toolchain code-generation override. |
+| Principal theorem axioms | The canonical five results—compiler correctness, separate compilation, behavior preservation, behavior refinement, and `CompilerTrace` outcome equivalence—depend on exactly `propext`, `Classical.choice`, and `Quot.sound`. | `tools/check-proof-boundary.sh` running `tests/ProofBoundary.lean` | PASS: all five canonical results have exactly the standard three axioms. Parser cursor and state-range bridges additionally have separate kernel-checked receipts. No allocator-trace theorem is substituted. |
+| Complete corpus | Every checked-in corpus source is selected without filters; the corpus never shrinks below 84 cases and numeric prefixes remain contiguous; both compilers finish within the limits; LCC matches exit status and stdout; every assembly difference has a reviewed classification and evidence. | Full `tests/run.sh` log, inventory, and assembly-review regression | PASS: 84/84 unique complete cases; 46 byte-identical assemblies and 38 constrained string-label/layout differences, zero unexplained. The assembly-review suite also passes. |
+| Export corpus | Default canonical `clightgen` emits both Clight and Csyntax for every corpus source with its declared flags, within 90 seconds per emission, without source or compiler mutation. Focused generated modules receive real Coq checking. | `export-corpus.sh` inventory/results/hashes plus `export-smoke.sh` Coq logs | PASS: 168 canonical emissions, 84 sources in both modes; twelve real Coq checks and upstream-fragment comparisons. This is serializer/coverage evidence, not a semantic proof or Coq typecheck of all 168 files. |
+| Smoke and regressions | Every dynamically discovered top-level `tests/*.sh` regression except separately gated `tests/run.sh` passes. Missing tools and required external inputs fail closed; no suite is omitted by a fixed allowlist. Production upstream coverage includes every fixed-target case named by upstream `TESTS`, `TESTS_COMP`, `TESTS_DIFF`, and `EXTRAS`, preserving Makefile/Runtests semantics and excluding only upstream `FAILURES`. | Frozen inventory, exact completion ledger, and one nonempty log per suite | PASS: all 28 discovered suites; 94/94 upstream cases (70 executable, 24 assembly-only, only `funct1` excluded), twelve additional upstream smoke programs, 84/84 debug cases, 48 deterministic generated-C functions, and the 100,132-token scaling test. All 188 upstream compiler invocations and stability checks pass. |
+| Installation | An independently staged prefix contains byte-identical candidate binaries, auto-discovered configuration at `share/compcert.ini`, runtime library, and headers; `lcc` compiles/links/runs outside both source trees and `clightgen` emits nonempty output. | `installation` log and installed-input hashes | PASS at `~/.local/share/lcc/candidates/wave134-9400e0b`; byte identity is checked despite the staging-checkpoint directory name. Relocation, reproducibility, conflicts, safe uninstall and outside-tree probes pass. |
+| Platform and ABI | Runner and output are little-endian ELF64 x86-64 Linux with 64-bit pointers and the standard/System V ABI; incompatible target configuration is rejected; supported mixed-object directions pass. | Host/config assertions, driver and ABI regressions, `readelf` | PASS: 40 ABI passes (12 same-compiler controls plus 28 required mixed-object checks), zero required failures. Eight retained GCC aggregate diagnostics reproduce upstream's incompatible private aggregate convention and are an explicit exclusion, not passes. |
+| Unsupported features | No engineering blocker remains. Supported and excluded behavior is explicit and tested; advertised supported options are effective or fail clearly rather than being silently ignored. | Blocker ledger and regression suites | PASS: the ledger is empty within the explicit scope. Floating/scaling, PIC/help, diagnostics-color, debug, large-input and `clightgen` CLI regressions all pass in the combined run. |
+| Performance | Under the provisional engineering criteria, `01_return42`, `44_sorts`, and `48_vm` each compile to assembly in at most 30 seconds and at no more than 20x upstream time, using a 0.1-second reference floor and 180-second hard timeout. | Raw GNU `time` files and `performance.tsv` | PASS: 0.18/0.26/0.36 seconds, normalized ratios 1.8/2.6/3.6. Separate scaling evidence in the same run is 4.444 seconds for 100,132 tokens and 0.760 seconds for near-EOF rejection. |
 | Trust boundary | Candidate documentation accurately states what is kernel-checked and what remains unverified. | Theorem/axiom receipt and this document | The boundary is documented; timed/profiled/trace-rendered executable paths remain outside the whole-pipeline theorem. |
-| Receipt integrity | One validator owns the run-wide lock. HEAD, index/worktree, tracked source hashes, major external input hashes, upstream-test checkout, and the immediately post-build `lcc`/`clightgen` hashes remain unchanged through the final gate. Logs and manifests are retained on success and failure. | `integrity` gate, `gates.tsv`, per-suite logs, before/after SHA-256 manifests | Implemented by the validator; no final clean integrated receipt exists yet. |
+| Receipt integrity | One validator owns the run-wide lock. HEAD, index/worktree, tracked source hashes, major external input hashes, upstream-test checkout, and the immediately post-build `lcc`/`clightgen` hashes remain unchanged through the final gate. Logs and manifests are retained on success and failure. | `integrity` gate, `gates.tsv`, per-suite logs, before/after SHA-256 manifests | PASS: frozen snapshots match; parent independently checks all 11 gate rows, exact 28-suite coverage, upstream result rows, process status 0, and all 10,160 manifest entries. |
 
 The performance thresholds are **provisional engineering criteria introduced
 by this readiness work**, not user-supplied release policy and not a claim that
@@ -79,7 +87,7 @@ the audited bound only; it is not a general large-input or resource-safety claim
 
 ## Supported Engineering Scope
 
-The proposed production engineering scope is:
+The accepted candidate's production engineering scope is:
 
 - Linux on `x86_64`, emitting little-endian ELF64 for the standard/System V
   x86-64 ABI;
@@ -138,11 +146,11 @@ by the parent integration task.
 <!-- engineering-blockers:start -->
 <!-- engineering-blockers:end -->
 
-Validation status: the known coverage blockers and independent readiness audit
-are closed. A single final clean-commit invocation of every gate must still
-pass with a retained receipt. These pending
-validation statuses are intentionally outside the machine-read blocker list so
-the first otherwise-green run is not self-defeating.
+Validation status: the known scoped blockers and independent readiness audit
+are closed. Every gate passes in the retained clean-commit receipt above.
+Acceptance does not extend to excluded platforms, ABIs, hostile-input
+isolation, or different source/environment snapshots. A changed candidate must
+repeat the entire validator; the current empty ledger is not a waiver.
 
 ## Trust and Engineering Boundaries
 

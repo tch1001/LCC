@@ -18,20 +18,21 @@ program is an acceptable behavior of the C source.
 
 ## Status
 
-Wave134 (2026-10-08) is in progress with nineteen explicitly GPT-5.6 Sol
-workers. The release target remains x86-64 Linux with the standard ABI.
-The latest integrated build passes 2,233 jobs. Earlier integrated runs passed
-all 84 corpus programs and twelve upstream regressions/benchmarks. The VM
-timeout is fixed (about 0.6 seconds); the large floating-point case now compiles
-in 5.29 seconds instead of timing out. The complete pinned upstream rerun now
-passes **94/94**. A 100,132-token scaling regression also passes compilation,
-execution, and located-error checks.
-Production readiness is not yet established; the new acceptance matrix is
-in `docs/production-readiness.md`. Current integration work and validation
-boundaries are recorded in `docs/progress/Wave134-Integration.md`.
-The first combined receipt was rejected after independent coverage review
-found skipped suites; the corrected runner requires exact completion receipts
-and must pass a fresh all-gate run.
+Wave134 (2026-10-08) completes with nineteen explicitly GPT-5.6 Sol workers.
+Candidate `7b3f15a5c94d213274b18f6a2fb82dd273d2074b` passes all **11 engineering
+acceptance gates** in one clean-commit run for **x86-64 Linux, standard ABI**.
+The receipt covers the 2,233-job build, all 28 regression suites, 84/84 corpus
+programs, 94/94 upstream cases, 84/84 debug cases, 168 canonical exports, and
+twelve real Coq typechecks. The five principal theorem axiom sets remain
+standard. Independent verification checks exact suite completion and all
+10,160 artifact hashes; the earlier skipped-suite receipt is explicitly invalid.
+
+This is a working, installed compiler accepted for the bounded engineering
+scope in `docs/production-readiness.md`, not an all-platform or arbitrary-GCC-ABI
+replacement or a public-distribution authorization. Exact candidate hashes,
+installation paths, receipts, and trust boundaries are recorded in
+`docs/progress/Wave134-Integration.md`. Documentation-only successor commits
+do not change the identity of that validated candidate.
 
 Wave133 (2026-10-07): all 25 GPT-5.6 Sol workers finished. The full library
 and both executables build (2,133 jobs). Interpreter, debug, export, driver,
@@ -49,17 +50,17 @@ executable targets are checked at integration checkpoints; see `PROGRESS.md`
 for the current wave's build state. The compiler-correctness chain and Flocq real-number
 theory are present. The root also exposes the Export serializers, Clight
 normalizer, driver-planning API, and executable frontend/export adapters.
-Both `lcc` and `clightgen` build and have executable smoke tests. The full
-end-to-end port is still in progress. The x86-64 executable path now reaches
+Both `lcc` and `clightgen` build and have executable smoke tests. The broader
+all-target port remains in progress. The accepted x86-64 executable path reaches
 preprocessing, parsing, verified compilation, assembly emission, assembly, and
-linking, and is under corpus testing. Debug state now passes through Cleanup,
+linking, with the scoped corpus and regressions passing. Debug state passes through Cleanup,
 Unblock, C2C and debug-aware assembly expansion into GNU DWARF emission.
 The executable interpreter supports explicitly bounded First/Random/All modes
 with quiet/default/full reduction traces. Allocation tracing and pragma
 reservations are wired. Loaded PIC configuration and large-literal performance
 are fixed with focused regressions. The full debug corpus now passes 84/84,
-and diagnostics color passes real terminal/pipe checks. Remaining integration
-work is the final clean-candidate release gate. The lexer and pre-parser quadratic paths and
+and diagnostics color passes real terminal/pipe checks. The scoped clean-candidate
+engineering gate now passes. The lexer and pre-parser quadratic paths and
 parser stream-tail closure growth are fixed; the formerly failing floating-point
 case now passes. Independent readiness review
 preserves the checker and now includes a rejected-oracle regression.

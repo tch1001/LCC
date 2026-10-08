@@ -1,6 +1,28 @@
 # LCC Porting Progress & Handover
 
-### Wave 134 (2026-10-08, in progress)
+### Wave 134 (2026-10-08, scoped engineering acceptance complete)
+
+Accepted candidate: `7b3f15a5c94d213274b18f6a2fb82dd273d2074b`, x86-64 Linux,
+little-endian standard ABI, on the recorded host/toolchain. All 11 engineering
+gates pass in one clean-commit run, exit status 0, completed at
+`2026-10-08T03:08:09Z`. All 28 discovered suites have matching completion
+records and nonempty logs. Parent independently verifies 10,160 artifact hashes,
+84/84 corpus cases, 94/94 upstream cases, 84/84 debug cases, 168 exports,
+twelve Coq checks, and the five standard theorem axiom sets. There are no open
+engineering blockers within the documented scope. All nineteen Sol workers
+are closed; no Astra worker was used.
+
+Receipt: `~/.local/share/lcc/receipts/wave134-7b3f15a-engineering`.
+Independent checks and explicit process status are adjacent `.verification.txt`
+and `.exit-status.txt` files. Byte-identical independently installed binaries
+remain at `~/.local/share/lcc/candidates/wave134-9400e0b/bin/`.
+This is not all-architecture, GCC aggregate-ABI, hostile-input-isolation, or
+public-distribution acceptance. Future source changes require a fresh complete
+receipt; current documentation-only follow-up records the accepted commit
+without relabeling it. See `docs/production-readiness.md` and the Wave134
+integration receipt for operational and theorem boundaries.
+
+#### Historical checkpoints before final acceptance
 
 Latest source-aligned milestone: the bounded parser-certificate rebuild passes
 all 73 leaf checks and the full 2,233-job library/executable build. The five

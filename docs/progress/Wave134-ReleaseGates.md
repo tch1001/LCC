@@ -2,6 +2,20 @@
 
 Topic: `ReleaseGates`
 
+## Final parent acceptance
+
+The corrected validator passes all 11 engineering gates at clean commit
+`7b3f15a5c94d213274b18f6a2fb82dd273d2074b`, with explicit process status 0.
+The parent checks exact completion of all 28 discovered regression suites and
+all 10,160 artifact hashes. The accepted receipt is
+`/home/degen2/.local/share/lcc/receipts/wave134-7b3f15a-engineering`.
+Its runner self-test passes 50/50; source-discovery, sort, missing-file,
+stripper, and search failures are rejected by the proof-scanner self-test.
+The earlier `9400e0b` skipped-suite receipt remains invalid. The sections below
+are historical worker checkpoints, not the final acceptance status. Scope and
+trust exclusions in `docs/production-readiness.md` still apply; no distribution
+authorization is claimed.
+
 ## Scope and result
 
 Added a fail-closed engineering-readiness contract for an x86-64 Linux LCC

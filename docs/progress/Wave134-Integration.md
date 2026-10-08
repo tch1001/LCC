@@ -2,7 +2,63 @@
 
 Date: 2026-10-08 (Asia/Singapore).
 
-Status: in progress; production readiness is not established.
+Status: scoped x86-64 Linux engineering acceptance complete. The historical
+checkpoints below retain their original pending states; this receipt supersedes
+them, except the first combined run remains explicitly invalid.
+
+## Accepted engineering candidate
+
+Commit: `7b3f15a5c94d213274b18f6a2fb82dd273d2074b` (clean throughout validation).
+Completed: `2026-10-08T03:08:09Z`. Validator process exit status: **0**.
+
+Receipt directory:
+`/home/degen2/.local/share/lcc/receipts/wave134-7b3f15a-engineering`.
+The adjacent `.exit-status.txt` and `.verification.txt` files retain the
+parent's independently captured process status and acceptance checks.
+`artifacts.sha256` contains **10,160** entries, all independently verified;
+its digest is
+`f062beaf68939c5ba0b75ac5d86e0178ec2f00e1e1d820ccf25fd4e1e70cb864`.
+
+All **11/11** engineering gates pass. Exact discovered/completed inventories
+match for **28/28** regression scripts, each with a nonempty retained log.
+The same invocation establishes:
+
+- the 73-leaf certificate schedule and **2,233-job** full build;
+- **157** scanned local proof modules and all five principal axiom sets exactly
+  `[propext, Classical.choice, Quot.sound]`;
+- **84/84** corpus runs, with 46 identical assemblies and 38 reviewed
+  string-label differences, zero unexplained differences;
+- **94/94** pinned upstream cases, 70 executable and 24 assembly-only, with
+  only upstream-declared `funct1` excluded, plus twelve upstream smoke programs;
+- **84/84** debug cases, **168/168** canonical exports, **12** real Coq checks,
+  and **48** deterministic generated-C functions across GCC, ccomp, and LCC;
+- **40** ABI passes, zero required failures, and eight retained GCC aggregate
+  diagnostic failures that reproduce upstream's unsupported convention;
+- parser scaling in **4.444 s**, near-EOF rejection in **0.760 s**, and
+  provisional return/sort/VM compilation timings of **0.18/0.26/0.36 s**;
+- installation, relocation, package, negative-allocation, CLI, interpreter,
+  diagnostics, lexer, printer, input-robustness, generator, and fault tests;
+- unchanged HEAD, worktree, tracked source, external inputs, and candidate
+  binaries from their frozen snapshots through final integrity checking.
+
+The independent installation is
+`/home/degen2/.local/share/lcc/candidates/wave134-9400e0b`.
+Its name reflects the staging checkpoint; byte identity with the accepted
+candidate is explicitly checked by the installation gate. `bin/lcc` and
+`bin/clightgen` work outside both source trees, with configuration/runtime
+auto-discovery. Compiler hashes are the cursor hashes recorded below.
+
+Exactly nineteen unique workers used explicit `gpt-5.6-sol`; all are closed.
+Only original workers were resumed for follow-ups. No source timeout was
+relaxed, proof checker bypassed, cached certificate substituted, or custom axiom
+introduced. Distribution mode, signing, and public release were not requested
+or performed. Acceptance is limited to the recorded x86-64 Linux standard-ABI
+environment and the exclusions in `docs/production-readiness.md`.
+
+Documentation-only successor commits record this immutable accepted candidate;
+they are not silently substituted for its source commit. Re-run every gate
+for a changed candidate or environment. The ordinary regression inventory must
+continue to be discovered rather than frozen at this receipt's count of 28.
 
 ## Rejected first combined receipt
 
