@@ -365,3 +365,245 @@ Changed paths:
 
 - `tests/allocation-rejection.sh`
 - `docs/progress/Wave134-ReadinessAudit.md`
+
+## Follow-up: proof-preserving parser buffer cursor
+
+The parent subsequently assigned `LCC/MenhirLib/Interpreter.lean` and necessary
+Menhir proof modules for the remaining `floats.c` parser timeout. The parent
+owns `Parse.lean`, build resource control, and the end-to-end regression.
+
+### Root cause and implementation
+
+The original buffer was a function stream, and every `tail` constructed
+`fun index => previous.buf (index + 1)`. After many shifts, looking up the next
+token traversed every preceding closure. The parent's Array-backed input
+lookup removes list indexing but does not remove that closure chain. Its
+compressed GDB trace reported 13,871 `lean_apply_1` frames below
+`Interpreter.step` and `parse_fix`.
+
+The new representation is an extensional quotient of an internal pair:
+
+```text
+source : Nat -> token
+offset : Nat
+equivalent first second :=
+  forall index, first.source (first.offset + index)
+              = second.source (second.offset + index)
+```
+
+`Buffer.ofFn` starts at offset zero; `buf` observes the represented stream;
+`tail` increments the offset while retaining the original source. Quotient
+elimination is computable. It is not a noncomputable representative choice,
+unchecked implementation override, or separate parser bypass.
+
+Raw cursor pairs alone would invalidate extensional equality and
+`tail (cons token buffer) = buffer`. Quotienting repairs exactly that issue:
+`Buffer.ext`, `head_cons`, `tail_cons`, and `cons_head_tail` are all proved.
+`ofFn_buf` and `buf_ofFn` give both directions of the original function-stream
+view; `buf_tail` gives pointwise shift preservation.
+
+The original `step`, `parse_fix`, stack invariants, semantic actions, and
+correctness/completeness theorem statements are unchanged. The completeness
+shift case replaces one former `rfl` with the proved head/ tail equations.
+`Main` uses `Buffer.ofFn` in its four constant-stream constructions, updates
+the old constructor documentation, and adds a general repeated-tail lookup
+theorem, a small kernel reduction example, and an executable 100,000-tail
+indexed-token regression. The parent adapted Parse's Array and diagnostic
+replay constructors and its pointwise lookup proof separately.
+
+### Completed validation
+
+- A standalone scratch prototype proved the stream laws and arbitrary
+  repeated-tail lookup preservation, printing only `propext` and `Quot.sound`
+  for those three queried results. One million prototype tails returned the
+  expected token in 219 ms. This is a prototype microbenchmark, not a timing
+  of the finished compiler.
+- Explicit builds of `Interpreter`, `Interpreter_correct`,
+  `Interpreter_complete`, and `Main` passed under
+  `/tmp/lcc-wave134-build.lock` (12 jobs). The initial completeness `rfl`
+  failure was repaired with the actual stream laws.
+- Adding the durable indexed-token regression initially exposed typeclass
+  inference through its grammar definition; changing that test definition to
+  an abbrev fixed it. The later combined build successfully rebuilt `Main`
+  (402 ms), executing its 100,000-tail guard, and built the Menhir native
+  objects. It did not complete the compiler build, as detailed below.
+- Generated current-source C at
+  `.lake/build/ir/LCC/MenhirLib/Interpreter.c:216` implements
+  `Buffer_tail___redArg` by retaining field 0, incrementing offset field 1,
+  and reusing or allocating a two-field constructor. That function has no
+  `lean_alloc_closure` or `lean_apply_1`; it does not build a new source
+  closure. This is code-generation inspection, not a verified native-cost
+  theorem.
+- `git diff --check` passed for the three changed Menhir modules. No custom
+  axiom, placeholder, native decision tactic, unsafe declaration, generated
+  parser edit, or cached-artifact replacement was introduced.
+
+### Incomplete aggregate build and resource handoff
+
+At the parent's request, the next locked build targeted the four Menhir
+modules, `LCC.Cparser.Parse`, and `lcc`. Because generated
+`Parser_tables1.lean` imports `LCC.MenhirLib.Main`, the changed buffer type
+invalidates the entire generated table/validator closure. The combined run
+launched more than twenty large validator processes concurrently and thrashed
+the host: approximately 59–60 GiB of 62 GiB RAM plus all 2 GiB of swap were
+occupied. Two observed validator exits were status 137 before the parent
+stopped the exact build process tree, after roughly 1h43m. The new compiler
+binary is **not** ready from this run; no `floats.c` speedup or root-build pass
+is claimed.
+
+Completed generated-validator receipts before the stop included start-goto,
+nullable stability, first stability, and shift-head-symbols; the last took
+2,406 seconds under this resource contention. The first observed failed
+modules were `Parser_v_is_goto_head_symbs` and
+`Parser_v_is_non_terminal_closed_7`. These were process/resource failures,
+not reported failures of the changed Menhir proofs.
+
+The parent owns recovery and scheduling. Its single 300-second bounded
+`LEAN_NUM_THREADS=2` goto-head-symbols probe passed: approximately 36 seconds
+inside Lake, 44.57 seconds elapsed, and 10,647,000 KiB maximum RSS. The parent
+then started serial validator priming with 600-second per-target limits,
+followed by the root/Menhir/Parse/binary aggregate. Its log is
+`/tmp/lcc-wave134/parser-validators-serial-build.log`. This worker did not
+relaunch any build. Locally inspected toolchain facts:
+
+- Lean's CLI and `Lean/Shell.lean` document `-j` / `--threads` and `-M` /
+  `--memory`. Lake 5.0.0's local help exposes no analogous jobs flag.
+- Lake's `Job.async` uses `BaseIO.asTask`; I have not established that merely
+  setting the thread environment variable is a hard child-process cap.
+- Lake documents `weakLeanArgs`, which can carry Lean resource flags without
+  invalidating build traces. Any configuration change is for the parent to
+  own, not an edit made here.
+- An explicit sequential loop over the 28 validator leaves is a clear
+  scheduling bound. Exclude the `Parser_v_is_non_terminal_closed` aggregator
+  until its 16 numbered chunks have finished, or it can launch them together.
+  Then build the aggregator, Parse, and executable/root targets normally.
+
+For future changes, the generator's `Parser_tables1` import of `Main` is the
+avoidable dependency edge: tables and validator facts should depend on the
+grammar/automaton/validator interfaces, while the final parser entry module
+imports the interpreter proofs. Adjusting that generator is outside this
+worker's ownership and would itself require ordinary source-aligned
+validation. It is not a justification to replace artifacts with older ones.
+
+With explicit parent permission, a read-only query/microbenchmark then used
+the already-built Menhir oleans, without any dependency build or shared
+output artifact:
+
+```text
+lake env lean -DwarningAsError=true --run /tmp/lcc-wave134/BufferCursorReceipt.lean
+Buffer.tail_cons:      [propext, Quot.sound]
+Buffer.cons_head_tail: [propext, Quot.sound]
+Buffer.ofFn_buf:       [propext, Quot.sound]
+Main.parse_correct:    [propext, Quot.sound]
+Main.parse_complete:   [propext, Quot.sound]
+Main.unambiguity:      [propext, Quot.sound]
+actual Buffer: 1000000 tails, head 3000007, 223ms
+cons/tail prefix regression passed
+```
+
+The complete qualified axiom output is retained in
+`/tmp/lcc-wave134/buffer-cursor-proof-receipt.log`. The scratch prefix test
+initially needed explicit grammar parameters for numeral type inference;
+after that scratch-only fix the whole command exited zero. This query is
+about the current imported implementation, unlike the earlier standalone
+prototype timing. It is still a small stream-operation benchmark, not the
+native `floats.c` compilation measurement.
+
+Remaining required parent evidence: resource-bounded generated-validator
+completion, Parse and native `lcc` build, `floats.c` and scaling/negative-input
+regressions, and final root integration. These are not represented as passed
+by the Menhir theorem or stream benchmark receipts.
+
+Additional paths changed for this performance fix:
+
+- `LCC/MenhirLib/Interpreter.lean`
+- `LCC/MenhirLib/Interpreter_complete.lean`
+- `LCC/MenhirLib/Main.lean`
+
+The parent's `LCC/Cparser/Parse.lean` changes and resource-control actions are
+not attributed to this worker.
+
+## Follow-up: bounded safety-validator proof chunks
+
+Serial scheduling alone was insufficient for the original
+`Parser_v_is_goto_past_state` declaration: the parent reports a 40 GiB address
+space cap failure after 449 seconds, with approximately 26.5 GiB RSS and
+`std::bad_alloc`. Raising the limit, replacing artifacts, and weakening the
+validator were not used as remedies.
+
+The new owned module `LCC/MenhirLib/Validator_safe_split.lean` imports the
+unchanged `Validator_safe` and `Validator_complete_split` modules. It reuses
+`Validator_complete.chain` but does not edit either existing module or change
+the original safety definitions. The exported generator API is:
+
+```text
+Validator_safe.stateChunk A stateIdx body lower upper
+Validator_safe.stateChunkAll A stateIdx body ranges
+Validator_safe.gotoPastStateBody A
+Validator_safe.shiftPastStateBody A
+Validator_safe.reduceOkBody A
+Validator_safe.is_goto_past_state_of_chunks A stateIdx bound stateBound ranges covered checked
+Validator_safe.is_shift_past_state_of_chunks A stateIdx bound stateBound ranges covered checked
+Validator_safe.is_reduce_ok_of_chunks A stateIdx bound stateBound ranges covered checked
+```
+
+`stateChunk` runs the exact body over `all_list` states whose indices are in
+the half-open range, returning true for the other states. `stateChunkAll`
+conjoins these checks. `forallb_state_chunks` proves recovery over a chained
+interval, and `stateAll_of_chunks` uses an explicit bound on every state
+index to recover the full `List.all`. Neither index injectivity nor a claim
+that unchecked states are harmless is assumed.
+
+The three body adapters are definitionally equal to the respective original
+outer-state predicates; their `_eq` theorems are `rfl`. Each `_of_chunks`
+theorem concludes the **original** `is_* A = true`, not an alternate safety
+condition. Empty ranges are permitted, but the chain and global state bound
+still require coverage. This preserves the exact premises consumed by the
+existing `safe_is_validator` theorem.
+
+Validation performed by this worker:
+
+```text
+flock /tmp/lcc-wave134-build.lock env LEAN_NUM_THREADS=2 \
+  lake build LCC.MenhirLib.Validator_safe_split
+Built LCC.MenhirLib.Validator_safe_split (323ms)
+Build completed successfully (10 jobs).
+
+lake env lean -DwarningAsError=true /tmp/lcc-wave134/ValidatorSafeSplitReceipt.lean
+```
+
+The second command uses existing oleans and writes no shared output. It
+kernel-checks a generated-style two-chunk aggregate on the existing toy
+automaton, all three recovery bridges, rejection of missing interval
+coverage, and a false state predicate that is skipped only in an empty range
+but fails in its covered range. Its initial scratch bound proof needed to
+unfold the constant index before `decide +kernel`; after that scratch-only
+fix the complete query exited zero.
+
+The general all-states bridge, all three validator bridges, and all three
+toy recovered theorems each print exactly `[propext, Quot.sound]`. The raw
+seven-query output is `/tmp/lcc-wave134/validator-safe-split-proof-receipt.log`,
+SHA-256 `df7789690cb0f79714a0a1b10667125c621119442003a87fd920916c4ee27119`.
+The new module has no placeholder, custom axiom, unsafe declaration, native
+decision escape, or Mathlib import. Whitespace checks emit no diagnostics.
+
+The parent independently reports the first real generated chunk
+`Parser_v_is_goto_past_state_0` passing kernel checking in 10 seconds
+(11.04 seconds elapsed, peak RSS 2,432,608 KiB). This validates the exact API
+against the generated C automaton and is substantially below the failed
+monolithic check's memory use. It is one chunk's resource measurement, not a
+universal memory bound or a claim that every chunk has passed.
+
+The parent owns the generator, three aggregators, 48 new safety chunks,
+round-trip tests, and the subsequent 73-leaf serial/full-root integration.
+This worker built only the new generic module, not all generated validators.
+The helper source is frozen at SHA-256
+`fb53aa6d8679d3ce4e37ae2932bc38838d1516eefd931eb8e0c6f3b2da031842`;
+no late guards or source changes were added after the first chunk build.
+Remaining end-to-end `floats.c`, compiler binary, root, and complete-regression
+acceptance stays with the parent.
+
+Paths changed for this proof-build fix:
+
+- `LCC/MenhirLib/Validator_safe_split.lean`
+- `docs/progress/Wave134-ReadinessAudit.md`

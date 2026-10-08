@@ -4,10 +4,26 @@
   Regenerate with `tools/translate_parser.py` (translates the
   menhir-generated `cparser/Parser.v` of CompCert).
 
-  Kernel check of the safety-validator conjunct `is_shift_past_state`.
+  The safety-validator conjunct `is_shift_past_state`, glued from
+  its 16 state-range chunks.
 -/
 
-import LCC.Cparser.Parser_auto
+import LCC.Cparser.Parser_v_is_shift_past_state_0
+import LCC.Cparser.Parser_v_is_shift_past_state_1
+import LCC.Cparser.Parser_v_is_shift_past_state_2
+import LCC.Cparser.Parser_v_is_shift_past_state_3
+import LCC.Cparser.Parser_v_is_shift_past_state_4
+import LCC.Cparser.Parser_v_is_shift_past_state_5
+import LCC.Cparser.Parser_v_is_shift_past_state_6
+import LCC.Cparser.Parser_v_is_shift_past_state_7
+import LCC.Cparser.Parser_v_is_shift_past_state_8
+import LCC.Cparser.Parser_v_is_shift_past_state_9
+import LCC.Cparser.Parser_v_is_shift_past_state_10
+import LCC.Cparser.Parser_v_is_shift_past_state_11
+import LCC.Cparser.Parser_v_is_shift_past_state_12
+import LCC.Cparser.Parser_v_is_shift_past_state_13
+import LCC.Cparser.Parser_v_is_shift_past_state_14
+import LCC.Cparser.Parser_v_is_shift_past_state_15
 
 set_option linter.unusedVariables false
 
@@ -15,27 +31,14 @@ namespace LCC.Cparser.Parser
 
 open LCC.MenhirLib
 
-/-! ## One validator conjunct, kernel-checked
-
-    Coq proves `safe_validator tt = true` and
-    `complete_validator tt = true` by a single `eq_refl`.  Here each
-    conjunct is checked in its own module (its own `lean` process):
-    Lean keeps a declaration's whole `whnf` cache alive until it is
-    finished, and on tables this size the memory of the conjuncts
-    adds up inside one process instead of taking the maximum.
-
-    `decide +kernel` rather than `rfl`: it hands the reduction straight
-    to the kernel instead of running it twice (once in the elaborator's
-    `whnf`, once in the kernel), which halves the time here.  It is
-    ordinary kernel reduction — it introduces no axioms, unlike
-    `native_decide`. -/
-
-set_option maxRecDepth 10000000
-set_option maxHeartbeats 0
-
-/-- Kernel-checked: the automaton satisfies `is_shift_past_state`. -/
 theorem parser_is_shift_past_state :
-    Validator_safe.is_shift_past_state automaton = true := by
-  decide +kernel
+    Validator_safe.is_shift_past_state automaton = true :=
+  Validator_safe.is_shift_past_state_of_chunks automaton
+    stateIdx 665 stateIdx_lt
+    [(0, 41), (41, 83), (83, 124), (124, 166), (166, 207), (207, 249), (249, 290), (290, 332), (332, 374), (374, 415), (415, 457), (457, 498), (498, 540), (540, 581), (581, 623), (623, 665)]
+    (by decide)
+    (by simp only [Validator_safe.stateChunkAll,
+      parser_is_shift_past_state_0, parser_is_shift_past_state_1, parser_is_shift_past_state_2, parser_is_shift_past_state_3, parser_is_shift_past_state_4, parser_is_shift_past_state_5, parser_is_shift_past_state_6, parser_is_shift_past_state_7, parser_is_shift_past_state_8, parser_is_shift_past_state_9, parser_is_shift_past_state_10, parser_is_shift_past_state_11, parser_is_shift_past_state_12, parser_is_shift_past_state_13, parser_is_shift_past_state_14, parser_is_shift_past_state_15,
+      Bool.and_self, Bool.true_and, Bool.and_true])
 
 end LCC.Cparser.Parser

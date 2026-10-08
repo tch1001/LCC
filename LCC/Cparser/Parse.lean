@@ -265,7 +265,7 @@ private def nthOrEof : List token → Nat → token
   | _ :: rest, n + 1 => nthOrEof rest n
 
 @[noinline] private def bufferOfArray (tokens : Array token) : Interpreter.Buffer grammar :=
-  { buf := fun index => tokens[index]?.getD eofToken }
+  Interpreter.Buffer.ofFn (fun index => tokens[index]?.getD eofToken)
 
 /-- Turn the finite token list into the stream-shaped buffer expected by the
     kernel-checked Menhir interpreter.  EOF is repeated beyond the list, as
@@ -275,7 +275,7 @@ private def bufferOfList (tokens : List token) : Interpreter.Buffer grammar :=
 
 private theorem bufferOfList_spec (tokens : List token) (index : Nat) :
     (bufferOfList tokens).buf index = nthOrEof tokens index := by
-  simp only [bufferOfList, bufferOfArray, List.getElem?_toArray]
+  simp only [bufferOfList, bufferOfArray, Interpreter.Buffer.buf_ofFn, List.getElem?_toArray]
   induction tokens generalizing index with
   | nil => rfl
   | cons first rest inductionHypothesis =>
@@ -302,15 +302,17 @@ private def traceParserFailure :
     Option Nat
   | 0, _, _, _, _ => none
   | steps + 1, tokenIndex, stack, buffer, invariant =>
-      let shifted := parserStepShifts stack buffer
+      let currentBuffer : Interpreter.Buffer Parser.grammar :=
+        Interpreter.Buffer.ofFn (fun index => buffer.buf (tokenIndex + index))
+      let shifted := parserStepShifts stack currentBuffer
       match Interpreter.parse_fix Parser.automaton
           (Validator_safe.safe_is_validator Parser.automaton Parser.parser_safe) .Init'0
-          stack buffer 0 invariant with
+          stack currentBuffer 0 invariant with
       | ⟨.Fail_sr_full _ _, _⟩ => some tokenIndex
       | ⟨.Accept_sr _ _, _⟩ => none
       | ⟨.Progress_sr nextStack nextBuffer, preserves⟩ =>
           traceParserFailure steps (if shifted then tokenIndex + 1 else tokenIndex)
-            nextStack nextBuffer (fun _ => preserves nextStack nextBuffer rfl)
+            nextStack buffer (fun _ => preserves nextStack nextBuffer rfl)
 
 private def parserFailureIndex (tokens : List token) (logFuel : Nat) : Option Nat :=
   traceParserFailure (2 ^ logFuel) 0 [] (bufferOfList tokens)

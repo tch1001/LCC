@@ -5,15 +5,14 @@
   and the fuel-indexed parsing loop.
 
   Conventions and deviations (each doc-commented at its declaration):
-  - **Buffers.** Coq's `CoInductive buffer` becomes the stream wrapper
-    `Buffer` around `Nat → token`.  A "thunked tail" inductive
+  - **Buffers.** Coq's `CoInductive buffer` becomes an extensional quotient
+    of a token source and a cursor offset.  A "thunked tail" inductive
     (`Buf_cons : token → (Unit → Buffer) → Buffer`) is *not* usable in
     Lean: inductives are well-founded, so that type would be
     uninhabited (every cons demands an already-built tail).  The
-    function-based stream is the faithful total representation; `head`,
-    `tail` and `cons` enjoy definitional eta laws
-    (`cons (head b) (tail b) = b` is proved by funext, `tail (cons t b)
-    = b` is `rfl`).
+    quotient identifies cursors exposing the same stream, so `head`,
+    `tail` and `cons` retain the coinductive laws.  Runtime shifts increment
+    the offset instead of accumulating nested function applications.
   - **`Decidable`/`reprove`/`cast`.** Coq re-proves equalities by
     decidability so that casts compute without reducing proof terms.
     Lean needs none of this: the kernel has definitional proof
@@ -57,42 +56,94 @@ def thunkP (P : Prop) : Prop := True → P
 
 /-! ## Input buffers (Coq `CoInductive buffer`) -/
 
-/-- `Interpreter.buffer`: an infinite stream of tokens.  Coq uses a
-    coinductive; Lean has no coinductives, and an inductive with a
-    thunked tail would be uninhabited (see file header), so the buffer
-    is a function `Nat → token`: `b.buf n` is the `n`-th upcoming
-    token. -/
-structure Buffer (G : Grammar) : Type where
-  /-- The token stream: `buf n` is the `n`-th token of the input. -/
-  buf : Nat → G.token
+private structure BufferCursor (G : Grammar) : Type where
+  source : Nat → G.token
+  offset : Nat
+
+private def BufferCursor.Equivalent {G : Grammar}
+    (first second : BufferCursor G) : Prop :=
+  ∀ index, first.source (first.offset + index) = second.source (second.offset + index)
+
+/-- `Interpreter.buffer`: an infinite token stream represented by a source
+    and offset, identified extensionally.  Quotient elimination is computable;
+    shifting retains the original source without adding a function wrapper. -/
+def Buffer (G : Grammar) : Type := Quot (BufferCursor.Equivalent (G := G))
 
 namespace Buffer
 
 variable {G : Grammar}
 
+/-- Construct an input stream at its initial cursor position. -/
+def ofFn (source : Nat → G.token) : Buffer G := Quot.mk _ ⟨source, 0⟩
+
+/-- The `index`-th upcoming token, independent of the cursor representation. -/
+def buf (buffer : Buffer G) : Nat → G.token :=
+  Quot.lift (fun (cursor : BufferCursor G) index => cursor.source (cursor.offset + index))
+    (fun _ _ equivalent => funext equivalent) buffer
+
 /-- `Interpreter.buf_head`. -/
 def head (b : Buffer G) : G.token := b.buf 0
 
 /-- `Interpreter.buf_tail`. -/
-def tail (b : Buffer G) : Buffer G := ⟨fun n => b.buf (n + 1)⟩
+def tail (buffer : Buffer G) : Buffer G :=
+  Quot.lift (fun (cursor : BufferCursor G) =>
+      Quot.mk _ { cursor with offset := cursor.offset + 1 })
+    (by
+      intro first second equivalent
+      apply Quot.sound
+      intro index
+      simpa only [Nat.add_assoc, Nat.add_comm 1 index] using equivalent (index + 1))
+    buffer
 
 /-- `Interpreter.Buf_cons` (the coinductive constructor, as a
     function). -/
 def cons (t : G.token) (b : Buffer G) : Buffer G :=
-  ⟨fun n => match n with | 0 => t | n + 1 => b.buf n⟩
+  ofFn (fun n => match n with | 0 => t | n + 1 => b.buf n)
 
 theorem ext {b1 b2 : Buffer G} (h : b1.buf = b2.buf) : b1 = b2 := by
-  cases b1; cases b2; cases h; rfl
+  revert h
+  refine Quot.inductionOn b1 (fun first => ?_)
+  refine Quot.inductionOn b2 (fun second => ?_)
+  intro equal
+  exact Quot.sound (congrFun equal)
+
+@[simp] theorem buf_ofFn (source : Nat → G.token) (index : Nat) :
+    (ofFn source).buf index = source index := by
+  simp [ofFn, buf]
+
+@[simp] theorem buf_tail (buffer : Buffer G) (index : Nat) :
+    buffer.tail.buf index = buffer.buf (index + 1) := by
+  refine Quot.inductionOn buffer (fun cursor => ?_)
+  change cursor.source ((cursor.offset + 1) + index) =
+    cursor.source (cursor.offset + (index + 1))
+  simp only [Nat.add_assoc, Nat.add_comm 1 index]
 
 @[simp] theorem head_cons (t : G.token) (b : Buffer G) : (cons t b).head = t := rfl
 
-@[simp] theorem tail_cons (t : G.token) (b : Buffer G) : (cons t b).tail = b := rfl
+@[simp] theorem buf_cons_succ (token : G.token) (buffer : Buffer G) (index : Nat) :
+    (cons token buffer).buf (index + 1) = buffer.buf index := by
+  simp only [cons, buf_ofFn]
+
+@[simp] theorem tail_cons (t : G.token) (b : Buffer G) : (cons t b).tail = b := by
+  apply ext
+  funext index
+  simp only [buf_tail, buf_cons_succ]
 
 /-- Eta law of the coinductive: destructing and re-consing a buffer is
     the identity (Coq gets this by primitive coinductive eta; here it
-    is a `funext`). -/
+    follows from the extensional quotient). -/
 theorem cons_head_tail (b : Buffer G) : cons b.head b.tail = b := by
-  apply ext; funext n; cases n <;> rfl
+  apply ext
+  funext index
+  cases index with
+  | zero => exact head_cons _ _
+  | succ index => simp only [buf_cons_succ, buf_tail]
+
+/-- The quotient exposes exactly the original function-stream semantics. -/
+theorem ofFn_buf (buffer : Buffer G) : ofFn buffer.buf = buffer := by
+  apply ext
+  funext index
+  exact buf_ofFn _ _
 
 end Buffer
 

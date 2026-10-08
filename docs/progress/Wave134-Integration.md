@@ -4,6 +4,72 @@ Date: 2026-10-08 (Asia/Singapore).
 
 Status: in progress; production readiness is not established.
 
+## Validated cursor candidate
+
+`parser-validators-chunked-build.log` now passes all 73 individual generated
+certificate checks, the three reconstructed safety-validator theorems, every
+explicitly changed module, and the full **2,233-job** root/executable build.
+The peak observed leaf RSS is 23,269,052 KiB for `is_terminal_shift`. The parent
+retains the 40 GiB per-process virtual-memory cap and two Lean threads; no
+cached certificates were substituted. The repeated principal axiom gate and
+parser-error/lexer smoke suites pass.
+
+Immutable binaries at `/tmp/lcc-wave134/cursor-candidate.G4MTYt/`:
+
+```text
+lcc        7c3a1d70aa460976380d917439884a12cd17f1e566c3b2b4507213cb8f182632
+clightgen  4add4472b886be47dd4eb65d440053bc9e17c9bce6d84fe013c2a38ca91548b5
+```
+
+The unchanged upstream `floats.c`, previously exceeding 180 seconds, now
+compiles/links with all upstream dumps and `-fall` in **5.29 seconds**, using
+154,680 KiB peak RSS. Its executable stdout and status match the reference.
+The generated 100,132-token/1,000-function fixture compiles in **4.571 seconds**,
+matches the independent unsigned-arithmetic oracle and status 88, and rejects
+the mapped near-EOF malformed initializer in **0.757 seconds**. Both checks
+preserve compiler/source provenance. The complete 94-case upstream rerun and
+the final clean-commit candidate validator remain pending.
+
+## Cursor integration and rebuild resources
+
+The original ProofAudit worker replaces nested stream-tail functions with a
+computable quotient of `(source, offset)` cursors, identified by their exposed
+token stream. `Buffer.ext`, the cons/tail laws, and the function-stream bridge
+are proved; the parser's step and parsing loop remain unchanged. Parent adapts
+array-backed input construction and prevents closure chains in diagnostic
+replay too. This is not yet an executable-validation receipt.
+
+The unrestricted dependency rebuild in `buffer-cursor-lcc-build.log` launched
+many large generated validator proofs together, exhausted the 62 GiB host and
+swap, and produced exit-137 failures. Parent stopped that exact owned build
+tree; the host recovered. No cached artifacts were replaced and no proof
+checking was bypassed. The isolated retry of `Parser_v_is_goto_head_symbs`
+passes in 36 seconds (44.57 seconds including Lake), peak RSS 10,647,000 KiB,
+with `LEAN_NUM_THREADS=2`. `parser-validators-serial-build.log` records the
+subsequent one-module-at-a-time rebuild followed by the full root build.
+The build wrapper and CI/release gates are being adapted to use this resource
+bound rather than relying on an already-warm generated-proof cache.
+
+The serial retry then found an individual proof-size blocker:
+`Parser_v_is_goto_past_state` failed after 449.97 seconds with `std::bad_alloc`
+under the parent's 40 GiB virtual-memory cap, peak RSS 26,545,132 KiB. The host
+remained responsive. Parent now changes the generator to split each of the
+three large safety predicates (`goto_past_state`, `shift_past_state`,
+`reduce_ok`) into 16 state-range certificates. The resumed original ProofAudit
+worker supplies a generic proved coverage bridge in `Validator_safe_split`.
+The original validator predicates and aggregate theorem statements remain the
+acceptance condition. Regeneration confirms every other existing parser
+output is byte-identical; no automaton table or semantic action changes.
+These new certificates have not yet completed their source-aligned build.
+
+The first revised safety family now passes all 16 goto-past-state certificates;
+the largest observed chunk uses 3,307,204 KiB RSS. The first existing
+nonterminal-closure chunk also passes, in 89.41 seconds at 15,779,564 KiB RSS.
+Those measurements justify serial scheduling; they do not yet establish the
+complete proof rebuild or an executable candidate. The generator round-trip
+test regenerates all 87 modules from the pinned upstream parser and compares
+them byte-for-byte, including the 48 new safety chunks.
+
 ## Frontend and readiness checkpoint
 
 `full-build5.log` passes all 2,135 jobs, including explicit Lexer, Preparser,

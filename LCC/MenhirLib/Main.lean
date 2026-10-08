@@ -76,7 +76,7 @@ theorem parse_complete (hsafe : safe_validator A () = true)
 
 /-- `Main.unambiguity`: two parse trees of the same word (for the same
     entry point) have the same semantics.  Coq's constant buffer
-    `cofix buf_end := tok :: buf_end` is `⟨fun _ => tok⟩` in the
+    `cofix buf_end := tok :: buf_end` is `Buffer.ofFn (fun _ => tok)` in the
     stream representation. -/
 theorem unambiguity (hsafe : safe_validator A () = true)
     (hcomp : complete_validator A () = true) (htok : Nonempty G.token)
@@ -93,11 +93,11 @@ theorem unambiguity (hsafe : safe_validator A () = true)
         exact Nat.lt_of_lt_of_le (Nat.succ_lt_succ ih)
           (Nat.add_le_add_left (Nat.one_le_two_pow) _)
   have h1 := parse_complete A hsafe init (pt_size tree1) word
-    (⟨fun _ => tok⟩ : Buffer G) hcomp tree1
+    (Buffer.ofFn (fun _ => tok)) hcomp tree1
   have h2 := parse_complete A hsafe init (pt_size tree1) word
-    (⟨fun _ => tok⟩ : Buffer G) hcomp tree2
+    (Buffer.ofFn (fun _ => tok)) hcomp tree2
   rcases hp : parse A hsafe init (pt_size tree1)
-      (word ++ (⟨fun _ => tok⟩ : Buffer G)) with ⟨st, tok'⟩ | _ | ⟨sem, buff⟩
+      (word ++ Buffer.ofFn (fun _ => tok)) with ⟨st, tok'⟩ | _ | ⟨sem, buff⟩
   · rw [hp] at h1
     exact h1.elim
   · rw [hp] at h1
@@ -186,7 +186,30 @@ def toyA : Automaton toyG where
 theorem toy_safe : safe_validator toyA () = true := rfl
 
 /-- An infinite stream of EOF tokens. -/
-def toyBuffer : Buffer toyG := ⟨fun _ => ()⟩
+def toyBuffer : Buffer toyG := Buffer.ofFn (fun _ => ())
+
+private abbrev indexedTokenGrammar : Grammar :=
+  { toyG with
+    token := Nat
+    token_term := fun _ => ()
+    token_sem := fun _ => () }
+
+private def advanceBuffer {G : Grammar} : Nat → Buffer G → Buffer G
+  | 0, buffer => buffer
+  | count + 1, buffer => advanceBuffer count buffer.tail
+
+private theorem advanceBuffer_buf {G : Grammar} (count : Nat)
+    (buffer : Buffer G) (index : Nat) :
+    (advanceBuffer count buffer).buf index = buffer.buf (index + count) := by
+  induction count generalizing buffer with
+  | zero => rfl
+  | succ count inductionHypothesis =>
+      simp only [advanceBuffer, inductionHypothesis, Buffer.buf_tail, Nat.add_assoc]
+
+example :
+    (advanceBuffer 3 (Buffer.ofFn (G := indexedTokenGrammar) id)).head = 3 := rfl
+
+#guard (advanceBuffer 100000 (Buffer.ofFn (G := indexedTokenGrammar) id)).head == 100000
 
 /-- Parsing the empty word with the toy automaton succeeds
     (kernel-checked). -/

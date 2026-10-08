@@ -52,6 +52,13 @@ SAFE_PARTS = [
 # Number of state-range chunks for `is_non_terminal_closed` (see emitter).
 NTC_CHUNKS = 16
 
+SAFE_CHUNKS = 16
+SAFE_CHUNK_BODIES = {
+    "is_shift_past_state": "shiftPastStateBody",
+    "is_goto_past_state": "gotoPastStateBody",
+    "is_reduce_ok": "reduceOkBody",
+}
+
 COMPLETE_PARTS = [
     ("is_nullable_stable", False),
     ("is_first_stable", False),
@@ -900,6 +907,44 @@ def main() -> None:
     ]
     part_modules: List[str] = []
     for name in SAFE_PARTS:
+        if name in SAFE_CHUNK_BODIES:
+            body = SAFE_CHUNK_BODIES[name]
+            state_count = n_nis + 1
+            bounds = [index * state_count // SAFE_CHUNKS for index in range(SAFE_CHUNKS + 1)]
+            ranges = list(zip(bounds, bounds[1:]))
+            chunk_modules = []
+            for chunk_index, (lower, upper) in enumerate(ranges):
+                chunk = new_file(
+                    f"Parser_v_{name}_{chunk_index}",
+                    f"Kernel check of the safety-validator conjunct `{name}`\n"
+                    f"  on state indices [{lower}, {upper}) (chunk {chunk_index} of {SAFE_CHUNKS}).",
+                    ["LCC.Cparser.Parser_ntc", "LCC.MenhirLib.Validator_safe_split"],
+                )
+                chunk_modules.append(f"LCC.Cparser.Parser_v_{name}_{chunk_index}")
+                chunk.extend(validator_doc)
+                chunk.append(f"theorem parser_{name}_{chunk_index} :")
+                chunk.append("    Validator_safe.stateChunk automaton stateIdx")
+                chunk.append(f"      (Validator_safe.{body} automaton) {lower} {upper} = true := by")
+                chunk.append("  decide +kernel")
+                chunk.append("")
+            validator = new_file(
+                f"Parser_v_{name}",
+                f"The safety-validator conjunct `{name}`, glued from\n"
+                f"  its {SAFE_CHUNKS} state-range chunks.",
+                chunk_modules,
+            )
+            part_modules.append(f"LCC.Cparser.Parser_v_{name}")
+            validator.append(f"theorem parser_{name} :")
+            validator.append(f"    Validator_safe.{name} automaton = true :=")
+            validator.append(f"  Validator_safe.{name}_of_chunks automaton")
+            validator.append(f"    stateIdx {state_count} stateIdx_lt")
+            validator.append("    [" + ", ".join(f"({lower}, {upper})" for lower, upper in ranges) + "]")
+            validator.append("    (by decide)")
+            validator.append("    (by simp only [Validator_safe.stateChunkAll,")
+            validator.append("      " + ", ".join(f"parser_{name}_{index}" for index in range(SAFE_CHUNKS)) + ",")
+            validator.append("      Bool.and_self, Bool.true_and, Bool.and_true])")
+            validator.append("")
+            continue
         fv = new_file(
             f"Parser_v_{name}",
             f"Kernel check of the safety-validator conjunct `{name}`.",

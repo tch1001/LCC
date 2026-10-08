@@ -1588,7 +1588,7 @@ theorem step_next_ptd (hc : Validator_complete.complete A)
             · rw [heq]
               rw [← ptd_buffer_build_from_ptl A init full_word buffer_end
                 (.Cons_ptl ptl (.Terminal_pt tok)) ptlz]
-              rfl
+              simp only [Buffer.head_cons, Buffer.tail_cons]
             · apply ptd_stack_compat_build_from_ptl A init full_word
                 buffer_end hc (.Cons_ptl ptl (.Terminal_pt tok)) ptlz _
                 stk0 hz

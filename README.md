@@ -20,9 +20,11 @@ program is an acceptable behavior of the C source.
 
 Wave134 (2026-10-08) is in progress with nineteen explicitly GPT-5.6 Sol
 workers. The release target remains x86-64 Linux with the standard ABI.
-The integrated build passes 2,135 jobs; all 84 corpus programs and twelve
-additional upstream regressions/benchmarks match reference behavior. The VM
-compile timeout is fixed: normal compilation takes about 0.6 seconds.
+The latest integrated build passes 2,233 jobs. Earlier integrated runs passed
+all 84 corpus programs and twelve upstream regressions/benchmarks. The VM
+timeout is fixed (about 0.6 seconds); the large floating-point case now compiles
+in 5.29 seconds instead of timing out. A 100,132-token scaling regression also
+passes compilation, execution, and located-error checks.
 Production readiness is not yet established; the new acceptance matrix is
 in `docs/production-readiness.md`. Current integration work and validation
 boundaries are recorded in `docs/progress/Wave134-Integration.md`.
@@ -53,10 +55,10 @@ with quiet/default/full reduction traces. Allocation tracing and pragma
 reservations are wired. Loaded PIC configuration and large-literal performance
 are fixed with focused regressions. The full debug corpus now passes 84/84,
 and diagnostics color passes real terminal/pipe checks. Remaining integration
-work includes large-file parser performance found by the complete upstream
-regression suite (93/94 pass) and final clean-candidate release gates. The
-lexer and pre-parser quadratic paths are fixed; stream-tail closure growth
-still blocks the large floating-point case. Independent readiness review
+work includes repeating the complete upstream regression suite and final
+clean-candidate release gates. The lexer and pre-parser quadratic paths and
+parser stream-tail closure growth are fixed; the formerly failing floating-point
+case now passes. Independent readiness review
 preserves the checker and now includes a rejected-oracle regression.
 Canonical export now emits both modes for all
 84 corpus sources; twelve representative generated modules typecheck in Coq.
@@ -134,9 +136,17 @@ Design notes live in `docs/`; the per-wave engineering notes in
 ## Building
 
 ```sh
-lake build          # toolchain pinned in lean-toolchain (elan fetches it)
-lake build lcc clightgen
+bash tools/build.sh
 ```
+
+The wrapper checks the large generated parser-validator proofs one module at
+a time before building `LCC`, `lcc`, and `clightgen`. Ordinary unrestricted
+parallel rebuilding of those proofs can exhaust memory: individual retained
+checks have reached about 22 GiB resident memory in this run, before host
+overhead. The wrapper defaults to two Lean threads and a 40 GiB per-process
+virtual-memory cap; that cap is not a total host-memory guarantee. See
+`tools/build.sh --help` for overrides. The pinned toolchain is in
+`lean-toolchain`. Scheduling and resource bounds do not replace proof checking.
 
 One external dependency: **Mathlib** (tag `v4.32.1`, matching the pinned
 toolchain), allowed by user decision on 2026-08-23 after the flocq-reals work

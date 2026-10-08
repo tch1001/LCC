@@ -2,6 +2,20 @@
 
 ### Wave 134 (2026-10-08, in progress)
 
+Latest source-aligned milestone: the bounded parser-certificate rebuild passes
+all 73 leaf checks and the full 2,233-job library/executable build. The five
+principal compiler axiom sets remain standard. The formerly timing-out
+`floats.c` now compiles/links in 5.29 seconds and matches reference runtime
+output/status. The new 100,132-token, 1,000-function regression compiles in
+4.571 seconds and matches its independent arithmetic oracle; the near-EOF
+malformed variant is correctly rejected in 0.757 seconds. Parser/lexer CLI
+regressions pass. All nineteen original workers were explicitly GPT-5.6 Sol;
+only original workers have been resumed for follow-ups. The full 94-case
+upstream rerun and final clean-commit engineering acceptance remain pending.
+Production readiness is not yet claimed.
+
+#### Earlier intermediate status, before cursor validation
+
 Candidate 2 milestone: full build passes 2,135 jobs, and all five principal
 theorem axiom sets remain standard. All 84 corpus programs now match stdout
 and exit status; the VM timeout is resolved (0.58 seconds normal compilation).
@@ -23,8 +37,18 @@ validated independently (118,914 tokens in 2.175 seconds), and the pre-parser
 no longer copies its output array on every append. Integrated profiling then
 exposed a second parser bottleneck: nested stream-tail closures plus linear
 token-list indexing. Array lookup has an explicit semantic equality proof;
-a proof-preserving cursor implementation is being developed by the resumed
-original ProofAudit Sol worker. No timeout has been raised. Independent
+a proof-preserving quotient cursor is implemented by the resumed original
+ProofAudit Sol worker. Its downstream generated-validator rebuild exhausted
+memory when Lake launched the large proofs concurrently. Parent stopped that
+owned build and recovered the host; serial rebuilding is now in progress.
+A single affected validator passes in 36 seconds at about 10.2 GiB peak RSS.
+No cached proof artifacts are substituted and no compiler timeout is raised.
+The next serial attempt hit the 40 GiB virtual-memory cap in a single large
+validator proof. Three safety predicates are now being split into 16 checked
+state ranges each, joined by a proved coverage lemma; source-aligned build and
+runtime validation remain pending. The build wrapper and release workflow now
+need bounded proof scheduling and automatic leaf-certificate discovery.
+Independent
 readiness review found no checker bypass; its fail-closed scanner fixes and
 negative allocator-oracle regression pass. Final clean-candidate engineering
 gates remain pending. See
