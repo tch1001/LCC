@@ -16,6 +16,19 @@ and stable compiler/source hashes. Final clean-commit engineering acceptance
 remains pending.
 Production readiness is not yet claimed.
 
+The first clean-commit validator attempt at `9400e0b` is **rejected**, despite
+its printed PASS: post-run verification found only 8 of 28 smoke suites ran.
+A PTY subprocess consumed the while-loop's inventory stdin. The runner now
+loads the inventory before execution, isolates child stdin, and requires an
+exact successful-completion ledger. The expanded fault suite passes 50/50;
+the old runner fails the new controls. The original receipt is preserved with
+a sibling invalidation notice under `~/.local/share/lcc/receipts/`. Next:
+checkpoint this fix and rerun every gate, independently checking all 28 suite
+logs and the completion ledger before accepting a candidate.
+The follow-up review also closed unchecked import-discovery/sorting failures
+and missing local files in the proof scanner. Its six controls and all five
+canonical axiom checks pass. The root build again passes 2,233 jobs.
+
 #### Earlier intermediate status, before cursor validation
 
 Candidate 2 milestone: full build passes 2,135 jobs, and all five principal

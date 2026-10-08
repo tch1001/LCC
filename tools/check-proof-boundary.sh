@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-for command_name in perl rg; do
+for command_name in perl rg sed sort; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'proof boundary requires %s\n' "$command_name" >&2
     exit 1
@@ -35,19 +35,31 @@ while ((${#queue[@]} > 0)); do
 
   source_path="${module//.//}.lean"
   if [[ ! -f "$source_path" ]]; then
+    if [[ "$module" = LCC || "$module" = LCC.* ]]; then
+      printf 'missing local proof source: %s\n' "$source_path" >&2
+      exit 1
+    fi
     continue
   fi
   boundary_sources+=("$source_path")
 
+  if ! imports="$(sed -n '/^import /p' "$source_path")"; then
+    printf 'proof import discovery failed: %s\n' "$source_path" >&2
+    exit 1
+  fi
   while IFS= read -r import_line; do
     import_line="${import_line#import }"
     for dependency in $import_line; do
       queue+=("$dependency")
     done
-  done < <(sed -n '/^import /p' "$source_path")
+  done <<< "$imports"
 done
 
-mapfile -t boundary_sources < <(printf '%s\n' "${boundary_sources[@]}" | sort -u)
+if ! sorted_sources="$(printf '%s\n' "${boundary_sources[@]}" | sort -u)"; then
+  printf '%s\n' 'proof source inventory sorting failed' >&2
+  exit 1
+fi
+mapfile -t boundary_sources <<< "$sorted_sources"
 
 runtime_modules=(
   LCC.Driver.CompilerProfile

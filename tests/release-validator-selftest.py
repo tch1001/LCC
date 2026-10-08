@@ -25,6 +25,11 @@ for number in range(1, 85):
 policy_suites = ["abi-smoke", "upstream-regression", "upstream-smoke", "debug-corpus", "negative-corpus", "interpreter-cli", "generated-c-smoke"]
 for name in policy_suites:
     (repo / "tests" / f"{name}.sh").write_text('python3 "$AUDIT_ENV_CHECK" "$0"\n')
+(repo / "tests/stdin-consumer.sh").write_text('cat >/dev/null\nprintf "stdin drained\\n"\n')
+(repo / "tests/after-stdin.sh").write_text('touch "$AUDIT_ARTIFACTS/after-stdin-ran"\nprintf "second suite ran\\n"\n')
+(repo / "tests/silent-suite.sh").write_text('true\n')
+(repo / "tests/failed-suite.sh").write_text('printf "suite failed\\n"\nexit 63\n')
+(repo / "tests/ledger-tamper.sh").write_text('printf "unexpected entry\\n" >> "$AUDIT_ARTIFACTS/metadata/regression-completed.txt"\nprintf "ledger tampered\\n"\n')
 environment_check = work / "check-suite-environment.py"
 environment_check.write_text(r'''
 import json
@@ -45,7 +50,7 @@ for variable in ["CC", "GCC", "GDB", "READELF", "OBJDUMP"]:
 if name == "run":
     expected["RUNTIMEOUT"] = "120"
 else:
-    for variable in ["RUNTIMEOUT", "ARTIFACTS", "ABI_SMOKE_WORK", "UPSTREAM_REGRESSION_WORK", "EXPECTED_LCC_SHA256"]:
+    for variable in ["RUNTIMEOUT", "ARTIFACTS", "ABI_SMOKE_WORK", "UPSTREAM_REGRESSION_WORK", "UPSTREAM_SMOKE_WORK", "EXPECTED_LCC_SHA256"]:
         assert variable not in os.environ, variable
     expected.update({
         "NEGATIVE_TIMEOUT": "15s", "NEGATIVE_KILL_AFTER": "2s", "INTERP_TIMEOUT": "30",
@@ -126,7 +131,7 @@ export TEST_DIR=/alternate-84-corpus EXPECTED_CASES=1 TIMEOUT=99999 TIMEOUT_KILL
 export NEGATIVE_TIMEOUT=99999 NEGATIVE_KILL_AFTER=99999 INTERP_TIMEOUT=99999
 export GENERATED_C_COMPILE_TIMEOUT=99999 GENERATED_C_RUNTIME_TIMEOUT=99999 GENERATED_C_KILL_AFTER=99999 GENERATED_C_SEED=0
 export COMPCERT_RUNTIME=/alternate-runtime CC=false GCC=false GDB=false READELF=false OBJDUMP=false
-export ARTIFACTS=/unretained ABI_SMOKE_WORK=/unretained UPSTREAM_REGRESSION_WORK=/unretained
+export ARTIFACTS=/unretained ABI_SMOKE_WORK=/unretained UPSTREAM_REGRESSION_WORK=/unretained UPSTREAM_SMOKE_WORK=/unretained
 export EXPECTED_LCC_SHA256=incorrect LCC_HASH_MANIFEST=/unretained DIAGNOSTICS_RUNTIME_CHECK=0 UPSTREAM_COMPCERT_CONFIG=/alternate-config
 export AUDIT_ENV_CHECK="$AUDIT_ENV_CHECK_PATH"
 '''
@@ -171,7 +176,15 @@ cases = [
     ("receipt-approval-traversal-failure", 'approval_dir="$artifact_dir/approvals"; mkdir -p "$approval_dir"; find() { command find "$@"; if [ "$1" = "$approval_dir" ]; then return 84; fi; }', 'run_gate corpus corpus_gate; finalize "$overall_status"', False),
     ("corpus-adversarial-environment", adversarial_environment, 'corpus_gate', True),
     ("smoke-adversarial-environment", adversarial_environment, 'printf "%s\\n" tests/abi-smoke.sh tests/upstream-regression.sh tests/upstream-smoke.sh tests/debug-corpus.sh tests/negative-corpus.sh tests/interpreter-cli.sh tests/generated-c-smoke.sh > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate', True),
-    ("preflight-coqc-selector-control", 'ccomp="$AUDIT_BIN/ccomp"; export COQC="$AUDIT_BIN/coqc"', 'preflight_gate; grep -Fq "$COQC" "$artifact_dir/metadata/coq-tool.sha256"', True),
+    ("smoke-stdin-consumer", "", 'printf "%s\\n" tests/stdin-consumer.sh tests/after-stdin.sh > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate; test -f "$artifact_dir/after-stdin-ran"; cmp "$artifact_dir/metadata/regression-inventory.txt" "$artifact_dir/metadata/regression-completed.txt"', True),
+    ("smoke-empty-inventory", "", ': > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate', False),
+    ("smoke-blank-inventory-entry", "", 'printf "%s\\n" tests/stdin-consumer.sh "" > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate', False),
+    ("smoke-missing-inventory", "", 'smoke_gate', False),
+    ("smoke-silent-suite", "", 'printf "%s\\n" tests/silent-suite.sh > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate', False),
+    ("smoke-failed-suite", "", 'printf "%s\\n" tests/failed-suite.sh > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate', False),
+    ("smoke-tampered-completion-ledger", "", 'printf "%s\\n" tests/ledger-tamper.sh > "$artifact_dir/metadata/regression-inventory.txt"; smoke_gate', False),
+    ("preflight-coqc-selector-control", 'ccomp="$AUDIT_BIN/ccomp"; export COQC="$AUDIT_BIN/coqc"', 'preflight_gate && grep -Fq "$COQC" "$artifact_dir/metadata/coq-tool.sha256"', True),
+    ("preflight-coqc-selector-other-failure", 'ccomp="$AUDIT_BIN/ccomp"; export COQC="$AUDIT_BIN/coqc"; LEAN_NUM_THREADS=0', 'preflight_gate && grep -Fq "$COQC" "$artifact_dir/metadata/coq-tool.sha256"', False),
     ("preflight-invalid-coqc-selector", 'ccomp="$AUDIT_BIN/ccomp"; export COQC="$AUDIT_BIN/nonexistent-coqc"', 'preflight_gate', False),
 ]
 results = []

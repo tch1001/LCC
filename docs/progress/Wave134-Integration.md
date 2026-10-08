@@ -4,6 +4,39 @@ Date: 2026-10-08 (Asia/Singapore).
 
 Status: in progress; production readiness is not established.
 
+## Rejected first combined receipt
+
+The `9400e0b` engineering run printed PASS for all 11 gates, but independent
+post-run verification found only 8 of the 28 discovered regression logs.
+`diagnostics-smoke.sh` uses a PTY subprocess that drained the shared stdin
+holding the runner's remaining inventory. The old while-read loop therefore
+ended without executing later suites. This is a harness false green, not
+evidence that the missing suites passed. The original receipt is preserved at
+`/home/degen2/.local/share/lcc/receipts/wave134-9400e0b-engineering`, with a
+sibling `.INVALID.txt` notice. It is not an accepted engineering candidate.
+
+The runner now loads the complete inventory before launching children, gives
+each child `/dev/null` stdin, and appends a completion record only after a
+successful process and nonempty log. Exact inventory/completion comparison is
+mandatory. The expanded self-test passes 50/50 controls, including a draining
+child followed by an independently checked second suite, empty/blank/missing
+inventory, quiet/failed children, and a tampered completion ledger. The old
+validator fails the new tests. No compiler or theorem change is involved.
+Next: commit the fix and rerun all gates with an explicitly captured shell
+status, then independently verify all 28 logs and the receipt manifest.
+
+The original ReleaseGates Sol worker's follow-up review also found an unchecked
+process-substitution producer in proof import discovery. A failing `sed`
+reproduces an old false PASS after scanning only two roots. The scanner now
+explicitly checks discovery and inventory-sorting status and rejects missing
+local sources. Five negative controls plus the successful full scan pass at
+`/tmp/lcc-proof-boundary-selftest.JTY2ep`; the repeated five canonical theorem
+axiom sets remain exactly standard. The selector-success self-test no longer
+masks a failed preflight with a later successful grep, and has a negative
+control for that path. The latest runner receipt is
+`/tmp/lcc-release-validator-selftest.5xToof`; the 2,233-job root rebuild passes
+in `validator-stdin-checkpoint-build.log`. All original workers are closed.
+
 ## Validated cursor candidate
 
 `parser-validators-chunked-build.log` now passes all 73 individual generated

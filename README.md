@@ -29,6 +29,9 @@ execution, and located-error checks.
 Production readiness is not yet established; the new acceptance matrix is
 in `docs/production-readiness.md`. Current integration work and validation
 boundaries are recorded in `docs/progress/Wave134-Integration.md`.
+The first combined receipt was rejected after independent coverage review
+found skipped suites; the corrected runner requires exact completion receipts
+and must pass a fresh all-gate run.
 
 Wave133 (2026-10-07): all 25 GPT-5.6 Sol workers finished. The full library
 and both executables build (2,133 jobs). Interpreter, debug, export, driver,

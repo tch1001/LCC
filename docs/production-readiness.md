@@ -11,6 +11,15 @@ implementation/coverage blockers are closed, but a single clean-commit
 records historical and current results without turning separate runs into a
 false green.
 
+The first integrated receipt at `9400e0b` is rejected: its printed PASS covered
+only 8 of 28 smoke suites because a terminal test consumed the runner's shared
+inventory stdin. The original receipt remains unmodified with an adjacent
+invalidation notice. The corrected runner freezes the list in memory, gives
+children closed input, and requires a byte-exact successful-completion ledger.
+All 50 runner fault/control tests pass; fresh combined acceptance is pending.
+Proof-source import discovery, sorting, and missing-local-file errors also
+fail closed, with reproducible fault tests and a repeated canonical axiom run.
+
 ## Engineering acceptance rule
 
 A technical candidate is accepted only when one default invocation of
@@ -241,7 +250,8 @@ passes or fails. The receipt includes:
 - `gates.tsv` and `release-result.txt`;
 - one combined log per gate;
 - exact corpus inventory and full corpus output;
-- exact discovered regression inventory and one log per regression, including
+- exact discovered regression inventory, an identical successful-completion
+  ledger, and one nonempty log per regression, including
   any artifact directory paths printed by the suite;
 - external upstream-test-suite path and commit, with the upstream smoke's own
   pinned-revision check, tracked-file hashes, and case receipt;

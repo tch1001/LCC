@@ -358,6 +358,25 @@ configuration. The adversarial regressions verify that caller-supplied corpus,
 timeout, seed, runtime, tool, artifact, and diagnostics-disable values do not
 replace these criteria.
 
+## Parent follow-up: stdin isolation and exact completion
+
+The first integrated `9400e0b` receipt is invalid: only 8/28 smoke suites ran
+although the gate reported PASS. The diagnostics PTY subprocess inherited and
+consumed the runner's inventory stdin. The inventory is now read completely
+into an array before execution; each child reads `/dev/null`, not the list.
+Only successful suites with nonempty logs enter `regression-completed.txt`,
+which must exactly match `regression-inventory.txt` before the gate passes.
+Empty, blank, and missing inventories fail closed.
+
+The reproducible runner self-test passes 50/50, including the stdin-draining
+child and an independently checked subsequent suite, empty/blank/missing
+inventories, a silent child, a failing child, completion-ledger mutation, and
+a Coq-selector control that must not hide an unrelated preflight failure.
+The old validator fails these new controls. Positive artifacts are retained at
+`/tmp/lcc-release-validator-selftest.5xToof`; the original combined receipt is
+preserved with a sibling invalidation notice. A fresh clean-commit complete
+run, not the invalid printed PASS, is required for engineering acceptance.
+
 Reproduce the isolated checks without building Lean:
 
 ```sh

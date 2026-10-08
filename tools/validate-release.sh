@@ -629,9 +629,21 @@ platform_gate() {
 smoke_gate() {
   set -euo pipefail
   local relative_script script suite_name suite_log suite_work corpus_count
+  local inventory="$artifact_dir/metadata/regression-inventory.txt"
+  local completed="$artifact_dir/metadata/regression-completed.txt"
+  local -a scripts=()
+  mapfile -t scripts < "$inventory" || return 1
+  [ "${#scripts[@]}" -gt 0 ] || {
+    printf '%s\n' 'regression inventory is empty' >&2
+    return 1
+  }
+  : > "$completed" || return 1
   corpus_count="$(find "$root/tests/c" -maxdepth 1 -type f -name '*.c' | wc -l)"
-  while IFS= read -r relative_script; do
-    [ -n "$relative_script" ] || continue
+  for relative_script in "${scripts[@]}"; do
+    [ -n "$relative_script" ] || {
+      printf '%s\n' 'regression inventory contains an empty entry' >&2
+      return 1
+    }
     script="$root/$relative_script"
     suite_name="${relative_script#tests/}"
     suite_name="${suite_name%.sh}"
@@ -662,7 +674,7 @@ smoke_gate() {
       UPSTREAM_CLIGHTGEN="$upstream_clightgen" \
       UPSTREAM_COMPCERT_CONFIG="$config_file" \
       UPSTREAM_TEST_DIR="$upstream_test_dir" \
-      bash "$script" 2>&1 | tee "$suite_log"; then
+      bash "$script" </dev/null 2>&1 | tee "$suite_log"; then
       printf 'regression failed: %s\n' "$relative_script" >&2
       return 1
     fi
@@ -670,7 +682,12 @@ smoke_gate() {
       printf 'regression produced no receipt log: %s\n' "$relative_script" >&2
       return 1
     }
-  done < "$artifact_dir/metadata/regression-inventory.txt"
+    printf '%s\n' "$relative_script" >> "$completed" || return 1
+  done
+  cmp "$inventory" "$completed" || {
+    printf '%s\n' 'completed regressions do not match the frozen inventory' >&2
+    return 1
+  }
 }
 
 installation_gate() {
