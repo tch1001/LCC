@@ -18,6 +18,8 @@ upstream_clightgen="${UPSTREAM_CLIGHTGEN:-$compcert_root/clightgen}"
 upstream_test_dir="${UPSTREAM_TEST_DIR:-$compcert_root/test}"
 lake_bin="${LAKE:-$(command -v lake 2>/dev/null || true)}"
 build_lock="${LCC_RELEASE_BUILD_LOCK:-/tmp/lcc-wave134-build.lock}"
+export LEAN_NUM_THREADS="${LEAN_NUM_THREADS-2}"
+export LCC_BUILD_MEMORY_KIB="${LCC_BUILD_MEMORY_KIB-41943040}"
 validation_lock="${LCC_RELEASE_VALIDATION_LOCK:-/tmp/lcc-release-validation.lock}"
 validation_mode=engineering
 
@@ -49,6 +51,10 @@ Optional environment:
   RELEASE_ARTIFACT_DIR  new or empty directory for the validation receipt
   COMPCERT_CONFIG       upstream-compatible configuration file
   CCOMP, RUNTIME, LAKE  explicit tool/input paths
+  COQC                 optional Coq compiler executable (resolved and hashed)
+  LEAN_NUM_THREADS      positive decimal thread count for builds (default: 2)
+  LCC_BUILD_MEMORY_KIB  per-process build virtual-memory limit in KiB (41943040)
+  LCC_RELEASE_BUILD_LOCK  shared build lock owned by tools/build.sh
   LCC_RELEASE_VALIDATION_LOCK  run-wide exclusivity lock path
 
 The default engineering mode validates a clean technical candidate without a
@@ -100,23 +106,46 @@ write_source_manifest() {
 }
 
 hash_resolved_tool() {
-  local executable="$1" resolved
+  local executable="$1" resolved canonical
   resolved="$(type -P "$executable")" || return 1
   [ -f "$resolved" ] && [ -x "$resolved" ] || return 1
-  printf 'tool=%s\tresolved=%s\n' "$executable" "$(realpath "$resolved")"
+  canonical="$(realpath "$resolved")" || return 1
+  printf 'tool=%s\tresolved=%s\n' "$executable" "$canonical" || return 1
   sha256sum -- "$resolved"
+}
+
+resolve_coq_tool() {
+  local resolved opam_bin
+  if [ -n "${COQC:-}" ]; then
+    type -P "$COQC"
+  elif resolved="$(type -P coqc)"; then
+    printf '%s\n' "$resolved"
+  elif resolved="$(type -P rocq)"; then
+    printf '%s\n' "$resolved"
+  else
+    opam_bin="$(opam var bin --switch=default 2>/dev/null)" || return 1
+    if [ -x "$opam_bin/coqc" ]; then
+      printf '%s\n' "$opam_bin/coqc"
+    elif [ -x "$opam_bin/rocq" ]; then
+      printf '%s\n' "$opam_bin/rocq"
+    else
+      return 1
+    fi
+  fi
 }
 
 write_tooling_inventory() {
   local key executable component variable lean_prefix
   for key in prepro asm linker; do
-    executable="$(sed -n "s/^$key=//p" "$config_file")"
+    executable="$(sed -n "s/^$key=//p" "$config_file")" || return 1
     [ -n "$executable" ] || return 1
     hash_resolved_tool "$executable" || return 1
   done
-  for executable in gcc lean "$lake_bin"; do
+  for executable in cc gcc gdb readelf objdump objcopy lean "$lake_bin"; do
     hash_resolved_tool "$executable" || return 1
   done
+  executable="$(resolve_coq_tool)" || return 1
+  hash_resolved_tool "$executable" || return 1
   lean_prefix="$(lean --print-prefix)" || return 1
   hash_resolved_tool "$lean_prefix/bin/lean" || return 1
   hash_resolved_tool "$lean_prefix/bin/lake" || return 1
@@ -127,8 +156,8 @@ write_tooling_inventory() {
   for variable in PATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH \
       COMPILER_PATH GCC_EXEC_PREFIX LD_LIBRARY_PATH LD_PRELOAD LANG LC_ALL \
       LC_CTYPE TZ SOURCE_DATE_EPOCH LEAN_TOOLCHAIN ELAN_TOOLCHAIN ELAN_HOME \
-      LEAN_PATH LEAN_CC; do
-    printf 'environment:%s=%s\n' "$variable" "${!variable-}"
+      LEAN_PATH LEAN_CC LEAN_NUM_THREADS LCC_BUILD_MEMORY_KIB COQC; do
+    printf 'environment:%s=%s\n' "$variable" "${!variable-}" || return 1
   done
   gcc -print-search-dirs
 }
@@ -136,11 +165,11 @@ write_tooling_inventory() {
 write_external_integrity_manifest() {
   local destination="$1"
   {
-    printf '%s\n' '[compcert-head]'
-    git -C "$compcert_root" rev-parse HEAD
-    printf '%s\n' '[upstream-test-head]'
-    git -C "$upstream_test_dir" rev-parse HEAD
-    printf '%s\n' '[fixed-files]'
+    printf '%s\n' '[compcert-head]' || return 1
+    git -C "$compcert_root" rev-parse HEAD || return 1
+    printf '%s\n' '[upstream-test-head]' || return 1
+    git -C "$upstream_test_dir" rev-parse HEAD || return 1
+    printf '%s\n' '[fixed-files]' || return 1
     sha256sum -- \
       "$ccomp" \
       "$config_file" \
@@ -152,21 +181,21 @@ write_external_integrity_manifest() {
       "$install_root/bin/clightgen" \
       "$install_root/share/compcert.ini" \
       "$install_root/lib/compcert/libcompcert.a" \
-      "$install_root/lib/compcert/include/stdarg.h"
-    printf '%s\n' '[runtime-and-installed-headers]'
+      "$install_root/lib/compcert/include/stdarg.h" || return 1
+    printf '%s\n' '[runtime-and-installed-headers]' || return 1
     find -L "$runtime_dir/include" "$install_root/lib/compcert/include" \
-      -type f -print0 | sort -z | xargs -0 -r sha256sum --
-    printf '%s\n' '[resolved-tools-and-environment]'
+      -type f -print0 | sort -z | xargs -0 -r sha256sum -- || return 1
+    printf '%s\n' '[resolved-tools-and-environment]' || return 1
     write_tooling_inventory || return 1
-    printf '%s\n' '[upstream-test-files]'
+    printf '%s\n' '[upstream-test-files]' || return 1
     (
       cd "$upstream_test_dir" || exit 1
       git ls-files -z | xargs -0 sha256sum --
-    )
+    ) || return 1
     if [ -n "$approval_dir" ] && [ -d "$approval_dir" ]; then
-      printf '%s\n' '[distribution-records]'
+      printf '%s\n' '[distribution-records]' || return 1
       find "$approval_dir" -maxdepth 1 -type f -print0 | sort -z \
-        | xargs -0 -r sha256sum --
+        | xargs -0 -r sha256sum -- || return 1
     fi
   } > "$destination"
 }
@@ -178,14 +207,13 @@ write_candidate_binary_manifest() {
 }
 
 write_release_result() {
-  {
-    printf 'result=%s\n' "$(if [ "$overall_status" -eq 0 ]; then printf PASS; else printf FAIL; fi)"
-    printf 'mode=%s\n' "$validation_mode"
-    printf 'completed_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    printf 'repository=%s\n' "$root"
-    printf 'artifact_dir=%s\n' "$artifact_dir"
-    git -C "$root" rev-parse HEAD | sed 's/^/commit=/'
-  } > "$artifact_dir/release-result.txt"
+  local completed commit result=FAIL
+  completed="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  commit="$(git -C "$root" rev-parse HEAD)" || return 1
+  if [ "$overall_status" -eq 0 ]; then result=PASS; fi
+  printf 'result=%s\nmode=%s\ncompleted_utc=%s\nrepository=%s\nartifact_dir=%s\ncommit=%s\n' \
+    "$result" "$validation_mode" "$completed" "$root" "$artifact_dir" "$commit" \
+    > "$artifact_dir/release-result.txt"
 }
 
 write_artifact_manifest() {
@@ -233,16 +261,21 @@ finalize() {
       hash_external_input installed-runtime "$install_root/lib/compcert/libcompcert.a" || collection_failed=1
     fi
     if [ -n "$approval_dir" ] && [ -d "$approval_dir" ]; then
+      find "$approval_dir" -maxdepth 1 -type f -print0 | sort -z \
+        > "$artifact_dir/metadata/approval-inventory.list0" || collection_failed=1
       while IFS= read -r -d '' approval; do
         hash_external_input approval "$approval" || collection_failed=1
-      done < <(find "$approval_dir" -maxdepth 1 -type f -print0 | sort -z)
+      done < "$artifact_dir/metadata/approval-inventory.list0" || collection_failed=1
     fi
   } > "$artifact_dir/metadata/external-inputs.sha256" || collection_failed=1
 
   if [ "$collection_failed" -ne 0 ]; then
     overall_status=1
   fi
-  write_release_result || overall_status=1
+  if ! write_release_result; then
+    overall_status=1
+    write_release_result || true
+  fi
   if ! write_artifact_manifest; then
     overall_status=1
     manifest_failed=1
@@ -262,7 +295,10 @@ trap 'overall_status=1; exit 130' INT TERM
 
 record_gate() {
   local name="$1" status="$2" duration="$3"
-  printf '%s\t%s\t%s\n' "$name" "$status" "$duration" >> "$summary"
+  if ! printf '%s\t%s\t%s\n' "$name" "$status" "$duration" >> "$summary"; then
+    overall_status=1
+    return 1
+  fi
   printf '[%s] %s (%ss)\n' "$status" "$name" "$duration"
   if [ "$status" != PASS ]; then
     overall_status=1
@@ -273,8 +309,9 @@ run_gate() {
   local name="$1"
   shift
   local started finished status label log
+  local timing_failed=0
   local pipeline_status=()
-  started="$(date +%s)"
+  started="$(date +%s)" || { started=0; timing_failed=1; }
   log="$artifact_dir/logs/$name.log"
   printf '\n===== %s =====\n' "$name"
   ( "$@" ) 2>&1 | tee "$log"
@@ -285,13 +322,14 @@ run_gate() {
   elif [ "${pipeline_status[1]}" -ne 0 ]; then
     status="${pipeline_status[1]}"
   fi
-  finished="$(date +%s)"
+  finished="$(date +%s)" || { finished=0; timing_failed=1; }
+  if [ "$timing_failed" -ne 0 ]; then status=1; fi
   if [ "$status" -eq 0 ]; then
     label=PASS
   else
     label=FAIL
   fi
-  record_gate "$name" "$label" "$((finished - started))"
+  record_gate "$name" "$label" "$((finished - started))" || status=1
   last_gate_status="$status"
 }
 
@@ -329,8 +367,18 @@ require_executable() {
 
 preflight_gate() {
   local failed=0 command_name required_path
-  for command_name in awk bash cmp date diff find flock gcc gdb getconf git grep head \
-      lean make mktemp mv objdump perl python3 readelf realpath rg script sed sha256sum sort \
+  local resolved_parent resolved_compcert upstream_status upstream_path upstream_commit timestamp
+  if [[ ! "$LEAN_NUM_THREADS" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'LEAN_NUM_THREADS must be a positive decimal integer: %q\n' "$LEAN_NUM_THREADS" >&2
+    failed=1
+  fi
+  if [ "${LCC_BUILD_MEMORY_KIB+x}" = x ] &&
+      [[ ! "$LCC_BUILD_MEMORY_KIB" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'LCC_BUILD_MEMORY_KIB must be a positive decimal integer: %q\n' "$LCC_BUILD_MEMORY_KIB" >&2
+    failed=1
+  fi
+  for command_name in awk bash cc cmp date diff find flock gcc gdb getconf git grep head \
+      lean make mktemp mv objcopy objdump perl python3 readelf realpath rg script sed sha256sum sort \
       stat tar tee timeout uname wc xargs; do
     require_command "$command_name" || failed=1
   done
@@ -339,32 +387,31 @@ preflight_gate() {
     printf '%s\n' 'missing required Lake executable' >&2
     failed=1
   }
-  if ! command -v coqc >/dev/null 2>&1 && ! command -v rocq >/dev/null 2>&1; then
-    local opam_bin
-    opam_bin="$(opam var bin --switch=default 2>/dev/null || true)"
-    if [ ! -x "$opam_bin/coqc" ] && [ ! -x "$opam_bin/rocq" ]; then
-      printf '%s\n' 'missing required Coq/Rocq compiler' >&2
-      failed=1
-    fi
+  local coq_tool
+  if coq_tool="$(resolve_coq_tool)"; then
+    hash_resolved_tool "$coq_tool" > "$artifact_dir/metadata/coq-tool.sha256" || failed=1
+  else
+    printf '%s\n' 'missing required Coq/Rocq compiler' >&2
+    failed=1
   fi
 
   for required_path in \
       "$root/lakefile.toml" "$root/lean-toolchain" \
       "$root/docs/production-readiness.md" \
       "$root/tools/check-proof-boundary.sh" "$root/tests/ProofBoundary.lean" \
+      "$root/tools/build.sh" \
       "$root/tests/run.sh" \
       "$config_file" "$compcert_root/Makefile.config" "$runtime_dir/libcompcert.a" \
       "$compcert_root/cfrontend/Clight.vo"; do
     require_file "$required_path" || failed=1
   done
 
-  mapfile -t regression_scripts < <(discover_regression_scripts)
+  discover_regression_scripts > "$artifact_dir/metadata/regression-inventory.txt" || failed=1
+  mapfile -t regression_scripts < "$artifact_dir/metadata/regression-inventory.txt" || failed=1
   if [ "${#regression_scripts[@]}" -eq 0 ]; then
     printf '%s\n' 'no top-level regression scripts discovered' >&2
     failed=1
   else
-    printf '%s\n' "${regression_scripts[@]}" \
-      > "$artifact_dir/metadata/regression-inventory.txt"
     for required_path in "${regression_scripts[@]}"; do
       require_file "$root/$required_path" || failed=1
     done
@@ -373,6 +420,7 @@ preflight_gate() {
   require_executable "$ccomp" || failed=1
   require_executable "$upstream_clightgen" || failed=1
   require_executable "$root/tools/check-proof-boundary.sh" || failed=1
+  require_executable "$root/tools/build.sh" || failed=1
   if [ "$validation_lock_acquired" -ne 1 ]; then
     printf 'cannot acquire exclusive validation lock: %s\n' "$validation_lock" >&2
     failed=1
@@ -395,7 +443,9 @@ preflight_gate() {
     fi
   fi
 
-  if [ "$(realpath -m "$root/..")" != "$(realpath -m "$compcert_root")" ]; then
+  resolved_parent="$(realpath -m "$root/..")" || failed=1
+  resolved_compcert="$(realpath -m "$compcert_root")" || failed=1
+  if [ "$resolved_parent" != "$resolved_compcert" ]; then
     printf 'CompCert must be the parent checkout because existing tests require that layout\n' >&2
     failed=1
   fi
@@ -406,14 +456,15 @@ preflight_gate() {
   else
     require_file "$upstream_test_dir/regression/Makefile" || failed=1
     require_file "$upstream_test_dir/regression/Runtest" || failed=1
-    if [ -n "$(git -C "$upstream_test_dir" status --porcelain=v1 2>/dev/null)" ]; then
+    upstream_status="$(git -C "$upstream_test_dir" status --porcelain=v1)" || failed=1
+    if [ -n "$upstream_status" ]; then
       printf 'upstream test suite must be a clean checkout: %s\n' "$upstream_test_dir" >&2
       failed=1
     fi
-    {
-      printf 'path=%s\n' "$(realpath "$upstream_test_dir")"
-      printf 'commit=%s\n' "$(git -C "$upstream_test_dir" rev-parse HEAD)"
-    } > "$artifact_dir/metadata/upstream-test-suite.txt" 2>&1 || failed=1
+    upstream_path="$(realpath "$upstream_test_dir")" || failed=1
+    upstream_commit="$(git -C "$upstream_test_dir" rev-parse HEAD)" || failed=1
+    printf 'path=%s\ncommit=%s\n' "$upstream_path" "$upstream_commit" \
+      > "$artifact_dir/metadata/upstream-test-suite.txt" 2>&1 || failed=1
     (
       cd "$upstream_test_dir" || exit 1
       git ls-files -z | xargs -0 sha256sum --
@@ -421,13 +472,13 @@ preflight_gate() {
   fi
 
   local corpus_count
-  corpus_count="$(find "$root/tests/c" -maxdepth 1 -type f -name '*.c' | wc -l)"
+  corpus_count="$(find "$root/tests/c" -maxdepth 1 -type f -name '*.c' | wc -l)" || failed=1
   if [ "$corpus_count" -lt 84 ]; then
     printf 'candidate corpus may not shrink below 84 C files; found %s\n' "$corpus_count" >&2
     failed=1
   fi
   find "$root/tests/c" -maxdepth 1 -type f -name '*.c' -printf '%f\n' \
-    | sort > "$artifact_dir/metadata/corpus-inventory.txt"
+    | sort > "$artifact_dir/metadata/corpus-inventory.txt" || failed=1
   python3 - "$artifact_dir/metadata/corpus-inventory.txt" <<'PY' || failed=1
 import pathlib
 import re
@@ -448,26 +499,30 @@ if numbers != expected:
 print(f"corpus inventory: {len(numbers)} contiguous tests")
 PY
 
+  timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || failed=1
   {
-    printf 'date_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    uname -a
-    "$lake_bin" --version
-    lean --version
-    gcc --version | head -1
-    "$ccomp" -version 2>&1 | head -4
-    git --version
-    python3 --version
-    readelf --version | head -1
-    objdump --version | head -1
+    printf 'date_utc=%s\n' "$timestamp" || failed=1
+    printf 'LEAN_NUM_THREADS=%s\n' "$LEAN_NUM_THREADS" || failed=1
+    printf 'LCC_BUILD_MEMORY_KIB=%s\n' "${LCC_BUILD_MEMORY_KIB-(inherited)}" || failed=1
+    uname -a || failed=1
+    "$lake_bin" --version || failed=1
+    lean --version || failed=1
+    gcc --version | sed -n '1p' || failed=1
+    "$ccomp" -version 2>&1 | sed -n '1,4p' || failed=1
+    git --version || failed=1
+    python3 --version || failed=1
+    readelf --version | sed -n '1p' || failed=1
+    objdump --version | sed -n '1p' || failed=1
   } > "$artifact_dir/metadata/tool-versions.txt" 2>&1 || failed=1
   return "$failed"
 }
 
 provenance_gate() {
   set -euo pipefail
-  local head
+  local head worktree_status
   [ "$(git -C "$root" rev-parse --show-toplevel)" = "$root" ]
-  if [ -n "$(git -C "$root" status --porcelain=v1)" ]; then
+  worktree_status="$(git -C "$root" status --porcelain=v1)" || return 1
+  if [ -n "$worktree_status" ]; then
     printf '%s\n' 'candidate validation requires a clean index and worktree' >&2
     git -C "$root" status --short >&2
     return 1
@@ -526,7 +581,9 @@ distribution_authorization_gate() {
 
 build_gate() {
   set -euo pipefail
-  flock "$build_lock" "$lake_bin" build LCC lcc clightgen
+  env LAKE="$lake_bin" LCC_RELEASE_BUILD_LOCK="$build_lock" \
+    LCC_BUILD_INVENTORY="$artifact_dir/metadata/parser-validator-inventory.txt" \
+    "$root/tools/build.sh" LCC lcc clightgen
   require_executable "$root/.lake/build/bin/lcc"
   require_executable "$root/.lake/build/bin/clightgen"
   write_candidate_binary_manifest "$artifact_dir/metadata/candidate-binaries.before.sha256"
@@ -571,7 +628,8 @@ platform_gate() {
 
 smoke_gate() {
   set -euo pipefail
-  local relative_script script suite_name suite_log suite_work
+  local relative_script script suite_name suite_log suite_work corpus_count
+  corpus_count="$(find "$root/tests/c" -maxdepth 1 -type f -name '*.c' | wc -l)"
   while IFS= read -r relative_script; do
     [ -n "$relative_script" ] || continue
     script="$root/$relative_script"
@@ -581,11 +639,20 @@ smoke_gate() {
     suite_work="$artifact_dir/work/smoke/$suite_name"
     mkdir -p "$suite_work/tmp" "$suite_work/artifacts"
     printf '\n--- %s ---\n' "$relative_script"
-    if ! env \
+    if ! env -u CC -u GCC -u GDB -u READELF -u OBJDUMP -u RUNTIMEOUT \
+      -u ARTIFACTS -u ABI_SMOKE_WORK -u UPSTREAM_REGRESSION_WORK -u UPSTREAM_SMOKE_WORK \
+      -u EXPECTED_LCC_SHA256 \
       LCC="$root/.lake/build/bin/lcc" \
       CLIGHTGEN="$root/.lake/build/bin/clightgen" \
       CCOMP="$ccomp" \
       RUNTIME="$runtime_dir" \
+      COMPCERT_RUNTIME="$runtime_dir" \
+      TEST_DIR="$root/tests/c" EXPECTED_CASES="$corpus_count" \
+      TIMEOUT=180 TIMEOUT_KILL_AFTER=5 \
+      NEGATIVE_TIMEOUT=15s NEGATIVE_KILL_AFTER=2s INTERP_TIMEOUT=30 \
+      GENERATED_C_COMPILE_TIMEOUT=180s GENERATED_C_RUNTIME_TIMEOUT=20s \
+      GENERATED_C_KILL_AFTER=5s GENERATED_C_SEED=0x134056c0decafe \
+      LCC_HASH_MANIFEST="$artifact_dir/metadata/candidate-binaries.before.sha256" \
       LAKE="$lake_bin" \
       TMPDIR="$suite_work/tmp" \
       ARTIFACT_ROOT="$suite_work/artifacts" \
@@ -593,6 +660,7 @@ smoke_gate() {
       COMPCERT_ROOT="$compcert_root" \
       COMPCERT_CONFIG="$config_file" \
       UPSTREAM_CLIGHTGEN="$upstream_clightgen" \
+      UPSTREAM_COMPCERT_CONFIG="$config_file" \
       UPSTREAM_TEST_DIR="$upstream_test_dir" \
       bash "$script" 2>&1 | tee "$suite_log"; then
       printf 'regression failed: %s\n' "$relative_script" >&2
@@ -648,10 +716,13 @@ corpus_gate() {
   local count status
   count="$(find "$root/tests/c" -maxdepth 1 -type f -name '*.c' | wc -l)"
   set +e
-  env CCOMP="$ccomp" LCC="$root/.lake/build/bin/lcc" RUNTIME="$runtime_dir" \
+  env -u CC -u GCC -u GDB -u READELF -u OBJDUMP \
+    CCOMP="$ccomp" LCC="$root/.lake/build/bin/lcc" RUNTIME="$runtime_dir" \
+    COMPCERT_CONFIG="$config_file" COMPCERT_RUNTIME="$runtime_dir" \
+    TEST_DIR="$root/tests/c" EXPECTED_CASES="$count" TIMEOUT_KILL_AFTER=5 \
     TIMEOUT="$corpus_timeout" RUNTIMEOUT="$runtime_timeout" \
     bash "$root/tests/run.sh" | tee "$output"
-  status=${PIPESTATUS[0]}
+  status=$?
   set -e
   grep -Eq "tests selected:[[:space:]]+$count$" "$output" || {
     printf 'corpus receipt did not account for all %s tests\n' "$count" >&2
@@ -723,7 +794,7 @@ unsupported_features_gate() {
 
 integrity_gate() {
   set -euo pipefail
-  local expected_head current_head
+  local expected_head current_head worktree_status upstream_status
   local source_after="$artifact_dir/metadata/source-files.after.sha256"
   local external_after="$artifact_dir/metadata/external-inputs.after.sha256"
   local binaries_after="$artifact_dir/metadata/candidate-binaries.after.sha256"
@@ -734,12 +805,14 @@ integrity_gate() {
     printf 'HEAD changed during validation: %s -> %s\n' "$expected_head" "$current_head" >&2
     return 1
   }
-  if [ -n "$(git -C "$root" status --porcelain=v1)" ]; then
+  worktree_status="$(git -C "$root" status --porcelain=v1)" || return 1
+  if [ -n "$worktree_status" ]; then
     printf '%s\n' 'candidate index or worktree changed during validation' >&2
     git -C "$root" status --short >&2
     return 1
   fi
-  if [ -n "$(git -C "$upstream_test_dir" status --porcelain=v1)" ]; then
+  upstream_status="$(git -C "$upstream_test_dir" status --porcelain=v1)" || return 1
+  if [ -n "$upstream_status" ]; then
     printf '%s\n' 'upstream test checkout changed during validation' >&2
     git -C "$upstream_test_dir" status --short >&2
     return 1

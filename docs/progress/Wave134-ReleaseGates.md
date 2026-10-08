@@ -6,8 +6,9 @@ Topic: `ReleaseGates`
 
 Added a fail-closed engineering-readiness contract for an x86-64 Linux LCC
 candidate, with separate opt-in distribution authorization. This work does
-**not** claim that LCC is production-ready. One current code/coverage blocker
-remains. The independent readiness audit and final clean all-gate run are
+**not** claim that LCC is production-ready. Code, coverage, and build-resource
+blockers remain subject to the parent's current integration ledger. The
+independent readiness audit and final clean all-gate run are
 separate pending validation statuses, not self-referential machine-read
 blockers.
 
@@ -16,11 +17,17 @@ Owned paths changed:
 - `.github/workflows/lean_action_ci.yml`
 - `.github/workflows/release-gates.yml`
 - `tools/validate-release.sh`
+- `tools/build.sh`
+- `tests/build-selftest.sh`
+- `tests/release-validator-selftest.sh`
+- `tests/release-validator-selftest.py`
 - `docs/production-readiness.md`
 - `docs/progress/Wave134-ReleaseGates.md`
 
-No Lean source, test source, root import, or parent-owned status document was
-edited by this worker.
+No Lean source, root import, or parent-owned status document was edited by this
+worker. The resumed resource/fault-test phase adds the three test files above;
+`docs/production-readiness.md` is now parent-owned and was not changed in that
+phase.
 
 ## Gate design
 
@@ -185,3 +192,181 @@ real pseudo-TTY color capability, `TERM=dumb`, pipe output, and
 `-fno-diagnostics-color` suppression checks. The validator requires `script`
 and forces `DIAGNOSTICS_RUNTIME_CHECK=1`, so this runtime coverage cannot become
 an optional green.
+
+## Bounded final-gate audit after checkpoint 814dbbdb
+
+Resumed ownership for this audit was limited to `tools/validate-release.sh` and
+this receipt. Repository edits began only after the parent confirmed checkpoint
+`814dbbdb621a57c8c39d05c872c0fe79b49cc97a`. The parent's resolved-tool inventory,
+runtime/installed-header inventory, configuration executable hashes, and checked
+`hash_external_input` digest assignment are preserved.
+
+Concrete fixes:
+
+- `corpus_gate` records the complete pipeline status under `pipefail`, so a
+  failing inner `tee` cannot pass merely because it already wrote the selected
+  count to `metadata/corpus.log`.
+- External manifest collection checks every Git query, fixed-file hash, header
+  traversal/hash pipeline, tracked-file pipeline, and output write explicitly.
+  Errors propagate even when the function is called as an `if` condition or an
+  `||` operand, where Bash suppresses implicit `errexit` behavior.
+- Tool inventory collection checks configuration reads and canonical path
+  resolution before printing their results. Preflight checks each version
+  command/pipeline, timestamp, path/Git query, corpus inventory, and regression
+  discovery result. Discovery writes its checked inventory before `mapfile`,
+  replacing process substitution that discarded the producer's failure.
+- Version-output truncation uses consuming `sed` selections, preserving command
+  failures without introducing `head`-induced SIGPIPE failures.
+- Failed `gates.tsv` writes set the overall and last-gate statuses to failure.
+  Result generation collects the timestamp and commit before writing a status;
+  finalization retries a failed result write with the overall status set to
+  failure.
+
+Validation used only extracted shell functions and isolated fake inputs, tools,
+and receipts under `/tmp/lcc-wave134-release-audit.NFxy0B`. No Lake build, compiler
+corpus, theorem query, or full candidate validation was run by this worker.
+The initial 22-case fault suite reproduced 18 false-green cases against the
+checkpoint script. The final expanded suite passes **25/25** cases, including:
+
+- successful corpus, manifest, preflight, and complete receipt controls;
+- corpus command failure and a `tee` that writes the valid selection line before
+  failing;
+- conditional-call Git/hash/header traversal failures;
+- failed version commands, partial regression discovery, corpus traversal,
+  upstream Git metadata, tool path resolution, and configuration reads;
+- `/dev/full` gate-summary writes and failed timestamp collection;
+- corpus `tee` and summary-write failures carried through `run_gate` and
+  `finalize`, producing nonzero exits and `result=FAIL` receipts whose artifact
+  manifests verify successfully.
+
+Reproduction command for the retained isolated regression harness:
+
+```sh
+python3 /tmp/lcc-wave134-release-audit.NFxy0B/fault-regressions.py \
+  tools/validate-release.sh \
+  /tmp/lcc-wave134-release-audit.NFxy0B/final-fixed
+```
+
+The harness, checkpoint script, per-case logs, JSON results, and receipt manifest
+verification logs are retained in that scratch directory. `bash -n` and
+`git diff --check` passed for the changed validator. These are fault-handling
+regressions only. Parent-reported build 5 passed 2,135 jobs; parser performance
+work and the final clean candidate receipt remain parent-owned pending work.
+
+## Resource wrapper and persistent fault regressions
+
+The parent expanded ownership to the build wrapper, its fake-Lake tests, the
+baseline workflow, and persistent validator regressions. Changed paths in this
+resumed phase are exactly:
+
+- `tools/build.sh`
+- `tools/validate-release.sh`
+- `tests/build-selftest.sh`
+- `tests/release-validator-selftest.sh`
+- `tests/release-validator-selftest.py`
+- `.github/workflows/lean_action_ci.yml`
+- `docs/progress/Wave134-ReleaseGates.md`
+
+`tools/build.sh` discovers the generated `LCC/Cparser/Parser_v_*.lean` import
+graph, rejects missing dependencies, cycles, and unsupported generated headers,
+and primes only dependency leaves, one synchronous Lake invocation at a time.
+Nested and line comments and multi-line qualified imports are handled. There is
+no filename-based aggregate exception: the current 77 files yield **73 leaves**
+and exclude all four aggregators, including the three new safety aggregators.
+After priming it builds `LCC lcc clightgen`, or forwards supplied Lake build
+arguments without changing argument boundaries. Failed discovery or any failed
+Lake invocation stops the build.
+
+The wrapper owns `/tmp/lcc-wave134-build.lock` for discovery, all priming, and
+the final build. `LCC_RELEASE_BUILD_LOCK` can select the shared lock and `LAKE`
+selects the executable; callers must not add an outer flock on that same lock.
+`LEAN_NUM_THREADS` defaults to **2** and must be a positive decimal integer.
+`LCC_BUILD_MEMORY_KIB` defaults to **41943040 (40 GiB)**, also a positive decimal
+integer. It sets an inherited per-process **virtual-address-space** soft limit,
+never raises a stricter inherited limit, and is not an RSS or aggregate host
+memory cap. No kernel/proof settings, dependency artifacts, or cache validation
+rules are bypassed. The validator records the leaf inventory immediately in
+`metadata/parser-validator-inventory.txt`; its build log records effective
+threads and virtual-memory limit, and its provenance inventory records the
+configured values. Baseline CI now uses the same wrapper after isolated tests.
+Automatic push/PR jobs retain the existing hosted runner: insufficient memory
+must not be addressed by routing untrusted pull requests onto a self-hosted
+machine. The explicitly dispatched release gate already uses its dedicated
+release host. Hosted source-build capacity is not claimed sufficient.
+
+Parent-reported resource evidence supersedes the earlier small-probe figures:
+the monolithic `goto_past_state` failed the 40 GiB AS cap after **449 seconds**,
+with approximately **26.5 GiB peak RSS**. All **16** new `goto_past_state`
+chunks subsequently passed, with a maximum **3,307,204 KiB RSS**. However,
+existing `is_non_terminal_closed_0` took **89.41 seconds** and reached
+**15,779,564 KiB RSS** (approximately **15.05 GiB**). Source builds therefore
+already require more than 15 GiB for one Lean process, plus host and supporting
+process overhead; these observations do not establish 16 GiB host support or
+an upper bound for the remaining validators. The parent is running this build
+on the 62 GiB host, with NTC chunk 1 and the remaining work still pending at
+this update. The 73-leaf serial kernel build and subsequent full root build,
+logged in
+`/tmp/lcc-wave134/parser-validators-chunked-build.log`, remain the relevant
+pending aggregate validation. This worker ran no actual Lake build.
+
+`tests/build-selftest.sh` copies the actual generated sources into an isolated
+fixture, invokes only fake Lake under private lock paths, and checks exact
+73-leaf coverage and order, excluded aggregators, default/forwarded arguments,
+thread settings, default/explicit/stricter-inherited memory limits, stop-on-first
+failure, new chunk/aggregate discovery, malformed/missing/cyclic dependencies,
+lock ownership, contention, and release. The latest passing artifacts are
+`/tmp/lcc-build-selftest.tLDCAA`.
+
+The earlier 25 isolated receipt faults are now reproducible repository tests,
+not just scratch scripts. `tests/release-validator-selftest.sh` invokes the
+Python helper against the current validator and wrapper, retains every log and
+receipt under `ARTIFACT_ROOT` (falling back to `TMPDIR`), hashes its inputs and
+artifacts, and checks input stability. It neither invokes the real compiler nor
+the real Lake executable. The expanded suite passes **42/42** checks, including
+wrapper integration, invalid resource limits, final receipt/hash failures,
+provenance/integrity query failures, and hostile suite-environment overrides.
+The latest receipt is `/tmp/lcc-release-validator-selftest.KXG1EL`.
+
+Four further false-green paths were reproduced and fixed: failed Git status
+queries in provenance and final integrity, failed gate-clock collection, and
+failed distribution-record traversal during final receipt collection. Receipt
+tests also check outer and inner tee failures, actual `/dev/full` summary-write
+failure, failed source collection, and a failed first artifact-manifest rename;
+the recovered failure receipts must say `FAIL`, exit nonzero, and have a valid
+artifact manifest. These are fault-injection checks, not compiler correctness
+or production-readiness evidence.
+
+The suite environment is now part of the acceptance policy rather than an
+ambient waiver mechanism. Corpus and smoke pin `TEST_DIR` to this checkout's
+`tests/c`, `EXPECTED_CASES` to its actual count, compile timeout to 180 seconds,
+kill grace to 5 seconds, and both runtime-directory variables to the selected
+runtime. Smoke clears inherited `RUNTIMEOUT`, preserving suite defaults (30
+seconds for upstream regression/ABI, 90 for upstream smoke, 120 for debug
+corpus); the separately gated corpus uses 120 seconds. Negative checks use
+15s/2s, interpreter checks 30s, and generated C checks 180s/20s/5s with fixed
+seed `0x134056c0decafe` and the suite's fixed 48 cases. Generated compiler-hash
+checks use the immediate post-build candidate manifest. Optional artifact
+directory overrides are cleared so retained outputs stay beneath the per-suite
+`TMPDIR`/`ARTIFACT_ROOT` receipt paths.
+
+Smoke/corpus clear optional `CC`, `GCC`, `GDB`, `READELF`, and `OBJDUMP`
+overrides; resolved default executables are required and hashed along with the
+existing tool inventory. The documented optional `COQC` executable selector is
+resolved and hashed at preflight and in external integrity snapshots; an invalid
+selector fails closed. Upstream export configuration is pinned to the selected
+configuration. The adversarial regressions verify that caller-supplied corpus,
+timeout, seed, runtime, tool, artifact, and diagnostics-disable values do not
+replace these criteria.
+
+Reproduce the isolated checks without building Lean:
+
+```sh
+bash tests/build-selftest.sh
+bash tests/release-validator-selftest.sh
+```
+
+Both commands passed, as did Bash syntax checks on all four changed shell
+scripts, Python syntax compilation, YAML parsing plus workflow wiring checks,
+and `git diff --check`. The final clean-commit all-gate receipt, supported-host
+resource envelope, and broader compiler acceptance remain parent-owned pending
+work. No production-readiness claim or public-release authorization is made.
