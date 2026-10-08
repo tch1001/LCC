@@ -27,8 +27,12 @@ compiles/links with all upstream dumps and `-fall` in **5.29 seconds**, using
 The generated 100,132-token/1,000-function fixture compiles in **4.571 seconds**,
 matches the independent unsigned-arithmetic oracle and status 88, and rejects
 the mapped near-EOF malformed initializer in **0.757 seconds**. Both checks
-preserve compiler/source provenance. The complete 94-case upstream rerun and
-the final clean-commit candidate validator remain pending.
+preserve compiler/source provenance. The complete upstream rerun then passes
+**94/94** with 188 successful compiler invocations, 70 exact executable cases,
+and 24 assembly-only cases. `funct1` is the sole upstream-declared exclusion.
+The parent independently checks all result rows and the 3,902-file aggregate
+manifest at `/tmp/lcc-wave134/upstream-regression-cursor.CdEvtB/`.
+Only the final clean-commit candidate validator remains pending.
 
 ## Cursor integration and rebuild resources
 

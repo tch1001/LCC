@@ -23,8 +23,9 @@ workers. The release target remains x86-64 Linux with the standard ABI.
 The latest integrated build passes 2,233 jobs. Earlier integrated runs passed
 all 84 corpus programs and twelve upstream regressions/benchmarks. The VM
 timeout is fixed (about 0.6 seconds); the large floating-point case now compiles
-in 5.29 seconds instead of timing out. A 100,132-token scaling regression also
-passes compilation, execution, and located-error checks.
+in 5.29 seconds instead of timing out. The complete pinned upstream rerun now
+passes **94/94**. A 100,132-token scaling regression also passes compilation,
+execution, and located-error checks.
 Production readiness is not yet established; the new acceptance matrix is
 in `docs/production-readiness.md`. Current integration work and validation
 boundaries are recorded in `docs/progress/Wave134-Integration.md`.
@@ -55,8 +56,7 @@ with quiet/default/full reduction traces. Allocation tracing and pragma
 reservations are wired. Loaded PIC configuration and large-literal performance
 are fixed with focused regressions. The full debug corpus now passes 84/84,
 and diagnostics color passes real terminal/pipe checks. Remaining integration
-work includes repeating the complete upstream regression suite and final
-clean-candidate release gates. The lexer and pre-parser quadratic paths and
+work is the final clean-candidate release gate. The lexer and pre-parser quadratic paths and
 parser stream-tail closure growth are fixed; the formerly failing floating-point
 case now passes. Independent readiness review
 preserves the checker and now includes a rejected-oracle regression.

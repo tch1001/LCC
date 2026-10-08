@@ -10,8 +10,10 @@ output/status. The new 100,132-token, 1,000-function regression compiles in
 4.571 seconds and matches its independent arithmetic oracle; the near-EOF
 malformed variant is correctly rejected in 0.757 seconds. Parser/lexer CLI
 regressions pass. All nineteen original workers were explicitly GPT-5.6 Sol;
-only original workers have been resumed for follow-ups. The full 94-case
-upstream rerun and final clean-commit engineering acceptance remain pending.
+only original workers have been resumed for follow-ups. The complete upstream
+rerun now passes **94/94** with the same 180-second limit, exact runtime output,
+and stable compiler/source hashes. Final clean-commit engineering acceptance
+remains pending.
 Production readiness is not yet claimed.
 
 #### Earlier intermediate status, before cursor validation

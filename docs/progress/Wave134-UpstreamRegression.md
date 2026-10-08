@@ -143,14 +143,86 @@ creation pipeline fails on an unreadable file symlink. Those controls and exit
 statuses are retained at
 `/tmp/lcc-wave134/upstream-regression-manifest-negative.Z3118E`.
 
-## Remaining blocker and next step
+## Cursor snapshot rerun — 94/94 pass
 
-The parent independently identified quadratic lexer fuel computation in
-`Lexer.tokenizeLoop` and assigned the root fix to the original Lexer worker;
-the parent profiling evidence is `/tmp/lcc-wave134/floats-profile/gdb.log`.
-This worker has made no Lean changes and has not raised the timeout. After the
-parent announces a built fix, rerun the complete 94-case manifest against a
-fresh immutable copy of that binary, retaining this failed baseline and its
-verified artifact manifests. Complete upstream compatibility coverage is
-currently blocked only by the observed floats compile timeout; the 93 passes
-do not establish production readiness.
+The parent supplied `/tmp/lcc-wave134/cursor-candidate.G4MTYt/lcc` after the
+Lexer, Preparser, and parser-buffer performance fixes. This worker reran the
+complete manifest with the existing runner and the unchanged 180-second
+compilation limit. No runner changes, compiler source edits, or builds were
+needed for this rerun.
+
+```sh
+UPSTREAM_TEST_DIR=/tmp/lcc-wave134/upstream-small-tests \
+LCC=/tmp/lcc-wave134/cursor-candidate.G4MTYt/lcc \
+UPSTREAM_REGRESSION_WORK=/tmp/lcc-wave134/upstream-regression-cursor.CdEvtB/run \
+TIMEOUT=180 RUNTIMEOUT=30 tests/upstream-regression.sh
+```
+
+Result: **94 passed, 0 failed, 94 selected, 1 upstream exclusion;
+stability=PASS; runner exit status 0**. The retained run started at
+`2026-10-08T02:40:23Z` and finished at `2026-10-08T02:41:01Z`.
+
+| Group | Passed | Failed |
+| --- | ---: | ---: |
+| `TESTS` | 44 | 0 |
+| `TESTS_COMP` | 25 | 0 |
+| `TESTS_DIFF` | 1 | 0 |
+| `EXTRAS` | 24 | 0 |
+
+All 188 compiler invocations succeeded. All 70 executable cases returned zero
+for both compilers and matched exact differential stdout; upstream `Runtest`
+also passed for every `TESTS` and `TESTS_COMP` execution. `floats` passed both
+the checked-in fixture and exact differential checks. NaNs remained a
+fixture-free differential. All 24 extras produced nonempty assembly without
+execution. `funct1` remained the sole upstream-declared exclusion.
+
+The snapshot's `inputs.sha256` was copied into the receipt directory and
+verified before and after execution; it covers the supplied LCC, clightgen,
+and floats source. LCC's stable hash was:
+
+```text
+7c3a1d70aa460976380d917439884a12cd17f1e566c3b2b4507213cb8f182632
+```
+
+Reference ccomp, runtime, and configuration hashes remained the values recorded
+for the initial run. The pinned source clone remained clean with identical
+tracked-file hashes and revision. All compiler/stat/source stability receipts
+passed, and the runner copy matched the repository script at validation time.
+
+Retained artifacts:
+
+- `/tmp/lcc-wave134/upstream-regression-cursor.CdEvtB/run/summary.tsv`: all
+  94 case results and separate compile/run statuses;
+- `run/failures.tsv`: header only, with no failure entries;
+- `run/cases/floats/`: successful reference/LCC compile, runtime, and upstream
+  oracle artifacts;
+- `run/artifacts.sha256`: 3,894 verified files, including the executed script;
+- `artifacts.sha256` in the parent receipt directory: 3,902 verified files,
+  additionally covering the candidate input receipt, outer log, timestamps,
+  and runner status.
+
+Aggregate manifest SHA-256 values:
+
+```text
+ebbe7a88230ba2c271405e329031686fa4a2899d920fbe9a5fb118cb80dd1d31  run/artifacts.sha256
+4579bac2606d0a17a6579084663232a5adfc5f05e0e3f588a9216e45704bac15  artifacts.sha256
+```
+
+Both manifests passed strict verification during execution and again in an
+independent verification command. That command also checked all 94 result
+rows, all 188 compile statuses, every executable status, the empty failure
+ledger, the candidate inputs, and the source checkout. The outer tool session
+unexpectedly reported status 1 despite the retained runner status being 0;
+the independent verification exited 0 and found no test or integrity failure.
+
+## Blocker disposition and limits
+
+Recommend closing the observed `floats` timeout blocker for this supplied
+cursor snapshot. The earlier 93/94 failure receipt and its verified artifacts
+remain intact. This complete pinned regression suite passes at the original
+timeout, without new exclusions or failure waivers.
+
+This receipt covers the configured x86-64 compiled regression suite, including
+its target-specific and ill-defined compatibility probes. It does not replace
+the parent's parser-scaling checks, proof validation, final checkpoint, or
+final release gates, and makes no production-readiness claim.
