@@ -1,5 +1,43 @@
 # LCC Porting Progress & Handover
 
+## Current state (2026-11-03) — read `docs/STATE.md` first
+
+`docs/STATE.md` is the one-page map (trust boundary, build/run/test, the
+verification protocol, repository map, known gaps, timeline). This file is the
+chronological log: newest wave first, the mission/protocol sections further
+down, 131 continuation checkpoints from the parallel session, and the in-flight
+wave at the very end.
+
+Re-verified by the orchestrator on 2026-11-03 (`d845cf7`):
+
+- full `lake build` green, 1,888 jobs; `lake build lcc` green (`lcc`, `clightgen`);
+- `#print axioms` of `LCC.Compiler.transf_c_program_correct`,
+  `separate_transf_c_program_correct` and
+  `LCC.Complements.transf_c_program_preservation` = `[propext, Classical.choice,
+  Quot.sound]`; the parser theorems `parser_safe`, `parser_complete`,
+  `translation_unit_file_correct`/`_complete` standard too;
+- `bash tests/run.sh`: 84/84 run matches, 46 byte-identical `.s`, 38 differing
+  only in `__stringlit_N` numbering;
+- escape scan `sorry|^axiom|native_decide|bv_decide` clean apart from comments;
+- upstream regression 94/94 per `docs/progress/Wave134-UpstreamRegression.md`;
+- kernel-receipt gate: `tests/ProofBoundary.lean` + `tools/check-proof-boundary.sh`.
+
+Accepted engineering candidate: `7b3f15a` (2026-10-08, 11/11 gates), receipt
+`~/.local/share/lcc/receipts/wave134-7b3f15a-engineering`; later commits are
+documentation-only. Scope: x86-64 Linux, SysV ABI (`docs/production-readiness.md`).
+
+In flight — see "Wave 2026-11-03 — IN FLIGHT" at the end of this file; do not
+edit the owned files:
+
+1. string-literal numbering fidelity (`Cfrontend/C2C.lean`, new `Lib/OCamlHashtbl.lean`);
+2. Csmith differential campaign (`tests/csmith/`, `Cparser/*` glue,
+   `X86/{Asmexpand,TargetPrinter}.lean`, `Backend/PrintAsm*.lean`);
+3. upstream benchmarks + performance vs `ccomp` (`tests/benchmarks/`,
+   `Backend/{XTL,Splitting,IRC,Regalloc}.lean`, `Driver/{Pipeline,Timing}.lean`);
+4. interpreter-mode upstream regression (`Driver/Interp.lean`,
+   `tests/interpreter-regression.sh`);
+5. docs consolidation (`docs/STATE.md`, `README.md`, this section).
+
 ### Wave 134 (2026-10-08, scoped engineering acceptance complete)
 
 Accepted candidate: `7b3f15a5c94d213274b18f6a2fb82dd273d2074b`, x86-64 Linux,

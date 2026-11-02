@@ -2,124 +2,102 @@
 
 A port of [CompCert](https://compcert.org) — the formally verified C compiler
 — from Coq/Rocq to **Lean 4**. The reference CompCert checkout lives one
-directory up (`~/lcc`, AbsInt/CompCert master @ `a354849`); this project ports
-it file by file, in dependency order, keeping CompCert's names and structure so
-the two developments can be compared side by side.
+directory up (`~/lcc`, AbsInt/CompCert master @ `a354849`, CompCert 3.17);
+this project ports it file by file, in dependency order, keeping CompCert's
+names and structure so the two developments can be compared side by side.
 
-**End goal:** restate and prove CompCert's top-level correctness theorem in Lean —
+**Start with [`docs/STATE.md`](docs/STATE.md)** — the one-page map: trust
+boundary, build/run/test, verification protocol, repository map, known gaps
+and history. `PROGRESS.md` is the chronological handover log, `docs/progress/`
+holds the per-task receipts, `docs/production-readiness.md` is the acceptance
+contract.
+
+**End goal — reached.** CompCert's top-level correctness theorem
 
 ```
 transf_c_program p = OK tp →
 backward_simulation (Csem.semantics p) (Asm.semantics tp)
 ```
 
-(`driver/Compiler.v:446`) — i.e. every observable behavior of the compiled
-program is an acceptable behavior of the C source.
+(`driver/Compiler.v:446`) is restated and proved in Lean as
+`LCC.Compiler.transf_c_program_correct` (`LCC/Driver/Compiler.lean:763`),
+together with `separate_transf_c_program_correct`,
+`LCC.Complements.transf_c_program_preservation` / `_is_refinement` and
+`LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
+`[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
-## Status
+## Status (2026-11-03)
 
-Wave134 (2026-10-08) completes with nineteen explicitly GPT-5.6 Sol workers.
-Candidate `7b3f15a5c94d213274b18f6a2fb82dd273d2074b` passes all **11 engineering
-acceptance gates** in one clean-commit run for **x86-64 Linux, standard ABI**.
-The receipt covers the 2,233-job build, all 28 regression suites, 84/84 corpus
-programs, 94/94 upstream cases, 84/84 debug cases, 168 canonical exports, and
-twelve real Coq typechecks. The five principal theorem axiom sets remain
-standard. Independent verification checks exact suite completion and all
-10,160 artifact hashes; the earlier skipped-suite receipt is explicitly invalid.
+LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
+preprocesses with `gcc -E`, lexes, runs the kernel-verified LR(1) parser,
+elaborates, converts to Csyntax, runs the verified compiler to pre-expansion
+Asm, expands pseudo-instructions, prints GNU assembly and calls `as`/`ld`;
+`lake exe clightgen` exports Clight/Csyntax as Coq source. Re-verified today
+(PROGRESS.md "Current state (2026-11-03)"):
 
-This is a working, installed compiler accepted for the bounded engineering
-scope in `docs/production-readiness.md`, not an all-platform or arbitrary-GCC-ABI
-replacement or a public-distribution authorization. Exact candidate hashes,
-installation paths, receipts, and trust boundaries are recorded in
-`docs/progress/Wave134-Integration.md`. Documentation-only successor commits
-do not change the identity of that validated candidate.
+- full `lake build` green (1,888 jobs); `lake build lcc clightgen` green;
+- the five theorems above and the parser theorems (`parser_safe`,
+  `parser_complete`, `translation_unit_file_correct`/`_complete`) at the three
+  standard axioms; the escape scan (`sorry|^axiom|native_decide|bv_decide`)
+  is clean apart from comments;
+- `bash tests/run.sh`: 84/84 programs match `ccomp` in exit status and
+  stdout; 46 assemblies byte-identical, 38 differ only in `__stringlit_N`
+  numbering;
+- upstream CompCert-small-tests regression 94/94
+  (`docs/progress/Wave134-UpstreamRegression.md`).
 
-Wave133 (2026-10-07): all 25 GPT-5.6 Sol workers finished. The full library
-and both executables build (2,133 jobs). Interpreter, debug, export, driver,
-pipeline and harness smoke checks pass; export output also passes actual Coq
-typechecking. The expanded corpus matches CompCert's stdout and exit status
-on 71 of 72 programs; `48_vm` still times out during register allocation.
-The full matrix precedes the final debug-counter and multi-input interpreter
-fixes; targeted suites pass again after those fixes. See
-`docs/progress/Wave133-Integration.md` for exact artifacts and limits.
+The validated **engineering candidate** is commit `7b3f15a` (2026-10-08): all
+11 fail-closed gates of `tools/validate-release.sh` pass in one clean-commit
+run — the 2,233-job build, the proof-boundary gate, the 84-program corpus,
+168 canonical exports with 12 real Coq checks, all 28 regression suites, 84/84
+debug cases, installation, ABI, performance and receipt integrity; receipt at
+`~/.local/share/lcc/receipts/wave134-7b3f15a-engineering`
+(`docs/progress/Wave134-Integration.md`, `docs/production-readiness.md`).
+This is acceptance for the bounded x86-64 Linux scope: not an all-platform
+replacement, not a claim that the whole source-to-binary path is verified, and
+not a public-distribution authorization (CompCert's licence applies).
 
-Over 330,000 lines of Lean (47k of them the generated parser tables) and
-more than 6,000 theorem/lemma declarations, with **zero `sorry`, zero
-custom axioms, zero `native_decide`/`bv_decide`**. The library root and
-executable targets are checked at integration checkpoints; see `PROGRESS.md`
-for the current wave's build state. The compiler-correctness chain and Flocq real-number
-theory are present. The root also exposes the Export serializers, Clight
-normalizer, driver-planning API, and executable frontend/export adapters.
-Both `lcc` and `clightgen` build and have executable smoke tests. The broader
-all-target port remains in progress. The accepted x86-64 executable path reaches
-preprocessing, parsing, verified compilation, assembly emission, assembly, and
-linking, with the scoped corpus and regressions passing. Debug state passes through Cleanup,
-Unblock, C2C and debug-aware assembly expansion into GNU DWARF emission.
-The executable interpreter supports explicitly bounded First/Random/All modes
-with quiet/default/full reduction traces. Allocation tracing and pragma
-reservations are wired. Loaded PIC configuration and large-literal performance
-are fixed with focused regressions. The full debug corpus now passes 84/84,
-and diagnostics color passes real terminal/pipe checks. The scoped clean-candidate
-engineering gate now passes. The lexer and pre-parser quadratic paths and
-parser stream-tail closure growth are fixed; the formerly failing floating-point
-case now passes. Independent readiness review
-preserves the checker and now includes a rejected-oracle regression.
-Canonical export now emits both modes for all
-84 corpus sources; twelve representative generated modules typecheck in Coq.
+**Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
+`ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters
+(instance binders of the theorem, never discharged by stub instances).
+Unverified glue, exactly as in CompCert where it is OCaml: preprocessing, the
+lexer/pre-parser/parser driver, Elab, the C-to-C transformations, C2C, the
+oracle implementations (register allocation is validated by the verified
+checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
+`as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
-The interpreter requires explicit limits, for example
-`lcc -interp -quiet -interp-fuel 10000 -interp-string-limit 4096 input.c`.
-Fuel counts transitions, or frontier levels with `-all`; string limits bound
-individual interpreted C-string reads. `-trace` renders reduction states.
-`-timings` reports frontend, backend and assembly CPU times; setting
-`LCC_PROFILE_PASSES=1` additionally emits flushed pass/subphase diagnostics.
+**Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
+parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
+external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
 
-Historical validation (Wave 132): the full library plus both executables builds
-successfully; 65 of 66 corpus programs match CompCert's output and exit status.
-The VM case exceeds a 180-second compilation limit. See
-`docs/progress/Wave132-Corpus.md` for the complete receipt and remaining work.
+**In flight** (PROGRESS.md "Wave 2026-11-03 — IN FLIGHT"): `__stringlit_N`
+numbering fidelity, a Csmith differential campaign, upstream benchmarks and
+performance vs `ccomp`, the interpreter-mode upstream regression, and this
+documentation.
 
-| Lean module | CompCert source | Contents |
-|---|---|---|
-| `LCC.Lib.Positive` | Coq stdlib `BinPos` | `Pos` binary positives (map keys, identifiers) |
-| `LCC.Lib.Coqlib` | `lib/Coqlib.v` | `list_forall2`, `list_norepet`, `list_disjoint`, `align`/`floor`, `Plt`/`Ple` |
-| `LCC.Lib.Maps`, `Intv`, `IntvSets`, `Heaps`, `FSetAVLplus` | corresponding `lib/*.v` | `PTree`/`PMap`/`IMap`/`ZMap`, proof-carrying interval sets, ordered heaps, and generic finite ordered sets |
-| `LCC.Lib.Iteration`, `Wfsimpl`, `Postorder`, `Parmov` | corresponding `lib/*.v` | Well-founded/bounded iteration, graph postorder numbering, and a terminating verified parallel-move scheduler |
-| `LCC.Lib.Integers` | `lib/Integers.v` | `I32`+`I64` over `BitVec`: algebra, testbit theory, extensions, shifts/rotates, power-of-two laws, and 64↔32 word bridges |
-| `LCC.Common.Errors` | `common/Errors.v` | Error monad `Res` (+`LawfulMonad`), `bind_inversion`, `mmap` |
-| `LCC.Flocq.Binary` | `flocq/IEEE754/Binary.v` | Payload-carrying `BinaryFloat` kernel, `Bopp`/`Babs`/`Bcompare` + lemmas, `Beq_dec` |
-| `LCC.Flocq.Bits`, `LCC.Lib.Floats` | `flocq/IEEE754/Bits.v`, `lib/Floats.v` | Bit-level binary32/64 encoding, round trips, NaN normalization, word reconstruction, comparisons, and the current floating-point kernel |
-| `LCC.Common.AST`, `Values`, `Memdata` | corresponding `common/*.v` | Program syntax, runtime values and operations, memory values, chunks, encoding, decoding, and injection relations |
-| `LCC.Common.Memory` | `common/Memory.v` | Executable CompCert block memory plus load/store/alloc/free/drop theory, extensions, injections, composition, neutral injections, and unchanged regions |
-| `LCC.Common.Globalenvs`, `Events` | corresponding `common/*.v` | Global environments and initialization; external-call/event semantics including volatile operations, malloc, annotations, builtins, finite and infinite traces |
-| `LCC.Common.Smallstep`, `Behaviors` | corresponding `common/*.v` | Transition closures, divergence/reactivity, simulations, program behaviors, existence, and preservation |
-| `LCC.Common.Linking` | `common/Linking.v` | Linkers, program matching, transformation link instances, language/pass composition, and link-list composition |
-| `LCC.Common.Separation`, `Determinism`, `Subtyping` | corresponding `common/*.v` | Separation assertions and frame rules, deterministic-world behavior uniqueness, and executable subtyping solver |
-| `LCC.Backend.Registers`, `Lattice`, `Kildall`, `Liveness` | corresponding `backend/lib/*.v` | Register maps/sets, finite-set semilattice, forward/backward worklist solvers, and executable RTL liveness analysis |
-| `LCC.Backend.Cminor`, `CminorSel`, `Cminortyping` | corresponding `backend/*.v` | Complete Cminor/CminorSel syntax and semantics, lifting/binding infrastructure, big-step soundness, executable typing, and subject reduction |
-| `LCC.X86.Op`, `SelectOp`, `SplitLong`, `SelectLong`, `SelectDiv`, `CBuiltins` | corresponding `x86/backend/*.v`, `x86/CBuiltins.ml` | x86-64 operation semantics, smart constructors, division selection, and processor-dependent builtin declarations |
-| `LCC.X86.Machregs`, `Conventions1`; `LCC.Backend.Locations`, `Conventions` | corresponding `x86/backend/*.v` | Machine registers, locations/locmaps, ELF64 calling convention, argument layout, and tail-call feasibility |
-| `LCC.Backend.RTL`, `RTLgen` | corresponding `backend/*.v` | Complete RTL language/semantics/analyses and executable proof-carrying CminorSel-to-RTL CFG generation |
-| `LCC.Backend.Renumber`, `Tailcall`, `Inlining`, `Unusedglob` | corresponding `backend/*.v` | Executable CFG renumbering, tail-call optimization, bounded inlining, and unused-global elimination |
-| `LCC.Backend.Inliningaux`, `Machregsnames`, `Fileinfo` | corresponding `backend/*.ml` | Explicit-state OCaml inlining heuristics, x86 register-name lookup, and pure GNU/Diab file-line directive rendering |
-| `LCC.Backend.PrintAST`, `AisAnnot` | `common/PrintAST.ml`, `backend/AisAnnot.ml` | Pure AST/builtin pretty-print helpers and explicit-state AIS annotation parsing/rendering/validation |
-| `LCC.Backend.PrintAsm` | `backend/PrintAsm.ml` | Explicit-state x86 assembly program/function/global rendering with pure string output and debug hook boundary |
-| `LCC.Backend.*proof` | corresponding backend correctness files | Forward simulations for RTL generation, renumbering, tail calls, inlining, constant propagation, CSE, dead-code and unused-global elimination, allocation, tunneling, linearization, label cleanup, debugging, and stacking |
-| `LCC.X86.*proof`, `Asm`, `Asmgen` | corresponding x86/backend files | Smart-constructor correctness, complete x86 assembly semantics and generation, plus the Mach-to-Asm simulation through `transf_program_correct` |
-| `LCC.Cfrontend.Ctypes`, `Cop`, `Csyntax`, `Csem`, `Cstrategy`, `Cexec`, `Ctyping` | corresponding `cfrontend/*.v` | C type/layout and operator theory, nondeterministic/strategy/executable semantics, big-step soundness, and source typing/preservation |
-| `LCC.Cfrontend.Initializers*`, `Clight*`, `Csharpminor`, `Cshmgen`, `Cminorgen*` | corresponding frontend files | Initializer translation, Clight/Csharpminor languages, executable lowering passes, and completed Cminor-generation correctness |
-| `LCC.Driver.Compiler`, `Complements` | `driver/Compiler.v`, `driver/Complements.v` | Full executable whole-compiler pipeline, relational pass composition, `transf_c_program_match`, the top-level theorems `transf_c_program_correct` / `separate_transf_c_program_correct`, and the behaviour-level `transf_c_program_preservation` |
-| `LCC.Export.ExportBase`, `ExportCtypes`, `ExportCsyntax`, `ExportClight`, `Clightnorm`, `ExportDriver` | `export/*.ml` / export interfaces | Root-exported pure Coq-source serializers for CompCert's C types, Csyntax, and Clight trees, explicit-state Clight normalization, and IO-free export option/output planning; the imports do not provide runtime parser, preprocessor, or file-output integration |
-| `LCC.Debug.Debug`, `DebugInformation`, `DwarfTypes`, `DebugTypes`, `DwarfUtil`, `Dwarfgen`, `DwarfPrinter`, `DebugInformationAdapter`, `PrintAsmAdapter`, `DebugToAsm` | `debug/Debug.ml`, `DebugInformation.ml`, `DwarfTypes.mli`, `DebugTypes.mli`, `DwarfUtil.ml`, `Dwarfgen.ml`, `DwarfPrinter.ml` | Explicit-state debug collection, DWARF/source-debug models, entry traversal/generation, target-parameterized emission, collector-to-generator adaptation, and end-to-end assembly-printer hookup |
-| `LCC.Flocq.Reals.*` | `flocq/Core/*.v`, `Calc/*.v`, `Prop/Round_odd.v` | The real-valued Flocq theory over Mathlib's `ℝ`: Raux, Defs, Round_pred, Float_prop, Generic_fmt, FLT (incl. FIX/FLX), Digits, Ulp, Round_NE, Bracket, Operations, CalcRound/CalcDiv/CalcSqrt, Round_odd |
-| `LCC.Flocq.Reals.BSN`, `BSN_Arith`, `BSN_DivSqrt`, `BSN_Compare` | `flocq/IEEE754/BinarySingleNaN.v` (+ `Binary.v`) | `B2R`, `generic_format_B2R`, `binary_round_aux_correct`, `binary_normalize_correct`, and `Bplus/Bminus/Bmult/Bdiv/Bsqrt/Bfma/Bcompare_correct` against the computable kernel |
-| `LCC.Lib.IEEE754_extra*` | `lib/IEEE754_extra.v` | Kernel half (Mathlib-free) plus the real-valued half: `integer_representable`, `BofZ_*`, `ZofB_*`, `Bconv_*`, `Bexact_inverse_correct`, `Bparse_correct`, `BofZ_round_odd` — 100 % of the file |
-| `LCC.MenhirLib.*` | `MenhirLib/*.v` | Alphabet, FSetAVL, Grammar, Automaton, the safety/completeness validators with soundness, the LR(1) interpreter with `parse_correct`/`parse_complete`/`unambiguity` |
-| `LCC.Cparser.Cabs`, `Parser*`, `ExtendedAsm` | `cparser/Cabs.v`, `cparser/Parser.v`, `cparser/ExtendedAsm.ml` | C abstract syntax, generated LR(1) parser, and explicit-hook GCC extended-asm lowering |
-| `LCC.Export.Ctypesdefs`, `Csyntaxdefs`, `Clightdefs` | `export/*.v` | Generated-program type helpers, program constructors, and scoped identifier notations |
+## What is where
 
-Design notes live in `docs/`; the per-wave engineering notes in
-`docs/progress/`; the handover protocol in `PROGRESS.md`.
+| Area | Lean modules | CompCert source | Status |
+|---|---|---|---|
+| `LCC/Lib/` | Coqlib, Maps, Integers, Floats (+`_reals`), IEEE754_extra (+reals/odd), Iteration, Parmov, Mergesort, Positive, Lattice, Ordered, UnionFind, Heaps, Intv/IntvSets, FSetAVLplus, Postorder, Wfsimpl, Axioms (as theorems), BoolEqual, Decidableplus, Zbits | `lib/*.v` | verified |
+| | Camlcoq, Commandline, Readconfig, Responsefile, Tokenize, Printlines | `lib/*.ml` | glue |
+| `LCC/Common/` | AST, Values, Memdata, Memory (incl. `Memtype.v`), Globalenvs, Events, Smallstep, Behaviors, Linking, Separation, Determinism, Subtyping, Switch, Unityping, Builtins, Errors | `common/*.v` | verified |
+| | Sections, Switchaux | `common/*.ml` | glue |
+| `LCC/Flocq/`, `LCC/Flocq/Reals/` | computable IEEE-754 kernel (Binary, Bits, Round, FloatConv) and Flocq's real theory over Mathlib (Raux … Round_odd, Relative, Calc*, BSN*) | `flocq/` | verified (`docs/flocq-strategy.md`) |
+| `LCC/Backend/` | Cminor, CminorSel, RTL, LTL, Linear, Mach and every pass Selection … Stacking with its `*proof`; Registers, Kildall, Liveness, ValueAnalysis, Allocation | `backend/*.v` | verified |
+| | Regalloc, IRC, XTL, Splitting, Inliningaux, Selectionaux, RTLgenaux, Linearizeaux, Asmexpandaux, Print{AST,RTL,LTL,Mach,XTL,Cminor,Asm,Asmaux}, AisAnnot, Fileinfo, Machregsnames, Json/JsonAST | `backend/*.ml` | glue (oracles: `docs/progress/Backend-oracles.md`) |
+| `LCC/X86/` | Archi, Op, Asm, Asmgen (+proof, incl. `Asmgenproof0`), SelectOp/SelectLong/SelectDiv/SplitLong/CombineOp (+proofs), ConstpropOp, NeedOp, ValueAOp, Machregs, Conventions1, Stacklayout, Builtins1 | `x86/*.v`, `x86_64/Archi.v` | verified |
+| | Asmexpand, TargetPrinter, PrintOp, CBuiltins, Machregsaux, AsmToJSON (stub, as upstream) | `x86/*.ml` | glue |
+| `LCC/Cfrontend/` | Ctypes, Cop, Csyntax, Csem, Cstrategy, Cexec, Ctyping, Initializers (+proof), Clight, ClightBigstep, Csharpminor, SimplExpr/SimplLocals/Cshmgen/Cminorgen (+spec/proof) | `cfrontend/*.v` | verified |
+| | C2C, CPragmas, Atoms, PrintCsyntax, PrintClight | `cfrontend/*.ml` | glue |
+| `LCC/MenhirLib/` | Alphabet, Grammar, Automaton, Validator_safe/complete (+`_split`), Interpreter (+correct/complete), Main | `MenhirLib/*.v` | verified |
+| `LCC/Cparser/` | Cabs, `Parser_*` (86 modules generated by `tools/translate_parser.py`, kernel-validated) | `cparser/Cabs.v`, `Parser.v` | verified |
+| | Lexer, Preparser, Parse, Elab, Cutil, Ceval, Env, Diagnostics, Machine, C, Cabshelper, ErrorReports, PreParserMessages, DeLexer, GCC, ExtendedAsm, Cprint, Unblock, SwitchNorm, PackedStructs, StructPassing, Rename, Cleanup, Cflow, Checks, Transform | `cparser/*.ml{,l,y}` | glue |
+| `LCC/Driver/` | Compiler, Complements, CompilerTrace, Compopts | `driver/*.v` | verified (the top theorems) |
+| | Clflags, Driver, CommonOptions, Configuration, Frontend, Assembler, Linker, Driveraux, DebugInit, Interp, InterpRuntime, Pipeline, PipelineTest, FrontendHook, CompilerProfile, Timing, Version | `driver/*.ml` | glue |
+| `LCC/Debug/` | Debug, DebugInformation (+Adapter), DebugTypes, DwarfTypes, DwarfUtil, Dwarfgen, DwarfPrinter, PrintAsmAdapter, DebugToAsm, Runtime | `debug/*.ml` | glue |
+| `LCC/Export/` | Ctypesdefs, Csyntaxdefs, Clightdefs; ExportBase/Ctypes/Csyntax/Clight, Clightnorm, ExportDriver, Runtime | `export/*.v`, `export/*.ml` | `.v` verified; `.ml` glue |
+| `LCCMain.lean`, `ClightgenMain.lean` | the `lcc` and `clightgen` executables | `driver/Driver.ml`, `export/Clightgen.ml` | glue |
 
 ### Coverage: CompCert `.v` files with no same-named Lean module
 
@@ -127,61 +105,82 @@ Design notes live in `docs/`; the per-wave engineering notes in
 |---|---|
 | `common/Memtype.v` | merged into `LCC/Common/Memory.lean` |
 | `backend/Asmgenproof0.v` | merged into `LCC/X86/Asmgenproof.lean` |
-| `x86_64/Archi.v` | `Archi` namespace in `LCC/Common/AST.lean` (+ `Lib/Floats.lean`); TODO(archi) to split out |
-| `x86/extractionMachdep.v` | extraction directives only — nothing to port |
-| `flocq/Core/Core.v` | re-export file — nothing to port |
+| `x86_64/Archi.v` | `LCC/X86/Archi.lean` (split out of `AST.lean` on 2026-09-05) |
+| `x86/extractionMachdep.v`, `flocq/Core/Core.v` | extraction directives / re-export only — nothing to port |
 | `flocq/Core/FIX.v`, `FLX.v` | inside `LCC/Flocq/Reals/FLT.lean` |
 | `flocq/Core/FTZ.v`, `Calc/Plus.v`, `Prop/{Div_sqrt,Mult,Plus}_error.v`, `Double_rounding.v` | unused by CompCert and by the Flocq files it uses — not ported |
 | `flocq/Calc/Div.v`, `Sqrt.v` | `LCC/Flocq/Reals/CalcDiv.lean`, `CalcSqrt.lean` |
 | `flocq/IEEE754/BinarySingleNaN.v` | `LCC/Flocq/Reals/BSN*.lean` (the computable kernel is `LCC/Flocq/Binary.lean` + `Round.lean`) |
-| `flocq/Prop/Relative.v` | its one use (`relative_error_FLT_ex` in `Bsqrt_correct_aux`) was replaced by a direct bound — not ported |
 | `flocq/Prop/Sterbenz.v` | its one use (`ZofB_minus`) has a private `sterbenz_aux` in `IEEE754_extra_reals2.lean` — not ported as a file |
 
 ## Building
 
 ```sh
-bash tools/build.sh
+bash tools/build.sh          # release wrapper (parser leaves serially, then LCC lcc clightgen); or:
+lake build                   # the library root (all proofs; imports Mathlib) — 1,888 jobs today
+lake build lcc clightgen     # the executables (Mathlib-free closure)
 ```
 
 The wrapper checks the large generated parser-validator proofs one module at
 a time before building `LCC`, `lcc`, and `clightgen`. Ordinary unrestricted
 parallel rebuilding of those proofs can exhaust memory: individual retained
-checks have reached about 22 GiB resident memory in this run, before host
-overhead. The wrapper defaults to two Lean threads and a 40 GiB per-process
-virtual-memory cap; that cap is not a total host-memory guarantee. See
-`tools/build.sh --help` for overrides. The pinned toolchain is in
-`lean-toolchain`. Scheduling and resource bounds do not replace proof checking.
+checks have reached about 22 GiB resident memory, before host overhead. The
+wrapper defaults to two Lean threads and a 40 GiB per-process virtual-memory
+cap; that cap is not a total host-memory guarantee. See `tools/build.sh --help`
+for overrides and `docs/STATE.md` §4 for the two build rules (never rebuild
+the parser closure with default parallelism; keep the executables' closure
+Mathlib-free). The pinned toolchain is in `lean-toolchain`. Scheduling and
+resource bounds do not replace proof checking.
 
 One external dependency: **Mathlib** (tag `v4.32.1`, matching the pinned
 toolchain), allowed by user decision on 2026-08-23 after the flocq-reals work
 genuinely needed a real-number layer. Ground rules: Mathlib supplies the ℝ
-substrate (analysis, ordered fields, `Int.log`) for `LCC/Flocq/Reals/`; its own
-floating-point theory (`Mathlib.Data.FP.Basic`) stays unused (see
-docs/flocq-strategy.md §2.1); existing modules do not retroactively grow
+substrate (analysis, ordered fields, `Int.log`) for `LCC/Flocq/Reals/`; its
+own floating-point theory (`Mathlib.Data.FP.Basic`) stays unused (see
+`docs/flocq-strategy.md` §2.1); existing modules do not retroactively grow
 Mathlib imports without need — `by_contra`/`push_neg`-style conveniences are
-not a reason.
+not a reason — and nothing in the executables' import closure may import it.
 
-## Porting roadmap (dependency order)
+## Running and testing
 
-1. **`lib/`** — Coqlib, Maps (PTree/PMap), Integers, Floats, Iteration, Lattice, Ordered, UnionFind
-2. **`common/`** — AST, Values, Memdata, Memory, Globalenvs, Events, Smallstep, Behaviors, Determinism, Linking
-3. **One pass end-to-end** — completed for Cminorgen, RTLgen, and the backend optimization passes
-4. **Frontend** (Csem → Clight → C#minor → Cminor) and **backend** (RTL → … → Asm) passes — continue closing parser elaboration, C2C, and register-allocation gaps
-5. **Driver** — finish executable pass composition and audit the full `transf_c_program_correct` chain against the completed frontend/backend
-6. **Flocq reals + verified parser** — done (2026-08/09): Flocq's real-valued theory over Mathlib, `IEEE754_extra.v` complete, MenhirLib + the generated C parser kernel-checked
-7. Extraction analogue: LCC is *written in* Lean, so the compiler executes directly (`lake exe`) — no extraction step needed, but the unverified glue (lexer/pre-parser feeding `translation_unit_file`, assembler output) still needs building
+```sh
+lcc -S file.c                                          # assembly (preprocess, parse, verified compile, print)
+lcc file.c -o prog -L/home/degen2/lcc/runtime          # link against libcompcert.a
+lcc -interp -quiet -interp-fuel 10000 -interp-string-limit 4096 file.c   # reference interpreter
+bash tests/run.sh                                      # 84-program differential corpus vs ccomp
+bash tools/check-proof-boundary.sh                     # escape scan + the five #print axioms receipts
+UPSTREAM_TEST_DIR=... bash tests/upstream-regression.sh  # the 94 pinned upstream cases
+tools/validate-release.sh                              # every acceptance gate, fail-closed, writes a receipt
+```
 
-Resolved design questions (history in `docs/`):
-- **Floating point**: computable kernel first, then Flocq's real theory over Mathlib (allowed by user decision 2026-08-23; `docs/flocq-strategy.md`, `docs/progress/Flocq-*.md`)
-- **Parser**: MenhirLib ported in full; the generated automaton is validated by kernel reduction, one process per validator conjunct (`docs/progress/Parser-translation.md`)
-- **License**: CompCert is dual-licensed (INRIA non-commercial / AbsInt commercial); most of `lib/` and `common/` carry LGPL/dual headers — resolve before any public release
+`docs/STATE.md` §5–§7 describe the option families, all 29 test scripts and
+the verification protocol.
+
+## Resolved design questions (history in `docs/` and `PROGRESS.md`)
+
+- **Floating point**: computable kernel first, then Flocq's real theory over
+  Mathlib (`docs/flocq-strategy.md`, `docs/progress/Flocq-*.md`).
+- **Parser**: MenhirLib ported in full; the generated automaton is validated
+  by kernel reduction, one certificate per validator conjunct or state-range
+  chunk (`docs/progress/Parser-translation.md`).
+- **OCaml glue**: ported to Lean rather than extracted (Phase 2, 2026-09-06),
+  with explicit state instead of OCaml globals; the executables stop at the
+  same trust boundary CompCert's do (`docs/progress/Pipeline.md`,
+  `Frontend-e2e.md`).
+- **License**: CompCert is dual-licensed (INRIA non-commercial / AbsInt
+  commercial); most of `lib/` and `common/` carry LGPL/dual headers — resolve
+  before any public release (`tools/package.sh` requires
+  `--accept-compcert-license`).
 
 ## Conventions
 
-- One Lean module per CompCert `.v` file, same name where possible; every
-  def/theorem carries a doc comment naming its Coq counterpart.
+- One Lean module per CompCert `.v`/`.ml` file, same name where possible;
+  every def/theorem carries a doc comment naming its Coq or OCaml counterpart.
 - CompCert's tactic proofs are re-proved with Lean tactics (`omega`, `simp`,
   `grind`, `decide`, `fun_induction`) — proof *scripts* are not translated
   mechanically, only statements are.
-- `sorry` is forbidden; unported theorems are dropped with a `-- TODO` marker
-  rather than stated unproven.
+- `sorry`, custom axioms, `native_decide` and `bv_decide` are forbidden
+  everywhere; glue may use `partial def`, because it stays outside the proof
+  closure that `tools/check-proof-boundary.sh` enforces.
+- Glue files say "Port of `<X>.ml` (OCaml, unverified in CompCert too)";
+  mutable OCaml state becomes explicit `StateM`/`Except` state.
