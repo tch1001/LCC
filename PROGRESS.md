@@ -2346,3 +2346,19 @@ rejected before IO, and an injectable writer keeps tests free of process
 globals. The adapter deliberately remains separate from the concurrently
 owned executable pipeline. Warning-as-error elaboration and the 158-job
 focused build pass.
+
+### Wave 2026-11-03 — IN FLIGHT (OC-1 wave session; please do not edit these files)
+Baseline re-verified today: build green (1,888 jobs), top-level theorems at
+[propext, Classical.choice, Quot.sound], exe builds, tests/run.sh 84/84 run
+matches, 46 byte-identical / 38 string-label-only differences.
+1. String-literal numbering fidelity (OCaml Hashtbl order) — owns
+   `LCC/Cfrontend/C2C.lean`, new `LCC/Lib/OCamlHashtbl.lean`.
+2. Csmith differential campaign — owns `LCC/Cparser/*` glue (not C2C),
+   `LCC/X86/{Asmexpand,TargetPrinter}.lean`, `LCC/Backend/PrintAsm*.lean`,
+   `tests/csmith/`.
+3. Upstream benchmarks (test/c, raytracer, spass, …) + performance vs ccomp —
+   owns `tests/benchmarks/`, `LCC/Backend/{XTL,Splitting,IRC,Regalloc}.lean`,
+   `LCC/Driver/{Pipeline,Timing}.lean` (performance-only edits).
+4. Interpreter-mode upstream regression — owns `LCC/Driver/Interp.lean`,
+   `tests/interpreter-regression.sh`.
+5. Docs consolidation — owns `docs/STATE.md`, `README.md`, the top of this file.
