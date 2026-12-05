@@ -394,3 +394,75 @@ Compile times are user+system CPU seconds (minimum of 3); ratio uses a 0.01 s fl
 | c | 24 | 5388 | 24 | 0.81 | 7.41 | 9.1 | 21 | 46 |
 | compression | 12 | 4788 | 12 | 0.23 | 3.09 | 13.4 | 17 | 43 |
 | raytracer | 14 | 2568 | 14 | 0.56 | 5.43 | 9.7 | 21 | 48 |
+
+### 8.2 test/spass — `BENCH_REPEAT=2`
+
+Result line: `PASS: 1 programs built by both compilers with matching runs`. All 51 units' assembly is byte-identical to ccomp's.
+
+Compile times are user+system CPU seconds (minimum of 2); ratio uses a 0.01 s floor on ccomp.
+
+| suite | program | file | lines | ccomp s | ccomp RSS MB | lcc s | lcc RSS MB | lcc/ccomp | asm vs ccomp | status |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| spass | spass | analyze.c | 774 | 0.43 | 31 | 9.34 | 57 | 21.7 | identical | ok |
+| spass | spass | clause.c | 5008 | 0.67 | 41 | 3.02 | 67 | 4.5 | identical | ok |
+| spass | spass | clock.c | 223 | 0.02 | 16 | 0.24 | 41 | 12.0 | identical | ok |
+| spass | spass | closure.c | 441 | 0.19 | 24 | 2.25 | 49 | 11.8 | identical | ok |
+| spass | spass | cnf.c | 4787 | 1.81 | 67 | 16.25 | 96 | 9.0 | identical | ok |
+| spass | spass | component.c | 266 | 0.06 | 19 | 0.48 | 44 | 8.0 | identical | ok |
+| spass | spass | condensing.c | 100 | 0.11 | 23 | 0.63 | 49 | 5.7 | identical | ok |
+| spass | spass | context.c | 636 | 0.10 | 20 | 0.64 | 47 | 6.4 | identical | ok |
+| spass | spass | defs.c | 1359 | 0.38 | 30 | 1.99 | 54 | 5.2 | identical | ok |
+| spass | spass | dfgparser.c | 3714 | 0.72 | 42 | 9.55 | 63 | 13.3 | identical | ok |
+| spass | spass | dfgscanner.c | 5174 | 0.26 | 35 | 1.44 | 72 | 5.5 | identical | ok |
+| spass | spass | doc-proof.c | 247 | 0.16 | 27 | 1.31 | 52 | 8.2 | identical | ok |
+| spass | spass | flags.c | 810 | 0.20 | 31 | 4.22 | 54 | 21.1 | identical | ok |
+| spass | spass | foldfg.c | 2444 | 0.39 | 29 | 2.23 | 58 | 5.7 | identical | ok |
+| spass | spass | graph.c | 318 | 0.04 | 17 | 0.35 | 42 | 8.8 | identical | ok |
+| spass | spass | hash.c | 115 | 0.03 | 17 | 0.31 | 41 | 10.3 | identical | ok |
+| spass | spass | hasharray.c | 138 | 0.04 | 17 | 0.32 | 41 | 8.0 | identical | ok |
+| spass | spass | iaparser.c | 1759 | 0.29 | 29 | 2.55 | 51 | 8.8 | identical | ok |
+| spass | spass | iascanner.c | 1991 | 0.09 | 21 | 0.65 | 49 | 7.2 | identical | ok |
+| spass | spass | kbo.c | 593 | 0.11 | 23 | 0.93 | 47 | 8.5 | identical | ok |
+| spass | spass | list.c | 1660 | 0.12 | 20 | 0.57 | 48 | 4.8 | identical | ok |
+| spass | spass | memory.c | 1595 | 0.05 | 17 | 0.33 | 43 | 6.6 | identical | ok |
+| spass | spass | misc.c | 147 | 0.02 | 16 | 0.24 | 41 | 12.0 | identical | ok |
+| spass | spass | options.c | 1889 | 0.21 | 24 | 2.46 | 51 | 11.7 | identical | ok |
+| spass | spass | order.c | 516 | 0.09 | 22 | 0.68 | 47 | 7.6 | identical | ok |
+| spass | spass | partition.c | 287 | 0.03 | 16 | 0.28 | 41 | 9.3 | identical | ok |
+| spass | spass | proofcheck.c | 1391 | 0.34 | 28 | 2.03 | 52 | 6.0 | identical | ok |
+| spass | spass | renaming.c | 1508 | 0.34 | 29 | 2.37 | 55 | 7.0 | identical | ok |
+| spass | spass | resolution.c | 178 | 0.09 | 24 | 0.62 | 49 | 6.9 | identical | ok |
+| spass | spass | rpos.c | 521 | 0.13 | 22 | 1.12 | 47 | 8.6 | identical | ok |
+| spass | spass | rules-inf.c | 4281 | 2.33 | 49 | 12.99 | 79 | 5.6 | identical | ok |
+| spass | spass | rules-red.c | 4508 | 2.85 | 59 | 17.93 | 87 | 6.3 | identical | ok |
+| spass | spass | rules-sort.c | 1763 | 1.62 | 53 | 12.38 | 74 | 7.6 | identical | ok |
+| spass | spass | rules-split.c | 460 | 0.15 | 25 | 1.24 | 49 | 8.3 | identical | ok |
+| spass | spass | rules-ur.c | 385 | 0.20 | 26 | 1.55 | 49 | 7.8 | identical | ok |
+| spass | spass | search.c | 1271 | 0.31 | 30 | 2.24 | 56 | 7.2 | identical | ok |
+| spass | spass | sharing.c | 1143 | 0.12 | 23 | 0.77 | 47 | 6.4 | identical | ok |
+| spass | spass | sort.c | 1974 | 0.69 | 38 | 3.86 | 63 | 5.6 | identical | ok |
+| spass | spass | st.c | 1691 | 0.25 | 26 | 1.80 | 53 | 7.2 | identical | ok |
+| spass | spass | stack.c | 55 | 0.01 | 15 | 0.22 | 41 | 22.0 | identical | ok |
+| spass | spass | strings.c | 325 | 0.04 | 18 | 0.33 | 43 | 8.2 | identical | ok |
+| spass | spass | subst.c | 647 | 0.07 | 20 | 0.46 | 47 | 6.6 | identical | ok |
+| spass | spass | subsumption.c | 2041 | 1.09 | 38 | 7.57 | 66 | 6.9 | identical | ok |
+| spass | spass | symbol.c | 1020 | 0.18 | 21 | 0.88 | 48 | 4.9 | identical | ok |
+| spass | spass | table.c | 553 | 0.07 | 19 | 0.56 | 45 | 8.0 | identical | ok |
+| spass | spass | tableau.c | 880 | 0.15 | 25 | 0.93 | 49 | 6.2 | identical | ok |
+| spass | spass | term.c | 2551 | 0.22 | 25 | 1.17 | 53 | 5.3 | identical | ok |
+| spass | spass | terminator.c | 319 | 0.23 | 26 | 1.82 | 51 | 7.9 | identical | ok |
+| spass | spass | top.c | 1648 | 1.18 | 60 | 18.23 | 72 | 15.4 | identical | ok |
+| spass | spass | unify.c | 857 | 0.16 | 22 | 1.20 | 49 | 7.5 | identical | ok |
+| spass | spass | vector.c | 120 | 0.01 | 15 | 0.25 | 41 | 25.0 | identical | ok |
+
+| suite | program | run (ccomp vs lcc) | expected results | run CPU s, ccomp build | run CPU s, lcc build | note |
+|---|---|---|---|---:|---:|---|
+| spass | spass | ok (timing lines differ) exit=0 | match | 0.33 | 0.33 | 'Proof found' as make test |
+
+| suite | units | lines | asm identical | ccomp total s | lcc total s | ratio | max ccomp RSS MB | max lcc RSS MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| spass | 51 | 69081 | 51 | 19.45 | 157.78 | 8.1 | 67 | 96 |
+
+### 8.3 Summary
+
+29/29 programs and 101/101 units compile; every run matches ccomp and the expected results; 101/101 assembly files are byte-identical to ccomp's, so equal run times are expected and observed. `bash tests/run.sh` on the same binary: 84 byte-identical, 84/84 run matches, exit 0.
