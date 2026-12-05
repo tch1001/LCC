@@ -41,9 +41,10 @@
   * `Env.set_builtins` returns a value in the Lean `Env`, so
     `convertProgram` takes the resulting `Env.Initial` as an argument
     instead of reading OCaml's `Env.Init` globals.
-  * OCaml evaluates function arguments right-to-left; the port evaluates
-    sub-expressions in left-to-right source order.  Only the numbering of
-    the atoms created on the fly (`__stringlit_N`) can differ.
+  * OCaml evaluates function/constructor arguments right-to-left.  Explicit
+    monadic bindings preserve that discovery order (and upstream's explicit
+    `let` sequencing), including fresh `__stringlit_N` names.  The resulting
+    Csyntax operand and statement order is unchanged.
   * OCaml `assert false` becomes an `error` diagnostic plus a harmless
     default value.
 -/
@@ -1251,11 +1252,10 @@ mutual
 
 /-- `C2C.convertExpr`.
 
-    The OCaml evaluates the arguments of `Ctyping.exxx` right-to-left (the
-    usual OCaml order); the port evaluates the sub-expressions in
-    left-to-right source order, which is the order used everywhere in this
-    file.  Only the numbering of the atoms created on the fly (string
-    literals) can differ. -/
+    Match OCaml's right-to-left argument evaluation where conversions occur
+    inside a constructor or function application.  Explicit upstream `let`
+    bindings (e.g. assignments) retain their stated order.  This controls
+    literal discovery, not the evaluation order of the generated C program. -/
 private def convertExprFuel (fuel : Nat) (env : Env.t) (e : C.exp) :
     C2CM expr :=
   match fuel with
@@ -1320,22 +1320,22 @@ private def convertExprFuel (fuel : Nat) (env : Env.t) (e : C.exp) :
       check_volatile_bitfield env e1
       ewrap (Ctyping.eassign e1' e2')
   | .mk (.EBinop .Ocomma e1 e2 _) _ =>
-      let e1' ← convertExprFuel fuel env e1
       let e2' ← convertExprFuel fuel env e2
+      let e1' ← convertExprFuel fuel env e1
       ewrap (Ctyping.ecomma e1' e2')
   | .mk (.EBinop .Ologand e1 e2 _) _ =>
-      let e1' ← convertExprFuel fuel env e1
       let e2' ← convertExprFuel fuel env e2
+      let e1' ← convertExprFuel fuel env e1
       ewrap (Ctyping.eseqand e1' e2')
   | .mk (.EBinop .Ologor e1 e2 _) _ =>
-      let e1' ← convertExprFuel fuel env e1
       let e2' ← convertExprFuel fuel env e2
+      let e1' ← convertExprFuel fuel env e1
       ewrap (Ctyping.eseqor e1' e2')
   | .mk (.EBinop op e1 e2 _) _ =>
       match convertBinaryOp op, convertBinaryAssignOp op with
       | some op', _ =>
-          let e1' ← convertExprFuel fuel env e1
           let e2' ← convertExprFuel fuel env e2
+          let e1' ← convertExprFuel fuel env e1
           ewrap (Ctyping.ebinop op' e1' e2')
       | _, some op' =>
           let e1' ← convertLvalueFuel fuel env e1
@@ -1348,13 +1348,13 @@ private def convertExprFuel (fuel : Nat) (env : Env.t) (e : C.exp) :
           pure ezero
 
   | .mk (.EConditional e1 e2 e3) _ =>
-      let e1' ← convertExprFuel fuel env e1
-      let e2' ← convertExprFuel fuel env e2
       let e3' ← convertExprFuel fuel env e3
+      let e2' ← convertExprFuel fuel env e2
+      let e1' ← convertExprFuel fuel env e1
       ewrap (Ctyping.econdition e1' e2' e3')
   | .mk (.ECast ty1 e1) _ =>
-      let ty1' ← convertTyp env ty1
       let e1' ← convertExprFuel fuel env e1
+      let ty1' ← convertTyp env ty1
       ewrap (Ctyping.ecast ty1' e1')
   | .mk (.ECompound _ _) _ =>
       unsupported "compound literals"
@@ -1378,8 +1378,8 @@ private def convertCallDefaultFuel (fuel : Nat) (env : Env.t) (e fn : C.exp)
         unsupported "call to variable-argument function (consider adding option [-fvararg-calls])"
   checkResultType env e.etyp
   args.forM fun arg => checkArgumentType env arg.etyp
-  let fn' ← convertExprFuel fuel env fn
   let args' ← convertExprListFuel fuel env args
+  let fn' ← convertExprFuel fuel env fn
   ewrap (Ctyping.ecall fn' args')
 
 /-- The `C.ECall` cases of `C2C.convertExpr`: the built-in functions that
@@ -1490,9 +1490,9 @@ private def convertCallFuel (fuel : Nat) (env : Env.t) (e fn : C.exp)
               (.Econs dst' (.Econs src' .Enil)) .Tvoid)
 
   | .mk (.EVar ⟨"__builtin_sel", _⟩) _, [arg1, arg2, arg3] =>
-      let arg1' ← convertExprFuel fuel env arg1
-      let arg2' ← convertExprFuel fuel env arg2
       let arg3' ← convertExprFuel fuel env arg3
+      let arg2' ← convertExprFuel fuel env arg2
+      let arg1' ← convertExprFuel fuel env arg1
       ewrap (Ctyping.eselection arg1' arg2' arg3')
 
   | .mk (.EVar ⟨"__builtin_expect", _⟩) _, [arg1, _arg2] =>
@@ -1549,8 +1549,9 @@ private def convertLvalueFuel (fuel : Nat) (env : Env.t) (e : C.exp) :
 private def convertExprListFuel : Nat → Env.t → List C.exp → C2CM exprlist
   | 0, _, _ => fatal_error "internal error: exhausted expression-conversion fuel"
   | _ + 1, _, [] => pure .Enil
-  | fuel + 1, env, e1 :: el' =>
-      return .Econs (← convertExprFuel fuel env e1) (← convertExprListFuel fuel env el')
+  | fuel + 1, env, e1 :: el' => do
+      let rest ← convertExprListFuel fuel env el'
+      return .Econs (← convertExprFuel fuel env e1) rest
 
 end
 
@@ -1652,8 +1653,8 @@ def convertStmt (env : Env.t) (s : C.stmt) : C2CM statement := do
       pure (.Ssequence s1' s2')
   | .mk (.Sif e s1 s2) _ =>
       let te ← convertExpr env e
-      let s1' ← convertStmt env s1
       let s2' ← convertStmt env s2
+      let s1' ← convertStmt env s1
       swrap (Ctyping.sifthenelse te s1' s2')
   | .mk (.Swhile e s1) _ =>
       let te ← convertExpr env e
@@ -1663,9 +1664,9 @@ def convertStmt (env : Env.t) (s : C.stmt) : C2CM statement := do
       swrap (Ctyping.sdowhile te (← convertStmt env s1))
   | .mk (.Sfor s1 e s2 s3) _ =>
       let te ← convertExpr env e
-      let s1' ← convertStmt env s1
-      let s2' ← convertStmt env s2
       let s3' ← convertStmt env s3
+      let s2' ← convertStmt env s2
+      let s1' ← convertStmt env s1
       swrap (Ctyping.sfor s1' te s2' s3')
   | .mk .Sbreak _ => pure .Sbreak
   | .mk .Scontinue _ => pure .Scontinue
@@ -1674,7 +1675,8 @@ def convertStmt (env : Env.t) (s : C.stmt) : C2CM statement := do
       let sl ← convertSwitch env (is_int64 env e.etyp) s1
       swrap (Ctyping.sswitch te sl)
   | .mk (.Slabeled (.Slabel lbl) s1) _ =>
-      return .Slabel (← intern_string lbl) (← convertStmt env s1)
+      let s1' ← convertStmt env s1
+      return .Slabel (← intern_string lbl) s1'
   | .mk (.Slabeled (.Scase _ _) _) _ =>
       unsupported "'case' statement not in 'switch' statement"
       pure .Sskip
@@ -1860,7 +1862,8 @@ def convertInit (env : Env.t) (i : C.init) :
   | .Init_struct _ flds =>
       return .Init_struct (← convertFieldInitListReverse env flds .Init_nil)
   | .Init_union _ fld i =>
-      return .Init_union (← intern_string fld.fld_name) (← convertInit env i)
+      let i' ← convertInit env i
+      return .Init_union (← intern_string fld.fld_name) i'
 termination_by initNodes i
 decreasing_by
   all_goals simp_all [initNodes] <;> omega

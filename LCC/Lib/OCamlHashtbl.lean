@@ -310,7 +310,7 @@ end OCamlHashtbl
 
     Every expected value below was printed by `Hashtbl.hash` or by
     `Hashtbl.fold` in the OCaml 5.4.0 toplevel of the switch the reference
-    `ccomp` is built with (the script is reproduced in
+    `ccomp` is built with (the independent recheck is recorded in
     docs/progress/Wave1205-StringLiterals.md). -/
 
 #guard OCamlHash.hashString "" = 0
