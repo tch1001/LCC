@@ -26,35 +26,37 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
-## Status (2026-11-03)
+## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
 preprocesses with `gcc -E`, lexes, runs the kernel-verified LR(1) parser,
 elaborates, converts to Csyntax, runs the verified compiler to pre-expansion
 Asm, expands pseudo-instructions, prints GNU assembly and calls `as`/`ld`;
-`lake exe clightgen` exports Clight/Csyntax as Coq source. Re-verified today
-(PROGRESS.md "Current state (2026-11-03)"):
+`lake exe clightgen` exports Clight/Csyntax as Coq source.
 
-- full `lake build` green (1,888 jobs); `lake build lcc clightgen` green;
-- the five theorems above and the parser theorems (`parser_safe`,
-  `parser_complete`, `translation_unit_file_correct`/`_complete`) at the three
-  standard axioms; the escape scan (`sorry|^axiom|native_decide|bv_decide`)
-  is clean apart from comments;
+The validated **engineering candidate** is commit `d089794` (2026-12-05,
+branch `wave-2026-12-05`): all 11 fail-closed gates of
+`tools/validate-release.sh` pass in one clean-commit run, with all 29
+regression suites; receipt at
+`~/.local/share/lcc/receipts/wave1205-d089794-engineering`
+(`docs/STATE.md` §3, `docs/production-readiness.md`). From that receipt:
+
+- the five theorems above at the three standard axioms;
 - `bash tests/run.sh`: 84/84 programs match `ccomp` in exit status and
-  stdout; 46 assemblies byte-identical, 38 differ only in `__stringlit_N`
-  numbering;
-- upstream CompCert-small-tests regression 94/94
-  (`docs/progress/Wave134-UpstreamRegression.md`).
+  stdout, and all 84 assemblies are byte-identical to `ccomp -S`;
+- upstream CompCert-small-tests regression 94/94 and interpreter-mode
+  regression 45/45; 84/84 debug cases; 168 canonical exports with 12 real Coq
+  checks; installation, ABI, performance and receipt integrity.
 
-The validated **engineering candidate** is commit `7b3f15a` (2026-10-08): all
-11 fail-closed gates of `tools/validate-release.sh` pass in one clean-commit
-run — the 2,233-job build, the proof-boundary gate, the 84-program corpus,
-168 canonical exports with 12 real Coq checks, all 28 regression suites, 84/84
-debug cases, installation, ABI, performance and receipt integrity; receipt at
-`~/.local/share/lcc/receipts/wave134-7b3f15a-engineering`
-(`docs/progress/Wave134-Integration.md`, `docs/production-readiness.md`).
+Measured outside the validator at the same commit (`docs/STATE.md` §3): the
+upstream benchmarks (test/c, raytracer, compression, spass) compile to
+assembly byte-identical to `ccomp` on 101/101 units, at about 3x `ccomp`'s
+compile time on spass; 542 of 542 judged Csmith programs (default profile)
+pass with byte-identical assembly.
+
 This is acceptance for the bounded x86-64 Linux scope: not an all-platform
-replacement, not a claim that the whole source-to-binary path is verified, and
+replacement (CompCert's ARM, AArch64, RISC-V, PowerPC and x86-32 targets are
+not ported), not a claim that the whole source-to-binary path is verified, and
 not a public-distribution authorization (CompCert's licence applies).
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
@@ -69,11 +71,6 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
-
-**In flight** (PROGRESS.md "Wave 2026-11-03 — IN FLIGHT"): `__stringlit_N`
-numbering fidelity, a Csmith differential campaign, upstream benchmarks and
-performance vs `ccomp`, the interpreter-mode upstream regression, and this
-documentation.
 
 ## What is where
 

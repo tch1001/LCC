@@ -1,6 +1,15 @@
 # LCC Porting Progress & Handover
 
-## Current state (2026-11-03) — read `docs/STATE.md` first
+## Current state (2026-12-05) — read `docs/STATE.md` first
+
+Accepted engineering candidate: `d089794` on branch `wave-2026-12-05`
+(2026-12-05, 11/11 gates, 29/29 suites), receipt
+`~/.local/share/lcc/receipts/wave1205-d089794-engineering`. It supersedes
+`7b3f15a`. Nothing is in flight. Details: "Wave 2026-12-05" at the end of this
+file and `docs/STATE.md` section 3. The 2026-11-03 text below is kept as
+history.
+
+## State on 2026-11-03 (historical)
 
 `docs/STATE.md` is the one-page map (trust boundary, build/run/test, the
 verification protocol, repository map, known gaps, timeline). This file is the
@@ -2385,7 +2394,7 @@ globals. The adapter deliberately remains separate from the concurrently
 owned executable pipeline. Warning-as-error elaboration and the 158-job
 focused build pass.
 
-### Wave 2026-11-03 — IN FLIGHT (OC-1 wave session; please do not edit these files)
+### Wave 2026-11-03 — stopped unfinished on 2026-11-03, completed as Wave 2026-12-05 below
 Baseline re-verified today: build green (1,888 jobs), top-level theorems at
 [propext, Classical.choice, Quot.sound], exe builds, tests/run.sh 84/84 run
 matches, 46 byte-identical / 38 string-label-only differences.
@@ -2400,3 +2409,36 @@ matches, 46 byte-identical / 38 string-label-only differences.
 4. Interpreter-mode upstream regression — owns `LCC/Driver/Interp.lean`,
    `tests/interpreter-regression.sh`.
 5. Docs consolidation — owns `docs/STATE.md`, `README.md`, the top of this file.
+
+### Wave 2026-12-05 — complete (branch `wave-2026-12-05`, local, not merged or pushed)
+Resumed the four unfinished 2026-11-03 tasks with two GPT-6 Astra workers
+(through `codex exec`) and two Claude Fable 5.2 workers, one task each, same
+working tree, file ownership as in the 2026-11-03 map. Receipts:
+`docs/progress/Wave1205-{StringLiterals,Interpreter,Csmith,Benchmarks}.md`.
+1. String-literal numbering (Astra; `451dcb6`, `2bdfdd9`): OCaml `Hashtbl`
+   order and literal discovery order reproduced; corpus 84/84 byte-identical
+   to `ccomp`; `tests/assembly-review.sh` now requires exact matches.
+2. Interpreter-mode upstream regression (Astra; `42e558e`, `772e0af`, and the
+   orchestrator's `f7886e8`): new `tests/interpreter-regression.sh`, 45/45;
+   `-interp -quiet` now prints upstream's fatal diagnostics, and
+   `tests/interpreter-cli.sh` expects them.
+3. Csmith (Fable; `ca4aedf`, `29e96f6`, notes `7622a40` `33da61a` `41cfa24`):
+   the nine 2026-11-03 failures were four wrong rejections from fixed
+   recursion fuel in the Cparser glue (now size-derived budgets) and compile
+   timeouts in CSE. No miscompilation, crash or wrong rejection found.
+4. Benchmarks and performance (Fable; `705af95`, `4a6d699`, `d4dd475`, notes
+   through `d089794`): 101/101 upstream benchmark units byte-identical to
+   `ccomp`; `Kildall.BBlockSolver.fixpointShared` with a `@[csimp]` lemma
+   stops the per-query rebuild of the predecessor map (additive, no existing
+   statement or proof changed): spass 8.1x to 3.0x of `ccomp`, and the Csmith
+   compile timeouts disappear.
+Orchestrator checks at `d089794`: Csmith seeds 1-16, 1001-1300, 2001-2300 give
+542/542 judged programs passing and byte-identical; full
+`tools/validate-release.sh` passes 11/11 gates with 29/29 suites, receipt
+verified independently (`.verification.txt`).
+Open items: parser `itemsMap` start-up cost (0.19 s per process, needs a
+certificate rebuild); `check-proof-boundary.sh` depends on a PCRE2 ripgrep;
+Csmith and benchmark scripts are not run by the validator; Csmith leaves
+`platform.info` in its working directory; `-random`/`-all` interpreter modes
+and non-default Csmith/optimisation profiles are untested; other CompCert
+targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.

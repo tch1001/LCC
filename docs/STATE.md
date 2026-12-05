@@ -1,4 +1,13 @@
-# LCC — current state (2026-11-03)
+# LCC — current state (2026-12-05)
+
+**Update 2026-12-05.** The wave listed as in flight on 2026-11-03 is complete
+on branch `wave-2026-12-05` and commit `d089794` is the accepted engineering
+candidate (11/11 gates, 29/29 suites; receipt
+`~/.local/share/lcc/receipts/wave1205-d089794-engineering`, with sibling
+`.exit-status.txt` and `.verification.txt`). Sections 3, 9 and 11 below are
+updated; the other sections are as written on 2026-11-03 and where they quote
+2026-11-03 counts (84-program corpus classification, 28 suites), section 3
+supersedes them. Per-task receipts: `docs/progress/Wave1205-*.md`.
 
 Read this page first. `PROGRESS.md` is the chronological handover log (waves,
 checkpoints, in-flight ownership); `docs/progress/*.md` are per-task receipts;
@@ -94,21 +103,25 @@ not proofs; bounded `PrimIter` allows one step more than upstream at its
 nominal `10^12` limit (Finding 3). Debug-metadata correctness and compiler
 termination are not consequences of semantic preservation.
 
-## 3. Verified facts, 2026-11-03
+## 3. Verified facts, 2026-12-05
+
+All rows are from the `d089794` receipt (`tools/validate-release.sh`,
+engineering mode, completed `2026-12-05T14:25:36Z`) unless another source is
+named.
 
 | Fact | Evidence |
 |---|---|
-| Full `lake build` green, 1,888 jobs | PROGRESS.md "Wave 2026-11-03 — IN FLIGHT" |
-| `lake build lcc` green; `lcc` and `clightgen` build | same |
-| Five principal theorems and the parser theorems at `[propext, Classical.choice, Quot.sound]` | same; `tests/ProofBoundary.lean` |
-| `bash tests/run.sh`: 84/84 run matches (exit status + stdout vs `ccomp`), 46 byte-identical `.s`, 38 differing only in `__stringlit_N` numbering | same; classification rules in the `tests/run.sh` header |
-| Escape scan `sorry\|^axiom\|native_decide\|bv_decide` over `LCC/`, `LCCMain.lean`, `ClightgenMain.lean`: 76 hits, all comment lines (73 doc comments in generated `Parser_v_*.lean` saying `native_decide` is banned, 3 other comments) | measured for this page with `grep -rnE` |
-| Upstream regression 94/94 (44 `TESTS`, 25 `TESTS_COMP`, 1 `TESTS_DIFF`, 24 `EXTRAS`; only upstream `FAILURES` member `funct1` excluded) at the 180 s limit | docs/progress/Wave134-UpstreamRegression.md "Cursor snapshot rerun" |
-| Accepted engineering candidate `7b3f15a5c94d213274b18f6a2fb82dd273d2074b`: 11/11 gates, 28/28 regression suites, 2,233-job build, 10,160 verified artifact hashes, completed `2026-10-08T03:08:09Z` | docs/progress/Wave134-Integration.md; docs/production-readiness.md |
+| Accepted engineering candidate `d089794a25001da302400948a22971548169184b`: 11/11 gates, 29/29 regression suites discovered and completed, 13,151 verified artifact hashes | receipt `gates.tsv`, `metadata/regression-{inventory,completed}.txt`, `artifacts.sha256`; `.verification.txt` |
+| Five principal theorems at `[propext, Classical.choice, Quot.sound]`, 157-module proof closure | receipt `metadata/axioms.txt` |
+| `bash tests/run.sh`: 84/84 run matches and 84/84 `.s` byte-identical to `ccomp` (the 38 `__stringlit_N` differences are gone) | receipt corpus gate; docs/progress/Wave1205-StringLiterals.md |
+| Upstream regression 94/94; interpreter-mode upstream regression 45/45 (`tests/interpreter-regression.sh`, new) | receipt smoke logs; docs/progress/Wave1205-Interpreter.md |
+| Upstream benchmarks (test/c, raytracer, compression, spass): 29/29 programs, 101/101 units, every run matches `ccomp`, 101/101 `.s` byte-identical; compile time 3.0x `ccomp` on spass, worst unit 5.9x among units where `ccomp` needs at least 0.1 s | docs/progress/Wave1205-Benchmarks.md section 9 (run outside the validator) |
+| Csmith 2.3.0, default profile, flags `-fstruct-passing -fpacked-structs`: seeds 1-16, 1001-1300 and 2001-2300 at `d089794` give 542 judged, 542 pass, 542 `.s` byte-identical to `ccomp`, 74 excluded (program does not finish under gcc within 10 s) | orchestrator run 2026-12-05, outside the validator and not committed; method and earlier committed tables in docs/progress/Wave1205-Csmith.md |
+| Full `lake build` green, 1,889 jobs | docs/progress/Wave1205-Benchmarks.md section 9 |
 
-At the time of writing the commits after `7b3f15a` (`71c9b6e`, `d845cf7`) are
-documentation-only, so the candidate's identity is unchanged; a changed
-candidate must repeat the whole validator (docs/production-readiness.md).
+The Csmith and benchmark scripts live in subdirectories of `tests/`, so the
+validator's discovery of top-level `tests/*.sh` does not run them. Any commit
+after `d089794` that changes more than documentation needs a fresh receipt.
 
 ## 4. How to build
 
@@ -317,7 +330,7 @@ Wave134-ReadinessAudit.md Finding 1).
 | `LCC/Driver/` (23) | verified Compiler, Complements, CompilerTrace, Compopts; glue Clflags, Driver, CommonOptions, Configuration, Frontend, Assembler, Linker, Driveraux, DebugInit, Interp, InterpRuntime, Pipeline, PipelineTest, FrontendHook, CompilerProfile, Timing, Version | Compiler.md, Complements.md, CompilerTrace.md, Driver.md, Pipeline.md, Frontend-e2e.md, Interp.md, Wave134-DriverOptions.md |
 | `LCC/Debug/` (11) | debug collection, DWARF types/generation/printing, adapters, DebugToAsm, Runtime | Debug*.md, Dwarf*.md, Wave134-Debug.md |
 | `LCC/Export/` (10) | `export/`: the `*defs` helpers, Coq-source serializers, Clightnorm, ExportDriver, Runtime | Export.md, ExportDriver.md, Clightgen-runtime.md, Wave134-Export.md |
-| `tests/` | the scripts of §6, `tests/c/` (84 programs), `tests/csmith/` (in flight) | Wave134-Harness.md, Wave134-Corpus.md |
+| `tests/` | the scripts of §6, `tests/c/` (84 programs), `tests/csmith/`, `tests/benchmarks/` | Wave134-Harness.md, Wave134-Corpus.md |
 | `tools/` | `build.sh`, `check-proof-boundary.sh`, `validate-release.sh`, `install.sh`, `package.sh`, `translate_parser.py` | Wave134-ReleaseGates.md, Wave134-Packaging.md |
 | `docs/` | this page, `production-readiness.md`, `flocq-strategy.md`, `progress/` (224 notes), `experiments/` | |
 | `.github/workflows/` | `lean_action_ci.yml` ("Build and baseline checks"), `release-gates.yml` ("Candidate acceptance gates", manual, dedicated runner) | docs/production-readiness.md |
@@ -341,10 +354,13 @@ blockers" — the blocker ledger itself is empty):
   acceptance qualifies the recorded host/toolchain only.
 - Debug acceptance: successful `-g` on the corpus, structurally valid DWARF,
   selected GDB behaviour — not GCC debug parity.
-- Performance evidence is three programs under provisional criteria
-  (`01_return42`/`44_sorts`/`48_vm`: 0.18/0.26/0.36 s, at most 20× upstream)
-  plus the parser-scaling fixture; no broader benchmark history yet
-  (docs/production-readiness.md "Acceptance matrix"; in flight, §11).
+- Performance: the validator's gate is still three programs under the
+  provisional at-most-20x criterion (1.70x/2.40x/2.70x at `d089794`). The
+  upstream benchmarks give 3.0x on spass after the 2026-12-05 Kildall
+  predecessor-map fix (`d4dd475`). Every `lcc` process pays about 0.19 s of
+  start-up for the parser `itemsMap` table (`LCC/Cparser/Parser_auto.lean`),
+  so very small files still show 10-23x; removing it needs a certificate
+  rebuild (docs/progress/Wave1205-Benchmarks.md).
 - Licence: CompCert is INRIA non-commercial / AbsInt commercial; no
   public-distribution authorization exists (README; the `--distribution`
   validator mode).
@@ -356,13 +372,17 @@ too); `-dump-mnemonics` must be wired in `LCCMain` before any build number
 enables it; the x86-64 compatibility no-ops (`-fsmall-data`,
 `-falign-branch-targets`, `-ffpu`/`-fsse`) are documented in `-help`.
 
-Fidelity: 38 of 84 corpus assemblies differ from `ccomp` only in
-`__stringlit_N` numbering, because `C2C.globals_for_strings` folds an OCaml
-`Hashtbl` whose order depends on OCaml's hash function
-(docs/progress/Frontend-e2e.md §5(c); counts from PROGRESS.md 2026-11-03) —
-in flight. `-dparse`/`-dc` dumps match in content but not in `Format`
+Fidelity: corpus, benchmark and Csmith assemblies are byte-identical to
+`ccomp` (§3). `-dparse`/`-dc` dumps match in content but not in `Format`
 line-wrapping (Frontend-e2e.md §5(f)). Interpreter: the CAP-6 explicit limits;
-no upstream interpreter-mode regression has been run yet (in flight, §11).
+only default single-path mode is compared with upstream, not `-random`/`-all`.
+Csmith coverage is the default generator profile and default optimisation
+flags only. `Ceval` and a few type walkers keep fixed recursion depths (256),
+untested beyond what Csmith generates (docs/progress/Wave1205-Csmith.md).
+`tools/check-proof-boundary.sh` needs a ripgrep built with PCRE2; the system
+`/usr/bin/rg` 13.0.0 is not, and the 2026-12-05 receipt used one put first on
+`PATH`. Running Csmith from the repository root leaves an untracked
+`platform.info`, which makes the tree dirty for the validator.
 
 Verification limits: see §2; the source scan covers the canonical closure only,
 not dependencies or toolchain overrides (docs/production-readiness.md item 6).
@@ -383,16 +403,10 @@ not dependencies or toolchain overrides (docs/production-readiness.md item 6).
 | 2026-10-08 | Wave 134 (19 workers): allocator fix (`48_vm` 0.58 s), lexer/parser scaling, 84/84 corpus, 94/94 upstream, candidate `7b3f15a` passes all 11 gates | PROGRESS.md "Wave 134"; Wave134-Integration.md |
 | 2026-11-03 | Baseline re-verified (1,888 jobs, standard axioms, 84/84); new wave in flight | PROGRESS.md "Wave 2026-11-03" |
 
-## 11. In flight (2026-11-03)
+## 11. In flight
 
-PROGRESS.md "Wave 2026-11-03 — IN FLIGHT" lists five owners; do not edit
-their files: (1) string-literal numbering fidelity (`LCC/Cfrontend/C2C.lean`,
-new `LCC/Lib/OCamlHashtbl.lean`); (2) the Csmith differential campaign
-(`LCC/Cparser/*` glue, `LCC/X86/{Asmexpand,TargetPrinter}.lean`,
-`LCC/Backend/PrintAsm*.lean`, `tests/csmith/`); (3) upstream benchmarks and
-performance vs `ccomp` (`tests/benchmarks/`,
-`LCC/Backend/{XTL,Splitting,IRC,Regalloc}.lean`,
-`LCC/Driver/{Pipeline,Timing}.lean`); (4) the interpreter-mode upstream
-regression (`LCC/Driver/Interp.lean`, `tests/interpreter-regression.sh`);
-(5) this documentation (`docs/STATE.md`, `README.md`, the top of
-`PROGRESS.md`).
+Nothing is in flight as of 2026-12-05. The 2026-11-03 wave (string-literal
+numbering, Csmith campaign, upstream benchmarks, interpreter-mode regression,
+documentation) was finished on branch `wave-2026-12-05`; see PROGRESS.md
+"Wave 2026-12-05". The branch is local and has not been merged into `master`
+or pushed.
