@@ -143,10 +143,20 @@ def bot : t := PTree.empty _
 /-- Bindings in `Map.Make(P)` order, i.e. increasing numeric register order.
     A `PTree`'s structural traversal order is different for sparse keys. -/
 def elements (m : t) : List (Pos × LR) :=
-  List.mergeSort (PTree.elements m)
-    (fun a b => decide (a.1.toNat ≤ b.1.toNat))
+  -- Keys are converted to `Nat` once per binding rather than twice per
+  -- comparison.  They are distinct, so the sorted list is the same.
+  let keyed := (PTree.elements m).map fun (kl : Pos × LR) => (kl.1.toNat, kl)
+  (keyed.mergeSort fun a b => decide (a.1 ≤ b.1)).map Prod.snd
 
-/-- `LRMap.beq` (`RMap.equal same_range`). -/
+/-- `LRMap.beq` (`RMap.equal same_range`).
+
+    The two maps are walked in `PTree.elements` order, which like the
+    numeric order of `Map.Make(P)` is a function of the key set alone, so
+    the result — equal key sets and pairwise `same_range` — is that of the
+    sorted walk without sorting both maps at every propagation step.  The
+    only effect of `same_range` is path compression inside `repr`, which
+    changes no representative and hence nothing that `unify`, `reg_for` or a
+    later `same_range` can observe. -/
 def beq (m1 m2 : t) : SplitM Bool := do
   let rec go : List (Pos × LR) → List (Pos × LR) → SplitM Bool
     | [], [] => return true
@@ -155,7 +165,7 @@ def beq (m1 m2 : t) : SplitM Bool := do
         if !(← same_range l1 l2) then return false
         go r1 r2
     | _, _ => return false
-  go (elements m1) (elements m2)
+  go (PTree.elements m1) (PTree.elements m2)
 
 /-- `LRMap.lub_opt_range`: unify when both present, prefer the left. -/
 def lub_opt_range (olr1 olr2 : Option LR) : SplitM (Option LR) := do
@@ -172,13 +182,23 @@ def lub_opt_range (olr1 olr2 : Option LR) : SplitM (Option LR) := do
     `lub_opt_range` callbacks in descending key order.  Bindings present
     only on the left have no effects, so traversing the numerically ordered
     right-map bindings in reverse reproduces all observable unifications. -/
-def lub (m1 m2 : t) : SplitM t :=
-  (elements m2).reverse.foldlM
+def lub_desc (m1 : t) (desc : List (Pos × LR)) : SplitM t :=
+  desc.foldlM
     (fun acc (kl : Pos × LR) => do
-      match ← lub_opt_range (PTree.get kl.1 acc) (some kl.2) with
-      | some lr => return PTree.set kl.1 lr acc
+      let old := PTree.get kl.1 acc
+      match ← lub_opt_range old (some kl.2) with
+      | some lr =>
+          -- `lub_opt_range` keeps the left range when there is one, and
+          -- storing it again would only copy the path to an unchanged leaf.
+          if old.isSome then return acc else return PTree.set kl.1 lr acc
       | none => return acc)
     m1
+
+/-- `lub m1 m2`, with the bindings of `m2` already in descending key order
+    (`lub_desc`): the solver joins one `out` map into several predecessors
+    and sorts it once. -/
+def lub (m1 m2 : t) : SplitM t :=
+  lub_desc m1 (elements m2).reverse
 
 end LRMap
 
@@ -240,19 +260,25 @@ def abstr_value (n : Pos) (s : State) : LRMap.t :=
   (PTree.get n s.aval).getD LRMap.bot
 
 /-- `Kildall.Dataflow_Solver.propagate_succ`. -/
-def propagate_succ (s : State) (out : LRMap.t) (n : Pos) : SplitM State := do
+def propagate_succ (s : State) (out : LRMap.t)
+    (outDesc : Thunk (List (Pos × LR))) (n : Pos) : SplitM State := do
   match PTree.get n s.aval with
   | none =>
       return { aval := PTree.set n out s.aval, worklist := NodeSet.add n s.worklist }
   | some oldl =>
-      let l ← LRMap.lub oldl out
+      let l ← LRMap.lub_desc oldl outDesc.get
       if ← LRMap.beq oldl l then return s
       else return { aval := PTree.set n l s.aval, worklist := NodeSet.add n s.worklist }
 
-/-- `Kildall.Dataflow_Solver.propagate_succ_list`. -/
-def propagate_succ_list (s : State) (out : LRMap.t) : List Pos → SplitM State
-  | [] => return s
-  | n :: rem => do propagate_succ_list (← propagate_succ s out n) out rem
+/-- `Kildall.Dataflow_Solver.propagate_succ_list`.  `outDesc` is `out` in the
+    descending key order that `LRMap.lub` traverses; it is sorted at most
+    once for all the nodes of the list, and not at all when every one of
+    them is visited for the first time. -/
+def propagate_succ_list (s : State) (out : LRMap.t) (l : List Pos) :
+    SplitM State :=
+  let outDesc : Thunk (List (Pos × LR)) :=
+    Thunk.mk fun _ => (LRMap.elements out).reverse
+  l.foldlM (fun s n => propagate_succ s out outDesc n) s
 
 /-- `Kildall.Dataflow_Solver.step` on the reversed graph. -/
 def step (preds : PTree.t (List Pos)) (transf : Pos → LRMap.t → SplitM LRMap.t)

@@ -439,11 +439,16 @@ def transform_basic_blocks [Inhabited (m (PTree.t block))]
     (transf : node → block → σ → m (block × σ)) (top : σ)
     (f : xfunction) : m xfunction := do
   let bbmap := basic_blocks_map f
+  let blocks := PTree.elements f.fn_code
+  -- The termination bound of `transform_block`, computed once for the whole
+  -- function: enumerating the code again at every extended-basic-block head
+  -- made this pass quadratic in the number of blocks.
+  let fuel := blocks.length + 1
   -- Iterate over all extended basic block heads
-  let newcode ← (PTree.elements f.fn_code).foldlM
+  let newcode ← blocks.foldlM
     (fun newcode (pcbb : node × block) =>
       if PMap.get pcbb.1 bbmap ≥ 2
-      then transform_block f bbmap transf top newcode pcbb.1 pcbb.2
+      then transform_block_fuel fuel f bbmap transf top newcode pcbb.1 pcbb.2
       else pure newcode)
     (PTree.empty block)
   return { f with fn_code := newcode }
