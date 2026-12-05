@@ -49,6 +49,7 @@
 -/
 import Std.Data.HashMap
 import Std.Data.HashSet
+import LCC.Lib.OCamlHashtbl
 import LCC.Cparser.C
 import LCC.Cparser.Cutil
 import LCC.Cparser.Env
@@ -148,6 +149,11 @@ structure State : Type where
   stringTable : Std.HashMap String Ident := {}
   /-- `C2C.wstringTable`. -/
   wstringTable : Std.HashMap (List Int × C.ikind) Ident := {}
+  /-- OCaml `Hashtbl.clear` retains the bucket arrays across conversions.
+      The lookup caches above keep their public export-replay interface;
+      `globals_for_strings` reconstructs their ordered tables. -/
+  stringTableBuckets : Nat := 64
+  wstringTableBuckets : Nat := 64
   /-- The section tables of `Sections.ml` (`#pragma section` /
       `#pragma use_section` update them, `for_variable` & co. read them). -/
   sections : Sections.State := Sections.initialize
@@ -1051,15 +1057,49 @@ def global_for_wide_string (s : List Int) (ik : C.ikind) (id : Ident) :
   pure (id, .Gvar { gvar_info := typeWideStringLiteral s ik, gvar_init := init,
                     gvar_readonly := true, gvar_volatile := false })
 
-/-- `C2C.globals_for_strings`: prepend the globals for all string literals
-    seen so far.  (`Hashtbl.fold` order is unspecified in OCaml; here it is
-    the `Std.HashMap.fold` order.) -/
+/-- The key of upstream `wstringTable` is `int64 list * C.ikind`.
+    `ikind` is an immediate constructor, in the order of `cparser/C.mli`;
+    each list element is a boxed OCaml `int64`, not an immediate integer. -/
+private instance : OCamlHashable (List Int × C.ikind) where
+  toOCamlValue := fun (s, ik) => .block 0 [OCamlValue.ofList (s.map .int64),
+    .int (match ik with
+      | .IBool => 0 | .IChar => 1 | .ISChar => 2 | .IUChar => 3
+      | .IInt => 4 | .IUInt => 5 | .IShort => 6 | .IUShort => 7
+      | .ILong => 8 | .IULong => 9 | .ILongLong => 10 | .IULongLong => 11)]
+
+/-- Reconstruct the upstream table from the lookup cache.  Each new literal
+    gets a strictly increasing `__stringlit_N` name before insertion, so
+    sorting by that suffix recovers insertion order, including collisions
+    with source identifiers and canonical-export replay (whose numeric atom
+    identifiers have changed).  Keeping lookup caches separate avoids making
+    export clients depend on the OCaml table representation. -/
+private def orderedStringTable {α : Type} [OCamlHashable α]
+    (buckets : Nat) (bindings : List (α × Ident)) : C2CM (OCamlHashtbl α Ident) := do
+  let atoms := (← get).atoms
+  let numbered ← bindings.mapM fun (s, id) => do
+    let name := Atoms.extern_atom atoms id
+    let some n := (name.drop "__stringlit_".length).toNat?
+      | fatal_error "internal error: invalid cached string-literal name"
+    unless name.startsWith "__stringlit_" do
+      fatal_error "internal error: invalid cached string-literal name"
+    pure (n, (s, id))
+  let bindings := (numbered.mergeSort (fun a b => a.1 ≤ b.1)).map (·.2)
+  pure (OCamlHashtbl.ofList buckets bindings)
+
+/-- `C2C.globals_for_strings`: fold OCaml's buckets in ascending order,
+    newest cell first, prepending each definition as in `C2C.ml`. -/
 def globals_for_strings (globs : List (Ident × Globdef Csyntax.fundef Ctypes.type)) :
     C2CM (List (Ident × Globdef Csyntax.fundef Ctypes.type)) := do
   let st ← get
-  let globs1 ← st.wstringTable.foldM (init := globs) fun l (s, ik) id => do
+  let wstrings ← orderedStringTable st.wstringTableBuckets st.wstringTable.toList
+  let strings ← orderedStringTable st.stringTableBuckets st.stringTable.toList
+  modify fun st =>
+    { st with
+      stringTableBuckets := strings.bucketCount
+      wstringTableBuckets := wstrings.bucketCount }
+  let globs1 ← wstrings.foldM (init := globs) fun l (s, ik) id => do
     pure ((← global_for_wide_string s ik id) :: l)
-  let globs2 := st.stringTable.fold (init := globs1) fun l s id =>
+  let globs2 := strings.fold (init := globs1) fun l s id =>
     global_for_string s id :: l
   pure globs2
 
