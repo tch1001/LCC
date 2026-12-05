@@ -1293,6 +1293,26 @@ def fixpoint (code : PTree.t A) (successors : A → List Pos)
     { aval := PMap.init L.top
       worklist := basic_block_list code bb }
 
+/-- Executable form of `fixpoint` (performance only).  `bbmap` is a function
+    type, so `basic_block_map code successors entrypoint` compiles to a
+    partial application that rebuilds `make_predecessors code successors` at
+    every `bb pc` query, where OCaml evaluates it once when the closure is
+    built.  Here the predecessor map is bound once and shared.  The `csimp`
+    lemma below makes compiled code use this definition; `fixpoint` itself and
+    everything proved about it are unchanged. -/
+def fixpointShared (code : PTree.t A) (successors : A → List Pos)
+    (transf : Pos → α → α) (entrypoint : Pos) : Option (result α) :=
+  let preds := make_predecessors code successors
+  let bb : bbmap := is_basic_block_head preds entrypoint
+  PrimIter.iterate (step code successors transf bb)
+    { aval := PMap.init L.top
+      worklist := basic_block_list code bb }
+
+@[csimp] theorem fixpoint_eq_fixpointShared :
+    @fixpoint = @fixpointShared := by
+  funext A α L code successors transf entrypoint
+  rfl
+
 /-! ### Predecessors and basic-block heads -/
 
 /-- `Kildall.BBlock_solver.predecessors`. -/
