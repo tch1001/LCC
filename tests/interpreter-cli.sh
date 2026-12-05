@@ -215,7 +215,8 @@ reject_diagnostic 'undefined behavior|stuck'
 run_lcc stuck -interp -quiet -interp-fuel 10000 -interp-string-limit 256 \
   "$work/stuck.c"
 expect_status 126
-expect_stdout ''
+# As upstream `ccomp -interp -quiet`: fatal diagnostics are not trace output.
+expect_stdout $'Stuck state: in function main, expression 1 / 0\nStuck subexpression: 1 / 0\nERROR: Undefined behavior\n'
 
 run_lcc stuck-diagnostic -interp -interp-fuel 10000 -interp-string-limit 256 \
   "$work/stuck.c"
