@@ -68,7 +68,7 @@ private def invariantLvalueFuel : Nat → exp → Bool
   | _, _ => false
 
 def invariant_lvalue (env : Env.t) (e : exp) : Bool :=
-  invariantLvalueFuel 256 e
+  invariantLvalueFuel (exp_budget e) e
 
 def bind_lvalue (env : Env.t) (e : exp) (fn : exp → TempM exp) : TempM exp := do
   if invariant_lvalue env e then
@@ -203,7 +203,7 @@ private def stmtFuel : Nat → (location → Env.t → context → exp → TempM
 def stmt (expr : location → Env.t → context → exp → TempM exp)
     (declTransform : Env.t → decl → TempM decl)
     (env : Env.t) (s : LCC.C.stmt) : TempM LCC.C.stmt :=
-  stmtFuel 10000 expr declTransform env s
+  stmtFuel (stmt_budget s) expr declTransform env s
 
 def stmt_identity (expr : location → Env.t → context → exp → TempM exp)
     (env : Env.t) (s : LCC.C.stmt) : TempM LCC.C.stmt :=

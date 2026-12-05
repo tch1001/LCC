@@ -75,7 +75,7 @@ private def foldOverStmtLocFuel : Nat →
 
 def fold_over_stmt_loc (expr : α → location → exp → α)
     (decl : α → location → decl → α) (a : α) (s : stmt) : α :=
-  foldOverStmtLocFuel 10000 expr decl a s
+  foldOverStmtLocFuel (stmt_budget s) expr decl a s
 
 def fold_over_stmt (expr : α → exp → α)
     (decl : α → location → decl → α) (a : α) (s : stmt) : α :=
@@ -92,7 +92,7 @@ private def foldOverInitFuel : Nat → (α → exp → α) → α → init → �
       | .Init_union _ _ i => foldOverInitFuel fuel expr a i
 
 def fold_over_init (expr : α → exp → α) (a : α) (i : init) : α :=
-  foldOverInitFuel 10000 expr a i
+  foldOverInitFuel (init_budget i) expr a i
 
 def fold_over_decl (expr : α → exp → α) (a : α) (_loc : location) (d : decl) : α :=
   match d.init with
@@ -248,7 +248,7 @@ private def unknownAttrsDecl (registry : attribute_registry) (env : Env.t)
 
 private def unknownAttrsStmt (registry : attribute_registry) (env : Env.t)
     (s : stmt) : Diagnostics.Diag Unit :=
-  iterStmtM 10000
+  iterStmtM (stmt_budget s)
     (fun loc e => unknownAttrsTyp registry env loc e.etyp)
     (fun loc d => unknownAttrsDecl registry env loc d) s
 
@@ -330,10 +330,10 @@ mutual
 end
 
 def vars_used_expr (used : IdentSet) (e : exp) : IdentSet :=
-  varsUsedExprFuel 10000 used e
+  varsUsedExprFuel (exp_budget e) used e
 
 def vars_used_init (used : IdentSet) (i : init) : IdentSet :=
-  varsUsedInitFuel 10000 used i
+  varsUsedInitFuel (init_budget i) used i
 
 def vars_used_stmt (used : IdentSet) (s : stmt) : IdentSet :=
   fold_over_stmt vars_used_expr
@@ -348,7 +348,7 @@ private def unusedVariable (env : Env.t) (used : IdentSet) (loc : location)
     warning loc .Unused_variable s!"unused variable '{id.name}'"
 
 private def unusedVariablesStmt (env : Env.t) (used : IdentSet) (s : stmt) : Diagnostics.Diag Unit :=
-  iterStmtM 10000
+  iterStmtM (stmt_budget s)
     (fun _ _ => pure ())
     (fun loc d => unusedVariable env used loc d.id d.ty) s
 
@@ -401,10 +401,10 @@ mutual
 end
 
 def non_stack_locals_expr (vars : IdentSet) (e : exp) : IdentSet :=
-  nonStackLocalsExprFuel 10000 vars e
+  nonStackLocalsExprFuel (exp_budget e) vars e
 
 def non_stack_locals_init (vars : IdentSet) (i : init) : IdentSet :=
-  nonStackLocalsInitFuel 10000 vars i
+  nonStackLocalsInitFuel (init_budget i) vars i
 
 private def addVars (env : Env.t) (vars : IdentSet) (id : ident) (ty : typ) : IdentSet :=
   let volatile := (attributes_of_type env ty).any (fun a => a == .AVolatile)
@@ -479,7 +479,7 @@ private def safeExprFuel : Nat → IdentSet → Env.t → exp → Bool
       | .ECall _ _ => false
 
 private def safeExpr (vars : IdentSet) (env : Env.t) (e : exp) : Bool :=
-  safeExprFuel 10000 vars env e
+  safeExprFuel (exp_budget e) vars env e
 
 private def nonLinearCondExprFuel : Nat → Bool → IdentSet → Env.t → location →
     exp → Diagnostics.Diag Unit
@@ -512,13 +512,13 @@ private def nonLinearCondExprFuel : Nat → Bool → IdentSet → Env.t → loca
 
 private def nonLinearCondExpr (innerCond : Bool) (vars : IdentSet) (env : Env.t)
     (loc : location) (e : exp) : Diagnostics.Diag Unit :=
-  nonLinearCondExprFuel 10000 innerCond vars env loc e
+  nonLinearCondExprFuel (exp_budget e) innerCond vars env loc e
 
 private def nonLinearCondStmt (vars : IdentSet) (env : Env.t) (s : stmt) : Diagnostics.Diag Unit :=
-  iterStmtM 10000
+  iterStmtM (stmt_budget s)
     (fun loc e => nonLinearCondExpr false vars env loc e)
     (fun loc d => match d.init with
-      | some i => iterInitM 10000 (nonLinearCondExpr false vars env loc) i
+      | some i => iterInitM (init_budget i) (nonLinearCondExpr false vars env loc) i
       | none => pure ()) s
 
 def non_linear_conditional (p : program) (cfg : CheckConfig := {}) : Diagnostics.Diag Unit := do

@@ -290,7 +290,7 @@ private def translatesToExtendedLvalueFuel : Nat → exp → Bool
       | _ => false
 
 private def translatesToExtendedLvalue (e : exp) : Bool :=
-  translatesToExtendedLvalueFuel 256 e
+  translatesToExtendedLvalueFuel (exp_budget e) e
 
 mutual
 
@@ -519,17 +519,17 @@ mutual
 end
 
 private def transfExpr (cfg : Config) (env : Env.t) (ctx : context) (e : exp) : M exp :=
-  transfExprFuel 256 cfg env ctx e
+  transfExprFuel (exp_budget e) cfg env ctx e
 
 private def transfInit (cfg : Config) (env : Env.t) (i : init) : M init :=
-  transfInitFuel 256 cfg env i
+  transfInitFuel (init_budget i) cfg env i
 
 private def transfDecl (cfg : Config) (env : Env.t) (loc : location) (d : decl) : M decl :=
-  transfDeclFuel 256 cfg env loc d
+  transfDeclFuel (decl_budget d) cfg env loc d
 
 private def transfFunBody (cfg : Config) (env : Env.t) (body : stmt)
     (optRes : Option exp) : M stmt :=
-  transfStmtFuel 256 cfg env optRes body
+  transfStmtFuel (stmt_budget body) cfg env optRes body
 
 /-! ## Parameters and functions -/
 
@@ -562,7 +562,7 @@ private def transfFunParamsFuel : Nat → Config → Env.t → location →
 private def transfFundef (cfg : Config) (env : Env.t) (loc : location) (f : fundef) : M fundef := do
   resetTemps
   let ret ← transfType cfg env f.fd_ret
-  let (params, actions, subst) ← transfFunParamsFuel 256 cfg env f.fd_body.sloc f.fd_params
+  let (params, actions, subst) ← transfFunParamsFuel (budget_of_nodes f.fd_params.length) cfg env f.fd_body.sloc f.fd_params
   let locals ← f.fd_locals.mapM (fun d => transfDecl cfg env loc (subst_decl subst d))
   let (attr1, ret1, params1, body1) ← match classifyReturn cfg env f.fd_ret with
     | .scalar => pure (f.fd_attrib, ret, params,

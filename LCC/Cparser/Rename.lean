@@ -308,7 +308,7 @@ private def reserve_builtins (initial : Env.Initial) : rename_env :=
 
 def programWithInitial (initial : Env.Initial) (p : program) : program :=
   let env := reserve_public (reserve_builtins initial) p
-  (globdecls_fuel 512 env p).1
+  (globdecls_fuel (Cutil.program_budget p) env p).1
 
 def program (p : program) : program := programWithInitial {} p
 

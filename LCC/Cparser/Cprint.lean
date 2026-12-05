@@ -9,6 +9,7 @@
   rendered as ordinary spaces/newlines so callers get deterministic output.
 -/
 import LCC.Cparser.C
+import LCC.Cparser.Cutil
 
 namespace LCC.Cparser.Cprint
 
@@ -340,10 +341,10 @@ mutual
 end
 
 def printExp (cfg : Config) (prec : Nat) (e : exp) : String :=
-  printExpFuel 10000 cfg prec e
+  printExpFuel (Cutil.exp_budget e) cfg prec e
 
 def printInit (cfg : Config) (i : init) : String :=
-  printInitFuel 10000 cfg i
+  printInitFuel (Cutil.init_budget i) cfg i
 
 /-- Public expression printer at the outermost precedence. -/
 def print_expr (cfg : Config) (e : exp) : String := printExp cfg 0 e
@@ -485,20 +486,20 @@ def printStmtBlockFuel (fuel : Nat) (cfg : Config) (s : stmt) : String :=
   printStmtBlockAtFuel fuel cfg 0 s
 
 def printStmt (cfg : Config) (s : stmt) : String :=
-  printStmtFuel 10000 cfg s
+  printStmtFuel (Cutil.stmt_budget s) cfg s
 
 def printStmtBlock (cfg : Config) (s : stmt) : String :=
-  printStmtBlockFuel 10000 cfg s
+  printStmtBlockFuel (Cutil.stmt_budget s) cfg s
 
 def printOptExp (cfg : Config) (s : stmt) : String :=
-  printOptExpFuel 10000 cfg s
+  printOptExpFuel (Cutil.stmt_budget s) cfg s
 
 /-- Print a function definition. -/
 def fundef (cfg : Config) (f : fundef) : String :=
   let header := (if f.fd_inline then "inline " else "") ++ storageText f.fd_storage ++
     simple_decl cfg (f.fd_name, .TFun f.fd_ret (some f.fd_params) f.fd_vararg f.fd_attrib)
   let locals := f.fd_locals.map (fun d => indentation 2 ++ full_decl cfg d)
-  let body := printStmtBlockAtFuel 10000 cfg 2 f.fd_body
+  let body := printStmtBlockAtFuel (Cutil.stmt_budget f.fd_body) cfg 2 f.fd_body
   let contents := locals ++ if body.isEmpty then [] else [body]
   header ++ "\n{\n" ++ joinSep "\n" contents ++ "\n}"
 

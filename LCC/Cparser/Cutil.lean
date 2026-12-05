@@ -1080,6 +1080,139 @@ def formatloc (loc : location) : String :=
   if loc.1 == "" then ""
   else s!"{loc.1}:{loc.2}: "
 
+/-! ## Recursion budgets of the C-to-C passes
+
+    Lean needs a decreasing argument for the mutually recursive traversals of
+    the C AST, so the emulation passes (`PackedStructs`, `StructPassing`,
+    `Rename`, `Cleanup`, `Checks`, `Transform`, `Cprint`) thread a `Nat` fuel
+    through their recursion.  The budget must be an upper bound of the
+    recursion depth: when it reaches zero a traversal returns its input
+    unchanged (or a placeholder), silently leaving the rest of the function
+    untransformed.  A fixed budget is not such a bound: after `Unblock` a
+    function body is a right-nested chain of `Sseq` with one level per
+    statement, and the list traversals of `Rename` and `Cleanup` spend one
+    unit per element.  Csmith-generated functions with thousands of
+    statements exhausted the former seeds (256, 512, 10000): `StructPassing`
+    left `return` of a struct untransformed and replaced calls by `0`,
+    `Rename` left shadowed locals and `_res` temporaries with their
+    original names (which `C2C` then merged by name).
+
+    The measures below count the nodes a traversal can descend through; a
+    pass seeds its fuel with the matching `*_budget`, which allots eight
+    units per node (no traversal spends more than four on any node:
+    expression → call → argument list → assignment) plus a slack for the
+    nesting of types, which the node counts leave out. -/
+
+mutual
+
+  /-- Number of expression and initializer nodes of `e`. -/
+  def exp_nodes : exp → Nat
+    | ⟨desc, _⟩ =>
+        1 + match desc with
+          | .EConst _ | .ESizeof _ | .EAlignof _ | .EVar _ => 0
+          | .EUnop _ e => exp_nodes e
+          | .EBinop _ a b _ => exp_nodes a + exp_nodes b
+          | .EConditional c a b => exp_nodes c + exp_nodes a + exp_nodes b
+          | .ECast _ e => exp_nodes e
+          | .ECompound _ i => init_nodes i
+          | .ECall f args => exp_nodes f + exp_list_nodes args
+
+  def exp_list_nodes : List exp → Nat
+    | [] => 0
+    | e :: rest => exp_nodes e + exp_list_nodes rest
+
+  /-- Number of initializer and expression nodes of `i`. -/
+  def init_nodes : init → Nat
+    | .Init_single e => 1 + exp_nodes e
+    | .Init_array il => 1 + init_list_nodes il
+    | .Init_struct _ fl => 1 + field_init_list_nodes fl
+    | .Init_union _ _ i => 1 + init_nodes i
+
+  def init_list_nodes : List init → Nat
+    | [] => 0
+    | i :: rest => init_nodes i + init_list_nodes rest
+
+  def field_init_list_nodes : List (field × init) → Nat
+    | [] => 0
+    | (_, i) :: rest => 1 + init_nodes i + field_init_list_nodes rest
+
+end
+
+/-- Number of nodes of a declaration: the declaration and its initializer. -/
+def decl_nodes (d : decl) : Nat :=
+  1 + match d.init with
+    | none => 0
+    | some i => init_nodes i
+
+mutual
+
+  /-- Number of statement, declaration, initializer and expression nodes
+      of `s`. -/
+  def stmt_nodes : stmt → Nat
+    | ⟨desc, _⟩ =>
+        1 + match desc with
+          | .Sskip | .Sbreak | .Scontinue | .Sgoto _ | .Sreturn none => 0
+          | .Sdo e | .Sreturn (some e) => exp_nodes e
+          | .Sseq a b => stmt_nodes a + stmt_nodes b
+          | .Sif c a b => exp_nodes c + stmt_nodes a + stmt_nodes b
+          | .Swhile c body => exp_nodes c + stmt_nodes body
+          | .Sdowhile body c => stmt_nodes body + exp_nodes c
+          | .Sfor init c next body =>
+              stmt_nodes init + exp_nodes c + stmt_nodes next + stmt_nodes body
+          | .Sswitch e body => exp_nodes e + stmt_nodes body
+          | .Slabeled (.Scase e _) body => exp_nodes e + stmt_nodes body
+          | .Slabeled _ body => stmt_nodes body
+          | .Sblock sl => stmt_list_nodes sl
+          | .Sdecl d => decl_nodes d
+          | .Sasm _ _ outputs inputs _ =>
+              asm_operand_list_nodes outputs + asm_operand_list_nodes inputs
+
+  def stmt_list_nodes : List stmt → Nat
+    | [] => 0
+    | s :: rest => stmt_nodes s + stmt_list_nodes rest
+
+  def asm_operand_list_nodes : List asm_operand → Nat
+    | [] => 0
+    | op :: rest => 1 + exp_nodes op.2.2 + asm_operand_list_nodes rest
+
+end
+
+/-- Number of nodes of a function definition: parameters, locals and body. -/
+def fundef_nodes (f : fundef) : Nat :=
+  1 + f.fd_params.length + f.fd_locals.foldl (fun n d => n + decl_nodes d) 0 +
+    stmt_nodes f.fd_body
+
+/-- Number of nodes of an enumerator list: the items and their values. -/
+def enumerators_nodes (items : List enumerator) : Nat :=
+  items.foldl (fun n item => n + 1 + (item.2.2.map exp_nodes).getD 0) 0
+
+/-- Number of nodes of a global declaration. -/
+def globdecl_nodes (g : globdecl) : Nat :=
+  1 + match g.gdesc with
+    | .Gdecl d => decl_nodes d
+    | .Gfundef f => fundef_nodes f
+    | .Gcompositedecl _ _ _ => 0
+    | .Gcompositedef _ _ _ fields => fields.length
+    | .Gtypedef _ _ => 0
+    | .Genumdef _ _ items => enumerators_nodes items
+    | .Gpragma _ => 0
+
+/-- Number of nodes of a program. -/
+def program_nodes (p : program) : Nat :=
+  p.foldl (fun n g => n + globdecl_nodes g) 0
+
+/-- Fuel for a traversal of `n` nodes: eight units per node plus a slack for
+    the nesting of types (and the parameter lists of function types), which
+    the node counts leave out. -/
+def budget_of_nodes (n : Nat) : Nat := 8 * n + 1024
+
+def exp_budget (e : exp) : Nat := budget_of_nodes (exp_nodes e)
+def init_budget (i : init) : Nat := budget_of_nodes (init_nodes i)
+def decl_budget (d : decl) : Nat := budget_of_nodes (decl_nodes d)
+def stmt_budget (s : stmt) : Nat := budget_of_nodes (stmt_nodes s)
+def fundef_budget (f : fundef) : Nat := budget_of_nodes (fundef_nodes f)
+def program_budget (p : program) : Nat := budget_of_nodes (program_nodes p)
+
 /-! ## Pure substitution -/
 
 mutual
@@ -1112,8 +1245,8 @@ private def substInitFuel : Nat → IdentMap exp → init → init
 
 end
 
-def subst_expr (phi : IdentMap exp) (e : exp) : exp := substExprFuel 256 phi e
-def subst_init (phi : IdentMap exp) (i : init) : init := substInitFuel 256 phi i
+def subst_expr (phi : IdentMap exp) (e : exp) : exp := substExprFuel (exp_budget e) phi e
+def subst_init (phi : IdentMap exp) (i : init) : init := substInitFuel (init_budget i) phi i
 
 def subst_decl (phi : IdentMap exp) (d : decl) : decl :=
   match d with

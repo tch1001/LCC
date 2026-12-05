@@ -9,6 +9,7 @@
   saturation, and traversal behavior.
 -/
 import LCC.Cparser.C
+import LCC.Cparser.Cutil
 import LCC.Debug.DebugInformation
 
 namespace LCC.Cparser.Cleanup
@@ -175,10 +176,10 @@ private def addEnumFuel : Nat → List enumerator → IdSet → IdSet
       addEnumFuel fuel rest refs
 
 private def addDeclAt (d : decl) (refs : IdSet) : IdSet :=
-  addDeclFuel 10000 d refs
+  addDeclFuel (Cutil.decl_budget d) d refs
 
 private def addFundefAt (f : fundef) (refs : IdSet) : IdSet :=
-  addFundefFuel 10000 f refs
+  addFundefFuel (Cutil.fundef_budget f) f refs
 
 /-! ## Visibility and reachability saturation -/
 
@@ -213,11 +214,11 @@ private def addNeededOne (p : program) (refs : IdSet) : IdSet :=
         | .Gdecl d => if idMem d.id refs then addDeclAt d refs else refs
         | .Gfundef f => if idMem f.fd_name refs then addFundefAt f refs else refs
         | .Gcompositedef _ id _ fields =>
-            if idMem id refs then addFieldsFuel 10000 fields refs else refs
+            if idMem id refs then addFieldsFuel (Cutil.budget_of_nodes fields.length) fields refs else refs
         | .Gtypedef id t => if idMem id refs then addTypFuel 10000 t refs else refs
         | .Genumdef id _ items =>
             if idMem id refs || items.any (fun x => idMem x.1 refs) then
-              addEnumFuel 10000 items refs
+              addEnumFuel (Cutil.budget_of_nodes (Cutil.enumerators_nodes items)) items refs
             else refs
         | .Gcompositedecl _ _ _ | .Gpragma _ => refs
       addNeededOne rest refs

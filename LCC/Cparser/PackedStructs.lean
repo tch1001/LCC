@@ -282,7 +282,7 @@ end
 
 private def transfExpr (set : SwapSet) (cfg : Config) (loc : location)
     (env : Env.t) (ctx : context) (e : exp) : TempM exp :=
-  texpFuel 256 set cfg loc env ctx e
+  texpFuel (exp_budget e) set cfg loc env ctx e
 
 private def transfStmt (set : SwapSet) (cfg : Config) (env : Env.t) (s : stmt) : TempM stmt :=
   Transform.stmt (fun loc env ctx e => transfExpr set cfg loc env ctx e)
@@ -336,7 +336,7 @@ private def transfInitFuel : Nat → SwapSet → location → Env.t → Option t
 
 private def transfInit (set : SwapSet) (loc : location) (env : Env.t)
     (swap : Option typ) (i : init) : init :=
-  transfInitFuel 256 set loc env swap i
+  transfInitFuel (init_budget i) set loc env swap i
 
 private def transfDecl (set : SwapSet) (loc : location) (env : Env.t) (d : decl) : decl :=
   match d.init with
