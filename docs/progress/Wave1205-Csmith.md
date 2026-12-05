@@ -158,11 +158,25 @@ the Kildall patch; run completed 2026-12-05):
 
 So on all 300 programs the patched `lcc` emits exactly `ccomp`'s assembly.
 
-**(b) tree `lcc` (unpatched), 60 s limit:** see the table appended below when
-the run completes; a partial run (181 of 300 rows before the session was
-interrupted) had 129 PASS (all assembly-identical), 31 LCC-TIMEOUT,
-21 excluded, and no other class.
+**(b) tree `lcc` (unpatched, HEAD `4a6d699`, binary sha256 `37d9b033…`),
+60 s limit, `-j 12`** — receipt `tests/csmith/results/1001-1300.tsv`:
 
+| | count |
+|---|---|
+| requested | 300 |
+| judged | 264 |
+| PASS, assembly byte-identical to ccomp | 211 (79.9 % of judged) |
+| LCC-TIMEOUT (`lcc -S` > 60 s) | 53 |
+| any other failure class | 0 |
+| excluded, GCC-RUN-TIMEOUT | 36 |
+
+The script exits 1 on this run. All 53 timeouts pass under (a); the only
+failure class is the §4 compile-time defect. (The count of timeouts depends on
+machine load: twelve compiles ran concurrently next to other agents' builds.)
+
+Seeds 1..16 with the tree binary: 9 PASS, 7 LCC-TIMEOUT (2 3 7 9 10 11 15);
+with the patched binary rebuilt from HEAD `4a6d699`: 16/16 PASS, assembly
+identical.
 
 ## 6. The script fails closed
 
