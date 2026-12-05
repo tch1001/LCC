@@ -158,6 +158,12 @@ the Kildall patch; run completed 2026-12-05):
 
 So on all 300 programs the patched `lcc` emits exactly `ccomp`'s assembly.
 
+The run was repeated with the patched binary rebuilt from HEAD `4a6d699`
+(after the C2C, Interp and XTL/Splitting commits landed): again 264/264 PASS,
+all assembly-identical, 36 excluded; receipt
+`tests/csmith/results/1001-1300-kildall-patched.tsv`. The separate assembly
+check of the 36 excluded programs was done only with the first patched binary.
+
 **(b) tree `lcc` (unpatched, HEAD `4a6d699`, binary sha256 `37d9b033…`),
 60 s limit, `-j 12`** — receipt `tests/csmith/results/1001-1300.tsv`:
 
