@@ -294,3 +294,103 @@ unaffected.) On whole-compile time this is about 3 % while CSE dominates.
    (4.2) at the next planned certificate rebuild.
 3. After 1, re-profile: the allocator and the front end become the largest
    passes.
+
+## 8. Final run after the allocator edits (observed)
+
+Binary: `lake build lcc` at `4a6d699` plus the other tasks' commits up to `29e96f6` (sha256 `37d9b033…`), 2026-12-05 21:48 +08, load average about 10 to 14.
+
+### 8.1 test/c, raytracer, compression — `BENCH_REPEAT=3`
+
+Result line: `PASS: 28 programs built by both compilers with matching runs`. All 50 units' assembly is byte-identical to ccomp's.
+
+Compile times are user+system CPU seconds (minimum of 3); ratio uses a 0.01 s floor on ccomp.
+
+| suite | program | file | lines | ccomp s | ccomp RSS MB | lcc s | lcc RSS MB | lcc/ccomp | asm vs ccomp | status |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| c | fib | fib.c | 19 | 0.01 | 14 | 0.23 | 41 | 23.0 | identical | ok |
+| c | integr | integr.c | 32 | 0.01 | 15 | 0.23 | 40 | 23.0 | identical | ok |
+| c | qsort | qsort.c | 50 | 0.02 | 15 | 0.23 | 41 | 11.5 | identical | ok |
+| c | fft | fft.c | 193 | 0.05 | 17 | 0.37 | 44 | 7.4 | identical | ok |
+| c | fftsp | fftsp.c | 198 | 0.06 | 17 | 0.38 | 42 | 6.3 | identical | ok |
+| c | fftw | fftw.c | 91 | 0.03 | 16 | 0.25 | 40 | 8.3 | identical | ok |
+| c | sha1 | sha1.c | 236 | 0.02 | 16 | 0.27 | 41 | 13.5 | identical | ok |
+| c | sha3 | sha3.c | 223 | 0.06 | 18 | 0.41 | 43 | 6.8 | identical | ok |
+| c | aes | aes.c | 1446 | 0.10 | 21 | 0.63 | 46 | 6.3 | identical | ok |
+| c | almabench | almabench.c | 351 | 0.07 | 19 | 0.50 | 45 | 7.1 | identical | ok |
+| c | lists | lists.c | 81 | 0.01 | 16 | 0.23 | 41 | 23.0 | identical | ok |
+| c | binarytrees | binarytrees.c | 164 | 0.03 | 16 | 0.28 | 41 | 9.3 | identical | ok |
+| c | fannkuch | fannkuch.c | 154 | 0.02 | 16 | 0.26 | 41 | 13.0 | identical | ok |
+| c | knucleotide | knucleotide.c | 376 | 0.03 | 16 | 0.28 | 41 | 9.3 | identical | ok |
+| c | mandelbrot | mandelbrot.c | 92 | 0.02 | 15 | 0.24 | 41 | 12.0 | identical | ok |
+| c | nbody | nbody.c | 174 | 0.04 | 17 | 0.32 | 41 | 8.0 | identical | ok |
+| c | nsieve | nsieve.c | 63 | 0.02 | 15 | 0.24 | 41 | 12.0 | identical | ok |
+| c | nsievebits | nsievebits.c | 79 | 0.02 | 16 | 0.25 | 40 | 12.5 | identical | ok |
+| c | spectral | spectral.c | 81 | 0.02 | 17 | 0.29 | 41 | 14.5 | identical | ok |
+| c | vmach | vmach.c | 211 | 0.02 | 16 | 0.27 | 41 | 13.5 | identical | ok |
+| c | bisect | bisect.c | 377 | 0.04 | 17 | 0.33 | 43 | 8.2 | identical | ok |
+| c | chomp | chomp.c | 364 | 0.03 | 16 | 0.27 | 41 | 9.0 | identical | ok |
+| c | perlin | perlin.c | 77 | 0.05 | 18 | 0.34 | 41 | 6.8 | identical | ok |
+| c | siphash24 | siphash24.c | 256 | 0.03 | 17 | 0.31 | 43 | 10.3 | identical | ok |
+| raytracer | render | memory.c | 60 | 0.02 | 16 | 0.28 | 43 | 14.0 | identical | ok |
+| raytracer | render | gmllexer.c | 297 | 0.04 | 18 | 0.38 | 42 | 9.5 | identical | ok |
+| raytracer | render | gmlparser.c | 102 | 0.02 | 17 | 0.29 | 43 | 14.5 | identical | ok |
+| raytracer | render | eval.c | 682 | 0.13 | 21 | 1.05 | 48 | 8.1 | identical | ok |
+| raytracer | render | arrays.c | 30 | 0.02 | 16 | 0.29 | 42 | 14.5 | identical | ok |
+| raytracer | render | vector.c | 74 | 0.02 | 17 | 0.28 | 44 | 14.0 | identical | ok |
+| raytracer | render | matrix.c | 102 | 0.03 | 17 | 0.31 | 43 | 10.3 | identical | ok |
+| raytracer | render | object.c | 215 | 0.03 | 18 | 0.34 | 44 | 11.3 | identical | ok |
+| raytracer | render | intersect.c | 416 | 0.07 | 19 | 0.50 | 44 | 7.1 | identical | ok |
+| raytracer | render | surface.c | 148 | 0.03 | 17 | 0.33 | 43 | 11.0 | identical | ok |
+| raytracer | render | light.c | 124 | 0.05 | 18 | 0.37 | 43 | 7.4 | identical | ok |
+| raytracer | render | simplify.c | 177 | 0.04 | 18 | 0.36 | 43 | 9.0 | identical | ok |
+| raytracer | render | render.c | 128 | 0.04 | 17 | 0.37 | 43 | 9.2 | identical | ok |
+| raytracer | render | main.c | 13 | 0.02 | 16 | 0.28 | 43 | 14.0 | identical | ok |
+| compression | arcode | optlist.c | 228 | 0.02 | 15 | 0.25 | 41 | 12.5 | identical | ok |
+| compression | arcode | bitfile.c | 1043 | 0.02 | 17 | 0.28 | 41 | 14.0 | identical | ok |
+| compression | arcode | arcode.c | 926 | 0.04 | 17 | 0.30 | 43 | 7.5 | identical | ok |
+| compression | arcode | armain.c | 266 | 0.02 | 16 | 0.27 | 41 | 13.5 | identical | ok |
+| compression | lzw | lzwencode.c | 465 | 0.02 | 16 | 0.26 | 41 | 13.0 | identical | ok |
+| compression | lzw | lzwdecode.c | 306 | 0.02 | 16 | 0.25 | 41 | 12.5 | identical | ok |
+| compression | lzw | lzwmain.c | 260 | 0.02 | 16 | 0.27 | 41 | 13.5 | identical | ok |
+| compression | lzss | lzvars.c | 76 | 0.00 | 12 | 0.20 | 38 | 20.0 | identical | ok |
+| compression | lzss | lzhash.c | 358 | 0.02 | 15 | 0.24 | 41 | 12.0 | identical | ok |
+| compression | lzss | lzencode.c | 300 | 0.02 | 16 | 0.25 | 41 | 12.5 | identical | ok |
+| compression | lzss | lzdecode.c | 282 | 0.01 | 15 | 0.27 | 41 | 27.0 | identical | ok |
+| compression | lzss | lzssmain.c | 278 | 0.02 | 16 | 0.25 | 41 | 12.5 | identical | ok |
+
+| suite | program | run (ccomp vs lcc) | expected results | run CPU s, ccomp build | run CPU s, lcc build | note |
+|---|---|---|---|---:|---:|---|
+| c | fib | ok exit=0 | match | 0.04 | 0.04 |  |
+| c | integr | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | qsort | ok exit=0 | match | 0.07 | 0.07 |  |
+| c | fft | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | fftsp | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | fftw | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | sha1 | ok exit=0 | match | 0.04 | 0.03 |  |
+| c | sha3 | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | aes | ok exit=0 | match | 0.04 | 0.04 |  |
+| c | almabench | ok exit=0 | match | 0.16 | 0.16 |  |
+| c | lists | ok exit=0 | match | 0.03 | 0.03 |  |
+| c | binarytrees | ok exit=0 | match | 0.01 | 0.01 |  |
+| c | fannkuch | ok exit=0 | match | 0.12 | 0.12 |  |
+| c | knucleotide | ok exit=0 | match | 0.07 | 0.07 |  |
+| c | mandelbrot | ok exit=0 | match | 0.05 | 0.05 |  |
+| c | nbody | ok exit=0 | match | 0.09 | 0.08 |  |
+| c | nsieve | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | nsievebits | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | spectral | ok exit=0 | match | 0.11 | 0.11 |  |
+| c | vmach | ok exit=0 | match | 0.07 | 0.06 |  |
+| c | bisect | ok exit=0 | match | 0.04 | 0.04 |  |
+| c | chomp | ok exit=0 | match | 0.10 | 0.10 |  |
+| c | perlin | ok exit=0 | match | 0.03 | 0.03 |  |
+| c | siphash24 | ok exit=0 | match | 0.05 | 0.05 |  |
+| raytracer | render | ok exit=0 | match | 0.55 | 0.55 | kal.ppm vs Results/kal.ppm |
+| compression | arcode | ok exit=0 | match | 0.10 | 0.11 | round trip of words |
+| compression | lzw | ok exit=0 | match | 1.35 | 1.37 | round trip of words |
+| compression | lzss | ok exit=0 | match | 0.62 | 0.63 | round trip of words |
+
+| suite | units | lines | asm identical | ccomp total s | lcc total s | ratio | max ccomp RSS MB | max lcc RSS MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| c | 24 | 5388 | 24 | 0.81 | 7.41 | 9.1 | 21 | 46 |
+| compression | 12 | 4788 | 12 | 0.23 | 3.09 | 13.4 | 17 | 43 |
+| raytracer | 14 | 2568 | 14 | 0.56 | 5.43 | 9.7 | 21 | 48 |
