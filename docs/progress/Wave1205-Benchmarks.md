@@ -469,3 +469,233 @@ Compile times are user+system CPU seconds (minimum of 2); ratio uses a 0.01 s fl
 ### 8.3 Summary
 
 29/29 programs and 101/101 units compile; every run matches ccomp and the expected results; 101/101 assembly files are byte-identical to ccomp's, so equal run times are expected and observed. `bash tests/run.sh` on the same binary: 84 byte-identical, 84/84 run matches, exit 0.
+
+## 9. Kildall fix applied (commit `d4dd475`) — observed
+
+The section 4.1 addition (`BBlockSolver.fixpointShared` and the `@[csimp]`
+lemma `fixpoint_eq_fixpointShared`, proved by `funext …; rfl`) is now in
+`LCC/Backend/Kildall.lean`. Nothing else in the file or its dependents was
+changed. Sections 4.1 and 7 item 1 above are therefore done.
+
+### 9.1 Before / after
+
+Before = section 8 (binary `37d9b033…`, load average about 8 to 14).
+After = binary `0e319d0d…` built from `d4dd475`, same script, same
+`BENCH_REPEAT` (3 for c/raytracer/compression, 2 for spass), 2026-12-05
+21:58–22:00 +08, load average falling from about 8 to about 3 (the
+`tests/run.sh` corpus ran concurrently for the first minute). CPU seconds.
+
+| suite | units | ccomp before | lcc before | ratio before | ccomp after | lcc after | ratio after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| c | 24 | 0.81 | 7.41 | 9.1 | 0.73 | 6.48 | 8.9 |
+| compression | 12 | 0.23 | 3.09 | 13.4 | 0.19 | 2.69 | 14.2 |
+| raytracer | 14 | 0.56 | 5.43 | 9.7 | 0.52 | 4.30 | 8.3 |
+| spass | 51 | 19.45 | 157.78 | 8.1 | 17.58 | 51.93 | 3.0 |
+
+| unit | ccomp before | lcc before | ratio before | ccomp after | lcc after | ratio after |
+|---|---:|---:|---:|---:|---:|---:|
+| spass/flags.c | 0.20 | 4.22 | 21.1 | 0.17 | 0.54 | 3.2 |
+| spass/analyze.c | 0.43 | 9.34 | 21.7 | 0.39 | 1.20 | 3.1 |
+| spass/top.c | 1.18 | 18.23 | 15.4 | 1.06 | 2.40 | 2.3 |
+| spass/rules-red.c | 2.85 | 17.93 | 6.3 | 2.55 | 5.42 | 2.1 |
+| spass/cnf.c | 1.81 | 16.25 | 9.0 | 1.59 | 3.61 | 2.3 |
+
+After the fix the largest ratio among units where ccomp needs at least 0.1 s
+is 5.9x (`spass/tableau.c`), and the slowest unit is `rules-red.c` at 5.4 s.
+No unit with a measurable ccomp time exceeds the provisional 20x criterion.
+The small suites barely move because they are dominated by the 0.19 s
+start-up cost of section 4.2, which is unchanged: units where ccomp takes
+0.01–0.02 s still show 11x–24x. `lcc -timings` on `top.c` after the fix:
+total 2.65 s, register allocation 1.29 s, C frontend 0.57 s, constant
+propagation 0.26 s; CSE is no longer among the five largest passes.
+
+### 9.2 Gates
+
+| command | result |
+|---|---|
+| `flock /tmp/lcc-wave134-build.lock lake build LCC.Backend.Kildall` | success |
+| `LEAN_NUM_THREADS=4 flock … lake build lcc clightgen` | success, 685 jobs; no `LCC.Cparser.Parser*` module rebuilt |
+| `LEAN_NUM_THREADS=4 flock … lake build` (root) | success, 1,889 jobs; no parser module rebuilt |
+| `bash tests/run.sh` | exit 0: 84 assembly byte-identical to ccomp, 84/84 run matches |
+| `tests/benchmarks/run-benchmarks.sh c raytracer compression` and `… spass` | both PASS: 29/29 programs, 101/101 units, all runs match; 101/101 `.s` identical to ccomp |
+| direct `cmp` of the 101 lcc `.s` files, section 8 run vs this run | 0 differ |
+| `LEAN_NUM_THREADS=4 bash tools/check-proof-boundary.sh` | exit 0, `proof boundary checks passed`; the five theorems each print `[propext, Classical.choice, Quot.sound]` |
+
+Notes on the gates:
+
+- This Lake has no `-j` option (`error: unknown short option '-j'`);
+  `LEAN_NUM_THREADS=4` was used instead, as `tools/build.sh` does with 2.
+- `tools/check-proof-boundary.sh` calls `rg --pcre2`, and the host's
+  `/usr/bin/rg` (2022 build) has no PCRE2: the unmodified script first failed
+  with `PCRE2 is not available in this build of ripgrep` / `proof source
+  search failed: LCC/Backend/Allocation.lean (status 2)`. It was then run,
+  unmodified, with a PCRE2-capable ripgrep 15.2.0 first on `PATH`. The gate
+  has an undeclared dependency on such an `rg`.
+- The dependent proof modules (`CSEproof`, `Deadcodeproof`, `Compiler`, …)
+  were rebuilt by the `lcc clightgen` build (their `.olean`s are newer than
+  `Kildall.olean`), so the proof gate checked the new `Kildall`.
+
+### 9.3 Not checked
+
+- The rest of the test scripts (`tests/*.sh` other than `run.sh`) and
+  `tools/validate-release.sh` were not run.
+- Timing is one run per suite under changing load; the per-suite ratios are
+  back-to-back and stable, the absolute seconds are not.
+
+### 9.4 Full tables after the fix
+
+Compile times are user+system CPU seconds (minimum of 3); ratio uses a 0.01 s floor on ccomp.
+
+| suite | program | file | lines | ccomp s | ccomp RSS MB | lcc s | lcc RSS MB | lcc/ccomp | asm vs ccomp | status |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| c | fib | fib.c | 19 | 0.01 | 14 | 0.22 | 41 | 22.0 | identical | ok |
+| c | integr | integr.c | 32 | 0.01 | 16 | 0.21 | 41 | 21.0 | identical | ok |
+| c | qsort | qsort.c | 50 | 0.02 | 15 | 0.23 | 41 | 11.5 | identical | ok |
+| c | fft | fft.c | 193 | 0.05 | 17 | 0.34 | 44 | 6.8 | identical | ok |
+| c | fftsp | fftsp.c | 198 | 0.05 | 17 | 0.33 | 42 | 6.6 | identical | ok |
+| c | fftw | fftw.c | 91 | 0.02 | 16 | 0.23 | 40 | 11.5 | identical | ok |
+| c | sha1 | sha1.c | 236 | 0.02 | 16 | 0.24 | 41 | 12.0 | identical | ok |
+| c | sha3 | sha3.c | 223 | 0.05 | 18 | 0.30 | 43 | 6.0 | identical | ok |
+| c | aes | aes.c | 1446 | 0.09 | 22 | 0.42 | 46 | 4.7 | identical | ok |
+| c | almabench | almabench.c | 351 | 0.07 | 19 | 0.39 | 46 | 5.6 | identical | ok |
+| c | lists | lists.c | 81 | 0.01 | 16 | 0.22 | 41 | 22.0 | identical | ok |
+| c | binarytrees | binarytrees.c | 164 | 0.02 | 17 | 0.26 | 41 | 13.0 | identical | ok |
+| c | fannkuch | fannkuch.c | 154 | 0.02 | 15 | 0.24 | 41 | 12.0 | identical | ok |
+| c | knucleotide | knucleotide.c | 376 | 0.03 | 17 | 0.26 | 41 | 8.7 | identical | ok |
+| c | mandelbrot | mandelbrot.c | 92 | 0.01 | 15 | 0.23 | 41 | 23.0 | identical | ok |
+| c | nbody | nbody.c | 174 | 0.03 | 17 | 0.30 | 41 | 10.0 | identical | ok |
+| c | nsieve | nsieve.c | 63 | 0.01 | 15 | 0.22 | 41 | 22.0 | identical | ok |
+| c | nsievebits | nsievebits.c | 79 | 0.01 | 15 | 0.23 | 41 | 23.0 | identical | ok |
+| c | spectral | spectral.c | 81 | 0.03 | 17 | 0.26 | 41 | 8.7 | identical | ok |
+| c | vmach | vmach.c | 211 | 0.02 | 16 | 0.24 | 41 | 12.0 | identical | ok |
+| c | bisect | bisect.c | 377 | 0.04 | 17 | 0.30 | 44 | 7.5 | identical | ok |
+| c | chomp | chomp.c | 364 | 0.03 | 16 | 0.25 | 41 | 8.3 | identical | ok |
+| c | perlin | perlin.c | 77 | 0.05 | 17 | 0.30 | 43 | 6.0 | identical | ok |
+| c | siphash24 | siphash24.c | 256 | 0.03 | 17 | 0.26 | 43 | 8.7 | identical | ok |
+| raytracer | render | memory.c | 60 | 0.02 | 16 | 0.27 | 43 | 13.5 | identical | ok |
+| raytracer | render | gmllexer.c | 297 | 0.04 | 17 | 0.31 | 42 | 7.8 | identical | ok |
+| raytracer | render | gmlparser.c | 102 | 0.02 | 16 | 0.28 | 44 | 14.0 | identical | ok |
+| raytracer | render | eval.c | 682 | 0.12 | 21 | 0.52 | 47 | 4.3 | identical | ok |
+| raytracer | render | arrays.c | 30 | 0.02 | 16 | 0.26 | 41 | 13.0 | identical | ok |
+| raytracer | render | vector.c | 74 | 0.02 | 17 | 0.27 | 43 | 13.5 | identical | ok |
+| raytracer | render | matrix.c | 102 | 0.03 | 17 | 0.28 | 44 | 9.3 | identical | ok |
+| raytracer | render | object.c | 215 | 0.03 | 18 | 0.30 | 44 | 10.0 | identical | ok |
+| raytracer | render | intersect.c | 416 | 0.06 | 20 | 0.35 | 44 | 5.8 | identical | ok |
+| raytracer | render | surface.c | 148 | 0.03 | 17 | 0.30 | 43 | 10.0 | identical | ok |
+| raytracer | render | light.c | 124 | 0.04 | 18 | 0.32 | 44 | 8.0 | identical | ok |
+| raytracer | render | simplify.c | 177 | 0.03 | 17 | 0.29 | 43 | 9.7 | identical | ok |
+| raytracer | render | render.c | 128 | 0.04 | 17 | 0.29 | 44 | 7.2 | identical | ok |
+| raytracer | render | main.c | 13 | 0.02 | 16 | 0.26 | 43 | 13.0 | identical | ok |
+| compression | arcode | optlist.c | 228 | 0.01 | 15 | 0.22 | 41 | 22.0 | identical | ok |
+| compression | arcode | bitfile.c | 1043 | 0.03 | 17 | 0.25 | 41 | 8.3 | identical | ok |
+| compression | arcode | arcode.c | 926 | 0.03 | 17 | 0.26 | 43 | 8.7 | identical | ok |
+| compression | arcode | armain.c | 266 | 0.01 | 16 | 0.23 | 41 | 23.0 | identical | ok |
+| compression | lzw | lzwencode.c | 465 | 0.02 | 16 | 0.23 | 41 | 11.5 | identical | ok |
+| compression | lzw | lzwdecode.c | 306 | 0.01 | 16 | 0.22 | 41 | 22.0 | identical | ok |
+| compression | lzw | lzwmain.c | 260 | 0.02 | 16 | 0.23 | 41 | 11.5 | identical | ok |
+| compression | lzss | lzvars.c | 76 | 0.00 | 12 | 0.18 | 38 | 18.0 | identical | ok |
+| compression | lzss | lzhash.c | 358 | 0.02 | 15 | 0.21 | 41 | 10.5 | identical | ok |
+| compression | lzss | lzencode.c | 300 | 0.01 | 16 | 0.22 | 41 | 22.0 | identical | ok |
+| compression | lzss | lzdecode.c | 282 | 0.02 | 15 | 0.22 | 41 | 11.0 | identical | ok |
+| compression | lzss | lzssmain.c | 278 | 0.01 | 16 | 0.22 | 41 | 22.0 | identical | ok |
+
+| suite | program | run (ccomp vs lcc) | expected results | run CPU s, ccomp build | run CPU s, lcc build | note |
+|---|---|---|---|---:|---:|---|
+| c | fib | ok exit=0 | match | 0.03 | 0.04 |  |
+| c | integr | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | qsort | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | fft | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | fftsp | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | fftw | ok exit=0 | match | 0.03 | 0.02 |  |
+| c | sha1 | ok exit=0 | match | 0.03 | 0.03 |  |
+| c | sha3 | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | aes | ok exit=0 | match | 0.04 | 0.04 |  |
+| c | almabench | ok exit=0 | match | 0.15 | 0.15 |  |
+| c | lists | ok exit=0 | match | 0.03 | 0.03 |  |
+| c | binarytrees | ok exit=0 | match | 0.02 | 0.02 |  |
+| c | fannkuch | ok exit=0 | match | 0.11 | 0.11 |  |
+| c | knucleotide | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | mandelbrot | ok exit=0 | match | 0.05 | 0.05 |  |
+| c | nbody | ok exit=0 | match | 0.08 | 0.08 |  |
+| c | nsieve | ok exit=0 | match | 0.05 | 0.05 |  |
+| c | nsievebits | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | spectral | ok exit=0 | match | 0.10 | 0.10 |  |
+| c | vmach | ok exit=0 | match | 0.06 | 0.06 |  |
+| c | bisect | ok exit=0 | match | 0.04 | 0.04 |  |
+| c | chomp | ok exit=0 | match | 0.09 | 0.09 |  |
+| c | perlin | ok exit=0 | match | 0.03 | 0.03 |  |
+| c | siphash24 | ok exit=0 | match | 0.05 | 0.05 |  |
+| raytracer | render | ok exit=0 | match | 0.51 | 0.52 | kal.ppm vs Results/kal.ppm |
+| compression | arcode | ok exit=0 | match | 0.09 | 0.09 | round trip of words |
+| compression | lzw | ok exit=0 | match | 1.23 | 1.23 | round trip of words |
+| compression | lzss | ok exit=0 | match | 0.57 | 0.57 | round trip of words |
+
+| suite | units | lines | asm identical | ccomp total s | lcc total s | ratio | max ccomp RSS MB | max lcc RSS MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| c | 24 | 5388 | 24 | 0.73 | 6.48 | 8.9 | 22 | 46 |
+| compression | 12 | 4788 | 12 | 0.19 | 2.69 | 14.2 | 17 | 43 |
+| raytracer | 14 | 2568 | 14 | 0.52 | 4.30 | 8.3 | 21 | 47 |
+
+Compile times are user+system CPU seconds (minimum of 2); ratio uses a 0.01 s floor on ccomp.
+
+| suite | program | file | lines | ccomp s | ccomp RSS MB | lcc s | lcc RSS MB | lcc/ccomp | asm vs ccomp | status |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| spass | spass | analyze.c | 774 | 0.39 | 32 | 1.20 | 57 | 3.1 | identical | ok |
+| spass | spass | clause.c | 5008 | 0.64 | 40 | 1.83 | 68 | 2.9 | identical | ok |
+| spass | spass | clock.c | 223 | 0.01 | 16 | 0.23 | 41 | 23.0 | identical | ok |
+| spass | spass | closure.c | 441 | 0.18 | 24 | 0.73 | 49 | 4.1 | identical | ok |
+| spass | spass | cnf.c | 4787 | 1.59 | 67 | 3.61 | 96 | 2.3 | identical | ok |
+| spass | spass | component.c | 266 | 0.06 | 19 | 0.41 | 44 | 6.8 | identical | ok |
+| spass | spass | condensing.c | 100 | 0.07 | 23 | 0.54 | 49 | 7.7 | identical | ok |
+| spass | spass | context.c | 636 | 0.09 | 20 | 0.47 | 47 | 5.2 | identical | ok |
+| spass | spass | defs.c | 1359 | 0.32 | 29 | 1.10 | 53 | 3.4 | identical | ok |
+| spass | spass | dfgparser.c | 3714 | 0.58 | 42 | 1.68 | 63 | 2.9 | identical | ok |
+| spass | spass | dfgscanner.c | 5174 | 0.24 | 35 | 1.15 | 73 | 4.8 | identical | ok |
+| spass | spass | doc-proof.c | 247 | 0.14 | 28 | 0.69 | 52 | 4.9 | identical | ok |
+| spass | spass | flags.c | 810 | 0.17 | 31 | 0.54 | 54 | 3.2 | identical | ok |
+| spass | spass | foldfg.c | 2444 | 0.36 | 29 | 1.10 | 59 | 3.1 | identical | ok |
+| spass | spass | graph.c | 318 | 0.04 | 17 | 0.29 | 43 | 7.2 | identical | ok |
+| spass | spass | hash.c | 115 | 0.03 | 16 | 0.28 | 41 | 9.3 | identical | ok |
+| spass | spass | hasharray.c | 138 | 0.03 | 17 | 0.29 | 41 | 9.7 | identical | ok |
+| spass | spass | iaparser.c | 1759 | 0.27 | 29 | 0.93 | 51 | 3.4 | identical | ok |
+| spass | spass | iascanner.c | 1991 | 0.08 | 22 | 0.50 | 49 | 6.2 | identical | ok |
+| spass | spass | kbo.c | 593 | 0.10 | 22 | 0.54 | 46 | 5.4 | identical | ok |
+| spass | spass | list.c | 1660 | 0.11 | 20 | 0.45 | 48 | 4.1 | identical | ok |
+| spass | spass | memory.c | 1595 | 0.04 | 17 | 0.29 | 43 | 7.2 | identical | ok |
+| spass | spass | misc.c | 147 | 0.02 | 16 | 0.22 | 41 | 11.0 | identical | ok |
+| spass | spass | options.c | 1889 | 0.19 | 25 | 0.66 | 51 | 3.5 | identical | ok |
+| spass | spass | order.c | 516 | 0.08 | 22 | 0.50 | 47 | 6.2 | identical | ok |
+| spass | spass | partition.c | 287 | 0.03 | 16 | 0.25 | 41 | 8.3 | identical | ok |
+| spass | spass | proofcheck.c | 1391 | 0.32 | 28 | 1.10 | 53 | 3.4 | identical | ok |
+| spass | spass | renaming.c | 1508 | 0.32 | 29 | 0.96 | 53 | 3.0 | identical | ok |
+| spass | spass | resolution.c | 178 | 0.08 | 24 | 0.55 | 49 | 6.9 | identical | ok |
+| spass | spass | rpos.c | 521 | 0.12 | 22 | 0.53 | 49 | 4.4 | identical | ok |
+| spass | spass | rules-inf.c | 4281 | 2.06 | 50 | 4.44 | 79 | 2.2 | identical | ok |
+| spass | spass | rules-red.c | 4508 | 2.55 | 59 | 5.42 | 89 | 2.1 | identical | ok |
+| spass | spass | rules-sort.c | 1763 | 1.51 | 54 | 3.29 | 73 | 2.2 | identical | ok |
+| spass | spass | rules-split.c | 460 | 0.14 | 25 | 0.67 | 49 | 4.8 | identical | ok |
+| spass | spass | rules-ur.c | 385 | 0.19 | 26 | 0.73 | 48 | 3.8 | identical | ok |
+| spass | spass | search.c | 1271 | 0.30 | 30 | 1.03 | 56 | 3.4 | identical | ok |
+| spass | spass | sharing.c | 1143 | 0.11 | 23 | 0.55 | 47 | 5.0 | identical | ok |
+| spass | spass | sort.c | 1974 | 0.68 | 38 | 1.72 | 64 | 2.5 | identical | ok |
+| spass | spass | st.c | 1691 | 0.24 | 26 | 0.82 | 52 | 3.4 | identical | ok |
+| spass | spass | stack.c | 55 | 0.01 | 15 | 0.20 | 41 | 20.0 | identical | ok |
+| spass | spass | strings.c | 325 | 0.04 | 17 | 0.30 | 44 | 7.5 | identical | ok |
+| spass | spass | subst.c | 647 | 0.07 | 20 | 0.43 | 46 | 6.1 | identical | ok |
+| spass | spass | subsumption.c | 2041 | 1.06 | 39 | 2.54 | 66 | 2.4 | identical | ok |
+| spass | spass | symbol.c | 1020 | 0.15 | 21 | 0.57 | 48 | 3.8 | identical | ok |
+| spass | spass | table.c | 553 | 0.06 | 19 | 0.37 | 44 | 6.2 | identical | ok |
+| spass | spass | tableau.c | 880 | 0.11 | 24 | 0.65 | 49 | 5.9 | identical | ok |
+| spass | spass | term.c | 2551 | 0.20 | 25 | 0.67 | 53 | 3.4 | identical | ok |
+| spass | spass | terminator.c | 319 | 0.20 | 26 | 0.77 | 51 | 3.9 | identical | ok |
+| spass | spass | top.c | 1648 | 1.06 | 60 | 2.40 | 72 | 2.3 | identical | ok |
+| spass | spass | unify.c | 857 | 0.13 | 21 | 0.53 | 49 | 4.1 | identical | ok |
+| spass | spass | vector.c | 120 | 0.01 | 15 | 0.21 | 41 | 21.0 | identical | ok |
+
+| suite | program | run (ccomp vs lcc) | expected results | run CPU s, ccomp build | run CPU s, lcc build | note |
+|---|---|---|---|---:|---:|---|
+| spass | spass | ok (timing lines differ) exit=0 | match | 0.30 | 0.30 | 'Proof found' as make test |
+
+| suite | units | lines | asm identical | ccomp total s | lcc total s | ratio | max ccomp RSS MB | max lcc RSS MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| spass | 51 | 69081 | 51 | 17.58 | 51.93 | 3.0 | 67 | 96 |
