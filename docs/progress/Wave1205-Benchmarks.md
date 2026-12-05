@@ -99,8 +99,11 @@ Same run. CPU seconds summed per suite:
 | raytracer | 14 | 2,568 | 0.52 | 4.99 | 9.6 | 21 | 48 |
 | spass | 51 | 69,081 | 18.00 | 150.32 | 8.4 | 67 | 95 |
 
-Per unit: the largest ratio among units where ccomp needs at least 0.1 s is
-`spass/top.c`, 1.11 s against 17.36 s (15.6x). Small units show ratios of
+Per unit: among units where ccomp needs at least 0.1 s, six exceed 10x:
+`flags.c` 23.5x (0.17 s against 3.99 s), `analyze.c` 23.4x (0.36 / 8.41),
+`top.c` 15.6x (1.11 / 17.36), `dfgparser.c` 15.2x, `options.c` 12.1x,
+`closure.c` 11.3x; these two exceed the provisional 20x criterion of
+docs/production-readiness.md. Small units show ratios of
 11x to 23x that are entirely the fixed start-up cost of section 4.2 (for
 example `fib.c`: ccomp 0.01 s, lcc 0.21 s, of which lcc's own
 `Total compilation time` is 0.03 s). 28 of 101 units take lcc 1 s or more; the
