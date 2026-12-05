@@ -2133,21 +2133,55 @@ def render_state (context : RenderContext) : Csem.state → String
         render_value context (PTree.empty (Block × Ctypes.type)) result
   | .Stuckstate => "stuck after an undefined expression"
 
+/-- The outer `hov 2` diagnostic box in `Interp.ml`, at OCaml Format's
+    default 78-column margin.  Callback strings advance the formatter column
+    by their byte length, even when they contain literal newline bytes.
+    Expression/statement interiors retain PrintCsyntax's compact rendering. -/
+private def diagnosticBreak (column : Nat) (head body : String) : String :=
+  if column + head.utf8ByteSize + 1 + body.utf8ByteSize <= 78 then
+    head ++ " " ++ body
+  else
+    head ++ "\n" ++ repeatChar ' ' (min 68 (column + 2)) ++ body
+
+private def renderStuckState (column : Nat) (context : RenderContext)
+    (state : Csem.state) : String :=
+  match state with
+  | .State function statement _ environment _ =>
+      diagnosticBreak column
+        ("Stuck state: in function " ++ name_of_function context.atom context.program function ++
+          ", statement")
+        (PrintCsyntax.print_stmt context.atom
+          (render_pointer context.atom context.ge environment) statement)
+  | .ExprState function expression _ environment _ =>
+      diagnosticBreak column
+        ("Stuck state: in function " ++ name_of_function context.atom context.program function ++
+          ", expression")
+        (PrintCsyntax.renderExpr context.atom
+          (render_pointer context.atom context.ge environment) 0 expression)
+  | .Callstate function arguments _ _ =>
+      diagnosticBreak column "Stuck state: calling"
+        (name_of_fundef context.atom context.program function ++
+          "(" ++ renderValueList context arguments ++ ")")
+  | .Returnstate result _ _ =>
+      diagnosticBreak column "Stuck state: returning"
+        (render_value context (PTree.empty (Block × Ctypes.type)) result)
+  | .Stuckstate => "Stuck state: " ++ render_state context state
+
 private def renderStuckExpression (context : RenderContext) (state : Csem.state)
     (expression : Csyntax.expr) : String :=
   let environment :=
     match state with
     | .State _ _ _ environment _ | .ExprState _ _ _ environment _ => environment
     | _ => PTree.empty (Block × Ctypes.type)
-  "Stuck subexpression: " ++
-    PrintCsyntax.renderExpr context.atom
-      (render_pointer context.atom context.ge environment) 0 expression ++ "\n"
+  diagnosticBreak 0 "Stuck subexpression:"
+    (PrintCsyntax.renderExpr context.atom
+      (render_pointer context.atom context.ge environment) 0 expression) ++ "\n"
 
 /-- Render one source-ordered presentation item at an explicit trace level.
     Level 0 retains callback bytes and fatal diagnostics, level 1 adds
     observable events and termination, and level 2 adds states and reduction
     arrows.  Levels above 2 have the same behavior as level 2, as upstream. -/
-def render_presentation_event (traceLevel : Nat) (context : RenderContext) :
+def render_presentation_event_at (column traceLevel : Nat) (context : RenderContext) :
     PresentationEvent → String
   | .state point state _ =>
       if traceLevel < 2 then ""
@@ -2178,15 +2212,32 @@ def render_presentation_event (traceLevel : Nat) (context : RenderContext) :
         "Time " ++ toString point.time ++
           ": program terminated (exit code = " ++ toString (I32.signed code) ++ ")\n"
   | .stuck _ state _ expressions =>
-      "Stuck state: " ++ render_state context state ++ "\n" ++
+      renderStuckState column context state ++ "\n" ++
         String.join (expressions.map (renderStuckExpression context state)) ++
         "ERROR: Undefined behavior\n"
+
+/-- Render an isolated event, starting at the left margin. -/
+def render_presentation_event (traceLevel : Nat) (context : RenderContext)
+    (event : PresentationEvent) : String :=
+  render_presentation_event_at 0 traceLevel context event
+
+/-- `Format.print_string` does not interpret embedded newlines as layout
+    commands.  Other visible presentation events end with `@.`, which resets
+    the formatter column; suppressed events leave it unchanged. -/
+def presentation_column_after (column : Nat) (event : PresentationEvent)
+    (rendered : String) : Nat :=
+  match event with
+  | .callback _ output => column + output.utf8ByteSize
+  | _ => if rendered.isEmpty then column else 0
 
 /-- Render a complete recorded execution without rerunning callbacks or
     semantic transitions. -/
 def render_presentation (traceLevel : Nat) (context : RenderContext)
     (events : List PresentationEvent) : String :=
-  String.join (events.map (render_presentation_event traceLevel context))
+  let (_, outputsRev) := events.foldl (fun (column, outputsRev) event =>
+    let output := render_presentation_event_at column traceLevel context event
+    (presentation_column_after column event output, output :: outputsRev)) (0, [])
+  String.join outputsRev.reverse
 
 /-! ## Comparator-verified `All` exploration -/
 
@@ -3033,6 +3084,17 @@ def execute_all_fuel_ocaml_early (fuel : Nat) (callbacks : ExecutionCallbacks)
       render_presentation_event 0 context
           (.stuck point state (world context.ge Mem.empty) []) ==
         "Stuck state: returning <undef>\nERROR: Undefined behavior\n"
+#guard diagnosticBreak 0 "header" (repeatChar 'x' 71) ==
+  "header " ++ repeatChar 'x' 71
+#guard diagnosticBreak 24 "header" (repeatChar 'x' 71) ==
+  "header\n" ++ repeatChar ' ' 26 ++ repeatChar 'x' 71
+#guard
+  let point : PresentationPoint := { time := 0, stateId := none }
+  let column := presentation_column_after 0 (.callback point "first\nsecond\n")
+    "first\nsecond\n"
+  column == 13 &&
+    presentation_column_after column (.terminated point I32.zero) "" == 13 &&
+    presentation_column_after column (.terminated point I32.zero) "terminated\n" == 0
 #guard extract_string_with 3 (fun ofs =>
     if ofs = 10 then some 'H'.toNat
     else if ofs = 11 then some 'i'.toNat

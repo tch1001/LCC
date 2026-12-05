@@ -76,12 +76,15 @@ private def executionFailureMessage : ExecutionFailure → String
 
 private def printPresentation (traceLevel : Nat) (context : Interp.RenderContext)
     (showStuck : Bool) (events : List Interp.PresentationEvent) : IO Unit := do
+  let mut column := 0
   for event in events do
-    match event with
-    | .stuck .. =>
-        if showStuck then
-          IO.print (Interp.render_presentation_event traceLevel context event)
-    | _ => IO.print (Interp.render_presentation_event traceLevel context event)
+    let output := match event with
+      | .stuck .. =>
+          if showStuck then Interp.render_presentation_event_at column traceLevel context event
+          else ""
+      | _ => Interp.render_presentation_event_at column traceLevel context event
+    unless output.isEmpty do IO.print output
+    column := Interp.presentation_column_after column event output
 
 private inductive CStringReadStatus : Type where
   | complete
@@ -243,10 +246,7 @@ private def finishSingle (config : Config) (context : Interp.RenderContext)
     ordered.report.status == .stuck &&
       stoppedAtStringLimit config.maxStringBytes ordered.report.state
   let completion := reportSingleCompletion stringLimitExceeded ordered.report
-  if config.trace = 0 then
-    IO.print ordered.report.capturedOutput
-  else
-    printPresentation config.trace context (!stringLimitExceeded) ordered.presentation
+  printPresentation config.trace context (!stringLimitExceeded) ordered.presentation
   match completion with
   | .limitExceeded =>
       IO.eprintln s!"ERROR: interpreter execution fuel exhausted after {config.executionFuel} transitions"
@@ -264,10 +264,7 @@ private def finishAll (config : Config) (context : Interp.RenderContext)
         stoppedAtStringLimit config.maxStringBytes stuck.state
     | _, _ => false
   let completion := reportAllCompletion stringLimitExceeded report
-  if config.trace = 0 then
-    IO.print report.capturedOutput
-  else
-    printPresentation config.trace context (!stringLimitExceeded) report.presentation
+  printPresentation config.trace context (!stringLimitExceeded) report.presentation
   match completion with
   | .limitExceeded =>
       IO.eprintln s!"ERROR: interpreter execution fuel exhausted after {config.executionFuel} frontier levels"
@@ -277,8 +274,8 @@ private def finishAll (config : Config) (context : Interp.RenderContext)
   pure completion
 
 /-- Execute one already-translated Csyntax program and retain its typed
-    completion.  Trace 0 emits only captured program stdout.  Trace 1 also
-    emits observable events and terminal diagnostics.  Trace 2 additionally
+    completion.  Trace 0 emits callback stdout and fatal diagnostics, as in
+    `Interp.ml`.  Trace 1 also emits observable events and termination.  Trace 2 additionally
     renders semantic states and reduction arrows.  Higher levels are rejected
     before preparation. -/
 def runDetailed (config : Config) (program : Csyntax.program)
