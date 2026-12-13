@@ -60,6 +60,13 @@ def leaf (n : Int32) : Asm.program :=
   | .error _ => false
   | .ok tp => !(check 100 (leaf 42) tp)
 
+#print axioms emit_prologue
+#print axioms emit_epilogue
+#print axioms Straight.steps
+#print axioms generated_layout
+#print axioms push_correct
+#print axioms enter_simulation
+#print axioms leave_simulation
 #print axioms expand_program_match
 #print axioms symbols_preserved
 #print axioms init_mem_preserved

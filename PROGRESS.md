@@ -2863,3 +2863,14 @@ executions passed on five programs in each of two link modes, with malformed
 artifacts and unsupported data rejected. The theorem concerns structural and
 PC-relative facts, with no claim about machine execution. Next, prove a
 constant-return leaf execution theorem. [Details](docs/progress/PostParity-binary.md).
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 2
+- `Frame.lean` proves exact non-variadic emitter equations and lifts
+  straight-line execution to fetched instructions. `Simulation.lean` proves
+  the layout from Stacking and Asmgen and local simulations of frame entry,
+  exit, stack-based call and return. These results are independent of fuel.
+- Explicit build of both modules, parent and root passed. The regression file
+  passed, with 12 axiom reports all within the standard three. Scope and
+  hypotheses in `docs/progress/PostParity-expand.md`.
+- Open: preservation through arbitrary bodies, labels and return PC mapping,
+  varargs. Next cover relocation and the constant-return family.
