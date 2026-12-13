@@ -4297,4 +4297,156 @@ theorem elab_expr_auto (ctx : elab_context) (l : loc) {env : Env.t} {x : String}
       rw [elabExprFuel, takeRecursionFuel, pure_bind, elabExprCore, lookup, wrap, pure_bind]
       simp [check_static_var]
 
+
+/-! A proof-only interface to the private fuel-threaded expression SCC.
+    The index bounds the required recursion fuel. The proposition records
+    an exact result with no environment or diagnostic changes. -/
+def StableExpr (ctx : elab_context) (l : loc) (env : Env.t) (n : Nat)
+    (a : expression) (e : exp) : Prop :=
+  ∀ fuel, n ≤ fuel → elabExprFuel fuel ctx l env a = pure (e, env)
+
+namespace StableExpr
+
+variable {ctx : elab_context} {l : loc} {env : Env.t}
+
+theorem runWithFuel {n a e} (h : StableExpr ctx l env n a e)
+    (bound : n ≤ 64 * ((reprStr a).length + 2)) : elab_expr ctx l env a = pure (e, env) :=
+  h _ bound
+
+/-- The actual public entry point supplies at least 128 units of fuel. -/
+theorem run {n a e} (h : StableExpr ctx l env n a e) (small : n ≤ 128) :
+    elab_expr ctx l env a = pure (e, env) := by
+  apply h
+  unfold sourceRecursionFuel sourceSizeExpression representedSourceSize
+  omega
+
+private theorem succ (n : Nat) (a : expression) :
+    elabExprFuel (n+1) ctx l env a = elabExprCore n ctx l env a := by
+  rw [elabExprFuel, takeRecursionFuel, pure_bind]
+
+theorem constant {c c'} (h : elab_constant l c = pure c') :
+    StableExpr ctx l env 1 (.CONSTANT c) ⟨.EConst c', type_of_constant c'⟩ := by
+  rintro (_ | n) hn
+  · omega
+  · rw [succ, elabExprCore, h, pure_bind]
+
+theorem localVar {x i ty} (h : Env.lookup_ident env x = .ok (i, .II_ident .Storage_auto ty)) :
+    StableExpr ctx l env 1 (.VARIABLE x) ⟨.EVar i, ty⟩ := by
+  rintro (_ | n) hn
+  · omega
+  · rw [succ, elabExprCore, h, wrap, pure_bind]
+    simp [check_static_var]
+
+inductive Unary : Cparser.unary_operator → C.unary_operator → Prop where
+  | plus : Unary .PLUS .Oplus
+  | minus : Unary .MINUS .Ominus
+  | not : Unary .NOT .Olognot
+  | bnot : Unary .BNOT .Onot
+
+inductive Binary : Cparser.binary_operator → C.binary_operator → Prop where
+  | add : Binary .ADD .Oadd
+  | sub : Binary .SUB .Osub
+  | mul : Binary .MUL .Omul
+  | div : Binary .DIV .Odiv
+  | mod : Binary .MOD .Omod
+  | band : Binary .BAND .Oand
+  | bor : Binary .BOR .Oor
+  | xor : Binary .XOR .Oxor
+  | shl : Binary .SHL .Oshl
+  | shr : Binary .SHR .Oshr
+  | eq : Binary .EQ .Oeq
+  | ne : Binary .NE .One
+  | lt : Binary .LT .Olt
+  | le : Binary .LE .Ole
+  | gt : Binary .GT .Ogt
+  | ge : Binary .GE .Oge
+  | and : Binary .AND .Ologand
+  | or : Binary .OR .Ologor
+  | comma : Binary .COMMA .Ocomma
+
+variable {n m k : Nat} {a b c : expression} {x y z : exp}
+
+theorem unary {op op'} (pair : Unary op op') (ha : StableExpr ctx l env n a x)
+    (tx : x.etyp = .TInt .IInt []) :
+    StableExpr ctx l env (n + 1) (.UNARY op a) ⟨.EUnop op' x, .TInt .IInt []⟩ := by
+  rintro (_ | f) hn
+  · omega
+  cases pair <;>
+    rw [succ, elabExprCore, ha f (by omega), pure_bind] <;>
+    simp only [tx] <;> rfl
+
+theorem cond (hc : StableExpr ctx l env k c z) (ha : StableExpr ctx l env n a x)
+    (hb : StableExpr ctx l env m b y)
+    (tz : z.etyp = .TInt .IInt []) (tx : x.etyp = .TInt .IInt []) (ty : y.etyp = .TInt .IInt []) :
+    StableExpr ctx l env (max k (max n m) + 1) (.QUESTION c a b)
+      ⟨.EConditional z x y, .TInt .IInt []⟩ := by
+  rintro (_ | f) hn
+  · omega
+  rw [succ, elabExprCore, hc f (by omega)]
+  simp only [pure_bind, ha f (by omega), hb f (by omega), tz, tx, ty]
+  rfl
+
+set_option maxHeartbeats 1600000 in
+theorem binary {op op'} (pair : Binary op op') (ha : StableExpr ctx l env n a x)
+    (hb : StableExpr ctx l env m b y)
+    (tx : x.etyp = .TInt .IInt []) (ty : y.etyp = .TInt .IInt []) :
+    StableExpr ctx l env (max n m + 2) (.BINARY op a b)
+      ⟨.EBinop op' x y (.TInt .IInt []), .TInt .IInt []⟩ := by
+  rintro (_ | _ | f) hn
+  · omega
+  · omega
+  have ha1 := ha (f + 1) (by omega)
+  have hb1 := hb (f + 1) (by omega)
+  have ha0 := ha f (by omega)
+  have hb0 := hb f (by omega)
+  rw [succ]
+  cases pair <;> rw [elabExprCore]
+  all_goals try first
+    | rw [elabBinaryIntegerFuel, takeRecursionFuel, pure_bind]
+    | rw [elabBinaryArithmeticFuel, takeRecursionFuel, pure_bind]
+    | rw [elabShiftFuel, takeRecursionFuel, pure_bind]
+    | rw [elabComparisonFuel, takeRecursionFuel, pure_bind]
+    | rw [elabLogicalOperatorFuel, takeRecursionFuel, pure_bind]
+  all_goals simp only [ha1, hb1, ha0, hb0, pure_bind, tx, ty]
+  all_goals rfl
+
+end StableExpr
+
+set_option maxRecDepth 8192 in
+private theorem elabSpecifier_int (n : Nat) (ee : ExprElab) (l : loc) (env : Env.t) :
+    elabSpecifierFuel (n+1) ee false l env [.SpecType .Tint] =
+      pure (.Storage_default, false, false, false, .TInt .IInt [], env) := by
+  rw [elabSpecifierFuel, takeRecursionFuel, pure_bind]
+  simp only [List.forIn_cons, List.forIn_nil, List.reverse_cons, List.reverse_nil,
+    List.nil_append, List.mergeSort_singleton, pure_bind]
+  rfl
+
+private theorem elabType_base (n : Nat) (ee : ExprElab) (l : loc) (env : Env.t) (ty : typ) :
+    elabTypeDeclaratorFuel (n+1) ee false false l env ty .JUSTBASE =
+      pure ((ty, none), env) := by
+  rw [elabTypeDeclaratorFuel, takeRecursionFuel, pure_bind]
+
+theorem elab_type_int (ee : ExprElab) (l : loc) (env : Env.t) :
+    elab_type ee l env [.SpecType .Tint] .JUSTBASE = pure (C.typ.TInt .IInt [], env) := by
+  have pos (n) : ∃ k, sourceRecursionFuel n = k+1 := by
+    refine ⟨64 * n + 63, ?_⟩
+    unfold sourceRecursionFuel
+    omega
+  obtain ⟨k, hk⟩ := pos (sourceSizeSpecElems [.SpecType .Tint])
+  obtain ⟨m, hm⟩ := pos (sourceSizeDecl .JUSTBASE)
+  unfold elab_type elab_specifier elab_type_declarator
+  simp only [hk, hm, elabSpecifier_int, elabType_base, pure_bind]
+  rfl
+
+theorem StableExpr.cast {ctx : elab_context} {l : loc} {env : Env.t} {n a x}
+    (ha : StableExpr ctx l env n a x) (tx : x.etyp = .TInt .IInt []) :
+    StableExpr ctx l env (n+1)
+      (.CAST ([.SpecType .Tint], .JUSTBASE) (.SINGLE_INIT a))
+      ⟨.ECast (.TInt .IInt []) x, .TInt .IInt []⟩ := by
+  rintro (_ | f) hn
+  · omega
+  rw [StableExpr.succ, elabExprCore, elab_type_int, pure_bind]
+  simp only [ha f (by omega), pure_bind, tx]
+  rfl
+
 end LCC.Cparser.Elab

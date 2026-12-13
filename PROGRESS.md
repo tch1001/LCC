@@ -4215,3 +4215,12 @@ Proved direct open-expression conversion and Csem termination under a
 source stamp, atom table and memory correspondence. 17 modules, LCC
 and nine tests passed. Next prove preservation by local writes. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 • Elab lane • Recursive arithmetic
+
+Directly proved the real elaborator's result for the entire signed-int
+expression judgment under lexical scope and a source-derived fuel bound.
+Built Elab, ElabArithmeticProof, ElabComplete and root. All nine lane
+test files passed with 53 standard axiom checks. Direct whole-file
+correctness remains open. Next, expression statements and control flow.
+[Lane note](docs/progress/PostParity-elab.md).

@@ -276,3 +276,33 @@ Explicit builds of Elab, ElabPrimaryProof, ElabComplete and root passed.
 `tests/ElabPrimaryProof.lean` checks both primary cases and reports only
 the standard three axioms on the four public theorems. Next, prove direct
 compositional equations for recursive arithmetic expressions.
+
+## 2026-12-14 • Recursive arithmetic elaboration
+
+`ElabArithmeticProof.arithmetic` (namespace `LCC.Cparser.ElabProof`)
+checks only the input syntax and lexical scope and computes a sufficient
+recursion budget. `arithmetic_run` proves that every accepted expression
+within the actual source-derived budget elaborates successfully with
+unchanged state, diagnostics and environment, is accepted by the typed
+expression checker, and preserves partial signed-int values in matching
+stores. There is no target or validator-success premise. The budget counts
+one step per primary, cast, conditional or unary node and conservatively
+two per binary node on the longest path. A cost at most 128 suffices
+independently of any source representation. No universal lower bound on
+the length of Lean's generated textual representation has been proved.
+
+The proof covers the whole `IntExpr` fragment. `IntExpr.arithmetic_some`
+proves source coverage, `IntExpr.unique` proves uniqueness of the typed
+tree, and `IntExpr.elaborates` identifies it with the real elaborator
+result under the scope and budget conditions. The actual Elab module adds
+only proof declarations for casts, specifiers, the private recursive
+workers and the public fuel gate. No executable pass changed.
+
+Elab, ElabArithmeticProof, ElabComplete and root built explicitly. The
+nine files `tests/{CSemantics,ElabExprProof,ElabProof,ElabSwitchProof,
+ElabComplete,ElabIntProof,ElabEnvProof,ElabPrimaryProof,
+ElabArithmeticProof}.lean` passed. All 53 axiom checks report only
+`propext`, `Classical.choice`, `Quot.sound` or a subset. The new file checks
+accepted and rejected grammars and proves execution of a conditional
+whose unselected branch divides by zero. Next, lift direct elaboration
+to expression statements, returns and control flow.
