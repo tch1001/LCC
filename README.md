@@ -33,7 +33,9 @@ agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
 differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
 pipeline and printer for Linux, BSD or macOS, with a proof through
 pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
-tested against GCC's `ms_abi`. The executable driver still targets x86-64 Linux.
+tested against GCC's `ms_abi`. Its model verifies argument stores into
+the 32-byte home area and return to the saved address. The executable
+driver still targets x86-64 Linux.
 
 Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
 for the experimental preprocessed-source adapter. It accepts public scalar

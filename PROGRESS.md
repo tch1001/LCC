@@ -2516,3 +2516,12 @@ backend. The six configurations assembled. Fifteen C functions × 2,048
 vectors matched GCC per ABI. Root 1,905 jobs. See the
 [receipt](docs/progress/PostParity-x86.md). Next, close the Win64
 register-homing proof gap.
+
+### 2026-12-14 — Post-parity x86, Win64 entry to return
+
+`Win64.run_correct` now starts with incoming ABI registers, 32 bytes of
+arbitrary shadow space and any extra stack arguments. It proves the
+generated MOVQ/MOVSD stores establish the verified body layout and the
+return gives the original PC and Cminor value. Root 1,906 jobs, native
+comparison, COFF assembly and axiom checks passed. See the
+[receipt](docs/progress/PostParity-x86.md). Next, split multiplication.

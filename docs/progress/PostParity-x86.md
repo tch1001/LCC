@@ -265,3 +265,34 @@ Checks passed under the shared wrapper:
 Long multiplication, shifts and division are still excluded. No new
 failure. Next, establish the relation between Win64 entry register
 values, shadow-space stores and the post-homing argument layout.
+
+## 2026-12-14 — Win64 register homing and return
+
+`LCC.X86.Win64Entry` executes the two actual Asm store opcodes from the
+Win64 prologue. It decodes RSP-relative byte displacements and checks
+alignment and bounds. `registers_incoming` proves the ABI register premise
+is realizable for every scalar argument list, including arbitrary narrow
+upper halves. `home_correct` starts with the 32-byte home area untouched
+and the fifth and later arguments on the stack. It proves exactly the
+post-homing invariant required by `body_correct`.
+
+`run_correct` composes this with the original Cminor return sequence, body,
+result transfer and return-address pop. It preserves unused slots, extra
+arguments and the caller tail. `checked_win64_refinement` now also states
+the return PC, restored stack tail and integer result of the model for any
+incoming registers on main. The model uses abstract scratch registers for
+the body and a result function for the epilogue. No physical processor
+refinement, Windows unwind metadata or printer semantics is claimed.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86.Win64Entry LCC.X86.ScalarMain LCC` (1,906 jobs)
+- `lake env lean tests/X86ScalarMain.lean` (eight guards and seven standard
+  axiom reports)
+- `LEAN_JOB=../lean-job bash tests/x86-win64.sh` (15 guards including
+  nonempty stack tails, a NaN payload, short home area and bad addresses,
+  seven standard axiom reports, Clang Cygwin COFF and five Linux
+  `ms_abi` functions × 4,096 input vectors).
+
+No new failure. Next, support split long multiplication with the existing
+x86 product decomposition.

@@ -1,4 +1,4 @@
-import LCC.X86.Win64Proof
+import LCC.X86.Win64Entry
 
 namespace LCC.X86_64.Win64.Tests
 open Cminor.Expr
@@ -38,6 +38,35 @@ def stacked := leaf [.Xint, .Xint, .Xfloat, .Xfloat, .Xlong] .Xlong (x 5)
       !(text.contains "%esp") && !(text.contains "fldl")
   | none => false
 
+def runTest (f : Cminor.Function) (args : List X86_32.Scalar) (expected : Val) : Bool := Id.run do
+  let some g := X86.ScalarLeaf.win64 f | return false
+  let pads := [0xa5a5, 0x5a5a, 1, 2, 3, 4]
+  let ra : Int64 := 0x81abcdef12345678
+  let shadow := [none, some 1, none, some 2, none, some 3, none, some 4]
+  let tail := [some 1234, none]
+  let s : X86_32.State := { stack := entryStack args pads ra shadow tail }
+  let some (pc, v, rest) := g.run (registers args pads) s | return false
+  return pc == ra && decide (v = expected) &&
+    rest == Win64.words args pads ++ (shadow.drop (2 * args.length) ++ tail)
+
+#guard runTest ints [.int 25, .double (Float.of_bits 0x123456789), .int 12,
+    .int 4, .long 17, .int 3] (.Vint 1)
+#guard runTest words [.double (Float.of_bits 0x123456789), .long 0x1234567887654321, .int 2]
+    (.Vlong 0x1234567887654321)
+#guard runTest stacked [.int 1, .int 2, .double (Float.of_bits 0x123456789),
+    .double (Float.of_bits 0x98765432), .long 0xabcdef0123456789] (.Vlong 0xabcdef0123456789)
+#guard runTest (leaf [.Xsingle] .Xsingle (x 1))
+    [.single (Float32'.of_bits 0x7fa12345)] (.Vsingle (Float32'.of_bits 0x7fa12345))
+#guard runTest (leaf [] .Xint (.Econst (.Ointconst 42))) [] (.Vint 42)
+#guard (prologue (fun _ => 0) [.Pmovq_mr (X86_32.addr 2) .RCX] [none, none, none]).isNone
+#guard (prologue (fun _ => 0) [.Pmovq_mr (.Addrmode (some .RSP) none (.inl 1)) .RCX]
+    [none, none, none]).isNone
+#guard (prologue (fun _ => 0) [.Pmovq_mr (.Addrmode (some .RBP) none (.inl 0)) .RCX]
+    [none, none, none]).isNone
+
+#print axioms registers_incoming
+#print axioms home_correct
+#print axioms run_correct
 #print axioms padded_env
 #print axioms padded_length
 #print axioms compile_spec

@@ -6,6 +6,7 @@
   semantics for the assembler or for host execution.
 -/
 import LCC.X86.ScalarSource
+import LCC.X86.Win64Entry
 import LCC.Common.Behaviors
 
 namespace LCC.X86.ScalarSource
@@ -196,12 +197,25 @@ theorem checked_win64_refinement [ExternalCalls] {p : Csyntax.program} {atoms : 
       toCminor p atoms = .ok cm ∧
       PTree.get cm.prog_main (prog_defmap cm) = some (.Gfun (.Internal f)) ∧
       f.fn_sig = signature_main ∧
-      ScalarLeaf.win64 f = some g ∧ g.stores = [] ∧ asm = pre ++ g.text (Atoms.extern_atom atoms cm.prog_main) ++ post ∧
+      ScalarLeaf.win64 f = some g ∧ g.stores = [] ∧
+      asm = pre ++ g.text (Atoms.extern_atom atoms cm.prog_main) ++ post ∧
       X86_32.exec g.body s = some s' ∧ s'.stack = s.stack ∧
+      (∀ regs, g.run regs s = some (ra, .Vint s'.ax, tail)) ∧
       ProgramBehaves (Csem.semantics p) (.Terminates E0 s'.ax) := by
   obtain ⟨cm, f, m, hcm, he, hf, ht, hm⟩ := checkedMain_spec h
   obtain ⟨g, s', pre, post, _, hg, hstores, htxt, hr, htail, hb, hi⟩ :=
     win64_main hcm he hf ht hm s ra tail hs
-  exact ⟨cm, f, g, s', pre, post, hcm, hf, ht, hg, hstores, htxt, hr, htail, safe_result hsafe hb hi⟩
+  refine ⟨cm, f, g, s', pre, post, hcm, hf, ht, hg, hstores, htxt, hr, htail, ?_,
+    safe_result hsafe hb hi⟩
+  obtain ⟨e, _, hc⟩ := Option.bind_eq_some_iff.mp hg
+  obtain ⟨_, _, _, _, hsig, _⟩ := X86_64.Win64.compile_spec hc
+  change g.signature = f.fn_sig at hsig
+  intro regs
+  unfold X86_64.Win64.Function.run
+  rw [hstores, X86_64.Win64.prologue]
+  change (X86_32.exec g.body s).bind _ = _
+  rw [hr, hsig, ht]
+  simp [htail, hs, I64.ofwords_recompose]
+  <;> rfl
 
 end LCC.X86.ScalarSource
