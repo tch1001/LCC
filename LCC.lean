@@ -233,6 +233,7 @@ import LCC.Cparser.Parser
 import LCC.Cparser.Pretoken
 import LCC.Cparser.Preprocess.PhysicalProof
 import LCC.Cparser.Lexer
+import LCC.Cparser.LexerProof
 import LCC.Cparser.Preparser
 import LCC.Cparser.DeLexer
 import LCC.Cparser.ErrorReports

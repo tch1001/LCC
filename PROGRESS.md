@@ -2505,3 +2505,10 @@ acceptability, non-overlap, typing and count. Explicit module builds,
 See [the AArch64 record](docs/progress/PostParity-aarch64.md) for the Apple
 small-integer caveat. Next add operator evaluation with target NaN rules.
 Code generation and driver integration remain open.
+
+## 2026-12-14 — post-parity lexer
+
+* Proved successful string concatenation groups maximal runs, preserves
+  contents, encoding rules, locations, other tokens and the final EOF.
+  Built Lexer, LexerProof.Merge, LexerProof and LCC. Axiom checks pass.
+  See docs/progress/PostParity-lexer.md for exact limits and next steps.
