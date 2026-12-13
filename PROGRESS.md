@@ -4208,3 +4208,10 @@ Root 1,911 jobs. GCC and both Linux ABI harnesses returned 42. The full
 six-configuration scalar regression passed. See the
 [receipt](docs/progress/PostParity-x86.md). Next, establish explicit
 stack depth bounds for emitted scalar instructions.
+
+## 2026-12-14 — Post-parity C2C, local read relation
+
+Proved direct open-expression conversion and Csem termination under a
+source stamp, atom table and memory correspondence. 17 modules, LCC
+and nine tests passed. Next prove preservation by local writes. See
+docs/progress/PostParity-c2c.md.

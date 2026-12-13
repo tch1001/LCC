@@ -55,12 +55,12 @@ theorem Correct.convert (h : Correct a x) (env : Env.t) :
   rw [convertExpr_eq]
   exact h.worker env _ (by omega)
 
-private theorem unary_eq {op op'} (hop : Unary op op') (env : Env.t) (n : Nat) :
+theorem unary_eq {op op'} (hop : Unary op op') (env : Env.t) (n : Nat) :
     exprWorker (n+1) env (node (.EUnop op a)) =
       (do C2C.ewrap (Ctyping.eunop op' (← exprWorker n env a))) := by
   cases hop <;> rfl
 
-private theorem binary_eq {op op'} (hop : C2C.convertBinaryOp op = some op')
+theorem binary_eq {op op'} (hop : C2C.convertBinaryOp op = some op')
     (env : Env.t) (n : Nat) :
     exprWorker (n+1) env (node (.EBinop op a b intTy)) =
       (do
@@ -133,7 +133,7 @@ theorem binary_int {op op'} (hop : C2C.convertBinaryOp op = some op')
       Option.map Val.Vint (if I32.ltu w I32.iwordsize then some (I32.shr v w) else none)
     split <;> rfl
 
-private theorem binary_missing {op op'} (hop : C2C.convertBinaryOp op = some op')
+theorem binary_missing {op op'} (hop : C2C.convertBinaryOp op = some op')
     (x : Int32) : CSemantics.binary op x (fun _ => none) = none := by
   cases op <;> first | rfl | contradiction
 
@@ -224,10 +224,10 @@ theorem Correct.binary {op op'} (hop : C2C.convertBinaryOp op = some op')
         rfl
       | some w => exact binary_int hop v w ge m
 
-private theorem bool_int (v : Int32) (m : Mem) :
+theorem bool_int (v : Int32) (m : Mem) :
     bool_val (.Vint v) type_int32s m = some (!(v == I32.zero)) := rfl
 
-private theorem cast_bool (v : Int32) (m : Mem) :
+theorem cast_bool (v : Int32) (m : Mem) :
     sem_cast (.Vint v) type_int32s type_bool m =
       some (.Vint (CSemantics.boolInt (v != I32.zero))) := by
   change some (Val.Vint (if v == I32.zero then I32.zero else I32.one)) = _
