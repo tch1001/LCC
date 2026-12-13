@@ -361,3 +361,23 @@ Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
 All Mach instruction families now occur in SupportedCode true, still
 with restricted Mop and Mcond. Next expand these restrictions. Earlier
 passes, assembly expansion, printing and driver support remain open.
+
+## 2026-12-14 — Scalar arithmetic
+
+AsmScalar proves less-defined arguments and actual register writes for
+38 operations, covering signed and unsigned divisions at both integer
+widths, multiply-add/subtract, all single and double arithmetic operations
+in Mach, widening/narrowing, and all integer/FP conversions. AsmRegister
+covers positive zero via XZR and arbitrary other FP constants with the
+X16 literal-load clobber. Both simulation directions include these cases,
+including the AArch64 floating-point NaN policies. Partial evaluations
+need only be simulated when a Mach step exists.
+
+Explicit AsmImmediate, AsmScalar, AsmRegister, AsmLabels, AsmSimulation,
+LCC.AArch64 and LCC builds passed (1931 jobs). tests/AArch64.lean passed
+for symbolic integer-to-double scaling and narrowing, bounded execution
+including zero, NaN and nonzero constants, multiply-add and division.
+Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
+Next handle shifted and logical operands. Comparison and select, general
+conditions, earlier passes, expansion, printing and driver support remain
+open.

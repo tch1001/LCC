@@ -11,6 +11,10 @@ inductive Writes (rel : Relocation) (ge : Asm.Genv)
   | last {i rs} (plain : ∀ l, i ≠ .Plabel l)
       (exec : ∀ f m, exec_instr rel ge f i rs m = .Next (write rs dst v) m) :
       Writes rel ge dst v k (i :: k) rs
+  | literal {i rs} (plain : ∀ l, i ≠ .Plabel l)
+      (exec : ∀ f m, exec_instr rel ge f i rs m =
+        .Next (write (Asm.set rs (.IR .X16) .Vundef) dst v) m) :
+      Writes rel ge dst v k (i :: k) rs
   | first {i c rs p x} (scratch : p = dst ∨ p = .IR .X16) (plain : ∀ l, i ≠ .Plabel l)
       (exec : ∀ f m, exec_instr rel ge f i rs m = .Next (write rs p x) m)
       (tail : Writes rel ge dst v k c (write rs p x)) :
@@ -38,6 +42,18 @@ theorem Writes.steps [ExternalCalls] (abi : Archi.AbiKind) (m : Mem)
     · intro r h
       have diff : preg_of r ≠ preg_of dst := fun e => h (preg_of_injective e)
       simp [u, write, nextinstr, Asm.set, (preg_not_reserved r).2.2.2.2, diff]
+  | @literal i rs _ exec =>
+    let u := write (Asm.set rs (.IR .X16) .Vundef) (preg_of dst) v
+    have pc : u .PC = Val.offset_ptr (rs .PC) POfs.one := by
+      simp [u, write, nextinstr, Asm.set, Ne.symm hd.2.2.2.2]
+    refine ⟨u, plus_one _ (loc.step abi (fun f => exec f m)), loc.next pc, ?_,
+      same_block_next pc, ?_, ?_⟩
+    · simp [u, write, nextinstr, Asm.set, Ne.symm hd.2.2.2.1]
+    · simp [u, write, nextinstr, Asm.set, hd.2.2.2.2]
+    · intro r h
+      have diff : preg_of r ≠ preg_of dst := fun e => h (preg_of_injective e)
+      simp [u, write, nextinstr, Asm.set, (preg_not_reserved r).2.2.2.2, diff,
+        (preg_not_reserved r).1]
   | @first i c rs p x scratch _ exec _ ih =>
     let u := write rs p x
     have pc : u .PC = Val.offset_ptr (rs .PC) POfs.one := by

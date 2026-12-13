@@ -1,10 +1,13 @@
 /- Address, move, truncation and add-immediate operations. -/
-import LCC.AArch64.AsmImmediate
+import LCC.AArch64.AsmScalar
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
 
 inductive RegisterOp : Operation → List Mreg → Prop where
+  | scalar {op args} (ok : ScalarOp op args) : RegisterOp op args
+  | float (f : Float) : RegisterOp (.Ofloatconst f) []
+  | single (f : Float32') : RegisterOp (.Osingleconst f) []
   | move (r : Mreg) : RegisterOp .Omove [r]
   | low (r : Mreg) : RegisterOp .Olowlong [r]
   | add (n : Int32) (r : Mreg) : RegisterOp (.Oaddimm n) [r]
@@ -12,11 +15,11 @@ inductive RegisterOp : Operation → List Mreg → Prop where
   | stack (ofs : Ptrofs) : RegisterOp (.Oaddrstack ofs) []
   | symbol (id : Ident) (ofs : Ptrofs) : RegisterOp (.Oaddrsymbol id ofs) []
 
-def register_value (ge : Asm.Genv) (rs : Regset) (op : Operation) (args : List Mreg) :=
-  (eval_operation ge (rs .SP) op (Mach.reglist (rs ∘ preg_of) args) Mem.empty).getD .Vundef
-
 theorem RegisterOp.destroyed {op : Operation} {args : List Mreg} (ok : RegisterOp op args) :
-    destroyed_by_op op = [] := by cases ok <;> rfl
+    destroyed_by_op op = [] := by
+  cases ok with
+  | scalar ok => exact ok.destroyed
+  | _ => rfl
 
 theorem RegisterOp.lessdef {op : Operation} {args : List Mreg} (ok : RegisterOp op args)
     {sg : Mach.genv} {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset} {m : Mem} {sp x : Val}
@@ -27,6 +30,10 @@ theorem RegisterOp.lessdef {op : Operation} {args : List Mreg} (ok : RegisterOp 
   unfold register_value
   rw [eval_operation_preserved sg ge sym, hsp]
   cases ok with
+  | scalar ok =>
+    rw [← eval_operation_preserved sg ge sym, ← hsp]
+    exact ok.lessdef agree eval
+  | float | single => cases eval; exact .lessdef_refl _
   | move r => cases eval; exact agree r
   | low r => cases eval; exact Val.loword_lessdef _ _ (agree r)
   | add n r => cases eval; exact Val.add_lessdef _ _ _ _ (agree r) (.lessdef_refl _)
@@ -41,6 +48,25 @@ theorem RegisterOp.plan {op : Operation} {args : List Mreg} (ok : RegisterOp op 
     (tr : transl_op reloc op args dst k = .ok ac) :
     Writes rel ge (preg_of dst) (register_value ge rs op args) k ac rs := by
   cases ok with
+  | scalar ok => exact ok.plan rel ge rs tr
+  | float f =>
+    change Res.bind (freg_of dst) (fun rd => .ok
+      ((if f = Float.zero then Instruction.Pfmovi .D rd .XZR else .Pfmovimmd rd f) :: k)) = .ok ac at tr
+    obtain ⟨rd, hd, tr⟩ := Res.bind_inversion tr
+    cases tr
+    rw [freg_of_eq hd]
+    split
+    next he => subst f; exact .last (by simp) (fun _ _ => rfl)
+    next => exact .literal (by simp) (fun _ _ => rfl)
+  | single f =>
+    change Res.bind (freg_of dst) (fun rd => .ok
+      ((if f = Float32'.zero then Instruction.Pfmovi .S rd .XZR else .Pfmovimms rd f) :: k)) = .ok ac at tr
+    obtain ⟨rd, hd, tr⟩ := Res.bind_inversion tr
+    cases tr
+    rw [freg_of_eq hd]
+    split
+    next he => subst f; exact .last (by simp) (fun _ _ => rfl)
+    next => exact .literal (by simp) (fun _ _ => rfl)
   | move r =>
     change Writes _ _ _ (rs (preg_of r)) _ _ _
     change (match preg_of dst, preg_of r with

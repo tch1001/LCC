@@ -587,3 +587,39 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (x : Int32)
 #print axioms getparam_steps
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def scaled (x : Int32) (y : Float) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R0, .Mop .Ofloatofint [.R0] .F0, .Mop (.Ofloatconst y) [] .F1,
+   .Mop .Omulf [.F0,.F1] .F0, .Mop .Osingleoffloat [.F0] .F0, .Mop .Ointofsingle [.F0] .R0,
+   .Mreturn]
+
+#guard runMach (scaled 21 (Float.of_bits 0x4000000000000000)) == some 42
+#guard runMach (scaled 21 Float.zero) == some 0
+#guard runMach (scaled 21 (Float.of_bits 0x7ff8000000000001)) == none
+#guard runMach [.Mop (.Ointconst 3) [] .R1, .Mop (.Ointconst 13) [] .R2,
+  .Mop .Omuladd [.R1,.R1,.R2] .R0, .Mop .Odivu [.R0,.R1] .R0, .Mreturn] == some 14
+
+private def scaledProgram (x : Int32) (y : Float) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (scaled x y) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (x : Int32) (y : Float) {tp : Asm.Program}
+    (h : transf_program symbols (scaledProgram x y) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (scaledProgram x y))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [scaledProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩
+  exact .op (.int x) (.op (.reg (.scalar (.Ofloatofint .R0)))
+    (.op (.reg (.float y)) (.op (.reg (.scalar (.Omulf .F0 .F1)))
+      (.op (.reg (.scalar (.Osingleoffloat .F0))) (.op (.reg (.scalar (.Ointofsingle .F0))) .ret)))))
+
+#print axioms ScalarOp.lessdef
+#print axioms ScalarOp.plan
+
+end LCC.AArch64

@@ -2577,3 +2577,11 @@ Every Mach instruction family now occurs in the simulations, but Mop
 and Mcond still have syntax restrictions. Explicit modules, root and
 tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next expand the operation and branch language.
+
+## 2026-12-14 — post-parity AArch64 scalar arithmetic
+
+Both simulations cover the target floating-point constants, arithmetic,
+precision changes, integer conversions, and the integer divisions and
+multiply-add/subtract instructions. Explicit modules, root and
+tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next expand the logical and shift operations.

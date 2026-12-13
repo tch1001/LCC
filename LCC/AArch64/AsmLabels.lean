@@ -128,7 +128,7 @@ theorem Writes.labels {rel : Relocation} {ge : Asm.Genv} {r : Preg}
     {k ac : Code} {v : Val} {rs : Regset} {lbl : Label} {target : Code}
     (plan : Writes rel ge r v k ac rs) (h : TargetLabel lbl k target) : TargetLabel lbl ac target := by
   induction plan with
-  | last p _ => exact h.skip (p _)
+  | last p _ | literal p _ => exact h.skip (p _)
   | first _ p _ _ ih => exact ih.skip (p _)
   | moves run _ _ ih => exact ih.moves run
 
