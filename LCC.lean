@@ -18,6 +18,8 @@ import LCC.Common.Errors
 import LCC.Common.Subtyping
 import LCC.ARM.CoreExample
 import LCC.ARM.ForwardSimulation
+import LCC.ARM.FixupExecution
+import LCC.ARM.FixupLocations
 import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST

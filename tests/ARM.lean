@@ -1,5 +1,7 @@
 import LCC.ARM.CoreExample
 import LCC.ARM.ForwardSimulation
+import LCC.ARM.FixupExecution
+import LCC.ARM.FixupLocations
 
 namespace LCC.ARM.Tests
 
@@ -425,5 +427,35 @@ example (cfg : Config) (n : Int32) :
 #print axioms transf_program_correct
 #print axioms safe_behavior_preserved
 #print axioms behavior_improved
+
+open Asmexpand
+
+def mixedPrecision : Signature :=
+  ⟨[.Xsingle, .Xfloat, .Xsingle, .Xsingle, .Xfloat], .Xfloat, cc_default⟩
+
+#guard fixup_arguments v7a .outgoing mixedPrecision =
+  [.Pfcpy_sf .SR1 .FR2, .Pfcpy_sf .SR4 .FR3, .Pfcpyd .FR3 .FR4]
+#guard fixup_arguments v7m .incoming mixedPrecision =
+  [.Pfcpyd .FR4 .FR3, .Pfcpy_fs .FR3 .SR4, .Pfcpy_fs .FR2 .SR1]
+#guard fixup_arguments v6 .outgoing mixedPrecision =
+  [.Pfcpy_if .IR0 .FR0, .Pfcpy_iif .IR2 .IR3 .FR2]
+#guard fixup_arguments v7r .incoming mixedPrecision =
+  [.Pfcpy_fii .FR2 .IR3 .IR2, .Pfcpy_fi .FR0 .IR0]
+#guard fixup_arguments v7m .outgoing
+    {mixedPrecision with sig_cc := {cc_default with cc_vararg := some 2}} =
+  [.Pfcpy_if .IR0 .FR0, .Pfcpy_iif .IR3 .IR2 .FR2]
+#guard fixup_result v7m .outgoing mixedPrecision = []
+#guard fixup_result v7r .outgoing mixedPrecision = [.Pfcpy_iif .IR1 .IR0 .FR0]
+#guard fixup_result v6 .incoming mixedPrecision = [.Pfcpy_fii .FR0 .IR0 .IR1]
+#guard (argumentCopies v7a ⟨List.replicate 17 .Xsingle, .Xvoid, cc_default⟩).length = 8
+#guard (runMoves (fun i => BitVec.ofNat 32 i) (fixup_arguments v7a .outgoing mixedPrecision)).map
+  (fun f => (f 17, f 20, f 22, f 23)) = some (20, 22, 24, 25)
+
+#print axioms Asmexpand.first_free_single
+#print axioms Asmexpand.first_free_double
+#print axioms Asmexpand.argument_locations
+#print axioms Asmexpand.arguments_correct
+#print axioms Asmexpand.results_correct
+#print axioms Asmexpand.call_roundtrip
 
 end LCC.ARM.Tests

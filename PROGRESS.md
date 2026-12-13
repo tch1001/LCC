@@ -2537,3 +2537,10 @@ to the common simulation framework.
 assembly forward simulation and safe behavior preservation, including
 infinite executions. Common trace and symbol agreement, builds and tests
 passed. The pre-expansion assembly and earlier compiler boundaries remain.
+
+## 2026-12-14 · ARM32 physical ABI moves
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records EABI/EABI-HF
+argument and result moves, including a bit-level execution proof for
+overlapping VFP registers. All checks passed. Frame and builtin expansion,
+printing and simulation of the full post-expansion stage remain.
