@@ -141,3 +141,26 @@ Relocation.ofLow are a subset of propext, Classical.choice and Quot.sound.
 Next lift straight-line execution to Smallstep.Star with actual instruction
 fetch. General Mach simulation, earlier passes, expansion, printing and
 driver support remain open.
+
+## 2026-12-14 — Instruction fetch, frames and integer computations
+
+* AsmExecution connects the prefix semantics to actual instruction fetch
+  and Smallstep.Plus. It proves 1–2 and 1–4 instruction length bounds for
+  32-bit and 64-bit integer constants respectively.
+* AsmFrames uses the production transf_program and global-environment
+  matching. The prologue theorem takes the actual allocation and two
+  successful Mach stores. The return theorem covers a direct-offset
+  return-address load with the corresponding successful loads and free.
+  AsmAux separates the stores in the allocator to bound kernel reduction.
+* AsmBinary proves the actual translated single-instruction cases for 26
+  integer binary operators under Val.lessdef register correspondence.
+  AsmStraight relates a common inductive evaluation of arbitrary straight-line
+  lists of these operations and integer constants to Mach.Step and Asm.Step.
+  Its conclusion ends at the return instruction and translated epilogue.
+
+Explicit builds of all five changed modules, LCC.AArch64 and LCC passed
+(1918 jobs). Lean tests/AArch64.lean passed, including a symbolic
+multiply/add computation with register reuse and overflow execution. All
+new printed theorems use only a subset of propext, Classical.choice and
+Quot.sound. Next compose complete behavior for this fragment. General
+Mach simulation, earlier passes, expansion and printing remain open.

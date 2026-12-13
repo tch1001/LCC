@@ -1,4 +1,6 @@
 /- Run with lake env lean tests/AArch64.lean -/
+import LCC.AArch64.AsmFrames
+import LCC.AArch64.AsmStraight
 import LCC.AArch64.AsmStep
 import LCC.AArch64.Asmgen
 import LCC.AArch64.AsmgenProof
@@ -221,5 +223,30 @@ private def runMach (c : Mach.code) : Option Int32 :=
 #print axioms Relocation.ofLow
 #print axioms exec_instr_move
 #print axioms semantics_determinate
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen
+
+private def muladd (x y z : Int32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R0, .Mop (.Ointconst y) [] .R1,
+   .Mop .Omul [.R0,.R1] .R1, .Mop (.Ointconst z) [] .R0,
+   .Mop .Oadd [.R1,.R0] .R0, .Mreturn]
+
+private theorem muladd_computes (x y z : Int32) (ms : Mach.regset) :
+    Computes ms (muladd x y z) (I32.add (I32.mul x y) z) :=
+  .int x (.int y (.bin .Omul .R0 .R1 (.int z (.bin .Oadd .R1 .R0 (.ret rfl)))))
+
+#guard runMach (muladd 0x7fffffff 2 5) == some 3
+
+#print axioms loadimm32_steps
+#print axioms loadimm64_steps
+#print axioms BinaryInt.steps
+#print axioms function_entry
+#print axioms prologue_steps
+#print axioms direct_return_steps
+#print axioms Computes.mach_steps
+#print axioms Computes.asm_steps
 
 end LCC.AArch64

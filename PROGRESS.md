@@ -2490,3 +2490,12 @@ a constructive symbolic-address split. Explicit module builds, root and
 translated execution tests passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next lift straight-line execution proofs to the assembly step relation.
 Mach simulation, expansion and driver support remain open.
+
+## 2026-12-14 — post-parity AArch64 execution proofs
+
+Lifted constant materialization to instruction fetch and positive assembly
+steps. Added program correspondence, frame execution and proofs for
+straight-line Mach code with 26 binary integer operations and 32/64-bit
+constants. Explicit modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next compose
+whole-program behavior for this fragment. General simulation is still open.
