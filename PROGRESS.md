@@ -2450,3 +2450,12 @@ on real Elab and transform outputs (13 cases). The new evaluator defines a
 partial signed-int observation only. Elab remains unverified. Next, prove
 soundness for a Cabs-to-C typing and translation validator. See
 [the lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Expression proofs
+
+Built `LCC.Cparser.ElabExprProof` and root, passed
+`lake env lean tests/ElabExprProof.lean`. Validator soundness, completeness,
+literal range and semantic agreement under compatible bindings have only
+the three standard axioms. This is an opt-in signed-int expression fragment.
+Next, extend the proof to statements and main. Details in
+[the lane note](docs/progress/PostParity-elab.md).
