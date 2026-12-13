@@ -2458,3 +2458,12 @@ Proved local lookup, shadowing, override and scope rules. Root (1,892 jobs),
 explicit builds, regressions and axiom checks passed. Full grammar-level
 scope correctness remains open. Next, connect the source wrappers. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 — Post-parity parser, text entry points
+
+Verified the two text checks and related successful source parsing to the
+actual lexical stages and an LR derivation with the exact Cabs result.
+Explicit builds, root (1,893 jobs), regression tests and axiom checks
+passed. Full-word composition takes two lexer EOF lemmas. Next, strengthen
+the global classification invariant. See
+[the parser record](docs/progress/PostParity-parser.md).
