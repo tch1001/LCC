@@ -4567,3 +4567,10 @@ The output has no ELF wrapper or loader semantics. See the
 [integration notes](docs/progress/PostParity-integration.md).
 Next include this regression in the combined suite and audit new target
 and source proofs.
+
+## 2026-12-14 · Post-parity targets · Constant conditions
+
+Target.Conversions and SimplExprOps select cast semantics, constant
+branches, volatile accesses and field locations. The root build and
+TargetSimplExprOps passed. Next integrate recursive Csyntax lowering.
+See [receipt](docs/progress/PostParity-targets.md).
