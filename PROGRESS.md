@@ -3732,3 +3732,11 @@ unsupported. Next, RIP-relative loads and PC32 validation.
   checks passed. See `docs/progress/PostParity-expand.md`.
 - Open cases include memory-writing loops, arbitrary bodies, external
   calls and observable events. Next establish the stack block invariant.
+
+## 2026-12-14 — Post-parity parser, diagnostic indices
+
+Verified that the diagnostic replay finds the LR failure's actual token
+on terminated streams. Explicit builds and `LCC lcc` (2,232 jobs) passed,
+alongside 33 guards, 40 axiom checks, both smoke suites, 84/84 native
+comparisons and 8/8 rejection checks. Next, connect the result to span
+reattachment. See [the parser record](docs/progress/PostParity-parser.md).

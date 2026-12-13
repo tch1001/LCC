@@ -5,6 +5,7 @@ import LCC.Cparser.TypedefProof
 import LCC.Cparser.ParseProof
 import LCC.Cparser.ParseCompleteness
 import LCC.Cparser.ParserSteps
+import LCC.Cparser.ParseReplay
 
 namespace LCC.Cparser
 open Parser Parse
@@ -100,5 +101,16 @@ private def declarationWord : List token :=
 #guard !(parse_tokens "f.i" [.RETURN here] (parser_log_fuel [.RETURN here])).isOk
 #guard !(parse_tokens "f.i" [.INT here, .EOF (), .INT here]
   (parser_log_fuel [.INT here, .EOF (), .INT here])).isOk
+
+#print axioms Parse.parserFailureIndex_spec
+#print axioms Parse.parserFailureIndex_bounds
+#print axioms Parse.parserFailureIndex_token
+#print axioms Parse.parse_string_failure_index
+
+#guard parserFailureIndex [.INT here, .VAR_NAME ("x", here), .RETURN here, .EOF ()] 20 = some 2
+#guard parserFailureIndex [.INT here, .EOF (), .VAR_NAME ("x", here)] 20 = some 1
+#guard parserFailureIndex [.INT here, .VAR_NAME ("x", here)] 20 = some 2
+#guard parserFailureIndex declarationWord 20 = none
+#guard parserFailureIndex declarationWord 0 = none
 
 end LCC.Cparser

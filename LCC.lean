@@ -291,6 +291,7 @@ import LCC.Cparser.ParserSize
 import LCC.Cparser.ParseCompleteness
 import LCC.Cparser.ParserBudget
 import LCC.Cparser.ParserSteps
+import LCC.Cparser.ParseReplay
 import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.TransformProof
