@@ -20,6 +20,7 @@ import LCC.ARM.CoreExample
 import LCC.ARM.ForwardSimulation
 import LCC.ARM.FixupExecution
 import LCC.ARM.FixupLocations
+import LCC.ARM.ExpandFrameProof
 import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST

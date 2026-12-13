@@ -332,3 +332,27 @@ standard axiom checks passed. This is a separate register-copy theorem.
 Full post-expansion instruction semantics and integration with the
 pre-expansion simulation are open. Next implement frame, call and builtin
 expansion, then assembly printing and cross-assembler tests.
+
+## 2026-12-14 · ARM expansion and frame execution
+
+`Asmexpand.expand_program` lowers frames, calls and returns and routes
+inline, volatile, memcpy and annotation builtins. It reserves fresh
+labels above all original branch and jump-table references. Malformed
+memory and frame operands, unknown builtins and nonvariadic va_start take
+error paths. The expansion emits VFP for aligned eight-byte copies.
+Literal loads remain symbolic until printing. Inline assembly, debug
+and annotation records survive as directives.
+
+`allocate_correct`, `release_correct` and `frame_roundtrip` cover every
+successful expansion of the named frame operations, including offsets
+above 4095 and the variadic argument save area. The straight-line model
+shares the ARM arithmetic semantics and uses a total stack of words
+indexed by physical 32-bit offsets. The setup theorem gives the exact
+new words and register effects, and teardown only requires SP and the
+saved link. This leaves byte-level permissions and aliasing open.
+Neither builtin expansion nor the entire expanded program has a
+simulation theorem.
+
+Four explicit modules, root (1,946 jobs), ARM tests (120 guards) and
+standard axiom checks passed. Next implement assembly output, constant
+placement and cross-assembler tests without changing the main driver.

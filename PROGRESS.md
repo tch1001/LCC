@@ -2544,3 +2544,10 @@ passed. The pre-expansion assembly and earlier compiler boundaries remain.
 argument and result moves, including a bit-level execution proof for
 overlapping VFP registers. All checks passed. Frame and builtin expansion,
 printing and simulation of the full post-expansion stage remain.
+
+## 2026-12-14 · ARM32 post-expansion frame execution
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records program
+expansion for calls, frames and builtins and the word-stack proofs of
+frame setup and teardown. Builds and tests passed. Next print and
+assemble output. Full expansion simulation remains open.

@@ -32,7 +32,8 @@ ARM Mach programs into pre-expansion assembly and executes internal code with
 variants. Lean proves a forward simulation in the common LCC framework,
 including preservation of safe terminating, diverging and reactive behaviors.
 Builtins and external calls require compatible external semantics.
-Separate proofs check the physical ABI moves with overlapping VFP registers.
+A later pass expands frames, calls and builtins. Separate execution proofs
+cover the physical ABI moves and word-stack frame setup and teardown.
 The driver and full compiler theorem still cover x86-64 Linux only.
 
 ## Status (2026-12-05)
