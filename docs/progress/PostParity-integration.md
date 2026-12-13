@@ -65,3 +65,39 @@ corpus, PIE/non-PIE ELF validation and target selection passed. The proof
 boundary fault-injection suite and six benchmark harness tests passed
 separately. No open build failure. Next join the actual frontend inputs
 to the per-stage validators. No release receipt is claimed.
+
+## 2026-12-14 · Source to expanded x86-64
+
+`Integration.capture_iff` proves that replay recovers the exact Cabs and
+typed trees used by the production frontend. `capture_complete` excludes
+losing any successful translation to that replay. The state witnesses include
+the debug replay, both diagnostic checkpoints and the original C2C conversion.
+`Execution.grammar` derives the finite Menhir tree on the parser's canonical
+input word.
+
+`Integration.compile` runs the separate checked preprocessor, the real pure
+frontend with replay, Elab and transform validators, checked C2C, the traced
+compiler and expansion validator. `compile_sound` exposes one connected
+derivation and the same integer observation at all boundaries. In particular
+it applies to every evaluation order of Csem. `compile_behavior` proves,
+under the existing external-call semantics, that for **any accepted compile**
+the set of expanded program behaviors is exactly the silent return observed
+on the parsed syntax. The source observation uses only preprocessing,
+parsing and the Cabs evaluator. It is independent of the validators and the
+compiled code, and represents the supported LCC dialect.
+
+The syntax fragment is the intersection of all validators. At this checkpoint
+that includes selected closed `int main` programs with pure expressions,
+conditionals and defined 32-bit operations. It is incomplete even for
+terminating programs. A rejected check returns no code. Source text uses the
+explicit freestanding header and macro environment. GCC preprocessing,
+general classification correctness, unsupported C constructs, assembly text
+meaning, linked executable behavior and unrestricted CLI correctness are open.
+
+Explicit builds of Capture, Typed, Source and LCC passed (1,996 jobs).
+`lake env lean -DwarningAsError=true tests/integration/Source.lean` passed all
+15 guards including header and conditional expansion, invalid operations,
+uninitialized locals, missing headers, parse errors and exhausted fuel.
+All nine axiom queries use only the three standard axioms. No unresolved
+build failures. Next integrate the lexer soundness and EOF proofs and
+check actual ELF outputs against the exact compiled program.

@@ -59,10 +59,12 @@ and condition spellings, mixed label allocation and the partition of function
 bodies into AT&T instruction groups. The executable compiler's
 verified boundary remains pre-expansion Asm.
 
-**Integration (2026-12-14).** An optional checked path now composes
-the traced x86-64 Linux compiler and expansion proofs. Its backward
-simulation starts at Csyntax and ends at expanded Asm for accepted,
-silently terminating programs. The normal CLI remains unchecked at expansion.
+**Integration (2026-12-14).** For the restricted signed-int language,
+`LCC.Integration.compile_behavior` connects the checked preprocessor and
+the parsed Cabs evaluator to expanded x86-64 semantics. Successful validation
+certifies exactly one silent return. Unsupported sources can be rejected.
+This is an optional path. The normal CLI still uses GCC preprocessing
+and unchecked expansion. Assembly text and executable behavior remain open.
 See [integration results and open boundaries](docs/progress/PostParity-integration.md)
 and run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.

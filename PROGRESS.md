@@ -2815,3 +2815,12 @@ Added a big-endian binary path with kernel-checked decoding and a separate
 GNU text printer. The LLVM assembler produced identical bytes for the
 272-byte test. Next lift the leaf result to closed Cminor and restricted
 Csyntax mains. [Scope](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 · Integration · Restricted source to expanded x86-64
+
+`LCC.Integration.compile_behavior` now connects the signed-int source evaluator
+to every expanded behavior on successful checked compilation. The three new
+modules, root (1,996 jobs), 15 source checks and nine axiom queries passed.
+No current failures. The standard CLI and executable behavior remain outside.
+Next connect lexer derivations and actual ELF artifact validation.
+See [the integration notes](docs/progress/PostParity-integration.md).
