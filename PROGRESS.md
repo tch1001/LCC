@@ -2482,3 +2482,9 @@ The new `validate_sound` and `validatedRun_checked` tie actual candidate
 strings to derived spellings and the real frontend result. Both GCC fixture
 modes, mutation tests and the root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
 record coverage. Next prove determinism of derivations.
+
+## 2026-12-14 • Post-parity preprocessing, determinism
+
+`Translates.unique` and `run_fuel_independent` pass kernel audit, regressions
+and root build. Next prove sufficient-budget completeness. See the
+[lane notes](docs/progress/PostParity-preprocess.md).
