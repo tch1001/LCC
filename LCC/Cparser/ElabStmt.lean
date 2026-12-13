@@ -4,13 +4,9 @@
   nested declaration-free blocks and conditionals. The expression
   evaluator fixes the order of evaluation only for pure expressions.
 -/
-import LCC.Cparser.ElabEffects
+import LCC.Cparser.ElabSwitch
 
 namespace LCC.Cparser.ElabProof
-
-inductive Outcome where
-  | normal (ρ : SourceStore)
-  | returned (v : Int32)
 
 def seq (o : Option Outcome) (k : SourceStore → Option Outcome) : Option Outcome :=
   match o with
@@ -45,6 +41,7 @@ mutual
           | none => some (.normal ρ)
         else evalStmt ρ t
     | .BLOCK ss _ => evalBlock ρ ss
+    | .SWITCH c b _ => evalSwitch ρ c b
     | _ => none
   termination_by s => sizeOf s
   decreasing_by all_goals simp_wf; omega
@@ -91,6 +88,8 @@ mutual
         TypedStmt Γ (.If e a (some b) l) (.mk (.Sif e' a' b') k) Γ
     | ifOnly {e e' a a' l k m} : IntExpr Γ e e' → TypedStmt Γ a a' Γ →
         TypedStmt Γ (.If e a none l) (.mk (.Sif e' a' (.mk .Sskip m)) k) Γ
+    | switch {e e' b b' l k} : IntExpr Γ e e' → uniqueLabels b = true → TypedArm Γ b b' →
+        TypedStmt Γ (.SWITCH e b l) (.mk (.Sswitch e' b') k) Γ
     | block {ss ts l k} : TypedBlock Γ ss ts Γ →
         TypedStmt Γ (.BLOCK ss l) (.mk (.Sblock ts) k) Γ
 
@@ -141,6 +140,11 @@ mutual
         checkStmt Γ a a' >>= fun ha =>
         if ea : ha.val = Γ then some ⟨Γ, .ifOnly h.down (closeScope ha ea)⟩
         else none
+    | .SWITCH e b _, .mk (.Sswitch e' b') _ =>
+        checkExpr Γ e e' >>= fun he =>
+        verify (P := uniqueLabels b = true) >>= fun labels =>
+        checkArm Γ b b' >>= fun hb =>
+        some ⟨Γ, .switch he.down labels.down hb.down⟩
     | .BLOCK ss _, .mk (.Sblock ts) _ =>
         checkBlock Γ ss ts >>= fun hs =>
         if es : hs.val = Γ then some ⟨Γ, .block (closeScope hs es)⟩
