@@ -1,6 +1,7 @@
 /- Finite execution preservation for a syntactically specified sublanguage
    of ARM Mach. Both sides use the actual, unrestricted instruction semantics. -/
 import LCC.ARM.AccessProof
+import LCC.ARM.BranchProof
 
 namespace LCC.ARM
 
@@ -77,7 +78,7 @@ theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
 def CoreInstr (allowStores : Bool) : Mach.Instruction → Prop
   | .Mop op args _ => CoreOp op args
   | .Mlabel _ | .Mcall .. | .Mtailcall .. | .Mreturn
-  | .Mload .. | .Mgetstack .. | .Mgetparam .. => True
+  | .Mload .. | .Mgetstack .. | .Mgetparam .. | .Mgoto _ | .Mjumptable .. => True
   | .Mstore .. | .Msetstack .. => allowStores
   | _ => False
 
@@ -168,6 +169,13 @@ theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
   case exec_Mop ev hrs =>
     subst_vars
     obtain ⟨out, steps, mt⟩ := exec_Mop env ext hm (ok.head wf) ev
+    exact ⟨rfl, _, steps, mt⟩
+  case exec_Mgoto find lookup =>
+    obtain ⟨out, steps, mt⟩ := exec_Mgoto ext hm find lookup
+    exact ⟨rfl, _, steps, mt⟩
+  case exec_Mjumptable arg idx find lookup hrs =>
+    subst_vars
+    obtain ⟨out, steps, mt⟩ := exec_Mjumptable ext hm arg idx find lookup
     exact ⟨rfl, _, steps, mt⟩
   case exec_Mgetstack ld =>
     obtain ⟨out, steps, mt⟩ := exec_Mgetstack ext hm ld

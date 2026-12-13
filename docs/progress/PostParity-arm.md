@@ -199,3 +199,16 @@ Tests included static membership of the global pointer load example and
 execution of translated shifted-index stores and cross-frame parameter
 loads in both modes. All guards and axiom checks passed. Next connect
 translated label lookup to the fetched semantics.
+
+## 2026-12-14 · Labels, offsets, jumps and jump tables
+
+`LabelProof` and `CodeTail` establish that every successfully translated
+instruction has its continuation as a suffix and can introduce only the
+source label. These structural results apply to the full instruction set.
+`return_address_exists` now covers arbitrary call sites, even unreachable
+ones. `BranchProof` connects the first matching Mach label to the actual
+assembly label position, using the code size check to rule out wraparound.
+Both termination theorems now include `Mgoto` and `Mjumptable`. Explicit
+builds and root passed (1,925 jobs). The tests check first-match behavior
+with duplicate labels, table selection and an out-of-bounds stuck state.
+Axiom checks passed. Next prove conditional branch execution.

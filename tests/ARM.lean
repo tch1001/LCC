@@ -256,4 +256,23 @@ example : CoreProgram (Genv.globalenv byteProgram) := by
 #print axioms exec_Msetstack
 #print axioms memory_termination_preserved
 
+def jumpProgram (idx : Int32) : Mach.Program :=
+  let yes := Pos.ofNat 2
+  let done := Pos.ofNat 3
+  let f := {tiny with fn_code :=
+    [.Mop (.Ointconst idx) [] .R1, .Mjumptable .R1 [.xH,yes], .Mlabel .xH,
+     .Mop (.Ointconst 1) [] .R0, .Mgoto done, .Mlabel yes, .Mop (.Ointconst 42) [] .R0,
+     .Mlabel done, .Mreturn, .Mlabel yes, .Mop (.Ointconst 0) [] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+
+#guard execute v6 (jumpProgram 0) = some 1
+#guard execute v7m (jumpProgram 1) = some 42
+#guard execute v7a (jumpProgram 2) = none
+
+#print axioms transl_instr_labels
+#print axioms return_address_exists
+#print axioms find_label_preserved
+#print axioms exec_Mgoto
+#print axioms exec_Mjumptable
+
 end LCC.ARM.Tests

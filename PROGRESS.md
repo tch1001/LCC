@@ -2497,3 +2497,10 @@ root build passed. Next extend simulation to explicit memory instructions.
 and fetched execution proofs for all load and store forms, with explicit
 stores conditional on a defined source value. Builds and tests passed.
 Next connect label lookup and branches.
+
+## 2026-12-14 · ARM32 label lookup and jumps
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records label preservation
+for all instructions, existence of call return offsets and simulation of
+jumps and jump tables. Explicit builds, root and tests passed. Next prove
+condition-code generation and conditional branches.
