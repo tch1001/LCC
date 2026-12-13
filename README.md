@@ -338,10 +338,13 @@ check external token spellings before emitting canonical output.
 lake env lean --run tools/check-preprocess.lean -D__COMPCERT__ \
   --quote constants.h tests/preprocess/constants.h tests/preprocess/check.c
 bash tests/preprocess-checked.sh
+lake env lean --run tests/PreprocessCorpus.lean --frontend  # set CCOMP_INCLUDE if runtime/include is elsewhere
 ```
 
 The [proof notes](docs/progress/PostParity-preprocess.md) detail supported
-directives, explicit header fixtures and rejected cases. The standard `lcc` driver still uses GCC.
+directives, explicit header fixtures and rejected cases. The validator
+checks all 84 corpus outputs from GCC with those test headers. The
+standard `lcc` driver still uses GCC.
 
 ## Resolved design questions (history in `docs/` and `PROGRESS.md`)
 

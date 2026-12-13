@@ -3746,3 +3746,30 @@ reattachment. See [the parser record](docs/progress/PostParity-parser.md).
   string codes fit unsigned 64 bits and character literals never use u8.
   Encoding, LexerProof, LCC (1,905 jobs), 51 axiom checks and regression
   tests pass. See docs/progress/PostParity-lexer.md for remaining limits.
+
+## 2026-12-14 • Post-parity preprocessing, conditional expressions
+
+Bounded nonnegative conditional arithmetic now passes soundness, uniqueness
+and completeness checks. 83/84 GCC outputs validate with the
+[documented fixtures](docs/progress/PostParity-preprocess.md). Root and
+regressions pass. Next preserve whitespace for multi-token stringization.
+
+## 2026-12-14 • Post-parity preprocessing, 84 fixture candidates
+
+Whitespace-preserving stringization is proved. All 84 GCC preprocessing
+candidates pass with the [explicit test headers](docs/progress/PostParity-preprocess.md).
+Root, CLI, GCC mutation tests and proof audit pass. Next run the corresponding
+canonical texts through FrontendHook.
+
+## 2026-12-14 • Post-parity preprocessing, fixture frontend
+
+All 84 checked corpus results reach FrontendHook and C2C with no frontend
+errors under the [fixture conditions](docs/progress/PostParity-preprocess.md).
+Root build passes. Next derive canonical text properties at the lexer boundary.
+
+## 2026-12-14 • Post-parity preprocessing, parser boundary
+
+`Translates.no_splices` rules out both forbidden parser input patterns.
+Single-line and ordinary-output results and the root build pass. See
+[lane notes](docs/progress/PostParity-preprocess.md) for the cross-branch
+composition. Next verify the conditional evaluator's numeric range.

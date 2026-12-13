@@ -15,9 +15,13 @@ theorem Truth.complete (h : Truth defs test b) :
     exact ⟨0, fun _ _ => congrArg some (Bool.eq_iff_iff.mpr (List.all_eq_true.trans ok.symm))⟩
   | anyDefined ok =>
     exact ⟨0, fun _ _ => congrArg some (Bool.eq_iff_iff.mpr (List.any_eq_true.trans ok.symm))⟩
-  | expression expansion valid =>
+  | expression resolve expansion valid =>
     obtain ⟨n, ok⟩ := expansion.complete
-    exact ⟨n, fun fuel bound => Option.bind_eq_some_iff.mpr ⟨_, ok fuel bound, valid⟩⟩
+    obtain ⟨m, evaluated⟩ := valid.complete
+    refine ⟨max n m, fun fuel bound => ?_⟩
+    have expanded := ok fuel (by omega)
+    have result := evaluated fuel (by omega)
+    simp [evalTest, resolve, expanded, result]
 
 theorem Chooses.complete {test : Condition} (h : Chooses defs enabled test b) :
     Sufficient (fun fuel => choose fuel defs enabled test = some b) := by

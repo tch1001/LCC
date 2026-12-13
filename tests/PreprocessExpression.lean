@@ -1,0 +1,39 @@
+import LCC.Cparser.Preprocess.Complete
+
+open LCC.Cparser.Preprocess
+
+#print axioms Expression.eval_sound
+#print axioms Expression.Evaluates.complete
+#print axioms Expression.Evaluates.unique
+#print axioms translates_iff
+
+private def branch (expr : String) : Option String :=
+  run {} ("#define X 4\n#if " ++ expr ++ "\nY\n#else\nN\n#endif\n")
+
+#guard branch "defined(X) && X >= 4 && !defined(NO)" == some "Y\n"
+#guard branch "((7 * 9 + 1) == 64) && ((0x35U & 0x0fU) == 5U)" == some "Y\n"
+#guard branch "defined X && !X" == some "N\n"
+#guard branch "!X + 1" == some "Y\n"
+#guard branch "1 + 2 * 3 == 7" == some "Y\n"
+#guard branch "(1 + 2) * 3 == 9" == some "Y\n"
+#guard branch "10 - 5 - 2 == 3" == some "Y\n"
+#guard branch "0 || 0 && 1" == some "N\n"
+#guard branch "1 || 0 && 0" == some "Y\n"
+#guard branch "17 / 5 == 3 && 17 % 5 == 2" == some "Y\n"
+#guard branch "(010 | 3) == 11 && (010 ^ 9) == 1" == some "Y\n"
+#guard branch "0x7fffffffffffffff" == some "Y\n"
+#guard branch "0xffffffffffffffffU" == none
+#guard branch "9223372036854775807 + 1" == none
+#guard branch "9223372036854775807 * 2" == none
+#guard branch "1 - 2" == none
+#guard branch "1 << 1" == none
+#guard branch "0 && 1 / 0" == none
+#guard branch "1 / 0" == none
+#guard branch "0x" == none
+#guard branch "09" == none
+#guard branch "(1)(2)" == none
+#guard branch "defined(1)" == none
+#guard branch "defined(" == none
+#guard branch "1 ? 2 : 3" == none
+#guard branch "1 >" == none
+#guard branch "((X)" == none

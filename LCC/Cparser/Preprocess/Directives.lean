@@ -3,16 +3,9 @@
   is discharged by the file interpreter. Header names are keys in an
   explicit environment, never filesystem requests.
 -/
-import LCC.Cparser.Preprocess.Macros
+import LCC.Cparser.Preprocess.Expression
 
 namespace LCC.Cparser.Preprocess
-
-def compact (ts : Tokens) : Tokens := ts.filter (· != " ")
-def trimLeft (ts : Tokens) : Tokens := ts.dropWhile (· == " ")
-def trimmed (ts : Tokens) : Tokens := (trimLeft (trimLeft ts).reverse).reverse
-
-def macroName (name : String) : Bool :=
-  identifier name && ordinaryToken name && name != "defined"
 
 def parameters (ts : Tokens) : Option Tokens := do
   if ts.isEmpty then return []
@@ -30,13 +23,14 @@ def definition (afterName : Tokens) : Option Macro := do
   match afterName with
   | [] => return .object []
   | " " :: ts =>
-    let body := compact ts
+    let body := trimmed ts
     guard (body.all ordinaryToken)
     return .object body
   | "(" :: ts =>
-    let (formals, suffix) := (compact ts).span (· != ")")
+    let (formals, suffix) := ts.span (· != ")")
     let ")" :: body := suffix | none
-    let params ← parameters formals
+    let params ← parameters (compact formals)
+    let body := trimmed body
     guard (form params body != .unsupported)
     return .function params body
   | _ => none
@@ -75,19 +69,18 @@ inductive Test where
 /-- Logical negation of a scalar or an individual defined-test. -/
 abbrev Condition := Bool × Test
 
-/-- Allow conjunctions or disjunctions of defined-tests. Mixed operators
-    and general expressions are outside this grammar. -/
+/-- Preserve direct defined-tests, including homogeneous chains. Other
+    expressions are evaluated only when the branch needs a decision. -/
 def condition (ts : Tokens) : Option Condition := do
+  guard (!ts.isEmpty)
   if ts.contains "&&" then
-    return (false, .allDefined (← (ts.splitOn "&&").mapM nameTest))
+    if let some tests := (ts.splitOn "&&").mapM nameTest then
+      return (false, .allDefined tests)
   if ts.contains "||" then
-    return (false, .anyDefined (← (ts.splitOn "||").mapM nameTest))
+    if let some tests := (ts.splitOn "||").mapM nameTest then
+      return (false, .anyDefined tests)
   if let some (neg, name) := nameTest ts then return (neg, .defined name)
-  let (neg, body) := match ts with
-    | "!" :: rest => (true, rest)
-    | _ => (false, ts)
-  guard (!body.isEmpty && !body.contains "defined")
-  return (neg, .expression body)
+  return (false, .expression ts)
 
 inductive Directive where
   | text (ts : Tokens)
@@ -124,18 +117,28 @@ def line (ts : Tokens) : Option Directive :=
     match trimLeft rest with
     | [] => some (.text [])
     | key :: args => control key args
-  | _ => some (.text (compact ts))
+  | _ => some (.text (trimmed ts))
 
 def lines (ts : Tokens) : Option (List Directive) :=
   (ts.splitOn "\n").mapM line
 
-/-- After macro expansion, a remaining identifier denotes zero. The
-    restricted integer grammar has no suffixes, operators or leading zeros. -/
-def truth : Tokens → Option Bool
-  | [t] => if t == "0" || macroName t then some false
-      else if !t.isEmpty && !t.startsWith "0" && t.toList.all Char.isDigit then some true
-      else none
-  | _ => none
+def definedValue (defs : Macros) (name : String) : String :=
+  if (defs.lookup name).isSome then "1" else "0"
+
+/-- Resolve raw defined operands before ordinary macro expansion so the
+    operand's own replacement cannot change the lookup key. -/
+def resolveDefined (defs : Macros) : Tokens → Option Tokens
+  | [] => some []
+  | t :: rest =>
+    if t != "defined" then (resolveDefined defs rest).map (t :: ·)
+    else match rest with
+      | "(" :: name :: ")" :: ts =>
+        if macroName name then (resolveDefined defs ts).map (definedValue defs name :: ·)
+        else none
+      | name :: ts =>
+        if macroName name then (resolveDefined defs ts).map (definedValue defs name :: ·)
+        else none
+      | [] => none
 
 def holds (defs : Macros) (test : NameTest) : Bool :=
   test.1 != (defs.lookup test.2).isSome
@@ -144,7 +147,11 @@ def evalTest (fuel : Nat) (defs : Macros) : Test → Option Bool
   | .defined name => some (defs.lookup name).isSome
   | .allDefined terms => some (terms.all (holds defs))
   | .anyDefined terms => some (terms.any (holds defs))
-  | .expression ts => (expand defs [] fuel ts).bind truth
+  | .expression ts => do
+    let resolved ← resolveDefined defs ts
+    let out ← expand defs [] fuel resolved
+    let n ← Expression.eval fuel (compact out)
+    return n != 0
 
 def evaluate (fuel : Nat) (defs : Macros) (test : Condition) : Option Bool :=
   (evalTest fuel defs test.2).map (fun b => test.1 != b)
@@ -190,7 +197,7 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
   | _ =>
     if !active s.stack then return (s, .emit [])
     match d with
-    | .text ts => return (s, .emit (← expand s.defs [] fuel ts))
+    | .text ts => return (s, .emit (compact (← expand s.defs [] fuel ts)))
     | .define name value =>
       guard (s.defs.lookup name).isNone
       return ({s with defs := (name, value) :: s.defs}, .emit [])

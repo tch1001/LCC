@@ -17,6 +17,10 @@ inductive Macro where
 abbrev Macros := List (String × Macro)
 abbrev Args := List Tokens
 
+def compact (ts : Tokens) : Tokens := ts.filter (· != " ")
+def trimLeft (ts : Tokens) : Tokens := ts.dropWhile (· == " ")
+def trimmed (ts : Tokens) : Tokens := (trimLeft (trimLeft ts).reverse).reverse
+
 /-- Consume the input after the opening parenthesis. A comma separates
     arguments only outside nested parentheses. Empty parentheses yield
     one empty argument, adjusted for a nullary definition below. -/
@@ -36,11 +40,11 @@ def arguments (depth : Nat) (cur : Tokens) (done : Args) :
     with their commas. Before C23 the variadic group cannot be omitted.
     A short list therefore stays short and fails the arity check. -/
 def actuals (params : Tokens) (raw : Args) : Args :=
-  if params.isEmpty && raw == [[]] then []
+  if params.isEmpty && raw.map trimmed == [[]] then []
   else if params.getLast? == some "__VA_ARGS__" && params.length ≤ raw.length then
     let fixed := params.length - 1
-    raw.take fixed ++ [List.intercalate [","] (raw.drop fixed)]
-  else raw
+    (raw.take fixed).map trimmed ++ [trimmed (List.intercalate [","] (raw.drop fixed))]
+  else raw.map trimmed
 
 /-- One simultaneous substitution. Tokens inserted for a parameter are
     not themselves treated as parameter names. -/
@@ -68,26 +72,44 @@ inductive Form where
 def form (params body : Tokens) : Form :=
   if body.all (fun t => ordinaryToken t ||
       (params.getLast? == some "__VA_ARGS__" && t == "__VA_ARGS__")) then .ordinary
-  else match params, body with
+  else match params, compact body with
   | [x], [op, y] =>
     if (op == "#" || op == "%:") && x == y then .quote else .unsupported
   | [x, y], [l, op, r] =>
     if (op == "##" || op == "%:%:") && x == l && y == r then .paste else .unsupported
   | _, _ => .unsupported
 
-/-- Restrict raw operands to atoms without embedded whitespace, quotes,
-    backslashes or punctuation. This avoids guessing lost spacing. -/
+/-- Restrict paste operands to identifiers or all-digit tokens. -/
 def atom (t : String) : Bool :=
   identifier t || (!t.isEmpty && t.toList.all Char.isDigit)
 
 def quoted (t : String) : String := "\"" ++ t ++ "\""
+
+/-- Retain whitespace through ordinary substitution and argument prescan,
+    then collapse each interior run to one space for stringizing. -/
+def squeeze (gap : Bool) : Tokens → Tokens
+  | [] => []
+  | t :: ts =>
+    if t == " " then
+      if gap then squeeze true ts else t :: squeeze true ts
+    else t :: squeeze false ts
+
+/-- Backslashes and double quotes in literal tokens must be escaped. -/
+def escape : Chars → Chars
+  | [] => []
+  | c :: cs =>
+    if c == '"' || c == '\\' then '\\' :: c :: escape cs
+    else c :: escape cs
+
+def stringize (arg : Tokens) : String :=
+  quoted (String.ofList (escape (String.join (squeeze false (trimmed arg))).toList))
 
 /-- A raw operation consumes its unexpanded operands. The ordinary
     substitution phase then sees zero arguments and a singleton body. -/
 def prepare (params body : Tokens) (args : Args) : Option (Args × Tokens) :=
   match form params body, args with
   | .ordinary, _ => some (args, body)
-  | .quote, [[t]] => if atom t then some ([], [quoted t]) else none
+  | .quote, [arg] => some ([], [stringize arg])
   | .paste, [[x], [y]] =>
     if atom x && atom y && identifier (x ++ y) then some ([], [x ++ y]) else none
   | _, _ => none
@@ -116,7 +138,7 @@ mutual
         let replacement ← expand defs (t :: disabled) fuel body
         return replacement ++ (← expand defs disabled fuel ts)
       | some (.function params body) =>
-        let "(" :: rest := ts | none
+        let "(" :: rest := trimLeft ts | none
         let (raw, tail) ← arguments 0 [] [] rest
         let args := actuals params raw
         guard (args.length == params.length)
