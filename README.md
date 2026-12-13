@@ -56,8 +56,7 @@ The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
 ARM Mach programs into pre-expansion assembly and executes internal code with
 32-bit pointers, ARM or Thumb2 instructions, either endianness and both EABI
 variants. Lean proves preservation of terminating Mach executions and exit
-codes for successfully translated internal programs with no builtins when
-explicit stores consume defined source values. The driver and full compiler
+codes for successfully translated internal programs with no builtins. The driver and full compiler
 theorem still cover x86-64 Linux only.
 
 **Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)

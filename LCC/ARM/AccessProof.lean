@@ -71,14 +71,14 @@ theorem Agree.write {out : Regset} (ag : Agree ms sp rs) (res : out (preg_of r) 
     simpa only [Mach.Regmap.set, he, ↓reduceIte] using ag.data t
 
 theorem Ready.store (h : Ready cfg te fb tf ext rs m k a (Store cfg te tf m chunk r))
-    (ag : Agree ms sp rs) (defined : ms r ≠ Vundef)
-    (st : Memory.storev cfg chunk m a (ms r) = some m') :
+    (ag : Agree ms sp rs)
+    (st : Memory.storev cfg chunk m a (rs (preg_of r)) = some m') :
     ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧ AtCode te fb tf out k ∧
       Agree ms sp out ∧ out (IR IR12) = rs (IR IR12) := by
   obtain ⟨mid, i, steps, pc, keep, instr⟩ := h
   have e : exec_instr cfg te.symbols tf i mid m = some ⟨nextinstr mid,m'⟩ := by
     rw [instr, exec_store, keep _ (preg_of_data r).2.2.1 (by cases r <;> rfl),
-      ← (ag.data r).resolve_left defined, st]
+      st]
     rfl
   refine ⟨_, steps.trans (.cons (pc.step e ext) (.refl _)), pc.next rfl,
     ⟨(keep (IR SP) (by decide) rfl).trans ag.stack, ?_⟩, keep _ (by decide) rfl⟩
@@ -115,28 +115,26 @@ theorem exec_Mgetstack (ext : ExternalCall)
 theorem exec_Mstore (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mstore chunk addr args r :: c) ms m) ⟨rs,m⟩)
     (ev : eval_addressing sp addr (Mach.reglist ms args) = some a)
-    (defined : ms r ≠ Vundef)
-    (st : Memory.storev cfg chunk m a (ms r) = some m') :
+    (st : Memory.storev cfg chunk m a (rs (preg_of r)) = some m') :
     ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧
       Match cfg ge te (.State s fb sp c ms m') ⟨out,m'⟩ := by
   cases hm with
   | state stack find tr body pc ag _ =>
     rw [transl_code] at body
     obtain ⟨k,hk,gen⟩ := Res.bind_inversion body
-    obtain ⟨out, run, pc', ag', _⟩ := (transl_store_ready ext ag ev st gen pc).store ag defined st
+    obtain ⟨out, run, pc', ag', _⟩ := (transl_store_ready ext ag ev st gen pc).store ag st
     exact ⟨out, run, .state stack find tr hk pc' ag' (by intro h; contradiction)⟩
 
 theorem exec_Msetstack (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Msetstack r ofs ty :: c) ms m) ⟨rs,m⟩)
-    (defined : ms r ≠ Vundef)
-    (st : Mach.store_stack cfg m sp ty ofs (ms r) = some m') :
+    (st : Mach.store_stack cfg m sp ty ofs (rs (preg_of r)) = some m') :
     ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧
       Match cfg ge te (.State s fb sp c ms m') ⟨out,m'⟩ := by
   cases hm with
   | state stack find tr body pc ag parent =>
     rw [transl_code] at body
     obtain ⟨k,hk,gen⟩ := Res.bind_inversion body
-    obtain ⟨out, run, pc', ag', keep⟩ := (storeind_ready ext ag st gen pc).store ag defined st
+    obtain ⟨out, run, pc', ag', keep⟩ := (storeind_ready ext ag st gen pc).store ag st
     exact ⟨out, run, .state stack find tr hk pc' ag' (fun h => keep.trans (parent h))⟩
 
 theorem exec_Mgetparam {f : Mach.Function} (ext : ExternalCall)
