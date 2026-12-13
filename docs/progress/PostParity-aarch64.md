@@ -223,3 +223,21 @@ iterations, and a jump table. Printed axioms are in the standard set
 propext, Classical.choice and Quot.sound. Next add stack slots and allow
 target memory to be more defined. Calls, other memory operations, other
 passes, expansion and printing are still open.
+
+## 2026-12-14 — Stack accesses and memory extension
+
+AsmStack characterizes all successful loadind and storeind cases for
+integer, floating-point and untyped slots, covering signed, scaled and
+materialized offsets. The execution proof uses Mem.extends and register
+lessdef, including the case of a saved X15 whose Mach counterpart is
+undefined. The forward and backward simulations now cover Mgetstack and
+Msetstack in loops and across jumps. They preserve null link and return
+address reads after source and target memories diverge in definedness.
+
+Explicit AsmStack, AsmLabels, AsmBranches, AsmSimulation, LCC.AArch64 and
+LCC builds passed (1923 jobs). tests/AArch64.lean passed including backward
+simulation of symbolic spills with arbitrary frame sizes and offsets.
+Execution covered valid and invalid accesses and the 16 KiB offset
+requiring X16. Printed axioms remain propext, Classical.choice and
+Quot.sound. Next cover general indexed accesses. Calls, additional
+operations, earlier passes, expansion and driver support are still open.

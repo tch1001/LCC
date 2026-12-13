@@ -44,6 +44,19 @@ theorem ZeroTest.eval {z : ZeroTest} {x x' : Val} {m : Mem} {target : Bool}
       | rw [show ∀ v : Bool, (v == false) = !v from by decide]; exact h
       | split at h <;> simp_all <;> rfl
 
+theorem ZeroTest.extends_eval {z : ZeroTest} {x : Val} {m tm : Mem} {target : Bool}
+    (ext : Mem.«extends» m tm) (h : eval_condition z.cond [x] m = some target) :
+    eval_condition z.cond [x] tm = some target := by
+  have mono : ∀ b ofs, Mem.valid_pointer m b ofs = true → Mem.valid_pointer tm b ofs = true :=
+    fun _ _ hp => Mem.valid_pointer_extends ext hp
+  rcases z with ⟨sz, u, e⟩
+  cases sz <;> cases u <;> cases e <;> try exact h
+  all_goals
+    simp only [cond, eval_condition, if_true, if_false, Bool.false_eq_true] at h ⊢
+    first
+      | exact Val.cmpu_bool_lessdef _ _ _ _ _ _ _ _ mono (.lessdef_refl _) (.lessdef_refl _) h
+      | exact Val.cmplu_bool_lessdef _ _ _ _ _ _ _ _ mono (.lessdef_refl _) (.lessdef_refl _) h
+
 theorem ZeroTest.execute {z : ZeroTest} {x : Val} {r : Ireg} {rs : Regset}
     {m : Mem} {target : Bool} (h : eval_condition z.cond [x] m = some target)
     (le : Val.lessdef x (rs (.IR r))) (lbl : Label)

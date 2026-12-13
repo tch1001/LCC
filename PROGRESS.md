@@ -2523,3 +2523,10 @@ Extended both simulations to labels, unconditional jumps, eight zero
 tests and jump tables, with first-label lookup and PC block preservation.
 Explicit modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next support stack reads and writes. General simulation remains open.
+
+## 2026-12-14 — post-parity AArch64 stack memory simulation
+
+Extended the forward and backward simulations to stack loads and stores,
+including materialized offsets and more-defined target memory. Explicit
+modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next target general indexed memory instructions. Full simulation remains open.

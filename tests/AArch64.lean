@@ -340,3 +340,33 @@ example : IntegerCode jumpTable :=
 #print axioms ZeroTest.execute
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def spillCode (x : Int32) (ofs : Ptrofs) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Msetstack .R1 ofs .Tint,
+   .Mgetstack ofs .Tint .R0, .Mreturn]
+
+private def spillProgram (x : Int32) (ofs : Ptrofs) (size : Int) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (spillCode x ofs) size)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x : Int32)
+    (ofs : Ptrofs) (size : Int) {tp : Asm.Program}
+    (h : transf_program symbols (spillProgram x ofs size) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (spillProgram x ofs size)) (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH) (f := int_main (spillCode x ofs) size)
+    h rfl rfl (.op (.int x) (.put (.get .ret)))
+
+#guard runMach (spillCode 111 16) == some 111
+#guard runMach (spillCode 113 32) == none
+#guard (match transf_function symbols (int_main (spillCode 0xabcd1234 16384) 16400) with
+  | .error _ => false
+  | .ok f => run f init Mem.empty 100 == some 0xabcd1234)
+
+#print axioms loadind_steps
+#print axioms storeind_steps
+#print axioms ZeroTest.extends_eval
+
+end LCC.AArch64

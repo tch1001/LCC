@@ -35,7 +35,7 @@ theorem Mach.semantics_receptive [ExternalCalls] (abi : Archi.AbiKind)
 namespace Asmgen
 open Asm Smallstep
 
-theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (tm : Mem)
     {sg : Mach.genv} {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset}
     {op : Operation} {args : List Mreg} {dst : Mreg} {m : Mem} {sp x : Val}
     {reloc : Ident → Bool} {ac k : Code}
@@ -43,7 +43,7 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     (eval : eval_operation sg sp op (Mach.reglist ms args) m = some x)
     (tr : transl_op reloc op args dst k = .ok ac)
     (loc : Located ge rs ac) (agree : Agree ms rs) :
-    ∃ t, Plus (Step abi rel) ge (.State rs m) E0 (.State t m) ∧
+    ∃ t, Plus (Step abi rel) ge (.State rs tm) E0 (.State t tm) ∧
       Located ge t k ∧ t .SP = rs .SP ∧ SameBlock rs t ∧
       Agree (Mach.Regmap.set dst x (Mach.undef_regs (destroyed_by_op op) ms)) t := by
   cases ok with
@@ -53,7 +53,7 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     change Res.bind (ireg_of dst) (fun rd => .ok (loadimm32 rd n k)) = .ok ac at tr
     cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
     cases tr
-    obtain ⟨t, run, next, same, eff⟩ := loadimm32_steps abi rel m loc
+    obtain ⟨t, run, next, same, eff⟩ := loadimm32_steps abi rel tm loc
     exact ⟨t, run, next, eff.preserved _ (by decide) (by simp), same,
       agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
   | long n =>
@@ -62,14 +62,14 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     change Res.bind (ireg_of dst) (fun rd => .ok (loadimm64 rd n k)) = .ok ac at tr
     cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
     cases tr
-    obtain ⟨t, run, next, same, eff⟩ := loadimm64_steps abi rel m loc
+    obtain ⟨t, run, next, same, eff⟩ := loadimm64_steps abi rel tm loc
     exact ⟨t, run, next, eff.preserved _ (by decide) (by simp), same,
       agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
   | bin b a1 a2 =>
     have hx : b.eval (ms a1) (ms a2) = x :=
       Option.some.inj ((b.eval_eq sg sp (ms a1) (ms a2) m).symm.trans eval)
     subst x
-    obtain ⟨t, run, next, tsp, same, agree'⟩ := b.steps abi rel m tr loc agree
+    obtain ⟨t, run, next, tsp, same, agree'⟩ := b.steps abi rel tm tr loc agree
     rw [b.destroyed]
     exact ⟨t, plus_one _ run, next, tsp, same, agree'⟩
 
@@ -79,21 +79,21 @@ inductive IntegerMatch (syms : Symbols) (ge : Asm.Genv) (fb : Block) (f : Mach.F
   | entry {rs : Regset} {m : Mem} (pc : rs .PC = .Vptr fb POfs.zero)
       (sp : rs .SP = Vnullptr) (ra : rs (.IR .X30) = Vnullptr) :
       IntegerMatch syms ge fb f (.Callstate [] fb (Mach.Regmap.init .Vundef) m) (.State rs m)
-  | run {ms : Mach.regset} {rs : Regset} {m : Mem} {b : Block} {ofs : Ptrofs}
+  | run {ms : Mach.regset} {rs : Regset} {m tm : Mem} {b : Block} {ofs : Ptrofs}
       {c : Mach.code} {p : Bool} {ac : Code} (good : IntegerCode c)
       (tr : transl_code syms f c p = .ok ac) (loc : Located ge rs ac)
-      (sp : rs .SP = .Vptr b ofs) (pc : InBlock rs fb) (agree : Agree ms rs) :
-      IntegerMatch syms ge fb f (.State [] fb (.Vptr b ofs) c ms m) (.State rs m)
-  | done {ms : Mach.regset} {rs : Regset} {m : Mem} (pc : rs .PC = Vnullptr)
-      (agree : Agree ms rs) :
-      IntegerMatch syms ge fb f (.Returnstate [] ms m) (.State rs m)
+      (sp : rs .SP = .Vptr b ofs) (pc : InBlock rs fb) (agree : Agree ms rs) (ext : Mem.«extends» m tm) :
+      IntegerMatch syms ge fb f (.State [] fb (.Vptr b ofs) c ms m) (.State rs tm)
+  | done {ms : Mach.regset} {rs : Regset} {m tm : Mem} (pc : rs .PC = Vnullptr)
+      (agree : Agree ms rs) (ext : Mem.«extends» m tm) :
+      IntegerMatch syms ge fb f (.Returnstate [] ms m) (.State rs tm)
 
 theorem IntegerMatch.final {syms : Symbols} {ge : Asm.Genv} {fb : Block} {f : Mach.Function}
     {s : Mach.State} {t : State} {n : Int32} (matchst : IntegerMatch syms ge fb f s t)
     (final : Mach.FinalState s n) : FinalState t n := by
   cases matchst <;> cases final
   case done.final_state_intro =>
-    rename_i ms rs m pc agree r loc result
+    rename_i ms rs m tm pc agree ext r loc result
     change Rpair.One Mreg.R0 = .One r at loc
     cases loc
     have h := agree .R0
@@ -124,7 +124,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
       rw [hs, ← sp] at saveSP
       rw [hr, ← ra] at saveRA
       obtain ⟨t, run, loc', tsp, _, same, _⟩ := prologue_steps abi rel loc alloc saveSP saveRA
-      refine ⟨_, run, .run body htr loc' tsp (same fb ⟨_, pc⟩) ?_⟩
+      refine ⟨_, run, .run body htr loc' tsp (same fb ⟨_, pc⟩) ?_ (Mem.extends_refl _)⟩
       intro r
       rw [hrs]
       simp only [destroyed_at_function_entry, Mach.undef_regs, Mach.Regmap.set,
@@ -132,7 +132,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
       exact .lessdef_undef _
     | exec_function_external _ _ _ _ _ _ _ _ _ _ hfun =>
       cases Option.some.inj (hfun.symm.trans fn)
-  | @run ms rs m b ofs c before ac good tr loc sp pc agree =>
+  | @run ms rs m tm b ofs c before ac good tr loc sp pc agree ext =>
     cases good with
     | ret =>
       cases step with
@@ -141,24 +141,42 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         subst f'
         change Res.ok (make_epilogue f [.Pret .X30]) = .ok _ at tr
         cases tr
-        obtain ⟨t, leave, pc, _, preserved⟩ := epilogue_steps abi rel loc sp loadSP loadRA free
-        exact ⟨_, leave, .done pc (fun r => by rw [preserved]; exact agree r)⟩
+        obtain ⟨tm', free', ext'⟩ := Mem.free_parallel_extends ext free
+        obtain ⟨t, leave, pc, _, preserved⟩ := epilogue_steps abi rel loc sp
+          (load_null_extends ext loadSP) (load_null_extends ext loadRA) free'
+        exact ⟨_, leave, .done pc (fun r => by rw [preserved]; exact agree r) ext'⟩
     | op ok tail =>
       cases step with
       | exec_Mop _ _ _ _ _ _ _ _ _ v ms' eval hrs =>
         obtain ⟨k, hk, hop⟩ := transl_op_inv tr
-        obtain ⟨t, run, next, tsp, same, agree'⟩ := ok.simulate abi rel eval hop loc agree
+        obtain ⟨t, run, next, tsp, same, agree'⟩ := ok.simulate abi rel tm eval hop loc agree
         subst ms'
-        exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree'⟩
+        exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
+    | @get off ty dst c tail =>
+      obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+      cases step with
+      | exec_Mgetstack _ _ _ _ _ _ _ _ _ v load =>
+        change loadind .XSP off ty dst k = .ok ac at hi
+        obtain ⟨t, run, next, tsp, same, agree'⟩ := loadind_steps abi rel hi loc sp agree ext load
+        exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
+    | @put src off ty c tail =>
+      obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+      cases step with
+      | exec_Msetstack _ _ _ _ _ _ _ _ _ _ ms' store hrs =>
+        subst ms'
+        change storeind src .XSP off ty k = .ok ac at hi
+        obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
+          storeind_steps abi rel hi loc sp agree ext store
+        exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
     | @label lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change Res.ok (.Plabel lbl :: k) = .ok ac at hi
       cases hi
       cases step
-      have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs m) E0 (.State (nextinstr rs) m) :=
+      have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs tm) E0 (.State (nextinstr rs) tm) :=
         loc.step abi (fun _ => rfl)
       exact ⟨_, plus_one _ hs, .run tail hk (loc.next rfl) sp
-        (same_block_next (rs := rs) rfl fb pc) agree.next⟩
+        (same_block_next (rs := rs) rfl fb pc) agree.next ext⟩
     | @jump lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change Res.ok (.Pb lbl :: k) = .ok ac at hi
@@ -168,8 +186,8 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
         subst f'
         obtain ⟨t, jump, tsp, tpc, agree', target, p', suffix, ht, next⟩ :=
-          branch_step abi rel (m := m) trprog fn body hfind loc pc rfl rfl agree (fun _ => rfl)
-        exact ⟨_, plus_one _ jump, .run target ht next (tsp.trans sp) tpc agree'⟩
+          branch_step abi rel (m := tm) trprog fn body hfind loc pc rfl rfl agree (fun _ => rfl)
+        exact ⟨_, plus_one _ jump, .run target ht next (tsp.trans sp) tpc agree' ext⟩
     | @cond z a lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change transl_cond_branch z.cond [a] lbl k = .ok ac at hi
@@ -182,15 +200,15 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         subst f'
         subst ms'
         obtain ⟨t, jump, tsp, tpc, agree', target, p', suffix, ht, next⟩ :=
-          branch_step abi rel (m := m) trprog fn body hfind loc pc rfl rfl agree
-            (fun tf => z.execute eval le lbl rel _ tf)
-        exact ⟨_, plus_one _ jump, .run target ht next (tsp.trans sp) tpc agree'⟩
+          branch_step abi rel (m := tm) trprog fn body hfind loc pc rfl rfl agree
+            (fun tf => z.execute (z.extends_eval ext eval) le lbl rel _ tf)
+        exact ⟨_, plus_one _ jump, .run target ht next (tsp.trans sp) tpc agree' ext⟩
       | exec_Mcond_false _ _ _ _ _ _ _ _ _ ms' eval hrs =>
         subst ms'
-        have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs m) E0 (.State (nextinstr rs) m) :=
-          loc.step abi (fun tf => z.execute eval le lbl rel _ tf)
+        have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs tm) E0 (.State (nextinstr rs) tm) :=
+          loc.step abi (fun tf => z.execute (z.extends_eval ext eval) le lbl rel _ tf)
         exact ⟨_, plus_one _ hs, .run tail hk (loc.next rfl) sp
-          (same_block_next (rs := rs) rfl fb pc) agree.next⟩
+          (same_block_next (rs := rs) rfl fb pc) agree.next ext⟩
     | @table a tbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       obtain ⟨r, hr, rfl⟩ := transl_table_inv hi
@@ -200,9 +218,9 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         subst f'
         subst ms'
         obtain ⟨t, jump, tsp, tpc, agree', target, p', suffix, ht, next⟩ :=
-          branch_step abi rel (temp := Asm.set rs (.IR .X16) .Vundef) (m := m) trprog fn body hfind loc pc rfl rfl
-            (agree.scratch.undef destroyed_by_jumptable) (table_instr hr arg nth agree rel _ m)
-        exact ⟨_, plus_one _ jump, .run target ht next (tsp.trans sp) tpc agree'⟩
+          branch_step abi rel (temp := Asm.set rs (.IR .X16) .Vundef) (m := tm) trprog fn body hfind loc pc rfl rfl
+            (agree.scratch.undef destroyed_by_jumptable) (table_instr hr arg nth agree rel _ tm)
+        exact ⟨_, plus_one _ jump, .run target ht next (tsp.trans sp) tpc agree' ext⟩
   | done => cases step
 
 theorem integer_forward [ExternalCalls] (abi : Archi.AbiKind)

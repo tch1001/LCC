@@ -3,7 +3,7 @@
   the code generator recursively, including variable-length constants.
 -/
 import LCC.AArch64.AsmFrames
-import LCC.AArch64.AsmStraight
+import LCC.AArch64.AsmStack
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
@@ -49,6 +49,8 @@ inductive IntegerCode : Mach.code → Prop where
   | ret : IntegerCode [.Mreturn]
   | op {op args dst c} (ok : IntegerOp op args) (tail : IntegerCode c) :
       IntegerCode (.Mop op args dst :: c)
+  | get {ofs ty dst c} (tail : IntegerCode c) : IntegerCode (.Mgetstack ofs ty dst :: c)
+  | put {src ofs ty c} (tail : IntegerCode c) : IntegerCode (.Msetstack src ofs ty :: c)
   | label {lbl c} (tail : IntegerCode c) : IntegerCode (.Mlabel lbl :: c)
   | jump {lbl c} (tail : IntegerCode c) : IntegerCode (.Mgoto lbl :: c)
   | cond (z : ZeroTest) {a lbl c} (tail : IntegerCode c) :
@@ -137,6 +139,20 @@ theorem Resolved.skip {syms : Symbols} {f : Mach.Function} {lbl : Label}
   obtain ⟨good, p, k, tr, target⟩ := h
   exact ⟨good, p, k, tr, target.skip diff⟩
 
+theorem Resolved.access {syms : Symbols} {f : Mach.Function} {lbl : Label}
+    {ac : Code} {c : Mach.code} {ins : Asm.Addressing → Instruction}
+    {load : Bool} {r : Preg} {ty : Typ} (h : Resolved syms f lbl ac c)
+    (a : Access load r ty ins) (sz : Int) (ofs : Ptrofs) :
+    Resolved syms f lbl (indexed_memory_access ins sz .XSP ofs ac) c := by
+  unfold indexed_memory_access
+  dsimp only
+  split
+  · exact h.skip (a.no_label _ _)
+  · obtain ⟨good, p, k, tr, target⟩ := h
+    obtain ⟨_, run, _⟩ := loadimm64_correct .X16 (POfs.to_int64 ofs)
+      (ins (.ADreg .XSP .X16) :: ac) (fun _ => .Vundef)
+    exact ⟨good, p, k, tr, (target.skip (a.no_label _ _)).moves run⟩
+
 theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {p : Bool} {c c' : Mach.code} (body : IntegerCode c)
     (tr : transl_code syms f c p = .ok ac) (find : Mach.find_label lbl c = some c') :
@@ -147,6 +163,16 @@ theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     obtain ⟨t, ht, hop⟩ := transl_op_inv tr
     obtain ⟨good, p', k, hk, target⟩ := ih ht find
     exact ⟨good, p', k, hk, ok.labels hop target⟩
+  | @get ofs ty dst c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change loadind .XSP ofs ty dst k = .ok ac at hi
+    obtain ⟨ins, size, rfl, a⟩ := loadind_inv hi
+    exact (ih hk find).access a size ofs
+  | @put src ofs ty c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change storeind src .XSP ofs ty k = .ok ac at hi
+    obtain ⟨ins, size, rfl, a⟩ := storeind_inv hi
+    exact (ih hk find).access a size ofs
   | @label l c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change Res.ok (.Plabel l :: k) = .ok ac at hi
