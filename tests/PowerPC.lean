@@ -101,3 +101,12 @@ namespace LCC.PowerPC.Tests
 #print axioms loc_arguments_type
 
 end LCC.PowerPC.Tests
+
+#print axioms LCC.PowerPC.Leaf.compileExpr_target
+#print axioms LCC.PowerPC.Leaf.compile_target
+#print axioms LCC.PowerPC.Encoding.compileBytes_target
+#print axioms LCC.PowerPC.Long.compile_target
+#print axioms LCC.PowerPC.Select.compile_target
+#print axioms LCC.PowerPC.Main.compile_execute
+#print axioms LCC.PowerPC.Main.compile_target
+#print axioms LCC.PowerPC.Compiler.compile_execute

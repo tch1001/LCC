@@ -9,3 +9,6 @@ import LCC.PowerPC.Longproof
 import LCC.PowerPC.Select
 import LCC.PowerPC.Arguments
 import LCC.PowerPC.Agreement
+import LCC.PowerPC.Targetproof
+import LCC.PowerPC.IntegerTargetproof
+import LCC.PowerPC.MainTargetproof

@@ -2509,3 +2509,11 @@ signatures. Checked all nine configurations against the shared C machine
 and floating-point policies. The explicit, root and PowerPC test builds
 passed. Next connect the integer compiler to target-indexed Cminor.
 [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC target-indexed Cminor execution
+
+Proved the word, long and conditional-return leaves against target Cminor
+steps. Accepted mains have a successful run of the executable target
+interpreter with the same return value as the emitted instructions. Root and explicit builds, C fixtures
+and emulation pass. Next implement floating-point leaves.
+[Details](docs/progress/PostParity-powerpc.md).

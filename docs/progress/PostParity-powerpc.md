@@ -212,7 +212,7 @@ agreements and argument disjointness.
 locations of an arbitrary signature. The proof tracks register indices and
 the first available stack byte range across each step, including aligned
 split integer pairs. `loc_arguments_type` preserves argument order and
-proves the required subtyping, including Diab Tsingle spilled in Tfloat.
+proves the required subtyping, including Diab Tsingle spilled in Tany64.
 
 `Config.machine_agreement` checks each powerpc configuration against the
 shared Cparser machine projection, including integer register and pointer
@@ -227,3 +227,31 @@ Explicit builds of Arguments, Target.Float, Target.Machine, Agreement,
 LCC.PowerPC and LCC passed (1915 jobs), as did PowerPC.lean, including
 axiom reports with only standard Lean axioms. Next connect the word
 subset to the target-indexed Cminor semantics.
+
+## 2026-12-14 — Direct target Cminor semantics
+
+Consumed exact copies of the shared target dependencies at a542cf4.
+`Encoding.compileBytes_target`, `Long.compile_target` and
+`Select.compile_target` prove silent steps from function entry to return
+for arbitrary target external effects, continuations and initial memories,
+using the target evaluator and the stated ABI preconditions. The
+conditional move still requires a canonical boolean. These theorems
+do not require an ExternalCalls instance.
+
+`Main.compile_execute` proves that for every accepted main and each PPC
+configuration there exists a finite budget under which
+`Target.Cminor.execute` yields the decoded R3 value. The proof establishes
+global initialization for function-only programs and replays the silent
+steps. `Main.compile_target` transfers this to ProgramBehaves for arbitrary
+external effects. `Compiler.compile_execute` covers the actual output of
+the four Csyntax passes, retaining the compiler option and fresh name
+parameters. The existing Csyntax source-side theorem still uses deployed
+Csem semantics on the restricted scalar subset. The target-indexed part
+starts at Cminor.
+
+Explicit builds of the shared Target dependencies, Leafproof, Encodingproof,
+Targetproof, IntegerTargetproof, MainTargetproof, LCC.PowerPC and LCC
+passed (1928 jobs). Tests in PowerPC.lean passed with only standard Lean
+axioms. PowerPCC.lean now checks the selected interpreter result for the
+C fixtures, including all nine configurations. The execution runner again
+passed 132 QEMU and 714 Unicorn runs. Next add floating-point instructions.
