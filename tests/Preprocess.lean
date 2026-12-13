@@ -9,6 +9,7 @@ open LCC.Cparser.Preprocess
 #print axioms run_fuel_independent
 #print axioms Translates.complete
 #print axioms translates_iff
+#print axioms Translates.ascii_output
 
 private def exampleEnv : Env :=
   { headers :=
@@ -39,9 +40,9 @@ private def exampleEnv : Env :=
 #guard run exampleEnv "#include \"open.h\"\n#endif\n" == none
 #guard run exampleEnv "#include \"loop.h\"\n" == none
 #guard run {} "#define F(x,x) x\n" == none
-#guard run {} "#define F(x,...) x\n" == none
-#guard run {} "#define F(x) #x\n" == none
-#guard run {} "#define F(a,b) a##b\n" == none
+#guard run {} "#define F(x,...) x\nF(1)\n" == none
+#guard run {} "#define F(x) #x\nF(a + b)\n" == none
+#guard run {} "#define F(a,b) a##b\nF(1,2)\n" == none
 #guard run {} "#if 1 + 2\n#endif\n" == none
 #guard run {} "#if 1\n#else\n#else\n#endif\n" == none
 #guard run {} "#if 1\n" == none
@@ -60,3 +61,28 @@ private def exampleEnv : Env :=
 #guard run {} "#if defined(NO) || defined(__STDC__)\n1\n#else\n#error\n#endif\n" == some "1\n"
 #guard run {} "#if defined(A) || defined(B)\n#error\n#endif\n" == some "\n"
 #guard run {} "#if defined(A) && defined(B) || defined(C)\n#endif\n" == none
+
+#guard run {} "#define F(x,...) f(x,__VA_ARGS__)\nF(1,2,(3,4))\n" ==
+  some "f ( 1 , 2 , ( 3 , 4 ) )\n"
+#guard run {} "#define F(...) f(__VA_ARGS__)\nF() F(1,2)\n" ==
+  some "f ( ) f ( 1 , 2 )\n"
+#guard run {} "#define F(...,x) x\n" == none
+#guard run {} "#define F(x) __VA_ARGS__\n" == none
+#guard run {} "#define F(__VA_ARGS__) 0\n" == none
+#guard run {} "#define F(...) __VA_OPT__(,)\n" == none
+#guard run {} "#define S(x) x*x\n#define APPLY(m,x) m(x)\nAPPLY(S,2)\n" ==
+  some "2 * 2\n"
+#guard run {} "#define S(x) x*x\n#define I(m) m\nI(S)\n" == none
+#guard run {} "#define DECL(name,v) v,\n#define TABLE(M) M(a,1) M(b,2)\nTABLE(DECL)\n" ==
+  some "1 , 2 ,\n"
+
+#guard run {} "#define X 2\n#define STR(x) #x\n#define S(x) STR(x)\nSTR(X) S(X)\n" ==
+  some "\"X\" \"2\"\n"
+#guard run {} "#define X 2\n#define P(a,b) a##b\n#define CAT(a,b) P(a,b)\nP(v,X) CAT(v,X)\n" ==
+  some "vX v2\n"
+#guard run {} "#define P(x,y) x %:%: y\n#define xy 42\nP(x,y)\n" == some "42\n"
+#guard run {} "#define Q(x) %: x\nQ(abc)\n" == some "\"abc\"\n"
+#guard run {} "#define P(x,y) x##y\nP(x,+)\n" == none
+#guard run {} "#define P(x,y) y##x\n" == none
+#guard run {} "#define P(x) #x + 1\n" == none
+#guard run {} "#define P(x) #x\nP(\"quoted\")\n" == none

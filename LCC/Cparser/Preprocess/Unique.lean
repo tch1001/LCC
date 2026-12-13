@@ -72,9 +72,10 @@ theorem Expands.unique (a : Expands defs off input out)
   · cases b; rfl
   · cases b <;> grind
   · cases b <;> grind
-  · cases b <;> grind [→ Arguments.unique, → Substitutes.unique]
+  · cases b <;> grind [→ Arguments.unique, → Prepares.unique, → Substitutes.unique]
   · intro _ other; cases other; rfl
-  · rename_i other; cases other; grind
+  · rename_i other; cases other <;> grind
+  · rename_i other; cases other <;> grind
 
 theorem Truth.unique (a : Truth defs test b) (b' : Truth defs test c) : b = c := by
   cases a <;> cases b' <;> grind [→ Expands.unique]

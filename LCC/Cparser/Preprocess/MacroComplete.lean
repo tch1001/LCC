@@ -45,8 +45,8 @@ theorem Expands.complete (h : Expands defs off input out) :
     · have replacement := bodyOK fuel (by omega)
       have tail := tailOK fuel (by omega)
       simp [expand, guard, ok, enabled, found, replacement, tail]
-  · rename_i t off params body ts raw tail values subst repl rest
-      ok enabled found parse arity _ substitution _ _ ih₁ ih₂ ih₃
+  · rename_i t off params body ts raw tail pending template values subst repl rest
+      ok enabled found parse arity prepared _ substitution _ _ ih₁ ih₂ ih₃
     obtain ⟨n, argsOK⟩ := ih₁
     obtain ⟨m, bodyOK⟩ := ih₂
     obtain ⟨k, tailOK⟩ := ih₃
@@ -57,10 +57,11 @@ theorem Expands.complete (h : Expands defs off input out) :
       have replacement := bodyOK fuel (by omega)
       have suffix := tailOK fuel (by omega)
       have parsed : arguments 0 [] [] ts = some (raw, tail) := parse.complete
-      have inserted : substitute params values body = subst := substitution.complete
-      simp [expand, guard, ok, enabled, found, parsed, arity, args, inserted, replacement, suffix]
+      have inserted : substitute params values template = subst := substitution.complete
+      simp [expand, guard, ok, enabled, found, parsed, arity, prepared.complete, args,
+        inserted, replacement, suffix]
   · exact ⟨0, fun _ _ => by simp [expandArgs]⟩
-  · rename_i ih₁ ih₂
+  · rename_i ordinary _ _ ih₁ ih₂
     obtain ⟨n, argOK⟩ := ih₁
     obtain ⟨m, tailOK⟩ := ih₂
     refine ⟨max n m + 1, ?_⟩
@@ -68,6 +69,13 @@ theorem Expands.complete (h : Expands defs off input out) :
     · omega
     · have arg := argOK fuel (by omega)
       have tail := tailOK fuel (by omega)
-      simp [expandArgs, arg, tail]
+      simp [expandArgs, ordinary, arg, tail]
+  · rename_i pass _ ih
+    obtain ⟨n, tailOK⟩ := ih
+    refine ⟨n + 1, ?_⟩
+    rintro (_ | fuel) bound
+    · omega
+    · have tail := tailOK fuel (by omega)
+      simp [expandArgs, pass, tail]
 
 end LCC.Cparser.Preprocess

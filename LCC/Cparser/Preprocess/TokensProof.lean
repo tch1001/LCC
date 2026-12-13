@@ -90,7 +90,7 @@ inductive One : Chars → String → Chars → Prop
   | comment : opening c cs = .comment s input → MaxPath s input piece tail →
       One (c :: cs) " " tail
   | token : opening c cs = .token s start input → MaxPath s input piece tail →
-      One (c :: cs) (String.ofList (start ++ piece)) tail
+      (start ++ piece).all ascii = true → One (c :: cs) (String.ofList (start ++ piece)) tail
   | punct : opening c cs = .punct → Longest punctuation (c :: cs) sym tail →
       One (c :: cs) sym tail
 
@@ -109,11 +109,14 @@ theorem scanOne_sound (h : scanOne c cs = some (tok, tail)) : One (c :: cs) tok 
     obtain ⟨_, path, _⟩ := consume_sound got
     exact .comment op path
   · rename_i s start rest op
-    obtain ⟨⟨_, _⟩, got, eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
-    obtain ⟨piece, path, eq⟩ := consume_sound got
-    simp only [eq, List.reverse_reverse]
-    exact .token op path
+    obtain ⟨⟨chars, _⟩, got, eq⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨piece, path, spelling⟩ := consume_sound got
+    simp only [List.reverse_reverse] at spelling
+    subst chars
+    split at eq
+    · cases eq
+      exact .token op path (by assumption)
+    · contradiction
   · rename_i op
     exact .punct op (punct_sound ordered_punctuation h)
 
@@ -143,5 +146,25 @@ theorem tokens_sound (h : tokens source = some ts) : Tokenizes source ts := by
   obtain ⟨cs, input, out⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨result, path, eq⟩ := scan_sound out
   exact ⟨cs, physical_iff.mp input, by simpa [eq] using path⟩
+
+set_option maxRecDepth 4096 in
+private theorem ascii_punctuation : ∀ p ∈ punctuation, p.toList.all ascii = true := by
+  decide +kernel
+
+theorem One.ascii_spelling (h : One input tok tail) : tok.toList.all ascii = true := by
+  cases h with
+  | space | newline | comment => rfl
+  | token _ _ ok => simpa using ok
+  | punct _ longest => exact ascii_punctuation _ longest.1
+
+theorem Scans.ascii_spellings (h : Scans input ts) :
+    ∀ t ∈ ts, t.toList.all ascii = true := by
+  induction h with
+  | nil => simp
+  | cons head _ ih =>
+    intro t mem
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact head.ascii_spelling
+    · exact ih t mem
 
 end LCC.Cparser.Preprocess

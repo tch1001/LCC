@@ -57,7 +57,7 @@ private theorem nonempty_punctuation : ∀ p ∈ punctuation, p.toList ≠ [] :=
 theorem One.progress (h : One input tok tail) : tail.length < input.length := by
   cases h with
   | space | newline => simp
-  | @comment c cs _ _ _ _ op path | @token c cs _ _ _ _ _ op path =>
+  | @comment c cs _ _ _ _ op path | @token c cs _ _ _ _ _ op path _ =>
     have limit := opening_progress c cs
     rw [op] at limit
     simp only [Advances, path.decompose, List.length_append] at limit
@@ -71,7 +71,9 @@ theorem One.complete (h : One (c :: cs) tok tail) : scanOne c cs = some (tok, ta
   cases h with
   | space op | newline op => simp [scanOne, op]
   | comment op path => simp [scanOne, op, path.consume_eq]
-  | token op path => simp [scanOne, op, path.consume_eq]
+  | token op path ok =>
+    simp only [scanOne, op, path.consume_eq, List.reverse_reverse]
+    simp only [Option.bind_some, ok, if_true]
   | punct op longest => simp [scanOne, op, longest.complete]
 
 /-- At most one call per character suffices, since each recognition

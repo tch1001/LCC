@@ -201,3 +201,50 @@ Changed modules, CLI, main preprocessing, frontend, GCC mutation tests
 and `lake build LCC` (1909 jobs) passed. The audited theorems still use
 only the three standard axioms. Next isolate Unicode comment contents from
 the ASCII preprocessing-token grammar.
+
+## 2026-12-14 • Non-ASCII comments, ASCII output
+
+Physical decoding now permits non-ASCII characters above the C1 control
+range through phase 2. Phase 3 admits them in comments only and checks
+individual spelled tokens. This supersedes the earlier physical-character
+restriction. `Scans.ascii_spellings` proves every scanned spelling is ASCII.
+`Translates.ascii_output` proves the same for the whole canonical string,
+including separators. Non-ASCII identifiers and literals still fail closed.
+
+Changed modules, physical, token and main tests passed, with only the
+standard axioms in the new output theorem. The corpus differential now
+accepts 81/84 GCC outputs under the same explicit-header conditions,
+rejecting 65, 83 and 84 on both paths as expected. `lake build LCC` passed
+(1909 jobs). No open failures. Next review fixed-arity function macro
+argument boundaries and the remaining unsupported macro cases.
+
+## 2026-12-14 • Variadic and forwarded arguments
+
+The final ellipsis may now bind `__VA_ARGS__` in an ordinary function
+replacement. The required comma separating a fixed argument and its
+variadic group cannot be omitted. Argument prescan also supports a whole
+bare function-like macro name supplied for invocation in a substituted
+body. Uninvoked function names left in final output remain rejected.
+`ExpandArgs` now distinguishes these delayed invocations. The existing
+soundness, determinism, completeness and no-macro-residue proofs still
+pass. Changed modules, macro tests, main regressions and `lake build LCC`
+(1909 jobs) passed with the standard axiom footprint. No open build failure.
+Next check restricted single-token stringizing and identifier pasting.
+
+## 2026-12-14 • Raw hash operands
+
+Added a restricted grammar for unary stringizing of an identifier or a
+digit-only token, and binary pasting of such operands into one identifier.
+The entire body must be the operator form with the corresponding formal
+parameters, including equivalent digraph spellings. `Prepares` distinguishes
+raw operations from ordinary prescan and substitution. Pasting rescans the
+result. Arbitrary multi-token stringization, pasted numbers, mixed operator
+bodies and empty placemarker operands still fail closed. These limits avoid
+guessing discarded whitespace or implementing only part of an escape rule.
+
+All changed modules, main and macro tests and `lake build LCC` (1909 jobs)
+passed. The same explicit-header corpus now checks 82/84 GCC candidates,
+including the full 83_preprocessor_rescan.c, with expected rejection of
+65 and 84. Standard axiom footprint for the audited results. No open build
+failures. Next implement a bounded nonnegative conditional-expression
+subset for the arithmetic and comparison tests.

@@ -1,5 +1,5 @@
 /-
-  C99/C11 translation phases 1 and 2 for ASCII source files. A CR is
+  C99/C11 translation phases 1 and 2 for decoded source files. A CR is
   permitted only as part of CRLF. Trigraph replacement precedes splicing.
 -/
 import Std
@@ -19,9 +19,10 @@ def trigraph : Char → Option Char
   | '-' => some '~'
   | _ => none
 
-/-- Character set of the checked path. VT and FF count as white space. -/
+/-- Permit non-ASCII text above the control range through phase 2. Phase 3
+    rejects it outside comments. VT and FF count as white space. -/
 def admitted (c : Char) : Bool :=
-  (9 ≤ c.toNat && c.toNat ≤ 13) || (32 ≤ c.toNat && c.toNat ≤ 126)
+  (9 ≤ c.toNat && c.toNat ≤ 13) || (32 ≤ c.toNat && c.toNat ≤ 126) || 160 ≤ c.toNat
 
 def normalize : List Char → List Char
   | [] => []

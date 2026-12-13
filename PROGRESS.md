@@ -3453,3 +3453,23 @@ lists under automatic fuel. The wrapper exposes a genuine LR failure
 when the token stage succeeds but parsing fails. Explicit modules, root
 (1,898 jobs), regression tests and axiom checks passed. Next, verify the
 diagnostic replay index. See [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 • Post-parity preprocessing, comment characters
+
+`Translates.ascii_output` holds with expanded comment input. All checks pass
+and 81/84 GCC outputs now validate using test fixtures. See
+[lane notes](docs/progress/PostParity-preprocess.md). Next review remaining
+function macro restrictions.
+
+## 2026-12-14 • Post-parity preprocessing, variadic arguments
+
+Ordinary variadic substitution and bare function macro forwarding now pass
+proofs, tests and root build. [Lane notes](docs/progress/PostParity-preprocess.md)
+record limits. Next add restricted hash-operator forms.
+
+## 2026-12-14 • Post-parity preprocessing, restricted hash operators
+
+Single-atom stringization and identifier pasting now pass proof and test
+checks. 82/84 GCC candidates validate under the explicit
+[fixture conditions](docs/progress/PostParity-preprocess.md). Next address
+bounded nonnegative arithmetic in conditionals.
