@@ -2580,3 +2580,14 @@ The singleton main projection preserves the return observation. Built
 Elab, ElabBodyProof, ElabMainProof and root. Eleven regression files
 and 70 axiom checks passed. Next, connect to actual Cleanup and file runs.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Direct file preservation
+
+Proved direct `Elab.elab_file` preservation for the bounded pure C99
+main grammar, with no validator or target-shape premise. Kernel reduction
+discharges actual builtin freshness. The final diagnostic checks may
+abort. Built Cleanup, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
+ElabDriverProof and root. Twelve regression files and 76 axiom checks
+passed. Skip the Cleanup sync `b4c7450` when merging with transforms
+`b6e0c7b`. Next, executable source-only classification.
+[Lane note](docs/progress/PostParity-elab.md).

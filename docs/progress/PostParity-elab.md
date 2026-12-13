@@ -354,3 +354,35 @@ standard axiom checks. `tests/ElabMainProof.lean` checks a general symbolic
 location example and six complete real parser, builtin, buffer and
 post-Cleanup executions. Next, recover the exact result of successful
 `elab_file` and prove array removal.
+
+## 2026-12-14 • Direct file-level preservation
+
+`ElabFileProof.Main.file_cleanup` recovers the actual cleaned result of
+a successful `Elab.elab_file` call, including Elab's reset, single-definition
+loop and final diagnostic passes. `ElabFileSound.Main.cleanup_exact`
+computes the exact array removal and ordered debug event. Its proof
+first shows that the admitted expressions and nested statements at
+empty scope add no references. It uses the public structural Cleanup
+collectors from the transforms lane at `b6e0c7b`. The local buffer sync
+`b4c7450` includes only that version of Cleanup. Skip this sync when
+integrating with the transforms branch.
+
+`ElabDriverProof` proves freshness by kernel reduction on the actual
+`Driver.FrontendHook.initialEnvironment`. The resulting
+`LCC.Cparser.ElabProof.DirectProgram.elab_file_sound` needs only a
+source derivation, the driver's initial builtin field, and successful
+file execution. Its conclusions are the independent declarative typing
+relation, automatic validator success and agreement on partial return
+observations. There is no output-shape or validator-success premise. This
+direct result covers a single `int main(void)` definition with the pure
+body grammar and recursion bounds described above. An abort in the final
+diagnostic checks is not ruled out. The broader checked result continues
+to handle old-style main, locals, assignments and structured switches.
+
+Built Cleanup, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
+ElabDriverProof and root. All twelve regression files passed. The six
+new checks in `tests/ElabDriverProof.lean` bring the total to 76 axiom
+checks, all standard. Two arbitrary-location corollaries establish
+implicit and explicit returns from actual successful runs. Next, make
+the source-only derivation and its budgets executable and prove the
+criterion exact.
