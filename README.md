@@ -122,6 +122,10 @@ The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
 record partial proofs about Cleanup's ordered declaration and debug effects.
 The full source-language boundary remains open.
 
+An additional [Elab validation proof](docs/progress/PostParity-elab.md)
+checks signed-int expression typing, bindings and semantics on the Cabs and
+typed C trees. This standalone check is outside the production driver.
+
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).

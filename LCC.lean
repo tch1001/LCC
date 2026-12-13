@@ -306,3 +306,4 @@ import LCC.AArch64
 import LCC.X86.Binary.Elf
 import LCC.Runtime.Conversions
 import LCC.Cfrontend.C2CExpr
+import LCC.Cparser.ElabExprProof

@@ -2619,3 +2619,12 @@ All four probes in tests/C2CExpr.lean show only the three standard axioms.
 These proofs cover all-order Csem evaluation for successful pure expressions.
 The C2C program boundary remains open. Next implement the statement and
 program checker. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 • Elab lane • Expression proofs
+
+Built `LCC.Cparser.ElabExprProof` and root, passed
+`lake env lean tests/ElabExprProof.lean`. Validator soundness, completeness,
+literal range and semantic agreement under compatible bindings have only
+the three standard axioms. This is an opt-in signed-int expression fragment.
+Next, extend the proof to statements and main. Details in
+[the lane note](docs/progress/PostParity-elab.md).
