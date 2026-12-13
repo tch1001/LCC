@@ -2657,3 +2657,13 @@ exact storage size and deployed byte agreement. All 41 modules, root,
 both executables and 26 Lean regression files passed. This follows the
 db3e42b integration snapshot. Next prove initial memory preservation.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Global agreement and final checks
+
+Four selected passes preserve initial memory, symbol properties and
+signatures. Cminor entry agrees with the Csyntax-level machine check.
+Pointer selection now has a width-correct source constructor. All 43
+target modules, both executables, root, 27 Lean tests, both CLI tests
+and all 84 native differential cases passed in the target worktree.
+The integration snapshot is db3e42b. Next define a selected Csem global
+environment and entry relation. See [receipt](docs/progress/PostParity-targets.md).

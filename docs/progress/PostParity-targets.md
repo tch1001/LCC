@@ -1,5 +1,35 @@
 # Shared target infrastructure
 
+## Running the selected passes
+
+Use the Lean API for non-deployed targets. The production executables
+validate target requests and support code generation on x86-64 Linux.
+The files below are complete executable examples, including the compiler
+options and fresh identifier instances they use.
+
+- `tests/TargetInitializers.lean` builds a selected layout, translates
+  aggregate data and runs a Csyntax program that dereferences a relocation.
+- `tests/TargetGlobalAgreement.lean` uses `Target.Source.selection` with
+  pointers. It tests Cminor entry on the input and lowered units and
+  checks failures for missing symbols and an incompatible main signature.
+- `tests/TargetSimplExpr.lean` builds a program with the runtime helper
+  declarations and checks both the interpreter and the guarded compiler.
+- `tests/TargetCminorReplay.lean` replays an exact trace. A successful
+  execution has the given behavior in the selected Cminor semantics.
+
+Build `LCC`, then use `lake env lean tests/TargetInitializers.lean` or
+the corresponding path above. `LCC.Target.SimplExpr.execute` returns
+a translation error, a successful translation with no completed result
+(e.g. fuel exhaustion, an unhandled action or a stuck state), or a trace,
+return code and final memory. A missing result is inconclusive.
+
+Typed inputs must already describe the selected ABI. The selected source
+helpers and initializer translator can produce these parts explicitly.
+No assumption here reinterprets an existing host-parsed C translation
+unit as another ABI. The existing C parser and production compilation
+pipeline remain specialized. The source safety and behavior theorems use
+the ordinary deployed external-call and evaluation strategy interfaces.
+
 ## 2026-12-14 · Machine parameters and target enumeration
 
 `LCC.Target.Spec` models the 39 distinct configurations of CompCert 3.17's
@@ -608,3 +638,47 @@ CLI suite with the local configuration fixture passed. The ordinary
 tools/check-proof-boundary.sh --scan-only passed on its 157 modules. The
 integration snapshot remains db3e42b. Next show that the lowerings preserve
 initial global memory on every target.
+
+## 2026-12-14 · Csyntax to Cminor global agreement
+
+Target.GlobalAgreement proves equality of target initial memory for
+matched programs with identical symbol mappings. The proof covers failed
+initialization, pointer relocations, read-only permissions and volatile
+flags. It also compares function signatures at every block, including
+absent functions. The relation composes across the four implemented
+passes. SimplExpr.lower_globals needs only compiler options, a fresh
+identifier oracle and successful lowering. SimplExpr.lower_entry proves
+that checking the Cminor entry signature and initial memory directly on
+the Csyntax input yields the same result as Cminor.initial after lowering.
+This is the machine signature check, which does not imply every Csem
+source type requirement.
+
+Target.Source supplies selected size_t and ptrdiff_t types and eager
+selection with the corresponding builtin signature. Arguments and return
+values for pointer selection are Xint or Xlong according to pointer width.
+select_pointer_eval proves exact pointer selection for all conditions,
+blocks and representable offsets via Cminor.runKnown.
+
+GlobalAgreement and Source built explicitly, followed by the root and
+both executables in 2,282 jobs. TargetGlobalAgreement checks 13 proofs
+and tests both pointer outcomes, a mismatched main signature, an
+unresolved symbol and an offset too large for 32 bits on all 39 targets.
+The target worktree audit now covers 43 target modules and 27 Lean tests
+with 113 guards and 215 theorem queries. Two reports are axiom-free and
+the others use only propext, Classical.choice and Quot.sound. This includes
+work after the db3e42b integration snapshot.
+
+Final native check used tests/run.sh with CCOMP=/home/degen2/lcc/ccomp,
+RUNTIME=/home/degen2/lcc/runtime and a local copy of compcert.ini named
+by COMPCERT_CONFIG. All 84 assemblies were byte-identical and all 84
+executions matched stdout and exit status. Both target-selection and
+driver CLI suites also passed.
+
+The next semantic step is a target-indexed Csem global environment and
+entry relation, followed by proofs for expression evaluation, nonlocal
+control flow and external actions. Current all-target results include
+layout, initialization size, global agreement and Cminor execution.
+Only x86-64 Linux has the full Csem simulation in this worktree. The
+production driver still rejects other targets. Extending the source
+parser, C2C conversion and validated instruction selection remains
+separate work.

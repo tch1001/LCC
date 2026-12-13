@@ -59,8 +59,13 @@ through both passes and runs the resulting Cminor. Input types and
 initializers must already match the selected ABI. The separate
 `LCC.Target.Initializers.translate` routine builds scalar and aggregate
 initializer data from typed expressions and a checked target layout.
-Successful lists occupy exactly the target type's size. Full lowering simulations
-are established at the deployed target. There, `execute_safe` relates a
+Successful lists occupy exactly the target type's size. Across all four
+passes, `lower_globals` proves preservation of symbols, external visibility,
+volatility, function signatures and the exact initial memory result on
+every target. `lower_entry` checks Cminor entry directly on the original
+unit. `LCC.Target.Source` supplies width-correct Csyntax builtins for eager
+pointer selection. Full lowering simulations are established at the
+deployed target. There, `execute_safe` relates a
 successful interpreter run to source C semantics under the usual safety
 hypothesis, independently of subsequent code generation. Its guarded
 `compileFor` agrees with `Compiler.transf_c_program` on matching requests.
