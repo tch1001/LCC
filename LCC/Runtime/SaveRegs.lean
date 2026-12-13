@@ -76,7 +76,7 @@ def Slot.skip (s : Slot) (a : Address) (b : Block) (i : Int) : Prop :=
 def Slot.placed (s : Slot) : Prop :=
   0 ≤ s.off ∧ s.off + s.width ≤ 176 ∧ s.off % s.width = 0
 
-private theorem Slot.size (s : Slot) (r : regset) :
+theorem Slot.size (s : Slot) (r : regset) :
     size_chunk (s.chunk r) ≤ s.width := by
   unfold Slot.chunk Slot.width
   cases r s.reg <;> cases s.vector <;> simp [size_chunk]
@@ -157,7 +157,7 @@ private theorem saveList_correct (a : Address) (r : regset) (ss : List Slot) (m 
         (Mem.unchanged_on_implies _ _ _ _ hu₁ (fun _ _ h _ => h s (.head _)))
         (Mem.unchanged_on_implies _ _ _ _ hu₂ (fun _ _ h _ u hu => h u (.tail _ hu)))
 
-private theorem slots_valid (b : Bool) :
+theorem slots_valid (b : Bool) :
     (∀ s ∈ slots b, s.placed) ∧ (slots b).Pairwise (fun s t => s.off + s.width ≤ t.off) := by
   unfold Slot.placed
   cases b <;> decide +kernel

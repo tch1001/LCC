@@ -119,3 +119,26 @@ unmodeled bits or model concurrent observations between stores.
 axiom checks, register and stack tests, zero/nonzero AL and an AL wrap
 test. No failures remain. Next join the saved-slot proof to the expansion
 and retrieval proofs, then check runtime byte encodings.
+
+## 2026-12-14 — composed variadic argument proof
+
+`LCC.Runtime.VarargCall` proves that the machine register chosen by
+`loc_arguments_elf64` is saved at the offset consumed by its va_arg helper,
+including when the first vector argument is variadic. `first_fetch` threads
+LCC memory from the save routine through the eight instructions actually
+emitted for va_start and the first fetch. The retrieved result equals the
+compatible incoming register or stack value. The final cursor is advanced
+and memory outside the two write areas is preserved.
+
+The input premises are explicit. They include the vector count from the
+full argument list, R10 and the later RSP/RDX assignments, writable aligned
+save storage, disjoint writable cursor storage, an incoming value of the
+right kind, a readable nonoverlapping spill slot for stack arguments, and
+the direct-displacement checks. This is local composition with separate
+register maps at the prologue and va_start site. It does not simulate the
+intervening function body.
+
+`lake build LCC.Runtime.SaveRegs LCC.Runtime.VarargCall LCC` passed
+(1,897 jobs). `lake env lean tests/RuntimeVararg.lean` passed, including
+ten axiom checks. No failures remain. Next connect byte-level validation
+to the variadic algorithms.

@@ -2494,3 +2494,13 @@ module and root builds (1,896 jobs), eight axiom checks and memory tests
 passed. Upper lanes and narrow integer padding remain unspecified. Next
 compose these writes with cursor initialization and retrieval in disjoint
 storage. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, composed variadic argument proof
+
+`Vararg.first_fetch` now proves the local sequence from backend-assigned
+incoming argument through saveRegs, emitted va_start and the first va_arg.
+Its premises include writable disjoint storage and the values of the
+relevant registers at both entry points. It derives both saved contents
+and initialized cursor. Explicit module and root builds passed (1,897
+jobs), as did ten axiom checks. Next link the vararg algorithms to actual
+ELF helper bytes. Details in [the helpers log](docs/progress/PostParity-helpers.md).
