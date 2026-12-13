@@ -290,3 +290,4 @@ import LCC.X86.Binary.Pipeline
 import LCC.X86.Binary.Constant
 import LCC.X86.Binary.Caller
 import LCC.X86.Binary.Check
+import LCC.X86.Binary.Jump

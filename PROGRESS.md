@@ -2489,3 +2489,12 @@ mode rejects programs without an execution theorem. Explicit module and
 root builds and all binary checks passed. IO and C text semantics stay
 outside this result. Next, prove local branch evidence against Asm labels.
 [Usage and details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, local branch semantics
+
+Built Label, Jump and root with the actual `Asm.label_pos` lookup and
+`Asm.eval_testcond` correspondence. The projected branch decoder passes
+short, backward and near jumps across all 32 flag combinations. Eight
+fixtures passed in each link mode plus malformed and unsupported checks.
+No build failure. Next, support section-local resolved tail jumps.
+[Details](docs/progress/PostParity-binary.md).

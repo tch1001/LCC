@@ -29,7 +29,8 @@ together with `separate_transf_c_program_correct`,
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
 checks a closed integer subset of expanded Asm against actual AMD64 ELF64
 function bytes, symbol extents, relocations and linked branch destinations.
-It also proves projected byte execution for direct calls, constant-return
+It also proves local branch and direct-call steps, and projected byte
+execution for constant-return
 main frames and a caller that adds one to a constant-return leaf’s result
 under explicit memory conditions. Both gates run separately from the
 ordinary compiler and leave the semantic preservation theorem unchanged.

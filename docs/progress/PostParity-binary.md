@@ -200,3 +200,32 @@ preprocessed unit paired with the wrong object and executable.
 `checkSource_sound` uses [propext, Classical.choice, Quot.sound].
 Next, relate arbitrary local branch targets in the byte stream to
 `Asm.label_pos` and the x86 condition bits.
+
+## 2026-12-14 — local branch semantics
+
+`Stream.label` recovers an Asm prefix and its byte length from the
+accepted marker environment. The no-duplicate-label property ensures
+`Asm.label_pos` selects the same marker. `Body.jump` and `Valid.jump`
+supply the source instruction witness, both file ranges, and a local
+destination for any validated Pjcc or Pjmp_l. `Machine.jumpPC` reads
+the actual opcode, optional 0F escape and signed short or near displacement.
+`Machine.eval_condition` proves the low-nibble truth tables against
+`Asm.eval_testcond` for all twelve Asm tests under correspondence of the
+five concrete flag bits with the CR registers. `JumpSite.next` proves
+the decoded mathematical successor, including fall-through for an untaken
+branch, before address canonicality checks.
+
+Label and Jump and the LCC root (1,905 jobs) built. `#print axioms` gave
+[propext, Quot.sound] on Valid.jump and Machine.eval_condition. The full
+`tests/binary-check.sh` regression passed. It now cross-checks every local
+jump at all 32 flag combinations and rejects identical displacement changes
+in both files. The added `near.c` exercises a six-byte forward JLE with
+26 object relocations. The earlier loop includes short branches and a
+back edge. Eight supported fixtures × two links passed, the global-data
+case rejected in both modes, and all command-line tests passed. The
+documented .i → .o → -pie strict command also returned the expected 43.
+
+This is an individual branch proof, not a proof that earlier arithmetic
+instructions produce valid flags or that the whole loop terminates.
+Next, extend beyond direct PLT32 transfers to section-local assembler-
+resolved tail jumps and widen the corpus.
