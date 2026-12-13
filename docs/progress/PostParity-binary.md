@@ -229,3 +229,31 @@ This is an individual branch proof, not a proof that earlier arithmetic
 instructions produce valid flags or that the whole loop terminates.
 Next, extend beyond direct PLT32 transfers to section-local assembler-
 resolved tail jumps and widen the corpus.
+
+## 2026-12-14 — resolved tail jumps and two-symbol memory
+
+Checked locally resolved Pjmp_s tail jumps with signed EB or E9
+displacements. Both object and linked operands must point at the named
+function. The sections in the object must agree, object and linked bytes
+must match and no overlapping RELA is admitted in this case. The existing
+PLT32 path is retained. `Valid.tail` exposes either mode, a checked
+destination body, and the decoded successor at any common load bias.
+
+`Machine.pairImage_entry` now constructs the actual two-symbol memory from
+file ranges, stack placement and a return address. The call execution scope
+of `checkSource_sound` includes `Machine.PairReturns`, which needs only
+numeric layout hypotheses and uses the validated non-overlap of the two
+symbols. There is no premise requiring an already-loaded caller and callee
+for this version.
+
+Code, Label, Tail, PairImage, Check, dependent modules and root (1,907
+jobs) built. The nine positive fixtures in both link modes, unsupported and
+mutation checks, and read-only command regressions passed. `tail.c` checks
+both JMP widths, 24 actual text relocations and exit status 26. Axioms on
+Valid.tail and Machine.pairImage_entry are [propext, Quot.sound].
+A first opt-in coverage audit applied checkSource to each default-options
+PIE unit in tests/c, skipping the ten with FLAGS directives. Of 74
+preprocessed/object/executable triples, 15 passed, including five
+constant-return results. The other 59 were rejected as unsupported or
+mismatched. Next, address the missing conversion and byte-move forms
+observed in this audit.

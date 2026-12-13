@@ -2498,3 +2498,12 @@ short, backward and near jumps across all 32 flag combinations. Eight
 fixtures passed in each link mode plus malformed and unsupported checks.
 No build failure. Next, support section-local resolved tail jumps.
 [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, section-local JMP and memory
+
+Built Code, Label, Tail, PairImage, Check and root. Proved both short and
+near section-local tail transfers and constructed the execution memory for
+the two-function result. All nine positive fixture pairs passed. Audit of
+74 default-options corpus inputs gave 15 accepted and 59 rejected. No
+current build failure. Next, extend the integer conversion and byte
+instruction grammar. [Details](docs/progress/PostParity-binary.md).

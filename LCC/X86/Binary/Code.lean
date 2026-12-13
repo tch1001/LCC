@@ -72,6 +72,11 @@ inductive Transfer : Instruction → Ident → Nat → Prop
   | call {id sg} : Transfer (.Pcall_s id sg) id 0xe8
   | tail {id sg} : Transfer (.Pjmp_s id sg) id 0xe9
 
+/-- Short and near JMP encodings. Same-section jumps can already be
+    resolved by the assembler, in which case no RELA is expected. -/
+abbrev TailForm (op n : Nat) : Prop :=
+  (op = 0xeb ∧ n = 1) ∨ (op = 0xe9 ∧ n = 4)
+
 structure Fragment where
   obj : Bytes
   exe : Bytes
@@ -96,10 +101,17 @@ inductive Encoded (u : Input) (s : Location) (marks : Markers) (pc : Nat) :
       Encoded u s marks pc i
         ⟨[op,0,0,0,0], op :: disp, [direct (s.obj.addr + pc + 1) t.obj.index]⟩
 
+  | resolved {id sg t op} {d : Bytes}
+      (form : TailForm op d.length) (target : Located u id t)
+      (sectionEq : s.obj.sec = t.obj.sec)
+      (object : (s.obj.addr : Int) + pc + 1 + d.length + signed d = t.obj.addr)
+      (linked : (s.exe.addr : Int) + pc + 1 + d.length + signed d = t.exe.addr) :
+      Encoded u s marks pc (.Pjmp_s id sg) ⟨op :: d,op :: d,[]⟩
+
 theorem Encoded.length_eq {u s marks pc i f} (h : Encoded u s marks pc i f) :
     f.obj.length = f.exe.length := by
   cases h with
-  | plain | branch => rfl
+  | plain | branch | resolved => rfl
   | global _ _ _ hw => simp [hw]
 
 /-- Layout candidates, including branch-width choices, can be arbitrary.
@@ -110,7 +122,8 @@ def proposedWidth (first : Nat) (i : Instruction) : Nat :=
   match i with
   | .Pjmp_l _ => if short first then 2 else 5
   | .Pjcc .. => if short first then 2 else 6
-  | .Pcall_s .. | .Pjmp_s .. => 5
+  | .Pcall_s .. => 5
+  | .Pjmp_s .. => if first = 0xeb then 2 else 5
   | _ => ((encode i).map (fun v => v.val.length)).getD 0
 
 def propose (b : ByteArray) (off : Nat) : Nat → Asm.code → Markers
@@ -139,10 +152,25 @@ private def encodeTransfer (u : Input) (s : Location) (marks : Markers) (pc : Na
     else none
   else none
 
+private def encodeResolved (u : Input) (s : Location) (marks : Markers) (pc : Nat)
+    {id sg} (op n : Nat) (form : TailForm op n) :
+    Option {f // Encoded u s marks pc (.Pjmp_s id sg) f} := do
+  let ⟨t,ht⟩ ← locate u id
+  let d := slice u.obj (s.obj.off u.obj + pc + 1) n
+  if h : s.obj.sec = t.obj.sec ∧
+      (s.obj.addr : Int) + pc + 1 + d.length + signed d = t.obj.addr ∧
+      (s.exe.addr : Int) + pc + 1 + d.length + signed d = t.exe.addr then
+    some ⟨_, .resolved (op := op) (d := d) (by simpa [d] using form) ht h.1 h.2.1 h.2.2⟩
+  else none
+
 def encodeAt (u : Input) (s : Location) (marks : Markers) (pc : Nat) :
     (i : Instruction) → Option {f // Encoded u s marks pc i f}
   | .Pcall_s .. => encodeTransfer u s marks pc .call
-  | .Pjmp_s .. => encodeTransfer u s marks pc .tail
+  | .Pjmp_s .. =>
+    let off := s.obj.off u.obj + pc
+    if byte u.obj off = 0xeb then encodeResolved u s marks pc 0xeb 1 (by decide)
+    else if word u.obj (off+1) 4 = 0 then encodeTransfer u s marks pc .tail
+    else encodeResolved u s marks pc 0xe9 4 (by decide)
   | .Pjmp_l .. => if short (byte u.obj (s.obj.off u.obj + pc)) then
       encodeBranch u s marks pc .j8 else encodeBranch u s marks pc .j32
   | .Pjcc .. => if short (byte u.obj (s.obj.off u.obj + pc)) then
