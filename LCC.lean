@@ -292,3 +292,4 @@ import LCC.Export.Runtime
 import LCC.Cparser.CSemantics
 import LCC.ARM.Machregs
 import LCC.PowerPC
+import LCC.AArch64

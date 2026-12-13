@@ -39,6 +39,10 @@ give Linux and BSD their 32-bit signature, register and argument-stack
 conventions. The executable driver and whole-compiler theorem still target
 x86-64 Linux.
 
+A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
+is in development for Linux and Apple systems. The driver still supports
+only x86-64 Linux.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`

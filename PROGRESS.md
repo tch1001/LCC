@@ -2495,3 +2495,13 @@ Added IA32 address arithmetic and Linux/BSD machine and ABI semantics in
 `lake env lean tests/X86_32.lean` passed. See
 [PostParity-x86](docs/progress/PostParity-x86.md). The driver stays scoped
 to x86-64 Linux. Next, lower scalar Cminor functions to IA32 instructions.
+
+## 2026-12-14 — post-parity AArch64 conventions
+
+Added a separately importable AArch64 target, operator syntax and typing,
+register tables and both argument layouts. Kernel proofs cover argument
+acceptability, non-overlap, typing and count. Explicit module builds,
+`lake build LCC.AArch64 LCC` and `lake env lean tests/AArch64.lean` passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md) for the Apple
+small-integer caveat. Next add operator evaluation with target NaN rules.
+Code generation and driver integration remain open.
