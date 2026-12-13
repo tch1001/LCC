@@ -216,3 +216,32 @@ tests/RISCV.lean passed with standard axioms only. The execution suite
 matches Clang on all 5,800 RV32 and 6,280 RV64 calls per encoding
 configuration, including mixed products and sums. Total 24,160 calls.
 No current failure. Next add immediate shifts across word boundaries.
+
+## 2026-12-14 · RV32 immediate shifts
+
+SplitShift proves a three-way decomposition for left, logical right and
+arithmetic right shifts. A zero shift leaves the registers alone, short
+shifts merge cross-word bits, and counts from 32 to 63 move the surviving
+half with zero or sign fill. Cminor shift counts must be valid immediate
+words. The C adapter tracks signedness of the left operand, including
+after signed/unsigned conversions within long long arithmetic.
+
+Explicit SplitLong, SplitShift, SplitLongProof, SplitSelection, CSubset,
+LCC.RISCV and LCC builds passed, 1,915 jobs. The tests/RISCV.lean
+regressions and printed axioms including shift_correct and
+compileCminor_correct passed with the three standard axioms at most.
+The full differential suite exercises 0, 1, 17, 31, 32, 33, 47 and 63
+for signed and unsigned right shifts and unsigned left shifts.
+
+| ISA | Integer definitions | FP definitions | Matching calls |
+|---|---:|---:|---:|
+| RV32IMAFD | 144 | 25 | 6,760 |
+| RV32IMAFDC | 144 | 25 | 6,760 |
+| RV64IMAFD | 156 | 25 | 7,240 |
+| RV64IMAFDC | 156 | 25 | 7,240 |
+
+All 28,000 calls and four rejections passed. No current failing command.
+Next connect paired expressions to Cminor function calls. Remaining
+limits include variable split shifts and division, memory and control
+flow, mixed FP calls, variadic fixups, the general RTL/Mach path,
+source adaptation, printing and machine-level verification.

@@ -2524,3 +2524,12 @@ Added a proved two-word product using MULHU and cross products. The
 split path now runs from Cminor.Expr and returns a proved pair value.
 The root and 24,160 differential calls pass. Next extend split shift
 coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · RV32 immediate shifts
+
+The split path proves left, arithmetic-right and logical-right shifts
+for counts 0–63. Builds, Lean regressions and 28,000 differential calls
+passed across RV32IMAFD, RV32IMAFDC, RV64IMAFD and RV64IMAFDC. The
+production driver is unchanged by this lane. Next close the connection
+between the RV32 paired expression compiler and whole function calls.
+See [the RISC-V receipt](docs/progress/PostParity-riscv.md).

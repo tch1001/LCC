@@ -70,7 +70,7 @@ end FP
 
 namespace SplitLong
 
-abbrev Bindings := List (String × Arg)
+abbrev Bindings := List (String × Arg × Bool)
 
 /-- Restrict this adapter to expressions whose operands already have
     64-bit rank. Narrow signed and unsigned promotion need separate rules. -/
@@ -86,7 +86,8 @@ def bind (params : List parameter) : Option Bindings := do
     let .PARAM specs (some name) .JUSTBASE [] _ := param | none
     guard (isLongLong specs && (env.lookup name).isNone)
     if h : env.length < 4 then
-      env := (name, ⟨env.length, h⟩) :: env
+      let unsigned := match specs with | .SpecType .Tunsigned :: _ => true | _ => false
+      env := (name, ⟨env.length, h⟩, unsigned) :: env
     else return ← none
   return env
 
@@ -107,14 +108,37 @@ def binaryOp : binary_operator → Option Cminor.BinaryOperation
   | .BAND => some .Oandl | .BOR => some .Oorl | .XOR => some .Oxorl
   | _ => none
 
-def expr (env : Bindings) : expression → Option Cminor.Expr
-  | .VARIABLE name => do return .Evar (varName (← env.lookup name))
-  | .CONSTANT (.CONST_INT s) => do return .Econst (.Olongconst (← literal s))
+def shiftCount : expression → Option Cminor.Expr
+  | .CONSTANT (.CONST_INT s) => do
+    let some ⟨_, .Econst (.Ointconst n)⟩ := IntegerC.parseLiteral .rv32 s | none
+    guard (n.toNat < 64)
+    return .Econst (.Ointconst n)
+  | _ => none
+
+/-- The second field tracks signedness through the usual conversions
+    between signed and unsigned long long. -/
+def expr (env : Bindings) : expression → Option (Cminor.Expr × Bool)
+  | .VARIABLE name => do
+    let (i, u) ← env.lookup name
+    return (.Evar (varName i), u)
+  | .CONSTANT (.CONST_INT s) => do
+    let n ← literal s
+    return (.Econst (.Olongconst n), s.toUpper.contains 'U' || n.msb)
   | .UNARY .PLUS x => expr env x
-  | .UNARY .MINUS x => do return .Eunop .Onegl (← expr env x)
-  | .UNARY .BNOT x => do return .Eunop .Onotl (← expr env x)
+  | .UNARY .MINUS x => do
+    let (a, u) ← expr env x
+    return (.Eunop .Onegl a, u)
+  | .UNARY .BNOT x => do
+    let (a, u) ← expr env x
+    return (.Eunop .Onotl a, u)
   | .BINARY op x y => do
-    return .Ebinop (← binaryOp op) (← expr env x) (← expr env y)
+    let (a, u) ← expr env x
+    match op with
+    | .SHL => return (.Ebinop .Oshll a (← shiftCount y), u)
+    | .SHR => return (.Ebinop (if u then .Oshrlu else .Oshrl) a (← shiftCount y), u)
+    | _ =>
+      let (b, v) ← expr env y
+      return (.Ebinop (← binaryOp op) a b, u || v)
   | _ => none
 
 def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
@@ -125,7 +149,7 @@ def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
       | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => []
       | _ => params
     let env ← bind ps
-    return (name, ← expr env body)
+    return (name, (← expr env body).1)
   | _ => none
 
 end SplitLong

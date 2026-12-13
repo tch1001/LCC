@@ -53,6 +53,10 @@ def functions(bits):
         for k, expr in enumerate(["x + y", "x - y", "x * y", "(x * y) + x", "x ^ y", "x & y", "x | y",
                                   "-x", "~x", "-(~(x + y))", "(x - y) + 0x80000000ULL"]):
             yield f"{tag}_op{k}", f"{ty} x, {ty} y", ty, expr
+        for shift in (0, 1, 17, 31, 32, 33, 47, 63):
+            yield f"{tag}_shr{shift}", f"{ty} x", ty, f"x >> {shift}"
+            if ty.startswith("unsigned"):
+                yield f"{tag}_shl{shift}", f"{ty} x", ty, f"x << {shift}"
     yield "llargs", ", ".join(f"long long a{i}" for i in range(4)), "long long", \
         "a0 - a1 + a2 - a3"
     yield "llconst", "void", "unsigned long long", "0x123456789abcdef0ULL"

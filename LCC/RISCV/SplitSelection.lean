@@ -28,14 +28,24 @@ def selectOp : Cminor.BinaryOperation → Option Op
   | .Oxorl => some .xor
   | _ => none
 
+def selectShift : Cminor.BinaryOperation → Option Shift
+  | .Oshll => some .left
+  | .Oshrl => some .arithmetic
+  | .Oshrlu => some .logical
+  | _ => none
+
+def selectCount : Cminor.Expr → Option (Fin 64)
+  | .Econst (.Ointconst n) => if h : n.toNat < 64 then some ⟨n.toNat, h⟩ else none
+  | _ => none
+
 def selectExpr (vars : Vars) : Cminor.Expr → Option Expr
   | .Eunop .Onegl a => (selectExpr vars a).map Expr.neg
   | .Eunop .Onotl a => (selectExpr vars a).map Expr.not
   | .Ebinop op a b => do
-    let u ← selectOp op
     let x ← selectExpr vars a
-    let y ← selectAtom vars b
-    return .binary u x y
+    match selectShift op with
+    | some sh => return .shiftBy sh x (← selectCount b)
+    | none => return .binary (← selectOp op) x (← selectAtom vars b)
   | other => (selectAtom vars other).map Expr.atom
 
 def compileCminor (vars : Vars) (e : Cminor.Expr) : Option Code :=
@@ -66,6 +76,30 @@ private theorem binary_eval {op : Cminor.BinaryOperation} {u : Op}
     Cminor.eval_binop op (.Vlong x) (.Vlong y) mem = some (.Vlong (u.eval x y)) := by
   cases op <;> simp [selectOp] at sel <;> subst u <;> rfl
 
+private theorem selectCount_eval {b : Cminor.Expr} {k : Fin 64}
+    (sel : selectCount b = some k) :
+    Cminor.EvalExpr ge sp env mem b (.Vint (BitVec.ofNat 32 k.val)) := by
+  cases b with
+  | Econst c =>
+    cases c <;> simp only [selectCount] at sel <;> try contradiction
+    split at sel
+    · cases sel
+      simp
+      exact .eval_Econst rfl
+    · contradiction
+  | _ => simp [selectCount] at sel
+
+private theorem shift_eval {op : Cminor.BinaryOperation} {u : Shift}
+    (sel : selectShift op = some u) (x : Int64) (k : Fin 64) :
+    let n := BitVec.ofNat 32 k.val
+    Cminor.eval_binop op (.Vlong x) (.Vint n) mem = some (.Vlong (u.eval x n)) := by
+  have h : I32.ltu (BitVec.ofNat 32 k.val) I64.iwordsize' = true := by
+    rw [I32.ltu, BitVec.ult_iff_toNat_lt, BitVec.toNat_ofNat]
+    change k.val % 2^32 < 64
+    omega
+  cases op <;> simp [selectShift] at sel <;> subst u <;>
+    simp [Cminor.eval_binop, Val.shll, Val.shrl, Val.shrlu, h, Shift.eval]
+
 private theorem bind_some {α β : Type} {x : Option α} {f : α → Option β} {b : β} :
     (x >>= f) = some b ↔ ∃ a, x = some a ∧ f a = some b := Option.bind_eq_some_iff
 
@@ -82,9 +116,17 @@ theorem selectExpr_eval {e : Cminor.Expr} {x : Expr}
     obtain ⟨y, h, rfl⟩ := sel
     exact .eval_Eunop (ih h) rfl
   | case3 op a b ih =>
-    simp only [selectExpr, bind_some, pure, Option.some.injEq] at sel
-    obtain ⟨u, hu, left, hl, right, hr, rfl⟩ := sel
-    exact .eval_Ebinop (ih hl) (atom_eval agree hr) (binary_eval hu _ _)
+    rw [selectExpr.eq_3, bind_some] at sel
+    obtain ⟨left, hl, hs⟩ := sel
+    cases he : selectShift op with
+    | some sh =>
+      simp only [he, bind_some, pure, Option.some.injEq] at hs
+      obtain ⟨k, hk, rfl⟩ := hs
+      exact .eval_Ebinop (ih hl) (selectCount_eval hk) (shift_eval he _ k)
+    | none =>
+      simp only [he, bind_some, pure, Option.some.injEq] at hs
+      obtain ⟨u, hu, right, hr, rfl⟩ := hs
+      exact .eval_Ebinop (ih hl) (atom_eval agree hr) (binary_eval hu _ _)
   | case4 other h₁ h₂ h₃ =>
     rw [selectExpr.eq_4 _ _ h₁ h₂ h₃, Option.map_eq_some_iff] at sel
     obtain ⟨y, h, rfl⟩ := sel

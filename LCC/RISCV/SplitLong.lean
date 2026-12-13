@@ -38,8 +38,41 @@ def Op.eval : Op → Int64 → Int64 → Int64
   | .xor => I64.xor
   | .mul => I64.mul
 
+inductive Shift where
+  | left | logical | arithmetic
+  deriving Repr
+
+def Shift.eval : Shift → Int64 → Int32 → Int64
+  | .left => I64.shl'
+  | .logical => I64.shru'
+  | .arithmetic => I64.shr'
+
+def shift (op : Shift) (count : Fin 64) : Code :=
+  if z : count.val = 0 then [] else
+  if h : count.val < 32 then
+    let k : Fin 32 := ⟨count.val, h⟩
+    let cross : Fin 32 := ⟨32 - count.val, by omega⟩
+    match op with
+    | .left =>
+      [⟨.tmp 4, .mov (.tmp 0)⟩, ⟨.tmp 4, .srliw cross⟩,
+       ⟨.tmp 1, .slliw k⟩, ⟨.tmp 1, .alu .w .or (.tmp 4)⟩, ⟨.tmp 0, .slliw k⟩]
+    | .logical | .arithmetic =>
+      [⟨.tmp 4, .mov (.tmp 1)⟩, ⟨.tmp 4, .slliw cross⟩,
+       ⟨.tmp 0, .srliw k⟩, ⟨.tmp 0, .alu .w .or (.tmp 4)⟩,
+       ⟨.tmp 1, match op with | .arithmetic => .sraiw k | _ => .srliw k⟩]
+  else
+    let k : Fin 32 := ⟨count.val - 32, by omega⟩
+    match op with
+    | .left =>
+      [⟨.tmp 1, .mov (.tmp 0)⟩, ⟨.tmp 1, .slliw k⟩, ⟨.tmp 0, .load .w 0⟩]
+    | .logical =>
+      [⟨.tmp 0, .mov (.tmp 1)⟩, ⟨.tmp 0, .srliw k⟩, ⟨.tmp 1, .load .w 0⟩]
+    | .arithmetic =>
+      [⟨.tmp 0, .mov (.tmp 1)⟩, ⟨.tmp 0, .sraiw k⟩, ⟨.tmp 1, .sraiw 31⟩]
+
 inductive Expr where
   | atom (x : Atom)
+  | shiftBy (op : Shift) (x : Expr) (count : Fin 64)
   | neg (x : Expr)
   | not (x : Expr)
   | binary (op : Op) (x : Expr) (y : Atom)
@@ -51,6 +84,7 @@ def Atom.eval (args : Arg → Int64) : Atom → Int64
 
 def Expr.eval (args : Arg → Int64) : Expr → Int64
   | .atom x => x.eval args
+  | .shiftBy op x n => op.eval (x.eval args) (BitVec.ofNat 32 n.val)
   | .neg x => I64.neg (x.eval args)
   | .not x => I64.not (x.eval args)
   | .binary op x y => op.eval (x.eval args) (y.eval args)
@@ -86,6 +120,7 @@ def complement : Code :=
 
 def lower : Expr → Code
   | .atom x => load (.tmp 0) (.tmp 1) x
+  | .shiftBy op x n => lower x ++ shift op n
   | .neg x => lower x ++ negate
   | .not x => lower x ++ complement
   | .binary op x y => lower x ++ load (.tmp 2) (.tmp 3) y ++ operation op

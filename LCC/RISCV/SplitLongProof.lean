@@ -1,5 +1,5 @@
 /- LCC — arithmetic and register preservation for the RV32 split subset. -/
-import LCC.RISCV.SplitLong
+import LCC.RISCV.SplitShift
 import LCC.RISCV.Product
 
 namespace LCC.RISCV.SplitLong
@@ -77,6 +77,10 @@ theorem lower_correct (x : Expr) {rs : Regs} {args : Arg → Int64} (h : Incomin
     ∀ j, run (lower x) rs (.arg j) = rs (.arg j) := by
   induction x with
   | atom a => simp [lower, load_correct h, Expr.eval, holds, Regs.set]
+  | shiftBy op x n ih =>
+    rw [lower, run_append]
+    obtain ⟨a, b⟩ := shift_correct op n ih.1
+    exact ⟨a, fun j => (b j).trans (ih.2 j)⟩
   | neg x ih =>
     rw [lower, run_append]
     constructor

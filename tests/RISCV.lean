@@ -106,6 +106,9 @@ private def testProgram : Cminor.program :=
 #print axioms SplitLong.decompose_mul
 #print axioms SplitLong.operation_correct
 #print axioms SplitLong.compile_correct
+#guard SplitLong.selectCount (.Econst (.Ointconst 64)) == none
+#guard SplitLong.selectCount (.Econst (.Ointconst 63)) == some 63
+#print axioms SplitLong.shift_correct
 #print axioms SplitLong.compileCminor_correct
 
 end LCC.RISCV
