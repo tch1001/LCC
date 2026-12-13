@@ -2475,3 +2475,13 @@ FP, overflow and pointer regressions passed. This checkpoint has an
 explicit cursor and argument premise and does not assume a vararg builtin.
 Next prove the cursor initialization and register-save paths. Details in
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, va_start execution
+
+`expanded_start_correct` proves that the real eight-instruction SysV
+expansion, executed by `Asm.exec_instr`, initializes the writable cursor
+at the fixed-argument boundary and preserves the surrounding memory.
+`Vararg`, `VarargStart` and root built (1,895 jobs). RuntimeVararg tests and
+seven axiom checks passed. Directly encodable stack displacements and
+valid writable cursor storage remain explicit premises. Next model the
+register-save writes. See [the helpers log](docs/progress/PostParity-helpers.md).

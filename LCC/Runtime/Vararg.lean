@@ -116,7 +116,7 @@ def Argument (a : Areas) (p : Position) (k : Kind) (m : Mem) (v : Val) : Prop :=
   | none => Mem.loadv k.chunk m (a.stack.ptr (p.words * 4)) = some v ∧
       (k = .int32 → ∃ w, Mem.loadv .Mint64 m (a.stack.ptr (p.words * 4)) = some w)
 
-private theorem Writable.after {a : Address} {m m' : Mem} {c : MemoryChunk}
+theorem Writable.after {a : Address} {m m' : Mem} {c : MemoryChunk}
     {b : Block} {o : Int} {v : Val} (h : Writable a m) (hs : Mem.store c m b o v = some m') :
     Writable a m' :=
   ⟨Mem.store_valid_access_1 _ _ _ _ _ _ hs _ _ _ _ h.1,

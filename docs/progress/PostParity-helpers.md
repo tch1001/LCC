@@ -83,3 +83,21 @@ No failing commands remain. Next establish cursor initialization, save
 register behavior and checked encodings. Vararg functions are absent from
 the builtin table so a general external-step theorem will additionally
 require a concrete semantics for their external calls.
+
+## 2026-12-14 — va_start execution
+
+`LCC.Runtime.VarargStart.expanded_start_correct` (namespace
+`LCC.Runtime.X86.Vararg`) combines the actual va_start emitter with
+straight-line execution via `Asm.exec_instr`. Given a variadic signature,
+direct displacement checks, a stack pointer, RDX pointing to a 24-byte
+writable object and the fixed parameter count, it proves all instructions
+execute, establishes `Cursor` at the fixed-parameter boundary, and preserves
+memory outside the cursor plus all integer and vector registers except
+RAX. It does not prove instruction fetch from the enclosing function,
+signal behavior, emitted byte correspondence or a source-level semantics
+for the va_start builtin.
+
+`lake build LCC.Runtime.Vararg LCC.Runtime.VarargStart LCC` passed
+(1,895 jobs). `lake env lean tests/RuntimeVararg.lean` passed including
+the seventh axiom check. No failures remain. Next prove register save
+memory effects, then connect the saved slots to argument fetch.

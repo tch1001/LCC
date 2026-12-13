@@ -1,4 +1,4 @@
-import LCC.Runtime.Vararg
+import LCC.Runtime.VarargStart
 
 namespace LCC.Runtime.X86.Vararg
 
@@ -7,6 +7,7 @@ namespace LCC.Runtime.X86.Vararg
 #print axioms frame
 #print axioms fixup
 #print axioms va_start
+#print axioms expanded_start_correct
 #print axioms fetch_correct
 
 -- Both classes hit their final registers, then advance one shared stack
