@@ -3021,3 +3021,10 @@ constant-return main frames. The source result is proved equal to the
 literal. Both new module builds, root and PIE/non-PIE checks passed.
 General functions, startup and hardware remain open. Next integrate remaining
 stage and target changes. [Details](docs/progress/PostParity-integration.md).
+
+## 2026-12-14 — post-parity transforms, effect expressions
+
+Adopted the shared effect lowering from elab commit 04c9426. Updated the
+symbolic proof for increment, decrement and compound assignment. Explicit
+builds and root build passed, including TransformValidation on those cases.
+Next derive the split-argument bound from the aggregate size.

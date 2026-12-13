@@ -127,3 +127,13 @@ an unswapped control. Three theorem checks use the standard three axioms.
 Next address the fixed 256-word cap in StructPassing.loadWords, which can
 truncate SP_split_args aggregates over 1024 bytes. This is not the default
 x86-64 SP_ref_callee path.
+
+## 2026-12-14 — shared effect expression lowering
+
+Applied only the CSemantics change from 04c9426, retaining the switch rule.
+The reifier uses the same effect-only lowering before the proved simple
+assignment translation. Increment, decrement and compound assignment tests
+pass, including a switch containing a compound update. This is restricted
+to side-effect-free scalar lvalues in expression statements. CSemantics,
+TransformProof, LCC (1896 jobs) and TransformValidation passed without changes
+to proof footprints. Next derive the split-argument word count.
