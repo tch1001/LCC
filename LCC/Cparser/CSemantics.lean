@@ -1,0 +1,154 @@
+/-
+  An executable big-step semantics for a fragment of the typed C tree
+  between Elab and C2C. There are no calls, volatile accesses or escaping
+  locals on a supported path. Arithmetic follows CompCert's 32-bit int
+  operations. This is a partial observation, not a total C interpreter.
+-/
+import LCC.Cparser.C
+import LCC.Lib.Integers
+
+namespace LCC.Cparser.CSemantics
+
+/-- Stamps, rather than names, bind elaborated variables. Declarations are
+    retained after block exit because stamps in well-scoped typed C trees
+    are globally fresh and no pointers are supported. -/
+abbrev Store := List (Nat × Option Int32)
+
+def read (ρ : Store) (i : Nat) : Option Int32 := (ρ.lookup i).join
+
+/-- Assignment requires a declaration. Reading an uninitialized local fails. -/
+def write (ρ : Store) (i : Nat) (v : Int32) : Option Store :=
+  if (ρ.lookup i).isSome then some ((i, some v) :: ρ) else none
+
+def boolInt (b : Bool) : Int32 := if b then I32.one else I32.zero
+
+def unary (op : C.unary_operator) (x : Int32) : Option Int32 :=
+  match op with
+  | .Oplus => some x
+  | .Ominus => some (I32.neg x)
+  | .Onot => some (I32.not x)
+  | .Olognot => some (I32.notbool x)
+  | _ => none
+
+/-- Pure operations only. Delay the second operand for short-circuiting. -/
+def binary (op : C.binary_operator) (x : Int32) (rhs : Unit → Option Int32) :
+    Option Int32 := do
+  if op == .Ologand && x == I32.zero then return I32.zero
+  if op == .Ologor && x != I32.zero then return I32.one
+  let y ← rhs ()
+  match op with
+  | .Oadd => return I32.add x y
+  | .Osub => return I32.sub x y
+  | .Omul => return I32.mul x y
+  | .Oand => return I32.and x y
+  | .Oor => return I32.or x y
+  | .Oxor => return I32.xor x y
+  | .Oeq => return boolInt (I32.cmp .Ceq x y)
+  | .One => return boolInt (I32.cmp .Cne x y)
+  | .Olt => return boolInt (I32.cmp .Clt x y)
+  | .Ogt => return boolInt (I32.cmp .Cgt x y)
+  | .Ole => return boolInt (I32.cmp .Cle x y)
+  | .Oge => return boolInt (I32.cmp .Cge x y)
+  | .Odiv | .Omod =>
+      if y == I32.zero || (x == I32.repr I32.min_signed && y == I32.mone) then none
+      else return if op == .Odiv then I32.divs x y else I32.mods x y
+  | .Oshl | .Oshr =>
+      if I32.ltu y I32.iwordsize then
+        return if op == .Oshl then I32.shl x y else I32.shr x y
+      else none
+  | .Ologand | .Ologor => return boolInt (y != I32.zero)
+  | .Ocomma => return y
+  | _ => none
+
+/-- Pure expressions of signed int type. Check both operation and result
+    annotations. The unchosen branch of a conditional need not have a value. -/
+def evalExp (ρ : Nat → Option Int32) : C.exp → Option Int32
+  | .mk (.EConst (.CInt n .IInt _)) (.TInt .IInt []) => some (I32.repr n)
+  | .mk (.EVar id) (.TInt .IInt []) => ρ id.stamp
+  | .mk (.EUnop op e) (.TInt .IInt []) => do unary op (← evalExp ρ e)
+  | .mk (.EBinop op a b (.TInt .IInt [])) (.TInt .IInt []) => do
+      binary op (← evalExp ρ a) (fun _ => evalExp ρ b)
+  | .mk (.EConditional c t f) (.TInt .IInt []) => do
+      if (← evalExp ρ c) == I32.zero then evalExp ρ f else evalExp ρ t
+  | .mk (.ECast (.TInt .IInt []) e) (.TInt .IInt []) => evalExp ρ e
+  | _ => none
+
+def execExp (ρ : Store) : C.exp → Option Store
+  | .mk (.EBinop .Oassign (.mk (.EVar id) (.TInt .IInt [])) rhs (.TInt .IInt []))
+      (.TInt .IInt []) => do write ρ id.stamp (← evalExp (read ρ) rhs)
+  | e => do
+      let _ ← evalExp (read ρ) e
+      return ρ
+
+def declare (ρ : Store) : C.decl → Option Store
+  | .mk .Storage_auto id (.TInt .IInt []) init => do
+      guard (ρ.lookup id.stamp).isNone
+      let v ← match init with
+        | none => pure none
+        | some (.Init_single e) => some <$> evalExp (read ρ) e
+        | _ => none
+      return (id.stamp, v) :: ρ
+  | _ => none
+
+inductive Outcome where
+  | normal (ρ : Store)
+  | returned (v : Int32)
+  deriving Repr, DecidableEq
+
+def seq (a : Option Outcome) (k : Store → Option Outcome) : Option Outcome :=
+  match a with
+  | none => none
+  | some (.returned v) => some (.returned v)
+  | some (.normal ρ) => k ρ
+
+mutual
+  def evalStmt (ρ : Store) : C.stmt → Option Outcome
+    | .mk .Sskip _ => some (.normal ρ)
+    | .mk (.Sdo e) _ => .normal <$> execExp ρ e
+    | .mk (.Sdecl d) _ => .normal <$> declare ρ d
+    | .mk (.Sreturn (some e)) _ => .returned <$> evalExp (read ρ) e
+    | .mk (.Sseq a b) _ => seq (evalStmt ρ a) (fun σ => evalStmt σ b)
+    | .mk (.Sif c t f) _ => do
+        if (← evalExp (read ρ) c) == I32.zero then evalStmt ρ f else evalStmt ρ t
+    | .mk (.Sblock ss) _ => evalBlock ρ ss
+    | _ => none
+  termination_by s => sizeOf s
+  decreasing_by all_goals simp_wf; omega
+
+  def evalBlock (ρ : Store) : List C.stmt → Option Outcome
+    | [] => some (.normal ρ)
+    | s :: ss => seq (evalStmt ρ s) (fun σ => evalBlock σ ss)
+  termination_by ss => sizeOf ss
+  decreasing_by all_goals simp_wf; omega
+end
+
+/-- Unblock hoists uninitialized locals. All initializers must appear in
+    the statement stream where their evaluation is sequenced. -/
+def enterLocal (ρ : Store) (d : C.decl) : Option Store :=
+  if d.init.isNone then declare ρ d else none
+
+def evalMain (f : C.fundef) : Option Int32 := do
+  guard (f.fd_name.name == "main" && f.fd_storage == .Storage_default &&
+    !f.fd_inline && f.fd_attrib.isEmpty && f.fd_params.isEmpty && !f.fd_vararg)
+  let .TInt .IInt [] := f.fd_ret | none
+  let ρ ← f.fd_locals.foldlM enterLocal []
+  let .returned v ← evalStmt ρ f.fd_body | none
+  return v
+
+/-- Only the unique main can be entered. Other functions are unreachable
+    (no call rule). Externs include Unblock's __builtin_debug prototype.
+    No global objects are in the accessible store. -/
+def findMain : C.program → Option (List C.fundef)
+  | [] => some []
+  | ⟨.Gfundef f, _⟩ :: gs => do
+      let fs ← findMain gs
+      return if f.fd_name.name == "main" then f :: fs else fs
+  | ⟨.Gdecl (.mk .Storage_extern id _ none), _⟩ :: gs =>
+      if id.name == "main" then none else findMain gs
+  | _ => none
+
+def evalProgram (p : C.program) : Option Int32 := do
+  let [f] ← findMain p | none
+  evalMain f
+
+end LCC.Cparser.CSemantics

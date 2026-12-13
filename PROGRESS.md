@@ -2456,3 +2456,11 @@ connect name and configuration selection to the driver. See
 The new `LCC.Cparser.Preprocess.physical_iff` and regression tests pass, as
 does the root build. See [the lane notes](docs/progress/PostParity-preprocess.md)
 for domain limits and proof audit. Next implement phase 3 tokenization.
+
+## 2026-12-14 • Elab lane • Shared typed C observation
+
+Built `LCC.Cparser.CSemantics` and passed `lake env lean tests/CSemantics.lean`
+on real Elab and transform outputs (13 cases). The new evaluator defines a
+partial signed-int observation only. Elab remains unverified. Next, prove
+soundness for a Cabs-to-C typing and translation validator. See
+[the lane note](docs/progress/PostParity-elab.md).
