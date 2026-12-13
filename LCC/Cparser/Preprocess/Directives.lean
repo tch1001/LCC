@@ -7,10 +7,6 @@ import LCC.Cparser.Preprocess.Expression
 
 namespace LCC.Cparser.Preprocess
 
-def compact (ts : Tokens) : Tokens := ts.filter (· != " ")
-def trimLeft (ts : Tokens) : Tokens := ts.dropWhile (· == " ")
-def trimmed (ts : Tokens) : Tokens := (trimLeft (trimLeft ts).reverse).reverse
-
 def parameters (ts : Tokens) : Option Tokens := do
   if ts.isEmpty then return []
   let params ← (ts.splitOn ",").mapM fun
@@ -27,13 +23,14 @@ def definition (afterName : Tokens) : Option Macro := do
   match afterName with
   | [] => return .object []
   | " " :: ts =>
-    let body := compact ts
+    let body := trimmed ts
     guard (body.all ordinaryToken)
     return .object body
   | "(" :: ts =>
-    let (formals, suffix) := (compact ts).span (· != ")")
+    let (formals, suffix) := ts.span (· != ")")
     let ")" :: body := suffix | none
-    let params ← parameters formals
+    let params ← parameters (compact formals)
+    let body := trimmed body
     guard (form params body != .unsupported)
     return .function params body
   | _ => none
@@ -120,7 +117,7 @@ def line (ts : Tokens) : Option Directive :=
     match trimLeft rest with
     | [] => some (.text [])
     | key :: args => control key args
-  | _ => some (.text (compact ts))
+  | _ => some (.text (trimmed ts))
 
 def lines (ts : Tokens) : Option (List Directive) :=
   (ts.splitOn "\n").mapM line
@@ -153,7 +150,7 @@ def evalTest (fuel : Nat) (defs : Macros) : Test → Option Bool
   | .expression ts => do
     let resolved ← resolveDefined defs ts
     let out ← expand defs [] fuel resolved
-    let n ← Expression.eval fuel out
+    let n ← Expression.eval fuel (compact out)
     return n != 0
 
 def evaluate (fuel : Nat) (defs : Macros) (test : Condition) : Option Bool :=
@@ -200,7 +197,7 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
   | _ =>
     if !active s.stack then return (s, .emit [])
     match d with
-    | .text ts => return (s, .emit (← expand s.defs [] fuel ts))
+    | .text ts => return (s, .emit (compact (← expand s.defs [] fuel ts)))
     | .define name value =>
       guard (s.defs.lookup name).isNone
       return ({s with defs := (name, value) :: s.defs}, .emit [])

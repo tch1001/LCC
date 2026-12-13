@@ -41,7 +41,7 @@ private def exampleEnv : Env :=
 #guard run exampleEnv "#include \"loop.h\"\n" == none
 #guard run {} "#define F(x,x) x\n" == none
 #guard run {} "#define F(x,...) x\nF(1)\n" == none
-#guard run {} "#define F(x) #x\nF(a + b)\n" == none
+#guard run {} "#define F(x) #x\nF(a + b)\n" == some "\"a + b\"\n"
 #guard run {} "#define F(a,b) a##b\nF(1,2)\n" == none
 #guard run {} "#if 1 + 2\nA\n#endif\n" == some "A\n"
 #guard run {} "#if 1\n#else\n#else\n#endif\n" == none
@@ -85,4 +85,12 @@ private def exampleEnv : Env :=
 #guard run {} "#define P(x,y) x##y\nP(x,+)\n" == none
 #guard run {} "#define P(x,y) y##x\n" == none
 #guard run {} "#define P(x) #x + 1\n" == none
-#guard run {} "#define P(x) #x\nP(\"quoted\")\n" == none
+#guard run {} "#define P(x) #x\nP(\"quoted\")\n" == some "\"\\\"quoted\\\"\"\n"
+
+#print axioms stringize_iff
+#guard run {} "#define Q(x) # x\nQ  (   a/**/+  b\t )\n" == some "\"a + b\"\n"
+#guard run {} "#define Q(x) #x\nQ(a+b) Q ( )\n" == some "\"a+b\" \"\"\n"
+#guard run {} "#define Q(...) #__VA_ARGS__\nQ(x,  y,z)\n" == some "\"x, y,z\"\n"
+#guard run {} "#define S(x) #x\n#define T(x) S(x)\n#define F(x) ((x) + (x))\nT(F(2))\n" ==
+  some "\"((2) + (2))\"\n"
+#guard run {} "#define S(x) #x\nS(\"a\\nb\")\n" == some "\"\\\"a\\\\nb\\\"\"\n"

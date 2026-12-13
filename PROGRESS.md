@@ -2542,3 +2542,10 @@ Bounded nonnegative conditional arithmetic now passes soundness, uniqueness
 and completeness checks. 83/84 GCC outputs validate with the
 [documented fixtures](docs/progress/PostParity-preprocess.md). Root and
 regressions pass. Next preserve whitespace for multi-token stringization.
+
+## 2026-12-14 • Post-parity preprocessing, 84 fixture candidates
+
+Whitespace-preserving stringization is proved. All 84 GCC preprocessing
+candidates pass with the [explicit test headers](docs/progress/PostParity-preprocess.md).
+Root, CLI, GCC mutation tests and proof audit pass. Next run the corresponding
+canonical texts through FrontendHook.

@@ -1,4 +1,4 @@
-import LCC.Cparser.Preprocess.Macros
+import LCC.Cparser.Preprocess.StringizeProof
 
 namespace LCC.Cparser.Preprocess
 
@@ -65,8 +65,8 @@ theorem substitute_sound (params : Tokens) (values : Args) (body : Tokens) :
     a single identifier, which may itself name another macro. -/
 inductive Prepares (params body : Tokens) : Args → Args → Tokens → Prop
   | ordinary : form params body = .ordinary → Prepares params body args args body
-  | quote : form params body = .quote → atom t = true →
-      Prepares params body [[t]] [] [quoted t]
+  | quote : form params body = .quote → Stringizes arg s →
+      Prepares params body [arg] [] [s]
   | paste : form params body = .paste → atom x = true → atom y = true →
       identifier (x ++ y) = true → Prepares params body [[x], [y]] [] [x ++ y]
 
@@ -75,10 +75,7 @@ theorem prepare_sound (h : prepare params body args = some (pending, template)) 
   unfold prepare at h
   split at h
   · rename_i valid; cases h; exact .ordinary valid
-  · rename_i _ _ _ valid
-    split at h
-    · cases h; exact .quote valid (by assumption)
-    · contradiction
+  · rename_i valid; cases h; exact .quote valid (stringize_iff.mp rfl)
   · rename_i _ _ _ _ valid
     split at h
     · rename_i allowed
@@ -90,7 +87,7 @@ theorem prepare_sound (h : prepare params body args = some (pending, template)) 
 
 theorem Prepares.complete (h : Prepares params body args pending template) :
     prepare params body args = some (pending, template) := by
-  cases h <;> simp_all [prepare]
+  cases h <;> simp_all [prepare, ← stringize_iff]
 
 theorem Prepares.unique (a : Prepares params body args pending template)
     (b : Prepares params body args pending' template') :
@@ -111,13 +108,13 @@ mutual
         Expands defs off (t :: ts) (repl ++ rest)
     | call : ordinaryToken t = true → t ∉ off →
         defs.lookup t = some (.function params body) →
-        Arguments 0 [] [] ts raw tail →
+        trimLeft afterName = "(" :: ts → Arguments 0 [] [] ts raw tail →
         (actuals params raw).length = params.length →
         Prepares params body (actuals params raw) pending template →
         ExpandArgs defs off pending values →
         Substitutes (params.zip values) template substituted →
         Expands defs (t :: off) substituted repl → Expands defs off tail rest →
-        Expands defs off (t :: "(" :: ts) (repl ++ rest)
+        Expands defs off (t :: afterName) (repl ++ rest)
 
   inductive ExpandArgs (defs : Macros) : Tokens → Args → Args → Prop
     | nil : ExpandArgs defs off [] []
@@ -166,14 +163,15 @@ theorem expansion_sound (defs : Macros) (fuel : Nat) :
           exact .object ok.1 ok.2 found (ih.1 _ _ _ repl) (ih.1 _ _ _ rest)
         · rename_i params value found
           split at body
-          · obtain ⟨⟨raw, tail⟩, parse, after⟩ := Option.bind_eq_some_iff.mp body
+          · rename_i openParen
+            obtain ⟨⟨raw, tail⟩, parse, after⟩ := Option.bind_eq_some_iff.mp body
             obtain ⟨_, valid, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨⟨_, _⟩, prepared, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨_, args, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨_, repl, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨_, rest, eq⟩ := Option.bind_eq_some_iff.mp after
             cases Option.some.inj eq
-            exact .call ok.1 ok.2 found (arguments_sound parse)
+            exact .call ok.1 ok.2 found openParen (arguments_sound parse)
               (beq_iff_eq.mp (guard_sound valid)) (prepare_sound prepared)
               (ih.2 _ _ _ args) (substitute_sound ..)
               (ih.1 _ _ _ repl) (ih.1 _ _ _ rest)

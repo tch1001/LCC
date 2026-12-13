@@ -268,3 +268,28 @@ explicit-header corpus now validates 83/84 candidates, including 84 and
 its conditional arithmetic and command-line definitions. 65 remains
 outside the single-token stringization grammar. Next retain argument and
 replacement-list whitespace for a restricted multi-token stringization.
+
+## 2026-12-14 • Whitespace-preserving stringization and 84/84 fixture candidates
+
+Preserve spaces in ordinary text and replacement bodies until directive
+execution emits the expanded spellings. Whitespace between a function-like
+macro name and an invocation is permitted. `stringize_iff` proves that the
+raw argument transformation corresponds to separate whitespace-collapse
+and quote/backslash escaping relations. The grammar still restricts hash
+operators to an entire replacement body. Pasting remains binary with
+single-atom operands and one resulting identifier. Unsupported shapes
+reject without fallback.
+
+`CCOMP_INCLUDE=/home/degen2/lcc/runtime/include lake env lean --run tests/PreprocessCorpus.lean`
+now validates **84/84** GCC outputs over unedited C corpus sources,
+including 65. The test sets C11, disables implicit headers, supplies
+CompCert stddef.h and stdarg.h and two small test-only declarations headers
+for stdio.h and stdlib.h, plus explicit macro inputs. This result concerns
+ordered preprocessing spellings. It says nothing about system header
+support, exact output spacing, location metadata, C execution or full
+ISO C coverage.
+
+All changed modules, the six standalone Lean test files, GCC marker and
+mutation tests, CLI test and `lake build LCC` (1912 jobs) passed.
+`#print axioms` results remain the standard three. No open build failure.
+Next exercise the same fixture corpus through FrontendHook.

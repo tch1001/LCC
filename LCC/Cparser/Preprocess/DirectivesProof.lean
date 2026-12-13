@@ -10,7 +10,7 @@ inductive Truth (defs : Macros) : Test → Bool → Prop
   | anyDefined : (b = true ↔ ∃ term ∈ terms, holds defs term = true) →
       Truth defs (.anyDefined terms) b
   | expression : resolveDefined defs ts = some resolved →
-      Expands defs [] resolved out → Expression.Evaluates out n →
+      Expands defs [] resolved out → Expression.Evaluates (compact out) n →
       Truth defs (.expression ts) (n != 0)
 
 inductive Chooses (defs : Macros) : Bool → Condition → Bool → Prop
@@ -50,7 +50,7 @@ inductive Skippable : Directive → Prop
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
   | text : active s.stack = true → Expands s.defs [] ts out →
-      Step s (.text ts) s (.emit out)
+      Step s (.text ts) s (.emit (compact out))
   | define : active st = true → defs.lookup name = none →
       Step ⟨defs, st⟩ (.define name value) ⟨(name, value) :: defs, st⟩ (.emit [])
   | undef : active st = true →
