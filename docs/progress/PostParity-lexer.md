@@ -36,3 +36,35 @@ All four modules, LexerProof and LCC (1,895 jobs) built. The expanded
 tests/LexerProof.lean axiom checks report only standard axioms. No open
 build errors in these modules. Next connect identifiers, punctuators and
 the main token loop to the lexical relation.
+
+## 2026-12-14 — whole-token stream
+
+The Words, Scan and Stream modules prove a successful scan of a String
+satisfies the declarative `Stream` specification, for every Config. In the
+default configuration `tokenize_sound` exposes this fact as `Lexed` directly
+from the driver-facing `tokenize`. The derivation covers the entire input,
+including whitespace, ignored keywords, comments, directives and EOF.
+Each nonempty step has a spelling, a suffix, a logical location before
+and after the step, and a line-beginning mode. `initial_sound` proves the
+scanner's returned width equals the spelling length. `Next.end_or_consumes`
+gives strict progress for non-EOF tokens. `Stream.wellFormed` bounds the
+number of non-EOF tokens by source character count, excludes the three
+pre-parser identifier classes and guarantees one trailing EOF. The corollary
+`tokenize_eof` is ready for parser composition.
+
+Punctuation matches every returned spelling to an entry in the existing
+table and proves maximality among all matching entries. Table ordering is
+kernel checked. The character predicates, keyword and punctuation tables,
+the negative literal-prefix guard on identifiers, and the previously
+listed shared conventions remain part of the specification. There is no
+assumption of a successful sub-scan other than overall success. This
+establishes soundness in the LCC dialect, leaving completeness, diagnostics
+and external C or OCaml equivalence open. The ByteArray decoder and located
+path are separate.
+
+Explicit builds of Words, Scan, Stream, LexerProof and LCC (1,898 jobs)
+passed. `lake env lean tests/LexerProof.lean` checked standard-only axiom
+dependencies and concrete cases with a mapped filename, Unicode surrogate
+pair, longest assignment operator, hex float and skipped trivia. There
+are no open build errors. Next show the loop bounds are sufficient and
+derive agreement between located scanning and the normal path.

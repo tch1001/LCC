@@ -2453,3 +2453,8 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   constants, literal bodies, comments and directive effects. Explicit builds,
   root build (1,895 jobs) and axiom checks pass. Next connect keyword and
   punctuator proofs and the token loop.
+* `Lexer.tokenize_sound` now proves a lexical derivation of the entire input
+  for successful calls. `Stream.wellFormed` gives a bounded body, excludes
+  classified identifiers, and proves exactly one terminal EOF. The root
+  build passed (1,898 jobs), along with the axiom checks and targeted tests.
+  Next prove adequacy of the loop bounds and connect the located scanner.
