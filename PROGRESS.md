@@ -2541,3 +2541,11 @@ CMPL/SETcc. Proved the tests against the actual `Asm.compare_ints` flags.
 Root 1,908 jobs. Twenty parsed functions × 2,048 vectors agree with GCC
 on each ABI. See the [receipt](docs/progress/PostParity-x86.md). Next,
 connect the modeled IA32 execution to the emitted Asm instruction list.
+
+### 2026-12-14 — Post-parity x86, IA32 instruction decoder
+
+`compileAsm_correct` and `checked_ia32_refinement` now execute the generated
+Asm instruction lists using the IA32 decoder. Explicit and root builds
+passed (1,909 jobs), with 40 guards and 14 standard axiom reports across
+the code and closed main tests. See the
+[receipt](docs/progress/PostParity-x86.md). Next, decode Win64 Asm lists.

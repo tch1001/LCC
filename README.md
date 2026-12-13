@@ -29,7 +29,8 @@ together with `separate_transf_c_program_correct`,
 **Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
 give Linux and BSD their 32-bit signature, register and argument-stack
 conventions. A separate compiler for scalar Cminor leaf functions proves
-agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
+agreement with a word-stack IA32/SSE2 model that decodes the emitted
+x86 Asm instructions. Linux assembly passed native
 differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
 pipeline and printer for Linux, BSD or macOS, with a proof through
 pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
