@@ -142,4 +142,19 @@ private def fpFunction (args : List Xtype) : Cminor.Function :=
   some "\txor\tx10, x11, x10\n\tsltu\tx10, x0, x10\n"
 #print axioms Physical.expand_correct
 
+#guard Physical.arithmetic (7#32) (0#32) .div == 0xffffffff
+#guard Physical.arithmetic (7#64) (0#64) .rem == 7
+#guard Physical.arithmetic (3#32) (34#32) .sll == 12
+#guard Physical.alu .rv64 .w .add 0x7fffffff 1 == 0xffffffff80000000
+#guard Physical.alu .rv64 .l .add 0x7fffffff 1 == 0x80000000
+#guard (compileEntry .rv64 testProgram).map
+    (fun c => Physical.run .rv64 c (fun _ => 0x1234) (.arg 0)) == some 42
+#guard (SplitLong.compileFunction (splitFunction [])).map
+    (fun c => Physical.readPair (Physical.run .rv32 c (fun _ => -1)) 0) == some 42
+#print axioms Physical.alu_correct
+#print axioms Physical.run_correct
+#print axioms Physical.emitLeaf_call
+#print axioms Physical.compileEntry_terminates
+#print axioms Physical.split_call
+
 end LCC.RISCV

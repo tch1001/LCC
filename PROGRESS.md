@@ -2556,3 +2556,10 @@ Integer comparison expansion now has XLEN-bit semantics and a proof
 relative to logical registers. Builds, Lean checks and all 28,960
 differential calls passed. Next extend this to complete integer blocks.
 [Scope and tests](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Machine registers
+
+The integer path now proves terminating Cminor call and main results
+over XLEN-bit registers. Builds, Lean checks and 28,960 differential calls
+passed. Text and object interpretation remain open. Next check the
+target-indexed Cminor evaluator. [Details](docs/progress/PostParity-riscv.md).

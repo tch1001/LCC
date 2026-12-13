@@ -320,3 +320,31 @@ jobs), as did tests/RISCV.lean and all 28,960 emulated calls and four
 rejections. The new proof uses propext, Classical.choice and Quot.sound.
 No failure remains for this checkpoint. Next prove physical register
 agreement on arithmetic, shifts, immediates and full integer blocks.
+
+## 2026-12-14 · Integer calls and entry results in machine registers
+
+Physical.run executes the complete integer subset on XLEN-bit banks,
+including the comparison expansion, RV64 word sign extension, high
+multiplication, masked variable shifts and RISC-V division by zero.
+Physical.alu_correct and Physical.run_correct relate the machine results
+to logical registers where defined. The latter requires successful text
+emission to enforce encoder restrictions. Physical.emitLeaf_call proves
+representation of the Cminor result assuming corresponding input bits.
+Physical.split_call reads the RV32 argument pairs directly and proves
+that recomposing final a1 and a0 gives the exact terminating call result.
+Physical.compileEntry_terminates yields the sign-extended integer result
+of a terminating main from arbitrary initial machine bits.
+
+The semantics still stops before interpreting the characters and
+directives in the printed GNU assembly or any object bytes. The li
+pseudo-instruction directly denotes its constant. The model has no PC
+or return jump, stack, memory or other instructions beyond the supported
+register subset. It does not verify the C parser or the Cabs adapter.
+
+Explicit TargetPrinter, MachineAlu, Machine, MachineCall, LCC.RISCV and
+LCC builds passed (1,923 jobs). The tests/RISCV.lean checks for the new
+instructions and calls passed. The five additional printed dependencies
+contain only propext, Classical.choice and Quot.sound. All 28,960
+differential calls and four rejections passed again. No current failing
+command. Next check expression selection against the target-indexed
+Cminor evaluator, including exact RISC-V NaN results.
