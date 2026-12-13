@@ -53,3 +53,33 @@ and assumes the byte slices correspond to the loaded image.
   `Asmexpand.next_arg_locations` and `loc_arguments_elf64`, then prove
   cursor loads/stores. These helpers use the external-function fallback
   because the builtin lookup table defines no semantics for them.
+
+## 2026-12-14 — SysV va_list and argument fetch
+
+`LCC.Runtime.VarargLayout` proves backend/expander agreement on arbitrary
+lists of machine types. `next_eq` relates register and stack word counts to
+`Asmexpand.next_arg_locations`. `placement` and `first_vararg` relate the
+next locations after an arbitrary fixed prefix to `loc_arguments_elf64`.
+`frame` proves the save area aligned and disjoint from the end of a frame
+of at least eight bytes. `fixup` proves the emitted vector count. `va_start`
+identifies the exact eight instructions emitted when both stack
+displacements fit the signed immediate.
+
+`LCC.Runtime.Vararg.fetch_correct` proves successful execution, the value
+returned, maintenance of the four-field cursor and `Mem.unchanged_on`
+outside the 24-byte object, for any valid position, represented writable
+cursor and argument in its assigned slot. The executable model uses
+`Mem.loadv/storev`, AP offsets 0/4/8/16 and unsigned tests against 48/176.
+The int32 overflow load checks full qword readability and uses the
+little-endian low word. Composite is the runtime's by-reference tail call
+to int64. No native aggregate ABI or upper register bits are claimed.
+
+`lake build LCC.Runtime.VarargLayout LCC.Runtime.Vararg LCC` passed
+(1,894 jobs) and `lake env lean tests/RuntimeVararg.lean` passed six axiom
+checks (subsets of the three standard axioms), the mixed memory test,
+an invalid pointer and a stack-count test. A kernel recursion failure in
+the first monolithic fetch proof was resolved by separate path lemmas.
+No failing commands remain. Next establish cursor initialization, save
+register behavior and checked encodings. Vararg functions are absent from
+the builtin table so a general external-step theorem will additionally
+require a concrete semantics for their external calls.

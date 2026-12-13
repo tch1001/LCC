@@ -287,3 +287,4 @@ import LCC.Debug.Runtime
 import LCC.Export.Runtime
 
 import LCC.Runtime.Call
+import LCC.Runtime.Vararg

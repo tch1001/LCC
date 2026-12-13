@@ -2463,3 +2463,15 @@ standard axioms only. Linked-library test accepted 6 real slices and rejected
 10 damaged variants. The host image extraction, symbol correspondence,
 machine model and caller frame are still boundaries. Next cover SysV
 variadic helpers. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, SysV va_list and argument fetch
+
+`VarargLayout` relates backend locations to the expander's register and stack
+counts, including the emitted AL fixup, frame alignment and directly
+encodable va_start sequence. `Vararg.fetch_correct` proves memory-level
+behavior of all four retrieval algorithms and preservation outside va_list.
+Both modules and root built (1,894 jobs). Six theorem checks and mixed GP,
+FP, overflow and pointer regressions passed. This checkpoint has an
+explicit cursor and argument premise and does not assume a vararg builtin.
+Next prove the cursor initialization and register-save paths. Details in
+[the helpers log](docs/progress/PostParity-helpers.md).
