@@ -44,3 +44,30 @@ def bounds : Bounds := ⟨3, 1, 17, [.R31, .F30], by decide, by decide, by decid
 #print axioms frame_env_separated
 #print axioms frame_env_aligned
 end LCC.PowerPC.Tests
+
+namespace LCC.PowerPC.Tests
+
+open Asm Leaf
+
+def submul : Cminor.Function :=
+  ⟨wordSig 2, [.xH, .xO .xH], [], 0, .Sreturn (some
+    (.Ebinop .Osub (.Ebinop .Omul (.Evar .xH) (.Evar (.xO .xH))) (.Econst (.Ointconst 0x89abcdef))))⟩
+
+def rs : Regset := fun r => if r = 3 then 14 else if r = 4 then 9 else 0xdeadbeef
+#guard (compile submul).map (fun code => run code rs 3) == some (126 - 0x89abcdef)
+#guard (compile submul).map (fun code => run code rs 31) == some 0xdeadbeef
+#guard compile {submul with fn_sig := ⟨[.Xptr,.Xptr], .Xint, cc_default⟩} == none
+#guard compile {submul with fn_body := .Sreturn (some (.Evar (.xI .xH)))} == none
+#guard compile {submul with fn_body := .Sreturn (some (.Eload .Mint32 (.Evar .xH)))} == none
+#guard compileExpr (fun _ => none) 11 [] (.Ebinop .Oadd (.Econst (.Ointconst 7))
+  (.Econst (.Ointconst 8))) == none
+#guard Asmgen.loadimm 3 0xffff8000 == [.Pli 3 0x8000]
+#guard Asmgen.loadimm 3 0x80000000 == [.Plis 3 0x8000]
+#guard Asmgen.loadimm 3 0x8000 == [.Plis 3 0,.Pori 3 3 0x8000]
+#print axioms Asmgen.loadimm_correct
+#print axioms Asmgen.transl_binary_correct
+#print axioms Leaf.compileExpr_correct
+#print axioms Leaf.abi
+#print axioms Leaf.compile_correct
+
+end LCC.PowerPC.Tests

@@ -42,3 +42,34 @@ x86 memory encoding is a PowerPC implementation.
 depend only on propext and Quot.sound. No outstanding failures. Next
 implement word-level instruction semantics and a Cminor leaf-function
 compiler with concrete EABI parameter and return registers.
+
+## 2026-12-14 — Cminor leaf code generation
+
+`LCC.PowerPC.Leaf.compile` accepts functions of zero to eight EABI Xint
+arguments and Xint result, an empty frame, no locals, and one return
+expression. Supported expressions are parameters, 32-bit literals,
+8/16-bit integer casts, integer negation, complement, addition, subtraction,
+multiplication and bitwise AND/OR/XOR. Unsupported expressions and
+insufficient free caller-save registers fail. This is a direct partial
+Cminor compiler, independent of the x86 RTL pipeline.
+
+`Leaf.compile_correct` proves for any successful translation, incoming GPR
+words, source memory and global environment that running the instructions
+preserves the low word of every GPR outside R3–R12 and produces in R3
+the exact value of a silent `Cminor.EvalFuncall` using the argument
+registers. `Leaf.abi` connects these registers with `loc_arguments` on
+all nine configurations. The proof constructs the source evaluation and
+its memory allocation/free. It does not require successful source
+evaluation as a premise. It uses [ExternalCalls] as in Cminor. The local
+assembly semantics projects to GPR low words. No accepted instruction
+reads carry, CR, memory, or a high register half. Calls, memory,
+64-bit arithmetic, floating point and whole-program semantics are outside
+this result. Body execution stops immediately before return to LR.
+
+Explicit builds of `LCC.PowerPC.Asm`, `Asmgen`, `Leaf`, `Leafproof`,
+`LCC.PowerPC` and `LCC` passed (1900 jobs). `lake env lean tests/PowerPC.lean`
+passed. The expression and call theorems depend only on propext,
+Classical.choice and Quot.sound. The immediate, binary selection and EABI
+theorems use only propext and Quot.sound. No outstanding failures. Next
+add a big-endian encoder with a checked inverse, text printer and
+external assembler comparison.

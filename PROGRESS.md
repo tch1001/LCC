@@ -2708,3 +2708,11 @@ Explicit module builds, the integrated root and tests/AArch64.lean passed.
 The [AArch64 record](docs/progress/PostParity-aarch64.md) lists the remaining
 injection and less-defined-value lemmas. Next implement assembly and immediate
 materialization. The driver remains closed.
+
+## 2026-12-14 — PowerPC Cminor leaf functions
+
+Added an executable word fragment and Cminor compiler with a general
+`Leaf.compile_correct` result for successful translations. No external
+driver path enabled. Explicit and root builds and PowerPC tests passed.
+Next encode, decode and test big-endian instruction bytes.
+[Scope](docs/progress/PostParity-powerpc.md).
