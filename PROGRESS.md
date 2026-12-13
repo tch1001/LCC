@@ -4182,3 +4182,10 @@ return values, visible memory and permissions. Tested all nine target
 configurations, 732 QEMU runs, 714 Unicorn runs and 272 independently
 assembled bytes. All explicit and root builds passed. Next add guarded
 program-level dispatch. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 · Post-parity RISC-V · Target integer execution
+
+TargetCall.execute_entry now proves the selected target Cminor result in
+XLEN-bit a0. Paired calls construct exact RV32 target executions. Builds
+and tests including stuck source programs passed. Next connect these
+results to a standalone main through the adapter. [Scope](docs/progress/PostParity-riscv.md).

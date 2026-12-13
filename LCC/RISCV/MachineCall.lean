@@ -43,6 +43,31 @@ private theorem read_word {x : Bits .rv32} {n : Int32}
   change x = n.signExtend 32 at h
   rwa [BitVec.signExtend_eq] at h
 
+def initialWords (hw : Bank .rv32) : Regs := fun r => .word (hw r)
+
+omit [ExternalCalls] in
+theorem readPair_incoming (hw : Bank .rv32) :
+    SplitLong.Incoming (initialWords hw) (readPair hw) := by
+  intro i
+  simp [holds, readPair, initialWords, I64.lo_ofwords, I64.hi_ofwords]
+
+omit [ExternalCalls] in
+theorem readPair_result {hw : Bank .rv32} {code : Code} {name text : String} {n : Int64}
+    (printed : emitBlock .rv32 name code = some text)
+    (result : holds (RISCV.run code (initialWords hw)) (.arg 0) (.arg 1) n) :
+    readPair (run .rv32 code hw) 0 = n := by
+  obtain ⟨low, high⟩ := result
+  have initial : agree .rv32 (initialWords hw) hw := by
+    intro r
+    change hw r = (hw r).signExtend 32
+    exact (BitVec.signExtend_eq _).symm
+  have l := run_correct printed initial (.arg 0)
+  have h := run_correct printed initial (.arg 1)
+  rw [low] at l
+  rw [high] at h
+  change I64.ofwords (run .rv32 code hw (.arg 1)) (run .rv32 code hw (.arg 0)) = n
+  rw [read_word l, read_word h, I64.ofwords_recompose]
+
 /-- RV32 arguments are read from ABI pairs and the result is reassembled
     from the actual final a0 and a1 bits. -/
 theorem split_call {f : Cminor.Function} {code : Code}
@@ -53,22 +78,8 @@ theorem split_call {f : Cminor.Function} {code : Code}
     {ge : Cminor.genv} {m m' : Mem} {tr : Trace} {v : Val}
     (call : Cminor.EvalFuncall ge m (.Internal f) vs tr m' v) :
     tr = E0 ∧ v = .Vlong (readPair (run .rv32 code hw) 0) := by
-  let rs := fun r => Datum.word (hw r)
-  have incoming : SplitLong.Incoming rs (readPair hw) := by
-    intro i
-    simp [holds, readPair, rs, I64.lo_ofwords, I64.hi_ofwords]
-  obtain ⟨ht, n, rfl, low, high⟩ := SplitLong.compileFunction_call gen incoming actual call
-  have initial : agree .rv32 rs hw := by
-    intro r
-    change hw r = (hw r).signExtend 32
-    exact (BitVec.signExtend_eq _).symm
-  have l := run_correct printed initial (.arg 0)
-  have h := run_correct printed initial (.arg 1)
-  rw [low] at l
-  rw [high] at h
-  refine ⟨ht, ?_⟩
-  change Val.Vlong n = .Vlong
-    (I64.ofwords (run .rv32 code hw (.arg 1)) (run .rv32 code hw (.arg 0)))
-  rw [read_word l, read_word h, I64.ofwords_recompose]
+  obtain ⟨ht, n, rfl, result⟩ :=
+    SplitLong.compileFunction_call gen (readPair_incoming hw) actual call
+  exact ⟨ht, congrArg Val.Vlong (readPair_result printed result).symm⟩
 
 end LCC.RISCV.Physical

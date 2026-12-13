@@ -169,4 +169,20 @@ private def fpFunction (args : List Xtype) : Cminor.Function :=
       (fun _ => Float32'.of_bits 0xff8000ab) c (fun _ => Float32'.zero) 0)) ==
       some 0x7fc00000
 
+#guard (Target.Cminor.execute .rv32 testProgram 4).map Prod.fst == some 42
+#guard (Target.Cminor.execute .rv64 testProgram 4).map Prod.fst == some 42
+#guard (Target.Cminor.execute .rv32 testProgram 3).isNone
+private def stuckProgram : Cminor.program :=
+  let expr := Cminor.Expr.Ebinop .Odiv (.Econst (.Ointconst 3)) (.Econst (.Ointconst 0))
+  let fn := { entryFunction with fn_body := .Sreturn (some expr) }
+  ⟨[(.xH, .Gfun (.Internal fn))], [.xH], .xH⟩
+#guard (compileEntry .rv32 stuckProgram).isSome
+#guard (Target.Cminor.execute .rv32 stuckProgram 8).isNone
+#guard (Target.Cminor.execute .rv64 stuckProgram 8).isNone
+#print axioms TargetCall.Integer.independent
+#print axioms TargetCall.Integer.evalIn_iff
+#print axioms TargetCall.compileLeaf_target
+#print axioms TargetCall.execute_entry
+#print axioms SplitLong.compileFunction_target
+
 end LCC.RISCV
