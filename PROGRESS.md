@@ -2460,3 +2460,12 @@ five GCC-called functions across 4,096 input vectors. Explicit builds and
 root passed (1,897 jobs). [Receipt](docs/progress/PostParity-x86.md).
 The restricted API rejects unsupported operations, signatures and targets.
 Next, implement separate SysV and Win64 ABI bridges for x86-64 platforms.
+
+### 2026-12-14 — Post-parity x86, 64-bit system selection
+
+`LCC.X86_64.compileCsyntax` selects the existing SysV pipeline and printer
+for Linux, BSD and macOS. Successful compilation implies backward simulation
+to its pre-expansion result. Cygwin has separate Win64 ABI definitions and
+is rejected by this SysV path. Explicit builds and root passed (1,900 jobs).
+Linux executed, macOS and BSD cross-assembled. See the
+[receipt](docs/progress/PostParity-x86.md). Next, Cygwin scalar lowering.

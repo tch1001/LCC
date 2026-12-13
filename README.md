@@ -26,12 +26,13 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
-**IA32 development (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
+**Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
 give Linux and BSD their 32-bit signature, register and argument-stack
 conventions. A separate compiler for scalar Cminor leaf functions proves
 agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
-differential tests against GCC. The executable driver and whole-compiler
-theorem still target x86-64 Linux.
+differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
+pipeline and printer for Linux, BSD or macOS, with a proof through
+pre-expansion Asm. The executable driver still targets x86-64 Linux.
 
 ## Status (2026-12-05)
 
