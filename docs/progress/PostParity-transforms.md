@@ -154,3 +154,22 @@ on a 1025-byte struct lvalue, checks 257 formal and actual arguments, and
 also checks empty spans, offsets and final partial words.
 StructPassing, StructPassingProof, LCC (1897 jobs) and TransformAggregates
 passed. Printed proofs use at most the usual standard three axioms.
+
+## 2026-12-14 — split-load semantics
+
+`StructLoadProof` specifies pointer arithmetic and evaluation of unsigned
+loads, shifts and bitwise OR using a readable little-endian object with
+representable base, size and signed integer offsets. Each load requires an
+in-bounds, naturally aligned access. `loadWord_correct` proves every alignment
+case, including unaligned assembly from bytes, and every size through four.
+`loadWords_byte` proves existence of a result at each source byte's slot
+and that encoding *any* such result via Memdata gives the original byte.
+The prefix proof reuses PackedStructsProof.bytes_recompose.
+
+This is a component semantics. It assumes the generated temporary already
+holds the source address and that the address meets the specified alignment
+conditions. It does not yet prove the address assignment, callee copy,
+all ABI modes, or a Csem simulation. StructLoadProof and LCC built (1898
+jobs). TransformAggregates and the three additional axiom checks passed
+using only propext, Classical.choice and Quot.sound. Next verify freshness
+of Rename's local names.

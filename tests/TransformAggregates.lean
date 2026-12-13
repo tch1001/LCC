@@ -1,5 +1,6 @@
 import LCC.Cparser.PackedStructsProof
 import LCC.Cparser.StructPassingProof
+import LCC.Cparser.StructLoadProof
 
 namespace LCC.TransformAggregatesTest
 open Cparser Cparser.Cutil
@@ -69,4 +70,7 @@ private def largeSplit : Option (Nat × Nat) := do
 #print axioms StructPassing.loadWords_spec
 #print axioms StructPassing.loadWords_classified
 #print axioms StructPassing.loadWords_coverage
+#print axioms StructPassing.word_join
+#print axioms StructPassing.loadWord_correct
+#print axioms StructPassing.loadWords_byte
 end LCC.TransformAggregatesTest

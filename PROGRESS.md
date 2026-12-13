@@ -2511,3 +2511,11 @@ word slots. Lean proves per-index shape, size, byte coverage and agreement
 with the classifier. A 1025-byte aggregate program now produces 257 prototype
 parameters and 257 actual arguments. Explicit module builds, LCC and
 TransformAggregates passed. Next prove evaluation of those word expressions.
+
+## 2026-12-14 — post-parity transforms, split-load semantics
+
+`StructPassing.loadWords_byte` proves every byte survives the generated split
+word load and Memdata register encoding. It includes existence and uniqueness
+in a bounded, aligned little-endian object model. Explicit StructLoadProof
+and root builds (1898 jobs) and TransformAggregates passed. Next verify
+Rename's allocation of fresh local names.
