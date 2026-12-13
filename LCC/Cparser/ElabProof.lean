@@ -39,12 +39,12 @@ def evalProgram (src : List definition) : Option Int32 := do
 
 inductive TypedProgram (src : List definition) (p : C.program) : Prop where
   | main {ss ts Γ} : sourceBody src = some ss → targetBody p = some ts →
-      TypedBlock [] ss ts Γ → TypedProgram src p
+      TypedBlock [] (expandDecls ss) ts Γ → TypedProgram src p
 
 def checkProgram (src : List definition) (p : C.program) : Checked (TypedProgram src p) :=
   match hs : sourceBody src, ht : targetBody p with
   | some ss, some ts =>
-      checkBlock [] ss ts >>= fun h => some ⟨.main hs ht h.property⟩
+      checkBlock [] (expandDecls ss) ts >>= fun h => some ⟨.main hs ht h.property⟩
   | _, _ => none
 
 def validate (src : List definition) (p : C.program) : Bool :=
@@ -77,7 +77,9 @@ theorem TypedProgram.eval_eq {src p} (h : TypedProgram src p) :
   | main hs ht hb =>
       rw [runTarget ht]
       rw [evalProgram, hs]
-      exact finish_eq (hb.preserve MatchStore.empty)
+      have eq := finish_eq (hb.preserve MatchStore.empty)
+      rw [evalBlock_expand] at eq
+      exact eq
 
 /-- Type and observation preservation, including failure agreement.
     Only a further successful observation gives a return value. -/

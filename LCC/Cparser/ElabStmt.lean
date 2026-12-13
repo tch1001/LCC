@@ -4,7 +4,7 @@
   nested declaration-free blocks and conditionals. The expression
   evaluator fixes the order of evaluation only for pure expressions.
 -/
-import LCC.Cparser.ElabBindings
+import LCC.Cparser.ElabEffects
 
 namespace LCC.Cparser.ElabProof
 
@@ -18,20 +18,18 @@ def seq (o : Option Outcome) (k : SourceStore → Option Outcome) : Option Outco
   | some (.normal ρ) => k ρ
   | some (.returned v) => some (.returned v)
 
-def evalComputation (ρ : SourceStore) : expression → Option SourceStore
-  | .BINARY .ASSIGN (.VARIABLE x) rhs => do
-      return setName ρ x (some (← evalExpr ρ rhs))
-  | e => do
-      let _ ← evalExpr ρ e
-      return ρ
-
-def evalDecl (ρ : SourceStore) : definition → Option SourceStore
-  | .DECDEF ([.SpecType .Tint], [.Init_name (.Name x .JUSTBASE [] _) init]) _ => do
+def evalName (ρ : SourceStore) : init_name → Option SourceStore
+  | .Init_name (.Name x .JUSTBASE [] _) init => do
       let v ← match init with
         | .NO_INIT => some none
         | .SINGLE_INIT e => some <$> evalExpr ρ e
         | _ => none
       return setName ρ x v
+  | _ => none
+
+/-- Each initializer sees the preceding declarators of the same declaration. -/
+def evalDecl (ρ : SourceStore) : definition → Option SourceStore
+  | .DECDEF ([.SpecType .Tint], ns) _ => ns.foldlM evalName ρ
   | _ => none
 
 mutual
@@ -58,6 +56,17 @@ mutual
   decreasing_by all_goals simp_wf; omega
 end
 
+def singletonDecl (l : loc) (n : init_name) : statement :=
+  .DEFINITION (.DECDEF ([.SpecType .Tint], [n]) l)
+
+/-- Elab emits one Sdecl per declarator. Reject empty groups by leaving
+    them intact, since there is no typing rule for them. -/
+def expandDecls : List statement → List statement
+  | [] => []
+  | .DEFINITION (.DECDEF ([.SpecType .Tint], n :: ns) l) :: ss =>
+      (n :: ns).map (singletonDecl l) ++ expandDecls ss
+  | s :: ss => s :: expandDecls ss
+
 inductive TypedInit (Γ : Scope) : init_expression → Option C.init → Prop where
   | uninitialized : TypedInit Γ .NO_INIT none
   | single {e e'} : IntExpr Γ e e' → TypedInit Γ (.SINGLE_INIT e) (some (.Init_single e'))
@@ -71,9 +80,8 @@ mutual
         TypedStmt Γ (.RETURN (some e) l) (.mk (.Sreturn (some e')) k) Γ
     | pure {e e' l k} : IntExpr Γ e e' →
         TypedStmt Γ (.COMPUTATION e l) (.mk (.Sdo e') k) Γ
-    | assign {x i e e' l k} : resolve Γ x = some i → IntExpr Γ e e' →
-        TypedStmt Γ (.COMPUTATION (.BINARY .ASSIGN (.VARIABLE x) e) l)
-          (.mk (.Sdo (.mk (.EBinop .Oassign (.mk (.EVar i) intTy) e' intTy) intTy)) k) Γ
+    | update {e e' l k} : Update Γ e e' →
+        TypedStmt Γ (.COMPUTATION e l) (.mk (.Sdo e') k) Γ
     | decl {x i init init' l k m} : x = i.name → resolve Γ x = none →
         Fresh Γ i.stamp → TypedInit Γ init init' →
         TypedStmt Γ
@@ -109,13 +117,10 @@ mutual
     | .NOP _, .mk .Sskip _ => some ⟨Γ, .skip⟩
     | .RETURN (some e) _, .mk (.Sreturn (some e')) _ =>
         checkExpr Γ e e' >>= fun h => some ⟨Γ, .ret h.down⟩
-    | .COMPUTATION (.BINARY .ASSIGN (.VARIABLE x) e) _,
-        .mk (.Sdo (.mk (.EBinop .Oassign (.mk (.EVar i) (.TInt .IInt [])) e' (.TInt .IInt []))
-          (.TInt .IInt []))) _ =>
-        verify (P := resolve Γ x = some i) >>= fun bound =>
-        checkExpr Γ e e' >>= fun h => some ⟨Γ, .assign bound.down h.down⟩
     | .COMPUTATION e _, .mk (.Sdo e') _ =>
-        checkExpr Γ e e' >>= fun h => some ⟨Γ, .pure h.down⟩
+        match checkUpdate Γ e e' with
+        | some h => some ⟨Γ, .update h.down⟩
+        | none => checkExpr Γ e e' >>= fun h => some ⟨Γ, .pure h.down⟩
     | .DEFINITION (.DECDEF ([.SpecType .Tint], [.Init_name (.Name x .JUSTBASE [] _) init]) _),
         .mk (.Sdecl (.mk .Storage_auto i (.TInt .IInt []) init')) _ =>
         verify (P := x = i.name) >>= fun same =>

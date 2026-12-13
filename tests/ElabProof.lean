@@ -3,6 +3,8 @@ import LCC.Driver.FrontendHook
 
 namespace LCC.Cparser.ElabProof.Tests
 
+#print axioms evalBlock_expand
+#print axioms Update.lower
 #print axioms TypedStmt.preserve
 #print axioms TypedBlock.preserve
 #print axioms TypedProgram.eval_eq
@@ -40,6 +42,14 @@ def check (body : String) (v : Int32) : Bool :=
 #guard check "return (0x7fffffff + 1) < 0;" 1
 #guard check "return (~0 & 7) ^ (3 << 2);" 11
 #guard check "return (int) (1, 3);" 3
+#guard check "int x = 1; ++x; x++; x += 7; x *= x; return x;" 100
+#guard check "int x = 8; x--; --x; x -= 1; x %= 4; return x;" 1
+#guard check "int x = 4; x >>= 2; x <<= 3; x ^= 2; return x;" 10
+#guard check "int x = 8; x &= 7; x |= 3; x /= 3; return x;" 1
+#guard check "int x = 9; if (x > 2) { x *= x - 4; --x; } return x;" 44
+#guard check "int a = 2, b = a + 3, c = a * b; return c;" 10
+#guard check "int a, b, c = 9; a = c; b = a + c; return b;" 18
+#guard check "int a = 1, b = 2; ++a; int x = a + b, y = x + b; return y;" 6
 
 /-- Distinguish a typed but undefined path from a rejected translation.
     The checked entry point must return no certified value in either case. -/
@@ -53,6 +63,11 @@ def rejection (text : String) (typed : Bool) : Bool := Id.run do
 #guard rejection "int main(void) { return (-2147483647-1) / -1; }" true
 #guard rejection "int main(void) { return 2 << -1; }" true
 #guard rejection "int main(void) { int x; return x; }" true
+#guard rejection "int main(void) { int x, y = x; return 3; }" true
+#guard rejection "int main(void) { int x = 3, *y; return x; }" false
+#guard rejection "int main(void) { int x = 1; return x++; }" false
+#guard rejection "int main(void) { int x; ++x; return 9; }" true
+#guard rejection "int main(void) { int x = 1; x /= 0; return 1; }" true
 #guard rejection "int main(void) { return 123u; }" false
 #guard rejection "int main(void) { int *p; return 1; }" false
 #guard rejection "int main(void) { while (0) {} return 2; }" false

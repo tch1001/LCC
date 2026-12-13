@@ -116,3 +116,46 @@ passed for upper-bound and overflow cases in each radix, and three proofs
 using the direct correctness results. All three axiom checks report exactly
 `[propext, Classical.choice, Quot.sound]`. Next, support int compound
 assignments and both forms of increment and decrement in effect statements.
+
+## 2026-12-14 • Typed C effect statements
+
+Added `CSemantics.lowerEffect` and `execCore`. Effect-only compound assignments
+and pre/post increment and decrement lower to ordinary updates. The only
+accepted destinations are simple nonvolatile signed-int variables, so copying
+the destination has no effects. Value-producing increments remain unsupported.
+The prior fragment's preservation theorem still builds. The Cabs side will
+be extended in the next checkpoint. Explicit builds of CSemantics,
+ElabStmtProof, ElabProof and root passed. `tests/CSemantics.lean` now passes
+20 real-C cases including all ten compound operators and all four step
+operators. Compatibility with the switch addition from 5efa096 was checked
+separately without copying its code into this commit.
+
+## 2026-12-14 • Effect statement preservation
+
+`ElabEffects` checks the original compound assignment and increment or
+decrement operators, stamp bindings and type annotations. `Update.lower`
+proves that these correspond to a pair of typed simple assignments with
+matching pure right-hand sides. `Assignment.preserve` then proves the store
+transition using the expression theorem. The scope is discarded updates
+to simple int variables only. Value-producing updates and aliasing
+destinations remain unsupported.
+
+Built ElabEffects, ElabStmt, ElabStmtProof, ElabProof and root. The six
+axiom checks of `tests/ElabProof.lean` report the standard three. The
+suite now passes 21 successes, 15 rejections and six corruptions of typed
+output. Next, support comma-separated local declarations in source order
+and verify their expansion to successive typed declarations.
+
+## 2026-12-14 • Grouped local declarations
+
+`evalDecl` interprets a source int declaration as a left-to-right fold
+over declarators. `evalBlock_expand` proves that splitting these declarations
+into singleton statements preserves source evaluation for every input store,
+including initializer failures and early return. The complete-file theorem
+uses this result to check Elab's expansion to multiple typed Sdecl nodes.
+Empty groups and unsupported declarators still reject.
+
+Built ElabStmt, ElabStmtProof, ElabProof and root. The 24 success and 17
+rejection cases and six typed-output corruptions in `tests/ElabProof.lean`
+passed. All seven axiom checks report the standard three. Next, connect
+the transforms lane's structured switch semantics to Cabs validation.

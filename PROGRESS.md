@@ -3028,3 +3028,27 @@ Adopted the shared effect lowering from elab commit 04c9426. Updated the
 symbolic proof for increment, decrement and compound assignment. Explicit
 builds and root build passed, including TransformValidation on those cases.
 Next derive the split-argument bound from the aggregate size.
+
+## 2026-12-14 • Elab lane • Typed C effect statements
+
+Extended the shared target evaluator for compound assignments and effect-only
+increment/decrement. Rebuilt CSemantics, ElabStmtProof, ElabProof and root,
+and passed all 20 cases of `tests/CSemantics.lean`. Next, extend source
+typing and the preservation theorem. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Compound and step update preservation
+
+Built ElabEffects, ElabStmt, ElabStmtProof, ElabProof and root.
+`tests/ElabProof.lean` passed 21 successes, 15 rejections and six corruptions.
+The proof includes typed lowering and store effects of all discarded
+signed-int updates on simple variables, with only standard axioms.
+Next, prove expansion of local declaration lists.
+[Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Grouped declaration expansion
+
+Proved that signed-int declarator groups can be split in order, and extended
+validation to check their typed outputs. Built ElabStmt, ElabStmtProof,
+ElabProof and root. Seven standard axiom checks and the expanded
+`tests/ElabProof.lean` passed. Next, connect structured switch validation.
+[Lane note](docs/progress/PostParity-elab.md).

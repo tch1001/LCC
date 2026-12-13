@@ -7,6 +7,31 @@ import LCC.Cparser.ElabStmt
 
 namespace LCC.Cparser.ElabProof
 
+private theorem evalBlock_names (l : loc) (ns : List init_name) (ss : List statement)
+    (ρ : SourceStore) : evalBlock ρ (ns.map (singletonDecl l) ++ ss) =
+      (ns.foldlM evalName ρ >>= fun σ => evalBlock σ ss) := by
+  induction ns generalizing ρ with
+  | nil => rfl
+  | cons n ns ih =>
+      simp only [List.map_cons, List.cons_append, evalBlock, singletonDecl,
+        evalStmt, evalDecl, List.foldlM_cons, List.foldlM_nil]
+      cases evalName ρ n with
+      | none => rfl
+      | some σ => exact ih σ
+
+theorem evalBlock_expand (ss : List statement) (ρ : SourceStore) :
+    evalBlock ρ (expandDecls ss) = evalBlock ρ ss := by
+  induction ss generalizing ρ with
+  | nil => rfl
+  | cons s ss ih =>
+      rw [expandDecls.eq_def]
+      split <;> rename_i he <;> cases he
+      · rw [evalBlock_names, evalBlock, evalStmt, evalDecl]
+        simp only [ih]
+        cases List.foldlM evalName ρ _ <;> rfl
+      · rw [evalBlock, evalBlock]
+        simp only [ih]
+
 inductive MatchOutcome (Γ : Scope) : Option Outcome → Option CSemantics.Outcome → Prop where
   | fail : MatchOutcome Γ none none
   | ret (v : Int32) : MatchOutcome Γ (some (.returned v)) (some (.returned v))
@@ -30,6 +55,17 @@ theorem IntExpr.discard {Γ s t} (h : IntExpr Γ s t) (ρ : SourceStore) (σ : C
       cases op <;> simp [binaryOp] at hu <;> subst op' <;> constructor <;> rfl
   | _ => constructor <;> rfl
 
+theorem Assignment.preserve {Γ ρ σ s t} (h : Assignment Γ s t) (env : MatchStore Γ ρ σ) :
+    MatchOutcome Γ (Outcome.normal <$> evalCore ρ s)
+      (CSemantics.Outcome.normal <$> CSemantics.execCore σ t) := by
+  cases h with
+  | @mk _ _ _ e' bound he =>
+      rw [evalCore, CSemantics.execCore, he.eval_eq env.agree]
+      simp only [CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
+      cases CSemantics.evalExp (CSemantics.read σ) e' with
+      | none => exact .fail
+      | some v => exact .normal (env.write bound v)
+
 theorem TypedInit.preserve {Γ ρ σ i init init' l m} (h : TypedInit Γ init init')
     (env : MatchStore Γ ρ σ) (fresh : Fresh Γ i.stamp) :
     MatchOutcome (i :: Γ)
@@ -39,10 +75,10 @@ theorem TypedInit.preserve {Γ ρ σ i init init' l m} (h : TypedInit Γ init in
   have unused := env.unused _ fresh
   cases h with
   | uninitialized =>
-      simp [evalDecl, CSemantics.declare, unused]
+      simp [evalDecl, evalName, CSemantics.declare, unused]
       exact .normal (env.declare i fresh none)
   | @single e e' he =>
-      simp [evalDecl, CSemantics.declare, unused, he.eval_eq env.agree]
+      simp [evalDecl, evalName, CSemantics.declare, unused, he.eval_eq env.agree]
       cases CSemantics.evalExp (CSemantics.read σ) e' with
       | none => exact .fail
       | some v => exact .normal (env.declare i fresh (some v))
@@ -64,13 +100,9 @@ mutual
         cases CSemantics.evalExp (CSemantics.read σ) e' with
         | none => exact .fail
         | some _ => exact .normal env
-    | @assign _ _ i _ e' _ _ bound he =>
-        rw [evalStmt, CSemantics.evalStmt, evalComputation, CSemantics.execExp, he.eval_eq env.agree]
-        simp only [CSemantics.lowerEffect, CSemantics.compound, CSemantics.execCore,
-          CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
-        cases CSemantics.evalExp (CSemantics.read σ) e' with
-        | none => exact .fail
-        | some v => exact .normal (env.write bound v)
+    | update hu =>
+        rw [evalStmt, CSemantics.evalStmt]
+        exact hu.lower.preserve env
     | decl same _ fresh hi =>
         rw [evalStmt, CSemantics.evalStmt, same]
         exact hi.preserve env fresh
