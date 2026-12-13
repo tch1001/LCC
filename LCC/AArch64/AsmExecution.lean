@@ -54,6 +54,21 @@ theorem exec_move_pc {i : Instruction} {rs rs' : Regset} (h : exec_move i rs = s
   unfold exec_move at h
   split at h <;> cases h <;> rfl
 
+def InBlock (rs : Regset) (b : Block) : Prop := ∃ ofs, rs .PC = .Vptr b ofs
+
+def SameBlock (rs rs' : Regset) : Prop := ∀ b, InBlock rs b → InBlock rs' b
+
+theorem same_block_next {rs rs' : Regset} (h : rs' .PC = Val.offset_ptr (rs .PC) POfs.one) :
+    SameBlock rs rs' := by
+  rintro b ⟨ofs, pc⟩
+  exact ⟨POfs.add ofs POfs.one, by rw [h, pc]; rfl⟩
+
+theorem Executes.same_block {rs rs' : Regset} {c k : Code} (run : Executes exec_move c rs k rs') :
+    SameBlock rs rs' := by
+  induction run with
+  | done => exact fun _ h => h
+  | step h _ ih => exact fun b pc => ih b (same_block_next (exec_move_pc h) b pc)
+
 theorem Executes.steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (m : Mem)
     {ge : Genv} {rs rs' : Regset} {c k : Code}
     (run : Executes exec_move c rs k rs') (loc : Located ge rs c) :
@@ -135,22 +150,22 @@ theorem loadimm32_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
     {ge : Asm.Genv} {rs : Regset} {rd : Ireg} {n : Int32} {k : Code}
     (loc : Located ge rs (loadimm32 rd n k)) :
     ∃ rs', Plus (Step abi rel) ge (.State rs m) E0 (.State rs' m) ∧ Located ge rs' k ∧
-      Effect rs rd (.Vint n) rs' := by
+      SameBlock rs rs' ∧ Effect rs rd (.Vint n) rs' := by
   obtain ⟨rs', run, eff⟩ := loadimm32_correct rd n k rs
   have hne := (loadimm32_length rd n k).1
   obtain ⟨steps, loc'⟩ := run.steps_positive abi rel m loc
     (fun h => (Nat.ne_of_gt hne) (congrArg List.length h))
-  exact ⟨rs', steps, loc', eff⟩
+  exact ⟨rs', steps, loc', run.same_block, eff⟩
 
 theorem loadimm64_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (m : Mem)
     {ge : Asm.Genv} {rs : Regset} {rd : Ireg} {n : Int64} {k : Code}
     (loc : Located ge rs (loadimm64 rd n k)) :
     ∃ rs', Plus (Step abi rel) ge (.State rs m) E0 (.State rs' m) ∧ Located ge rs' k ∧
-      Effect rs rd (.Vlong n) rs' := by
+      SameBlock rs rs' ∧ Effect rs rd (.Vlong n) rs' := by
   obtain ⟨rs', run, eff⟩ := loadimm64_correct rd n k rs
   have hne := (loadimm64_length rd n k).1
   obtain ⟨steps, loc'⟩ := run.steps_positive abi rel m loc
     (fun h => (Nat.ne_of_gt hne) (congrArg List.length h))
-  exact ⟨rs', steps, loc', eff⟩
+  exact ⟨rs', steps, loc', run.same_block, eff⟩
 
 end LCC.AArch64.Asmgen

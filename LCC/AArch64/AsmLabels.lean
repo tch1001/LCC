@@ -1,0 +1,184 @@
+/-
+  Translate the first matching Mach label to an assembly PC. This follows
+  the code generator recursively, including variable-length constants.
+-/
+import LCC.AArch64.AsmFrames
+import LCC.AArch64.AsmStraight
+
+namespace LCC.AArch64.Asmgen
+open Asm Smallstep
+
+inductive IntegerOp : Operation → List Mreg → Prop where
+  | int (x : Int32) : IntegerOp (.Ointconst x) []
+  | long (x : Int64) : IntegerOp (.Olongconst x) []
+  | bin (b : BinaryInt) (a1 a2 : Mreg) : IntegerOp b.op [a1, a2]
+
+/-- Signed and unsigned zero tests for either integer width. -/
+structure ZeroTest where
+  size : Isize
+  unsigned : Bool
+  eq : Bool
+
+def ZeroTest.cond (z : ZeroTest) : Condition :=
+  let cmp := if z.eq then Comparison.Ceq else .Cne
+  match z.size, z.unsigned with
+  | .W, false => .Ccompimm cmp I32.zero
+  | .W, true => .Ccompuimm cmp I32.zero
+  | .X, false => .Ccomplimm cmp I64.zero
+  | .X, true => .Ccompluimm cmp I64.zero
+
+def ZeroTest.instr (z : ZeroTest) (r : Ireg) (lbl : Label) : Instruction :=
+  if z.eq then .Pcbz z.size r lbl else .Pcbnz z.size r lbl
+
+theorem ZeroTest.transl (z : ZeroTest) (a : Mreg) (lbl : Label) (k : Code) :
+    transl_cond_branch z.cond [a] lbl k = (do return z.instr (← ireg_of a) lbl :: k) := by
+  rcases z with ⟨sz, u, e⟩
+  cases sz <;> cases u <;> cases e <;> rfl
+
+theorem ZeroTest.ireg {z : ZeroTest} {a : Mreg} {lbl : Label} {k c : Code}
+    (h : transl_cond_branch z.cond [a] lbl k = .ok c) :
+    ∃ r, preg_of a = .IR r ∧ c = z.instr r lbl :: k := by
+  rw [z.transl] at h
+  cases ha : ireg_of a <;> simp only [ha, Res.bind_def, Res.pure_def, Res.bind] at h
+  · cases h
+    exact ⟨_, ireg_of_eq ha, rfl⟩
+  · contradiction
+
+/-- This predicate only inspects instruction syntax. -/
+inductive IntegerCode : Mach.code → Prop where
+  | ret : IntegerCode [.Mreturn]
+  | op {op args dst c} (ok : IntegerOp op args) (tail : IntegerCode c) :
+      IntegerCode (.Mop op args dst :: c)
+  | label {lbl c} (tail : IntegerCode c) : IntegerCode (.Mlabel lbl :: c)
+  | jump {lbl c} (tail : IntegerCode c) : IntegerCode (.Mgoto lbl :: c)
+  | cond (z : ZeroTest) {a lbl c} (tail : IntegerCode c) :
+      IntegerCode (.Mcond z.cond [a] lbl :: c)
+  | table {a tbl c} (tail : IntegerCode c) : IntegerCode (.Mjumptable a tbl :: c)
+
+theorem transl_cons_inv {syms : Symbols} {f : Mach.Function} {p : Bool}
+    {i : Mach.Instruction} {c : Mach.code} {ac : Code}
+    (tr : transl_code syms f (i :: c) p = .ok ac) :
+    ∃ k, transl_code syms f c (it1_is_parent p i) = .ok k ∧
+      transl_instr syms f i p k = .ok ac := by
+  simp only [transl_code, Res.bind_def] at tr
+  cases ht : transl_code syms f c (it1_is_parent p i) <;>
+    simp only [ht, Res.bind] at tr <;> try contradiction
+  exact ⟨_, rfl, tr⟩
+
+theorem transl_table_inv {syms : Symbols} {f : Mach.Function} {p : Bool}
+    {a : Mreg} {tbl : List Label} {k ac : Code}
+    (h : transl_instr syms f (.Mjumptable a tbl) p k = .ok ac) :
+    ∃ r, preg_of a = .IR r ∧ ac = .Pbtbl r tbl :: k := by
+  change Res.bind (ireg_of a) (fun r => .ok (.Pbtbl r tbl :: k)) = .ok ac at h
+  cases ha : ireg_of a <;> simp only [ha, Res.bind] at h
+  · cases h
+    exact ⟨_, ireg_of_eq ha, rfl⟩
+  · contradiction
+
+def TargetLabel (lbl : Label) (c k : Code) : Prop :=
+  ∃ pre, c = pre ++ k ∧ ∀ pos, label_pos lbl pos c = some (pos + list_length_z pre)
+
+theorem TargetLabel.here (lbl : Label) (k : Code) : TargetLabel lbl (.Plabel lbl :: k) k := by
+  refine ⟨[.Plabel lbl], rfl, ?_⟩
+  intro pos
+  rw [label_pos, if_pos ((is_label_correct _ _).mpr rfl)]
+  rfl
+
+theorem TargetLabel.skip {lbl : Label} {i : Instruction} {c k : Code}
+    (h : TargetLabel lbl c k) (different : i ≠ .Plabel lbl) : TargetLabel lbl (i :: c) k := by
+  obtain ⟨pre, rfl, pos⟩ := h
+  refine ⟨i :: pre, rfl, ?_⟩
+  intro n
+  rw [label_pos, if_neg (fun e => different ((is_label_correct _ _).mp e)), pos]
+  simp only [list_length_z, List.length_cons, Int.natCast_add, Int.natCast_one, Option.some.injEq]
+  omega
+
+theorem TargetLabel.moves {lbl : Label} {c t k : Code} {rs rs' : Regset}
+    (h : TargetLabel lbl t k) (run : Executes exec_move c rs t rs') : TargetLabel lbl c k := by
+  induction run with
+  | done => exact h
+  | step step _ ih =>
+    apply (ih h).skip
+    rintro rfl
+    contradiction
+
+theorem IntegerOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
+    {reloc : Ident → Bool} {lbl : Label} {c t k : Code} (ok : IntegerOp op args)
+    (tr : transl_op reloc op args dst t = .ok c) (h : TargetLabel lbl t k) :
+    TargetLabel lbl c k := by
+  cases ok with
+  | int n =>
+    change Res.bind (ireg_of dst) (fun rd => .ok (loadimm32 rd n t)) = .ok c at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases tr
+    obtain ⟨_, run, _⟩ := loadimm32_correct _ n t (fun _ => .Vundef)
+    exact h.moves run
+  | long n =>
+    change Res.bind (ireg_of dst) (fun rd => .ok (loadimm64 rd n t)) = .ok c at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases tr
+    obtain ⟨_, run, _⟩ := loadimm64_correct _ n t (fun _ => .Vundef)
+    exact h.moves run
+  | bin b a1 a2 =>
+    rw [b.transl] at tr
+    simp only [Res.bind_def, Res.pure_def] at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases h1 : ireg_of a1 <;> simp only [h1] at tr <;> try contradiction
+    cases h2 : ireg_of a2 <;> simp only [h2] at tr <;> try contradiction
+    cases tr
+    exact h.skip (by cases b <;> intro hbad <;> cases hbad)
+
+def Resolved (syms : Symbols) (f : Mach.Function) (lbl : Label) (ac : Code) (c : Mach.code) : Prop :=
+  IntegerCode c ∧ ∃ p k, transl_code syms f c p = .ok k ∧ TargetLabel lbl ac k
+
+theorem Resolved.skip {syms : Symbols} {f : Mach.Function} {lbl : Label}
+    {ac : Code} {c : Mach.code} {i : Instruction} (h : Resolved syms f lbl ac c)
+    (diff : i ≠ .Plabel lbl) : Resolved syms f lbl (i :: ac) c := by
+  obtain ⟨good, p, k, tr, target⟩ := h
+  exact ⟨good, p, k, tr, target.skip diff⟩
+
+theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
+    {ac : Code} {p : Bool} {c c' : Mach.code} (body : IntegerCode c)
+    (tr : transl_code syms f c p = .ok ac) (find : Mach.find_label lbl c = some c') :
+    Resolved syms f lbl ac c' := by
+  induction body generalizing ac p with
+  | ret => contradiction
+  | op ok _ ih =>
+    obtain ⟨t, ht, hop⟩ := transl_op_inv tr
+    obtain ⟨good, p', k, hk, target⟩ := ih ht find
+    exact ⟨good, p', k, hk, ok.labels hop target⟩
+  | @label l c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change Res.ok (.Plabel l :: k) = .ok ac at hi
+    cases hi
+    by_cases h : lbl = l
+    · subst l
+      simp only [Mach.find_label, Mach.is_label, decide_true, if_true, Option.some.injEq] at find
+      subst c'
+      exact ⟨tail, _, k, hk, .here _ _⟩
+    · simp only [Mach.find_label, Mach.is_label, h, decide_false, Bool.false_eq_true, if_false] at find
+      exact (ih hk find).skip (by simp [Ne.symm h])
+  | @jump l c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change Res.ok (.Pb l :: k) = .ok ac at hi
+    cases hi
+    exact (ih hk find).skip (by simp)
+  | @cond z a l c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change transl_cond_branch z.cond [a] l k = .ok ac at hi
+    obtain ⟨r, _, rfl⟩ := ZeroTest.ireg hi
+    exact (ih hk find).skip (by unfold ZeroTest.instr; split <;> simp)
+  | table _ ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    obtain ⟨r, _, rfl⟩ := transl_table_inv hi
+    exact (ih hk find).skip (by simp)
+
+theorem resolve_function {syms : Symbols} {f : Mach.Function} {tf : Asm.Function}
+    {lbl : Label} {c : Mach.code} (body : IntegerCode f.fn_code)
+    (tr : transf_function syms f = .ok tf) (find : Mach.find_label lbl f.fn_code = some c) :
+    Resolved syms f lbl tf.fn_code c := by
+  obtain ⟨ac, ht, _, shape, _⟩ := transf_function_inv tr
+  rw [shape]
+  exact ((body.resolve ht find).skip (by simp)).skip (by simp)
+
+end LCC.AArch64.Asmgen

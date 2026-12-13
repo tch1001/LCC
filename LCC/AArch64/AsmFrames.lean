@@ -95,7 +95,7 @@ theorem prologue_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
     (saveSP : Mach.store_stack m₁ (.Vptr b POfs.zero) Tptr link (rs .SP) = some m₂)
     (saveRA : Mach.store_stack m₂ (.Vptr b POfs.zero) Tptr ra (rs (.IR .X30)) = some m₃) :
     ∃ rs', Plus (Step abi rel) ge (.State rs m) E0 (.State rs' m₃) ∧ Located ge rs' k ∧
-      rs' .SP = .Vptr b POfs.zero ∧ rs' (.IR .X15) = rs .SP ∧
+      rs' .SP = .Vptr b POfs.zero ∧ rs' (.IR .X15) = rs .SP ∧ SameBlock rs rs' ∧
       ∀ r : Mreg, r ≠ .R15 → rs' (preg_of r) = rs (preg_of r) := by
   let rs₁ := write (set (set rs (.IR .X15) (rs .SP)) .SP (.Vptr b POfs.zero)) (.IR .X16) .Vundef
   have hs : Step abi rel ge (.State rs m) E0 (.State rs₁ m₃) := by
@@ -106,7 +106,9 @@ theorem prologue_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
   have loc₁ := loc.next (rs' := rs₁) rfl
   have hs' : Step abi rel ge (.State rs₁ m₃) E0 (.State (nextinstr rs₁) m₃) :=
     loc₁.step abi (fun _ => rfl)
-  refine ⟨nextinstr rs₁, plus_two _ hs hs' rfl, loc₁.next rfl, rfl, rfl, ?_⟩
+  refine ⟨nextinstr rs₁, plus_two _ hs hs' rfl, loc₁.next rfl, rfl, rfl, ?_, ?_⟩
+  · intro fb h
+    exact same_block_next (rs := rs₁) rfl fb (same_block_next (rs := rs) rfl fb h)
   intro r h
   have h₁ := preg_not_reserved r
   have h₂ : preg_of r ≠ .IR .X15 := fun e => h (preg_of_injective (a₂ := .R15) e)
@@ -181,7 +183,7 @@ theorem epilogue_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
   simp only [make_epilogue, loadptr, indexed_memory_access, POfs.to_int64_eq] at loc
   split at loc
   · exact direct_return_steps abi rel loc hsp loadSP loadRA free
-  · obtain ⟨t, steps, next, eff⟩ := loadimm64_steps abi rel m loc
+  · obtain ⟨t, steps, next, _, eff⟩ := loadimm64_steps abi rel m loc
     have tsp := (eff.preserved .SP (by decide) (by decide)).trans hsp
     have addr : Asm.eval_addressing rel ge (.ADreg .XSP .X16) t =
         Val.offset_ptr (.Vptr b ofs) f.fn_retaddr_ofs := by

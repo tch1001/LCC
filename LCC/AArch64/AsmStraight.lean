@@ -74,7 +74,7 @@ theorem Computes.asm_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     change Res.bind (ireg_of dst) (fun rd => .ok (loadimm32 rd x k)) = .ok ac at hx
     cases hd : ireg_of dst <;> simp only [hd, Res.bind] at hx <;> try contradiction
     cases hx
-    obtain ⟨t, steps, next, eff⟩ := loadimm32_steps abi rel m loc
+    obtain ⟨t, steps, next, _, eff⟩ := loadimm32_steps abi rel m loc
     obtain ⟨u, rest, done, sp, result⟩ :=
       ih (agree.set (ireg_of_eq hd) eff (.lessdef_refl _)) hk next
     exact ⟨u, star_trans _ (plus_star _ steps) rest rfl, done,
@@ -84,14 +84,14 @@ theorem Computes.asm_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     change Res.bind (ireg_of dst) (fun rd => .ok (loadimm64 rd x k)) = .ok ac at hx
     cases hd : ireg_of dst <;> simp only [hd, Res.bind] at hx <;> try contradiction
     cases hx
-    obtain ⟨t, steps, next, eff⟩ := loadimm64_steps abi rel m loc
+    obtain ⟨t, steps, next, _, eff⟩ := loadimm64_steps abi rel m loc
     obtain ⟨u, rest, done, sp, result⟩ :=
       ih (agree.set (ireg_of_eq hd) eff (.lessdef_refl _)) hk next
     exact ⟨u, star_trans _ (plus_star _ steps) rest rfl, done,
       sp.trans (eff.preserved _ (by decide) (by simp)), result⟩
   | bin b a1 a2 _ ih =>
     obtain ⟨k, hk, hx⟩ := transl_op_inv tr
-    obtain ⟨t, step, next, hsp, agree'⟩ := b.steps abi rel m hx loc agree
+    obtain ⟨t, step, next, hsp, _, agree'⟩ := b.steps abi rel m hx loc agree
     obtain ⟨u, rest, done, sp, result⟩ := ih agree' hk next
     exact ⟨u, .step step rest rfl, done, sp.trans hsp, result⟩
 
