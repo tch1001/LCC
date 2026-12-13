@@ -2487,3 +2487,10 @@ source result theorem. 126 vectors passed independent arithmetic and LLVM.
 Unicorn passed 42 split long and 672 word cases. Native long emulation
 remains blocked on its rldimi exception. Next implement EREF conditional
 selection. [Evidence](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC independent execution
+
+The QEMU runner passed 42 long cases each on PPC32, 970 and e5500,
+covering the 84 native cases that Unicorn cannot execute. The Ubuntu
+package signature and checksums are recorded in the
+[PowerPC note](docs/progress/PostParity-powerpc.md). Next test EREF.

@@ -161,3 +161,28 @@ on the same stream raises UC_ERR_EXCEPTION at rldimi. A standalone
 rldimi probe failed on every named PPC64 model in Unicorn 2.1.2. No native
 long emulation success is claimed. Next implement EREF selection and seek
 an independent PPC64 execution tool.
+
+## 2026-12-14 — Independent execution of native long code
+
+QEMU 6.2.0 (Ubuntu jammy-updates qemu-user 1:6.2+dfsg-2ubuntu6.32)
+executed all 126 long vectors successfully. The runner checks the linked
+raw leaf bytes against R3 through R7 and requires return to the harness.
+PPC32 uses an ELF32 harness. QEMU's PowerPC 970 and e5500 CPU models require
+the qemu-ppc64 runner here, so only the surrounding Linux test harness
+uses ELF64. The leaf code uses high/low EABI integer pairs throughout and
+receives nonzero high halves. This tests integer instructions, not a
+production ELF64 ABI or PPC64 linker.
+
+The unprivileged test dependency came from the Ubuntu archive, extracted
+under a private ignored build directory only. gpgv verified the Jammy
+InRelease signature using the installed Ubuntu archive keyring (fingerprint
+F6ECB3762474EDA9D21B7022871920D1991BC93C), then sha256sum verified
+the universe/amd64 Packages index
+`a6702971fc9fe241e0257a82b46d455ca1e7f14527b4d627c61d4852f7266f3b`
+and the .deb
+`8d9c717bfc6e3151e6e12a8ecfd838d2876fd7bd43a2a74d5382e48508c70972`.
+With llvm-mc, ld.lld, qemu-ppc and qemu-ppc64 on PATH, reproduce via
+`lake env lean --run tests/PowerPCC.lean | python3 tests/powerpc-execute.py --qemu`.
+No new Lean modules in this test-only checkpoint. The separate optional
+`--native-unicorn` probe remains blocked as noted above. Next implement
+the EREF conditional move path.

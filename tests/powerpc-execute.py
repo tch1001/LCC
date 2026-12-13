@@ -1,9 +1,11 @@
 """Run the Lean-produced regression vectors on Unicorn's PowerPC emulators."""
 from functools import cache
 import operator
+from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 import unicorn
 from unicorn import ppc_const as ppc
@@ -59,6 +61,51 @@ def check_long(arch, name, image, regs_in, want):
         raise RuntimeError(f"LLVM disagrees on {op} encoding for {arch}")
 
 
+def load_word(register, value):
+    hi = value >> 16
+    if hi >= 32768:
+        hi -= 65536
+    return [f"lis {register},{hi}", f"ori {register},{register},{value & 65535}"]
+
+
+def qemu_batch(arch, vectors):
+    """Run the LLVM-checked instruction bytes in an uninstrumented leaf.
+
+    The ELF harness supplies LR and exits via the Linux syscall ABI. ELF64 is
+    used solely to request models with 64-bit instructions from qemu-ppc64.
+    Parameters and results inside the tested leaves use the 32-bit EABI.
+    """
+    wide = arch != "ppc32"
+    lines = [".abiversion 2"] if wide else []
+    lines.extend([".text", ".globl _start", "_start:"])
+    bodies = []
+    for idx, (image, inputs, expected) in enumerate(vectors):
+        for r in range(3, 8):
+            lines.extend(load_word(r, inputs[r]))
+            if wide:
+                lines.extend(["li 8,-1", f"rldimi {r},8,32,0"])
+        lines.extend([f"bl vector_{idx}", f"li 9,{idx + 1}"])
+        for r in range(3, 8):
+            lines.extend(load_word(0, expected[r]))
+            lines.extend([f"cmpw {r},0", "bne fail"])
+        bodies.extend([f"vector_{idx}:", ".byte " + ",".join(map(str, image))])
+    lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc"])
+    source = "\n".join(lines + bodies) + "\n"
+    triple = "powerpc64" if wide else "powerpc"
+    machine = "elf64ppc" if wide else "elf32ppc"
+    runner = ["qemu-ppc64", "-cpu", "970" if arch == "ppc64-970" else arch] if wide else ["qemu-ppc"]
+    with tempfile.TemporaryDirectory(dir=".lake/build") as directory:
+        obj = Path(directory) / "vectors.o"
+        exe = Path(directory) / "vectors"
+        subprocess.run(["llvm-mc", f"-triple={triple}-unknown-linux-gnu", "-filetype=obj",
+                        "-o", obj], input=source, text=True, check=True)
+        subprocess.run(["ld.lld", "-m", machine, "-e", "_start", obj, "-o", exe], check=True)
+        result = subprocess.run(runner + [exe], timeout=15)
+        if result.returncode:
+            raise RuntimeError(f"QEMU {arch} failed at vector {result.returncode}")
+    print(f"QEMU {arch} executed {len(vectors)} vectors")
+
+
 def check():
     cpus = [
         ("ppc32", unicorn.UC_MODE_PPC32, None),
@@ -66,6 +113,7 @@ def check():
         ("e5500", unicorn.UC_MODE_PPC64, ppc.UC_CPU_PPC64_E5500),
     ]
     vectors = 0
+    batches = {arch: [] for arch, _, _ in cpus}
     long_vectors = 0
     long_runs = 0
     for line in sys.stdin:
@@ -83,6 +131,7 @@ def check():
         want = list(map(int, expected.split(",")))
         if arch_filter is not None:
             check_long(arch_filter, name, image, regs_in, want)
+            batches[arch_filter].append((image, regs_in, want))
             # Unicorn 2.1.2 raises UC_ERR_EXCEPTION at rldimi with its PPC64
             # CPU models. Keep those execution tests separately selectable.
             if arch_filter != "ppc32" and "--native-unicorn" not in sys.argv:
@@ -102,6 +151,9 @@ def check():
         raise RuntimeError(f"incomplete long regression stream ({long_vectors} vectors)")
     print(f"{long_vectors} EABI long vectors matched LLVM and independent arithmetic")
     print(f"{long_runs} long vectors executed in Unicorn ({long_vectors - long_runs} unexecuted)")
+    if "--qemu" in sys.argv:
+        for arch, batch in batches.items():
+            qemu_batch(arch, batch)
     if vectors != 224:
         raise RuntimeError(f"incomplete regression stream ({vectors} vectors)")
     print(f"{vectors} vectors passed on PPC32, PPC64 970 and e5500 ({3 * vectors} runs)")
