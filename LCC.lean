@@ -337,3 +337,4 @@ import LCC.X86.PlatformCompiler
 import LCC.Driver.Integration.Artifacts
 import LCC.X86.Binary.Constant
 import LCC.Cparser.ElabIntProof
+import LCC.Driver.Integration.FileIO

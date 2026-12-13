@@ -3012,3 +3012,12 @@ Memdata encodings and Builtins0 byte-swap operations. Explicit PackedStructs
 and proof builds, LCC (1896 jobs) and TransformAggregates passed at the
 standard three axioms. Next fix and prove the split-argument word count
 above the old 1024-byte cap. See `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 · Integration · Source to linked byte execution
+
+`checkLeaf_sound`, `checkLeaf_runs` and `compileCFile_leaf` compose the
+restricted source, printer, ELF and projected AMD64 execution proofs for
+constant-return main frames. The source result is proved equal to the
+literal. Both new module builds, root and PIE/non-PIE checks passed.
+General functions, startup and hardware remain open. Next integrate remaining
+stage and target changes. [Details](docs/progress/PostParity-integration.md).

@@ -67,9 +67,12 @@ remains pre-expansion Asm.
 the parsed Cabs evaluator to expanded x86-64 semantics. Successful validation
 certifies exactly one silent return. Unsupported sources can be rejected.
 This is an optional path. The normal CLI still uses GCC preprocessing
-and unchecked expansion. Assembly text and executable behavior remain open.
+and unchecked expansion.
 `LCC.Integration.checkFiles_sound` additionally ties validated object and
-ELF image bytes to the same expanded program.
+ELF image bytes to the same expanded program. For the supported constant-return
+main frame, `checkLeaf_sound` proves printer readback and the source result
+in a projected AMD64 byte machine under explicit entry conditions.
+General executable behavior, startup, the loader and hardware remain open.
 See [integration results and open boundaries](docs/progress/PostParity-integration.md)
 and run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.

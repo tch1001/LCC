@@ -131,3 +131,42 @@ benchmark consistency tests passed independently. The CLI and pipeline
 smokes now use COMPCERT_ROOT when set in a detached worktree.
 No remaining build failure. Next compose the ELF execution theorem, printer
 readback and observable driver IO.
+
+## 2026-12-14 · Checked source through a linked constant-return main
+
+`LCC.Integration.checkLeaf_sound` adds the printer round trip and the
+projected AMD64 byte execution theorem to `Verified`. A successful run of
+`checkLeaf` checks the exact shape of the expanded main. It never compares
+the instruction literal to the source result. Instead, the proof runs the
+expanded seven-instruction main symbolically, constructs its terminating
+behavior and uses the unique-result proof to identify its literal with the
+Cabs observation. Exact encoding, relocation and symbol facts then imply
+the return value of the actual linked bytes.
+
+`ByteExecution` holds for **every** load bias, return address, stack,
+initial accumulator and memory satisfying `Binary.Machine.Entry`. The
+projected decoder executes six instructions because CFI emits no bytes. It
+returns to the caller with the source result zero-extended in RAX, advances
+RSP by eight and writes just the specified scratch slot.
+`checkLeaf_runs` rules out an impossible entry condition by constructing
+aligned, disjoint, file-backed memory at zero bias for any 64-bit caller
+return address. The machine omits permissions, faults, other registers,
+OS startup, the loader and hardware. This is a semantic byte-level result
+for the supported 23-byte main shape, including programs optimized by
+the existing compiler into that shape. It does not cover general functions.
+
+`compileCFile_leaf` also establishes that if the real file driver returns
+normally with its default frontend and reads the canonical checked
+preprocessing output, the same assembly was supplied to its successful
+`emitAssembly` call. It makes no assumption that the source's ordinary GCC
+output is canonical, and does not supply filesystem or host-tool semantics.
+`checkLeaf_sound` itself does not require a successful IO call.
+
+The explicit Execution and FileIO builds and root passed (2,034 jobs).
+`tests/integration/artifacts.sh` passed both link modes including printer
+readback, actual byte machine execution, emitted native program status 42
+and rejection tests. All nine axiom reports had only standard dependencies.
+The earlier `577c54e` compiler also passed 84/84 matches, 84/84 byte-identical
+assemblies, the negative corpus and the extended ELF tests for five
+programs and one rejection. No current failures. Next continue integrating
+the frontend extensions and target code, then recheck combined changes.
