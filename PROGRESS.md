@@ -2458,3 +2458,7 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   classified identifiers, and proves exactly one terminal EOF. The root
   build passed (1,898 jobs), along with the axiom checks and targeted tests.
   Next prove adequacy of the loop bounds and connect the located scanner.
+* Proved `Lexer.run_bound` and `Lexer.runLocated_project`. Larger loop
+  budgets preserve results and located token erasure agrees with ordinary
+  scanning. Explicit builds, root (1,900 jobs) and axiom tests pass. Next
+  check exact byte offsets for successful scans.

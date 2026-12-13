@@ -63,7 +63,8 @@ not a public-distribution authorization (CompCert's licence applies).
 `ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters
 (instance binders of the theorem, never discharged by stub instances).
 Successful lexing of a preprocessed String now has a lexical derivation,
-a single final EOF and a proof of maximal string-run merging
+a single final EOF, stable bounds, agreement with the located token stream
+and a proof of maximal string-run merging
 (see `docs/progress/PostParity-lexer.md`).
 The remaining unverified glue includes preprocessing, the lexer's raw byte
 decoder and diagnostics, the pre-parser/parser driver, Elab, the C-to-C transformations, C2C, the
