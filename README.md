@@ -26,33 +26,29 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
-**Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
-give Linux and BSD their 32-bit signature, register and argument-stack
-conventions. A separate compiler for scalar Cminor leaf functions proves
-agreement with a word-stack IA32/SSE2 model that decodes the emitted
-x86 Asm instructions. Linux assembly passed native differential tests
-against GCC. `X86_64.compileCsyntax` selects the SysV
-pipeline and printer for Linux, BSD or macOS, with a proof through
-pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
-tested against GCC's `ms_abi`. Its decoder verifies argument stores into
-the 32-byte home area, stack pointer width and return to the saved address. The executable
-driver still targets x86-64 Linux.
+**Additional x86 targets (2026-12-14).** The production driver still
+targets x86-64 Linux. Two [experimental tools](docs/progress/PostParity-x86.md)
+compile preprocessed C into assembly. Use input preprocessed for the
+intended target.
 
-Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
-for the experimental preprocessed-source adapter. It accepts public scalar
-functions with a single arithmetic return expression, including selected
-integer casts and comparisons, split 64-bit arithmetic and bitwise operations,
-SSE2 precision changes and floating comparisons including unordered NaNs. The [receipt](docs/progress/PostParity-x86.md)
-describes the supported subset and the six x86 configurations.
+| Invocation | Targets and scope |
+| --- | --- |
+| `lake env lean --run tools/X86SysV.lean x86_64-macos unit.i > unit.s` | Ordinary frontend and backend for x86-64 Linux, BSD and macOS. The proof runs from Csyntax through pre-expansion Asm. |
+| `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s` | Common scalar subset on those three targets plus IA32 Linux, IA32 BSD and x86-64 Cygwin. |
+
+The scalar adapter accepts public functions with one arithmetic return
+expression. It supports selected integer casts and comparisons, split
+64-bit arithmetic, bitwise operations, SSE2 precision changes and floating
+comparisons including unordered NaNs. It excludes pointers, calls, layout
+queries and other syntax that depends on the frontend's LP64 layout.
 
 For IA32 or Win64, put `--checked-main` before the target name to require
 an internal `int main(void)`, successful initialization and a supported
-unit. For these programs the emitted Asm instruction lists in the scalar
-models agree with a terminating behavior of the shared Csyntax semantics
-under source safety. The current proofs start at the frontend's Csyntax
-result and end before assembly text or bytes are executed. Both scalar
-models prove exact stack capacity requirements and preservation of the
-incoming body frame at every instruction boundary.
+unit. The models decode the emitted Asm instruction lists and prove that
+the returned integer agrees with a terminating behavior of the shared
+Csyntax semantics under source safety. Both models prove exact stack
+capacity requirements and preservation of the incoming body frame.
+The proofs stop before execution of assembly text or machine bytes.
 
 ## Status (2026-12-05)
 

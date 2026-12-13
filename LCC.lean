@@ -288,6 +288,7 @@ import LCC.Export.ExportDriver
 import LCC.Driver.FrontendHook
 import LCC.Driver.Pipeline
 import LCC.X86.PlatformCompiler
+import LCC.X86.PlatformSource
 import LCC.X86.Win64Proof
 import LCC.X86.Win64Entry
 import LCC.X86.Win64Decode

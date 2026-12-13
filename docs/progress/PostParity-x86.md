@@ -1,5 +1,29 @@
 # x86 target development
 
+## Current entry points
+
+| CompCert configurations | Source tool | Semantic endpoint |
+| --- | --- | --- |
+| `x86_64-linux`, `x86_64-bsd`, `x86_64-macos` | `tools/X86SysV.lean` | Shared Csyntax to pre-expansion x86 Asm backward simulation |
+| `x86_32-linux`, `x86_32-bsd` | `tools/X86Scalar.lean` | Selected scalar functions, checked IA32 Asm subset with split long and SSE2 |
+| `x86_64-cygwin` | `tools/X86Scalar.lean` | Selected scalar functions, checked Win64 Asm subset with register homing |
+
+Both source tools take a target name and a preprocessed file. They emit
+assembly to stdout. The scalar adapter also accepts the three SysV
+targets for cross-target comparison. The `--checked-main` option is
+specific to the scalar IA32 and Win64 models. The production `lcc`
+driver remains unchanged.
+
+The IA32 path excludes pointers, single long, data definitions, layout
+queries, locals, calls, branches and other syntax outside the checked
+subset. Its ABI definitions are 32-bit, while the existing Csyntax source
+semantics remains LP64. Its preflight is a source-level engineering check.
+The Win64 path shares the scalar restriction. The proof endpoints exclude
+physical assembly, linking and execution. BSD, macOS and Cygwin objects
+were cross-assembled. Native runtime checks used Linux, including GCC's
+`ms_abi` for Win64. Dated entries below record each checkpoint and later
+extensions to its original proof boundary.
+
 ## 2026-12-14 — IA32 scalar ABI
 
 The reference is CompCert 3.17 `x86_32/Archi.v`, `x86/Conventions1.v`,
@@ -515,3 +539,35 @@ The following checks passed under the shared wrapper:
 
 No new failure. Next, expose preprocessed C to the SysV compiler outside
 the restricted common scalar subset.
+
+## 2026-12-14 — Ordinary preprocessed SysV source entry
+
+```sh
+lake env lean --run tools/X86SysV.lean x86_64-macos unit.i > unit.s
+```
+
+`X86_64.compilePreprocessed` uses the ordinary frontend, target options,
+full x86-64 SysV pipeline, expander and printer. It retains the translation,
+diagnostics and pre-expansion Asm program. `compilePreprocessed_spec`
+recovers successful frontend execution, diagnostic lines, system and
+compiler result. `compilePreprocessed_correct` proves the output is the
+selected pipeline rendering and establishes backward simulation from
+that frontend's Csyntax to pre-expansion Asm with the existing external
+call and strategy assumptions. Cygwin and non-x86-64 targets are rejected
+before the common SysV compiler is invoked.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86.PlatformSource LCC` (1,916 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-platforms.sh` (nine standard axiom
+  reports, SysV/Win64 register tests, ELF and Mach-O assembly including
+  GOT and branch relocations, Linux execution and CLI rejection checks).
+  The new source unit uses structures, pointers, sizeof, LP64 long, a loop
+  and an indirect function call. Linux and GCC returned 94. The Linux and
+  BSD assembly for that unit was byte-identical, and Clang assembled both
+  FreeBSD and Mach-O objects.
+
+No failing command remains in this lane. The next large step requires
+threading target layout through the shared C/Cminor memory semantics and
+the frontend, so arbitrary ILP32 pointer programs can enter the IA32 path.
+The existing production compiler and its Linux proof remain separate.

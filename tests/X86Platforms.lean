@@ -1,4 +1,4 @@
-import LCC.X86.PlatformCompiler
+import LCC.X86.PlatformSource
 
 namespace LCC.X86_64.Tests
 
@@ -34,6 +34,8 @@ def fixupCode (sys : System) : Asm.code :=
 #print axioms sysv_arguments
 #print axioms reloc_agreement
 #print axioms compileCsyntax_correct
+#print axioms compilePreprocessed_spec
+#print axioms compilePreprocessed_correct
 
 def source := "
 extern int bias;

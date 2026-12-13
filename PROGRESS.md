@@ -2594,3 +2594,13 @@ actual SETcc combinations. All six targets assembled. Twenty-two functions
 values in each precision. Root 1,915 jobs and production proof boundary
 passed. See the [receipt](docs/progress/PostParity-x86.md). Next, expose
 the full SysV preprocessed source entry for Linux, BSD and macOS.
+
+### 2026-12-14 — Post-parity x86, ordinary preprocessed SysV source
+
+`tools/X86SysV.lean` exposes the standard frontend for Linux, BSD and macOS
+x86-64. `compilePreprocessed_correct` proves exact pipeline output and
+Csyntax to pre-expansion Asm backward simulation. Explicit and root
+builds passed (1,916 jobs). LP64 structures, pointer traversal, indirect
+calls and sizeof cross-assembled and Linux matched GCC. See the
+[receipt](docs/progress/PostParity-x86.md). The next cross-cutting step
+is a target-dependent C and Cminor memory model for full ILP32.
