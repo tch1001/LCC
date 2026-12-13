@@ -1,5 +1,5 @@
 import LCC.X86_32.Print
-import LCC.X86_32.LowerProof
+import LCC.X86_32.Decode
 
 namespace LCC.X86_32.Tests
 open Cminor.Expr
@@ -56,14 +56,31 @@ def cases : List (String × Cminor.Function) :=
 #guard (step {stack := [some 1, some 2]} .storeS).isNone
 
 def checkRun : Bool := Id.run do
-  let some f := compile splitArg | return false
+  let some f := compileAsm splitArg | return false
   let args := [Scalar.int 9, .double (Float.of_int 77), .long 0x12345678abcdef01]
   let tail : Stack := [some 7, none]
-  let some (ra, s) := f.run {stack := initStack args 42 tail} | return false
+  let some (ra, s) := runCode f.fn_code {stack := initStack args 42 tail} | return false
   return ra == 42 && s.dx == 0x12345678 && s.ax == 0xabcdef01 &&
     s.stack == ((pack args).map some ++ tail)
 #guard checkRun
 
+#guard (decodeInsn (.Pmovl_rm .RAX (addr 0x20000000))).isNone
+#guard (decodeInsn (.Pmovl_rm .RAX (.Addrmode (some .RSP) none (.inl 3)))).isNone
+#guard (decodeInsn (.Pmovl_rm .RAX (.Addrmode (some .RSP) none (.inl (-4))))).isNone
+#guard (decodeInsn (.Pmovl_rm .RAX (.Addrmode (some .RBP) none (.inl 4)))).isNone
+#guard (decodeInsn (.Pmovl_rm .RCX (addr 2))).isNone
+#guard (decodeInsn (.Pmovl_rm .RCX (addr 1))) = some .loadHighC
+#guard (decodeInsn (.Pmovl_rm .RAX (addr 0x1fffffff))) = some (.loadA 0x1fffffff)
+#guard (decodeInsn (.Paddl_ri .RSP 16)).isNone
+#guard (decodeInsn (.Paddl_rr .RAX .RDX)).isNone
+#guard (decodeInsn (.Pmovq_ri .RAX 1)).isNone
+#guard (runCode [.Pret, .Pnop] {stack := [some 0]}).isNone
+#guard (runCode [.Pmovl_ri .RAX 22] {stack := [some 0]}).isNone
+#guard (runCode [.Pret] {stack := [none]}).isNone
+
+#print axioms decodeInsn_iff
+#print axioms runCode_asm
+#print axioms compileAsm_correct
 #print axioms lower_correct
 #print axioms compile_spec
 #print axioms compile_correct

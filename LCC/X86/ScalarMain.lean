@@ -7,6 +7,7 @@
 -/
 import LCC.X86.ScalarSource
 import LCC.X86.Win64Entry
+import LCC.X86_32.Decode
 import LCC.Common.Behaviors
 
 namespace LCC.X86.ScalarSource
@@ -80,7 +81,7 @@ theorem ia32_main {sys : X86_32.System} (hcm : toCminor p atoms = .ok cm)
     (hs : s.stack = some ra :: tail) :
     ∃ (g : X86_32.Function) (s' : X86_32.State) (pre post : String) (beh : ProgramBehavior),
       ScalarLeaf.ia32 f = some g ∧ asm = pre ++ g.text (Atoms.extern_atom atoms cm.prog_main) ++ post ∧
-      g.run s = some (ra, s') ∧ s'.stack = tail ∧
+      X86_32.runCode g.asm.fn_code s = some (ra, s') ∧ g.run s = some (ra, s') ∧ s'.stack = tail ∧
       ProgramBehaves (Csem.semantics p) beh ∧ behavior_improves beh (.Terminates E0 s'.ax) := by
   obtain ⟨txt, pre, post, htxt, hfunc⟩ := emit_coverage he hm
   obtain ⟨_, g, hg, rfl⟩ := emit_ia32 hfunc
@@ -94,7 +95,9 @@ theorem ia32_main {sys : X86_32.System} (hcm : toCminor p atoms = .ok cm)
     change s'.ax = x at hv
     subst x
     obtain ⟨beh, hb⟩ := source_main hcm hm hsig hmem hsteps
-    exact ⟨g, s', pre, post, beh, hg, htxt, hr, htail, hb⟩
+    obtain ⟨_, _, hc⟩ := Option.bind_eq_some_iff.mp hg
+    obtain ⟨_, _, _, _, henc, _⟩ := X86_32.compile_spec hc
+    exact ⟨g, s', pre, post, beh, hg, htxt, (X86_32.runCode_asm henc s).trans hr, hr, htail, hb⟩
   | _ => contradiction
 
 /-- Win64 body variant. Main takes no arguments, so no homing instructions
@@ -179,12 +182,12 @@ theorem checked_ia32_refinement [ExternalCalls] {p : Csyntax.program} {atoms : A
       PTree.get cm.prog_main (prog_defmap cm) = some (.Gfun (.Internal f)) ∧
       f.fn_sig = signature_main ∧
       ScalarLeaf.ia32 f = some g ∧ asm = pre ++ g.text (Atoms.extern_atom atoms cm.prog_main) ++ post ∧
-      g.run s = some (ra, s') ∧ s'.stack = tail ∧
+      X86_32.runCode g.asm.fn_code s = some (ra, s') ∧ g.run s = some (ra, s') ∧ s'.stack = tail ∧
       ProgramBehaves (Csem.semantics p) (.Terminates E0 s'.ax) := by
   obtain ⟨cm, f, m, hcm, he, hf, ht, hm⟩ := checkedMain_spec h
-  obtain ⟨g, s', pre, post, _, hg, htxt, hr, htail, hb, hi⟩ :=
+  obtain ⟨g, s', pre, post, _, hg, htxt, hcode, hr, htail, hb, hi⟩ :=
     ia32_main hcm he hf ht hm s ra tail hs
-  exact ⟨cm, f, g, s', pre, post, hcm, hf, ht, hg, htxt, hr, htail, safe_result hsafe hb hi⟩
+  exact ⟨cm, f, g, s', pre, post, hcm, hf, ht, hg, htxt, hcode, hr, htail, safe_result hsafe hb hi⟩
 
 theorem checked_win64_refinement [ExternalCalls] {p : Csyntax.program} {atoms : Atoms.Table}
     [Cstrategy.StrategyDecisions (Csem.globalenv p)] {asm : String}

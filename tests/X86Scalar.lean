@@ -27,10 +27,20 @@ def rejected (t : Target) (s : String) : Bool :=
 #guard !(rejected (.x86_32 .linux) "float f(double x) { return (float)x; }")
 
 #guard !(rejected (.x86_32 .bsd) "long long f(long long x, int y){return x-y;}")
-#guard rejected (.x86_32 .bsd) "long long f(long long x, long long y){return x*y;}"
+#guard !(rejected (.x86_32 .bsd) "long long f(long long x, long long y){return x*y;}")
+#guard rejected (.x86_32 .bsd) "long long f(long long x, long long y){return x/y;}"
+#guard (X86_32.step { stack := [] } .adcZeroD).isNone
 #guard (X86_32.step { stack := [] } .adcD).isNone
 #guard (X86_32.step { stack := [] } .sbbD).isNone
 #guard (X86_32.exec [.arith .addl, .sub8, .adcD] { stack := [], ax := 0xffffffff, cx := 1 }).isNone
+#guard !(rejected (.x86_32 .linux) "int comp(int x, int y){return x < y;}")
+#guard !(rejected (.x86_64 .cygwin) "int comp(unsigned x, unsigned y){return x >= y;}")
+#guard rejected (.x86_32 .linux) "int comp(double x, double y){return x < y;}"
+#guard (X86_32.step { stack := [] } (.setcc .Cond_e)).isNone
+#guard (X86_32.exec [.cmpl, .sub8, .setcc .Cond_e] { stack := [] }).isNone
+#print axioms X86_32.signed_flags
+#print axioms X86_32.unsigned_flags
+#print axioms X86_32.decompose_product
 #print axioms X86_32.binary_correct
 #print axioms X86_32.convert_correct
 #print axioms X86_32.lower_correct

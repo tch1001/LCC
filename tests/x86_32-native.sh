@@ -6,7 +6,7 @@ tmp=$(mktemp -d .lake/ia32.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 runner=()
 if [[ -n "${LEAN_JOB:-}" ]]; then runner=("$LEAN_JOB"); fi
-"${runner[@]}" lake build LCC.X86_32.LowerProof LCC.X86_32.Print
+"${runner[@]}" lake build LCC.X86_32.Decode LCC.X86_32.Print
 "${runner[@]}" lake env lean --run tests/X86_32Code.lean "$tmp/lcc.s"
 
 cat > "$tmp/caller.c" <<'C'

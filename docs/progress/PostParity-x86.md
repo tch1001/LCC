@@ -296,3 +296,76 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, support split long multiplication with the existing
 x86 product decomposition.
+
+## 2026-12-14 — Split multiplication and negation
+
+`X86_32.decompose_product` proves a modular product identity directly in
+the register order used by the IA32 emitter. Two IMULs compute low-half
+cross products. Their sum temporarily replaces the now-dead high word of
+the right operand. A full unsigned MUL of both low halves sets EDX:EAX,
+then the saved sum is added to EDX. The other addition is long negation
+using NEG, ADC of zero and NEG, with NEG supplying the borrow from
+zero minus the low word. The updated `binary_correct` and `convert_correct`
+proofs cover both new lowerings for every operand.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Product LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.LowerProof LCC.X86_32.Print LCC`
+  (1,907 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (24 guards, eleven standard
+  axiom reports, all six targets assembled, 18 C functions × 2,048 vectors
+  per ABI including nested products).
+
+No new failure. Integer comparison, shift, division, memory and control
+flow remain outside this lowering. Next, implement signed and unsigned
+integer comparisons.
+
+## 2026-12-14 — Integer comparisons
+
+`LCC.X86_32.Compare` uses the existing CompCert x86 CMPL flag computation
+on integer values. `signed_flags` and `unsigned_flags` derive all six
+comparison results via `Asm.eval_testcond`, including sign XOR overflow
+and carry OR zero. The scalar machine captures CMPL operands and
+invalidates comparison state on subsequent integer flag writers. SETcc
+uses the standard zero-extension sequence. `binary_correct` includes
+these cases, also reachable from the source preflight.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Compare LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print`
+- `lake build LCC.X86_32.LowerProof LCC.X86.ScalarSource LCC` (1,908 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (29 guards, 13 standard
+  axiom reports, all six targets assembled, 20 C functions × 2,048 vectors
+  on each ABI, including masks of every signed and unsigned comparison).
+
+No new failure. Float and long comparisons remain outside this lowering.
+Next, decode the emitted Asm instruction list on an IA32 execution path
+and connect the result to the existing closed main theorem.
+
+## 2026-12-14 — Execute IA32 Asm instruction lists
+
+`X86_32.decodeInsn_iff` characterizes the encodable subset of the shared
+Asm instruction syntax exactly. Invalid operands, stack displacements and
+opcodes are rejected. `runCode` consumes actual Asm instructions and
+requires a final RET. `runCode_asm` establishes agreement with the scalar
+word machine for every encodable body and state, including stuck states.
+`compileAsm_correct` connects that semantics to Cminor call and return.
+`ia32_main` and `checked_ia32_refinement` now conclude successful execution
+of the generated Asm instruction list as well as its internal scalar form.
+
+This supplies an IA32 execution path for the common Asm syntax. It does
+not extend the default 64-bit Asm memory semantics or parse GNU assembly
+text or machine bytes.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Decode LCC.X86.ScalarMain LCC` (1,909 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86_32-native.sh` (32 guards, seven
+  standard axiom reports and five functions × 4,096 vectors). Negative
+  cases include malformed addressing, invalid registers, wrong-width
+  immediates, missing RET and code after RET.
+- `lake env lean tests/X86ScalarMain.lean` (eight guards, seven standard
+  axiom reports).
+
+No new failure. Next, check Win64 prologue/body separation, RSP width
+and result epilogue from the emitted Asm list.

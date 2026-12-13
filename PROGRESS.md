@@ -3991,3 +3991,27 @@ Verified signed-displacement stores and equality of post-call contents
 and access rights on every caller-visible block. LLVM and QEMU now pass
 240 load/store tests. Root and explicit builds pass. Next integrate the
 leaf shapes. [Details](docs/progress/PostParity-powerpc.md).
+
+### 2026-12-14 — Post-parity x86, split long product and negation
+
+`X86_32.decompose_product` proves the register-order decomposition into
+two low IMULs and one unsigned MUL. Split negation uses NEG, ADC and NEG.
+Explicit builds through LCC passed (1,907 jobs). Eighteen parsed C functions
+× 2,048 vectors matched GCC per ABI. See the
+[receipt](docs/progress/PostParity-x86.md). Next, integer comparisons.
+
+### 2026-12-14 — Post-parity x86, comparison flags
+
+Implemented all six signed and unsigned integer comparisons using x86
+CMPL/SETcc. Proved the tests against the actual `Asm.compare_ints` flags.
+Root 1,908 jobs. Twenty parsed functions × 2,048 vectors agree with GCC
+on each ABI. See the [receipt](docs/progress/PostParity-x86.md). Next,
+connect the modeled IA32 execution to the emitted Asm instruction list.
+
+### 2026-12-14 — Post-parity x86, IA32 instruction decoder
+
+`compileAsm_correct` and `checked_ia32_refinement` now execute the generated
+Asm instruction lists using the IA32 decoder. Explicit and root builds
+passed (1,909 jobs), with 40 guards and 14 standard axiom reports across
+the code and closed main tests. See the
+[receipt](docs/progress/PostParity-x86.md). Next, decode Win64 Asm lists.

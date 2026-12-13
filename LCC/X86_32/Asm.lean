@@ -3,10 +3,10 @@
   A concrete IA32 scalar instruction subset. It embeds in x86/Asm.v syntax
   without using LCC.Asm's 64-bit pointer semantics. Execution observes only
   the registers, word stack and return address used by leaf code. No branches.
-  Only split arithmetic reads the carry flag. Memory outside this stack is inaccessible.
+  Memory outside the stack is inaccessible.
 -/
 import LCC.X86_32.Stack
-import LCC.X86.Asm
+import LCC.X86_32.Compare
 
 namespace LCC.X86_32
 
@@ -21,9 +21,12 @@ structure State where
   ax : Int32 := 0
   cx : Int32 := 0
   dx : Int32 := 0
-  /-- Only ADD and SUB supply a usable carry or borrow in this subset.
+  /-- ADD, SUB and NEG can supply a usable carry or borrow.
       MOV preserves it. Other flag writers discard it. -/
   carry : Option Int32 := none
+  /-- Delayed CMPL flag calculation on the captured operands. Each
+      modeled integer flag writer invalidates any previous comparison. -/
+  comparison : Option (Int32 × Int32) := none
   xmm0 : Val := .Vundef
   xmm1 : Val := .Vundef
   st0 : Val := .Vundef
@@ -43,12 +46,12 @@ def Arithmetic.typ : Arithmetic → Typ
   | .addsd | .subsd | .mulsd | .divsd => .Tfloat
 
 def Arithmetic.eval (s : State) : Arithmetic → State
-  | .addl => { s with ax := I32.add s.ax s.cx, carry := some (I32.add_carry s.ax s.cx I32.zero) }
-  | .subl => { s with ax := I32.sub s.ax s.cx, carry := some (I32.sub_borrow s.ax s.cx I32.zero) }
-  | .imull => { s with ax := I32.mul s.ax s.cx, carry := none }
-  | .andl => { s with ax := I32.and s.ax s.cx, carry := none }
-  | .orl => { s with ax := I32.or s.ax s.cx, carry := none }
-  | .xorl => { s with ax := I32.xor s.ax s.cx, carry := none }
+  | .addl => { s with ax := I32.add s.ax s.cx, comparison := none, carry := some (I32.add_carry s.ax s.cx I32.zero) }
+  | .subl => { s with ax := I32.sub s.ax s.cx, comparison := none, carry := some (I32.sub_borrow s.ax s.cx I32.zero) }
+  | .imull => { s with ax := I32.mul s.ax s.cx, comparison := none, carry := none }
+  | .andl => { s with ax := I32.and s.ax s.cx, comparison := none, carry := none }
+  | .orl => { s with ax := I32.or s.ax s.cx, comparison := none, carry := none }
+  | .xorl => { s with ax := I32.xor s.ax s.cx, comparison := none, carry := none }
   | .addss => { s with xmm0 := Val.addfs s.xmm0 s.xmm1 }
   | .subss => { s with xmm0 := Val.subfs s.xmm0 s.xmm1 }
   | .mulss => { s with xmm0 := Val.mulfs s.xmm0 s.xmm1 }
@@ -69,7 +72,9 @@ inductive Insn where
   | loadC | reloadS | reloadF | flds | fldl
   | sub8 | add8
   | loadHighC | adcD | sbbD | andD | orD | xorD
-  | negA | notA | notD | cltd
+  | cmpl | setcc (cond : Asm.Testcond)
+  | imulD | imulC | addD | mulAC
+  | negA | adcZeroD | negD | notA | notD | cltd
   | movzbl | movsbl | movzwl | movswl
   | cvtsd2ss | cvtss2sd | cvtsi2sd | cvtsi2ss
   | arith (op : Arithmetic)
@@ -119,7 +124,15 @@ def Insn.asm : Insn → Asm.Instruction
   | .andD => .Pandl_rr .RDX .RCX
   | .orD => .Porl_rr .RDX .RCX
   | .xorD => .Pxorl_rr .RDX .RCX
+  | .cmpl => .Pcmpl_rr .RAX .RCX
+  | .setcc c => .Psetcc c .RAX
+  | .imulD => .Pimull_rr .RDX .RCX
+  | .imulC => .Pimull_rr .RCX .RAX
+  | .addD => .Paddl_rr .RDX .RCX
+  | .mulAC => .Pmull_r .RCX
   | .negA => .Pnegl .RAX
+  | .adcZeroD => .Padcl_ri .RDX I32.zero
+  | .negD => .Pnegl .RDX
   | .notA => .Pnotl .RAX
   | .notD => .Pnotl .RDX
   | .cltd => .Pcltd
@@ -190,18 +203,29 @@ def step (s : State) : Insn → Option State
   | .fldl => do
     let x ← read64 s.stack
     return { s with st0 := .Vfloat (Float.of_bits x) }
-  | .sub8 => some { s with stack := none :: none :: s.stack, carry := none }
+  | .sub8 => some { s with stack := none :: none :: s.stack, comparison := none, carry := none }
   | .add8 =>
     match s.stack with
-    | _ :: _ :: xs => some { s with stack := xs, carry := none }
+    | _ :: _ :: xs => some { s with stack := xs, comparison := none, carry := none }
     | _ => none
   | .loadHighC => do return { s with cx := ← read32 (s.stack.drop 1) }
-  | .adcD => do return { s with dx := I32.add (I32.add s.dx s.cx) (← s.carry), carry := none }
-  | .sbbD => do return { s with dx := I32.sub (I32.sub s.dx s.cx) (← s.carry), carry := none }
-  | .andD => some { s with dx := I32.and s.dx s.cx, carry := none }
-  | .orD => some { s with dx := I32.or s.dx s.cx, carry := none }
-  | .xorD => some { s with dx := I32.xor s.dx s.cx, carry := none }
-  | .negA => some { s with ax := I32.neg s.ax, carry := none }
+  | .adcD => do return { s with dx := I32.add (I32.add s.dx s.cx) (← s.carry), comparison := none, carry := none }
+  | .sbbD => do return { s with dx := I32.sub (I32.sub s.dx s.cx) (← s.carry), comparison := none, carry := none }
+  | .andD => some { s with dx := I32.and s.dx s.cx, comparison := none, carry := none }
+  | .orD => some { s with dx := I32.or s.dx s.cx, comparison := none, carry := none }
+  | .xorD => some { s with dx := I32.xor s.dx s.cx, comparison := none, carry := none }
+  | .cmpl => some { s with carry := none, comparison := some (s.ax, s.cx) }
+  | .setcc c => do
+    let (x, y) ← s.comparison
+    let b ← Asm.eval_testcond c (intFlags x y)
+    return { s with ax := flag b }
+  | .imulD => some { s with dx := I32.mul s.dx s.cx, comparison := none, carry := none }
+  | .imulC => some { s with cx := I32.mul s.cx s.ax, comparison := none, carry := none }
+  | .addD => some { s with dx := I32.add s.dx s.cx, comparison := none, carry := some (I32.add_carry s.dx s.cx I32.zero) }
+  | .mulAC => some { s with ax := I32.mul s.ax s.cx, dx := I32.mulhu s.ax s.cx, comparison := none, carry := none }
+  | .negA => some { s with ax := I32.neg s.ax, comparison := none, carry := some (I32.sub_borrow I32.zero s.ax I32.zero) }
+  | .adcZeroD => do return { s with dx := I32.add s.dx (← s.carry), comparison := none, carry := none }
+  | .negD => some { s with dx := I32.neg s.dx, comparison := none, carry := some (I32.sub_borrow I32.zero s.dx I32.zero) }
   | .notA => some { s with ax := I32.not s.ax }
   | .notD => some { s with dx := I32.not s.dx }
   | .cltd => some { s with dx := I32.shr s.ax (I32.repr 31) }
