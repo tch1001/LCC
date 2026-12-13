@@ -46,6 +46,8 @@ import LCC.Target.CshmgenOps
 import LCC.Target.CshmgenAccess
 import LCC.Target.Cshmgen
 import LCC.Target.CshmgenBackend
+import LCC.Target.SimplLocals
+import LCC.Target.SimplLocalsBackend
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV

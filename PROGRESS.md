@@ -4531,3 +4531,10 @@ Next expand the operation and branch language.
 argument and result moves, including a bit-level execution proof for
 overlapping VFP registers. All checks passed. Frame and builtin expansion,
 printing and simulation of the full post-expansion stage remain.
+
+## 2026-12-14 · Post-parity targets · Local simplification
+
+Target.SimplLocals executes Clight through the selected lowerings. Its
+guarded compiler agrees with Compiler.transf_clight_program. The root
+build and TargetSimplLocals passed. Next specialize SimplExpr.
+See [receipt](docs/progress/PostParity-targets.md).
