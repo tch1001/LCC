@@ -2782,3 +2782,13 @@ standard axioms only. Linked-library test accepted 6 real slices and rejected
 10 damaged variants. The host image extraction, symbol correspondence,
 machine model and caller frame are still boundaries. Next cover SysV
 variadic helpers. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 • Elab lane • Whole-function validation
+
+Built the new Elab bindings, statements, proofs and root and passed
+`tests/ElabProof.lean` (16 successes, 12 rejections, 6 output corruptions).
+`validate_sound` and `checkedElab_sound` prove signed-int main preservation
+for checked outputs, including stamped locals, assignment and early returns.
+All five axiom checks used only the standard three. The standalone checker
+does not cover arbitrary Elab output. Next, connect the actual integer scanner
+and extend the fragment. See [the lane note](docs/progress/PostParity-elab.md).
