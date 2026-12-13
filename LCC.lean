@@ -292,6 +292,7 @@ import LCC.Cparser.CleanupSemantics
 import LCC.X86.TargetPrinter
 import LCC.Backend.PrintAsm
 import LCC.Backend.PrinterViews
+import LCC.X86.PrinterEffects
 import LCC.Debug.Debug
 import LCC.Debug.DebugTypes
 import LCC.Debug.DwarfTypes

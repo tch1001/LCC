@@ -3473,3 +3473,14 @@ Single-atom stringization and identifier pasting now pass proof and test
 checks. 82/84 GCC candidates validate under the explicit
 [fixture conditions](docs/progress/PostParity-preprocess.md). Next address
 bounded nonnegative arithmetic in conditionals.
+
+## 2026-12-14 · Post-parity printer · Local effects and checkpoint
+
+Added `LCC.X86.PrinterEffects` for immediate-move selection, grouped branch
+and setcc effects, comparison flags and representable relative table slots.
+Explicit builds of all changed modules and root passed. All 42 axioms
+receipts are subsets of the standard three. The checked-printer corpus
+reproduces 66/84 strict and 83/84 with low-word layout. Remaining ISO inline,
+DWARF and assembler/byte semantics obligations and the exact next step are
+recorded in `docs/progress/PostParity-printer.md`. The normal compiler path
+is unchanged.

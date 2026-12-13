@@ -1,4 +1,5 @@
 import LCC.Backend.PrinterViews
+import LCC.X86.PrinterEffects
 import LCC.Driver.PipelineTest
 
 namespace LCC.PrintAsmProof.Tests
@@ -337,6 +338,21 @@ private def narrowText := PrintAsm.renderProgram sampleCfg narrow
 #guard checkedRender { sampleCfg with atom_is_iso_inline_definition := fun _ => true }
   (mainProgram [.Pret]) == none
 
+#guard Effects.selectMove 0xffffffff == .movl 0xffffffff
+#guard Effects.selectMove (I64.repr (-2147483648)) == .movq 0x80000000
+#guard Effects.selectMove (I64.repr (-2147483649)) == .movabsq (I64.repr (-2147483649))
+#guard Effects.tableDestination 0x1000 [0x7fffffff, 0xfffffff0] 1 == some 0xff0
+#guard Effects.tableDestination 0x1000 [0x7fffffff, 0xfffffff0] 2 == none
+
+#print axioms Effects.flags_ints
+#print axioms Effects.flags_longs
+#print axioms Effects.flags_floats
+#print axioms Effects.flags_singles
+#print axioms Effects.emitted_move
+#print axioms Effects.emitted_branch
+#print axioms Effects.emitted_set
+#print axioms Effects.branch_labels_distinct
+#print axioms Effects.tableDestination_correct
 #print axioms ELF.decode_function
 #print axioms ELF.decode_object
 #print axioms check_fetch

@@ -159,3 +159,51 @@ reader's syntax. They do not derive machine-level effects or addresses.
 - Added eight `#print axioms` receipts. All are subsets of the standard three.
 - Next verify grouped conditional branches, low-byte set and relative table
   arithmetic locally. Full CPU execution and linking remain separate.
+
+## 2026-12-14 · Local effects of x86-64 printer choices
+
+`LCC.X86.PrinterEffects` adds local semantic results, without changing
+the compiler or checker.
+
+- `Effects.emitted_move` relates the real Pmovq_ri printer action to a
+  movl, movq or movabsq whose extension rule produces exactly the requested
+  64-bit pattern, including the unsigned 32-bit boundary.
+- `Effects.emitted_branch` proves the two emitted condition names perform
+  the same transfer or fall-through at the Asm group boundary as a **defined**
+  Pjcc2 step, given flags in the undefined/zero/one domain. Separate
+  `flags_ints`, `flags_longs`, `flags_floats` and `flags_singles` discharge
+  that domain for the four real comparison functions. `branch_labels_distinct`
+  proves the fresh skip number differs from the destination under the mixed
+  label invariant. If the second condition is undefined the source may get
+  stuck while the machine skips it, so no converse is asserted.
+- `Effects.emitted_set` checks the condition and three register spellings,
+  writes a low byte into arbitrary old physical bits, then zero-extends the
+  byte. The result agrees with the original Psetcc step on a defined test.
+- `Effects.tableDestination_correct` proves signed slot load and base addition
+  recover the indexed target whenever that displacement is representable.
+  Actual relocation, PC addressing, memory reads and linker range checking
+  are not derived.
+
+Final local verification used the worktree's Lean job wrapper on each command.
+
+```
+lake build LCC.X86.ATT LCC.X86.ATTCode LCC.X86.PrinterLabels LCC.X86.PrinterEffects LCC.Backend.PrintAsm LCC.Backend.ReadAsm LCC.Backend.PrintAsmProof LCC.Backend.PrinterViews LCC.Driver.PipelineTest LCC
+lake env lean tests/PrintAsmProof.lean
+lake env lean --run tests/PrintAsmCorpus.lean /home/degen2/lcc/runtime tests/c/*.c
+```
+
+All passed. The final combined build reported 1,897 jobs. The 42 tests of
+axiom dependencies report eight with none, four with propext, three with
+propext and Quot.sound, and 27 with propext, Classical.choice and Quot.sound.
+The corpus rerun after the location proofs gave 66/84 strict and 83/84 with
+view layout as above. The subsequent effects module is proof-only and is not
+imported by the corpus harness.
+
+**Recovery point.** The checker is opt-in. All changes to existing compiler
+modules are proof-only. The remaining rejected corpus file needs a separate
+linkage argument for omitted ISO inline definitions. A next step towards
+execution correctness is a refinement relating this reader's grouped
+instructions to an independent byte decoder, with explicit instruction
+addresses, relocation and literal-pool hypotheses. The present proof does
+not claim general machine-code correctness, assembler equivalence, DWARF
+correctness or parsing of arbitrary GNU assembly.
