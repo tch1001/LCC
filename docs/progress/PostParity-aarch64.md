@@ -415,3 +415,20 @@ a subset of propext, Classical.choice and Quot.sound. Next handle rounded
 shifts and conditions. Omakelong and Ohighlong are rejected by upstream
 Asmgen and here. Earlier passes, expansion, printing and driver support
 remain open.
+
+## 2026-12-14 — Rounded shifts
+
+AsmRounded proves the signed correction and arithmetic shift sequence
+for Oshrximm and Oshrlximm. The proof uses the shared Val.shrx_shr_2 and
+Val.shrxl_shrl_2 theorems under successful evaluation, while its target
+execution handles every immediate including zero. The declared R17
+clobber is accounted for separately from X16 scratch use.
+
+Explicit AsmRounded, AsmLabels, AsmSimulation, LCC.AArch64 and LCC builds
+passed (1937 jobs). tests/AArch64.lean passed including arbitrary inputs
+and counts in the symbolic simulation and negative odd inputs in both
+widths. Printed axioms remain a subset of propext, Classical.choice and
+Quot.sound. Of 127 operations, 123 now occur in the simulations.
+Ocmp, Osel and general branch conditions remain. The other two operations
+are rejected by Asmgen. Earlier passes, expansion, printing and driver
+support remain open.

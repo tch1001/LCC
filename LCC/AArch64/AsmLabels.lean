@@ -3,11 +3,13 @@
   the code generator recursively, including variable-length constants.
 -/
 import LCC.AArch64.AsmParam
+import LCC.AArch64.AsmRounded
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
 
 inductive IntegerOp : Operation → List Mreg → Prop where
+  | rounded (sz : Isize) (n : Int32) (r : Mreg) : IntegerOp (rounded_op sz n) [r]
   | reg {op args} (ok : RegisterOp op args) : IntegerOp op args
   | int (x : Int32) : IntegerOp (.Ointconst x) []
   | long (x : Int64) : IntegerOp (.Olongconst x) []
@@ -137,6 +139,10 @@ theorem IntegerOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
     (tr : transl_op reloc op args dst t = .ok c) (h : TargetLabel lbl t k) :
     TargetLabel lbl c k := by
   cases ok with
+  | rounded sz n r =>
+    have plan := rounded_plan sz n (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv [])
+      (fun _ => .Vundef) tr
+    exact plan.labels h
   | reg ok =>
     let rs : Regset := fun _ => .Vptr .xH 0
     have plan := ok.plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) rs

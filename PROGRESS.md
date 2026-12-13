@@ -4673,3 +4673,10 @@ regression suite matched CompCert byte for byte and at runtime on all 84
 cases. Root, lcc, all C2C proofs and the production proof boundary passed.
 Remaining work begins with earlier-stage loop preservation and internal
 calls. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — post-parity AArch64 rounded shifts
+
+Both simulations cover 32-bit and 64-bit division by powers of two with
+rounding toward zero. Explicit modules, root and tests/AArch64.lean
+passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next cover condition lowering for comparisons, selects and branches.

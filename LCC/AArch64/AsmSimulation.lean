@@ -50,6 +50,19 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
       (∀ r, r ≠ dst → t (preg_of r) = rs (preg_of r)) ∧
       Agree (Mach.Regmap.set dst x (Mach.undef_regs (destroyed_by_op op) ms)) t := by
   cases ok with
+  | rounded sz n a =>
+    have value := rounded_eval sz n agree eval
+    obtain ⟨t, run, next, tsp, same, result, kept⟩ :=
+      (rounded_plan sz n rel ge rs tr).steps abi tm loc
+    refine ⟨t, run, next, tsp, same, kept, ?_⟩
+    intro r
+    by_cases e : r = dst
+    · subst r
+      rw [result, ← value]
+      simp only [Mach.Regmap.set, if_true]
+      exact .lessdef_refl _
+    · rw [kept r e]
+      simpa [Mach.Regmap.set, e] using (agree.undef (destroyed_by_op (rounded_op sz n))) r
   | reg ok =>
     have le := ok.lessdef sym agree sp eval
     obtain ⟨t, run, next, tsp, same, result, kept⟩ :=
