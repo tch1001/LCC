@@ -237,3 +237,16 @@ Before adding the last proof-only buffer module, built lcc (662 jobs) and
 ran `bash tests/run.sh` with CompCert and its runtime from /home/degen2/lcc.
 All 84 assembly outputs were byte-identical, and all 84 exit statuses and
 stdout outputs matched. The regression is for the supported x86-64 target.
+
+## 2026-12-14 — direct dependencies of all C globals
+
+`CleanupTraversal` proves sublist extension and exact membership for every
+syntax collector at every fuel. It connects direct references to both the
+root sweep and the conditional sweep through `initial_cons` and `scan_cons`.
+The identified dependencies of a global use the same budgets as the actual
+pass. Widened helper visibility in Cleanup for use by its proof modules.
+
+Cleanup, CleanupTraversal and LCC (1902 jobs) built. TransformCleanup passed
+and its four additional axiom checks required only propext and Quot.sound.
+This establishes accumulator independence, leaving syntax budget sufficiency
+open. Next prove transitive reachability over these direct dependencies.

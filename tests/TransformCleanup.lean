@@ -1,4 +1,5 @@
 import LCC.Cparser.CleanupBufferProof
+import LCC.Cparser.CleanupTraversal
 import LCC.Driver.FrontendHook
 
 open LCC.C LCC.Cparser
@@ -53,6 +54,10 @@ private def elaborate (src : String) : Option (program × program) := do
   | some (raw, _) => (CSemantics.evalProgram (Cleanup.scalarBuffer raw)).isNone
   | none => false
 
+#print axioms Cleanup.collectGlob_spec
+#print axioms Cleanup.mentioned_iff
+#print axioms Cleanup.scan_cons
+#print axioms Cleanup.initial_cons
 #print axioms Cleanup.bufferFile_erase
 #print axioms Cleanup.funcArray_elab
 #print axioms Cleanup.program_scalarBuffer

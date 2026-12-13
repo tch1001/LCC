@@ -2546,3 +2546,12 @@ survives the real elaboration action. Every changed module and LCC built
 checks. The rebuilt x86-64 compiler matched CompCert on assembly and runtime
 results across all 84 tests. Next address the coverage of Cleanup references.
 See `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 — post-parity transforms, Cleanup direct dependencies
+
+`Cleanup.collectGlob_spec` proves that each global's collector extends the
+accumulator by a fixed set of direct dependencies, for real production
+budgets and all syntax constructors. `mentioned_iff` connects activation to
+all supplied identifiers. Explicit Cleanup and CleanupTraversal builds, LCC
+(1902 jobs), TransformCleanup and axiom checks passed. Next use the result
+to prove the saturation budget always suffices.
