@@ -3407,3 +3407,13 @@ Proved real convertStmt and convertFundef for closed main bodies. Proved
 Csem behavior when the result is the last definition installed as main
 after functions only. Direct tests and root builds passed. Next cover the
 global conversion wrapper. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — pipeline, external process observations
+
+`ToolProof` supplies ordered per-action receipts from `main_correct`,
+including actual child spawn and zero exit for the preprocessor, assembler
+and linker. Piped output and response files have explicit write witnesses.
+Exposed four existing Driveraux helpers for the proofs. Root, executable,
+modules, 29 driver and five core receipts pass. No host semantics implied.
+Next check mixed modes and failed host tools in a focused regression.
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md) records exact scope.

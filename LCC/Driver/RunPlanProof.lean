@@ -120,7 +120,7 @@ theorem runPlan_actions (state : Driver.State) (plan : CompilationPlan)
   rw [planBody_loop] at h
   exact ⟨s, w, t, rfl, rfl, rfl, rfl, loop_ok s plan.actions h⟩
 
-private theorem early_interpret (s : Session) (a : PlanAction) {w status t}
+theorem early_interpret (s : Session) (a : PlanAction) {w status t}
     (h : runAction s a w = .ok (some status) t) :
     ∃ name input, a = .interpret name input := by
   cases a with
@@ -174,6 +174,7 @@ theorem runPlan_compiles (state : Driver.State) (plan : CompilationPlan)
     {w t status} (h : runPlan state plan config defaultFrontEnd argv w = .ok status t) :
     status = 0 ∧ ∃ s : Session,
       s.state = state ∧ s.config = config ∧ s.frontEnd = defaultFrontEnd ∧ s.argv = argv ∧
+      (∃ a b, ActionsRun s plan.actions a status b) ∧
       ∀ name input output, PlanAction.compileC name input output ∈ plan.actions →
         ∃ path dest a b c d, s.artifactPath input a = .ok path b ∧
           s.artifactPath output b = .ok dest c ∧
@@ -181,7 +182,7 @@ theorem runPlan_compiles (state : Driver.State) (plan : CompilationPlan)
   obtain ⟨s, _, _, hs, hc, hf, ha, hrun⟩ :=
     runPlan_actions state plan config defaultFrontEnd argv _ _ _ h
   obtain ⟨hexit, hall⟩ := hrun.complete normal
-  refine ⟨hexit, s, hs, hc, hf, ha, ?_⟩
+  refine ⟨hexit, s, hs, hc, hf, ha, ⟨_, _, hrun⟩, ?_⟩
   intro name input output hmem
   obtain ⟨a, d, hr⟩ := hall _ hmem
   obtain ⟨path, dest, b, c, hi, ho, hfile⟩ := runAction_compileC s name input output hr
@@ -200,6 +201,7 @@ theorem planned_compilation_correct [ExternalCalls] (state : Driver.State)
     {w t status} (h : runPlan state plan config defaultFrontEnd argv w = .ok status t) :
     status = 0 ∧ ∃ s : Session,
       s.state = state ∧ s.config = config ∧ s.frontEnd = defaultFrontEnd ∧ s.argv = argv ∧
+      (∃ a b, ActionsRun s plan.actions a status b) ∧
       ∀ name ∈ Driver.requestedUnits state,
         ∃ input output path dest a b c d text u tr ds asm cwd sources assembly v,
           PlanAction.compileC name input output ∈ plan.actions ∧
@@ -214,8 +216,8 @@ theorem planned_compilation_correct [ExternalCalls] (state : Driver.State)
           Rendered tr.c2cState s.options cwd sources asm assembly ∧
           emitAssembly dest assembly v = .ok () d := by
   obtain ⟨hno, hnames⟩ := Driver.compilation_plan_sources normal planned
-  obtain ⟨hexit, s, hs, hc, hf, ha, hall⟩ := runPlan_compiles state plan config argv hno h
-  refine ⟨hexit, s, hs, hc, hf, ha, ?_⟩
+  obtain ⟨hexit, s, hs, hc, hf, ha, history, hall⟩ := runPlan_compiles state plan config argv hno h
+  refine ⟨hexit, s, hs, hc, hf, ha, history, ?_⟩
   intro name hmem
   rw [← hnames, List.mem_filterMap] at hmem
   obtain ⟨action, haction, hname⟩ := hmem
