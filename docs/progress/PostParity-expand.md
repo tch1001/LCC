@@ -258,3 +258,29 @@ The shared wrapper built `LCC.X86.AsmexpandProof.Behavior` and `LCC`.
 within the standard three. Next steps for unrestricted expansion include
 an invariant through memory-writing bodies, runtime interactions, variadic
 frames, remaining opcodes and unbounded non-periodic divergence.
+
+## 2026-12-14 — Local spill and reload simulation
+
+`FrameMatch.local_store` proves the mapped local slot is writable in both
+frames, both subsequent typed loads produce the specified load results
+and all saved links and return addresses are preserved. It allows different
+stored values and all memory chunks. The proof derives target alignment
+and non-overlap from the layout, a properly aligned slot off the saved
+words, and writable, aligned, non-wrapping stack space.
+
+`Spill.simulation` proves actual instruction execution for 32- and 64-bit
+integer and floating-point spill/reload pairs and the two Many64 register
+save forms. Equal initial operands give equal reloads. The destination
+can alias the source but must differ from RSP. The resulting frame relation
+is suitable for `leave_simulation`. The proof covers an immediate reload,
+not arbitrary accesses to previously stored values, interleaved writes,
+or a general correspondence between pointers into different frames.
+
+The shared wrapper built all fourteen expansion modules and root.
+`lake env lean tests/AsmexpandProof.lean` passed all six forms for a
+padded frame. An unaligned slot and a slot overwriting the source return
+address both failed the expected-result test. All 48 axiom reports
+fit within `propext`, `Classical.choice`, and `Quot.sound`.
+Next steps would be a memory injection across active frames and general
+load/store preservation under that injection. The two optional validators
+remain separate from the default compiler path.

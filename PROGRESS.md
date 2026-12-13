@@ -4015,3 +4015,12 @@ Asm instruction lists using the IA32 decoder. Explicit and root builds
 passed (1,909 jobs), with 40 guards and 14 standard axiom reports across
 the code and closed main tests. See the
 [receipt](docs/progress/PostParity-x86.md). Next, decode Win64 Asm lists.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 10
+- `Spill.lean` proves preservation of the frame relation by paired local
+  stores for all memory chunks. Six integer, floating-point and register
+  save forms now have local spill/reload simulations.
+- Explicit builds for all fourteen modules, root, regression tests and
+  48 axiom checks passed. Details in `docs/progress/PostParity-expand.md`.
+- The results cover aligned slots avoiding the link and return address.
+  General bodies and cross-frame pointer translation are still open.

@@ -2,6 +2,7 @@ import LCC.X86.AsmexpandProof
 import LCC.X86.AsmexpandProof.ConstantMain
 import LCC.X86.AsmexpandProof.Cycle
 import LCC.X86.AsmexpandProof.Behavior
+import LCC.X86.AsmexpandProof.Spill
 import LCC.Driver.PipelineTest
 
 /-! Executable regressions. Only the theorems printed below are proof claims. -/
@@ -87,6 +88,22 @@ def resultIs (body : Asm.code) (n : Int32) : Bool :=
   | .ok tp => check 20 p tp && (start tp >>= targetRun tp 20) == some n
   | .error _ => false
 
+-- A 24-byte frame has padding above this local slot at target entry.
+def spillPair (s : Spill) (setup : Instruction) (finish : Asm.code) (off : Ptrofs := 8) :=
+  resultIs ([setup, s.store off, s.load off] ++ finish) 42
+
+#guard spillPair (.dword .RCX .RAX) (.Pmovl_ri .RCX 42) []
+#guard spillPair (.qword .RAX .RAX) (.Pmovq_ri .RAX 42) [.Pmovls_rr .RAX]
+#guard spillPair (.saveInt .RCX .RAX) (.Pmovl_ri .RCX 42) []
+#guard spillPair (.single .XMM1 .XMM0) (.Pmovss_fi .XMM1 (Float32'.of_int 42))
+  [.Pcvttss2si_rf .RAX .XMM0]
+#guard spillPair (.double .XMM1 .XMM0) (.Pmovsd_fi .XMM1 (Float.of_int 42))
+  [.Pcvttsd2si_rf .RAX .XMM0]
+#guard spillPair (.saveFloat .XMM1 .XMM0) (.Pmovsd_fi .XMM1 (Float.of_int 42))
+  [.Pcvttsd2si_rf .RAX .XMM0]
+#guard !(spillPair (.dword .RCX .RAX) (.Pmovl_ri .RCX 42) [] 9)
+#guard !(spillPair (.qword .RAX .RAX) (.Pmovq_ri .RAX 42) [.Pmovls_rr .RAX] 16)
+
 #guard resultIs [.Pmovl_ri .RAX 0x1234, Swap.word.pseudo .RAX .RAX] 0x3412
 #guard resultIs [.Pmovl_ri .RCX 0x12345678, Swap.dword.pseudo .RCX .RAX] 0x78563412
 #guard resultIs [.Pmovl_ri .RAX 0x12345678, Swap.dwordAlias.pseudo .RAX .RAX] 0x78563412
@@ -170,6 +187,9 @@ def validatesCycle (body : Asm.code) (period : Nat) : Bool :=
 #guard !(validatesCycle [] 0)
 #guard !(validatesCycle [.Pmovl_mr (Asmexpand.linear_addr .RSP 8) .RAX] 2)
 
+#print axioms FrameMatch.local_store
+#print axioms Spill.translate_pair
+#print axioms Spill.simulation
 #print axioms deterministic
 #print axioms determinate
 #print axioms targetRun_sound
