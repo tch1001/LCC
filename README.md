@@ -51,6 +51,8 @@ for some step budget is equivalent to the given terminating behavior.
 `execute_compiled` carries a successful `executeStandard` result through a
 successful `compileFor` to the same trace and return code in pre-expansion
 Asm. This backend remains restricted to x86-64 Linux.
+`LCC.Target.Cminorgen` also lowers Csharpminor with a target-width stack
+check. The full lowering simulation is established at the deployed target.
 
 ## Status (2026-12-05)
 

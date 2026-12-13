@@ -399,3 +399,31 @@ passed with 13 axiom checks (only standard axioms). All 39 targets rejected
 missing or extra events and altered chunk, address, result, type or symbol.
 The tests accept both orders of two different reads, with the corresponding
 signed results. Next check target-width stack offsets in Csharpminor lowering.
+
+## 2026-12-14 · Csharpminor to Cminor
+
+LCC.Target.Cminorgen uses the actual Cminorgen.compilenv layout, sort,
+switch and statement lowering. Its only changed bound is the pointer-width
+stack limit. Successful function lowering requires the target limit and the
+original lowering result. All offsets in the generated environment are
+within the frame, even if declarations repeat. local_offset proves their
+exact narrowing and eval_local recovers the right stack pointer and offset
+from the lowered expression. local_access establishes full permissions for
+each in-bounds aligned chunk of a local in the allocated frame when variable
+names are distinct. locals_separated uses the existing layout proof.
+
+translProgram_built is definitionally the original translation.
+translProgram_correct recovers the source-to-target simulation at this
+specialization. Target.CminorgenBackend.compileFor_simulation composes it
+with the deployed backend. execute_compiled carries a successful execution
+of the lowered program to Asm. For foreign targets, execute_sound concerns
+the lowered Cminor behavior. A full foreign Csharpminor simulation remains
+open.
+
+Explicit builds of LCC.Target.Cminorgen, LCC.Target.CminorgenBackend and
+LCC (1,915 jobs) passed. tests/TargetCminorgen.lean checked eleven proofs
+with only standard axioms and all-target stack-limit boundaries, including
+exact maxima and one-byte overflows. The test passes an address through a
+stack slot, writes and indirectly reloads 42 in all configurations, and
+only permits compilation on the deployed target. Next address pointer
+casts and arithmetic at the Clight boundary.

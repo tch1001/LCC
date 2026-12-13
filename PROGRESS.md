@@ -2582,3 +2582,12 @@ only standard actions. Successful replay is sound for any fallback relation
 and replay_compiled transfers the trace to Asm. Replay and backend tests and
 root passed. Next check target stack offsets in Csharpminor lowering.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Csharpminor stack lowering
+
+Target.Cminorgen checks stack limits at the selected width, proves exact
+local address evaluation and aligned subaccess permissions, and executes
+the lowered program. Target.CminorgenBackend proves the deployed simulation
+from Csharpminor through Asm. Root and TargetCminorgen passed. Next move
+target-specific pointer casts and arithmetic up to the Clight boundary.
+See [the target receipt](docs/progress/PostParity-targets.md).
