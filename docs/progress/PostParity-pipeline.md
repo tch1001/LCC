@@ -167,3 +167,21 @@
 * Next exercise mixed instrumentation modes and failed tool invocations.
   Other worktrees may also update the CLI. The integration lane owns the
   corresponding adjustment of the entrypoint theorem.
+
+## 2026-12-14 — native regression matrix
+
+`python3 tests/pipeline-modes.py` uses an isolated configuration and tool
+wrappers around the real GCC preprocessor, assembler and linker. At both
+`-O0` and `-O3 -g`, every combination of `-timings`, pass profiling and
+`-dalloctrace` produces byte-identical text for all 13 typed dumps and the
+same assembly after removing the command-line banner. The source includes
+a reserved-register pragma. Forcing exit status 27 independently at each of
+the three external tools produced compiler status 2 and no later tool call.
+A long preprocessor argument list exercised the GNU response file and the
+resulting linked executable ran successfully. These are native regressions.
+The Lean proofs remain general and do not depend on their results.
+
+Next verify the GNU response codec against this driver's lexer. The port and
+CompCert both quote an empty argument as an empty string and leave form
+feed unescaped, so any general claim of lossless decoding must account for
+these two cases.

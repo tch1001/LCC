@@ -2518,3 +2518,12 @@ Exposed four existing Driveraux helpers for the proofs. Root, executable,
 modules, 29 driver and five core receipts pass. No host semantics implied.
 Next check mixed modes and failed host tools in a focused regression.
 [PostParity-pipeline](docs/progress/PostParity-pipeline.md) records exact scope.
+
+## 2026-12-14 — pipeline, native mode matrix and failed actions
+
+`python3 tests/pipeline-modes.py` passed on the rebuilt executable for 16
+instrumentation combinations across two optimization/debug configurations,
+three injected tool failures and a long GNU response-file compile/link/run.
+See [PostParity-pipeline](docs/progress/PostParity-pipeline.md). Next establish
+the GNU response-file round trip and document the upstream boundary for
+empty arguments and form feed.
