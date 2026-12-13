@@ -253,3 +253,22 @@ regressions including forward symbol references, mixed pointer/word
 initializers, target byte order, readonly globals, malformed offsets and
 invalid main. Next implement checked external memory operations and prove
 their specialization at the built target.
+
+## 2026-12-14 · External memory operations
+
+LCC.Target.ExternalMemory.malloc accepts only target-sized integer arguments,
+records that size in the pointer-width header and returns a zero-offset
+pointer. malloc_exists, malloc_spec and malloc_release establish successful
+allocation, exact stored size, permission coverage, and immediate release
+with no permissions remaining. All results concern the CompCert abstract
+allocator. copy implements size, alignment, disjointness and offset checks.
+copy_contents relates destination bytes to the original source bytes.
+
+malloc_built, release_built and copy_built give equivalences with the
+existing ExtcallMallocSem, ExtcallFreeSem and ExtcallMemcpySem rules on
+their corresponding argument lists, results and E0. The external dispatcher
+and whole-program handler remain the next step. Explicit builds of
+LCC.Target.ExternalMemory and LCC (1,905 jobs) passed. The seven axiom checks
+in tests/TargetExternalMemory.lean use only the three standard axioms.
+All 39 configurations passed header, overlap, alignment, null release,
+invalid argument, zero allocation, successful copy and double-free tests.

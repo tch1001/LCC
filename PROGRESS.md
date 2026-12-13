@@ -2520,3 +2520,12 @@ proves equality with LCC.Cminor.semantics and execute_sound gives a
 termination witness across targets. Root and TargetCminorProgram regressions
 passed. Next provide checked external memory operations.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · External memory operations
+
+Target.ExternalMemory implements malloc, free and memcpy with target-width
+headers and arguments. Proofs cover successful allocation, immediate
+deallocation, permission loss and byte-copy agreement across targets, plus
+the deployed external-call rules. Root and TargetExternalMemory passed.
+Next connect a checked external-call dispatcher to program execution.
+See [the target receipt](docs/progress/PostParity-targets.md).

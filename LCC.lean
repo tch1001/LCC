@@ -30,6 +30,7 @@ import LCC.Target.CminorRun
 import LCC.Target.CminorStep
 import LCC.Target.Globalenvs
 import LCC.Target.CminorProgram
+import LCC.Target.ExternalMemory
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.Lib.Integers
