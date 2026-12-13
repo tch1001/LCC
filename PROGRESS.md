@@ -3669,3 +3669,23 @@ generated MOVQ/MOVSD stores establish the verified body layout and the
 return gives the original PC and Cminor value. Root 1,906 jobs, native
 comparison, COFF assembly and axiom checks passed. See the
 [receipt](docs/progress/PostParity-x86.md). Next, split multiplication.
+
+## 2026-12-14 — post-parity/helpers, variadic byte validation
+
+`Vararg.checked_first_fetch` runs decoded save and retrieval helpers around
+the real va_start fragment. The validator checks effective addresses,
+transfer widths, both branches, MOVAPS registers and the backward
+composite jump. Linked test accepted 16 slices and rejected 20 damaged
+ones. Explicit module and root builds (1,898 jobs) and twelve axiom checks
+passed. Next connect C2C declarations and expose the precise external
+semantics boundary. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, declarations and variadic return
+
+`X86.add_helpers` proves C2C emits all seven runtime declarations.
+`Vararg.call_correct` proves return and register refinement, and
+`Vararg.step_iff` isolates precisely what the supplied external semantics
+must establish. Explicit module and root builds (1,900 jobs), both Lean
+regressions with 21 axiom checks, and the linked regression passed. Next
+check the prologue call to saveregs. See
+[the helpers log](docs/progress/PostParity-helpers.md).
