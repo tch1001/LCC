@@ -2,7 +2,7 @@
   Integration test. Invoke the real driver command on a fixed fixture
   with and without -P. No source or candidate is executed.
 -/
-import LCC.Driver.PreprocessProof
+import LCC.Driver.PreprocessComplete
 import LCC.Driver.Frontend
 
 open LCC
@@ -11,6 +11,10 @@ open LCC.Cparser.Preprocess
 #print axioms validate_sound
 #print axioms Driver.Preprocess.validatedRun_sound
 #print axioms Driver.Preprocess.validatedRun_checked
+#print axioms validated_iff
+#print axioms validate_iff_of_run
+#print axioms Driver.Preprocess.checkedRun_complete
+#print axioms Driver.Preprocess.validatedRun_complete
 
 private def source : String := "#define N 42\nint n = N;\n"
 

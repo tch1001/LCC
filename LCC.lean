@@ -241,7 +241,7 @@ import LCC.MenhirLib.Main
 import LCC.Cparser.Cabs
 import LCC.Cparser.Parser
 import LCC.Cparser.Pretoken
-import LCC.Cparser.Preprocess.Unique
+import LCC.Cparser.Preprocess.Complete
 import LCC.Cparser.Lexer
 import LCC.Cparser.LexerProof
 import LCC.Cparser.Preparser
@@ -308,7 +308,7 @@ import LCC.Export.ExportClight
 import LCC.Export.Clightnorm
 import LCC.Export.ExportDriver
 import LCC.Driver.FrontendHook
-import LCC.Driver.PreprocessProof
+import LCC.Driver.PreprocessComplete
 import LCC.Driver.Pipeline
 import LCC.Driver.PipelineProof
 import LCC.Driver.PipelineIOProof

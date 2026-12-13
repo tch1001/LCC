@@ -129,3 +129,75 @@ budget. `lake build LCC.Cparser.Preprocess.Unique`, the main preprocessing
 regressions and `lake build LCC` (1904 jobs) passed with only standard
 axioms in the new exported results. No open failure. Next prove completeness
 for the restricted semantics at a sufficiently large budget.
+
+## 2026-12-14 • Completeness for restricted semantics
+
+`Translates.complete` proves every declarative translation executes at all
+sufficiently large budgets. `translates_iff` characterizes those translations
+exactly by existence of a successful budget. The lexical proof shows every
+accepted token consumes at least one character and the fixed input-length
+bound suffices. The expansion, conditional and include proofs establish
+finite thresholds by induction on their derivations. These results concern
+the documented subset, including the round-trip spelling requirement. They
+do not establish a universal budget or resource bound for all C sources.
+
+`lake build` on `LCC.Cparser.Preprocess.ScanComplete`, `MacroComplete` and
+`Complete`, plus `lake env lean tests/Preprocess.lean` and `lake build LCC`
+(1907 jobs), passed. Both new principal results use only the standard three
+axioms. No open failure. Next extend this completeness result to external
+candidate checking.
+
+## 2026-12-14 • Exact validator acceptance and frontend reproduction
+
+`validated_iff` characterizes the external checker for sufficient budgets.
+For any given successful direct run, `validate_iff_of_run` gives an exact
+acceptance criterion at the same budget using source-derived spellings and
+the raw candidate grammar. The frontend `checkedRun_complete` and
+`validatedRun_complete` results reproduce the entire given FrontendHook
+result for sufficiently large budgets. These are composition statements,
+independent of the semantic correctness of the frontend itself.
+
+Explicit builds of `LCC.Cparser.Preprocess.ValidateComplete` and
+`LCC.Driver.PreprocessComplete`, the GCC fixture/mutations and
+`lake build LCC` (1909 jobs) passed. All four new audited theorems have
+only the three standard axioms. Next expose the checked interface for
+local source files, with explicit headers and an optional supplied candidate.
+
+## 2026-12-14 • Local command
+
+`lake env lean --run tools/check-preprocess.lean --help` describes the
+opt-in command. It uses only explicitly supplied files. It supports
+`--quote NAME PATH`, `--angle NAME PATH`, unsigned decimal `-D` values,
+`-U`, a fuel override and an optional `--candidate FILE.i`. Success emits
+the canonical text, never the candidate. Rejection exits with status 2
+and leaves stdout empty. Argument parsing, files and IO are unverified.
+The standard compiler driver is unchanged.
+
+`lake env lean tools/check-preprocess.lean`, `bash tests/preprocess-checked.sh`
+and `lake build LCC` (1909 jobs) passed. The script checks both output modes
+against a fixture, explicit angle names, macro options and rejection of
+wrong output, invalid definitions, exhausted budgets and missing headers.
+No open build failure. Next review the lexical and conditional boundaries
+against more real C examples and record any new exclusions.
+
+## 2026-12-14 • Defined-test chains, aliases and corpus differential
+
+Added homogeneous `&&` or `||` chains of optional-negation defined-tests,
+with semantics in terms of universal or existential quantification. Mixed
+operators and general arithmetic expressions remain outside the grammar.
+Environment and CLI definitions now also admit a single identifier as the
+replacement. These suffice for the ABI type macro in CompCert's stddef.h.
+All soundness, determinism and completeness results still build.
+
+`CCOMP_INCLUDE=/home/degen2/lcc/runtime/include lake env lean --run tests/PreprocessCorpus.lean`
+ran unedited `tests/c` files with `-std=c11 -nostdinc`, actual CompCert
+stdarg.h and stddef.h, test-only stdio.h and stdlib.h declarations, and
+explicit macro inputs. 80/84 source texts accepted, with all 80 externally
+produced GCC candidates validated. Both paths correctly rejected
+48 (a non-ASCII comment), 65/83 (pasting, stringizing and variadics) and
+84 (stringizing and general conditional expressions). This test checks
+preprocessing only, with fixture headers and no glibc or runtime claim.
+Changed modules, CLI, main preprocessing, frontend, GCC mutation tests
+and `lake build LCC` (1909 jobs) passed. The audited theorems still use
+only the three standard axioms. Next isolate Unicode comment contents from
+the ASCII preprocessing-token grammar.

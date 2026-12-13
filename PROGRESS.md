@@ -3140,3 +3140,30 @@ file IO. `LCC.Driver.EntryProof` is an explicit build target because a root
 import would re-export `main`. Module, root and three new entry receipts pass.
 Next characterize successful preprocessor, assembler and linker process
 observations. See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 • Post-parity preprocessing, completeness
+
+`Translates.complete` and `translates_iff` prove completeness of the
+restricted checked path with sufficient fuel. New proofs, regression tests
+and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
+record coverage. Next extend the result to validation of candidates.
+
+## 2026-12-14 • Post-parity preprocessing, exact validation
+
+The restricted candidate checker and frontend adapters have proved
+sufficient-budget completeness. GCC tests, proof audit and root build pass.
+[Lane notes](docs/progress/PostParity-preprocess.md) describe scope. Next
+expose a local command for checked source and candidate processing.
+
+## 2026-12-14 • Post-parity preprocessing, local command
+
+The standalone checked command and its direct, GCC and rejection fixtures
+pass, as does the root build. [Lane notes](docs/progress/PostParity-preprocess.md)
+document explicit input handling. Next exercise more real C examples.
+
+## 2026-12-14 • Post-parity preprocessing, corpus check
+
+The expanded defined-test and alias grammar validates 80 of 84 C corpus
+GCC outputs with an explicit test header environment. Four expected
+rejections, no mismatches. [Lane notes](docs/progress/PostParity-preprocess.md)
+record command and limits. Next isolate non-ASCII comment content.

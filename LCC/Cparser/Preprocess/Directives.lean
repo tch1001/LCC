@@ -50,26 +50,42 @@ def header (ts : Tokens) : Option String := do
   guard (!name.contains "//")
   return name
 
-inductive Test where
-  | defined (name : String)
-  | expression (ts : Tokens)
-  deriving Repr, DecidableEq
+/-- A defined-test with optional logical negation. -/
+abbrev NameTest := Bool × String
 
-/-- A single optional logical negation may precede a defined-test or a
-    macro-expanded scalar. -/
-abbrev Condition := Bool × Test
-
-def condition (ts : Tokens) : Option Condition := do
+def nameTest (ts : Tokens) : Option NameTest := do
   let (neg, body) := match ts with
     | "!" :: rest => (true, rest)
     | _ => (false, ts)
   match body with
   | ["defined", name] | ["defined", "(", name, ")"] =>
     guard (macroName name)
-    return (neg, .defined name)
-  | _ =>
-    guard (!body.isEmpty && !body.contains "defined")
-    return (neg, .expression body)
+    return (neg, name)
+  | _ => none
+
+inductive Test where
+  | defined (name : String)
+  | allDefined (terms : List NameTest)
+  | anyDefined (terms : List NameTest)
+  | expression (ts : Tokens)
+  deriving Repr, DecidableEq
+
+/-- Logical negation of a scalar or an individual defined-test. -/
+abbrev Condition := Bool × Test
+
+/-- Allow conjunctions or disjunctions of defined-tests. Mixed operators
+    and general expressions are outside this grammar. -/
+def condition (ts : Tokens) : Option Condition := do
+  if ts.contains "&&" then
+    return (false, .allDefined (← (ts.splitOn "&&").mapM nameTest))
+  if ts.contains "||" then
+    return (false, .anyDefined (← (ts.splitOn "||").mapM nameTest))
+  if let some (neg, name) := nameTest ts then return (neg, .defined name)
+  let (neg, body) := match ts with
+    | "!" :: rest => (true, rest)
+    | _ => (false, ts)
+  guard (!body.isEmpty && !body.contains "defined")
+  return (neg, .expression body)
 
 inductive Directive where
   | text (ts : Tokens)
@@ -119,8 +135,13 @@ def truth : Tokens → Option Bool
       else none
   | _ => none
 
+def holds (defs : Macros) (test : NameTest) : Bool :=
+  test.1 != (defs.lookup test.2).isSome
+
 def evalTest (fuel : Nat) (defs : Macros) : Test → Option Bool
   | .defined name => some (defs.lookup name).isSome
+  | .allDefined terms => some (terms.all (holds defs))
+  | .anyDefined terms => some (terms.any (holds defs))
   | .expression ts => (expand defs [] fuel ts).bind truth
 
 def evaluate (fuel : Nat) (defs : Macros) (test : Condition) : Option Bool :=
