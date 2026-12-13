@@ -72,10 +72,11 @@ An optional [x86-64 expansion validator](docs/progress/PostParity-expand.md)
 proves backward simulation for accepted closed, silently terminating runs
 of `Asmexpand.expand_program` with a balanced stack. A second checker
 certifies silent divergence through a finite prefix and a repeating
-register-only loop. The CLI still uses the unchecked expander. All expanded
-steps preserve the stack block and its exact permissions. Separate proofs
-establish the generated frame layout and local effects of ordinary SysV
-frame entry and return under explicit
+register-only loop. Either check proves that pre-expansion and expanded
+programs have the same unique behavior. The CLI still uses the unchecked
+expander. All expanded steps preserve the stack block and its exact
+permissions. Separate proofs establish the generated frame layout and
+local effects of ordinary SysV frame entry and return under explicit
 stack-space and saved-address conditions. Label relocation is proved for
 a non-variadic subset. The validator also models pure byte-swap and
 square-root builtins, nonvolatile memory accesses and inline memcpy.

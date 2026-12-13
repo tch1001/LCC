@@ -2521,3 +2521,13 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   strengthened 20-program check passed. See
   `docs/progress/PostParity-expand.md`. Next derive explicit whole-program
   behavior theorems for the two checkers.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 9
+- `Behavior.lean` proves exact equality of all `ProgramBehaves` outcomes
+  for both checkers, including uniqueness on the full source Asm semantics.
+  Proved expanded determinacy, fuel monotonicity and target-run completeness.
+- Module and root built. Regressions passed with 45 axiom reports within
+  the standard three. See `docs/progress/PostParity-expand.md`.
+- Remaining work includes unsupported or observable operations, arbitrary
+  divergence and full stack correspondence. A next step would be proving
+  frame preservation through memory-writing bodies.
