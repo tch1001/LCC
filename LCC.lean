@@ -16,7 +16,8 @@ import LCC.Lib.Postorder
 import LCC.Lib.Parmov
 import LCC.Common.Errors
 import LCC.Common.Subtyping
-import LCC.ARM.Stacklayout
+import LCC.ARM.Asmgen
+import LCC.ARM.ImmediateProof
 import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST

@@ -2456,3 +2456,10 @@ calling conventions. The driver and compiler theorem remain x86-64 only.
 typing and placement, tail-call and frame bounds proofs, and the tests. Builds
 and tests pass. Numerical frame bounds still need a memory model. Next port
 Mach-to-Asm including both immediate encodings.
+
+## 2026-12-14 · ARM32 Mach to pre-expansion assembly
+
+[PostParity-arm](docs/progress/PostParity-arm.md) describes ARM and Thumb2
+Mach program translation, structural proofs, immediate decomposition proofs,
+and tests. Root and explicit builds pass. Execution and simulation are pending,
+starting with ARM-specific values and instruction semantics.
