@@ -3400,3 +3400,10 @@ a constructive symbolic-address split. Explicit module builds, root and
 translated execution tests passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next lift straight-line execution proofs to the assembly step relation.
 Mach simulation, expansion and driver support remain open.
+
+## 2026-12-14 — Post-parity C2C, direct statement and function proof
+
+Proved real convertStmt and convertFundef for closed main bodies. Proved
+Csem behavior when the result is the last definition installed as main
+after functions only. Direct tests and root builds passed. Next cover the
+global conversion wrapper. See docs/progress/PostParity-c2c.md.

@@ -131,3 +131,25 @@ Built C2C, C2CDirect and LCC together (1896 jobs). The new direct proof
 test and the 25 frontend guards pass. Four new probes show only the
 expected axioms. This does not yet prove direct statement, function or
 program conversion. Next lift the direct proof through convertStmt.
+
+## 2026-12-14 — Direct statement and function conversion
+
+`C2CDirectStmt.lean` proves the complete `convertStmt` action for closed
+skip, pure-expression discard, return, sequence and conditional bodies.
+The final source location accounts for the reverse traversal of branches.
+The proof relates partial statement observations for every initial source
+store and machine memory. `StmtCorrect.convertMain` proves successful
+`convertFundef` for `int main(void)` with this body and no locals, for
+arbitrary flags, debug callback implementation, atom table and diagnostics.
+It establishes the exact converted function and atom, unchanged diagnostics,
+and preservation of flags and string caches. `convertFundef_correct` proves
+that when this definition is installed last as main after any prefix of
+functions, the target's only behavior is the source's silent successful
+return. This includes constructing the initial memory using
+`Genv.init_mem_exists`. The conclusion has no validator premise.
+
+Built C2CDirect, C2CDirectStmt and LCC (1897 jobs). Both direct-proof test
+files pass with nine probes reporting the three usual axioms. Local writes,
+switches and unrestricted front-end environments remain in the separate
+validation route. Next discharge the definition-installation premise for
+the program converter.
