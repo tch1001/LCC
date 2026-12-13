@@ -49,3 +49,28 @@
   and `lake env lean tests/PipelineProof.lean` pass, all eight receipts at
   exactly the same three standard axioms. Next prove full profiled trace
   agreement and specialize to all real driver modes.
+
+## 2026-12-14 — complete compiler profiling and mode selection
+
+* `CompilerProfile.transf_c_program_result` relates every timed pass to
+  `CompilerTrace.transf_c_program`. This preserves the ordered program
+  payloads and failure prefixes, including the exact contextualized
+  allocation errors. Its sole callback agreement requirement applies to
+  arbitrary caller-supplied allocator overrides.
+* The actual dispatch is now named `Pipeline.compileTranslation` and called
+  by `compileCFile`. `Pipeline.compileTranslation_result` proves equality of
+  every normal return with the ordinary traced compiler, discharging both
+  profiling callbacks via the allocation proofs. No agreement premise
+  remains. This covers all combinations of the two profiling controls,
+  allocation tracing and compiler flags. `compileTranslation_correct`
+  establishes the same pre-expansion simulation. `writeRun_preserves`
+  covers the compiler result even on a returned dump failure.
+* Explicit module builds of `LCC.Driver.CompilerProfile`, `LCC.Driver.Pipeline`,
+  `LCC.Driver.PipelineIOProof`, `LCC` and `lcc` pass. All 13 checks in
+  `tests/PipelineProof.lean` depend on the three standard axioms.
+  `bash tests/timings-smoke.sh` and `bash tests/allocation-smoke.sh`
+  pass on the rebuilt executable, including a reserved-register program.
+* Next derive a direct theorem on normal `compileCFile` execution, recovering
+  both the external read and final assembly emission. IO exceptions, timing
+  measurements themselves, files on disk and execution of machine code are
+  independent of the current result.

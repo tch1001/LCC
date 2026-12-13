@@ -2464,3 +2464,14 @@ instrumentation failures. No compiler computation changed. Both allocator
 modules, `LCC.Driver.IOProof`, root and eight kernel receipts pass. Next
 connect all timed compiler passes, validation and the actual driver dispatch.
 See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 — pipeline, compiler pass timings and real mode selection
+
+Profile erasure now covers all compiler passes, the checked allocation
+traversal, full typed dumps and compiler errors. `compileTranslation_result`
+and `compileTranslation_correct` discharge both allocator callbacks for
+the actual driver. Extracted the existing IO dispatch and preprocessed
+reader into named functions without changing the flags or pass order.
+Root, executable, three modules, all 13 kernel checks, allocation and timings
+smoke tests pass. Next establish input-read to assembly-emission provenance
+for `compileCFile` in [PostParity-pipeline](docs/progress/PostParity-pipeline.md).

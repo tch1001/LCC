@@ -68,8 +68,9 @@ oracle implementations (register allocation is validated by the verified
 checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
-**Driver verification** (2026-12-14). The pure traced driver now inherits
-the core simulation for its concrete options and oracles. Successful frontend
+**Driver verification** (2026-12-14). The normal, profiled and allocation-traced
+paths now inherit the core simulation for their concrete options and oracles.
+Normal IO returns also agree on the full typed trace and compiler errors. Successful frontend
 runs and assembly emission expose the actual intermediate handoffs.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
