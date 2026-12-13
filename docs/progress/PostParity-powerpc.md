@@ -345,3 +345,38 @@ memory reference calculations. Native Unicorn rldimi remains unsupported
 here. Next add guarded program-level dispatch. General RTL/Mach lowering,
 non-leaf control flow, a production PPC frontend and the complete ISA
 and executable toolchain are still open.
+
+## 2026-12-14 — Packed text and whole-program entry
+
+`Text.compile` emits a contiguous big-endian instruction section and an
+identifier-to-offset table for Cminor programs consisting of supported
+internal leaves and unused external declarations. It rejects data, duplicate
+identifiers, unsupported definitions and sections exceeding 2^32 bytes.
+`Text.lookup_iff` and `Text.complete` prove exact recovery of the
+individually compiled images resolved by Cminor Genv. Every symbol has a
+positive, aligned and in-bounds extent, pairwise disjoint by
+`Text.symbol_disjoint`. `Text.invoke_correct` projects calls back to
+target Cminor steps with caller memory agreement.
+
+`Main.compileText_execute` proves agreement of a packed main with the
+selected target interpreter. `Compiler.compileText_correct` combines the
+guarded typed Csyntax frontend, interpreter and packed main invocation.
+The main identifier is preserved through all four lowering passes.
+Source behavior uses CompCert's behavior improvement relation under the
+same frontend parameters as before. This text section and lookup table
+are not ELF or an OS entry stub. The generated bodies need no relocations.
+
+Explicit builds of Compilerproof, Text, Textproof, Textlayout, PackedMain,
+all PowerPC and imported Target modules, FrontendHook and LCC passed
+(1942 jobs). All new axiom reports contain only standard Lean axioms.
+`bash tests/powerpc.sh --qemu` passed, including a mixed seven-function
+section per CPU. Each emulator calls the real bytes at the computed
+symbol offsets. Cases include stores and subsequent memory checks, loads,
+floating arithmetic, integer and long arithmetic, conditional selection
+and a main at nonzero offset. The total is 753 QEMU executions and 714
+Unicorn executions, plus the separate 272-byte text/LLVM comparison.
+All nine configurations passed the mixed-section interpreter checks.
+The baseline CLI and x86 deployment scope remain unchanged. Open work
+includes general function bodies, ABI frames at machine level, calls and
+branches, full RTL/Mach translation, target Csyntax semantics and the
+production assembler and driver.

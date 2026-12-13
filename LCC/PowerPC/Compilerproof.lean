@@ -10,7 +10,7 @@ namespace LCC.PowerPC.Compiler
 
 open Smallstep Asm
 
-private theorem success_eq {α : Type} {x : Res α} {a : α} (h : success x = some a) :
+theorem success_eq {α : Type} {x : Res α} {a : α} (h : success x = some a) :
     x = .ok a := by
   cases x <;> simp [success] at * <;> assumption
 

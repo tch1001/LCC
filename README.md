@@ -185,8 +185,9 @@ configurations, plus a separate guarded compiler from typed Csyntax integer
 mains to PowerPC instruction bytes. Its result theorem uses local instruction
 semantics. Cminor leaves also support paired long arithmetic, binary
 floating-point arithmetic, byte/halfword/word loads and stores, and
-e5500 conditional selection.
-Source-to-binary verification remains incomplete.
+e5500 conditional selection. Multiple supported leaves can share a
+verified text section with an offset table. Source-to-binary verification
+remains incomplete.
 CompCert’s licence applies and public distribution remains unauthorized.
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit

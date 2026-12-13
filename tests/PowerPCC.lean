@@ -3,7 +3,7 @@
   elaborator have a fixed host layout. Only the path from the typed Csyntax
   term to PPC bytes is covered by PowerPC.Compiler.compile_correct.
 -/
-import LCC.PowerPC.MainTargetproof
+import LCC.PowerPC.PackedMain
 import LCC.PowerPC.Longproof
 import LCC.PowerPC.Select
 import LCC.Driver.FrontendHook
@@ -15,10 +15,15 @@ def cFixture (t : Target) (source : String) : Option (List Byte) := do
   letI : SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident tr.c2cState.atoms⟩
   do
     let image ← Compiler.compile t tr.csyntax
-    let q ← Compiler.lower tr.csyntax
-    let (n, _) ← Target.Cminor.execute t q 32
-    let rs ← Encoding.runBytes image (fun _ => 0xdeadbeef)
-    if rs 3 = n then some image else none
+    let c ← Config.ofTarget t
+    let sec ← Compiler.compileText c tr.csyntax
+    let main ← Text.lookup sec tr.csyntax.prog_main
+    if main.bytes ≠ image then none else
+      let q ← Compiler.lower tr.csyntax
+      let (n, _) ← Target.Cminor.execute t q 32
+      let e : Backend.Entry c := ⟨fun _ => .raw 0xdeadbeef,fun _ => .undef,0,false⟩
+      let (.Vint result,_) ← Text.invoke sec tr.csyntax.prog_main e (Target.Memory.empty c.target) | none
+      if result = n then some main.bytes else none
 
 def result (t : Target) (source : String) : Option Int32 := do
   let bytes ← cFixture t source
@@ -33,6 +38,8 @@ def result (t : Target) (source : String) : Option Int32 := do
 #guard result .rv32 "int main(void) { return 42; }" == none
 #guard !Compiler.integerExpr (.Esizeof (.Tpointer .Tvoid Ctypes.noattr) Ctypes.type_int32s)
 
+#print axioms Main.compileText_execute
+#print axioms Compiler.compileText_correct
 #print axioms Main.compile_correct
 #print axioms Compiler.lower_correct
 #print axioms Compiler.compile_correct

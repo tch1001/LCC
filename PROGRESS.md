@@ -4314,3 +4314,11 @@ The RV64 fallback now emits and proves explicit LUI, ADDI and SLLI
 sequences. Builds, Lean checks, 29,444 differential comparisons and
 eight rejections passed. Next validate instruction fields and bytes.
 [Details](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 — Packed PowerPC text and program execution
+
+Verified name resolution, completeness, alignment, bounds, disjointness
+and invocation for multi-function text. Compiled Csyntax mains now have
+a source behavior, selected interpreter and packed-byte theorem.
+All modules and root built, 753 QEMU and 714 Unicorn runs passed.
+[Details and remaining scope](docs/progress/PostParity-powerpc.md).

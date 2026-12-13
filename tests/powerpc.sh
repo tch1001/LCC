@@ -8,7 +8,7 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --qemu ) ]]; then
   exit 2
 fi
 lake env lean tests/PowerPC.lean
-lake env lean tests/PowerPCBackend.lean
+lake env lean --run tests/PowerPCBackend.lean | python3 tests/powerpc-execute.py --section "$@"
 bash tests/powerpc-asm.sh
 lake env lean --run tests/PowerPCC.lean | python3 tests/powerpc-execute.py "$@"
 lake env lean --run tests/PowerPCFloat.lean | python3 tests/powerpc-execute.py --float "$@"
