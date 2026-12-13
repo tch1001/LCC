@@ -546,3 +546,20 @@ cast to pointer returns 37 on 32-bit pointers and 42 on 64-bit pointers,
 including RV32 and RV64. The test checks exhaustion, conflicting requests and
 actual compilation only for the deployed configuration. Next address target
 initializers and the ABI-sensitive constructors used to produce Csyntax.
+
+## 2026-12-14 · Initializer storage and overlapping writes
+
+InitData implements the target-order byte splitting and reads used to
+update individual fields, and lowers typed scalar data with the target
+pointer size. InitDataSize proves that normalization preserves total size,
+trisection extracts exactly the requested byte counts, stores stay in
+bounds and preserve the cursor invariant, and a finished list occupies
+exactly the declared size. These invariants concern byte counts. A full
+memory equivalence for arbitrary overlapping stores remains open.
+
+Explicit builds of LCC.Target.InitData, InitDataSize and LCC (1,928 jobs)
+passed. tests/TargetInitData.lean checks eleven proofs with only standard
+axioms and every configuration's overwrite and relocation handling, both
+byte orders and failures on overflow, wrong pointer width and attempted
+splitting of symbolic addresses. Next specialize Cop for constant
+expressions feeding the initializer translator.

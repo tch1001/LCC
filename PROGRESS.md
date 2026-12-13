@@ -2635,3 +2635,10 @@ Linux, interpreter runs imply a Csem behavior under the ordinary safety
 premise without requiring backend success. Guarded compilation agrees with
 Compiler.transf_c_program. Root and TargetSimplExpr passed. Next address
 ABI-specific initialization. See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Initializer state
+
+Initializer storage uses the selected pointer size and byte order. New
+proofs establish size invariants through overlapping writes. Root and
+TargetInitData passed. Next adapt Cop constant expression evaluation.
+See [receipt](docs/progress/PostParity-targets.md).
