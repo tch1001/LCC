@@ -44,6 +44,9 @@ requires every completed call to satisfy the selected external semantics.
 supplies volatile read values, subject to type and symbol checks.
 `executeStandard` combines these handlers with the target-specific known
 builtin and runtime tables. Other calls still need explicit handling.
+`replayProgram` checks a requested trace, including repeated volatile reads
+with different answers. For programs limited to standard calls, its success
+for some step budget is equivalent to the given terminating behavior.
 `compileFor` validates the program target, configuration and optional request.
 `execute_compiled` carries a successful `executeStandard` result through a
 successful `compileFor` to the same trace and return code in pre-expansion
