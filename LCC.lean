@@ -287,4 +287,4 @@ import LCC.Debug.Runtime
 import LCC.Export.Runtime
 
 import LCC.Runtime.VarargABI
-import LCC.Runtime.SaveCall
+import LCC.Runtime.SaveFrame

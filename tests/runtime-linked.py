@@ -93,6 +93,33 @@ private def nestedCall (off : Int) : Option Bool := do
 #guard nestedCall 16 = some true
 #guard (nestedCall 0).isNone
 #guard (nestedCall 8).isNone
+
+private instance : Asmexpandaux.InternStringOracle := ⟨fun _ => Pos.xH⟩
+
+private def frameCall (start : Int) : Option Bool := do
+  let (m,b) := Mem.alloc Mem.empty 0 256
+  let sp := Val.Vptr b (POfs.repr start)
+  let r : Asm.regset := fun
+    | .PC => .Vptr b POfs.zero
+    | .IR .RSP => Vararg.plus sp 200
+    | .IR .RDI => .Vlong I64.one
+    | .IR .RAX => .Vint I32.one
+    | .FR .XMM7 => .Vfloat Float.zero
+    | _ => .Vundef
+  let out := Vararg.runFrame va_save (Genv.empty_genv [])
+    Asmexpandaux.dummy_function r m (Vararg.prologue 16 POfs.zero)
+  let (rs,m') ← match out with
+    | .Stuck => none
+    | .Next regs mem => some (regs,mem)
+  let link ← Mem.loadv .Mint64 m' sp
+  let gp ← Mem.loadv .Mint64 m' (Vararg.plus sp 16)
+  let fp ← Mem.loadv .Mfloat64 m' (Vararg.plus sp 176)
+  return link == Vararg.plus sp 208 && rs (.IR .RAX) == link &&
+    rs (.IR .RSP) == sp && gp == .Vlong I64.one && fp == .Vfloat Float.zero
+
+#guard frameCall 16 = some true
+#guard (frameCall 0).isNone
+#guard (frameCall 8).isNone
 """, file=lean)
     # Redirect the last SIMD save to the wrong slot.
     code[-5] ^= 16
@@ -106,7 +133,7 @@ def main():
     with TemporaryDirectory(dir=".lake") as tmp:
         path = Path(tmp) / "RuntimeLinked.lean"
         with path.open("w") as lean:
-            print("import LCC.Runtime.SaveCall\nopen LCC LCC.Runtime.X86", file=lean)
+            print("import LCC.Runtime.SaveFrame\nopen LCC LCC.Runtime.X86", file=lean)
             for address in (0x410000, 0x3f0000):
                 fixture(path.parent, archive, address, lean)
         subprocess.run(["lake", "env", "lean", path], check=True)
