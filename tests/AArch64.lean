@@ -1,4 +1,5 @@
 /- Run with lake env lean tests/AArch64.lean -/
+import LCC.AArch64.AsmStep
 import LCC.AArch64.Asmgen
 import LCC.AArch64.AsmgenProof
 import LCC.AArch64.OpTyping
@@ -168,5 +169,57 @@ private def output (r : Res Code) : Option Code :=
 #print axioms Mach.wf_step
 #print axioms transl_code'_correct
 #print axioms transf_function_inv
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm
+
+private def reloc : Relocation := Relocation.ofLow fun _ _ ofs => I64.zero_ext 12 ofs
+private def init : Regset := fun
+  | .PC => .Vptr .xH 0
+  | .SP | .IR .X30 => Vnullptr
+  | _ => .Vundef
+
+private def run (f : Asm.Function) (rs : Regset) (m : Mem) (fuel : Nat) : Option Int32 := do
+  if rs .PC = Vnullptr then
+    let .Vint r := rs (.IR .X0) | none
+    if rs .SP = Vnullptr then some r else none
+  else
+    match fuel with
+    | 0 => none
+    | n + 1 =>
+      let .Vptr .xH ofs := rs .PC | none
+      let i ← find_instr (POfs.unsigned ofs) f.fn_code
+      let .Next rs' m' := exec_instr reloc (LCC.Genv.empty_genv []) f i rs m | none
+      run f rs' m' n
+
+private def runMach (c : Mach.code) : Option Int32 :=
+  match transf_function symbols ⟨signature_main, c, 32, 0, 8⟩ with
+  | .error _ => none
+  | .ok f => run f init Mem.empty 100
+
+#guard runMach [.Mop (.Ointconst 0x12345678) [] .R0, .Mreturn] == some 0x12345678
+#guard runMach [.Mop (.Ointconst 100) [] .R1, .Msetstack .R1 16 .Tint,
+  .Mgetstack 16 .Tint .R2, .Mop (.Oaddimm 27) [.R2] .R0, .Mreturn] == some 127
+#guard runMach [.Mop (.Ointconst 5) [] .R1, .Mop (.Ointconst 0) [] .R0,
+  .Mlabel .xH, .Mop .Oadd [.R0, .R1] .R0, .Mop (.Oaddimm (I32.repr (-1))) [.R1] .R1,
+  .Mcond (.Ccompimm .Cgt 0) [.R1] .xH, .Mreturn] == some 15
+#guard runMach [.Mop (.Olongconst 0x100000001) [] .R0, .Mop .Olowlong [.R0] .R0,
+  .Mreturn] == some 1
+#guard runMach [.Mop (.Ointconst 7) [] .R0, .Mop .Ofloatofint [.R0] .F0,
+  .Mop .Oaddf [.F0,.F0] .F0, .Mop .Ointoffloat [.F0] .R0, .Mreturn] == some 14
+#guard eval_testcond .TCls (set init (.CR .CC) (.Vint 0)) == none
+#guard eval_testcond .TCgt (compare_int init (.Vint 0x7fffffff) (.Vint 0xffffffff) Mem.empty)
+  == some true
+#guard eval_testcond .TClo (compare_long init (.Vlong 0) (.Vlong 0xffffffffffffffff) Mem.empty)
+  == some true
+#guard eval_testbit .X (.Vlong 0x8000000000000000) 63 == some true
+#guard (match exec_instr reloc (LCC.Genv.empty_genv []) ⟨signature_main, []⟩
+  (.Pallocframe 8 0 8) init Mem.empty with | .Stuck => true | _ => false)
+
+#print axioms Relocation.ofLow
+#print axioms exec_instr_move
+#print axioms semantics_determinate
 
 end LCC.AArch64

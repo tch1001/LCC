@@ -3391,3 +3391,12 @@ models and a text decomposition. Root built (1,905 jobs), eight compile
 checks and seven axiom checks passed. The production x86-64 Linux driver
 still matched CompCert byte-for-byte and at runtime on six cases. See
 [receipt](docs/progress/PostParity-x86.md). Next, unary and conversion support.
+
+## 2026-12-14 — post-parity AArch64 assembly semantics
+
+Implemented upstream instruction and program semantics including the
+ABI-specific external-call rules and target NaN policy. Proved determinacy and
+a constructive symbolic-address split. Explicit module builds, root and
+translated execution tests passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next lift straight-line execution proofs to the assembly step relation.
+Mach simulation, expansion and driver support remain open.

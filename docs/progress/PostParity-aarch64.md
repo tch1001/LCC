@@ -118,3 +118,26 @@ The new printed theorems use a subset of propext, Classical.choice and
 Quot.sound. Next implement the rest of the instruction and assembly step
 semantics. General semantic preservation, the earlier passes and the
 printer are still open. No driver selection.
+
+## 2026-12-14 — Assembly programs and determinacy
+
+AsmAux and AsmSemantics cover the full unexpanded instruction evaluator.
+The symbolic address split is an explicit parameter with a decomposition
+law. Relocation.ofLow constructs a valid split given any low-offset function.
+AsmStep models all three step rules, initial and final states, shares the
+Mach argument relation on the physical register projection and proves
+semantics_determinate for both ABIs, given the standard ExternalCalls
+interface. The unmodeled instructions and addressing modes in upstream
+aarch64/Asm.v remain unmodeled here, including expansion-only instructions.
+
+All three explicit module builds, LCC.AArch64 and LCC passed (1914 jobs).
+Lean tests/AArch64.lean passed including bounded PC-based execution of actual
+translated Mach functions for multi-instruction constants, stack access,
+a backwards loop, low-word extraction and floating-point arithmetic.
+Also checked an invalid frame and test conditions including undefined
+flags. Printed axioms of semantics_determinate, exec_instr_move and
+Relocation.ofLow are a subset of propext, Classical.choice and Quot.sound.
+
+Next lift straight-line execution to Smallstep.Star with actual instruction
+fetch. General Mach simulation, earlier passes, expansion, printing and
+driver support remain open.
