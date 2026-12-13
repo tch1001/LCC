@@ -4,6 +4,7 @@
   system tools remain outside the formal semantics.
 -/
 import LCC.X86_32.Lower
+import LCC.X86.TargetPrinter
 
 namespace LCC.X86_32
 
@@ -47,6 +48,8 @@ def Insn.text : Insn → String
   | .andD => "andl\t%ecx, %edx"
   | .orD => "orl\t%ecx, %edx"
   | .xorD => "xorl\t%ecx, %edx"
+  | .cmpl => "cmpl\t%ecx, %eax"
+  | .setcc c => s!"set{TargetPrinter.name_of_condition c}\t%al\n\tmovzbl\t%al, %eax"
   | .imulD => "imull\t%ecx, %edx"
   | .imulC => "imull\t%eax, %ecx"
   | .addD => "addl\t%ecx, %edx"

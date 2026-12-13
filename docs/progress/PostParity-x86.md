@@ -319,3 +319,25 @@ Checks passed under the shared wrapper:
 No new failure. Integer comparison, shift, division, memory and control
 flow remain outside this lowering. Next, implement signed and unsigned
 integer comparisons.
+
+## 2026-12-14 — Integer comparisons
+
+`LCC.X86_32.Compare` uses the existing CompCert x86 CMPL flag computation
+on integer values. `signed_flags` and `unsigned_flags` derive all six
+comparison results via `Asm.eval_testcond`, including sign XOR overflow
+and carry OR zero. The scalar machine captures CMPL operands and
+invalidates comparison state on subsequent integer flag writers. SETcc
+uses the standard zero-extension sequence. `binary_correct` includes
+these cases, also reachable from the source preflight.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Compare LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print`
+- `lake build LCC.X86_32.LowerProof LCC.X86.ScalarSource LCC` (1,908 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (29 guards, 13 standard
+  axiom reports, all six targets assembled, 20 C functions × 2,048 vectors
+  on each ABI, including masks of every signed and unsigned comparison).
+
+No new failure. Float and long comparisons remain outside this lowering.
+Next, decode the emitted Asm instruction list on an IA32 execution path
+and connect the result to the existing closed main theorem.

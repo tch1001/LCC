@@ -111,6 +111,9 @@ theorem arithmetic_correct {x y : Scalar} {i : Arithmetic} {op : Cminor.BinaryOp
     | exact ⟨.single _, rfl, rfl, rfl⟩
     | exact ⟨.double _, rfl, rfl, rfl⟩
 
+private theorem flag_value (b : Bool) : Val.of_optbool (some b) = .Vint (flag b) := by
+  cases b <;> rfl
+
 private theorem of_pair (x : Int64) : ∃ hi lo, x = I64.ofwords hi lo :=
   ⟨_, _, (I64.ofwords_recompose x).symm⟩
 
@@ -133,6 +136,16 @@ theorem binary_correct {x y : Scalar} {op : Cminor.BinaryOperation} {t : Typ}
       obtain ⟨v, hev, tv, hv⟩ := arithmetic_correct m sr hi hl' hr' tx ty
       exact ⟨v, hev, tv, i.eval sr, by rw [exec_append _ _ _ _ hs']; rfl,
         (arithmetic_stack i sr).trans hsr, hv⟩
+    | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      cases x <;> simp [Scalar.typ] at tx
+      cases y <;> simp [Scalar.typ] at ty
+      rename_i c a b
+      first
+      | refine ⟨.int (flag (I32.cmp c a b)), congrArg some (flag_value _), rfl, ?_⟩
+      | refine ⟨.int (flag (I32.cmpu c a b)), congrArg some (flag_value _), rfl, ?_⟩
+      simp [holds] at hx
+      simp [saved] at hs
+      simp [exec, step, read32, hx, hs, holds, signed_flags, unsigned_flags]
     | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
       cases x <;> simp [Scalar.typ] at tx
       cases y <;> simp [Scalar.typ] at ty

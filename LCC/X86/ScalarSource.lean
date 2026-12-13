@@ -56,7 +56,8 @@ def scalarExpr : expression → Bool
     (scalarSpecs ss || (!ss.isEmpty && narrow)) && scalarExpr e
   | .BINARY op a b =>
     match op with
-    | .ADD | .SUB | .MUL | .DIV | .BAND | .BOR | .XOR => scalarExpr a && scalarExpr b
+    | .ADD | .SUB | .MUL | .DIV | .BAND | .BOR | .XOR
+    | .EQ | .NE | .LT | .LE | .GT | .GE => scalarExpr a && scalarExpr b
     | _ => false
   | _ => false
 

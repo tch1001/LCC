@@ -2533,3 +2533,11 @@ two low IMULs and one unsigned MUL. Split negation uses NEG, ADC and NEG.
 Explicit builds through LCC passed (1,907 jobs). Eighteen parsed C functions
 × 2,048 vectors matched GCC per ABI. See the
 [receipt](docs/progress/PostParity-x86.md). Next, integer comparisons.
+
+### 2026-12-14 — Post-parity x86, comparison flags
+
+Implemented all six signed and unsigned integer comparisons using x86
+CMPL/SETcc. Proved the tests against the actual `Asm.compare_ints` flags.
+Root 1,908 jobs. Twenty parsed functions × 2,048 vectors agree with GCC
+on each ABI. See the [receipt](docs/progress/PostParity-x86.md). Next,
+connect the modeled IA32 execution to the emitted Asm instruction list.

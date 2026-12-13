@@ -101,6 +101,8 @@ def splitMul : Code :=
    .loadHighC, .addD, .add8]
 
 def binary : Cminor.BinaryOperation → Option (Typ × Code)
+  | .Ocmp c => some (.Tint, [.loadC, .add8, .cmpl, .setcc (Asmgen.testcond_for_signed_comparison c)])
+  | .Ocmpu c => some (.Tint, [.loadC, .add8, .cmpl, .setcc (Asmgen.testcond_for_unsigned_comparison c)])
   | .Oaddl => some (.Tlong, splitOp .addl .adcD)
   | .Osubl => some (.Tlong, splitOp .subl .sbbD)
   | .Omull => some (.Tlong, splitMul)
