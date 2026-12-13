@@ -4582,4 +4582,90 @@ theorem funbody (vararg inline : Bool)
         pure_bind]
 
 end StableBody
+
+/-! Direct equations for the C99 `int f(void)` declarator. -/
+
+set_option maxRecDepth 8192 in
+private theorem elabSpecifier_void (n : Nat) (ee : ExprElab) (l : loc) (env : Env.t) :
+    elabSpecifierFuel (n+1) ee false l env [.SpecType .Tvoid] =
+      pure (.Storage_default, false, false, false, .TVoid [], env) := by
+  rw [elabSpecifierFuel, takeRecursionFuel, pure_bind]
+  simp only [List.forIn_cons, List.forIn_nil, List.reverse_cons, List.reverse_nil,
+    List.nil_append, List.mergeSort_singleton, pure_bind]
+  rfl
+
+private theorem voidParam (n : Nat) (ee : ExprElab) (l : loc) (env : Env.t) :
+    elabParameterFuel (n+2) ee env (.PARAM [.SpecType .Tvoid] none .JUSTBASE [] l) =
+      (do let (i, env') ← Env.enter_ident env "" .Storage_default (.TVoid [])
+          return ((i, .TVoid []), env')) := by
+  rw [elabParameterFuel, takeRecursionFuel, pure_bind]
+  have base : elabTypeDeclaratorFuel (n+1) ee false true l env (.TVoid []) .JUSTBASE =
+      pure (((.TVoid []), none), env) := by
+    rw [elabTypeDeclaratorFuel, takeRecursionFuel, pure_bind]
+  simp only [elabSpecifier_void, pure_bind, base]
+  rfl
+
+private theorem voidParams (n : Nat) (ee : ExprElab) (l lp : loc) (env : Env.t) :
+    elabParametersFuel (n+3) ee l env [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] lp] =
+      (do let env' ← Env.new_scope env
+          let (_, env'') ← Env.enter_ident env' "" .Storage_default (.TVoid [])
+          return ([], env'')) := by
+  rw [elabParametersFuel, takeRecursionFuel, pure_bind]
+  simp only [mmap, voidParam, pure_bind]
+  rfl
+
+private theorem intVoidDecl (n : Nat) (ee : ExprElab) (l lp : loc) (env : Env.t) :
+    elabTypeDeclaratorFuel (n+4) ee true true l env (.TInt .IInt [])
+      (.PROTO .JUSTBASE ([.PARAM [.SpecType .Tvoid] none .JUSTBASE [] lp], false)) =
+      (do let env' ← Env.new_scope env
+          let (_, env'') ← Env.enter_ident env' "" .Storage_default (.TVoid [])
+          return ((.TFun (.TInt .IInt []) (some []) false [], none), env'')) := by
+  rw [elabTypeDeclaratorFuel, takeRecursionFuel, pure_bind]
+  simp only [voidParams]
+  rfl
+
+/-- The function consumes one stamp, then the anonymous void parameter
+    consumes a second. It is left in the local environment and omitted
+    from the function type's parameters. -/
+theorem elab_fundef_name_int_void (ee : ExprElab) (s : String) (l lp : loc) (env : Env.t)
+    (st : ElabState) :
+    let n := st.gensym.next
+    StateT.run (elab_fundef_name ee env [.SpecType .Tint]
+      (.Name s (.PROTO .JUSTBASE ([.PARAM [.SpecType .Tvoid] none .JUSTBASE [] lp], false)) [] l)) st =
+    pure ((⟨s, n+1⟩, .Storage_default, false, false,
+        .TFun (.TInt .IInt []) (some []) false [], none, env,
+        Env.add_ident (Env.new_scope' ⟨n+1⟩ env) ⟨"", n+2⟩ .Storage_default (.TVoid [])),
+      { st with gensym := ⟨n+2⟩ }) := by
+  intro n
+  have fuel (k : Nat) : ∃ m, sourceRecursionFuel k = m+4 := by
+    refine ⟨64 * k + 60, ?_⟩
+    unfold sourceRecursionFuel
+    omega
+  let d := decl_type.PROTO .JUSTBASE ([.PARAM [.SpecType .Tvoid] none .JUSTBASE [] lp], false)
+  obtain ⟨m, hm⟩ := fuel (sourceSizeSpecElems [.SpecType .Tint] + sourceSizeDecl d)
+  unfold d at hm
+  rw [elab_fundef_name]
+  simp only [hm, elabSpecifier_int (m+3), intVoidDecl, pure_bind]
+  rfl
+
+
+/-- Public proof aliases for one step through the private definition
+    workers. The aliases have propositional type and no runtime code. -/
+theorem definitionStep : type_of% (@elabDefinitionFuel.eq_1) := @elabDefinitionFuel.eq_1
+theorem fundefStep : type_of% (@elabFundefFuel.eq_1) := @elabFundefFuel.eq_1
+theorem fuelStep : type_of% (@takeRecursionFuel.eq_2) := @takeRecursionFuel.eq_2
+
+theorem definitionBudget (d : definition) :
+    sourceRecursionFuel (sourceSizeDefinition d) = 64 * ((reprStr d).length + 2) := rfl
+
+theorem StableBody.funbodyStep {ss ts n env l} (vararg inline : Bool)
+    (labels : stmt_labels (.BLOCK ss l) = pure {})
+    (h : ∀ ctx, ctx.ctx_return_typ = .TInt .IInt [] → StableBody env ctx n ss ts)
+    {f : Nat} (bound : n ≤ f) :
+    elabFunbodyFuel (f+1) (.TInt .IInt []) vararg inline env (.BLOCK ss l) =
+      pure ⟨.Sblock ts, elab_loc l⟩ := by
+  rw [elabFunbodyFuel, takeRecursionFuel, pure_bind, labels, pure_bind]
+  simp only [h ⟨.TInt .IInt [], {}, false, false, none, vararg, inline⟩ rfl f bound,
+    pure_bind]
+
 end LCC.Cparser.Elab
