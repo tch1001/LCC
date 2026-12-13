@@ -4074,3 +4074,12 @@ Proved direct conversion after prototype prefixes including the real
 Unblock debug declaration, with a source-only syntax predicate. 16
 modules, LCC and eight test files passed. Next work on direct local
 reads. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 • Elab lane • Primary-expression elaboration
+
+Added proof-only primary equations in Elab and directly proved actual
+`elab_expr` execution for supported literals and automatic locals under
+the environment relation. Built Elab, ElabPrimaryProof, ElabComplete and
+root. Two example derivations and four axiom checks passed.
+Next, direct recursive arithmetic proofs.
+[Lane note](docs/progress/PostParity-elab.md).

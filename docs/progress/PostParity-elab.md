@@ -259,3 +259,20 @@ The explicit module and root built. `tests/ElabIntProof.lean` passed,
 including two theorem-based boundary/error checks and six standard axiom
 checks. Next, connect the direct literal and environment results to the
 actual primary-expression elaborator.
+
+## 2026-12-14 • Public expression elaboration equations
+
+The Elab module now ends with proof-only equations for the two primary
+expression cases of its private recursive implementation. The equations
+discharge the source-derived fuel gate and expose no new runtime entry.
+`ElabPrimaryProof.Primary.run` proves actual `Elab.elab_expr` execution,
+unchanged states, acceptance and value agreement for every supported
+literal and bound automatic signed-int variable. It assumes the previously
+specified lexical environment relation. No translation-success or
+validator-success premise is used. More complex expressions still rely on
+the separate validator.
+
+Explicit builds of Elab, ElabPrimaryProof, ElabComplete and root passed.
+`tests/ElabPrimaryProof.lean` checks both primary cases and reports only
+the standard three axioms on the four public theorems. Next, prove direct
+compositional equations for recursive arithmetic expressions.

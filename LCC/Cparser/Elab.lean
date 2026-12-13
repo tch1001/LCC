@@ -4264,6 +4264,37 @@ private def cleanupResetGuard : Bool :=
 -- Reusing an elaborator state for a new file cannot leak prior removals.
 #guard cleanupResetGuard
 
+/-! Public equations for the two primary expression cases. The mutually
+    recursive implementation remains private. No executable changes. -/
 
+private theorem expr_positive (a : expression) :
+    0 < sourceRecursionFuel (sourceSizeExpression a) := by
+  unfold sourceRecursionFuel
+  omega
+
+theorem elab_expr_constant (ctx : elab_context) (l : loc) (env : Env.t) (c : constant) :
+    elab_expr ctx l env (.CONSTANT c) = (do
+      let c' ← elab_constant l c
+      return (⟨.EConst c', type_of_constant c'⟩, env)) := by
+  have h := expr_positive (.CONSTANT c)
+  unfold elab_expr
+  generalize sourceRecursionFuel _ = fuel at h ⊢
+  cases fuel with
+  | zero => contradiction
+  | succ n =>
+      rw [elabExprFuel, takeRecursionFuel, pure_bind, elabExprCore]
+
+theorem elab_expr_auto (ctx : elab_context) (l : loc) {env : Env.t} {x : String}
+    {i : ident} {ty : typ}
+    (lookup : Env.lookup_ident env x = .ok (i, .II_ident .Storage_auto ty)) :
+    elab_expr ctx l env (.VARIABLE x) = pure (⟨.EVar i, ty⟩, env) := by
+  have h := expr_positive (.VARIABLE x)
+  unfold elab_expr
+  generalize sourceRecursionFuel _ = fuel at h ⊢
+  cases fuel with
+  | zero => contradiction
+  | succ n =>
+      rw [elabExprFuel, takeRecursionFuel, pure_bind, elabExprCore, lookup, wrap, pure_bind]
+      simp [check_static_var]
 
 end LCC.Cparser.Elab
