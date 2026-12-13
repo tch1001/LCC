@@ -58,3 +58,14 @@ example : Merged [.STRING_LITERAL ((.EncNone, [97]), mapped),
 #print axioms Proof.loop_stable
 #print axioms run_bound
 #print axioms runLocated_project
+#print axioms Proof.utf8_width
+#print axioms Proof.next_partition
+#print axioms runLocated_positions
+#print axioms runLocated_bounds
+
+-- A pragma starts after '#', its stop includes the newline. Byte offsets
+-- include both bytes of the acute accent code point.
+#guard match runLocated {} "t" "  #pragma é\n\"é\" " with
+  | .ok (ts, _) => ts.map (fun t => (t.span.start.byteOffset, t.span.stop.byteOffset)) ==
+        [(3, 13), (13, 17), (18, 18)]
+  | _ => false

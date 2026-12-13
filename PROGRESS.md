@@ -2462,3 +2462,6 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   budgets preserve results and located token erasure agrees with ordinary
   scanning. Explicit builds, root (1,900 jobs) and axiom tests pass. Next
   check exact byte offsets for successful scans.
+* Located scanning now has UTF-8 offset, line-start, non-overlap, positive
+  token width and final EOF bounds theorems. The Position module, LexerProof,
+  LCC (1,901 jobs) and axiom tests pass. Next connect raw UTF-8 decoding.

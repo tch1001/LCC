@@ -81,3 +81,17 @@ token payloads, their order and all warnings agree. This does not equate
 rendered errors or yet justify the physical byte positions. Explicit builds
 of Fuel, Located, LexerProof and LCC (1,900 jobs) and the expanded axiom
 checks pass. Next verify physical offsets and EOF on the located path.
+
+## 2026-12-14 — source spans
+
+`runLocated_positions` gives a source decomposition and logical token
+witnesses for every successful positioned scan. `Advance` counts physical
+bytes by Lean's Char.utf8Size and resets line starts immediately after
+newlines. The pragma spelling, as in the implementation, starts after the
+leading hash and ends after the newline. `runLocated_bounds` derives ordered
+nonoverlapping half-open intervals, positive ordinary widths and a zero-width
+EOF exactly at text.utf8ByteSize. This result covers successful scans.
+Failure positions and precise error strings remain open. Explicit Position,
+LexerProof and LCC builds (1,901 jobs) and axiom/regression tests passed,
+including a non-ASCII pragma and literal. Next connect raw UTF-8 decoding
+to the String result.
