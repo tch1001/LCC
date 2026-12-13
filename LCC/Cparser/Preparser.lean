@@ -382,26 +382,6 @@ structure IdRef where
   idx : Nat
   deriving Repr, Inhabited
 
-/-- OCaml `'id fun_declarator_ctx` (pre_parser.mly header): what
-    `direct_declarator` learnt about the declarator, used by
-    `function_definition1` to set up the context of the function body. -/
-inductive DeclKind : Type where
-  /-- `Decl_ident`: a bare identifier so far. -/
-  | ident
-  /-- `Decl_other`: not a plain function declarator (pointer, array, nested). -/
-  | other
-  /-- `Decl_fun ctx`: `ident ( parameter_type_list )`; `ctx` restores the
-      context in which the parameters are declared. -/
-  | fn (ctx : Ctx)
-  /-- `Decl_krfun ids`: `ident ( identifier_list? )`, K&R style. -/
-  | krfun (ids : List String)
-
-/-- Result of a declarator: the declared identifier (`none` for an abstract
-    declarator) and its `DeclKind`. -/
-structure Decl where
-  id : Option IdRef
-  kind : DeclKind
-
 /-- How a declarator position may be filled (which of the grammar's
     `declarator` / `abstract_declarator` families are live there). -/
 structure DeclMode where
@@ -460,6 +440,86 @@ private theorem eraseClass_modify (k : IdKind) (ts : List token) (i : Nat) :
     | zero => exact congrArg (fun a => a :: ts.map eraseClass) (eraseClass_retag k t)
     | succ i => exact congrArg (List.cons (eraseClass t)) (ih i)
 
+/-- The only overrides in CompCert's preparser are the declaration form
+    of a name and names in a separate namespace. A typedef-use tag always
+    requires a successful lookup. -/
+inductive Override where
+  | varId | otherId
+
+def Override.kind : Override → IdKind
+  | .varId => .varId
+  | .otherId => .otherId
+
+/-- Relational name-resolution rules, indexed by the remaining source,
+    the emitted word and the active typedef context. Context restoration
+    can only select a context reached on an earlier prefix of this source.
+    A new typedef requires both a preceding typedef keyword and the actual
+    declarator spelling, location and position. These rules intentionally
+    leave the syntactic scheduling of the actions to the grammar. -/
+inductive Resolution (source : List PreToken) : List PreToken → List token → Ctx → Prop
+  | initial : Resolution source source [] initCtx
+  | lookup {rest out ctx id l}
+      (prev : Resolution source (.name id l :: rest) out ctx) :
+      Resolution source (.tok (mkName (if id ∈ ctx then .typedefId else .varId) id l) :: rest)
+        out ctx
+  | emit {rest out ctx t} (prev : Resolution source (.tok t :: rest) out ctx) :
+      Resolution source rest (out ++ [t]) ctx
+  | override {rest out ctx} (prev : Resolution source rest out ctx)
+      (i : Nat) (k : Override) :
+      Resolution source rest (out.modify i (retag k.kind)) ctx
+  | bindType {rest out ctx} {keyword i : Nat} {id : String} {l locKeyword : loc}
+      (prev : Resolution source rest out ctx)
+      (before : keyword < i)
+      (word : out[keyword]? = some (token.TYPEDEF locKeyword))
+      (name : out[i]? = some (token.VAR_NAME (id, l))) :
+      Resolution source rest out (ctx.insert id)
+  | shadow {rest out ctx} (prev : Resolution source rest out ctx) (id : String) :
+      Resolution source rest out (ctx.erase id)
+  | restore {rest out ctx oldRest oldOut oldCtx}
+      (prev : Resolution source rest out ctx)
+      (saved : Resolution source oldRest oldOut oldCtx)
+      (before : oldOut.length ≤ out.length) : Resolution source rest out oldCtx
+
+theorem Resolution.conserved {source input : List PreToken} {out : List token} {ctx : Ctx}
+    (h : Resolution source input out ctx) :
+    out.map eraseClass ++ input.map original = source.map original := by
+  induction h with
+  | initial => rfl
+  | lookup _ ih =>
+    simpa only [List.map_cons, original, eraseClass_mkName] using ih
+  | emit _ ih =>
+    simpa only [List.map_append, List.map_cons, List.map_nil, List.append_assoc,
+      List.cons_append, List.nil_append, original] using ih
+  | override _ _ _ ih => simpa only [eraseClass_modify] using ih
+  | bindType _ _ _ _ ih | shadow _ _ ih | restore _ _ _ ih _ => exact ih
+
+/-- The saved context retains the token position at the time of saving.
+    The associated derivation is erased. -/
+structure SavedCtx (source : List PreToken) where
+  names : Ctx
+  position : Nat
+  captured : ∃ rest out, Resolution source rest out names ∧ out.length = position
+
+/-- OCaml `'id fun_declarator_ctx` (pre_parser.mly header): what
+    `direct_declarator` learnt about the declarator, used by
+    `function_definition1` to set up the context of the function body. -/
+inductive DeclKind (source : List PreToken) : Type where
+  /-- `Decl_ident`: a bare identifier so far. -/
+  | ident
+  /-- `Decl_other`: not a plain function declarator (pointer, array, nested). -/
+  | other
+  /-- `Decl_fun ctx`: `ident ( parameter_type_list )`; `ctx` restores the
+      context in which the parameters are declared. -/
+  | fn (ctx : SavedCtx source)
+  /-- `Decl_krfun ids`: `ident ( identifier_list? )`, K&R style. -/
+  | krfun (ids : List String)
+
+/-- Result of a declarator: the declared identifier (`none` for an abstract
+    declarator) and its `DeclKind`. -/
+structure Decl (source : List PreToken) where
+  id : Option IdRef
+  kind : DeclKind source
+
 /-! ## Parser state and monad -/
 
 /-- State of the pre-parser: the remaining input (whose head is replaced
@@ -476,7 +536,11 @@ structure St (source : List PreToken) where
       incremental Menhir driver keeps the same information in its two-token
       error buffer.  It has no effect on identifier classification. -/
   previous : Option token := none
-  conserved : out.toList.map eraseClass ++ input.map original = source.map original
+  resolved : Resolution source input out.toList ctx
+
+theorem St.conserved {source : List PreToken} (s : St source) :
+    s.out.toList.map eraseClass ++ s.input.map original = source.map original :=
+  s.resolved.conserved
 
 /-- Structured form of a recursive-descent pre-parser failure.  `classify`
     still renders this to its historical `String` API; source-aware callers
@@ -534,12 +598,11 @@ def peek2 : M source TK := do
   | _ => pure .EOF
 
 /-- Memoize one head classification without consuming the name. -/
-def St.classifyHead (s : St source) {id : String} {l : loc} {rest : List PreToken}
-    (h : s.input = .name id l :: rest) (k : IdKind) : St source :=
+@[inline] def St.classifyHead (s : St source) {id : String} {l : loc} {rest : List PreToken}
+    (h : s.input = .name id l :: rest) : St source :=
   { s with
-    input := .tok (mkName k id l) :: rest
-    conserved := by
-      simpa only [h, List.map_cons, original, eraseClass_mkName] using s.conserved }
+    input := .tok (mkName (if id ∈ s.ctx then .typedefId else .varId) id l) :: rest
+    resolved := .lookup (h ▸ s.resolved) }
 
 /-- OCaml `Lexer.lexer` (the `Some id` branch): classify the identifier at
     the head of the input according to the current context, memoizing the
@@ -550,7 +613,7 @@ def peekC : M source TK := do
   match h : s.input with
   | .name id l :: rest =>
     let k := if s.ctx.contains id then IdKind.typedefId else IdKind.varId
-    set (s.classifyHead h k)
+    set (s.classifyHead h)
     pure (tokInfo (mkName k id l)).1
   | t :: _ => pure (preInfo t).1
   | [] => pure .EOF
@@ -572,9 +635,9 @@ def next : M source Nat := do
       input := rest
       out := s.out.push t
       previous := some t
-      conserved := by
-        simpa only [h, Array.toList_push, List.map_append, List.map_cons, List.map_nil,
-          List.append_assoc, List.cons_append, List.nil_append, original] using s.conserved } : St source)
+      resolved := by
+        rw [Array.toList_push]
+        exact .emit (h ▸ s.resolved) } : St source)
     pure index
   | .name _ _ :: _ => fail "internal: unclassified identifier"
   | [] => fail "unexpected end of input"
@@ -590,10 +653,10 @@ def accept (k : TK) : M source Bool := do
   if (← peek) == k then discard next; pure true else pure false
 
 /-- OCaml `set_id_type`: re-classify an already emitted identifier. -/
-def setIdType (r : IdRef) (k : IdKind) : M source Unit :=
+def setIdType (r : IdRef) (k : Override) : M source Unit :=
   modify fun s => { s with
-    out := s.out.modify r.idx (retag k)
-    conserved := by simpa only [Array.toList_modify, eraseClass_modify] using s.conserved }
+    out := s.out.modify r.idx (retag k.kind)
+    resolved := by simpa only [Array.toList_modify] using s.resolved.override r.idx k }
 
 /-- `general_identifier: typedef_name | var_name`: consume an identifier
     (of either classification) and return a reference to it. -/
@@ -620,7 +683,7 @@ def typedefName : M source IdRef := do
 
 /-- Declarators, enumerators and identifiers in other namespaces can
     override either result of a typedef lookup. -/
-def identifierAs (k : IdKind) : M source IdRef := do
+def identifierAs (k : Override) : M source IdRef := do
   let i ← generalIdentifier
   setIdType i k
   pure i
@@ -631,18 +694,48 @@ def otherIdentifier : M source IdRef := identifierAs .otherId
 
 /-- OCaml `Lexer.save_context`: capture the current context; restoring it
     is `restoreCtx`. -/
-def saveCtx : M source Ctx := do pure (← get).ctx
+def saveCtx : M source (SavedCtx source) := do
+  let s ← get
+  pure ⟨s.ctx, s.out.size, s.input, s.out.toList, s.resolved, Array.length_toList⟩
 
-/-- The closure returned by OCaml `save_context ()`. -/
-def restoreCtx (c : Ctx) : M source Unit := modify fun s => { s with ctx := c }
+/-- Restoring an earlier context may not install a future declaration. -/
+def restoreCtx (c : SavedCtx source) : M source Unit := do
+  let s ← get
+  if h : c.position ≤ s.out.size then
+    set ({ s with
+      ctx := c.names
+      resolved := by
+        obtain ⟨rest, out, saved, hpos⟩ := c.captured
+        exact .restore s.resolved saved (by rw [hpos, Array.length_toList]; exact h) } : St source)
+  else fail "internal: future typedef context"
 
 /-- OCaml `Lexer.declare_varname`: `id` no longer denotes a type. -/
 def declareVarname (id : String) : M source Unit :=
-  modify fun s => { s with ctx := s.ctx.erase id }
+  modify fun s => { s with ctx := s.ctx.erase id, resolved := s.resolved.shadow id }
 
-/-- OCaml `Lexer.declare_typename`: `id` now denotes a type. -/
-def declareTypename (id : String) : M source Unit :=
-  modify fun s => { s with ctx := s.ctx.insert id }
+def isTypedefKeyword : Option token → Bool
+  | some (.TYPEDEF _) => true
+  | _ => false
+
+private theorem isTypedefKeyword_sound {t : Option token} (h : isTypedefKeyword t = true) :
+    ∃ l, t = some (.TYPEDEF l) := by
+  unfold isTypedefKeyword at h
+  split at h
+  · exact ⟨_, rfl⟩
+  · contradiction
+
+/-- A successful declaration must refer to a previous typedef keyword
+    and its emitted declarator. The grammar supplies both array indices. -/
+def declareTypename (keyword : Nat) (r : IdRef) : M source Unit := do
+  let s ← get
+  if h : isTypedefKeyword s.out[keyword]? ∧ keyword < r.idx ∧
+      s.out[r.idx]? = some (.VAR_NAME (r.id, r.loc)) then
+    set ({ s with
+      ctx := s.ctx.insert r.id
+      resolved := by
+        obtain ⟨_, hk⟩ := isTypedefKeyword_sound h.1
+        exact .bindType s.resolved h.2.1 (by simpa using hk) (by simpa using h.2.2) } : St source)
+  else fail "internal: invalid typedef declaration"
 
 /-! ## Token classes used for lookahead decisions -/
 
@@ -984,21 +1077,21 @@ def expression (fuel : Nat) : M source Unit := do
     - `allowStorage`: storage-class and function specifiers may occur —
       `declaration_specifiers`, not `specifier_qualifier_list`.
 
-    Returns whether `TYPEDEF` was seen (i.e. which of `declaration`'s
+    Returns the index of `TYPEDEF` if seen (i.e. which of `declaration`'s
     alternatives applies). -/
-def declarationSpecifiers (fuel : Nat) (allowTypedef allowStorage : Bool) : M source Bool := do
+def declarationSpecifiers (fuel : Nat) (allowTypedef allowStorage : Bool) : M source (Option Nat) := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     -- `seenType`: none | some true (typedef_name) | some false (other type specifier)
     let mut seenType : Option Bool := none
-    let mut hasTypedef := false
+    let mut keyword : Option Nat := none
     repeat
       let k ← peekC
       if allowStorage && (k.isStorageNoTypedef || k.isFunSpec) then discard next
       else if k.isTypeQualNoattr then discard next
       else if k.isAttrStart then attributeSpecifier fuel
-      else if k == .TYPEDEF && allowTypedef && !hasTypedef then discard next; hasTypedef := true
+      else if k == .TYPEDEF && allowTypedef && keyword.isNone then keyword := some (← next)
       else if k == .TYPEDEF_NAME && seenType.isNone then discard next; seenType := some true
       else if k.isTypeKeyword && seenType != some true then discard next; seenType := some false
       else if (k == .STRUCT || k == .UNION) && seenType != some true then
@@ -1007,7 +1100,7 @@ def declarationSpecifiers (fuel : Nat) (allowTypedef allowStorage : Bool) : M so
       else break
     if seenType.isNone then
       fail s!"unexpected {← peek}, expected a type specifier"
-    pure hasTypedef
+    pure keyword
 
 /-- `struct_or_union_specifier: struct_or_union attribute_specifier_list
     other_identifier? LBRACE struct_declaration_list RBRACE
@@ -1213,7 +1306,7 @@ def arraySuffix (fuel : Nat) : M source Unit := do
 
 /-- `declarator: declarator_noattrend attribute_specifier_list` (for a
     named declarator; an abstract declarator carries no attributes). -/
-def declarator (fuel : Nat) (mode : DeclMode) : M source Decl := do
+def declarator (fuel : Nat) (mode : DeclMode) : M source (Decl source) := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1225,7 +1318,7 @@ def declarator (fuel : Nat) (mode : DeclMode) : M source Decl := do
     and `abstract_declarator(phantom): pointer | ioption(pointer)
     direct_abstract_declarator`.  A pointer turns `Decl_ident` into
     `Decl_other`. -/
-def declaratorNoattrend (fuel : Nat) (mode : DeclMode) : M source Decl := do
+def declaratorNoattrend (fuel : Nat) (mode : DeclMode) : M source (Decl source) := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1260,12 +1353,12 @@ def declaratorNoattrend (fuel : Nat) (mode : DeclMode) : M source Decl := do
     parameter lists `LPAREN context_parameter_type_list RPAREN`
     (`Decl_ident` becomes `Decl_fun ctx`) or, for a named declarator,
     `LPAREN save_context identifier_list? RPAREN` (`Decl_krfun il`). -/
-def directDeclarator (fuel : Nat) (mode : DeclMode) : M source Decl := do
+def directDeclarator (fuel : Nat) (mode : DeclMode) : M source (Decl source) := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     let k ← peekC
-    let mut d : Decl ← do
+    let mut d : Decl source ← do
       if k.isName then
         if !mode.allowName then fail s!"unexpected {k} in an abstract declarator"
         let i ← identifierAs .varId
@@ -1325,7 +1418,7 @@ def identifierList (fuel : Nat) : M source (List String) := do
     ctx2 = save_context { ctx1 (); ctx2 }`: the parameters are declared
     (removed from the typedef names), the context is restored, and the
     parameter context is returned for a possible function body. -/
-def contextParameterTypeList (fuel : Nat) : M source Ctx := do
+def contextParameterTypeList (fuel : Nat) : M source (SavedCtx source) := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1437,22 +1530,22 @@ def initDeclaratorListTail (fuel : Nat) (first : Bool) : M source Unit := do
       expect .SEMICOLON
 
 /-- `typedef_declarator: declare_typename(declarator)`. -/
-def typedefDeclarator (fuel : Nat) : M source Unit := do
+def typedefDeclarator (fuel keyword : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     let d ← declarator fuel .declOnly
-    if let some i := d.id then declareTypename i.id
+    if let some i := d.id then declareTypename keyword i
 
 /-- `typedef_declarator_list? SEMICOLON` (the tail of the
     `declaration_specifiers_typedef` alternative of `declaration`). -/
-def typedefDeclaratorListOpt (fuel : Nat) : M source Unit := do
+def typedefDeclaratorListOpt (fuel keyword : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     if (← peek) != .SEMICOLON then
       repeat
-        typedefDeclarator fuel
+        typedefDeclarator fuel keyword
         if !(← accept .COMMA) then break
     expect .SEMICOLON
 
@@ -1466,7 +1559,7 @@ def declaration (fuel : Nat) : M source Unit := do
     if (← peek) == .STATIC_ASSERT then staticAssertDeclaration fuel
     else
       let isTypedef ← declarationSpecifiers fuel true true
-      if isTypedef then typedefDeclaratorListOpt fuel
+      if let some keyword := isTypedef then typedefDeclaratorListOpt fuel keyword
       else initDeclaratorListTail fuel true
 
 -- ### Statements
@@ -1651,7 +1744,7 @@ def declarationList (fuel : Nat) : M source Unit := do
     the action (re)installs the parameter context for a `Decl_fun`
     declarator (then re-declares the function name as a variable) or
     declares the K&R parameter names; `ctx` is restored after the body. -/
-def functionBody (fuel : Nat) (ctx : Ctx) (func : Decl) : M source Unit := do
+def functionBody (fuel : Nat) (ctx : SavedCtx source) (func : Decl source) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1682,7 +1775,7 @@ def translationItem (fuel : Nat) : M source Unit := do
     | .STATIC_ASSERT => staticAssertDeclaration fuel
     | _ =>
       let isTypedef ← declarationSpecifiers fuel true true
-      if isTypedef then typedefDeclaratorListOpt fuel
+      if let some keyword := isTypedef then typedefDeclaratorListOpt fuel keyword
       else if (← peek) == .SEMICOLON then discard next
       else
         let d ← declaratorNoattrend fuel .declOnly
@@ -1729,7 +1822,7 @@ def finishOutput (out : Array token) : List token :=
     source-aware driver. -/
 def classifyDetailed (toks : List PreToken) : Except ParseError (List token) :=
   let initial : St toks :=
-    { input := toks, out := #[], ctx := initCtx, conserved := rfl }
+    { input := toks, out := #[], ctx := initCtx, resolved := .initial }
   match StateT.run (translationUnitFile (toks.length * 1024 + 1024)) initial with
   | .ok ((), s) =>
     match s.input with

@@ -46,21 +46,41 @@ private theorem finish_classified {raw : List PreToken} {out : Array token}
   · rw [if_neg he, if_neg (mt heof.mpr he)]
     simp [h, eraseClass]
 
-/-- Every successful run of the recursive grammar consumes the supplied
-    stream in order, preserving every payload and each source position. -/
-theorem classifyDetailed_sound {raw : List PreToken} {ts : List token}
-    (h : classifyDetailed raw = .ok ts) : Classified raw ts := by
+/-- Every successful run admits a derivation in the name-resolution rules. -/
+theorem classifyDetailed_resolution {raw : List PreToken} {ts : List token}
+    (h : classifyDetailed raw = .ok ts) :
+    ∃ out : Array token, ∃ ctx, Resolution raw [] out.toList ctx ∧ ts = finishOutput out := by
   unfold classifyDetailed at h
   dsimp only at h
   split at h
   · rename_i s _
     split at h
     · rename_i hinput
-      cases Except.ok.inj h
-      apply finish_classified
-      simpa only [hinput, List.map_nil, List.append_nil] using s.conserved
+      exact ⟨s.out, s.ctx, hinput ▸ s.resolved, (Except.ok.inj h).symm⟩
     · contradiction
   · contradiction
+
+/-- With an explicit EOF, the public result is precisely the word of
+    a complete resolution derivation. No synthetic token is needed. -/
+theorem classifyDetailed_resolved {raw : List PreToken} {ts : List token}
+    (h : classifyDetailed raw = .ok ts) (he : raw.getLast? = some (.tok (.EOF ()))) :
+    ∃ ctx, Resolution raw [] ts ctx := by
+  obtain ⟨out, ctx, hr, rfl⟩ := classifyDetailed_resolution h
+  have hc : out.toList.map eraseClass = raw.map original := by
+    simpa using hr.conserved
+  have hlast := (last_eof_iff eraseClass out.toList _ eraseClass_eq_eof).mp
+    (hc.symm ▸ (last_eof_iff original raw _ original_eq_eof).mpr he)
+  rw [← List.back?_toArray out.toList, Array.toArray_toList] at hlast
+  rw [finishOutput, if_pos hlast]
+  exact ⟨ctx, hr⟩
+
+/-- Every successful run of the recursive grammar consumes the supplied
+    stream in order, preserving every payload and each source position. -/
+theorem classifyDetailed_sound {raw : List PreToken} {ts : List token}
+    (h : classifyDetailed raw = .ok ts) : Classified raw ts := by
+  obtain ⟨out, _, hr, rfl⟩ := classifyDetailed_resolution h
+  apply finish_classified
+  simpa only [List.map_nil, List.append_nil] using hr.conserved
 
 theorem classify_sound {raw : List PreToken} {ts : List token}
     (h : classify raw = .ok ts) : Classified raw ts := by
@@ -142,6 +162,14 @@ theorem peekC_name (s : St source) (id : String) (l : loc) (tail : List PreToken
     dsimp only [k]
     cases hmem : ctx.contains id <;> rfl
 
+private theorem classify_head_eq {s : St source} {id : String} {l : loc} {rest : List PreToken}
+    (h : s.input = .name id l :: rest) {b : Bool} (hm : s.ctx.contains id = b) :
+    s.classifyHead h = { s with
+      input := .tok (mkName (if b then .typedefId else .varId) id l) :: rest
+      resolved := by subst b; exact .lookup (h ▸ s.resolved) } := by
+  subst b
+  rfl
+
 theorem general_name (s : St source) (id : String) (l : loc) (tail : List PreToken)
     (h : s.input = .name id l :: tail) :
     outcome generalIdentifier s = some (⟨id, l, s.out.size⟩, tail,
@@ -153,7 +181,10 @@ theorem general_name (s : St source) (id : String) (l : loc) (tail : List PreTok
     dsimp only [outcome, generalIdentifier, peekC, StateT.run, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure,
       Except.bind, Except.pure]
-    cases hmem : ctx.contains id <;> rfl
+    generalize hmem : ctx.contains id = b
+    rw [classify_head_eq
+      (s := ⟨.name id l :: tail, out, ctx, prev, hc⟩) (id := id) (l := l) (rest := tail) rfl hmem]
+    cases b <;> rfl
 
 private theorem modify_push (ts : Array token) (t : token) (f : token → token) :
     (ts.push t).modify ts.size f = ts.push (f t) := by
@@ -167,20 +198,23 @@ private theorem modify_push (ts : Array token) (t : token) (f : token → token)
 /-- The declarator and enumerator rule (.varId) and the distinct tag,
     member and label namespace (.otherId) override any typedef lookup. -/
 theorem identifierAs_name (s : St source) (id : String) (l : loc) (tail : List PreToken)
-    (h : s.input = .name id l :: tail) (k : IdKind) :
+    (h : s.input = .name id l :: tail) (k : Override) :
     outcome (identifierAs k) s = some (⟨id, l, s.out.size⟩, tail,
-      s.out.push (mkName k id l), s.ctx) := by
+      s.out.push (mkName k.kind id l), s.ctx) := by
   cases s with
   | mk input out ctx prev hc =>
     cases h
     dsimp only [outcome, identifierAs, generalIdentifier, peekC, StateT.run, bind, StateT.bind,
       get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure,
       Except.bind, Except.pure]
-    cases hmem : ctx.contains id
-    · change some (_, _, (out.push (.VAR_NAME (id, l))).modify out.size (retag k), _) = _
+    generalize hmem : ctx.contains id = b
+    rw [classify_head_eq
+      (s := ⟨.name id l :: tail, out, ctx, prev, hc⟩) (id := id) (l := l) (rest := tail) rfl hmem]
+    cases b
+    · change some (_, _, (out.push (.VAR_NAME (id, l))).modify out.size (retag k.kind), _) = _
       rw [modify_push]
       rfl
-    · change some (_, _, (out.push (.TYPEDEF_NAME (id, l))).modify out.size (retag k), _) = _
+    · change some (_, _, (out.push (.TYPEDEF_NAME (id, l))).modify out.size (retag k.kind), _) = _
       rw [modify_push]
       rfl
 
@@ -196,39 +230,56 @@ theorem name_tests (s : St source) (id : String) (l : loc) (tail : List PreToken
     dsimp only [varName, typedefName, peekC, StateT.run, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure,
       Except.bind, Except.pure]
-    cases hmem : ctx.contains id <;> exact ⟨rfl, rfl⟩
+    generalize hmem : ctx.contains id = b
+    rw [classify_head_eq
+      (s := ⟨.name id l :: tail, out, ctx, prev, hc⟩) (id := id) (l := l) (rest := tail) rfl hmem]
+    cases b <;> exact ⟨rfl, rfl⟩
 
 theorem initCtx_spec (id : String) : id ∈ initCtx ↔ id = "__builtin_va_list" := by
   simp [initCtx, builtinTypedefs]
   exact eq_comm
 
-theorem declareTypename_spec (s : St source) (id x : String) :
-    ∃ s', (declareTypename id).run s = .ok ((), s') ∧
-      (x ∈ s'.ctx ↔ x = id ∨ x ∈ s.ctx) ∧ s'.out = s.out ∧ s'.input = s.input := by
-  refine ⟨{ s with ctx := s.ctx.insert id }, rfl, ?_, rfl, rfl⟩
-  change x ∈ s.ctx.insert id ↔ _
-  simp only [Std.HashSet.mem_insert, beq_iff_eq, eq_comm (a := id)]
+theorem declareTypename_spec (s : St source) (keyword : Nat) (r : IdRef)
+    (x : String) (l : loc) (hk : s.out[keyword]? = some (.TYPEDEF l))
+    (hi : keyword < r.idx) (hr : s.out[r.idx]? = some (.VAR_NAME (r.id, r.loc))) :
+    ∃ s', (declareTypename keyword r).run s = .ok ((), s') ∧
+      (x ∈ s'.ctx ↔ x = r.id ∨ x ∈ s.ctx) ∧ s'.out = s.out ∧ s'.input = s.input := by
+  refine ⟨{ s with
+    ctx := s.ctx.insert r.id
+    resolved := .bindType s.resolved hi (by simpa using hk) (by simpa using hr) }, ?_, ?_, rfl, rfl⟩
+  · dsimp only [declareTypename, StateT.run, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.bind, Except.pure]
+    have hword : isTypedefKeyword s.out[keyword]? = true := by rw [hk]; rfl
+    rw [dif_pos (And.intro hword (And.intro hi hr))]
+    rfl
+  · change x ∈ s.ctx.insert r.id ↔ _
+    simp only [Std.HashSet.mem_insert, beq_iff_eq, eq_comm (a := r.id)]
 
 theorem declareVarname_spec (s : St source) (id x : String) :
     ∃ s', (declareVarname id).run s = .ok ((), s') ∧
       (x ∈ s'.ctx ↔ x ≠ id ∧ x ∈ s.ctx) ∧ s'.out = s.out ∧ s'.input = s.input := by
-  refine ⟨{ s with ctx := s.ctx.erase id }, rfl, ?_, rfl, rfl⟩
+  refine ⟨{ s with ctx := s.ctx.erase id, resolved := s.resolved.shadow id }, rfl, ?_, rfl, rfl⟩
   change x ∈ s.ctx.erase id ↔ _
   simp only [Std.HashSet.mem_erase, Bool.eq_false_iff, ne_eq, beq_iff_eq, eq_comm (a := id)]
 
 /-- Saving before an arbitrary successful nested parse and restoring after
     it leaves all nested output in place and reinstates the outer scope. -/
 theorem restore_scope {α : Type} (a : M source α) (s s' : St source) (x : α)
-    (h : a.run s = .ok (x, s')) :
+    (h : a.run s = .ok (x, s')) (hle : s.out.size ≤ s'.out.size) :
     (do
       let saved ← saveCtx
       let result ← a
       restoreCtx saved
-      pure result : M source α).run s = .ok (x, { s' with ctx := s.ctx }) := by
+      pure result : M source α).run s = .ok (x, { s' with
+        ctx := s.ctx
+        resolved := .restore s'.resolved s.resolved (by simpa using hle) }) := by
   change a s = _ at h
   dsimp only [saveCtx, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get,
     StateT.get, pure, StateT.pure, Except.bind, Except.pure]
   rw [h]
+  dsimp only [restoreCtx, bind, StateT.bind, get, getThe, MonadStateOf.get,
+    StateT.get, pure, StateT.pure, Except.bind, Except.pure]
+  rw [dif_pos hle]
   rfl
 
 end LCC.Cparser.Preparser

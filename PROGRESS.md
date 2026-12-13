@@ -2467,3 +2467,13 @@ Explicit builds, root (1,893 jobs), regression tests and axiom checks
 passed. Full-word composition takes two lexer EOF lemmas. Next, strengthen
 the global classification invariant. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 — Post-parity parser, global typedef provenance
+
+Proved a resolution history and earlier declaration evidence for every
+nonbuiltin typedef-name use on unclassified input. Added constant-index
+checks for typedef declarations and scope restoration. Explicit and root
+builds, native compiler, regression and axiom checks passed. The native
+compiler matched ccomp on all 84 assemblies and all 84 status/stdout pairs.
+See [the parser record](docs/progress/PostParity-parser.md). Next, abstract
+the source result over independent lexer and literal-merging relations.

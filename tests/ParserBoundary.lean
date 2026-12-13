@@ -1,6 +1,7 @@
 /- Regression cases and independent kernel receipts for the finite parser boundary. -/
 import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.PreparserProof
+import LCC.Cparser.TypedefProof
 import LCC.Cparser.ParseProof
 
 namespace LCC.Cparser
@@ -63,5 +64,23 @@ private def declarationWord : List token :=
 #guard !(parse_preprocessed_text "f.i" "int x; /* ???/\n */").isOk
 #guard !(parse_string_with_fuel 0 "f.i" "int x;").isOk
 #guard (parse_string_with_fuel 25 "f.i" "int x;").isOk
+
+#print axioms Preparser.classifyDetailed_resolution
+#print axioms Preparser.classifyDetailed_resolved
+#print axioms Preparser.Resolution.context_origin
+#print axioms Preparser.classifyDetailed_type_use
+#print axioms Preparser.classifyDetailed_type_origin
+#print axioms Preparser.classifyDetailed_type_declared
+
+#guard (parse_string "f.i"
+  "typedef int A, *B, (*F)(A); B x; F p; int f(A x) { return p(x); }").isOk
+#guard (parse_string "f.i"
+  "int typedef A; A f(A x) { typedef A B; { typedef int A; A y = 0; } B z = x; return z; }").isOk
+#guard (parse_string "f.i"
+  "typedef int T; int f(int T) { return T; } T g(T t) { return t; }").isOk
+#guard (parse_string "f.i"
+  "typedef struct { int x; } S; typedef S *P; S f(P p) { return *p; }").isOk
+#guard !(parse_string "f.i" "int f(void) { typedef int T; } T x;").isOk
+#guard !(parse_string "f.i" "int f(void) { int x; x y; }").isOk
 
 end LCC.Cparser
