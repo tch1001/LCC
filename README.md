@@ -127,8 +127,8 @@ of `Asmexpand.expand_program` with a balanced stack. The CLI still uses the
 unchecked expander. The theorem stops at expanded instruction semantics.
 
 The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
-record partial proofs about Cleanup's ordered declaration and debug effects.
-The full source-language boundary remains open.
+cover Cleanup's declaration and debug effects and a translation validator
+for closed signed-integer programs. The full source-language boundary remains open.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
 checks signed-int expression typing, bindings and semantics on the Cabs and

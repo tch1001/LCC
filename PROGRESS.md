@@ -2652,3 +2652,13 @@ backward simulation for accepted non-debug silent runs. Full
 five core axiom receipts, 8,720 audited declarations and 84/84 corpus runs
 and byte-identical assemblies. No current failures. Next connect frontend
 validators. See [scope and remaining stages](docs/progress/PostParity-integration.md).
+
+## 2026-12-14 — post-parity transforms, signed-int validation
+
+`TransformProof.validate_eq` proves equal CSemantics observations for two
+programs with an accepted symbolic translation certificate. This includes
+Unblock's real initializer hoisting and Rename's change of local names on
+the tested inputs. Both the explicit module builds and LCC passed. The
+driver-level regression and four axiom checks passed. Next expose each stage
+of transformWithDebug and handle structured switches. Details in
+`docs/progress/PostParity-transforms.md`.
