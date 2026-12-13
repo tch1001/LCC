@@ -46,3 +46,33 @@ Both macro modules, `lake build LCC` (1895 jobs) and
 `lake env lean tests/PreprocessMacros.lean` passed. Both theorems use only
 the three standard axioms. No open build failure. Next implement directive
 syntax and its state semantics, inclusion and the frontend bridge.
+
+## 2026-12-14 • Directives, inclusion and source-to-output theorem
+
+`LCC.Cparser.Preprocess.run_sound` links real input and output strings through
+`Translates`. `Processes` carries macro definitions into and out of included
+sources and requires each source to balance its own conditional stack.
+`Step` and `Chooses` specify local execution, skipped groups, branch choice,
+definitions, undefinition and expansion. Inputs are explicit strings and a
+header association list, with quotes or angle brackets in the key. There is
+no assumption on GCC, header search or the host filesystem. The result uses
+one space between spellings and one final LF, then rechecks tokenization.
+A successful result has both the source derivation and exactly the derived
+spellings on the output side. This is a new path. Default GCC use is unchanged.
+
+The specification shares the restricted line grammar, integer predicate,
+header lookup policy, lexical tables and rendering convention. It is not
+an equivalence theorem to ISO C or GCC. Conditions support ifdef/ifndef,
+defined, one logical negation, and a macro-expanded single decimal constant
+or identifier. Unknown directives, active errors, redefinitions, line
+markers, pragmas, calculated includes, unrestricted expressions and
+unrecognized active text fail. Headers have no per-directory search.
+Default predefinitions model three freestanding C11 constants. Inputs must
+supply other definitions explicitly. No source locations are preserved.
+
+`lake build LCC.Cparser.Preprocess.DirectivesProof LCC.Cparser.Preprocess`,
+`lake build LCC.Cparser.PreprocessProof`, `lake env lean tests/Preprocess.lean`
+and `lake build LCC` (1899 jobs) passed. The first build includes the changed
+directive module. `step_sound`, `process_sound` and `run_sound` use only the
+three standard axioms. No open failure. Next connect to FrontendHook and test
+the actual parser, elaborator and C2C on checked text.

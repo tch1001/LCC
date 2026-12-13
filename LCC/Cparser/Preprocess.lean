@@ -1,0 +1,67 @@
+/-
+  Checked, freestanding preprocessing path. No host preprocessor, filesystem
+  lookup or implicit compiler builtins. The frontend adapter is separate.
+-/
+import LCC.Cparser.Preprocess.Directives
+
+namespace LCC.Cparser.Preprocess
+
+abbrev Headers := List (String × String)
+
+structure Env where
+  /-- Include keys retain quote/angle delimiters. The first match wins. -/
+  headers : Headers := []
+  /-- Explicit initial decimal object macros. No implicit host definitions. -/
+  predefined : List (String × Nat) := [("__STDC__", 1), ("__STDC_VERSION__", 201112),
+    ("__STDC_HOSTED__", 0)]
+  /-- Maximum height, not a bound on total work. -/
+  fuel : Nat := 4096
+  deriving Repr
+
+def initialDefs (env : Env) : Macros :=
+  env.predefined.map fun (k, n) => (k, .object [toString n])
+
+def readSource (source : String) : Option (List Directive) :=
+  (tokens source).bind lines
+
+/-- The conditional stack belongs to one file, while the definition
+    table passes into and back out of every included source. -/
+def process (headers : Headers) (budget : Nat) :
+    Nat → State → List Directive → Option (Macros × Tokens)
+  | _, s, [] =>
+    if s.stack.isEmpty then some (s.defs, []) else none
+  | 0, _, _ :: _ => none
+  | fuel + 1, s, d :: ds => do
+    let (s', act) ← step budget s d
+    match act with
+    | .emit ts =>
+      let (final, rest) ← process headers budget fuel s' ds
+      return (final, ts ++ rest)
+    | .includeFile name =>
+      let source ← headers.lookup name
+      let included ← readSource source
+      let (defs, ts) ← process headers budget fuel ⟨s'.defs, []⟩ included
+      let (final, rest) ← process headers budget fuel ⟨defs, s'.stack⟩ ds
+      return (final, ts ++ rest)
+
+def preprocess (env : Env) (source : String) : Option Tokens := do
+  guard (env.predefined.all (fun (name, _) => macroName name))
+  let ds ← readSource source
+  let (_, out) ← process env.headers env.fuel env.fuel ⟨initialDefs env, []⟩ ds
+  return out
+
+/-- Always separate adjacent token spellings and terminate the file. -/
+def render (ts : Tokens) : String := String.intercalate " " ts ++ "\n"
+
+def spellings (ts : Tokens) : Tokens := ts.filter (fun t => t != " " && t != "\n")
+
+/-- Require a successful round trip through the preprocessing-token grammar.
+    This also rejects a newly formed trigraph inside a spliced literal. -/
+def run (env : Env) (source : String) : Option String := do
+  let ts ← preprocess env source
+  let text := render ts
+  let out ← tokens text
+  guard (spellings out == ts)
+  return text
+
+end LCC.Cparser.Preprocess

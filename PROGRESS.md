@@ -2461,3 +2461,10 @@ tables and scope limits. Next implement macro expansion.
 `Expands.normal` proves the absence of unexpanded macro names. Regressions
 and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
 list omissions. Next parse and execute directives.
+
+## 2026-12-14 • Post-parity preprocessing, directives and includes
+
+The new pure `LCC.Cparser.Preprocess.run` has a soundness theorem over source
+and output strings, initial definitions and header contents. All new tests
+and root build pass. See [lane notes](docs/progress/PostParity-preprocess.md)
+for restricted grammar and open work. Next add the actual frontend bridge.
