@@ -1,4 +1,5 @@
 /- Run with lake env lean tests/AArch64.lean -/
+import LCC.AArch64.AsmgenProof
 import LCC.AArch64.OpTyping
 import LCC.AArch64.EvalProof
 import LCC.AArch64.ConventionsProof
@@ -79,5 +80,44 @@ private def evaluate (op : Operation) (args : List Val) :=
 #print axioms eval_shift_stack_operation
 #print axioms eval_offset_addressing
 #print axioms eval_operation_preserved
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm
+
+#guard is_logical_imm32 0x55555555
+#guard is_logical_imm32 0x80000001
+#guard is_logical_imm64 0x00ff00ff00ff00ff
+#guard !is_logical_imm32 0 && !is_logical_imm64 I64.mone && !is_logical_imm64 0x12345678
+#guard loadimm32 .X0 0 [] == [.Pmovz .W .X0 0 0]
+#guard loadimm64 .X0 I64.mone [] == [.Pmovn .X .X0 0 0]
+#guard loadimm64 .X0 0xffff1234ffff5678 [] ==
+  [.Pmovn .X .X0 0xa987 0, .Pmovk .X .X0 0x1234 32]
+#guard loadimm64 .X0 0x00120000abcd0000 [] ==
+  [.Pmovz .X .X0 0xabcd 16, .Pmovk .X .X0 0x12 48]
+
+private def compile (op : Operation) (args : List Mreg) (r : Mreg) : Option Code :=
+  match transl_op (fun _ => false) op args r [] with
+  | .ok c => some c
+  | .error _ => none
+
+#guard compile .Olowlong [.R2] .R1 == none
+#guard compile .Olowlong [.R2] .R2 == some [.Pcvtx2w .X2]
+#guard compile .Omove [.R4] .F0 == none
+#guard compile .Oadd [.R4] .R2 == none
+#guard compile .Omulladd [.R1,.R2,.R3] .R0 ==
+  some [.Pmadd .X .X0 .X2 .X3 (.RR0 .X1)]
+#guard compile (.Oaddimm 0x123456) [.R1] .R2 ==
+  some [.Paddimm .W (.RR1 .X2) (.RR1 .X1) 0x123000, .Paddimm .W (.RR1 .X2) (.RR1 .X2) 0x456]
+#guard compile (.Osel (.Ccompf .Clt) .Tint) [.R1,.R2,.F0,.F1] .R0 ==
+  some [.Pfcmp .D .D0 .D1, .Pcsel .X0 .X1 .X2 .TCmi]
+#guard compile (.Ocmp (.Cnotcompfszero .Cle)) [.F1] .R1 ==
+  some [.Pfcmp0 .S .D1, .Pcset .X1 .TChi]
+
+#print axioms preg_of_injective
+#print axioms loadimm_correct
+#print axioms transl_intconst_correct
+#print axioms transl_longconst_correct
 
 end LCC.AArch64

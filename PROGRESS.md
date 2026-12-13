@@ -2462,3 +2462,13 @@ Explicit module builds, the integrated root and tests/AArch64.lean passed.
 The [AArch64 record](docs/progress/PostParity-aarch64.md) lists the remaining
 injection and less-defined-value lemmas. Next implement assembly and immediate
 materialization. The driver remains closed.
+
+## 2026-12-14 — post-parity AArch64 operation generation
+
+Added physical registers, instruction types, immediate recognition and
+operator lowering. Proved both constant loaders against execution and the
+operator evaluator with preservation of other machine registers and SP.
+Explicit modules, root, both Lean tests and 7670 LLVM/Unicorn cases passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next implement
+Mach program translation and its recursion proof. The full simulation,
+assembly printer and driver remain open.
