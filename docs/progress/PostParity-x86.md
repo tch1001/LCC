@@ -73,3 +73,37 @@ Passed checks under `../lean-job`:
 
 No outstanding build failure. Next work is the x86-64 OS and ABI bridge,
 then extending coverage beyond leaf arithmetic.
+
+## 2026-12-14 — x86-64 platforms
+
+`LCC.X86.PlatformABI` selects the x86-64 ABI from the targets lane's
+`Target.Selection` (identical source from `1735636`). It proves
+register partition, caller-save results, argument acceptability including
+Win64 home space, and agreement of the three SysV configurations with LCC.
+The CompCert Cygwin machine is LP64 with the Win64 calling convention.
+Variadic call fixup chooses the corresponding existing Asmexpand algorithm.
+
+`LCC.X86_64.compileCsyntax` accepts the SysV systems, returns the actual
+pre-expansion program and emits text using Pipeline's per-unit relocation
+and printer configuration. `compileCsyntax_correct` gives the existing
+backward simulation to that program under ExternalCalls and the source
+strategy decisions. It also proves the resulting text is exactly the
+result of Pipeline.compile_csyntax under those options. Expansion and text
+correctness remain outside this theorem. Cygwin is rejected by the SysV
+compiler. There is no change to host tool or driver validation.
+
+Passed with existing dependency warnings:
+
+- `../lean-job lake build LCC.Target.Selection LCC.X86.PlatformABI LCC.X86.PlatformCompiler LCC`
+  (1,900 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-platforms.sh` checks seven axiom
+  footprints (only propext, Classical.choice, Quot.sound), ABI tables and
+  variadic fixups. It runs the current frontend on an ordinary arithmetic
+  and external-call unit and feeds its Csyntax to the three configurations.
+  The Linux program returns 38 against GCC helpers. Clang creates FreeBSD ELF
+  and macOS Mach-O objects. llvm-objdump reports the expected Mach-O GOT load
+  relocation for `_bias` and branch relocation for `_adjust`.
+
+No remaining build failure. No BSD or macOS runtime was exercised. Non-Linux
+frontend facilities and host toolchains remain separate work. Next, use
+the Win64 argument layout for scalar Cygwin leaf functions.

@@ -2900,3 +2900,12 @@ The new `validate_sound` and `validatedRun_checked` tie actual candidate
 strings to derived spellings and the real frontend result. Both GCC fixture
 modes, mutation tests and the root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
 record coverage. Next prove determinism of derivations.
+
+### 2026-12-14 — Post-parity x86, 64-bit system selection
+
+`LCC.X86_64.compileCsyntax` selects the existing SysV pipeline and printer
+for Linux, BSD and macOS. Successful compilation implies backward simulation
+to its pre-expansion result. Cygwin has separate Win64 ABI definitions and
+is rejected by this SysV path. Explicit builds and root passed (1,900 jobs).
+Linux executed, macOS and BSD cross-assembled. See the
+[receipt](docs/progress/PostParity-x86.md). Next, Cygwin scalar lowering.

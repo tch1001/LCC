@@ -38,12 +38,13 @@ operations, register constraints, calling conventions, frame layout, and Mach
 to pre-expansion assembly translation. They are separate from the supported
 x86-64 Linux driver and its correctness theorem.
 
-**IA32 development (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
+**Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
 give Linux and BSD their 32-bit signature, register and argument-stack
 conventions. A separate compiler for scalar Cminor leaf functions proves
 agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
-differential tests against GCC. The executable driver and whole-compiler
-theorem still target x86-64 Linux.
+differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
+pipeline and printer for Linux, BSD or macOS, with a proof through
+pre-expansion Asm. The executable driver still targets x86-64 Linux.
 
 A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
 is in development for Linux and Apple systems. The driver still supports
