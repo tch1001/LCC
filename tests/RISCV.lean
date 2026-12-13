@@ -34,3 +34,28 @@ private def locations (m : Model) (xs : List Xtype) (va : Option Int := none) :=
 #print axioms frame_env_ranges
 #print axioms frame_env_aligned
 #print axioms MReg.index_inj
+
+private def addLeaf : Cminor.Function :=
+  ⟨⟨[.Xint, .Xint], .Xint, cc_default⟩, [.xH, .xO .xH], [], 0,
+   .Sreturn (some (.Ebinop .Oadd (.Evar .xH) (.Evar (.xO .xH))))⟩
+private def wideLeaf : Cminor.Function :=
+  ⟨⟨[], .Xlong, cc_default⟩, [], [], 0,
+   .Sreturn (some (.Econst (.Olongconst 0x123456789abcdef0)))⟩
+#guard compileLeaf .rv32 addLeaf == some
+  [⟨.tmp 0, .mov (.arg 0)⟩, ⟨.tmp 1, .mov (.arg 1)⟩,
+   ⟨.tmp 0, .alu .w .add (.tmp 1)⟩, ⟨.arg 0, .mov (.tmp 0)⟩]
+#guard compileLeaf .rv32 wideLeaf == none
+#guard compileLeaf .rv64 wideLeaf == some
+  [⟨.tmp 0, .li64 0x123456789abcdef0⟩, ⟨.arg 0, .mov (.tmp 0)⟩]
+#guard compileLeaf .rv64 {addLeaf with fn_sig := ⟨[.Xptr, .Xint], .Xint, cc_default⟩} == none
+#guard compileLeaf .rv32 {addLeaf with fn_body := .Sreturn (some (.Econst (.Olongconst 1)))} == none
+#guard compileLeaf .rv32 {addLeaf with fn_body := .Sreturn (some (.Eload .Mint32 (.Evar .xH)))} == none
+#guard compileLeaf .rv32 {addLeaf with fn_stackspace := 1} == none
+
+#print axioms loadimm32_correct
+#print axioms loadimm64_correct
+#print axioms run_binaryCode
+#print axioms run_unaryCode
+#print axioms selectBinary_correct
+#print axioms translExpr_correct
+#print axioms compileLeaf_correct
