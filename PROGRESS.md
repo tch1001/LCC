@@ -2528,3 +2528,10 @@ singleton closed main conversion under arbitrary initial state with entry
 name main. Builds and seven tests passed, including 39 axiom probes.
 Next extend to the extra external prototype from Unblock. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, closed transformed units
+
+Proved direct conversion after prototype prefixes including the real
+Unblock debug declaration, with a source-only syntax predicate. 16
+modules, LCC and eight test files passed. Next work on direct local
+reads. See docs/progress/PostParity-c2c.md.

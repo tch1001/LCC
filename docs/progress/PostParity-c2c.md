@@ -235,3 +235,21 @@ after correcting the arbitrary-literal test to unfold the source equations.
 locals, loops, switches and calls. The syntactic singleton also excludes
 the separate __builtin_debug declaration inserted by Unblock. Next extend
 the source shape to support an extern prefix and check actual transforms.
+
+## 2026-12-14 — Source grammar for actual transformed programs
+
+`Direct.closedProgram` checks only typed-C syntax and supports external
+prototypes ahead of main. The proof moves each declaration into the
+preloaded environment without changing the actual monadic converter
+action. This covers the __builtin_debug prototype from Unblock.
+`convertClosed_correct` proves that this syntax and a successful signed
+integer source evaluation imply the real converter succeeds, resets
+diagnostics and gives precisely the silent Csem termination behavior.
+`validate_closed` discharges the C2C validation obligation on a trace.
+Neither theorem assumes any target evaluation or validator success.
+Tests use FrontendHook.run and check the transformed two-declaration
+programs. They cover defined and undefined returns and distinguish
+disjoint support for locals and loops. All 16 C2C modules and LCC built
+(1905 jobs), all eight test files passed with 44 guards and 44 standard
+axiom probes. Next bridge stamped source variables to interned local reads
+in the direct reasoning. Current local programs still require validation.
