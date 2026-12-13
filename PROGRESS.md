@@ -2541,3 +2541,11 @@ A terminating call with matching input pairs gives E0 and the result in
 a0/a1 in the pre-expansion model. Explicit builds and Lean tests passed,
 as did 28,000 differential calls. Next connect floating-point arithmetic
 to Cminor evaluation. See [the scope and premises](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Hard-float calls
+
+The experimental C path uses Cminor functions for homogeneous FP
+arithmetic. The return-value proof allows different NaN payloads and
+signs. Sqrt and fused builtins retain their separate expression proof.
+Builds, Lean tests and 28,960 emulated calls passed. Next examine
+integer comparison expansion. [Details](docs/progress/PostParity-riscv.md).

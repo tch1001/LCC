@@ -266,3 +266,41 @@ passed again, 28,000 matching calls and four rejections. No failing
 command. Next connect hard-float arithmetic to Cminor evaluation while
 accounting for target-specific NaNs. General C, memory, control flow and
 the production driver remain outside this subset.
+
+## 2026-12-14 · Hard-float Cminor calls
+
+FP.compileFunction and FP.emitFunction now handle homogeneous functions
+with up to eight arguments. The C adapter routes arithmetic, negation
+and absolute value through these Cminor functions. Square root and fused
+builtin calls still take the FP.Expr path and carry only that expression
+proof. Homogeneous.compiled_call factors out the parameter-assignment
+and return-statement reasoning shared with RV32 split-long calls.
+
+FP.compileFunction_call and FP.emitFunction_call prove E0 and value
+agreement with terminating Cminor calls from corresponding inputs. Both
+results are NaNs or they agree exactly, including signs of zeros, as
+expressed by FP.Precision.same and same_value. The payload exception is
+necessary because the existing Cminor evaluator and RISC-V use different
+NaN policies. The result is observed in temporary f0 before the final
+printed move to fa0. Neither that move nor the assembler, FP flags or
+rounding-mode changes are modeled. These theorems use fixed nearest-even
+rounding, and do not rely on the x86 pointer model.
+
+Explicit builds passed for FloatLeaf, FloatSelection, FloatCall,
+Homogeneous, SplitCall, CSubset, LCC.RISCV and LCC (1,919 jobs).
+The Lean axiom reports are subsets of propext, Classical.choice and
+Quot.sound. Tests reject mixed precision, extra parameters, and unbound
+arguments. Differential tests added signed and quiet NaN inputs,
+negated sums, absolute quotients and more deeply nested expressions.
+All 28,960 calls matched, with all four rejection tests passing.
+
+| ISA | Integer definitions | FP definitions | Matching calls |
+|---|---:|---:|---:|
+| RV32IMAFD | 144 | 31 | 7,000 |
+| RV32IMAFDC | 144 | 31 | 7,000 |
+| RV64IMAFD | 156 | 31 | 7,480 |
+| RV64IMAFDC | 156 | 31 | 7,480 |
+
+No failing command. Next address the gap between logical pre-expansion
+register contents and the emitted integer comparisons. The general
+C, RTL/Mach, memory and production-driver limitations remain.

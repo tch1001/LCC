@@ -77,6 +77,8 @@ def fp_functions():
         suf = "f" if tag == "s" else ""
         exprs = {"add": "x + y", "sub": "x - y", "mul": "x * y", "div": "x / y",
                  "mix": "(x - y) * (y + z)", "neg": "-x",
+                 "neg_sum": "-(x+y)", "abs_quotient": f"__builtin_fabs{suf}(x/y)",
+                 "deep": "(x + y) / (y - z) - (z + x) * (z / x)",
                  "abs": f"__builtin_fabs{suf}(x)", "sqrt": f"__builtin_sqrt{suf}(x)",
                  "fma": f"__builtin_fma{suf}(x, y, z)",
                  "nested": f"__builtin_fma{suf}(x + z, y / x, -z)"}
@@ -197,7 +199,8 @@ def test(bits, work, compressed):
         sign = 1 << (size - 1)
         inf = 0x7f800000 if size == 32 else 0x7ff0000000000000
         one = 0x3f800000 if size == 32 else 0x3ff0000000000000
-        edges = [0, sign, one, sign | one, inf, inf | sign, 1, inf - 1, inf + 77]
+        edges = [0, sign, one, sign | one, inf, inf | sign, 1, inf - 1, inf + 77,
+                 inf + (1 << (22 if size == 32 else 51)) + 1, sign | (inf + 91)]
         for j in range(40):
             inputs = [box | (edges[(j + i) % len(edges)] if j < len(edges) else
                              rng.getrandbits(size)) for i in range(len(params.split(", ")))]

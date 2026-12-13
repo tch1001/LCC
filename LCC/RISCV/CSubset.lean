@@ -1,6 +1,6 @@
 /- Experimental preprocessed C adapter. See PostParity-riscv.md for limits. -/
 import LCC.RISCV.IntegerC
-import LCC.RISCV.FloatLeaf
+import LCC.RISCV.FloatCall
 import LCC.RISCV.SplitCall
 
 namespace LCC.RISCV
@@ -58,12 +58,40 @@ def expr (p : Precision) (env : Bindings) : expression → Option Expr
 termination_by e => sizeOf e
 decreasing_by all_goals simp_wf <;> omega
 
-def lowerFunction : definition → Option (String × Precision × Expr)
+def varName (i : Index) := Pos.ofNat2 (i.val + 1)
+
+def binop : Precision → Bin → Cminor.BinaryOperation
+  | .single, .add => .Oaddfs | .double, .add => .Oaddf
+  | .single, .sub => .Osubfs | .double, .sub => .Osubf
+  | .single, .mul => .Omulfs | .double, .mul => .Omulf
+  | .single, .div => .Odivfs | .double, .div => .Odivf
+
+/-- Square root and fused operations are builtins in Cminor. They retain
+    the separate FP.Expr path until builtin calls are handled. -/
+def toCminor (p : Precision) : Expr → Option Cminor.Expr
+  | .arg i => some (.Evar (varName i))
+  | .unary .neg a => do
+    return .Eunop (if p = .single then .Onegfs else .Onegf) (← toCminor p a)
+  | .unary .abs a => do
+    return .Eunop (if p = .single then .Oabsfs else .Oabsf) (← toCminor p a)
+  | .binary op a b => do return .Ebinop (binop p op) (← toCminor p a) (← toCminor p b)
+  | .unary .sqrt _ | .fused .. => none
+
+def emitC (t : Model) (name : String) (p : Precision) (env : Bindings) (e : Expr) : Option String :=
+  match toCminor p e with
+  | none => emit p name e
+  | some x =>
+    let ids := env.reverse.map (fun binding => varName binding.2)
+    let fn : Cminor.Function := ⟨⟨List.replicate ids.length p.xtype, p.xtype, cc_default⟩,
+      ids, [], 0, .Sreturn (some x)⟩
+    emitFunction t p name fn
+
+def lowerFunction : definition → Option (String × Precision × Bindings × Expr)
   | .FUNDEF specs (.Name name (.PROTO .JUSTBASE (params, false)) [] _) []
       (.BLOCK [.RETURN (some body) _] _) _ => do
     let p ← precision specs
     let env ← bind p params
-    return (name, p, ← expr p env body)
+    return (name, p, env, ← expr p env body)
   | _ => none
 
 end FP
@@ -167,7 +195,7 @@ def compileText (t : Model) (file source : String) : Except String String := do
     let (name, emitted) ←
       match IntegerC.lowerFunction t decl, FP.lowerFunction decl, SplitLong.lowerFunction t decl with
       | some (name, fn), _, _ => pure (name, emitLeaf t name fn)
-      | _, some (name, p, e), _ => pure (name, FP.emit p name e)
+      | _, some (name, p, env, e), _ => pure (name, FP.emitC t name p env e)
       | _, _, some (name, fn) =>
         pure (name, (SplitLong.compileFunction fn).bind (emitBlock .rv32 name))
       | _, _, _ => throw s!"{file}: unsupported RISC-V leaf definition"

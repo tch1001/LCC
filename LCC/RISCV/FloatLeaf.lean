@@ -150,11 +150,13 @@ def emitInst (p : Precision) (i : Inst) : String :=
       | .madd => "fmadd" | .msub => "fmsub" | .nmadd => "fnmadd" | .nmsub => "fnmsub"
     s!"\t{mn}{suff}\t{d}, {d}, {(scratch b).asmName}, {(scratch c).asmName}\n"
 
-def emit (p : Precision) (name : String) (e : Expr) : Option String := do
+def emitBlock (p : Precision) (name : String) (code : Block) : Option String := do
   guard (validSymbol name)
-  let code ← compile e
   return s!"\t.text\n\t.p2align 2\n\t.globl {name}\n\t.type {name}, @function\n{name}:\n" ++
     String.join (code.map (emitInst p)) ++
     s!"\tfmv.d\tf10, f0\n\tret\n\t.size {name}, .-{name}\n"
+
+def emit (p : Precision) (name : String) (e : Expr) : Option String :=
+  (compile e).bind (emitBlock p name)
 
 end LCC.RISCV.FP
