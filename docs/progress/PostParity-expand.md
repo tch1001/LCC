@@ -78,3 +78,33 @@ LCC.X86.AsmexpandProof LCC` and `lake env lean tests/AsmexpandProof.lean`
 passed via the shared wrapper. The two emitter theorems use only
 `[propext, Quot.sound]`. The other five added axiom reports have the three
 standard axioms.
+
+## 2026-12-14 — Relocation and a proof for all constant returns
+
+`Relocation.lean` defines `translate` by concatenating per-instruction
+fragments. For a non-variadic function with debug off, no builtins, and
+ordinary-size prologues, `expand_function_exact` proves that the actual
+stateful expander returns this code. It includes direct and indirect calls
+and tail jumps with the AL fixup for variadic or unprototyped callees.
+`relocate_tail` maps code boundaries by expanded prefix length.
+`label_relocate` proves the first matching label is found at that position.
+`jump_simulation` relates the actual `goto_label` results in pre-expansion
+and expanded functions. This does not yet establish agreement on flags for
+all conditional branches or across arbitrary bodies.
+
+`ConstantMain.lean` proves termination with result n in both machines for
+every 32-bit n, when the entry function is the indicated constant-return
+shape. `constant_main_correct` eliminates the validation premise of
+`expand_program_correct` under source-only hypotheses of successful memory
+initialization and lookup of the four-instruction source main, debug off,
+and successful expansion. Other functions and globals are arbitrary.
+`constant_main_target` also stands alone at the seven-instruction target
+shape (including the CFI directive). No evaluated test is used to prove
+this family. The stack block, stores, loads, fetch and return are proved
+from the model's initial state.
+
+The shared wrapper built `LCC.X86.AsmexpandProof.Simulation`, `.Relocation`,
+`LCC.X86.AsmexpandProof`, `.ConstantMain` and `LCC`. Regression checks in
+`tests/AsmexpandProof.lean` passed including a duplicate label after a
+variadic call and prologue. All 18 axiom reports are within the three
+standard axioms. Next extend validation to supported, pure inlined builtins.

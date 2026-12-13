@@ -1,4 +1,5 @@
 import LCC.X86.AsmexpandProof
+import LCC.X86.AsmexpandProof.ConstantMain
 import LCC.Driver.PipelineTest
 
 /-! Executable regressions. Only the theorems printed below are proof claims. -/
@@ -60,6 +61,27 @@ def leaf (n : Int32) : Asm.program :=
   | .error _ => false
   | .ok tp => !(check 100 (leaf 42) tp)
 
+-- Scanning for a label must count a four-instruction prologue and a
+-- two-instruction variadic call, then stop at the first duplicate.
+def branchCode : Asm.code :=
+  let sg := { signature_main with sig_cc := {cc_default with cc_vararg := some 0} }
+  [.Pallocframe 16 8 0, .Pcall_s Pos.xH sg, .Plabel Pos.xH,
+   .Pfreeframe 16 8 0, .Pret, .Plabel Pos.xH]
+
+#guard branchCode.all supported
+#guard label_pos Pos.xH 0 branchCode == some 3
+#guard relocate branchCode 3 == 7
+#guard label_pos Pos.xH 0 (translate branchCode) == some 7
+#guard match Asmexpand.expand_function {} Pos.xH ⟨signature_main, branchCode⟩ with
+  | .ok f => f.fn_code == translate branchCode
+  | .error _ => false
+
+#print axioms constant_main_target
+#print axioms constant_main_correct
+#print axioms expand_function_exact
+#print axioms relocate_tail
+#print axioms label_relocate
+#print axioms jump_simulation
 #print axioms emit_prologue
 #print axioms emit_epilogue
 #print axioms Straight.steps

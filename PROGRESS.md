@@ -2467,3 +2467,14 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   hypotheses in `docs/progress/PostParity-expand.md`.
 - Open: preservation through arbitrary bodies, labels and return PC mapping,
   varargs. Next cover relocation and the constant-return family.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 3
+- `Relocation.lean` proves exact whole-function expansion and relocation of
+  instruction boundaries and first-hit labels for non-variadic functions
+  under the stated restrictions. `ConstantMain.lean` proves backward
+  simulation without a checker-success hypothesis for every 32-bit constant
+  in the four-instruction source main shape. See
+  `docs/progress/PostParity-expand.md`.
+- Four explicit module builds, root build, regressions and 18 axiom reports
+  passed. Remaining work includes arbitrary bodies, builtins, variadic
+  prologues, I/O and divergence. Next extend support for pure builtins.

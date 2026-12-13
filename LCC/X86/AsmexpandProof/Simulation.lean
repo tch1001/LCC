@@ -32,7 +32,7 @@ structure FrameMatch (size : Int) (ra link : Ptrofs) (sb tb : Block) (entry : Pt
     some (.Vptr tb (caller entry))
   tret : Mem.loadv Mptr tm (.Vptr tb entry) = some tsaved
 
-private theorem load_ptr_store {m m' : Mem} {b : Block} {o : Ptrofs} {v : Val}
+theorem load_ptr_store {m m' : Mem} {b : Block} {o : Ptrofs} {v : Val}
     (hs : Mem.storev Mptr m (.Vptr b o) v = some m')
     (ht : Val.load_result Mptr v = v) :
     Mem.loadv Mptr m' (.Vptr b o) = some v := by
@@ -52,7 +52,7 @@ private theorem load_ptr_other {m m' : Mem} {b : Block} {o other : Ptrofs} {v : 
   simp only [Mem.loadv, Mem.load_store_other _ _ _ _ _ _ hs' Mptr b
     (POfs.unsigned other) (.inr hsep.symm)]
 
-private theorem valid_store_ptr {m : Mem} {b : Block} {o : Ptrofs} (v : Val)
+theorem valid_store_ptr {m : Mem} {b : Block} {o : Ptrofs} (v : Val)
     (hb : POfs.unsigned o + 8 ≤ I64.modulus)
     (hv : Mem.valid_access m Mptr b (POfs.unsigned o) .Writable) :
     ∃ m', Mem.storev Mptr m (.Vptr b o) v = some m' := by
@@ -65,13 +65,14 @@ private theorem ptr_zero (b : Block) (o : Ptrofs) :
   change Val.Vptr b (I64.add I64.zero o) = _
   rw [I64.add_zero_l]
 
-private theorem fresh_source_frame (ge : genv) (f : Asm.Function)
+theorem fresh_source_frame (ge : genv) (f : Asm.Function)
     (rs : regset) (m : Mem) {size : Int} {ra link : Ptrofs}
     (hl : Layout size ra link)
     (hp : Val.load_result Mptr (rs (.IR RSP)) = rs (.IR RSP))
     (hr : Val.load_result Mptr (rs .RA) = rs .RA) :
     ∃ sb rs' m',
       exec_instr ge f (.Pallocframe size ra link) rs m = .Next rs' m' ∧
+      rs' .PC = Val.offset_ptr (rs .PC) POfs.one ∧
       rs' (.IR RSP) = .Vptr sb POfs.zero ∧ rs' (.IR RAX) = rs (.IR RSP) ∧
       Mem.range_perm m' sb 0 size .Cur .Freeable ∧
       Mem.loadv Mptr m' (.Vptr sb link) = some (rs (.IR RSP)) ∧
@@ -96,7 +97,7 @@ private theorem fresh_source_frame (ge : genv) (f : Asm.Function)
   have store₃ := Mem.storev_store _ _ _ _ _ _ h₃
   have hstep := exec_allocframe_success size ra link rs m sbMem m₂ m₃ sb halloc
     (by rw [ptr_zero]; exact h₂) (by rw [ptr_zero]; exact h₃)
-  refine ⟨sb, _, m₃, hstep, rfl, rfl, ?_, ?_, load_ptr_store h₃ hr, ?_⟩
+  refine ⟨sb, _, m₃, hstep, rfl, rfl, rfl, ?_, ?_, load_ptr_store h₃ hr, ?_⟩
   · intro o ho
     exact Mem.perm_store_1 _ _ _ _ _ _ store₃ _ _ _ _
       (Mem.perm_store_1 _ _ _ _ _ _ store₂ _ _ _ _
@@ -169,7 +170,7 @@ theorem enter_simulation (ge tge : genv) (f tf : Asm.Function)
       rs' (.IR RAX) = rs (.IR RSP) ∧ trs' (.IR RAX) = .Vptr tb (caller entry) ∧
       ∀ r, data_preg r = true → r ≠ .IR RSP → r ≠ .IR RAX →
         rs' r = rs r ∧ trs' r = trs r := by
-  obtain ⟨sb, rs', m', he, hsp', hax, free, prev, ret, hinv⟩ :=
+  obtain ⟨sb, rs', m', he, _, hsp', hax, free, prev, ret, hinv⟩ :=
     fresh_source_frame ge f rs m hl hp hr
   obtain ⟨hbound, hvalid⟩ := link_access hl hal hroom hperm
   have hmax : POfs.unsigned entry < I64.modulus := (I64.unsigned_range entry).2
