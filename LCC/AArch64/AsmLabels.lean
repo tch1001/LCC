@@ -2,7 +2,7 @@
   Translate the first matching Mach label to an assembly PC. This follows
   the code generator recursively, including variable-length constants.
 -/
-import LCC.AArch64.AsmCall
+import LCC.AArch64.AsmParam
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
@@ -51,6 +51,8 @@ inductive SupportedCode (calls : Bool) : Mach.code → Prop where
   | op {op args dst c} (ok : IntegerOp op args) (tail : SupportedCode calls c) :
       SupportedCode calls (.Mop op args dst :: c)
   | get {ofs ty dst c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgetstack ofs ty dst :: c)
+  | param {ofs ty dst c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mgetparam ofs ty dst :: c)
   | put {src ofs ty c} (tail : SupportedCode calls c) : SupportedCode calls (.Msetstack src ofs ty :: c)
   | load {chunk addr args dst c} (tail : SupportedCode calls c) :
       SupportedCode calls (.Mload chunk addr args dst :: c)
@@ -162,34 +164,34 @@ theorem IntegerOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
     exact h.skip (by cases b <;> intro hbad <;> cases hbad)
 
 def Resolved (calls : Bool) (syms : Symbols) (f : Mach.Function) (lbl : Label) (ac : Code) (c : Mach.code) : Prop :=
-  SupportedCode calls c ∧ ∃ p k, transl_code syms f c p = .ok k ∧ TargetLabel lbl ac k
+  SupportedCode calls c ∧ ∃ k, transl_code syms f c false = .ok k ∧ TargetLabel lbl ac k
 
 theorem Resolved.skip {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {c : Mach.code} {i : Instruction} (h : Resolved calls syms f lbl ac c)
     (diff : i ≠ .Plabel lbl) : Resolved calls syms f lbl (i :: ac) c := by
-  obtain ⟨good, p, k, tr, target⟩ := h
-  exact ⟨good, p, k, tr, target.skip diff⟩
+  obtain ⟨good, k, tr, target⟩ := h
+  exact ⟨good, k, tr, target.skip diff⟩
 
 theorem Resolved.access {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {c : Mach.code} {ins : Asm.Addressing → Instruction}
     {load : Bool} {r : Preg} {chunk : MemoryChunk} (h : Resolved calls syms f lbl ac c)
-    (a : Access load r chunk ins) (sz : Int) (ofs : Ptrofs) :
-    Resolved calls syms f lbl (indexed_memory_access ins sz .XSP ofs ac) c := by
+    (a : Access load r chunk ins) (sz : Int) (base : Iregsp) (ofs : Ptrofs) :
+    Resolved calls syms f lbl (indexed_memory_access ins sz base ofs ac) c := by
   unfold indexed_memory_access
   dsimp only
   split
   · exact h.skip (a.no_label _ _)
-  · obtain ⟨good, p, k, tr, target⟩ := h
+  · obtain ⟨good, k, tr, target⟩ := h
     obtain ⟨_, run, _⟩ := loadimm64_correct .X16 (POfs.to_int64 ofs)
-      (ins (.ADreg .XSP .X16) :: ac) (fun _ => .Vundef)
-    exact ⟨good, p, k, tr, (target.skip (a.no_label _ _)).moves run⟩
+      (ins (.ADreg base .X16) :: ac) (fun _ => .Vundef)
+    exact ⟨good, k, tr, (target.skip (a.no_label _ _)).moves run⟩
 
 theorem Resolved.epilogue {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {c : Mach.code} (h : Resolved calls syms f lbl ac c) :
     Resolved calls syms f lbl (make_epilogue f ac) c := by
   have a : Access true (.IR .X30) .Mint64 (Instruction.Pldrx .X30) :=
     ⟨by simp, by intros; rfl⟩
-  exact (h.skip (i := .Pfreeframe f.fn_stacksize f.fn_link_ofs) (by simp)).access a 8 _
+  exact (h.skip (i := .Pfreeframe f.fn_stacksize f.fn_link_ofs) (by simp)).access a 8 .XSP _
 
 theorem AddressPlan.labels {rel : Relocation} {ge : Asm.Genv}
     {ins : Asm.Addressing → Instruction} {k ac : Code} {v : Val} {rs : Regset}
@@ -208,10 +210,10 @@ theorem Resolved.memory {syms : Symbols} {f : Mach.Function} {lbl : Label}
     (h : Resolved calls syms f lbl k c)
     (tr : transl_addressing syms sz addr args ins k = .ok ac) (a : Access load r chunk ins) :
     Resolved calls syms f lbl ac c := by
-  obtain ⟨good, p, body, code, target⟩ := h
+  obtain ⟨good, body, code, target⟩ := h
   -- Label placement is independent of register contents and symbol values.
   have plan := address_plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) (fun _ => .Vundef) tr
-  exact ⟨good, p, body, code, plan.labels a.no_label target⟩
+  exact ⟨good, body, code, plan.labels a.no_label target⟩
 
 theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {p : Bool} {c c' : Mach.code} (body : SupportedCode calls c)
@@ -230,18 +232,28 @@ theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     exact ((ih hk find).skip (plain _)).epilogue
   | op ok _ ih =>
     obtain ⟨t, ht, hop⟩ := transl_op_inv tr
-    obtain ⟨good, p', k, hk, target⟩ := ih ht find
-    exact ⟨good, p', k, hk, ok.labels hop target⟩
+    obtain ⟨good, k, hk, target⟩ := ih ht find
+    exact ⟨good, k, hk, ok.labels hop target⟩
   | @get ofs ty dst c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change loadind .XSP ofs ty dst k = .ok ac at hi
     obtain ⟨ins, size, rfl, a⟩ := loadind_inv hi
-    exact (ih hk find).access a size ofs
+    exact (ih hk find).access a size .XSP ofs
+  | @param ofs ty dst c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    obtain ⟨arg, ha, rfl⟩ := transl_getparam_inv hi
+    obtain ⟨ins, size, rfl, a⟩ := loadind_inv ha
+    have h := (ih hk find).access a size (.RR1 .X15) ofs
+    split
+    · exact h
+    · have load : Access true (.IR .X15) .Mint64 (Instruction.Pldrx .X15) :=
+        ⟨by simp, by intros; rfl⟩
+      exact h.access load 8 .XSP _
   | @put src ofs ty c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change storeind src .XSP ofs ty k = .ok ac at hi
     obtain ⟨ins, size, rfl, a⟩ := storeind_inv hi
-    exact (ih hk find).access a size ofs
+    exact (ih hk find).access a size .XSP ofs
   | @load chunk addr args dst c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change transl_load syms chunk addr args dst k = .ok ac at hi
@@ -270,7 +282,7 @@ theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     · subst l
       simp only [Mach.find_label, Mach.is_label, decide_true, if_true, Option.some.injEq] at find
       subst c'
-      exact ⟨tail, _, k, hk, .here _ _⟩
+      exact ⟨tail, k, hk, .here _ _⟩
     · simp only [Mach.find_label, Mach.is_label, h, decide_false, Bool.false_eq_true, if_false] at find
       exact (ih hk find).skip (by simp [Ne.symm h])
   | @jump l c tail ih =>

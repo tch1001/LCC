@@ -342,3 +342,22 @@ Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
 Existing ExternalCalls assumptions still apply. Next verify Mgetparam.
 General operations, conditions, earlier passes, expansion of pseudo
 instructions including builtins, printing and driver support remain open.
+
+## 2026-12-14 — Incoming stack arguments
+
+AsmParam proves the entry-cache and reload paths for Mgetparam.
+AsmStack generalizes indexed loads to a base distinct from X16. The
+simulation preserves the correspondence between the generator's
+it1_is_parent bit and the physical X15 value across stack stores,
+arithmetic and repeated parameter loads. Label lookup always returns a
+suffix translated with the cache reset, as does the suspended caller.
+
+Explicit AsmBinary, AsmStraight, AsmStack, AsmCall, AsmParam, AsmLabels,
+AsmBranches, AsmSimulation, LCC.AArch64 and LCC builds passed (1930 jobs).
+tests/AArch64.lean passed including symbolic backward simulation and
+execution of a caller passing a ninth integer on the stack. Its callee
+uses X15, overwrites it and reloads the link from a 32768-byte offset.
+Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
+All Mach instruction families now occur in SupportedCode true, still
+with restricted Mop and Mcond. Next expand these restrictions. Earlier
+passes, assembly expansion, printing and driver support remain open.

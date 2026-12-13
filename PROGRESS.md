@@ -2569,3 +2569,11 @@ The simulations cover all Mbuiltin arguments, register clobbers, results
 and traces under the existing external-call interface. Explicit modules,
 root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next verify the X15 parent pointer cache for Mgetparam.
+
+## 2026-12-14 — post-parity AArch64 stack parameters
+
+Proved the X15 cache invariant and Mgetparam for all accepted loads.
+Every Mach instruction family now occurs in the simulations, but Mop
+and Mcond still have syntax restrictions. Explicit modules, root and
+tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next expand the operation and branch language.
