@@ -27,6 +27,8 @@ namespace LCC.Runtime.X86.Vararg
 #print axioms local_available
 #print axioms incoming_after_frame
 #print axioms frame_disps
+#print axioms sequence_correct
+#print axioms frame_fetches
 #print axioms frame_first_fetch
 
 -- Both classes hit their final registers, then advance one shared stack

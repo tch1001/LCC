@@ -47,6 +47,21 @@ private def outcome : Asm.Outcome → Option (Asm.regset × Mem)
   | .Stuck => none
   | .Next rs m => some (rs,m)
 
+private def prepare (fixed : List Xtype) (save : Image) (ap : Val) (r : Asm.regset) (m : Mem) :
+    Option Mem := do
+  let sg : Signature := ⟨fixed,.Xvoid,{cc_default with cc_vararg := some fixed.length}⟩
+  let f : Asm.Function := ⟨sg,[]⟩
+  let ge : Asm.genv := Genv.empty_genv []
+  let s : Asmexpandaux.Emitter := {current_function := f}
+  let (_,s₁) ← ((Asmexpand.expand_instruction
+    (.Pallocframe 40 (POfs.repr 32) POfs.zero)).run s).toOption
+  let (rs,m₁) ← outcome (Vararg.runFrame save ge f r m s₁.current_code.reverse)
+  let (_,s₂) ← ((Asmexpand.expand_builtin_va_start_elf64 .RDX).run
+    {s₁ with current_code := []}).toOption
+  let (_,m₂) ← outcome (Vararg.straight ge f s₂.current_code.reverse
+    (Asm.Pregmap.set (.IR .RDX) ap rs) m₁)
+  return m₂
+
 /-- Supply the last available register or the third overflow slot. The
     other location is undefined. Use the actual emitter for both fragments. -/
 private def firstArg (k : Vararg.Kind) (spill : Bool) (save fetchImage i64 : Image) :
@@ -56,10 +71,6 @@ private def firstArg (k : Vararg.Kind) (spill : Bool) (save fetchImage i64 : Ima
   let bank : Nat := if fp then 8 else 6
   let fixed := if spill then bank + 2 else bank - 1
   let ty : Xtype := if fp then .Xfloat else .Xlong
-  let sg : Signature := ⟨List.replicate fixed ty, .Xvoid, {cc_default with cc_vararg := some fixed}⟩
-  let f : Asm.Function := ⟨sg,[]⟩
-  let ge : Asm.genv := Genv.empty_genv []
-  let s : Asmexpandaux.Emitter := {current_function := f}
   -- Frame size 40 gives fullSize 224. Adjusted RSP is offset 16 and
   -- va_list occupies [24,48). The first stack argument is at 240.
   let ptr := fun off => Val.Vptr b (POfs.repr off)
@@ -76,13 +87,7 @@ private def firstArg (k : Vararg.Kind) (spill : Bool) (save fetchImage i64 : Ima
     | .FR .XMM7 => if !spill && fp then arg else .Vundef
     | .IR .RAX => .Vint (I32.repr (if fp then 8 else 0))
     | _ => .Vundef
-  let (_,s₁) ← ((Asmexpand.expand_instruction
-    (.Pallocframe 40 (POfs.repr 32) POfs.zero)).run s).toOption
-  let (rs,m₁) ← outcome (Vararg.runFrame save ge f r m s₁.current_code.reverse)
-  let (_,s₂) ← ((Asmexpand.expand_builtin_va_start_elf64 .RDX).run
-    {s₁ with current_code := []}).toOption
-  let (_,m₂) ← outcome (Vararg.straight ge f s₂.current_code.reverse
-    (Asm.Pregmap.set (.IR .RDX) (ptr 24) rs) m₁)
+  let m₂ ← prepare (List.replicate fixed ty) save (ptr 24) r m
   let (v,m₃) ← Vararg.runFetch k fetchImage i64 (ptr 24) m₂
   let overflow ← Mem.loadv .Mint64 m₃ (ptr 32)
   let saved ← Mem.loadv .Mint64 m₃ (ptr 40)
@@ -90,3 +95,36 @@ private def firstArg (k : Vararg.Kind) (spill : Bool) (save fetchImage i64 : Ima
   let cursor ← Mem.loadv .Mint32 m₃ (ptr (if fp then 28 else 24))
   return v == arg && overflow == ptr (if spill then 264 else 240) &&
     saved == ptr 48 && link == ptr 240 && cursor == .Vint (I32.repr (if fp then 176 else 48))
+
+/-- One argument from each final register, then a shared overflow stream.
+    With only 268 bytes allocated, the low int32 is available but the last
+    qword transfer required by va_int32 must fail. -/
+private def mixedArgs (size : Int) (save i32 i64 f64 composite : Image) : Option Bool := do
+  let (m,b) := Mem.alloc Mem.empty 0 size
+  let ptr := fun off => Val.Vptr b (POfs.repr off)
+  let fixed : List Xtype := List.replicate 5 .Xlong ++ List.replicate 7 .Xfloat
+  let r : Asm.regset := fun
+    | .PC => ptr 0
+    | .IR .RSP => ptr 232
+    | .IR .R9 => .Vint I32.mone
+    | .FR .XMM7 => .Vfloat Float.zero
+    | .IR .RAX => .Vint (I32.repr 8)
+    | _ => .Vundef
+  let one := Val.Vfloat (Float.of_int I32.one)
+  let m ← Mem.storev .Mint64 m (ptr 240) (.Vlong I64.one)
+  let m ← Mem.storev .Mint64 m (ptr 248) (ptr 16)
+  let m ← Mem.storev .Mfloat64 m (ptr 256) one
+  let m ← Mem.storev .Mint32 m (ptr 264) (.Vint I32.one)
+  let m₂ ← prepare fixed save (ptr 24) r m
+  let images : Vararg.Kind → Image := fun
+    | .int32 => i32
+    | .int64 => i64
+    | .float64 => f64
+    | .composite => composite
+  let (vs,m₃) ← Vararg.runMany images i64 (ptr 24)
+    [.int32,.float64,.int64,.composite,.float64,.int32] m₂
+  let gp ← Mem.loadv .Mint32 m₃ (ptr 24)
+  let fp ← Mem.loadv .Mint32 m₃ (ptr 28)
+  let overflow ← Mem.loadv .Mint64 m₃ (ptr 32)
+  return vs == [.Vint I32.mone,.Vfloat Float.zero,.Vlong I64.one,ptr 16,one,.Vint I32.one] &&
+    gp == .Vint (I32.repr 48) && fp == .Vint (I32.repr 176) && overflow == ptr 272

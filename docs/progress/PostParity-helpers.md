@@ -262,3 +262,23 @@ These include all four retrieval kinds using both the last register and
 the third spill slot, with real expansion at both placements. No
 failures remain. Next generalize retrieval to mixed sequences and connect
 caller and loader interfaces after the relevant stages are integrated.
+
+## 2026-12-14 — mixed sequences of arbitrary length
+
+`LCC.Runtime.Sequence` executes lists of requested argument kinds on one
+evolving cursor. The executor has no access to expected values or the
+incoming caller state. `sequence_correct` proves success, the original
+value list in order, the advanced cursor and framing outside that cursor
+by induction over incoming argument placements. The vector count can
+include additional arguments left unread. `frame_fetches` composes this
+proof with the whole variadic prologue and va_start. `frame_first_fetch`
+is now a corollary. As before, the placement, image, scalar ABI and local
+composition assumptions in the preceding section apply.
+
+All 16 modules and root built (1,905 jobs) and the three Lean test files
+passed including 32 standard-axiom checks. The linked test accepted 16
+candidates, rejected 20 and passed 32 execution checks. The new sequence
+tests exhaust both register banks before four mixed overflow reads.
+Truncating the last int32 slot to four readable bytes correctly fails at
+the physical qword load. No failures remain. The next caller-side step
+is to derive the AL count from actual fixup execution at the call site.

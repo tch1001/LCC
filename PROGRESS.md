@@ -2552,3 +2552,12 @@ and linked tests (16 accepted, 20 rejected, 28 execution checks) passed.
 AL, initial argument placement and the assignment of the cursor pointer
 remain explicit. Next extend retrieval to mixed sequences. See
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, mixed va_arg sequences
+
+`Vararg.frame_fetches` proves an arbitrary list of checked retrievals on
+one evolving cursor after actual frame and va_start expansion. All 16
+modules and root built (1,905 jobs). All 32 axiom checks and all 32 linked
+execution tests passed, including the truncated overflow slot. Next link
+the AL input to the emitted caller fixup. Details in
+[the helpers log](docs/progress/PostParity-helpers.md).

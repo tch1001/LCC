@@ -80,6 +80,9 @@ def fixture(folder, archive, rodata, lean):
         for spill in ("false", "true"):
             print(f"#guard firstArg .{kind} {spill} va_save va_{kind} va_int64 = some true",
                   file=lean)
+    images = "va_save va_int32 va_int64 va_float64 va_composite"
+    print(f"#guard mixedArgs 272 {images} = some true", file=lean)
+    print(f"#guard (mixedArgs 268 {images}).isNone", file=lean)
     # Redirect the last SIMD save to the wrong slot.
     code[-5] ^= 16
     print(f"example : Vararg.checkSave ⟨{base}, {code}, read8⟩ = false "
@@ -96,7 +99,7 @@ def main():
             for address in (0x410000, 0x3f0000):
                 fixture(path.parent, archive, address, lean)
         subprocess.run(["lake", "env", "lean", path], check=True)
-    print("Validated 16 linked runtime leaves, rejected 20 damaged candidates, and passed 28 execution checks.")
+    print("Validated 16 linked runtime leaves, rejected 20 damaged candidates, and passed 32 execution checks.")
 
 
 if __name__ == "__main__":
