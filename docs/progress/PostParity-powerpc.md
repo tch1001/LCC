@@ -90,3 +90,118 @@ bytes via LLVM and the direct encoder, including each instruction family,
 GPR 0 and 31, signed/unsigned boundary immediates and a compiled Cminor
 expression. No outstanding failures. Next lift this result to Cminor
 program behavior and a guarded Csyntax path.
+
+## 2026-12-14 — Guarded Csyntax path and execution tests
+
+`PowerPC.Compiler.compile` accepts a shared PowerPC target and typed integer
+main with no variables, calls, or data definitions. It invokes SimplExpr,
+SimplLocals, Cshmgen and Cminorgen. The leaf compiler now recognizes leading
+skip and the sequence with unreachable trailing return 0 produced by the C
+frontend. It still rejects unsupported reachable expressions. The model
+is common to all nine PPC targets for this word-instruction subset.
+
+`Main.compile_correct` proves silent termination in Cminor for any successful
+translation. `Compiler.lower_correct` composes the four verified passes to a
+Csem-to-Cminor backward simulation. `Compiler.compile_correct` and
+`Compiler.compile_safe` respectively establish behavior improvement and (for
+a safe source) matching silent C termination with the R3 value produced by
+decoding the emitted bytes. These theorems assume [ExternalCalls],
+[CompilerOptions], [SimplExpr.FreshIdentOracle] and [Cstrategy.StrategyDecisions].
+The standard Csem in this checkout still uses its fixed data model. The guard
+excludes Csyntax forms exposing pointer width or memory layout, including
+sizeof and alignof. No theorem asserts that pre-Csyntax stages of the existing
+x86 driver are PPC-correct. FrontendHook is used only on controlled scalar
+fixtures. No driver deployment or general PPC pipeline is enabled.
+
+The first emulator test of a closed main found that Unicorn's 970 model
+stops on a self-OR (three equal operands). The checked return lowering now
+omits a move when the result is already in R3. All 224 vectors then matched
+all 32 GPR low words and return to LR on PPC32, PPC64 970 and e5500, for
+672 runs with Unicorn 2.1.2. They include 9 C frontend configuration cases,
+8 input patterns, maximum-arity calls and all encoded instruction forms.
+The LLVM differential suite still passes with 272 matching bytes.
+
+Explicit builds for Leaf, Leafproof, Program, Programproof, Compiler,
+Compilerproof, LCC.PowerPC and LCC succeeded (1907 jobs). All reported
+axiom sets were subsets of propext, Classical.choice and Quot.sound.
+Run from this checkout with the shared lean-job wrapper and pipefail.
+
+```bash
+lake env lean tests/PowerPC.lean
+lake env lean tests/PowerPCC.lean
+lake env lean --run tests/PowerPCC.lean | python3 tests/powerpc-execute.py
+bash tests/powerpc-asm.sh
+```
+
+No outstanding test failures. Next add target-specific 64-bit pair handling
+and EREF lowering. The wider compiler, memory and floating-point operations,
+control flow, allocator, Diab text printer and linked binaries are still open.
+
+## 2026-12-14 — Split and native 64-bit arithmetic
+
+`Long.compile` accepts Cminor functions taking two Xlong parameters and
+returning the sum, difference, product, bitwise AND/OR/XOR of those
+parameters in order. The proof `Long.compile_correct` supplies a silent
+Cminor call with the result reconstructed from R3:R4 after decoding the
+emitted bytes. PPC32 uses carry and borrow chains and a decomposed product.
+PPC64 and e5500 insert R3/R5 in the high halves of R4/R6, use native
+operations and extract the high result back to R3. The high halves of
+incoming GPRs need not be zero. Word multiplication identities were adapted
+from the private pure bit-vector lemmas of X86/SplitLongproof. There is no
+x86 pointer-width assumption. The statement concerns the paired result,
+not a complete ISA model or Csyntax long lowering.
+
+Explicit Longmul, Long, Longproof, LCC.PowerPC and LCC builds passed (1910
+jobs). The PowerPCC axiom checks show only standard Lean axioms. The
+execution pipeline above now also checks 126 vectors against llvm-mc and
+Python modular arithmetic. All 42 split long executions passed with
+Unicorn, along with 672 common-word executions. For the remaining 84
+native long vectors, `python3 tests/powerpc-execute.py --native-unicorn`
+on the same stream raises UC_ERR_EXCEPTION at rldimi. A standalone
+rldimi probe failed on every named PPC64 model in Unicorn 2.1.2. No native
+long emulation success is claimed. Next implement EREF selection and seek
+an independent PPC64 execution tool.
+
+## 2026-12-14 — Independent execution of native long code
+
+QEMU 6.2.0 (Ubuntu jammy-updates qemu-user 1:6.2+dfsg-2ubuntu6.32)
+executed all 126 long vectors successfully. The runner checks the linked
+raw leaf bytes against R3 through R7 and requires return to the harness.
+PPC32 uses an ELF32 harness. QEMU's PowerPC 970 and e5500 CPU models require
+the qemu-ppc64 runner here, so only the surrounding Linux test harness
+uses ELF64. The leaf code uses high/low EABI integer pairs throughout and
+receives nonzero high halves. This tests integer instructions, not a
+production ELF64 ABI or PPC64 linker.
+
+The unprivileged test dependency came from the Ubuntu archive, extracted
+under a private ignored build directory only. gpgv verified the Jammy
+InRelease signature using the installed Ubuntu archive keyring (fingerprint
+F6ECB3762474EDA9D21B7022871920D1991BC93C), then sha256sum verified
+the universe/amd64 Packages index
+`a6702971fc9fe241e0257a82b46d455ca1e7f14527b4d627c61d4852f7266f3b`
+and the .deb
+`8d9c717bfc6e3151e6e12a8ecfd838d2876fd7bd43a2a74d5382e48508c70972`.
+With llvm-mc, ld.lld, qemu-ppc and qemu-ppc64 on PATH, reproduce via
+`lake env lean --run tests/PowerPCC.lean | python3 tests/powerpc-execute.py --qemu`.
+No new Lean modules in this test-only checkpoint. The separate optional
+`--native-unicorn` probe remains blocked as noted above. Next implement
+the EREF conditional move path.
+
+## 2026-12-14 — EREF conditional move
+
+`Select.compile` accepts Cminor leaves with an Xbool first argument,
+two Xint alternatives and a conditional returning one or the other.
+As in powerpc/Asmexpand.ml, e5500 emits cmpwi and isel against CR0.EQ,
+and PPC32/PPC64 construct an all-zero/all-one mask. The decoder rejects
+isel without EREF. `Select.compile_correct` proves a source call producing
+the decoded result under the ABI's zero-or-one boolean premise. No result
+is claimed for noncanonical values in R3. The generic byte parser is
+shared by all three subsets.
+
+Explicit builds of Encoding, Longproof, Select, LCC.PowerPC and LCC
+passed (1911 jobs). PowerPC.lean and PowerPCC.lean passed with standard
+axioms only. The execution pipeline with --qemu passed 44 tests on each
+CPU (42 long + 2 selection), all independently assembled, in addition to
+the 672 common-word Unicorn executions and 42 split-long executions.
+The native Unicorn limitation remains. Next check shared target
+agreements and argument disjointness.

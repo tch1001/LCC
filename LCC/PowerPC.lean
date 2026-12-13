@@ -4,3 +4,6 @@ import LCC.PowerPC.Stacklayout
 import LCC.PowerPC.Leafproof
 import LCC.PowerPC.Encodingproof
 import LCC.PowerPC.TargetPrinter
+import LCC.PowerPC.Compilerproof
+import LCC.PowerPC.Longproof
+import LCC.PowerPC.Select

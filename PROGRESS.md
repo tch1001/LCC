@@ -3290,3 +3290,34 @@ results. Next add concrete memory accesses and control flow.
 [PostParity-arm](docs/progress/PostParity-arm.md) gives the concrete byte
 memory, initial globals and PC fetch proofs and translated-program tests.
 Builds and tests pass. Next prove whole-function execution and Mach simulation.
+
+## 2026-12-14 — Typed integer C to PowerPC bytes
+
+Guarded typed Csyntax compilation now reuses four verified frontend passes.
+`PowerPC.Compiler.compile_safe` relates interpreted byte results to Csem for
+safe source programs. Theorem boundaries and regression commands are in
+[PowerPC](docs/progress/PostParity-powerpc.md). All explicit and root builds
+passed. 672 Unicorn runs passed after a PPC64 self-OR fix. The production
+driver still rejects PPC. Next extend the target-specific backend.
+
+## 2026-12-14 — PowerPC long arithmetic
+
+Added paired EABI long functions, instruction selection, bytes, decoder and
+source result theorem. 126 vectors passed independent arithmetic and LLVM.
+Unicorn passed 42 split long and 672 word cases. Native long emulation
+remains blocked on its rldimi exception. Next implement EREF conditional
+selection. [Evidence](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC independent execution
+
+The QEMU runner passed 42 long cases each on PPC32, 970 and e5500,
+covering the 84 native cases that Unicorn cannot execute. The Ubuntu
+package signature and checksums are recorded in the
+[PowerPC note](docs/progress/PostParity-powerpc.md). Next test EREF.
+
+## 2026-12-14 — e5500 EREF conditional selection
+
+Verified a three-argument Cminor conditional-return shape through isel on
+e5500 and mask selection on PPC32 and PPC64. Six additional cases matched
+LLVM and ran under QEMU. Explicit and root builds and all PowerPC tests
+pass. Next establish stronger ABI invariants. See [PowerPC](docs/progress/PostParity-powerpc.md).

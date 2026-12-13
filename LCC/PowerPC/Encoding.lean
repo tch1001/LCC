@@ -103,20 +103,46 @@ def emit : Code → List Byte
 
 /-- Accept precisely a body followed by a single blr. Truncation, unknown
     words, embedded returns and trailing bytes all fail. -/
-def parse : List Byte → Option Code
+def parseWith {α : Type} (decoder : Int32 → Option α) : List Byte → Option (List α)
   | a :: b :: c :: d :: rest =>
     let n := (a ++ b) ++ (c ++ d)
-    match decode n with
-    | some i => (parse rest).map (i :: ·)
+    match decoder n with
+    | some i => (parseWith decoder rest).map (i :: ·)
     | none => if n = blr ∧ rest = [] then some [] else none
   | _ => none
+
+private theorem parseWith_word {α : Type} (decoder : Int32 → Option α) (n : Int32)
+    (i : α) (rest : List Byte) (h : decoder n = some i) :
+    parseWith decoder (bytes n ++ rest) = (parseWith decoder rest).map (i :: ·) := by
+  simp only [bytes, List.cons_append, List.nil_append, parseWith, fields_join, h]
+
+theorem parseWith_emit {α : Type} (decoder : Int32 → Option α) (encoder : α → Int32)
+    (code : List α) (ret : decoder blr = none)
+    (ok : ∀ i ∈ code, decoder (encoder i) = some i) :
+    parseWith decoder ((code.map encoder ++ [blr]).flatMap bytes) = some code := by
+  induction code with
+  | nil =>
+    change parseWith decoder [0x4e,0x80,0,0x20] = some []
+    rw [parseWith]
+    change (match decoder blr with
+      | some i => (parseWith decoder []).map (i :: ·)
+      | none => if blr = blr ∧ ([] : List Byte) = [] then some [] else none) = some []
+    rw [ret]
+    rfl
+  | cons i code ih =>
+    rw [List.map_cons, List.cons_append, List.flatMap_cons, parseWith_word _ _ _ _
+      (ok i List.mem_cons_self), ih (fun j hj => ok j (List.mem_cons_of_mem _ hj))]
+    rfl
+
+def parse : List Byte → Option Code := parseWith decode
 
 theorem parse_word (n : Int32) (rest : List Byte) :
     parse (bytes n ++ rest) =
       match decode n with
       | some i => (parse rest).map (i :: ·)
       | none => if n = blr ∧ rest = [] then some [] else none := by
-  simp only [bytes, List.cons_append, List.nil_append, parse, fields_join]
+  simp only [bytes, List.cons_append, List.nil_append, parse, parseWith, fields_join]
+  cases decode n <;> rfl
 
 theorem parse_emit (code : Code) : parse (emit code) = some code := by
   induction code with

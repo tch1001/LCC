@@ -131,6 +131,34 @@ theorem abi (c : Config) (f : Cminor.Function) (h : supported f) :
   have : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ n = 5 ∨ n = 6 ∨ n = 7 ∨ n = 8 := by omega
   rcases this with e|e|e|e|e|e|e|e|e <;> subst n <;> exact ⟨rfl,rfl,rfl⟩
 
+theorem returnExpr_correct [ExternalCalls] {ge : Cminor.genv} {f : Cminor.Function} {sp : Val}
+    {e : Cminor.env} {m : Mem} {expr : Cminor.Expr} {v : Val} (s : Cminor.Stmt)
+    (hs : returnExpr s = some expr) (he : Cminor.EvalExpr ge sp e m expr v) :
+    Cminor.ExecStmt ge f sp e m s E0 e m (.Out_return (some v)) := by
+  induction s with
+  | Sreturn result =>
+    change result = some expr at hs
+    subst result
+    exact .exec_Sreturn_some _ _ _ _ _ _ he
+  | Sseq first second ih₁ ih₂ =>
+    simp only [returnExpr] at hs
+    split at hs
+    next =>
+      exact .exec_Sseq_continue _ _ _ _ _ _ E0 _ _ _ E0 _ _ _ (.exec_Sskip ..) (ih₂ hs) rfl
+    next => exact .exec_Sseq_stop _ _ _ _ _ _ _ _ _ _ (ih₁ hs) (by intro h; cases h)
+  | _ => contradiction
+
+theorem run_finish (rs : Regset) (d : GPR) : run (finish d) rs = set rs 3 (rs d) := by
+  unfold finish
+  split
+  next h =>
+    subst d
+    funext r
+    by_cases hr : r = 3
+    · subst r; simp
+    · exact (get_other hr rs _).symm
+  next => simp
+
 /-- Execution of any accepted leaf from arbitrary incoming register contents
     conserves all non-work registers and produces a result of a silent Cminor
     call with the incoming integer arguments. No expression evaluation or
@@ -156,7 +184,7 @@ theorem compile_correct [ExternalCalls] (ge : Cminor.genv) (m : Mem)
         ⟨(Mem.alloc m 0 f.fn_stackspace).1, (Mem.alloc m 0 f.fn_stackspace).2, rfl⟩
       obtain ⟨he, hpres⟩ := compileExpr_correct ge (.Vptr b POfs.zero) _ m₁ _ expr d free rs p
         ha (List.nodup_append.mp hn).2.1 hp
-      simp only [run_append, run_cons, run_nil, exec_mr, get_set]
+      simp only [run_append, run_finish, get_set]
       refine ⟨h, ?_, ?_⟩
       · intro r hr
         have ne : r ≠ 3 := by intro eq; subst r; exact hr (by decide)
@@ -182,8 +210,7 @@ theorem compile_correct [ExternalCalls] (ge : Cminor.genv) (m : Mem)
         refine ⟨m₂, .eval_funcall_internal m f _ m₁ b e E0 e m₁
           (.Out_return (some (.Vint (run p rs d)))) _ m₂ ht hm ?_ ?_ rfl hf⟩
         · rw [h.2.2.1]; rfl
-        · rw [hbody]
-          exact .exec_Sreturn_some _ _ _ _ _ _ he
+        · exact returnExpr_correct _ hbody he
     next => contradiction
   next => contradiction
 

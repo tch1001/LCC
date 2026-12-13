@@ -119,8 +119,9 @@ pass with byte-identical assembly.
 Acceptance covers x86-64 Linux. The production driver still rejects all
 other targets. [PowerPC work](docs/progress/PostParity-powerpc.md) includes
 target parameters, registers and calling conventions for all nine upstream
-configurations, plus a separate verified integer leaf-function compiler
-from Cminor to a PowerPC word-instruction fragment.
+configurations, plus a separate guarded compiler from typed Csyntax integer
+mains to PowerPC instruction bytes. Its result theorem uses local instruction
+semantics. A wider integer leaf subset is available from Cminor.
 Source-to-binary verification remains incomplete.
 CompCert’s licence applies and public distribution remains unauthorized.
 
