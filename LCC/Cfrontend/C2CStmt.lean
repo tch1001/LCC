@@ -259,6 +259,41 @@ private theorem norepet {l : List Ident} (h : l.Nodup) : ListNorepet l := by
     obtain ⟨hn, ht⟩ := List.nodup_cons.mp h
     exact .cons hn (ih ht)
 
+/-- Entering an internal main with no parameters allocates its frame
+    deterministically. Any body proof in that frame suffices. -/
+theorem Exits.internal (hparams : f.fn_params = []) (hnodup : (var_names f.fn_vars).Nodup)
+    (hbody : Exits ge r (.State f f.fn_body .Kstop
+      (Cexec.do_alloc_variables ge empty_env m f.fn_vars).1
+      (Cexec.do_alloc_variables ge empty_env m f.fn_vars).2)) :
+    Exits ge r (.Callstate (.Internal f) [] .Kstop m) := by
+  have halloc := Cexec.do_alloc_variables_sound ge f.fn_vars empty_env m
+  generalize Cexec.do_alloc_variables ge empty_env m f.fn_vars = p at hbody halloc
+  rcases p with ⟨e', m'⟩
+  dsimp only at hbody halloc
+  have nodup : ListNorepet (var_names f.fn_params ++ var_names f.fn_vars) := by
+    rw [hparams]
+    exact norepet hnodup
+  have alloc : alloc_variables ge empty_env m (f.fn_params ++ f.fn_vars) e' m' := by
+    rw [hparams]
+    exact halloc
+  have bind : bind_parameters ge e' m' f.fn_params [] m' := by
+    rw [hparams]
+    constructor
+  have start := sstep.step_internal_function _ _ .Kstop _ _ _ _ nodup alloc bind
+  refine Exits.unique_step (.inr start) (by intro x hx; cases hx) ?_
+    hbody
+  intro t z hz
+  rcases hz with hz | hz
+  · cases hz
+  cases hz with
+  | step_internal_function _ _ _ _ _ _ _ _ ha hb =>
+    rw [hparams] at hb
+    cases hb
+    have heq := (Cexec.do_alloc_variables_complete ge ha).symm.trans
+      (Cexec.do_alloc_variables_complete ge alloc)
+    cases heq
+    exact ⟨rfl, rfl⟩
+
 theorem evalEntry_exits (h : evalEntry ge m f = some r) :
     Exits ge r (.Callstate (.Internal f) [] .Kstop m) := by
   unfold evalEntry at h
@@ -266,37 +301,15 @@ theorem evalEntry_exits (h : evalEntry ge m f = some r) :
   case isFalse => contradiction
   rename_i hp
   obtain ⟨hparams, hnodup⟩ := hp
-  have halloc := Cexec.do_alloc_variables_sound ge f.fn_vars empty_env m
-  generalize Cexec.do_alloc_variables ge empty_env m f.fn_vars = p at h halloc
+  refine Exits.internal hparams hnodup ?_
+  generalize Cexec.do_alloc_variables ge empty_env m f.fn_vars = p at h ⊢
   rcases p with ⟨e', m'⟩
-  dsimp only at h halloc
+  dsimp only at h ⊢
   split at h
   case h_2 => contradiction
   next result m'' hbody =>
     cases h
-    have nodup : ListNorepet (var_names f.fn_params ++ var_names f.fn_vars) := by
-      rw [hparams]
-      exact norepet hnodup
-    have alloc : alloc_variables ge empty_env m (f.fn_params ++ f.fn_vars) e' m' := by
-      rw [hparams]
-      exact halloc
-    have bind : bind_parameters ge e' m' f.fn_params [] m' := by
-      rw [hparams]
-      constructor
-    have start := sstep.step_internal_function _ _ .Kstop _ _ _ _ nodup alloc bind
-    refine Exits.unique_step (.inr start) (by intro x hx; cases hx) ?_
-      (evalStmt_exits (k := .Kstop) hbody (.done _))
-    intro t z hz
-    rcases hz with hz | hz
-    · cases hz
-    cases hz with
-    | step_internal_function _ _ _ _ _ _ _ _ ha hb =>
-      rw [hparams] at hb
-      cases hb
-      have heq := (Cexec.do_alloc_variables_complete ge ha).symm.trans
-        (Cexec.do_alloc_variables_complete ge alloc)
-      cases heq
-      exact ⟨rfl, rfl⟩
+    exact evalStmt_exits (k := .Kstop) hbody (.done _)
 
 theorem evalTarget_sound {p : Csyntax.program} (h : evalTarget p = some r) :
     ∀ beh, ProgramBehaves (semantics p) beh ↔ beh = .Terminates E0 r := by

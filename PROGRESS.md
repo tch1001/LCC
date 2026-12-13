@@ -2584,3 +2584,11 @@ Proved the actual while, do-while and for statement conversions preserve
 finite source runs in every Csem evaluation order. All 32 modules, LCC
 and nineteen tests passed. Next lift the loop result to programs. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, whole-program loops
+
+Proved the debug-aware converter succeeds and all Csem behaviors agree
+for recognized programs with a defined finite loop evaluation. All 33
+modules, LCC and twenty tests passed. Next verify the native compiler
+regressions and record the exact shared semantics dependency. See
+docs/progress/PostParity-c2c.md.
