@@ -111,6 +111,7 @@ import LCC.X86_32.Stack
 import LCC.X86_32.LowerProof
 import LCC.X86_32.Decode
 import LCC.X86_32.StackBound
+import LCC.X86_32.StackSafety
 import LCC.X86_32.Print
 import LCC.Backend.Conventions
 import LCC.X86.Stacklayout

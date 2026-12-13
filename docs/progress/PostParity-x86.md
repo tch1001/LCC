@@ -462,3 +462,24 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, statically prove that no temporary release in
 generated code can pop any part of the incoming frame.
+
+## 2026-12-14 — Caller preservation throughout the body
+
+`X86_32.depth` validates temporary stores and releases against the number
+of words reserved below the initial frame. `lower_depth` proves balance at
+any depth, for every successful scalar expression lowering. The argument
+uses no execution success assumption. `prefix_suffix` and both
+`compile_suffix` theorems establish the complete initial word stack as a
+suffix at every successfully executed instruction boundary. The number
+of words below the frame never exceeds `peakWords`. For Win64, the
+protected body frame starts immediately after the proved homing stores.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.StackSafety LCC.X86.Win64StackBound LCC`
+  (1,914 jobs)
+- `lake env lean tests/X86StackBound.lean` (18 guards, 13 standard axiom
+  reports, including rejection of unreserved stores and early releases).
+
+No new failure. Next, handle floating comparisons and the unordered
+NaN cases in the IA32 and Win64 scalar selectors.

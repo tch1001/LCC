@@ -4,7 +4,7 @@
   The prologue writes to caller-reserved words without moving RSP.
 -/
 import LCC.X86.Win64Decode
-import LCC.X86_32.StackBound
+import LCC.X86_32.StackSafety
 
 namespace LCC.X86_64.Win64
 open X86_32 (Stack State Scalar)
@@ -95,5 +95,18 @@ theorem compile_bounded [ExternalCalls] {f : Cminor.Function} {g : Function}
     | some p =>
       have hl := ((g.runBounded_iff _ _ _ _).mp hres).2
       contradiction
+
+/-- The prologue may change the reserved argument slots. From then on,
+    every executed prefix of the compiled body preserves the complete
+    post-homing frame and only uses the statically bounded prefix. -/
+theorem compile_suffix {f : Cminor.Function} {g : Function} (h : compile f = some g)
+    {pre rest : X86_32.Code} (hc : g.body = pre ++ rest) {s r : State}
+    (he : X86_32.exec pre s = some r) :
+    ∃ n, n ≤ X86_32.peakWords g.body ∧ r.stack.drop n = s.stack := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, hl⟩ := compile_spec h
+  have hd := X86_32.lower_depth hl 0
+  rw [hc] at hd ⊢
+  obtain ⟨n, _, hb, hs⟩ := X86_32.prefix_suffix hd he
+  exact ⟨n, by simpa using hb, by simpa using hs⟩
 
 end LCC.X86_64.Win64

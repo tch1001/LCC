@@ -2577,3 +2577,11 @@ modeled run. Explicit and root builds passed (1,913 jobs). Eleven tests
 and seven standard axiom reports passed. See the
 [receipt](docs/progress/PostParity-x86.md). Next, prove temporary stack
 releases never consume caller words.
+
+### 2026-12-14 — Post-parity x86, preserve caller stack at every prefix
+
+Proved generated scalar bodies balance temporary reservations, reject
+stores or releases without a temporary, and preserve the entry stack as
+a suffix throughout execution. Root 1,914 jobs, 18 guards and 13 standard
+axiom reports passed. See the [receipt](docs/progress/PostParity-x86.md).
+Next, handle ordered and unordered SSE2 comparisons.

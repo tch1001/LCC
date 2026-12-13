@@ -42,6 +42,20 @@ def win64 (limit : Nat) : Option (Int64 × Val) := do
 #guard (X86_32.execBounded 8 [] {stack := [none, none]}).isSome
 #guard (X86_32.execBounded 40 [.sub8, .loadA 0] {stack := []}).isNone
 
+#guard X86_32.depth [.sub8, .storeD, .add8] 0 = some 0
+#guard X86_32.depth [.sub8, .storeD, .add8] 2 = some 2
+#guard X86_32.depth [.sub8, .sub8, .storeF, .add8] 0 = some 2
+#guard (X86_32.depth [.sub8, .add8, .storeA] 0).isNone
+#guard (X86_32.depth [.add8, .sub8] 0).isNone
+#guard (X86_32.depth [.storeD] 1).isNone
+#guard (X86_32.depth [.storeF] 0).isNone
+
+#print axioms X86_32.step_suffix
+#print axioms X86_32.prefix_suffix
+#print axioms X86_32.lower_depth
+#print axioms X86_32.compile_depth
+#print axioms X86_32.compile_suffix
+#print axioms X86_64.Win64.compile_suffix
 #print axioms X86_32.step_length
 #print axioms X86_32.execBounded_iff
 #print axioms X86_32.Function.runBounded_iff
