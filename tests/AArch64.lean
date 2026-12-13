@@ -1,5 +1,6 @@
 /- Run with lake env lean tests/AArch64.lean -/
 import LCC.AArch64.AsmSimulation
+import LCC.AArch64.AsmCond
 import LCC.AArch64.AsmLeaf
 import LCC.AArch64.AsmFrames
 import LCC.AArch64.AsmStraight
@@ -724,5 +725,25 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 
 #print axioms rounded_eval
 #print axioms rounded_plan
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm
+
+#guard eval_testcond .TClt (compare_int init (.Vint 0x80000000) (.Vint 1) Mem.empty) == some true
+#guard eval_testcond .TCgt (compare_long init (.Vlong 0x7fffffffffffffff) (.Vlong 0xffffffffffffffff)
+  Mem.empty) == some true
+#guard eval_testcond (cond_for_float_cmp .Cle)
+  (compare_float init (.Vfloat (Float.of_bits 0xfff8000000000001)) (.Vfloat Float.zero)) == some false
+#guard eval_testcond (cond_for_float_not_cmp .Cle)
+  (compare_float init (.Vfloat (Float.of_bits 0xfff8000000000001)) (.Vfloat Float.zero)) == some true
+
+#print axioms signed64_test
+#print axioms unsigned64_test
+#print axioms float_test
+#print axioms condition_refine
+#print axioms condition_plan
+#print axioms CondPlan.steps
 
 end LCC.AArch64

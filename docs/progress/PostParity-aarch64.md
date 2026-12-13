@@ -432,3 +432,22 @@ Quot.sound. Of 127 operations, 123 now occur in the simulations.
 Ocmp, Osel and general branch conditions remain. The other two operations
 are rejected by Asmgen. Earlier passes, expansion, printing and driver
 support remain open.
+
+## 2026-12-14 — Condition-code generation
+
+AsmFlags proves signed/unsigned tests at both integer widths including
+64-bit subtraction overflow, pointer comparisons and single/double
+ordered and unordered floating comparisons. AsmCondEval preserves every
+defined condition result through register refinement and memory extension.
+AsmCond proves condition_plan and CondPlan.steps for every successful
+transl_cond, including shifted operands, inverted immediates, masks and
+fallback sequences. The proof gives nonempty Smallstep.Plus, register
+preservation and correct flags when the comparison is defined.
+
+Explicit AsmFlags, AsmCondEval, AsmCond, LCC.AArch64 and LCC builds
+passed (1940 jobs). tests/AArch64.lean passed with signed overflow and
+unordered comparison examples. Printed axioms remain a subset of
+propext, Classical.choice and Quot.sound. These lemmas do not yet add
+the final Ocmp, Osel or arbitrary Mcond steps to the simulations. Those
+are next. Earlier passes, expansion, printing and driver support remain
+open.

@@ -2608,3 +2608,10 @@ Both simulations cover 32-bit and 64-bit division by powers of two with
 rounding toward zero. Explicit modules, root and tests/AArch64.lean
 passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next cover condition lowering for comparisons, selects and branches.
+
+## 2026-12-14 — post-parity AArch64 condition flags
+
+Verified all 24 condition forms through actual transl_cond execution and
+condition-code tests. Explicit modules, root and tests/AArch64.lean
+passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next combine this proof with the final comparison, select and branch.
