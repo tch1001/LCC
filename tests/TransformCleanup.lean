@@ -1,5 +1,6 @@
 import LCC.Cparser.CleanupBufferProof
 import LCC.Cparser.CleanupTraversal
+import LCC.Cparser.CleanupReachability
 import LCC.Driver.FrontendHook
 
 open LCC.C LCC.Cparser
@@ -54,6 +55,17 @@ private def elaborate (src : String) : Option (program × program) := do
   | some (raw, _) => (CSemantics.evalProgram (Cleanup.scalarBuffer raw)).isNone
   | none => false
 
+private def cycle : program := [global b (some a), global a (some b)]
+#guard Cleanup.program cycle == []
+#guard Cleanup.program (cycle ++ [main]) == main :: cycle.reverse
+#guard Cleanup.program (Cleanup.program (cycle ++ [main])).reverse == main :: cycle.reverse
+#guard Cleanup.program (cycle ++ [global b, main]) == main :: global b :: cycle.reverse
+
+#print axioms Cleanup.references_closed
+#print axioms Cleanup.references_iff
+#print axioms Cleanup.program_iff_needed
+#print axioms Cleanup.dependency_resolution
+#print axioms Cleanup.program_idempotent
 #print axioms Cleanup.collectGlob_spec
 #print axioms Cleanup.mentioned_iff
 #print axioms Cleanup.scan_cons

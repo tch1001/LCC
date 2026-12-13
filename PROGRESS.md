@@ -2555,3 +2555,13 @@ budgets and all syntax constructors. `mentioned_iff` connects activation to
 all supplied identifiers. Explicit Cleanup and CleanupTraversal builds, LCC
 (1902 jobs), TransformCleanup and axiom checks passed. Next use the result
 to prove the saturation budget always suffices.
+
+## 2026-12-14 — post-parity transforms, exact Cleanup reachability
+
+`Cleanup.references_iff` and `program_iff_needed` characterize the result by
+inductive graph reachability. The production scan bound always suffices.
+`dependency_resolution` and `program_idempotent` follow. CleanupReachability,
+LCC (1903 jobs), TransformCleanup and the five axiom checks passed. A separate
+syntax cutoff can still drop references. A callback pointer declaration with
+1,032 int parameters followed by a typedef loses that typedef, while the same
+test with 1,000 preceding parameters retains it. Next remove the syntax cutoff.

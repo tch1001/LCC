@@ -250,3 +250,24 @@ Cleanup, CleanupTraversal and LCC (1902 jobs) built. TransformCleanup passed
 and its four additional axiom checks required only propext and Quot.sound.
 This establishes accumulator independence, leaving syntax budget sufficiency
 open. Next prove transitive reachability over these direct dependencies.
+
+## 2026-12-14 — exact Cleanup reachability
+
+`references_closed` proves that the production bound of one more sweep than
+the length of the buffer suffices. Every sweep that leaves a missing dependency
+decreases the number of inactive declarations. `Needed` is an independent
+inductive reachability predicate rooted at exports. `references_iff` and
+`program_iff_needed` establish exact agreement with the finite algorithm.
+`dependency_resolution` preserves every matching definition and declaration
+of each surviving dependency. `program_idempotent` proves a repeat invocation
+in the required reverse-buffer order preserves the exact result.
+
+CleanupReachability, LCC (1903 jobs) and TransformCleanup passed. The tests
+include a cycle with and without a root, and duplicate declarations. The
+five additional axiom checks use only the standard three. Reachability here
+is over dependencies in the actual bounded traversal. An isolated typed
+AST regression with a callback pointer and a typedef in its last parameter
+shows the remaining cutoff matters. The result length drops from two to one
+when the number of preceding int parameters goes from 1,000 to 1,032.
+`decl_nodes` omits type nodes, giving the declaration a constant budget of
+1,032. Next replace bounded syntax traversal with structural termination.
