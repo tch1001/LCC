@@ -2,6 +2,11 @@ import LCC.Cparser.ElabDriverProof
 
 namespace LCC.Cparser.ElabProof.DriverTests
 
+#print axioms Checks.Silent.block
+#print axioms Checks.Silent.singleton
+#print axioms Main.file_run
+#print axioms DirectProgram.elab_file
+#print axioms DirectProgram.checked_iff
 #print axioms Main.file_cleanup
 #print axioms Main.cleanup_exact
 #print axioms Main.file_sound
@@ -42,5 +47,25 @@ example (l : loc) (st : Elab.ElabState)
   simp [evalProgram, explicitReturn, Main.source, Main.proto, sourceBody,
     evalBlock, evalStmt, evalExpr, finish, seq, lit]
   <;> decide
+
+/-- No output premise. The actual driver builtin table and a fresh
+    diagnostic buffer suffice, also when debug collection is enabled. -/
+example (l : loc) (debug : Bool) :
+    let (initial, gensym) := Driver.FrontendHook.initialEnvironment
+    ∃ p, checkedElab (explicitReturn l) { initial, gensym, debugEnabled := debug } {} =
+      some (p, 42) := by
+  have body : DirectBody [] [.RETURN (some (.CONSTANT (.CONST_INT "42"))) l] 1 :=
+    .cons (.ret (.small (n := 1) (by decide) (by decide))) .nil
+  have src : DirectProgram (explicitReturn l) := .main body (by omega)
+  change ∃ p, checkedElab (explicitReturn l)
+    { initial := Driver.FrontendHook.initialEnvironment.1,
+      gensym := Driver.FrontendHook.initialEnvironment.2, debugEnabled := debug } {} = some (p, 42)
+  apply (src.checked_iff _ _ _).mpr
+  · have lit : literal "42" = some 42 := by decide
+    simp [evalProgram, explicitReturn, Main.source, Main.proto, sourceBody,
+      evalBlock, evalStmt, evalExpr, finish, seq, lit]
+    <;> decide
+  · rfl
+  · rfl
 
 end LCC.Cparser.ElabProof.DriverTests

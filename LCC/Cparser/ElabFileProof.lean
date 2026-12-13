@@ -8,25 +8,25 @@ import LCC.Cparser.ElabMainProof
 namespace LCC.Cparser.ElabProof.Main
 open Elab
 
-private def resetState (st : ElabState) : ElabState :=
+def resetState (st : ElabState) : ElabState :=
   { st with
     cleanupRemovalEvents := []
     top_declarations := []
     top_environment := Env.empty, global_defines := {} }
 
-private def cleanedState (post : ElabState) : ElabState :=
+def cleanedState (post : ElabState) : ElabState :=
   { post with
     top_declarations := []
     cleanupRemovalEvents := (Cleanup.programWithEvents post.top_declarations).removalEvents }
 
-private def checks (p : C.program) (st : ElabState) : ElabM Unit := do
+def checks (p : C.program) (st : ElabState) : ElabM Unit := do
   let cfg : Checks.CheckConfig :=
     { initialEnv := Env.initial st.initial, attributeRegistry := st.attributeRegistry }
   Checks.unused_variables p cfg
   Checks.unknown_attrs_program p cfg
   Checks.non_linear_conditional p cfg
 
-private theorem singleton {st post : ElabState} {d : definition} {e : Env.t}
+theorem singleton {st post : ElabState} {d : definition} {e : Env.t}
     (h : StateT.run (elab_definition false false false (Env.initial st.initial) d)
       (resetState st) = pure (([], e), post)) :
     StateT.run (elab_file [d]) st =

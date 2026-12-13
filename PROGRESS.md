@@ -4498,3 +4498,14 @@ Typed layout queries, pointer arithmetic, casts, field accesses and block
 copies now use the selected target in the new Cshmgen helpers. The root
 build and TargetCshmgenAccess regression passed. Next adapt recursive
 expression and statement lowering. See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 • Elab lane • Direct success from syntax alone
+
+Eliminated the file-success premise for the direct grammar. Proved
+unchanged diagnostics, exact stamp count and sole removal event,
+typing, validator acceptance and return agreement. Checked results
+correspond exactly to defined source values when there are no prior
+errors. Built Checks, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
+ElabDriverProof, ElabDirect and root. Thirteen regression files and 87
+axiom checks passed. Next, investigate direct local declaration handling.
+[Lane note](docs/progress/PostParity-elab.md).

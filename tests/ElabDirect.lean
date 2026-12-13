@@ -7,6 +7,7 @@ namespace LCC.Cparser.ElabProof.DirectTests
 #print axioms DirectBody.checked
 #print axioms direct_iff
 #print axioms direct_elab_file_sound
+#print axioms direct_run
 
 private def accepts (text : String) (expected : Option Int32) : Bool := Id.run do
   let .ok src := Parse.parse_string "direct.c" text | return false

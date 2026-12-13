@@ -102,4 +102,17 @@ theorem direct_elab_file_sound {src} (h : direct src = true)
     TypedProgram src p ∧ validate src p = true ∧ evalProgram src = CSemantics.evalProgram p :=
   (direct_iff.mp h).elab_file_sound initial ok
 
+/-- The executable source check suffices for successful file elaboration
+    and automatic validation. No successful-run premise is required. -/
+theorem direct_run {src} (h : direct src = true)
+    {st : Elab.ElabState} (initial : st.initial = Driver.FrontendHook.initialEnvironment.1)
+    (ds : Diagnostics.DiagState) :
+    ∃ p final, Diagnostics.Diag.run (StateT.run (Elab.elab_file src) st) ds =
+        .ok ((p, final), ds) ∧
+      TypedProgram src p ∧ validate src p = true ∧ evalProgram src = CSemantics.evalProgram p := by
+  obtain ⟨p, final, result, _, _, typed, value⟩ := (direct_iff.mp h).elab_file initial
+  refine ⟨p, final, ?_, typed, validate_complete typed, value⟩
+  rw [result]
+  rfl
+
 end LCC.Cparser.ElabProof

@@ -403,3 +403,32 @@ Both a 140-statement list and a 140-unary expression exceed 128 steps
 and pass with the actual larger budgets. The five axiom checks add up
 to 81 across the thirteen lane files, all standard. Next, investigate
 whether successful final diagnostics can be derived directly.
+
+## 2026-12-14 • Unconditional success from the source criterion
+
+The preceding diagnostic caveat is now discharged for `DirectProgram`.
+`Checks.Silent` is a proof-only interface at the end of the existing
+Checks module. It identifies statements for which the check visitors
+only encounter unqualified integer expressions and no declarations.
+The proof handles arbitrary callback traversal budgets, the attribute
+registry and the actual disabled branchless diagnostic option.
+
+`DirectProgram.elab_file` now proves successful elaboration with the
+driver's builtin environment for every admitted source. The resulting
+diagnostic action is exactly pure, so there is no requirement that the
+incoming diagnostic buffer be empty. The theorem recovers the final
+stamp counter, sole removal event, declarative typing, and equality of
+partial return observations. `direct_run` exposes the same guarantee and
+automatic validator acceptance from the source-only boolean. Neither
+theorem depends on a successful run. `DirectProgram.checked_iff` proves
+that, with zero prior errors, the validated entry point produces a value
+if and only if that value is the source result. The direct grammar remains
+smaller than the separately validated grammar.
+
+Checks, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
+ElabDriverProof, ElabDirect and root built. All thirteen lane files
+passed, with 87 standard axiom checks. The new symbolic-location,
+arbitrary-debug-mode example obtains the return value directly from a
+source file with no output premise. Next, investigate direct support
+for automatic declarations and writes. The validator already handles
+those forms.
