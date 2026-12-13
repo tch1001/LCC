@@ -4410,3 +4410,10 @@ to the common simulation framework.
 assembly forward simulation and safe behavior preservation, including
 infinite executions. Common trace and symbol agreement, builds and tests
 passed. The pre-expansion assembly and earlier compiler boundaries remain.
+
+## 2026-12-14 — PowerPC scalar C companions
+
+The guarded packed Csyntax path accepts additional pure scalar leaves.
+A single C fixture produced five callable functions on every PowerPC
+configuration. All modules, root and both regression modes passed,
+including 768 QEMU executions. [Details](docs/progress/PostParity-powerpc.md).

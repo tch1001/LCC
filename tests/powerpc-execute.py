@@ -226,8 +226,8 @@ def check_load():
     print("120 loads and 120 stores matched LLVM and independent big-endian accesses")
 
 
-def qemu_section(arch, image, offsets):
-    """Call all seven functions by their Lean-computed byte offsets."""
+def qemu_section(arch, image, offsets, typed):
+    """Call each function by its Lean-computed byte offset."""
     lines = [".abiversion 2"] if arch != "ppc32" else []
     lines.extend([".data", ".balign 8", "first:", ".double 1.5", "second:", ".double 2.0",
                   "data:", ".long 0x89abcdef", ".text", ".globl _start", "_start:",
@@ -247,49 +247,58 @@ def qemu_section(arch, image, offsets):
     call(1)
     check_word(3, 10)
     check_word(4, 8)
-    lines.extend(["li 3,1", "li 4,37", "li 5,12"])
-    call(2)
-    check_word(3, 37)
-    lines.extend(["lis 3,first@ha", "lfd 1,first@l(3)", "lis 3,second@ha", "lfd 2,second@l(3)"])
-    call(3)
+    if not typed:
+        lines.extend(["li 3,1", "li 4,37", "li 5,12"])
+        call(2)
+        check_word(3, 37)
+    load_pair = ["lis 3,first@ha", "lfd 1,first@l(3)", "lis 3,second@ha", "lfd 2,second@l(3)"]
+    lines.extend(load_pair)
+    call(2 if typed else 3)
     lines.extend(["stfd 1,0(1)", "lwz 3,0(1)", "lwz 4,4(1)"])
     check_word(3, 0x3fe80000)
     check_word(4, 0)
-    lines.extend(["lis 3,data@ha", "addi 3,3,data@l"])
-    call(4)
-    check_word(3, 0xffff89ab)
-    lines.extend(["lis 3,data@ha", "addi 3,3,data@l", "mr 5,3"])
-    lines.extend(load_word(4, 0x12345678))
-    call(5)
-    check_word(3, 0x12345678)
-    lines.append("lwz 3,0(5)")
-    check_word(3, 0x78abcdef)
-    call(6)
+    if typed:
+        lines.extend(load_pair)
+        call(3)
+        lines.extend(["stfs 1,0(1)", "lwz 3,0(1)"])
+        check_word(3, 0x40400000)
+    else:
+        lines.extend(["lis 3,data@ha", "addi 3,3,data@l"])
+        call(4)
+        check_word(3, 0xffff89ab)
+        lines.extend(["lis 3,data@ha", "addi 3,3,data@l", "mr 5,3"])
+        lines.extend(load_word(4, 0x12345678))
+        call(5)
+        check_word(3, 0x12345678)
+        lines.append("lwz 3,0(5)")
+        check_word(3, 0x78abcdef)
+    call(len(offsets) - 1)
     check_word(3, 42)
     lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc",
                   "packed:", ".byte " + ",".join(map(str, image))])
     qemu_run(arch, lines, offsets)
 
 
-def check_sections():
+def check_sections(lines, typed=False):
     pending = {"ppc32", "ppc64-970", "e5500"}
-    for line in sys.stdin:
-        if not line.startswith("ppc-section "):
+    count = 5 if typed else 7
+    for line in lines:
+        if not line.startswith("ppc-typed " if typed else "ppc-section "):
             continue
         _, arch, body, starts = line.split()
         pending.remove(arch)
         image = bytes(map(int, body.split(",")))
         offsets = list(map(int, starts.split(",")))
-        if len(offsets) != 7 or offsets[0] != 0 or offsets != sorted(set(offsets)):
+        if len(offsets) != count or offsets[0] != 0 or offsets != sorted(set(offsets)):
             raise RuntimeError(f"malformed symbol offsets for {arch}")
         for begin, end in zip(offsets, offsets[1:] + [len(image)], strict=True):
             if begin % 4 or end - begin < 4 or image[end - 4:end] != assemble("blr\n"):
                 raise RuntimeError(f"invalid text range {begin}:{end} for {arch}")
         if "--qemu" in sys.argv:
-            qemu_section(arch, image, offsets)
+            qemu_section(arch, image, offsets, typed)
     if pending:
         raise RuntimeError(f"missing text sections for {pending}")
-    print("21 symbol ranges checked across three packed sections")
+    print(f"{3 * count} symbol ranges checked across three packed sections")
 
 
 def check():
@@ -303,7 +312,11 @@ def check():
     select_vectors = 0
     long_vectors = 0
     long_runs = 0
+    sections = []
     for line in sys.stdin:
+        if line.startswith("ppc-typed "):
+            sections.append(line)
+            continue
         if line.startswith("ppc-check "):
             arch_filter = None
             _, name, body, init, expected = line.split()
@@ -346,6 +359,7 @@ def check():
                 raise RuntimeError(f"{name} on {arch}, {image.hex()}") from error
             if got != want:
                 raise RuntimeError(f"{name} on {arch} expected {want}, received {got}")
+    check_sections(sections, typed=True)
     if select_vectors != 6:
         raise RuntimeError("incomplete conditional move regression stream")
     print("6 conditional move vectors matched LLVM and independent selection")
@@ -363,7 +377,7 @@ def check():
 
 if __name__ == "__main__":
     if "--section" in sys.argv:
-        check_sections()
+        check_sections(sys.stdin)
     elif "--load" in sys.argv:
         check_load()
     elif "--float" in sys.argv:

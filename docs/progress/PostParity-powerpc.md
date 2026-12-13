@@ -380,3 +380,31 @@ The baseline CLI and x86 deployment scope remain unchanged. Open work
 includes general function bodies, ABI frames at machine level, calls and
 branches, full RTL/Mach translation, target Csyntax semantics and the
 production assembler and driver.
+
+## 2026-12-14 — Scalar C companions
+
+The packed Csyntax path now permits additional pure scalar return
+functions alongside the guarded integer main. The frontend checks
+parameter expressions and rejects layout-sensitive syntax. All lowered
+Cminor definitions still have to pass the compiler. The raw single-main
+path retains its original restrictions. `Compiler.compileText_correct`
+relates source program behavior to the selected interpreter and packed
+main invocation, with exact source termination under the safety
+precondition of `Compiler.compileText_safe`. For a direct invocation of
+another function, `Compiler.invoke_correct` relates it to the actual
+lowered target Cminor definition. It makes no per-function Csyntax
+simulation claim. The executable fixtures still use the existing host
+parser and elaborator, outside the typed theorem.
+
+The mixed C fixture contains integer addition, long long multiplication,
+double division, float multiplication and main. The tests resolve all
+five source names, check their packed calls on every configuration and
+execute the same fifteen CPU-specific calls in QEMU. Companion functions
+with pointers, sizeof and unsupported division are rejected. Explicit
+builds of all PowerPC and imported Target modules, FrontendHook and LCC
+succeeded (1942 jobs). The new axiom reports contain only standard Lean
+axioms. Both `bash tests/powerpc.sh` and `bash tests/powerpc.sh --qemu`
+passed. Totals are 768 QEMU and 714 Unicorn executions in the latter
+mode. Next work should connect a general target-indexed RTL/Mach path,
+including call frames and branch control flow, before enabling the
+production driver.
