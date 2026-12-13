@@ -63,9 +63,9 @@ private theorem collect_inv (f : Loop Collect) (g : C.globdecl) (d : Diagnostics
     (xs : C.program) (hp : xs.all prototype) (ds : IdentSet) (p : C.program)
     (hq : Shape g p) (st : C2C.State) (hr : Ready st) :
     ∃ ds' p' st', forIn xs (ds, p) f st d = .ok (((ds', p'), st'), d) ∧
-      Shape g p' ∧ Ready st' := by
+      Shape g p' ∧ Ready st' ∧ st'.atoms = st.atoms := by
   induction xs generalizing ds p st with
-  | nil => exact ⟨ds, p, st, rfl, hq, hr⟩
+  | nil => exact ⟨ds, p, st, rfl, hq, hr, rfl⟩
   | cons x xs ih =>
     simp only [List.all_cons, Bool.and_eq_true] at hp
     obtain ⟨ds', p', he, hs⟩ := one x ds p st hp.1 hq
@@ -92,7 +92,7 @@ private theorem cleanup_inv (g : C.globdecl) (xs : C.program) (hp : xs.all proto
       let s ← forIn (xs ++ [g]) ({}, {}, {}) f
       let a ← forIn (xs ++ [g]).reverse ({}, []) (k s)
       return a.2) : C2CM _) st d = .ok ((ys ++ [g], st'), d) ∧
-      ys.all prototype ∧ Ready st' := by
+      ys.all prototype ∧ Ready st' ∧ st'.atoms = st.atoms := by
   obtain ⟨s, hs⟩ := scan_inv f g d one last xs hp {} st
   let st₁ := { st with currentLocation := g.gloc }
   obtain ⟨ds, hd⟩ := start s st₁
@@ -104,12 +104,12 @@ private theorem cleanup_inv (g : C.globdecl) (xs : C.program) (hp : xs.all proto
     List.singleton_append, List.forIn_cons, st₁, hd, ht]
   rfl
 
-theorem cleanup_prototypes (stamp : Nat) (loc : C.location) (body : C.stmt)
+theorem cleanup_function (fd : C.fundef) (loc : C.location)
     (xs : C.program) (hp : xs.all prototype)
     (st : C2C.State) (hr : Ready st) (d : Diagnostics.DiagState) :
-    ∃ ys st', cleanupGlobals (xs ++ unit stamp loc body) st d =
-        .ok ((ys ++ unit stamp loc body, st'), d) ∧ ys.all prototype ∧ Ready st' := by
-  unfold cleanupGlobals unit
+    ∃ ys st', cleanupGlobals (xs ++ [⟨.Gfundef fd, loc⟩]) st d =
+        .ok ((ys ++ [⟨.Gfundef fd, loc⟩], st'), d) ∧ ys.all prototype ∧ Ready st' ∧ st'.atoms = st.atoms := by
+  unfold cleanupGlobals
   refine cleanup_inv _ _ hp st hr d _ _ ?_ ?_ ?_ ?_
   · intro x ex st hx
     rcases prototype_cases hx with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl, _⟩ <;>
@@ -120,7 +120,7 @@ theorem cleanup_prototypes (stamp : Nat) (loc : C.location) (body : C.stmt)
   · intro s st
     exact ⟨_, rfl⟩
   · intro s x ds p st hx hq
-    have hc : Shape ⟨.Gfundef (main stamp body), loc⟩ (x :: p) := by
+    have hc : Shape ⟨.Gfundef fd, loc⟩ (x :: p) := by
       obtain ⟨ys, hy, rfl⟩ := hq
       exact ⟨x :: ys, by simp [hx, hy], rfl⟩
     rcases prototype_cases hx with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl, _⟩
@@ -130,5 +130,13 @@ theorem cleanup_prototypes (stamp : Nat) (loc : C.location) (body : C.stmt)
       split
       · exact ⟨_, _, rfl, hq⟩
       · exact ⟨_, _, rfl, hc⟩
+
+theorem cleanup_prototypes (stamp : Nat) (loc : C.location) (body : C.stmt)
+    (xs : C.program) (hp : xs.all prototype)
+    (st : C2C.State) (hr : Ready st) (d : Diagnostics.DiagState) :
+    ∃ ys st', cleanupGlobals (xs ++ unit stamp loc body) st d =
+        .ok ((ys ++ unit stamp loc body, st'), d) ∧ ys.all prototype ∧ Ready st' :=
+  (cleanup_function (main stamp body) loc xs hp st hr d).imp fun _ h => h.imp fun _ hh =>
+    ⟨hh.1, hh.2.1, hh.2.2.1⟩
 
 end LCC.Cfrontend.C2CProof.Direct

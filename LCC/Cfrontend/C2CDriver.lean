@@ -14,28 +14,34 @@ variable {s : C.stmt} {u : Csyntax.statement} {last : C.location}
 private theorem replay_one (event : Unblock.DebugEvent) (st : C2C.State)
     (d : Diagnostics.DiagState) :
     ∃ st', C2C.DebugCallbacks.replayUnblockEvent event st d = .ok (((), st'), d) ∧
-      st'.flags = st.flags := by
+      st'.flags = st.flags ∧ st'.atoms = st.atoms := by
   cases event <;> cases hg : st.flags.option_g <;>
     simp only [C2C.DebugCallbacks.replayUnblockEvent, C2C.DebugCallbacks.add_lvar_scope,
       C2C.DebugCallbacks.enter_function_scope, C2C.DebugCallbacks.enter_scope,
       C2C.runDebugCallback, bind, StateT.bind, Except.bind,
       StateT.get, get, getThe, MonadStateOf.get, pure, StateT.pure, Except.pure, hg] <;>
-    exact ⟨_, rfl, rfl⟩
+    exact ⟨_, rfl, rfl, rfl⟩
 
-theorem replay (events : List Unblock.DebugEvent) (st : C2C.State)
+theorem replay_state (events : List Unblock.DebugEvent) (st : C2C.State)
     (d : Diagnostics.DiagState) :
     ∃ st', C2C.DebugCallbacks.replayUnblockEvents events st d = .ok (((), st'), d) ∧
-      st'.flags = st.flags := by
+      st'.flags = st.flags ∧ st'.atoms = st.atoms := by
   induction events generalizing st with
-  | nil => exact ⟨_, rfl, rfl⟩
+  | nil => exact ⟨_, rfl, rfl, rfl⟩
   | cons x xs ih =>
-    obtain ⟨st₀, hx, hf⟩ := replay_one x st d
-    obtain ⟨st', hs, hf'⟩ := ih st₀
-    refine ⟨st', ?_, hf'.trans hf⟩
+    obtain ⟨st₀, hx, hf, ha⟩ := replay_one x st d
+    obtain ⟨st', hs, hf', ha'⟩ := ih st₀
+    refine ⟨st', ?_, hf'.trans hf, ha'.trans ha⟩
     change (C2C.DebugCallbacks.replayUnblockEvent x >>= fun _ =>
       C2C.DebugCallbacks.replayUnblockEvents xs) st d = _
     rw [bind_ok hx]
     exact hs
+
+theorem replay (events : List Unblock.DebugEvent) (st : C2C.State)
+    (d : Diagnostics.DiagState) :
+    ∃ st', C2C.DebugCallbacks.replayUnblockEvents events st d = .ok (((), st'), d) ∧
+      st'.flags = st.flags :=
+  (replay_state events st d).imp fun _ h => ⟨h.1, h.2.1⟩
 
 /-- The full converter, starting at an arbitrary machine state. Only the
     main name and the syntax of the preload are constrained. -/

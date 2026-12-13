@@ -167,10 +167,13 @@ A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
 closed integer programs with local reads, assignments and discarded updates
 when its source and target checks succeed. Its Lean
 theorem characterizes every Csem behavior of the actual converted program.
-A direct proof covers an `int main(void)` with closed integer statements
-and no locals, optionally preceded by external prototypes. It handles
-Unblock's debug declaration, the driver's builtin environment, debug replay
-and arbitrary converter state with entry name `main`.
+A direct proof covers an `int main(void)` with signed integer arithmetic,
+branches and assignments to distinct automatic int locals, optionally
+preceded by external prototypes. It handles Unblock's debug declaration,
+the driver's builtin environment and debug replay. It requires a defined
+source return and an initially regular atom table, including the driver's
+empty one. The closed-expression variant also permits arbitrary initial
+atom tables. Both require entry name `main`.
 The regular command-line path still runs the unrestricted C2C translator.
 
 ## Status (2026-12-05)

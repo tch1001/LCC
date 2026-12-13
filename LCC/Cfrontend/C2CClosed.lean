@@ -71,7 +71,7 @@ def closedProgram : C.program → Bool
   | g :: xs => prototype g && closedProgram xs
   | [] => false
 
-private theorem skip_prototype {g : C.globdecl} {xs : C.program} {r : Int32} (hg : prototype g)
+theorem skip_prototype {g : C.globdecl} {xs : C.program} {r : Int32} (hg : prototype g)
     (hv : CSemantics.evalProgram (g :: xs) = some r) : CSemantics.evalProgram xs = some r := by
   rcases prototype_cases hg with ⟨_, _, _, rfl⟩ | ⟨name, _, _, _, _, _, rfl, _⟩
   · contradiction
@@ -81,12 +81,12 @@ private theorem skip_prototype {g : C.globdecl} {xs : C.program} {r : Int32} (hg
     · contradiction
     · exact hv
 
-private def extend (init : Env.Initial) (g : C.globdecl) : Env.Initial :=
+def extend (init : Env.Initial) (g : C.globdecl) : Env.Initial :=
   { init with decls := g :: init.decls }
 
 /-- Moving an initial declaration to Env.Initial leaves the exact
     conversion action unchanged, including debug state and diagnostics. -/
-private theorem convert_cons (init : Env.Initial) (g : C.globdecl) (xs : C.program)
+theorem convert_cons (init : Env.Initial) (g : C.globdecl) (xs : C.program)
     (events : List Unblock.DebugEvent) :
     C2C.convertProgramWithDebugEvents init C2C.process_pragma events (g :: xs) =
       C2C.convertProgramWithDebugEvents (extend init g) C2C.process_pragma events xs := by

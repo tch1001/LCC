@@ -106,7 +106,7 @@ theorem intern_lookup (t : Atoms.Table) (s : String) :
   unfold Atoms.intern_string Atoms.lookup
   split <;> simp_all
 
-private theorem intern_preserve {t : Atoms.Table} {id : Ident} {s : String}
+theorem intern_preserve {t : Atoms.Table} {id : Ident} {s : String}
     (h : Atoms.lookup t s = some id) (name : String) :
     Atoms.lookup (Atoms.intern_string t name).2 s = some id := by
   unfold Atoms.intern_string Atoms.lookup

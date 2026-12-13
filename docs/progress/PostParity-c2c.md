@@ -281,3 +281,43 @@ and returns including actual free_list execution. `ScopedStmt.convert_exits`
 still requires initial `Named` and `Live` hypotheses. Built 19 explicit
 modules with LCC (1908 jobs). All eleven test files and 56 standard axiom
 probes passed. Next construct the initial relation by allocation.
+
+## 2026-12-14 — Allocation, interning and local function conversion
+
+`C2CLocalAlloc` constructs a live frame from the actual
+`Cexec.do_alloc_variables`. Freeing all blocks is valid in PTree
+enumeration order. `C2CLocalNames` proves converting a list of automatic
+int declarations interns their names, preserves regularity of the atom
+table, and yields a distinct, correctly indexed target scope whenever
+the source names and stamps are duplicate-free. `convertLocalMain_correct`
+proves direct conversion and Csem execution of the entry function with
+these locals, arbitrary assignments to them and the supported control
+flow. Its assumptions are a regular starting atom table, a defined source
+return and the syntactic LocalBody predicate. No allocation or local-memory
+assumptions remain. This is still a function-level theorem. Built all
+22 explicit modules and LCC (1911 jobs), fourteen tests passed with 68
+axiom probes using only the standard axioms. Next prove regularity through
+the preloaded declarations and lift this to the production program call.
+
+## 2026-12-14 — Direct local program conversion
+
+`C2CLocalProgram.convertLocalProgram_correct` proves actual conversion
+success and unique silent Csem termination on supported local programs
+assuming a regular atom table, entry name main and defined source result.
+The proof propagates regularity through debug replay, global cleanup
+and conversion of all preloaded declarations. It proves creation and
+correctness of the actual initial memory, local frames, stores and release.
+`C2CLocalCheck` gives a decidable source-only predicate `localProgram`
+covering external prototypes and one main, automatic integer locals,
+name and stamp freshness, reads, assignment statements, sequences, tests
+and returns. `convertLocal_correct` discharges regularity for a fresh table.
+`validate_local` is a corollary for the driver's successful converter trace.
+No target evaluation, validator or conversion success is assumed by the
+direct preservation theorem. The wrapper's implementation is unchanged.
+
+All 24 explicit modules and LCC built (1913 jobs). Sixteen test files
+passed with 59 guards and 84 probes reporting only standard axioms.
+New tests cover multiple locals, transformed shadowing, initializers,
+short-circuiting, and rejection of inconsistent stamps or names. Compound
+effects and switch remain validation-only. Next add compound and increment
+statements to the direct grammar.
