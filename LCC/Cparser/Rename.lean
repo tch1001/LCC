@@ -19,19 +19,19 @@ namespace LCC.Cparser.Rename
 open LCC.C
 open LCC.Cparser
 
-private abbrev StringMap := Std.TreeMap String ident compare
+abbrev StringMap := Std.TreeMap String ident compare
 
-private structure rename_env : Type where
+structure rename_env : Type where
   re_id : Cutil.IdentMap ident
   re_public : StringMap
   re_used : List String
 
-private def empty_env : rename_env :=
+def empty_env : rename_env :=
   { re_id := Cutil.IdentMap.empty
     re_public := Std.TreeMap.empty
     re_used := [] }
 
-private def string_mem (s : String) (xs : List String) : Bool :=
+def string_mem (s : String) (xs : List String) : Bool :=
   xs.any (fun x => x == s)
 
 private def enter_public (env : rename_env) (id : ident) : rename_env :=
@@ -42,7 +42,7 @@ private def enter_public (env : rename_env) (id : ident) : rename_env :=
         re_public := env.re_public.insert id.name id
         re_used := id.name :: env.re_used }
 
-private def fresh_name (base : String) (used : List String) : String :=
+def fresh_name (base : String) (used : List String) : String :=
   if !string_mem base used then base
   else
     let candidates :=
@@ -50,7 +50,7 @@ private def fresh_name (base : String) (used : List String) : String :=
     (candidates.find? (fun s => !string_mem s used)).getD
       s!"{base}__{used.length + 1}"
 
-private def rename_id (env : rename_env) (id : ident) : ident × rename_env :=
+def rename_id (env : rename_env) (id : ident) : ident × rename_env :=
   match Cutil.IdentMap.find id env.re_id with
   | some id' => (id', env)
   | none =>
@@ -61,7 +61,7 @@ private def rename_id (env : rename_env) (id : ident) : ident × rename_env :=
               re_public := env.re_public
               re_used := name :: env.re_used })
 
-private def lookup_id (env : rename_env) (id : ident) : ident :=
+def lookup_id (env : rename_env) (id : ident) : ident :=
   (Cutil.IdentMap.find id env.re_id).getD id
 
 mutual
@@ -77,7 +77,7 @@ mutual
         let (tail, env'') := params_fuel fuel env' ps
         (head :: tail, env'')
 
-  private def decls_fuel : Nat → rename_env → List decl → List decl × rename_env
+  def decls_fuel : Nat → rename_env → List decl → List decl × rename_env
     | 0, env, ds => (ds, env)
     | fuel + 1, env, [] => ([], env)
     | fuel + 1, env, d :: ds =>
@@ -112,7 +112,7 @@ mutual
         let (gs', env'') := globdecls_fuel fuel env' gs
         (g' :: gs', env'')
 
-  private def typ_fuel : Nat → rename_env → typ → typ
+  def typ_fuel : Nat → rename_env → typ → typ
     | 0, _, ty => ty
     | fuel + 1, env, .TPtr ty a => .TPtr (typ_fuel fuel env ty) a
     | fuel + 1, env, .TArray ty sz a => .TArray (typ_fuel fuel env ty) sz a
@@ -139,12 +139,12 @@ mutual
     | .CEnum id v => .CEnum (lookup_id env id) v
     | c => c
 
-  private def exp_fuel : Nat → rename_env → exp → exp
+  def exp_fuel : Nat → rename_env → exp → exp
     | 0, _, e => e
     | fuel + 1, env, .mk d ty =>
         .mk (exp_desc_fuel fuel env d) (typ_fuel fuel env ty)
 
-  private def exp_desc_fuel : Nat → rename_env → exp_desc → exp_desc
+  def exp_desc_fuel : Nat → rename_env → exp_desc → exp_desc
     | 0, _, d => d
     | fuel + 1, env, .EConst c => .EConst (constant_fuel fuel env c)
     | fuel + 1, env, .ESizeof ty => .ESizeof (typ_fuel fuel env ty)
@@ -178,7 +178,7 @@ mutual
     | fuel + 1, env, none => none
     | fuel + 1, env, some e => some (exp_fuel fuel env e)
 
-  private def decl_fuel : Nat → rename_env → decl → decl × rename_env
+  def decl_fuel : Nat → rename_env → decl → decl × rename_env
     | 0, env, d => (d, env)
     | fuel + 1, env, .mk sto id ty oi =>
         let (id', env') := rename_id env id

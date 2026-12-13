@@ -277,6 +277,7 @@ import LCC.Cparser.SwitchNormProof
 import LCC.Cparser.PackedStructs
 import LCC.Cparser.PackedStructsProof
 import LCC.Cparser.Rename
+import LCC.Cparser.RenameProof
 import LCC.Cparser.Parse
 import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.ParseProof

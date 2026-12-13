@@ -3484,3 +3484,11 @@ reproduces 66/84 strict and 83/84 with low-word layout. Remaining ISO inline,
 DWARF and assembler/byte semantics obligations and the exact next step are
 recorded in `docs/progress/PostParity-printer.md`. The normal compiler path
 is unchanged.
+
+## 2026-12-14 — post-parity transforms, local alpha-renaming proof
+
+`RenameProof` proves decimal suffix freshness, stable prior lookups,
+collision-free renamed locals, and preservation of typed integer-expression
+evaluation in every store under a stamp-preserving initial environment.
+Explicit builds, root build (1899 jobs), TransformRename and axiom checks
+passed. Next prove scalar declaration hoisting at processDecl.
