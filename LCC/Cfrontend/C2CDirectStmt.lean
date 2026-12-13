@@ -223,10 +223,11 @@ def FunctionsOnly (defs : List (Ident × C2C.globdef)) : Prop :=
 
 /-- An unrestricted prefix of functions can precede the converted entry.
     Resolve the actual last definition and construct the initial memory. -/
-theorem entry_initial {p : Csyntax.program} {defs : List (Ident × C2C.globdef)}
+theorem function_initial {f : function} {p : Csyntax.program} {defs : List (Ident × C2C.globdef)}
+    (ht : type_of_fundef (.Internal f) = .Tfunction [] type_int32s cc_default)
     (hf : FunctionsOnly defs)
-    (hd : p.prog_defs = defs ++ [(p.prog_main, .Gfun (.Internal (entry u)))]) :
-    ∃ m, Csem.initial_state p (.Callstate (.Internal (entry u)) [] .Kstop m) := by
+    (hd : p.prog_defs = defs ++ [(p.prog_main, .Gfun (.Internal f))]) :
+    ∃ m, Csem.initial_state p (.Callstate (.Internal f) [] .Kstop m) := by
   obtain ⟨m, hm⟩ := Genv.init_mem_exists (program_of_program p) (by
     intro id v hv
     change (id, Globdef.Gvar v) ∈ p.prog_defs at hv
@@ -234,16 +235,22 @@ theorem entry_initial {p : Csyntax.program} {defs : List (Ident × C2C.globdef)}
     exact False.elim (hf id v hv))
   let ge := Genv.add_globals (Genv.empty_genv p.prog_public) defs
   have he : (Csem.globalenv p).genv_genv =
-      Genv.add_global ge (p.prog_main, .Gfun (.Internal (entry u))) := by
+      Genv.add_global ge (p.prog_main, .Gfun (.Internal f)) := by
     change Genv.add_globals (Genv.empty_genv p.prog_public) p.prog_defs = _
     rw [hd, Genv.add_globals_append]
     rfl
-  refine ⟨m, .initial_state_intro ge.genv_next _ _ hm ?_ ?_ rfl⟩
+  refine ⟨m, .initial_state_intro ge.genv_next _ _ hm ?_ ?_ ht⟩
   · rw [he]
     exact PTree.gss _ _ _
   · rw [he]
     apply Genv.find_funct_ptr_iff.mpr
     exact PTree.gss _ _ _
+
+theorem entry_initial {p : Csyntax.program} {defs : List (Ident × C2C.globdef)}
+    (hf : FunctionsOnly defs)
+    (hd : p.prog_defs = defs ++ [(p.prog_main, .Gfun (.Internal (entry u)))]) :
+    ∃ m, Csem.initial_state p (.Callstate (.Internal (entry u)) [] .Kstop m) :=
+  function_initial rfl hf hd
 
 /-- Direct semantic preservation of the converted definition in any
     functions-only unit whose final definition is installed as main. -/

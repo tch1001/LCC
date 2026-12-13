@@ -298,3 +298,26 @@ assumptions remain. This is still a function-level theorem. Built all
 22 explicit modules and LCC (1911 jobs), fourteen tests passed with 68
 axiom probes using only the standard axioms. Next prove regularity through
 the preloaded declarations and lift this to the production program call.
+
+## 2026-12-14 — Direct local program conversion
+
+`C2CLocalProgram.convertLocalProgram_correct` proves actual conversion
+success and unique silent Csem termination on supported local programs
+assuming a regular atom table, entry name main and defined source result.
+The proof propagates regularity through debug replay, global cleanup
+and conversion of all preloaded declarations. It proves creation and
+correctness of the actual initial memory, local frames, stores and release.
+`C2CLocalCheck` gives a decidable source-only predicate `localProgram`
+covering external prototypes and one main, automatic integer locals,
+name and stamp freshness, reads, assignment statements, sequences, tests
+and returns. `convertLocal_correct` discharges regularity for a fresh table.
+`validate_local` is a corollary for the driver's successful converter trace.
+No target evaluation, validator or conversion success is assumed by the
+direct preservation theorem. The wrapper's implementation is unchanged.
+
+All 24 explicit modules and LCC built (1913 jobs). Sixteen test files
+passed with 59 guards and 84 probes reporting only standard axioms.
+New tests cover multiple locals, transformed shadowing, initializers,
+short-circuiting, and rejection of inconsistent stamps or names. Compound
+effects and switch remain validation-only. Next add compound and increment
+statements to the direct grammar.

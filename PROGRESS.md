@@ -2556,3 +2556,11 @@ Proved allocation, release, interning and Csem behavior of the actual
 converted main with any number of distinct automatic int locals. 22
 modules, LCC and fourteen tests passed. Next lift to the real driver
 preload. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct local programs
+
+Proved actual driver conversion and exact Csem behavior on a syntactic
+fragment with integer local declarations, assignments, sequencing,
+branches and a defined return. 24 explicit modules, LCC and sixteen tests
+passed. Next extend the direct proof to compound effects. See
+docs/progress/PostParity-c2c.md.
