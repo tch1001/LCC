@@ -17,7 +17,7 @@ import LCC.Lib.Parmov
 import LCC.Common.Errors
 import LCC.Common.Subtyping
 import LCC.ARM.CoreExample
-import LCC.ARM.Termination
+import LCC.ARM.ForwardSimulation
 import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST

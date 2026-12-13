@@ -102,7 +102,7 @@ theorem exec_Mgoto (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mgoto l :: c) ms m) ⟨rs,m⟩)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (lookup : Mach.find_label l f.fn_code = some c') :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c' ms m) ⟨out,m⟩ := by
   cases hm with
   | state stack hf tr body pc ag _ =>
@@ -120,7 +120,7 @@ theorem exec_Mjumptable {r : Mreg} {n : Int32} {tbl : List Pos} (ext : ExternalC
     (arg : ms r = Vint n) (idx : tbl[n.toNat]? = some l)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (lookup : Mach.find_label l f.fn_code = some c') :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c' ms m) ⟨out,m⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack hf tr body pc ag _ =>

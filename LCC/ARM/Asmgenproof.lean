@@ -3,6 +3,29 @@
 import LCC.ARM.AsmSemantics
 import LCC.ARM.Asmgenproof1
 
+namespace LCC.ARM.Asm
+
+/-- Nonempty silent progress. The first step is retained even for jumps
+    whose destination is the current instruction. -/
+inductive Progress (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) :
+    State → State → Prop where
+  | cons {s mid t} (h : Step cfg ge ext s [] mid) (run : Silent cfg ge ext mid t) :
+      Progress cfg ge ext s t
+
+variable {cfg : Config} {ge : Genv Asm.Fundef} {ext : ExternalCall} {s mid t : State}
+
+theorem Progress.silent (p : Progress cfg ge ext s t) : Silent cfg ge ext s t := by
+  cases p with
+  | cons h rest => exact .cons h rest
+
+theorem Silent.then_progress (h : Silent cfg ge ext s mid) (p : Progress cfg ge ext mid t) :
+    Progress cfg ge ext s t := by
+  induction h with
+  | refl => exact p
+  | cons step _ ih => exact .cons step (ih p).silent
+
+end LCC.ARM.Asm
+
 namespace LCC.ARM.Asmgen
 
 open Asm Asm.Preg
@@ -59,12 +82,12 @@ theorem AtCode.step_data (h : AtCode ge fb f rs (i :: k))
 
 theorem Straight.steps (h : Straight cfg ge.symbols (Mem.valid_pointer m) c rs k rs')
     (hpc : AtCode ge fb f rs c) (ext : ExternalCall) :
-    Silent cfg ge ext ⟨rs,m⟩ ⟨rs',m⟩ ∧ AtCode ge fb f rs' k := by
+    Progress cfg ge ext ⟨rs,m⟩ ⟨rs',m⟩ ∧ AtCode ge fb f rs' k := by
   induction h with
   | one e pc => exact ⟨.cons (hpc.step_data e ext) (.refl _), hpc.next pc⟩
   | cons e pc _ ih =>
     obtain ⟨run, pos⟩ := ih (hpc.next pc)
-    exact ⟨.cons (hpc.step_data e ext) run, pos⟩
+    exact ⟨.cons (hpc.step_data e ext) run.silent, pos⟩
 
 theorem Writes.steps {r : Ireg} {v : Val}
     (h : Writes cfg ge.symbols (Mem.valid_pointer m) rs k r v c)
@@ -73,7 +96,7 @@ theorem Writes.steps {r : Ireg} {v : Val}
       ∀ t, t ≠ IR r → if_preg t = true → out t = rs t := by
   obtain ⟨out, run, res, keep⟩ := h
   obtain ⟨steps, pos⟩ := run.steps hpc ext
-  exact ⟨out, steps, pos, res, keep⟩
+  exact ⟨out, steps.silent, pos, res, keep⟩
 
 theorem transl_intconst_steps {dst : Mreg} {n : Int32}
     (ht : transl_op cfg (.Ointconst n) [] dst k = .ok c)

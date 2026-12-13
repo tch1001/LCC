@@ -1,5 +1,5 @@
 import LCC.ARM.CoreExample
-import LCC.ARM.Termination
+import LCC.ARM.ForwardSimulation
 
 namespace LCC.ARM.Tests
 
@@ -407,5 +407,23 @@ end External
 #print axioms steps_preserved
 #print axioms termination_preserved
 #print axioms External.run
+
+example (cfg : Config) (x y : Int32) (ext : ExternalCall) :
+    Smallstep.ForwardSimulation (Mach.semantics cfg ext (Affine.prog x y))
+      (Asm.semantics cfg ext (Affine.target cfg x y)) :=
+  internal_program_correct (Affine.compile cfg x y) (Affine.core x y) ext
+
+example (cfg : Config) (n : Int32) :
+    Smallstep.ForwardSimulation (Mach.semantics cfg (External.read n) External.source)
+      (Asm.semantics cfg (External.read n) External.target) :=
+  transf_program_correct rfl (External.compatible n)
+
+#print axioms Adapter.trace_injective
+#print axioms Adapter.symbol_lookup
+#print axioms internal_progress
+#print axioms internal_program_correct
+#print axioms transf_program_correct
+#print axioms safe_behavior_preserved
+#print axioms behavior_improved
 
 end LCC.ARM.Tests

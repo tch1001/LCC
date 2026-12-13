@@ -30,15 +30,11 @@ namespace Asmgen
 
 variable {ge : Mach.genv} {st st' : Mach.State} {t : Asm.State} {tr : Trace}
 
-theorem step_preserved (env : EnvMatch cfg ge te) (se : te.toSenv = ge.toSenv)
+theorem external_progress (env : EnvMatch cfg ge te) (se : te.toSenv = ge.toSenv)
     (compat : ExternalCompatible ext)
     (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
-    (hm : ExtMatch cfg ge te st t) :
-    ∃ t', Asm.Steps cfg te ext t tr t' ∧ ExtMatch cfg ge te st' t' := by
-  classical
-  by_cases hi : Internal ge st
-  · obtain ⟨rfl,t',steps,mt⟩ := memory_step env hi h hm
-    exact ⟨t',steps.steps,mt⟩
+    (hi : ¬Internal ge st) (hm : ExtMatch cfg ge te st t) :
+    ∃ t', Asm.Step cfg te ext t tr t' ∧ ExtMatch cfg ge te st' t' := by
   obtain ⟨rs,tm⟩ := t
   cases h <;> try exact (hi True.intro).elim
   case exec_function_internal find _ _ _ _ =>
@@ -50,11 +46,23 @@ theorem step_preserved (env : EnvMatch cfg ge te) (se : te.toSenv = ge.toSenv)
   case exec_function_external find ha _ call =>
     subst_vars
     obtain ⟨t',step,mt⟩ := exec_function_external env se compat hm find ha call
-    exact ⟨t',.single step,mt⟩
+    exact ⟨t',step,mt⟩
   case exec_Mbuiltin ha _ call =>
     subst_vars
     obtain ⟨t',step,mt⟩ := exec_Mbuiltin env se compat hm ha call
-    exact ⟨t',.single step,mt⟩
+    exact ⟨t',step,mt⟩
+
+theorem step_preserved (env : EnvMatch cfg ge te) (se : te.toSenv = ge.toSenv)
+    (compat : ExternalCompatible ext)
+    (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
+    (hm : ExtMatch cfg ge te st t) :
+    ∃ t', Asm.Steps cfg te ext t tr t' ∧ ExtMatch cfg ge te st' t' := by
+  classical
+  by_cases hi : Internal ge st
+  · obtain ⟨rfl,t',steps,mt⟩ := memory_step env hi h hm
+    exact ⟨t',steps.steps,mt⟩
+  obtain ⟨out,step,mt⟩ := external_progress env se compat h hi hm
+  exact ⟨out,.single step,mt⟩
 
 theorem steps_preserved (env : EnvMatch cfg ge te) (se : te.toSenv = ge.toSenv)
     (compat : ExternalCompatible ext)

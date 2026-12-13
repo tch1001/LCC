@@ -151,7 +151,7 @@ theorem CondRun.steps (ext : ExternalCall) (ag : Agree ms sp rs)
       Agree ms sp out ∧ eval_testcond test out = some b := by
   obtain ⟨out,run,flags,keep⟩ := run
   obtain ⟨steps,pc'⟩ := run.steps pc ext
-  refine ⟨out,steps,pc',⟨(keep _ (by decide) rfl).trans ag.stack, ?_⟩,flags⟩
+  refine ⟨out,steps.silent,pc',⟨(keep _ (by decide) rfl).trans ag.stack, ?_⟩,flags⟩
   intro r
   rw [keep _ (preg_of_data r).2.2.1 (by cases r <;> rfl)]
   exact ag.data r
@@ -161,7 +161,7 @@ theorem exec_Mcond_true (ext : ExternalCall)
     (ev : eval_condition cond (Mach.reglist ms args) (Mem.valid_pointer m) = some true)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (lookup : Mach.find_label l f.fn_code = some target) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp target ms m) ⟨out,m⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack hf tr body pc ag _ =>
@@ -176,12 +176,12 @@ theorem exec_Mcond_true (ext : ExternalCall)
         some ⟨out,m⟩ := by
       change exec_misc cfg te.symbols tf (Pbc (cond_for_cond cond) l) mid m = _
       simp [exec_misc, flags, jump]
-    exact ⟨out, steps.trans (.cons (pc'.step step ext) (.refl _)), mt⟩
+    exact ⟨out, steps.then_progress (.cons (pc'.step step ext) (.refl _)), mt⟩
 
 theorem exec_Mcond_false (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mcond cond args l :: cont) ms m) ⟨rs,m⟩)
     (ev : eval_condition cond (Mach.reglist ms args) (Mem.valid_pointer m) = some false) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp cont ms m) ⟨out,m⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack find tr body pc ag _ =>
@@ -193,7 +193,7 @@ theorem exec_Mcond_false (ext : ExternalCall)
         some ⟨nextinstr mid,m⟩ := by
       change exec_misc cfg te.symbols tf (Pbc (cond_for_cond cond) l) mid m = _
       simp [exec_misc, flags]
-    refine ⟨_, steps.trans (.cons (pc'.step step ext) (.refl _)),
+    refine ⟨_, steps.then_progress (.cons (pc'.step step ext) (.refl _)),
       .state stack find tr hk (pc'.next rfl) ⟨ag'.stack, ?_⟩ (by intro h; contradiction)⟩
     intro r
     rw [nextinstr, set_other _ _ _ _ (preg_of_data r).1]

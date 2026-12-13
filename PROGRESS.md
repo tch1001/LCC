@@ -2530,3 +2530,10 @@ builtin steps under an explicit external relation hypothesis.
 Mach-to-assembly execution and trace preservation under compatible external
 semantics. Builds and tests passed. Next connect non-stuttering progress
 to the common simulation framework.
+
+## 2026-12-14 · ARM32 forward simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records ARM Mach to
+assembly forward simulation and safe behavior preservation, including
+infinite executions. Common trace and symbol agreement, builds and tests
+passed. The pre-expansion assembly and earlier compiler boundaries remain.

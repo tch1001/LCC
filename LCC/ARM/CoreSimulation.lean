@@ -24,7 +24,7 @@ variable {cfg : Config} {ge : Mach.genv} {te : Genv Asm.Fundef}
 
 theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mlabel l :: c) ms m) ⟨rs,m⟩) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c ms m) ⟨out,m⟩ := by
   cases hm with
   | state stack find tr body pc ag _ =>
@@ -100,11 +100,16 @@ theorem CoreProgram.internal {st : Mach.State} (ok : CoreProgram ge)
     exact ok _ _ h
   | Returnstate => trivial
 
-theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
+def measure : Mach.State → Nat
+  | .Returnstate .. => 1
+  | _ => 0
+
+theorem internal_progress {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     (env : EnvMatch cfg ge te) (ok : Internal ge st)
     (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
     (hmatch : ExtMatch cfg ge te st t) :
-    tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ ExtMatch cfg ge te st' t' := by
+    tr = [] ∧ ((∃ t', Asm.Progress cfg te ext t t' ∧ ExtMatch cfg ge te st' t') ∨
+      (measure st' < measure st ∧ ExtMatch cfg ge te st' t)) := by
   obtain ⟨rs, tm⟩ := t
   obtain ⟨mem,live,hm⟩ := hmatch
   have next := live.step h
@@ -116,76 +121,86 @@ theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     obtain ⟨_,tl,mem₂⟩ := mem₁.store_stack link (.inr rfl)
     obtain ⟨_,ts,mem'⟩ := mem₂.store_stack saved (.inr rfl)
     obtain ⟨out, steps, mt⟩ := exec_function_internal env ext hm hfun ta tl ts
-    exact ⟨rfl, _, steps, mem', next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
   case exec_return =>
-    exact ⟨rfl, _, .refl _, mem, next, exec_return env hm⟩
+    exact ⟨rfl, .inr ⟨by simp [measure], mem, next, exec_return env hm⟩⟩
   case exec_Mreturn hfun link saved free =>
     obtain ⟨ps,ra⟩ := LiveStack.links live.2
     obtain ⟨_,tf,mem'⟩ := mem.free free
     obtain ⟨out, steps, mt⟩ := exec_Mreturn ext hm hfun
       (mem.load_frame link ps) (mem.load_frame saved ra) tf
-    exact ⟨rfl, _, steps, mem', next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
   case exec_Mcall addr find ret =>
     obtain ⟨out, steps, mt⟩ := exec_Mcall env ext hm find addr ret
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mtailcall addr find link saved free =>
     obtain ⟨ps,ra⟩ := LiveStack.links live.2
     obtain ⟨_,tf,mem'⟩ := mem.free free
     obtain ⟨out, steps, mt⟩ := exec_Mtailcall env ext hm find addr
       (mem.load_frame link ps) (mem.load_frame saved ra) tf
-    exact ⟨rfl, _, steps, mem', next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
   case exec_Mlabel =>
     obtain ⟨out, steps, mt⟩ := exec_Mlabel ext hm
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mop ev hrs =>
     subst_vars
     rw [mem.valid] at ev
     obtain ⟨out, steps, mt⟩ := exec_Mop env ext hm ev
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mcond_true ev find lookup hrs =>
     subst_vars
     rw [mem.valid] at ev
     obtain ⟨out, steps, mt⟩ := exec_Mcond_true ext hm ev find lookup
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mcond_false ev hrs =>
     subst_vars
     rw [mem.valid] at ev
     obtain ⟨out, steps, mt⟩ := exec_Mcond_false ext hm ev
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mgoto find lookup =>
     obtain ⟨out, steps, mt⟩ := exec_Mgoto ext hm find lookup
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mjumptable arg idx find lookup hrs =>
     subst_vars
     obtain ⟨out, steps, mt⟩ := exec_Mjumptable ext hm arg idx find lookup
-    exact ⟨rfl, _, steps, mem, next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt⟩⟩
   case exec_Mgetstack ld =>
     obtain ⟨_,tl,less⟩ := mem.load_stack ld
     obtain ⟨out, steps, mt⟩ := exec_Mgetstack ext hm tl
-    exact ⟨rfl, _, steps, mem, next, mt.lower less⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt.lower less⟩⟩
   case exec_Mgetparam find link ld hrs =>
     subst_vars
     obtain ⟨_,tl,less⟩ := mem.load_stack ld
     obtain ⟨out, steps, mt⟩ := exec_Mgetparam ext hm find
       (mem.load_frame link (LiveStack.links live.2).1) tl
-    exact ⟨rfl, _, steps, mem, next, mt.lower less⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt.lower less⟩⟩
   case exec_Mload ev ld hrs =>
     subst_vars
     obtain ⟨_,tl,less⟩ := mem.load ld
     obtain ⟨out, steps, mt⟩ := exec_Mload ext hm ev tl
-    exact ⟨rfl, _, steps, mem, next, mt.lower less⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem, next, mt.lower less⟩⟩
   case exec_Mstore ev save hrs =>
     subst_vars
     obtain ⟨_,ts,mem'⟩ := mem.store save (hm.agree.data _)
     obtain ⟨out, steps, mt⟩ := exec_Mstore ext hm ev ts
-    exact ⟨rfl, _, steps, mem', next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
   case exec_Msetstack save hrs =>
     subst_vars
     obtain ⟨_,ts,mem'⟩ := mem.store_stack save (hm.agree.data _)
     obtain ⟨out, steps, mt⟩ := exec_Msetstack ext hm ts
-    exact ⟨rfl, _, steps, mem', next, mt⟩
+    exact ⟨rfl, .inl ⟨_, steps, mem', next, mt⟩⟩
   all_goals exact False.elim ok
 
+
+theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
+    (env : EnvMatch cfg ge te) (ok : Internal ge st)
+    (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
+    (hmatch : ExtMatch cfg ge te st t) :
+    tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ ExtMatch cfg ge te st' t' := by
+  obtain ⟨rfl,progress⟩ := internal_progress env ok h hmatch
+  rcases progress with ⟨out,steps,mt⟩ | ⟨_,mt⟩
+  · exact ⟨rfl,out,steps.silent,mt⟩
+  · exact ⟨rfl,t,.refl _,mt⟩
 
 theorem core_steps {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     (env : EnvMatch cfg ge te) (ok : CoreProgram ge)
