@@ -2462,3 +2462,13 @@ the tested inputs. Both the explicit module builds and LCC passed. The
 driver-level regression and four axiom checks passed. Next expose each stage
 of transformWithDebug and handle structured switches. Details in
 `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 — post-parity transforms, production bridge
+
+`Cleanup.evalProgram_preserved` and `elaborated_program_preserved` preserve
+defined closed observations without a certificate. `traceTransforms_erase`
+is exact for FrontendHook.transformWithDebug including diagnostics and scope
+events. `transformWithDebug_validated` proves equal observations under
+per-pass validation. The explicit builds and root build (1894 jobs) passed.
+Both test files pass after separating rejection tests from the positive
+stage checks. Next extend structured switch semantics.

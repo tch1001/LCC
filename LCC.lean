@@ -255,6 +255,8 @@ import LCC.Cparser.Parse
 import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.TransformProof
+import LCC.Cparser.TransformDriverProof
+import LCC.Cparser.CleanupSemantics
 import LCC.X86.TargetPrinter
 import LCC.Backend.PrintAsm
 import LCC.Debug.Debug
