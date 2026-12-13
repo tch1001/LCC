@@ -60,7 +60,7 @@ inductive Test where
 
 /-- Right hand sides for the generated subset. When a source is the
     destination itself it is implicit. x0 sources are implicit in li and
-    neg. The li64 pseudo-op can clobber x31 outside the modeled banks. -/
+    neg. The li64 expansion uses only the destination register. -/
 inductive Rhs where
   | mov (src : Reg)
   | load (width : Width) (lo : BitVec 12)

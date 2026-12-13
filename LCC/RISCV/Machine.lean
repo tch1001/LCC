@@ -1,7 +1,7 @@
 /-
   Execute integer blocks over physical bits in the caller-save registers
   used by this compiler. This models neither object codes nor the PC.
-  The assembler pseudo-op li still denotes the full-width constant.
+  RV64 full-width constants execute the same sequence used for emission.
 -/
 import LCC.RISCV.MachineAlu
 
@@ -17,7 +17,8 @@ def eval (t : Model) (hw : Bank t) (dst : Reg) : Rhs → Bits t
   | .load _ lo => lo.signExtend t.xlen
   | .lui _ hi => (upper hi).signExtend t.xlen
   | .addi width lo => alu t width .add (hw dst) (lo.signExtend t.xlen)
-  | .li64 n => n.setWidth t.xlen
+  | .li64 n => ((LargeConstant.expand n).foldl LargeConstant.step
+      ((hw dst).setWidth 64)).setWidth t.xlen
   | .mulhu32 r =>
       (I32.mulhu ((hw dst).setWidth 32) ((hw r).setWidth 32)).setWidth t.xlen
   | .alu width op r => alu t width op (hw dst) (hw r)
@@ -124,6 +125,7 @@ theorem eval_correct {t : Model} {rs : Regs} {hw : Bank t} (h : agree t rs hw)
            | rv32 => exact (Bool.false_ne_true ok).elim
            | rv64 => exact alu_correct (a := .long 0) ⟨rfl, rfl⟩ (h dst) .l .sub
   | li64 n =>
+    rw [eval, LargeConstant.expand_correct]
     cases t with
     | rv32 => exact (Bool.false_ne_true ok).elim
     | rv64 => exact ⟨rfl, rfl⟩

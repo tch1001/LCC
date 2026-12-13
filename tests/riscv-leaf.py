@@ -67,7 +67,9 @@ def functions(bits):
         yield "widen_mix", "long x, unsigned y", "long", "x * y"
         yield "wide_shift", "unsigned long x, int y", "unsigned long", "x << (y & 63)"
         for n in (0x7ffff800, 0x7fffffff, 0x80000000, 0x123456789abcdef0,
-                  0x8000000000000000, 0xffffffff80000000, 0xffffffffffffffff):
+                  0x8000000000000000, 0xffffffff80000000, 0xffffffffffffffff,
+                  0xfffffffffffff7ff, 0xfffff80080080080, 0x7ff7ff7ff7ff7ff7,
+                  0x8008008008008008, 0xabcdefabcdefabcd, 0x7fffffffffffffff):
             yield f"wide{n}", "void", "unsigned long long", f"0x{n:x}ULL"
 
 
@@ -180,6 +182,7 @@ def test(bits, work, compressed):
                            for name, args, ret, expr in cases + fp_cases))
     result = emit(bits, src)
     assert result.returncode == 0, result.stderr + result.stdout
+    assert "\tli\t" not in result.stdout
     asm = work / "lcc.s"
     asm.write_text(result.stdout)
     ref_c = src.read_text()

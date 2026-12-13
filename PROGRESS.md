@@ -2638,3 +2638,10 @@ target-specific Cminor program and the same result in a0. This excludes
 the C adapter and final object semantics. Builds and checks passed,
 including 28,964 Clang comparisons and eight rejections. Next address
 large RV64 constant emission. [Instructions and receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Full-width RV64 constants
+
+The RV64 fallback now emits and proves explicit LUI, ADDI and SLLI
+sequences. Builds, Lean checks, 29,444 differential comparisons and
+eight rejections passed. Next validate instruction fields and bytes.
+[Details](docs/progress/PostParity-riscv.md).
