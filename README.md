@@ -28,7 +28,8 @@ together with `separate_transf_c_program_correct`,
 
 Experimental [ARM32 modules](docs/progress/PostParity-arm.md) cover configuration,
 operations, register constraints, calling conventions, frame layout, and Mach
-to pre-expansion assembly translation. They are separate from the supported
+to pre-expansion assembly translation. The arithmetic execution proofs are
+separate from the full compiler theorem. These modules are separate from the supported
 x86-64 Linux driver and its correctness theorem.
 
 ## Status (2026-12-05)

@@ -2463,3 +2463,10 @@ Mach-to-Asm including both immediate encodings.
 Mach program translation, structural proofs, immediate decomposition proofs,
 and tests. Root and explicit builds pass. Execution and simulation are pending,
 starting with ARM-specific values and instruction semantics.
+
+## 2026-12-14 · ARM32 arithmetic execution
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records 32-bit scalar and
+register execution, with proofs for all six immediate-generating functions.
+Explicit builds, root and tests pass. These are straight-line execution
+results. Next add concrete memory accesses and control flow.

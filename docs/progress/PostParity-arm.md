@@ -71,3 +71,27 @@ translation, model-specific shifts, divide validation, VFP, parameter loads,
 ARM vs Thumb2 addressing and immediate cases and axiom checks (only standard
 axioms). No known build failures. Next define ARM32 values and instruction
 execution, then prove the generated arithmetic sequences correct.
+
+## 2026-12-14 · ARM operation and register instruction semantics
+
+`Values` and `OpEval` supply 32-bit CompCert values (including symbolic
+pointers and undefined values) and evaluation of all ARM operations. Floating
+arithmetic uses the shared NaN/FMA policies in `LCC.Target.Float` from
+`b11a9e0`. Proved comparison negation, memory independence where applicable,
+and stack-relative and offset addressing laws.
+
+`AsmEval` implements CompCert register-only execution with flag invalidation,
+integer and VFP comparisons, signed and unsigned divide failures and clobbers.
+`Asmgenproof1` proves execution of `loadimm`, `addimm`, `rsubimm`, `andimm`,
+`orimm`, `xorimm` for all operands, continuations, register files, symbols
+and pointer-validity predicates. Each consumes a nonempty sequence, advances
+the PC at each instruction, gives the required destination value and preserves
+all other integer and FP registers, including SP and LR when distinct from
+the destination. Proved shift translation and float comparison test selection,
+including unordered operands.
+
+Built all five modules explicitly and root (1,906 jobs). ARM guards and axiom
+checks pass. The first attempt at a joint operation/list match left symbolic
+argument cases open. Splitting on the operation before the operands resolved
+these proofs. No outstanding build failures. Next connect the register
+semantics to byte-accurate loads and stores, control flow and fetch steps.

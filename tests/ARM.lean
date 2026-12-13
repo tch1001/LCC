@@ -1,5 +1,4 @@
-import LCC.ARM.Asmgen
-import LCC.ARM.ImmediateProof
+import LCC.ARM.Asmgenproof1
 
 namespace LCC.ARM.Tests
 
@@ -104,5 +103,39 @@ def code? : Res Asm.Code → Option Asm.Code
 #print axioms transf_program_inv
 #print axioms decompose_int_add
 #print axioms decompose_int_xor
+
+def valid (b : Block) (ofs : Int) := b == .xH && 0 ≤ ofs && ofs < 8
+def symbols : Symbols := fun id => some id
+def init : Asm.Regset
+  | .PC => .Vptr .xH 0
+  | .IR .IR1 => .Vptr .xH 4
+  | _ => .Vundef
+
+def runData (cfg : Config) (code : Asm.Code) (r : Asm.Preg) :=
+  (code.foldlM (fun s i => Asm.exec_data cfg symbols valid i s) init).map (· r)
+
+#guard eval_condition (.Ccompu .Clt) [.Vptr .xH 1, .Vptr .xH 8] valid = some true
+#guard eval_condition (.Ccompu .Clt) [.Vptr .xH 1, .Vptr .xH 9] valid = none
+#guard eval_operation v6 symbols .Vundef .Odiv [.Vint 0x80000000, .Vint 0xFFFFFFFF] valid = none
+#guard eval_operation v6 symbols .Vundef .Omakelong [.Vint 5, .Vint 2] valid =
+    some (.Vlong 0x500000002)
+#guard runData v6 (loadimm v6 .IR2 0x31415926 []) (.IR .IR2) = some (.Vint 0x31415926)
+#guard runData v7m (loadimm v7m .IR2 0x31415926 []) (.IR .IR2) = some (.Vint 0x31415926)
+#guard runData v7m (loadimm v7m .IR2 0x31415926 []) .PC = some (.Vptr .xH 2)
+#guard runData v7m (addimm v7m .IR1 .IR1 (I32.repr (-5)) []) (.IR .IR1) =
+    some (.Vptr .xH 0xFFFFFFFF)
+#guard runData v6 (loadimm v6 .IR2 0x31415926 (andimm v6 .IR2 .IR2 0xF0F0F0F0 [])) (.IR .IR2) =
+    some (.Vint 0x30405020)
+#guard runData v6 [.Psdiv .IR0 .IR0 .IR0] .PC = none
+
+#print axioms eval_shift_stack_operation
+#print axioms eval_negate_condition
+#print axioms loadimm_correct
+#print axioms addimm_correct
+#print axioms rsubimm_correct
+#print axioms andimm_correct
+#print axioms orimm_correct
+#print axioms xorimm_correct
+#print axioms float_cmp_correct
 
 end LCC.ARM.Tests
