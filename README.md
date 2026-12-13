@@ -30,10 +30,10 @@ The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
 ARM Mach programs into pre-expansion assembly and executes internal code with
 32-bit pointers, ARM or Thumb2 instructions, either endianness and both EABI
 variants. For successfully translated internal programs restricted to 48
-operation forms, loads, labels, unconditional jumps, jump tables, calls, tail
-calls and returns, Lean proves preservation of terminating Mach executions
-and exit codes. An extension
-allows explicit stores when their source registers contain defined values.
+operation forms, loads, branches, jump tables, calls, tail calls and returns,
+Lean proves preservation of terminating Mach executions and exit codes. An
+extension allows explicit stores when their source registers contain defined
+values.
 The driver and full compiler theorem still cover x86-64 Linux only.
 
 ## Status (2026-12-05)
