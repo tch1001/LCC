@@ -5,13 +5,16 @@
 Use a preprocessed file containing a standalone integer main, for example
 `int main(void) { return (int)((0xffffffffUL + 1UL) >> 16) - 7; }`.
 The following builds both backends, checks the Lean proofs, and writes
-GNU assembly for ILP32D and LP64D.
+GNU assembly for ILP32D and LP64D. The optional final two commands write raw uncompressed
+function bytes without ELF headers, relocations or startup code.
 
 ```sh
 lake build LCC.RISCV
 lake env lean tests/RISCV.lean
 lake env lean --run tests/RISCVEmit.lean rv32 --checked-main main.i > main32.s
 lake env lean --run tests/RISCVEmit.lean rv64 --checked-main main.i > main64.s
+lake env lean --run tests/RISCVBytes.lean rv32 main.i main32.bin
+lake env lean --run tests/RISCVBytes.lean rv64 main.i main64.bin
 ```
 
 `CheckedMain.compile_correct` connects the generated Cminor program
@@ -470,3 +473,33 @@ matched 7,720 regular calls and one checked entry. All 29,444 comparisons
 and eight rejections passed. No failing command. Next validate machine
 instruction fields and bytes for the register-only entry path. Memory,
 control flow, full RTL/Mach and the production driver remain open.
+
+## 2026-12-14 · Uncompressed integer bytes
+
+Encoding.checkedBytes supplies raw function bytes for the checked
+standalone main. The encoding covers integer R/I/U fields and the final
+JALR return. The decoder checks the supported primary opcodes but does
+not decide whether arbitrary secondary opcode combinations are legal.
+Encoding.decode_encode and encode_injective prove lossless field
+packing, including little-endian byte order. checkedBytes_fields
+combines the field round trip with the existing Cminor termination and
+physical block result. No theorem yet assigns ISA semantics to the
+decoded fields. The mapping from logical instructions to those fields
+and execution of the final return receive differential checks only.
+
+Explicit Encoding, EncodeInteger, LCC.RISCV and LCC builds passed
+(1,943 jobs). Both tests/RISCV.lean and tests/RISCVBytes.lean passed.
+The structural packing proofs use only propext and Quot.sound. The
+combined theorem also uses Classical.choice. The differential test
+matched every uncompressed integer body byte-for-byte against the
+assembled and linked GNU-format output, 144 RV32 functions, 162 RV64
+functions and the two checked main functions, totaling 308. All 29,444
+execution comparisons and eight rejections passed again, covering both
+compressed and uncompressed assembler configurations. There is no
+direct byte encoder for compressed or floating instructions.
+
+No current failing command. Next define execution on decoded fields and
+prove agreement with Physical.run. Source elaboration, memory and
+control flow, full RTL/Mach, real driver deployment and upstream
+CompCert parity remain open. The shared integration gate selected the
+earlier 7240654 checkpoint before this additive encoding work.

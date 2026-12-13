@@ -118,9 +118,14 @@ class Machine:
             assert bool(elf["e_flags"] & 1) == compressed
             self.entries = {s.name: s["st_value"] for s in
                             elf.get_section_by_name(".symtab").iter_symbols()}
+            self.sizes = {s.name: s["st_size"] for s in
+                          elf.get_section_by_name(".symtab").iter_symbols()}
             for section in elf.iter_sections():
                 if section["sh_flags"] & 2 and section.data_size:
                     self.uc.mem_write(section["sh_addr"], section.data())
+
+    def function_bytes(self, name):
+        return bytes(self.uc.mem_read(self.entries[name], self.sizes[name]))
 
     def call(self, name, args, fp_width=None, split=False):
         uc = self.uc
@@ -151,6 +156,27 @@ def emit(bits, src, *options):
                           text=True, capture_output=True, check=False)
 
 
+def encode(bits, src, dst):
+    result = subprocess.run(["lean", "--run", "tests/RISCVBytes.lean",
+                             f"rv{bits}", str(src), str(dst)], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr + result.stdout
+    return result.stdout
+
+
+def check_integer_fields(bits, cases, work, machine):
+    src = work / "integer.i"
+    src.write_text("".join(f"{ret} {name}({args}) {{ return {expr}; }}\n"
+                           for name, args, ret, expr in cases))
+    fields = {}
+    for line in encode(bits, src, "--dump").splitlines():
+        name, *ns = line.split()
+        fields[name] = bytes(map(int, ns))
+    assert set(fields) == {name for name, *_ in cases}
+    for name, body in fields.items():
+        expected = machine.function_bytes(name)
+        assert body == expected, (bits, name, body.hex(), expected.hex())
+
+
 def checked_main(bits, work, compressed):
     src = work / "main.c"
     src.write_text("int main(void) { return (int)((0xffffffffUL + 1UL) >> 16) - 7; }")
@@ -162,7 +188,12 @@ def checked_main(bits, work, compressed):
     for path, name in [(asm, "lcc-main"), (src, "clang-main")]:
         exe = work / name
         build(bits, path, exe, compressed, "main")
-        got = Machine(bits, exe, compressed).call("main", [])
+        machine = Machine(bits, exe, compressed)
+        if not compressed and path == asm:
+            raw = work / "main.bin"
+            encode(bits, src, raw)
+            assert raw.read_bytes() == machine.function_bytes("main")
+        got = machine.call("main", [])
         assert got == expected, (bits, name, hex(expected), hex(got))
     src.write_text("int main(void) { return 1 / 0; }")
     bad = emit(bits, src, "--checked-main")
@@ -192,6 +223,8 @@ def test(bits, work, compressed):
     build(bits, asm, work / "lcc", compressed)
     build(bits, src, work / "ref", compressed)
     lcc, ref = (Machine(bits, work / n, compressed) for n in ["lcc", "ref"])
+    if not compressed:
+        check_integer_fields(bits, cases, work, lcc)
     rng = random.Random(0xC317 + bits)
     count = 0
     for name, args, ret, _ in cases:
