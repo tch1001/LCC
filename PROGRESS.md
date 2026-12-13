@@ -4581,3 +4581,19 @@ See [receipt](docs/progress/PostParity-targets.md).
 expansion for calls, frames and builtins and the word-stack proofs of
 frame setup and teardown. Builds and tests passed. Next print and
 assemble output. Full expansion simulation remains open.
+
+## 2026-12-14 — post-parity AArch64 scalar arithmetic
+
+Both simulations cover the target floating-point constants, arithmetic,
+precision changes, integer conversions, and the integer divisions and
+multiply-add/subtract instructions. Explicit modules, root and
+tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next expand the logical and shift operations.
+
+## 2026-12-14 — post-parity AArch64 shifted and logical operands
+
+Proved all shifted arithmetic and logical operands, integer negation and
+complement, and all mask-immediate operations in both simulations.
+Explicit modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next cover
+bit fields, extended operands and rounded shifts.
