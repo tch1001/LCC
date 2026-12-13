@@ -60,7 +60,7 @@ pass with byte-identical assembly.
 
 This is acceptance for the bounded x86-64 Linux scope: not an all-platform
 replacement (CompCert's ARM, AArch64, RISC-V, PowerPC and x86-32 targets are
-not ported), not a claim that the whole source-to-binary path is verified, and
+unsupported in the released driver), not a claim that the whole source-to-binary path is verified, and
 not a public-distribution authorization (CompCert's licence applies).
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
@@ -80,6 +80,7 @@ external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
 
 | Area | Lean modules | CompCert source | Status |
 |---|---|---|---|
+| `LCC/RISCV/` | [RV32 and RV64](docs/progress/PostParity-riscv.md) | `riscV/{Archi,Machregs,Conventions1,Stacklayout}.v` | ABI components and structural proofs, experimental |
 | `LCC/Lib/` | Coqlib, Maps, Integers, Floats (+`_reals`), IEEE754_extra (+reals/odd), Iteration, Parmov, Mergesort, Positive, Lattice, Ordered, UnionFind, Heaps, Intv/IntvSets, FSetAVLplus, Postorder, Wfsimpl, Axioms (as theorems), BoolEqual, Decidableplus, Zbits | `lib/*.v` | verified |
 | | Camlcoq, Commandline, Readconfig, Responsefile, Tokenize, Printlines | `lib/*.ml` | glue |
 | `LCC/Common/` | AST, Values, Memdata, Memory (incl. `Memtype.v`), Globalenvs, Events, Smallstep, Behaviors, Linking, Separation, Determinism, Subtyping, Switch, Unityping, Builtins, Errors | `common/*.v` | verified |

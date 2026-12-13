@@ -2450,3 +2450,11 @@ CompCert target configurations. Pointer offsets now have a parameterized
 alternative. The deployed compiler still accepts x86-64 Linux only. Next
 connect name and configuration selection to the driver. See
 [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity RISC-V · ABI foundations
+
+RV32 ILP32D and RV64 LP64D share the target model of ed8874b. The
+register banks, calls, frame layout, structural proofs and ABI tests
+build, including the root. No driver capability changed. The next step
+is integer operation selection and verified instruction generation.
+See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
