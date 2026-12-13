@@ -2469,3 +2469,12 @@ to its pre-expansion result. Cygwin has separate Win64 ABI definitions and
 is rejected by this SysV path. Explicit builds and root passed (1,900 jobs).
 Linux executed, macOS and BSD cross-assembled. See the
 [receipt](docs/progress/PostParity-x86.md). Next, Cygwin scalar lowering.
+
+### 2026-12-14 — Post-parity x86, Cygwin scalar leaves
+
+Added separate Win64 lowering and a Cminor semantic theorem starting after
+register homing. Cygwin COFF cross-assembly and native Linux GCC `ms_abi`
+differential passed for 5 functions × 4,096 input vectors. Explicit builds
+and root passed (1,902 jobs). See [receipt](docs/progress/PostParity-x86.md)
+for remaining proof boundaries. Next, expose the restricted leaf compiler
+to parsed scalar C without importing LP64 layout assumptions into IA32.

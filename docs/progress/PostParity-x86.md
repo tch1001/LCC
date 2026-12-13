@@ -107,3 +107,29 @@ Passed with existing dependency warnings:
 No remaining build failure. No BSD or macOS runtime was exercised. Non-Linux
 frontend facilities and host toolchains remain separate work. Next, use
 the Win64 argument layout for scalar Cygwin leaf functions.
+
+## 2026-12-14 — Cygwin scalar leaves
+
+`LCC.X86_64.Win64.compile` uses `loc_arguments_win64` for the first four
+stores in the caller's home area and positional eight-byte stack slots
+thereafter. Scalar leaves use native RSP adjustment, XMM0 return or
+EDX:EAX recombination into RAX, and the existing Cygwin printer. Arity,
+scalar types, default convention and legal offsets are checked. The SysV
+Csyntax adapter remains closed to Cygwin.
+
+`padded_env` proves padding leaves the Cminor environment unchanged.
+`body_correct` connects the two actual Cminor steps to body execution for
+any typed arguments, padding bits and arbitrary stack suffix after register
+homing. The model covers body arithmetic and the resulting shift/or value.
+A semantic proof of the initial home stores, physical RSP arithmetic, return
+instruction, printer, unwind information and COFF loading is outstanding.
+There is no native Windows or Cygwin runtime claim.
+
+Passed `../lean-job lake build LCC.X86.Win64 LCC.X86.Win64Proof LCC`
+(1,902 jobs with dependency warnings). `LEAN_JOB=../lean-job bash tests/x86-win64.sh`
+checked four axiom reports (only propext, Classical.choice, Quot.sound),
+generated Cygwin assembly, cross-assembled AMD64 COFF with Clang, and
+executed the same assembly from a GCC `ms_abi` Linux harness. All 5 functions
+passed 4,096 input vectors including stack arguments, mixed positional
+registers, integer and exact floating results. No outstanding build failure.
+Next work is a restricted C interface using the existing parser.

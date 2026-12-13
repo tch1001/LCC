@@ -32,7 +32,8 @@ conventions. A separate compiler for scalar Cminor leaf functions proves
 agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
 differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
 pipeline and printer for Linux, BSD or macOS, with a proof through
-pre-expansion Asm. The executable driver still targets x86-64 Linux.
+pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
+tested against GCC's `ms_abi`. The executable driver still targets x86-64 Linux.
 
 ## Status (2026-12-05)
 
