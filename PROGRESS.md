@@ -3509,3 +3509,12 @@ including shadowing and grouped initializers. Explicit builds and root passed,
 as did ElabProof (34 successes, 19 rejections, 7 corruptions) and 21 switch
 checks. Theorems use only standard axioms. Next, prove completeness for the
 declarative validator fragment. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 — pipeline, native mode matrix and failed actions
+
+`python3 tests/pipeline-modes.py` passed on the rebuilt executable for 16
+instrumentation combinations across two optimization/debug configurations,
+three injected tool failures and a long GNU response-file compile/link/run.
+See [PostParity-pipeline](docs/progress/PostParity-pipeline.md). Next establish
+the GNU response-file round trip and document the upstream boundary for
+empty arguments and form feed.
