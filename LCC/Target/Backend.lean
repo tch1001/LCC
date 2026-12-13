@@ -3,7 +3,7 @@
   explicit target, the selected configuration and the effective -target
   option must agree before the compiler can run.
 -/
-import LCC.Target.CminorBuiltins
+import LCC.Target.CminorReplay
 import LCC.Driver.Target
 import LCC.Driver.CompilerTrace
 
@@ -79,5 +79,13 @@ theorem execute_compiled {input : VolatileInput} {fuel : Nat} {tr : Trace} {n : 
     (hc : compileFor t cfg requested p = .ok q) :
     ProgramBehaves (Asm.semantics q) (.Terminates tr n) :=
   compiled_behavior hc (executeStandard_sound effectsBuilt hr) trivial
+
+/-- Replay may supply different results to repeated reads of the same
+    volatile address. Every accepted trace is preserved by compilation. -/
+theorem replay_compiled {fuel : Nat} {tr : Trace} {n : Int32} {m : Mem}
+    (hr : replayProgram t p tr fuel = some (n, m))
+    (hc : compileFor t cfg requested p = .ok q) :
+    ProgramBehaves (Asm.semantics q) (.Terminates tr n) :=
+  compiled_behavior hc (replayProgram_sound effectsBuilt hr) trivial
 
 end LCC.Target.Cminor

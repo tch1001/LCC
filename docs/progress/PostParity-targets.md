@@ -378,3 +378,24 @@ Both binaries passed tests/target-selection.sh again.
 Next cover repeated volatile reads by allowing per-step inputs and prove
 completeness for terminating programs using only standard actions. Target
 specific backend simulations outside x86-64 Linux remain separate work.
+
+## 2026-12-14 · Trace replay and completeness
+
+LCC.Target.CminorReplay uses the next expected event to supply a volatile
+read answer. The step's entire emitted trace must be a prefix of the
+expected trace, and the final state requires no leftover events. This
+supports different values on consecutive reads from the same address.
+replayProgram_sound works for any supplied semantics of other calls.
+replayProgram_iff characterizes terminating traces exactly when such calls
+are blocked. The result quantifies over finite fuel and final memory.
+replayProgram_more proves monotonicity in the budget. closed_result_unique
+proves a fixed complete trace determines the return code in this setting.
+replayProgram_built and replay_compiled give ordinary LCC Cminor and
+pre-expansion Asm behavior on success, for arbitrary ExternalCalls.
+
+Explicit builds of LCC.Target.CminorReplay, LCC.Target.Backend and LCC
+(1,913 jobs) passed. tests/TargetCminorReplay.lean and tests/TargetBackend.lean
+passed with 13 axiom checks (only standard axioms). All 39 targets rejected
+missing or extra events and altered chunk, address, result, type or symbol.
+The tests accept both orders of two different reads, with the corresponding
+signed results. Next check target-width stack offsets in Csharpminor lowering.

@@ -4276,3 +4276,12 @@ returns. Lexical environment and recursion bounds are explicit. Built
 Elab, ElabArithmeticProof, ElabComplete, ElabBodyProof and root. Ten
 test files and 63 axiom checks passed. Next, the main definition wrapper.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 · Post-parity targets · Trace replay
+
+Target.CminorReplay admits repeated volatile reads with different results,
+checks every expected event, and proves a termination iff for programs using
+only standard actions. Successful replay is sound for any fallback relation
+and replay_compiled transfers the trace to Asm. Replay and backend tests and
+root passed. Next check target stack offsets in Csharpminor lowering.
+See [the target receipt](docs/progress/PostParity-targets.md).
