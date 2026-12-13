@@ -2547,3 +2547,11 @@ accesses. eventEffects_built proves the resulting external relation agrees
 with LCC, and executeEvents_built yields a ProgramBehaves witness. Root and
 TargetCminorEvents passed. Next check known builtin and runtime dispatch.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Known builtins
+
+Target.Builtins indexes platform builtins by target. It adds all nine
+PowerPC signatures and semantics and checks target-dependent standard
+operations. lookup_built and eval_built relate the deployed target to LCC.
+Root and TargetBuiltins passed. Next connect this table to Cminor external
+dispatch. See [the target receipt](docs/progress/PostParity-targets.md).
