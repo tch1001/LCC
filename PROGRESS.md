@@ -2483,3 +2483,12 @@ and all eleven memory chunks on indexed values. Same-chunk round trips and
 specialization to deployed encoding and decoding are proved. Root and
 TargetMemdata checks pass. Next prove nonvacuous 32-bit split accesses.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Permission-checked memory and split accesses
+
+Added LCC.Target.Split and LCC.Target.Memory. The real Mem operations now
+support a typed interface with target-specific byte order, alignment,
+pointer bounds and split accesses. Checked read-after-write, disjoint load
+preservation, specialization and all four split theorems. Root and memory
+regressions pass. Next connect target-dependent integer and pointer operators.
+See [the target receipt](docs/progress/PostParity-targets.md).

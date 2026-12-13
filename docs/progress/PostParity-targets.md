@@ -148,3 +148,32 @@ axioms or fewer in inspected proofs. Regressions cover both byte orders,
 fragment corruption and representability, pointer-width mismatch, signed
 loads and wraparound on every target. Next prove the split-access theorems
 on targets where ptr64 is actually false.
+
+## 2026-12-14 · Permission-checked memory and split accesses
+
+`LCC.Target.Memory` wraps the actual Mem state at a particular target.
+Allocation, freeing, permission updates and byte operations are the original
+ones. can_load and can_store prove exact permission and alignment conditions.
+load_store_same, loadv_storev_same and load_store_other prove same-location
+round trips and disjoint preservation. load_built, store_built, loadv_built
+and storev_built establish coincidence with existing operations, including
+failure, for arbitrary x86-64 Linux memory states and indexed values.
+
+`LCC.Target.Split` handles both byte orders and arbitrary memory fragments.
+The 32-bit load theorems use CompCert's less-defined relation because a
+partially initialized wide location may have a defined narrow read.
+The store theorem establishes the identical final memory. The four
+load_int64_split, store_int64_split, loadv_int64_split and storev_int64_split
+theorems in Target.Memory require a successful wide operation and
+t.ptr64 = false, which holds on the actual 32-bit target constructors. The
+value-addressed cases prove the intermediate pointer cannot wrap. The
+original fixed-target file had only vacuous versions of these statements.
+
+`lake build LCC.Target.Split`, `lake build LCC.Target.Memory`,
+`lake env lean tests/TargetMemory.lean` and `lake build LCC` passed.
+Inspected proofs use at most the three standard axioms. The regressions
+exercise actual loads and stores on all targets including word order,
+unaligned accesses, permissions, freeing, pointer preservation and a
+32-bit overflow case where the underlying block has sufficient permissions.
+Full memory injection/extension, target-wide semantics and code generation
+remain open. Next connect target-specific pointer arithmetic.

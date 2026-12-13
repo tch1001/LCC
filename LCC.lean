@@ -22,6 +22,8 @@ import LCC.Target.Float
 import LCC.Target.Layout
 import LCC.Target.Machine
 import LCC.Target.Memdata
+import LCC.Target.Split
+import LCC.Target.Memory
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.Lib.Integers
