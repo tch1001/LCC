@@ -8,6 +8,14 @@ namespace LCC.Driveraux
 
 open Driver (io_bind_ok)
 
+/-- The exact payload written in GNU mode can be recovered by LCC's GNU
+    response lexer on the argument domain of CompCert's writer. The command
+    name itself is excluded from the payload. -/
+theorem responseFileContents_gnu (cmd : String) (args : List String)
+    (safe : ∀ arg ∈ args, Responsefile.GnuArgument arg) :
+    Responsefile.parseGNU (responseFileContents .Gnu (cmd :: args)) = args :=
+  Responsefile.parseGNU_quoted args safe
+
 /-- The executable spawned this child with the specified arguments and
     observed this exit code. With output redirection it also read the child
     pipe and passed exactly that string to the named file writer. -/

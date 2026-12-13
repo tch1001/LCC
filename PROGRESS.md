@@ -2527,3 +2527,14 @@ three injected tool failures and a long GNU response-file compile/link/run.
 See [PostParity-pipeline](docs/progress/PostParity-pipeline.md). Next establish
 the GNU response-file round trip and document the upstream boundary for
 empty arguments and form feed.
+
+## 2026-12-14 — pipeline, GNU response-file codec and handoff
+
+`Responsefile.parseGNU_quoted` and `Driveraux.responseFileContents_gnu`
+prove the actual GNU writer/reader round trip for nonempty arguments
+without form feed. Two regressions document why those exclusions are
+necessary. All 31 new driver and five core receipts use standard axioms
+only. Explicit module, root and executable builds, the mode matrix and
+both smoke suites pass. See
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md) for the open
+external boundaries and the separate target CLI integration step.

@@ -62,7 +62,7 @@ not a public-distribution authorization (CompCert's licence applies).
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
 `ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters
 (instance binders of the theorem, never discharged by stub instances).
-Unverified glue, exactly as in CompCert where it is OCaml: preprocessing, the
+The original theorem leaves open preprocessing, the
 lexer/pre-parser/parser driver, Elab, the C-to-C transformations, C2C, the
 oracle implementations (register allocation is validated by the verified
 checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
@@ -72,7 +72,9 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 paths now inherit the core simulation for their concrete options and oracles.
 Normal IO returns also agree on the full typed trace and compiler errors. Successful
 non-interpreter plans expose the source read, frontend handoffs and assembly
-emission for each requested C translation. The entrypoint theorem
+emission for each requested C translation, plus the observed zero exit of
+each scheduled host tool. The semantic guarantee ends at pre-expansion Asm.
+The entrypoint theorem
 `LCC.Pipeline.main_correct` is built with `lake build LCC.Driver.EntryProof`
 separately to avoid re-exporting `main`.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).

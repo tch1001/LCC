@@ -185,3 +185,30 @@ Next verify the GNU response codec against this driver's lexer. The port and
 CompCert both quote an empty argument as an empty string and leave form
 feed unescaped, so any general claim of lossless decoding must account for
 these two cases.
+
+## 2026-12-14 — GNU text round trip and final verification
+
+* `Responsefile.parseGNU_quoted` proves the GNU scanner consumes the
+  writer's escaped characters and separators in order, with sufficient
+  fuel for every Unicode input in the stated domain.
+  `Driveraux.responseFileContents_gnu` specializes this to the payload
+  actually used in `ToolExit`. The command name is intentionally omitted
+  from the payload. Empty strings are lost and form feed can split a word
+  under the existing CompCert conventions. Both counterexamples are tested.
+  No runtime encoding changed. This is the local text codec, before recursive
+  expansion or tool-specific interpretation.
+* `lake build LCC.Lib.Responsefile LCC.Driver.ToolProof LCC.Driver.EntryProof LCC lcc`
+  passed. The three `lake env lean` invocations on
+  `tests/PipelineProof.lean`, `tests/PipelineEntryProof.lean` and
+  `tests/ProofBoundary.lean` returned 28 + 3 + 5 kernel receipts.
+  `Pipeline.timeIO_returns` depends only on `Classical.choice`. Every other
+  declaration reports `[propext, Classical.choice, Quot.sound]`.
+  `python3 tests/pipeline-modes.py`, `bash tests/timings-smoke.sh` and
+  `bash tests/allocation-smoke.sh` passed on this rebuild.
+* This lane's `LCCMain` is the original x86-64 baseline. Merge the separate
+  target request checks, including new auxiliary exits, in the integration
+  worktree and rerun the explicit entrypoint build and receipts there.
+  Whole-source semantics, expanded machine code, object validation and
+  linked executable behavior require independent language and toolchain
+  proofs. The IO theorems are normal-return observations, with no assumption
+  that the host maintains file contents or honors the local codec.

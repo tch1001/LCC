@@ -31,3 +31,12 @@ import LCC.Driver.FrontendHookProof
 #print axioms LCC.Pipeline.assemble_exit
 #print axioms LCC.Pipeline.link_exit
 #print axioms LCC.Pipeline.ActionsRun.receipt
+#print axioms LCC.Responsefile.parseGNU_quoted
+#print axioms LCC.Driveraux.responseFileContents_gnu
+
+-- Keep the two upstream limitations visible. Quoting is unchanged.
+#guard LCC.Responsefile.parseGNU
+  (LCC.Driveraux.responseFileContents .Gnu ["cc", "", "two words"]) == ["two words"]
+#guard LCC.Responsefile.parseGNU
+  (LCC.Driveraux.responseFileContents .Gnu
+    ["cc", String.ofList ['a', Char.ofNat 12, 'b']]) == ["a", "b"]

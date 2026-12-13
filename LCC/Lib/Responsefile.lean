@@ -167,4 +167,128 @@ def diab_quote (argument : String) : String :=
   let argument := String.ofList ['a', Char.ofNat 12, 'b']
   diab_quote argument == argument
 
+/-! ## Round-trip domain of CompCert's GNU response-file encoding
+
+The quote routine emits no characters for an empty argument. It also leaves
+form feed unescaped while the reader treats that character as whitespace.
+Both restrictions below are necessary for a general round-trip theorem. -/
+
+/-- The local GNU writer and reader agree on these arguments. This is a
+    text codec property before recursive `@file` processing by any tool. -/
+def GnuArgument (arg : String) : Prop :=
+  arg ≠ "" ∧ Char.ofNat 12 ∉ arg.toList
+
+private def escapeChar (c : Char) : List Char :=
+  if needsGnuEscape c then ['\\', c] else [c]
+
+private def encodeChars (cs : List Char) := cs.flatMap escapeChar
+
+private theorem encoded_fold (cs : List Char) (s : String) :
+    (cs.foldl (fun output c =>
+      output ++ if needsGnuEscape c then "\\" ++ String.singleton c
+      else String.singleton c) s).toList = s.toList ++ encodeChars cs := by
+  induction cs generalizing s with
+  | nil => simp [encodeChars]
+  | cons c cs ih =>
+    rw [List.foldl_cons, ih]
+    cases h : needsGnuEscape c <;>
+      simp [encodeChars, escapeChar, h, String.toList_append, List.append_assoc,
+        show "\\".toList = ['\\'] by rfl]
+
+private theorem quoted_chars (arg : String) :
+    (gnu_quote arg).toList = encodeChars arg.toList := by
+  simp only [gnu_quote, encoded_fold, String.toList_empty, List.nil_append]
+
+private theorem encoded_length (cs : List Char) : cs.length ≤ (encodeChars cs).length := by
+  induction cs with
+  | nil => simp
+  | cons c cs ih =>
+    change (c :: cs).length ≤ (escapeChar c ++ encodeChars cs).length
+    cases h : needsGnuEscape c <;> simp [escapeChar, h] <;> omega
+
+private theorem scan_char (c : Char) (hc : c ≠ Char.ofNat 12) (rest : List Char)
+    (fuel : Nat) (inWord : Bool) (buf : List Char) (ws : List String) :
+    scanGNU (fuel + 1) .unquoted (escapeChar c ++ rest) inWord buf ws =
+      scanGNU fuel .unquoted rest true (c :: buf) ws := by
+  cases he : needsGnuEscape c with
+  | true =>
+    rw [escapeChar, if_pos he]
+    rfl
+  | false =>
+    rw [escapeChar, if_neg (by simp [he])]
+    simp only [needsGnuEscape, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at he
+    rcases he with ⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩, h₆⟩, h₇⟩
+    simp [scanGNU, isWhitespace, hc, h₁, h₂, h₃, h₄, h₅, h₆, h₇]
+
+private theorem scan_chars (cs : List Char) (h : Char.ofNat 12 ∉ cs)
+    (rest : List Char) (fuel : Nat) (inWord : Bool) (buf : List Char) (ws : List String) :
+    scanGNU (cs.length + fuel) .unquoted (encodeChars cs ++ rest) inWord buf ws =
+      scanGNU fuel .unquoted rest (inWord || !cs.isEmpty) (cs.reverse ++ buf) ws := by
+  induction cs generalizing inWord buf with
+  | nil => simp [encodeChars]
+  | cons c cs ih =>
+    have hc : c ≠ Char.ofNat 12 := fun he => h (by simp [he])
+    have ht : Char.ofNat 12 ∉ cs := fun hm => h (List.mem_cons_of_mem _ hm)
+    change scanGNU (_ + _) .unquoted ((escapeChar c ++ encodeChars cs) ++ rest)
+      inWord buf ws = _
+    rw [List.length_cons, Nat.succ_add, List.append_assoc, scan_char c hc, ih ht]
+    simp [List.append_assoc]
+
+private theorem scan_argument (arg : String) (h : GnuArgument arg)
+    (rest : List Char) (fuel : Nat) (ws : List String) :
+    scanGNU (arg.toList.length + fuel) .unquoted ((gnu_quote arg).toList ++ rest)
+        false [] ws =
+      scanGNU fuel .unquoted rest true arg.toList.reverse ws := by
+  rw [quoted_chars, scan_chars _ h.2]
+  have hn : arg.toList ≠ [] := fun eq => h.1 (String.toList_eq_nil_iff.mp eq)
+  have hempty : arg.toList.isEmpty = false := by
+    cases eq : arg.toList with
+    | nil => contradiction
+    | cons _ _ => rfl
+  simp [hempty]
+
+private theorem scan_end (fuel : Nat) (arg : String) (ws : List String) :
+    scanGNU fuel .unquoted [] true arg.toList.reverse ws = ws.reverse ++ [arg] := by
+  cases fuel <;> simp [scanGNU, stash]
+
+private def encoded (args : List String) : List Char :=
+  (String.intercalate " " (args.map gnu_quote)).toList
+
+private theorem scan_arguments (args : List String) (h : ∀ arg ∈ args, GnuArgument arg)
+    (ws : List String) (fuel : Nat) (enough : (encoded args).length ≤ fuel) :
+    scanGNU fuel .unquoted (encoded args) false [] ws = ws.reverse ++ args := by
+  induction args generalizing fuel ws with
+  | nil =>
+    cases fuel <;> simp [scanGNU, stash, encoded]
+  | cons arg tail ih =>
+    have ha := h arg List.mem_cons_self
+    have hlen : arg.toList.length ≤ (gnu_quote arg).toList.length := by
+      rw [quoted_chars]
+      exact encoded_length _
+    cases tail with
+    | nil =>
+      simp only [encoded, List.map_cons, List.map_nil, String.intercalate_singleton] at enough ⊢
+      obtain ⟨r, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_trans hlen enough)
+      simpa using (scan_argument arg ha [] r ws).trans (scan_end r arg ws)
+    | cons first rest =>
+      have eq : encoded (arg :: first :: rest) =
+          (gnu_quote arg).toList ++ ' ' :: encoded (first :: rest) := by
+        simp [encoded, String.intercalate_cons_cons, List.append_assoc,
+          show " ".toList = [' '] by rfl]
+      rw [eq] at enough ⊢
+      rw [List.length_append, List.length_cons] at enough
+      obtain ⟨r, hr, htail⟩ : ∃ r, fuel = arg.toList.length + (r + 1) ∧
+          (encoded (first :: rest)).length ≤ r := by
+        exact ⟨fuel - arg.toList.length - 1, by omega, by omega⟩
+      rw [hr, scan_argument _ ha, scanGNU.eq_def]
+      have hs := ih (fun a hm => h a (List.mem_cons_of_mem _ hm)) (arg :: ws) r htail
+      simpa [isWhitespace, stash, List.append_assoc] using hs
+
+/-- Parsing is a left inverse of the driver's GNU
+    response encoder on its round-trip domain, for arbitrary Unicode strings
+    including quoted whitespace, quotes and backslashes. -/
+theorem parseGNU_quoted (args : List String) (h : ∀ arg ∈ args, GnuArgument arg) :
+    parseGNU (String.intercalate " " (args.map gnu_quote)) = args :=
+  scan_arguments args h [] ((encoded args).length + 1) (Nat.le_succ _)
+
 end LCC.Responsefile
