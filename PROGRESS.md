@@ -2738,3 +2738,13 @@ instrumentation failures. No compiler computation changed. Both allocator
 modules, `LCC.Driver.IOProof`, root and eight kernel receipts pass. Next
 connect all timed compiler passes, validation and the actual driver dispatch.
 See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 — post-parity transforms, production bridge
+
+`Cleanup.evalProgram_preserved` and `elaborated_program_preserved` preserve
+defined closed observations without a certificate. `traceTransforms_erase`
+is exact for FrontendHook.transformWithDebug including diagnostics and scope
+events. `transformWithDebug_validated` proves equal observations under
+per-pass validation. The explicit builds and root build (1894 jobs) passed.
+Both test files pass after separating rejection tests from the positive
+stage checks. Next extend structured switch semantics.

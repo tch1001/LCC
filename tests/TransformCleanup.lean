@@ -1,4 +1,4 @@
-import LCC.Cparser.CleanupProof
+import LCC.Cparser.CleanupSemantics
 
 open LCC.C LCC.Cparser
 namespace TransformCleanupTest
@@ -28,4 +28,6 @@ private def buffer : program := [main, global dead, global b, global a (some b)]
 #print axioms Cleanup.programWithEvents_spec
 #print axioms Cleanup.exports_eq
 #print axioms Cleanup.resolution_eq
+#print axioms Cleanup.evalProgram_preserved
+#print axioms Cleanup.elaborated_program_preserved
 end TransformCleanupTest

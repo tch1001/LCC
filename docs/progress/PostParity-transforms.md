@@ -47,3 +47,27 @@ The logic covers the closed signed integer fragment only. No claim about
 structs follows from enabling their passes on scalar inputs. The symbolic
 substitution and branch expansion can grow exponentially. Next prove the
 per-stage driver decomposition, connect Cleanup and handle structured switches.
+
+## 2026-12-14 — production bridge
+
+`CleanupSemantics` proves preservation of every defined source observation
+in CSemantics without a checker or any assumptions about references. The
+Elab bridge also specifies the cleared buffer and exact removal stream.
+The input assumption deliberately excludes pre-Cleanup trees carrying
+extra static declarations such as the implicit __func__ object.
+
+`TransformDriverProof.traceTransforms_erase` proves equality of the production
+action with its trace after erasing intermediates, including failures and
+the exact diagnostics, scope events and output on success.
+`TransformTrace.check_sound` gives the five intermediate evaluation equalities.
+`transformWithDebug_validated` requires a successful driver run and a true
+external check. Actual production code has no new checks or overhead.
+
+Both new modules and the root built (1894 jobs). Both focused Lean test
+files passed. The initial test made a failed certificate indistinguishable
+from a failed transformation. It now retains the Boolean and tests rejection
+separately, with positive cases for all four pairs of aggregate flags.
+Printed proofs use only propext, Quot.sound and, for the Elab or driver
+bridges, Classical.choice. Next handle structured switches. Full declarations,
+aggregate memory, function calls, debug annotations and unstructured control
+remain outside the fragment.
