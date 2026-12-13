@@ -2570,3 +2570,11 @@ defined source conversion. Explicit module and root builds passed, as did
 `lake env lean tests/RuntimeConversions.lean`, including three standard-axiom
 checks. Next connect the executable code bytes to SysV registers and
 `Asm.Step`. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 · Post-parity printer · AT&T operands and label allocation
+
+Kernel proofs for real register and condition spellings, plus mixed branch /
+literal allocation and temporary freshness. Both new modules and
+`tests/PrintAsmProof.lean` pass. No new axioms. Full instruction and program
+round-tripping remains open. Next decode instruction groups and ELF directives.
+See `docs/progress/PostParity-printer.md`.

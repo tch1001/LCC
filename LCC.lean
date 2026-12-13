@@ -260,6 +260,8 @@ import LCC.Cparser.Parse
 import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.Cleanup
 import LCC.X86.TargetPrinter
+import LCC.X86.ATT
+import LCC.X86.PrinterLabels
 import LCC.Backend.PrintAsm
 import LCC.Debug.Debug
 import LCC.Debug.DebugTypes

@@ -48,6 +48,10 @@ proves symbol and file-byte checks for unstripped AMD64 ELF64 artifacts.
 It runs separately from the ordinary compiler and does not change the
 semantic preservation theorem.
 
+The [x86-64 printer proofs](docs/progress/PostParity-printer.md) cover register
+and condition spellings and mixed label allocation. The executable compiler's
+verified boundary remains pre-expansion Asm.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
