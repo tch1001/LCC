@@ -403,3 +403,5 @@ import LCC.X86.Binary.Rip
 import LCC.Cfrontend.C2CClosed
 import LCC.Cparser.ElabPrimaryProof
 import LCC.Runtime.FrameFetch
+import LCC.X86.Win64Decode
+import LCC.X86.CheckedSource

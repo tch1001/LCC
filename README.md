@@ -59,23 +59,27 @@ The driver and full compiler theorem still cover x86-64 Linux only.
 give Linux and BSD their 32-bit signature, register and argument-stack
 conventions. A separate compiler for scalar Cminor leaf functions proves
 agreement with a word-stack IA32/SSE2 model that decodes the emitted
-x86 Asm instructions. Linux assembly passed native
-differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
+x86 Asm instructions. Linux assembly passed native differential tests
+against GCC. `X86_64.compileCsyntax` selects the SysV
 pipeline and printer for Linux, BSD or macOS, with a proof through
 pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
-tested against GCC's `ms_abi`. Its model verifies argument stores into
-the 32-byte home area and return to the saved address. The executable
+tested against GCC's `ms_abi`. Its decoder verifies argument stores into
+the 32-byte home area, stack pointer width and return to the saved address. The executable
 driver still targets x86-64 Linux.
 
 Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
 for the experimental preprocessed-source adapter. It accepts public scalar
 functions with a single arithmetic return expression, including selected
 integer casts and comparisons, split 64-bit arithmetic and bitwise operations,
-and SSE2 precision changes. The
-[receipt](docs/progress/PostParity-x86.md) describes the supported subset,
-the six x86 configurations and proof boundaries. For checked closed
-`main` functions, IA32 and Win64 model results agree with a terminating
-behavior of the shared Csyntax semantics under source safety.
+and SSE2 precision changes. The [receipt](docs/progress/PostParity-x86.md)
+describes the supported subset and the six x86 configurations.
+
+For IA32 or Win64, put `--checked-main` before the target name to require
+an internal `int main(void)`, successful initialization and a supported
+unit. For these programs the emitted Asm instruction lists in the scalar
+models agree with a terminating behavior of the shared Csyntax semantics
+under source safety. The current proofs start at the frontend's Csyntax
+result and end before assembly text or bytes are executed.
 
 A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
 is in development for Linux and Apple systems. The driver still supports

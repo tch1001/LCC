@@ -4189,3 +4189,22 @@ TargetCall.execute_entry now proves the selected target Cminor result in
 XLEN-bit a0. Paired calls construct exact RV32 target executions. Builds
 and tests including stuck source programs passed. Next connect these
 results to a standalone main through the adapter. [Scope](docs/progress/PostParity-riscv.md).
+
+### 2026-12-14 — Post-parity x86, Win64 instruction decoder
+
+Verified the emitted Win64 Asm sequence, including prologue, stack
+pointer width and result epilogue, against the scalar machine. Explicit
+and root builds passed (1,910 jobs). All 84 production x86-64 Linux tests
+matched CompCert assembly, exit status and stdout. See the
+[receipt](docs/progress/PostParity-x86.md). Next, expose checked main in
+the scalar source tool.
+
+### 2026-12-14 — Post-parity x86, checked source invocation
+
+Added `tools/X86Scalar.lean --checked-main` for IA32 Linux/BSD and Cygwin.
+Successful checked source compilation yields ordinary output and an
+identified frontend result whose safe Csyntax admits the modeled return.
+Root 1,911 jobs. GCC and both Linux ABI harnesses returned 42. The full
+six-configuration scalar regression passed. See the
+[receipt](docs/progress/PostParity-x86.md). Next, establish explicit
+stack depth bounds for emitted scalar instructions.

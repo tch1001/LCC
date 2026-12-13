@@ -1,4 +1,4 @@
-import LCC.X86.Win64Entry
+import LCC.X86.Win64Decode
 
 namespace LCC.X86_64.Win64.Tests
 open Cminor.Expr
@@ -39,13 +39,13 @@ def stacked := leaf [.Xint, .Xint, .Xfloat, .Xfloat, .Xlong] .Xlong (x 5)
   | none => false
 
 def runTest (f : Cminor.Function) (args : List X86_32.Scalar) (expected : Val) : Bool := Id.run do
-  let some g := X86.ScalarLeaf.win64 f | return false
+  let some g := compileAsm f | return false
   let pads := [0xa5a5, 0x5a5a, 1, 2, 3, 4]
   let ra : Int64 := 0x81abcdef12345678
   let shadow := [none, some 1, none, some 2, none, some 3, none, some 4]
   let tail := [some 1234, none]
   let s : X86_32.State := { stack := entryStack args pads ra shadow tail }
-  let some (pc, v, rest) := g.run (registers args pads) s | return false
+  let some (pc, v, rest) := runCode g (registers args pads) s | return false
   return pc == ra && decide (v = expected) &&
     rest == Win64.words args pads ++ (shadow.drop (2 * args.length) ++ tail)
 
@@ -64,6 +64,20 @@ def runTest (f : Cminor.Function) (args : List X86_32.Scalar) (expected : Val) :
 #guard (prologue (fun _ => 0) [.Pmovq_mr (.Addrmode (some .RBP) none (.inl 0)) .RCX]
     [none, none, none]).isNone
 
+#guard (decodeWiden (.Paddl_ri .RSP 8)).isNone
+#guard (decodeWiden (.Psubl_ri .RSP 8)).isNone
+#guard (decodeWiden (.Paddq_ri .RSP 8)) = some .add8
+#guard (decodeWiden (.Psubq_ri .RSP 8)) = some .sub8
+#guard (decodeWiden (.Paddq_ri .RSP 16)).isNone
+#guard (decodeAsm ⟨ints.fn_sig, [.Pret]⟩).isNone
+#guard (decodeAsm ⟨⟨[], .Xlong, cc_default⟩, [.Pret]⟩).isNone
+#guard (decodeAsm ⟨⟨[], .Xlong, cc_default⟩, [.Psalq_ri .RDX 31, .Porq_rr .RAX .RDX, .Pret]⟩).isNone
+#guard (decodeAsm ⟨⟨[], .Xint, cc_default⟩, [.Pret, .Pnop]⟩).isNone
+
+#print axioms decode_widen
+#print axioms decode_asm
+#print axioms runCode_asm
+#print axioms compileAsm_correct
 #print axioms registers_incoming
 #print axioms home_correct
 #print axioms run_correct
