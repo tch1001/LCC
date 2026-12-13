@@ -110,7 +110,7 @@ theorem exec_function_internal (env : EnvMatch cfg ge te) (ext : ExternalCall)
     (alloc : Mem.alloc m 0 f.fn_stacksize = (m₁,b))
     (link : Mach.store_stack cfg m₁ (Vptr b 0) Tptr f.fn_link_ofs (Mach.parent_sp s) = some m₂)
     (save : Mach.store_stack cfg m₂ (Vptr b 0) Tptr f.fn_retaddr_ofs (Mach.parent_ra s) = some m₃) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m₃⟩ ∧ Match cfg ge te
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m₃⟩ ∧ Match cfg ge te
       (.State s fb (Vptr b 0) f.fn_code (Mach.undef_regs destroyed_at_function_entry ms) m₃)
       ⟨out,m₃⟩ := by
   cases hm with
@@ -189,7 +189,7 @@ theorem exec_Mreturn {pos : Ptrofs} (ext : ExternalCall)
     (link : Mach.load_stack cfg m (Vptr b pos) Tptr f.fn_link_ofs = some (Mach.parent_sp s))
     (saved : Mach.load_stack cfg m (Vptr b pos) Tptr f.fn_retaddr_ofs = some (Mach.parent_ra s))
     (free : Mem.free m b 0 f.fn_stacksize = some m₁) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m₁⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m₁⟩ ∧
       Match cfg ge te (.Returnstate s ms m₁) ⟨out,m₁⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack hf tr body pc ag _ =>
@@ -203,7 +203,7 @@ theorem exec_Mreturn {pos : Ptrofs} (ext : ExternalCall)
     obtain ⟨mid, steps, pos', ag', lr⟩ := freeframe_steps ext ag pc link saved free
     have jump : exec_instr cfg te.symbols tf (Pbreg RA f.fn_sig) mid m₁ =
         some ⟨set mid PC (mid (IR RA)), m₁⟩ := rfl
-    refine ⟨_, steps.trans (.cons (pos'.step jump ext) (.refl _)), .ret stack ⟨ag'.stack, ?_⟩ lr⟩
+    refine ⟨_, steps.then_progress (.cons (pos'.step jump ext) (.refl _)), .ret stack ⟨ag'.stack, ?_⟩ lr⟩
     intro r
     rw [set_other _ _ _ _ (preg_of_data r).1]
     exact ag'.data r

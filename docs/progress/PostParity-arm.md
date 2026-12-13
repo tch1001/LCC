@@ -264,3 +264,50 @@ the cached parent SP. Five explicit builds and root (1,933 jobs) passed,
 as did 94 guards and the axiom checks. Next extend the trace relation to
 builtins and external functions under an explicit compatibility hypothesis
 on external calls.
+
+## 2026-12-14 · Finite trace preservation for full ARM Mach
+
+`ExternalArguments` and `ExternalProof` transport builtin expressions,
+register and stack arguments, paired longs, caller-save clobbers and
+results through the register and memory refinement relations.
+`termination_preserved` applies to every successfully translated Mach
+program and finite terminating execution. The assembly execution has the
+same event trace and exit code. The one additional premise
+`ExternalCompatible` concerns the external-call relation alone. It must
+preserve observations and related results under argument and byte memory
+refinement with identical permissions. No concrete C runtime or operating
+system semantics is assumed to satisfy this without proof.
+`core_termination_preserved` continues to apply without this premise for
+internal programs without builtins.
+
+The test suite proves a nonempty syscall trace for an external function
+returning an arbitrary word, including compatibility of its external
+semantics. Five modules and root (1,936 jobs) built, and the ARM suite and
+axiom checks passed. Next strengthen the step theorem with a decreasing
+measure on return stutters and connect it to the common forward simulation
+framework.
+
+## 2026-12-14 · Forward simulation in the common framework
+
+Strengthened the internal step proofs to produce at least one real
+assembly transition except on Mach caller resumption. The latter strictly
+decreases a natural-number measure. This rules out infinite target
+stuttering even on jumps to the current instruction. `Smallstep` embeds
+event payloads in the common trace type, with a proof of injectivity for
+all ARM traces. Only exported event offsets are widened. The symbol
+projection agrees on lookup, public names, volatility and fresh block.
+Memory and processors retain native ARM offsets.
+
+`Asmgen.transf_program_correct` now proves LCC's
+`Smallstep.ForwardSimulation` for successful ARM Mach-to-pre-expansion
+assembly translation given `ExternalCompatible`. The corollaries
+`safe_behavior_preserved` and `behavior_improved` apply to all behaviors,
+including divergence and infinite reactions. `internal_program_correct`
+needs no external assumption when the source definitions contain no
+external functions or builtins. Both simulation theorems are instantiated
+in the ARM tests. Twelve explicit module builds, root (1,938 jobs), tests
+and standard axiom checks passed.
+
+Open work includes a concrete external environment, the ARM path from C
+through the earlier compiler stages, assembly expansion, printing and
+object emission. The x86-64-only driver remains unchanged.

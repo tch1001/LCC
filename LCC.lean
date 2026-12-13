@@ -422,3 +422,4 @@ import LCC.Driver.Integration.Scalar
 import LCC.Driver.Integration.RiscV
 import LCC.Cfrontend.C2CLocalCheck
 import LCC.Cparser.ElabDriverProof
+import LCC.ARM.ForwardSimulation

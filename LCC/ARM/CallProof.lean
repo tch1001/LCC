@@ -89,7 +89,7 @@ theorem exec_Mcall (env : EnvMatch cfg ge te) (ext : ExternalCall)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (addr : Mach.find_function_ptr ge ros ms = some callee)
     (ret : return_address_offset cfg f c ra) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
       (.Callstate (.Stackframe fb sp (Vptr fb ra) c :: s) callee ms m) ⟨out,m⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack hf tr body pc ag _ =>
@@ -133,7 +133,7 @@ theorem exec_Mtailcall {pos : Ptrofs} (env : EnvMatch cfg ge te) (ext : External
     (link : Mach.load_stack cfg m (Vptr b pos) Tptr f.fn_link_ofs = some (Mach.parent_sp s))
     (saved : Mach.load_stack cfg m (Vptr b pos) Tptr f.fn_retaddr_ofs = some (Mach.parent_ra s))
     (free : Mem.free m b 0 f.fn_stacksize = some m₁) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m₁⟩ ∧
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m₁⟩ ∧
       Match cfg ge te (.Callstate s callee ms m₁) ⟨out,m₁⟩ := by
   cases hm with
   | @state _ _ _ _ _ _ _ _ tf _ ep stack hf tr body pc ag _ =>
@@ -164,7 +164,7 @@ theorem exec_Mtailcall {pos : Ptrofs} (env : EnvMatch cfg ge te) (ext : External
         rfl
     obtain ⟨i, start, exec⟩ := aux
     obtain ⟨mid, steps, atc, ag', lr⟩ := freeframe_steps ext ag start link saved free
-    refine ⟨_, steps.trans (.cons (atc.step (exec _ ag') ext) (.refl _)),
+    refine ⟨_, steps.then_progress (.cons (atc.step (exec _ ag') ext) (.refl _)),
       .call stack ⟨ag'.stack, ?_⟩ rfl lr⟩
     intro r
     rw [set_other _ _ _ _ (preg_of_data r).1]

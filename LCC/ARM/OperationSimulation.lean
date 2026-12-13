@@ -41,7 +41,7 @@ theorem transl_op_correct (ag : Agree ms sp rs)
 theorem exec_Mop (env : EnvMatch cfg ge te) (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mop op args dst :: c) ms m) ⟨rs,m⟩)
     (ev : eval_operation cfg ge.symbols sp op (Mach.reglist ms args) (Mem.valid_pointer m) = some v) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
+    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
       (.State s fb sp c (Mach.Regmap.set dst v (Mach.undef_regs (destroyed_by_op cfg op) ms)) m)
       ⟨out,m⟩ := by
   cases hm with

@@ -57,9 +57,10 @@ check. The full lowering simulation is established at the deployed target.
 The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
 ARM Mach programs into pre-expansion assembly and executes internal code with
 32-bit pointers, ARM or Thumb2 instructions, either endianness and both EABI
-variants. Lean proves preservation of terminating Mach executions and exit
-codes for successfully translated internal programs with no builtins. The driver and full compiler
-theorem still cover x86-64 Linux only.
+variants. Lean proves a forward simulation in the common LCC framework,
+including preservation of safe terminating, diverging and reactive behaviors.
+Builtins and external calls require compatible external semantics.
+The driver and full compiler theorem still cover x86-64 Linux only.
 
 **Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
 give Linux and BSD their 32-bit signature, register and argument-stack

@@ -4396,3 +4396,17 @@ in function-pointer lookup. Target.Signature now drives calls, tail calls
 and main signature checks. The all-target indirect-allocation regression
 and root passed. Next supply typed C layout queries for Clight.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · ARM32 finite trace preservation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records full finite
+Mach-to-assembly execution and trace preservation under compatible external
+semantics. Builds and tests passed. Next connect non-stuttering progress
+to the common simulation framework.
+
+## 2026-12-14 · ARM32 forward simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records ARM Mach to
+assembly forward simulation and safe behavior preservation, including
+infinite executions. Common trace and symbol agreement, builds and tests
+passed. The pre-expansion assembly and earlier compiler boundaries remain.
