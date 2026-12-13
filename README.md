@@ -39,7 +39,9 @@ Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
 for the experimental preprocessed-source adapter. It accepts public scalar
 functions with a single arithmetic return expression. The
 [receipt](docs/progress/PostParity-x86.md) describes the supported subset,
-the six x86 configurations and proof boundaries.
+the six x86 configurations and proof boundaries. For checked closed
+`main` functions, IA32 and Win64 model results agree with a terminating
+behavior of the shared Csyntax semantics under source safety.
 
 ## Status (2026-12-05)
 

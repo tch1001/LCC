@@ -179,3 +179,34 @@ All passed under the shared wrapper:
 
 No new build failure. Next, compose the semantic results for a closed main
 function under the current Csyntax model and state remaining premises.
+
+## 2026-12-14 — Checked closed scalar main
+
+`LCC.X86.ScalarSource.cminor_backward` composes the Csem strategy result,
+the four validated Csyntax→Cminor passes and Cminor determinacy.
+`ia32_main` and `win64_main` identify a terminating Cminor behavior, then
+recover an original source behavior improved by that result. The emitted
+assembly contains the rendering of the exact function whose execution is
+proved. `checkedMain` checks conversion, internal entry lookup, standard
+signature, memory initialization and successful emission. For safe shared
+Csyntax, `checked_ia32_refinement` and `checked_win64_refinement` establish
+source termination with E0 and the modeled integer return value.
+
+The remaining hypotheses include the existing ExternalCalls and strategy
+decision classes, source safety and a frame containing the return PC. IA32
+pops that PC and restores the caller frame. Win64 needs no argument homing
+for main and the model stops before hardware return. The source endpoint
+is still shared Csyntax. No proof for Cabs, general ILP32, object code or
+host execution follows from this theorem.
+
+Checks passed under the shared Lean wrapper:
+
+- `lake build LCC.X86.ScalarMain LCC` (1,905 jobs)
+- `lake env lean tests/X86ScalarMain.lean` (eight acceptance/rejection
+  checks and seven axiom reports, all standard)
+- `lake build lcc` (662 jobs), followed by
+  `CCOMP=/home/degen2/lcc/ccomp RUNTIME=/home/degen2/lcc/runtime bash tests/run.sh 01_return42 02_arith 07_args 09_arrays 14_strings_write 15_printf`
+  (six byte-identical assemblies and six matching executions).
+
+No new failure. Next, add unary and conversion operations to the verified
+lowering and test signed edge cases and SSE2 rounding.

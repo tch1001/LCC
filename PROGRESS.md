@@ -2488,3 +2488,13 @@ of the real Cminor return steps are proved. Root build 1,904 jobs, six
 assembly/object tests and three ABI comparisons against GCC passed. See
 [receipt](docs/progress/PostParity-x86.md). Next, a closed main result
 theorem relating execution of the scalar IA32 body to Csem behavior.
+
+### 2026-12-14 — Post-parity x86, closed main behavior
+
+`ScalarSource.checkedMain` validates an internal main, memory initialization,
+signature and emission. On safe shared Csyntax, the IA32 and Win64 results
+are terminating Csem behaviors. Proof endpoints are executable word-stack
+models and a text decomposition. Root built (1,905 jobs), eight compile
+checks and seven axiom checks passed. The production x86-64 Linux driver
+still matched CompCert byte-for-byte and at runtime on six cases. See
+[receipt](docs/progress/PostParity-x86.md). Next, unary and conversion support.
