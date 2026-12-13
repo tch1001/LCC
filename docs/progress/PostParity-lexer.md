@@ -95,3 +95,17 @@ Failure positions and precise error strings remain open. Explicit Position,
 LexerProof and LCC builds (1,901 jobs) and axiom/regression tests passed,
 including a non-ASCII pragma and literal. Next connect raw UTF-8 decoding
 to the String result.
+
+## 2026-12-14 — exact raw-byte decoding
+
+`decodeUtf8Bytes_iff` identifies the complete success language of the
+custom decoder with Lean's String.toUTF8, both directions and for all
+Unicode scalar values. `runBytes_utf8`, `runBytesLocated_utf8`,
+`tokenizeBytes_utf8` and `tokenizeBytes_iff` connect these byte entry points
+to the public String path. `tokenizeBytes_sound` extracts an exact original
+source witness together with its lexical derivation. Explicit Bytes,
+LexerProof and LCC builds (1,902 jobs) passed. The tests/LexerProof.lean
+axiom check found only standard axioms, and boundary cases for UTF-8
+overlong, surrogate and out-of-range bytes passed. Error diagnostic
+contents remain outside the theorem. Next replace the remaining negative
+scanner guards by grammatical exclusions.
