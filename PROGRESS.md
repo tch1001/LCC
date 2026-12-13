@@ -2512,3 +2512,12 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   checks passed. See `docs/progress/PostParity-expand.md`.
 - Open cases include memory-writing loops, arbitrary bodies, external
   calls and observable events. Next establish the stack block invariant.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 8
+- `Stack.lean` proves that every expanded instruction preserves allocation
+  and permissions. The original stack block retains exactly its initial
+  range of access, and every final RSP points just past that same block.
+- Explicit module builds, root, regression tests, 36 axiom reports and the
+  strengthened 20-program check passed. See
+  `docs/progress/PostParity-expand.md`. Next derive explicit whole-program
+  behavior theorems for the two checkers.

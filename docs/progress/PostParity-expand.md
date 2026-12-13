@@ -210,3 +210,23 @@ and a two-iteration XOR cycle. They reject a wrong register value at the
 same PC, a zero period, a store inside the period, and an invalid stack
 block at the right offset. Next prove that arbitrary target execution cannot
 change the identity of the final stack block.
+
+## 2026-12-14 — Stack allocation and permissions
+
+`Stack.lean` proves `exec_footprint` by cases over every instruction of
+the expanded machine, and `star_footprint` by induction on arbitrary finite
+executions. Memory contents can change but allocation and permissions are
+preserved even across repeated string moves and stack calls.
+`stack_invariant` proves the startup RSP block remains the last block,
+with permissions exactly on the half-open range [0, stackSize).
+`balanced_exit` identifies that block and initial and final offsets on
+every execution reaching a target final state. Intermediate RSP values,
+absence of stack corruption, and sufficient space for arbitrary source
+runs are not implied.
+
+The shared wrapper built `.Stack`, the parent, `.Cycle`, `.ConstantMain`
+and root. `lake env lean tests/AsmexpandProof.lean` passed, including 36
+axiom checks within the standard three. The stronger block check also
+passed `lake env lean --run tests/AsmexpandPrograms.lean --recursion` on all
+20 accepted programs and both expected rejections. Next establish
+whole-program behavior results, including uniqueness on the target.

@@ -169,6 +169,10 @@ def validatesCycle (body : Asm.code) (period : Nat) : Bool :=
 #guard !(validatesCycle [] 0)
 #guard !(validatesCycle [.Pmovl_mr (Asmexpand.linear_addr .RSP 8) .RAX] 2)
 
+#print axioms exec_footprint
+#print axioms star_footprint
+#print axioms stack_invariant
+#print axioms balanced_exit
 #print axioms Cycle.repeats_sound
 #print axioms Cycle.check_sound
 #print axioms Cycle.expand_program_correct
