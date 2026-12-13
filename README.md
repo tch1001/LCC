@@ -31,7 +31,8 @@ closed integer programs with local reads, assignments and discarded updates
 when its source and target checks succeed. Its Lean
 theorem characterizes every Csem behavior of the actual converted program.
 A direct proof covers an `int main(void)` with signed integer arithmetic,
-branches and assignments to distinct automatic int locals, optionally
+branches, assignments and discarded updates to distinct automatic int
+locals, optionally
 preceded by external prototypes. It handles Unblock's debug declaration,
 the driver's builtin environment and debug replay. It requires a defined
 source return and an initially regular atom table, including the driver's

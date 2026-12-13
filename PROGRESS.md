@@ -2564,3 +2564,9 @@ fragment with integer local declarations, assignments, sequencing,
 branches and a defined return. 24 explicit modules, LCC and sixteen tests
 passed. Next extend the direct proof to compound effects. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct local updates
+
+Extended direct whole-program preservation to compound assignments and
+discarded prefix/postfix updates. 25 modules, LCC and seventeen tests
+passed. Next prove switch dispatch directly. See docs/progress/PostParity-c2c.md.

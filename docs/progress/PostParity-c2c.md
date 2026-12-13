@@ -321,3 +321,16 @@ New tests cover multiple locals, transformed shadowing, initializers,
 short-circuiting, and rejection of inconsistent stamps or names. Compound
 effects and switch remain validation-only. Next add compound and increment
 statements to the direct grammar.
+
+## 2026-12-14 — Direct local compound assignments and increments
+
+`C2CLocalUpdate` proves the actual compiler reads the same destination
+and performs the arithmetic and store specified by the source lowering.
+The direct grammar now includes all ten integer compound assignments and
+prefix/postfix increments and decrements when discarded. The checker
+rejects side effects in operands. An initial proof attempted both add and
+subtract for each step operator, exhausting the heartbeat budget. Splitting
+by the actual operator resolved this without increasing any limits.
+Built all 25 explicit modules and LCC (1914 jobs), all seventeen tests
+passed with 64 guards and 88 probes reporting only standard axioms. Next
+prove direct conversion of normalized switch bodies.

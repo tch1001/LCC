@@ -57,11 +57,37 @@ theorem localInt_sound {a : C.exp} (he : Γ.map Prod.fst = ids) (h : localInt id
     exact .cond (ih₁ h.1.1) (ih₂ h.1.2) (ih₃ h.2)
   · contradiction
 
+def localEffect (ids : List C.ident) (a : C.exp) : Bool :=
+  localInt ids a ||
+    match a with
+    | .mk (.EBinop .Oassign (.mk (.EVar id) (.TInt .IInt [])) rhs (.TInt .IInt []))
+        (.TInt .IInt []) => decide (id ∈ ids) && localInt ids rhs
+    | .mk (.EBinop op (.mk (.EVar id) (.TInt .IInt [])) rhs (.TInt .IInt []))
+        (.TInt .IInt []) =>
+        decide (id ∈ ids) && (C2C.convertBinaryAssignOp op).isSome && localInt ids rhs
+    | .mk (.EUnop op (.mk (.EVar id) (.TInt .IInt []))) (.TInt .IInt []) =>
+        decide (id ∈ ids) && (CSemantics.stepOp op).isSome
+    | _ => false
+
+theorem localEffect_sound {a : C.exp} (he : Γ.map Prod.fst = ids) (h : localEffect ids a)
+    (loc : C.location) : ScopedStmt Γ (.mk (.Sdo a) loc) := by
+  unfold localEffect at h
+  rcases Bool.or_eq_true _ _ |>.mp h with h | h
+  · exact .discard _ (localInt_sound he h)
+  split at h <;> try simp only [Bool.and_eq_true] at h
+  · obtain ⟨_, hi⟩ := lookup_scope he h.1
+    exact .assign _ hi (localInt_sound he h.2)
+  · obtain ⟨_, hi⟩ := lookup_scope he h.1.1
+    obtain ⟨_, hop⟩ := Option.isSome_iff_exists.mp h.1.2
+    exact .compound _ hi hop (localInt_sound he h.2)
+  · obtain ⟨_, hi⟩ := lookup_scope he h.1
+    exact .step _ hi h.2
+  · contradiction
+
 def localStmt (ids : List C.ident) : C.stmt → Bool
   | .mk .Sskip _ => true
-  | .mk (.Sdo (.mk (.EBinop .Oassign (.mk (.EVar id) (.TInt .IInt [])) a (.TInt .IInt []))
-        (.TInt .IInt []))) _ => decide (id ∈ ids) && localInt ids a
-  | .mk (.Sdo a) _ | .mk (.Sreturn (some a)) _ => localInt ids a
+  | .mk (.Sdo a) _ => localEffect ids a
+  | .mk (.Sreturn (some a)) _ => localInt ids a
   | .mk (.Sseq s t) _ => localStmt ids s && localStmt ids t
   | .mk (.Sif a s t) _ => localInt ids a && localStmt ids s && localStmt ids t
   | _ => false
@@ -70,10 +96,7 @@ theorem localStmt_sound {s : C.stmt} (he : Γ.map Prod.fst = ids) (h : localStmt
     ScopedStmt Γ s := by
   fun_induction localStmt ids s
   · exact .skip _
-  · simp only [Bool.and_eq_true] at h
-    obtain ⟨_, hi⟩ := lookup_scope he h.1
-    exact .assign _ hi (localInt_sound he h.2)
-  · exact .discard _ (localInt_sound he h)
+  · exact localEffect_sound he h _
   · exact .ret _ (localInt_sound he h)
   · rename_i ih₁ ih₂
     simp only [Bool.and_eq_true] at h
