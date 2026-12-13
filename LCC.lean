@@ -266,6 +266,7 @@ import LCC.Cparser.PackedStructs
 import LCC.Cparser.Rename
 import LCC.Cparser.Parse
 import LCC.Cparser.ParseTokensProof
+import LCC.Cparser.ParseProof
 import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.TransformProof

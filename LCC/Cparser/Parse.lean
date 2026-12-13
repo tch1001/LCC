@@ -60,6 +60,46 @@ def check_preprocessed (filename text : String) : Except String String :=
   else
     .ok text
 
+/-- Exact text condition enforced by this driver. It does not characterize
+    the other operations of the external C preprocessor. -/
+def PhaseChecked (text : String) : Prop :=
+  ¬ List.IsInfix "\\\n".toList text.toList ∧
+  ¬ List.IsInfix "??/\n".toList text.toList
+
+private theorem startsWithChars_spec (needle text : List Char) :
+    startsWithChars needle text = true ↔ List.IsPrefix needle text := by
+  induction needle generalizing text with
+  | nil => simp [startsWithChars]
+  | cons c cs ih =>
+    cases text <;> simp [startsWithChars, ih]
+
+private theorem containsChars_spec (needle text : List Char) :
+    containsChars needle text = true ↔ List.IsInfix needle text := by
+  cases needle with
+  | nil => rw [containsChars.eq_def]; simp
+  | cons c cs =>
+    induction text with
+    | nil => rw [containsChars]; simp
+    | cons t ts ih =>
+      rw [containsChars]
+      simp only [List.isEmpty_cons, Bool.false_eq_true, if_false, Bool.or_eq_true,
+        startsWithChars_spec, ih, List.infix_cons_iff]
+
+theorem check_preprocessed_iff (filename text checked : String) :
+    check_preprocessed filename text = .ok checked ↔ checked = text ∧ PhaseChecked text := by
+  unfold check_preprocessed containsText PhaseChecked
+  simp only [containsChars_spec]
+  split
+  · rename_i h
+    exact ⟨fun e => by contradiction, fun e => False.elim (e.2.1 h)⟩
+  · rename_i h
+    split
+    · rename_i h'
+      exact ⟨fun e => by contradiction, fun e => False.elim (e.2.2 h')⟩
+    · rename_i h'
+      simp only [Except.ok.injEq, h, h', not_false_eq_true, and_true]
+      exact eq_comm
+
 /-! ## Lexer/pre-parser to verified-parser bridge -/
 
 /-- Source-oriented spelling of a verified-parser token.  Payload-bearing

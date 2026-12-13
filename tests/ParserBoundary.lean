@@ -1,6 +1,7 @@
 /- Regression cases and independent kernel receipts for the finite parser boundary. -/
 import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.PreparserProof
+import LCC.Cparser.ParseProof
 
 namespace LCC.Cparser
 open Parser Parse
@@ -48,5 +49,19 @@ private def declarationWord : List token :=
   | .error _ => false
 #guard (parse_string "f.i"
   "typedef int T; int f(T p) { { int T = 1; p = T; } T x = p; return x; }").isOk
+
+#print axioms Parse.check_preprocessed_iff
+#print axioms Parse.tokens_stream_iff
+#print axioms Parse.parse_string_with_fuel_iff
+#print axioms Parse.parse_string_iff
+#print axioms Parse.parse_preprocessed_text_sound
+#print axioms Parse.ParsedWith.exact
+
+#guard (parse_preprocessed_text "f.i" "").isOk
+#guard (parse_preprocessed_text "f.i" "typedef char T; T *x = \"a\" \"b\";").isOk
+#guard !(parse_preprocessed_text "f.i" "int x; /* \\\n */").isOk
+#guard !(parse_preprocessed_text "f.i" "int x; /* ???/\n */").isOk
+#guard !(parse_string_with_fuel 0 "f.i" "int x;").isOk
+#guard (parse_string_with_fuel 25 "f.i" "int x;").isOk
 
 end LCC.Cparser

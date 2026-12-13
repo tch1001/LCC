@@ -58,3 +58,32 @@ checks duplicate and implicit EOF, redeclarations, struct tags and nested
 shadowing. All tested theorems use subsets of the three standard axioms.
 Next, connect the lexer/preparser/merge chain to the source-text APIs and
 specify the source phase check.
+
+## 2026-12-14 — Text wrappers and the source check
+
+`Parse.check_preprocessed_iff` characterizes successful filtering as identity
+on texts containing neither forbidden infix (backslash followed by LF, or
+`??/` followed by LF). The proof relates the driver's recursive search
+to `List.IsPrefix` and `List.IsInfix`.
+
+`ParseProof.lean` proves iff statements for `tokens_stream`, both
+`parse_string` fuel choices, and `parse_preprocessed_text`. They expose
+the actual successful lexer, preparser, and adjacent-string-merging runs,
+the preparser conservation theorem, and a derivation yielding the exact
+returned AST within the selected fuel. `ParsedWith.exact` removes the
+first-EOF normalization when supplied the two explicit lexer facts about
+termination of tokenization and preservation by concatenation. These facts
+are separate stage obligations in this worktree. No textual correctness
+assumption about preprocessing or lexing enters the wrapper proofs.
+
+Explicit builds of `Parse`, `ParseProof` and root `LCC` (1,893 jobs) and
+`lake env lean tests/ParserBoundary.lean` passed. Regressions include
+empty input, adjacent strings, forbidden sequences inside comments,
+overlapping trigraph prefixes and low fuel. All six new axiom receipts
+report exactly `[propext, Classical.choice, Quot.sound]`.
+
+Open work includes connecting the separate lexer facts at integration,
+proving the global scope policy and full grammar coverage of the preparser,
+and bounding resource requirements. Reading files from the host remains
+outside the theorem. Next, strengthen the executable's context invariant
+to constrain all successful identifier classifications.

@@ -2838,3 +2838,12 @@ switches. Fall-through, break, negative keys, and no match passed driver
 tests. Explicit builds of CSemantics and TransformProof, root build and
 both focused tests passed. Next prove the structured SwitchNorm grouping
 directly. See `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 — Post-parity parser, text entry points
+
+Verified the two text checks and related successful source parsing to the
+actual lexical stages and an LR derivation with the exact Cabs result.
+Explicit builds, root (1,893 jobs), regression tests and axiom checks
+passed. Full-word composition takes two lexer EOF lemmas. Next, strengthen
+the global classification invariant. See
+[the parser record](docs/progress/PostParity-parser.md).
