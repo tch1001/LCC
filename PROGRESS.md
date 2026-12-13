@@ -2452,3 +2452,13 @@ acceptability, non-overlap, typing and count. Explicit module builds,
 See [the AArch64 record](docs/progress/PostParity-aarch64.md) for the Apple
 small-integer caveat. Next add operator evaluation with target NaN rules.
 Code generation and driver integration remain open.
+
+## 2026-12-14 — post-parity AArch64 operator semantics
+
+Implemented AArch64 operator, addressing and condition evaluation with
+shared target-specific Flocq arithmetic. Proved non-move result typing and
+the key negation, symbol, memory independence and stack/offset laws.
+Explicit module builds, the integrated root and tests/AArch64.lean passed.
+The [AArch64 record](docs/progress/PostParity-aarch64.md) lists the remaining
+injection and less-defined-value lemmas. Next implement assembly and immediate
+materialization. The driver remains closed.
