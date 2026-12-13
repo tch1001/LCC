@@ -397,3 +397,21 @@ materialized mask execution. Printed axioms remain a subset of propext,
 Classical.choice and Quot.sound. Next cover bit fields, extended operands
 and rounded shifts. Comparisons, select, general conditions, earlier
 passes, expansion, printing and driver support remain open.
+
+## 2026-12-14 — Bitfields and extended operands
+
+Bitfield proves generic BitVec identities for clipping signed/unsigned
+insert and extract lengths to the remaining bits. AsmField applies them
+to arbitrary integer widths and all Amount32/Amount64 shifts in all
+twelve bitfield operations. AsmExtended proves signed/unsigned extended
+moves, addition and subtraction, covering immediate and X16 fallback
+forms. This brings the simulations to 121 of 127 operation constructors.
+
+Explicit Bitfield, AsmField, AsmExtended, AsmRegister, AsmSimulation,
+LCC.AArch64 and LCC builds passed (1936 jobs). tests/AArch64.lean passed
+including symbolic signed extraction followed by extended arithmetic
+and execution at clipped widths and large shifts. Printed axioms remain
+a subset of propext, Classical.choice and Quot.sound. Next handle rounded
+shifts and conditions. Omakelong and Ohighlong are rejected by upstream
+Asmgen and here. Earlier passes, expansion, printing and driver support
+remain open.

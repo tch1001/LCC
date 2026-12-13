@@ -1,10 +1,14 @@
 /- Address, move, truncation and add-immediate operations. -/
-import LCC.AArch64.AsmLogical
+import LCC.AArch64.AsmExtended
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
 
 inductive RegisterOp : Operation → List Mreg → Prop where
+  | field (f : Field) (r : Mreg) : RegisterOp f.op [r]
+  | extend (ext : Extension) (n : Amount64) (r : Mreg) : RegisterOp (.Oextend ext n) [r]
+  | addext (ext : Extension) (n : Amount64) (a b : Mreg) : RegisterOp (.Oaddlext ext n) [a, b]
+  | subext (ext : Extension) (n : Amount64) (a b : Mreg) : RegisterOp (.Osublext ext n) [a, b]
   | logical {op args} (ok : Logical op args) : RegisterOp op args
   | shifted {op args} (ok : Shifted op args) : RegisterOp op args
   | scalar {op args} (ok : ScalarOp op args) : RegisterOp op args
@@ -20,6 +24,7 @@ inductive RegisterOp : Operation → List Mreg → Prop where
 theorem RegisterOp.destroyed {op : Operation} {args : List Mreg} (ok : RegisterOp op args) :
     destroyed_by_op op = [] := by
   cases ok with
+  | field f => cases f <;> rfl
   | logical ok => exact ok.destroyed
   | shifted ok => exact ok.destroyed
   | scalar ok => exact ok.destroyed
@@ -31,25 +36,28 @@ theorem RegisterOp.lessdef {op : Operation} {args : List Mreg} (ok : RegisterOp 
     (agree : Agree ms rs) (hsp : rs .SP = sp)
     (eval : eval_operation sg sp op (Mach.reglist ms args) m = some x) :
     Val.lessdef x (register_value ge rs op args) := by
-  unfold register_value
-  rw [eval_operation_preserved sg ge sym, hsp]
   cases ok with
-  | logical ok =>
-    rw [← eval_operation_preserved sg ge sym, ← hsp]
-    exact ok.lessdef agree eval
-  | shifted ok =>
-    rw [← eval_operation_preserved sg ge sym, ← hsp]
-    exact ok.lessdef agree eval
-  | scalar ok =>
-    rw [← eval_operation_preserved sg ge sym, ← hsp]
-    exact ok.lessdef agree eval
+  | field f => exact f.lessdef agree eval
+  | extend ext n r => cases eval; exact extend_le ext n (agree r)
+  | addext ext n a b =>
+    cases eval
+    exact BinaryInt.eval_lessdef .Oaddl (agree a) (extend_le ext n (agree b))
+  | subext ext n a b =>
+    cases eval
+    exact BinaryInt.eval_lessdef .Osubl (agree a) (extend_le ext n (agree b))
+  | logical ok => exact ok.lessdef agree eval
+  | shifted ok => exact ok.lessdef agree eval
+  | scalar ok => exact ok.lessdef agree eval
   | float | single => cases eval; exact .lessdef_refl _
   | move r => cases eval; exact agree r
   | low r => cases eval; exact Val.loword_lessdef _ _ (agree r)
   | add n r => cases eval; exact Val.add_lessdef _ _ _ _ (agree r) (.lessdef_refl _)
   | addl n r => cases eval; exact Val.addl_lessdef _ _ _ _ (agree r) (.lessdef_refl _)
-  | stack => cases eval; exact .lessdef_refl _
-  | symbol => cases eval; exact .lessdef_refl _
+  | stack | symbol =>
+    unfold register_value
+    rw [eval_operation_preserved sg ge sym, hsp]
+    cases eval
+    exact .lessdef_refl _
 
 set_option maxHeartbeats 500000 in
 theorem RegisterOp.plan {op : Operation} {args : List Mreg} (ok : RegisterOp op args)
@@ -58,6 +66,40 @@ theorem RegisterOp.plan {op : Operation} {args : List Mreg} (ok : RegisterOp op 
     (tr : transl_op reloc op args dst k = .ok ac) :
     Writes rel ge (preg_of dst) (register_value ge rs op args) k ac rs := by
   cases ok with
+  | field f => exact f.plan rel ge rs tr
+  | extend ext n a =>
+    change Res.bind (ireg_of dst) (fun rd => Res.bind (ireg_of a)
+      (fun ra => .ok (move_extended rd ra ext n k))) = .ok ac at tr
+    obtain ⟨rd, hd, h⟩ := Res.bind_inversion tr
+    obtain ⟨ra, ha, h⟩ := Res.bind_inversion h
+    cases h
+    change Writes _ _ _ (AArch64.eval_extend ext (rs (preg_of a)) n) _ _ _
+    rw [ireg_of_eq hd, ireg_of_eq ha]
+    exact move_extended_plan rel ge rs rd ext n k ra
+  | addext ext n a b =>
+    change Res.bind (ireg_of dst) (fun rd => Res.bind (ireg_of a) (fun ra =>
+      Res.bind (ireg_of b) (fun rb => .ok
+        (arith_extended Instruction.Paddext (Instruction.Padd .X) rd ra rb ext n k)))) = .ok ac at tr
+    obtain ⟨rd, hd, h⟩ := Res.bind_inversion tr
+    obtain ⟨ra, ha, h⟩ := Res.bind_inversion h
+    obtain ⟨rb, hb, h⟩ := Res.bind_inversion h
+    cases h
+    change Writes _ _ _ (Val.addl (rs (preg_of a)) (AArch64.eval_extend ext (rs (preg_of b)) n)) _ _ _
+    rw [ireg_of_eq hd, ireg_of_eq ha, ireg_of_eq hb]
+    exact arith_extended_plan rel ge rs rd ext n k ra rb
+      (fun e => (preg_not_reserved a).1 ((ireg_of_eq ha).trans (congrArg Preg.IR e))) false
+  | subext ext n a b =>
+    change Res.bind (ireg_of dst) (fun rd => Res.bind (ireg_of a) (fun ra =>
+      Res.bind (ireg_of b) (fun rb => .ok
+        (arith_extended Instruction.Psubext (Instruction.Psub .X) rd ra rb ext n k)))) = .ok ac at tr
+    obtain ⟨rd, hd, h⟩ := Res.bind_inversion tr
+    obtain ⟨ra, ha, h⟩ := Res.bind_inversion h
+    obtain ⟨rb, hb, h⟩ := Res.bind_inversion h
+    cases h
+    change Writes _ _ _ (Val.subl (rs (preg_of a)) (AArch64.eval_extend ext (rs (preg_of b)) n)) _ _ _
+    rw [ireg_of_eq hd, ireg_of_eq ha, ireg_of_eq hb]
+    exact arith_extended_plan rel ge rs rd ext n k ra rb
+      (fun e => (preg_not_reserved a).1 ((ireg_of_eq ha).trans (congrArg Preg.IR e))) true
   | logical ok => exact ok.plan rel ge rs tr
   | shifted ok => exact ok.plan rel ge rs tr
   | scalar ok => exact ok.plan rel ge rs tr

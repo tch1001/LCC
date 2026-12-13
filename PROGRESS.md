@@ -2593,3 +2593,11 @@ complement, and all mask-immediate operations in both simulations.
 Explicit modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next cover
 bit fields, extended operands and rounded shifts.
+
+## 2026-12-14 — post-parity AArch64 bitfields and extended arithmetic
+
+Proved all twelve insert/extract operations with width clipping and three
+extended operand operations including materialization fallback. Explicit
+modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next handle
+rounded shifts and condition lowering.

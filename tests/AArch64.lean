@@ -659,3 +659,40 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms Shifted.plan
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def extendFields (x : Int32) (s : Int) (a : Amount32) (b : Amount64) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Mop (.Osextshr a s) [.R1] .R1,
+   .Mop (.Oextend .Xsgn32 b) [.R1] .R2, .Mop (.Oaddlext .Xuns32 b) [.R2,.R1] .R2,
+   .Mop (.Ozextshrl b 64) [.R2] .R0, .Mop .Olowlong [.R0] .R0, .Mreturn]
+
+#guard runMach (extendFields 0x70000000 32 (mk_amount32 28) (mk_amount64 2)) == some 14
+#guard runMach (extendFields 0xf0000000 32 (mk_amount32 28) (mk_amount64 27)) == some 0xfffffffe
+#guard runMach [.Mop (.Ointconst 0xff) [] .R0, .Mop (.Oshlzext 100 (mk_amount32 30)) [.R0] .R0,
+  .Mop (.Osextshr (mk_amount32 31) 31) [.R0] .R0, .Mreturn] == some 0xffffffff
+
+private def extendProgram (x : Int32) (s : Int) (a : Amount32) (b : Amount64) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (extendFields x s a b) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (x : Int32) (s : Int) (a : Amount32) (b : Amount64) {tp : Asm.Program}
+    (h : transf_program symbols (extendProgram x s a b) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (extendProgram x s a b))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [extendProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩
+  exact .op (.int x) (.op (.reg (.field (.Osextshr a s) .R1))
+    (.op (.reg (.extend .Xsgn32 b .R1)) (.op (.reg (.addext .Xuns32 b .R2 .R1))
+      (.op (.reg (.field (.Ozextshrl b 64) .R2)) (.op (.reg (.low .R0)) .ret)))))
+
+#print axioms Bitfield.sign_shr
+#print axioms Field.effect_eq
+#print axioms move_extended_plan
+#print axioms arith_extended_plan
+
+end LCC.AArch64
