@@ -92,3 +92,21 @@ Both test files pass. All ten probes have the three expected axioms. The 21
 frontend guards include executed and skipped divisions by zero and a
 conditional assignment. Next cover C2C's normalized switch and break rules
 using the extended shared typed C semantics from transforms 5efa096.
+
+## 2026-12-14 — Normalized switch statements
+
+Extended `evalStmt` and its all-orders proof to dispatch via
+`Csem.select_switch` and `seq_of_labeled_statement`. The structural
+decrease proof bounds the selected suffix and its sequence by the original
+labeled statements. A distinct break outcome propagates through nested
+sequences and is consumed by the switch continuation. Exposed breaks fail
+the entry-point check. No arbitrary interpreter fuel was introduced.
+
+The four switch guards use the shared typed C semantics from transforms
+5efa096, which extends elab 3ba1999. They cover a later matching case over
+an earlier default, fall-through, a local write, break, a negative label,
+a default and a missing case. All 25 frontend guards and ten total axiom
+probes pass. Explicit builds and the LCC root build passed. Import the
+extended CSemantics module from 5efa096 for the switch guards. Remaining
+gaps include loops, calls, global state, observable effects and general
+translator correctness. Next prove direct arithmetic translation properties.

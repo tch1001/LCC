@@ -18,11 +18,76 @@ def evalDiscard (ge : genv) (e : env) (m : Mem) (a : expr) : Option Mem :=
     sequence, except when a return escapes the function. -/
 inductive Outcome where
   | normal (m : Mem)
+  | broken (m : Mem)
   | returned (v : Val) (m : Mem)
 
 def Outcome.resume (f : function) (k : cont) (e : env) : Outcome → state
   | .normal m => .State f .Sskip k e m
+  | .broken m => .State f .Sbreak k e m
   | .returned v m => .Returnstate v (call_cont k) m
+
+private theorem default_size (sl : labeled_statements) :
+    sizeOf (select_switch_default sl) ≤ sizeOf sl := by
+  cases h : sl with
+  | LSnil => exact Nat.le_refl _
+  | LScons key s tail =>
+    cases key with
+    | none => exact Nat.le_refl _
+    | some n =>
+      have ih := default_size tail
+      simp only [select_switch_default]
+      simp_wf
+      omega
+termination_by sl
+decreasing_by subst sl; simp_wf; omega
+
+private theorem case_size (n : Int) (sl found : labeled_statements)
+    (h : select_switch_case n sl = some found) : sizeOf found ≤ sizeOf sl := by
+  cases heq : sl <;> rw [heq] at h
+  case LSnil => contradiction
+  case LScons key s tail =>
+    cases key with
+    | none =>
+      have ih := case_size n tail found h
+      simp_wf
+      omega
+    | some k =>
+      simp only [select_switch_case] at h
+      split at h
+      · cases h; exact Nat.le_refl _
+      · have ih := case_size n tail found h
+        simp_wf
+        omega
+termination_by sl
+decreasing_by all_goals subst sl; simp_wf; omega
+
+private theorem sequence_size (sl : labeled_statements) :
+    sizeOf (seq_of_labeled_statement sl) ≤ sizeOf sl := by
+  cases heq : sl with
+  | LSnil => exact Nat.le_refl _
+  | LScons key s tail =>
+    have ih := sequence_size tail
+    simp only [seq_of_labeled_statement]
+    simp_wf
+    omega
+termination_by sl
+decreasing_by subst sl; simp_wf; omega
+
+private theorem switch_size (a : expr) (n : Int) (sl : labeled_statements) :
+    sizeOf (seq_of_labeled_statement (select_switch n sl)) <
+      sizeOf (statement.Sswitch a sl) := by
+  have le : sizeOf (select_switch n sl) ≤ sizeOf sl := by
+    unfold select_switch
+    split
+    · exact case_size _ _ _ (by assumption)
+    · exact default_size _
+  have seq := sequence_size (select_switch n sl)
+  simp_wf
+  omega
+
+def finishSwitch : Outcome → Outcome
+  | .broken m => .normal m
+  | other => other
 
 def evalStmt (ge : genv) (f : function) (e : env) (m : Mem) :
     statement → Option Outcome
@@ -36,12 +101,21 @@ def evalStmt (ge : genv) (f : function) (e : env) (m : Mem) :
     let v ← evalPure ge e m a
     let b ← bool_val v (typeof a) m
     if b then evalStmt ge f e m yes else evalStmt ge f e m no
+  | .Sbreak => some (.broken m)
+  | .Sswitch a sl => do
+    let v ← evalPure ge e m a
+    let n ← sem_switch_arg v (typeof a)
+    let out ← evalStmt ge f e m (seq_of_labeled_statement (select_switch n sl))
+    return finishSwitch out
   | .Sreturn (some a) => do
     let v ← evalPure ge e m a
     let w ← sem_cast v (typeof a) f.fn_return m
     let m' ← Mem.free_list m (blocks_of_env ge e)
     return .returned w m'
   | _ => none
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first | exact switch_size _ _ _ | simp_wf; omega
 
 variable [ExternalCalls] {ge : genv} {f : function} {k : cont} {e : env} {m : Mem}
   {r : Int32} {a : expr} {s : statement} {s' : state} {v : Val} {ty : Ctypes.type}
@@ -90,6 +164,7 @@ theorem evalStmt_exits {s : statement} {m : Mem} {out : Outcome} {k : cont}
     simp only [evalStmt, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
   all_goals try contradiction
   case Sskip => subst out; exact next
+  case Sbreak => subst out; exact next
   case Sdo a =>
     obtain ⟨_, hd, rfl⟩ := h
     refine Exits.of_statement (.step_do_1 ..) ?_ (evalDiscard_exits hd next)
@@ -104,6 +179,11 @@ theorem evalStmt_exits {s : statement} {m : Mem} {out : Outcome} {k : cont}
     | returned w m' =>
       cases hb
       exact next
+    | broken m' =>
+      cases hb
+      refine Exits.of_statement (.step_break_seq ..) ?_ next
+      intro t z hs
+      cases hs <;> simp_all
     | normal m' =>
       refine Exits.of_statement (.step_skip_seq ..) ?_ (evalStmt_exits hb next)
       intro t z hs
@@ -117,6 +197,25 @@ theorem evalStmt_exits {s : statement} {m : Mem} {out : Outcome} {k : cont}
     · intro t z hs
       cases hs <;> simp_all
     cases b <;> exact evalStmt_exits hbranch next
+  case Sswitch a sl =>
+    obtain ⟨v, hv, n, hn, out', hs, rfl⟩ := h
+    refine Exits.of_statement (.step_switch ..) ?_ (evalPure_exits hv ?_)
+    · intro t z hx
+      cases hx <;> simp_all
+    refine Exits.value (.step_expr_switch _ _ _ _ _ _ _ _ hn) ?_
+      (evalStmt_exits (k := .Kswitch2 k) hs ?_)
+    · intro t z hx
+      cases hx <;> simp_all
+    cases out' with
+    | returned => exact next
+    | normal =>
+      refine Exits.of_statement (.step_skip_break_switch _ _ _ _ _ (.inl rfl)) ?_ next
+      intro t z hx
+      cases hx <;> simp_all [is_call_cont]
+    | broken =>
+      refine Exits.of_statement (.step_skip_break_switch _ _ _ _ _ (.inr rfl)) ?_ next
+      intro t z hx
+      cases hx <;> simp_all
   case Sreturn res =>
     cases res <;> simp only [evalStmt, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     · contradiction
@@ -128,7 +227,9 @@ theorem evalStmt_exits {s : statement} {m : Mem} {out : Outcome} {k : cont}
     intro t z hs
     cases hs <;> simp_all
 termination_by s
-decreasing_by all_goals subst s; simp_wf; omega
+decreasing_by
+  all_goals subst s
+  all_goals first | exact switch_size _ _ _ | simp_wf; omega
 
 
 def evalEntry (ge : genv) (m : Mem) (f : function) : Option Int32 :=
