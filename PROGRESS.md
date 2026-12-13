@@ -4597,3 +4597,11 @@ complement, and all mask-immediate operations in both simulations.
 Explicit modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next cover
 bit fields, extended operands and rounded shifts.
+
+## 2026-12-14 · Post-parity targets · Csyntax execution
+
+Target.SimplExpr lowers Csyntax to target Cminor and executes it. At x86-64
+Linux, interpreter runs imply a Csem behavior under the ordinary safety
+premise without requiring backend success. Guarded compilation agrees with
+Compiler.transf_c_program. Root and TargetSimplExpr passed. Next address
+ABI-specific initialization. See [receipt](docs/progress/PostParity-targets.md).
