@@ -34,6 +34,9 @@ including preservation of safe terminating, diverging and reactive behaviors.
 Builtins and external calls require compatible external semantics.
 A later pass expands frames, calls and builtins. Separate execution proofs
 cover the physical ABI moves and word-stack frame setup and teardown.
+The experimental GNU emitter has passed [cross-assembly and emulation
+tests](tests/arm-smoke.sh) for all 32 supported configurations. The
+whole-program simulation ends at pre-expansion assembly.
 The driver and full compiler theorem still cover x86-64 Linux only.
 
 ## Status (2026-12-05)

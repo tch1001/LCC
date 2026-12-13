@@ -2551,3 +2551,10 @@ printing and simulation of the full post-expansion stage remain.
 expansion for calls, frames and builtins and the word-stack proofs of
 frame setup and teardown. Builds and tests passed. Next print and
 assemble output. Full expansion simulation remains open.
+
+## 2026-12-14 · ARM32 linked ELF smoke tests
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records the GNU
+printer, emission proof boundary, root and module builds and 256 passing
+calls on 32 cross-assembled ARM configurations. Use LLD 19 for the
+big-endian tests. Next connect Linear stack layout to ARM Mach.

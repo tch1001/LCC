@@ -3,6 +3,7 @@ import LCC.ARM.ForwardSimulation
 import LCC.ARM.FixupExecution
 import LCC.ARM.FixupLocations
 import LCC.ARM.ExpandFrameProof
+import LCC.ARM.PrintAsmProof
 
 namespace LCC.ARM.Tests
 
@@ -509,5 +510,31 @@ def expandedTiny (cfg : Config) : Bool :=
 #print axioms Asmexpand.allocate_correct
 #print axioms Asmexpand.release_correct
 #print axioms Asmexpand.frame_roundtrip
+
+def emitted (cfg : Config) (names : TargetPrinter.Names) (p : Mach.Program) : Option String :=
+  match TargetPrinter.emitMach cfg names p with
+  | .ok s => some s
+  | .error _ => none
+
+def instructionText (cfg : Config) (i : Asm.Instruction) : Option String :=
+  match TargetPrinter.instruction cfg (fun _ => "function") .xH i with
+  | .ok s => some s
+  | .error _ => none
+
+#guard ((emitted v7m (fun _ => "main") mainProgram).getD "").contains "\t.thumb_func\nmain:\n"
+#guard emitted v7a (fun _ => "bad\nname") mainProgram = none
+#guard instructionText v6 (.Psdiv .IR0 .IR0 .IR1) = some "\tbl\t__aeabi_idiv\n"
+#guard instructionText v6 (.Psdiv .IR1 .IR0 .IR1) = none
+#guard instructionText v7m (.Pudiv .IR3 .IR1 .IR2) = some "\tudiv\tr3, r1, r2\n"
+#guard instructionText v7r (.Pldr .IR2 .IR13 (.SOimm 0xFFFFFFF8)) = some "\tldr\tr2, [sp, #-8]\n"
+#guard instructionText v7m (.Pallocframe 8 0) = none
+#guard instructionText v7a (.Pbuiltin (.EF_inline_asm "mov" signature_main []) [] .BR_none) = none
+#guard TargetPrinter.words64 true 0x100000003 = "\t.word\t1, 3\n"
+#guard TargetPrinter.words64 false 0x100000003 = "\t.word\t3, 1\n"
+
+#print axioms TargetPrinter.inverse_correct
+#print axioms TargetPrinter.words64_image
+#print axioms TargetPrinter.printProgram_inv
+#print axioms TargetPrinter.emitMach_boundary
 
 end LCC.ARM.Tests
