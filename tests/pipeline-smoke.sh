@@ -96,7 +96,7 @@ sed \
   -e "s|^linker=.*|linker=$work/failing-tool linker|" \
   -e 's|^has_runtime_lib=.*|has_runtime_lib=false|' \
   -e 's|^has_standard_headers=.*|has_standard_headers=false|' \
-  "$root/../compcert.ini" > "$work/failing.ini"
+  "${COMPCERT_ROOT:-$root/..}/compcert.ini" > "$work/failing.ini"
 
 (
   cd "$work/assembler-failure"

@@ -101,3 +101,33 @@ uninitialized locals, missing headers, parse errors and exhausted fuel.
 All nine axiom queries use only the three standard axioms. No unresolved
 build failures. Next integrate the lexer soundness and EOF proofs and
 check actual ELF outputs against the exact compiled program.
+
+## 2026-12-14 · Lexer derivations and artifact identity
+
+`Execution.parsed` and `compile_derivation` now use the lexer's soundness
+and EOF theorems, the pre-parser's classification result, string merging
+and the parser's exact-word grammar derivation. The proof needs no assumption
+that the lexer appended EOF, and the parser's derivation consumes the full
+merged word. The classification result alone still allows ambiguity among
+identifier classes.
+
+`compileUnit` retains the original atoms, frontend trees and the expanded
+program. `compile` projects its code. `checkFiles_sound` supplies the source
+derivation, exact signed result, both Csem and expanded outcomes, simulation,
+driver rendering and ELF validation of the same expanded program. File
+validation is structural here. It proves neither execution nor correct CPU
+delivery of main.
+
+`tools/check-post-parity.sh --proofs` passed on `63612ce` plus this checkpoint,
+with 137 library targets, 139 extra sources, 19,820 declarations, 36 Lean
+test files, root and both executables. `tests/integration/artifacts.sh`
+compiled raw source with a header, conditional, local and assignment,
+assembled the actual rendered text, checked the object and both PIE and
+non-PIE outputs, rejected mutations, truncation and a different source,
+then observed both executables return 42. CLI, pipeline, lexer, parser
+diagnostics, external preprocessing candidates, runtime bytes, IA32
+differential execution, PowerPC LLVM bytes, BSD/macOS assembly and the ten
+benchmark consistency tests passed independently. The CLI and pipeline
+smokes now use COMPCERT_ROOT when set in a detached worktree.
+No remaining build failure. Next compose the ELF execution theorem, printer
+readback and observable driver IO.

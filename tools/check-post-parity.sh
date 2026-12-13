@@ -71,3 +71,15 @@ grep -Eq '^run matches \(status \+ stdout\): +84 +differing: 0$' "$work/corpus"
 bash tests/negative-corpus.sh
 bash tests/binary-check.sh
 bash tests/target-selection.sh
+lake env lean --run tests/PreprocessGcc.lean
+bash tests/integration/artifacts.sh
+bash tests/driver-cli.sh
+bash tests/pipeline-smoke.sh
+bash tests/lexer-smoke.sh
+bash tests/parser-errors-smoke.sh
+python3 -B tests/runtime-linked.py
+python3 -B tests/benchmarks/test_runtime.py
+python3 -B tests/benchmarks/test_results.py
+bash tests/powerpc-asm.sh
+bash tests/x86_32-native.sh
+bash tests/x86-platforms.sh

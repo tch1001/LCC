@@ -2909,3 +2909,12 @@ to its pre-expansion result. Cygwin has separate Win64 ABI definitions and
 is rejected by this SysV path. Explicit builds and root passed (1,900 jobs).
 Linux executed, macOS and BSD cross-assembled. See the
 [receipt](docs/progress/PostParity-x86.md). Next, Cygwin scalar lowering.
+
+## 2026-12-14 · Integration · Full token word and binary file validation
+
+The restricted source result now includes exact lexer through Menhir
+derivations and `checkFiles_sound` for supplied object and executable bytes.
+137 library targets and 36 Lean test files passed. Checked real PIE and
+non-PIE artifacts and rejected mutations. File guarantees are structural.
+Next connect the byte machine, renderer readback and file IO. See
+[checks and scope](docs/progress/PostParity-integration.md).

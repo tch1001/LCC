@@ -11,7 +11,7 @@ open Driver.FrontendHook Smallstep
 
 /-- Match the allocation options used by Pipeline.compileCFile. -/
 def allocator (tr : Translation) : IRC.Config :=
-  { reserved_registers := tr.c2cState.pragmaMetadata.reserved_registers }
+  Pipeline.allocatorOptions tr
 
 def traceResult (opts : Pipeline.Options) (tr : Translation) : Res Asm.program :=
   (Pipeline.compile_csyntaxTrace tr.csyntax tr.c2cState.atoms opts

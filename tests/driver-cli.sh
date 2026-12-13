@@ -74,14 +74,14 @@ mkdir -p "$work/library/include" "$work/override/include"
 printf '%s\n' '#define LCC_CONFIG_PROBE 132' > "$work/library/include/lcc_config_probe.h"
 printf '%s\n' '#define LCC_CONFIG_PROBE 133' > "$work/override/include/lcc_config_probe.h"
 printf '%s\n' '#include <lcc_config_probe.h>' 'int probe = LCC_CONFIG_PROBE;' > "$work/probe.c"
-sed "s|^stdlib_path=.*|stdlib_path=$work/library|" "$root/../compcert.ini" > "$work/custom.ini"
+sed "s|^stdlib_path=.*|stdlib_path=$work/library|" "${COMPCERT_ROOT:-$root/..}/compcert.ini" > "$work/custom.ini"
 printf '%s\n' "-conf \"$work/custom.ini\" -E \"$work/probe.c\"" > "$work/preprocess.args"
 "$compiler" "@$work/preprocess.args" > "$work/preprocess.out"
 grep -Fq 'int probe = 132;' "$work/preprocess.out"
 "$compiler" -conf "$work/custom.ini" -stdlib "$work/override" -E "$work/probe.c" > "$work/override.out"
 grep -Fq 'int probe = 133;' "$work/override.out"
 
-sed 's/^pic_supported=true$/pic_supported=false/' "$root/../compcert.ini" > "$work/no-pic.ini"
+sed 's/^pic_supported=true$/pic_supported=false/' "${COMPCERT_ROOT:-$root/..}/compcert.ini" > "$work/no-pic.ini"
 "$compiler" -conf "$work/no-pic.ini" -help > "$work/no-pic-help.out"
 grep -Fq -- '-fpic / -fPIC  Unsupported by this configuration' "$work/no-pic-help.out"
 printf '%s\n' \
@@ -112,7 +112,7 @@ if grep -Fq 'GOTPCREL' "$work/no-pic-fpie.s"; then
   printf '%s\n' '-fPIE changed code generation despite pic_supported=false' >&2
   exit 1
 fi
-"$compiler" -conf "$root/../compcert.ini" -fpic -S "$work/external.c" \
+"$compiler" -conf "${COMPCERT_ROOT:-$root/..}/compcert.ini" -fpic -S "$work/external.c" \
   -o "$work/pic-supported.s"
 grep -Fq 'GOTPCREL' "$work/pic-supported.s"
 
@@ -185,7 +185,7 @@ sed \
   -e "s|^linker=.*|linker=$work/tool-wrapper linker|" \
   -e 's|^has_runtime_lib=.*|has_runtime_lib=false|' \
   -e 's|^has_standard_headers=.*|has_standard_headers=false|' \
-  "$root/../compcert.ini" > "$work/tools.ini"
+  "${COMPCERT_ROOT:-$root/..}/compcert.ini" > "$work/tools.ini"
 
 mkdir "$work/propagated-include"
 printf '%s\n' 'int first(void) { return PROPAGATED_VALUE; }' > "$work/first.c"
@@ -235,7 +235,7 @@ test "${linker_args[7]}" = -lprobe
 test "${linker_args[3]}" != "${linker_args[6]}"
 test ! -e "${linker_args[3]}"
 test ! -e "${linker_args[6]}"
-sed 's/^arch=.*/arch=arm/' "$root/../compcert.ini" > "$work/unsupported.ini"
+sed 's/^arch=.*/arch=arm/' "${COMPCERT_ROOT:-$root/..}/compcert.ini" > "$work/unsupported.ini"
 expect_failure 'supports only little-endian x86-64 Linux' \
   -conf "$work/unsupported.ini" -version
 printf '%s\n' 'int main(void) { return 0; }' > "$work/alignment.i"
