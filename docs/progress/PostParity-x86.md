@@ -1,5 +1,29 @@
 # x86 target development
 
+## Current entry points
+
+| CompCert configurations | Source tool | Semantic endpoint |
+| --- | --- | --- |
+| `x86_64-linux`, `x86_64-bsd`, `x86_64-macos` | `tools/X86SysV.lean` | Shared Csyntax to pre-expansion x86 Asm backward simulation |
+| `x86_32-linux`, `x86_32-bsd` | `tools/X86Scalar.lean` | Selected scalar functions, checked IA32 Asm subset with split long and SSE2 |
+| `x86_64-cygwin` | `tools/X86Scalar.lean` | Selected scalar functions, checked Win64 Asm subset with register homing |
+
+Both source tools take a target name and a preprocessed file. They emit
+assembly to stdout. The scalar adapter also accepts the three SysV
+targets for cross-target comparison. The `--checked-main` option is
+specific to the scalar IA32 and Win64 models. The production `lcc`
+driver remains unchanged.
+
+The IA32 path excludes pointers, single long, data definitions, layout
+queries, locals, calls, branches and other syntax outside the checked
+subset. Its ABI definitions are 32-bit, while the existing Csyntax source
+semantics remains LP64. Its preflight is a source-level engineering check.
+The Win64 path shares the scalar restriction. The proof endpoints exclude
+physical assembly, linking and execution. BSD, macOS and Cygwin objects
+were cross-assembled. Native runtime checks used Linux, including GCC's
+`ms_abi` for Win64. Dated entries below record each checkpoint and later
+extensions to its original proof boundary.
+
 ## 2026-12-14 — IA32 scalar ABI
 
 The reference is CompCert 3.17 `x86_32/Archi.v`, `x86/Conventions1.v`,
@@ -462,3 +486,88 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, statically prove that no temporary release in
 generated code can pop any part of the incoming frame.
+
+## 2026-12-14 — Caller preservation throughout the body
+
+`X86_32.depth` validates temporary stores and releases against the number
+of words reserved below the initial frame. `lower_depth` proves balance at
+any depth, for every successful scalar expression lowering. The argument
+uses no execution success assumption. `prefix_suffix` and both
+`compile_suffix` theorems establish the complete initial word stack as a
+suffix at every successfully executed instruction boundary. The number
+of words below the frame never exceeds `peakWords`. For Win64, the
+protected body frame starts immediately after the proved homing stores.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.StackSafety LCC.X86.Win64StackBound LCC`
+  (1,914 jobs)
+- `lake env lean tests/X86StackBound.lean` (18 guards, 13 standard axiom
+  reports, including rejection of unreserved stores and early releases).
+
+No new failure. Next, handle floating comparisons and the unordered
+NaN cases in the IA32 and Win64 scalar selectors.
+
+## 2026-12-14 — SSE2 comparisons, including NaNs
+
+The model now uses the actual CompCert Asm flag maps for integer and
+floating comparisons. For ordered less-than and less-than-or-equal the
+emitter reverses the operands and uses above and above-or-equal. For
+equality and inequality it combines two SETcc results to account for
+parity on unordered inputs. `compare_double` and `compare_single` prove
+these sequences for all floating inputs. The floating binary selector
+returns Tint, and the existing decoding, stack and semantic theorems now
+include both precisions. The hardware tests use default masked floating
+exceptions. Floating exception state stays outside the scalar model.
+
+The following checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print LCC.X86_32.FloatCompare LCC.X86_32.LowerProof LCC.X86_32.Decode LCC.X86_32.StackSafety LCC`
+  (1,915 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (36 guards, 15 standard
+  axiom reports and six assembled targets). All 22 parsed functions ×
+  2,048 vectors matched GCC on IA32, SysV and Win64 Linux harnesses.
+  Included all pairs from signed zeros, signed infinities, quiet and
+  signaling NaNs and signed minimal subnormals in each precision.
+- Re-ran `lake env lean` on `tests/X86_32.lean` and
+  `tests/X86StackBound.lean`, and the four `LEAN_JOB=../lean-job` scripts
+  `tests/x86_32-native.sh`, `tests/x86-win64.sh`, `tests/x86-platforms.sh`
+  and `tests/x86-checked-main.sh`. All passed.
+- `../lean-job env PATH="/home/degen2/.vscode-server/extensions/openai.chatgpt-26.1209.22210-linux-x64/bin/linux-x86_64:$PATH" bash tools/check-proof-boundary.sh`
+  passed for the unchanged production proof boundary. The new scalar
+  proofs are checked separately by the reports above.
+
+No new failure. Next, expose preprocessed C to the SysV compiler outside
+the restricted common scalar subset.
+
+## 2026-12-14 — Ordinary preprocessed SysV source entry
+
+```sh
+lake env lean --run tools/X86SysV.lean x86_64-macos unit.i > unit.s
+```
+
+`X86_64.compilePreprocessed` uses the ordinary frontend, target options,
+full x86-64 SysV pipeline, expander and printer. It retains the translation,
+diagnostics and pre-expansion Asm program. `compilePreprocessed_spec`
+recovers successful frontend execution, diagnostic lines, system and
+compiler result. `compilePreprocessed_correct` proves the output is the
+selected pipeline rendering and establishes backward simulation from
+that frontend's Csyntax to pre-expansion Asm with the existing external
+call and strategy assumptions. Cygwin and non-x86-64 targets are rejected
+before the common SysV compiler is invoked.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86.PlatformSource LCC` (1,916 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-platforms.sh` (nine standard axiom
+  reports, SysV/Win64 register tests, ELF and Mach-O assembly including
+  GOT and branch relocations, Linux execution and CLI rejection checks).
+  The new source unit uses structures, pointers, sizeof, LP64 long, a loop
+  and an indirect function call. Linux and GCC returned 94. The Linux and
+  BSD assembly for that unit was byte-identical, and Clang assembled both
+  FreeBSD and Mach-O objects.
+
+No failing command remains in this lane. The next large step requires
+threading target layout through the shared C/Cminor memory semantics and
+the frontend, so arbitrary ILP32 pointer programs can enter the IA32 path.
+The existing production compiler and its Linux proof remain separate.

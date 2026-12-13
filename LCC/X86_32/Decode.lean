@@ -45,6 +45,11 @@ private def candidate : Asm.Instruction → Option Insn
   | .Pxorl_rr .RDX .RCX => some .xorD
   | .Pcmpl_rr .RAX .RCX => some .cmpl
   | .Psetcc c .RAX => some (.setcc c)
+  | .Psetcc c .RCX => some (.setccC c)
+  | .Pcomiss_ff .XMM0 .XMM1 => some .comiss
+  | .Pcomisd_ff .XMM0 .XMM1 => some .comisd
+  | .Pcomiss_ff .XMM1 .XMM0 => some .comissRev
+  | .Pcomisd_ff .XMM1 .XMM0 => some .comisdRev
   | .Pimull_rr .RDX .RCX => some .imulD
   | .Pimull_rr .RCX .RAX => some .imulC
   | .Paddl_rr .RDX .RCX => some .addD

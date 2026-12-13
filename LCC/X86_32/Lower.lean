@@ -100,7 +100,31 @@ def splitMul : Code :=
   [.loadC, .imulD, .loadHighC, .imulC, .addD, .storeD, .loadC, .mulAC,
    .loadHighC, .addD, .add8]
 
+/-- Unordered comparisons set ZF, CF and PF. Equality needs parity clear,
+    while inequality includes unordered. Above/above-or-equal reject NaNs. -/
+def fpCombine : Comparison → Code
+  | .Ceq => [.setcc .Cond_e, .setccC .Cond_np, .arith .andl]
+  | .Cne => [.setcc .Cond_ne, .setccC .Cond_p, .arith .orl]
+  | .Clt | .Cgt => [.setcc .Cond_a]
+  | .Cle | .Cge => [.setcc .Cond_ae]
+
+def reverseFP : Comparison → Bool
+  | .Clt | .Cle => true
+  | _ => false
+
+def fpCompare (single : Bool) (c : Comparison) : Code :=
+  let cmp := if single then
+    (if reverseFP c then Insn.comissRev else .comiss)
+    else (if reverseFP c then Insn.comisdRev else .comisd)
+  cmp :: fpCombine c
+
+def binaryResult : Cminor.BinaryOperation → Typ → Typ
+  | .Ocmpf _, _ | .Ocmpfs _, _ => .Tint
+  | _, t => t
+
 def binary : Cminor.BinaryOperation → Option (Typ × Code)
+  | .Ocmpf c => some (.Tfloat, reload .Tfloat ++ fpCompare false c)
+  | .Ocmpfs c => some (.Tsingle, reload .Tsingle ++ fpCompare true c)
   | .Ocmp c => some (.Tint, [.loadC, .add8, .cmpl, .setcc (Asmgen.testcond_for_signed_comparison c)])
   | .Ocmpu c => some (.Tint, [.loadC, .add8, .cmpl, .setcc (Asmgen.testcond_for_unsigned_comparison c)])
   | .Oaddl => some (.Tlong, splitOp .addl .adcD)
@@ -135,7 +159,7 @@ def lower (ids : List Ident) (ts : List Typ) : Nat → Cminor.Expr → Option (T
     let (tb, cb) ← lower ids ts n b
     let (ta, ca) ← lower ids ts (n + 2) a
     if ta = ty ∧ tb = ty then
-      return (ty, cb ++ (spill ty ++ (ca ++ insns)))
+      return (binaryResult op ty, cb ++ (spill ty ++ (ca ++ insns)))
     else none
   | _, _ => none
 

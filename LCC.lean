@@ -423,3 +423,5 @@ import LCC.Driver.Integration.RiscV
 import LCC.Cfrontend.C2CLocalCheck
 import LCC.Cparser.ElabDriverProof
 import LCC.ARM.ForwardSimulation
+import LCC.X86_32.StackSafety
+import LCC.X86.PlatformSource

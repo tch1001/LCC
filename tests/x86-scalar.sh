@@ -37,6 +37,12 @@ int signedCmp(int a, int b) {
 int unsignedCmp(unsigned a, unsigned b) {
     return (a==b) + 2*(a!=b) + 4*(a<b) + 8*(a<=b) + 16*(a>b) + 32*(a>=b);
 }
+int floatCmp(float a, float b) {
+    return (a==b) + 2*(a!=b) + 4*(a<b) + 8*(a<=b) + 16*(a>b) + 32*(a>=b);
+}
+int doubleCmp(double a, double b) {
+    return (a==b) + 2*(a!=b) + 4*(a<b) + 8*(a<=b) + 16*(a>b) + 32*(a>=b);
+}
 C
 gcc -m32 -E -P "$tmp/unit.c" -o "$tmp/unit.i"
 "${runner[@]}" lake env lean --run tests/X86Scalar.lean "$tmp"
@@ -84,11 +90,15 @@ extern long long gcc_j(int, double, long long);
     extern attr W prefix##neg64(W); \
     extern attr W prefix##mac64(W,W,W); \
     extern attr int prefix##signedCmp(int,int); \
-    extern attr int prefix##unsignedCmp(U,U)
+    extern attr int prefix##unsignedCmp(U,U); \
+    extern attr int prefix##floatCmp(float,float); \
+    extern attr int prefix##doubleCmp(double,double)
 DECLARE(ABI,);
 DECLARE(,gcc_);
 static U bits32(float x) { union {float f; U u;} b = {x}; return b.u; }
 static W bits64(double x) { union {double f; W u;} b = {x}; return b.u; }
+static float asFloat(U x) { union {U u; float f;} b = {x}; return b.f; }
+static double asDouble(W x) { union {W u; double f;} b = {x}; return b.f; }
 int main(void) {
     U a = 0, b = 0xffffffffu;
     for (U n = 0; n != 2048; ++n) {
@@ -122,6 +132,15 @@ int main(void) {
         U y = n % 5 == 0 ? e : (n < 8 ? edges[7-n] : b);
         if (signedCmp(e,y) != gcc_signedCmp(e,y)) return 19;
         if (unsignedCmp(e,y) != gcc_unsignedCmp(e,y)) return 20;
+        const U fp32[] = {0, 0x80000000u, 0x7f800000u, 0xff800000u, 0x7fc00023u, 0x7fa00001u, 1, 0x80000001u};
+        const W fp64[] = {0, 0x8000000000000000ull, 0x7ff0000000000000ull, 0xfff0000000000000ull,
+                          0x7ff8000000000023ull, 0x7ff0000000000001ull, 1, 0x8000000000000001ull};
+        float fx = asFloat(n < 64 ? fp32[n/8] : a);
+        float fy = asFloat(n < 64 ? fp32[n%8] : b);
+        double dx = asDouble(n < 64 ? fp64[n/8] : m);
+        double dy = asDouble(n < 64 ? fp64[n%8] : t);
+        if (floatCmp(fx,fy) != gcc_floatCmp(fx,fy)) return 21;
+        if (doubleCmp(dx,dy) != gcc_doubleCmp(dx,dy)) return 22;
         if (f(a,b,n) != gcc_f(a,b,n)) return 1;
         if (bits64(g(n,a,b,r)) != bits64(gcc_g(n,a,b,r))) return 2;
         if (bits32(h(a,k,b)) != bits32(gcc_h(a,k,b))) return 3;
@@ -146,7 +165,7 @@ ASM
 for bits in 32 64; do
     flags=(-m"$bits" -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-pie -ffreestanding -fno-stack-protector)
     rename=()
-    for function in f g h j unary narrow widen extend complement low toDouble toFloat sum64 diff64 mixed64 prod64 neg64 mac64 signedCmp unsignedCmp; do
+    for function in f g h j unary narrow widen extend complement low toDouble toFloat sum64 diff64 mixed64 prod64 neg64 mac64 signedCmp unsignedCmp floatCmp doubleCmp; do
         rename+=("-D$function=gcc_$function")
     done
     gcc "${flags[@]}" "${rename[@]}" -c "$tmp/unit.c" -o "$tmp/ref.o"

@@ -4425,3 +4425,30 @@ The optional byte path round-trips instruction fields in Lean.
 Builds, Lean checks, 29,444 execution comparisons and eight rejections
 passed. Next prove decoded execution against the machine model.
 [Commands and remaining limits](docs/progress/PostParity-riscv.md).
+
+### 2026-12-14 — Post-parity x86, preserve caller stack at every prefix
+
+Proved generated scalar bodies balance temporary reservations, reject
+stores or releases without a temporary, and preserve the entry stack as
+a suffix throughout execution. Root 1,914 jobs, 18 guards and 13 standard
+axiom reports passed. See the [receipt](docs/progress/PostParity-x86.md).
+Next, handle ordered and unordered SSE2 comparisons.
+
+### 2026-12-14 — Post-parity x86, ordered and unordered SSE comparisons
+
+Proved single and double comparisons using CompCert x86 flag maps and
+actual SETcc combinations. All six targets assembled. Twenty-two functions
+× 2,048 vectors per ABI matched GCC, including all pairs of eight IEEE edge
+values in each precision. Root 1,915 jobs and production proof boundary
+passed. See the [receipt](docs/progress/PostParity-x86.md). Next, expose
+the full SysV preprocessed source entry for Linux, BSD and macOS.
+
+### 2026-12-14 — Post-parity x86, ordinary preprocessed SysV source
+
+`tools/X86SysV.lean` exposes the standard frontend for Linux, BSD and macOS
+x86-64. `compilePreprocessed_correct` proves exact pipeline output and
+Csyntax to pre-expansion Asm backward simulation. Explicit and root
+builds passed (1,916 jobs). LP64 structures, pointer traversal, indirect
+calls and sizeof cross-assembled and Linux matched GCC. See the
+[receipt](docs/progress/PostParity-x86.md). The next cross-cutting step
+is a target-dependent C and Cminor memory model for full ILP32.

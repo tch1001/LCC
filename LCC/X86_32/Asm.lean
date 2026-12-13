@@ -24,9 +24,9 @@ structure State where
   /-- ADD, SUB and NEG can supply a usable carry or borrow.
       MOV preserves it. Other flag writers discard it. -/
   carry : Option Int32 := none
-  /-- Delayed CMPL flag calculation on the captured operands. Each
-      modeled integer flag writer invalidates any previous comparison. -/
-  comparison : Option (Int32 × Int32) := none
+  /-- Only the comparison flags in this register map are observable.
+      An integer flag writer invalidates any previous comparison. -/
+  comparison : Option Asm.regset := none
   xmm0 : Val := .Vundef
   xmm1 : Val := .Vundef
   st0 : Val := .Vundef
@@ -72,7 +72,8 @@ inductive Insn where
   | loadC | reloadS | reloadF | flds | fldl
   | sub8 | add8
   | loadHighC | adcD | sbbD | andD | orD | xorD
-  | cmpl | setcc (cond : Asm.Testcond)
+  | cmpl | setcc (cond : Asm.Testcond) | setccC (cond : Asm.Testcond)
+  | comiss | comisd | comissRev | comisdRev
   | imulD | imulC | addD | mulAC
   | negA | adcZeroD | negD | notA | notD | cltd
   | movzbl | movsbl | movzwl | movswl
@@ -126,6 +127,11 @@ def Insn.asm : Insn → Asm.Instruction
   | .xorD => .Pxorl_rr .RDX .RCX
   | .cmpl => .Pcmpl_rr .RAX .RCX
   | .setcc c => .Psetcc c .RAX
+  | .setccC c => .Psetcc c .RCX
+  | .comiss => .Pcomiss_ff .XMM0 .XMM1
+  | .comisd => .Pcomisd_ff .XMM0 .XMM1
+  | .comissRev => .Pcomiss_ff .XMM1 .XMM0
+  | .comisdRev => .Pcomisd_ff .XMM1 .XMM0
   | .imulD => .Pimull_rr .RDX .RCX
   | .imulC => .Pimull_rr .RCX .RAX
   | .addD => .Paddl_rr .RDX .RCX
@@ -214,11 +220,21 @@ def step (s : State) : Insn → Option State
   | .andD => some { s with dx := I32.and s.dx s.cx, comparison := none, carry := none }
   | .orD => some { s with dx := I32.or s.dx s.cx, comparison := none, carry := none }
   | .xorD => some { s with dx := I32.xor s.dx s.cx, comparison := none, carry := none }
-  | .cmpl => some { s with carry := none, comparison := some (s.ax, s.cx) }
+  | .cmpl => some { s with carry := none, comparison := some (intFlags s.ax s.cx) }
+  | .comiss =>
+    some { s with carry := none, comparison := some (Asm.compare_floats32 s.xmm0 s.xmm1 (fun _ => .Vundef)) }
+  | .comisd =>
+    some { s with carry := none, comparison := some (Asm.compare_floats s.xmm0 s.xmm1 (fun _ => .Vundef)) }
+  | .comissRev =>
+    some { s with carry := none, comparison := some (Asm.compare_floats32 s.xmm1 s.xmm0 (fun _ => .Vundef)) }
+  | .comisdRev =>
+    some { s with carry := none, comparison := some (Asm.compare_floats s.xmm1 s.xmm0 (fun _ => .Vundef)) }
   | .setcc c => do
-    let (x, y) ← s.comparison
-    let b ← Asm.eval_testcond c (intFlags x y)
+    let b ← Asm.eval_testcond c (← s.comparison)
     return { s with ax := flag b }
+  | .setccC c => do
+    let b ← Asm.eval_testcond c (← s.comparison)
+    return { s with cx := flag b }
   | .imulD => some { s with dx := I32.mul s.dx s.cx, comparison := none, carry := none }
   | .imulC => some { s with cx := I32.mul s.cx s.ax, comparison := none, carry := none }
   | .addD => some { s with dx := I32.add s.dx s.cx, comparison := none, carry := some (I32.add_carry s.dx s.cx I32.zero) }
