@@ -2564,3 +2564,12 @@ LCC.Cminor.semantics and executeStandard_built yields the observable trace
 and termination behavior. Root and TargetCminorBuiltins passed. Next relate
 this execution to the deployed compiler's pre-expansion Asm.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Checked Cminor backend
+
+Target.Backend.compileFor validates the program target and request before
+calling the real backend trace. execute_compiled proves the same terminating
+behavior in generated pre-expansion Asm, without any source safety premise
+beyond the two successful computations. TargetBackend, both CLI checks and
+root passed. Next prove completeness for closed finite event executions.
+See [the target receipt](docs/progress/PostParity-targets.md).

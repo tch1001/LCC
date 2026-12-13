@@ -350,3 +350,31 @@ tests/TargetCminorBuiltins.lean checks five proofs (only standard axioms),
 the whole-program trace through a runtime division, byte swap and annotation,
 and unsupported cases across 39 configurations. Next derive the corresponding
 pre-expansion Asm behavior for successful deployed-target compilations.
+
+## 2026-12-14 · Guarded Cminor backend
+
+LCC.Target.Cminor.compileFor accepts the explicit program target, driver
+configuration, optional target request and Cminor program. compileFor_iff
+characterizes success by agreement at the deployed target and success of
+the untraced Compiler.transf_cminor_program. The implementation uses the
+real CompilerTrace function. compileFor_unsupported excludes any successful
+foreign target. compileFor_simulation uses the existing pass-chain
+preservation theorem with the new standard semantics. compiled_behavior
+preserves arbitrary non-wrong behaviors. execute_compiled derives the same
+terminating trace and result in generated Asm from successful execution and
+compilation. The endpoint remains Asm before expansion, with the same
+ExternalCalls instance. The theorem is polymorphic in compiler options and
+backend oracles. No new machine-code generator is enabled.
+
+Explicit builds of LCC.Target.Backend and LCC (1,912 jobs) passed.
+tests/TargetBackend.lean checks five theorem dependencies (only standard
+axioms) and executes the real compiler with default oracles. Cminor constant
+main returns 42 across all configurations, with successful compilation
+restricted to x86-64 Linux. Selection requires all 15 runtime declarations
+even for this program. A negative test preserves its missing-helper error.
+The positive fixture supplies the signatures from standard_builtin_table.
+Both binaries passed tests/target-selection.sh again.
+
+Next cover repeated volatile reads by allowing per-step inputs and prove
+completeness for terminating programs using only standard actions. Target
+specific backend simulations outside x86-64 Linux remain separate work.
