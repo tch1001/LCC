@@ -2690,3 +2690,11 @@ context and hints, and recovery at an arbitrary instruction index. Module,
 root and tests passed including real output examples of 172 constructors.
 Next construct the context from the emitted ELF directives and check the
 whole program. See `docs/progress/PostParity-printer.md` for limits.
+
+## 2026-12-14 · Post-parity targets · Floating-point semantics
+
+Added target-parametric binary32 and binary64 arithmetic and conversions.
+Proved cross-target agreement up to NaN payloads and exact specialization
+to current LCC operations. The root and TargetFloat regressions pass. Next
+connect target-dependent C layout and access modes. Details in
+[the target receipt](docs/progress/PostParity-targets.md).
