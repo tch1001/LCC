@@ -21,7 +21,7 @@ theorem compile_target (c : Config) (eff : Effects) (ge : Cminor.genv) (m : Mem)
     (k : Cminor.Cont) (rs : Regs c)
     (ha : acceptArgs c.target [(rs 1).toVal, (rs 2).toVal] f.fn_sig.sig_args = true) :
     ∃ rs', runBytes c image rs = some rs' ∧ (∀ r, r ≠ 1 → rs' r = rs r) ∧
-      ∃ m', Leaf.steps c.target eff ge (.Callstate (.Internal f)
+      ∃ m', Stores.SameCaller m m' m ∧ Leaf.steps c.target eff ge (.Callstate (.Internal f)
         [(rs 1).toVal, (rs 2).toVal] k m)
         E0 (.Returnstate (rs' 1).toVal (Cminor.call_cont k) m') := by
   unfold compile at h

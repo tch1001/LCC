@@ -66,7 +66,7 @@ theorem compile_execute (c : Config) (p : Cminor.program)
       next f hfun =>
         split at hc
         next h =>
-          obtain ⟨_, rs', hr, hp, m', he⟩ := Encoding.compileBytes_target c
+          obtain ⟨_, rs', hr, hp, m', _, he⟩ := Encoding.compileBytes_target c
             (fun _ _ _ _ _ _ => False) (Genv.globalenv p) m f .Kstop rs image hc
           have hnil : Leaf.inputs rs (Leaf.args f) = [] := by
             simp only [Leaf.inputs, Leaf.args, h.2, List.length_nil, List.take_zero, List.map_nil]

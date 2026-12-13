@@ -318,3 +318,30 @@ axioms. Repeating the PowerPCMemory.lean pipeline now validates 120 stores
 in addition to the 120 loads. LLVM and independent big-endian byte updates
 match. QEMU checked all 240, including the untruncated register return and
 surrounding bytes in each word. Next integrate the distinct leaf shapes.
+
+## 2026-12-14 — Unified compiler and regression suite
+
+`Backend.compile c f` chooses a checked instruction subset for a Cminor
+function. `Backend.run` decodes its bytes and reads EABI registers, rejecting
+incompatible register classes and noncanonical boolean inputs.
+`Backend.compile_correct` constructs a terminating call on the selected
+target for every successful compiled execution. This includes the exact
+return value, contents and access rights on every block valid in the
+caller. It works for arbitrary target external effects and continuations.
+The earlier target-indexed leaf theorems now also include caller-memory
+agreement. The unified runner projects the ABI result and memory only.
+It is not a general PowerPC machine or linker.
+
+`tests/PowerPCBackend.lean` compares the six families against the shared
+target interpreter for all nine configurations, checking result and
+post-call bytes. It also rejects incompatible arguments and an unsupported
+operator. The unified theorem has only propext, Classical.choice and
+Quot.sound. Built every PowerPC and imported Target module, the frontend
+fixture dependency and LCC (1938 jobs). Ran
+`bash tests/powerpc.sh --qemu` after the build. The 272-byte comparison,
+714 Unicorn executions and 732 QEMU executions all passed. Without --qemu
+the script still checks LLVM, Unicorn and the independent arithmetic and
+memory reference calculations. Native Unicorn rldimi remains unsupported
+here. Next add guarded program-level dispatch. General RTL/Mach lowering,
+non-leaf control flow, a production PPC frontend and the complete ISA
+and executable toolchain are still open.

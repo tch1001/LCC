@@ -4174,3 +4174,11 @@ modules and root built (1,905 jobs). All 32 axiom checks and all 32 linked
 execution tests passed, including the truncated overflow slot. Next link
 the AL input to the emitted caller fixup. Details in
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — Unified PowerPC leaf backend
+
+`Backend.compile_correct` covers all six supported Cminor leaf families,
+return values, visible memory and permissions. Tested all nine target
+configurations, 732 QEMU runs, 714 Unicorn runs and 272 independently
+assembled bytes. All explicit and root builds passed. Next add guarded
+program-level dispatch. [Details](docs/progress/PostParity-powerpc.md).
