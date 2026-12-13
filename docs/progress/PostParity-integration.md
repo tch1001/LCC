@@ -396,3 +396,42 @@ and tested the rejection of `sizeof(long)`. All four listings and their
 Clang references returned −42 in the entry register. The combined script
 now includes that test. Next merge the latest proof extensions and extend
 the direct frontend composition before repeating the proof gate.
+
+## 2026-12-14 · Deriving frontend success and checking individual passes
+
+Merged all 18 branch tips observed at 04:58 SGT into `01dbcc3`, preserving
+the individual histories. The target-specific `cminorSig` lookup required
+one adjustment to the internal-entry proof in `PowerPC.MainTargetproof`.
+The revised proof specializes that signature at the actual target.
+
+`frontend_from_grammar` starts at a preprocessing derivation, the real token
+stream and a grammar tree. It requires the direct signed-int source grammar,
+a defined return, the default main name and `ready`. This last check replays
+elaboration, checks each actual transformation and tests the final typed
+source against the local C2C syntax. The proof establishes success of
+elaboration on the direct syntax with unchanged diagnostics. It derives
+the real frontend run and the exact Csem behavior, without an LR success
+assumption or any check on the result of conversion. General C expressions,
+declarations and arbitrary transformations remain open.
+
+`prepareByPass` uses the same individual transform checks and the local
+C2C theorem. For local declarations it falls back to translation validation
+of elaboration. `Execution.passes_sound` recovers the exact five-stage trace,
+including the Unblock events and equal observations after each pass.
+`prepareByPass_refines` proves acceptance by the previous checker on the
+identical output. `prepareByPass_sound` derives the source result, Csem and
+expanded Asm behaviors, printer recovery and projected byte execution if
+the supplied ELF files validate. Try `emit-passes` with the same arguments
+as `emit`. Unsupported programs remain rejected.
+
+`compileSysV_sound` relates the actual preprocessed x86-64 Linux, BSD and
+macOS adapter to the checked source and expanded simulation. The proof
+uses the target configuration in both the frontend and compiler and
+requires the default allocator. This mode identifies the emitted listing.
+Interpreting the text and executing an object remain separate boundaries.
+
+The modules, library and executable proof roots built in 2,317 jobs.
+Seventeen guards and ten standard axiom reports passed. The combined
+rerun explicitly built 443 changed modules, both executable roots, three
+entry proof modules and both binaries in 2,665 jobs. Next complete that
+suite and extend the connection from checked source to the PowerPC model.

@@ -92,9 +92,13 @@ Csyntax semantics under source safety. Both models prove exact stack
 capacity requirements and preservation of the incoming body frame.
 The proofs stop before execution of assembly text or machine bytes.
 
-A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
-is in development for Linux and Apple systems. The driver still supports
-only x86-64 Linux.
+The [AArch64 backend](docs/progress/PostParity-aarch64.md) proves
+Mach-to-assembly simulations for supported instruction sequences, including
+calls, tail calls, builtins and incoming stack arguments. Some operations
+and conditions are still restricted. The [PowerPC backend](docs/progress/PostParity-powerpc.md)
+checks integer main and scalar companions, with packed section layout,
+target Cminor execution and selected instruction encodings. Both backends
+are experimental and outside the production driver.
 
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
 checks a closed integer subset of expanded Asm against actual AMD64 ELF64
@@ -129,7 +133,7 @@ The [integration notes](docs/progress/PostParity-integration.md) describe the
 entry conditions and limitations. Try the optional checker on x86-64 Linux.
 
 ```sh
-lake build LCC.Driver.Integration.Emit LCC.Driver.Integration.Candidate LCC.Driver.Integration.Scalar LCC.Driver.Integration.RiscV
+lake build LCC
 printf 'int main(void) { return 40 + 2; }\n' > main.c
 lake env lean --run tools/CheckSource.lean emit main.c > main.s
 gcc -c main.s -o main.o
@@ -137,7 +141,15 @@ gcc main.o -o main
 lake env lean --run tools/CheckSource.lean verify main.c main.o main
 ```
 
-The last command reads the image without executing it. To check a saved
+The last command reads the image without executing it. Use `emit-passes`
+in place of `emit` to validate every C-to-C stage and require the direct
+C2C source grammar. This setting checks a narrower class of inputs.
+For accepted programs the emitted assembly is identical in both modes.
+The proof `frontend_from_grammar` derives success of the ordinary frontend
+on a direct source subset from the grammar, return observation and checks
+through the transformed source, before C2C.
+
+To check a saved
 preprocessor transcript, use `candidate main.c main.i main.o main` in place
 of `verify main.c main.o main`. This checks token spellings and validates
 both parsed trees against the actual transcript's typed tree. The usual
@@ -147,6 +159,13 @@ The default profile without supplied headers validates 31 of 74 compiler
 preprocessor transcripts and verifies 2 of 74 default-option programs
 through linked bytes. The separate 84-program regression checks assembly
 and execution against CompCert, with all necessary headers and options.
+
+For the experimental SysV x86-64 targets, try
+`lake env lean --run tools/CheckSource.lean sysv x86_64-macos main.c > main-macos.s`.
+The Linux and BSD names are `x86_64-linux` and `x86_64-bsd`. This mode proves
+the source result through the expanded instruction model and identifies the
+listing produced by the ordinary preprocessed adapter. It excludes nonempty
+register reservations. External assembly and linking are separate steps.
 
 For the experimental IA32 and Win64 instruction models, try
 `lake env lean --run tools/CheckSource.lean scalar x86_32-linux main.c > main32.s`.
@@ -316,12 +335,15 @@ table, every accepted file provably elaborates successfully, preserves
 diagnostics, passes validation and agrees on the partial return
 observation after removal of the implicit function-name array.
 
-**Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
+**Historical size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
 
-For generated-code runtime against GCC `-O3`, see the opt-in
-[benchmark instructions](tests/benchmarks/RUNTIME.md).
+The [runtime baseline](docs/progress/PostParity-bench.md) measures a
+geometric mean LCC/GCC 11.4.0 `-O3` time ratio of 1.404 over 15 primary
+programs with ten paired runs each. See the opt-in
+[benchmark instructions](tests/benchmarks/RUNTIME.md). General pipeline
+verification remains open. No new optimization pass was added.
 
 ## What is where
 

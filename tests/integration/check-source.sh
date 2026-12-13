@@ -12,6 +12,18 @@ cat > "$work/main.c" <<'C'
 int main(void) { int x = BASE; x = x + 2; return x; }
 C
 "${cmd[@]}" "${headers[@]}" emit "$work/main.c" > "$work/main.s"
+"${cmd[@]}" "${headers[@]}" emit-passes "$work/main.c" > "$work/passes.s"
+cmp "$work/main.s" "$work/passes.s"
+for system in linux bsd macos; do
+  "${cmd[@]}" "${headers[@]}" sysv "x86_64-$system" "$work/main.c" > "$work/$system.s"
+done
+clang --target=x86_64-apple-darwin -c "$work/macos.s" -o "$work/macos.o"
+clang --target=x86_64-unknown-freebsd -c "$work/bsd.s" -o "$work/bsd.o"
+gcc "$work/linux.s" -o "$work/sysv"
+status=0
+"$work/sysv" || status=$?
+test "$status" -eq 42
+echo 'Checked each C-to-C pass, assembled all three SysV listings and ran the Linux binary'
 gcc -c "$work/main.s" -o "$work/main.o"
 gcc "$work/main.o" -o "$work/image"
 verify=(verify "$work/main.c" "$work/main.o" "$work/image")
@@ -48,6 +60,7 @@ sed -i 's/= 40;/= (39 + 1);/' "$work/raw.i"
 grep -q '39 + 1' "$work/raw.i"
 reject 1 "${headers[@]}" "${candidate[@]}"
 reject 1 emit "$work/main.c"
+reject 1 "${headers[@]}" sysv x86_64-cygwin "$work/main.c"
 reject 2 "${headers[@]}" "${headers[@]}" emit "$work/main.c"
 printf '#define BASE 41\n' > "$work/constants.h"
 reject 1 "${headers[@]}" "${verify[@]}"

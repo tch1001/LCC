@@ -434,3 +434,6 @@ import LCC.X86.PlatformSource
 import LCC.Cparser.ElabDirect
 import LCC.ARM.FixupExecution
 import LCC.ARM.FixupLocations
+import LCC.Driver.Integration.Direct
+import LCC.Driver.Integration.SysV
+import LCC.Driver.Integration.Frontend

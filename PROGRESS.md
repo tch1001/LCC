@@ -4545,3 +4545,14 @@ Proved the actual switch conversion, dispatch, fallthrough and breaks in
 the local program theorem. 28 modules, LCC and eighteen tests passed.
 Next examine broader top-level shapes and links to earlier transformation
 proofs. See docs/progress/PostParity-c2c.md.
+
+### 2026-12-14 · Successful frontend execution and SysV listings
+
+All 18 observed branch tips reached `01dbcc3`. The integration path now
+derives successful frontend execution on a restricted grammar, validates
+every C-to-C pass, and proves SysV listing identity for all three supported
+experimental systems. All 17 new Lean guards and ten axiom reports passed.
+The combined build reached 2,665 jobs. See the
+[integration notes](docs/progress/PostParity-integration.md) for the
+remaining syntax and validation conditions. Next finish the combined
+gate and connect checked source to PowerPC execution.
