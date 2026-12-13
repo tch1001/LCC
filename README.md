@@ -71,12 +71,11 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate
 validated bytes of the three unsigned conversion helpers to SysV external
 steps under explicit image and call-site assumptions. They also cover
-SysV variadic argument placement, the emitted frame prologue, checked
-register saves, the direct va_start expansion and arbitrary mixed va_arg
-sequences on one writable stack. C2C emits the expected helper
-declarations. The variadic retrieval steps still
-depend on the external-call model, and the compiler theorem still ends
-at pre-expansion Asm.
+SysV variadic argument placement, direct caller fixup, the emitted frame
+prologue, checked register saves, the direct va_start expansion and mixed
+va_arg sequences on one writable stack. C2C emits the expected helper
+declarations. The variadic retrieval steps still depend on the external-call
+model, and the compiler theorem still ends at pre-expansion Asm.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

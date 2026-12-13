@@ -2561,3 +2561,13 @@ modules and root built (1,905 jobs). All 32 axiom checks and all 32 linked
 execution tests passed, including the truncated overflow slot. Next link
 the AL input to the emitted caller fixup. Details in
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, variadic direct caller
+
+`Vararg.caller_fetches` derives AL, materializes the outer CALL, resolves
+the first instruction, executes both emitted fragments and mixed reads,
+and proves the outer PC survives. All 17 runtime modules and root built
+(1,906 jobs). All 35 axiom checks and linked regressions passed. The
+remaining cross-stage work is symbol/image correspondence, stack
+simulation and an external-call semantics for va_arg. See
+[the helpers log](docs/progress/PostParity-helpers.md).
