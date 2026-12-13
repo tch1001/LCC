@@ -2677,3 +2677,8 @@ The new pure `LCC.Cparser.Preprocess.run` has a soundness theorem over source
 and output strings, initial definitions and header contents. All new tests
 and root build pass. See [lane notes](docs/progress/PostParity-preprocess.md)
 for restricted grammar and open work. Next add the actual frontend bridge.
+
+* Added verified prefix splitting and independent grammars for numeric
+  constants, literal bodies, comments and directive effects. Explicit builds,
+  root build (1,895 jobs) and axiom checks pass. Next connect keyword and
+  punctuator proofs and the token loop.
