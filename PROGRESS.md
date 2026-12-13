@@ -2649,3 +2649,11 @@ Coperations and Constval handle target C arithmetic and scalar initializer
 constants. Root and TargetConstval passed in the target worktree after
 the integration snapshot. Next add aggregate initialization.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Aggregate initialization
+
+The selected initializer translator now handles aggregates and proves
+exact storage size and deployed byte agreement. All 41 modules, root,
+both executables and 26 Lean regression files passed. This follows the
+db3e42b integration snapshot. Next prove initial memory preservation.
+See [receipt](docs/progress/PostParity-targets.md).

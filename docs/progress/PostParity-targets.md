@@ -581,3 +581,30 @@ axioms and all 39 configurations' field addresses, element scaling,
 pointer differences, large offsets, division by zero and rejection of
 different-block subtraction. The integration gate selected db3e42b
 before these additions. Next complete aggregate initialization.
+
+## 2026-12-14 · Aggregate initialization after the integration snapshot
+
+Layout.lookup recovers declared member types with checked storage sizes.
+The lookup_declared theorem rules out returning projected storage types
+in place of the source members. Target.Initializers.translate handles
+arrays, structs, unions, bitfields and symbolic addresses. translate_size
+proves the exact length in target bytes for every successful result.
+translateFor_sound transfers the deployed memory theorem under its
+writable, zeroed range, successful C initializer execution and translation
+premises. The corresponding all-target C execution theorem remains open.
+
+Explicit builds of LCC.Target.Layout and Initializers passed. The new
+TargetInitializers regression translates nested initializers, then loads a
+bitfield byte and an array element from memory. The byte is 105 on
+big-endian targets and 75 on little-endian targets. The Csyntax program
+reads through the stored pointer and adds both bitfields, returning 42
+on every target. Invalid field names, struct kind and array lengths fail.
+
+All 41 target modules, LCC.Driver.Target, LCCMain, ClightgenMain, LCC, lcc
+and clightgen built in 2,280 jobs. The 26 tests/Target*.lean files passed
+with 112 guards and 202 axiom checks, two closed and 200 using only the
+three standard axioms. tests/target-selection.sh and the unchanged driver
+CLI suite with the local configuration fixture passed. The ordinary
+tools/check-proof-boundary.sh --scan-only passed on its 157 modules. The
+integration snapshot remains db3e42b. Next show that the lowerings preserve
+initial global memory on every target.

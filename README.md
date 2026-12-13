@@ -56,7 +56,10 @@ check. `LCC.Target.Cshmgen` lowers Clight after local simplification, using
 the selected layout and external signatures. `LCC.Target.SimplLocals`
 also accepts Clight before this pass. `LCC.Target.SimplExpr` lowers Csyntax
 through both passes and runs the resulting Cminor. Input types and
-initializers must already match the selected ABI. Full lowering simulations
+initializers must already match the selected ABI. The separate
+`LCC.Target.Initializers.translate` routine builds scalar and aggregate
+initializer data from typed expressions and a checked target layout.
+Successful lists occupy exactly the target type's size. Full lowering simulations
 are established at the deployed target. There, `execute_safe` relates a
 successful interpreter run to source C semantics under the usual safety
 hypothesis, independently of subsequent code generation. Its guarded
@@ -90,10 +93,9 @@ assembly byte-identical to `ccomp` on 101/101 units, at about 3x `ccomp`'s
 compile time on spass; 542 of 542 judged Csmith programs (default profile)
 pass with byte-identical assembly.
 
-This is acceptance for the bounded x86-64 Linux scope: not an all-platform
-replacement (CompCert's ARM, AArch64, RISC-V, PowerPC and x86-32 targets are
-not ported), not a claim that the whole source-to-binary path is verified, and
-not a public-distribution authorization (CompCert's licence applies).
+This acceptance covers the bounded x86-64 Linux scope. Full code generation
+for the other targets and verification of the whole source-to-binary path
+remain open. CompCert's licence applies to any distribution.
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
 `ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters
