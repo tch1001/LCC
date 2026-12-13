@@ -94,3 +94,50 @@
 * `lake build LCC.Driver.CompileFileProof LCC` passes. The 17 declarations in
   `lake env lean tests/PipelineProof.lean` report only the standard three
   axioms or a subset. Next lift to `runPlan` and the planned C units.
+
+## 2026-12-14 — source coverage and ordered execution of the real plan
+
+* Named the existing planning fold step in `Driver.lean` and proved
+  `Driver.compilation_plan_sources` by preserving the projected ordered source
+  list for each source and linker input. It handles duplicates, assembly
+  inputs, headers, and the existing distinct treatment of preprocessed C.
+  For non-interpreter modes there are no early interpreter actions.
+* `LCC.Driver.RunPlanProof` handles the concrete for-loop, environment survey,
+  total timer and finalizers. `runPlan_actions` recovers the ordered
+  `ActionsRun` trace with successive IO worlds, including possible early
+  interpreter returns. The non-interpreter case covers every scheduled
+  action and can only return zero normally. For each C input,
+  `planned_compilation_correct` recovers its resolved artifacts, file read,
+  actual translation, checked core simulation, expansion and emission.
+  The guarantee applies separately to each unit. The semantics of a linked
+  executable remains a distinct obligation.
+* `lake build LCC.Driver.Driver LCC.Driver.RunPlanProof LCC lcc` and all 21
+  receipts in `tests/PipelineProof.lean` pass with standard axioms only.
+  `bash tests/driver-cli.sh` failed first because its hard-coded parent path
+  lacks `compcert.ini` on the worktree. Ran a temporary copy with only
+  `$root/../compcert.ini` changed to `/home/degen2/lcc/compcert.ini` and
+  removed that copy. All checks in the adjusted driver CLI script and the
+  unmodified allocation smoke suite passed.
+* Next prove the executable entrypoint split and bound the claims about
+  host command success by actual process return observations.
+
+## 2026-12-14 — executable entrypoint
+
+* `LCC.Driver.EntryProof` imports the actual executable module. It deliberately
+  stays out of `LCC.lean`, avoiding export of a global `main` to library
+  clients and keeping the executable free of this proof dependency.
+* `runDriver_success` and `main_success` account for early returns, reporting
+  and exception handling. `Pipeline.main_correct` starts with a zero
+  exit of `main argv` in Lean's IO model. Except for the explicit backend
+  self-test it recovers the actual response-file expansion, configuration
+  read and target validation, initial diagnostics setup and option parse.
+  It distinguishes help, version and interpreter exits. Other plans give
+  a single session with the actual read, translation, compilation, core
+  simulation and emission for each requested unit. A link-only or
+  preprocessor-only invocation can request no C translations.
+* `lake build LCC.Driver.EntryProof LCC` and
+  `lake env lean tests/PipelineEntryProof.lean` pass with exactly the
+  standard three axioms on each of the three entrypoint declarations.
+* The target contract is still per-unit pre-expansion Asm under
+  `ExternalCalls`. Host process, filesystem and executable semantics
+  remain separate. Next prove the actual host-tool success observations.

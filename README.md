@@ -148,8 +148,11 @@ word by a kernel-checked linear bound on the size of all parse trees.
 
 **Driver verification** (2026-12-14). The normal, profiled and allocation-traced
 paths now inherit the core simulation for their concrete options and oracles.
-Normal IO returns also agree on the full typed trace and compiler errors. Successful frontend
-runs and assembly emission expose the actual intermediate handoffs.
+Normal IO returns also agree on the full typed trace and compiler errors. Successful
+non-interpreter plans expose the source read, frontend handoffs and assembly
+emission for each requested C translation. The entrypoint theorem
+`LCC.Pipeline.main_correct` is built with `lake build LCC.Driver.EntryProof`
+separately to avoid re-exporting `main`.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
 The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate

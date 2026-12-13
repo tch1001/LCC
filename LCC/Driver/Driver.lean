@@ -721,29 +721,142 @@ def validate (s : State) : Except CmdError State :=
     .error (.invalid "option '-interp-string-limit' is only valid with option '-interp'")
   else .ok s
 
+private abbrev PlanState := List PlanAction × List Artifact × List LinkInput × Nat
+
+/-- The original fold step, named so the scheduling invariant can be stated
+    independently of the command-line parser. -/
+private def scheduleStep (s : State) (acc : PlanState) (event : OrderedInput) :
+    Except CmdError PlanState := do
+  let (actionsSoFar, outputsSoFar, linkInputsSoFar, sourceIndex) := acc
+  match event with
+  | .linker argument =>
+    pure (actionsSoFar, outputsSoFar, linkInputsSoFar ++ [.argument argument], sourceIndex)
+  | .source input =>
+    let (actions, output) ← planInput s input sourceIndex
+    let (newOutputs, newLinkInputs) := match output with
+      | some artifact =>
+        ([artifact], [.artifact artifact])
+      | none => ([], [])
+    pure (actionsSoFar ++ actions, outputsSoFar ++ newOutputs,
+      linkInputsSoFar ++ newLinkInputs, sourceIndex + 1)
+
 /-- Construct the pure phase schedule for a validated command line. -/
 def compilation_plan (s : State) : Except CmdError CompilationPlan := do
   let s ← validate s
   let (phaseActions, outputs, linkInputs, _) ←
-    (planned_order s).foldlM
-      (fun (acc : List PlanAction × List Artifact × List LinkInput × Nat) event => do
-        let (actionsSoFar, outputsSoFar, linkInputsSoFar, sourceIndex) := acc
-        match event with
-        | .linker argument =>
-          pure (actionsSoFar, outputsSoFar, linkInputsSoFar ++ [.argument argument], sourceIndex)
-        | .source input =>
-          let (actions, output) ← planInput s input sourceIndex
-          let (newOutputs, newLinkInputs) := match output with
-            | some artifact =>
-              ([artifact], [.artifact artifact])
-            | none => ([], [])
-          pure (actionsSoFar ++ actions, outputsSoFar ++ newOutputs,
-            linkInputsSoFar ++ newLinkInputs, sourceIndex + 1))
-      ([], [], [], 0)
+    (planned_order s).foldlM (scheduleStep s) ([], [], [], 0)
   let linkActions :=
     if nolink s.common.flags || linkInputs.isEmpty then []
     else [.link (.named (Driveraux.output_filename_default s.common.flags "a.out")) linkInputs]
   pure { actions := phaseActions ++ linkActions, sourceOutputs := outputs }
+
+/-! ## Compiler input coverage for non-interpreter plans -/
+
+/-- The input projected to its source name when a C translation is requested.
+    As in `planPreprocessedC`, explicitly preprocessed units take the C
+    compiler path even when `-E` is present. -/
+private def requestedUnit (s : State) : OrderedInput → Option String
+  | .source ⟨.c, name⟩ => if s.common.flags.option_E then none else some name
+  | .source ⟨.preprocessedC, name⟩ => some name
+  | _ => none
+
+/-- Translation requests in command-line order, retaining duplicates. -/
+def requestedUnits (s : State) : List String :=
+  (planned_order s).filterMap (requestedUnit s)
+
+/-- Project a schedule to its file-compilation calls, omitting tool calls. -/
+def PlanAction.compiledSource : PlanAction → Option String
+  | .compileC name _ _ => some name
+  | _ => none
+
+private def Covers (actions : List PlanAction) (units : List String) : Prop :=
+  (∀ n i, PlanAction.interpret n i ∉ actions) ∧
+  actions.filterMap PlanAction.compiledSource = units
+
+private theorem Covers.append {as bs : List PlanAction} {xs ys : List String}
+    (a : Covers as xs) (b : Covers bs ys) : Covers (as ++ bs) (xs ++ ys) := by
+  refine ⟨?_, by rw [List.filterMap_append, a.2, b.2]⟩
+  intro n i h
+  exact (List.mem_append.mp h).elim (a.1 n i) (b.1 n i)
+
+private theorem input_covered {s : State} (normal : s.common.flags.option_interp = false)
+    (input : InputAction) {index : Nat} {actions : List PlanAction} {out : Option Artifact}
+    (h : planInput s input index = .ok (actions, out)) :
+    Covers actions (requestedUnit s (.source input)).toList := by
+  rcases input with ⟨kind, name⟩
+  cases kind <;> cases he : s.common.flags.option_E <;> cases hs : s.common.flags.option_S <;>
+    simp only [planInput, planC, planPreprocessedC, planAssembly, planPreprocessedAssembly,
+      planHeader, he, hs, normal, Bool.false_eq_true, if_false, if_true, compileObjectPlan] at h <;>
+    cases h <;> simp [Covers, requestedUnit, PlanAction.compiledSource, he]
+
+private theorem step_covered {s : State} (normal : s.common.flags.option_interp = false)
+    {acc acc' : PlanState} {units : List String} (inv : Covers acc.1 units)
+    {event : OrderedInput} (h : scheduleStep s acc event = .ok acc') :
+    Covers acc'.1 (units ++ (requestedUnit s event).toList) := by
+  rcases acc with ⟨actions, outputs, links, index⟩
+  cases event with
+  | linker arg =>
+    cases h
+    simpa only [requestedUnit, Option.toList_none, List.append_nil] using inv
+  | source input =>
+    simp only [scheduleStep] at h
+    cases hi : planInput s input index with
+    | error e => rw [hi] at h; contradiction
+    | ok pair =>
+      rcases pair with ⟨next, out⟩
+      rw [hi] at h
+      have hi' := input_covered normal input hi
+      cases out <;> cases h <;> exact inv.append hi'
+
+private theorem fold_covered {s : State} (normal : s.common.flags.option_interp = false)
+    (events : List OrderedInput) {acc acc' : PlanState} {units : List String}
+    (inv : Covers acc.1 units)
+    (h : events.foldlM (scheduleStep s) acc = .ok acc') :
+    Covers acc'.1 (units ++ events.filterMap (requestedUnit s)) := by
+  induction events generalizing acc units with
+  | nil =>
+    cases h
+    simpa using inv
+  | cons event rest ih =>
+    rw [List.foldlM_cons] at h
+    cases he : scheduleStep s acc event with
+    | error e => rw [he] at h; contradiction
+    | ok next =>
+      rw [he] at h
+      have hc := ih (step_covered normal inv he) h
+      cases hu : requestedUnit s event <;>
+        simpa [List.filterMap_cons, hu, List.append_assoc] using hc
+
+private theorem validated_state {s t : State} (h : validate s = .ok t) : t = s := by
+  unfold validate at h
+  repeat' first | split at h | contradiction
+  exact (Except.ok.inj h).symm
+
+/-- Exact order and multiplicities of all C source requests retained by
+    planning. No interpreted action can cause an early return in this mode. -/
+theorem compilation_plan_sources {s : State} {plan : CompilationPlan}
+    (normal : s.common.flags.option_interp = false) (h : compilation_plan s = .ok plan) :
+    (∀ n i, PlanAction.interpret n i ∉ plan.actions) ∧
+    plan.actions.filterMap PlanAction.compiledSource = requestedUnits s := by
+  unfold compilation_plan at h
+  cases hs : validate s with
+  | error e => rw [hs] at h; contradiction
+  | ok s' =>
+    have eq := validated_state hs
+    subst s'
+    simp only [hs, bind, Except.bind] at h
+    cases hf : (planned_order s).foldlM (scheduleStep s) ([], [], [], 0) with
+    | error e => rw [hf] at h; contradiction
+    | ok acc =>
+      rcases acc with ⟨actions, outputs, links, index⟩
+      have hc := fold_covered normal (planned_order s) (units := []) (by simp [Covers]) hf
+      rw [hf] at h
+      cases h
+      simp only [List.nil_append] at hc
+      change Covers (actions ++ _) (requestedUnits s)
+      rw [← List.append_nil (requestedUnits s)]
+      apply Covers.append hc
+      split <;> simp [Covers, PlanAction.compiledSource]
 
 def parseAndValidate (argv : List String)
     (config : Configuration.Config := Configuration.defaultConfig)
