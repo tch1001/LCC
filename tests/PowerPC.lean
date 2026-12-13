@@ -89,3 +89,24 @@ open Encoding
 #print axioms compileBytes_correct
 
 end LCC.PowerPC.Tests
+
+namespace LCC.PowerPC.Tests
+
+#guard plain.target.machine.sizeof_intreg == 4 && eref.target.machine.sizeof_intreg == 8
+#guard native.target.machine.sizeof_ptr == 4 && native.target.machine.bigendian
+#guard eref.target.machine.wchar_ikind == .IUShort
+#print axioms Config.machine_agreement
+#print axioms Config.float_agreement
+#print axioms loc_arguments_disjoint
+#print axioms loc_arguments_type
+
+end LCC.PowerPC.Tests
+
+#print axioms LCC.PowerPC.Leaf.compileExpr_target
+#print axioms LCC.PowerPC.Leaf.compile_target
+#print axioms LCC.PowerPC.Encoding.compileBytes_target
+#print axioms LCC.PowerPC.Long.compile_target
+#print axioms LCC.PowerPC.Select.compile_target
+#print axioms LCC.PowerPC.Main.compile_execute
+#print axioms LCC.PowerPC.Main.compile_target
+#print axioms LCC.PowerPC.Compiler.compile_execute

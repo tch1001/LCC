@@ -29,7 +29,7 @@ def Agrees (ρ : Bindings) (e : Cminor.env) (rs : Regset) (free : List GPR) : Pr
 def Preserves (rs rs' : Regset) (free : List GPR) : Prop :=
   ∀ r, r ∉ free → rs' r = rs r
 
-private theorem Agrees.after_left {ρ : Bindings} {e : Cminor.env} {rs rs' : Regset}
+theorem Agrees.after_left {ρ : Bindings} {e : Cminor.env} {rs rs' : Regset}
     {d : GPR} {free : List GPR} (h : Agrees ρ e rs (d :: free))
     (hp : Preserves rs rs' (d :: free)) : Agrees ρ e rs' free := by
   intro id r hr

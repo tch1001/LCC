@@ -3,7 +3,7 @@
   elaborator have a fixed host layout. Only the path from the typed Csyntax
   term to PPC bytes is covered by PowerPC.Compiler.compile_correct.
 -/
-import LCC.PowerPC.Compilerproof
+import LCC.PowerPC.MainTargetproof
 import LCC.PowerPC.Longproof
 import LCC.PowerPC.Select
 import LCC.Driver.FrontendHook
@@ -13,7 +13,12 @@ namespace LCC.PowerPC.Tests
 def cFixture (t : Target) (source : String) : Option (List Byte) := do
   let .ok (tr, _) := Driver.FrontendHook.run {} "ppc-main.c" source | none
   letI : SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident tr.c2cState.atoms⟩
-  Compiler.compile t tr.csyntax
+  do
+    let image ← Compiler.compile t tr.csyntax
+    let q ← Compiler.lower tr.csyntax
+    let (n, _) ← Target.Cminor.execute t q 32
+    let rs ← Encoding.runBytes image (fun _ => 0xdeadbeef)
+    if rs 3 = n then some image else none
 
 def result (t : Target) (source : String) : Option Int32 := do
   let bytes ← cFixture t source
