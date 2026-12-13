@@ -2893,3 +2893,10 @@ reader into named functions without changing the flags or pass order.
 Root, executable, three modules, all 13 kernel checks, allocation and timings
 smoke tests pass. Next establish input-read to assembly-emission provenance
 for `compileCFile` in [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 • Post-parity preprocessing, external validation
+
+The new `validate_sound` and `validatedRun_checked` tie actual candidate
+strings to derived spellings and the real frontend result. Both GCC fixture
+modes, mutation tests and the root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
+record coverage. Next prove determinism of derivations.

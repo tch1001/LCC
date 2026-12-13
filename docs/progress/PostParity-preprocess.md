@@ -94,3 +94,26 @@ actual C2C atom after a header defines a declaration's name and initializer.
 It also separates a missing header from an ordinary parser failure.
 No open build failure. Next exercise a host-preprocessor differential and
 validate supplied output without giving it control over frontend text.
+
+## 2026-12-14 • External candidate validation
+
+`LCC.Cparser.Preprocess.validate_sound` requires the actual output candidate
+to have its own lexical derivation, allowing white space, comments and
+restricted GNU line markers. The source derivation, candidate and canonical
+output must agree on every preprocessing token spelling in order. Raw
+candidate text must be unchanged by the physical source phases. The
+validator discards marker metadata, and rejects pragmas and other
+directives. Only canonical output reaches FrontendHook.
+`LCC.Driver.Preprocess.validatedRun_checked` proves that every successful
+validation gives the identical frontend result to direct checked preprocessing.
+There is no assumption that running GCC is correct, or that lexing the
+raw, uncanonicalized candidate would give identical locations.
+
+Changed modules, the frontend test and `lake build LCC` (1903 jobs) passed.
+`lake env lean --run tests/PreprocessGcc.lean` used the driver's
+`Frontend.preprocess_command` for the fixed `tests/preprocess/check.c`
+fixture. Actual GCC output with line markers and with `-P` validated and
+reached C2C. In both modes the validator rejected separate source, header
+and output mutations. The three printed theorems have only the standard
+axioms. No open build failure. Next strengthen the acceptance result by
+proving determinism of the preprocessing derivations.
