@@ -86,3 +86,40 @@ floating operations. They do not prove the behavior of emitted instructions.
 Classical.choice and Quot.sound. Twelve bit-pattern checks cover signaling
 and quiet values, invalid multiply, FMA ordering and precision conversion.
 Next connect the target to C layout and memory operations.
+
+## 2026-12-14 · C machine and storage layout
+
+`LCC.Target.Machine` selects existing Cparser.Machine records using CompCert
+3.17 driver/Frontend.ml's cases. In particular Cygwin uses the x86_64
+machine record, independently of its Win64 calling convention. The
+machine_layout and pointer_kinds theorems prove cross-layer agreement of
+widths, alignments, character bit order and signedness of pointer-related
+integer kinds. built_cutil proves specialization to the real Cutil scalar
+kind helpers and Frontend.abi_macros.
+
+`LCC.Target.Layout` supplies target-specific type and signature projections,
+pointer access mode, chunk alignment and recursive Ctypes size/alignment
+queries. A private storage projection permits reuse of the actual
+Ctypes.build_composite_env without exposing a projected type to value code.
+It substitutes unsigned 32-bit storage for 32-bit pointers and supplies IA32
+natural alignment only where no explicit alignment is present. storage_size
+and storage_align prove that the projection computes the direct target
+equations on all types and environments. Layout t carries the build
+certificate and original definitions, keeping layouts target-indexed.
+
+offset_in_range and unionOffset_in_range bound ordinary fields within a
+named composite's padded size. offset_in_range also proves alignment.
+offset_no_overlap handles distinct fields including bitfields. Theorems
+assume successful field and type lookups, plus declaration membership for
+the named bounds. measure_built proves equality with the real Ctypes
+environment, size and alignment queries for arbitrary definitions and types,
+including propagation of build errors. This models Ctypes layout, without
+claiming the whole C elaborator or ABI lowering is now parametric.
+
+`lake build LCC.Target.Machine`, `lake build LCC.Target.Layout`,
+`lake env lean tests/TargetLayout.lean` and `lake build LCC` (1,895 jobs)
+passed. The inspected theorems use only the three standard axioms or fewer.
+Regressions cover nested structs and unions on all targets, overridden
+alignments, rejection of incomplete or duplicate definitions, signature
+projection and wchar_t macros. Next implement endianness-aware integer and
+opaque pointer memory operations and 32-bit split accesses.

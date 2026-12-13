@@ -2467,3 +2467,11 @@ Proved cross-target agreement up to NaN payloads and exact specialization
 to current LCC operations. The root and TargetFloat regressions pass. Next
 connect target-dependent C layout and access modes. Details in
 [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · C machine and storage layout
+
+Target.Machine and Target.Layout connect the architecture model to Cutil,
+Frontend, AST and Ctypes, including target-indexed aggregate environments.
+Proved exact specialization, field bounds, alignment and non-overlap. Root
+and TargetLayout checks pass. Next port byte and opaque pointer storage.
+See [the target receipt](docs/progress/PostParity-targets.md).

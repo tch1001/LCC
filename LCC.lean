@@ -19,6 +19,8 @@ import LCC.Common.Subtyping
 import LCC.Target.Spec
 import LCC.Target.Selection
 import LCC.Target.Float
+import LCC.Target.Layout
+import LCC.Target.Machine
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.Lib.Integers
