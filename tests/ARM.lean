@@ -1,4 +1,4 @@
-import LCC.ARM.ProgramProof
+import LCC.ARM.CallProof
 
 namespace LCC.ARM.Tests
 
@@ -187,5 +187,29 @@ def spillProgram : Mach.Program :=
 #print axioms globalenv_preserved
 #print axioms symbol_env_preserved
 #print axioms init_mem_preserved
+
+def indirectProgram (directTail : Bool) : Mach.Program :=
+  let caller := {tiny with fn_code :=
+    [.Mop (.Oaddrsymbol (Pos.ofNat 2) 0) [] .R3, .Mcall signature_main (.inl .R3),
+     .Mop (.Oaddimm 5) [.R0] .R0, .Mreturn]}
+  let callee := {tiny with fn_code :=
+    [.Mop (.Oaddrsymbol (Pos.ofNat 3) 0) [] .R4,
+     .Mtailcall signature_main (if directTail then .inr (Pos.ofNat 3) else .inl .R4)]}
+  ⟨[(.xH, .Gfun (.Internal caller)), (Pos.ofNat 2, .Gfun (.Internal callee)),
+    (Pos.ofNat 3, .Gfun (.Internal tiny))], [.xH], .xH⟩
+
+#guard execute v7m (indirectProgram false) = some 47
+#guard execute v6 (indirectProgram true) = some 47
+#guard !save_lr_preserves_R12 v7m 4096
+
+#print axioms prepare_address
+#print axioms match_initial_states
+#print axioms match_final_states
+#print axioms exec_function_internal
+#print axioms exec_Mreturn
+#print axioms exec_return
+#print axioms AtCode.after_call
+#print axioms exec_Mcall
+#print axioms exec_Mtailcall
 
 end LCC.ARM.Tests

@@ -2476,3 +2476,10 @@ results. Next add concrete memory accesses and control flow.
 [PostParity-arm](docs/progress/PostParity-arm.md) gives the concrete byte
 memory, initial globals and PC fetch proofs and translated-program tests.
 Builds and tests pass. Next prove whole-function execution and Mach simulation.
+
+## 2026-12-14 · ARM32 call protocol
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records Mach semantics,
+initial and final state correspondence and proofs of entry, call, tail call,
+return and caller resumption. All builds and tests passed. Next integrate
+arithmetic into the step simulation and compose the cases.
