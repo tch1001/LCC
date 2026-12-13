@@ -3108,3 +3108,13 @@ theorems for the actual renderer. Module builds, root, Lean tests and corpus
 passed with the expected ISO inline rejection and no new axioms.
 Next prove local effects of grouped branches, setcc and table offsets.
 See `docs/progress/PostParity-printer.md`.
+
+## 2026-12-14 — post-parity binary, direct calls
+
+Built Site, Machine, Run, Call, Caller, Constant and root. An arbitrary
+validated call now has file offsets, Rela and destination evidence and an
+E8 execution theorem. A two-function family executes through both returns.
+New PIE and non-PIE fixture passed in both the projected machine and the
+native process. No outstanding build error. The complete execution proof
+remains shape-restricted. Next, expose an opt-in command for real artifact
+checks. [Details](docs/progress/PostParity-binary.md).

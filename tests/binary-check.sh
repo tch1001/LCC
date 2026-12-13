@@ -11,7 +11,7 @@ for model in -pie -no-pie; do
   lake env lean --run tests/BinaryElf.lean "$work/ret.o" "$work/ret"
 done
 
-sources=(tests/c/{01,02,03,07,08,13}_*.c tests/binary/negative.c)
+sources=(tests/c/{01,02,03,07,08,13}_*.c tests/binary/negative.c tests/binary/caller.c)
 for src in "${sources[@]}"; do
   path="$work/${src##*/}"
   "$lcc" -stdlib "$runtime" -E "$src" > "$path.i"
@@ -37,4 +37,7 @@ for model in -pie -no-pie; do
   result=0
   "$work/negative.c$model" || result=$?
   [[ "$result" == 235 ]] # -123456789 modulo 256
+  result=0
+  "$work/caller.c$model" || result=$?
+  [[ "$result" == 43 ]]
 done

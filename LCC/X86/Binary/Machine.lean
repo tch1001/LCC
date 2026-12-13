@@ -64,7 +64,8 @@ def sx8 (x : Nat) : Int := if x < 128 then x else (x : Int) - 256
 
 /-- Fetch from the current memory at every step. The stack-pointer and LEA
     immediates are arbitrary signed bytes. MOV r32 zero-extends. RET reads
-    eight bytes from the current stack and advances RSP. -/
+    eight bytes from the current stack and advances RSP. CALL pushes the
+    next RIP and adds its signed disp32 to that address. -/
 def step (s : State) : Option State :=
   let m := s.mem
   let p := s.rip
@@ -83,6 +84,14 @@ def step (s : State) : Option State :=
       else none
     | _, _ => none
   | 0xb8 => some { s with rip := p+5, rax := unsigned (fetch m (p+1) 4) }
+  | 0x67 =>
+    if m (p+1) = 0x8d ∧ m (p+2) = 0x40 then
+      some { s with rip := p+4, rax := (I32.repr ((s.rax : Int) + sx8 (m (p+3)))).toNat }
+    else none
+  | 0xe8 =>
+    let sp := wrap ((s.rsp : Int) - 8)
+    some { s with rip := wrap ((p : Int) + 5 + signed (fetch m (p+1) 4)),
+                  rsp := sp, mem := store m sp (p+5) }
   | 0xc3 => some { s with rip := unsigned (fetch m s.rsp 8), rsp := wrap (s.rsp + 8) }
   | _ => none
 
