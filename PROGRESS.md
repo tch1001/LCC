@@ -3004,3 +3004,11 @@ It proves the action leaves state and diagnostics unchanged and every store
 observes the same switch outcome. Explicit SwitchNorm and proof builds,
 LCC (1895 jobs), driver regressions and axiom checks passed. Next relate packed
 integer initializers to Memdata and the byte-swap builtins.
+
+## 2026-12-14 — post-parity transforms, packed integer initializer proof
+
+PackedStructsProof connects the real constant initializer rewrite to
+Memdata encodings and Builtins0 byte-swap operations. Explicit PackedStructs
+and proof builds, LCC (1896 jobs) and TransformAggregates passed at the
+standard three axioms. Next fix and prove the split-argument word count
+above the old 1024-byte cap. See `docs/progress/PostParity-transforms.md`.

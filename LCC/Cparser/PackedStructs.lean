@@ -46,7 +46,7 @@ deriving Inhabited
 
 abbrev SwapSet := List (ident × String)
 
-private def isSwapped (set : SwapSet) (id : ident) (fieldName : String) : Bool :=
+def isSwapped (set : SwapSet) (id : ident) (fieldName : String) : Bool :=
   set.any (fun (sid, sname) => sid == id && sname == fieldName)
 
 private def addSwapped (set : SwapSet) (id : ident) (fieldName : String) : SwapSet :=
@@ -294,24 +294,24 @@ private def transfFundef (set : SwapSet) (cfg : Config) (env : Env.t)
 
 /-! ## Constant initializer byte swapping -/
 
-private def signed64 (n : Int) : Int :=
+def signed64 (n : Int) : Int :=
   let modulus : Int := 18446744073709551616
   let half : Int := 9223372036854775808
   let r := n % modulus
   if r >= half then r - modulus else r
 
-private def unsigned64 (n : Int) : Int :=
+def unsigned64 (n : Int) : Int :=
   let r := signed64 n
   if r < 0 then r + 18446744073709551616 else r
 
-private def extractByte (n : Int) (i : Nat) : Int :=
+def extractByte (n : Int) (i : Nat) : Int :=
   (unsigned64 n / (256 ^ i)) % 256
 
-private def byteswapInt (nbytes : Nat) (n : Int) : Int :=
+def byteswapInt (nbytes : Nat) (n : Int) : Int :=
   signed64 ((List.range nbytes).foldl
     (fun acc i => acc * 256 + extractByte n i) 0)
 
-private def transfInitFuel : Nat → SwapSet → location → Env.t → Option typ → init → init
+def transfInitFuel : Nat → SwapSet → location → Env.t → Option typ → init → init
   | 0, _, _, _, _, i => i
   | _fuel + 1, _set, _loc, env, swap, .Init_single e =>
       match swap with
@@ -334,11 +334,11 @@ private def transfInitFuel : Nat → SwapSet → location → Env.t → Option t
       .Init_union id f (transfInitFuel fuel set loc env none i)
   termination_by fuel => fuel
 
-private def transfInit (set : SwapSet) (loc : location) (env : Env.t)
+def transfInit (set : SwapSet) (loc : location) (env : Env.t)
     (swap : Option typ) (i : init) : init :=
   transfInitFuel (init_budget i) set loc env swap i
 
-private def transfDecl (set : SwapSet) (loc : location) (env : Env.t) (d : decl) : decl :=
+def transfDecl (set : SwapSet) (loc : location) (env : Env.t) (d : decl) : decl :=
   match d.init with
   | none => d
   | some i => .mk d.sto d.id d.ty (some (transfInit set loc env none i))
