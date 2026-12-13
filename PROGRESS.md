@@ -2552,3 +2552,11 @@ proof changes. Next collect the full baseline and profiles as detailed in
 The EABI layout now has separation-logic, range and alignment proofs.
 Explicit module, root and PowerPC regression checks pass. Next build a
 checked integer Cminor leaf-function path to PPC. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — post-parity binary, ELF evidence
+
+Built `LCC.X86.Binary.Elf` and the root. Proved ELF64 function lookup, uniqueness,
+file-byte correspondence and RX segment witness characterization. LCC return42
+object and PIE/non-PIE regression tests passed, including malformed-file checks.
+No current build failure. Machine-code and relocation checks remain next.
+See [PostParity-binary](docs/progress/PostParity-binary.md).

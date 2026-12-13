@@ -43,6 +43,11 @@ A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
 is in development for Linux and Apple systems. The driver still supports
 only x86-64 Linux.
 
+An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
+proves symbol and file-byte checks for unstripped AMD64 ELF64 artifacts.
+It runs separately from the ordinary compiler and does not change the
+semantic preservation theorem.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
