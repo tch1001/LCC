@@ -2606,3 +2606,10 @@ Typed layout queries, pointer arithmetic, casts, field accesses and block
 copies now use the selected target in the new Cshmgen helpers. The root
 build and TargetCshmgenAccess regression passed. Next adapt recursive
 expression and statement lowering. See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Clight lowering
+
+Target.Cshmgen lowers all Clight syntax after local simplification and
+executes the resulting Cminor. The deployed simulation reaches Asm.
+The root build and TargetCshmgen passed. Next specialize SimplLocals.
+See [receipt](docs/progress/PostParity-targets.md).
