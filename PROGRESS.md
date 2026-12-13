@@ -2459,3 +2459,11 @@ and admission of only the built-in target. Both executables reject conflicting
 The root and executable builds, Lean checks, target CLI and existing driver CLI
 tests pass. Next instantiate target-dependent machine and memory operations.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Floating-point semantics
+
+Added target-parametric binary32 and binary64 arithmetic and conversions.
+Proved cross-target agreement up to NaN payloads and exact specialization
+to current LCC operations. The root and TargetFloat regressions pass. Next
+connect target-dependent C layout and access modes. Details in
+[the target receipt](docs/progress/PostParity-targets.md).
