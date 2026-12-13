@@ -3,7 +3,7 @@
   the code generator recursively, including variable-length constants.
 -/
 import LCC.AArch64.AsmFrames
-import LCC.AArch64.AsmStack
+import LCC.AArch64.AsmMemory
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
@@ -51,6 +51,10 @@ inductive IntegerCode : Mach.code → Prop where
       IntegerCode (.Mop op args dst :: c)
   | get {ofs ty dst c} (tail : IntegerCode c) : IntegerCode (.Mgetstack ofs ty dst :: c)
   | put {src ofs ty c} (tail : IntegerCode c) : IntegerCode (.Msetstack src ofs ty :: c)
+  | load {chunk addr args dst c} (tail : IntegerCode c) :
+      IntegerCode (.Mload chunk addr args dst :: c)
+  | store {chunk addr args src c} (tail : IntegerCode c) :
+      IntegerCode (.Mstore chunk addr args src :: c)
   | label {lbl c} (tail : IntegerCode c) : IntegerCode (.Mlabel lbl :: c)
   | jump {lbl c} (tail : IntegerCode c) : IntegerCode (.Mgoto lbl :: c)
   | cond (z : ZeroTest) {a lbl c} (tail : IntegerCode c) :
@@ -141,8 +145,8 @@ theorem Resolved.skip {syms : Symbols} {f : Mach.Function} {lbl : Label}
 
 theorem Resolved.access {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {c : Mach.code} {ins : Asm.Addressing → Instruction}
-    {load : Bool} {r : Preg} {ty : Typ} (h : Resolved syms f lbl ac c)
-    (a : Access load r ty ins) (sz : Int) (ofs : Ptrofs) :
+    {load : Bool} {r : Preg} {chunk : MemoryChunk} (h : Resolved syms f lbl ac c)
+    (a : Access load r chunk ins) (sz : Int) (ofs : Ptrofs) :
     Resolved syms f lbl (indexed_memory_access ins sz .XSP ofs ac) c := by
   unfold indexed_memory_access
   dsimp only
@@ -152,6 +156,28 @@ theorem Resolved.access {syms : Symbols} {f : Mach.Function} {lbl : Label}
     obtain ⟨_, run, _⟩ := loadimm64_correct .X16 (POfs.to_int64 ofs)
       (ins (.ADreg .XSP .X16) :: ac) (fun _ => .Vundef)
     exact ⟨good, p, k, tr, (target.skip (a.no_label _ _)).moves run⟩
+
+theorem AddressPlan.labels {rel : Relocation} {ge : Asm.Genv}
+    {ins : Asm.Addressing → Instruction} {k ac : Code} {v : Val} {rs : Regset}
+    {lbl : Label} {target : Code} (plan : AddressPlan rel ge ins k v ac rs)
+    (plain : ∀ a l, ins a ≠ .Plabel l) (h : TargetLabel lbl k target) :
+    TargetLabel lbl ac target := by
+  induction plan with
+  | direct => exact h.skip (plain _ _)
+  | scratch p _ _ ih => exact ih.skip (p _)
+  | moves run _ _ ih => exact ih.moves run
+
+theorem Resolved.memory {syms : Symbols} {f : Mach.Function} {lbl : Label}
+    {ac k : Code} {c : Mach.code} {ins : Asm.Addressing → Instruction}
+    {load : Bool} {r : Preg} {chunk : MemoryChunk}
+    {sz : Int} {addr : AArch64.Addressing} {args : List Mreg}
+    (h : Resolved syms f lbl k c)
+    (tr : transl_addressing syms sz addr args ins k = .ok ac) (a : Access load r chunk ins) :
+    Resolved syms f lbl ac c := by
+  obtain ⟨good, p, body, code, target⟩ := h
+  -- Label placement is independent of register contents and symbol values.
+  have plan := address_plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) (fun _ => .Vundef) tr
+  exact ⟨good, p, body, code, plan.labels a.no_label target⟩
 
 theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {p : Bool} {c c' : Mach.code} (body : IntegerCode c)
@@ -173,6 +199,16 @@ theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     change storeind src .XSP ofs ty k = .ok ac at hi
     obtain ⟨ins, size, rfl, a⟩ := storeind_inv hi
     exact (ih hk find).access a size ofs
+  | @load chunk addr args dst c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change transl_load syms chunk addr args dst k = .ok ac at hi
+    obtain ⟨ins, size, haddr, a⟩ := transl_load_inv hi
+    exact (ih hk find).memory haddr a
+  | @store chunk addr args src c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change transl_store syms chunk addr args src k = .ok ac at hi
+    obtain ⟨ins, size, haddr, a⟩ := transl_store_inv hi
+    exact (ih hk find).memory haddr a
   | @label l c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change Res.ok (.Plabel l :: k) = .ok ac at hi

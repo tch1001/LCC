@@ -2530,3 +2530,10 @@ Extended the forward and backward simulations to stack loads and stores,
 including materialized offsets and more-defined target memory. Explicit
 modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next target general indexed memory instructions. Full simulation remains open.
+
+## 2026-12-14 — post-parity AArch64 general memory simulation
+
+Proved both simulations for Mload/Mstore across all accepted chunks and
+all six addressing modes, including symbols, extension and fallback sequences.
+Explicit modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next extend support for immediate arithmetic and pointer-producing operations.
