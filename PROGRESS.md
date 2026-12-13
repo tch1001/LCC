@@ -2613,3 +2613,10 @@ Target.Cshmgen lowers all Clight syntax after local simplification and
 executes the resulting Cminor. The deployed simulation reaches Asm.
 The root build and TargetCshmgen passed. Next specialize SimplLocals.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Local simplification
+
+Target.SimplLocals executes Clight through the selected lowerings. Its
+guarded compiler agrees with Compiler.transf_clight_program. The root
+build and TargetSimplLocals passed. Next specialize SimplExpr.
+See [receipt](docs/progress/PostParity-targets.md).

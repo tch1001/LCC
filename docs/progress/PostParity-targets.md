@@ -481,3 +481,22 @@ A Clight program writes the size of a local struct and reads through its
 pointer field on all 39 targets, returning 8 or 16. All reject duplicate
 tags and wrong-width malloc. Only x86-64 Linux reaches Asm generation. Next
 adapt SimplLocals, including argument normalization and debug signatures.
+
+## 2026-12-14 · Clight before local simplification
+
+Target.SimplLocals selects cast elision, argument normalization and debug
+signatures using the explicit target. For every target, lifting choices are
+identical to the reference pass. The function layout, external function
+types and symbols are preserved. compileFor_iff relates the guarded
+compiler directly to Compiler.transf_clight_program. The deployed forward
+simulation now starts at Clight.semantics1. The all-target execution
+theorem concerns the resulting Cminor program as before.
+
+Explicit builds of LCC.Target.SimplLocals, SimplLocalsBackend and LCC
+(1,922 jobs) passed. tests/TargetSimplLocals.lean checks twelve proofs
+with only standard axioms. A two-function Clight program passes 511 to
+an unsigned byte parameter and returns 255 on all 39 targets with debug
+both enabled and disabled. It also checks AAPCS64 normalization, debug
+pointer types and the conflicting parameter and temporary rejection.
+Next adapt Csyntax expression simplification including volatile pointer
+chunks and target-dependent constant-condition casts.
