@@ -3321,3 +3321,44 @@ Verified a three-argument Cminor conditional-return shape through isel on
 e5500 and mask selection on PPC32 and PPC64. Six additional cases matched
 LLVM and ran under QEMU. Explicit and root builds and all PowerPC tests
 pass. Next establish stronger ABI invariants. See [PowerPC](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 · Post-parity RISC-V · Assembly and execution
+
+The experimental preprocessed integer C adapter now emits RV32 and RV64
+assembly for single-return arithmetic functions. Clang and LLD assembled and
+linked the outputs. Unicorn matched 8,160 calls against Clang and checked
+preserved registers. The source adapter and printer remain unverified.
+Next prove the link between accepted definitions and the Cminor result
+theorem. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Cminor calls and entry points
+
+The value proof now takes Cminor.EvalFuncall directly. The new entry
+compiler preserves every terminating Cminor big-step result for an accepted
+leaf main, from arbitrary initial register states. This is a source-to-block
+result, independent of assembly encoding. Next extend floating-point
+coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Hard-float leaves
+
+Merged Target.Float from b11a9e0. Added single and double arithmetic,
+sqrt and fused operations for both widths, using target-specific
+Flocq semantics. The source FP expression to scratch-register proof
+and both C and non-C extension execution tests pass. The combined
+differential suite covers 20,320 calls. Next tackle RV32 split-long
+operations. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Split 64-bit arithmetic
+
+The RV32 adapter now handles homogeneous long long leaves using four
+argument pairs and a0/a1 results. Carry, borrow, bit operations, nested
+lowering and result-pair agreement are proved. Differential execution
+passes 23,520 calls. Next extend split multiplication. See
+[the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · RV32 product and Cminor selection
+
+Added a proved two-word product using MULHU and cross products. The
+split path now runs from Cminor.Expr and returns a proved pair value.
+The root and 24,160 differential calls pass. Next extend split shift
+coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).

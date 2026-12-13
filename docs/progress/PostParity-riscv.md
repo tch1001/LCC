@@ -63,3 +63,156 @@ compileLeaf_correct are subsets of propext, Classical.choice and Quot.sound.
 A timeout in cast lowering was resolved by applying the shift lemmas directly.
 No failing command remains. Next generate assembly, assemble for both
 widths, and compare execution against an independent compiler.
+
+## 2026-12-14 · Assembly and register-level differential execution
+
+The opt-in entry point reads preprocessed C. The deployed lcc executable
+is unchanged. For example, after building LCC.RISCV, run
+
+```sh
+lake env lean --run tests/RISCVEmit.lean rv32 input.i > output.s
+clang --target=riscv32-linux-gnu -march=rv32imafd -mabi=ilp32d -c output.s
+lake env lean --run tests/RISCVEmit.lean rv64 input.i > output.s
+clang --target=riscv64-linux-gnu -march=rv64imafd -mabi=lp64d -c output.s
+lake env python3 tests/riscv-leaf.py
+```
+
+IntegerC uses Parse.parse_preprocessed_text and Elab.parse_int. Its restricted
+Cabs adapter handles definitions with a single return, typed integer
+parameters, signed and unsigned arithmetic, comparisons, shifts, common
+conversions, explicit narrow casts and integer constants. Long is 32 bits
+on RV32 and 64 bits on RV64. Long long is currently RV64 only. Unsupported
+definitions fail the whole translation. This is unverified glue. It
+bypasses C2C, SimplExpr and the RTL pipeline. It does not implement the
+language's full constraints, diagnostics or preprocessor.
+
+TargetPrinter selects width-specific instructions, expands comparisons
+and width changes, and delegates large 64-bit constants to assembler li.
+rv32_no_long proves that successful rendering of an instruction on RV32
+requires its width tag to be word. There is no text-to-binary theorem.
+
+The two changed modules, the aggregator, LCC (1,903 jobs) and
+tests/RISCV.lean passed. The new width rejection proof uses propext and
+Quot.sound. The differential script invokes the system Clang and LLD
+because Lake's bundled Clang lacks RISC-V. It checks little-endian ELF
+width and double ABI flags, runs both integer leaf implementations in
+Unicorn, checks sp, gp, tp, all integer callee saves and return, and
+compares the full result register against Clang -O2 -fwrapv.
+
+| Target | Definitions | Compared calls | Mixed valid/invalid unit |
+|---|---:|---:|---|
+| RV32 ILP32D | 96 | 3,840 | rejected without assembly |
+| RV64 LP64D | 108 | 4,320 | rejected without assembly |
+
+The reference CompCert checkout is configured for x86-64. No RISC-V ccomp
+parity claim follows. The bundled Clang failure and a namespace ambiguity
+in the tests were resolved. Next strengthen the proof boundary for
+accepted definitions and inspect target-specific floating-point support.
+
+## 2026-12-14 · Terminating Cminor calls and entry points
+
+CallProof.lean removes the separate expression-evaluation premise when a
+terminating call is available. compileLeaf_call shows that Cminor.EvalFuncall
+for a compiled leaf produces an empty trace, the value returned in a0, and
+preservation of a1 through a7 for ABI-related incoming arguments.
+emitLeaf_call recovers the corresponding instruction list for a successful
+printer invocation. It does not give text semantics.
+
+compileEntry looks up the main function and insists on signature_main.
+compileEntry_terminates proves that, for every terminating Cminor big-step
+program accepted by that function, execution of the entry block from
+arbitrary register contents returns the source integer and the source
+trace is empty. Source memory and environments are those of the existing
+Cminor theorem. The compiler accepts no instructions that consume pointer
+or memory values. No target memory model or general simulation follows.
+
+The explicit LCC.RISCV.CallProof, LCC.RISCV and LCC builds (1,904 jobs)
+passed. tests/RISCV.lean passed including both entry widths, lookup rejection
+and the three new proofs at propext, Classical.choice and Quot.sound.
+No failing command remains. Next use the shared Target.Float policies and
+cover RISC-V hard-float arithmetic without importing the x86 NaN convention.
+
+## 2026-12-14 · Hard-float arithmetic and compressed encodings
+
+Merged the shared target selection and floating policies through b11a9e0.
+The FP leaf compiler accepts homogeneous single or double argument and
+result types. Its arithmetic operators are add, subtract, multiply,
+divide, negation, absolute value, sqrt and single-rounding fused variants.
+The input adapter accepts the corresponding direct builtins including
+CompCert's double fmadd, fmsub, fnmadd and fnmsub. No implicit fusion.
+There are no literals, mixed precision or mixed integer/FP arguments
+on this path.
+
+FP.compile_correct proves evaluation of an arbitrary accepted FP.Expr
+tree from any scratch state for each width and precision using the shared
+target-parametric Flocq arithmetic. FP.registers checks the mapping to
+caller-save argument and scratch registers. FP.canonicalPolicy confirms
+the RISC-V canonical NaN and conversion conventions. The proof ends at
+the result in scratch f0 before the printed fmv.d to fa0. It is separate
+from the Cminor integer proof. The adapter, assembly text, rounding mode
+setup and machine encoding remain outside it.
+
+The explicit builds of LCC.RISCV.Archi, FloatLeaf, FloatLeafProof,
+IntegerC, CSubset, LCC.RISCV and LCC passed (1,910 jobs). The Target
+integration build included LCCMain and ClightgenMain. tests/RISCV.lean
+checks canonical invalid-operation NaNs, sign manipulation with a payload,
+both precisions and the new proof dependencies. They are subsets of
+propext, Classical.choice and Quot.sound.
+
+The combined tests/riscv-leaf.py now cross-assembles and runs each corpus
+with and without extension C. It checks ELF RVC and double ABI flags. Each
+configuration matches Clang on all calls including edge bit patterns. The
+reference uses -ffp-contract=off, -fno-math-errno and equivalent Clang fma
+forms for the four CompCert builtin names. This tests the FP result bits
+for the format, without testing flags or NaN boxing of the upper 32 bits.
+
+| ISA | Integer definitions | FP definitions | Matching calls |
+|---|---:|---:|---:|
+| RV32IMAFD | 96 | 25 | 4,840 |
+| RV32IMAFDC | 96 | 25 | 4,840 |
+| RV64IMAFD | 108 | 25 | 5,320 |
+| RV64IMAFDC | 108 | 25 | 5,320 |
+
+No failing command remains. Next address RV32 split-long arithmetic.
+
+## 2026-12-14 · Split 64-bit arithmetic on RV32
+
+SplitLong compiles a separate RV32 expression subset to the same integer
+Code as the native-width path. Its paired addition, subtraction and negation
+follow riscV/Asmexpand.ml, with x29 for carry to preserve the return address.
+It also supports bitwise complement, AND, OR, XOR, LL/ULL literals, and
+up to four long long argument pairs. The adapter requires 64-bit operands
+and an atomic right-hand operand. Unsupported layouts and operators fail.
+
+SplitLong.abi relates argument pairs to loc_arguments. The carry and borrow
+proofs connect SLTU to I32.add_carry and I32.sub_borrow. The generated
+instructions and the result in x10/x11 are proved against I64 arithmetic
+by SplitLong.compile_correct for arbitrary inputs occupying the argument
+pairs. The expression semantics and proof are separate from Cminor call
+preservation. Emission still uses the width-gated integer printer.
+
+The explicit SplitLong, SplitLongProof, CSubset, LCC.RISCV and LCC builds
+passed (1,912 jobs). The Lean tests pass and the printed proof dependencies
+use at most propext, Classical.choice and Quot.sound. The differential suite
+now includes 20 long long functions for each configuration and compares the
+assembled pair on RV32. All 5,640 calls per RV32 configuration and 6,120 per
+RV64 configuration pass (23,520 total). No failure remains. Next implement
+and verify split multiplication using RV32 MULHU.
+
+## 2026-12-14 · RV32 product and Cminor selection
+
+The product decomposition proof combines I64.mul'_mulhu with a modular
+arithmetic proof of both cross terms. Lowering uses three low-word
+products and one MULHU. The printer rejects the 32-bit high-product
+instruction in RV64 mode. The RV32 long long adapter now produces Cminor
+expressions. SplitLong.compileCminor_correct proves the value in the
+a0/a1 pair against Cminor.EvalExpr, assuming concrete integer inputs
+in ABI-related locations and successful expression selection. The Cabs
+adapter is unverified. This proof covers expressions, not call transitions.
+
+The explicit Asm, TargetPrinter, Product, SplitLong, SplitLongProof,
+SplitSelection, CSubset, LCC.RISCV and root builds passed (1,914 jobs).
+tests/RISCV.lean passed with standard axioms only. The execution suite
+matches Clang on all 5,800 RV32 and 6,280 RV64 calls per encoding
+configuration, including mixed products and sums. Total 24,160 calls.
+No current failure. Next add immediate shifts across word boundaries.

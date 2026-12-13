@@ -1,5 +1,5 @@
 import LCC.RISCV
-open LCC LCC.RISCV
+namespace LCC.RISCV
 
 #guard all_mregs.length == 58
 #guard register_by_name "X31" == none
@@ -30,7 +30,7 @@ private def locations (m : Model) (xs : List Xtype) (va : Option Int := none) :=
 #guard make_env .rv32 ⟨3, 2, 4, [.int 3, .fp 8]⟩ == ⟨48, 12, 16, 32, 20, 40, [.int 3, .fp 8]⟩
 #guard make_env .rv64 ⟨3, 2, 4, [.int 3, .fp 8]⟩ == ⟨64, 16, 24, 48, 32, 56, [.int 3, .fp 8]⟩
 
-#print axioms loc_arguments_acceptable
+#print axioms LCC.RISCV.loc_arguments_acceptable
 #print axioms frame_env_ranges
 #print axioms frame_env_aligned
 #print axioms MReg.index_inj
@@ -59,3 +59,53 @@ private def wideLeaf : Cminor.Function :=
 #print axioms selectBinary_correct
 #print axioms translExpr_correct
 #print axioms compileLeaf_correct
+
+#guard emitInstruction .rv32 ⟨.tmp 0, .li64 1⟩ == none
+#guard emitInstruction .rv32 ⟨.tmp 0, .alu .w .add (.tmp 1)⟩ == some "\tadd\tx5, x5, x6\n"
+#guard emitInstruction .rv64 ⟨.tmp 0, .alu .w .add (.tmp 1)⟩ == some "\taddw\tx5, x5, x6\n"
+#guard emitBlock .rv32 "bad\nlabel" [] == none
+#guard IntegerC.parseType .rv32 [.SpecType .Tlong] == some ⟨.w, false⟩
+#guard IntegerC.parseType .rv64 [.SpecType .Tlong] == some ⟨.l, false⟩
+#guard IntegerC.parseType .rv32 [.SpecType .Tlong, .SpecType .Tlong] == none
+
+#print axioms rv32_no_long
+
+private def entryFunction : Cminor.Function :=
+  ⟨signature_main, [], [], 0, .Sseq .Sskip (.Sreturn (some (.Econst (.Ointconst 42))))⟩
+private def testProgram : Cminor.program :=
+  ⟨[(.xH, .Gfun (.Internal entryFunction))], [.xH], .xH⟩
+#guard (compileEntry .rv32 testProgram).map
+    (fun c => run c (fun _ => .undef) (.arg 0)) == some (.word 42)
+#guard (compileEntry .rv64 testProgram).map
+    (fun c => run c (fun _ => .long 99) (.arg 0)) == some (.word 42)
+#guard compileEntry .rv32 { testProgram with prog_main := .xO .xH } == none
+
+#print axioms compileLeaf_call
+#print axioms emitLeaf_call
+#print axioms compileEntry_terminates
+
+#guard FP.emit .double "mulsum" (.fused .madd (.arg 0) (.arg 1) (.arg 2)) |>.isSome
+#guard FP.emit .single "diff" (.binary .sub (.arg 0) (.arg 1)) |>.isSome
+#guard Float32'.to_bits (FP.Bin.eval .rv32 .single .div Float32'.zero Float32'.zero)
+  == 0x7fc00000
+#guard Float.to_bits (FP.Bin.eval .rv64 .double .div Float.zero Float.zero)
+  == 0x7ff8000000000000
+#guard Float.to_bits (FP.Un.eval .rv64 .double .neg (Float.of_bits 0x7ff8000000000123))
+  == 0xfff8000000000123
+
+#print axioms FP.canonicalPolicy
+#print axioms FP.compile_correct
+
+
+#guard SplitLong.literal "0x123456789abcdef0ULL" == some 0x123456789abcdef0
+#guard SplitLong.literal "18446744073709551615LL" == none
+#guard SplitLong.literal "99" == none
+#print axioms SplitLong.abi
+#guard emitInstruction .rv64 ⟨.tmp 0, .mulhu32 (.tmp 1)⟩ == none
+#guard emitInstruction .rv32 ⟨.tmp 0, .mulhu32 (.tmp 1)⟩ == some "\tmulhu\tx5, x5, x6\n"
+#print axioms SplitLong.decompose_mul
+#print axioms SplitLong.operation_correct
+#print axioms SplitLong.compile_correct
+#print axioms SplitLong.compileCminor_correct
+
+end LCC.RISCV

@@ -74,8 +74,8 @@ namespace Archi
 
 /-- Arithmetic, including conversions, uses positive canonical quiet NaNs.
     Sign manipulation instructions are a separate case. -/
-def default_nan_64 : Bool × Pos := (false, Pos.ofNat2 (2 ^ 51))
-def default_nan_32 : Bool × Pos := (false, Pos.ofNat2 (2 ^ 22))
+def default_nan_64 : Bool × Pos := (false, Pos.iterXO 51 .xH)
+def default_nan_32 : Bool × Pos := (false, Pos.iterXO 22 .xH)
 def choose_nan_64 (_ : List (Bool × Pos)) := default_nan_64
 def choose_nan_32 (_ : List (Bool × Pos)) := default_nan_32
 theorem choose_nan_64_idem (n : Bool × Pos) : choose_nan_64 [n, n] = choose_nan_64 [n] := rfl
