@@ -28,6 +28,25 @@ def popReturn (rs : regset) (m : Mem) : Outcome :=
   | some ra => .Next (Pregmap.set .PC ra
       (Pregmap.set (.IR .RSP) (Val.addl sp (.Vlong (I64.repr 8))) rs)) m
 
+/-- BSWAP reverses the byte lanes of its operand. The 16-bit form uses
+    ROLW by eight, which leaves the upper half of the integer unchanged. -/
+def swap16 : Val → Val
+  | .Vint x => .Vint (I32.or (I32.and x (I32.repr 0xffff0000))
+      (I32.repr (int_of_bytes (bytes_of_int 2 (I32.unsigned x)).reverse)))
+  | _ => .Vundef
+
+def swap32 : Val → Val
+  | .Vint x => .Vint (I32.repr (int_of_bytes (bytes_of_int 4 (I32.unsigned x)).reverse))
+  | _ => .Vundef
+
+def swap64 : Val → Val
+  | .Vlong x => .Vlong (I64.repr (int_of_bytes (bytes_of_int 8 (I64.unsigned x)).reverse))
+  | _ => .Vundef
+
+def sqrt64 : Val → Val
+  | .Vfloat x => .Vfloat (Float.sqrt x)
+  | _ => .Vundef
+
 /-- Small steps for expanded code. Source frame instructions and uninterpreted
     builtins cannot run. CFI and labels occupy an instruction index but have
     no data effects. Other expansion-only opcodes default to Asm's Stuck. -/
@@ -39,6 +58,14 @@ def exec (ge : genv) (f : Asm.Function) (i : Instruction) (rs : regset)
   | .Pcall_r r _ => pushReturn (rs (.IR r)) rs m
   | .Pret => popReturn rs m
   | .Pcfi_adjust _ | .Pnop => .Next (nextinstr rs) m
+  | .Pbswap16 r =>
+    .Next (nextinstr_nf (Pregmap.set (.IR r) (swap16 (rs (.IR r))) rs)) m
+  | .Pbswap32 r =>
+    .Next (nextinstr (Pregmap.set (.IR r) (swap32 (rs (.IR r))) rs)) m
+  | .Pbswap64 r =>
+    .Next (nextinstr (Pregmap.set (.IR r) (swap64 (rs (.IR r))) rs)) m
+  | .Psqrtsd dst src =>
+    .Next (nextinstr (Pregmap.set (.FR dst) (sqrt64 (rs (.FR src))) rs)) m
   | .Psubq_ri rd n =>
     .Next (nextinstr_nf (Pregmap.set (.IR rd)
       (Val.subl (rs (.IR rd)) (.Vlong n)) rs)) m

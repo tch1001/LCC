@@ -5,6 +5,7 @@
   and external interactions. No bound is imposed on the semantics themselves.
 -/
 import LCC.X86.AsmexpandProof.Machine
+import LCC.X86.AsmexpandProof.Builtins
 import LCC.X86.AsmexpandProof.Relocation
 import LCC.X86.AsmexpandProof.Simulation
 
@@ -54,7 +55,7 @@ def run (next : Asm.State → Option Asm.State) (finish : Asm.State → Option I
       | none => none
 
 def sourceRun (p : Asm.program) :=
-  run (tick exec_instr (Genv.globalenv p)) result
+  run (tick sourceExec (Genv.globalenv p)) result
 
 def targetRun (tp : Asm.program) :=
   run (tick exec (Genv.globalenv tp)) exitResult
@@ -83,12 +84,12 @@ theorem sourceRun_sound [ExternalCalls] {p : Asm.program} {fuel : Nat}
       exact ⟨s, .refl _, result_sound hr⟩
     | none =>
       rw [hr] at h
-      cases ht : tick exec_instr (Genv.globalenv p) s with
+      cases ht : tick sourceExec (Genv.globalenv p) s with
       | none => simp [ht] at h
       | some s' =>
         simp only [ht] at h
         obtain ⟨sf, hs, hf⟩ := ih h
-        exact ⟨sf, .step (sourceTick_sound ht) hs rfl, hf⟩
+        exact ⟨sf, .step (sourceStep_sound ht) hs rfl, hf⟩
 
 private theorem exit_stops {ge : genv} {s : Asm.State} {r : Int32}
     (h : exitResult s = some r) : tick exec ge s = none := by

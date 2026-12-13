@@ -2478,3 +2478,12 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
 - Four explicit module builds, root build, regressions and 18 axiom reports
   passed. Remaining work includes arbitrary bodies, builtins, variadic
   prologues, I/O and divergence. Next extend support for pure builtins.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 4
+- Enabled known, pure, register-argument builtins in the validator. Proved
+  byte-swap and square-root emitter equations and local simulations.
+  The 16-bit rotate requires a zero-extended argument for equivalence.
+- All seven modules and root built, and the expanded regressions and 23
+  axiom reports passed. See `docs/progress/PostParity-expand.md`.
+- Open: external effects, runtime calls, arbitrary bodies and divergence.
+  Next address memory operations and alignment.

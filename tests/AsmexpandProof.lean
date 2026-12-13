@@ -76,6 +76,33 @@ def branchCode : Asm.code :=
   | .ok f => f.fn_code == translate branchCode
   | .error _ => false
 
+def known (body : Asm.code) : Asm.program :=
+  ⟨[(Pos.xH, .Gfun (framed body))], [Pos.xH], Pos.xH⟩
+
+def resultIs (body : Asm.code) (n : Int32) : Bool :=
+  let p := known body
+  match Asmexpand.expand_program {} p with
+  | .ok tp => check 20 p tp && (start tp >>= targetRun tp 20) == some n
+  | .error _ => false
+
+#guard resultIs [.Pmovl_ri .RAX 0x1234, Swap.word.pseudo .RAX .RAX] 0x3412
+#guard resultIs [.Pmovl_ri .RCX 0x12345678, Swap.dword.pseudo .RCX .RAX] 0x78563412
+#guard resultIs [.Pmovl_ri .RAX 0x12345678, Swap.dwordAlias.pseudo .RAX .RAX] 0x78563412
+#guard resultIs [.Pmovq_ri .RDX 0x1234567812345678, Swap.qword.pseudo .RDX .RAX,
+  .Pmovls_rr .RAX] 0x78563412
+#guard resultIs [.Pmovsd_fi .XMM1 (Float.of_int 144),
+  SquareRoot.pseudo false .XMM1 .XMM0, .Pcvttsd2si_rf .RAX .XMM0] 12
+-- ROLW leaves high bits unchanged. The source operation discards them.
+#guard !(validates (known [.Pmovl_ri .RAX 0xabcd1234, Swap.word.pseudo .RAX .RAX]))
+-- Reject a familiar name with the wrong signature even if it would expand.
+#guard !(validates (known [.Pmovl_ri .RAX 0x1234,
+  .Pbuiltin (.EF_builtin "__builtin_bswap" signature_main) [.BA (.IR .RAX)] (.BR (.IR .RAX))]))
+
+#print axioms sourceStep_sound
+#print axioms Swap.emitted
+#print axioms Swap.simulation
+#print axioms SquareRoot.emitted
+#print axioms SquareRoot.simulation
 #print axioms constant_main_target
 #print axioms constant_main_correct
 #print axioms expand_function_exact
