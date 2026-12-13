@@ -4307,3 +4307,10 @@ Oaddimm and Oaddlimm. Checked all immediate patterns and both relocation
 paths. Explicit modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next extend
 the simulation past single-function entry programs.
+
+## 2026-12-14 · Post-parity RISC-V · Full-width RV64 constants
+
+The RV64 fallback now emits and proves explicit LUI, ADDI and SLLI
+sequences. Builds, Lean checks, 29,444 differential comparisons and
+eight rejections passed. Next validate instruction fields and bytes.
+[Details](docs/progress/PostParity-riscv.md).

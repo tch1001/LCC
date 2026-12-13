@@ -1,11 +1,12 @@
 /-
   LCC — GNU assembly for the integer leaf subset.
   Word instructions follow riscV/TargetPrinter.ml, comparison and cast
-  expansions follow riscV/Asmexpand.ml. Large constants use the assembler's
-  li pseudo-instruction rather than placing constants in a data section.
+  expansions follow riscV/Asmexpand.ml. Full-width RV64 constants use
+  the checked LUI, ADDI and SLLI expansion in LargeConstant.
 -/
 import LCC.RISCV.Leaf
 import LCC.RISCV.Expand
+import LCC.RISCV.LargeConstant
 
 namespace LCC.RISCV
 
@@ -44,7 +45,7 @@ def emitInstruction (t : Model) (i : Instruction) : Option String := do
   | .lui _ hi => op2 "lui" (toString hi.toNat)
   | .addi _ lo => op3 ("addi" ++ suffix) dst (toString lo.toInt)
   | .mulhu32 r => op3 "mulhu" dst r.asmName
-  | .li64 n => op2 "li" (toString n.toInt)
+  | .li64 n => String.join ((LargeConstant.expand n).map (LargeConstant.emit dst))
   | .alu _ op r =>
     op3 (op.mnemonic ++ if op.widthSensitive then suffix else "") dst r.asmName
   | .test _ op r swap =>

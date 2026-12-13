@@ -193,4 +193,10 @@ private def mainSource := "int main(void) { return (int)((0xffffffffUL + 1UL) >>
 #guard (CheckedMain.compile .rv32 "main.i" "int main(int x) {return x;}").isNone
 #print axioms CheckedMain.compile_correct
 
+#print axioms LargeConstant.expand_correct
+#guard (LargeConstant.expand 0xffffffffffffffff).foldl LargeConstant.step 0x1234 ==
+  0xffffffffffffffff
+#guard ((emitInstruction .rv64 ⟨.tmp 0, .li64 0x123456789abcdef0⟩).map
+    (fun text => !text.contains "\tli\t" && text.contains "\tslli\t")) == some true
+
 end LCC.RISCV

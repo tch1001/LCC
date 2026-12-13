@@ -448,3 +448,25 @@ calls plus four main calls matched Clang, and each configuration
 rejected a pointer dereference and a stuck main without partial output.
 No current failing command. The next integer emission step is explicit
 lowering of full-width RV64 constants, presently handled by assembler li.
+
+## 2026-12-14 · RV64 large constants
+
+The li64 pseudo-operation now expands to LUI, ADDI and SLLI instructions.
+The emitter and machine evaluator consume the same sequence.
+LargeConstant.expand_correct proves that the sequence reconstructs every
+64-bit constant from any initial destination bits. The highest prefix
+fits a positive LUI and all following immediates are signed 12-bit fields.
+The instruction count is fixed for this fallback. The earlier reliance
+on assembler li and the potential for a separate scratch register are gone.
+
+Explicit Asm, LargeConstant, TargetPrinter, Machine, LCC.RISCV and LCC
+builds passed (1,941 jobs). A slow proof attempt was replaced with direct
+reconstruction of the four digits. The new proof builds in under one
+second locally and uses at most propext, Classical.choice and Quot.sound.
+The Lean tests and linked comparisons passed including a check that the
+generated assembly has no li pseudo-op. Each RV32 configuration matched
+7,000 regular calls and one checked entry, and each RV64 configuration
+matched 7,720 regular calls and one checked entry. All 29,444 comparisons
+and eight rejections passed. No failing command. Next validate machine
+instruction fields and bytes for the register-only entry path. Memory,
+control flow, full RTL/Mach and the production driver remain open.
