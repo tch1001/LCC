@@ -2552,3 +2552,12 @@ the environment relation. Built Elab, ElabPrimaryProof, ElabComplete and
 root. Two example derivations and four axiom checks passed.
 Next, direct recursive arithmetic proofs.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Recursive arithmetic
+
+Directly proved the real elaborator's result for the entire signed-int
+expression judgment under lexical scope and a source-derived fuel bound.
+Built Elab, ElabArithmeticProof, ElabComplete and root. All nine lane
+test files passed with 53 standard axiom checks. Direct whole-file
+correctness remains open. Next, expression statements and control flow.
+[Lane note](docs/progress/PostParity-elab.md).
