@@ -2442,3 +2442,13 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — post-parity AArch64 conventions
+
+Added a separately importable AArch64 target, operator syntax and typing,
+register tables and both argument layouts. Kernel proofs cover argument
+acceptability, non-overlap, typing and count. Explicit module builds,
+`lake build LCC.AArch64 LCC` and `lake env lean tests/AArch64.lean` passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md) for the Apple
+small-integer caveat. Next add operator evaluation with target NaN rules.
+Code generation and driver integration remain open.
