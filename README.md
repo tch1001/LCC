@@ -69,8 +69,9 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
 The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
-cover Cleanup, a signed-integer translation validator, structured switch
-normalization, packed integer initialization and split-argument loads.
+cover Cleanup, a signed-integer translation validator, declaration hoisting,
+local name allocation, structured switch normalization, packed integer
+initialization and split-argument loads.
 The full source-language boundary remains open.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated

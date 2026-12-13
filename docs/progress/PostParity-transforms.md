@@ -194,3 +194,21 @@ Rename, RenameProof and LCC (1899 jobs) built. TransformRename passes cases
 with source shadowing, suffix clashes, an empty name and duplicate reservations.
 All four proof checks depend on only the standard three axioms. Next prove
 scalar initialization and hoisting at processDecl.
+
+## 2026-12-14 — direct scalar declaration hoisting
+
+`UnblockProof` proves the shared evaluator respects store equivalence,
+including assignments, declarations, switch arms, and arbitrary block
+continuations. The store relation compares every lookup including absent
+versus uninitialized slots. `processDecl_int` characterizes the production
+hoisting action, emitted assignment, declaration and scope event for a typed
+integer expression. `processDecl_preserves` proves preservation before every
+continuation. It assumes entry of the slot immediately before the assignment.
+Moving many slots across preceding statements and the handling of arbitrary
+compound literals are not established by this direct theorem. The symbolic
+pass validator separately covers accepted programs end to end.
+
+Unblock, UnblockProof and LCC (1900 jobs) built. TransformUnblock checks an
+initializer referring to a prior binding, a block continuation, uninitialized
+reads, a duplicate binding and the debug event. All printed proofs use at
+most the standard three axioms. Next confirm every regression on final modules.

@@ -250,6 +250,7 @@ import LCC.Cparser.Checks
 import LCC.Cparser.Cflow
 import LCC.Cparser.Transform
 import LCC.Cparser.Unblock
+import LCC.Cparser.UnblockProof
 import LCC.Cparser.SwitchNorm
 import LCC.Cparser.SwitchNormProof
 import LCC.Cparser.PackedStructs

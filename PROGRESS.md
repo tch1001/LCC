@@ -2527,3 +2527,11 @@ collision-free renamed locals, and preservation of typed integer-expression
 evaluation in every store under a stamp-preserving initial environment.
 Explicit builds, root build (1899 jobs), TransformRename and axiom checks
 passed. Next prove scalar declaration hoisting at processDecl.
+
+## 2026-12-14 — post-parity transforms, scalar declaration hoisting
+
+`Unblock.processDecl_preserves` proves initialized scalar hoisting preserves
+the result for every store and continuation, modulo lookup equality for
+normal stores. The direct pass proof also specifies the debug event.
+Unblock, UnblockProof and LCC built (1900 jobs). TransformUnblock passed
+including axiom checks. Next confirm all regressions against final modules.
