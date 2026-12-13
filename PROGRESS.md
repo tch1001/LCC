@@ -3445,3 +3445,11 @@ ELF helper bytes. Details in [the helpers log](docs/progress/PostParity-helpers.
   MergeComplete, LexerProof, root LCC (1,904 jobs), axiom checks and
   regression tests pass. Next verify character payload encoding against the
   canonical Lean encoder.
+
+## 2026-12-14 — Post-parity parser, malformed words
+
+Kernel-checked a no-timeout theorem for the real LR machine on all token
+lists under automatic fuel. The wrapper exposes a genuine LR failure
+when the token stage succeeds but parsing fails. Explicit modules, root
+(1,898 jobs), regression tests and axiom checks passed. Next, verify the
+diagnostic replay index. See [the parser record](docs/progress/PostParity-parser.md).
