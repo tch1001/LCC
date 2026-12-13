@@ -2929,3 +2929,13 @@ Next connect the byte machine, renderer readback and file IO. See
 - Four explicit module builds, root build, regressions and 18 axiom reports
   passed. Remaining work includes arbitrary bodies, builtins, variadic
   prologues, I/O and divergence. Next extend support for pure builtins.
+
+## 2026-12-14 — post-parity binary, byte-executed constant main
+
+The new optional `Binary.compileConstant_sound` result consumes real compilation
+and file validation. It proves six projected x86 instructions return the
+checked 32-bit constant with explicit stack and file-backed memory. Built
+Leaf, Machine, Run, Constant and root. All PIE/non-PIE tests passed, including
+a signed immediate and checks for matching corruption in both files.
+Execution is restricted to the constant-return frame. Next, derive general
+mapped call-site evidence. [Details](docs/progress/PostParity-binary.md).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run at the repository root after building lcc and LCC.X86.Binary.Pipeline.
+# Run at the repository root after building lcc and LCC.X86.Binary.Constant.
 set -euo pipefail
 lcc=${LCC:-.lake/build/bin/lcc}
 runtime=${RUNTIME:-../runtime}
@@ -11,7 +11,7 @@ for model in -pie -no-pie; do
   lake env lean --run tests/BinaryElf.lean "$work/ret.o" "$work/ret"
 done
 
-sources=(tests/c/{01,02,03,07,08,13}_*.c)
+sources=(tests/c/{01,02,03,07,08,13}_*.c tests/binary/negative.c)
 for src in "${sources[@]}"; do
   path="$work/${src##*/}"
   "$lcc" -stdlib "$runtime" -E "$src" > "$path.i"
@@ -31,4 +31,10 @@ for case in 01:42 02:30 03:83 07:82 08:85; do
       exit 1
     fi
   done
+done
+
+for model in -pie -no-pie; do
+  result=0
+  "$work/negative.c$model" || result=$?
+  [[ "$result" == 235 ]] # -123456789 modulo 256
 done

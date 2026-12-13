@@ -83,3 +83,45 @@ debug or unwind metadata, all segment aliases, dynamic relocations, CRT,
 runtime code, libc, the loader, OS or processor. The general result is
 structural. Next, derive execution for the constant-return leaf subset from
 the checked bytes using explicit entry and memory conditions.
+
+## 2026-12-14 — execution of the LCC constant-return frame
+
+The new modules `Leaf`, `Machine`, `Run` and `Constant` move beyond byte
+correspondence for a single useful family. All results are parametric in the
+32-bit constant. `constantMain_exact` inverts the encoding relation. The
+accepted function has exactly 23 bytes in both files and no overlapping
+Rela rows. The separate executable `Machine.step` decodes bytes afresh
+from flat memory. It projects RIP, RSP, RAX and memory, including the
+eight-byte stack write, zero-extending MOVL and reading the return address
+from the stack. The supported instructions do not depend on flags.
+
+`Machine.validated_return` uses checker success and the usual global
+environment lookup and code-shape premises. It proves a six-step return for
+every memory satisfying `Machine.Entry`. This requires the actual function
+bytes at the stated load bias, a valid eight-byte return slot, address
+bounds, and a stack slot disjoint from code. The final state has the supplied
+return address, RSP advanced by eight, the zero-extended result and exactly
+the specified scratch write. `Machine.image_entry` constructs such a memory
+from the linked file and return address under the layout bounds.
+
+`compileConstant_sound` connects the successful optional `compileConstant`
+gate on Csyntax and arbitrary actual files to the same program rendered by
+the real backend, `Valid`, and an executable projected return on that
+file-backed memory. The result value is computed by the gate. No premise
+identifies an expected exit code or assumes the linker is correct.
+
+Explicit module builds and the root (1,899 jobs) passed. The full
+`tests/binary-check.sh` passed again in PIE and non-PIE modes. The new
+negative constant fixture returned register value 4171510507 (process
+status 235), alongside 42 and 30. Both files independently changing the
+same immediate failed validation. The runtime comparison checks return
+address, RSP, RAX, scratch bytes and preservation of the caller slot.
+`#print axioms` gave [propext, Quot.sound] on `Machine.validated_return`
+and `Machine.image_entry` and the standard three on `compileConstant_sound`.
+
+There is no hardware equivalence proof, process loader, permission or fault
+model, event semantics or execution theorem for the rest of the integer
+grammar. The C semantics, driver IO, startup, runtime and expansion
+equivalence are outside this result. Next, prove general call-site lookup
+from arbitrary source positions to mapped file bytes, then extend concrete
+execution to inter-function control flow.

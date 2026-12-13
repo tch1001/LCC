@@ -53,8 +53,9 @@ only x86-64 Linux.
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
 checks a closed integer subset of expanded Asm against actual AMD64 ELF64
 function bytes, symbol extents, relocations and linked branch destinations.
-It runs separately from the ordinary compiler and does not change the
-semantic preservation theorem.
+It also proves projected byte execution for the constant-return main frame
+under explicit memory conditions. Both gates run separately from the
+ordinary compiler and leave the semantic preservation theorem unchanged.
 
 The [x86-64 printer proofs](docs/progress/PostParity-printer.md) cover register
 and condition spellings, mixed label allocation and the partition of function
