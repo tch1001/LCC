@@ -2496,3 +2496,10 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
 - Ten explicit module builds, root, regressions and 29 axiom reports passed.
 - Still open: general inline memory proofs, genuine volatile events, runtime
   calls, arbitrary bodies and divergence. Next run real source corpus checks.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 6
+- `tests/AsmexpandPrograms.lean --recursion` passed with 20 real C programs
+  accepted, and expected rejections for external I/O and an undefined Asm
+  result from 19_bitfields.c. All were compiled through the driver frontend
+  and real expander. The root build passed. Scope and commands in
+  `docs/progress/PostParity-expand.md`. Next cover silent cycles.

@@ -164,3 +164,24 @@ stayed within the three standard axioms. `tests/AsmexpandProof.lean` passed
 7-, 8-, 36- and 39-byte copies, self-copy, nonvolatile accesses, and negative
 cases for overlap and alignment. Next run the validator on actual source
 programs through the existing frontend and compiler.
+
+## 2026-12-14 — Real frontend and compiler fixtures
+
+`lake env lean --run tests/AsmexpandPrograms.lean --recursion` passed using
+the shared wrapper. The harness uses LCC's configured preprocessor command,
+`Pipeline.parse_c_file`, `compile_csyntaxTrace`, the real atoms and flags, and
+`Asmexpand.expand_program`. It checks the post-expansion validator directly.
+Nineteen selected sources in tests/c/01–24 met the 5,000-step bound and
+returned the expected integer. The optional 08_recursion.c run with fib(20)
+also passed at a 1,000,000-step bound. The longer test checks the agreement
+of both runs without a separate expected-value assertion.
+
+The two expected rejections passed. 14_strings_write.c invokes external
+functions. For 19_bitfields.c, tracing the existing Asm semantics showed a
+load of the uninitialized containing word, partial updates propagating
+Vundef, then Vundef in RAX at the final PC. Both sides fail to produce an
+integer. The validator correctly declines to certify this execution. This
+is an abstract-semantic limitation, not evidence of a generated-code fault.
+The remaining corpus was not assessed by this harness. The tests exercise
+the implementations, and do not prove correctness of frontend stages.
+The root build also passed. Next cover periodic silent executions.
