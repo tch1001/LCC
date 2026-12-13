@@ -2458,3 +2458,9 @@ C2CStmt and C2CProof build explicitly with the elab CSemantics dependency
 validated closed programs. Root build and 11 frontend guards pass. All four
 new probes report only standard axioms. Local assignment checks are next.
 See docs/progress/PostParity-c2c.md for the acceptance boundary.
+
+## 2026-12-14 — Post-parity C2C, local scalar assignments
+
+Validated ordinary local writes and all operand reduction orders in Csem.
+Explicit module and root builds, 15 frontend guards and five standard-axiom
+checks passed. Next add short-circuit operators. See PostParity-c2c.md.

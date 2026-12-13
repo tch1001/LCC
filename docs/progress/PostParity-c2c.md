@@ -59,3 +59,19 @@ path. It does not validate arbitrary functions, loops, calls, debug events,
 global objects, observable effects or diagnostics. Executed assignments and
 short-circuit expressions still fail closed. Next handle isolated local
 assignment statements, including RHS reads of the destination.
+
+## 2026-12-14 — Local scalar assignments
+
+`C2CAssign.lean` handles `Sdo (Eassign l a ty)` when l is a plain local,
+a is a validated pure expression, and the real cast and memory store
+succeed. `Writes.estep_inv` separates the final store from reductions of
+either operand. Every earlier step is silent, strictly decreases the rank,
+and preserves the original memory and store result. `Writes.exits` proves
+termination for the entire tree, including RHS reads of the destination.
+The statement and program theorems now include these writes.
+
+Explicit builds of C2CAssign, C2CStmt, C2CProof and LCC succeeded. The 15
+`tests/C2CProof.lean` guards pass, including shadowed names, a read-modify-
+write and a rejected division by zero in a write. All five axiom probes show
+only the usual three axioms. The remaining limits above apply except for
+isolated assignments. Next validate short-circuit and conditional expressions.
