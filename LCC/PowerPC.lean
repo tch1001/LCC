@@ -14,3 +14,4 @@ import LCC.PowerPC.IntegerTargetproof
 import LCC.PowerPC.MainTargetproof
 import LCC.PowerPC.Floatingproof
 import LCC.PowerPC.Loadsproof
+import LCC.PowerPC.Storesproof

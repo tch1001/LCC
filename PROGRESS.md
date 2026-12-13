@@ -2531,3 +2531,10 @@ Proved EABI pointer loads with checked signed displacements and agreement
 on failed target memory reads. New tests pass for 120 LLVM/QEMU vectors,
 including signed-byte lowering. Explicit and root builds pass.
 Next implement stores. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC stores and caller memory
+
+Verified signed-displacement stores and equality of post-call contents
+and access rights on every caller-visible block. LLVM and QEMU now pass
+240 load/store tests. Root and explicit builds pass. Next integrate the
+leaf shapes. [Details](docs/progress/PostParity-powerpc.md).

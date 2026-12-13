@@ -60,7 +60,7 @@ target parameters, registers and calling conventions for all nine upstream
 configurations, plus a separate guarded compiler from typed Csyntax integer
 mains to PowerPC instruction bytes. Its result theorem uses local instruction
 semantics. Cminor leaves also support paired long arithmetic, binary
-floating-point arithmetic and
+floating-point arithmetic, byte/halfword/word loads and stores, and
 e5500 conditional selection.
 Source-to-binary verification remains incomplete.
 CompCert’s licence applies and public distribution remains unauthorized.

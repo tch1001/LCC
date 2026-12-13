@@ -296,3 +296,25 @@ per CPU, covering negative and positive displacements and both limits.
 Misaligned reads, out-of-range displacements and unsupported chunks have
 negative tests. This does not imply general pointer or memory lowering.
 Next implement stores and prove their observable caller memory effect.
+
+## 2026-12-14 — Stores and observable caller memory
+
+`Stores.compile` accepts Cminor leaves taking an Xptr and an Xint, storing
+the latter through the former and returning the original input word.
+stb, sth, stw and the final move from R4 to R3 are encoded, decoded and
+interpreted over target memory. `Stores.runBytes_emit` proves the exact
+store result including failure. `Stores.compile_target` gives target
+Cminor steps, the same return value and preservation of other GPRs for
+successful byte execution with the ABI arguments. The source allocates
+and frees its stack block even at zero frame size. The source and machine
+memories can therefore have different nextblock values.
+`Stores.SameCaller` proves equal contents and permissions on all blocks
+valid on entry. This implies equality of all reads on those blocks,
+including overlapping reads of a different width.
+
+Explicit builds of Stores, StoreMemory, Storesproof, LCC.PowerPC and LCC
+passed (1935 jobs). All new axiom reports contain only standard Lean
+axioms. Repeating the PowerPCMemory.lean pipeline now validates 120 stores
+in addition to the 120 loads. LLVM and independent big-endian byte updates
+match. QEMU checked all 240, including the untruncated register return and
+surrounding bytes in each word. Next integrate the distinct leaf shapes.
