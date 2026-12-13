@@ -268,3 +268,16 @@ casts, comparisons, short-circuiting, comma and conditional expressions
 are supported. Built all 17 modules and LCC (1906 jobs), nine tests passed
 with 48 probes using only standard axioms. Next prove how isolated writes
 preserve these relations, then discharge them at function entry.
+
+## 2026-12-14 — Direct local effects and statements
+
+`Live` records memory agreement, writable slots, correspondence of block
+identity to stamps, and the ability to free the actual Csem local frame.
+`Live.store` proves this relation survives a successful source assignment,
+constructing a matching target store. `convertAssign_exits` connects the
+production C2C action to all Csem evaluation orders. The direct statement
+rules combine these effects with pure expressions, sequencing, conditionals,
+and returns including actual free_list execution. `ScopedStmt.convert_exits`
+still requires initial `Named` and `Live` hypotheses. Built 19 explicit
+modules with LCC (1908 jobs). All eleven test files and 56 standard axiom
+probes passed. Next construct the initial relation by allocation.

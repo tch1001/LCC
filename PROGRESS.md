@@ -2542,3 +2542,10 @@ Proved direct open-expression conversion and Csem termination under a
 source stamp, atom table and memory correspondence. 17 modules, LCC
 and nine tests passed. Next prove preservation by local writes. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct local assignments
+
+Proved creation of a concrete matching store, preservation of the local
+relation and all-order Csem termination of converted returning bodies.
+19 modules, LCC and eleven tests passed. Next discharge the initial
+local frame hypothesis. See docs/progress/PostParity-c2c.md.
