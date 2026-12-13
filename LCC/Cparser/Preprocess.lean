@@ -14,12 +14,15 @@ structure Env where
   /-- Explicit initial decimal object macros. No implicit host definitions. -/
   predefined : List (String × Nat) := [("__STDC__", 1), ("__STDC_VERSION__", 201112),
     ("__STDC_HOSTED__", 0)]
+  /-- Single-identifier object macros, such as an ABI type spelling. -/
+  aliases : List (String × String) := []
   /-- Maximum height, not a bound on total work. -/
   fuel : Nat := 4096
   deriving Repr
 
 def initialDefs (env : Env) : Macros :=
-  env.predefined.map fun (k, n) => (k, .object [toString n])
+  (env.predefined.map fun (k, n) => (k, .object [toString n])) ++
+  (env.aliases.map fun (k, v) => (k, .object [v]))
 
 def readSource (source : String) : Option (List Directive) :=
   (tokens source).bind lines
@@ -45,7 +48,8 @@ def process (headers : Headers) (budget : Nat) :
       return (final, ts ++ rest)
 
 def preprocess (env : Env) (source : String) : Option Tokens := do
-  guard (env.predefined.all (fun (name, _) => macroName name))
+  guard (env.predefined.all (fun (name, _) => macroName name) &&
+    env.aliases.all (fun (name, value) => macroName name && macroName value))
   let ds ← readSource source
   let (_, out) ← process env.headers env.fuel env.fuel ⟨initialDefs env, []⟩ ds
   return out

@@ -51,3 +51,12 @@ private def exampleEnv : Env :=
 #guard run {} "x#y\n" == none
 #guard run {} "\"?\\\n?=\"\n" == none
 #guard run {predefined := [("1x", 2)]} "1x\n" == none
+
+#guard run {aliases := [("TYPE", "int")]} "TYPE value;\n" == some "int value ;\n"
+#guard run {aliases := [("TYPE", "long long")]} "TYPE value;\n" == none
+#guard run {}
+  "#define A\n#if defined A && !defined(B) && defined(__STDC__)\nA good\n#else\n#error\n#endif\n" ==
+  some "good\n"
+#guard run {} "#if defined(NO) || defined(__STDC__)\n1\n#else\n#error\n#endif\n" == some "1\n"
+#guard run {} "#if defined(A) || defined(B)\n#error\n#endif\n" == some "\n"
+#guard run {} "#if defined(A) && defined(B) || defined(C)\n#endif\n" == none

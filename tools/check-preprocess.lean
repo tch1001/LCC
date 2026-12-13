@@ -13,7 +13,7 @@ private def usage : String :=
   "usage: lake env lean --run tools/check-preprocess.lean [options] source.c\n" ++
   "  --quote NAME FILE   supply FILE for #include \"NAME\"\n" ++
   "  --angle NAME FILE   supply FILE for #include <NAME>\n" ++
-  "  -DNAME[=N]          define a decimal object macro (default 1)\n" ++
+  "  -DNAME[=VALUE]      define a decimal or identifier macro (default 1)\n" ++
   "  -UNAME              remove a definition\n" ++
   "  --fuel N            set the maximum derivation height\n" ++
   "  --candidate FILE    also check the token spellings in FILE\n" ++
@@ -24,6 +24,7 @@ private structure Config where
   candidate : Option String := none
   headers : List (String × String) := []
   predefined : List (String × Nat) := ({} : Env).predefined
+  aliases : List (String × String) := []
   fuel : Nat := ({} : Env).fuel
 
 private def decimal (s : String) : Except String Nat := do
@@ -37,14 +38,18 @@ private def macroOption (arg : String) (cfg : Config) : Except String Config := 
   let name :: values := fields | throw "missing macro name"
   unless macroName name do throw "unsupported macro name"
   let previous := cfg.predefined.filter (·.1 != name)
+  let aliases := cfg.aliases.filter (·.1 != name)
   if !defn then
     unless values.isEmpty do throw "-U accepts a name only"
-    return {cfg with predefined := previous}
+    return {cfg with predefined := previous, aliases}
+  if let [alias] := values then
+    if macroName alias then
+      return {cfg with predefined := previous, aliases := (name, alias) :: aliases}
   let value ← match values with
     | [] => pure 1
     | [s] => decimal s
-    | _ => throw "expected -DNAME or -DNAME=N"
-  return {cfg with predefined := (name, value) :: previous}
+    | _ => throw "expected -DNAME or -DNAME=VALUE"
+  return {cfg with predefined := (name, value) :: previous, aliases}
 
 private def addHeader (cfg : Config) (key path : String) : Except String Config := do
   unless header [key] == some key do throw "unsupported header name"
@@ -79,7 +84,7 @@ def execute (args : List String) : IO UInt32 := do
   let headers ← cfg.headers.mapM fun (key, path) => do
     let text ← IO.FS.readFile path
     return (key, text)
-  let env : Env := { headers, predefined := cfg.predefined, fuel := cfg.fuel }
+  let env : Env := { headers, predefined := cfg.predefined, aliases := cfg.aliases, fuel := cfg.fuel }
   let result ← match cfg.candidate with
     | none => pure (run env source)
     | some path => do

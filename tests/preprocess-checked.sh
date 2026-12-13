@@ -31,4 +31,7 @@ expect_failure -D__COMPCERT__ "$fixture"
 printf '#include <test.h>\nINC(N)\n' > "$work/angle.c"
 "${cmd[@]}" --angle test.h tests/preprocess/constants.h -DN=123 "$work/angle.c" > "$work/angle.i"
 grep -Fxq '( ( 123 ) + 1 )' "$work/angle.i"
+printf "TYPE x;\n" > "$work/alias.c"
+"${cmd[@]}" -DTYPE=int "$work/alias.c" > "$work/alias.i"
+grep -Fxq "int x ;" "$work/alias.i"
 echo 'checked direct and candidate modes, angle headers, macro options and fail-closed errors'

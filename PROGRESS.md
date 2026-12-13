@@ -2508,3 +2508,10 @@ expose a local command for checked source and candidate processing.
 The standalone checked command and its direct, GCC and rejection fixtures
 pass, as does the root build. [Lane notes](docs/progress/PostParity-preprocess.md)
 document explicit input handling. Next exercise more real C examples.
+
+## 2026-12-14 • Post-parity preprocessing, corpus check
+
+The expanded defined-test and alias grammar validates 80 of 84 C corpus
+GCC outputs with an explicit test header environment. Four expected
+rejections, no mismatches. [Lane notes](docs/progress/PostParity-preprocess.md)
+record command and limits. Next isolate non-ASCII comment content.

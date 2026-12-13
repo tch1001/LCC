@@ -5,6 +5,10 @@ namespace LCC.Cparser.Preprocess
 
 inductive Truth (defs : Macros) : Test → Bool → Prop
   | defined : Truth defs (.defined name) (defs.lookup name).isSome
+  | allDefined : (b = true ↔ ∀ term ∈ terms, holds defs term = true) →
+      Truth defs (.allDefined terms) b
+  | anyDefined : (b = true ↔ ∃ term ∈ terms, holds defs term = true) →
+      Truth defs (.anyDefined terms) b
   | expression : Expands defs [] ts out → truth out = some b →
       Truth defs (.expression ts) b
 
@@ -23,6 +27,8 @@ theorem choose_sound (h : choose fuel defs enabled test = some b) :
     apply Chooses.test
     cases test with
     | defined name => cases Option.some.inj ok; exact .defined
+    | allDefined terms => cases Option.some.inj ok; exact .allDefined List.all_eq_true
+    | anyDefined terms => cases Option.some.inj ok; exact .anyDefined List.any_eq_true
     | expression ts =>
       obtain ⟨_, expansion, result⟩ := Option.bind_eq_some_iff.mp ok
       exact .expression (expand_sound expansion) result

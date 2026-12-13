@@ -11,6 +11,10 @@ theorem Truth.complete (h : Truth defs test b) :
     Sufficient (fun fuel => evalTest fuel defs test = some b) := by
   cases h with
   | defined => exact ⟨0, fun _ _ => rfl⟩
+  | allDefined ok =>
+    exact ⟨0, fun _ _ => congrArg some (Bool.eq_iff_iff.mpr (List.all_eq_true.trans ok.symm))⟩
+  | anyDefined ok =>
+    exact ⟨0, fun _ _ => congrArg some (Bool.eq_iff_iff.mpr (List.any_eq_true.trans ok.symm))⟩
   | expression expansion valid =>
     obtain ⟨n, ok⟩ := expansion.complete
     exact ⟨n, fun fuel bound => Option.bind_eq_some_iff.mpr ⟨_, ok fuel bound, valid⟩⟩
@@ -75,9 +79,11 @@ theorem Preprocesses.complete (h : Preprocesses env source ts) :
   obtain ⟨n, ok⟩ := execution.complete
   refine ⟨n, fun fuel bound => ?_⟩
   have valid' : env.predefined.all (fun (name, _) => macroName name) = true :=
-    List.all_eq_true.mpr valid
+    List.all_eq_true.mpr valid.1
+  have aliases : env.aliases.all (fun (k, v) => macroName k && macroName v) = true := by
+    simpa only [List.all_eq_true, Bool.and_eq_true] using valid.2
   have result := ok fuel fuel bound bound
-  simp [preprocess, valid', guard, read.complete]
+  simp [preprocess, valid', aliases, guard, read.complete]
   exact Option.bind_eq_some_iff.mpr ⟨_, result, rfl⟩
 
 theorem Translates.complete (h : Translates env source text) :

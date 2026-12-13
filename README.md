@@ -167,7 +167,7 @@ bash tests/preprocess-checked.sh
 ```
 
 The [proof notes](docs/progress/PostParity-preprocess.md) detail supported
-directives and rejected cases. The standard `lcc` driver still uses GCC.
+directives, explicit header fixtures and rejected cases. The standard `lcc` driver still uses GCC.
 
 ## Resolved design questions (history in `docs/` and `PROGRESS.md`)
 

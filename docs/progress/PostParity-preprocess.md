@@ -179,3 +179,25 @@ against a fixture, explicit angle names, macro options and rejection of
 wrong output, invalid definitions, exhausted budgets and missing headers.
 No open build failure. Next review the lexical and conditional boundaries
 against more real C examples and record any new exclusions.
+
+## 2026-12-14 • Defined-test chains, aliases and corpus differential
+
+Added homogeneous `&&` or `||` chains of optional-negation defined-tests,
+with semantics in terms of universal or existential quantification. Mixed
+operators and general arithmetic expressions remain outside the grammar.
+Environment and CLI definitions now also admit a single identifier as the
+replacement. These suffice for the ABI type macro in CompCert's stddef.h.
+All soundness, determinism and completeness results still build.
+
+`CCOMP_INCLUDE=/home/degen2/lcc/runtime/include lake env lean --run tests/PreprocessCorpus.lean`
+ran unedited `tests/c` files with `-std=c11 -nostdinc`, actual CompCert
+stdarg.h and stddef.h, test-only stdio.h and stdlib.h declarations, and
+explicit macro inputs. 80/84 source texts accepted, with all 80 externally
+produced GCC candidates validated. Both paths correctly rejected
+48 (a non-ASCII comment), 65/83 (pasting, stringizing and variadics) and
+84 (stringizing and general conditional expressions). This test checks
+preprocessing only, with fixture headers and no glibc or runtime claim.
+Changed modules, CLI, main preprocessing, frontend, GCC mutation tests
+and `lake build LCC` (1909 jobs) passed. The audited theorems still use
+only the three standard axioms. Next isolate Unicode comment contents from
+the ASCII preprocessing-token grammar.

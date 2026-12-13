@@ -76,7 +76,8 @@ theorem process_sound {headers budget fuel s ds final ts}
 /-- The environment contributes only the specified source strings and
     initial macro table. Derivations make no reference to the fuel. -/
 def Preprocesses (env : Env) (source : String) (ts : Tokens) : Prop :=
-  (∀ binding ∈ env.predefined, macroName binding.1 = true) ∧
+  ((∀ binding ∈ env.predefined, macroName binding.1 = true) ∧
+   (∀ binding ∈ env.aliases, macroName binding.1 = true ∧ macroName binding.2 = true)) ∧
   ∃ ds final, Reads source ds ∧ Processes env.headers ⟨initialDefs env, []⟩ ds final ts
 
 def Translates (env : Env) (source text : String) : Prop :=
@@ -93,8 +94,9 @@ theorem preprocess_sound (h : preprocess env source = some ts) :
   obtain ⟨_, read, after⟩ := Option.bind_eq_some_iff.mp after
   obtain ⟨⟨_, _⟩, execution, eq⟩ := Option.bind_eq_some_iff.mp after
   cases Option.some.inj eq
-  exact ⟨List.all_eq_true.mp (guard_eq_true valid), _, _, readSource_sound read,
-    process_sound execution⟩
+  have ok := guard_eq_true valid
+  simp only [Bool.and_eq_true, List.all_eq_true] at ok
+  exact ⟨ok, _, _, readSource_sound read, process_sound execution⟩
 
 /-- End-to-end soundness of the checked preprocessing path, for every
     environment and every successful source/output pair. -/
