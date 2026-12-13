@@ -27,6 +27,8 @@ private def ret42 := "int main(void){return 42;}"
 private def retSum := "int main(void){return 40+2;}"
 
 #guard check ret42 42
+#guard check "int main(void){int x=6; x*=7; ++x; x--; return x;}" 42
+#guard check "int main(void){int x=1; switch(x){case 1:x+=41; break;} return x;}" 42
 #guard check locals 42
 #guard check branches 42
 #guard check locals 42 {option_fpacked_structs := true}

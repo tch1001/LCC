@@ -84,7 +84,7 @@ def Code.run : Code → Option Int32
 
 abbrev Kont := Env → Code
 
-def reifyDo (σ : Env) (k : Kont) : C.exp → Code
+def reifyCore (σ : Env) (k : Kont) : C.exp → Code
   | .mk (.EBinop .Oassign (.mk (.EVar id) (.TInt .IInt [])) rhs (.TInt .IInt []))
       (.TInt .IInt []) =>
       if (σ.lookup id.stamp).isSome then
@@ -92,6 +92,9 @@ def reifyDo (σ : Env) (k : Kont) : C.exp → Code
         .demand e (k ((id.stamp, e) :: σ))
       else .reject
   | e => .demand (reifyExp σ e) (k σ)
+
+def reifyDo (σ : Env) (k : Kont) (e : C.exp) : Code :=
+  reifyCore σ k (lowerEffect e)
 
 def reifyDecl (σ : Env) (k : Kont) : C.decl → Code
   | .mk .Storage_auto id (.TInt .IInt []) init =>
@@ -113,11 +116,11 @@ def finish (K : Store → Option Int32) : Option Outcome → Option Int32
 def Agree (k : Kont) (K : Store → Option Int32) : Prop :=
   ∀ σ, (k σ).run = K (realize σ)
 
-theorem reifyDo_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
+theorem reifyCore_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
     (h : Agree k K) (e : C.exp) :
-    (reifyDo σ k e).run = finish K (.normal <$> execExp (realize σ) e) := by
+    (reifyCore σ k e).run = finish K (.normal <$> execCore (realize σ) e) := by
   unfold Agree at h
-  unfold reifyDo execExp
+  unfold reifyCore execCore
   split
   · rename_i id rhs
     cases h1 : σ.lookup id.stamp <;> cases h2 : evalExp (read (realize σ)) rhs <;>
@@ -125,6 +128,11 @@ theorem reifyDo_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
         realize_cons]
   · cases h1 : evalExp (read (realize σ)) e <;>
       simp [Code.run, reifyExp_correct, h1, finish, h]
+
+theorem reifyDo_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
+    (h : Agree k K) (e : C.exp) :
+    (reifyDo σ k e).run = finish K (.normal <$> execExp (realize σ) e) :=
+  reifyCore_correct σ k K h (lowerEffect e)
 
 theorem reifyDecl_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
     (h : Agree k K) (d : C.decl) :

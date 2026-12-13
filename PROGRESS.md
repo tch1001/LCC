@@ -2496,3 +2496,10 @@ Memdata encodings and Builtins0 byte-swap operations. Explicit PackedStructs
 and proof builds, LCC (1896 jobs) and TransformAggregates passed at the
 standard three axioms. Next fix and prove the split-argument word count
 above the old 1024-byte cap. See `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 — post-parity transforms, effect expressions
+
+Adopted the shared effect lowering from elab commit 04c9426. Updated the
+symbolic proof for increment, decrement and compound assignment. Explicit
+builds and root build passed, including TransformValidation on those cases.
+Next derive the split-argument bound from the aggregate size.
