@@ -196,7 +196,9 @@ actual lookahead token.
 paths now inherit the core simulation for their concrete options and oracles.
 Normal IO returns also agree on the full typed trace and compiler errors. Successful
 non-interpreter plans expose the source read, frontend handoffs and assembly
-emission for each requested C translation. The entrypoint theorem
+emission for each requested C translation, plus the observed zero exit of
+each scheduled host tool. The semantic guarantee ends at pre-expansion Asm.
+The entrypoint theorem
 `LCC.Pipeline.main_correct` is built with `lake build LCC.Driver.EntryProof`
 separately to avoid re-exporting `main`. The two additional proofs
 `LCC.Driver.Integration.Command` and `LCC.Driver.Integration.Clightgen`

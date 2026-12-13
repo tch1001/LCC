@@ -3836,3 +3836,14 @@ Validated postfix updates by proving their residual write and comma
 reductions. Explicit modules and LCC built, 32 frontend guards and 26
 axiom probes passed. Next address preloaded declarations in the direct
 theorem. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — pipeline, GNU response-file codec and handoff
+
+`Responsefile.parseGNU_quoted` and `Driveraux.responseFileContents_gnu`
+prove the actual GNU writer/reader round trip for nonempty arguments
+without form feed. Two regressions document why those exclusions are
+necessary. All 31 new driver and five core receipts use standard axioms
+only. Explicit module, root and executable builds, the mode matrix and
+both smoke suites pass. See
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md) for the open
+external boundaries and the separate target CLI integration step.
