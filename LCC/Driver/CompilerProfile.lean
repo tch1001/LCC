@@ -10,6 +10,7 @@
 -/
 
 import LCC.Driver.CompilerTrace
+import LCC.Driver.IOProof
 
 namespace LCC
 namespace CompilerProfile
@@ -253,6 +254,370 @@ def transf_c_program (config : Config) [CompilerOptions]
   finish do
     let p₀ ← timePartial config "Clight generation" SimplExpr.transl_program program
     transf_clight_programM config p₀
+
+/-! ## Erasing profiling
+
+We establish equality of the *whole* typed run, including the prefix
+retained on failure. No property of the clocks or their event sinks is
+needed. An independently supplied effectful allocation oracle must match
+the pure oracle. The driver discharges this for both of its overrides. -/
+
+open Driver (Yields Returns)
+
+/-- Compatibility of a user-supplied allocation callback with the pure
+    compiler's candidate. Defaults use the pure oracle directly. -/
+def OracleAgrees [Allocation.RegallocOracle] (config : Config) : Prop :=
+  ∀ oracle, config.allocationOracle = some oracle →
+    ∀ id f, Yields (oracle id f) (Allocation.regalloc f)
+
+private def asExcept : Res α → Except Errmsg α
+  | .ok a => .ok a
+  | .error e => .error e
+
+private def Erases (m : ProfileM α) (r : Run α) : Prop :=
+  ∀ s, Yields (m.run.run s) (asExcept r.outcome, r.events.reverse ++ s)
+
+private theorem run_bind (m : ProfileM α) (f : α → ProfileM β) (s : List CompilerTrace.Event) :
+    ((m >>= f).run.run s) = (m.run.run s >>= fun
+      | (.ok a, t) => (f a).run.run t
+      | (.error e, t) => pure (.error e, t)) := by
+  change (m.run.run s >>= fun (a, t) => (ExceptT.bindCont f a).run t) = _
+  congr 1
+  funext x
+  rcases x with ⟨_ | _, t⟩ <;> rfl
+
+private theorem Erases.bind {m : ProfileM α} {r : Run α}
+    {f : α → ProfileM β} {g : α → Run β}
+    (h : Erases m r) (k : ∀ a, Erases (f a) (g a)) :
+    Erases (m >>= f) (r >>= g) := by
+  intro s
+  rw [run_bind]
+  refine Yields.bind (h s) ?_
+  rcases r with ⟨es, a | e⟩
+  · change Yields ((f a).run.run (es.reverse ++ s))
+      (asExcept (g a).outcome, (es ++ (g a).events).reverse ++ s)
+    rw [List.reverse_append, List.append_assoc]
+    exact k a _
+  · exact Yields.pure _
+
+private theorem Erases.bindRes {m : ProfileM α} {r : Res α}
+    {f : α → ProfileM β} {g : α → Res β}
+    (h : Erases m (Run.ofRes r)) (k : ∀ a, Erases (f a) (Run.ofRes (g a))) :
+    Erases (m >>= f) (Run.ofRes (r >>= g)) := by
+  rw [show Run.ofRes (r >>= g) = (Run.ofRes r >>= fun a => Run.ofRes (g a)) by
+    cases r <;> rfl]
+  exact h.bind k
+
+private theorem Erases.known {m : ProfileM α} {x : α} {f : α → ProfileM β}
+    {r : Run β} (h : Erases m (pure x)) (k : Erases (f x) r) :
+    Erases (m >>= f) r := by
+  intro s
+  rw [run_bind]
+  exact Yields.bind (h s) (k s)
+
+private theorem run_lift (io : IO α) (s : List CompilerTrace.Event) :
+    (monadLift io : ProfileM α).run.run s =
+      ((io >>= fun a => pure (a, s)) >>= fun (a, t) => pure (.ok a, t)) := rfl
+
+private theorem Erases.after {io : IO α} {f : α → ProfileM β} {r : Run β}
+    (k : ∀ a, Erases (f a) r) :
+    Erases (monadLift io >>= f) r := by
+  intro s
+  rw [run_bind, run_lift]
+  refine Returns.bind (p := fun v : Except Errmsg α × List CompilerTrace.Event =>
+    ∃ a, v = (.ok a, s)) ?_ ?_
+  · refine Returns.bind (p := fun v : α × List CompilerTrace.Event => v.2 = s) ?_ ?_
+    · refine Returns.after ?_
+      intro a
+      exact Returns.pure rfl
+    · rintro ⟨a, t⟩ h
+      exact Returns.pure (show ∃ a', (Except.ok a, t) = (Except.ok a', s) from
+        ⟨a, congrArg (fun z => (Except.ok a, z)) h⟩)
+  · rintro _ ⟨a, rfl⟩
+    exact k a s
+
+private theorem Erases.lift {io : IO α} {x : α} (h : Yields io x) :
+    Erases (monadLift io) (pure x) := by
+  intro s
+  rw [run_lift]
+  exact Yields.bind (Yields.bind h (Yields.pure (x, s))) (Yields.pure _)
+
+private def handleRes (r : Res α) (g : Errmsg → Res α) : Res α :=
+  match r with
+  | .ok a => .ok a
+  | .error e => g e
+
+/-- Here only allocation uses handlers and it emits no typed events. -/
+private theorem Erases.handle {m : ProfileM α} {r : Res α}
+    {f : Errmsg → ProfileM α} {g : Errmsg → Res α}
+    (h : Erases m (Run.ofRes r)) (k : ∀ e, Erases (f e) (Run.ofRes (g e))) :
+    Erases (tryCatch m f) (Run.ofRes (handleRes r g)) := by
+  intro s
+  change Yields (m.run.run s >>= _) _
+  refine Yields.bind (h s) ?_
+  cases r with
+  | ok a => exact Yields.pure _
+  | error e => exact k e s
+
+private theorem emit_erases (e : CompilerTrace.Event) : Erases (emit e) (Run.emit e) :=
+  fun _ => Yields.pure _
+
+private theorem pure_erases (x : α) : Erases (pure x) (pure x) :=
+  fun _ => Yields.pure _
+
+private theorem fail_erases (e : Errmsg) :
+    Erases (throw e : ProfileM α) (Run.ofRes (.error e)) :=
+  fun _ => Yields.pure _
+
+private theorem finish_erases {m : ProfileM α} {r : Run α} (h : Erases m r) :
+    Yields (finish m) r := by
+  unfold finish
+  refine Yields.bind (h []) ?_
+  rcases r with ⟨es, a | e⟩ <;>
+    simp only [List.append_nil, List.reverse_reverse] <;> exact Yields.pure _
+
+private class ForceId (α : Type) [ForceOuter α] : Prop where
+  eq (x : α) : ForceOuter.force x = x
+
+private instance : ForceId (Program F V) := ⟨by intro x; cases x; rfl⟩
+private instance : ForceId (Ctypes.program F) := ⟨by intro x; cases x; rfl⟩
+
+private theorem timeTotal_erases [ForceOuter β] [ForceId β]
+    (c : Config) (name : String) (pass : α → β) (x : α) :
+    Erases (timeTotal c name pass x) (pure (pass x)) := by
+  unfold timeTotal
+  apply Erases.after
+  intro _
+  apply Erases.after
+  intro start
+  apply Erases.known (Erases.lift (Yields.pure _))
+  apply Erases.after
+  intro _
+  rw [ForceId.eq]
+  exact pure_erases _
+
+private theorem timePartial_erases [ForceOuter β] [ForceId β]
+    (c : Config) (name : String) (pass : α → Res β) (x : α) :
+    Erases (timePartial c name pass x) (Run.ofRes (pass x)) := by
+  unfold timePartial
+  apply Erases.after
+  intro _
+  apply Erases.after
+  intro start
+  apply Erases.known (Erases.lift (Yields.pure _))
+  cases pass x with
+  | error e => exact Erases.after fun _ => fail_erases e
+  | ok b =>
+    simp only [ForceId.eq]
+    exact Erases.after fun _ => pure_erases b
+
+private theorem totalIf_erases (c : Config) (flag : Unit → Bool) (name : String)
+    (pass : Program F V → Program F V) (x : Program F V) :
+    Erases (totalIf c flag name pass x) (pure (Compiler.total_if flag pass x)) := by
+  unfold totalIf Compiler.total_if
+  split
+  · exact timeTotal_erases _ _ _ _
+  · exact pure_erases _
+
+private theorem partialIf_erases (c : Config) (flag : Unit → Bool) (name : String)
+    (pass : Program F V → Res (Program F V)) (x : Program F V) :
+    Erases (partialIf c flag name pass x) (Run.ofRes (Compiler.partial_if flag pass x)) := by
+  unfold partialIf Compiler.partial_if
+  split
+  · exact timePartial_erases _ _ _ _
+  · exact pure_erases _
+
+private theorem allocationPhase_erases (c : Config) (name : String)
+    (action : Unit → Res α) :
+    Erases (allocationPhase c name action) (Run.ofRes (action ())) := by
+  unfold allocationPhase
+  apply Erases.after
+  intro _
+  apply Erases.after
+  intro start
+  apply Erases.known (Erases.lift (Yields.pure _))
+  apply Erases.after
+  intro _
+  cases action () <;> exact fun _ => Yields.pure _
+
+/-- The profiled function goes through all three checks in the same order
+    as `Allocation.transf_function`. -/
+private theorem allocationFunction_erases [Allocation.RegallocOracle] (c : Config)
+    (hc : OracleAgrees c) (id : Ident) (f : RTL.Function) :
+    Erases (allocationFunction c id f) (Run.ofRes (Allocation.transf_function f)) := by
+  have eq : Allocation.transf_function f = (do
+      let env ← RTLtyping.type_function f
+      let a ← Allocation.regalloc f
+      let _ ← Allocation.check_function f a env
+      pure a) := by
+    unfold Allocation.transf_function
+    cases RTLtyping.type_function f <;> cases Allocation.regalloc f <;> rfl
+  rw [eq]
+  unfold allocationFunction
+  apply Erases.bindRes (allocationPhase_erases _ _ _)
+  intro env
+  cases ho : c.allocationOracle with
+  | none =>
+    apply Erases.bindRes (allocationPhase_erases _ _ _)
+    intro a
+    apply Erases.bindRes (allocationPhase_erases _ _ _)
+    exact fun _ => pure_erases _
+  | some oracle =>
+    apply Erases.after
+    intro _
+    apply Erases.after
+    intro start
+    apply Erases.known (Erases.lift (hc oracle ho id f))
+    apply Erases.after
+    intro _
+    cases Allocation.regalloc f with
+    | error e => exact fail_erases e
+    | ok a =>
+      dsimp only [Res.bind_def, Res.bind]
+      apply Erases.bindRes (allocationPhase_erases _ _ _)
+      exact fun _ => pure_erases _
+
+private def translateGlobals [Allocation.RegallocOracle] :=
+  transf_globdefs (fun _ f => Allocation.transf_fundef f) (fun _ (v : Unit) => .ok v)
+
+private theorem allocationGlobals_erases [Allocation.RegallocOracle] (c : Config)
+    (hc : OracleAgrees c) (defs : List (Ident × Globdef RTL.fundef Unit)) :
+    Erases (allocationGlobals c defs) (Run.ofRes (translateGlobals defs)) := by
+  induction defs with
+  | nil => exact pure_erases _
+  | cons head tail ih =>
+    rcases head with ⟨id, fd | v⟩
+    · let translate (fd : RTL.fundef) : ProfileM LTL.fundef := do
+        match fd with
+        | .External e => pure (.External e)
+        | .Internal f => pure (.Internal (← allocationFunction c id f))
+      have hfun : Erases (translate fd) (Run.ofRes (Allocation.transf_fundef fd)) := by
+        cases fd with
+        | External e => exact pure_erases _
+        | Internal f =>
+          apply Erases.bindRes (allocationFunction_erases c hc id f)
+          exact fun _ => pure_erases _
+      let fail (e : Errmsg) := .MSG "In function " :: .CTX id :: .MSG ": " :: e
+      have hhandler := Erases.handle (f := fun e => throw (fail e))
+        (g := fun e => .error (fail e)) hfun (fun e => fail_erases _)
+      have eq : translateGlobals ((id, .Gfun fd) :: tail) = (do
+          let tf ← handleRes (Allocation.transf_fundef fd) (fun e => .error (fail e))
+          let rest ← translateGlobals tail
+          pure ((id, .Gfun tf) :: rest)) := by
+        unfold translateGlobals
+        rw [transf_globdefs]
+        cases Allocation.transf_fundef fd <;> rfl
+      rw [eq, allocationGlobals.eq_def]
+      dsimp only
+      apply Erases.bindRes hhandler
+      intro tf
+      apply Erases.bindRes ih
+      exact fun _ => pure_erases _
+    · rw [allocationGlobals]
+      apply Erases.bindRes ih
+      exact fun _ => pure_erases _
+
+private theorem allocationProgram_erases [Allocation.RegallocOracle] (c : Config)
+    (hc : OracleAgrees c) (program : RTL.program) :
+    Erases (allocationProgram c program) (Run.ofRes (Allocation.transf_program program)) := by
+  unfold allocationProgram
+  apply Erases.after
+  intro _
+  apply Erases.after
+  intro start
+  have eq : Allocation.transf_program program =
+      handleRes (Allocation.transf_program program) Res.error := by
+    cases Allocation.transf_program program <;> rfl
+  rw [eq]
+  refine Erases.handle (g := Res.error) ?_ ?_
+  · apply Erases.bindRes (allocationGlobals_erases c hc _)
+    intro defs
+    exact Erases.after fun _ => pure_erases _
+  · intro e
+    exact Erases.after fun _ => fail_erases _
+
+private theorem rtl_erases [CompilerOptions]
+    [SelectOp.SymbolRelocationOracle] [Inlining.InliningOracle]
+    [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
+    (c : Config) (hc : OracleAgrees c) (p : RTL.program) :
+    Erases (transf_rtl_programM c p) (CompilerTrace.transf_rtl_program p) := by
+  unfold transf_rtl_programM CompilerTrace.transf_rtl_program Compiler.time
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.known (totalIf_erases _ _ _ _ _)
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₂
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.known (timeTotal_erases _ _ _ _)
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.known (totalIf_erases _ _ _ _ _)
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.known (totalIf_erases _ _ _ _ _)
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (partialIf_erases _ _ _ _ _)
+  intro p₆
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (partialIf_erases _ _ _ _ _)
+  intro p₇
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₈
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (allocationProgram_erases _ hc _)
+  intro p₉
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.known (timeTotal_erases _ _ _ _)
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₁₁
+  apply Erases.known (timeTotal_erases _ _ _ _)
+  apply Erases.bind (partialIf_erases _ _ _ _ _)
+  intro p₁₃
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₁₄
+  apply Erases.bind (emit_erases _)
+  intro _
+  exact timePartial_erases _ _ _ _
+
+/-- Any normal return of the IO profiler has exactly the traced compiler's
+    outcome and ordered typed program payloads. This also covers disabled
+    options, typed dump prefixes on compiler errors and allocation rejection. -/
+theorem transf_c_program_result [CompilerOptions]
+    [SimplExpr.FreshIdentOracle] [SelectOp.SymbolRelocationOracle]
+    [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+    [Inlining.InliningOracle] [Linearize.EnumerationOracle]
+    [Allocation.RegallocOracle] (c : Config) (hc : OracleAgrees c)
+    (p : Csyntax.program) :
+    Yields (transf_c_program c p) (CompilerTrace.transf_c_program p) := by
+  unfold transf_c_program CompilerTrace.transf_c_program
+  apply finish_erases
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₀
+  unfold transf_clight_programM CompilerTrace.transf_clight_program
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₁
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₂
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₃
+  unfold transf_cminor_programM CompilerTrace.transf_cminor_program
+  apply Erases.bind (emit_erases _)
+  intro _
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  intro p₄
+  apply Erases.bind (timePartial_erases _ _ _ _)
+  exact rtl_erases c hc
 
 end CompilerProfile
 end LCC

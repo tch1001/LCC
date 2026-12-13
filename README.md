@@ -132,8 +132,9 @@ wrapper proofs recover the actual lexer, pre-parser and literal-merging
 runs and the corresponding LR derivation. The two forbidden source infixes
 have an exact check.
 
-**Driver verification** (2026-12-14). The pure traced driver now inherits
-the core simulation for its concrete options and oracles. Successful frontend
+**Driver verification** (2026-12-14). The normal, profiled and allocation-traced
+paths now inherit the core simulation for their concrete options and oracles.
+Normal IO returns also agree on the full typed trace and compiler errors. Successful frontend
 runs and assembly emission expose the actual intermediate handoffs.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 

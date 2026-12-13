@@ -571,32 +571,49 @@ private def loadDebugSources (frontend : Cfrontend.C2C.State) :
     catch _ => pure ()
   pure sources.reverse
 
-/-- `Driver.compile_c_file`: preprocessed source in, assembly file out. -/
-def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Unit := do
-  let text ←
-    if preprocessed == "-" then (← IO.getStdin).readToEnd
-    else IO.FS.readFile ⟨preprocessed⟩
-  let translation ← (Timing.timeIO s.flags "C frontend"
-    (fun _ => s.frontEnd.parse s.options sourcename text) ()).run s.timers
+/-- The allocator must see the register reservations of this translation. -/
+def allocatorOptions (translation : Driver.FrontendHook.Translation) : IRC.Config :=
+  { reserved_registers := translation.c2cState.pragmaMetadata.reserved_registers }
+
+/-- The traced candidate and its diagnostic text are computed together. -/
+def traceAllocation (handle : IO.FS.Handle) (config : IRC.Config)
+    (_ : Ident) (function : RTL.Function) : IO (Res LTL.Function) := do
+  let allocated ← IO.lazyPure fun _ => Regalloc.regalloc_with_trace function true config
+  if let some output := allocated.trace then
+    handle.putStr output
+    handle.flush
+  pure allocated.result
+
+/-- Select the actual oracle and instrumentation for one command-line unit. -/
+def compileTranslation (s : Session) (sourcename : String)
+    (translation : Driver.FrontendHook.Translation) : IO (CompilerTrace.Run Asm.program) :=
   let program := translation.csyntax
   let atoms := translation.c2cState.atoms
   let declAtom := translation.c2cState.decl_atom
-  let allocatorConfig : IRC.Config :=
-    { reserved_registers := translation.c2cState.pragmaMetadata.reserved_registers }
-  let trace ← if s.flags.option_dalloctrace then do
-      let destination := Driveraux.output_filename s.flags false sourcename ".alloctrace"
-      IO.FS.withFile ⟨destination⟩ .write fun handle => do
-        let profile := { s.profileConfig with allocationOracle := some (fun _ function => do
-          let allocated ← IO.lazyPure fun _ =>
-            Regalloc.regalloc_with_trace function true allocatorConfig
-          if let some output := allocated.trace then
-            handle.putStr output
-            handle.flush
-          pure allocated.result) }
-        compile_csyntaxProfile profile program atoms s.options declAtom allocatorConfig
-    else if s.flags.option_timings || s.profilePasses then
-      compile_csyntaxProfile s.profileConfig program atoms s.options declAtom allocatorConfig
-    else pure (compile_csyntaxTrace program atoms s.options declAtom allocatorConfig)
+  let allocatorConfig := allocatorOptions translation
+  if s.flags.option_dalloctrace then
+    let destination := Driveraux.output_filename s.flags false sourcename ".alloctrace"
+    IO.FS.withFile ⟨destination⟩ .write fun handle =>
+      let profile := { s.profileConfig with
+        allocationOracle := some (traceAllocation handle allocatorConfig) }
+      compile_csyntaxProfile profile program atoms s.options declAtom allocatorConfig
+  else if s.flags.option_timings || s.profilePasses then
+    compile_csyntaxProfile s.profileConfig program atoms s.options declAtom allocatorConfig
+  else pure (compile_csyntaxTrace program atoms s.options declAtom allocatorConfig)
+
+/-- The preprocessed translation unit may be provided on standard input. -/
+def readPreprocessed (path : String) : IO String := do
+  if path == "-" then (← IO.getStdin).readToEnd
+  else IO.FS.readFile ⟨path⟩
+
+/-- `Driver.compile_c_file`: preprocessed source in, assembly file out. -/
+def compileCFile (s : Session) (sourcename preprocessed output : String) : IO Unit := do
+  let text ← readPreprocessed preprocessed
+  let translation ← (Timing.timeIO s.flags "C frontend"
+    (fun _ => s.frontEnd.parse s.options sourcename text) ()).run s.timers
+  let atoms := translation.c2cState.atoms
+  let declAtom := translation.c2cState.decl_atom
+  let trace ← compileTranslation s sourcename translation
   let traced ← CompilerTraceIO.writeRun
     (compilerTraceConfig s.options sourcename atoms declAtom) trace
   match traced.dumps with
