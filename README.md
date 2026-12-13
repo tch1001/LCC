@@ -71,7 +71,10 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 An optional [x86-64 expansion validator](docs/progress/PostParity-expand.md)
 proves backward simulation for accepted closed, silently terminating runs
 of `Asmexpand.expand_program` with a balanced stack. The CLI still uses the
-unchecked expander. The theorem stops at expanded instruction semantics.
+unchecked expander. Separate proofs establish the generated frame layout
+and local effects of ordinary SysV frame entry and return under explicit
+stack-space and saved-address conditions. The proofs stop at expanded
+instruction semantics.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

@@ -2456,3 +2456,14 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
 - Open: fuel exhaustion, external interactions, unsupported expansion-only
   instructions, and unchecked programs. Next prove frame effects and label
   relocation independently of bounded execution.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 2
+- `Frame.lean` proves exact non-variadic emitter equations and lifts
+  straight-line execution to fetched instructions. `Simulation.lean` proves
+  the layout from Stacking and Asmgen and local simulations of frame entry,
+  exit, stack-based call and return. These results are independent of fuel.
+- Explicit build of both modules, parent and root passed. The regression file
+  passed, with 12 axiom reports all within the standard three. Scope and
+  hypotheses in `docs/progress/PostParity-expand.md`.
+- Open: preservation through arbitrary bodies, labels and return PC mapping,
+  varargs. Next cover relocation and the constant-return family.

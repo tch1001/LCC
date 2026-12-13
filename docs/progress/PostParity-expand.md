@@ -44,3 +44,37 @@ Verification in the dedicated worktree via `/home/degen2/lcc-worktrees/lean-job`
 - `#print axioms` for the three structural theorems above, `sourceRun_sound`
   and `expand_program_correct` returned exactly
   `[propext, Classical.choice, Quot.sound]`.
+
+## 2026-12-14 — Local frame simulation
+
+`Frame.lean` proves exact emitter equations for ordinary non-variadic
+frames. `emit_prologue` requires the aligned frame size to fit in a signed
+32-bit displacement. It includes the real CFI instruction in the four
+emitted instructions. `emit_epilogue` identifies the ADD. The proof of
+`Straight.steps` lifts a nonempty fragment to target steps at any matching
+code tail and PC under the no-wrap code-length bound. `enter_correct`
+and `leave_correct` characterize all data register effects, using the same
+`exec` that the closed-program validator runs.
+
+`Simulation.lean` proves `generated_layout` for the real successful
+`Stacking.transf_function` and `Asmgen.transf_function` pair. Given a
+writable and aligned non-wrapping stack region, `push_correct` establishes
+the saved return address and `enter_simulation` constructs successful source
+and target frame states. It proves both link stores, return-slot preservation,
+RAX/RSP effects, and preservation of other data registers. The source uses
+a fresh block while the target adjusts a pointer inside an existing block.
+`leave_simulation` proves successful deallocation and return on both sides
+from any state satisfying `FrameMatch`. The abstract and expanded return
+addresses are parameters because code offsets change during expansion.
+
+These results do not depend on validation fuel. They require normalized
+source caller pointers, the saved target address already in memory, and
+sufficient stack space. Preserving `FrameMatch` across arbitrary bodies,
+relating return PCs, handling varargs and proving label relocation are open.
+Next prove branch relocation and a complete constant-return family.
+
+`lake build LCC.X86.AsmexpandProof.Frame LCC.X86.AsmexpandProof.Simulation
+LCC.X86.AsmexpandProof LCC` and `lake env lean tests/AsmexpandProof.lean`
+passed via the shared wrapper. The two emitter theorems use only
+`[propext, Quot.sound]`. The other five added axiom reports have the three
+standard axioms.
