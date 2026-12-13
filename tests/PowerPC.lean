@@ -71,3 +71,21 @@ def rs : Regset := fun r => if r = 3 then 14 else if r = 4 then 9 else 0xdeadbee
 #print axioms Leaf.compile_correct
 
 end LCC.PowerPC.Tests
+
+namespace LCC.PowerPC.Tests
+
+open Encoding
+#guard (compileBytes submul).bind (fun image => (runBytes image rs).map (· 3)) ==
+  some (126 - 0x89abcdef)
+#guard emit [.Pli 3 42] == [0x38,0x60,0,42,0x4e,0x80,0,0x20]
+#guard parse [0x4e,0x80,0] == none
+#guard parse (bytes blr ++ bytes blr) == none
+#guard parse (bytes 0 ++ bytes blr) == none
+#guard parse (bytes (encode (.Pli 3 42))) == none
+#guard TargetPrinter.compile eref submul == none
+#guard (TargetPrinter.compile ⟨.e5500,.linux⟩ submul).isSome
+#print axioms decode_encode
+#print axioms parse_emit
+#print axioms compileBytes_correct
+
+end LCC.PowerPC.Tests

@@ -2463,3 +2463,10 @@ Added an executable word fragment and Cminor compiler with a general
 driver path enabled. Explicit and root builds and PowerPC tests passed.
 Next encode, decode and test big-endian instruction bytes.
 [Scope](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC instruction bytes
+
+Added a big-endian binary path with kernel-checked decoding and a separate
+GNU text printer. The LLVM assembler produced identical bytes for the
+272-byte test. Next lift the leaf result to closed Cminor and restricted
+Csyntax mains. [Scope](docs/progress/PostParity-powerpc.md).

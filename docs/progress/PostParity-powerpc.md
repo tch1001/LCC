@@ -73,3 +73,20 @@ Classical.choice and Quot.sound. The immediate, binary selection and EABI
 theorems use only propext and Quot.sound. No outstanding failures. Next
 add a big-endian encoder with a checked inverse, text printer and
 external assembler comparison.
+
+## 2026-12-14 — Instruction bytes and independent assembly test
+
+`Encoding.emit` encodes the D, X and XO instruction subset and appends blr.
+`parse_emit` proves roundtrip for all code, and `compileBytes_correct`
+proves the source-call and preservation result from the emitted bytes under
+the local decode-and-run semantics. This is a statement about LCC's decoder
+and low-word instruction semantics. It is not an ISA validation, a linked
+object file or execution on hardware. The GNU printer fails closed on Diab.
+
+Explicit builds of `Encoding`, `Encodingproof`, `TargetPrinter`, `LCC.PowerPC`
+and `LCC` passed (1903 jobs). `lake env lean tests/PowerPC.lean` passed with
+standard Lean axioms only. `bash tests/powerpc-asm.sh` emitted 272 identical
+bytes via LLVM and the direct encoder, including each instruction family,
+GPR 0 and 31, signed/unsigned boundary immediates and a compiled Cminor
+expression. No outstanding failures. Next lift this result to Cminor
+program behavior and a guarded Csyntax path.
