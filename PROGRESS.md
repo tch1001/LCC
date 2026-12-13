@@ -2986,3 +2986,13 @@ See docs/progress/PostParity-c2c.md.
   budgets preserve results and located token erasure agrees with ordinary
   scanning. Explicit builds, root (1,900 jobs) and axiom tests pass. Next
   check exact byte offsets for successful scans.
+
+## 2026-12-14 • Elab lane • Direct integer scanner proof
+
+Built `LCC.Cparser.ElabIntProof` and root, passed `tests/ElabIntProof.lean`.
+Proved the actual Elab scanner agrees with fitting 64-bit positional values
+after case normalization, and unsuffixed signed-int literals elaborate with
+the correct value, kind, spelling and unchanged states. All three axiom
+checks report only standard axioms. Remaining inputs are outside these
+theorems. Next, widen effect statements. See
+[the lane note](docs/progress/PostParity-elab.md).

@@ -92,3 +92,27 @@ validation and checked execution) each report exactly
 `[propext, Classical.choice, Quot.sound]`. Next, prove a direct link
 between the independent digit semantics and Elab's executable integer
 scanner, then widen supported block and assignment syntax.
+
+## 2026-12-14 • Direct integer scanner proof
+
+`LCC.Cparser.ElabIntProof` proves a property of the unmodified executable
+Elab itself, independently of translation validation.
+
+* `parse_int_correct` relates the real scanner loop and overflow checks to
+  positional digit accumulation in base 8, 10 or 16. For arbitrary case
+  digits normalized to uppercase at scanner entry and any magnitude below
+  2^64, it returns the correct signed 64-bit representation. The loop-step
+  factorization is checked by definitional equality.
+* `elab_int_constant_correct` and `elab_constant_correct` prove that every
+  spelling accepted by the independent signed-int literal semantics produces
+  exactly the expected int value, kind and original text in the real Elab
+  monad. They cover uppercase normalization, absence of suffixes, octal and
+  hexadecimal prefixes, suffix/type selection and no state effects.
+* The theorem is one-way. It does not specify errors on malformed input,
+  suffixes, non-int types or other Elab entry points.
+
+Built `LCC.Cparser.ElabIntProof` and root. `lake env lean tests/ElabIntProof.lean`
+passed for upper-bound and overflow cases in each radix, and three proofs
+using the direct correctness results. All three axiom checks report exactly
+`[propext, Classical.choice, Quot.sound]`. Next, support int compound
+assignments and both forms of increment and decrement in effect statements.
