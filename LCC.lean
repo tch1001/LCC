@@ -52,6 +52,8 @@ import LCC.Target.Conversions
 import LCC.Target.SimplExprOps
 import LCC.Target.SimplExpr
 import LCC.Target.SimplExprBackend
+import LCC.Target.InitData
+import LCC.Target.InitDataSize
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV

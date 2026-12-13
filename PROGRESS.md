@@ -4639,3 +4639,10 @@ extended operand operations including materialization fallback. Explicit
 modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next handle
 rounded shifts and condition lowering.
+
+## 2026-12-14 · Post-parity targets · Initializer state
+
+Initializer storage uses the selected pointer size and byte order. New
+proofs establish size invariants through overlapping writes. Root and
+TargetInitData passed. Next adapt Cop constant expression evaluation.
+See [receipt](docs/progress/PostParity-targets.md).
