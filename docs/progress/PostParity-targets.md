@@ -123,3 +123,28 @@ Regressions cover nested structs and unions on all targets, overridden
 alignments, rejection of incomplete or duplicate definitions, signature
 projection and wchar_t macros. Next implement endianness-aware integer and
 opaque pointer memory operations and 32-bit split accesses.
+
+## 2026-12-14 · Target-indexed values and memory
+
+`Value t` carries a pointer offset of exactly t.pointerBits bits. A pointer
+stored as opaque Memval.Fragment widens its offset losslessly. Extraction
+verifies that the offset fits, so a malformed out-of-range fragment cannot
+alias a valid offset through truncation. ofVal_toVal and toVal_inj prove
+the embedding lossless. The executable offset_ptr operation has a proof
+of associativity and a bridge to the existing Val.offset_ptr.
+
+The byte-order functions reuse bytes_of_int and int_of_bytes. decode_encode_int
+proves the full modulus result for arbitrary lengths. encode_val, decode_val
+and load_result handle every value and memory chunk. encode_val_length and
+decode_encode_val prove lengths and same-chunk read-after-write for every
+target. The built specialization theorems relate the actual LCC.encode_val,
+LCC.decode_val and Val.load_result to these definitions on arbitrary inputs.
+The results concern memory contents. They omit blocks, permissions, memory
+injections and the compiler-wide memory simulation.
+
+`lake build LCC.Target.Memdata`, `lake env lean tests/TargetMemdata.lean`
+and `lake build LCC` (1,896 jobs) passed, with only the three standard
+axioms or fewer in inspected proofs. Regressions cover both byte orders,
+fragment corruption and representability, pointer-width mismatch, signed
+loads and wraparound on every target. Next prove the split-access theorems
+on targets where ptr64 is actually false.

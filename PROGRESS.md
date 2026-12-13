@@ -2475,3 +2475,11 @@ Frontend, AST and Ctypes, including target-indexed aggregate environments.
 Proved exact specialization, field bounds, alignment and non-overlap. Root
 and TargetLayout checks pass. Next port byte and opaque pointer storage.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Memory values
+
+LCC.Target.Memdata now implements byte serialization, opaque pointer fragments
+and all eleven memory chunks on indexed values. Same-chunk round trips and
+specialization to deployed encoding and decoding are proved. Root and
+TargetMemdata checks pass. Next prove nonvacuous 32-bit split accesses.
+See [the target receipt](docs/progress/PostParity-targets.md).
