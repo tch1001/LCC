@@ -1,0 +1,254 @@
+/-
+  LCC — Lean C Compiler
+  Semantics of the IA32 scalar lowering. The source relation is Cminor.EvalExpr
+  and the target semantics is the explicit word-stack machine in X86_32.Asm.
+-/
+import LCC.X86_32.Lower
+
+namespace LCC.X86_32
+
+def Success (c : Code) (s : State) (v : Scalar) : Prop :=
+  ∃ s', exec c s = some s' ∧ s'.stack = s.stack ∧ holds s' v
+
+theorem literal_correct (s : State) (v : Scalar) : Success (literal v) s v := by
+  cases v <;> simp [Success, literal, exec, step, holds, read32, read64,
+    I64.ofwords_recompose, Float.of_to_bits, Float32'.of_to_bits]
+
+theorem load_correct (s : State) (v : Scalar) (n : Nat) (rest : Stack)
+    (h : s.stack.drop n = v.encode.map some ++ rest) :
+    Success (load n v.typ) s v := by
+  have h' : s.stack.drop (n + 1) = (v.encode.map some ++ rest).drop 1 := by
+    rw [← h, List.drop_drop]
+  cases v <;> simp [Scalar.encode] at h h' <;>
+    simp [Success, Scalar.typ, load, exec, step, h, h', read32, read64, holds,
+      I64.ofwords_recompose, Float.of_to_bits, Float32'.of_to_bits]
+
+theorem argument_correct {ids : List Ident} {x : Ident} {n : Nat} {t : Typ} {c : Code}
+    (s : State) (vs : List Scalar) (rest : Stack)
+    (hs : s.stack.drop n = (pack vs).map some ++ rest)
+    (h : argument x ids (vs.map Scalar.typ) n = some (t, c)) :
+    ∃ v : Scalar, PTree.get x (Cminor.set_params (vs.map Scalar.val) ids) = some v.val ∧
+      v.typ = t ∧ Success c s v := by
+  induction ids generalizing n vs with
+  | nil => simp [argument] at h
+  | cons id ids ih =>
+    cases vs with
+    | nil => simp [argument] at h
+    | cons v vs =>
+      change s.stack.drop n = (v.encode ++ pack vs).map some ++ rest at hs
+      rw [List.map_append, List.append_assoc] at hs
+      simp only [List.map_cons, argument] at h
+      simp only [List.map_cons, Cminor.set_params]
+      split at h
+      · rename_i heq
+        subst id
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+        exact ⟨v, PTree.gss .., rfl, load_correct s v n _ hs⟩
+      · rename_i hne
+        rw [PTree.gso _ _ _ _ (Ne.symm hne)]
+        apply ih _ _ h
+        rw [← List.drop_drop, hs]
+        have hlen : (slot_typesize v.typ).toNat = (v.encode.map some).length := by
+          simp [← encode_length]
+        rw [hlen, List.drop_append_length]
+
+/-- Two temporary words. One-word spills leave the unused word unread. -/
+def saved : Scalar → Stack
+  | .int x => [some x, none]
+  | .single x => [some (Float32'.to_bits x), none]
+  | .double x =>
+    [some (I64.loword (Float.to_bits x)), some (I64.hiword (Float.to_bits x))]
+  | .long x => [some (I64.loword x), some (I64.hiword x)]
+
+def holdsRight (s : State) : Scalar → Prop
+  | .int x => s.cx = x
+  | .long _ => False
+  | .single x => s.xmm1 = .Vsingle x
+  | .double x => s.xmm1 = .Vfloat x
+
+theorem spill_correct {s : State} {v : Scalar} (hv : holds s v)
+    (ht : v.typ ≠ .Tlong) :
+    ∃ s', exec (spill v.typ) s = some s' ∧ s'.stack = saved v ++ s.stack := by
+  cases v <;> simp [Scalar.typ, holds] at hv ht <;>
+    simp [Scalar.typ, spill, exec, step, saved, hv]
+
+theorem reload_correct {s : State} {x y : Scalar} {rest : Stack} (hx : holds s x)
+    (ht : y.typ ≠ .Tlong) (hs : s.stack = saved y ++ rest) :
+    ∃ s', exec (reload y.typ) s = some s' ∧ s'.stack = rest ∧ holds s' x ∧ holdsRight s' y := by
+  cases y <;> simp [Scalar.typ, saved] at hs ht <;>
+    simp [Scalar.typ, reload, exec, step, hs, read32, read64, holdsRight,
+      I64.ofwords_recompose, Float.of_to_bits, Float32'.of_to_bits] <;>
+    cases x <;> exact hx
+
+theorem finish_correct {s : State} {v : Scalar} (hv : holds s v) :
+    ∃ s', exec (finish v.typ) s = some s' ∧ s'.stack = s.stack ∧ returned s' v := by
+  cases v <;> simp [holds] at hv
+  all_goals
+    simp [Scalar.typ, finish, exec, step, returned, read32, read64, hv,
+      I64.ofwords_recompose, Float.of_to_bits, Float32'.of_to_bits]
+
+
+theorem Arithmetic.not_long (op : Arithmetic) : op.typ ≠ .Tlong := by
+  cases op <;> decide
+
+theorem arithmetic_stack (i : Arithmetic) (s : State) :
+    (i.eval s).stack = s.stack := by cases i <;> rfl
+
+set_option maxHeartbeats 1000000 in
+theorem arithmetic_correct {x y : Scalar} {i : Arithmetic} {op : Cminor.BinaryOperation}
+    (m : Mem) (s : State) (h : select op = some i)
+    (hx : holds s x) (hy : holdsRight s y) (tx : x.typ = i.typ) (ty : y.typ = i.typ) :
+    ∃ v : Scalar, Cminor.eval_binop op x.val y.val m = some v.val ∧
+      v.typ = i.typ ∧ holds (i.eval s) v := by
+  cases op <;> simp [select] at h <;> subst i
+  all_goals
+    cases x <;> simp [Scalar.typ, Arithmetic.typ] at tx
+    cases y <;> simp [Scalar.typ, Arithmetic.typ] at ty
+    simp [holds, holdsRight] at hx hy
+    simp only [Arithmetic.eval, hx, hy]
+    first
+    | exact ⟨.int _, rfl, rfl, rfl⟩
+    | exact ⟨.single _, rfl, rfl, rfl⟩
+    | exact ⟨.double _, rfl, rfl, rfl⟩
+
+theorem constant_correct {c : Cminor.Constant} {x : Scalar}
+    (ge : Cminor.genv) (sp : Val) (h : constant c = some x) :
+    Cminor.eval_constant ge sp c = some x.val := by
+  cases c <;> simp [constant] at h <;> subst x <;> rfl
+
+/-- Successful lowering gives both an actual Cminor evaluation and machine
+    execution. The initial stack can have any prefix of n temporary words. -/
+theorem lower_correct (ge : Cminor.genv) (sp : Val) (m : Mem) (ids : List Ident)
+    (vs : List Scalar) (rest : Stack) (e : Cminor.Expr)
+    {s : State} {n : Nat} {t : Typ} {c : Code}
+    (hs : s.stack.drop n = (pack vs).map some ++ rest)
+    (h : lower ids (vs.map Scalar.typ) n e = some (t, c)) :
+    ∃ v : Scalar, Cminor.EvalExpr ge sp (Cminor.set_params (vs.map Scalar.val) ids) m e v.val ∧
+      v.typ = t ∧ Success c s v := by
+  induction e generalizing s n t c with
+  | Evar x =>
+    obtain ⟨v, hx, ht, hv⟩ := argument_correct s vs rest hs (by simpa [lower] using h :
+      argument x ids (vs.map Scalar.typ) n = some (t, c))
+    exact ⟨v, .eval_Evar hx, ht, hv⟩
+  | Econst k =>
+    rw [lower] at h
+    obtain ⟨v, hk, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+    exact ⟨v, .eval_Econst (constant_correct ge sp hk), rfl, literal_correct s v⟩
+  | Eload | Eunop => simp [lower] at h
+  | Ebinop op a b iha ihb =>
+    rw [lower] at h
+    obtain ⟨i, hi, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨tb, cb⟩, hb, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨ta, ca⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
+    dsimp only at h
+    split at h
+    · rename_i ht
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      obtain ⟨rfl, rfl⟩ := ht
+      obtain ⟨y, hy, ty, sb, hb', hsb, hr⟩ := ihb hs hb
+      obtain ⟨st, hst, hstk⟩ := spill_correct hr (by rw [ty]; exact i.not_long)
+      rw [ty] at hst
+      have hp : st.stack.drop (n + 2) = (pack vs).map some ++ rest := by
+        rw [hstk, hsb, Nat.add_comm, ← List.drop_drop]
+        have hh : (saved y ++ s.stack).drop 2 = s.stack := by cases y <;> rfl
+        rw [hh, hs]
+      obtain ⟨x, hx, tx, sa, ha', hsa, hl⟩ := iha hp ha
+      obtain ⟨sr, hs', hsr, hl', hr'⟩ := reload_correct (y := y) (rest := s.stack) hl
+        (by rw [ty]; exact i.not_long) (by rw [hsa, hstk, hsb])
+      rw [ty] at hs'
+      obtain ⟨v, hev, tv, hv⟩ := arithmetic_correct m sr hi hl' hr' tx ty
+      refine ⟨v, .eval_Ebinop hx hy hev, tv, i.eval sr, ?_, ?_, hv⟩
+      · rw [exec_append _ _ _ _ hb', exec_append _ _ _ _ hst,
+            exec_append _ _ _ _ ha', exec_append _ _ _ _ hs']
+        rfl
+      · rw [arithmetic_stack, hsr]
+    · contradiction
+
+
+theorem compile_spec {f : Cminor.Function} {g : Function} (h : compile f = some g) :
+    f.fn_sig.sig_args.all scalarType = true ∧ f.fn_vars = [] ∧ f.fn_stackspace = 0 ∧
+    g.signature = f.fn_sig ∧ g.body.all Insn.encodable = true ∧
+    ∃ e c, f.fn_body = .Sreturn (some e) ∧
+      lower f.fn_params (proj_sig_args f.fn_sig) 1 e = some (proj_sig_res f.fn_sig, c) ∧
+      g.body = c ++ finish (proj_sig_res f.fn_sig) := by
+  unfold compile guard at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  rename_i ht
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  rename_i hv
+  dsimp only [pure, Pure.pure, bind, Bind.bind, Option.bind] at h
+  split at h <;> try contradiction
+  rename_i e he
+  split at h <;> try contradiction
+  rename_i pair hp
+  rcases pair with ⟨t, c⟩
+  dsimp only at h
+  split at h <;> try contradiction
+  rename_i hr
+  split at h <;> try contradiction
+  rename_i hc
+  split at hr <;> try contradiction
+  split at hc <;> try contradiction
+  rename_i hc'
+  subst t
+  have hg := Option.some.inj h
+  subst g
+  simp at hv
+  simp only [Bool.and_eq_true] at ht
+  exact ⟨ht.1, hv.1, hv.2, rfl, hc', e, c, he, hp, rfl⟩
+
+theorem scalars_argtype {vs : List Scalar} {ts : List Xtype}
+    (ht : ts.all scalarType = true) (h : vs.map Scalar.typ = ts.map proj_xtype) :
+    Val.has_argtype_list (vs.map Scalar.val) ts := by
+  induction vs generalizing ts with
+  | nil =>
+    cases ts with
+    | nil => exact .nil
+    | cons => simp at h
+  | cons v vs ih =>
+    cases ts with
+    | nil => simp at h
+    | cons t ts =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      simp only [List.all_cons, Bool.and_eq_true] at ht
+      refine .cons ?_ (ih ht.2 h.2)
+      obtain ⟨h, _⟩ := h
+      cases t <;> simp [scalarType] at ht <;>
+        cases v <;> simp [Scalar.typ, proj_xtype, LCC.proj_xtype] at h <;> trivial
+
+/-- For every accepted leaf and every appropriately typed argument vector,
+    the actual two silent Cminor steps and the target execution return the
+    same scalar. The machine also returns to the correct PC and preserves
+    the complete argument buffer and arbitrary stack tail. -/
+theorem compile_correct [ExternalCalls] {f : Cminor.Function} {g : Function}
+    (h : compile f = some g) (ge : Cminor.genv) (m : Mem) (k : Cminor.Cont)
+    (args : List Scalar) (ha : args.map Scalar.typ = proj_sig_args f.fn_sig)
+    (s : State) (ra : Int32) (tail : Stack) (hs : s.stack = initStack args ra tail) :
+    ∃ (v : Scalar) (mid : Cminor.State) (m' : Mem) (s' : State),
+      Cminor.Step ge (.Callstate (.Internal f) (args.map Scalar.val) k m) E0 mid ∧
+      Cminor.Step ge mid E0 (.Returnstate v.val (Cminor.call_cont k) m') ∧
+      v.typ = proj_sig_res f.fn_sig ∧ g.run s = some (ra, s') ∧
+      s'.stack = (pack args).map some ++ tail ∧ returned s' v := by
+  obtain ⟨ht, hv, hz, _, _, e, c, he, hl, hb⟩ := compile_spec h
+  obtain ⟨⟨m₁, b⟩, hm⟩ : ∃ p, Mem.alloc m 0 f.fn_stackspace = p := ⟨_, rfl⟩
+  obtain ⟨m', hf⟩ := Mem.range_perm_free m₁ b 0 f.fn_stackspace (by
+    intro ofs hi; omega)
+  rw [← ha] at hl
+  obtain ⟨v, hev, hty, se, hex, hse, hold⟩ :=
+    lower_correct ge (.Vptr b POfs.zero) m₁ f.fn_params args tail e (s := s) (n := 1)
+      (by rw [hs]; rfl) hl
+  obtain ⟨sf, hexf, hsf, hr⟩ := finish_correct hold
+  rw [hty] at hexf
+  refine ⟨v, .State f (.Sreturn (some e)) k (.Vptr b POfs.zero)
+    (Cminor.set_params (args.map Scalar.val) f.fn_params) m₁,
+    m', {sf with stack := (pack args).map some ++ tail}, ?_, ?_, hty, ?_, rfl, ?_⟩
+  · rw [← he]
+    exact .step_internal_function _ _ _ _ _ _ _ (scalars_argtype ht ha) hm (by rw [hv]; rfl)
+  · exact .step_return_1 _ _ _ _ _ _ _ _ hev hf
+  · simp [Function.run, hb, exec_append _ _ _ _ hex, hexf, hsf, hse, hs, initStack]
+  · cases v <;> exact hr
+
+end LCC.X86_32

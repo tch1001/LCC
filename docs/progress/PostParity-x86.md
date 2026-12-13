@@ -29,3 +29,47 @@ No new failing command remains. The executable driver and its theorem still
 use 64-bit pointers throughout. Next work is to generate and prove IA32
 scalar code for Cminor, run differential code-generation checks, and supply
 ABI adapters for the remaining x86-64 systems.
+
+## 2026-12-14 — Scalar leaf code generator
+
+`LCC.X86_32.compileTarget` accepts Linux/BSD IA32 and returns an executable
+instruction list with an embedding into `LCC.Asm.Function` syntax.
+`LCC.X86_32.emit` writes GNU/ELF assembly as a string. The compiler accepts
+a Cminor leaf returning a pure expression with no stack data or locals.
+It handles scalar parameters and constants, 32-bit add/subtract/multiply
+and bitwise AND/OR/XOR, and SSE2 single and double add/subtract/multiply/divide.
+Long arguments and constants use EDX:EAX. Floats use ST0 for ABI return.
+Other signatures and operations fail. This API is separate from `lcc`.
+
+`lower_correct` proves Cminor.EvalExpr and execution with the same result
+and preserved stack for any accepted expression. `compile_correct` proves
+that successful compilation and well-typed arguments on the specified
+initial word stack give two silent Cminor steps, from internal call to
+return, and a target run with the same scalar, original return PC, argument
+words and arbitrary tail. It quantifies over ExternalCalls, source memory,
+continuation, environment and initial register contents. There is no
+premise about prior successful evaluation. `emit_spec` identifies the
+compiler result behind successful rendering.
+
+The target model observes EAX/ECX/EDX, XMM0/XMM1, abstract ST0 and a
+word stack with uninitialised slots. It assumes sufficient stack extent,
+models IEEE operations as in CompCert, and omits flags and FP environment.
+The proof does not establish encoding or OS/hardware behavior, equivalence
+to the 64-bit Asm semantics, or the unrestricted Csyntax compiler theorem.
+Physical signaling-NaN behavior on x87 and other hardware FP edge cases
+remain outside this test. BSD was not executed on a BSD host.
+
+Passed checks under `../lean-job`:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.LowerProof LCC.X86_32.Print LCC`
+  (1,897 jobs with existing warnings)
+- `lake env lean --run tests/X86_32Code.lean .lake/test32.s` including
+  rejection guards, a stack execution check and four axiom checks. Only
+  propext, Classical.choice and Quot.sound occur.
+- `LEAN_JOB=../lean-job bash tests/x86_32-native.sh` assembles emitted
+  assembly, links a freestanding Linux i386 program and calls all five
+  functions from GCC `-m32 -msse2 -mfpmath=sse -O2`. The 4,096 vectors each
+  test mixed signatures and exact integer or floating bit equality.
+
+No outstanding build failure. Next work is the x86-64 OS and ABI bridge,
+then extending coverage beyond leaf arithmetic.

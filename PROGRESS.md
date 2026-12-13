@@ -2451,3 +2451,12 @@ Added IA32 address arithmetic and Linux/BSD machine and ABI semantics in
 `lake env lean tests/X86_32.lean` passed. See
 [PostParity-x86](docs/progress/PostParity-x86.md). The driver stays scoped
 to x86-64 Linux. Next, lower scalar Cminor functions to IA32 instructions.
+
+### 2026-12-14 — Post-parity x86, executable IA32/SSE2 leaf lowering
+
+`LCC.X86_32.compile_correct` connects two real Cminor steps with the
+IA32 word-stack instruction model. Native Linux differential passed for
+five GCC-called functions across 4,096 input vectors. Explicit builds and
+root passed (1,897 jobs). [Receipt](docs/progress/PostParity-x86.md).
+The restricted API rejects unsupported operations, signatures and targets.
+Next, implement separate SysV and Win64 ABI bridges for x86-64 platforms.
