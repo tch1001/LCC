@@ -159,3 +159,28 @@ Built ElabStmt, ElabStmtProof, ElabProof and root. The 24 success and 17
 rejection cases and six typed-output corruptions in `tests/ElabProof.lean`
 passed. All seven axiom checks report the standard three. Next, connect
 the transforms lane's structured switch semantics to Cabs validation.
+
+## 2026-12-14 • Structured switch validation
+
+Synced the typed switch semantics from the transforms lane at d0f65ec
+(5ccbf71 contains the shared file only). `ElabSwitch` gives Cabs its own
+label extraction, selection and execution. The validator checks all case
+casts and closed int expressions, their separately stored signed values,
+default and case uniqueness, and each nested arm statement. Unsupported
+arm syntax rejects even in unreachable cases.
+
+`TypedArm.linearize` relates both lists of operations. `ArmCode.select`
+proves the matching/default selection result, and `ArmCode.run` preserves
+fall-through, break, update effects and early returns. `TypedArm.preserve`
+lifts these facts to a complete switch and is used by the existing
+statement, program and checked Elab theorems. This fragment permits
+stacked labels and blocks, assignment, pure effects, skip, break and
+return. General labeled control flow, declarations, conditionals and
+nested switches inside an arm are outside it.
+
+Explicit builds of ElabSwitch, ElabSwitchProof, ElabStmt, ElabStmtProof,
+ElabProof and root passed. `tests/ElabProof.lean` and the 21 new checks
+in `tests/ElabSwitchProof.lean` passed, including wrong converted labels,
+a wrong cast, duplicate labels, default precedence and signed cases.
+All five new axiom checks report only the standard three. Next, support
+lexically scoped nested local int declarations.

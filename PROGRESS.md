@@ -3192,3 +3192,12 @@ word load and Memdata register encoding. It includes existence and uniqueness
 in a bounded, aligned little-endian object model. Explicit StructLoadProof
 and root builds (1898 jobs) and TransformAggregates passed. Next verify
 Rename's allocation of fresh local names.
+
+## 2026-12-14 • Elab lane • Structured switch preservation
+
+Connected Cabs to the transforms lane's typed switch evaluator and proved
+arm linearization, selection, fall-through and break preserve the observation.
+Explicit modules and root built. ElabProof regressions and all 21
+ElabSwitchProof checks passed. The five new axiom checks used the standard
+three. Nested control or declarations in arms remain unsupported.
+Next, extend nested block locals. [Lane note](docs/progress/PostParity-elab.md).

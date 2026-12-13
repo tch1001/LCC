@@ -4,6 +4,7 @@
   Unsupported arithmetic (including division by zero) fails on both sides.
 -/
 import LCC.Cparser.ElabStmt
+import LCC.Cparser.ElabSwitchProof
 
 namespace LCC.Cparser.ElabProof
 
@@ -32,11 +33,6 @@ theorem evalBlock_expand (ss : List statement) (ρ : SourceStore) :
       · rw [evalBlock, evalBlock]
         simp only [ih]
 
-inductive MatchOutcome (Γ : Scope) : Option Outcome → Option CSemantics.Outcome → Prop where
-  | fail : MatchOutcome Γ none none
-  | ret (v : Int32) : MatchOutcome Γ (some (.returned v)) (some (.returned v))
-  | normal {ρ σ} : MatchStore Γ ρ σ → MatchOutcome Γ (some (.normal ρ)) (some (.normal σ))
-
 theorem MatchOutcome.seq {Γ Δ s t k k'} (h : MatchOutcome Γ s t)
     (next : ∀ {ρ σ}, MatchStore Γ ρ σ → MatchOutcome Δ (k ρ) (k' σ)) :
     MatchOutcome Δ (ElabProof.seq s k) (CSemantics.seq t k') := by
@@ -44,27 +40,6 @@ theorem MatchOutcome.seq {Γ Δ s t k k'} (h : MatchOutcome Γ s t)
   | fail => exact .fail
   | ret v => exact .ret v
   | normal m => exact next m
-
-theorem IntExpr.discard {Γ s t} (h : IntExpr Γ s t) (ρ : SourceStore) (σ : CSemantics.Store) :
-    evalComputation ρ s = (evalExpr ρ s >>= fun _ => some ρ) ∧
-    CSemantics.execExp σ t = (CSemantics.evalExp (CSemantics.read σ) t >>= fun _ => some σ) := by
-  cases h with
-  | @unary op op' _ _ hu _ =>
-      cases op <;> simp [unaryOp] at hu <;> subst op' <;> constructor <;> rfl
-  | @binary op op' _ _ _ _ hu _ _ =>
-      cases op <;> simp [binaryOp] at hu <;> subst op' <;> constructor <;> rfl
-  | _ => constructor <;> rfl
-
-theorem Assignment.preserve {Γ ρ σ s t} (h : Assignment Γ s t) (env : MatchStore Γ ρ σ) :
-    MatchOutcome Γ (Outcome.normal <$> evalCore ρ s)
-      (CSemantics.Outcome.normal <$> CSemantics.execCore σ t) := by
-  cases h with
-  | @mk _ _ _ e' bound he =>
-      rw [evalCore, CSemantics.execCore, he.eval_eq env.agree]
-      simp only [CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
-      cases CSemantics.evalExp (CSemantics.read σ) e' with
-      | none => exact .fail
-      | some v => exact .normal (env.write bound v)
 
 theorem TypedInit.preserve {Γ ρ σ i init init' l m} (h : TypedInit Γ init init')
     (env : MatchStore Γ ρ σ) (fresh : Fresh Γ i.stamp) :
@@ -123,6 +98,9 @@ mutual
             · simp [hv, CSemantics.evalStmt]
               exact .normal env
             · simpa [hv] using ht.preserve env
+    | switch he _ hb =>
+        rw [evalStmt, CSemantics.evalStmt]
+        exact hb.preserve he env
     | block hb =>
         rw [evalStmt, CSemantics.evalStmt]
         exact hb.preserve env

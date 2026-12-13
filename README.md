@@ -178,7 +178,7 @@ The full source-language boundary remains open.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
 checks a fragment of signed-int main functions with local assignments,
-conditionals and returns. Validated Cabs and typed C trees agree on a
+conditionals, structured switches and returns. Validated Cabs and typed C trees agree on a
 partial return observation. This standalone check is outside the production
 driver. There is also a direct proof of Elab's scanner and kind selection
 for unsuffixed signed-int literals.
