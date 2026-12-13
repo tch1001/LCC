@@ -33,6 +33,13 @@ private def retSum := "int main(void){return 40+2;}"
 #guard check branches 42 {option_fpacked_structs := true, option_fstruct_passing := true}
 #guard check "int main(void){return 0 && (1/0);}" 0
 
+-- Later matching cases have priority over an earlier default. A break
+-- returns to the continuation, and the last label can fall through.
+#guard check "int main(void){int x=1; switch(x){default:return 5;case 1:x=40;case 2:x=x+2;break;}return x;}" 42
+#guard check "int main(void){switch(-1){case 5: return 9;case -1:return 7;}return 2;}" 7
+#guard check "int main(void){switch(5){case 1:case 2:return 3;default:return 4;}return 0;}" 4
+#guard check "int main(void){switch(5){case 1:return 3;}return 8;}" 8
+
 private def refuses (a b : String) : Bool :=
   match transform a, transform b with
   | some (p, _), some (_, q, _) => !TransformProof.validate p q
@@ -48,6 +55,7 @@ private def refuses (a b : String) : Bool :=
   | some (_, _, false) => true
   | _ => false
 
+#print axioms TransformProof.reifySwitch_correct
 #print axioms TransformProof.reifyStmt_correct
 #print axioms TransformProof.reifyProgram_correct
 #print axioms TransformProof.validate_eq

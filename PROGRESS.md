@@ -2830,3 +2830,11 @@ See [the integration notes](docs/progress/PostParity-integration.md).
 Validated ordinary local writes and all operand reduction orders in Csem.
 Explicit module and root builds, 15 frontend guards and five standard-axiom
 checks passed. Next add short-circuit operators. See PostParity-c2c.md.
+
+## 2026-12-14 — post-parity transforms, switch semantics
+
+Extended CSemantics and symbolic validation for structured signed-int
+switches. Fall-through, break, negative keys, and no match passed driver
+tests. Explicit builds of CSemantics and TransformProof, root build and
+both focused tests passed. Next prove the structured SwitchNorm grouping
+directly. See `docs/progress/PostParity-transforms.md`.

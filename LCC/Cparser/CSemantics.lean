@@ -101,6 +101,68 @@ def seq (a : Option Outcome) (k : Store → Option Outcome) : Option Outcome :=
   | some (.returned v) => some (.returned v)
   | some (.normal ρ) => k ρ
 
+/-- The structured signed-int switch fragment, linearised in source order.
+    Label values have already been converted to the switch type by Elab.
+    Other control shapes are rejected even in an unselected arm, since they
+    may hide additional case labels. -/
+inductive SwitchOp where
+  | caseOf (n : Int)
+  | fallback
+  | effect (e : C.exp)
+  | ret (e : C.exp)
+  | stop
+  deriving Repr
+
+abbrev SwitchCode := Option (List SwitchOp)
+
+def appendSwitch (a b : SwitchCode) : SwitchCode := do return (← a) ++ (← b)
+
+mutual
+  def switchOps : C.stmt → SwitchCode
+    | .mk .Sskip _ => some []
+    | .mk .Sbreak _ => some [.stop]
+    | .mk (.Sreturn (some e)) _ => some [.ret e]
+    | .mk (.Sdo e) _ => some [.effect e]
+    | .mk (.Sseq s t) _ => appendSwitch (switchOps s) (switchOps t)
+    | .mk (.Sblock ss) _ => blockOps ss
+    | .mk (.Slabeled (.Scase _ n) s) _ => appendSwitch (some [.caseOf n]) (switchOps s)
+    | .mk (.Slabeled .Sdefault s) _ => appendSwitch (some [.fallback]) (switchOps s)
+    | _ => none
+  termination_by s => sizeOf s
+  decreasing_by all_goals simp_wf; omega
+
+  def blockOps : List C.stmt → SwitchCode
+    | [] => some []
+    | s :: ss => appendSwitch (switchOps s) (blockOps ss)
+  termination_by ss => sizeOf ss
+  decreasing_by all_goals simp_wf; omega
+end
+
+def defaultTarget : List SwitchOp → List SwitchOp
+  | [] => []
+  | .fallback :: rest => rest
+  | _ :: rest => defaultTarget rest
+
+/-- A matching case takes priority over default, including later cases. -/
+def selectTarget (v : Int32) (otherwise : List SwitchOp) :
+    List SwitchOp → List SwitchOp
+  | [] => otherwise
+  | .caseOf n :: rest => if v == I32.repr n then rest else selectTarget v otherwise rest
+  | _ :: rest => selectTarget v otherwise rest
+
+/-- Execution starts after the selected label, falls through later labels,
+    and stops at break or return. No break escapes this switch. -/
+def runArm (ρ : Store) : List SwitchOp → Option Outcome
+  | [] | .stop :: _ => some (.normal ρ)
+  | .caseOf _ :: rest | .fallback :: rest => runArm ρ rest
+  | .ret e :: _ => .returned <$> evalExp (read ρ) e
+  | .effect e :: rest => do runArm (← execExp ρ e) rest
+
+def evalSwitch (ρ : Store) (e : C.exp) (body : C.stmt) : Option Outcome := do
+  let v ← evalExp (read ρ) e
+  let ops ← switchOps body
+  runArm ρ (selectTarget v (defaultTarget ops) ops)
+
 mutual
   def evalStmt (ρ : Store) : C.stmt → Option Outcome
     | .mk .Sskip _ => some (.normal ρ)
@@ -111,6 +173,7 @@ mutual
     | .mk (.Sif c t f) _ => do
         if (← evalExp (read ρ) c) == I32.zero then evalStmt ρ f else evalStmt ρ t
     | .mk (.Sblock ss) _ => evalBlock ρ ss
+    | .mk (.Sswitch e body) _ => evalSwitch ρ e body
     | _ => none
   termination_by s => sizeOf s
   decreasing_by all_goals simp_wf; omega
