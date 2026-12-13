@@ -2466,3 +2466,12 @@ decomposition, a checked Cminor leaf compiler and a kernel proof from
 Cminor.EvalExpr to the returned register. Explicit builds and the root
 succeeded. Assembly printing and execution tests are next. See
 [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Assembly and execution
+
+The experimental preprocessed integer C adapter now emits RV32 and RV64
+assembly for single-return arithmetic functions. Clang and LLD assembled and
+linked the outputs. Unicorn matched 8,160 calls against Clang and checked
+preserved registers. The source adapter and printer remain unverified.
+Next prove the link between accepted definitions and the Cminor result
+theorem. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).

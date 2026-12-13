@@ -1,5 +1,5 @@
 import LCC.RISCV
-open LCC LCC.RISCV
+namespace LCC.RISCV
 
 #guard all_mregs.length == 58
 #guard register_by_name "X31" == none
@@ -30,7 +30,7 @@ private def locations (m : Model) (xs : List Xtype) (va : Option Int := none) :=
 #guard make_env .rv32 ⟨3, 2, 4, [.int 3, .fp 8]⟩ == ⟨48, 12, 16, 32, 20, 40, [.int 3, .fp 8]⟩
 #guard make_env .rv64 ⟨3, 2, 4, [.int 3, .fp 8]⟩ == ⟨64, 16, 24, 48, 32, 56, [.int 3, .fp 8]⟩
 
-#print axioms loc_arguments_acceptable
+#print axioms LCC.RISCV.loc_arguments_acceptable
 #print axioms frame_env_ranges
 #print axioms frame_env_aligned
 #print axioms MReg.index_inj
@@ -59,3 +59,14 @@ private def wideLeaf : Cminor.Function :=
 #print axioms selectBinary_correct
 #print axioms translExpr_correct
 #print axioms compileLeaf_correct
+
+#guard emitInstruction .rv32 ⟨.tmp 0, .li64 1⟩ == none
+#guard emitInstruction .rv32 ⟨.tmp 0, .alu .w .add (.tmp 1)⟩ == some "\tadd\tx5, x5, x6\n"
+#guard emitInstruction .rv64 ⟨.tmp 0, .alu .w .add (.tmp 1)⟩ == some "\taddw\tx5, x5, x6\n"
+#guard emitBlock .rv32 "bad\nlabel" [] == none
+#guard IntegerC.parseType .rv32 [.SpecType .Tlong] == some ⟨.w, false⟩
+#guard IntegerC.parseType .rv64 [.SpecType .Tlong] == some ⟨.l, false⟩
+#guard IntegerC.parseType .rv32 [.SpecType .Tlong, .SpecType .Tlong] == none
+
+#print axioms rv32_no_long
+end LCC.RISCV

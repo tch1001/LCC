@@ -63,3 +63,48 @@ compileLeaf_correct are subsets of propext, Classical.choice and Quot.sound.
 A timeout in cast lowering was resolved by applying the shift lemmas directly.
 No failing command remains. Next generate assembly, assemble for both
 widths, and compare execution against an independent compiler.
+
+## 2026-12-14 · Assembly and register-level differential execution
+
+The opt-in entry point reads preprocessed C. The deployed lcc executable
+is unchanged. For example, after building LCC.RISCV, run
+
+```sh
+lake env lean --run tests/RISCVEmit.lean rv32 input.i > output.s
+clang --target=riscv32-linux-gnu -march=rv32imafd -mabi=ilp32d -c output.s
+lake env lean --run tests/RISCVEmit.lean rv64 input.i > output.s
+clang --target=riscv64-linux-gnu -march=rv64imafd -mabi=lp64d -c output.s
+lake env python3 tests/riscv-leaf.py
+```
+
+IntegerC uses Parse.parse_preprocessed_text and Elab.parse_int. Its restricted
+Cabs adapter handles definitions with a single return, typed integer
+parameters, signed and unsigned arithmetic, comparisons, shifts, common
+conversions, explicit narrow casts and integer constants. Long is 32 bits
+on RV32 and 64 bits on RV64. Long long is currently RV64 only. Unsupported
+definitions fail the whole translation. This is unverified glue. It
+bypasses C2C, SimplExpr and the RTL pipeline. It does not implement the
+language's full constraints, diagnostics or preprocessor.
+
+TargetPrinter selects width-specific instructions, expands comparisons
+and width changes, and delegates large 64-bit constants to assembler li.
+rv32_no_long proves that successful rendering of an instruction on RV32
+requires its width tag to be word. There is no text-to-binary theorem.
+
+The two changed modules, the aggregator, LCC (1,903 jobs) and
+tests/RISCV.lean passed. The new width rejection proof uses propext and
+Quot.sound. The differential script invokes the system Clang and LLD
+because Lake's bundled Clang lacks RISC-V. It checks little-endian ELF
+width and double ABI flags, runs both integer leaf implementations in
+Unicorn, checks sp, gp, tp, all integer callee saves and return, and
+compares the full result register against Clang -O2 -fwrapv.
+
+| Target | Definitions | Compared calls | Mixed valid/invalid unit |
+|---|---:|---:|---|
+| RV32 ILP32D | 96 | 3,840 | rejected without assembly |
+| RV64 LP64D | 108 | 4,320 | rejected without assembly |
+
+The reference CompCert checkout is configured for x86-64. No RISC-V ccomp
+parity claim follows. The bundled Clang failure and a namespace ambiguity
+in the tests were resolved. Next strengthen the proof boundary for
+accepted definitions and inspect target-specific floating-point support.
