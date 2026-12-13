@@ -222,3 +222,24 @@ The explicit module and root built. `tests/ElabComplete.lean` derives
 validation of a concrete file solely from a typing derivation. All seven
 axiom checks report the standard three. Next, relate the name and stamp
 invariant directly to the real environment operations.
+
+## 2026-12-14 • Direct environment and local introduction proofs
+
+`ElabEnvProof` proves the lookup equations for the real `Env.add_ident`
+tree-map implementation. Insertion shadows by spelling but preserves
+nonidentical stamped identifiers, including those with the same spelling.
+`LocalScope` relates these two lookup modes to the checker context.
+`enter_auto_base` and `enter_auto_run` prove that actual automatic local
+introduction without a same-scope name or typedef conflict has no linkage,
+increments the gensym exactly once and otherwise preserves both states.
+`LocalScope.enter` combines these facts at a fresh block, proving preservation
+of the local scope relation, the new lookup, freshness and same-scope
+redeclaration detection. It requires the relation for outer locals, bounded
+visible identifier and typedef stamps and a sufficiently advanced gensym.
+No claim about arbitrary Elab control paths establishing those premises is
+made.
+
+The explicit module and root built. `tests/ElabEnvProof.lean` exercises
+three actual monadic runs with shadowing, stamp lookup and scope restoration.
+All seven axiom checks report exactly the standard three. Next, strengthen
+the direct scanner result to cover overflow and successful-result inversion.

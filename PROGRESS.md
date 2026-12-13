@@ -2527,3 +2527,11 @@ Built ElabComplete and root. `validate_iff` and `checkedElab_iff` prove
 completeness for the specified fragment. `tests/ElabComplete.lean` passed
 including all seven standard axiom checks. Next, prove a direct link to
 Elab's environment. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Direct local introduction proof
+
+Built ElabEnvProof and root. Proved the actual Env lookup and Elab automatic
+local introduction equations and fresh-scope preservation under stated
+stamp and binding hypotheses. Three executable tests and seven standard
+axiom checks passed. Next, strengthen the scanner theorem.
+[Lane note](docs/progress/PostParity-elab.md).

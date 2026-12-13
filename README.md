@@ -72,8 +72,8 @@ An additional [Elab validation proof](docs/progress/PostParity-elab.md)
 checks a fragment of signed-int main functions with lexically scoped
 locals, assignments, conditionals, structured switches and returns.
 Validated Cabs and typed C trees agree on a partial return observation. This standalone check is outside the production
-driver. There is also a direct proof of Elab's scanner and kind selection
-for unsuffixed signed-int literals.
+driver. Direct proofs cover Elab's scanner and kind selection for unsuffixed
+signed-int literals, lexical lookup and fresh automatic local introduction.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
