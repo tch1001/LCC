@@ -19,6 +19,17 @@ import LCC.Common.Subtyping
 import LCC.Target.Spec
 import LCC.Target.Selection
 import LCC.Target.Float
+import LCC.Target.Layout
+import LCC.Target.Machine
+import LCC.Target.Memdata
+import LCC.Target.Split
+import LCC.Target.Memory
+import LCC.Target.Operators
+import LCC.Target.Cminor
+import LCC.Target.CminorRun
+import LCC.Target.CminorStep
+import LCC.Target.Globalenvs
+import LCC.Target.CminorProgram
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV

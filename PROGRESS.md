@@ -2563,3 +2563,56 @@ The integer path now proves terminating Cminor call and main results
 over XLEN-bit registers. Builds, Lean checks and 28,960 differential calls
 passed. Text and object interpretation remain open. Next check the
 target-indexed Cminor evaluator. [Details](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity targets · C machine and storage layout
+
+Target.Machine and Target.Layout connect the architecture model to Cutil,
+Frontend, AST and Ctypes, including target-indexed aggregate environments.
+Proved exact specialization, field bounds, alignment and non-overlap. Root
+and TargetLayout checks pass. Next port byte and opaque pointer storage.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Memory values
+
+LCC.Target.Memdata now implements byte serialization, opaque pointer fragments
+and all eleven memory chunks on indexed values. Same-chunk round trips and
+specialization to deployed encoding and decoding are proved. Root and
+TargetMemdata checks pass. Next prove nonvacuous 32-bit split accesses.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Permission-checked memory and split accesses
+
+Added LCC.Target.Split and LCC.Target.Memory. The real Mem operations now
+support a typed interface with target-specific byte order, alignment,
+pointer bounds and split accesses. Checked read-after-write, disjoint load
+preservation, specialization and all four split theorems. Root and memory
+regressions pass. Next connect target-dependent integer and pointer operators.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor expressions
+
+LCC.Target.Operators and LCC.Target.Cminor support target-width pointer
+arithmetic, comparisons, all Cminor expression forms, all unary and binary
+operations and memory reads. run_iff and stuck_iff characterize the built
+specialization exactly against Cminor.EvalExpr. Root and TargetCminor
+regressions passed. Next advance expression lists and Cminor transitions.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor transitions
+
+Target.Cminor.prepare executes the silent Cminor rules and exposes pending
+external actions. prepare_iff proves equivalence with all 23 deployed Step
+rules, with the same trace and successor. runSilent_sound proves a
+successful fuel-bounded run reaches the recorded return value and memory.
+Root and TargetCminorStep regressions passed. Next connect target-aware
+global initialization. See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor programs
+
+Target.Globalenvs initializes all AST programs with target pointer sizes,
+byte order and alignment. Target.CminorProgram adds checked program entry,
+whole-program semantics and a fuel-bounded interpreter. semantics_built
+proves equality with LCC.Cminor.semantics and execute_sound gives a
+termination witness across targets. Root and TargetCminorProgram regressions
+passed. Next provide checked external memory operations.
+See [the target receipt](docs/progress/PostParity-targets.md).

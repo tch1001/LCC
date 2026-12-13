@@ -86,3 +86,170 @@ floating operations. They do not prove the behavior of emitted instructions.
 Classical.choice and Quot.sound. Twelve bit-pattern checks cover signaling
 and quiet values, invalid multiply, FMA ordering and precision conversion.
 Next connect the target to C layout and memory operations.
+
+## 2026-12-14 · C machine and storage layout
+
+`LCC.Target.Machine` selects existing Cparser.Machine records using CompCert
+3.17 driver/Frontend.ml's cases. In particular Cygwin uses the x86_64
+machine record, independently of its Win64 calling convention. The
+machine_layout and pointer_kinds theorems prove cross-layer agreement of
+widths, alignments, character bit order and signedness of pointer-related
+integer kinds. built_cutil proves specialization to the real Cutil scalar
+kind helpers and Frontend.abi_macros.
+
+`LCC.Target.Layout` supplies target-specific type and signature projections,
+pointer access mode, chunk alignment and recursive Ctypes size/alignment
+queries. A private storage projection permits reuse of the actual
+Ctypes.build_composite_env without exposing a projected type to value code.
+It substitutes unsigned 32-bit storage for 32-bit pointers and supplies IA32
+natural alignment only where no explicit alignment is present. storage_size
+and storage_align prove that the projection computes the direct target
+equations on all types and environments. Layout t carries the build
+certificate and original definitions, keeping layouts target-indexed.
+
+offset_in_range and unionOffset_in_range bound ordinary fields within a
+named composite's padded size. offset_in_range also proves alignment.
+offset_no_overlap handles distinct fields including bitfields. Theorems
+assume successful field and type lookups, plus declaration membership for
+the named bounds. measure_built proves equality with the real Ctypes
+environment, size and alignment queries for arbitrary definitions and types,
+including propagation of build errors. This models Ctypes layout, without
+claiming the whole C elaborator or ABI lowering is now parametric.
+
+`lake build LCC.Target.Machine`, `lake build LCC.Target.Layout`,
+`lake env lean tests/TargetLayout.lean` and `lake build LCC` (1,895 jobs)
+passed. The inspected theorems use only the three standard axioms or fewer.
+Regressions cover nested structs and unions on all targets, overridden
+alignments, rejection of incomplete or duplicate definitions, signature
+projection and wchar_t macros. Next implement endianness-aware integer and
+opaque pointer memory operations and 32-bit split accesses.
+
+## 2026-12-14 · Target-indexed values and memory
+
+`Value t` carries a pointer offset of exactly t.pointerBits bits. A pointer
+stored as opaque Memval.Fragment widens its offset losslessly. Extraction
+verifies that the offset fits, so a malformed out-of-range fragment cannot
+alias a valid offset through truncation. ofVal_toVal and toVal_inj prove
+the embedding lossless. The executable offset_ptr operation has a proof
+of associativity and a bridge to the existing Val.offset_ptr.
+
+The byte-order functions reuse bytes_of_int and int_of_bytes. decode_encode_int
+proves the full modulus result for arbitrary lengths. encode_val, decode_val
+and load_result handle every value and memory chunk. encode_val_length and
+decode_encode_val prove lengths and same-chunk read-after-write for every
+target. The built specialization theorems relate the actual LCC.encode_val,
+LCC.decode_val and Val.load_result to these definitions on arbitrary inputs.
+The results concern memory contents. They omit blocks, permissions, memory
+injections and the compiler-wide memory simulation.
+
+`lake build LCC.Target.Memdata`, `lake env lean tests/TargetMemdata.lean`
+and `lake build LCC` (1,896 jobs) passed, with only the three standard
+axioms or fewer in inspected proofs. Regressions cover both byte orders,
+fragment corruption and representability, pointer-width mismatch, signed
+loads and wraparound on every target. Next prove the split-access theorems
+on targets where ptr64 is actually false.
+
+## 2026-12-14 · Permission-checked memory and split accesses
+
+`LCC.Target.Memory` wraps the actual Mem state at a particular target.
+Allocation, freeing, permission updates and byte operations are the original
+ones. can_load and can_store prove exact permission and alignment conditions.
+load_store_same, loadv_storev_same and load_store_other prove same-location
+round trips and disjoint preservation. load_built, store_built, loadv_built
+and storev_built establish coincidence with existing operations, including
+failure, for arbitrary x86-64 Linux memory states and indexed values.
+
+`LCC.Target.Split` handles both byte orders and arbitrary memory fragments.
+The 32-bit load theorems use CompCert's less-defined relation because a
+partially initialized wide location may have a defined narrow read.
+The store theorem establishes the identical final memory. The four
+load_int64_split, store_int64_split, loadv_int64_split and storev_int64_split
+theorems in Target.Memory require a successful wide operation and
+t.ptr64 = false, which holds on the actual 32-bit target constructors. The
+value-addressed cases prove the intermediate pointer cannot wrap. The
+original fixed-target file had only vacuous versions of these statements.
+
+`lake build LCC.Target.Split`, `lake build LCC.Target.Memory`,
+`lake env lean tests/TargetMemory.lean` and `lake build LCC` passed.
+Inspected proofs use at most the three standard axioms. The regressions
+exercise actual loads and stores on all targets including word order,
+unaligned accesses, permissions, freeing, pointer preservation and a
+32-bit overflow case where the underlying block has sufficient permissions.
+Full memory injection/extension, target-wide semantics and code generation
+remain open. Next connect target-specific pointer arithmetic.
+
+## 2026-12-14 · Pointer operators and Cminor expressions
+
+`LCC.Target.Operators` implements Value.add, sub, addl, subl, cmpu_bool and
+cmplu_bool using the selected pointer width. Two general displacement
+round-trip proofs include modular wraparound. Pointer comparisons distinguish
+weak validity (including one-past) from cross-block validity.
+
+`LCC.Target.Cminor.eval` executes every Cminor expression constructor and
+every unary and binary opcode. It uses the actual Cminor syntax, an explicit
+symbol resolver and variable environment, target memory and the selected
+arithmetic. Shared numeric operations have an explicit exhaustive list.
+Offset fields in the existing syntax are 64-bit. On a narrower target an
+out-of-range offset fails evaluation. offset_exact and offset_sound prove
+that accepted offsets are lossless, including all encodings from the target.
+
+At the existing built target, run_iff proves equivalence to Cminor.EvalExpr
+for arbitrary global environment, stack pointer, environment, memory,
+expression and value. stuck_iff proves exact correspondence for the absence
+of a derivation. These results do not entail a compiler simulation for a
+different target or a theorem about external calls.
+
+`lake build LCC.Target.Operators`, `lake build LCC.Target.Cminor`,
+`lake env lean tests/TargetCminor.lean` and `lake build LCC` (1,900 jobs)
+passed. The five inspected proofs use at most the three standard axioms.
+Regressions exercise pointer add/subtract, stack/global addresses, variable
+lookup, weak validity, memory reads, out-of-range constants and floating NaN
+selection. Next connect expression-list evaluation and Cminor transitions.
+
+## 2026-12-14 · Cminor transitions
+
+LCC.Target.CminorRun operates over ordinary Cminor states. It validates
+offsets when converting from the common representation, checks internal
+arguments at the selected width, and returns an explicit request for both
+builtin and external function actions. The continuation only advances with
+an external result value and memory. In LCC.Target.CminorStep, prepare_iff
+proves equivalence between completed requests on the built target and the
+existing Cminor.Step relation on arbitrary states, traces and successors.
+The theorem is polymorphic in ExternalCalls. runSilent_sound proves that
+every successful run at this target gives a finite Step execution with empty
+trace ending in the recorded return state. A run may stop without a result
+on fuel exhaustion, a pending external call or a stuck state.
+
+Explicit builds of LCC.Target.CminorRun, LCC.Target.CminorStep and LCC
+(1,902 jobs) passed. lake env lean tests/TargetCminorStep.lean passed across
+all 39 targets for calls, stack reads/writes, goto, external actions, width
+checks and fuel. Five inspected proofs use only standard Lean axioms. No
+claim of source compilation or independently verified foreign external
+semantics follows. Next implement target-aware global initialization and
+connect an executable program entry point to Cminor.InitialState.
+
+## 2026-12-14 · Global initialization and Cminor programs
+
+LCC.Target.Globalenvs specializes initialization for arbitrary Program F V,
+with a checked shared offset representation and target-specific stores.
+initWrite_zero justifies sharing the byte-by-byte zero fill. storeInit_addr
+proves that successful address writes read back as the resolved symbol and
+the original offset. initMem_genv_next and freshness corollaries hold across
+targets. initMem_built proves equality with Genv.init_mem, including failures.
+
+LCC.Target.CminorProgram provides initial, step and withEffects, allowing
+the external relation to depend on the global environment. semantics_built
+proves equality to LCC.Cminor.semantics for any ExternalCalls instance.
+execute_sound gives ProgramBehaves with empty trace and the recorded return
+code whenever execute succeeds, independent of which external effects are
+chosen. execute_built instantiates the original Cminor semantics. Success
+still excludes pending external actions. Other targets need their own
+external semantics and a verified compiler to the corresponding assembly.
+
+Explicit builds of LCC.Target.Globalenvs, LCC.Target.CminorProgram and LCC
+(1,904 jobs) passed. lake env lean tests/TargetCminorProgram.lean passed
+eight axiom checks (only the three standard axioms) and all-target
+regressions including forward symbol references, mixed pointer/word
+initializers, target byte order, readonly globals, malformed offsets and
+invalid main. Next implement checked external memory operations and prove
+their specialization at the built target.
