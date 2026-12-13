@@ -2486,3 +2486,12 @@ calling conventions. The driver and compiler theorem remain x86-64 only.
 register tables and EABI calling convention. Explicit module builds, root build
 and `tests/PowerPC.lean` passed. No production target enabled. Next port
 stack layout and instruction semantics. See [PowerPC](docs/progress/PostParity-powerpc.md).
+
+### 2026-12-14 — Post-parity x86, IA32 calling convention
+
+Added IA32 address arithmetic and Linux/BSD machine and ABI semantics in
+`LCC/X86_32`. The stack round-trip and non-overlap proofs use the shared
+`loc_arguments_32` algorithm. Explicit module builds, `lake build LCC` and
+`lake env lean tests/X86_32.lean` passed. See
+[PostParity-x86](docs/progress/PostParity-x86.md). The driver stays scoped
+to x86-64 Linux. Next, lower scalar Cminor functions to IA32 instructions.
