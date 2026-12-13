@@ -142,3 +142,25 @@ intervening function body.
 (1,897 jobs). `lake env lean tests/RuntimeVararg.lean` passed, including
 ten axiom checks. No failures remain. Next connect byte-level validation
 to the variadic algorithms.
+
+## 2026-12-14 — checked variadic bytes
+
+`LCC.Runtime.VarargBytes` recognizes the two-basic-block fetch routine
+shape, decoding the field offsets, limit, addressing modes, widths, stride
+and writeback from text. JAE must point at the second block. A tail JMP
+must resolve by signed displacement to the candidate int64 symbol.
+The save decoder reads six GP stores, TESTB/JE, eight MOVAPS source
+registers and disp8/disp32 addresses and checks the jump to RET. The
+executors use those decoded operands. `runFetch_eq` and `runSave_eq`
+prove the validated computations coincide with the proven algorithms.
+`checked_first_fetch` uses both in the composed theorem. This remains a
+scalar, memory-level model through each RET. It does not yet present
+a fetch result in caller registers or choose an external-function model.
+
+`lake build LCC.Runtime.VarargBytes LCC` passed (1,898 jobs).
+`lake env lean tests/RuntimeVararg.lean` passed twelve axiom checks and
+the memory regressions. `RUNTIME=/home/degen2/lcc/runtime python3
+tests/runtime-linked.py` accepted all eight helpers at both placements
+and rejected 20 altered slices or missing/corrupt data views by
+`decide +kernel`. No failures remain. Next connect the names and
+signatures to C2C and make the vararg external-call boundary explicit.

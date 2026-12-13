@@ -40,12 +40,15 @@ def fixture(folder, archive, rodata, lean):
     print(f"def rodata : List Nat := {list(data)}", file=lean)
     print(f"def read8 (p : Int) : List Nat := if p < {data_base} then [] else "
           f"(rodata.drop (p - {data_base}).toNat).take 8", file=lean)
-    for kind in ("utod", "utof", "dtou"):
-        base, size = syms["__compcert_i64_" + kind]
+    def sliced(name):
+        base, size = syms["__compcert_" + name]
         start = base - text_base
         if start < 0 or start + size > len(text):
             raise ValueError("invalid symbol range")
-        code = list(text[start:start+size])
+        return base, list(text[start:start+size])
+
+    for kind in ("utod", "utof", "dtou"):
+        base, code = sliced("i64_" + kind)
         print(f"def leaf_{kind} : Image := ⟨{base}, {code}, read8⟩", file=lean)
         print(f"example : check .{kind} leaf_{kind} = true := by decide +kernel", file=lean)
         # Damage a branch displacement. Validation checks even untaken paths.
@@ -57,6 +60,22 @@ def fixture(folder, archive, rodata, lean):
           ":= by decide +kernel", file=lean)
     print("example : check .dtou {leaf_dtou with read8 := fun _ => List.replicate 8 0} "
           "= false := by decide +kernel", file=lean)
+    # Include the int64 target before the signed backward composite jump.
+    for kind, at in (("int64", 6), ("int32", 6), ("float64", 10), ("composite", 1)):
+        base, code = sliced("va_" + kind)
+        print(f"def va_{kind} : Image := ⟨{base}, {code}, read8⟩", file=lean)
+        print(f"example : Vararg.checkFetch .{kind} va_{kind} va_int64 = true "
+              ":= by decide +kernel", file=lean)
+        code[at] ^= 1
+        print(f"example : Vararg.checkFetch .{kind} ⟨{base}, {code}, read8⟩ va_int64 = false "
+              ":= by decide +kernel", file=lean)
+    base, code = sliced("va_saveregs")
+    print(f"def va_save : Image := ⟨{base}, {code}, read8⟩", file=lean)
+    print("example : Vararg.checkSave va_save = true := by decide +kernel", file=lean)
+    # Redirect the last SIMD save to the wrong slot.
+    code[-5] ^= 16
+    print(f"example : Vararg.checkSave ⟨{base}, {code}, read8⟩ = false "
+          ":= by decide +kernel", file=lean)
     print(f"end Placement{rodata}", file=lean)
 
 
@@ -65,11 +84,11 @@ def main():
     with TemporaryDirectory(dir=".lake") as tmp:
         path = Path(tmp) / "RuntimeLinked.lean"
         with path.open("w") as lean:
-            print("import LCC.Runtime.Call\nopen LCC.Runtime.X86", file=lean)
+            print("import LCC.Runtime.VarargBytes\nopen LCC.Runtime.X86", file=lean)
             for address in (0x410000, 0x3f0000):
                 fixture(path.parent, archive, address, lean)
         subprocess.run(["lake", "env", "lean", path], check=True)
-    print("Validated 6 linked conversion leaves and rejected 10 damaged candidates.")
+    print("Validated 16 linked runtime leaves and rejected 20 damaged candidates.")
 
 
 if __name__ == "__main__":

@@ -2504,3 +2504,13 @@ relevant registers at both entry points. It derives both saved contents
 and initialized cursor. Explicit module and root builds passed (1,897
 jobs), as did ten axiom checks. Next link the vararg algorithms to actual
 ELF helper bytes. Details in [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, variadic byte validation
+
+`Vararg.checked_first_fetch` runs decoded save and retrieval helpers around
+the real va_start fragment. The validator checks effective addresses,
+transfer widths, both branches, MOVAPS registers and the backward
+composite jump. Linked test accepted 16 slices and rejected 20 damaged
+ones. Explicit module and root builds (1,898 jobs) and twelve axiom checks
+passed. Next connect C2C declarations and expose the precise external
+semantics boundary. See [the helpers log](docs/progress/PostParity-helpers.md).
