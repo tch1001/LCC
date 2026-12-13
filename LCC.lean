@@ -241,7 +241,7 @@ import LCC.MenhirLib.Main
 import LCC.Cparser.Cabs
 import LCC.Cparser.Parser
 import LCC.Cparser.Pretoken
-import LCC.Cparser.PreprocessProof
+import LCC.Cparser.Preprocess.Unique
 import LCC.Cparser.Lexer
 import LCC.Cparser.LexerProof
 import LCC.Cparser.Preparser

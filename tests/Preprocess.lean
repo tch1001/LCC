@@ -1,10 +1,12 @@
-import LCC.Cparser.PreprocessProof
+import LCC.Cparser.Preprocess.Unique
 
 open LCC.Cparser.Preprocess
 
 #print axioms step_sound
 #print axioms process_sound
 #print axioms run_sound
+#print axioms Translates.unique
+#print axioms run_fuel_independent
 
 private def exampleEnv : Env :=
   { headers :=

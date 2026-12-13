@@ -117,3 +117,15 @@ reached C2C. In both modes the validator rejected separate source, header
 and output mutations. The three printed theorems have only the standard
 axioms. No open build failure. Next strengthen the acceptance result by
 proving determinism of the preprocessing derivations.
+
+## 2026-12-14 • Deterministic semantics
+
+`Translates.unique` proves uniqueness of output for any two derivations,
+independently of the implementation's recursion limits. It follows through
+maximal lexical paths, argument parsing, macro expansion, directives and
+recursive file application. `run_fuel_independent` derives equality of
+successful texts for two arbitrary budgets. Rejection can still depend on
+budget. `lake build LCC.Cparser.Preprocess.Unique`, the main preprocessing
+regressions and `lake build LCC` (1904 jobs) passed with only standard
+axioms in the new exported results. No open failure. Next prove completeness
+for the restricted semantics at a sufficiently large budget.

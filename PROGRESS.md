@@ -2961,3 +2961,9 @@ the non-debug expander and printer for integration. Explicit and root builds
 and 17 kernel receipts pass. Filesystem semantics and tool fidelity remain
 open. Next connect the executable plan loop per
 [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 • Post-parity preprocessing, determinism
+
+`Translates.unique` and `run_fuel_independent` pass kernel audit, regressions
+and root build. Next prove sufficient-budget completeness. See the
+[lane notes](docs/progress/PostParity-preprocess.md).
