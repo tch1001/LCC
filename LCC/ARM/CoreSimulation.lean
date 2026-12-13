@@ -82,16 +82,34 @@ theorem CoreProgram.head {i : Mach.Instruction} (ok : CoreProgram ge)
   | wf_normal_state _ _ _ _ _ _ f _ find tail =>
     exact ok _ _ find i (tail.subset (List.mem_cons_self ..))
 
+/-- A source step can proceed without invoking either external-call rule. -/
+def Internal (ge : Mach.genv) : Mach.State → Prop
+  | .State _ _ _ (.Mbuiltin .. :: _) _ _ => False
+  | .Callstate _ b _ _ => ∀ ef, ge.find_funct_ptr b ≠ some (.External ef)
+  | _ => True
+
+theorem CoreProgram.internal {st : Mach.State} (ok : CoreProgram ge)
+    (wf : Mach.WfState ge st) : Internal ge st := by
+  cases st with
+  | State _ _ _ code _ _ =>
+    cases code with
+    | nil => trivial
+    | cons i _ => cases i <;> first | trivial | exact ok.head wf
+  | Callstate _ b _ _ =>
+    intro ef h
+    exact ok _ _ h
+  | Returnstate => trivial
+
 theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
-    (env : EnvMatch cfg ge te) (ok : CoreProgram ge)
+    (env : EnvMatch cfg ge te) (ok : Internal ge st)
     (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
-    (wf : Mach.WfState ge st) (hmatch : ExtMatch cfg ge te st t) :
+    (hmatch : ExtMatch cfg ge te st t) :
     tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ ExtMatch cfg ge te st' t' := by
   obtain ⟨rs, tm⟩ := t
   obtain ⟨mem,live,hm⟩ := hmatch
   have next := live.step h
   cases h <;> simp only [state_mem,with_mem,Live] at mem live hm
-  case exec_function_external hfun _ _ _ => exact False.elim (ok _ _ hfun)
+  case exec_function_external hfun _ _ _ => exact False.elim (ok _ hfun)
   case exec_function_internal hfun alloc link saved hrs =>
     subst_vars
     obtain ⟨_,ta,mem₁⟩ := mem.alloc alloc
@@ -166,7 +184,7 @@ theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     obtain ⟨_,ts,mem'⟩ := mem.store_stack save (hm.agree.data _)
     obtain ⟨out, steps, mt⟩ := exec_Msetstack ext hm ts
     exact ⟨rfl, _, steps, mem', next, mt⟩
-  all_goals exact False.elim (ok.head wf)
+  all_goals exact False.elim ok
 
 
 theorem core_steps {st st' : Mach.State} {t : Asm.State} {tr : Trace}
@@ -177,7 +195,7 @@ theorem core_steps {st st' : Mach.State} {t : Asm.State} {tr : Trace}
   induction h generalizing t with
   | refl => exact ⟨rfl, _, .refl _, hm⟩
   | cons step _ ih =>
-    obtain ⟨rfl, mid, run, mm⟩ := memory_step env ok step wf hm
+    obtain ⟨rfl, mid, run, mm⟩ := memory_step env (ok.internal wf) step hm
     obtain ⟨rfl, endstate, rest, mt⟩ := ih (Mach.wf_step _ _ _ _ step wf) mm
     exact ⟨rfl, endstate, run.trans rest, mt⟩
 

@@ -264,3 +264,25 @@ the cached parent SP. Five explicit builds and root (1,933 jobs) passed,
 as did 94 guards and the axiom checks. Next extend the trace relation to
 builtins and external functions under an explicit compatibility hypothesis
 on external calls.
+
+## 2026-12-14 · Finite trace preservation for full ARM Mach
+
+`ExternalArguments` and `ExternalProof` transport builtin expressions,
+register and stack arguments, paired longs, caller-save clobbers and
+results through the register and memory refinement relations.
+`termination_preserved` applies to every successfully translated Mach
+program and finite terminating execution. The assembly execution has the
+same event trace and exit code. The one additional premise
+`ExternalCompatible` concerns the external-call relation alone. It must
+preserve observations and related results under argument and byte memory
+refinement with identical permissions. No concrete C runtime or operating
+system semantics is assumed to satisfy this without proof.
+`core_termination_preserved` continues to apply without this premise for
+internal programs without builtins.
+
+The test suite proves a nonempty syscall trace for an external function
+returning an arbitrary word, including compatibility of its external
+semantics. Five modules and root (1,936 jobs) built, and the ARM suite and
+axiom checks passed. Next strengthen the step theorem with a decreasing
+measure on return stutters and connect it to the common forward simulation
+framework.

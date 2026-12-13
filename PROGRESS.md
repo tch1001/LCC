@@ -2523,3 +2523,10 @@ passed. Next lift ARM byte accesses to memory extension.
 defined-store restriction for every internal no-builtin Mach program.
 Builds and tests passed. Next prove trace preservation for external and
 builtin steps under an explicit external relation hypothesis.
+
+## 2026-12-14 · ARM32 finite trace preservation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records full finite
+Mach-to-assembly execution and trace preservation under compatible external
+semantics. Builds and tests passed. Next connect non-stuttering progress
+to the common simulation framework.

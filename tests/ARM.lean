@@ -1,4 +1,5 @@
 import LCC.ARM.CoreExample
+import LCC.ARM.Termination
 
 namespace LCC.ARM.Tests
 
@@ -363,5 +364,48 @@ example : CoreProgram (Genv.globalenv refiningStore) := by
 #print axioms Extends.free
 #print axioms Extends.alloc
 #print axioms core_steps
+
+namespace External
+
+def readWord : ExternalFunction := .EF_external "read_word" signature_main
+def trace (n : Int32) : Trace := [.Event_syscall "read_word" [] (.EVint n)]
+def read (n : Int32) : ExternalCall :=
+  fun ef _ args m tr v m' => ef = readWord ∧ args = [] ∧ tr = trace n ∧ v = Vint n ∧ m' = m
+
+theorem compatible (n : Int32) : ExternalCompatible (read n) := by
+  rintro ef se args m tr v m' targs tm ⟨rfl,rfl,rfl,rfl,rfl⟩ ld mem
+  cases ld
+  exact ⟨Vint n,tm,⟨rfl,rfl,rfl,rfl,rfl⟩,.inr rfl,mem⟩
+
+def source : Mach.Program := ⟨[(.xH, .Gfun (.External readWord))], [.xH], .xH⟩
+def target : Asm.Program := ⟨[(.xH, .Gfun (.External readWord))], [.xH], .xH⟩
+
+theorem run (cfg : Config) (n : Int32) :
+    ∃ s t, Asm.initial_state cfg target = some s ∧
+      Asm.Steps cfg (Genv.globalenv target) (read n) s (trace n) t ∧ Asm.final_state t = some n := by
+  obtain ⟨⟨mg,b⟩, alloc⟩ := (show ∃ a, Mem.alloc Mem.empty 0 1 = a from ⟨_,rfl⟩)
+  obtain ⟨m, drop⟩ := Mem.range_perm_drop_2 mg b 0 1 .Nonempty
+    (fun o h => Mem.perm_alloc_2 _ _ _ _ _ alloc o _ h)
+  have init : Genv.init_mem cfg source = some m := by
+    simp [Genv.init_mem,source,Genv.alloc_global,alloc,drop]
+  let ms := Mach.Regmap.init Vundef
+  let ms' := Mach.set_pair (loc_result cfg signature_main) (Vint n) (Mach.undef_caller_save_regs ms)
+  have step : Mach.Step cfg (read n) (return_address_offset cfg) (Genv.globalenv source)
+      (.Callstate [] .xH ms m) (trace n) (.Returnstate [] ms' m) :=
+    .exec_function_external [] .xH ms m (trace n) ms' readWord [] (Vint n) m rfl
+      (by unfold Mach.extcall_arguments loc_arguments; split <;> rfl)
+      ⟨rfl,rfl,rfl,rfl,rfl⟩ rfl
+  exact termination_preserved (p := source) (cfg := cfg) rfl (compatible n)
+    (.initial_state_intro .xH m init rfl) (.cons step (.refl _))
+    (.final_state_intro ms' m .R0 n rfl rfl)
+
+end External
+
+#print axioms exec_Mbuiltin
+#print axioms exec_function_external
+#print axioms step_preserved
+#print axioms steps_preserved
+#print axioms termination_preserved
+#print axioms External.run
 
 end LCC.ARM.Tests
