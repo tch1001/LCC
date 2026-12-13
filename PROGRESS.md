@@ -3689,3 +3689,30 @@ must establish. Explicit module and root builds (1,900 jobs), both Lean
 regressions with 21 axiom checks, and the linked regression passed. Next
 check the prologue call to saveregs. See
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity binary, local branch semantics
+
+Built Label, Jump and root with the actual `Asm.label_pos` lookup and
+`Asm.eval_testcond` correspondence. The projected branch decoder passes
+short, backward and near jumps across all 32 flag combinations. Eight
+fixtures passed in each link mode plus malformed and unsupported checks.
+No build failure. Next, support section-local resolved tail jumps.
+[Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, section-local JMP and memory
+
+Built Code, Label, Tail, PairImage, Check and root. Proved both short and
+near section-local tail transfers and constructed the execution memory for
+the two-function result. All nine positive fixture pairs passed. Audit of
+74 default-options corpus inputs gave 15 accepted and 59 rejected. No
+current build failure. Next, extend the integer conversion and byte
+instruction grammar. [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, integer forms and coverage
+
+Built Encoding and root. Added byte and word operations, register
+conversion, SETcc, TEST and CL shifts. Twelve positive PIE/non-PIE
+regressions passed. Added a reproducible corpus report with 18 default-
+flag successes, including five projected executions. Global data remains
+unsupported. Next, RIP-relative loads and PC32 validation.
+[Details](docs/progress/PostParity-binary.md).

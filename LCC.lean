@@ -374,3 +374,4 @@ import LCC.Driver.Integration.Emit
 import LCC.ARM.CoreExample
 import LCC.X86.Win64Entry
 import LCC.Runtime.VarargABI
+import LCC.X86.Binary.Tail

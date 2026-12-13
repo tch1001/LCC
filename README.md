@@ -74,8 +74,9 @@ only x86-64 Linux.
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
 checks a closed integer subset of expanded Asm against actual AMD64 ELF64
 function bytes, symbol extents, relocations and linked branch destinations.
-It also proves projected byte execution for direct calls, constant-return
-main frames and a caller that adds one to a constant-return leaf’s result
+It also proves local branch and direct-call steps, and projected
+execution for constant-return main frames and a caller that adds one
+to a constant-return leaf’s result
 under explicit memory conditions. Both gates run separately from the
 ordinary compiler and leave the semantic preservation theorem unchanged.
 After building `LCC.X86.Binary.Check`, run

@@ -1,7 +1,7 @@
 /- Opt-in gate from preprocessed input and two files, following the
    default non-debug LCC pipeline, including pragma-reserved registers. -/
 import LCC.X86.Binary.Constant
-import LCC.X86.Binary.Caller
+import LCC.X86.Binary.PairImage
 
 namespace LCC.Binary
 open Machine
@@ -23,7 +23,7 @@ def Evidence (u : Input) : Scope → Prop
     ∃ s, Located u u.program.prog_main s ∧ Returns u.exe s.exe n
   | .call n =>
     ∃ s t d id sg, Located u u.program.prog_main s ∧
-      CallSite u s t enterCode id sg 13 d ∧
+      CallSite u s t enterCode id sg 13 d ∧ PairReturns u.exe s.exe t.exe n ∧
       ∀ bias sp ra m a, CallerEntry u.exe s.exe t.exe bias sp ra m →
         run 13 ⟨bias+s.exe.addr,sp,a,m⟩ =
           some ⟨ra,sp+8,n.toNat,afterCall m sp (bias+s.exe.addr+18)⟩
@@ -40,10 +40,12 @@ private def calling (u : Input) (ok : validate u.name u.program u.obj u.exe = tr
   let some (.Pcall_s id sg) := (main.fn_code[(4 : Nat)]? : Option Asm.Instruction) | none
   let ⟨leaf,hl⟩ ← internalAt u.program id
   let n ← mainLiteral leaf
-  if h : main.fn_code = callerCode id sg ∧ leaf.fn_code = constantMain n then
+  if h : main.fn_code = callerCode id sg ∧ leaf.fn_code = constantMain n ∧ u.program.prog_main ≠ id then
     some ⟨.call (I32.add n 1), by
-      obtain ⟨s,t,d,hs,site,hr⟩ := validated_caller ok hm h.1 hl h.2
-      exact ⟨s,t,d,id,sg,hs,site,hr⟩⟩
+      obtain ⟨s,t,d,hs,site,hr⟩ := validated_caller ok hm h.1 hl h.2.1
+      have sep := ((validate_sound ok).separated hs site.target h.2.2).2.2
+      exact ⟨s,t,d,id,sg,hs,site,fun bias sp ra a hc ht lo hi ha sc st =>
+        hr bias sp ra _ a (pairImage_entry sep hc ht lo hi ha sc st),hr⟩⟩
   else none
 
 private def classify (u : Input) (ok : validate u.name u.program u.obj u.exe = true) :

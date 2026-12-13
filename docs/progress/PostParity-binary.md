@@ -200,3 +200,79 @@ preprocessed unit paired with the wrong object and executable.
 `checkSource_sound` uses [propext, Classical.choice, Quot.sound].
 Next, relate arbitrary local branch targets in the byte stream to
 `Asm.label_pos` and the x86 condition bits.
+
+## 2026-12-14 — local branch semantics
+
+`Stream.label` recovers an Asm prefix and its byte length from the
+accepted marker environment. The no-duplicate-label property ensures
+`Asm.label_pos` selects the same marker. `Body.jump` and `Valid.jump`
+supply the source instruction witness, both file ranges, and a local
+destination for any validated Pjcc or Pjmp_l. `Machine.jumpPC` reads
+the actual opcode, optional 0F escape and signed short or near displacement.
+`Machine.eval_condition` proves the low-nibble truth tables against
+`Asm.eval_testcond` for all twelve Asm tests under correspondence of the
+five concrete flag bits with the CR registers. `JumpSite.next` proves
+the decoded mathematical successor, including fall-through for an untaken
+branch, before address canonicality checks.
+
+Label and Jump and the LCC root (1,905 jobs) built. `#print axioms` gave
+[propext, Quot.sound] on Valid.jump and Machine.eval_condition. The full
+`tests/binary-check.sh` regression passed. It now cross-checks every local
+jump at all 32 flag combinations and rejects identical displacement changes
+in both files. The added `near.c` exercises a six-byte forward JLE with
+26 object relocations. The earlier loop includes short branches and a
+back edge. Eight supported fixtures × two links passed, the global-data
+case rejected in both modes, and all command-line tests passed. The
+documented .i → .o → -pie strict command also returned the expected 43.
+
+This is an individual branch proof, not a proof that earlier arithmetic
+instructions produce valid flags or that the whole loop terminates.
+Next, extend beyond direct PLT32 transfers to section-local assembler-
+resolved tail jumps and widen the corpus.
+
+## 2026-12-14 — resolved tail jumps and two-symbol memory
+
+Checked locally resolved Pjmp_s tail jumps with signed EB or E9
+displacements. Both object and linked operands must point at the named
+function. The sections in the object must agree, object and linked bytes
+must match and no overlapping RELA is admitted in this case. The existing
+PLT32 path is retained. `Valid.tail` exposes either mode, a checked
+destination body, and the decoded successor at any common load bias.
+
+`Machine.pairImage_entry` now constructs the actual two-symbol memory from
+file ranges, stack placement and a return address. The call execution scope
+of `checkSource_sound` includes `Machine.PairReturns`, which needs only
+numeric layout hypotheses and uses the validated non-overlap of the two
+symbols. There is no premise requiring an already-loaded caller and callee
+for this version.
+
+Code, Label, Tail, PairImage, Check, dependent modules and root (1,907
+jobs) built. The nine positive fixtures in both link modes, unsupported and
+mutation checks, and read-only command regressions passed. `tail.c` checks
+both JMP widths, 24 actual text relocations and exit status 26. Axioms on
+Valid.tail and Machine.pairImage_entry are [propext, Quot.sound].
+A first opt-in coverage audit applied checkSource to each default-options
+PIE unit in tests/c, skipping the ten with FLAGS directives. Of 74
+preprocessed/object/executable triples, 15 passed, including five
+constant-return results. The other 59 were rejected as unsupported or
+mismatched. Next, address the missing conversion and byte-move forms
+observed in this audit.
+
+## 2026-12-14 — integer conversion grammar and corpus report
+
+Added byte-operand forms, including mandatory REX for SPL through DIL,
+byte and word loads and stores, sign and zero extensions, 32-to-64-bit
+moves, low register view changes, SETcc with zero extension, immediate
+TEST, shifts by CL and sign extension for division. The rules keep operand
+size overrides before REX and 0F escapes after it. These additions extend
+structural coverage. Their arithmetic semantics remain open.
+
+Built Encoding and the root (1,907 jobs). `tests/binary-check.sh` passed
+on twelve positive programs in each link mode, plus negative tests, now
+including tests/c 04, 29 and 32. The new `tests/binary-corpus.sh` applies
+the read-only gate to every default-flag tests/c input without running the
+resulting PIE executables. The initial extended audit accepted 18 of 74
+cases, five with a projected execution result, and rejected 56 as unsupported
+or inconsistent. Ten cases with FLAGS directives are outside this audit.
+The script enforces the 18 known successes by number and reports all
+rejects. Next, address RIP-relative global data and PC32.

@@ -1,4 +1,5 @@
 import LCC.X86.Binary.Check
+import LCC.X86.Binary.Tail
 
 open LCC LCC.Binary LCC.Binary.Elf
 
@@ -18,6 +19,10 @@ open LCC LCC.Binary LCC.Binary.Elf
 #print axioms CallSite.roundtrip
 #print axioms validated_caller
 #print axioms checkSource_sound
+#print axioms Valid.jump
+#print axioms Valid.tail
+#print axioms Machine.pairImage_entry
+#print axioms Machine.eval_condition
 
 private def fail (msg : String) : IO α := throw (IO.userError msg)
 
@@ -43,6 +48,53 @@ private def diagnose (u : Input) : IO Unit := do
       IO.eprintln s!"size {pc}, object {s.obj.size}, image {s.exe.size}"
       IO.eprintln s!"relocations {repr (rows u.obj s.obj)}"
 
+private def flags (mask : Nat) : Machine.Flags
+  | .ZF => mask.testBit 0
+  | .CF => mask.testBit 1
+  | .PF => mask.testBit 2
+  | .OF => mask.testBit 3
+  | .SF => mask.testBit 4
+
+private def checkJumps (u : Input) : IO (Nat × List Nat) := do
+  let mut nearCount := 0
+  let mut tailWidths := ([] : List Nat)
+  for (id,d) in u.program.prog_defs do
+    let .Gfun (.Internal fn) := d | continue
+    let some ⟨s,_⟩ := locate u id | fail "missing symbol"
+    let marks := propose u.obj (s.obj.off u.obj) 0 fn.fn_code
+    let m := Machine.image u.exe s.exe 0 0x7fffffff0018 0
+    let mut pc := 0
+    for i in fn.fn_code do
+      let some ⟨f,_⟩ := encodeAt u s marks pc i | fail "unexpected encoding"
+      if let .Pjmp_s target _ := i then
+        let some ⟨t,_⟩ := locate u target | fail "tail target missing"
+        let actual := Machine.jumpPC m (s.exe.addr+pc) (flags 0)
+        unless actual == some (Int.ofNat t.exe.addr) do fail "bad tail target"
+        tailWidths := f.exe.length :: tailWidths
+        let last := pc+f.exe.length-1
+        reject (validate u.name u.program (change u.obj (s.obj.off u.obj + last))
+          (change u.exe (s.exe.off u.exe + last))) "altered tail displacement"
+      let label := match i with
+        | .Pjcc _ l | .Pjmp_l l => some l
+        | _ => none
+      if let some l := label then
+        let some dest := marks.lookup l | fail "unresolved local label"
+        if 2 < f.exe.length then nearCount := nearCount+1
+        for k in [0:32] do
+          let rs : Asm.regset := fun r => match r with
+            | .CR f => .Vint (Machine.flagValue (flags k f))
+            | _ => .Vundef
+          let some taken := Machine.taken rs i | fail "invalid branch"
+          let next := s.exe.addr + (if taken then dest else pc+f.exe.length)
+          unless Machine.jumpPC m (s.exe.addr+pc) (flags k) == some (Int.ofNat next) do
+            fail s!"incorrect branch destination for {repr i}, flags {k}"
+        -- Mutate the displacement identically in both artifacts.
+        let last := pc+f.exe.length-1
+        reject (validate u.name u.program (change u.obj (s.obj.off u.obj + last))
+          (change u.exe (s.exe.off u.exe + last))) "altered branch destination"
+      pc := pc + f.exe.length
+  return (nearCount,tailWidths)
+
 private def testPair (source preprocessed object image : String) (positive : Bool) : IO Unit := do
   let opts : Pipeline.Options := {}
   let t ← Pipeline.parse_c_file opts source (← IO.FS.readFile preprocessed)
@@ -60,6 +112,10 @@ private def testPair (source preprocessed object image : String) (positive : Boo
   unless check obj exe do
     diagnose ⟨names atoms,p,obj,exe⟩
     fail s!"validation failed for {source} {image}"
+  let (nears,tails) ← checkJumps ⟨names atoms,p,obj,exe⟩
+  if source.contains "tail.c" then
+    unless tails.contains 2 && tails.contains 5 do fail "expected both tail jump widths"
+  if source.contains "near.c" && nears == 0 then fail "no near branch"
   let some a := lookup obj false true "main" | fail "no object main"
   let some b := lookup exe true true "main" | fail "no linked main"
   let expected : Option LCC.Int32 :=
@@ -92,10 +148,7 @@ private def testPair (source preprocessed object image : String) (positive : Boo
     let bias := 0x8000000
     let sp := 0x7fffffff0018
     let ra := 0x102030405060
-    let m : Machine.Mem := fun addr =>
-      if bias+t.addr ≤ addr ∧ addr < bias+t.addr+t.size then
-        Machine.image exe t bias sp ra addr
-      else Machine.image exe b bias sp ra addr
+    let m := Machine.pairImage exe b t bias sp ra
     let some final := Machine.run 13 ⟨bias+b.addr,sp,0xdeadbeef,m⟩ | fail "caller byte fetch"
     unless final.rip == ra && final.rsp == sp+8 && final.rax == 43 &&
         Machine.fetch final.mem (sp-16) 8 == digits 8 (bias+b.addr+18) &&
