@@ -79,7 +79,7 @@ theorem Apart.out {a b : Address} {n size i : Int} (h : Apart a n b size)
   · exact .inr (.inl (by omega))
   · exact .inr (.inr (by omega))
 
-private theorem outside_saved {a : Address} {m m' : Mem} {vectors : Bool}
+theorem outside_saved {a : Address} {m m' : Mem} {vectors : Bool}
     (h : Mem.unchanged_on (untouched (slots vectors) a) m m') :
     Mem.unchanged_on (a.outside 176) m m' := by
   refine Mem.unchanged_on_implies _ _ _ _ h ?_

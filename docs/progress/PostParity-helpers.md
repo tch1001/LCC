@@ -190,3 +190,48 @@ The linked regression again accepted 16 and rejected 20 candidates. A
 kernel recursion error when rewriting the whole call was eliminated by a
 separate execution lemma. No failures remain. Next prove the generated
 Pallocframe instructions that call the eighth symbol and pass R10.
+
+## 2026-12-14 — saveregs expansion and nested CALL
+
+`Vararg.allocframe` proves the actual SysV `Asmexpand.expand_instruction`
+output for a variadic frame of at least eight bytes whose aligned full
+size fits a signed 32-bit immediate. This is the site that interns the
+eighth symbol. `setup_correct` executes the emitted prefix and derives
+R10, RSP and preservation of AL and argument registers. The scalar setup
+model provides SUBQ and metadata handling for the two instructions with no
+pre-expansion Asm semantics. PC counts instructions. LEAQ uses the existing
+`Asm.exec_instr` semantics.
+
+`Vararg.callSave_correct` proves a checked helper pushes, preserves and
+reloads the nested return PC, restores RSP, saves the expected scalar
+contents and preserves memory outside its two write intervals. It starts
+with one aligned writable stack interval, deriving store success and
+separation of the two areas. It assumes the supplied image is the resolved
+callee at this site. The local instruction PC is not a linked-byte address.
+
+`lake build LCC.Runtime.VarargCall LCC.Runtime.SavePrologue
+LCC.Runtime.SaveCall LCC` passed (1,902 jobs). Both Lean regressions
+passed with 25 axiom checks, all subsets of the standard three axioms.
+The linked test again accepted 16 and rejected 20 candidates. New
+execution tests on both save images check a full stack return, an absent
+nested slot, and a misaligned SIMD base. No failures remain. Next compose
+the prologue with the stack chain store and establish saved-slot contents
+after that store.
+
+## 2026-12-14 — executing the expanded variadic frame
+
+`LCC.Runtime.SaveFrame` combines setup, nested call and the two trailing
+stack-chain instructions. `Vararg.prologue_correct` proves execution of
+the exact emitted Pallocframe list from entry PC, vector count, stack
+and image premises. It derives both the link slot content and RAX using
+modular target pointers. It proves all saved argument values survive the
+link store and frames untouched memory. The link offset must be aligned
+and below the save area. Symbol resolution and matching the stack to a
+pre-expansion Asm memory injection remain outside this theorem.
+
+`lake build LCC.Runtime.SaveFrame LCC` passed (1,903 jobs), both Lean
+regressions passed with 26 standard-axiom checks, and the linked test
+passed including six new complete-prologue runs across two images. A
+parser error in the generated test was fixed by moving its dummy symbol
+interner to a private instance. No failures remain. Next connect the
+prologue output directly to the va_start and checked-fetch theorems.

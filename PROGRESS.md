@@ -4024,3 +4024,21 @@ the code and closed main tests. See the
   48 axiom checks passed. Details in `docs/progress/PostParity-expand.md`.
 - The results cover aligned slots avoiding the link and return address.
   General bodies and cross-frame pointer translation are still open.
+
+## 2026-12-14 — post-parity/helpers, saveregs prologue and CALL
+
+`Vararg.allocframe` checks the actual eighth helper call emitted by
+Asmexpand. The prefix proof derives R10 and preserves the arguments.
+`callSave_correct` proves the nested stack push, decoded saves and RET on a
+single stack. Explicit module and root builds (1,902 jobs), 25 axiom checks
+and linked regressions including stack errors passed. Next execute the
+stack-chain suffix. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, complete variadic prologue
+
+`Vararg.prologue_correct` now executes the emitted frame list, checked
+runtime body and stack-chain store, proving the caller's argument values
+are still present. Explicit module and root builds passed (1,903 jobs),
+as did 26 axiom checks and linked tests including six complete prologue
+runs. Next connect this frame with the first va_arg. Details in
+[the helpers log](docs/progress/PostParity-helpers.md).
