@@ -175,3 +175,16 @@ synced back here. Built all nine C2C modules explicitly together with LCC
 (1898 jobs). Direct and validation checks cover all 25 frontend guards and
 23 theorem probes. The next step is support for compound updates in the
 validator.
+
+## 2026-12-14 — Compound assignments and prefix updates
+
+`C2CUpdate.update_exits` (namespace `C2CProof`) proves every Csem
+evaluation order for discarded compound assignments on ordinary local
+scalars with a pure right operand. The checker reads the old value, then
+validates the residual arithmetic, cast and store using `evalAssign`.
+This also handles prefix increments and decrements in statement position.
+All ten explicit C2C modules and LCC built (1899 jobs). The five test
+files passed with 29 real frontend guards, including division by zero and
+uninitialized reads as negatives, and 24 standard-axiom probes. Postfix
+operations still need a proof of the residual assignment under a comma.
+Nested side effects, volatile accesses, loops and calls remain unsupported.

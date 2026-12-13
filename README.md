@@ -27,7 +27,8 @@ together with `separate_transf_c_program_correct`,
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
 A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
-closed integer programs when its source and target checks succeed. Its Lean
+closed integer programs with local reads, assignments and compound updates
+when its source and target checks succeed. Its Lean
 theorem characterizes every Csem behavior of the actual converted program.
 There is also a direct proof for a single `int main(void)` with closed
 integer statements, no locals and no preloaded declarations.
