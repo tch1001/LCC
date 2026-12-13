@@ -95,3 +95,26 @@ Next complete Mach-to-Asm instruction, function and program generation and
 prove the recursive translation agrees with its specification. Most assembly
 semantics and the general simulation remain open. Driver selection remains
 closed.
+
+## 2026-12-14 — Mach semantics and program translation
+
+* Stacklayout defines target bounds, outgoing area, frame link, return
+  address, saved registers, locals and C stack data. The separation theorem
+  also covers the final 16-byte alignment.
+* Events implements standard builtin dispatch with target-specific sqrt
+  and proves the external call specification. Mach defines the complete
+  transition relation with explicit ABI, return address and external
+  call parameters. The well-behaved traces proof uses that specification.
+* Asmgen implements loads/stores, branches, register tracking, prologues
+  and epilogues, including target-specific X15 handling. Symbol alignment
+  and relocatability are explicit inputs. Theorems cover equivalence of
+  the two code-generation recursions and the shape, signature and size
+  bound of a successfully translated function.
+
+Explicit builds of Stacklayout, Events, Mach, Asmgen, LCC.AArch64 and LCC
+passed (1911 jobs). Lean checked tests/AArch64.lean including translated
+programs, X15 reload, bit tests, memory accesses and invalid operands.
+The new printed theorems use a subset of propext, Classical.choice and
+Quot.sound. Next implement the rest of the instruction and assembly step
+semantics. General semantic preservation, the earlier passes and the
+printer are still open. No driver selection.

@@ -2472,3 +2472,12 @@ Explicit modules, root, both Lean tests and 7670 LLVM/Unicorn cases passed.
 See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next implement
 Mach program translation and its recursion proof. The full simulation,
 assembly printer and driver remain open.
+
+## 2026-12-14 — post-parity AArch64 Mach program translation
+
+Added target frame layout and separation, builtin dispatch, Mach semantics
+and assembly generation through full programs. Proved the recursion and
+successful function shape, including the code-size guard. Explicit module
+builds, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next implement the rest of assembly execution. Semantic preservation for
+general Mach programs and driver support remain open.
