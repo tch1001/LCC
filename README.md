@@ -26,11 +26,12 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
-Experimental [ARM32 modules](docs/progress/PostParity-arm.md) cover configuration,
-operations, register constraints, calling conventions, frame layout, and Mach
-to pre-expansion assembly translation. The arithmetic execution proofs are
-separate from the full compiler theorem. These modules are separate from the supported
-x86-64 Linux driver and its correctness theorem.
+The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
+ARM Mach programs into pre-expansion assembly and executes internal code with
+32-bit pointers, ARM or Thumb2 instructions, either endianness and both EABI
+variants. Verified results cover argument placement, arithmetic sequences,
+byte memory and global initialization. The driver and full compiler theorem
+still cover x86-64 Linux only.
 
 ## Status (2026-12-05)
 

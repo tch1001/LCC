@@ -95,3 +95,33 @@ checks pass. The first attempt at a joint operation/list match left symbolic
 argument cases open. Splitting on the operation before the operands resolved
 these proofs. No outstanding build failures. Next connect the register
 semantics to byte-accurate loads and stores, control flow and fetch steps.
+
+## 2026-12-14 · Byte memory, control flow and fetched execution
+
+`Memory` connects ARM values to the shared target layout and codec
+(`e47ff77`, `b8ac058` verbatim) and the original permission-checked byte
+memory. Proved both value conversion round trips, exact signature agreement,
+same-address store/load normalization, noninterference on disjoint addresses
+and permission preservation. `Globalenvs` initializes globals and relocations.
+`AsmSemantics` adds memory operations, jumps, calls, stack frame operations,
+fetch, external and builtin rules, initial and final states, and an internal
+interpreter. External calls remain an explicit relation. The interpreter
+stops on external calls and builtins. `Asm.run_sound` turns any successful
+run into a silent sequence in the defined step relation for every external
+call relation.
+
+`Asmgenproof` lifts the straight-line proofs to actual instruction fetch,
+using the code length bound to exclude PC wraparound. A complete instruction
+lemma connects `transl_op` on integer constants to operation evaluation,
+silent steps and register preservation. `ProgramProof` proves successful
+whole-program translation preserves symbol environments and initialized
+memory and maps each source function block to its translated definition.
+
+Explicit builds passed for the seven new modules, and root passed (1,913 jobs).
+`lake env lean tests/ARM.lean` passed, with actual translated programs
+executing through initial memory, frame allocation and release, direct calls,
+conditional branches, integer spills and global pointer loads in both byte
+orders. Axiom checks remain within the standard set. No outstanding build
+failures. Next prove execution across function boundaries and the Mach step
+simulation. Instruction expansion, printing and the C-to-Mach path remain
+outside this layer.

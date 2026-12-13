@@ -2470,3 +2470,9 @@ starting with ARM-specific values and instruction semantics.
 register execution, with proofs for all six immediate-generating functions.
 Explicit builds, root and tests pass. These are straight-line execution
 results. Next add concrete memory accesses and control flow.
+
+## 2026-12-14 · ARM32 fetched execution and memory
+
+[PostParity-arm](docs/progress/PostParity-arm.md) gives the concrete byte
+memory, initial globals and PC fetch proofs and translated-program tests.
+Builds and tests pass. Next prove whole-function execution and Mach simulation.

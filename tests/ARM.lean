@@ -1,4 +1,4 @@
-import LCC.ARM.Asmgenproof1
+import LCC.ARM.ProgramProof
 
 namespace LCC.ARM.Tests
 
@@ -137,5 +137,55 @@ def runData (cfg : Config) (code : Asm.Code) (r : Asm.Preg) :=
 #print axioms orimm_correct
 #print axioms xorimm_correct
 #print axioms float_cmp_correct
+
+def execute (cfg : Config) (p : Mach.Program) (fuel : Nat := 128) : Option Int32 := do
+  let .ok tp := transf_program cfg p | none
+  let s ← Asm.initial_state cfg tp
+  Asm.run cfg (Genv.globalenv tp) fuel s
+
+#guard execute v6 mainProgram = some 42
+#guard execute v7m mainProgram = some 42
+#guard execute v7m mainProgram 6 = none
+#guard execute v7m mainProgram 7 = some 42
+
+def word : Globvar Unit := ⟨(), [.Init_int32 0xABCD1234], true, false⟩
+def wordPtr : Globvar Unit := ⟨(), [.Init_addrof (Pos.ofNat 2) 0], true, false⟩
+
+def byteProgram : Mach.Program :=
+  let f := {tiny with fn_code :=
+    [.Mop (.Oaddrsymbol (Pos.ofNat 3) 0) [] .R1, .Mload .Mint32 (.Aindexed 0) [.R1] .R1,
+     .Mload .Mint8unsigned (.Aindexed 0) [.R1] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f)), (Pos.ofNat 2, .Gvar word),
+     (Pos.ofNat 3, .Gvar wordPtr)], [.xH], .xH⟩
+
+#guard execute v6 byteProgram = some 0x34
+#guard execute v7m byteProgram = some 0xAB
+
+def callProgram : Mach.Program :=
+  let caller := {tiny with fn_code :=
+    [.Mcall signature_main (.inr (Pos.ofNat 2)),
+     .Mcond (.Ccompimm .Ceq 42) [.R0] .xH, .Mop (.Ointconst 9) [] .R0,
+     .Mlabel .xH, .Mop (.Oaddimm 1) [.R0] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal caller)), (Pos.ofNat 2, .Gfun (.Internal tiny))], [.xH], .xH⟩
+#guard execute v7r callProgram = some 43
+#guard execute v7a callProgram = some 43
+
+def spillProgram : Mach.Program :=
+  let f := {tiny with fn_stacksize := 16, fn_code :=
+    [.Mop (.Ointconst 0x12345678) [] .R2, .Msetstack .R2 8 .Tany32, .Mgetstack 8 .Tany32 .R0,
+     .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+#guard execute v7m spillProgram = some 0x12345678
+#guard execute v6 spillProgram = some 0x12345678
+#guard (Memory.store v6 .Mint32 (Mem.alloc Mem.empty 0 8).1 .xH 2 Vzero).isNone
+
+#print axioms Memory.load_store_same
+#print axioms Memory.load_store_other
+#print axioms Asm.run_sound
+#print axioms Writes.steps
+#print axioms transl_intconst_steps
+#print axioms globalenv_preserved
+#print axioms symbol_env_preserved
+#print axioms init_mem_preserved
 
 end LCC.ARM.Tests
