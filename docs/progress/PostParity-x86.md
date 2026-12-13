@@ -296,3 +296,26 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, support split long multiplication with the existing
 x86 product decomposition.
+
+## 2026-12-14 — Split multiplication and negation
+
+`X86_32.decompose_product` proves a modular product identity directly in
+the register order used by the IA32 emitter. Two IMULs compute low-half
+cross products. Their sum temporarily replaces the now-dead high word of
+the right operand. A full unsigned MUL of both low halves sets EDX:EAX,
+then the saved sum is added to EDX. The other addition is long negation
+using NEG, ADC of zero and NEG, with NEG supplying the borrow from
+zero minus the low word. The updated `binary_correct` and `convert_correct`
+proofs cover both new lowerings for every operand.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Product LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.LowerProof LCC.X86_32.Print LCC`
+  (1,907 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (24 guards, eleven standard
+  axiom reports, all six targets assembled, 18 C functions × 2,048 vectors
+  per ABI including nested products).
+
+No new failure. Integer comparison, shift, division, memory and control
+flow remain outside this lowering. Next, implement signed and unsigned
+integer comparisons.

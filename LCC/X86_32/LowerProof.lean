@@ -4,6 +4,7 @@
   and the target semantics is the explicit word-stack machine in X86_32.Asm.
 -/
 import LCC.X86_32.Lower
+import LCC.X86_32.Product
 
 namespace LCC.X86_32
 
@@ -141,7 +142,7 @@ theorem binary_correct {x y : Scalar} {op : Cminor.BinaryOperation} {t : Typ}
       simp [holds, I64.lo_ofwords, I64.hi_ofwords] at hx
       simp [saved, I64.lo_ofwords, I64.hi_ofwords] at hs
       refine ⟨.long _, rfl, rfl, ?_⟩
-      simp [splitOp, exec, step, holds, read32, hs, hx, Arithmetic.eval,
+      simp [splitOp, splitMul, decompose_product, exec, step, holds, read32, hs, hx, Arithmetic.eval,
           I64.decompose_add, I64.decompose_sub, I64.decompose_and, I64.decompose_or,
           I64.decompose_xor, I64.lo_ofwords, I64.hi_ofwords]
 
@@ -166,6 +167,15 @@ private theorem unsigned_pair (x : Int32) :
   rw [I64.ofwords_add, I32.unsigned_zero]
   simp
 
+private theorem neg_pair (x : Int64) :
+    I64.neg x = I64.ofwords
+      (I32.neg (I32.add (I64.hiword x) (I32.sub_borrow I32.zero (I64.loword x) I32.zero)))
+      (I32.neg (I64.loword x)) := by
+  obtain ⟨hi, lo, rfl⟩ := of_pair x
+  rw [← I64.sub_zero_r, show I64.zero = I64.ofwords I32.zero I32.zero by decide,
+    I64.decompose_sub, I64.hi_ofwords, I64.lo_ofwords, I32.sub_zero_r,
+    I32.sub_zero_r, I32.sub_add_opp, I32.neg_add_distr]
+
 private theorem not_pair (x : Int64) :
     I64.not x = I64.ofwords (I32.not (I64.hiword x)) (I32.not (I64.loword x)) := by
   rw [← I64.decompose_not, I64.ofwords_recompose]
@@ -186,7 +196,7 @@ theorem convert_correct {x : Scalar} {op : Cminor.UnaryOperation}
     | refine ⟨.single _, rfl, rfl, ?_⟩
     | refine ⟨.double _, rfl, rfl, ?_⟩
     simp [Success, exec, step, holds, hx, Val.floatofsingle, Val.singleoffloat,
-      signed_pair, unsigned_pair, not_pair, I64.lo_ofwords, I64.hi_ofwords]
+      signed_pair, unsigned_pair, neg_pair, not_pair, I64.lo_ofwords, I64.hi_ofwords]
 
 theorem constant_correct {c : Cminor.Constant} {x : Scalar}
     (ge : Cminor.genv) (sp : Val) (h : constant c = some x) :

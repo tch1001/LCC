@@ -36,6 +36,7 @@ def convert : Cminor.UnaryOperation → Option (Typ × Typ × Code)
   | .Ocast16signed => some (.Tint, .Tint, [.movswl])
   | .Onegint => some (.Tint, .Tint, [.negA])
   | .Onotint => some (.Tint, .Tint, [.notA])
+  | .Onegl => some (.Tlong, .Tlong, [.negA, .adcZeroD, .negD])
   | .Onotl => some (.Tlong, .Tlong, [.notA, .notD])
   | .Ointoflong => some (.Tlong, .Tint, [])
   | .Olongofint => some (.Tint, .Tlong, [.cltd])
@@ -92,9 +93,17 @@ def reload : Typ → Code
 def splitOp (low : Arithmetic) (high : Insn) : Code :=
   [.loadC, .arith low, .loadHighC, high, .add8]
 
+/-- Use EDX for the first cross product, ECX for the second. Their sum
+    can overwrite the right high word, now dead. MUL then writes both EDX
+    and EAX, so the saved contribution is added back into EDX afterwards. -/
+def splitMul : Code :=
+  [.loadC, .imulD, .loadHighC, .imulC, .addD, .storeD, .loadC, .mulAC,
+   .loadHighC, .addD, .add8]
+
 def binary : Cminor.BinaryOperation → Option (Typ × Code)
   | .Oaddl => some (.Tlong, splitOp .addl .adcD)
   | .Osubl => some (.Tlong, splitOp .subl .sbbD)
+  | .Omull => some (.Tlong, splitMul)
   | .Oandl => some (.Tlong, splitOp .andl .andD)
   | .Oorl => some (.Tlong, splitOp .orl .orD)
   | .Oxorl => some (.Tlong, splitOp .xorl .xorD)

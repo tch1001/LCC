@@ -21,7 +21,7 @@ structure State where
   ax : Int32 := 0
   cx : Int32 := 0
   dx : Int32 := 0
-  /-- Only ADD and SUB supply a usable carry or borrow in this subset.
+  /-- ADD, SUB and NEG can supply a usable carry or borrow.
       MOV preserves it. Other flag writers discard it. -/
   carry : Option Int32 := none
   xmm0 : Val := .Vundef
@@ -69,7 +69,8 @@ inductive Insn where
   | loadC | reloadS | reloadF | flds | fldl
   | sub8 | add8
   | loadHighC | adcD | sbbD | andD | orD | xorD
-  | negA | notA | notD | cltd
+  | imulD | imulC | addD | mulAC
+  | negA | adcZeroD | negD | notA | notD | cltd
   | movzbl | movsbl | movzwl | movswl
   | cvtsd2ss | cvtss2sd | cvtsi2sd | cvtsi2ss
   | arith (op : Arithmetic)
@@ -119,7 +120,13 @@ def Insn.asm : Insn → Asm.Instruction
   | .andD => .Pandl_rr .RDX .RCX
   | .orD => .Porl_rr .RDX .RCX
   | .xorD => .Pxorl_rr .RDX .RCX
+  | .imulD => .Pimull_rr .RDX .RCX
+  | .imulC => .Pimull_rr .RCX .RAX
+  | .addD => .Paddl_rr .RDX .RCX
+  | .mulAC => .Pmull_r .RCX
   | .negA => .Pnegl .RAX
+  | .adcZeroD => .Padcl_ri .RDX I32.zero
+  | .negD => .Pnegl .RDX
   | .notA => .Pnotl .RAX
   | .notD => .Pnotl .RDX
   | .cltd => .Pcltd
@@ -201,7 +208,13 @@ def step (s : State) : Insn → Option State
   | .andD => some { s with dx := I32.and s.dx s.cx, carry := none }
   | .orD => some { s with dx := I32.or s.dx s.cx, carry := none }
   | .xorD => some { s with dx := I32.xor s.dx s.cx, carry := none }
-  | .negA => some { s with ax := I32.neg s.ax, carry := none }
+  | .imulD => some { s with dx := I32.mul s.dx s.cx, carry := none }
+  | .imulC => some { s with cx := I32.mul s.cx s.ax, carry := none }
+  | .addD => some { s with dx := I32.add s.dx s.cx, carry := some (I32.add_carry s.dx s.cx I32.zero) }
+  | .mulAC => some { s with ax := I32.mul s.ax s.cx, dx := I32.mulhu s.ax s.cx, carry := none }
+  | .negA => some { s with ax := I32.neg s.ax, carry := some (I32.sub_borrow I32.zero s.ax I32.zero) }
+  | .adcZeroD => do return { s with dx := I32.add s.dx (← s.carry), carry := none }
+  | .negD => some { s with dx := I32.neg s.dx, carry := some (I32.sub_borrow I32.zero s.dx I32.zero) }
   | .notA => some { s with ax := I32.not s.ax }
   | .notD => some { s with dx := I32.not s.dx }
   | .cltd => some { s with dx := I32.shr s.ax (I32.repr 31) }

@@ -2525,3 +2525,11 @@ generated MOVQ/MOVSD stores establish the verified body layout and the
 return gives the original PC and Cminor value. Root 1,906 jobs, native
 comparison, COFF assembly and axiom checks passed. See the
 [receipt](docs/progress/PostParity-x86.md). Next, split multiplication.
+
+### 2026-12-14 — Post-parity x86, split long product and negation
+
+`X86_32.decompose_product` proves the register-order decomposition into
+two low IMULs and one unsigned MUL. Split negation uses NEG, ADC and NEG.
+Explicit builds through LCC passed (1,907 jobs). Eighteen parsed C functions
+× 2,048 vectors matched GCC per ABI. See the
+[receipt](docs/progress/PostParity-x86.md). Next, integer comparisons.

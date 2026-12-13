@@ -40,7 +40,7 @@ driver still targets x86-64 Linux.
 Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
 for the experimental preprocessed-source adapter. It accepts public scalar
 functions with a single arithmetic return expression, including selected
-integer casts, split 64-bit addition, subtraction and bitwise operations,
+integer casts, split 64-bit arithmetic and bitwise operations,
 and SSE2 precision changes. The
 [receipt](docs/progress/PostParity-x86.md) describes the supported subset,
 the six x86 configurations and proof boundaries. For checked closed

@@ -26,6 +26,11 @@ unsigned long long diff64(unsigned long long a, unsigned long long b) { return a
 unsigned long long mixed64(unsigned long long a, unsigned long long b, unsigned long long c) {
     return ((a + b) ^ (b - c)) | ((~c & a) + b);
 }
+unsigned long long prod64(unsigned long long a, unsigned long long b) { return a * b; }
+unsigned long long neg64(unsigned long long a) { return -a; }
+unsigned long long mac64(unsigned long long a, unsigned long long b, unsigned long long c) {
+    return -(a*b) + ((b-c)*(c+a));
+}
 C
 gcc -m32 -E -P "$tmp/unit.c" -o "$tmp/unit.i"
 "${runner[@]}" lake env lean --run tests/X86Scalar.lean "$tmp"
@@ -68,7 +73,10 @@ extern long long gcc_j(int, double, long long);
     extern attr float prefix##toFloat(int,double); \
     extern attr W prefix##sum64(W,W); \
     extern attr W prefix##diff64(W,W); \
-    extern attr W prefix##mixed64(W,W,W)
+    extern attr W prefix##mixed64(W,W,W); \
+    extern attr W prefix##prod64(W,W); \
+    extern attr W prefix##neg64(W); \
+    extern attr W prefix##mac64(W,W,W)
 DECLARE(ABI,);
 DECLARE(,gcc_);
 static U bits32(float x) { union {float f; U u;} b = {x}; return b.u; }
@@ -100,6 +108,9 @@ int main(void) {
         if (sum64(m,t) != gcc_sum64(m,t)) return 13;
         if (diff64(m,t) != gcc_diff64(m,t)) return 14;
         if (mixed64(m,t,k) != gcc_mixed64(m,t,k)) return 15;
+        if (prod64(m,t) != gcc_prod64(m,t)) return 16;
+        if (neg64(m) != gcc_neg64(m)) return 17;
+        if (mac64(m,t,k) != gcc_mac64(m,t,k)) return 18;
         if (f(a,b,n) != gcc_f(a,b,n)) return 1;
         if (bits64(g(n,a,b,r)) != bits64(gcc_g(n,a,b,r))) return 2;
         if (bits32(h(a,k,b)) != bits32(gcc_h(a,k,b))) return 3;
@@ -124,7 +135,7 @@ ASM
 for bits in 32 64; do
     flags=(-m"$bits" -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-pie -ffreestanding -fno-stack-protector)
     rename=()
-    for function in f g h j unary narrow widen extend complement low toDouble toFloat sum64 diff64 mixed64; do
+    for function in f g h j unary narrow widen extend complement low toDouble toFloat sum64 diff64 mixed64 prod64 neg64 mac64; do
         rename+=("-D$function=gcc_$function")
     done
     gcc "${flags[@]}" "${rename[@]}" -c "$tmp/unit.c" -o "$tmp/ref.o"
