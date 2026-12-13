@@ -237,3 +237,79 @@ Before adding the last proof-only buffer module, built lcc (662 jobs) and
 ran `bash tests/run.sh` with CompCert and its runtime from /home/degen2/lcc.
 All 84 assembly outputs were byte-identical, and all 84 exit statuses and
 stdout outputs matched. The regression is for the supported x86-64 target.
+
+## 2026-12-14 — direct dependencies of all C globals
+
+`CleanupTraversal` proves sublist extension and exact membership for every
+syntax collector at every fuel. It connects direct references to both the
+root sweep and the conditional sweep through `initial_cons` and `scan_cons`.
+The identified dependencies of a global use the same budgets as the actual
+pass. Widened helper visibility in Cleanup for use by its proof modules.
+
+Cleanup, CleanupTraversal and LCC (1902 jobs) built. TransformCleanup passed
+and its four additional axiom checks required only propext and Quot.sound.
+This establishes accumulator independence, leaving syntax budget sufficiency
+open. Next prove transitive reachability over these direct dependencies.
+
+## 2026-12-14 — exact Cleanup reachability
+
+`references_closed` proves that the production bound of one more sweep than
+the length of the buffer suffices. Every sweep that leaves a missing dependency
+decreases the number of inactive declarations. `Needed` is an independent
+inductive reachability predicate rooted at exports. `references_iff` and
+`program_iff_needed` establish exact agreement with the finite algorithm.
+`dependency_resolution` preserves every matching definition and declaration
+of each surviving dependency. `program_idempotent` proves a repeat invocation
+in the required reverse-buffer order preserves the exact result.
+
+CleanupReachability, LCC (1903 jobs) and TransformCleanup passed. The tests
+include a cycle with and without a root, and duplicate declarations. The
+five additional axiom checks use only the standard three. Reachability here
+is over dependencies in the actual bounded traversal. An isolated typed
+AST regression with a callback pointer and a typedef in its last parameter
+shows the remaining cutoff matters. The result length drops from two to one
+when the number of preceding int parameters goes from 1,000 to 1,032.
+`decl_nodes` omits type nodes, giving the declaration a constant budget of
+1,032. Next replace bounded syntax traversal with structural termination.
+
+## 2026-12-14 — complete Cleanup type traversal
+
+Cleanup now uses structural recursion on the syntax of types, initializer
+lists, expressions, statements and declarations, mirroring the unbounded
+OCaml traversal. This removes both the unproven declaration-derived cutoff
+and the fixed 10,000-node typedef cutoff. The outer saturation budget is
+unchanged, with sufficiency proved in CleanupReachability. The accumulator
+proofs now recurse over syntax directly, so the exact graph results apply
+to the revised pass with no syntax budget premise.
+
+`Cleanup.addTyp_mem` and
+`addVars_mem` give a syntactic characterization including arbitrary function
+parameter lists. `callback_resolution` proves that a retained callback
+declaration retains every provider of every parameter type reference.
+This result quantifies over the entire typed AST, with no size restriction.
+
+TransformCleanup tests the typed tree at lengths 1,000, 1,032 and 12,000,
+and uses the real parser and elaborator on a generated source with 1,032
+int parameters followed by a final typedef parameter. On the same raw
+declarations, the previous Cleanup from 176c364 retained cb and main,
+discarding T. The revised Cleanup retains T, cb and main. CompCert and
+the rebuilt lcc produced byte-identical assembly for this source with
+equal command arguments. Its lcc executable returned 42.
+
+Built all 21 changed Cparser modules explicitly, LCC and lcc in a combined
+build (2237 jobs). The five Transform tests passed on the final proof modules.
+Of 47 checks, two use propext, 19 use propext and Quot.sound, and 26 also
+use Classical.choice. Reran the full x86-64 tests/run.sh comparison with
+the rebuilt lcc. All 84 assembly files matched byte for byte, all 84 exit
+statuses and stdout outputs matched, and the receipt was complete and unique.
+
+### Remaining scope
+
+Graph reachability uses the pass's actual direct dependencies. The independent
+syntax theorem here is for type references. Next extend that characterization
+to all expression and statement uses, then connect global address resolution,
+calls and effects to a semantics including memory. Signed-int execution and
+driver validation still have the restrictions described above. Layout and
+copying of complete aggregates, the generated access sequences, unstructured
+switches and arbitrary control flow remain outside the direct pass proofs.
+No new checker runs in the production driver.

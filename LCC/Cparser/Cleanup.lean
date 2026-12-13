@@ -21,165 +21,149 @@ abbrev IdSet := List ident
 def idMem (id : ident) (s : IdSet) : Bool :=
   s.any (fun x => x == id)
 
-private def addId (id : ident) (s : IdSet) : IdSet :=
+def addId (id : ident) (s : IdSet) : IdSet :=
   if idMem id s then s else id :: s
 
-private def addAll (ids : List ident) (s : IdSet) : IdSet :=
-  ids.foldl (fun acc id => addId id acc) s
+/-! ## Traversing C syntax and collecting references
 
-/-! ## Traversing C syntax and collecting references -/
+Each mutual group descends structurally through the syntax tree. In particular,
+a declaration may contain a function pointer with arbitrarily many argument
+types. The size of its initializer is insufficient to bound that traversal.
+-/
 
 mutual
 
-private def addTypFuel : Nat → typ → IdSet → IdSet
-  | 0, _, refs => refs
-  | fuel + 1, .TPtr t _, refs => addTypFuel fuel t refs
-  | fuel + 1, .TArray t _ _, refs => addTypFuel fuel t refs
-  | fuel + 1, .TFun result none _ _, refs => addTypFuel fuel result refs
-  | fuel + 1, .TFun result (some params) _ _, refs =>
-      addVarsFuel fuel params (addTypFuel fuel result refs)
-  | _ + 1, .TNamed id _, refs => addId id refs
-  | _ + 1, .TStruct id _, refs => addId id refs
-  | _ + 1, .TUnion id _, refs => addId id refs
-  | _ + 1, .TEnum id _, refs => addId id refs
-  | _ + 1, _, refs => refs
+def addTyp : typ → IdSet → IdSet
+  | .TPtr t _, refs => addTyp t refs
+  | .TArray t _ _, refs => addTyp t refs
+  | .TFun result none _ _, refs => addTyp result refs
+  | .TFun result (some params) _ _, refs =>
+      addVars params (addTyp result refs)
+  | .TNamed id _, refs => addId id refs
+  | .TStruct id _, refs => addId id refs
+  | .TUnion id _, refs => addId id refs
+  | .TEnum id _, refs => addId id refs
+  | _, refs => refs
 
-private def addVarsFuel : Nat → List (ident × typ) → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, (_, t) :: rest, refs =>
-      addVarsFuel fuel rest (addTypFuel fuel t refs)
+def addVars : List (ident × typ) → IdSet → IdSet
+  | [], refs => refs
+  | (_, t) :: rest, refs =>
+      addVars rest (addTyp t refs)
 
 end
 
 mutual
 
-private def addInitFuel : Nat → init → IdSet → IdSet
-  | 0, _, refs => refs
-  | fuel + 1, .Init_single e, refs => addExpFuel fuel e refs
-  | fuel + 1, .Init_array il, refs => addInitsFuel fuel il refs
-  | fuel + 1, .Init_struct id il, refs =>
-      addInitsWithFieldsFuel fuel id il refs
-  | fuel + 1, .Init_union id _ i, refs =>
-      addInitFuel fuel i (addId id refs)
+def addInit : init → IdSet → IdSet
+  | .Init_single e, refs => addExp e refs
+  | .Init_array il, refs => addInits il refs
+  | .Init_struct id il, refs =>
+      addInitsWithFields id il refs
+  | .Init_union id _ i, refs =>
+      addInit i (addId id refs)
 
-private def addInitsFuel : Nat → List init → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, i :: rest, refs =>
-      addInitsFuel fuel rest (addInitFuel fuel i refs)
+def addInits : List init → IdSet → IdSet
+  | [], refs => refs
+  | i :: rest, refs =>
+      addInits rest (addInit i refs)
 
-private def addInitsWithFieldsFuel : Nat → ident → List (field × init) → IdSet → IdSet
-  | 0, _, _, refs => refs
-  | _ + 1, id, [], refs => addId id refs
-  | fuel + 1, id, (_, i) :: rest, refs =>
-      addInitsWithFieldsFuel fuel id rest (addInitFuel fuel i refs)
+def addInitsWithFields : ident → List (field × init) → IdSet → IdSet
+  | id, [], refs => addId id refs
+  | id, (_, i) :: rest, refs =>
+      addInitsWithFields id rest (addInit i refs)
 
-private def addExpFuel : Nat → exp → IdSet → IdSet
-  | 0, _, refs => refs
-  | fuel + 1, e, refs =>
-      let refs := addTypFuel fuel e.etyp refs
-      match e.edesc with
+def addExp : exp → IdSet → IdSet
+  | ⟨d, t⟩, refs =>
+      let refs := addTyp t refs
+      match d with
       | .EConst (.CEnum id _) => addId id refs
       | .EConst _ => refs
-      | .ESizeof t | .EAlignof t => addTypFuel fuel t refs
+      | .ESizeof t | .EAlignof t => addTyp t refs
       | .EVar id => addId id refs
-      | .EUnop _ e1 => addExpFuel fuel e1 refs
+      | .EUnop _ e1 => addExp e1 refs
       | .EBinop _ e1 e2 _ =>
-          addExpFuel fuel e2 (addExpFuel fuel e1 refs)
+          addExp e2 (addExp e1 refs)
       | .EConditional e1 e2 e3 =>
-          addExpFuel fuel e3 (addExpFuel fuel e2 (addExpFuel fuel e1 refs))
-      | .ECast t e1 => addExpFuel fuel e1 (addTypFuel fuel t refs)
-      | .ECompound t i => addInitFuel fuel i (addTypFuel fuel t refs)
+          addExp e3 (addExp e2 (addExp e1 refs))
+      | .ECast t e1 => addExp e1 (addTyp t refs)
+      | .ECompound t i => addInit i (addTyp t refs)
       | .ECall fn args =>
-          addExpsFuel fuel args (addExpFuel fuel fn refs)
+          addExps args (addExp fn refs)
 
-private def addExpsFuel : Nat → List exp → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, e :: rest, refs =>
-      addExpsFuel fuel rest (addExpFuel fuel e refs)
+def addExps : List exp → IdSet → IdSet
+  | [], refs => refs
+  | e :: rest, refs =>
+      addExps rest (addExp e refs)
 
 end
 
-private def addDeclFuel (fuel : Nat) (d : decl) (refs : IdSet) : IdSet :=
-  let refs := addTypFuel fuel d.ty refs
+def addDecl (d : decl) (refs : IdSet) : IdSet :=
+  let refs := addTyp d.ty refs
   match d.init with
   | none => refs
-  | some i => addInitFuel fuel i refs
+  | some i => addInit i refs
 
-private def addAsmOperandsFuel : Nat → List asm_operand → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, op :: rest, refs =>
-      addAsmOperandsFuel fuel rest (addExpFuel fuel op.2.2 refs)
+def addAsmOperands : List asm_operand → IdSet → IdSet
+  | [], refs => refs
+  | op :: rest, refs =>
+      addAsmOperands rest (addExp op.2.2 refs)
 
 mutual
 
-private def addStmtFuel : Nat → stmt → IdSet → IdSet
-  | 0, _, refs => refs
-  | fuel + 1, s, refs => match s.sdesc with
+def addStmt : stmt → IdSet → IdSet
+  | ⟨d, _⟩, refs => match d with
       | .Sskip | .Sbreak | .Scontinue | .Sgoto _ => refs
-      | .Sdo e => addExpFuel fuel e refs
-      | .Sseq s1 s2 => addStmtFuel fuel s2 (addStmtFuel fuel s1 refs)
+      | .Sdo e => addExp e refs
+      | .Sseq s1 s2 => addStmt s2 (addStmt s1 refs)
       | .Sif e s1 s2 =>
-          addStmtFuel fuel s2 (addStmtFuel fuel s1 (addExpFuel fuel e refs))
+          addStmt s2 (addStmt s1 (addExp e refs))
       | .Swhile e body | .Sdowhile body e =>
-          addStmtFuel fuel body (addExpFuel fuel e refs)
+          addStmt body (addExp e refs)
       | .Sfor init e next body =>
-          addStmtFuel fuel body
-            (addStmtFuel fuel next
-              (addExpFuel fuel e (addStmtFuel fuel init refs)))
-      | .Sswitch e body => addStmtFuel fuel body (addExpFuel fuel e refs)
+          addStmt body
+            (addStmt next
+              (addExp e (addStmt init refs)))
+      | .Sswitch e body => addStmt body (addExp e refs)
       | .Slabeled label body =>
           let refs := match label with
-            | .Scase e _ => addExpFuel fuel e refs
+            | .Scase e _ => addExp e refs
             | _ => refs
-          addStmtFuel fuel body refs
+          addStmt body refs
       | .Sreturn none => refs
-      | .Sreturn (some e) => addExpFuel fuel e refs
-      | .Sblock sl => addStmtsFuel fuel sl refs
-      | .Sdecl d => addDeclFuel fuel d refs
+      | .Sreturn (some e) => addExp e refs
+      | .Sblock sl => addStmts sl refs
+      | .Sdecl d => addDecl d refs
       | .Sasm _ _ outputs inputs _ =>
-          addAsmOperandsFuel fuel inputs (addAsmOperandsFuel fuel outputs refs)
+          addAsmOperands inputs (addAsmOperands outputs refs)
 
-private def addStmtsFuel : Nat → List stmt → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, s :: rest, refs =>
-      addStmtsFuel fuel rest (addStmtFuel fuel s refs)
+def addStmts : List stmt → IdSet → IdSet
+  | [], refs => refs
+  | s :: rest, refs =>
+      addStmts rest (addStmt s refs)
 
 end
 
-private def addFundefFuel (fuel : Nat) (f : fundef) (refs : IdSet) : IdSet :=
-  let refs := addTypFuel fuel f.fd_ret refs
-  let refs := addVarsFuel fuel f.fd_params refs
-  let refs := f.fd_locals.foldl (fun acc d => addDeclFuel fuel d acc) refs
-  addStmtFuel fuel f.fd_body refs
+def addFundef (f : fundef) (refs : IdSet) : IdSet :=
+  let refs := addTyp f.fd_ret refs
+  let refs := addVars f.fd_params refs
+  let refs := f.fd_locals.foldl (fun acc d => addDecl d acc) refs
+  addStmt f.fd_body refs
 
-private def addFieldFuel (fuel : Nat) (f : field) (refs : IdSet) : IdSet :=
-  addTypFuel fuel f.fld_typ refs
+def addField (f : field) (refs : IdSet) : IdSet :=
+  addTyp f.fld_typ refs
 
-private def addFieldsFuel : Nat → List field → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, f :: rest, refs =>
-      addFieldsFuel fuel rest (addFieldFuel fuel f refs)
+def addFields : List field → IdSet → IdSet
+  | [], refs => refs
+  | f :: rest, refs =>
+      addFields rest (addField f refs)
 
-private def addEnumFuel : Nat → List enumerator → IdSet → IdSet
-  | 0, _, refs => refs
-  | _ + 1, [], refs => refs
-  | fuel + 1, item :: rest, refs =>
+def addEnum : List enumerator → IdSet → IdSet
+  | [], refs => refs
+  | item :: rest, refs =>
       let refs := match item.2.2 with
         | none => refs
-        | some e => addExpFuel fuel e refs
-      addEnumFuel fuel rest refs
-
-private def addDeclAt (d : decl) (refs : IdSet) : IdSet :=
-  addDeclFuel (Cutil.decl_budget d) d refs
-
-private def addFundefAt (f : fundef) (refs : IdSet) : IdSet :=
-  addFundefFuel (Cutil.fundef_budget f) f refs
+        | some e => addExp e refs
+      addEnum rest refs
 
 /-! ## Visibility and reachability saturation -/
 
@@ -196,34 +180,34 @@ def visibleFundef (f : fundef) : Bool :=
   | .Storage_static => false
   | .Storage_auto | .Storage_register => false
 
-private def addInitial (p : program) (refs : IdSet) : IdSet :=
+def addInitial (p : program) (refs : IdSet) : IdSet :=
   match p with
   | [] => refs
   | g :: rest =>
       let refs := match g.gdesc with
-        | .Gdecl d => if visibleDecl d then addDeclAt d refs else refs
-        | .Gfundef f => if visibleFundef f then addFundefAt f refs else refs
+        | .Gdecl d => if visibleDecl d then addDecl d refs else refs
+        | .Gfundef f => if visibleFundef f then addFundef f refs else refs
         | _ => refs
       addInitial rest refs
 
-private def addNeededOne (p : program) (refs : IdSet) : IdSet :=
+def addNeededOne (p : program) (refs : IdSet) : IdSet :=
   match p with
   | [] => refs
   | g :: rest =>
       let refs := match g.gdesc with
-        | .Gdecl d => if idMem d.id refs then addDeclAt d refs else refs
-        | .Gfundef f => if idMem f.fd_name refs then addFundefAt f refs else refs
+        | .Gdecl d => if idMem d.id refs then addDecl d refs else refs
+        | .Gfundef f => if idMem f.fd_name refs then addFundef f refs else refs
         | .Gcompositedef _ id _ fields =>
-            if idMem id refs then addFieldsFuel (Cutil.budget_of_nodes fields.length) fields refs else refs
-        | .Gtypedef id t => if idMem id refs then addTypFuel 10000 t refs else refs
+            if idMem id refs then addFields fields refs else refs
+        | .Gtypedef id t => if idMem id refs then addTyp t refs else refs
         | .Genumdef id _ items =>
             if idMem id refs || items.any (fun x => idMem x.1 refs) then
-              addEnumFuel (Cutil.budget_of_nodes (Cutil.enumerators_nodes items)) items refs
+              addEnum items refs
             else refs
         | .Gcompositedecl _ _ _ | .Gpragma _ => refs
       addNeededOne rest refs
 
-private def saturate : Nat → program → IdSet → IdSet
+def saturate : Nat → program → IdSet → IdSet
   | 0, _, refs => refs
   | fuel + 1, p, refs =>
       let refs' := addNeededOne p refs
@@ -276,8 +260,8 @@ def simplifyGlobdecls (p : program) (refs : IdSet)
           | _ => eventsRev
         simplifyGlobdecls rest refs accu eventsRev
 
-/-- Reference set used by the final filter. The proof module reasons separately
-    about filtering and about the coverage of this bounded traversal. -/
+/-- Reference set used by the final filter. The proof module proves the
+    sweep bound computes exactly the dependencies reachable from exports. -/
 def references (p : C.program) : IdSet :=
   saturate (p.length + 1) p (addInitial p [])
 

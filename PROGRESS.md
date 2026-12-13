@@ -4083,3 +4083,34 @@ the environment relation. Built Elab, ElabPrimaryProof, ElabComplete and
 root. Two example derivations and four axiom checks passed.
 Next, direct recursive arithmetic proofs.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 — post-parity transforms, Cleanup direct dependencies
+
+`Cleanup.collectGlob_spec` proves that each global's collector extends the
+accumulator by a fixed set of direct dependencies, for real production
+budgets and all syntax constructors. `mentioned_iff` connects activation to
+all supplied identifiers. Explicit Cleanup and CleanupTraversal builds, LCC
+(1902 jobs), TransformCleanup and axiom checks passed. Next use the result
+to prove the saturation budget always suffices.
+
+## 2026-12-14 — post-parity transforms, exact Cleanup reachability
+
+`Cleanup.references_iff` and `program_iff_needed` characterize the result by
+inductive graph reachability. The production scan bound always suffices.
+`dependency_resolution` and `program_idempotent` follow. CleanupReachability,
+LCC (1903 jobs), TransformCleanup and the five axiom checks passed. A separate
+syntax cutoff can still drop references. A callback pointer declaration with
+1,032 int parameters followed by a typedef loses that typedef, while the same
+test with 1,000 preceding parameters retains it. Next remove the syntax cutoff.
+
+## 2026-12-14 — post-parity transforms, complete Cleanup type traversal
+
+Removed the syntax fuel cutoffs from Cleanup and used structural recursion.
+`Cleanup.addTyp_mem` and `addVars_mem` prove exact type reference collection.
+`callback_resolution` preserves every provider of every parameter type name
+at arbitrary positions. The 1,032-prefix callback from actual C previously
+lost typedef T. It now retains T, produces byte-identical assembly to CompCert
+and exits 42. All 21 Cparser modules, LCC and lcc built together (2237 jobs).
+Five Lean tests and 47 axiom checks passed. The full suite again matched on
+all 84 assembly files and runtime outputs. Remaining general source semantics
+and the next proof work are in `docs/progress/PostParity-transforms.md`.

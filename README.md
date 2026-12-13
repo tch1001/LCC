@@ -250,9 +250,9 @@ for every 32-bit result without assuming checker success. The proofs stop
 at expanded instruction semantics.
 
 The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
-cover Cleanup, a signed-integer translation validator, declaration hoisting,
-local name allocation, structured switch normalization, packed integer
-initialization and split-argument loads.
+cover exact Cleanup graph reachability, a signed-integer translation validator,
+declaration hoisting, local name allocation, structured switch normalization,
+packed integer initialization and split-argument loads.
 The full source-language boundary remains open.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
