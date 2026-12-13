@@ -2479,3 +2479,10 @@ See [PostParity-arm](docs/progress/PostParity-arm.md). ARM and Thumb2 modes,
 32-bit operand syntax, signature projection, registers, index/name proofs and
 constraints build explicitly. ARM tests pass. Next implement EABI and hardfloat
 calling conventions. The driver and compiler theorem remain x86-64 only.
+
+## 2026-12-14 — PowerPC register and ABI checkpoint
+
+`LCC.PowerPC` now imports the PowerPC target configuration, operation syntax,
+register tables and EABI calling convention. Explicit module builds, root build
+and `tests/PowerPC.lean` passed. No production target enabled. Next port
+stack layout and instruction semantics. See [PowerPC](docs/progress/PostParity-powerpc.md).

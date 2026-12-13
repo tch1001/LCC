@@ -62,10 +62,11 @@ assembly byte-identical to `ccomp` on 101/101 units, at about 3x `ccomp`'s
 compile time on spass; 542 of 542 judged Csmith programs (default profile)
 pass with byte-identical assembly.
 
-This is acceptance for the bounded x86-64 Linux scope: not an all-platform
-replacement (CompCert's ARM, AArch64, RISC-V, PowerPC and x86-32 targets are
-unsupported in the released driver), not a claim that the whole source-to-binary path is verified, and
-not a public-distribution authorization (CompCert's licence applies).
+Acceptance covers x86-64 Linux. The production driver still rejects all
+other targets. [PowerPC work](docs/progress/PostParity-powerpc.md) includes
+target parameters, registers and calling conventions for all nine upstream
+configurations. Source-to-binary verification remains incomplete.
+CompCert’s licence applies and public distribution remains unauthorized.
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
 `ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters

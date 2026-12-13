@@ -290,3 +290,4 @@ import LCC.Debug.Runtime
 import LCC.Export.Runtime
 import LCC.Cparser.CSemantics
 import LCC.ARM.Machregs
+import LCC.PowerPC
