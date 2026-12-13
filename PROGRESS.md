@@ -2512,3 +2512,11 @@ Code generation and driver integration remain open.
   contents, encoding rules, locations, other tokens and the final EOF.
   Built Lexer, LexerProof.Merge, LexerProof and LCC. Axiom checks pass.
   See docs/progress/PostParity-lexer.md for exact limits and next steps.
+
+## 2026-12-14 — Post-parity parser, finite words
+
+Kernel-checked the grammar's single-final-EOF property and proved exact,
+fuel-bounded acceptance of the real token wrappers. Explicit modules, root
+(1,891 jobs), parser regressions and axiom receipts passed. See
+[the parser record](docs/progress/PostParity-parser.md). The pre-parser and
+source wrappers remain to be connected next.

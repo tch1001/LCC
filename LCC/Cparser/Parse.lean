@@ -283,6 +283,24 @@ private theorem bufferOfList_spec (tokens : List token) (index : Nat) :
       | zero => rfl
       | succ index => exact inductionHypothesis index
 
+/-- Infinite suffix used by the finite-token interface. -/
+def eofBuffer : Interpreter.Buffer grammar := Interpreter.Buffer.ofFn (fun _ => .EOF ())
+
+private theorem bufferOfList_eq (tokens : List grammar.token) :
+    bufferOfList tokens = tokens ++ eofBuffer := by
+  apply Interpreter.Buffer.ext
+  funext i
+  rw [bufferOfList_spec]
+  induction tokens generalizing i with
+  | nil => simp only [nthOrEof, Interpreter.nil_app_buf, eofBuffer,
+      Interpreter.Buffer.buf_ofFn, eofToken]
+  | cons x xs ih =>
+    cases i with
+    | zero => rfl
+    | succ i =>
+      rw [Interpreter.cons_app_buf, Interpreter.Buffer.buf_cons_succ]
+      exact ih i
+
 private def parserStepShifts (stack : Interpreter.stack Parser.automaton)
     (buffer : Interpreter.Buffer Parser.grammar) : Bool :=
   match Parser.automaton.action_table
@@ -456,17 +474,38 @@ def parse_tokens (filename : String) (tokens : List token) (logFuel : Nat) :
     Except String (List definition) :=
   parseTokensCore filename none tokens logFuel
 
+/-- The diagnostic wrapper returns the LR result unchanged on success.
+    Its concrete array buffer is extensionally the finite word followed
+    by infinite EOF. -/
+theorem parse_tokens_success_iff (filename : String) (tokens : List grammar.token)
+    (logFuel : Nat) (ast : List definition) :
+    parse_tokens filename tokens logFuel = .ok ast ↔
+      ∃ rest, Parser.translation_unit_file logFuel (tokens ++ eofBuffer) = .Parsed_pr ast rest := by
+  unfold parse_tokens parseTokensCore
+  rw [bufferOfList_eq]
+  cases Parser.translation_unit_file logFuel (tokens ++ eofBuffer) <;>
+    simp [pure, Except.pure]
+
+/-- Attaching source spans to diagnostics cannot change acceptance or
+    the returned declarations. -/
+theorem parse_tokens_with_source_success_iff (filename text : String) (tokens : List token)
+    (logFuel : Nat) (ast : List definition) :
+    parse_tokens_with_source filename text tokens logFuel = .ok ast ↔
+      parse_tokens filename tokens logFuel = .ok ast := by
+  unfold parse_tokens_with_source parseSourceTokensCore parse_tokens parseTokensCore
+  cases Parser.translation_unit_file logFuel (bufferOfList tokens) <;> simp
+
 /-- Parse a preprocessed C string with an explicitly selected log fuel. -/
 def parse_string_with_fuel (logFuel : Nat) (filename text : String) :
     Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parseSourceTokensCore filename text tokens logFuel
+  parse_tokens_with_source filename text tokens logFuel
 
 /-- Parse a preprocessed C string through the verified LR(1) parser.  Fuel is
     derived from the token stream rather than fixed globally. -/
 def parse_string (filename text : String) : Except String (List definition) := do
   let tokens ← tokens_stream filename text
-  parseSourceTokensCore filename text tokens (parser_log_fuel tokens)
+  parse_tokens_with_source filename text tokens (parser_log_fuel tokens)
 
 /-! ## C-AST emulation pipeline -/
 
