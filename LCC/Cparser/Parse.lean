@@ -150,16 +150,16 @@ private def preTokenLocation? : Option PreToken → Option loc
   | none | some (.tok (.EOF _)) => none
   | some token => some (Preparser.preInfo token).2
 
-private def errorPosition (position : Lexer.SourcePosition) : ErrorReports.Position :=
+def errorPosition (position : Lexer.SourcePosition) : ErrorReports.Position :=
   { filename := position.filename
     line := position.line
     beginningOfLine := position.beginningOfLine
     character := position.byteOffset }
 
-private def errorSpan (span : Lexer.TokenSpan) : ErrorReports.Position × ErrorReports.Position :=
+def errorSpan (span : Lexer.TokenSpan) : ErrorReports.Position × ErrorReports.Position :=
   (errorPosition span.start, errorPosition span.stop)
 
-private def spanBufferAt (spans : List Lexer.TokenSpan) (index : Nat) :
+def spanBufferAt (spans : List Lexer.TokenSpan) (index : Nat) :
     Option (ErrorReports.Buffer (ErrorReports.Position × ErrorReports.Position)) := do
   let invalid ← spans[index]?
   match index with
@@ -209,19 +209,19 @@ def tokens_stream (filename text : String) : Except String (List token) := do
   | .ok tokens => pure tokens
   | .error error => .error (toString error)
 
-private structure LocatedToken where
+structure LocatedToken where
   token : token
   span : Lexer.TokenSpan
 
 private def eofToken : token := .EOF ()
 
-private structure LocatedStringRun where
+structure LocatedStringRun where
   location : loc
   contents : List (encoding × List char_code)
   span : Lexer.TokenSpan
   rest : List Lexer.LocatedPreToken
 
-private def takeLocatedStringRun : List Lexer.LocatedPreToken → Option LocatedStringRun
+def takeLocatedStringRun : List Lexer.LocatedPreToken → Option LocatedStringRun
   | [] => none
   | first :: rest =>
       match first.token with
@@ -245,7 +245,7 @@ private def takeLocatedStringRun : List Lexer.LocatedPreToken → Option Located
           some (go [(firstEncoding, firstContents)] first.span.stop rest)
       | _ => none
 
-private def preTokenMatches (expected : token) : PreToken → Bool
+def preTokenMatches (expected : token) : PreToken → Bool
   | .name id location =>
       match expected with
       | .VAR_NAME (expectedId, expectedLocation)
@@ -260,7 +260,7 @@ private def preTokenMatches (expected : token) : PreToken → Bool
     spelling and locations must still match.  String runs are merged before
     comparison, so this also works when the malformed source cannot be
     classified by the pre-parser a second time. -/
-private def attachLocatedParserTokens : List token → List Lexer.LocatedPreToken →
+def attachLocatedParserTokens : List token → List Lexer.LocatedPreToken →
     Option (List LocatedToken)
   | [], [] => some []
   | expected :: expectedRest, located =>
@@ -285,15 +285,15 @@ private def attachLocatedParserTokens : List token → List Lexer.LocatedPreToke
                 none
   | [], _ => none
 
-private def hasTrailingEof : List token → Bool
+def hasTrailingEof : List token → Bool
   | [] => false
   | [.EOF _] => true
   | _ :: rest => hasTrailingEof rest
 
-private def withTrailingEof (tokens : List token) : List token :=
+def withTrailingEof (tokens : List token) : List token :=
   if hasTrailingEof tokens then tokens else tokens ++ [eofToken]
 
-private def locatedParserSpans (filename text : String) (expected : List token) :
+def locatedParserSpans (filename text : String) (expected : List token) :
     Option (List Lexer.TokenSpan) := do
   let (locatedPreTokens, _) ← (Lexer.runLocated {} filename text).toOption
   let located ← attachLocatedParserTokens (withTrailingEof expected) locatedPreTokens
@@ -455,7 +455,7 @@ private def parserStateContext (state : Parser.state) : String :=
   | lookaheads =>
       "Immediate parser actions exist for: " ++ String.intercalate ", " lookaheads ++ ".\n"
 
-private def parserFailureExplanation (state : Parser.state) (tok : token)
+def parserFailureExplanation (state : Parser.state) (tok : token)
     (hasSpan : Bool) : String :=
   s!"Verified parser rejected lookahead token {Lexer.tokenToString tok}.\n" ++
     parserStateContext state ++
@@ -556,6 +556,27 @@ def parse_string_with_fuel (logFuel : Nat) (filename text : String) :
 def parse_string (filename text : String) : Except String (List definition) := do
   let tokens ← tokens_stream filename text
   parse_tokens_with_source filename text tokens (parser_log_fuel tokens)
+
+/-- The source API uses the located report whenever both replay and
+    span attachment produced their evidence. -/
+theorem parse_string_report {filename text : String} {tokens : List grammar.token}
+    {s : state} {t : token} {i : Nat} {spans : List Lexer.TokenSpan} {context}
+    (ht : tokens_stream filename text = .ok tokens)
+    (hf : translation_unit_file (parser_log_fuel tokens) (tokens ++ eofBuffer) =
+      .Fail_pr_full s t)
+    (hi : parserFailureIndex tokens (parser_log_fuel tokens) = some i)
+    (ha : locatedParserSpans filename text tokens = some spans)
+    (hc : spanBufferAt spans i = some context) :
+    parse_string filename text = .error (ErrorReports.reportLocatedContext text
+      { spans := context
+        state := some (parser_state_number s)
+        explanation := parserFailureExplanation s t true }) := by
+  unfold parse_string
+  rw [ht]
+  change parseSourceTokensCore filename text tokens _ = _
+  unfold parseSourceTokensCore
+  rw [bufferOfList_eq, hf]
+  simp only [locatedParserFailureReport, hi, ha, Option.bind_eq_bind, Option.bind, hc]
 
 /-! ## C-AST emulation pipeline -/
 

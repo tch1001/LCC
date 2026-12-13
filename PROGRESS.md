@@ -2501,3 +2501,13 @@ on terminated streams. Explicit builds and `LCC lcc` (2,232 jobs) passed,
 alongside 33 guards, 40 axiom checks, both smoke suites, 84/84 native
 comparisons and 8/8 rejection checks. Next, connect the result to span
 reattachment. See [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 — Post-parity parser, located LR reports
+
+Under explicit lexer contracts, the LR failure report uses the failing
+token's byte range and the correct preceding range. Verified alignment
+through name classification and string merging. Explicit builds,
+`LCC lcc` (2,233 jobs), 40 guards, 49 axiom checks, both smoke tests,
+8/8 negative checks and all 84 assembly and run comparisons passed.
+Next, verify pre-parser failure cursors. See
+[the parser record](docs/progress/PostParity-parser.md).
