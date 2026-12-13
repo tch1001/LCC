@@ -5,6 +5,7 @@
   li pseudo-instruction rather than placing constants in a data section.
 -/
 import LCC.RISCV.Leaf
+import LCC.RISCV.Expand
 
 namespace LCC.RISCV
 
@@ -46,11 +47,7 @@ def emitInstruction (t : Model) (i : Instruction) : Option String := do
     op3 (op.mnemonic ++ if op.widthSensitive then suffix else "") dst r.asmName
   | .test _ op r swap =>
     let (x, y) := if swap then (r.asmName, dst) else (dst, r.asmName)
-    match op with
-    | .seq => op3 "xor" x y ++ op3 "sltiu" dst "1"
-    | .sne => op3 "xor" x y ++ op3 "sltu" "x0" dst
-    | .slt => op3 "slt" x y
-    | .sltu => op3 "sltu" x y
+    (Physical.expand op).emit dst x y
   | .xori _ imm => op3 "xori" dst (toString imm.toInt)
   | .neg _ => op3 ("sub" ++ suffix) "x0" dst
   | .slliw n => op3 ("slli" ++ suffix) dst (toString n.val)

@@ -136,4 +136,10 @@ private def fpFunction (args : List Xtype) : Cminor.Function :=
 #print axioms FP.compileFunction_call
 #print axioms FP.emitFunction_call
 
+#guard emitInstruction .rv64 ⟨.arg 0, .test .w .seq (.arg 1) false⟩ ==
+  some "\txor\tx10, x10, x11\n\tsltiu\tx10, x10, 1\n"
+#guard emitInstruction .rv32 ⟨.arg 0, .test .w .sne (.arg 1) true⟩ ==
+  some "\txor\tx10, x11, x10\n\tsltu\tx10, x0, x10\n"
+#print axioms Physical.expand_correct
+
 end LCC.RISCV

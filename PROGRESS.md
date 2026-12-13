@@ -2549,3 +2549,10 @@ arithmetic. The return-value proof allows different NaN payloads and
 signs. Sqrt and fused builtins retain their separate expression proof.
 Builds, Lean tests and 28,960 emulated calls passed. Next examine
 integer comparison expansion. [Details](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Comparisons
+
+Integer comparison expansion now has XLEN-bit semantics and a proof
+relative to logical registers. Builds, Lean checks and all 28,960
+differential calls passed. Next extend this to complete integer blocks.
+[Scope and tests](docs/progress/PostParity-riscv.md).

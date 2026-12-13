@@ -304,3 +304,19 @@ All 28,960 calls matched, with all four rejection tests passing.
 No failing command. Next address the gap between logical pre-expansion
 register contents and the emitted integer comparisons. The general
 C, RTL/Mach, memory and production-driver limitations remain.
+
+## 2026-12-14 · Integer comparison expansion
+
+Physical.expand creates actual comparison sequences used by the printer.
+Physical.expand_correct verifies XOR and SLTIU or SLTU for equality and
+inequality and both SLT variants against the logical pre-expansion test.
+The operands must represent their logical values in XLEN bits. The proof
+includes unsigned order on sign-extended RV64 words. Logical undefined
+values have arbitrary hardware representatives. This is a register-level
+semantics, before printing and instruction encoding.
+
+Explicit Expand, TargetPrinter, LCC.RISCV and LCC builds passed (1,920
+jobs), as did tests/RISCV.lean and all 28,960 emulated calls and four
+rejections. The new proof uses propext, Classical.choice and Quot.sound.
+No failure remains for this checkpoint. Next prove physical register
+agreement on arithmetic, shifts, immediates and full integer blocks.
