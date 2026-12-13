@@ -19,6 +19,20 @@ theorem io_bind_ok {m : IO α} {k : α → IO β} {w t : Void IO.RealWorld} {b :
     rw [he] at h
     exact ⟨a, u, rfl, h⟩
 
+/-- Recover either a normal IO return or both the exception and its handler. -/
+theorem io_catch_ok {m : IO α} {k : IO.Error → IO α}
+    {w t : Void IO.RealWorld} {a : α} (h : tryCatch m k w = .ok a t) :
+    m w = .ok a t ∨ ∃ e u, m w = .error e u ∧ k e u = .ok a t := by
+  change EST.tryCatch m k w = _ at h
+  unfold EST.tryCatch at h
+  cases hr : m w with
+  | ok v u =>
+    rw [hr] at h
+    exact .inl h
+  | error e u =>
+    rw [hr] at h
+    exact .inr ⟨e, u, rfl, h⟩
+
 end LCC.Driver
 
 namespace LCC.Pipeline

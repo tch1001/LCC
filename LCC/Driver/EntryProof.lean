@@ -10,19 +10,6 @@ namespace LCC.Pipeline
 
 open Driver (io_bind_ok)
 
-private theorem catch_ok {m : IO α} {k : IO.Error → IO α}
-    {w t : Void IO.RealWorld} {a : α} (h : tryCatch m k w = .ok a t) :
-    m w = .ok a t ∨ ∃ e u, m w = .error e u ∧ k e u = .ok a t := by
-  change EST.tryCatch m k w = _ at h
-  unfold EST.tryCatch at h
-  cases hr : m w with
-  | ok v u =>
-    rw [hr] at h
-    exact .inl h
-  | error e u =>
-    rw [hr] at h
-    exact .inr ⟨e, u, rfl, h⟩
-
 /-- The messages have already been printed on the command-line diagnostics
     path. This is the state sent to the planner and the session. -/
 def reported (state : Driver.State) : Driver.State :=
@@ -73,7 +60,7 @@ theorem runDriver_success (argv : List String) {w t}
   have hu : u = t ∧ (result = .ok 0 ∨ result = .error 0) := by
     cases result <;> cases hfinal <;> simp
   obtain ⟨rfl, hz⟩ := hu
-  rcases catch_ok hcatch with hbody | ⟨err, _, _, herr⟩
+  rcases Driver.io_catch_ok hcatch with hbody | ⟨err, _, _, herr⟩
   · obtain ⟨expanded, u₁, hexpand, h₁⟩ := io_bind_ok hbody
     cases expanded with
     | error e =>

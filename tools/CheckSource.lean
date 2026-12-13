@@ -1,0 +1,48 @@
+/-
+  Opt-in checked freestanding C to x86-64 Linux assembly and ELF verification.
+  File loading and argument parsing are ordinary IO. The program never invokes
+  a host compiler, assembler or linker and never executes supplied bytes.
+-/
+import LCC.Driver.Integration.Emit
+
+open LCC LCC.Integration LCC.Cparser.Preprocess
+
+private def usage : String :=
+  "usage: lake env lean --run tools/CheckSource.lean [--header KEY FILE]... " ++
+  "(emit source.c | verify source.c source.o image)\n" ++
+  "KEY includes delimiters, for example '\"local.h\"' or '<local.h>'.\n" ++
+  "Supports checked integer programs compiling to a constant-return main."
+
+private def check (headers : Headers) : List String → IO UInt32
+  | "--header" :: key :: path :: rest => do
+    unless header [key] == some key && (headers.lookup key).isNone do
+      throw (IO.userError "invalid or duplicate header key")
+    let some contents := withSourceBytes (← IO.FS.readBinFile path) some
+      | throw (IO.userError "invalid UTF-8 header")
+    check ((key, contents) :: headers) rest
+  | ["emit", path] => do
+    let bytes ← IO.FS.readBinFile path
+    let some out := withSourceBytes bytes (prepareLeaf {} 1024 {headers} path)
+      | IO.eprintln "Source rejected by the checked constant-return compiler."
+        return 1
+    IO.print (out.assembly {})
+    return 0
+  | ["verify", path, object, image] => do
+    let bytes ← IO.FS.readBinFile path
+    let obj ← IO.FS.readBinFile object
+    let exe ← IO.FS.readBinFile image
+    let some out := withSourceBytes bytes (fun src => checkLeaf {} 1024 {headers} path src obj exe)
+      | IO.eprintln "Source, object or image rejected by the checked constant-return compiler."
+        return 1
+    IO.println s!"Checked source and linked main. Projected EAX = {out.result.toNat}."
+    return 0
+  | _ => throw (IO.userError usage)
+
+def main (args : List String) : IO UInt32 := do
+  if args == ["--help"] then
+    IO.println usage
+    return 0
+  try check [] args
+  catch e =>
+    IO.eprintln s!"CheckSource: {e}"
+    return 2

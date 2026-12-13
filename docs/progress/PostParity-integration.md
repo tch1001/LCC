@@ -170,3 +170,98 @@ The earlier `577c54e` compiler also passed 84/84 matches, 84/84 byte-identical
 assemblies, the negative corpus and the extended ELF tests for five
 programs and one rejection. No current failures. Next continue integrating
 the frontend extensions and target code, then recheck combined changes.
+
+## 2026-12-14 · Grammar, executable entries and source checker
+
+`LCC.Driver.Integration.Language` defines `SourceReturns` in terms of
+freestanding preprocessing, the real token-producing stages, a full
+translation-unit grammar tree, and evaluation on the resulting Cabs tree.
+There is no LR interpreter or preprocessing fuel in this relation.
+`SourceReturns.unique` uses deterministic preprocessing and unique grammar
+semantics. `sourceReturns_iff` identifies the relation with a successful
+source observation for some preprocessing budget. Every sufficiently large
+budget works. This is completeness for the source observer alone.
+`SourceReturns.resolution` derives lexical and literal-merge witnesses,
+a full typedef classification trace, one terminal EOF and a declaration
+origin for every nonbuiltin typedef use. It leaves full C scope rules open.
+
+`compile_returns` gives a two-way theorem between this relation and
+expanded program behavior. `checkLeaf_returns` identifies a mapped main
+and proves that for every compatible entry and every candidate Int32
+result, returning the candidate value and specified stack effect in
+the projected AMD64 machine is equivalent to the source relation.
+`checkLeaf_runs` still supplies actual compatible memory.
+
+`LCC.Driver.Integration.Command` imports the real compiler entry.
+`main_checked` covers a normal exit with status zero. Target queries, the
+backend test, help, version and interpretation have separate cases.
+After response expansion the selected compiler target must be the built
+target and any requested spelling must agree with it. The ordinary
+compilation case retains the plan, external action receipt and per-unit
+pre-expansion simulations. When a unit's actual IO read equals the canonical
+checked preprocessing and its compilation certificate succeeds, the same
+translation is observed, the certified text goes to the actual emission
+action and the expanded semantics returns the unique grammar value.
+The ELF conclusion additionally requires checking the supplied files.
+No premise identifies the externally produced object or executable with
+a later file read. The model does not supply filesystem persistence.
+
+`LCC.Driver.Integration.Clightgen` proves target admission for a normal
+zero exit of the exporter. Apart from help or version requests, it
+recovers a successful call to the export action. This says nothing about
+the semantics of the resulting Coq file. The parser and diagnostic
+initialization helpers were made visible for this proof. Both executable
+proofs remain separate from the root `LCC` import to avoid exposing
+competing `main` declarations.
+
+The command proofs exposed a dependency race. Previously Lake could start
+checking `EntryProof` before `PipelineTest.olean` existed because the imported
+`LCCMain` was known only as an executable. Listing both entry modules as
+local library roots gives Lake the explicit dependencies, including
+`LCCMain` and `PipelineTest` in the generated setup for `EntryProof`.
+The audit builds the entry proofs explicitly and inspects each executable
+in its own Lean environment. A separate library audit still requires
+every other changed library module in the root import closure.
+
+### Running the checked source command
+
+Build `LCC.Driver.Integration.Emit` and follow the README example.
+`tools/CheckSource.lean` accepts zero or more
+`--header '"local.h"' file.h` or `--header '<local.h>' file.h` pairs
+before `emit` or `verify`. It never searches host include directories.
+`withSourceBytes_iff` characterizes decoding by exact canonical UTF-8.
+The command uses the default freestanding preprocessing environment,
+default compiler options and 1,024 expansion steps. Argument handling and
+file IO are ordinary glue. It never launches a host tool or runs an image.
+
+`prepareLeaf_sound` supplies the source and listing guarantees before
+assembly. By `checkLeaf_iff`, verification succeeds exactly when the same
+preparation succeeds and binary validation accepts the supplied files.
+The restricted source language, checked silent execution, instruction
+shape, supported ELF mappings and caller layout all still matter.
+The independent `tools/CheckBinary.lean` accepts a wider set of
+preprocessed units with different conclusions.
+
+### Combined verification at 095305d plus this checkpoint
+
+The full gate built 253 changed library modules, the executable proofs,
+both executable roots and both binaries in 2,479 jobs. The extra source
+scan covered 262 paths. The original five preservation receipts passed.
+The three Lean audits inspected 34,460 library declarations, 55 compiler
+entry declarations and 39 exporter entry declarations. They included
+17,420, 23 and 7 theorem declarations respectively, including generated
+theorems. No dependency outside `propext`, `Classical.choice` and
+`Quot.sound` appeared. All 61 Lean test and tool files passed. The native
+regressions matched all 84 reference assembly files and all 84 status and
+stdout pairs. The negative corpus passed.
+
+The first combined executable proof needed two integration repairs.
+The target-aware driver uses `validateRequest` and two standalone target
+queries, accounted for by `AuxiliarySuccess` and the effective request in
+`DriverSuccess`. The direct C2C discarded-expression proof needed
+`ClosedInt.lowerEffect` after the introduction of compound assignment
+semantics. Both were rebuilt against the actual merged definitions.
+The baseline driver accepts only x86-64 Linux. Other target modules and
+their tests remain experimental. No new optimization has been introduced.
+Next finish the extended native and cross-target suite, integrate new
+peer checkpoints and repeat the complete gate.

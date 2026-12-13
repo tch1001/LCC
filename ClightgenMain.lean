@@ -73,13 +73,13 @@ private def parseClightgenArguments
             | [] => .error (.expectsArgument argument)
         | some (.Unit update) => parseClightgenArguments spec rest (update state)
 
-private def parseClightgenCommandLine (arguments : List String)
+def parseClightgenCommandLine (arguments : List String)
     (config : Configuration.Config)
     (initial : ExportDriver.State := Clightgen.initialState config) :
     Except Commandline.CmdError ExportDriver.State :=
   parseClightgenArguments (ExportDriver.actions config) arguments initial
 
-private def initializeDiagnosticsColor
+def initializeClightgenDiagnosticsColor
     (state : ExportDriver.State) : IO ExportDriver.State := do
   let stderr ← IO.getStderr
   let stderrIsTty ← stderr.isTty
@@ -99,7 +99,7 @@ def runClightgen (argv : List String) : IO UInt32 := do
     match Configuration.validateRequest config requested with
     | .ok () => pure ()
     | .error message => throw (IO.userError message)
-    let initial ← initializeDiagnosticsColor (Clightgen.initialState config)
+    let initial ← initializeClightgenDiagnosticsColor (Clightgen.initialState config)
     match parseClightgenCommandLine arguments config initial with
     | .error error => clightgenError error.message
     | .ok state =>

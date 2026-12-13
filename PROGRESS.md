@@ -3518,3 +3518,18 @@ three injected tool failures and a long GNU response-file compile/link/run.
 See [PostParity-pipeline](docs/progress/PostParity-pipeline.md). Next establish
 the GNU response-file round trip and document the upstream boundary for
 empty arguments and form feed.
+
+## 2026-12-14 · Integration · Source grammar and executable commands
+
+`compile_returns` and `checkLeaf_returns` identify the unique grammar
+result in the expanded machine and the supported linked AMD64 main.
+`main_checked` connects per-unit checks to actual successful compiler IO
+when its input text agrees with checked preprocessing. The exporter
+also has a target-admission proof. Added an opt-in checked source command
+and fixed Lake's missing dependency on the executable roots. Explicit
+library, entry and executable builds, all 61 Lean test and tool files,
+the axiom audits, 84 assembly comparisons, 84 runtime comparisons and
+the negative corpus passed. Extended ELF and cross-target checks continue.
+General source and binary correctness remain open. Next complete those
+checks and merge the next lane checkpoints. See
+[the integration notes](docs/progress/PostParity-integration.md).

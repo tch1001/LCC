@@ -4,6 +4,10 @@ defaultTargets = ["LCC"]
 
 [[lean_lib]]
 name = "LCC"
+# Record executable roots as local modules too. The command proofs import
+# LCCMain directly and need Lake to track its transitive dependencies even
+# before any native executable has been built. LCC.lean exports neither main.
+roots = ["LCC", "LCCMain", "ClightgenMain"]
 
 # Mathlib: allowed by user decision 2026-08-23 (was banned by the original policy).
 # It supplies the real-number substrate for the flocq-reals layer; its own FP theory

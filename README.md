@@ -80,19 +80,31 @@ files. With metadata for omitted low-word views it accepted 83/84, rejecting
 one omitted ISO inline function. The normal executable's verified boundary
 remains pre-expansion Asm.
 
-**Integration (2026-12-14).** For the restricted signed-int language,
-`LCC.Integration.compile_behavior` connects the checked preprocessor and
-the parsed Cabs evaluator to expanded x86-64 semantics. Successful validation
-certifies exactly one silent return. Unsupported sources can be rejected.
-This is an optional path. The normal CLI still uses GCC preprocessing
-and unchecked expansion.
-`LCC.Integration.checkFiles_sound` additionally ties validated object and
-ELF image bytes to the same expanded program. For the supported constant-return
-main frame, `checkLeaf_sound` proves printer readback and the source result
-in a projected AMD64 byte machine under explicit entry conditions.
-General executable behavior, startup, the loader and hardware remain open.
-See [integration results and open boundaries](docs/progress/PostParity-integration.md)
-and run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
+**Checked source path (2026-12-14).** For a restricted signed-int language,
+`LCC.Integration.compile_returns` proves that expanded x86-64 behavior is
+exactly the silent return of the source grammar's Cabs evaluation. The
+preprocessor relation and LR grammar in this statement have no fuel bound.
+The checker can reject an input, including on resource exhaustion.
+
+For accepted constant-return main frames, `checkLeaf_returns` proves that
+the projected AMD64 result of the linked bytes equals the unique source
+result. It checks object bytes, mapped image bytes and assembly readback.
+The [integration notes](docs/progress/PostParity-integration.md) describe the
+entry conditions and limitations. Try the optional checker on x86-64 Linux.
+
+```sh
+lake build LCC.Driver.Integration.Emit
+printf 'int main(void) { return 40 + 2; }\n' > main.c
+lake env lean --run tools/CheckSource.lean emit main.c > main.s
+gcc -c main.s -o main.o
+gcc main.o -o main
+lake env lean --run tools/CheckSource.lean verify main.c main.o main
+```
+
+The last command reads the image without executing it. The usual compiler
+continues to use GCC preprocessing and unchecked expansion. General source
+and executable behavior, startup, loader and hardware remain open.
+Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.
 
 A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
@@ -145,11 +157,12 @@ The lexer proofs cover successful source tokenization, a single final EOF,
 stable bounds, exact raw UTF-8 decoding, agreement between the ordinary
 and located scanners, ordered byte spans and maximal string-run merging
 (see `docs/progress/PostParity-lexer.md`).
-The remaining unverified glue includes preprocessing, lexer diagnostics,
-the pre-parser/parser driver, Elab, the C-to-C transformations, C2C, the
-oracle implementations (register allocation is validated by the verified
-checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
-`as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
+General verification remains open for host preprocessing, lexer diagnostics,
+scope resolution, Elab, C-to-C transformations, C2C, oracle implementations,
+expansion, printing, DWARF, interpreter runtime, host tools, the runtime
+library and operating-system IO. Register allocation uses a verified
+checker. See `docs/STATE.md` §2 and §9 for the original parity boundary
+and the linked receipts below for subsequent proofs and restrictions.
 
 The [finite parser proofs](docs/progress/PostParity-parser.md) extend the
 verified LR grammar results to both public token-list entry points, including
@@ -169,7 +182,11 @@ Normal IO returns also agree on the full typed trace and compiler errors. Succes
 non-interpreter plans expose the source read, frontend handoffs and assembly
 emission for each requested C translation. The entrypoint theorem
 `LCC.Pipeline.main_correct` is built with `lake build LCC.Driver.EntryProof`
-separately to avoid re-exporting `main`.
+separately to avoid re-exporting `main`. The two additional proofs
+`LCC.Driver.Integration.Command` and `LCC.Driver.Integration.Clightgen`
+check target admission on the real executable entries. The command proof
+also recovers per-unit compiler simulations and the certified assembly
+emission when the actual read and checked preprocessing agree.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
 The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate

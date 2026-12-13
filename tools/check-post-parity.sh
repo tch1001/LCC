@@ -13,13 +13,15 @@ esac
 
 # Query Git into a file. A failed inventory command must fail this script,
 # including in a worktree with untracked proof files or a pending merge.
-work=$(mktemp -d)
+work=$(mktemp -d .lake/post-parity.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 git merge-base --is-ancestor "$base" HEAD
 git diff --name-only --diff-filter=ACMR -z "$base" -- '*.lean' > "$work/files"
 git ls-files -z --others --exclude-standard -- '*.lean' >> "$work/files"
 sources=()
 modules=()
+entry=()
+export_entry=()
 tests=()
 while IFS= read -r -d '' path; do
   if [[ -L "$path" || ! -f "$path" ]]; then
@@ -27,6 +29,17 @@ while IFS= read -r -d '' path; do
     exit 1
   fi
   case "$path" in
+    LCC/Driver/EntryProof.lean|LCC/Driver/Integration/Command.lean)
+      # These proofs import the real executable main. Importing them into LCC
+      # would export a conflicting main declaration to all library clients.
+      sources+=("$path")
+      mod=${path%.lean}
+      entry+=("${mod//\//.}")
+      ;;
+    LCC/Driver/Integration/Clightgen.lean)
+      sources+=("$path")
+      export_entry+=(LCC.Driver.Integration.Clightgen)
+      ;;
     LCC.lean|LCC/*.lean)
       sources+=("$path")
       mod=${path%.lean}
@@ -37,15 +50,32 @@ while IFS= read -r -d '' path; do
       ;;
     tests/integration/Axioms.lean) ;;
     tests/*.lean) tests+=("$path") ;;
+    tools/*.lean) tests+=("$path"); sources+=("$path") ;;
     *) printf 'unclassified Lean file: %s\n' "$path" >&2; exit 1 ;;
   esac
 done < "$work/files"
 (( ${#modules[@]} > 0 && ${#tests[@]} > 0 ))
 printf 'Explicitly building %s changed library modules\n' "${#modules[@]}"
-lake build "${modules[@]}" LCC lcc clightgen
+lake build "${modules[@]}" "${entry[@]}" "${export_entry[@]}" LCC LCCMain ClightgenMain lcc clightgen
 bash tools/check-proof-boundary.sh --extra-sources "${sources[@]}"
 LCC_AUDIT_MODULES="LCC.Cparser.Parser ${modules[*]}" \
   lake env lean -DwarningAsError=true tests/integration/Axioms.lean
+
+# The two executables define different 'main' declarations. Audit each
+# separately so neither can mask missing library imports in the root check.
+for executable in LCCMain ClightgenMain; do
+  audit=("$executable")
+  if [[ "$executable" = LCCMain ]]; then
+    audit+=("${entry[@]}")
+  else
+    audit+=("${export_entry[@]}")
+  fi
+  {
+    for name in "${audit[@]}"; do printf 'import %s\n' "$name"; done
+    cat tests/integration/Axioms.lean
+  } > "$work/Executable.lean"
+  LCC_AUDIT_MODULES="${audit[*]}" lake env lean -DwarningAsError=true "$work/Executable.lean"
+done
 
 # Start Lake once to set up the Lean path. Still run each test in its own
 # process to catch namespace issues, duplicate entry points and missing imports.
@@ -72,9 +102,13 @@ bash tests/negative-corpus.sh
 bash tests/binary-check.sh
 bash tests/target-selection.sh
 lake env lean --run tests/PreprocessGcc.lean
+CCOMP_INCLUDE="$RUNTIME/include" lake env lean --run tests/PreprocessCorpus.lean
+bash tests/preprocess-checked.sh
 bash tests/integration/artifacts.sh
+bash tests/integration/check-source.sh
 bash tests/driver-cli.sh
 bash tests/pipeline-smoke.sh
+python3 -B tests/pipeline-modes.py
 bash tests/lexer-smoke.sh
 bash tests/parser-errors-smoke.sh
 python3 -B tests/runtime-linked.py
@@ -83,3 +117,14 @@ python3 -B tests/benchmarks/test_results.py
 bash tests/powerpc-asm.sh
 bash tests/x86_32-native.sh
 bash tests/x86-platforms.sh
+bash tests/x86-win64.sh
+bash tests/x86-scalar.sh
+python3 -B tests/aarch64-constants.py
+lake env python3 -B tests/riscv-leaf.py
+ppc=()
+if command -v qemu-ppc >/dev/null && command -v qemu-ppc64 >/dev/null; then
+  ppc+=(--qemu)
+else
+  echo 'QEMU PowerPC unavailable. Skipping execution of native PowerPC64 long vectors.'
+fi
+lake env lean --run tests/PowerPCC.lean | python3 -B tests/powerpc-execute.py "${ppc[@]}"
