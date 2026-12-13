@@ -2450,3 +2450,11 @@ fuel-bounded acceptance of the real token wrappers. Explicit modules, root
 (1,891 jobs), parser regressions and axiom receipts passed. See
 [the parser record](docs/progress/PostParity-parser.md). The pre-parser and
 source wrappers remain to be connected next.
+
+## 2026-12-14 — Post-parity parser, identifier classification
+
+The real pre-parser conserves the source stream up to identifier classes.
+Proved local lookup, shadowing, override and scope rules. Root (1,892 jobs),
+explicit builds, regressions and axiom checks passed. Full grammar-level
+scope correctness remains open. Next, connect the source wrappers. See
+[the parser record](docs/progress/PostParity-parser.md).
