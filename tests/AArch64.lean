@@ -696,3 +696,33 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms arith_extended_plan
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def rounded (x n : Int32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R0, .Mop (.Oshrximm n) [.R0] .R0, .Mreturn]
+
+#guard runMach (rounded (I32.repr (-17)) 2) == some (I32.repr (-4))
+#guard runMach (rounded 4 0) == some 4
+#guard runMach [.Mop (.Olongconst (I64.repr (-17))) [] .R1, .Mop (.Oshrlximm 2) [.R1] .R0,
+  .Mop .Olowlong [.R0] .R0, .Mreturn] == some (I32.repr (-4))
+
+private def roundedProgram (x n : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (rounded x n) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (x n : Int32) {tp : Asm.Program} (h : transf_program symbols (roundedProgram x n) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (roundedProgram x n))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [roundedProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩
+  exact .op (.int x) (.op (.rounded .W n .R0) .ret)
+
+#print axioms rounded_eval
+#print axioms rounded_plan
+
+end LCC.AArch64
