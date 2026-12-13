@@ -2950,3 +2950,14 @@ and regression builds passed. Initial corpus test 62/84 then all four
 varargs cases passed after accounting for the expander's extra runtime name.
 Eighteen files have erased low-word views. Next address those separately.
 No claim for host assembly or debug. See `docs/progress/PostParity-printer.md`.
+
+## 2026-12-14 — pipeline, file compiler IO
+
+`LCC.Driver.CompileFileProof` recovers actual input and emission IO transitions
+for successful default-frontend `compileCFile` runs. This includes the precise
+pure frontend output, traced compiler and successful dump receipt, core
+simulation and both expansion/rendering paths. `compileCFile_plain` isolates
+the non-debug expander and printer for integration. Explicit and root builds
+and 17 kernel receipts pass. Filesystem semantics and tool fidelity remain
+open. Next connect the executable plan loop per
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md).
