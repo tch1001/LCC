@@ -2449,3 +2449,10 @@ See [PostParity-arm](docs/progress/PostParity-arm.md). ARM and Thumb2 modes,
 32-bit operand syntax, signature projection, registers, index/name proofs and
 constraints build explicitly. ARM tests pass. Next implement EABI and hardfloat
 calling conventions. The driver and compiler theorem remain x86-64 only.
+
+## 2026-12-14 · ARM32 calling conventions and frames
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records result and argument
+typing and placement, tail-call and frame bounds proofs, and the tests. Builds
+and tests pass. Numerical frame bounds still need a memory model. Next port
+Mach-to-Asm including both immediate encodings.
