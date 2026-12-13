@@ -2501,3 +2501,12 @@ operations and memory reads. run_iff and stuck_iff characterize the built
 specialization exactly against Cminor.EvalExpr. Root and TargetCminor
 regressions passed. Next advance expression lists and Cminor transitions.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor transitions
+
+Target.Cminor.prepare executes the silent Cminor rules and exposes pending
+external actions. prepare_iff proves equivalence with all 23 deployed Step
+rules, with the same trace and successor. runSilent_sound proves a
+successful fuel-bounded run reaches the recorded return value and memory.
+Root and TargetCminorStep regressions passed. Next connect target-aware
+global initialization. See [the target receipt](docs/progress/PostParity-targets.md).

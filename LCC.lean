@@ -26,6 +26,8 @@ import LCC.Target.Split
 import LCC.Target.Memory
 import LCC.Target.Operators
 import LCC.Target.Cminor
+import LCC.Target.CminorRun
+import LCC.Target.CminorStep
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.Lib.Integers

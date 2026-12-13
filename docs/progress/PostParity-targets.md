@@ -205,3 +205,25 @@ passed. The five inspected proofs use at most the three standard axioms.
 Regressions exercise pointer add/subtract, stack/global addresses, variable
 lookup, weak validity, memory reads, out-of-range constants and floating NaN
 selection. Next connect expression-list evaluation and Cminor transitions.
+
+## 2026-12-14 · Cminor transitions
+
+LCC.Target.CminorRun operates over ordinary Cminor states. It validates
+offsets when converting from the common representation, checks internal
+arguments at the selected width, and returns an explicit request for both
+builtin and external function actions. The continuation only advances with
+an external result value and memory. In LCC.Target.CminorStep, prepare_iff
+proves equivalence between completed requests on the built target and the
+existing Cminor.Step relation on arbitrary states, traces and successors.
+The theorem is polymorphic in ExternalCalls. runSilent_sound proves that
+every successful run at this target gives a finite Step execution with empty
+trace ending in the recorded return state. A run may stop without a result
+on fuel exhaustion, a pending external call or a stuck state.
+
+Explicit builds of LCC.Target.CminorRun, LCC.Target.CminorStep and LCC
+(1,902 jobs) passed. lake env lean tests/TargetCminorStep.lean passed across
+all 39 targets for calls, stack reads/writes, goto, external actions, width
+checks and fuel. Five inspected proofs use only standard Lean axioms. No
+claim of source compilation or independently verified foreign external
+semantics follows. Next implement target-aware global initialization and
+connect an executable program entry point to Cminor.InitialState.
