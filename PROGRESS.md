@@ -2792,3 +2792,12 @@ for checked outputs, including stamped locals, assignment and early returns.
 All five axiom checks used only the standard three. The standalone checker
 does not cover arbitrary Elab output. Next, connect the actual integer scanner
 and extend the fragment. See [the lane note](docs/progress/PostParity-elab.md).
+
+### 2026-12-14 — Post-parity x86, executable IA32/SSE2 leaf lowering
+
+`LCC.X86_32.compile_correct` connects two real Cminor steps with the
+IA32 word-stack instruction model. Native Linux differential passed for
+five GCC-called functions across 4,096 input vectors. Explicit builds and
+root passed (1,897 jobs). [Receipt](docs/progress/PostParity-x86.md).
+The restricted API rejects unsupported operations, signatures and targets.
+Next, implement separate SysV and Win64 ABI bridges for x86-64 platforms.

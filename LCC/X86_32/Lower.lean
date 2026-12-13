@@ -1,0 +1,121 @@
+/-
+  LCC — Lean C Compiler
+  Fail-closed scalar Cminor leaf lowering for x86_32-linux and x86_32-bsd.
+  No pointer operations, globals, loads, calls, floating-point environment
+  changes or dependence on the core compiler's 64-bit layout.
+-/
+import LCC.Backend.Cminor
+import LCC.X86_32.Asm
+
+namespace LCC.X86_32
+
+def select : Cminor.BinaryOperation → Option Arithmetic
+  | .Oadd => some .addl
+  | .Osub => some .subl
+  | .Omul => some .imull
+  | .Oand => some .andl
+  | .Oor => some .orl
+  | .Oxor => some .xorl
+  | .Oaddfs => some .addss
+  | .Osubfs => some .subss
+  | .Omulfs => some .mulss
+  | .Odivfs => some .divss
+  | .Oaddf => some .addsd
+  | .Osubf => some .subsd
+  | .Omulf => some .mulsd
+  | .Odivf => some .divsd
+  | _ => none
+
+def constant : Cminor.Constant → Option Scalar
+  | .Ointconst x => some (.int x)
+  | .Olongconst x => some (.long x)
+  | .Osingleconst x => some (.single x)
+  | .Ofloatconst x => some (.double x)
+  | _ => none
+
+def literal : Scalar → Code
+  | .int x => [.constA x]
+  | .long x => [.constA (I64.loword x), .constD (I64.hiword x)]
+  | .single x => [.sub8, .constA (Float32'.to_bits x), .storeA, .loadS 0, .add8]
+  | .double x =>
+    let b := Float.to_bits x
+    [.sub8, .constA (I64.loword b), .constD (I64.hiword b), .storeA, .storeD,
+     .loadF 0, .add8]
+
+def load (n : Nat) : Typ → Code
+  | .Tint => [.loadA n]
+  | .Tlong => [.loadA n, .loadD (n + 1)]
+  | .Tsingle => [.loadS n]
+  | .Tfloat => [.loadF n]
+  | .Tany32 | .Tany64 => []  -- rejected before lowering
+
+/-- First match, as in Cminor.set_params. -/
+def argument (x : Ident) : List Ident → List Typ → Nat → Option (Typ × Code)
+  | id :: ids, t :: ts, n =>
+    if id = x then some (t, load n t)
+    else argument x ids ts (n + (slot_typesize t).toNat)
+  | _, _, _ => none
+
+def spill : Typ → Code
+  | .Tsingle => [.sub8, .storeS]
+  | .Tfloat => [.sub8, .storeF]
+  | _ => [.sub8, .storeA]
+
+def reload : Typ → Code
+  | .Tsingle => [.reloadS, .add8]
+  | .Tfloat => [.reloadF, .add8]
+  | _ => [.loadC, .add8]
+
+def finish : Typ → Code
+  | .Tsingle => [.sub8, .storeS, .flds, .add8]
+  | .Tfloat => [.sub8, .storeF, .fldl, .add8]
+  | _ => []
+
+/-- Pure expressions may be evaluated right to left. Save the right operand
+    below the return address while calculating the left one. The constant
+    two-word stride works for both SSE2 precisions. -/
+def lower (ids : List Ident) (ts : List Typ) : Nat → Cminor.Expr → Option (Typ × Code)
+  | n, .Evar id => argument id ids ts n
+  | _, .Econst c => do
+    let x ← constant c
+    return (x.typ, literal x)
+  | n, .Ebinop op a b => do
+    let i ← select op
+    let (tb, cb) ← lower ids ts n b
+    let (ta, ca) ← lower ids ts (n + 2) a
+    if ta = i.typ ∧ tb = i.typ then
+      return (i.typ, cb ++ (spill i.typ ++ (ca ++ (reload i.typ ++ [.arith i]))))
+    else none
+  | _, _ => none
+
+def scalarType : Xtype → Bool
+  | .Xint | .Xlong | .Xfloat | .Xsingle => true
+  | _ => false
+
+/-- Reject a mismatched ABI, non-scalar signature or non-leaf body, as well
+    as unencodable byte displacements. Stack offsets include the return PC. -/
+def compile (f : Cminor.Function) : Option Function := do
+  guard (f.fn_sig.sig_cc = cc_default)
+  guard (f.fn_sig.sig_args.all scalarType && scalarType f.fn_sig.sig_res)
+  guard (f.fn_params.length = f.fn_sig.sig_args.length)
+  guard (f.fn_vars.isEmpty && f.fn_stackspace == 0)
+  let .Sreturn (some e) := f.fn_body | none
+  let (t, c) ← lower f.fn_params (proj_sig_args f.fn_sig) 1 e
+  guard (t = proj_sig_res f.fn_sig)
+  let code := c ++ finish t
+  guard (code.all Insn.encodable)
+  return ⟨f.fn_sig, code⟩
+
+/-- The restricted code generator is independent of the top-level driver.
+    Both supported systems use the same calling convention for scalars. -/
+def compileTarget (target : Target) (f : Cminor.Function) : Option Function :=
+  match target with
+  | .x86_32 _ => compile f
+  | _ => none
+
+theorem compileTarget_domain {t : Target} {f : Cminor.Function} {g : Function}
+    (h : compileTarget t f = some g) : ∃ sys : System, t = .x86_32 sys ∧ compile f = some g := by
+  cases t <;> simp [compileTarget] at h
+  exact ⟨_, rfl, h⟩
+
+end LCC.X86_32

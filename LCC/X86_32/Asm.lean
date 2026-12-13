@@ -1,0 +1,216 @@
+/-
+  LCC — Lean C Compiler
+  A concrete IA32 scalar instruction subset. It embeds in x86/Asm.v syntax
+  without using LCC.Asm's 64-bit pointer semantics. Execution observes only
+  the registers, word stack and return address used by leaf code. No branches
+  or reads of flags. Memory outside this stack is inaccessible.
+-/
+import LCC.X86_32.Stack
+import LCC.X86.Asm
+
+namespace LCC.X86_32
+
+/-- Stack extent measured from ESP upwards. None marks fresh, uninitialised
+    storage. Byte displacements on these instructions are multiples of four. -/
+abbrev Stack := List (Option Int32)
+
+def initStack (args : List Scalar) (ret : Int32) (tail : Stack) : Stack :=
+  some ret :: ((pack args).map some ++ tail)
+
+structure State where
+  ax : Int32 := 0
+  cx : Int32 := 0
+  dx : Int32 := 0
+  xmm0 : Val := .Vundef
+  xmm1 : Val := .Vundef
+  st0 : Val := .Vundef
+  stack : Stack
+
+/-- The actual instruction encodings used for arithmetic all have implicit
+    destinations EAX or XMM0 and second source ECX or XMM1. -/
+inductive Arithmetic where
+  | addl | subl | imull | andl | orl | xorl
+  | addss | subss | mulss | divss
+  | addsd | subsd | mulsd | divsd
+  deriving DecidableEq, Repr
+
+def Arithmetic.typ : Arithmetic → Typ
+  | .addl | .subl | .imull | .andl | .orl | .xorl => .Tint
+  | .addss | .subss | .mulss | .divss => .Tsingle
+  | .addsd | .subsd | .mulsd | .divsd => .Tfloat
+
+def Arithmetic.eval (s : State) : Arithmetic → State
+  | .addl => { s with ax := I32.add s.ax s.cx }
+  | .subl => { s with ax := I32.sub s.ax s.cx }
+  | .imull => { s with ax := I32.mul s.ax s.cx }
+  | .andl => { s with ax := I32.and s.ax s.cx }
+  | .orl => { s with ax := I32.or s.ax s.cx }
+  | .xorl => { s with ax := I32.xor s.ax s.cx }
+  | .addss => { s with xmm0 := Val.addfs s.xmm0 s.xmm1 }
+  | .subss => { s with xmm0 := Val.subfs s.xmm0 s.xmm1 }
+  | .mulss => { s with xmm0 := Val.mulfs s.xmm0 s.xmm1 }
+  | .divss => { s with xmm0 := Val.divfs s.xmm0 s.xmm1 }
+  | .addsd => { s with xmm0 := Val.addf s.xmm0 s.xmm1 }
+  | .subsd => { s with xmm0 := Val.subf s.xmm0 s.xmm1 }
+  | .mulsd => { s with xmm0 := Val.mulf s.xmm0 s.xmm1 }
+  | .divsd => { s with xmm0 := Val.divf s.xmm0 s.xmm1 }
+
+/-- Word displacements in the constructors are scaled to bytes by `addr`.
+    `sub8` and `add8` reserve/release two words. Return is encoded by the
+    enclosing function and consumes one more word from the stack. -/
+inductive Insn where
+  | constA (n : Int32) | constD (n : Int32)
+  | loadA (ofs : Nat) | loadD (ofs : Nat)
+  | loadS (ofs : Nat) | loadF (ofs : Nat)
+  | storeA | storeD | storeS | storeF
+  | loadC | reloadS | reloadF | flds | fldl
+  | sub8 | add8
+  | arith (op : Arithmetic)
+  deriving DecidableEq, Repr
+
+abbrev Code := List Insn
+
+def addr (n : Nat) : Asm.Addrmode := .Addrmode (some .RSP) none (.inl (4 * (n : Int)))
+
+def Arithmetic.asm : Arithmetic → Asm.Instruction
+  | .addl => .Paddl_rr .RAX .RCX
+  | .subl => .Psubl_rr .RAX .RCX
+  | .imull => .Pimull_rr .RAX .RCX
+  | .andl => .Pandl_rr .RAX .RCX
+  | .orl => .Porl_rr .RAX .RCX
+  | .xorl => .Pxorl_rr .RAX .RCX
+  | .addss => .Padds_ff .XMM0 .XMM1
+  | .subss => .Psubs_ff .XMM0 .XMM1
+  | .mulss => .Pmuls_ff .XMM0 .XMM1
+  | .divss => .Pdivs_ff .XMM0 .XMM1
+  | .addsd => .Paddd_ff .XMM0 .XMM1
+  | .subsd => .Psubd_ff .XMM0 .XMM1
+  | .mulsd => .Pmuld_ff .XMM0 .XMM1
+  | .divsd => .Pdivd_ff .XMM0 .XMM1
+
+def Insn.asm : Insn → Asm.Instruction
+  | .constA n => .Pmovl_ri .RAX n
+  | .constD n => .Pmovl_ri .RDX n
+  | .loadA n => .Pmovl_rm .RAX (addr n)
+  | .loadD n => .Pmovl_rm .RDX (addr n)
+  | .loadS n => .Pmovss_fm .XMM0 (addr n)
+  | .loadF n => .Pmovsd_fm .XMM0 (addr n)
+  | .storeA => .Pmovl_mr (addr 0) .RAX
+  | .storeD => .Pmovl_mr (addr 1) .RDX
+  | .storeS => .Pmovss_mf (addr 0) .XMM0
+  | .storeF => .Pmovsd_mf (addr 0) .XMM0
+  | .loadC => .Pmovl_rm .RCX (addr 0)
+  | .reloadS => .Pmovss_fm .XMM1 (addr 0)
+  | .reloadF => .Pmovsd_fm .XMM1 (addr 0)
+  | .flds => .Pflds_m (addr 0)
+  | .fldl => .Pfldl_m (addr 0)
+  | .sub8 => .Psubl_ri .RSP 8
+  | .add8 => .Paddl_ri .RSP 8
+  | .arith op => op.asm
+
+def Insn.encodable : Insn → Bool
+  | .loadA n | .loadD n | .loadS n | .loadF n => decide (4 * n ≤ 2147483647)
+  | _ => true
+
+def read32 : Stack → Option Int32
+  | some x :: _ => some x
+  | _ => none
+
+def read64 : Stack → Option Int64
+  | some lo :: some hi :: _ => some (I64.ofwords hi lo)
+  | _ => none
+
+/-- ESP changes are represented by extending/removing the prefix of the stack.
+    Uninitialised and out-of-bounds accesses fail. FP arithmetic uses the
+    CompCert value semantics. ST0 is a single abstract x87 return register. -/
+def step (s : State) : Insn → Option State
+  | .constA n => some { s with ax := n }
+  | .constD n => some { s with dx := n }
+  | .loadA n => do return { s with ax := ← read32 (s.stack.drop n) }
+  | .loadD n => do return { s with dx := ← read32 (s.stack.drop n) }
+  | .loadS n => do
+    let x ← read32 (s.stack.drop n)
+    return { s with xmm0 := .Vsingle (Float32'.of_bits x) }
+  | .loadF n => do
+    let x ← read64 (s.stack.drop n)
+    return { s with xmm0 := .Vfloat (Float.of_bits x) }
+  | .storeA =>
+    match s.stack with
+    | _ :: xs => some { s with stack := some s.ax :: xs }
+    | _ => none
+  | .storeD =>
+    match s.stack with
+    | x :: _ :: xs => some { s with stack := x :: some s.dx :: xs }
+    | _ => none
+  | .storeS =>
+    match s.stack, s.xmm0 with
+    | _ :: xs, .Vsingle x => some { s with stack := some (Float32'.to_bits x) :: xs }
+    | _, _ => none
+  | .storeF =>
+    match s.stack, s.xmm0 with
+    | _ :: _ :: xs, .Vfloat x =>
+      let b := Float.to_bits x
+      some { s with stack := some (I64.loword b) :: some (I64.hiword b) :: xs }
+    | _, _ => none
+  | .loadC => do return { s with cx := ← read32 s.stack }
+  | .reloadS => do
+    let x ← read32 s.stack
+    return { s with xmm1 := .Vsingle (Float32'.of_bits x) }
+  | .reloadF => do
+    let x ← read64 s.stack
+    return { s with xmm1 := .Vfloat (Float.of_bits x) }
+  | .flds => do
+    let x ← read32 s.stack
+    return { s with st0 := .Vsingle (Float32'.of_bits x) }
+  | .fldl => do
+    let x ← read64 s.stack
+    return { s with st0 := .Vfloat (Float.of_bits x) }
+  | .sub8 => some { s with stack := none :: none :: s.stack }
+  | .add8 =>
+    match s.stack with
+    | _ :: _ :: xs => some { s with stack := xs }
+    | _ => none
+  | .arith op => some (op.eval s)
+
+def exec : Code → State → Option State
+  | [], s => some s
+  | i :: c, s => (step s i).bind (exec c)
+
+theorem exec_append (a b : Code) (s s' : State) (h : exec a s = some s') :
+    exec (a ++ b) s = exec b s' := by
+  induction a generalizing s with
+  | nil => simp [exec] at h; subst s; rfl
+  | cons i a ih =>
+    simp only [List.cons_append, exec] at *
+    cases hs : step s i <;> simp [hs] at h ⊢
+    exact ih _ h
+
+structure Function where
+  signature : Signature
+  body : Code
+  deriving Repr
+
+def Function.asm (f : Function) : Asm.Function :=
+  ⟨f.signature, f.body.map Insn.asm ++ [.Pret]⟩
+
+def Function.run (f : Function) (s : State) : Option (Int32 × State) := do
+  let s' ← exec f.body s
+  match s'.stack with
+  | some ra :: xs => return (ra, { s' with stack := xs })
+  | _ => none
+
+/-- Intermediate accumulator invariant. -/
+def holds (s : State) : Scalar → Prop
+  | .int x => s.ax = x
+  | .long x => s.ax = I64.loword x ∧ s.dx = I64.hiword x
+  | .single x => s.xmm0 = .Vsingle x
+  | .double x => s.xmm0 = .Vfloat x
+
+/-- ABI result invariant, after the transfer from XMM0 to ST0. -/
+def returned (s : State) : Scalar → Prop
+  | .int x => s.ax = x
+  | .long x => I64.ofwords s.dx s.ax = x
+  | .single x => s.st0 = .Vsingle x
+  | .double x => s.st0 = .Vfloat x
+
+end LCC.X86_32

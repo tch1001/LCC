@@ -40,8 +40,10 @@ x86-64 Linux driver and its correctness theorem.
 
 **IA32 development (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
 give Linux and BSD their 32-bit signature, register and argument-stack
-conventions. The executable driver and whole-compiler theorem still target
-x86-64 Linux.
+conventions. A separate compiler for scalar Cminor leaf functions proves
+agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
+differential tests against GCC. The executable driver and whole-compiler
+theorem still target x86-64 Linux.
 
 A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
 is in development for Linux and Apple systems. The driver still supports

@@ -114,6 +114,8 @@ import LCC.X86.SelectOpproof
 import LCC.Backend.Locations
 import LCC.X86.Conventions1
 import LCC.X86_32.Stack
+import LCC.X86_32.LowerProof
+import LCC.X86_32.Print
 import LCC.Backend.Conventions
 import LCC.X86.Stacklayout
 import LCC.X86.SplitLong
