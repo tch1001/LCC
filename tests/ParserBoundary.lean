@@ -7,6 +7,7 @@ import LCC.Cparser.ParseCompleteness
 import LCC.Cparser.ParserSteps
 import LCC.Cparser.ParseReplay
 import LCC.Cparser.ParseSpans
+import LCC.Cparser.ParseFailure
 
 namespace LCC.Cparser
 open Parser Parse
@@ -139,5 +140,46 @@ private def offsets (source : String) : Option (List (Nat × Nat)) := do
 #guard (locatedParserSpans "f.i" "int x;" declarationWord).isSome
 #guard (locatedParserSpans "f.i" "int y;" declarationWord).isNone
 #guard (locatedParserSpans "f.i" "int x;" [.INT here, .EOF ()]).isNone
+
+#print axioms Preparser.classifyDetailed_failure
+#print axioms Preparser.AtCursor.bounds
+#print axioms Preparser.AtCursor.current
+#print axioms Preparser.AtCursor.previous
+#print axioms Preparser.AtCursor.implicit_end
+#print axioms Preparser.AtCursor.location
+#print axioms Parse.parse_string_preparser_report
+#print axioms Parse.parse_string_lr_failure
+#print axioms Parse.Span.preparser_report
+#print axioms Parse.Span.preparser_at_end
+#print axioms Parse.parse_string_error_iff
+#print axioms Parse.check_preprocessed_error_iff
+#print axioms Parse.parse_preprocessed_text_error_iff
+
+private def cursor (source : String) :
+    Option (Nat × Option PreToken × Option PreToken × loc) := do
+  let raw ← (Lexer.tokenize "f.i" source).toOption
+  match Preparser.classifyDetailed raw with
+  | .ok _ => none
+  | .error e =>
+    some (e.tokenIndex, e.previous.map Preparser.eraseClass, e.invalid.map Preparser.original, e.loc)
+
+private def second : loc := { filename := "f.i", lineno := 2 }
+#guard cursor "return 0;" = some (0, none, some (.tok (.RETURN here)), here)
+#guard cursor "int f(void) {" =
+  some (6, some (.tok (.LBRACE here)), some (.tok (.EOF ())), default)
+#guard cursor "typedef int T; int x = T;" =
+  some (7, some (.tok (.EQ here)), some (.name "T" here), here)
+#guard cursor "int x;\nint y = ;" =
+  some (6, some (.tok (.EQ second)), some (.tok (.SEMICOLON second)), second)
+#guard match Preparser.classifyDetailed [.tok (.INT here)] with
+  | .error e => e.tokenIndex == 1 && e.invalid.isNone && e.previous == some (.INT here)
+  | .ok _ => false
+
+#guard match parse_preprocessed_text "f.i" "??/\n\\\n" with
+  | .error msg => msg == "f.i: illegal backslash-newline sequence in preprocessed source"
+  | .ok _ => false
+#guard match parse_preprocessed_text "f.i" "??/\n" with
+  | .error msg => msg == "f.i: illegal ??/-newline sequence in preprocessed source"
+  | .ok _ => false
 
 end LCC.Cparser

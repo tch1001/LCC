@@ -2511,3 +2511,14 @@ through name classification and string merging. Explicit builds,
 8/8 negative checks and all 84 assembly and run comparisons passed.
 Next, verify pre-parser failure cursors. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 — Post-parity parser, rejection and recovery checkpoint
+
+Every pre-parser failure cursor identifies the original current and
+preceding tokens up to name classification. Exhaustive error theorems
+cover both text wrappers. All 14 changed parser modules and `LCC lcc`
+(2,234 jobs) passed, as did 47 guards, 62 standard-axiom checks, parser
+and lexer smoke, 8/8 negative cases and 84/84 assembly and run comparisons.
+No outstanding build or test failures. Next, represent C block and
+parameter scope frames in the resolution relation. See
+[the parser record](docs/progress/PostParity-parser.md).

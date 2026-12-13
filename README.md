@@ -63,10 +63,10 @@ not a public-distribution authorization (CompCert's licence applies).
 `ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters
 (instance binders of the theorem, never discharged by stub instances).
 The theorem leaves out preprocessing, the lexer, pre-parser and parser
-driver, Elab, the C-to-C transformations, C2C, the
-oracle implementations (register allocation is validated by the verified
-checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
-`as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
+driver, Elab, the C-to-C transformations, C2C, the oracle implementations
+(register allocation is validated by the verified checker), Asmexpand,
+PrintAsm, DWARF, the interpreter runtime, the driver, `as`/`ld` and the
+runtime library. See `docs/STATE.md` §2 and §9 for the exact limits.
 
 The [finite parser proofs](docs/progress/PostParity-parser.md) extend the
 verified LR grammar results to both public token-list entry points, including
@@ -74,15 +74,18 @@ their exact Cabs results, EOF handling and fuel bounds. The pre-parser
 preserves the stream up to identifier classes. Every nonbuiltin typedef
 use on unclassified input has an earlier typedef keyword and matching name.
 Full C scope correctness remains open. Source-text wrapper proofs recover
-the actual lexer, pre-parser and literal-merging
-runs and the corresponding LR derivation. The two forbidden source infixes
-have an exact check. The automatic LR fuel suffices for every derivable
+the actual lexer, pre-parser and literal-merging runs and the corresponding
+LR derivation. The two forbidden source infixes have an exact check.
+The automatic LR fuel suffices for every derivable
 word by a kernel-checked linear bound on the size of all parse trees. A
 separate stack bound excludes automatic LR timeouts on malformed words too.
 On terminated streams the diagnostic replay index selects the LR failure’s
 actual lookahead token. Given the lexer’s token projection and span bounds,
 the located error report uses the corresponding byte range, including all
-pieces of a merged string literal or an empty range at EOF.
+pieces of a merged string literal or an empty range at EOF. Pre-parser
+errors preserve both the position and adjacent tokens up to identifier
+tags. The text API's rejection cases include the source filter, lexer,
+pre-parser, string merging and genuine LR failures.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

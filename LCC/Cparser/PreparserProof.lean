@@ -46,6 +46,68 @@ private theorem finish_classified {raw : List PreToken} {out : Array token}
   · rw [if_neg he, if_neg (mt heof.mpr he)]
     simp [h, eraseClass]
 
+/-- The structured public exception always points to the original input. -/
+theorem classifyDetailed_failure {raw : List PreToken} {e : ParseError}
+    (h : classifyDetailed raw = .error e) : AtCursor raw e := by
+  unfold classifyDetailed at h
+  dsimp only at h
+  split at h
+  · rename_i s _
+    split at h
+    · contradiction
+    · cases h
+      exact (s.failure _).property
+  · rename_i err _
+    cases h
+    exact err.property
+
+namespace AtCursor
+
+variable {raw : List PreToken} {e : ParseError}
+
+theorem bounds (h : AtCursor raw e) : e.tokenIndex ≤ raw.length := by
+  obtain ⟨before, after, he, hi, _⟩ := h
+  have hl := congrArg List.length he
+  simp only [List.length_append, List.length_map] at hl
+  omega
+
+theorem current (h : AtCursor raw e) :
+    e.invalid.map original = raw[e.tokenIndex]?.map original := by
+  obtain ⟨before, after, he, hi, _, hinv, _⟩ := h
+  rw [← List.getElem?_map, ← he, hi, List.getElem?_append_right (Nat.le_refl _),
+    Nat.sub_self, hinv, List.head?_eq_getElem?]
+
+theorem implicit_end (h : AtCursor raw e) :
+    e.invalid = none ↔ e.tokenIndex = raw.length := by
+  have hb := h.bounds
+  rw [← Option.map_eq_none_iff (f := original), h.current, Option.map_eq_none_iff,
+    List.getElem?_eq_none_iff]
+  omega
+
+theorem previous (h : AtCursor raw e) : e.previous.map eraseClass =
+    if e.tokenIndex = 0 then none else raw[e.tokenIndex - 1]?.map original := by
+  obtain ⟨before, after, he, hi, hp, _⟩ := h
+  rw [hp, hi]
+  split
+  · rename_i hnil
+    exact List.getLast?_eq_none_iff.mpr (List.length_eq_zero_iff.mp hnil)
+  · rw [← List.getElem?_map, ← he, List.getElem?_append_left (by omega),
+      List.getLast?_eq_getElem?]
+
+private theorem original_location (t : PreToken) : (preInfo (original t)).2 = (preInfo t).2 := by
+  cases t with
+  | name => rfl
+  | tok t => cases t <;> rfl
+
+theorem location (h : AtCursor raw e) :
+    e.loc = (raw[e.tokenIndex]?.map fun t => (preInfo t).2).getD default := by
+  have hx := congrArg (Option.map fun t => (preInfo t).2) h.current
+  simp only [Option.map_map, Function.comp_def, original_location] at hx
+  obtain ⟨_, _, _, _, _, _, he⟩ := h
+  rw [he, hx]
+
+end AtCursor
+
 /-- Every successful run admits a derivation in the name-resolution rules. -/
 theorem classifyDetailed_resolution {raw : List PreToken} {ts : List token}
     (h : classifyDetailed raw = .ok ts) :
@@ -154,7 +216,7 @@ theorem peekC_name (s : St source) (id : String) (l : loc) (tail : List PreToken
       .tok (if s.ctx.contains id then token.TYPEDEF_NAME (id, l) else .VAR_NAME (id, l)) :: tail,
       s.out, s.ctx) := by
   cases s with
-  | mk input out ctx prev hc =>
+  | mk input out ctx prev hc hl =>
     cases h
     dsimp only [outcome]
     let k := if ctx.contains id then IdKind.typedefId else IdKind.varId
@@ -176,14 +238,14 @@ theorem general_name (s : St source) (id : String) (l : loc) (tail : List PreTok
       s.out.push (if s.ctx.contains id then token.TYPEDEF_NAME (id, l) else .VAR_NAME (id, l)),
       s.ctx) := by
   cases s with
-  | mk input out ctx prev hc =>
+  | mk input out ctx prev hc hl =>
     cases h
     dsimp only [outcome, generalIdentifier, peekC, StateT.run, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure,
       Except.bind, Except.pure]
     generalize hmem : ctx.contains id = b
     rw [classify_head_eq
-      (s := ⟨.name id l :: tail, out, ctx, prev, hc⟩) (id := id) (l := l) (rest := tail) rfl hmem]
+      (s := ⟨.name id l :: tail, out, ctx, prev, hc, hl⟩) (id := id) (l := l) (rest := tail) rfl hmem]
     cases b <;> rfl
 
 private theorem modify_push (ts : Array token) (t : token) (f : token → token) :
@@ -202,14 +264,14 @@ theorem identifierAs_name (s : St source) (id : String) (l : loc) (tail : List P
     outcome (identifierAs k) s = some (⟨id, l, s.out.size⟩, tail,
       s.out.push (mkName k.kind id l), s.ctx) := by
   cases s with
-  | mk input out ctx prev hc =>
+  | mk input out ctx prev hc hl =>
     cases h
     dsimp only [outcome, identifierAs, generalIdentifier, peekC, StateT.run, bind, StateT.bind,
       get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure,
       Except.bind, Except.pure]
     generalize hmem : ctx.contains id = b
     rw [classify_head_eq
-      (s := ⟨.name id l :: tail, out, ctx, prev, hc⟩) (id := id) (l := l) (rest := tail) rfl hmem]
+      (s := ⟨.name id l :: tail, out, ctx, prev, hc, hl⟩) (id := id) (l := l) (rest := tail) rfl hmem]
     cases b
     · change some (_, _, (out.push (.VAR_NAME (id, l))).modify out.size (retag k.kind), _) = _
       rw [modify_push]
@@ -225,14 +287,14 @@ theorem name_tests (s : St source) (id : String) (l : loc) (tail : List PreToken
     (typedefName.run s).isOk = s.ctx.contains id ∧
     (varName.run s).isOk = !(s.ctx.contains id) := by
   cases s with
-  | mk input out ctx prev hc =>
+  | mk input out ctx prev hc hl =>
     cases h
     dsimp only [varName, typedefName, peekC, StateT.run, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure,
       Except.bind, Except.pure]
     generalize hmem : ctx.contains id = b
     rw [classify_head_eq
-      (s := ⟨.name id l :: tail, out, ctx, prev, hc⟩) (id := id) (l := l) (rest := tail) rfl hmem]
+      (s := ⟨.name id l :: tail, out, ctx, prev, hc, hl⟩) (id := id) (l := l) (rest := tail) rfl hmem]
     cases b <;> exact ⟨rfl, rfl⟩
 
 theorem initCtx_spec (id : String) : id ∈ initCtx ↔ id = "__builtin_va_list" := by
