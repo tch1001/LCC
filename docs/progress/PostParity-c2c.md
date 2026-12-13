@@ -188,3 +188,14 @@ files passed with 29 real frontend guards, including division by zero and
 uninitialized reads as negatives, and 24 standard-axiom probes. Postfix
 operations still need a proof of the residual assignment under a comma.
 Nested side effects, volatile accesses, loops and calls remain unsupported.
+
+## 2026-12-14 — Postfix update validation
+
+`Writes.comma_exits` proves all reductions of a validated assignment
+under a comma until control reaches the residual value. `post_exits`
+uses it to handle discarded postfix ++ and -- expressions, preserving
+the saved value as well as the computed memory. The checker handles
+ordinary nonvolatile locals, with nested writes still excluded. All
+eleven explicit C2C modules and LCC built (1900 jobs), all five tests
+passed with 32 frontend guards and 26 probes reporting only the standard
+axioms. Next examine preloaded builtin declarations in the direct proof.

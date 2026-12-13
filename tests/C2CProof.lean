@@ -29,6 +29,9 @@ private def check (body : String) (expected : Option Int32) : Bool :=
 #guard check "int a=27; a /= 3; a <<= 3; a %= 7; return a;" (some 2)
 #guard check "int a=1; a /= 0; return 1;" none
 #guard check "int a; a += 2; return 1;" none
+#guard check "int a=4; a++; a++; a--; return a;" (some 5)
+#guard check "int a; a++; return 1;" none
+#guard check "int a=10; a--; switch(a) { case 9: a++; break; } return a;" (some 10)
 #guard check "int a; a = 1 / 0; return 1;" none
 #guard check "return 0 && (1 / 0);" (some 0)
 #guard check "return 1 || (1 / 0);" (some 1)
@@ -53,6 +56,8 @@ private def check (body : String) (expected : Option Int32) : Bool :=
 
 #print axioms Writes.exits
 #print axioms update_exits
+#print axioms Writes.comma_exits
+#print axioms post_exits
 #print axioms evalStmt_exits
 #print axioms evalTarget_sound
 #print axioms validate_sound

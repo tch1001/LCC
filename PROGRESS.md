@@ -2506,3 +2506,10 @@ docs/progress/PostParity-c2c.md.
 Validated isolated compound assignments and prefix increments/decrements.
 Explicit modules and LCC built, 29 frontend guards and 24 axiom probes
 passed. Next cover postfix residuals. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, discarded postfix updates
+
+Validated postfix updates by proving their residual write and comma
+reductions. Explicit modules and LCC built, 32 frontend guards and 26
+axiom probes passed. Next address preloaded declarations in the direct
+theorem. See docs/progress/PostParity-c2c.md.

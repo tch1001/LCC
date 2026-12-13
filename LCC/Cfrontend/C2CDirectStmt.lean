@@ -57,6 +57,7 @@ private theorem discard_tgt (hx : assignment x = false) (ge : Csem.genv) (m : Me
   split
   · contradiction
   · contradiction
+  · contradiction
   · cases evalPure ge Csem.empty_env m x <;> rfl
 
 theorem StmtCorrect.skip (loc : C.location) :
