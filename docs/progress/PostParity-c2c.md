@@ -213,3 +213,25 @@ All twelve explicit modules and LCC built (1901 jobs), six tests passed
 with 29 standard axiom probes. Next thread these proofs through global
 cleanup and declaration accumulation with the debug events replayed.
 The direct program theorem still requires an empty preload at this point.
+
+## 2026-12-14 — The driver's builtin environment and debug events
+
+`C2CCleanup.cleanup_prototypes` proves both passes of the production
+cleanup preserve the final defining main and only retain supported
+declarations ahead of it. It does not assume unique identifiers.
+`C2CGlobals` proves the composite pass, external declarations, and
+conversion of main. The finish proof in `C2CDirectProgram` now accepts
+arbitrary flags with entry name main, zero-error diagnostics and a prefix
+of functions. `C2CDriver.convertDriver_correct` proves actual success and
+exact Csem behavior for a singleton closed main with the driver's builtin
+environment, arbitrary debug events, arbitrary initial diagnostics and
+all converter states with entry name main. The kernel check of the real
+builtin list now lives in `driver_prototypes`. The validator is complete
+on this grammar, and `validate_driver` discharges its premise on a trace.
+
+Explicit builds and LCC passed (1904 jobs). All seven test files passed
+after correcting the arbitrary-literal test to unfold the source equations.
+39 probes reported standard axioms only. The statement grammar excludes
+locals, loops, switches and calls. The syntactic singleton also excludes
+the separate __builtin_debug declaration inserted by Unblock. Next extend
+the source shape to support an extern prefix and check actual transforms.

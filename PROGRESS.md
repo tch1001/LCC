@@ -2520,3 +2520,11 @@ Proved state and diagnostic behavior of conversion on external prototypes
 and checked the actual driver's preload meets the syntax restriction in
 the kernel. Explicit and root builds and six tests passed. Next prove
 cleanup preserves the supported shape. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct production converter
+
+Proved actual builtin preload, cleanup, debug replay, and successful
+singleton closed main conversion under arbitrary initial state with entry
+name main. Builds and seven tests passed, including 39 axiom probes.
+Next extend to the extra external prototype from Unblock. See
+docs/progress/PostParity-c2c.md.

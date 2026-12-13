@@ -10,8 +10,5 @@ open Driver.FrontendHook Cparser
 #print axioms simple_function
 #print axioms convertFundecl_simple
 
-set_option maxRecDepth 4096 in
-example : (Env.initial_declarations initialEnvironment.1).all prototype = true := by
-  rfl
 
 end LCC.Cfrontend.C2CProof.Direct.Tests

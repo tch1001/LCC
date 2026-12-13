@@ -30,8 +30,9 @@ A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
 closed integer programs with local reads, assignments and discarded updates
 when its source and target checks succeed. Its Lean
 theorem characterizes every Csem behavior of the actual converted program.
-There is also a direct proof for a single `int main(void)` with closed
-integer statements, no locals and no preloaded declarations.
+A direct proof covers a single `int main(void)` with closed integer
+statements and no locals. It handles the driver's builtin environment,
+debug replay, and arbitrary converter state with entry name `main`.
 The regular command-line path still runs the unrestricted C2C translator.
 
 ## Status (2026-12-05)
