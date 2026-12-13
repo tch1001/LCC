@@ -226,6 +226,72 @@ def check_load():
     print("120 loads and 120 stores matched LLVM and independent big-endian accesses")
 
 
+def qemu_section(arch, image, offsets):
+    """Call all seven functions by their Lean-computed byte offsets."""
+    lines = [".abiversion 2"] if arch != "ppc32" else []
+    lines.extend([".data", ".balign 8", "first:", ".double 1.5", "second:", ".double 2.0",
+                  "data:", ".long 0x89abcdef", ".text", ".globl _start", "_start:",
+                  "addi 1,1,-64"])
+
+    def call(index):
+        lines.extend([f"bl packed+{offsets[index]}", f"li 9,{index + 1}"])
+
+    def check_word(reg, bits):
+        lines.extend(load_word(0, bits))
+        lines.extend([f"cmpw {reg},0", "bne fail"])
+
+    lines.extend(["li 3,7", "li 4,9"])
+    call(0)
+    check_word(3, 16)
+    lines.extend(["li 3,1", "li 4,2", "li 5,3", "li 6,4"])
+    call(1)
+    check_word(3, 10)
+    check_word(4, 8)
+    lines.extend(["li 3,1", "li 4,37", "li 5,12"])
+    call(2)
+    check_word(3, 37)
+    lines.extend(["lis 3,first@ha", "lfd 1,first@l(3)", "lis 3,second@ha", "lfd 2,second@l(3)"])
+    call(3)
+    lines.extend(["stfd 1,0(1)", "lwz 3,0(1)", "lwz 4,4(1)"])
+    check_word(3, 0x3fe80000)
+    check_word(4, 0)
+    lines.extend(["lis 3,data@ha", "addi 3,3,data@l"])
+    call(4)
+    check_word(3, 0xffff89ab)
+    lines.extend(["lis 3,data@ha", "addi 3,3,data@l", "mr 5,3"])
+    lines.extend(load_word(4, 0x12345678))
+    call(5)
+    check_word(3, 0x12345678)
+    lines.append("lwz 3,0(5)")
+    check_word(3, 0x78abcdef)
+    call(6)
+    check_word(3, 42)
+    lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc",
+                  "packed:", ".byte " + ",".join(map(str, image))])
+    qemu_run(arch, lines, offsets)
+
+
+def check_sections():
+    pending = {"ppc32", "ppc64-970", "e5500"}
+    for line in sys.stdin:
+        if not line.startswith("ppc-section "):
+            continue
+        _, arch, body, starts = line.split()
+        pending.remove(arch)
+        image = bytes(map(int, body.split(",")))
+        offsets = list(map(int, starts.split(",")))
+        if len(offsets) != 7 or offsets[0] != 0 or offsets != sorted(set(offsets)):
+            raise RuntimeError(f"malformed symbol offsets for {arch}")
+        for begin, end in zip(offsets, offsets[1:] + [len(image)], strict=True):
+            if begin % 4 or end - begin < 4 or image[end - 4:end] != assemble("blr\n"):
+                raise RuntimeError(f"invalid text range {begin}:{end} for {arch}")
+        if "--qemu" in sys.argv:
+            qemu_section(arch, image, offsets)
+    if pending:
+        raise RuntimeError(f"missing text sections for {pending}")
+    print("21 symbol ranges checked across three packed sections")
+
+
 def check():
     cpus = [
         ("ppc32", unicorn.UC_MODE_PPC32, None),
@@ -296,7 +362,9 @@ def check():
 
 
 if __name__ == "__main__":
-    if "--load" in sys.argv:
+    if "--section" in sys.argv:
+        check_sections()
+    elif "--load" in sys.argv:
         check_load()
     elif "--float" in sys.argv:
         check_float()

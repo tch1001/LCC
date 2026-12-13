@@ -2546,3 +2546,11 @@ return values, visible memory and permissions. Tested all nine target
 configurations, 732 QEMU runs, 714 Unicorn runs and 272 independently
 assembled bytes. All explicit and root builds passed. Next add guarded
 program-level dispatch. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — Packed PowerPC text and program execution
+
+Verified name resolution, completeness, alignment, bounds, disjointness
+and invocation for multi-function text. Compiled Csyntax mains now have
+a source behavior, selected interpreter and packed-byte theorem.
+All modules and root built, 753 QEMU and 714 Unicorn runs passed.
+[Details and remaining scope](docs/progress/PostParity-powerpc.md).

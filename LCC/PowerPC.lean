@@ -16,3 +16,5 @@ import LCC.PowerPC.Floatingproof
 import LCC.PowerPC.Loadsproof
 import LCC.PowerPC.Storesproof
 import LCC.PowerPC.Backendproof
+import LCC.PowerPC.PackedMain
+import LCC.PowerPC.Textlayout

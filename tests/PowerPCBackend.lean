@@ -1,5 +1,6 @@
 /- Compare the unified byte runner with target Cminor entry/return steps. -/
-import LCC.PowerPC.Backendproof
+import LCC.PowerPC.PackedMain
+import LCC.PowerPC.Textlayout
 namespace LCC.PowerPC.Tests
 
 open Backend
@@ -63,4 +64,60 @@ private def suite (c : Config) : Bool :=
 
 #print axioms Backend.compile_correct
 
+private def packedProgram : Cminor.program :=
+  let mainFn : Cminor.Function :=
+    ⟨signature_main,[],[],0,.Sreturn (some (.Econst (.Ointconst 42)))⟩
+  ⟨[(.ofNat 1,.Gfun (.Internal (binary (Leaf.wordSig 2) .Oadd))),
+    (.ofNat 2,.Gfun (.Internal (binary Long.sig .Omull))),
+    (.ofNat 3,.Gfun (.Internal cond)),
+    (.ofNat 8,.Gfun (.External (.EF_external "unused" signature_main))),
+    (.ofNat 4,.Gfun (.Internal (binary (Floating.sig .Pfdiv) .Odivf))),
+    (.ofNat 5,.Gfun (.Internal load)), (.ofNat 6,.Gfun (.Internal store)),
+    (.ofNat 7,.Gfun (.Internal mainFn))], [.ofNat 7], .ofNat 7⟩
+
+private def packedSuite (c : Config) : Bool := Id.run do
+  let some sec := Main.compileText c packedProgram | return false
+  let e : Entry c := ⟨fun _ => .raw 5,fun _ => .undef,0,false⟩
+  let m := Target.Memory.empty c.target
+  let some (.Vint r,_) := Text.invoke sec packedProgram.prog_main e m | return false
+  let some (.Vint sum,_) := Text.invoke sec (.ofNat 1) e m | return false
+  let some (expected,_) := Target.Cminor.execute c.target packedProgram 8 | return false
+  let some main := PTree.get packedProgram.prog_main sec.symbols | return false
+  return r == 42 && r == expected && sum == 10 && main.start > 0 &&
+    main.start + main.size == sec.bytes.length &&
+    (Text.lookup sec (.ofNat 8)).isNone && (Text.lookup sec (.ofNat 9)).isNone
+
+#guard [Target.PpcModel.ppc32,.ppc64,.e5500].all fun model =>
+  [Target.PpcSystem.linux,.eabi,.diab].all fun system => packedSuite ⟨model,system⟩
+
+#guard (Text.compile ⟨.ppc32,.linux⟩ {packedProgram with
+  prog_defs := (.ofNat 5, .Gfun (.Internal store)) :: packedProgram.prog_defs}).isNone
+#guard (Text.compile ⟨.ppc64,.eabi⟩ {packedProgram with prog_defs :=
+  (.ofNat 9, .Gfun (.Internal (binary Long.sig .Odivl))) :: packedProgram.prog_defs}).isNone
+
+#print axioms Text.lookup_iff
+#print axioms Text.complete
+#print axioms Text.invoke_correct
+#print axioms Text.symbol_bounds
+#print axioms Text.symbol_disjoint
+#print axioms Main.compileText_execute
+#print axioms Compiler.compileText_correct
+
+def packedVectors : IO Unit := do
+  for model in [Target.PpcModel.ppc32,.ppc64,.e5500] do
+    let c : Config := ⟨model,.linux⟩
+    let cpu := match model with
+      | .ppc32 => "ppc32"
+      | .ppc64 => "ppc64-970"
+      | .e5500 => "e5500"
+    let some sec := Main.compileText c packedProgram | throw (IO.userError "text rejected")
+    let bytes := String.intercalate "," (sec.bytes.map (fun b => toString b.toNat))
+    let mut offsets := #[]
+    for i in [1:8] do
+      let some sym := PTree.get (.ofNat i) sec.symbols | throw (IO.userError "symbol missing")
+      offsets := offsets.push (toString sym.start)
+    IO.println s!"ppc-section {cpu} {bytes} {String.intercalate "," offsets.toList}"
+
 end LCC.PowerPC.Tests
+
+def main : IO Unit := LCC.PowerPC.Tests.packedVectors
