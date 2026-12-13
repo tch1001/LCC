@@ -2442,3 +2442,11 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 • Elab lane • Shared typed C observation
+
+Built `LCC.Cparser.CSemantics` and passed `lake env lean tests/CSemantics.lean`
+on real Elab and transform outputs (13 cases). The new evaluator defines a
+partial signed-int observation only. Elab remains unverified. Next, prove
+soundness for a Cabs-to-C typing and translation validator. See
+[the lane note](docs/progress/PostParity-elab.md).
