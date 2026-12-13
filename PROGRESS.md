@@ -2560,3 +2560,13 @@ file-byte correspondence and RX segment witness characterization. LCC return42
 object and PIE/non-PIE regression tests passed, including malformed-file checks.
 No current build failure. Machine-code and relocation checks remain next.
 See [PostParity-binary](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity/helpers, unsigned conversions
+
+Proved the x86-64 arithmetic for all three unsigned conversions against
+`builtin_function_sem`. Both conversion directions use the runtime's exact
+branches and constants. The double-to-unsigned result is conditional on a
+defined source conversion. Explicit module and root builds passed, as did
+`lake env lean tests/RuntimeConversions.lean`, including three standard-axiom
+checks. Next connect the executable code bytes to SysV registers and
+`Asm.Step`. See [the helpers log](docs/progress/PostParity-helpers.md).

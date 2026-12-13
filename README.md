@@ -102,6 +102,10 @@ the core simulation for its concrete options and oracles. Successful frontend
 runs and assembly emission expose the actual intermediate handoffs.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
+The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) cover the
+arithmetic of three unsigned conversion helpers. The compiler theorem still
+ends at pre-expansion Asm.
+
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
