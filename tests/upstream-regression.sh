@@ -3,7 +3,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-upstream_root="$(cd "$root/.." && pwd)"
+upstream_root="$(cd "${COMPCERT_ROOT:-$root/..}" && pwd)"
 suite="${UPSTREAM_TEST_DIR:-$upstream_root/test}"
 ccomp="${CCOMP:-$upstream_root/ccomp}"
 lcc="${LCC:-$root/.lake/build/bin/lcc}"
@@ -27,6 +27,7 @@ TESTS_DIFF (NaNs without fixtures), and EXTRAS (compile to assembly only).
 Only upstream FAILURES are excluded. No case filters or failure waivers.
 
 Environment:
+  COMPCERT_ROOT           CompCert root with pinned test checkout (default ..)
   UPSTREAM_TEST_DIR        clean pinned checkout (default ../test)
   CCOMP                   upstream compiler (default ../ccomp)
   LCC                     compiler under test (default .lake/build/bin/lcc)

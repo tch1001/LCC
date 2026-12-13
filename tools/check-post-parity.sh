@@ -124,6 +124,7 @@ bash tests/x86-win64.sh
 bash tests/x86-scalar.sh
 bash tests/x86-checked-main.sh --source
 python3 -B tests/aarch64-constants.py
+PYTHONDONTWRITEBYTECODE=1 LEAN_JOB= bash tests/arm-smoke.sh
 lake env python3 -B tests/riscv-leaf.py
 lake env python3 -B tests/integration/riscv.py
 ppc=()

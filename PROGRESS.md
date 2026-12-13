@@ -4687,3 +4687,21 @@ Next cover condition lowering for comparisons, selects and branches.
 printer, emission proof boundary, root and module builds and 256 passing
 calls on 32 cross-assembled ARM configurations. Use LLD 19 for the
 big-endian tests. Next connect Linear stack layout to ARM Mach.
+
+## 2026-12-14 · Integration · Whole library and compatibility checks
+
+All 18 lane snapshots are merged through `697efd1`. The added
+`tools/check-lcc-axioms.sh` now covers the three modules absent from
+the library import closure via separate imports and checks each executable
+independently. It checked 130,302 declarations across 838 modules. All
+axioms were standard. The 472 changed library modules, executable proofs
+and binaries built, and the 123 Lean test and tool files passed.
+
+The upstream and interpreter regression scripts now honor
+`COMPCERT_ROOT` for the reference checkout and its pinned test submodule.
+All 94 selected upstream cases, 45 interpreter cases, 84 debug comparisons,
+168 canonical exports, 12 Coq checks and metadata smoke passed. All 84
+normal programs matched CompCert assembly, status and stdout. The
+[combined receipt](docs/progress/PostParity-integration.md) distinguishes
+the deployed x86-64 Linux theorem from the partial checked paths. Next
+complete the binary corpus and architecture comparisons for this snapshot.

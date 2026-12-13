@@ -6,7 +6,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-upstream_root="$(cd "$root/.." && pwd)"
+upstream_root="$(cd "${COMPCERT_ROOT:-$root/..}" && pwd)"
 suite="${UPSTREAM_TEST_DIR:-$upstream_root/test}"
 ccomp="${CCOMP:-$upstream_root/ccomp}"
 lcc="${LCC:-$root/.lake/build/bin/lcc}"
@@ -30,6 +30,7 @@ failure must return 126 on both sides and still match stdout exactly. Skips,
 timeouts, missing inputs, zero cases, and any other failures fail the suite.
 
 Environment:
+  COMPCERT_ROOT           CompCert root with pinned test checkout (default ..)
   UPSTREAM_TEST_DIR       clean pinned small-tests checkout (default ../test)
   CCOMP                  reference compiler (default ../ccomp)
   LCC                    interpreter under test (default .lake/build/bin/lcc)

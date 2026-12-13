@@ -1,5 +1,144 @@
 # Post-parity integration
 
+## 2026-12-14 · Combined proof boundary
+
+The combined library and executables at `697efd1` include the following
+18 snapshots. The earlier sections below are historical receipts. The
+combined test command includes the added ARM cross-assembly and execution
+test. The subsequent shell changes also let the two upstream regression
+suites locate a reference checkout outside the parent directory.
+
+```text
+aarch64 1a052cc
+arm a751c2a
+bench 7b2f290
+binary f87e59d
+c2c e5c0a74
+elab c9a6ddb
+expand da6b153
+helpers d6ed5fc
+lexer 6671eac
+parser 8d78074
+pipeline 4a53c08
+powerpc 332abc1
+preprocess 1f2fdca
+printer 00f1582
+riscv 79ccec1
+targets db3e42b
+transforms b6e0c7b
+x86 3177585
+```
+
+**What the executable proofs establish.** The production correctness
+theorem still starts with Csyntax and ends at pre-expansion Asm on x86-64
+Linux. Optional validators connect longer paths for smaller languages.
+In particular, `checkCandidate_sound` connects raw source and a saved
+preprocessor transcript to the semantics of a projected linked main.
+Acceptance requires the restricted grammar, every intervening validation
+and a supported constant-return frame. The result is the source
+observation in EAX, for a compatible entry stack and loaded bytes.
+`ByteExecution.runs` constructs such a state for every 64-bit return
+address. The six AMD64 instructions do not model process startup.
+
+| Stage | Checked result at this snapshot | Remaining work |
+|---|---|---|
+| Source bytes and preprocessing | Canonical UTF-8, deterministic preprocessing for the supported directives, macros and supplied headers, agreement with accepted external transcripts | Host header search, dynamic builtins, all macro forms, general expressions and location preservation |
+| Lexer and parser | Exact successful token streams, EOF, merged literals, byte spans, typedef provenance, LR grammar and automatic fuel, parser failure indices | General lexical completeness, lexer error correctness and full C scope rules |
+| Elaboration | `direct_run` derives successful elaboration of bounded pure integer mains. Separate direct declaration-group proofs and a wider validator cover scoped locals and updates. | Integrate declaration groups into the direct file grammar and cover general types, memory and calls |
+| Typed rewrites | Cleanup reachability and idempotence, per-pass validation across Unblock, SwitchNorm, PackedStructs, StructPassing and Rename on signed-int observations | Full memory effects, control flow, aggregate layouts and ABI preservation |
+| C2C | Actual conversion of the direct integer grammar, local assignments, switches and a separate finite-loop program theorem. `frontend_from_grammar` derives real frontend success for the direct file grammar with pre-conversion checks. | Connect loops through source typing and transforms, then calls, pointers and arbitrary programs |
+| Driver and core | Target admission, actual plan and file transitions, profiled and traced compilation, backward simulation from Csem through pre-expansion Asm. `main_checked` identifies certified emissions under transcript and checker premises. | Full external and oracle implementations, persistence of writes, host tool behavior and interpreter runtime |
+| x86-64 expansion | Checked silent termination or periodic divergence, plus local frame, stack, spill, copy and builtin results. Source integration uses the terminating validator. | General stack and pointer agreement, external interactions, unsupported instructions, unrestricted divergence and debug |
+| Printing and binary | Accepted non-debug Linux assembly is recoverable with metadata. ELF checks cover selected bytes, symbols, mappings and relocations. Two restricted frame families have projected machine proofs. | Omitted inline bodies, DWARF, general assembler, linker, loader, machine and OS semantics |
+| SysV helpers | Three conversion helpers, argument placement, variadic saves and retrieval under stated image and external assumptions | Loaded-image correspondence, shared stack model, lawful external semantics and remaining runtime library |
+| Shared targets | `Interpret.bytes_sound` relates one checked C frontend to a common Cminor result on all 39 configurations. The deployed run uses simulation and the others use per-program execution checks. | Per-target source environments, program-wide lowering simulations beyond x86-64 Linux and general machine code generation |
+
+### Target coverage
+
+| Model | Experimental scope beyond the shared interpreter |
+|---|---|
+| x86 | Ordinary preprocessed SysV x86-64 Linux, BSD and macOS adapters. IA32 Linux, BSD and Win64 scalar leaves. Only x86-64 Linux is deployed. |
+| RV32 and RV64 | Checked raw integer expression mains through XLEN registers. Wider Cminor leaf and hard-float proofs, split longs and separate integer encoding checks. General memory, control flow and backend lowering remain open. |
+| PowerPC | Nine target configurations. `PPC.compileBytes_sound` connects raw UTF-8 integer mains to the exact emitted function bytes, register 3 and preservation outside scratch registers. Other leaf families and packed sections have separate proofs. |
+| ARM | ARM-specific Mach through pre-expansion Asm with a simulation for successful lowering. Additional frame, argument, expansion and printing facts. The 32 emulation variants include ARM and Thumb mode choices across the 20 ARM target descriptions. |
+| AArch64 | Mach instruction-sequence simulations including calls, stack arguments, shifts, bit fields, logical immediates and rounded division. General conditions, earlier passes, expansion, printer and driver remain open. |
+
+The [runtime measurements](PostParity-bench.md) describe the baseline
+compiler. Across 15 primary programs the paired median CPU time ratios
+had geometric mean 1.404 relative to GCC 11.4.0 `-O3`. The integration checks
+did not repeat the timed runs. General pipeline verification is incomplete, so no
+new optimization pass was added. The next source integration step is to
+thread scoped declarations and finite loop observations through the
+whole-file grammar and the typed rewrites before reusing the direct
+loop conversion theorem.
+
+### Reproducing the combined checks
+
+Use the pinned Lean toolchain, a PCRE2 build of ripgrep, the reference
+compiler with its runtime and test submodule, GCC, Clang, LLD 19, Python
+with Unicorn 2 and pyelftools, and the other utilities named in the
+individual test scripts. On the shared host prefix both `tools/` commands with
+`../lean-job`. The remaining scripts use the built executables. Use a
+writable location for their temporary artifacts.
+
+```sh
+export COMPCERT_ROOT=/path/to/compcert
+export CCOMP="$COMPCERT_ROOT/ccomp" RUNTIME="$COMPCERT_ROOT/runtime"
+export COMPCERT_CONFIG="$COMPCERT_ROOT/compcert.ini"
+bash tools/check-post-parity.sh
+bash tools/check-lcc-axioms.sh
+bash tests/upstream-regression.sh
+bash tests/interpreter-regression.sh
+bash tests/debug-corpus.sh
+bash tests/export-corpus.sh
+bash tests/export-smoke.sh
+bash tests/debug-info-smoke.sh
+```
+
+### Lean and compatibility checks
+
+The combined build explicitly requested 472 changed library modules, the
+three separate proof modules, both executable roots and binaries. All
+2,694 build jobs completed. The original 157-module and five-theorem
+checks, scanner self-test and the 483 additional source paths passed.
+The changed-module and parser audit checked 52,036 declarations, plus
+55 compiler and 39 exporter declarations. All 123 Lean test and tool
+files passed.
+
+The separate `tools/check-lcc-axioms.sh` inventories tracked and untracked
+local Lean modules. Initially requesting every module through the single
+library root exposed three modules outside its import closure. They are
+the executable's hand-built test program, the plan utility and the Flocq
+tests. The script now builds and imports them separately. Attempting to
+audit `LCC.Driver.PipelineTest` through the library alone still fails as
+expected. Each executable has its own `main`, so the two are audited
+in separate Lean processes as well.
+
+| Checked group | Modules | Declarations | Theorem declarations |
+|---|---:|---:|---:|
+| Library root and imports | 830 | 130,019 | 65,459 |
+| Standalone and test modules | 3 | 189 | 22 |
+| Compiler and entry proofs | 3 | 55 | 23 |
+| Exporter and entry proof | 2 | 39 | 7 |
+| All local modules | 838 | 130,302 | 65,511 |
+
+Every declaration, including private and generated declarations, had
+dependencies within `propext`, `Classical.choice` and `Quot.sound`.
+The audit uses Lean's `collectAxioms` on compiled modules and rejects
+unsupported partial or unsafe declarations apart from compiler-generated
+recursive implementation helpers. It does not independently replay the
+kernel, audit native binaries, or discharge theorem premises.
+
+The normal 84-program suite matched CompCert byte-for-byte on assembly
+and exactly on status and stdout. The separate GNU debug corpus passed
+all 84 cases. GNU metadata and debugger smoke checks also passed.
+The pinned upstream suite passed all 94 selected cases, retaining the one
+upstream exclusion, and the interpreter passed all 45. Each stability
+check passed. Both export modes generated canonical output for 84 sources,
+168 files in total. Twelve separate Coq typechecks passed. These are
+engineering regressions. The historical full release validator receipt
+still belongs to the earlier commit identified in the README.
+
 ## 2026-12-14 · Traced compiler through checked expansion
 
 The integration branch merges the 18 lanes from the x86-64 Linux checkpoint

@@ -26,6 +26,13 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+**Combined snapshot (2026-12-14).** The [stage-by-stage proof record](docs/progress/PostParity-integration.md)
+lists the assumptions and remaining work for each optional source,
+interpreter and machine-code check. All 84 normal assembly and execution
+comparisons, 84 debug cases, 94 selected upstream cases, 45 interpreter
+cases, 168 exports and 12 Coq checks passed at `697efd1`. The production
+compiler theorem above retains its original scope.
+
 [Target infrastructure](docs/progress/PostParity-targets.md) models 39 CompCert
 configurations, including RV32 and RV64. Only x86-64 Linux has a deployed
 compiler and preservation theorem. Run `lcc --list-targets` or
@@ -209,7 +216,11 @@ checked direct grammar and the PowerPC scalar restrictions both apply.
 All nine modeled PowerPC configurations are selectable by target name.
 
 Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
-`COMPCERT_ROOT` pointing to the reference checkout.
+`COMPCERT_ROOT` pointing to the reference checkout. Use `--proofs` to
+skip native tests. The separate `tools/check-lcc-axioms.sh` audits every
+local module including both executable roots and standalone tests. At the
+combined snapshot it checked 130,302 declarations in 838 modules. The only
+axiom dependencies were `propext`, `Classical.choice` and `Quot.sound`.
 
 A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
 closed integer programs with local reads, assignments and discarded updates
@@ -226,7 +237,7 @@ and for loops, including continue, break and return. Its separate typed-C
 evaluator requires enough fuel for the source run.
 The regular command-line path still runs the unrestricted C2C translator.
 
-## Status (2026-12-05)
+## Historical release validation (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
 preprocesses with `gcc -E`, lexes, runs the kernel-verified LR(1) parser,
