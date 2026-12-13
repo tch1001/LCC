@@ -54,6 +54,7 @@ private theorem initial_stack {p : Asm.program} {m : Mem}
     (hm : Genv.init_mem p = some m) :
     ∃ b tm, start p = some (.State (entryRegs p (.Vptr b entry) .Vundef) tm) ∧
       Mem.loadv Mptr tm (.Vptr b entry) = some Vnullptr ∧
+      b.succ = tm.nextblock ∧
       Mem.range_perm tm b (POfs.unsigned entry - adjustment 16)
         (POfs.unsigned entry) .Cur .Writable := by
   rcases ha : Mem.alloc m 0 stackSize with ⟨am, b⟩
@@ -62,9 +63,11 @@ private theorem initial_stack {p : Asm.program} {m : Mem}
       (Mem.valid_access_alloc_same _ _ _ _ _ ha _ _ (by decide) (by decide) (by decide))
       (.perm_F_any _)
   obtain ⟨tm, hs⟩ := valid_store_ptr Vnullptr (o := entry) (by decide) hv
-  refine ⟨b, tm, ?_, load_ptr_store hs rfl, ?_⟩
+  refine ⟨b, tm, ?_, load_ptr_store hs rfl, ?_, ?_⟩
   · unfold entry at hs
     simp [start, hm, ha, hs, entry]
+  · rw [Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hs),
+      Mem.nextblock_alloc _ _ _ _ _ ha, Mem.alloc_result _ _ _ _ _ ha]
   · intro o ho
     have hlo : 0 ≤ POfs.unsigned entry - adjustment 16 := by decide
     have hhi : POfs.unsigned entry ≤ stackSize := by decide
@@ -85,7 +88,7 @@ theorem constant_main_target {tp : Asm.program} {m : Mem} {b : Block} {f : Asm.F
     (hfind : Genv.find_funct_ptr (Genv.globalenv tp) b = some (.Internal f))
     (hcode : f.fn_code = constantMain n) :
     ∃ st, start tp = some st ∧ targetRun tp 7 st = some n := by
-  obtain ⟨tb, tm, ht, hs, hv⟩ := initial_stack hinit
+  obtain ⟨tb, tm, ht, hs, hblock, hv⟩ := initial_stack hinit
   let rs := entryRegs tp (.Vptr tb entry) .Vundef
   have hp := entry_pc (.Vptr tb entry) .Vundef hmain
   have hal : POfs.unsigned entry % 16 = 8 := by decide
@@ -128,7 +131,9 @@ theorem constant_main_target {tp : Asm.program} {m : Mem} {b : Block} {f : Asm.F
   apply (hx.run_prefix hlen hp₂ hfind ht₂ 1).trans
   simp only [targetRun, run, no_exit hp₃, hl]
   have heq : caller entry = POfs.repr stackSize := by decide
-  simp [exitResult, result, Pregmap.set, heq, hax]
+  have htop : tb.succ = tm'.nextblock := by
+    rw [Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hstore), hblock]
+  simp [exitResult, result, Pregmap.set, heq, hax, htop]
 
 private theorem source_run_step {p : Asm.program} {f : Asm.Function} {b : Block}
     {o : Ptrofs} {i : Instruction} {rs rs' : regset} {m m' : Mem}

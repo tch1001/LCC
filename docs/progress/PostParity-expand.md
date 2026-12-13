@@ -185,3 +185,28 @@ is an abstract-semantic limitation, not evidence of a generated-code fault.
 The remaining corpus was not assessed by this harness. The tests exercise
 the implementations, and do not prove correctness of frontend stages.
 The root build also passed. Next cover periodic silent executions.
+
+## 2026-12-14 — Silent periodic execution and balanced stack blocks
+
+`Cycle.check` takes a prefix length and period for each side. Prefixes use the
+full respective interpreters. A positive period may use selected integer,
+flag, label and branch operations. `period_step` proves these preserve memory,
+and `repeats_sound` uses an exhaustive list of registers to recover state
+equality. `Cycle.check_sound` uses coinduction to prove infinite silent
+execution of both programs. For the actual successful expander with empty
+hooks, `Cycle.expand_program_correct` establishes backward simulation when
+the check passes. Programs with external interaction, changing memory in
+the period or no suitable witness are outside this checker's scope.
+
+`exitResult` now checks the last allocated block as well as its offset.
+The expanded machine allocates a fresh stack once and disallows external
+calls and further frame allocation. The constant-return family proof now
+tracks allocation and stores to establish the stronger exit condition.
+
+Using the shared wrapper, `lake build LCC.X86.AsmexpandProof.{StringMoves,Machine,MemoryOps,Frame,Memcpy,Builtins,Simulation,Relocation,ConstantMain,Cycle} LCC.X86.AsmexpandProof LCC`
+and `lake env lean tests/AsmexpandProof.lean` passed. All 32 axiom reports
+were within the three standard axioms. Tests accept an unconditional loop
+and a two-iteration XOR cycle. They reject a wrong register value at the
+same PC, a zero period, a store inside the period, and an invalid stack
+block at the right offset. Next prove that arbitrary target execution cannot
+change the identity of the final stack block.

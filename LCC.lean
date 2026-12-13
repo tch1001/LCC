@@ -118,6 +118,7 @@ import LCC.Backend.Asmexpandaux
 import LCC.X86.Asmexpand
 import LCC.X86.AsmexpandProof
 import LCC.X86.AsmexpandProof.ConstantMain
+import LCC.X86.AsmexpandProof.Cycle
 import LCC.Common.Sections
 import LCC.Driver.Clflags
 import LCC.X86.Machregsaux

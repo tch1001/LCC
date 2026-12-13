@@ -2503,3 +2503,12 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   result from 19_bitfields.c. All were compiled through the driver frontend
   and real expander. The root build passed. Scope and commands in
   `docs/progress/PostParity-expand.md`. Next cover silent cycles.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 7
+- `Cycle.lean` proves backward simulation for silent divergence when each
+  execution passes the new positive-period checker. Terminating execution
+  now requires RSP at the top of the original stack block.
+- All eleven modules and root built, and regression tests and 32 axiom
+  checks passed. See `docs/progress/PostParity-expand.md`.
+- Open cases include memory-writing loops, arbitrary bodies, external
+  calls and observable events. Next establish the stack block invariant.

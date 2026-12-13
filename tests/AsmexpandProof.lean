@@ -1,5 +1,6 @@
 import LCC.X86.AsmexpandProof
 import LCC.X86.AsmexpandProof.ConstantMain
+import LCC.X86.AsmexpandProof.Cycle
 import LCC.Driver.PipelineTest
 
 /-! Executable regressions. Only the theorems printed below are proof claims. -/
@@ -146,6 +147,31 @@ open Asmexpand in
   .Pleaq .RSI (linear_addr .RSP 0), .Pleaq .RDI (linear_addr .RSP 0),
   LargeCopy.instruction 9 4, .Pmovl_rm .RAX (linear_addr .RSP 32)] 72
 
+-- Matching the stack offset on an unrelated block cannot validate a return.
+private def wrongBlock : Asm.State :=
+  .State (Pregmap.set .PC Vnullptr
+    (Pregmap.set (.IR .RAX) (.Vint 42)
+      (Pregmap.set (.IR .RSP) (.Vptr Pos.xH (POfs.repr stackSize))
+        (Pregmap.init .Vundef)))) Mem.empty
+
+#guard result wrongBlock == some 42
+#guard exitResult wrongBlock == none
+
+def validatesCycle (body : Asm.code) (period : Nat) : Bool :=
+  let p := known ([.Pmovl_ri .RAX 42, .Plabel Pos.xH] ++ body ++ [.Pjmp_l Pos.xH])
+  match Asmexpand.expand_program {} p with
+  | .ok tp => Cycle.check ⟨3, period⟩ ⟨6, period⟩ p tp
+  | .error _ => false
+
+#guard validatesCycle [] 1
+#guard validatesCycle [.Pxorl_ri .RAX 5] 4
+#guard !(validatesCycle [.Pxorl_ri .RAX 5] 2) -- same PC but different accumulator
+#guard !(validatesCycle [] 0)
+#guard !(validatesCycle [.Pmovl_mr (Asmexpand.linear_addr .RSP 8) .RAX] 2)
+
+#print axioms Cycle.repeats_sound
+#print axioms Cycle.check_sound
+#print axioms Cycle.expand_program_correct
 #print axioms moves_copy
 #print axioms LargeCopy.emitted
 #print axioms LargeCopy.simulation

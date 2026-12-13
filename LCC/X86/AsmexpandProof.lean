@@ -92,7 +92,7 @@ theorem sourceRun_sound [ExternalCalls] {p : Asm.program} {fuel : Nat}
         obtain ⟨sf, hs, hf⟩ := ih h
         exact ⟨sf, .step (sourceStep_sound ht) hs rfl, hf⟩
 
-private theorem exit_stops {ge : genv} {s : Asm.State} {r : Int32}
+theorem exit_stops {ge : genv} {s : Asm.State} {r : Int32}
     (h : exitResult s = some r) : tick exec ge s = none := by
   cases s with
   | State rs m =>
