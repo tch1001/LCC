@@ -440,3 +440,4 @@ import LCC.Driver.Integration.Direct
 import LCC.Driver.Integration.SysV
 import LCC.Driver.Integration.Frontend
 import LCC.Driver.Integration.PowerPC
+import LCC.ARM.ExpandFrameProof

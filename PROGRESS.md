@@ -4574,3 +4574,10 @@ Target.Conversions and SimplExprOps select cast semantics, constant
 branches, volatile accesses and field locations. The root build and
 TargetSimplExprOps passed. Next integrate recursive Csyntax lowering.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · ARM32 post-expansion frame execution
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records program
+expansion for calls, frames and builtins and the word-stack proofs of
+frame setup and teardown. Builds and tests passed. Next print and
+assemble output. Full expansion simulation remains open.

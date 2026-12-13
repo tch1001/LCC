@@ -2,6 +2,7 @@ import LCC.ARM.CoreExample
 import LCC.ARM.ForwardSimulation
 import LCC.ARM.FixupExecution
 import LCC.ARM.FixupLocations
+import LCC.ARM.ExpandFrameProof
 
 namespace LCC.ARM.Tests
 
@@ -457,5 +458,56 @@ def mixedPrecision : Signature :=
 #print axioms Asmexpand.arguments_correct
 #print axioms Asmexpand.results_correct
 #print axioms Asmexpand.call_roundtrip
+
+def variadic : Signature :=
+  ⟨[.Xint,.Xlong,.Xsingle,.Xfloat], .Xint, {cc_default with cc_vararg := some 4}⟩
+
+#guard nextArg (proj_sig_args variadic) (-4) = 32
+#guard code? (vaStart v7m variadic 24 .IR1) =
+  some [.Padd .IR14 .IR13 (.SOimm 56),.Pstr .IR14 .IR1 (.SOimm 0)]
+#guard code? (vaStart v7m mixedPrecision 24 .IR1) = none
+#guard code? (allocate v6 variadic 8 0) =
+  some [.Pmov .IR12 (.SOreg .IR13),.Ppush [.IR0,.IR1,.IR2,.IR3],.Pcfi_adjust 16,
+    .Psub .IR13 .IR13 (.SOimm 8),.Pcfi_adjust 8,.Pstr .IR12 .IR13 (.SOimm 0)]
+#guard code? (release v7m variadic 8 0) = some [.Padd .IR13 .IR13 (.SOimm 24)]
+#guard code? (allocate v7a signature_main 4104 4096) =
+  some [.Pmov .IR12 (.SOreg .IR13),.Psub .IR13 .IR13 (.SOimm 4),.Ppush [.IR12],
+    .Psub .IR13 .IR13 (.SOimm 4096),.Pcfi_adjust 4104]
+#guard code? (release v7a signature_main 4104 4096) =
+  some [.Padd .IR13 .IR13 (.SOimm 4096),.Pldr .IR13 .IR13 (.SOimm 0)]
+#guard code? (allocate v7r signature_main 8 8) = none
+#guard code? (vload v7m .Mint64 .IR1 12 (.BR_splitlong (.BR (.IR .IR0)) (.BR (.IR .IR1)))) =
+  some [.Pldr .IR0 .IR1 (.SOimm 12),.Pldr .IR1 .IR1 (.SOimm 16)]
+#guard code? (vstore v6 .Mint64 .IR1 12 (.BA_splitlong (.BA (.IR .IR0)) (.BA (.IR .IR2)))) =
+  some [.Pstr .IR2 .IR1 (.SOimm 12),.Pstr .IR0 .IR1 (.SOimm 16)]
+#guard code? (memcpy v6 .xH 12 4 (.BA (.IR .IR0)) (.BA (.IR .IR1))) =
+  some [.Pfldd .FR7 .IR1 0,.Pfstd .FR7 .IR0 0,.Pldr .IR14 .IR1 (.SOimm 8),
+    .Pstr .IR14 .IR0 (.SOimm 8)]
+#guard code? (memcpy v7m .xH 64 4 (.BA (.IR .IR2)) (.BA (.IR .IR3))) =
+  some [.Pmov .IR14 (.SOimm 16),.Plabel .xH,.Pldr_p .IR12 .IR3 (.SOimm 4),
+    .Psubs .IR14 .IR14 (.SOimm 1),.Pstr_p .IR12 .IR2 (.SOimm 4),.Pbne .xH]
+#guard code? (inlineBuiltin v7m signature_main 0 .xH "__builtin_negl"
+    [.BA_splitlong (.BA (.IR .IR1)) (.BA (.IR .IR2))]
+    (.BR_splitlong (.BR (.IR .IR0)) (.BR (.IR .IR1)))) =
+  some [.Prsbs .IR14 .IR2 (.SOimm 0),.Pmvn .IR0 (.SOreg .IR1),.Padc .IR0 .IR0 (.SOimm 0),
+    .Pmov .IR1 (.SOreg .IR14)]
+#guard code? (inlineBuiltin v7a signature_main 0 .xH "__unknown" [] .BR_none) = none
+#guard (fresh [.Plabel .xH,.Pbtbl .IR0 [.xH,.xO (.xO .xH)],.Pb (.xI .xH)]).toNat = 5
+
+def expandedTiny (cfg : Config) : Bool :=
+  match transf_program cfg mainProgram >>= expand_program cfg with
+  | .ok ⟨[(.xH,.Gfun (.Internal f))],[.xH],.xH⟩ =>
+    decide (f.fn_code = [.Pmov .IR12 (.SOreg .IR13),.Psub .IR13 .IR13 (.SOimm 8),
+      .Pcfi_adjust 8,.Pstr .IR12 .IR13 (.SOimm 0),.Pstr .IR14 .IR13 (.SOimm 4),
+      .Pcfi_rel_offset 4,.Pmov .IR0 (.SOimm 42),.Pldr .IR14 .IR13 (.SOimm 4),
+      .Padd .IR13 .IR13 (.SOimm 8),.Pbreg .IR14 signature_main])
+  | _ => false
+#guard expandedTiny v6 && expandedTiny v7m
+
+#print axioms Asmexpand.fresh_table
+#print axioms Asmexpand.expand_program_inv
+#print axioms Asmexpand.allocate_correct
+#print axioms Asmexpand.release_correct
+#print axioms Asmexpand.frame_roundtrip
 
 end LCC.ARM.Tests
