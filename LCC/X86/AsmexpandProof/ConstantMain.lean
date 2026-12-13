@@ -139,7 +139,7 @@ private theorem source_run_step {p : Asm.program} {f : Asm.Function} {b : Block}
     sourceRun p (k+1) (.State rs m) = sourceRun p k (.State rs' m') := by
   unfold sourceRun
   rw [run]
-  simp only [tick, hp, hf, hi, he]
+  simp only [tick, hp, hf, hi, sourceExec_internal he]
   simp [result, hp, Vnullptr, Archi.ptr64]
 
 theorem constant_main_source {p : Asm.program} {m : Mem} {b : Block} {f : Asm.Function}

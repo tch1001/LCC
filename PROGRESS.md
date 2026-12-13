@@ -3167,3 +3167,12 @@ The expanded defined-test and alias grammar validates 80 of 84 C corpus
 GCC outputs with an explicit test header environment. Four expected
 rejections, no mismatches. [Lane notes](docs/progress/PostParity-preprocess.md)
 record command and limits. Next isolate non-ASCII comment content.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 4
+- Enabled known, pure, register-argument builtins in the validator. Proved
+  byte-swap and square-root emitter equations and local simulations.
+  The 16-bit rotate requires a zero-extended argument for equivalence.
+- All seven modules and root built, and the expanded regressions and 23
+  axiom reports passed. See `docs/progress/PostParity-expand.md`.
+- Open: external effects, runtime calls, arbitrary bodies and divergence.
+  Next address memory operations and alignment.

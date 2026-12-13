@@ -108,3 +108,27 @@ The shared wrapper built `LCC.X86.AsmexpandProof.Simulation`, `.Relocation`,
 `tests/AsmexpandProof.lean` passed including a duplicate label after a
 variadic call and prologue. All 18 axiom reports are within the three
 standard axioms. Next extend validation to supported, pure inlined builtins.
+
+## 2026-12-14 — Pure builtins
+
+`Builtins.lean` extends the source interpreter used in `check` to known
+register-argument pure builtins. `sourceStep_sound` reconstructs
+`Asm.Step.exec_step_builtin` with the real `EvalBuiltinArgs` relation,
+name-and-signature lookup, builtin semantics and clobber set. Unknown
+functions, signature mismatches and unsupported argument forms fail closed.
+The target machine executes BSWAP32, BSWAP64, the 16-bit ROLW sequence and
+SQRTSD. The two BSWAP32 spellings and both square-root spellings are covered.
+
+`Swap.emitted`, `SquareRoot.emitted`, `Swap.simulation` and
+`SquareRoot.simulation` cover all register choices including aliases.
+Given equal input values, they establish the output agreement and
+preservation of each side's memory and other data registers. The 16-bit
+proof additionally requires zero high bits for a Vint because the real ROLW
+retains them. The general validator evaluates this effect even on malformed
+inputs. Tests include a high-bit counterexample, incorrect signature, all
+four swap variants and conversion of sqrt(144) back to int.
+
+The wrapper built all seven modules explicitly plus root. The test file
+passed and all 23 axiom reports used only the usual three axioms or a subset.
+No external-world events or runtime calls have been added. Next address
+inline memory operations and their interaction with alignment.
