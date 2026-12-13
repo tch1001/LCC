@@ -563,3 +563,21 @@ axioms and every configuration's overwrite and relocation handling, both
 byte orders and failures on overflow, wrong pointer width and attempted
 splitting of symbolic addresses. Next specialize Cop for constant
 expressions feeding the initializer translator.
+
+## 2026-12-14 · Initializer constants after the integration snapshot
+
+Target.Coperations handles Cop unary and binary operations over target
+values. The pointer-add theorem establishes exact index scaling and
+addition modulo the selected pointer width, and subtraction of pointers
+to different blocks fails. Target.Initializers.constval, constvalCast
+and single use these operations for constant expressions and symbolic
+relocations. Every exposed result is indexed by the selected target or
+checked against the corresponding layout. The deployed operations and
+failure paths agree with LCC.Cop and LCC.Initializers.
+
+Explicit builds of LCC.Target.Coperations, Constval and LCC (1,930 jobs)
+passed. tests/TargetConstval.lean checks eight proofs with only standard
+axioms and all 39 configurations' field addresses, element scaling,
+pointer differences, large offsets, division by zero and rejection of
+different-block subtraction. The integration gate selected db3e42b
+before these additions. Next complete aggregate initialization.

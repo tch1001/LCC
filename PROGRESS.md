@@ -2642,3 +2642,10 @@ Initializer storage uses the selected pointer size and byte order. New
 proofs establish size invariants through overlapping writes. Root and
 TargetInitData passed. Next adapt Cop constant expression evaluation.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Constant expressions
+
+Coperations and Constval handle target C arithmetic and scalar initializer
+constants. Root and TargetConstval passed in the target worktree after
+the integration snapshot. Next add aggregate initialization.
+See [receipt](docs/progress/PostParity-targets.md).
