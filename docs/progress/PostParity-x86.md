@@ -133,3 +133,49 @@ executed the same assembly from a GCC `ms_abi` Linux harness. All 5 functions
 passed 4,096 input vectors including stack arguments, mixed positional
 registers, integer and exact floating results. No outstanding build failure.
 Next work is a restricted C interface using the existing parser.
+
+## 2026-12-14 — Preprocessed source
+
+To generate assembly, use a preprocessed translation unit and the experimental
+adapter. For example, from the project root:
+
+```sh
+lake build LCC.X86.ScalarSource
+gcc -m32 -E -P sample.c -o sample.i
+lake env lean --run tools/X86Scalar.lean x86_32-linux sample.i > sample.s
+gcc -m32 -c sample.s -o sample.o
+```
+
+The adapter accepts CompCert's x86 names and aliases. The common source
+subset consists of public prototyped functions with named scalar parameters
+(or void) and a single return expression. Types include int, unsigned,
+long long, float and double. Decimal int/unsigned and single/double literals
+are allowed. The IA32 and Win64 leaf selectors check expression types and
+operators again at Cminor. The frontend still uses the original LP64 data
+model. A separate Cabs preflight rejects layout-dependent syntax including
+single long, pointers, sizeof, aggregate declarations, attributes, calls
+and global data before that frontend can fold anything target-dependent.
+This preflight is an engineering check. No theorem about the validity of
+the preprocessed source or its ILP32 meaning is claimed.
+
+`toCminor_correct` composes the four existing pass proofs from Cstrategy
+to Cminor. `ScalarLeaf.recover_call` recovers the actual Cminor steps
+through sequences, skips and the extra fallback return that main receives.
+`ScalarLeaf.ia32_correct` and `win64_correct` therefore apply to the original
+unmodified Cminor functions. `emitDefs_coverage` proves that every internal
+function of a successfully emitted unit contributed a piece of assembly.
+`emit_ia32` and `emit_win64` identify the generating function and renderer.
+
+All passed under the shared wrapper:
+
+- `lake build LCC.X86.Win64 LCC.X86.Win64Proof LCC.X86.ScalarLeaf LCC.X86.ScalarSource LCC`
+  (1,904 jobs with dependency warnings)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (12 preflight/compilation
+  tests, seven standard-axiom checks, i386-linux alias and standalone
+  adapter, assembly and object checks for all six targets). The same four
+  parsed C functions were compared with GCC on 2,048 input vectors for each
+  of native IA32 Linux, native SysV Linux and Linux using the Win64 ABI.
+  FreeBSD i386 and x86-64, macOS x86-64 and Cygwin x86-64 were cross-assembled.
+
+No new build failure. Next, compose the semantic results for a closed main
+function under the current Csyntax model and state remaining premises.

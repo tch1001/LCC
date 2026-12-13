@@ -2478,3 +2478,13 @@ differential passed for 5 functions × 4,096 input vectors. Explicit builds
 and root passed (1,902 jobs). See [receipt](docs/progress/PostParity-x86.md)
 for remaining proof boundaries. Next, expose the restricted leaf compiler
 to parsed scalar C without importing LP64 layout assumptions into IA32.
+
+### 2026-12-14 — Post-parity x86, scalar source adapter
+
+`tools/X86Scalar.lean` now accepts preprocessed scalar C and all six x86
+targets. The adapter uses Cabs to exclude layout-dependent source before
+calling the shared frontend. Csyntax→Cminor forward simulation and recovery
+of the real Cminor return steps are proved. Root build 1,904 jobs, six
+assembly/object tests and three ABI comparisons against GCC passed. See
+[receipt](docs/progress/PostParity-x86.md). Next, a closed main result
+theorem relating execution of the scalar IA32 body to Csem behavior.

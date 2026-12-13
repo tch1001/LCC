@@ -83,17 +83,28 @@ def compile (f : Cminor.Function) : Option Function := do
   guard (t == proj_sig_res f.fn_sig && body.all X86_32.Insn.encodable)
   return ⟨f.fn_sig, prologue, body⟩
 
-/-- Pure assembler entry point. The printer is shared with the SysV path
-    and selected explicitly for COFF to avoid ELF directives. -/
-def emit (name : String) (f : Cminor.Function) : Option String := do
-  guard (X86_32.validSymbol name)
-  let g ← compile f
+/-- Single-function COFF rendering via the platform printer. -/
+def Function.text (g : Function) (name : String) : String :=
   let program : Asm.program :=
     { prog_defs := [(.xH, .Gfun (.Internal g.asm))]
       prog_public := [.xH]
       prog_main := .xH }
-  return PrintAsm.renderProgram
+  PrintAsm.renderProgram
     { atomTable := fun _ => name, system := (target .cygwin).key.system, asm_supports_cfi := false }
     program
+
+def emit (name : String) (f : Cminor.Function) : Option String := do
+  guard (X86_32.validSymbol name)
+  let g ← compile f
+  return g.text name
+
+theorem emit_spec {name txt : String} {f : Cminor.Function} (h : emit name f = some txt) :
+    X86_32.validSymbol name = true ∧ ∃ g, compile f = some g ∧ txt = Function.text g name := by
+  unfold emit guard at h
+  split at h <;> try contradiction
+  rename_i hn
+  obtain ⟨g, hg, ht⟩ := Option.bind_eq_some_iff.mp
+    (show (compile f).bind (fun g => some (g.text name)) = some txt from h)
+  exact ⟨hn, g, hg, (Option.some.inj ht).symm⟩
 
 end LCC.X86_64.Win64

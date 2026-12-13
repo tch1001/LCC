@@ -35,6 +35,12 @@ pipeline and printer for Linux, BSD or macOS, with a proof through
 pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
 tested against GCC's `ms_abi`. The executable driver still targets x86-64 Linux.
 
+Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
+for the experimental preprocessed-source adapter. It accepts public scalar
+functions with a single arithmetic return expression. The
+[receipt](docs/progress/PostParity-x86.md) describes the supported subset,
+the six x86 configurations and proof boundaries.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
