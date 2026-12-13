@@ -128,9 +128,10 @@ the core simulation for its concrete options and oracles. Successful frontend
 runs and assembly emission expose the actual intermediate handoffs.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
-The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) cover the
-arithmetic of three unsigned conversion helpers. The compiler theorem still
-ends at pre-expansion Asm.
+The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate
+validated bytes of the three unsigned conversion helpers to SysV external
+steps under explicit image and call-site assumptions. The compiler theorem
+still ends at pre-expansion Asm.
 
 An optional [x86-64 expansion validator](docs/progress/PostParity-expand.md)
 proves backward simulation for accepted closed, silently terminating runs

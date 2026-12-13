@@ -2771,3 +2771,14 @@ decomposition, a checked Cminor leaf compiler and a kernel proof from
 Cminor.EvalExpr to the returned register. Explicit builds and the root
 succeeded. Assembly printing and execution tests are next. See
 [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 — post-parity/helpers, checked SysV conversion bytes
+
+`LCC.Runtime.Leaf` and `LCC.Runtime.Call` validate and run all three
+x86-64 conversion helpers. `invoke_after_push` proves a matching LCC
+`Asm.Step` with equal memory at helper entry and return and register
+refinement. Both modules and root built. The five theorem checks report
+standard axioms only. Linked-library test accepted 6 real slices and rejected
+10 damaged variants. The host image extraction, symbol correspondence,
+machine model and caller frame are still boundaries. Next cover SysV
+variadic helpers. See [the helpers log](docs/progress/PostParity-helpers.md).
