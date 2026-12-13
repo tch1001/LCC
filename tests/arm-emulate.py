@@ -82,6 +82,11 @@ def check(path):
     put(d0, payload if hard else 0)
     call("caller", first if big else second, second if big else first)
     assert double_result() == payload
+    put(arm.UC_ARM_REG_R4, 0x815A3319)
+    put(arm.UC_ARM_REG_D8, 0x40321234567890AB)
+    assert call("spills", 37) == 42
+    assert get(arm.UC_ARM_REG_R4) == 0x815A3319
+    assert get(arm.UC_ARM_REG_D8) == 0x40321234567890AB
 
 
 if __name__ == "__main__":
@@ -92,4 +97,4 @@ if __name__ == "__main__":
             check(path)
         except Exception as e:
             raise RuntimeError(f"ARM check failed for {path.name}") from e
-    print("ARM passed 8 function calls on each of 32 linked targets")
+    print("ARM passed 9 function calls on each of 32 linked targets")

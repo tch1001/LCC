@@ -22,6 +22,7 @@ import LCC.ARM.FixupExecution
 import LCC.ARM.FixupLocations
 import LCC.ARM.ExpandFrameProof
 import LCC.ARM.PrintAsmProof
+import LCC.ARM.LinearBackend
 import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST

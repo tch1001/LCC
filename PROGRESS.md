@@ -2558,3 +2558,10 @@ assemble output. Full expansion simulation remains open.
 printer, emission proof boundary, root and module builds and 256 passing
 calls on 32 cross-assembled ARM configurations. Use LLD 19 for the
 big-endian tests. Next connect Linear stack layout to ARM Mach.
+
+## 2026-12-14 · ARM32 Linear stack packing
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records Linear
+translation and checking, stack-bound and label proofs, and concrete
+Mach callee-save execution. Root, 141 guards and 288 linked calls
+passed. A complete Linear-to-Mach simulation remains open.

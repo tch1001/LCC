@@ -396,3 +396,34 @@ No OS or C runtime is linked.
 Next move the source boundary earlier through Linear and stack layout.
 Full post-expansion simulation, runtime semantics, the rest of the ARM
 frontend and backend and driver integration are still open.
+
+## 2026-12-14 · Linear stack packing
+
+Added the Linear syntax, executable Lineartyping checker, callee-save
+and slot bound inference, Stacking translation and `emitLinear` entry
+point through the experimental GNU printer. Stack offsets use 32-bit
+pointers throughout. Bounds include nested builtin arguments, clobbers
+and ABI-specific outgoing areas. The callee-save set is enumerated in
+register-index order.
+
+Proved bound coverage, label lookup, frame-header separation and
+alignment, simplified store equality and load refinement. For any
+successfully translated function, writable frame and typed initial
+registers, `Stacking.callee_save_roundtrip` proves that the real Mach
+steps save the designated registers and can restore them from
+arbitrary subsequent register contents. `save_correct` additionally
+preserves disjoint reads and permission maps. `restore_correct` works
+with any memory satisfying the saved-word invariant. These results
+use ARM byte memory. The separate `emitLinear_boundary` statement
+still locates the whole-program simulation at Mach to pre-expansion
+assembly. Linear operational semantics and the complete Stacking
+simulation with stack memory injection are outstanding.
+
+Five explicit modules built, along with root (1,954 jobs). The ARM
+suite passed with 141 guards and only standard proof axioms.
+`LEAN_JOB=../lean-job tests/arm-smoke.sh` passed all 288 emulated calls.
+The added Linear fixture allocates a local slot, uses R4 and D8 and
+checks that each physical callee-saved register survives intact.
+Next formalize the ARM location-map and Linear step semantics and prove
+the stack injection relation. The C frontend and earlier lowering
+stages, post-expansion semantics and production driver remain open.
