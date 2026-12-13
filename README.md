@@ -63,7 +63,12 @@ See [integration results and open boundaries](docs/progress/PostParity-integrati
 and run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.
 
-## Baseline acceptance (2026-12-05)
+A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
+closed integer programs when its source and target checks succeed. Its Lean
+theorem characterizes every Csem behavior of the actual converted program.
+The regular command-line path still runs the unrestricted C2C translator.
+
+## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
 preprocesses with `gcc -E`, lexes, runs the kernel-verified LR(1) parser,

@@ -2662,3 +2662,11 @@ the tested inputs. Both the explicit module builds and LCC passed. The
 driver-level regression and four axiom checks passed. Next expose each stage
 of transformWithDebug and handle structured switches. Details in
 `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 — Post-parity C2C, validator for actual translations
+
+C2CStmt and C2CProof build explicitly with the elab CSemantics dependency
+(3ba1999). The real converter wrapper certifies exact Csem behavior for
+validated closed programs. Root build and 11 frontend guards pass. All four
+new probes report only standard axioms. Local assignment checks are next.
+See docs/progress/PostParity-c2c.md for the acceptance boundary.

@@ -311,3 +311,4 @@ import LCC.Cfrontend.C2CExpr
 import LCC.Cparser.ElabExprProof
 import LCC.ARM.Stacklayout
 import LCC.Driver.Integration.Expanded
+import LCC.Cfrontend.C2CProof

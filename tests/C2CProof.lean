@@ -1,0 +1,40 @@
+import LCC.Cfrontend.C2CProof
+import LCC.Driver.FrontendHook
+
+namespace LCC.Cfrontend.C2CProof.Tests
+open Driver.FrontendHook
+
+private def translated (body : String) : Option Translation :=
+  match run {} "checked.c" ("int main(void) { " ++ body ++ " }") with
+  | .ok (t, _) => some t
+  | _ => none
+
+private def check (body : String) (expected : Option Int32) : Bool :=
+  match translated body with
+  | none => false
+  | some t =>
+    let checked := checkedConvert initialEnvironment.1 t.unblockEvents t.cAst
+      { debugState := t.elabState.debugState, attributeRegistry := t.elabState.attributeRegistry } {}
+    validate t.cAst t.csyntax == expected && (checked.map fun x => x.2.2.2) == expected
+
+#guard check "" (some 0)
+#guard check "return 10 + -3 * 2;" (some 4)
+#guard check "return ((5 | 1) << 12) ^ 3;" (some 20483)
+#guard check "if (2 < 3) return ~0; return 7;" (some I32.mone)
+#guard check "if (0) return 1 / 0; return 19;" (some 19)
+#guard check "return 1 / 0;" none
+#guard check "return 1 << 32;" none
+#guard check "int a; return a;" none
+#guard check "return 2u;" none
+#guard check "while (1) {}" none
+
+-- A genuine C2C result paired with a different source must not be certified.
+#guard match translated "return 3;", translated "return 4;" with
+  | some a, some b => validate a.cAst b.csyntax == none
+  | _, _ => false
+
+#print axioms evalStmt_exits
+#print axioms evalTarget_sound
+#print axioms validate_sound
+#print axioms checkedConvert_sound
+end LCC.Cfrontend.C2CProof.Tests
