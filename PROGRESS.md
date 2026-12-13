@@ -2519,3 +2519,11 @@ word load and Memdata register encoding. It includes existence and uniqueness
 in a bounded, aligned little-endian object model. Explicit StructLoadProof
 and root builds (1898 jobs) and TransformAggregates passed. Next verify
 Rename's allocation of fresh local names.
+
+## 2026-12-14 — post-parity transforms, local alpha-renaming proof
+
+`RenameProof` proves decimal suffix freshness, stable prior lookups,
+collision-free renamed locals, and preservation of typed integer-expression
+evaluation in every store under a stamp-preserving initial environment.
+Explicit builds, root build (1899 jobs), TransformRename and axiom checks
+passed. Next prove scalar declaration hoisting at processDecl.

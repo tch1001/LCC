@@ -173,3 +173,24 @@ all ABI modes, or a Csem simulation. StructLoadProof and LCC built (1898
 jobs). TransformAggregates and the three additional axiom checks passed
 using only propext, Classical.choice and Quot.sound. Next verify freshness
 of Rename's local names.
+
+## 2026-12-14 — local alpha-renaming proof
+
+The generated decimal names are injective, and a length+1 search cannot
+fail even if used names have arbitrary suffixes or duplicates. TreeMap lookup
+uses the actual derived identifier comparator, proved equal to the lexical
+order on name followed by stamp. The proof uses a local transitivity instance.
+`decls_safe` requires distinct previously unallocated identifiers and more
+fuel than the list length. It proves collision freedom with earlier names
+and among the output declarations, stamp preservation and agreement with
+the function-body lookup environment. `decls_extend` preserves all prior
+bindings. `evalExp_after_locals` proves equal evaluation over every store,
+all expression fuel amounts and typed signed integer expressions if the
+incoming environment preserves stamps. Coalescing of different public
+declarations of one symbol, and the full scope traversal, remain outside
+these direct results. Helper visibility was widened without changing code.
+
+Rename, RenameProof and LCC (1899 jobs) built. TransformRename passes cases
+with source shadowing, suffix clashes, an empty name and duplicate reservations.
+All four proof checks depend on only the standard three axioms. Next prove
+scalar initialization and hoisting at processDecl.
