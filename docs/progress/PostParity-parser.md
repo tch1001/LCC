@@ -87,3 +87,70 @@ proving the global scope policy and full grammar coverage of the preparser,
 and bounding resource requirements. Reading files from the host remains
 outside the theorem. Next, strengthen the executable's context invariant
 to constrain all successful identifier classifications.
+
+## 2026-12-14 — Global typedef provenance
+
+The indexed state now carries a derivation of `Preparser.Resolution` in
+place of a bare stream equality. Conservation follows by induction on this
+derivation. The rules cover context membership and lookup memoization,
+consumption, non-typedef overrides, binding, shadowing and restoration
+from an earlier prefix of the same source. Runtime checks use the saved
+token count, the index of the typedef keyword (retained instead of a
+Boolean), and the declarator slot, including spelling and location.
+Incorrect internal references fail closed. Proof fields are erased.
+
+`classifyDetailed_resolved` recovers a derivation for the exact output on
+explicitly terminated input. `TypedefProof.lean` proves that every active
+type name and every emitted typedef use on ordinary raw input is either
+`__builtin_va_list` or has an earlier typedef keyword and a following
+same-spelled identifier strictly before the use. The last theorem,
+`classifyDetailed_type_declared`, assumes only that no input name arrived
+preclassified (`∀ t ∈ raw, original t = t`). The more general
+`classifyDetailed_type_use` exposes the case of a preclassified token at
+the same position. These results do not show that the complete C grammar
+schedules every operation at precisely the correct lexical scope. In
+particular the abstract restoration rule requires a derivable earlier
+context, without encoding a C block tree.
+
+Verification used the shared `lean-job` wrapper for explicit dependency
+builds and `lake build LCC lcc` (2,227 jobs). The final proof-only changes
+also passed `lake build LCC` (1,894 jobs) and
+`lake env lean tests/ParserBoundary.lean`. All six new axiom checks use
+only `propext`, `Classical.choice` and `Quot.sound`. New cases cover
+nested typedefs, a function pointer, comma-separated declarators, parameter
+shadowing, and invalid scope escape. The native executable passed
+`tests/parser-errors-smoke.sh` and `tests/lexer-smoke.sh`. Running
+`bash tests/run.sh` with `CCOMP=/home/degen2/lcc/ccomp`,
+`RUNTIME=/home/degen2/lcc/runtime` and
+`COMPCERT_CONFIG=/home/degen2/lcc/compcert.ini` gave **84/84**
+byte-identical assemblies and **84/84** identical status/stdout results.
+
+Next, pair independent raw-token and merging specifications with resolution
+and derivation, and remove intermediate implementation equalities from the
+resulting specification. Full grammar-level scope correctness remains open.
+
+## 2026-12-14 — Completeness without an assumed LR fuel bound
+
+`ParserSize.lean` checks one linear inequality for each of the 337
+generated productions. The offsets bound nodes minus 32 times token count
+for the symbol in question, including the nullable nonterminals. Mutual
+induction proves `pt_size tree + 30 ≤ 32 * word.length` for every derivation
+of the whole file. The finite table was found by iterating the production
+constraints starting at −31. Only the kernel-checked certificate matters.
+
+`ParseCompleteness.lean` proves automatic fuel sufficiency for every
+grammatical word, including implicit and early EOF, and uniqueness of the
+Cabs semantic value. `parse_string_exact_iff` drops the fuel condition
+entirely on a successful terminated token stream. If a manual-fuel parse
+succeeds, automatic fuel yields the same AST. After successful tokenization
+and classification, rejecting the input implies no grammar derivation for
+the visible word. These results require no assumption about the size of
+the parse tree. They do not bound the recursive pre-parser or the number
+of steps on malformed LR inputs.
+
+Explicit builds of `ParserSize` and `ParseCompleteness`, root `LCC`
+(1,896 jobs), and `lake env lean tests/ParserBoundary.lean` passed. The
+size theorem uses only `propext` and `Quot.sound`. Other new receipts use
+at most those and `Classical.choice`. The sibling integration lane already
+owns instantiation of the source relation with separate lexer proofs.
+Next, investigate a step bound for all LR results, including rejection.

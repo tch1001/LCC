@@ -246,6 +246,7 @@ import LCC.Cparser.Lexer
 import LCC.Cparser.LexerProof
 import LCC.Cparser.Preparser
 import LCC.Cparser.PreparserProof
+import LCC.Cparser.TypedefProof
 import LCC.Cparser.DeLexer
 import LCC.Cparser.ErrorReports
 import LCC.Cparser.PreParserMessages
@@ -272,6 +273,8 @@ import LCC.Cparser.Rename
 import LCC.Cparser.Parse
 import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.ParseProof
+import LCC.Cparser.ParserSize
+import LCC.Cparser.ParseCompleteness
 import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.TransformProof

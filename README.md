@@ -134,11 +134,13 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 The [finite parser proofs](docs/progress/PostParity-parser.md) extend the
 verified LR grammar results to both public token-list entry points, including
 their exact Cabs results, EOF handling and fuel bounds. The pre-parser
-preserves the stream up to identifier classes. Local typedef and scope
-rules have proofs, while global C disambiguation remains open. Source-text
+preserves the stream up to identifier classes. Every nonbuiltin typedef
+use on unclassified input has an earlier typedef keyword and matching name.
+Full C scope correctness remains open. Source-text
 wrapper proofs recover the actual lexer, pre-parser and literal-merging
 runs and the corresponding LR derivation. The two forbidden source infixes
-have an exact check.
+have an exact check. The automatic LR fuel suffices for every derivable
+word by a kernel-checked linear bound on the size of all parse trees.
 
 **Driver verification** (2026-12-14). The normal, profiled and allocation-traced
 paths now inherit the core simulation for their concrete options and oracles.
