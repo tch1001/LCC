@@ -2516,3 +2516,10 @@ and builds passed. Next close the remaining operation cases.
 [PostParity-arm](docs/progress/PostParity-arm.md) records complete operation
 simulation and the extended finite termination results. Builds and tests
 passed. Next lift ARM byte accesses to memory extension.
+
+## 2026-12-14 · ARM32 memory extension
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records removal of the
+defined-store restriction for every internal no-builtin Mach program.
+Builds and tests passed. Next prove trace preservation for external and
+builtin steps under an explicit external relation hypothesis.

@@ -245,3 +245,22 @@ all internal programs without builtins whose explicit stores consume
 defined values. Next remove the latter condition by lifting simulation to
 memory extension. The main open areas remain external calls and builtins,
 infinite execution, the earlier compilation path and post-expansion output.
+
+## 2026-12-14 · Memory extension and unrestricted internal execution
+
+`MemoryExtension` proves that encoding, decoding, loads, stores, allocations
+and frees respect refinement of Mach values, including pointer fragments,
+with identical permission maps. `ExtendedState` tracks this relation through
+the source and target states and proves saved frame links and return
+addresses stay defined. The simulation now permits copying an undefined
+source value from a register to memory and reading it back with a more
+defined result in assembly.
+
+`core_termination_preserved` supersedes the conditional store theorem.
+Only successful translation, internal functions, absence of builtins and
+the terminating Mach execution remain as premises. The new tests exercise
+storing the undefined R12 on entry, when the assembly register contains
+the cached parent SP. Five explicit builds and root (1,933 jobs) passed,
+as did 94 guards and the axiom checks. Next extend the trace relation to
+builtins and external functions under an explicit compatibility hypothesis
+on external calls.

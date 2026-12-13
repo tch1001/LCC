@@ -219,7 +219,7 @@ def indirectProgram (directTail : Bool) : Mach.Program :=
 
 #print axioms CoreOp.correct
 #print axioms exec_Mop
-#print axioms core_step
+#print axioms memory_step
 #print axioms core_termination_preserved
 #print axioms Affine.compile
 #print axioms Affine.core
@@ -254,7 +254,7 @@ example : CoreProgram (Genv.globalenv byteProgram) := by
 #print axioms exec_Mgetparam
 #print axioms exec_Mgetstack
 #print axioms exec_Msetstack
-#print axioms memory_termination_preserved
+#print axioms Extends.store
 
 def jumpProgram (idx : Int32) : Mach.Program :=
   let yes := Pos.ofNat 2
@@ -336,5 +336,32 @@ def casts : Mach.Program := opProgram
 #print axioms sel_correct
 #print axioms transl_op_cases
 #print axioms transl_op_correct
+
+/- Mach undefines R12 on entry. Assembly caches the initial parent SP in
+   it. Saving and reloading it therefore exercises a refining store. -/
+def refiningStore : Mach.Program :=
+  let f := {tiny with fn_stacksize := 16, fn_code :=
+    [.Msetstack .R12 8 .Tint, .Mgetstack 8 .Tint .R1,
+     .Mop (.Ointconst 42) [] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+
+#guard execute v6 refiningStore = some 42
+#guard execute v7m refiningStore = some 42
+
+example : CoreProgram (Genv.globalenv refiningStore) := by
+  apply CoreProgram.of_defs
+  intro d hd
+  simp only [refiningStore, List.mem_singleton] at hd
+  subst d
+  intro i hi
+  simp at hi
+  rcases hi with rfl|rfl|rfl|rfl <;> exact True.intro
+
+#print axioms encode_val_lessdef
+#print axioms decode_val_lessdef
+#print axioms Extends.load
+#print axioms Extends.free
+#print axioms Extends.alloc
+#print axioms core_steps
 
 end LCC.ARM.Tests
