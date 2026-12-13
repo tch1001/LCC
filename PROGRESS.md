@@ -2450,3 +2450,9 @@ CompCert target configurations. Pointer offsets now have a parameterized
 alternative. The deployed compiler still accepts x86-64 Linux only. Next
 connect name and configuration selection to the driver. See
 [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 • Post-parity preprocessing, phases 1–2
+
+The new `LCC.Cparser.Preprocess.physical_iff` and regression tests pass, as
+does the root build. See [the lane notes](docs/progress/PostParity-preprocess.md)
+for domain limits and proof audit. Next implement phase 3 tokenization.
