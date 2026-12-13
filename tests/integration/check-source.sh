@@ -35,6 +35,18 @@ reject() {
   test ! -s "$work/out"
   test -s "$work/err"
 }
+# Keep the ordinary preprocessor line markers. Verify the real transcript
+# and reject spelling changes, even when they yield the same integer.
+"$lcc" -stdlib "$runtime" -E "$work/main.c" > "$work/raw.i"
+grep -q '^# ' "$work/raw.i"
+"$lcc" -stdlib "$runtime" -c "$work/raw.i" -o "$work/raw.o"
+"$lcc" -stdlib "$runtime" "$work/raw.o" -o "$work/raw"
+candidate=(candidate "$work/main.c" "$work/raw.i" "$work/raw.o" "$work/raw")
+"${cmd[@]}" "${headers[@]}" "${candidate[@]}" \
+  | grep -Fx 'Checked source, transcript and linked main. Projected EAX = 42.'
+sed -i 's/= 40;/= (39 + 1);/' "$work/raw.i"
+grep -q '39 + 1' "$work/raw.i"
+reject 1 "${headers[@]}" "${candidate[@]}"
 reject 1 emit "$work/main.c"
 reject 2 "${headers[@]}" "${headers[@]}" emit "$work/main.c"
 printf '#define BASE 41\n' > "$work/constants.h"

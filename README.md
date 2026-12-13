@@ -104,7 +104,7 @@ The [integration notes](docs/progress/PostParity-integration.md) describe the
 entry conditions and limitations. Try the optional checker on x86-64 Linux.
 
 ```sh
-lake build LCC.Driver.Integration.Emit
+lake build LCC.Driver.Integration.Emit LCC.Driver.Integration.Candidate
 printf 'int main(void) { return 40 + 2; }\n' > main.c
 lake env lean --run tools/CheckSource.lean emit main.c > main.s
 gcc -c main.s -o main.o
@@ -112,8 +112,11 @@ gcc main.o -o main
 lake env lean --run tools/CheckSource.lean verify main.c main.o main
 ```
 
-The last command reads the image without executing it. The usual compiler
-continues to use GCC preprocessing and unchecked expansion. General source
+The last command reads the image without executing it. To check a saved
+preprocessor transcript, use `candidate main.c main.i main.o main` in place
+of `verify main.c main.o main`. This checks token spellings and validates
+both parsed trees against the actual transcript's typed tree. The usual
+compiler continues to use GCC preprocessing and unchecked expansion. General source
 and executable behavior, startup, loader and hardware remain open.
 Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.
@@ -206,7 +209,8 @@ separately to avoid re-exporting `main`. The two additional proofs
 `LCC.Driver.Integration.Command` and `LCC.Driver.Integration.Clightgen`
 check target admission on the real executable entries. The command proof
 also recovers per-unit compiler simulations and the certified assembly
-emission when the actual read and checked preprocessing agree.
+emission when either the canonical text or a checked preprocessor
+transcript agrees with the actual read.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
 The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate

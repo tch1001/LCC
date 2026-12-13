@@ -5,6 +5,7 @@ open LCC LCC.Integration
 
 #print axioms SourceReturns.unique
 #print axioms SourceReturns.resolution
+#print axioms parse_failure
 #print axioms sourceReturns_iff
 #print axioms withSourceBytes_iff
 #print axioms compile_returns
@@ -12,6 +13,14 @@ open LCC LCC.Integration
 #print axioms prepareLeaf_sound
 #print axioms checkLeaf_iff
 #print axioms checked_command
+#print axioms Output.leaf_executes
+#print axioms compileCFile_execution
+#print axioms sourceReturns_parse_iff
+#print axioms ByteExecution.runs
+#print axioms checkCandidate_sound
+#print axioms checkCandidate_runs
+#print axioms CandidateResult.pre_expansion
+#print axioms candidate_emits
 #print axioms main_checked
 
 private def checkProgram (body : String) (n : LCC.Int32) : Bool :=
@@ -25,3 +34,6 @@ private def checkProgram (body : String) (n : LCC.Int32) : Bool :=
 #guard checkProgram "int n = 2; switch(n){case 1:return 3;case 2:n = 12;break;} return n;" 12
 #guard checkProgram "return (1 + 2) * (3 + 4) << 1;" 42
 #guard checkProgram "return -1;" (I32.repr (-1))
+#guard checkProgram "int x=1; ++x; x++; x+=7; x*=x; return x;" 100
+#guard checkProgram "int x=3; {int x=5; x+=1;} return x;" 3
+#guard checkProgram "int x=2; {int y=x+2; x*=y;} return x;" 8

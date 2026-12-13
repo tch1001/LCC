@@ -3891,3 +3891,15 @@ through name classification and string merging. Explicit builds,
 8/8 negative checks and all 84 assembly and run comparisons passed.
 Next, verify pre-parser failure cursors. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 · Integration · Marker-bearing input through linked main
+
+`checkCandidate_sound` ties a real preprocessor transcript, including line
+markers, to the grammar result and checked AMD64 bytes. `main_checked`
+recovers the certified emission when the read transcript passes the checks.
+The explicit modules, root and binaries built. The transcript test rejected
+a changed spelling with an equal value. Separate regressions validated 84
+frontend translations and accepted 19 expansion runs with two expected
+rejections. General C and executable semantics remain open. Next merge
+the remaining branch updates and rerun the full gate. Details in
+[the integration notes](docs/progress/PostParity-integration.md).

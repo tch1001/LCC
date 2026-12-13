@@ -385,3 +385,4 @@ import LCC.X86.Binary.Tail
 import LCC.Cparser.ElabComplete
 import LCC.Cparser.ElabEnvProof
 import LCC.Cfrontend.C2CDirectProgram
+import LCC.Driver.Integration.Candidate

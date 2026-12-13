@@ -10,20 +10,16 @@ namespace LCC.Integration
 
 open Pipeline Cparser
 
-/-- For the canonical preprocessor output the actual file driver sends
-    exactly the certified listing to its emission action, also in profiled
-    and traced modes. A successful checked run rules out debug mode. -/
-theorem compileCFile_emits [ExternalCalls] (s : Session)
-    (hfront : s.frontEnd = defaultFrontEnd) {name input output source text : String}
-    {env : Preprocess.Env} {fuel : Nat} {o : Output}
-    {w u t : Void IO.RealWorld}
+/-- The file driver renders the checked output whenever the frontend
+    and typed compilation belong to the very input text it read. -/
+theorem compileCFile_execution [ExternalCalls] (s : Session)
+    (hfront : s.frontEnd = defaultFrontEnd) {name input output text : String}
+    {fuel : Nat} {o : Output} {w u t : Void IO.RealWorld}
     (hread : readPreprocessed input w = .ok text u)
-    (hpre : Preprocess.run env source = some text)
-    (hc : compileUnit s.options fuel env name source = some o)
+    (hex : Execution s.options name text o.trees)
+    (ht : compileTyped s.options o.trees fuel = some (o.result, o.program))
     (hio : compileCFile s name input output w = .ok () t) :
     ∃ v, emitAssembly output (o.assembly s.options) v = .ok () t := by
-  obtain ⟨_, hp, hex, _, ht⟩ := compileUnit_iff.mp hc
-  cases Option.some.inj (hpre.symm.trans hp)
   obtain ⟨hg, asm, htrace, he, _⟩ :=
     compileExpanded_iff.mp (compileTyped_iff.mp ht).2.2
   obtain ⟨_, _, tr, _, p, _, _, v, hr, hrun, hp, _, he', rfl, hv⟩ :=
@@ -40,6 +36,22 @@ theorem compileCFile_emits [ExternalCalls] (s : Session)
   rw [he] at he'
   cases he'
   exact ⟨v, hv⟩
+
+/-- For the canonical preprocessor output the actual file driver sends
+    exactly the certified listing to its emission action, also in profiled
+    and traced modes. A successful checked run rules out debug mode. -/
+theorem compileCFile_emits [ExternalCalls] (s : Session)
+    (hfront : s.frontEnd = defaultFrontEnd) {name input output source text : String}
+    {env : Preprocess.Env} {fuel : Nat} {o : Output}
+    {w u t : Void IO.RealWorld}
+    (hread : readPreprocessed input w = .ok text u)
+    (hpre : Preprocess.run env source = some text)
+    (hc : compileUnit s.options fuel env name source = some o)
+    (hio : compileCFile s name input output w = .ok () t) :
+    ∃ v, emitAssembly output (o.assembly s.options) v = .ok () t := by
+  obtain ⟨_, hp, hex, _, ht⟩ := compileUnit_iff.mp hc
+  cases Option.some.inj (hpre.symm.trans hp)
+  exact compileCFile_execution s hfront hread hex ht hio
 
 /-- All checks refer to the same source, assembly, object and executable.
     Hardware, loader behavior and system calls are outside this model. -/

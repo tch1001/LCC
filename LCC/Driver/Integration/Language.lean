@@ -4,6 +4,7 @@
   Lexing, typedef classification and string concatenation are the real stages.
 -/
 import LCC.Cparser.ParseCompleteness
+import LCC.Cparser.ParseSpans
 import LCC.Cparser.TypedefProof
 import LCC.Cparser.Preprocess.Unique
 import LCC.Cparser.Preprocess.Complete
@@ -76,6 +77,34 @@ private theorem fresh {name text : String} {raw : List PreToken}
     | tok t => cases t <;> first | rfl | exact False.elim ho
   · cases List.mem_singleton.mp h
     rfl
+
+/-- Following successful lexing and classification, a failed LR parse
+    identifies its actual token, diagnostic text and bounded byte span.
+    The token stream alone supplies all upstream span prerequisites. -/
+theorem parse_failure {text msg : String} {ts : List Parser.grammar.token}
+    (ht : Parse.tokens_stream name text = .ok ts)
+    (hf : Parse.parse_string name text = .error msg) :
+    ∃ raw state t i spans invalid ctx,
+      Parse.Span.Scanned name text raw ∧
+      Parser.translation_unit_file (Parse.parser_log_fuel ts) (ts ++ Parse.eofBuffer) =
+        .Fail_pr_full state t ∧
+      Parse.parserFailureIndex ts (Parse.parser_log_fuel ts) = some i ∧ ts[i]? = some t ∧
+      Parse.Span.Alignment raw ts spans ∧ Parse.locatedParserSpans name text ts = some spans ∧
+      spans[i]? = some invalid ∧ Parse.Span.Within text.utf8ByteSize (t = .EOF ()) invalid ∧
+      Parse.Span.DiagnosticAt spans i invalid ctx ∧
+      msg = ErrorReports.reportLocatedContext text
+        { spans := ctx
+          state := some (Parse.parser_state_number state)
+          explanation := Parse.parserFailureExplanation state t true } := by
+  obtain ⟨raw, classified, hl, _, hc, hm⟩ := (Parse.tokens_stream_iff ..).mp ht
+  have he := Lexer.tokenize_eof hl
+  obtain ⟨located, scan⟩ := Parse.Span.Scanned.of_projection hl (Lexer.runLocated_project {} name text)
+    (fresh (Lexer.tokenize_sound hl)) he
+  obtain ⟨_, hr⟩ := scan.located
+  obtain ⟨hb, hp, hend⟩ := Lexer.runLocated_bounds hr
+  obtain ⟨state, tok, i, spans, bad, ctx, report⟩ := Parse.Span.failure_report scan
+    (Parse.Span.widths_of_bounds hb hend) hp ht (Lexer.concatStringLiterals_eof hm (hc.terminated he)) hf
+  exact ⟨located, state, tok, i, spans, bad, ctx, scan, report⟩
 
 /-- Classification uses a complete resolution trace. Every typedef lookup
     has an earlier same-spelled declarator or names the built-in type. -/

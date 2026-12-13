@@ -4,12 +4,13 @@
   a host compiler, assembler or linker and never executes supplied bytes.
 -/
 import LCC.Driver.Integration.Emit
+import LCC.Driver.Integration.Candidate
 
 open LCC LCC.Integration LCC.Cparser.Preprocess
 
 private def usage : String :=
   "usage: lake env lean --run tools/CheckSource.lean [--header KEY FILE]... " ++
-  "(emit source.c | verify source.c source.o image)\n" ++
+  "(emit source.c | verify source.c source.o image | candidate source.c file.i source.o image)\n" ++
   "KEY includes delimiters, for example '\"local.h\"' or '<local.h>'.\n" ++
   "Supports checked integer programs compiling to a constant-return main."
 
@@ -35,6 +36,17 @@ private def check (headers : Headers) : List String → IO UInt32
       | IO.eprintln "Source, object or image rejected by the checked constant-return compiler."
         return 1
     IO.println s!"Checked source and linked main. Projected EAX = {out.result.toNat}."
+    return 0
+  | ["candidate", path, transcript, object, image] => do
+    let bytes ← IO.FS.readBinFile path
+    let raw ← IO.FS.readBinFile transcript
+    let obj ← IO.FS.readBinFile object
+    let exe ← IO.FS.readBinFile image
+    let some out := withSourceBytes bytes (fun src => withSourceBytes raw (fun candidate =>
+        checkCandidate {} 1024 {headers} transcript src candidate obj exe))
+      | IO.eprintln "Source, preprocessor transcript, object or image rejected."
+        return 1
+    IO.println s!"Checked source, transcript and linked main. Projected EAX = {out.result.toNat}."
     return 0
   | _ => throw (IO.userError usage)
 

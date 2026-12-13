@@ -265,3 +265,57 @@ The baseline driver accepts only x86-64 Linux. Other target modules and
 their tests remain experimental. No new optimization has been introduced.
 Next finish the extended native and cross-target suite, integrate new
 peer checkpoints and repeat the complete gate.
+
+## 2026-12-14 · Actual marker-bearing preprocessor transcripts
+
+The extended suite at `bb61460` passed through the source checker, generated
+assembly and linked binaries. It covered both the checked emitter and actual
+`lcc` on canonical input, non-UTF-8 input, stale files and duplicate headers.
+It also passed 16 driver mode combinations, three failing tools, the long
+response-file link, runtime helper and benchmark harness tests, the six x86
+object configurations, 7,670 AArch64 constants, 24,160 RV32/RV64 calls and
+672 common plus 42 split-long PowerPC executions. This integration host's
+PATH did not include PowerPC QEMU. The 84 additional native long vectors
+were checked against independent arithmetic and LLVM here. The PowerPC
+lane reports separate QEMU executions.
+
+The earlier command theorem required the actual read to equal canonical
+preprocessing. `checkCandidate` now also takes a transcript containing
+line markers. It validates the transcript spellings against the source
+derivation, independently parses the canonical text, and executes the
+actual frontend on the transcript itself. Both parsed programs must
+type-check against the same elaborated tree. This extra check avoids
+assuming that equal preprocessing tokens force identical source positions
+or parser results. The checker never compares the candidate return value
+to an expected answer.
+
+`checkCandidate_sound` supplies both typing judgments, the unique source
+result, actual execution, two-way behavior theorems for Csem and expanded
+Asm, assembly readback, both ELF validations and projected byte execution.
+`CandidateResult.pre_expansion` also recovers the unique pre-expansion Asm
+behavior. `checkCandidate_runs` constructs a compatible entry for every
+64-bit return address. `main_checked` now includes this alternative for
+the actual text read by each compilation action. The ELF claims still
+apply to supplied files only. The normal compiler does not require these
+checks and the optional checked language remains restricted.
+
+The source relation is equivalent to evaluation after the public
+preprocessed-text parser by `sourceReturns_parse_iff`. This proof uses the
+new exclusion of line splices for canonical preprocessor output.
+`parse_failure` discharges the lexer and alignment prerequisites of the
+located LR report theorem for a successfully produced stream. It recovers
+the actual diagnostic and an in-bounds failing-token span. Token production
+failures are outside this theorem.
+
+The build after `e8f6acb` checked the changed modules, root and executable
+entries in 2,532 jobs. All 19 integration command and nine artifact axiom
+reports used only the standard three axioms. The command tests include
+compound assignments, nested local shadowing, switches and negative
+machine return values. The external transcript test checked a real
+`lcc -E` transcript, its compiled object and linked image. A changed
+transcript spelling with the same arithmetic value was rejected.
+The separate preprocessing regression validated 84/84 GCC transcripts
+and ran all 84 through the frontend with explicit fixture headers.
+The expansion test accepted 19 closed runs and rejected the two expected
+unsupported computations. These are stage-specific counts. Next integrate
+outstanding branch tips and repeat the full gate.

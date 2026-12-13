@@ -5,7 +5,7 @@
 -/
 import LCC.Driver.EntryProof
 import LCC.Driver.Integration.FileIO
-import LCC.Driver.Integration.Language
+import LCC.Driver.Integration.Candidate
 
 namespace LCC.Integration
 
@@ -15,7 +15,8 @@ open Cparser Pipeline
     simulation for every requested unit. If the text read in that run is
     the canonical preprocessing of a checked source, its certified listing
     went to the actual emission action. A further file check verifies
-    supplied object and image bytes, independently of their producer. -/
+    supplied object and image bytes, independently of their producer.
+    Noncanonical preprocessor transcripts have a separate cross-check. -/
 def CheckedCommand [ExternalCalls] (arguments : List String) (cfg : Configuration.Config)
     (parsed : Driver.State) (plan : Driver.CompilationPlan) : Prop :=
   ∃ s : Session,
@@ -28,6 +29,10 @@ def CheckedCommand [ExternalCalls] (arguments : List String) (cfg : Configuratio
         Driver.FrontendHook.run (frontend s.options) name text = .ok (tr, ds) ∧
         (translationTrace s tr).outcome = .ok asm ∧
         Smallstep.BackwardSimulation (Csem.semantics tr.csyntax) (Asm.semantics asm) ∧
+        (∀ env source fuel obj exe o,
+          checkCandidate s.options fuel env name source text obj exe = some o →
+            o.trees.tr = tr ∧ CandidateResult s.options fuel env name source text o obj exe ∧
+            ∃ v, emitAssembly output (o.assembly s.options) v = .ok () b) ∧
         ∀ env source, Preprocess.run env source = some text →
           ∀ fuel o, compileUnit s.options fuel env name source = some o →
             o.trees.tr = tr ∧ SourceReturns env name source o.result ∧
@@ -44,7 +49,11 @@ theorem checked_command [ExternalCalls] {arguments cfg parsed plan}
   intro name hn
   obtain ⟨input, output, a, b, text, u, tr, ds, asm, _, _, _, _, hio, hr, ht, hp, sim, _⟩ :=
     hall name hn
-  refine ⟨input, output, a, b, text, u, tr, ds, asm, hio, hr, ht, hp, sim, ?_⟩
+  refine ⟨input, output, a, b, text, u, tr, ds, asm, hio, hr, ht, hp, sim, ?_, ?_⟩
+  · intro env source fuel obj exe o check
+    obtain ⟨result, out⟩ := candidate_emits s hf hr hio check
+    have same := (Prod.mk.inj (Except.ok.inj (result.execution.1.symm.trans ht))).1
+    exact ⟨same, result, out⟩
   intro env source htext fuel o ho
   obtain ⟨_, hp', hex, he, htyped⟩ := compileUnit_iff.mp ho
   cases Option.some.inj (htext.symm.trans hp')

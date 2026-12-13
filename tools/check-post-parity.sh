@@ -100,9 +100,10 @@ grep -Eq '^assembly byte-identical: +84 +differing: 0$' "$work/corpus"
 grep -Eq '^run matches \(status \+ stdout\): +84 +differing: 0$' "$work/corpus"
 bash tests/negative-corpus.sh
 bash tests/binary-check.sh
+lake env lean --run tests/AsmexpandPrograms.lean
 bash tests/target-selection.sh
 lake env lean --run tests/PreprocessGcc.lean
-CCOMP_INCLUDE="$RUNTIME/include" lake env lean --run tests/PreprocessCorpus.lean
+CCOMP_INCLUDE="$RUNTIME/include" lake env lean --run tests/PreprocessCorpus.lean --frontend
 bash tests/preprocess-checked.sh
 bash tests/integration/artifacts.sh
 bash tests/integration/check-source.sh
