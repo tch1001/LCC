@@ -28,7 +28,9 @@ together with `separate_transf_c_program_correct`,
 
 The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
 proves exact recovery of the expanded program from accepted non-debug Linux
-ELF assembly and explicit metadata. The normal executable's verified boundary
+ELF assembly and explicit metadata. The strict version accepted 66/84 corpus
+files. With metadata for omitted low-word views it accepted 83/84, rejecting
+one omitted ISO inline function. The normal executable's verified boundary
 remains pre-expansion Asm.
 
 ## Status (2026-12-05)

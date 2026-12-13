@@ -2469,3 +2469,12 @@ and regression builds passed. Initial corpus test 62/84 then all four
 varargs cases passed after accounting for the expander's extra runtime name.
 Eighteen files have erased low-word views. Next address those separately.
 No claim for host assembly or debug. See `docs/progress/PostParity-printer.md`.
+
+## 2026-12-14 · Post-parity printer · Low-word views
+
+Optional `PrintAsmProof.Views` checker with explicit layout metadata.
+Unconditional byte identity after removing only `Pmovls_rr`, typed low-word
+step and conditional full reconstruction proved. Explicit build, root and
+Lean tests pass with standard axioms only. Corpus coverage 66/84 strict and
+83/84 with layout. Both reject a missing ISO inline body. Next prove textual
+location of arbitrary instructions. See `docs/progress/PostParity-printer.md`.

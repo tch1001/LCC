@@ -98,3 +98,37 @@ enforce acceptance.
   other builtins and the invalid testq-immediate output remain unsupported.
   Next prove a separate result for erased register view changes and report
   their auxiliary metadata explicitly.
+
+## 2026-12-14 · Zero-line low-word register views
+
+`LCC.Backend.PrinterViews` adds an optional second checker and keeps the
+strict one unchanged. An additional position map identifies each elided
+`Pmovls_rr` and the affected register. No visible instruction, branch target
+or initializer comes from that map. `Views.render_erase` proves, for **all**
+programs and configurations, that deleting those views leaves the actual
+`PrintAsm.renderProgram` bytes unchanged. It uses a new proof-only
+`PrintAsm.renderProgram_congr` lemma in the emitter module. The executable
+printer definitions are unmodified.
+
+`Views.lowword_step` proves a local machine-state fact for a typed Vlong
+input. The same bits represent its low-word view after the Asm step.
+Memory and other integer registers are unchanged and the abstract PC
+advances. This does not give a whole-machine simulation across PC renumbering.
+`Views.render_sound` proves that on successful rendering the reader recovers
+all visible instructions and data from the actual assembly and guide, then
+the entire original AST using the extra view layout. The layout is essential
+metadata and the affected register cannot be inferred from a zero-line text.
+
+- Explicit build of `LCC.Backend.PrintAsm`, `LCC.Backend.PrinterViews`,
+  `LCC.Driver.PipelineTest` and `LCC` passed. `lake env lean tests/PrintAsmProof.lean`
+  passed including new negative cases. The new axioms receipts list at
+  most the three standard axioms.
+- Real non-debug compilation of all 84 files using the corpus command above
+  yielded **66/84 strict**, **83/84 with low-word layout**. The single remaining
+  rejection is `63_bool_inline.c`. Configuration removes the complete body
+  of ISO inline `iabs` (10 instructions). Both checkers intentionally reject
+  that case. The corpus harness distinguishes expected rejection of erased
+  views or ISO definitions from an unexpected result.
+- Next strengthen the successful reader postcondition to locate each
+  instruction in the complete file. Debug information, host toolchain
+  semantics and the unavailable ISO inline body remain outside the result.

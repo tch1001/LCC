@@ -4,9 +4,11 @@
 
   Each input goes through LCC's configured GCC preprocessing command, real
   front end, trace compiler and expander. The checker receives the string
-  from Pipeline.finish_csyntax. Unsupported cases are reported separately.
+  from Pipeline.finish_csyntax. For this corpus we expect strict rejection
+  of erased views, and rejection by both checkers of skipped ISO bodies.
+  Any mismatch with those expectations fails the run.
 -/
-import LCC.Backend.PrintAsmProof
+import LCC.Backend.PrinterViews
 import LCC.Driver.Pipeline
 
 open LCC
@@ -31,7 +33,7 @@ private def unsupported (i : Asm.Instruction) : Bool :=
   | .Pmovls_rr .. | .Pbuiltin .. | .Ptestq_ri .. | .Pallocframe .. | .Pfreeframe .. => true
   | _ => false
 
-private def runFile (dir file : String) : IO Bool := do
+private def runFile (dir file : String) : IO (Bool × Bool) := do
   let opts ← options dir file
   let cmd :: args := Frontend.preprocess_command opts.config opts.flags file
     | throw (IO.userError "no preprocessor")
@@ -51,23 +53,41 @@ private def runFile (dir file : String) : IO Bool := do
     Asmexpand.expand_program (hooks := {}) p
   let .ok expanded := result | throw (IO.userError s!"expansion failed for {file}")
   let cfg := Pipeline.printerConfig (Pipeline.withExpanderAtoms atoms) opts decls
+  let iso := expanded.prog_defs.any fun (id, d) => match d with
+    | .Gfun (.Internal _) => cfg.atom_is_iso_inline_definition id
+    | _ => false
+  let erased := expanded.prog_defs.any fun (_, d) => match d with
+    | .Gfun (.Internal f) => f.fn_code.any fun i => (PrintAsmProof.Views.view i).isSome
+    | _ => false
   let accepted := PrintAsmProof.check cfg expanded text
-  if accepted then
+  let views := PrintAsmProof.Views.validate cfg expanded text
+  if accepted && views then
     IO.println s!"OK {file}"
+  else if views then
+    IO.println s!"VIEWS {file}"
   else
     let omitted := expanded.prog_defs.filterMap fun (_, defn) =>
       match defn with
       | .Gfun (.Internal f) => f.fn_code.find? unsupported
       | _ => none
     IO.println s!"REJECT {file}  {repr (omitted.take 3)}"
+    for (id, d) in expanded.prog_defs do
+      if let .Gfun (.Internal f) := d then
+        if cfg.atom_is_iso_inline_definition id then
+          IO.println s!"  omitted ISO inline {cfg.atomTable id} ({f.fn_code.length} instructions)"
   (← IO.getStdout).flush
-  return accepted
+  if accepted != (!iso && !erased) || views != !iso then
+    throw (IO.userError s!"unexpected checker result {file}, strict={accepted} views={views}")
+  return (accepted, views)
 
 def main (args : List String) : IO UInt32 := do
   let dir :: files := args | throw (IO.userError "expected runtime path and C files")
   if files.isEmpty then throw (IO.userError "no C input")
   let mut ok := 0
+  let mut annotated := 0
   for file in files do
-    if ← runFile dir file then ok := ok + 1
-  IO.println s!"checked {ok}/{files.length} real assembly files"
-  return if ok == files.length then 0 else 1
+    let (strict, views) ← runFile dir file
+    if strict then ok := ok + 1
+    if views then annotated := annotated + 1
+  IO.println s!"strict {ok}/{files.length}, with low-word layout {annotated}/{files.length}"
+  return 0
