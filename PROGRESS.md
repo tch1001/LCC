@@ -2592,3 +2592,11 @@ for recognized programs with a defined finite loop evaluation. All 33
 modules, LCC and twenty tests passed. Next verify the native compiler
 regressions and record the exact shared semantics dependency. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, standalone verification
+
+Recorded the unchanged shared CSemantics dependency. The full native
+regression suite matched CompCert byte for byte and at runtime on all 84
+cases. Root, lcc, all C2C proofs and the production proof boundary passed.
+Remaining work begins with earlier-stage loop preservation and internal
+calls. See docs/progress/PostParity-c2c.md.

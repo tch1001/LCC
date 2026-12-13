@@ -400,3 +400,27 @@ loop theorem begins at the post-transformation typed tree. Earlier-stage
 preservation for this extension, divergent execution, general control
 flow, pointers, calls and global objects remain open. Next verify native
 compiler regressions and record the exact shared source dependency.
+
+## 2026-12-14 — Standalone dependency and final verification
+
+The standalone C2C branch records the unchanged shared
+`LCC/Cparser/CSemantics.lean` blob `485320002f555dd250e9d43dedfe146a99cf8d68`
+from the transformation and elaboration work (as in `c3423b3`). The
+combined branch already has this identical file. No other lane edits are
+required to build the proofs.
+
+Build `LCC.Cfrontend.C2CLoopProgram` for the full dependency graph and
+`LCC` for the base compiler. Run each of the twenty `tests/C2C*.lean`
+files with `lake env lean`. The explicit shared module, loop program and
+root rebuild passed (1922 jobs), as did the native `lcc` build (662 jobs)
+and `tools/check-proof-boundary.sh`. The production proof boundary tests
+five pre-existing compiler proofs. The additional 116 C2C probes all use
+subsets of propext, Classical.choice and Quot.sound. The only executable
+translator edits are proof interfaces for existing private workers.
+
+With `CCOMP=/home/degen2/lcc/ccomp` and `RUNTIME=/home/degen2/lcc/runtime`,
+`tests/run.sh` reported 84/84 byte-identical assemblies and 84/84 matching
+exit statuses and stdout. These are regression checks. The semantic
+theorem covers only the recognized finite subset above. The next extension
+would connect finite loop runs across the earlier typed-C transformations
+and then establish frame isolation for nonrecursive internal calls.
