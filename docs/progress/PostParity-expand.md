@@ -210,3 +210,51 @@ and a two-iteration XOR cycle. They reject a wrong register value at the
 same PC, a zero period, a store inside the period, and an invalid stack
 block at the right offset. Next prove that arbitrary target execution cannot
 change the identity of the final stack block.
+
+## 2026-12-14 — Stack allocation and permissions
+
+`Stack.lean` proves `exec_footprint` by cases over every instruction of
+the expanded machine, and `star_footprint` by induction on arbitrary finite
+executions. Memory contents can change but allocation and permissions are
+preserved even across repeated string moves and stack calls.
+`stack_invariant` proves the startup RSP block remains the last block,
+with permissions exactly on the half-open range [0, stackSize).
+`balanced_exit` identifies that block and initial and final offsets on
+every execution reaching a target final state. Intermediate RSP values,
+absence of stack corruption, and sufficient space for arbitrary source
+runs are not implied.
+
+The shared wrapper built `.Stack`, the parent, `.Cycle`, `.ConstantMain`
+and root. `lake env lean tests/AsmexpandProof.lean` passed, including 36
+axiom checks within the standard three. The stronger block check also
+passed `lake env lean --run tests/AsmexpandPrograms.lean --recursion` on all
+20 accepted programs and both expected rejections. Next establish
+whole-program behavior results, including uniqueness on the target.
+
+## 2026-12-14 — Exact behavior of accepted programs
+
+`Behavior.lean` proves the expanded semantics is deterministic and
+determinate. In any determinate semantics, a silent step cannot be
+preempted by a competing observable step. This yields a unique program
+behavior when a silent execution terminates or is infinite, even for the
+ordinary source Asm semantics with its external choices.
+
+`check_behaviors` and `Cycle.check_behaviors` prove that the whole set of
+behaviors on both sides is respectively a singleton termination with equal
+result or a singleton silent divergence. `behaviors_eq` gives the resulting
+`ProgramBehaves` equivalence. These statements hold for any accepted pair.
+The expander-success premise used in the simulation theorems still connects
+the target to a particular expansion and establishes public symbols.
+
+`targetRun_sound` and `targetRun_complete` connect the target interpreter to
+terminating program behavior in both directions with sufficiently large fuel.
+`check_mono` proves increasing a successful fuel bound preserves acceptance.
+`check_excludes_cycle` proves the two checkers cannot both accept the same
+pair. No completeness result is claimed for the source interpreter or either
+whole-program checker.
+
+The shared wrapper built `LCC.X86.AsmexpandProof.Behavior` and `LCC`.
+`lake env lean tests/AsmexpandProof.lean` passed, with all 45 axiom reports
+within the standard three. Next steps for unrestricted expansion include
+an invariant through memory-writing bodies, runtime interactions, variadic
+frames, remaining opcodes and unbounded non-periodic divergence.

@@ -3862,3 +3862,22 @@ did 30 distinct axiom audits, CLI and mutation tests, 84 fixture GCC
 checks and 84 frontend translations. No open failures. Next compose
 `Translates.no_splices` with the parser lemma after branch integration.
 See [the lane handoff](docs/progress/PostParity-preprocess.md) for scope.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 8
+- `Stack.lean` proves that every expanded instruction preserves allocation
+  and permissions. The original stack block retains exactly its initial
+  range of access, and every final RSP points just past that same block.
+- Explicit module builds, root, regression tests, 36 axiom reports and the
+  strengthened 20-program check passed. See
+  `docs/progress/PostParity-expand.md`. Next derive explicit whole-program
+  behavior theorems for the two checkers.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 9
+- `Behavior.lean` proves exact equality of all `ProgramBehaves` outcomes
+  for both checkers, including uniqueness on the full source Asm semantics.
+  Proved expanded determinacy, fuel monotonicity and target-run completeness.
+- Module and root built. Regressions passed with 45 axiom reports within
+  the standard three. See `docs/progress/PostParity-expand.md`.
+- Remaining work includes unsupported or observable operations, arbitrary
+  divergence and full stack correspondence. A next step would be proving
+  frame preservation through memory-writing bodies.

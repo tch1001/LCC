@@ -1,6 +1,7 @@
 import LCC.X86.AsmexpandProof
 import LCC.X86.AsmexpandProof.ConstantMain
 import LCC.X86.AsmexpandProof.Cycle
+import LCC.X86.AsmexpandProof.Behavior
 import LCC.Driver.PipelineTest
 
 /-! Executable regressions. Only the theorems printed below are proof claims. -/
@@ -169,6 +170,19 @@ def validatesCycle (body : Asm.code) (period : Nat) : Bool :=
 #guard !(validatesCycle [] 0)
 #guard !(validatesCycle [.Pmovl_mr (Asmexpand.linear_addr .RSP 8) .RAX] 2)
 
+#print axioms deterministic
+#print axioms determinate
+#print axioms targetRun_sound
+#print axioms targetRun_complete
+#print axioms check_behaviors
+#print axioms Cycle.check_behaviors
+#print axioms check_mono
+#print axioms check_excludes_cycle
+#print axioms behaviors_eq
+#print axioms exec_footprint
+#print axioms star_footprint
+#print axioms stack_invariant
+#print axioms balanced_exit
 #print axioms Cycle.repeats_sound
 #print axioms Cycle.check_sound
 #print axioms Cycle.expand_program_correct
