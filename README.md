@@ -110,6 +110,11 @@ The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) cover the
 arithmetic of three unsigned conversion helpers. The compiler theorem still
 ends at pre-expansion Asm.
 
+An optional [x86-64 expansion validator](docs/progress/PostParity-expand.md)
+proves backward simulation for accepted closed, silently terminating runs
+of `Asmexpand.expand_program` with a balanced stack. The CLI still uses the
+unchecked expander. The theorem stops at expanded instruction semantics.
+
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
