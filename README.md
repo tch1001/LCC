@@ -81,7 +81,8 @@ an internal `int main(void)`, successful initialization and a supported
 unit. For these programs the emitted Asm instruction lists in the scalar
 models agree with a terminating behavior of the shared Csyntax semantics
 under source safety. The current proofs start at the frontend's Csyntax
-result and end before assembly text or bytes are executed.
+result and end before assembly text or bytes are executed. Both scalar
+models also compute and prove exact stack capacity requirements.
 
 A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
 is in development for Linux and Apple systems. The driver still supports

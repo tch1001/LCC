@@ -4257,3 +4257,12 @@ and proves the outer PC survives. All 17 runtime modules and root built
 remaining cross-stage work is symbol/image correspondence, stack
 simulation and an external-call semantics for va_arg. See
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+### 2026-12-14 — Post-parity x86, exact modeled stack use
+
+Bounded IA32 and Win64 interpreters check capacity at every instruction.
+The static peak in bytes is necessary and sufficient for a successful
+modeled run. Explicit and root builds passed (1,913 jobs). Eleven tests
+and seven standard axiom reports passed. See the
+[receipt](docs/progress/PostParity-x86.md). Next, prove temporary stack
+releases never consume caller words.

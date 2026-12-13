@@ -435,3 +435,30 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, quantify temporary stack requirements for the
 straight-line scalar subset.
+
+## 2026-12-14 — Exact stack bounds
+
+`X86_32.peakWords` calculates the maximum additional word count.
+`execBounded` tests capacity at entry, after every instruction and before
+RET. `step_length` and `execBounded_iff` relate those dynamic checks to the
+static bound in both directions, including a possibly undefined stack tail.
+`Win64.prologue_length` accounts for the in-place argument stores. Both
+architectures' `compile_bounded` theorems recover Cminor results when
+the bound is met and establish failure below the computed minimum.
+
+Reported `frameBytes` includes the entire represented incoming stack,
+return PC, arguments, any caller tail, the Win64 home area where applicable
+and peak temporary use. The model does not determine how much physical
+stack a particular host or process makes available.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.StackBound LCC.X86.Win64StackBound LCC`
+  (1,913 jobs)
+- `lake env lean tests/X86StackBound.lean` (eleven guards and seven
+  standard axiom reports). The same nested arithmetic body succeeds at
+  36 bytes with IA32 arguments and at 64 bytes with Win64 shadow space.
+  Both runs fail one byte below the minimum.
+
+No new failure. Next, statically prove that no temporary release in
+generated code can pop any part of the incoming frame.
