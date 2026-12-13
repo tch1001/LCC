@@ -75,3 +75,20 @@ Explicit builds of C2CAssign, C2CStmt, C2CProof and LCC succeeded. The 15
 write and a rejected division by zero in a write. All five axiom probes show
 only the usual three axioms. The remaining limits above apply except for
 isolated assignments. Next validate short-circuit and conditional expressions.
+
+## 2026-12-14 — Conditional, short-circuit and comma operations
+
+`evalPure` now models the selected branch of Csyntax conditional, logical
+AND, logical OR and comma expressions, including `Eparen` casts generated
+by Csem. A direct `evalPure_safe` proof under arbitrary active contexts
+replaces the simple-expression progress argument. The latter's separate
+bridge to `Cstrategy.eval_simple_rvalue` is restricted to Cstrategy-simple
+expressions as required by its specification. The rank counts the extra
+parenthesis redex. Both operand orders still have the same verified result.
+Unselected branches may contain failing operations.
+
+C2CExpr, C2CAssign, C2CStmt, C2CProof and the root all built explicitly.
+Both test files pass. All ten probes have the three expected axioms. The 21
+frontend guards include executed and skipped divisions by zero and a
+conditional assignment. Next cover C2C's normalized switch and break rules
+using the extended shared typed C semantics from transforms 5efa096.

@@ -52,12 +52,12 @@ theorem plain_store_inv {m'' : Mem} {w' : Val}
 
 variable [ExternalCalls] {f : function} {k : cont} {s : state}
 
-theorem Writes.ready (f : function) (k : cont) (h : Writes ge e m l a ty w m') :
+theorem Writes.ready (h : Writes ge e m l a ty w m') :
     imm_safe ge e .RV (.Eassign l a ty) m := by
   obtain ⟨ht, b, ch, v, hb, hc, hv, hw, hs⟩ := h
   rcases localBlock_inv hb with hl | ⟨id, ty', rfl, hget⟩
   · rw [hl, ht]
-    cases (evalPure_ready f k hv).1 with
+    cases evalPure_safe hv with
     | imm_safe_val v' ty' =>
       simp [evalPure] at hv
       subst v'
@@ -76,7 +76,7 @@ theorem Writes.ready (f : function) (k : cont) (h : Writes ge e m l a ty w m') :
 
 theorem Writes.progress (f : function) (k : cont) (h : Writes ge e m l a ty w m') :
     ∃ t s, estep ge (.ExprState f (.Eassign l a ty) k e m) t s := by
-  have safe := h.ready f k
+  have safe := h.ready
   generalize ha : expr.Eassign l a ty = x at safe
   cases safe with
   | imm_safe_val => contradiction
@@ -158,7 +158,7 @@ theorem Writes.estep_inv (h : Writes ge e m l a ty w m')
       contradiction
   | step_stuck C _ x _ _ _ K hc hn =>
     cases hc <;> cases ha
-    case ctx_top.refl => exact False.elim (hn (h.ready f k))
+    case ctx_top.refl => exact False.elim (hn (h.ready))
     case ctx_assign_left.refl =>
       rename_i hc
       obtain ⟨_, b, _, _, hb, _⟩ := h

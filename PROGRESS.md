@@ -2464,3 +2464,10 @@ See docs/progress/PostParity-c2c.md for the acceptance boundary.
 Validated ordinary local writes and all operand reduction orders in Csem.
 Explicit module and root builds, 15 frontend guards and five standard-axiom
 checks passed. Next add short-circuit operators. See PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, conditional expressions
+
+Csem validation covers short-circuit, conditional and comma expressions,
+with direct safety and rank proofs. All explicit and root builds, both
+probe files and 21 frontend guards passed. Next add normalized switches.
+See docs/progress/PostParity-c2c.md.
