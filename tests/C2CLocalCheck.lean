@@ -25,6 +25,11 @@ private def directLocal (body : String) (expected : Option Int32) (inGrammar := 
 #guard directLocal "int a=30; a&=3; a|=4; a^=2; a<<=3; a>>=2; return a;" (some 8)
 #guard directLocal "int a=4; a/=0; return a;" none
 #guard directLocal "int a; ++a; return a;" none
+#guard directLocal "int x=1; switch(x){default:return 5;case 1:x=40;case 2:x+=2;break;}return x;" (some 42)
+#guard directLocal "switch(-1){case 5:return 9;case -1:return 7;}return 2;" (some 7)
+#guard directLocal "switch(5){case 1:case 2:return 3;default:return 4;}return 0;" (some 4)
+#guard directLocal "switch(5){case 1:return 3;}return 8;" (some 8)
+#guard directLocal "int a=2;switch(a){case 2:a++;default:++a;break;}return a;" (some 4)
 #guard directLocal "int a = 4; while (a) { a--; } return a;" none false
 
 private def bad (a b useId : C.ident) : C.program :=
@@ -38,6 +43,8 @@ private def bad (a b useId : C.ident) : C.program :=
 
 #print axioms localInt_sound
 #print axioms localEffect_sound
+#print axioms localArm_sound
+#print axioms localSwitch_sound
 #print axioms localStmt_sound
 #print axioms localIdentifiers_sound
 #print axioms localBody_sound

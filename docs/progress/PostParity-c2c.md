@@ -334,3 +334,24 @@ by the actual operator resolved this without increasing any limits.
 Built all 25 explicit modules and LCC (1914 jobs), all seventeen tests
 passed with 64 guards and 88 probes reporting only standard axioms. Next
 prove direct conversion of normalized switch bodies.
+
+## 2026-12-14 — Direct normalized switch proof
+
+`C2CLocalArm` proves that converting an arm body preserves the source
+operation list with any subsequent fallthrough continuation. A break
+ends the switch and becomes normal completion. A return exits the whole
+function. `C2CLocalSwitch` proves that signed case labels compare equally
+after their conversion to unsigned 32-bit keys, that an explicit match
+takes priority over a default even if it occurs later, and that the
+actual conversion preserves both location updates and selected execution.
+The shared local statement lemmas moved to `C2CLocalCore` so switch
+reasoning and ordinary statements can both use them.
+
+The source-only `localProgram` checker now includes normalized switches.
+Five extra real frontend tests cover fallthrough, break, default, negative
+labels and no-match behavior. All 28 modules and LCC built (1917 jobs).
+Eighteen tests passed with 69 guards and 97 standard-axiom probes.
+This is still the closed signed-int subset, with no pointer or volatile
+accesses, function calls, global objects, or loops. Next examine extending
+the supported top-level shape and connecting syntactic recognition to
+earlier transformations.

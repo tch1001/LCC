@@ -2570,3 +2570,10 @@ docs/progress/PostParity-c2c.md.
 Extended direct whole-program preservation to compound assignments and
 discarded prefix/postfix updates. 25 modules, LCC and seventeen tests
 passed. Next prove switch dispatch directly. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct normalized switches
+
+Proved the actual switch conversion, dispatch, fallthrough and breaks in
+the local program theorem. 28 modules, LCC and eighteen tests passed.
+Next examine broader top-level shapes and links to earlier transformation
+proofs. See docs/progress/PostParity-c2c.md.
