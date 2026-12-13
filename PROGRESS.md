@@ -3577,3 +3577,29 @@ steps. Accepted mains have a successful run of the executable target
 interpreter with the same return value as the emitted instructions. Root and explicit builds, C fixtures
 and emulation pass. Next implement floating-point leaves.
 [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — post-parity AArch64 execution proofs
+
+Lifted constant materialization to instruction fetch and positive assembly
+steps. Added program correspondence, frame execution and proofs for
+straight-line Mach code with 26 binary integer operations and 32/64-bit
+constants. Explicit modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next compose
+whole-program behavior for this fragment. General simulation is still open.
+
+## 2026-12-14 — post-parity AArch64 integer main behavior
+
+The int_main_correct theorem composes actual source and target program
+executions through memory initialization, entry, straight-line evaluation,
+return and final states. Explicit module, root and tests/AArch64.lean passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md) for the
+assumptions and fragment. Next prove a forward simulation for a syntactic
+fragment. General simulation and driver integration remain open.
+
+## 2026-12-14 — post-parity AArch64 first simulation
+
+Proved general Mach receptiveness and forward and backward simulation
+for syntactically straight-line integer entry functions, including epilogues
+with large offsets. Explicit modules, root and tests/AArch64.lean passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next
+support label-based control flow. The driver remains closed.

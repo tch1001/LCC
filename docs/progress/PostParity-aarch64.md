@@ -141,3 +141,66 @@ Relocation.ofLow are a subset of propext, Classical.choice and Quot.sound.
 Next lift straight-line execution to Smallstep.Star with actual instruction
 fetch. General Mach simulation, earlier passes, expansion, printing and
 driver support remain open.
+
+## 2026-12-14 — Instruction fetch, frames and integer computations
+
+* AsmExecution connects the prefix semantics to actual instruction fetch
+  and Smallstep.Plus. It proves 1–2 and 1–4 instruction length bounds for
+  32-bit and 64-bit integer constants respectively.
+* AsmFrames uses the production transf_program and global-environment
+  matching. The prologue theorem takes the actual allocation and two
+  successful Mach stores. The return theorem covers a direct-offset
+  return-address load with the corresponding successful loads and free.
+  AsmAux separates the stores in the allocator to bound kernel reduction.
+* AsmBinary proves the actual translated single-instruction cases for 26
+  integer binary operators under Val.lessdef register correspondence.
+  AsmStraight relates a common inductive evaluation of arbitrary straight-line
+  lists of these operations and integer constants to Mach.Step and Asm.Step.
+  Its conclusion ends at the return instruction and translated epilogue.
+
+Explicit builds of all five changed modules, LCC.AArch64 and LCC passed
+(1918 jobs). Lean tests/AArch64.lean passed, including a symbolic
+multiply/add computation with register reuse and overflow execution. All
+new printed theorems use only a subset of propext, Classical.choice and
+Quot.sound. Next compose complete behavior for this fragment. General
+Mach simulation, earlier passes, expansion and printing remain open.
+
+## 2026-12-14 — Terminating main behavior
+
+AsmLeaf proves main_frame_exists from a size of at least 16 bytes, with
+the frame link at zero and return address at eight. int_main_correct
+takes successful program generation, successful source initialization,
+source main symbol and internal function lookup, and Computes for the
+body. It proves that both Mach and generated assembly admit the same
+terminating behavior and empty trace, with no target execution premise.
+The theorem is parametric in ABI, relocation, return-address relation
+and ExternalCalls. Uncalled functions and globals may be present.
+The result is existential behavior for this fragment. It does not
+assert a general forward or backward simulation.
+
+Explicit AsmLeaf, LCC.AArch64 and LCC builds passed (1919 jobs).
+tests/AArch64.lean passed including an instantiation on a symbolic
+multiply/add main for arbitrary 32-bit inputs. Printed axioms for
+main_frame_exists and int_main_correct are propext, Classical.choice
+and Quot.sound. Next prove the forward simulation for a syntactically
+identified subset without the Computes hypothesis. General simulation,
+other passes, expansion, printing and driver support remain open.
+
+## 2026-12-14 — Forward and backward simulation for integer entry functions
+
+AsmSimulation proves Mach.semantics_receptive for all Mach programs.
+integer_forward and integer_backward require successful transf_program,
+the source main symbol and function lookups, and IntegerCode for the
+entry function. IntegerCode accepts the straight-line operations and
+return by syntax alone. No Computes derivation, successful initialization,
+termination, size or fixed frame offset is assumed. AsmFrames now covers
+return addresses stored at large offsets via the X16 scratch register.
+The simulations still take ExternalCalls, the return address relation,
+relocation and ABI parameters.
+
+Explicit AsmFrames, AsmSimulation, LCC.AArch64 and LCC builds passed
+(1920 jobs). tests/AArch64.lean passed, including backward simulation
+of symbolic multiply/add and a large return-address offset check. New
+printed axioms are propext, Classical.choice and Quot.sound. Next extend
+the simulation to label-based control flow. Calls, memory instructions
+in the body, other passes, expansion and printing are still open.

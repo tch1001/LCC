@@ -5,3 +5,7 @@ import LCC.AArch64.OpTyping
 import LCC.AArch64.AsmgenProof
 import LCC.AArch64.Asmgen
 import LCC.AArch64.AsmStep
+import LCC.AArch64.AsmFrames
+import LCC.AArch64.AsmStraight
+import LCC.AArch64.AsmLeaf
+import LCC.AArch64.AsmSimulation

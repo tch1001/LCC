@@ -174,17 +174,24 @@ def select (c : Testcond) (rs : Regset) (v1 v2 : Val) : Val :=
   | some false => v2
   | none => .Vundef
 
-def allocframe (rs : Regset) (m : Mem) (sz : Int) (link ra : Ptrofs) : Outcome :=
-  let (m1, stk) := Mem.alloc m 0 sz
-  let sp := Val.Vptr stk POfs.zero
-  match Mem.storev .Mint64 m1 (Val.offset_ptr sp link) (rs .SP) with
+/-- Staging the two stores keeps allocation and each possible fault separate. -/
+def frame_result (rs : Regset) (sp : Val) : Option Mem → Outcome
   | none => .Stuck
-  | some m2 =>
-    match Mem.storev .Mint64 m2 (Val.offset_ptr sp ra) (rs (.IR .X30)) with
-    | none => .Stuck
-    | some m3 =>
-      let rs' := set (set rs (.IR .X15) (rs .SP)) .SP sp
-      .Next (write rs' (.IR .X16) .Vundef) m3
+  | some m =>
+    let rs' := set (set rs (.IR .X15) (rs .SP)) .SP sp
+    .Next (write rs' (.IR .X16) .Vundef) m
+
+def frame_save_ra (rs : Regset) (sp : Val) (ra : Ptrofs) : Option Mem → Outcome
+  | none => .Stuck
+  | some m =>
+    frame_result rs sp (Mem.storev .Mint64 m (Val.offset_ptr sp ra) (rs (.IR .X30)))
+
+def frame_save_sp (rs : Regset) (link ra : Ptrofs) (alloc : Mem × Block) : Outcome :=
+  let sp := Val.Vptr alloc.2 POfs.zero
+  frame_save_ra rs sp ra (Mem.storev .Mint64 alloc.1 (Val.offset_ptr sp link) (rs .SP))
+
+def allocframe (rs : Regset) (m : Mem) (sz : Int) (link ra : Ptrofs) : Outcome :=
+  frame_save_sp rs link ra (Mem.alloc m 0 sz)
 
 def freeframe (rs : Regset) (m : Mem) (sz : Int) (link : Ptrofs) : Outcome :=
   match Mem.loadv .Mint64 m (Val.offset_ptr (rs .SP) link), rs .SP with
