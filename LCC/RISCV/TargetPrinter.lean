@@ -14,7 +14,7 @@ def Rhs.width : Rhs → Width
   | .load size _ | .lui size _ | .addi size _ | .alu size .. | .test size ..
   | .xori size _ | .neg size => size
   | .li64 _ | .cvtl2w | .cvtw2l | .sllil32 | .srlil32 => .l
-  | .mov _ | .slliw _ | .srliw _ | .sraiw _ => .w
+  | .mulhu32 _ | .mov _ | .slliw _ | .srliw _ | .sraiw _ => .w
 
 def Alu.mnemonic : Alu → String
   | .add => "add" | .sub => "sub" | .mul => "mul"
@@ -30,6 +30,7 @@ def Reg.asmName (r : Reg) := r.mreg.asmName
 
 def emitInstruction (t : Model) (i : Instruction) : Option String := do
   guard (t.supports i.rhs.width)
+  guard ((match i.rhs with | .mulhu32 _ => !t.ptr64 | _ => true) = true)
   let dst := i.dst.asmName
   let suffix := if t.ptr64 && i.rhs.width == .w then "w" else ""
   let op3 := fun (op x y : String) => s!"\t{op}\t{dst}, {x}, {y}\n"
@@ -39,6 +40,7 @@ def emitInstruction (t : Model) (i : Instruction) : Option String := do
   | .load _ lo => op3 ("addi" ++ suffix) "x0" (toString lo.toInt)
   | .lui _ hi => op2 "lui" (toString hi.toNat)
   | .addi _ lo => op3 ("addi" ++ suffix) dst (toString lo.toInt)
+  | .mulhu32 r => op3 "mulhu" dst r.asmName
   | .li64 n => op2 "li" (toString n.toInt)
   | .alu _ op r =>
     op3 (op.mnemonic ++ if op.widthSensitive then suffix else "") dst r.asmName

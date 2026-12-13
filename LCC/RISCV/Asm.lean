@@ -67,6 +67,7 @@ inductive Rhs where
   | lui (width : Width) (hi : BitVec 20)
   | addi (width : Width) (lo : BitVec 12)
   | li64 (n : Int64)
+  | mulhu32 (src : Reg)
   | alu (width : Width) (op : Alu) (src : Reg)
   | test (width : Width) (op : Test) (src : Reg) (swap : Bool)
   | xori (width : Width) (imm : BitVec 12)
@@ -147,6 +148,7 @@ def Rhs.eval (rs : Regs) (d : Reg) : Rhs → Datum
   | .addi .w lo => aluValue .w .add (rs d) (.word (lo.signExtend 32))
   | .addi .l lo => aluValue .l .add (rs d) (.long (lo.signExtend 64))
   | .li64 n => .long n
+  | .mulhu32 r => Datum.project (Val.mulhu (rs d).toVal (rs r).toVal)
   | .alu width op r => aluValue width op (rs d) (rs r)
   | .test width op r swap =>
     if swap then testValue width op (rs r) (rs d) else testValue width op (rs d) (rs r)

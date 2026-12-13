@@ -1,5 +1,6 @@
 /- LCC — arithmetic and register preservation for the RV32 split subset. -/
 import LCC.RISCV.SplitLong
+import LCC.RISCV.Product
 
 namespace LCC.RISCV.SplitLong
 
@@ -24,7 +25,7 @@ private theorem operation_words {rs : Regs} {xh xl yh yl : Int32} (op : Op)
       (op.eval (I64.ofwords xh xl) (I64.ofwords yh yl)) := by
   cases op <;> simp [holds, operation, run, Regs.set, Rhs.eval, a, b, c, d,
     Op.eval, I64.decompose_add, I64.decompose_sub, I64.decompose_or, I64.decompose_and,
-    I64.decompose_xor, I64.lo_ofwords, I64.hi_ofwords]
+    decompose_mul, I64.decompose_xor, I64.lo_ofwords, I64.hi_ofwords]
   · change _ ∧
       aluValue .w .add (.word (I32.add xh yh)) (boolWord (I32.ltu (I32.add xl yl) yl)) = _
     rw [carry]

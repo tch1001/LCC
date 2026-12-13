@@ -101,7 +101,11 @@ private def testProgram : Cminor.program :=
 #guard SplitLong.literal "18446744073709551615LL" == none
 #guard SplitLong.literal "99" == none
 #print axioms SplitLong.abi
+#guard emitInstruction .rv64 ⟨.tmp 0, .mulhu32 (.tmp 1)⟩ == none
+#guard emitInstruction .rv32 ⟨.tmp 0, .mulhu32 (.tmp 1)⟩ == some "\tmulhu\tx5, x5, x6\n"
+#print axioms SplitLong.decompose_mul
 #print axioms SplitLong.operation_correct
 #print axioms SplitLong.compile_correct
+#print axioms SplitLong.compileCminor_correct
 
 end LCC.RISCV

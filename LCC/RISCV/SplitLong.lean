@@ -27,7 +27,7 @@ inductive Atom where
   deriving Repr
 
 inductive Op where
-  | add | sub | and | or | xor
+  | add | sub | and | or | xor | mul
   deriving Repr
 
 def Op.eval : Op → Int64 → Int64 → Int64
@@ -36,6 +36,7 @@ def Op.eval : Op → Int64 → Int64 → Int64
   | .and => I64.and
   | .or => I64.or
   | .xor => I64.xor
+  | .mul => I64.mul
 
 inductive Expr where
   | atom (x : Atom)
@@ -67,6 +68,11 @@ def operation : Op → Code
     [⟨.tmp 4, .mov (.tmp 0)⟩, ⟨.tmp 4, .test .w .sltu (.tmp 2) false⟩,
      ⟨.tmp 0, .alu .w .sub (.tmp 2)⟩,
      ⟨.tmp 1, .alu .w .sub (.tmp 3)⟩, ⟨.tmp 1, .alu .w .sub (.tmp 4)⟩]
+  | .mul =>
+    [⟨.tmp 1, .alu .w .mul (.tmp 2)⟩,
+     ⟨.tmp 3, .alu .w .mul (.tmp 0)⟩, ⟨.tmp 1, .alu .w .add (.tmp 3)⟩,
+     ⟨.tmp 4, .mov (.tmp 0)⟩, ⟨.tmp 4, .mulhu32 (.tmp 2)⟩,
+     ⟨.tmp 1, .alu .w .add (.tmp 4)⟩, ⟨.tmp 0, .alu .w .mul (.tmp 2)⟩]
   | .and => [⟨.tmp 0, .alu .w .and (.tmp 2)⟩, ⟨.tmp 1, .alu .w .and (.tmp 3)⟩]
   | .or => [⟨.tmp 0, .alu .w .or (.tmp 2)⟩, ⟨.tmp 1, .alu .w .or (.tmp 3)⟩]
   | .xor => [⟨.tmp 0, .alu .w .xor (.tmp 2)⟩, ⟨.tmp 1, .alu .w .xor (.tmp 3)⟩]

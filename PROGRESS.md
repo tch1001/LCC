@@ -2517,3 +2517,10 @@ argument pairs and a0/a1 results. Carry, borrow, bit operations, nested
 lowering and result-pair agreement are proved. Differential execution
 passes 23,520 calls. Next extend split multiplication. See
 [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · RV32 product and Cminor selection
+
+Added a proved two-word product using MULHU and cross products. The
+split path now runs from Cminor.Expr and returns a proved pair value.
+The root and 24,160 differential calls pass. Next extend split shift
+coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).

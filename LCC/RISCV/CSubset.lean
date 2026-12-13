@@ -1,7 +1,7 @@
 /- Experimental preprocessed C adapter. See PostParity-riscv.md for limits. -/
 import LCC.RISCV.IntegerC
 import LCC.RISCV.FloatLeaf
-import LCC.RISCV.SplitLong
+import LCC.RISCV.SplitSelection
 
 namespace LCC.RISCV
 open LCC.Cparser
@@ -102,25 +102,22 @@ def literal (text : String) : Option Int64 := do
   guard (suf != "LL" || hex || oct || val ≥ 0)
   return I64.repr val
 
-def atom (env : Bindings) : expression → Option Atom
-  | .VARIABLE name => do return .arg (← env.lookup name)
-  | .CONSTANT (.CONST_INT s) => do return .const (← literal s)
+def binaryOp : binary_operator → Option Cminor.BinaryOperation
+  | .ADD => some .Oaddl | .SUB => some .Osubl | .MUL => some .Omull
+  | .BAND => some .Oandl | .BOR => some .Oorl | .XOR => some .Oxorl
   | _ => none
 
-def binaryOp : binary_operator → Option Op
-  | .ADD => some .add | .SUB => some .sub
-  | .BAND => some .and | .BOR => some .or | .XOR => some .xor
-  | _ => none
-
-def expr (env : Bindings) : expression → Option Expr
+def expr (env : Bindings) : expression → Option Cminor.Expr
+  | .VARIABLE name => do return .Evar (varName (← env.lookup name))
+  | .CONSTANT (.CONST_INT s) => do return .Econst (.Olongconst (← literal s))
   | .UNARY .PLUS x => expr env x
-  | .UNARY .MINUS x => do return .neg (← expr env x)
-  | .UNARY .BNOT x => do return .not (← expr env x)
+  | .UNARY .MINUS x => do return .Eunop .Onegl (← expr env x)
+  | .UNARY .BNOT x => do return .Eunop .Onotl (← expr env x)
   | .BINARY op x y => do
-    return .binary (← binaryOp op) (← expr env x) (← atom env y)
-  | a => do return .atom (← atom env a)
+    return .Ebinop (← binaryOp op) (← expr env x) (← expr env y)
+  | _ => none
 
-def lowerFunction (t : Model) : definition → Option (String × Expr)
+def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
   | .FUNDEF specs (.Name name (.PROTO .JUSTBASE (params, false)) [] _) []
       (.BLOCK [.RETURN (some body) _] _) _ => do
     guard (t.splitlong && isLongLong specs)
@@ -144,7 +141,8 @@ def compileText (t : Model) (file source : String) : Except String String := do
       match IntegerC.lowerFunction t decl, FP.lowerFunction decl, SplitLong.lowerFunction t decl with
       | some (name, fn), _, _ => pure (name, emitLeaf t name fn)
       | _, some (name, p, e), _ => pure (name, FP.emit p name e)
-      | _, _, some (name, e) => pure (name, emitBlock .rv32 name (SplitLong.compile e))
+      | _, _, some (name, e) =>
+        pure (name, (SplitLong.compileCminor SplitLong.varIndex e).bind (emitBlock .rv32 name))
       | _, _, _ => throw s!"{file}: unsupported RISC-V leaf definition"
     if names.contains name || name.startsWith "__builtin_" then
       throw s!"duplicate or reserved function {name}"

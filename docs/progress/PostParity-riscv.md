@@ -198,3 +198,21 @@ now includes 20 long long functions for each configuration and compares the
 assembled pair on RV32. All 5,640 calls per RV32 configuration and 6,120 per
 RV64 configuration pass (23,520 total). No failure remains. Next implement
 and verify split multiplication using RV32 MULHU.
+
+## 2026-12-14 · RV32 product and Cminor selection
+
+The product decomposition proof combines I64.mul'_mulhu with a modular
+arithmetic proof of both cross terms. Lowering uses three low-word
+products and one MULHU. The printer rejects the 32-bit high-product
+instruction in RV64 mode. The RV32 long long adapter now produces Cminor
+expressions. SplitLong.compileCminor_correct proves the value in the
+a0/a1 pair against Cminor.EvalExpr, assuming concrete integer inputs
+in ABI-related locations and successful expression selection. The Cabs
+adapter is unverified. This proof covers expressions, not call transitions.
+
+The explicit Asm, TargetPrinter, Product, SplitLong, SplitLongProof,
+SplitSelection, CSubset, LCC.RISCV and root builds passed (1,914 jobs).
+tests/RISCV.lean passed with standard axioms only. The execution suite
+matches Clang on all 5,800 RV32 and 6,280 RV64 calls per encoding
+configuration, including mixed products and sums. Total 24,160 calls.
+No current failure. Next add immediate shifts across word boundaries.

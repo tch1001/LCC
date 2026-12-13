@@ -50,7 +50,7 @@ def functions(bits):
               0x7fffffff, 0x80000000, 0x80000800, 0xfffff800, 0xffffffff):
         yield f"lit{n}", "void", "unsigned", f"{n}U"
     for ty, tag in [("long long", "ll"), ("unsigned long long", "ull")]:
-        for k, expr in enumerate(["x + y", "x - y", "x ^ y", "x & y", "x | y",
+        for k, expr in enumerate(["x + y", "x - y", "x * y", "(x * y) + x", "x ^ y", "x & y", "x | y",
                                   "-x", "~x", "-(~(x + y))", "(x - y) + 0x80000000ULL"]):
             yield f"{tag}_op{k}", f"{ty} x, {ty} y", ty, expr
     yield "llargs", ", ".join(f"long long a{i}" for i in range(4)), "long long", \
