@@ -3642,3 +3642,30 @@ arithmetic. The return-value proof allows different NaN payloads and
 signs. Sqrt and fused builtins retain their separate expression proof.
 Builds, Lean tests and 28,960 emulated calls passed. Next examine
 integer comparison expansion. [Details](docs/progress/PostParity-riscv.md).
+
+### 2026-12-14 — Post-parity x86, unary operations and conversions
+
+The model and lowering support 14 unary Cminor operations. The arbitrary
+expression theorem and both closed main proofs cover the new cases.
+Explicit builds and root passed (1,905 jobs). The shared source test
+compares twelve functions × 2,048 vectors per ABI, including signed
+and unsigned casts and SSE2 changes of precision. See the
+[receipt](docs/progress/PostParity-x86.md). Next, split long arithmetic.
+
+### 2026-12-14 — Post-parity x86, split long arithmetic
+
+Added executable carry and borrow handling and proved 64-bit addition,
+subtraction and bitwise operations for the shared IA32/Win64 scalar
+backend. The six configurations assembled. Fifteen C functions × 2,048
+vectors matched GCC per ABI. Root 1,905 jobs. See the
+[receipt](docs/progress/PostParity-x86.md). Next, close the Win64
+register-homing proof gap.
+
+### 2026-12-14 — Post-parity x86, Win64 entry to return
+
+`Win64.run_correct` now starts with incoming ABI registers, 32 bytes of
+arbitrary shadow space and any extra stack arguments. It proves the
+generated MOVQ/MOVSD stores establish the verified body layout and the
+return gives the original PC and Cminor value. Root 1,906 jobs, native
+comparison, COFF assembly and axiom checks passed. See the
+[receipt](docs/progress/PostParity-x86.md). Next, split multiplication.

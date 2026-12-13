@@ -210,3 +210,89 @@ Checks passed under the shared Lean wrapper:
 
 No new failure. Next, add unary and conversion operations to the verified
 lowering and test signed edge cases and SSE2 rounding.
+
+## 2026-12-14 — Unary operations and scalar conversions
+
+The verified selector handles Cminor integer negation and complement, long
+complement, signed and unsigned extension from 8 or 16 bits, narrowing and
+widening between 32 and 64 bits, both SSE2 changes of precision and signed
+integer→float/double. `X86_32.convert_correct` covers any register input
+holding a well-typed operand, including negative signed values and both
+halves of a long. The extended `lower_correct` composes conversion with any
+supported expression and both the IA32 and Win64 body proofs. Conversions
+are also accepted in the source preflight for scalar, pointer-free casts.
+Integer division and partial float→integer operations remain rejected.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print`
+- `lake build LCC.X86_32.LowerProof LCC.X86.ScalarSource LCC.X86.ScalarMain LCC`
+  (1,905 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (17 guards, nine standard
+  axiom reports, six assembled targets, twelve functions × 2,048 vectors
+  per ABI against GCC, including signed boundaries and rounding cases).
+- `lake env lean tests/X86ScalarMain.lean` (eight guards, seven standard
+  axiom reports).
+
+- `LEAN_JOB=../lean-job bash tests/x86_32-native.sh` and
+  `LEAN_JOB=../lean-job bash tests/x86-win64.sh` (five functions × 4,096
+  vectors for each ABI and a COFF cross-assembly).
+
+No new failure. Next, evaluate long addition and subtraction as a low
+word followed by a high word with carry or borrow.
+
+## 2026-12-14 — Split long arithmetic
+
+`X86_32.binary_correct` composes the saved right operand, low register,
+high register and stack restoration. Long addition and subtraction
+produce a low-word carry or borrow, load ECX without altering the flag,
+then execute ADC or SBB on EDX. The model refuses a missing carry.
+The proof uses `I64.decompose_add`, `decompose_sub` and their bitwise
+counterparts, covering all 64-bit operands. The carry-producing operations
+run before the stack adjustment that invalidates the flag. Nested long
+expressions and mixed-width casts use the same `lower_correct` proof.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print`
+- `lake build LCC.X86_32.LowerProof LCC.X86.ScalarMain LCC` (1,905 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (22 guards including
+  missing and clobbered carry rejection, ten standard axiom reports,
+  six assembled targets and fifteen C functions × 2,048 vectors on each
+  of IA32, SysV and Win64 Linux harnesses). Include wraparound of the low
+  word with and without overflow or underflow of the high word.
+
+Long multiplication, shifts and division are still excluded. No new
+failure. Next, establish the relation between Win64 entry register
+values, shadow-space stores and the post-homing argument layout.
+
+## 2026-12-14 — Win64 register homing and return
+
+`LCC.X86.Win64Entry` executes the two actual Asm store opcodes from the
+Win64 prologue. It decodes RSP-relative byte displacements and checks
+alignment and bounds. `registers_incoming` proves the ABI register premise
+is realizable for every scalar argument list, including arbitrary narrow
+upper halves. `home_correct` starts with the 32-byte home area untouched
+and the fifth and later arguments on the stack. It proves exactly the
+post-homing invariant required by `body_correct`.
+
+`run_correct` composes this with the original Cminor return sequence, body,
+result transfer and return-address pop. It preserves unused slots, extra
+arguments and the caller tail. `checked_win64_refinement` now also states
+the return PC, restored stack tail and integer result of the model for any
+incoming registers on main. The model uses abstract scratch registers for
+the body and a result function for the epilogue. No physical processor
+refinement, Windows unwind metadata or printer semantics is claimed.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86.Win64Entry LCC.X86.ScalarMain LCC` (1,906 jobs)
+- `lake env lean tests/X86ScalarMain.lean` (eight guards and seven standard
+  axiom reports)
+- `LEAN_JOB=../lean-job bash tests/x86-win64.sh` (15 guards including
+  nonempty stack tails, a NaN payload, short home area and bad addresses,
+  seven standard axiom reports, Clang Cygwin COFF and five Linux
+  `ms_abi` functions × 4,096 input vectors).
+
+No new failure. Next, support split long multiplication with the existing
+x86 product decomposition.

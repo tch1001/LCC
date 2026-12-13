@@ -26,6 +26,26 @@ def select : Cminor.BinaryOperation → Option Arithmetic
   | .Odivf => some .divsd
   | _ => none
 
+/-- Source type, result type and instruction sequence. Narrowing a split
+    long to int simply forgets EDX. Floating-to-integer casts are partial
+    in Cminor and stay outside this total scalar evaluator. -/
+def convert : Cminor.UnaryOperation → Option (Typ × Typ × Code)
+  | .Ocast8unsigned => some (.Tint, .Tint, [.movzbl])
+  | .Ocast8signed => some (.Tint, .Tint, [.movsbl])
+  | .Ocast16unsigned => some (.Tint, .Tint, [.movzwl])
+  | .Ocast16signed => some (.Tint, .Tint, [.movswl])
+  | .Onegint => some (.Tint, .Tint, [.negA])
+  | .Onotint => some (.Tint, .Tint, [.notA])
+  | .Onotl => some (.Tlong, .Tlong, [.notA, .notD])
+  | .Ointoflong => some (.Tlong, .Tint, [])
+  | .Olongofint => some (.Tint, .Tlong, [.cltd])
+  | .Olongofintu => some (.Tint, .Tlong, [.constD I32.zero])
+  | .Osingleoffloat => some (.Tfloat, .Tsingle, [.cvtsd2ss])
+  | .Ofloatofsingle => some (.Tsingle, .Tfloat, [.cvtss2sd])
+  | .Ofloatofint => some (.Tint, .Tfloat, [.cvtsi2sd])
+  | .Osingleofint => some (.Tint, .Tsingle, [.cvtsi2ss])
+  | _ => none
+
 def constant : Cminor.Constant → Option Scalar
   | .Ointconst x => some (.int x)
   | .Olongconst x => some (.long x)
@@ -57,6 +77,7 @@ def argument (x : Ident) : List Ident → List Typ → Nat → Option (Typ × Co
   | _, _, _ => none
 
 def spill : Typ → Code
+  | .Tlong => [.sub8, .storeA, .storeD]
   | .Tsingle => [.sub8, .storeS]
   | .Tfloat => [.sub8, .storeF]
   | _ => [.sub8, .storeA]
@@ -65,6 +86,21 @@ def reload : Typ → Code
   | .Tsingle => [.reloadS, .add8]
   | .Tfloat => [.reloadF, .add8]
   | _ => [.loadC, .add8]
+
+/-- Execute the low word first. The MOV between ADD/SUB and ADC/SBB
+    preserves carry. Releasing the temporary pair with ADD must wait. -/
+def splitOp (low : Arithmetic) (high : Insn) : Code :=
+  [.loadC, .arith low, .loadHighC, high, .add8]
+
+def binary : Cminor.BinaryOperation → Option (Typ × Code)
+  | .Oaddl => some (.Tlong, splitOp .addl .adcD)
+  | .Osubl => some (.Tlong, splitOp .subl .sbbD)
+  | .Oandl => some (.Tlong, splitOp .andl .andD)
+  | .Oorl => some (.Tlong, splitOp .orl .orD)
+  | .Oxorl => some (.Tlong, splitOp .xorl .xorD)
+  | op => do
+    let i ← select op
+    return (i.typ, reload i.typ ++ [.arith i])
 
 def finish : Typ → Code
   | .Tsingle => [.sub8, .storeS, .flds, .add8]
@@ -79,12 +115,16 @@ def lower (ids : List Ident) (ts : List Typ) : Nat → Cminor.Expr → Option (T
   | _, .Econst c => do
     let x ← constant c
     return (x.typ, literal x)
+  | n, .Eunop op a => do
+    let (src, dst, insns) ← convert op
+    let (ta, ca) ← lower ids ts n a
+    if ta = src then return (dst, ca ++ insns) else none
   | n, .Ebinop op a b => do
-    let i ← select op
+    let (ty, insns) ← binary op
     let (tb, cb) ← lower ids ts n b
     let (ta, ca) ← lower ids ts (n + 2) a
-    if ta = i.typ ∧ tb = i.typ then
-      return (i.typ, cb ++ (spill i.typ ++ (ca ++ (reload i.typ ++ [.arith i]))))
+    if ta = ty ∧ tb = ty then
+      return (ty, cb ++ (spill ty ++ (ca ++ insns)))
     else none
   | _, _ => none
 
