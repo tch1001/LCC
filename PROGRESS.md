@@ -2591,3 +2591,11 @@ the lowered program. Target.CminorgenBackend proves the deployed simulation
 from Csharpminor through Asm. Root and TargetCminorgen passed. Next move
 target-specific pointer casts and arithmetic up to the Clight boundary.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · External signatures
+
+An audit before Clight lowering caught the old 64-bit EF_malloc signature
+in function-pointer lookup. Target.Signature now drives calls, tail calls
+and main signature checks. The all-target indirect-allocation regression
+and root passed. Next supply typed C layout queries for Clight.
+See [the target receipt](docs/progress/PostParity-targets.md).

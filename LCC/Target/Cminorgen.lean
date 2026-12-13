@@ -181,4 +181,14 @@ theorem execute_sound {t : Target} {p : Csharpminor.program} {input : Cminor.Vol
   obtain ⟨q,hq,he⟩ := Res.bind_inversion h
   exact ⟨q,hq,Cminor.executeStandard_sound other (Res.ok.inj he)⟩
 
+theorem sig_preserved {t : Target} {fd : Csharpminor.fundef} {tf : LCC.Cminor.fundef}
+    (h : translFundef t fd = .ok tf) : t.cminorSig tf = t.csharpminorSig fd := by
+  cases fd with
+  | External ef => cases h; rfl
+  | Internal f =>
+    simp only [translFundef, transf_partial_fundef] at h
+    obtain ⟨g, hg, he⟩ := Res.bind_inversion h
+    cases he
+    exact (translFunction_layout hg).2.1
+
 end LCC.Target.Cminorgen

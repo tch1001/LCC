@@ -26,6 +26,7 @@ import LCC.Target.Split
 import LCC.Target.Memory
 import LCC.Target.Operators
 import LCC.Target.Cminor
+import LCC.Target.Signature
 import LCC.Target.CminorRun
 import LCC.Target.CminorStep
 import LCC.Target.Globalenvs

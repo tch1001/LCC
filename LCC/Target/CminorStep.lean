@@ -29,9 +29,9 @@ theorem popFrame_iff (m : Mem) (sp : Val) (sz : Int) (m' : Mem) :
   · rintro ⟨hd, hm⟩; exact ⟨_, ⟨rfl, hd⟩, hm⟩
   · rintro ⟨_, ⟨rfl, hd⟩, hm⟩; exact ⟨hd, hm⟩
 
-theorem lookupCall_iff (ge : genv) (sg : Signature) (vf : Val) (fd : fundef) :
-    lookupCall ge sg vf = some fd ↔
-    Genv.find_funct ge vf = some fd ∧ funsig fd = sg := by
+theorem lookupCall_target_iff (t : Target) (ge : genv) (sg : Signature) (vf : Val) (fd : fundef) :
+    lookupCall t ge sg vf = some fd ↔
+    Genv.find_funct ge vf = some fd ∧ t.cminorSig fd = sg := by
   simp only [lookupCall, Option.bind_eq_some_iff]
   constructor
   · rintro ⟨fd', hf, h⟩
@@ -39,6 +39,11 @@ theorem lookupCall_iff (ge : genv) (sg : Signature) (vf : Val) (fd : fundef) :
     exact ⟨hf, by assumption⟩
   · rintro ⟨hf, hs⟩
     exact ⟨fd, hf, if_pos hs⟩
+
+theorem lookupCall_iff (ge : genv) (sg : Signature) (vf : Val) (fd : fundef) :
+    lookupCall built ge sg vf = some fd ↔
+    Genv.find_funct ge vf = some fd ∧ funsig fd = sg := by
+  rw [lookupCall_target_iff, cminorSig_built]
 
 private theorem completes_none (r : Effects) (tr : Trace) (s : State) :
     ¬ Completes r none tr s := by

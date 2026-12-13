@@ -427,3 +427,20 @@ exact maxima and one-byte overflows. The test passes an address through a
 stack slot, writes and indirectly reloads 42 in all configurations, and
 only permits compilation on the deployed target. Next address pointer
 casts and arithmetic at the Clight boundary.
+
+## 2026-12-14 · External signatures and normalization
+
+An indirect Scall to EF_malloc still used Cminor.funsig, whose size
+argument was fixed to Xlong. This has been corrected for both ordinary and
+tail calls, as well as program entry. LCC.Target.Signature adds efSig,
+cminorSig and csharpminorSig plus the per-target result and parameter
+normalization rules. lookupCall_target_iff characterizes exact signature
+checking and Cminorgen.sig_preserved proves agreement on successful
+Csharpminor lowering. The deployed equivalences still hold.
+
+Explicit builds of LCC.Target.Signature, CminorRun, CminorStep,
+CminorProgram, Cminorgen and LCC (1,916 jobs) passed. Five axiom checks in
+tests/TargetSignature.lean use only standard axioms. Regressions exercise
+an indirect call to malloc, store and release on all targets and reject the
+opposite width and Xptr signatures. Next add typed C layout queries for
+Clight lowering.
