@@ -33,6 +33,11 @@ compiler and preservation theorem. Run `lcc --list-targets` or
 `-target` must name a CompCert target matching the selected configuration.
 Use `-conf FILE` for custom configuration filenames.
 
+`LCC.Target.Cminor.execute` runs a Cminor program for any of these targets
+with a step budget, stopping at pending external actions. A successful run
+proves termination in the corresponding Cminor semantics. On x86-64 Linux,
+`semantics_built` proves equality with the existing whole-program semantics.
+
 The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
 ARM Mach programs into pre-expansion assembly and executes internal code with
 32-bit pointers, ARM or Thumb2 instructions, either endianness and both EABI

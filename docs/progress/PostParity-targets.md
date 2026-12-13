@@ -205,3 +205,70 @@ passed. The five inspected proofs use at most the three standard axioms.
 Regressions exercise pointer add/subtract, stack/global addresses, variable
 lookup, weak validity, memory reads, out-of-range constants and floating NaN
 selection. Next connect expression-list evaluation and Cminor transitions.
+
+## 2026-12-14 · Cminor transitions
+
+LCC.Target.CminorRun operates over ordinary Cminor states. It validates
+offsets when converting from the common representation, checks internal
+arguments at the selected width, and returns an explicit request for both
+builtin and external function actions. The continuation only advances with
+an external result value and memory. In LCC.Target.CminorStep, prepare_iff
+proves equivalence between completed requests on the built target and the
+existing Cminor.Step relation on arbitrary states, traces and successors.
+The theorem is polymorphic in ExternalCalls. runSilent_sound proves that
+every successful run at this target gives a finite Step execution with empty
+trace ending in the recorded return state. A run may stop without a result
+on fuel exhaustion, a pending external call or a stuck state.
+
+Explicit builds of LCC.Target.CminorRun, LCC.Target.CminorStep and LCC
+(1,902 jobs) passed. lake env lean tests/TargetCminorStep.lean passed across
+all 39 targets for calls, stack reads/writes, goto, external actions, width
+checks and fuel. Five inspected proofs use only standard Lean axioms. No
+claim of source compilation or independently verified foreign external
+semantics follows. Next implement target-aware global initialization and
+connect an executable program entry point to Cminor.InitialState.
+
+## 2026-12-14 · Global initialization and Cminor programs
+
+LCC.Target.Globalenvs specializes initialization for arbitrary Program F V,
+with a checked shared offset representation and target-specific stores.
+initWrite_zero justifies sharing the byte-by-byte zero fill. storeInit_addr
+proves that successful address writes read back as the resolved symbol and
+the original offset. initMem_genv_next and freshness corollaries hold across
+targets. initMem_built proves equality with Genv.init_mem, including failures.
+
+LCC.Target.CminorProgram provides initial, step and withEffects, allowing
+the external relation to depend on the global environment. semantics_built
+proves equality to LCC.Cminor.semantics for any ExternalCalls instance.
+execute_sound gives ProgramBehaves with empty trace and the recorded return
+code whenever execute succeeds, independent of which external effects are
+chosen. execute_built instantiates the original Cminor semantics. Success
+still excludes pending external actions. Other targets need their own
+external semantics and a verified compiler to the corresponding assembly.
+
+Explicit builds of LCC.Target.Globalenvs, LCC.Target.CminorProgram and LCC
+(1,904 jobs) passed. lake env lean tests/TargetCminorProgram.lean passed
+eight axiom checks (only the three standard axioms) and all-target
+regressions including forward symbol references, mixed pointer/word
+initializers, target byte order, readonly globals, malformed offsets and
+invalid main. Next implement checked external memory operations and prove
+their specialization at the built target.
+
+## 2026-12-14 · External memory operations
+
+LCC.Target.ExternalMemory.malloc accepts only target-sized integer arguments,
+records that size in the pointer-width header and returns a zero-offset
+pointer. malloc_exists, malloc_spec and malloc_release establish successful
+allocation, exact stored size, permission coverage, and immediate release
+with no permissions remaining. All results concern the CompCert abstract
+allocator. copy implements size, alignment, disjointness and offset checks.
+copy_contents relates destination bytes to the original source bytes.
+
+malloc_built, release_built and copy_built give equivalences with the
+existing ExtcallMallocSem, ExtcallFreeSem and ExtcallMemcpySem rules on
+their corresponding argument lists, results and E0. The external dispatcher
+and whole-program handler remain the next step. Explicit builds of
+LCC.Target.ExternalMemory and LCC (1,905 jobs) passed. The seven axiom checks
+in tests/TargetExternalMemory.lean use only the three standard axioms.
+All 39 configurations passed header, overlap, alignment, null release,
+invalid argument, zero allocation, successful copy and double-free tests.

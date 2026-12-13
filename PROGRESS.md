@@ -3533,3 +3533,31 @@ the negative corpus passed. Extended ELF and cross-target checks continue.
 General source and binary correctness remain open. Next complete those
 checks and merge the next lane checkpoints. See
 [the integration notes](docs/progress/PostParity-integration.md).
+
+## 2026-12-14 · Post-parity targets · Cminor transitions
+
+Target.Cminor.prepare executes the silent Cminor rules and exposes pending
+external actions. prepare_iff proves equivalence with all 23 deployed Step
+rules, with the same trace and successor. runSilent_sound proves a
+successful fuel-bounded run reaches the recorded return value and memory.
+Root and TargetCminorStep regressions passed. Next connect target-aware
+global initialization. See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor programs
+
+Target.Globalenvs initializes all AST programs with target pointer sizes,
+byte order and alignment. Target.CminorProgram adds checked program entry,
+whole-program semantics and a fuel-bounded interpreter. semantics_built
+proves equality with LCC.Cminor.semantics and execute_sound gives a
+termination witness across targets. Root and TargetCminorProgram regressions
+passed. Next provide checked external memory operations.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · External memory operations
+
+Target.ExternalMemory implements malloc, free and memcpy with target-width
+headers and arguments. Proofs cover successful allocation, immediate
+deallocation, permission loss and byte-copy agreement across targets, plus
+the deployed external-call rules. Root and TargetExternalMemory passed.
+Next connect a checked external-call dispatcher to program execution.
+See [the target receipt](docs/progress/PostParity-targets.md).
