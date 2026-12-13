@@ -2628,3 +2628,10 @@ literal range and semantic agreement under compatible bindings have only
 the three standard axioms. This is an opt-in signed-int expression fragment.
 Next, extend the proof to statements and main. Details in
 [the lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 · ARM32 calling conventions and frames
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records result and argument
+typing and placement, tail-call and frame bounds proofs, and the tests. Builds
+and tests pass. Numerical frame bounds still need a memory model. Next port
+Mach-to-Asm including both immediate encodings.
