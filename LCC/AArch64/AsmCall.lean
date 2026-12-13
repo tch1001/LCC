@@ -70,6 +70,26 @@ theorem call_site {syms : Symbols} {p : Mach.program} {tp : Asm.Program}
   exact ⟨ra, fun _ => ⟨fun h => return_address_unique trans tail h hra,
     fun h => h.symm ▸ hra⟩, here, fun _ h => ⟨fb, tf, pre, lookup, bound, shape, h⟩⟩
 
+private theorem indirect_target {ge : Mach.genv} {r : Mreg} {ir : Ireg}
+    {ms : Mach.regset} {rs : Regset} {fb : Block}
+    (hr : ireg_of r = .ok ir) (agree : Agree ms rs)
+    (find : Mach.find_function_ptr ge (.inl r) ms = some fb) :
+    rs (.IR ir) = .Vptr fb POfs.zero := by
+  have le := agree r
+  rw [ireg_of_eq hr] at le
+  simp only [Mach.find_function_ptr] at find
+  cases hx : ms r <;> rw [hx] at find le <;> try contradiction
+  dsimp only at find
+  split at find
+  next he =>
+    cases find
+    have ho := I64.same_if_eq _ _ he
+    subst_vars
+    have read := (show ∀ {v : Val} {b : Block}, Val.lessdef (.Vptr b POfs.zero) v →
+        v = .Vptr b POfs.zero from fun {_ _} hv => by cases hv; rfl) le
+    exact read
+  next => contradiction
+
 theorem transl_call_inv {syms : Symbols} {f : Mach.Function} {before : Bool}
     {sg : Signature} {ros : Sum Mreg Ident} {k ac : Code}
     (h : transl_instr syms f (.Mcall sg ros) before k = .ok ac) :
@@ -99,21 +119,39 @@ theorem transl_call_inv {syms : Symbols} {f : Mach.Function} {before : Bool}
     cases h
     refine ⟨_, rfl, by simp, ?_⟩
     intro ge tge rel ms rs fb sym agree find tf m
-    have le := agree r
-    rw [ireg_of_eq hr] at le
-    simp only [Mach.find_function_ptr] at find
-    cases hx : ms r <;> rw [hx] at find le <;> try contradiction
-    dsimp only at find
-    split at find
-    next he =>
-      cases find
-      have ho := I64.same_if_eq _ _ he
-      subst_vars
-      have read := (show ∀ {v : Val} {b : Block}, Val.lessdef (.Vptr b POfs.zero) v →
-          v = .Vptr b POfs.zero from fun {_ _} hv => by cases hv; rfl) le
-      rw [← read]
+    rw [← indirect_target hr agree find]
+    rfl
+
+theorem transl_tailcall_inv {syms : Symbols} {f : Mach.Function} {before : Bool}
+    {sg : Signature} {ros : Sum Mreg Ident} {k ac : Code}
+    (h : transl_instr syms f (.Mtailcall sg ros) before k = .ok ac) :
+    ∃ i, ac = make_epilogue f (i :: k) ∧ (∀ l, i ≠ .Plabel l) ∧
+      ∀ (ge : Mach.genv) (tge : Asm.Genv) (rel : Relocation)
+        (ms : Mach.regset) (rs : Regset) (fb : Block),
+        (∀ id, LCC.Genv.find_symbol tge id = LCC.Genv.find_symbol ge id) →
+        Agree ms rs → Mach.find_function_ptr ge ros ms = some fb →
+        ∀ tf m, exec_instr rel tge tf i rs m =
+          .Next (Asm.set rs .PC (.Vptr fb POfs.zero)) m := by
+  cases ros with
+  | inr id =>
+    change Res.ok (make_epilogue f (.Pbs id sg :: k)) = .ok ac at h
+    cases h
+    refine ⟨_, rfl, by simp, ?_⟩
+    intro ge tge rel ms rs fb sym agree find tf m
+    change LCC.Genv.find_symbol ge id = some fb at find
+    have addr : LCC.Genv.symbol_address tge id 0 = .Vptr fb POfs.zero := by
+      rw [LCC.Genv.symbol_address, sym, find]
       rfl
-    next => contradiction
+    rw [← addr]
+    rfl
+  | inl r =>
+    change Res.bind (ireg_of r) (fun a => .ok (make_epilogue f (.Pbr a sg :: k))) = .ok ac at h
+    cases hr : ireg_of r <;> simp only [hr, Res.bind] at h <;> try contradiction
+    cases h
+    refine ⟨_, rfl, by simp, ?_⟩
+    intro ge tge rel ms rs fb sym agree find tf m
+    rw [← indirect_target hr agree find]
+    rfl
 
 theorem enter_extends [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
     {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset} {stack : List Mach.Stackframe}

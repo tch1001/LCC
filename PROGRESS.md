@@ -2554,3 +2554,11 @@ link register identifies the translated caller continuation. Explicit
 modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next extend
 the proof to tail calls and nonterminal returns.
+
+## 2026-12-14 — post-parity AArch64 tail calls
+
+Both simulations cover direct and indirect Mtailcall. Checked arbitrary
+code suffixes after Mreturn and Mtailcall and branches skipping these
+epilogues, including a large offset. Explicit modules, root and
+tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next prove Mbuiltin and Mgetparam.

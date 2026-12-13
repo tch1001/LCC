@@ -189,13 +189,15 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
   | @run stack fb f ms rs m tm b ofs c before ac valid fn body good tr loc sp pc agree ext =>
     left
     cases good with
-    | ret =>
+    | nil => cases step
+    | returning _ =>
+      obtain ⟨k, _, hi⟩ := transl_cons_inv tr
       cases step with
       | exec_Mreturn _ _ _ _ _ _ _ f' m' hfun loadSP loadRA free =>
         have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
         subst f'
-        change Res.ok (make_epilogue f [.Pret .X30]) = .ok _ at tr
-        cases tr
+        change Res.ok (make_epilogue f (.Pret .X30 :: k)) = .ok _ at hi
+        cases hi
         obtain ⟨tm', free', ext'⟩ := Mem.free_parallel_extends ext free
         obtain ⟨defSP, defRA⟩ := valid.defined
         obtain ⟨t, leave, pc, tsp, preserved⟩ := epilogue_steps abi rel loc sp
@@ -296,6 +298,26 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
           branch_step abi rel (temp := Asm.set rs (.IR .X16) .Vundef) (m := tm) trprog fn body hfind loc pc rfl rfl
             (agree.scratch.undef destroyed_by_jumptable) (table_instr hr arg nth agree rel _ tm)
         exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext⟩
+    | tailcall enabled _ =>
+      obtain ⟨k, _, hi⟩ := transl_cons_inv tr
+      obtain ⟨i, rfl, _, instr⟩ := transl_tailcall_inv hi
+      cases step with
+      | exec_Mtailcall _ _ _ _ _ _ _ _ _ f' callee m' find hfun loadSP loadRA free =>
+        have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
+        subst f'
+        obtain ⟨tm', free', ext'⟩ := Mem.free_parallel_extends ext free
+        obtain ⟨defSP, defRA⟩ := valid.defined
+        obtain ⟨t, leave, next, lr, tsp, kept⟩ := restore_steps abi rel loc sp
+          (load_defined_extends ext loadSP defSP) (load_defined_extends ext loadRA defRA) free'
+        have agree' : Agree ms t := fun r => by rw [kept]; exact agree r
+        have jump : Step abi rel (LCC.Genv.globalenv tp) (.State t tm') E0
+            (.State (Asm.set t .PC (.Vptr callee POfs.zero)) tm') :=
+          next.step abi (fun tf => instr _ _ rel ms t callee (symbols_preserved trprog)
+            agree' find tf tm')
+        refine ⟨_, plus_star_trans _ leave (star_one _ jump) rfl,
+          .entry valid (coverage enabled callee) rfl tsp lr ?_ ext'⟩
+        intro r
+        simpa [Asm.set, (preg_not_reserved r).2.2.2.2] using agree' r
     | @call sg ros c enabled tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       obtain ⟨i, rfl, _, instr⟩ := transl_call_inv hi

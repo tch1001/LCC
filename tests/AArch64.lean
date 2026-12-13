@@ -494,3 +494,37 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (x : Int32)
 #print axioms calls_backward
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def tailProgram (x : Int32) (indirect : Bool) : Mach.program :=
+  let code := [.Mgoto .xH, .Mreturn, .Mlabel .xH] ++
+    (if indirect then [.Mop (.Oaddrsymbol (.xO .xH) 0) [] .R1,
+      .Mtailcall signature_main (.inl .R1)] else [.Mtailcall signature_main (.inr (.xO .xH))])
+  let caller : Mach.Function := ⟨signature_main, code, 32784, 0, 32768⟩
+  let callee := int_main [.Mop (.Ointconst x) [] .R0, .Mreturn] 16
+  ⟨[(.xH, .Gfun (.Internal caller)), (.xO .xH, .Gfun (.Internal callee))], [.xH], .xH⟩
+
+#guard runProgram (tailProgram 0xbeef false) == some 0xbeef
+#guard runProgram (tailProgram 0xcafe true) == some 0xcafe
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (x : Int32)
+    (indirect : Bool) {tp : Asm.Program}
+    (h : transf_program symbols (tailProgram x indirect) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (tailProgram x indirect))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [tailProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · cases indirect
+    · exact .jump (.returning (.label (.tailcall rfl .nil)))
+    · exact .jump (.returning (.label (.op (.reg (.symbol _ _)) (.tailcall rfl .nil))))
+  · exact .op (.int x) .ret
+
+#print axioms restore_steps
+#print axioms transl_tailcall_inv
+
+end LCC.AArch64

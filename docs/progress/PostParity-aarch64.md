@@ -308,3 +308,20 @@ Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
 Next handle tail calls and nonterminal returns. Mgetparam, builtins,
 most operations and conditions, earlier passes, expansion, printing and
 driver support remain open.
+
+## 2026-12-14 — Tail calls and arbitrary return positions
+
+restore_steps factors frame restoration from the final return transfer,
+covering direct and materialized return slot addresses. The tail-call
+simulation uses this proof before Pbr or Pbs and retains the existing
+caller stack and return address. SupportedCode now handles empty suffixes,
+early returns and tail calls with trailing instructions. Resolved.epilogue
+proves preservation of label lookup through these sequences.
+
+Explicit AsmFrames, AsmCall, AsmLabels, AsmSimulation, LCC.AArch64 and LCC
+builds passed (1928 jobs). tests/AArch64.lean passed for symbolic and
+executed direct and indirect tail calls with an earlier skipped return
+and 32768-byte return address offset. Printed axioms were propext,
+Classical.choice and Quot.sound. Existing simulation assumptions remain.
+Next handle Mbuiltin and Mgetparam. General operations, conditions,
+earlier passes, expansion, printing and driver support remain open.

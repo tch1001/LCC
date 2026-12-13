@@ -46,7 +46,8 @@ theorem ZeroTest.ireg {z : ZeroTest} {a : Mreg} {lbl : Label} {k c : Code}
 
 /-- This predicate only inspects instruction syntax. -/
 inductive SupportedCode (calls : Bool) : Mach.code → Prop where
-  | ret : SupportedCode calls [.Mreturn]
+  | nil : SupportedCode calls []
+  | returning {c} (tail : SupportedCode calls c) : SupportedCode calls (.Mreturn :: c)
   | op {op args dst c} (ok : IntegerOp op args) (tail : SupportedCode calls c) :
       SupportedCode calls (.Mop op args dst :: c)
   | get {ofs ty dst c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgetstack ofs ty dst :: c)
@@ -61,8 +62,12 @@ inductive SupportedCode (calls : Bool) : Mach.code → Prop where
       SupportedCode calls (.Mcond z.cond [a] lbl :: c)
   | table {a tbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mjumptable a tbl :: c)
 
+  | tailcall {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mtailcall sg ros :: c)
   | call {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
       SupportedCode calls (.Mcall sg ros :: c)
+
+theorem SupportedCode.ret {calls : Bool} : SupportedCode calls [.Mreturn] := .returning .nil
 
 abbrev IntegerCode := SupportedCode false
 
@@ -177,6 +182,13 @@ theorem Resolved.access {syms : Symbols} {f : Mach.Function} {lbl : Label}
       (ins (.ADreg .XSP .X16) :: ac) (fun _ => .Vundef)
     exact ⟨good, p, k, tr, (target.skip (a.no_label _ _)).moves run⟩
 
+theorem Resolved.epilogue {syms : Symbols} {f : Mach.Function} {lbl : Label}
+    {ac : Code} {c : Mach.code} (h : Resolved calls syms f lbl ac c) :
+    Resolved calls syms f lbl (make_epilogue f ac) c := by
+  have a : Access true (.IR .X30) .Mint64 (Instruction.Pldrx .X30) :=
+    ⟨by simp, by intros; rfl⟩
+  exact (h.skip (i := .Pfreeframe f.fn_stacksize f.fn_link_ofs) (by simp)).access a 8 _
+
 theorem AddressPlan.labels {rel : Relocation} {ge : Asm.Genv}
     {ins : Asm.Addressing → Instruction} {k ac : Code} {v : Val} {rs : Regset}
     {lbl : Label} {target : Code} (plan : AddressPlan rel ge ins k v ac rs)
@@ -204,7 +216,16 @@ theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     (tr : transl_code syms f c p = .ok ac) (find : Mach.find_label lbl c = some c') :
     Resolved calls syms f lbl ac c' := by
   induction body generalizing ac p with
-  | ret => contradiction
+  | nil => contradiction
+  | returning _ ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change Res.ok (make_epilogue f (.Pret .X30 :: k)) = .ok ac at hi
+    cases hi
+    exact ((ih hk find).skip (i := .Pret .X30) (by simp)).epilogue
+  | tailcall _ _ ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    obtain ⟨i, rfl, plain, _⟩ := transl_tailcall_inv hi
+    exact ((ih hk find).skip (plain _)).epilogue
   | op ok _ ih =>
     obtain ⟨t, ht, hop⟩ := transl_op_inv tr
     obtain ⟨good, p', k, hk, target⟩ := ih ht find
