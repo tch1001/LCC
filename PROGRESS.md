@@ -2635,3 +2635,10 @@ Next, extend the proof to statements and main. Details in
 typing and placement, tail-call and frame bounds proofs, and the tests. Builds
 and tests pass. Numerical frame bounds still need a memory model. Next port
 Mach-to-Asm including both immediate encodings.
+
+## 2026-12-14 • Post-parity preprocessing, macros
+
+`expand_sound` proves the restricted macro expander correct and
+`Expands.normal` proves the absence of unexpanded macro names. Regressions
+and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
+list omissions. Next parse and execute directives.
