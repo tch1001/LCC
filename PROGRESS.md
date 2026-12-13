@@ -2475,3 +2475,11 @@ linked the outputs. Unicorn matched 8,160 calls against Clang and checked
 preserved registers. The source adapter and printer remain unverified.
 Next prove the link between accepted definitions and the Cminor result
 theorem. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Cminor calls and entry points
+
+The value proof now takes Cminor.EvalFuncall directly. The new entry
+compiler preserves every terminating Cminor big-step result for an accepted
+leaf main, from arbitrary initial register states. This is a source-to-block
+result, independent of assembly encoding. Next extend floating-point
+coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).

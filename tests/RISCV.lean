@@ -69,4 +69,19 @@ private def wideLeaf : Cminor.Function :=
 #guard IntegerC.parseType .rv32 [.SpecType .Tlong, .SpecType .Tlong] == none
 
 #print axioms rv32_no_long
+
+private def entryFunction : Cminor.Function :=
+  ⟨signature_main, [], [], 0, .Sseq .Sskip (.Sreturn (some (.Econst (.Ointconst 42))))⟩
+private def testProgram : Cminor.program :=
+  ⟨[(.xH, .Gfun (.Internal entryFunction))], [.xH], .xH⟩
+#guard (compileEntry .rv32 testProgram).map
+    (fun c => run c (fun _ => .undef) (.arg 0)) == some (.word 42)
+#guard (compileEntry .rv64 testProgram).map
+    (fun c => run c (fun _ => .long 99) (.arg 0)) == some (.word 42)
+#guard compileEntry .rv32 { testProgram with prog_main := .xO .xH } == none
+
+#print axioms compileLeaf_call
+#print axioms emitLeaf_call
+#print axioms compileEntry_terminates
+
 end LCC.RISCV

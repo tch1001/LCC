@@ -108,3 +108,26 @@ The reference CompCert checkout is configured for x86-64. No RISC-V ccomp
 parity claim follows. The bundled Clang failure and a namespace ambiguity
 in the tests were resolved. Next strengthen the proof boundary for
 accepted definitions and inspect target-specific floating-point support.
+
+## 2026-12-14 · Terminating Cminor calls and entry points
+
+CallProof.lean removes the separate expression-evaluation premise when a
+terminating call is available. compileLeaf_call shows that Cminor.EvalFuncall
+for a compiled leaf produces an empty trace, the value returned in a0, and
+preservation of a1 through a7 for ABI-related incoming arguments.
+emitLeaf_call recovers the corresponding instruction list for a successful
+printer invocation. It does not give text semantics.
+
+compileEntry looks up the main function and insists on signature_main.
+compileEntry_terminates proves that, for every terminating Cminor big-step
+program accepted by that function, execution of the entry block from
+arbitrary register contents returns the source integer and the source
+trace is empty. Source memory and environments are those of the existing
+Cminor theorem. The compiler accepts no instructions that consume pointer
+or memory values. No target memory model or general simulation follows.
+
+The explicit LCC.RISCV.CallProof, LCC.RISCV and LCC builds (1,904 jobs)
+passed. tests/RISCV.lean passed including both entry widths, lookup rejection
+and the three new proofs at propext, Classical.choice and Quot.sound.
+No failing command remains. Next use the shared Target.Float policies and
+cover RISC-V hard-float arithmetic without importing the x86 NaN convention.
