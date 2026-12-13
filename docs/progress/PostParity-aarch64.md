@@ -281,3 +281,30 @@ and addend and execution of signed/large immediates. New printed axioms
 are propext, Classical.choice and Quot.sound. Next cover calls and return
 addresses. Many operations, earlier passes, expansion and printing are
 still open. The driver remains closed.
+
+## 2026-12-14 — Calls and returns
+
+AsmCall defines the return-address relation by translation of a
+continuation with the parent cache reset. call_site proves existence,
+uniqueness and agreement with the hardware return PC for each reached
+translated call. StackMatch tracks these continuations across arbitrary
+call depth. The resumed source return step stutters with a strictly
+decreasing measure. external_step proves the trace-preserving external
+call case including register and stack arguments, results, clobbers and
+memory extension, under the existing ExternalCalls class.
+
+calls_forward and calls_backward assume successful transf_program and
+SupportedCode true for every internal function (eligible_defs suffices).
+They use Mach semantics with the translated return-address relation and
+Asm semantics with any Relocation satisfying its address law. Both ABI
+choices are covered. Existing call-free results still accept arbitrary
+Mach return-address relations and need syntax only for main.
+
+Explicit AsmCall, AsmLabels, AsmBranches, AsmSimulation, LCC.AArch64 and
+LCC builds passed (1928 jobs). tests/AArch64.lean passed, including a
+symbolic two-function backward simulation and execution with direct and
+indirect calls, real program globals, frame allocation and restoration.
+Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
+Next handle tail calls and nonterminal returns. Mgetparam, builtins,
+most operations and conditions, earlier passes, expansion, printing and
+driver support remain open.

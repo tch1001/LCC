@@ -77,33 +77,25 @@ theorem ZeroTest.execute {z : ZeroTest} {x : Val} {r : Ireg} {rs : Regset}
 
 /-- A branch must use the current function's code. Match its block with
     the source function and use the first matching label in that function. -/
-theorem branch_step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+theorem branch_step [ExternalCalls] {calls : Bool} (abi : Archi.AbiKind) (rel : Relocation)
     {syms : Symbols} {p : Mach.program} {tp : Asm.Program} {fb : Block} {f : Mach.Function}
     {i : Instruction} {k : Code} {rs temp : Regset} {ms : Mach.regset}
     {lbl : Label} {c : Mach.code} {m : Mem}
     (tr : match_prog syms p tp)
     (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f))
-    (body : IntegerCode f.fn_code) (find : Mach.find_label lbl f.fn_code = some c)
+    (body : SupportedCode calls f.fn_code) (find : Mach.find_label lbl f.fn_code = some c)
     (loc : Located (LCC.Genv.globalenv tp) rs (i :: k)) (pc : InBlock rs fb)
     (tpc : temp .PC = rs .PC) (tsp : temp .SP = rs .SP) (agree : Agree ms temp)
     (fire : ∀ tf, exec_instr rel (LCC.Genv.globalenv tp) tf i rs m = goto_label tf lbl temp m) :
     ∃ t, Step abi rel (LCC.Genv.globalenv tp) (.State rs m) E0 (.State t m) ∧
-      t .SP = rs .SP ∧ InBlock t fb ∧ Agree ms t ∧ IntegerCode c ∧
+      t .SP = rs .SP ∧ InBlock t fb ∧ Agree ms t ∧ SupportedCode calls c ∧
       ∃ before ac, transl_code syms f c before = .ok ac ∧
         Located (LCC.Genv.globalenv tp) t ac := by
   obtain ⟨b, tf, pre, lookup, bound, shape, here⟩ := loc
   obtain ⟨ofs, hpc⟩ := pc
   have hb : b = fb := (Val.Vptr.inj (here.symm.trans hpc)).1
   subst b
-  obtain ⟨tf', lookup', ht⟩ := functions_translated tr fn
-  rw [lookup] at lookup'
-  cases lookup'
-  have ht' : transf_function syms f = .ok tf := by
-    unfold transf_fundef transf_partial_fundef at ht
-    cases h : transf_function syms f <;> simp only [h, Res.bind_def, Res.bind, Res.pure_def] at ht
-    · cases ht
-      rfl
-    · contradiction
+  have ht' := function_translation tr fn lookup
   obtain ⟨good, before, ac, tac, post, full, label⟩ := resolve_function body ht' find
   let t := Asm.set temp .PC (.Vptr fb (POfs.repr (list_length_z post)))
   have run : exec_instr rel (LCC.Genv.globalenv tp) tf i rs m = .Next t m := by

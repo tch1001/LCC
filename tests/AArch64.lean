@@ -438,3 +438,59 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms RegisterOp.plan
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm Smallstep
+
+private def runGlobal (ge : Asm.Genv) (rs : Regset) (m : Mem) (fuel : Nat) : Option Int32 := do
+  if rs .PC = Vnullptr then
+    let .Vint r := rs (.IR .X0) | none
+    if rs .SP = Vnullptr then some r else none
+  else
+    match fuel with
+    | 0 => none
+    | n + 1 =>
+      let .Vptr b ofs := rs .PC | none
+      let some (.Internal f) := LCC.Genv.find_funct_ptr ge b | none
+      let i ← find_instr (POfs.unsigned ofs) f.fn_code
+      let .Next rs' m' := exec_instr reloc ge f i rs m | none
+      runGlobal ge rs' m' n
+
+private def runProgram (p : Mach.program) : Option Int32 := do
+  let .ok tp := transf_program symbols p | none
+  let ge := LCC.Genv.globalenv tp
+  let m ← LCC.Genv.init_mem tp
+  let rs := Asm.set init .PC (LCC.Genv.symbol_address ge tp.prog_main POfs.zero)
+  runGlobal ge rs m 200
+
+private def pairProgram (x : Int32) (indirect : Bool) : Mach.program :=
+  let call := if indirect then [.Mop (.Oaddrsymbol (.xO .xH) 0) [] .R1,
+      .Mcall signature_main (.inl .R1)] else [.Mcall signature_main (.inr (.xO .xH))]
+  let caller := int_main (call ++ [.Mop (.Oaddimm 1) [.R0] .R0, .Mreturn]) 16
+  let callee := int_main [.Mop (.Ointconst x) [] .R0, .Mreturn] 16
+  ⟨[(.xH, .Gfun (.Internal caller)), (.xO .xH, .Gfun (.Internal callee))], [.xH], .xH⟩
+
+#guard runProgram (pairProgram 41 false) == some 42
+#guard runProgram (pairProgram 234 true) == some 235
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (x : Int32)
+    (indirect : Bool) {tp : Asm.Program}
+    (h : transf_program symbols (pairProgram x indirect) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (pairProgram x indirect))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [pairProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · cases indirect
+    · exact .call rfl (.op (.reg (.add 1 .R0)) .ret)
+    · exact .op (.reg (.symbol _ _)) (.call rfl (.op (.reg (.add 1 .R0)) .ret))
+  · exact .op (.int x) .ret
+
+#print axioms call_site
+#print axioms external_step
+#print axioms calls_forward
+#print axioms calls_backward
+
+end LCC.AArch64

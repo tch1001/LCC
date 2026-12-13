@@ -2,8 +2,7 @@
   Translate the first matching Mach label to an assembly PC. This follows
   the code generator recursively, including variable-length constants.
 -/
-import LCC.AArch64.AsmFrames
-import LCC.AArch64.AsmRegister
+import LCC.AArch64.AsmCall
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
@@ -46,21 +45,28 @@ theorem ZeroTest.ireg {z : ZeroTest} {a : Mreg} {lbl : Label} {k c : Code}
   · contradiction
 
 /-- This predicate only inspects instruction syntax. -/
-inductive IntegerCode : Mach.code → Prop where
-  | ret : IntegerCode [.Mreturn]
-  | op {op args dst c} (ok : IntegerOp op args) (tail : IntegerCode c) :
-      IntegerCode (.Mop op args dst :: c)
-  | get {ofs ty dst c} (tail : IntegerCode c) : IntegerCode (.Mgetstack ofs ty dst :: c)
-  | put {src ofs ty c} (tail : IntegerCode c) : IntegerCode (.Msetstack src ofs ty :: c)
-  | load {chunk addr args dst c} (tail : IntegerCode c) :
-      IntegerCode (.Mload chunk addr args dst :: c)
-  | store {chunk addr args src c} (tail : IntegerCode c) :
-      IntegerCode (.Mstore chunk addr args src :: c)
-  | label {lbl c} (tail : IntegerCode c) : IntegerCode (.Mlabel lbl :: c)
-  | jump {lbl c} (tail : IntegerCode c) : IntegerCode (.Mgoto lbl :: c)
-  | cond (z : ZeroTest) {a lbl c} (tail : IntegerCode c) :
-      IntegerCode (.Mcond z.cond [a] lbl :: c)
-  | table {a tbl c} (tail : IntegerCode c) : IntegerCode (.Mjumptable a tbl :: c)
+inductive SupportedCode (calls : Bool) : Mach.code → Prop where
+  | ret : SupportedCode calls [.Mreturn]
+  | op {op args dst c} (ok : IntegerOp op args) (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mop op args dst :: c)
+  | get {ofs ty dst c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgetstack ofs ty dst :: c)
+  | put {src ofs ty c} (tail : SupportedCode calls c) : SupportedCode calls (.Msetstack src ofs ty :: c)
+  | load {chunk addr args dst c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mload chunk addr args dst :: c)
+  | store {chunk addr args src c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mstore chunk addr args src :: c)
+  | label {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mlabel lbl :: c)
+  | jump {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgoto lbl :: c)
+  | cond (z : ZeroTest) {a lbl c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mcond z.cond [a] lbl :: c)
+  | table {a tbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mjumptable a tbl :: c)
+
+  | call {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mcall sg ros :: c)
+
+abbrev IntegerCode := SupportedCode false
+
+variable {calls : Bool}
 
 theorem transl_cons_inv {syms : Symbols} {f : Mach.Function} {p : Bool}
     {i : Mach.Instruction} {c : Mach.code} {ac : Code}
@@ -148,20 +154,20 @@ theorem IntegerOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
     cases tr
     exact h.skip (by cases b <;> intro hbad <;> cases hbad)
 
-def Resolved (syms : Symbols) (f : Mach.Function) (lbl : Label) (ac : Code) (c : Mach.code) : Prop :=
-  IntegerCode c ∧ ∃ p k, transl_code syms f c p = .ok k ∧ TargetLabel lbl ac k
+def Resolved (calls : Bool) (syms : Symbols) (f : Mach.Function) (lbl : Label) (ac : Code) (c : Mach.code) : Prop :=
+  SupportedCode calls c ∧ ∃ p k, transl_code syms f c p = .ok k ∧ TargetLabel lbl ac k
 
 theorem Resolved.skip {syms : Symbols} {f : Mach.Function} {lbl : Label}
-    {ac : Code} {c : Mach.code} {i : Instruction} (h : Resolved syms f lbl ac c)
-    (diff : i ≠ .Plabel lbl) : Resolved syms f lbl (i :: ac) c := by
+    {ac : Code} {c : Mach.code} {i : Instruction} (h : Resolved calls syms f lbl ac c)
+    (diff : i ≠ .Plabel lbl) : Resolved calls syms f lbl (i :: ac) c := by
   obtain ⟨good, p, k, tr, target⟩ := h
   exact ⟨good, p, k, tr, target.skip diff⟩
 
 theorem Resolved.access {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac : Code} {c : Mach.code} {ins : Asm.Addressing → Instruction}
-    {load : Bool} {r : Preg} {chunk : MemoryChunk} (h : Resolved syms f lbl ac c)
+    {load : Bool} {r : Preg} {chunk : MemoryChunk} (h : Resolved calls syms f lbl ac c)
     (a : Access load r chunk ins) (sz : Int) (ofs : Ptrofs) :
-    Resolved syms f lbl (indexed_memory_access ins sz .XSP ofs ac) c := by
+    Resolved calls syms f lbl (indexed_memory_access ins sz .XSP ofs ac) c := by
   unfold indexed_memory_access
   dsimp only
   split
@@ -185,18 +191,18 @@ theorem Resolved.memory {syms : Symbols} {f : Mach.Function} {lbl : Label}
     {ac k : Code} {c : Mach.code} {ins : Asm.Addressing → Instruction}
     {load : Bool} {r : Preg} {chunk : MemoryChunk}
     {sz : Int} {addr : AArch64.Addressing} {args : List Mreg}
-    (h : Resolved syms f lbl k c)
+    (h : Resolved calls syms f lbl k c)
     (tr : transl_addressing syms sz addr args ins k = .ok ac) (a : Access load r chunk ins) :
-    Resolved syms f lbl ac c := by
+    Resolved calls syms f lbl ac c := by
   obtain ⟨good, p, body, code, target⟩ := h
   -- Label placement is independent of register contents and symbol values.
   have plan := address_plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) (fun _ => .Vundef) tr
   exact ⟨good, p, body, code, plan.labels a.no_label target⟩
 
-theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
-    {ac : Code} {p : Bool} {c c' : Mach.code} (body : IntegerCode c)
+theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
+    {ac : Code} {p : Bool} {c c' : Mach.code} (body : SupportedCode calls c)
     (tr : transl_code syms f c p = .ok ac) (find : Mach.find_label lbl c = some c') :
-    Resolved syms f lbl ac c' := by
+    Resolved calls syms f lbl ac c' := by
   induction body generalizing ac p with
   | ret => contradiction
   | op ok _ ih =>
@@ -223,6 +229,10 @@ theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     change transl_store syms chunk addr args src k = .ok ac at hi
     obtain ⟨ins, size, haddr, a⟩ := transl_store_inv hi
     exact (ih hk find).memory haddr a
+  | call _ _ ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    obtain ⟨i, rfl, plain, _⟩ := transl_call_inv hi
+    exact (ih hk find).skip (plain _)
   | @label l c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change Res.ok (.Plabel l :: k) = .ok ac at hi
@@ -250,9 +260,9 @@ theorem IntegerCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     exact (ih hk find).skip (by simp)
 
 theorem resolve_function {syms : Symbols} {f : Mach.Function} {tf : Asm.Function}
-    {lbl : Label} {c : Mach.code} (body : IntegerCode f.fn_code)
+    {lbl : Label} {c : Mach.code} (body : SupportedCode calls f.fn_code)
     (tr : transf_function syms f = .ok tf) (find : Mach.find_label lbl f.fn_code = some c) :
-    Resolved syms f lbl tf.fn_code c := by
+    Resolved calls syms f lbl tf.fn_code c := by
   obtain ⟨ac, ht, _, shape, _⟩ := transf_function_inv tr
   rw [shape]
   exact ((body.resolve ht find).skip (by simp)).skip (by simp)

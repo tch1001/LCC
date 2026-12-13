@@ -2545,3 +2545,12 @@ Oaddimm and Oaddlimm. Checked all immediate patterns and both relocation
 paths. Explicit modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next extend
 the simulation past single-function entry programs.
+
+## 2026-12-14 — post-parity AArch64 calls
+
+Proved forward and backward simulations for supported function bodies
+including direct, indirect and external calls. Verified that the saved
+link register identifies the translated caller continuation. Explicit
+modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next extend
+the proof to tail calls and nonterminal returns.
