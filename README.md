@@ -68,6 +68,11 @@ oracle implementations (register allocation is validated by the verified
 checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
+An optional [x86-64 expansion validator](docs/progress/PostParity-expand.md)
+proves backward simulation for accepted closed, silently terminating runs
+of `Asmexpand.expand_program` with a balanced stack. The CLI still uses the
+unchecked expander. The theorem stops at expanded instruction semantics.
+
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).

@@ -2442,3 +2442,17 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 1
+- Added `LCC.X86.AsmexpandProof` and `.Machine`. For a successful
+  `expand_program {}` whose silent closed executions pass the executable
+  comparison, `expand_program_correct` proves backward simulation from
+  pre-expansion Asm to an expanded machine with stack-based calls/returns.
+  Global symbols and successful memory initialization are preserved without
+  the execution check. No CLI change.
+- Explicit module and root builds, `lake env lean tests/AsmexpandProof.lean`
+  passed. Five axiom checks list the three standard axioms. See
+  `docs/progress/PostParity-expand.md` for scope.
+- Open: fuel exhaustion, external interactions, unsupported expansion-only
+  instructions, and unchecked programs. Next prove frame effects and label
+  relocation independently of bounded execution.
