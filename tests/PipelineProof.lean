@@ -1,6 +1,7 @@
 import LCC.Driver.PipelineProof
 import LCC.Driver.PipelineIOProof
 import LCC.Driver.CompileFileProof
+import LCC.Driver.RunPlanProof
 import LCC.Driver.FrontendHookProof
 
 #print axioms LCC.Driver.FrontendHook.run_decompose
@@ -20,3 +21,7 @@ import LCC.Driver.FrontendHookProof
 #print axioms LCC.Pipeline.parse_c_file_result
 #print axioms LCC.Pipeline.compileCFile_correct
 #print axioms LCC.Pipeline.compileCFile_plain
+#print axioms LCC.Driver.compilation_plan_sources
+#print axioms LCC.Pipeline.runPlan_actions
+#print axioms LCC.Pipeline.runPlan_compiles
+#print axioms LCC.Pipeline.planned_compilation_correct

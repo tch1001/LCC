@@ -70,8 +70,9 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 
 **Driver verification** (2026-12-14). The normal, profiled and allocation-traced
 paths now inherit the core simulation for their concrete options and oracles.
-Normal IO returns also agree on the full typed trace and compiler errors. Successful frontend
-runs and assembly emission expose the actual intermediate handoffs.
+Normal IO returns also agree on the full typed trace and compiler errors. Successful
+non-interpreter plans expose the source read, frontend handoffs and assembly
+emission for each requested C translation.
 [Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated

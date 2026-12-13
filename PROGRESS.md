@@ -2486,3 +2486,15 @@ the non-debug expander and printer for integration. Explicit and root builds
 and 17 kernel receipts pass. Filesystem semantics and tool fidelity remain
 open. Next connect the executable plan loop per
 [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 — pipeline, ordered source requests and actual plan execution
+
+The plan fold now has an exact theorem on the list of requested C units in
+order. `runPlan_actions` recovers the action sequence and early interpreter
+exits. `planned_compilation_correct` derives per-unit simulation and actual
+read and emission calls from non-interpreter plan success. Modules, root,
+executable and 21 receipts pass. `driver-cli.sh` initially could not find
+`../compcert.ini` in the worktree. A temporary copy referencing the original
+read-only configuration passed, as did allocation smoke. Next connect the
+entrypoint and external command results. Details in
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md).
