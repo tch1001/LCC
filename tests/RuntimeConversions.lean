@@ -1,10 +1,12 @@
-import LCC.Runtime.Conversions
+import LCC.Runtime.Call
 
 namespace LCC.Runtime.X86
 
 #print axioms utod_builtin
 #print axioms utof_builtin
 #print axioms dtou_builtin
+#print axioms invoke_correct
+#print axioms invoke_after_push
 
 -- Rounding just to either side of the first tie above 2^63.
 #guard Float.to_bits (utod (I64.repr 0x8000000000000400)) == I64.repr 0x43e0000000000000
