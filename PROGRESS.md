@@ -2472,3 +2472,11 @@ events. `transformWithDebug_validated` proves equal observations under
 per-pass validation. The explicit builds and root build (1894 jobs) passed.
 Both test files pass after separating rejection tests from the positive
 stage checks. Next extend structured switch semantics.
+
+## 2026-12-14 — post-parity transforms, switch semantics
+
+Extended CSemantics and symbolic validation for structured signed-int
+switches. Fall-through, break, negative keys, and no match passed driver
+tests. Explicit builds of CSemantics and TransformProof, root build and
+both focused tests passed. Next prove the structured SwitchNorm grouping
+directly. See `docs/progress/PostParity-transforms.md`.

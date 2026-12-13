@@ -72,6 +72,7 @@ inductive Code where
   | ret (value : Expr)
   | demand (value : Expr) (next : Code)
   | branch (test : Expr) (t f : Code)
+  | caseOf (test : Expr) (n : Int) (t f : Code)
   deriving DecidableEq, Repr
 
 def Code.run : Code → Option Int32
@@ -79,6 +80,7 @@ def Code.run : Code → Option Int32
   | .ret e => e.value
   | .demand e k => e.value >>= fun _ => k.run
   | .branch e t f => do if (← e.value) == I32.zero then f.run else t.run
+  | .caseOf e n t f => do if (← e.value) == I32.repr n then t.run else f.run
 
 abbrev Kont := Env → Code
 
@@ -150,6 +152,67 @@ theorem reifyDecl_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
     · grind
     · rfl
 
+/-- Reify an arm, including all subsequent fall-through statements. -/
+def reifyArm (σ : Env) (k : Kont) : List SwitchOp → Code
+  | [] | .stop :: _ => k σ
+  | .caseOf _ :: rest | .fallback :: rest => reifyArm σ k rest
+  | .ret e :: _ => .ret (reifyExp σ e)
+  | .effect e :: rest => reifyDo σ (fun τ => reifyArm τ k rest) e
+
+theorem reifyArm_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
+    (h : Agree k K) (ops : List SwitchOp) :
+    (reifyArm σ k ops).run = finish K (runArm (realize σ) ops) := by
+  induction ops generalizing σ with
+  | nil => exact h σ
+  | cons op ops ih =>
+    cases op with
+    | stop => exact h σ
+    | caseOf | fallback => exact ih σ
+    | ret e =>
+      rw [reifyArm, Code.run, reifyExp_correct, runArm]
+      cases evalExp (read (realize σ)) e <;> rfl
+    | effect e =>
+      rw [reifyArm, runArm, reifyDo_correct _ _
+        (fun ρ => finish K (runArm ρ ops)) (fun τ => ih τ)]
+      cases execExp (realize σ) e <;> rfl
+
+/-- Emit tests against *every* case, leaving default for the unmatched path. -/
+def reifyCases (σ : Env) (k : Kont) (test : Expr) (fallback : Code) :
+    List SwitchOp → Code
+  | [] => fallback
+  | .caseOf n :: ops => .caseOf test n (reifyArm σ k ops) (reifyCases σ k test fallback ops)
+  | _ :: ops => reifyCases σ k test fallback ops
+
+theorem reifyCases_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
+    (h : Agree k K) (test : Expr) {v : Int32} (ht : test.value = some v)
+    (fallback ops : List SwitchOp) :
+    (reifyCases σ k test (reifyArm σ k fallback) ops).run =
+      finish K (runArm (realize σ) (selectTarget v fallback ops)) := by
+  induction ops with
+  | nil => exact reifyArm_correct σ k K h _
+  | cons op ops ih =>
+    cases op with
+    | caseOf n =>
+      cases he : v == I32.repr n <;>
+        simp [reifyCases, Code.run, ht, he, ih, -beq_iff_eq, selectTarget, reifyArm_correct σ k K h]
+    | _ => exact ih
+
+def reifySwitch (σ : Env) (k : Kont) (e : C.exp) (body : C.stmt) : Code :=
+  match switchOps body with
+  | none => .reject
+  | some ops =>
+    let test := reifyExp σ e
+    .demand test (reifyCases σ k test (reifyArm σ k (defaultTarget ops)) ops)
+
+theorem reifySwitch_correct (σ : Env) (k : Kont) (K : Store → Option Int32)
+    (h : Agree k K) (e : C.exp) (body : C.stmt) :
+    (reifySwitch σ k e body).run = finish K (evalSwitch (realize σ) e body) := by
+  unfold reifySwitch evalSwitch
+  rw [← reifyExp_correct]
+  cases hv : (reifyExp σ e).value <;> cases ho : switchOps body <;>
+    simp [Code.run, finish, hv]
+  exact reifyCases_correct σ k K h _ hv _ _
+
 mutual
   def reifyStmt (σ : Env) (k : Kont) : C.stmt → Code
     | .mk .Sskip _ => k σ
@@ -159,6 +222,7 @@ mutual
     | .mk (.Sseq a b) _ => reifyStmt σ (fun τ => reifyStmt τ k b) a
     | .mk (.Sif c t f) _ => .branch (reifyExp σ c) (reifyStmt σ k t) (reifyStmt σ k f)
     | .mk (.Sblock ss) _ => reifyBlock σ k ss
+    | .mk (.Sswitch e body) _ => reifySwitch σ k e body
     | _ => .reject
   termination_by s => sizeOf s
   decreasing_by all_goals simp_wf; omega
@@ -210,9 +274,13 @@ theorem reifyStmt_correct (s : C.stmt) : StatementSound s := by
     exact ih σ k K h
   | case8 =>
     intro σ k K h
+    rw [reifyStmt, evalStmt]
+    exact reifySwitch_correct σ k K h _ _
+  | case9 =>
+    intro σ k K h
     simp_all only [reifyStmt, evalStmt, Code.run, finish]
-  | case9 => intro σ k K h; rw [reifyBlock, evalBlock]; exact h σ
-  | case10 _ s ss hs hss =>
+  | case10 => intro σ k K h; rw [reifyBlock, evalBlock]; exact h σ
+  | case11 _ s ss hs hss =>
     intro σ k K h
     rw [reifyBlock, evalBlock, finish_seq]
     exact hs _ _ _ (fun τ => hss [] τ k K h)
@@ -313,7 +381,7 @@ def Code.supported : Code → Bool
   | .reject => false
   | .ret e => e.supported
   | .demand e k => e.supported && k.supported
-  | .branch e t f => e.supported && t.supported && f.supported
+  | .branch e t f | .caseOf e _ t f => e.supported && t.supported && f.supported
 
 /-- Fail closed on unsupported syntax in either residual tree. The checker
     does not run either program or require their results as an input. -/

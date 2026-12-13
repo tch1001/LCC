@@ -71,3 +71,21 @@ Printed proofs use only propext, Quot.sound and, for the Elab or driver
 bridges, Classical.choice. Next handle structured switches. Full declarations,
 aggregate memory, function calls, debug annotations and unstructured control
 remain outside the fragment.
+
+## 2026-12-14 — structured switch observations
+
+The new switch rule in CSemantics flattens blocks, sequences, case labels,
+default, skips, expression statements, returns and breaks. It selects the
+first matching elaborated 32-bit case or otherwise the default, with
+fall-through stopping at the first break or return. Unsupported control
+shapes are rejected across the entire switch body. Case values use Elab's
+already converted integer in the typed tree. `reifySwitch_correct` proves
+that symbolic dispatch over every arm and the no-match continuation agrees
+with execution for every symbolic environment and continuation.
+
+Explicit builds of CSemantics and TransformProof plus the root build (1894
+jobs) passed. Both focused tests passed, including four driver runs with
+fall-through, break, negative keys, earlier default, stacked labels and no
+match. The symbolic proofs still require only propext and Quot.sound.
+Switches with nested statements outside the listed shapes, including
+unstructured control, are unsupported. Next prove grouping directly.
