@@ -3603,3 +3603,17 @@ for syntactically straight-line integer entry functions, including epilogues
 with large offsets. Explicit modules, root and tests/AArch64.lean passed.
 See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next
 support label-based control flow. The driver remains closed.
+
+## 2026-12-14 · ARM32 call protocol
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records Mach semantics,
+initial and final state correspondence and proofs of entry, call, tail call,
+return and caller resumption. All builds and tests passed. Next integrate
+arithmetic into the step simulation and compose the cases.
+
+## 2026-12-14 · ARM32 finite execution preservation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records the 48-operation
+internal subset theorem and a family of closed compiler and termination
+proofs for arbitrary input words. The three new modules, ARM tests and
+root build passed. Next extend simulation to explicit memory instructions.

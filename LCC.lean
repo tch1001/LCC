@@ -371,3 +371,4 @@ import LCC.Cfrontend.C2CDirectStmt
 import LCC.Runtime.VarargCall
 import LCC.X86.Binary.Check
 import LCC.Driver.Integration.Emit
+import LCC.ARM.CoreExample
