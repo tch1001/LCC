@@ -255,3 +255,24 @@ passed (1928 jobs). Tests in PowerPC.lean passed with only standard Lean
 axioms. PowerPCC.lean now checks the selected interpreter result for the
 C fixtures, including all nine configurations. The execution runner again
 passed 132 QEMU and 714 Unicorn runs. Next add floating-point instructions.
+
+## 2026-12-14 — Floating-point leaves
+
+Added eight floating-point instructions, selection and EABI F1/F2 code
+generation for binary Cminor returns. The A-form encoder uses FRC for
+multiply and FRB otherwise. All register combinations have a decoder
+round-trip proof. `Floating.compile_target` establishes target Cminor
+entry-to-return steps, the decoded F1 result and preservation of all other
+FPRs, given argument values accepted by the signature. It uses the
+PowerPC Target.Float Flocq arithmetic including the target's NaN selection.
+Following powerpc/Asm.v the FPRs hold abstract singles and doubles. FPSCR,
+traps and physical representations remain outside the theorem.
+
+Explicit builds of Floating, Floatingproof, LCC.PowerPC and LCC succeeded
+(1930 jobs). The new axiom reports contain only standard Lean axioms.
+Run `lake env lean --run tests/PowerPCFloat.lean | python3 tests/powerpc-execute.py --float --qemu`
+with the tools above. LLVM matched all emitted encodings. QEMU returned
+the exact expected result bits in 120 cases per CPU, covering signed
+zero, subnormals, overflow, infinities, signaling and quiet NaNs. The
+separate integer runs still pass. This adds no floating Csyntax lowering
+or production driver. Next connect target memory.

@@ -2517,3 +2517,10 @@ steps. Accepted mains have a successful run of the executable target
 interpreter with the same return value as the emitted instructions. Root and explicit builds, C fixtures
 and emulation pass. Next implement floating-point leaves.
 [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC binary floating operations
+
+Added single and double add, subtract, multiply and divide with a checked
+A-form decoder, target Cminor result and FPR preservation. LLVM and QEMU
+matched all 360 cases. Explicit, root and integer regressions pass.
+Next connect target memory. [Details](docs/progress/PostParity-powerpc.md).
