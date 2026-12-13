@@ -29,13 +29,21 @@ def Punctuation (l : loc) (chars rest : Text) (t : token) : Prop :=
     ∀ name f, (name, f) ∈ punctuators → name.toList <+: chars ++ rest →
       name.toList.length ≤ chars.length
 
+/-- Table entries cannot stand for any token carrying a lexical payload. -/
+def FixedSymbol : token → Prop
+  | .CONSTANT _ | .STRING_LITERAL _ | .PRAGMA _ => False
+  | _ => True
+
 namespace Proof
 
 set_option maxHeartbeats 2000000 in
-theorem keyword_ordinary {id mk} (l : loc) (h : lexicon id = some mk) :
-    Ordinary (.tok (mk l)) := by
+theorem keyword_info {id mk} (l : loc) (h : lexicon id = some mk) :
+    Ordinary (.tok (mk l)) ∧ FixedSymbol (mk l) := by
   unfold lexicon at h
-  split at h <;> cases h <;> exact True.intro
+  split at h <;> cases h <;> exact ⟨True.intro, True.intro⟩
+
+theorem keyword_ordinary {id mk} (l : loc) (h : lexicon id = some mk) :
+    Ordinary (.tok (mk l)) := (keyword_info l h).1
 
 theorem span_identifier {c tail word rest} (hc : isIdentNondigit c)
     (h : (c :: tail).span isIdentChar = (word, rest)) :
@@ -74,10 +82,10 @@ theorem ordered : punctuators.Pairwise (fun a b => width b ≤ width a) := by de
 
 set_option maxHeartbeats 2000000 in
 theorem punct_info {s mk} (l : loc) (h : (s, mk) ∈ punctuators) :
-    s.toList ≠ [] ∧ Ordinary (.tok (mk l)) := by
+    s.toList ≠ [] ∧ Ordinary (.tok (mk l)) ∧ FixedSymbol (mk l) := by
   simp only [punctuators, List.mem_cons, List.not_mem_nil, or_false] at h
   repeat' rcases h with h | h
-  all_goals exact ⟨by decide, True.intro⟩
+  all_goals exact ⟨by decide, True.intro, True.intro⟩
 
 theorem longest {ps cs mk rest n} (hs : List.Pairwise (fun a b => width b ≤ width a) ps)
     (h : punctuatorWithLength.go cs ps = some (mk, rest, n)) :

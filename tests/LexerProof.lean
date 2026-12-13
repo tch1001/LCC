@@ -87,3 +87,19 @@ example (s : String) : tokenizeBytes "f" s.toUTF8 = tokenize "f" s :=
 #print axioms Proof.opening_complete
 #print axioms Proof.marker_complete
 #print axioms Proof.pragma_complete
+#print axioms tokenize_at
+#print axioms tokenize_name
+#print axioms tokenize_integer
+
+-- Select the *second* same-location token occurrence by its token prefix.
+example : ∃ before rest, "x x".toList = before ++ ("x".toList ++ rest) ∧
+    1 ≤ before.length ∧ Identifier "x".toList rest := by
+  have h : tokenize "f.i" "x x" = .ok
+      ([.name "x" ⟨"f.i", 1⟩] ++ [.name "x" ⟨"f.i", 1⟩, eofToken]) := by decide +kernel
+  obtain ⟨before, rest, he, hlen, hi, _⟩ :=
+    tokenize_name (left := [.name "x" ⟨"f.i", 1⟩]) h
+  exact ⟨before, rest, he, hlen, hi⟩
+
+#print axioms mergeRun_iff
+#print axioms concatStringLiterals_iff
+#print axioms concatStringLiterals_idempotent

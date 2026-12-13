@@ -121,3 +121,26 @@ predicates, digit/escape values, tables and conventions. Full lexical
 completeness remains open. Explicit builds of Common, Literal, Trivia, Scan,
 LexerProof and LCC (1,902 jobs) passed, as did all axiom and regression
 checks. Next expose direct source spelling witnesses for each emitted token.
+
+## 2026-12-14 — occurrence extraction
+
+`tokenize_at` recovers the source prefix, actual token spelling, suffix,
+scanner modes and logical locations from a token stream split at an
+arbitrary non-EOF occurrence. It also provides a derivation of the remaining
+token stream from the exact unconsumed characters. The prefix length in
+characters is at least the number of preceding tokens. `tokenize_name`
+and `tokenize_integer` specialize the spelling, location, grammar and
+remaining stream. The regression exercises the second of two identical
+tokens with the same location. Explicit Words, Scan, Stream, Extract,
+LexerProof and LCC builds (1,903 jobs) and the expanded test suite passed.
+Next prove both directions for string-run merging.
+
+## 2026-12-14 — string-merge completeness
+
+`mergeRun_iff` and `concatStringLiterals_iff` establish both directions for
+the declarative Joined and Merged specifications, superseding the earlier
+success-only caveat. Determinism of the relation and idempotence of the
+scanner pass follow. These statements characterize success, leaving the
+wording and location of errors outside their scope. MergeComplete,
+LexerProof and LCC (1,904 jobs) built, and the full axiom/regression file
+passed. Next connect character payloads with Lean's canonical UTF-8 encoder.

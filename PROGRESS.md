@@ -3436,3 +3436,12 @@ relevant registers at both entry points. It derives both saved contents
 and initialized cursor. Explicit module and root builds passed (1,897
 jobs), as did ten axiom checks. Next link the vararg algorithms to actual
 ELF helper bytes. Details in [the helpers log](docs/progress/PostParity-helpers.md).
+
+* Added token-occurrence extraction with suffix derivations. Identifiers
+  and integers have direct spelling and classification corollaries. Words,
+  Scan, Extract, LexerProof, LCC (1,903 jobs) and axiom/regression tests pass.
+  Next prove the converse of the string-merge specification.
+* Proved exact success and idempotence for adjacent literal concatenation.
+  MergeComplete, LexerProof, root LCC (1,904 jobs), axiom checks and
+  regression tests pass. Next verify character payload encoding against the
+  canonical Lean encoder.
