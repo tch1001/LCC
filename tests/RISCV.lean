@@ -199,4 +199,15 @@ private def mainSource := "int main(void) { return (int)((0xffffffffUL + 1UL) >>
 #guard ((emitInstruction .rv64 ⟨.tmp 0, .li64 0x123456789abcdef0⟩).map
     (fun text => !text.contains "\tli\t" && text.contains "\tslli\t")) == some true
 
+#guard Encoding.encode [Encoding.ret] == [0x67, 0x80, 0, 0]
+#guard Encoding.unpack 0x00b50533 == some (.reg false 10 0 10 11 0)
+#guard Encoding.unpack 0xffffffff == none
+#guard Encoding.decode [0x67, 0x80, 0] == none
+#guard (Encoding.encodeBlock .rv32 [⟨.tmp 0, .li64 5⟩]).isNone
+#guard (Encoding.checkedBytes .rv64 "main.i" mainSource).isSome
+#print axioms Encoding.index_number
+#print axioms Encoding.decode_encode
+#print axioms Encoding.encode_injective
+#print axioms Encoding.checkedBytes_fields
+
 end LCC.RISCV

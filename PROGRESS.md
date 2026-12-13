@@ -4417,3 +4417,11 @@ The guarded packed Csyntax path accepts additional pure scalar leaves.
 A single C fixture produced five callable functions on every PowerPC
 configuration. All modules, root and both regression modes passed,
 including 768 QEMU executions. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 · Post-parity RISC-V · Uncompressed integer bytes
+
+The optional byte path round-trips instruction fields in Lean.
+308 uncompressed integer bodies matched the assembler byte-for-byte.
+Builds, Lean checks, 29,444 execution comparisons and eight rejections
+passed. Next prove decoded execution against the machine model.
+[Commands and remaining limits](docs/progress/PostParity-riscv.md).
