@@ -4461,3 +4461,9 @@ parser-based cases passed, including 140-deep expression and statement
 inputs, with five standard axiom checks. Next, investigate success of
 the final diagnostic passes.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 — Post-parity C2C, direct local updates
+
+Extended direct whole-program preservation to compound assignments and
+discarded prefix/postfix updates. 25 modules, LCC and seventeen tests
+passed. Next prove switch dispatch directly. See docs/progress/PostParity-c2c.md.

@@ -3,7 +3,7 @@
   Normal completion preserves the local relation. Returning deallocates
   the local blocks and exposes the same integer.
 -/
-import LCC.Cfrontend.C2CLocalStore
+import LCC.Cfrontend.C2CLocalUpdate
 
 namespace LCC.Cfrontend.C2CProof.Direct
 open Cparser Ctypes Csyntax
@@ -13,6 +13,10 @@ inductive ScopedStmt (Γ : Scope) : C.stmt → Prop where
   | discard (loc) {a} : ScopedInt Γ a → ScopedStmt Γ (.mk (.Sdo a) loc)
   | assign (loc) {id i a} : (id, i) ∈ Γ → ScopedInt Γ a →
       ScopedStmt Γ (.mk (.Sdo (assignmentNode id a)) loc)
+  | compound (loc) {id i op op' a} : (id, i) ∈ Γ → C2C.convertBinaryAssignOp op = some op' →
+      ScopedInt Γ a → ScopedStmt Γ (.mk (.Sdo (updateNode id op a)) loc)
+  | step (loc) {id i op} : (id, i) ∈ Γ → (CSemantics.stepOp op).isSome →
+      ScopedStmt Γ (.mk (.Sdo (stepNode id op)) loc)
   | ret (loc) {a} : ScopedInt Γ a → ScopedStmt Γ (.mk (.Sreturn (some a)) loc)
   | seq (loc) {s t} : ScopedStmt Γ s → ScopedStmt Γ t → ScopedStmt Γ (.mk (.Sseq s t) loc)
   | branch (loc) {a s t} : ScopedInt Γ a → ScopedStmt Γ s → ScopedStmt Γ t →
@@ -21,12 +25,6 @@ inductive ScopedStmt (Γ : Scope) : C.stmt → Prop where
 inductive Results (Γ : Scope) (ge : Csem.genv) (e : Csem.env) : CSemantics.Outcome → Outcome → Prop
   | normal {σ m} : Live Γ σ ge e m → Results Γ ge e (.normal σ) (.normal m)
   | returned (v m) : Results Γ ge e (.returned v) (.returned (.Vint v) m)
-
-structure Effect (Γ : Scope) (a : C.exp) (x : expr) : Prop where
-  convert : ∀ env st d, Named Γ st → C2C.convertExpr env a st d = .ok ((x, st), d)
-  rval : Ctyping.check_rval x = .ok ()
-  eval : ∀ {ρ σ ge e m}, Live Γ ρ ge e m → CSemantics.execExp ρ a = some σ →
-    ∃ m', evalDiscard ge e m x = some m' ∧ Live Γ σ ge e m'
 
 structure LocalStmt (Γ : Scope) (s : C.stmt) (u : statement) (last : C.location) : Prop where
   convert : ∀ env st d, Named Γ st →
@@ -193,6 +191,10 @@ theorem ScopedStmt.correct (h : ScopedStmt Γ s) : ∃ u last, LocalStmt Γ s u 
   | assign loc hi ha =>
     obtain ⟨_, hx⟩ := ha.correct
     exact ⟨_, _, LocalStmt.effect loc (.assign hi ha hx)⟩
+  | compound loc hi hop ha =>
+    obtain ⟨_, hx⟩ := ha.correct
+    exact ⟨_, _, LocalStmt.effect loc (.compound hi hx hop)⟩
+  | step loc hi hop => exact ⟨_, _, LocalStmt.effect loc (.step hi hop)⟩
   | ret loc ha =>
     obtain ⟨_, hx⟩ := ha.correct
     exact ⟨_, _, LocalStmt.ret loc hx⟩

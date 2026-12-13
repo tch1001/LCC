@@ -19,7 +19,12 @@ private def directLocal (body : String) (expected : Option Int32) (inGrammar := 
 #guard directLocal "int a = 0; int b; return a && b;" (some 0)
 #guard directLocal "int a; return a;" none
 #guard directLocal "int a = 0; int b = 1/a; return b;" none
-#guard directLocal "int a = 4; a++; return a;" (some 5) false
+#guard directLocal "int a = 4; a++; return a;" (some 5)
+#guard directLocal "int a = 7; ++a; a--; --a; a++; return a;" (some 7)
+#guard directLocal "int x=1, y=4; x+=2; x*=y; x-=2; x/=2; x%=4; return x;" (some 1)
+#guard directLocal "int a=30; a&=3; a|=4; a^=2; a<<=3; a>>=2; return a;" (some 8)
+#guard directLocal "int a=4; a/=0; return a;" none
+#guard directLocal "int a; ++a; return a;" none
 #guard directLocal "int a = 4; while (a) { a--; } return a;" none false
 
 private def bad (a b useId : C.ident) : C.program :=
@@ -32,6 +37,7 @@ private def bad (a b useId : C.ident) : C.program :=
 #guard !localProgram (bad ⟨"x", 1⟩ ⟨"y", 2⟩ ⟨"x", 2⟩)
 
 #print axioms localInt_sound
+#print axioms localEffect_sound
 #print axioms localStmt_sound
 #print axioms localIdentifiers_sound
 #print axioms localBody_sound

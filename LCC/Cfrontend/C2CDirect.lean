@@ -137,7 +137,7 @@ theorem binary_missing {op op'} (hop : C2C.convertBinaryOp op = some op')
     (x : Int32) : CSemantics.binary op x (fun _ => none) = none := by
   cases op <;> first | rfl | contradiction
 
-private theorem literal_correct (i : Int) (text : String) :
+theorem literal_correct (i : Int) (text : String) :
     Correct (node (.EConst (.CInt i .IInt text))) (.Eval (.Vint (I32.repr i)) type_int32s) := by
   refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
