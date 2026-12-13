@@ -430,3 +430,5 @@ import LCC.ARM.ForwardSimulation
 import LCC.X86_32.StackSafety
 import LCC.X86.PlatformSource
 import LCC.Cparser.ElabDirect
+import LCC.ARM.FixupExecution
+import LCC.ARM.FixupLocations

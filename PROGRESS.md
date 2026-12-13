@@ -4524,3 +4524,10 @@ Every Mach instruction family now occurs in the simulations, but Mop
 and Mcond still have syntax restrictions. Explicit modules, root and
 tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next expand the operation and branch language.
+
+## 2026-12-14 · ARM32 physical ABI moves
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records EABI/EABI-HF
+argument and result moves, including a bit-level execution proof for
+overlapping VFP registers. All checks passed. Frame and builtin expansion,
+printing and simulation of the full post-expansion stage remain.

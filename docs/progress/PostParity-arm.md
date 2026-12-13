@@ -311,3 +311,24 @@ and standard axiom checks passed.
 Open work includes a concrete external environment, the ARM path from C
 through the earlier compiler stages, assembly expansion, printing and
 object emission. The x86-64-only driver remains unchanged.
+
+## 2026-12-14 · Physical calling convention moves
+
+`Asmexpand.fixup_arguments` and `fixup_result` emit the concrete EABI and
+EABI-HF register moves for both byte orders, including the base ABI for
+variadics. Incoming shuffles reverse outgoing order. For EABI this also
+reverses independent copies that upstream emits in forward order.
+`argument_locations` proves their plans cover exactly the VFP argument
+registers identified by `loc_arguments`. A free double and at most one
+free odd lane implement hard-float packing. First-free and ordering
+proofs cover all signatures. `arguments_correct` and `results_correct`
+prove the emitted moves copy every planned 32-bit lane and preserve all
+other lanes in an explicit aliased S/D register model. `call_roundtrip`
+proves packing followed by unpacking preserves every planned argument
+lane for arbitrary initial bits.
+
+Four explicit modules, root (1,942 jobs), ARM tests (104 guards) and
+standard axiom checks passed. This is a separate register-copy theorem.
+Full post-expansion instruction semantics and integration with the
+pre-expansion simulation are open. Next implement frame, call and builtin
+expansion, then assembly printing and cross-assembler tests.
