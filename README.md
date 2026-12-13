@@ -68,6 +68,11 @@ oracle implementations (register allocation is validated by the verified
 checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
+**Driver verification** (2026-12-14). The pure traced driver now inherits
+the core simulation for its concrete options and oracles. Successful frontend
+runs and assembly emission expose the actual intermediate handoffs.
+[Driver proof scope and receipts](docs/progress/PostParity-pipeline.md).
+
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).

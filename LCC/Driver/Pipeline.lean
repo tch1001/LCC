@@ -20,7 +20,7 @@
     `C2C.convertProgram`, with the `Diagnostics.Diag` state run here and
     its messages printed to stderr.
 
-  Nothing in this file is imported by a proof; `IO` is confined to the
+  See `PipelineProof` for the verified boundaries. File IO occurs in the
   second half.
 -/
 import LCC.Driver.Compiler

@@ -2442,3 +2442,15 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — pipeline, real oracle selection and frontend handoffs
+
+The driver now has post-parity proof modules described in
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+`FrontendHook.run_decompose` exposes every successful handoff from source checks
+to C2C. `Pipeline.compile_csyntaxTrace_correct` instantiates the existing
+simulation with real options and oracles. The pure and debug-aware emission
+lemmas recover exact successful expansion and rendering calls. Root and module
+builds and the five kernel receipts pass. Next prove profiled and traced
+allocator equivalence and lift the result through driver IO. Text semantics,
+frontend semantics, external tools and OS effects remain outside these proofs.
