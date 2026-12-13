@@ -2479,3 +2479,11 @@ safe source programs. Theorem boundaries and regression commands are in
 [PowerPC](docs/progress/PostParity-powerpc.md). All explicit and root builds
 passed. 672 Unicorn runs passed after a PPC64 self-OR fix. The production
 driver still rejects PPC. Next extend the target-specific backend.
+
+## 2026-12-14 — PowerPC long arithmetic
+
+Added paired EABI long functions, instruction selection, bytes, decoder and
+source result theorem. 126 vectors passed independent arithmetic and LLVM.
+Unicorn passed 42 split long and 672 word cases. Native long emulation
+remains blocked on its rldimi exception. Next implement EREF conditional
+selection. [Evidence](docs/progress/PostParity-powerpc.md).

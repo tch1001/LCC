@@ -136,3 +136,28 @@ bash tests/powerpc-asm.sh
 No outstanding test failures. Next add target-specific 64-bit pair handling
 and EREF lowering. The wider compiler, memory and floating-point operations,
 control flow, allocator, Diab text printer and linked binaries are still open.
+
+## 2026-12-14 — Split and native 64-bit arithmetic
+
+`Long.compile` accepts Cminor functions taking two Xlong parameters and
+returning the sum, difference, product, bitwise AND/OR/XOR of those
+parameters in order. The proof `Long.compile_correct` supplies a silent
+Cminor call with the result reconstructed from R3:R4 after decoding the
+emitted bytes. PPC32 uses carry and borrow chains and a decomposed product.
+PPC64 and e5500 insert R3/R5 in the high halves of R4/R6, use native
+operations and extract the high result back to R3. The high halves of
+incoming GPRs need not be zero. Word multiplication identities were adapted
+from the private pure bit-vector lemmas of X86/SplitLongproof. There is no
+x86 pointer-width assumption. The statement concerns the paired result,
+not a complete ISA model or Csyntax long lowering.
+
+Explicit Longmul, Long, Longproof, LCC.PowerPC and LCC builds passed (1910
+jobs). The PowerPCC axiom checks show only standard Lean axioms. The
+execution pipeline above now also checks 126 vectors against llvm-mc and
+Python modular arithmetic. All 42 split long executions passed with
+Unicorn, along with 672 common-word executions. For the remaining 84
+native long vectors, `python3 tests/powerpc-execute.py --native-unicorn`
+on the same stream raises UC_ERR_EXCEPTION at rldimi. A standalone
+rldimi probe failed on every named PPC64 model in Unicorn 2.1.2. No native
+long emulation success is claimed. Next implement EREF selection and seek
+an independent PPC64 execution tool.

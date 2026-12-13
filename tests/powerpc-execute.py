@@ -1,11 +1,15 @@
 """Run the Lean-produced regression vectors on Unicorn's PowerPC emulators."""
+from functools import cache
+import operator
+import re
+import subprocess
 import sys
 
 import unicorn
 from unicorn import ppc_const as ppc
 
 
-def execute(mode, model, image, regs_in):
+def execute(mode, model, image, regs_in, dirty_high=False):
     cpu = unicorn.Uc(unicorn.UC_ARCH_PPC, mode | unicorn.UC_MODE_BIG_ENDIAN)
     if model is not None:
         cpu.ctl_set_cpu_model(model)
@@ -16,11 +20,43 @@ def execute(mode, model, image, regs_in):
     cpu.reg_write(ppc.UC_PPC_REG_LR, stop)
     reg_ids = [getattr(ppc, f"UC_PPC_REG_{i}") for i in range(32)]
     for r, value in zip(reg_ids, regs_in, strict=True):
-        cpu.reg_write(r, value)
+        cpu.reg_write(r, value | (0xD234567800000000 if dirty_high else 0))
     cpu.emu_start(start, stop, count=len(image) // 4)
     if cpu.reg_read(ppc.UC_PPC_REG_PC) != stop:
-        raise RuntimeError(f"mode {mode} model {model}, pc={cpu.reg_read(ppc.UC_PPC_REG_PC):x}, lr={cpu.reg_read(ppc.UC_PPC_REG_LR):x}, code={image.hex()}")
+        raise RuntimeError(f"mode {mode} model {model} did not return to LR, code={image.hex()}")
     return [cpu.reg_read(r) & 0xFFFFFFFF for r in reg_ids]
+
+
+@cache
+def assemble(assembly):
+    result = subprocess.run(
+        ["llvm-mc", "-triple=powerpc-unknown-linux-gnu", "-mcpu=e5500", "-show-encoding"],
+        input=assembly, text=True, capture_output=True, check=True
+    )
+    return bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", result.stdout))
+
+
+def check_long(arch, name, image, regs_in, want):
+    op = name.rsplit(".", 1)[-1]
+    operation, native, split = {
+        "Oaddl": (operator.add, "add 4,4,6", "addc 4,4,6\nadde 3,3,5"),
+        "Osubl": (operator.sub, "subfc 4,6,4", "subfc 4,6,4\nsubfe 3,5,3"),
+        "Omull": (operator.mul, "mulld 4,4,6", "mulhwu 7,4,6\nmullw 5,4,5\n"
+                  "mullw 3,3,6\nadd 7,7,5\nadd 3,7,3\nmullw 4,4,6"),
+        "Oandl": (operator.and_, "and. 4,4,6", "and. 3,3,5\nand. 4,4,6"),
+        "Oorl": (operator.or_, "or 4,4,6", "or 3,3,5\nor 4,4,6"),
+        "Oxorl": (operator.xor, "xor 4,4,6", "xor 3,3,5\nxor 4,4,6"),
+    }[op]
+    x = (regs_in[3] << 32) | regs_in[4]
+    y = (regs_in[5] << 32) | regs_in[6]
+    if operation(x, y) % (1 << 64) != (want[3] << 32) | want[4]:
+        raise RuntimeError(f"incorrect {op} result for {arch}")
+    if arch == "ppc32":
+        assembly = split
+    else:
+        assembly = f"rldimi 4,3,32,0\nrldimi 6,5,32,0\n{native}\nrldicl 3,4,32,32"
+    if assemble(assembly + "\nblr\n") != image:
+        raise RuntimeError(f"LLVM disagrees on {op} encoding for {arch}")
 
 
 def check():
@@ -30,18 +66,42 @@ def check():
         ("e5500", unicorn.UC_MODE_PPC64, ppc.UC_CPU_PPC64_E5500),
     ]
     vectors = 0
+    long_vectors = 0
+    long_runs = 0
     for line in sys.stdin:
-        if not line.startswith("ppc-check "):
+        if line.startswith("ppc-check "):
+            arch_filter = None
+            _, name, body, init, expected = line.split()
+            vectors += 1
+        elif line.startswith("ppc-long "):
+            _, arch_filter, name, body, init, expected = line.split()
+            long_vectors += 1
+        else:
             continue
-        _, name, body, init, expected = line.split()
         image = bytes(map(int, body.split(",")))
         regs_in = list(map(int, init.split(",")))
         want = list(map(int, expected.split(",")))
+        if arch_filter is not None:
+            check_long(arch_filter, name, image, regs_in, want)
+            # Unicorn 2.1.2 raises UC_ERR_EXCEPTION at rldimi with its PPC64
+            # CPU models. Keep those execution tests separately selectable.
+            if arch_filter != "ppc32" and "--native-unicorn" not in sys.argv:
+                continue
+            long_runs += 1
         for arch, mode, model in cpus:
-            got = execute(mode, model, image, regs_in)
+            if arch_filter and arch_filter != arch:
+                continue
+            dirty = arch_filter is not None and mode == unicorn.UC_MODE_PPC64
+            try:
+                got = execute(mode, model, image, regs_in, dirty)
+            except unicorn.UcError as error:
+                raise RuntimeError(f"{name} on {arch}, {image.hex()}") from error
             if got != want:
                 raise RuntimeError(f"{name} on {arch} expected {want}, received {got}")
-        vectors += 1
+    if long_vectors != 126:
+        raise RuntimeError(f"incomplete long regression stream ({long_vectors} vectors)")
+    print(f"{long_vectors} EABI long vectors matched LLVM and independent arithmetic")
+    print(f"{long_runs} long vectors executed in Unicorn ({long_vectors - long_runs} unexecuted)")
     if vectors != 224:
         raise RuntimeError(f"incomplete regression stream ({vectors} vectors)")
     print(f"{vectors} vectors passed on PPC32, PPC64 970 and e5500 ({3 * vectors} runs)")

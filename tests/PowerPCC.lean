@@ -4,6 +4,7 @@
   term to PPC bytes is covered by PowerPC.Compiler.compile_correct.
 -/
 import LCC.PowerPC.Compilerproof
+import LCC.PowerPC.Longproof
 import LCC.Driver.FrontendHook
 
 namespace LCC.PowerPC.Tests
@@ -57,7 +58,36 @@ private def castVector (op : Cminor.UnaryOperation) : IO Unit :=
   vectors (reprStr op) (Encoding.compileBytes
     ⟨Leaf.wordSig 1, [.xH], [], 0, .Sreturn (some (.Eunop op (.Evar .xH)))⟩)
 
+def longLeaf (op : Cminor.BinaryOperation) : Cminor.Function :=
+  ⟨Long.sig, [.xH,.xO .xH], [], 0,
+    .Sreturn (some (.Ebinop op (.Evar .xH) (.Evar (.xO .xH))))⟩
+
+#guard (Long.compile ⟨.ppc64,.eabi⟩ (longLeaf .Odivl)).isNone
+#guard (Long.compile ⟨.ppc32,.linux⟩ (longLeaf .Oaddl)).map List.length == some 12
+#guard (Long.compile ⟨.e5500,.diab⟩ (longLeaf .Oaddl)).map List.length == some 20
+#print axioms Long.compile_correct
+#print axioms Long.runBytes_emit
+#print axioms Long.Split.correct
+#print axioms Long.Native.correct
+
+private def longVectors : IO Unit := do
+  for model in [Target.PpcModel.ppc32, .ppc64, .e5500] do
+    let target : Config := ⟨model, .linux⟩
+    for op in [Cminor.BinaryOperation.Oaddl, .Osubl, .Omull, .Oandl, .Oorl, .Oxorl] do
+      let some bytes := Long.compile target (longLeaf op) | throw (IO.userError "long leaf rejected")
+      let contents := String.intercalate "," (bytes.map fun b => toString b.toNat)
+      for seed in [0, 1, 0xffffffff, 0x80000000, 0x7fffffff, 0xfedcba98, 0x01234567] do
+        let r : Long.Native.Regs := fun reg =>
+          BitVec.ofNat 64 (0xd234567800000000 + seed + (reg.toNat + 28) % 32 * 0x9e3779b9)
+        let some final := Long.runBytes target bytes r 0 | throw (IO.userError "long decoder rejected")
+        let cpu := match model with
+          | .ppc32 => "ppc32"
+          | .ppc64 => "ppc64-970"
+          | .e5500 => "e5500"
+        IO.println s!"ppc-long {cpu} {reprStr op} {contents} {regsLine (Long.Native.words r)} {regsLine final}"
+
 def executionVectors : IO Unit := do
+  longVectors
   for op in [Cminor.BinaryOperation.Oadd, .Osub, .Omul, .Oand, .Oor, .Oxor] do
     leafVector op
   for op in [Cminor.UnaryOperation.Ocast8unsigned, .Ocast16unsigned, .Ocast8signed,
