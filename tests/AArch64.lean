@@ -784,3 +784,39 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms SupportedOp.simulate
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def branchCode (setup : Mach.code) (c : Condition) (args : List Mreg) : Mach.code :=
+  setup ++ [.Mcond c args .xH, .Mop (.Ointconst 0) [] .R0, .Mreturn,
+    .Mlabel .xH, .Mop (.Ointconst 1) [] .R0, .Mreturn]
+
+#guard runMach (branchCode [.Mop (.Ointconst 0x80000000) [] .R1]
+  (.Ccompimm .Clt 0x12345678) [.R1]) == some 1
+#guard runMach (branchCode [.Mop (.Ointconst 0xffffffff) [] .R1]
+  (.Ccompuimm .Clt 0x12345678) [.R1]) == some 0
+#guard runMach (branchCode [.Mop (.Ointconst 0x4000) [] .R1]
+  (.Cmasknotzero 0x4000) [.R1]) == some 1
+#guard runMach (branchCode [.Mop (.Olongconst 0x8000000000000000) [] .R1]
+  (.Cmasklzero 0x8000000000000000) [.R1]) == some 0
+#guard runMach (branchCode [.Mop (.Olongconst 0x100000000) [] .R1]
+  (.Cmasklzero 0x1234567812345678) [.R1]) == some 1
+#guard runMach (branchCode [.Mop (.Ofloatconst (Float.of_bits 0x7ff8000000000001)) [] .F1]
+  (.Cnotcompfzero .Cle) [.F1]) == some 1
+#guard runMach (branchCode [.Mop (.Oaddrstack 16) [] .R1, .Mop (.Oaddrstack 24) [] .R2]
+  (.Ccomplu .Clt) [.R1,.R2]) == some 1
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (syms : Symbols)
+    (p : Mach.program) (tp : Asm.Program) (h : transf_program syms p = .ok tp) :
+    ForwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) ∧
+    BackwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) :=
+  ⟨transf_program_correct abi rel h, transf_program_backward abi rel h⟩
+
+#print axioms branch_plan
+#print axioms SupportedCode.of_translation
+#print axioms translated_eligible
+#print axioms transf_program_correct
+#print axioms transf_program_backward
+
+end LCC.AArch64

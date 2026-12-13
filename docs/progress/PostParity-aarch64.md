@@ -1,5 +1,9 @@
 # AArch64 backend
 
+The latest [whole-program simulation](#2026-12-14--complete-mach-to-asm-simulation)
+covers every successful Mach translation on Linux and Apple ABIs.
+The earlier dated checkpoints below track intermediate limitations.
+
 ## 2026-12-14 — target parameters, operators, registers and calling conventions
 
 Build from this branch with `lake build LCC.AArch64 LCC` and test with
@@ -469,3 +473,35 @@ and executed conditional select and comparison examples. Printed axioms
 remain a subset of propext, Classical.choice and Quot.sound. Next finish
 Mcond and discharge the program coverage premise. Earlier passes,
 assembly expansion, printing and driver support remain open.
+
+## 2026-12-14 — Complete Mach to Asm simulation
+
+AsmBranchPlan verifies Mcond, including the compare/branch path, all
+optimized zero tests, and the bit-test lowering of single-bit masks.
+The simulation now covers every accepted Mach instruction. AsmCoverage
+derives the syntax witness from translation itself and translated_eligible
+does the same for program definitions. There is no user-supplied coverage,
+source behavior, initialization, termination or evaluation premise.
+
+The principal theorems in LCC.AArch64.Asmgen are transf_program_correct
+and transf_program_backward. For every successful transf_program syms p =
+.ok tp, they provide Smallstep.ForwardSimulation and BackwardSimulation
+respectively between Mach.semantics abi (return_address_offset syms) p
+and Asm.semantics abi rel tp. Both Linux AAPCS64 and Apple ABIs are
+included. ExternalCalls remains the existing interface. The input syms
+specifies symbol-placement decisions. The input rel is any relocation
+model satisfying the high/low address identity. The return-address
+relation is computed from translated suffix lengths and used throughout
+the stack simulation.
+
+Explicit AsmBranchPlan, AsmLabels, AsmBranches, AsmCoverage,
+AsmSimulation, LCC.AArch64 and LCC builds passed (1943 jobs).
+tests/AArch64.lean passed including both theorem statements on arbitrary
+programs, signed and unsigned large comparisons, direct bit tests, large
+non-encodable masks, NaNs and same-block pointer order. Both final
+theorems print exactly propext, Classical.choice and Quot.sound. No
+new axioms, proof escapes or unverified driver path were introduced.
+
+The target language is the unexpanded AArch64 semantics. Next connect
+earlier pipeline stages and expansion, then printing and driver integration.
+This result alone does not provide a C-to-object compiler.

@@ -4,6 +4,7 @@
   source execution, memory initialization, or evaluation certificate.
 -/
 import LCC.AArch64.AsmBuiltin
+import LCC.AArch64.AsmCoverage
 
 namespace LCC.AArch64
 
@@ -320,27 +321,32 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         obtain ⟨t, jump, tsp, tpc, agree', target, suffix, ht, next⟩ :=
           branch_step abi rel (m := tm) trprog fn body hfind loc pc rfl rfl agree (fun _ => rfl)
         exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext (by simp)⟩
-    | @cond z a lbl c tail =>
+    | @branch cond args lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
-      change transl_cond_branch z.cond [a] lbl k = .ok ac at hi
-      obtain ⟨r, hr, rfl⟩ := ZeroTest.ireg hi
-      have le := agree a
-      rw [hr] at le
+      change transl_cond_branch cond args lbl k = .ok ac at hi
+      have plan := branch_plan rel (LCC.Genv.globalenv tp) tm rs hi
       cases step with
       | exec_Mcond_true _ _ f' _ _ _ _ _ _ _ _ ms' eval hfun hfind hrs =>
         have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
         subst f'
         subst ms'
-        obtain ⟨t, jump, tsp, tpc, agree', target, suffix, ht, next⟩ :=
-          branch_step abi rel (m := tm) trprog fn body hfind loc pc rfl rfl agree
-            (fun tf => z.execute (z.extends_eval ext eval) le lbl rel _ tf)
-        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext (by simp)⟩
+        rw [show condition_value rs tm cond args = some true from condition_refine cond agree ext eval] at plan
+        obtain ⟨u, i, prep, ready, usp, same, kept, fire⟩ := plan.prepare abi loc
+        have agree' : Agree ms u := fun r => by rw [kept]; exact agree r
+        obtain ⟨t, jump, tsp, tpc, agree'', target, suffix, ht, next⟩ :=
+          branch_step abi rel (m := tm) trprog fn body hfind ready (same fb pc) rfl rfl agree' fire
+        exact ⟨_, star_plus_trans _ prep (plus_one _ jump) rfl,
+          .run valid fn body target ht next (tsp.trans (usp.trans sp)) tpc agree'' ext (by simp)⟩
       | exec_Mcond_false _ _ _ _ _ _ _ _ _ ms' eval hrs =>
         subst ms'
-        have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs tm) E0 (.State (nextinstr rs) tm) :=
-          loc.step abi (fun tf => z.execute (z.extends_eval ext eval) le lbl rel _ tf)
-        exact ⟨_, plus_one _ hs, .run valid fn body tail hk (loc.next rfl) sp
-          (same_block_next (rs := rs) rfl fb pc) agree.next ext (by simp [it1_is_parent])⟩
+        rw [show condition_value rs tm cond args = some false from condition_refine cond agree ext eval] at plan
+        obtain ⟨u, i, prep, ready, usp, same, kept, fire⟩ := plan.prepare abi loc
+        have agree' : Agree ms u := fun r => by rw [kept]; exact agree r
+        have hs : Step abi rel (LCC.Genv.globalenv tp) (.State u tm) E0 (.State (nextinstr u) tm) :=
+          ready.step abi fire
+        exact ⟨_, star_plus_trans _ prep (plus_one _ hs) rfl,
+          .run valid fn body tail hk (ready.next rfl) (usp.trans sp)
+            (same_block_next (rs := u) rfl fb (same fb pc)) agree'.next ext (by simp [it1_is_parent])⟩
     | @table a tbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       obtain ⟨r, hr, rfl⟩ := transl_table_inv hi
@@ -444,6 +450,32 @@ theorem calls_backward [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
     BackwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) :=
   forward_to_backward_simulation _ _ (calls_forward abi rel tr coverage)
     (Mach.semantics_receptive abi _ p) (semantics_determinate abi rel tp)
+
+theorem translated_eligible {syms : Symbols} {p : Mach.program} {tp : Asm.Program}
+    (tr : transf_program syms p = .ok tp) : ∀ fb, Eligible true p fb := by
+  intro fb f fn
+  obtain ⟨tf, _, ht⟩ := functions_translated (transf_program_match tr) fn
+  cases h : transf_function syms f with
+  | error msg =>
+    simp only [transf_fundef, transf_partial_fundef, h, Res.bind_def, Res.bind] at ht
+    contradiction
+  | ok tf' =>
+    obtain ⟨_, code, _⟩ := transf_function_inv h
+    exact .of_translation code
+
+/-- Whole-program Mach to unexpanded AArch64 Asm simulation. The
+    return-address relation uses translated suffix lengths. -/
+theorem transf_program_correct [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+    {syms : Symbols} {p : Mach.program} {tp : Asm.Program}
+    (tr : transf_program syms p = .ok tp) :
+    ForwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) :=
+  calls_forward abi rel tr (translated_eligible tr)
+
+theorem transf_program_backward [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+    {syms : Symbols} {p : Mach.program} {tp : Asm.Program}
+    (tr : transf_program syms p = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) :=
+  calls_backward abi rel tr (translated_eligible tr)
 
 theorem integer_forward [ExternalCalls] (abi : Archi.AbiKind)
     (ret : Mach.Function → Mach.code → Ptrofs → Prop) (rel : Relocation)

@@ -27,8 +27,9 @@ together with `separate_transf_c_program_correct`,
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
 A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
-is in development for Linux and Apple systems. The driver still supports
-only x86-64 Linux.
+has checked forward and backward simulations from Mach to unexpanded Asm
+for Linux and Apple ABIs. Earlier passes, expansion and printing remain
+in development. The driver still supports only x86-64 Linux.
 
 ## Status (2026-12-05)
 

@@ -2623,3 +2623,12 @@ discharges operation syntax for every successful transl_op. Explicit
 modules, root and tests/AArch64.lean passed. See
 [the AArch64 record](docs/progress/PostParity-aarch64.md). Next remove
 the remaining conditional branch restriction.
+
+## 2026-12-14 — post-parity AArch64 whole-program simulation
+
+Asmgen.transf_program_correct and transf_program_backward prove the two
+simulation directions from Mach to unexpanded Asm for every successful
+translation on either ABI. No additional syntax or program-coverage
+premise remains. Explicit modules, root and tests/AArch64.lean passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next
+connect the preceding pipeline and the assembly expansion boundary.

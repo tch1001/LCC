@@ -3,7 +3,7 @@
   the code generator recursively, including variable-length constants.
 -/
 import LCC.AArch64.AsmParam
-import LCC.AArch64.AsmSelect
+import LCC.AArch64.AsmBranchPlan
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
@@ -17,37 +17,6 @@ inductive SupportedOp : Operation → List Mreg → Prop where
   | int (x : Int32) : SupportedOp (.Ointconst x) []
   | long (x : Int64) : SupportedOp (.Olongconst x) []
   | bin (b : BinaryInt) (a1 a2 : Mreg) : SupportedOp b.op [a1, a2]
-
-/-- Signed and unsigned zero tests for either integer width. -/
-structure ZeroTest where
-  size : Isize
-  unsigned : Bool
-  eq : Bool
-
-def ZeroTest.cond (z : ZeroTest) : Condition :=
-  let cmp := if z.eq then Comparison.Ceq else .Cne
-  match z.size, z.unsigned with
-  | .W, false => .Ccompimm cmp I32.zero
-  | .W, true => .Ccompuimm cmp I32.zero
-  | .X, false => .Ccomplimm cmp I64.zero
-  | .X, true => .Ccompluimm cmp I64.zero
-
-def ZeroTest.instr (z : ZeroTest) (r : Ireg) (lbl : Label) : Instruction :=
-  if z.eq then .Pcbz z.size r lbl else .Pcbnz z.size r lbl
-
-theorem ZeroTest.transl (z : ZeroTest) (a : Mreg) (lbl : Label) (k : Code) :
-    transl_cond_branch z.cond [a] lbl k = (do return z.instr (← ireg_of a) lbl :: k) := by
-  rcases z with ⟨sz, u, e⟩
-  cases sz <;> cases u <;> cases e <;> rfl
-
-theorem ZeroTest.ireg {z : ZeroTest} {a : Mreg} {lbl : Label} {k c : Code}
-    (h : transl_cond_branch z.cond [a] lbl k = .ok c) :
-    ∃ r, preg_of a = .IR r ∧ c = z.instr r lbl :: k := by
-  rw [z.transl] at h
-  cases ha : ireg_of a <;> simp only [ha, Res.bind_def, Res.pure_def, Res.bind] at h
-  · cases h
-    exact ⟨_, ireg_of_eq ha, rfl⟩
-  · contradiction
 
 /-- This predicate only inspects instruction syntax. -/
 inductive SupportedCode (calls : Bool) : Mach.code → Prop where
@@ -67,14 +36,17 @@ inductive SupportedCode (calls : Bool) : Mach.code → Prop where
       SupportedCode calls (.Mbuiltin ef args res :: c)
   | label {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mlabel lbl :: c)
   | jump {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgoto lbl :: c)
-  | cond (z : ZeroTest) {a lbl c} (tail : SupportedCode calls c) :
-      SupportedCode calls (.Mcond z.cond [a] lbl :: c)
+  | branch {cond args lbl c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mcond cond args lbl :: c)
   | table {a tbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mjumptable a tbl :: c)
 
   | tailcall {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
       SupportedCode calls (.Mtailcall sg ros :: c)
   | call {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
       SupportedCode calls (.Mcall sg ros :: c)
+
+theorem SupportedCode.cond {calls : Bool} (z : ZeroTest) {a lbl c} (tail : SupportedCode calls c) :
+    SupportedCode calls (.Mcond z.cond [a] lbl :: c) := .branch tail
 
 theorem SupportedCode.ret {calls : Bool} : SupportedCode calls [.Mreturn] := .returning .nil
 
@@ -319,11 +291,16 @@ theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     change Res.ok (.Pb l :: k) = .ok ac at hi
     cases hi
     exact (ih hk find).skip (by simp)
-  | @cond z a l c tail ih =>
+  | @branch cond args l c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
-    change transl_cond_branch z.cond [a] l k = .ok ac at hi
-    obtain ⟨r, _, rfl⟩ := ZeroTest.ireg hi
-    exact (ih hk find).skip (by unfold ZeroTest.instr; split <;> simp)
+    change transl_cond_branch cond args l k = .ok ac at hi
+    have plan := branch_plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv [])
+      Mem.empty (fun _ => .Vundef) hi
+    cases plan with
+    | direct plain _ => exact (ih hk find).skip (plain _)
+    | tested flags =>
+      obtain ⟨good, suffix, ht, target⟩ := ih hk find
+      exact ⟨good, suffix, ht, flags.labels (target.skip (by simp))⟩
   | table _ ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     obtain ⟨r, _, rfl⟩ := transl_table_inv hi

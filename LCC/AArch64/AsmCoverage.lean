@@ -157,4 +157,30 @@ theorem SupportedOp.of_translation {op : Operation} {args : List Mreg} {dst : Mr
     | Osel c ty => exact .sel c ty r q _
     | _ => contradiction
 
+theorem SupportedCode.of_translation {syms : Symbols} {f : Mach.Function} {c : Mach.code}
+    {before : Bool} {ac : Code} (tr : transl_code syms f c before = .ok ac) :
+    SupportedCode true c := by
+  induction c generalizing ac before with
+  | nil => exact .nil
+  | cons i c ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    have tail := ih hk
+    cases i with
+    | Mgetstack => exact .get tail
+    | Msetstack => exact .put tail
+    | Mgetparam => exact .param tail
+    | Mop op args dst =>
+      change transl_op syms.relocatable op args dst k = .ok ac at hi
+      exact .op (.of_translation hi) tail
+    | Mload => exact .load tail
+    | Mstore => exact .store tail
+    | Mcall => exact .call rfl tail
+    | Mtailcall => exact .tailcall rfl tail
+    | Mbuiltin => exact .builtin tail
+    | Mlabel => exact .label tail
+    | Mgoto => exact .jump tail
+    | Mcond => exact .branch tail
+    | Mjumptable => exact .table tail
+    | Mreturn => exact .returning tail
+
 end LCC.AArch64.Asmgen
