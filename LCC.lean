@@ -393,3 +393,4 @@ import LCC.Cparser.ElabEnvProof
 import LCC.Cfrontend.C2CDirectProgram
 import LCC.Driver.Integration.Candidate
 import LCC.Runtime.SaveFrame
+import LCC.X86.Binary.Rip

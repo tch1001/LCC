@@ -4042,3 +4042,13 @@ are still present. Explicit module and root builds passed (1,903 jobs),
 as did 26 axiom checks and linked tests including six complete prologue
 runs. Next connect this frame with the first va_arg. Details in
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity binary, initialized globals
+
+All binary modules and root built. Validated initialized public integer
+objects in writable PT_LOAD ranges, symbol extents and PC32 references
+through their effective addresses. Fourteen positive PIE/non-PIE cases
+passed, including bubble sort and two writable globals. The updated audit
+gave 19/74 default-option PIE cases accepted, five projected. Uninitialized
+storage and section symbols remain next. No current build failure.
+[Details](docs/progress/PostParity-binary.md).

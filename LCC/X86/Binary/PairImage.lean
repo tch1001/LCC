@@ -9,7 +9,8 @@ theorem Valid.separated {name p obj exe i j s t}
     (hs : Located ⟨name,p,obj,exe⟩ i s) (ht : Located ⟨name,p,obj,exe⟩ j t)
     (ne : i ≠ j) : Separated ⟨name,p,obj,exe⟩ s t := by
   obtain ⟨fn,hd,_⟩ := v.located_body hs
-  rcases v.covers _ hd with ⟨_,he⟩ | ⟨_,a,_,ha,_,sep⟩
+  rcases v.covers _ hd with ⟨_,he⟩ | ⟨_,_,he,_⟩ | ⟨_,a,_,ha,_,sep⟩
+  · cases he
   · cases he
   rw [← ha.unique hs]
   exact sep j t ht (Ne.symm ne)

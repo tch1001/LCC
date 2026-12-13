@@ -1,4 +1,4 @@
-/- Closed-function profile for translation validation of system-assembled
+/- Closed integer profile for translation validation of system-assembled
    and linked x86-64 artifacts. The ordinary driver stays unchanged. -/
 import LCC.X86.Binary.Code
 
@@ -13,9 +13,13 @@ abbrev Separated (u : Input) (a b : Location) : Prop :=
   Apart a.exe.addr a.exe.size b.exe.addr b.exe.size
 
 /-- All source definitions must be accounted for, including non-public
-    ones. External calls and data definitions are outside this profile. -/
+    ones. External calls fail closed. Data must be initialized integer
+    objects with separate ranges in both files and the linked image. -/
 def Covers (u : Input) (d : Def) : Prop :=
   (∃ ef, d.2 = .Gfun (.External ef)) ∨
+  (∃ v s, d.2 = .Gvar v ∧ DataAt u d.1 s ∧ Initialized u v s ∧
+    (∀ id t, Located u id t → id ≠ d.1 → Separated u s t) ∧
+    ∀ id t, DataAt u id t → id ≠ d.1 → Separated u s t) ∨
   ∃ (fn : Asm.Function) (s : Location),
     d.2 = .Gfun (.Internal fn) ∧ Located u d.1 s ∧ Body u s fn.fn_code ∧
     ∀ id t, Located u id t → id ≠ d.1 → Separated u s t
@@ -38,10 +42,34 @@ theorem checkApart_sound {u id s} (h : checkApart u id s = true) :
     exact of_decide_eq_true h'
   next => contradiction
 
+def checkDataApart (u : Input) (id : Ident) (s : Location) : Bool :=
+  (variableIds u.program).all fun other =>
+    if other = id then true else
+      match locateData u other with
+      | some ⟨t,_⟩ => decide (Separated u s t)
+      | none => false
+
+theorem checkDataApart_sound {u id s} (h : checkDataApart u id s = true) :
+    ∀ j t, DataAt u j t → j ≠ id → Separated u s t := by
+  intro j t ht hj
+  have h' := List.all_eq_true.mp h j ht.1
+  simp only [if_neg hj] at h'
+  split at h'
+  next v hv _ =>
+    rw [← hv.unique ht]
+    exact of_decide_eq_true h'
+  next => contradiction
+
+def checkVariable (u : Input) (id : Ident) (v : Globvar Unit) : Bool :=
+  match locateData u id with
+  | some ⟨s,_⟩ => checkInitial u v s && checkApart u id s && checkDataApart u id s
+  | none => false
+
 def checkDef (u : Input) (d : Def) : Bool :=
   match d.2, locate u d.1 with
   | .Gfun (.Internal fn), some ⟨s,_⟩ => checkBody u s fn.fn_code && checkApart u d.1 s
   | .Gfun (.External _), _ => true
+  | .Gvar v, _ => checkVariable u d.1 v
   | _, _ => false
 
 theorem checkDef_sound {u d} (h : checkDef u d = true) : Covers u d := by
@@ -49,8 +77,16 @@ theorem checkDef_sound {u d} (h : checkDef u d = true) : Covers u d := by
   split at h
   next fn s hs he _ =>
     have ⟨hb,ha⟩ := Bool.and_eq_true_iff.mp h
-    exact .inr ⟨fn,s,he,hs,checkBody_sound hb,checkApart_sound ha⟩
+    exact .inr (.inr ⟨fn,s,he,hs,checkBody_sound hb,checkApart_sound ha⟩)
   next => exact .inl ⟨_, by assumption⟩
+  next =>
+    unfold checkVariable at h
+    split at h
+    next s hs _ =>
+      simp only [Bool.and_eq_true] at h
+      exact .inr (.inl ⟨_,s,by assumption,hs,checkInitial_sound h.1.1,
+        checkApart_sound h.1.2,checkDataApart_sound h.2⟩)
+    next => contradiction
   next => contradiction
 
 abbrev Shape (name : Ident → String) (p : Asm.program) : Prop :=
@@ -87,12 +123,26 @@ theorem Valid.main {name p obj exe} (h : Valid name p obj exe) :
   change id = _ at he
   subst id
   obtain ⟨hd,hi⟩ := List.mem_filter.mp hd
-  rcases h.covers _ hd with ⟨ef,he⟩ | ⟨fn,s,he,hl,hb,_⟩
+  rcases h.covers _ hd with ⟨ef,he⟩ | ⟨v,_,he,_⟩ | ⟨fn,s,he,hl,hb,_⟩
+  · change d = _ at he
+    subst d
+    contradiction
   · change d = _ at he
     subst d
     contradiction
   change d = _ at he
   subst d
   exact ⟨fn,s,hd,hl,hb⟩
+
+theorem Valid.variable {name p obj exe id} {v : Globvar Unit}
+    (h : Valid name p obj exe)
+    (hd : (id, Globdef.Gvar v) ∈ p.prog_defs) :
+    ∃ s, DataAt ⟨name,p,obj,exe⟩ id s ∧ Initialized ⟨name,p,obj,exe⟩ v s := by
+  rcases h.covers _ hd with ⟨_,he⟩ | ⟨v',s,he,hl,hb,_⟩ | ⟨_,_,he,_⟩
+  · cases he
+  · injection he with h'
+    subst v'
+    exact ⟨s,hl,hb⟩
+  · cases he
 
 end LCC.Binary

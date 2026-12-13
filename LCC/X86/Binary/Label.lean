@@ -81,7 +81,7 @@ theorem Encoded.local_form {u s marks pc i f l}
       (pc : Int) + op.length + d.length + signed d = dest := by
   cases h with
   | plain hp => cases hl <;> cases hp
-  | global form => cases hl <;> cases form
+  | global form | rip form => cases hl <;> cases form
   | resolved => cases hl
   | @branch _ k op n dest d form target width reach =>
     have eq : k = l := by cases form <;> cases hl <;> rfl
