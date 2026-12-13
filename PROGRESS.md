@@ -4452,3 +4452,12 @@ builds passed (1,916 jobs). LP64 structures, pointer traversal, indirect
 calls and sizeof cross-assembled and Linux matched GCC. See the
 [receipt](docs/progress/PostParity-x86.md). The next cross-cutting step
 is a target-dependent C and Cminor memory model for full ILP32.
+
+## 2026-12-14 • Elab lane • Executable direct criterion
+
+Proved `direct_iff` and `direct_elab_file_sound` for a source-only grammar
+and recursion-budget checker. ElabDirect and root built. Eighteen new
+parser-based cases passed, including 140-deep expression and statement
+inputs, with five standard axiom checks. Next, investigate success of
+the final diagnostic passes.
+[Lane note](docs/progress/PostParity-elab.md).
