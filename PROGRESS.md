@@ -2464,3 +2464,11 @@ on real Elab and transform outputs (13 cases). The new evaluator defines a
 partial signed-int observation only. Elab remains unverified. Next, prove
 soundness for a Cabs-to-C typing and translation validator. See
 [the lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 · Post-parity RISC-V · ABI foundations
+
+RV32 ILP32D and RV64 LP64D share the target model of ed8874b. The
+register banks, calls, frame layout, structural proofs and ABI tests
+build, including the root. No driver capability changed. The next step
+is integer operation selection and verified instruction generation.
+See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
