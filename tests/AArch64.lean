@@ -2,6 +2,7 @@
 import LCC.AArch64.AsmSimulation
 import LCC.AArch64.AsmCond
 import LCC.AArch64.AsmCoverage
+import LCC.AArch64.AsmReturn
 import LCC.AArch64.AsmLeaf
 import LCC.AArch64.AsmFrames
 import LCC.AArch64.AsmStraight
@@ -813,6 +814,15 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (syms : Sym
     BackwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) :=
   ⟨transf_program_correct abi rel h, transf_program_backward abi rel h⟩
 
+example (syms : Symbols) (ros : Sum Mreg Ident) (x : Int64) :
+    ∃ ra, return_address_offset syms
+      (int_main [.Mop (.Olongconst x) [] .R1, .Mcall signature_main ros, .Mreturn] 16)
+      [.Mreturn] ra :=
+  return_address_exists syms (sg := signature_main) (ros := ros)
+    ⟨[.Mop (.Olongconst x) [] .R1], rfl⟩
+
+#print axioms transl_instr_tail
+#print axioms return_address_exists
 #print axioms branch_plan
 #print axioms SupportedCode.of_translation
 #print axioms translated_eligible

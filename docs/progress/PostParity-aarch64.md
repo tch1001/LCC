@@ -505,3 +505,23 @@ new axioms, proof escapes or unverified driver path were introduced.
 The target language is the unexpanded AArch64 semantics. Next connect
 earlier pipeline stages and expansion, then printing and driver integration.
 This result alone does not provide a C-to-object compiler.
+
+## 2026-12-14 — Static call-site return addresses
+
+Generalized the label-preservation proof so the same case analysis
+proves that every instruction and code suffix preserves its translated
+continuation. Asmgen.return_address_exists in AsmReturn
+matches the static AArch64 Asmgenproof theorem needed by Stacking. Its
+only premise is that a call followed by the given continuation occurs
+as a suffix of the function. Successful translation bounds the offset
+using the actual assembly prefix length. The defining return-address
+relation is vacuous if translation fails.
+
+Explicit AsmCoverage, AsmLabels, AsmReturn, AsmSimulation, LCC.AArch64
+and root builds passed (1944 jobs). tests/AArch64.lean passed, including
+a call after an arbitrary 64-bit constant. The new result and both
+simulation theorems report only propext, Classical.choice and Quot.sound.
+tests/AArch64Const.lean and tests/aarch64-constants.py passed all 7670
+constant cases for identical Linux and Darwin encodings. Next connect
+the preceding Stacking pass. Expansion, printing and driver integration
+are also outstanding.

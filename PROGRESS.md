@@ -2632,3 +2632,11 @@ translation on either ABI. No additional syntax or program-coverage
 premise remains. Explicit modules, root and tests/AArch64.lean passed.
 See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next
 connect the preceding pipeline and the assembly expansion boundary.
+
+## 2026-12-14 — post-parity AArch64 static return addresses
+
+Asmgen.return_address_exists now supplies the return-address witness
+needed by Stacking at every direct and indirect Mach call. Explicit
+modules and root, tests/AArch64.lean, and the Linux and Darwin constant
+differential passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Connecting Stacking and the earlier pipeline remains open.

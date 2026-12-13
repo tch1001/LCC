@@ -1,9 +1,64 @@
 /- Operation coverage of the simulations follows from translation itself.
    Wrong arities and split-long-only operators cannot translate. -/
-import LCC.AArch64.AsmLabels
+import LCC.AArch64.AsmParam
+import LCC.AArch64.AsmBranchPlan
 
 namespace LCC.AArch64.Asmgen
 open Asm
+
+inductive SupportedOp : Operation → List Mreg → Prop where
+  | cmp (c : Condition) (args : List Mreg) : SupportedOp (.Ocmp c) args
+  | sel (c : Condition) (ty : Typ) (a b : Mreg) (args : List Mreg) :
+      SupportedOp (.Osel c ty) (a :: b :: args)
+  | rounded (sz : Isize) (n : Int32) (r : Mreg) : SupportedOp (rounded_op sz n) [r]
+  | reg {op args} (ok : RegisterOp op args) : SupportedOp op args
+  | int (x : Int32) : SupportedOp (.Ointconst x) []
+  | long (x : Int64) : SupportedOp (.Olongconst x) []
+  | bin (b : BinaryInt) (a1 a2 : Mreg) : SupportedOp b.op [a1, a2]
+
+/-- This predicate only inspects instruction syntax. -/
+inductive SupportedCode (calls : Bool) : Mach.code → Prop where
+  | nil : SupportedCode calls []
+  | returning {c} (tail : SupportedCode calls c) : SupportedCode calls (.Mreturn :: c)
+  | op {op args dst c} (ok : SupportedOp op args) (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mop op args dst :: c)
+  | get {ofs ty dst c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgetstack ofs ty dst :: c)
+  | param {ofs ty dst c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mgetparam ofs ty dst :: c)
+  | put {src ofs ty c} (tail : SupportedCode calls c) : SupportedCode calls (.Msetstack src ofs ty :: c)
+  | load {chunk addr args dst c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mload chunk addr args dst :: c)
+  | store {chunk addr args src c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mstore chunk addr args src :: c)
+  | builtin {ef args res c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mbuiltin ef args res :: c)
+  | label {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mlabel lbl :: c)
+  | jump {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgoto lbl :: c)
+  | branch {cond args lbl c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mcond cond args lbl :: c)
+  | table {a tbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mjumptable a tbl :: c)
+
+  | tailcall {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mtailcall sg ros :: c)
+  | call {sg ros c} (enabled : calls = true) (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mcall sg ros :: c)
+
+theorem SupportedCode.cond {calls : Bool} (z : ZeroTest) {a lbl c} (tail : SupportedCode calls c) :
+    SupportedCode calls (.Mcond z.cond [a] lbl :: c) := .branch tail
+
+theorem SupportedCode.ret {calls : Bool} : SupportedCode calls [.Mreturn] := .returning .nil
+
+abbrev IntegerCode := SupportedCode false
+
+theorem transl_cons_inv {syms : Symbols} {f : Mach.Function} {p : Bool}
+    {i : Mach.Instruction} {c : Mach.code} {ac : Code}
+    (tr : transl_code syms f (i :: c) p = .ok ac) :
+    ∃ k, transl_code syms f c (it1_is_parent p i) = .ok k ∧
+      transl_instr syms f i p k = .ok ac := by
+  simp only [transl_code, Res.bind_def] at tr
+  cases ht : transl_code syms f c (it1_is_parent p i) <;>
+    simp only [ht, Res.bind] at tr <;> try contradiction
+  exact ⟨_, rfl, tr⟩
 
 set_option maxHeartbeats 2000000 in
 theorem SupportedOp.of_translation {op : Operation} {args : List Mreg} {dst : Mreg}
