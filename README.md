@@ -33,6 +33,10 @@ It also proves projected byte execution for direct calls, constant-return
 main frames and a caller that adds one to a constant-return leaf’s result
 under explicit memory conditions. Both gates run separately from the
 ordinary compiler and leave the semantic preservation theorem unchanged.
+After building `LCC.X86.Binary.Check`, run
+`lake env lean --run tools/CheckBinary.lean file.i file.o program`.
+Add `--require-execution` before the paths to require a projected return
+theorem for the program.
 
 ## Status (2026-12-05)
 

@@ -2480,3 +2480,12 @@ New PIE and non-PIE fixture passed in both the projected machine and the
 native process. No outstanding build error. The complete execution proof
 remains shape-restricted. Next, expose an opt-in command for real artifact
 checks. [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, artifact checker
+
+Added the read-only `tools/CheckBinary.lean` command. `Binary.checkSource_sound`
+proves the frontend/compilation path and file-check scope evidence. Strict
+mode rejects programs without an execution theorem. Explicit module and
+root builds and all binary checks passed. IO and C text semantics stay
+outside this result. Next, prove local branch evidence against Asm labels.
+[Usage and details](docs/progress/PostParity-binary.md).

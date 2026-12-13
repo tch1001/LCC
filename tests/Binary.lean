@@ -1,5 +1,4 @@
-import LCC.X86.Binary.Constant
-import LCC.X86.Binary.Caller
+import LCC.X86.Binary.Check
 
 open LCC LCC.Binary LCC.Binary.Elf
 
@@ -18,6 +17,7 @@ open LCC LCC.Binary LCC.Binary.Elf
 #print axioms CallSite.step
 #print axioms CallSite.roundtrip
 #print axioms validated_caller
+#print axioms checkSource_sound
 
 private def fail (msg : String) : IO α := throw (IO.userError msg)
 
