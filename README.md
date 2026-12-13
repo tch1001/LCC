@@ -26,6 +26,10 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+[Target infrastructure](docs/progress/PostParity-targets.md) models 39 CompCert
+configurations, including RV32 and RV64. Only x86-64 Linux has a deployed
+compiler and preservation theorem.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`

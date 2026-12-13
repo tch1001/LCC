@@ -16,6 +16,7 @@ import LCC.Lib.Postorder
 import LCC.Lib.Parmov
 import LCC.Common.Errors
 import LCC.Common.Subtyping
+import LCC.Target.Spec
 import LCC.X86.Archi
 import LCC.Lib.Integers
 import LCC.Common.AST
