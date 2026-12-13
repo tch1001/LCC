@@ -4665,3 +4665,11 @@ reports passed, and the header example returned 42 for all 39 targets.
 This uses a fixed frontend and produces no machine code. Next repeat
 the combined audit and native regressions on the final snapshots.
 See [the integration record](docs/progress/PostParity-integration.md).
+
+## 2026-12-14 — Post-parity C2C, standalone verification
+
+Recorded the unchanged shared CSemantics dependency. The full native
+regression suite matched CompCert byte for byte and at runtime on all 84
+cases. Root, lcc, all C2C proofs and the production proof boundary passed.
+Remaining work begins with earlier-stage loop preservation and internal
+calls. See docs/progress/PostParity-c2c.md.
