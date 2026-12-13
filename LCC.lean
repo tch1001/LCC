@@ -24,6 +24,8 @@ import LCC.Target.Machine
 import LCC.Target.Memdata
 import LCC.Target.Split
 import LCC.Target.Memory
+import LCC.Target.Operators
+import LCC.Target.Cminor
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.Lib.Integers

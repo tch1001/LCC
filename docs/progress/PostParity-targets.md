@@ -177,3 +177,31 @@ unaligned accesses, permissions, freeing, pointer preservation and a
 32-bit overflow case where the underlying block has sufficient permissions.
 Full memory injection/extension, target-wide semantics and code generation
 remain open. Next connect target-specific pointer arithmetic.
+
+## 2026-12-14 · Pointer operators and Cminor expressions
+
+`LCC.Target.Operators` implements Value.add, sub, addl, subl, cmpu_bool and
+cmplu_bool using the selected pointer width. Two general displacement
+round-trip proofs include modular wraparound. Pointer comparisons distinguish
+weak validity (including one-past) from cross-block validity.
+
+`LCC.Target.Cminor.eval` executes every Cminor expression constructor and
+every unary and binary opcode. It uses the actual Cminor syntax, an explicit
+symbol resolver and variable environment, target memory and the selected
+arithmetic. Shared numeric operations have an explicit exhaustive list.
+Offset fields in the existing syntax are 64-bit. On a narrower target an
+out-of-range offset fails evaluation. offset_exact and offset_sound prove
+that accepted offsets are lossless, including all encodings from the target.
+
+At the existing built target, run_iff proves equivalence to Cminor.EvalExpr
+for arbitrary global environment, stack pointer, environment, memory,
+expression and value. stuck_iff proves exact correspondence for the absence
+of a derivation. These results do not entail a compiler simulation for a
+different target or a theorem about external calls.
+
+`lake build LCC.Target.Operators`, `lake build LCC.Target.Cminor`,
+`lake env lean tests/TargetCminor.lean` and `lake build LCC` (1,900 jobs)
+passed. The five inspected proofs use at most the three standard axioms.
+Regressions exercise pointer add/subtract, stack/global addresses, variable
+lookup, weak validity, memory reads, out-of-range constants and floating NaN
+selection. Next connect expression-list evaluation and Cminor transitions.

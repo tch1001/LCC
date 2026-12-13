@@ -2492,3 +2492,12 @@ pointer bounds and split accesses. Checked read-after-write, disjoint load
 preservation, specialization and all four split theorems. Root and memory
 regressions pass. Next connect target-dependent integer and pointer operators.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor expressions
+
+LCC.Target.Operators and LCC.Target.Cminor support target-width pointer
+arithmetic, comparisons, all Cminor expression forms, all unary and binary
+operations and memory reads. run_iff and stuck_iff characterize the built
+specialization exactly against Cminor.EvalExpr. Root and TargetCminor
+regressions passed. Next advance expression lists and Cminor transitions.
+See [the target receipt](docs/progress/PostParity-targets.md).
