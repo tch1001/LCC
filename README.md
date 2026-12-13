@@ -123,7 +123,7 @@ The [integration notes](docs/progress/PostParity-integration.md) describe the
 entry conditions and limitations. Try the optional checker on x86-64 Linux.
 
 ```sh
-lake build LCC.Driver.Integration.Emit LCC.Driver.Integration.Candidate LCC.Driver.Integration.Scalar
+lake build LCC.Driver.Integration.Emit LCC.Driver.Integration.Candidate LCC.Driver.Integration.Scalar LCC.Driver.Integration.RiscV
 printf 'int main(void) { return 40 + 2; }\n' > main.c
 lake env lean --run tools/CheckSource.lean emit main.c > main.s
 gcc -c main.s -o main.o
@@ -149,6 +149,16 @@ a raw source program with a single signed integer return expression.
 The proofs include the source grammar, frontend and scalar instruction
 semantics under the entry stack conditions. Assembling and running the
 listing are separate tests.
+
+For the experimental RV32 and RV64 Linux register models, after the build above use
+`lake env lean --run tools/CheckSource.lean riscv riscv32-linux main.c > main32.s`
+or substitute `riscv64-linux`. This checks a single `int main(void)` with
+an expression over signed integer literals, unary signs, complement,
+addition, subtraction, multiplication, bitwise operators and comparisons.
+The raw source result is proved through target-specific Cminor execution to
+the XLEN-wide return register. Assembly text and linked execution are tested
+separately. See the [RISC-V notes](docs/progress/PostParity-riscv.md) for
+the wider leaf compiler and its distinct semantic boundaries.
 
 Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.

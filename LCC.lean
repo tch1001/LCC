@@ -416,3 +416,4 @@ import LCC.Cparser.ElabBodyProof
 import LCC.Cfrontend.C2CLocalStmt
 import LCC.Driver.Integration.Closed
 import LCC.Driver.Integration.Scalar
+import LCC.Driver.Integration.RiscV

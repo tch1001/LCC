@@ -357,3 +357,42 @@ transcripts matched and two source-to-linked-image checks succeeded,
 the independent binary check and the full-source check.
 Next connect checked source expressions to the RISC-V modes and finish the
 combined tests. General pipeline coverage and optimizations remain open.
+
+## 2026-12-14 · Checked raw C through RV32 and RV64
+
+The combined run at `bf07a19` completed. The build of all explicit targets,
+entry proofs and executable roots took 2,621 jobs. The scanner included 407
+extra paths. All 93 Lean test and tool files passed. Native assembly equality
+and stdout and exit status equality were both 84/84. Of 74 default-option
+triples the independent object validator accepted 19, with five projected
+executions. The two raw-source results above were reproduced on freshly
+generated triples. The preprocessing suite with fixture headers validated
+all 84 frontend translations. Runtime checks tested 16 linked leaves, 20
+damaged variants and 32 executions. The driver, failures and response-file
+checks passed. Cross-target tests included 29,440 RISC-V differential calls
+plus four checked mains and 714 PowerPC Unicorn runs. QEMU was unavailable
+in this environment. LLVM checked encodings including 84 native long vectors,
+360 floating vectors, 120 loads and 120 stores.
+
+The RISC-V source extension uses the real `IntegerC.expr` and
+`CheckedMain.lower` on a checked signed integer subset. Only literal
+translation compares the independent spelling evaluator and compiler.
+Operation proofs are by induction, independent of symbols, stack, local
+bindings and memory. `RiscV.lower_sound` proves successful initialization,
+allocation, execution and return of the translated Cminor unit in two steps
+on every configured target. This is a statement about portable Cminor
+expressions. The RISC-V code proof remains specific to RV32 and RV64.
+`RiscV.sound` recovers a unique source grammar result, the actual frontend
+and lowering, a terminating Cminor behavior and the XLEN-wide sign-extended
+result for every initial physical register bank. Text emission is identified.
+No assembly-language semantics, linker or hardware proof is implied.
+
+After the full run this module, both entry proof closures and the library
+rebuilt in 2,274 jobs. Four axiom reports used only the three standard
+axioms. Eleven positive and negative Lean guards and the command typecheck
+passed. `lake env python3 -B tests/integration/riscv.py` used Clang, LLD
+and Unicorn to compare both XLENs with and without compressed instructions
+and tested the rejection of `sizeof(long)`. All four listings and their
+Clang references returned −42 in the entry register. The combined script
+now includes that test. Next merge the latest proof extensions and extend
+the direct frontend composition before repeating the proof gate.

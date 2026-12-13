@@ -125,6 +125,7 @@ bash tests/x86-scalar.sh
 bash tests/x86-checked-main.sh --source
 python3 -B tests/aarch64-constants.py
 lake env python3 -B tests/riscv-leaf.py
+lake env python3 -B tests/integration/riscv.py
 ppc=()
 if command -v qemu-ppc >/dev/null && command -v qemu-ppc64 >/dev/null; then
   ppc+=(--qemu)

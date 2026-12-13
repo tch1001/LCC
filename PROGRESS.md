@@ -4333,3 +4333,14 @@ Of 74 default-option corpus programs, 31 preprocessing transcripts and two
 complete source-to-linked-byte examples pass with no supplied headers.
 See [integration notes](docs/progress/PostParity-integration.md) for scope.
 Next connect the RV32/RV64 modes and complete the ongoing combined tests.
+
+### 2026-12-14 · Integration through the RV32 and RV64 integer models
+
+`bf07a19` passed the combined suite with 93 Lean files and 84/84 reference
+parity. A new raw-source route proves Cminor termination for portable signed
+expressions on every target and derives the exact XLEN-wide result for
+RV32 and RV64. The module and root built, and four compressed or uncompressed
+listings returned −42 matching Clang under Unicorn. Native PowerPC64 long
+execution still needs QEMU in this worktree. See the
+[integration notes](docs/progress/PostParity-integration.md).
+Next merge recent extensions and connect the direct frontend theorems.
