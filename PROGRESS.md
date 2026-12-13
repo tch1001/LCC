@@ -4631,3 +4631,11 @@ extension. Built ElabLocalProof, ElabGroupProof and root. The two affected
 regressions and fourteen axiom checks passed. Next, block-body processing
 and debug callbacks.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 — post-parity AArch64 bitfields and extended arithmetic
+
+Proved all twelve insert/extract operations with width clipping and three
+extended operand operations including materialization fallback. Explicit
+modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next handle
+rounded shifts and condition lowering.
