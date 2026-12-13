@@ -281,3 +281,20 @@ and returns including actual free_list execution. `ScopedStmt.convert_exits`
 still requires initial `Named` and `Live` hypotheses. Built 19 explicit
 modules with LCC (1908 jobs). All eleven test files and 56 standard axiom
 probes passed. Next construct the initial relation by allocation.
+
+## 2026-12-14 — Allocation, interning and local function conversion
+
+`C2CLocalAlloc` constructs a live frame from the actual
+`Cexec.do_alloc_variables`. Freeing all blocks is valid in PTree
+enumeration order. `C2CLocalNames` proves converting a list of automatic
+int declarations interns their names, preserves regularity of the atom
+table, and yields a distinct, correctly indexed target scope whenever
+the source names and stamps are duplicate-free. `convertLocalMain_correct`
+proves direct conversion and Csem execution of the entry function with
+these locals, arbitrary assignments to them and the supported control
+flow. Its assumptions are a regular starting atom table, a defined source
+return and the syntactic LocalBody predicate. No allocation or local-memory
+assumptions remain. This is still a function-level theorem. Built all
+22 explicit modules and LCC (1911 jobs), fourteen tests passed with 68
+axiom probes using only the standard axioms. Next prove regularity through
+the preloaded declarations and lift this to the production program call.

@@ -2549,3 +2549,10 @@ Proved creation of a concrete matching store, preservation of the local
 relation and all-order Csem termination of converted returning bodies.
 19 modules, LCC and eleven tests passed. Next discharge the initial
 local frame hypothesis. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, local frame construction
+
+Proved allocation, release, interning and Csem behavior of the actual
+converted main with any number of distinct automatic int locals. 22
+modules, LCC and fourteen tests passed. Next lift to the real driver
+preload. See docs/progress/PostParity-c2c.md.
