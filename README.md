@@ -28,7 +28,10 @@ together with `separate_transf_c_program_correct`,
 
 [Target infrastructure](docs/progress/PostParity-targets.md) models 39 CompCert
 configurations, including RV32 and RV64. Only x86-64 Linux has a deployed
-compiler and preservation theorem.
+compiler and preservation theorem. Run `lcc --list-targets` or
+`lcc --target-info riscv32-linux` to inspect the distinction. An explicit
+`-target` must name a CompCert target matching the selected configuration.
+Use `-conf FILE` for custom configuration filenames.
 
 ## Status (2026-12-05)
 

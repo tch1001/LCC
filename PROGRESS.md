@@ -2450,3 +2450,12 @@ CompCert target configurations. Pointer offsets now have a parameterized
 alternative. The deployed compiler still accepts x86-64 Linux only. Next
 connect name and configuration selection to the driver. See
 [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Driver selection
+
+LCC.Target.Selection and LCC.Driver.Target prove exact name and .ini lookup
+and admission of only the built-in target. Both executables reject conflicting
+-target requests even when -conf or COMPCERT_CONFIG overrides the file lookup.
+The root and executable builds, Lean checks, target CLI and existing driver CLI
+tests pass. Next instantiate target-dependent machine and memory operations.
+See [the target receipt](docs/progress/PostParity-targets.md).
