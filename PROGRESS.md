@@ -3617,3 +3617,28 @@ arithmetic into the step simulation and compose the cases.
 internal subset theorem and a family of closed compiler and termination
 proofs for arbitrary input words. The three new modules, ARM tests and
 root build passed. Next extend simulation to explicit memory instructions.
+
+## 2026-12-14 · Post-parity RISC-V · RV32 immediate shifts
+
+The split path proves left, arithmetic-right and logical-right shifts
+for counts 0–63. Builds, Lean regressions and 28,000 differential calls
+passed across RV32IMAFD, RV32IMAFDC, RV64IMAFD and RV64IMAFDC. The
+production driver is unchanged by this lane. Next close the connection
+between the RV32 paired expression compiler and whole function calls.
+See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · RV32 paired calls
+
+The RV32 long long C adapter now goes through Cminor function compilation.
+A terminating call with matching input pairs gives E0 and the result in
+a0/a1 in the pre-expansion model. Explicit builds and Lean tests passed,
+as did 28,000 differential calls. Next connect floating-point arithmetic
+to Cminor evaluation. See [the scope and premises](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Hard-float calls
+
+The experimental C path uses Cminor functions for homogeneous FP
+arithmetic. The return-value proof allows different NaN payloads and
+signs. Sqrt and fused builtins retain their separate expression proof.
+Builds, Lean tests and 28,960 emulated calls passed. Next examine
+integer comparison expansion. [Details](docs/progress/PostParity-riscv.md).

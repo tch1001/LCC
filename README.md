@@ -238,7 +238,7 @@ For generated-code runtime against GCC `-O3`, see the opt-in
 
 | Area | Lean modules | CompCert source | Status |
 |---|---|---|---|
-| `LCC/RISCV/` | [RV32 and RV64](docs/progress/PostParity-riscv.md) | `riscV/*.v` | Experimental integer and hard-float C leaves to assembly, with separate Cminor integer and FP expression proofs |
+| `LCC/RISCV/` | [RV32 and RV64](docs/progress/PostParity-riscv.md) | `riscV/*.v` | Experimental integer and hard-float C leaves to assembly, with Cminor call proofs for integer and basic FP arithmetic |
 | `LCC/Lib/` | Coqlib, Maps, Integers, Floats (+`_reals`), IEEE754_extra (+reals/odd), Iteration, Parmov, Mergesort, Positive, Lattice, Ordered, UnionFind, Heaps, Intv/IntvSets, FSetAVLplus, Postorder, Wfsimpl, Axioms (as theorems), BoolEqual, Decidableplus, Zbits | `lib/*.v` | verified |
 | | Camlcoq, Commandline, Readconfig, Responsefile, Tokenize, Printlines | `lib/*.ml` | glue |
 | `LCC/Common/` | AST, Values, Memdata, Memory (incl. `Memtype.v`), Globalenvs, Events, Smallstep, Behaviors, Linking, Separation, Determinism, Subtyping, Switch, Unityping, Builtins, Errors | `common/*.v` | verified |

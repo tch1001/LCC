@@ -1,7 +1,7 @@
 /- Experimental preprocessed C adapter. See PostParity-riscv.md for limits. -/
 import LCC.RISCV.IntegerC
-import LCC.RISCV.FloatLeaf
-import LCC.RISCV.SplitSelection
+import LCC.RISCV.FloatCall
+import LCC.RISCV.SplitCall
 
 namespace LCC.RISCV
 open LCC.Cparser
@@ -58,19 +58,47 @@ def expr (p : Precision) (env : Bindings) : expression → Option Expr
 termination_by e => sizeOf e
 decreasing_by all_goals simp_wf <;> omega
 
-def lowerFunction : definition → Option (String × Precision × Expr)
+def varName (i : Index) := Pos.ofNat2 (i.val + 1)
+
+def binop : Precision → Bin → Cminor.BinaryOperation
+  | .single, .add => .Oaddfs | .double, .add => .Oaddf
+  | .single, .sub => .Osubfs | .double, .sub => .Osubf
+  | .single, .mul => .Omulfs | .double, .mul => .Omulf
+  | .single, .div => .Odivfs | .double, .div => .Odivf
+
+/-- Square root and fused operations are builtins in Cminor. They retain
+    the separate FP.Expr path until builtin calls are handled. -/
+def toCminor (p : Precision) : Expr → Option Cminor.Expr
+  | .arg i => some (.Evar (varName i))
+  | .unary .neg a => do
+    return .Eunop (if p = .single then .Onegfs else .Onegf) (← toCminor p a)
+  | .unary .abs a => do
+    return .Eunop (if p = .single then .Oabsfs else .Oabsf) (← toCminor p a)
+  | .binary op a b => do return .Ebinop (binop p op) (← toCminor p a) (← toCminor p b)
+  | .unary .sqrt _ | .fused .. => none
+
+def emitC (t : Model) (name : String) (p : Precision) (env : Bindings) (e : Expr) : Option String :=
+  match toCminor p e with
+  | none => emit p name e
+  | some x =>
+    let ids := env.reverse.map (fun binding => varName binding.2)
+    let fn : Cminor.Function := ⟨⟨List.replicate ids.length p.xtype, p.xtype, cc_default⟩,
+      ids, [], 0, .Sreturn (some x)⟩
+    emitFunction t p name fn
+
+def lowerFunction : definition → Option (String × Precision × Bindings × Expr)
   | .FUNDEF specs (.Name name (.PROTO .JUSTBASE (params, false)) [] _) []
       (.BLOCK [.RETURN (some body) _] _) _ => do
     let p ← precision specs
     let env ← bind p params
-    return (name, p, ← expr p env body)
+    return (name, p, env, ← expr p env body)
   | _ => none
 
 end FP
 
 namespace SplitLong
 
-abbrev Bindings := List (String × Arg)
+abbrev Bindings := List (String × Arg × Bool)
 
 /-- Restrict this adapter to expressions whose operands already have
     64-bit rank. Narrow signed and unsigned promotion need separate rules. -/
@@ -86,7 +114,8 @@ def bind (params : List parameter) : Option Bindings := do
     let .PARAM specs (some name) .JUSTBASE [] _ := param | none
     guard (isLongLong specs && (env.lookup name).isNone)
     if h : env.length < 4 then
-      env := (name, ⟨env.length, h⟩) :: env
+      let unsigned := match specs with | .SpecType .Tunsigned :: _ => true | _ => false
+      env := (name, ⟨env.length, h⟩, unsigned) :: env
     else return ← none
   return env
 
@@ -107,17 +136,40 @@ def binaryOp : binary_operator → Option Cminor.BinaryOperation
   | .BAND => some .Oandl | .BOR => some .Oorl | .XOR => some .Oxorl
   | _ => none
 
-def expr (env : Bindings) : expression → Option Cminor.Expr
-  | .VARIABLE name => do return .Evar (varName (← env.lookup name))
-  | .CONSTANT (.CONST_INT s) => do return .Econst (.Olongconst (← literal s))
-  | .UNARY .PLUS x => expr env x
-  | .UNARY .MINUS x => do return .Eunop .Onegl (← expr env x)
-  | .UNARY .BNOT x => do return .Eunop .Onotl (← expr env x)
-  | .BINARY op x y => do
-    return .Ebinop (← binaryOp op) (← expr env x) (← expr env y)
+def shiftCount : expression → Option Cminor.Expr
+  | .CONSTANT (.CONST_INT s) => do
+    let some ⟨_, .Econst (.Ointconst n)⟩ := IntegerC.parseLiteral .rv32 s | none
+    guard (n.toNat < 64)
+    return .Econst (.Ointconst n)
   | _ => none
 
-def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
+/-- The second field tracks signedness through the usual conversions
+    between signed and unsigned long long. -/
+def expr (env : Bindings) : expression → Option (Cminor.Expr × Bool)
+  | .VARIABLE name => do
+    let (i, u) ← env.lookup name
+    return (.Evar (varName i), u)
+  | .CONSTANT (.CONST_INT s) => do
+    let n ← literal s
+    return (.Econst (.Olongconst n), s.toUpper.contains 'U' || n.msb)
+  | .UNARY .PLUS x => expr env x
+  | .UNARY .MINUS x => do
+    let (a, u) ← expr env x
+    return (.Eunop .Onegl a, u)
+  | .UNARY .BNOT x => do
+    let (a, u) ← expr env x
+    return (.Eunop .Onotl a, u)
+  | .BINARY op x y => do
+    let (a, u) ← expr env x
+    match op with
+    | .SHL => return (.Ebinop .Oshll a (← shiftCount y), u)
+    | .SHR => return (.Ebinop (if u then .Oshrlu else .Oshrl) a (← shiftCount y), u)
+    | _ =>
+      let (b, v) ← expr env y
+      return (.Ebinop (← binaryOp op) a b, u || v)
+  | _ => none
+
+def lowerFunction (t : Model) : definition → Option (String × Cminor.Function)
   | .FUNDEF specs (.Name name (.PROTO .JUSTBASE (params, false)) [] _) []
       (.BLOCK [.RETURN (some body) _] _) _ => do
     guard (t.splitlong && isLongLong specs)
@@ -125,7 +177,10 @@ def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
       | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => []
       | _ => params
     let env ← bind ps
-    return (name, ← expr env body)
+    let ids := env.reverse.map (fun binding => varName binding.2.1)
+    let fn : Cminor.Function := ⟨⟨List.replicate ids.length .Xlong, .Xlong, cc_default⟩, ids, [], 0,
+      .Sreturn (some (← expr env body).1)⟩
+    return (name, fn)
   | _ => none
 
 end SplitLong
@@ -140,9 +195,9 @@ def compileText (t : Model) (file source : String) : Except String String := do
     let (name, emitted) ←
       match IntegerC.lowerFunction t decl, FP.lowerFunction decl, SplitLong.lowerFunction t decl with
       | some (name, fn), _, _ => pure (name, emitLeaf t name fn)
-      | _, some (name, p, e), _ => pure (name, FP.emit p name e)
-      | _, _, some (name, e) =>
-        pure (name, (SplitLong.compileCminor SplitLong.varIndex e).bind (emitBlock .rv32 name))
+      | _, some (name, p, env, e), _ => pure (name, FP.emitC t name p env e)
+      | _, _, some (name, fn) =>
+        pure (name, (SplitLong.compileFunction fn).bind (emitBlock .rv32 name))
       | _, _, _ => throw s!"{file}: unsupported RISC-V leaf definition"
     if names.contains name || name.startsWith "__builtin_" then
       throw s!"duplicate or reserved function {name}"

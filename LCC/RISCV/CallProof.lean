@@ -11,7 +11,7 @@ namespace LCC.RISCV
 
 variable [ExternalCalls]
 
-private theorem returnExpr_sound {f : Cminor.Function} {ge : Cminor.genv}
+theorem returnExpr_sound {f : Cminor.Function} {ge : Cminor.genv}
     {sp : Val} {e e' : Cminor.env} {m m' : Mem} {st : Cminor.Stmt} {tr : Trace}
     {out : Cminor.Outcome} {x : Cminor.Expr}
     (body : returnExpr st = some x) (ex : Cminor.ExecStmt ge f sp e m st tr e' m' out) :

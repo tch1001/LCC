@@ -106,6 +106,34 @@ private def testProgram : Cminor.program :=
 #print axioms SplitLong.decompose_mul
 #print axioms SplitLong.operation_correct
 #print axioms SplitLong.compile_correct
+#guard SplitLong.selectCount (.Econst (.Ointconst 64)) == none
+#guard SplitLong.selectCount (.Econst (.Ointconst 63)) == some 63
+#print axioms SplitLong.shift_correct
 #print axioms SplitLong.compileCminor_correct
+
+private def splitFunction (args : List Xtype) : Cminor.Function :=
+  ⟨⟨args, .Xlong, cc_default⟩, (List.range args.length).map (Pos.ofNat2 ∘ Nat.succ), [], 0,
+    .Sreturn (some (.Econst (.Olongconst 42)))⟩
+#guard (SplitLong.compileFunction (splitFunction [])).isSome
+#guard (SplitLong.compileFunction (splitFunction [.Xlong, .Xlong])).isSome
+#guard (SplitLong.compileFunction (splitFunction (List.replicate 4 .Xlong))).isSome
+#guard (SplitLong.compileFunction (splitFunction (List.replicate 5 .Xlong))).isNone
+#guard (SplitLong.compileFunction (splitFunction [.Xptr])).isNone
+#print axioms Homogeneous.assign_agree
+#print axioms SplitLong.compileFunction_call
+
+private def fpFunction (args : List Xtype) : Cminor.Function :=
+  ⟨⟨args, .Xsingle, cc_default⟩, (List.range args.length).map (Pos.ofNat2 ∘ Nat.succ), [], 0,
+    .Sreturn (some (.Ebinop .Odivfs (.Evar .xH) (.Evar .xH)))⟩
+#guard (FP.compileFunction .rv32 .single (fpFunction (List.replicate 8 .Xsingle))).isSome
+#guard (FP.compileFunction .rv64 .single (fpFunction (List.replicate 9 .Xsingle))).isNone
+#guard (FP.compileFunction .rv64 .single (fpFunction [.Xfloat])).isNone
+#guard (FP.compileFunction .rv64 .double (fpFunction [.Xsingle])).isNone
+#guard (FP.compileFunction .rv32 .single (fpFunction [])).isNone
+#print axioms Homogeneous.compiled_call
+#print axioms FP.Precision.same_value
+#print axioms FP.compileCminor_correct
+#print axioms FP.compileFunction_call
+#print axioms FP.emitFunction_call
 
 end LCC.RISCV
