@@ -151,8 +151,10 @@ proves backward simulation for accepted closed, silently terminating runs
 of `Asmexpand.expand_program` with a balanced stack. The CLI still uses the
 unchecked expander. Separate proofs establish the generated frame layout
 and local effects of ordinary SysV frame entry and return under explicit
-stack-space and saved-address conditions. The proofs stop at expanded
-instruction semantics.
+stack-space and saved-address conditions. Label relocation is proved for
+a non-variadic subset. A four-instruction constant-return main is covered
+for every 32-bit result without assuming checker success. The proofs stop
+at expanded instruction semantics.
 
 The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
 cover Cleanup's declaration and debug effects and a translation validator

@@ -5,6 +5,7 @@
   and external interactions. No bound is imposed on the semantics themselves.
 -/
 import LCC.X86.AsmexpandProof.Machine
+import LCC.X86.AsmexpandProof.Relocation
 import LCC.X86.AsmexpandProof.Simulation
 
 namespace LCC.AsmexpandProof
