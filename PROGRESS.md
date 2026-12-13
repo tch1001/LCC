@@ -2449,3 +2449,9 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
 register tables and EABI calling convention. Explicit module builds, root build
 and `tests/PowerPC.lean` passed. No production target enabled. Next port
 stack layout and instruction semantics. See [PowerPC](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC activation records
+
+The EABI layout now has separation-logic, range and alignment proofs.
+Explicit module, root and PowerPC regression checks pass. Next build a
+checked integer Cminor leaf-function path to PPC. [Details](docs/progress/PostParity-powerpc.md).

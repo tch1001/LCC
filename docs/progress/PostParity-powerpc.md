@@ -27,3 +27,18 @@ code generator. These modules do not change driver acceptance or the x86
 compiler theorem. The global AST, memory and value semantics still contain
 fixed x86 projections. The PowerPC modules use the shared syntax selectively
 and project pointers locally.
+
+## 2026-12-14 — Stack layout
+
+`PowerPC.Stacklayout` computes the EABI frame from nonnegative bounds and
+the list of saved registers. It preserves the reserved 8 bytes, places the
+return address in the current frame and rounds frame size up to 16 bytes.
+`frame_env_separated` proves the permission split with LCC's separation
+logic. It concerns abstract byte intervals and does not assert that LCC's
+x86 memory encoding is a PowerPC implementation.
+
+`lake build LCC.PowerPC.Stacklayout LCC.PowerPC LCC` passed (1896 jobs).
+`lake env lean tests/PowerPC.lean` passed. Separation and alignment each
+depend only on propext and Quot.sound. No outstanding failures. Next
+implement word-level instruction semantics and a Cminor leaf-function
+compiler with concrete EABI parameter and return registers.
