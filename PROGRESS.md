@@ -2449,3 +2449,7 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   contents, encoding rules, locations, other tokens and the final EOF.
   Built Lexer, LexerProof.Merge, LexerProof and LCC. Axiom checks pass.
   See docs/progress/PostParity-lexer.md for exact limits and next steps.
+* Added verified prefix splitting and independent grammars for numeric
+  constants, literal bodies, comments and directive effects. Explicit builds,
+  root build (1,895 jobs) and axiom checks pass. Next connect keyword and
+  punctuator proofs and the token loop.
