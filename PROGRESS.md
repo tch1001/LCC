@@ -2475,3 +2475,10 @@ for restricted grammar and open work. Next add the actual frontend bridge.
 entry point. The explicit bridge, C2C regression and root build pass.
 [Lane notes](docs/progress/PostParity-preprocess.md) list restrictions.
 Next validate external output against the checked source derivation.
+
+## 2026-12-14 • Post-parity preprocessing, external validation
+
+The new `validate_sound` and `validatedRun_checked` tie actual candidate
+strings to derived spellings and the real frontend result. Both GCC fixture
+modes, mutation tests and the root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
+record coverage. Next prove determinism of derivations.
