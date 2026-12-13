@@ -2448,3 +2448,9 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
 The new `LCC.Cparser.Preprocess.physical_iff` and regression tests pass, as
 does the root build. See [the lane notes](docs/progress/PostParity-preprocess.md)
 for domain limits and proof audit. Next implement phase 3 tokenization.
+
+## 2026-12-14 • Post-parity preprocessing, tokens
+
+`tokens_sound`, token regressions and the root build pass. The
+[lane notes](docs/progress/PostParity-preprocess.md) record shared lexical
+tables and scope limits. Next implement macro expansion.
