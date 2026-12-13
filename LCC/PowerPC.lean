@@ -2,3 +2,5 @@
 import LCC.PowerPC.Conventions1
 import LCC.PowerPC.Stacklayout
 import LCC.PowerPC.Leafproof
+import LCC.PowerPC.Encodingproof
+import LCC.PowerPC.TargetPrinter
