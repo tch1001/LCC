@@ -145,3 +145,17 @@ axiom checks of `tests/ElabProof.lean` report the standard three. The
 suite now passes 21 successes, 15 rejections and six corruptions of typed
 output. Next, support comma-separated local declarations in source order
 and verify their expansion to successive typed declarations.
+
+## 2026-12-14 • Grouped local declarations
+
+`evalDecl` interprets a source int declaration as a left-to-right fold
+over declarators. `evalBlock_expand` proves that splitting these declarations
+into singleton statements preserves source evaluation for every input store,
+including initializer failures and early return. The complete-file theorem
+uses this result to check Elab's expansion to multiple typed Sdecl nodes.
+Empty groups and unsupported declarators still reject.
+
+Built ElabStmt, ElabStmtProof, ElabProof and root. The 24 success and 17
+rejection cases and six typed-output corruptions in `tests/ElabProof.lean`
+passed. All seven axiom checks report the standard three. Next, connect
+the transforms lane's structured switch semantics to Cabs validation.

@@ -2495,3 +2495,11 @@ The proof includes typed lowering and store effects of all discarded
 signed-int updates on simple variables, with only standard axioms.
 Next, prove expansion of local declaration lists.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Grouped declaration expansion
+
+Proved that signed-int declarator groups can be split in order, and extended
+validation to check their typed outputs. Built ElabStmt, ElabStmtProof,
+ElabProof and root. Seven standard axiom checks and the expanded
+`tests/ElabProof.lean` passed. Next, connect structured switch validation.
+[Lane note](docs/progress/PostParity-elab.md).

@@ -18,13 +18,18 @@ def seq (o : Option Outcome) (k : SourceStore → Option Outcome) : Option Outco
   | some (.normal ρ) => k ρ
   | some (.returned v) => some (.returned v)
 
-def evalDecl (ρ : SourceStore) : definition → Option SourceStore
-  | .DECDEF ([.SpecType .Tint], [.Init_name (.Name x .JUSTBASE [] _) init]) _ => do
+def evalName (ρ : SourceStore) : init_name → Option SourceStore
+  | .Init_name (.Name x .JUSTBASE [] _) init => do
       let v ← match init with
         | .NO_INIT => some none
         | .SINGLE_INIT e => some <$> evalExpr ρ e
         | _ => none
       return setName ρ x v
+  | _ => none
+
+/-- Each initializer sees the preceding declarators of the same declaration. -/
+def evalDecl (ρ : SourceStore) : definition → Option SourceStore
+  | .DECDEF ([.SpecType .Tint], ns) _ => ns.foldlM evalName ρ
   | _ => none
 
 mutual
@@ -50,6 +55,17 @@ mutual
   termination_by ss => sizeOf ss
   decreasing_by all_goals simp_wf; omega
 end
+
+def singletonDecl (l : loc) (n : init_name) : statement :=
+  .DEFINITION (.DECDEF ([.SpecType .Tint], [n]) l)
+
+/-- Elab emits one Sdecl per declarator. Reject empty groups by leaving
+    them intact, since there is no typing rule for them. -/
+def expandDecls : List statement → List statement
+  | [] => []
+  | .DEFINITION (.DECDEF ([.SpecType .Tint], n :: ns) l) :: ss =>
+      (n :: ns).map (singletonDecl l) ++ expandDecls ss
+  | s :: ss => s :: expandDecls ss
 
 inductive TypedInit (Γ : Scope) : init_expression → Option C.init → Prop where
   | uninitialized : TypedInit Γ .NO_INIT none
