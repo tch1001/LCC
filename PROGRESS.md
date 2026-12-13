@@ -2442,3 +2442,13 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — post-parity/helpers, unsigned conversions
+
+Proved the x86-64 arithmetic for all three unsigned conversions against
+`builtin_function_sem`. Both conversion directions use the runtime's exact
+branches and constants. The double-to-unsigned result is conditional on a
+defined source conversion. Explicit module and root builds passed, as did
+`lake env lean tests/RuntimeConversions.lean`, including three standard-axiom
+checks. Next connect the executable code bytes to SysV registers and
+`Asm.Step`. See [the helpers log](docs/progress/PostParity-helpers.md).
