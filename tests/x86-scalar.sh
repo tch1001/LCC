@@ -21,6 +21,11 @@ long long complement(long long x) { return ~x; }
 unsigned low(unsigned long long x) { return (unsigned)x; }
 double toDouble(int n, float x) { return (double)n - (double)x; }
 float toFloat(int n, double x) { return (float)n + (float)x; }
+unsigned long long sum64(unsigned long long a, unsigned long long b) { return a + b; }
+unsigned long long diff64(unsigned long long a, unsigned long long b) { return a - b; }
+unsigned long long mixed64(unsigned long long a, unsigned long long b, unsigned long long c) {
+    return ((a + b) ^ (b - c)) | ((~c & a) + b);
+}
 C
 gcc -m32 -E -P "$tmp/unit.c" -o "$tmp/unit.i"
 "${runner[@]}" lake env lean --run tests/X86Scalar.lean "$tmp"
@@ -60,7 +65,10 @@ extern long long gcc_j(int, double, long long);
     extern attr long long prefix##complement(long long); \
     extern attr U prefix##low(W); \
     extern attr double prefix##toDouble(int,float); \
-    extern attr float prefix##toFloat(int,double)
+    extern attr float prefix##toFloat(int,double); \
+    extern attr W prefix##sum64(W,W); \
+    extern attr W prefix##diff64(W,W); \
+    extern attr W prefix##mixed64(W,W,W)
 DECLARE(ABI,);
 DECLARE(,gcc_);
 static U bits32(float x) { union {float f; U u;} b = {x}; return b.u; }
@@ -83,6 +91,15 @@ int main(void) {
         if (low(k) != gcc_low(k)) return 10;
         if (bits64(toDouble(e,fraction)) != bits64(gcc_toDouble(e,fraction))) return 11;
         if (bits32(toFloat(e,fraction)) != bits32(gcc_toFloat(e,fraction))) return 12;
+        W m = (W)e << 32 | b;
+        W t = ((W)b << 32 | e);
+        if (n == 0) { m = ~0ull; t = 1; }
+        if (n == 1) { m = 0; t = 1; }
+        if (n == 2) { m = 0xffffffffull; t = 1; }
+        if (n == 3) { m = (W)1 << 32; t = 1; }
+        if (sum64(m,t) != gcc_sum64(m,t)) return 13;
+        if (diff64(m,t) != gcc_diff64(m,t)) return 14;
+        if (mixed64(m,t,k) != gcc_mixed64(m,t,k)) return 15;
         if (f(a,b,n) != gcc_f(a,b,n)) return 1;
         if (bits64(g(n,a,b,r)) != bits64(gcc_g(n,a,b,r))) return 2;
         if (bits32(h(a,k,b)) != bits32(gcc_h(a,k,b))) return 3;
@@ -107,7 +124,7 @@ ASM
 for bits in 32 64; do
     flags=(-m"$bits" -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-pie -ffreestanding -fno-stack-protector)
     rename=()
-    for function in f g h j unary narrow widen extend complement low toDouble toFloat; do
+    for function in f g h j unary narrow widen extend complement low toDouble toFloat sum64 diff64 mixed64; do
         rename+=("-D$function=gcc_$function")
     done
     gcc "${flags[@]}" "${rename[@]}" -c "$tmp/unit.c" -o "$tmp/ref.o"

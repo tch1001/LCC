@@ -66,10 +66,9 @@ def holdsRight (s : State) : Scalar → Prop
   | .single x => s.xmm1 = .Vsingle x
   | .double x => s.xmm1 = .Vfloat x
 
-theorem spill_correct {s : State} {v : Scalar} (hv : holds s v)
-    (ht : v.typ ≠ .Tlong) :
+theorem spill_correct {s : State} {v : Scalar} (hv : holds s v) :
     ∃ s', exec (spill v.typ) s = some s' ∧ s'.stack = saved v ++ s.stack := by
-  cases v <;> simp [Scalar.typ, holds] at hv ht <;>
+  cases v <;> simp [holds] at hv <;>
     simp [Scalar.typ, spill, exec, step, saved, hv]
 
 theorem reload_correct {s : State} {x y : Scalar} {rest : Stack} (hx : holds s x)
@@ -110,6 +109,41 @@ theorem arithmetic_correct {x y : Scalar} {i : Arithmetic} {op : Cminor.BinaryOp
     | exact ⟨.int _, rfl, rfl, rfl⟩
     | exact ⟨.single _, rfl, rfl, rfl⟩
     | exact ⟨.double _, rfl, rfl, rfl⟩
+
+private theorem of_pair (x : Int64) : ∃ hi lo, x = I64.ofwords hi lo :=
+  ⟨_, _, (I64.ofwords_recompose x).symm⟩
+
+/- Apply the selected operation to the accumulator and a spilled right
+    operand, including a split carry or borrow. The spill is consumed. -/
+set_option maxHeartbeats 1000000 in
+theorem binary_correct {x y : Scalar} {op : Cminor.BinaryOperation} {t : Typ}
+    {code : Code} {rest : Stack} (m : Mem) (s : State) (h : binary op = some (t, code))
+    (hx : holds s x) (hs : s.stack = saved y ++ rest) (tx : x.typ = t) (ty : y.typ = t) :
+    ∃ v : Scalar, Cminor.eval_binop op x.val y.val m = some v.val ∧
+      v.typ = t ∧ ∃ s', exec code s = some s' ∧ s'.stack = rest ∧ holds s' v := by
+  unfold binary at h
+  split at h
+  all_goals
+    first
+    | obtain ⟨i, hi, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      obtain ⟨sr, hs', hsr, hl', hr'⟩ := reload_correct hx (by rw [ty]; exact i.not_long) hs
+      rw [ty] at hs'
+      obtain ⟨v, hev, tv, hv⟩ := arithmetic_correct m sr hi hl' hr' tx ty
+      exact ⟨v, hev, tv, i.eval sr, by rw [exec_append _ _ _ _ hs']; rfl,
+        (arithmetic_stack i sr).trans hsr, hv⟩
+    | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      cases x <;> simp [Scalar.typ] at tx
+      cases y <;> simp [Scalar.typ] at ty
+      rename_i a b
+      obtain ⟨_, _, rfl⟩ := of_pair a
+      obtain ⟨_, _, rfl⟩ := of_pair b
+      simp [holds, I64.lo_ofwords, I64.hi_ofwords] at hx
+      simp [saved, I64.lo_ofwords, I64.hi_ofwords] at hs
+      refine ⟨.long _, rfl, rfl, ?_⟩
+      simp [splitOp, exec, step, holds, read32, hs, hx, Arithmetic.eval,
+          I64.decompose_add, I64.decompose_sub, I64.decompose_and, I64.decompose_or,
+          I64.decompose_xor, I64.lo_ofwords, I64.hi_ofwords]
 
 private theorem signed_pair (x : Int32) :
     I64.repr (I32.signed x) = I64.ofwords (I32.shr x (I32.repr 31)) x := by
@@ -193,7 +227,7 @@ theorem lower_correct (ge : Cminor.genv) (sp : Val) (m : Mem) (ids : List Ident)
     exact ⟨y, .eval_Eunop hx hy, ty, sy, by rw [exec_append _ _ _ _ ha', hy'], hsy.trans hsa, hr⟩
   | Ebinop op a b iha ihb =>
     rw [lower] at h
-    obtain ⟨i, hi, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨tyop, insns⟩, hi, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨⟨tb, cb⟩, hb, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨⟨ta, ca⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
     dsimp only at h
@@ -202,22 +236,18 @@ theorem lower_correct (ge : Cminor.genv) (sp : Val) (m : Mem) (ids : List Ident)
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
       obtain ⟨rfl, rfl⟩ := ht
       obtain ⟨y, hy, ty, sb, hb', hsb, hr⟩ := ihb hs hb
-      obtain ⟨st, hst, hstk⟩ := spill_correct hr (by rw [ty]; exact i.not_long)
+      obtain ⟨st, hst, hstk⟩ := spill_correct hr
       rw [ty] at hst
       have hp : st.stack.drop (n + 2) = (pack vs).map some ++ rest := by
         rw [hstk, hsb, Nat.add_comm, ← List.drop_drop]
         have hh : (saved y ++ s.stack).drop 2 = s.stack := by cases y <;> rfl
         rw [hh, hs]
       obtain ⟨x, hx, tx, sa, ha', hsa, hl⟩ := iha hp ha
-      obtain ⟨sr, hs', hsr, hl', hr'⟩ := reload_correct (y := y) (rest := s.stack) hl
-        (by rw [ty]; exact i.not_long) (by rw [hsa, hstk, hsb])
-      rw [ty] at hs'
-      obtain ⟨v, hev, tv, hv⟩ := arithmetic_correct m sr hi hl' hr' tx ty
-      refine ⟨v, .eval_Ebinop hx hy hev, tv, i.eval sr, ?_, ?_, hv⟩
-      · rw [exec_append _ _ _ _ hb', exec_append _ _ _ _ hst,
-            exec_append _ _ _ _ ha', exec_append _ _ _ _ hs']
-        rfl
-      · rw [arithmetic_stack, hsr]
+      obtain ⟨v, hev, tv, sr, hs', hsr, hv⟩ := binary_correct (rest := s.stack) m sa hi hl
+        (by rw [hsa, hstk, hsb]) tx ty
+      refine ⟨v, .eval_Ebinop hx hy hev, tv, sr, ?_, hsr, hv⟩
+      rw [exec_append _ _ _ _ hb', exec_append _ _ _ _ hst,
+          exec_append _ _ _ _ ha', hs']
     · contradiction
 
 

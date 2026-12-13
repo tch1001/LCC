@@ -240,3 +240,28 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, evaluate long addition and subtraction as a low
 word followed by a high word with carry or borrow.
+
+## 2026-12-14 — Split long arithmetic
+
+`X86_32.binary_correct` composes the saved right operand, low register,
+high register and stack restoration. Long addition and subtraction
+produce a low-word carry or borrow, load ECX without altering the flag,
+then execute ADC or SBB on EDX. The model refuses a missing carry.
+The proof uses `I64.decompose_add`, `decompose_sub` and their bitwise
+counterparts, covering all 64-bit operands. The carry-producing operations
+run before the stack adjustment that invalidates the flag. Nested long
+expressions and mixed-width casts use the same `lower_correct` proof.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print`
+- `lake build LCC.X86_32.LowerProof LCC.X86.ScalarMain LCC` (1,905 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (22 guards including
+  missing and clobbered carry rejection, ten standard axiom reports,
+  six assembled targets and fifteen C functions × 2,048 vectors on each
+  of IA32, SysV and Win64 Linux harnesses). Include wraparound of the low
+  word with and without overflow or underflow of the high word.
+
+Long multiplication, shifts and division are still excluded. No new
+failure. Next, establish the relation between Win64 entry register
+values, shadow-space stores and the post-homing argument layout.

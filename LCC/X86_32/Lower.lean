@@ -77,6 +77,7 @@ def argument (x : Ident) : List Ident → List Typ → Nat → Option (Typ × Co
   | _, _, _ => none
 
 def spill : Typ → Code
+  | .Tlong => [.sub8, .storeA, .storeD]
   | .Tsingle => [.sub8, .storeS]
   | .Tfloat => [.sub8, .storeF]
   | _ => [.sub8, .storeA]
@@ -85,6 +86,21 @@ def reload : Typ → Code
   | .Tsingle => [.reloadS, .add8]
   | .Tfloat => [.reloadF, .add8]
   | _ => [.loadC, .add8]
+
+/-- Execute the low word first. The MOV between ADD/SUB and ADC/SBB
+    preserves carry. Releasing the temporary pair with ADD must wait. -/
+def splitOp (low : Arithmetic) (high : Insn) : Code :=
+  [.loadC, .arith low, .loadHighC, high, .add8]
+
+def binary : Cminor.BinaryOperation → Option (Typ × Code)
+  | .Oaddl => some (.Tlong, splitOp .addl .adcD)
+  | .Osubl => some (.Tlong, splitOp .subl .sbbD)
+  | .Oandl => some (.Tlong, splitOp .andl .andD)
+  | .Oorl => some (.Tlong, splitOp .orl .orD)
+  | .Oxorl => some (.Tlong, splitOp .xorl .xorD)
+  | op => do
+    let i ← select op
+    return (i.typ, reload i.typ ++ [.arith i])
 
 def finish : Typ → Code
   | .Tsingle => [.sub8, .storeS, .flds, .add8]
@@ -104,11 +120,11 @@ def lower (ids : List Ident) (ts : List Typ) : Nat → Cminor.Expr → Option (T
     let (ta, ca) ← lower ids ts n a
     if ta = src then return (dst, ca ++ insns) else none
   | n, .Ebinop op a b => do
-    let i ← select op
+    let (ty, insns) ← binary op
     let (tb, cb) ← lower ids ts n b
     let (ta, ca) ← lower ids ts (n + 2) a
-    if ta = i.typ ∧ tb = i.typ then
-      return (i.typ, cb ++ (spill i.typ ++ (ca ++ (reload i.typ ++ [.arith i]))))
+    if ta = ty ∧ tb = ty then
+      return (ty, cb ++ (spill ty ++ (ca ++ insns)))
     else none
   | _, _ => none
 

@@ -2507,3 +2507,12 @@ Explicit builds and root passed (1,905 jobs). The shared source test
 compares twelve functions × 2,048 vectors per ABI, including signed
 and unsigned casts and SSE2 changes of precision. See the
 [receipt](docs/progress/PostParity-x86.md). Next, split long arithmetic.
+
+### 2026-12-14 — Post-parity x86, split long arithmetic
+
+Added executable carry and borrow handling and proved 64-bit addition,
+subtraction and bitwise operations for the shared IA32/Win64 scalar
+backend. The six configurations assembled. Fifteen C functions × 2,048
+vectors matched GCC per ABI. Root 1,905 jobs. See the
+[receipt](docs/progress/PostParity-x86.md). Next, close the Win64
+register-homing proof gap.
