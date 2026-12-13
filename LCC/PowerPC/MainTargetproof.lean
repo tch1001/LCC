@@ -73,7 +73,7 @@ theorem compile_execute (c : Config) (p : Cminor.program)
           rw [hnil] at he
           obtain ⟨fuel, hr'⟩ := replay c.target _ _ _ _ (rs' 3) m' he rfl
           refine ⟨rs',hr,hp,fuel,m',?_⟩
-          simp only [execute, initial, him, hsymbol, hfun, Cminor.funsig, h.1, ↓reduceIte,
+          simp only [execute, initial, him, hsymbol, hfun, Target.cminorSig, h.1, ↓reduceIte,
             bind, Option.bind_some, hr']
         next => contradiction
       next => contradiction

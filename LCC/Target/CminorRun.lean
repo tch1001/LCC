@@ -4,6 +4,7 @@
   silently choose an external-call semantics for an undeployed target.
 -/
 import LCC.Target.Cminor
+import LCC.Target.Signature
 
 namespace LCC.Target.Cminor
 
@@ -133,8 +134,8 @@ def popFrame (m : Mem) (sp : Val) (sz : Int) : Option Mem :=
   | Vptr b d => if d = POfs.zero then Mem.free m b 0 sz else none
   | _ => none
 
-def lookupCall (ge : genv) (sg : Signature) (vf : Val) : Option fundef :=
-  (Genv.find_funct ge vf).bind fun fd => if funsig fd = sg then some fd else none
+def lookupCall (t : Target) (ge : genv) (sg : Signature) (vf : Val) : Option fundef :=
+  (Genv.find_funct ge vf).bind fun fd => if t.cminorSig fd = sg then some fd else none
 
 /-- An external step retains the real arguments, pre-state and return
     continuation. An external call cannot be treated as an internal no-op. -/
@@ -166,12 +167,12 @@ def prepare (t : Target) (ge : genv) : State → Option Request
     | .Scall dst sg fn xs => do
       let vf ← arg fn
       let vs ← args xs
-      let fd ← lookupCall ge sg vf
+      let fd ← lookupCall t ge sg vf
       some (.silent (.Callstate fd vs (.Kcall dst f sp e k) m))
     | .Stailcall sg fn xs => do
       let vf ← arg fn
       let vs ← args xs
-      let fd ← lookupCall ge sg vf
+      let fd ← lookupCall t ge sg vf
       let m' ← popFrame m sp f.fn_stackspace
       some (.silent (.Callstate fd vs (call_cont k) m'))
     | .Sbuiltin dst ef xs => do

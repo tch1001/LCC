@@ -15,11 +15,11 @@ def initial (t : Target) (p : program) : Option State := do
   let m ← t.initMem p
   let b ← Genv.find_symbol ge p.prog_main
   let fd ← Genv.find_funct_ptr ge b
-  if funsig fd = signature_main then some (.Callstate fd [] .Kstop m) else none
+  if t.cminorSig fd = signature_main then some (.Callstate fd [] .Kstop m) else none
 
 theorem initial_iff (p : program) (s : State) :
     initial built p = some s ↔ InitialState p s := by
-  simp only [initial, initMem_built, Option.bind_eq_bind, Option.bind_eq_some_iff]
+  simp only [initial, initMem_built, cminorSig_built, Option.bind_eq_bind, Option.bind_eq_some_iff]
   constructor
   · rintro ⟨m, hm, b, hb, fd, hf, hs⟩
     split at hs <;> cases hs
