@@ -2630,3 +2630,11 @@ TargetCall.execute_entry now proves the selected target Cminor result in
 XLEN-bit a0. Paired calls construct exact RV32 target executions. Builds
 and tests including stuck source programs passed. Next connect these
 results to a standalone main through the adapter. [Scope](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Checked standalone main
+
+The experimental --checked-main path proves termination of the generated
+target-specific Cminor program and the same result in a0. This excludes
+the C adapter and final object semantics. Builds and checks passed,
+including 28,964 Clang comparisons and eight rejections. Next address
+large RV64 constant emission. [Instructions and receipt](docs/progress/PostParity-riscv.md).

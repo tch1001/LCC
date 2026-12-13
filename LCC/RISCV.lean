@@ -4,3 +4,4 @@ import LCC.RISCV.LeafProof
 import LCC.RISCV.CSubset
 import LCC.RISCV.TargetFP
 import LCC.RISCV.TargetSplit
+import LCC.RISCV.CheckedMain

@@ -88,7 +88,7 @@ def fp_functions():
         "f0 + f1 * f2 + f3 - f4 * f5 + (f6 / f7)"
 
 
-def build(bits, source, exe, compressed):
+def build(bits, source, exe, compressed, entry="ieq"):
     obj = exe.with_suffix(".o")
     ext = "imafdc" if compressed else "imafd"
     abi = "lp64d" if bits == 64 else "ilp32d"
@@ -99,7 +99,7 @@ def build(bits, source, exe, compressed):
     subprocess.run([clang, f"--target=riscv{bits}-linux-gnu", f"-march=rv{bits}{ext}",
                     f"-mabi={abi}", *opts, "-mno-relax",
                     "-c", str(source), "-o", str(obj)], check=True)
-    subprocess.run([lld, "-e", "ieq", "-Ttext=0x10000", "--no-relax",
+    subprocess.run([lld, "-e", entry, "-Ttext=0x10000", "--no-relax",
                     str(obj), "-o", str(exe)], check=True)
 
 
@@ -144,9 +144,27 @@ class Machine:
         return result
 
 
-def emit(bits, src):
-    return subprocess.run(["lean", "--run", "tests/RISCVEmit.lean", f"rv{bits}", str(src)],
+def emit(bits, src, *options):
+    return subprocess.run(["lean", "--run", "tests/RISCVEmit.lean", f"rv{bits}", *options, str(src)],
                           text=True, capture_output=True, check=False)
+
+
+def checked_main(bits, work, compressed):
+    src = work / "main.c"
+    src.write_text("int main(void) { return (int)((0xffffffffUL + 1UL) >> 16) - 7; }")
+    result = emit(bits, src, "--checked-main")
+    assert result.returncode == 0, result.stderr + result.stdout
+    asm = work / "main.s"
+    asm.write_text(result.stdout)
+    expected = (1 << 32) - 7 if bits == 32 else 65529
+    for path, name in [(asm, "lcc-main"), (src, "clang-main")]:
+        exe = work / name
+        build(bits, path, exe, compressed, "main")
+        got = Machine(bits, exe, compressed).call("main", [])
+        assert got == expected, (bits, name, hex(expected), hex(got))
+    src.write_text("int main(void) { return 1 / 0; }")
+    bad = emit(bits, src, "--checked-main")
+    assert bad.returncode == 2 and "stuck" in bad.stderr and not bad.stdout
 
 
 def test(bits, work, compressed):
@@ -210,8 +228,9 @@ def test(bits, work, compressed):
     src.write_text("int ok(void) { return 1; } int bad(int *x) { return *x; }")
     bad = emit(bits, src)
     assert bad.returncode == 2 and "unsupported" in bad.stderr and not bad.stdout
+    checked_main(bits, work, compressed)
     print(f"RV{bits}IMAFD{'C' if compressed else ''}: {len(cases)} integer and {len(fp_cases)} FP functions, "
-          f"{count} + {fp_count} matching calls and fail-closed rejection")
+          f"{count} + {fp_count} matching calls, checked main and two rejections")
 
 
 if __name__ == "__main__":

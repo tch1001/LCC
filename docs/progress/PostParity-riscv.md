@@ -1,5 +1,28 @@
 # RISC-V post-parity work
 
+## Try the experimental compiler
+
+Use a preprocessed file containing a standalone integer main, for example
+`int main(void) { return (int)((0xffffffffUL + 1UL) >> 16) - 7; }`.
+The following builds both backends, checks the Lean proofs, and writes
+GNU assembly for ILP32D and LP64D.
+
+```sh
+lake build LCC.RISCV
+lake env lean tests/RISCV.lean
+lake env lean --run tests/RISCVEmit.lean rv32 --checked-main main.i > main32.s
+lake env lean --run tests/RISCVEmit.lean rv64 --checked-main main.i > main64.s
+```
+
+`CheckedMain.compile_correct` connects the generated Cminor program
+to the machine-register result. The C frontend adapter and assembly
+rendering remain outside this guarantee. Omitting `--checked-main`
+selects a larger, experimental arithmetic leaf subset that also supports
+homogeneous single/double and RV32 split-64 functions. Neither command
+changes the production driver's target selection. Differential tests
+use `lake env python3 tests/riscv-leaf.py` with Clang, LLD, Unicorn 2 and
+pyelftools. See the dated checkpoints below for the exact scope.
+
 ## 2026-12-14 · Registers, calling conventions and frames
 
 The first checkpoint imports the model from ed8874b. Both widths use the
@@ -400,3 +423,28 @@ No failing command. The emitted code has not changed. Next connect the
 target execution and integer machine results to the preprocessed C
 adapter for a checked standalone main. The Cabs translation, final text
 and object semantics remain outside the proofs.
+
+## 2026-12-14 · Checked standalone main
+
+CheckedMain.compile accepts a single int main definition in the integer
+adapter grammar. It builds a Cminor program, executes it using the
+target-specific semantics with a two-step bound (entry and return),
+selects instructions and emits GNU assembly. The theorem
+CheckedMain.compile_correct derives both ProgramBehaves with an empty
+trace for every choice of external effects and the same XLEN-bit a0
+result on every initial register bank. It records which adapter output,
+instruction block and printed text were produced. It does not prove C
+definedness, correct parsing and elaboration, a textual instruction
+decoder, or object execution. The two-step bound relies on the adapter's
+single Sreturn and does not support ordinary control flow.
+
+Explicit CheckedMain, LCC.RISCV and LCC builds passed (1,940 jobs).
+The tests/RISCV.lean regressions passed, and the new theorem depends
+only on propext, Classical.choice and Quot.sound. The command at the top
+of this note returned −7 on RV32 and 65,529 on RV64 in both the Lean
+checks and the linked-image differential tests. The difference checks
+that unsigned long arithmetic respects target width. All 28,960 earlier
+calls plus four main calls matched Clang, and each configuration
+rejected a pointer dereference and a stuck main without partial output.
+No current failing command. The next integer emission step is explicit
+lowering of full-width RV64 constants, presently handled by assembler li.
