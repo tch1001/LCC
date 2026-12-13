@@ -2562,3 +2562,10 @@ code suffixes after Mreturn and Mtailcall and branches skipping these
 epilogues, including a large offset. Explicit modules, root and
 tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next prove Mbuiltin and Mgetparam.
+
+## 2026-12-14 — post-parity AArch64 builtins
+
+The simulations cover all Mbuiltin arguments, register clobbers, results
+and traces under the existing external-call interface. Explicit modules,
+root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next verify the X15 parent pointer cache for Mgetparam.

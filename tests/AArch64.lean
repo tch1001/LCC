@@ -528,3 +528,24 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (x : Int32)
 #print axioms transl_tailcall_inv
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def builtinProgram (ef : ExternalFunction) (args : List (BuiltinArg Mreg))
+    (res : BuiltinRes Mreg) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main [.Mbuiltin ef args res, .Mreturn] 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop)
+    (ef : ExternalFunction) (args : List (BuiltinArg Mreg)) (res : BuiltinRes Mreg)
+    {tp : Asm.Program} (h : transf_program symbols (builtinProgram ef args res) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (builtinProgram ef args res)) (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH)
+    (f := int_main [.Mbuiltin ef args res, .Mreturn] 16) h rfl rfl (.builtin .ret)
+
+#print axioms builtin_args
+#print axioms builtin_result
+#print axioms builtin_step
+
+end LCC.AArch64

@@ -56,6 +56,8 @@ inductive SupportedCode (calls : Bool) : Mach.code → Prop where
       SupportedCode calls (.Mload chunk addr args dst :: c)
   | store {chunk addr args src c} (tail : SupportedCode calls c) :
       SupportedCode calls (.Mstore chunk addr args src :: c)
+  | builtin {ef args res c} (tail : SupportedCode calls c) :
+      SupportedCode calls (.Mbuiltin ef args res :: c)
   | label {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mlabel lbl :: c)
   | jump {lbl c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgoto lbl :: c)
   | cond (z : ZeroTest) {a lbl c} (tail : SupportedCode calls c) :
@@ -254,6 +256,12 @@ theorem SupportedCode.resolve {syms : Symbols} {f : Mach.Function} {lbl : Label}
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     obtain ⟨i, rfl, plain, _⟩ := transl_call_inv hi
     exact (ih hk find).skip (plain _)
+  | @builtin ef args res c tail ih =>
+    obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+    change Res.ok (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) :: k) =
+      .ok ac at hi
+    cases hi
+    exact (ih hk find).skip (by simp)
   | @label l c tail ih =>
     obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
     change Res.ok (.Plabel l :: k) = .ok ac at hi

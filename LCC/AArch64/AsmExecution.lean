@@ -24,13 +24,12 @@ theorem find_instr_append (pre : Code) (i : Instruction) (k : Code) :
       rw [List.cons_append, list_nth_z, if_neg (by simp [list_length_z]; omega)]
       simpa [list_length_z] using ih
 
-theorem Located.step [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation}
-    {ge : Genv} {rs rs' : Regset} {i : Instruction} {k : Code} {m m' : Mem}
-    (loc : Located ge rs (i :: k))
-    (run : ∀ f, exec_instr rel ge f i rs m = .Next rs' m') :
-    Step abi rel ge (.State rs m) E0 (.State rs' m') := by
+theorem Located.fetch {ge : Genv} {rs : Regset} {i : Instruction} {k : Code}
+    (loc : Located ge rs (i :: k)) :
+    ∃ b ofs f, rs .PC = .Vptr b ofs ∧ LCC.Genv.find_funct_ptr ge b = some (.Internal f) ∧
+      find_instr (POfs.unsigned ofs) f.fn_code = some i := by
   obtain ⟨b, f, pre, hfun, hlen, hcode, hpc⟩ := loc
-  refine .exec_step_internal b _ f i rs m rs' m' hpc hfun ?_ (run f)
+  refine ⟨_, _, _, hpc, hfun, ?_⟩
   have bound : list_length_z pre ≤ POfs.max_unsigned := by
     rw [hcode] at hlen
     simp only [list_length_z, List.length_append, List.length_cons] at *
@@ -38,6 +37,14 @@ theorem Located.step [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation}
   have hn : POfs.unsigned (POfs.repr (list_length_z pre)) = list_length_z pre :=
     I64.unsigned_repr _ (by simp [list_length_z]) bound
   rw [hn, hcode, find_instr_append]
+
+theorem Located.step [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation}
+    {ge : Genv} {rs rs' : Regset} {i : Instruction} {k : Code} {m m' : Mem}
+    (loc : Located ge rs (i :: k))
+    (run : ∀ f, exec_instr rel ge f i rs m = .Next rs' m') :
+    Step abi rel ge (.State rs m) E0 (.State rs' m') := by
+  obtain ⟨b, ofs, f, pc, fn, find⟩ := loc.fetch
+  exact .exec_step_internal b ofs f i rs m rs' m' pc fn find (run f)
 
 theorem Located.next {ge : Genv} {rs rs' : Regset} {i : Instruction} {k : Code}
     (loc : Located ge rs (i :: k)) (hpc' : rs' .PC = Val.offset_ptr (rs .PC) POfs.one) :

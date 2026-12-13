@@ -325,3 +325,20 @@ and 32768-byte return address offset. Printed axioms were propext,
 Classical.choice and Quot.sound. Existing simulation assumptions remain.
 Next handle Mbuiltin and Mgetparam. General operations, conditions,
 earlier passes, expansion, printing and driver support remain open.
+
+## 2026-12-14 — Builtin calls
+
+Located.fetch factors the common instruction lookup proof. AsmBuiltin
+proves argument evaluation under symbol preservation, less-defined
+registers and memory extension, result transfer (including nested
+splitlong values), scratch and declared register clobbers. builtin_step
+uses the separate Asm builtin transition and preserves its trace.
+SupportedCode now allows all Mbuiltin forms in both simulation pairs.
+
+Explicit AsmExecution, AsmLabels, AsmBuiltin, AsmSimulation, LCC.AArch64
+and LCC builds passed (1929 jobs). tests/AArch64.lean passed including a
+backward simulation for arbitrary builtin, argument list and result.
+Printed axioms remain a subset of propext, Classical.choice and Quot.sound.
+Existing ExternalCalls assumptions still apply. Next verify Mgetparam.
+General operations, conditions, earlier passes, expansion of pseudo
+instructions including builtins, printing and driver support remain open.

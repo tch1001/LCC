@@ -3,7 +3,7 @@
   Membership is syntactic. The proof assumes no termination, successful
   source execution, memory initialization, or evaluation certificate.
 -/
-import LCC.AArch64.AsmBranches
+import LCC.AArch64.AsmBuiltin
 
 namespace LCC.AArch64
 
@@ -298,6 +298,18 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
           branch_step abi rel (temp := Asm.set rs (.IR .X16) .Vundef) (m := tm) trprog fn body hfind loc pc rfl rfl
             (agree.scratch.undef destroyed_by_jumptable) (table_instr hr arg nth agree rel _ tm)
         exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext⟩
+    | @builtin ef args res c tail =>
+      obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+      change Res.ok (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) :: k) =
+        .ok ac at hi
+      cases hi
+      cases step with
+      | exec_Mbuiltin _ _ _ _ _ _ _ _ _ _ _ _ ms' _ args call he =>
+        subst ms'
+        rw [← sp] at args
+        obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
+          builtin_step abi rel trprog loc agree ext args call
+        exact ⟨_, plus_one _ run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
     | tailcall enabled _ =>
       obtain ⟨k, _, hi⟩ := transl_cons_inv tr
       obtain ⟨i, rfl, _, instr⟩ := transl_tailcall_inv hi
