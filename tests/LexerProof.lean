@@ -15,3 +15,39 @@ open LCC.Cparser.Lexer
 #print axioms Proof.multiline_sound
 #print axioms Proof.singleline_sound
 #print axioms Proof.hash_sound
+#print axioms Proof.keyword_ordinary
+#print axioms Proof.punctuation_sound
+#print axioms Proof.initial_sound
+#print axioms Proof.next_sound
+#print axioms Proof.loop_sound
+#print axioms run_sound
+#print axioms tokenize_sound
+#print axioms tokenize_eof
+#print axioms Stream.wellFormed
+
+open LCC.Cparser
+
+-- From exact spellings to a kernel-checked derivation, including Unicode,
+-- a mapping directive, punctuation overlapping shorter prefixes and EOF.
+private def mapped : loc := ⟨"mapped.c", 73⟩
+private def source := "  # 73 \"mapped.c\"\n__extension__ int $x>>=0x1p+2; /* c */ u\"😀\"//end"
+private def tokens : List PreToken :=
+  [.tok (.INT mapped), .name "$x" mapped, .tok (.RIGHT_ASSIGN mapped),
+   .tok (.CONSTANT (.CONST_FLOAT ⟨true, some "1", none, some "+2", none⟩, mapped)),
+   .tok (.SEMICOLON mapped), .tok (.STRING_LITERAL ((.EncU16, [0xd83d, 0xde00]), mapped)),
+   .tok (.EOF ())]
+
+set_option maxHeartbeats 2000000 in
+example : Lexed "f.i" source tokens := tokenize_sound (by decide +kernel)
+
+example : Lexed "t" " \n/*\n*/ //end" [.tok (.EOF ())] := tokenize_sound (by decide +kernel)
+
+-- Same suffix after an octal digit invalidates the complete pp-number.
+#guard (tokenize "t" "08u").isOk = false
+#guard (tokenize "t" "0x1p+").isOk = false
+#guard (tokenize "t" "x #pragma once\n").isOk = false
+
+example : Merged [.STRING_LITERAL ((.EncNone, [97]), mapped),
+    .STRING_LITERAL ((.EncWide, [98]), mapped), .EOF ()]
+    [.STRING_LITERAL ((.EncWide, [97, 98]), mapped), .EOF ()] :=
+  concatStringLiterals_sound (by decide +kernel)

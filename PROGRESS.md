@@ -2847,3 +2847,9 @@ Explicit builds, root (1,893 jobs), regression tests and axiom checks
 passed. Full-word composition takes two lexer EOF lemmas. Next, strengthen
 the global classification invariant. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+* `Lexer.tokenize_sound` now proves a lexical derivation of the entire input
+  for successful calls. `Stream.wellFormed` gives a bounded body, excludes
+  classified identifiers, and proves exactly one terminal EOF. The root
+  build passed (1,898 jobs), along with the axiom checks and targeted tests.
+  Next prove adequacy of the loop bounds and connect the located scanner.
