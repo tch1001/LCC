@@ -212,3 +212,17 @@ Both termination theorems now include `Mgoto` and `Mjumptable`. Explicit
 builds and root passed (1,925 jobs). The tests check first-match behavior
 with duplicate labels, table selection and an out-of-bounds stuck state.
 Axiom checks passed. Next prove conditional branch execution.
+
+## 2026-12-14 · Conditional branches
+
+`CompareProof` proves the ARM flag tests implement signed integer and
+unsigned integer or pointer comparisons whenever the source comparison
+succeeds. `ConditionProof` covers every condition, including register,
+shifted-register, immediate, negated immediate, loaded constant,
+single-precision and double-precision forms. Both taken and untaken branch
+cases now compose into the termination theorems. No extra restriction was
+placed on the condition, address or operands. The four modules and root
+(1,927 jobs) built successfully. The ARM suite includes backward branches,
+overflow, immediate selection, comparison with a one-past pointer and an
+unordered floating-point comparison. All guards and axiom checks passed.
+Next extend the operation cases beyond the current 48 forms.

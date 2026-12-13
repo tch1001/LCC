@@ -275,4 +275,36 @@ def jumpProgram (idx : Int32) : Mach.Program :=
 #print axioms exec_Mgoto
 #print axioms exec_Mjumptable
 
+def condProgram (pre : Mach.Code) (cond : Condition) (args : List Mreg) : Mach.Program :=
+  let f := {tiny with fn_code := pre ++ [.Mop (.Ointconst 1) [] .R0,
+    .Mcond cond args .xH, .Mop (.Ointconst 0) [] .R0, .Mlabel .xH, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+
+#guard execute v6 (condProgram [.Mop (.Ointconst 0x80000000) [] .R1]
+    (.Ccompimm .Clt 1) [.R1]) = some 1
+#guard execute v7m (condProgram [.Mop (.Ointconst 0x80000000) [] .R1]
+    (.Ccompuimm .Clt 1) [.R1]) = some 0
+#guard execute v6 (condProgram [.Mop (.Ointconst 0xabcdef12) [] .R1]
+    (.Ccompuimm .Ceq 0xabcdef12) [.R1]) = some 1
+#guard execute v7a (condProgram [.Mop (.Ointconst 0xFFFFFFFF) [] .R1]
+    (.Ccompimm .Ceq 0xFFFFFFFF) [.R1]) = some 1
+#guard execute v7m (condProgram [.Mop (.Oaddrstack 4) [] .R1, .Mop (.Oaddrstack 8) [] .R2]
+    (.Ccompu .Clt) [.R1,.R2]) = some 1
+#guard execute v6 (condProgram [.Mop (.Ofloatconst (Float.of_bits 0x7FF8000000000000)) [] .F1]
+    (.Cnotcompfzero .Cle) [.F1]) = some 1
+
+def countdown : Mach.Program :=
+  let f := {tiny with fn_code := [.Mop (.Ointconst 8) [] .R0, .Mlabel .xH,
+    .Mop (.Oaddimm 0xFFFFFFFF) [.R0] .R0, .Mcond (.Ccompimm .Cgt 0) [.R0] .xH, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+
+#guard execute v7m countdown = some 0
+#guard execute v6 countdown = some 0
+
+#print axioms signed_flags
+#print axioms compare_unsigned_correct
+#print axioms transl_cond_correct
+#print axioms exec_Mcond_true
+#print axioms exec_Mcond_false
+
 end LCC.ARM.Tests

@@ -4149,3 +4149,9 @@ Proved both simulations for Mload/Mstore across all accepted chunks and
 all six addressing modes, including symbols, extension and fallback sequences.
 Explicit modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next extend support for immediate arithmetic and pointer-producing operations.
+
+## 2026-12-14 · ARM32 conditional branches
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records the full set of
+condition proofs and the taken and untaken conditional branch cases. Tests
+and builds passed. Next close the remaining operation cases.
