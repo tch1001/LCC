@@ -265,7 +265,7 @@ import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.TransformProof
 import LCC.X86.TargetPrinter
-import LCC.X86.ATT
+import LCC.X86.ATTCode
 import LCC.X86.PrinterLabels
 import LCC.Backend.PrintAsm
 import LCC.Debug.Debug

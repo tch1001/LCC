@@ -2682,3 +2682,11 @@ for restricted grammar and open work. Next add the actual frontend bridge.
   constants, literal bodies, comments and directive effects. Explicit builds,
   root build (1,895 jobs) and axiom checks pass. Next connect keyword and
   punctuator proofs and the token loop.
+
+## 2026-12-14 · Post-parity printer · Instruction groups
+
+Added `LCC.X86.ATTCode`, with proofs of exact partitioning, uniqueness given
+context and hints, and recovery at an arbitrary instruction index. Module,
+root and tests passed including real output examples of 172 constructors.
+Next construct the context from the emitted ELF directives and check the
+whole program. See `docs/progress/PostParity-printer.md` for limits.
