@@ -106,13 +106,16 @@ def opening (c : Char) (cs : Chars) : Opening :=
     else if numberStart c cs then .token (.number false) [c] cs
     else .punct
 
+def ascii (c : Char) : Bool := c.toNat < 128
+
 def scanOne (c : Char) (cs : Chars) : Option (String × Chars) :=
   match opening c cs with
   | .space => some (" ", cs)
   | .newline => some ("\n", cs)
   | .comment s rest => (consume s [] rest).map fun p => (" ", p.2)
   | .token s start rest =>
-      (consume s start.reverse rest).map fun p => (String.ofList p.1, p.2)
+      (consume s start.reverse rest).bind fun p =>
+        if p.1.all ascii then some (String.ofList p.1, p.2) else none
   | .punct => punct (c :: cs) punctuation
 
 def scan : Nat → Chars → Tokens → Option Tokens

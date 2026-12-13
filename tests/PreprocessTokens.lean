@@ -16,3 +16,8 @@ open LCC.Cparser.Preprocess
 #guard tokens "??=de??/\nfine X(x) x\n" ==
   some ["#","define"," ","X","(","x",")"," ","x","\n"]
 #guard tokens "x @ y\n" == none
+#guard tokens "/* § ✓ */x// λ\n" == some [" ", "x", " ", "\n"]
+#guard tokens "é\n" == none
+#guard tokens "u8\"é\"\n" == none
+#guard tokens "L'λ'\n" == none
+#guard tokens "#define 你好 x\n" == none

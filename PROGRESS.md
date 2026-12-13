@@ -2515,3 +2515,10 @@ The expanded defined-test and alias grammar validates 80 of 84 C corpus
 GCC outputs with an explicit test header environment. Four expected
 rejections, no mismatches. [Lane notes](docs/progress/PostParity-preprocess.md)
 record command and limits. Next isolate non-ASCII comment content.
+
+## 2026-12-14 • Post-parity preprocessing, comment characters
+
+`Translates.ascii_output` holds with expanded comment input. All checks pass
+and 81/84 GCC outputs now validate using test fixtures. See
+[lane notes](docs/progress/PostParity-preprocess.md). Next review remaining
+function macro restrictions.

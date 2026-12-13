@@ -12,4 +12,5 @@ open LCC.Cparser.Preprocess
 #guard physical "a\rb\n" == none
 #guard physical "incomplete" == none
 #guard physical "x\x00\n" == none
-#guard physical "é\n" == none
+#guard physical "é\n" == some "é\n".toList
+#guard physical "\x7f\n" == none

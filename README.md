@@ -156,7 +156,7 @@ the verification protocol.
 
 ### Opt-in checked preprocessing
 
-After `lake build LCC`, run the freestanding ASCII C11 subset on a local
+After `lake build LCC`, run the C11 subset with ASCII tokens on a local
 source file. Supply included files explicitly. Add `--candidate FILE.i` to
 check external token spellings before emitting canonical output.
 

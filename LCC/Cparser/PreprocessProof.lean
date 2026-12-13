@@ -107,4 +107,29 @@ theorem run_sound (h : run env source = some text) : Translates env source text 
   cases Option.some.inj eq
   exact ⟨ts, out, preprocess_sound prep, rfl, tokens_sound scan, beq_iff_eq.mp (guard_eq_true valid)⟩
 
+private theorem render_ascii (ok : ∀ t ∈ ts, t.toList.all ascii = true) :
+    (render ts).toList.all ascii = true := by
+  have space : " ".toList.all ascii = true := rfl
+  have lf : "\n".toList.all ascii = true := rfl
+  unfold render
+  rw [String.toList_append, List.all_append, lf, Bool.and_true]
+  induction ts with
+  | nil => rfl
+  | cons t rest ih =>
+    have head := ok t (by simp)
+    have tail := ih (fun u hu => ok u (List.mem_cons_of_mem _ hu))
+    cases rest with
+    | nil => simpa only [String.intercalate_singleton]
+    | cons =>
+      rw [String.intercalate_cons_cons]
+      simp only [String.toList_append, List.all_append, head, space, tail, Bool.and_true]
+
+/-- Unicode in comments can never leak into canonical frontend text. -/
+theorem Translates.ascii_output (h : Translates env source text) :
+    text.toList.all ascii = true := by
+  obtain ⟨_, _, _, rfl, ⟨_, _, path⟩, rfl⟩ := h
+  apply render_ascii
+  intro t member
+  exact path.ascii_spellings t (List.mem_filter.mp member).1
+
 end LCC.Cparser.Preprocess

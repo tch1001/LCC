@@ -201,3 +201,19 @@ Changed modules, CLI, main preprocessing, frontend, GCC mutation tests
 and `lake build LCC` (1909 jobs) passed. The audited theorems still use
 only the three standard axioms. Next isolate Unicode comment contents from
 the ASCII preprocessing-token grammar.
+
+## 2026-12-14 • Non-ASCII comments, ASCII output
+
+Physical decoding now permits non-ASCII characters above the C1 control
+range through phase 2. Phase 3 admits them in comments only and checks
+individual spelled tokens. This supersedes the earlier physical-character
+restriction. `Scans.ascii_spellings` proves every scanned spelling is ASCII.
+`Translates.ascii_output` proves the same for the whole canonical string,
+including separators. Non-ASCII identifiers and literals still fail closed.
+
+Changed modules, physical, token and main tests passed, with only the
+standard axioms in the new output theorem. The corpus differential now
+accepts 81/84 GCC outputs under the same explicit-header conditions,
+rejecting 65, 83 and 84 on both paths as expected. `lake build LCC` passed
+(1909 jobs). No open failures. Next review fixed-arity function macro
+argument boundaries and the remaining unsupported macro cases.

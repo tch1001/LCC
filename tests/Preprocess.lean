@@ -9,6 +9,7 @@ open LCC.Cparser.Preprocess
 #print axioms run_fuel_independent
 #print axioms Translates.complete
 #print axioms translates_iff
+#print axioms Translates.ascii_output
 
 private def exampleEnv : Env :=
   { headers :=
