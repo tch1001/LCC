@@ -41,8 +41,8 @@ private def exampleEnv : Env :=
 #guard run exampleEnv "#include \"loop.h\"\n" == none
 #guard run {} "#define F(x,x) x\n" == none
 #guard run {} "#define F(x,...) x\nF(1)\n" == none
-#guard run {} "#define F(x) #x\n" == none
-#guard run {} "#define F(a,b) a##b\n" == none
+#guard run {} "#define F(x) #x\nF(a + b)\n" == none
+#guard run {} "#define F(a,b) a##b\nF(1,2)\n" == none
 #guard run {} "#if 1 + 2\n#endif\n" == none
 #guard run {} "#if 1\n#else\n#else\n#endif\n" == none
 #guard run {} "#if 1\n" == none
@@ -75,3 +75,14 @@ private def exampleEnv : Env :=
 #guard run {} "#define S(x) x*x\n#define I(m) m\nI(S)\n" == none
 #guard run {} "#define DECL(name,v) v,\n#define TABLE(M) M(a,1) M(b,2)\nTABLE(DECL)\n" ==
   some "1 , 2 ,\n"
+
+#guard run {} "#define X 2\n#define STR(x) #x\n#define S(x) STR(x)\nSTR(X) S(X)\n" ==
+  some "\"X\" \"2\"\n"
+#guard run {} "#define X 2\n#define P(a,b) a##b\n#define CAT(a,b) P(a,b)\nP(v,X) CAT(v,X)\n" ==
+  some "vX v2\n"
+#guard run {} "#define P(x,y) x %:%: y\n#define xy 42\nP(x,y)\n" == some "42\n"
+#guard run {} "#define Q(x) %: x\nQ(abc)\n" == some "\"abc\"\n"
+#guard run {} "#define P(x,y) x##y\nP(x,+)\n" == none
+#guard run {} "#define P(x,y) y##x\n" == none
+#guard run {} "#define P(x) #x + 1\n" == none
+#guard run {} "#define P(x) #x\nP(\"quoted\")\n" == none

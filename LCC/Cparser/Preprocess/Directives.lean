@@ -37,8 +37,7 @@ def definition (afterName : Tokens) : Option Macro := do
     let (formals, suffix) := (compact ts).span (· != ")")
     let ")" :: body := suffix | none
     let params ← parameters formals
-    let variadic := params.getLast? == some "__VA_ARGS__"
-    guard (body.all (fun t => ordinaryToken t || (variadic && t == "__VA_ARGS__")))
+    guard (form params body != .unsupported)
     return .function params body
   | _ => none
 

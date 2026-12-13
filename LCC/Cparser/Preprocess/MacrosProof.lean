@@ -61,6 +61,42 @@ theorem substitute_sound (params : Tokens) (values : Args) (body : Tokens) :
     | none => simpa [h] using Substitutes.keep h ih
     | some value => simpa [h] using Substitutes.replace h ih
 
+/-- The raw operators bypass argument prescan. A pasted token must form
+    a single identifier, which may itself name another macro. -/
+inductive Prepares (params body : Tokens) : Args → Args → Tokens → Prop
+  | ordinary : form params body = .ordinary → Prepares params body args args body
+  | quote : form params body = .quote → atom t = true →
+      Prepares params body [[t]] [] [quoted t]
+  | paste : form params body = .paste → atom x = true → atom y = true →
+      identifier (x ++ y) = true → Prepares params body [[x], [y]] [] [x ++ y]
+
+theorem prepare_sound (h : prepare params body args = some (pending, template)) :
+    Prepares params body args pending template := by
+  unfold prepare at h
+  split at h
+  · rename_i valid; cases h; exact .ordinary valid
+  · rename_i _ _ _ valid
+    split at h
+    · cases h; exact .quote valid (by assumption)
+    · contradiction
+  · rename_i _ _ _ _ valid
+    split at h
+    · rename_i allowed
+      cases h
+      simp only [Bool.and_eq_true] at allowed
+      exact .paste valid allowed.1.1 allowed.1.2 allowed.2
+    · contradiction
+  · contradiction
+
+theorem Prepares.complete (h : Prepares params body args pending template) :
+    prepare params body args = some (pending, template) := by
+  cases h <;> simp_all [prepare]
+
+theorem Prepares.unique (a : Prepares params body args pending template)
+    (b : Prepares params body args pending' template') :
+    pending = pending' ∧ template = template' := by
+  simpa using a.complete.symm.trans b.complete
+
 mutual
   /-- Macro expansion with no reference to a fuel or execution order.
       A macro is disabled only while rescanning its replacement, after
@@ -77,8 +113,9 @@ mutual
         defs.lookup t = some (.function params body) →
         Arguments 0 [] [] ts raw tail →
         (actuals params raw).length = params.length →
-        ExpandArgs defs off (actuals params raw) values →
-        Substitutes (params.zip values) body substituted →
+        Prepares params body (actuals params raw) pending template →
+        ExpandArgs defs off pending values →
+        Substitutes (params.zip values) template substituted →
         Expands defs (t :: off) substituted repl → Expands defs off tail rest →
         Expands defs off (t :: "(" :: ts) (repl ++ rest)
 
@@ -131,12 +168,14 @@ theorem expansion_sound (defs : Macros) (fuel : Nat) :
           split at body
           · obtain ⟨⟨raw, tail⟩, parse, after⟩ := Option.bind_eq_some_iff.mp body
             obtain ⟨_, valid, after⟩ := Option.bind_eq_some_iff.mp after
+            obtain ⟨⟨_, _⟩, prepared, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨_, args, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨_, repl, after⟩ := Option.bind_eq_some_iff.mp after
             obtain ⟨_, rest, eq⟩ := Option.bind_eq_some_iff.mp after
             cases Option.some.inj eq
             exact .call ok.1 ok.2 found (arguments_sound parse)
-              (beq_iff_eq.mp (guard_sound valid)) (ih.2 _ _ _ args) (substitute_sound ..)
+              (beq_iff_eq.mp (guard_sound valid)) (prepare_sound prepared)
+              (ih.2 _ _ _ args) (substitute_sound ..)
               (ih.1 _ _ _ repl) (ih.1 _ _ _ rest)
           · contradiction
     · intro off args vs h

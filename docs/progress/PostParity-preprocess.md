@@ -230,3 +230,21 @@ soundness, determinism, completeness and no-macro-residue proofs still
 pass. Changed modules, macro tests, main regressions and `lake build LCC`
 (1909 jobs) passed with the standard axiom footprint. No open build failure.
 Next check restricted single-token stringizing and identifier pasting.
+
+## 2026-12-14 • Raw hash operands
+
+Added a restricted grammar for unary stringizing of an identifier or a
+digit-only token, and binary pasting of such operands into one identifier.
+The entire body must be the operator form with the corresponding formal
+parameters, including equivalent digraph spellings. `Prepares` distinguishes
+raw operations from ordinary prescan and substitution. Pasting rescans the
+result. Arbitrary multi-token stringization, pasted numbers, mixed operator
+bodies and empty placemarker operands still fail closed. These limits avoid
+guessing discarded whitespace or implementing only part of an escape rule.
+
+All changed modules, main and macro tests and `lake build LCC` (1909 jobs)
+passed. The same explicit-header corpus now checks 82/84 GCC candidates,
+including the full 83_preprocessor_rescan.c, with expected rejection of
+65 and 84. Standard axiom footprint for the audited results. No open build
+failures. Next implement a bounded nonnegative conditional-expression
+subset for the arithmetic and comparison tests.

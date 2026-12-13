@@ -2528,3 +2528,10 @@ function macro restrictions.
 Ordinary variadic substitution and bare function macro forwarding now pass
 proofs, tests and root build. [Lane notes](docs/progress/PostParity-preprocess.md)
 record limits. Next add restricted hash-operator forms.
+
+## 2026-12-14 • Post-parity preprocessing, restricted hash operators
+
+Single-atom stringization and identifier pasting now pass proof and test
+checks. 82/84 GCC candidates validate under the explicit
+[fixture conditions](docs/progress/PostParity-preprocess.md). Next address
+bounded nonnegative arithmetic in conditionals.
