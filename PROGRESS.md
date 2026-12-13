@@ -2468,3 +2468,10 @@ The new pure `LCC.Cparser.Preprocess.run` has a soundness theorem over source
 and output strings, initial definitions and header contents. All new tests
 and root build pass. See [lane notes](docs/progress/PostParity-preprocess.md)
 for restricted grammar and open work. Next add the actual frontend bridge.
+
+## 2026-12-14 • Post-parity preprocessing, frontend
+
+`LCC.Driver.Preprocess.checkedRun_sound` reaches the real FrontendHook
+entry point. The explicit bridge, C2C regression and root build pass.
+[Lane notes](docs/progress/PostParity-preprocess.md) list restrictions.
+Next validate external output against the checked source derivation.
