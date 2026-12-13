@@ -204,3 +204,40 @@ of symbolic multiply/add and a large return-address offset check. New
 printed axioms are propext, Classical.choice and Quot.sound. Next extend
 the simulation to label-based control flow. Calls, memory instructions
 in the body, other passes, expansion and printing are still open.
+
+## 2026-12-14 — Control flow and looping programs
+
+AsmLabels recursively proves that generated code preserves the first
+matching label, including variable-length constant materialization.
+AsmBranches connects lookup to the physical PC and proves all eight
+signed/unsigned equality and inequality zero tests, including valid
+pointer comparisons. AsmSimulation now covers Mlabel, Mgoto, Mjumptable
+and these Mcond cases. The earlier execution lemmas now retain the
+function block across fallthrough and entry. IntegerCode still expects
+a final Mreturn and does not require reachable labels or termination.
+
+All seven changed modules were built explicitly. LCC.AArch64 and LCC
+passed (1922 jobs). tests/AArch64.lean passed including backward simulation
+of a loop with arbitrary 32-bit input, execution with zero and ten
+iterations, and a jump table. Printed axioms are in the standard set
+propext, Classical.choice and Quot.sound. Next add stack slots and allow
+target memory to be more defined. Calls, other memory operations, other
+passes, expansion and printing are still open.
+
+## 2026-12-14 — Stack accesses and memory extension
+
+AsmStack characterizes all successful loadind and storeind cases for
+integer, floating-point and untyped slots, covering signed, scaled and
+materialized offsets. The execution proof uses Mem.extends and register
+lessdef, including the case of a saved X15 whose Mach counterpart is
+undefined. The forward and backward simulations now cover Mgetstack and
+Msetstack in loops and across jumps. They preserve null link and return
+address reads after source and target memories diverge in definedness.
+
+Explicit AsmStack, AsmLabels, AsmBranches, AsmSimulation, LCC.AArch64 and
+LCC builds passed (1923 jobs). tests/AArch64.lean passed including backward
+simulation of symbolic spills with arbitrary frame sizes and offsets.
+Execution covered valid and invalid accesses and the 16 KiB offset
+requiring X16. Printed axioms remain propext, Classical.choice and
+Quot.sound. Next cover general indexed accesses. Calls, additional
+operations, earlier passes, expansion and driver support are still open.

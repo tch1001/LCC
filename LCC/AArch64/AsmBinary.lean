@@ -182,14 +182,14 @@ theorem steps [ExternalCalls] (b : BinaryInt) (abi : Archi.AbiKind) (rel : Reloc
     (tr : transl_op reloc b.op [a1, a2] dst k = .ok c)
     (loc : Located ge rs c) (agree : Agree ms rs) :
     ∃ rs', Step abi rel ge (.State rs m) E0 (.State rs' m) ∧ Located ge rs' k ∧
-      rs' .SP = rs .SP ∧ Agree (Mach.Regmap.set dst (b.eval (ms a1) (ms a2)) ms) rs' := by
+      rs' .SP = rs .SP ∧ SameBlock rs rs' ∧ Agree (Mach.Regmap.set dst (b.eval (ms a1) (ms a2)) ms) rs' := by
   rw [transl] at tr
   simp only [Res.bind_def, Res.pure_def] at tr
   cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
   cases h1 : ireg_of a1 <;> simp only [h1] at tr <;> try contradiction
   cases h2 : ireg_of a2 <;> simp only [h2] at tr <;> try contradiction
   cases tr
-  refine ⟨_, loc.step abi (fun f => b.execute rel ge f _ _ _ rs m), loc.next rfl, rfl, ?_⟩
+  refine ⟨_, loc.step abi (fun f => b.execute rel ge f _ _ _ rs m), loc.next rfl, rfl, same_block_next rfl, ?_⟩
   apply agree.set (ireg_of_eq hd) (write_effect _ _ _)
   have h := b.eval_lessdef (agree a1) (agree a2)
   rw [ireg_of_eq h1, ireg_of_eq h2] at h

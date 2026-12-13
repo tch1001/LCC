@@ -299,3 +299,74 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms integer_backward
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def loopSum (x : Int32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Mop (.Ointconst 0) [] .R0, .Mop (.Ointconst 1) [] .R2,
+   .Mlabel .xH, .Mcond (.Ccompimm .Ceq I32.zero) [.R1] (.xO .xH),
+   .Mop .Oadd [.R0,.R1] .R0, .Mop .Osub [.R1,.R2] .R1, .Mgoto .xH,
+   .Mlabel (.xO .xH), .Mreturn]
+
+private theorem loop_syntax (x : Int32) : IntegerCode (loopSum x) :=
+  .op (.int x) (.op (.int 0) (.op (.int 1) (.label (.cond ⟨.W, false, true⟩
+    (.op (.bin .Oadd .R0 .R1) (.op (.bin .Osub .R1 .R2) (.jump (.label .ret))))))))
+
+#guard runMach (loopSum 10) == some 55
+#guard runMach (loopSum 0) == some 0
+
+private def loopProgram (x : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (loopSum x) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x : Int32) {tp : Asm.Program}
+    (h : transf_program symbols (loopProgram x) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (loopProgram x)) (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH) (f := int_main (loopSum x) 16)
+    h rfl rfl (loop_syntax x)
+
+private def jumpTable : Mach.code :=
+  [.Mop (.Ointconst 1) [] .R1, .Mjumptable .R1 [.xH, .xO .xH], .Mlabel .xH,
+   .Mop (.Ointconst 8) [] .R0, .Mgoto (.xI .xH), .Mlabel (.xO .xH),
+   .Mop (.Ointconst 42) [] .R0, .Mlabel (.xI .xH), .Mreturn]
+
+example : IntegerCode jumpTable :=
+  .op (.int 1) (.table (.label (.op (.int 8) (.jump (.label (.op (.int 42) (.label .ret)))))))
+#guard runMach jumpTable == some 42
+
+#print axioms resolve_function
+#print axioms branch_step
+#print axioms ZeroTest.execute
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def spillCode (x : Int32) (ofs : Ptrofs) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Msetstack .R1 ofs .Tint,
+   .Mgetstack ofs .Tint .R0, .Mreturn]
+
+private def spillProgram (x : Int32) (ofs : Ptrofs) (size : Int) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (spillCode x ofs) size)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x : Int32)
+    (ofs : Ptrofs) (size : Int) {tp : Asm.Program}
+    (h : transf_program symbols (spillProgram x ofs size) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (spillProgram x ofs size)) (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH) (f := int_main (spillCode x ofs) size)
+    h rfl rfl (.op (.int x) (.put (.get .ret)))
+
+#guard runMach (spillCode 111 16) == some 111
+#guard runMach (spillCode 113 32) == none
+#guard (match transf_function symbols (int_main (spillCode 0xabcd1234 16384) 16400) with
+  | .error _ => false
+  | .ok f => run f init Mem.empty 100 == some 0xabcd1234)
+
+#print axioms loadind_steps
+#print axioms storeind_steps
+#print axioms ZeroTest.extends_eval
+
+end LCC.AArch64
