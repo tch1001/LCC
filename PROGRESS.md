@@ -4556,3 +4556,14 @@ The combined build reached 2,665 jobs. See the
 [integration notes](docs/progress/PostParity-integration.md) for the
 remaining syntax and validation conditions. Next finish the combined
 gate and connect checked source to PowerPC execution.
+
+### 2026-12-14 · Checked PowerPC byte generation
+
+Added `PPC.compileBytes_sound`, connecting canonical source UTF-8 directly
+to the return register of emitted instruction bytes on the PowerPC leaf
+model. The explicit build, both axiom checks, six Lean tests, all 27
+emulations over nine configurations and four negative CLI checks passed.
+The output has no ELF wrapper or loader semantics. See the
+[integration notes](docs/progress/PostParity-integration.md).
+Next include this regression in the combined suite and audit new target
+and source proofs.

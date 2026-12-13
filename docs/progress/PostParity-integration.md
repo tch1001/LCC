@@ -435,3 +435,34 @@ Seventeen guards and ten standard axiom reports passed. The combined
 rerun explicitly built 443 changed modules, both executable roots, three
 entry proof modules and both binaries in 2,665 jobs. Next complete that
 suite and extend the connection from checked source to the PowerPC model.
+
+## 2026-12-14 · Source bytes to modeled PowerPC execution
+
+The previous checkpoint `0e1d0fd` passed the additional 453-path scan and
+audited 50,177 library declarations, 55 compiler entry declarations and
+39 exporter entry declarations. Only the permitted three axioms occurred.
+The 112 Lean test and tool files and all 84 native comparisons passed.
+The SysV test assembled all three platform listings and ran the Linux
+binary. The per-pass and endpoint modes returned identical assembly.
+
+`LCC.Driver.Integration.PowerPC` instantiates the actual integer backend with
+the standard compiler options and the unit's fresh-name oracle. It checks
+the direct Cabs grammar and transformation prefixes before lowering. The
+program must have a defined observation. No target result comparison is
+part of the checker. `PPC.sound` recovers a real frontend execution,
+the source result, all Csem behaviors, a successful target Cminor run and
+the result in GPR3 for every incoming register file. It also preserves
+registers outside the designated work set. `PPC.compileBytes_sound`
+identifies the canonical UTF-8 input and uses the exact output byte array in
+the PowerPC decoder. The guarantee applies to a raw integer leaf and the
+modeled instruction semantics. Host IO, assembly formats, the external
+return environment, a platform loader and arbitrary C remain outside.
+
+The module and the three proof roots built in 2,318 jobs. Two axiom reports
+used only standard axioms. Six Lean checks and the command typecheck passed.
+`lake env python3 -B tests/integration/powerpc.py` emitted raw bytes from a
+macro expression on each of the nine configurations, ran them under
+Unicorn on the corresponding processors with three initial register files
+each, and rejected four unsupported targets or inputs. The 27 runs returned
+42. Next incorporate this test in the combined gate and repeat the audit
+after the remaining architecture checkpoints.

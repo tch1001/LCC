@@ -185,6 +185,14 @@ the XLEN-wide return register. Assembly text and linked execution are tested
 separately. See the [RISC-V notes](docs/progress/PostParity-riscv.md) for
 the wider leaf compiler and its distinct semantic boundaries.
 
+For the PowerPC integer leaf model, use
+`lake env lean --run tools/PowerPCSource.lean ppc-linux main.c > main.bin`.
+This writes a raw big-endian function body, without a file header, linker
+or startup code. `PPC.compileBytes_sound` proves the exact input UTF-8
+spelling and the value returned by the output bytes in register 3. The
+checked direct grammar and the PowerPC scalar restrictions both apply.
+All nine modeled PowerPC configurations are selectable by target name.
+
 Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.
 
