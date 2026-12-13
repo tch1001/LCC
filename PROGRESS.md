@@ -2538,3 +2538,11 @@ frontend semantics, external tools and OS effects remain outside these proofs.
 `tokens_sound`, token regressions and the root build pass. The
 [lane notes](docs/progress/PostParity-preprocess.md) record shared lexical
 tables and scope limits. Next implement macro expansion.
+
+## 2026-12-14 — post-parity benchmark lane, runner
+
+Added the opt-in [generated-code runtime suite](tests/benchmarks/RUNTIME.md).
+Six fault checks and a 25-program, two-pair smoke run passed. Two upstream
+inputs failed signed-shift UBSan screening and are excluded. No compiler or
+proof changes. Next collect the full baseline and profiles as detailed in
+[PostParity-bench](docs/progress/PostParity-bench.md).

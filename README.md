@@ -101,6 +101,9 @@ runs and assembly emission expose the actual intermediate handoffs.
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).
 
+For generated-code runtime against GCC `-O3`, see the opt-in
+[benchmark instructions](tests/benchmarks/RUNTIME.md).
+
 ## What is where
 
 | Area | Lean modules | CompCert source | Status |
