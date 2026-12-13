@@ -184,3 +184,25 @@ in `tests/ElabSwitchProof.lean` passed, including wrong converted labels,
 a wrong cast, duplicate labels, default precedence and signed cases.
 All five new axiom checks report only the standard three. Next, support
 lexically scoped nested local int declarations.
+
+## 2026-12-14 • Lexically scoped local declarations
+
+Cabs now evaluates an explicit stack of named source bindings. Initializers
+see their declared name already bound but uninitialized. Exiting a block
+pops the new source bindings and keeps any changes to older ones. The typed
+tree continues to use its stamped store, including inaccessible old values.
+`Bindings` relates every live source binding, even a shadowed one, to its
+typed value. `MatchStore.close` and `MatchOutcome.close` establish that the
+relation survives scope exit. The checker verifies distinct names within a
+block and increasing stamps in declaration traversal order, including across
+both branches of a conditional. Legal shadowing and grouped declarations
+are supported at arbitrary block depth, except in switch arms. These
+restrictions are conditions of acceptance, not assumptions on Elab.
+
+Explicit builds of ElabBindings, ElabEffects, ElabSwitch, ElabSwitchProof,
+ElabStmt, ElabStmtProof, ElabProof and root passed. ElabProof tests now pass
+34 successful C files, 19 rejections and seven targeted corruptions, including
+a reused stamp across disjoint scopes. The 21 switch regressions pass.
+`MatchStore.close` and `MatchOutcome.close` need only `propext`. All other
+printed axiom sets are the standard three. Next, prove the converse
+characterization of validator acceptance for the declarative fragment.

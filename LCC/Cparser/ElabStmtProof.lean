@@ -41,9 +41,27 @@ theorem MatchOutcome.seq {Γ Δ s t k k'} (h : MatchOutcome Γ s t)
   | ret v => exact .ret v
   | normal m => exact next m
 
-theorem TypedInit.preserve {Γ ρ σ i init init' l m} (h : TypedInit Γ init init')
-    (env : MatchStore Γ ρ σ) (fresh : Fresh Γ i.stamp) :
-    MatchOutcome (i :: Γ)
+theorem MatchOutcome.extend {Γ Δ s t} (h : MatchOutcome Γ s t) (e : Extends Γ Δ) :
+    MatchOutcome Δ s t := by
+  cases h with
+  | fail => exact .fail
+  | ret v => exact .ret v
+  | normal m => exact .normal (m.extend e)
+
+theorem MatchOutcome.close {Γ Δ ρ σ s t} (h : MatchOutcome Δ s t)
+    (env : MatchStore Γ ρ σ) (bs : BlockScope Γ Δ) :
+    MatchOutcome (Γ.close Δ) (exitScope ρ s) t := by
+  cases h with
+  | fail => exact .fail
+  | ret v => exact .ret v
+  | normal m =>
+      rw [exitScope, env.bindings.length]
+      exact .normal (m.close bs)
+
+theorem TypedInit.preserve {Γ : Context} {ρ σ i init init' l m}
+    (h : TypedInit (i :: Γ.ids) init init')
+    (env : MatchStore Γ ρ σ) (fresh : Γ.next ≤ i.stamp) :
+    MatchOutcome (Γ.push i)
       (Outcome.normal <$> evalDecl ρ
         (.DECDEF ([.SpecType .Tint], [.Init_name (.Name i.name .JUSTBASE [] m) init]) l))
       (CSemantics.Outcome.normal <$> CSemantics.declare σ (.mk .Storage_auto i intTy init')) := by
@@ -53,7 +71,9 @@ theorem TypedInit.preserve {Γ ρ σ i init init' l m} (h : TypedInit Γ init in
       simp [evalDecl, evalName, CSemantics.declare, unused]
       exact .normal (env.declare i fresh none)
   | @single e e' he =>
-      simp [evalDecl, evalName, CSemantics.declare, unused, he.eval_eq env.agree]
+      have eq := he.eval_eq (env.declare i fresh none).agree
+      rw [env.read_fresh fresh] at eq
+      simp [evalDecl, evalName, CSemantics.declare, unused, eq]
       cases CSemantics.evalExp (CSemantics.read σ) e' with
       | none => exact .fail
       | some v => exact .normal (env.declare i fresh (some v))
@@ -78,32 +98,34 @@ mutual
     | update hu =>
         rw [evalStmt, CSemantics.evalStmt]
         exact hu.lower.preserve env
-    | decl same _ fresh hi =>
+    | decl same fresh hi =>
         rw [evalStmt, CSemantics.evalStmt, same]
         exact hi.preserve env fresh
-    | @ite _ _ e' _ _ _ _ _ _ he ht hf =>
+    | @ite _ _ _ _ e' _ _ _ _ _ _ he ht ea hf eb =>
         rw [evalStmt, CSemantics.evalStmt, he.eval_eq env.agree]
         cases CSemantics.evalExp (CSemantics.read σ) e' with
         | none => exact .fail
         | some v =>
             by_cases hv : v = I32.zero
-            · simpa [hv] using hf.preserve env
-            · simpa [hv] using ht.preserve env
-    | @ifOnly _ _ e' _ _ _ _ _ he ht =>
+            · simpa [hv] using hf.preserve (env.extend ea)
+            · simpa [hv] using (ht.preserve env).extend eb
+    | @ifOnly _ _ _ e' _ _ _ _ _ he ht ea =>
         rw [evalStmt, CSemantics.evalStmt, he.eval_eq env.agree]
         cases CSemantics.evalExp (CSemantics.read σ) e' with
         | none => exact .fail
         | some v =>
             by_cases hv : v = I32.zero
             · simp [hv, CSemantics.evalStmt]
-              exact .normal env
+              exact .normal (env.extend ea)
             · simpa [hv] using ht.preserve env
     | switch he _ hb =>
         rw [evalStmt, CSemantics.evalStmt]
         exact hb.preserve he env
-    | block hb =>
+    | block hb bs =>
         rw [evalStmt, CSemantics.evalStmt]
-        exact hb.preserve env
+        have out := hb.preserve env
+        rw [evalBlock_expand] at out
+        exact out.close env bs
 
   theorem TypedBlock.preserve {Γ ss ts Δ} (h : TypedBlock Γ ss ts Δ)
       {ρ σ} (env : MatchStore Γ ρ σ) :

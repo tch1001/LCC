@@ -35,16 +35,18 @@ def finish : Option Outcome → Option Int32
     from main is a semantic rule here, not an inserted source statement. -/
 def evalProgram (src : List definition) : Option Int32 := do
   let ss ← sourceBody src
-  finish (evalBlock (fun _ => none) ss)
+  finish (evalBlock [] ss)
 
 inductive TypedProgram (src : List definition) (p : C.program) : Prop where
   | main {ss ts Γ} : sourceBody src = some ss → targetBody p = some ts →
-      TypedBlock [] (expandDecls ss) ts Γ → TypedProgram src p
+      TypedBlock .empty (expandDecls ss) ts Γ → BlockScope .empty Γ → TypedProgram src p
 
 def checkProgram (src : List definition) (p : C.program) : Checked (TypedProgram src p) :=
   match hs : sourceBody src, ht : targetBody p with
   | some ss, some ts =>
-      checkBlock [] (expandDecls ss) ts >>= fun h => some ⟨.main hs ht h.property⟩
+      checkBlock .empty (expandDecls ss) ts >>= fun h =>
+      verify (P := BlockScope .empty h.val) >>= fun valid =>
+      some ⟨.main hs ht h.property valid.down⟩
   | _, _ => none
 
 def validate (src : List definition) (p : C.program) : Bool :=
@@ -74,7 +76,7 @@ private theorem finish_eq {Γ s t} (h : MatchOutcome Γ s t) :
 theorem TypedProgram.eval_eq {src p} (h : TypedProgram src p) :
     evalProgram src = CSemantics.evalProgram p := by
   cases h with
-  | main hs ht hb =>
+  | main hs ht hb _ =>
       rw [runTarget ht]
       rw [evalProgram, hs]
       have eq := finish_eq (hb.preserve MatchStore.empty)
