@@ -4467,3 +4467,27 @@ the final diagnostic passes.
 Extended direct whole-program preservation to compound assignments and
 discarded prefix/postfix updates. 25 modules, LCC and seventeen tests
 passed. Next prove switch dispatch directly. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — post-parity AArch64 calls
+
+Proved forward and backward simulations for supported function bodies
+including direct, indirect and external calls. Verified that the saved
+link register identifies the translated caller continuation. Explicit
+modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next extend
+the proof to tail calls and nonterminal returns.
+
+## 2026-12-14 — post-parity AArch64 tail calls
+
+Both simulations cover direct and indirect Mtailcall. Checked arbitrary
+code suffixes after Mreturn and Mtailcall and branches skipping these
+epilogues, including a large offset. Explicit modules, root and
+tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next prove Mbuiltin and Mgetparam.
+
+## 2026-12-14 — post-parity AArch64 builtins
+
+The simulations cover all Mbuiltin arguments, register clobbers, results
+and traces under the existing external-call interface. Explicit modules,
+root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next verify the X15 parent pointer cache for Mgetparam.
