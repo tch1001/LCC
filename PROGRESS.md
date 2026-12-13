@@ -2508,3 +2508,11 @@ return and final states. Explicit module, root and tests/AArch64.lean passed.
 See [the AArch64 record](docs/progress/PostParity-aarch64.md) for the
 assumptions and fragment. Next prove a forward simulation for a syntactic
 fragment. General simulation and driver integration remain open.
+
+## 2026-12-14 — post-parity AArch64 first simulation
+
+Proved general Mach receptiveness and forward and backward simulation
+for syntactically straight-line integer entry functions, including epilogues
+with large offsets. Explicit modules, root and tests/AArch64.lean passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next
+support label-based control flow. The driver remains closed.

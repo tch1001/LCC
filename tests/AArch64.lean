@@ -1,4 +1,5 @@
 /- Run with lake env lean tests/AArch64.lean -/
+import LCC.AArch64.AsmSimulation
 import LCC.AArch64.AsmLeaf
 import LCC.AArch64.AsmFrames
 import LCC.AArch64.AsmStraight
@@ -270,5 +271,31 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 
 #print axioms main_frame_exists
 #print axioms int_main_correct
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private theorem muladd_syntax (x y z : Int32) : IntegerCode (muladd x y z) :=
+  .op (.int x) (.op (.int y) (.op (.bin .Omul .R0 .R1)
+    (.op (.int z) (.op (.bin .Oadd .R1 .R0) .ret))))
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x y z : Int32) {tp : Asm.Program}
+    (h : transf_program symbols (arithmeticProgram x y z) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (arithmeticProgram x y z))
+      (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH) (f := int_main (muladd x y z) 16)
+    h rfl rfl (muladd_syntax x y z)
+
+#guard output (transl_instr symbols { fn with fn_retaddr_ofs := 65536 } .Mreturn false [])
+  == some [.Porrimm .X .X16 .XZR 65536, .Pldrx .X30 (.ADreg .XSP .X16),
+           .Pfreeframe 16 0, .Pret .X30]
+
+#print axioms Mach.semantics_receptive
+#print axioms epilogue_steps
+#print axioms integer_forward
+#print axioms integer_backward
 
 end LCC.AArch64

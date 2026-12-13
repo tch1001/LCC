@@ -112,14 +112,14 @@ theorem prologue_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
   have h₂ : preg_of r ≠ .IR .X15 := fun e => h (preg_of_injective (a₂ := .R15) e)
   simp [rs₁, write, nextinstr, Asm.set, h₁.1, h₁.2.2.2.1, h₁.2.2.2.2, h₂]
 
-/-- Return where the return-address slot can be accessed without first
-    materializing its offset into a scratch register. -/
-theorem direct_return_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+theorem return_addr_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
     {ge : Asm.Genv} {rs : Regset} {m m' : Mem} {b : Block} {ofs : Ptrofs}
     {sz : Int} {link ra : Ptrofs} {k : Code} {sp pc : Val}
-    (loc : Located ge rs (.Pldrx .X30 (.ADimm .XSP ra) ::
+    {addr : Asm.Addressing}
+    (loc : Located ge rs (.Pldrx .X30 addr ::
       .Pfreeframe sz link :: .Pret .X30 :: k))
     (hsp : rs .SP = .Vptr b ofs)
+    (addr_eq : Asm.eval_addressing rel ge addr rs = Val.offset_ptr (.Vptr b ofs) ra)
     (loadSP : Mach.load_stack m (.Vptr b ofs) Tptr link = some sp)
     (loadRA : Mach.load_stack m (.Vptr b ofs) Tptr ra = some pc)
     (free : Mem.free m b 0 sz = some m') :
@@ -130,14 +130,9 @@ theorem direct_return_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocat
   have hs : Step abi rel ge (.State rs m) E0 (.State rs₁ m) := by
     apply loc.step abi
     intro f
-    change exec_load rel ge .Mint64 (fun v => v) (.ADimm .XSP ra) (.IR .X30) rs m = _
-    have addr : Asm.eval_addressing rel ge (.ADimm .XSP ra) rs =
-        Val.offset_ptr (.Vptr b ofs) ra := by
-      change Val.addl (rs .SP) (.Vlong ra) = _
-      rw [hsp]
-      simp only [Val.addl, LCC.Archi.ptr64, POfs.of_int64_eq, Val.offset_ptr, if_true]
+    change exec_load rel ge .Mint64 (fun v => v) addr (.IR .X30) rs m = _
     change Mem.loadv .Mint64 m (Val.offset_ptr (.Vptr b ofs) ra) = _ at loadRA
-    rw [exec_load, addr, loadRA]
+    rw [exec_load, addr_eq, loadRA]
   have loc₁ := loc.next (rs' := rs₁) rfl
   have hs' : Step abi rel ge (.State rs₁ m) E0 (.State rs₂ m') := by
     apply loc₁.step abi
@@ -153,5 +148,50 @@ theorem direct_return_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocat
   intro r
   have h := preg_not_reserved r
   simp [rs₂, rs₁, write, nextinstr, Asm.set, h.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2]
+
+/-- Return where the return-address slot can be accessed without first
+    materializing its offset into a scratch register. -/
+theorem direct_return_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+    {ge : Asm.Genv} {rs : Regset} {m m' : Mem} {b : Block} {ofs : Ptrofs}
+    {sz : Int} {link ra : Ptrofs} {k : Code} {sp pc : Val}
+    (loc : Located ge rs (.Pldrx .X30 (.ADimm .XSP ra) ::
+      .Pfreeframe sz link :: .Pret .X30 :: k))
+    (hsp : rs .SP = .Vptr b ofs)
+    (loadSP : Mach.load_stack m (.Vptr b ofs) Tptr link = some sp)
+    (loadRA : Mach.load_stack m (.Vptr b ofs) Tptr ra = some pc)
+    (free : Mem.free m b 0 sz = some m') :
+    ∃ rs', Plus (Step abi rel) ge (.State rs m) E0 (.State rs' m') ∧
+      rs' .PC = pc ∧ rs' .SP = sp ∧ ∀ r : Mreg, rs' (preg_of r) = rs (preg_of r) := by
+  refine return_addr_steps abi rel loc hsp ?_ loadSP loadRA free
+  change Val.addl (rs .SP) (.Vlong ra) = _
+  rw [hsp]
+  simp only [Val.addl, LCC.Archi.ptr64, POfs.of_int64_eq, Val.offset_ptr, if_true]
+
+/-- Execute the actual epilogue, including large offsets materialized in X16. -/
+theorem epilogue_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
+    {ge : Asm.Genv} {rs : Regset} {m m' : Mem} {b : Block} {ofs : Ptrofs}
+    {f : Mach.Function} {k : Code} {sp pc : Val}
+    (loc : Located ge rs (make_epilogue f (.Pret .X30 :: k)))
+    (hsp : rs .SP = .Vptr b ofs)
+    (loadSP : Mach.load_stack m (.Vptr b ofs) Tptr f.fn_link_ofs = some sp)
+    (loadRA : Mach.load_stack m (.Vptr b ofs) Tptr f.fn_retaddr_ofs = some pc)
+    (free : Mem.free m b 0 f.fn_stacksize = some m') :
+    ∃ rs', Plus (Step abi rel) ge (.State rs m) E0 (.State rs' m') ∧
+      rs' .PC = pc ∧ rs' .SP = sp ∧ ∀ r : Mreg, rs' (preg_of r) = rs (preg_of r) := by
+  simp only [make_epilogue, loadptr, indexed_memory_access, POfs.to_int64_eq] at loc
+  split at loc
+  · exact direct_return_steps abi rel loc hsp loadSP loadRA free
+  · obtain ⟨t, steps, next, eff⟩ := loadimm64_steps abi rel m loc
+    have tsp := (eff.preserved .SP (by decide) (by decide)).trans hsp
+    have addr : Asm.eval_addressing rel ge (.ADreg .XSP .X16) t =
+        Val.offset_ptr (.Vptr b ofs) f.fn_retaddr_ofs := by
+      change Val.addl (t .SP) (t (.IR .X16)) = _
+      rw [tsp, eff.result]
+      simp only [Val.addl, LCC.Archi.ptr64, POfs.of_int64_eq, Val.offset_ptr, if_true]
+    obtain ⟨u, leave, pc', sp', saved⟩ :=
+      return_addr_steps abi rel next tsp addr loadSP loadRA free
+    exact ⟨u, plus_star_trans _ steps (plus_star _ leave) rfl, pc', sp',
+      fun r => (saved r).trans (eff.preserved _ (preg_not_reserved r).2.2.2.2
+        (preg_not_reserved r).1)⟩
 
 end LCC.AArch64.Asmgen

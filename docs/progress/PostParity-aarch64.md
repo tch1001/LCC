@@ -185,3 +185,22 @@ main_frame_exists and int_main_correct are propext, Classical.choice
 and Quot.sound. Next prove the forward simulation for a syntactically
 identified subset without the Computes hypothesis. General simulation,
 other passes, expansion, printing and driver support remain open.
+
+## 2026-12-14 — Forward and backward simulation for integer entry functions
+
+AsmSimulation proves Mach.semantics_receptive for all Mach programs.
+integer_forward and integer_backward require successful transf_program,
+the source main symbol and function lookups, and IntegerCode for the
+entry function. IntegerCode accepts the straight-line operations and
+return by syntax alone. No Computes derivation, successful initialization,
+termination, size or fixed frame offset is assumed. AsmFrames now covers
+return addresses stored at large offsets via the X16 scratch register.
+The simulations still take ExternalCalls, the return address relation,
+relocation and ABI parameters.
+
+Explicit AsmFrames, AsmSimulation, LCC.AArch64 and LCC builds passed
+(1920 jobs). tests/AArch64.lean passed, including backward simulation
+of symbolic multiply/add and a large return-address offset check. New
+printed axioms are propext, Classical.choice and Quot.sound. Next extend
+the simulation to label-based control flow. Calls, memory instructions
+in the body, other passes, expansion and printing are still open.
