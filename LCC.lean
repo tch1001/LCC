@@ -105,6 +105,7 @@ import LCC.Backend.Debugvarproof
 import LCC.Backend.Bounds
 import LCC.Backend.Mach
 import LCC.Backend.Stacking
+import LCC.AArch64
 import LCC.X86.Op
 import LCC.X86.Machregs
 import LCC.X86.CombineOp

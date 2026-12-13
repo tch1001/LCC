@@ -2698,3 +2698,13 @@ Proved cross-target agreement up to NaN payloads and exact specialization
 to current LCC operations. The root and TargetFloat regressions pass. Next
 connect target-dependent C layout and access modes. Details in
 [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — post-parity AArch64 operator semantics
+
+Implemented AArch64 operator, addressing and condition evaluation with
+shared target-specific Flocq arithmetic. Proved non-move result typing and
+the key negation, symbol, memory independence and stack/offset laws.
+Explicit module builds, the integrated root and tests/AArch64.lean passed.
+The [AArch64 record](docs/progress/PostParity-aarch64.md) lists the remaining
+injection and less-defined-value lemmas. Next implement assembly and immediate
+materialization. The driver remains closed.

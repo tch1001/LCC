@@ -35,3 +35,28 @@ then assembly generation and preservation proofs. Stack layout, target-specific
 selection and downstream pass integration, execution on the target and a
 whole-compiler theorem remain open. The production driver continues to reject
 both AArch64 targets.
+
+## 2026-12-14 — operator semantics
+
+The root now imports `LCC.AArch64`. The shared `LCC.Target.Float` from
+b11a9e0 supplies arithmetic and precision conversions. `Archi.nan_policy`
+checks the shared selection for both Linux and macOS. `Eval` implements
+all operations, conditions and addressing modes of aarch64/Op.v, preserving
+the difference between failure (`none`) and an unspecified value
+(`some .Vundef`). `OpTyping.type_of_operation_sound` (Lean name
+`LCC.AArch64.type_of_operation_sound`) proves the type of every successful
+non-move result, with arbitrary input values. `EvalProof` proves negation of
+conditions, memory independence for the operations identified by the static
+analysis, invariance under symbol-preserving transformations, stack shifts,
+and the 64-bit offset law. Injection and less-defined-value compatibility are
+still open.
+
+Explicit `lake build` of `LCC.Target.Float` and
+`LCC.AArch64.{Archi,Floats,Eval,EvalProof,OpTyping}` plus `LCC.AArch64 LCC`
+passed (1901 jobs). The updated `lake env lean tests/AArch64.lean` passed
+including pointer arithmetic, extension, comparison, exceptional integer
+division, signaling NaN priority, NaN sign and FMA order. Inspected semantic
+proofs use at most propext, Classical.choice and Quot.sound.
+
+Next implement assembly instruction representation and immediate materialization
+with a proof against execution. No AArch64 driver or executable-code claim.

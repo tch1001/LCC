@@ -1,6 +1,5 @@
 /- CompCert aarch64/Archi.v. ABI selection is an explicit argument. -/
-import LCC.Lib.Positive
-import LCC.Target.Spec
+import LCC.Target.Float
 
 namespace LCC.AArch64.Archi
 
@@ -13,7 +12,8 @@ def abi : Target.AArch64System → AbiKind
   | .linux => .AAPCS64
   | .macos => .Apple
 
-private def arch := Target.aarch64 .linux
+/-- Both systems use the same data model and FP policy. -/
+def arch := Target.aarch64 .linux
 
 def ptr64 := arch.ptr64
 def big_endian := arch.big_endian
@@ -29,30 +29,28 @@ theorem params (sys : Target.AArch64System) :
 
 theorem splitlong_ptr32 (h : splitlong = true) : ptr64 = false := by contradiction
 
-abbrev Payload := Bool × Pos
+abbrev Payload := Target.Payload
 
-def default_nan_64 : Payload := (false, Pos.ofNat2 (2 ^ 51))
-def default_nan_32 : Payload := (false, Pos.ofNat2 (2 ^ 22))
-
-/-- First signaling NaN, falling back to the first NaN or the default. -/
-def choose_nan (signaling : Pos → Bool) (d : Payload) (l : List Payload) : Payload :=
-  (l.find? (fun n => signaling n.2)).getD (l.headD d)
-
-theorem choose_nan_idem (f : Pos → Bool) (d n : Payload) :
-    choose_nan f d [n, n] = choose_nan f d [n] := by
-  cases h : f n.2 <;> simp [choose_nan, List.find?, h, List.headD]
-
-def choose_nan_64 := choose_nan (fun p => !p.toNat.testBit 51) default_nan_64
-def choose_nan_32 := choose_nan (fun p => !p.toNat.testBit 22) default_nan_32
+def default_nan_64 := arch.default_nan_64
+def default_nan_32 := arch.default_nan_32
+def choose_nan_64 := arch.choose_nan_64
+def choose_nan_32 := arch.choose_nan_32
 
 theorem choose_nan_64_idem (n : Payload) :
-    choose_nan_64 [n, n] = choose_nan_64 [n] := choose_nan_idem _ _ _
+    choose_nan_64 [n, n] = choose_nan_64 [n] := arch.choose_nan_64_idem n
 theorem choose_nan_32_idem (n : Payload) :
-    choose_nan_32 [n, n] = choose_nan_32 [n] := choose_nan_idem _ _ _
+    choose_nan_32 [n, n] = choose_nan_32 [n] := arch.choose_nan_32_idem n
 
-def fma_order {α : Type} (x y z : α) := (z, x, y)
-def fma_invalid_mul_is_nan := true
-def float_of_single_preserves_sNaN := false
-def float_conversion_default_nan := false
+def fma_order {α : Type} (x y z : α) := arch.fma_order x y z
+def fma_invalid_mul_is_nan := arch.fma_invalid_mul_is_nan
+def float_of_single_preserves_sNaN := arch.float_of_single_preserves_sNaN
+def float_conversion_default_nan := arch.float_conversion_default_nan
+
+theorem nan_policy (sys : Target.AArch64System) :
+    let t := Target.aarch64 sys
+    t.choose_nan_64 = choose_nan_64 ∧ t.choose_nan_32 = choose_nan_32 ∧
+    t.fma_invalid_mul_is_nan = true ∧ t.float_of_single_preserves_sNaN = false ∧
+    t.float_conversion_default_nan = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 end LCC.AArch64.Archi
