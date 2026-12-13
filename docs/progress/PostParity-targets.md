@@ -227,3 +227,29 @@ checks and fuel. Five inspected proofs use only standard Lean axioms. No
 claim of source compilation or independently verified foreign external
 semantics follows. Next implement target-aware global initialization and
 connect an executable program entry point to Cminor.InitialState.
+
+## 2026-12-14 · Global initialization and Cminor programs
+
+LCC.Target.Globalenvs specializes initialization for arbitrary Program F V,
+with a checked shared offset representation and target-specific stores.
+initWrite_zero justifies sharing the byte-by-byte zero fill. storeInit_addr
+proves that successful address writes read back as the resolved symbol and
+the original offset. initMem_genv_next and freshness corollaries hold across
+targets. initMem_built proves equality with Genv.init_mem, including failures.
+
+LCC.Target.CminorProgram provides initial, step and withEffects, allowing
+the external relation to depend on the global environment. semantics_built
+proves equality to LCC.Cminor.semantics for any ExternalCalls instance.
+execute_sound gives ProgramBehaves with empty trace and the recorded return
+code whenever execute succeeds, independent of which external effects are
+chosen. execute_built instantiates the original Cminor semantics. Success
+still excludes pending external actions. Other targets need their own
+external semantics and a verified compiler to the corresponding assembly.
+
+Explicit builds of LCC.Target.Globalenvs, LCC.Target.CminorProgram and LCC
+(1,904 jobs) passed. lake env lean tests/TargetCminorProgram.lean passed
+eight axiom checks (only the three standard axioms) and all-target
+regressions including forward symbol references, mixed pointer/word
+initializers, target byte order, readonly globals, malformed offsets and
+invalid main. Next implement checked external memory operations and prove
+their specialization at the built target.
