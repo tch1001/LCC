@@ -356,3 +356,43 @@ simulation theorem.
 Four explicit modules, root (1,946 jobs), ARM tests (120 guards) and
 standard axiom checks passed. Next implement assembly output, constant
 placement and cross-assembler tests without changing the main driver.
+
+## 2026-12-14 · Linked and emulated ARM output
+
+`TargetPrinter.emitMach` translates ARM Mach through Asmgen and expansion
+to GNU unified assembly. It accepts an explicit symbol table. The emitter
+handles ARM, Thumb2, VFP, calls, jump tables, CFI, variables and global
+relocations. It places each literal behind a branch with local numeric
+labels. It rejects inline assembly, unsupported symbol spellings,
+unexpanded frame operations and unexpected builtins. It emits only a
+comment for annotations and omits debug records. This is an experimental
+API. Real frontend symbol tables, sections and debugging metadata are
+still open. Model feature and operand legality depend on the generated
+inputs and assembler. The production driver is unchanged.
+
+`words64_image` proves word order agrees with the target memory image,
+and `inverse_correct` proves complementarity for hardware flag bits.
+`emitMach_boundary` identifies the verified pre-expansion simulation
+and proves the connection to the precise expansion and printing results.
+It gives no semantic guarantee after expansion or for object bytes.
+
+Built `LCC.ARM.TargetPrinter`, `PrintAsm`, `PrintAsmProof` and root
+(1,949 jobs). The ARM suite (130 guards) and standard axiom checks passed.
+Run `LEAN_JOB=../lean-job tests/arm-smoke.sh` in this worktree, or
+`tests/arm-smoke.sh` with normal Lake access. Clang 19, LLD 19, Python 3,
+pyelftools and Unicorn 2.1.2 assembled, linked and ran all 32 valid
+model/mode/ABI/endian combinations. The host's default LLD 14 produced
+an incorrect big-endian R_ARM_ABS32 addend for the global load test.
+The harness uses LLD 19, BE32 on ARMv6 and BE8 on other big-endian
+models. It checks ELF class, byte order, flags, Thumb symbol bits,
+return to LR and SP restoration. All 256 calls passed, covering
+multiply-accumulate, large frames, global loads, switch dispatch, saved
+variadic arguments, memcpy, mixed precision and an inter-function NaN
+payload round trip. Unicorn executes a generic application CPU with
+VFP enabled. This tests the generated samples, without establishing
+availability of VFP on every physical chip or whole-program correctness.
+No OS or C runtime is linked.
+
+Next move the source boundary earlier through Linear and stack layout.
+Full post-expansion simulation, runtime semantics, the rest of the ARM
+frontend and backend and driver integration are still open.

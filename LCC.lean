@@ -449,3 +449,4 @@ import LCC.Cfrontend.C2CLoopFor
 import LCC.Cparser.ElabGroupProof
 import LCC.Cfrontend.C2CLoopProgram
 import LCC.Driver.Integration.Interpret
+import LCC.ARM.PrintAsmProof

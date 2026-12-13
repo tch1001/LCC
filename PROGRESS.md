@@ -4680,3 +4680,10 @@ Both simulations cover 32-bit and 64-bit division by powers of two with
 rounding toward zero. Explicit modules, root and tests/AArch64.lean
 passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next cover condition lowering for comparisons, selects and branches.
+
+## 2026-12-14 · ARM32 linked ELF smoke tests
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records the GNU
+printer, emission proof boundary, root and module builds and 256 passing
+calls on 32 cross-assembled ARM configurations. Use LLD 19 for the
+big-endian tests. Next connect Linear stack layout to ARM Mach.
