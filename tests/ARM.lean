@@ -1,4 +1,5 @@
-import LCC.ARM.Stacklayout
+import LCC.ARM.Asmgen
+import LCC.ARM.ImmediateProof
 
 namespace LCC.ARM.Tests
 
@@ -55,5 +56,53 @@ def frame : Bounds :=
 #print axioms loc_arguments_typed
 #print axioms zero_size_arguments_tailcall_possible
 #print axioms frame_env_bounds
+
+open Asmgen
+
+def tiny : Mach.Function :=
+  ⟨signature_main, [.Mop (.Ointconst 42) [] .R0, .Mreturn], 8, 0, 4⟩
+
+def mainProgram : Mach.Program :=
+  ⟨[(.xH, .Gfun (.Internal tiny))], [.xH], .xH⟩
+
+def tiny_ok (cfg : Config) : Bool :=
+  match transf_program cfg mainProgram with
+  | .ok ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩ =>
+    decide (f.fn_code = [.Pallocframe 8 0, .Pstr .IR14 .IR13 (.SOimm 4),
+      .Pcfi_rel_offset 4, .Pmov .IR0 (.SOimm 42), .Pldr .IR14 .IR13 (.SOimm 4),
+      .Pfreeframe 8 0, .Pbreg .IR14 signature_main])
+  | _ => false
+
+def code? : Res Asm.Code → Option Asm.Code
+  | .ok c => some c
+  | .error _ => none
+
+#guard tiny_ok v6 && tiny_ok v7m
+#guard init_data_size (.Init_addrof .xH 9) = 4
+#guard code? (transl_op v6 .Odiv [.R2, .R3] .R1 []) = none
+#guard code? (transl_op v6 .Odiv [.R0, .R1] .R0 []) = some [.Psdiv .IR0 .IR0 .IR1]
+#guard code? (transl_op v7m .Odiv [.R2, .R3] .R1 []) = some [.Psdiv .IR1 .IR2 .IR3]
+#guard code? (transl_op v6 .Ocast8signed [.R2] .R4 []) =
+    some [.Pmov .IR4 (.SOlsl .IR2 24), .Pmov .IR4 (.SOasr .IR4 24)]
+#guard code? (transl_op v7m .Ocast8signed [.R2] .R4 []) = some [.Psbfx .IR4 .IR2 0 8]
+#guard code? (transl_op v7m .Oaddf [.F0, .F2] .F1 []) = some [.Pfaddd .FR1 .FR0 .FR2]
+#guard code? (transl_op v7m .Oaddf [.F0, .R2] .F1 []) = none
+#guard code? (transl_load v7m .Mfloat64 .Aindexed2 [.R1, .R2] .F0 []) = none
+#guard code? (transl_load v7a .Mint32 (.Aindexed (I32.repr (-256))) [.R1] .R2 []) =
+    some [.Pldr .IR2 .IR1 (.SOimm (I32.repr (-256)))]
+#guard mk_immed_mem_word v7m (I32.repr (-256)) = 0
+#guard loadimm v7m .IR4 0x12345678 [] = [.Pmovw .IR4 0x5678, .Pmovt .IR4 0x1234]
+#guard loadimm v7m .IR0 0x31313131 [] = [.Pmov .IR0 (.SOimm 0x31313131)]
+#guard (loadimm v6 .IR0 0x31313131 []).length = 4
+#guard is_immed_arith v7a 0xF000000F && !is_immed_arith v7m 0xF000000F
+#guard code? (transl_code v7m tiny [.Mgetparam 12 .Tint .R1, .Mgetparam 16 .Tint .R2] false) =
+    some [.Pldr .IR12 .IR13 (.SOimm 0), .Pldr .IR1 .IR12 (.SOimm 12), .Pldr .IR2 .IR12 (.SOimm 16)]
+
+#print axioms Asm.preg_of_injective
+#print axioms transl_code'_correct
+#print axioms transf_function_inv
+#print axioms transf_program_inv
+#print axioms decompose_int_add
+#print axioms decompose_int_xor
 
 end LCC.ARM.Tests

@@ -34,7 +34,8 @@ compiler and preservation theorem. Run `lcc --list-targets` or
 Use `-conf FILE` for custom configuration filenames.
 
 Experimental [ARM32 modules](docs/progress/PostParity-arm.md) cover configuration,
-operations, register constraints, calling conventions and frame layout. They are separate from the supported
+operations, register constraints, calling conventions, frame layout, and Mach
+to pre-expansion assembly translation. They are separate from the supported
 x86-64 Linux driver and its correctness theorem.
 
 **IA32 development (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)

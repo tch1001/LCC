@@ -47,3 +47,27 @@ Explicit module builds passed, root passed (1,896 jobs), and
 variadics, aligned FP spills and frame layout. Printed axioms are a subset
 of propext, Classical.choice and Quot.sound. No failing tests outstanding.
 Next implement ARM-specific Mach and Asm and the pre-expansion code generator.
+
+## 2026-12-14 · ARM Mach to pre-expansion assembly
+
+`Mach` and `Asm` define ARM-specific functions and programs, with 32-bit
+relocations and offsets. The physical register map is injective and excludes
+SP, LR, PC and condition codes. `Immediate` and `Asmgen` implement CompCert's
+ARM and Thumb2 arithmetic and memory immediates, operation, condition, memory,
+stack, call, builtin and control-flow translation, including parent pointer
+tracking, prologues, epilogues and the 32-bit code-length check. The available
+entry point is `LCC.ARM.Asmgen.transf_program cfg p` on ARM Mach programs.
+
+Proved continuation-based translation equivalent to recursive translation.
+Proved signature, size, body and program transformation inversion properties.
+`ImmediateProof` proves that ARM and Thumb decomposition reconstruct every
+32-bit operand under OR, XOR, BIC, addition and subtraction for every
+starting accumulator. These are algebraic and structural properties. They
+do not yet prove instruction execution, immediate encodability, or simulation.
+
+Explicitly built all five new modules and root (1,901 jobs).
+`lake env lean tests/ARM.lean` passed, including complete small Mach program
+translation, model-specific shifts, divide validation, VFP, parameter loads,
+ARM vs Thumb2 addressing and immediate cases and axiom checks (only standard
+axioms). No known build failures. Next define ARM32 values and instruction
+execution, then prove the generated arithmetic sequences correct.

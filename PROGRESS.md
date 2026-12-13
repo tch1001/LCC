@@ -2756,3 +2756,10 @@ Proved local lookup, shadowing, override and scope rules. Root (1,892 jobs),
 explicit builds, regressions and axiom checks passed. Full grammar-level
 scope correctness remains open. Next, connect the source wrappers. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+## 2026-12-14 · ARM32 Mach to pre-expansion assembly
+
+[PostParity-arm](docs/progress/PostParity-arm.md) describes ARM and Thumb2
+Mach program translation, structural proofs, immediate decomposition proofs,
+and tests. Root and explicit builds pass. Execution and simulation are pending,
+starting with ARM-specific values and instruction semantics.
