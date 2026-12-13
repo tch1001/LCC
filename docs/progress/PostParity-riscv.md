@@ -131,3 +131,46 @@ passed. tests/RISCV.lean passed including both entry widths, lookup rejection
 and the three new proofs at propext, Classical.choice and Quot.sound.
 No failing command remains. Next use the shared Target.Float policies and
 cover RISC-V hard-float arithmetic without importing the x86 NaN convention.
+
+## 2026-12-14 · Hard-float arithmetic and compressed encodings
+
+Merged the shared target selection and floating policies through b11a9e0.
+The FP leaf compiler accepts homogeneous single or double argument and
+result types. Its arithmetic operators are add, subtract, multiply,
+divide, negation, absolute value, sqrt and single-rounding fused variants.
+The input adapter accepts the corresponding direct builtins including
+CompCert's double fmadd, fmsub, fnmadd and fnmsub. No implicit fusion.
+There are no literals, mixed precision or mixed integer/FP arguments
+on this path.
+
+FP.compile_correct proves evaluation of an arbitrary accepted FP.Expr
+tree from any scratch state for each width and precision using the shared
+target-parametric Flocq arithmetic. FP.registers checks the mapping to
+caller-save argument and scratch registers. FP.canonicalPolicy confirms
+the RISC-V canonical NaN and conversion conventions. The proof ends at
+the result in scratch f0 before the printed fmv.d to fa0. It is separate
+from the Cminor integer proof. The adapter, assembly text, rounding mode
+setup and machine encoding remain outside it.
+
+The explicit builds of LCC.RISCV.Archi, FloatLeaf, FloatLeafProof,
+IntegerC, CSubset, LCC.RISCV and LCC passed (1,910 jobs). The Target
+integration build included LCCMain and ClightgenMain. tests/RISCV.lean
+checks canonical invalid-operation NaNs, sign manipulation with a payload,
+both precisions and the new proof dependencies. They are subsets of
+propext, Classical.choice and Quot.sound.
+
+The combined tests/riscv-leaf.py now cross-assembles and runs each corpus
+with and without extension C. It checks ELF RVC and double ABI flags. Each
+configuration matches Clang on all calls including edge bit patterns. The
+reference uses -ffp-contract=off, -fno-math-errno and equivalent Clang fma
+forms for the four CompCert builtin names. This tests the FP result bits
+for the format, without testing flags or NaN boxing of the upper 32 bits.
+
+| ISA | Integer definitions | FP definitions | Matching calls |
+|---|---:|---:|---:|
+| RV32IMAFD | 96 | 25 | 4,840 |
+| RV32IMAFDC | 96 | 25 | 4,840 |
+| RV64IMAFD | 108 | 25 | 5,320 |
+| RV64IMAFDC | 108 | 25 | 5,320 |
+
+No failing command remains. Next address RV32 split-long arithmetic.

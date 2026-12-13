@@ -162,19 +162,4 @@ def lowerFunction (t : Model) : definition → Option (String × Cminor.Function
     return (name, ⟨⟨tys, out.xtype, cc_default⟩, ids, [], 0, .Sreturn (some result.expr)⟩)
   | _ => none
 
-/-- Compile all definitions or reject the translation unit. -/
-def compileText (t : Model) (file source : String) : Except String String := do
-  let defs ← Parse.parse_preprocessed_text file source
-  if defs.isEmpty then throw "expected integer function definitions"
-  let mut names := []
-  let mut chunks := []
-  for decl in defs do
-    let some (name, fn) := lowerFunction t decl
-      | throw s!"{file}: unsupported RISC-V integer leaf definition"
-    if names.contains name then throw s!"duplicate function {name}"
-    names := name :: names
-    let some chunk := emitLeaf t name fn | throw s!"cannot emit RISC-V leaf {name}"
-    chunks := chunk :: chunks
-  return String.join chunks.reverse
-
 end LCC.RISCV.IntegerC

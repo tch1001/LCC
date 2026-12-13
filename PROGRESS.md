@@ -2500,3 +2500,12 @@ compiler preserves every terminating Cminor big-step result for an accepted
 leaf main, from arbitrary initial register states. This is a source-to-block
 result, independent of assembly encoding. Next extend floating-point
 coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Hard-float leaves
+
+Merged Target.Float from b11a9e0. Added single and double arithmetic,
+sqrt and fused operations for both widths, using target-specific
+Flocq semantics. The source FP expression to scratch-register proof
+and both C and non-C extension execution tests pass. The combined
+differential suite covers 20,320 calls. Next tackle RV32 split-long
+operations. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).

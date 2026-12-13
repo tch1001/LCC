@@ -84,4 +84,16 @@ private def testProgram : Cminor.program :=
 #print axioms emitLeaf_call
 #print axioms compileEntry_terminates
 
+#guard FP.emit .double "mulsum" (.fused .madd (.arg 0) (.arg 1) (.arg 2)) |>.isSome
+#guard FP.emit .single "diff" (.binary .sub (.arg 0) (.arg 1)) |>.isSome
+#guard Float32'.to_bits (FP.Bin.eval .rv32 .single .div Float32'.zero Float32'.zero)
+  == 0x7fc00000
+#guard Float.to_bits (FP.Bin.eval .rv64 .double .div Float.zero Float.zero)
+  == 0x7ff8000000000000
+#guard Float.to_bits (FP.Un.eval .rv64 .double .neg (Float.of_bits 0x7ff8000000000123))
+  == 0xfff8000000000123
+
+#print axioms FP.canonicalPolicy
+#print axioms FP.compile_correct
+
 end LCC.RISCV
