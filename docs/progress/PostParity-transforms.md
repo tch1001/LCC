@@ -137,3 +137,20 @@ pass, including a switch containing a compound update. This is restricted
 to side-effect-free scalar lvalues in expression statements. CSemantics,
 TransformProof, LCC (1896 jobs) and TransformValidation passed without changes
 to proof footprints. Next derive the split-argument word count.
+
+## 2026-12-14 — split arguments and the old size cap
+
+The old loadWords passed a fixed fuel of 256 to loadWordsFuel and omitted
+arguments past the first 1024 bytes for the split lvalue case. Upstream
+StructPassing.ml:183–186 recurses to the end. The replacement is the exact
+ceiling of the remaining length in four-byte units. This leaves the default
+x86-64 SP_ref_callee path unchanged. It does not enable another ABI.
+
+`StructPassingProof` proves the emitted expression at each index, exact length
+matching the ABI classifier, and unique coverage of every source byte by
+the requested spans. This is a structural result. The byte loads themselves
+are the next semantic step. The regression exercises the full optional pass
+on a 1025-byte struct lvalue, checks 257 formal and actual arguments, and
+also checks empty spans, offsets and final partial words.
+StructPassing, StructPassingProof, LCC (1897 jobs) and TransformAggregates
+passed. Printed proofs use at most the usual standard three axioms.

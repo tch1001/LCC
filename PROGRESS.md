@@ -2503,3 +2503,11 @@ Adopted the shared effect lowering from elab commit 04c9426. Updated the
 symbolic proof for increment, decrement and compound assignment. Explicit
 builds and root build passed, including TransformValidation on those cases.
 Next derive the split-argument bound from the aggregate size.
+
+## 2026-12-14 — post-parity transforms, split-argument correction
+
+Replaced the 256-word StructPassing.loadWords cap by the actual number of
+word slots. Lean proves per-index shape, size, byte coverage and agreement
+with the classifier. A 1025-byte aggregate program now produces 257 prototype
+parameters and 257 actual arguments. Explicit module builds, LCC and
+TransformAggregates passed. Next prove evaluation of those word expressions.

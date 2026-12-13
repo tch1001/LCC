@@ -235,6 +235,7 @@ import LCC.Cparser.ErrorReports
 import LCC.Cparser.PreParserMessages
 import LCC.Cparser.GCC
 import LCC.Cparser.StructPassing
+import LCC.Cparser.StructPassingProof
 import LCC.Cparser.C
 import LCC.Cparser.Cabshelper
 import LCC.Cparser.Diagnostics

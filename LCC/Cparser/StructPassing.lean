@@ -108,7 +108,7 @@ private def classifyReturn (cfg : Config) (env : Env.t) (ty : typ) : return_kind
     | _, _ => .ref
   else .scalar
 
-private def classifyParam (cfg : Config) (env : Env.t) (ty : typ) : param_kind :=
+def classifyParam (cfg : Config) (env : Env.t) (ty : typ) : param_kind :=
   if is_composite_type env ty then
     match effectivePassingStyle cfg with
     | .SP_ref_callee => .unchanged
@@ -125,7 +125,7 @@ private def uchar : typ := .TInt .IUChar []
 private def ushort : typ := .TInt .IUShort []
 private def uint : typ := .TInt .IUInt []
 private def ulonglong : typ := .TInt .IULongLong []
-private def ucharptr : typ := .TPtr uchar []
+def ucharptr : typ := .TPtr uchar []
 private def ushortptr : typ := .TPtr ushort []
 private def uintptr : typ := .TPtr uint []
 private def ulonglongptr : typ := .TPtr ulonglong []
@@ -141,27 +141,27 @@ private def attrStructret : attributes := [.Attr "__structreturn" []]
 private def ereinterpret (ty : typ) (e : exp) : exp :=
   ⟨.EUnop .Oderef (ecast (.TPtr ty []) (eaddrof e)), ty⟩
 
-private def or2 (a b : exp) : exp := ⟨.EBinop .Oor a b uint, uint⟩
-private def or3 (a b c : exp) : exp := or2 (or2 a b) c
-private def or4 (a b c d : exp) : exp := or2 (or2 (or2 a b) c) d
+def or2 (a b : exp) : exp := ⟨.EBinop .Oor a b uint, uint⟩
+def or3 (a b c : exp) : exp := or2 (or2 a b) c
+def or4 (a b c d : exp) : exp := or2 (or2 (or2 a b) c) d
 
-private def lshift (a : exp) (nbytes : Nat) : exp :=
+def lshift (a : exp) (nbytes : Nat) : exp :=
   if nbytes == 0 then a
   else ⟨.EBinop .Oshl a (intconst (Int.ofNat (nbytes * 8)) .IInt) uint, uint⟩
 
-private def offsetptr (base : exp) (ofs : Nat) : exp :=
+def offsetptr (base : exp) (ofs : Nat) : exp :=
   if ofs == 0 then base
   else ⟨.EBinop .Oadd base (intconst (Int.ofNat ofs) .IInt) ucharptr, ucharptr⟩
 
-private def load1 (base : exp) (ofs shiftLE shiftBE : Nat) : exp :=
+def load1 (base : exp) (ofs shiftLE shiftBE : Nat) : exp :=
   let shift := if Machine.config.bigendian then shiftBE else shiftLE
   lshift ⟨.EUnop .Oderef (offsetptr base ofs), uchar⟩ shift
 
-private def load2 (base : exp) (ofs shiftLE shiftBE : Nat) : exp :=
+def load2 (base : exp) (ofs shiftLE shiftBE : Nat) : exp :=
   let shift := if Machine.config.bigendian then shiftBE else shiftLE
   lshift ⟨.EUnop .Oderef (ecast ushortptr (offsetptr base ofs)), ushort⟩ shift
 
-private def load4 (base : exp) (ofs : Nat) : exp :=
+def load4 (base : exp) (ofs : Nat) : exp :=
   ⟨.EUnop .Oderef (ecast uintptr (offsetptr base ofs)), uint⟩
 
 private def load8 (base : exp) (ofs : Nat) : exp :=
@@ -175,7 +175,7 @@ private def lshiftLL (a : exp) (nbytes : Nat) : exp :=
 private def or2LL (a b : exp) : exp :=
   ⟨.EBinop .Oor a b uint, ulonglong⟩
 
-private def loadWord (base : exp) (ofs size alignment : Nat) : exp :=
+def loadWord (base : exp) (ofs size alignment : Nat) : exp :=
   match size with
   | 0 => intconst 0 .IInt
   | 1 => load1 base ofs 0 3
@@ -196,15 +196,17 @@ private def loadWord (base : exp) (ofs size alignment : Nat) : exp :=
           (load1 base (ofs + 2) 2 1) (load1 base (ofs + 3) 3 0)
   | _ => intconst 0 .IInt
 
-private def loadWordsFuel : Nat → exp → Nat → Nat → Nat → List exp
+def loadWordsFuel : Nat → exp → Nat → Nat → Nat → List exp
   | 0, _, _, _, _ => []
   | fuel + 1, base, ofs, size, alignment =>
       if ofs ≥ size then []
       else if ofs + 4 ≥ size then [loadWord base ofs (size - ofs) alignment]
       else loadWord base ofs 4 alignment :: loadWordsFuel fuel base (ofs + 4) size alignment
 
-private def loadWords (base : exp) (ofs size alignment : Nat) : List exp :=
-  loadWordsFuel 256 base ofs size alignment
+def loadWords (base : exp) (ofs size alignment : Nat) : List exp :=
+  -- One load per group of up to four bytes, matching classifyParam.
+  -- A fixed 256-word budget truncated split arguments larger than 1024 bytes.
+  loadWordsFuel ((size - ofs + 3) / 4) base ofs size alignment
 
 private def loadResult (base : exp) (size alignment : Nat) : exp :=
   if size ≤ 4 then loadWord base 0 size alignment
