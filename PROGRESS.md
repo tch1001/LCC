@@ -4285,3 +4285,10 @@ only standard actions. Successful replay is sound for any fallback relation
 and replay_compiled transfers the trace to Asm. Replay and backend tests and
 root passed. Next check target stack offsets in Csharpminor lowering.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — Post-parity C2C, direct local assignments
+
+Proved creation of a concrete matching store, preservation of the local
+relation and all-order Csem termination of converted returning bodies.
+19 modules, LCC and eleven tests passed. Next discharge the initial
+local frame hypothesis. See docs/progress/PostParity-c2c.md.
