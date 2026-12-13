@@ -2529,3 +2529,12 @@ deallocation, permission loss and byte-copy agreement across targets, plus
 the deployed external-call rules. Root and TargetExternalMemory passed.
 Next connect a checked external-call dispatcher to program execution.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor effect handling
+
+Target.CminorEffects connects checked memory actions to full program runs.
+executeWith_sound proves trace and result agreement for a supplied callback
+that handles only valid actions. executeMemory_built needs no extra callback
+hypothesis. Root and TargetCminorEffects regressions passed. Next implement
+event conversion, annotation and volatile-access handlers.
+See [the target receipt](docs/progress/PostParity-targets.md).

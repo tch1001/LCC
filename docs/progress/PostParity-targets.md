@@ -272,3 +272,22 @@ LCC.Target.ExternalMemory and LCC (1,905 jobs) passed. The seven axiom checks
 in tests/TargetExternalMemory.lean use only the three standard axioms.
 All 39 configurations passed header, overlap, alignment, null release,
 invalid argument, zero allocation, successful copy and double-free tests.
+
+## 2026-12-14 · Effect handling
+
+LCC.Target.CminorEffects defines a handler interface for external actions,
+a trace-accumulating runWith and a program-level executeWith.
+executeWith_sound requires every completed callback result to be admitted by
+the external relation, including trace and resulting memory. No totality
+assumption is needed. The supplied memoryHandler handles allocation,
+deallocation, block copies and debug actions. memoryEffects_built proves
+equality with the existing external relation when using this dispatcher at
+the deployed target. executeMemory_built derives a ProgramBehaves witness
+from a successful run without a caller-supplied proof obligation.
+
+Explicit builds of LCC.Target.CminorEffects and LCC (1,906 jobs) passed.
+tests/TargetCminorEffects.lean checked a complete malloc, write, copy, read,
+free, debug and return program across all targets. A separate verified
+no-argument annotation callback checked trace order and rejection of
+unhandled actions. Six inspected proofs use only standard Lean axioms.
+Next extend the handlers to event values, annotations and volatile accesses.

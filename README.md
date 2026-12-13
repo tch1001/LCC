@@ -37,6 +37,9 @@ Use `-conf FILE` for custom configuration filenames.
 with a step budget, stopping at pending external actions. A successful run
 proves termination in the corresponding Cminor semantics. On x86-64 Linux,
 `semantics_built` proves equality with the existing whole-program semantics.
+`executeMemory` also handles allocation, release, memory copies and debug
+actions. `executeWith` accepts an external callback. Its correctness theorem
+requires every completed call to satisfy the selected external semantics.
 
 ## Status (2026-12-05)
 
