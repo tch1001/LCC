@@ -121,3 +121,16 @@ predicates, digit/escape values, tables and conventions. Full lexical
 completeness remains open. Explicit builds of Common, Literal, Trivia, Scan,
 LexerProof and LCC (1,902 jobs) passed, as did all axiom and regression
 checks. Next expose direct source spelling witnesses for each emitted token.
+
+## 2026-12-14 — occurrence extraction
+
+`tokenize_at` recovers the source prefix, actual token spelling, suffix,
+scanner modes and logical locations from a token stream split at an
+arbitrary non-EOF occurrence. It also provides a derivation of the remaining
+token stream from the exact unconsumed characters. The prefix length in
+characters is at least the number of preceding tokens. `tokenize_name`
+and `tokenize_integer` specialize the spelling, location, grammar and
+remaining stream. The regression exercises the second of two identical
+tokens with the same location. Explicit Words, Scan, Stream, Extract,
+LexerProof and LCC builds (1,903 jobs) and the expanded test suite passed.
+Next prove both directions for string-run merging.

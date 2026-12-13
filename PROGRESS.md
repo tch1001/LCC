@@ -2474,3 +2474,7 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   spelling exclusions. Proved completeness for spans, openings, line markers
   and pragmas. Explicit modules, LCC (1,902 jobs) and axiom tests pass. Next
   expose direct source spelling witnesses for token occurrences.
+* Added token-occurrence extraction with suffix derivations. Identifiers
+  and integers have direct spelling and classification corollaries. Words,
+  Scan, Extract, LexerProof, LCC (1,903 jobs) and axiom/regression tests pass.
+  Next prove the converse of the string-merge specification.

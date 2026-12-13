@@ -58,7 +58,7 @@ theorem Lexeme.ordinary {cfg b l chars rest t b' l'}
   | hash _ hd => cases hd; exact True.intro
   | punct _ hp =>
     obtain ⟨s, mk, hm, _, rfl, _⟩ := hp
-    exact (Proof.punct_info l hm).2
+    exact (Proof.punct_info l hm).2.1
   | word _ _ hw =>
     cases hw with
     | name => exact True.intro
