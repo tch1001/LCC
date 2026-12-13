@@ -2442,3 +2442,9 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 • Post-parity preprocessing, phases 1–2
+
+The new `LCC.Cparser.Preprocess.physical_iff` and regression tests pass, as
+does the root build. See [the lane notes](docs/progress/PostParity-preprocess.md)
+for domain limits and proof audit. Next implement phase 3 tokenization.
