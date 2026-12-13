@@ -6,7 +6,7 @@ tmp=$(mktemp -d .lake/win64.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 runner=()
 if [[ -n "${LEAN_JOB:-}" ]]; then runner=("$LEAN_JOB"); fi
-"${runner[@]}" lake build LCC.X86.Win64Entry
+"${runner[@]}" lake build LCC.X86.Win64Decode
 "${runner[@]}" lake env lean --run tests/X86Win64.lean "$tmp/win.s"
 clang --target=x86_64-pc-cygwin -c "$tmp/win.s" -o "$tmp/win.obj"
 file "$tmp/win.obj" | grep -i 'amd64 COFF'

@@ -2549,3 +2549,12 @@ Asm instruction lists using the IA32 decoder. Explicit and root builds
 passed (1,909 jobs), with 40 guards and 14 standard axiom reports across
 the code and closed main tests. See the
 [receipt](docs/progress/PostParity-x86.md). Next, decode Win64 Asm lists.
+
+### 2026-12-14 — Post-parity x86, Win64 instruction decoder
+
+Verified the emitted Win64 Asm sequence, including prologue, stack
+pointer width and result epilogue, against the scalar machine. Explicit
+and root builds passed (1,910 jobs). All 84 production x86-64 Linux tests
+matched CompCert assembly, exit status and stdout. See the
+[receipt](docs/progress/PostParity-x86.md). Next, expose checked main in
+the scalar source tool.

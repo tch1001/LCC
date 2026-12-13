@@ -6,7 +6,7 @@
   semantics for the assembler or for host execution.
 -/
 import LCC.X86.ScalarSource
-import LCC.X86.Win64Entry
+import LCC.X86.Win64Decode
 import LCC.X86_32.Decode
 import LCC.Common.Behaviors
 
@@ -203,22 +203,25 @@ theorem checked_win64_refinement [ExternalCalls] {p : Csyntax.program} {atoms : 
       ScalarLeaf.win64 f = some g ∧ g.stores = [] ∧
       asm = pre ++ g.text (Atoms.extern_atom atoms cm.prog_main) ++ post ∧
       X86_32.exec g.body s = some s' ∧ s'.stack = s.stack ∧
+      (∀ regs, X86_64.Win64.runCode g.asm regs s = some (ra, .Vint s'.ax, tail)) ∧
       (∀ regs, g.run regs s = some (ra, .Vint s'.ax, tail)) ∧
       ProgramBehaves (Csem.semantics p) (.Terminates E0 s'.ax) := by
   obtain ⟨cm, f, m, hcm, he, hf, ht, hm⟩ := checkedMain_spec h
   obtain ⟨g, s', pre, post, _, hg, hstores, htxt, hr, htail, hb, hi⟩ :=
     win64_main hcm he hf ht hm s ra tail hs
-  refine ⟨cm, f, g, s', pre, post, hcm, hf, ht, hg, hstores, htxt, hr, htail, ?_,
-    safe_result hsafe hb hi⟩
-  obtain ⟨e, _, hc⟩ := Option.bind_eq_some_iff.mp hg
-  obtain ⟨_, _, _, _, hsig, _⟩ := X86_64.Win64.compile_spec hc
-  change g.signature = f.fn_sig at hsig
-  intro regs
-  unfold X86_64.Win64.Function.run
-  rw [hstores, X86_64.Win64.prologue]
-  change (X86_32.exec g.body s).bind _ = _
-  rw [hr, hsig, ht]
-  simp [htail, hs, I64.ofwords_recompose]
-  <;> rfl
+  have run : ∀ regs, g.run regs s = some (ra, .Vint s'.ax, tail) := by
+    obtain ⟨e, _, hc⟩ := Option.bind_eq_some_iff.mp hg
+    obtain ⟨_, _, _, _, hsig, _⟩ := X86_64.Win64.compile_spec hc
+    change g.signature = f.fn_sig at hsig
+    intro regs
+    unfold X86_64.Win64.Function.run
+    rw [hstores, X86_64.Win64.prologue]
+    change (X86_32.exec g.body s).bind _ = _
+    rw [hr, hsig, ht]
+    simp [htail, hs, I64.ofwords_recompose]
+    <;> rfl
+  exact ⟨cm, f, g, s', pre, post, hcm, hf, ht, hg, hstores, htxt, hr, htail,
+    fun regs => (X86_64.Win64.runCode_asm hg regs s).trans (run regs),
+    run, safe_result hsafe hb hi⟩
 
 end LCC.X86.ScalarSource

@@ -30,12 +30,12 @@ together with `separate_transf_c_program_correct`,
 give Linux and BSD their 32-bit signature, register and argument-stack
 conventions. A separate compiler for scalar Cminor leaf functions proves
 agreement with a word-stack IA32/SSE2 model that decodes the emitted
-x86 Asm instructions. Linux assembly passed native
-differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
+x86 Asm instructions. Linux assembly passed native differential tests
+against GCC. `X86_64.compileCsyntax` selects the SysV
 pipeline and printer for Linux, BSD or macOS, with a proof through
 pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
-tested against GCC's `ms_abi`. Its model verifies argument stores into
-the 32-byte home area and return to the saved address. The executable
+tested against GCC's `ms_abi`. Its decoder verifies argument stores into
+the 32-byte home area, stack pointer width and return to the saved address. The executable
 driver still targets x86-64 Linux.
 
 Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`

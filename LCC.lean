@@ -288,6 +288,7 @@ import LCC.Driver.Pipeline
 import LCC.X86.PlatformCompiler
 import LCC.X86.Win64Proof
 import LCC.X86.Win64Entry
+import LCC.X86.Win64Decode
 import LCC.X86.ScalarSource
 import LCC.X86.ScalarMain
 import LCC.Driver.CompilerProfile

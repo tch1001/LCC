@@ -369,3 +369,35 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, check Win64 prologue/body separation, RSP width
 and result epilogue from the emitted Asm list.
+
+## 2026-12-14 — Execute Win64 Asm instruction lists
+
+`Win64.decodeAsm` reconstructs the exact home-store prefix from the Asm
+function signature, verifies the epilogue including 64-bit result assembly
+and decodes the intervening instructions. `decodeWiden` rejects ESP changes
+in long mode and requires 64-bit RSP stack adjustments. `decode_asm` and
+`runCode_asm` prove the emitted Asm list decodes and executes identically
+to the structured Win64 model. `compileAsm_correct` connects the list to
+the Cminor call sequence under the existing ABI register and call frame
+premises. `checked_win64_refinement` now includes the emitted Asm list
+along with the corresponding rendering and source result.
+
+These theorems use the Win64 scalar model, with hardware, physical stack
+capacity, object code and assembly text semantics outside the proof.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86.Win64Decode LCC.X86.ScalarMain LCC` (1,910 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-win64.sh` (24 guards, 11 standard
+  axiom reports, COFF cross-assembly and five functions × 4,096 vectors).
+  Negative cases include omitted home stores, an incorrect shift in the
+  long return sequence and ESP writes in long mode.
+- `lake env lean tests/X86ScalarMain.lean` (eight guards and seven standard
+  axiom reports).
+- `TMPDIR="$PWD/.lake" CCOMP=/home/degen2/lcc/ccomp RUNTIME=/home/degen2/lcc/runtime bash tests/run.sh`
+  on the previously built unchanged production executable (84/84
+  byte-identical assemblies, 84/84 matching exit status and stdout,
+  84 unique complete receipts).
+
+No new failure. Next, expose the checked closed main path to the
+preprocessed-source CLI and test it on a real freestanding program.
