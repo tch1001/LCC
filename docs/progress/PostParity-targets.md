@@ -123,3 +123,85 @@ Regressions cover nested structs and unions on all targets, overridden
 alignments, rejection of incomplete or duplicate definitions, signature
 projection and wchar_t macros. Next implement endianness-aware integer and
 opaque pointer memory operations and 32-bit split accesses.
+
+## 2026-12-14 · Target-indexed values and memory
+
+`Value t` carries a pointer offset of exactly t.pointerBits bits. A pointer
+stored as opaque Memval.Fragment widens its offset losslessly. Extraction
+verifies that the offset fits, so a malformed out-of-range fragment cannot
+alias a valid offset through truncation. ofVal_toVal and toVal_inj prove
+the embedding lossless. The executable offset_ptr operation has a proof
+of associativity and a bridge to the existing Val.offset_ptr.
+
+The byte-order functions reuse bytes_of_int and int_of_bytes. decode_encode_int
+proves the full modulus result for arbitrary lengths. encode_val, decode_val
+and load_result handle every value and memory chunk. encode_val_length and
+decode_encode_val prove lengths and same-chunk read-after-write for every
+target. The built specialization theorems relate the actual LCC.encode_val,
+LCC.decode_val and Val.load_result to these definitions on arbitrary inputs.
+The results concern memory contents. They omit blocks, permissions, memory
+injections and the compiler-wide memory simulation.
+
+`lake build LCC.Target.Memdata`, `lake env lean tests/TargetMemdata.lean`
+and `lake build LCC` (1,896 jobs) passed, with only the three standard
+axioms or fewer in inspected proofs. Regressions cover both byte orders,
+fragment corruption and representability, pointer-width mismatch, signed
+loads and wraparound on every target. Next prove the split-access theorems
+on targets where ptr64 is actually false.
+
+## 2026-12-14 · Permission-checked memory and split accesses
+
+`LCC.Target.Memory` wraps the actual Mem state at a particular target.
+Allocation, freeing, permission updates and byte operations are the original
+ones. can_load and can_store prove exact permission and alignment conditions.
+load_store_same, loadv_storev_same and load_store_other prove same-location
+round trips and disjoint preservation. load_built, store_built, loadv_built
+and storev_built establish coincidence with existing operations, including
+failure, for arbitrary x86-64 Linux memory states and indexed values.
+
+`LCC.Target.Split` handles both byte orders and arbitrary memory fragments.
+The 32-bit load theorems use CompCert's less-defined relation because a
+partially initialized wide location may have a defined narrow read.
+The store theorem establishes the identical final memory. The four
+load_int64_split, store_int64_split, loadv_int64_split and storev_int64_split
+theorems in Target.Memory require a successful wide operation and
+t.ptr64 = false, which holds on the actual 32-bit target constructors. The
+value-addressed cases prove the intermediate pointer cannot wrap. The
+original fixed-target file had only vacuous versions of these statements.
+
+`lake build LCC.Target.Split`, `lake build LCC.Target.Memory`,
+`lake env lean tests/TargetMemory.lean` and `lake build LCC` passed.
+Inspected proofs use at most the three standard axioms. The regressions
+exercise actual loads and stores on all targets including word order,
+unaligned accesses, permissions, freeing, pointer preservation and a
+32-bit overflow case where the underlying block has sufficient permissions.
+Full memory injection/extension, target-wide semantics and code generation
+remain open. Next connect target-specific pointer arithmetic.
+
+## 2026-12-14 · Pointer operators and Cminor expressions
+
+`LCC.Target.Operators` implements Value.add, sub, addl, subl, cmpu_bool and
+cmplu_bool using the selected pointer width. Two general displacement
+round-trip proofs include modular wraparound. Pointer comparisons distinguish
+weak validity (including one-past) from cross-block validity.
+
+`LCC.Target.Cminor.eval` executes every Cminor expression constructor and
+every unary and binary opcode. It uses the actual Cminor syntax, an explicit
+symbol resolver and variable environment, target memory and the selected
+arithmetic. Shared numeric operations have an explicit exhaustive list.
+Offset fields in the existing syntax are 64-bit. On a narrower target an
+out-of-range offset fails evaluation. offset_exact and offset_sound prove
+that accepted offsets are lossless, including all encodings from the target.
+
+At the existing built target, run_iff proves equivalence to Cminor.EvalExpr
+for arbitrary global environment, stack pointer, environment, memory,
+expression and value. stuck_iff proves exact correspondence for the absence
+of a derivation. These results do not entail a compiler simulation for a
+different target or a theorem about external calls.
+
+`lake build LCC.Target.Operators`, `lake build LCC.Target.Cminor`,
+`lake env lean tests/TargetCminor.lean` and `lake build LCC` (1,900 jobs)
+passed. The five inspected proofs use at most the three standard axioms.
+Regressions exercise pointer add/subtract, stack/global addresses, variable
+lookup, weak validity, memory reads, out-of-range constants and floating NaN
+selection. Next connect expression-list evaluation and Cminor transitions.

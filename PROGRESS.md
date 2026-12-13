@@ -3201,3 +3201,29 @@ Explicit modules and root built. ElabProof regressions and all 21
 ElabSwitchProof checks passed. The five new axiom checks used the standard
 three. Nested control or declarations in arms remain unsupported.
 Next, extend nested block locals. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 · Post-parity targets · Memory values
+
+LCC.Target.Memdata now implements byte serialization, opaque pointer fragments
+and all eleven memory chunks on indexed values. Same-chunk round trips and
+specialization to deployed encoding and decoding are proved. Root and
+TargetMemdata checks pass. Next prove nonvacuous 32-bit split accesses.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Permission-checked memory and split accesses
+
+Added LCC.Target.Split and LCC.Target.Memory. The real Mem operations now
+support a typed interface with target-specific byte order, alignment,
+pointer bounds and split accesses. Checked read-after-write, disjoint load
+preservation, specialization and all four split theorems. Root and memory
+regressions pass. Next connect target-dependent integer and pointer operators.
+See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor expressions
+
+LCC.Target.Operators and LCC.Target.Cminor support target-width pointer
+arithmetic, comparisons, all Cminor expression forms, all unary and binary
+operations and memory reads. run_iff and stuck_iff characterize the built
+specialization exactly against Cminor.EvalExpr. Root and TargetCminor
+regressions passed. Next advance expression lists and Cminor transitions.
+See [the target receipt](docs/progress/PostParity-targets.md).

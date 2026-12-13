@@ -21,6 +21,11 @@ import LCC.Target.Selection
 import LCC.Target.Float
 import LCC.Target.Layout
 import LCC.Target.Machine
+import LCC.Target.Memdata
+import LCC.Target.Split
+import LCC.Target.Memory
+import LCC.Target.Operators
+import LCC.Target.Cminor
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV
