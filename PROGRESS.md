@@ -2520,3 +2520,15 @@ fuel-bounded acceptance of the real token wrappers. Explicit modules, root
 (1,891 jobs), parser regressions and axiom receipts passed. See
 [the parser record](docs/progress/PostParity-parser.md). The pre-parser and
 source wrappers remain to be connected next.
+
+## 2026-12-14 — pipeline, real oracle selection and frontend handoffs
+
+The driver now has post-parity proof modules described in
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+`FrontendHook.run_decompose` exposes every successful handoff from source checks
+to C2C. `Pipeline.compile_csyntaxTrace_correct` instantiates the existing
+simulation with real options and oracles. The pure and debug-aware emission
+lemmas recover exact successful expansion and rendering calls. Root and module
+builds and the five kernel receipts pass. Next prove profiled and traced
+allocator equivalence and lift the result through driver IO. Text semantics,
+frontend semantics, external tools and OS effects remain outside these proofs.
