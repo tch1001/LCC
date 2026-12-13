@@ -205,3 +205,25 @@ CPU (42 long + 2 selection), all independently assembled, in addition to
 the 672 common-word Unicorn executions and 42 split-long executions.
 The native Unicorn limitation remains. Next check shared target
 agreements and argument disjointness.
+
+## 2026-12-14 — Argument allocation and machine projection
+
+`loc_arguments_disjoint` establishes pairwise separation for the flattened
+locations of an arbitrary signature. The proof tracks register indices and
+the first available stack byte range across each step, including aligned
+split integer pairs. `loc_arguments_type` preserves argument order and
+proves the required subtyping, including Diab Tsingle spilled in Tfloat.
+
+`Config.machine_agreement` checks each powerpc configuration against the
+shared Cparser machine projection, including integer register and pointer
+widths, endianness, bitfield order, wchar and struct results.
+`Config.float_agreement` proves agreement on the floating-point policies.
+Shared Target.Machine and Target.Float were copied verbatim from the
+target lane's e47ff77 and b11a9e0 respectively. These are specification
+agreements. No production frontend or floating-point instruction lowering
+is enabled.
+
+Explicit builds of Arguments, Target.Float, Target.Machine, Agreement,
+LCC.PowerPC and LCC passed (1915 jobs), as did PowerPC.lean, including
+axiom reports with only standard Lean axioms. Next connect the word
+subset to the target-indexed Cminor semantics.

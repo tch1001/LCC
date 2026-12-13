@@ -7,3 +7,5 @@ import LCC.PowerPC.TargetPrinter
 import LCC.PowerPC.Compilerproof
 import LCC.PowerPC.Longproof
 import LCC.PowerPC.Select
+import LCC.PowerPC.Arguments
+import LCC.PowerPC.Agreement

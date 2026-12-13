@@ -59,7 +59,8 @@ other targets. [PowerPC work](docs/progress/PostParity-powerpc.md) includes
 target parameters, registers and calling conventions for all nine upstream
 configurations, plus a separate guarded compiler from typed Csyntax integer
 mains to PowerPC instruction bytes. Its result theorem uses local instruction
-semantics. A wider integer leaf subset is available from Cminor.
+semantics. Cminor leaves also support paired long arithmetic and
+e5500 conditional selection.
 Source-to-binary verification remains incomplete.
 CompCert’s licence applies and public distribution remains unauthorized.
 

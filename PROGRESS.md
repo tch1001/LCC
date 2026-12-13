@@ -2501,3 +2501,11 @@ Verified a three-argument Cminor conditional-return shape through isel on
 e5500 and mask selection on PPC32 and PPC64. Six additional cases matched
 LLVM and ran under QEMU. Explicit and root builds and all PowerPC tests
 pass. Next establish stronger ABI invariants. See [PowerPC](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC argument and machine agreement
+
+Proved disjointness and typing of EABI argument locations for arbitrary
+signatures. Checked all nine configurations against the shared C machine
+and floating-point policies. The explicit, root and PowerPC test builds
+passed. Next connect the integer compiler to target-indexed Cminor.
+[Details](docs/progress/PostParity-powerpc.md).
