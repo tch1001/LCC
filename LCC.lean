@@ -326,3 +326,4 @@ import LCC.ARM.ImmediateProof
 import LCC.Runtime.Call
 import LCC.Cparser.ElabProof
 import LCC.Driver.Integration.Source
+import LCC.X86.Binary.Pipeline
