@@ -171,12 +171,10 @@ Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 
 A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
 closed integer programs with local reads, assignments and discarded updates
-when its source and target checks succeed. Its Lean
-theorem characterizes every Csem behavior of the actual converted program.
+when its source and target checks succeed. Its Lean theorem characterizes every Csem behavior of the actual converted program.
 A direct proof covers an `int main(void)` with signed integer arithmetic,
-branches, assignments and discarded updates to distinct automatic int
-locals, optionally
-preceded by external prototypes. It handles Unblock's debug declaration,
+branches, normalized switches, assignments and discarded updates to
+distinct automatic int locals, optionally preceded by external prototypes. It handles Unblock's debug declaration,
 the driver's builtin environment and debug replay. It requires a defined
 source return and an initially regular atom table, including the driver's
 empty one. The closed-expression variant also permits arbitrary initial

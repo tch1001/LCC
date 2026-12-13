@@ -4538,3 +4538,10 @@ Target.SimplLocals executes Clight through the selected lowerings. Its
 guarded compiler agrees with Compiler.transf_clight_program. The root
 build and TargetSimplLocals passed. Next specialize SimplExpr.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — Post-parity C2C, direct normalized switches
+
+Proved the actual switch conversion, dispatch, fallthrough and breaks in
+the local program theorem. 28 modules, LCC and eighteen tests passed.
+Next examine broader top-level shapes and links to earlier transformation
+proofs. See docs/progress/PostParity-c2c.md.

@@ -69,19 +69,76 @@ def localEffect (ids : List C.ident) (a : C.exp) : Bool :=
         decide (id ∈ ids) && (CSemantics.stepOp op).isSome
     | _ => false
 
-theorem localEffect_sound {a : C.exp} (he : Γ.map Prod.fst = ids) (h : localEffect ids a)
-    (loc : C.location) : ScopedStmt Γ (.mk (.Sdo a) loc) := by
+theorem scopedEffect_of_check {a : C.exp} (he : Γ.map Prod.fst = ids) (h : localEffect ids a) :
+    ScopedEffect Γ a := by
   unfold localEffect at h
   rcases Bool.or_eq_true _ _ |>.mp h with h | h
-  · exact .discard _ (localInt_sound he h)
+  · exact .discard (localInt_sound he h)
   split at h <;> try simp only [Bool.and_eq_true] at h
   · obtain ⟨_, hi⟩ := lookup_scope he h.1
-    exact .assign _ hi (localInt_sound he h.2)
+    exact .assign hi (localInt_sound he h.2)
   · obtain ⟨_, hi⟩ := lookup_scope he h.1.1
     obtain ⟨_, hop⟩ := Option.isSome_iff_exists.mp h.1.2
-    exact .compound _ hi hop (localInt_sound he h.2)
+    exact .compound hi hop (localInt_sound he h.2)
   · obtain ⟨_, hi⟩ := lookup_scope he h.1
-    exact .step _ hi h.2
+    exact .step hi h.2
+  · contradiction
+
+theorem localEffect_sound {a : C.exp} (he : Γ.map Prod.fst = ids) (h : localEffect ids a)
+    (loc : C.location) : ScopedStmt Γ (.mk (.Sdo a) loc) := by
+  cases scopedEffect_of_check he h with
+  | discard ha => exact .discard _ ha
+  | assign hi ha => exact .assign _ hi ha
+  | compound hi hop ha => exact .compound _ hi hop ha
+  | step hi hop => exact .step _ hi hop
+
+def localArm (ids : List C.ident) : C.stmt → Bool
+  | .mk .Sskip _ | .mk .Sbreak _ => true
+  | .mk (.Sdo a) _ => localEffect ids a
+  | .mk (.Sreturn (some a)) _ => localInt ids a
+  | .mk (.Sseq s t) _ => localArm ids s && localArm ids t
+  | _ => false
+
+theorem localArm_sound {s : C.stmt} (he : Γ.map Prod.fst = ids) (h : localArm ids s) :
+    ScopedArm Γ s := by
+  fun_induction localArm ids s
+  · exact .skip _
+  · exact .stop _
+  · exact .effect _ (scopedEffect_of_check he h)
+  · exact .ret _ (localInt_sound he h)
+  · rename_i ih₁ ih₂
+    simp only [Bool.and_eq_true] at h
+    exact .seq _ (ih₁ h.1) (ih₂ h.2)
+  · contradiction
+
+def localLabel : C.slabel → Bool
+  | .Scase .. | .Sdefault => true
+  | _ => false
+
+theorem localLabel_sound {lbl : C.slabel} (h : localLabel lbl) : ∃ op key, Label lbl op key := by
+  cases lbl with
+  | Scase a n => exact ⟨_, _, .caseOf a n⟩
+  | Sdefault => exact ⟨_, _, .fallback⟩
+  | Slabel => contradiction
+
+def localSwitch (ids : List C.ident) : C.stmt → Bool
+  | .mk .Sskip _ => true
+  | .mk (.Slabeled lbl s) _ => localLabel lbl && localArm ids s
+  | .mk (.Sseq (.mk (.Slabeled lbl s) _) t) _ =>
+      localLabel lbl && localArm ids s && localSwitch ids t
+  | _ => false
+
+theorem localSwitch_sound {s : C.stmt} (he : Γ.map Prod.fst = ids) (h : localSwitch ids s) :
+    ScopedSwitch Γ s := by
+  fun_induction localSwitch ids s
+  · exact .empty _
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨_, _, hl⟩ := localLabel_sound h.1
+    exact .one _ hl (localArm_sound he h.2)
+  · rename_i ih
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨_, _, hl⟩ := localLabel_sound h.1.1
+    exact .more _ _ hl (localArm_sound he h.1.2) (ih h.2)
   · contradiction
 
 def localStmt (ids : List C.ident) : C.stmt → Bool
@@ -89,6 +146,7 @@ def localStmt (ids : List C.ident) : C.stmt → Bool
   | .mk (.Sdo a) _ => localEffect ids a
   | .mk (.Sreturn (some a)) _ => localInt ids a
   | .mk (.Sseq s t) _ => localStmt ids s && localStmt ids t
+  | .mk (.Sswitch a body) _ => localInt ids a && localSwitch ids body
   | .mk (.Sif a s t) _ => localInt ids a && localStmt ids s && localStmt ids t
   | _ => false
 
@@ -101,6 +159,8 @@ theorem localStmt_sound {s : C.stmt} (he : Γ.map Prod.fst = ids) (h : localStmt
   · rename_i ih₁ ih₂
     simp only [Bool.and_eq_true] at h
     exact .seq _ (ih₁ h.1) (ih₂ h.2)
+  · simp only [Bool.and_eq_true] at h
+    exact .switch _ (localInt_sound he h.1) (localSwitch_sound he h.2)
   · rename_i ih₁ ih₂
     simp only [Bool.and_eq_true] at h
     exact .branch _ (localInt_sound he h.1.1) (ih₁ h.1.2) (ih₂ h.2)
