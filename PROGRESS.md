@@ -3773,3 +3773,22 @@ Root build passes. Next derive canonical text properties at the lexer boundary.
 Single-line and ordinary-output results and the root build pass. See
 [lane notes](docs/progress/PostParity-preprocess.md) for the cross-branch
 composition. Next verify the conditional evaluator's numeric range.
+
+## 2026-12-14 — post-parity transforms, scalar declaration hoisting
+
+`Unblock.processDecl_preserves` proves initialized scalar hoisting preserves
+the result for every store and continuation, modulo lookup equality for
+normal stores. The direct pass proof also specifies the debug event.
+Unblock, UnblockProof and LCC built (1900 jobs). TransformUnblock passed
+including axiom checks. Next confirm all regressions against final modules.
+
+## 2026-12-14 — post-parity transforms, raw elaboration buffer
+
+`Cleanup.elab_file_buffer` recovers the exact declaration buffer before
+Cleanup, including implicit static `__func__` arrays. If Cleanup's references
+omit these arrays, every defined observation of its signed-integer projection
+survives the real elaboration action. Every changed module and LCC built
+(1901 jobs). All five transformation test files passed, with 35 axiom
+checks. The rebuilt x86-64 compiler matched CompCert on assembly and runtime
+results across all 84 tests. Next address the coverage of Cleanup references.
+See `docs/progress/PostParity-transforms.md`.

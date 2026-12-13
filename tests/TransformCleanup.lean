@@ -1,4 +1,5 @@
-import LCC.Cparser.CleanupSemantics
+import LCC.Cparser.CleanupBufferProof
+import LCC.Driver.FrontendHook
 
 open LCC.C LCC.Cparser
 namespace TransformCleanupTest
@@ -25,6 +26,38 @@ private def buffer : program := [main, global dead, global b, global a (some b)]
 #guard (Cleanup.programWithEvents buffer).removalEvents == [.globalDeclaration dead]
 #guard (Cleanup.references buffer).contains b
 
+private def elaborate (src : String) : Option (program × program) := do
+  let .ok ast := Parse.parse_string "implicit.c" src | none
+  let (initial, gensym) := LCC.Driver.FrontendHook.initialEnvironment
+  let .ok ((raw, _), _) := Diagnostics.Diag.run
+    (StateT.run (Cleanup.bufferFile ast) {initial, gensym}) | none
+  let .ok ((p, _), _) := Diagnostics.Diag.run
+    (StateT.run (Elab.elab_file ast) {initial, gensym}) | none
+  return (raw, p)
+
+-- Even an ordinary main has a static array, outside evalProgram's domain.
+#guard match elaborate "int main(void){int x=40; return x+2;}" with
+  | some (raw, p) =>
+    (raw.filterMap Cleanup.funcArray).length == 1 && Cleanup.arraysUnused raw &&
+      (CSemantics.evalProgram raw.reverse).isNone &&
+      CSemantics.evalProgram (Cleanup.scalarBuffer raw) == some (LCC.I32.repr 42) &&
+      Cleanup.program raw == p && CSemantics.evalProgram p == some (LCC.I32.repr 42)
+  | none => false
+
+-- A reference prevents hiding the array. Other unused static objects stay
+-- outside the fragment even when Cleanup would drop them.
+#guard match elaborate "int main(void){return __func__[0];}" with
+  | some (raw, p) => !Cleanup.arraysUnused raw && (p.filterMap Cleanup.funcArray).length == 1
+  | none => false
+#guard match elaborate "static int y=3; int main(void){return 42;}" with
+  | some (raw, _) => (CSemantics.evalProgram (Cleanup.scalarBuffer raw)).isNone
+  | none => false
+
+#print axioms Cleanup.bufferFile_erase
+#print axioms Cleanup.funcArray_elab
+#print axioms Cleanup.program_scalarBuffer
+#print axioms Cleanup.elab_file_preserved
+#print axioms Cleanup.elab_file_buffer
 #print axioms Cleanup.programWithEvents_spec
 #print axioms Cleanup.exports_eq
 #print axioms Cleanup.resolution_eq

@@ -45,14 +45,11 @@ theorem evalMain_visible {f : C.fundef} {v : Int32} (h : evalMain f = some v) :
     simp [visibleFundef, ok.1.1.1.1.2, ok.1.1.1.2]
   · contradiction
 
-/-- This theorem requires a defined observation on the source tree only.
-    No validator, reachability bound, or successful target evaluation is
-    assumed. Elab stores the declarations in reverse order. -/
-theorem evalProgram_preserved (p : C.program) {v : Int32}
-    (h : evalProgram p.reverse = some v) : evalProgram (program p) = some v := by
-  rw [program_eq]
+/-- The filter preserves a defined main regardless of its reference set. -/
+theorem evalProgram_filter (p : C.program) (r : IdSet) {v : Int32}
+    (h : evalProgram p = some v) : evalProgram (p.filter (keepGlobdecl r)) = some v := by
   unfold evalProgram at h ⊢
-  cases hp : findMain p.reverse with
+  cases hp : findMain p with
   | none => simp [hp] at h
   | some fs =>
     match fs with
@@ -63,6 +60,14 @@ theorem evalProgram_preserved (p : C.program) {v : Int32}
         simpa using evalMain_visible h
       rw [findMain_filter _ _ hp hf]
       exact h
+
+/-- This theorem requires a defined observation on the source tree only.
+    No validator, reachability bound, or successful target evaluation is
+    assumed. Elab stores the declarations in reverse order. -/
+theorem evalProgram_preserved (p : C.program) {v : Int32}
+    (h : evalProgram p.reverse = some v) : evalProgram (program p) = some v := by
+  rw [program_eq]
+  exact evalProgram_filter _ _ h
 
 /-- The actual Elab operation uses programWithEvents on the buffered
     declarations, preserving the ordered removal stream and clearing the

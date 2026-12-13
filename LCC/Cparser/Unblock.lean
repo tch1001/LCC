@@ -63,7 +63,7 @@ private def freshScope : M Nat := do
   set { st with nextScopeId := id }
   pure id
 
-private def recordLocalDecl (ctx : List Nat) (id : ident) : M Unit := do
+def recordLocalDecl (ctx : List Nat) (id : ident) : M Unit := do
   let st ← get
   let scope := ctx.headD 0
   set { st with debugEvents := (.localDecl st.currentFunction id scope) :: st.debugEvents }
@@ -80,10 +80,10 @@ private def recordScope (parent scope : Nat) : M Unit := do
 
 /-! ## Initializers -/
 
-private def addInitsStmt (loc : location) (inits : List exp) (s : stmt) : stmt :=
+def addInitsStmt (loc : location) (inits : List exp) (s : stmt) : stmt :=
   inits.foldr (fun e s => sseq loc ⟨.Sdo e, loc⟩ s) s
 
-private def removeConst (env : Env.t) (ty : typ) : typ :=
+def removeConst (env : Env.t) (ty : typ) : typ :=
   remove_attributes_type env [.AConst] ty
 
 mutual
@@ -93,7 +93,7 @@ mutual
   The explicit fuel is only a totality guard.  Valid elaborated C trees are
   finite and use substantially less than the default fuel used by this pass.
   -/
-  private def localInitializerFuel : Nat → Env.t → exp → init → List exp → M (List exp)
+  def localInitializerFuel : Nat → Env.t → exp → init → List exp → M (List exp)
     | 0, _, _, _, k => pure k
     | fuel + 1, env, path, i, k =>
         match i with
@@ -200,7 +200,7 @@ private def initializerLoweringBudgetFuel : Nat → Env.t → typ → init → N
       | .Init_union _ field item =>
           1 + initializerLoweringBudgetFuel fuel env field.fld_typ item
 
-private def localInitializer (env : Env.t) (path : exp) (i : init) (k : List exp) : M (List exp) :=
+def localInitializer (env : Env.t) (path : exp) (i : init) (k : List exp) : M (List exp) :=
   localInitializerFuel
     (initWork i + initializerLoweringBudgetFuel 256 env path.etyp i + 1)
     env path i k
@@ -223,18 +223,18 @@ private def processCompoundLiteral (isLocal : Bool) (env : Env.t) (ty : typ)
 
 /-! ## Compound-literal expansion -/
 
-private def combinePending (first second : List exp) : List exp := second ++ first
+def combinePending (first second : List exp) : List exp := second ++ first
 
 mutual
 
-  private def expandExprFuel : Nat → Bool → Env.t → exp → M exp
+  def expandExprFuel : Nat → Bool → Env.t → exp → M exp
     | 0, _, _, e => pure e
     | fuel + 1, isLocal, env, e => do
         let (e', inits) ← expandInnerFuel fuel isLocal env e
         pure (ecommalist inits e')
   termination_by fuel => fuel
 
-  private def expandInnerFuel : Nat → Bool → Env.t → exp → M (exp × List exp)
+  def expandInnerFuel : Nat → Bool → Env.t → exp → M (exp × List exp)
     | 0, _, _, e => pure (e, [])
     | fuel + 1, isLocal, env, e =>
         match e with
@@ -279,7 +279,7 @@ mutual
             pure (⟨.ECall fn' args', ty⟩, combinePending iargs ifn)
   termination_by fuel => fuel
 
-  private def expandInitFuel : Nat → Bool → Env.t → init → M init
+  def expandInitFuel : Nat → Bool → Env.t → init → M init
     | 0, _, _, i => pure i
     | fuel + 1, isLocal, env, i =>
         match i with
@@ -305,7 +305,7 @@ end
 private def expandExpr (isLocal : Bool) (env : Env.t) (e : exp) : M exp :=
   expandExprFuel (expWork e + 1) isLocal env e
 
-private def expandInit (isLocal : Bool) (env : Env.t) (i : init) : M init :=
+def expandInit (isLocal : Bool) (env : Env.t) (i : init) : M init :=
   expandInitFuel (initWork i + 1) isLocal env i
 
 /-! ## Debug annotations -/
@@ -343,7 +343,7 @@ private def addLineno (ctx : List Nat) (previous current : location) (s : stmt) 
 
 /-! ## Statements and functions -/
 
-private def processDecl (loc : location) (env : Env.t) (ctx : List Nat)
+def processDecl (loc : location) (env : Env.t) (ctx : List Nat)
     (d : decl) (k : stmt) : M stmt := do
   let ty' := removeConst env d.ty
   modify fun st => { st with

@@ -194,3 +194,46 @@ Rename, RenameProof and LCC (1899 jobs) built. TransformRename passes cases
 with source shadowing, suffix clashes, an empty name and duplicate reservations.
 All four proof checks depend on only the standard three axioms. Next prove
 scalar initialization and hoisting at processDecl.
+
+## 2026-12-14 — direct scalar declaration hoisting
+
+`UnblockProof` proves the shared evaluator respects store equivalence,
+including assignments, declarations, switch arms, and arbitrary block
+continuations. The store relation compares every lookup including absent
+versus uninitialized slots. `processDecl_int` characterizes the production
+hoisting action, emitted assignment, declaration and scope event for a typed
+integer expression. `processDecl_preserves` proves preservation before every
+continuation. It assumes entry of the slot immediately before the assignment.
+Moving many slots across preceding statements and the handling of arbitrary
+compound literals are not established by this direct theorem. The symbolic
+pass validator separately covers accepted programs end to end.
+
+Unblock, UnblockProof and LCC (1900 jobs) built. TransformUnblock checks an
+initializer referring to a prior binding, a block continuation, uninitialized
+reads, a duplicate binding and the debug event. All printed proofs use at
+most the standard three axioms. Next confirm every regression on final modules.
+
+## 2026-12-14 — raw elaboration buffer and combined regression
+
+`Cleanup.bufferFile_erase` proves action equality for the complete
+`Elab.elab_file` computation, including failures and both monadic states.
+`elab_file_buffer` recovers the unfiltered declarations for any successful
+run. `funcArray_elab` shows the projection recognizes the actual implicit
+static array initializer. `elab_file_preserved` lifts a defined observation
+of the signed-integer projection to the exact cleaned result when no array
+identifier is in Cleanup's reference set. The projection excludes only
+static const char arrays named `__func__` with full literal initializers.
+This result does not give the raw C language arbitrary global object
+semantics or establish reference completeness. Next address the traversal.
+
+Built all 18 changed or added Cparser modules explicitly and LCC (1901 jobs)
+with the shared wrapper. The five tests TransformCleanup, TransformUnblock,
+TransformRename, TransformAggregates and TransformValidation pass. Of 35
+printed proofs, 15 use propext and Quot.sound and 20 also use Classical.choice.
+TransformCleanup checks the actual parser and elaborator for implicit arrays,
+a retained reference to `__func__[0]` and an unrelated static variable.
+
+Before adding the last proof-only buffer module, built lcc (662 jobs) and
+ran `bash tests/run.sh` with CompCert and its runtime from /home/degen2/lcc.
+All 84 assembly outputs were byte-identical, and all 84 exit statuses and
+stdout outputs matched. The regression is for the supported x86-64 target.

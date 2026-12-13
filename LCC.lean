@@ -279,6 +279,7 @@ import LCC.Cparser.Checks
 import LCC.Cparser.Cflow
 import LCC.Cparser.Transform
 import LCC.Cparser.Unblock
+import LCC.Cparser.UnblockProof
 import LCC.Cparser.SwitchNorm
 import LCC.Cparser.SwitchNormProof
 import LCC.Cparser.PackedStructs
@@ -298,6 +299,7 @@ import LCC.Cparser.CleanupProof
 import LCC.Cparser.TransformProof
 import LCC.Cparser.TransformDriverProof
 import LCC.Cparser.CleanupSemantics
+import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
 import LCC.Backend.PrintAsm
 import LCC.Backend.PrinterViews
