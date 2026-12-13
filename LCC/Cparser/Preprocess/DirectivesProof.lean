@@ -1,4 +1,4 @@
-import LCC.Cparser.Preprocess.Directives
+import LCC.Cparser.Preprocess.DefinedProof
 import LCC.Cparser.Preprocess.ExpressionProof
 
 namespace LCC.Cparser.Preprocess
@@ -9,7 +9,7 @@ inductive Truth (defs : Macros) : Test → Bool → Prop
       Truth defs (.allDefined terms) b
   | anyDefined : (b = true ↔ ∃ term ∈ terms, holds defs term = true) →
       Truth defs (.anyDefined terms) b
-  | expression : resolveDefined defs ts = some resolved →
+  | expression : Resolves defs ts resolved →
       Expands defs [] resolved out → Expression.Evaluates (compact out) n →
       Truth defs (.expression ts) (n != 0)
 
@@ -35,7 +35,7 @@ theorem choose_sound (h : choose fuel defs enabled test = some b) :
       obtain ⟨_, expansion, after⟩ := Option.bind_eq_some_iff.mp after
       obtain ⟨_, evaluated, eq⟩ := Option.bind_eq_some_iff.mp after
       cases Option.some.inj eq
-      exact .expression resolve (expand_sound expansion) (Expression.eval_sound evaluated)
+      exact .expression (resolveDefined_sound resolve) (expand_sound expansion) (Expression.eval_sound evaluated)
 
 inductive Skippable : Directive → Prop
   | text : Skippable (.text ts)

@@ -3,6 +3,9 @@ import LCC.Cparser.Preprocess.Complete
 open LCC.Cparser.Preprocess
 
 #print axioms Expression.eval_sound
+#print axioms Expression.eval_lt
+#print axioms resolveDefined_sound
+#print axioms Resolves.complete
 #print axioms Expression.Evaluates.complete
 #print axioms Expression.Evaluates.unique
 #print axioms translates_iff

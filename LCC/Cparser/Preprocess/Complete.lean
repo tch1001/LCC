@@ -21,7 +21,7 @@ theorem Truth.complete (h : Truth defs test b) :
     refine ⟨max n m, fun fuel bound => ?_⟩
     have expanded := ok fuel (by omega)
     have result := evaluated fuel (by omega)
-    simp [evalTest, resolve, expanded, result]
+    simp [evalTest, resolve.complete, expanded, result]
 
 theorem Chooses.complete {test : Condition} (h : Chooses defs enabled test b) :
     Sufficient (fun fuel => choose fuel defs enabled test = some b) := by

@@ -1,5 +1,64 @@
 # Preprocessing proof work
 
+## Current boundary
+
+The original driver still invokes GCC. An opt-in freestanding implementation
+and external-output validator take explicit source strings, initial macros and
+header contents. Successful results feed the existing frontend through
+`LCC.Driver.Preprocess.checkedRun` or `validatedRun`. The verified core is
+unchanged. Proof modules require no assumption about a host preprocessor.
+
+| Result in `LCC.Cparser.Preprocess` | Guarantee |
+| --- | --- |
+| `run_sound`, `translates_iff`, `Translates.unique` | Successful source/output derivation, exact acceptance at some fuel, unique text |
+| `validate_sound`, `validated_iff`, `validate_iff_of_run` | Ordered candidate spellings agree with the derivation, ignoring whitespace, comments and restricted line markers |
+| `Translates.ascii_output`, `single_line`, `no_splices` | Canonical ASCII output with one final LF and neither forbidden splice pattern |
+| `Expands.normal`, `Preprocesses.ordinary` | No unresolved macro names at each expansion or directive operators in emitted tokens |
+| `Expression.eval_lt` | Every successful conditional result is strictly below 2^63 |
+
+`LCC.Driver.Preprocess.validatedRun_checked` proves every successful candidate
+check yields the identical complete frontend result to checked preprocessing.
+This is a composition equality. It does not prove the correctness of parsing,
+elaboration, C2C, filesystem reads, CLI parsing or host processes.
+
+The source language covers phases 1–4 for an explicit subset of C11. It
+uses ASCII token spellings, permitting non-ASCII text in comments. It
+supports CRLF, trigraphs, line splicing, maximal token recognition,
+conditional directives, object, fixed-arity and variadic macros, argument
+prescan, rescan, stringization, binary identifier pasting and direct
+inclusion from a finite map. Default macro constants model a freestanding
+C11 setup. The lexical opening table, directive line grammar, operator
+precedence selector, arithmetic table, header policy and canonical rendering
+are part of the chosen specification. There is no ISO C equivalence claim.
+
+Cases outside the subset include recursive expansions, function invocations
+spanning lines or replacement boundaries, arbitrary hash-operator bodies,
+context-dependent builtins, unrestricted integer or character-constant
+expressions, computed includes, host search paths, pragmas and location
+preservation. Rejection is conservative. Execution fuel bounds derivation
+height, with no total time, memory or file-size isolation claim.
+
+### Reproduction
+
+Run from the project root after `lake build LCC`. Set `CCOMP_INCLUDE` to
+CompCert's runtime/include path when it differs from `../runtime/include`.
+
+```sh
+for test in PreprocessPhysical PreprocessTokens PreprocessMacros PreprocessExpression Preprocess PreprocessFrontend
+do
+  lake env lean "tests/$test.lean" || exit 1
+done
+lake env lean --run tests/PreprocessGcc.lean
+lake env lean --run tests/PreprocessCorpus.lean --frontend
+bash tests/preprocess-checked.sh
+```
+
+All 84 unedited `tests/c` inputs match GCC at the preprocessing-token level
+and reach C2C with these fixture settings. The test uses C11, no implicit
+include directories, CompCert stdarg.h/stddef.h and test-only stdio.h/stdlib.h.
+No glibc or hardware result follows. The entries below are chronological and
+earlier scope limits may have been superseded.
+
 ## 2026-12-14 • Physical source
 
 `LCC.Cparser.Preprocess.physical_iff` proves soundness and completeness of
@@ -329,3 +388,15 @@ After integration the intended bridge is
 for `h : Translates env source text`. This lane does not import or build
 the other branch. No open build failure. Next consolidate the proof
 boundary and verify the numeric range of accepted conditional expressions.
+
+## 2026-12-14 • Numeric bounds and raw defined operands
+
+`Expression.eval_lt` proves the strict upper bound 2^63 for successful
+conditional results via the checked numeric fold and every operator.
+`Resolves` specifies bare and parenthesized defined operand lookup ahead
+of macro expansion. `resolveDefined_sound`, `Resolves.complete` and
+`Resolves.unique` connect that independent grammar to the evaluator and
+its source-level proofs. All changed modules, expression and main tests
+and `lake build LCC` (1914 jobs) passed. All printed declarations have
+only the standard three axioms. No open build failure. Next perform the
+final combined verification and hand off the exact parser bridge.
