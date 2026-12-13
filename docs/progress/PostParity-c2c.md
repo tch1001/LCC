@@ -355,3 +355,25 @@ This is still the closed signed-int subset, with no pointer or volatile
 accesses, function calls, global objects, or loops. Next examine extending
 the supported top-level shape and connecting syntactic recognition to
 earlier transformations.
+
+## 2026-12-14 — Finite structured loops at statement level
+
+`C2CLoopSemantics` adds a separate executable extension of the shared
+typed-C evaluator. `CSemantics.Loops.runProgram_extends` proves every
+previously successful result holds for all sufficiently high fuel.
+This budget bounds the height of the source derivation only. A failed run
+yields no evidence of termination or divergence.
+
+`C2CLoopStmt`, `C2CLoopWhile` and `C2CLoopFor` connect that semantics
+to the real statement converter. `Compiled` proves successful conversion
+and silent Csem execution in an arbitrary continuation with a live frame
+of int locals. Its four continuations describe normal completion, break,
+continue and return. The proof accounts for pre-test versus post-test
+order, for-loop initialization exactly once, and the increment on both
+normal completion and continue. It places no bound on target execution.
+
+All 32 explicit modules and LCC built (1921 jobs). Nineteen tests passed
+with 83 guards and 106 standard-axiom probes. The new tests exercise real
+frontend trees, nested loops, uninitialized reads, insufficient fuel and
+unsupported effectful tests. Whole-program loop coverage still needs a
+source checker and entry proof. Those are next.

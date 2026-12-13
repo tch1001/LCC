@@ -2577,3 +2577,10 @@ Proved the actual switch conversion, dispatch, fallthrough and breaks in
 the local program theorem. 28 modules, LCC and eighteen tests passed.
 Next examine broader top-level shapes and links to earlier transformation
 proofs. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, finite structured loops
+
+Proved the actual while, do-while and for statement conversions preserve
+finite source runs in every Csem evaluation order. All 32 modules, LCC
+and nineteen tests passed. Next lift the loop result to programs. See
+docs/progress/PostParity-c2c.md.
