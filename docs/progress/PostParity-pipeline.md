@@ -28,3 +28,24 @@
   allocator and `-dalloctrace`. Then relate normal IO returns to the actual
   front-end result and assembly emission. Filesystem, OS, external tool,
   runtime and hardware fidelity are separate obligations.
+
+## 2026-12-14 — configured, traced and profiled allocation
+
+* `Regalloc.regalloc_with_config_eq` proves that the special empty-config
+  dispatch agrees with the uniform implementation. Induction on spill fuel
+  in `Regalloc.regalloc_with_trace_result` proves exact equality at both
+  trace settings for all functions and reserved-register configurations.
+* `LCC.Driver.IOProof` defines partial correctness on Lean's IO states. For
+  each normal return of `RegallocProfile.run`, `run_result` proves agreement
+  with `Regalloc.regalloc_with_config`. The proof tracks temporary state
+  through splitting and spilling, accounts for the decomposed graph building
+  and coloring, and preserves even the precise failure result. Clocks and
+  observers can throw. No assumptions about their results are needed.
+* The verified checker is still required to validate the common candidate.
+  Nothing about graph coloring quality or the contents of text dumps follows.
+  The runtime definitions are unchanged. Private helper lemmas live alongside
+  the private algorithms, avoiding a wider executable API.
+* `lake build LCC.Backend.Regalloc LCC.Backend.RegallocProfile LCC.Driver.IOProof LCC`
+  and `lake env lean tests/PipelineProof.lean` pass, all eight receipts at
+  exactly the same three standard axioms. Next prove full profiled trace
+  agreement and specialize to all real driver modes.

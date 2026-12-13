@@ -297,6 +297,7 @@ import LCC.Export.ExportDriver
 import LCC.Driver.FrontendHook
 import LCC.Driver.Pipeline
 import LCC.Driver.PipelineProof
+import LCC.Driver.IOProof
 import LCC.Driver.FrontendHookProof
 import LCC.Driver.CompilerProfile
 import LCC.Driver.InterpRuntime

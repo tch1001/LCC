@@ -2728,3 +2728,13 @@ geometric mean of median paired process CPU ratios. Ten GCC flag probes,
 diagnostic exclusions, shared-host limits and ranked proof obligations.
 After pipeline formalisation, start with bounded small-leaf inlining.
 No optimisation or Lean change in this checkpoint.
+
+## 2026-12-14 — pipeline, allocator observations
+
+`Regalloc.regalloc_with_trace_result` and `RegallocProfile.run_result`
+now establish exact `Res` equality for both instrumented allocator paths.
+The IO theorem concerns every normal return, at arbitrary worlds. It allows
+instrumentation failures. No compiler computation changed. Both allocator
+modules, `LCC.Driver.IOProof`, root and eight kernel receipts pass. Next
+connect all timed compiler passes, validation and the actual driver dispatch.
+See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
