@@ -120,3 +120,24 @@
   unmodified allocation smoke suite passed.
 * Next prove the executable entrypoint split and bound the claims about
   host command success by actual process return observations.
+
+## 2026-12-14 — executable entrypoint
+
+* `LCC.Driver.EntryProof` imports the actual executable module. It deliberately
+  stays out of `LCC.lean`, avoiding export of a global `main` to library
+  clients and keeping the executable free of this proof dependency.
+* `runDriver_success` and `main_success` account for early returns, reporting
+  and exception handling. `Pipeline.main_correct` starts with a zero
+  exit of `main argv` in Lean's IO model. Except for the explicit backend
+  self-test it recovers the actual response-file expansion, configuration
+  read and target validation, initial diagnostics setup and option parse.
+  It distinguishes help, version and interpreter exits. Other plans give
+  a single session with the actual read, translation, compilation, core
+  simulation and emission for each requested unit. A link-only or
+  preprocessor-only invocation can request no C translations.
+* `lake build LCC.Driver.EntryProof LCC` and
+  `lake env lean tests/PipelineEntryProof.lean` pass with exactly the
+  standard three axioms on each of the three entrypoint declarations.
+* The target contract is still per-unit pre-expansion Asm under
+  `ExternalCalls`. Host process, filesystem and executable semantics
+  remain separate. Next prove the actual host-tool success observations.

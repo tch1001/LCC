@@ -2498,3 +2498,13 @@ executable and 21 receipts pass. `driver-cli.sh` initially could not find
 read-only configuration passed, as did allocation smoke. Next connect the
 entrypoint and external command results. Details in
 [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 — pipeline, executable main
+
+`LCC.Pipeline.main_correct` now starts at `LCCMain.main` returning zero.
+It separates self-test, help, version and interpreter exits, requires target
+validation before a plan, and obtains the per-unit simulations through real
+file IO. `LCC.Driver.EntryProof` is an explicit build target because a root
+import would re-export `main`. Module, root and three new entry receipts pass.
+Next characterize successful preprocessor, assembler and linker process
+observations. See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
