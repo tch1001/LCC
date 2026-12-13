@@ -1,4 +1,4 @@
-import LCC.ARM.CallProof
+import LCC.ARM.CoreExample
 
 namespace LCC.ARM.Tests
 
@@ -211,5 +211,19 @@ def indirectProgram (directTail : Bool) : Mach.Program :=
 #print axioms AtCode.after_call
 #print axioms exec_Mcall
 #print axioms exec_Mtailcall
+
+#guard execute v7m (Affine.prog 0xffffffff 0xffffffff) = some 0
+#guard execute v6 (Affine.prog 6 6) = some 42
+#guard execute v7a (Affine.prog 0x12345678 1) = some 0x2468acf0
+#guard execute v7r (Affine.prog 0xFFFFFFFE 5) = some 0xFFFFFFF4
+
+#print axioms CoreOp.correct
+#print axioms exec_Mop
+#print axioms core_step
+#print axioms core_termination_preserved
+#print axioms Affine.compile
+#print axioms Affine.core
+#print axioms Affine.run_mach
+#print axioms Affine.run_asm
 
 end LCC.ARM.Tests

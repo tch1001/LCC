@@ -149,3 +149,28 @@ calls followed by both forms of tail call. All guards and axiom checks
 passed. Next integrate arithmetic and prove finite execution simulation for
 a stated class of internal programs. Full Mach simulation and earlier and
 later compiler stages remain open.
+
+## 2026-12-14 · Finite execution preservation
+
+`CoreOp.correct` proves register correspondence and straight-line execution
+for 48 forms of arithmetic, shifted operands, moves, floating-point arithmetic,
+constants and address calculations, including inputs with undefined values.
+`core_termination_preserved` composes this with the call protocol. Its
+premises are successful translation, the syntax restriction `CoreProgram`
+and a finite Mach execution from initialization to an exit code. The
+conclusion is silent execution from actual ARM initialization to that same
+exit code. It uses the standard Mach and pre-expansion ARM step relations
+and an arbitrary external-call relation. The syntax restriction excludes
+external functions and allows those operations, labels, calls, tail calls
+and returns. It does not include arbitrary control flow, explicit memory
+instructions or builtins.
+
+`CoreExample` proves successful compilation and constructs the source run
+for a family of multiply-accumulate programs, for every pair of 32-bit
+constants and every ARM configuration. The proof includes stack allocation,
+stores and loads of parent SP and LR and frame release. The simulation
+theorem then gives `Affine.run_asm` for all inputs. No evaluation fuel,
+source execution, target execution or compilation hypotheses remain in
+this example. Smoke tests cover modular overflow in both byte orders.
+Three explicit module builds, root (1,920 jobs) and the ARM guards and
+axiom checks passed. Next extend the core by proving memory accesses.
