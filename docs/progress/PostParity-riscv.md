@@ -174,3 +174,27 @@ for the format, without testing flags or NaN boxing of the upper 32 bits.
 | RV64IMAFDC | 108 | 25 | 5,320 |
 
 No failing command remains. Next address RV32 split-long arithmetic.
+
+## 2026-12-14 · Split 64-bit arithmetic on RV32
+
+SplitLong compiles a separate RV32 expression subset to the same integer
+Code as the native-width path. Its paired addition, subtraction and negation
+follow riscV/Asmexpand.ml, with x29 for carry to preserve the return address.
+It also supports bitwise complement, AND, OR, XOR, LL/ULL literals, and
+up to four long long argument pairs. The adapter requires 64-bit operands
+and an atomic right-hand operand. Unsupported layouts and operators fail.
+
+SplitLong.abi relates argument pairs to loc_arguments. The carry and borrow
+proofs connect SLTU to I32.add_carry and I32.sub_borrow. The generated
+instructions and the result in x10/x11 are proved against I64 arithmetic
+by SplitLong.compile_correct for arbitrary inputs occupying the argument
+pairs. The expression semantics and proof are separate from Cminor call
+preservation. Emission still uses the width-gated integer printer.
+
+The explicit SplitLong, SplitLongProof, CSubset, LCC.RISCV and LCC builds
+passed (1,912 jobs). The Lean tests pass and the printed proof dependencies
+use at most propext, Classical.choice and Quot.sound. The differential suite
+now includes 20 long long functions for each configuration and compares the
+assembled pair on RV32. All 5,640 calls per RV32 configuration and 6,120 per
+RV64 configuration pass (23,520 total). No failure remains. Next implement
+and verify split multiplication using RV32 MULHU.

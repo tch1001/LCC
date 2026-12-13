@@ -96,4 +96,12 @@ private def testProgram : Cminor.program :=
 #print axioms FP.canonicalPolicy
 #print axioms FP.compile_correct
 
+
+#guard SplitLong.literal "0x123456789abcdef0ULL" == some 0x123456789abcdef0
+#guard SplitLong.literal "18446744073709551615LL" == none
+#guard SplitLong.literal "99" == none
+#print axioms SplitLong.abi
+#print axioms SplitLong.operation_correct
+#print axioms SplitLong.compile_correct
+
 end LCC.RISCV

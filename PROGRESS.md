@@ -2509,3 +2509,11 @@ Flocq semantics. The source FP expression to scratch-register proof
 and both C and non-C extension execution tests pass. The combined
 differential suite covers 20,320 calls. Next tackle RV32 split-long
 operations. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Split 64-bit arithmetic
+
+The RV32 adapter now handles homogeneous long long leaves using four
+argument pairs and a0/a1 results. Carry, borrow, bit operations, nested
+lowering and result-pair agreement are proved. Differential execution
+passes 23,520 calls. Next extend split multiplication. See
+[the RISC-V receipt](docs/progress/PostParity-riscv.md).

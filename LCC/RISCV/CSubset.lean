@@ -1,6 +1,7 @@
 /- Experimental preprocessed C adapter. See PostParity-riscv.md for limits. -/
 import LCC.RISCV.IntegerC
 import LCC.RISCV.FloatLeaf
+import LCC.RISCV.SplitLong
 
 namespace LCC.RISCV
 open LCC.Cparser
@@ -67,6 +68,71 @@ def lowerFunction : definition → Option (String × Precision × Expr)
 
 end FP
 
+namespace SplitLong
+
+abbrev Bindings := List (String × Arg)
+
+/-- Restrict this adapter to expressions whose operands already have
+    64-bit rank. Narrow signed and unsigned promotion need separate rules. -/
+def isLongLong : List spec_elem → Bool
+  | [.SpecType .Tlong, .SpecType .Tlong]
+  | [.SpecType .Tsigned, .SpecType .Tlong, .SpecType .Tlong]
+  | [.SpecType .Tunsigned, .SpecType .Tlong, .SpecType .Tlong] => true
+  | _ => false
+
+def bind (params : List parameter) : Option Bindings := do
+  let mut env : Bindings := []
+  for param in params do
+    let .PARAM specs (some name) .JUSTBASE [] _ := param | none
+    guard (isLongLong specs && (env.lookup name).isNone)
+    if h : env.length < 4 then
+      env := (name, ⟨env.length, h⟩) :: env
+    else return ← none
+  return env
+
+def literal (text : String) : Option Int64 := do
+  let s := text.toUpper
+  let suf ← ["ULL", "LLU", "LL"].find? (s.endsWith ·)
+  let body := (s.dropEnd suf.length).toString
+  let hex := body.startsWith "0X"
+  let oct := !hex && body.startsWith "0"
+  let digits := if hex then (body.drop 2).toString else body
+  guard (!digits.isEmpty)
+  let val ← (Elab.parse_int (if hex then 16 else if oct then 8 else 10) digits).toOption
+  guard (suf != "LL" || hex || oct || val ≥ 0)
+  return I64.repr val
+
+def atom (env : Bindings) : expression → Option Atom
+  | .VARIABLE name => do return .arg (← env.lookup name)
+  | .CONSTANT (.CONST_INT s) => do return .const (← literal s)
+  | _ => none
+
+def binaryOp : binary_operator → Option Op
+  | .ADD => some .add | .SUB => some .sub
+  | .BAND => some .and | .BOR => some .or | .XOR => some .xor
+  | _ => none
+
+def expr (env : Bindings) : expression → Option Expr
+  | .UNARY .PLUS x => expr env x
+  | .UNARY .MINUS x => do return .neg (← expr env x)
+  | .UNARY .BNOT x => do return .not (← expr env x)
+  | .BINARY op x y => do
+    return .binary (← binaryOp op) (← expr env x) (← atom env y)
+  | a => do return .atom (← atom env a)
+
+def lowerFunction (t : Model) : definition → Option (String × Expr)
+  | .FUNDEF specs (.Name name (.PROTO .JUSTBASE (params, false)) [] _) []
+      (.BLOCK [.RETURN (some body) _] _) _ => do
+    guard (t.splitlong && isLongLong specs)
+    let ps := match params with
+      | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => []
+      | _ => params
+    let env ← bind ps
+    return (name, ← expr env body)
+  | _ => none
+
+end SplitLong
+
 /-- Compile every definition or reject the entire translation unit. -/
 def compileText (t : Model) (file source : String) : Except String String := do
   let defs ← Parse.parse_preprocessed_text file source
@@ -75,10 +141,11 @@ def compileText (t : Model) (file source : String) : Except String String := do
   let mut chunks := []
   for decl in defs do
     let (name, emitted) ←
-      match IntegerC.lowerFunction t decl, FP.lowerFunction decl with
-      | some (name, fn), _ => pure (name, emitLeaf t name fn)
-      | _, some (name, p, e) => pure (name, FP.emit p name e)
-      | _, _ => throw s!"{file}: unsupported RISC-V leaf definition"
+      match IntegerC.lowerFunction t decl, FP.lowerFunction decl, SplitLong.lowerFunction t decl with
+      | some (name, fn), _, _ => pure (name, emitLeaf t name fn)
+      | _, some (name, p, e), _ => pure (name, FP.emit p name e)
+      | _, _, some (name, e) => pure (name, emitBlock .rv32 name (SplitLong.compile e))
+      | _, _, _ => throw s!"{file}: unsupported RISC-V leaf definition"
     if names.contains name || name.startsWith "__builtin_" then
       throw s!"duplicate or reserved function {name}"
     names := name :: names

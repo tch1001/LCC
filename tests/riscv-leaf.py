@@ -49,6 +49,13 @@ def functions(bits):
     for n in (0, 1, 2047, 2048, 4095, 4096, 0x7ffff7ff, 0x7ffff800,
               0x7fffffff, 0x80000000, 0x80000800, 0xfffff800, 0xffffffff):
         yield f"lit{n}", "void", "unsigned", f"{n}U"
+    for ty, tag in [("long long", "ll"), ("unsigned long long", "ull")]:
+        for k, expr in enumerate(["x + y", "x - y", "x ^ y", "x & y", "x | y",
+                                  "-x", "~x", "-(~(x + y))", "(x - y) + 0x80000000ULL"]):
+            yield f"{tag}_op{k}", f"{ty} x, {ty} y", ty, expr
+    yield "llargs", ", ".join(f"long long a{i}" for i in range(4)), "long long", \
+        "a0 - a1 + a2 - a3"
+    yield "llconst", "void", "unsigned long long", "0x123456789abcdef0ULL"
     if bits == 64:
         yield "widen", "unsigned x", "unsigned long", "x"
         yield "widen_s", "int x", "long", "x"
@@ -107,7 +114,7 @@ class Machine:
                 if section["sh_flags"] & 2 and section.data_size:
                     self.uc.mem_write(section["sh_addr"], section.data())
 
-    def call(self, name, args, fp_width=None):
+    def call(self, name, args, fp_width=None, split=False):
         uc = self.uc
         stop = 0x2ff00
         uc.reg_write(UC_RISCV_REG_X0 + 1, stop)
@@ -125,7 +132,10 @@ class Machine:
             assert uc.reg_read(UC_RISCV_REG_X0 + i) == 0x20000 + 16 * i, (name, i)
         if fp_width:
             return uc.reg_read(UC_RISCV_REG_F10) & ((1 << fp_width) - 1)
-        return uc.reg_read(UC_RISCV_REG_X0 + 10) & self.mask
+        result = uc.reg_read(UC_RISCV_REG_X0 + 10) & self.mask
+        if split:
+            result |= (uc.reg_read(UC_RISCV_REG_X0 + 11) & self.mask) << 32
+        return result
 
 
 def emit(bits, src):
@@ -157,9 +167,10 @@ def test(bits, work, compressed):
     lcc, ref = (Machine(bits, work / n, compressed) for n in ["lcc", "ref"])
     rng = random.Random(0xC317 + bits)
     count = 0
-    for name, args, _, _ in cases:
+    for name, args, ret, _ in cases:
         specs = args.split(", ")
-        widths = [bits if "long" in s else 32 for s in specs]
+        widths = [64 if "long long" in s else bits if "long" in s else 32 for s in specs]
+        split = bits == 32 and "long long" in ret
         edge = [0, 1, -1, -2, 2048, -2048, 0x7fffffff, 0x80000000,
                 0xffffffff, 0x7fffffffffffffff, 0x8000000000000000]
         for j in range(40):
@@ -168,8 +179,11 @@ def test(bits, work, compressed):
                 v = edge[(j + i) % len(edge)] if j < len(edge) else rng.getrandbits(width)
                 # The RV64 ABI sign-extends even unsigned 32-bit arguments.
                 sign = 1 << (width - 1)
-                inputs.append(((v & (2 * sign - 1)) ^ sign) - sign)
-            a, b = lcc.call(name, inputs), ref.call(name, inputs)
+                if bits == 32 and width == 64:
+                    inputs.extend([v & 0xffffffff, (v >> 32) & 0xffffffff])
+                else:
+                    inputs.append(((v & (2 * sign - 1)) ^ sign) - sign)
+            a, b = lcc.call(name, inputs, split=split), ref.call(name, inputs, split=split)
             assert a == b, (bits, name, inputs, hex(a), hex(b))
             count += 1
     fp_count = 0
