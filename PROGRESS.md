@@ -2874,3 +2874,11 @@ constant-return leaf execution theorem. [Details](docs/progress/PostParity-binar
   hypotheses in `docs/progress/PostParity-expand.md`.
 - Open: preservation through arbitrary bodies, labels and return PC mapping,
   varargs. Next cover relocation and the constant-return family.
+
+## 2026-12-14 · Post-parity targets · C machine and storage layout
+
+Target.Machine and Target.Layout connect the architecture model to Cutil,
+Frontend, AST and Ctypes, including target-indexed aggregate environments.
+Proved exact specialization, field bounds, alignment and non-overlap. Root
+and TargetLayout checks pass. Next port byte and opaque pointer storage.
+See [the target receipt](docs/progress/PostParity-targets.md).
