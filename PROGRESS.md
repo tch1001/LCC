@@ -2442,3 +2442,11 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — Post-parity parser, finite words
+
+Kernel-checked the grammar's single-final-EOF property and proved exact,
+fuel-bounded acceptance of the real token wrappers. Explicit modules, root
+(1,891 jobs), parser regressions and axiom receipts passed. See
+[the parser record](docs/progress/PostParity-parser.md). The pre-parser and
+source wrappers remain to be connected next.
