@@ -1,0 +1,84 @@
+{
+  "start_utc": "2026-12-13T19:46:32.453669+00:00",
+  "cpu": 15,
+  "model": "AMD Ryzen 9 5950X 16-Core Processor",
+  "siblings": "15,31",
+  "governor": "ondemand",
+  "logical_cpus": 32,
+  "kernel": "6.8.0-138-generic",
+  "glibc": [
+    "glibc",
+    "2.35"
+  ],
+  "python": "3.13.9",
+  "lcc": "The CompCert C verified compiler, version 3.17",
+  "gcc": "x86_64-linux-gnu-gcc-11 (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+  "gcc_target": "x86_64-linux-gnu",
+  "ld": "GNU ld (GNU Binutils for Ubuntu) 2.38",
+  "upstream": "3cee71da48df9585167d151076371ef3835bb82c",
+  "rounds": 10,
+  "programs": [
+    "binarytrees",
+    "chomp",
+    "fannkuch",
+    "fib",
+    "integr",
+    "lists",
+    "mandelbrot",
+    "nbody",
+    "nsieve",
+    "perlin",
+    "qsort",
+    "spectral",
+    "render",
+    "arcode",
+    "lzw",
+    "aes",
+    "almabench",
+    "bisect",
+    "fft",
+    "fftsp",
+    "fftw",
+    "knucleotide",
+    "sha1",
+    "siphash24",
+    "vmach"
+  ],
+  "lcc_flags": [
+    "-conf",
+    "/home/degen2/lcc/compcert.ini",
+    "-stdlib",
+    "/home/degen2/lcc/runtime",
+    "-O3"
+  ],
+  "gcc_flags": [
+    "-O3"
+  ],
+  "sanitizer": [
+    "-O2",
+    "-fsanitize=undefined",
+    "-fno-sanitize-recover=all"
+  ],
+  "render_lcc_extra": [
+    "-fstruct-passing"
+  ],
+  "git": "5dfcb8763d9c0639d91fa647f71a2b40fbfb85a8",
+  "sha256": {
+    "runtime.py": "cfb0e6d274ad0ecc877892f1fa0c43ad16b433cf8e6eb573f51366dd3fb7f834",
+    "lcc": "0e319d0d3a5830f93318197b64f7f26b9707f71623fc57a8b4e41c4af24d5867",
+    "x86_64-linux-gnu-gcc-11": "821af3c74506283c179ca413bb33e6b528805a4dd8a5c09df125e5ad560a9e89",
+    "compcert.ini": "f2586b1d4392100bf0d71bf69d749bb2a53ff066b771c5fb08877eb755ab18a0",
+    "libcompcert.a": "f527b74c7e9f0cc66878941d90af631423986052b0af01e649446fc3e223cbd5"
+  },
+  "load_start": [
+    3.27001953125,
+    2.6162109375,
+    1.49755859375
+  ],
+  "load_end": [
+    3.73828125,
+    2.833984375,
+    1.6201171875
+  ],
+  "primary_geomean": 1.404349521132781
+}

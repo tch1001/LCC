@@ -2716,3 +2716,15 @@ Added an executable word fragment and Cminor compiler with a general
 driver path enabled. Explicit and root builds and PowerPC tests passed.
 Next encode, decode and test big-endian instruction bytes.
 [Scope](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — post-parity benchmark lane, measured baseline
+
+At `5dfcb87` the 25-program fixture gate passed 500 timed runs and 75
+preflights. The 15 primary workloads measured 1.404× GCC 11.4.0 `-O3` by
+geometric mean of median paired process CPU ratios. Ten GCC flag probes,
+16 corrected Callgrind profiles and 10 Python tests passed. Wrapped
+`lake build LCC lcc` succeeded with unchanged executable hash. See
+[PostParity-bench](docs/progress/PostParity-bench.md) for the raw data,
+diagnostic exclusions, shared-host limits and ranked proof obligations.
+After pipeline formalisation, start with bounded small-leaf inlining.
+No optimisation or Lean change in this checkpoint.
