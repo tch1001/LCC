@@ -2801,3 +2801,10 @@ five GCC-called functions across 4,096 input vectors. Explicit builds and
 root passed (1,897 jobs). [Receipt](docs/progress/PostParity-x86.md).
 The restricted API rejects unsupported operations, signatures and targets.
 Next, implement separate SysV and Win64 ABI bridges for x86-64 platforms.
+
+## 2026-12-14 • Post-parity preprocessing, frontend
+
+`LCC.Driver.Preprocess.checkedRun_sound` reaches the real FrontendHook
+entry point. The explicit bridge, C2C regression and root build pass.
+[Lane notes](docs/progress/PostParity-preprocess.md) list restrictions.
+Next validate external output against the checked source derivation.

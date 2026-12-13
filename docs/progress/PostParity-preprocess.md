@@ -76,3 +76,21 @@ and `lake build LCC` (1899 jobs) passed. The first build includes the changed
 directive module. `step_sound`, `process_sound` and `run_sound` use only the
 three standard axioms. No open failure. Next connect to FrontendHook and test
 the actual parser, elaborator and C2C on checked text.
+
+## 2026-12-14 • Frontend composition
+
+`LCC.Driver.Preprocess.checkedRun` preprocesses an explicit source and
+environment, then hands the successful result directly to
+`LCC.Driver.FrontendHook.run`. `checkedRun_sound` supplies `Translates`
+for that exact string and equality to the real frontend result, including
+diagnostics. It supplies no correctness lemma for the later frontend stages.
+Only frontend options are read from `FrontendHook.Options`. The preprocessing
+environment is explicit, independent of driver command-line flags.
+
+`lake build LCC.Driver.Preprocess LCC.Driver.PreprocessProof`,
+`lake env lean tests/PreprocessFrontend.lean` and `lake build LCC` (1901 jobs)
+passed. The theorem uses the three standard axioms. The test inspects an
+actual C2C atom after a header defines a declaration's name and initializer.
+It also separates a missing header from an ordinary parser failure.
+No open build failure. Next exercise a host-preprocessor differential and
+validate supplied output without giving it control over frontend text.
