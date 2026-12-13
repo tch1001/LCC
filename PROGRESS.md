@@ -2442,3 +2442,11 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — post-parity benchmark lane, runner
+
+Added the opt-in [generated-code runtime suite](tests/benchmarks/RUNTIME.md).
+Six fault checks and a 25-program, two-pair smoke run passed. Two upstream
+inputs failed signed-shift UBSan screening and are excluded. No compiler or
+proof changes. Next collect the full baseline and profiles as detailed in
+[PostParity-bench](docs/progress/PostParity-bench.md).
