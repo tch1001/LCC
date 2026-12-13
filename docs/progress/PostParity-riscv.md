@@ -245,3 +245,24 @@ Next connect paired expressions to Cminor function calls. Remaining
 limits include variable split shifts and division, memory and control
 flow, mixed FP calls, variadic fixups, the general RTL/Mach path,
 source adaptation, printing and machine-level verification.
+
+## 2026-12-14 · RV32 calls with split results
+
+SplitLong.compileFunction now assigns Cminor formals using the RV32
+loc_arguments results. The paired C adapter builds a Cminor.Function
+and uses this path. SplitLong.compileFunction_call proves that a
+terminating internal Cminor call produces E0 and a Vlong whose low and
+high halves are the final a0 and a1. It needs a successful compilation,
+concrete initial bits in the four argument pairs, and correspondence of
+the actual arguments to their designated pairs. There is no memory or
+instruction-fetch semantics in the target execution model.
+
+Explicit builds of CallProof, SplitSelection, SplitCall, CSubset,
+LCC.RISCV and LCC passed (1,916 jobs). The tests/RISCV.lean checks cover
+0, 2 and 4 parameters, rejecting the fifth pair and pointer arguments.
+The new theorems depend on at most propext, Classical.choice and
+Quot.sound. The four emulated configurations from the preceding entry
+passed again, 28,000 matching calls and four rejections. No failing
+command. Next connect hard-float arithmetic to Cminor evaluation while
+accounting for target-specific NaNs. General C, memory, control flow and
+the production driver remain outside this subset.

@@ -1,7 +1,7 @@
 /- Experimental preprocessed C adapter. See PostParity-riscv.md for limits. -/
 import LCC.RISCV.IntegerC
 import LCC.RISCV.FloatLeaf
-import LCC.RISCV.SplitSelection
+import LCC.RISCV.SplitCall
 
 namespace LCC.RISCV
 open LCC.Cparser
@@ -141,7 +141,7 @@ def expr (env : Bindings) : expression → Option (Cminor.Expr × Bool)
       return (.Ebinop (← binaryOp op) a b, u || v)
   | _ => none
 
-def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
+def lowerFunction (t : Model) : definition → Option (String × Cminor.Function)
   | .FUNDEF specs (.Name name (.PROTO .JUSTBASE (params, false)) [] _) []
       (.BLOCK [.RETURN (some body) _] _) _ => do
     guard (t.splitlong && isLongLong specs)
@@ -149,7 +149,10 @@ def lowerFunction (t : Model) : definition → Option (String × Cminor.Expr)
       | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => []
       | _ => params
     let env ← bind ps
-    return (name, (← expr env body).1)
+    let ids := env.reverse.map (fun binding => varName binding.2.1)
+    let fn : Cminor.Function := ⟨⟨List.replicate ids.length .Xlong, .Xlong, cc_default⟩, ids, [], 0,
+      .Sreturn (some (← expr env body).1)⟩
+    return (name, fn)
   | _ => none
 
 end SplitLong
@@ -165,8 +168,8 @@ def compileText (t : Model) (file source : String) : Except String String := do
       match IntegerC.lowerFunction t decl, FP.lowerFunction decl, SplitLong.lowerFunction t decl with
       | some (name, fn), _, _ => pure (name, emitLeaf t name fn)
       | _, some (name, p, e), _ => pure (name, FP.emit p name e)
-      | _, _, some (name, e) =>
-        pure (name, (SplitLong.compileCminor SplitLong.varIndex e).bind (emitBlock .rv32 name))
+      | _, _, some (name, fn) =>
+        pure (name, (SplitLong.compileFunction fn).bind (emitBlock .rv32 name))
       | _, _, _ => throw s!"{file}: unsupported RISC-V leaf definition"
     if names.contains name || name.startsWith "__builtin_" then
       throw s!"duplicate or reserved function {name}"

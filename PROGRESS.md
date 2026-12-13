@@ -2533,3 +2533,11 @@ passed across RV32IMAFD, RV32IMAFDC, RV64IMAFD and RV64IMAFDC. The
 production driver is unchanged by this lane. Next close the connection
 between the RV32 paired expression compiler and whole function calls.
 See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · RV32 paired calls
+
+The RV32 long long C adapter now goes through Cminor function compilation.
+A terminating call with matching input pairs gives E0 and the result in
+a0/a1 in the pre-expansion model. Explicit builds and Lean tests passed,
+as did 28,000 differential calls. Next connect floating-point arithmetic
+to Cminor evaluation. See [the scope and premises](docs/progress/PostParity-riscv.md).

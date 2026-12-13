@@ -7,13 +7,6 @@ abbrev Vars := Ident → Option Arg
 
 def varName (i : Arg) := Pos.ofNat2 (i.val + 1)
 
-def varIndex (id : Ident) : Option Arg :=
-  if h : id.toNat - 1 < 4 then some ⟨id.toNat - 1, h⟩ else none
-
-theorem varIndex_name (i : Arg) : varIndex (varName i) = some i := by
-  revert i
-  decide +kernel
-
 def selectAtom (vars : Vars) : Cminor.Expr → Option Atom
   | .Evar id => (vars id).map Atom.arg
   | .Econst (.Olongconst n) => some (.const n)

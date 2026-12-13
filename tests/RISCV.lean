@@ -111,4 +111,15 @@ private def testProgram : Cminor.program :=
 #print axioms SplitLong.shift_correct
 #print axioms SplitLong.compileCminor_correct
 
+private def splitFunction (args : List Xtype) : Cminor.Function :=
+  ⟨⟨args, .Xlong, cc_default⟩, (List.range args.length).map (Pos.ofNat2 ∘ Nat.succ), [], 0,
+    .Sreturn (some (.Econst (.Olongconst 42)))⟩
+#guard (SplitLong.compileFunction (splitFunction [])).isSome
+#guard (SplitLong.compileFunction (splitFunction [.Xlong, .Xlong])).isSome
+#guard (SplitLong.compileFunction (splitFunction (List.replicate 4 .Xlong))).isSome
+#guard (SplitLong.compileFunction (splitFunction (List.replicate 5 .Xlong))).isNone
+#guard (SplitLong.compileFunction (splitFunction [.Xptr])).isNone
+#print axioms SplitLong.assign_agree
+#print axioms SplitLong.compileFunction_call
+
 end LCC.RISCV
