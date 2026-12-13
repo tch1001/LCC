@@ -123,11 +123,14 @@ def result : Asm.State → Option Int32
       | _ => none
     else none
 
-/-- Returning to the outer sentinel requires a balanced stack. -/
+/-- Returning to the outer sentinel requires the top of the original stack
+    block. It is the last allocated block, since target execution has no
+    allocation instruction and external calls are outside this machine. -/
 def exitResult : Asm.State → Option Int32
-  | s@(.State rs _) =>
+  | s@(.State rs m) =>
     match rs (.IR .RSP) with
-    | .Vptr _ ofs => if ofs = POfs.repr stackSize then result s else none
+    | .Vptr b ofs =>
+      if b.succ = m.nextblock ∧ ofs = POfs.repr stackSize then result s else none
     | _ => none
 
 def Step (ge : genv) (s : Asm.State) (t : Trace) (s' : Asm.State) : Prop :=
