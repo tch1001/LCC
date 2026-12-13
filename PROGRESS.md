@@ -2442,3 +2442,10 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — post-parity lexer
+
+* Proved successful string concatenation groups maximal runs, preserves
+  contents, encoding rules, locations, other tokens and the final EOF.
+  Built Lexer, LexerProof.Merge, LexerProof and LCC. Axiom checks pass.
+  See docs/progress/PostParity-lexer.md for exact limits and next steps.
