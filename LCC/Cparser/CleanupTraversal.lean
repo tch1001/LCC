@@ -1,7 +1,7 @@
 /-
   LCC — Lean C Compiler
   Reference collectors insert a fixed set of identifiers into any input.
-  These theorems quantify over all budgets, including truncated traversals.
+  The recursive proofs visit each constructor of the actual C syntax.
 -/
 import LCC.Cparser.CleanupProof
 
@@ -35,157 +35,149 @@ private theorem one (j : ident) : Collector (addId j) where
       simp_all
     · simp [or_comm]
 
-private theorem types (n : Nat) :
-    (∀ t, Collector (addTypFuel n t)) ∧ (∀ ts, Collector (addVarsFuel n ts)) := by
-  induction n with
-  | zero => constructor <;> intro <;> exact empty
-  | succ n ih =>
-    constructor
-    · intro t
-      cases t <;> first | exact empty | exact one _ | exact ih.1 _ | skip
-      rename_i _ params _ _
-      cases params
-      · exact ih.1 _
-      · refine (ih.1 _).comp (ih.2 _)
-    · intro ts
-      cases ts with
-      | nil => exact empty
-      | cons a _ =>
-        cases a
-        refine (ih.1 _).comp (ih.2 _)
+mutual
 
-private structure Expressions (n : Nat) : Prop where
-  init : ∀ i, Collector (addInitFuel n i)
-  inits : ∀ l, Collector (addInitsFuel n l)
-  fields : ∀ i l, Collector (addInitsWithFieldsFuel n i l)
-  expr : ∀ e, Collector (addExpFuel n e)
-  exprs : ∀ es, Collector (addExpsFuel n es)
+private theorem types (t : typ) : Collector (addTyp t) := by
+  cases t with
+  | TVoid | TInt | TFloat => exact empty
+  | TNamed | TStruct | TUnion | TEnum => exact one _
+  | TPtr t _ | TArray t _ _ => exact types t
+  | TFun t ps _ _ =>
+    cases ps with
+    | none => exact types t
+    | some ps => exact (types t).comp (vars ps)
 
-private theorem expressions (n : Nat) : Expressions n := by
-  induction n with
-  | zero => constructor <;> intros <;> exact empty
-  | succ n h =>
-    constructor
-    · intro i
-      cases i
-      · exact h.expr _
-      · exact h.inits _
-      · exact h.fields _ _
-      · refine (one _).comp (h.init _)
-    · rintro (_ | ⟨i, is⟩)
-      · exact empty
-      · refine (h.init _).comp (h.inits _)
-    · rintro id (_ | ⟨⟨_, i⟩, is⟩)
-      · exact one _
-      · refine (h.init _).comp (h.fields _ _)
-    · rintro ⟨d, t⟩
-      have ty := (types n).1 t
-      cases d with
-      | EConst c =>
-        cases c <;> first | exact ty | refine ty.comp (one _)
-      | ESizeof _ | EAlignof _ => refine ty.comp ((types n).1 _)
-      | EVar _ => refine ty.comp (one _)
-      | EUnop => refine ty.comp (h.expr _)
-      | EBinop => refine (ty.comp (h.expr _)).comp (h.expr _)
-      | EConditional => refine ((ty.comp (h.expr _)).comp (h.expr _)).comp (h.expr _)
-      | ECast => refine (ty.comp ((types n).1 _)).comp (h.expr _)
-      | ECompound => refine (ty.comp ((types n).1 _)).comp (h.init _)
-      | ECall => refine (ty.comp (h.expr _)).comp (h.exprs _)
-    · rintro (_ | ⟨e, es⟩)
-      · exact empty
-      · refine (h.expr _).comp (h.exprs _)
+private theorem vars (ps : List (ident × typ)) : Collector (addVars ps) := by
+  rcases ps with _ | ⟨⟨_, t⟩, rest⟩
+  · exact empty
+  · exact (types t).comp (vars rest)
 
-private theorem decl (n : Nat) (d : C.decl) : Collector (addDeclFuel n d) := by
+end
+
+mutual
+
+private theorem init (i : C.init) : Collector (addInit i) := by
+  cases i with
+  | Init_single e => exact expr e
+  | Init_array il => exact inits il
+  | Init_struct id il => exact fieldsInit id il
+  | Init_union id _ i => exact (one id).comp (init i)
+
+private theorem inits (l : List C.init) : Collector (addInits l) := by
+  cases l with
+  | nil => exact empty
+  | cons i rest => exact (init i).comp (inits rest)
+
+private theorem fieldsInit (id : ident) (l : List (field × C.init)) :
+    Collector (addInitsWithFields id l) := by
+  rcases l with _ | ⟨⟨_, i⟩, rest⟩
+  · exact one id
+  · exact (init i).comp (fieldsInit id rest)
+
+private theorem expr (e : exp) : Collector (addExp e) := by
+  rcases e with ⟨d, t⟩
+  have ty := types t
+  cases d with
+  | EConst c => cases c <;> first | exact ty | refine ty.comp (one _)
+  | ESizeof _ | EAlignof _ => refine ty.comp (types _)
+  | EVar _ => refine ty.comp (one _)
+  | EUnop _ a => exact ty.comp (expr a)
+  | EBinop _ a b _ => exact (ty.comp (expr a)).comp (expr b)
+  | EConditional c a b => exact ((ty.comp (expr c)).comp (expr a)).comp (expr b)
+  | ECast t a => exact (ty.comp (types t)).comp (expr a)
+  | ECompound t i => exact (ty.comp (types t)).comp (init i)
+  | ECall f args => exact (ty.comp (expr f)).comp (exprs args)
+
+private theorem exprs (es : List exp) : Collector (addExps es) := by
+  cases es with
+  | nil => exact empty
+  | cons e rest => exact (expr e).comp (exprs rest)
+
+end
+
+private theorem decl (d : C.decl) : Collector (addDecl d) := by
   rcases d with ⟨_, _, t, _ | i⟩
-  · exact (types n).1 _
-  · refine ((types n).1 _).comp ((expressions n).init _)
+  · exact types t
+  · exact (types t).comp (init i)
 
-private theorem operands (n : Nat) (l : List C.asm_operand) :
-    Collector (addAsmOperandsFuel n l) := by
-  induction n generalizing l with
-  | zero => exact empty
-  | succ n ih =>
-    cases l
-    · exact empty
-    · refine ((expressions n).expr _).comp (ih _)
+private theorem operands (l : List C.asm_operand) : Collector (addAsmOperands l) := by
+  induction l with
+  | nil => exact empty
+  | cons op _ ih => exact (expr op.2.2).comp ih
 
-private theorem statements (n : Nat) :
-    (∀ s, Collector (addStmtFuel n s)) ∧ (∀ ss, Collector (addStmtsFuel n ss)) := by
-  induction n with
-  | zero => constructor <;> intro <;> exact empty
-  | succ n ih =>
-    have e := (expressions n).expr
-    have s := ih.1
-    constructor
-    · rintro ⟨d, _⟩
-      cases d with
-      | Sskip | Sbreak | Scontinue | Sgoto => exact empty
-      | Sdo => exact e _
-      | Sseq => refine (s _).comp (s _)
-      | Sif => refine ((e _).comp (s _)).comp (s _)
-      | Swhile | Sdowhile | Sswitch => refine (e _).comp (s _)
-      | Sfor => refine (((s _).comp (e _)).comp (s _)).comp (s _)
-      | Slabeled l _ =>
-        cases l <;> first | exact s _ | refine (e _).comp (s _)
-      | Sreturn x => cases x <;> first | exact empty | exact e _
-      | Sblock => exact ih.2 _
-      | Sdecl => exact decl n _
-      | Sasm => refine (operands n _).comp (operands n _)
-    · intro ss
-      cases ss
-      · exact empty
-      · refine (s _).comp (ih.2 _)
+mutual
 
-private theorem locals (n : Nat) (ds : List C.decl) :
-    Collector (fun r => ds.foldl (fun acc d => addDeclFuel n d acc) r) := by
+private theorem statement (s : stmt) : Collector (addStmt s) := by
+  rcases s with ⟨d, _⟩
+  cases d with
+  | Sskip | Sbreak | Scontinue | Sgoto => exact empty
+  | Sdo e => exact expr e
+  | Sseq a b => exact (statement a).comp (statement b)
+  | Sif e a b => exact ((expr e).comp (statement a)).comp (statement b)
+  | Swhile e b | Sdowhile b e | Sswitch e b => exact (expr e).comp (statement b)
+  | Sfor a e n b =>
+    exact (((statement a).comp (expr e)).comp (statement n)).comp (statement b)
+  | Slabeled l b => cases l <;> first | exact statement b | refine (expr _).comp (statement b)
+  | Sreturn x => cases x <;> first | exact empty | exact expr _
+  | Sblock ss => exact statements ss
+  | Sdecl d => exact decl d
+  | Sasm _ _ outputs inputs _ => exact (operands outputs).comp (operands inputs)
+
+private theorem statements (ss : List stmt) : Collector (addStmts ss) := by
+  cases ss with
+  | nil => exact empty
+  | cons s rest => exact (statement s).comp (statements rest)
+
+end
+
+private theorem locals (ds : List C.decl) :
+    Collector (fun r => ds.foldl (fun acc d => addDecl d acc) r) := by
   induction ds with
   | nil => exact empty
-  | cons d ds ih => exact (decl n d).comp ih
+  | cons d ds ih => exact (decl d).comp ih
 
-private theorem fundef (n : Nat) (f : C.fundef) : Collector (addFundefFuel n f) := by
-  have ty := ((types n).1 f.fd_ret).comp ((types n).2 f.fd_params)
-  exact (ty.comp (locals n f.fd_locals)).comp ((statements n).1 f.fd_body)
+private theorem fundef (f : C.fundef) : Collector (addFundef f) := by
+  have ty := (types f.fd_ret).comp (vars f.fd_params)
+  exact (ty.comp (locals f.fd_locals)).comp (statement f.fd_body)
 
-private theorem fields (n : Nat) (fs : List field) : Collector (addFieldsFuel n fs) := by
-  induction n generalizing fs with
-  | zero => exact empty
-  | succ n ih =>
-    cases fs
-    · exact empty
-    · refine ((types n).1 _).comp (ih _)
+private theorem fields (fs : List field) : Collector (addFields fs) := by
+  induction fs with
+  | nil => exact empty
+  | cons f _ ih => exact (types f.fld_typ).comp ih
 
-private theorem enum (n : Nat) (l : List enumerator) : Collector (addEnumFuel n l) := by
-  induction n generalizing l with
-  | zero => exact empty
-  | succ n ih =>
-    rcases l with _ | ⟨⟨_, _, _ | e⟩, es⟩
-    · exact empty
-    · exact ih _
-    · refine ((expressions n).expr _).comp (ih _)
+private theorem enum (l : List enumerator) : Collector (addEnum l) := by
+  induction l with
+  | nil => exact empty
+  | cons x _ ih =>
+    rcases x with ⟨_, _, _ | e⟩
+    · exact ih
+    · exact (expr e).comp ih
 
 end Collector
 
-/-- Collect a declaration's direct references with the production budgets,
-    independently of whether the declaration is reachable. -/
+theorem addInit_spec (i : C.init) : Collector (addInit i) := Collector.init i
+
+/-- Collect all direct references of a declaration independently of
+    whether the declaration is reachable. -/
 def collectGlob (g : globdecl) : IdSet → IdSet :=
   match g.gdesc with
-  | .Gdecl d => addDeclAt d
-  | .Gfundef f => addFundefAt f
+  | .Gdecl d => addDecl d
+  | .Gfundef f => addFundef f
   | .Gcompositedef _ _ _ fields =>
-    addFieldsFuel (Cutil.budget_of_nodes fields.length) fields
-  | .Gtypedef _ t => addTypFuel 10000 t
+    addFields fields
+  | .Gtypedef _ t => addTyp t
   | .Genumdef _ _ items =>
-    addEnumFuel (Cutil.budget_of_nodes (Cutil.enumerators_nodes items)) items
+    addEnum items
   | .Gcompositedecl .. | .Gpragma _ => fun r => r
 
 theorem collectGlob_spec (g : globdecl) : Collector (collectGlob g) := by
   unfold collectGlob
   split
-  · exact Collector.decl _ _
-  · exact Collector.fundef _ _
-  · exact Collector.fields _ _
-  · exact (Collector.types _).1 _
-  · exact Collector.enum _ _
+  · exact Collector.decl _
+  · exact Collector.fundef _
+  · exact Collector.fields _
+  · exact Collector.types _
+  · exact Collector.enum _
   · exact Collector.empty
   · exact Collector.empty
 

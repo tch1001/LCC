@@ -1,6 +1,6 @@
 import LCC.Cparser.CleanupBufferProof
 import LCC.Cparser.CleanupTraversal
-import LCC.Cparser.CleanupReachability
+import LCC.Cparser.CleanupTypes
 import LCC.Driver.FrontendHook
 
 open LCC.C LCC.Cparser
@@ -61,6 +61,35 @@ private def cycle : program := [global b (some a), global a (some b)]
 #guard Cleanup.program (Cleanup.program (cycle ++ [main])).reverse == main :: cycle.reverse
 #guard Cleanup.program (cycle ++ [global b, main]) == main :: global b :: cycle.reverse
 
+-- Formerly a constant fuel computed from the empty initializer silently
+-- dropped the final parameter's typedef once the parameter list got long.
+private def tag : ident := ⟨"t", 60000⟩
+private def aliasDecl : globdecl := ⟨.Gtypedef tag int, ("deep.c", 1)⟩
+private def callback (n : Nat) : globdecl :=
+  let args := (List.range n).map fun i => (⟨"x" ++ toString i, i⟩, int)
+  let args := args ++ [(⟨"last", 70000⟩, .TNamed tag [])]
+  let ty := typ.TPtr (.TFun int (some args) false []) []
+  ⟨.Gdecl ⟨.Storage_default, ⟨"cb", 90000⟩, ty, none⟩, ("deep.c", 2)⟩
+
+private def count (n : Nat) := (Cleanup.program [callback n, aliasDecl]).length
+#guard count 1000 == 2
+#guard count 1032 == 2
+#guard count 12000 == 2
+
+private def widePrototype : String :=
+  "typedef int T; int (*cb)(" ++ String.join (List.replicate 1032 "int, ") ++
+  "T); int main(void){return 42;}"
+
+#guard match elaborate widePrototype with
+  | some (_, p) => p.any fun g =>
+      match g.gdesc with
+      | .Gtypedef t _ => t.name == "T"
+      | _ => false
+  | none => false
+
+#print axioms Cleanup.addTyp_mem
+#print axioms Cleanup.addVars_mem
+#print axioms Cleanup.callback_resolution
 #print axioms Cleanup.references_closed
 #print axioms Cleanup.references_iff
 #print axioms Cleanup.program_iff_needed

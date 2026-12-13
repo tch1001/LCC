@@ -2565,3 +2565,15 @@ LCC (1903 jobs), TransformCleanup and the five axiom checks passed. A separate
 syntax cutoff can still drop references. A callback pointer declaration with
 1,032 int parameters followed by a typedef loses that typedef, while the same
 test with 1,000 preceding parameters retains it. Next remove the syntax cutoff.
+
+## 2026-12-14 — post-parity transforms, complete Cleanup type traversal
+
+Removed the syntax fuel cutoffs from Cleanup and used structural recursion.
+`Cleanup.addTyp_mem` and `addVars_mem` prove exact type reference collection.
+`callback_resolution` preserves every provider of every parameter type name
+at arbitrary positions. The 1,032-prefix callback from actual C previously
+lost typedef T. It now retains T, produces byte-identical assembly to CompCert
+and exits 42. All 21 Cparser modules, LCC and lcc built together (2237 jobs).
+Five Lean tests and 47 axiom checks passed. The full suite again matched on
+all 84 assembly files and runtime outputs. Remaining general source semantics
+and the next proof work are in `docs/progress/PostParity-transforms.md`.

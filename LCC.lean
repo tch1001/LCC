@@ -262,6 +262,7 @@ import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.CleanupTraversal
 import LCC.Cparser.CleanupReachability
+import LCC.Cparser.CleanupTypes
 import LCC.Cparser.TransformProof
 import LCC.Cparser.TransformDriverProof
 import LCC.Cparser.CleanupSemantics
