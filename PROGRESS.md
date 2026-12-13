@@ -2472,3 +2472,10 @@ register banks, calls, frame layout, structural proofs and ABI tests
 build, including the root. No driver capability changed. The next step
 is integer operation selection and verified instruction generation.
 See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · ARM32 target and register layer
+
+See [PostParity-arm](docs/progress/PostParity-arm.md). ARM and Thumb2 modes,
+32-bit operand syntax, signature projection, registers, index/name proofs and
+constraints build explicitly. ARM tests pass. Next implement EABI and hardfloat
+calling conventions. The driver and compiler theorem remain x86-64 only.
