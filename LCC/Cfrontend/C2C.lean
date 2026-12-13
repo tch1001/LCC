@@ -8,8 +8,9 @@
   `LCC/Cparser/ExtendedAsm.lean`) and the processor-dependent
   `x86/CBuiltins.ml` (the `CBuiltins` section of this file).
 
-  UNVERIFIED GLUE.  Only recursion-decrease proofs live here; there are no
-  semantic correctness claims.  Progress notes: docs/progress/C2C.md.
+  The unrestricted translator is unverified. Separate checked and direct
+  results for fragments are documented in docs/progress/PostParity-c2c.md.
+  Translation notes: docs/progress/C2C.md.
 
   Conventions of the port:
   * The OCaml module keeps its state in global mutable tables (`decl_atom`,
@@ -1564,6 +1565,17 @@ private def expressionFuel (nodes : Nat) : Nat := 8 * nodes + 8
 /-- `C2C.convertExpr`. -/
 def convertExpr (env : Env.t) (e : C.exp) : C2CM expr :=
   convertExprFuel (expressionFuel (expNodes e)) env e
+
+/-- Proof interface for reasoning about the actual private expression
+    worker at every sufficient recursion budget. The public translator
+    keeps its existing size-derived budget and all runtime checks. -/
+abbrev Proof.exprWorker := convertExprFuel
+
+/-- The node count used by `convertExpr`. -/
+abbrev Proof.exprNodes := expNodes
+
+theorem Proof.convertExpr_eq (env : Env.t) (e : C.exp) :
+    convertExpr env e = exprWorker (8 * exprNodes e + 8) env e := rfl
 
 /-- The general `C.ECall` conversion. -/
 def convertCallDefault (env : Env.t) (e fn : C.exp) (args : List C.exp) :

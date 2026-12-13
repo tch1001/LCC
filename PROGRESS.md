@@ -3083,3 +3083,10 @@ a step bound on malformed LR words. See
   spelling exclusions. Proved completeness for spans, openings, line markers
   and pragmas. Explicit modules, LCC (1,902 jobs) and axiom tests pass. Next
   expose direct source spelling witnesses for token occurrences.
+
+## 2026-12-14 — Post-parity C2C, direct expression proof
+
+Proved conversion and semantic agreement for arbitrary closed signed-int
+expression trees with no validator premise. The production converter is
+unchanged. C2C, C2CDirect and LCC built, tests passed, all probes show
+standard axioms. Next lift to statements. See PostParity-c2c.md.

@@ -110,3 +110,24 @@ probes pass. Explicit builds and the LCC root build passed. Import the
 extended CSemantics module from 5efa096 for the switch guards. Remaining
 gaps include loops, calls, global state, observable effects and general
 translator correctness. Next prove direct arithmetic translation properties.
+
+## 2026-12-14 — Direct closed integer expression conversion
+
+`C2CDirect.lean` proves `Direct.convertExpr_correct` by induction on a
+source-only closed signed-int grammar. It uses two new definitional
+abbreviations of the actual private recursion worker and its node count in
+`C2C.lean`. The production converter and budget are unchanged. For every
+environment the complete `C2CM` translation action equals a pure return,
+preserving both state and diagnostics. For every global environment, local
+environment, memory and source lookup, the partial results of source and
+target evaluation coincide, including undefined arithmetic. This covers
+signed literals, unary plus/minus/complement/logical not, the 16 binary
+Cop operators (including guarded division, remainder and shifts), casts to
+int, logical AND/OR, comma, and conditional expressions. A successful
+source result alone implies all-order Csem evaluation through an arbitrary
+continuation by `Direct.convertExpr_exits`. No validation premise is needed.
+
+Built C2C, C2CDirect and LCC together (1896 jobs). The new direct proof
+test and the 25 frontend guards pass. Four new probes show only the
+expected axioms. This does not yet prove direct statement, function or
+program conversion. Next lift the direct proof through convertStmt.
