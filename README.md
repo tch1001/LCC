@@ -57,10 +57,10 @@ It also proves projected byte execution for the constant-return main frame
 under explicit memory conditions. Both gates run separately from the
 ordinary compiler and leave the semantic preservation theorem unchanged.
 
-The [x86-64 printer proofs](docs/progress/PostParity-printer.md) cover register
-and condition spellings, mixed label allocation and the partition of function
-bodies into AT&T instruction groups. The executable compiler's
-verified boundary remains pre-expansion Asm.
+The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
+proves exact recovery of the expanded program from accepted non-debug Linux
+ELF assembly and explicit metadata. The normal executable's verified boundary
+remains pre-expansion Asm.
 
 **Integration (2026-12-14).** For the restricted signed-int language,
 `LCC.Integration.compile_behavior` connects the checked preprocessor and

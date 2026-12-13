@@ -276,9 +276,8 @@ import LCC.Cparser.TransformProof
 import LCC.Cparser.TransformDriverProof
 import LCC.Cparser.CleanupSemantics
 import LCC.X86.TargetPrinter
-import LCC.X86.ATTCode
-import LCC.X86.PrinterLabels
 import LCC.Backend.PrintAsm
+import LCC.Backend.PrintAsmProof
 import LCC.Debug.Debug
 import LCC.Debug.DebugTypes
 import LCC.Debug.DwarfTypes

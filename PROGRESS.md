@@ -2939,3 +2939,14 @@ Leaf, Machine, Run, Constant and root. All PIE/non-PIE tests passed, including
 a signed immediate and checks for matching corruption in both files.
 Execution is restricted to the constant-return frame. Next, derive general
 mapped call-site evidence. [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 · Post-parity printer · Whole-program recovery
+
+`LCC.Backend.PrintAsmProof.checkedRender` checks actual non-debug
+`PrintAsm.renderProgram` text against a conservative Linux ELF reader.
+Kernel proofs recover all instructions and initializer values on success,
+given the documented declaration, type and grouping metadata. Module, root
+and regression builds passed. Initial corpus test 62/84 then all four
+varargs cases passed after accounting for the expander's extra runtime name.
+Eighteen files have erased low-word views. Next address those separately.
+No claim for host assembly or debug. See `docs/progress/PostParity-printer.md`.
