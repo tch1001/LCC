@@ -29,3 +29,33 @@ and initial memory against real Csem states, then compare the result with
 the shared typed C semantics at the actual C2C conversion. The latter file
 is available locally from elab commit 3ba1999, kept out of this lane's
 commits to avoid duplicating ownership.
+
+## 2026-12-14 — C2C program validator
+
+`LCC.Cfrontend.C2CProof.checkedConvert` runs
+`C2C.convertProgramWithDebugEvents` with `C2C.process_pragma` and both
+incoming states, then validates the actual output. `checkedConvert_iff`
+relates success exactly to the converter result with both outgoing states
+and a successful check. `checkedConvert_sound` proves that the independent
+`Cparser.CSemantics.evalProgram` evaluates the typed C input to the reported
+int and that all and only Csem behaviors of the output are termination with
+that int and no events. `validate_sound` accepts an existing source/target
+pair for composition with the driver's decomposition. Only [ExternalCalls]
+is required. The target checker uses Cexec entry point and allocation,
+verifies parameter absence and local uniqueness, performs actual semantic
+casts and frees the local blocks. Supported statements are skip, discard of
+a pure expression, sequence, branch and return of a pure expression. Only the
+executed path is checked.
+
+Built C2CStmt and C2CProof explicitly, ran `lake build LCC` (1889 jobs), and
+ran `lake env lean tests/C2CProof.lean` via lean-job. All 11 frontend guards
+pass, including rejection of mismatched source and target. All four theorem
+probes report exactly propext, Classical.choice and Quot.sound. Import
+`LCC/Cparser/CSemantics.lean` from elab 3ba1999 before building this lane.
+
+No unconditional correctness claim is made for the converter. The proof is
+an optional checked boundary, separate from the executable driver's regular
+path. It does not validate arbitrary functions, loops, calls, debug events,
+global objects, observable effects or diagnostics. Executed assignments and
+short-circuit expressions still fail closed. Next handle isolated local
+assignment statements, including RHS reads of the destination.

@@ -2450,3 +2450,11 @@ All four probes in tests/C2CExpr.lean show only the three standard axioms.
 These proofs cover all-order Csem evaluation for successful pure expressions.
 The C2C program boundary remains open. Next implement the statement and
 program checker. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, validator for actual translations
+
+C2CStmt and C2CProof build explicitly with the elab CSemantics dependency
+(3ba1999). The real converter wrapper certifies exact Csem behavior for
+validated closed programs. Root build and 11 frontend guards pass. All four
+new probes report only standard axioms. Local assignment checks are next.
+See docs/progress/PostParity-c2c.md for the acceptance boundary.

@@ -26,6 +26,11 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
+closed integer programs when its source and target checks succeed. Its Lean
+theorem characterizes every Csem behavior of the actual converted program.
+The regular command-line path still runs the unrestricted C2C translator.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
