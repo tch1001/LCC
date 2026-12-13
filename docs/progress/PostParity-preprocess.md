@@ -248,3 +248,23 @@ including the full 83_preprocessor_rescan.c, with expected rejection of
 65 and 84. Standard axiom footprint for the audited results. No open build
 failures. Next implement a bounded nonnegative conditional-expression
 subset for the arithmetic and comparison tests.
+
+## 2026-12-14 • Bounded conditional expressions
+
+The conditional grammar now handles parentheses, defined operands, logical
+negation, arithmetic, bitwise, comparison and logical binary operators.
+`Expression.Evaluates` gives big-step derivations with soundness, uniqueness
+and completeness for sufficient fuel. Precedence selection, lexical
+resolution of defined operands and arithmetic tables are shared with the
+implementation. Values remain in the nonnegative common signed/unsigned
+range below 2^63. Unsupported suffixes, negative results, overflows,
+shifts, division by zero, ternaries and uncheckable short-circuit operands
+fail closed. Decimal, hexadecimal and octal literals accept a U/u suffix.
+
+All changed modules, `tests/PreprocessExpression.lean`,
+`tests/Preprocess.lean`, the GCC corpus and `lake build LCC` (1911 jobs)
+passed. Audited declarations have only the standard three axioms. The
+explicit-header corpus now validates 83/84 candidates, including 84 and
+its conditional arithmetic and command-line definitions. 65 remains
+outside the single-token stringization grammar. Next retain argument and
+replacement-list whitespace for a restricted multi-token stringization.

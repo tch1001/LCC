@@ -2535,3 +2535,10 @@ Single-atom stringization and identifier pasting now pass proof and test
 checks. 82/84 GCC candidates validate under the explicit
 [fixture conditions](docs/progress/PostParity-preprocess.md). Next address
 bounded nonnegative arithmetic in conditionals.
+
+## 2026-12-14 • Post-parity preprocessing, conditional expressions
+
+Bounded nonnegative conditional arithmetic now passes soundness, uniqueness
+and completeness checks. 83/84 GCC outputs validate with the
+[documented fixtures](docs/progress/PostParity-preprocess.md). Root and
+regressions pass. Next preserve whitespace for multi-token stringization.

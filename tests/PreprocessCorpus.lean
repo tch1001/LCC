@@ -11,7 +11,7 @@ open LCC
 open LCC.Cparser.Preprocess
 
 private def unsupported : List String :=
-  ["65_macros.c", "84_preprocessor_conditionals.c"]
+  ["65_macros.c"]
 
 private def loadHeaders (runtime fixtures : String) : IO Headers := do
   [("stdarg.h", runtime), ("stddef.h", runtime), ("stdio.h", fixtures), ("stdlib.h", fixtures)].mapM
@@ -52,5 +52,5 @@ def main : IO Unit := do
       unless direct.isSome do throw (IO.userError s!"{name}: rejected by direct path")
       unless verified == direct do throw (IO.userError s!"{name}: candidate disagreement")
       checked := checked + 1
-  unless checked == 82 && rejected == 2 do throw (IO.userError "unexpected corpus counts")
+  unless checked == 83 && rejected == 1 do throw (IO.userError "unexpected corpus counts")
   IO.println s!"{checked} GCC candidates validated, {rejected} expected rejections with explicit headers"

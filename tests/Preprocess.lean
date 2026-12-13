@@ -43,7 +43,7 @@ private def exampleEnv : Env :=
 #guard run {} "#define F(x,...) x\nF(1)\n" == none
 #guard run {} "#define F(x) #x\nF(a + b)\n" == none
 #guard run {} "#define F(a,b) a##b\nF(1,2)\n" == none
-#guard run {} "#if 1 + 2\n#endif\n" == none
+#guard run {} "#if 1 + 2\nA\n#endif\n" == some "A\n"
 #guard run {} "#if 1\n#else\n#else\n#endif\n" == none
 #guard run {} "#if 1\n" == none
 #guard run {} "#pragma once\n" == none
@@ -60,7 +60,7 @@ private def exampleEnv : Env :=
   some "good\n"
 #guard run {} "#if defined(NO) || defined(__STDC__)\n1\n#else\n#error\n#endif\n" == some "1\n"
 #guard run {} "#if defined(A) || defined(B)\n#error\n#endif\n" == some "\n"
-#guard run {} "#if defined(A) && defined(B) || defined(C)\n#endif\n" == none
+#guard run {} "#if defined(A) && defined(B) || defined(C)\n#error\n#endif\n" == some "\n"
 
 #guard run {} "#define F(x,...) f(x,__VA_ARGS__)\nF(1,2,(3,4))\n" ==
   some "f ( 1 , 2 , ( 3 , 4 ) )\n"
