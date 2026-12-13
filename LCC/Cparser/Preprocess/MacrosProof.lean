@@ -84,8 +84,10 @@ mutual
 
   inductive ExpandArgs (defs : Macros) : Tokens → Args → Args → Prop
     | nil : ExpandArgs defs off [] []
-    | cons : Expands defs off arg v → ExpandArgs defs off args vs →
-        ExpandArgs defs off (arg :: args) (v :: vs)
+    | cons : forwarded defs off arg = false → Expands defs off arg v →
+        ExpandArgs defs off args vs → ExpandArgs defs off (arg :: args) (v :: vs)
+    | forward : forwarded defs off arg = true → ExpandArgs defs off args vs →
+        ExpandArgs defs off (arg :: args) (arg :: vs)
 end
 
 private theorem guard_sound {b : Bool} (h : (guard b : Option Unit) = some u) : b = true := by
@@ -145,7 +147,12 @@ theorem expansion_sound (defs : Macros) (fuel : Nat) :
         obtain ⟨_, val, after⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨_, rest, eq⟩ := Option.bind_eq_some_iff.mp after
         cases Option.some.inj eq
-        exact .cons (ih.1 _ _ _ val) (ih.2 _ _ _ rest)
+        split at val
+        · rename_i pass
+          cases Option.some.inj val
+          exact .forward pass (ih.2 _ _ _ rest)
+        · rename_i ordinary
+          exact .cons (by simpa using ordinary) (ih.1 _ _ _ val) (ih.2 _ _ _ rest)
 
 theorem expand_sound (h : expand defs off fuel ts = some out) : Expands defs off ts out :=
   (expansion_sound defs fuel).1 _ _ _ h

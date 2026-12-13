@@ -2522,3 +2522,9 @@ record command and limits. Next isolate non-ASCII comment content.
 and 81/84 GCC outputs now validate using test fixtures. See
 [lane notes](docs/progress/PostParity-preprocess.md). Next review remaining
 function macro restrictions.
+
+## 2026-12-14 • Post-parity preprocessing, variadic arguments
+
+Ordinary variadic substitution and bare function macro forwarding now pass
+proofs, tests and root build. [Lane notes](docs/progress/PostParity-preprocess.md)
+record limits. Next add restricted hash-operator forms.

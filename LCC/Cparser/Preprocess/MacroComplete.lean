@@ -60,7 +60,7 @@ theorem Expands.complete (h : Expands defs off input out) :
       have inserted : substitute params values body = subst := substitution.complete
       simp [expand, guard, ok, enabled, found, parsed, arity, args, inserted, replacement, suffix]
   · exact ⟨0, fun _ _ => by simp [expandArgs]⟩
-  · rename_i ih₁ ih₂
+  · rename_i ordinary _ _ ih₁ ih₂
     obtain ⟨n, argOK⟩ := ih₁
     obtain ⟨m, tailOK⟩ := ih₂
     refine ⟨max n m + 1, ?_⟩
@@ -68,6 +68,13 @@ theorem Expands.complete (h : Expands defs off input out) :
     · omega
     · have arg := argOK fuel (by omega)
       have tail := tailOK fuel (by omega)
-      simp [expandArgs, arg, tail]
+      simp [expandArgs, ordinary, arg, tail]
+  · rename_i pass _ ih
+    obtain ⟨n, tailOK⟩ := ih
+    refine ⟨n + 1, ?_⟩
+    rintro (_ | fuel) bound
+    · omega
+    · have tail := tailOK fuel (by omega)
+      simp [expandArgs, pass, tail]
 
 end LCC.Cparser.Preprocess

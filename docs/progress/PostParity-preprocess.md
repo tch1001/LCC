@@ -217,3 +217,16 @@ accepts 81/84 GCC outputs under the same explicit-header conditions,
 rejecting 65, 83 and 84 on both paths as expected. `lake build LCC` passed
 (1909 jobs). No open failures. Next review fixed-arity function macro
 argument boundaries and the remaining unsupported macro cases.
+
+## 2026-12-14 • Variadic and forwarded arguments
+
+The final ellipsis may now bind `__VA_ARGS__` in an ordinary function
+replacement. The required comma separating a fixed argument and its
+variadic group cannot be omitted. Argument prescan also supports a whole
+bare function-like macro name supplied for invocation in a substituted
+body. Uninvoked function names left in final output remain rejected.
+`ExpandArgs` now distinguishes these delayed invocations. The existing
+soundness, determinism, completeness and no-macro-residue proofs still
+pass. Changed modules, macro tests, main regressions and `lake build LCC`
+(1909 jobs) passed with the standard axiom footprint. No open build failure.
+Next check restricted single-token stringizing and identifier pasting.

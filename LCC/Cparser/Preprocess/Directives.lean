@@ -17,9 +17,11 @@ def macroName (name : String) : Bool :=
 def parameters (ts : Tokens) : Option Tokens := do
   if ts.isEmpty then return []
   let params ← (ts.splitOn ",").mapM fun
+    | ["..."] => some "__VA_ARGS__"
     | [name] => if macroName name then some name else none
     | _ => none
   guard (params.eraseDups == params)
+  guard (!params.dropLast.contains "__VA_ARGS__")
   return params
 
 /-- Whitespace immediately after the macro name distinguishes an object
@@ -35,7 +37,8 @@ def definition (afterName : Tokens) : Option Macro := do
     let (formals, suffix) := (compact ts).span (· != ")")
     let ")" :: body := suffix | none
     let params ← parameters formals
-    guard (body.all ordinaryToken)
+    let variadic := params.getLast? == some "__VA_ARGS__"
+    guard (body.all (fun t => ordinaryToken t || (variadic && t == "__VA_ARGS__")))
     return .function params body
   | _ => none
 
