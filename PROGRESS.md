@@ -2967,3 +2967,17 @@ open. Next connect the executable plan loop per
 `Translates.unique` and `run_fuel_independent` pass kernel audit, regressions
 and root build. Next prove sufficient-budget completeness. See the
 [lane notes](docs/progress/PostParity-preprocess.md).
+
+## 2026-12-14 — Post-parity C2C, conditional expressions
+
+Csem validation covers short-circuit, conditional and comma expressions,
+with direct safety and rank proofs. All explicit and root builds, both
+probe files and 21 frontend guards passed. Next add normalized switches.
+See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, switch and break
+
+Added validated switch dispatch, fall-through and break. Explicit module
+builds, LCC root, 25 guards and ten axiom checks pass with CSemantics from
+transforms 5efa096. Next prove direct arithmetic conversion properties.
+See docs/progress/PostParity-c2c.md.

@@ -26,6 +26,16 @@ private def check (body : String) (expected : Option Int32) : Bool :=
 #guard check "int a; a = 11; { int a = 2; a = 4; } return a;" (some 11)
 #guard check "int a = 3; int b = 4; a = (a + b) * (a - b); return a;" (some (I32.repr (-7)))
 #guard check "int a; a = 1 / 0; return 1;" none
+#guard check "return 0 && (1 / 0);" (some 0)
+#guard check "return 1 || (1 / 0);" (some 1)
+#guard check "return (0 || 9) + (3 && 8);" (some 2)
+#guard check "return ((1 ? 7 : 1 / 0) + (0 ? 1 / 0 : 2)) * 3;" (some 27)
+#guard check "int a = 4; a = a ? (0, a + 2) : (1 / 0); return a;" (some 6)
+#guard check "return 1 && 1 / 0;" none
+#guard check "int x=1; switch(x){default:return 5;case 1:x=40;case 2:x=x+2;break;}return x;" (some 42)
+#guard check "switch(-1){case 5:return 9;case -1:return 7;}return 2;" (some 7)
+#guard check "switch(5){case 1:case 2:return 3;default:return 4;}return 0;" (some 4)
+#guard check "switch(5){case 1:return 3;}return 8;" (some 8)
 #guard check "return 1 / 0;" none
 #guard check "return 1 << 32;" none
 #guard check "int a; return a;" none

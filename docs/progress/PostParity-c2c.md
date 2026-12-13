@@ -75,3 +75,38 @@ Explicit builds of C2CAssign, C2CStmt, C2CProof and LCC succeeded. The 15
 write and a rejected division by zero in a write. All five axiom probes show
 only the usual three axioms. The remaining limits above apply except for
 isolated assignments. Next validate short-circuit and conditional expressions.
+
+## 2026-12-14 — Conditional, short-circuit and comma operations
+
+`evalPure` now models the selected branch of Csyntax conditional, logical
+AND, logical OR and comma expressions, including `Eparen` casts generated
+by Csem. A direct `evalPure_safe` proof under arbitrary active contexts
+replaces the simple-expression progress argument. The latter's separate
+bridge to `Cstrategy.eval_simple_rvalue` is restricted to Cstrategy-simple
+expressions as required by its specification. The rank counts the extra
+parenthesis redex. Both operand orders still have the same verified result.
+Unselected branches may contain failing operations.
+
+C2CExpr, C2CAssign, C2CStmt, C2CProof and the root all built explicitly.
+Both test files pass. All ten probes have the three expected axioms. The 21
+frontend guards include executed and skipped divisions by zero and a
+conditional assignment. Next cover C2C's normalized switch and break rules
+using the extended shared typed C semantics from transforms 5efa096.
+
+## 2026-12-14 — Normalized switch statements
+
+Extended `evalStmt` and its all-orders proof to dispatch via
+`Csem.select_switch` and `seq_of_labeled_statement`. The structural
+decrease proof bounds the selected suffix and its sequence by the original
+labeled statements. A distinct break outcome propagates through nested
+sequences and is consumed by the switch continuation. Exposed breaks fail
+the entry-point check. No arbitrary interpreter fuel was introduced.
+
+The four switch guards use the shared typed C semantics from transforms
+5efa096, which extends elab 3ba1999. They cover a later matching case over
+an earlier default, fall-through, a local write, break, a negative label,
+a default and a missing case. All 25 frontend guards and ten total axiom
+probes pass. Explicit builds and the LCC root build passed. Import the
+extended CSemantics module from 5efa096 for the switch guards. Remaining
+gaps include loops, calls, global state, observable effects and general
+translator correctness. Next prove direct arithmetic translation properties.
