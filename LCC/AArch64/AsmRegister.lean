@@ -1,10 +1,12 @@
 /- Address, move, truncation and add-immediate operations. -/
-import LCC.AArch64.AsmScalar
+import LCC.AArch64.AsmLogical
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
 
 inductive RegisterOp : Operation → List Mreg → Prop where
+  | logical {op args} (ok : Logical op args) : RegisterOp op args
+  | shifted {op args} (ok : Shifted op args) : RegisterOp op args
   | scalar {op args} (ok : ScalarOp op args) : RegisterOp op args
   | float (f : Float) : RegisterOp (.Ofloatconst f) []
   | single (f : Float32') : RegisterOp (.Osingleconst f) []
@@ -18,6 +20,8 @@ inductive RegisterOp : Operation → List Mreg → Prop where
 theorem RegisterOp.destroyed {op : Operation} {args : List Mreg} (ok : RegisterOp op args) :
     destroyed_by_op op = [] := by
   cases ok with
+  | logical ok => exact ok.destroyed
+  | shifted ok => exact ok.destroyed
   | scalar ok => exact ok.destroyed
   | _ => rfl
 
@@ -30,6 +34,12 @@ theorem RegisterOp.lessdef {op : Operation} {args : List Mreg} (ok : RegisterOp 
   unfold register_value
   rw [eval_operation_preserved sg ge sym, hsp]
   cases ok with
+  | logical ok =>
+    rw [← eval_operation_preserved sg ge sym, ← hsp]
+    exact ok.lessdef agree eval
+  | shifted ok =>
+    rw [← eval_operation_preserved sg ge sym, ← hsp]
+    exact ok.lessdef agree eval
   | scalar ok =>
     rw [← eval_operation_preserved sg ge sym, ← hsp]
     exact ok.lessdef agree eval
@@ -48,6 +58,8 @@ theorem RegisterOp.plan {op : Operation} {args : List Mreg} (ok : RegisterOp op 
     (tr : transl_op reloc op args dst k = .ok ac) :
     Writes rel ge (preg_of dst) (register_value ge rs op args) k ac rs := by
   cases ok with
+  | logical ok => exact ok.plan rel ge rs tr
+  | shifted ok => exact ok.plan rel ge rs tr
   | scalar ok => exact ok.plan rel ge rs tr
   | float f =>
     change Res.bind (freg_of dst) (fun rd => .ok

@@ -2585,3 +2585,11 @@ precision changes, integer conversions, and the integer divisions and
 multiply-add/subtract instructions. Explicit modules, root and
 tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next expand the logical and shift operations.
+
+## 2026-12-14 — post-parity AArch64 shifted and logical operands
+
+Proved all shifted arithmetic and logical operands, integer negation and
+complement, and all mask-immediate operations in both simulations.
+Explicit modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next cover
+bit fields, extended operands and rounded shifts.

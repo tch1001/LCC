@@ -623,3 +623,39 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms ScalarOp.plan
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def shifted (x mask : Int32) (n : Amount32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R0, .Mop (.Oaddshift .Slsl n) [.R0,.R0] .R0,
+   .Mop (.Oxorimm mask) [.R0] .R0, .Mreturn]
+
+#guard runMach (shifted 7 0xff (mk_amount32 2)) == some 220
+#guard runMach (shifted 7 0x12345678 (mk_amount32 2)) == some 0x1234565b
+#guard runMach [.Mop (.Olongconst 2) [] .R0,
+  .Mop (.Oshiftl .Slsl (mk_amount64 55)) [.R0] .R0,
+  .Mop (.Oorlimm 0xabcd12345678) [.R0] .R0,
+  .Mop (.Oshiftl .Sror (mk_amount64 32)) [.R0] .R0, .Mop .Olowlong [.R0] .R0,
+  .Mreturn] == some 0x0100abcd
+
+private def shiftProgram (x mask : Int32) (n : Amount32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (shifted x mask n) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (x mask : Int32) (n : Amount32) {tp : Asm.Program}
+    (h : transf_program symbols (shiftProgram x mask n) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (shiftProgram x mask n))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [shiftProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩
+  exact .op (.int x) (.op (.reg (.shifted (.Oaddshift .Slsl n .R0 .R0)))
+    (.op (.reg (.logical (.Oxorimm mask .R0))) .ret))
+
+#print axioms Logical.plan
+#print axioms Shifted.plan
+
+end LCC.AArch64

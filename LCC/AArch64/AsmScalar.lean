@@ -55,7 +55,7 @@ inductive ScalarOp : Operation → List Mreg → Prop where
 theorem ScalarOp.destroyed {op : Operation} {args : List Mreg} (ok : ScalarOp op args) :
     destroyed_by_op op = [] := by cases ok <;> rfl
 
-private theorem unary_le (f : Val → Val) (undef : f .Vundef = .Vundef)
+theorem unary_le (f : Val → Val) (undef : f .Vundef = .Vundef)
     {a b : Val} (h : Val.lessdef a b) : Val.lessdef (f a) (f b) := by
   cases h
   · exact .lessdef_refl _
