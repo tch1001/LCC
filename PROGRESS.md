@@ -2549,3 +2549,9 @@ Whitespace-preserving stringization is proved. All 84 GCC preprocessing
 candidates pass with the [explicit test headers](docs/progress/PostParity-preprocess.md).
 Root, CLI, GCC mutation tests and proof audit pass. Next run the corresponding
 canonical texts through FrontendHook.
+
+## 2026-12-14 • Post-parity preprocessing, fixture frontend
+
+All 84 checked corpus results reach FrontendHook and C2C with no frontend
+errors under the [fixture conditions](docs/progress/PostParity-preprocess.md).
+Root build passes. Next derive canonical text properties at the lexer boundary.

@@ -293,3 +293,19 @@ All changed modules, the six standalone Lean test files, GCC marker and
 mutation tests, CLI test and `lake build LCC` (1912 jobs) passed.
 `#print axioms` results remain the standard three. No open build failure.
 Next exercise the same fixture corpus through FrontendHook.
+
+## 2026-12-14 • Full corpus frontend fixture
+
+`CCOMP_INCLUDE=/home/degen2/lcc/runtime/include lake env lean --run tests/PreprocessCorpus.lean --frontend`
+checked all 84 GCC candidates and passed all 84 canonical results through
+`Driver.Preprocess.validatedRun` to the existing frontend and C2C with zero
+frontend errors. The harness enables the declared struct-passing, packed
+struct or unstructured switch options for the corresponding fixture.
+The test-only stdlib.h now also declares exit. `lake build LCC` passed
+(1912 jobs). No executable C code was run. These are regression results,
+not proof of downstream frontend semantics. The fixture headers and
+language restrictions from the preceding entries still apply.
+
+No open build failure. Next derive canonical text properties needed at
+the parser boundary, starting with absence of directive operators and
+embedded newlines.

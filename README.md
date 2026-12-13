@@ -164,6 +164,7 @@ check external token spellings before emitting canonical output.
 lake env lean --run tools/check-preprocess.lean -D__COMPCERT__ \
   --quote constants.h tests/preprocess/constants.h tests/preprocess/check.c
 bash tests/preprocess-checked.sh
+lake env lean --run tests/PreprocessCorpus.lean --frontend  # set CCOMP_INCLUDE if runtime/include is elsewhere
 ```
 
 The [proof notes](docs/progress/PostParity-preprocess.md) detail supported

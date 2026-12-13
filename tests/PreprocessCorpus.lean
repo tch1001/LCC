@@ -5,7 +5,7 @@
   No compilation of generated output or execution of C is needed.
 -/
 import LCC.Driver.Frontend
-import LCC.Cparser.Preprocess.Validate
+import LCC.Driver.Preprocess
 
 open LCC
 open LCC.Cparser.Preprocess
@@ -16,7 +16,16 @@ private def loadHeaders (runtime fixtures : String) : IO Headers := do
       let source ← IO.FS.readFile (dir ++ "/" ++ name)
       return ("<" ++ name ++ ">", source)
 
-def main : IO Unit := do
+/-- Restore the frontend feature switches used by the relevant corpus
+    cases. Source comments are data, never unrestricted driver arguments. -/
+private def frontendFlags (flags : Clflags) (source : String) : Clflags :=
+  { flags with
+    option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+    option_fpacked_structs := source.startsWith "// FLAGS: -fpacked-structs\n"
+    option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
+
+def main (opts : List String) : IO Unit := do
+  unless opts == [] || opts == ["--frontend"] do throw (IO.userError "expected [--frontend]")
   let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
   let fixtures := "tests/preprocess/include"
   let headers ← loadHeaders runtime fixtures
@@ -42,6 +51,17 @@ def main : IO Unit := do
     let verified := validate env source result.stdout
     unless direct.isSome do throw (IO.userError s!"{name}: rejected by direct path")
     unless verified == direct do throw (IO.userError s!"{name}: candidate disagreement")
+    if opts == ["--frontend"] then
+      let flags := frontendFlags flags source
+      let some front := Driver.Preprocess.validatedRun env { flags } path source result.stdout
+        | throw (IO.userError s!"{name}: adapter rejected a checked candidate")
+      match front with
+      | .ok (_, diagnostics) =>
+        unless diagnostics.num_errors == 0 do throw (IO.userError s!"{name}: frontend errors")
+      | .error _ =>
+        let messages := String.intercalate "\n" (Driver.FrontendHook.diagnosticLines front)
+        throw (IO.userError s!"{name}: {messages}")
     checked := checked + 1
   unless checked == 84 do throw (IO.userError "unexpected corpus count")
   IO.println s!"{checked} GCC candidates validated with explicit headers"
+  if opts == ["--frontend"] then IO.println s!"{checked} validated frontend translations"
