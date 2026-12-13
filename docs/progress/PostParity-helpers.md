@@ -86,8 +86,8 @@ require a concrete semantics for their external calls.
 
 ## 2026-12-14 — va_start execution
 
-`LCC.Runtime.VarargStart.expanded_start_correct` (namespace
-`LCC.Runtime.X86.Vararg`) combines the actual va_start emitter with
+`LCC.Runtime.X86.Vararg.expanded_start_correct` in
+`LCC.Runtime.VarargStart` combines the actual va_start emitter with
 straight-line execution via `Asm.exec_instr`. Given a variadic signature,
 direct displacement checks, a stack pointer, RDX pointing to a 24-byte
 writable object and the fixed parameter count, it proves all instructions
@@ -164,3 +164,29 @@ tests/runtime-linked.py` accepted all eight helpers at both placements
 and rejected 20 altered slices or missing/corrupt data views by
 `decide +kernel`. No failures remain. Next connect the names and
 signatures to C2C and make the vararg external-call boundary explicit.
+
+## 2026-12-14 — declarations and variadic return ABI
+
+`X86.add_helpers` in `LCC.Runtime.Declarations` proves the actual
+`C2C.add_helper_functions` succeeds for arbitrary state and input globals,
+preserves diagnostics and produces all seven declarations with the exact
+external names and signatures. It does not prove uniqueness, preservation
+of declarations by later passes or final symbol assignment.
+
+`LCC.Runtime.VarargABI` executes a checked retrieval and loads its return
+address after the cursor update, using a readable disjoint stack slot.
+`call_correct` proves the scalar result, restored RSP and PC, memory
+framing, and pointwise register refinement. `step_iff` characterizes the
+remaining assembly-step obligation for any `ExternalCalls` instance.
+`dispatch` proves that all four names fall through to that instance. There
+is no new assumption assigning that model a particular behavior. Defining
+a lawful external-call instance and proving full caller and loader
+simulations remain separate tasks.
+
+`lake build LCC.Runtime.Declarations LCC.Runtime.VarargABI LCC` passed
+(1,900 jobs). Both RuntimeVararg and RuntimeConversions Lean tests passed,
+including 21 axiom checks with only subsets of the three standard axioms.
+The linked regression again accepted 16 and rejected 20 candidates. A
+kernel recursion error when rewriting the whole call was eliminated by a
+separate execution lemma. No failures remain. Next prove the generated
+Pallocframe instructions that call the eighth symbol and pass R10.
