@@ -157,8 +157,10 @@ separately to avoid re-exporting `main`.
 
 The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate
 validated bytes of the three unsigned conversion helpers to SysV external
-steps under explicit image and call-site assumptions. The compiler theorem
-still ends at pre-expansion Asm.
+steps under explicit image and call-site assumptions. They also cover
+SysV variadic argument placement, register saves, the direct va_start
+expansion and the va_arg memory algorithms. The
+compiler theorem still ends at pre-expansion Asm.
 
 An optional [x86-64 expansion validator](docs/progress/PostParity-expand.md)
 proves backward simulation for accepted closed, silently terminating runs

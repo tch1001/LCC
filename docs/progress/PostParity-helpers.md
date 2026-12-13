@@ -53,3 +53,69 @@ and assumes the byte slices correspond to the loaded image.
   `Asmexpand.next_arg_locations` and `loc_arguments_elf64`, then prove
   cursor loads/stores. These helpers use the external-function fallback
   because the builtin lookup table defines no semantics for them.
+
+## 2026-12-14 — SysV va_list and argument fetch
+
+`LCC.Runtime.VarargLayout` proves backend/expander agreement on arbitrary
+lists of machine types. `next_eq` relates register and stack word counts to
+`Asmexpand.next_arg_locations`. `placement` and `first_vararg` relate the
+next locations after an arbitrary fixed prefix to `loc_arguments_elf64`.
+`frame` proves the save area aligned and disjoint from the end of a frame
+of at least eight bytes. `fixup` proves the emitted vector count. `va_start`
+identifies the exact eight instructions emitted when both stack
+displacements fit the signed immediate.
+
+`LCC.Runtime.Vararg.fetch_correct` proves successful execution, the value
+returned, maintenance of the four-field cursor and `Mem.unchanged_on`
+outside the 24-byte object, for any valid position, represented writable
+cursor and argument in its assigned slot. The executable model uses
+`Mem.loadv/storev`, AP offsets 0/4/8/16 and unsigned tests against 48/176.
+The int32 overflow load checks full qword readability and uses the
+little-endian low word. Composite is the runtime's by-reference tail call
+to int64. No native aggregate ABI or upper register bits are claimed.
+
+`lake build LCC.Runtime.VarargLayout LCC.Runtime.Vararg LCC` passed
+(1,894 jobs) and `lake env lean tests/RuntimeVararg.lean` passed six axiom
+checks (subsets of the three standard axioms), the mixed memory test,
+an invalid pointer and a stack-count test. A kernel recursion failure in
+the first monolithic fetch proof was resolved by separate path lemmas.
+No failing commands remain. Next establish cursor initialization, save
+register behavior and checked encodings. Vararg functions are absent from
+the builtin table so a general external-step theorem will additionally
+require a concrete semantics for their external calls.
+
+## 2026-12-14 — va_start execution
+
+`LCC.Runtime.VarargStart.expanded_start_correct` (namespace
+`LCC.Runtime.X86.Vararg`) combines the actual va_start emitter with
+straight-line execution via `Asm.exec_instr`. Given a variadic signature,
+direct displacement checks, a stack pointer, RDX pointing to a 24-byte
+writable object and the fixed parameter count, it proves all instructions
+execute, establishes `Cursor` at the fixed-parameter boundary, and preserves
+memory outside the cursor plus all integer and vector registers except
+RAX. It does not prove instruction fetch from the enclosing function,
+signal behavior, emitted byte correspondence or a source-level semantics
+for the va_start builtin.
+
+`lake build LCC.Runtime.Vararg LCC.Runtime.VarargStart LCC` passed
+(1,895 jobs). `lake env lean tests/RuntimeVararg.lean` passed including
+the seventh axiom check. No failures remain. Next prove register save
+memory effects, then connect the saved slots to argument fetch.
+
+## 2026-12-14 — saving incoming arguments
+
+`LCC.Runtime.SaveRegs` models __compcert_va_saveregs using R10 as the base
+and the low byte of RAX as the branch input. On a 16-aligned writable
+176-byte area and a count in 0…8, `save_correct` proves success, equality
+of the saved scalar values to the GP/SIMD register inputs and
+`Mem.unchanged_on` at every untouched address. The proof checks the
+offsets, widths and disjointness of both schedules and inducts over their
+actual stores. The scalar model records high SIMD lanes and the upper
+bytes of narrow integers as unspecified. It does not identify those
+unmodeled bits or model concurrent observations between stores.
+
+`lake build LCC.Runtime.SaveRegs LCC` passed (1,896 jobs).
+`lake env lean tests/RuntimeVararg.lean` passed, including all eight
+axiom checks, register and stack tests, zero/nonzero AL and an AL wrap
+test. No failures remain. Next join the saved-slot proof to the expansion
+and retrieval proofs, then check runtime byte encodings.

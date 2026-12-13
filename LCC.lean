@@ -351,3 +351,5 @@ import LCC.Cparser.ElabIntProof
 import LCC.Driver.Integration.FileIO
 import LCC.Cfrontend.C2CDirect
 import LCC.X86.Binary.Caller
+import LCC.Runtime.VarargStart
+import LCC.Runtime.SaveRegs

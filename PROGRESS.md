@@ -3227,3 +3227,34 @@ operations and memory reads. run_iff and stuck_iff characterize the built
 specialization exactly against Cminor.EvalExpr. Root and TargetCminor
 regressions passed. Next advance expression lists and Cminor transitions.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — post-parity/helpers, SysV va_list and argument fetch
+
+`VarargLayout` relates backend locations to the expander's register and stack
+counts, including the emitted AL fixup, frame alignment and directly
+encodable va_start sequence. `Vararg.fetch_correct` proves memory-level
+behavior of all four retrieval algorithms and preservation outside va_list.
+Both modules and root built (1,894 jobs). Six theorem checks and mixed GP,
+FP, overflow and pointer regressions passed. This checkpoint has an
+explicit cursor and argument premise and does not assume a vararg builtin.
+Next prove the cursor initialization and register-save paths. Details in
+[the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, va_start execution
+
+`expanded_start_correct` proves that the real eight-instruction SysV
+expansion, executed by `Asm.exec_instr`, initializes the writable cursor
+at the fixed-argument boundary and preserves the surrounding memory.
+`Vararg`, `VarargStart` and root built (1,895 jobs). RuntimeVararg tests and
+seven axiom checks passed. Directly encodable stack displacements and
+valid writable cursor storage remain explicit premises. Next model the
+register-save writes. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, register save area
+
+`Vararg.save_correct` proves the six GP writes and conditional eight
+SIMD writes, their scalar contents and framing of untouched bytes. Explicit
+module and root builds (1,896 jobs), eight axiom checks and memory tests
+passed. Upper lanes and narrow integer padding remain unspecified. Next
+compose these writes with cursor initialization and retrieval in disjoint
+storage. See [the helpers log](docs/progress/PostParity-helpers.md).
