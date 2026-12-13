@@ -329,6 +329,22 @@ private def narrowText := PrintAsm.renderProgram sampleCfg narrow
 #guard Views.restoreCode [some .RAX, none] [] == none
 #guard Views.restoreCode [some .RAX] [.Pret] == none
 
+#guard altered sampleCfg program output "\t.cfi_startproc\n" ""
+#guard altered sampleCfg program output "\t.cfi_endproc\n" "\tnop\n"
+#guard altered sampleCfg program output "\t.size\tfunc, . - func" "\t.size\tfunc, 8"
+#guard altered dataCfg dataProgram dataOutput ".comm\tsym4, 16, 8" ".comm\tsym4, 16, 4"
+#guard altered dataCfg dataProgram dataOutput "sym2, . - sym2" "sym2, . - sym3"
+#guard checkedRender { sampleCfg with atom_is_iso_inline_definition := fun _ => true }
+  (mainProgram [.Pret]) == none
+
+#print axioms ELF.decode_function
+#print axioms ELF.decode_object
+#print axioms check_fetch
+#print axioms printed_fetch
+#print axioms printed_object
+#print axioms Views.visible_fetch
+#print axioms Views.printed_visible_fetch
+#print axioms Views.printed_object
 #print axioms PrintAsm.renderProgram_congr
 #print axioms Views.print_instructions_erase
 #print axioms Views.render_erase

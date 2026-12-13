@@ -187,4 +187,51 @@ theorem render_sound {cfg : Config} {p : Asm.program} {s : String} (h : render c
   rw [render_erase] at ho
   exact ⟨ho, validate_sound ((check_iff ..).mpr hd)⟩
 
+
+/-- Count visible instructions strictly before a source position. -/
+def visibleIndex (c : Asm.code) (n : Nat) := (eraseCode (c.take n)).length
+
+theorem visible_fetch {c : Asm.code} {n : Nat} {i : Instruction}
+    (hi : c[n]? = some i) (hv : view i = none) :
+    (eraseCode c)[visibleIndex c n]? = some i := by
+  induction c generalizing n with
+  | nil => simp at hi
+  | cons j c ih =>
+    cases n with
+    | zero =>
+      simp at hi
+      subst j
+      simp [visibleIndex, eraseCode, hv]
+    | succ n =>
+      have h := ih (n := n) (by simpa using hi)
+      cases hj : view j <;> simpa [visibleIndex, eraseCode, hj] using h
+
+/-- Every visible instruction of the original expanded program has a
+    nonempty, contiguous textual occurrence, even if the same function
+    contains unprinted low-word views. -/
+theorem printed_visible_fetch {cfg : Config} {p : Asm.program} {s : String}
+    (h : render cfg p = some s) {id : Ident} {f : Asm.Function}
+    (hd : (id, .Gfun (.Internal f)) ∈ p.prog_defs) {n : Nat} {i : Instruction}
+    (hi : Asm.find_instr (Int.ofNat n) f.fn_code = some i) (hv : view i = none) :
+    Occurs cfg (guide (erase p)) (PrintAsm.renderProgram cfg p) id
+      (eraseCode f.fn_code) (visibleIndex f.fn_code n) i := by
+  have hm : (id, .Gfun (.Internal (eraseFunction f))) ∈ (erase p).prog_defs :=
+    List.mem_map.mpr ⟨_, hd, rfl⟩
+  have hf : Asm.find_instr (Int.ofNat (visibleIndex f.fn_code n))
+      (eraseFunction f).fn_code = some i := by
+    rw [find_instr_nat]
+    rw [find_instr_nat] at hi
+    exact visible_fetch hi hv
+  rw [← render_erase cfg p]
+  exact printed_fetch h hm hf
+
+theorem printed_object {cfg : Config} {p : Asm.program} {s : String}
+    (h : render cfg p = some s) {id : Ident} {v : Globvar Unit}
+    (hd : (id, .Gvar v) ∈ p.prog_defs) (hne : v.gvar_init ≠ []) :
+    ELF.ObjectAt cfg (ELF.symbols cfg (guide (erase p)))
+      ((PrintAsm.renderProgram cfg p).splitOn "\n") id v.gvar_init := by
+  have hm : (id, .Gvar v) ∈ (erase p).prog_defs := List.mem_map.mpr ⟨_, hd, rfl⟩
+  rw [← render_erase cfg p]
+  exact PrintAsmProof.printed_object h hm hne
+
 end LCC.PrintAsmProof.Views

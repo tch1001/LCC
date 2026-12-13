@@ -132,3 +132,30 @@ metadata and the affected register cannot be inferred from a zero-line text.
 - Next strengthen the successful reader postcondition to locate each
   instruction in the complete file. Debug information, host toolchain
   semantics and the unavailable ISO inline body remain outside the result.
+
+## 2026-12-14 · Arbitrary fetch and object occurrence in the complete file
+
+The reader's input cursor now carries a proof that its remaining lines are
+a suffix of the entire input. Every extracted block comes with a proof of
+contiguous occurrence. Internal functions retain an `ATT.Reads` certificate
+for the complete body plus exact .text, alignment, visibility, label, CFI
+and function type/size lines. Nonempty variables retain an `ELF.ObjectAt`
+certificate for either the .comm allocation or the section, alignment,
+visibility, label, decoded initializers, and object type and size.
+
+Given successful checking, `PrintAsmProof.printed_fetch` relates an arbitrary
+`Asm.find_instr` success to an actual nonempty group of 1–4 lines in
+`PrintAsm.renderProgram`, with decoded prefix and suffix covering precisely
+the surrounding code. `Views.printed_visible_fetch` gives the corresponding
+statement after counting the typed view erasures before that instruction.
+Both versions of `printed_object` locate every initialized variable's data.
+These results are stronger than AST equality alone but still concern the
+reader's syntax. They do not derive machine-level effects or addresses.
+
+- Explicit builds of `LCC.Backend.ReadAsm`, `LCC.Backend.PrintAsmProof`,
+  `LCC.Backend.PrinterViews` and `LCC` passed. Both Lean test commands above
+  passed, including additional framing, .comm and size corruption tests and
+  the expected ISO rejection. Counts unchanged at 66/84 and 83/84.
+- Added eight `#print axioms` receipts. All are subsets of the standard three.
+- Next verify grouped conditional branches, low-byte set and relative table
+  arithmetic locally. Full CPU execution and linking remain separate.
