@@ -400,3 +400,19 @@ its source-level proofs. All changed modules, expression and main tests
 and `lake build LCC` (1914 jobs) passed. All printed declarations have
 only the standard three axioms. No open build failure. Next perform the
 final combined verification and hand off the exact parser bridge.
+
+## 2026-12-14 • Recovery checkpoint
+
+At 501d253 the explicit 25-module preprocessing build plus the root completed
+successfully (1914 jobs). All six Lean regression files, both GCC marker
+modes and all three independent mutations in each mode, 84/84 fixture GCC
+candidate checks, 84/84 frontend translations and the CLI script passed.
+Thirty distinct printed axiom receipts each contain exactly `propext`,
+`Classical.choice` and `Quot.sound`. The lane source scan and
+`git diff --check 4813629 HEAD` passed. No open build or test failure.
+
+The next cross-branch action is to apply `Translates.no_splices` to the
+parser lane's `Parse.check_preprocessed_iff` once both are integrated. The
+proof boundary and remaining language exclusions are summarized above.
+The default executable remains unchanged. No binary or post-expansion
+semantics result is implied by this checkpoint.
