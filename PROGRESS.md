@@ -2470,3 +2470,12 @@ Added a big-endian binary path with kernel-checked decoding and a separate
 GNU text printer. The LLVM assembler produced identical bytes for the
 272-byte test. Next lift the leaf result to closed Cminor and restricted
 Csyntax mains. [Scope](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — Typed integer C to PowerPC bytes
+
+Guarded typed Csyntax compilation now reuses four verified frontend passes.
+`PowerPC.Compiler.compile_safe` relates interpreted byte results to Csem for
+safe source programs. Theorem boundaries and regression commands are in
+[PowerPC](docs/progress/PostParity-powerpc.md). All explicit and root builds
+passed. 672 Unicorn runs passed after a PPC64 self-OR fix. The production
+driver still rejects PPC. Next extend the target-specific backend.

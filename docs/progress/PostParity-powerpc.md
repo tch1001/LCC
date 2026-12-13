@@ -90,3 +90,49 @@ bytes via LLVM and the direct encoder, including each instruction family,
 GPR 0 and 31, signed/unsigned boundary immediates and a compiled Cminor
 expression. No outstanding failures. Next lift this result to Cminor
 program behavior and a guarded Csyntax path.
+
+## 2026-12-14 — Guarded Csyntax path and execution tests
+
+`PowerPC.Compiler.compile` accepts a shared PowerPC target and typed integer
+main with no variables, calls, or data definitions. It invokes SimplExpr,
+SimplLocals, Cshmgen and Cminorgen. The leaf compiler now recognizes leading
+skip and the sequence with unreachable trailing return 0 produced by the C
+frontend. It still rejects unsupported reachable expressions. The model
+is common to all nine PPC targets for this word-instruction subset.
+
+`Main.compile_correct` proves silent termination in Cminor for any successful
+translation. `Compiler.lower_correct` composes the four verified passes to a
+Csem-to-Cminor backward simulation. `Compiler.compile_correct` and
+`Compiler.compile_safe` respectively establish behavior improvement and (for
+a safe source) matching silent C termination with the R3 value produced by
+decoding the emitted bytes. These theorems assume [ExternalCalls],
+[CompilerOptions], [SimplExpr.FreshIdentOracle] and [Cstrategy.StrategyDecisions].
+The standard Csem in this checkout still uses its fixed data model. The guard
+excludes Csyntax forms exposing pointer width or memory layout, including
+sizeof and alignof. No theorem asserts that pre-Csyntax stages of the existing
+x86 driver are PPC-correct. FrontendHook is used only on controlled scalar
+fixtures. No driver deployment or general PPC pipeline is enabled.
+
+The first emulator test of a closed main found that Unicorn's 970 model
+stops on a self-OR (three equal operands). The checked return lowering now
+omits a move when the result is already in R3. All 224 vectors then matched
+all 32 GPR low words and return to LR on PPC32, PPC64 970 and e5500, for
+672 runs with Unicorn 2.1.2. They include 9 C frontend configuration cases,
+8 input patterns, maximum-arity calls and all encoded instruction forms.
+The LLVM differential suite still passes with 272 matching bytes.
+
+Explicit builds for Leaf, Leafproof, Program, Programproof, Compiler,
+Compilerproof, LCC.PowerPC and LCC succeeded (1907 jobs). All reported
+axiom sets were subsets of propext, Classical.choice and Quot.sound.
+Run from this checkout with the shared lean-job wrapper and pipefail.
+
+```bash
+lake env lean tests/PowerPC.lean
+lake env lean tests/PowerPCC.lean
+lake env lean --run tests/PowerPCC.lean | python3 tests/powerpc-execute.py
+bash tests/powerpc-asm.sh
+```
+
+No outstanding test failures. Next add target-specific 64-bit pair handling
+and EREF lowering. The wider compiler, memory and floating-point operations,
+control flow, allocator, Diab text printer and linked binaries are still open.

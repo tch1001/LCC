@@ -66,13 +66,27 @@ instance (f : Cminor.Function) : Decidable (supported f) := by
   unfold supported
   infer_instance
 
+/-- SimplExpr prefixes pure returns with skip. Elab can append an
+    unreachable return 0 to main, so stop at the first definite return. -/
+def returnExpr : Cminor.Stmt → Option Cminor.Expr
+  | .Sreturn e => e
+  | .Sseq first second =>
+    match first with
+    | .Sskip => returnExpr second
+    | _ => returnExpr first
+  | _ => none
+
+/-- OR with three equal operands can be a processor hint on PPC64.
+    Emit a move to the result register only when the source differs. -/
+def finish (d : GPR) : Code := if d = 3 then [] else [mr 3 d]
+
 /-- Code ends immediately before the implicit branch to LR. -/
 def compile (f : Cminor.Function) : Option Code :=
   if supported f then
-    match f.fn_body, scratch f with
-    | .Sreturn (some expr), d :: free => do
+    match returnExpr f.fn_body, scratch f with
+    | some expr, d :: free => do
       let code ← compileExpr (bindParams f.fn_params (args f)) d free expr
-      return code ++ [mr 3 d]
+      return code ++ finish d
     | _, _ => none
   else none
 
