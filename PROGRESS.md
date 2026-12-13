@@ -2532,3 +2532,9 @@ lemmas recover exact successful expansion and rendering calls. Root and module
 builds and the five kernel receipts pass. Next prove profiled and traced
 allocator equivalence and lift the result through driver IO. Text semantics,
 frontend semantics, external tools and OS effects remain outside these proofs.
+
+## 2026-12-14 • Post-parity preprocessing, tokens
+
+`tokens_sound`, token regressions and the root build pass. The
+[lane notes](docs/progress/PostParity-preprocess.md) record shared lexical
+tables and scope limits. Next implement macro expansion.

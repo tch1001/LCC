@@ -14,3 +14,19 @@ Both modules, `lake build LCC` (1891 jobs) and
 `Quot.sound`. No open build failure. Next implement preprocessing token
 recognition, comment replacement, directive interpretation and the frontend
 bridge. No claim about the result of GCC or its environment.
+
+## 2026-12-14 • Preprocessing tokens
+
+`tokens_sound` derives `Tokenizes` from a successful scan. The proof composes
+`physical_iff` with maximal paths through a shared lexical automaton and
+longest punctuator recognition independent of search order. The automaton
+describes ASCII C11 preprocessing tokens with explicit spaces, newlines and
+one replacement space per comment. The theorem shares the bounded opening
+table with the executable. It does not cover universal character names in
+identifiers, arbitrary source encodings, header-name context, or convert
+preprocessing numbers into C constants.
+
+Both token modules, `lake build LCC` (1893 jobs) and
+`lake env lean tests/PreprocessTokens.lean` passed. Only the three standard
+axioms occur in `tokens_sound`. No open build failure. Next build phase 4
+macro expansion, then directive interpretation, inclusion and frontend use.
