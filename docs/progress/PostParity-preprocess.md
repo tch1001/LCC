@@ -30,3 +30,19 @@ Both token modules, `lake build LCC` (1893 jobs) and
 `lake env lean tests/PreprocessTokens.lean` passed. Only the three standard
 axioms occur in `tokens_sound`. No open build failure. Next build phase 4
 macro expansion, then directive interpretation, inclusion and frontend use.
+
+## 2026-12-14 • Object and function macro expansion
+
+`expand_sound` constructs fuel-independent derivations of `Expands`.
+These use a forward relation for balanced argument collection, argument
+prescan, simultaneous substitution and rescanning. `Expands.normal` proves
+that no output spelling names an enabled or disabled macro, or an unsupported
+operator. This intentionally restrictive subset rejects recursive expansion
+and any use of a function macro without its own complete argument list.
+It does not implement variadics, pasting, stringizing or context-sensitive
+predefined macros. Fuel bounds derivation height, not total work or memory.
+
+Both macro modules, `lake build LCC` (1895 jobs) and
+`lake env lean tests/PreprocessMacros.lean` passed. Both theorems use only
+the three standard axioms. No open build failure. Next implement directive
+syntax and its state semantics, inclusion and the frontend bridge.

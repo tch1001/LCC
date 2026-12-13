@@ -2454,3 +2454,10 @@ for domain limits and proof audit. Next implement phase 3 tokenization.
 `tokens_sound`, token regressions and the root build pass. The
 [lane notes](docs/progress/PostParity-preprocess.md) record shared lexical
 tables and scope limits. Next implement macro expansion.
+
+## 2026-12-14 • Post-parity preprocessing, macros
+
+`expand_sound` proves the restricted macro expander correct and
+`Expands.normal` proves the absence of unexpanded macro names. Regressions
+and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
+list omissions. Next parse and execute directives.
