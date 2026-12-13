@@ -282,3 +282,34 @@ tests exhaust both register banks before four mixed overflow reads.
 Truncating the last int32 slot to four readable bytes correctly fails at
 the physical qword load. No failures remain. The next caller-side step
 is to derive the AL count from actual fixup execution at the call site.
+
+## 2026-12-14 — direct caller and outer return slot
+
+`LCC.Runtime.Caller` starts before the direct call with no assumed AL or
+R10 value. `expand_caller` checks the two emitted instructions.
+`caller_correct` executes both via `Asm.exec_instr`, pushes RA on the
+physical stack and derives the entry PC and count. `caller_fetches`
+resolves the callee's first instruction in `Genv`, executes the full
+prologue, local va_start and arbitrary checked retrieval sequence, and
+proves the outer PC remains readable after every requested value is
+returned. Nothing outside the interval including both return slots and
+the frame changes.
+
+Assumptions include agreement of the projected caller and callee types
+with the arguments, the global symbol and first function instruction,
+caller-supplied scalar arguments in the assigned locations, writable
+stack, direct displacement and object layout bounds, and helper images
+resolved at the specified runtime sites. The result composes local
+fragments, with the cursor explicitly supplied to va_start and the
+retrieval bodies. It does not assert arbitrary intervening code, a
+source-level variadic external model or hardware execution.
+
+All 17 modules and root built (1,906 jobs). All three Lean regressions
+passed including 35 axiom checks, all subsets of the standard three.
+The linked regression again accepted 16 candidates, rejected 20, and
+passed 32 executions. The argument tests now begin at the direct caller
+with RAX initially undefined, resolve the actual first instruction,
+execute the prologue and check the outer PC after the retrievals. No
+failures remain. Integration work includes deriving image correspondence
+from linked symbols, relating the stack to the expander lane's physical
+machine, and defining a lawful variadic external-call model.

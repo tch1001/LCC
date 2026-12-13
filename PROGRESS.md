@@ -4247,3 +4247,13 @@ large RV64 constant emission. [Instructions and receipt](docs/progress/PostParit
 [PostParity-arm](docs/progress/PostParity-arm.md) records complete operation
 simulation and the extended finite termination results. Builds and tests
 passed. Next lift ARM byte accesses to memory extension.
+
+## 2026-12-14 — post-parity/helpers, variadic direct caller
+
+`Vararg.caller_fetches` derives AL, materializes the outer CALL, resolves
+the first instruction, executes both emitted fragments and mixed reads,
+and proves the outer PC survives. All 17 runtime modules and root built
+(1,906 jobs). All 35 axiom checks and linked regressions passed. The
+remaining cross-stage work is symbol/image correspondence, stack
+simulation and an external-call semantics for va_arg. See
+[the helpers log](docs/progress/PostParity-helpers.md).
