@@ -2592,3 +2592,13 @@ See `docs/progress/PostParity-printer.md`.
 - Open: fuel exhaustion, external interactions, unsupported expansion-only
   instructions, and unchecked programs. Next prove frame effects and label
   relocation independently of bounded execution.
+
+## 2026-12-14 — post-parity transforms, Cleanup projection
+
+`LCC.Cparser.CleanupProof` proves the accumulator and callback order of
+`programWithEvents`, export retention, and ordered resolution for collected
+identifiers. Explicit builds of Cleanup, CleanupProof and LCC passed.
+`tests/TransformCleanup.lean` passed with only propext and Quot.sound.
+Reference completeness and execution preservation remain open. Next connect
+the result to CSemantics and validate the driver passes. See
+`docs/progress/PostParity-transforms.md`.

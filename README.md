@@ -115,6 +115,10 @@ proves backward simulation for accepted closed, silently terminating runs
 of `Asmexpand.expand_program` with a balanced stack. The CLI still uses the
 unchecked expander. The theorem stops at expanded instruction semantics.
 
+The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
+record partial proofs about Cleanup's ordered declaration and debug effects.
+The full source-language boundary remains open.
+
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
 external dependency (Mathlib v4.32.1, for the Flocq real-number layer only).

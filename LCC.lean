@@ -260,6 +260,7 @@ import LCC.Cparser.Rename
 import LCC.Cparser.Parse
 import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.Cleanup
+import LCC.Cparser.CleanupProof
 import LCC.X86.TargetPrinter
 import LCC.X86.ATT
 import LCC.X86.PrinterLabels

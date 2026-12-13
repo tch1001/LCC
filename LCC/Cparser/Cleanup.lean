@@ -18,7 +18,7 @@ open LCC.C
 
 abbrev IdSet := List ident
 
-private def idMem (id : ident) (s : IdSet) : Bool :=
+def idMem (id : ident) (s : IdSet) : Bool :=
   s.any (fun x => x == id)
 
 private def addId (id : ident) (s : IdSet) : IdSet :=
@@ -183,13 +183,13 @@ private def addFundefAt (f : fundef) (refs : IdSet) : IdSet :=
 
 /-! ## Visibility and reachability saturation -/
 
-private def visibleDecl (d : decl) : Bool :=
+def visibleDecl (d : decl) : Bool :=
   match d.sto, d.ty with
   | .Storage_default, .TFun .. => false
   | .Storage_default, _ => true
   | _, _ => false
 
-private def visibleFundef (f : fundef) : Bool :=
+def visibleFundef (f : fundef) : Bool :=
   match f.fd_storage with
   | .Storage_default => !f.fd_inline
   | .Storage_extern => true
@@ -230,7 +230,7 @@ private def saturate : Nat → program → IdSet → IdSet
       if refs'.length == refs.length then refs'
       else saturate fuel p refs'
 
-private def keepGlobdecl (refs : IdSet) (g : globdecl) : Bool :=
+def keepGlobdecl (refs : IdSet) (g : globdecl) : Bool :=
   match g.gdesc with
   | .Gdecl d => visibleDecl d || idMem d.id refs
   | .Gfundef f => visibleFundef f || idMem f.fd_name refs
@@ -260,7 +260,7 @@ structure Result : Type where
   removalEvents : List RemovalEvent
 deriving Repr, BEq, Inhabited
 
-private def simplifyGlobdecls (p : program) (refs : IdSet)
+def simplifyGlobdecls (p : program) (refs : IdSet)
     (accu : program) (eventsRev : List RemovalEvent) : Result :=
   match p with
   | [] =>
@@ -275,6 +275,11 @@ private def simplifyGlobdecls (p : program) (refs : IdSet)
           | .Gfundef f => .functionDefinition f.fd_name :: eventsRev
           | _ => eventsRev
         simplifyGlobdecls rest refs accu eventsRev
+
+/-- Reference set used by the final filter. The proof module reasons separately
+    about filtering and about the coverage of this bounded traversal. -/
+def references (p : C.program) : IdSet :=
+  saturate (p.length + 1) p (addInitial p [])
 
 /-- Remove declarations unreachable from externally visible globals and
     expose the debug-removal calls as ordered, typed events.  The cleaned AST
