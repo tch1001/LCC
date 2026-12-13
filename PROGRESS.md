@@ -4491,3 +4491,10 @@ The simulations cover all Mbuiltin arguments, register clobbers, results
 and traces under the existing external-call interface. Explicit modules,
 root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next verify the X15 parent pointer cache for Mgetparam.
+
+## 2026-12-14 · Post-parity targets · Clight operators
+
+Typed layout queries, pointer arithmetic, casts, field accesses and block
+copies now use the selected target in the new Cshmgen helpers. The root
+build and TargetCshmgenAccess regression passed. Next adapt recursive
+expression and statement lowering. See [receipt](docs/progress/PostParity-targets.md).

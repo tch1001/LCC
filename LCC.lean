@@ -42,6 +42,8 @@ import LCC.Target.CminorReplay
 import LCC.Target.Backend
 import LCC.Target.Cminorgen
 import LCC.Target.CminorgenBackend
+import LCC.Target.CshmgenOps
+import LCC.Target.CshmgenAccess
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV

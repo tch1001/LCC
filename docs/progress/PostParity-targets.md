@@ -444,3 +444,20 @@ tests/TargetSignature.lean use only standard axioms. Regressions exercise
 an indirect call to malloc, store and release on all targets and reject the
 opposite width and Xptr signatures. Next add typed C layout queries for
 Clight lowering.
+
+## 2026-12-14 · Clight memory access and operators
+
+Layout now supports completeness, field lookup and block copy alignment.
+Only a deployed layout exports an ordinary Ctypes environment. CshmgenOps
+and CshmgenAccess adapt the machine-dependent operations of Cshmgen to an
+explicit target, including cast classification, bitfield shifts, pointer
+arithmetic, loads, stores and aggregate copies. Proofs cover exact
+specialization, bitfield bounds, permitted alignments, both pointer casts
+and the selected memory chunk for pointer loads and stores.
+
+Explicit builds of LCC.Target.Layout, CshmgenOps, CshmgenAccess and LCC
+(1,918 jobs) passed. tests/TargetCshmgenAccess.lean checked eleven proofs
+with only standard axioms and ran every configuration through successful
+field access, pointer operators and rejection of malformed accesses.
+Next use these operations for recursive Clight lowering. This step covers
+operators only and leaves Clight semantic preservation on new targets open.
