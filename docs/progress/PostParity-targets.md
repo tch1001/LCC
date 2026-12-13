@@ -461,3 +461,23 @@ with only standard axioms and ran every configuration through successful
 field access, pointer operators and rejection of malformed accesses.
 Next use these operations for recursive Clight lowering. This step covers
 operators only and leaves Clight semantic preservation on new targets open.
+
+## 2026-12-14 · Clight after local simplification
+
+Target.Cshmgen now lowers all Clight expression, lvalue, argument, statement,
+function and program constructors. translDefs accepts composite declarations
+and a raw program without a checked x86 environment. translProgram also takes
+an ordinary Clight.program but recomputes the target layout. Input types and
+global initializer data still need to match the target ABI. Theorems prove
+preservation of signatures and symbol addresses, exact specialization
+including failures, and, for the deployed compiler, a simulation from
+Clight.semantics2 to pre-expansion Asm. execute_sound on every target proves
+termination of the lowered Cminor program. It does not establish the reverse
+implication back to Clight or a Clight simulation on new targets.
+
+Explicit builds of LCC.Target.Cshmgen, CshmgenBackend and LCC (1,920 jobs)
+passed. tests/TargetCshmgen.lean checked ten proofs with only standard axioms.
+A Clight program writes the size of a local struct and reads through its
+pointer field on all 39 targets, returning 8 or 16. All reject duplicate
+tags and wrong-width malloc. Only x86-64 Linux reaches Asm generation. Next
+adapt SimplLocals, including argument normalization and debug signatures.

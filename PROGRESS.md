@@ -4509,3 +4509,10 @@ errors. Built Checks, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
 ElabDriverProof, ElabDirect and root. Thirteen regression files and 87
 axiom checks passed. Next, investigate direct local declaration handling.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 · Post-parity targets · Clight lowering
+
+Target.Cshmgen lowers all Clight syntax after local simplification and
+executes the resulting Cminor. The deployed simulation reaches Asm.
+The root build and TargetCshmgen passed. Next specialize SimplLocals.
+See [receipt](docs/progress/PostParity-targets.md).

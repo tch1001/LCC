@@ -44,6 +44,8 @@ import LCC.Target.Cminorgen
 import LCC.Target.CminorgenBackend
 import LCC.Target.CshmgenOps
 import LCC.Target.CshmgenAccess
+import LCC.Target.Cshmgen
+import LCC.Target.CshmgenBackend
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV
