@@ -243,3 +243,19 @@ The explicit module and root built. `tests/ElabEnvProof.lean` exercises
 three actual monadic runs with shadowing, stamp lookup and scope restoration.
 All seven axiom checks report exactly the standard three. Next, strengthen
 the direct scanner result to cover overflow and successful-result inversion.
+
+## 2026-12-14 • Integer scanner inversion and overflow
+
+`parse_int_exact` proves the precise unsigned 64-bit boundary for valid
+digit strings in bases 8, 10 and 16, including overflow, after uppercase
+normalization. `parse_int_sound` proves that every successful scan, even
+without an input-validity premise, has a fitting positional-value witness.
+`parse_int_iff` combines both directions for uppercase-normalized input.
+This strengthens the original one-way scanner lemma. The higher-level
+`elab_int_constant_correct` guarantee remains restricted to unsuffixed
+signed-int inputs.
+
+The explicit module and root built. `tests/ElabIntProof.lean` passed,
+including two theorem-based boundary/error checks and six standard axiom
+checks. Next, connect the direct literal and environment results to the
+actual primary-expression elaborator.
