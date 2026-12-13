@@ -81,3 +81,43 @@ token payloads, their order and all warnings agree. This does not equate
 rendered errors or yet justify the physical byte positions. Explicit builds
 of Fuel, Located, LexerProof and LCC (1,900 jobs) and the expanded axiom
 checks pass. Next verify physical offsets and EOF on the located path.
+
+## 2026-12-14 — source spans
+
+`runLocated_positions` gives a source decomposition and logical token
+witnesses for every successful positioned scan. `Advance` counts physical
+bytes by Lean's Char.utf8Size and resets line starts immediately after
+newlines. The pragma spelling, as in the implementation, starts after the
+leading hash and ends after the newline. `runLocated_bounds` derives ordered
+nonoverlapping half-open intervals, positive ordinary widths and a zero-width
+EOF exactly at text.utf8ByteSize. This result covers successful scans.
+Failure positions and precise error strings remain open. Explicit Position,
+LexerProof and LCC builds (1,901 jobs) and axiom/regression tests passed,
+including a non-ASCII pragma and literal. Next connect raw UTF-8 decoding
+to the String result.
+
+## 2026-12-14 — exact raw-byte decoding
+
+`decodeUtf8Bytes_iff` identifies the complete success language of the
+custom decoder with Lean's String.toUTF8, both directions and for all
+Unicode scalar values. `runBytes_utf8`, `runBytesLocated_utf8`,
+`tokenizeBytes_utf8` and `tokenizeBytes_iff` connect these byte entry points
+to the public String path. `tokenizeBytes_sound` extracts an exact original
+source witness together with its lexical derivation. Explicit Bytes,
+LexerProof and LCC builds (1,902 jobs) passed. The tests/LexerProof.lean
+axiom check found only standard axioms, and boundary cases for UTF-8
+overlong, surrogate and out-of-range bytes passed. Error diagnostic
+contents remain outside the theorem. Next replace the remaining negative
+scanner guards by grammatical exclusions.
+
+## 2026-12-14 — independent priority exclusions
+
+`Directive` and `Lexeme.word` now use grammatical exclusions, independent of
+the implementation of lineMarker, pragmaLine and literalPrefix. Completeness
+of all three corresponding spelling rules and List.span discharges the
+negative branch obligations in the actual scanner. This supersedes the
+earlier negative-guard caveat. The specification still shares character
+predicates, digit/escape values, tables and conventions. Full lexical
+completeness remains open. Explicit builds of Common, Literal, Trivia, Scan,
+LexerProof and LCC (1,902 jobs) passed, as did all axiom and regression
+checks. Next expose direct source spelling witnesses for each emitted token.

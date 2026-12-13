@@ -30,6 +30,28 @@ theorem span_sound {p : Char → Bool} {cs taken rest : Text}
   rw [he] at hh
   exact hh
 
+theorem span_complete {p : Char → Bool} {taken rest : Text}
+    (ha : ∀ c ∈ taken, p c = true)
+    (he : ∀ c cs, rest = c :: cs → p c = false) :
+    (taken ++ rest).span p = (taken, rest) := by
+  simp only [List.span, span_loop, List.reverse_nil, List.nil_append, Prod.mk.injEq]
+  induction taken with
+  | nil =>
+    cases rest with
+    | nil => simp
+    | cons c cs => simp [he c cs rfl]
+  | cons c cs ih =>
+    obtain ⟨ht, hd⟩ := ih (fun d hm => ha d (List.mem_cons_of_mem _ hm))
+    simp [ha c List.mem_cons_self, ht, hd]
+
+theorem drop_complete {p : Char → Bool} {taken rest : Text}
+    (ha : ∀ c ∈ taken, p c = true)
+    (he : ∀ c cs, rest = c :: cs → p c = false) :
+    (taken ++ rest).dropWhile p = rest := by
+  have := span_complete ha he
+  simp only [List.span, span_loop, Prod.mk.injEq] at this
+  exact this.2
+
 theorem takeUpTo_sound {n : Nat} {p : Char → Bool} {cs taken rest : Text}
     (h : takeUpTo n p cs = (taken, rest)) :
     cs = taken ++ rest ∧ (∀ c ∈ taken, p c = true) ∧ taken.length ≤ n ∧

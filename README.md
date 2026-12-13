@@ -121,12 +121,12 @@ CompCert’s licence applies and public distribution remains unauthorized.
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
 `ExternalCalls`, `StrategyDecisions` and nine oracle/option class parameters
 (instance binders of the theorem, never discharged by stub instances).
-Successful lexing of a preprocessed String now has a lexical derivation,
-a single final EOF, stable bounds, agreement with the located token stream
-and a proof of maximal string-run merging
+The lexer proofs cover successful source tokenization, a single final EOF,
+stable bounds, exact raw UTF-8 decoding, agreement between the ordinary
+and located scanners, ordered byte spans and maximal string-run merging
 (see `docs/progress/PostParity-lexer.md`).
-The remaining unverified glue includes preprocessing, the lexer's raw byte
-decoder and diagnostics, the pre-parser/parser driver, Elab, the C-to-C transformations, C2C, the
+The remaining unverified glue includes preprocessing, lexer diagnostics,
+the pre-parser/parser driver, Elab, the C-to-C transformations, C2C, the
 oracle implementations (register allocation is validated by the verified
 checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.

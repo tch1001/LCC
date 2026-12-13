@@ -58,3 +58,32 @@ example : Merged [.STRING_LITERAL ((.EncNone, [97]), mapped),
 #print axioms Proof.loop_stable
 #print axioms run_bound
 #print axioms runLocated_project
+#print axioms Proof.utf8_width
+#print axioms Proof.next_partition
+#print axioms runLocated_positions
+#print axioms runLocated_bounds
+
+-- A pragma starts after '#', its stop includes the newline. Byte offsets
+-- include both bytes of the acute accent code point.
+#guard match runLocated {} "t" "  #pragma é\n\"é\" " with
+  | .ok (ts, _) => ts.map (fun t => (t.span.start.byteOffset, t.span.stop.byteOffset)) ==
+        [(3, 13), (13, 17), (18, 18)]
+  | _ => false
+#print axioms decodeUtf8Bytes_sound
+#print axioms decodeUtf8Bytes_complete
+#print axioms decodeUtf8Bytes_iff
+#print axioms tokenizeBytes_iff
+#print axioms tokenizeBytes_sound
+
+example (s : String) : tokenizeBytes "f" s.toUTF8 = tokenize "f" s :=
+  tokenizeBytes_utf8 _ _
+
+-- Boundary cases for overlong and surrogate encodings.
+#guard (decodeUtf8Bytes [0xe0, 0x9f, 0xbf]).isOk = false
+#guard (decodeUtf8Bytes [0xed, 0xa0, 0x80]).isOk = false
+#guard (decodeUtf8Bytes [0xf4, 0x8f, 0xbf, 0xbf]).isOk
+#guard (decodeUtf8Bytes [0xf4, 0x90, 0x80, 0x80]).isOk = false
+#print axioms Proof.span_complete
+#print axioms Proof.opening_complete
+#print axioms Proof.marker_complete
+#print axioms Proof.pragma_complete

@@ -29,15 +29,16 @@ def Pragma (line contents : Text) : Prop :=
     (∀ c cs, contents = c :: cs → isWs c = false) ∧
     line = ws ++ "pragma".toList ++ sep ++ contents
 
-/-- Directive effects after consuming the physical newline. The two
-    recognizers are used as negative guards on lower-priority rules. -/
+/-- Directive effects after consuming the physical newline. Earlier rules
+    take priority in the spelling grammar. -/
 inductive Directive (l : loc) (line : Text) : Option PreToken → loc → Prop
   | marker {ds file} : Marker line ds file →
       Directive l line none ⟨String.ofList file,
         if natOfDigits 10 ds > ocamlMaxInt then l.lineno else natOfDigits 10 ds⟩
-  | pragma {contents} : lineMarker line = none → Pragma line contents →
+  | pragma {contents} : (∀ ds file, ¬ Marker line ds file) → Pragma line contents →
       Directive l line (some (.tok (.PRAGMA (String.ofList contents, l)))) (nextLine l)
-  | other : lineMarker line = none → pragmaLine line = none → Directive l line none (nextLine l)
+  | other : (∀ ds file, ¬ Marker line ds file) → (∀ contents, ¬ Pragma line contents) →
+      Directive l line none (nextLine l)
 
 namespace Proof
 
@@ -113,6 +114,64 @@ theorem pragma_sound {line contents} (h : pragmaLine line = some contents) :
   exact (List.takeWhile_append_dropWhile (l := line) (p := isWs)).symm.trans
     (congrArg (fun z => line.takeWhile isWs ++ z) hl)
 
+theorem digit_not_ws {c : Char} (h : isDigit c) : isWs c = false := by
+  by_cases hw : isWs c = true
+  · simp only [isWs, Bool.or_eq_true, beq_iff_eq] at hw
+    rcases hw with (((rfl | rfl) | rfl) | rfl) | rfl <;> cases h
+  · simpa using hw
+
+theorem ws_not_digit {c : Char} (h : isWs c) : isDigit c = false := by
+  cases hd : isDigit c with
+  | true => rw [digit_not_ws hd] at h; cases h
+  | false => rfl
+
+theorem marker_complete {line ds file} (h : Marker line ds file) :
+    lineMarker line = some (ds, file) := by
+  obtain ⟨ws, gap, flags, hw, ha, hd, hb, hg, hf, rfl⟩ := h
+  have first : ∀ c cs, ds ++ (gap ++ '"' :: (file ++ '"' :: flags)) = c :: cs →
+      isWs c = false := by
+    intro c cs he
+    cases ds with
+    | nil => contradiction
+    | cons d ds => cases he; exact digit_not_ws (hb _ List.mem_cons_self)
+  have second : ∀ c cs, gap ++ '"' :: (file ++ '"' :: flags) = c :: cs → isDigit c = false := by
+    intro c cs he
+    cases gap with
+    | nil => cases he; rfl
+    | cons d ds => cases he; exact ws_not_digit (hg _ List.mem_cons_self)
+  have third : ∀ c cs, '"' :: (file ++ '"' :: flags) = c :: cs → isWs c = false := by
+    intro c cs he; cases he; rfl
+  have fourth : ∀ c cs, '"' :: flags = c :: cs → (c != '"') = false := by
+    intro c cs he; cases he; rfl
+  have ha' : ∀ c ∈ file, (c != '"') = true := by simpa using hf
+  unfold lineMarker
+  simp only [List.append_assoc, List.cons_append]
+  rw [span_complete ha first, span_complete hb second, drop_complete hg third]
+  simp [hw, hd]
+  have hrest := span_complete ha' fourth
+  generalize (file ++ '"' :: flags).span (· != '"') = result at hrest
+  subst result
+  rfl
+
+theorem pragma_complete {line contents} (h : Pragma line contents) :
+    pragmaLine line = some contents := by
+  obtain ⟨ws, sep, ha, hn, hb, he, rfl⟩ := h
+  have hfirst : ∀ c cs, "pragma".toList ++ (sep ++ contents) = c :: cs → isWs c = false := by
+    intro c cs hh; cases hh; rfl
+  unfold pragmaLine
+  simp only [List.append_assoc]
+  rw [drop_complete ha hfirst]
+  change (if (sep ++ contents).span isWs |>.fst.isEmpty then none
+    else some ((sep ++ contents).span isWs).snd) = _
+  rw [span_complete hb he]
+  simp [hn]
+
+theorem no_marker {line} (h : lineMarker line = none) : ∀ ds file, ¬ Marker line ds file := by
+  intro ds file hm; rw [marker_complete hm] at h; cases h
+
+theorem no_pragma {line} (h : pragmaLine line = none) : ∀ contents, ¬ Pragma line contents := by
+  intro contents hp; rw [pragma_complete hp] at h; cases h
+
 theorem hash_sound {cs t rest n s s'}
     (h : hashWithLength cs s = .ok ((t, rest, n), s')) :
     ∃ line, cs = line ++ '\n' :: rest ∧ n = line.length + 1 ∧ '\n' ∉ line ∧
@@ -131,9 +190,9 @@ theorem hash_sound {cs t rest n s s'}
   · rw [hm] at h; dsimp only at h
     cases hp : pragmaLine line with
     | some contents =>
-      rw [hp] at h; cases h; exact ⟨line, rfl, rfl, hn, .pragma hm (pragma_sound hp)⟩
+      rw [hp] at h; cases h; exact ⟨line, rfl, rfl, hn, .pragma (no_marker hm) (pragma_sound hp)⟩
     | none =>
-      rw [hp] at h; cases h; exact ⟨line, rfl, rfl, hn, .other hm hp⟩
+      rw [hp] at h; cases h; exact ⟨line, rfl, rfl, hn, .other (no_marker hm) (no_pragma hp)⟩
   · rw [hm] at h; dsimp only at h
     split at h
     · rename_i hv

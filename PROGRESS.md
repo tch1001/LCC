@@ -3070,3 +3070,16 @@ suffices for every grammatical word. Semantic results are unique. Explicit
 modules, root (1,896 jobs), tests and axiom receipts passed. Next, investigate
 a step bound on malformed LR words. See
 [the parser record](docs/progress/PostParity-parser.md).
+
+* Located scanning now has UTF-8 offset, line-start, non-overlap, positive
+  token width and final EOF bounds theorems. The Position module, LexerProof,
+  LCC (1,901 jobs) and axiom tests pass. Next connect raw UTF-8 decoding.
+* Proved exact UTF-8 decoder success iff the original ByteArray is the
+  canonical encoding of the result, plus correspondence of all byte
+  entry points to the String scanner. Bytes, LexerProof, LCC (1,902 jobs)
+  and axiom/regression tests pass. Next eliminate executable negative
+  guards in the declarative lexical rules.
+* Replaced all negative scanner guards on lower-priority lexical rules with
+  spelling exclusions. Proved completeness for spans, openings, line markers
+  and pragmas. Explicit modules, LCC (1,902 jobs) and axiom tests pass. Next
+  expose direct source spelling witnesses for token occurrences.
