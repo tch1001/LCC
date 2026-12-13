@@ -22,6 +22,10 @@ private def check (body : String) (expected : Option Int32) : Bool :=
 #guard check "return ((5 | 1) << 12) ^ 3;" (some 20483)
 #guard check "if (2 < 3) return ~0; return 7;" (some I32.mone)
 #guard check "if (0) return 1 / 0; return 19;" (some 19)
+#guard check "int a = 2; a = a + 3; if (a == 5) return 4;" (some 4)
+#guard check "int a; a = 11; { int a = 2; a = 4; } return a;" (some 11)
+#guard check "int a = 3; int b = 4; a = (a + b) * (a - b); return a;" (some (I32.repr (-7)))
+#guard check "int a; a = 1 / 0; return 1;" none
 #guard check "return 1 / 0;" none
 #guard check "return 1 << 32;" none
 #guard check "int a; return a;" none
@@ -33,6 +37,7 @@ private def check (body : String) (expected : Option Int32) : Bool :=
   | some a, some b => validate a.cAst b.csyntax == none
   | _, _ => false
 
+#print axioms Writes.exits
 #print axioms evalStmt_exits
 #print axioms evalTarget_sound
 #print axioms validate_sound

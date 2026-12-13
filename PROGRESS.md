@@ -2824,3 +2824,9 @@ modules, root (1,996 jobs), 15 source checks and nine axiom queries passed.
 No current failures. The standard CLI and executable behavior remain outside.
 Next connect lexer derivations and actual ELF artifact validation.
 See [the integration notes](docs/progress/PostParity-integration.md).
+
+## 2026-12-14 — Post-parity C2C, local scalar assignments
+
+Validated ordinary local writes and all operand reduction orders in Csem.
+Explicit module and root builds, 15 frontend guards and five standard-axiom
+checks passed. Next add short-circuit operators. See PostParity-c2c.md.

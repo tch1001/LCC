@@ -2,14 +2,17 @@
   A partial executable checker for statements and whole programs. Its
   correctness theorem characterizes all four forms of Csem behavior.
 -/
-import LCC.Cfrontend.C2CExpr
+import LCC.Cfrontend.C2CAssign
 
 namespace LCC.Cfrontend.C2CProof
 open Csem Ctypes Csyntax Cop
 
-def evalDiscard (ge : genv) (e : env) (m : Mem) (a : expr) : Option Mem := do
-  let _ ← evalPure ge e m a
-  return m
+def evalDiscard (ge : genv) (e : env) (m : Mem) (a : expr) : Option Mem :=
+  match a with
+  | .Eassign l x ty => evalAssign ge e m l x ty
+  | _ => do
+    let _ ← evalPure ge e m a
+    return m
 
 /-- The continuation represented by an outcome depends on the surrounding
     sequence, except when a return escapes the function. -/
@@ -65,13 +68,19 @@ theorem Exits.value (hs : sstep ge (.ExprState f (.Eval v ty) k e m) E0 s')
 theorem evalDiscard_exits {m' : Mem} (h : evalDiscard ge e m a = some m')
     (next : Exits ge r (.State f .Sskip k e m')) :
     Exits ge r (.ExprState f a (.Kdo k) e m) := by
-  simp only [evalDiscard, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-  obtain ⟨v, hv, rfl⟩ := h
-  apply evalPure_exits hv
-  refine Exits.value (.step_do_2 ..) ?_ next
-  intro t z hs
-  cases hs
-  exact ⟨rfl, rfl⟩
+  have val_exit : ∀ v ty, Exits ge r (.ExprState f (.Eval v ty) (.Kdo k) e m') := by
+    intro v ty
+    refine Exits.value (.step_do_2 ..) ?_ next
+    intro t z hs
+    cases hs
+    exact ⟨rfl, rfl⟩
+  unfold evalDiscard at h
+  split at h
+  · obtain ⟨w, hw⟩ := evalAssign_inv h
+    exact hw.exits (val_exit _ _)
+  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+    obtain ⟨v, hv, rfl⟩ := h
+    exact evalPure_exits hv (val_exit _ _)
 
 theorem evalStmt_exits {s : statement} {m : Mem} {out : Outcome} {k : cont}
     (h : evalStmt ge f e m s = some out)
