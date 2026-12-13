@@ -172,8 +172,9 @@ for every 32-bit result without assuming checker success. The proofs stop
 at expanded instruction semantics.
 
 The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
-cover Cleanup's declaration and debug effects and a translation validator
-for closed signed-integer programs. The full source-language boundary remains open.
+cover Cleanup, a signed-integer translation validator, structured switch
+normalization, packed integer initialization and split-argument loads.
+The full source-language boundary remains open.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
 checks a fragment of signed-int main functions with local assignments,
