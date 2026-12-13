@@ -1,4 +1,6 @@
 /- Run with lake env lean tests/AArch64.lean -/
+import LCC.AArch64.Asmgen
+import LCC.AArch64.AsmgenProof
 import LCC.AArch64.OpTyping
 import LCC.AArch64.EvalProof
 import LCC.AArch64.ConventionsProof
@@ -79,5 +81,92 @@ private def evaluate (op : Operation) (args : List Val) :=
 #print axioms eval_shift_stack_operation
 #print axioms eval_offset_addressing
 #print axioms eval_operation_preserved
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm
+
+#guard is_logical_imm32 0x55555555
+#guard is_logical_imm32 0x80000001
+#guard is_logical_imm64 0x00ff00ff00ff00ff
+#guard !is_logical_imm32 0 && !is_logical_imm64 I64.mone && !is_logical_imm64 0x12345678
+#guard loadimm32 .X0 0 [] == [.Pmovz .W .X0 0 0]
+#guard loadimm64 .X0 I64.mone [] == [.Pmovn .X .X0 0 0]
+#guard loadimm64 .X0 0xffff1234ffff5678 [] ==
+  [.Pmovn .X .X0 0xa987 0, .Pmovk .X .X0 0x1234 32]
+#guard loadimm64 .X0 0x00120000abcd0000 [] ==
+  [.Pmovz .X .X0 0xabcd 16, .Pmovk .X .X0 0x12 48]
+
+private def compile (op : Operation) (args : List Mreg) (r : Mreg) : Option Code :=
+  match transl_op (fun _ => false) op args r [] with
+  | .ok c => some c
+  | .error _ => none
+
+#guard compile .Olowlong [.R2] .R1 == none
+#guard compile .Olowlong [.R2] .R2 == some [.Pcvtx2w .X2]
+#guard compile .Omove [.R4] .F0 == none
+#guard compile .Oadd [.R4] .R2 == none
+#guard compile .Omulladd [.R1,.R2,.R3] .R0 ==
+  some [.Pmadd .X .X0 .X2 .X3 (.RR0 .X1)]
+#guard compile (.Oaddimm 0x123456) [.R1] .R2 ==
+  some [.Paddimm .W (.RR1 .X2) (.RR1 .X1) 0x123000, .Paddimm .W (.RR1 .X2) (.RR1 .X2) 0x456]
+#guard compile (.Osel (.Ccompf .Clt) .Tint) [.R1,.R2,.F0,.F1] .R0 ==
+  some [.Pfcmp .D .D0 .D1, .Pcsel .X0 .X1 .X2 .TCmi]
+#guard compile (.Ocmp (.Cnotcompfszero .Cle)) [.F1] .R1 ==
+  some [.Pfcmp0 .S .D1, .Pcset .X1 .TChi]
+
+#print axioms preg_of_injective
+#print axioms loadimm_correct
+#print axioms transl_intconst_correct
+#print axioms transl_longconst_correct
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm
+
+private def b : Stacklayout.Bounds :=
+  ⟨[.R19, .F9], 5, 3, 47, by decide, by decide, by decide, by decide, by decide⟩
+#guard (Stacklayout.make_env b).fe_ofs_link == 16
+#guard (Stacklayout.make_env b).fe_ofs_retaddr == 24
+#guard (Stacklayout.make_env b).fe_ofs_local == 48
+#guard (Stacklayout.make_env b).fe_stack_data == 72
+#guard (Stacklayout.make_env b).fe_size == 128
+
+private def symbols : Symbols := ⟨fun _ => false, fun _ _ => true⟩
+private def fn : Mach.Function :=
+  ⟨signature_main, [.Mgetparam 0 .Tint .R1, .Mop (.Ointconst 42) [] .R0,
+    .Mcall signature_main (.inr .xH), .Mgetparam 4 .Tint .R2, .Mreturn], 16, 0, 8⟩
+private def output (r : Res Code) : Option Code :=
+  match r with | .ok c => some c | .error _ => none
+
+#guard output (transl_cond_branch (.Cmasklzero 0x8000000000000000) [.R2] .xH []) ==
+  some [.Ptbz .X .X2 63 .xH]
+#guard output (transl_load symbols .Mint64 (.Aindexed2shift (mk_amount64 3)) [.R2,.R3] .R1 []) ==
+  some [.Pldrx .X1 (.ADlsl (.RR1 .X2) .X3 3)]
+#guard output (transl_load symbols .Mfloat32 (.Aglobal .xH 8) [] .F2 []) ==
+  some [.Padrp .X16 .xH 8, .Pldrs .D2 (.ADadr (.RR1 .X16) .xH 8)]
+#guard output (transl_load {symbols with relocatable := fun _ => true}
+  .Mint64 (.Aglobal .xH 0) [] .R1 []) == none
+#guard offset_representable 8 (I64.repr (-256)) && !offset_representable 8 (I64.repr (-257))
+#guard offset_representable 4 16380 && !offset_representable 4 16384
+#guard output (transl_store symbols .Mint8signed (.Ainstack 0) [] .R0 []) == none
+#guard output (do return (← transf_function symbols fn).fn_code) == some
+  [.Pallocframe 16 0 8, .Pcfi_rel_offset 8, .Pldrw .X1 (.ADimm (.RR1 .X15) 0),
+   .Pmovz .W .X0 42 0, .Pbl .xH signature_main,
+   .Pldrx .X15 (.ADimm .XSP 0), .Pldrw .X2 (.ADimm (.RR1 .X15) 4),
+   .Pldrx .X30 (.ADimm .XSP 8), .Pfreeframe 16 0, .Pret .X30]
+#guard output (transl_code' symbols fn fn.fn_code true) ==
+  output (transl_code symbols fn fn.fn_code true)
+#guard (match transf_program symbols ⟨[(.xH, .Gfun (.Internal fn))], [.xH], .xH⟩ with
+  | .ok ⟨[(_, .Gfun (.Internal tf))], _, _⟩ => tf.fn_code.length == 10
+  | _ => false)
+
+#print axioms Stacklayout.frame_env_separated
+#print axioms external_call_spec
+#print axioms Mach.wf_step
+#print axioms transl_code'_correct
+#print axioms transf_function_inv
 
 end LCC.AArch64

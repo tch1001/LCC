@@ -60,3 +60,61 @@ proofs use at most propext, Classical.choice and Quot.sound.
 
 Next implement assembly instruction representation and immediate materialization
 with a proof against execution. No AArch64 driver or executable-code claim.
+
+## 2026-12-14 — operation generation and proof for constant loads
+
+* `Asm` ports the physical register file and instruction set. The injection
+  theorem for Mach registers excludes X16, X18, X30, SP and PC. `AsmMove`
+  evaluates MOVZ/MOVN/MOVK and ORR-immediate with PC updates.
+* `Immediate` implements the logical immediate automaton and the cheaper of
+  a zero-filled and a ones-filled sequence of move-wide instructions.
+  Move-wide operands are width-restricted by construction. `AsmgenOp` ports
+  the condition tests and all 125 upstream translation patterns, including
+  address relocation, extension, shifts, compare-select and conversions.
+  Omakelong and Ohighlong are rejected, as in aarch64/Asmgen.v.
+* `ImmediateProof` reconstructs arbitrary bit vectors in 16-bit fragments,
+  proving execution through any continuation for both 32 and 64 bits.
+  `AsmgenProof.transl_intconst_correct` and `transl_longconst_correct`
+  (Lean namespace `LCC.AArch64.Asmgen`) connect successful `transl_op`
+  to `eval_operation`, including preservation of SP and the other Mach
+  registers. This theorem concerns the modeled instructions. Encodability
+  of the logical-immediate automaton is currently tested.
+
+Explicit builds of all six modules and `LCC.AArch64 LCC` passed (1907
+jobs). Both `lake env lean tests/AArch64.lean` and `lake env lean
+tests/AArch64Const.lean` passed. Printed axioms are a subset of propext,
+Classical.choice and Quot.sound. Running `python3 tests/aarch64-constants.py`
+with llvm-mc and Unicorn 2.1.2 passed 7670 constants. Each case goes through
+the actual translator, a narrow test-only serializer and LLVM assembly for
+aarch64-linux-gnu and arm64-apple-macos. Both produced identical bytes,
+which ran under AArch64 emulation. Cases include all 1302 32-bit and 5334
+64-bit logical immediates independently enumerated by rotation and repetition.
+This does not test a host ABI, linkage or the full compiler.
+
+Next complete Mach-to-Asm instruction, function and program generation and
+prove the recursive translation agrees with its specification. Most assembly
+semantics and the general simulation remain open. Driver selection remains
+closed.
+
+## 2026-12-14 — Mach semantics and program translation
+
+* Stacklayout defines target bounds, outgoing area, frame link, return
+  address, saved registers, locals and C stack data. The separation theorem
+  also covers the final 16-byte alignment.
+* Events implements standard builtin dispatch with target-specific sqrt
+  and proves the external call specification. Mach defines the complete
+  transition relation with explicit ABI, return address and external
+  call parameters. The well-behaved traces proof uses that specification.
+* Asmgen implements loads/stores, branches, register tracking, prologues
+  and epilogues, including target-specific X15 handling. Symbol alignment
+  and relocatability are explicit inputs. Theorems cover equivalence of
+  the two code-generation recursions and the shape, signature and size
+  bound of a successfully translated function.
+
+Explicit builds of Stacklayout, Events, Mach, Asmgen, LCC.AArch64 and LCC
+passed (1911 jobs). Lean checked tests/AArch64.lean including translated
+programs, X15 reload, bit tests, memory accesses and invalid operands.
+The new printed theorems use a subset of propext, Classical.choice and
+Quot.sound. Next implement the rest of the instruction and assembly step
+semantics. General semantic preservation, the earlier passes and the
+printer are still open. No driver selection.
