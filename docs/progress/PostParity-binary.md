@@ -162,3 +162,41 @@ fields or target bytes were rejected. Axioms on Valid.call, CallSite.relocated,
 CallSite.step, CallSite.roundtrip and validated_caller are exactly
 [propext, Quot.sound]. Next, connect an opt-in command to the gate for user
 artifacts and retain explicit scope limits for unsupported programs.
+
+## 2026-12-14 — read-only command and evidence selection
+
+`tools/CheckBinary.lean` reads a default-options preprocessed unit, an
+unstripped object and an unstripped executable for that compilation unit.
+It does not invoke the artifacts. From the repository root, set RUNTIME to
+the matching CompCert runtime directory and run
+
+```sh
+lake build lcc LCC.X86.Binary.Check
+LCC=.lake/build/bin/lcc
+"$LCC" -stdlib "$RUNTIME" -E tests/binary/caller.c > .lake/caller.i
+"$LCC" -stdlib "$RUNTIME" -c .lake/caller.i -o .lake/caller.o
+"$LCC" -stdlib "$RUNTIME" -pie .lake/caller.o -o .lake/caller
+lake env lean --run tools/CheckBinary.lean --require-execution \
+  .lake/caller.i .lake/caller.o .lake/caller
+```
+
+Without `--require-execution`, successful structural validation also exits
+zero with an explicit scope message. A check failure exits 1. Bad arguments
+and file IO errors exit 2. The normal compiler remains unchanged.
+
+`LCC.X86.Binary.Check` proves `checkSource_sound` about the pure path from
+the supplied preprocessed string and files through `Driver.FrontendHook.run`,
+backend trace with reserved registers, expansion and rendering, to Valid and
+a scope-specific Evidence witness. This includes the projected return value
+on the two supported execution shapes. It does not establish preprocessing
+or frontend semantic preservation, prove the read operations in IO or claim
+the system has run the checked program. Artifact validation does not make
+untrusted executables safe to run.
+
+Explicit Check build, root build (1,903 jobs), and full binary regressions
+passed. The command accepted both execution families in strict mode and
+recursion in structural mode, rejecting recursion in strict mode and a
+preprocessed unit paired with the wrong object and executable.
+`checkSource_sound` uses [propext, Classical.choice, Quot.sound].
+Next, relate arbitrary local branch targets in the byte stream to
+`Asm.label_pos` and the x86 condition bits.

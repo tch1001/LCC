@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run at the repository root after building lcc and LCC.X86.Binary.Constant.
+# Run at the repository root after building lcc and LCC.X86.Binary.Check.
 set -euo pipefail
 lcc=${LCC:-.lake/build/bin/lcc}
 runtime=${RUNTIME:-../runtime}
@@ -41,3 +41,21 @@ for model in -pie -no-pie; do
   "$work/caller.c$model" || result=$?
   [[ "$result" == 43 ]]
 done
+
+check_files() {
+  local source=$1 mode=$2
+  shift 2
+  lake env lean --run tools/CheckBinary.lean "$@" "$work/$source.i" \
+    "$work/$source.o" "$work/$source$mode"
+}
+
+check_files 01_return42.c -pie --require-execution
+check_files caller.c -no-pie --require-execution
+check_files 08_recursion.c -pie
+status=0
+check_files 08_recursion.c -pie --require-execution || status=$?
+[[ "$status" == 1 ]]
+status=0
+lake env lean --run tools/CheckBinary.lean "$work/01_return42.c.i" \
+  "$work/02_arith.c.o" "$work/02_arith.c-pie" || status=$?
+[[ "$status" == 1 ]]
