@@ -2478,3 +2478,7 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   and integers have direct spelling and classification corollaries. Words,
   Scan, Extract, LexerProof, LCC (1,903 jobs) and axiom/regression tests pass.
   Next prove the converse of the string-merge specification.
+* Proved exact success and idempotence for adjacent literal concatenation.
+  MergeComplete, LexerProof, root LCC (1,904 jobs), axiom checks and
+  regression tests pass. Next verify character payload encoding against the
+  canonical Lean encoder.

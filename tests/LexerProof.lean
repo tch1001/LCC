@@ -99,3 +99,7 @@ example : ∃ before rest, "x x".toList = before ++ ("x".toList ++ rest) ∧
   obtain ⟨before, rest, he, hlen, hi, _⟩ :=
     tokenize_name (left := [.name "x" ⟨"f.i", 1⟩]) h
   exact ⟨before, rest, he, hlen, hi⟩
+
+#print axioms mergeRun_iff
+#print axioms concatStringLiterals_iff
+#print axioms concatStringLiterals_idempotent

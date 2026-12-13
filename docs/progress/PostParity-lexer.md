@@ -134,3 +134,13 @@ remaining stream. The regression exercises the second of two identical
 tokens with the same location. Explicit Words, Scan, Stream, Extract,
 LexerProof and LCC builds (1,903 jobs) and the expanded test suite passed.
 Next prove both directions for string-run merging.
+
+## 2026-12-14 — string-merge completeness
+
+`mergeRun_iff` and `concatStringLiterals_iff` establish both directions for
+the declarative Joined and Merged specifications, superseding the earlier
+success-only caveat. Determinism of the relation and idempotence of the
+scanner pass follow. These statements characterize success, leaving the
+wording and location of errors outside their scope. MergeComplete,
+LexerProof and LCC (1,904 jobs) built, and the full axiom/regression file
+passed. Next connect character payloads with Lean's canonical UTF-8 encoder.
