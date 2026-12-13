@@ -2542,3 +2542,13 @@ are still present. Explicit module and root builds passed (1,903 jobs),
 as did 26 axiom checks and linked tests including six complete prologue
 runs. Next connect this frame with the first va_arg. Details in
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, stack through first va_arg
+
+`Vararg.frame_first_fetch` composes the full expanded prologue and
+va_start with checked save and retrieval images on a single stack.
+Explicit builds of all 15 modules and root (1,904 jobs), 30 axiom checks
+and linked tests (16 accepted, 20 rejected, 28 execution checks) passed.
+AL, initial argument placement and the assignment of the cursor pointer
+remain explicit. Next extend retrieval to mixed sequences. See
+[the helpers log](docs/progress/PostParity-helpers.md).

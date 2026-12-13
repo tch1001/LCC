@@ -72,55 +72,14 @@ def fixture(folder, archive, rodata, lean):
     base, code = sliced("va_saveregs")
     print(f"def va_save : Image := ⟨{base}, {code}, read8⟩", file=lean)
     print("example : Vararg.checkSave va_save = true := by decide +kernel", file=lean)
-    print("""
-private def nestedCall (off : Int) : Option Bool := do
-  let (m,b) := Mem.alloc Mem.empty 0 208
-  let sp := Val.Vptr b (POfs.repr off)
-  let r : Asm.regset := fun
-    | .PC => .Vptr b POfs.zero
-    | .IR .RSP | .IR .R10 => sp
-    | .IR .RDI => .Vlong I64.one
-    | .IR .RAX => .Vint I32.one
-    | .FR .XMM7 => .Vfloat Float.zero
-    | _ => .Vundef
-  let (rs,m') ← Vararg.callSave va_save r m
-  let ra ← Mem.loadv .Mint64 m' (Vararg.plus sp (-8))
-  let gp ← Mem.loadv .Mint64 m' sp
-  let fp ← Mem.loadv .Mfloat64 m' (Vararg.plus sp 160)
-  return ra == .Vptr b POfs.one && rs .PC == ra && rs (.IR .RSP) == sp &&
-    gp == .Vlong I64.one && fp == .Vfloat Float.zero
-
-#guard nestedCall 16 = some true
-#guard (nestedCall 0).isNone
-#guard (nestedCall 8).isNone
-
-private instance : Asmexpandaux.InternStringOracle := ⟨fun _ => Pos.xH⟩
-
-private def frameCall (start : Int) : Option Bool := do
-  let (m,b) := Mem.alloc Mem.empty 0 256
-  let sp := Val.Vptr b (POfs.repr start)
-  let r : Asm.regset := fun
-    | .PC => .Vptr b POfs.zero
-    | .IR .RSP => Vararg.plus sp 200
-    | .IR .RDI => .Vlong I64.one
-    | .IR .RAX => .Vint I32.one
-    | .FR .XMM7 => .Vfloat Float.zero
-    | _ => .Vundef
-  let out := Vararg.runFrame va_save (Genv.empty_genv [])
-    Asmexpandaux.dummy_function r m (Vararg.prologue 16 POfs.zero)
-  let (rs,m') ← match out with
-    | .Stuck => none
-    | .Next regs mem => some (regs,mem)
-  let link ← Mem.loadv .Mint64 m' sp
-  let gp ← Mem.loadv .Mint64 m' (Vararg.plus sp 16)
-  let fp ← Mem.loadv .Mfloat64 m' (Vararg.plus sp 176)
-  return link == Vararg.plus sp 208 && rs (.IR .RAX) == link &&
-    rs (.IR .RSP) == sp && gp == .Vlong I64.one && fp == .Vfloat Float.zero
-
-#guard frameCall 16 = some true
-#guard (frameCall 0).isNone
-#guard (frameCall 8).isNone
-""", file=lean)
+    for test in ("nestedCall", "frameCall"):
+        print(f"#guard {test} va_save 16 = some true", file=lean)
+        for off in (0, 8):
+            print(f"#guard ({test} va_save {off}).isNone", file=lean)
+    for kind in ("int32", "int64", "float64", "composite"):
+        for spill in ("false", "true"):
+            print(f"#guard firstArg .{kind} {spill} va_save va_{kind} va_int64 = some true",
+                  file=lean)
     # Redirect the last SIMD save to the wrong slot.
     code[-5] ^= 16
     print(f"example : Vararg.checkSave ⟨{base}, {code}, read8⟩ = false "
@@ -133,11 +92,11 @@ def main():
     with TemporaryDirectory(dir=".lake") as tmp:
         path = Path(tmp) / "RuntimeLinked.lean"
         with path.open("w") as lean:
-            print("import LCC.Runtime.SaveFrame\nopen LCC LCC.Runtime.X86", file=lean)
+            print(Path(__file__).with_name("RuntimeExecution.lean").read_text(), file=lean)
             for address in (0x410000, 0x3f0000):
                 fixture(path.parent, archive, address, lean)
         subprocess.run(["lake", "env", "lean", path], check=True)
-    print("Validated 16 linked runtime leaves and rejected 20 damaged candidates.")
+    print("Validated 16 linked runtime leaves, rejected 20 damaged candidates, and passed 28 execution checks.")
 
 
 if __name__ == "__main__":

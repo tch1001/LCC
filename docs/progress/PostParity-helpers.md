@@ -235,3 +235,30 @@ passed including six new complete-prologue runs across two images. A
 parser error in the generated test was fixed by moving its dummy symbol
 interner to a private instance. No failures remain. Next connect the
 prologue output directly to the va_start and checked-fetch theorems.
+
+## 2026-12-14 — from the incoming stack to the checked first argument
+
+`Vararg.frame_first_fetch` combines both emitted fragments and both
+checked runtime images on one stack. It derives R10 and the save base,
+the va_start displacements, the local cursor's writable fields and the
+preservation of incoming spilled arguments. It proves the returned scalar
+equals the incoming argument and the updated cursor has advanced, with
+no changes outside the frame and its nested return slot.
+
+The assumptions include a variadic fixed signature, the incoming scalar
+in the assigned register or stack position, the full AL count, an aligned
+writable stack, link and cursor placements, a PC and direct displacement
+bounds. The result is a local composition. It explicitly sets RDX to
+the cursor at the va_start site and passes that pointer to the retrieval
+body. No arbitrary function body, intervening retrieval CALL, linking
+or global external semantics is inferred from these assignments.
+
+All 15 runtime modules and `LCC` built explicitly (1,904 jobs).
+`tests/RuntimeConversions.lean`, `tests/RuntimeVararg.lean` and
+`tests/RuntimeExecution.lean` passed with 30 axiom checks using subsets
+of `propext`, `Classical.choice`, `Quot.sound`. The linked test accepted
+16 candidates, rejected 20 damaged ones, and passed 28 execution checks.
+These include all four retrieval kinds using both the last register and
+the third spill slot, with real expansion at both placements. No
+failures remain. Next generalize retrieval to mixed sequences and connect
+caller and loader interfaces after the relevant stages are integrated.
