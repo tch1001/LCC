@@ -185,4 +185,12 @@ private def stuckProgram : Cminor.program :=
 #print axioms TargetCall.execute_entry
 #print axioms SplitLong.compileFunction_target
 
+private def mainSource := "int main(void) { return (int)((0xffffffffUL + 1UL) >> 16) - 7; }"
+#guard (CheckedMain.compile .rv32 "main.i" mainSource).map (·.result) == some (-7)
+#guard (CheckedMain.compile .rv64 "main.i" mainSource).map (·.result) == some 65529
+#guard (CheckedMain.compile .rv32 "main.i" "int main(void) {return 4/0;}").isNone
+#guard (CheckedMain.compile .rv64 "main.i" "int other(void) {return 1;}").isNone
+#guard (CheckedMain.compile .rv32 "main.i" "int main(int x) {return x;}").isNone
+#print axioms CheckedMain.compile_correct
+
 end LCC.RISCV

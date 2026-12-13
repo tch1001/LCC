@@ -4233,3 +4233,11 @@ behavior in generated pre-expansion Asm, without any source safety premise
 beyond the two successful computations. TargetBackend, both CLI checks and
 root passed. Next prove completeness for closed finite event executions.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity RISC-V · Checked standalone main
+
+The experimental --checked-main path proves termination of the generated
+target-specific Cminor program and the same result in a0. This excludes
+the C adapter and final object semantics. Builds and checks passed,
+including 28,964 Clang comparisons and eight rejections. Next address
+large RV64 constant emission. [Instructions and receipt](docs/progress/PostParity-riscv.md).
