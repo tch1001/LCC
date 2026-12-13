@@ -2620,3 +2620,10 @@ Target.SimplLocals executes Clight through the selected lowerings. Its
 guarded compiler agrees with Compiler.transf_clight_program. The root
 build and TargetSimplLocals passed. Next specialize SimplExpr.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Constant conditions
+
+Target.Conversions and SimplExprOps select cast semantics, constant
+branches, volatile accesses and field locations. The root build and
+TargetSimplExprOps passed. Next integrate recursive Csyntax lowering.
+See [receipt](docs/progress/PostParity-targets.md).

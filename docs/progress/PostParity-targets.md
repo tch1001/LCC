@@ -500,3 +500,19 @@ both enabled and disabled. It also checks AAPCS64 normalization, debug
 pointer types and the conflicting parameter and temporary rejection.
 Next adapt Csyntax expression simplification including volatile pointer
 chunks and target-dependent constant-condition casts.
+
+## 2026-12-14 · Cast semantics and constant conditions
+
+Target.Conversions implements casts and truth tests on width-indexed
+values with the selected NaN conversion policy. Pointer truth and casts
+to Boolean are characterized by weak pointer validity. SimplExprOps
+uses these operations to fold constant conditions. long_pointer_branch
+proves the branch decision for an arbitrary 64-bit integer after casting
+to a pointer. The same module selects volatile chunks and bitfield
+locations and proves exact agreement on the deployed target.
+
+Explicit builds of LCC.Target.Conversions, SimplExprOps and LCC (1,924 jobs)
+passed. tests/TargetSimplExprOps.lean checks ten proofs with only standard
+axioms and the divergent branch on 0x100000000, one-past versus invalid
+pointers, volatile loads and stores and bitfield exclusions on all targets.
+Next connect these operations to all SimplExpr constructors.
