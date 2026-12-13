@@ -199,3 +199,57 @@ ordinary nonvolatile locals, with nested writes still excluded. All
 eleven explicit C2C modules and LCC built (1900 jobs), all five tests
 passed with 32 frontend guards and 26 probes reporting only the standard
 axioms. Next examine preloaded builtin declarations in the direct proof.
+
+## 2026-12-14 — Direct conversion of the builtin prototypes
+
+`C2CPrototype` characterizes preloaded typedefs and external function
+prototypes over void, integer, float, double and pointer types. Induction
+on the converter's existing type and parameter workers proves these
+function signatures translate successfully with no diagnostic or state
+effect. Each external declaration interns its name and emits a function.
+A kernel reduction in tests/C2CPrototype.lean proves all declarations
+from the driver's `initialEnvironment` meet the syntactic condition.
+All twelve explicit modules and LCC built (1901 jobs), six tests passed
+with 29 standard axiom probes. Next thread these proofs through global
+cleanup and declaration accumulation with the debug events replayed.
+The direct program theorem still requires an empty preload at this point.
+
+## 2026-12-14 — The driver's builtin environment and debug events
+
+`C2CCleanup.cleanup_prototypes` proves both passes of the production
+cleanup preserve the final defining main and only retain supported
+declarations ahead of it. It does not assume unique identifiers.
+`C2CGlobals` proves the composite pass, external declarations, and
+conversion of main. The finish proof in `C2CDirectProgram` now accepts
+arbitrary flags with entry name main, zero-error diagnostics and a prefix
+of functions. `C2CDriver.convertDriver_correct` proves actual success and
+exact Csem behavior for a singleton closed main with the driver's builtin
+environment, arbitrary debug events, arbitrary initial diagnostics and
+all converter states with entry name main. The kernel check of the real
+builtin list now lives in `driver_prototypes`. The validator is complete
+on this grammar, and `validate_driver` discharges its premise on a trace.
+
+Explicit builds and LCC passed (1904 jobs). All seven test files passed
+after correcting the arbitrary-literal test to unfold the source equations.
+39 probes reported standard axioms only. The statement grammar excludes
+locals, loops, switches and calls. The syntactic singleton also excludes
+the separate __builtin_debug declaration inserted by Unblock. Next extend
+the source shape to support an extern prefix and check actual transforms.
+
+## 2026-12-14 — Source grammar for actual transformed programs
+
+`Direct.closedProgram` checks only typed-C syntax and supports external
+prototypes ahead of main. The proof moves each declaration into the
+preloaded environment without changing the actual monadic converter
+action. This covers the __builtin_debug prototype from Unblock.
+`convertClosed_correct` proves that this syntax and a successful signed
+integer source evaluation imply the real converter succeeds, resets
+diagnostics and gives precisely the silent Csem termination behavior.
+`validate_closed` discharges the C2C validation obligation on a trace.
+Neither theorem assumes any target evaluation or validator success.
+Tests use FrontendHook.run and check the transformed two-declaration
+programs. They cover defined and undefined returns and distinguish
+disjoint support for locals and loops. All 16 C2C modules and LCC built
+(1905 jobs), all eight test files passed with 44 guards and 44 standard
+axiom probes. Next bridge stamped source variables to interned local reads
+in the direct reasoning. Current local programs still require validation.

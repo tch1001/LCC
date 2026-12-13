@@ -22,7 +22,7 @@ private def closeProgram (gl : List (Ident × C2C.globdef)) : C2C.C2CM Csyntax.p
          prog_types := [], prog_comp_env := PTree.empty composite,
          prog_comp_env_eq := rfl }
 
-private def finish (gl : List (Ident × C2C.globdef)) : C2C.C2CM Csyntax.program := do
+def finish (gl : List (Ident × C2C.globdef)) : C2C.C2CM Csyntax.program := do
   let gl2 ← C2C.globals_for_strings gl
   let gl3 ← C2C.add_helper_functions gl2
   closeProgram gl3
@@ -36,7 +36,7 @@ private theorem cleanup (stamp : Nat) (loc : C.location) (s : C.stmt) :
 /- The continuation of cleanup in convertProgramCore, exposed by the
     definitional equality below for rewriting through the private worker. -/
 open C2C in
-private def afterCleanup (hook : PragmaHook) (p : C.program) : C2CM Csyntax.program := do
+def afterCleanup (hook : PragmaHook) (p : C.program) : C2CM Csyntax.program := do
   let env := translEnv Env.empty p
   let typs ← convertCompositedefs env [] p
   match build_composite_env typs with
@@ -91,8 +91,9 @@ private theorem foldM_empty {α β δ : Type} (n : Nat) (f : δ → α → β �
   induction k <;> simp_all [List.replicate_succ]
 
 private theorem strings_empty (gl : List (Ident × C2C.globdef)) (st : C2C.State)
+    (d : Diagnostics.DiagState)
     (hs : st.stringTable = {}) (hw : st.wstringTable = {}) :
-    ∃ st', C2C.globals_for_strings gl st {} = .ok ((gl, st'), {}) ∧
+    ∃ st', C2C.globals_for_strings gl st d = .ok ((gl, st'), d) ∧
       st'.atoms = st.atoms ∧ st'.flags = st.flags := by
   unfold C2C.globals_for_strings
   simp only [StateT.bind, bind, StateT.get, get, getThe, MonadStateOf.get, StateT.pure, pure,
@@ -100,7 +101,7 @@ private theorem strings_empty (gl : List (Ident × C2C.globdef)) (st : C2C.State
     fold_empty, foldM_empty, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
   simp
 
-private theorem intern_lookup (t : Atoms.Table) (s : String) :
+theorem intern_lookup (t : Atoms.Table) (s : String) :
     Atoms.lookup (Atoms.intern_string t s).2 s = some (Atoms.intern_string t s).1 := by
   unfold Atoms.intern_string Atoms.lookup
   split <;> simp_all
@@ -119,15 +120,15 @@ private theorem intern_preserve {t : Atoms.Table} {id : Ident} {s : String}
 private abbrev Helper := String × Ctypes.type × List Ctypes.type
 
 private theorem helper_decl (name : String) (ty : Ctypes.type) (args : List Ctypes.type)
-    (st : C2C.State) :
-    ∃ id fd, C2C.helper_function_declaration (name, ty, args) st {} =
-      .ok (((id, .Gfun fd), { st with atoms := (Atoms.intern_string st.atoms name).2 }), {}) := by
+    (st : C2C.State) (d : Diagnostics.DiagState) :
+    ∃ id fd, C2C.helper_function_declaration (name, ty, args) st d =
+      .ok (((id, .Gfun fd), { st with atoms := (Atoms.intern_string st.atoms name).2 }), d) := by
   exact ⟨_, _, rfl⟩
 
 private theorem helpers (xs : List Helper) (st : C2C.State) (id : Ident)
-    (hmain : Atoms.lookup st.atoms "main" = some id) :
-    ∃ defs st', (xs.mapM C2C.helper_function_declaration : C2C.C2CM _) st {} =
-        .ok ((defs, st'), {}) ∧
+    (d : Diagnostics.DiagState) (hmain : Atoms.lookup st.atoms "main" = some id) :
+    ∃ defs st', (xs.mapM C2C.helper_function_declaration : C2C.C2CM _) st d =
+        .ok ((defs, st'), d) ∧
       FunctionsOnly defs ∧ Atoms.lookup st'.atoms "main" = some id ∧ st'.flags = st.flags := by
   induction xs generalizing st with
   | nil =>
@@ -135,7 +136,7 @@ private theorem helpers (xs : List Helper) (st : C2C.State) (id : Ident)
     simp [FunctionsOnly]
   | cons item xs ih =>
     obtain ⟨name, ty, args⟩ := item
-    obtain ⟨a, f, hd⟩ := helper_decl name ty args st
+    obtain ⟨a, f, hd⟩ := helper_decl name ty args st d
     obtain ⟨defs, st', htail, hf, hl, hflags⟩ :=
       ih { st with atoms := (Atoms.intern_string st.atoms name).2 } (intern_preserve hmain name)
     refine ⟨(a, .Gfun f) :: defs, st', ?_, ?_, hl, hflags⟩
@@ -147,54 +148,61 @@ private theorem helpers (xs : List Helper) (st : C2C.State) (id : Ident)
       exact hf x v hx
 
 private theorem add_helpers (gl : List (Ident × C2C.globdef)) (st : C2C.State) (id : Ident)
-    (hmain : Atoms.lookup st.atoms "main" = some id) :
-    ∃ defs st', C2C.add_helper_functions gl st {} = .ok ((defs ++ gl, st'), {}) ∧
+    (d : Diagnostics.DiagState) (hmain : Atoms.lookup st.atoms "main" = some id) :
+    ∃ defs st', C2C.add_helper_functions gl st d = .ok ((defs ++ gl, st'), d) ∧
       FunctionsOnly defs ∧ Atoms.lookup st'.atoms "main" = some id ∧ st'.flags = st.flags := by
-  obtain ⟨defs, st', h, hf, hl, hflags⟩ := helpers C2C.helper_functions st id hmain
+  obtain ⟨defs, st', h, hf, hl, hflags⟩ := helpers C2C.helper_functions st id d hmain
   refine ⟨defs, st', ?_, hf, hl, hflags⟩
   simp only [C2C.add_helper_functions, bind, StateT.bind, Except.bind, h]
   rfl
 
-private theorem bind_ok {α β : Type} {x : C2C.C2CM α} {st st' : C2C.State}
+theorem bind_ok {α β : Type} {x : C2C.C2CM α} {st st' : C2C.State}
     {a : α} {d d' : Diagnostics.DiagState} (h : x st d = .ok ((a, st'), d'))
     (k : α → C2C.C2CM β) : (x >>= k) st d = k a st' d' := by
   simp only [bind, StateT.bind, Except.bind, h]
 
 private theorem close_eq (gl : List (Ident × C2C.globdef)) (st : C2C.State) (id : Ident)
-    (hfl : st.flags = {}) (hi : Atoms.intern_string st.atoms "main" = (id, st.atoms)) :
-    closeProgram gl st {} =
+    (d : Diagnostics.DiagState) (hd : d.num_errors = 0)
+    (hname : st.flags.main_function_name = "main") (hi : Atoms.intern_string st.atoms "main" = (id, st.atoms)) :
+    closeProgram gl st d =
       .ok (({ prog_defs := gl, prog_main := id, prog_public := C2C.public_globals st.decl_atom gl,
                prog_types := [], prog_comp_env := PTree.empty composite, prog_comp_env_eq := rfl },
-        { st with comp_env := PTree.empty composite }), {}) := by
-  have hname : st.flags.main_function_name = "main" := by rw [hfl]
-  have hg : st.flags.option_g = false := by rw [hfl]
-  simp only [closeProgram, bind, StateT.bind, Except.bind,
+        { st with comp_env := PTree.empty composite }), d) := by
+  cases d
+  dsimp only at hd
+  subst_vars
+  cases hg : st.flags.option_g <;> simp only [closeProgram, bind, StateT.bind, Except.bind,
     C2C.intern_string, C2C.getFlags, StateT.get, get, getThe, MonadStateOf.get,
     StateT.set, set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
     pure, StateT.pure, Except.pure, hname, hi, C2C.debug_set_struct_ofs, hg]
-  rfl
+  all_goals rfl
 
-private theorem assemble (id : Ident) (gd : C2C.globdef) (st : C2C.State)
-    (hmain : Atoms.lookup st.atoms "main" = some id) (hflags : st.flags = {})
+theorem assemble (id : Ident) (gd : C2C.globdef) (st : C2C.State)
+    (d : Diagnostics.DiagState) (hd : d.num_errors = 0)
+    (pre : List (Ident × C2C.globdef)) (hpre : FunctionsOnly pre)
+    (hmain : Atoms.lookup st.atoms "main" = some id)
+    (hflags : st.flags.main_function_name = "main")
     (hs : st.stringTable = {}) (hw : st.wstringTable = {}) :
-    ∃ defs p st', finish [(id, gd)] st {} = .ok ((p, st'), {}) ∧
+    ∃ defs p st', finish (pre ++ [(id, gd)]) st d = .ok ((p, st'), d) ∧
       FunctionsOnly defs ∧ p.prog_defs = defs ++ [(p.prog_main, gd)] := by
-  obtain ⟨st₁, hstr, ha, hf⟩ := strings_empty [(id, gd)] st hs hw
+  obtain ⟨st₁, hstr, ha, hf⟩ := strings_empty (pre ++ [(id, gd)]) st d hs hw
   obtain ⟨defs, st₂, hdefs, hfun, hlookup, hflags₂⟩ :=
-    add_helpers [(id, gd)] st₁ id (by rw [ha]; exact hmain)
-  have hfl : st₂.flags = {} := hflags₂.trans (hf.trans hflags)
+    add_helpers (pre ++ [(id, gd)]) st₁ id d (by rw [ha]; exact hmain)
+  have hfl : st₂.flags.main_function_name = "main" := by rw [hflags₂, hf]; exact hflags
   have hi : Atoms.intern_string st₂.atoms "main" = (id, st₂.atoms) := by
     unfold Atoms.lookup at hlookup
     simp [Atoms.intern_string, hlookup]
   let st' := { st₂ with comp_env := PTree.empty composite }
-  let gl := defs ++ [(id, gd)]
+  let gl := defs ++ (pre ++ [(id, gd)])
   let p : Csyntax.program :=
     { prog_defs := gl, prog_main := id, prog_public := C2C.public_globals st₂.decl_atom gl,
       prog_types := [], prog_comp_env := PTree.empty composite, prog_comp_env_eq := rfl }
-  refine ⟨defs, p, st', ?_, hfun, rfl⟩
-  unfold finish
-  rw [bind_ok hstr, bind_ok hdefs]
-  exact close_eq gl st₂ id hfl hi
+  refine ⟨defs ++ pre, p, st', ?_, ?_, by simp only [List.append_assoc]; rfl⟩
+  · unfold finish
+    rw [bind_ok hstr, bind_ok hdefs]
+    exact close_eq gl st₂ id d hd hfl hi
+  · intro x v
+    simp [hfun x v, hpre x v]
 
 /-- The public converter really installs the expected body as main, after
     a functions-only prefix of runtime declarations. No success assumption
@@ -205,7 +213,8 @@ theorem convertProgram_shape {s : C.stmt} {u : statement} {last : C.location}
       FunctionsOnly defs ∧ p.prog_defs = defs ++ [(p.prog_main, .Gfun (.Internal (entry u)))] := by
   obtain ⟨st, hc, ha, hf, hs, hw⟩ := h.convertMain stamp loc Env.empty (start loc) {}
   obtain ⟨defs, p, st', hp, hfun, hd⟩ := assemble (Atoms.intern_string (start loc).atoms "main").1
-    (.Gfun (.Internal (entry u))) st (by rw [ha]; exact intern_lookup _ _) hf hs hw
+    (.Gfun (.Internal (entry u))) st {} rfl [] (by simp [FunctionsOnly])
+      (by rw [ha]; exact intern_lookup _ _) (by rw [hf]; rfl) hs hw
   refine ⟨p, st', defs, ?_, hfun, hd⟩
   rw [prepare]
   simp only [bind, StateT.bind, Except.bind, run_decl, hc, pure, StateT.pure, Except.pure]
