@@ -100,6 +100,22 @@ theorem check_preprocessed_iff (filename text checked : String) :
       simp only [Except.ok.injEq, h, h', not_false_eq_true, and_true]
       exact eq_comm
 
+/-- The ordinary splice diagnostic has priority if both occur. -/
+theorem check_preprocessed_error_iff (filename text message : String) :
+    check_preprocessed filename text = .error message ↔
+      (List.IsInfix "\\\n".toList text.toList ∧
+        message = s!"{filename}: illegal backslash-newline sequence in preprocessed source") ∨
+      (¬List.IsInfix "\\\n".toList text.toList ∧ List.IsInfix "??/\n".toList text.toList ∧
+        message = s!"{filename}: illegal ??/-newline sequence in preprocessed source") := by
+  unfold check_preprocessed containsText
+  simp only [containsChars_spec]
+  split
+  · rename_i h
+    simp at h
+    simp [h, eq_comm]
+  · rename_i h
+    split <;> rename_i h' <;> simp at h h' <;> simp [h, h', eq_comm]
+
 /-! ## Lexer/pre-parser to verified-parser bridge -/
 
 /-- Source-oriented spelling of a verified-parser token.  Payload-bearing
@@ -118,7 +134,7 @@ private def preTokenSourceText : Option PreToken → String
   | some (.name id _) => id
   | some (.tok tok) => tokenSourceText tok
 
-private def preTokenDiagnosticText : Option PreToken → String
+def preTokenDiagnosticText : Option PreToken → String
   | none => "EOF"
   | some (.name id location) => s!"NAME({id})@{location.lineno}"
   | some (.tok (.EOF _)) => "EOF"
@@ -168,7 +184,7 @@ def spanBufferAt (spans : List Lexer.TokenSpan) (index : Nat) :
       let previous ← spans[previousIndex]?
       pure (.Two (errorSpan previous) (errorSpan invalid))
 
-private def preparserLineFailureReport (filename text : String)
+def preparserLineFailureReport (filename text : String)
     (error : Preparser.ParseError) : String :=
   let invalidText := preTokenSourceText error.invalid
   let tokenBuffer := match error.previous with
@@ -184,7 +200,7 @@ private def preparserLineFailureReport (filename text : String)
       explanation := error.message ++ "\nPre-parser token: " ++
         preTokenDiagnosticText error.invalid ++ "." }
 
-private def preparserFailureReport (filename text : String)
+def preparserFailureReport (filename text : String)
     (error : Preparser.ParseError) : String :=
   let fallback := preparserLineFailureReport filename text error
   match Lexer.runLocated {} filename text with
@@ -476,7 +492,7 @@ private def parserFailureReport (filename : String) (text : Option String)
       state := some (parser_state_number state)
       explanation := parserFailureExplanation state tok false }
 
-private def locatedParserFailureReport (filename text : String)
+def locatedParserFailureReport (filename text : String)
     (tokens : List token) (logFuel : Nat) (state : Parser.state) (tok : token) : String :=
   let fallback := parserFailureReport filename (some text) state tok
   match parserFailureIndex tokens logFuel with
@@ -557,6 +573,35 @@ def parse_string (filename text : String) : Except String (List definition) := d
   let tokens ← tokens_stream filename text
   parse_tokens_with_source filename text tokens (parser_log_fuel tokens)
 
+/-- A pre-parser failure prevents literal merging and LR parsing. A
+    successful located scan supplies an error buffer at the given index. -/
+theorem parse_string_preparser_report {filename text : String} {raw warnings error}
+    (hl : Lexer.runLocated {} filename text = .ok (raw, warnings))
+    (ht : Lexer.tokenize filename text = .ok (raw.map Lexer.LocatedPreToken.token))
+    (hf : Preparser.classifyDetailed (raw.map Lexer.LocatedPreToken.token) = .error error) :
+    parse_string filename text = .error
+      (match spanBufferAt (raw.map Lexer.LocatedPreToken.span) error.tokenIndex with
+        | none => preparserLineFailureReport filename text error
+        | some spans => ErrorReports.reportLocatedContext text
+            { spans
+              explanation := error.message ++ "\nPre-parser token: " ++
+                preTokenDiagnosticText error.invalid ++ "." }) := by
+  simp only [parse_string, tokens_stream, ht, bind, Except.bind, hf,
+    preparserFailureReport, hl]
+
+/-- Forward a failing LR state and lookahead to the diagnostic renderer. -/
+theorem parse_string_lr_failure {filename text : String} {tokens : List grammar.token}
+    {s : state} {t : token} (ht : tokens_stream filename text = .ok tokens)
+    (hf : translation_unit_file (parser_log_fuel tokens) (tokens ++ eofBuffer) =
+      .Fail_pr_full s t) :
+    parse_string filename text =
+      .error (locatedParserFailureReport filename text tokens (parser_log_fuel tokens) s t) := by
+  unfold parse_string
+  rw [ht]
+  change parseSourceTokensCore filename text tokens _ = _
+  unfold parseSourceTokensCore
+  rw [bufferOfList_eq, hf]
+
 /-- The source API uses the located report whenever both replay and
     span attachment produced their evidence. -/
 theorem parse_string_report {filename text : String} {tokens : List grammar.token}
@@ -571,11 +616,7 @@ theorem parse_string_report {filename text : String} {tokens : List grammar.toke
       { spans := context
         state := some (parser_state_number s)
         explanation := parserFailureExplanation s t true }) := by
-  unfold parse_string
-  rw [ht]
-  change parseSourceTokensCore filename text tokens _ = _
-  unfold parseSourceTokensCore
-  rw [bufferOfList_eq, hf]
+  rw [parse_string_lr_failure ht hf]
   simp only [locatedParserFailureReport, hi, ha, Option.bind_eq_bind, Option.bind, hc]
 
 /-! ## C-AST emulation pipeline -/

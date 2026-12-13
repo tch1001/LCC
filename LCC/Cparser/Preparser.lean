@@ -537,6 +537,7 @@ structure St (source : List PreToken) where
       error buffer.  It has no effect on identifier classification. -/
   previous : Option token := none
   resolved : Resolution source input out.toList ctx
+  lastConsumed : previous.map eraseClass = (out.toList.map eraseClass).getLast?
 
 theorem St.conserved {source : List PreToken} (s : St source) :
     s.out.toList.map eraseClass ++ s.input.map original = source.map original :=
@@ -560,8 +561,21 @@ def ParseError.render (error : ParseError) : String :=
 
 instance : ToString ParseError := ⟨ParseError.render⟩
 
-/-- The pre-parser monad: state + located error messages. -/
-abbrev M (source : List PreToken) := StateT (St source) (Except ParseError)
+/-- The reported position splits the original stream into consumed and
+    remaining parts. A lookup or later override may have changed the
+    class, so both sides compare identifiers by spelling and location. -/
+def AtCursor (source : List PreToken) (e : ParseError) : Prop :=
+  ∃ before after : List PreToken,
+    before ++ after = source.map original ∧ e.tokenIndex = before.length ∧
+    e.previous.map eraseClass = before.getLast? ∧
+    e.invalid.map original = after.head? ∧
+    e.loc = (e.invalid.map fun t => (preInfo t).2).getD default
+
+/-- The internal exception carries an erased witness. Public entry points
+    expose the same structured errors as before. -/
+abbrev Failure (source : List PreToken) := { e : ParseError // AtCursor source e }
+
+abbrev M (source : List PreToken) := StateT (St source) (Except (Failure source))
 
 variable {source : List PreToken}
 
@@ -571,17 +585,18 @@ def curLoc : M source loc := do
   | t :: _ => pure (preInfo t).2
   | [] => pure default
 
+def St.failure (state : St source) (msg : String) : Failure source :=
+  ⟨{ loc := (state.input.head?.map fun t => (preInfo t).2).getD default
+     previous := state.previous
+     invalid := state.input.head?
+     tokenIndex := state.out.size
+     message := msg },
+   state.out.toList.map eraseClass, state.input.map original, state.conserved,
+   by simp, state.lastConsumed, by simp, rfl⟩
+
 /-- Raise a located syntax error. -/
 def fail (msg : String) : M source α := do
-  let state ← get
-  let l ← curLoc
-  let error : ParseError :=
-    { loc := l
-      previous := state.previous
-      invalid := state.input.head?
-      tokenIndex := state.out.size
-      message := msg }
-  throw error
+  throw ((← get).failure msg)
 
 /-- Raw kind of the current token: `NAME` for an identifier that has not
     been classified yet.  Never classifies. -/
@@ -635,6 +650,7 @@ def next : M source Nat := do
       input := rest
       out := s.out.push t
       previous := some t
+      lastConsumed := by simp
       resolved := by
         rw [Array.toList_push]
         exact .emit (h ▸ s.resolved) } : St source)
@@ -656,6 +672,7 @@ def accept (k : TK) : M source Bool := do
 def setIdType (r : IdRef) (k : Override) : M source Unit :=
   modify fun s => { s with
     out := s.out.modify r.idx (retag k.kind)
+    lastConsumed := by rw [Array.toList_modify, eraseClass_modify]; exact s.lastConsumed
     resolved := by simpa only [Array.toList_modify] using s.resolved.override r.idx k }
 
 /-- `general_identifier: typedef_name | var_name`: consume an identifier
@@ -1822,14 +1839,13 @@ def finishOutput (out : Array token) : List token :=
     source-aware driver. -/
 def classifyDetailed (toks : List PreToken) : Except ParseError (List token) :=
   let initial : St toks :=
-    { input := toks, out := #[], ctx := initCtx, resolved := .initial }
+    { input := toks, out := #[], ctx := initCtx, resolved := .initial, lastConsumed := rfl }
   match StateT.run (translationUnitFile (toks.length * 1024 + 1024)) initial with
   | .ok ((), s) =>
     match s.input with
     | [] => .ok (finishOutput s.out)
-    | t :: _ => .error { loc := (preInfo t).2, previous := s.previous, invalid := some t,
-                         tokenIndex := s.out.size, message := "unconsumed pre-parser input" }
-  | .error error => .error error
+    | _ :: _ => .error (s.failure "unconsumed pre-parser input").val
+  | .error error => .error error.val
 
 /-- Run the pre-parser (OCaml `Lexer.tokens_stream` minus string-literal
     concatenation): classify every identifier of `toks` and return the

@@ -302,6 +302,7 @@ import LCC.Cparser.ParserBudget
 import LCC.Cparser.ParserSteps
 import LCC.Cparser.ParseReplay
 import LCC.Cparser.ParseSpans
+import LCC.Cparser.ParseFailure
 import LCC.Cparser.Cleanup
 import LCC.Cparser.CleanupProof
 import LCC.Cparser.CleanupTraversal

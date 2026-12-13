@@ -238,3 +238,49 @@ receipts, 36 used the standard three, 11 used `propext` and `Quot.sound`,
 and two used only `propext`. Both native smoke suites, 8/8 negative cases
 and 84/84 byte-identical assemblies with matching status/stdout passed.
 No build or test issues remain. Next, verify pre-parser failure cursors.
+
+## 2026-12-14 — Pre-parser cursors and exhaustive rejection cases
+
+The pre-parser now tracks the last consumed token up to identifier
+classification. Internally, its exception carries a proof that the
+cursor splits the original stream into consumed and remaining tokens.
+The structured public error type is unchanged. The proof fields are
+erased. `Preparser.classifyDetailed_failure` exposes this property
+for the actual recursive-descent implementation. The `AtCursor` lemmas
+give the current raw token and its location, the preceding token,
+the exact implicit-end condition and the cursor bound. Lookahead and
+deferred overrides may alter tags but preserve spelling and location.
+
+`ParseFailure.lean` applies those results to the actual failure reports.
+`Span.preparser_report` uses the raw token span at the cursor, before any
+string merging, given the explicit lexer scan and byte-width contracts.
+`Span.preparser_at_end` characterizes the line fallback when no token
+remains. `Parse.parse_string_error_iff` characterizes all failures of
+the automatic text driver as a lexer, pre-parser, literal-merging or LR
+failure. An LR failure has an actual state and failing token at the
+replayed index of the canonical word. The driver cannot introduce
+an LR timeout. This statement needs no lexer or grammar hypotheses.
+`parse_preprocessed_text_error_iff` adds the source check.
+`check_preprocessed_error_iff` proves the two rejection conditions and
+which message wins if both patterns occur.
+
+The verification set covers every changed module explicitly and imports
+all proof modules in `LCC.lean`. The combined `LCC lcc` build passed
+(2,234 jobs). `lake env lean tests/ParserBoundary.lean` passed 47 guards
+and 62 axiom checks. Of those, 45 used all three standard axioms,
+14 used only `propext` and `Quot.sound`, and three only `propext`.
+Cases cover previous/current tokens at byte and line boundaries, a
+memoized typedef name, explicit and implicit EOF, and splice priority.
+
+There are no unresolved build failures. Full C scope correctness and
+coverage by the pre-parser remain open. A useful next step is to
+represent C block and parameter scope entry and exit in the resolution
+relation and prove that parser productions restore the correct preceding
+frame. The sources of lexer failures, the meanings of the messages and
+host I/O remain separate obligations.
+
+The final native executable had SHA-256
+`533fbf57021b79f4f8c2307f9e2e0c81d5cb8bf527139867444f6f31c918a1dd`.
+It passed both smoke suites and rejected all eight negative cases with
+the same exit status as ccomp. All 84 comparisons produced byte-identical
+assembly and matching status and stdout.
