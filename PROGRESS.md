@@ -2488,3 +2488,10 @@ record coverage. Next prove determinism of derivations.
 `Translates.unique` and `run_fuel_independent` pass kernel audit, regressions
 and root build. Next prove sufficient-budget completeness. See the
 [lane notes](docs/progress/PostParity-preprocess.md).
+
+## 2026-12-14 • Post-parity preprocessing, completeness
+
+`Translates.complete` and `translates_iff` prove completeness of the
+restricted checked path with sufficient fuel. New proofs, regression tests
+and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
+record coverage. Next extend the result to validation of candidates.

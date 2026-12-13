@@ -129,3 +129,20 @@ budget. `lake build LCC.Cparser.Preprocess.Unique`, the main preprocessing
 regressions and `lake build LCC` (1904 jobs) passed with only standard
 axioms in the new exported results. No open failure. Next prove completeness
 for the restricted semantics at a sufficiently large budget.
+
+## 2026-12-14 • Completeness for restricted semantics
+
+`Translates.complete` proves every declarative translation executes at all
+sufficiently large budgets. `translates_iff` characterizes those translations
+exactly by existence of a successful budget. The lexical proof shows every
+accepted token consumes at least one character and the fixed input-length
+bound suffices. The expansion, conditional and include proofs establish
+finite thresholds by induction on their derivations. These results concern
+the documented subset, including the round-trip spelling requirement. They
+do not establish a universal budget or resource bound for all C sources.
+
+`lake build` on `LCC.Cparser.Preprocess.ScanComplete`, `MacroComplete` and
+`Complete`, plus `lake env lean tests/Preprocess.lean` and `lake build LCC`
+(1907 jobs), passed. Both new principal results use only the standard three
+axioms. No open failure. Next extend this completeness result to external
+candidate checking.

@@ -1,4 +1,4 @@
-import LCC.Cparser.Preprocess.Unique
+import LCC.Cparser.Preprocess.Complete
 
 open LCC.Cparser.Preprocess
 
@@ -7,6 +7,8 @@ open LCC.Cparser.Preprocess
 #print axioms run_sound
 #print axioms Translates.unique
 #print axioms run_fuel_independent
+#print axioms Translates.complete
+#print axioms translates_iff
 
 private def exampleEnv : Env :=
   { headers :=
