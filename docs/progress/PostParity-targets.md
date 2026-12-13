@@ -333,3 +333,20 @@ runtime division, platform dispatch and signature mismatch tests. Separate
 cases exercise the nine PowerPC names, selected operations and square-root
 NaN handling. Next connect these functions to Cminor EF_builtin and
 EF_runtime. This module alone does not lower any operation to assembly.
+
+## 2026-12-14 · Standard Cminor calls
+
+LCC.Target.CminorBuiltins dispatches EF_builtin and EF_runtime by name and
+signature. Its semantics use the supplied external relation for unknown
+functions. An undefined known operation cannot fall through to this
+relation. executeStandard combines the local table, memory and event
+handlers and stops on an unsupported call. standardSemantics_built proves
+equality with existing Cminor semantics for arbitrary ExternalCalls.
+executeStandard_sound holds independently of the unknown-function semantics,
+and executeStandard_built gives a ProgramBehaves witness directly.
+
+Explicit builds of LCC.Target.CminorBuiltins and LCC (1,911 jobs) passed.
+tests/TargetCminorBuiltins.lean checks five proofs (only standard axioms),
+the whole-program trace through a runtime division, byte swap and annotation,
+and unsupported cases across 39 configurations. Next derive the corresponding
+pre-expansion Asm behavior for successful deployed-target compilations.

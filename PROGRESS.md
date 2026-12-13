@@ -2555,3 +2555,12 @@ PowerPC signatures and semantics and checks target-dependent standard
 operations. lookup_built and eval_built relate the deployed target to LCC.
 Root and TargetBuiltins passed. Next connect this table to Cminor external
 dispatch. See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Standard Cminor calls
+
+Target.CminorBuiltins connects EF_builtin and EF_runtime to the selected
+target's tables. standardSemantics_built proves exact agreement with
+LCC.Cminor.semantics and executeStandard_built yields the observable trace
+and termination behavior. Root and TargetCminorBuiltins passed. Next relate
+this execution to the deployed compiler's pre-expansion Asm.
+See [the target receipt](docs/progress/PostParity-targets.md).
