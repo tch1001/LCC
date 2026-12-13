@@ -4241,3 +4241,9 @@ target-specific Cminor program and the same result in a0. This excludes
 the C adapter and final object semantics. Builds and checks passed,
 including 28,964 Clang comparisons and eight rejections. Next address
 large RV64 constant emission. [Instructions and receipt](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · ARM32 complete operation simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records complete operation
+simulation and the extended finite termination results. Builds and tests
+passed. Next lift ARM byte accesses to memory extension.

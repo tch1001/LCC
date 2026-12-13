@@ -1,7 +1,7 @@
 /- Finite execution preservation for a syntactically specified sublanguage
    of ARM Mach. Both sides use the actual, unrestricted instruction semantics. -/
 import LCC.ARM.AccessProof
-import LCC.ARM.ConditionProof
+import LCC.ARM.OperationSimulation
 
 namespace LCC.ARM
 
@@ -21,43 +21,6 @@ variable {cfg : Config} {ge : Mach.genv} {te : Genv Asm.Fundef}
   {fb : Block} {c : Mach.Code} {m : Mem} {sp v : Val}
   {op : Operation} {args : List Mreg} {dst : Mreg} {ext : ExternalCall}
 
-theorem CoreOp.destroyed (ok : CoreOp op args) : destroyed_by_op cfg op = [] := by
-  cases ok <;> rfl
-
-theorem CoreOp.parent {p : Bool} (ok : CoreOp op args)
-    (h : it1_is_parent p (.Mop op args dst)) : p = true ∧ Mreg.R12 ≠ dst := by
-  cases ok <;> simp [it1_is_parent] at h
-  exact ⟨h.1, Ne.symm h.2⟩
-
-theorem exec_Mop (env : EnvMatch cfg ge te) (ext : ExternalCall)
-    (hm : Match cfg ge te (.State s fb sp (.Mop op args dst :: c) ms m) ⟨rs,m⟩)
-    (ok : CoreOp op args)
-    (ev : eval_operation cfg ge.symbols sp op (Mach.reglist ms args) (Mem.valid_pointer m) = some v) :
-    ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
-      (.State s fb sp c (Mach.Regmap.set dst v (Mach.undef_regs (destroyed_by_op cfg op) ms)) m)
-      ⟨out,m⟩ := by
-  cases hm with
-  | state stack find tr body pc ag parent =>
-    rw [transl_code] at body
-    obtain ⟨k,hk,gen⟩ := Res.bind_inversion body
-    rw [← env.symbols] at ev
-    obtain ⟨out, run, res, keep⟩ := ok.correct ag gen ev
-    obtain ⟨steps, pc'⟩ := run.steps pc ext
-    have other : ∀ r, r ≠ dst → out (preg_of r) = rs (preg_of r) :=
-      fun r h => keep _ (fun e => h (preg_of_injective e)) (preg_of_data r).2.2.1
-        (by cases r <;> rfl)
-    rw [ok.destroyed]
-    refine ⟨out, steps, .state stack find tr hk pc' ⟨?_, ?_⟩ ?_⟩
-    · exact (keep (IR SP) (Ne.symm (preg_of_data dst).2.1) (by decide) rfl).trans ag.stack
-    · intro r
-      by_cases hr : r = dst
-      · subst r; simpa only [Mach.Regmap.set, ↓reduceIte] using res
-      · rw [other r hr]
-        simpa only [Mach.Regmap.set, hr, ↓reduceIte, Mach.undef_regs] using ag.data r
-    · intro h
-      obtain ⟨hp, ne⟩ := ok.parent h
-      exact (other .R12 ne).trans (parent hp)
-
 theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mlabel l :: c) ms m) ⟨rs,m⟩) :
     ∃ out, Silent cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
@@ -76,7 +39,7 @@ theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
     exact ag.data r
 
 def CoreInstr (allowStores : Bool) : Mach.Instruction → Prop
-  | .Mop op args _ => CoreOp op args
+  | .Mop .. => True
   | .Mlabel _ | .Mcall .. | .Mtailcall .. | .Mreturn
   | .Mload .. | .Mgetstack .. | .Mgetparam .. | .Mgoto _ | .Mcond .. | .Mjumptable .. => True
   | .Mstore .. | .Msetstack .. => allowStores
@@ -168,7 +131,7 @@ theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     exact ⟨rfl, _, steps, mt⟩
   case exec_Mop ev hrs =>
     subst_vars
-    obtain ⟨out, steps, mt⟩ := exec_Mop env ext hm (ok.head wf) ev
+    obtain ⟨out, steps, mt⟩ := exec_Mop env ext hm ev
     exact ⟨rfl, _, steps, mt⟩
   case exec_Mcond_true ev find lookup hrs =>
     subst_vars

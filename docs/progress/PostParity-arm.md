@@ -226,3 +226,22 @@ placed on the condition, address or operands. The four modules and root
 overflow, immediate selection, comparison with a one-past pointer and an
 unordered floating-point comparison. All guards and axiom checks passed.
 Next extend the operation cases beyond the current 48 forms.
+
+## 2026-12-14 · Complete operation simulation
+
+`ArithmeticProof`, `ConversionProof`, `SelectProof` and
+`OperationSimulation` remove the operation restriction from both termination
+theorems. `transl_op_correct` applies to every successful translation and
+source evaluation. The remaining cases include signed 8- and 16-bit casts,
+truncating shifts, hardware and software division, integer/float conversions,
+comparison results and conditional moves. The proofs account for clobbered
+registers and selections in which the comparison yields no Boolean.
+Malformed operand lists and residual long operations are ruled out by the
+actual translation result.
+
+All six affected modules built explicitly. Root passed (1,931 jobs), as did
+92 guards and the axiom checks. `memory_termination_preserved` now covers
+all internal programs without builtins whose explicit stores consume
+defined values. Next remove the latter condition by lifting simulation to
+memory extension. The main open areas remain external calls and builtins,
+infinite execution, the earlier compilation path and post-expansion output.
