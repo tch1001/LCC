@@ -2442,3 +2442,11 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 · Post-parity targets · Machine parameters
+
+Added LCC.Target.Spec and checked TargetSpec regressions for the 39 distinct
+CompCert target configurations. Pointer offsets now have a parameterized
+alternative. The deployed compiler still accepts x86-64 Linux only. Next
+connect name and configuration selection to the driver. See
+[the target receipt](docs/progress/PostParity-targets.md).
