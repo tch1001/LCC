@@ -68,7 +68,7 @@ theorem core (x y : Int32) : CoreProgram (Genv.globalenv (prog x y)) := by
   · subst b
     simp at find
     subst fd
-    change ∀ i ∈ (fn x y).fn_code, CoreInstr i
+    change ∀ i ∈ (fn x y).fn_code, CoreInstr false i
     intro i hi
     simp [fn] at hi
     rcases hi with rfl|rfl|rfl|rfl

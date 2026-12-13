@@ -174,3 +174,28 @@ source execution, target execution or compilation hypotheses remain in
 this example. Smoke tests cover modular overflow in both byte orders.
 Three explicit module builds, root (1,920 jobs) and the ARM guards and
 axiom checks passed. Next extend the core by proving memory accesses.
+
+## 2026-12-14 · Explicit memory operations
+
+`AddressProof` proves effective address agreement for every successfully
+translated load and store in all four addressing modes. `AccessProof`
+lifts these results to `Mload`, `Mstore`, `Mgetstack`, `Msetstack` and
+`Mgetparam`. It covers direct and large offsets, integer and floating-point
+memory accesses, both parent-frame cache paths and preservation of that
+cache on stack stores. Loads use the actual byte memory. The store lemmas
+require a defined source register, so equal memory continues to hold.
+
+`core_termination_preserved` now includes all three load forms.
+`memory_termination_preserved` extends that result to stores assuming
+`StoresDefined` for the initial Mach state. This invariant concerns
+reachable source store instructions only. It is needed because the target
+register may hold a more defined value when Mach is undefined, and the
+current match relation requires identical memories. Generalizing to memory
+extension remains open. `CoreProgram.of_defs` reduces static membership
+to checking the original list of program definitions.
+
+All four affected modules built explicitly and root passed (1,922 jobs).
+Tests included static membership of the global pointer load example and
+execution of translated shifted-index stores and cross-frame parameter
+loads in both modes. All guards and axiom checks passed. Next connect
+translated label lookup to the fetched semantics.

@@ -2490,3 +2490,10 @@ arithmetic into the step simulation and compose the cases.
 internal subset theorem and a family of closed compiler and termination
 proofs for arbitrary input words. The three new modules, ARM tests and
 root build passed. Next extend simulation to explicit memory instructions.
+
+## 2026-12-14 · ARM32 memory simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records effective address
+and fetched execution proofs for all load and store forms, with explicit
+stores conditional on a defined source value. Builds and tests passed.
+Next connect label lookup and branches.

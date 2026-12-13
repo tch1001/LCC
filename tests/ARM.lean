@@ -226,4 +226,34 @@ def indirectProgram (directTail : Bool) : Mach.Program :=
 #print axioms Affine.run_mach
 #print axioms Affine.run_asm
 
+def stackParamProgram : Mach.Program :=
+  let caller := {tiny with fn_stacksize := 16, fn_code :=
+    [.Mop (.Oaddrstack 0) [] .R1, .Mop (.Ointconst 2) [] .R2, .Mop (.Ointconst 21) [] .R3,
+     .Mstore .Mint32 (.Aindexed2shift (.Slsl (mk_shift_amount 2))) [.R1,.R2] .R3,
+     .Mcall signature_main (.inr (Pos.ofNat 2)), .Mreturn]}
+  let callee := {tiny with fn_code :=
+    [.Mgetparam 8 .Tint .R2, .Mop (.Ointconst 1) [] .R1,
+     .Mgetparam 8 .Tint .R3, .Mop .Oadd [.R2,.R3] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal caller)), (Pos.ofNat 2, .Gfun (.Internal callee))], [.xH], .xH⟩
+
+#guard execute v7m stackParamProgram = some 42
+#guard execute v6 stackParamProgram = some 42
+
+example : CoreProgram (Genv.globalenv byteProgram) := by
+  apply CoreProgram.of_defs
+  intro d hd
+  simp only [byteProgram, List.mem_cons, List.not_mem_nil, or_false] at hd
+  rcases hd with rfl|rfl|rfl <;> try exact True.intro
+  intro i hi
+  simp at hi
+  rcases hi with rfl|rfl|rfl|rfl <;> first | exact True.intro | exact CoreOp.symbol ..
+
+#print axioms memory_access_ready
+#print axioms exec_Mload
+#print axioms exec_Mstore
+#print axioms exec_Mgetparam
+#print axioms exec_Mgetstack
+#print axioms exec_Msetstack
+#print axioms memory_termination_preserved
+
 end LCC.ARM.Tests

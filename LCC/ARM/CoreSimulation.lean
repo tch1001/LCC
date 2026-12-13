@@ -1,6 +1,6 @@
 /- Finite execution preservation for a syntactically specified sublanguage
    of ARM Mach. Both sides use the actual, unrestricted instruction semantics. -/
-import LCC.ARM.OperationProof
+import LCC.ARM.AccessProof
 
 namespace LCC.ARM
 
@@ -74,20 +74,50 @@ theorem exec_Mlabel {l : Pos} (ext : ExternalCall)
     rw [nextinstr, set_other _ _ _ _ (preg_of_data r).1]
     exact ag.data r
 
-def CoreInstr : Mach.Instruction → Prop
+def CoreInstr (allowStores : Bool) : Mach.Instruction → Prop
   | .Mop op args _ => CoreOp op args
-  | .Mlabel _ | .Mcall .. | .Mtailcall .. | .Mreturn => True
+  | .Mlabel _ | .Mcall .. | .Mtailcall .. | .Mreturn
+  | .Mload .. | .Mgetstack .. | .Mgetparam .. => True
+  | .Mstore .. | .Msetstack .. => allowStores
   | _ => False
 
 /-- A static restriction on definitions, with no reference to execution,
     the translation result or the target environment. -/
-def CoreProgram (ge : Mach.genv) : Prop :=
+def CoreProgram (ge : Mach.genv) (allowStores : Bool := false) : Prop :=
   ∀ b fd, ge.find_funct_ptr b = some fd → match fd with
-  | .Internal f => ∀ i ∈ f.fn_code, CoreInstr i
+  | .Internal f => ∀ i ∈ f.fn_code, CoreInstr allowStores i
   | .External _ => False
 
-theorem CoreProgram.head {i : Mach.Instruction} (ok : CoreProgram ge)
-    (wf : Mach.WfState ge (.State s fb sp (i :: c) ms m)) : CoreInstr i := by
+variable {stores : Bool}
+
+theorem CoreProgram.of_defs {p : Mach.Program}
+    (static : ∀ d ∈ p.prog_defs, match d.2 with
+      | .Gvar _ => True
+      | .Gfun (.Internal f) => ∀ i ∈ f.fn_code, CoreInstr stores i
+      | .Gfun (.External _) => False) :
+    CoreProgram (Genv.globalenv p) stores := by
+  have aux (l : List MDef) (sub : l ⊆ p.prog_defs) (env : Mach.genv)
+      (ok : CoreProgram env stores) : CoreProgram (l.foldl Genv.add_global env) stores := by
+    induction l generalizing env with
+    | nil => exact ok
+    | cons d l ih =>
+      apply ih (fun _ h => sub (List.mem_cons_of_mem _ h))
+      intro b fd find
+      simp only [Genv.find_funct_ptr, Genv.add_global, PTree.gsspec] at find
+      by_cases eq : b = env.next
+      · rw [if_pos eq] at find
+        have head := static d (sub (List.mem_cons_self ..))
+        cases he : d.2 with
+        | Gvar => rw [he] at find; contradiction
+        | Gfun f => rw [he] at find head; cases find; cases fd <;> exact head
+      · rw [if_neg eq] at find
+        exact ok b fd find
+  apply aux _ (List.Subset.refl _)
+  intro b fd find
+  simp [Genv.find_funct_ptr, Genv.empty] at find
+
+theorem CoreProgram.head {i : Mach.Instruction} (ok : CoreProgram ge stores)
+    (wf : Mach.WfState ge (.State s fb sp (i :: c) ms m)) : CoreInstr stores i := by
   cases wf with
   | wf_normal_state _ _ _ _ _ _ f _ find tail =>
     exact ok _ _ find i (tail.subset (List.mem_cons_self ..))
@@ -98,8 +128,16 @@ def state_mem : Mach.State → Mem
 theorem Match.mem {st t} (h : Match cfg ge te st t) : t.m = state_mem st := by
   cases h <;> rfl
 
-theorem core_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
-    (env : EnvMatch cfg ge te) (ok : CoreProgram ge)
+/-- A condition on the current source register file alone. It is automatic
+    when the program excludes explicit store instructions. -/
+def DefinedStore : Mach.State → Prop
+  | .State _ _ _ (.Mstore _ _ _ src :: _) ms _
+  | .State _ _ _ (.Msetstack src _ _ :: _) ms _ => ms src ≠ Vundef
+  | _ => True
+
+theorem memory_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
+    (env : EnvMatch cfg ge te) (ok : CoreProgram ge stores)
+    (safe : stores → DefinedStore st)
     (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
     (wf : Mach.WfState ge st) (hm : Match cfg ge te st t) :
     tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ Match cfg ge te st' t' := by
@@ -131,19 +169,60 @@ theorem core_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     subst_vars
     obtain ⟨out, steps, mt⟩ := exec_Mop env ext hm (ok.head wf) ev
     exact ⟨rfl, _, steps, mt⟩
+  case exec_Mgetstack ld =>
+    obtain ⟨out, steps, mt⟩ := exec_Mgetstack ext hm ld
+    exact ⟨rfl, _, steps, mt⟩
+  case exec_Mgetparam find link ld hrs =>
+    subst_vars
+    obtain ⟨out, steps, mt⟩ := exec_Mgetparam ext hm find link ld
+    exact ⟨rfl, _, steps, mt⟩
+  case exec_Mload ev ld hrs =>
+    subst_vars
+    obtain ⟨out, steps, mt⟩ := exec_Mload ext hm ev ld
+    exact ⟨rfl, _, steps, mt⟩
+  case exec_Mstore ev save hrs =>
+    subst_vars
+    obtain ⟨out, steps, mt⟩ := exec_Mstore ext hm ev (safe (ok.head wf)) save
+    exact ⟨rfl, _, steps, mt⟩
+  case exec_Msetstack save hrs =>
+    subst_vars
+    obtain ⟨out, steps, mt⟩ := exec_Msetstack ext hm (safe (ok.head wf)) save
+    exact ⟨rfl, _, steps, mt⟩
   all_goals exact False.elim (ok.head wf)
 
-theorem core_steps {st st' : Mach.State} {t : Asm.State} {tr : Trace}
+theorem core_step {st st' : Mach.State} {t : Asm.State} {tr : Trace}
     (env : EnvMatch cfg ge te) (ok : CoreProgram ge)
+    (h : Mach.Step cfg ext (return_address_offset cfg) ge st tr st')
+    (wf : Mach.WfState ge st) (hm : Match cfg ge te st t) :
+    tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ Match cfg ge te st' t' :=
+  memory_step env ok (by simp) h wf hm
+
+/-- Each reachable explicit store in the source program consumes a
+    defined value. This condition mentions no target state or execution. -/
+def StoresDefined (cfg : Config) (ext : ExternalCall) (ge : Mach.genv) (st : Mach.State) :=
+  ∀ tr s, Mach.Steps cfg ext (return_address_offset cfg) ge st tr s → DefinedStore s
+
+theorem memory_steps {st st' : Mach.State} {t : Asm.State} {tr : Trace}
+    (env : EnvMatch cfg ge te) (ok : CoreProgram ge stores)
+    (safe : stores → StoresDefined cfg ext ge st)
     (h : Mach.Steps cfg ext (return_address_offset cfg) ge st tr st')
     (wf : Mach.WfState ge st) (hm : Match cfg ge te st t) :
     tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ Match cfg ge te st' t' := by
   induction h generalizing t with
   | refl => exact ⟨rfl, _, .refl _, hm⟩
   | cons step _ ih =>
-    obtain ⟨rfl, mid, run, mm⟩ := core_step env ok step wf hm
-    obtain ⟨rfl, endstate, rest, mt⟩ := ih (Mach.wf_step _ _ _ _ step wf) mm
+    obtain ⟨rfl, mid, run, mm⟩ := memory_step env ok
+      (fun e => safe e _ _ (.refl _)) step wf hm
+    obtain ⟨rfl, endstate, rest, mt⟩ := ih
+      (fun e _ _ run => safe e _ _ (.cons step run)) (Mach.wf_step _ _ _ _ step wf) mm
     exact ⟨rfl, endstate, run.trans rest, mt⟩
+
+theorem core_steps {st st' : Mach.State} {t : Asm.State} {tr : Trace}
+    (env : EnvMatch cfg ge te) (ok : CoreProgram ge)
+    (h : Mach.Steps cfg ext (return_address_offset cfg) ge st tr st')
+    (wf : Mach.WfState ge st) (hm : Match cfg ge te st t) :
+    tr = [] ∧ ∃ t', Asm.Silent cfg te ext t t' ∧ Match cfg ge te st' t' :=
+  memory_steps env ok (by simp) h wf hm
 
 /-- Every terminating Mach execution of a successfully translated core
     program has a corresponding assembly execution with identical exit code. -/
@@ -158,6 +237,20 @@ theorem core_termination_preserved {p : Mach.Program} {tp : Asm.Program}
   obtain ⟨t, ht, hm⟩ := match_initial_states compiled init
   obtain ⟨silent, t', steps, mt⟩ := core_steps (globalenv_preserved compiled) ok run
     (Mach.wf_initial _ _ init) hm
+  exact ⟨silent, t, t', ht, steps, match_final_states mt final⟩
+
+/-- An extension allowing explicit stores under the source-only invariant. -/
+theorem memory_termination_preserved {p : Mach.Program} {tp : Asm.Program}
+    {st st' : Mach.State} {tr : Trace} {n : Int32}
+    (compiled : transf_program cfg p = .ok tp) (ok : CoreProgram (Genv.globalenv p) true)
+    (init : Mach.InitialState cfg p st) (safe : StoresDefined cfg ext (Genv.globalenv p) st)
+    (run : Mach.Steps cfg ext (return_address_offset cfg) (Genv.globalenv p) st tr st')
+    (final : Mach.FinalState cfg st' n) :
+    tr = [] ∧ ∃ t t', Asm.initial_state cfg tp = some t ∧
+      Asm.Silent cfg (Genv.globalenv tp) ext t t' ∧ Asm.final_state t' = some n := by
+  obtain ⟨t, ht, hm⟩ := match_initial_states compiled init
+  obtain ⟨silent, t', steps, mt⟩ := memory_steps (globalenv_preserved compiled) ok (fun _ => safe)
+    run (Mach.wf_initial _ _ init) hm
   exact ⟨silent, t, t', ht, steps, match_final_states mt final⟩
 
 end Asmgen
