@@ -27,7 +27,8 @@ together with `separate_transf_c_program_correct`,
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
 The [x86-64 printer proofs](docs/progress/PostParity-printer.md) cover register
-and condition spellings and mixed label allocation. The executable compiler's
+and condition spellings, mixed label allocation and the partition of function
+bodies into AT&T instruction groups. The executable compiler's
 verified boundary remains pre-expansion Asm.
 
 ## Status (2026-12-05)
