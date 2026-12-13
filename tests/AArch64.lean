@@ -1,4 +1,5 @@
 /- Run with lake env lean tests/AArch64.lean -/
+import LCC.AArch64.AsmLeaf
 import LCC.AArch64.AsmFrames
 import LCC.AArch64.AsmStraight
 import LCC.AArch64.AsmStep
@@ -248,5 +249,26 @@ private theorem muladd_computes (x y z : Int32) (ms : Mach.regset) :
 #print axioms direct_return_steps
 #print axioms Computes.mach_steps
 #print axioms Computes.asm_steps
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen
+
+private def arithmeticProgram (x y z : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (muladd x y z) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x y z : Int32) {tp : Asm.Program}
+    {m : Mem} (hm : LCC.Genv.init_mem (arithmeticProgram x y z) = some m)
+    (h : transf_program symbols (arithmeticProgram x y z) = .ok tp) :
+    ProgramBehaves (Mach.semantics abi ret (arithmeticProgram x y z))
+      (.Terminates E0 (I32.add (I32.mul x y) z)) ∧
+    ProgramBehaves (Asm.semantics abi rel tp) (.Terminates E0 (I32.add (I32.mul x y) z)) :=
+  int_main_correct abi ret rel (fb := .xH) (sz := 16) h hm rfl rfl (by decide)
+    (muladd_computes x y z _)
+
+#print axioms main_frame_exists
+#print axioms int_main_correct
 
 end LCC.AArch64

@@ -164,3 +164,24 @@ multiply/add computation with register reuse and overflow execution. All
 new printed theorems use only a subset of propext, Classical.choice and
 Quot.sound. Next compose complete behavior for this fragment. General
 Mach simulation, earlier passes, expansion and printing remain open.
+
+## 2026-12-14 — Terminating main behavior
+
+AsmLeaf proves main_frame_exists from a size of at least 16 bytes, with
+the frame link at zero and return address at eight. int_main_correct
+takes successful program generation, successful source initialization,
+source main symbol and internal function lookup, and Computes for the
+body. It proves that both Mach and generated assembly admit the same
+terminating behavior and empty trace, with no target execution premise.
+The theorem is parametric in ABI, relocation, return-address relation
+and ExternalCalls. Uncalled functions and globals may be present.
+The result is existential behavior for this fragment. It does not
+assert a general forward or backward simulation.
+
+Explicit AsmLeaf, LCC.AArch64 and LCC builds passed (1919 jobs).
+tests/AArch64.lean passed including an instantiation on a symbolic
+multiply/add main for arbitrary 32-bit inputs. Printed axioms for
+main_frame_exists and int_main_correct are propext, Classical.choice
+and Quot.sound. Next prove the forward simulation for a syntactically
+identified subset without the Computes hypothesis. General simulation,
+other passes, expansion, printing and driver support remain open.
