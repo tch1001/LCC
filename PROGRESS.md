@@ -2611,3 +2611,13 @@ errors. Built Checks, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
 ElabDriverProof, ElabDirect and root. Thirteen regression files and 87
 axiom checks passed. Next, investigate direct local declaration handling.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Automatic declarations
+
+Proved direct signed-int local declaration elaboration, including scalar
+initializers, self-reference, shadowing and repeated binding insertion.
+The direct file grammar remains unchanged. Built Elab, ElabLocalProof,
+ElabBodyProof, ElabDirect and root. Fourteen test files and 97 axiom
+checks passed, as did the default proof boundary source scan. Next,
+declaration groups and block bodies.
+[Lane note](docs/progress/PostParity-elab.md).

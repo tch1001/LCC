@@ -432,3 +432,30 @@ arbitrary-debug-mode example obtains the return value directly from a
 source file with no output premise. Next, investigate direct support
 for automatic declarations and writes. The validator already handles
 those forms.
+
+## 2026-12-14 • Direct automatic declaration elaboration
+
+`ElabLocalProof` covers actual `Elab.elab_definition` for a singleton
+`int x;` or `int x = e;` in block scope. It proves scalar initializer
+execution through the zipper and exception transformer, allocation and
+the two insertions of the local name, preservation of the lexical scope
+relation, and derivation of the existing declarative statement judgment.
+The first insertion is visible during elaboration of the initializer.
+Consequently self-reads bind to the new variable. A defined return value
+is a separate condition, as in the broader validator. A shadowing
+corollary proves the needed freshness checks from a bounded enclosing
+environment and a new scope.
+
+The proof concerns the local declaration entry point. The direct whole
+file grammar still has pure computations, blocks, conditionals, and
+returns only. Integrating declarations with the recursive block worker,
+debug insertions, and possible unused-variable diagnostics remains open.
+
+Elab, ElabLocalProof, ElabBodyProof, ElabDirect and root built. All
+fourteen test files passed, with 97 standard axiom checks. The new
+`tests/ElabLocalProof.lean` includes a symbolic self-reference theorem and
+five monadic tests in a shadowing environment. The repository's
+`tools/check-proof-boundary.sh --scan-only` passed for its default
+157-module driver closure. The separate lane proofs were checked via
+explicit builds and axiom queries. Next, handle ordered declaration
+groups and the block-body worker.
