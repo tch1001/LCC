@@ -2470,3 +2470,13 @@ Leaf, Machine, Run, Constant and root. All PIE/non-PIE tests passed, including
 a signed immediate and checks for matching corruption in both files.
 Execution is restricted to the constant-return frame. Next, derive general
 mapped call-site evidence. [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, direct calls
+
+Built Site, Machine, Run, Call, Caller, Constant and root. An arbitrary
+validated call now has file offsets, Rela and destination evidence and an
+E8 execution theorem. A two-function family executes through both returns.
+New PIE and non-PIE fixture passed in both the projected machine and the
+native process. No outstanding build error. The complete execution proof
+remains shape-restricted. Next, expose an opt-in command for real artifact
+checks. [Details](docs/progress/PostParity-binary.md).

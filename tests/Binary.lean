@@ -1,4 +1,5 @@
 import LCC.X86.Binary.Constant
+import LCC.X86.Binary.Caller
 
 open LCC LCC.Binary LCC.Binary.Elf
 
@@ -12,6 +13,11 @@ open LCC LCC.Binary LCC.Binary.Elf
 #print axioms Machine.validated_return
 #print axioms Machine.image_entry
 #print axioms compileConstant_sound
+#print axioms Valid.call
+#print axioms CallSite.relocated
+#print axioms CallSite.step
+#print axioms CallSite.roundtrip
+#print axioms validated_caller
 
 private def fail (msg : String) : IO α := throw (IO.userError msg)
 
@@ -76,6 +82,25 @@ private def testPair (source preprocessed object image : String) (positive : Boo
         Machine.fetch final.mem (sp-8) 8 == digits 8 (sp+8) &&
         Machine.fetch final.mem sp 8 == digits 8 ra do fail "byte-level result or stack"
     IO.println s!"byte execution returned {n.toNat}"
+  if source.contains "caller.c" then
+    let some t := lookup exe true true "forty_two" | fail "missing leaf"
+    let some (.Gfun (.Internal f)) := PTree.get p.prog_main (prog_defmap p) | fail "no main"
+    let some (.Pcall_s id sg) := (f.fn_code[(4 : Nat)]? : Option Asm.Instruction) | fail "no call"
+    let some (.Gfun (.Internal g)) := PTree.get id (prog_defmap p) | fail "no target"
+    unless decide (f.fn_code = callerCode id sg ∧ g.fn_code = constantMain 42) do
+      fail s!"unexpected caller program {repr f.fn_code}"
+    let bias := 0x8000000
+    let sp := 0x7fffffff0018
+    let ra := 0x102030405060
+    let m : Machine.Mem := fun addr =>
+      if bias+t.addr ≤ addr ∧ addr < bias+t.addr+t.size then
+        Machine.image exe t bias sp ra addr
+      else Machine.image exe b bias sp ra addr
+    let some final := Machine.run 13 ⟨bias+b.addr,sp,0xdeadbeef,m⟩ | fail "caller byte fetch"
+    unless final.rip == ra && final.rsp == sp+8 && final.rax == 43 &&
+        Machine.fetch final.mem (sp-16) 8 == digits 8 (bias+b.addr+18) &&
+        Machine.fetch final.mem (sp-24) 8 == digits 8 (sp-8) do fail "bad call or stack"
+    IO.println s!"relocated CALL and two returns yielded {final.rax}"
   reject (check (change obj (a.off obj)) exe) "bad object opcode"
   reject (check obj (change exe (b.off exe + b.size-1))) "bad linked return"
   reject (check (change obj ((sh obj a.table).off + 24*a.index + 16)) exe) "wrong symbol size"

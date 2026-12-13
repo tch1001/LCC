@@ -125,3 +125,40 @@ grammar. The C semantics, driver IO, startup, runtime and expansion
 equivalence are outside this result. Next, prove general call-site lookup
 from arbitrary source positions to mapped file bytes, then extend concrete
 execution to inter-function control flow.
+
+## 2026-12-14 — call sites, relocated execution and return
+
+`Site` projects individual checked instructions to actual file slices
+indexed by the Asm code preceding them. `Stream.cut` retains independent
+derivations for the prefix and suffix. `Valid.call` applies to any
+`Pcall_s` in an accepted function, including recursive calls. It yields a
+checked callee and call-site evidence. `CallSite.relocated` identifies
+the actual ELF Rela row and proves the signed disp32 equals S - 4 - P
+under every common load bias, for direct PLT32 resolution.
+
+`CallSite.step` decodes the linked E8 instruction in memory and proves
+the new PC, RSP and return-address write. `CallSite.roundtrip` executes the
+call and a constant-return callee, ending at the exact continuation. These
+results use the caller bytes at the load bias, address bounds, and, for the
+round trip, the callee bytes and stack/code separation. They do not require
+the caller itself to have any particular body.
+
+`validated_caller` combines two checked program definitions, the actual
+relocation, a 32-bit LEA and both returns into a 13-instruction projected
+execution. It is parametric in the callee's constant n and returns I32.add n 1.
+The shape is a standard eight-byte scratch frame around a direct call,
+LEA 1(%eax), frame restoration and RET. The projected semantics preserve
+all three writes in the final memory. `Machine.CallerEntry` requires the
+loaded bytes of both symbols, caller return slot, address bounds and a
+disjoint 24-byte scratch area. No semantics of unrelated ELF contents,
+system startup, libraries or machine faults are implied.
+
+Explicit builds of Site, Machine, Run, Call, Caller, Constant and the LCC root
+(1,902 jobs) passed. `tests/binary-check.sh` passed on seven programs × two
+link modes plus two rejected global-data cases. The additional
+`tests/binary/caller.c` matched the theorem's actual expanded shape. The
+independent interpreter and native link both returned 43. Changed relocation
+fields or target bytes were rejected. Axioms on Valid.call, CallSite.relocated,
+CallSite.step, CallSite.roundtrip and validated_caller are exactly
+[propext, Quot.sound]. Next, connect an opt-in command to the gate for user
+artifacts and retain explicit scope limits for unsupported programs.
