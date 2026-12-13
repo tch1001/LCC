@@ -2442,3 +2442,11 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — post-parity binary, ELF evidence
+
+Built `LCC.X86.Binary.Elf` and the root. Proved ELF64 function lookup, uniqueness,
+file-byte correspondence and RX segment witness characterization. LCC return42
+object and PIE/non-PIE regression tests passed, including malformed-file checks.
+No current build failure. Machine-code and relocation checks remain next.
+See [PostParity-binary](docs/progress/PostParity-binary.md).

@@ -26,6 +26,11 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
+proves symbol and file-byte checks for unstripped AMD64 ELF64 artifacts.
+It runs separately from the ordinary compiler and does not change the
+semantic preservation theorem.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`

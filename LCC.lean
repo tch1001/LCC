@@ -285,3 +285,4 @@ import LCC.Driver.CompilerProfile
 import LCC.Driver.InterpRuntime
 import LCC.Debug.Runtime
 import LCC.Export.Runtime
+import LCC.X86.Binary.Elf
