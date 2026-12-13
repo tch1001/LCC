@@ -2670,3 +2670,10 @@ C2CStmt and C2CProof build explicitly with the elab CSemantics dependency
 validated closed programs. Root build and 11 frontend guards pass. All four
 new probes report only standard axioms. Local assignment checks are next.
 See docs/progress/PostParity-c2c.md for the acceptance boundary.
+
+## 2026-12-14 • Post-parity preprocessing, directives and includes
+
+The new pure `LCC.Cparser.Preprocess.run` has a soundness theorem over source
+and output strings, initial definitions and header contents. All new tests
+and root build pass. See [lane notes](docs/progress/PostParity-preprocess.md)
+for restricted grammar and open work. Next add the actual frontend bridge.
