@@ -1,0 +1,160 @@
+/-
+  Cabs source semantics and declarative typing for function bodies.
+  This fragment has declarations in the outer block, mutable locals,
+  nested declaration-free blocks and conditionals. The expression
+  evaluator fixes the order of evaluation only for pure expressions.
+-/
+import LCC.Cparser.ElabBindings
+
+namespace LCC.Cparser.ElabProof
+
+inductive Outcome where
+  | normal (ρ : SourceStore)
+  | returned (v : Int32)
+
+def seq (o : Option Outcome) (k : SourceStore → Option Outcome) : Option Outcome :=
+  match o with
+  | none => none
+  | some (.normal ρ) => k ρ
+  | some (.returned v) => some (.returned v)
+
+def evalComputation (ρ : SourceStore) : expression → Option SourceStore
+  | .BINARY .ASSIGN (.VARIABLE x) rhs => do
+      return setName ρ x (some (← evalExpr ρ rhs))
+  | e => do
+      let _ ← evalExpr ρ e
+      return ρ
+
+def evalDecl (ρ : SourceStore) : definition → Option SourceStore
+  | .DECDEF ([.SpecType .Tint], [.Init_name (.Name x .JUSTBASE [] _) init]) _ => do
+      let v ← match init with
+        | .NO_INIT => some none
+        | .SINGLE_INIT e => some <$> evalExpr ρ e
+        | _ => none
+      return setName ρ x v
+  | _ => none
+
+mutual
+  def evalStmt (ρ : SourceStore) : statement → Option Outcome
+    | .NOP _ => some (.normal ρ)
+    | .COMPUTATION e _ => .normal <$> evalComputation ρ e
+    | .DEFINITION d => .normal <$> evalDecl ρ d
+    | .RETURN (some e) _ => .returned <$> evalExpr ρ e
+    | .If c t f _ => do
+        if (← evalExpr ρ c) == I32.zero then
+          match f with
+          | some s => evalStmt ρ s
+          | none => some (.normal ρ)
+        else evalStmt ρ t
+    | .BLOCK ss _ => evalBlock ρ ss
+    | _ => none
+  termination_by s => sizeOf s
+  decreasing_by all_goals simp_wf; omega
+
+  def evalBlock (ρ : SourceStore) : List statement → Option Outcome
+    | [] => some (.normal ρ)
+    | s :: ss => seq (evalStmt ρ s) (fun σ => evalBlock σ ss)
+  termination_by ss => sizeOf ss
+  decreasing_by all_goals simp_wf; omega
+end
+
+inductive TypedInit (Γ : Scope) : init_expression → Option C.init → Prop where
+  | uninitialized : TypedInit Γ .NO_INIT none
+  | single {e e'} : IntExpr Γ e e' → TypedInit Γ (.SINGLE_INIT e) (some (.Init_single e'))
+
+mutual
+  /-- The final index is the scope available to the next statement.
+      Both branches and nested blocks must preserve the scope. -/
+  inductive TypedStmt : Scope → statement → C.stmt → Scope → Prop where
+    | skip {l k} : TypedStmt Γ (.NOP l) (.mk .Sskip k) Γ
+    | ret {e e' l k} : IntExpr Γ e e' →
+        TypedStmt Γ (.RETURN (some e) l) (.mk (.Sreturn (some e')) k) Γ
+    | pure {e e' l k} : IntExpr Γ e e' →
+        TypedStmt Γ (.COMPUTATION e l) (.mk (.Sdo e') k) Γ
+    | assign {x i e e' l k} : resolve Γ x = some i → IntExpr Γ e e' →
+        TypedStmt Γ (.COMPUTATION (.BINARY .ASSIGN (.VARIABLE x) e) l)
+          (.mk (.Sdo (.mk (.EBinop .Oassign (.mk (.EVar i) intTy) e' intTy) intTy)) k) Γ
+    | decl {x i init init' l k m} : x = i.name → resolve Γ x = none →
+        Fresh Γ i.stamp → TypedInit Γ init init' →
+        TypedStmt Γ
+          (.DEFINITION (.DECDEF ([.SpecType .Tint], [.Init_name (.Name x .JUSTBASE [] m) init]) l))
+          (.mk (.Sdecl (.mk .Storage_auto i intTy init')) k) (i :: Γ)
+    | ite {e e' a a' b b' l k} : IntExpr Γ e e' → TypedStmt Γ a a' Γ → TypedStmt Γ b b' Γ →
+        TypedStmt Γ (.If e a (some b) l) (.mk (.Sif e' a' b') k) Γ
+    | ifOnly {e e' a a' l k m} : IntExpr Γ e e' → TypedStmt Γ a a' Γ →
+        TypedStmt Γ (.If e a none l) (.mk (.Sif e' a' (.mk .Sskip m)) k) Γ
+    | block {ss ts l k} : TypedBlock Γ ss ts Γ →
+        TypedStmt Γ (.BLOCK ss l) (.mk (.Sblock ts) k) Γ
+
+  inductive TypedBlock : Scope → List statement → List C.stmt → Scope → Prop where
+    | nil : TypedBlock Γ [] [] Γ
+    | cons {s t ss ts Δ Ξ} : TypedStmt Γ s t Δ → TypedBlock Δ ss ts Ξ →
+        TypedBlock Γ (s :: ss) (t :: ts) Ξ
+end
+
+def checkInit (Γ : Scope) (s : init_expression) (t : Option C.init) : Checked (TypedInit Γ s t) :=
+  match s, t with
+  | .NO_INIT, none => some ⟨.uninitialized⟩
+  | .SINGLE_INIT e, some (.Init_single e') =>
+      checkExpr Γ e e' >>= fun h => some ⟨.single h.down⟩
+  | _, _ => none
+
+private theorem closeScope {P : Scope → Prop} (h : {Δ // P Δ}) {Γ : Scope} (e : h.val = Γ) :
+    P Γ := e ▸ h.property
+
+mutual
+  def checkStmt (Γ : Scope) (s : statement) (t : C.stmt) :
+      Option {Δ : Scope // TypedStmt Γ s t Δ} :=
+    match s, t with
+    | .NOP _, .mk .Sskip _ => some ⟨Γ, .skip⟩
+    | .RETURN (some e) _, .mk (.Sreturn (some e')) _ =>
+        checkExpr Γ e e' >>= fun h => some ⟨Γ, .ret h.down⟩
+    | .COMPUTATION (.BINARY .ASSIGN (.VARIABLE x) e) _,
+        .mk (.Sdo (.mk (.EBinop .Oassign (.mk (.EVar i) (.TInt .IInt [])) e' (.TInt .IInt []))
+          (.TInt .IInt []))) _ =>
+        verify (P := resolve Γ x = some i) >>= fun bound =>
+        checkExpr Γ e e' >>= fun h => some ⟨Γ, .assign bound.down h.down⟩
+    | .COMPUTATION e _, .mk (.Sdo e') _ =>
+        checkExpr Γ e e' >>= fun h => some ⟨Γ, .pure h.down⟩
+    | .DEFINITION (.DECDEF ([.SpecType .Tint], [.Init_name (.Name x .JUSTBASE [] _) init]) _),
+        .mk (.Sdecl (.mk .Storage_auto i (.TInt .IInt []) init')) _ =>
+        verify (P := x = i.name) >>= fun same =>
+        verify (P := resolve Γ x = none) >>= fun unbound =>
+        verify (P := Fresh Γ i.stamp) >>= fun fresh =>
+        checkInit Γ init init' >>= fun h =>
+        some ⟨i :: Γ, .decl same.down unbound.down fresh.down h.down⟩
+    | .If e a (some b) _, .mk (.Sif e' a' b') _ =>
+        checkExpr Γ e e' >>= fun h =>
+        checkStmt Γ a a' >>= fun ha =>
+        checkStmt Γ b b' >>= fun hb =>
+        if ea : ha.val = Γ then
+          if eb : hb.val = Γ then some ⟨Γ, .ite h.down (closeScope ha ea) (closeScope hb eb)⟩
+          else none
+        else none
+    | .If e a none _, .mk (.Sif e' a' (.mk .Sskip _)) _ =>
+        checkExpr Γ e e' >>= fun h =>
+        checkStmt Γ a a' >>= fun ha =>
+        if ea : ha.val = Γ then some ⟨Γ, .ifOnly h.down (closeScope ha ea)⟩
+        else none
+    | .BLOCK ss _, .mk (.Sblock ts) _ =>
+        checkBlock Γ ss ts >>= fun hs =>
+        if es : hs.val = Γ then some ⟨Γ, .block (closeScope hs es)⟩
+        else none
+    | _, _ => none
+  termination_by sizeOf s
+  decreasing_by all_goals simp_wf; omega
+
+  def checkBlock (Γ : Scope) (ss : List statement) (ts : List C.stmt) :
+      Option {Δ : Scope // TypedBlock Γ ss ts Δ} :=
+    match ss, ts with
+    | [], [] => some ⟨Γ, .nil⟩
+    | s :: ss, t :: ts =>
+        checkStmt Γ s t >>= fun h =>
+        checkBlock h.val ss ts >>= fun hs =>
+        some ⟨hs.val, .cons h.property hs.property⟩
+    | _, _ => none
+  termination_by sizeOf ss
+  decreasing_by all_goals simp_wf; omega
+end
+
+end LCC.Cparser.ElabProof

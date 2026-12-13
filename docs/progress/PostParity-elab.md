@@ -55,3 +55,40 @@ and `IntExpr.eval_eq` reports exactly `[propext, Classical.choice, Quot.sound]`.
 Next, lift the relation to statements, declarations, assignment and the
 implicit return at the end of main. No claim yet about program preservation
 or the set of outputs that the unmodified Elab can produce.
+
+## 2026-12-14 • Whole-function translation validation
+
+The executable `LCC.Cparser.ElabProof.validate` now checks a complete
+Cabs file against a complete typed C output. Its declarative judgement
+`TypedProgram` requires one `int main(void)` or `int main()` definition, the
+corresponding typed signature, a typed body and the generated final
+`return 0;`. Locations are ignored. Every branch and statement is checked,
+including unreachable ones. The fragment includes expression statements,
+skip, conditionals, nested declaration-free blocks, returns, single-name
+automatic int declarations in the outer block and direct assignment.
+The source interpreter updates names. The target interpreter updates stamps.
+`MatchStore` preserves declared bindings, uninitialized status and fresh
+stamps. The mutually recursive statement and block theorems cover changes
+to the stores, early return and failure in lockstep.
+
+* `validate_sound` proves `TypedProgram src p` and equality of the two
+  partial return observations. A successful validation alone may therefore
+  still describe an undefined execution such as division by zero.
+* `checkedElab` invokes the real `Elab.elab_file`, runs the driver's
+  diagnostic checkpoint and requires validation **and** a successful
+  observation. `checkedElab_sound` recovers witnesses to both successful
+  stateful runs, the declarative typing and equal successful observations
+  of the source and exact elaborated program.
+* These theorems do not imply that Elab accepts a particular input or
+  always produces well-typed trees. The production driver does not invoke
+  this validator. They make no assertions about diagnostics beyond the
+  checkpoint witness, complete C semantics, parsing or subsequent passes.
+
+Built `LCC.Cparser.ElabBindings`, `ElabStmt`, `ElabStmtProof`, `ElabProof`
+and `LCC`. `lake env lean tests/ElabProof.lean` passed 16 success cases,
+12 rejection cases and a group of six deliberate corruptions of typed
+output. The five `#print axioms` checks (statement, block, program,
+validation and checked execution) each report exactly
+`[propext, Classical.choice, Quot.sound]`. Next, prove a direct link
+between the independent digit semantics and Elab's executable integer
+scanner, then widen supported block and assignment syntax.

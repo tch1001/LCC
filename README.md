@@ -69,8 +69,10 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
-checks signed-int expression typing, bindings and semantics on the Cabs and
-typed C trees. This standalone check is outside the production driver.
+checks a fragment of signed-int main functions with local assignments,
+conditionals and returns. Validated Cabs and typed C trees agree on a
+partial return observation. This standalone check is outside the production
+driver.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

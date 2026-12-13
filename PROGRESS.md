@@ -2459,3 +2459,13 @@ literal range and semantic agreement under compatible bindings have only
 the three standard axioms. This is an opt-in signed-int expression fragment.
 Next, extend the proof to statements and main. Details in
 [the lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Whole-function validation
+
+Built the new Elab bindings, statements, proofs and root and passed
+`tests/ElabProof.lean` (16 successes, 12 rejections, 6 output corruptions).
+`validate_sound` and `checkedElab_sound` prove signed-int main preservation
+for checked outputs, including stamped locals, assignment and early returns.
+All five axiom checks used only the standard three. The standalone checker
+does not cover arbitrary Elab output. Next, connect the actual integer scanner
+and extend the fragment. See [the lane note](docs/progress/PostParity-elab.md).
