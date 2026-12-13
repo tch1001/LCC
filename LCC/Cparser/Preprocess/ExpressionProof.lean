@@ -59,4 +59,55 @@ theorem Evaluates.complete (h : Evaluates ts n) :
 theorem Evaluates.unique (a : Evaluates ts n) (b : Evaluates ts m) : n = m := by
   induction a generalizing m <;> cases b <;> grind
 
+private theorem bounded_lt (h : bounded value = some n) : n < 2^63 := by
+  unfold bounded at h
+  split at h
+  · cases h; assumption
+  · contradiction
+
+private theorem fold_range {chars : Chars} (f : Nat → Char → Option Nat)
+    (step : ∀ value c result, f value c = some result → result < 2^63)
+    (init : start < 2^63) (h : chars.foldlM f start = some n) : n < 2^63 := by
+  induction chars generalizing start with
+  | nil => cases Option.some.inj h; exact init
+  | cons c cs ih =>
+    rw [List.foldlM_cons] at h
+    obtain ⟨_, next, rest⟩ := Option.bind_eq_some_iff.mp h
+    exact ih (step _ _ _ next) rest
+
+theorem digits_lt (h : digits base cs = some n) : n < 2^63 := by
+  obtain ⟨_, _, result⟩ := Option.bind_eq_some_iff.mp h
+  apply fold_range _ _ (show 0 < 2^63 by decide) result
+  intro value c out computed
+  obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp computed
+  obtain ⟨_, _, valid⟩ := Option.bind_eq_some_iff.mp after
+  exact bounded_lt valid
+
+theorem number_lt (h : number s = some n) : n < 2^63 := by
+  unfold number at h
+  split at h
+  · cases h; decide
+  · dsimp only at h
+    split at h <;> exact digits_lt h
+
+theorem applyOp_lt (h : applyOp op x y = some n) : n < 2^63 := by
+  unfold applyOp at h
+  split at h
+  all_goals first
+    | contradiction
+    | exact bounded_lt h
+    | (split at h <;> first | contradiction | exact bounded_lt h | (cases h; decide))
+
+/-- Every value in every accepted expression derivation lies in the
+    common nonnegative range of signed and unsigned 64-bit integers. -/
+theorem Evaluates.lt (h : Evaluates ts n) : n < 2^63 := by
+  induction h with
+  | scalar _ valid => exact number_lt valid
+  | group _ _ ih => exact ih
+  | negate => split <;> decide
+  | binary _ _ _ valid => exact applyOp_lt valid
+
+theorem eval_lt (h : eval fuel ts = some n) : n < 2^63 :=
+  (eval_sound h).lt
+
 end LCC.Cparser.Preprocess.Expression

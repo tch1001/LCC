@@ -78,7 +78,7 @@ theorem Expands.unique (a : Expands defs off input out)
   · rename_i other; cases other <;> grind
 
 theorem Truth.unique (a : Truth defs test b) (b' : Truth defs test c) : b = c := by
-  cases a <;> cases b' <;> grind [→ Expands.unique, → Expression.Evaluates.unique]
+  cases a <;> cases b' <;> grind [→ Resolves.unique, → Expands.unique, → Expression.Evaluates.unique]
 
 theorem Chooses.unique {test : Condition} (a : Chooses defs enabled test b) (b' : Chooses defs enabled test c) :
     b = c := by

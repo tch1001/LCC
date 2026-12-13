@@ -3847,3 +3847,18 @@ only. Explicit module, root and executable builds, the mode matrix and
 both smoke suites pass. See
 [PostParity-pipeline](docs/progress/PostParity-pipeline.md) for the open
 external boundaries and the separate target CLI integration step.
+
+## 2026-12-14 • Post-parity preprocessing, numerical range
+
+Checked conditional range and an independent defined-lookup grammar now
+compose into the source proof. Root and targeted checks pass. See the
+[consolidated notes](docs/progress/PostParity-preprocess.md). Next run the
+combined receipt and hand off the parser bridge.
+
+## 2026-12-14 • Post-parity preprocessing, recovery checkpoint
+
+At 501d253 all 25 preprocessing modules and root passed (1914 jobs), as
+did 30 distinct axiom audits, CLI and mutation tests, 84 fixture GCC
+checks and 84 frontend translations. No open failures. Next compose
+`Translates.no_splices` with the parser lemma after branch integration.
+See [the lane handoff](docs/progress/PostParity-preprocess.md) for scope.
