@@ -80,3 +80,43 @@ to each **selected** primary case, so compare only matching selections.
 hashes. The Git revision describes the worktree, while the executable hash
 identifies the actual LCC used. `work/` contains the scratch tree, binaries
 and build logs. Keep them locally for disassembly. Do not distribute them.
+
+## Follow-up diagnostics
+
+On a completed full run, use the following commands in order. Both tools
+require the original local `work/` directory. They verify the relevant
+binary hashes before reuse, repeat the output checks, and write separate
+files. Use the same script versions and avoid concurrent invocations in
+one directory. Callgrind can take several minutes.
+
+```sh
+run=.lake/runtime-baseline
+python3 -B tests/benchmarks/gcc_probes.py "$run"
+python3 -B tests/benchmarks/hotspots.py "$run" \
+    integr perlin fib spectral arcode binarytrees lzw render
+# Example of the hot part of the actual executed assembly
+awk 'NR==1 || $3>=10000000' "$run/work/integr.lcc.hot.tsv"
+# Check the committed data without running the benchmarks
+python3 -B tests/benchmarks/test_results.py
+```
+
+`gcc_probes.py` measures the median paired CPU ratio of GCC `-O3` with
+**one extra disabling flag** to ordinary GCC `-O3`, using the same number
+of pairs and affinity as the baseline. See `probe-build.tsv`,
+`probe-runs.tsv` and `probes.tsv`. These are flag sensitivities. A flag
+can affect multiple transformations and a different pass can reach the
+same result. These numbers cannot predict LCC speedups.
+
+`hotspots.py` uses Valgrind Callgrind with `--skip-plt=no` (keep PLT
+instructions separate from the calling site), excluding call-edge costs to
+avoid counting callee instructions twice. It checks total instruction
+references against the profile, joins main-image addresses with GNU objdump,
+and keeps the executed instruction listings in `work/*.hot.tsv`.
+`hotspots.tsv` includes dynamic instruction references for the whole
+process and for the executable image, including its startup code and PLT.
+Other columns count image instructions only. `rsp_mem` counts explicit
+`(%rsp…)` operands except `lea`, omitting implicit stack effects and
+frame-pointer references. `call` and `divsd` count those mnemonics.
+`top_symbol` ranks exclusive references. `top_call` groups identical
+objdump operands of call instructions. Counts under simulation are neither
+hardware counters nor timings. Instrumentation can change library paths.
