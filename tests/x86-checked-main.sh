@@ -64,3 +64,22 @@ test "$result" -eq 2
 test ! -s "$tmp/reject.s"
 grep -q 'internal int main' "$tmp/reject.err"
 echo "Checked-main output agrees with ordinary compilation. IA32 and Win64 harnesses and GCC returned 42."
+
+# Reuse the same ABI harnesses for the raw-source integration checker.
+if [[ "${1:-}" == "--source" ]]; then
+  echo '#define BASE 40' > "$tmp/raw.c"
+  echo 'int main(void) { return BASE + 2; }' >> "$tmp/raw.c"
+  for t in x86_32-linux x86_32-bsd x86_64-cygwin; do
+    "${runner[@]}" lake env lean --run tools/CheckSource.lean scalar "$t" "$tmp/raw.c" > "$tmp/$t.s"
+  done
+  clang --target=i386-unknown-freebsd -c "$tmp/x86_32-bsd.s" -o "$tmp/freebsd.o"
+  clang --target=x86_64-pc-cygwin -c "$tmp/x86_64-cygwin.s" -o "$tmp/cygwin.obj"
+  gcc -m32 -nostdlib -no-pie "$tmp/start32.s" "$tmp/x86_32-linux.s" -o "$tmp/raw32"
+  gcc -m64 -nostdlib -no-pie -Wl,-z,noexecstack "$tmp/start64.s" "$tmp/x86_64-cygwin.s" -o "$tmp/raw64"
+  for exe in raw32 raw64; do
+    result=0
+    "$tmp/$exe" || result=$?
+    test "$result" -eq 42
+  done
+  echo 'Checked raw C scalar listings assembled for IA32 Linux, BSD and Win64. Both ABI harnesses returned 42.'
+fi

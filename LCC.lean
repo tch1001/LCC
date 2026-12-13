@@ -414,3 +414,5 @@ import LCC.X86_32.StackBound
 import LCC.X86.Win64StackBound
 import LCC.Cparser.ElabBodyProof
 import LCC.Cfrontend.C2CLocalStmt
+import LCC.Driver.Integration.Closed
+import LCC.Driver.Integration.Scalar

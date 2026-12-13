@@ -82,7 +82,7 @@ For IA32 or Win64, put `--checked-main` before the target name to require
 an internal `int main(void)`, successful initialization and a supported
 unit. For these programs the emitted Asm instruction lists in the scalar
 models agree with a terminating behavior of the shared Csyntax semantics
-under source safety. The current proofs start at the frontend's Csyntax
+under source safety. The adapter's proofs start at the frontend's Csyntax
 result and end before assembly text or bytes are executed. Both scalar
 models also compute and prove exact stack capacity requirements.
 
@@ -123,7 +123,7 @@ The [integration notes](docs/progress/PostParity-integration.md) describe the
 entry conditions and limitations. Try the optional checker on x86-64 Linux.
 
 ```sh
-lake build LCC.Driver.Integration.Emit LCC.Driver.Integration.Candidate
+lake build LCC.Driver.Integration.Emit LCC.Driver.Integration.Candidate LCC.Driver.Integration.Scalar
 printf 'int main(void) { return 40 + 2; }\n' > main.c
 lake env lean --run tools/CheckSource.lean emit main.c > main.s
 gcc -c main.s -o main.o
@@ -137,6 +137,19 @@ of `verify main.c main.o main`. This checks token spellings and validates
 both parsed trees against the actual transcript's typed tree. The usual
 compiler continues to use GCC preprocessing and unchecked expansion. General source
 and executable behavior, startup, loader and hardware remain open.
+The default profile without supplied headers validates 31 of 74 compiler
+preprocessor transcripts and verifies 2 of 74 default-option programs
+through linked bytes. The separate 84-program regression checks assembly
+and execution against CompCert, with all necessary headers and options.
+
+For the experimental IA32 and Win64 instruction models, try
+`lake env lean --run tools/CheckSource.lean scalar x86_32-linux main.c > main32.s`.
+The other accepted targets are `x86_32-bsd` and `x86_64-cygwin`. This mode checks
+a raw source program with a single signed integer return expression.
+The proofs include the source grammar, frontend and scalar instruction
+semantics under the entry stack conditions. Assembling and running the
+listing are separate tests.
+
 Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.
 

@@ -4,7 +4,7 @@
   Lexing, typedef classification and string concatenation are the real stages.
 -/
 import LCC.Cparser.ParseCompleteness
-import LCC.Cparser.ParseSpans
+import LCC.Cparser.ParseFailure
 import LCC.Cparser.TypedefProof
 import LCC.Cparser.Preprocess.Unique
 import LCC.Cparser.Preprocess.Complete
@@ -77,6 +77,37 @@ private theorem fresh {name text : String} {raw : List PreToken}
     | tok t => cases t <;> first | rfl | exact False.elim ho
   · cases List.mem_singleton.mp h
     rfl
+
+/-- Pre-parser errors also recover the actual span or the implicit
+    end fallback. The only inputs are the real successful tokenization
+    and the actual failure of the classifier. -/
+theorem preparser_failure {text : String} {raw : List PreToken} {e : Preparser.ParseError}
+    (hl : Lexer.tokenize name text = .ok raw)
+    (hc : Preparser.classifyDetailed raw = .error e) :
+    ∃ located, Parse.Span.Scanned name text located ∧
+      ((e.invalid ≠ none ∧ ∃ token ctx,
+        located[e.tokenIndex]? = some token ∧
+        e.invalid.map Preparser.original = some token.token ∧
+        e.loc = (Preparser.preInfo token.token).2 ∧
+        Parse.Span.Within text.utf8ByteSize (token.token = .tok (.EOF ())) token.span ∧
+        Parse.Span.DiagnosticAt (located.map Lexer.LocatedPreToken.span)
+          e.tokenIndex token.span ctx ∧
+        Parse.parse_string name text = .error (ErrorReports.reportLocatedContext text
+          { spans := ctx
+            explanation := e.message ++ "\nPre-parser token: " ++
+              Parse.preTokenDiagnosticText e.invalid ++ "." })) ∨
+       (e.invalid = none ∧ e.tokenIndex = located.length ∧
+        Parse.parse_string name text = .error (Parse.preparserLineFailureReport name text e))) := by
+  obtain ⟨located, scan⟩ := Parse.Span.Scanned.of_projection hl (Lexer.runLocated_project {} name text)
+    (fresh (Lexer.tokenize_sound hl)) (Lexer.tokenize_eof hl)
+  have hraw := Except.ok.inj (scan.tokens.symm.trans hl)
+  rw [← hraw] at hc
+  refine ⟨located, scan, ?_⟩
+  by_cases hi : e.invalid = none
+  · exact .inr ⟨hi, Parse.Span.preparser_at_end scan hc hi⟩
+  · obtain ⟨_, hr⟩ := scan.located
+    obtain ⟨hb, _, hend⟩ := Lexer.runLocated_bounds hr
+    exact .inl ⟨hi, Parse.Span.preparser_report scan (Parse.Span.widths_of_bounds hb hend) hc hi⟩
 
 /-- Following successful lexing and classification, a failed LR parse
     identifies its actual token, diagnostic text and bounded byte span.

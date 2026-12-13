@@ -4322,3 +4322,14 @@ and invocation for multi-function text. Compiled Csyntax mains now have
 a source behavior, selected interpreter and packed-byte theorem.
 All modules and root built, 753 QEMU and 714 Unicorn runs passed.
 [Details and remaining scope](docs/progress/PostParity-powerpc.md).
+
+### 2026-12-14 · Integration of source checks with IA32 and Win64
+
+The merged tree through `8f9245f` builds in 2,620 jobs. The checked raw
+source path now proves IA32 and Win64 model returns and caller stack
+restoration. Both host harnesses returned 42. The new closed conversion and
+pre-parser error theorems passed, as did the three declaration audits.
+Of 74 default-option corpus programs, 31 preprocessing transcripts and two
+complete source-to-linked-byte examples pass with no supplied headers.
+See [integration notes](docs/progress/PostParity-integration.md) for scope.
+Next connect the RV32/RV64 modes and complete the ongoing combined tests.

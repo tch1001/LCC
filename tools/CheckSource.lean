@@ -1,18 +1,21 @@
 /-
-  Opt-in checked freestanding C to x86-64 Linux assembly and ELF verification.
+  Opt-in checked freestanding C to x86 listings and Linux x86-64 ELF verification.
   File loading and argument parsing are ordinary IO. The program never invokes
   a host compiler, assembler or linker and never executes supplied bytes.
 -/
 import LCC.Driver.Integration.Emit
 import LCC.Driver.Integration.Candidate
+import LCC.Driver.Integration.Scalar
+import LCC.Target.Selection
 
 open LCC LCC.Integration LCC.Cparser.Preprocess
 
 private def usage : String :=
   "usage: lake env lean --run tools/CheckSource.lean [--header KEY FILE]... " ++
   "(emit source.c | verify source.c source.o image | candidate source.c file.i source.o image)\n" ++
+  "Additional experimental listing mode: scalar TARGET source.c\n" ++
   "KEY includes delimiters, for example '\"local.h\"' or '<local.h>'.\n" ++
-  "Supports checked integer programs compiling to a constant-return main."
+  "ELF checks require a constant-return main. Scalar targets accept one return expression."
 
 private def check (headers : Headers) : List String → IO UInt32
   | "--header" :: key :: path :: rest => do
@@ -21,6 +24,14 @@ private def check (headers : Headers) : List String → IO UInt32
     let some contents := withSourceBytes (← IO.FS.readBinFile path) some
       | throw (IO.userError "invalid UTF-8 header")
     check ((key, contents) :: headers) rest
+  | ["scalar", target, path] => do
+    let some t := Target.parse? target | throw (IO.userError "unknown target")
+    let bytes ← IO.FS.readBinFile path
+    let some asm := withSourceBytes bytes (Scalar.compile t {headers} path)
+      | IO.eprintln "Expected a checked scalar main for IA32 Linux, IA32 BSD or x86-64 Cygwin."
+        return 1
+    IO.print asm
+    return 0
   | ["emit", path] => do
     let bytes ← IO.FS.readBinFile path
     let some out := withSourceBytes bytes (prepareLeaf {} 1024 {headers} path)

@@ -13,6 +13,7 @@ esac
 
 # Query Git into a file. A failed inventory command must fail this script,
 # including in a worktree with untracked proof files or a pending merge.
+mkdir -p .lake
 work=$(mktemp -d .lake/post-parity.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 git merge-base --is-ancestor "$base" HEAD
@@ -58,6 +59,7 @@ done < "$work/files"
 printf 'Explicitly building %s changed library modules\n' "${#modules[@]}"
 lake build "${modules[@]}" "${entry[@]}" "${export_entry[@]}" LCC LCCMain ClightgenMain lcc clightgen
 bash tools/check-proof-boundary.sh --extra-sources "${sources[@]}"
+TMPDIR="$PWD/$work" bash tests/proof-boundary-selftest.sh
 LCC_AUDIT_MODULES="LCC.Cparser.Parser ${modules[*]}" \
   lake env lean -DwarningAsError=true tests/integration/Axioms.lean
 
@@ -100,6 +102,7 @@ grep -Eq '^assembly byte-identical: +84 +differing: 0$' "$work/corpus"
 grep -Eq '^run matches \(status \+ stdout\): +84 +differing: 0$' "$work/corpus"
 bash tests/negative-corpus.sh
 bash tests/binary-check.sh
+bash tests/binary-corpus.sh --source
 lake env lean --run tests/AsmexpandPrograms.lean
 bash tests/target-selection.sh
 lake env lean --run tests/PreprocessGcc.lean
@@ -115,11 +118,11 @@ bash tests/parser-errors-smoke.sh
 python3 -B tests/runtime-linked.py
 python3 -B tests/benchmarks/test_runtime.py
 python3 -B tests/benchmarks/test_results.py
-bash tests/powerpc-asm.sh
 bash tests/x86_32-native.sh
 bash tests/x86-platforms.sh
 bash tests/x86-win64.sh
 bash tests/x86-scalar.sh
+bash tests/x86-checked-main.sh --source
 python3 -B tests/aarch64-constants.py
 lake env python3 -B tests/riscv-leaf.py
 ppc=()
@@ -128,4 +131,4 @@ if command -v qemu-ppc >/dev/null && command -v qemu-ppc64 >/dev/null; then
 else
   echo 'QEMU PowerPC unavailable. Skipping execution of native PowerPC64 long vectors.'
 fi
-lake env lean --run tests/PowerPCC.lean | python3 -B tests/powerpc-execute.py "${ppc[@]}"
+PYTHONDONTWRITEBYTECODE=1 bash tests/powerpc.sh "${ppc[@]}"

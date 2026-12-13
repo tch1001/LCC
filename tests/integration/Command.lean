@@ -1,11 +1,15 @@
 import LCC.Driver.Integration.Command
 import LCC.Driver.Integration.Emit
+import LCC.Driver.Integration.Closed
 
 open LCC LCC.Integration
 
 #print axioms SourceReturns.unique
 #print axioms SourceReturns.resolution
 #print axioms parse_failure
+#print axioms preparser_failure
+#print axioms Execution.closed_conversion
+#print axioms closed_compilation
 #print axioms sourceReturns_iff
 #print axioms withSourceBytes_iff
 #print axioms compile_returns

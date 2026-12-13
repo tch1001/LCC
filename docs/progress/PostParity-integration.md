@@ -319,3 +319,41 @@ and ran all 84 through the frontend with explicit fixture headers.
 The expansion test accepted 19 closed runs and rejected the two expected
 unsupported computations. These are stage-specific counts. Next integrate
 outstanding branch tips and repeat the full gate.
+
+## 2026-12-14 · Raw C through IA32 and Win64 and measured ELF coverage
+
+`Scalar.compile` preprocesses the source and checks actual elaboration,
+transformation and conversion before using the scalar driver. The agreement
+proof identifies the successful frontend run of that driver with the
+checked translation. Csem safety then follows from the validation theorem.
+`Scalar.ia32` and `Scalar.win64` identify the emitted function in the listing
+and prove the unique source result for decoded instruction lists on their
+entry stacks. Win64 returns to the supplied 64-bit PC for arbitrary incoming
+physical registers. Neither theorem interprets the listing or assembled
+bytes. The deployed compiler continues to target x86-64 Linux only.
+
+`Execution.closed_conversion` supplies C2C validation for the actual
+builtin and debug route on a suitable transformed closed source.
+`closed_compilation` proves checker acceptance for sufficiently large
+preprocessing budgets given a source return, matching declarative typing,
+a successful frontend execution with the normal main name, a validated
+transformation, the closed shape and a successful checked backend.
+The latter hypotheses are real restrictions. The checker still handles a
+larger class of programs than this partial completeness theorem.
+`preparser_failure` further identifies actual diagnostics after successful
+tokenization when classification fails, including the implicit end case.
+
+After `8f9245f` the explicit build completed 2,620 jobs. The scanner
+self-test passed. Auditing 398 changed library modules and both executable
+entry closures inspected 46,990, 55 and 39 declarations with only the
+standard axioms. The 22 command and three scalar axiom checks passed.
+`tests/x86-checked-main.sh --source` assembled listings for IA32 Linux,
+FreeBSD and x86-64 Cygwin. Both host ABI harnesses returned 42 on the
+macro-based raw source. The 74 default-option triples from the earlier
+coverage run were checked again. With no supplied headers, 31 preprocessing
+transcripts matched and two source-to-linked-image checks succeeded,
+`01_return42.c` (42) and `02_arith.c` (30). The script
+`tests/binary-corpus.sh --source` regenerates the triples and repeats both
+the independent binary check and the full-source check.
+Next connect checked source expressions to the RISC-V modes and finish the
+combined tests. General pipeline coverage and optimizations remain open.
