@@ -2486,3 +2486,12 @@ Extended the shared target evaluator for compound assignments and effect-only
 increment/decrement. Rebuilt CSemantics, ElabStmtProof, ElabProof and root,
 and passed all 20 cases of `tests/CSemantics.lean`. Next, extend source
 typing and the preservation theorem. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Compound and step update preservation
+
+Built ElabEffects, ElabStmt, ElabStmtProof, ElabProof and root.
+`tests/ElabProof.lean` passed 21 successes, 15 rejections and six corruptions.
+The proof includes typed lowering and store effects of all discarded
+signed-int updates on simple variables, with only standard axioms.
+Next, prove expansion of local declaration lists.
+[Lane note](docs/progress/PostParity-elab.md).

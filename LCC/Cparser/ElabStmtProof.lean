@@ -30,6 +30,17 @@ theorem IntExpr.discard {Γ s t} (h : IntExpr Γ s t) (ρ : SourceStore) (σ : C
       cases op <;> simp [binaryOp] at hu <;> subst op' <;> constructor <;> rfl
   | _ => constructor <;> rfl
 
+theorem Assignment.preserve {Γ ρ σ s t} (h : Assignment Γ s t) (env : MatchStore Γ ρ σ) :
+    MatchOutcome Γ (Outcome.normal <$> evalCore ρ s)
+      (CSemantics.Outcome.normal <$> CSemantics.execCore σ t) := by
+  cases h with
+  | @mk _ _ _ e' bound he =>
+      rw [evalCore, CSemantics.execCore, he.eval_eq env.agree]
+      simp only [CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
+      cases CSemantics.evalExp (CSemantics.read σ) e' with
+      | none => exact .fail
+      | some v => exact .normal (env.write bound v)
+
 theorem TypedInit.preserve {Γ ρ σ i init init' l m} (h : TypedInit Γ init init')
     (env : MatchStore Γ ρ σ) (fresh : Fresh Γ i.stamp) :
     MatchOutcome (i :: Γ)
@@ -64,13 +75,9 @@ mutual
         cases CSemantics.evalExp (CSemantics.read σ) e' with
         | none => exact .fail
         | some _ => exact .normal env
-    | @assign _ _ i _ e' _ _ bound he =>
-        rw [evalStmt, CSemantics.evalStmt, evalComputation, CSemantics.execExp, he.eval_eq env.agree]
-        simp only [CSemantics.lowerEffect, CSemantics.compound, CSemantics.execCore,
-          CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
-        cases CSemantics.evalExp (CSemantics.read σ) e' with
-        | none => exact .fail
-        | some v => exact .normal (env.write bound v)
+    | update hu =>
+        rw [evalStmt, CSemantics.evalStmt]
+        exact hu.lower.preserve env
     | decl same _ fresh hi =>
         rw [evalStmt, CSemantics.evalStmt, same]
         exact hi.preserve env fresh

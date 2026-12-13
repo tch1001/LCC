@@ -129,3 +129,19 @@ ElabStmtProof, ElabProof and root passed. `tests/CSemantics.lean` now passes
 20 real-C cases including all ten compound operators and all four step
 operators. Compatibility with the switch addition from 5efa096 was checked
 separately without copying its code into this commit.
+
+## 2026-12-14 • Effect statement preservation
+
+`ElabEffects` checks the original compound assignment and increment or
+decrement operators, stamp bindings and type annotations. `Update.lower`
+proves that these correspond to a pair of typed simple assignments with
+matching pure right-hand sides. `Assignment.preserve` then proves the store
+transition using the expression theorem. The scope is discarded updates
+to simple int variables only. Value-producing updates and aliasing
+destinations remain unsupported.
+
+Built ElabEffects, ElabStmt, ElabStmtProof, ElabProof and root. The six
+axiom checks of `tests/ElabProof.lean` report the standard three. The
+suite now passes 21 successes, 15 rejections and six corruptions of typed
+output. Next, support comma-separated local declarations in source order
+and verify their expansion to successive typed declarations.
