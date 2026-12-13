@@ -1,4 +1,5 @@
 import LCC.Cparser.Preprocess.Complete
+import LCC.Cparser.Preprocess.Boundary
 
 open LCC.Cparser.Preprocess
 
@@ -10,6 +11,9 @@ open LCC.Cparser.Preprocess
 #print axioms Translates.complete
 #print axioms translates_iff
 #print axioms Translates.ascii_output
+#print axioms Translates.single_line
+#print axioms Translates.no_splices
+#print axioms Preprocesses.ordinary
 
 private def exampleEnv : Env :=
   { headers :=

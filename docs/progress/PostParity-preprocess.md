@@ -309,3 +309,23 @@ language restrictions from the preceding entries still apply.
 No open build failure. Next derive canonical text properties needed at
 the parser boundary, starting with absence of directive operators and
 embedded newlines.
+
+## 2026-12-14 • Exact parser input properties
+
+`LCC.Cparser.Preprocess.Boundary` proves `Translates.single_line`,
+`Translates.no_splices` and `Preprocesses.ordinary`. The proof excludes LF
+inside individual token spellings, derives a single trailing newline for
+the canonical text and rules out both backslash-LF and trigraph-LF
+infixes, using the independent phase-1 derivation. No output token is
+a directive operator or one of the unsupported dynamic macros.
+
+`lake build LCC.Cparser.Preprocess.Boundary`,
+`lake env lean tests/Preprocess.lean` and `lake build LCC` (1913 jobs)
+passed. All new printed theorems have only the three standard axioms.
+The parser agent reports that its separate commit 769cd08 exposes
+`Parse.check_preprocessed_iff` with the exact `no_splices` conjuncts.
+After integration the intended bridge is
+`(Parse.check_preprocessed_iff filename text text).mpr ⟨rfl, h.no_splices⟩`
+for `h : Translates env source text`. This lane does not import or build
+the other branch. No open build failure. Next consolidate the proof
+boundary and verify the numeric range of accepted conditional expressions.

@@ -229,6 +229,7 @@ import LCC.Cparser.Cabs
 import LCC.Cparser.Parser
 import LCC.Cparser.Pretoken
 import LCC.Cparser.Preprocess.Complete
+import LCC.Cparser.Preprocess.Boundary
 import LCC.Cparser.Lexer
 import LCC.Cparser.Preparser
 import LCC.Cparser.DeLexer

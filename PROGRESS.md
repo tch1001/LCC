@@ -2555,3 +2555,10 @@ canonical texts through FrontendHook.
 All 84 checked corpus results reach FrontendHook and C2C with no frontend
 errors under the [fixture conditions](docs/progress/PostParity-preprocess.md).
 Root build passes. Next derive canonical text properties at the lexer boundary.
+
+## 2026-12-14 • Post-parity preprocessing, parser boundary
+
+`Translates.no_splices` rules out both forbidden parser input patterns.
+Single-line and ordinary-output results and the root build pass. See
+[lane notes](docs/progress/PostParity-preprocess.md) for the cross-branch
+composition. Next verify the conditional evaluator's numeric range.
