@@ -4299,3 +4299,11 @@ local frame hypothesis. See docs/progress/PostParity-c2c.md.
 defined-store restriction for every internal no-builtin Mach program.
 Builds and tests passed. Next prove trace preservation for external and
 builtin steps under an explicit external relation hypothesis.
+
+## 2026-12-14 — post-parity AArch64 addresses and immediates
+
+Both simulations now support Omove, Olowlong, Oaddrstack, Oaddrsymbol,
+Oaddimm and Oaddlimm. Checked all immediate patterns and both relocation
+paths. Explicit modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next extend
+the simulation past single-function entry programs.
