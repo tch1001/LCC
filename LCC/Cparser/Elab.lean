@@ -4449,4 +4449,137 @@ theorem StableExpr.cast {ctx : elab_context} {l : loc} {env : Env.t} {n a x}
   simp only [ha f (by omega), pure_bind, tx]
   rfl
 
+
+/-! Proof interface for the mutually recursive statement and block
+    workers. A stable translation can read local names but does not
+    change the lexical environment or either monadic state. -/
+def StableStmt (env : Env.t) (ctx : elab_context) (n : Nat)
+    (s : statement) (t : stmt) : Prop :=
+  ∀ fuel, n ≤ fuel → elabStmtFuel fuel env ctx s = pure (t, env)
+
+def StableBody (env : Env.t) (ctx : elab_context) (n : Nat)
+    (ss : List statement) (ts : List stmt) : Prop :=
+  ∀ fuel, n ≤ fuel → elabBlockBodyFuel fuel env ctx ss = pure (ts, env)
+
+namespace StableStmt
+
+variable {env : Env.t} {ctx : elab_context} {l : loc}
+  {n m : Nat} {a b : statement} {x y : stmt} {e : expression} {t : exp}
+
+theorem run (h : StableStmt env ctx n a x) (bound : n ≤ 64 * ((reprStr a).length + 2)) :
+    elab_stmt env ctx a = pure (x, env) :=
+  h _ bound
+
+theorem skip : StableStmt env ctx 0 (.NOP l) ⟨.Sskip, elab_loc l⟩ := by
+  intro f _
+  rw [elabStmtFuel]
+
+theorem computation (run : elab_expr ctx l env e = pure (t, env)) :
+    StableStmt env ctx 0 (.COMPUTATION e l) ⟨.Sdo t, elab_loc l⟩ := by
+  intro f _
+  rw [elabStmtFuel, run, pure_bind]
+
+theorem ret (ret : ctx.ctx_return_typ = .TInt .IInt [])
+    (run : elab_expr ctx l env e = pure (t, env)) (ty : t.etyp = .TInt .IInt []) :
+    StableStmt env ctx 0 (.RETURN (some e) l) ⟨.Sreturn (some t), elab_loc l⟩ := by
+  intro f _
+  have un : unroll env (.TInt .IInt []) = .TInt .IInt [] := rfl
+  rw [elabStmtFuel, elab_opt_expr, run, pure_bind]
+  simp only [pure_bind, ret, un, valid_assignment, ty]
+  rfl
+
+private theorem scope {α} {k : Env.t → ElabM α} {v : α}
+    (h : ∀ g, k (Env.new_scope' g env) = pure v) :
+    ((Env.new_scope env : ElabM _) >>= k) = pure v := by
+  funext st
+  change (k (Env.new_scope' st.gensym env)) st = _
+  rw [h]
+
+private theorem nested {f : Nat} (bound : n ≤ f)
+    (h : ∀ g, StableStmt (Env.new_scope' g env) ctx n a x) :
+    elabStmtNewScopeFuel (f+1) env ctx a = pure x := by
+  rw [elabStmtNewScopeFuel, takeRecursionFuel, pure_bind]
+  apply scope
+  intro g
+  simp only [h g f bound, pure_bind]
+
+theorem ite (run : ∀ g, elab_expr ctx l (Env.new_scope' g env) e =
+      pure (t, Env.new_scope' g env)) (ty : t.etyp = .TInt .IInt [])
+    (yes : ∀ g h, StableStmt (Env.new_scope' h (Env.new_scope' g env)) ctx n a x)
+    (no : ∀ g h, StableStmt (Env.new_scope' h (Env.new_scope' g env)) ctx m b y) :
+    StableStmt env ctx (max n m + 2) (.If e a (some b) l) ⟨.Sif t x y, elab_loc l⟩ := by
+  rintro (_ | _ | f) hn
+  · omega
+  · omega
+  rw [elabStmtFuel, takeRecursionFuel, pure_bind]
+  apply scope
+  intro g
+  simp only [run g, pure_bind, ty, nested (f := f) (by omega) (yes g),
+    nested (f := f) (by omega) (no g)]
+  rfl
+
+theorem ifOnly (run : ∀ g, elab_expr ctx l (Env.new_scope' g env) e =
+      pure (t, Env.new_scope' g env)) (ty : t.etyp = .TInt .IInt [])
+    (yes : ∀ g h, StableStmt (Env.new_scope' h (Env.new_scope' g env)) ctx n a x) :
+    StableStmt env ctx (n + 2) (.If e a none l) ⟨.Sif t x sskip, elab_loc l⟩ := by
+  rintro (_ | _ | f) hn
+  · omega
+  · omega
+  rw [elabStmtFuel, takeRecursionFuel, pure_bind]
+  apply scope
+  intro g
+  simp only [run g, pure_bind, ty, nested (f := f) (by omega) (yes g)]
+  rfl
+
+theorem block {ss ts}
+    (run : ∀ g, StableBody (Env.new_scope' g env) ctx n ss ts) :
+    StableStmt env ctx (n + 2) (.BLOCK ss l) ⟨.Sblock ts, elab_loc l⟩ := by
+  rintro (_ | _ | f) hn
+  · omega
+  · omega
+  rw [elabStmtFuel, takeRecursionFuel, pure_bind]
+  change elabBlockFuel (f+1) l env ctx ss = _
+  rw [elabBlockFuel, takeRecursionFuel, pure_bind]
+  apply scope
+  intro g
+  simp only [run g f (by omega), pure_bind]
+
+end StableStmt
+
+namespace StableBody
+
+variable {env : Env.t} {ctx : elab_context} {l : loc}
+  {n m : Nat} {a : statement} {x : stmt} {ss : List statement} {ts : List stmt}
+
+theorem nil : StableBody env ctx 0 [] [] := by
+  intro f _
+  rw [elabBlockBodyFuel]
+
+theorem cons (ordinary : ∀ d, a ≠ .DEFINITION d)
+    (head : StableStmt env ctx n a x) (tail : StableBody env ctx m ss ts) :
+    StableBody env ctx (max n m + 1) (a :: ss) (x :: ts) := by
+  rintro (_ | f) hn
+  · omega
+  rw [elabBlockBodyFuel]
+  · simp only [takeRecursionFuel, pure_bind, head f (by omega), tail f (by omega)]
+  · exact ordinary
+
+theorem funbody (vararg inline : Bool)
+    (labels : stmt_labels (.BLOCK ss l) = pure {})
+    (h : ∀ ctx, ctx.ctx_return_typ = .TInt .IInt [] → StableBody env ctx n ss ts)
+    (bound : n+1 ≤ 64 * ((reprStr (statement.BLOCK ss l)).length + 2)) :
+    elab_funbody (.TInt .IInt []) vararg inline env (.BLOCK ss l) =
+      pure ⟨.Sblock ts, elab_loc l⟩ := by
+  unfold elab_funbody
+  generalize hf : sourceRecursionFuel _ = f
+  change n + 1 ≤ sourceRecursionFuel (sourceSizeStatement (.BLOCK ss l)) at bound
+  rw [hf] at bound
+  cases f with
+  | zero => omega
+  | succ f =>
+      rw [elabFunbodyFuel, takeRecursionFuel, pure_bind, labels, pure_bind]
+      simp only [h ⟨.TInt .IInt [], {}, false, false, none, vararg, inline⟩ rfl f (by omega),
+        pure_bind]
+
+end StableBody
 end LCC.Cparser.Elab

@@ -306,3 +306,26 @@ ElabArithmeticProof}.lean` passed. All 53 axiom checks report only
 accepted and rejected grammars and proves execution of a conditional
 whose unselected branch divides by zero. Next, lift direct elaboration
 to expression statements, returns and control flow.
+
+## 2026-12-14 • Direct function-body elaboration
+
+`ElabBodyProof` proves a direct result for statement and function-body
+elaboration. `DirectStmt` and `DirectBody` classify the **source** only.
+They include nested blocks, if with or without else, null statements,
+discarded pure expressions and value returns. `DirectBody.run` proves
+successful execution of the real `Elab.elab_funbody`, including its label
+scan, new branch and block scopes, and context construction, followed by
+validator acceptance and preservation of normal, return and undefined
+outcomes. Both states remain unchanged. Signed int locals in the incoming
+environment are permitted. Declarations, writes, switches and whole-file
+execution still use translation validation.
+
+The statement and body worker proofs at the end of Elab consume a bound
+for statement recursion in addition to the per-expression bound. No
+runtime code was changed. Elab, ElabArithmeticProof, ElabComplete,
+ElabBodyProof and root built. All ten lane files passed including eight
+new parser-to-body checks and a theorem-level nested-conditional example
+in `tests/ElabBodyProof.lean`. All 63 axiom checks report only the three
+standard axioms or a subset. Next, connect direct body correctness to
+the function-definition wrapper, which handles main's implicit return
+and the special static function-name declaration.

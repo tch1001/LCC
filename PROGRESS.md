@@ -2561,3 +2561,13 @@ Built Elab, ElabArithmeticProof, ElabComplete and root. All nine lane
 test files passed with 53 standard axiom checks. Direct whole-file
 correctness remains open. Next, expression statements and control flow.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Direct function-body elaboration
+
+Directly proved successful execution, validation and preservation through
+Elab's real label scan, branch scopes and signed-int function body for
+null statements, pure computations, nested blocks, conditionals and
+returns. Lexical environment and recursion bounds are explicit. Built
+Elab, ElabArithmeticProof, ElabComplete, ElabBodyProof and root. Ten
+test files and 63 axiom checks passed. Next, the main definition wrapper.
+[Lane note](docs/progress/PostParity-elab.md).

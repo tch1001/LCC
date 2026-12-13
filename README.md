@@ -74,8 +74,10 @@ locals, assignments, conditionals, structured switches and returns.
 Validated Cabs and typed C trees agree on a partial return observation.
 This standalone check is outside the production driver. Direct proofs
 cover Elab's scanner and kind selection for unsuffixed signed-int literals,
-lexical lookup, fresh automatic local introduction and recursive integer
-expressions under a lexical scope relation and a recursion budget.
+lexical lookup, fresh automatic local introduction, recursive integer
+expressions and function bodies with pure computations, nested blocks,
+conditionals and returns under a lexical scope relation and recursion
+budgets.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
