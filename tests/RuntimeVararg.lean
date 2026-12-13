@@ -1,4 +1,5 @@
 import LCC.Runtime.VarargStart
+import LCC.Runtime.SaveRegs
 
 namespace LCC.Runtime.X86.Vararg
 
@@ -9,6 +10,7 @@ namespace LCC.Runtime.X86.Vararg
 #print axioms va_start
 #print axioms expanded_start_correct
 #print axioms fetch_correct
+#print axioms save_correct
 
 -- Both classes hit their final registers, then advance one shared stack
 -- index. Only four bytes of the spilled int32 are initialized.
@@ -40,5 +42,25 @@ private def mixed : Option (List Val) := do
   .Vfloat (Float.of_int I32.one), .Vint (I32.repr 48), .Vint (I32.repr 176)]
 #guard (fetch .int32 .Vundef Mem.empty).isNone
 #guard start.consume (List.replicate 8 .Tint ++ List.replicate 10 .Tfloat) = ⟨6,8,8⟩
+
+private def saved (al : Int) : Option (List Val) := do
+  let (m,b) := Mem.alloc Mem.empty 0 176
+  let a := Address.ptr ⟨b,0⟩ 0
+  let m ← Mem.storev .Mfloat64 m (plus a 160) (.Vfloat Float.zero)
+  let r : Asm.regset := fun
+    | .IR .RAX => .Vint (I32.repr al)
+    | .IR .R10 => a
+    | .IR .RDI => .Vint I32.one
+    | .IR .R9 => a
+    | .FR .XMM7 => .Vfloat (Float.of_int I32.one)
+    | _ => .Vundef
+  let m ← saveRegs r m
+  guard ((← Mem.loadv .Mint64 m (plus a 40)) = a)
+  return [← Mem.loadv .Mint32 m a, ← Mem.loadv .Mfloat64 m (plus a 160)]
+
+#guard saved 0 = some [.Vint I32.one, .Vfloat Float.zero]
+#guard saved 1 = some [.Vint I32.one, .Vfloat (Float.of_int I32.one)]
+#guard saved 8 = saved 1
+#guard saved 256 = saved 0
 
 end LCC.Runtime.X86.Vararg

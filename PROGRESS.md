@@ -2485,3 +2485,12 @@ at the fixed-argument boundary and preserves the surrounding memory.
 seven axiom checks passed. Directly encodable stack displacements and
 valid writable cursor storage remain explicit premises. Next model the
 register-save writes. See [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, register save area
+
+`Vararg.save_correct` proves the six GP writes and conditional eight
+SIMD writes, their scalar contents and framing of untouched bytes. Explicit
+module and root builds (1,896 jobs), eight axiom checks and memory tests
+passed. Upper lanes and narrow integer padding remain unspecified. Next
+compose these writes with cursor initialization and retrieval in disjoint
+storage. See [the helpers log](docs/progress/PostParity-helpers.md).

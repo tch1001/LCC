@@ -101,3 +101,21 @@ for the va_start builtin.
 (1,895 jobs). `lake env lean tests/RuntimeVararg.lean` passed including
 the seventh axiom check. No failures remain. Next prove register save
 memory effects, then connect the saved slots to argument fetch.
+
+## 2026-12-14 — saving incoming arguments
+
+`LCC.Runtime.SaveRegs` models __compcert_va_saveregs using R10 as the base
+and the low byte of RAX as the branch input. On a 16-aligned writable
+176-byte area and a count in 0…8, `save_correct` proves success, equality
+of the saved scalar values to the GP/SIMD register inputs and
+`Mem.unchanged_on` at every untouched address. The proof checks the
+offsets, widths and disjointness of both schedules and inducts over their
+actual stores. The scalar model records high SIMD lanes and the upper
+bytes of narrow integers as unspecified. It does not identify those
+unmodeled bits or model concurrent observations between stores.
+
+`lake build LCC.Runtime.SaveRegs LCC` passed (1,896 jobs).
+`lake env lean tests/RuntimeVararg.lean` passed, including all eight
+axiom checks, register and stack tests, zero/nonzero AL and an AL wrap
+test. No failures remain. Next join the saved-slot proof to the expansion
+and retrieval proofs, then check runtime byte encodings.

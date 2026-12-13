@@ -71,8 +71,8 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 The [x86-64 runtime proofs](docs/progress/PostParity-helpers.md) relate
 validated bytes of the three unsigned conversion helpers to SysV external
 steps under explicit image and call-site assumptions. They also cover
-SysV variadic argument placement, the direct va_start expansion and
-the va_arg memory algorithms. The
+SysV variadic argument placement, register saves, the direct va_start
+expansion and the va_arg memory algorithms. The
 compiler theorem still ends at pre-expansion Asm.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
