@@ -18,6 +18,7 @@
 import LCC.Driver.Pipeline
 import LCC.Driver.PipelineTest
 import LCC.Lib.Responsefile
+import LCC.Driver.Target
 
 open LCC
 
@@ -112,7 +113,8 @@ def runDriver (argv : List String) : IO UInt32 := do
       | .ok arguments => pure arguments
       | .error error => throw (IO.userError error.message)
     let config ← loadConfiguration arguments
-    match Configuration.validateTarget config with
+    let requested := Configuration.search_argv "-target" (commandLine arguments).toArray
+    match Configuration.validateRequest config requested with
     | .ok () => pure ()
     | .error message => throw (IO.userError message)
     let initialState ← Pipeline.initializeDiagnosticsColor (initialDriverState config)
@@ -144,6 +146,11 @@ def runDriver (argv : List String) : IO UInt32 := do
 
 def main (argv : List String) : IO UInt32 := do
   match argv with
+  | ["--list-targets"] => IO.println Target.listing; pure 0
+  | ["--target-info", name] =>
+      match Target.parse? name with
+      | some t => IO.println t.describe; pure 0
+      | none => reportError s!"unknown target '{name}'"
   | ["--backend-selftest"] => backendSelftest "."
   | ["--backend-selftest", directory] => backendSelftest directory
   | _ => runDriver argv

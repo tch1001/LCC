@@ -17,6 +17,8 @@ import LCC.Lib.Parmov
 import LCC.Common.Errors
 import LCC.Common.Subtyping
 import LCC.Target.Spec
+import LCC.Target.Selection
+import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV
 import LCC.Lib.Integers
