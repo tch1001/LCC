@@ -133,3 +133,5 @@ else
   echo 'QEMU PowerPC unavailable. Skipping execution of native PowerPC64 long vectors.'
 fi
 PYTHONDONTWRITEBYTECODE=1 bash tests/powerpc.sh "${ppc[@]}"
+lake env python3 -B tests/integration/powerpc.py
+lake env lean --run tests/PrintAsmCorpus.lean "$RUNTIME" tests/c/*.c

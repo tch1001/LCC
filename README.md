@@ -164,6 +164,14 @@ preprocessor transcripts and verifies 2 of 74 default-option programs
 through linked bytes. The separate 84-program regression checks assembly
 and execution against CompCert, with all necessary headers and options.
 
+To check Cminor execution on all 39 target configurations, run
+`lake env lean --run tools/CheckSource.lean interpret-all main.c`.
+This uses the same restricted frontend, then lowers and interprets its
+Csyntax independently with each target layout. The deployed reference run
+is justified by simulation. The checker requires a successful silent return
+matching that run on every target. It produces no native code and does
+not model a different host preprocessor or system headers per target.
+
 For the experimental SysV x86-64 targets, try
 `lake env lean --run tools/CheckSource.lean sysv x86_64-macos main.c > main-macos.s`.
 The Linux and BSD names are `x86_64-linux` and `x86_64-bsd`. This mode proves

@@ -1,5 +1,5 @@
 /-
-  Opt-in checked freestanding C to x86 and RISC-V listings and Linux x86-64 ELF verification.
+  Opt-in checked Cminor execution, x86 and RISC-V listings, and x86-64 ELF verification.
   File loading and argument parsing are ordinary IO. The program never invokes
   a host compiler, assembler or linker and never executes supplied bytes.
 -/
@@ -10,6 +10,7 @@ import LCC.Driver.Integration.RiscV
 import LCC.Target.Selection
 import LCC.Driver.Integration.Direct
 import LCC.Driver.Integration.SysV
+import LCC.Driver.Integration.Interpret
 
 open LCC LCC.Integration LCC.Cparser.Preprocess
 
@@ -17,6 +18,7 @@ private def usage : String :=
   "usage: lake env lean --run tools/CheckSource.lean [--header KEY FILE]... " ++
   "(emit source.c | emit-passes source.c | verify source.c source.o image | candidate source.c file.i source.o image)\n" ++
   "Experimental listing modes: (sysv | scalar | riscv) TARGET source.c\n" ++
+  "Checked Cminor execution on all targets: interpret-all source.c\n" ++
   "KEY includes delimiters, for example '\"local.h\"' or '<local.h>'.\n" ++
   "ELF checks require a constant-return main. Scalar targets accept one return expression."
 
@@ -52,6 +54,13 @@ private def check (headers : Headers) : List String → IO UInt32
       | IO.eprintln "Expected a checked scalar main for IA32 Linux, IA32 BSD or x86-64 Cygwin."
         return 1
     IO.print asm
+    return 0
+  | ["interpret-all", path] => do
+    let bytes ← IO.FS.readBinFile path
+    let some n := withSourceBytes bytes (fun s => Interpret.check {headers} path s 1024)
+      | IO.eprintln "Expected a checked int main with silent execution on every target."
+        return 1
+    IO.println s!"All {Target.all.length} target Cminor interpreters returned {I32.signed n}."
     return 0
   | [mode, path] => do
     let prepare ← match mode with

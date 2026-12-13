@@ -4654,3 +4654,14 @@ for recognized programs with a defined finite loop evaluation. All 33
 modules, LCC and twenty tests passed. Next verify the native compiler
 regressions and record the exact shared semantics dependency. See
 docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 · Integration · C source through 39 Cminor interpreters
+
+`Interpret.bytes_sound` proves a common silent Cminor result for every
+target when the checked source command accepts. The deployed reference
+run is justified by backward simulation. Other layouts use per-program
+validation. The module and proof roots built, 12 guards and four axiom
+reports passed, and the header example returned 42 for all 39 targets.
+This uses a fixed frontend and produces no machine code. Next repeat
+the combined audit and native regressions on the final snapshots.
+See [the integration record](docs/progress/PostParity-integration.md).

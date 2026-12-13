@@ -466,3 +466,35 @@ Unicorn on the corresponding processors with three initial register files
 each, and rejected four unsupported targets or inputs. The 27 runs returned
 42. Next incorporate this test in the combined gate and repeat the audit
 after the remaining architecture checkpoints.
+
+## 2026-12-14 · Checked target Cminor interpreters
+
+`LCC.Driver.Integration.Interpret` combines the target-indexed lowering
+introduced in `32de0a0` with the actual captured Csyntax, fresh-identifier
+oracle and signed-int source semantics. It checks elaboration and each
+C-to-C stage, requires the direct local C2C grammar and a defined source
+evaluation, then runs the deployed Cminor interpreter. The value of the
+source evaluation is never used to test interpreter output.
+`Interpret.reference` recovers that value from the deployed backward
+simulation and the unique behavior of the converted main. Each other
+target is checked against this reference value. The `Target.all_complete`
+proof turns those finite checks into a theorem quantified over every
+target. `Interpret.bytes_sound` links the canonical UTF-8 input to the
+source grammar, actual frontend run, lowered programs and their silent
+termination under the standard target semantics. The result is an
+existence theorem for the Cminor behaviors. It makes no claim that
+every Cminor behavior is that result.
+
+Try `lake env lean --run tools/CheckSource.lean interpret-all main.c`.
+The mode uses one fixed frontend and 1,024 units of interpreter fuel.
+Unsupported programs, errors, fuel exhaustion, visible traces and
+disagreement all fail closed. It checks each target layout after Csyntax.
+A target-specific source environment, arbitrary C semantics and machine
+code remain separate obligations.
+
+After integrating the direct loop program proof `4bc3d28` and target
+initializer facts `db3e42b`, the module and three proof roots built in
+2,342 jobs. Twelve guards and four standard axiom queries passed. A source
+using a supplied header and a local update returned 42 across all 39
+configurations. The combined gate now also invokes the PowerPC byte
+emulator and the 84-program assembly printer checker.

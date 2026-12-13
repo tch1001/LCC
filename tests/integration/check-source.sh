@@ -11,6 +11,8 @@ cat > "$work/main.c" <<'C'
 #include "constants.h"
 int main(void) { int x = BASE; x = x + 2; return x; }
 C
+"${cmd[@]}" "${headers[@]}" interpret-all "$work/main.c" \
+  | grep -Fx 'All 39 target Cminor interpreters returned 42.'
 "${cmd[@]}" "${headers[@]}" emit "$work/main.c" > "$work/main.s"
 "${cmd[@]}" "${headers[@]}" emit-passes "$work/main.c" > "$work/passes.s"
 cmp "$work/main.s" "$work/passes.s"
@@ -65,6 +67,7 @@ reject 2 "${headers[@]}" "${headers[@]}" emit "$work/main.c"
 printf '#define BASE 41\n' > "$work/constants.h"
 reject 1 "${headers[@]}" "${verify[@]}"
 printf 'int main(void) { return 1/0; }\n' > "$work/main.c"
+reject 1 interpret-all "$work/main.c"
 reject 1 emit "$work/main.c"
 printf 'int main(void) { return 2; } /* \300\200 */\n' > "$work/main.c"
 reject 1 emit "$work/main.c"
