@@ -2554,3 +2554,10 @@ and invocation for multi-function text. Compiled Csyntax mains now have
 a source behavior, selected interpreter and packed-byte theorem.
 All modules and root built, 753 QEMU and 714 Unicorn runs passed.
 [Details and remaining scope](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC scalar C companions
+
+The guarded packed Csyntax path accepts additional pure scalar leaves.
+A single C fixture produced five callable functions on every PowerPC
+configuration. All modules, root and both regression modes passed,
+including 768 QEMU executions. [Details](docs/progress/PostParity-powerpc.md).

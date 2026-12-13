@@ -125,7 +125,69 @@ private def selectVectors : IO Unit := do
       let some final := Select.runBytes target bytes ⟨rs,true⟩ | throw (IO.userError "select decoder rejected")
       IO.println s!"ppc-select {cpu} select {contents} {regsLine rs} {regsLine final}"
 
+private def mixedSource : String :=
+  "int sum(int a, int b) { return a + b; }\n" ++
+  "long long product(long long a, long long b) { return a * b; }\n" ++
+  "double ratio(double x, double y) { return x / y; }\n" ++
+  "float scale(float a, float b) { return a * b; }\n" ++
+  "int main(void) { return 42; }\n"
+
+private def sourceSection (c : Config) (source : String) : Option (Text.Section c × Atoms.Table) := do
+  let .ok (tr, _) := Driver.FrontendHook.run {} "ppc-scalar.c" source | none
+  letI : SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident tr.c2cState.atoms⟩
+  do
+    let sec ← Compiler.compileText c tr.csyntax
+    some (sec,tr.c2cState.atoms)
+
+private def mixedTest (c : Config) : Option (Text.Section c × List Nat) := do
+  let (sec,atoms) ← sourceSection c mixedSource
+  let sum ← Atoms.lookup atoms "sum"
+  let product ← Atoms.lookup atoms "product"
+  let ratio ← Atoms.lookup atoms "ratio"
+  let scale ← Atoms.lookup atoms "scale"
+  let start ← Atoms.lookup atoms "main"
+  let m := Target.Memory.empty c.target
+  let raw : Backend.Entry c := ⟨fun r => .raw (if r = 3 then 7 else 9), fun _ => .undef,0,false⟩
+  let wide := {raw with gpr := fun r => .raw (BitVec.ofNat 64 (r.toNat - 2))}
+  let dbl := {raw with fpr := fun r => .float (Float.of_bits (if r = 1 then 0x3ff8000000000000 else 0x4000000000000000))}
+  let sng := {raw with fpr := fun r => .single (Float32'.of_bits (if r = 1 then 0x3fc00000 else 0x40000000))}
+  let (.Vint n,_) ← Text.invoke sec sum raw m | none
+  let (.Vlong p,_) ← Text.invoke sec product wide m | none
+  let (.Vfloat d,_) ← Text.invoke sec ratio dbl m | none
+  let (.Vsingle s,_) ← Text.invoke sec scale sng m | none
+  let (.Vint code,_) ← Text.invoke sec start raw m | none
+  let syms ← [sum,product,ratio,scale,start].mapM fun id => PTree.get id sec.symbols
+  if n = 16 ∧ p = 0xa00000008 ∧ Float.to_bits d = 0x3fe8000000000000 ∧
+      Float32'.to_bits s = 0x40400000 ∧ code = 42 then
+    some (sec,syms.map Text.Symbol.start)
+  else none
+
+#guard [Target.PpcModel.ppc32,.ppc64,.e5500].all fun model =>
+  [Target.PpcSystem.linux,.eabi,.diab].all fun system => (mixedTest ⟨model,system⟩).isSome
+
+#guard (sourceSection ⟨.ppc32,.linux⟩
+  "int read(int *a){return *a;} int main(void){return 0;}").isNone
+#guard (sourceSection ⟨.ppc64,.linux⟩
+  "int divi(int a,int b){return a/b;} int main(void){return 0;}").isNone
+#guard (sourceSection ⟨.e5500,.diab⟩
+  "int size(void){return sizeof(long);} int main(void){return 0;}").isNone
+
+#print axioms Compiler.lower_main
+#print axioms Compiler.compileText_safe
+#print axioms Compiler.invoke_correct
+
+private def mixedVectors : IO Unit := do
+  for model in [Target.PpcModel.ppc32,.ppc64,.e5500] do
+    let cpu := match model with
+      | .ppc32 => "ppc32"
+      | .ppc64 => "ppc64-970"
+      | .e5500 => "e5500"
+    let some (sec,offsets) := mixedTest ⟨model,.linux⟩ | throw (IO.userError "mixed main failed")
+    let bytes := String.intercalate "," (sec.bytes.map fun b => toString b.toNat)
+    IO.println s!"ppc-typed {cpu} {bytes} {String.intercalate "," (offsets.map toString)}"
+
 def executionVectors : IO Unit := do
+  mixedVectors
   selectVectors
   longVectors
   for op in [Cminor.BinaryOperation.Oadd, .Osub, .Omul, .Oand, .Oor, .Oxor] do
