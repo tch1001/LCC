@@ -2565,3 +2565,12 @@ big-endian tests. Next connect Linear stack layout to ARM Mach.
 translation and checking, stack-bound and label proofs, and concrete
 Mach callee-save execution. Root, 141 guards and 288 linked calls
 passed. A complete Linear-to-Mach simulation remains open.
+
+## 2026-12-14 · ARM32 Linear stack-step simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records operational
+Linear semantics and one-step matching for stack accesses. Explicit ARM
+and root builds, 148 guards, 123 axiom queries, source scans and 288
+linked calls passed. Complete stack-data pointer injection and full
+Linear simulation are still open. These additions follow the integration
+checkpoint at `a751c2a`.

@@ -5,6 +5,7 @@ import LCC.ARM.FixupLocations
 import LCC.ARM.ExpandFrameProof
 import LCC.ARM.PrintAsmProof
 import LCC.ARM.LinearBackend
+import LCC.ARM.StackingSlots
 
 namespace LCC.ARM.Tests
 
@@ -573,5 +574,34 @@ def linearCode (cfg : Config) (f : Linear.Function) : Option Mach.Code :=
 #print axioms Stacking.simplify_load_correct
 #print axioms Stacking.simplify_store_correct
 #print axioms emitLinear_boundary
+
+def slots : Linear.locset :=
+  Locmap.set (.S .Local 0 .Tany64) (Vlong 0x12345678)
+    (Locmap.set (.S .Outgoing 0 .Tint) (Vint 42) (Locmap.init Vundef))
+
+#guard slots (.S .Local 0 .Tany64) = Vlong 0x12345678
+#guard Locmap.set (.S .Local 1 .Tint) (Vint 9) slots (.S .Local 0 .Tany64) = Vundef
+#guard Locmap.set (.S .Local 2 .Tint) (Vint 9) slots (.S .Local 0 .Tany64) = Vlong 0x12345678
+#guard LTL.call_regs slots (.S .Incoming 0 .Tint) = Vint 42
+#guard LTL.call_regs slots (.S .Local 0 .Tany64) = Vundef
+#guard LTL.return_regs slots (Locmap.init Vundef) (.S .Local 0 .Tany64) = Vlong 0x12345678
+#guard LTL.return_regs slots (Locmap.init Vundef) (.S .Outgoing 0 .Tint) = Vundef
+
+example (cfg : Config) (ext : ExternalCall) (ge : Linear.genv) (s : List Linear.Stackframe)
+    (f : Linear.Function) (sp : Val) (c : Linear.Code) (m : Mem) :
+    Linear.Step cfg ext ge
+      (.State s f sp (.Lgetstack .Incoming 0 .Tint .R0 :: c) (LTL.call_regs slots) m) []
+      (.State s f sp c (Locmap.set (.R .R0) (Vint 42)
+        (Locmap.set (.R .R12) Vundef (LTL.call_regs slots))) m) :=
+  .exec_Lgetstack _ _ _ _ _ _ _ _ _ _ _ rfl
+
+#print axioms Locmap.gss_typed
+#print axioms Stacking.SlotOk.disjoint
+#print axioms Stacking.alloc_frame
+#print axioms Stacking.SlotMatch.write
+#print axioms Stacking.outgoing_to_incoming
+#print axioms Stacking.setstack_preserved
+#print axioms Stacking.getstack_preserved
+#print axioms Stacking.SlotMatch.setres
 
 end LCC.ARM.Tests

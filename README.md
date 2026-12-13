@@ -33,7 +33,7 @@ variants. Lean proves a forward simulation in the common LCC framework,
 including preservation of safe terminating, diverging and reactive behaviors.
 Builtins and external calls require compatible external semantics.
 The Linear entry point checks stack slots and lowers them to Mach, with
-separate proofs of bounds, labels and callee-save execution.
+separate proofs of bounds, labels, stack operations and callee-save execution.
 A later pass expands frames, calls and builtins. Separate execution proofs
 cover the physical ABI moves and word-stack frame setup and teardown.
 The experimental GNU emitter has passed [cross-assembly and emulation
