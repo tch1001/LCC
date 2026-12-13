@@ -419,6 +419,47 @@ def DeclMode.param : DeclMode := ⟨true, true⟩
 /-- `type_name`: abstract declarators only. -/
 def DeclMode.abstractOnly : DeclMode := ⟨false, true⟩
 
+/-! ## Token conservation
+
+The state index records the original lexer stream. Its invariant is a
+proof, so no second token stream or post-hoc comparison is needed at run
+time. It covers all paths through the recursive grammar and its loops.
+-/
+
+/-- Erase only identifier classes. Retain names, locations and all other
+    tokens, including literal payloads. -/
+def eraseClass : token → PreToken
+  | .VAR_NAME (id, l) | .TYPEDEF_NAME (id, l) | .OTHER_NAME (id, l) => .name id l
+  | t => .tok t
+
+/-- The public API can also receive already classified names. -/
+def original : PreToken → PreToken
+  | .tok t => eraseClass t
+  | .name id l => .name id l
+
+@[simp] theorem eraseClass_mkName (k : IdKind) (id : String) (l : loc) :
+    eraseClass (mkName k id l) = .name id l := by
+  cases k <;> rfl
+
+/-- Retag the token in its actual array slot. A reference can never
+    overwrite the spelling or location, or turn punctuation into a name. -/
+def retag (k : IdKind) : token → token
+  | .VAR_NAME (id, l) | .TYPEDEF_NAME (id, l) | .OTHER_NAME (id, l) => mkName k id l
+  | t => t
+
+@[simp] theorem eraseClass_retag (k : IdKind) (t : token) :
+    eraseClass (retag k t) = eraseClass t := by
+  cases t <;> first | rfl | exact eraseClass_mkName _ _ _
+
+private theorem eraseClass_modify (k : IdKind) (ts : List token) (i : Nat) :
+    (ts.modify i (retag k)).map eraseClass = ts.map eraseClass := by
+  induction ts generalizing i with
+  | nil => cases i <;> rfl
+  | cons t ts ih =>
+    cases i with
+    | zero => exact congrArg (fun a => a :: ts.map eraseClass) (eraseClass_retag k t)
+    | succ i => exact congrArg (List.cons (eraseClass t)) (ih i)
+
 /-! ## Parser state and monad -/
 
 /-- State of the pre-parser: the remaining input (whose head is replaced
@@ -427,7 +468,7 @@ def DeclMode.abstractOnly : DeclMode := ⟨false, true⟩
     protocol: the kind of an identifier is decided when the parser asks
     for it, after the reductions triggered by the `PRE_NAME` lookahead),
     the tokens emitted so far and the current typedef-name context. -/
-structure St where
+structure St (source : List PreToken) where
   input : List PreToken
   out : Array token
   ctx : Ctx
@@ -435,6 +476,7 @@ structure St where
       incremental Menhir driver keeps the same information in its two-token
       error buffer.  It has no effect on identifier classification. -/
   previous : Option token := none
+  conserved : out.toList.map eraseClass ++ input.map original = source.map original
 
 /-- Structured form of a recursive-descent pre-parser failure.  `classify`
     still renders this to its historical `String` API; source-aware callers
@@ -455,16 +497,18 @@ def ParseError.render (error : ParseError) : String :=
 instance : ToString ParseError := ⟨ParseError.render⟩
 
 /-- The pre-parser monad: state + located error messages. -/
-abbrev M := StateT St (Except ParseError)
+abbrev M (source : List PreToken) := StateT (St source) (Except ParseError)
+
+variable {source : List PreToken}
 
 /-- Location of the current token (for error messages). -/
-def curLoc : M loc := do
+def curLoc : M source loc := do
   match (← get).input with
   | t :: _ => pure (preInfo t).2
   | [] => pure default
 
 /-- Raise a located syntax error. -/
-def fail (msg : String) : M α := do
+def fail (msg : String) : M source α := do
   let state ← get
   let l ← curLoc
   let error : ParseError :=
@@ -477,29 +521,37 @@ def fail (msg : String) : M α := do
 
 /-- Raw kind of the current token: `NAME` for an identifier that has not
     been classified yet.  Never classifies. -/
-def peek : M TK := do
+def peek : M source TK := do
   match (← get).input with
   | t :: _ => pure (preInfo t).1
   | [] => pure .EOF
 
 /-- Raw kind of the token after the current one (only ever used to look for
     a punctuator, so it never needs classification). -/
-def peek2 : M TK := do
+def peek2 : M source TK := do
   match (← get).input with
   | _ :: t :: _ => pure (preInfo t).1
   | _ => pure .EOF
+
+/-- Memoize one head classification without consuming the name. -/
+def St.classifyHead (s : St source) {id : String} {l : loc} {rest : List PreToken}
+    (h : s.input = .name id l :: rest) (k : IdKind) : St source :=
+  { s with
+    input := .tok (mkName k id l) :: rest
+    conserved := by
+      simpa only [h, List.map_cons, original, eraseClass_mkName] using s.conserved }
 
 /-- OCaml `Lexer.lexer` (the `Some id` branch): classify the identifier at
     the head of the input according to the current context, memoizing the
     result in the input list.  Returns the (possibly already classified)
     kind of the current token. -/
-def peekC : M TK := do
+def peekC : M source TK := do
   let s ← get
-  match s.input with
+  match h : s.input with
   | .name id l :: rest =>
-    let t := if s.ctx.contains id then token.TYPEDEF_NAME (id, l) else token.VAR_NAME (id, l)
-    set { s with input := .tok t :: rest }
-    pure (tokInfo t).1
+    let k := if s.ctx.contains id then IdKind.typedefId else IdKind.varId
+    set (s.classifyHead h k)
+    pure (tokInfo (mkName k id l)).1
   | t :: _ => pure (preInfo t).1
   | [] => pure .EOF
 
@@ -510,34 +562,42 @@ def TK.isName : TK → Bool
 
 /-- Consume the current token and emit it (identifiers are classified
     first).  Returns the index of the emitted token. -/
-def next : M Nat := do
+def next : M source Nat := do
   let _ ← peekC
   let s ← get
-  match s.input with
+  match h : s.input with
   | .tok t :: rest =>
     let index := s.out.size
-    set { s with input := rest, out := s.out.push t, previous := some t }
+    set ({ s with
+      input := rest
+      out := s.out.push t
+      previous := some t
+      conserved := by
+        simpa only [h, Array.toList_push, List.map_append, List.map_cons, List.map_nil,
+          List.append_assoc, List.cons_append, List.nil_append, original] using s.conserved } : St source)
     pure index
   | .name _ _ :: _ => fail "internal: unclassified identifier"
   | [] => fail "unexpected end of input"
 
 /-- Consume the current token, which must be of kind `k`. -/
-def expect (k : TK) : M Unit := do
+def expect (k : TK) : M source Unit := do
   let k' ← peek
   if k' == k then discard next
   else fail s!"unexpected {k'}, expected {k}"
 
 /-- Consume the current token if it is of kind `k`. -/
-def accept (k : TK) : M Bool := do
+def accept (k : TK) : M source Bool := do
   if (← peek) == k then discard next; pure true else pure false
 
 /-- OCaml `set_id_type`: re-classify an already emitted identifier. -/
-def setIdType (r : IdRef) (k : IdKind) : M Unit :=
-  modify fun s => { s with out := s.out.set! r.idx (mkName k r.id r.loc) }
+def setIdType (r : IdRef) (k : IdKind) : M source Unit :=
+  modify fun s => { s with
+    out := s.out.modify r.idx (retag k)
+    conserved := by simpa only [Array.toList_modify, eraseClass_modify] using s.conserved }
 
 /-- `general_identifier: typedef_name | var_name`: consume an identifier
     (of either classification) and return a reference to it. -/
-def generalIdentifier : M IdRef := do
+def generalIdentifier : M source IdRef := do
   let k ← peekC
   match (← get).input with
   | .tok (.VAR_NAME (id, l)) :: _ | .tok (.TYPEDEF_NAME (id, l)) :: _ =>
@@ -546,38 +606,42 @@ def generalIdentifier : M IdRef := do
   | _ => fail s!"unexpected {k}, expected identifier"
 
 /-- `var_name: PRE_NAME VAR_NAME`: an identifier that is not a typedef name. -/
-def varName : M IdRef := do
+def varName : M source IdRef := do
   let k ← peekC
   if k == .VAR_NAME then generalIdentifier
   else if k == .TYPEDEF_NAME then fail "unexpected typedef name, expected a variable name"
   else fail s!"unexpected {k}, expected identifier"
 
 /-- `typedef_name: PRE_NAME TYPEDEF_NAME`. -/
-def typedefName : M IdRef := do
+def typedefName : M source IdRef := do
   let k ← peekC
   if k == .TYPEDEF_NAME then generalIdentifier
   else fail s!"unexpected {k}, expected typedef name"
 
+/-- Declarators, enumerators and identifiers in other namespaces can
+    override either result of a typedef lookup. -/
+def identifierAs (k : IdKind) : M source IdRef := do
+  let i ← generalIdentifier
+  setIdType i k
+  pure i
+
 /-- `%inline other_identifier`: a `general_identifier` re-classified as
     `OtherId` (tags, members, labels, attribute words, asm operand names). -/
-def otherIdentifier : M IdRef := do
-  let i ← generalIdentifier
-  setIdType i .otherId
-  pure i
+def otherIdentifier : M source IdRef := identifierAs .otherId
 
 /-- OCaml `Lexer.save_context`: capture the current context; restoring it
     is `restoreCtx`. -/
-def saveCtx : M Ctx := do pure (← get).ctx
+def saveCtx : M source Ctx := do pure (← get).ctx
 
 /-- The closure returned by OCaml `save_context ()`. -/
-def restoreCtx (c : Ctx) : M Unit := modify fun s => { s with ctx := c }
+def restoreCtx (c : Ctx) : M source Unit := modify fun s => { s with ctx := c }
 
 /-- OCaml `Lexer.declare_varname`: `id` no longer denotes a type. -/
-def declareVarname (id : String) : M Unit :=
+def declareVarname (id : String) : M source Unit :=
   modify fun s => { s with ctx := s.ctx.erase id }
 
 /-- OCaml `Lexer.declare_typename`: `id` now denotes a type. -/
-def declareTypename (id : String) : M Unit :=
+def declareTypename (id : String) : M source Unit :=
   modify fun s => { s with ctx := s.ctx.insert id }
 
 /-! ## Token classes used for lookahead decisions -/
@@ -653,7 +717,7 @@ checked as the LR grammar does). -/
 /-- `string_literals_list: STRING_LITERAL+`.  The literals are passed
     through unmerged; concatenation is the driver's job (OCaml does it in
     `Lexer.tokens_stream`). -/
-def stringLiteralsList : M Unit := do
+def stringLiteralsList : M source Unit := do
   expect .STRING_LITERAL
   while (← peek) == .STRING_LITERAL do discard next
 
@@ -662,7 +726,7 @@ mutual
 /-- `primary_expression` without the `LPAREN` alternatives (those are
     handled in `postfixExpression` / `castExpression` together with the
     type-name forms). -/
-def primaryExpression (fuel : Nat) : M Unit := do
+def primaryExpression (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -677,7 +741,7 @@ def primaryExpression (fuel : Nat) : M Unit := do
 /-- `generic_selection: GENERIC LPAREN assignment_expression COMMA
     generic_assoc_list RPAREN`, with `generic_assoc_list` /
     `generic_association` inlined. -/
-def genericSelection (fuel : Nat) : M Unit := do
+def genericSelection (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -694,7 +758,7 @@ def genericSelection (fuel : Nat) : M Unit := do
 /-- The left-recursive suffixes of `postfix_expression`:
     `[expression]`, `(argument_expression_list?)`, `. other_identifier`,
     `-> other_identifier`, `++`, `--`. -/
-def postfixSuffixes (fuel : Nat) : M Unit := do
+def postfixSuffixes (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -710,7 +774,7 @@ def postfixSuffixes (fuel : Nat) : M Unit := do
       | _ => break
 
 /-- `LBRACE initializer_list COMMA? RBRACE` of a compound literal. -/
-def compoundLiteralBody (fuel : Nat) : M Unit := do
+def compoundLiteralBody (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -719,7 +783,7 @@ def compoundLiteralBody (fuel : Nat) : M Unit := do
     expect .RBRACE
 
 /-- `postfix_expression`. -/
-def postfixExpression (fuel : Nat) : M Unit := do
+def postfixExpression (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -741,7 +805,7 @@ def postfixExpression (fuel : Nat) : M Unit := do
     postfixSuffixes fuel
 
 /-- `argument_expression_list`. -/
-def argumentExpressionList (fuel : Nat) : M Unit := do
+def argumentExpressionList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -750,7 +814,7 @@ def argumentExpressionList (fuel : Nat) : M Unit := do
       if !(← accept .COMMA) then break
 
 /-- `unary_expression`.  Returns `true` (it always is one). -/
-def unaryExpression (fuel : Nat) : M Unit := do
+def unaryExpression (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -775,7 +839,7 @@ def unaryExpression (fuel : Nat) : M Unit := do
 
 /-- `cast_expression: unary_expression | LPAREN type_name RPAREN
     cast_expression`.  Returns whether the result is a `unary_expression`. -/
-def castExpression (fuel : Nat) : M Bool := do
+def castExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -794,7 +858,7 @@ def castExpression (fuel : Nat) : M Bool := do
 
 /-- One left-associative binary level (`multiplicative_expression` ...
     `logical_or_expression`): `sub (op sub)*`. -/
-def binaryLevel (fuel : Nat) (ops : List TK) (sub : M Bool) : M Bool := do
+def binaryLevel (fuel : Nat) (ops : List TK) (sub : M source Bool) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -806,68 +870,68 @@ def binaryLevel (fuel : Nat) (ops : List TK) (sub : M Bool) : M Bool := do
     pure u
 
 /-- `multiplicative_expression`. -/
-def multiplicativeExpression (fuel : Nat) : M Bool := do
+def multiplicativeExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.STAR, .SLASH, .PERCENT] (castExpression fuel)
 /-- `additive_expression`. -/
-def additiveExpression (fuel : Nat) : M Bool := do
+def additiveExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.PLUS, .MINUS] (multiplicativeExpression fuel)
 /-- `shift_expression`. -/
-def shiftExpression (fuel : Nat) : M Bool := do
+def shiftExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.LEFT, .RIGHT] (additiveExpression fuel)
 /-- `relational_expression`. -/
-def relationalExpression (fuel : Nat) : M Bool := do
+def relationalExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.LT, .GT, .LEQ, .GEQ] (shiftExpression fuel)
 /-- `equality_expression`. -/
-def equalityExpression (fuel : Nat) : M Bool := do
+def equalityExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.EQEQ, .NEQ] (relationalExpression fuel)
 /-- `and_expression`. -/
-def andExpression (fuel : Nat) : M Bool := do
+def andExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.AND] (equalityExpression fuel)
 /-- `exclusive_or_expression`. -/
-def exclusiveOrExpression (fuel : Nat) : M Bool := do
+def exclusiveOrExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.HAT] (andExpression fuel)
 /-- `inclusive_or_expression`. -/
-def inclusiveOrExpression (fuel : Nat) : M Bool := do
+def inclusiveOrExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.BAR] (exclusiveOrExpression fuel)
 /-- `logical_and_expression`. -/
-def logicalAndExpression (fuel : Nat) : M Bool := do
+def logicalAndExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.ANDAND] (inclusiveOrExpression fuel)
 /-- `logical_or_expression`. -/
-def logicalOrExpression (fuel : Nat) : M Bool := do
+def logicalOrExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     binaryLevel fuel [.BARBAR] (logicalAndExpression fuel)
 
 /-- `conditional_expression`. -/
-def conditionalExpression (fuel : Nat) : M Bool := do
+def conditionalExpression (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -878,7 +942,7 @@ def conditionalExpression (fuel : Nat) : M Bool := do
     else pure u
 
 /-- `%inline constant_expression: conditional_expression`. -/
-def constantExpression (fuel : Nat) : M Unit := do
+def constantExpression (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -886,7 +950,7 @@ def constantExpression (fuel : Nat) : M Unit := do
 
 /-- `assignment_expression: conditional_expression | unary_expression
     assignment_operator assignment_expression`. -/
-def assignmentExpression (fuel : Nat) : M Unit := do
+def assignmentExpression (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -898,7 +962,7 @@ def assignmentExpression (fuel : Nat) : M Unit := do
       assignmentExpression fuel
 
 /-- `expression: assignment_expression (COMMA assignment_expression)*`. -/
-def expression (fuel : Nat) : M Unit := do
+def expression (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -922,7 +986,7 @@ def expression (fuel : Nat) : M Unit := do
 
     Returns whether `TYPEDEF` was seen (i.e. which of `declaration`'s
     alternatives applies). -/
-def declarationSpecifiers (fuel : Nat) (allowTypedef allowStorage : Bool) : M Bool := do
+def declarationSpecifiers (fuel : Nat) (allowTypedef allowStorage : Bool) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -948,7 +1012,7 @@ def declarationSpecifiers (fuel : Nat) (allowTypedef allowStorage : Bool) : M Bo
 /-- `struct_or_union_specifier: struct_or_union attribute_specifier_list
     other_identifier? LBRACE struct_declaration_list RBRACE
     | struct_or_union attribute_specifier_list other_identifier`. -/
-def structOrUnionSpecifier (fuel : Nat) : M Unit := do
+def structOrUnionSpecifier (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -961,7 +1025,7 @@ def structOrUnionSpecifier (fuel : Nat) : M Unit := do
       expect .LBRACE; structDeclarationList fuel; expect .RBRACE
 
 /-- `struct_declaration_list: struct_declaration*`. -/
-def structDeclarationList (fuel : Nat) : M Unit := do
+def structDeclarationList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -969,7 +1033,7 @@ def structDeclarationList (fuel : Nat) : M Unit := do
 
 /-- `struct_declaration: specifier_qualifier_list(struct_declaration)
     struct_declarator_list? SEMICOLON | static_assert_declaration`. -/
-def structDeclaration (fuel : Nat) : M Unit := do
+def structDeclaration (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -983,7 +1047,7 @@ def structDeclaration (fuel : Nat) : M Unit := do
       expect .SEMICOLON
 
 /-- `struct_declarator: declarator | declarator? COLON constant_expression`. -/
-def structDeclarator (fuel : Nat) : M Unit := do
+def structDeclarator (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -993,7 +1057,7 @@ def structDeclarator (fuel : Nat) : M Unit := do
 /-- `enum_specifier: ENUM attribute_specifier_list other_identifier? LBRACE
     enumerator_list COMMA? RBRACE | ENUM attribute_specifier_list
     other_identifier`. -/
-def enumSpecifier (fuel : Nat) : M Unit := do
+def enumSpecifier (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1008,7 +1072,7 @@ def enumSpecifier (fuel : Nat) : M Unit := do
 /-- `enumerator_list: declare_varname(enumerator) (COMMA
     declare_varname(enumerator))*` (with the trailing `COMMA?` of
     `enum_specifier`). -/
-def enumeratorList (fuel : Nat) : M Unit := do
+def enumeratorList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1020,17 +1084,16 @@ def enumeratorList (fuel : Nat) : M Unit := do
 /-- `enumerator: enumeration_constant (EQ constant_expression)?` wrapped in
     `declare_varname(_)`; `enumeration_constant: general_identifier
     { set_id_type i VarId }`. -/
-def enumerator (fuel : Nat) : M Unit := do
+def enumerator (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
-    let i ← generalIdentifier
-    setIdType i .varId
+    let i ← identifierAs .varId
     if (← accept .EQ) then constantExpression fuel
     declareVarname i.id
 
 /-- `attribute_specifier_list: attribute_specifier*`. -/
-def attributeSpecifierList (fuel : Nat) : M Unit := do
+def attributeSpecifierList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1039,7 +1102,7 @@ def attributeSpecifierList (fuel : Nat) : M Unit := do
 /-- `attribute_specifier: ATTRIBUTE LPAREN LPAREN gcc_attribute_list RPAREN
     RPAREN | PACKED LPAREN argument_expression_list RPAREN | ALIGNAS LPAREN
     argument_expression_list RPAREN | ALIGNAS LPAREN type_name RPAREN`. -/
-def attributeSpecifier (fuel : Nat) : M Unit := do
+def attributeSpecifier (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1057,7 +1120,7 @@ def attributeSpecifier (fuel : Nat) : M Unit := do
     | k => fail s!"unexpected {k}, expected an attribute"
 
 /-- `gcc_attribute_list: gcc_attribute (COMMA gcc_attribute)*`. -/
-def gccAttributeList (fuel : Nat) : M Unit := do
+def gccAttributeList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1069,7 +1132,7 @@ def gccAttributeList (fuel : Nat) : M Unit := do
     argument_expression_list? RPAREN | gcc_attribute_word LPAREN typedef_name
     COMMA argument_expression_list RPAREN { set_id_type i VarId }`;
     `gcc_attribute_word: other_identifier | CONST | PACKED`. -/
-def gccAttribute (fuel : Nat) : M Unit := do
+def gccAttribute (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1090,7 +1153,7 @@ def gccAttribute (fuel : Nat) : M Unit := do
 
 /-- `static_assert_declaration: STATIC_ASSERT LPAREN constant_expression
     COMMA string_literals_list RPAREN SEMICOLON`. -/
-def staticAssertDeclaration (fuel : Nat) : M Unit := do
+def staticAssertDeclaration (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1105,7 +1168,7 @@ def staticAssertDeclaration (fuel : Nat) : M Unit := do
 /-- `type_qualifier_list: type_qualifier+` (`type_qualifier` =
     `type_qualifier_noattr | attribute_specifier`); returns whether it was
     non-empty. -/
-def typeQualifierListOpt (fuel : Nat) : M Bool := do
+def typeQualifierListOpt (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1119,7 +1182,7 @@ def typeQualifierListOpt (fuel : Nat) : M Bool := do
 
 /-- `pointer: (STAR type_qualifier_list?)+` / `pointer1*`; returns whether
     at least one `STAR` was consumed. -/
-def pointerOpt (fuel : Nat) : M Bool := do
+def pointerOpt (fuel : Nat) : M source Bool := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1134,7 +1197,7 @@ def pointerOpt (fuel : Nat) : M Bool := do
     `LBRACK type_qualifier_list? optional(assignment_expression, RBRACK)`,
     `LBRACK STATIC type_qualifier_list? assignment_expression RBRACK`,
     `LBRACK type_qualifier_list STATIC assignment_expression RBRACK`. -/
-def arraySuffix (fuel : Nat) : M Unit := do
+def arraySuffix (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1150,7 +1213,7 @@ def arraySuffix (fuel : Nat) : M Unit := do
 
 /-- `declarator: declarator_noattrend attribute_specifier_list` (for a
     named declarator; an abstract declarator carries no attributes). -/
-def declarator (fuel : Nat) (mode : DeclMode) : M Decl := do
+def declarator (fuel : Nat) (mode : DeclMode) : M source Decl := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1162,7 +1225,7 @@ def declarator (fuel : Nat) (mode : DeclMode) : M Decl := do
     and `abstract_declarator(phantom): pointer | ioption(pointer)
     direct_abstract_declarator`.  A pointer turns `Decl_ident` into
     `Decl_other`. -/
-def declaratorNoattrend (fuel : Nat) (mode : DeclMode) : M Decl := do
+def declaratorNoattrend (fuel : Nat) (mode : DeclMode) : M source Decl := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1197,7 +1260,7 @@ def declaratorNoattrend (fuel : Nat) (mode : DeclMode) : M Decl := do
     parameter lists `LPAREN context_parameter_type_list RPAREN`
     (`Decl_ident` becomes `Decl_fun ctx`) or, for a named declarator,
     `LPAREN save_context identifier_list? RPAREN` (`Decl_krfun il`). -/
-def directDeclarator (fuel : Nat) (mode : DeclMode) : M Decl := do
+def directDeclarator (fuel : Nat) (mode : DeclMode) : M source Decl := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1205,8 +1268,7 @@ def directDeclarator (fuel : Nat) (mode : DeclMode) : M Decl := do
     let mut d : Decl ← do
       if k.isName then
         if !mode.allowName then fail s!"unexpected {k} in an abstract declarator"
-        let i ← generalIdentifier
-        setIdType i .varId
+        let i ← identifierAs .varId
         pure { id := some i, kind := .ident }
       else if k == .LPAREN then
         discard next
@@ -1248,7 +1310,7 @@ def directDeclarator (fuel : Nat) (mode : DeclMode) : M Decl := do
 
 /-- `identifier_list: var_name (COMMA var_name)*` (K&R parameter names),
     in source order. -/
-def identifierList (fuel : Nat) : M (List String) := do
+def identifierList (fuel : Nat) : M source (List String) := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1263,7 +1325,7 @@ def identifierList (fuel : Nat) : M (List String) := do
     ctx2 = save_context { ctx1 (); ctx2 }`: the parameters are declared
     (removed from the typedef names), the context is restored, and the
     parameter context is returned for a possible function body. -/
-def contextParameterTypeList (fuel : Nat) : M Ctx := do
+def contextParameterTypeList (fuel : Nat) : M source Ctx := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1274,7 +1336,7 @@ def contextParameterTypeList (fuel : Nat) : M Ctx := do
     pure ctx2
 
 /-- `parameter_type_list: parameter_list | parameter_list COMMA ELLIPSIS`. -/
-def parameterTypeList (fuel : Nat) : M Unit := do
+def parameterTypeList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1286,7 +1348,7 @@ def parameterTypeList (fuel : Nat) : M Unit := do
 /-- `parameter_declaration: declaration_specifiers(parameter_declaration)
     declare_varname(declarator) | declaration_specifiers(parameter_declaration)
     abstract_declarator(parameter_declaration)?`. -/
-def parameterDeclaration (fuel : Nat) : M Unit := do
+def parameterDeclaration (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1298,7 +1360,7 @@ def parameterDeclaration (fuel : Nat) : M Unit := do
 
 /-- `type_name: specifier_qualifier_list(type_name)
     abstract_declarator(type_name)?`. -/
-def typeName (fuel : Nat) : M Unit := do
+def typeName (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1311,7 +1373,7 @@ def typeName (fuel : Nat) : M Unit := do
 
 /-- `c_initializer: assignment_expression | LBRACE initializer_list COMMA?
     RBRACE`. -/
-def cInitializer (fuel : Nat) : M Unit := do
+def cInitializer (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1320,7 +1382,7 @@ def cInitializer (fuel : Nat) : M Unit := do
 
 /-- `initializer_list: designation? c_initializer (COMMA designation?
     c_initializer)*`, with the trailing `COMMA?` of its callers. -/
-def initializerList (fuel : Nat) : M Unit := do
+def initializerList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1331,7 +1393,7 @@ def initializerList (fuel : Nat) : M Unit := do
       if (← peek) == .RBRACE then break
 
 /-- `designation: designator_list EQ`. -/
-def designation (fuel : Nat) : M Unit := do
+def designation (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1341,7 +1403,7 @@ def designation (fuel : Nat) : M Unit := do
     expect .EQ
 
 /-- `designator: LBRACK constant_expression RBRACK | DOT other_identifier`. -/
-def designator (fuel : Nat) : M Unit := do
+def designator (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1352,7 +1414,7 @@ def designator (fuel : Nat) : M Unit := do
 
 /-- `init_declarator: declare_varname(declarator_noattrend) save_context
     attribute_specifier_list (EQ c_initializer)?`. -/
-def initDeclarator (fuel : Nat) : M Unit := do
+def initDeclarator (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1364,7 +1426,7 @@ def initDeclarator (fuel : Nat) : M Unit := do
 
 /-- `init_declarator_list? SEMICOLON` (the tail of `declaration`, after the
     first `init_declarator` if `first` is `false`). -/
-def initDeclaratorListTail (fuel : Nat) (first : Bool) : M Unit := do
+def initDeclaratorListTail (fuel : Nat) (first : Bool) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1375,7 +1437,7 @@ def initDeclaratorListTail (fuel : Nat) (first : Bool) : M Unit := do
       expect .SEMICOLON
 
 /-- `typedef_declarator: declare_typename(declarator)`. -/
-def typedefDeclarator (fuel : Nat) : M Unit := do
+def typedefDeclarator (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1384,7 +1446,7 @@ def typedefDeclarator (fuel : Nat) : M Unit := do
 
 /-- `typedef_declarator_list? SEMICOLON` (the tail of the
     `declaration_specifiers_typedef` alternative of `declaration`). -/
-def typedefDeclaratorListOpt (fuel : Nat) : M Unit := do
+def typedefDeclaratorListOpt (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1397,7 +1459,7 @@ def typedefDeclaratorListOpt (fuel : Nat) : M Unit := do
 /-- `declaration(block_item)`: `declaration_specifiers init_declarator_list?
     SEMICOLON | declaration_specifiers_typedef typedef_declarator_list?
     SEMICOLON | static_assert_declaration`. -/
-def declaration (fuel : Nat) : M Unit := do
+def declaration (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1410,7 +1472,7 @@ def declaration (fuel : Nat) : M Unit := do
 -- ### Statements
 
 /-- `statement`. -/
-def statement (fuel : Nat) : M Unit := do
+def statement (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1481,7 +1543,7 @@ def statement (fuel : Nat) : M Unit := do
 
 /-- `for_statement_header: optional(expression, SEMICOLON) |
     declaration(block_item)`. -/
-def forStatementHeader (fuel : Nat) : M Unit := do
+def forStatementHeader (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1492,7 +1554,7 @@ def forStatementHeader (fuel : Nat) : M Unit := do
 
 /-- `compound_statement: ctx = save_context LBRACE block_item_list? RBRACE
     { ctx () }`. -/
-def compoundStatement (fuel : Nat) : M Unit := do
+def compoundStatement (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1504,7 +1566,7 @@ def compoundStatement (fuel : Nat) : M Unit := do
 
 /-- `block_item: declaration(block_item) | statement | PRAGMA`.  A
     (typedef) name followed by `COLON` is a label. -/
-def blockItem (fuel : Nat) : M Unit := do
+def blockItem (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1516,7 +1578,7 @@ def blockItem (fuel : Nat) : M Unit := do
 
 /-- `asm_statement: ASM asm_attributes LPAREN string_literals_list
     asm_arguments RPAREN SEMICOLON`; `asm_attributes: (CONST | VOLATILE)*`. -/
-def asmStatement (fuel : Nat) : M Unit := do
+def asmStatement (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1529,7 +1591,7 @@ def asmStatement (fuel : Nat) : M Unit := do
 
 /-- `asm_arguments: | COLON asm_operands | COLON asm_operands COLON
     asm_operands | COLON asm_operands COLON asm_operands COLON asm_flags`. -/
-def asmArguments (fuel : Nat) : M Unit := do
+def asmArguments (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1542,7 +1604,7 @@ def asmArguments (fuel : Nat) : M Unit := do
 /-- `asm_operands: | asm_operands_ne`; `asm_operands_ne: asm_operand (COMMA
     asm_operand)*`; `asm_operand: asm_op_name string_literals_list LPAREN
     expression RPAREN`; `asm_op_name: | LBRACK other_identifier RBRACK`. -/
-def asmOperands (fuel : Nat) : M Unit := do
+def asmOperands (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1554,7 +1616,7 @@ def asmOperands (fuel : Nat) : M Unit := do
         if !(← accept .COMMA) then break
 
 /-- `asm_flags: string_literals_list (COMMA string_literals_list)*`. -/
-def asmFlags (fuel : Nat) : M Unit := do
+def asmFlags (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1566,7 +1628,7 @@ def asmFlags (fuel : Nat) : M Unit := do
 
 /-- `kr_param_declaration: declaration_specifiers(declaration(block_item))
     init_declarator_list? SEMICOLON`. -/
-def krParamDeclaration (fuel : Nat) : M Unit := do
+def krParamDeclaration (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1574,7 +1636,7 @@ def krParamDeclaration (fuel : Nat) : M Unit := do
     initDeclaratorListTail fuel true
 
 /-- `declaration_list: kr_param_declaration+`. -/
-def declarationList (fuel : Nat) : M Unit := do
+def declarationList (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1589,7 +1651,7 @@ def declarationList (fuel : Nat) : M Unit := do
     the action (re)installs the parameter context for a `Decl_fun`
     declarator (then re-declares the function name as a variable) or
     declares the K&R parameter names; `ctx` is restored after the body. -/
-def functionBody (fuel : Nat) (ctx : Ctx) (func : Decl) : M Unit := do
+def functionBody (fuel : Nat) (ctx : Ctx) (func : Decl) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1611,7 +1673,7 @@ def functionBody (fuel : Nat) (ctx : Ctx) (func : Decl) : M Unit := do
     `LBRACE` — function body; the start of a `kr_param_declaration` — K&R
     `declaration_list` then the body; otherwise the rest of an
     `init_declarator_list`. -/
-def translationItem (fuel : Nat) : M Unit := do
+def translationItem (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
@@ -1642,13 +1704,13 @@ def translationItem (fuel : Nat) : M Unit := do
           initDeclaratorListTail fuel false
 
 /-- `translation_unit_file: translation_item* EOF`. -/
-def translationUnitFile (fuel : Nat) : M Unit := do
+def translationUnitFile (fuel : Nat) : M source Unit := do
   match fuel with
   | 0 => fail "pre-parser recursion limit exceeded"
   | fuel + 1 =>
     while (← peek) != .EOF do translationItem fuel
     match (← get).input with
-    | [] => modify fun s => { s with out := s.out.push (.EOF ()) }
+    | [] => pure () -- An implicit EOF is supplied by finishOutput below.
     | _ :: rest =>
       discard next
       if !rest.isEmpty then fail "tokens after EOF"
@@ -1657,12 +1719,23 @@ end
 
 /-! ## Entry point -/
 
+/-- Supply a missing EOF for direct callers. Lexer streams already carry
+    it. Checking the array's final slot takes constant time. -/
+def finishOutput (out : Array token) : List token :=
+  if out.back? = some (.EOF ()) then out.toList else (out.push (.EOF ())).toList
+
 /-- Structured counterpart of `classify`.  Successful output is identical;
     failures retain the actual previous/current token context for the
     source-aware driver. -/
 def classifyDetailed (toks : List PreToken) : Except ParseError (List token) :=
-  match StateT.run (translationUnitFile (toks.length * 1024 + 1024)) { input := toks, out := #[], ctx := initCtx } with
-  | .ok ((), s) => .ok s.out.toList
+  let initial : St toks :=
+    { input := toks, out := #[], ctx := initCtx, conserved := rfl }
+  match StateT.run (translationUnitFile (toks.length * 1024 + 1024)) initial with
+  | .ok ((), s) =>
+    match s.input with
+    | [] => .ok (finishOutput s.out)
+    | t :: _ => .error { loc := (preInfo t).2, previous := s.previous, invalid := some t,
+                         tokenIndex := s.out.size, message := "unconsumed pre-parser input" }
   | .error error => .error error
 
 /-- Run the pre-parser (OCaml `Lexer.tokens_stream` minus string-literal

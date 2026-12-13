@@ -2748,3 +2748,11 @@ events. `transformWithDebug_validated` proves equal observations under
 per-pass validation. The explicit builds and root build (1894 jobs) passed.
 Both test files pass after separating rejection tests from the positive
 stage checks. Next extend structured switch semantics.
+
+## 2026-12-14 — Post-parity parser, identifier classification
+
+The real pre-parser conserves the source stream up to identifier classes.
+Proved local lookup, shadowing, override and scope rules. Root (1,892 jobs),
+explicit builds, regressions and axiom checks passed. Full grammar-level
+scope correctness remains open. Next, connect the source wrappers. See
+[the parser record](docs/progress/PostParity-parser.md).
