@@ -26,6 +26,10 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+The [x86-64 printer proofs](docs/progress/PostParity-printer.md) cover register
+and condition spellings and mixed label allocation. The executable compiler's
+verified boundary remains pre-expansion Asm.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
