@@ -402,3 +402,4 @@ import LCC.Runtime.SaveFrame
 import LCC.X86.Binary.Rip
 import LCC.Cfrontend.C2CClosed
 import LCC.Cparser.ElabPrimaryProof
+import LCC.Runtime.FrameFetch

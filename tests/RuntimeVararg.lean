@@ -1,5 +1,5 @@
 import LCC.Runtime.VarargABI
-import LCC.Runtime.SaveFrame
+import LCC.Runtime.FrameFetch
 
 namespace LCC.Runtime.X86.Vararg
 
@@ -24,6 +24,12 @@ namespace LCC.Runtime.X86.Vararg
 #print axioms stack_layout
 #print axioms callSave_correct
 #print axioms prologue_correct
+#print axioms local_available
+#print axioms incoming_after_frame
+#print axioms frame_disps
+#print axioms sequence_correct
+#print axioms frame_fetches
+#print axioms frame_first_fetch
 
 -- Both classes hit their final registers, then advance one shared stack
 -- index. Only four bytes of the spilled int32 are initialized.

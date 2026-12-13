@@ -4155,3 +4155,22 @@ Next extend support for immediate arithmetic and pointer-producing operations.
 [PostParity-arm](docs/progress/PostParity-arm.md) records the full set of
 condition proofs and the taken and untaken conditional branch cases. Tests
 and builds passed. Next close the remaining operation cases.
+
+## 2026-12-14 — post-parity/helpers, stack through first va_arg
+
+`Vararg.frame_first_fetch` composes the full expanded prologue and
+va_start with checked save and retrieval images on a single stack.
+Explicit builds of all 15 modules and root (1,904 jobs), 30 axiom checks
+and linked tests (16 accepted, 20 rejected, 28 execution checks) passed.
+AL, initial argument placement and the assignment of the cursor pointer
+remain explicit. Next extend retrieval to mixed sequences. See
+[the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, mixed va_arg sequences
+
+`Vararg.frame_fetches` proves an arbitrary list of checked retrievals on
+one evolving cursor after actual frame and va_start expansion. All 16
+modules and root built (1,905 jobs). All 32 axiom checks and all 32 linked
+execution tests passed, including the truncated overflow slot. Next link
+the AL input to the emitted caller fixup. Details in
+[the helpers log](docs/progress/PostParity-helpers.md).

@@ -125,7 +125,7 @@ def Incoming (a : Areas) (p : Position) (k : Kind) (r : regset) (m : Mem) (v : V
     Mem.loadv k.chunk m (a.stack.ptr (p.words * 4)) = some v ∧
     (k = .int32 → ∃ w, Mem.loadv .Mint64 m (a.stack.ptr (p.words * 4)) = some w)
 
-private theorem stack_kept {a : Areas} {p : Position} {m m' : Mem} {other : Address}
+theorem stack_kept {a : Areas} {p : Position} {m m' : Mem} {other : Address}
     {n : Int} (hf : (p.stackArg a).fits 8) (ha : Apart (p.stackArg a) 8 other n)
     (hu : Mem.unchanged_on (other.outside n) m m')
     (c : MemoryChunk) (v : Val)
@@ -140,7 +140,7 @@ private theorem stack_kept {a : Areas} {p : Position} {m m' : Mem} {other : Addr
 theorem argument_after_start {a : Areas} {p : Position} {r : regset} {k : Kind} {v : Val}
     {m m₁ m₂ : Mem} (hp : p.Valid) (rest : List Typ) (ha : Incoming a p k r m v)
     (hd : Apart a.ap 24 a.save 176)
-    (hs : SaveArea a.save m₁)
+    (hs : a.save.fits 176)
     (hr : ∀ s ∈ slots ((p.consume (k.ty::rest)).fp != 0), s.recorded a.save r m₁)
     (hu : Mem.unchanged_on (a.save.outside 176) m m₁)
     (hc : Mem.unchanged_on (a.ap.outside 24) m₁ m₂) :
@@ -168,7 +168,7 @@ theorem argument_after_start {a : Areas} {p : Position} {r : regset} {k : Kind} 
       omega
     have hlo := hpos.1
     change Mem.loadv k.chunk m₂ (a.save.ptr s.off) = some v
-    rw [Address.load hs.fit _ _ _ hlo hsize]
+    rw [Address.load hs _ _ _ hlo hsize]
     exact Mem.load_unchanged_on hc (fun _ lo hi => hd.swap.out (by omega) (by omega)) hrec
   | none =>
     rw [he] at harg
@@ -211,7 +211,7 @@ theorem first_fetch (ge : Asm.genv) (s : Emitter) (m : Mem) (r rs : regset)
   have hw₁ := available_after hw hd hu₁
   obtain ⟨code,rs',m₂,hcode,hrun,_,⟨hcursor,hu₂⟩,_⟩ :=
     expanded_start_correct ge s rs m₁ ap sp p hp hvar h1 h2 hw₁ hrdx hrsp
-  have harg := argument_after_start hpv rest hin hd hs₁ hslots hu₁ hu₂
+  have harg := argument_after_start hpv rest hin hd hs₁.fit hslots hu₁ hu₂
   obtain ⟨m₃,hfetch,hupdated⟩ := fetch_correct hpv hcursor k v harg
   refine ⟨m₁,m₂,m₃,code,rs',hsave,hcode,hrun,hfetch,hupdated,?_⟩
   exact Mem.unchanged_on_trans
