@@ -253,6 +253,7 @@ import LCC.Cparser.PackedStructs
 import LCC.Cparser.Rename
 import LCC.Cparser.Parse
 import LCC.Cparser.Cleanup
+import LCC.Cparser.CleanupProof
 import LCC.X86.TargetPrinter
 import LCC.Backend.PrintAsm
 import LCC.Debug.Debug

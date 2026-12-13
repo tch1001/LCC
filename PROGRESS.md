@@ -2442,3 +2442,13 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 — post-parity transforms, Cleanup projection
+
+`LCC.Cparser.CleanupProof` proves the accumulator and callback order of
+`programWithEvents`, export retention, and ordered resolution for collected
+identifiers. Explicit builds of Cleanup, CleanupProof and LCC passed.
+`tests/TransformCleanup.lean` passed with only propext and Quot.sound.
+Reference completeness and execution preservation remain open. Next connect
+the result to CSemantics and validate the driver passes. See
+`docs/progress/PostParity-transforms.md`.
