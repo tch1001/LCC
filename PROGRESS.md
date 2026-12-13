@@ -2623,3 +2623,10 @@ FP.compileFunction_target constructs silent calls in the selected
 RISC-V Cminor semantics and proves exact results, including NaN payloads.
 All builds and Lean checks passed. Next connect the integer fragment to
 the same semantics. [Details](docs/progress/PostParity-riscv.md).
+
+## 2026-12-14 · Post-parity RISC-V · Target integer execution
+
+TargetCall.execute_entry now proves the selected target Cminor result in
+XLEN-bit a0. Paired calls construct exact RV32 target executions. Builds
+and tests including stuck source programs passed. Next connect these
+results to a standalone main through the adapter. [Scope](docs/progress/PostParity-riscv.md).

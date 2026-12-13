@@ -374,3 +374,29 @@ dependencies are subsets of propext, Classical.choice and Quot.sound.
 This checkpoint changes no emitted instructions. No command is failing.
 Next prove target independence on the selected integer fragment and
 connect target small-step calls with the integer register proofs.
+
+## 2026-12-14 · Target integer execution
+
+TargetCall.Integer.independent derives a common optional integer value
+for all targets for each expression admitted by its syntax and variable
+checks. It accounts for stuck evaluation as well as success. The checked
+subset excludes pointers, loads and global addresses. The proof of
+translExpr_integer shows that successful selection and matching variables
+establish these checks. No successful target execution is inferred from
+a compiler success on a division by zero.
+
+TargetCall.execute_entry uses Target.Cminor.execute with the selected
+RV32 or RV64 initial memory and target operations. With a successful run,
+entry compilation and emission, it proves the exact sign-extended result
+in XLEN-bit a0 for every initial register bank. SplitLong.compileFunction_target
+instead constructs a target-indexed silent return from a compiled paired
+function and the actual initial machine bits, proving agreement with a1/a0.
+
+Explicit MachineCall, TargetInteger, TargetEntry, TargetSplit, LCC.RISCV
+and LCC builds passed (1,939 jobs). Lean checks include both target
+executions, insufficient fuel and stuck division on each target, with
+only propext, Classical.choice and Quot.sound in the axiom reports.
+No failing command. The emitted code has not changed. Next connect the
+target execution and integer machine results to the preprocessed C
+adapter for a checked standalone main. The Cabs translation, final text
+and object semantics remain outside the proofs.
