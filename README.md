@@ -44,6 +44,10 @@ requires every completed call to satisfy the selected external semantics.
 supplies volatile read values, subject to type and symbol checks.
 `executeStandard` combines these handlers with the target-specific known
 builtin and runtime tables. Other calls still need explicit handling.
+`compileFor` validates the program target, configuration and optional request.
+`execute_compiled` carries a successful `executeStandard` result through a
+successful `compileFor` to the same trace and return code in pre-expansion
+Asm. This backend remains restricted to x86-64 Linux.
 
 The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
 ARM Mach programs into pre-expansion assembly and executes internal code with

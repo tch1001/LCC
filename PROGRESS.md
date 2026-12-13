@@ -4224,3 +4224,12 @@ Built Elab, ElabArithmeticProof, ElabComplete and root. All nine lane
 test files passed with 53 standard axiom checks. Direct whole-file
 correctness remains open. Next, expression statements and control flow.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 · Post-parity targets · Checked Cminor backend
+
+Target.Backend.compileFor validates the program target and request before
+calling the real backend trace. execute_compiled proves the same terminating
+behavior in generated pre-expansion Asm, without any source safety premise
+beyond the two successful computations. TargetBackend, both CLI checks and
+root passed. Next prove completeness for closed finite event executions.
+See [the target receipt](docs/progress/PostParity-targets.md).
