@@ -2508,3 +2508,13 @@ file IO. `LCC.Driver.EntryProof` is an explicit build target because a root
 import would re-export `main`. Module, root and three new entry receipts pass.
 Next characterize successful preprocessor, assembler and linker process
 observations. See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 — pipeline, external process observations
+
+`ToolProof` supplies ordered per-action receipts from `main_correct`,
+including actual child spawn and zero exit for the preprocessor, assembler
+and linker. Piped output and response files have explicit write witnesses.
+Exposed four existing Driveraux helpers for the proofs. Root, executable,
+modules, 29 driver and five core receipts pass. No host semantics implied.
+Next check mixed modes and failed host tools in a focused regression.
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md) records exact scope.

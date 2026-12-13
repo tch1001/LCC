@@ -41,7 +41,7 @@ private def responseFileQuote : response_file_style → String → String
   | .Diab => Responsefile.diab_quote
   | .Unsupported => id
 
-private def responseFileContents (style : response_file_style) (args : List String) : String :=
+def responseFileContents (style : response_file_style) (args : List String) : String :=
   String.intercalate " " ((args.drop 1).map (responseFileQuote style))
 
 /- The two target syntaxes intentionally differ: GNU escapes whitespace and
@@ -60,7 +60,7 @@ private def logCommand (cfg : Config) (stdout : Option System.FilePath)
       | some f => s!" > {f}"
     IO.eprintln ("+ " ++ String.intercalate " " (args.map quoteForLog) ++ redirection)
 
-private def commandDirect (cfg : Config) (stdout : Option System.FilePath)
+def commandDirect (cfg : Config) (stdout : Option System.FilePath)
     (args : List String) : IO Nat := do
   let some cmd := commandName args
     | throw (IO.userError "cannot execute an empty command")
@@ -78,11 +78,11 @@ private def commandDirect (cfg : Config) (stdout : Option System.FilePath)
       IO.FS.writeFile file output
       return code.toNat
 
-private def shouldUseResponseFile (cfg : Config) (args : List String) : Bool :=
+def shouldUseResponseFile (cfg : Config) (args : List String) : Bool :=
   cfg.responseFileStyle != .Unsupported &&
     args.foldl (fun n arg => n + arg.length + 1) 0 > cfg.responseFileThreshold
 
-private def commandWithResponseFile (cfg : Config) (stdout : Option System.FilePath)
+def commandWithResponseFile (cfg : Config) (stdout : Option System.FilePath)
     (args : List String) : IO Nat := do
   let some cmd := commandName args
     | throw (IO.userError "cannot execute an empty command")

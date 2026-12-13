@@ -141,3 +141,29 @@
 * The target contract is still per-unit pre-expansion Asm under
   `ExternalCalls`. Host process, filesystem and executable semantics
   remain separate. Next prove the actual host-tool success observations.
+
+## 2026-12-14 — successful host-tool calls and the ordered plan receipt
+
+* Four existing `Driveraux` helpers are now visible to the proof module.
+  Their computations are unchanged. `command_exit` recovers the invoked
+  command and child handle, argument array and the child wait code.
+  Redirected output gives a pipe read and file write carrying the same
+  string. Long commands give a successful response-file write and actual
+  invocation with the single replacement argument.
+* `preprocess_exit`, `assemble_exit`, and `link_exit` rule out a nonzero exit
+  on each normal tool return. `ActionsRun.receipt` lifts these facts into
+  `PlanReceipt` in action order, alongside explicit artifact resolution,
+  frontend and compiler outcomes and final emission. The successful
+  non-interpreter case of `main_correct` now includes such a receipt for
+  its single session.
+* These are observations of Lean IO calls. They leave open response
+  interpretation by tools, filesystem persistence, file aliasing, exact
+  bytes fetched in another operation, environment behavior and the
+  semantics of preprocessing, assembly and linking.
+* `lake build LCC.Driver.Driveraux LCC.Driver.RunPlanProof LCC.Driver.ToolProof LCC.Driver.EntryProof LCC lcc`
+  passed. Running `lake env lean` on `tests/PipelineProof.lean`,
+  `tests/PipelineEntryProof.lean`, and `tests/ProofBoundary.lean` reports
+  only standard axioms on all 26 + 3 + 5 declarations.
+* Next exercise mixed instrumentation modes and failed tool invocations.
+  Other worktrees may also update the CLI. The integration lane owns the
+  corresponding adjustment of the entrypoint theorem.

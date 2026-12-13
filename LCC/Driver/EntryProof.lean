@@ -4,7 +4,7 @@
   root-level main definition to every library client.
 -/
 import LCCMain
-import LCC.Driver.RunPlanProof
+import LCC.Driver.ToolProof
 
 namespace LCC.Pipeline
 
@@ -149,10 +149,11 @@ theorem main_success (argv : List String) {w t}
     unit was read, translated, compiled and emitted. The semantics applies
     to the pre-expansion program passed to the real renderer. -/
 def CompiledCommand [ExternalCalls] (arguments : List String)
-    (config : Configuration.Config) (parsed : Driver.State) : Prop :=
+    (config : Configuration.Config) (parsed : Driver.State) (plan : Driver.CompilationPlan) : Prop :=
   ∃ s : Session,
     s.state = reported parsed ∧ s.config = config ∧ s.frontEnd = defaultFrontEnd ∧
     s.argv = arguments ∧
+    (∃ a b, PlanReceipt s plan.actions a b) ∧
     ∀ name ∈ Driver.requestedUnits s.state,
       ∃ input output a b text u tr ds asm cwd sources assembly v,
         compileCFile s name input output a = .ok () b ∧
@@ -185,7 +186,7 @@ theorem main_correct [ExternalCalls] (argv : List String) {w t}
          parsed.common.diagnostics.num_errors = 0 ∧
          ∃ plan start, Driver.compilation_plan (reported parsed) = .ok plan ∧
            runPlan (reported parsed) plan config defaultFrontEnd arguments start = .ok 0 t ∧
-           (parsed.common.flags.option_interp = true ∨ CompiledCommand arguments config parsed))) := by
+           (parsed.common.flags.option_interp = true ∨ CompiledCommand arguments config parsed plan))) := by
   rcases main_success argv h with test | ⟨args, cfg, initial, parsed, u, v, z,
       hargs, hcfg, valid, hinit, hp, result⟩
   · exact .inl test
@@ -197,9 +198,10 @@ theorem main_correct [ExternalCalls] (argv : List String) {w t}
   cases hi : parsed.common.flags.option_interp with
   | true => exact .inl rfl
   | false =>
-    obtain ⟨_, s, hs, hc, hf, ha, hall⟩ :=
+    obtain ⟨_, s, hs, hc, hf, ha, ⟨_, _, history⟩, hall⟩ :=
       planned_compilation_correct (reported parsed) plan cfg args hi planned run
-    refine .inr ⟨s, hs, hc, hf, ha, ?_⟩
+    have hno := (Driver.compilation_plan_sources (s := reported parsed) hi planned).1
+    refine .inr ⟨s, hs, hc, hf, ha, ⟨_, _, history.receipt hf hno⟩, ?_⟩
     intro name hname
     rw [hs] at hname
     obtain ⟨_, _, path, dest, _, _, a, b, text, u', tr, ds, asm, cwd, sources,
