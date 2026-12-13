@@ -77,7 +77,8 @@ cover Elab's scanner and kind selection for unsuffixed signed-int literals,
 lexical lookup, fresh automatic local introduction, recursive integer
 expressions and function bodies with pure computations, nested blocks,
 conditionals and returns under a lexical scope relation and recursion
-budgets.
+budgets. For a single fresh `int main(void)` with such a body, direct
+proofs recover both raw declarations emitted before Cleanup.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

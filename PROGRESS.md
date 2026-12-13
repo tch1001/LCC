@@ -2571,3 +2571,12 @@ returns. Lexical environment and recursion bounds are explicit. Built
 Elab, ElabArithmeticProof, ElabComplete, ElabBodyProof and root. Ten
 test files and 63 axiom checks passed. Next, the main definition wrapper.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • C99 main definition
+
+Proved direct success and exact raw emissions of `int main(void)` under
+source-only body and budget conditions and explicit freshness premises.
+The singleton main projection preserves the return observation. Built
+Elab, ElabBodyProof, ElabMainProof and root. Eleven regression files
+and 70 axiom checks passed. Next, connect to actual Cleanup and file runs.
+[Lane note](docs/progress/PostParity-elab.md).

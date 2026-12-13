@@ -329,3 +329,28 @@ in `tests/ElabBodyProof.lean`. All 63 axiom checks report only the three
 standard axioms or a subset. Next, connect direct body correctness to
 the function-definition wrapper, which handles main's implicit return
 and the special static function-name declaration.
+
+## 2026-12-14 • From main's C99 declarator to the raw buffer
+
+`ElabMainProof` proves a direct execution theorem for the real
+`Elab.elab_definition` for `int main(void)` with a `DirectBody` input. It
+includes the declarator and empty-parameter conversion, the fresh global
+and local bindings, hidden constant array, implicit return of zero, and
+both emissions. The anonymous void parameter consumes a stamp. Hence the
+emitted main stamp is the original counter plus one, and the array stamp
+and final counter are the original plus three. The implementation runs
+with debug callbacks either enabled or disabled. The top-level maps
+must be empty, the initial builtin table cannot contain main, and the
+input environment must be free of prior main and __func__ identifiers
+and typedefs. Statement and expression fuel bounds remain explicit.
+
+`Main.elaborate` proves the exact raw reverse-order prefix, and typing
+and partial return-value agreement of the singleton main definition
+after projecting out the array. It does not yet prove the actual Cleanup
+projection or success of the final warning checks. Elab adds proof-only
+worker equations and a checked declarator result. Elab, ElabBodyProof,
+ElabMainProof and root built. All eleven regression files passed with 70
+standard axiom checks. `tests/ElabMainProof.lean` checks a general symbolic
+location example and six complete real parser, builtin, buffer and
+post-Cleanup executions. Next, recover the exact result of successful
+`elab_file` and prove array removal.
