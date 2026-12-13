@@ -4605,3 +4605,10 @@ Linux, interpreter runs imply a Csem behavior under the ordinary safety
 premise without requiring backend success. Guarded compilation agrees with
 Compiler.transf_c_program. Root and TargetSimplExpr passed. Next address
 ABI-specific initialization. See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — Post-parity C2C, finite structured loops
+
+Proved the actual while, do-while and for statement conversions preserve
+finite source runs in every Csem evaluation order. All 32 modules, LCC
+and nineteen tests passed. Next lift the loop result to programs. See
+docs/progress/PostParity-c2c.md.

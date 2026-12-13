@@ -210,6 +210,8 @@ the driver's builtin environment and debug replay. It requires a defined
 source return and an initially regular atom table, including the driver's
 empty one. The closed-expression variant also permits arbitrary initial
 atom tables. Both require entry name `main`.
+A separate statement proof covers finite while, do-while and for loops,
+including continue, break and return.
 The regular command-line path still runs the unrestricted C2C translator.
 
 ## Status (2026-12-05)
