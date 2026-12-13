@@ -4266,3 +4266,13 @@ modeled run. Explicit and root builds passed (1,913 jobs). Eleven tests
 and seven standard axiom reports passed. See the
 [receipt](docs/progress/PostParity-x86.md). Next, prove temporary stack
 releases never consume caller words.
+
+## 2026-12-14 • Elab lane • Direct function-body elaboration
+
+Directly proved successful execution, validation and preservation through
+Elab's real label scan, branch scopes and signed-int function body for
+null statements, pure computations, nested blocks, conditionals and
+returns. Lexical environment and recursion bounds are explicit. Built
+Elab, ElabArithmeticProof, ElabComplete, ElabBodyProof and root. Ten
+test files and 63 axiom checks passed. Next, the main definition wrapper.
+[Lane note](docs/progress/PostParity-elab.md).

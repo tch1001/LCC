@@ -411,3 +411,4 @@ import LCC.Cparser.ElabArithmeticProof
 import LCC.Runtime.Caller
 import LCC.X86_32.StackBound
 import LCC.X86.Win64StackBound
+import LCC.Cparser.ElabBodyProof
