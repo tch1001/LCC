@@ -37,16 +37,31 @@ open Asm Smallstep
 
 theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (tm : Mem)
     {sg : Mach.genv} {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset}
-    {op : Operation} {args : List Mreg} {dst : Mreg} {m : Mem} {sp x : Val}
+    {op : Operation} {args : List Mreg} {dst : Mreg} {m : Mem} {b : Block} {p : Ptrofs} {x : Val}
     {reloc : Ident → Bool} {ac k : Code}
     (ok : IntegerOp op args)
-    (eval : eval_operation sg sp op (Mach.reglist ms args) m = some x)
+    (sym : ∀ id, LCC.Genv.find_symbol ge id = LCC.Genv.find_symbol sg id)
+    (sp : rs .SP = .Vptr b p)
+    (eval : eval_operation sg (.Vptr b p) op (Mach.reglist ms args) m = some x)
     (tr : transl_op reloc op args dst k = .ok ac)
     (loc : Located ge rs ac) (agree : Agree ms rs) :
     ∃ t, Plus (Step abi rel) ge (.State rs tm) E0 (.State t tm) ∧
       Located ge t k ∧ t .SP = rs .SP ∧ SameBlock rs t ∧
       Agree (Mach.Regmap.set dst x (Mach.undef_regs (destroyed_by_op op) ms)) t := by
   cases ok with
+  | reg ok =>
+    have le := ok.lessdef sym agree sp eval
+    obtain ⟨t, run, next, tsp, same, result, kept⟩ :=
+      (ok.plan rel ge rs sp tr).steps abi tm loc
+    rw [ok.destroyed]
+    refine ⟨t, run, next, tsp, same, ?_⟩
+    intro r
+    by_cases e : r = dst
+    · subst r
+      rw [result]
+      simpa [Mach.Regmap.set] using le
+    · rw [kept r e]
+      simpa [Mach.Regmap.set, Mach.undef_regs, e] using agree r
   | int n =>
     change some (.Vint n) = some x at eval
     cases eval
@@ -67,7 +82,7 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
       agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
   | bin b a1 a2 =>
     have hx : b.eval (ms a1) (ms a2) = x :=
-      Option.some.inj ((b.eval_eq sg sp (ms a1) (ms a2) m).symm.trans eval)
+      Option.some.inj ((b.eval_eq sg (.Vptr _ _) (ms a1) (ms a2) m).symm.trans eval)
     subst x
     obtain ⟨t, run, next, tsp, same, agree'⟩ := b.steps abi rel tm tr loc agree
     rw [b.destroyed]
@@ -149,7 +164,8 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
       cases step with
       | exec_Mop _ _ _ _ _ _ _ _ _ v ms' eval hrs =>
         obtain ⟨k, hk, hop⟩ := transl_op_inv tr
-        obtain ⟨t, run, next, tsp, same, agree'⟩ := ok.simulate abi rel tm eval hop loc agree
+        obtain ⟨t, run, next, tsp, same, agree'⟩ :=
+          ok.simulate abi rel tm (symbols_preserved trprog) sp eval hop loc agree
         subst ms'
         exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
     | @get off ty dst c tail =>

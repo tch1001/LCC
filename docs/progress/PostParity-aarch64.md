@@ -262,3 +262,22 @@ index examples, and a symbolic byte program backward simulation.
 Printed axioms remain a subset of propext, Classical.choice and
 Quot.sound. Next cover addition of immediates and address construction.
 Calls, many operations, earlier passes, expansion and printing remain open.
+
+## 2026-12-14 — Immediate arithmetic and address construction
+
+AsmImmediate proves addimm32_plan and addimm64_plan for any integer,
+including split 12-bit fields, subtraction of a negated immediate,
+and positive and negative large values materialized in X16. The reusable
+Writes relation provides non-empty execution and register preservation.
+loadsymbol_plan uses the explicit symbol split for local symbols and
+proves correctness of the relocatable path with an arbitrary addend.
+AsmRegister and the two simulations now cover Omove (integer and FP),
+Olowlong, Oaddimm, Oaddlimm, Oaddrstack and Oaddrsymbol.
+
+Explicit AsmImmediate, AsmRegister, AsmLabels, AsmSimulation, LCC.AArch64
+and LCC builds passed (1927 jobs). tests/AArch64.lean passed, including
+backward simulation of an indexed stack store/load with arbitrary input
+and addend and execution of signed/large immediates. New printed axioms
+are propext, Classical.choice and Quot.sound. Next cover calls and return
+addresses. Many operations, earlier passes, expansion and printing are
+still open. The driver remains closed.

@@ -404,3 +404,37 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms transl_store_steps
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def indexedProgram (x d : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main
+    [.Mop (.Oaddrstack 16) [] .R1, .Mop (.Ointconst 1) [] .R2,
+     .Mop (.Ointconst x) [] .R3, .Mop (.Oaddimm d) [.R3] .R3,
+     .Mstore .Mint32 (.Aindexed2ext .Xuns32 (mk_amount64 2)) [.R1,.R2] .R3,
+     .Mload .Mint32 (.Aindexed 4) [.R1] .R0, .Mreturn] 32)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x d : Int32) {tp : Asm.Program}
+    (h : transf_program symbols (indexedProgram x d) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (indexedProgram x d)) (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH) (f := int_main
+    [.Mop (.Oaddrstack 16) [] .R1, .Mop (.Ointconst 1) [] .R2, .Mop (.Ointconst x) [] .R3,
+     .Mop (.Oaddimm d) [.R3] .R3,
+     .Mstore .Mint32 (.Aindexed2ext .Xuns32 (mk_amount64 2)) [.R1,.R2] .R3,
+     .Mload .Mint32 (.Aindexed 4) [.R1] .R0, .Mreturn] 32)
+    h rfl rfl (.op (.reg (.stack 16)) (.op (.int 1) (.op (.int x)
+      (.op (.reg (.add d .R3)) (.store (.load .ret))))))
+
+#guard runMach [.Mop (.Olongconst 0x100001234) [] .R0,
+  .Mop (.Oaddlimm 0xffffffff00000000) [.R0] .R0, .Mop .Olowlong [.R0] .R0,
+  .Mop (.Oaddimm (I32.repr (-0x1234))) [.R0] .R1, .Mop .Omove [.R1] .R0,
+  .Mreturn] == some 0
+
+#print axioms addimm32_plan
+#print axioms addimm64_plan
+#print axioms loadsymbol_plan
+#print axioms RegisterOp.plan
+
+end LCC.AArch64

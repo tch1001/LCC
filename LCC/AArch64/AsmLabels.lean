@@ -3,12 +3,13 @@
   the code generator recursively, including variable-length constants.
 -/
 import LCC.AArch64.AsmFrames
-import LCC.AArch64.AsmMemory
+import LCC.AArch64.AsmRegister
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
 
 inductive IntegerOp : Operation → List Mreg → Prop where
+  | reg {op args} (ok : RegisterOp op args) : IntegerOp op args
   | int (x : Int32) : IntegerOp (.Ointconst x) []
   | long (x : Int64) : IntegerOp (.Olongconst x) []
   | bin (b : BinaryInt) (a1 a2 : Mreg) : IntegerOp b.op [a1, a2]
@@ -108,11 +109,24 @@ theorem TargetLabel.moves {lbl : Label} {c t k : Code} {rs rs' : Regset}
     rintro rfl
     contradiction
 
+theorem Writes.labels {rel : Relocation} {ge : Asm.Genv} {r : Preg}
+    {k ac : Code} {v : Val} {rs : Regset} {lbl : Label} {target : Code}
+    (plan : Writes rel ge r v k ac rs) (h : TargetLabel lbl k target) : TargetLabel lbl ac target := by
+  induction plan with
+  | last p _ => exact h.skip (p _)
+  | first _ p _ _ ih => exact ih.skip (p _)
+  | moves run _ _ ih => exact ih.moves run
+
 theorem IntegerOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
     {reloc : Ident → Bool} {lbl : Label} {c t k : Code} (ok : IntegerOp op args)
     (tr : transl_op reloc op args dst t = .ok c) (h : TargetLabel lbl t k) :
     TargetLabel lbl c k := by
   cases ok with
+  | reg ok =>
+    let rs : Regset := fun _ => .Vptr .xH 0
+    have plan := ok.plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) rs
+      (b := .xH) (p := 0) rfl tr
+    exact plan.labels h
   | int n =>
     change Res.bind (ireg_of dst) (fun rd => .ok (loadimm32 rd n t)) = .ok c at tr
     cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction

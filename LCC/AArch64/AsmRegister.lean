@@ -1,0 +1,109 @@
+/- Address, move, truncation and add-immediate operations. -/
+import LCC.AArch64.AsmImmediate
+
+namespace LCC.AArch64.Asmgen
+open Asm Smallstep
+
+inductive RegisterOp : Operation → List Mreg → Prop where
+  | move (r : Mreg) : RegisterOp .Omove [r]
+  | low (r : Mreg) : RegisterOp .Olowlong [r]
+  | add (n : Int32) (r : Mreg) : RegisterOp (.Oaddimm n) [r]
+  | addl (n : Int64) (r : Mreg) : RegisterOp (.Oaddlimm n) [r]
+  | stack (ofs : Ptrofs) : RegisterOp (.Oaddrstack ofs) []
+  | symbol (id : Ident) (ofs : Ptrofs) : RegisterOp (.Oaddrsymbol id ofs) []
+
+def register_value (ge : Asm.Genv) (rs : Regset) (op : Operation) (args : List Mreg) :=
+  (eval_operation ge (rs .SP) op (Mach.reglist (rs ∘ preg_of) args) Mem.empty).getD .Vundef
+
+theorem RegisterOp.destroyed {op : Operation} {args : List Mreg} (ok : RegisterOp op args) :
+    destroyed_by_op op = [] := by cases ok <;> rfl
+
+theorem RegisterOp.lessdef {op : Operation} {args : List Mreg} (ok : RegisterOp op args)
+    {sg : Mach.genv} {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset} {m : Mem} {sp x : Val}
+    (sym : ∀ id, LCC.Genv.find_symbol ge id = LCC.Genv.find_symbol sg id)
+    (agree : Agree ms rs) (hsp : rs .SP = sp)
+    (eval : eval_operation sg sp op (Mach.reglist ms args) m = some x) :
+    Val.lessdef x (register_value ge rs op args) := by
+  unfold register_value
+  rw [eval_operation_preserved sg ge sym, hsp]
+  cases ok with
+  | move r => cases eval; exact agree r
+  | low r => cases eval; exact Val.loword_lessdef _ _ (agree r)
+  | add n r => cases eval; exact Val.add_lessdef _ _ _ _ (agree r) (.lessdef_refl _)
+  | addl n r => cases eval; exact Val.addl_lessdef _ _ _ _ (agree r) (.lessdef_refl _)
+  | stack => cases eval; exact .lessdef_refl _
+  | symbol => cases eval; exact .lessdef_refl _
+
+set_option maxHeartbeats 500000 in
+theorem RegisterOp.plan {op : Operation} {args : List Mreg} (ok : RegisterOp op args)
+    (rel : Relocation) (ge : Asm.Genv) (rs : Regset) {b : Block} {p : Ptrofs}
+    (sp : rs .SP = .Vptr b p) {reloc : Ident → Bool} {dst : Mreg} {k ac : Code}
+    (tr : transl_op reloc op args dst k = .ok ac) :
+    Writes rel ge (preg_of dst) (register_value ge rs op args) k ac rs := by
+  cases ok with
+  | move r =>
+    change Writes _ _ _ (rs (preg_of r)) _ _ _
+    change (match preg_of dst, preg_of r with
+      | .IR rd, .IR ra => Res.ok (Instruction.Pmov rd ra :: k)
+      | .FR rd, .FR ra => Res.ok (Instruction.Pfmov rd ra :: k)
+      | _, _ => Res.error (msg "Asmgen.Omove")) = .ok ac at tr
+    cases hd : preg_of dst <;> cases hr : preg_of r <;>
+      simp only [hd, hr] at tr <;> try contradiction
+    all_goals cases tr; exact .last (by simp) (fun _ _ => rfl)
+  | low r =>
+    change Res.bind (ireg_of dst) (fun rd => Res.bind (ireg_of r) (fun ra =>
+      if rd ≠ ra then Res.assertionFailed else .ok (.Pcvtx2w rd :: k))) = .ok ac at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases hr : ireg_of r <;> simp only [hr] at tr <;> try contradiction
+    split at tr
+    · contradiction
+    next he =>
+      have := Classical.byContradiction he
+      subst_vars
+      cases tr
+      change Writes _ _ _ (Val.loword (rs (preg_of r))) _ _ _
+      rw [ireg_of_eq hd, ireg_of_eq hr]
+      exact .last (by simp) (fun _ _ => rfl)
+  | add n r =>
+    change Writes _ _ _ (Val.add (rs (preg_of r)) (.Vint n)) _ _ _
+    change Res.bind (ireg_of dst) (fun rd => Res.bind (ireg_of r)
+      (fun ra => .ok (addimm32 rd ra n k))) = .ok ac at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases hr : ireg_of r <;> simp only [hr] at tr <;> try contradiction
+    cases tr
+    rw [ireg_of_eq hd, ireg_of_eq hr]
+    exact addimm32_plan rel ge _ k rs _ n
+      (fun h => (preg_not_reserved r).1 ((ireg_of_eq hr).trans (congrArg Preg.IR h)))
+  | addl n r =>
+    change Writes _ _ _ (Val.addl (rs (preg_of r)) (.Vlong n)) _ _ _
+    change Res.bind (ireg_of dst) (fun rd => Res.bind (ireg_of r)
+      (fun ra => .ok (addimm64 rd ra n k))) = .ok ac at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases hr : ireg_of r <;> simp only [hr] at tr <;> try contradiction
+    cases tr
+    rename_i rd src
+    rw [ireg_of_eq hd, ireg_of_eq hr]
+    exact addimm64_plan rel ge rd k rs src n
+      (fun h => (preg_not_reserved r).1 ((ireg_of_eq hr).trans h))
+  | stack ofs =>
+    change Writes _ _ _ (Val.offset_ptr (rs .SP) ofs) _ _ _
+    change Res.bind (ireg_of dst) (fun rd =>
+      .ok (addimm64 rd .XSP (POfs.to_int64 ofs) k)) = .ok ac at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases tr
+    rename_i rd
+    rw [ireg_of_eq hd, POfs.to_int64_eq]
+    have h := addimm64_plan rel ge rd k rs .XSP ofs (by decide)
+    simpa only [preg_of_iregsp, sp, Val.offset_ptr, Val.addl, LCC.Archi.ptr64, POfs.of_int64_eq,
+      if_true] using h
+  | symbol id ofs =>
+    change Writes _ _ _ (LCC.Genv.symbol_address ge id ofs) _ _ _
+    change Res.bind (ireg_of dst) (fun rd =>
+      .ok (loadsymbol reloc rd id ofs k)) = .ok ac at tr
+    cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
+    cases tr
+    rw [ireg_of_eq hd]
+    exact loadsymbol_plan rel ge _ k rs _ id ofs
+      (fun h => (preg_not_reserved dst).1 ((ireg_of_eq hd).trans (congrArg Preg.IR h)))
+
+end LCC.AArch64.Asmgen
