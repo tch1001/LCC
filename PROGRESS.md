@@ -3956,3 +3956,17 @@ Extended the forward and backward simulations to stack loads and stores,
 including materialized offsets and more-defined target memory. Explicit
 modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next target general indexed memory instructions. Full simulation remains open.
+
+## 2026-12-14 · ARM32 memory simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records effective address
+and fetched execution proofs for all load and store forms, with explicit
+stores conditional on a defined source value. Builds and tests passed.
+Next connect label lookup and branches.
+
+## 2026-12-14 · ARM32 label lookup and jumps
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records label preservation
+for all instructions, existence of call return offsets and simulation of
+jumps and jump tables. Explicit builds, root and tests passed. Next prove
+condition-code generation and conditional branches.
