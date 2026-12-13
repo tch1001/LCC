@@ -74,3 +74,23 @@
   both the external read and final assembly emission. IO exceptions, timing
   measurements themselves, files on disk and execution of machine code are
   independent of the current result.
+
+## 2026-12-14 — `compileCFile` from actual read to actual write
+
+* `Pipeline.timeIO_returns` handles the IO timers and exception branch.
+  `parse_c_file_result` recovers the actual frontend success including
+  diagnostics and the dump side effects.
+* `Pipeline.compileCFile_correct` applies to every normal return with
+  `s.frontEnd = defaultFrontEnd`. It recovers the text read by this call,
+  its `FrontendHook.run` translation, actual IO transitions for compilation
+  and the successful dump receipt, pre-expansion simulation, real debug or
+  normal rendering and the successful `emitAssembly` transition ending at
+  the final world. The read and write are Lean IO facts, with no claim
+  about bytes persisted to a file or the behavior of other processes.
+* `Pipeline.compileCFile_plain` supplies the direct expansion and text
+  equalities needed for downstream checking when debug mode is off.
+  No source validity, semantic correctness of rendering or successful
+  execution of the external build tools is presumed.
+* `lake build LCC.Driver.CompileFileProof LCC` passes. The 17 declarations in
+  `lake env lean tests/PipelineProof.lean` report only the standard three
+  axioms or a subset. Next lift to `runPlan` and the planned C units.

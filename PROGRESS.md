@@ -2475,3 +2475,14 @@ reader into named functions without changing the flags or pass order.
 Root, executable, three modules, all 13 kernel checks, allocation and timings
 smoke tests pass. Next establish input-read to assembly-emission provenance
 for `compileCFile` in [PostParity-pipeline](docs/progress/PostParity-pipeline.md).
+
+## 2026-12-14 — pipeline, file compiler IO
+
+`LCC.Driver.CompileFileProof` recovers actual input and emission IO transitions
+for successful default-frontend `compileCFile` runs. This includes the precise
+pure frontend output, traced compiler and successful dump receipt, core
+simulation and both expansion/rendering paths. `compileCFile_plain` isolates
+the non-debug expander and printer for integration. Explicit and root builds
+and 17 kernel receipts pass. Filesystem semantics and tool fidelity remain
+open. Next connect the executable plan loop per
+[PostParity-pipeline](docs/progress/PostParity-pipeline.md).

@@ -283,6 +283,7 @@ import LCC.Driver.FrontendHook
 import LCC.Driver.Pipeline
 import LCC.Driver.PipelineProof
 import LCC.Driver.PipelineIOProof
+import LCC.Driver.CompileFileProof
 import LCC.Driver.IOProof
 import LCC.Driver.FrontendHookProof
 import LCC.Driver.CompilerProfile
