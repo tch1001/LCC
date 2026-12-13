@@ -128,3 +128,29 @@ byte-identical assemblies and **84/84** identical status/stdout results.
 Next, pair independent raw-token and merging specifications with resolution
 and derivation, and remove intermediate implementation equalities from the
 resulting specification. Full grammar-level scope correctness remains open.
+
+## 2026-12-14 — Completeness without an assumed LR fuel bound
+
+`ParserSize.lean` checks one linear inequality for each of the 337
+generated productions. The offsets bound nodes minus 32 times token count
+for the symbol in question, including the nullable nonterminals. Mutual
+induction proves `pt_size tree + 30 ≤ 32 * word.length` for every derivation
+of the whole file. The finite table was found by iterating the production
+constraints starting at −31. Only the kernel-checked certificate matters.
+
+`ParseCompleteness.lean` proves automatic fuel sufficiency for every
+grammatical word, including implicit and early EOF, and uniqueness of the
+Cabs semantic value. `parse_string_exact_iff` drops the fuel condition
+entirely on a successful terminated token stream. If a manual-fuel parse
+succeeds, automatic fuel yields the same AST. After successful tokenization
+and classification, rejecting the input implies no grammar derivation for
+the visible word. These results require no assumption about the size of
+the parse tree. They do not bound the recursive pre-parser or the number
+of steps on malformed LR inputs.
+
+Explicit builds of `ParserSize` and `ParseCompleteness`, root `LCC`
+(1,896 jobs), and `lake env lean tests/ParserBoundary.lean` passed. The
+size theorem uses only `propext` and `Quot.sound`. Other new receipts use
+at most those and `Classical.choice`. The sibling integration lane already
+owns instantiation of the source relation with separate lexer proofs.
+Next, investigate a step bound for all LR results, including rejection.

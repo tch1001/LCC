@@ -3,6 +3,7 @@ import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.PreparserProof
 import LCC.Cparser.TypedefProof
 import LCC.Cparser.ParseProof
+import LCC.Cparser.ParseCompleteness
 
 namespace LCC.Cparser
 open Parser Parse
@@ -82,5 +83,13 @@ private def declarationWord : List token :=
   "typedef struct { int x; } S; typedef S *P; S f(P p) { return *p; }").isOk
 #guard !(parse_string "f.i" "int f(void) { typedef int T; } T x;").isOk
 #guard !(parse_string "f.i" "int f(void) { int x; x y; }").isOk
+
+#print axioms Parser.translation_unit_file_size
+#print axioms Parse.parser_log_fuel_sufficient
+#print axioms Parse.parse_tokens_complete
+#print axioms Parse.grammar_semantics_unique
+#print axioms Parse.parse_string_exact_iff
+#print axioms Parse.parse_string_rejects
+#print axioms Parse.parse_string_of_explicit_fuel
 
 end LCC.Cparser

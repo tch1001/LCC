@@ -2477,3 +2477,11 @@ builds, native compiler, regression and axiom checks passed. The native
 compiler matched ccomp on all 84 assemblies and all 84 status/stdout pairs.
 See [the parser record](docs/progress/PostParity-parser.md). Next, abstract
 the source result over independent lexer and literal-merging relations.
+
+## 2026-12-14 — Post-parity parser, unconditional grammar fuel bound
+
+The kernel checks all production bounds and proves the driver's log fuel
+suffices for every grammatical word. Semantic results are unique. Explicit
+modules, root (1,896 jobs), tests and axiom receipts passed. Next, investigate
+a step bound on malformed LR words. See
+[the parser record](docs/progress/PostParity-parser.md).
