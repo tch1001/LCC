@@ -1,0 +1,75 @@
+import LCC.X86.Binary.Pipeline
+
+open LCC LCC.Binary LCC.Binary.Elf
+
+#print axioms signed_imm
+#print axioms checkRelocations_sound
+#print axioms encode_sound
+#print axioms checkBody_sound
+#print axioms validate_sound
+#print axioms Valid.main
+#print axioms validateCompilation
+
+private def fail (msg : String) : IO α := throw (IO.userError msg)
+
+private def reject (ok : Bool) (what : String) : IO Unit := do
+  if ok then fail s!"accepted {what}"
+
+private def change (b : ByteArray) (i : Nat) := b.set! i (b[i]! + 1)
+
+private def diagnose (u : Input) : IO Unit := do
+  for d in u.program.prog_defs do
+    let name := u.name d.1
+    unless checkDef u d do
+      IO.eprintln s!"failed {name}"
+      let some ⟨s,_⟩ := locate u d.1 | fail s!"symbol {name}, exported {u.exported d.1}"
+      let .Gfun (.Internal fn) := d.2 | fail "non-function"
+      let m := propose u.obj (s.obj.off u.obj) 0 fn.fn_code
+      let mut pc := 0
+      for i in fn.fn_code do
+        let some ⟨f,_⟩ := encodeAt u s m pc i | fail s!"unsupported {repr i}"
+        let actual := slice u.obj (s.obj.off u.obj + pc) f.obj.length
+        if actual != f.obj then fail s!"at {pc}: {repr i}\n{actual} vs {f.obj}"
+        pc := pc + f.obj.length
+      IO.eprintln s!"size {pc}, object {s.obj.size}, image {s.exe.size}"
+      IO.eprintln s!"relocations {repr (rows u.obj s.obj)}"
+
+private def testPair (source preprocessed object image : String) (positive : Bool) : IO Unit := do
+  let opts : Pipeline.Options := {}
+  let t ← Pipeline.parse_c_file opts source (← IO.FS.readFile preprocessed)
+  let atoms := t.c2cState.atoms
+  let alloc : IRC.Config := {reserved_registers := t.c2cState.pragmaMetadata.reserved_registers}
+  let result := (Pipeline.compile_csyntaxTrace t.csyntax atoms opts t.c2cState.decl_atom alloc).outcome
+  let obj ← IO.FS.readBinFile object
+  let exe ← IO.FS.readBinFile image
+  let .ok p := expanded result atoms opts | fail s!"backend failure {source}"
+  let check := validateResult result atoms opts
+  if !positive then
+    reject (check obj exe) source
+    IO.println s!"rejected unsupported {source}"
+    return
+  unless check obj exe do
+    diagnose ⟨names atoms,p,obj,exe⟩
+    fail s!"validation failed for {source} {image}"
+  let some a := lookup obj false true "main" | fail "no object main"
+  let some b := lookup exe true true "main" | fail "no linked main"
+  reject (check (change obj (a.off obj)) exe) "bad object opcode"
+  reject (check obj (change exe (b.off exe + b.size-1))) "bad linked return"
+  reject (check (change obj ((sh obj a.table).off + 24*a.index + 16)) exe) "wrong symbol size"
+  for idx in tables obj a do
+    let pos := (sh obj idx).off
+    reject (check (change obj (pos+12)) exe) "wrong relocation symbol"
+    reject (check (change obj (pos+16)) exe) "wrong relocation addend"
+    reject (check (change obj pos) exe) "wrong relocation place"
+    reject (check (change obj (pos+8)) exe) "wrong relocation type"
+    for r in rows obj a do
+      if decide (Overlaps a r) then
+        reject (check obj (change exe (b.off exe + (r.place-a.addr)))) "wrong target"
+  IO.println s!"validated {source} {(definedIds p).length} functions, {(rows obj a).length} text relocations"
+
+def main (args : List String) : IO Unit := do
+  let dir :: sources := args | fail "need directory and sources"
+  for source in sources do
+    let path := dir ++ "/" ++ ((System.FilePath.mk source).fileName.getD "unit")
+    for model in ["-pie", "-no-pie"] do
+      testPair source (path ++ ".i") (path ++ ".o") (path ++ model) (!source.contains "13_globals_init")

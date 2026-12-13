@@ -27,7 +27,8 @@ together with `separate_transf_c_program_correct`,
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
-proves symbol and file-byte checks for unstripped AMD64 ELF64 artifacts.
+checks a closed integer subset of expanded Asm against actual AMD64 ELF64
+function bytes, symbol extents, relocations and linked branch destinations.
 It runs separately from the ordinary compiler and does not change the
 semantic preservation theorem.
 

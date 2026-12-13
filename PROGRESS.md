@@ -2450,3 +2450,13 @@ file-byte correspondence and RX segment witness characterization. LCC return42
 object and PIE/non-PIE regression tests passed, including malformed-file checks.
 No current build failure. Machine-code and relocation checks remain next.
 See [PostParity-binary](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, AMD64 instruction streams
+
+Added proof-producing integer encoding, ELF RELA checks and the closed-function
+`Binary.validate_sound` and `Binary.validateCompilation` gates. All five
+additional modules and root built. Tests of the checker and ordinary LCC
+executions passed on five programs in each of two link modes, with malformed
+artifacts and unsupported data rejected. The theorem concerns structural and
+PC-relative facts, with no claim about machine execution. Next, prove a
+constant-return leaf execution theorem. [Details](docs/progress/PostParity-binary.md).
