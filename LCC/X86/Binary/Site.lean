@@ -90,7 +90,7 @@ theorem Body.call {u s before id sg after}
   obtain ⟨ms,_,_,_,he⟩ := hf.position
   cases he with
   | plain hp => cases hp
-  | branch form => cases form
+  | branch form | rip form => cases form
   | global form ht tab width reach =>
     cases form
     exact ⟨_,pc,_,hf,ht,tab,width,reach⟩
@@ -112,7 +112,8 @@ theorem Valid.definition {name p obj exe id} {fn : Asm.Function}
     (h : Valid name p obj exe)
     (hd : (id, Globdef.Gfun (.Internal fn)) ∈ p.prog_defs) :
     ∃ s, Located ⟨name,p,obj,exe⟩ id s ∧ Body ⟨name,p,obj,exe⟩ s fn.fn_code := by
-  rcases h.covers _ hd with ⟨_,he⟩ | ⟨f,s,he,hl,hb,_⟩
+  rcases h.covers _ hd with ⟨_,he⟩ | ⟨_,_,he,_⟩ | ⟨f,s,he,hl,hb,_⟩
+  · cases he
   · cases he
   injection he with h'
   injection h' with h''

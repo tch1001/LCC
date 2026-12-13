@@ -127,15 +127,18 @@ abbrev Function (b : ByteArray) (linked isPublic : Bool) (s : Symbol) : Prop :=
 
 /-- Raw, unique SYMTAB and symbol-name witnesses. No reliance on the search
     order, pretty-printed names, stripped-file heuristics, or section names. -/
-def SymbolAt (b : ByteArray) (linked isPublic : Bool) (n : String) (s : Symbol) : Prop :=
+def Record (b : ByteArray) (P : Symbol → Prop) (n : String) (s : Symbol) : Prop :=
   spelling n ≠ [] ∧ 0 ∉ spelling n ∧ Table b s.table ∧
   (∀ t < shnum b, (sh b t).kind = 2 → t = s.table) ∧
   s.index < (sh b s.table).size / 24 ∧ s = sym b s.table s.index ∧ Named b s n ∧
   (∀ i < (sh b s.table).size / 24, Named b (sym b s.table i) n → i = s.index) ∧
-  Function b linked isPublic s
+  P s
 
-theorem SymbolAt.unique {b : ByteArray} {l p : Bool} {n : String} {s s' : Symbol}
-    (h : SymbolAt b l p n s) (h' : SymbolAt b l p n s') : s = s' := by
+abbrev SymbolAt (b : ByteArray) (linked isPublic : Bool) :=
+  Record b (Function b linked isPublic)
+
+theorem Record.unique {b : ByteArray} {P : Symbol → Prop} {n : String} {s s' : Symbol}
+    (h : Record b P n s) (h' : Record b P n s') : s = s' := by
   obtain ⟨_, _, _, ht, _, he, _, hi, _⟩ := h
   obtain ⟨_, _, ht', _, hi', he', hn', _, _⟩ := h'
   have te := ht _ ht'.1.2.1 ht'.2.1
@@ -143,6 +146,10 @@ theorem SymbolAt.unique {b : ByteArray} {l p : Bool} {n : String} {s s' : Symbol
   have ie := hi _ hi' (he' ▸ hn')
   rw [ie] at he'
   exact he.trans he'.symm
+
+theorem SymbolAt.unique {b : ByteArray} {l p : Bool} {n : String} {s s' : Symbol}
+    (h : SymbolAt b l p n s) (h' : SymbolAt b l p n s') : s = s' :=
+  Record.unique h h'
 
 /-- Check an untrusted candidate index by singleton filtering, rejecting
     ambiguity even if one of several matches looks usable. -/
@@ -165,16 +172,16 @@ theorem sole_sound {m i : Nat} {p : Nat → Bool} (h : sole m p = some i) :
     simpa [he] using h₁
   next => contradiction
 
-def lookup (b : ByteArray) (linked isPublic : Bool) (n : String) : Option Symbol := do
+def lookupWith (b : ByteArray) (P : Symbol → Prop) [DecidablePred P] (n : String) : Option Symbol := do
   if ¬(spelling n ≠ [] ∧ 0 ∉ spelling n) then none else do
   let t ← sole (shnum b) fun t => decide ((sh b t).kind = 2)
   if ¬Table b t then none else do
   let i ← sole ((sh b t).size / 24) fun i => decide (Named b (sym b t i) n)
-  if Function b linked isPublic (sym b t i) then some (sym b t i) else none
+  if P (sym b t i) then some (sym b t i) else none
 
-theorem lookup_sound {b : ByteArray} {l p : Bool} {n : String} {s : Symbol}
-    (h : lookup b l p n = some s) : SymbolAt b l p n s := by
-  unfold lookup at h
+theorem lookupWith_sound {b : ByteArray} {P : Symbol → Prop} [DecidablePred P] {n : String} {s : Symbol}
+    (h : lookupWith b P n = some s) : Record b P n s := by
+  unfold lookupWith at h
   split at h
   · contradiction
   rename_i hnz
@@ -188,7 +195,7 @@ theorem lookup_sound {b : ByteArray} {l p : Bool} {n : String} {s : Symbol}
   split at h
   · rename_i hf
     cases h
-    have hspec : SymbolAt b l p n (sym b t i) := by
+    have hspec : Record b P n (sym b t i) := by
       obtain ⟨_, _, ht'⟩ := sole_sound ht
       obtain ⟨him, hn', hi'⟩ := sole_sound hi
       refine ⟨hn, hz, htab, fun j hj he => ht' j hj (decide_eq_true he), him,
@@ -196,15 +203,22 @@ theorem lookup_sound {b : ByteArray} {l p : Bool} {n : String} {s : Symbol}
     exact hspec
   · contradiction
 
-/-- File-backed RX PT_LOAD. Both a section and a program header have to
+def lookup (b : ByteArray) (linked isPublic : Bool) (n : String) : Option Symbol :=
+  lookupWith b (Function b linked isPublic) n
+
+theorem lookup_sound {b : ByteArray} {l p : Bool} {n : String} {s : Symbol}
+    (h : lookup b l p n = some s) : SymbolAt b l p n s :=
+  lookupWith_sound (P := Function b l p) h
+
+/-- File-backed PT_LOAD with the required permissions. Both a section and a program header have to
     describe exactly the same bytes at the symbol's virtual address. -/
-abbrev Load (b : ByteArray) (i addr off size : Nat) : Prop :=
+abbrev Load (b : ByteArray) (i addr off size : Nat) (flags : Nat := 5) : Prop :=
   let p := word b 32 8 + 56*i
   let po := word b (p+8) 8
   let va := word b (p+16) 8
   let fs := word b (p+32) 8
   let ms := word b (p+40) 8
-  word b p 4 = 1 ∧ word b (p+4) 4 = 5 ∧ po + fs ≤ b.size ∧
+  word b p 4 = 1 ∧ word b (p+4) 4 = flags ∧ po + fs ≤ b.size ∧
   fs ≤ ms ∧ va + ms ≤ 2^64 ∧ po % 4096 = va % 4096 ∧ va ≤ addr ∧
   addr + size ≤ va + fs ∧ off = po + (addr - va)
 

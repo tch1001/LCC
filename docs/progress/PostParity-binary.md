@@ -1,5 +1,14 @@
 # Linux x86-64 binary validation
 
+The [read-only command](#2026-12-14--read-only-command-and-evidence-selection)
+uses `Binary.checkSource_sound` to relate a preprocessed input to validated
+function and integer-data ranges in an AMD64 object and linked file.
+Execution claims cover only two projected families. The gate is optional.
+At the latest checkpoint, 19 of 74 default-flag tests/c programs passed the
+PIE file check, including five with a projected execution result. Fourteen
+positive regression programs pass both link modes. The chronological
+receipts below describe the narrower scope of earlier checkpoints.
+
 ## 2026-12-14 — ELF symbol and load evidence
 
 `LCC.X86.Binary.Elf` works on raw ByteArrays. The profile covers ordinary
@@ -276,3 +285,39 @@ cases, five with a projected execution result, and rejected 56 as unsupported
 or inconsistent. Ten cases with FLAGS directives are outside this audit.
 The script enforces the 18 known successes by number and reports all
 rejects. Next, address RIP-relative global data and PC32.
+
+## 2026-12-14 — initialized globals and RIP-relative PC32
+
+Factored ELF record search and the shared input declarations for independent
+use by `Data` and `Code`. `Valid.variable` requires a public default-visibility
+STT_OBJECT in writable, allocated file-backed PROGBITS, mapped by RW
+PT_LOAD. It verifies every initializer byte in both files, disjoint ranges
+from code and other checked objects, and absence of overlapping data
+relocations. Accepted initializer sequences use integer fields of widths
+1, 2, 4 and 8. `Initial.size` recovers CompCert's `init_data_list_size`.
+`Initialized.bytes` relates the underlying ByteArrays at every object byte.
+
+`Valid.rip` and `RipSite.address` cover LEAQ, MOVL and MOVQ loads and
+stores with RIP-relative addressing. They connect the overlapping raw PC32
+record at the displacement field, exact symbol index, byte offset minus
+four as the raw addend and linked signed disp32 to the checked object.
+The access must fit the target symbol. Address calculation may reach the
+one-past address. File-backed bytes precede any runtime modifications.
+
+Every LCC.X86.Binary module and the root built explicitly (1,910 jobs).
+`tests/binary-check.sh` passed with fourteen positive programs × two modes,
+two unsupported global-pointer cases and mutation checks. Bubble sort has
+seven PC32 references and exit status 22. The new `pc32.c` has two objects,
+four PC32 references and exit status 45. Matching damage to both initializer
+copies was rejected, as was damage to either copy alone. Axioms on
+Valid.rip, RipSite.address, Initialized.bytes and Initial.size are subsets
+of [propext, Quot.sound]. The extended `BinaryCorpus.lean` report on the
+same 74 default-options PIE triples gave 19 accepted (five projected) and
+55 rejected. Ten non-default inputs remain excluded.
+
+Uninitialized COMMON or NOBITS, section-relative local data, pointer
+relocations, read-only sections, GOT and external symbols, floating-point
+and unsupported instructions remain closed. Neither the static checks nor
+projected executions establish a loader, dynamic relocation, runtime, CRT,
+OS, hardware or whole-C-program correctness theorem. Next, address section
+symbol relocations for zero-initialized static storage.

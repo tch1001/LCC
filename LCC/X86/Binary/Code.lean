@@ -1,58 +1,10 @@
 /- Instruction-stream evidence for an object and its linked image.
    The layout proposal is untrusted. Acceptance requires the same marker
    positions to be derived by the stream relation on the actual bytes. -/
-import LCC.X86.Binary.Encoding
+import LCC.X86.Binary.Data
 
 namespace LCC.Binary
 open Asm Elf
-
-structure Input where
-  name : Ident → String
-  program : Asm.program
-  obj : ByteArray
-  exe : ByteArray
-
-structure Location where
-  obj : Symbol
-  exe : Symbol
-deriving Repr, DecidableEq
-
-def Input.exported (u : Input) (id : Ident) : Bool :=
-  decide (id ∈ u.program.prog_public)
-
-abbrev Def := Ident × Globdef Asm.fundef Unit
-
-/-- The frontend also retains unused external declarations. A transfer
-    must target an internal definition with checked bytes. -/
-def internal : Def → Bool
-  | (_, .Gfun (.Internal _)) => true
-  | _ => false
-
-def definedIds (p : Asm.program) : List Ident :=
-  (p.prog_defs.filter internal).map Prod.fst
-
-def Located (u : Input) (id : Ident) (s : Location) : Prop :=
-  id ∈ definedIds u.program ∧
-  SymbolAt u.obj false (u.exported id) (u.name id) s.obj ∧
-  SymbolAt u.exe true (u.exported id) (u.name id) s.exe ∧ Mapped u.exe s.exe
-
-theorem Located.unique {u : Input} {id : Ident} {a b : Location}
-    (ha : Located u id a) (hb : Located u id b) : a = b := by
-  have h₁ := ha.2.1.unique hb.2.1
-  have h₂ := ha.2.2.1.unique hb.2.2.1
-  cases a; cases b
-  simp_all only
-
-def locate (u : Input) (id : Ident) : Option {s // Located u id s} :=
-  if hm : id ∈ definedIds u.program then
-    match ho : lookup u.obj false (u.exported id) (u.name id),
-          he : lookup u.exe true (u.exported id) (u.name id) with
-    | some a, some b =>
-      if h : mapped u.exe b then
-        some ⟨⟨a,b⟩, hm, lookup_sound ho, lookup_sound he, mapped_iff.mp h⟩
-      else none
-    | _, _ => none
-  else none
 
 abbrev Markers := List (label × Nat)
 
@@ -108,11 +60,19 @@ inductive Encoded (u : Input) (s : Location) (marks : Markers) (pc : Nat) :
       (linked : (s.exe.addr : Int) + pc + 1 + d.length + signed d = t.exe.addr) :
       Encoded u s marks pc (.Pjmp_s id sg) ⟨op :: d,op :: d,[]⟩
 
+  | rip {i id offset size op t} {d : Bytes}
+      (form : Rip i id offset size op) (target : DataAt u id t)
+      (table : s.obj.table = t.obj.table)
+      (range : offset+size ≤ t.exe.size) (width : d.length = 4)
+      (reach : (s.exe.addr : Int) + pc + op.length + 4 + signed d = (t.exe.addr : Int) + offset) :
+      Encoded u s marks pc i
+        ⟨op ++ [0,0,0,0],op ++ d,[dataReloc (s.obj.addr+pc+op.length) t.obj.index offset]⟩
+
 theorem Encoded.length_eq {u s marks pc i f} (h : Encoded u s marks pc i f) :
     f.obj.length = f.exe.length := by
   cases h with
   | plain | branch | resolved => rfl
-  | global _ _ _ hw => simp [hw]
+  | global _ _ _ hw | rip _ _ _ _ hw => simp [hw]
 
 /-- Layout candidates, including branch-width choices, can be arbitrary.
     The checker looks at an opcode to propose a width but still verifies it. -/
@@ -124,7 +84,10 @@ def proposedWidth (first : Nat) (i : Instruction) : Nat :=
   | .Pjcc .. => if short first then 2 else 6
   | .Pcall_s .. => 5
   | .Pjmp_s .. => if first = 0xeb then 2 else 5
-  | _ => ((encode i).map (fun v => v.val.length)).getD 0
+  | _ =>
+    match reference i with
+    | some r => r.head.length + 4
+    | none => ((encode i).map (fun v => v.val.length)).getD 0
 
 def propose (b : ByteArray) (off : Nat) : Nat → Asm.code → Markers
   | _, [] => []
@@ -163,6 +126,15 @@ private def encodeResolved (u : Input) (s : Location) (marks : Markers) (pc : Na
     some ⟨_, .resolved (op := op) (d := d) (by simpa [d] using form) ht h.1 h.2.1 h.2.2⟩
   else none
 
+private def encodeData (u : Input) (s : Location) (marks : Markers) (pc : Nat)
+    {i} (r : Reference i) : Option {f // Encoded u s marks pc i f} := do
+  let ⟨t,ht⟩ ← locateData u r.id
+  let d := slice u.exe (s.exe.off u.exe+pc+r.head.length) 4
+  if h : s.obj.table = t.obj.table ∧ r.offset+r.size ≤ t.exe.size ∧
+      (s.exe.addr : Int) + pc + r.head.length + 4 + signed d = (t.exe.addr : Int) + r.offset then
+    some ⟨_, .rip r.spec ht h.1 h.2.1 (slice_length ..) h.2.2⟩
+  else none
+
 def encodeAt (u : Input) (s : Location) (marks : Markers) (pc : Nat) :
     (i : Instruction) → Option {f // Encoded u s marks pc i f}
   | .Pcall_s .. => encodeTransfer u s marks pc .call
@@ -175,7 +147,10 @@ def encodeAt (u : Input) (s : Location) (marks : Markers) (pc : Nat) :
       encodeBranch u s marks pc .j8 else encodeBranch u s marks pc .j32
   | .Pjcc .. => if short (byte u.obj (s.obj.off u.obj + pc)) then
       encodeBranch u s marks pc .cc8 else encodeBranch u s marks pc .cc32
-  | i => (encode i).map fun v => ⟨_, .plain v.property⟩
+  | i =>
+    match reference i with
+    | some r => encodeData u s marks pc r
+    | none => (encode i).map fun v => ⟨_, .plain v.property⟩
 
 structure Block extends Fragment where
   marks : Markers

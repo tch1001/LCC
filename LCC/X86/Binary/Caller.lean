@@ -29,7 +29,7 @@ theorem enterExact : Exact enterCode enterBytes := by
     intro _ _ _ _ _ h
     cases h with
     | plain hp => cases hp <;> first | rfl | (rename_i hm; cases hm; rfl)
-    | branch form | global form => cases form
+    | branch form | global form | rip form => cases form
 
 theorem finishExact : Exact finishCode finishBytes := by
   refine .cons (xs := [0x67,0x8d,0x40,1]) ?_
@@ -38,7 +38,7 @@ theorem finishExact : Exact finishCode finishBytes := by
     intro _ _ _ _ _ h
     cases h with
     | plain hp => cases hp <;> first | rfl | (rename_i hm; cases hm; rfl)
-    | branch form | global form => cases form
+    | branch form | global form | rip form => cases form
 
 theorem Body.caller_form {u s id sg} (h : Body u s (callerCode id sg)) :
     ∃ t d, CallSite u s t enterCode id sg 13 d ∧
@@ -64,7 +64,7 @@ theorem Body.caller_form {u s id sg} (h : Body u s (callerCode id sg)) :
   rw [ep,et] at he
   cases hf with
   | plain hp => cases hp
-  | branch form => cases form
+  | branch form | rip form => cases form
   | global form target tab width reach =>
     cases form
     exact ⟨_,_,⟨site,target,tab,width,reach⟩,he⟩

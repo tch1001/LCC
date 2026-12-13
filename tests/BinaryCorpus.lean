@@ -6,7 +6,7 @@ import LCC.X86.Binary.Check
 open LCC.Binary
 
 private def required : List String :=
-  ["01","02","03","04","05","06","07","08","10","12","16","17","19","20","24","29","32","34"]
+  ["01","02","03","04","05","06","07","08","10","12","16","17","19","20","24","26","29","32","34"]
 
 def main (paths : List String) : IO Unit := do
   let mut structural := 0

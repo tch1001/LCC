@@ -48,7 +48,7 @@ theorem constantMain_exact (n : LCC.Int32) : Exact (constantMain n) (leafBytes n
     intro _ _ _ _ _ h
     cases h with
     | plain hp => cases hp <;> first | rfl | (rename_i hm; cases hm; rfl)
-    | branch form | global form => cases form
+    | branch form | global form | rip form => cases form
 
 theorem Body.constant_bytes {u s n}
     (h : Body u s (constantMain n)) :
@@ -66,7 +66,8 @@ theorem Valid.constant {name p obj exe n} {fn : Asm.Function}
     ∃ s, Located ⟨name,p,obj,exe⟩ p.prog_main s ∧
       s.obj.bytes obj = leafBytes n ∧ s.exe.bytes exe = leafBytes n ∧
       Relocations obj s.obj [] := by
-  rcases h.covers _ hd with ⟨_,he⟩ | ⟨f,s,he,hl,hb,_⟩
+  rcases h.covers _ hd with ⟨_,he⟩ | ⟨_,_,he,_⟩ | ⟨f,s,he,hl,hb,_⟩
+  · cases he
   · cases he
   · injection he with h'
     injection h' with h''

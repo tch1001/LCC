@@ -1,5 +1,6 @@
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Tail
+import LCC.X86.Binary.Rip
 
 open LCC LCC.Binary LCC.Binary.Elf
 
@@ -21,6 +22,10 @@ open LCC LCC.Binary LCC.Binary.Elf
 #print axioms checkSource_sound
 #print axioms Valid.jump
 #print axioms Valid.tail
+#print axioms Valid.rip
+#print axioms RipSite.address
+#print axioms Initialized.bytes
+#print axioms Initial.size
 #print axioms Machine.pairImage_entry
 #print axioms Machine.eval_condition
 
@@ -118,6 +123,15 @@ private def testPair (source preprocessed object image : String) (positive : Boo
   if source.contains "near.c" && nears == 0 then fail "no near branch"
   let some a := lookup obj false true "main" | fail "no object main"
   let some b := lookup exe true true "main" | fail "no linked main"
+  for id in variableIds p do
+    let some ⟨t,_⟩ := locateData ⟨names atoms,p,obj,exe⟩ id | fail "missing data symbol"
+    let x := change obj (t.obj.off obj)
+    let y := change exe (t.exe.off exe)
+    reject (check x exe) "bad object initializer"
+    reject (check obj y) "bad linked initializer"
+    reject (check x y) "matching but wrong initializer"
+    unless (rows obj a).any (fun r => r.kind == 2 && r.symbol == t.obj.index) do
+      fail "expected PC32 reference to initialized data"
   let expected : Option LCC.Int32 :=
     if source.contains "01_return42" then some 42
     else if source.contains "02_arith" then some 30

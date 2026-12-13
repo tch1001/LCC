@@ -28,12 +28,12 @@ together with `separate_transf_c_program_correct`,
 
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
 checks a closed integer subset of expanded Asm against actual AMD64 ELF64
-function bytes, symbol extents, relocations and linked branch destinations.
-It also proves local branch and direct-call steps, and projected
-execution for constant-return main frames and a caller that adds one
-to a constant-return leaf’s result
-under explicit memory conditions. Both gates run separately from the
-ordinary compiler and leave the semantic preservation theorem unchanged.
+function bytes, initialized integer globals, symbol extents, relocations
+and linked branch destinations. It also proves local branch and direct-call
+steps. Under explicit memory conditions it proves projected execution of
+constant-return main frames and a caller that adds one to a constant-return
+leaf’s result. The gate runs separately from the ordinary compiler and
+leaves the semantic preservation theorem unchanged.
 After building `LCC.X86.Binary.Check`, run
 `lake env lean --run tools/CheckBinary.lean file.i file.o program`.
 Add `--require-execution` before the paths to require a projected return

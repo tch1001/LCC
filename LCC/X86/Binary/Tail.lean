@@ -26,7 +26,7 @@ theorem Body.tail {u s before id sg after}
   obtain ⟨ms,_,_,_,he⟩ := hf.position
   cases he with
   | plain hp => cases hp
-  | branch form => cases form
+  | branch form | rip form => cases form
   | global form ht tab width reach =>
     cases form
     exact ⟨_,pc,0xe9,_,ht,.inr ⟨rfl,width⟩,by omega,.inl ⟨rfl,tab,hf⟩⟩

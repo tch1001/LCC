@@ -2516,3 +2516,13 @@ regressions passed. Added a reproducible corpus report with 18 default-
 flag successes, including five projected executions. Global data remains
 unsupported. Next, RIP-relative loads and PC32 validation.
 [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, initialized globals
+
+All binary modules and root built. Validated initialized public integer
+objects in writable PT_LOAD ranges, symbol extents and PC32 references
+through their effective addresses. Fourteen positive PIE/non-PIE cases
+passed, including bubble sort and two writable globals. The updated audit
+gave 19/74 default-option PIE cases accepted, five projected. Uninitialized
+storage and section symbols remain next. No current build failure.
+[Details](docs/progress/PostParity-binary.md).
