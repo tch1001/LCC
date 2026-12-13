@@ -3426,3 +3426,13 @@ Next check mixed modes and failed host tools in a focused regression.
 - Ten explicit module builds, root, regressions and 29 axiom reports passed.
 - Still open: general inline memory proofs, genuine volatile events, runtime
   calls, arbitrary bodies and divergence. Next run real source corpus checks.
+
+## 2026-12-14 — post-parity/helpers, composed variadic argument proof
+
+`Vararg.first_fetch` now proves the local sequence from backend-assigned
+incoming argument through saveRegs, emitted va_start and the first va_arg.
+Its premises include writable disjoint storage and the values of the
+relevant registers at both entry points. It derives both saved contents
+and initialized cursor. Explicit module and root builds passed (1,897
+jobs), as did ten axiom checks. Next link the vararg algorithms to actual
+ELF helper bytes. Details in [the helpers log](docs/progress/PostParity-helpers.md).

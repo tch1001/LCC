@@ -1,5 +1,4 @@
-import LCC.Runtime.VarargStart
-import LCC.Runtime.SaveRegs
+import LCC.Runtime.VarargCall
 
 namespace LCC.Runtime.X86.Vararg
 
@@ -11,6 +10,8 @@ namespace LCC.Runtime.X86.Vararg
 #print axioms expanded_start_correct
 #print axioms fetch_correct
 #print axioms save_correct
+#print axioms assigned_slot
+#print axioms first_fetch
 
 -- Both classes hit their final registers, then advance one shared stack
 -- index. Only four bytes of the spilled int32 are initialized.
