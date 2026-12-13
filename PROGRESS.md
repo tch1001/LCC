@@ -3740,3 +3740,9 @@ on terminated streams. Explicit builds and `LCC lcc` (2,232 jobs) passed,
 alongside 33 guards, 40 axiom checks, both smoke suites, 84/84 native
 comparisons and 8/8 rejection checks. Next, connect the result to span
 reattachment. See [the parser record](docs/progress/PostParity-parser.md).
+
+* Connected literal scalar payloads to Lean's UTF-8 encoder and the
+  arithmetic UTF-16 surrogate formula. Proved all accepted character and
+  string codes fit unsigned 64 bits and character literals never use u8.
+  Encoding, LexerProof, LCC (1,905 jobs), 51 axiom checks and regression
+  tests pass. See docs/progress/PostParity-lexer.md for remaining limits.
