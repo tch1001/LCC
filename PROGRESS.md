@@ -2616,3 +2616,10 @@ proves equality with LCC.Cminor.semantics and execute_sound gives a
 termination witness across targets. Root and TargetCminorProgram regressions
 passed. Next provide checked external memory operations.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity RISC-V · Target Cminor
+
+FP.compileFunction_target constructs silent calls in the selected
+RISC-V Cminor semantics and proves exact results, including NaN payloads.
+All builds and Lean checks passed. Next connect the integer fragment to
+the same semantics. [Details](docs/progress/PostParity-riscv.md).

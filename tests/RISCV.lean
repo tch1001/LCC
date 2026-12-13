@@ -157,4 +157,16 @@ private def fpFunction (args : List Xtype) : Cminor.Function :=
 #print axioms Physical.compileEntry_terminates
 #print axioms Physical.split_call
 
+#print axioms TargetCall.internal
+#print axioms FP.selectExpr_target
+#print axioms FP.compileFunction_target
+#guard (FP.compileFunction .rv32 .single (fpFunction [.Xsingle])).map
+    (fun c => Float32'.to_bits (FP.run .rv32 .single
+      (fun _ => Float32'.of_bits 0xff8000ab) c (fun _ => Float32'.zero) 0)) ==
+      some 0x7fc00000
+#guard (FP.compileFunction .rv64 .single (fpFunction [.Xsingle])).map
+    (fun c => Float32'.to_bits (FP.run .rv64 .single
+      (fun _ => Float32'.of_bits 0xff8000ab) c (fun _ => Float32'.zero) 0)) ==
+      some 0x7fc00000
+
 end LCC.RISCV

@@ -348,3 +348,29 @@ contain only propext, Classical.choice and Quot.sound. All 28,960
 differential calls and four rejections passed again. No current failing
 command. Next check expression selection against the target-indexed
 Cminor evaluator, including exact RISC-V NaN results.
+
+## 2026-12-14 · Exact hard-float results in target Cminor
+
+The RISC-V worktree now includes the shared target branch through
+a542cf4. TargetCall.internal constructs Cminor silent steps from a
+leaf call to the corresponding return, including frame allocation,
+empty skips and freeing the empty frame. TargetCall.homogeneous also
+proves the argument checks from ABI locations and the supported
+homogeneous signatures.
+
+FP.compileFunction_target constructs that small-step execution from
+successful compilation and matching FP arguments without requiring an
+existing derivation of source termination. The result exactly equals
+the compiled scratch-register value, including NaN signs and payloads.
+This uses Target.Cminor.step on the selected RISC-V target. The previous
+NaN qualification remains necessary for comparison with the built,
+x86-oriented LCC.Cminor.EvalFuncall. Intrinsics and FP instructions
+after printing remain outside the exact call theorem.
+
+All eleven shared modules through Target.CminorProgram were explicitly
+built, then TargetCall, TargetFP, LCC.RISCV and LCC passed (1,936 jobs).
+tests/RISCV.lean passed for both signaling NaN inputs. The printed proof
+dependencies are subsets of propext, Classical.choice and Quot.sound.
+This checkpoint changes no emitted instructions. No command is failing.
+Next prove target independence on the selected integer fragment and
+connect target small-step calls with the integer register proofs.
