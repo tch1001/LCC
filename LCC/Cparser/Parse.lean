@@ -341,7 +341,7 @@ private theorem bufferOfList_eq (tokens : List grammar.token) :
       rw [Interpreter.cons_app_buf, Interpreter.Buffer.buf_cons_succ]
       exact ih i
 
-private def parserStepShifts (stack : Interpreter.stack Parser.automaton)
+def parserStepShifts (stack : Interpreter.stack Parser.automaton)
     (buffer : Interpreter.Buffer Parser.grammar) : Bool :=
   match Parser.automaton.action_table
       (Interpreter.state_of_stack Parser.automaton .Init'0 stack) with
@@ -351,7 +351,12 @@ private def parserStepShifts (stack : Interpreter.stack Parser.automaton)
       | .Shift_act _ _ => true
       | .Reduce_act _ | .Fail_act => false
 
-private def traceParserFailure :
+/-- Current cursor in the diagnostic replay. -/
+def replayBuffer (buffer : Interpreter.Buffer grammar) (tokenIndex : Nat) :
+    Interpreter.Buffer grammar :=
+  Interpreter.Buffer.ofFn (fun index => buffer.buf (tokenIndex + index))
+
+def traceParserFailure :
     (steps tokenIndex : Nat) →
     (stack : Interpreter.stack Parser.automaton) →
     (buffer : Interpreter.Buffer Parser.grammar) →
@@ -360,8 +365,7 @@ private def traceParserFailure :
     Option Nat
   | 0, _, _, _, _ => none
   | steps + 1, tokenIndex, stack, buffer, invariant =>
-      let currentBuffer : Interpreter.Buffer Parser.grammar :=
-        Interpreter.Buffer.ofFn (fun index => buffer.buf (tokenIndex + index))
+      let currentBuffer := replayBuffer buffer tokenIndex
       let shifted := parserStepShifts stack currentBuffer
       match Interpreter.parse_fix Parser.automaton
           (Validator_safe.safe_is_validator Parser.automaton Parser.parser_safe) .Init'0
@@ -372,9 +376,15 @@ private def traceParserFailure :
           traceParserFailure steps (if shifted then tokenIndex + 1 else tokenIndex)
             nextStack buffer (fun _ => preserves nextStack nextBuffer rfl)
 
-private def parserFailureIndex (tokens : List token) (logFuel : Nat) : Option Nat :=
+def parserFailureIndex (tokens : List token) (logFuel : Nat) : Option Nat :=
   traceParserFailure (2 ^ logFuel) 0 [] (bufferOfList tokens)
     (fun _ => Interpreter.parse_subproof Parser.automaton .Init'0)
+
+theorem parserFailureIndex_eq (tokens : List grammar.token) (logFuel : Nat) :
+    parserFailureIndex tokens logFuel =
+      traceParserFailure (2 ^ logFuel) 0 [] (tokens ++ eofBuffer)
+        (fun _ => Interpreter.parse_subproof Parser.automaton .Init'0) := by
+  rw [parserFailureIndex, bufferOfList_eq]
 
 /-- The parser's fuel is a logarithmic-step exponent.  The old port used the
     fixed constant `50`, which made the entry point silently size-limited even

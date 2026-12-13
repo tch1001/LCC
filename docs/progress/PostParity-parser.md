@@ -178,3 +178,28 @@ Explicit builds of `ParserSize`, `ParseCompleteness`, `ParserBudget`,
 `tests/ParserBoundary.lean` passes, including raw malformed words with
 implicit and early EOF. All three new receipts show only the standard three
 axioms. Next, relate the diagnostic replay index to that failing lookahead.
+
+## 2026-12-14 — Diagnostic replay
+
+`ParseReplay` relates the one-step diagnostic replay to Menhir's actual
+`parse_fix` execution. Shifts advance the cursor, reductions leave it
+unchanged and the two halves of a recursive execution concatenate.
+For every fuel and input, `parserFailureIndex_spec` returns an index for
+an LR failure whose padded token equals its lookahead. Acceptance and
+timeout have no such index. The cursor cannot skip an earlier EOF or
+move past an implicit EOF. On a terminated stream, a failing token is at
+the reported zero-based index, including failure at the explicit EOF.
+`parse_string_failure_index` applies this to the source API after the
+token stage succeeds and yields a terminated stream.
+
+Explicit builds of `Parse` and `ParseReplay` passed, as did `LCC lcc`
+(2,232 jobs). `tests/ParserBoundary.lean` passed 33 guards and 40 axiom
+checks. The three index receipts use only `propext` and `Quot.sound`.
+The source result additionally uses `Classical.choice`. Native parser and
+lexer smoke tests passed. Against the reference ccomp, all 84 corpus
+cases had byte-identical assembly and matching status and stdout. Both
+compilers rejected the eight negative cases with status 2.
+
+No build or test failures remain. These proofs address token indices.
+Source spans, diagnostic text and full C scope rules are still open.
+Next, relate the reported index to the span reattachment code.
