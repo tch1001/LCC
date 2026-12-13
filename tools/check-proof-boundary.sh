@@ -12,11 +12,17 @@ for command_name in perl rg sed sort; do
 done
 
 scan_only=0
+additional_sources=()
 case "${1:-}" in
   "") ;;
   --scan-only) scan_only=1 ;;
+  --extra-sources)
+    shift
+    (( $# > 0 )) || { echo 'expected additional Lean sources' >&2; exit 2; }
+    additional_sources=("$@")
+    ;;
   *)
-    printf 'usage: %s [--scan-only]\n' "$0" >&2
+    printf 'usage: %s [--scan-only | --extra-sources FILE ...]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -142,7 +148,9 @@ strip_lean_comments_and_strings() {
 forbidden_pattern='\b(sorry|admit|sorryAx|axiom|opaque|unsafe|native_decide|bv_decide|Lean\.ofReduceBool)\b|\bpartial[[:space:]]+(def|theorem)\b|\bimplemented_by\b|@\[[[:space:]]*extern\b'
 scan_failed=0
 
-for source_path in "${boundary_sources[@]}"; do
+# Extra paths are scanned independently. They must never enlarge or
+# relax the closed import graph checked above.
+for source_path in "${boundary_sources[@]}" "${additional_sources[@]}"; do
   if ! stripped_source="$(strip_lean_comments_and_strings < "$source_path")"; then
     printf 'proof source stripping failed: %s\n' "$source_path" >&2
     exit 1
@@ -169,6 +177,10 @@ fi
 
 printf 'proof source boundary: %d local modules; runtime glue excluded\n' \
   "${#boundary_sources[@]}"
+
+if ((${#additional_sources[@]})); then
+  printf 'additional Lean sources scanned: %d\n' "${#additional_sources[@]}"
+fi
 
 if ((scan_only != 0)); then
   printf '%s\n' 'proof boundary source scan passed (build and axiom query not run)'

@@ -2642,3 +2642,13 @@ Mach-to-Asm including both immediate encodings.
 `Expands.normal` proves the absence of unexpanded macro names. Regressions
 and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
 list omissions. Next parse and execute directives.
+
+## 2026-12-14 · Integration · Traced driver and checked expansion
+
+Merged first checkpoints from all 18 lanes. The new
+`LCC.Integration.compileExpanded_correct` proves Csem to expanded x86
+backward simulation for accepted non-debug silent runs. Full
+`tools/check-post-parity.sh` passed, including 22 Lean test files, the
+five core axiom receipts, 8,720 audited declarations and 84/84 corpus runs
+and byte-identical assemblies. No current failures. Next connect frontend
+validators. See [scope and remaining stages](docs/progress/PostParity-integration.md).

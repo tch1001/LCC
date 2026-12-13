@@ -1,0 +1,67 @@
+# Post-parity integration
+
+## 2026-12-14 · Traced compiler through checked expansion
+
+The integration branch merges the 18 lanes from the x86-64 Linux checkpoint
+`4813629`. Lane-specific notes record each result at the revision tested there.
+A successful build does not turn these independent lemmas into a theorem for
+the whole production pipeline.
+
+`LCC.Driver.Integration.Expanded` uses the frontend's actual Csyntax program,
+atom tables, per-unit options and pragma-reserved registers. Its
+`compileExpanded_iff` characterizes successful compilation, non-debug expansion
+and the bounded check on the exact two programs. `compileExpanded_correct`
+composes the traced compiler simulation with the expansion simulation for
+any `[ExternalCalls]`. The checker covers silent closed runs that terminate
+within fuel in both machines and return the same integer with a balanced stack.
+The conclusion is an unbounded backward simulation from Csem to the expanded
+x86 model. `compileExpanded_returns` proves a two-way behavior result given
+a unique silent return in Csem, using behavior existence to show the reverse.
+`compileExpanded_render` identifies the exact program consumed by the
+driver's renderer. It does not interpret text, bytes or hardware.
+
+### Boundaries at the first combined checkpoint
+
+| Stage | Integrated result | Still required |
+|---|---|---|
+| Source | ASCII physical phases, preprocessing tokenization and a macro fragment | Directives, headers, remaining macros, actual preprocessor agreement |
+| Tokens and parser | String merging and finite Menhir token API correctness | Scanner and classification coverage and their composition |
+| Elaboration | Checked signed-int expressions, typed-C observations | Declarations, scopes and statement/program agreement |
+| C-to-C | Cleanup exports and debug effects | Observational equivalence across the transforms |
+| C2C | Csem termination proof principle and pure expression steps | Full translation validation for programs |
+| Driver and backend | Actual frontend factorization, trace oracles and checked expansion | Cross-stage semantics, debug, profiling, external effects and unchecked runs |
+| Output | Register spellings and labels, ELF symbol and mapping validation | Text interpretation, encoding, relocation, linking and loader semantics |
+| Runtime | Three SysV helper arithmetic proofs | Connection to complete runtime binaries |
+| Targets | 39 configurations and experimental ISA and ABI modules | Only x86-64 Linux has an enabled compiler and whole-core theorem |
+
+No new optimization is enabled. The production command line still uses the
+unchecked expander. GCC preprocessing, system tools, the OS and hardware
+remain outside the theorem.
+
+### Repeatable checks
+
+From a worktree with a PCRE2-enabled `rg` first in PATH, use
+`COMPCERT_ROOT=/path/to/compcert ../lean-job bash tools/check-post-parity.sh`
+on the shared build host. Elsewhere omit the `../lean-job` wrapper.
+`--proofs` skips the runtime regressions. The script explicitly builds every
+changed library module since `4813629` including untracked additions, the
+root and both executables. It runs the original 157-module import and
+five-theorem checks plus an independent source scan of the changes.
+`tests/integration/Axioms.lean` checks that the library root imports the
+changed modules, inspects every declaration in them and in the parser module
+using Lean's `collectAxioms`, and rejects dependencies outside propext,
+Classical.choice and Quot.sound. This includes generated declarations.
+Lean's own generated recursive implementation helpers still have their axiom
+sets checked. Main modules are built as executables and source scanned only.
+This is a regression check in the pinned Lean environment. It does not
+independently replay the kernel or check the external toolchain.
+
+At combined head `d4f49dd` plus the expansion integration the full script
+passed. There were 58 explicit library modules, 2,292 build jobs,
+60 additional scanned sources, 8,720 inspected declarations including
+3,795 generated and user theorem declarations, and 22 new Lean test files.
+The corpus gave 84/84 matching runs and byte-identical assemblies. Negative
+corpus, PIE/non-PIE ELF validation and target selection passed. The proof
+boundary fault-injection suite and six benchmark harness tests passed
+separately. No open build failure. Next join the actual frontend inputs
+to the per-stage validators. No release receipt is claimed.
