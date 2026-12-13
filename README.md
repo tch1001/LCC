@@ -40,6 +40,8 @@ proves termination in the corresponding Cminor semantics. On x86-64 Linux,
 `executeMemory` also handles allocation, release, memory copies and debug
 actions. `executeWith` accepts an external callback. Its correctness theorem
 requires every completed call to satisfy the selected external semantics.
+`executeEvents` handles annotations and volatile accesses. Its input function
+supplies volatile read values, subject to type and symbol checks.
 
 ## Status (2026-12-05)
 

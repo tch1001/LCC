@@ -291,3 +291,27 @@ free, debug and return program across all targets. A separate verified
 no-argument annotation callback checked trace order and rejection of
 unhandled actions. Six inspected proofs use only standard Lean axioms.
 Next extend the handlers to event values, annotations and volatile accesses.
+
+## 2026-12-14 · Events and volatile accesses
+
+LCC.Target.EventValues proves that event encoding is the inverse of decoding
+on every accepted pair. A pointer requires a public symbol, exact stored
+offset and the target's pointer type. represents_built recovers the original
+EventvalMatch. LCC.Target.Volatile handles both volatile events and ordinary
+memory access through the same operations. vload_built proves that existence
+of a supplied volatile input producing the result is equivalent to
+VolatileLoad. vstore_built gives the exact VolatileStore equivalence.
+
+LCC.Target.CminorEvents adds typed annotations and volatile actions to the
+memory handler. eventEffects_built establishes equivalence with the original
+external relation when arbitrary per-action volatile inputs are available.
+executeEvents uses a fixed input function of chunk, symbol and offset. It
+may realize only some allowed executions. executeEvents_built gives the
+original ProgramBehaves result on success. Unknown external functions remain
+pending. Next add target-aware builtin and runtime dispatch.
+
+Explicit builds of all three modules and LCC (1,909 jobs) passed. The eight
+axiom checks in tests/TargetCminorEvents.lean use at most the three standard
+axioms. Regressions cover all 39 configurations including event order, low
+byte normalization, ordinary reads and writes through the volatile API,
+private pointers, over-wide offsets and absent or ill-typed input.

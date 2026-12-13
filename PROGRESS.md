@@ -2538,3 +2538,12 @@ that handles only valid actions. executeMemory_built needs no extra callback
 hypothesis. Root and TargetCminorEffects regressions passed. Next implement
 event conversion, annotation and volatile-access handlers.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Cminor events
+
+Target.EventValues checks public symbols, pointer widths and event types.
+Target.Volatile and Target.CminorEvents execute annotations and volatile
+accesses. eventEffects_built proves the resulting external relation agrees
+with LCC, and executeEvents_built yields a ProgramBehaves witness. Root and
+TargetCminorEvents passed. Next check known builtin and runtime dispatch.
+See [the target receipt](docs/progress/PostParity-targets.md).

@@ -32,6 +32,9 @@ import LCC.Target.Globalenvs
 import LCC.Target.CminorProgram
 import LCC.Target.ExternalMemory
 import LCC.Target.CminorEffects
+import LCC.Target.EventValues
+import LCC.Target.Volatile
+import LCC.Target.CminorEvents
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.Lib.Integers
