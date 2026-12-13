@@ -1,6 +1,7 @@
 /- Executable entry point for the Lean port of CompCert `clightgen`. -/
 import LCC.Export.Runtime
 import LCC.Lib.Responsefile
+import LCC.Driver.Target
 
 open LCC
 
@@ -94,7 +95,8 @@ def runClightgen (argv : List String) : IO UInt32 := do
       | .ok arguments => pure arguments
       | .error error => throw (IO.userError error.message)
     let config ← loadClightgenConfiguration arguments
-    match Configuration.validateTarget config with
+    let requested := Configuration.search_argv "-target" (clightgenCommandLine arguments).toArray
+    match Configuration.validateRequest config requested with
     | .ok () => pure ()
     | .error message => throw (IO.userError message)
     let initial ← initializeDiagnosticsColor (Clightgen.initialState config)
