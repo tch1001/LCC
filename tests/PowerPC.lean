@@ -34,3 +34,13 @@ def spill : Signature :=
 #print axioms loc_result_type
 #print axioms loc_arguments_acceptable
 end LCC.PowerPC.Tests
+
+namespace LCC.PowerPC.Tests
+open Stacklayout
+def bounds : Bounds := ⟨3, 1, 17, [.R31, .F30], by decide, by decide, by decide⟩
+#guard make_env plain bounds == ⟨80,0,28,16,32,48,[.R31,.F30]⟩
+#guard size_callee_save_area_rec plain [.R31] 36 == 40
+#guard size_callee_save_area_rec native [.R31] 36 == 48
+#print axioms frame_env_separated
+#print axioms frame_env_aligned
+end LCC.PowerPC.Tests

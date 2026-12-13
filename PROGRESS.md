@@ -2546,3 +2546,9 @@ Six fault checks and a 25-program, two-pair smoke run passed. Two upstream
 inputs failed signed-shift UBSan screening and are excluded. No compiler or
 proof changes. Next collect the full baseline and profiles as detailed in
 [PostParity-bench](docs/progress/PostParity-bench.md).
+
+## 2026-12-14 — PowerPC activation records
+
+The EABI layout now has separation-logic, range and alignment proofs.
+Explicit module, root and PowerPC regression checks pass. Next build a
+checked integer Cminor leaf-function path to PPC. [Details](docs/progress/PostParity-powerpc.md).
