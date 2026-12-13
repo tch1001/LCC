@@ -2442,3 +2442,10 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+## 2026-12-14 · ARM32 target and register layer
+
+See [PostParity-arm](docs/progress/PostParity-arm.md). ARM and Thumb2 modes,
+32-bit operand syntax, signature projection, registers, index/name proofs and
+constraints build explicitly. ARM tests pass. Next implement EABI and hardfloat
+calling conventions. The driver and compiler theorem remain x86-64 only.

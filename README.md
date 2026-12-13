@@ -26,6 +26,10 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+Experimental [ARM32 modules](docs/progress/PostParity-arm.md) cover configuration,
+operation syntax and register constraints. They are separate from the supported
+x86-64 Linux driver and its correctness theorem.
+
 ## Status (2026-12-05)
 
 LCC is a **working C compiler for x86-64 Linux** (System V ABI): `lake exe lcc`
