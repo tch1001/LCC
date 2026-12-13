@@ -4646,3 +4646,11 @@ Initializer storage uses the selected pointer size and byte order. New
 proofs establish size invariants through overlapping writes. Root and
 TargetInitData passed. Next adapt Cop constant expression evaluation.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — Post-parity C2C, whole-program loops
+
+Proved the debug-aware converter succeeds and all Csem behaviors agree
+for recognized programs with a defined finite loop evaluation. All 33
+modules, LCC and twenty tests passed. Next verify the native compiler
+regressions and record the exact shared semantics dependency. See
+docs/progress/PostParity-c2c.md.

@@ -15,13 +15,31 @@ inductive LocalProgram : C.program → Prop where
 
 variable {ids : List C.ident} {s : C.stmt} {stamp : Nat} {loc : C.location} {r : Int32}
 
-theorem LocalBody.afterCleanup (h : LocalBody ids s)
-    (hv : CSemantics.evalProgram (localUnit stamp loc ids s) = some r)
+/-- Csem resolves main to the converted local function with a valid
+    initial memory. Q is the property established by the body proof. -/
+def Installed (Q : Scope → Csyntax.statement → C.location → Prop) (tp : Csyntax.program) : Prop :=
+  ∃ Γ u last m, Csem.initial_state tp (.Callstate (.Internal (localEntry Γ u)) [] .Kstop m) ∧
+    Distinct Γ ∧ (Γ.map Prod.snd).Nodup ∧ Q Γ u last
+
+theorem Installed.eval {tp : Csyntax.program} (h : Installed (fun Γ => LocalStmt Γ s) tp)
+    (hv : CSemantics.evalProgram (localUnit stamp loc ids s) = some r) :
+    evalTarget tp = some r := by
+  obtain ⟨Γ, u, last, m, hm, hdist, hnodup, hb⟩ := h
+  cases hm with
+  | initial_state_intro _ _ _ hmem hsym hptr hty =>
+    unfold evalTarget Cexec.do_initial_state
+    simp only [hmem, bind, Option.bind_some, hsym, hptr, hty, ↓reduceIte]
+    exact hb.entry_eval hv hdist hnodup _ _
+
+variable {Q : Scope → Csyntax.statement → C.location → Prop}
+
+theorem ConvertsBody.afterCleanup (h : ConvertsBody ids s Q)
+    (stamp : Nat) (loc : C.location)
     (xs : C.program) (hp : xs.all prototype)
     (st : C2C.State) (hr : Ready st) (ha : Regular st.atoms)
     (d : Diagnostics.DiagState) (hd : d.num_errors = 0) :
     ∃ tp st', Direct.afterCleanup C2C.process_pragma (xs ++ localUnit stamp loc ids s) st d =
-        .ok ((tp, st'), d) ∧ evalTarget tp = some r := by
+        .ok ((tp, st'), d) ∧ Installed Q tp := by
   let pgm := xs ++ localUnit stamp loc ids s
   let fd := localMain stamp ids s
   let env := C2C.translEnv Env.empty pgm
@@ -54,11 +72,41 @@ theorem LocalBody.afterCleanup (h : LocalBody ids s)
     rw [bind_ok hg]
     exact hp'
   · obtain ⟨m, hm⟩ := function_initial (f := localEntry Γ u) rfl hfun hdefs
-    cases hm with
-    | initial_state_intro _ _ _ hmem hsym hptr hty =>
-      unfold evalTarget Cexec.do_initial_state
-      simp only [hmem, bind, Option.bind_some, hsym, hptr, hty, ↓reduceIte]
-      exact hb.entry_eval hv hdist hnodup _ _
+    exact ⟨Γ, u, last, m, hm, hdist, hnodup, hb⟩
+
+theorem ConvertsBody.convertProgram (h : ConvertsBody ids s Q)
+    (stamp : Nat) (loc : C.location)
+    (init : Env.Initial) (hi : (Env.initial_declarations init).all prototype)
+    (events : List Unblock.DebugEvent) (st : C2C.State) (ha : Regular st.atoms)
+    (hname : st.flags.main_function_name = "main") (d : Diagnostics.DiagState) :
+    ∃ tp st', C2C.convertProgramWithDebugEvents init C2C.process_pragma
+      events (localUnit stamp loc ids s) st d = .ok ((tp, st'), d.reset) ∧
+      Installed Q tp := by
+  obtain ⟨st₀, he, hf, ha₀⟩ := replay_state events st d
+  let st₁ := { st₀ with
+                reserved_registers := [], stringNum := 0, decl_atom := C2C.emptyAtoms,
+                stringTable := {}, wstringTable := {} }
+  obtain ⟨ys, st₂, hc, hy, hr, ha₂⟩ := cleanup_function (localMain stamp ids s) loc _ hi st₁
+    ⟨by dsimp only [st₁]; rw [hf, hname], rfl, rfl⟩ d.reset
+  have hreg : Regular st₂.atoms := by rw [ha₂]; exact ha₀.symm ▸ ha
+  obtain ⟨tp, st', hafter, hv'⟩ := h.afterCleanup stamp loc ys hy st₂ hr hreg d.reset rfl
+  refine ⟨tp, st', ?_, hv'⟩
+  unfold C2C.convertProgramWithDebugEvents
+  rw [bind_ok he]
+  change (C2C.cleanupGlobals (Env.initial_declarations init ++ localUnit stamp loc ids s)
+    >>= Direct.afterCleanup C2C.process_pragma) st₁ d.reset = _
+  erw [bind_ok hc]
+  exact hafter
+
+theorem LocalBody.afterCleanup (h : LocalBody ids s)
+    (hv : CSemantics.evalProgram (localUnit stamp loc ids s) = some r)
+    (xs : C.program) (hp : xs.all prototype)
+    (st : C2C.State) (hr : Ready st) (ha : Regular st.atoms)
+    (d : Diagnostics.DiagState) (hd : d.num_errors = 0) :
+    ∃ tp st', Direct.afterCleanup C2C.process_pragma (xs ++ localUnit stamp loc ids s) st d =
+        .ok ((tp, st'), d) ∧ evalTarget tp = some r := by
+  obtain ⟨tp, st', hc, he⟩ := h.converts.afterCleanup stamp loc xs hp st hr ha d hd
+  exact ⟨tp, st', hc, he.eval hv⟩
 
 theorem LocalBody.convertProgram (h : LocalBody ids s)
     (hv : CSemantics.evalProgram (localUnit stamp loc ids s) = some r)
@@ -68,21 +116,8 @@ theorem LocalBody.convertProgram (h : LocalBody ids s)
     ∃ tp st', C2C.convertProgramWithDebugEvents init C2C.process_pragma
       events (localUnit stamp loc ids s) st d = .ok ((tp, st'), d.reset) ∧
       evalTarget tp = some r := by
-  obtain ⟨st₀, he, hf, ha₀⟩ := replay_state events st d
-  let st₁ := { st₀ with
-                reserved_registers := [], stringNum := 0, decl_atom := C2C.emptyAtoms,
-                stringTable := {}, wstringTable := {} }
-  obtain ⟨ys, st₂, hc, hy, hr, ha₂⟩ := cleanup_function (localMain stamp ids s) loc _ hi st₁
-    ⟨by dsimp only [st₁]; rw [hf, hname], rfl, rfl⟩ d.reset
-  have hreg : Regular st₂.atoms := by rw [ha₂]; exact ha₀.symm ▸ ha
-  obtain ⟨tp, st', hafter, hv'⟩ := h.afterCleanup hv ys hy st₂ hr hreg d.reset rfl
-  refine ⟨tp, st', ?_, hv'⟩
-  unfold C2C.convertProgramWithDebugEvents
-  rw [bind_ok he]
-  change (C2C.cleanupGlobals (Env.initial_declarations init ++ localUnit stamp loc ids s)
-    >>= Direct.afterCleanup C2C.process_pragma) st₁ d.reset = _
-  erw [bind_ok hc]
-  exact hafter
+  obtain ⟨tp, st', hc, he⟩ := h.converts.convertProgram stamp loc init hi events st ha hname d
+  exact ⟨tp, st', hc, he.eval hv⟩
 
 theorem LocalProgram.convert {p : C.program} (h : LocalProgram p)
     (hv : CSemantics.evalProgram p = some r)

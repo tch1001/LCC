@@ -377,3 +377,26 @@ with 83 guards and 106 standard-axiom probes. The new tests exercise real
 frontend trees, nested loops, uninitialized reads, insufficient fuel and
 unsupported effectful tests. Whole-program loop coverage still needs a
 source checker and entry proof. Those are next.
+
+## 2026-12-14 — Direct whole-program loop theorem
+
+`C2CLoopProgram` adds `Direct.Loops.loopProgram`, a source-only syntax
+test, and `convertLoop_correct`. Given acceptance, a defined
+`CSemantics.Loops.runProgram n p = some r`, empty initial atom table
+and the usual main entry name, the actual debug-aware conversion with
+the driver's builtin environment succeeds and every Csem behavior is
+exactly silent termination with r, under the usual ExternalCalls instance.
+`loopProgram_of_local` proves syntax inclusion of the old local grammar.
+There is no target evaluator, body simulation, or assumed initial memory
+among the premises. `ConvertsBody` and `Installed` factor out the real
+local allocation, conversion and installation steps while retaining
+the previous checker interfaces.
+
+Built all 33 modules and LCC (1922 jobs). Twenty tests passed with 99
+guards and 116 standard-axiom probes. The new tests cover nested loops,
+switches within loops, all three test positions, rejected effectful tests
+and successful syntax recognition even where evaluation fails. The finite
+loop theorem begins at the post-transformation typed tree. Earlier-stage
+preservation for this extension, divergent execution, general control
+flow, pointers, calls and global objects remain open. Next verify native
+compiler regressions and record the exact shared source dependency.

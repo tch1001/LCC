@@ -62,22 +62,50 @@ private theorem finishLocal_eq (stamp : Nat) (loc : C.location)
 
 variable {ids : List C.ident} {s : C.stmt} {stamp : Nat} {loc : C.location} {r : Int32}
 
+/-- The body proof supplies the exact conversion action and an arbitrary
+    property of its result. This separates frame setup and installation
+    of main from the method used to verify its body. -/
+structure ConvertsBody (ids : List C.ident) (s : C.stmt)
+    (Q : Scope → statement → C.location → Prop) : Prop where
+  names : (ids.map C.ident.name).Nodup
+  stamps : (ids.map C.ident.stamp).Nodup
+  body : ∀ Γ : Scope, Γ.map Prod.fst = ids → ∃ u last, Q Γ u last ∧
+    ∀ env st d, Named Γ st →
+      C2C.convertStmt env s st d = .ok ((u, { st with currentLocation := last }), d)
+
+theorem LocalBody.converts (h : LocalBody ids s) :
+    ConvertsBody ids s (fun Γ => LocalStmt Γ s) := by
+  refine ⟨h.names, h.stamps, ?_⟩
+  intro Γ he
+  obtain ⟨u, last, hb⟩ := (h.body Γ he).correct
+  exact ⟨_, _, hb, hb.convert⟩
+
+theorem ConvertsBody.convert {Q} (h : ConvertsBody ids s Q)
+     (stamp : Nat) (loc : C.location)
+    (env : Env.t) (st : C2C.State) (d : Diagnostics.DiagState) (hr : Regular st.atoms) :
+    ∃ Γ u last id st', C2C.convertFundef loc env (localMain stamp ids s) st d =
+        .ok (((id, .Gfun (.Internal (localEntry Γ u))), st'), d) ∧
+      Γ.map Prod.fst = ids ∧ Distinct Γ ∧ (Γ.map Prod.snd).Nodup ∧ Q Γ u last ∧
+      Atoms.lookup st'.atoms "main" = some id ∧ st'.flags = st.flags ∧
+      st'.stringTable = st.stringTable ∧ st'.wstringTable = st.wstringTable := by
+  let st₀ := { st with currentFunction := "main" }
+  obtain ⟨Γ, st₁, hc, he, hn, hr', hf, hs, hw, _⟩ := convertLocals_correct env ids st₀ d hr
+  obtain ⟨hd, hu⟩ := hn.distinct hr' (by rw [he]; exact h.stamps) (by rw [he]; exact h.names)
+  obtain ⟨u, last, hb, hconv⟩ := h.body Γ he
+  obtain ⟨id, st', hx, hl, hf', hs', hw'⟩ := finishLocal_eq stamp loc Γ u
+    { st₁ with currentLocation := last } d
+  refine ⟨Γ, u, last, id, st', ?_, he, hd, hu, hb, hl, hf'.trans hf, hs'.trans hs, hw'.trans hw⟩
+  rw [prepareLocal, bind_ok hc, bind_ok (hconv env st₁ d hn)]
+  exact hx
+
 theorem LocalBody.convert (h : LocalBody ids s) (stamp : Nat) (loc : C.location)
     (env : Env.t) (st : C2C.State) (d : Diagnostics.DiagState) (hr : Regular st.atoms) :
     ∃ Γ u last id st', C2C.convertFundef loc env (localMain stamp ids s) st d =
         .ok (((id, .Gfun (.Internal (localEntry Γ u))), st'), d) ∧
       Γ.map Prod.fst = ids ∧ Distinct Γ ∧ (Γ.map Prod.snd).Nodup ∧ LocalStmt Γ s u last ∧
       Atoms.lookup st'.atoms "main" = some id ∧ st'.flags = st.flags ∧
-      st'.stringTable = st.stringTable ∧ st'.wstringTable = st.wstringTable := by
-  let st₀ := { st with currentFunction := "main" }
-  obtain ⟨Γ, st₁, hc, he, hn, hr', hf, hs, hw, _⟩ := convertLocals_correct env ids st₀ d hr
-  obtain ⟨hd, hu⟩ := hn.distinct hr' (by rw [he]; exact h.stamps) (by rw [he]; exact h.names)
-  obtain ⟨u, last, hb⟩ := (h.body Γ he).correct
-  obtain ⟨id, st', hx, hl, hf', hs', hw'⟩ := finishLocal_eq stamp loc Γ u
-    { st₁ with currentLocation := last } d
-  refine ⟨Γ, u, last, id, st', ?_, he, hd, hu, hb, hl, hf'.trans hf, hs'.trans hs, hw'.trans hw⟩
-  rw [prepareLocal, bind_ok hc, bind_ok (hb.convert env st₁ d hn)]
-  exact hx
+      st'.stringTable = st.stringTable ∧ st'.wstringTable = st.wstringTable :=
+  h.converts.convert stamp loc env st d hr
 
 /-- Direct creation and Csem execution of the entire entry function.
     No assumed target memory, frame relation or successful conversion. -/
