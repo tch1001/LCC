@@ -69,8 +69,8 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
 The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
-record partial proofs about Cleanup's ordered declaration and debug effects.
-The full source-language boundary remains open.
+cover Cleanup's declaration and debug effects and a translation validator
+for closed signed-integer programs. The full source-language boundary remains open.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one
