@@ -1088,6 +1088,12 @@ private def orderedStringTable {α : Type} [OCamlHashable α]
   let bindings := (numbered.mergeSort (fun a b => a.1 ≤ b.1)).map (·.2)
   pure (OCamlHashtbl.ofList buckets bindings)
 
+/-- Empty literal caches have no discovery-order metadata to reconstruct. -/
+theorem Proof.ordered_empty {α : Type} [OCamlHashable α] (buckets : Nat) :
+    orderedStringTable (α := α) buckets [] = pure (OCamlHashtbl.create buckets) := by
+  simp [orderedStringTable, OCamlHashtbl.ofList]
+  rfl
+
 /-- `C2C.globals_for_strings`: fold OCaml's buckets in ascending order,
     newest cell first, prepending each definition as in `C2C.ml`. -/
 def globals_for_strings (globs : List (Ident × Globdef Csyntax.fundef Ctypes.type)) :

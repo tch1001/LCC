@@ -34,7 +34,7 @@ inductive ClosedInt : C.exp → Prop where
 
 /-- Excludes the statement evaluator's separate assignment path. -/
 def assignment : expr → Bool
-  | .Eassign .. => true
+  | .Eassign .. | .Eassignop .. | .Epostincr .. => true
   | _ => false
 
 /-- The real translator is state/diagnostic neutral on these expressions.

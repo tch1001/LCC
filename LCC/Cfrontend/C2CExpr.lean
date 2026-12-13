@@ -209,7 +209,7 @@ variable [ExternalCalls]
 
 /-- Either reduce the hole, or use the supplied progress certificate once
     it is a value. Csem contexts never enter the skipped operand. -/
-private theorem safe_under {C : expr → expr}
+theorem safe_under {C : expr → expr}
     (h : evalPure ge e m a = some v) (safe : imm_safe ge e .RV a m)
     (hc : context .RV .RV C)
     (next : imm_safe ge e .RV (C (.Eval v (typeof a))) m) :

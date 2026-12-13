@@ -56,6 +56,8 @@ private theorem discard_tgt (hx : assignment x = false) (ge : Csem.genv) (m : Me
   unfold evalDiscard
   split
   · contradiction
+  · contradiction
+  · contradiction
   · cases evalPure ge Csem.empty_env m x <;> rfl
 
 theorem StmtCorrect.skip (loc : C.location) :
@@ -159,12 +161,11 @@ def main (stamp : Nat) (s : C.stmt) : C.fundef :=
 def entry (u : statement) : function :=
   ⟨type_int32s, cc_default, [], [], u⟩
 
-theorem StmtCorrect.entry_exits [ExternalCalls] {r : Int32} (h : StmtCorrect s u l)
+theorem StmtCorrect.entry_eval {r : Int32} (h : StmtCorrect s u l)
     (hs : CSemantics.evalStmt [] s = some (.returned r)) (ge : Csem.genv) (m : Mem) :
-    Exits ge r (.Callstate (.Internal (entry u)) [] .Kstop m) := by
+    evalEntry ge m (entry u) = some r := by
   have he := h.eval [] ge (entry u) m rfl
   rw [hs] at he
-  apply evalEntry_exits
   unfold evalEntry
   rw [if_pos (by exact ⟨rfl, List.nodup_nil⟩)]
   change (match evalStmt ge (entry u) Csem.empty_env m u with
@@ -172,6 +173,11 @@ theorem StmtCorrect.entry_exits [ExternalCalls] {r : Int32} (h : StmtCorrect s u
     | _ => none) = some r
   rw [he]
   rfl
+
+theorem StmtCorrect.entry_exits [ExternalCalls] {r : Int32} (h : StmtCorrect s u l)
+    (hs : CSemantics.evalStmt [] s = some (.returned r)) (ge : Csem.genv) (m : Mem) :
+    Exits ge r (.Callstate (.Internal (entry u)) [] .Kstop m) :=
+  evalEntry_exits (h.entry_eval hs ge m)
 
 /-- All compiler bookkeeping may evolve. The actual function, atom and
     diagnostics are fixed independently of the debug callback implementation. -/

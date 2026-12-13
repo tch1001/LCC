@@ -153,3 +153,49 @@ files pass with nine probes reporting the three usual axioms. Local writes,
 switches and unrestricted front-end environments remain in the separate
 validation route. Next discharge the definition-installation premise for
 the program converter.
+
+## 2026-12-14 — Direct singleton program theorem
+
+`Direct.convertProgram_correct` now proves both successful execution of
+the real `C2C.convertProgram` and exact all-order Csem behavior for any
+singleton `int main(void)` with a `ClosedStmt` body returning an int in
+the source semantics, using an empty initial declaration environment and
+default converter/diagnostics states. The proof handles the real singleton
+cleanup and composite pass, empty literal caches, runtime-helper insertion,
+and final atom lookup. It constructs initial memory to prove
+that the entry state exists. It uses no validator-success assumption.
+`checkedConvert_complete` proves the separate validator accepts every unit
+in this class through `convertProgramWithDebugEvents` with an empty event
+stream. The actual driver preloads builtins, so it continues to use the
+conditional validation result. No changes to the converter's runtime path.
+
+The dependency is now CSemantics as of integration c3423b3, including
+compound-effect lowering. The compatibility lemma from that branch is
+synced back here. Built all nine C2C modules explicitly together with LCC
+(1898 jobs). Direct and validation checks cover all 25 frontend guards and
+23 theorem probes. The next step is support for compound updates in the
+validator.
+
+## 2026-12-14 — Compound assignments and prefix updates
+
+`C2CUpdate.update_exits` (namespace `C2CProof`) proves every Csem
+evaluation order for discarded compound assignments on ordinary local
+scalars with a pure right operand. The checker reads the old value, then
+validates the residual arithmetic, cast and store using `evalAssign`.
+This also handles prefix increments and decrements in statement position.
+All ten explicit C2C modules and LCC built (1899 jobs). The five test
+files passed with 29 real frontend guards, including division by zero and
+uninitialized reads as negatives, and 24 standard-axiom probes. Postfix
+operations still need a proof of the residual assignment under a comma.
+Nested side effects, volatile accesses, loops and calls remain unsupported.
+
+## 2026-12-14 — Postfix update validation
+
+`Writes.comma_exits` proves all reductions of a validated assignment
+under a comma until control reaches the residual value. `post_exits`
+uses it to handle discarded postfix ++ and -- expressions, preserving
+the saved value as well as the computed memory. The checker handles
+ordinary nonvolatile locals, with nested writes still excluded. All
+eleven explicit C2C modules and LCC built (1900 jobs), all five tests
+passed with 32 frontend guards and 26 probes reporting only the standard
+axioms. Next examine preloaded builtin declarations in the direct proof.

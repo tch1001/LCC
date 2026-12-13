@@ -2,7 +2,7 @@
   A partial executable checker for statements and whole programs. Its
   correctness theorem characterizes all four forms of Csem behavior.
 -/
-import LCC.Cfrontend.C2CAssign
+import LCC.Cfrontend.C2CPost
 
 namespace LCC.Cfrontend.C2CProof
 open Csem Ctypes Csyntax Cop
@@ -10,6 +10,8 @@ open Csem Ctypes Csyntax Cop
 def evalDiscard (ge : genv) (e : env) (m : Mem) (a : expr) : Option Mem :=
   match a with
   | .Eassign l x ty => evalAssign ge e m l x ty
+  | .Eassignop op l a res ty => evalUpdate ge e m op l a res ty
+  | .Epostincr id l ty => evalPost ge e m id l ty
   | _ => do
     let _ ← evalPure ge e m a
     return m
@@ -152,6 +154,8 @@ theorem evalDiscard_exits {m' : Mem} (h : evalDiscard ge e m a = some m')
   split at h
   · obtain ⟨w, hw⟩ := evalAssign_inv h
     exact hw.exits (val_exit _ _)
+  · exact update_exits h (fun _ => val_exit _ _)
+  · exact post_exits h (fun _ => val_exit _ _)
   · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨v, hv, rfl⟩ := h
     exact evalPure_exits hv (val_exit _ _)

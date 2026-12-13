@@ -119,9 +119,11 @@ Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout.
 
 A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies
-closed integer programs when its source and target checks succeed. Its Lean
+closed integer programs with local reads, assignments and discarded updates
+when its source and target checks succeed. Its Lean
 theorem characterizes every Csem behavior of the actual converted program.
-Closed signed integer expressions also have a direct conversion proof.
+There is also a direct proof for a single `int main(void)` with closed
+integer statements, no locals and no preloaded declarations.
 The regular command-line path still runs the unrestricted C2C translator.
 
 ## Status (2026-12-05)

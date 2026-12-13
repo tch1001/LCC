@@ -3815,3 +3815,24 @@ successful-result inversion and a two-way characterization on normalized
 input. `tests/ElabIntProof.lean` passed including six standard axiom checks.
 Next, direct primary-expression proofs.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 — Post-parity C2C, direct singleton program theorem
+
+Proved source return implies actual successful conversion, exact Csem
+behavior and validator acceptance for a singleton closed main with an empty
+preloaded environment. The general driver remains conditional. Explicit
+and root builds passed. Next validate compound local updates. See
+docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, compound updates
+
+Validated isolated compound assignments and prefix increments/decrements.
+Explicit modules and LCC built, 29 frontend guards and 24 axiom probes
+passed. Next cover postfix residuals. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, discarded postfix updates
+
+Validated postfix updates by proving their residual write and comma
+reductions. Explicit modules and LCC built, 32 frontend guards and 26
+axiom probes passed. Next address preloaded declarations in the direct
+theorem. See docs/progress/PostParity-c2c.md.
