@@ -2494,3 +2494,10 @@ The QEMU runner passed 42 long cases each on PPC32, 970 and e5500,
 covering the 84 native cases that Unicorn cannot execute. The Ubuntu
 package signature and checksums are recorded in the
 [PowerPC note](docs/progress/PostParity-powerpc.md). Next test EREF.
+
+## 2026-12-14 — e5500 EREF conditional selection
+
+Verified a three-argument Cminor conditional-return shape through isel on
+e5500 and mask selection on PPC32 and PPC64. Six additional cases matched
+LLVM and ran under QEMU. Explicit and root builds and all PowerPC tests
+pass. Next establish stronger ABI invariants. See [PowerPC](docs/progress/PostParity-powerpc.md).

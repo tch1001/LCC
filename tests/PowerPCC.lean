@@ -5,6 +5,7 @@
 -/
 import LCC.PowerPC.Compilerproof
 import LCC.PowerPC.Longproof
+import LCC.PowerPC.Select
 import LCC.Driver.FrontendHook
 
 namespace LCC.PowerPC.Tests
@@ -86,7 +87,34 @@ private def longVectors : IO Unit := do
           | .e5500 => "e5500"
         IO.println s!"ppc-long {cpu} {reprStr op} {contents} {regsLine (Long.Native.words r)} {regsLine final}"
 
+def selectLeaf : Cminor.Function :=
+  ⟨Select.sig, [.xH, .xO .xH, .xI .xH], [], 0, .Sifthenelse (.Evar .xH)
+    (.Sreturn (some (.Evar (.xO .xH)))) (.Sreturn (some (.Evar (.xI .xH))))⟩
+
+#guard (Select.compile ⟨.e5500,.linux⟩ selectLeaf).map List.length == some 12
+#guard (Select.compile ⟨.ppc64,.linux⟩ selectLeaf).map List.length == some 20
+#guard Select.decode ⟨.ppc64,.linux⟩ 0x7c65209e == none
+#guard Select.decode ⟨.e5500,.linux⟩ 0x7c65209e == some (.iselEq 3 5 4)
+#print axioms Select.lower_correct
+#print axioms Select.compile_correct
+
+private def selectVectors : IO Unit := do
+  for model in [Target.PpcModel.ppc32, .ppc64, .e5500] do
+    let target : Config := ⟨model, .linux⟩
+    let some bytes := Select.compile target selectLeaf | throw (IO.userError "select leaf rejected")
+    let contents := String.intercalate "," (bytes.map fun b => toString b.toNat)
+    let cpu := match model with
+      | .ppc32 => "ppc32"
+      | .ppc64 => "ppc64-970"
+      | .e5500 => "e5500"
+    for cond in [0, 1] do
+      let rs : Regset := fun reg =>
+        if reg = 3 then cond else if reg = 4 then 0x89abcdef else 0x12345678
+      let some final := Select.runBytes target bytes ⟨rs,true⟩ | throw (IO.userError "select decoder rejected")
+      IO.println s!"ppc-select {cpu} select {contents} {regsLine rs} {regsLine final}"
+
 def executionVectors : IO Unit := do
+  selectVectors
   longVectors
   for op in [Cminor.BinaryOperation.Oadd, .Osub, .Omul, .Oand, .Oor, .Oxor] do
     leafVector op

@@ -114,6 +114,7 @@ def check():
     ]
     vectors = 0
     batches = {arch: [] for arch, _, _ in cpus}
+    select_vectors = 0
     long_vectors = 0
     long_runs = 0
     for line in sys.stdin:
@@ -121,6 +122,9 @@ def check():
             arch_filter = None
             _, name, body, init, expected = line.split()
             vectors += 1
+        elif line.startswith("ppc-select "):
+            _, arch_filter, name, body, init, expected = line.split()
+            select_vectors += 1
         elif line.startswith("ppc-long "):
             _, arch_filter, name, body, init, expected = line.split()
             long_vectors += 1
@@ -129,6 +133,15 @@ def check():
         image = bytes(map(int, body.split(",")))
         regs_in = list(map(int, init.split(",")))
         want = list(map(int, expected.split(",")))
+        if name == "select":
+            assembly = ("cmpwi 3,0\nisel 3,5,4,2" if arch_filter == "e5500" else
+                        "subfic 0,3,0\nand. 3,4,0\nandc 0,5,0\nor 3,3,0")
+            if image != assemble(assembly + "\nblr\n"):
+                raise RuntimeError(f"incorrect conditional move encoding for {arch_filter}")
+            if want[3] != regs_in[4 if regs_in[3] else 5]:
+                raise RuntimeError(f"incorrect conditional move result for {arch_filter}")
+            batches[arch_filter].append((image, regs_in, want))
+            continue
         if arch_filter is not None:
             check_long(arch_filter, name, image, regs_in, want)
             batches[arch_filter].append((image, regs_in, want))
@@ -147,6 +160,9 @@ def check():
                 raise RuntimeError(f"{name} on {arch}, {image.hex()}") from error
             if got != want:
                 raise RuntimeError(f"{name} on {arch} expected {want}, received {got}")
+    if select_vectors != 6:
+        raise RuntimeError("incomplete conditional move regression stream")
+    print("6 conditional move vectors matched LLVM and independent selection")
     if long_vectors != 126:
         raise RuntimeError(f"incomplete long regression stream ({long_vectors} vectors)")
     print(f"{long_vectors} EABI long vectors matched LLVM and independent arithmetic")

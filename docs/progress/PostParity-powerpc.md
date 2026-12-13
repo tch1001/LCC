@@ -186,3 +186,22 @@ With llvm-mc, ld.lld, qemu-ppc and qemu-ppc64 on PATH, reproduce via
 No new Lean modules in this test-only checkpoint. The separate optional
 `--native-unicorn` probe remains blocked as noted above. Next implement
 the EREF conditional move path.
+
+## 2026-12-14 — EREF conditional move
+
+`Select.compile` accepts Cminor leaves with an Xbool first argument,
+two Xint alternatives and a conditional returning one or the other.
+As in powerpc/Asmexpand.ml, e5500 emits cmpwi and isel against CR0.EQ,
+and PPC32/PPC64 construct an all-zero/all-one mask. The decoder rejects
+isel without EREF. `Select.compile_correct` proves a source call producing
+the decoded result under the ABI's zero-or-one boolean premise. No result
+is claimed for noncanonical values in R3. The generic byte parser is
+shared by all three subsets.
+
+Explicit builds of Encoding, Longproof, Select, LCC.PowerPC and LCC
+passed (1911 jobs). PowerPC.lean and PowerPCC.lean passed with standard
+axioms only. The execution pipeline with --qemu passed 44 tests on each
+CPU (42 long + 2 selection), all independently assembled, in addition to
+the 672 common-word Unicorn executions and 42 split-long executions.
+The native Unicorn limitation remains. Next check shared target
+agreements and argument disjointness.

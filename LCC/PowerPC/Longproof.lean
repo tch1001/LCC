@@ -50,37 +50,6 @@ def Split.decode (n : Int32) : Option Split.Instruction :=
         | _ => none
     else none
 
-private def parseWith {α : Type} (decoder : Int32 → Option α) : List Byte → Option (List α)
-  | a :: b :: c :: d :: rest =>
-    let n := (a ++ b) ++ (c ++ d)
-    match decoder n with
-    | some i => (parseWith decoder rest).map (i :: ·)
-    | none => if n = blr ∧ rest = [] then some [] else none
-  | _ => none
-
-private theorem parseWith_word {α : Type} (decoder : Int32 → Option α) (n : Int32)
-    (i : α) (rest : List Byte) (h : decoder n = some i) :
-    parseWith decoder (bytes n ++ rest) = (parseWith decoder rest).map (i :: ·) := by
-  simp only [bytes, List.cons_append, List.nil_append, parseWith, fields_join, h]
-
-private theorem parseWith_emit {α : Type} (decoder : Int32 → Option α) (encoder : α → Int32)
-    (code : List α) (ret : decoder blr = none)
-    (ok : ∀ i ∈ code, decoder (encoder i) = some i) :
-    parseWith decoder ((code.map encoder ++ [blr]).flatMap bytes) = some code := by
-  induction code with
-  | nil =>
-    change parseWith decoder [0x4e,0x80,0,0x20] = some []
-    rw [parseWith]
-    change (match decoder blr with
-      | some i => (parseWith decoder []).map (i :: ·)
-      | none => if blr = blr ∧ ([] : List Byte) = [] then some [] else none) = some []
-    rw [ret]
-    rfl
-  | cons i code ih =>
-    rw [List.map_cons, List.cons_append, List.flatMap_cons, parseWith_word _ _ _ _
-      (ok i List.mem_cons_self), ih (fun j hj => ok j (List.mem_cons_of_mem _ hj))]
-    rfl
-
 def runBytes (c : Config) (image : List Byte) (rs : Native.Regs) (ca : Int32) : Option Regset :=
   if Archi.splitlong c then
     (parseWith Split.decode image).map fun body => Split.run body (Native.words rs) ca
