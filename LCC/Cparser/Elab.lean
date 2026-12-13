@@ -4668,4 +4668,78 @@ theorem StableBody.funbodyStep {ss ts n env l} (vararg inline : Bool)
   simp only [h ⟨.TInt .IInt [], {}, false, false, none, vararg, inline⟩ rfl f bound,
     pure_bind]
 
+
+/-! Proof equations for scalar signed-int declarations. -/
+
+theorem elab_int_specifier (ee : ExprElab) (l : loc) (env : Env.t) :
+    elab_specifier ee false l env [.SpecType .Tint] =
+      pure (.Storage_default, false, false, false, .TInt .IInt [], env) := by
+  unfold elab_specifier
+  generalize hf : sourceRecursionFuel _ = f
+  cases f with
+  | zero => unfold sourceRecursionFuel at hf; omega
+  | succ f => exact elabSpecifier_int f ee l env
+
+theorem elab_base (ee : ExprElab) (l : loc) (env : Env.t) (ty : typ) :
+    elab_type_declarator ee false false l env ty .JUSTBASE = pure ((ty, none), env) := by
+  unfold elab_type_declarator
+  generalize hf : sourceRecursionFuel _ = f
+  cases f with
+  | zero => unfold sourceRecursionFuel at hf; omega
+  | succ f => exact elabType_base f ee l env ty
+
+theorem elab_decdef_one_int (l : loc) (env : Env.t) (x : String)
+    (inline : Bool) (decls : List decl) (ie : init_expression) :
+    elab_decdef_one false true inline .Storage_default false false false (.TInt .IInt [])
+      (decls, env) (.Init_name (.Name x .JUSTBASE [] l) ie) =
+      enter_decdef true inline l .Storage_default decls env x (.TInt .IInt []) ie := by
+  rw [elab_decdef_one, elab_base, pure_bind]
+  rfl
+
+theorem local_definition (inline : Bool) (l : loc) (env : Env.t)
+    (spec : List spec_elem) (inits : List init_name) :
+    elab_definition false true inline env (.DECDEF (spec, inits) l) =
+      elab_decdef false true inline env spec inits l := by
+  rw [elab_definition, elabDefinitionFuel]
+
+private theorem intItem {ee : ExprElab} {l : loc} {env : Env.t} {e t}
+    (run : ee l env e = pure (t, env)) (ty : t.etyp = .TInt .IInt [])
+    (root : String) (ini : init) :
+    elab_item ee l env (.Ztop root (.TInt .IInt []), ini) (.SINGLE_INIT e) [] =
+      pure (.Init_single t, env) := by
+  have step (f : Nat) : takeInitRecursionFuel l "initializer" (f+1) =
+      pure ⟨f, Nat.lt_succ_self f⟩ := rfl
+  have assignment : check_init_type l env t (.TInt .IInt []) = pure () := by
+    rw [check_init_type, valid_assignment, ty]; rfl
+  have expr : (liftM (ee l env e) : InitM _) = pure (t, env) := by rw [run]; rfl
+  have check : (liftM (check_init_type l env t (.TInt .IInt [])) : InitM _) =
+      pure () := by rw [assignment]; rfl
+  have un : unroll env (.TInt .IInt []) = .TInt .IInt [] := rfl
+  have budget (z : I.zipstate) (n : Nat) : ∃ k, initializerRecursionFuel env z n = k+3 := by
+    unfold initializerRecursionFuel sourceRecursionFuel
+    exact ⟨64 * ((n + 1) * (initializerTypeDepth (I.typeof z) + compositeMemberSlots env + 1)) + 61,
+      by omega⟩
+  obtain ⟨f, hf⟩ := budget (.Ztop root (.TInt .IInt []), ini)
+    (sourceSizeInit (.SINGLE_INIT e) + sourceSizeInitItems [])
+  rw [elab_item, hf, elabItemFuel, step, pure_bind]
+  rcases h : string_init_of_item (.SINGLE_INIT e) with _ | ⟨w, chars⟩ <;>
+    simp only [I.typeof, un, expr, pure_bind] <;>
+    rw [elabSingleFuel, step, pure_bind] <;>
+    simp only [I.typeof, un, check, pure_bind] <;>
+    rw [elabListFuel, step, pure_bind] <;> simp only [I.to_init, I.set, I.to_top]
+
+theorem elab_initializer_int {ee : ExprElab} {l : loc} {env : Env.t} {e t}
+    (run : ee l env e = pure (t, env)) (ty : t.etyp = .TInt .IInt []) (root : String) :
+    elab_initializer ee l env root (.TInt .IInt []) (.SINGLE_INIT e) =
+      pure (.TInt .IInt [], some (.Init_single t), env) := by
+  have top : I.top env root (.TInt .IInt []) =
+      pure (.Ztop root (.TInt .IInt []), .Init_single (intconst 0 .IInt)) := rfl
+  have legal : is_function_type env (.TInt .IInt []) = false := rfl
+  have initEq : elab_init ee l env root (.TInt .IInt []) (.SINGLE_INIT e) =
+      pure (.Init_single t, env) := by
+    simp only [elab_init, legal, Bool.false_eq_true, ↓reduceIte, top, pure_bind, intItem run ty]
+    rfl
+  simp only [elab_initializer, elab_initial, initEq]
+  rfl
+
 end LCC.Cparser.Elab

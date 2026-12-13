@@ -340,10 +340,10 @@ locals, assignments, conditionals, structured switches and returns.
 Validated Cabs and typed C trees agree on a partial return observation.
 This standalone check is outside the production driver. Direct proofs
 cover Elab's scanner and kind selection for unsuffixed signed-int literals,
-lexical lookup, fresh automatic local introduction, recursive integer
-expressions and function bodies with pure computations, nested blocks,
-conditionals and returns under a lexical scope relation and recursion
-budgets. An executable source-only test recognizes this grammar for
+lexical lookup, automatic declaration groups with scalar initializers,
+recursive integer expressions and function bodies with pure computations,
+nested blocks, conditionals and returns under a lexical scope relation
+and recursion budgets. An executable source-only test recognizes this grammar for
 a single `int main(void)` with such a body. With the driver's builtin
 table, every accepted file provably elaborates successfully, preserves
 diagnostics, passes validation and agrees on the partial return

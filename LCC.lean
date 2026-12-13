@@ -444,3 +444,4 @@ import LCC.Driver.Integration.Frontend
 import LCC.Driver.Integration.PowerPC
 import LCC.ARM.ExpandFrameProof
 import LCC.Cfrontend.C2CLoopFor
+import LCC.Cparser.ElabGroupProof
