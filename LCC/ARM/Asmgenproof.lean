@@ -1,0 +1,100 @@
+/- Lifting ARM instruction proofs to the real PC, code lookup and memory
+   in the small-step assembly semantics. -/
+import LCC.ARM.AsmSemantics
+import LCC.ARM.Asmgenproof1
+
+namespace LCC.ARM.Asmgen
+
+open Asm Asm.Preg
+
+/-- The PC denotes the start of a specific suffix of a particular function.
+    The bound comes from Asmgen.transf_function's code size guard. -/
+def AtCode (ge : Genv Asm.Fundef) (f : Asm.Function) (rs : Regset) (c : Code) : Prop :=
+  ∃ b ofs, rs PC = Vptr b ofs ∧ ge.find_funct_ptr b = some (.Internal f) ∧
+    (f.fn_code.length : Int) ≤ I32.max_unsigned ∧ ofs.toNat ≤ f.fn_code.length ∧
+    f.fn_code.drop ofs.toNat = c
+
+variable {cfg : Config} {ge : Genv Asm.Fundef} {f : Asm.Function} {rs rs' : Regset}
+  {m m' : Mem} {i : Instruction} {k c : Code}
+
+theorem AtCode.fetch_head (h : AtCode ge f rs (i :: k)) : fetch ge rs = some (f,i) := by
+  obtain ⟨b, ofs, hp, hf, _, _, hc⟩ := h
+  have hl : ofs.toNat < f.fn_code.length := by
+    have := congrArg List.length hc
+    simp only [List.length_drop, List.length_cons] at this
+    omega
+  rw [List.drop_eq_getElem_cons hl] at hc
+  obtain ⟨hi, _⟩ := List.cons.inj hc
+  simp [fetch, hp, hf, find_instr, List.getElem?_eq_getElem hl, hi]
+
+theorem AtCode.next (h : AtCode ge f rs (i :: k))
+    (hpc : rs' PC = Val.offset_ptr (rs PC) 1) : AtCode ge f rs' k := by
+  obtain ⟨b, ofs, hp, hf, hsize, _, hc⟩ := h
+  have hl : ofs.toNat < f.fn_code.length := by
+    have := congrArg List.length hc
+    simp only [List.length_drop, List.length_cons] at this
+    omega
+  have noWrap : (I32.add ofs 1).toNat = ofs.toNat + 1 := by
+    rw [I32.add, BitVec.toNat_add, show (1 : Int32).toNat = 1 by decide]
+    apply Nat.mod_eq_of_lt
+    unfold I32.max_unsigned at hsize
+    omega
+  rw [List.drop_eq_getElem_cons hl] at hc
+  refine ⟨b, I32.add ofs 1, ?_, hf, hsize, ?_, ?_⟩
+  · rw [hpc, hp]; rfl
+  · omega
+  · rw [noWrap]
+    exact (List.cons.inj hc).2
+
+theorem AtCode.step (h : AtCode ge f rs (i :: k))
+    (he : exec_instr cfg ge.symbols f i rs m = some ⟨rs',m'⟩)
+    (ext : ExternalCall) : Step cfg ge ext ⟨rs,m⟩ [] ⟨rs',m'⟩ := by
+  apply Step.internal
+  simp [internal_step, h.fetch_head, he]
+
+theorem AtCode.step_data (h : AtCode ge f rs (i :: k))
+    (he : exec_data cfg ge.symbols (Mem.valid_pointer m) i rs = some rs')
+    (ext : ExternalCall) : Step cfg ge ext ⟨rs,m⟩ [] ⟨rs',m⟩ :=
+  h.step (by simp [exec_instr, he]) ext
+
+theorem Straight.steps (h : Straight cfg ge.symbols (Mem.valid_pointer m) c rs k rs')
+    (hpc : AtCode ge f rs c) (ext : ExternalCall) :
+    Silent cfg ge ext ⟨rs,m⟩ ⟨rs',m⟩ ∧ AtCode ge f rs' k := by
+  induction h with
+  | one e pc => exact ⟨.cons (hpc.step_data e ext) (.refl _), hpc.next pc⟩
+  | cons e pc _ ih =>
+    obtain ⟨run, pos⟩ := ih (hpc.next pc)
+    exact ⟨.cons (hpc.step_data e ext) run, pos⟩
+
+theorem Writes.steps {r : Ireg} {v : Val}
+    (h : Writes cfg ge.symbols (Mem.valid_pointer m) rs k r v c)
+    (hpc : AtCode ge f rs c) (ext : ExternalCall) :
+    ∃ out, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge f out k ∧ out (IR r) = v ∧
+      ∀ t, t ≠ IR r → if_preg t = true → out t = rs t := by
+  obtain ⟨out, run, res, keep⟩ := h
+  obtain ⟨steps, pos⟩ := run.steps hpc ext
+  exact ⟨out, steps, pos, res, keep⟩
+
+theorem transl_intconst_steps {dst : Mreg} {n : Int32}
+    (ht : transl_op cfg (.Ointconst n) [] dst k = .ok c)
+    (hpc : AtCode ge f rs c) (m : Mem) (ext : ExternalCall) :
+    ∃ out, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge f out k ∧
+      eval_operation cfg ge.symbols (rs (IR SP)) (.Ointconst n) [] (Mem.valid_pointer m) =
+        some (out (preg_of dst)) ∧
+      ∀ r, r ≠ dst → out (preg_of r) = rs (preg_of r) := by
+  change (do return loadimm cfg (← ireg_of dst) n k : Res Code) = .ok c at ht
+  obtain ⟨r, hr, he⟩ := Res.bind_inversion ht
+  cases he
+  obtain ⟨out, run, pos, res, keep⟩ :=
+    (loadimm_correct cfg ge.symbols (Mem.valid_pointer m) rs k r n).steps hpc ext
+  have hp : preg_of dst = IR r := by
+    unfold ireg_of at hr
+    split at hr <;> simp_all
+  refine ⟨out, run, pos, ?_, ?_⟩
+  · rw [hp, res]; rfl
+  · intro t ne
+    apply keep
+    · exact fun eq => ne (preg_of_injective (eq.trans hp.symm))
+    · cases t <;> rfl
+
+end LCC.ARM.Asmgen

@@ -3277,3 +3277,16 @@ successful function shape, including the code-size guard. Explicit module
 builds, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next implement the rest of assembly execution. Semantic preservation for
 general Mach programs and driver support remain open.
+
+## 2026-12-14 · ARM32 arithmetic execution
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records 32-bit scalar and
+register execution, with proofs for all six immediate-generating functions.
+Explicit builds, root and tests pass. These are straight-line execution
+results. Next add concrete memory accesses and control flow.
+
+## 2026-12-14 · ARM32 fetched execution and memory
+
+[PostParity-arm](docs/progress/PostParity-arm.md) gives the concrete byte
+memory, initial globals and PC fetch proofs and translated-program tests.
+Builds and tests pass. Next prove whole-function execution and Mach simulation.

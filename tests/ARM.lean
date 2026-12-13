@@ -1,5 +1,4 @@
-import LCC.ARM.Asmgen
-import LCC.ARM.ImmediateProof
+import LCC.ARM.ProgramProof
 
 namespace LCC.ARM.Tests
 
@@ -104,5 +103,89 @@ def code? : Res Asm.Code → Option Asm.Code
 #print axioms transf_program_inv
 #print axioms decompose_int_add
 #print axioms decompose_int_xor
+
+def valid (b : Block) (ofs : Int) := b == .xH && 0 ≤ ofs && ofs < 8
+def symbols : Symbols := fun id => some id
+def init : Asm.Regset
+  | .PC => .Vptr .xH 0
+  | .IR .IR1 => .Vptr .xH 4
+  | _ => .Vundef
+
+def runData (cfg : Config) (code : Asm.Code) (r : Asm.Preg) :=
+  (code.foldlM (fun s i => Asm.exec_data cfg symbols valid i s) init).map (· r)
+
+#guard eval_condition (.Ccompu .Clt) [.Vptr .xH 1, .Vptr .xH 8] valid = some true
+#guard eval_condition (.Ccompu .Clt) [.Vptr .xH 1, .Vptr .xH 9] valid = none
+#guard eval_operation v6 symbols .Vundef .Odiv [.Vint 0x80000000, .Vint 0xFFFFFFFF] valid = none
+#guard eval_operation v6 symbols .Vundef .Omakelong [.Vint 5, .Vint 2] valid =
+    some (.Vlong 0x500000002)
+#guard runData v6 (loadimm v6 .IR2 0x31415926 []) (.IR .IR2) = some (.Vint 0x31415926)
+#guard runData v7m (loadimm v7m .IR2 0x31415926 []) (.IR .IR2) = some (.Vint 0x31415926)
+#guard runData v7m (loadimm v7m .IR2 0x31415926 []) .PC = some (.Vptr .xH 2)
+#guard runData v7m (addimm v7m .IR1 .IR1 (I32.repr (-5)) []) (.IR .IR1) =
+    some (.Vptr .xH 0xFFFFFFFF)
+#guard runData v6 (loadimm v6 .IR2 0x31415926 (andimm v6 .IR2 .IR2 0xF0F0F0F0 [])) (.IR .IR2) =
+    some (.Vint 0x30405020)
+#guard runData v6 [.Psdiv .IR0 .IR0 .IR0] .PC = none
+
+#print axioms eval_shift_stack_operation
+#print axioms eval_negate_condition
+#print axioms loadimm_correct
+#print axioms addimm_correct
+#print axioms rsubimm_correct
+#print axioms andimm_correct
+#print axioms orimm_correct
+#print axioms xorimm_correct
+#print axioms float_cmp_correct
+
+def execute (cfg : Config) (p : Mach.Program) (fuel : Nat := 128) : Option Int32 := do
+  let .ok tp := transf_program cfg p | none
+  let s ← Asm.initial_state cfg tp
+  Asm.run cfg (Genv.globalenv tp) fuel s
+
+#guard execute v6 mainProgram = some 42
+#guard execute v7m mainProgram = some 42
+#guard execute v7m mainProgram 6 = none
+#guard execute v7m mainProgram 7 = some 42
+
+def word : Globvar Unit := ⟨(), [.Init_int32 0xABCD1234], true, false⟩
+def wordPtr : Globvar Unit := ⟨(), [.Init_addrof (Pos.ofNat 2) 0], true, false⟩
+
+def byteProgram : Mach.Program :=
+  let f := {tiny with fn_code :=
+    [.Mop (.Oaddrsymbol (Pos.ofNat 3) 0) [] .R1, .Mload .Mint32 (.Aindexed 0) [.R1] .R1,
+     .Mload .Mint8unsigned (.Aindexed 0) [.R1] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f)), (Pos.ofNat 2, .Gvar word),
+     (Pos.ofNat 3, .Gvar wordPtr)], [.xH], .xH⟩
+
+#guard execute v6 byteProgram = some 0x34
+#guard execute v7m byteProgram = some 0xAB
+
+def callProgram : Mach.Program :=
+  let caller := {tiny with fn_code :=
+    [.Mcall signature_main (.inr (Pos.ofNat 2)),
+     .Mcond (.Ccompimm .Ceq 42) [.R0] .xH, .Mop (.Ointconst 9) [] .R0,
+     .Mlabel .xH, .Mop (.Oaddimm 1) [.R0] .R0, .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal caller)), (Pos.ofNat 2, .Gfun (.Internal tiny))], [.xH], .xH⟩
+#guard execute v7r callProgram = some 43
+#guard execute v7a callProgram = some 43
+
+def spillProgram : Mach.Program :=
+  let f := {tiny with fn_stacksize := 16, fn_code :=
+    [.Mop (.Ointconst 0x12345678) [] .R2, .Msetstack .R2 8 .Tany32, .Mgetstack 8 .Tany32 .R0,
+     .Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+#guard execute v7m spillProgram = some 0x12345678
+#guard execute v6 spillProgram = some 0x12345678
+#guard (Memory.store v6 .Mint32 (Mem.alloc Mem.empty 0 8).1 .xH 2 Vzero).isNone
+
+#print axioms Memory.load_store_same
+#print axioms Memory.load_store_other
+#print axioms Asm.run_sound
+#print axioms Writes.steps
+#print axioms transl_intconst_steps
+#print axioms globalenv_preserved
+#print axioms symbol_env_preserved
+#print axioms init_mem_preserved
 
 end LCC.ARM.Tests

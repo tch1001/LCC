@@ -33,10 +33,12 @@ compiler and preservation theorem. Run `lcc --list-targets` or
 `-target` must name a CompCert target matching the selected configuration.
 Use `-conf FILE` for custom configuration filenames.
 
-Experimental [ARM32 modules](docs/progress/PostParity-arm.md) cover configuration,
-operations, register constraints, calling conventions, frame layout, and Mach
-to pre-expansion assembly translation. They are separate from the supported
-x86-64 Linux driver and its correctness theorem.
+The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
+ARM Mach programs into pre-expansion assembly and executes internal code with
+32-bit pointers, ARM or Thumb2 instructions, either endianness and both EABI
+variants. Verified results cover argument placement, arithmetic sequences,
+byte memory and global initialization. The driver and full compiler theorem
+still cover x86-64 Linux only.
 
 **Additional x86 targets (2026-12-14).** The [experimental IA32 modules](docs/progress/PostParity-x86.md)
 give Linux and BSD their 32-bit signature, register and argument-stack
