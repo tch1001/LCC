@@ -2611,3 +2611,11 @@ and admission of only the built-in target. Both executables reject conflicting
 The root and executable builds, Lean checks, target CLI and existing driver CLI
 tests pass. Next instantiate target-dependent machine and memory operations.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — Post-parity C2C, expression validation
+
+Built C2CExit and C2CExpr explicitly and ran the LCC root build successfully.
+All four probes in tests/C2CExpr.lean show only the three standard axioms.
+These proofs cover all-order Csem evaluation for successful pure expressions.
+The C2C program boundary remains open. Next implement the statement and
+program checker. See docs/progress/PostParity-c2c.md.
