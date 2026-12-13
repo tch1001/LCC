@@ -30,8 +30,10 @@ together with `separate_transf_c_program_correct`,
 lists the assumptions and remaining work for each optional source,
 interpreter and machine-code check. All 84 normal assembly and execution
 comparisons, 84 debug cases, 94 selected upstream cases, 45 interpreter
-cases, 168 exports and 12 Coq checks passed at `697efd1`. The production
-compiler theorem above retains its original scope.
+cases, 168 exports and 12 Coq checks passed at `697efd1`. The extended test run
+covered 32 ARM and Thumb variants, RV32 and RV64, and nine PowerPC
+configurations. QEMU PowerPC was unavailable for the combined run. The
+production compiler theorem above retains its original scope.
 
 [Target infrastructure](docs/progress/PostParity-targets.md) models 39 CompCert
 configurations, including RV32 and RV64. Only x86-64 Linux has a deployed

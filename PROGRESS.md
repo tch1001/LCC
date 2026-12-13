@@ -4705,3 +4705,26 @@ normal programs matched CompCert assembly, status and stdout. The
 [combined receipt](docs/progress/PostParity-integration.md) distinguishes
 the deployed x86-64 Linux theorem from the partial checked paths. Next
 complete the binary corpus and architecture comparisons for this snapshot.
+
+## 2026-12-14 · Integration · Combined checks complete
+
+The complete `tools/check-post-parity.sh` run passed on the 18 snapshots
+at `697efd1` with the added ARM smoke command in `74c614d`. No Lean
+source changed between these revisions. The additional recursive
+expansion run passed. Strict printing accepted 66 of 84 programs and
+the layout-assisted checker accepted 83. The ELF check accepted 19 of
+74 default cases with five projected executions. Two passed the entire
+source and linked-main check without supplied headers.
+
+The checked source command returned 42 for all 39 Cminor configurations.
+RV32 and RV64 passed 29,440 leaf comparisons and four mains. All 256
+ARM emulations and 27 PowerPC source-byte emulations passed. Without
+QEMU here, 84 PowerPC64 long vectors had LLVM and arithmetic checks only.
+The [receipt](docs/progress/PostParity-integration.md) identifies each
+snapshot, the independent PowerPC execution evidence and later branch
+work outside the combined run.
+
+No new optimization was introduced. Full pipeline formalization remains
+open. Next connect declaration groups and finite loop observations
+through the direct elaboration and transform results, then extend
+the linked execution model beyond the restricted entry frames.

@@ -139,6 +139,42 @@ check passed. Both export modes generated canonical output for 84 sources,
 engineering regressions. The historical full release validator receipt
 still belongs to the earlier commit identified in the README.
 
+### Execution and coverage at the same snapshot
+
+The full `tools/check-post-parity.sh` run completed successfully. Its
+tests exercise different boundaries. Their denominators are specific
+to each experiment.
+
+| Check | Result |
+|---|---|
+| Preprocessing with explicit headers | 84 GCC transcripts and 84 frontend translations accepted. Fixture headers supply a restricted environment. |
+| Ordinary default-option ELF corpus | 10 nondefault cases excluded, 19 of 74 objects and images accepted structurally, 5 with a projected execution |
+| Default profile without supplied headers | 31 of 74 transcripts accepted. Two complete source-to-linked-main checks, `01_return42.c` returning 42 and `02_arith.c` returning 30 |
+| Printer | 66 of 84 strict recoveries and 83 with omitted low-word views supplied. `63_bool_inline.c` omits an ISO inline body. |
+| Expansion | 19 checked returns, plus `08_recursion` in the longer run. The external interaction and undefined bitfield result were both rejected. |
+| Driver and runtime | 16 instrumentation combinations, 3 tool failures and GNU response-file link passed. 16 valid runtime images, 20 damaged rejections and 32 execution checks passed. |
+| Shared Cminor execution | A raw source file using a supplied header and an automatic local returned 42 under all 39 target layouts. |
+| x86 | The three SysV listings assembled. The Linux executable and the checked IA32 and Win64 ABI harnesses returned 42. The separate IA32 and Win64 native comparisons each exercised five functions on 4,096 vectors. |
+| Portable x86 expressions | All six object formats assembled. IA32 Linux, SysV and Win64 calling conventions agreed with GCC on 2,048 vectors. |
+| ARM and AArch64 | Eight ARM calls on each of 32 cross-linked variants. 7,670 AArch64 integer constants passed the Linux and Darwin encoding comparison. |
+| RV32 and RV64 | 29,440 leaf-call comparisons, four checked mains and eight rejections. Four additional raw C runs returned −42 with and without the compressed instruction extension, matching Clang. |
+| PowerPC | LLVM matched the 272-byte section, 126 EABI long vectors, 360 floating vectors and 120 each of loads and stores. Unicorn completed 672 ordinary runs and 42 long runs. |
+
+The raw PowerPC command returned 42 in 27 additional emulations across
+all nine configurations and rejected four invalid inputs or requests.
+QEMU PowerPC was unavailable in the integration environment. The 84
+PowerPC64 long vectors were compared against LLVM and arithmetic but did
+not run here. The [PowerPC receipt](PostParity-powerpc.md) separately
+records QEMU execution on that branch. To repeat the recursive expansion
+check, append `--recursion` to
+`lake env lean --run tests/AsmexpandPrograms.lean`. On the shared host
+use the same `../lean-job` prefix as above.
+
+This snapshot records the tested revisions above. In particular, later
+ARM Linear lowering, AArch64 operation coverage and selected-target C
+constant evaluation on the development branches are outside this run.
+Re-audit those revisions before attributing their results to this snapshot.
+
 ## 2026-12-14 · Traced compiler through checked expansion
 
 The integration branch merges the 18 lanes from the x86-64 Linux checkpoint
