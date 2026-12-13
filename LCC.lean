@@ -35,6 +35,8 @@ import LCC.Target.CminorEffects
 import LCC.Target.EventValues
 import LCC.Target.Volatile
 import LCC.Target.CminorEvents
+import LCC.Target.Builtins
+import LCC.Target.CminorBuiltins
 import LCC.Driver.Target
 import LCC.X86.Archi
 import LCC.RISCV

@@ -42,6 +42,8 @@ actions. `executeWith` accepts an external callback. Its correctness theorem
 requires every completed call to satisfy the selected external semantics.
 `executeEvents` handles annotations and volatile accesses. Its input function
 supplies volatile read values, subject to type and symbol checks.
+`executeStandard` combines these handlers with the target-specific known
+builtin and runtime tables. Other calls still need explicit handling.
 
 The experimental [ARM32 backend](docs/progress/PostParity-arm.md) translates
 ARM Mach programs into pre-expansion assembly and executes internal code with

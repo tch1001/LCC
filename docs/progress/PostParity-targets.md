@@ -315,3 +315,38 @@ axiom checks in tests/TargetCminorEvents.lean use at most the three standard
 axioms. Regressions cover all 39 configurations including event order, low
 byte normalization, ordinary reads and writes through the volatile API,
 private pointers, over-wide offsets and absent or ill-typed input.
+
+## 2026-12-14 · Known builtins
+
+LCC.Target.Builtins.Known is indexed by target. x86 supplies fmin and fmax.
+PowerPC supplies select, boolean select and high-product operations. ARM,
+AArch64 and RISC-V have empty platform tables in CompCert 3.17. Shared
+operations use target-aware select normalization, 64-bit add/subtract and
+square root. The byte-swap encoding identity is proved for any target.
+lookup_sig covers every table and signature. lookup_built and eval_built
+show exact agreement with the deployed lookup and semantics.
+
+Explicit builds of LCC.Target.Builtins and LCC (1,910 jobs) passed.
+tests/TargetBuiltins.lean checks six proofs with at most the three standard
+axioms. All targets passed pointer selection, invalid offsets, byte swap,
+runtime division, platform dispatch and signature mismatch tests. Separate
+cases exercise the nine PowerPC names, selected operations and square-root
+NaN handling. Next connect these functions to Cminor EF_builtin and
+EF_runtime. This module alone does not lower any operation to assembly.
+
+## 2026-12-14 · Standard Cminor calls
+
+LCC.Target.CminorBuiltins dispatches EF_builtin and EF_runtime by name and
+signature. Its semantics use the supplied external relation for unknown
+functions. An undefined known operation cannot fall through to this
+relation. executeStandard combines the local table, memory and event
+handlers and stops on an unsupported call. standardSemantics_built proves
+equality with existing Cminor semantics for arbitrary ExternalCalls.
+executeStandard_sound holds independently of the unknown-function semantics,
+and executeStandard_built gives a ProgramBehaves witness directly.
+
+Explicit builds of LCC.Target.CminorBuiltins and LCC (1,911 jobs) passed.
+tests/TargetCminorBuiltins.lean checks five proofs (only standard axioms),
+the whole-program trace through a runtime division, byte swap and annotation,
+and unsupported cases across 39 configurations. Next derive the corresponding
+pre-expansion Asm behavior for successful deployed-target compilations.
