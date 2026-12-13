@@ -386,3 +386,20 @@ checks, all standard. Two arbitrary-location corollaries establish
 implicit and explicit returns from actual successful runs. Next, make
 the source-only derivation and its budgets executable and prove the
 criterion exact.
+
+## 2026-12-14 • Executable source-only criterion
+
+`ElabDirect.direct` (namespace `LCC.Cparser.ElabProof`) computes the
+source derivation and checks both families of recursion budgets.
+`direct_iff` proves exact agreement with `DirectProgram` and
+`direct_elab_file_sound` uses this boolean as the only syntax premise
+for file preservation. The checker does not run the elaborator or
+inspect its output. Unsupported subtrees fail even on unreachable
+branches. Evaluation of undefined expressions can still return no value.
+
+Built ElabDirect and root. `tests/ElabDirect.lean` passed all ten
+accepted-source tests and eight parser-successful negative cases.
+Both a 140-statement list and a 140-unary expression exceed 128 steps
+and pass with the actual larger budgets. The five axiom checks add up
+to 81 across the thirteen lane files, all standard. Next, investigate
+whether successful final diagnostics can be derived directly.

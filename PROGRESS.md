@@ -2591,3 +2591,12 @@ ElabDriverProof and root. Twelve regression files and 76 axiom checks
 passed. Skip the Cleanup sync `b4c7450` when merging with transforms
 `b6e0c7b`. Next, executable source-only classification.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Executable direct criterion
+
+Proved `direct_iff` and `direct_elab_file_sound` for a source-only grammar
+and recursion-budget checker. ElabDirect and root built. Eighteen new
+parser-based cases passed, including 140-deep expression and statement
+inputs, with five standard axiom checks. Next, investigate success of
+the final diagnostic passes.
+[Lane note](docs/progress/PostParity-elab.md).

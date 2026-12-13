@@ -77,8 +77,8 @@ cover Elab's scanner and kind selection for unsuffixed signed-int literals,
 lexical lookup, fresh automatic local introduction, recursive integer
 expressions and function bodies with pure computations, nested blocks,
 conditionals and returns under a lexical scope relation and recursion
-budgets. For a single `int main(void)` with such a body, a successful
-`Elab.elab_file` run with the driver's builtin table provably yields a
+budgets. An executable source-only test recognizes this grammar for
+a single `int main(void)` with such a body. A successful `Elab.elab_file` run with the driver's builtin table provably yields a
 validated program and the same partial return observation, including
 through removal of the implicit function-name array.
 
