@@ -57,7 +57,9 @@ pass with byte-identical assembly.
 Acceptance covers x86-64 Linux. The production driver still rejects all
 other targets. [PowerPC work](docs/progress/PostParity-powerpc.md) includes
 target parameters, registers and calling conventions for all nine upstream
-configurations. Source-to-binary verification remains incomplete.
+configurations, plus a separate verified integer leaf-function compiler
+from Cminor to a PowerPC word-instruction fragment.
+Source-to-binary verification remains incomplete.
 CompCert’s licence applies and public distribution remains unauthorized.
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit

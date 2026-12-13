@@ -2455,3 +2455,11 @@ stack layout and instruction semantics. See [PowerPC](docs/progress/PostParity-p
 The EABI layout now has separation-logic, range and alignment proofs.
 Explicit module, root and PowerPC regression checks pass. Next build a
 checked integer Cminor leaf-function path to PPC. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC Cminor leaf functions
+
+Added an executable word fragment and Cminor compiler with a general
+`Leaf.compile_correct` result for successful translations. No external
+driver path enabled. Explicit and root builds and PowerPC tests passed.
+Next encode, decode and test big-endian instruction bytes.
+[Scope](docs/progress/PostParity-powerpc.md).
