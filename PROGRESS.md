@@ -2520,3 +2520,10 @@ including shadowing and grouped initializers. Explicit builds and root passed,
 as did ElabProof (34 successes, 19 rejections, 7 corruptions) and 21 switch
 checks. Theorems use only standard axioms. Next, prove completeness for the
 declarative validator fragment. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Validator completeness
+
+Built ElabComplete and root. `validate_iff` and `checkedElab_iff` prove
+completeness for the specified fragment. `tests/ElabComplete.lean` passed
+including all seven standard axiom checks. Next, prove a direct link to
+Elab's environment. [Lane note](docs/progress/PostParity-elab.md).

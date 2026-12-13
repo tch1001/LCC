@@ -206,3 +206,19 @@ a reused stamp across disjoint scopes. The 21 switch regressions pass.
 `MatchStore.close` and `MatchOutcome.close` need only `propext`. All other
 printed axiom sets are the standard three. Next, prove the converse
 characterization of validator acceptance for the declarative fragment.
+
+## 2026-12-14 • Validator completeness
+
+`LCC.Cparser.ElabComplete` proves that every declaratively typed expression,
+update, initializer, switch arm, statement, block and complete file is
+accepted by its checker. `validate_iff` identifies successful translation
+validation exactly with `TypedProgram`. `checkedElab_iff` characterizes
+successful checked execution by witnesses for Elab and its diagnostics,
+declarative typing and a defined source observation, without an extra
+target-value premise. These results concern the declared fragment only.
+They do not prove the unvalidated Elab accepts all well-formed C programs.
+
+The explicit module and root built. `tests/ElabComplete.lean` derives
+validation of a concrete file solely from a typing derivation. All seven
+axiom checks report the standard three. Next, relate the name and stamp
+invariant directly to the real environment operations.
