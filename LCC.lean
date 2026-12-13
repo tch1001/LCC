@@ -254,9 +254,8 @@ import LCC.Cparser.Rename
 import LCC.Cparser.Parse
 import LCC.Cparser.Cleanup
 import LCC.X86.TargetPrinter
-import LCC.X86.ATTCode
-import LCC.X86.PrinterLabels
 import LCC.Backend.PrintAsm
+import LCC.Backend.PrintAsmProof
 import LCC.Debug.Debug
 import LCC.Debug.DebugTypes
 import LCC.Debug.DwarfTypes

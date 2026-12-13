@@ -1,5 +1,5 @@
-import LCC.X86.ATTCode
-import LCC.X86.PrinterLabels
+import LCC.Backend.PrintAsmProof
+import LCC.Driver.PipelineTest
 
 namespace LCC.PrintAsmProof.Tests
 
@@ -221,6 +221,105 @@ private def readPrinted (i : Instruction) : Option Instruction := do
 #guard ATT.instruction {} .set ["setl %r8b", "movzbl %r8b, %r9d"] == none
 #guard ATT.instruction {} .plain ["jmp .L100"] == none
 
+private def mainProgram (code : Asm.code) : Asm.program :=
+  ⟨[(.xH, .Gfun (.Internal ⟨signature_main, code⟩))], [.xH], .xH⟩
+
+private def program : Asm.program :=
+  mainProgram (samples ++ [.Paddq_ri .RDX 0x123456789abcdef,
+    .Pandq_ri .RCX 0x123456789abcdef, .Pcmpq_ri .R8 0x123456789abcdef,
+    .Pjcc .Cond_g (.xO .xH), .Plabel (.xO .xH), .Pret])
+
+private def output := PrintAsm.renderProgram sampleCfg program
+#guard check sampleCfg program output
+#guard checkedRender sampleCfg program == some output
+
+private def altered (cfg : PrintAsmaux.Config) (p : Asm.program)
+    (s old new : String) : Bool :=
+  s.contains old && !check cfg p (s.replace old new)
+
+#guard altered sampleCfg program output "%r10d" "%r11d"
+#guard altered sampleCfg program output "7, %r10d" "8, %r10d"
+#guard altered sampleCfg program output "0x89abcdef" "0x89abcdee"
+#guard altered sampleCfg program output "0x3ff00000" "0xbff00000"
+#guard altered sampleCfg program output "0x3f800000" "0x3f800001"
+#guard altered sampleCfg program output "\t.cfi_adjust_cfa_offset\t7" "\t.cfi_adjust_cfa_offset\t8"
+#guard altered sampleCfg program output "\t.globl func\n" ""
+#guard altered sampleCfg program output ".align\t16" ".align\t8"
+#guard altered sampleCfg program output "- .L" "+ .L"
+#guard altered sampleCfg program output "%rdx, 4)" "%rsi, 4)" ||
+  altered sampleCfg program output "%r10, 4)" "%rsi, 4)"
+#guard altered sampleCfg program output "0x7FFFFFFF," "0x0,"
+#guard altered sampleCfg program output "func@PLT" "func"
+#guard altered sampleCfg program output "@GOTPCREL" ""
+#guard altered sampleCfg program output ".note.GNU-stack" ".note.foo"
+#guard !check sampleCfg program (output ++ "\t.text\n")
+#guard checkedRender { sampleCfg with option_g := true } program == none
+#guard checkedRender { sampleCfg with system := "macos" } program == none
+#guard checkedRender sampleCfg (mainProgram [.Pallocframe 16 0 8, .Pret]) == none
+#guard checkedRender sampleCfg (mainProgram [.Pmovls_rr .RAX, .Pret]) == none
+#guard checkedRender sampleCfg (mainProgram [.Ptestq_ri .RAX 7]) == none
+#guard checkedRender sampleCfg (mainProgram [.Pjmp_l .xH]) == none
+#guard checkedRender sampleCfg (mainProgram [.Plabel .xH, .Plabel .xH]) == none
+#guard checkedRender { sampleCfg with atomTable := fun _ => "foo:\n\tret\nbar" } program == none
+
+private def dataCfg : PrintAsmaux.Config :=
+  { atomTable := fun id => "sym" ++ toString id.toNat
+    atom_is_static := fun id => id.toNat == 3 || id.toNat == 4
+    atom_literal := fun id => if id.toNat == 3 then .String_literal else .No_literal
+    var_section := fun id => match id.toNat with
+      | 2 => some (.Section_const .Init_reloc)
+      | 3 => some (.Section_string 1)
+      | 4 | 5 => some (.Section_data .Uninit)
+      | _ => none }
+
+private def dataProgram : Asm.program :=
+  ⟨[(.xH, .Gfun (.Internal ⟨signature_main, [.Pmovl_ri .RAX 1, .Pret]⟩)),
+    (Pos.ofNat 2, .Gvar ⟨(),
+      [.Init_int8 127, .Init_int16 65535, .Init_int32 0xffffffff,
+       .Init_int64 0xfedcba9876543210, .Init_space 5,
+       .Init_float32 (Float32'.of_bits 0x7f800000),
+       .Init_float64 (Float.of_bits 0xfff8000000000001),
+       .Init_addrof .xH (I64.repr (-8))], true, false⟩),
+    (Pos.ofNat 3, .Gvar ⟨(), [65, 34, 92, 0, 255, 0].map (fun n => .Init_int8 n), true, false⟩),
+    (Pos.ofNat 4, .Gvar ⟨(), [.Init_space 16], false, true⟩),
+    (Pos.ofNat 5, .Gvar ⟨(), [.Init_space 8], false, false⟩),
+    (Pos.ofNat 6, .Gvar ⟨(), [], false, true⟩),
+    (Pos.ofNat 7, .Gfun (.External (.EF_external "sym7" signature_main)))],
+    [.xH, Pos.ofNat 2, Pos.ofNat 5, Pos.ofNat 6, Pos.ofNat 7], .xH⟩
+
+private def dataOutput := PrintAsm.renderProgram dataCfg dataProgram
+#guard check dataCfg dataProgram dataOutput
+#guard (checkedRender { dataCfg with option_fcommon := false } dataProgram).isSome
+#guard altered dataCfg dataProgram dataOutput "0x76543210" "0xfedcba98"
+#guard altered dataCfg dataProgram dataOutput "\\377" "\\376"
+#guard altered dataCfg dataProgram dataOutput "sym1 + -8" "sym1 + 8"
+#guard altered dataCfg dataProgram dataOutput ".local\tsym4" ".globl\tsym4"
+#guard altered dataCfg dataProgram dataOutput "sym5, 8, 8" "sym5, 9, 8"
+#guard altered dataCfg dataProgram dataOutput ".data.rel.ro" ".rodata"
+#guard altered dataCfg dataProgram dataOutput "@object" "@function"
+
+/-- End-to-end non-debug fixture from the real driver, using its exact
+    compilation, expansion, atom table and printer configuration. -/
+private def pipelineCheck : Bool := Id.run do
+  let opts : Pipeline.Options := {}
+  let atoms := PipelineTest.atoms
+  let .ok p := PipelineTest.program | return false
+  let .ok a := (Pipeline.compile_csyntaxTrace p atoms opts).outcome | return false
+  let result :=
+    letI : CompilerOptions := Clflags.compilerOptions opts.flags
+    letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle atoms
+    Asmexpand.expand_program (hooks := {}) a
+  let .ok expanded := result | return false
+  let cfg := Pipeline.printerConfig (Pipeline.withExpanderAtoms atoms) opts
+  return checkedRender cfg expanded == some PipelineTest.assemblyText
+
+#guard pipelineCheck
+
+#print axioms check_sound
+#print axioms check_iff
+#print axioms checkedRender_iff
+#print axioms checked_injective
+#print axioms checkedRender_roundtrip
 #print axioms ATT.readCode_sound
 #print axioms ATT.Reads.complete
 #print axioms ATT.Reads.fetch

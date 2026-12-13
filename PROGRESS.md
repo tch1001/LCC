@@ -2458,3 +2458,14 @@ context and hints, and recovery at an arbitrary instruction index. Module,
 root and tests passed including real output examples of 172 constructors.
 Next construct the context from the emitted ELF directives and check the
 whole program. See `docs/progress/PostParity-printer.md` for limits.
+
+## 2026-12-14 · Post-parity printer · Whole-program recovery
+
+`LCC.Backend.PrintAsmProof.checkedRender` checks actual non-debug
+`PrintAsm.renderProgram` text against a conservative Linux ELF reader.
+Kernel proofs recover all instructions and initializer values on success,
+given the documented declaration, type and grouping metadata. Module, root
+and regression builds passed. Initial corpus test 62/84 then all four
+varargs cases passed after accounting for the expander's extra runtime name.
+Eighteen files have erased low-word views. Next address those separately.
+No claim for host assembly or debug. See `docs/progress/PostParity-printer.md`.

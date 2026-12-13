@@ -53,3 +53,48 @@ reader. The context still has to be built from the actual directives.
   emitted for `Ptestq_ri`. It does not repair or change the printer.
 - Next read the enclosing directives, resolve labels and pools, and prove
   whole-program round-tripping when the executable validator succeeds.
+
+## 2026-12-14 · Checked whole-program printer
+
+`LCC.Backend.ReadAsm` constructs the reader context from actual Linux ELF
+assembly. It checks function alignment, linkage, CFI start/adjust/end,
+symbol type and size, label declarations, relative jump-table entries,
+literal pools, floating masks, the standard data sections, .comm/.local,
+integer and floating initializers, address relocations, octal .ascii bytes
+(including the trailing NUL), space and the non-executable stack marker.
+It requires complete input consumption and disjoint names. The only extra
+extern it permits without a declaration is the expander's interned
+`__compcert_va_saveregs`. Only safe banner and floating annotation comments
+are skipped.
+
+`PrintAsmProof.guide` carries declaration order and identifiers, signatures,
+external declarations, public names and entry, readonly and volatile flags,
+whether an object is external, the auxiliary helper identifier and the
+instruction hints above. `PrintAsmProof.decode` uses that metadata plus the
+printing configuration and assembly file, with no original bodies or data.
+`PrintAsmProof.check` compares the decoded AST to the complete input AST,
+using a private product representation proved lossless. It never calls the
+printer. `checkedRender` runs the unchanged `PrintAsm.renderProgram` through
+this checker. `checkedRender_iff` proves that success is equivalent to actual
+printer output plus exact reconstruction. `checked_injective` proves
+uniqueness given metadata. `checkedRender_roundtrip` transports any given
+interpretation of expanded Asm through the reader. These are conditional
+syntax results. They do not establish equivalence to GNU as or execution of
+the concrete instruction expansions, and the normal driver still does not
+enforce acceptance.
+
+- Explicit builds of both new modules, `LCC.Driver.PipelineTest` and root
+  `LCC` passed. `lake env lean tests/PrintAsmProof.lean` passed, including
+  the actual pipeline's `return 42` program, combined instruction and data
+  programs, and negative tests for changed code, linkage, CFI, literals,
+  tables, masks, strings, offsets and stack note. The new public theorems
+  report only `propext`, `Classical.choice`, `Quot.sound`.
+- `lake env lean --run tests/PrintAsmCorpus.lean /home/degen2/lcc/runtime tests/c/*.c`
+  initially accepted 62 of 84 actual pipeline outputs. The four varargs
+  rejections lacking a global definition for `__compcert_va_saveregs` were
+  fixed and those four passed on rerun. Eighteen files use the completely
+  erased `Pmovls_rr`. The strict checker rejects those files.
+- Debug, non-Linux, no-CFI, custom sections, ISO inline elision, inline asm,
+  other builtins and the invalid testq-immediate output remain unsupported.
+  Next prove a separate result for erased register view changes and report
+  their auxiliary metadata explicitly.

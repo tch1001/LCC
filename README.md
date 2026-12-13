@@ -26,10 +26,10 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
-The [x86-64 printer proofs](docs/progress/PostParity-printer.md) cover register
-and condition spellings, mixed label allocation and the partition of function
-bodies into AT&T instruction groups. The executable compiler's
-verified boundary remains pre-expansion Asm.
+The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
+proves exact recovery of the expanded program from accepted non-debug Linux
+ELF assembly and explicit metadata. The normal executable's verified boundary
+remains pre-expansion Asm.
 
 ## Status (2026-12-05)
 
