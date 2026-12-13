@@ -144,3 +144,30 @@ scanner pass follow. These statements characterize success, leaving the
 wording and location of errors outside their scope. MergeComplete,
 LexerProof and LCC (1,904 jobs) built, and the full axiom/regression file
 passed. Next connect character payloads with Lean's canonical UTF-8 encoder.
+
+## 2026-12-14 — Unicode and payload bounds
+
+`Spelling.units_encoded` shows that unescaped characters and UCNs denote
+Unicode scalar values. Their UTF-8 code units coincide with Lean's
+String.utf8EncodeChar and UTF-16 code units satisfy the arithmetic surrogate
+formula. EncWide selects the appropriate representation by configuration.
+Numeric and mnemonic escape values bypass re-encoding. `tokenize_payload`
+establishes that all emitted character and string codes are below 2^64
+and rules out EncUTF8 on character constants. Explicit Encoding, LexerProof
+and root LCC (1,905 jobs) builds passed. The 51 axiom checks in
+tests/LexerProof.lean found only propext, Classical.choice and Quot.sound
+or subsets thereof. Maximum and overflowing numeric escapes were checked.
+
+### Recovery
+
+Use the assigned lean-job wrapper with `lake build LCC.Cparser.LexerProof LCC`
+and `lake env lean tests/LexerProof.lean`. There are no open build errors in
+this lane. Public successful String lexing is sound for the LCC spelling
+grammar, with the shared lexical tables and definitions identified above.
+Raw decoding and post-classification literal merging each have their own
+two-way success theorem. General completeness of String tokenization,
+agreement of error and warning reports with a diagnostic specification,
+equivalence to ISO C or the external OCaml lexer, and surrounding stages are
+outside these results. A next step toward lexical completeness is proving
+the converse for preprocessing numbers followed by each of the three
+numeric grammars.

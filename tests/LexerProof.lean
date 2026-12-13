@@ -103,3 +103,12 @@ example : ∃ before rest, "x x".toList = before ++ ("x".toList ++ rest) ∧
 #print axioms mergeRun_iff
 #print axioms concatStringLiterals_iff
 #print axioms concatStringLiterals_idempotent
+#print axioms Proof.units_utf8
+#print axioms Proof.units_utf16
+#print axioms Spelling.units_encoded
+#print axioms tokenize_payload
+
+-- Largest allowed numeric escape is preserved exactly, never re-encoded.
+#guard (tokenize "t" "\"\\xFFFFFFFFFFFFFFFF\"") =
+  .ok [.tok (.STRING_LITERAL ((.EncNone, [2^64-1]), ⟨"t", 1⟩)), eofToken]
+#guard (tokenize "t" "\"\\x10000000000000000\"").isOk = false

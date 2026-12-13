@@ -2482,3 +2482,8 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   MergeComplete, LexerProof, root LCC (1,904 jobs), axiom checks and
   regression tests pass. Next verify character payload encoding against the
   canonical Lean encoder.
+* Connected literal scalar payloads to Lean's UTF-8 encoder and the
+  arithmetic UTF-16 surrogate formula. Proved all accepted character and
+  string codes fit unsigned 64 bits and character literals never use u8.
+  Encoding, LexerProof, LCC (1,905 jobs), 51 axiom checks and regression
+  tests pass. See docs/progress/PostParity-lexer.md for remaining limits.
