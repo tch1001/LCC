@@ -278,4 +278,76 @@ theorem measure_built (defs : List composite_definition) (ty : type) :
     rw [storageDefs_built] at he
     simp [he]
 
+namespace Layout
+
+variable {t : Target}
+
+/-- Query the already-projected environment. The storage-only member
+    types are kept private even for nested aggregate accesses. -/
+def complete (l : Layout t) (ty : type) : Bool := complete_type l.raw ty
+
+def memberOffset (l : Layout t) (tag field : Ident) (union : Bool) :
+    Res (Int × bitfield) :=
+  match PTree.get tag l.raw with
+  | none => .error [.MSG (if union then "Undefined union " else "Undefined struct "), .CTX tag]
+  | some co =>
+    if union then union_field_offset l.raw field co.co_members
+    else field_offset l.raw field co.co_members
+
+def copyAlign (l : Layout t) : type → Int
+  | .Tlong .. => t.align_int64
+  | .Tfloat .F64 _ => t.align_float64
+  | .Tpointer .. => t.pointerBytes
+  | .Tarray ty .. => l.copyAlign ty
+  | ty => alignof_blockcopy l.raw ty
+
+theorem copyAlign_allowed (l : Layout t) (ty : type) :
+    let a := l.copyAlign ty
+    a = 1 ∨ a = 2 ∨ a = 4 ∨ a = 8 := by
+  cases ty with
+  | Tarray ty n a => exact copyAlign_allowed l ty
+  | Tlong | Tpointer => cases t <;> first | exact .inr (.inr (.inl rfl)) | exact .inr (.inr (.inr rfl))
+  | Tfloat sz a =>
+    cases sz with
+    | F32 => exact .inr (.inr (.inl rfl))
+    | F64 => cases t <;> first | exact .inr (.inr (.inl rfl)) | exact .inr (.inr (.inr rfl))
+  | _ => exact alignof_blockcopy_1248 _ _
+termination_by ty
+
+/-- Only a layout checked at the deployed target can be used by an
+    unspecialized Ctypes client. -/
+def builtEnv (l : Layout built) : composite_env := l.raw
+
+theorem layout_built {defs : List composite_definition} {env : composite_env}
+    (h : build_composite_env defs = .ok env) :
+    ∃ l, built.layout defs = .ok l ∧ l.builtEnv = env := by
+  unfold layout
+  split
+  · rename_i raw hr
+    rw [storageDefs_built, h] at hr
+    cases hr
+    exact ⟨_, rfl, rfl⟩
+  · rename_i err hr
+    rw [storageDefs_built, h] at hr
+    contradiction
+
+theorem size_built (l : Layout built) (ty : type) : l.size ty = sizeof l.builtEnv ty := by
+  rw [size, ← storage_size, storage_built]
+  rfl
+
+theorem alignment_built (l : Layout built) (ty : type) :
+    l.alignment ty = alignof l.builtEnv ty := by
+  rw [alignment, ← storage_align, storage_built]
+  rfl
+
+theorem copyAlign_built (l : Layout built) (ty : type) :
+    l.copyAlign ty = alignof_blockcopy l.builtEnv ty := by
+  cases ty with
+  | Tarray ty n a => exact copyAlign_built l ty
+  | Tfloat sz a => cases sz <;> rfl
+  | _ => rfl
+termination_by ty
+
+end Layout
+
 end LCC.Target

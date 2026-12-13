@@ -2599,3 +2599,10 @@ in function-pointer lookup. Target.Signature now drives calls, tail calls
 and main signature checks. The all-target indirect-allocation regression
 and root passed. Next supply typed C layout queries for Clight.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Clight operators
+
+Typed layout queries, pointer arithmetic, casts, field accesses and block
+copies now use the selected target in the new Cshmgen helpers. The root
+build and TargetCshmgenAccess regression passed. Next adapt recursive
+expression and statement lowering. See [receipt](docs/progress/PostParity-targets.md).
