@@ -29,6 +29,14 @@ structure StmtCorrect (s : C.stmt) (t : statement) (last : C.location) : Prop wh
 
 variable {a : C.exp} {x : expr} {s t : C.stmt} {u v : statement} {l l' : C.location}
 
+/-- Lowering only changes increments and compound assignments. No
+    constructor of the direct closed expression language can use them. -/
+theorem ClosedInt.lowerEffect (h : ClosedInt a) : CSemantics.lowerEffect a = a := by
+  cases h with
+  | unary hu _ => cases hu <;> rfl
+  | @binary op _ _ _ hop _ _ => cases op <;> first | rfl | contradiction
+  | _ => rfl
+
 private theorem discard_src (h : ClosedInt a) (ρ : CSemantics.Store) :
     CSemantics.execExp ρ a = (CSemantics.evalExp (CSemantics.read ρ) a).map (fun _ => ρ) := by
   have notAssign : ∀ id rhs, a ≠ node (.EBinop .Oassign (node (.EVar id)) rhs intTy) := by
@@ -36,7 +44,8 @@ private theorem discard_src (h : ClosedInt a) (ρ : CSemantics.Store) :
     rw [eq] at h
     cases h
     contradiction
-  unfold CSemantics.execExp
+  rw [CSemantics.execExp, h.lowerEffect]
+  unfold CSemantics.execCore
   split
   · exact False.elim (notAssign _ _ (by first | assumption | rfl))
   · cases CSemantics.evalExp (CSemantics.read ρ) a <;> rfl
@@ -150,12 +159,11 @@ def main (stamp : Nat) (s : C.stmt) : C.fundef :=
 def entry (u : statement) : function :=
   ⟨type_int32s, cc_default, [], [], u⟩
 
-theorem StmtCorrect.entry_exits [ExternalCalls] {r : Int32} (h : StmtCorrect s u l)
+theorem StmtCorrect.entry_eval {r : Int32} (h : StmtCorrect s u l)
     (hs : CSemantics.evalStmt [] s = some (.returned r)) (ge : Csem.genv) (m : Mem) :
-    Exits ge r (.Callstate (.Internal (entry u)) [] .Kstop m) := by
+    evalEntry ge m (entry u) = some r := by
   have he := h.eval [] ge (entry u) m rfl
   rw [hs] at he
-  apply evalEntry_exits
   unfold evalEntry
   rw [if_pos (by exact ⟨rfl, List.nodup_nil⟩)]
   change (match evalStmt ge (entry u) Csem.empty_env m u with
@@ -163,6 +171,11 @@ theorem StmtCorrect.entry_exits [ExternalCalls] {r : Int32} (h : StmtCorrect s u
     | _ => none) = some r
   rw [he]
   rfl
+
+theorem StmtCorrect.entry_exits [ExternalCalls] {r : Int32} (h : StmtCorrect s u l)
+    (hs : CSemantics.evalStmt [] s = some (.returned r)) (ge : Csem.genv) (m : Mem) :
+    Exits ge r (.Callstate (.Internal (entry u)) [] .Kstop m) :=
+  evalEntry_exits (h.entry_eval hs ge m)
 
 /-- All compiler bookkeeping may evolve. The actual function, atom and
     diagnostics are fixed independently of the debug callback implementation. -/

@@ -153,3 +153,25 @@ files pass with nine probes reporting the three usual axioms. Local writes,
 switches and unrestricted front-end environments remain in the separate
 validation route. Next discharge the definition-installation premise for
 the program converter.
+
+## 2026-12-14 — Direct singleton program theorem
+
+`Direct.convertProgram_correct` now proves both successful execution of
+the real `C2C.convertProgram` and exact all-order Csem behavior for any
+singleton `int main(void)` with a `ClosedStmt` body returning an int in
+the source semantics, using an empty initial declaration environment and
+default converter/diagnostics states. The proof handles the real singleton
+cleanup and composite pass, empty literal caches, runtime-helper insertion,
+and final atom lookup. It constructs initial memory to prove
+that the entry state exists. It uses no validator-success assumption.
+`checkedConvert_complete` proves the separate validator accepts every unit
+in this class through `convertProgramWithDebugEvents` with an empty event
+stream. The actual driver preloads builtins, so it continues to use the
+conditional validation result. No changes to the converter's runtime path.
+
+The dependency is now CSemantics as of integration c3423b3, including
+compound-effect lowering. The compatibility lemma from that branch is
+synced back here. Built all nine C2C modules explicitly together with LCC
+(1898 jobs). Direct and validation checks cover all 25 frontend guards and
+23 theorem probes. The next step is support for compound updates in the
+validator.

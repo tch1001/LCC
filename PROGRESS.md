@@ -2492,3 +2492,11 @@ Proved real convertStmt and convertFundef for closed main bodies. Proved
 Csem behavior when the result is the last definition installed as main
 after functions only. Direct tests and root builds passed. Next cover the
 global conversion wrapper. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct singleton program theorem
+
+Proved source return implies actual successful conversion, exact Csem
+behavior and validator acceptance for a singleton closed main with an empty
+preloaded environment. The general driver remains conditional. Explicit
+and root builds passed. Next validate compound local updates. See
+docs/progress/PostParity-c2c.md.
