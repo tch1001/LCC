@@ -1,5 +1,5 @@
 /-
-  Forward and backward simulation for integer entry functions with control flow.
+  Forward and backward simulation for Mach programs with control flow and calls.
   Membership is syntactic. The proof assumes no termination, successful
   source execution, memory initialization, or evaluation certificate.
 -/
@@ -35,13 +35,30 @@ theorem Mach.semantics_receptive [ExternalCalls] (abi : Archi.AbiKind)
 namespace Asmgen
 open Asm Smallstep
 
-theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (tm : Mem)
+private theorem choice_steps [ExternalCalls] (abi : Archi.AbiKind)
+    {rel : Relocation} {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset} {tm : Mem}
+    {dst : Mreg} {v x : Val} {ac k : Code}
+    (plan : ChoicePlan rel ge tm (preg_of dst) v k ac rs) (le : Val.lessdef x v)
+    (loc : Located ge rs ac) (agree : Agree ms rs) :
+    ∃ t, Plus (Step abi rel) ge (.State rs tm) E0 (.State t tm) ∧
+      Located ge t k ∧ t .SP = rs .SP ∧ SameBlock rs t ∧
+      (∀ r, r ≠ dst → t (preg_of r) = rs (preg_of r)) ∧ Agree (Mach.Regmap.set dst x ms) t := by
+  obtain ⟨t, run, next, tsp, same, result, kept⟩ := plan.steps abi loc
+  refine ⟨t, run, next, tsp, same, kept, ?_⟩
+  intro r
+  by_cases e : r = dst
+  · subst r
+    simpa [Mach.Regmap.set] using Val.lessdef_trans _ _ _ le result
+  · rw [kept r e]
+    simpa [Mach.Regmap.set, e] using agree r
+
+theorem SupportedOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (tm : Mem)
     {sg : Mach.genv} {ge : Asm.Genv} {ms : Mach.regset} {rs : Regset}
     {op : Operation} {args : List Mreg} {dst : Mreg} {m : Mem} {b : Block} {p : Ptrofs} {x : Val}
     {reloc : Ident → Bool} {ac k : Code}
-    (ok : IntegerOp op args)
+    (ok : SupportedOp op args)
     (sym : ∀ id, LCC.Genv.find_symbol ge id = LCC.Genv.find_symbol sg id)
-    (sp : rs .SP = .Vptr b p)
+    (sp : rs .SP = .Vptr b p) (ext : Mem.«extends» m tm)
     (eval : eval_operation sg (.Vptr b p) op (Mach.reglist ms args) m = some x)
     (tr : transl_op reloc op args dst k = .ok ac)
     (loc : Located ge rs ac) (agree : Agree ms rs) :
@@ -50,6 +67,15 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
       (∀ r, r ≠ dst → t (preg_of r) = rs (preg_of r)) ∧
       Agree (Mach.Regmap.set dst x (Mach.undef_regs (destroyed_by_op op) ms)) t := by
   cases ok with
+  | cmp c args =>
+    change some (Val.of_optbool (eval_condition c (Mach.reglist ms args) m)) = some x at eval
+    cases eval
+    exact choice_steps abi (cmp_plan rel ge tm rs tr)
+      (Val.of_optbool_lessdef _ _ (fun _ h => condition_refine c agree ext h)) loc agree
+  | sel c ty a b args =>
+    change some (Val.select (eval_condition c (Mach.reglist ms args) m) (ms a) (ms b) ty) = some x at eval
+    cases eval
+    exact choice_steps abi (select_plan rel ge tm rs tr) (select_refine agree ext) loc agree
   | rounded sz n a =>
     have value := rounded_eval sz n agree eval
     obtain ⟨t, run, next, tsp, same, result, kept⟩ :=
@@ -223,7 +249,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
       | exec_Mop _ _ _ _ _ _ _ _ _ v ms' eval hrs =>
         obtain ⟨k, hk, hop⟩ := transl_op_inv tr
         obtain ⟨t, run, next, tsp, same, kept, agree'⟩ :=
-          ok.simulate abi rel tm (symbols_preserved trprog) sp eval hop loc agree
+          ok.simulate abi rel tm (symbols_preserved trprog) sp ext eval hop loc agree
         subst ms'
         refine ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext ?_⟩
         intro h

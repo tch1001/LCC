@@ -3,17 +3,20 @@
   the code generator recursively, including variable-length constants.
 -/
 import LCC.AArch64.AsmParam
-import LCC.AArch64.AsmRounded
+import LCC.AArch64.AsmSelect
 
 namespace LCC.AArch64.Asmgen
 open Asm Smallstep
 
-inductive IntegerOp : Operation → List Mreg → Prop where
-  | rounded (sz : Isize) (n : Int32) (r : Mreg) : IntegerOp (rounded_op sz n) [r]
-  | reg {op args} (ok : RegisterOp op args) : IntegerOp op args
-  | int (x : Int32) : IntegerOp (.Ointconst x) []
-  | long (x : Int64) : IntegerOp (.Olongconst x) []
-  | bin (b : BinaryInt) (a1 a2 : Mreg) : IntegerOp b.op [a1, a2]
+inductive SupportedOp : Operation → List Mreg → Prop where
+  | cmp (c : Condition) (args : List Mreg) : SupportedOp (.Ocmp c) args
+  | sel (c : Condition) (ty : Typ) (a b : Mreg) (args : List Mreg) :
+      SupportedOp (.Osel c ty) (a :: b :: args)
+  | rounded (sz : Isize) (n : Int32) (r : Mreg) : SupportedOp (rounded_op sz n) [r]
+  | reg {op args} (ok : RegisterOp op args) : SupportedOp op args
+  | int (x : Int32) : SupportedOp (.Ointconst x) []
+  | long (x : Int64) : SupportedOp (.Olongconst x) []
+  | bin (b : BinaryInt) (a1 a2 : Mreg) : SupportedOp b.op [a1, a2]
 
 /-- Signed and unsigned zero tests for either integer width. -/
 structure ZeroTest where
@@ -50,7 +53,7 @@ theorem ZeroTest.ireg {z : ZeroTest} {a : Mreg} {lbl : Label} {k c : Code}
 inductive SupportedCode (calls : Bool) : Mach.code → Prop where
   | nil : SupportedCode calls []
   | returning {c} (tail : SupportedCode calls c) : SupportedCode calls (.Mreturn :: c)
-  | op {op args dst c} (ok : IntegerOp op args) (tail : SupportedCode calls c) :
+  | op {op args dst c} (ok : SupportedOp op args) (tail : SupportedCode calls c) :
       SupportedCode calls (.Mop op args dst :: c)
   | get {ofs ty dst c} (tail : SupportedCode calls c) : SupportedCode calls (.Mgetstack ofs ty dst :: c)
   | param {ofs ty dst c} (tail : SupportedCode calls c) :
@@ -134,11 +137,31 @@ theorem Writes.labels {rel : Relocation} {ge : Asm.Genv} {r : Preg}
   | first _ p _ _ ih => exact ih.skip (p _)
   | moves run _ _ ih => exact ih.moves run
 
-theorem IntegerOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
-    {reloc : Ident → Bool} {lbl : Label} {c t k : Code} (ok : IntegerOp op args)
+theorem CondPlan.labels {rel : Relocation} {ge : Asm.Genv} {m : Mem}
+    {cc : Testcond} {v : Option Bool} {k ac : Code} {rs : Regset} {lbl : Label} {target : Code}
+    (plan : CondPlan rel ge m cc v k ac rs) (h : TargetLabel lbl k target) : TargetLabel lbl ac target := by
+  induction plan with
+  | last p _ _ _ => exact h.skip (p _)
+  | moves run _ _ ih => exact ih.moves run
+
+theorem ChoicePlan.labels {rel : Relocation} {ge : Asm.Genv} {m : Mem}
+    {r : Preg} {v : Val} {k ac : Code} {rs : Regset} {lbl : Label} {target : Code}
+    (plan : ChoicePlan rel ge m r v k ac rs) (h : TargetLabel lbl k target) : TargetLabel lbl ac target := by
+  cases plan with
+  | plain p _ => exact p.labels h
+  | tested plan p _ => exact plan.labels (h.skip (p _))
+
+theorem SupportedOp.labels {op : Operation} {args : List Mreg} {dst : Mreg}
+    {reloc : Ident → Bool} {lbl : Label} {c t k : Code} (ok : SupportedOp op args)
     (tr : transl_op reloc op args dst t = .ok c) (h : TargetLabel lbl t k) :
     TargetLabel lbl c k := by
   cases ok with
+  | cmp _ _ =>
+    exact (cmp_plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) Mem.empty
+      (fun _ => .Vundef) tr).labels h
+  | sel _ _ _ _ _ =>
+    exact (select_plan (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv []) Mem.empty
+      (fun _ => .Vundef) tr).labels h
   | rounded sz n r =>
     have plan := rounded_plan sz n (.ofLow (fun _ _ _ => 0)) (LCC.Genv.empty_genv [])
       (fun _ => .Vundef) tr

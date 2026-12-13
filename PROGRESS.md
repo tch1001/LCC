@@ -2615,3 +2615,11 @@ Verified all 24 condition forms through actual transl_cond execution and
 condition-code tests. Explicit modules, root and tests/AArch64.lean
 passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next combine this proof with the final comparison, select and branch.
+
+## 2026-12-14 — post-parity AArch64 operation coverage
+
+Ocmp and Osel now occur in both simulations. SupportedOp.of_translation
+discharges operation syntax for every successful transl_op. Explicit
+modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next remove
+the remaining conditional branch restriction.

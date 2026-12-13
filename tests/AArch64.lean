@@ -1,6 +1,7 @@
 /- Run with lake env lean tests/AArch64.lean -/
 import LCC.AArch64.AsmSimulation
 import LCC.AArch64.AsmCond
+import LCC.AArch64.AsmCoverage
 import LCC.AArch64.AsmLeaf
 import LCC.AArch64.AsmFrames
 import LCC.AArch64.AsmStraight
@@ -745,5 +746,41 @@ open Asmgen Asm
 #print axioms condition_refine
 #print axioms condition_plan
 #print axioms CondPlan.steps
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def chooseValue (x y : Int32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Mop (.Ointconst y) [] .R2,
+   .Mop (.Osel (.Ccomp .Clt) .Tint) [.R1,.R2,.R1,.R2] .R0,
+   .Mop (.Ocmp (.Ccompimm .Cge 0x12345678)) [.R0] .R0, .Mreturn]
+
+#guard runMach (chooseValue 0x12345678 0x12345679) == some 1
+#guard runMach (chooseValue 0x80000000 0x7fffffff) == some 0
+#guard runMach [.Mop (.Ofloatconst (Float.of_bits 0x4000000000000000)) [] .F1,
+  .Mop (.Ofloatconst Float.zero) [] .F2,
+  .Mop (.Osel (.Ccompfzero .Cle) .Tfloat) [.F2,.F1,.F1] .F0,
+  .Mop .Ointoffloat [.F0] .R0, .Mreturn] == some 2
+
+private def chooseProgram (x y : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (chooseValue x y) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (x y : Int32) {tp : Asm.Program} (h : transf_program symbols (chooseProgram x y) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (chooseProgram x y))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [chooseProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩
+  exact .op (.int x) (.op (.int y) (.op (.sel _ _ _ _ _) (.op (.cmp _ _) .ret)))
+
+#print axioms cmp_plan
+#print axioms select_plan
+#print axioms SupportedOp.of_translation
+#print axioms SupportedOp.simulate
 
 end LCC.AArch64

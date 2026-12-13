@@ -451,3 +451,21 @@ propext, Classical.choice and Quot.sound. These lemmas do not yet add
 the final Ocmp, Osel or arbitrary Mcond steps to the simulations. Those
 are next. Earlier passes, expansion, printing and driver support remain
 open.
+
+## 2026-12-14 — Complete operation coverage
+
+AsmSelect proves Ocmp and Osel for every condition, both integer and
+floating-point register banks, including the identical-input move
+optimization. AsmCoverage checks every one of the 127 operation
+constructors and every operand arity against transl_op. Consequently
+SupportedOp.of_translation supplies the syntax witness used by the step
+proof for every accepted operation. Omakelong and Ohighlong are rejected
+by translation. The only outstanding instruction syntax restriction in
+the whole-program simulation is Mcond.
+
+Explicit AsmSelect, AsmCoverage, AsmLabels, AsmSimulation, LCC.AArch64
+and LCC builds passed (1942 jobs). tests/AArch64.lean passed with symbolic
+and executed conditional select and comparison examples. Printed axioms
+remain a subset of propext, Classical.choice and Quot.sound. Next finish
+Mcond and discharge the program coverage premise. Earlier passes,
+assembly expansion, printing and driver support remain open.
