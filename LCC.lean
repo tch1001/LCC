@@ -281,7 +281,7 @@ import LCC.Export.ExportClight
 import LCC.Export.Clightnorm
 import LCC.Export.ExportDriver
 import LCC.Driver.FrontendHook
-import LCC.Driver.PreprocessProof
+import LCC.Driver.PreprocessComplete
 import LCC.Driver.Pipeline
 import LCC.Driver.CompilerProfile
 import LCC.Driver.InterpRuntime

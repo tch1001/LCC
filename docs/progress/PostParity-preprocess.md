@@ -146,3 +146,19 @@ do not establish a universal budget or resource bound for all C sources.
 (1907 jobs), passed. Both new principal results use only the standard three
 axioms. No open failure. Next extend this completeness result to external
 candidate checking.
+
+## 2026-12-14 • Exact validator acceptance and frontend reproduction
+
+`validated_iff` characterizes the external checker for sufficient budgets.
+For any given successful direct run, `validate_iff_of_run` gives an exact
+acceptance criterion at the same budget using source-derived spellings and
+the raw candidate grammar. The frontend `checkedRun_complete` and
+`validatedRun_complete` results reproduce the entire given FrontendHook
+result for sufficiently large budgets. These are composition statements,
+independent of the semantic correctness of the frontend itself.
+
+Explicit builds of `LCC.Cparser.Preprocess.ValidateComplete` and
+`LCC.Driver.PreprocessComplete`, the GCC fixture/mutations and
+`lake build LCC` (1909 jobs) passed. All four new audited theorems have
+only the three standard axioms. Next expose the checked interface for
+local source files, with explicit headers and an optional supplied candidate.

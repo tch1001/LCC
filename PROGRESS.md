@@ -2495,3 +2495,10 @@ and root build. Next prove sufficient-budget completeness. See the
 restricted checked path with sufficient fuel. New proofs, regression tests
 and root build pass. [Lane notes](docs/progress/PostParity-preprocess.md)
 record coverage. Next extend the result to validation of candidates.
+
+## 2026-12-14 • Post-parity preprocessing, exact validation
+
+The restricted candidate checker and frontend adapters have proved
+sufficient-budget completeness. GCC tests, proof audit and root build pass.
+[Lane notes](docs/progress/PostParity-preprocess.md) describe scope. Next
+expose a local command for checked source and candidate processing.
