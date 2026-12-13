@@ -253,3 +253,18 @@ disjoint support for locals and loops. All 16 C2C modules and LCC built
 (1905 jobs), all eight test files passed with 44 guards and 44 standard
 axiom probes. Next bridge stamped source variables to interned local reads
 in the direct reasoning. Current local programs still require validation.
+
+## 2026-12-14 — Direct open expressions
+
+`C2CLocalExpr` proves translation and Csem reduction for signed-int
+expressions containing arbitrary local reads. `Named` relates declarations
+with interned atoms, and `Reads` relates every defined stamped read to
+the corresponding concrete Csem memory load. These are assumptions on
+the initial environments of `convertLocalExpr_exits`. It proves conversion
+does not change the state or diagnostics and that every Csem evaluation
+order reaches the expected result whenever the source has one. A missing
+or uninitialized slot need not be readable on skipped paths. Arithmetic,
+casts, comparisons, short-circuiting, comma and conditional expressions
+are supported. Built all 17 modules and LCC (1906 jobs), nine tests passed
+with 48 probes using only standard axioms. Next prove how isolated writes
+preserve these relations, then discharge them at function entry.

@@ -2535,3 +2535,10 @@ Proved direct conversion after prototype prefixes including the real
 Unblock debug declaration, with a source-only syntax predicate. 16
 modules, LCC and eight test files passed. Next work on direct local
 reads. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, local read relation
+
+Proved direct open-expression conversion and Csem termination under a
+source stamp, atom table and memory correspondence. 17 modules, LCC
+and nine tests passed. Next prove preservation by local writes. See
+docs/progress/PostParity-c2c.md.
