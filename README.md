@@ -46,7 +46,16 @@ conventions. A separate compiler for scalar Cminor leaf functions proves
 agreement with a word-stack IA32/SSE2 model. Linux assembly passed native
 differential tests against GCC. `X86_64.compileCsyntax` selects the SysV
 pipeline and printer for Linux, BSD or macOS, with a proof through
-pre-expansion Asm. The executable driver still targets x86-64 Linux.
+pre-expansion Asm. A separate Cygwin scalar leaf path emits Win64 code
+tested against GCC's `ms_abi`. The executable driver still targets x86-64 Linux.
+
+Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
+for the experimental preprocessed-source adapter. It accepts public scalar
+functions with a single arithmetic return expression. The
+[receipt](docs/progress/PostParity-x86.md) describes the supported subset,
+the six x86 configurations and proof boundaries. For checked closed
+`main` functions, IA32 and Win64 model results agree with a terminating
+behavior of the shared Csyntax semantics under source safety.
 
 A separately importable [AArch64 backend](docs/progress/PostParity-aarch64.md)
 is in development for Linux and Apple systems. The driver still supports

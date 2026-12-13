@@ -107,3 +107,106 @@ Passed with existing dependency warnings:
 No remaining build failure. No BSD or macOS runtime was exercised. Non-Linux
 frontend facilities and host toolchains remain separate work. Next, use
 the Win64 argument layout for scalar Cygwin leaf functions.
+
+## 2026-12-14 — Cygwin scalar leaves
+
+`LCC.X86_64.Win64.compile` uses `loc_arguments_win64` for the first four
+stores in the caller's home area and positional eight-byte stack slots
+thereafter. Scalar leaves use native RSP adjustment, XMM0 return or
+EDX:EAX recombination into RAX, and the existing Cygwin printer. Arity,
+scalar types, default convention and legal offsets are checked. The SysV
+Csyntax adapter remains closed to Cygwin.
+
+`padded_env` proves padding leaves the Cminor environment unchanged.
+`body_correct` connects the two actual Cminor steps to body execution for
+any typed arguments, padding bits and arbitrary stack suffix after register
+homing. The model covers body arithmetic and the resulting shift/or value.
+A semantic proof of the initial home stores, physical RSP arithmetic, return
+instruction, printer, unwind information and COFF loading is outstanding.
+There is no native Windows or Cygwin runtime claim.
+
+Passed `../lean-job lake build LCC.X86.Win64 LCC.X86.Win64Proof LCC`
+(1,902 jobs with dependency warnings). `LEAN_JOB=../lean-job bash tests/x86-win64.sh`
+checked four axiom reports (only propext, Classical.choice, Quot.sound),
+generated Cygwin assembly, cross-assembled AMD64 COFF with Clang, and
+executed the same assembly from a GCC `ms_abi` Linux harness. All 5 functions
+passed 4,096 input vectors including stack arguments, mixed positional
+registers, integer and exact floating results. No outstanding build failure.
+Next work is a restricted C interface using the existing parser.
+
+## 2026-12-14 — Preprocessed source
+
+To generate assembly, use a preprocessed translation unit and the experimental
+adapter. For example, from the project root:
+
+```sh
+lake build LCC.X86.ScalarSource
+gcc -m32 -E -P sample.c -o sample.i
+lake env lean --run tools/X86Scalar.lean x86_32-linux sample.i > sample.s
+gcc -m32 -c sample.s -o sample.o
+```
+
+The adapter accepts CompCert's x86 names and aliases. The common source
+subset consists of public prototyped functions with named scalar parameters
+(or void) and a single return expression. Types include int, unsigned,
+long long, float and double. Decimal int/unsigned and single/double literals
+are allowed. The IA32 and Win64 leaf selectors check expression types and
+operators again at Cminor. The frontend still uses the original LP64 data
+model. A separate Cabs preflight rejects layout-dependent syntax including
+single long, pointers, sizeof, aggregate declarations, attributes, calls
+and global data before that frontend can fold anything target-dependent.
+This preflight is an engineering check. No theorem about the validity of
+the preprocessed source or its ILP32 meaning is claimed.
+
+`toCminor_correct` composes the four existing pass proofs from Cstrategy
+to Cminor. `ScalarLeaf.recover_call` recovers the actual Cminor steps
+through sequences, skips and the extra fallback return that main receives.
+`ScalarLeaf.ia32_correct` and `win64_correct` therefore apply to the original
+unmodified Cminor functions. `emitDefs_coverage` proves that every internal
+function of a successfully emitted unit contributed a piece of assembly.
+`emit_ia32` and `emit_win64` identify the generating function and renderer.
+
+All passed under the shared wrapper:
+
+- `lake build LCC.X86.Win64 LCC.X86.Win64Proof LCC.X86.ScalarLeaf LCC.X86.ScalarSource LCC`
+  (1,904 jobs with dependency warnings)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (12 preflight/compilation
+  tests, seven standard-axiom checks, i386-linux alias and standalone
+  adapter, assembly and object checks for all six targets). The same four
+  parsed C functions were compared with GCC on 2,048 input vectors for each
+  of native IA32 Linux, native SysV Linux and Linux using the Win64 ABI.
+  FreeBSD i386 and x86-64, macOS x86-64 and Cygwin x86-64 were cross-assembled.
+
+No new build failure. Next, compose the semantic results for a closed main
+function under the current Csyntax model and state remaining premises.
+
+## 2026-12-14 — Checked closed scalar main
+
+`LCC.X86.ScalarSource.cminor_backward` composes the Csem strategy result,
+the four validated Csyntax→Cminor passes and Cminor determinacy.
+`ia32_main` and `win64_main` identify a terminating Cminor behavior, then
+recover an original source behavior improved by that result. The emitted
+assembly contains the rendering of the exact function whose execution is
+proved. `checkedMain` checks conversion, internal entry lookup, standard
+signature, memory initialization and successful emission. For safe shared
+Csyntax, `checked_ia32_refinement` and `checked_win64_refinement` establish
+source termination with E0 and the modeled integer return value.
+
+The remaining hypotheses include the existing ExternalCalls and strategy
+decision classes, source safety and a frame containing the return PC. IA32
+pops that PC and restores the caller frame. Win64 needs no argument homing
+for main and the model stops before hardware return. The source endpoint
+is still shared Csyntax. No proof for Cabs, general ILP32, object code or
+host execution follows from this theorem.
+
+Checks passed under the shared Lean wrapper:
+
+- `lake build LCC.X86.ScalarMain LCC` (1,905 jobs)
+- `lake env lean tests/X86ScalarMain.lean` (eight acceptance/rejection
+  checks and seven axiom reports, all standard)
+- `lake build lcc` (662 jobs), followed by
+  `CCOMP=/home/degen2/lcc/ccomp RUNTIME=/home/degen2/lcc/runtime bash tests/run.sh 01_return42 02_arith 07_args 09_arrays 14_strings_write 15_printf`
+  (six byte-identical assemblies and six matching executions).
+
+No new failure. Next, add unary and conversion operations to the verified
+lowering and test signed edge cases and SSE2 rounding.

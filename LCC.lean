@@ -354,3 +354,6 @@ import LCC.X86.Binary.Caller
 import LCC.Runtime.VarargStart
 import LCC.Runtime.SaveRegs
 import LCC.ARM.ProgramProof
+import LCC.X86.Win64Proof
+import LCC.X86.ScalarSource
+import LCC.X86.ScalarMain

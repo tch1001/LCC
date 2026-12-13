@@ -3362,3 +3362,32 @@ Added a proved two-word product using MULHU and cross products. The
 split path now runs from Cminor.Expr and returns a proved pair value.
 The root and 24,160 differential calls pass. Next extend split shift
 coverage. See [the RISC-V receipt](docs/progress/PostParity-riscv.md).
+
+### 2026-12-14 — Post-parity x86, Cygwin scalar leaves
+
+Added separate Win64 lowering and a Cminor semantic theorem starting after
+register homing. Cygwin COFF cross-assembly and native Linux GCC `ms_abi`
+differential passed for 5 functions × 4,096 input vectors. Explicit builds
+and root passed (1,902 jobs). See [receipt](docs/progress/PostParity-x86.md)
+for remaining proof boundaries. Next, expose the restricted leaf compiler
+to parsed scalar C without importing LP64 layout assumptions into IA32.
+
+### 2026-12-14 — Post-parity x86, scalar source adapter
+
+`tools/X86Scalar.lean` now accepts preprocessed scalar C and all six x86
+targets. The adapter uses Cabs to exclude layout-dependent source before
+calling the shared frontend. Csyntax→Cminor forward simulation and recovery
+of the real Cminor return steps are proved. Root build 1,904 jobs, six
+assembly/object tests and three ABI comparisons against GCC passed. See
+[receipt](docs/progress/PostParity-x86.md). Next, a closed main result
+theorem relating execution of the scalar IA32 body to Csem behavior.
+
+### 2026-12-14 — Post-parity x86, closed main behavior
+
+`ScalarSource.checkedMain` validates an internal main, memory initialization,
+signature and emission. On safe shared Csyntax, the IA32 and Win64 results
+are terminating Csem behaviors. Proof endpoints are executable word-stack
+models and a text decomposition. Root built (1,905 jobs), eight compile
+checks and seven axiom checks passed. The production x86-64 Linux driver
+still matched CompCert byte-for-byte and at runtime on six cases. See
+[receipt](docs/progress/PostParity-x86.md). Next, unary and conversion support.
