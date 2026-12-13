@@ -163,6 +163,50 @@ def check_float():
     print("360 floating vectors matched LLVM encodings")
 
 
+def qemu_load(arch, vectors):
+    # Keep the whole displacement range mapped around a low 32-bit address.
+    lines = [".abiversion 2"] if arch != "ppc32" else []
+    lines.extend([".bss", ".balign 16", ".space 32768", "base:", ".space 32768",
+                  ".text", ".globl _start", "_start:"])
+    bodies = []
+    for idx, (image, kind, d, word, want) in enumerate(vectors):
+        lines.extend(["lis 3,base@ha", "addi 3,3,base@l"])
+        lines.extend(load_word(4, word))
+        lines.extend([f"stw 4,{d - d % 4}(3)", f"bl vector_{idx}", f"li 9,{idx + 1}"])
+        lines.extend(load_word(4, want))
+        lines.extend(["cmpw 3,4", "bne fail"])
+        bodies.extend([f"vector_{idx}:", ".byte " + ",".join(map(str, image))])
+    lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc"])
+    qemu_run(arch, lines + bodies, vectors)
+
+
+def check_load():
+    forms = {"s8": ("lbz", 1, True), "u8": ("lbz", 1, False),
+             "s16": ("lha", 2, True), "u16": ("lhz", 2, False), "word": ("lwz", 4, False)}
+    batches = {arch: [] for arch in ("ppc32", "ppc64-970", "e5500")}
+    for line in sys.stdin:
+        if not line.startswith("ppc-load "):
+            continue
+        _, arch, src, body, d, word, want = line.split()
+        d, word, want = map(int, (d, word, want))
+        image = bytes(map(int, body.split(",")))
+        kind = src.rsplit(".", 1)[-1]
+        name, size, signed = forms[kind]
+        suffix = "extsb 3,3\n" if kind == "s8" else ""
+        if image != assemble(f"{name} 3,{d}(3)\n{suffix}blr\n"):
+            raise RuntimeError(f"LLVM disagrees on {kind} load for {arch}")
+        data = word.to_bytes(4, "big")[d % 4:d % 4 + size]
+        if int.from_bytes(data, "big", signed=signed) & 0xffffffff != want:
+            raise RuntimeError(f"incorrect {kind} load at {d} for {arch}")
+        batches[arch].append((image, kind, d, word, want))
+    for arch, batch in batches.items():
+        if any(sum(vector[1] == kind for vector in batch) != 8 for kind in forms):
+            raise RuntimeError(f"incomplete load regression stream for {arch}")
+        if "--qemu" in sys.argv:
+            qemu_load(arch, batch)
+    print("120 loads matched LLVM encodings and independent big-endian reads")
+
+
 def check():
     cpus = [
         ("ppc32", unicorn.UC_MODE_PPC32, None),
@@ -233,7 +277,9 @@ def check():
 
 
 if __name__ == "__main__":
-    if "--float" in sys.argv:
+    if "--load" in sys.argv:
+        check_load()
+    elif "--float" in sys.argv:
         check_float()
     else:
         check()

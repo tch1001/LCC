@@ -276,3 +276,23 @@ the exact expected result bits in 120 cases per CPU, covering signed
 zero, subnormals, overflow, infinities, signaling and quiet NaNs. The
 separate integer runs still pass. This adds no floating Csyntax lowering
 or production driver. Next connect target memory.
+
+## 2026-12-14 — Pointer loads
+
+`Loads.compile` accepts an Xptr parameter in R3 and an Xint result, with
+a direct or signed-16 displaced address and a byte, halfword or word load.
+`Loads.runBytes_emit` proves exact agreement with the target load including
+failure. Signed byte reads use lbz and extsb. `Loads.compile_target`
+connects the decoded result for arbitrary caller memory and pointer values
+to Cminor steps, preserving the other GPRs. The proof transfers successful
+reads across allocation of the fresh Cminor stack block. Pointer offsets
+are the selected target's 32-bit Ptrofs, including on PPC64 and e5500.
+
+Explicit builds of Targetproof, Loads, Loadsproof, LCC.PowerPC and LCC
+passed (1932 jobs). All new axiom reports use only standard Lean axioms.
+`lake env lean --run tests/PowerPCMemory.lean | python3 tests/powerpc-execute.py --load --qemu`
+matched LLVM, independent big-endian byte decoding and QEMU for 40 cases
+per CPU, covering negative and positive displacements and both limits.
+Misaligned reads, out-of-range displacements and unsupported chunks have
+negative tests. This does not imply general pointer or memory lowering.
+Next implement stores and prove their observable caller memory effect.

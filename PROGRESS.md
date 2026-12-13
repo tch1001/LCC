@@ -2524,3 +2524,10 @@ Added single and double add, subtract, multiply and divide with a checked
 A-form decoder, target Cminor result and FPR preservation. LLVM and QEMU
 matched all 360 cases. Explicit, root and integer regressions pass.
 Next connect target memory. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC memory loads
+
+Proved EABI pointer loads with checked signed displacements and agreement
+on failed target memory reads. New tests pass for 120 LLVM/QEMU vectors,
+including signed-byte lowering. Explicit and root builds pass.
+Next implement stores. [Details](docs/progress/PostParity-powerpc.md).
