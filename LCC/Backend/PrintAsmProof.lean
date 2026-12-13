@@ -103,4 +103,58 @@ theorem checkedRender_roundtrip {α : Type u} (interpret : Asm.program → α)
   rw [((checkedRender_iff ..).mp h).2]
   rfl
 
+
+/-- Relate Asm's instruction lookup to the index in the recovered body. -/
+theorem find_instr_nat (n : Nat) (c : Asm.code) :
+    Asm.find_instr (Int.ofNat n) c = c[n]? := by
+  induction c generalizing n with
+  | nil => simp [Asm.find_instr]
+  | cons i c ih =>
+    cases n with
+    | zero => rfl
+    | succ n => simp [Asm.find_instr, ← ih]; omega
+
+/-- A concrete instruction group strictly inside the function's ELF
+    framing directives. No overlap, extra lines or gaps are possible
+    in this partition of the body. -/
+def Occurs (cfg : Config) (g : Guide) (s : String) (id : Ident)
+    (c : Asm.code) (n : Nat) (i : Asm.Instruction) : Prop :=
+  ∃ (ctx : ATT.Context) (pre chunk post : List String),
+    ctx.names = ELF.symbols cfg g ∧ ctx.plt = cfg.symbol_is_relocatable ∧
+    ATT.Reads ctx pre (c.take n) ∧
+    ATT.instruction ctx (ATT.hint i) chunk = some i ∧
+    1 ≤ chunk.length ∧ chunk.length ≤ 4 ∧
+    ATT.Reads ctx post (c.drop (n + 1)) ∧
+    ELF.prologue cfg id ++ (pre ++ chunk ++ post) ++ ELF.epilogue cfg id <:+: s.splitOn "\n"
+
+theorem check_fetch {cfg : Config} {p : Asm.program} {s : String}
+    (h : check cfg p s = true) {id : Ident} {f : Asm.Function}
+    (hd : (id, .Gfun (.Internal f)) ∈ p.prog_defs) {n : Nat} {i : Asm.Instruction}
+    (hi : Asm.find_instr (Int.ofNat n) f.fn_code = some i) :
+    Occurs cfg (guide p) s id f.fn_code n i := by
+  obtain ⟨ctx, body, hn, hp, hr, hblock⟩ := ELF.decode_function (check_sound h) hd
+  rw [find_instr_nat] at hi
+  obtain ⟨pre, chunk, post, rfl, hl, hc, ht⟩ := hr.fetch hi
+  have len := (ATT.instruction_shape hc).2
+  refine ⟨ctx, pre, chunk, post, hn, hp, hl, hc, ?_, ?_, ht, hblock⟩
+  all_goals rw [len]; cases ATT.hint i <;> simp [ATT.arity]
+
+theorem printed_fetch {cfg : Config} {p : Asm.program} {s : String}
+    (h : checkedRender cfg p = some s) {id : Ident} {f : Asm.Function}
+    (hd : (id, .Gfun (.Internal f)) ∈ p.prog_defs) {n : Nat} {i : Asm.Instruction}
+    (hi : Asm.find_instr (Int.ofNat n) f.fn_code = some i) :
+    Occurs cfg (guide p) (PrintAsm.renderProgram cfg p) id f.fn_code n i := by
+  obtain ⟨he, hp⟩ := (checkedRender_iff ..).mp h
+  rw [he]
+  exact check_fetch ((check_iff ..).mpr hp) hd hi
+
+theorem printed_object {cfg : Config} {p : Asm.program} {s : String}
+    (h : checkedRender cfg p = some s) {id : Ident} {v : Globvar Unit}
+    (hd : (id, .Gvar v) ∈ p.prog_defs) (hne : v.gvar_init ≠ []) :
+    ELF.ObjectAt cfg (ELF.symbols cfg (guide p))
+      ((PrintAsm.renderProgram cfg p).splitOn "\n") id v.gvar_init := by
+  obtain ⟨he, hp⟩ := (checkedRender_iff ..).mp h
+  rw [he]
+  exact ELF.decode_object hp hd hne
+
 end LCC.PrintAsmProof

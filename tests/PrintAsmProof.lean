@@ -1,4 +1,4 @@
-import LCC.Backend.PrintAsmProof
+import LCC.Backend.PrinterViews
 import LCC.Driver.PipelineTest
 
 namespace LCC.PrintAsmProof.Tests
@@ -315,6 +315,43 @@ private def pipelineCheck : Bool := Id.run do
 
 #guard pipelineCheck
 
+private def narrow : Asm.program :=
+  mainProgram [.Pmovq_ri .RAX 0x123456789abcdef0, .Pmovls_rr .RAX,
+    .Pmovl_ri .RDX 42, .Pmovls_rr .R9, .Pret]
+
+private def narrowText := PrintAsm.renderProgram sampleCfg narrow
+#guard !check sampleCfg narrow narrowText
+#guard Views.validate sampleCfg narrow narrowText
+#guard Views.render sampleCfg narrow == some narrowText
+#guard !Views.validate sampleCfg narrow (narrowText.replace "$42" "$43")
+#guard !Views.validate sampleCfg narrow (narrowText.replace "%rax" "%rdx")
+#guard Views.render sampleCfg (mainProgram [.Pmovls_rr .RAX, .Ptestq_ri .RAX 1]) == none
+#guard Views.restoreCode [some .RAX, none] [] == none
+#guard Views.restoreCode [some .RAX] [.Pret] == none
+
+#guard altered sampleCfg program output "\t.cfi_startproc\n" ""
+#guard altered sampleCfg program output "\t.cfi_endproc\n" "\tnop\n"
+#guard altered sampleCfg program output "\t.size\tfunc, . - func" "\t.size\tfunc, 8"
+#guard altered dataCfg dataProgram dataOutput ".comm\tsym4, 16, 8" ".comm\tsym4, 16, 4"
+#guard altered dataCfg dataProgram dataOutput "sym2, . - sym2" "sym2, . - sym3"
+#guard checkedRender { sampleCfg with atom_is_iso_inline_definition := fun _ => true }
+  (mainProgram [.Pret]) == none
+
+#print axioms ELF.decode_function
+#print axioms ELF.decode_object
+#print axioms check_fetch
+#print axioms printed_fetch
+#print axioms printed_object
+#print axioms Views.visible_fetch
+#print axioms Views.printed_visible_fetch
+#print axioms Views.printed_object
+#print axioms PrintAsm.renderProgram_congr
+#print axioms Views.print_instructions_erase
+#print axioms Views.render_erase
+#print axioms Views.lowword_step
+#print axioms Views.restoreCode_erase
+#print axioms Views.validate_sound
+#print axioms Views.render_sound
 #print axioms check_sound
 #print axioms check_iff
 #print axioms checkedRender_iff

@@ -59,7 +59,9 @@ ordinary compiler and leave the semantic preservation theorem unchanged.
 
 The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
 proves exact recovery of the expanded program from accepted non-debug Linux
-ELF assembly and explicit metadata. The normal executable's verified boundary
+ELF assembly and explicit metadata. The strict version accepted 66/84 corpus
+files. With metadata for omitted low-word views it accepted 83/84, rejecting
+one omitted ISO inline function. The normal executable's verified boundary
 remains pre-expansion Asm.
 
 **Integration (2026-12-14).** For the restricted signed-int language,

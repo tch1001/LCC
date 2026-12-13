@@ -386,6 +386,22 @@ def renderProgram (cfg : PrintAsmaux.Config := {}) (p : Asm.program) : String :=
   let (_, state) := print_program p { cfg := cfg }
   state.buf
 
+/-- A body rewrite that leaves the real instruction-printer action unchanged
+    is invisible to the complete renderer, including label and literal state. -/
+theorem renderProgram_congr (cfg : PrintAsmaux.Config) (p : Asm.program)
+    (f : Asm.Function → Asm.Function)
+    (h : ∀ fn, TargetPrinter.print_instructions (f fn) = TargetPrinter.print_instructions fn) :
+    renderProgram cfg (transform_program (transf_fundef f) p) = renderProgram cfg p := by
+  have hf (id : Ident) (fn : Asm.Function) : print_function id (f fn) = print_function id fn := by
+    simp only [print_function, h]
+  have hd (d : Ident × Globdef Asm.fundef Unit) :
+      print_globdef (transform_program_globdef (transf_fundef f) d) = print_globdef d := by
+    rcases d with ⟨id, (fd | v)⟩
+    · cases fd <;> simp only [transform_program_globdef, transf_fundef, print_globdef, hf]
+    · rfl
+  simp only [renderProgram, print_program, print_program_with, print_program_with_files,
+    print_program_with_debug_generation, transform_program, List.forIn_map, hd]
+
 /-- Run the printer with caller-supplied source contents.
 
     `sources` replaces the filesystem reads performed by `Fileinfo.ml` when

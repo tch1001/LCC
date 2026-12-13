@@ -45,59 +45,59 @@ def guide (p : Asm.program) : Guide :=
 
 namespace ELF
 
-private structure Input where
+private structure Input (src : List String) where
   lines : List String
+  remaining : lines <:+ src
   used : List String := []
   masks : Bool := false
 
-private abbrev Reader := StateT Input Option
+private abbrev Reader (src : List String) := StateT (Input src) Option
 
-private def requireSome {α : Type} (a : Option α) : Reader α :=
+variable {src : List String}
+
+private def requireSome {α : Type} (a : Option α) : Reader src α :=
   fun st => a.map (·, st)
 
-private def pop : Reader String := do
+private def pop : Reader src String := do
   let st ← get
-  let l :: ls := st.lines | failure
-  set { st with lines := ls }
+  let l ← requireSome st.lines.head?
+  set { st with lines := st.lines.tail, remaining := (List.tail_suffix _).trans st.remaining }
   return l
 
-private def expect (line : String) : Reader Unit := do
+private def expect (line : String) : Reader src Unit := do
   guard ((← pop) == line)
 
-private def nextIs (line : String) : Reader Bool := do
+private def nextIs (line : String) : Reader src Bool := do
   return (← get).lines.head? == some line
 
-private def takeLines (n : Nat) : Reader (List String) := do
+private def chunk (n : Nat) : Reader src { ls : List String // ls <:+: src } := do
   let st ← get
-  let (pre, post) := st.lines.splitAt n
+  let pre := st.lines.take n
   guard (pre.length == n)
-  set { st with lines := post }
-  return pre
+  set { st with lines := st.lines.drop n, remaining := (List.drop_suffix _ _).trans st.remaining }
+  return ⟨pre, (List.take_prefix _ _).isInfix.trans st.remaining.isInfix⟩
 
-private def takeWhileLines (f : String → Bool) : Reader (List String) := do
+private def takeLines (n : Nat) : Reader src (List String) := do
+  return (← chunk n).val
+
+private def takeWhileLines (f : String → Bool) : Reader src (List String) := do
   let st ← get
-  let (pre, post) := st.lines.span f
-  set { st with lines := post }
-  return pre
+  set { st with lines := st.lines.dropWhile f,
+                remaining := (List.dropWhile_suffix _).trans st.remaining }
+  return st.lines.takeWhile f
 
-private def align (n : Nat) : Reader Unit := do
-  guard (n > 0 && n ≤ 0x100000 && n &&& (n - 1) == 0)
+private def validAlignment (n : Nat) : Bool :=
+  n > 0 && n ≤ 0x100000 && n &&& (n - 1) == 0
+
+private def align (n : Nat) : Reader src Unit := do
+  guard (validAlignment n)
   expect s!"\t.align\t{n}"
-
-private def header (name : String) (isFunc exported : Bool) : Reader Unit := do
-  if exported then
-    expect (if isFunc then "\t.globl " ++ name else "\t.globl\t" ++ name)
-  expect (name ++ ":")
-
-private def trailer (name kind : String) : Reader Unit := do
-  expect s!"\t.type\t{name}, @{kind}"
-  expect s!"\t.size\t{name}, . - {name}"
 
 /-- Bind each printed local declaration to a source binder in declaration
     order. A compound jump's private skip label is excluded from the branch
     namespace. All definitions, including private labels, must be distinct. -/
 private def localLabels (hs : List Hint) (body : List String) :
-    Reader (List (String × Asm.label)) := do
+    Reader src (List (String × Asm.label)) := do
   let names := body.filterMap (before ":")
   let binders := hs.filterMap fun h => match h with
     | .bind l => some (some l)
@@ -110,7 +110,7 @@ private def localLabels (hs : List Hint) (body : List String) :
   return labels
 
 private def pool {α : Type} (n : Nat) (parse : String → Option α) :
-    Reader (List (String × α)) := do
+    Reader src (List (String × α)) := do
   let sec := s!"\t.section\t.rodata.cst{n},\"aM\",@progbits,{n}"
   unless ← nextIs sec do return []
   expect sec
@@ -126,7 +126,7 @@ private def pool {α : Type} (n : Nat) (parse : String → Option α) :
   return entries
 
 private def jumpTables (hs : List Hint) (labels : List (String × Asm.label)) :
-    Reader (List (String × List Asm.label)) := do
+    Reader src (List (String × List Asm.label)) := do
   let sizes := hs.reverse.filterMap fun h => match h with
     | .table n => some n
     | _ => none
@@ -148,27 +148,49 @@ private def usesMask : Instruction → Bool
   | .Pnegd .. | .Pnegs .. | .Pabsd .. | .Pabss .. => true
   | _ => false
 
+/-- All semantic directives framing one emitted function body. -/
+def prologue (cfg : Config) (id : Ident) : List String :=
+  let name := cfg.atomTable id
+  ["\t.text", s!"\t.align\t{cfg.option_falignfunctions.getD 16}"] ++
+    (if cfg.atom_is_static id then [] else ["\t.globl " ++ name]) ++
+    [name ++ ":", "\t.cfi_startproc"]
+
+def epilogue (cfg : Config) (id : Ident) : List String :=
+  let name := cfg.atomTable id
+  ["\t.cfi_endproc", s!"\t.type\t{name}, @function", s!"\t.size\t{name}, . - {name}"]
+
+/-- Independently stated property of a function in the complete source file.
+    Infix here means contiguous occurrence, with no intervening lines. -/
+def FunctionAt (cfg : Config) (names : Symbols) (src : List String)
+    (id : Ident) (f : Asm.Function) : Prop :=
+  ∃ (ctx : Context) (body : List String), ctx.names = names ∧ ctx.plt = cfg.symbol_is_relocatable ∧
+    Reads ctx body f.fn_code ∧ prologue cfg id ++ body ++ epilogue cfg id <:+: src
+
 private def readFunction (cfg : Config) (names : Symbols) (id : Ident)
-    (sg : Signature) (hs : List Hint) : Reader Asm.Function := do
+    (sg : Signature) (hs : List Hint) :
+    Reader src { f : Asm.Function // FunctionAt cfg names src id f } := do
   guard (!cfg.atom_is_iso_inline_definition id)
   let sections := (cfg.fun_sections id).getD
     (.Section_text, .Section_literal 0, .Section_jumptable)
   guard (sections == (.Section_text, .Section_literal 0, .Section_jumptable))
-  expect "\t.text"
-  align (cfg.option_falignfunctions.getD 16)
-  header (cfg.atomTable id) true (!cfg.atom_is_static id)
-  expect "\t.cfi_startproc"
-  let body ← takeLines (hs.map arity).sum
-  expect "\t.cfi_endproc"
-  trailer (cfg.atomTable id) "function"
-  let labels ← localLabels hs body
-  let quads ← pool 8 wordPair
-  let words ← pool 4 hexWord
-  let tables ← jumpTables hs labels
-  let ctx := { names, plt := cfg.symbol_is_relocatable, labels, words, quads, tables : Context }
-  let code ← requireSome (readCode ctx hs body)
-  if code.any usesMask then modify fun st => { st with masks := true }
-  return ⟨sg, code⟩
+  guard (validAlignment (cfg.option_falignfunctions.getD 16))
+  let n := (hs.map arity).sum
+  let pre := prologue cfg id
+  let post := epilogue cfg id
+  let whole ← chunk (pre.length + n + post.length)
+  let body := (whole.val.drop pre.length).take n
+  if h : whole.val = pre ++ body ++ post then
+    let labels ← localLabels hs body
+    let quads ← pool 8 wordPair
+    let words ← pool 4 hexWord
+    let tables ← jumpTables hs labels
+    let ctx := { names, plt := cfg.symbol_is_relocatable, labels, words, quads, tables : Context }
+    match hc : readCode ctx hs body with
+    | none => failure
+    | some code =>
+      if code.any usesMask then modify fun st => { st with masks := true }
+      return ⟨⟨sg, code⟩, ctx, body, rfl, rfl, (readCode_sound hc).1, h ▸ whole.property⟩
+  else failure
 
 private def octalDigit (c : Char) : Option Nat := do
   guard ('0' ≤ c && c ≤ '7')
@@ -220,49 +242,97 @@ private def dataSection (common : Bool) : Sections.SectionName → Option String
     else none
   | _ => none
 
-private def storage (cfg : Config) (names : Symbols) (id : Ident) : Reader (List InitData) := do
-  let sec := (cfg.var_section id).getD (.Section_data .Init)
-  let sectionName ← requireSome (dataSection cfg.option_fcommon sec)
+def sectionFor (cfg : Config) (id : Ident) : Option String :=
+  dataSection cfg.option_fcommon ((cfg.var_section id).getD (.Section_data .Init))
+
+def commonLines (cfg : Config) (id : Ident) (n : Int) : List String :=
   let name := cfg.atomTable id
+  (if cfg.atom_is_static id then ["\t.local\t" ++ name] else []) ++
+    [s!"\t.comm\t{name}, {n}, {(cfg.atom_alignof id).getD 8}"]
+
+def objectHeader (cfg : Config) (id : Ident) (sec : String) : List String :=
+  let name := cfg.atomTable id
+  ["\t" ++ sec, s!"\t.align\t{(cfg.atom_alignof id).getD 8}"] ++
+    (if cfg.atom_is_static id then [] else ["\t.globl\t" ++ name]) ++ [name ++ ":"]
+
+def objectEnd (cfg : Config) (id : Ident) : List String :=
+  let name := cfg.atomTable id
+  [s!"\t.type\t{name}, @object", s!"\t.size\t{name}, . - {name}"]
+
+/-- Read the complete list of data directives, including escaped strings. -/
+def initializers (cfg : Config) (names : Symbols) (id : Ident)
+    (ls : List String) : Option (List InitData) := do
+  match ls with
+  | [l] =>
+    if let some payload := after "\t.ascii\t\"" l then
+      guard (cfg.atom_literal id == .String_literal)
+      bytes (← before "\"" payload).toList
+    else return [← datum names l]
+  | _ => ls.mapM (datum names)
+
+/-- Every non-external object has either the matching .comm allocation or
+    its own block of contiguous data directives in the requested section. -/
+def ObjectAt (cfg : Config) (names : Symbols) (src : List String)
+    (id : Ident) (data : List InitData) : Prop :=
+  (∃ n, data = [.Init_space n] ∧ sectionFor cfg id = some "COMM" ∧
+    commonLines cfg id n <:+: src) ∨
+  (∃ sec ls, sectionFor cfg id = some sec ∧ sec ≠ "COMM" ∧
+    initializers cfg names id ls = some data ∧
+    objectHeader cfg id sec ++ ls ++ objectEnd cfg id <:+: src)
+
+private def storage (cfg : Config) (names : Symbols) (id : Ident) :
+    Reader src { data : List InitData // ObjectAt cfg names src id data } := do
   let alignment := (cfg.atom_alignof id).getD 8
-  if sectionName == "COMM" then
-    guard (alignment > 0 && alignment ≤ 0x100000 && alignment &&& (alignment - 1) == 0)
-    if cfg.atom_is_static id then expect ("\t.local\t" ++ name)
-    let args ← requireSome (after ("\t.comm\t" ++ name ++ ", ") (← pop))
-    let s ← requireSome (before (", " ++ toString alignment) args)
-    let n ← requireSome (decimal s)
-    guard (0 ≤ n && n ≤ 9223372036854775807)
-    return [.Init_space n]
-  expect ("\t" ++ sectionName)
-  align alignment
-  header name false (!cfg.atom_is_static id)
-  let ls ← takeWhileLines (fun l => !l.startsWith "\t.type\t")
-  trailer name "object"
-  let data ← match ls with
-    | [l] => do
-      if let some payload := after "\t.ascii\t\"" l then
-        guard (cfg.atom_literal id == .String_literal)
-        let text ← requireSome (before "\"" payload)
-        requireSome (bytes text.toList)
-      else
-        return [← requireSome (datum names l)]
-    | _ => ls.mapM (fun l => requireSome (datum names l))
-  guard (!data.isEmpty)
-  if sectionName == ".bss" then
-    guard (data.all fun d => match d with | .Init_space _ => true | _ => false)
-  return data
+  guard (validAlignment alignment)
+  match hsec : sectionFor cfg id with
+  | none => failure
+  | some sec =>
+    if hc : sec = "COMM" then
+      let whole ← chunk (if cfg.atom_is_static id then 2 else 1)
+      let last ← requireSome whole.val.getLast?
+      let args ← requireSome (after ("\t.comm\t" ++ cfg.atomTable id ++ ", ") last)
+      let s ← requireSome (before (", " ++ toString alignment) args)
+      let n ← requireSome (decimal s)
+      guard (0 ≤ n && n ≤ 9223372036854775807)
+      if h : whole.val = commonLines cfg id n then
+        return ⟨[.Init_space n], .inl ⟨n, rfl, by rwa [hc] at hsec, h ▸ whole.property⟩⟩
+      else failure
+    else
+      let pre := objectHeader cfg id sec
+      let post := objectEnd cfg id
+      let ls := ((← get).lines.drop pre.length).takeWhile (fun l => !l.startsWith "\t.type\t")
+      let whole ← chunk (pre.length + ls.length + post.length)
+      if h : whole.val = pre ++ ls ++ post then
+        match hi : initializers cfg names id ls with
+        | none => failure
+        | some data =>
+          guard (!data.isEmpty)
+          if sec == ".bss" then
+            guard (data.all fun d => match d with | .Init_space _ => true | _ => false)
+          return ⟨data, .inr ⟨sec, ls, hsec, hc, hi, h ▸ whole.property⟩⟩
+      else failure
+
+private abbrev Global := Ident × Globdef Asm.fundef Unit
+
+private def Located (cfg : Config) (names : Symbols) (src : List String) : Global → Prop
+  | (id, .Gfun (.Internal f)) => FunctionAt cfg names src id f
+  | (id, .Gvar v) => v.gvar_init ≠ [] → ObjectAt cfg names src id v.gvar_init
+  | _ => True
 
 private def readDecl (cfg : Config) (names : Symbols) (entry : Ident × Decl) :
-    Reader (Ident × Globdef Asm.fundef Unit) := do
+    Reader src { d : Global // Located cfg names src d } := do
   let (id, decl) := entry
   match decl with
-  | .ext ef => return (id, .Gfun (.External ef))
-  | .body sg hs => return (id, .Gfun (.Internal (← readFunction cfg names id sg hs)))
+  | .ext ef => return ⟨(id, .Gfun (.External ef)), True.intro⟩
+  | .body sg hs =>
+    let f ← readFunction cfg names id sg hs
+    return ⟨(id, .Gfun (.Internal f.val)), f.property⟩
   | .obj ro vol ext =>
-    let data ← if ext then pure [] else storage cfg names id
-    return (id, .Gvar ⟨(), data, ro, vol⟩)
+    if ext then return ⟨(id, .Gvar ⟨(), [], ro, vol⟩), fun h => False.elim (h rfl)⟩
+    let data ← storage cfg names id
+    return ⟨(id, .Gvar ⟨(), data.val, ro, vol⟩), fun _ => data.property⟩
 
-private def masks : Reader Unit := do
+private def masks : Reader src Unit := do
   expect "\t.section\t.rodata.cst16,\"aM\",@progbits,16"
   align 16
   expect "__negd_mask:\t.quad   0x8000000000000000, 0"
@@ -270,16 +340,21 @@ private def masks : Reader Unit := do
   expect "__negs_mask:\t.long   0x80000000, 0, 0, 0"
   expect "__abss_mask:\t.long   0x7FFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF"
 
-private def comment (start : String) : Reader Unit := do
+private def comment (start : String) : Reader src Unit := do
   let line ← pop
   guard (line.startsWith start && !line.endsWith "\\" && !line.contains "\r" && !line.contains '\x00')
 
-private def program (cfg : Config) (g : Guide) : Reader Asm.program := do
+def symbols (cfg : Config) (g : Guide) : Symbols :=
+  g.decls.map (fun (id, _) => (cfg.atomTable id, id)) ++
+    g.helpers.map (fun id => (cfg.atomTable id, id))
+
+private def program (cfg : Config) (g : Guide) :
+    Reader src { p : Asm.program // ∀ d ∈ p.prog_defs, Located cfg (symbols cfg g) src d } := do
   guard (cfg.system == "linux" && !cfg.option_g && cfg.asm_supports_cfi)
   let names := g.decls.map (fun (id, _) => (cfg.atomTable id, id))
   guard (names.all fun (s, id) => globalName s && (g.exports.contains id != cfg.atom_is_static id))
   guard (g.helpers.all fun id => cfg.atomTable id == "__compcert_va_saveregs")
-  let names := names ++ g.helpers.map (fun id => (cfg.atomTable id, id))
+  let names := symbols cfg g
   guard (names.map Prod.fst).Nodup
   guard (names.map Prod.snd).Nodup
   comment "# File generated by CompCert "
@@ -292,12 +367,32 @@ private def program (cfg : Config) (g : Guide) : Reader Asm.program := do
   let st ← get
   guard st.lines.isEmpty
   guard st.used.Nodup
-  return ⟨defs, g.exports, g.entry⟩
+  return ⟨⟨defs.map Subtype.val, g.exports, g.entry⟩, by
+    intro d hd
+    obtain ⟨e, _, rfl⟩ := List.mem_map.mp hd
+    exact e.property⟩
 
 /-- Interpret x86-64 Linux text in the presence of explicit non-textual
     metadata. The input is the entire file including the last line feed. -/
 def decode (cfg : Config) (g : Guide) (s : String) : Option Asm.program :=
-  (program cfg g { lines := s.splitOn "\n" }).map Prod.fst
+  let src := s.splitOn "\n"
+  (program cfg g { lines := src, remaining := List.suffix_refl _ }).map fun r => r.1.val
+
+theorem decode_function {cfg : Config} {g : Guide} {s : String} {p : Asm.program}
+    (h : decode cfg g s = some p) {id : Ident} {f : Asm.Function}
+    (hd : (id, .Gfun (.Internal f)) ∈ p.prog_defs) :
+    FunctionAt cfg (symbols cfg g) (s.splitOn "\n") id f := by
+  unfold decode at h
+  obtain ⟨⟨⟨q, hq⟩, _⟩, _, rfl⟩ := Option.map_eq_some_iff.mp h
+  exact hq _ hd
+
+theorem decode_object {cfg : Config} {g : Guide} {s : String} {p : Asm.program}
+    (h : decode cfg g s = some p) {id : Ident} {v : Globvar Unit}
+    (hd : (id, .Gvar v) ∈ p.prog_defs) (hne : v.gvar_init ≠ []) :
+    ObjectAt cfg (symbols cfg g) (s.splitOn "\n") id v.gvar_init := by
+  unfold decode at h
+  obtain ⟨⟨⟨q, hq⟩, _⟩, _, rfl⟩ := Option.map_eq_some_iff.mp h
+  exact hq _ hd hne
 
 end ELF
 

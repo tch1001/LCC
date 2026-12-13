@@ -3090,3 +3090,21 @@ Proved conversion and semantic agreement for arbitrary closed signed-int
 expression trees with no validator premise. The production converter is
 unchanged. C2C, C2CDirect and LCC built, tests passed, all probes show
 standard axioms. Next lift to statements. See PostParity-c2c.md.
+
+## 2026-12-14 · Post-parity printer · Low-word views
+
+Optional `PrintAsmProof.Views` checker with explicit layout metadata.
+Unconditional byte identity after removing only `Pmovls_rr`, typed low-word
+step and conditional full reconstruction proved. Explicit build, root and
+Lean tests pass with standard axioms only. Corpus coverage 66/84 strict and
+83/84 with layout. Both reject a missing ISO inline body. Next prove textual
+location of arbitrary instructions. See `docs/progress/PostParity-printer.md`.
+
+## 2026-12-14 · Post-parity printer · Full-file locations
+
+The reader now certifies contiguous spans in the complete input. Proved
+`printed_fetch`, `Views.printed_visible_fetch` and both `printed_object`
+theorems for the actual renderer. Module builds, root, Lean tests and corpus
+passed with the expected ISO inline rejection and no new axioms.
+Next prove local effects of grouped branches, setcc and table offsets.
+See `docs/progress/PostParity-printer.md`.
