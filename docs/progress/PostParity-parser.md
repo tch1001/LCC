@@ -203,3 +203,38 @@ compilers rejected the eight negative cases with status 2.
 No build or test failures remain. These proofs address token indices.
 Source spans, diagnostic text and full C scope rules are still open.
 Next, relate the reported index to the span reattachment code.
+
+## 2026-12-14 — Alignment of the located diagnostic pass
+
+`ParseSpans.lean` proves how the parser reattaches raw lexer spans to
+its classified and merged token stream. `Span.Alignment` records one
+span per parser token. An ordinary token, including a retagged name,
+keeps its original span. A string covers the start of the first through
+the stop of the last literal of its maximal run. The proof follows
+the successful literal concatenation pass, proves an alignment exists
+and then shows that the diagnostic pass realizes that alignment.
+
+`Span.failure_report` ties the actual source wrapper's LR rejection to
+the failing token, its UTF-8 byte range and the concrete call to
+`ErrorReports.reportLocatedContext`. The range has positive width
+inside the file, except that EOF is empty at the end. The sliding
+buffer contains precisely the failing span and, after the first
+token, the previous span. The compiler's executable algorithms are
+unchanged in this checkpoint. The relevant helpers are now public.
+
+The theorem requires a successful, terminated parser stream and
+explicit lexer facts. `Span.Scanned.of_projection` takes the located
+projection, freshness of names and EOF. `Span.widths_of_bounds`
+and the pairwise premise use the located lexer range contract. The
+separate integration lane has the lexer lemmas. This worktree does
+not assume them as axioms. The proof covers LR rejection after the
+token stage. Pre-parser errors, pretty-printing semantics and full C
+scope correctness remain open.
+
+Explicit builds of `Parse` and `ParseSpans` and the combined `LCC lcc`
+build (2,233 jobs) passed. The parser boundary test passed 40 guards
+including a UTF-8 multi-literal case and mismatched source. Of 49 axiom
+receipts, 36 used the standard three, 11 used `propext` and `Quot.sound`,
+and two used only `propext`. Both native smoke suites, 8/8 negative cases
+and 84/84 byte-identical assemblies with matching status/stdout passed.
+No build or test issues remain. Next, verify pre-parser failure cursors.

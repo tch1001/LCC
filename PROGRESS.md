@@ -3881,3 +3881,13 @@ See [the lane handoff](docs/progress/PostParity-preprocess.md) for scope.
 - Remaining work includes unsupported or observable operations, arbitrary
   divergence and full stack correspondence. A next step would be proving
   frame preservation through memory-writing bodies.
+
+## 2026-12-14 — Post-parity parser, located LR reports
+
+Under explicit lexer contracts, the LR failure report uses the failing
+token's byte range and the correct preceding range. Verified alignment
+through name classification and string merging. Explicit builds,
+`LCC lcc` (2,233 jobs), 40 guards, 49 axiom checks, both smoke tests,
+8/8 negative checks and all 84 assembly and run comparisons passed.
+Next, verify pre-parser failure cursors. See
+[the parser record](docs/progress/PostParity-parser.md).

@@ -6,6 +6,7 @@ import LCC.Cparser.ParseProof
 import LCC.Cparser.ParseCompleteness
 import LCC.Cparser.ParserSteps
 import LCC.Cparser.ParseReplay
+import LCC.Cparser.ParseSpans
 
 namespace LCC.Cparser
 open Parser Parse
@@ -112,5 +113,31 @@ private def declarationWord : List token :=
 #guard parserFailureIndex [.INT here, .VAR_NAME ("x", here)] 20 = some 2
 #guard parserFailureIndex declarationWord 20 = none
 #guard parserFailureIndex declarationWord 0 = none
+
+#print axioms Parse.parse_string_report
+#print axioms Parse.Span.Alignment.attach
+#print axioms Parse.Span.alignment
+#print axioms Parse.Span.Scanned.of_projection
+#print axioms Parse.Span.tokens_stream_spans
+#print axioms Parse.Span.widths_of_bounds
+#print axioms Parse.Span.Alignment.bound
+#print axioms Parse.Span.diagnosticAt
+#print axioms Parse.Span.failure_report
+
+private def offsets (source : String) : Option (List (Nat × Nat)) := do
+  let ts ← (tokens_stream "f.i" source).toOption
+  let spans ← locatedParserSpans "f.i" source ts
+  pure (spans.map fun s => (s.start.byteOffset, s.stop.byteOffset))
+
+#guard offsets "" = some [(0, 0)]
+#guard offsets "typedef int T; T x;" =
+  some [(0,7), (8,11), (12,13), (13,14), (15,16), (17,18), (18,19), (19,19)]
+#guard offsets "char *x = \"a\" \"b\";" =
+  some [(0,4), (5,6), (6,7), (8,9), (10,17), (17,18), (18,18)]
+#guard offsets "char *x = \"é\" \"b\";" =
+  some [(0,4), (5,6), (6,7), (8,9), (10,18), (18,19), (19,19)]
+#guard (locatedParserSpans "f.i" "int x;" declarationWord).isSome
+#guard (locatedParserSpans "f.i" "int y;" declarationWord).isNone
+#guard (locatedParserSpans "f.i" "int x;" [.INT here, .EOF ()]).isNone
 
 end LCC.Cparser
