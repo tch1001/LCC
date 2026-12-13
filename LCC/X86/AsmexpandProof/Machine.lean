@@ -4,7 +4,7 @@
   are instruction indices. Calls push return addresses into a bounded stack
   block, and returns load and pop them. This layer precedes text and encoding.
 -/
-import LCC.X86.Asmexpand
+import LCC.X86.AsmexpandProof.StringMoves
 
 namespace LCC.AsmexpandProof
 
@@ -66,6 +66,11 @@ def exec (ge : genv) (f : Asm.Function) (i : Instruction) (rs : regset)
     .Next (nextinstr (Pregmap.set (.IR r) (swap64 (rs (.IR r))) rs)) m
   | .Psqrtsd dst src =>
     .Next (nextinstr (Pregmap.set (.FR dst) (sqrt64 (rs (.FR src))) rs)) m
+  | .Pmovb_rm rd a => lowLoad ge rs m rd a .Mint8unsigned (I32.repr 0xffffff00)
+  | .Pmovw_rm rd a => lowLoad ge rs m rd a .Mint16unsigned (I32.repr 0xffff0000)
+  | .Prep_movsl => repMovsl rs m
+  | .Pmovsb => stringMove rs m 1 1 false
+  | .Pmovsw => stringMove rs m 2 1 false
   | .Psubq_ri rd n =>
     .Next (nextinstr_nf (Pregmap.set (.IR rd)
       (Val.subl (rs (.IR rd)) (.Vlong n)) rs)) m

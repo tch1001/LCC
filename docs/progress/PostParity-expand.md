@@ -132,3 +132,35 @@ The wrapper built all seven modules explicitly plus root. The test file
 passed and all 23 axiom reports used only the usual three axioms or a subset.
 No external-world events or runtime calls have been added. Next address
 inline memory operations and their interaction with alignment.
+
+## 2026-12-14 — Memory operations
+
+`MemoryOps.lean` proves the executable evaluator for all builtin-argument
+constructors and the silent cases of the Asm memory builtin specifications.
+The memcpy path checks size, alignment, non-overlap (or equal addresses),
+readability and writability. Vload and vstore require a nonvolatile block,
+so no observable volatile event is silently discarded.
+
+`StringMoves.lean` models forward MOVSB, MOVSW and REP MOVSL per element,
+using raw memory bytes and updating RSI/RDI and the repetition count.
+`moves_copy` proves the exact same memory result as bulk loadbytes then
+storebytes for positive counts, non-wrapping ranges and disjoint or identical
+addresses. This proof also covers arbitrary pointer fragments. The model
+assumes the SysV direction flag is clear. Byte and word register loads
+preserve high bits and require a defined old integer. Typed memory accesses
+still follow LCC alignment requirements. Some legal x86 executions can thus
+remain outside this validator.
+
+`Memcpy.lean` proves `LargeCopy.emitted` and `LargeCopy.simulation` for the
+actual expander when RSI and RDI already hold the operands, the size is a
+multiple of four above 32, and the count fits in 32 bits. At equal input
+memory and data registers and non-wrapping addresses, a successful source
+memcpy has a corresponding two-instruction execution with identical memory
+and more-defined data registers. The generic byte-count remainder and the
+small inline load/store path have executable regression coverage only.
+
+The shared wrapper built all ten modules and root. All 29 axiom checks
+stayed within the three standard axioms. `tests/AsmexpandProof.lean` passed
+7-, 8-, 36- and 39-byte copies, self-copy, nonvolatile accesses, and negative
+cases for overlap and alignment. Next run the validator on actual source
+programs through the existing frontend and compiler.

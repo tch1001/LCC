@@ -98,6 +98,60 @@ def resultIs (body : Asm.code) (n : Int32) : Bool :=
 #guard !(validates (known [.Pmovl_ri .RAX 0x1234,
   .Pbuiltin (.EF_builtin "__builtin_bswap" signature_main) [.BA (.IR .RAX)] (.BR (.IR .RAX))]))
 
+def frameResult (body : Asm.code) (n : Int32) : Bool :=
+  let f : Asm.Function := ⟨signature_main, [.Pallocframe 112 104 96] ++ body ++
+    [.Pfreeframe 112 104 96, .Pret]⟩
+  let p : Asm.program := ⟨[(Pos.xH, .Gfun (.Internal f))], [Pos.xH], Pos.xH⟩
+  match Asmexpand.expand_program {} p with
+  | .ok tp => check 50 p tp && (start tp >>= targetRun tp 50) == some n
+  | .error _ => false
+
+def copyInst (sz al : Int) (dst : Ptrofs := 48) : Asm.Instruction :=
+  .Pbuiltin (.EF_memcpy sz al) [.BA_addrstack dst, .BA_addrstack 0] .BR_none
+
+open Asmexpand in
+#guard frameResult [
+  .Pmovl_ri .RAX 0x12345678, .Pmovl_mr (linear_addr .RSP 0) .RAX,
+  .Pmovw_mr (linear_addr .RSP 4) .RAX, .Pmovb_mr (linear_addr .RSP 6) .RAX,
+  copyInst 7 1, .Pmovzb_rm .RAX (linear_addr .RSP 54)] 0x78
+
+open Asmexpand in
+#guard frameResult [
+  .Pmovq_ri .RDX 0x123456789abcdef0, .Pmovq_mr (linear_addr .RSP 0) .RDX,
+  copyInst 8 8, .Pmovq_rm .RAX (linear_addr .RSP 48), .Pmovls_rr .RAX] 0x9abcdef0
+
+-- 39 bytes uses REP MOVSL, MOVSW, MOVSB in sequence.
+open Asmexpand in
+#guard frameResult [
+  .Pmovl_ri .RAX 91, .Pmovb_mr (linear_addr .RSP 38) .RAX,
+  copyInst 39 1, .Pmovzb_rm .RAX (linear_addr .RSP 86)] 91
+
+#guard frameResult [
+  .Pmovl_ri .RDX 33,
+  .Pbuiltin (.EF_vstore .Mint32) [.BA_addrstack 4, .BA (.IR .RDX)] .BR_none,
+  .Pbuiltin (.EF_vload .Mint32) [.BA_addrstack 4] (.BR (.IR .RAX))] 33
+
+#guard !(frameResult [copyInst 8 1 4, .Pmovl_ri .RAX 7] 7) -- overlap
+#guard !(frameResult [copyInst 4 8, .Pmovl_ri .RAX 7] 7) -- invalid alignment
+
+open Asmexpand in
+#guard frameResult [
+  .Pmovl_ri .RAX 42, .Pmovl_mr (linear_addr .RSP 32) .RAX,
+  .Pleaq .RSI (linear_addr .RSP 0), .Pleaq .RDI (linear_addr .RSP 48),
+  LargeCopy.instruction 9 4, .Pmovl_rm .RAX (linear_addr .RSP 80)] 42
+
+open Asmexpand in
+#guard frameResult [
+  .Pmovl_ri .RAX 72, .Pmovl_mr (linear_addr .RSP 32) .RAX,
+  .Pleaq .RSI (linear_addr .RSP 0), .Pleaq .RDI (linear_addr .RSP 0),
+  LargeCopy.instruction 9 4, .Pmovl_rm .RAX (linear_addr .RSP 32)] 72
+
+#print axioms moves_copy
+#print axioms LargeCopy.emitted
+#print axioms LargeCopy.simulation
+#print axioms argument_sound
+#print axioms memoryResult_sound
+#print axioms repMovsl_effect
 #print axioms sourceStep_sound
 #print axioms Swap.emitted
 #print axioms Swap.simulation

@@ -3417,3 +3417,12 @@ Exposed four existing Driveraux helpers for the proofs. Root, executable,
 modules, 29 driver and five core receipts pass. No host semantics implied.
 Next check mixed modes and failed host tools in a focused regression.
 [PostParity-pipeline](docs/progress/PostParity-pipeline.md) records exact scope.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 5
+- Added checked source memory builtins, target string moves and low-part
+  loads. Proved general forward iteration implements bulk copying, and
+  proved a two-instruction simulation for aligned-size large memcpy
+  with RSI/RDI inputs. See `docs/progress/PostParity-expand.md`.
+- Ten explicit module builds, root, regressions and 29 axiom reports passed.
+- Still open: general inline memory proofs, genuine volatile events, runtime
+  calls, arbitrary bodies and divergence. Next run real source corpus checks.

@@ -181,7 +181,8 @@ unchecked expander. Separate proofs establish the generated frame layout
 and local effects of ordinary SysV frame entry and return under explicit
 stack-space and saved-address conditions. Label relocation is proved for
 a non-variadic subset. The validator also models pure byte-swap and
-square-root builtins. A four-instruction constant-return main is covered
+square-root builtins, nonvolatile memory accesses and inline memcpy.
+A four-instruction constant-return main is covered
 for every 32-bit result without assuming checker success. The proofs stop
 at expanded instruction semantics.
 
