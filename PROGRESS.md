@@ -2442,3 +2442,12 @@ Csmith and benchmark scripts are not run by the validator; Csmith leaves
 `platform.info` in its working directory; `-random`/`-all` interpreter modes
 and non-default Csmith/optimisation profiles are untested; other CompCert
 targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
+
+### 2026-12-14 — Post-parity x86, IA32 calling convention
+
+Added IA32 address arithmetic and Linux/BSD machine and ABI semantics in
+`LCC/X86_32`. The stack round-trip and non-overlap proofs use the shared
+`loc_arguments_32` algorithm. Explicit module builds, `lake build LCC` and
+`lake env lean tests/X86_32.lean` passed. See
+[PostParity-x86](docs/progress/PostParity-x86.md). The driver stays scoped
+to x86-64 Linux. Next, lower scalar Cminor functions to IA32 instructions.
