@@ -1,4 +1,4 @@
-import LCC.X86.Binary.Pipeline
+import LCC.X86.Binary.Constant
 
 open LCC LCC.Binary LCC.Binary.Elf
 
@@ -9,6 +9,9 @@ open LCC LCC.Binary LCC.Binary.Elf
 #print axioms validate_sound
 #print axioms Valid.main
 #print axioms validateCompilation
+#print axioms Machine.validated_return
+#print axioms Machine.image_entry
+#print axioms compileConstant_sound
 
 private def fail (msg : String) : IO α := throw (IO.userError msg)
 
@@ -53,6 +56,26 @@ private def testPair (source preprocessed object image : String) (positive : Boo
     fail s!"validation failed for {source} {image}"
   let some a := lookup obj false true "main" | fail "no object main"
   let some b := lookup exe true true "main" | fail "no linked main"
+  let expected : Option LCC.Int32 :=
+    if source.contains "01_return42" then some 42
+    else if source.contains "02_arith" then some 30
+    else if source.contains "negative" then some (I32.repr (-123456789))
+    else none
+  let value := compileConstant t.csyntax atoms opts t.c2cState.decl_atom obj exe
+  unless value == expected do fail s!"constant gate {source}: {repr value} vs {repr expected}"
+  if let some n := value then
+    -- The same damaged immediate in both files must not fool the checker.
+    reject (check (change obj (a.off obj + 14)) (change exe (b.off exe + 14)))
+      "matching but wrong immediate"
+    let bias := 0x8000000
+    let sp := 0x7fffffff0018
+    let ra := 0x102030405060
+    let m := Machine.image exe b bias sp ra
+    let some final := Machine.run 6 ⟨bias+b.addr,sp,0xdeadbeef,m⟩ | fail "byte fetch"
+    unless final.rip == ra && final.rsp == sp+8 && final.rax == n.toNat &&
+        Machine.fetch final.mem (sp-8) 8 == digits 8 (sp+8) &&
+        Machine.fetch final.mem sp 8 == digits 8 ra do fail "byte-level result or stack"
+    IO.println s!"byte execution returned {n.toNat}"
   reject (check (change obj (a.off obj)) exe) "bad object opcode"
   reject (check obj (change exe (b.off exe + b.size-1))) "bad linked return"
   reject (check (change obj ((sh obj a.table).off + 24*a.index + 16)) exe) "wrong symbol size"

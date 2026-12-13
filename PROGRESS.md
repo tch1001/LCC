@@ -2460,3 +2460,13 @@ executions passed on five programs in each of two link modes, with malformed
 artifacts and unsupported data rejected. The theorem concerns structural and
 PC-relative facts, with no claim about machine execution. Next, prove a
 constant-return leaf execution theorem. [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, byte-executed constant main
+
+The new optional `Binary.compileConstant_sound` result consumes real compilation
+and file validation. It proves six projected x86 instructions return the
+checked 32-bit constant with explicit stack and file-backed memory. Built
+Leaf, Machine, Run, Constant and root. All PIE/non-PIE tests passed, including
+a signed immediate and checks for matching corruption in both files.
+Execution is restricted to the constant-return frame. Next, derive general
+mapped call-site evidence. [Details](docs/progress/PostParity-binary.md).
