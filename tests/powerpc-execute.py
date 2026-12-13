@@ -1,4 +1,4 @@
-"""Run the Lean-produced regression vectors on Unicorn's PowerPC emulators."""
+"""Check Lean-produced PowerPC vectors with LLVM, Unicorn and QEMU."""
 from functools import cache
 import operator
 from pathlib import Path
@@ -90,7 +90,12 @@ def qemu_batch(arch, vectors):
             lines.extend([f"cmpw {r},0", "bne fail"])
         bodies.extend([f"vector_{idx}:", ".byte " + ",".join(map(str, image))])
     lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc"])
-    source = "\n".join(lines + bodies) + "\n"
+    qemu_run(arch, lines + bodies, vectors)
+
+
+def qemu_run(arch, lines, vectors):
+    wide = arch != "ppc32"
+    source = "\n".join(lines) + "\n"
     triple = "powerpc64" if wide else "powerpc"
     machine = "elf64ppc" if wide else "elf32ppc"
     runner = ["qemu-ppc64", "-cpu", "970" if arch == "ppc64-970" else arch] if wide else ["qemu-ppc"]
@@ -104,6 +109,121 @@ def qemu_batch(arch, vectors):
         if result.returncode:
             raise RuntimeError(f"QEMU {arch} failed at vector {result.returncode}")
     print(f"QEMU {arch} executed {len(vectors)} vectors")
+
+
+def float_words(single, bits):
+    if single:
+        yield 0, bits
+    else:
+        yield 0, bits >> 32
+        yield 4, bits & 0xffffffff
+
+
+def qemu_float(arch, vectors):
+    # Load the argument bit patterns via the Linux process stack. The leaf
+    # sees only F1/F2 and LR. Check the raw result after stfs or stfd.
+    lines = [".abiversion 2"] if arch != "ppc32" else []
+    lines.extend([".text", ".globl _start", "_start:", "addi 1,1,-64"])
+    bodies = []
+    for idx, (image, name, x, y, want) in enumerate(vectors):
+        single = name.endswith("s")
+        precision = "s" if single else "d"
+        for freg, bits in [(1, x), (2, y)]:
+            for offset, word in float_words(single, bits):
+                lines.extend(load_word(3, word))
+                lines.append(f"stw 3,{offset}(1)")
+            lines.append(f"lf{precision} {freg},0(1)")
+        lines.extend([f"bl vector_{idx}", f"li 9,{idx + 1}", f"stf{precision} 1,0(1)"])
+        for offset, word in float_words(single, want):
+            lines.extend(load_word(3, word))
+            lines.extend([f"lwz 4,{offset}(1)", "cmpw 3,4", "bne fail"])
+        bodies.extend([f"vector_{idx}:", ".byte " + ",".join(map(str, image))])
+    lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc"])
+    qemu_run(arch, lines + bodies, vectors)
+
+
+def check_float():
+    names = {"Oaddf": "fadd", "Osubf": "fsub", "Omulf": "fmul", "Odivf": "fdiv",
+             "Oaddfs": "fadds", "Osubfs": "fsubs", "Omulfs": "fmuls", "Odivfs": "fdivs"}
+    batches = {arch: [] for arch in ("ppc32", "ppc64-970", "e5500")}
+    for line in sys.stdin:
+        if not line.startswith("ppc-float "):
+            continue
+        _, arch, src, body, x, y, want = line.split()
+        image = bytes(map(int, body.split(",")))
+        name = names[src.rsplit(".", 1)[-1]]
+        if image != assemble(f"{name} 1,1,2\nblr\n"):
+            raise RuntimeError(f"LLVM disagrees on {name} encoding for {arch}")
+        batches[arch].append((image, name, int(x), int(y), int(want)))
+    for arch, batch in batches.items():
+        if any(sum(vector[1] == name for vector in batch) != 15 for name in names.values()):
+            raise RuntimeError(f"incomplete floating regression stream for {arch}")
+        if "--qemu" in sys.argv:
+            qemu_float(arch, batch)
+    print("360 floating vectors matched LLVM encodings")
+
+
+def qemu_load(arch, vectors):
+    # Keep the whole displacement range mapped around a low 32-bit address.
+    lines = [".abiversion 2"] if arch != "ppc32" else []
+    lines.extend([".bss", ".balign 16", ".space 32768", "base:", ".space 32768",
+                  ".text", ".globl _start", "_start:"])
+    bodies = []
+    for idx, (image, kind, d, word, want, store) in enumerate(vectors):
+        lines.extend(["lis 3,base@ha", "addi 3,3,base@l"])
+        aligned = d - d % 4
+        lines.extend(load_word(4, 0x5a6b7c8d if store else word))
+        lines.append(f"stw 4,{aligned}(3)")
+        if store:
+            lines.extend(load_word(4, word))
+            lines.append("mr 5,3")
+        lines.extend([f"bl vector_{idx}", f"li 9,{idx + 1}"])
+        if store:
+            lines.extend(load_word(4, word))
+            lines.extend(["cmpw 3,4", "bne fail", f"lwz 3,{aligned}(5)"])
+        lines.extend(load_word(4, want))
+        lines.extend(["cmpw 3,4", "bne fail"])
+        bodies.extend([f"vector_{idx}:", ".byte " + ",".join(map(str, image))])
+    lines.extend(["li 3,0", "b done", "fail:", "mr 3,9", "done:", "li 0,1", "sc"])
+    qemu_run(arch, lines + bodies, vectors)
+
+
+def check_load():
+    forms = {"s8": ("lbz", 1, True), "u8": ("lbz", 1, False),
+             "s16": ("lha", 2, True), "u16": ("lhz", 2, False), "word": ("lwz", 4, False)}
+    batches = {arch: [] for arch in ("ppc32", "ppc64-970", "e5500")}
+    for line in sys.stdin:
+        if not line.startswith(("ppc-load ", "ppc-store ")):
+            continue
+        tag, arch, src, body, d, word, want = line.split()
+        store = tag == "ppc-store"
+        d, word, want = map(int, (d, word, want))
+        image = bytes(map(int, body.split(",")))
+        kind = src.rsplit(".", 1)[-1]
+        name, size, signed = forms[kind]
+        if store:
+            mnemonic = {1: "stb", 2: "sth", 4: "stw"}[size]
+            assembly = f"{mnemonic} 4,{d}(3)\nmr 3,4\nblr\n"
+            data = bytearray.fromhex("5a6b7c8d")
+            data[d % 4:d % 4 + size] = word.to_bytes(4, "big")[-size:]
+            result = int.from_bytes(data, "big")
+        else:
+            suffix = "extsb 3,3\n" if kind == "s8" else ""
+            assembly = f"{name} 3,{d}(3)\n{suffix}blr\n"
+            data = word.to_bytes(4, "big")[d % 4:d % 4 + size]
+            result = int.from_bytes(data, "big", signed=signed) & 0xffffffff
+        if image != assemble(assembly):
+            raise RuntimeError(f"LLVM disagrees on {kind} {tag} for {arch}")
+        if result != want:
+            raise RuntimeError(f"incorrect {kind} {tag} at {d} for {arch}")
+        batches[arch].append((image, kind, d, word, want, store))
+    for arch, batch in batches.items():
+        if any(sum(v[1] == kind and v[5] == store for v in batch) != 8
+               for kind in forms for store in (False, True)):
+            raise RuntimeError(f"incomplete memory regression stream for {arch}")
+        if "--qemu" in sys.argv:
+            qemu_load(arch, batch)
+    print("120 loads and 120 stores matched LLVM and independent big-endian accesses")
 
 
 def check():
@@ -176,4 +296,9 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    if "--load" in sys.argv:
+        check_load()
+    elif "--float" in sys.argv:
+        check_float()
+    else:
+        check()

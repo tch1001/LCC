@@ -3970,3 +3970,24 @@ Next connect label lookup and branches.
 for all instructions, existence of call return offsets and simulation of
 jumps and jump tables. Explicit builds, root and tests passed. Next prove
 condition-code generation and conditional branches.
+
+## 2026-12-14 — PowerPC binary floating operations
+
+Added single and double add, subtract, multiply and divide with a checked
+A-form decoder, target Cminor result and FPR preservation. LLVM and QEMU
+matched all 360 cases. Explicit, root and integer regressions pass.
+Next connect target memory. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC memory loads
+
+Proved EABI pointer loads with checked signed displacements and agreement
+on failed target memory reads. New tests pass for 120 LLVM/QEMU vectors,
+including signed-byte lowering. Explicit and root builds pass.
+Next implement stores. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — PowerPC stores and caller memory
+
+Verified signed-displacement stores and equality of post-call contents
+and access rights on every caller-visible block. LLVM and QEMU now pass
+240 load/store tests. Root and explicit builds pass. Next integrate the
+leaf shapes. [Details](docs/progress/PostParity-powerpc.md).

@@ -255,3 +255,66 @@ passed (1928 jobs). Tests in PowerPC.lean passed with only standard Lean
 axioms. PowerPCC.lean now checks the selected interpreter result for the
 C fixtures, including all nine configurations. The execution runner again
 passed 132 QEMU and 714 Unicorn runs. Next add floating-point instructions.
+
+## 2026-12-14 — Floating-point leaves
+
+Added eight floating-point instructions, selection and EABI F1/F2 code
+generation for binary Cminor returns. The A-form encoder uses FRC for
+multiply and FRB otherwise. All register combinations have a decoder
+round-trip proof. `Floating.compile_target` establishes target Cminor
+entry-to-return steps, the decoded F1 result and preservation of all other
+FPRs, given argument values accepted by the signature. It uses the
+PowerPC Target.Float Flocq arithmetic including the target's NaN selection.
+Following powerpc/Asm.v the FPRs hold abstract singles and doubles. FPSCR,
+traps and physical representations remain outside the theorem.
+
+Explicit builds of Floating, Floatingproof, LCC.PowerPC and LCC succeeded
+(1930 jobs). The new axiom reports contain only standard Lean axioms.
+Run `lake env lean --run tests/PowerPCFloat.lean | python3 tests/powerpc-execute.py --float --qemu`
+with the tools above. LLVM matched all emitted encodings. QEMU returned
+the exact expected result bits in 120 cases per CPU, covering signed
+zero, subnormals, overflow, infinities, signaling and quiet NaNs. The
+separate integer runs still pass. This adds no floating Csyntax lowering
+or production driver. Next connect target memory.
+
+## 2026-12-14 — Pointer loads
+
+`Loads.compile` accepts an Xptr parameter in R3 and an Xint result, with
+a direct or signed-16 displaced address and a byte, halfword or word load.
+`Loads.runBytes_emit` proves exact agreement with the target load including
+failure. Signed byte reads use lbz and extsb. `Loads.compile_target`
+connects the decoded result for arbitrary caller memory and pointer values
+to Cminor steps, preserving the other GPRs. The proof transfers successful
+reads across allocation of the fresh Cminor stack block. Pointer offsets
+are the selected target's 32-bit Ptrofs, including on PPC64 and e5500.
+
+Explicit builds of Targetproof, Loads, Loadsproof, LCC.PowerPC and LCC
+passed (1932 jobs). All new axiom reports use only standard Lean axioms.
+`lake env lean --run tests/PowerPCMemory.lean | python3 tests/powerpc-execute.py --load --qemu`
+matched LLVM, independent big-endian byte decoding and QEMU for 40 cases
+per CPU, covering negative and positive displacements and both limits.
+Misaligned reads, out-of-range displacements and unsupported chunks have
+negative tests. This does not imply general pointer or memory lowering.
+Next implement stores and prove their observable caller memory effect.
+
+## 2026-12-14 — Stores and observable caller memory
+
+`Stores.compile` accepts Cminor leaves taking an Xptr and an Xint, storing
+the latter through the former and returning the original input word.
+stb, sth, stw and the final move from R4 to R3 are encoded, decoded and
+interpreted over target memory. `Stores.runBytes_emit` proves the exact
+store result including failure. `Stores.compile_target` gives target
+Cminor steps, the same return value and preservation of other GPRs for
+successful byte execution with the ABI arguments. The source allocates
+and frees its stack block even at zero frame size. The source and machine
+memories can therefore have different nextblock values.
+`Stores.SameCaller` proves equal contents and permissions on all blocks
+valid on entry. This implies equality of all reads on those blocks,
+including overlapping reads of a different width.
+
+Explicit builds of Stores, StoreMemory, Storesproof, LCC.PowerPC and LCC
+passed (1935 jobs). All new axiom reports contain only standard Lean
+axioms. Repeating the PowerPCMemory.lean pipeline now validates 120 stores
+in addition to the 120 loads. LLVM and independent big-endian byte updates
+match. QEMU checked all 240, including the untruncated register return and
+surrounding bytes in each word. Next integrate the distinct leaf shapes.

@@ -99,11 +99,12 @@ theorem returnExpr_target (t : Target) (eff : Effects) (ge : Cminor.genv)
 
 /-- A frame with zero stack bytes can be allocated and released in every
     memory. Reuse the entry proof for all scalar register-only signatures. -/
-theorem call_target (t : Target) (eff : Effects) (ge : Cminor.genv)
+theorem call_alloc_target (t : Target) (eff : Effects) (ge : Cminor.genv)
     (f : Cminor.Function) (args : List Val) (k : Cminor.Cont) (m : Mem) (v : Val)
     (hvars : f.fn_vars = []) (hstack : f.fn_stackspace = 0)
     (ht : acceptArgs t args f.fn_sig.sig_args = true)
-    (hbody : ∀ b m₁ m₂, popFrame m₁ (.Vptr b POfs.zero) f.fn_stackspace = some m₂ →
+    (hbody : ∀ b m₁ m₂, Mem.alloc m 0 f.fn_stackspace = (m₁,b) →
+      popFrame m₁ (.Vptr b POfs.zero) f.fn_stackspace = some m₂ →
       steps t eff ge (.State f f.fn_body k (.Vptr b POfs.zero)
         (Cminor.set_params args f.fn_params) m₁) E0 (.Returnstate v (Cminor.call_cont k) m₂)) :
     ∃ m', steps t eff ge (.Callstate (.Internal f) args k m)
@@ -112,10 +113,21 @@ theorem call_target (t : Target) (eff : Effects) (ge : Cminor.genv)
     ⟨(Mem.alloc m 0 f.fn_stackspace).1, (Mem.alloc m 0 f.fn_stackspace).2, rfl⟩
   obtain ⟨m₂, hf⟩ := Mem.range_perm_free m₁ b 0 f.fn_stackspace (by
     rw [hstack]; intro ofs ho; omega)
-  refine ⟨m₂, .step (t₁ := E0) ?_ (hbody b m₁ m₂ ?_) rfl⟩
+  refine ⟨m₂, .step (t₁ := E0) ?_ (hbody b m₁ m₂ hm ?_) rfl⟩
   · simp only [prepare, ht, ↓reduceIte, hm, hvars]
     exact .silent _
   · simpa only [popFrame, ↓reduceIte] using hf
+
+theorem call_target (t : Target) (eff : Effects) (ge : Cminor.genv)
+    (f : Cminor.Function) (args : List Val) (k : Cminor.Cont) (m : Mem) (v : Val)
+    (hvars : f.fn_vars = []) (hstack : f.fn_stackspace = 0)
+    (ht : acceptArgs t args f.fn_sig.sig_args = true)
+    (hbody : ∀ b m₁ m₂, popFrame m₁ (.Vptr b POfs.zero) f.fn_stackspace = some m₂ →
+      steps t eff ge (.State f f.fn_body k (.Vptr b POfs.zero)
+        (Cminor.set_params args f.fn_params) m₁) E0 (.Returnstate v (Cminor.call_cont k) m₂)) :
+    ∃ m', steps t eff ge (.Callstate (.Internal f) args k m)
+      E0 (.Returnstate v (Cminor.call_cont k) m') :=
+  call_alloc_target t eff ge f args k m v hvars hstack ht (fun b m₁ m₂ _ => hbody b m₁ m₂)
 
 theorem return_target (t : Target) (eff : Effects) (ge : Cminor.genv)
     (f : Cminor.Function) (args : List Val) (k : Cminor.Cont) (m : Mem) (v : Target.Value t)
