@@ -2763,3 +2763,11 @@ scope correctness remains open. Next, connect the source wrappers. See
 Mach program translation, structural proofs, immediate decomposition proofs,
 and tests. Root and explicit builds pass. Execution and simulation are pending,
 starting with ARM-specific values and instruction semantics.
+
+## 2026-12-14 · Post-parity RISC-V · Cminor integer leaves
+
+Added an integer selector, register-only assembly semantics, immediate
+decomposition, a checked Cminor leaf compiler and a kernel proof from
+Cminor.EvalExpr to the returned register. Explicit builds and the root
+succeeded. Assembly printing and execution tests are next. See
+[the RISC-V receipt](docs/progress/PostParity-riscv.md).
