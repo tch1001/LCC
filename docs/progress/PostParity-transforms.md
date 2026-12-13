@@ -107,3 +107,23 @@ SwitchNorm, SwitchNormProof and LCC built (1895 jobs). TransformValidation
 passed, including the new direct proof checks with only propext and Quot.sound.
 Next prove packed integer initializer representation and connect to the
 existing byte-swap builtin semantics.
+
+## 2026-12-14 — packed integer initializer semantics
+
+`PackedStructsProof.byteswapInt_encoding` proves exact reversed memory bytes
+for every Int and width up to eight bytes. `swapped_read` proves all C
+integer kinds recover their unsigned value using the existing Builtins0
+byte-swap semantics for 16, 32 and 64 bits, or no conversion for a byte.
+`transfDecl_swapped_member` lifts both facts to a field of a top-level struct
+initializer handled by the real pass. It assumes the field is in the swap
+set and Ceval returned the specified integer. It does not prove correctness
+of constant folding, swap-set construction, generated accesses, alignment
+changes or general aggregate layout.
+
+Eight helpers were made public for proofs without changing the pass.
+Explicit PackedStructs, PackedStructsProof and LCC builds passed (1896 jobs).
+TransformAggregates passed 16-, 32- and negative 64-bit program checks and
+an unswapped control. Three theorem checks use the standard three axioms.
+Next address the fixed 256-word cap in StructPassing.loadWords, which can
+truncate SP_split_args aggregates over 1024 bytes. This is not the default
+x86-64 SP_ref_callee path.
