@@ -48,7 +48,7 @@ private theorem enter {env : Env.t} {x : String} (l : loc)
   funext ds
   exact enter_auto_run l intTy st ds ht hi
 
-private theorem enter_decl {env : Env.t} {x : String} (l : loc)
+theorem elab_enter_decdef_auto {env : Env.t} {x : String} (l : loc)
     (st : Elab.ElabState) (ht : Elab.redef Env.lookup_typedef env x = false)
     (hi : Elab.redef Env.lookup_ident env x = false) (inline : Bool) (decls : List C.decl)
     {ie : init_expression} {init : Option C.init}
@@ -109,7 +109,7 @@ theorem LocalScope.declare {Γ env} (lexical : LocalScope Γ env)
   intro i
   obtain ⟨init, typed, run⟩ := h.elaborates (lexical.push i fresh) m x
   refine ⟨_, ?_, .decl rfl fresh typed, lexical.rebind i fresh⟩
-  have entered := enter_decl m st ht hi inline [] run
+  have entered := elab_enter_decdef_auto m st ht hi inline [] run
   rw [localDecl, Elab.local_definition, Elab.elab_decdef]
   simp only [List.isEmpty_cons, Elab.elab_int_specifier, pure_bind, Bool.false_eq_true,
     ↓reduceIte, Bool.and_false, Bool.not_true, List.foldlM_cons, List.foldlM_nil,

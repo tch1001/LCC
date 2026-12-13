@@ -459,3 +459,21 @@ five monadic tests in a shadowing environment. The repository's
 157-module driver closure. The separate lane proofs were checked via
 explicit builds and axiom queries. Next, handle ordered declaration
 groups and the block-body worker.
+
+## 2026-12-14 • Direct declaration groups
+
+`ElabGroupProof` extends the local result through the actual left fold
+and final reversal in `elab_decdef`. The direct grammar threads stamps
+through the source names in order. A nonempty group with distinct
+spellings may mix initialized and uninitialized declarators. Freshness
+checks refer only to the current scope. `DirectGroup.nested` derives
+freshness from a bounded outer environment, and proves monadic success,
+one stamp per declarator, preservation of the lexical scope relation,
+and semantic agreement by the independently proved declaration splitting
+theorem. The direct whole-file grammar remains unchanged.
+
+ElabLocalProof, ElabGroupProof and root built. Their two test files
+passed with fourteen standard axiom checks. The group file includes
+a symbolic counter and source-location example and three parsed C
+groups, checking order, stamps and dependency between initializers.
+Next, connect the actual block-body worker and its debug callbacks.

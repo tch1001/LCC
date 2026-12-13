@@ -2621,3 +2621,12 @@ ElabBodyProof, ElabDirect and root. Fourteen test files and 97 axiom
 checks passed, as did the default proof boundary source scan. Next,
 declaration groups and block bodies.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Direct declaration groups
+
+Proved arbitrary nonempty, distinct signed-int declaration groups through
+the actual fold, reverse, ordered initialization and lexical scope
+extension. Built ElabLocalProof, ElabGroupProof and root. The two affected
+regressions and fourteen axiom checks passed. Next, block-body processing
+and debug callbacks.
+[Lane note](docs/progress/PostParity-elab.md).
