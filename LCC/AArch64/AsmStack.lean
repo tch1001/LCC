@@ -9,15 +9,15 @@ open Asm Smallstep
 
 /-- Characterization shared by every successful stack load or store,
     including integer, floating-point and untyped memory chunks. -/
-structure Access (load : Bool) (r : Preg) (ty : Typ) (ins : Asm.Addressing → Instruction) : Prop where
+structure Access (load : Bool) (r : Preg) (chunk : MemoryChunk) (ins : Asm.Addressing → Instruction) : Prop where
   no_label : ∀ a lbl, ins a ≠ .Plabel lbl
   execute : ∀ rel ge f a rs m, exec_instr rel ge f (ins a) rs m =
-    if load then exec_load rel ge (chunk_of_type ty) (fun v => v) a r rs m
-    else exec_store rel ge (chunk_of_type ty) a (rs r) rs m
+    if load then exec_load rel ge chunk (fun v => v) a r rs m
+    else exec_store rel ge chunk a (rs r) rs m
 
 theorem loadind_inv {base : Iregsp} {ofs : Ptrofs} {ty : Typ} {dst : Mreg} {k ac : Code}
     (tr : loadind base ofs ty dst k = .ok ac) :
-    ∃ ins size, ac = indexed_memory_access ins size base ofs k ∧ Access true (preg_of dst) ty ins := by
+    ∃ ins size, ac = indexed_memory_access ins size base ofs k ∧ Access true (preg_of dst) (chunk_of_type ty) ins := by
   cases ty <;> cases hr : preg_of dst <;>
     simp only [loadind, hr, Res.ok.injEq] at tr <;> try contradiction
   all_goals
@@ -28,7 +28,7 @@ theorem loadind_inv {base : Iregsp} {ofs : Ptrofs} {ty : Typ} {dst : Mreg} {k ac
 
 theorem storeind_inv {base : Iregsp} {ofs : Ptrofs} {ty : Typ} {src : Mreg} {k ac : Code}
     (tr : storeind src base ofs ty k = .ok ac) :
-    ∃ ins size, ac = indexed_memory_access ins size base ofs k ∧ Access false (preg_of src) ty ins := by
+    ∃ ins size, ac = indexed_memory_access ins size base ofs k ∧ Access false (preg_of src) (chunk_of_type ty) ins := by
   cases ty <;> cases hr : preg_of src <;>
     simp only [storeind, hr, Res.ok.injEq] at tr <;> try contradiction
   all_goals

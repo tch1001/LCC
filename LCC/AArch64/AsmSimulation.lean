@@ -168,6 +168,24 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
           storeind_steps abi rel hi loc sp agree ext store
         exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
+    | @load chunk addr args dst c tail =>
+      obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+      cases step with
+      | exec_Mload _ _ _ _ _ _ _ _ _ _ _ _ ms' eval load hrs =>
+        subst ms'
+        change transl_load syms chunk addr args dst k = .ok ac at hi
+        obtain ⟨t, run, next, tsp, same, agree'⟩ :=
+          transl_load_steps abi rel (symbols_preserved trprog) hi loc sp agree ext eval load
+        exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
+    | @store chunk addr args src c tail =>
+      obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+      cases step with
+      | exec_Mstore _ _ _ _ _ _ _ _ _ _ _ _ ms' eval store hrs =>
+        subst ms'
+        change transl_store syms chunk addr args src k = .ok ac at hi
+        obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
+          transl_store_steps abi rel (symbols_preserved trprog) hi loc sp agree ext eval store
+        exact ⟨_, run, .run tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
     | @label lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change Res.ok (.Plabel lbl :: k) = .ok ac at hi

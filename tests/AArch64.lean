@@ -370,3 +370,37 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms ZeroTest.extends_eval
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def byteLoad (x : Int32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Mstore .Mint8unsigned (.Ainstack 16) [] .R1,
+   .Mload .Mint8signed (.Ainstack 16) [] .R0, .Mreturn]
+
+#guard runMach (byteLoad 254) == some 0xfffffffe
+#guard runMach [.Mop (.Oaddrstack 16) [] .R1, .Mop (.Ointconst 1) [] .R2,
+  .Mop (.Ointconst 0xabcde) [] .R3,
+  .Mstore .Mint32 (.Aindexed2ext .Xuns32 (mk_amount64 2)) [.R1,.R2] .R3,
+  .Mload .Mint32 (.Aindexed 4) [.R1] .R0, .Mreturn] == some 0xabcde
+#guard runMach [.Mop (.Oaddrstack 16) [] .R1, .Mop (.Olongconst 1) [] .R2,
+  .Mop (.Ointconst 0xabcde) [] .R3,
+  .Mstore .Mint16unsigned (.Aindexed2shift (mk_amount64 3)) [.R1,.R2] .R3,
+  .Mload .Mint16unsigned (.Aindexed 8) [.R1] .R0, .Mreturn] == some 0xbcde
+
+private def byteProgram (x : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (byteLoad x) 32)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (ret : Mach.Function → Mach.code → Ptrofs → Prop) (x : Int32) {tp : Asm.Program}
+    (h : transf_program symbols (byteProgram x) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi ret (byteProgram x)) (Asm.semantics abi rel tp) :=
+  integer_backward abi ret rel (fb := .xH) (f := int_main (byteLoad x) 32)
+    h rfl rfl (.op (.int x) (.store (.load .ret)))
+
+#print axioms address_plan
+#print axioms address_lessdef
+#print axioms transl_load_steps
+#print axioms transl_store_steps
+
+end LCC.AArch64

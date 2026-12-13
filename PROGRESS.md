@@ -4142,3 +4142,10 @@ LCC.Cminor.semantics and executeStandard_built yields the observable trace
 and termination behavior. Root and TargetCminorBuiltins passed. Next relate
 this execution to the deployed compiler's pre-expansion Asm.
 See [the target receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — post-parity AArch64 general memory simulation
+
+Proved both simulations for Mload/Mstore across all accepted chunks and
+all six addressing modes, including symbols, extension and fallback sequences.
+Explicit modules, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next extend support for immediate arithmetic and pointer-producing operations.

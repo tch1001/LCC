@@ -241,3 +241,24 @@ Execution covered valid and invalid accesses and the 16 KiB offset
 requiring X16. Printed axioms remain propext, Classical.choice and
 Quot.sound. Next cover general indexed accesses. Calls, additional
 operations, earlier passes, expansion and driver support are still open.
+
+## 2026-12-14 — General loads and stores
+
+AsmAddress proves the lowering of all six addressing modes. It covers
+large-offset constants, shifted and extended index fallback via X16,
+the two ADRP paths, and the possibility that a zero shift elides a
+type check. AddressPlan relates executable prefixes to the chosen
+address. AsmMemory inverts every successful transl_load and transl_store
+and proves the corresponding positive assembly steps under memory
+extension. The two simulations now include arbitrary Mload and Mstore
+syntax, with successful translation still required. The proof assumes
+the abstract Relocation decomposition law and symbol preservation
+obtained from actual program translation.
+
+Explicit AsmStack, AsmAddress, AsmMemory, AsmLabels, AsmSimulation,
+LCC.AArch64 and LCC builds passed (1925 jobs). tests/AArch64.lean passed,
+including a signed byte load after truncation, shifted and extended
+index examples, and a symbolic byte program backward simulation.
+Printed axioms remain a subset of propext, Classical.choice and
+Quot.sound. Next cover addition of immediates and address construction.
+Calls, many operations, earlier passes, expansion and printing remain open.
