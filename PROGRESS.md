@@ -2524,3 +2524,12 @@ must establish. Explicit module and root builds (1,900 jobs), both Lean
 regressions with 21 axiom checks, and the linked regression passed. Next
 check the prologue call to saveregs. See
 [the helpers log](docs/progress/PostParity-helpers.md).
+
+## 2026-12-14 — post-parity/helpers, saveregs prologue and CALL
+
+`Vararg.allocframe` checks the actual eighth helper call emitted by
+Asmexpand. The prefix proof derives R10 and preserves the arguments.
+`callSave_correct` proves the nested stack push, decoded saves and RET on a
+single stack. Explicit module and root builds (1,902 jobs), 25 axiom checks
+and linked regressions including stack errors passed. Next execute the
+stack-chain suffix. See [the helpers log](docs/progress/PostParity-helpers.md).

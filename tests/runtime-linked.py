@@ -72,6 +72,28 @@ def fixture(folder, archive, rodata, lean):
     base, code = sliced("va_saveregs")
     print(f"def va_save : Image := ⟨{base}, {code}, read8⟩", file=lean)
     print("example : Vararg.checkSave va_save = true := by decide +kernel", file=lean)
+    print("""
+private def nestedCall (off : Int) : Option Bool := do
+  let (m,b) := Mem.alloc Mem.empty 0 208
+  let sp := Val.Vptr b (POfs.repr off)
+  let r : Asm.regset := fun
+    | .PC => .Vptr b POfs.zero
+    | .IR .RSP | .IR .R10 => sp
+    | .IR .RDI => .Vlong I64.one
+    | .IR .RAX => .Vint I32.one
+    | .FR .XMM7 => .Vfloat Float.zero
+    | _ => .Vundef
+  let (rs,m') ← Vararg.callSave va_save r m
+  let ra ← Mem.loadv .Mint64 m' (Vararg.plus sp (-8))
+  let gp ← Mem.loadv .Mint64 m' sp
+  let fp ← Mem.loadv .Mfloat64 m' (Vararg.plus sp 160)
+  return ra == .Vptr b POfs.one && rs .PC == ra && rs (.IR .RSP) == sp &&
+    gp == .Vlong I64.one && fp == .Vfloat Float.zero
+
+#guard nestedCall 16 = some true
+#guard (nestedCall 0).isNone
+#guard (nestedCall 8).isNone
+""", file=lean)
     # Redirect the last SIMD save to the wrong slot.
     code[-5] ^= 16
     print(f"example : Vararg.checkSave ⟨{base}, {code}, read8⟩ = false "
@@ -84,7 +106,7 @@ def main():
     with TemporaryDirectory(dir=".lake") as tmp:
         path = Path(tmp) / "RuntimeLinked.lean"
         with path.open("w") as lean:
-            print("import LCC.Runtime.VarargBytes\nopen LCC.Runtime.X86", file=lean)
+            print("import LCC.Runtime.SaveCall\nopen LCC LCC.Runtime.X86", file=lean)
             for address in (0x410000, 0x3f0000):
                 fixture(path.parent, archive, address, lean)
         subprocess.run(["lake", "env", "lean", path], check=True)
