@@ -69,9 +69,9 @@ checker), Asmexpand, PrintAsm, DWARF, the interpreter runtime, the driver,
 `as`/`ld` and the runtime library. Exact limits: `docs/STATE.md` §2 and §9.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
-checks a fragment of signed-int main functions with local assignments,
-conditionals, structured switches and returns. Validated Cabs and typed C trees agree on a
-partial return observation. This standalone check is outside the production
+checks a fragment of signed-int main functions with lexically scoped
+locals, assignments, conditionals, structured switches and returns.
+Validated Cabs and typed C trees agree on a partial return observation. This standalone check is outside the production
 driver. There is also a direct proof of Elab's scanner and kind selection
 for unsuffixed signed-int literals.
 

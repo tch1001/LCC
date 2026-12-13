@@ -63,11 +63,11 @@ def selectArm (v : Int32) (other : List ArmOp) : List ArmOp → List ArmOp
 def runArm (ρ : SourceStore) : List ArmOp → Option Outcome
   | [] | .stop :: _ => some (.normal ρ)
   | .label _ :: ops | .fallback :: ops => runArm ρ ops
-  | .ret e :: _ => .returned <$> evalExpr ρ e
+  | .ret e :: _ => .returned <$> evalExpr (sourceEnv ρ) e
   | .effect e :: ops => do runArm (← evalComputation ρ e) ops
 
 def evalSwitch (ρ : SourceStore) (c : expression) (body : statement) : Option Outcome := do
-  let v ← evalExpr ρ c
+  let v ← evalExpr (sourceEnv ρ) c
   let ops ← armOps body
   runArm ρ (selectArm v (defaultArm ops) ops)
 

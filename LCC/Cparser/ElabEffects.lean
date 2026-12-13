@@ -48,9 +48,9 @@ def lowerComputation (e : expression) : expression :=
 
 def evalCore (ρ : SourceStore) : expression → Option SourceStore
   | .BINARY .ASSIGN (.VARIABLE x) rhs => do
-      return setName ρ x (some (← evalExpr ρ rhs))
+      return setName ρ x (some (← evalExpr (sourceEnv ρ) rhs))
   | e => do
-      let _ ← evalExpr ρ e
+      let _ ← evalExpr (sourceEnv ρ) e
       return ρ
 
 def evalComputation (ρ : SourceStore) (e : expression) : Option SourceStore :=

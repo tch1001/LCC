@@ -3,6 +3,9 @@ import LCC.Driver.FrontendHook
 
 namespace LCC.Cparser.ElabProof.Tests
 
+#print axioms MatchStore.close
+#print axioms MatchStore.declare
+#print axioms MatchOutcome.close
 #print axioms evalBlock_expand
 #print axioms Update.lower
 #print axioms TypedStmt.preserve
@@ -75,7 +78,19 @@ def rejection (text : String) (typed : Bool) : Bool := Id.run do
 #guard rejection "int main(void) { if (0) return 3u; return 2; }" false
 #guard rejection "int main(int x) { return x; }" false
 #guard rejection "int other(void) { return 0; }" false
-#guard rejection "int main(void) { int x = 0; { int x = 1; } return x; }" false
+#guard check "int x = 0; { int x = 1; } return x;" 0
+#guard check "int x = 1; { x++; int x = 8; x *= 4; } return x;" 2
+#guard check "int x = 3; { int y = x; int x = y + 1; return x; }" 4
+#guard check "int x = 5; { int a = x, b = 3; x += a * b; } return x;" 20
+#guard check "int x = 3; { int y = 4; { int y = 6; x += y; } x += y; } return x;" 13
+#guard check "{ int x = 1; } { int x = 2; } int x = 3; return x;" 3
+#guard check "int a = 2; if (a) { int b = a; a *= b; } else { int c = 4; a = c; } return a;" 4
+#guard check "int a = 0; if (a) { int b = 3; a = b; } else { int c = 9; a = c; } return a;" 9
+#guard check "int x; if (0) { int x = 1; } int y = 2; x = y; return x;" 2
+#guard check "int x = 5; { int x = 3; { int x = 4; x++; } x++; } return x;" 5
+#guard rejection "int main(void) { int x = 2; { int x = x; return x; } }" true
+#guard rejection "int main(void) { int x = 3; { int x; return x; } }" true
+#guard rejection "int main(void) { int x = 3; { int y = x; int *p; } return x; }" false
 
 private def tamper : Bool := Id.run do
   let .ok src := Parse.parse_string "test.c" "int main(void) { int x = 5; int y = 4; return x; }"
@@ -93,5 +108,21 @@ private def tamper : Bool := Id.run do
     rejected [sx, sy] tail && !validate src [⟨.Gfundef { f with fd_vararg := true }, l⟩]
 
 #guard tamper
+
+/- Stamp identity must survive block exit, even when the closed binding
+   was never read. Build a stale target using two disjoint scopes. -/
+private def reusedStamp : Bool := Id.run do
+  let .ok src := Parse.parse_string "scope.c"
+    "int main(void) { { int x = 1; } int y = 2; return 5; }" | return false
+  let some ([⟨.Gfundef f, l⟩], _) := checkedElab src initial {} | return false
+  let .mk (.Sseq (.mk (.Sblock [innerBlock, sy, ret]) k) tail) m := f.fd_body | return false
+  let .Sblock [sx] := innerBlock.sdesc | return false
+  let .Sdecl (.mk _ i _ _) := sx.sdesc | return false
+  let .Sdecl (.mk sto j ty init) := sy.sdesc | return false
+  let sy' := C.stmt.mk (.Sdecl (.mk sto { j with stamp := i.stamp } ty init)) k
+  let changed := C.stmt.mk (.Sseq (.mk (.Sblock [innerBlock, sy', ret]) k) tail) m
+  return !validate src [⟨.Gfundef { f with fd_body := changed }, l⟩]
+
+#guard reusedStamp
 
 end LCC.Cparser.ElabProof.Tests

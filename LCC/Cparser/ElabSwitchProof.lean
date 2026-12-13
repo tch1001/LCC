@@ -7,13 +7,13 @@ import LCC.Cparser.ElabSwitch
 
 namespace LCC.Cparser.ElabProof
 
-inductive MatchOutcome (Γ : Scope) : Option Outcome → Option CSemantics.Outcome → Prop where
+inductive MatchOutcome (Γ : Context) : Option Outcome → Option CSemantics.Outcome → Prop where
   | fail : MatchOutcome Γ none none
   | ret (v : Int32) : MatchOutcome Γ (some (.returned v)) (some (.returned v))
   | normal {ρ σ} : MatchStore Γ ρ σ → MatchOutcome Γ (some (.normal ρ)) (some (.normal σ))
 
 theorem IntExpr.discard {Γ s t} (h : IntExpr Γ s t) (ρ : SourceStore) (σ : CSemantics.Store) :
-    evalComputation ρ s = (evalExpr ρ s >>= fun _ => some ρ) ∧
+    evalComputation ρ s = (evalExpr (sourceEnv ρ) s >>= fun _ => some ρ) ∧
     CSemantics.execExp σ t = (CSemantics.evalExp (CSemantics.read σ) t >>= fun _ => some σ) := by
   cases h with
   | @unary op op' _ _ hu _ =>
@@ -22,13 +22,13 @@ theorem IntExpr.discard {Γ s t} (h : IntExpr Γ s t) (ρ : SourceStore) (σ : C
       cases op <;> simp [binaryOp] at hu <;> subst op' <;> constructor <;> rfl
   | _ => constructor <;> rfl
 
-theorem Assignment.preserve {Γ ρ σ s t} (h : Assignment Γ s t) (env : MatchStore Γ ρ σ) :
+theorem Assignment.preserve {Γ : Context} {ρ σ s t} (h : Assignment Γ.ids s t) (env : MatchStore Γ ρ σ) :
     MatchOutcome Γ (Outcome.normal <$> evalCore ρ s)
       (CSemantics.Outcome.normal <$> CSemantics.execCore σ t) := by
   cases h with
   | @mk _ _ _ e' bound he =>
       rw [evalCore, CSemantics.execCore, he.eval_eq env.agree]
-      simp only [CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
+      simp only [CSemantics.write, env.bindings.lookup bound, Option.isSome_some, ↓reduceIte]
       cases CSemantics.evalExp (CSemantics.read σ) e' with
       | none => exact .fail
       | some v => exact .normal (env.write bound v)
@@ -75,7 +75,7 @@ theorem ArmCode.select {Γ s t ss ts} (h : ArmCode Γ s t) (v : Int32) (other : 
   induction h <;> simp_all only [selectArm, CSemantics.selectTarget]
   split <;> assumption
 
-theorem ArmCode.run {Γ s t ρ σ} (h : ArmCode Γ s t) (env : MatchStore Γ ρ σ) :
+theorem ArmCode.run {Γ : Context} {s t ρ σ} (h : ArmCode Γ.ids s t) (env : MatchStore Γ ρ σ) :
     MatchOutcome Γ (runArm ρ s) (CSemantics.runArm σ t) := by
   induction h generalizing ρ σ with
   | nil | stop => exact .normal env
@@ -141,7 +141,7 @@ mutual
         exact ⟨_, _, rfl, rfl, hc.append hc'⟩
 end
 
-theorem TypedArm.preserve {Γ s t e e' ρ σ} (h : TypedArm Γ s t) (he : IntExpr Γ e e')
+theorem TypedArm.preserve {Γ : Context} {s t e e' ρ σ} (h : TypedArm Γ.ids s t) (he : IntExpr Γ.ids e e')
     (env : MatchStore Γ ρ σ) :
     MatchOutcome Γ (evalSwitch ρ e s) (CSemantics.evalSwitch σ e' t) := by
   obtain ⟨_, _, a, b, hc⟩ := h.linearize

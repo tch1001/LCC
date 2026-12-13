@@ -2512,3 +2512,11 @@ Explicit modules and root built. ElabProof regressions and all 21
 ElabSwitchProof checks passed. The five new axiom checks used the standard
 three. Nested control or declarations in arms remain unsupported.
 Next, extend nested block locals. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Nested declarations and shadowing
+
+Proved name-stack and stamped-store agreement through nested local declarations,
+including shadowing and grouped initializers. Explicit builds and root passed,
+as did ElabProof (34 successes, 19 rejections, 7 corruptions) and 21 switch
+checks. Theorems use only standard axioms. Next, prove completeness for the
+declarative validator fragment. [Lane note](docs/progress/PostParity-elab.md).
