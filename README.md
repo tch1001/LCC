@@ -77,7 +77,8 @@ Full C scope correctness remains open. Source-text
 wrapper proofs recover the actual lexer, pre-parser and literal-merging
 runs and the corresponding LR derivation. The two forbidden source infixes
 have an exact check. The automatic LR fuel suffices for every derivable
-word by a kernel-checked linear bound on the size of all parse trees.
+word by a kernel-checked linear bound on the size of all parse trees. A
+separate stack bound excludes automatic LR timeouts on malformed words too.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

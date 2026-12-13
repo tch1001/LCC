@@ -258,6 +258,8 @@ import LCC.Cparser.ParseTokensProof
 import LCC.Cparser.ParseProof
 import LCC.Cparser.ParserSize
 import LCC.Cparser.ParseCompleteness
+import LCC.Cparser.ParserBudget
+import LCC.Cparser.ParserSteps
 import LCC.Cparser.Cleanup
 import LCC.X86.TargetPrinter
 import LCC.Backend.PrintAsm

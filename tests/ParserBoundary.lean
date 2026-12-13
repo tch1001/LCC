@@ -4,6 +4,7 @@ import LCC.Cparser.PreparserProof
 import LCC.Cparser.TypedefProof
 import LCC.Cparser.ParseProof
 import LCC.Cparser.ParseCompleteness
+import LCC.Cparser.ParserSteps
 
 namespace LCC.Cparser
 open Parser Parse
@@ -91,5 +92,13 @@ private def declarationWord : List token :=
 #print axioms Parse.parse_string_exact_iff
 #print axioms Parse.parse_string_rejects
 #print axioms Parse.parse_string_of_explicit_fuel
+
+#print axioms Parser.Budget.progress_bound
+#print axioms Parser.Budget.no_timeout
+#print axioms Parse.parse_string_failure
+
+#guard !(parse_tokens "f.i" [.RETURN here] (parser_log_fuel [.RETURN here])).isOk
+#guard !(parse_tokens "f.i" [.INT here, .EOF (), .INT here]
+  (parser_log_fuel [.INT here, .EOF (), .INT here])).isOk
 
 end LCC.Cparser

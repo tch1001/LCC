@@ -154,3 +154,27 @@ size theorem uses only `propext` and `Quot.sound`. Other new receipts use
 at most those and `Classical.choice`. The sibling integration lane already
 owns instantiation of the source relation with separate lexer proofs.
 Next, investigate a step bound for all LR results, including rejection.
+
+## 2026-12-14 — Bounded LR execution even on malformed input
+
+The grammar bound now also controls the actual shift/reduce machine.
+`ParserBudget` checks the generated goto rows and verifies that a state
+entered by shifting EOF can only close the parse. `ParserSteps` proves
+that all suffixes of every reachable stack satisfy the checked offset cap.
+Each reduction increases the sum of stack offsets by at least one. Each
+shift decreases it by 31 and consumes one input token, charging at most
+one implicit EOF beyond the supplied list.
+
+Consequently, a run still making progress after `2 ^ logFuel` steps
+satisfies `2 ^ logFuel ≤ 32 * (length + 1) + 2` for **arbitrary** tokens.
+`Parser.Budget.no_timeout` proves that the automatic parser cannot exhaust
+its fuel, including on malformed input. `Parse.parse_string_failure` shows
+that, after successful production of the token stream, rejection by the
+real source API has a failing LR state and lookahead. These results give no
+termination or resource guarantee for the other stages or for host execution.
+
+Explicit builds of `ParserSize`, `ParseCompleteness`, `ParserBudget`,
+`ParserSteps` and root `LCC` (1,898 jobs) passed. The expanded
+`tests/ParserBoundary.lean` passes, including raw malformed words with
+implicit and early EOF. All three new receipts show only the standard three
+axioms. Next, relate the diagnostic replay index to that failing lookahead.

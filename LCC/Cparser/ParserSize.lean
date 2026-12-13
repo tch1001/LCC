@@ -13,7 +13,7 @@ open LCC.MenhirLib
     Certificate construction: start at -31, repeatedly raise each lhs
     to at least one plus the sum of the RHS bounds. This computation
     need not be trusted: every constraint is checked below. -/
-private def offset : symbol → Int
+def nodeOffset : symbol → Int
   | .T _ => -31
   | .NT .asm_operand'nt | .NT .asm_statement'nt | .NT .attribute_specifier'nt
   | .NT .compound_statement'nt | .NT .designation'nt | .NT .designator'nt
@@ -63,46 +63,46 @@ private def offset : symbol → Int
   | .NT .struct_declaration_list'nt => 1
   | .NT .gcc_attribute_list'nt => 2
 
-private def rhsOffset (rhs : List symbol) : Int := (rhs.map offset).sum
+def rhsNodeOffset (rhs : List symbol) : Int := (rhs.map nodeOffset).sum
 
 private def sizeRule (p : production) : Bool :=
-  decide (rhsOffset (prod_rhs_rev p) + 1 ≤ offset (.NT (prod_lhs p)))
+  decide (rhsNodeOffset (prod_rhs_rev p) + 1 ≤ nodeOffset (.NT (prod_lhs p)))
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 2000000 in
 private theorem checked : (all_list : List production).all sizeRule = true := by
   decide +kernel
 
-private theorem production_cost (p : production) :
-    rhsOffset (prod_rhs_rev p) + 1 ≤ offset (.NT (prod_lhs p)) :=
+theorem production_node_bound (p : production) :
+    rhsNodeOffset (prod_rhs_rev p) + 1 ≤ nodeOffset (.NT (prod_lhs p)) :=
   of_decide_eq_true (List.all_eq_true.mp checked p (all_list_forall p))
 
 private theorem size_bound {s : grammar.symbol} {w : List grammar.token}
     (tree : ParseTree grammar s w) :
-    (pt_size tree : Int) ≤ 32 * w.length + offset s := by
+    (pt_size tree : Int) ≤ 32 * w.length + nodeOffset s := by
   refine ParseTree.rec
-    (motive_1 := fun head word t => (pt_size t : Int) ≤ 32 * word.length + offset head)
+    (motive_1 := fun head word t => (pt_size t : Int) ≤ 32 * word.length + nodeOffset head)
     (motive_2 := fun heads word ts => (ptl_size ts : Int) ≤
-      32 * word.length + rhsOffset heads)
+      32 * word.length + rhsNodeOffset heads)
     ?_ ?_ ?_ ?_ tree
   · intro tok
     change (1 : Int) ≤ 32 * 1 + -31
     decide
   · intro prod word children ih
-    have hc : rhsOffset (grammar.prod_rhs_rev prod) + 1 ≤
-        offset (.NT (grammar.prod_lhs prod)) := production_cost prod
+    have hc : rhsNodeOffset (grammar.prod_rhs_rev prod) + 1 ≤
+        nodeOffset (.NT (grammar.prod_lhs prod)) := production_node_bound prod
     rw [pt_size]
     change ((ptl_size children + 1 : Nat) : Int) ≤
-      32 * word.length + offset (.NT (grammar.prod_lhs prod))
+      32 * word.length + nodeOffset (.NT (grammar.prod_lhs prod))
     omega
   · change (0 : Int) ≤ 32 * 0 + 0
     decide
   · intro heads xs children head ys child hxs hys
-    have hsum : rhsOffset (head :: heads) = offset head + rhsOffset heads :=
+    have hsum : rhsNodeOffset (head :: heads) = nodeOffset head + rhsNodeOffset heads :=
       List.sum_cons
     rw [ptl_size, List.length_append]
     change ((pt_size child + ptl_size children : Nat) : Int) ≤
-      32 * ((xs.length + ys.length : Nat) : Int) + rhsOffset (head :: heads)
+      32 * ((xs.length + ys.length : Nat) : Int) + rhsNodeOffset (head :: heads)
     rw [hsum]
     omega
 
