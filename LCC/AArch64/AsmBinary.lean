@@ -20,6 +20,13 @@ theorem Agree.set {ms : Mach.regset} {rs rs' : Regset} {r : Mreg} {rd : Ireg} {x
     rw [eff.preserved _ (preg_not_reserved r').2.2.2.2 hp]
     simpa [Mach.Regmap.set, he] using agree r'
 
+theorem effect_keeps {rs t : Regset} {rd : Ireg} {v : Val} {dst : Mreg}
+    (h : preg_of dst = .IR rd) (eff : Effect rs rd v t) :
+    ∀ r, r ≠ dst → t (preg_of r) = rs (preg_of r) := by
+  intro r ne
+  exact eff.preserved _ (preg_not_reserved r).2.2.2.2
+    (fun e => ne (preg_of_injective (e.trans h.symm)))
+
 theorem ireg_of_eq {r : Mreg} {rd : Ireg} (h : ireg_of r = .ok rd) : preg_of r = .IR rd := by
   unfold ireg_of at h
   split at h <;> simp_all
@@ -182,14 +189,16 @@ theorem steps [ExternalCalls] (b : BinaryInt) (abi : Archi.AbiKind) (rel : Reloc
     (tr : transl_op reloc b.op [a1, a2] dst k = .ok c)
     (loc : Located ge rs c) (agree : Agree ms rs) :
     ∃ rs', Step abi rel ge (.State rs m) E0 (.State rs' m) ∧ Located ge rs' k ∧
-      rs' .SP = rs .SP ∧ SameBlock rs rs' ∧ Agree (Mach.Regmap.set dst (b.eval (ms a1) (ms a2)) ms) rs' := by
+      rs' .SP = rs .SP ∧ SameBlock rs rs' ∧ (∀ r, r ≠ dst → rs' (preg_of r) = rs (preg_of r)) ∧
+      Agree (Mach.Regmap.set dst (b.eval (ms a1) (ms a2)) ms) rs' := by
   rw [transl] at tr
   simp only [Res.bind_def, Res.pure_def] at tr
   cases hd : ireg_of dst <;> simp only [hd, Res.bind] at tr <;> try contradiction
   cases h1 : ireg_of a1 <;> simp only [h1] at tr <;> try contradiction
   cases h2 : ireg_of a2 <;> simp only [h2] at tr <;> try contradiction
   cases tr
-  refine ⟨_, loc.step abi (fun f => b.execute rel ge f _ _ _ rs m), loc.next rfl, rfl, same_block_next rfl, ?_⟩
+  refine ⟨_, loc.step abi (fun f => b.execute rel ge f _ _ _ rs m), loc.next rfl, rfl, same_block_next rfl,
+    effect_keeps (ireg_of_eq hd) (write_effect _ _ _), ?_⟩
   apply agree.set (ireg_of_eq hd) (write_effect _ _ _)
   have h := b.eval_lessdef (agree a1) (agree a2)
   rw [ireg_of_eq h1, ireg_of_eq h2] at h

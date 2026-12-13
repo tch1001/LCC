@@ -4516,3 +4516,11 @@ Target.Cshmgen lowers all Clight syntax after local simplification and
 executes the resulting Cminor. The deployed simulation reaches Asm.
 The root build and TargetCshmgen passed. Next specialize SimplLocals.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 — post-parity AArch64 stack parameters
+
+Proved the X15 cache invariant and Mgetparam for all accepted loads.
+Every Mach instruction family now occurs in the simulations, but Mop
+and Mcond still have syntax restrictions. Explicit modules, root and
+tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next expand the operation and branch language.

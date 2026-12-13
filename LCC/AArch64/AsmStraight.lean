@@ -91,7 +91,7 @@ theorem Computes.asm_steps [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
       sp.trans (eff.preserved _ (by decide) (by simp)), result⟩
   | bin b a1 a2 _ ih =>
     obtain ⟨k, hk, hx⟩ := transl_op_inv tr
-    obtain ⟨t, step, next, hsp, _, agree'⟩ := b.steps abi rel m hx loc agree
+    obtain ⟨t, step, next, hsp, _, _, agree'⟩ := b.steps abi rel m hx loc agree
     obtain ⟨u, rest, done, sp, result⟩ := ih agree' hk next
     exact ⟨u, .step step rest rfl, done, sp.trans hsp, result⟩
 

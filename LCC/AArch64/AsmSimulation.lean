@@ -47,6 +47,7 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     (loc : Located ge rs ac) (agree : Agree ms rs) :
     ∃ t, Plus (Step abi rel) ge (.State rs tm) E0 (.State t tm) ∧
       Located ge t k ∧ t .SP = rs .SP ∧ SameBlock rs t ∧
+      (∀ r, r ≠ dst → t (preg_of r) = rs (preg_of r)) ∧
       Agree (Mach.Regmap.set dst x (Mach.undef_regs (destroyed_by_op op) ms)) t := by
   cases ok with
   | reg ok =>
@@ -54,7 +55,7 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     obtain ⟨t, run, next, tsp, same, result, kept⟩ :=
       (ok.plan rel ge rs sp tr).steps abi tm loc
     rw [ok.destroyed]
-    refine ⟨t, run, next, tsp, same, ?_⟩
+    refine ⟨t, run, next, tsp, same, kept, ?_⟩
     intro r
     by_cases e : r = dst
     · subst r
@@ -70,7 +71,7 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     cases tr
     obtain ⟨t, run, next, same, eff⟩ := loadimm32_steps abi rel tm loc
     exact ⟨t, run, next, eff.preserved _ (by decide) (by simp), same,
-      agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
+      effect_keeps (ireg_of_eq hd) eff, agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
   | long n =>
     change some (.Vlong n) = some x at eval
     cases eval
@@ -79,14 +80,14 @@ theorem IntegerOp.simulate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocati
     cases tr
     obtain ⟨t, run, next, same, eff⟩ := loadimm64_steps abi rel tm loc
     exact ⟨t, run, next, eff.preserved _ (by decide) (by simp), same,
-      agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
+      effect_keeps (ireg_of_eq hd) eff, agree.set (ireg_of_eq hd) eff (.lessdef_refl _)⟩
   | bin b a1 a2 =>
     have hx : b.eval (ms a1) (ms a2) = x :=
       Option.some.inj ((b.eval_eq sg (.Vptr _ _) (ms a1) (ms a2) m).symm.trans eval)
     subst x
-    obtain ⟨t, run, next, tsp, same, agree'⟩ := b.steps abi rel tm tr loc agree
+    obtain ⟨t, run, next, tsp, same, kept, agree'⟩ := b.steps abi rel tm tr loc agree
     rw [b.destroyed]
-    exact ⟨t, plus_one _ run, next, tsp, same, agree'⟩
+    exact ⟨t, plus_one _ run, next, tsp, same, kept, agree'⟩
 
 /-- A suspended caller records a specific translated suffix and a proof that
     the saved return address points at it. -/
@@ -129,7 +130,8 @@ inductive IntegerMatch (calls : Bool) (syms : Symbols) (p : Mach.program) (tp : 
       (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f))
       (body : SupportedCode calls f.fn_code) (good : SupportedCode calls c)
       (tr : transl_code syms f c before = .ok ac) (loc : Located (LCC.Genv.globalenv tp) rs ac)
-      (sp : rs .SP = .Vptr b ofs) (pc : InBlock rs fb) (agree : Agree ms rs) (ext : Mem.«extends» m tm) :
+      (sp : rs .SP = .Vptr b ofs) (pc : InBlock rs fb) (agree : Agree ms rs) (ext : Mem.«extends» m tm)
+      (cached : before = true → rs (.IR .X15) = Mach.parent_sp stack) :
       IntegerMatch calls syms p tp (.State stack fb (.Vptr b ofs) c ms m) (.State rs tm)
   | done {stack} {ms : Mach.regset} {rs : Regset} {m tm : Mem}
       (valid : StackMatch calls syms p tp stack)
@@ -176,17 +178,17 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
     | exec_function_internal _ _ _ _ f m₁ m₂ m₃ b ms' fn alloc saveSP saveRA hrs =>
       subst ms'
       obtain ⟨ac, htr, loc⟩ := function_entry trprog fn pc
-      obtain ⟨t, tm', run, loc', tsp, same, agree', ext'⟩ :=
+      obtain ⟨t, tm', run, loc', tsp, parent, same, agree', ext'⟩ :=
         enter_extends abi rel loc sp ra agree ext alloc saveSP saveRA
       exact ⟨_, run, .run valid fn (eligible f fn) (eligible f fn) htr loc' tsp
-        (same fb ⟨_, pc⟩) agree' ext'⟩
+        (same fb ⟨_, pc⟩) agree' ext' (fun _ => parent)⟩
     | exec_function_external _ _ _ _ _ ms' _ _ _ _ fn args call hrs =>
       subst ms'
       rw [← sp] at args
       obtain ⟨t, tm', run, pc', sp', agree', ext'⟩ :=
         external_step abi rel trprog fn pc agree ext args call
       exact ⟨_, plus_one _ run, .done valid (pc'.trans ra) (sp'.trans sp) agree' ext'⟩
-  | @run stack fb f ms rs m tm b ofs c before ac valid fn body good tr loc sp pc agree ext =>
+  | @run stack fb f ms rs m tm b ofs c before ac valid fn body good tr loc sp pc agree ext cached =>
     left
     cases good with
     | nil => cases step
@@ -203,30 +205,44 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         obtain ⟨t, leave, pc, tsp, preserved⟩ := epilogue_steps abi rel loc sp
           (load_defined_extends ext loadSP defSP) (load_defined_extends ext loadRA defRA) free'
         exact ⟨_, leave, .done valid pc tsp (fun r => by rw [preserved]; exact agree r) ext'⟩
-    | op ok tail =>
+    | @op op args dst c ok tail =>
       cases step with
       | exec_Mop _ _ _ _ _ _ _ _ _ v ms' eval hrs =>
         obtain ⟨k, hk, hop⟩ := transl_op_inv tr
-        obtain ⟨t, run, next, tsp, same, agree'⟩ :=
+        obtain ⟨t, run, next, tsp, same, kept, agree'⟩ :=
           ok.simulate abi rel tm (symbols_preserved trprog) sp eval hop loc agree
         subst ms'
-        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
+        refine ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext ?_⟩
+        intro h
+        have h' : before = true ∧ dst ≠ .R15 := by simpa [it1_is_parent] using h
+        exact (kept .R15 (Ne.symm h'.2)).trans (cached h'.1)
     | @get off ty dst c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       cases step with
       | exec_Mgetstack _ _ _ _ _ _ _ _ _ v load =>
         change loadind .XSP off ty dst k = .ok ac at hi
-        obtain ⟨t, run, next, tsp, same, agree'⟩ := loadind_steps abi rel hi loc sp agree ext load
-        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
+        obtain ⟨t, run, next, tsp, same, _, agree'⟩ := loadind_steps abi rel (by decide) hi loc sp agree ext load
+        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext (by simp [it1_is_parent])⟩
     | @put src off ty c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       cases step with
       | exec_Msetstack _ _ _ _ _ _ _ _ _ _ ms' store hrs =>
         subst ms'
         change storeind src .XSP off ty k = .ok ac at hi
-        obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
+        obtain ⟨t, tm', run, next, tsp, same, kept, agree', ext'⟩ :=
           storeind_steps abi rel hi loc sp agree ext store
-        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
+        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext'
+          (fun h => (kept .R15).trans (cached h))⟩
+    | @param off ty dst c tail =>
+      obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
+      cases step with
+      | exec_Mgetparam _ _ f' _ _ _ _ _ _ _ v ms' hfun link load hrs =>
+        have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
+        subst f'
+        subst ms'
+        obtain ⟨t, run, next, tsp, same, newCache, agree'⟩ :=
+          getparam_steps abi rel hi loc sp cached agree ext link load
+        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext newCache⟩
     | @load chunk addr args dst c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       cases step with
@@ -235,7 +251,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         change transl_load syms chunk addr args dst k = .ok ac at hi
         obtain ⟨t, run, next, tsp, same, agree'⟩ :=
           transl_load_steps abi rel (symbols_preserved trprog) hi loc sp agree ext eval load
-        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext⟩
+        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext (by simp [it1_is_parent])⟩
     | @store chunk addr args src c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       cases step with
@@ -244,7 +260,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         change transl_store syms chunk addr args src k = .ok ac at hi
         obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
           transl_store_steps abi rel (symbols_preserved trprog) hi loc sp agree ext eval store
-        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
+        exact ⟨_, run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext' (by simp [it1_is_parent])⟩
     | @label lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change Res.ok (.Plabel lbl :: k) = .ok ac at hi
@@ -253,7 +269,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
       have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs tm) E0 (.State (nextinstr rs) tm) :=
         loc.step abi (fun _ => rfl)
       exact ⟨_, plus_one _ hs, .run valid fn body tail hk (loc.next rfl) sp
-        (same_block_next (rs := rs) rfl fb pc) agree.next ext⟩
+        (same_block_next (rs := rs) rfl fb pc) agree.next ext (by simp [it1_is_parent])⟩
     | @jump lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change Res.ok (.Pb lbl :: k) = .ok ac at hi
@@ -262,9 +278,9 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
       | exec_Mgoto _ _ f' _ _ _ _ _ _ hfun hfind =>
         have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
         subst f'
-        obtain ⟨t, jump, tsp, tpc, agree', target, p', suffix, ht, next⟩ :=
+        obtain ⟨t, jump, tsp, tpc, agree', target, suffix, ht, next⟩ :=
           branch_step abi rel (m := tm) trprog fn body hfind loc pc rfl rfl agree (fun _ => rfl)
-        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext⟩
+        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext (by simp)⟩
     | @cond z a lbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change transl_cond_branch z.cond [a] lbl k = .ok ac at hi
@@ -276,16 +292,16 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
         subst f'
         subst ms'
-        obtain ⟨t, jump, tsp, tpc, agree', target, p', suffix, ht, next⟩ :=
+        obtain ⟨t, jump, tsp, tpc, agree', target, suffix, ht, next⟩ :=
           branch_step abi rel (m := tm) trprog fn body hfind loc pc rfl rfl agree
             (fun tf => z.execute (z.extends_eval ext eval) le lbl rel _ tf)
-        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext⟩
+        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext (by simp)⟩
       | exec_Mcond_false _ _ _ _ _ _ _ _ _ ms' eval hrs =>
         subst ms'
         have hs : Step abi rel (LCC.Genv.globalenv tp) (.State rs tm) E0 (.State (nextinstr rs) tm) :=
           loc.step abi (fun tf => z.execute (z.extends_eval ext eval) le lbl rel _ tf)
         exact ⟨_, plus_one _ hs, .run valid fn body tail hk (loc.next rfl) sp
-          (same_block_next (rs := rs) rfl fb pc) agree.next ext⟩
+          (same_block_next (rs := rs) rfl fb pc) agree.next ext (by simp [it1_is_parent])⟩
     | @table a tbl c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       obtain ⟨r, hr, rfl⟩ := transl_table_inv hi
@@ -294,10 +310,10 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         have he : f' = f := LCC.Fundef.Internal.inj (Option.some.inj (hfun.symm.trans fn))
         subst f'
         subst ms'
-        obtain ⟨t, jump, tsp, tpc, agree', target, p', suffix, ht, next⟩ :=
+        obtain ⟨t, jump, tsp, tpc, agree', target, suffix, ht, next⟩ :=
           branch_step abi rel (temp := Asm.set rs (.IR .X16) .Vundef) (m := tm) trprog fn body hfind loc pc rfl rfl
             (agree.scratch.undef destroyed_by_jumptable) (table_instr hr arg nth agree rel _ tm)
-        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext⟩
+        exact ⟨_, plus_one _ jump, .run valid fn body target ht next (tsp.trans sp) tpc agree' ext (by simp)⟩
     | @builtin ef args res c tail =>
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       change Res.ok (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) :: k) =
@@ -309,7 +325,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
         rw [← sp] at args
         obtain ⟨t, tm', run, next, tsp, same, agree', ext'⟩ :=
           builtin_step abi rel trprog loc agree ext args call
-        exact ⟨_, plus_one _ run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext'⟩
+        exact ⟨_, plus_one _ run, .run valid fn body tail hk next (tsp.trans sp) (same fb pc) agree' ext' (by simp [it1_is_parent])⟩
     | tailcall enabled _ =>
       obtain ⟨k, _, hi⟩ := transl_cons_inv tr
       obtain ⟨i, rfl, _, instr⟩ := transl_tailcall_inv hi
@@ -355,7 +371,7 @@ theorem IntegerMatch.step [ExternalCalls] {abi : Archi.AbiKind} (rel : Relocatio
     cases step
     cases valid with
     | push stack fn body good tr resume =>
-      exact ⟨Nat.zero_lt_succ 0, rfl, .run stack fn body good tr (resume _ pc) sp ⟨_, pc⟩ agree ext⟩
+      exact ⟨Nat.zero_lt_succ 0, rfl, .run stack fn body good tr (resume _ pc) sp ⟨_, pc⟩ agree ext (by simp)⟩
 
 theorem supported_forward [ExternalCalls] (abi : Archi.AbiKind)
     (ret : Mach.Function → Mach.code → Ptrofs → Prop) (rel : Relocation)

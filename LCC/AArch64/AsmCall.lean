@@ -163,15 +163,15 @@ theorem enter_extends [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation)
     (saveSP : Mach.store_stack m₁ (.Vptr b POfs.zero) Tptr link (Mach.parent_sp stack) = some m₂)
     (saveRA : Mach.store_stack m₂ (.Vptr b POfs.zero) Tptr ra (Mach.parent_ra stack) = some m₃) :
     ∃ t tm', Plus (Step abi rel) ge (.State rs tm) E0 (.State t tm') ∧ Located ge t k ∧
-      t .SP = .Vptr b POfs.zero ∧ SameBlock rs t ∧
+      t .SP = .Vptr b POfs.zero ∧ t (.IR .X15) = Mach.parent_sp stack ∧ SameBlock rs t ∧
       Agree (Mach.undef_regs destroyed_at_function_entry ms) t ∧ Mem.«extends» m₃ tm' := by
   rw [← sp] at saveSP
   rw [← lr] at saveRA
   obtain ⟨t₁, ha, ext₁⟩ := Mem.alloc_extends ext alloc (Int.le_refl _) (Int.le_refl _)
   obtain ⟨t₂, hs, ext₂⟩ := Mem.storev_extends ext₁ saveSP (.lessdef_refl _) (.lessdef_refl _)
   obtain ⟨t₃, hr, ext₃⟩ := Mem.storev_extends ext₂ saveRA (.lessdef_refl _) (.lessdef_refl _)
-  obtain ⟨t, steps, next, tsp, _, same, kept⟩ := prologue_steps abi rel loc ha hs hr
-  refine ⟨t, t₃, steps, next, tsp, same, ?_, ext₃⟩
+  obtain ⟨t, steps, next, tsp, parent, same, kept⟩ := prologue_steps abi rel loc ha hs hr
+  refine ⟨t, t₃, steps, next, tsp, parent.trans sp, same, ?_, ext₃⟩
   intro r
   by_cases he : r = .R15
   · simp only [destroyed_at_function_entry, Mach.undef_regs, Mach.Regmap.set, he, if_true]

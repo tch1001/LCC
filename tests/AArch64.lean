@@ -549,3 +549,41 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 #print axioms builtin_step
 
 end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+-- The ninth integer is passed on the stack at offset 0. The callee
+-- preserves the entry cache across a write to its own stack, overwrites
+-- X15 with the first load, then reloads the saved link from a large offset.
+private def paramProgram (x : Int32) : Mach.program :=
+  let sig : Signature := ⟨List.replicate 9 .Xint, .Xint, cc_default⟩
+  let caller : Mach.Function := ⟨signature_main,
+    [.Mop (.Ointconst x) [] .R1, .Msetstack .R1 0 .Tint, .Mcall sig (.inr (.xO .xH)),
+     .Mreturn], 32, 16, 24⟩
+  let callee : Mach.Function := ⟨sig,
+    [.Mop (.Ointconst 7) [] .R2, .Msetstack .R2 16 .Tint, .Mgetparam 0 .Tint .R15,
+     .Mop .Omove [.R15] .R1, .Mgetparam 0 .Tint .R0, .Mop .Oadd [.R1,.R0] .R0,
+     .Mreturn], 32784, 32768, 8⟩
+  ⟨[(.xH, .Gfun (.Internal caller)), (.xO .xH, .Gfun (.Internal callee))], [.xH], .xH⟩
+
+#guard runProgram (paramProgram 21) == some 42
+#guard runProgram (paramProgram 0xffffffff) == some 0xfffffffe
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (x : Int32)
+    {tp : Asm.Program} (h : transf_program symbols (paramProgram x) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (paramProgram x))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [paramProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact .op (.int x) (.put (.call rfl .ret))
+  · exact .op (.int 7) (.put (.param (.op (.reg (.move .R15))
+      (.param (.op (.bin .Oadd .R1 .R0) .ret)))))
+
+#print axioms parent_steps
+#print axioms getparam_steps
+
+end LCC.AArch64
