@@ -32,12 +32,18 @@ inductive ClosedInt : C.exp → Prop where
   | cond {a b c} : ClosedInt a → ClosedInt b → ClosedInt c →
       ClosedInt (node (.EConditional a b c))
 
+/-- Excludes the statement evaluator's separate assignment path. -/
+def assignment : expr → Bool
+  | .Eassign .. => true
+  | _ => false
+
 /-- The real translator is state/diagnostic neutral on these expressions.
     State neutrality is expressed by equality of the complete C2CM actions. -/
 structure Correct (a : C.exp) (x : expr) : Prop where
   worker : ∀ (env : Env.t) (n : Nat), exprNodes a ≤ n →
     exprWorker n env a = pure x
   rval : Ctyping.check_rval x = .ok ()
+  noAssign : assignment x = false
   ty : typeof x = type_int32s
   eval : ∀ (ρ : Nat → Option Int32) (ge : Csem.genv) (e : Csem.env) (m : Mem),
     evalPure ge e m x = (CSemantics.evalExp ρ a).map Val.Vint
@@ -127,14 +133,13 @@ theorem binary_int {op op'} (hop : C2C.convertBinaryOp op = some op')
       Option.map Val.Vint (if I32.ltu w I32.iwordsize then some (I32.shr v w) else none)
     split <;> rfl
 
-
 private theorem binary_missing {op op'} (hop : C2C.convertBinaryOp op = some op')
     (x : Int32) : CSemantics.binary op x (fun _ => none) = none := by
   cases op <;> first | rfl | contradiction
 
 private theorem literal_correct (i : Int) (text : String) :
     Correct (node (.EConst (.CInt i .IInt text))) (.Eval (.Vint (I32.repr i)) type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change 2 ≤ n at hn
     cases n with
@@ -145,7 +150,7 @@ private theorem literal_correct (i : Int) (text : String) :
     rfl
 
 theorem Correct.plus (h : Correct a x) : Correct (node (.EUnop .Oplus a)) x := by
-  refine ⟨?_, h.rval, h.ty, ?_⟩
+  refine ⟨?_, h.rval, h.noAssign, h.ty, ?_⟩
   · intro env n hn
     change exprNodes a + 1 + 1 ≤ n at hn
     cases n with
@@ -157,7 +162,7 @@ theorem Correct.plus (h : Correct a x) : Correct (node (.EUnop .Oplus a)) x := b
 
 theorem Correct.cast (h : Correct a x) :
     Correct (node (.ECast intTy a)) (.Ecast x type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + 1 + 1 ≤ n at hn
     cases n with
@@ -178,7 +183,7 @@ theorem Correct.cast (h : Correct a x) :
 
 theorem Correct.unary {op op'} (hop : Unary op op') (h : Correct a x) :
     Correct (node (.EUnop op a)) (.Eunop op' x type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + 1 + 1 ≤ n at hn
     cases n with
@@ -197,7 +202,7 @@ theorem Correct.unary {op op'} (hop : Unary op op') (h : Correct a x) :
 theorem Correct.binary {op op'} (hop : C2C.convertBinaryOp op = some op')
     (ha : Correct a x) (hb : Correct b y) :
     Correct (node (.EBinop op a b intTy)) (.Ebinop op' x y type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + exprNodes b + 1 + 1 ≤ n at hn
     cases n with
@@ -219,7 +224,6 @@ theorem Correct.binary {op op'} (hop : C2C.convertBinaryOp op = some op')
         rfl
       | some w => exact binary_int hop v w ge m
 
-
 private theorem bool_int (v : Int32) (m : Mem) :
     bool_val (.Vint v) type_int32s m = some (!(v == I32.zero)) := rfl
 
@@ -231,10 +235,9 @@ private theorem cast_bool (v : Int32) (m : Mem) :
   change _ = some (Val.Vint (if !(v == I32.zero) then I32.one else I32.zero))
   cases v == I32.zero <;> rfl
 
-
 theorem Correct.comma (ha : Correct a x) (hb : Correct b y) :
     Correct (node (.EBinop .Ocomma a b intTy)) (.Ecomma x y type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + exprNodes b + 1 + 1 ≤ n at hn
     cases n with
@@ -256,7 +259,7 @@ theorem Correct.comma (ha : Correct a x) (hb : Correct b y) :
 
 theorem Correct.logand (ha : Correct a x) (hb : Correct b y) :
     Correct (node (.EBinop .Ologand a b intTy)) (.Eseqand x y type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + exprNodes b + 1 + 1 ≤ n at hn
     cases n with
@@ -273,7 +276,6 @@ theorem Correct.logand (ha : Correct a x) (hb : Correct b y) :
       rfl
   · intro ρ ge e m
     rw [CSemantics.evalExp, evalPure, ha.eval ρ, hb.eval ρ, ha.ty, hb.ty]
-
     cases CSemantics.evalExp ρ a with
     | none => rfl
     | some v =>
@@ -282,7 +284,7 @@ theorem Correct.logand (ha : Correct a x) (hb : Correct b y) :
 
 theorem Correct.logor (ha : Correct a x) (hb : Correct b y) :
     Correct (node (.EBinop .Ologor a b intTy)) (.Eseqor x y type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + exprNodes b + 1 + 1 ≤ n at hn
     cases n with
@@ -299,7 +301,6 @@ theorem Correct.logor (ha : Correct a x) (hb : Correct b y) :
       rfl
   · intro ρ ge e m
     rw [CSemantics.evalExp, evalPure, ha.eval ρ, hb.eval ρ, ha.ty, hb.ty]
-
     cases CSemantics.evalExp ρ a with
     | none => rfl
     | some v =>
@@ -309,7 +310,7 @@ theorem Correct.logor (ha : Correct a x) (hb : Correct b y) :
 theorem Correct.cond {c : C.exp} {z : expr}
     (ha : Correct a x) (hb : Correct b y) (hc : Correct c z) :
     Correct (node (.EConditional a b c)) (.Econdition x y z type_int32s) := by
-  refine ⟨?_, rfl, rfl, ?_⟩
+  refine ⟨?_, rfl, rfl, rfl, ?_⟩
   · intro env n hn
     change exprNodes a + exprNodes b + exprNodes c + 1 + 1 ≤ n at hn
     cases n with

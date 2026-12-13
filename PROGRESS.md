@@ -2485,3 +2485,10 @@ Proved conversion and semantic agreement for arbitrary closed signed-int
 expression trees with no validator premise. The production converter is
 unchanged. C2C, C2CDirect and LCC built, tests passed, all probes show
 standard axioms. Next lift to statements. See PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, direct statement and function proof
+
+Proved real convertStmt and convertFundef for closed main bodies. Proved
+Csem behavior when the result is the last definition installed as main
+after functions only. Direct tests and root builds passed. Next cover the
+global conversion wrapper. See docs/progress/PostParity-c2c.md.
