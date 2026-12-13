@@ -2513,3 +2513,10 @@ Validated postfix updates by proving their residual write and comma
 reductions. Explicit modules and LCC built, 32 frontend guards and 26
 axiom probes passed. Next address preloaded declarations in the direct
 theorem. See docs/progress/PostParity-c2c.md.
+
+## 2026-12-14 — Post-parity C2C, builtin prototypes
+
+Proved state and diagnostic behavior of conversion on external prototypes
+and checked the actual driver's preload meets the syntax restriction in
+the kernel. Explicit and root builds and six tests passed. Next prove
+cleanup preserves the supported shape. See docs/progress/PostParity-c2c.md.

@@ -199,3 +199,17 @@ ordinary nonvolatile locals, with nested writes still excluded. All
 eleven explicit C2C modules and LCC built (1900 jobs), all five tests
 passed with 32 frontend guards and 26 probes reporting only the standard
 axioms. Next examine preloaded builtin declarations in the direct proof.
+
+## 2026-12-14 — Direct conversion of the builtin prototypes
+
+`C2CPrototype` characterizes preloaded typedefs and external function
+prototypes over void, integer, float, double and pointer types. Induction
+on the converter's existing type and parameter workers proves these
+function signatures translate successfully with no diagnostic or state
+effect. Each external declaration interns its name and emits a function.
+A kernel reduction in tests/C2CPrototype.lean proves all declarations
+from the driver's `initialEnvironment` meet the syntactic condition.
+All twelve explicit modules and LCC built (1901 jobs), six tests passed
+with 29 standard axiom probes. Next thread these proofs through global
+cleanup and declaration accumulation with the debug events replayed.
+The direct program theorem still requires an empty preload at this point.

@@ -846,6 +846,17 @@ def convertTyp (env : Env.t) (t : C.typ) (bitwidth : Option Int := none) :
     C2CM Ctypes.type :=
   convertTypFuel (typTraversalFuel env t) env t bitwidth
 
+/-- Expose the existing type conversion workers for proofs by induction on
+    prototype syntax. These abbreviations do not change the executable. -/
+abbrev Proof.typeWorker := convertTypFuel
+abbrev Proof.paramWorker := convertParamsFuel
+abbrev Proof.typeNodes := typNodes
+abbrev Proof.paramNodes := paramTypeNodes
+
+theorem Proof.convertTyp_eq (env : Env.t) (t : C.typ) :
+    ∃ n, typeNodes t ≤ n ∧ convertTyp env t = typeWorker n env t none :=
+  ⟨typTraversalFuel env t, by unfold typTraversalFuel typeNodes; omega, rfl⟩
+
 /-- `C2C.convertParams`. -/
 def convertParams (env : Env.t) (params : List (C.ident × C.typ)) :
     C2CM (List Ctypes.type) :=
