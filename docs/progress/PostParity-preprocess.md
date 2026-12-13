@@ -162,3 +162,20 @@ Explicit builds of `LCC.Cparser.Preprocess.ValidateComplete` and
 `lake build LCC` (1909 jobs) passed. All four new audited theorems have
 only the three standard axioms. Next expose the checked interface for
 local source files, with explicit headers and an optional supplied candidate.
+
+## 2026-12-14 • Local command
+
+`lake env lean --run tools/check-preprocess.lean --help` describes the
+opt-in command. It uses only explicitly supplied files. It supports
+`--quote NAME PATH`, `--angle NAME PATH`, unsigned decimal `-D` values,
+`-U`, a fuel override and an optional `--candidate FILE.i`. Success emits
+the canonical text, never the candidate. Rejection exits with status 2
+and leaves stdout empty. Argument parsing, files and IO are unverified.
+The standard compiler driver is unchanged.
+
+`lake env lean tools/check-preprocess.lean`, `bash tests/preprocess-checked.sh`
+and `lake build LCC` (1909 jobs) passed. The script checks both output modes
+against a fixture, explicit angle names, macro options and rejection of
+wrong output, invalid definitions, exhausted budgets and missing headers.
+No open build failure. Next review the lexical and conditional boundaries
+against more real C examples and record any new exclusions.

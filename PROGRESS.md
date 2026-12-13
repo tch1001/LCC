@@ -2502,3 +2502,9 @@ The restricted candidate checker and frontend adapters have proved
 sufficient-budget completeness. GCC tests, proof audit and root build pass.
 [Lane notes](docs/progress/PostParity-preprocess.md) describe scope. Next
 expose a local command for checked source and candidate processing.
+
+## 2026-12-14 • Post-parity preprocessing, local command
+
+The standalone checked command and its direct, GCC and rejection fixtures
+pass, as does the root build. [Lane notes](docs/progress/PostParity-preprocess.md)
+document explicit input handling. Next exercise more real C examples.

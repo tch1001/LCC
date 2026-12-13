@@ -154,6 +154,21 @@ tools/validate-release.sh                              # every acceptance gate, 
 `docs/STATE.md` §5–§7 describe the option families, all 29 test scripts and
 the verification protocol.
 
+### Opt-in checked preprocessing
+
+After `lake build LCC`, run the freestanding ASCII C11 subset on a local
+source file. Supply included files explicitly. Add `--candidate FILE.i` to
+check external token spellings before emitting canonical output.
+
+```sh
+lake env lean --run tools/check-preprocess.lean -D__COMPCERT__ \
+  --quote constants.h tests/preprocess/constants.h tests/preprocess/check.c
+bash tests/preprocess-checked.sh
+```
+
+The [proof notes](docs/progress/PostParity-preprocess.md) detail supported
+directives and rejected cases. The standard `lcc` driver still uses GCC.
+
 ## Resolved design questions (history in `docs/` and `PROGRESS.md`)
 
 - **Floating point**: computable kernel first, then Flocq's real theory over
