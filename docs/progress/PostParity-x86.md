@@ -401,3 +401,37 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, expose the checked closed main path to the
 preprocessed-source CLI and test it on a real freestanding program.
+
+## 2026-12-14 — Checked source CLI and semantic composition
+
+```sh
+lake env lean --run tools/X86Scalar.lean --checked-main x86_32-linux program.i > program.s
+```
+
+`--checked-main` accepts IA32 Linux or BSD and x86-64 Cygwin. The ordinary
+adapter is unchanged for units without main. `frontend_spec` extracts the
+exact successful parser, preflight and frontend computations.
+`compileCheckedMain_spec` identifies the same translation and output as
+ordinary compilation. `source_ia32` and `source_win64` combine this with
+the closed entry theorem. From a successful CLI-level pure source
+invocation, the generated Asm entry returns to the saved PC and the
+result is a terminating behavior of the shared frontend's safe Csyntax.
+
+The assumptions include external calls, strategy decisions, source
+safety and a machine frame with a saved PC. Successful parsing and the
+Cabs preflight are replay statements. There is no new theorem about
+arbitrary C text, layout or deployed binary execution.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86.ScalarSource LCC.X86.CheckedSource LCC` (1,911 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-checked-main.sh` (17 guards,
+  eleven standard axiom reports, exact checked versus ordinary output
+  for all three supported platforms, FreeBSD/COFF cross-assembly,
+  missing-main CLI rejection, Linux IA32 and Win64 harnesses and GCC all
+  returned 42).
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (all six targets,
+  20 functions × 2,048 vectors per Linux ABI harness).
+
+No new failure. Next, quantify temporary stack requirements for the
+straight-line scalar subset.

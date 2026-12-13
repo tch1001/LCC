@@ -42,11 +42,15 @@ Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
 for the experimental preprocessed-source adapter. It accepts public scalar
 functions with a single arithmetic return expression, including selected
 integer casts and comparisons, split 64-bit arithmetic and bitwise operations,
-and SSE2 precision changes. The
-[receipt](docs/progress/PostParity-x86.md) describes the supported subset,
-the six x86 configurations and proof boundaries. For checked closed
-`main` functions, IA32 and Win64 model results agree with a terminating
-behavior of the shared Csyntax semantics under source safety.
+and SSE2 precision changes. The [receipt](docs/progress/PostParity-x86.md)
+describes the supported subset and the six x86 configurations.
+
+For IA32 or Win64, put `--checked-main` before the target name to require
+an internal `int main(void)`, successful initialization and a supported
+unit. For these programs the emitted Asm instruction lists in the scalar
+models agree with a terminating behavior of the shared Csyntax semantics
+under source safety. The current proofs start at the frontend's Csyntax
+result and end before assembly text or bytes are executed.
 
 ## Status (2026-12-05)
 

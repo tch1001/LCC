@@ -174,16 +174,20 @@ def emitScalarProgram (t : Target) (atoms : Atoms.Table) (cm : Cminor.program) :
 
 /-- Pure source entry point for preprocessed C. The LP64 front end is used
     only after a Cabs-level check excluding layout-sensitive syntax. -/
-def compile (t : Target) (filename text : String) : Except String String := do
-  match t with
-  | .x86_32 _ | .x86_64 _ => pure ()
-  | _ => throw "not an x86 target"
+def frontend (filename text : String) : Except String Driver.FrontendHook.Translation := do
   let checked ← Parse.check_preprocessed filename text
   let defs ← Parse.parse_string filename checked
   unless !defs.isEmpty && defs.all scalarDefinition do
     throw "expected public scalar functions each containing a single return expression"
   let tr := Driver.FrontendHook.run {} filename checked
   let .ok (u, _) := tr | throw (String.join (Driver.FrontendHook.diagnosticLines tr))
+  return u
+
+def compile (t : Target) (filename text : String) : Except String String := do
+  match t with
+  | .x86_32 _ | .x86_64 _ => pure ()
+  | _ => throw "not an x86 target"
+  let u ← frontend filename text
   let (p, atoms, decl) := u.toCallbackOutput
   match t with
   | .x86_32 _ | .x86_64 .cygwin =>

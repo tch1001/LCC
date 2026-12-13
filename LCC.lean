@@ -291,6 +291,7 @@ import LCC.X86.Win64Entry
 import LCC.X86.Win64Decode
 import LCC.X86.ScalarSource
 import LCC.X86.ScalarMain
+import LCC.X86.CheckedSource
 import LCC.Driver.CompilerProfile
 import LCC.Driver.InterpRuntime
 import LCC.Debug.Runtime
