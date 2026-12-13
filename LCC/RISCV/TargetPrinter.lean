@@ -5,6 +5,7 @@
   li pseudo-instruction rather than placing constants in a data section.
 -/
 import LCC.RISCV.Leaf
+import LCC.RISCV.Expand
 
 namespace LCC.RISCV
 
@@ -28,9 +29,11 @@ def Alu.widthSensitive : Alu → Bool
 
 def Reg.asmName (r : Reg) := r.mreg.asmName
 
+def Rhs.supported (t : Model) (rhs : Rhs) :=
+  t.supports rhs.width && (match rhs with | .mulhu32 _ => !t.ptr64 | _ => true)
+
 def emitInstruction (t : Model) (i : Instruction) : Option String := do
-  guard (t.supports i.rhs.width)
-  guard ((match i.rhs with | .mulhu32 _ => !t.ptr64 | _ => true) = true)
+  guard (i.rhs.supported t)
   let dst := i.dst.asmName
   let suffix := if t.ptr64 && i.rhs.width == .w then "w" else ""
   let op3 := fun (op x y : String) => s!"\t{op}\t{dst}, {x}, {y}\n"
@@ -46,11 +49,7 @@ def emitInstruction (t : Model) (i : Instruction) : Option String := do
     op3 (op.mnemonic ++ if op.widthSensitive then suffix else "") dst r.asmName
   | .test _ op r swap =>
     let (x, y) := if swap then (r.asmName, dst) else (dst, r.asmName)
-    match op with
-    | .seq => op3 "xor" x y ++ op3 "sltiu" dst "1"
-    | .sne => op3 "xor" x y ++ op3 "sltu" "x0" dst
-    | .slt => op3 "slt" x y
-    | .sltu => op3 "sltu" x y
+    (Physical.expand op).emit dst x y
   | .xori _ imm => op3 "xori" dst (toString imm.toInt)
   | .neg _ => op3 ("sub" ++ suffix) "x0" dst
   | .slliw n => op3 ("slli" ++ suffix) dst (toString n.val)
@@ -79,7 +78,7 @@ theorem rv32_no_long {i : Instruction} {s : String}
     (h : emitInstruction .rv32 i = some s) : i.rhs.width = .w := by
   cases hw : i.rhs.width with
   | w => rfl
-  | l => simp [emitInstruction, hw, Model.supports, Model.ptr64, Model.target, Target.ptr64,
+  | l => simp [emitInstruction, Rhs.supported, hw, Model.supports, Model.ptr64, Model.target, Target.ptr64,
                guard, failure] at h
 
 end LCC.RISCV

@@ -136,4 +136,37 @@ private def fpFunction (args : List Xtype) : Cminor.Function :=
 #print axioms FP.compileFunction_call
 #print axioms FP.emitFunction_call
 
+#guard emitInstruction .rv64 ⟨.arg 0, .test .w .seq (.arg 1) false⟩ ==
+  some "\txor\tx10, x10, x11\n\tsltiu\tx10, x10, 1\n"
+#guard emitInstruction .rv32 ⟨.arg 0, .test .w .sne (.arg 1) true⟩ ==
+  some "\txor\tx10, x11, x10\n\tsltu\tx10, x0, x10\n"
+#print axioms Physical.expand_correct
+
+#guard Physical.arithmetic (7#32) (0#32) .div == 0xffffffff
+#guard Physical.arithmetic (7#64) (0#64) .rem == 7
+#guard Physical.arithmetic (3#32) (34#32) .sll == 12
+#guard Physical.alu .rv64 .w .add 0x7fffffff 1 == 0xffffffff80000000
+#guard Physical.alu .rv64 .l .add 0x7fffffff 1 == 0x80000000
+#guard (compileEntry .rv64 testProgram).map
+    (fun c => Physical.run .rv64 c (fun _ => 0x1234) (.arg 0)) == some 42
+#guard (SplitLong.compileFunction (splitFunction [])).map
+    (fun c => Physical.readPair (Physical.run .rv32 c (fun _ => -1)) 0) == some 42
+#print axioms Physical.alu_correct
+#print axioms Physical.run_correct
+#print axioms Physical.emitLeaf_call
+#print axioms Physical.compileEntry_terminates
+#print axioms Physical.split_call
+
+#print axioms TargetCall.internal
+#print axioms FP.selectExpr_target
+#print axioms FP.compileFunction_target
+#guard (FP.compileFunction .rv32 .single (fpFunction [.Xsingle])).map
+    (fun c => Float32'.to_bits (FP.run .rv32 .single
+      (fun _ => Float32'.of_bits 0xff8000ab) c (fun _ => Float32'.zero) 0)) ==
+      some 0x7fc00000
+#guard (FP.compileFunction .rv64 .single (fpFunction [.Xsingle])).map
+    (fun c => Float32'.to_bits (FP.run .rv64 .single
+      (fun _ => Float32'.of_bits 0xff8000ab) c (fun _ => Float32'.zero) 0)) ==
+      some 0x7fc00000
+
 end LCC.RISCV

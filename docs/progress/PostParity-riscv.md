@@ -304,3 +304,73 @@ All 28,960 calls matched, with all four rejection tests passing.
 No failing command. Next address the gap between logical pre-expansion
 register contents and the emitted integer comparisons. The general
 C, RTL/Mach, memory and production-driver limitations remain.
+
+## 2026-12-14 · Integer comparison expansion
+
+Physical.expand creates actual comparison sequences used by the printer.
+Physical.expand_correct verifies XOR and SLTIU or SLTU for equality and
+inequality and both SLT variants against the logical pre-expansion test.
+The operands must represent their logical values in XLEN bits. The proof
+includes unsigned order on sign-extended RV64 words. Logical undefined
+values have arbitrary hardware representatives. This is a register-level
+semantics, before printing and instruction encoding.
+
+Explicit Expand, TargetPrinter, LCC.RISCV and LCC builds passed (1,920
+jobs), as did tests/RISCV.lean and all 28,960 emulated calls and four
+rejections. The new proof uses propext, Classical.choice and Quot.sound.
+No failure remains for this checkpoint. Next prove physical register
+agreement on arithmetic, shifts, immediates and full integer blocks.
+
+## 2026-12-14 · Integer calls and entry results in machine registers
+
+Physical.run executes the complete integer subset on XLEN-bit banks,
+including the comparison expansion, RV64 word sign extension, high
+multiplication, masked variable shifts and RISC-V division by zero.
+Physical.alu_correct and Physical.run_correct relate the machine results
+to logical registers where defined. The latter requires successful text
+emission to enforce encoder restrictions. Physical.emitLeaf_call proves
+representation of the Cminor result assuming corresponding input bits.
+Physical.split_call reads the RV32 argument pairs directly and proves
+that recomposing final a1 and a0 gives the exact terminating call result.
+Physical.compileEntry_terminates yields the sign-extended integer result
+of a terminating main from arbitrary initial machine bits.
+
+The semantics still stops before interpreting the characters and
+directives in the printed GNU assembly or any object bytes. The li
+pseudo-instruction directly denotes its constant. The model has no PC
+or return jump, stack, memory or other instructions beyond the supported
+register subset. It does not verify the C parser or the Cabs adapter.
+
+Explicit TargetPrinter, MachineAlu, Machine, MachineCall, LCC.RISCV and
+LCC builds passed (1,923 jobs). The tests/RISCV.lean checks for the new
+instructions and calls passed. The five additional printed dependencies
+contain only propext, Classical.choice and Quot.sound. All 28,960
+differential calls and four rejections passed again. No current failing
+command. Next check expression selection against the target-indexed
+Cminor evaluator, including exact RISC-V NaN results.
+
+## 2026-12-14 · Exact hard-float results in target Cminor
+
+The RISC-V worktree now includes the shared target branch through
+a542cf4. TargetCall.internal constructs Cminor silent steps from a
+leaf call to the corresponding return, including frame allocation,
+empty skips and freeing the empty frame. TargetCall.homogeneous also
+proves the argument checks from ABI locations and the supported
+homogeneous signatures.
+
+FP.compileFunction_target constructs that small-step execution from
+successful compilation and matching FP arguments without requiring an
+existing derivation of source termination. The result exactly equals
+the compiled scratch-register value, including NaN signs and payloads.
+This uses Target.Cminor.step on the selected RISC-V target. The previous
+NaN qualification remains necessary for comparison with the built,
+x86-oriented LCC.Cminor.EvalFuncall. Intrinsics and FP instructions
+after printing remain outside the exact call theorem.
+
+All eleven shared modules through Target.CminorProgram were explicitly
+built, then TargetCall, TargetFP, LCC.RISCV and LCC passed (1,936 jobs).
+tests/RISCV.lean passed for both signaling NaN inputs. The printed proof
+dependencies are subsets of propext, Classical.choice and Quot.sound.
+This checkpoint changes no emitted instructions. No command is failing.
+Next prove target independence on the selected integer fragment and
+connect target small-step calls with the integer register proofs.
