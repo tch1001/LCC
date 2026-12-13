@@ -2627,3 +2627,11 @@ Target.Conversions and SimplExprOps select cast semantics, constant
 branches, volatile accesses and field locations. The root build and
 TargetSimplExprOps passed. Next integrate recursive Csyntax lowering.
 See [receipt](docs/progress/PostParity-targets.md).
+
+## 2026-12-14 · Post-parity targets · Csyntax execution
+
+Target.SimplExpr lowers Csyntax to target Cminor and executes it. At x86-64
+Linux, interpreter runs imply a Csem behavior under the ordinary safety
+premise without requiring backend success. Guarded compilation agrees with
+Compiler.transf_c_program. Root and TargetSimplExpr passed. Next address
+ABI-specific initialization. See [receipt](docs/progress/PostParity-targets.md).

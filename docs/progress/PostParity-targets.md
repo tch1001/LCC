@@ -516,3 +516,33 @@ passed. tests/TargetSimplExprOps.lean checks ten proofs with only standard
 axioms and the divergent branch on 0x100000000, one-past versus invalid
 pointers, volatile loads and stores and bitfield exclusions on all targets.
 Next connect these operations to all SimplExpr constructors.
+
+## 2026-12-14 · Csyntax through the Cminor interpreter and guarded compiler
+
+Target.SimplExpr lowers every expression, statement, function and program
+constructor with the target layout. The original program environment is
+carried for compatibility only. It does not drive target layout decisions.
+Input type annotations, signatures and initializer data must be for the
+chosen ABI. Translating preserves symbols and function pointer types for
+every target, and specializes exactly to the original pass at the deployed
+target. lower and execute compose all four passes. On every target,
+execute_sound establishes the observed Cminor behavior of the lowered
+program. This is not a source simulation for the other targets.
+
+At x86-64 Linux, lower_forward relates Cstrategy to Cminor and lower_backward
+relates Csem to Cminor. execute_source derives a source behavior up to
+behavior_improves. execute_safe gives the exact trace and return code when
+every source behavior is safe. These results use CompilerOptions,
+FreshIdentOracle, ExternalCalls and the usual StrategyDecisions assumption,
+without requesting Asm generation. compileFor_iff additionally checks both
+configuration and request, agreeing with Compiler.transf_c_program whenever
+admitted. compileFor_simulation and execute_compiled transfer to pre-expansion
+Asm with the existing backend oracles.
+
+Explicit builds of LCC.Target.SimplExpr, SimplExprBackend and LCC (1,926 jobs)
+passed. tests/TargetSimplExpr.lean checked seventeen proofs with only standard
+axioms. A conditional with an assignment expression guarded by 0x100000000
+cast to pointer returns 37 on 32-bit pointers and 42 on 64-bit pointers,
+including RV32 and RV64. The test checks exhaustion, conflicting requests and
+actual compilation only for the deployed configuration. Next address target
+initializers and the ABI-sensitive constructors used to produce Csyntax.

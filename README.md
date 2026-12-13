@@ -54,10 +54,13 @@ Asm. This backend remains restricted to x86-64 Linux.
 `LCC.Target.Cminorgen` also lowers Csharpminor with a target-width stack
 check. `LCC.Target.Cshmgen` lowers Clight after local simplification, using
 the selected layout and external signatures. `LCC.Target.SimplLocals`
-also accepts Clight before this pass. Its guarded compilation agrees with
-`Compiler.transf_clight_program` on x86-64 Linux. Input types and initializers
-must already match that ABI. The full lowering simulations are established
-at the deployed target.
+also accepts Clight before this pass. `LCC.Target.SimplExpr` lowers Csyntax
+through both passes and runs the resulting Cminor. Input types and
+initializers must already match the selected ABI. Full lowering simulations
+are established at the deployed target. There, `execute_safe` relates a
+successful interpreter run to source C semantics under the usual safety
+hypothesis, independently of subsequent code generation. Its guarded
+`compileFor` agrees with `Compiler.transf_c_program` on matching requests.
 
 ## Status (2026-12-05)
 
