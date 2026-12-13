@@ -2481,3 +2481,12 @@ successful function shape, including the code-size guard. Explicit module
 builds, root and tests/AArch64.lean passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Next implement the rest of assembly execution. Semantic preservation for
 general Mach programs and driver support remain open.
+
+## 2026-12-14 — post-parity AArch64 assembly semantics
+
+Implemented upstream instruction and program semantics including the
+ABI-specific external-call rules and target NaN policy. Proved determinacy and
+a constructive symbolic-address split. Explicit module builds, root and
+translated execution tests passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next lift straight-line execution proofs to the assembly step relation.
+Mach simulation, expansion and driver support remain open.
