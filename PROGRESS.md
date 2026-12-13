@@ -2543,3 +2543,12 @@ successful-result inversion and a two-way characterization on normalized
 input. `tests/ElabIntProof.lean` passed including six standard axiom checks.
 Next, direct primary-expression proofs.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Primary-expression elaboration
+
+Added proof-only primary equations in Elab and directly proved actual
+`elab_expr` execution for supported literals and automatic locals under
+the environment relation. Built Elab, ElabPrimaryProof, ElabComplete and
+root. Two example derivations and four axiom checks passed.
+Next, direct recursive arithmetic proofs.
+[Lane note](docs/progress/PostParity-elab.md).
