@@ -116,3 +116,16 @@ passed for upper-bound and overflow cases in each radix, and three proofs
 using the direct correctness results. All three axiom checks report exactly
 `[propext, Classical.choice, Quot.sound]`. Next, support int compound
 assignments and both forms of increment and decrement in effect statements.
+
+## 2026-12-14 • Typed C effect statements
+
+Added `CSemantics.lowerEffect` and `execCore`. Effect-only compound assignments
+and pre/post increment and decrement lower to ordinary updates. The only
+accepted destinations are simple nonvolatile signed-int variables, so copying
+the destination has no effects. Value-producing increments remain unsupported.
+The prior fragment's preservation theorem still builds. The Cabs side will
+be extended in the next checkpoint. Explicit builds of CSemantics,
+ElabStmtProof, ElabProof and root passed. `tests/CSemantics.lean` now passes
+20 real-C cases including all ten compound operators and all four step
+operators. Compatibility with the switch addition from 5efa096 was checked
+separately without copying its code into this commit.

@@ -37,5 +37,12 @@ def check (body : String) (expected : Option Int32) : Bool :=
 #guard check "int a; return a;" none
 #guard check "return 2u;" none
 #guard check "while (1) {}" none
+#guard check "int x = 1; x++; ++x; x += 7; x *= x; return x;" (some 100)
+#guard check "int x = 8; x--; --x; x -= 1; x %= 4; return x;" (some 1)
+#guard check "int x = 4; x >>= 2; x <<= 3; x ^= 2; return x;" (some 10)
+#guard check "int x = 8; x &= 7; x |= 3; x /= 3; return x;" (some 1)
+#guard check "int x; ++x; return x;" none
+#guard check "int x = 1; return x++;" none
+#guard check "int x = 1; x /= 0; return 9;" none
 
 end LCC.Cparser.CSemantics.Tests

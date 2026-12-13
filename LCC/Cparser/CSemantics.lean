@@ -73,12 +73,52 @@ def evalExp (ρ : Nat → Option Int32) : C.exp → Option Int32
   | .mk (.ECast (.TInt .IInt []) e) (.TInt .IInt []) => evalExp ρ e
   | _ => none
 
-def execExp (ρ : Store) : C.exp → Option Store
+def compound : C.binary_operator → Option C.binary_operator
+  | .Oadd_assign => some .Oadd
+  | .Osub_assign => some .Osub
+  | .Omul_assign => some .Omul
+  | .Odiv_assign => some .Odiv
+  | .Omod_assign => some .Omod
+  | .Oand_assign => some .Oand
+  | .Oor_assign => some .Oor
+  | .Oxor_assign => some .Oxor
+  | .Oshl_assign => some .Oshl
+  | .Oshr_assign => some .Oshr
+  | _ => none
+
+def stepOp : C.unary_operator → Option C.binary_operator
+  | .Opreincr | .Opostincr => some .Oadd
+  | .Opredecr | .Opostdecr => some .Osub
+  | _ => none
+
+private def updateExp (op : C.binary_operator) (lhs rhs : C.exp) : C.exp :=
+  let ty := C.typ.TInt .IInt []
+  .mk (.EBinop .Oassign lhs (.mk (.EBinop op lhs rhs ty) ty) ty) ty
+
+/-- Only at an expression-statement boundary can the result of x++ be
+    discarded. execCore permits only simple int-variable destinations,
+    so duplicating the lvalue cannot duplicate any effects. -/
+def lowerEffect (e : C.exp) : C.exp :=
+  match e with
+  | .mk (.EUnop op a) (.TInt .IInt []) =>
+      match stepOp op with
+      | some bin => updateExp bin a (.mk (.EConst (.CInt 1 .IInt "1")) (.TInt .IInt []))
+      | none => e
+  | .mk (.EBinop op a b (.TInt .IInt [])) (.TInt .IInt []) =>
+      match compound op with
+      | some bin => updateExp bin a b
+      | none => e
+  | _ => e
+
+def execCore (ρ : Store) : C.exp → Option Store
   | .mk (.EBinop .Oassign (.mk (.EVar id) (.TInt .IInt [])) rhs (.TInt .IInt []))
       (.TInt .IInt []) => do write ρ id.stamp (← evalExp (read ρ) rhs)
   | e => do
       let _ ← evalExp (read ρ) e
       return ρ
+
+def execExp (ρ : Store) (e : C.exp) : Option Store :=
+  execCore ρ (lowerEffect e)
 
 def declare (ρ : Store) : C.decl → Option Store
   | .mk .Storage_auto id (.TInt .IInt []) init => do

@@ -24,6 +24,8 @@ theorem IntExpr.discard {Γ s t} (h : IntExpr Γ s t) (ρ : SourceStore) (σ : C
     evalComputation ρ s = (evalExpr ρ s >>= fun _ => some ρ) ∧
     CSemantics.execExp σ t = (CSemantics.evalExp (CSemantics.read σ) t >>= fun _ => some σ) := by
   cases h with
+  | @unary op op' _ _ hu _ =>
+      cases op <;> simp [unaryOp] at hu <;> subst op' <;> constructor <;> rfl
   | @binary op op' _ _ _ _ hu _ _ =>
       cases op <;> simp [binaryOp] at hu <;> subst op' <;> constructor <;> rfl
   | _ => constructor <;> rfl
@@ -64,7 +66,8 @@ mutual
         | some _ => exact .normal env
     | @assign _ _ i _ e' _ _ bound he =>
         rw [evalStmt, CSemantics.evalStmt, evalComputation, CSemantics.execExp, he.eval_eq env.agree]
-        simp only [CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
+        simp only [CSemantics.lowerEffect, CSemantics.compound, CSemantics.execCore,
+          CSemantics.write, env.binding _ _ bound, Option.isSome_some, ↓reduceIte]
         cases CSemantics.evalExp (CSemantics.read σ) e' with
         | none => exact .fail
         | some v => exact .normal (env.write bound v)
