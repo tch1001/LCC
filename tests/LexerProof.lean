@@ -51,3 +51,10 @@ example : Merged [.STRING_LITERAL ((.EncNone, [97]), mapped),
     .STRING_LITERAL ((.EncWide, [98]), mapped), .EOF ()]
     [.STRING_LITERAL ((.EncWide, [97, 98]), mapped), .EOF ()] :=
   concatStringLiterals_sound (by decide +kernel)
+
+#print axioms Proof.literal_stable
+#print axioms Proof.scan_shrinks
+#print axioms Proof.next_stable
+#print axioms Proof.loop_stable
+#print axioms run_bound
+#print axioms runLocated_project

@@ -2981,3 +2981,8 @@ Added validated switch dispatch, fall-through and break. Explicit module
 builds, LCC root, 25 guards and ten axiom checks pass with CSemantics from
 transforms 5efa096. Next prove direct arithmetic conversion properties.
 See docs/progress/PostParity-c2c.md.
+
+* Proved `Lexer.run_bound` and `Lexer.runLocated_project`. Larger loop
+  budgets preserve results and located token erasure agrees with ordinary
+  scanning. Explicit builds, root (1,900 jobs) and axiom tests pass. Next
+  check exact byte offsets for successful scans.

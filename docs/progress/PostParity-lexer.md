@@ -68,3 +68,16 @@ dependencies and concrete cases with a mapped filename, Unicode surrogate
 pair, longest assignment operator, hex float and skipped trivia. There
 are no open build errors. Next show the loop bounds are sufficient and
 derive agreement between located scanning and the normal path.
+
+## 2026-12-14 — bounds and located projection
+
+`run_bound` proves that replacing both loop budgets by any value strictly
+greater than the input character count leaves the entire result unchanged.
+The proof descends over the literal, next-token and token-list loops and
+uses strictly decreasing character counts for every recursive call.
+`runLocated_project` equates the optional success result of the ordinary
+path with that of the located path after erasing spans. Thus success,
+token payloads, their order and all warnings agree. This does not equate
+rendered errors or yet justify the physical byte positions. Explicit builds
+of Fuel, Located, LexerProof and LCC (1,900 jobs) and the expanded axiom
+checks pass. Next verify physical offsets and EOF on the located path.
