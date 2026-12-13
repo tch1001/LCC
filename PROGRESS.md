@@ -2531,3 +2531,12 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
 - Remaining work includes unsupported or observable operations, arbitrary
   divergence and full stack correspondence. A next step would be proving
   frame preservation through memory-writing bodies.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 10
+- `Spill.lean` proves preservation of the frame relation by paired local
+  stores for all memory chunks. Six integer, floating-point and register
+  save forms now have local spill/reload simulations.
+- Explicit builds for all fourteen modules, root, regression tests and
+  48 axiom checks passed. Details in `docs/progress/PostParity-expand.md`.
+- The results cover aligned slots avoiding the link and return address.
+  General bodies and cross-frame pointer translation are still open.
