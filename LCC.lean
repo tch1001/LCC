@@ -265,6 +265,7 @@ import LCC.Cparser.Cflow
 import LCC.Cparser.Transform
 import LCC.Cparser.Unblock
 import LCC.Cparser.SwitchNorm
+import LCC.Cparser.SwitchNormProof
 import LCC.Cparser.PackedStructs
 import LCC.Cparser.Rename
 import LCC.Cparser.Parse

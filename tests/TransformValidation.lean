@@ -1,5 +1,6 @@
 import LCC.Cparser.TransformProof
 import LCC.Cparser.TransformDriverProof
+import LCC.Cparser.SwitchNormProof
 
 namespace LCC.TransformValidationTest
 open Cparser Cparser.TransformProof Driver.FrontendHook
@@ -55,6 +56,8 @@ private def refuses (a b : String) : Bool :=
   | some (_, _, false) => true
   | _ => false
 
+#print axioms SwitchNorm.groupSwitch_dispatch
+#print axioms SwitchNorm.normalizeSwitch_structured
 #print axioms TransformProof.reifySwitch_correct
 #print axioms TransformProof.reifyStmt_correct
 #print axioms TransformProof.reifyProgram_correct
