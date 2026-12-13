@@ -83,3 +83,7 @@ example (s : String) : tokenizeBytes "f" s.toUTF8 = tokenize "f" s :=
 #guard (decodeUtf8Bytes [0xed, 0xa0, 0x80]).isOk = false
 #guard (decodeUtf8Bytes [0xf4, 0x8f, 0xbf, 0xbf]).isOk
 #guard (decodeUtf8Bytes [0xf4, 0x90, 0x80, 0x80]).isOk = false
+#print axioms Proof.span_complete
+#print axioms Proof.opening_complete
+#print axioms Proof.marker_complete
+#print axioms Proof.pragma_complete

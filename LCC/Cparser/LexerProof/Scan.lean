@@ -35,7 +35,8 @@ inductive Lexeme (cfg : Config) :
       Lexeme cfg b l (opener ++ body) rest (some (.tok (.STRING_LITERAL ((e, xs), l)))) false l
   | punct {b l chars rest t} : PunctStart (chars ++ rest) → Punctuation l chars rest t →
       Lexeme cfg b l chars rest (some (.tok t)) false l
-  | word {b l word rest tok} : literalPrefix (word ++ rest) = none →
+  | word {b l word rest tok} :
+      (∀ e str opener tail, Opening e str opener → word ++ rest ≠ opener ++ tail) →
       Identifier word rest → Word cfg l word tok →
       Lexeme cfg b l word rest tok false l
 
@@ -167,16 +168,20 @@ theorem initial_sound {cfg fuel input s s' step n b} (hr : Ready b input)
     rw [hi] at h; dsimp only at h
     obtain ⟨hs, hid⟩ := span_identifier hc hi
     rw [hs] at ho
+    have noOpening : ∀ e str opener suffix, Opening e str opener → id ++ rest ≠ opener ++ suffix := by
+      intro e str opener suffix hop he
+      rw [he, opening_complete hop] at ho
+      cases ho
     split at h
     · rename_i he; cases h
       simp at he
-      exact .skip hs rfl (.word ho hid (.extension he.1 he.2))
+      exact .skip hs rfl (.word noOpening hid (.extension he.1 he.2))
     · rename_i he
       obtain ⟨t, sm, ht, hh⟩ := bind_ok h
       cases hh
       obtain ⟨hl, hw⟩ := ident_sound he ht
       rw [hl]
-      exact .emit hs rfl (.word ho hid hw)
+      exact .emit hs rfl (.word noOpening hid hw)
 
 end Proof
 end LCC.Cparser.Lexer

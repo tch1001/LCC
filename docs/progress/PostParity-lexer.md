@@ -109,3 +109,15 @@ axiom check found only standard axioms, and boundary cases for UTF-8
 overlong, surrogate and out-of-range bytes passed. Error diagnostic
 contents remain outside the theorem. Next replace the remaining negative
 scanner guards by grammatical exclusions.
+
+## 2026-12-14 — independent priority exclusions
+
+`Directive` and `Lexeme.word` now use grammatical exclusions, independent of
+the implementation of lineMarker, pragmaLine and literalPrefix. Completeness
+of all three corresponding spelling rules and List.span discharges the
+negative branch obligations in the actual scanner. This supersedes the
+earlier negative-guard caveat. The specification still shares character
+predicates, digit/escape values, tables and conventions. Full lexical
+completeness remains open. Explicit builds of Common, Literal, Trivia, Scan,
+LexerProof and LCC (1,902 jobs) passed, as did all axiom and regression
+checks. Next expose direct source spelling witnesses for each emitted token.

@@ -171,5 +171,10 @@ theorem opening_sound {input e str rest}
   split at h <;> cases h <;>
     refine ⟨_, rfl, ⟨?_, rfl⟩, rfl⟩ <;> simp
 
+theorem opening_complete {e str opener} (h : Opening e str opener) (rest : Text) :
+    literalPrefix (opener ++ rest) = some (e, str, rest) := by
+  obtain ⟨he, rfl⟩ := h
+  cases e <;> cases str <;> first | rfl | exact False.elim (Bool.noConfusion (he rfl))
+
 end Proof
 end LCC.Cparser.Lexer

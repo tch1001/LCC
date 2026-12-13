@@ -2470,3 +2470,7 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   entry points to the String scanner. Bytes, LexerProof, LCC (1,902 jobs)
   and axiom/regression tests pass. Next eliminate executable negative
   guards in the declarative lexical rules.
+* Replaced all negative scanner guards on lower-priority lexical rules with
+  spelling exclusions. Proved completeness for spans, openings, line markers
+  and pragmas. Explicit modules, LCC (1,902 jobs) and axiom tests pass. Next
+  expose direct source spelling witnesses for token occurrences.
