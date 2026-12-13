@@ -206,3 +206,56 @@ a reused stamp across disjoint scopes. The 21 switch regressions pass.
 `MatchStore.close` and `MatchOutcome.close` need only `propext`. All other
 printed axiom sets are the standard three. Next, prove the converse
 characterization of validator acceptance for the declarative fragment.
+
+## 2026-12-14 • Validator completeness
+
+`LCC.Cparser.ElabComplete` proves that every declaratively typed expression,
+update, initializer, switch arm, statement, block and complete file is
+accepted by its checker. `validate_iff` identifies successful translation
+validation exactly with `TypedProgram`. `checkedElab_iff` characterizes
+successful checked execution by witnesses for Elab and its diagnostics,
+declarative typing and a defined source observation, without an extra
+target-value premise. These results concern the declared fragment only.
+They do not prove the unvalidated Elab accepts all well-formed C programs.
+
+The explicit module and root built. `tests/ElabComplete.lean` derives
+validation of a concrete file solely from a typing derivation. All seven
+axiom checks report the standard three. Next, relate the name and stamp
+invariant directly to the real environment operations.
+
+## 2026-12-14 • Direct environment and local introduction proofs
+
+`ElabEnvProof` proves the lookup equations for the real `Env.add_ident`
+tree-map implementation. Insertion shadows by spelling but preserves
+nonidentical stamped identifiers, including those with the same spelling.
+`LocalScope` relates these two lookup modes to the checker context.
+`enter_auto_base` and `enter_auto_run` prove that actual automatic local
+introduction without a same-scope name or typedef conflict has no linkage,
+increments the gensym exactly once and otherwise preserves both states.
+`LocalScope.enter` combines these facts at a fresh block, proving preservation
+of the local scope relation, the new lookup, freshness and same-scope
+redeclaration detection. It requires the relation for outer locals, bounded
+visible identifier and typedef stamps and a sufficiently advanced gensym.
+No claim about arbitrary Elab control paths establishing those premises is
+made.
+
+The explicit module and root built. `tests/ElabEnvProof.lean` exercises
+three actual monadic runs with shadowing, stamp lookup and scope restoration.
+All seven axiom checks report exactly the standard three. Next, strengthen
+the direct scanner result to cover overflow and successful-result inversion.
+
+## 2026-12-14 • Integer scanner inversion and overflow
+
+`parse_int_exact` proves the precise unsigned 64-bit boundary for valid
+digit strings in bases 8, 10 and 16, including overflow, after uppercase
+normalization. `parse_int_sound` proves that every successful scan, even
+without an input-validity premise, has a fitting positional-value witness.
+`parse_int_iff` combines both directions for uppercase-normalized input.
+This strengthens the original one-way scanner lemma. The higher-level
+`elab_int_constant_correct` guarantee remains restricted to unsuffixed
+signed-int inputs.
+
+The explicit module and root built. `tests/ElabIntProof.lean` passed,
+including two theorem-based boundary/error checks and six standard axiom
+checks. Next, connect the direct literal and environment results to the
+actual primary-expression elaborator.

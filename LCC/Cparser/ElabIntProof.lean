@@ -1,7 +1,8 @@
 /-
   Direct refinement of Elab's executable integer scanner. For independent
   digit semantics, including both cases of hex letters, prove the scanner
-  gets the right signed 64-bit representation of any fitting magnitude.
+  returns the signed 64-bit representation exactly when the value fits,
+  and rejects all larger valid digit strings with an overflow error.
 -/
 import LCC.Cparser.Elab
 import LCC.Cparser.ElabExprProof
@@ -92,42 +93,172 @@ theorem digits_ge {b v cs n} (base : Radix b) (h : digits b v cs = some n) : v �
       have step := ih h
       rcases base with rfl | rfl | rfl <;> omega
 
-private theorem scannerStep_ok {b c v d} (base : Radix b) (hd : digit c = some d)
-    (small : d < b) (bound : v * b + d < 2^64) :
-    scannerStep b c.toUpper v = .ok (.yield (v * b + d)) := by
-  have h₁ : ¬ v > limit b := by
-    rcases base with rfl | rfl | rfl <;> simp [limit] <;> omega
-  have h₂ : ¬(b = 10 ∧ v = limit b ∧ d > 5) := by
-    rintro ⟨rfl, rfl, h⟩
-    simp [limit] at bound
-    omega
-  rcases digit_upper hd with ⟨hc, hc', rfl⟩ | ⟨hc, hc', rfl⟩
-  · simp [scannerStep, hc, hc', Nat.not_le.mpr small, h₁, and_assoc, h₂]
-    rfl
+private def scannerDigit (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - 48)
+  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 55)
+  else none
+
+private theorem scannerDigit_upper {c d} (h : digit c = some d) :
+    scannerDigit c.toUpper = some d := by
+  rcases digit_upper h with ⟨hc, hc', rfl⟩ | ⟨hc, hc', rfl⟩
+  · simp [scannerDigit, hc, hc']
   · have h0 : ¬ c.toUpper ≤ '9' := by
       change 65 ≤ c.toUpper.toNat at hc
       change ¬ c.toUpper.toNat ≤ 57
       omega
-    simp [scannerStep, h0, hc, hc', Nat.not_le.mpr small, h₁, and_assoc, h₂]
+    simp [scannerDigit, h0, hc, hc']
+
+private theorem scannerDigit_sound {c d} (h : scannerDigit c = some d) :
+    digit c = some d := by
+  unfold scannerDigit at h
+  unfold digit
+  split at h
+  · rename_i test
+    rw [if_pos test]
+    exact h
+  · rename_i test
+    rw [if_neg test]
+    split at h
+    · rename_i hex
+      have h0 : ¬ 'a' ≤ c := by
+        have hF := (of_decide_eq_true (Bool.and_eq_true_iff.mp hex).2)
+        change c.toNat ≤ 70 at hF
+        change ¬ 97 ≤ c.toNat
+        omega
+      simp [h0, hex]
+      have hd := Option.some.inj h
+      change 10 + c.toNat - 65 = d
+      omega
+    · contradiction
+
+private def accumulate (base v d : Nat) : Except Elab.ParseIntError (ForInStep Nat) := do
+  if d ≥ base then throw .Bad_digit
+  if v > limit base then throw .Overflow
+  if base == 10 && v == limit base && d > 5 then throw .Overflow
+  return .yield (v * base + d)
+
+private theorem scannerStep_eq (b v : Nat) (c : Char) :
+    scannerStep b c v = match scannerDigit c with
+      | none => .error .Bad_digit
+      | some d => accumulate b v d := by
+  by_cases numeric : ('0' ≤ c && c ≤ '9') = true
+  · simp only [scannerStep, scannerDigit, numeric, ↓reduceIte]
+    rfl
+  by_cases hex : ('A' ≤ c && c ≤ 'F') = true
+  · simp only [scannerStep, scannerDigit, numeric, hex, ↓reduceIte]
+    rfl
+  · simp only [scannerStep, scannerDigit, numeric, hex]
     rfl
 
-private theorem loop_ok {b v cs n} (base : Radix b) (h : digits b v cs = some n)
-    (bound : n < 2^64) :
-    forIn (cs.map Char.toUpper) v (scannerStep b) = .ok n := by
+/-- Elab's two overflow guards implement precisely the unsigned 64-bit
+    bound, including the special last digit for base ten. -/
+private theorem accumulate_eq {b} (base : Radix b) (v d : Nat) :
+    accumulate b v d =
+      if d ≥ b then .error .Bad_digit
+      else if v * b + d < 2^64 then .ok (.yield (v * b + d)) else .error .Overflow := by
+  by_cases bad : d ≥ b
+  · simp only [accumulate, bad, ↓reduceIte]
+    rfl
+  by_cases high : v > limit b
+  · have bound : ¬ v * b + d < 2^64 := by
+      rcases base with rfl | rfl | rfl <;> simp [limit] at * <;> omega
+    simp only [accumulate, bad, high, bound, ↓reduceIte]
+    rfl
+  by_cases edge : (b == 10 && v == limit b && decide (d > 5)) = true
+  · have bound : ¬ v * b + d < 2^64 := by
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at edge
+      obtain ⟨⟨rfl, rfl⟩, _⟩ := edge
+      simp [limit]
+      omega
+    simp only [accumulate, bad, high, edge, bound, ↓reduceIte]
+    rfl
+  · have bound : v * b + d < 2^64 := by
+      rcases base with rfl | rfl | rfl <;> simp [limit] at * <;> omega
+    simp only [accumulate, bad, high, edge, bound, ↓reduceIte]
+    rfl
+
+private theorem loop_exact {b v cs n} (base : Radix b) (h : digits b v cs = some n)
+    (bound : v < 2^64) :
+    forIn (cs.map Char.toUpper) v (scannerStep b) =
+      if n < 2^64 then .ok n else .error .Overflow := by
   induction cs generalizing v with
-  | nil => simp [digits] at h; subst v; rfl
+  | nil =>
+      simp [digits] at h
+      subst v
+      rw [if_pos bound]
+      rfl
   | cons c cs ih =>
       simp [digits, Option.bind_eq_some_iff, guard] at h
       obtain ⟨d, hd, small, h⟩ := h
-      rw [List.map_cons, List.forIn_cons, scannerStep_ok base hd small
-        (Nat.lt_of_le_of_lt (digits_ge base h) bound)]
-      exact ih h
+      rw [List.map_cons, List.forIn_cons, scannerStep_eq, scannerDigit_upper hd]
+      simp only [accumulate_eq base, Nat.not_le.mpr small, ↓reduceIte]
+      by_cases fits : v * b + d < 2^64
+      · rw [if_pos fits]
+        exact ih h fits
+      · have := digits_ge base h
+        rw [if_neg fits, if_neg (show ¬n < 2^64 by omega)]
+        rfl
+
+/-- Exact success/overflow split on every valid digit sequence in any
+    of Elab's three bases. The supplier of the digits normalizes case. -/
+theorem parse_int_exact {b s cs n} (base : Radix b) (spelling : s.toList = cs.map Char.toUpper)
+    (h : digits b 0 cs = some n) :
+    Elab.parse_int b s =
+      if n < 2^64 then .ok (Elab.signed64 (Int.ofNat n)) else .error .Overflow := by
+  rw [parse_loop, spelling, loop_exact base h (by decide)]
+  split <;> rfl
 
 theorem parse_int_correct {b s cs n} (base : Radix b) (spelling : s.toList = cs.map Char.toUpper)
     (h : digits b 0 cs = some n) (bound : n < 2^64) :
     Elab.parse_int b s = .ok (Elab.signed64 (Int.ofNat n)) := by
-  rw [parse_loop, spelling, loop_ok base h bound]
-  rfl
+  rw [parse_int_exact base spelling h, if_pos bound]
+
+private theorem loop_sound {b v cs n} (base : Radix b) (bound : v < 2^64)
+    (h : forIn cs v (scannerStep b) = .ok n) :
+    digits b v cs = some n ∧ n < 2^64 := by
+  induction cs generalizing v with
+  | nil =>
+      change Except.ok v = _ at h
+      cases h
+      exact ⟨rfl, bound⟩
+  | cons c cs ih =>
+      rw [List.forIn_cons, scannerStep_eq] at h
+      cases hd : scannerDigit c with
+      | none => rw [hd] at h; contradiction
+      | some d =>
+          rw [hd] at h
+          simp only [accumulate_eq base] at h
+          split at h
+          · contradiction
+          rename_i small
+          split at h
+          · rename_i fits
+            have ⟨val, hn⟩ := ih fits h
+            exact ⟨by simp [digits, scannerDigit_sound hd, guard, Nat.lt_of_not_ge small, val], hn⟩
+          · contradiction
+
+/-- Conversely, even on untrusted strings without any digit or case
+    premise, every successful scanner result has a fitting witness. -/
+theorem parse_int_sound {b s z} (base : Radix b) (h : Elab.parse_int b s = .ok z) :
+    ∃ n, digits b 0 s.toList = some n ∧ n < 2^64 ∧ z = Elab.signed64 (Int.ofNat n) := by
+  rw [parse_loop] at h
+  cases eq : forIn s.toList 0 (scannerStep b) with
+  | error => rw [eq] at h; contradiction
+  | ok n =>
+      rw [eq] at h
+      have ⟨ds, fits⟩ := loop_sound base (by decide) eq
+      exact ⟨n, ds, fits, (Except.ok.inj h).symm⟩
+
+/-- Complete characterization on case-normalized input, including
+    malformed digit sequences and magnitudes that do not fit. -/
+theorem parse_int_iff {b s z} (base : Radix b) (upper : s.toUpper = s) :
+    Elab.parse_int b s = .ok z ↔
+      ∃ n, digits b 0 s.toList = some n ∧ n < 2^64 ∧ z = Elab.signed64 (Int.ofNat n) := by
+  constructor
+  · exact parse_int_sound base
+  · rintro ⟨n, hd, bound, rfl⟩
+    apply parse_int_correct base _ hd bound
+    simpa [String.toUpper] using (congrArg String.toList upper).symm
 
 private def Allowed (cs : List Char) : Prop :=
   ∀ c ∈ cs, c ≠ 'U' ∧ c ≠ 'L'

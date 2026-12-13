@@ -3792,3 +3792,26 @@ survives the real elaboration action. Every changed module and LCC built
 checks. The rebuilt x86-64 compiler matched CompCert on assembly and runtime
 results across all 84 tests. Next address the coverage of Cleanup references.
 See `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 • Elab lane • Validator completeness
+
+Built ElabComplete and root. `validate_iff` and `checkedElab_iff` prove
+completeness for the specified fragment. `tests/ElabComplete.lean` passed
+including all seven standard axiom checks. Next, prove a direct link to
+Elab's environment. [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Direct local introduction proof
+
+Built ElabEnvProof and root. Proved the actual Env lookup and Elab automatic
+local introduction equations and fresh-scope preservation under stated
+stamp and binding hypotheses. Three executable tests and seven standard
+axiom checks passed. Next, strengthen the scanner theorem.
+[Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Exact scanner boundary
+
+Built ElabIntProof and root. Proved the real scanner's overflow boundary,
+successful-result inversion and a two-way characterization on normalized
+input. `tests/ElabIntProof.lean` passed including six standard axiom checks.
+Next, direct primary-expression proofs.
+[Lane note](docs/progress/PostParity-elab.md).
