@@ -2480,3 +2480,11 @@ switches. Fall-through, break, negative keys, and no match passed driver
 tests. Explicit builds of CSemantics and TransformProof, root build and
 both focused tests passed. Next prove the structured SwitchNorm grouping
 directly. See `docs/progress/PostParity-transforms.md`.
+
+## 2026-12-14 — post-parity transforms, direct switch proof
+
+`SwitchNorm.normalizeSwitch_structured` uses exactly the real branch guard.
+It proves the action leaves state and diagnostics unchanged and every store
+observes the same switch outcome. Explicit SwitchNorm and proof builds,
+LCC (1895 jobs), driver regressions and axiom checks passed. Next relate packed
+integer initializers to Memdata and the byte-swap builtins.

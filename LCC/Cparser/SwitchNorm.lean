@@ -32,7 +32,7 @@ inductive switchbody : Type where
   | Stmt (s : stmt)
 deriving Repr
 
-private def flattenSwitch : stmt → List switchbody
+def flattenSwitch : stmt → List switchbody
   | ⟨.Sseq s1 s2, _⟩ => flattenSwitch s1 ++ flattenSwitch s2
   | ⟨.Slabeled (.Scase e n) s, loc⟩ =>
       .Label (.Case e n) loc :: flattenSwitch s
@@ -42,7 +42,7 @@ private def flattenSwitch : stmt → List switchbody
       .Stmt ⟨.Slabeled (.Slabel label) sskip, loc⟩ :: flattenSwitch s
   | s => [.Stmt s]
 
-private def groupSwitch : List switchbody → stmt × List (switchlabel × location × stmt)
+def groupSwitch : List switchbody → stmt × List (switchlabel × location × stmt)
   | [] => (sskip, [])
   | .Label sw loc :: rest =>
       let (first, cases) := groupSwitch rest
@@ -51,18 +51,18 @@ private def groupSwitch : List switchbody → stmt × List (switchlabel × locat
       let (first, cases) := groupSwitch rest
       (sseq s.sloc s first, cases)
 
-private def labelOfSwitchLabel : switchlabel → slabel
+def labelOfSwitchLabel : switchlabel → slabel
   | .Case e n => .Scase e n
   | .Default => .Sdefault
 
-private def makeSLabeled (item : switchlabel × location × stmt) : stmt :=
+def makeSLabeled (item : switchlabel × location × stmt) : stmt :=
   let (l, loc, s) := item
   ⟨.Slabeled (labelOfSwitchLabel l) s, loc⟩
 
-private def makeSequence (sl : List stmt) : stmt :=
+def makeSequence (sl : List stmt) : stmt :=
   sl.foldr (fun s acc => sseq LCC.Cparser.Cutil.no_loc s acc) sskip
 
-private def makeNormalizedSwitch (e : exp)
+def makeNormalizedSwitch (e : exp)
     (cases : List (switchlabel × location × stmt)) : stmt_desc :=
   .Sswitch e (makeSequence (cases.map makeSLabeled))
 
@@ -81,7 +81,7 @@ private def allCasesAux : List switchlabel → stmt → List switchlabel
   | acc, ⟨.Sblock _, _⟩ => acc
   | acc, _ => acc
 
-private def allCases (s : stmt) : List switchlabel :=
+def allCases (s : stmt) : List switchlabel :=
   (allCasesAux [] s).reverse
 
 private def findLabel (table : List (switchlabel × String))
@@ -127,7 +127,7 @@ private def substituteCases (table : List (switchlabel × String))
     (body : stmt) (endLabel : String) : stmt :=
   substituteCasesAux table endLabel false body
 
-private def isSkipOrDebug : stmt → Bool
+def isSkipOrDebug : stmt → Bool
   | ⟨.Sseq a b, _⟩ => isSkipOrDebug a && isSkipOrDebug b
   | ⟨.Sskip, _⟩ => true
   | s => is_debug_stmt s
@@ -154,7 +154,7 @@ private def genLabel : SwitchM String := do
   set ({ next := next } : LabelState)
   return s!"@{next}"
 
-private def normalizeSwitch (supportUnstructured : Bool) (loc : location)
+def normalizeSwitch (supportUnstructured : Bool) (loc : location)
     (e : exp) (body : stmt) : SwitchM stmt_desc := do
   let (init, cases) := groupSwitch (flattenSwitch body)
   let allcases := allCases body

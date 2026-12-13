@@ -89,3 +89,21 @@ fall-through, break, negative keys, earlier default, stacked labels and no
 match. The symbolic proofs still require only propext and Quot.sound.
 Switches with nested statements outside the listed shapes, including
 unstructured control, are unsupported. Next prove grouping directly.
+
+## 2026-12-14 — direct structured grouping
+
+`SwitchNormProof` proves the linearization, smart sequence constructor,
+case grouping, and removal of pre-label skips and debug statements preserve
+the selected execution suffix for every key. It exposes nine helper definitions
+from SwitchNorm without altering their implementations.
+`normalizeSwitch_structured` uses exactly the production branch test and proves
+both the actual monadic result (state and diagnostics unchanged) and statement
+preservation for every initial store. It applies to the body handed to
+normalizeSwitch after the recursive traversal. The external stage validator
+covers changes across that traversal on accepted programs. The unstructured
+goto branch has no direct theorem.
+
+SwitchNorm, SwitchNormProof and LCC built (1895 jobs). TransformValidation
+passed, including the new direct proof checks with only propext and Quot.sound.
+Next prove packed integer initializer representation and connect to the
+existing byte-swap builtin semantics.
