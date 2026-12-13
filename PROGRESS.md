@@ -2454,3 +2454,13 @@ lemmas recover exact successful expansion and rendering calls. Root and module
 builds and the five kernel receipts pass. Next prove profiled and traced
 allocator equivalence and lift the result through driver IO. Text semantics,
 frontend semantics, external tools and OS effects remain outside these proofs.
+
+## 2026-12-14 — pipeline, allocator observations
+
+`Regalloc.regalloc_with_trace_result` and `RegallocProfile.run_result`
+now establish exact `Res` equality for both instrumented allocator paths.
+The IO theorem concerns every normal return, at arbitrary worlds. It allows
+instrumentation failures. No compiler computation changed. Both allocator
+modules, `LCC.Driver.IOProof`, root and eight kernel receipts pass. Next
+connect all timed compiler passes, validation and the actual driver dispatch.
+See [PostParity-pipeline](docs/progress/PostParity-pipeline.md).

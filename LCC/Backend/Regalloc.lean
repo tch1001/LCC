@@ -1649,6 +1649,122 @@ theorem regalloc_with_trace_disabled_result (f : RTL.Function)
     (regalloc_with_trace f false config).result =
       regalloc_with_config config f := rfl
 
+/-! ### Erasing allocator tracing
+
+The configured path contains a special case for the original allocator.
+Relate that path to the uniform configured implementation first. Then erase
+each traced round, keeping the temporary supply and discarding only text. -/
+
+private theorem default_rounds (fuel : Nat) (f : xfunction) (ts : VSet) (n : Nat) :
+    more_rounds_with_config IRC.defaultConfig fuel f ts n =
+      more_rounds fuel f ts n := by
+  induction fuel generalizing ts n with
+  | zero => rfl
+  | succ fuel ih =>
+    simp only [more_rounds_with_config, more_rounds, ih]
+
+private theorem default_first_round (f : xfunction) (liveness : PMap.t VSet) :
+    first_round_with_config IRC.defaultConfig f liveness = first_round f liveness := by
+  simp only [first_round_with_config, first_round, default_rounds]
+
+/-- The special default allocator dispatch has the same result as the uniform
+    configured algorithm, including errors from typing and all spill rounds. -/
+theorem regalloc_with_config_eq (config : IRC.Config) (f : RTL.Function) :
+    regalloc_with_config config f =
+      (match (regalloc_aux_with_config config f).run XTL.initTemps with
+       | .ok (tf, _) => .ok tf
+       | .error e => .error e) := by
+  unfold regalloc_with_config
+  split
+  next h =>
+    subst config
+    simp only [regalloc, regalloc_aux, regalloc_aux_with_config, default_first_round]
+  · rfl
+
+private def candidateOnly (m : RM LTL.Function) (s : XTL.TempState) : Res LTL.Function :=
+  match m.run s with
+  | .ok (tf, _) => .ok tf
+  | .error e => .error e
+
+private theorem candidate_liftT (action : TempM α) (next : α → RM LTL.Function)
+    (s : XTL.TempState) :
+    candidateOnly (liftT action >>= next) s =
+      candidateOnly (next (Id.run (action.run s)).1) (Id.run (action.run s)).2 := rfl
+
+private theorem candidate_liftR (result : Res α) (next : α → RM LTL.Function)
+    (s : XTL.TempState) :
+    candidateOnly (liftR result >>= next) s =
+      (match result with
+       | .ok a => candidateOnly (next a) s
+       | .error msg => .error msg) := by
+  cases result <;> rfl
+
+private theorem trace_success (f : xfunction) (alloc : var → loc)
+    (state : AllocationTraceState) :
+    (traceAllocationSuccess f alloc state).result =
+      candidateOnly (liftR (success f alloc)) state.temps := by
+  unfold traceAllocationSuccess
+  cases success f alloc <;> rfl
+
+private theorem trace_rounds (config : IRC.Config) (fuel : Nat) (f : xfunction)
+    (ts : VSet) (n : Nat) (state : AllocationTraceState) :
+    (traceMoreAllocationRounds config fuel f ts n state).result =
+      candidateOnly (more_rounds_with_config config fuel f ts n) state.temps := by
+  induction fuel generalizing ts n state with
+  | zero => rfl
+  | succ fuel ih =>
+    rw [traceMoreAllocationRounds, more_rounds_with_config]
+    by_cases h : n ≥ 40
+    · rw [if_pos h, if_pos h]
+      rfl
+    rw [if_neg h, if_neg h]
+    simp only [candidate_liftT, candidate_liftR, traceFindColoring, coloring_graph]
+    split
+    · rename_i he
+      rw [he]
+    rename_i hl
+    simp only [hl]
+    split
+    · rw [trace_success]
+      rfl
+    · rw [ih]
+      rfl
+
+private theorem trace_first_round (config : IRC.Config) (f : xfunction)
+    (liveness : PMap.t VSet) (state : AllocationTraceState) :
+    (traceFirstAllocationRound config f liveness state).result =
+      candidateOnly (first_round_with_config config f liveness) state.temps := by
+  simp only [traceFirstAllocationRound, first_round_with_config,
+    traceFindColoring, coloring_graph]
+  split
+  · rw [trace_success]
+    rfl
+  · rw [trace_rounds]
+    rfl
+
+/-- Both settings of `-dalloctrace` produce exactly the configured candidate
+    or the same error. No assumption about success of graph coloring, the
+    number of spill rounds, or validity of the candidate is used. -/
+theorem regalloc_with_trace_result (f : RTL.Function) (emitTrace : Bool)
+    (config : IRC.Config) :
+    (regalloc_with_trace f emitTrace config).result =
+      regalloc_with_config config f := by
+  cases emitTrace with
+  | false => rfl
+  | true =>
+    rw [regalloc_with_config_eq]
+    change (runAllocationWithTrace config f).result =
+      candidateOnly (regalloc_aux_with_config config f) XTL.initTemps
+    simp only [runAllocationWithTrace, regalloc_aux_with_config, candidate_liftT]
+    split
+    · rfl
+    simp only [candidate_liftT, candidate_liftR]
+    split
+    · rename_i he
+      rw [he]
+    · rename_i hl
+      rw [hl, trace_first_round]
+
 /-- The instance the verified validator `Allocation.transf_function` runs
     on: `Allocation.check_function` rejects a wrong allocation, so nothing
     above depends on the correctness of this file. -/
