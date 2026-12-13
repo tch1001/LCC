@@ -483,3 +483,35 @@ Checks passed under the shared wrapper:
 
 No new failure. Next, handle floating comparisons and the unordered
 NaN cases in the IA32 and Win64 scalar selectors.
+
+## 2026-12-14 — SSE2 comparisons, including NaNs
+
+The model now uses the actual CompCert Asm flag maps for integer and
+floating comparisons. For ordered less-than and less-than-or-equal the
+emitter reverses the operands and uses above and above-or-equal. For
+equality and inequality it combines two SETcc results to account for
+parity on unordered inputs. `compare_double` and `compare_single` prove
+these sequences for all floating inputs. The floating binary selector
+returns Tint, and the existing decoding, stack and semantic theorems now
+include both precisions. The hardware tests use default masked floating
+exceptions. Floating exception state stays outside the scalar model.
+
+The following checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print LCC.X86_32.FloatCompare LCC.X86_32.LowerProof LCC.X86_32.Decode LCC.X86_32.StackSafety LCC`
+  (1,915 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (36 guards, 15 standard
+  axiom reports and six assembled targets). All 22 parsed functions ×
+  2,048 vectors matched GCC on IA32, SysV and Win64 Linux harnesses.
+  Included all pairs from signed zeros, signed infinities, quiet and
+  signaling NaNs and signed minimal subnormals in each precision.
+- Re-ran `lake env lean` on `tests/X86_32.lean` and
+  `tests/X86StackBound.lean`, and the four `LEAN_JOB=../lean-job` scripts
+  `tests/x86_32-native.sh`, `tests/x86-win64.sh`, `tests/x86-platforms.sh`
+  and `tests/x86-checked-main.sh`. All passed.
+- `../lean-job env PATH="/home/degen2/.vscode-server/extensions/openai.chatgpt-26.1209.22210-linux-x64/bin/linux-x86_64:$PATH" bash tools/check-proof-boundary.sh`
+  passed for the unchanged production proof boundary. The new scalar
+  proofs are checked separately by the reports above.
+
+No new failure. Next, expose preprocessed C to the SysV compiler outside
+the restricted common scalar subset.

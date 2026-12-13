@@ -42,7 +42,7 @@ Use `lake env lean --run tools/X86Scalar.lean x86_32-linux unit.i > unit.s`
 for the experimental preprocessed-source adapter. It accepts public scalar
 functions with a single arithmetic return expression, including selected
 integer casts and comparisons, split 64-bit arithmetic and bitwise operations,
-and SSE2 precision changes. The [receipt](docs/progress/PostParity-x86.md)
+SSE2 precision changes and floating comparisons including unordered NaNs. The [receipt](docs/progress/PostParity-x86.md)
 describes the supported subset and the six x86 configurations.
 
 For IA32 or Win64, put `--checked-main` before the target name to require

@@ -35,9 +35,25 @@ def rejected (t : Target) (s : String) : Bool :=
 #guard (X86_32.exec [.arith .addl, .sub8, .adcD] { stack := [], ax := 0xffffffff, cx := 1 }).isNone
 #guard !(rejected (.x86_32 .linux) "int comp(int x, int y){return x < y;}")
 #guard !(rejected (.x86_64 .cygwin) "int comp(unsigned x, unsigned y){return x >= y;}")
-#guard rejected (.x86_32 .linux) "int comp(double x, double y){return x < y;}"
+#guard !(rejected (.x86_32 .linux) "int comp(double x, double y){return x < y;}")
+#guard !(rejected (.x86_64 .cygwin) "int comp(float x, float y){return x != y;}")
+#guard rejected (.x86_32 .linux) "int cmp(long long x, long long y){return x > y;}"
 #guard (X86_32.step { stack := [] } (.setcc .Cond_e)).isNone
 #guard (X86_32.exec [.cmpl, .sub8, .setcc .Cond_e] { stack := [] }).isNone
+def compareMask (single : Bool) (x y : Val) : Option Int32 := do
+  let bits ← [Comparison.Ceq, .Cne, .Clt, .Cle, .Cgt, .Cge].mapM fun c => do
+    let s ← X86_32.exec (X86_32.fpCompare single c) {stack := [], xmm0 := x, xmm1 := y}
+    return s.ax
+  return bits.foldr (fun b mask => b + 2*mask) 0
+
+#guard compareMask true (.Vsingle (Float32'.of_bits 0x7fc00023)) (.Vsingle (Float32'.of_bits 0)) = some 2
+#guard compareMask false (.Vfloat (Float.of_bits 0)) (.Vfloat (Float.of_bits 0x7ff0000000000123)) = some 2
+#guard compareMask false (.Vfloat (Float.of_bits 0x8000000000000000)) (.Vfloat (Float.of_bits 0)) = some 41
+#guard compareMask true (.Vsingle (Float32'.of_bits 0xff800000)) (.Vsingle (Float32'.of_bits 0)) = some 14
+#guard compareMask false (.Vfloat (Float.of_bits 0x7ff0000000000000)) (.Vfloat (Float.of_bits 0)) = some 50
+
+#print axioms X86_32.compare_double
+#print axioms X86_32.compare_single
 #print axioms X86_32.signed_flags
 #print axioms X86_32.unsigned_flags
 #print axioms X86_32.decompose_product

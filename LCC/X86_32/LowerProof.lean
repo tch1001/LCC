@@ -3,7 +3,7 @@
   Semantics of the IA32 scalar lowering. The source relation is Cminor.EvalExpr
   and the target semantics is the explicit word-stack machine in X86_32.Asm.
 -/
-import LCC.X86_32.Lower
+import LCC.X86_32.FloatCompare
 import LCC.X86_32.Product
 
 namespace LCC.X86_32
@@ -114,6 +114,10 @@ theorem arithmetic_correct {x y : Scalar} {i : Arithmetic} {op : Cminor.BinaryOp
 private theorem flag_value (b : Bool) : Val.of_optbool (some b) = .Vint (flag b) := by
   cases b <;> rfl
 
+private theorem ordinary_result {op : Cminor.BinaryOperation} {i : Arithmetic}
+    (h : select op = some i) : binaryResult op i.typ = i.typ := by
+  cases op <;> first | rfl | contradiction
+
 private theorem of_pair (x : Int64) : ∃ hi lo, x = I64.ofwords hi lo :=
   ⟨_, _, (I64.ofwords_recompose x).symm⟩
 
@@ -124,7 +128,7 @@ theorem binary_correct {x y : Scalar} {op : Cminor.BinaryOperation} {t : Typ}
     {code : Code} {rest : Stack} (m : Mem) (s : State) (h : binary op = some (t, code))
     (hx : holds s x) (hs : s.stack = saved y ++ rest) (tx : x.typ = t) (ty : y.typ = t) :
     ∃ v : Scalar, Cminor.eval_binop op x.val y.val m = some v.val ∧
-      v.typ = t ∧ ∃ s', exec code s = some s' ∧ s'.stack = rest ∧ holds s' v := by
+      v.typ = binaryResult op t ∧ ∃ s', exec code s = some s' ∧ s'.stack = rest ∧ holds s' v := by
   unfold binary at h
   split at h
   all_goals
@@ -134,8 +138,22 @@ theorem binary_correct {x y : Scalar} {op : Cminor.BinaryOperation} {t : Typ}
       obtain ⟨sr, hs', hsr, hl', hr'⟩ := reload_correct hx (by rw [ty]; exact i.not_long) hs
       rw [ty] at hs'
       obtain ⟨v, hev, tv, hv⟩ := arithmetic_correct m sr hi hl' hr' tx ty
-      exact ⟨v, hev, tv, i.eval sr, by rw [exec_append _ _ _ _ hs']; rfl,
+      exact ⟨v, hev, tv.trans (ordinary_result hi).symm, i.eval sr, by rw [exec_append _ _ _ _ hs']; rfl,
         (arithmetic_stack i sr).trans hsr, hv⟩
+    | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      cases x <;> simp [Scalar.typ] at tx
+      cases y <;> simp [Scalar.typ] at ty
+      rename_i c a b
+      obtain ⟨sr, hs', hsr, hl', hr'⟩ := reload_correct hx (by simp [Scalar.typ]) hs
+      simp only [Scalar.typ] at hs'
+      rw [exec_append _ _ _ _ hs']
+      first
+      | obtain ⟨r, hrun, hstk, hval⟩ := compare_double sr c a b hl' hr'
+        exact ⟨.int (flag (Float.cmp c a b)), congrArg some (flag_value _), rfl,
+          r, hrun, hstk.trans hsr, hval⟩
+      | obtain ⟨r, hrun, hstk, hval⟩ := compare_single sr c a b hl' hr'
+        exact ⟨.int (flag (Float32'.cmp c a b)), congrArg some (flag_value _), rfl,
+          r, hrun, hstk.trans hsr, hval⟩
     | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
       cases x <;> simp [Scalar.typ] at tx
       cases y <;> simp [Scalar.typ] at ty

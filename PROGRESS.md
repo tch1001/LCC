@@ -2585,3 +2585,12 @@ stores or releases without a temporary, and preserve the entry stack as
 a suffix throughout execution. Root 1,914 jobs, 18 guards and 13 standard
 axiom reports passed. See the [receipt](docs/progress/PostParity-x86.md).
 Next, handle ordered and unordered SSE2 comparisons.
+
+### 2026-12-14 — Post-parity x86, ordered and unordered SSE comparisons
+
+Proved single and double comparisons using CompCert x86 flag maps and
+actual SETcc combinations. All six targets assembled. Twenty-two functions
+× 2,048 vectors per ABI matched GCC, including all pairs of eight IEEE edge
+values in each precision. Root 1,915 jobs and production proof boundary
+passed. See the [receipt](docs/progress/PostParity-x86.md). Next, expose
+the full SysV preprocessed source entry for Linux, BSD and macOS.

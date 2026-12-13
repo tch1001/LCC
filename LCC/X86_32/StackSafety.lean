@@ -120,6 +120,9 @@ private theorem depth_binary {op : Cminor.BinaryOperation} {t : Typ} {c : Code}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
       cases i <;> rfl
     | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      rename_i c
+      cases c <;> rfl
+    | obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
       simp [splitOp, splitMul, depth, depthStep]
 
 theorem lower_depth {ids : List Ident} {ts : List Typ} {n : Nat} {e : Cminor.Expr}
