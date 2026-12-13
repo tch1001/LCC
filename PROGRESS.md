@@ -2487,3 +2487,12 @@ targets (ARM, AArch64, RISC-V, PowerPC, x86-32) are not ported.
   axiom reports passed. See `docs/progress/PostParity-expand.md`.
 - Open: external effects, runtime calls, arbitrary bodies and divergence.
   Next address memory operations and alignment.
+
+### 2026-12-14 — Post-parity x86-64 expansion, checkpoint 5
+- Added checked source memory builtins, target string moves and low-part
+  loads. Proved general forward iteration implements bulk copying, and
+  proved a two-instruction simulation for aligned-size large memcpy
+  with RSI/RDI inputs. See `docs/progress/PostParity-expand.md`.
+- Ten explicit module builds, root, regressions and 29 axiom reports passed.
+- Still open: general inline memory proofs, genuine volatile events, runtime
+  calls, arbitrary bodies and divergence. Next run real source corpus checks.

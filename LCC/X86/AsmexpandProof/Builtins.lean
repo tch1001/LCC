@@ -4,6 +4,7 @@
   to an external semantics is evaluated by the checker.
 -/
 import LCC.X86.AsmexpandProof.Frame
+import LCC.X86.AsmexpandProof.MemoryOps
 
 namespace LCC.AsmexpandProof
 
@@ -44,6 +45,7 @@ def pureCall (rs : regset) (m : Mem) (name : String) (sg : Signature)
 def sourceExec : Execute := fun ge f i rs m =>
   match i with
   | .Pbuiltin (.EF_builtin name sg) args res => pureCall rs m name sg args res
+  | .Pbuiltin ef args res => memoryCall ge rs m ef args res
   | _ => exec_instr ge f i rs m
 
 theorem sourceExec_internal {ge : genv} {f : Asm.Function} {i : Instruction}
@@ -51,6 +53,7 @@ theorem sourceExec_internal {ge : genv} {f : Asm.Function} {i : Instruction}
     sourceExec ge f i rs m = .Next rs' m' := by
   unfold sourceExec
   split
+  · contradiction
   · contradiction
   · exact h
 
@@ -72,6 +75,7 @@ theorem sourceStep_sound [ExternalCalls] {ge : genv} {s s' : Asm.State}
         hpc hf hi (registerArgs_sound _ _ _ hvs) ?_ rfl
       simp only [external_call, builtin_or_external_sem, hbf]
       exact .intro _ _ _ hv
+    · exact memoryCall_step hpc hf hi he
     · exact .exec_step_internal b ofs f i rs m rs' m' hpc hf hi he
 
 /-- Both spellings of the 32-bit operation are emitted by the frontend. -/
