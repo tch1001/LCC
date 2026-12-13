@@ -47,6 +47,13 @@ def scalarConstant : constant → Bool
 def scalarExpr : expression → Bool
   | .VARIABLE _ => true
   | .CONSTANT c => scalarConstant c
+  | .UNARY .MINUS e | .UNARY .PLUS e | .UNARY .BNOT e => scalarExpr e
+  | .CAST (ss, .JUSTBASE) (.SINGLE_INIT e) =>
+    let narrow := ss.all fun s => match s with
+      | .SpecType .Tchar | .SpecType .Tshort | .SpecType .Tint
+      | .SpecType .Tsigned | .SpecType .Tunsigned => true
+      | _ => false
+    (scalarSpecs ss || (!ss.isEmpty && narrow)) && scalarExpr e
   | .BINARY op a b =>
     match op with
     | .ADD | .SUB | .MUL | .DIV | .BAND | .BOR | .XOR => scalarExpr a && scalarExpr b

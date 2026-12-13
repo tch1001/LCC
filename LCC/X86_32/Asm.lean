@@ -65,6 +65,9 @@ inductive Insn where
   | storeA | storeD | storeS | storeF
   | loadC | reloadS | reloadF | flds | fldl
   | sub8 | add8
+  | negA | notA | notD | cltd
+  | movzbl | movsbl | movzwl | movswl
+  | cvtsd2ss | cvtss2sd | cvtsi2sd | cvtsi2ss
   | arith (op : Arithmetic)
   deriving DecidableEq, Repr
 
@@ -106,6 +109,18 @@ def Insn.asm : Insn → Asm.Instruction
   | .fldl => .Pfldl_m (addr 0)
   | .sub8 => .Psubl_ri .RSP 8
   | .add8 => .Paddl_ri .RSP 8
+  | .negA => .Pnegl .RAX
+  | .notA => .Pnotl .RAX
+  | .notD => .Pnotl .RDX
+  | .cltd => .Pcltd
+  | .movzbl => .Pmovzb_rr .RAX .RAX
+  | .movsbl => .Pmovsb_rr .RAX .RAX
+  | .movzwl => .Pmovzw_rr .RAX .RAX
+  | .movswl => .Pmovsw_rr .RAX .RAX
+  | .cvtsd2ss => .Pcvtsd2ss_ff .XMM0 .XMM0
+  | .cvtss2sd => .Pcvtss2sd_ff .XMM0 .XMM0
+  | .cvtsi2sd => .Pcvtsi2sd_fr .XMM0 .RAX
+  | .cvtsi2ss => .Pcvtsi2ss_fr .XMM0 .RAX
   | .arith op => op.asm
 
 def Insn.encodable : Insn → Bool
@@ -170,6 +185,18 @@ def step (s : State) : Insn → Option State
     match s.stack with
     | _ :: _ :: xs => some { s with stack := xs }
     | _ => none
+  | .negA => some { s with ax := I32.neg s.ax }
+  | .notA => some { s with ax := I32.not s.ax }
+  | .notD => some { s with dx := I32.not s.dx }
+  | .cltd => some { s with dx := I32.shr s.ax (I32.repr 31) }
+  | .movzbl => some { s with ax := I32.zero_ext 8 s.ax }
+  | .movsbl => some { s with ax := I32.sign_ext 8 s.ax }
+  | .movzwl => some { s with ax := I32.zero_ext 16 s.ax }
+  | .movswl => some { s with ax := I32.sign_ext 16 s.ax }
+  | .cvtsd2ss => some { s with xmm0 := Val.singleoffloat s.xmm0 }
+  | .cvtss2sd => some { s with xmm0 := Val.floatofsingle s.xmm0 }
+  | .cvtsi2sd => some { s with xmm0 := .Vfloat (Float.of_int s.ax) }
+  | .cvtsi2ss => some { s with xmm0 := .Vsingle (Float32'.of_int s.ax) }
   | .arith op => some (op.eval s)
 
 def exec : Code → State → Option State

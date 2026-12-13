@@ -26,6 +26,26 @@ def select : Cminor.BinaryOperation → Option Arithmetic
   | .Odivf => some .divsd
   | _ => none
 
+/-- Source type, result type and instruction sequence. Narrowing a split
+    long to int simply forgets EDX. Floating-to-integer casts are partial
+    in Cminor and stay outside this total scalar evaluator. -/
+def convert : Cminor.UnaryOperation → Option (Typ × Typ × Code)
+  | .Ocast8unsigned => some (.Tint, .Tint, [.movzbl])
+  | .Ocast8signed => some (.Tint, .Tint, [.movsbl])
+  | .Ocast16unsigned => some (.Tint, .Tint, [.movzwl])
+  | .Ocast16signed => some (.Tint, .Tint, [.movswl])
+  | .Onegint => some (.Tint, .Tint, [.negA])
+  | .Onotint => some (.Tint, .Tint, [.notA])
+  | .Onotl => some (.Tlong, .Tlong, [.notA, .notD])
+  | .Ointoflong => some (.Tlong, .Tint, [])
+  | .Olongofint => some (.Tint, .Tlong, [.cltd])
+  | .Olongofintu => some (.Tint, .Tlong, [.constD I32.zero])
+  | .Osingleoffloat => some (.Tfloat, .Tsingle, [.cvtsd2ss])
+  | .Ofloatofsingle => some (.Tsingle, .Tfloat, [.cvtss2sd])
+  | .Ofloatofint => some (.Tint, .Tfloat, [.cvtsi2sd])
+  | .Osingleofint => some (.Tint, .Tsingle, [.cvtsi2ss])
+  | _ => none
+
 def constant : Cminor.Constant → Option Scalar
   | .Ointconst x => some (.int x)
   | .Olongconst x => some (.long x)
@@ -79,6 +99,10 @@ def lower (ids : List Ident) (ts : List Typ) : Nat → Cminor.Expr → Option (T
   | _, .Econst c => do
     let x ← constant c
     return (x.typ, literal x)
+  | n, .Eunop op a => do
+    let (src, dst, insns) ← convert op
+    let (ta, ca) ← lower ids ts n a
+    if ta = src then return (dst, ca ++ insns) else none
   | n, .Ebinop op a b => do
     let i ← select op
     let (tb, cb) ← lower ids ts n b

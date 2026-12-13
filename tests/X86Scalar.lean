@@ -20,6 +20,14 @@ def rejected (t : Target) (s : String) : Bool :=
 #guard !(rejected (.x86_32 .linux) "int main(void){return 42;}")
 #guard !(rejected (.x86_64 .cygwin) "unsigned f(void){return 4294967295u;}")
 
+#guard rejected (.x86_32 .linux) "int f(int x){return (long)x;}"
+#guard rejected (.x86_32 .linux) "int f(int x){return (int)(int*)x;}"
+#guard rejected (.x86_32 .linux) "int f(double x){return (int)x;}"
+#guard rejected (.x86_32 .linux) "int f(int x){return ++x;}"
+#guard !(rejected (.x86_32 .linux) "float f(double x) { return (float)x; }")
+
+#print axioms X86_32.convert_correct
+#print axioms X86_32.lower_correct
 #print axioms ScalarLeaf.recover_call
 #print axioms ScalarLeaf.ia32_correct
 #print axioms ScalarLeaf.win64_correct

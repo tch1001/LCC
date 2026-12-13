@@ -111,6 +111,49 @@ theorem arithmetic_correct {x y : Scalar} {i : Arithmetic} {op : Cminor.BinaryOp
     | exact ⟨.single _, rfl, rfl, rfl⟩
     | exact ⟨.double _, rfl, rfl, rfl⟩
 
+private theorem signed_pair (x : Int32) :
+    I64.repr (I32.signed x) = I64.ofwords (I32.shr x (I32.repr 31)) x := by
+  rw [← I64.repr_signed (I64.ofwords _ x), I64.ofwords_add'', I64.lo_ofwords, I64.hi_ofwords]
+  have h : I32.shr x (I32.repr 31) =
+      if I32.lt x I32.zero then I32.mone else I32.zero := I32.shr_lt_zero x
+  rw [h]
+  congr 1
+  split <;> rename_i hlt
+  all_goals
+    simp only [I32.lt, BitVec.slt_eq_decide, decide_eq_true_eq,
+      show I32.zero.toInt = 0 by decide] at hlt
+    simp only [I32.signed, I32.unsigned, show I32.mone.toInt = -1 by decide,
+      show I32.zero.toInt = 0 by decide]
+    rw [BitVec.toInt_eq_toNat_cond] at hlt ⊢
+    split at * <;> omega
+
+private theorem unsigned_pair (x : Int32) :
+    I64.repr (I32.unsigned x) = I64.ofwords I32.zero x := by
+  rw [I64.ofwords_add, I32.unsigned_zero]
+  simp
+
+private theorem not_pair (x : Int64) :
+    I64.not x = I64.ofwords (I32.not (I64.hiword x)) (I32.not (I64.loword x)) := by
+  rw [← I64.decompose_not, I64.ofwords_recompose]
+
+set_option maxHeartbeats 1000000 in
+theorem convert_correct {x : Scalar} {op : Cminor.UnaryOperation}
+    {src dst : Typ} {code : Code} (s : State) (h : convert op = some (src, dst, code))
+    (hx : holds s x) (tx : x.typ = src) :
+    ∃ v : Scalar, Cminor.eval_unop op x.val = some v.val ∧ v.typ = dst ∧ Success code s v := by
+  cases op <;> simp [convert] at h
+  all_goals
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    cases x <;> simp [Scalar.typ] at tx
+    simp [holds] at hx
+    first
+    | refine ⟨.int _, rfl, rfl, ?_⟩
+    | refine ⟨.long _, rfl, rfl, ?_⟩
+    | refine ⟨.single _, rfl, rfl, ?_⟩
+    | refine ⟨.double _, rfl, rfl, ?_⟩
+    simp [Success, exec, step, holds, hx, Val.floatofsingle, Val.singleoffloat,
+      signed_pair, unsigned_pair, not_pair, I64.lo_ofwords, I64.hi_ofwords]
+
 theorem constant_correct {c : Cminor.Constant} {x : Scalar}
     (ge : Cminor.genv) (sp : Val) (h : constant c = some x) :
     Cminor.eval_constant ge sp c = some x.val := by
@@ -135,7 +178,19 @@ theorem lower_correct (ge : Cminor.genv) (sp : Val) (m : Mem) (ids : List Ident)
     obtain ⟨v, hk, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
     exact ⟨v, .eval_Econst (constant_correct ge sp hk), rfl, literal_correct s v⟩
-  | Eload | Eunop => simp [lower] at h
+  | Eload => simp [lower] at h
+  | Eunop op a iha =>
+    rw [lower] at h
+    obtain ⟨⟨src, dst, insns⟩, hi, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨ta, ca⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
+    dsimp only at h
+    split at h <;> try contradiction
+    rename_i he
+    subst ta
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+    obtain ⟨x, hx, tx, sa, ha', hsa, hl⟩ := iha hs ha
+    obtain ⟨y, hy, ty, sy, hy', hsy, hr⟩ := convert_correct sa hi hl tx
+    exact ⟨y, .eval_Eunop hx hy, ty, sy, by rw [exec_append _ _ _ _ ha', hy'], hsy.trans hsa, hr⟩
   | Ebinop op a b iha ihb =>
     rw [lower] at h
     obtain ⟨i, hi, h⟩ := Option.bind_eq_some_iff.mp h

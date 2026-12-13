@@ -2498,3 +2498,12 @@ models and a text decomposition. Root built (1,905 jobs), eight compile
 checks and seven axiom checks passed. The production x86-64 Linux driver
 still matched CompCert byte-for-byte and at runtime on six cases. See
 [receipt](docs/progress/PostParity-x86.md). Next, unary and conversion support.
+
+### 2026-12-14 — Post-parity x86, unary operations and conversions
+
+The model and lowering support 14 unary Cminor operations. The arbitrary
+expression theorem and both closed main proofs cover the new cases.
+Explicit builds and root passed (1,905 jobs). The shared source test
+compares twelve functions × 2,048 vectors per ABI, including signed
+and unsigned casts and SSE2 changes of precision. See the
+[receipt](docs/progress/PostParity-x86.md). Next, split long arithmetic.

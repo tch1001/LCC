@@ -210,3 +210,33 @@ Checks passed under the shared Lean wrapper:
 
 No new failure. Next, add unary and conversion operations to the verified
 lowering and test signed edge cases and SSE2 rounding.
+
+## 2026-12-14 — Unary operations and scalar conversions
+
+The verified selector handles Cminor integer negation and complement, long
+complement, signed and unsigned extension from 8 or 16 bits, narrowing and
+widening between 32 and 64 bits, both SSE2 changes of precision and signed
+integer→float/double. `X86_32.convert_correct` covers any register input
+holding a well-typed operand, including negative signed values and both
+halves of a long. The extended `lower_correct` composes conversion with any
+supported expression and both the IA32 and Win64 body proofs. Conversions
+are also accepted in the source preflight for scalar, pointer-free casts.
+Integer division and partial float→integer operations remain rejected.
+
+Checks passed under the shared wrapper:
+
+- `lake build LCC.X86_32.Asm LCC.X86_32.Lower LCC.X86_32.Print`
+- `lake build LCC.X86_32.LowerProof LCC.X86.ScalarSource LCC.X86.ScalarMain LCC`
+  (1,905 jobs)
+- `LEAN_JOB=../lean-job bash tests/x86-scalar.sh` (17 guards, nine standard
+  axiom reports, six assembled targets, twelve functions × 2,048 vectors
+  per ABI against GCC, including signed boundaries and rounding cases).
+- `lake env lean tests/X86ScalarMain.lean` (eight guards, seven standard
+  axiom reports).
+
+- `LEAN_JOB=../lean-job bash tests/x86_32-native.sh` and
+  `LEAN_JOB=../lean-job bash tests/x86-win64.sh` (five functions × 4,096
+  vectors for each ABI and a COFF cross-assembly).
+
+No new failure. Next, evaluate long addition and subtraction as a low
+word followed by a high word with carry or borrow.

@@ -13,6 +13,14 @@ unsigned f(unsigned x, unsigned y, unsigned z) { return x*y + (z ^ 123456u); }
 double g(int n, double a, double b, double c) { return (a - b*c) / (b+1.25); }
 float h(float x, long long n, float y) { return x*y - 2.25f; }
 long long j(int x, double y, long long z) { return z; }
+unsigned unary(unsigned n) { return -(~n); }
+int narrow(int n) { return (signed char)n + (short)n + (unsigned short)n + (unsigned char)n; }
+long long widen(int x) { return x; }
+unsigned long long extend(unsigned x) { return x; }
+long long complement(long long x) { return ~x; }
+unsigned low(unsigned long long x) { return (unsigned)x; }
+double toDouble(int n, float x) { return (double)n - (double)x; }
+float toFloat(int n, double x) { return (float)n + (float)x; }
 C
 gcc -m32 -E -P "$tmp/unit.c" -o "$tmp/unit.i"
 "${runner[@]}" lake env lean --run tests/X86Scalar.lean "$tmp"
@@ -44,6 +52,17 @@ extern U gcc_f(U, U, U);
 extern double gcc_g(int, double, double, double);
 extern float gcc_h(float, long long, float);
 extern long long gcc_j(int, double, long long);
+#define DECLARE(attr, prefix) \
+    extern attr U prefix##unary(U); \
+    extern attr int prefix##narrow(int); \
+    extern attr long long prefix##widen(int); \
+    extern attr W prefix##extend(U); \
+    extern attr long long prefix##complement(long long); \
+    extern attr U prefix##low(W); \
+    extern attr double prefix##toDouble(int,float); \
+    extern attr float prefix##toFloat(int,double)
+DECLARE(ABI,);
+DECLARE(,gcc_);
 static U bits32(float x) { union {float f; U u;} b = {x}; return b.u; }
 static W bits64(double x) { union {double f; W u;} b = {x}; return b.u; }
 int main(void) {
@@ -53,6 +72,17 @@ int main(void) {
         b = b * 22695477u + 1;
         long long k = (long long)(((W)a << 32) | b);
         double r = (double)n + 0.5;
+        const U edges[] = {0, 1, 0x7fffffff, 0x80000000u, 0xffffffffu, 0x80u, 0x8000u, 0x1000001u};
+        U e = n < sizeof(edges)/sizeof(*edges) ? edges[n] : a;
+        double fraction = n == 0 ? -0.0 : (double)(int)b / 7.0;
+        if (unary(e) != gcc_unary(e)) return 5;
+        if (narrow(e) != gcc_narrow(e)) return 6;
+        if (widen(e) != gcc_widen(e)) return 7;
+        if (extend(e) != gcc_extend(e)) return 8;
+        if (complement(k) != gcc_complement(k)) return 9;
+        if (low(k) != gcc_low(k)) return 10;
+        if (bits64(toDouble(e,fraction)) != bits64(gcc_toDouble(e,fraction))) return 11;
+        if (bits32(toFloat(e,fraction)) != bits32(gcc_toFloat(e,fraction))) return 12;
         if (f(a,b,n) != gcc_f(a,b,n)) return 1;
         if (bits64(g(n,a,b,r)) != bits64(gcc_g(n,a,b,r))) return 2;
         if (bits32(h(a,k,b)) != bits32(gcc_h(a,k,b))) return 3;
@@ -76,7 +106,11 @@ ASM
 
 for bits in 32 64; do
     flags=(-m"$bits" -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-pie -ffreestanding -fno-stack-protector)
-    gcc "${flags[@]}" -Df=gcc_f -Dg=gcc_g -Dh=gcc_h -Dj=gcc_j -c "$tmp/unit.c" -o "$tmp/ref.o"
+    rename=()
+    for function in f g h j unary narrow widen extend complement low toDouble toFloat; do
+        rename+=("-D$function=gcc_$function")
+    done
+    gcc "${flags[@]}" "${rename[@]}" -c "$tmp/unit.c" -o "$tmp/ref.o"
     gcc "${flags[@]}" -c "$tmp/test.c" -o "$tmp/test.o"
     gcc -m"$bits" -c "$tmp/x86_${bits}-linux.s" -o "$tmp/lcc.o"
     if [[ $bits == 32 ]]; then

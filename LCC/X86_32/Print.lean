@@ -41,6 +41,18 @@ def Insn.text : Insn → String
   | .fldl => "fldl\t(%esp)"
   | .sub8 => "subl\t$8, %esp"
   | .add8 => "addl\t$8, %esp"
+  | .negA => "negl\t%eax"
+  | .notA => "notl\t%eax"
+  | .notD => "notl\t%edx"
+  | .cltd => "cltd"
+  | .movzbl => "movzbl\t%al, %eax"
+  | .movsbl => "movsbl\t%al, %eax"
+  | .movzwl => "movzwl\t%ax, %eax"
+  | .movswl => "movswl\t%ax, %eax"
+  | .cvtsd2ss => "cvtsd2ss\t%xmm0, %xmm0"
+  | .cvtss2sd => "cvtss2sd\t%xmm0, %xmm0"
+  | .cvtsi2sd => "cvtsi2sd\t%eax, %xmm0"
+  | .cvtsi2ss => "cvtsi2ss\t%eax, %xmm0"
   | .arith op => op.text
 
 def validSymbol (s : String) : Bool :=
