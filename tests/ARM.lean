@@ -246,7 +246,7 @@ example : CoreProgram (Genv.globalenv byteProgram) := by
   rcases hd with rfl|rfl|rfl <;> try exact True.intro
   intro i hi
   simp at hi
-  rcases hi with rfl|rfl|rfl|rfl <;> first | exact True.intro | exact CoreOp.symbol ..
+  rcases hi with rfl|rfl|rfl|rfl <;> exact True.intro
 
 #print axioms memory_access_ready
 #print axioms exec_Mload
@@ -306,5 +306,35 @@ def countdown : Mach.Program :=
 #print axioms transl_cond_correct
 #print axioms exec_Mcond_true
 #print axioms exec_Mcond_false
+
+def opProgram (ops : Mach.Code) : Mach.Program :=
+  let f := {tiny with fn_code := ops ++ [.Mreturn]}
+  ⟨[(.xH, .Gfun (.Internal f))], [.xH], .xH⟩
+
+def casts : Mach.Program := opProgram
+  [.Mop (.Ointconst 0xF8) [] .R2, .Mop .Ocast8signed [.R2] .R2,
+   .Mop (.Oshrximm 2) [.R2] .R0]
+
+#guard execute v6 casts = some 0xFFFFFFFE
+#guard execute v7m casts = some 0xFFFFFFFE
+#guard execute v6 (opProgram [.Mop (.Ointconst 85) [] .R0,
+  .Mop (.Ointconst 2) [] .R1, .Mop .Odiv [.R0,.R1] .R0]) = some 42
+#guard execute v7m (opProgram [.Mop (.Ointconst 85) [] .R2,
+  .Mop (.Ointconst 2) [] .R3, .Mop .Odivu [.R2,.R3] .R0]) = some 42
+#guard execute v7a (opProgram [.Mop (.Ointconst 42) [] .R2,
+  .Mop .Osingleofint [.R2] .F2, .Mop .Ointofsingle [.F2] .R0]) = some 42
+#guard execute v6 (opProgram [.Mop (.Ointconst 42) [] .R2,
+  .Mop (.Ocmp (.Ccompimm .Clt 97)) [.R2] .R3,
+  .Mop (.Osel (.Ccompimm .Ceq 1) .Tint) [.R2,.R3,.R3] .R0]) = some 42
+#guard execute v7m (opProgram [.Mop (.Ointconst 42) [] .R2,
+  .Mop (.Osel (.Ccompimm .Ceq 0) .Tint) [.R2,.R2,.R3] .R0]) = some 42
+
+#print axioms cast_writes
+#print axioms shrx_register
+#print axioms ExtraOp.correct
+#print axioms cmp_correct
+#print axioms sel_correct
+#print axioms transl_op_cases
+#print axioms transl_op_correct
 
 end LCC.ARM.Tests

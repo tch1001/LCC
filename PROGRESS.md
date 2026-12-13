@@ -2510,3 +2510,9 @@ condition-code generation and conditional branches.
 [PostParity-arm](docs/progress/PostParity-arm.md) records the full set of
 condition proofs and the taken and untaken conditional branch cases. Tests
 and builds passed. Next close the remaining operation cases.
+
+## 2026-12-14 · ARM32 complete operation simulation
+
+[PostParity-arm](docs/progress/PostParity-arm.md) records complete operation
+simulation and the extended finite termination results. Builds and tests
+passed. Next lift ARM byte accesses to memory extension.

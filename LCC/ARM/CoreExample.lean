@@ -60,23 +60,13 @@ def prog (x y : Int32) : Mach.Program :=
   ⟨[(.xH, .Gfun (.Internal (fn x y)))], [.xH], .xH⟩
 
 theorem core (x y : Int32) : CoreProgram (Genv.globalenv (prog x y)) := by
-  intro b fd find
-  change (Genv.add_global (Genv.empty [.xH]) (.xH, .Gfun (.Internal (fn x y)))).find_funct_ptr b =
-    some fd at find
-  simp only [Genv.find_funct_ptr, Genv.add_global, Genv.empty, PTree.gsspec] at find
-  by_cases he : b = .xH
-  · subst b
-    simp at find
-    subst fd
-    change ∀ i ∈ (fn x y).fn_code, CoreInstr false i
-    intro i hi
-    simp [fn] at hi
-    rcases hi with rfl|rfl|rfl|rfl
-    · exact CoreOp.intconst _
-    · exact CoreOp.intconst _
-    · exact CoreOp.mla ..
-    · exact True.intro
-  · simp [he] at find
+  apply CoreProgram.of_defs
+  intro d hd
+  simp only [prog, List.mem_singleton] at hd
+  subst d
+  intro i hi
+  simp [fn] at hi
+  rcases hi with rfl|rfl|rfl|rfl <;> exact True.intro
 
 def body (cfg : Config) (x y : Int32) : Code :=
   loadimm cfg IR0 x (loadimm cfg IR1 y
