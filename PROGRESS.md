@@ -2600,3 +2600,14 @@ parser-based cases passed, including 140-deep expression and statement
 inputs, with five standard axiom checks. Next, investigate success of
 the final diagnostic passes.
 [Lane note](docs/progress/PostParity-elab.md).
+
+## 2026-12-14 • Elab lane • Direct success from syntax alone
+
+Eliminated the file-success premise for the direct grammar. Proved
+unchanged diagnostics, exact stamp count and sole removal event,
+typing, validator acceptance and return agreement. Checked results
+correspond exactly to defined source values when there are no prior
+errors. Built Checks, Elab, ElabMainProof, ElabFileProof, ElabFileSound,
+ElabDriverProof, ElabDirect and root. Thirteen regression files and 87
+axiom checks passed. Next, investigate direct local declaration handling.
+[Lane note](docs/progress/PostParity-elab.md).

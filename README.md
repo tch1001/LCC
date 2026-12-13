@@ -78,9 +78,10 @@ lexical lookup, fresh automatic local introduction, recursive integer
 expressions and function bodies with pure computations, nested blocks,
 conditionals and returns under a lexical scope relation and recursion
 budgets. An executable source-only test recognizes this grammar for
-a single `int main(void)` with such a body. A successful `Elab.elab_file` run with the driver's builtin table provably yields a
-validated program and the same partial return observation, including
-through removal of the implicit function-name array.
+a single `int main(void)` with such a body. With the driver's builtin
+table, every accepted file provably elaborates successfully, preserves
+diagnostics, passes validation and agrees on the partial return
+observation after removal of the implicit function-name array.
 
 **Size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

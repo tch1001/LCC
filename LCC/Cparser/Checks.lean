@@ -535,4 +535,78 @@ def non_linear_conditional (p : program) (cfg : CheckConfig := {}) : Diagnostics
       (fun _ _ _ _ => pure ()) (fun _ _ _ _ _ => pure ())
       (fun _ _ _ => pure ())
 
+
+/-! Proof-only interface to the diagnostic traversals. A silent statement
+    presents only unqualified int expressions to the callback and does
+    not visit a declaration. The property is independent of the budget. -/
+def Silent (s : stmt) : Prop :=
+  ∀ (fuel : Nat) (expr : location → exp → Diagnostics.Diag Unit)
+      (decl : location → decl → Diagnostics.Diag Unit),
+    (∀ l e, e.etyp = .TInt .IInt [] → expr l e = pure ()) →
+    iterStmtM fuel expr decl s = pure ()
+
+namespace Silent
+variable {l : location} {e : exp} {a b : stmt}
+
+theorem skip : Silent ⟨.Sskip, l⟩ := by
+  rintro (_ | f) expr decl run <;> rfl
+
+theorem computation (ty : e.etyp = .TInt .IInt []) : Silent ⟨.Sdo e, l⟩ := by
+  rintro (_ | f) expr decl run
+  · rfl
+  · exact run _ _ ty
+
+theorem ret (ty : e.etyp = .TInt .IInt []) : Silent ⟨.Sreturn (some e), l⟩ := by
+  rintro (_ | f) expr decl run
+  · rfl
+  · exact run _ _ ty
+
+theorem ite (ty : e.etyp = .TInt .IInt []) (yes : Silent a) (no : Silent b) :
+    Silent ⟨.Sif e a b, l⟩ := by
+  rintro (_ | f) expr decl run
+  · rfl
+  · change (expr l e >>= fun _ => iterStmtM f expr decl a >>= fun _ =>
+        iterStmtM f expr decl b) = _
+    rw [run _ _ ty, yes f expr decl run, no f expr decl run, pure_bind, pure_bind]
+
+theorem seq (first : Silent a) (second : Silent b) : Silent ⟨.Sseq a b, l⟩ := by
+  rintro (_ | f) expr decl run
+  · rfl
+  · change (iterStmtM f expr decl a >>= fun _ => iterStmtM f expr decl b) = _
+    rw [first f expr decl run, second f expr decl run, pure_bind]
+
+theorem block {ss : List stmt} (items : ∀ s ∈ ss, Silent s) : Silent ⟨.Sblock ss, l⟩ := by
+  rintro (_ | f) expr decl run
+  · rfl
+  · have loop (xs : List stmt) (h : ∀ s ∈ xs, Silent s) :
+        (do for s in xs do iterStmtM f expr decl s) = (pure () : Diagnostics.Diag Unit) := by
+      induction xs with
+      | nil => rfl
+      | cons s ss ih =>
+          simp only [List.forIn_cons, h s (by simp) f expr decl run, pure_bind]
+          exact ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    exact loop ss items
+
+theorem singleton {s : stmt} (silent : Silent s) (cfg : CheckConfig)
+    (off : cfg.option_Obranchless = false) (id : ident) (loc : location) :
+    let p : program := [⟨.Gfundef ⟨.Storage_default, false, id, [], .TInt .IInt [],
+      [], false, [], s⟩, loc⟩]
+    unused_variables p cfg = pure () ∧ unknown_attrs_program p cfg = pure () ∧
+      non_linear_conditional p cfg = pure () := by
+  intro p
+  have attrs (l : location) (e : exp) (ty : e.etyp = .TInt .IInt []) :
+      unknownAttrsTyp cfg.attributeRegistry cfg.initialEnv l e.etyp = pure () := by
+    rw [ty]
+    rfl
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [p, unused_variables, traverseProgram, List.length_cons, List.length_nil,
+      traverseProgramFuel, unusedVariablesStmt, List.forIn_nil,
+      silent _ _ _ (fun _ _ _ => rfl), pure_bind]
+  · simp only [p, unknown_attrs_program, traverseProgram, List.length_cons, List.length_nil,
+      traverseProgramFuel, unknownAttrsStmt, List.forIn_nil, silent _ _ _ attrs, pure_bind]
+    rfl
+  · simp only [non_linear_conditional, off, Bool.not_false, Bool.or_true, ↓reduceIte]
+    rfl
+
+end Silent
 end LCC.Cparser.Checks
