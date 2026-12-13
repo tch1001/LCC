@@ -2568,3 +2568,12 @@ Root 1,911 jobs. GCC and both Linux ABI harnesses returned 42. The full
 six-configuration scalar regression passed. See the
 [receipt](docs/progress/PostParity-x86.md). Next, establish explicit
 stack depth bounds for emitted scalar instructions.
+
+### 2026-12-14 — Post-parity x86, exact modeled stack use
+
+Bounded IA32 and Win64 interpreters check capacity at every instruction.
+The static peak in bytes is necessary and sufficient for a successful
+modeled run. Explicit and root builds passed (1,913 jobs). Eleven tests
+and seven standard axiom reports passed. See the
+[receipt](docs/progress/PostParity-x86.md). Next, prove temporary stack
+releases never consume caller words.

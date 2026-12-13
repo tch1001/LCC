@@ -110,6 +110,7 @@ import LCC.X86.Conventions1
 import LCC.X86_32.Stack
 import LCC.X86_32.LowerProof
 import LCC.X86_32.Decode
+import LCC.X86_32.StackBound
 import LCC.X86_32.Print
 import LCC.Backend.Conventions
 import LCC.X86.Stacklayout
@@ -289,6 +290,7 @@ import LCC.X86.PlatformCompiler
 import LCC.X86.Win64Proof
 import LCC.X86.Win64Entry
 import LCC.X86.Win64Decode
+import LCC.X86.Win64StackBound
 import LCC.X86.ScalarSource
 import LCC.X86.ScalarMain
 import LCC.X86.CheckedSource
