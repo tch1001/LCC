@@ -2538,3 +2538,11 @@ Verified signed-displacement stores and equality of post-call contents
 and access rights on every caller-visible block. LLVM and QEMU now pass
 240 load/store tests. Root and explicit builds pass. Next integrate the
 leaf shapes. [Details](docs/progress/PostParity-powerpc.md).
+
+## 2026-12-14 — Unified PowerPC leaf backend
+
+`Backend.compile_correct` covers all six supported Cminor leaf families,
+return values, visible memory and permissions. Tested all nine target
+configurations, 732 QEMU runs, 714 Unicorn runs and 272 independently
+assembled bytes. All explicit and root builds passed. Next add guarded
+program-level dispatch. [Details](docs/progress/PostParity-powerpc.md).

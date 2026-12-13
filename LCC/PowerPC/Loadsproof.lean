@@ -103,7 +103,7 @@ theorem inspect_target (c : Config) (eff : Effects) (ge : Cminor.genv)
     (cont : Cminor.Cont) (b : Block) (ofs : c.target.Ptrofs) (v : Target.Value c.target)
     (hc : inspect f = some (k,d))
     (hl : m.loadv (chunk k) (effective (.ptr b ofs) d) = some v) :
-    ∃ m', Leaf.steps c.target eff ge (.Callstate (.Internal f)
+    ∃ m', Stores.SameCaller m.raw m' m.raw ∧ Leaf.steps c.target eff ge (.Callstate (.Internal f)
       [(Target.Value.ptr (t := c.target) b ofs).toVal] cont m.raw)
       E0 (.Returnstate v.toVal (Cminor.call_cont cont) m') := by
   unfold inspect at hc
@@ -145,7 +145,7 @@ theorem compile_target (c : Config) (eff : Effects) (ge : Cminor.genv)
       runBytes c m image rs = (m.loadv (chunk k) (effective (rs 3) d)).map (write rs) ∧
       ∀ rs', runBytes c m image rs = some rs' →
         (∀ r, r ≠ 3 → rs' r = rs r) ∧
-        ∃ m', Leaf.steps c.target eff ge (.Callstate (.Internal f)
+        ∃ m', Stores.SameCaller m.raw m' m.raw ∧ Leaf.steps c.target eff ge (.Callstate (.Internal f)
           [(rs 3).toVal] cont m.raw) E0
           (.Returnstate (rs' 3).toVal (Cminor.call_cont cont) m') := by
   obtain ⟨⟨k,d⟩,hi,rfl⟩ := Option.map_eq_some_iff.mp hc

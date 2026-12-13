@@ -20,7 +20,7 @@ theorem compile_target (c : Config) (eff : Effects) (ge : Cminor.genv) (m : Mem)
     (k : Cminor.Cont) (rs : Native.Regs) (ca : Int32) :
     let w := Native.words rs
     ∃ rs', runBytes c image rs ca = some rs' ∧
-      ∃ m', Leaf.steps c.target eff ge (.Callstate (.Internal f)
+      ∃ m', Stores.SameCaller m m' m ∧ Leaf.steps c.target eff ge (.Callstate (.Internal f)
         [.Vlong (pair w 3 4), .Vlong (pair w 5 6)] k m)
         E0 (.Returnstate (.Vlong (pair rs' 3 4)) (Cminor.call_cont k) m') := by
   unfold compile at h
@@ -63,7 +63,7 @@ theorem compile_target (c : Config) (eff : Effects) (ge : Cminor.genv) (m : Mem)
     (f : Cminor.Function) (image : List Byte) (hc : compile c f = some image)
     (k : Cminor.Cont) (rs : Regset) (eq : Bool) (hbool : rs 3 = I32.zero ∨ rs 3 = I32.one) :
     ∃ rs', runBytes c image ⟨rs,eq⟩ = some rs' ∧
-      ∃ m', Leaf.steps c.target eff ge (.Callstate (.Internal f)
+      ∃ m', Stores.SameCaller m m' m ∧ Leaf.steps c.target eff ge (.Callstate (.Internal f)
         [.Vint (rs 3), .Vint (rs 4), .Vint (rs 5)] k m)
         E0 (.Returnstate (.Vint (rs' 3)) (Cminor.call_cont k) m') := by
   unfold compile at hc

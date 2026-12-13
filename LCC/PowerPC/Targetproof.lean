@@ -4,6 +4,7 @@
 -/
 import LCC.PowerPC.Encodingproof
 import LCC.Target.CminorRun
+import LCC.PowerPC.Caller
 
 namespace LCC.PowerPC.Leaf
 
@@ -107,13 +108,15 @@ theorem call_alloc_target (t : Target) (eff : Effects) (ge : Cminor.genv)
       popFrame m₁ (.Vptr b POfs.zero) f.fn_stackspace = some m₂ →
       steps t eff ge (.State f f.fn_body k (.Vptr b POfs.zero)
         (Cminor.set_params args f.fn_params) m₁) E0 (.Returnstate v (Cminor.call_cont k) m₂)) :
-    ∃ m', steps t eff ge (.Callstate (.Internal f) args k m)
+    ∃ m', Stores.SameCaller m m' m ∧ steps t eff ge (.Callstate (.Internal f) args k m)
       E0 (.Returnstate v (Cminor.call_cont k) m') := by
   obtain ⟨m₁, b, hm⟩ : ∃ m₁ b, Mem.alloc m 0 f.fn_stackspace = (m₁,b) :=
     ⟨(Mem.alloc m 0 f.fn_stackspace).1, (Mem.alloc m 0 f.fn_stackspace).2, rfl⟩
   obtain ⟨m₂, hf⟩ := Mem.range_perm_free m₁ b 0 f.fn_stackspace (by
     rw [hstack]; intro ofs ho; omega)
-  refine ⟨m₂, .step (t₁ := E0) ?_ (hbody b m₁ m₂ hm ?_) rfl⟩
+  refine ⟨m₂, ?_, .step (t₁ := E0) ?_ (hbody b m₁ m₂ hm ?_) rfl⟩
+  · rw [hstack] at hm hf
+    exact (Stores.same_alloc hm).free (Mem.fresh_block_alloc _ _ _ _ _ hm) hf
   · simp only [prepare, ht, ↓reduceIte, hm, hvars]
     exact .silent _
   · simpa only [popFrame, ↓reduceIte] using hf
@@ -125,7 +128,7 @@ theorem call_target (t : Target) (eff : Effects) (ge : Cminor.genv)
     (hbody : ∀ b m₁ m₂, popFrame m₁ (.Vptr b POfs.zero) f.fn_stackspace = some m₂ →
       steps t eff ge (.State f f.fn_body k (.Vptr b POfs.zero)
         (Cminor.set_params args f.fn_params) m₁) E0 (.Returnstate v (Cminor.call_cont k) m₂)) :
-    ∃ m', steps t eff ge (.Callstate (.Internal f) args k m)
+    ∃ m', Stores.SameCaller m m' m ∧ steps t eff ge (.Callstate (.Internal f) args k m)
       E0 (.Returnstate v (Cminor.call_cont k) m') :=
   call_alloc_target t eff ge f args k m v hvars hstack ht (fun b m₁ m₂ _ => hbody b m₁ m₂)
 
@@ -137,7 +140,7 @@ theorem return_target (t : Target) (eff : Effects) (ge : Cminor.genv)
     (he : ∀ b mem, eval (Genv.find_symbol ge) (.ptr b 0)
       (fun i => (PTree.get i (Cminor.set_params args f.fn_params)).bind (readValue t))
       ⟨mem⟩ expr = some v) :
-    ∃ m', steps t eff ge (.Callstate (.Internal f) args k m)
+    ∃ m', Stores.SameCaller m m' m ∧ steps t eff ge (.Callstate (.Internal f) args k m)
       E0 (.Returnstate v.toVal (Cminor.call_cont k) m') := by
   apply call_target t eff ge f args k m v.toVal hvars hstack ht
   intro b m₁ m₂ hf
@@ -164,7 +167,7 @@ theorem compile_target (c : Config) (eff : Effects) (ge : Cminor.genv) (m : Mem)
     (f : Cminor.Function) (k : Cminor.Cont) (rs : Regset) (code : Code)
     (hc : compile f = some code) :
     supported f ∧ Preserves rs (run code rs) workRegs ∧
-    ∃ m', steps c.target eff ge (.Callstate (.Internal f) (inputs rs (args f)) k m)
+    ∃ m', Stores.SameCaller m m' m ∧ steps c.target eff ge (.Callstate (.Internal f) (inputs rs (args f)) k m)
       E0 (.Returnstate (.Vint (run code rs 3)) (Cminor.call_cont k) m') := by
   unfold compile at hc
   split at hc
@@ -214,7 +217,7 @@ theorem compileBytes_target (c : Config) (eff : Target.Cminor.Effects) (ge : Cmi
     (m : Mem) (f : Cminor.Function) (k : Cminor.Cont) (rs : Regset) (image : List Byte)
     (hc : compileBytes f = some image) :
     Leaf.supported f ∧ ∃ rs', runBytes image rs = some rs' ∧ Leaf.Preserves rs rs' Leaf.workRegs ∧
-      ∃ m', Leaf.steps c.target eff ge (.Callstate (.Internal f) (Leaf.inputs rs (Leaf.args f)) k m)
+      ∃ m', Stores.SameCaller m m' m ∧ Leaf.steps c.target eff ge (.Callstate (.Internal f) (Leaf.inputs rs (Leaf.args f)) k m)
         E0 (.Returnstate (.Vint (rs' 3)) (Cminor.call_cont k) m') := by
   obtain ⟨code, hcode, rfl⟩ := Option.map_eq_some_iff.mp hc
   obtain ⟨hs, hp, he⟩ := Leaf.compile_target c eff ge m f k rs code hcode
