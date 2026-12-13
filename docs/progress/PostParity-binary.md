@@ -257,3 +257,22 @@ preprocessed/object/executable triples, 15 passed, including five
 constant-return results. The other 59 were rejected as unsupported or
 mismatched. Next, address the missing conversion and byte-move forms
 observed in this audit.
+
+## 2026-12-14 — integer conversion grammar and corpus report
+
+Added byte-operand forms, including mandatory REX for SPL through DIL,
+byte and word loads and stores, sign and zero extensions, 32-to-64-bit
+moves, low register view changes, SETcc with zero extension, immediate
+TEST, shifts by CL and sign extension for division. The rules keep operand
+size overrides before REX and 0F escapes after it. These additions extend
+structural coverage. Their arithmetic semantics remain open.
+
+Built Encoding and the root (1,907 jobs). `tests/binary-check.sh` passed
+on twelve positive programs in each link mode, plus negative tests, now
+including tests/c 04, 29 and 32. The new `tests/binary-corpus.sh` applies
+the read-only gate to every default-flag tests/c input without running the
+resulting PIE executables. The initial extended audit accepted 18 of 74
+cases, five with a projected execution result, and rejected 56 as unsupported
+or inconsistent. Ten cases with FLAGS directives are outside this audit.
+The script enforces the 18 known successes by number and reports all
+rejects. Next, address RIP-relative global data and PC32.

@@ -2507,3 +2507,12 @@ the two-function result. All nine positive fixture pairs passed. Audit of
 74 default-options corpus inputs gave 15 accepted and 59 rejected. No
 current build failure. Next, extend the integer conversion and byte
 instruction grammar. [Details](docs/progress/PostParity-binary.md).
+
+## 2026-12-14 — post-parity binary, integer forms and coverage
+
+Built Encoding and root. Added byte and word operations, register
+conversion, SETcc, TEST and CL shifts. Twelve positive PIE/non-PIE
+regressions passed. Added a reproducible corpus report with 18 default-
+flag successes, including five projected executions. Global data remains
+unsupported. Next, RIP-relative loads and PC32 validation.
+[Details](docs/progress/PostParity-binary.md).

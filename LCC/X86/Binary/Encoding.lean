@@ -24,10 +24,22 @@ def rex (w : Bool) (r x b : Nat) : Bytes :=
   let bits := (if w then 8 else 0) + 4 * (r/8) + 2 * (x/8) + b/8
   if bits = 0 then [] else [0x40 + bits]
 
+/-- Without REX, byte codes 4..7 name AH through BH instead of SPL
+    through DIL. Force the bare prefix even when no extension bit is set. -/
+def byteRex (r x b byteReg : Nat) : Bytes :=
+  let pre := rex false r x b
+  if 4 ≤ byteReg ∧ byteReg < 8 ∧ pre = [] then [0x40] else pre
+
 def modrm (modbits r rm : Nat) := 64*modbits + 8*(r%8) + rm%8
 
 def rr (w : Bool) (opcode : Bytes) (r rm : Nat) : Bytes :=
   rex w r 0 rm ++ opcode ++ [modrm 3 r rm]
+
+def byteRR (opcode : Bytes) (r rm : Nat) : Bytes :=
+  byteRex r 0 rm rm ++ opcode ++ [modrm 3 r rm]
+
+def testImm (d : Ireg) (n : LCC.Int32) : Bytes :=
+  (if d = .RAX then [0xa9] else rr false [0xf7] 0 (reg d)) ++ digits 4 n.toNat
 
 /-- Group 1 integer immediate, including sign-extended imm8 and the
     accumulator short encoding. The long operand form needs a signed imm32. -/
@@ -65,7 +77,12 @@ def mem (a32 w : Bool) (op : Nat) (r : Ireg) (base : Option Ireg)
   let b := base.map reg |>.getD 5
   let x := (idx.map fun i => reg i.1).getD 4
   let scale := (idx.map fun i => scaleBits i.2).getD 0
-  let pre := (if a32 then [0x67] else []) ++ rex w (reg r) x b ++ [op]
+  -- An operand-size override precedes REX. The 0F escape follows it.
+  let wordOp := op == 0x6689 || op == 0x668b
+  let opcode := if wordOp then [op%256] else if 256 ≤ op then [op/256, op%256] else [op]
+  let ext := if op = 0x88 ∨ op = 0x8a then byteRex (reg r) x b (reg r)
+    else rex w (reg r) x b
+  let pre := (if a32 then [0x67] else []) ++ (if wordOp then [0x66] else []) ++ ext ++ opcode
   let disp := if base.isNone then (0, imm 4 d)
     else if d = 0 ∧ b%8 ≠ 5 then (0, [])
     else if Fits 1 d then (1, imm 1 d)
@@ -90,7 +107,8 @@ private def encodeMem (a32 w : Bool) (op : Nat) (r : Ireg) :
 
 /-- Declarative encoding grammar for position-independent, nonbranching
     instruction fields. `Pret` is the ordinary near return. CFI and local
-    labels have no bytes. Jump and call operands are specified separately. -/
+    labels have no bytes. MOVLS is the low-register view change and is
+    also zero width. SETcc includes the zero extension. Jump and call operands are specified separately. -/
 inductive Plain : Instruction → Bytes → Prop
   | ret : Plain .Pret [0xc3]
   | nop : Plain .Pnop [0x90]
@@ -113,6 +131,32 @@ inductive Plain : Instruction → Bytes → Prop
   | storel {r a xs} (h : Memory false false 0x89 r a xs) : Plain (.Pmovl_mr a r) xs
   | storeq {r a xs} (h : Memory false true 0x89 r a xs) : Plain (.Pmovq_mr a r) xs
   | saveStore {r a xs} (h : Memory false true 0x89 r a xs) : Plain (.Pmov_mr_a a r) xs
+  | movb_mr {r a xs} (h : Memory false false 0x88 r a xs) : Plain (.Pmovb_mr a r) xs
+  | movw_mr {r a xs} (h : Memory false false 0x6689 r a xs) : Plain (.Pmovw_mr a r) xs
+  | movb_rm {r a xs} (h : Memory false false 0x8a r a xs) : Plain (.Pmovb_rm r a) xs
+  | movw_rm {r a xs} (h : Memory false false 0x668b r a xs) : Plain (.Pmovw_rm r a) xs
+  | movsb_rm {r a xs} (h : Memory false false 0x0fbe r a xs) : Plain (.Pmovsb_rm r a) xs
+  | movzb_rm {r a xs} (h : Memory false false 0x0fb6 r a xs) : Plain (.Pmovzb_rm r a) xs
+  | movsw_rm {r a xs} (h : Memory false false 0x0fbf r a xs) : Plain (.Pmovsw_rm r a) xs
+  | movzw_rm {r a xs} (h : Memory false false 0x0fb7 r a xs) : Plain (.Pmovzw_rm r a) xs
+  | movsb_rr {d s} : Plain (.Pmovsb_rr d s) (byteRR [0x0f,0xbe] (reg d) (reg s))
+  | movzb_rr {d s} : Plain (.Pmovzb_rr d s) (byteRR [0x0f,0xb6] (reg d) (reg s))
+  | movsw_rr {d s} : Plain (.Pmovsw_rr d s) (rr false [0x0f,0xbf] (reg d) (reg s))
+  | movzw_rr {d s} : Plain (.Pmovzw_rr d s) (rr false [0x0f,0xb7] (reg d) (reg s))
+  | movsl_rr {d s} : Plain (.Pmovsl_rr d s) (rr true [0x63] (reg d) (reg s))
+  | movzl_rr {d s} : Plain (.Pmovzl_rr d s) (rr false [0x89] (reg s) (reg d))
+  | movls_rr {d} : Plain (.Pmovls_rr d) ([])
+  | testl_ri {d n} : Plain (.Ptestl_ri d n) (testImm d n)
+  | setcc {c d} : Plain (.Psetcc c d) (byteRR [0x0f,0x90 + cc c] 0 (reg d) ++
+       byteRR [0x0f,0xb6] (reg d) (reg d))
+  | sall_rcl {d} : Plain (.Psall_rcl d) (rr false [0xd3] 4 (reg d))
+  | salq_rcl {d} : Plain (.Psalq_rcl d) (rr true [0xd3] 4 (reg d))
+  | shrl_rcl {d} : Plain (.Pshrl_rcl d) (rr false [0xd3] 5 (reg d))
+  | shrq_rcl {d} : Plain (.Pshrq_rcl d) (rr true [0xd3] 5 (reg d))
+  | sarl_rcl {d} : Plain (.Psarl_rcl d) (rr false [0xd3] 7 (reg d))
+  | sarq_rcl {d} : Plain (.Psarq_rcl d) (rr true [0xd3] 7 (reg d))
+  | cltd : Plain .Pcltd [0x99]
+  | cqto : Plain .Pcqto [0x48,0x99]
   | cmov {c d s} : Plain (.Pcmov c d s) (rr true [0x0f, 0x40 + cc c] (reg d) (reg s))
   | addl_rr {d s} : Plain (.Paddl_rr d s) (rr false [0x01] (reg s) (reg d))
   | subl_rr {d s} : Plain (.Psubl_rr d s) (rr false [0x29] (reg s) (reg d))
@@ -179,6 +223,31 @@ def encode : (i : Instruction) → Option {xs // Plain i xs}
     if h : n.toNat < 2^32 then some ⟨_, .movq32 h⟩
     else if h : Fits 4 (I64.signed n) then some ⟨_, .movqs h⟩
     else some ⟨_, .movabs⟩
+  | .Pmovb_mr a r => (encodeMem false false 0x88 r a).map fun v => ⟨_, .movb_mr v.2⟩
+  | .Pmovw_mr a r => (encodeMem false false 0x6689 r a).map fun v => ⟨_, .movw_mr v.2⟩
+  | .Pmovb_rm r a => (encodeMem false false 0x8a r a).map fun v => ⟨_, .movb_rm v.2⟩
+  | .Pmovw_rm r a => (encodeMem false false 0x668b r a).map fun v => ⟨_, .movw_rm v.2⟩
+  | .Pmovsb_rm r a => (encodeMem false false 0x0fbe r a).map fun v => ⟨_, .movsb_rm v.2⟩
+  | .Pmovzb_rm r a => (encodeMem false false 0x0fb6 r a).map fun v => ⟨_, .movzb_rm v.2⟩
+  | .Pmovsw_rm r a => (encodeMem false false 0x0fbf r a).map fun v => ⟨_, .movsw_rm v.2⟩
+  | .Pmovzw_rm r a => (encodeMem false false 0x0fb7 r a).map fun v => ⟨_, .movzw_rm v.2⟩
+  | .Pmovsb_rr _ _ => some ⟨_, .movsb_rr⟩
+  | .Pmovzb_rr _ _ => some ⟨_, .movzb_rr⟩
+  | .Pmovsw_rr _ _ => some ⟨_, .movsw_rr⟩
+  | .Pmovzw_rr _ _ => some ⟨_, .movzw_rr⟩
+  | .Pmovsl_rr _ _ => some ⟨_, .movsl_rr⟩
+  | .Pmovzl_rr _ _ => some ⟨_, .movzl_rr⟩
+  | .Pmovls_rr _ => some ⟨_, .movls_rr⟩
+  | .Ptestl_ri _ _ => some ⟨_, .testl_ri⟩
+  | .Psetcc _ _ => some ⟨_, .setcc⟩
+  | .Psall_rcl _ => some ⟨_, .sall_rcl⟩
+  | .Psalq_rcl _ => some ⟨_, .salq_rcl⟩
+  | .Pshrl_rcl _ => some ⟨_, .shrl_rcl⟩
+  | .Pshrq_rcl _ => some ⟨_, .shrq_rcl⟩
+  | .Psarl_rcl _ => some ⟨_, .sarl_rcl⟩
+  | .Psarq_rcl _ => some ⟨_, .sarq_rcl⟩
+  | .Pcltd => some ⟨_, .cltd⟩
+  | .Pcqto => some ⟨_, .cqto⟩
   | .Pcmov _ _ _ => some ⟨_, .cmov⟩
   | .Pleal r a => (encodeMem true false 0x8d r a).map fun v => ⟨_, .leal v.2⟩
   | .Pleaq r a => (encodeMem false true 0x8d r a).map fun v => ⟨_, .leaq v.2⟩
