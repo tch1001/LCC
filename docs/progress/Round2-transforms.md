@@ -106,3 +106,21 @@ All seven modules and LCC built (2370 jobs). All three focused tests passed
 again, including the unchanged 01–04 inputs. Ten axiom checks use propext
 and Quot.sound, eleven also use Classical.choice. Next address scope and
 repeated block-entry restrictions without changing the elaboration API.
+
+## 2026-12-14 · Lexical lifetime model
+
+Added a separate `CSemantics.ScopedLoops` for trees with declarations in
+repeatedly entered blocks. On normal, break and continue exits, it retains
+only slots present upon entry. `lookup_restrict` proves the exact lookup
+equation, including uninitialized outer slots. `LoopScopeModel` relates the
+source to a state that may still have more initialized slots. The term
+and action simulation lemmas preserve successful observations, including
+short-circuited operations. The shared TypedLoops API is unchanged.
+
+ScopedLoopSemantics, LoopScopeModel and LCC built (2372 jobs). The seven
+TransformScopedLoops cases and four standard axiom checks passed. Repeated
+initialized declarations, local writes before reads, nested for headers,
+shadowing and early exits all passed. In a negative case the hoisted target
+can see a previous local value while the source has an undefined read.
+This demonstrates why successful source evaluation remains necessary.
+Next lift the relation to all structured statements and the trace checker.

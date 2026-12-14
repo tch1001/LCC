@@ -4875,3 +4875,10 @@ transformation stage. A wide block witnesses the need for extra depth.
 The seven explicit module builds, LCC (2370 jobs), all three tests, 21
 standard axiom checks and unchanged 01–04 passed. Next examine repeated
 entry of a block containing declarations without changing the elab API.
+
+## 2026-12-14 · Round 2 transforms, repeated block entry
+
+Added lexical block lifetimes in ScopedLoops, with store restriction,
+expression and effect proofs. The shared TypedLoops interface is unchanged.
+Both modules and LCC (2372 jobs), seven scoped cases and four standard
+axiom checks passed. Next lift this relation to the loop driver proof.
