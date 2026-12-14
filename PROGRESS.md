@@ -4836,3 +4836,11 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+## 2026-12-14 — Round 2 AArch64 Linear and frame proofs
+
+Implemented ABI-specific Linear and Stacking. Proved type preservation,
+inferred bounds, frame contents, prologue and epilogue properties. The
+eight new modules, both roots and both AArch64 Lean suites passed.
+[Recovery notes](docs/progress/Round2-aarch64.md) describe the remaining
+operation injection and whole-program simulation work.
