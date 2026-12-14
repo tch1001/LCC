@@ -4953,3 +4953,10 @@ that syntax, and connected the finite observation to actual compilation.
 Five modules and LCC built. Fifteen new guards and ten standard-only
 probes passed. Next characterize finite loop derivations independently of
 budgets. See docs/progress/Round2-c2c.md.
+
+## 2026-12-14 — Round 2 AArch64 Stacking simulation
+
+Proved operation injection, external-call separation and forward
+simulation from Linear to Mach. The five new modules, roots and both
+AArch64 suites passed. The return-address existence parameter will be
+discharged in the next [composition step](docs/progress/Round2-aarch64.md).

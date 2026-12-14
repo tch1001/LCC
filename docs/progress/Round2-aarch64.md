@@ -26,3 +26,25 @@ passed. The new suite checks 14 cases including variadic arguments,
 ABI-dependent tail calls, overlaps, overflow rejection and actual
 translated frame instructions. Eleven axiom checks reported only the
 standard Lean axioms. The production driver is unchanged.
+
+## 2026-12-14 — Whole-program Linear to Mach simulation
+
+`Stackingproof.transf_program_correct` provides a forward simulation for
+every matched Linear and Mach program, with the AArch64 ABI fixed
+throughout. A successful `Stacking.transf_program` gives the match.
+The simulation accepts any return-address relation satisfying the static
+call-site existence property. `Asmgen.return_address_exists` provides
+that property for the actual next pass.
+
+`EvalInject` covers all operations, all condition forms and all addressing
+modes, preserving successful evaluations through memory injection with
+injected argument lists, stacks and symbol addresses. The step proof
+includes external and builtin calls using the AArch64 external-call
+contract, plus stack, control flow, memory, internal calls and returns.
+No termination, input behavior or instruction whitelist is required.
+
+Explicit EvalInjectScalar, EvalInjectCond, EvalInject, StackingExternal,
+Stackingproof, LCC.AArch64 and LCC builds passed (2376 jobs). Both
+AArch64 Lean suites passed. The new tests now include 17 axiom checks
+using at most the three standard Lean axioms. Next compose this proof
+with Asmgen and prove source receptiveness and behavior preservation.

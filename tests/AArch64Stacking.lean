@@ -1,5 +1,6 @@
 /- Run with lake env lean tests/AArch64Stacking.lean -/
 import LCC.AArch64.StackingFrames
+import LCC.AArch64.Stackingproof
 
 namespace LCC.AArch64
 
@@ -57,5 +58,12 @@ private def overlap : Locmap.t :=
 #print axioms Stackingproof.function_prologue_correct
 #print axioms Stackingproof.function_epilogue_correct
 #print axioms Stackingproof.transl_find_label
+
+#print axioms eval_condition_inject
+#print axioms eval_operation_inject
+#print axioms eval_addressing_inject
+#print axioms Stackingproof.external_call_parallel
+#print axioms Stackingproof.transf_step_correct
+#print axioms Stackingproof.transf_program_correct
 
 end LCC.AArch64
