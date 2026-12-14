@@ -4861,3 +4861,18 @@ The root build for TypedLoopSemantics passed. Added symbolic action proofs
 for source locals, initializers, writes, effects and normalized for clauses.
 LoopEffects and LCC built (2365 jobs), with seven parser-based tests and
 eight standard axiom checks. Next lift these results to whole loop trees.
+
+## 2026-12-14 • Round 2 Elab • Cabs loop semantics
+
+Added bounded Cabs evaluation for structured loops and scoped declarations.
+TypedLoopSemantics, ElabLoopSemantics and root built. Twelve guards, two
+standard axiom queries and actual parser runs over fixtures 03 and 04
+passed. Next, prove agreement with pre-hoisting typed evaluation.
+[Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Typed loop validation
+
+Built ElabLoopCheck and root. Its proof-producing checker accepted both
+unchanged loop fixtures and passed seventeen other tests. Semantic
+agreement was tested at eight budgets. Next, prove it for every fuel.
+[Lane note](docs/progress/Round2-elab.md).

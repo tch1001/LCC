@@ -1,0 +1,38 @@
+# Cabs loop semantics and Elab validation
+
+## 2026-12-14 • Independent bounded source evaluator
+
+`LCC.Cparser.ElabLoopSemantics` evaluates the existing Cabs syntax with
+the earlier source-name stack, integer expression and assignment semantics.
+It adds structured while, do/while and for statements. Break and continue
+are consumed by the nearest enclosing loop. The increment follows continue
+in a for loop. A return bypasses the increment and test. Declaration groups
+are expanded in source order. For-declarations have a fresh block scope.
+Sibling statements share one depth budget. A failed expression, unsupported
+path or exhausted budget cannot supply a termination result.
+
+Built TypedLoopSemantics, ElabLoopSemantics and root. The typed semantics
+is a local dependency sync of transforms `f7ffeea`. Skip sync-only commit
+`c2be141` when integrating that branch. `tests/ElabLoopSemantics.lean`
+passed twelve guards, two standard axiom queries and both unchanged files.
+With fuel 128, 03_if_while.c returned 83 and 04_for_break_continue.c
+returned 100. With fuel 4 both returned no observation. Next, validate
+the full Cabs and typed trees and prove agreement at every fuel.
+
+## 2026-12-14 • Structured translation validator
+
+`ElabLoopCheck` adds a declarative relation and proof-producing checker for
+full Cabs and post-Elab typed main functions. It covers integer expressions
+and effects, declarations and lexical scopes, both forms of if, while,
+do/while, and for with any of its expressions omitted, an expression
+initializer or a declaration group. The checker inspects unexecuted
+branches too. Iterated bodies cannot redeclare locals, since the typed
+evaluator requires a fresh stamp for each declaration. Declaration groups
+and for declarations outside iterated bodies are supported.
+
+ElabLoopCheck and root built. `tests/ElabLoopCheck.lean` passed ten
+positive cases, seven negative or altered translations and the actual
+parser, elaborator and diagnostic checkpoint on unchanged 03 and 04.
+Both accepted translations agree across eight test budgets. The
+`validate_typed` axiom report is standard. Next, prove monotonicity and
+finite-fuel semantic equivalence for every accepted translation.
