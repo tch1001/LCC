@@ -348,6 +348,92 @@ theorem copyAlign_built (l : Layout built) (ty : type) :
   | _ => rfl
 termination_by ty
 
+/-- Aggregate initialization must use the declared types to cast members
+    and the projected layout to place them. Recover the declared members
+    by tag, retaining the checked target sizes and alignments. -/
+private def tagged (id : Ident) : composite_definition → Bool
+  | .Composite key _ _ _ => decide (key = id)
+
+def lookup (l : Layout t) (id : Ident) : Option composite := do
+  let co ← PTree.get id l.raw
+  let .Composite _ _ ms _ ← l.defs.find? (tagged id)
+  return { co with co_members := ms }
+
+theorem lookup_declared (l : Layout t) (id : Ident) (co : composite)
+    (h : l.lookup id = some co) :
+    .Composite id co.co_su co.co_members co.co_attr ∈ l.defs := by
+  unfold lookup at h
+  cases hg : PTree.get id l.raw with
+  | none => simp [hg] at h
+  | some raw =>
+    cases hf : l.defs.find? (tagged id) with
+    | none => simp [hg,hf] at h
+    | some d =>
+      obtain ⟨key,su,ms,a⟩ := d
+      have he := List.find?_some hf
+      simp only [tagged, decide_eq_true_eq] at he
+      subst key
+      have hd := List.mem_of_find?_eq_some hf
+      obtain ⟨c, hc, _, ha, hu⟩ := build_composite_env_charact id su
+        (ms.map (storageMember t)) a _ _ l.checked (List.mem_map_of_mem hd)
+      rw [hg] at hc
+      cases hc
+      simp only [hg,hf,Option.bind_eq_bind,Option.bind_some,Option.pure_def] at h
+      cases h
+      simp only [ha,hu,hd]
+
+theorem lookup_built (l : Layout built) (id : Ident) :
+    l.lookup id = PTree.get id l.builtEnv := by
+  have hb := l.checked
+  rw [storageDefs_built] at hb
+  unfold lookup builtEnv
+  cases hg : PTree.get id l.raw with
+  | none => rfl
+  | some co =>
+    cases hf : l.defs.find? (tagged id) with
+    | none =>
+      have hd := build_composite_env_domain _ _ _ _ hb hg
+      exact False.elim ((List.find?_eq_none.mp hf _ hd) (by simp [tagged]))
+    | some d =>
+      obtain ⟨key,su,ms,a⟩ := d
+      have he := List.find?_some hf
+      simp only [tagged, decide_eq_true_eq] at he
+      subst key
+      obtain ⟨c,hc,hm,_⟩ := build_composite_env_charact _ _ _ _ _ _ hb
+        (List.mem_of_find?_eq_some hf)
+      rw [hg] at hc
+      cases hc
+      rw [← hm]
+      rfl
+
+def nextField (l : Layout t) (pos : Int) (m : member) : Int :=
+  next_field l.raw pos (storageMember t m)
+
+def layoutField (l : Layout t) (pos : Int) (m : member) : Res (Int × bitfield) :=
+  layout_field l.raw pos (storageMember t m)
+
+private theorem storageMember_built (m : member) : storageMember built m = m := by
+  cases m <;> simp [storageMember, storage_built]
+
+theorem nextField_built (l : Layout built) (pos : Int) (m : member) :
+    l.nextField pos m = next_field l.builtEnv pos m := by
+  rw [nextField, storageMember_built]
+  rfl
+
+theorem layoutField_built (l : Layout built) (pos : Int) (m : member) :
+    l.layoutField pos m = layout_field l.builtEnv pos m := by
+  rw [layoutField, storageMember_built]
+  rfl
+
+theorem unionOffset_built (l : Layout built) (id : Ident) (ms : members) :
+    l.unionOffset id ms = union_field_offset l.builtEnv id ms := by
+  have he : storageMember built = _root_.id := funext storageMember_built
+  rw [unionOffset, he, List.map_id]
+  rfl
+
+theorem nonnegative (l : Layout t) (ty : type) : 0 ≤ l.size ty :=
+  typeSize_pos t l.raw ty
+
 end Layout
 
 end LCC.Target

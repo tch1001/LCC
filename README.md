@@ -65,8 +65,16 @@ check. `LCC.Target.Cshmgen` lowers Clight after local simplification, using
 the selected layout and external signatures. `LCC.Target.SimplLocals`
 also accepts Clight before this pass. `LCC.Target.SimplExpr` lowers Csyntax
 through both passes and runs the resulting Cminor. Input types and
-initializers must already match the selected ABI. Full lowering simulations
-are established at the deployed target. There, `execute_safe` relates a
+initializers must already match the selected ABI. The separate
+`LCC.Target.Initializers.translate` routine builds scalar and aggregate
+initializer data from typed expressions and a checked target layout.
+Successful lists occupy exactly the target type's size. Across all four
+passes, `lower_globals` proves preservation of symbols, external visibility,
+volatility, function signatures and the exact initial memory result on
+every target. `lower_entry` checks Cminor entry directly on the original
+unit. `LCC.Target.Source` supplies width-correct Csyntax builtins for eager
+pointer selection. Full lowering simulations are established at the
+deployed target. There, `execute_safe` relates a
 successful interpreter run to source C semantics under the usual safety
 hypothesis, independently of subsequent code generation. Its guarded
 `compileFor` agrees with `Compiler.transf_c_program` on matching requests.
@@ -275,8 +283,9 @@ mains to PowerPC instruction bytes. Its result theorem uses local instruction
 semantics. Cminor leaves also support paired long arithmetic, binary
 floating-point arithmetic, byte/halfword/word loads and stores, and
 e5500 conditional selection. A typed integer main and supported scalar
-companion functions can share a verified text section with an offset table. Source-to-binary verification
-remains incomplete.
+companion functions can share a verified text section with an offset table.
+General code generation for the other targets and verification of the
+whole source-to-binary path remain open.
 CompCert’s licence applies and public distribution remains unauthorized.
 
 **Trust boundary.** Verified: Csyntax → pre-expansion Asm, under the explicit
