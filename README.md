@@ -161,7 +161,10 @@ entry contract is inhabited for any caller return address.
 A separate [integer loop proof](docs/progress/Round2-binary.md) covers
 projected execution of register-only AMD64 leaves with a 16-byte frame
 through RET. `LCC.Binary.Loop.evaluate` checks both files and returns
-the dynamic instruction offsets and low 32 bits of RAX.
+the dynamic instruction offsets and low 32 bits of RAX. For each valid
+loaded entry the trace and result are unique, even with fresh values for
+undefined arithmetic flags at every step. Run `bash tests/binary-loop.sh`
+after building `lcc` and `LCC`.
 
 The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
 proves exact recovery of the expanded program from accepted non-debug Linux

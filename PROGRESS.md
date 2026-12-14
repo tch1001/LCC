@@ -5087,3 +5087,11 @@ Added big-step Cabs execution rules. Proved declaration splitting preserves
 bounded execution. Built ElabLoopExec, ElabLoopGroups and root. Three
 standard axiom queries and two examples passed. Next, prove execution
 equivalence. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 · AMD64 concrete flag choices
+
+The [concrete loop proof](docs/progress/Round2-binary.md) covers arbitrary
+choices of each undefined flag at each dynamic step. Module and root built
+in 2,370 jobs. Forty loaded-memory replays, 10 original binary comparisons,
+336 mutations, 42 guards and 20 proof queries passed. Next integrate the
+accepted machine traces with the expanded and source programs.

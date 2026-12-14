@@ -431,7 +431,7 @@ import LCC.Cfrontend.C2CDirectProgram
 import LCC.Driver.Integration.Candidate
 import LCC.Runtime.SaveFrame
 import LCC.X86.Binary.Rip
-import LCC.X86.Binary.Loop.Witness
+import LCC.X86.Binary.Loop.Concrete
 import LCC.X86.Binary.Loop.Fuel
 import LCC.Cfrontend.C2CClosed
 import LCC.Cparser.ElabPrimaryProof

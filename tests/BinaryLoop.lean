@@ -1,4 +1,4 @@
-import LCC.X86.Binary.Loop.Witness
+import LCC.X86.Binary.Loop.Concrete
 import LCC.X86.Binary.Loop.Fuel
 
 open LCC.Binary LCC.Binary.Loop
@@ -71,3 +71,21 @@ private def check (body : Bytes) (fuel : Nat := 16) :=
 #print axioms run_fuel
 #print axioms execute_fuel
 #print axioms evaluate_fuel
+
+#print axioms Concrete.update_refines
+#print axioms step_concrete
+#print axioms Path.concrete
+#print axioms Returned.completed
+#print axioms ConcretePath.unique
+#print axioms Completed.unique
+#print axioms Returns.iff_completed
+
+-- The two undefined ZF choices give different branch destinations. The
+-- checker rejects this use of ZF above instead of choosing a convenient one.
+private def arbitraryBranch (choice : Bool) : Option Nat := do
+  let c := startBody 1024 (fun _ => 0) (fun _ => false)
+  let d ← concreteStep [0xf7,0xe8] 64 (fun _ => choice) c
+  let e ← concreteStep [0x74,2] 64 (fun _ => false) d
+  return e.pc
+#guard arbitraryBranch false == some 17
+#guard arbitraryBranch true == some 19
