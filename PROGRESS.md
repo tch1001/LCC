@@ -4851,3 +4851,10 @@ execution of accepted linked integer leaves for arbitrary valid caller
 memory, volatile registers and flags. Both new modules and root built in
 2,367 jobs. All 40 guards passed, with only standard proof dependencies.
 Next add PIE and ET_EXEC differential checks and artifact mutation tests.
+
+## 2026-12-14 · Real PIE and ET_EXEC loop checks
+
+All ten [linked checks](docs/progress/Round2-binary.md) agreed with native
+status. All 336 artifact mutations, missing fuel and malformed frames were
+rejected. The original binary suite passed. Next prove uniqueness of the
+returning trace from a fixed caller state.
