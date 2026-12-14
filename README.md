@@ -32,6 +32,10 @@ loops. `LCC.Integration.LoopSource.check_returns` equates the checked
 trace and unique source return to every projected machine return under
 the supported entry conditions. The [per-file audit](docs/progress/Round2-candidates.tsv)
 records the original checker on all 74 default-option programs.
+The final proof run passed 160 Lean test and tool files. The full
+inventory checked 137,406 declarations in 928 local modules. The
+[combined regression results](docs/progress/Round2-integration.md#combined-checks)
+include the 84-program differential corpus and all six target families.
 
 **Combined snapshot (2026-12-14).** The [stage-by-stage proof record](docs/progress/PostParity-integration.md)
 lists the assumptions and remaining work for each optional source,

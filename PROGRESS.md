@@ -5190,3 +5190,21 @@ axiom reports and a corollary passed. Next, scoped transform composition.
   uninitialized second iteration. The all-module audit covered 137,406
   declarations and 69,754 theorem declarations across 928 modules, all
   standard-only. The updated test inventory and target gates continue.
+
+## 2026-12-14 · Round 2 combined gate
+
+All six branch tips were merged by `e4bbb26`. The final scoped source
+composition is `d9518f3`, with CLI regressions at `de469ca`. The full
+post-parity gate and final proof rerun passed. Explicit builds covered
+562 changed modules. All 160 Lean test and tool files passed, along
+with the 928-module axiom audit, 84 ordinary and 84 debug comparisons,
+94 upstream cases, 45 interpreter cases, 168 exports, 12 Coq checks
+and the native target suites. PowerPC ran all 768 QEMU vectors.
+
+The default source checker reached four of 74 files through loaded
+AMD64 returns. The two new unchanged inputs returned 83 and 100 on
+checked traces of 478 and 575 instructions. The unchanged production
+theorem still ends at pre-expansion Asm. Next extend the source grammar
+and machine semantics beyond this checked integer fragment, and the
+AArch64 backend before Linear and beyond unexpanded Asm. Optimization
+remains deferred. See [the full receipt](docs/progress/Round2-integration.md).
