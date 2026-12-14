@@ -129,24 +129,36 @@ def validate (p q : C.program) : Bool :=
     code.closed (slots ρ) && source s && target (slots ρ) t && decide (code = lower t)
   | _, _ => false
 
-theorem validate_converges {p q : C.program} {f : Nat} {v : Int32}
+/-- Add a syntax-dependent allowance for block-to-sequence expansion.
+    The allowance is independent of the number of loop iterations. -/
+def targetFuel (p : C.program) (f : Nat) : Nat :=
+  match entry p with
+  | some (_, s) => extra s + f
+  | none => f
+
+theorem validate_bound {p q : C.program} {f : Nat} {v : Int32}
     (hc : validate p q) (h : TypedLoops.runProgram f p = some v) :
-    ∃ k, ∀ n ≥ k, Loops.runProgram n q = some v := by
+    ∀ n ≥ targetFuel p f, Loops.runProgram n q = some v := by
   unfold validate at hc
   split at hc
   · rename_i ρ s τ t hp hq
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
     rw [typed_observe, observe_iff hp] at h
-    have he := source_converges hc.1.1.2 h
+    have he := source_bound hc.1.1.2 h
     rw [hc.2, entry_read hp, ← entry_read hq] at he
-    obtain ⟨k, hk⟩ := he
-    refine ⟨k, fun n hn => ?_⟩
+    rw [targetFuel, hp]
+    intro n hn
     rw [target_observe, observe_iff hq]
-    obtain ⟨o, hr, ho, _⟩ := target_realizes hc.1.2 (live_slots τ) (hk n hn)
+    obtain ⟨o, hr, ho, _⟩ := target_realizes hc.1.2 (live_slots τ) (he n hn)
     cases o <;> try contradiction
     cases ho
     exact hr
   · contradiction
+
+theorem validate_converges {p q : C.program} {f : Nat} {v : Int32}
+    (hc : validate p q) (h : TypedLoops.runProgram f p = some v) :
+    ∃ k, ∀ n ≥ k, Loops.runProgram n q = some v :=
+  ⟨targetFuel p f, validate_bound hc h⟩
 
 theorem validate_sound {p q : C.program} {f : Nat} {v : Int32}
     (hc : validate p q) (h : TypedLoops.runProgram f p = some v) :

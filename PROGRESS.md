@@ -5045,3 +5045,11 @@ successful checked Elab calls by typing, actual runs and source execution.
 ElabLoopComplete and root built. Seven axiom reports and two corollaries
 passed. Next, unbounded source execution rules.
 [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 · Round 2 transforms, explicit loop fuel bound
+
+Proved the computable additive bound `LoopProof.targetFuel p f` for every
+transformation stage. A wide block witnesses the need for extra depth.
+The seven explicit module builds, LCC (2370 jobs), all three tests, 21
+standard axiom checks and unchanged 01–04 passed. Next examine repeated
+entry of a block containing declarations without changing the elab API.

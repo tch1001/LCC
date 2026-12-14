@@ -84,3 +84,25 @@ This is a checked fragment and an optional companion to the production
 driver. Repeated execution of a declaration, globals, calls, memory, gotos
 and switches remain outside this particular proof. Next strengthen
 convergence to a computable fuel bound suitable for bounded clients.
+
+## 2026-12-14 · Computable additive fuel bound
+
+Replaced the existential depth in the source proof with the explicit
+threshold `extra s + f`. `extra` charges the block list spine, takes the
+maximum of branch costs and carries the body allowance through a loop
+unchanged. Induction covers recursive re-entry of a loop and the generated
+skip-initialized for continuation. Both the original eventual-convergence
+interface and the existential target theorem remain available.
+
+`LoopProof.validate_bound`, `TransformTrace.checkLoops_bound` and
+`transformWithDebug_loop_bound` now give the post-hoisting observation at
+every fuel at least `LoopProof.targetFuel p f`. The same bound suffices for
+all five intermediate outputs. A flat block of 48 updates terminates at
+source fuel four, exhausts that fuel after flattening, and succeeds at the
+computed target fuel. Updated the command-line regression to run the target
+at its proved allowance. The checker itself still never evaluates a return.
+
+All seven modules and LCC built (2370 jobs). All three focused tests passed
+again, including the unchanged 01–04 inputs. Ten axiom checks use propext
+and Quot.sound, eleven also use Classical.choice. Next address scope and
+repeated block-entry restrictions without changing the elaboration API.
