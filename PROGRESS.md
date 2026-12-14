@@ -4843,3 +4843,11 @@ Built two [loop modules](docs/progress/Round2-binary.md) and the root
 in 2,365 jobs. All 30 decode, arithmetic and rejection guards passed.
 The register refinement and condition-code proofs use only standard
 axioms. Next prove dynamic execution and connect it to the linked image.
+
+## 2026-12-14 · AMD64 loop execution through RET
+
+[Loop.evaluate_sound](docs/progress/Round2-binary.md) proves projected
+execution of accepted linked integer leaves for arbitrary valid caller
+memory, volatile registers and flags. Both new modules and root built in
+2,367 jobs. All 40 guards passed, with only standard proof dependencies.
+Next add PIE and ET_EXEC differential checks and artifact mutation tests.
