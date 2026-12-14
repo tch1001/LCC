@@ -259,6 +259,10 @@ atom tables. Both require entry name `main`.
 The extended whole-program theorem covers terminating while, do-while
 and for loops, including continue, break and return. Its separate typed-C
 evaluator requires enough fuel for the source run.
+The optional [typed loop checker](docs/progress/Round2-c2c.md)
+connects the transformed program in a driver capture to the exact Csem,
+pre-expansion Asm and checked expanded Asm behaviors. It requires a
+successful frontend run and independently checked non-debug expansion.
 The regular command-line path still runs the unrestricted C2C translator.
 
 ## Historical release validation (2026-12-05)

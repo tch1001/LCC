@@ -4876,3 +4876,20 @@ Built ElabLoopCheck and root. Its proof-producing checker accepted both
 unchanged loop fixtures and passed seventeen other tests. Semantic
 agreement was tested at eight budgets. Next, prove it for every fuel.
 [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 · Round 2 C2C, captured loops to expanded Asm
+
+The actual driver execution, a recognized post-transformation program
+and successful typed loop evaluation yield the exact Csem and compiled
+behavior sets through checked non-debug expansion. The module and root
+built. Ten guards passed including unchanged 01–04, with five standard
+axiom reports. Next prove budget monotonicity and concrete run recovery.
+See docs/progress/Round2-c2c.md.
+
+## 2026-12-14 · Round 2 C2C, finite result and machine executions
+
+Proved uniqueness under independent source and target budget changes
+and recovered both concrete Asm runs at the accepted machine budget.
+Three modules and the root built. Six guards and eleven standard-axiom
+checks passed. Next remove the successful frontend premise via checks
+before conversion. See docs/progress/Round2-c2c.md.
