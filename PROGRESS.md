@@ -4851,3 +4851,10 @@ Proved operation injection, external-call separation and forward
 simulation from Linear to Mach. The five new modules, roots and both
 AArch64 suites passed. The return-address existence parameter will be
 discharged in the next [composition step](docs/progress/Round2-aarch64.md).
+
+## 2026-12-14 — Round 2 AArch64 composition
+
+`LinearBackend.compile` has forward and backward simulations from Linear
+to unexpanded assembly, plus equal behavior sets for safe sources.
+Explicit module and both root builds and both Lean suites passed.
+[Proof scope and next execution checks](docs/progress/Round2-aarch64.md).

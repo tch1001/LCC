@@ -48,3 +48,26 @@ Stackingproof, LCC.AArch64 and LCC builds passed (2376 jobs). Both
 AArch64 Lean suites passed. The new tests now include 17 axiom checks
 using at most the three standard Lean axioms. Next compose this proof
 with Asmgen and prove source receptiveness and behavior preservation.
+
+## 2026-12-14 — Linear to unexpanded assembly
+
+`LinearBackend.compile a syms p` runs Stacking then Asmgen, failing if
+either pass rejects. `stacking_correct` specializes Stacking to the actual
+Asmgen return-address relation with its static existence theorem.
+`compile_forward` and `compile_backward` apply to every success for
+Linux AAPCS64 or Apple. They use the existing ExternalCalls contract,
+symbol placement decisions and an Asm.Relocation model satisfying the
+high/low address identity. There are no further syntax, safety,
+termination or execution assumptions in either simulation.
+
+`behavior_improves` maps each unexpanded assembly behavior to a source
+behavior with CompCert's usual improvement relation. `same_behaviors`
+gives equality of observable behavior sets if all source behaviors are
+safe. Earlier lowering to Linear, expansion, printing, machine-code
+execution and production driver selection remain outside these proofs.
+
+Explicit LinearBackend, LCC.AArch64 and LCC builds passed (2377 jobs).
+tests/AArch64Stacking.lean passed 19 guards and 24 standard-axiom queries,
+including the composed simulations and behavior results. The original
+tests/AArch64.lean also passed. Next add direct semantic execution checks
+for internal calls, loops, stack slots and memory on both ABIs.

@@ -1,6 +1,7 @@
 /- Run with lake env lean tests/AArch64Stacking.lean -/
 import LCC.AArch64.StackingFrames
 import LCC.AArch64.Stackingproof
+import LCC.AArch64.LinearBackend
 
 namespace LCC.AArch64
 
@@ -65,5 +66,46 @@ private def overlap : Locmap.t :=
 #print axioms Stackingproof.external_call_parallel
 #print axioms Stackingproof.transf_step_correct
 #print axioms Stackingproof.transf_program_correct
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open LinearBackend Smallstep
+
+private def symbols : Asmgen.Symbols := ⟨fun _ => false, fun _ _ => true⟩
+
+private def mainOnly (code : Linear.code) (size : Int := 0) : Linear.program :=
+  ⟨[(.xH, .Gfun (.Internal ⟨signature_main, size, code⟩))], [.xH], .xH⟩
+
+private def compiles (a : Archi.AbiKind) (p : Linear.program) : Bool :=
+  match compile a symbols p with
+  | .ok _ => true
+  | .error _ => false
+
+private def sum (x : Int32) : Linear.program :=
+  mainOnly [.Lop (.Ointconst x) [] .R1, .Lop (.Ointconst 0) [] .R19,
+    .Llabel .xH, .Lop .Oadd [.R19, .R1] .R19, .Lop (.Oaddimm I32.mone) [.R1] .R1,
+    .Lsetstack .R19 .Local 0 .Tint, .Lcond (.Ccompimm .Cgt 0) [.R1] .xH,
+    .Lgetstack .Local 0 .Tint .R0, .Lreturn]
+
+#guard compiles .AAPCS64 (sum 17)
+#guard compiles .Apple (sum 42)
+#guard !compiles .Apple (mainOnly [.Lop .Oadd [.R0] .R0, .Lreturn])
+#guard !compiles .AAPCS64 (mainOnly [.Lsetstack .R1 .Incoming 0 .Tint, .Lreturn])
+#guard !compiles .Apple (mainOnly [.Lreturn] POfs.max_unsigned)
+
+example [ExternalCalls] (a : Archi.AbiKind) (rel : Asm.Relocation) (syms : Asmgen.Symbols)
+    (p : Linear.program) (tp : Asm.Program) (tr : compile a syms p = .ok tp) :
+    ForwardSimulation (Linear.semantics (abi := ⟨a⟩) p) (Asm.semantics a rel tp) ∧
+    BackwardSimulation (Linear.semantics (abi := ⟨a⟩) p) (Asm.semantics a rel tp) :=
+  ⟨compile_forward rel tr, compile_backward rel tr⟩
+
+#print axioms Linear.semantics_receptive
+#print axioms compile_inv
+#print axioms stacking_correct
+#print axioms compile_forward
+#print axioms compile_backward
+#print axioms LinearBackend.behavior_improves
+#print axioms same_behaviors
 
 end LCC.AArch64
