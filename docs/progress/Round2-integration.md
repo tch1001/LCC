@@ -177,3 +177,25 @@ itself never executes supplied files.
 The combined proof and regression gate now includes the command tests,
 binary mutation and dynamic trace tests, plus both transformation
 validator profiles. A full combined rerun is pending.
+
+## 2026-12-14 · Repeated block-local declarations
+
+After the initial proof gate passed its 156 test and tool files, the
+last contributor delivered scoped-local adequacy. The current version
+extends `LoopSource.read` with the scoped validator. It requires the
+same lifetime model to validate both canonical and actual syntax trees.
+The original fresh-stamp route remains. `Input.transport` proves
+agreement at every observation budget, including exhaustion. All five
+post-hoist intermediates agree above the explicit bound
+`LoopProof.targetFuel`. Each returned value must originate at the raw
+source and pass through a validated typed tree with well-defined reads.
+
+All six peer tips are ancestors of `e4bbb26`. The added modules, changed
+integration modules, entry proofs and root built in 2,436 jobs. The six
+guards and six standard-only axiom queries in
+`tests/integration/LoopScoped.lean` passed. Five additional examples
+exercise repeated local initialization, nested shadowing, continue,
+break and nested for loops. A sixth example reads an uninitialized local
+on its second iteration. The hoisted evaluator can return the stale
+integer, but both source semantics reject it and no listing is certified.
+The scoped CLI, final proof audit and native reruns remain in progress.

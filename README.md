@@ -189,7 +189,8 @@ The checker can reject an input, including on resource exhaustion.
 `CheckedSource.emit`, `verify` and `candidate` preserve the original
 constant-frame successes and also check terminating signed-int loops on
 x86-64 Linux. For the loop route, the raw-source semantics use inductive
-Cabs rules. The five C-to-C stages are translation-validated, followed by
+Cabs rules, including fresh local declarations on each loop iteration.
+The five C-to-C stages are translation-validated, followed by
 direct conversion, compiled assembly and expansion proofs. The loaded
 function trace must match the expanded program through RET. Checks use
 a budget of 1,024 and may reject on exhaustion. See the

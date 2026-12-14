@@ -5180,3 +5180,8 @@ Built ElabScopedComplete and root. Proved the scoped validator complete
 for its typing rules and agreement on the shared fragment. Seven standard
 axiom reports and a corollary passed. Next, scoped transform composition.
 [Lane note](docs/progress/Round2-elab.md).
+
+- All six round 2 contributor tips landed through `e4bbb26`. The
+  [combined checker](docs/progress/Round2-integration.md) now validates
+  repeated block locals with lexical scope restoration. Six guards
+  passed, including a stale-value rejection. Final gates are underway.
