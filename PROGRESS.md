@@ -4902,3 +4902,10 @@ Connected the independent derivations to real checked elaboration and
 eventual typed results. Built ElabLoopTermination and root. Six standard
 axiom queries and two corollaries passed. Next, address repeated lexical
 declarations. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Scoped validation
+
+Added a second checker for local declarations in loop bodies and proved
+scope restoration across every exit. Built ElabScopedCheck, ElabScopedFlow,
+six typed dependencies and root. Four axiom reports and eleven tests passed.
+Next, scoped whole-program agreement. [Lane note](docs/progress/Round2-elab.md).

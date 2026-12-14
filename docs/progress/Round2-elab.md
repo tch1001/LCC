@@ -135,3 +135,22 @@ an exhausted budget. The module and root built. Six standard axiom queries
 and two corollaries passed in `tests/ElabLoopTermination.lean`. Next,
 address repeated block-local declarations using the separate typed
 lifetime semantics. Preserve the current API.
+
+## 2026-12-14 • Repeated local declarations
+
+`ElabScopedCheck` adds a distinct checker with a scoped typing relation.
+The same name can shadow an outer binding. Redeclaration in a single block
+is excluded. Declarations are permitted as block items, including inside
+loop bodies, and extend only the remaining siblings. `ElabScopedFlow`
+proves that the original source stack and typed store correspond after
+exiting any executed prefix of a block. This handles abrupt exits before
+later declarations as well as shadowed writes. The checker uses active
+stamp freshness. Full-function uniqueness is a separate downstream check.
+
+The six exact typed dependency files in `11dfe12` come from transforms
+`1d04823`. All six, both new modules and root built.
+`tests/ElabScopedCheck.lean` passed four standard axiom reports, eight
+scoped program comparisons and three rejected alterations, including
+unreachable code and a change to the destination of an update. The second
+entry of a body did not inherit a previously initialized local's value.
+Next, lift restoration to every scoped execution.
