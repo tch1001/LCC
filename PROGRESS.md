@@ -4937,3 +4937,10 @@ execution of accepted linked integer leaves for arbitrary valid caller
 memory, volatile registers and flags. Both new modules and root built in
 2,367 jobs. All 40 guards passed, with only standard proof dependencies.
 Next add PIE and ET_EXEC differential checks and artifact mutation tests.
+
+## 2026-12-14 · Round 2 transforms, convergence through block flattening
+
+`source_converges` maps successful pre-hoisting control flow to the common
+loop language at all sufficiently high fuel. Explicit LoopCode, LoopSource
+and LCC builds (2367 jobs), seven guards and ten axiom checks passed. Next
+realize the common tree on the actual hoisted syntax.

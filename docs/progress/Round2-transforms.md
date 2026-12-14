@@ -33,3 +33,20 @@ hoisted locals. It gives no general memory or aliasing model.
 LoopEffects and LCC built (2365 jobs). The seven focused regressions and
 eight axiom queries passed, using only propext and Quot.sound. Next lift the
 simulation to whole control-flow trees, including early exits.
+
+## 2026-12-14 · Source convergence
+
+`LoopCode` preserves explicit sequencing, removes skips at the block list
+spine, and models break, continue and return exits. `source_converges`
+takes a successful pre-hoisting run at any finite fuel and a syntactic
+fragment check. It proves every sufficiently deep execution of the common
+tree returns the projected outcome. The threshold accommodates block
+flattening that increases sequence depth. The proof covers arbitrary
+incoming stores, initializers, while, do, for, nested loops and early exits.
+Only skips or expression statements are permitted for normalized for-loop
+initialization and increment clauses. Switch labels are outside this proof.
+
+Built LoopCode and LoopSource explicitly and LCC (2367 jobs). All focused
+source guards and ten axiom queries passed with at most propext,
+Classical.choice and Quot.sound. Next prove the converse direction at the
+hoisted target and compose the actual driver passes.

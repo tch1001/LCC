@@ -336,6 +336,8 @@ import LCC.Cparser.TransformProof
 import LCC.Cparser.TransformDriverProof
 import LCC.Cparser.TypedLoopSemantics
 import LCC.Cparser.LoopEffects
+import LCC.Cparser.LoopCode
+import LCC.Cparser.LoopSource
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
