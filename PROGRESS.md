@@ -4865,3 +4865,11 @@ The [witness proof](docs/progress/Round2-binary.md) gives a unique
 projected result and trace per compatible loaded entry. The changed
 modules and root built in 2,368 jobs. The complete loop tests passed.
 Next relate the acceptance threshold to the exact trace length.
+
+## 2026-12-14 · Exact AMD64 loop fuel bound
+
+[Loop.evaluate_fuel](docs/progress/Round2-binary.md) proves rejection for
+every insufficient budget and stability for every sufficient one. The
+module and root built in 2,369 jobs. All 40 guards and 13 proof checks
+passed. Next prove the result robust to per-instruction choices of
+undefined flags.

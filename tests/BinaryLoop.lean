@@ -1,4 +1,5 @@
 import LCC.X86.Binary.Loop.Witness
+import LCC.X86.Binary.Loop.Fuel
 
 open LCC.Binary LCC.Binary.Loop
 
@@ -66,3 +67,7 @@ private def check (body : Bytes) (fuel : Nat := 16) :=
 #print axioms Returned.unique
 #print axioms Returns.iff_returned
 #print axioms Returns.image
+
+#print axioms run_fuel
+#print axioms execute_fuel
+#print axioms evaluate_fuel
