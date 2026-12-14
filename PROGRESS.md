@@ -4860,3 +4860,11 @@ execution of accepted linked integer leaves for arbitrary valid caller
 memory, volatile registers and flags. Both new modules and root built in
 2,367 jobs. All 40 guards passed, with only standard proof dependencies.
 Next add PIE and ET_EXEC differential checks and artifact mutation tests.
+
+### 2026-12-14 — Round 2 paired Asm and AMD64 execution
+- `LoopRefinement.check_sound` transfers the expanded singleton result to
+  projected byte execution for all valid entries. The complete dynamic
+  byte-PC list agrees. `check_runs` constructs an aligned caller for any
+  64-bit return address. See `docs/progress/Round2-expand.md`.
+- The three modules and root built. The 13 axiom reports, eight unchanged
+  file pairs and negative tests passed. Next prove integer test agreement.

@@ -147,7 +147,10 @@ theorem for the program.
 The [loop trace checker](docs/progress/Round2-expand.md) maps every
 executed instruction in an accepted single-function expanded Asm run to
 its checked position in both ELF files. It omits labels and CFI from the
-byte-PC list. This projection alone does not execute the linked bytes.
+byte-PC list. `Binary.LoopRefinement.check` additionally executes a
+projection of the linked bytes. Success proves the two executions have
+the same full sequence of relative PCs and the same integer result. The
+entry contract is inhabited for any caller return address.
 
 A separate [integer loop proof](docs/progress/Round2-binary.md) covers
 projected execution of register-only AMD64 leaves with a 16-byte frame

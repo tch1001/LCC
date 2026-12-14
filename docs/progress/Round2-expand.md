@@ -34,3 +34,38 @@ cases. The shared `lean-job` wrapper was used for builds and tests.
 These are currently Asm executions with validated byte positions. Next
 compare the full dynamic PC list and result with the independent AMD64
 projection and compose both execution proofs for the same located symbol.
+
+## 2026-12-14 — Paired execution and a caller witness
+
+Reviewed the separate AMD64 decoder and execution commits `7d3036c` and
+`b39e9bc` before merging them. `LCC.X86.Binary.LoopRefinement` now checks
+full trace and return-value equality for the Asm projection and
+`Loop.evaluate`. Both executions must succeed. The check includes
+`Binary.validate` on the supplied object and executable, with no expected
+result or program shape supplied by the caller.
+
+`paired` gives a single `Located` symbol, a dynamic Asm `Observed` path,
+a bounded list of executed addresses and `Loop.Returns` on that same
+list and integer. `check_sound` transfers the unique result supplied by
+any expanded-behavior proof to actual projected byte execution.
+`check_runs` constructs an aligned, disjoint stack at zero load bias for
+each 64-bit caller address. The guard `exe.size + 64 < 2^64` reserves
+enough address space for this witness. The general return proof applies
+to arbitrary compatible load biases, stacks, memory, register contents
+and flags under the projected entry contract.
+
+The projected body is register-only. A standard 16-byte frame and its
+scratch store and RET are handled separately. Unsupported decodings,
+external calls, exceptions, startup, unrelated machine state and hardware
+effects remain outside this model. The correspondence is by relative
+PC trace and integer return, without assuming or proving equality of
+intermediate register banks.
+
+The three expanded-trace modules and root built in 2,370 jobs. The
+13 axiom reports were within the standard three. The independent
+comparison tests rejected unequal PC lists, unequal values and paired
+failure. Repeating `bash tests/loop-trace.sh` now checked both machines
+on all eight artifacts. They matched exactly at the address counts and
+results recorded above. Exhausted fuel and both damaged files were
+rejected for each artifact. Next prove local integer condition agreement
+including signed overflow, independently of the whole-run check.
