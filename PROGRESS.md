@@ -5022,3 +5022,18 @@ every insufficient budget and stability for every sufficient one. The
 module and root built in 2,369 jobs. All 40 guards and 13 proof checks
 passed. Next prove the result robust to per-instruction choices of
 undefined flags.
+
+### 2026-12-14 — Round 2 paired Asm and AMD64 execution
+- `LoopRefinement.check_sound` transfers the expanded singleton result to
+  projected byte execution for all valid entries. The complete dynamic
+  byte-PC list agrees. `check_runs` constructs an aligned caller for any
+  64-bit return address. See `docs/progress/Round2-expand.md`.
+- The three modules and root built. The 13 axiom reports, eight unchanged
+  file pairs and negative tests passed. Next prove integer test agreement.
+
+### 2026-12-14 — Round 2 integer conditions
+- `LoopFlags` proves signed subtraction overflow and condition agreement for
+  CMP, TEST, Jcc and CMOV with agreeing operands. PF is undefined in Asm,
+  so parity conditions remain outside this result.
+- The module, root, eight regression cases and nine axiom checks passed.
+  See `docs/progress/Round2-expand.md`. Next combine uniqueness results.

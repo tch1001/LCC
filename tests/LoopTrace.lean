@@ -1,5 +1,5 @@
 import LCC.Driver.Integration.Expanded
-import LCC.X86.Binary.LoopTrace
+import LCC.X86.Binary.LoopRefinement
 import LCC.X86.Binary.Pipeline
 
 open LCC Binary
@@ -13,6 +13,18 @@ namespace TraceTest
 #print axioms LoopTrace.observe_sound
 #print axioms LoopTrace.Observed.terminates
 #print axioms LoopTrace.Observed.result
+
+#print axioms LoopRefinement.agree_iff
+#print axioms LoopRefinement.check_iff
+#print axioms LoopRefinement.paired
+#print axioms LoopRefinement.check_sound
+#print axioms LoopRefinement.caller
+#print axioms LoopRefinement.check_runs
+
+#guard LoopRefinement.agree (some ([0,4,9,13],0)) (some ([0,4,9,13],0))
+#guard !LoopRefinement.agree none none
+#guard !LoopRefinement.agree (some ([0,4,9,13],0)) (some ([0,4,13,9],0))
+#guard !LoopRefinement.agree (some ([0,4,9,13],0)) (some ([0,4,9,13],1))
 
 def fuel : Nat := 4096
 
@@ -29,8 +41,8 @@ def compile (path : String) : IO (Asm.program × (Ident → String) × String) :
 def damage (b : ByteArray) (off : Nat) := b.set! off (b[off]! + 1)
 
 def pair (path : String) (u : Input) (expectLoop : Bool) : IO Unit := do
-  unless validate u.name u.program u.obj u.exe do
-    throw (IO.userError s!"{path} ELF validation failed")
+  unless LoopRefinement.check fuel u.name u.program u.obj u.exe do
+    throw (IO.userError s!"{path} AMD64 refinement failed")
   let some s := locate u u.program.prog_main | throw (IO.userError "no main symbol")
   let some (pcs,n) := LoopTrace.observe fuel u
     | throw (IO.userError s!"{path} trace failed")
@@ -39,13 +51,14 @@ def pair (path : String) (u : Input) (expectLoop : Bool) : IO Unit := do
     throw (IO.userError s!"{path} trace disagrees with actual run or symbol extent")
   let backwards := (pcs.zip pcs.tail).any fun (a,b) => decide (b ≤ a)
   unless backwards == expectLoop do throw (IO.userError s!"{path} unexpected control flow")
-  if (LoopTrace.observe (pcs.length - 1) u).isSome then
+  if LoopRefinement.check (pcs.length - 1) u.name u.program u.obj u.exe then
     throw (IO.userError s!"{path} accepted exhausted fuel")
   let brokenObj := {u with obj := damage u.obj (s.val.obj.off u.obj)}
   let brokenExe := {u with exe := damage u.exe (s.val.exe.off u.exe + s.val.exe.size - 1)}
-  if (LoopTrace.observe fuel brokenObj).isSome || (LoopTrace.observe fuel brokenExe).isSome then
+  if LoopRefinement.check fuel u.name u.program brokenObj.obj u.exe ||
+      LoopRefinement.check fuel u.name u.program u.obj brokenExe.exe then
     throw (IO.userError s!"{path} accepted corrupt instruction bytes")
-  IO.println s!"{path} traced {pcs.length} instructions in {s.val.exe.size} bytes, result {n.toNat}"
+  IO.println s!"{path} matched {pcs.length} instructions in {s.val.exe.size} bytes, result {n.toNat}"
 
 end TraceTest
 
