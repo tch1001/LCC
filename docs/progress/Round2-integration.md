@@ -25,3 +25,28 @@ loop shape and run, expansion, strict assembly readback and ELF validation.
 They fail the original constant-frame test. These separate successes do
 not compose to a source execution theorem yet. Next complete the per-file
 breakdown and connect the new loop proofs.
+
+### Original candidate coverage
+
+Run `bash tests/binary-corpus.sh --breakdown > candidates.tsv` after
+building the compiler and proof modules, with `RUNTIME` set as for
+`--source`. The script builds a fresh GCC transcript, LCC object and PIE
+for each default-option test. The [saved table](Round2-candidates.tsv)
+has one row per source, in shell glob order. The diagnostic and expansion
+checks have budget 1,024. The extra host stack accommodates long register
+lookup chains when probing programs rejected by the source checker.
+
+| First outcome | Inputs |
+| --- | ---: |
+| Unavailable header during preprocessing | 43 |
+| Unsupported top-level source shape | 22 |
+| Unsupported typed statements | 7 |
+| Accepted | 2 |
+
+On the empty-header profile, replay of active directives found 39 first
+missing `stdio.h`, three `stdarg.h` and one `stddef.h`. Each column after
+`missing-header` is an independent test of the actual transcript. The old
+typed, transformation and C2C validators each accept two. Both transformed
+loop tests accept four. Expansion accepts 23, the original frame pattern
+matches five, strict assembly readback accepts 58 and ELF validation
+accepts 19. None of these counts includes the ten explicit-flag tests.

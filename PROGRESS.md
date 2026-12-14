@@ -4908,3 +4908,8 @@ inferred bounds, frame contents, prologue and epilogue properties. The
 eight new modules, both roots and both AArch64 Lean suites passed.
 [Recovery notes](docs/progress/Round2-aarch64.md) describe the remaining
 operation injection and whole-program simulation work.
+
+- Round 2 integration recorded [all 74 source verdicts](docs/progress/Round2-candidates.tsv).
+  The original checker accepted two. Missing headers stopped 43, top-level
+  shape stopped 22 and typed statements stopped seven. Run
+  `bash tests/binary-corpus.sh --breakdown` to repeat the audit.

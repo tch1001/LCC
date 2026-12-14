@@ -26,6 +26,10 @@ together with `separate_transf_c_program_correct`,
 `LCC.CompilerTrace.transf_c_program_outcome`, each depending on exactly
 `[propext, Classical.choice, Quot.sound]` (`tests/ProofBoundary.lean`).
 
+[Round 2 source checks](docs/progress/Round2-integration.md) include a
+[per-file audit](docs/progress/Round2-candidates.tsv) of the original
+checker on all 74 default-option programs.
+
 **Combined snapshot (2026-12-14).** The [stage-by-stage proof record](docs/progress/PostParity-integration.md)
 lists the assumptions and remaining work for each optional source,
 interpreter and machine-code check. All 84 normal assembly and execution

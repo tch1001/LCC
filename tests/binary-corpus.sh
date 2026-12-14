@@ -3,8 +3,8 @@
 # Build lcc and LCC.X86.Binary.Check first. The programs are not executed.
 set -euo pipefail
 case "${1:-}" in
-  ""|--source) ;;
-  *) echo "usage: tests/binary-corpus.sh [--source]" >&2; exit 2 ;;
+  ""|--source|--breakdown) ;;
+  *) echo "usage: tests/binary-corpus.sh [--source|--breakdown]" >&2; exit 2 ;;
 esac
 lcc=${LCC:-.lake/build/bin/lcc}
 runtime=${RUNTIME:-../runtime}
@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for source in tests/c/*.c; do
   if grep -q '^// FLAGS:' "$source"; then
-    echo "skipped nondefault $source"
+    echo "skipped nondefault $source" >&2
     continue
   fi
   path="$work/${source##*/}"
@@ -20,6 +20,13 @@ for source in tests/c/*.c; do
   "$lcc" -stdlib "$runtime" -c "$path.i" -o "$path.o"
   "$lcc" -stdlib "$runtime" -pie "$path.o" -o "$path.exe"
 done
+if [[ "${1:-}" == "--breakdown" ]]; then
+  # Keep the evidence budget fixed. The interpreter needs a larger host
+  # stack to execute deep register-map chains in unaccepted programs.
+  ulimit -s 262144
+  lake env lean --tstack=262144 --run tests/integration/CandidateBreakdown.lean "$work"/*.i
+  exit 0
+fi
 lake env lean --run tests/BinaryCorpus.lean "$work"/*.i
 if [[ "${1:-}" == "--source" ]]; then
   lake env lean --run tests/integration/CandidateCorpus.lean "$work"/*.i
