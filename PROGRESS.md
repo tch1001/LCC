@@ -4858,3 +4858,10 @@ All ten [linked checks](docs/progress/Round2-binary.md) agreed with native
 status. All 336 artifact mutations, missing fuel and malformed frames were
 rejected. The original binary suite passed. Next prove uniqueness of the
 returning trace from a fixed caller state.
+
+## 2026-12-14 · AMD64 returning trace uniqueness
+
+The [witness proof](docs/progress/Round2-binary.md) gives a unique
+projected result and trace per compatible loaded entry. The changed
+modules and root built in 2,368 jobs. The complete loop tests passed.
+Next relate the acceptance threshold to the exact trace length.

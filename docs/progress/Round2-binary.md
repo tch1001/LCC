@@ -80,3 +80,18 @@ including the earlier call and relocation tests.
 
 No current build failures. Next show that any two complete projected
 executions from the same entry agree on the trace and result.
+
+## 2026-12-14 · Uniqueness of a complete trace
+
+`LCC.X86.Binary.Loop.Witness` proves determinacy without relying on the fuel
+used for checking. The `Returned` predicate now explicitly records the
+fetched ADD RSP and RET bytes, which the checker already validated.
+`Path.unique` uses the fact that the register-only decoder cannot step
+past that point. `Returned.unique` shows equality of the relative PC lists
+and 32-bit results for any two executions from the same entry.
+`Returns.iff_returned` characterizes all such results for every compatible
+entry and `Returns.image` supplies a concrete memory under layout premises.
+
+The two modules and root built in 2,368 jobs. All 40 guards, ten axiom
+queries, 10 artifact pairs and 336 mutations passed again. Next prove
+that the machine trace length is exactly the minimum fuel for acceptance.
