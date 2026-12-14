@@ -4851,3 +4851,10 @@ Built ElabLoopCheck and root. Its proof-producing checker accepted both
 unchanged loop fixtures and passed seventeen other tests. Semantic
 agreement was tested at eight budgets. Next, prove it for every fuel.
 [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Unique loop observations
+
+Proved source evaluation monotone and successful return values unique
+across budgets. Built ElabLoopMonotone and root. Four standard axiom
+checks passed. Next, typed loop exit preservation.
+[Lane note](docs/progress/Round2-elab.md).

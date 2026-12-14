@@ -36,3 +36,12 @@ parser, elaborator and diagnostic checkpoint on unchanged 03 and 04.
 Both accepted translations agree across eight test budgets. The
 `validate_typed` axiom report is standard. Next, prove monotonicity and
 finite-fuel semantic equivalence for every accepted translation.
+
+## 2026-12-14 • Monotonicity and uniqueness
+
+`ElabLoopMonotone` proves successful statement, block and program results
+persist at every larger budget. `evalProgram_unique` proves agreement
+between arbitrary successful budgets on the same source, independently
+of validation. The module and root built. Four standard axiom checks and
+a corollary ordering failed and successful budgets passed in
+`tests/ElabLoopMonotone.lean`. Next, carry stores across typed loop exits.
