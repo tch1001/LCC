@@ -4853,3 +4853,12 @@ and recovered both concrete Asm runs at the accepted machine budget.
 Three modules and the root built. Six guards and eleven standard-axiom
 checks passed. Next remove the successful frontend premise via checks
 before conversion. See docs/progress/Round2-c2c.md.
+
+## 2026-12-14 · Round 2 C2C, frontend success from syntax
+
+Separated real conversion and initial-state existence from termination,
+proved the shorter syntax check equivalent to successful capture with
+that syntax, and connected the finite observation to actual compilation.
+Five modules and LCC built. Fifteen new guards and ten standard-only
+probes passed. Next characterize finite loop derivations independently of
+budgets. See docs/progress/Round2-c2c.md.

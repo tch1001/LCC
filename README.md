@@ -257,8 +257,10 @@ and for loops, including continue, break and return. Its separate typed-C
 evaluator requires enough fuel for the source run.
 The optional [typed loop checker](docs/progress/Round2-c2c.md)
 connects the transformed program in a driver capture to the exact Csem,
-pre-expansion Asm and checked expanded Asm behaviors. It requires a
-successful frontend run and independently checked non-debug expansion.
+pre-expansion Asm and checked expanded Asm behaviors. Its syntax check
+through transformation guarantees that the actual frontend succeeds.
+A finite typed return and independently checked non-debug expansion
+suffice for the behavior theorem.
 The regular command-line path still runs the unrestricted C2C translator.
 
 ## Historical release validation (2026-12-05)
