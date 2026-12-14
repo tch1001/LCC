@@ -26,6 +26,7 @@ def Returned (m : Machine.Mem) (base size sp ra : Nat)
   ∃ body t x,
     Path scratch base size ⟨13,bodyBank sp regs flags⟩ body t ∧
     pcs = 0 :: 4 :: 9 :: (body ++ [t.pc,t.pc+4]) ∧ t.pc+5 = size ∧
+    Machine.Holds scratch (base+t.pc) epilogue ∧
     t.bank.regs .ax = some x ∧ x.setWidth 32 = n ∧
     Machine.step ⟨base+t.pc,sp-8,x.toNat,scratch⟩ =
       some ⟨base+t.pc+4,sp,x.toNat,scratch⟩ ∧
@@ -95,7 +96,7 @@ theorem execute_sound {fuel exe s pcs n} (h : execute fuel exe s = some (pcs,n))
       entry.returnSlot.disjoint (.inl (by omega))
     have add := Machine.add_rsp (sp := sp-8) (a := x.toNat) last.split.1 (by omega)
     rw [show sp-8+8 = sp by omega] at add
-    exact ⟨body,t,x,hp,rfl,ht,hx,hv,add,Machine.ret last.split.2 slot hi entry.address⟩
+    exact ⟨body,t,x,hp,rfl,ht,last,hx,hv,add,Machine.ret last.split.2 slot hi entry.address⟩
   next => contradiction
 
 /-- Bind the execution to a mapped public main in the validated object

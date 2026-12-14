@@ -1,4 +1,4 @@
-import LCC.X86.Binary.Loop
+import LCC.X86.Binary.Loop.Witness
 
 open LCC.Binary LCC.Binary.Loop
 
@@ -61,3 +61,8 @@ private def check (body : Bytes) (fuel : Nat := 16) :=
 #guard (check [0x31,0xc0,0xeb,0xfc-1]).isNone            -- before body
 #guard (check [0x31,0xc0,0xc3]).isNone                   -- unmatched stack frame
 #guard (run (prologue ++ [0x31,0xc0] ++ epilogue.take 4) 16 ⟨13,unknown⟩).isNone
+
+#print axioms Path.unique
+#print axioms Returned.unique
+#print axioms Returns.iff_returned
+#print axioms Returns.image
