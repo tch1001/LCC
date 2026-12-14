@@ -18,7 +18,18 @@ expect_reject() {
 }
 # An independent counted loop exercises a third body and iteration count.
 printf 'int main(void) { int x=11; do x-=2; while(x>4); return x; }\n' > "$work/extra.c"
-for src in tests/c/{03_if_while,04_for_break_continue}.c "$work/extra.c"; do
+cat > "$work/scoped.c" <<'C'
+int main(void) {
+  int i = 0, total = 0;
+  while (i < 5) {
+    int x = i;
+    { int i = x + 1; total += i; }
+    i++;
+  }
+  return total;
+}
+C
+for src in tests/c/{03_if_while,04_for_break_continue}.c "$work/extra.c" "$work/scoped.c"; do
   path="$work/${src##*/}"
   "${cmd[@]}" emit "$src" > "$path.s"
   gcc -c "$path.s" -o "$path.o"
@@ -52,4 +63,17 @@ expect_reject verify "$src" "$a.o" "$b.exe"
 expect_reject emit-passes "$src"
 printf 'int main(void) { while(1){} return 0; }\n' > "$work/bad.c"
 expect_reject emit "$work/bad.c"
+# This frame and its hoisted loop can return a stale value. Compiling
+# the file produces test artifacts. Never run the undefined program.
+cat > "$work/stale.c" <<'C'
+int main(void) {
+  int i=0;
+  while(i<2) { int x; if (!i) x=7; else return x; i++; }
+  return 0;
+}
+C
+"$lcc" -stdlib "$runtime" -E "$work/stale.c" > "$work/stale.i"
+"$lcc" -stdlib "$runtime" -c "$work/stale.i" -o "$work/stale.o"
+"$lcc" -stdlib "$runtime" -pie "$work/stale.o" -o "$work/stale"
+expect_reject candidate "$work/stale.c" "$work/stale.i" "$work/stale.o" "$work/stale"
 echo 'Checked source loops passed emission, PIE, ET_EXEC, mismatched inputs and exhaustion tests'

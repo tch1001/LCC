@@ -199,3 +199,32 @@ break and nested for loops. A sixth example reads an uninitialized local
 on its second iteration. The hoisted evaluator can return the stale
 integer, but both source semantics reject it and no listing is certified.
 The scoped CLI, final proof audit and native reruns remain in progress.
+
+### Scoped execution and whole-library audit
+
+The CLI regression now includes shadowing an outer iterator within
+each iteration, plus a stale read on the second iteration. It accepted
+all four defined fixtures for both canonical PIE and marked ET_EXEC
+routes. Both shadowing cases returned 15. The seven rejections include
+the undefined program. Its object and executable were supplied only as
+data, without native execution.
+
+At `d9518f3` the explicit build of all 928 local modules passed in
+2,438 jobs. The all-source boundary scan and
+`bash tools/check-lcc-axioms.sh` passed. The complete dependency audit
+includes generated and private declarations. Only `propext`,
+`Classical.choice` and `Quot.sound` or subsets were present.
+
+| Group | Modules | Declarations | Theorem declarations |
+| --- | ---: | ---: | ---: |
+| Library | 920 | 137,123 | 69,702 |
+| Standalone | 3 | 189 | 22 |
+| Compiler | 3 | 55 | 23 |
+| Exporter | 2 | 39 | 7 |
+| Total | 928 | 137,406 | 69,754 |
+
+The independent [original 74-case table](Round2-candidates.tsv)
+reproduced byte for byte from fresh builds. All 84 normal and 84 debug
+cases, 94 selected upstream cases, 45 interpreter cases, 168 exports and
+12 Coq typechecks passed. The complete combined run and updated test
+inventory are still in progress.

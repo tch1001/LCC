@@ -5185,3 +5185,8 @@ axiom reports and a corollary passed. Next, scoped transform composition.
   [combined checker](docs/progress/Round2-integration.md) now validates
   repeated block locals with lexical scope restoration. Six guards
   passed, including a stale-value rejection. Final gates are underway.
+
+- The scoped CLI accepted both shadowing artifacts and rejected the
+  uninitialized second iteration. The all-module audit covered 137,406
+  declarations and 69,754 theorem declarations across 928 modules, all
+  standard-only. The updated test inventory and target gates continue.
