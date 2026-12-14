@@ -4920,3 +4920,12 @@ Proved source evaluation monotone and successful return values unique
 across budgets. Built ElabLoopMonotone and root. Four standard axiom
 checks passed. Next, typed loop exit preservation.
 [Lane note](docs/progress/Round2-elab.md).
+
+### 2026-12-14 — Round 2 expanded Asm trace
+- `LoopLayout` and `LoopTrace` prove checked projection of the actual
+  expanded execution to relative PCs in both files. A success gives
+  `ProgramBehaves` and a dynamic path with individual ELF instruction sites.
+- Both modules, root, seven axiom queries and the PIE/non-PIE trace tests
+  passed for unchanged programs 01–04. The loops executed 478 and 575
+  non-directive instructions. Next compare with independently decoded
+  AMD64 execution. See `docs/progress/Round2-expand.md`.
