@@ -123,16 +123,14 @@ Csyntax semantics under source safety. Both models prove exact stack
 capacity requirements and preservation of the incoming body frame.
 The proofs stop before execution of assembly text or machine bytes.
 
-The [AArch64 backend](docs/progress/PostParity-aarch64.md) proves
-whole-program forward and backward simulations from Mach to unexpanded
-Asm on both Linux and Apple ABIs. A successful translation suffices for
-instruction coverage, including conditional branches. The proofs use
-the external-call interface, symbol choices, a compatible relocation
-model and the translation's return-address relation. The separate
-[Linear and Stacking work](docs/progress/Round2-aarch64.md) proves
-forward simulation to Mach for matched programs and a return-address
-relation with a witness for every call. Composition, earlier passes,
-expansion, printing and driver support remain open.
+The [AArch64 backend](docs/progress/Round2-aarch64.md) proves
+whole-program forward and backward simulations from Linear through Mach
+to unexpanded Asm on both Linux and Apple ABIs. Each successful translation
+preserves all observable behaviors of safe sources. The proofs use the
+external-call interface, symbol choices and a compatible relocation
+model. [Asmgen](docs/progress/PostParity-aarch64.md) supplies the required
+return-address relation. Earlier passes, expansion, printing and driver
+support remain open.
 
 The experimental [PowerPC backend](docs/progress/PostParity-powerpc.md)
 checks integer mains and scalar companions, with packed section layout,

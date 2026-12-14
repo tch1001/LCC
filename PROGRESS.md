@@ -4971,3 +4971,10 @@ Proved source and typed statements and blocks agree on all exit kinds
 and failures at every budget. Built ElabLoopFlow, ElabLoopStmtProof and
 root. Seven axiom reports and an uncaught jump corollary passed. Next,
 whole-program validator soundness. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 — Round 2 AArch64 composition
+
+`LinearBackend.compile` has forward and backward simulations from Linear
+to unexpanded assembly, plus equal behavior sets for safe sources.
+Explicit module and both root builds and both Lean suites passed.
+[Proof scope and next execution checks](docs/progress/Round2-aarch64.md).
