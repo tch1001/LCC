@@ -455,3 +455,5 @@ import LCC.Cparser.ElabGroupProof
 import LCC.Cfrontend.C2CLoopProgram
 import LCC.Driver.Integration.Interpret
 import LCC.ARM.PrintAsmProof
+import LCC.ARM.LinearBackend
+import LCC.ARM.StackingSlots

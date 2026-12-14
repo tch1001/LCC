@@ -8,7 +8,7 @@ lld=${ARM_LLD:-ld.lld-19}
 python=${ARM_PYTHON:-python3}
 wrapper=()
 if [[ -n ${LEAN_JOB:-} ]]; then wrapper=("$LEAN_JOB"); fi
-"${wrapper[@]}" lake build LCC.ARM.PrintAsm LCC.ARM.CoreExample
+"${wrapper[@]}" lake build LCC.ARM.LinearBackend LCC.ARM.CoreExample
 dir=$(mktemp -d "$PWD/.lake/arm-smoke.XXXXXXXX")
 trap 'rm -rf -- "$dir"' EXIT
 export TMPDIR="$dir"

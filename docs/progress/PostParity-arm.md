@@ -396,3 +396,70 @@ No OS or C runtime is linked.
 Next move the source boundary earlier through Linear and stack layout.
 Full post-expansion simulation, runtime semantics, the rest of the ARM
 frontend and backend and driver integration are still open.
+
+## 2026-12-14 · Linear stack packing
+
+Added the Linear syntax, executable Lineartyping checker, callee-save
+and slot bound inference, Stacking translation and `emitLinear` entry
+point through the experimental GNU printer. Stack offsets use 32-bit
+pointers throughout. Bounds include nested builtin arguments, clobbers
+and ABI-specific outgoing areas. The callee-save set is enumerated in
+register-index order.
+
+Proved bound coverage, label lookup, frame-header separation and
+alignment, simplified store equality and load refinement. For any
+successfully translated function, writable frame and typed initial
+registers, `Stacking.callee_save_roundtrip` proves that the real Mach
+steps save the designated registers and can restore them from
+arbitrary subsequent register contents. `save_correct` additionally
+preserves disjoint reads and permission maps. `restore_correct` works
+with any memory satisfying the saved-word invariant. These results
+use ARM byte memory. The separate `emitLinear_boundary` statement
+still locates the whole-program simulation at Mach to pre-expansion
+assembly. Linear operational semantics and the complete Stacking
+simulation with stack memory injection are outstanding.
+
+Five explicit modules built, along with root (1,954 jobs). The ARM
+suite passed with 141 guards and only standard proof axioms.
+`LEAN_JOB=../lean-job tests/arm-smoke.sh` passed all 288 emulated calls.
+The added Linear fixture allocates a local slot, uses R4 and D8 and
+checks that each physical callee-saved register survives intact.
+Next formalize the ARM location-map and Linear step semantics and prove
+the stack injection relation. The C frontend and earlier lowering
+stages, post-expansion semantics and production driver remain open.
+
+## 2026-12-14 · Linear operational semantics and stack steps
+
+Added ARM location algebra with overlap invalidation and typed slot
+normalization. `Linear.Step` covers all instruction forms, call and
+return, builtins, external calls and stack allocation. The common
+small-step adapter uses the existing ARM trace and symbol projections.
+
+`Stacking.SlotMatch` relates register contents and valid local and
+outgoing slots to the actual ARM stack block. It allows refinement
+of undefined values. Proved initialization on allocation, aligned
+disjoint intervals separated from the frame header, read/write
+preservation including overlap, register clobbers and builtin result
+updates. `outgoing_to_incoming` derives the incoming parameter relation
+from the caller's outgoing area and a call site. `setstack_preserved`
+and `getstack_preserved` match the corresponding checked Linear steps by
+one real Mach step. They assume an existing matching frame, membership
+of the instruction in checked code and, for reads, the caller link and
+parameter and function lookup invariants. These are local step results.
+The relation does not yet track relocation of pointers into stack data
+or the rest of the call stack.
+
+All 64 ARM modules were built explicitly. Root passed (1,957 jobs).
+`tests/ARM.lean` passed 148 guards and 123 axiom queries, including
+three with no axioms and the rest using only propext, Classical.choice
+and Quot.sound or subsets. The original proof-source scan passed (157
+modules), as did the same scan with the queue seeded by the eight ARM
+root imports (95 modules). The linked suite passed 288 calls again.
+
+Next extend the relation to memory injections for the shifted Cminor
+data area and source pointers, prove frame entry/exit and preservation
+across calls, and complete Linear-to-Mach simulation. General earlier
+lowering from C, external runtime instances, physical expansion and
+binary correctness and production driver integration remain open.
+The integration gate selected `a751c2a` before the two Linear commits.
+These later results are branch-local.

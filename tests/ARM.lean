@@ -4,6 +4,8 @@ import LCC.ARM.FixupExecution
 import LCC.ARM.FixupLocations
 import LCC.ARM.ExpandFrameProof
 import LCC.ARM.PrintAsmProof
+import LCC.ARM.LinearBackend
+import LCC.ARM.StackingSlots
 
 namespace LCC.ARM.Tests
 
@@ -536,5 +538,70 @@ def instructionText (cfg : Config) (i : Asm.Instruction) : Option String :=
 #print axioms TargetPrinter.words64_image
 #print axioms TargetPrinter.printProgram_inv
 #print axioms TargetPrinter.emitMach_boundary
+
+def lin : Linear.Function :=
+  ⟨signature_main, 5, [.Lop (.Ointconst 42) [] .R4,
+    .Lsetstack .R4 .Local 0 .Tany32,.Lgetstack .Local 0 .Tany32 .R0,.Lreturn]⟩
+
+def linearProgram : Linear.Program := ⟨[(.xH,.Gfun (.Internal lin))],[.xH],.xH⟩
+
+def linearCode (cfg : Config) (f : Linear.Function) : Option Mach.Code :=
+  match Stacking.transf_function cfg f with
+  | .ok tf => some tf.fn_code
+  | .error _ => none
+
+#guard (Bounds.function_bounds v6 lin).used_callee_save = [.R4]
+#guard (Bounds.function_bounds v7a lin).bound_local = 1
+#guard (make_env (Bounds.function_bounds v7m lin)).fe_size = 24
+#guard linearCode v7m lin = some [.Msetstack .R4 12 .Tany32,.Mop (.Ointconst 42) [] .R4,
+  .Msetstack .R4 8 .Tany32,.Mgetstack 8 .Tany32 .R0,.Mgetstack 12 .Tany32 .R4,.Mreturn]
+#guard linearCode v7a {lin with fn_stacksize := 0xFFFFFFFF} = none
+#guard linearCode v6 {lin with fn_code := [.Lsetstack .R1 .Incoming 0 .Tint]} = none
+#guard linearCode v7a {lin with fn_code := [.Lgetstack .Local 1 .Tfloat .F0]} = none
+#guard linearCode v6 {lin with fn_code := [.Ltailcall mix (.inr .xH)]} = none
+#guard (Bounds.function_bounds v6 {lin with fn_code := [.Lcall mix (.inr .xH)]}).bound_outgoing = 4
+#guard (Bounds.function_bounds v7a {lin with fn_code := [.Lcall mix (.inr .xH)]}).bound_outgoing = 1
+#guard (match emitLinear v7a (fun _ => "main") linearProgram with
+        | .ok text => text.contains "\tstr\tr4, [sp, #12]\n" && text.contains "\tldr\tr4, [sp, #12]\n"
+        | .error _ => false)
+
+#print axioms Bounds.function_is_within_bounds
+#print axioms Stacking.find_label_body
+#print axioms Stacking.header_offsets
+#print axioms Stacking.save_correct
+#print axioms Stacking.restore_correct
+#print axioms Stacking.callee_save_roundtrip
+#print axioms Stacking.simplify_load_correct
+#print axioms Stacking.simplify_store_correct
+#print axioms emitLinear_boundary
+
+def slots : Linear.locset :=
+  Locmap.set (.S .Local 0 .Tany64) (Vlong 0x12345678)
+    (Locmap.set (.S .Outgoing 0 .Tint) (Vint 42) (Locmap.init Vundef))
+
+#guard slots (.S .Local 0 .Tany64) = Vlong 0x12345678
+#guard Locmap.set (.S .Local 1 .Tint) (Vint 9) slots (.S .Local 0 .Tany64) = Vundef
+#guard Locmap.set (.S .Local 2 .Tint) (Vint 9) slots (.S .Local 0 .Tany64) = Vlong 0x12345678
+#guard LTL.call_regs slots (.S .Incoming 0 .Tint) = Vint 42
+#guard LTL.call_regs slots (.S .Local 0 .Tany64) = Vundef
+#guard LTL.return_regs slots (Locmap.init Vundef) (.S .Local 0 .Tany64) = Vlong 0x12345678
+#guard LTL.return_regs slots (Locmap.init Vundef) (.S .Outgoing 0 .Tint) = Vundef
+
+example (cfg : Config) (ext : ExternalCall) (ge : Linear.genv) (s : List Linear.Stackframe)
+    (f : Linear.Function) (sp : Val) (c : Linear.Code) (m : Mem) :
+    Linear.Step cfg ext ge
+      (.State s f sp (.Lgetstack .Incoming 0 .Tint .R0 :: c) (LTL.call_regs slots) m) []
+      (.State s f sp c (Locmap.set (.R .R0) (Vint 42)
+        (Locmap.set (.R .R12) Vundef (LTL.call_regs slots))) m) :=
+  .exec_Lgetstack _ _ _ _ _ _ _ _ _ _ _ rfl
+
+#print axioms Locmap.gss_typed
+#print axioms Stacking.SlotOk.disjoint
+#print axioms Stacking.alloc_frame
+#print axioms Stacking.SlotMatch.write
+#print axioms Stacking.outgoing_to_incoming
+#print axioms Stacking.setstack_preserved
+#print axioms Stacking.getstack_preserved
+#print axioms Stacking.SlotMatch.setres
 
 end LCC.ARM.Tests
