@@ -150,7 +150,9 @@ its checked position in both ELF files. It omits labels and CFI from the
 byte-PC list. `Binary.LoopRefinement.check` additionally executes a
 projection of the linked bytes. Success proves the two executions have
 the same full sequence of relative PCs and the same integer result. The
-entry contract is inhabited for any caller return address.
+entry contract is inhabited for any caller return address. The occurrence
+proof pairs each body step with its expanded instruction and the checked
+prefix of the bytes fetched at that point.
 
 A separate [integer loop proof](docs/progress/Round2-binary.md) covers
 projected execution of register-only AMD64 leaves with a 16-byte frame

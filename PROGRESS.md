@@ -4897,3 +4897,11 @@ Next relate the acceptance threshold to the exact trace length.
   `docs/progress/Round2-expand.md`.
 - Explicit module and root builds and five standard axiom reports passed.
   Next identify corresponding dynamic visits to each instruction.
+
+### 2026-12-14 — Round 2 matched dynamic instruction visits
+- `LoopVisit` relates each occurrence of each body PC to actual expanded
+  and projected decoder steps with matching code bytes and surrounding
+  execution traces. See `docs/progress/Round2-expand.md`.
+- All six lane modules and root built. The three test modules, 32 axiom
+  checks and the eight-artifact comparison rerun passed. General register
+  correspondence through arbitrary bodies remains open.
