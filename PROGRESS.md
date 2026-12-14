@@ -4862,3 +4862,14 @@ that syntax, and connected the finite observation to actual compilation.
 Five modules and LCC built. Fifteen new guards and ten standard-only
 probes passed. Next characterize finite loop derivations independently of
 budgets. See docs/progress/Round2-c2c.md.
+
+## 2026-12-14 · Round 2 C2C, inductive loop behavior and final validation
+
+Proved independent finite control-flow derivations equivalent to typed
+evaluation and to each of the three checked compiler behavior sets.
+All seven changed modules, root, lcc, original proof boundary, 31 new
+guards, three general examples and 37 standard-axiom probes passed.
+Marker-bearing inputs 01–04 matched the native results. All four
+native regressions matched CompCert byte for byte and at runtime.
+Next compose upstream typed returns and downstream binary execution
+on the integration branch. See docs/progress/Round2-c2c.md.
