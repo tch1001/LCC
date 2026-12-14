@@ -4889,3 +4889,11 @@ The [witness proof](docs/progress/Round2-binary.md) gives a unique
 projected result and trace per compatible loaded entry. The changed
 modules and root built in 2,368 jobs. The complete loop tests passed.
 Next relate the acceptance threshold to the exact trace length.
+
+### 2026-12-14 — Round 2 exact projected return observations
+- `LoopAgreement` combines both determinacy proofs and composes the
+  resulting equivalence back through checked expansion. Results quantify
+  over compatible entries, register banks and flags. See
+  `docs/progress/Round2-expand.md`.
+- Explicit module and root builds and five standard axiom reports passed.
+  Next identify corresponding dynamic visits to each instruction.
