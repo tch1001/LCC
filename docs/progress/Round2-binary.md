@@ -106,3 +106,34 @@ budgets below the length of the prologue. The fuel module and root built
 in 2,369 jobs and all 40 guards and 13 axiom reports passed with at most
 `propext` and `Quot.sound`. Next allow independent concrete choices at
 each dynamic instruction that leaves an architectural flag undefined.
+
+## 2026-12-14 · Concrete values for every arithmetic flag
+
+`LCC.X86.Binary.Loop.Concrete` instantiates every missing bit at each
+dynamic step. A choice stream supplies a fresh five-bit vector on every
+visit, including successive visits to a loop instruction. Only genuinely
+undefined output bits use these choices. Every register and modeled flag
+is total at every step. The concrete machine uses the same decoder and
+operand semantics as the checker. Its frame and return execute through
+`Machine.run` on the loaded memory.
+
+`Returned.completed` proves that every checked path runs for every such
+stream. `Completed.unique` proves trace and result uniqueness for a fixed
+stream. Together, `Returns.iff_completed` proves exactly the certified
+trace and result across all entry layouts, initial register values and
+flag choices under the existing memory assumptions. The decoder and
+projected semantics remain definitions of the covered architectural
+fragment. The proof does not establish their physical implementation.
+
+The module and root built in 2,370 jobs. All 42 guards and 20 proof
+queries passed with at most `propext` and `Quot.sound`. A negative example
+shows opposite undefined ZF choices changing a conditional branch after
+IMUL. The checker rejects that dependency. The ten PIE and ET_EXEC
+executions, 336 artifact mutations and 40 additional concrete replays
+passed. Replays vary load bias, stack and return address, registers and
+flag choices, and check every PC and the final RSP, RIP and return word.
+
+No build or test failures remain in this lane. Composition with expanded
+Asm and source checking proceeds in the expansion and integration lanes.
+Calls, body memory operations, nonvolatile registers, different frames
+and architectural faults remain outside the loop proof.

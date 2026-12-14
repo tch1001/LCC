@@ -4873,3 +4873,11 @@ every insufficient budget and stability for every sufficient one. The
 module and root built in 2,369 jobs. All 40 guards and 13 proof checks
 passed. Next prove the result robust to per-instruction choices of
 undefined flags.
+
+## 2026-12-14 · AMD64 concrete flag choices
+
+The [concrete loop proof](docs/progress/Round2-binary.md) covers arbitrary
+choices of each undefined flag at each dynamic step. Module and root built
+in 2,370 jobs. Forty loaded-memory replays, 10 original binary comparisons,
+336 mutations, 42 guards and 20 proof queries passed. Next integrate the
+accepted machine traces with the expanded and source programs.
