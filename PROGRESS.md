@@ -4769,3 +4769,35 @@ and root builds, 148 guards, 123 axiom queries, source scans and 288
 linked calls passed. Complete stack-data pointer injection and full
 Linear simulation are still open. These additions follow the integration
 checkpoint at `a751c2a`.
+
+## 2026-12-14 — post-parity AArch64 condition flags
+
+Verified all 24 condition forms through actual transl_cond execution and
+condition-code tests. Explicit modules, root and tests/AArch64.lean
+passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Next combine this proof with the final comparison, select and branch.
+
+## 2026-12-14 — post-parity AArch64 operation coverage
+
+Ocmp and Osel now occur in both simulations. SupportedOp.of_translation
+discharges operation syntax for every successful transl_op. Explicit
+modules, root and tests/AArch64.lean passed. See
+[the AArch64 record](docs/progress/PostParity-aarch64.md). Next remove
+the remaining conditional branch restriction.
+
+## 2026-12-14 — post-parity AArch64 whole-program simulation
+
+Asmgen.transf_program_correct and transf_program_backward prove the two
+simulation directions from Mach to unexpanded Asm for every successful
+translation on either ABI. No additional syntax or program-coverage
+premise remains. Explicit modules, root and tests/AArch64.lean passed.
+See [the AArch64 record](docs/progress/PostParity-aarch64.md). Next
+connect the preceding pipeline and the assembly expansion boundary.
+
+## 2026-12-14 — post-parity AArch64 static return addresses
+
+Asmgen.return_address_exists now supplies the return-address witness
+needed by Stacking at every direct and indirect Mach call. Explicit
+modules and root, tests/AArch64.lean, and the Linux and Darwin constant
+differential passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
+Connecting Stacking and the earlier pipeline remains open.

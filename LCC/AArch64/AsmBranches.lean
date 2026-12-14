@@ -25,56 +25,6 @@ theorem Agree.scratch {rs : Regset} {ms : Mach.regset} (agree : Agree ms rs) :
   intro r
   simpa [Asm.set, (preg_not_reserved r).1] using agree r
 
-theorem ZeroTest.eval {z : ZeroTest} {x x' : Val} {m : Mem} {target : Bool}
-    (h : eval_condition z.cond [x] m = some target) (le : Val.lessdef x x') :
-    (eval_testzero z.size x' m).map (fun b => b == z.eq) = some target := by
-  rcases z with ⟨sz, u, e⟩
-  cases le with
-  | lessdef_undef =>
-    cases sz <;> cases u <;> cases e <;> contradiction
-  | lessdef_refl =>
-    cases sz <;> cases u <;> cases e <;> cases x <;> try contradiction
-    all_goals
-      simp only [cond, eval_condition, eval_testzero, Val.cmp_bool, Val.cmpu_bool,
-        Val.cmpl_bool, Val.cmplu_bool, LCC.Archi.ptr64, Bool.not_true, Bool.false_eq_true,
-        if_false, if_true, I32.cmp, I32.cmpu, I64.cmp, I64.cmpu, Val.cmp_different_blocks,
-        Option.map_some] at h ⊢
-    all_goals first
-      | rw [show ∀ v : Bool, (v == true) = v from by decide]; exact h
-      | rw [show ∀ v : Bool, (v == false) = !v from by decide]; exact h
-      | split at h <;> simp_all <;> rfl
-
-theorem ZeroTest.extends_eval {z : ZeroTest} {x : Val} {m tm : Mem} {target : Bool}
-    (ext : Mem.«extends» m tm) (h : eval_condition z.cond [x] m = some target) :
-    eval_condition z.cond [x] tm = some target := by
-  have mono : ∀ b ofs, Mem.valid_pointer m b ofs = true → Mem.valid_pointer tm b ofs = true :=
-    fun _ _ hp => Mem.valid_pointer_extends ext hp
-  rcases z with ⟨sz, u, e⟩
-  cases sz <;> cases u <;> cases e <;> try exact h
-  all_goals
-    simp only [cond, eval_condition, if_true, if_false, Bool.false_eq_true] at h ⊢
-    first
-      | exact Val.cmpu_bool_lessdef _ _ _ _ _ _ _ _ mono (.lessdef_refl _) (.lessdef_refl _) h
-      | exact Val.cmplu_bool_lessdef _ _ _ _ _ _ _ _ mono (.lessdef_refl _) (.lessdef_refl _) h
-
-theorem ZeroTest.execute {z : ZeroTest} {x : Val} {r : Ireg} {rs : Regset}
-    {m : Mem} {target : Bool} (h : eval_condition z.cond [x] m = some target)
-    (le : Val.lessdef x (rs (.IR r))) (lbl : Label)
-    (rel : Relocation) (ge : Asm.Genv) (tf : Asm.Function) :
-    exec_instr rel ge tf (z.instr r lbl) rs m =
-      if target then goto_label tf lbl rs m else .Next (nextinstr rs) m := by
-  have eval := z.eval h le
-  have hbranch : exec_instr rel ge tf (z.instr r lbl) rs m =
-      branch tf lbl rs m z.eq (eval_testzero z.size (rs (.IR r)) m) := by
-    rcases z with ⟨sz, u, e⟩
-    cases e <;> rfl
-  rw [hbranch]
-  unfold branch
-  cases ht : eval_testzero z.size (rs (.IR r)) m <;> simp only [ht, Option.map] at eval
-  · contradiction
-  · cases eval
-    simp
-
 /-- A branch must use the current function's code. Match its block with
     the source function and use the first matching label in that function. -/
 theorem branch_step [ExternalCalls] {calls : Bool} (abi : Archi.AbiKind) (rel : Relocation)

@@ -1,5 +1,8 @@
 /- Run with lake env lean tests/AArch64.lean -/
 import LCC.AArch64.AsmSimulation
+import LCC.AArch64.AsmCond
+import LCC.AArch64.AsmCoverage
+import LCC.AArch64.AsmReturn
 import LCC.AArch64.AsmLeaf
 import LCC.AArch64.AsmFrames
 import LCC.AArch64.AsmStraight
@@ -724,5 +727,106 @@ example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
 
 #print axioms rounded_eval
 #print axioms rounded_plan
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Asm
+
+#guard eval_testcond .TClt (compare_int init (.Vint 0x80000000) (.Vint 1) Mem.empty) == some true
+#guard eval_testcond .TCgt (compare_long init (.Vlong 0x7fffffffffffffff) (.Vlong 0xffffffffffffffff)
+  Mem.empty) == some true
+#guard eval_testcond (cond_for_float_cmp .Cle)
+  (compare_float init (.Vfloat (Float.of_bits 0xfff8000000000001)) (.Vfloat Float.zero)) == some false
+#guard eval_testcond (cond_for_float_not_cmp .Cle)
+  (compare_float init (.Vfloat (Float.of_bits 0xfff8000000000001)) (.Vfloat Float.zero)) == some true
+
+#print axioms signed64_test
+#print axioms unsigned64_test
+#print axioms float_test
+#print axioms condition_refine
+#print axioms condition_plan
+#print axioms CondPlan.steps
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def chooseValue (x y : Int32) : Mach.code :=
+  [.Mop (.Ointconst x) [] .R1, .Mop (.Ointconst y) [] .R2,
+   .Mop (.Osel (.Ccomp .Clt) .Tint) [.R1,.R2,.R1,.R2] .R0,
+   .Mop (.Ocmp (.Ccompimm .Cge 0x12345678)) [.R0] .R0, .Mreturn]
+
+#guard runMach (chooseValue 0x12345678 0x12345679) == some 1
+#guard runMach (chooseValue 0x80000000 0x7fffffff) == some 0
+#guard runMach [.Mop (.Ofloatconst (Float.of_bits 0x4000000000000000)) [] .F1,
+  .Mop (.Ofloatconst Float.zero) [] .F2,
+  .Mop (.Osel (.Ccompfzero .Cle) .Tfloat) [.F2,.F1,.F1] .F0,
+  .Mop .Ointoffloat [.F0] .R0, .Mreturn] == some 2
+
+private def chooseProgram (x y : Int32) : Mach.program :=
+  ⟨[(.xH, .Gfun (.Internal (int_main (chooseValue x y) 16)))], [.xH], .xH⟩
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation)
+    (x y : Int32) {tp : Asm.Program} (h : transf_program symbols (chooseProgram x y) = .ok tp) :
+    BackwardSimulation (Mach.semantics abi (return_address_offset symbols) (chooseProgram x y))
+      (Asm.semantics abi rel tp) := by
+  apply calls_backward abi rel h
+  apply eligible_defs
+  intro id f hfn
+  simp [chooseProgram] at hfn
+  rcases hfn with ⟨_, rfl⟩
+  exact .op (.int x) (.op (.int y) (.op (.sel _ _ _ _ _) (.op (.cmp _ _) .ret)))
+
+#print axioms cmp_plan
+#print axioms select_plan
+#print axioms SupportedOp.of_translation
+#print axioms SupportedOp.simulate
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open Asmgen Smallstep
+
+private def branchCode (setup : Mach.code) (c : Condition) (args : List Mreg) : Mach.code :=
+  setup ++ [.Mcond c args .xH, .Mop (.Ointconst 0) [] .R0, .Mreturn,
+    .Mlabel .xH, .Mop (.Ointconst 1) [] .R0, .Mreturn]
+
+#guard runMach (branchCode [.Mop (.Ointconst 0x80000000) [] .R1]
+  (.Ccompimm .Clt 0x12345678) [.R1]) == some 1
+#guard runMach (branchCode [.Mop (.Ointconst 0xffffffff) [] .R1]
+  (.Ccompuimm .Clt 0x12345678) [.R1]) == some 0
+#guard runMach (branchCode [.Mop (.Ointconst 0x4000) [] .R1]
+  (.Cmasknotzero 0x4000) [.R1]) == some 1
+#guard runMach (branchCode [.Mop (.Olongconst 0x8000000000000000) [] .R1]
+  (.Cmasklzero 0x8000000000000000) [.R1]) == some 0
+#guard runMach (branchCode [.Mop (.Olongconst 0x100000000) [] .R1]
+  (.Cmasklzero 0x1234567812345678) [.R1]) == some 1
+#guard runMach (branchCode [.Mop (.Ofloatconst (Float.of_bits 0x7ff8000000000001)) [] .F1]
+  (.Cnotcompfzero .Cle) [.F1]) == some 1
+#guard runMach (branchCode [.Mop (.Oaddrstack 16) [] .R1, .Mop (.Oaddrstack 24) [] .R2]
+  (.Ccomplu .Clt) [.R1,.R2]) == some 1
+
+example [ExternalCalls] (abi : Archi.AbiKind) (rel : Asm.Relocation) (syms : Symbols)
+    (p : Mach.program) (tp : Asm.Program) (h : transf_program syms p = .ok tp) :
+    ForwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) ∧
+    BackwardSimulation (Mach.semantics abi (return_address_offset syms) p) (Asm.semantics abi rel tp) :=
+  ⟨transf_program_correct abi rel h, transf_program_backward abi rel h⟩
+
+example (syms : Symbols) (ros : Sum Mreg Ident) (x : Int64) :
+    ∃ ra, return_address_offset syms
+      (int_main [.Mop (.Olongconst x) [] .R1, .Mcall signature_main ros, .Mreturn] 16)
+      [.Mreturn] ra :=
+  return_address_exists syms (sg := signature_main) (ros := ros)
+    ⟨[.Mop (.Olongconst x) [] .R1], rfl⟩
+
+#print axioms transl_instr_tail
+#print axioms return_address_exists
+#print axioms branch_plan
+#print axioms SupportedCode.of_translation
+#print axioms translated_eligible
+#print axioms transf_program_correct
+#print axioms transf_program_backward
 
 end LCC.AArch64

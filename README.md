@@ -119,9 +119,14 @@ capacity requirements and preservation of the incoming body frame.
 The proofs stop before execution of assembly text or machine bytes.
 
 The [AArch64 backend](docs/progress/PostParity-aarch64.md) proves
-Mach-to-assembly simulations for supported instruction sequences, including
-calls, tail calls, builtins and incoming stack arguments. Some operations
-and conditions are still restricted. The [PowerPC backend](docs/progress/PostParity-powerpc.md)
+whole-program forward and backward simulations from Mach to unexpanded
+Asm on both Linux and Apple ABIs. A successful translation suffices for
+instruction coverage, including conditional branches. The proofs use
+the external-call interface, symbol choices, a compatible relocation
+model and the translation's return-address relation. Earlier passes,
+expansion, printing and driver support remain open.
+
+The [PowerPC backend](docs/progress/PostParity-powerpc.md)
 checks integer main and scalar companions, with packed section layout,
 target Cminor execution and selected instruction encodings. Both backends
 are experimental and outside the production driver.

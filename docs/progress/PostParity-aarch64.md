@@ -1,5 +1,9 @@
 # AArch64 backend
 
+The latest [whole-program simulation](#2026-12-14--complete-mach-to-asm-simulation)
+covers every successful Mach translation on Linux and Apple ABIs.
+The earlier dated checkpoints below track intermediate limitations.
+
 ## 2026-12-14 — target parameters, operators, registers and calling conventions
 
 Build from this branch with `lake build LCC.AArch64 LCC` and test with
@@ -432,3 +436,92 @@ Quot.sound. Of 127 operations, 123 now occur in the simulations.
 Ocmp, Osel and general branch conditions remain. The other two operations
 are rejected by Asmgen. Earlier passes, expansion, printing and driver
 support remain open.
+
+## 2026-12-14 — Condition-code generation
+
+AsmFlags proves signed/unsigned tests at both integer widths including
+64-bit subtraction overflow, pointer comparisons and single/double
+ordered and unordered floating comparisons. AsmCondEval preserves every
+defined condition result through register refinement and memory extension.
+AsmCond proves condition_plan and CondPlan.steps for every successful
+transl_cond, including shifted operands, inverted immediates, masks and
+fallback sequences. The proof gives nonempty Smallstep.Plus, register
+preservation and correct flags when the comparison is defined.
+
+Explicit AsmFlags, AsmCondEval, AsmCond, LCC.AArch64 and LCC builds
+passed (1940 jobs). tests/AArch64.lean passed with signed overflow and
+unordered comparison examples. Printed axioms remain a subset of
+propext, Classical.choice and Quot.sound. These lemmas do not yet add
+the final Ocmp, Osel or arbitrary Mcond steps to the simulations. Those
+are next. Earlier passes, expansion, printing and driver support remain
+open.
+
+## 2026-12-14 — Complete operation coverage
+
+AsmSelect proves Ocmp and Osel for every condition, both integer and
+floating-point register banks, including the identical-input move
+optimization. AsmCoverage checks every one of the 127 operation
+constructors and every operand arity against transl_op. Consequently
+SupportedOp.of_translation supplies the syntax witness used by the step
+proof for every accepted operation. Omakelong and Ohighlong are rejected
+by translation. The only outstanding instruction syntax restriction in
+the whole-program simulation is Mcond.
+
+Explicit AsmSelect, AsmCoverage, AsmLabels, AsmSimulation, LCC.AArch64
+and LCC builds passed (1942 jobs). tests/AArch64.lean passed with symbolic
+and executed conditional select and comparison examples. Printed axioms
+remain a subset of propext, Classical.choice and Quot.sound. Next finish
+Mcond and discharge the program coverage premise. Earlier passes,
+assembly expansion, printing and driver support remain open.
+
+## 2026-12-14 — Complete Mach to Asm simulation
+
+AsmBranchPlan verifies Mcond, including the compare/branch path, all
+optimized zero tests, and the bit-test lowering of single-bit masks.
+The simulation now covers every accepted Mach instruction. AsmCoverage
+derives the syntax witness from translation itself and translated_eligible
+does the same for program definitions. There is no user-supplied coverage,
+source behavior, initialization, termination or evaluation premise.
+
+The principal theorems in LCC.AArch64.Asmgen are transf_program_correct
+and transf_program_backward. For every successful transf_program syms p =
+.ok tp, they provide Smallstep.ForwardSimulation and BackwardSimulation
+respectively between Mach.semantics abi (return_address_offset syms) p
+and Asm.semantics abi rel tp. Both Linux AAPCS64 and Apple ABIs are
+included. ExternalCalls remains the existing interface. The input syms
+specifies symbol-placement decisions. The input rel is any relocation
+model satisfying the high/low address identity. The return-address
+relation is computed from translated suffix lengths and used throughout
+the stack simulation.
+
+Explicit AsmBranchPlan, AsmLabels, AsmBranches, AsmCoverage,
+AsmSimulation, LCC.AArch64 and LCC builds passed (1943 jobs).
+tests/AArch64.lean passed including both theorem statements on arbitrary
+programs, signed and unsigned large comparisons, direct bit tests, large
+non-encodable masks, NaNs and same-block pointer order. Both final
+theorems print exactly propext, Classical.choice and Quot.sound. No
+new axioms, proof escapes or unverified driver path were introduced.
+
+The target language is the unexpanded AArch64 semantics. Next connect
+earlier pipeline stages and expansion, then printing and driver integration.
+This result alone does not provide a C-to-object compiler.
+
+## 2026-12-14 — Static call-site return addresses
+
+Generalized the label-preservation proof so the same case analysis
+proves that every instruction and code suffix preserves its translated
+continuation. Asmgen.return_address_exists in AsmReturn
+matches the static AArch64 Asmgenproof theorem needed by Stacking. Its
+only premise is that a call followed by the given continuation occurs
+as a suffix of the function. Successful translation bounds the offset
+using the actual assembly prefix length. The defining return-address
+relation is vacuous if translation fails.
+
+Explicit AsmCoverage, AsmLabels, AsmReturn, AsmSimulation, LCC.AArch64
+and root builds passed (1944 jobs). tests/AArch64.lean passed, including
+a call after an arbitrary 64-bit constant. The new result and both
+simulation theorems report only propext, Classical.choice and Quot.sound.
+tests/AArch64Const.lean and tests/aarch64-constants.py passed all 7670
+constant cases for identical Linux and Darwin encodings. Next connect
+the preceding Stacking pass. Expansion, printing and driver integration
+are also outstanding.
