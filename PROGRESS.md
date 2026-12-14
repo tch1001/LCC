@@ -5037,3 +5037,11 @@ undefined flags.
   so parity conditions remain outside this result.
 - The module, root, eight regression cases and nine axiom checks passed.
   See `docs/progress/Round2-expand.md`. Next combine uniqueness results.
+
+## 2026-12-14 • Round 2 Elab • Relative completeness
+
+Proved validation equivalent to declarative typing and characterized
+successful checked Elab calls by typing, actual runs and source execution.
+ElabLoopComplete and root built. Seven axiom reports and two corollaries
+passed. Next, unbounded source execution rules.
+[Lane note](docs/progress/Round2-elab.md).
