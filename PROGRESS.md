@@ -5080,3 +5080,10 @@ assembly executions agreed with the checked results. See the
   `docs/progress/Round2-expand.md`.
 - Explicit module and root builds and five standard axiom reports passed.
   Next identify corresponding dynamic visits to each instruction.
+
+## 2026-12-14 • Round 2 Elab • Unbounded source rules
+
+Added big-step Cabs execution rules. Proved declaration splitting preserves
+bounded execution. Built ElabLoopExec, ElabLoopGroups and root. Three
+standard axiom queries and two examples passed. Next, prove execution
+equivalence. [Lane note](docs/progress/Round2-elab.md).
