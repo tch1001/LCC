@@ -4895,3 +4895,10 @@ Proved equivalence and determinism for inductive Cabs execution and
 successful evaluator runs. ElabLoopRealize, ElabLoopAdequacy and root
 built. Nine standard axiom checks and two examples passed. Next,
 compose with validation. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Unbounded preservation
+
+Connected the independent derivations to real checked elaboration and
+eventual typed results. Built ElabLoopTermination and root. Six standard
+axiom queries and two corollaries passed. Next, address repeated lexical
+declarations. [Lane note](docs/progress/Round2-elab.md).

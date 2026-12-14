@@ -397,9 +397,10 @@ The separate [loop validator](docs/progress/Round2-elab.md) covers
 structured while, do/while and for loops, including break, continue
 and scoped for declarations. It checks the full translation, including
 unexecuted branches. Source and typed evaluations then agree at every
-fuel budget. Declarations inside repeated bodies are excluded. This
-checker also needs a successful Elab run and diagnostic checkpoint to
-certify an actual result.
+fuel budget. An inductive semantics on the original Cabs declarations
+characterizes successful observations without a fuel parameter. Declarations
+inside repeated bodies are excluded. This checker also needs a successful
+Elab run and diagnostic checkpoint to certify an actual result.
 
 **Historical size** (measured 2026-11-03): ~344k lines of Lean (~50k of them generated
 parser tables and certificates), ~6,500 `theorem`/`lemma` declarations, one

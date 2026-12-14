@@ -121,3 +121,17 @@ standard axiom queries and examples proving that an unconditional
 continue in an infinite for loop admits no terminating derivation and
 that an empty main returns zero. Next, connect the unbounded relation
 to real checked Elab results and pre-hoisting typed execution.
+
+## 2026-12-14 • Translation of unbounded observations
+
+`ElabLoopTermination` proves a terminating source corresponds to a typed
+result at one budget, equivalently at every sufficiently large budget.
+A successful typed statement execution recovers a source derivation.
+Two independently validated source trees share every terminating value.
+The theorem `checkedElab_terminates_iff` characterizes existence of a
+successful checked run entirely by the two real compiler calls, declarative
+typing and a Cabs derivation. No conclusion about divergence follows from
+an exhausted budget. The module and root built. Six standard axiom queries
+and two corollaries passed in `tests/ElabLoopTermination.lean`. Next,
+address repeated block-local declarations using the separate typed
+lifetime semantics. Preserve the current API.
