@@ -95,3 +95,16 @@ Built ElabLoopComplete and root. `tests/ElabLoopComplete.lean` passed
 seven standard axiom reports and two corollaries concerning rejections
 and determinism. Next, give the bounded semantics a fuel-independent
 big-step characterization for the structured source fragment.
+
+## 2026-12-14 • Unbounded semantics on original syntax
+
+`ElabLoopExec` introduces inductive execution rules for the original
+Cabs tree, including direct for declarations. They use the signed-int
+expression, update, declaration and switch primitives and have no fuel
+parameter. The validator grammar remains unchanged and still excludes
+switches. `ElabLoopGroups` proves splitting groups preserves every
+bounded execution and derives a direct rule for evaluating a for
+declaration, eliminating the evaluator's internal block construction.
+Both modules and root built. `tests/ElabLoopExec.lean` passed three
+standard axiom queries and two derivation examples. Next, prove that
+every derivation is realized at a finite budget, then the converse.

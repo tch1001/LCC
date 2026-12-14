@@ -4881,3 +4881,10 @@ successful checked Elab calls by typing, actual runs and source execution.
 ElabLoopComplete and root built. Seven axiom reports and two corollaries
 passed. Next, unbounded source execution rules.
 [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Unbounded source rules
+
+Added big-step Cabs execution rules. Proved declaration splitting preserves
+bounded execution. Built ElabLoopExec, ElabLoopGroups and root. Three
+standard axiom queries and two examples passed. Next, prove execution
+equivalence. [Lane note](docs/progress/Round2-elab.md).
