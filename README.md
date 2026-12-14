@@ -419,6 +419,8 @@ packed integer initialization and split-argument loads.
 A separate [loop validator](docs/progress/Round2-transforms.md) connects
 typed blocks, initializers, while, do and for statements to the post-hoisting
 loop evaluator, with a proof for each frontend transformation stage.
+The lexical variant also covers block-local declarations on repeated loop
+iterations, starting at the typed tree.
 The full source-language boundary remains open.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)

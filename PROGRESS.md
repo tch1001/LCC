@@ -5130,3 +5130,11 @@ compose with validation. [Lane note](docs/progress/Round2-elab.md).
 - All six lane modules and root built. The three test modules, 32 axiom
   checks and the eight-artifact comparison rerun passed. General register
   correspondence through arbitrary bodies remains open.
+
+## 2026-12-14 · Round 2 transforms, lexical driver simulation
+
+`transformWithDebug_loop_scoped` transports repeated lexical declarations
+using the unchanged checker. All ten modules, LCC (2373 jobs), seven scoped
+guards, eight further axiom checks and unchanged inputs 01–04 passed.
+This theorem starts from typed C. Next support a separate scoped elaboration
+handoff. See `docs/progress/Round2-transforms.md`.

@@ -124,3 +124,25 @@ shadowing and early exits all passed. In a negative case the hoisted target
 can see a previous local value while the source has an undefined read.
 This demonstrates why successful source evaluation remains necessary.
 Next lift the relation to all structured statements and the trace checker.
+
+## 2026-12-14 · Lexical driver simulation
+
+`scoped_bound` lifts inclusion of defined source reads through every
+supported control-flow constructor, including re-entry into a loop body,
+nested for headers, block exit on break and continue, and return.
+`validate_scoped`, `TransformTrace.checkLoops_scoped` and
+`transformWithDebug_loop_scoped` preserve a defined scoped observation
+through the same five stages with the same additive fuel bound. This adds
+no dynamic checks or result comparisons to the validator.
+
+Explicit builds of all ten modules and LCC passed (2373 jobs).
+`lake env lean --run tests/TransformScopedLoops.lean tests/c/0[1-4]*.c`
+passed all guards and both evaluators on all four unchanged files. All
+eight additional axiom queries use only the usual three. Together with
+the preceding tests this gives 29 printed proof checks.
+
+The scoped result starts with a typed tree. It is separate from the shared
+Cabs-to-TypedLoops interface whose declarations still require a single
+entry per stamp. Applying the wider rule to source bytes will need a
+corresponding lexical source proof. Next expose reusable structural
+equations for handoff to a scoped elaboration theorem.
