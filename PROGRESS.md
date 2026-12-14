@@ -4916,3 +4916,10 @@ Proved whole-program agreement for scoped loop declarations. Built
 ElabScopedStmtProof, ElabScopedProof and root. Nine standard axiom
 reports and five real program tests passed at ten budgets. Next, scoped
 completeness and transform composition. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Scoped relative completeness
+
+Built ElabScopedComplete and root. Proved the scoped validator complete
+for its typing rules and agreement on the shared fragment. Seven standard
+axiom reports and a corollary passed. Next, scoped transform composition.
+[Lane note](docs/progress/Round2-elab.md).

@@ -171,3 +171,13 @@ standard axiom queries and ran unchanged 01–04 plus a nested loop with
 shadowing, a declaration after a conditional continue, and writes to an
 outer accumulator. Agreement held at ten budgets each. Next, establish
 relative completeness and connect to the scoped transforms theorem.
+
+## 2026-12-14 • Scoped relative completeness
+
+`ElabScopedComplete` proves declarative and executable validation coincide,
+including detection of declaration items. It also proves equality between
+typed observations at every depth when both validators accept the same
+translation. The checked Elab characterization uses the original
+inductive source execution. The module and root built. Seven standard
+axiom reports and a budget extension corollary passed. Next, compose
+with scoped C-to-C validation and test the joint theorem.
