@@ -108,3 +108,16 @@ declaration, eliminating the evaluator's internal block construction.
 Both modules and root built. `tests/ElabLoopExec.lean` passed three
 standard axiom queries and two derivation examples. Next, prove that
 every derivation is realized at a finite budget, then the converse.
+
+## 2026-12-14 • Adequacy and determinism
+
+`ElabLoopRealize` constructs a sufficient depth for every inductive
+derivation. `ElabLoopAdequacy` recovers an inductive derivation from every
+successful bounded execution. The two agree exactly on statements, raw
+blocks and programs. The proof of determinism uses monotonicity at the
+maximum of two witness budgets and requires no Elab assumption.
+Both modules and root built. `tests/ElabLoopAdequacy.lean` passed nine
+standard axiom queries and examples proving that an unconditional
+continue in an infinite for loop admits no terminating derivation and
+that an empty main returns zero. Next, connect the unbounded relation
+to real checked Elab results and pre-hoisting typed execution.

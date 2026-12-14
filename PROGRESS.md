@@ -5115,3 +5115,10 @@ Added lexical block lifetimes in ScopedLoops, with store restriction,
 expression and effect proofs. The shared TypedLoops interface is unchanged.
 Both modules and LCC (2372 jobs), seven scoped cases and four standard
 axiom checks passed. Next lift this relation to the loop driver proof.
+
+## 2026-12-14 • Round 2 Elab • Source adequacy
+
+Proved equivalence and determinism for inductive Cabs execution and
+successful evaluator runs. ElabLoopRealize, ElabLoopAdequacy and root
+built. Nine standard axiom checks and two examples passed. Next,
+compose with validation. [Lane note](docs/progress/Round2-elab.md).

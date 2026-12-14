@@ -484,3 +484,4 @@ import LCC.Driver.Integration.LoopDerivation
 import LCC.Cparser.ElabLoopExec
 import LCC.Cparser.ElabLoopGroups
 import LCC.Driver.Integration.LoopCandidate
+import LCC.Cparser.ElabLoopAdequacy
