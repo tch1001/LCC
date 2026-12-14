@@ -4873,3 +4873,11 @@ at every budget, plus transport and checked Elab soundness. ElabLoopProof
 and root built. Six standard axiom queries, nine guards and parse,
 elaboration and revalidation of unchanged 01–04 passed. Next, checker
 completeness. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Relative completeness
+
+Proved validation equivalent to declarative typing and characterized
+successful checked Elab calls by typing, actual runs and source execution.
+ElabLoopComplete and root built. Seven axiom reports and two corollaries
+passed. Next, unbounded source execution rules.
+[Lane note](docs/progress/Round2-elab.md).

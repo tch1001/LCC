@@ -78,3 +78,20 @@ unchanged 01 through 04. Their results were 42, 30, 83 and 100,
 respectively. Each translation also validated against an independently
 parsed copy with different locations. A budget of one failed on all four.
 Next, prove completeness relative to the typed relation.
+
+## 2026-12-14 • Relative completeness
+
+`ElabLoopComplete.validate_iff` (namespace `ElabProof.Loops`) identifies
+validator acceptance exactly with a typing derivation. `checkedElab_iff`
+characterizes acceptance of the real elaborator wrapper by the Elab and
+diagnostics runs, that derivation and a successful source observation.
+`checkedElab_mono` shows unchanged acceptance at any larger budget.
+These results do not assert that every valid C program has a derivation.
+The supported fragment excludes function calls, jumps outside structured
+loops, declarations on repeated entries, switches, pointers and non-int
+values. The earlier non-loop checker remains available separately.
+
+Built ElabLoopComplete and root. `tests/ElabLoopComplete.lean` passed
+seven standard axiom reports and two corollaries concerning rejections
+and determinism. Next, give the bounded semantics a fuel-independent
+big-step characterization for the structured source fragment.
