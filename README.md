@@ -144,6 +144,11 @@ After building `LCC.X86.Binary.Check`, run
 Add `--require-execution` before the paths to require a projected return
 theorem for the program.
 
+The [loop trace checker](docs/progress/Round2-expand.md) maps every
+executed instruction in an accepted single-function expanded Asm run to
+its checked position in both ELF files. It omits labels and CFI from the
+byte-PC list. This projection alone does not execute the linked bytes.
+
 The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
 proves exact recovery of the expanded program from accepted non-debug Linux
 ELF assembly and explicit metadata. The strict version accepted 66/84 corpus

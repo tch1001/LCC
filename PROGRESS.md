@@ -4836,3 +4836,12 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+### 2026-12-14 — Round 2 expanded Asm trace
+- `LoopLayout` and `LoopTrace` prove checked projection of the actual
+  expanded execution to relative PCs in both files. A success gives
+  `ProgramBehaves` and a dynamic path with individual ELF instruction sites.
+- Both modules, root, seven axiom queries and the PIE/non-PIE trace tests
+  passed for unchanged programs 01–04. The loops executed 478 and 575
+  non-directive instructions. Next compare with independently decoded
+  AMD64 execution. See `docs/progress/Round2-expand.md`.
