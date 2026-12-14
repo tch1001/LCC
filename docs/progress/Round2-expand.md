@@ -91,3 +91,21 @@ The module and root built (2,371 jobs) and `lake env lean tests/LoopFlags.lean`
 passed signed/unsigned overflow edges, equality and the two parity
 counterexamples. Nine axiom queries used only the standard three or fewer.
 Next combine uniqueness of projected executions and Asm behaviors.
+
+## 2026-12-14 — Complete observations under the projected return relation
+
+Reviewed and merged the machine determinacy commit ending in `25ceb2b`.
+`LCC.X86.Binary.LoopAgreement` proves `check_equivalent`. For each
+compatible caller, a projected `Loop.Returned` derivation exists exactly
+for the recorded trace and the unique terminating result of expanded
+Asm. The theorem also constructs a compatible aligned caller for every
+64-bit return address. It assumes no source observation or singleton
+hypothesis. `pre_expansion` composes this with the real checked expansion
+and recovers both its backward simulation and equivalence between source
+Asm behaviors and the projected return observations.
+
+The projected observations are finite successful returns only. They
+do not model arbitrary machine exceptions or process-level behavior.
+The explicit module and root built in 2,373 jobs. Five axiom reports
+used only the standard three. Next link individual dynamic visits on
+the two sides, including repeated PCs at distinct loop iterations.

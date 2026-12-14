@@ -5072,3 +5072,11 @@ assembly behavior from a successful internal Linear run and translation.
 The two new modules, roots and both suites passed. Thirteen direct
 assembly executions agreed with the checked results. See the
 [scope and continuation notes](docs/progress/Round2-aarch64.md).
+
+### 2026-12-14 — Round 2 exact projected return observations
+- `LoopAgreement` combines both determinacy proofs and composes the
+  resulting equivalence back through checked expansion. Results quantify
+  over compatible entries, register banks and flags. See
+  `docs/progress/Round2-expand.md`.
+- Explicit module and root builds and five standard axiom reports passed.
+  Next identify corresponding dynamic visits to each instruction.
