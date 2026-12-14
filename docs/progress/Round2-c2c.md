@@ -46,3 +46,33 @@ Ran both commands through the shared lean-job wrapper.
 
 Next establish monotonicity and result uniqueness as both budgets grow,
 and relate success to concrete runs at their accepted budget.
+
+## 2026-12-14 · Stable results and exact machine runs
+
+`C2CLoopFuel` proves `run_increase` for arbitrary transformed typed
+statements, including store changes and abrupt control. It also proves
+`CSemantics.Loops.Returns`, defined by success for some finite budget,
+is single-valued and equivalent to success at every sufficiently high
+budget. Any successful result of the earlier loop-free evaluator is a
+finite return in this sense.
+
+`LCC.Driver.Integration.LoopRuns` combines the source proof with the
+expansion validator's monotonicity. `compileLoops_increase` allows both
+budgets to grow independently. `compileLoops_unique` shows any two
+successful checks give identical source results and identical programs.
+`Execution.loop_behavior` characterizes expanded behaviors in terms of
+finite source returns without choosing a source budget.
+`LoopResult.runs` and `Execution.loop_runs` recover both machine entry
+states and both actual successful executions at the accepted budget, with
+the typed C result. The proof first uses the checked expansion to relate
+the machine results. It then applies pre-expansion semantic preservation
+to identify that result with the typed source.
+
+Built both integration modules, C2CLoopFuel and LCC together (2366 jobs).
+`lake env lean tests/integration/LoopRuns.lean` passed six guards and
+eleven standard-only axiom reports. Unchanged 03 and 04 passed with
+source budgets 64 and 128 respectively and a common machine budget of
+1024, including checks with increased bounds. Two additional programs
+exercise continue and return, and two checks reject insufficient fuel.
+The same upstream and downstream gaps remain. Next derive frontend
+success directly from conditions ending before conversion.
