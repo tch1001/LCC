@@ -4801,3 +4801,14 @@ needed by Stacking at every direct and indirect Mach call. Explicit
 modules and root, tests/AArch64.lean, and the Linux and Darwin constant
 differential passed. See [the AArch64 record](docs/progress/PostParity-aarch64.md).
 Connecting Stacking and the earlier pipeline remains open.
+
+## 2026-12-14 · Integration · Final target merges and Cminor entry
+
+Three merges preserve the nine remaining lane commits and the previous
+`45bb958` snapshot. Target declarations, ARM Linear support and full
+AArch64 Mach instruction coverage are now integrated through `3f56dc8`.
+The new `Interpret.bytes_initialized` proof connects the shared globals
+and entry theorems to checked source input on all 39 targets. The module
+and proof roots built in 2,366 jobs, and 14 guards and six standard-axiom
+queries passed. Next run the complete combined checks and PowerPC QEMU
+tests on this revision. See the [integration receipt](docs/progress/PostParity-integration.md).

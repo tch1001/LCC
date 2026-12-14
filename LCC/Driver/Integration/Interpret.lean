@@ -5,7 +5,7 @@
   other interpreter against that run before reporting a result.
 -/
 import LCC.Driver.Integration.Direct
-import LCC.Target.SimplExprBackend
+import LCC.Target.GlobalAgreement
 
 namespace LCC.Integration.Interpret
 
@@ -120,5 +120,40 @@ theorem bytes_sound [ExternalCalls] {input : ByteArray}
   obtain ⟨s, utf, hs⟩ := withSourceBytes_iff.mp h
   obtain ⟨src, text, c, ht, e, _, all⟩ := check_sound hs
   exact ⟨s, text, c, utf, src, ht, e, all⟩
+
+/-- A successful silent run supplies an actual initial state. For the same
+    target the Csyntax machine-signature check sees that exact initial memory.
+    No comparison of memories between different target layouts is involved. -/
+def Initialized (t : Target) (c : Capture) (n : Int32) : Prop :=
+    ∃ q s, lower t c = .ok q ∧
+      Target.GlobalAgreement t (Ctypes.program_of_program c.tr.csyntax) q
+        Target.sourceSig t.cminorSig ∧
+      Target.Cminor.initial t q = some s ∧
+      Target.sourceEntry t c.tr.csyntax = some (Target.Cminor.stateMemory s) ∧
+      ∀ other, ProgramBehaves (Target.Cminor.standardSemantics t other q) (.Terminates E0 n)
+
+theorem Runs.initialized (h : Runs t c fuel n) : Initialized t c n := by
+  obtain ⟨q, m, l, run, beh⟩ := h
+  letI : CompilerOptions := Clflags.compilerOptions {}
+  letI : SimplExpr.FreshIdentOracle := Pipeline.freshIdentOracle c.tr.c2cState.atoms
+  change Target.SimplExpr.lower t c.tr.csyntax = .ok q at l
+  obtain ⟨q', l', result⟩ := Res.bind_inversion run
+  cases Res.ok.inj (l.symm.trans l')
+  have actual : Target.Cminor.executeStandard t q (fun _ _ _ => none) fuel = some (E0, n, m) :=
+    Res.ok.inj result
+  obtain ⟨s, hi, _⟩ := Option.bind_eq_some_iff.mp actual
+  refine ⟨q, s, l, Target.SimplExpr.lower_globals l, hi, ?_, beh⟩
+  rw [← Target.SimplExpr.lower_entry l, hi]
+  rfl
+
+/-- Connect successful byte input to the original Csyntax entry check,
+    all global signatures and the actual lowered run at every target. -/
+theorem bytes_initialized [ExternalCalls] {input : ByteArray}
+    (h : withSourceBytes input (fun s => check env name s fuel) = some n) :
+    ∃ source text c, source.toUTF8 = input ∧ SourceReturns env name source n ∧
+      Preprocess.Translates env source text ∧ Execution {} name text c ∧
+      ∀ t, Initialized t c n := by
+  obtain ⟨s, text, c, utf, src, ht, e, all⟩ := bytes_sound h
+  exact ⟨s, text, c, utf, src, ht, e, fun t => (all t).initialized⟩
 
 end LCC.Integration.Interpret

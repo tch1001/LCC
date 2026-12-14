@@ -196,8 +196,11 @@ To check Cminor execution on all 39 target configurations, run
 This uses the same restricted frontend, then lowers and interprets its
 Csyntax independently with each target layout. The deployed reference run
 is justified by simulation. The checker requires a successful silent return
-matching that run on every target. It produces no native code and does
-not model a different host preprocessor or system headers per target.
+matching that run on every target. `Interpret.bytes_initialized` also
+relates the actual Cminor entry memory to the Csyntax machine-signature
+check and preserves global symbols and signatures within each layout.
+This uses one fixed frontend. It produces no native code and uses no
+target-specific host preprocessors or system headers.
 
 For the experimental SysV x86-64 targets, try
 `lake env lean --run tools/CheckSource.lean sysv x86_64-macos main.c > main-macos.s`.

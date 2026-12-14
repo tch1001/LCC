@@ -673,3 +673,29 @@ initializer facts `db3e42b`, the module and three proof roots built in
 using a supplied header and a local update returned 42 across all 39
 configurations. The combined gate now also invokes the PowerPC byte
 emulator and the 84-program assembly printer checker.
+
+## 2026-12-14 · Checked source and target entry memory
+
+Merged `3003275`, `b837c17` and `6a95b33` into the previous tested
+`45bb958` history. All nine original commits remain reachable. The
+explicit changed-module builds, root and entry proof builds passed,
+as did the changed tests for those merges.
+
+`Interpret.Runs.initialized` extracts a successful initial Cminor state
+from an actual completed interpreter run. The new target-indexed
+`SimplExpr.lower_globals` identifies global symbols, signatures and
+the exact initialization result of this same lowered program.
+`SimplExpr.lower_entry` gives the corresponding Csyntax machine-signature
+check on the original unit. `Interpret.bytes_initialized` composes these
+results with the existing byte-input proof. Every target has such a state
+and a silent return of the source result. Memories can differ between
+targets. A matching machine signature alone does not give a target-specific
+Csem typing or behavior theorem.
+
+The explicit module and proof roots built in 2,366 jobs. All 14 guards
+and six standard axiom reports passed. The two additional test strings
+initially lacked the final newline required by this preprocessor. With
+complete source lines, both checks traversed every target and confirmed
+that main yields an entry state and a helper without main does not.
+The next check repeats the full regression suite with both PowerPC QEMU
+runners available.
