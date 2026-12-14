@@ -4836,3 +4836,11 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+## 2026-12-14 • Round 2 Elab • Cabs loop semantics
+
+Added bounded Cabs evaluation for structured loops and scoped declarations.
+TypedLoopSemantics, ElabLoopSemantics and root built. Twelve guards, two
+standard axiom queries and actual parser runs over fixtures 03 and 04
+passed. Next, prove agreement with pre-hoisting typed evaluation.
+[Lane note](docs/progress/Round2-elab.md).
