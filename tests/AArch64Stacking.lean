@@ -3,6 +3,7 @@ import LCC.AArch64.StackingFrames
 import LCC.AArch64.Stackingproof
 import LCC.AArch64.LinearBackend
 import LCC.AArch64.LinearRun
+import LCC.AArch64.LinearLink
 
 namespace LCC.AArch64
 
@@ -131,15 +132,18 @@ private def runTarget (ge : Asm.Genv) (rs : Asm.Regset) (m : Mem) : Nat → Opti
       let .Next rs' m' := Asm.exec_instr relocation ge f i rs m | none
       runTarget ge rs' m' fuel
 
-private def runBoth (a : Archi.AbiKind) (p : Linear.program) : Option Int32 := do
-  let (tp, n) ← check a symbols p 1024
+private def runTargetProgram (tp : Asm.Program) : Option Int32 := do
   let ge := LCC.Genv.globalenv tp
   let m ← LCC.Genv.init_mem tp
   let rs : Asm.Regset := fun
     | .PC => LCC.Genv.symbol_address ge tp.prog_main 0
     | .SP | .IR .X30 => Vnullptr
     | _ => .Vundef
-  let actual ← runTarget ge rs m 4096
+  runTarget ge rs m 4096
+
+private def runBoth (a : Archi.AbiKind) (p : Linear.program) : Option Int32 := do
+  let (tp, n) ← check a symbols p 1024
+  let actual ← runTargetProgram tp
   if n = actual then some n else none
 
 private def callProgram (sg : Signature) (pos : Int) (ty : Typ) (indirect : Bool) :
@@ -204,5 +208,57 @@ private def floatProgram : Linear.program :=
 #print axioms Linear.runFuel_sound
 #print axioms Linear.run_correct
 #print axioms check_correct
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open LinearBackend
+
+/-- One unit declares a helper. The second unit supplies its implementation. -/
+private def splitCall (sg : Signature) (pos : Int) (ty : Typ) (indirect : Bool) :
+    NList Linear.program :=
+  let p := callProgram sg pos ty indirect
+  let callee := Pos.xO .xH
+  let stub : Linear.fundef := .External (.EF_external "helper" sg)
+  let first := p.prog_defs.take 1 ++ [(callee, .Gfun stub)]
+  .ncons ⟨first, [.xH, callee], .xH⟩ (.nbase ⟨p.prog_defs.drop 1, [callee], .xH⟩)
+
+private def runUnits (a : Archi.AbiKind) (ps : NList Linear.program) : Option Int32 := do
+  let .ok ts := compile_units a symbols ps | none
+  let tp ← link_list ts
+  let p ← link_list ps
+  let expected ← Linear.run p 100
+  let actual ← runTargetProgram tp
+  if expected = actual then some actual else none
+
+#guard runUnits .AAPCS64 (splitCall spillSig 2 .Tint false) == some 42
+#guard runUnits .Apple (splitCall spillSig 1 .Tint true) == some 42
+#guard runUnits .Apple (splitCall variadicSig 0 .Tany64 true) == some 42
+#guard (runUnits .AAPCS64 (splitCall spillSig 1 .Tint true)).isNone
+#guard (runUnits .Apple (.ncons tailProgram (.nbase tailProgram))).isNone
+#guard (runUnits .AAPCS64 (.ncons (sum 4)
+  (.nbase ⟨[], [], .xO .xH⟩))).isNone
+
+#print axioms matched_translation
+#print axioms link_translation
+#print axioms compile_link
+#print axioms separate_correct
+#print axioms separate_execution
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open LinearBackend
+
+private def builtinOnly : Linear.program :=
+  mainOnly [.Lbuiltin (.EF_memcpy 8 8) [] .BR_none, .Lop (.Ointconst 1) [] .R0, .Lreturn]
+
+private def callsUnknown : Linear.program :=
+  ⟨[(.xH, .Gfun (.Internal ⟨signature_main, 0, [.Lcall signature_main (.inr (.xO .xH)), .Lreturn]⟩)),
+    (.xO .xH, .Gfun (.External (.EF_external "unknown" signature_main)))], [.xH, .xO .xH], .xH⟩
+
+#guard compiles .AAPCS64 builtinOnly && (check .AAPCS64 symbols builtinOnly 20).isNone
+#guard compiles .Apple callsUnknown && (check .Apple symbols callsUnknown 20).isNone
+#guard (check .Apple symbols ⟨[], [], .xH⟩ 20).isNone
 
 end LCC.AArch64
