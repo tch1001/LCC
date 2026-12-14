@@ -4851,3 +4851,10 @@ The root build for TypedLoopSemantics passed. Added symbolic action proofs
 for source locals, initializers, writes, effects and normalized for clauses.
 LoopEffects and LCC built (2365 jobs), with seven parser-based tests and
 eight standard axiom checks. Next lift these results to whole loop trees.
+
+## 2026-12-14 · Round 2 transforms, convergence through block flattening
+
+`source_converges` maps successful pre-hoisting control flow to the common
+loop language at all sufficiently high fuel. Explicit LoopCode, LoopSource
+and LCC builds (2367 jobs), seven guards and ten axiom checks passed. Next
+realize the common tree on the actual hoisted syntax.
