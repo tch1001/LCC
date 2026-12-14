@@ -135,3 +135,49 @@ an exhausted budget. The module and root built. Six standard axiom queries
 and two corollaries passed in `tests/ElabLoopTermination.lean`. Next,
 address repeated block-local declarations using the separate typed
 lifetime semantics. Preserve the current API.
+
+## 2026-12-14 • Repeated local declarations
+
+`ElabScopedCheck` adds a distinct checker with a scoped typing relation.
+The same name can shadow an outer binding. Redeclaration in a single block
+is excluded. Declarations are permitted as block items, including inside
+loop bodies, and extend only the remaining siblings. `ElabScopedFlow`
+proves that the original source stack and typed store correspond after
+exiting any executed prefix of a block. This handles abrupt exits before
+later declarations as well as shadowed writes. The checker uses active
+stamp freshness. Full-function uniqueness is a separate downstream check.
+
+The six exact typed dependency files in `11dfe12` come from transforms
+`1d04823`. All six, both new modules and root built.
+`tests/ElabScopedCheck.lean` passed four standard axiom reports, eight
+scoped program comparisons and three rejected alterations, including
+unreachable code and a change to the destination of an update. The second
+entry of a body did not inherit a previously initialized local's value.
+Next, lift restoration to every scoped execution.
+
+## 2026-12-14 • Scoped statement and program agreement
+
+`ElabScopedStmtProof` and `ElabScopedProof` prove equivalent observations
+at all budgets for the repeated-local validator. The statement induction
+keeps the block's entrance store separate from the environment after each
+declaration. It restores the entrance bindings on all exits. The final
+program theorem includes the implicit return continuation, source tree
+transport and the actual diagnostic checkpoint. The target is
+`CSemantics.ScopedLoops.runProgram`, with scoped stamp removal on exit.
+The original `Loops.validate` remains unchanged.
+
+Both modules and root built. `tests/ElabScopedProof.lean` passed nine
+standard axiom queries and ran unchanged 01–04 plus a nested loop with
+shadowing, a declaration after a conditional continue, and writes to an
+outer accumulator. Agreement held at ten budgets each. Next, establish
+relative completeness and connect to the scoped transforms theorem.
+
+## 2026-12-14 • Scoped relative completeness
+
+`ElabScopedComplete` proves declarative and executable validation coincide,
+including detection of declaration items. It also proves equality between
+typed observations at every depth when both validators accept the same
+translation. The checked Elab characterization uses the original
+inductive source execution. The module and root built. Seven standard
+axiom reports and a budget extension corollary passed. Next, compose
+with scoped C-to-C validation and test the joint theorem.

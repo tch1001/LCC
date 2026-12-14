@@ -489,3 +489,4 @@ import LCC.Cparser.ElabLoopGroups
 import LCC.Driver.Integration.CheckedSource
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
+import LCC.Cparser.ElabScopedComplete
