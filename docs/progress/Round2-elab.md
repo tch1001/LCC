@@ -154,3 +154,20 @@ scoped program comparisons and three rejected alterations, including
 unreachable code and a change to the destination of an update. The second
 entry of a body did not inherit a previously initialized local's value.
 Next, lift restoration to every scoped execution.
+
+## 2026-12-14 • Scoped statement and program agreement
+
+`ElabScopedStmtProof` and `ElabScopedProof` prove equivalent observations
+at all budgets for the repeated-local validator. The statement induction
+keeps the block's entrance store separate from the environment after each
+declaration. It restores the entrance bindings on all exits. The final
+program theorem includes the implicit return continuation, source tree
+transport and the actual diagnostic checkpoint. The target is
+`CSemantics.ScopedLoops.runProgram`, with scoped stamp removal on exit.
+The original `Loops.validate` remains unchanged.
+
+Both modules and root built. `tests/ElabScopedProof.lean` passed nine
+standard axiom queries and ran unchanged 01–04 plus a nested loop with
+shadowing, a declaration after a conditional continue, and writes to an
+outer accumulator. Agreement held at ten budgets each. Next, establish
+relative completeness and connect to the scoped transforms theorem.
