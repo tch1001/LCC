@@ -4846,3 +4846,18 @@ four standard axiom reports passed. Both requested loops stop at typed
 statement validation. Next finish the per-file report and connect the
 source, typed loop and projected byte proofs. See
 [the integration log](docs/progress/Round2-integration.md).
+
+## 2026-12-14 · Round 2 transforms, block-aware typed loops
+
+Added `CSemantics.TypedLoops` for the pre-Unblock tree. The explicit module
+build and seven parser-based guards passed, with a root build launched.
+Repeated entry of a declaration is outside this fragment. Next connect a
+defined observation to the post-Unblock loop evaluator. See
+`docs/progress/Round2-transforms.md`.
+
+## 2026-12-14 · Round 2 transforms, common loop actions
+
+The root build for TypedLoopSemantics passed. Added symbolic action proofs
+for source locals, initializers, writes, effects and normalized for clauses.
+LoopEffects and LCC built (2365 jobs), with seven parser-based tests and
+eight standard axiom checks. Next lift these results to whole loop trees.
