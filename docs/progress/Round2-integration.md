@@ -96,3 +96,46 @@ through expansion. A hand-written test initially omitted the required
 final newline. The positive and negative snippets now include it so
 evaluation checks are reached. The next step connects the checked
 listings to actual loaded byte traces and the optional command interface.
+
+## 2026-12-14 · Source through loaded AMD64 returns
+
+`LoopSource.check` adds independent execution of the loaded function
+bytes to the existing object, ELF, expansion and printer checks. It
+requires equality of every executed relative byte offset and the
+integer observed in each run. The supplied files carry no expected
+result. `LoopSource.check_returns` relates every projected machine return
+to the unique source value and exact checked trace. It also constructs
+a compatible aligned entry for each 64-bit caller address.
+`Verified.completed` allows a fresh choice of undefined flags on every
+body instruction. `Verified.behaviors` equates behavior sets across
+source evaluation, transformed typed C, Csem, Asm, expanded Asm and
+the projected byte model. `compatible` proves exact output equality
+when both this route and the original candidate checker accept.
+
+The actual compiler command theorem now includes this optional check.
+It ties accepted artifacts and the rendered listing to the transcript
+read by the successful compile action in the same session. It does not
+assume the assembler or linker produced acceptable files. This remains
+conditional on reading the same inputs and successful validation.
+
+The explicit candidate module, command proof and root built in 2,421
+jobs. Command axiom tests and all eight candidate queries reported only
+standard axioms. `tests/integration/LoopCandidate.lean` passed with
+actual default preprocessor transcripts, objects and PIEs. All 16
+exhaustion, changed transcript and invalid file tests were rejected.
+
+| Source | Checked instructions | Low 32 bits of RAX |
+| --- | ---: | ---: |
+| 01_return42.c | 6 | 42 |
+| 02_arith.c | 6 | 30 |
+| 03_if_while.c | 478 | 83 |
+| 04_for_break_continue.c | 575 | 100 |
+
+These are terminating signed-int main functions. Loop bodies with new
+local declarations, general memory operations and calls remain outside
+this composition. It covers a checked register-only instruction subset
+with a 16-byte frame, mapped code, disjoint stack scratch space and a
+valid caller return slot. The proof begins at function entry and ends
+at RET. ELF loading, startup, OS services and hardware are out of scope.
+Next expose the route through the checker command and rerun the entire
+default profile and combined gate.

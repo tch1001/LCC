@@ -5,7 +5,7 @@
 -/
 import LCC.Driver.EntryProof
 import LCC.Driver.Integration.FileIO
-import LCC.Driver.Integration.Candidate
+import LCC.Driver.Integration.LoopCandidate
 
 namespace LCC.Integration
 
@@ -33,6 +33,10 @@ def CheckedCommand [ExternalCalls] (arguments : List String) (cfg : Configuratio
           checkCandidate s.options fuel env name source text obj exe = some o →
             o.trees.tr = tr ∧ CandidateResult s.options fuel env name source text o obj exe ∧
             ∃ v, emitAssembly output (o.assembly s.options) v = .ok () b) ∧
+        (∀ env source fuel obj exe o,
+          LoopSource.check s.options fuel env name source text obj exe = some o →
+            o.trees.tr = tr ∧ LoopSource.Verified s.options fuel env name source text o obj exe ∧
+            ∃ v, emitAssembly output (o.assembly s.options) v = .ok () b) ∧
         ∀ env source, Preprocess.run env source = some text →
           ∀ fuel o, compileUnit s.options fuel env name source = some o →
             o.trees.tr = tr ∧ SourceReturns env name source o.result ∧
@@ -49,10 +53,14 @@ theorem checked_command [ExternalCalls] {arguments cfg parsed plan}
   intro name hn
   obtain ⟨input, output, a, b, text, u, tr, ds, asm, _, _, _, _, hio, hr, ht, hp, sim, _⟩ :=
     hall name hn
-  refine ⟨input, output, a, b, text, u, tr, ds, asm, hio, hr, ht, hp, sim, ?_, ?_⟩
+  refine ⟨input, output, a, b, text, u, tr, ds, asm, hio, hr, ht, hp, sim, ?_, ?_, ?_⟩
   · intro env source fuel obj exe o check
     obtain ⟨result, out⟩ := candidate_emits s hf hr hio check
     have same := (Prod.mk.inj (Except.ok.inj (result.execution.1.symm.trans ht))).1
+    exact ⟨same, result, out⟩
+  · intro env source fuel obj exe o check
+    obtain ⟨result, out⟩ := LoopSource.emits s hf hr hio check
+    have same := (Prod.mk.inj (Except.ok.inj (result.input.execution.1.symm.trans ht))).1
     exact ⟨same, result, out⟩
   intro env source htext fuel o ho
   obtain ⟨_, hp', hex, he, htyped⟩ := compileUnit_iff.mp ho

@@ -5095,3 +5095,8 @@ choices of each undefined flag at each dynamic step. Module and root built
 in 2,370 jobs. Forty loaded-memory replays, 10 original binary comparisons,
 336 mutations, 42 guards and 20 proof queries passed. Next integrate the
 accepted machine traces with the expanded and source programs.
+
+- Round 2 integration proved [source through linked AMD64 returns](docs/progress/Round2-integration.md)
+  on accepted leaves with structured loops. The 01–04 PIEs passed with
+  traces of 6, 6, 478 and 575 instructions. All 16 invalid checks rejected.
+  The actual command theorem includes the optional transcript check.
