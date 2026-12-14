@@ -4858,3 +4858,12 @@ eight standard axiom checks. Next lift these results to whole loop trees.
 loop language at all sufficiently high fuel. Explicit LoopCode, LoopSource
 and LCC builds (2367 jobs), seven guards and ten axiom checks passed. Next
 realize the common tree on the actual hoisted syntax.
+
+## 2026-12-14 · Round 2 transforms, validated real loop pipeline
+
+`transformWithDebug_loop_validated` gives the post-hoisting loop result
+from a successful typed execution and checked real driver trace. All seven
+modules and LCC (2370 jobs), three focused tests and 17 axiom checks passed.
+Unchanged C inputs 01–04 passed the parser, elaborator and five-stage
+validator. No production changes. Next make the target fuel bound explicit.
+See `docs/progress/Round2-transforms.md` for scope and proof interfaces.
