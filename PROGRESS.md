@@ -4994,3 +4994,11 @@ All ten [linked checks](docs/progress/Round2-binary.md) agreed with native
 status. All 336 artifact mutations, missing fuel and malformed frames were
 rejected. The original binary suite passed. Next prove uniqueness of the
 returning trace from a fixed caller state.
+
+## 2026-12-14 • Round 2 Elab • Checked loop programs
+
+Proved whole-program observation equality for every checked translation
+at every budget, plus transport and checked Elab soundness. ElabLoopProof
+and root built. Six standard axiom queries, nine guards and parse,
+elaboration and revalidation of unchanged 01–04 passed. Next, checker
+completeness. [Lane note](docs/progress/Round2-elab.md).

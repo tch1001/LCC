@@ -57,3 +57,24 @@ iteration, and permits abrupt exits only in a loop body. Both modules
 and root built. Seven standard or weaker axiom reports and an uncaught
 continue exclusion corollary passed in `tests/ElabLoopStmtProof.lean`.
 Next, lift the result to full programs and the validator.
+
+## 2026-12-14 • Whole-program agreement
+
+`ElabLoopProof` proves `validate_sound` for all Cabs and typed trees.
+Validation yields declarative typing and equality of source and
+pre-hoisting typed observations at every budget. This includes falling off
+the end of main and the elaborator's explicit zero continuation.
+`validate_transport` and `validate_unique` transfer observations between
+two source trees independently checked against the same typed result.
+`checkedElab_sound` recovers the actual Elab run, successful diagnostic
+checkpoint, typing and matching successful source and typed evaluations.
+The proof applies to checked results only. The full elaborator and
+diagnostics have no unconditional correctness claim here.
+
+Built ElabLoopProof and root. `tests/ElabLoopProof.lean` passed six
+standard axiom reports, nine guards covering abrupt exits, exhaustion
+and invalid expressions, and real parse and checked elaboration of
+unchanged 01 through 04. Their results were 42, 30, 83 and 100,
+respectively. Each translation also validated against an independently
+parsed copy with different locations. A budget of one failed on all four.
+Next, prove completeness relative to the typed relation.
