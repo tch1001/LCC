@@ -4836,3 +4836,11 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+## 2026-12-14 · Round 2 transforms, block-aware typed loops
+
+Added `CSemantics.TypedLoops` for the pre-Unblock tree. The explicit module
+build and seven parser-based guards passed, with a root build launched.
+Repeated entry of a declaration is outside this fragment. Next connect a
+defined observation to the post-Unblock loop evaluator. See
+`docs/progress/Round2-transforms.md`.
