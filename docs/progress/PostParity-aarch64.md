@@ -2,7 +2,10 @@
 
 The latest [whole-program simulation](#2026-12-14--complete-mach-to-asm-simulation)
 covers every successful Mach translation on Linux and Apple ABIs.
-The earlier dated checkpoints below track intermediate limitations.
+The [updated integration](PostParity-integration.md) includes this proof
+and the static call-site theorem through `6a95b33`. Both simulations use
+the external-call interface and the abstract relocation model. The earlier
+dated checkpoints below track intermediate limitations.
 
 ## 2026-12-14 — target parameters, operators, registers and calling conventions
 

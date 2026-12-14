@@ -30,10 +30,10 @@ together with `separate_transf_c_program_correct`,
 lists the assumptions and remaining work for each optional source,
 interpreter and machine-code check. All 84 normal assembly and execution
 comparisons, 84 debug cases, 94 selected upstream cases, 45 interpreter
-cases, 168 exports and 12 Coq checks passed at `697efd1`. The extended test run
-covered 32 ARM and Thumb variants, RV32 and RV64, and nine PowerPC
-configurations. QEMU PowerPC was unavailable for the combined run. The
-production compiler theorem above retains its original scope.
+cases, 168 exports and 12 Coq checks passed at `d3c7cca`. The target
+tests included 288 ARM calls, 7,670 AArch64 constants, 29,440 RV32 and
+RV64 leaf calls and 768 PowerPC QEMU executions. The production compiler
+theorem above retains its original scope.
 
 [Target infrastructure](docs/progress/PostParity-targets.md) models 39 CompCert
 configurations, including RV32 and RV64. Only x86-64 Linux has a deployed
@@ -87,8 +87,9 @@ including preservation of safe terminating, diverging and reactive behaviors.
 Builtins and external calls require compatible external semantics.
 The Linear entry point checks stack slots and lowers them to Mach, with
 separate proofs of bounds, labels, stack operations and callee-save execution.
-A later pass expands frames, calls and builtins. Separate execution proofs
-cover the physical ABI moves and word-stack frame setup and teardown.
+Full Linear-to-Mach simulation remains open. A later pass expands frames,
+calls and builtins. Separate execution proofs cover the physical ABI
+moves and word-stack frame setup and teardown.
 The experimental GNU emitter has passed [cross-assembly and emulation
 tests](tests/arm-smoke.sh) for all 32 supported configurations. The
 whole-program simulation ends at pre-expansion assembly.
@@ -126,10 +127,9 @@ the external-call interface, symbol choices, a compatible relocation
 model and the translation's return-address relation. Earlier passes,
 expansion, printing and driver support remain open.
 
-The [PowerPC backend](docs/progress/PostParity-powerpc.md)
-checks integer main and scalar companions, with packed section layout,
-target Cminor execution and selected instruction encodings. Both backends
-are experimental and outside the production driver.
+The experimental [PowerPC backend](docs/progress/PostParity-powerpc.md)
+checks integer mains and scalar companions, with packed section layout,
+target Cminor execution and selected instruction encodings.
 
 An additional [ELF validation experiment](docs/progress/PostParity-binary.md)
 checks a closed integer subset of expanded Asm against actual AMD64 ELF64
@@ -239,7 +239,7 @@ Run `tools/check-post-parity.sh` with a PCRE2-enabled ripgrep and
 `COMPCERT_ROOT` pointing to the reference checkout. Use `--proofs` to
 skip native tests. The separate `tools/check-lcc-axioms.sh` audits every
 local module including both executable roots and standalone tests. At the
-combined snapshot it checked 130,302 declarations in 838 modules. The only
+combined snapshot it checked 131,956 declarations in 858 modules. The only
 axiom dependencies were `propext`, `Classical.choice` and `Quot.sound`.
 
 A separate [C2C validator](docs/progress/PostParity-c2c.md) certifies

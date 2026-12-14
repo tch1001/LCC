@@ -4812,3 +4812,27 @@ and entry theorems to checked source input on all 39 targets. The module
 and proof roots built in 2,366 jobs, and 14 guards and six standard-axiom
 queries passed. Next run the complete combined checks and PowerPC QEMU
 tests on this revision. See the [integration receipt](docs/progress/PostParity-integration.md).
+
+## 2026-12-14 · Integration · All first-round target snapshots tested
+
+`d3c7cca` retains the original `45bb958` checkpoint and all nine later
+lane commits. All 18 contributing tips are in its history. Explicitly
+building and scanning all 858 local modules passed. The whole-module
+audit checked 131,956 declarations and found only standard axioms.
+All 126 Lean files and the full combined script passed. The separate
+84 debug, 94 upstream, 45 interpreter, 168 export and 12 Coq checks
+passed, as did recursive expansion. All 84 normal assembly, status and
+stdout comparisons were exact.
+
+AArch64 now has forward and backward simulation for every successfully
+translated Mach program on both ABIs. ARM has local Linear stack proofs
+and ran 288 linked calls. RV32 and RV64 passed 29,440 leaf comparisons,
+four checked mains and four additional raw C runs. PowerPC passed
+768 QEMU executions, 714 Unicorn executions and 27 raw-byte emulations.
+The verified temporary QEMU extraction was removed after the run.
+
+The [final proof and test record](docs/progress/PostParity-integration.md)
+distinguishes these results from a general C-to-executable theorem.
+Next discharge ARM frame and call relations, connect AArch64 Stacking,
+and extend the source and linked execution results beyond the checked
+fragments. New optimization passes remain deferred.

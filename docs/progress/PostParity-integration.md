@@ -1,6 +1,165 @@
 # Post-parity integration
 
-## 2026-12-14 · Combined proof boundary
+## 2026-12-14 · Final target integration
+
+The tested revision is `d3c7cca`. It retains `45bb958` as an ancestor.
+The three merges below include the remaining nine commits from the first
+round. All 18 contributing branch tips were ancestors of the tested
+revision. The other 15 branch tips are unchanged from the earlier receipt.
+
+| Branch | Earlier tip | Tested tip | Merge |
+|---|---|---|---|
+| Shared targets | `db3e42b` | `3003275` | `b1c6286` |
+| ARM | `a751c2a` | `b837c17` | `493f48a` |
+| AArch64 | `1a052cc` | `6a95b33` | `3f56dc8` |
+
+### Proof boundaries after the merges
+
+**AArch64.** The principal results
+`LCC.AArch64.Asmgen.transf_program_correct` and `transf_program_backward`
+prove whole-program forward and backward simulation from Mach to
+unexpanded Asm on Linux AAPCS64 and Apple. Successful translation
+`transf_program syms p = .ok tp` suffices. The coverage proof handles
+all Mach instructions including `Mcond`, comparisons and conditional
+selection. Translation can still fail. For example, it rejects
+`Omakelong` and `Ohighlong`. The older syntax predicates now follow
+from successful translation and impose no additional premise.
+
+These results use the external-call interface, symbol-placement choices,
+a relocation model whose high and low parts add to the symbol address,
+and the Mach return-address relation derived from translated suffixes.
+`return_address_exists` supplies the static offset witness at every
+call site. For a successfully translated function it corresponds to
+the actual prefix length. The relation imposes no constraint if function
+translation fails. Earlier passes including Stacking, expansion, rendering,
+binary execution and production driver integration remain open.
+See the [AArch64 proof record](PostParity-aarch64.md).
+
+**ARM.** The Linear entry point checks stack slots and emits Mach.
+The added proofs cover bounds, labels, callee saves, overlapping slots
+and local Linear-to-Mach steps for stack reads and writes on matching
+frames. A full simulation still needs memory injections for shifted stack
+data and pointers, frame entry and exit and preservation across calls.
+The existing ARM Mach-to-unexpanded-Asm simulation has a different
+starting point. See the [ARM results](PostParity-arm.md).
+
+**Shared targets.** The checked layout determines initializer size,
+pointer width and offsets. The deployed layout also has an initializer
+byte-agreement theorem. `Target.SimplExpr.lower_globals` gives exact
+global agreement through four passes on any target, and `lower_entry`
+identifies Cminor entry memory from the original Csyntax program.
+`Interpret.bytes_initialized` connects the actual checked source input
+to that agreement, a successful initial state and a silent Cminor result
+on every one of the 39 configurations. This relates memories within each
+target. Source preprocessing and elaboration still use one fixed frontend.
+Csem-level type checks, target-specific source environments and full
+non-deployed simulations remain separate work.
+See the [shared target record](PostParity-targets.md).
+
+The deployed compiler still targets x86-64 Linux. Its production theorem
+covers Csyntax through pre-expansion Asm under the existing assumptions.
+The optional source, expansion and linked execution results retain the
+restrictions in the stage matrix below. No optimization was added while
+those obligations remain outstanding.
+
+### Proof audit
+
+The combined run built the 492 changed library modules, entry proofs
+and executables in 2,714 jobs. It passed the original 157-module closure,
+five-theorem check, scanner self-test and 503 additional source checks.
+The changed-module and parser audit inspected 53,690 declarations and the
+two executable audits inspected 55 and 39. All 126 Lean test and tool
+files passed. The AArch64 test includes 120 guards and 90 axiom queries,
+including the two simulations and `return_address_exists`. ARM includes
+148 guards and 123 queries. The target initializer, constant and global
+agreement files test all 39 target descriptions.
+
+A second run explicitly requested all 858 local library, test and
+executable modules and passed all 2,368 build jobs. The same set of
+sources passed the scanner. The whole-module dependency audit found
+only `propext`, `Classical.choice` and `Quot.sound` or subsets.
+It includes private and generated declarations.
+
+| Group | Modules | Declarations | Theorem declarations |
+|---|---:|---:|---:|
+| Library | 850 | 131,673 | 66,475 |
+| Standalone and test | 3 | 189 | 22 |
+| Compiler entry | 3 | 55 | 23 |
+| Exporter entry | 2 | 39 | 7 |
+| Total | 858 | 131,956 | 66,527 |
+
+For the normal checks use the [reproduction commands](#reproducing-the-combined-checks)
+below. Make both QEMU executables available on PATH for PowerPC. To repeat
+the additional explicit build and scan in a clean checkout, run this Bash
+block with the same ripgrep setup and use the shared host wrapper on both
+build commands when applicable.
+
+```bash
+mapfile -d '' -t files < <(git ls-files -z LCC.lean LCCMain.lean ClightgenMain.lean 'LCC/*.lean')
+modules=()
+for file in "${files[@]}"; do
+  mod=${file%.lean}
+  modules+=("${mod//\//.}")
+done
+lake build "${modules[@]}"
+bash tools/check-proof-boundary.sh --extra-sources "${files[@]}"
+```
+
+### Native and target regressions
+
+The complete `tools/check-post-parity.sh` run exited successfully with
+both QEMU executables available. The 84 normal programs matched CompCert
+assembly, status and stdout
+exactly. The 84 debug cases passed with independent metadata checks.
+The pinned upstream regression passed all 94 selected cases and the
+interpreter passed all 45. The exporter produced 168 canonical files
+and passed 12 Coq typechecks. The longer expansion run accepted
+`08_recursion` in addition to the 19 ordinary cases and rejected both
+unsupported examples. These are regression results. The historical
+release-validation receipt remains at its original revision.
+
+The binary corpus again accepted 19 of 74 structural candidates and
+five projected executions. The source checker accepted 31 transcripts
+without supplied headers and proved two linked-main results. With the
+explicit fixture headers the preprocessing and frontend suites each
+accepted all 84 candidates. Strict assembly readback accepted 66 of 84
+and low-word metadata allowed 83 of 84. The omitted ISO inline function
+remained unsupported. The checked source example returned 42 at
+all 39 Cminor layouts. All 16 instrumentation combinations, 3 forced
+tool failures and the response-file link passed. The runtime checks
+accepted 16 helper images, rejected 20 damaged copies and passed all
+32 execution checks.
+
+ARM ran nine calls on each of 32 linked ARM and Thumb variants, 288
+calls in total. The Linux and Darwin encoders agreed on 7,670 AArch64
+integer constants. The RV32 and RV64 suites passed 29,440 leaf calls,
+four checked mains and eight rejections. Four additional raw C listings
+returned −42 in agreement with Clang. All six x86 formats assembled.
+IA32, SysV and Win64 agreed with GCC on 2,048 scalar input vectors.
+
+The PowerPC suite passed all **768 QEMU executions** and **714 Unicorn
+executions**. QEMU ran 256 vectors each on PPC32, PPC64-970 and e5500.
+That includes the 84 native long cases that Unicorn could not run.
+The counts cover the suite once. A separate raw source-byte test passed
+27 emulations across all nine configurations and four rejection cases.
+The 64-bit Linux harness selects the
+processor model. Its test functions still use CompCert's high/low integer
+pairs. This does not validate a general PPC64 ELF ABI.
+
+For this rerun, `gpgv` checked the local Jammy updates InRelease file
+against the installed Ubuntu archive keyring. The signing fingerprint
+was `F6ECB3762474EDA9D21B7022871920D1991BC93C`. The uncompressed
+universe/amd64 Packages index matched SHA256
+`97130e38158669b2b71f159dbf25e70cba237733f24aedb939eed4e7a525db3d`.
+The Ubuntu `qemu-user` package version `1:6.2+dfsg-2ubuntu6.32` matched
+the indexed SHA256
+`8d9c717bfc6e3151e6e12a8ecfd838d2876fd7bd43a2a74d5382e48508c70972`.
+Only `qemu-ppc` and `qemu-ppc64` were extracted, under an ignored
+worktree directory, and made visible on the test process PATH.
+The temporary package and binaries were removed after the tests.
+No system packages were installed.
+
+## 2026-12-14 · First combined proof boundary at 45bb958
 
 The combined library and executables at `697efd1` include the following
 18 snapshots. The earlier sections below are historical receipts. The
@@ -53,7 +212,7 @@ address. The six AMD64 instructions do not model process startup.
 | SysV helpers | Three conversion helpers, argument placement, variadic saves and retrieval under stated image and external assumptions | Loaded-image correspondence, shared stack model, lawful external semantics and remaining runtime library |
 | Shared targets | `Interpret.bytes_sound` relates one checked C frontend to a common Cminor result on all 39 configurations. The deployed run uses simulation and the others use per-program execution checks. | Per-target source environments, program-wide lowering simulations beyond x86-64 Linux and general machine code generation |
 
-### Target coverage
+### Target coverage at 45bb958
 
 | Model | Experimental scope beyond the shared interpreter |
 |---|---|
@@ -61,7 +220,7 @@ address. The six AMD64 instructions do not model process startup.
 | RV32 and RV64 | Checked raw integer expression mains through XLEN registers. Wider Cminor leaf and hard-float proofs, split longs and separate integer encoding checks. General memory, control flow and backend lowering remain open. |
 | PowerPC | Nine target configurations. `PPC.compileBytes_sound` connects raw UTF-8 integer mains to the exact emitted function bytes, register 3 and preservation outside scratch registers. Other leaf families and packed sections have separate proofs. |
 | ARM | ARM-specific Mach through pre-expansion Asm with a simulation for successful lowering. Additional frame, argument, expansion and printing facts. The 32 emulation variants include ARM and Thumb mode choices across the 20 ARM target descriptions. |
-| AArch64 | Mach instruction-sequence simulations including calls, stack arguments, shifts, bit fields, logical immediates and rounded division. General conditions, earlier passes, expansion, printer and driver remain open. |
+| AArch64 | Mach instruction-sequence simulations including calls, stack arguments, shifts, bit fields, logical immediates and rounded division. The later `6a95b33` snapshot above discharges the earlier condition and coverage restrictions. Earlier passes, expansion, printer and driver remain open. |
 
 The [runtime measurements](PostParity-bench.md) describe the baseline
 compiler. Across 15 primary programs the paired median CPU time ratios
@@ -162,7 +321,7 @@ to each experiment.
 
 The raw PowerPC command returned 42 in 27 additional emulations across
 all nine configurations and rejected four invalid inputs or requests.
-QEMU PowerPC was unavailable in the integration environment. The 84
+QEMU PowerPC was unavailable for this first snapshot. The 84
 PowerPC64 long vectors were compared against LLVM and arithmetic but did
 not run here. The [PowerPC receipt](PostParity-powerpc.md) separately
 records QEMU execution on that branch. To repeat the recursive expansion
@@ -170,10 +329,9 @@ check, append `--recursion` to
 `lake env lean --run tests/AsmexpandPrograms.lean`. On the shared host
 use the same `../lean-job` prefix as above.
 
-This snapshot records the tested revisions above. In particular, later
-ARM Linear lowering, AArch64 operation coverage and selected-target C
-constant evaluation on the development branches are outside this run.
-Re-audit those revisions before attributing their results to this snapshot.
+This first run predates ARM Linear lowering, complete AArch64 operation
+coverage and selected-target C constant evaluation. The final run at
+`d3c7cca` includes and audits all three additions.
 
 ## 2026-12-14 · Traced compiler through checked expansion
 
@@ -697,5 +855,5 @@ and six standard axiom reports passed. The two additional test strings
 initially lacked the final newline required by this preprocessor. With
 complete source lines, both checks traversed every target and confirmed
 that main yields an entry state and a helper without main does not.
-The next check repeats the full regression suite with both PowerPC QEMU
-runners available.
+The [final run](#2026-12-14--final-target-integration) repeated the full
+regression suite with both PowerPC QEMU runners available.

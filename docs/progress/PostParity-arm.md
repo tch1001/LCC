@@ -461,5 +461,6 @@ data area and source pointers, prove frame entry/exit and preservation
 across calls, and complete Linear-to-Mach simulation. General earlier
 lowering from C, external runtime instances, physical expansion and
 binary correctness and production driver integration remain open.
-The integration gate selected `a751c2a` before the two Linear commits.
-These later results are branch-local.
+The first integration run selected `a751c2a` before the two Linear
+commits. The [updated integration](PostParity-integration.md) includes
+both changes through `b837c17`.

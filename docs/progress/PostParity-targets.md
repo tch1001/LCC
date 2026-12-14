@@ -666,7 +666,10 @@ unresolved symbol and an offset too large for 32 bits on all 39 targets.
 The target worktree audit now covers 43 target modules and 27 Lean tests
 with 113 guards and 215 theorem queries. Two reports are axiom-free and
 the others use only propext, Classical.choice and Quot.sound. This includes
-work after the db3e42b integration snapshot.
+work after the first `db3e42b` integration snapshot. The
+[updated integration](PostParity-integration.md) includes `3003275` and
+connects the entry agreement to the checked raw-source command via
+`LCC.Integration.Interpret.bytes_initialized`.
 
 Final native check used tests/run.sh with CCOMP=/home/degen2/lcc/ccomp,
 RUNTIME=/home/degen2/lcc/runtime and a local copy of compcert.ini named
