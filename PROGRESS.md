@@ -4960,3 +4960,7 @@ Proved operation injection, external-call separation and forward
 simulation from Linear to Mach. The five new modules, roots and both
 AArch64 suites passed. The return-address existence parameter will be
 discharged in the next [composition step](docs/progress/Round2-aarch64.md).
+
+- Round 2 integration added a [raw-source loop judgment](docs/progress/Round2-integration.md)
+  and proved uniqueness and agreement with all sufficiently large
+  observation budgets. The four unchanged programs pass source observation.

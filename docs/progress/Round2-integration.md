@@ -50,3 +50,20 @@ typed, transformation and C2C validators each accept two. Both transformed
 loop tests accept four. Expansion accepts 23, the original frame pattern
 matches five, strict assembly readback accepts 58 and ELF validation
 accepts 19. None of these counts includes the ten explicit-flag tests.
+
+## 2026-12-14 · Source semantics
+
+`LCC.Integration.LoopSource.Returns` relates raw source directly to
+an integer using a preprocessing derivation, tokenization, a complete LR
+grammar tree and a finite Cabs evaluation. It contains no fixed observation
+budget. `Returns.unique`, `Returns.complete` and `observe_iff` show that a
+successful return is unique and equivalent to executable observation with
+sufficient preprocessing and evaluation budgets. Completeness here concerns
+the source observer alone. The upper-level checks on transformed output,
+expanded assembly and linked files have their own requirements.
+
+The explicit module plus root and driver proofs built in 2,398 jobs. All
+14 guards and six standard-only axiom queries in
+`tests/integration/LoopLanguage.lean` passed. The tests include the four
+unchanged programs as well as small budgets, malformed input, missing
+headers, uninitialized reads, division by zero and a nonterminating loop.
