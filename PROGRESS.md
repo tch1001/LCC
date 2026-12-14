@@ -5143,3 +5143,12 @@ handoff. See `docs/progress/Round2-transforms.md`.
   all earlier successes. The 74-program profile accepted 31 transcripts
   and 4 complete source-to-image checks. PIE and fixed-address CLI tests
   passed on three loops. See [the receipt](docs/progress/Round2-integration.md).
+
+## 2026-12-14 · Round 2 transforms, exact stage equivalence
+
+`transformWithDebug_loop_stages` proves exact same-fuel agreement for all
+checked post-Unblock results. `scoped_typed_agree` proves consistency of
+both source evaluators where defined. All 11 modules, LCC (2374 jobs) and
+the driver regression on 01–04 passed. The four test files include 34
+standard axiom checks. Integration handoff and remaining scope are recorded
+in `docs/progress/Round2-transforms.md`.

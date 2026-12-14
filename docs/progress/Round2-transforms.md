@@ -146,3 +146,29 @@ Cabs-to-TypedLoops interface whose declarations still require a single
 entry per stamp. Applying the wider rule to source bytes will need a
 corresponding lexical source proof. Next expose reusable structural
 equations for handoff to a scoped elaboration theorem.
+
+## 2026-12-14 · Exact equivalence between post-hoisting stages
+
+`LoopProof.target_shape` derives
+source admissibility and zero additional fuel for every checked target.
+The two typed run functions coincide there by `target_run`. Any two
+accepted transformations of a common source consequently validate against
+one another. `target_eq` proves exact equality of the two optional results
+at every fuel, without requiring a terminating source. Agreement on failure
+does not establish termination. `scoped_typed_agree` proves that, on their
+common defined domain, the two source semantics yield the same result even
+when using different fuel.
+
+`transformWithDebug_loop_stages` recovers the actual intermediate trace,
+debug result and diagnostic state and proves that every checked stage
+agrees with the final output at any chosen post-hoisting fuel. Tests cover
+both optional passes enabled on a terminating loop, a divergent loop and a
+failed read at all fuel amounts from zero through fifteen.
+
+Explicit builds of all 11 modules and LCC passed (2374 jobs). The driver
+test reran on unchanged files 01–04. Of the 34 proof checks across four
+focused test files, 13 depend on propext and Quot.sound, 21 also depend
+on Classical.choice. No production changes or new axioms. This is the
+integration handoff. Remaining work includes a source-side proof for
+lexical lifetimes, support for switches nested inside loops and effects
+through aliases or calls. The old non-loop checker remains available.
