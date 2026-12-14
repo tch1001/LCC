@@ -108,3 +108,48 @@ of an uninitialized local and an exhausted computation all passed the
 translation-only check and failed the semantic observation. Ten new
 axiom reports use only the standard three. Next give finite execution
 a budget-free inductive characterization of the loop rules.
+
+## 2026-12-14 · Inductive finite typed-C semantics and driver theorem
+
+`C2CLoopBigstep` gives relational rules for sequence, branch, break,
+continue, while, do-while and for, including all ways an iteration can
+finish. The rules use the original partial expression, action and leaf
+semantics. They do not refer to evaluation fuel or generated code.
+`CSemantics.Loops.Executes` derives the outcome and local store of a
+statement. `Derives` requires a unique entry, the correct main signature,
+successful local declarations and a finite body return. `executes_iff`
+and `derives_iff` prove soundness and completeness with respect to the
+typed evaluator. A successful run always has a derivation. Every finite
+derivation succeeds at some budget, and therefore every larger budget.
+Outcomes are unique.
+
+`LCC.Driver.Integration.LoopDerivation` uses these rules directly.
+`LoopResult.behaviors` identifies the exact trace and expansion results
+and proves all three behavior sets equivalent to `LoopBehavior`, defined
+by the typed derivation alone. `checkLoopPrefix_complete` starts with
+the syntax prefix and a derivation. It proves real frontend success,
+exact Csem agreement and eventual acceptance by the typed observation.
+Any successful checked expansion of the same capture then gives the
+whole compiler result. No unbounded compiler success is claimed.
+
+All seven changed modules and LCC built (2369 jobs). The standalone
+`lcc` build passed (670 jobs). `tests/integration/LoopDerivation.lean`
+proved three general examples and eleven additional standard-only axiom
+reports. Across the four new Lean test files the total is 31 guards and
+37 axiom probes. The existing loop program tests and the original five
+proof boundary queries also passed. No test inputs were edited.
+
+Using the CompCert checkout specified for this worktree, the native
+`tests/run.sh 01_return42 02_arith 03_if_while 04_for_break_continue`
+reported four byte-identical listings and four matching exit statuses
+and outputs. A separate transcript smoke test fed each marker-bearing
+`lcc -E` output into `observeLoops`, `capture`, `compileLoops` and
+`AsmexpandProof.targetRun` with budgets of 1024. Typed and expanded
+results were 42, 30, 83 and 100 respectively, matching the native runs.
+
+The optional checks do not change the production driver. General C,
+unbounded or diverging computations, call semantics and debug annotation
+effects are outside the proof. This lane begins with the transformed
+typed program and ends at the expanded Asm model. The next integration
+step uses separate upstream results to derive the typed observation
+and downstream results to relate it to checked linked-image execution.

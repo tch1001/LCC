@@ -5053,3 +5053,14 @@ transformation stage. A wide block witnesses the need for extra depth.
 The seven explicit module builds, LCC (2370 jobs), all three tests, 21
 standard axiom checks and unchanged 01–04 passed. Next examine repeated
 entry of a block containing declarations without changing the elab API.
+
+## 2026-12-14 · Round 2 C2C, inductive loop behavior and final validation
+
+Proved independent finite control-flow derivations equivalent to typed
+evaluation and to each of the three checked compiler behavior sets.
+All seven changed modules, root, lcc, original proof boundary, 31 new
+guards, three general examples and 37 standard-axiom probes passed.
+Marker-bearing inputs 01–04 matched the native results. All four
+native regressions matched CompCert byte for byte and at runtime.
+Next compose upstream typed returns and downstream binary execution
+on the integration branch. See docs/progress/Round2-c2c.md.
