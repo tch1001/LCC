@@ -139,3 +139,41 @@ valid caller return slot. The proof begins at function entry and ends
 at RET. ELF loading, startup, OS services and hardware are out of scope.
 Next expose the route through the checker command and rerun the entire
 default profile and combined gate.
+
+## 2026-12-14 · Optional source command
+
+`CheckedSource.emit`, `verify` and `candidate` preserve existing successes
+before trying structured loops. The `candidate_iff` theorem gives the
+exact union of the two semantic checks, including equality of the chosen
+output on overlap. `emit-passes` retains its original, narrower scope.
+The `LoopSource.Returns` statement now uses the inductive Cabs judgment
+`Terminates`, including original declaration groups. The earlier evaluator
+characterization is a theorem through two-sided adequacy.
+
+The explicit changed module and root build completed 2,429 jobs. All
+six command guards and seven standard-only axiom queries passed. On
+the 74 default-option triples, the CLI profile accepted 31 transcripts
+and four source-to-image checks, preserving every original acceptance.
+The original table remains a baseline of the unchanged old checker.
+
+After building the compiler and library, run these from the project
+directory with the runtime configured.
+
+```sh
+bash tests/binary-corpus.sh --source
+bash tests/integration/check-loops.sh
+```
+
+The first command tests the entire default profile including actual
+marked transcripts and original success preservation. The second tests
+the CLI on both unchanged loops and another body. The canonical path
+emits a listing, assembles and links it to a PIE, then verifies the
+files. The transcript path uses driver preprocessing, compilation and
+fixed-address linking. Both paths matched native GCC results on all
+three inputs. Six rejections covered mismatched transcripts, objects
+and images, the narrower direct mode and budget exhaustion. The checker
+itself never executes supplied files.
+
+The combined proof and regression gate now includes the command tests,
+binary mutation and dynamic trace tests, plus both transformation
+validator profiles. A full combined rerun is pending.

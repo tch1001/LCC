@@ -4,13 +4,13 @@
   has no supplied headers. This differs from the stage-specific corpus
   test with explicit CompCert and test header fixtures.
 -/
-import LCC.Driver.Integration.Candidate
-import LCC.Driver.Integration.Emit
+import LCC.Driver.Integration.CheckedSource
 
 open LCC LCC.Integration
 
 def main (paths : List String) : IO Unit := do
   let mut spelling := 0
+  let mut original := []
   let mut checked := []
   for input in paths do
     let stem := (input.dropEnd 2).toString
@@ -23,13 +23,25 @@ def main (paths : List String) : IO Unit := do
       spelling := spelling + 1
     let obj ← IO.FS.readBinFile (stem ++ ".o")
     let exe ← IO.FS.readBinFile (stem ++ ".exe")
-    if let some o := checkCandidate {} 1024 {} input source transcript obj exe then
+    let old := checkCandidate {} 1024 {} input source transcript obj exe
+    if let some o := old then
       unless observe {} input source == some o.result do
         throw (IO.userError s!"source observation mismatch {name}")
+      original := name :: original
+    let result := CheckedSource.candidate {} 1024 {} input source transcript obj exe
+    if old.isSome && result.isNone then throw (IO.userError s!"lost original acceptance {name}")
+    if let some o := result then
+      if let some before := old then
+        unless before.result == o.result && before.assembly {} == o.assembly {} do
+          throw (IO.userError s!"changed earlier verdict {name}")
+      else
+        unless LoopSource.observe {} input source 1024 == some o.result do
+          throw (IO.userError s!"loop observation mismatch {name}")
       IO.println s!"Checked source and image {name} returning EAX = {o.result.toNat}"
       checked := name :: checked
   IO.println s!"Default profile accepted {spelling}/{paths.length} preprocessing transcripts"
   IO.println s!"Checked source through linked bytes for {checked.length}/{paths.length} default-option programs"
-  unless paths.length == 74 && checked.contains "01_return42.c" &&
-      checked.contains "02_arith.c" do
+  unless paths.length == 74 && original.contains "01_return42.c" &&
+      original.contains "02_arith.c" && checked.contains "03_if_while.c" &&
+      checked.contains "04_for_break_continue.c" do
     throw (IO.userError "incomplete artifact coverage or lost basic source validation")

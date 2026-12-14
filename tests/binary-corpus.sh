@@ -30,4 +30,5 @@ fi
 lake env lean --run tests/BinaryCorpus.lean "$work"/*.i
 if [[ "${1:-}" == "--source" ]]; then
   lake env lean --run tests/integration/CandidateCorpus.lean "$work"/*.i
+  lake env lean --run tests/integration/LoopCandidate.lean "$work"/0[1-4]_*.i
 fi

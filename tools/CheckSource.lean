@@ -3,8 +3,7 @@
   File loading and argument parsing are ordinary IO. The program never invokes
   a host compiler, assembler or linker and never executes supplied bytes.
 -/
-import LCC.Driver.Integration.Emit
-import LCC.Driver.Integration.Candidate
+import LCC.Driver.Integration.CheckedSource
 import LCC.Driver.Integration.Scalar
 import LCC.Driver.Integration.RiscV
 import LCC.Target.Selection
@@ -20,7 +19,7 @@ private def usage : String :=
   "Experimental listing modes: (sysv | scalar | riscv) TARGET source.c\n" ++
   "Checked Cminor execution on all targets: interpret-all source.c\n" ++
   "KEY includes delimiters, for example '\"local.h\"' or '<local.h>'.\n" ++
-  "ELF checks require a constant-return main. Scalar targets accept one return expression."
+  "ELF checks cover constant frames and supported signed-int loops. Scalar targets accept one return expression."
 
 private def check (headers : Headers) : List String → IO UInt32
   | "--header" :: key :: path :: rest => do
@@ -64,12 +63,12 @@ private def check (headers : Headers) : List String → IO UInt32
     return 0
   | [mode, path] => do
     let prepare ← match mode with
-      | "emit" => pure prepareLeaf
+      | "emit" => pure CheckedSource.emit
       | "emit-passes" => pure prepareByPass
       | _ => throw (IO.userError usage)
     let bytes ← IO.FS.readBinFile path
     let some out := withSourceBytes bytes (prepare {} 1024 {headers} path)
-      | IO.eprintln "Source rejected by the checked constant-return compiler."
+      | IO.eprintln "Source rejected by the checked source compiler."
         return 1
     IO.print (out.assembly {})
     return 0
@@ -77,8 +76,8 @@ private def check (headers : Headers) : List String → IO UInt32
     let bytes ← IO.FS.readBinFile path
     let obj ← IO.FS.readBinFile object
     let exe ← IO.FS.readBinFile image
-    let some out := withSourceBytes bytes (fun src => checkLeaf {} 1024 {headers} path src obj exe)
-      | IO.eprintln "Source, object or image rejected by the checked constant-return compiler."
+    let some out := withSourceBytes bytes (fun src => CheckedSource.verify {} 1024 {headers} path src obj exe)
+      | IO.eprintln "Source, object or image rejected by the checked source compiler."
         return 1
     IO.println s!"Checked source and linked main. Projected EAX = {out.result.toNat}."
     return 0
@@ -88,7 +87,7 @@ private def check (headers : Headers) : List String → IO UInt32
     let obj ← IO.FS.readBinFile object
     let exe ← IO.FS.readBinFile image
     let some out := withSourceBytes bytes (fun src => withSourceBytes raw (fun candidate =>
-        checkCandidate {} 1024 {headers} transcript src candidate obj exe))
+        CheckedSource.candidate {} 1024 {headers} transcript src candidate obj exe))
       | IO.eprintln "Source, preprocessor transcript, object or image rejected."
         return 1
     IO.println s!"Checked source, transcript and linked main. Projected EAX = {out.result.toNat}."

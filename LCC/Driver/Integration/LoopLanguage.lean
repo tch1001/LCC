@@ -3,19 +3,19 @@
   does not mention any typed program, compiler output or fixed budget.
 -/
 import LCC.Driver.Integration.Language
-import LCC.Cparser.ElabLoopMonotone
+import LCC.Cparser.ElabLoopAdequacy
 
 namespace LCC.Integration.LoopSource
 
 open Cparser
 
-/-- Existential height of a successful derivation. In particular, rejecting
-    a program at a small height is no evidence for its nontermination. -/
+/-- The original source declaration groups and loop exits are interpreted
+    by inductive rules. No observation budget occurs in this judgment. -/
 def Returns (env : Preprocess.Env) (name source : String) (r : Int32) : Prop :=
-  ∃ text tokens ast n,
+  ∃ text tokens ast,
     Preprocess.Translates env source text ∧
     Parse.tokens_stream name text = .ok tokens ∧ Parse.Accepts tokens ast ∧
-    ElabProof.Loops.evalProgram n ast = some r
+    ElabProof.Loops.Terminates ast r
 
 variable {env : Preprocess.Env} {name source text : String}
   {a b : Int32} {ast : List definition} {n : Nat}
@@ -27,14 +27,16 @@ theorem Returns.of_parse (hp : Preprocess.Translates env source text)
   obtain ⟨raw, classified, tokens, hl, hc, hclass, hm, _, tree, ht, _⟩ :=
     Parse.ParsedWith.exact (Parse.parse_string_sound ha)
       Lexer.tokenize_eof Lexer.concatStringLiterals_eof
-  exact ⟨text, tokens, ast, n, hp,
-    (Parse.tokens_stream_iff ..).mpr ⟨raw, classified, hl, hc, hclass, hm⟩, ⟨tree, ht⟩, he⟩
+  exact ⟨text, tokens, ast, hp,
+    (Parse.tokens_stream_iff ..).mpr ⟨raw, classified, hl, hc, hclass, hm⟩, ⟨tree, ht⟩,
+    ElabProof.Loops.evalProgram_terminates he⟩
 
 theorem returns_iff :
     Returns env name source a ↔ ∃ text ast n, Preprocess.Translates env source text ∧
       Parse.parse_string name text = .ok ast ∧ ElabProof.Loops.evalProgram n ast = some a := by
   constructor
-  · rintro ⟨txt, ts, p, k, hp, hs, ht, hv⟩
+  · rintro ⟨txt, ts, p, hp, hs, ht, derived⟩
+    obtain ⟨k, hv⟩ := ElabProof.Loops.terminates_iff.mp derived
     obtain ⟨_, _, hl, _, hclass, hm⟩ := (Parse.tokens_stream_iff ..).mp hs
     have eof := Lexer.concatStringLiterals_eof hm (hclass.terminated (Lexer.tokenize_eof hl))
     exact ⟨txt, p, k, hp, (Parse.parse_string_exact_iff hs eof p).mpr ht, hv⟩

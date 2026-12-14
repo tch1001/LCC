@@ -1,4 +1,13 @@
-# LCC — current state (2026-12-05)
+# LCC — current state (2026-12-14)
+
+**Update 2026-12-14.** The [post-parity receipts](progress/PostParity-integration.md)
+record the first combined build. The [round 2 record](progress/Round2-integration.md)
+covers the subsequent optional source and linked checks on four of 74
+default-option inputs, including structured loops. The
+[AArch64 update](progress/Round2-aarch64.md) covers Linear through
+unexpanded assembly on both supported ABIs. The deployed compiler and
+its original core theorem remain x86-64 Linux. Historical counts and
+in-flight lists below describe earlier checkpoints.
 
 **Update 2026-12-05.** The wave listed as in flight on 2026-11-03 is complete
 on branch `wave-2026-12-05` and commit `d089794` is the accepted engineering

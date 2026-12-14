@@ -103,6 +103,10 @@ grep -Eq '^run matches \(status \+ stdout\): +84 +differing: 0$' "$work/corpus"
 bash tests/negative-corpus.sh
 bash tests/binary-check.sh
 bash tests/binary-corpus.sh --source
+bash tests/binary-loop.sh
+bash tests/loop-trace.sh
+lake env lean --run tests/TransformLoopDriverProof.lean tests/c/0[1-4]_*.c
+lake env lean --run tests/TransformScopedLoops.lean tests/c/0[1-4]_*.c
 lake env lean --run tests/AsmexpandPrograms.lean
 bash tests/target-selection.sh
 lake env lean --run tests/PreprocessGcc.lean
@@ -110,6 +114,7 @@ CCOMP_INCLUDE="$RUNTIME/include" lake env lean --run tests/PreprocessCorpus.lean
 bash tests/preprocess-checked.sh
 bash tests/integration/artifacts.sh
 bash tests/integration/check-source.sh
+bash tests/integration/check-loops.sh
 bash tests/driver-cli.sh
 bash tests/pipeline-smoke.sh
 python3 -B tests/pipeline-modes.py

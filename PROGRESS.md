@@ -5138,3 +5138,8 @@ using the unchanged checker. All ten modules, LCC (2373 jobs), seven scoped
 guards, eight further axiom checks and unchanged inputs 01–04 passed.
 This theorem starts from typed C. Next support a separate scoped elaboration
 handoff. See `docs/progress/Round2-transforms.md`.
+
+- Round 2 integration added checked CLI fallback with proofs preserving
+  all earlier successes. The 74-program profile accepted 31 transcripts
+  and 4 complete source-to-image checks. PIE and fixed-address CLI tests
+  passed on three loops. See [the receipt](docs/progress/Round2-integration.md).

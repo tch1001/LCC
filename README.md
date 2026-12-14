@@ -186,6 +186,15 @@ exactly the silent return of the source grammar's Cabs evaluation. The
 preprocessor relation and LR grammar in this statement have no fuel bound.
 The checker can reject an input, including on resource exhaustion.
 
+`CheckedSource.emit`, `verify` and `candidate` preserve the original
+constant-frame successes and also check terminating signed-int loops on
+x86-64 Linux. For the loop route, the raw-source semantics use inductive
+Cabs rules. The five C-to-C stages are translation-validated, followed by
+direct conversion, compiled assembly and expansion proofs. The loaded
+function trace must match the expanded program through RET. Checks use
+a budget of 1,024 and may reject on exhaustion. See the
+[scope and reproduction notes](docs/progress/Round2-integration.md).
+
 For accepted constant-return main frames, `checkLeaf_returns` proves that
 the projected AMD64 result of the linked bytes equals the unique source
 result. It checks object bytes, mapped image bytes and assembly readback.
@@ -220,8 +229,8 @@ the first rejected stage. Lean proves that removing the diagnostic gives
 exactly the same result as the original `checkCandidate`.
 
 The default profile without supplied headers validates 31 of 74 compiler
-preprocessor transcripts and verifies 2 of 74 default-option programs
-through linked bytes. The separate 84-program regression checks assembly
+preprocessor transcripts and verifies 4 of 74 default-option programs
+through linked bytes. The original constant-frame route verifies 2 of 74. The separate 84-program regression checks assembly
 and execution against CompCert, with all necessary headers and options.
 
 To check Cminor execution on all 39 target configurations, run
