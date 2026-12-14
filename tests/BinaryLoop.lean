@@ -1,4 +1,4 @@
-import LCC.X86.Binary.Loop.Integer
+import LCC.X86.Binary.Loop
 
 open LCC.Binary LCC.Binary.Loop
 
@@ -42,3 +42,22 @@ private def mulState := (multiply 0xfffffffe 3).apply unknown
 #guard ((shiftRight false .cx 32 2).apply mulState).flags .CF == some false
 #guard ((semantics (.alu .xor .cx (.reg .cx))).run unknown).isSome
 #guard ((semantics (.alu .xor .cx (.reg .dx))).run unknown).isNone
+
+#print axioms step_refines
+#print axioms run_sound
+#print axioms execute_sound
+#print axioms evaluate_sound
+
+private def check (body : Bytes) (fuel : Nat := 16) :=
+  run (prologue ++ body ++ epilogue) fuel ⟨prologue.length, unknown⟩
+
+#guard check [0x31,0xc0] 3 == some ([13,15,19],0)
+#guard (check [0x31,0xc0] 2).isNone                      -- fuel ends before RET
+#guard (check []).isNone                                 -- RAX depends on caller
+#guard (check [0x74,0,0x31,0xc0]).isNone                -- unknown ZF
+#guard (check [0x31,0xc0,0xf7,0xe8,0x75,0]).isNone      -- undefined ZF
+#guard (check [0x31,0xc0,0xeb,0xfe]).isNone              -- infinite loop
+#guard (check [0x31,0xc0,0xeb,0x40]).isNone              -- after symbol
+#guard (check [0x31,0xc0,0xeb,0xfc-1]).isNone            -- before body
+#guard (check [0x31,0xc0,0xc3]).isNone                   -- unmatched stack frame
+#guard (run (prologue ++ [0x31,0xc0] ++ epilogue.take 4) 16 ⟨13,unknown⟩).isNone
