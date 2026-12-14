@@ -109,3 +109,32 @@ do not model arbitrary machine exceptions or process-level behavior.
 The explicit module and root built in 2,373 jobs. Five axiom reports
 used only the standard three. Next link individual dynamic visits on
 the two sides, including repeated PCs at distinct loop iterations.
+
+## 2026-12-14 — Per-occurrence agreement
+
+`LCC.X86.Binary.LoopVisit` identifies any individual occurrence of an
+instruction in an accepted body trace by its prefix, PC and suffix.
+`LoopTrace.Path.visit` gives the reachable Asm register/memory state, the
+fetched instruction and the continued execution to the checked result.
+`LoopTrace.Visit.instruction` extracts the matching deployed expanded
+instruction equation from the small step.
+
+`LoopRefinement.visits` pairs each occurrence with a machine state reached
+after exactly the corresponding projected instructions. It provides an
+actual step on each side and both remaining paths, with the checked
+instruction bytes forming a prefix of the AMD64 decoder input from
+post-prologue memory. This works for every compatible initial memory,
+register and flag bank and distinguishes different iterations at the
+same PC. The theorem does not assert equality of intermediate register
+values or identify all decoded operands. Entry and return instructions
+are accounted for separately by the existing `Loop.Returned` relation.
+
+Final check in this lane through the shared `lean-job` wrapper ran
+`lake build LCC.X86.Binary.{LoopLayout,LoopTrace,LoopRefinement,LoopFlags,LoopAgreement,LoopVisit} LCC`
+successfully (2,374 jobs), then `lake env lean` on `tests/LoopAgreement.lean`,
+`tests/LoopFlags.lean` and `tests/LoopTrace.lean`. All 32 axiom reports
+stayed within the standard three. Repeating `bash tests/loop-trace.sh`
+passed both PIE modes on all four unchanged programs and rejected each
+corrupted input and insufficient bound. Next steps would be lifting
+individual arithmetic correspondences to a register invariant and
+expanding beyond register-only bodies.

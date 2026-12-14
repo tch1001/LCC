@@ -5122,3 +5122,11 @@ Proved equivalence and determinism for inductive Cabs execution and
 successful evaluator runs. ElabLoopRealize, ElabLoopAdequacy and root
 built. Nine standard axiom checks and two examples passed. Next,
 compose with validation. [Lane note](docs/progress/Round2-elab.md).
+
+### 2026-12-14 — Round 2 matched dynamic instruction visits
+- `LoopVisit` relates each occurrence of each body PC to actual expanded
+  and projected decoder steps with matching code bytes and surrounding
+  execution traces. See `docs/progress/Round2-expand.md`.
+- All six lane modules and root built. The three test modules, 32 axiom
+  checks and the eight-artifact comparison rerun passed. General register
+  correspondence through arbitrary bodies remains open.
