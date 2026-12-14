@@ -4882,3 +4882,11 @@ Added lexical block lifetimes in ScopedLoops, with store restriction,
 expression and effect proofs. The shared TypedLoops interface is unchanged.
 Both modules and LCC (2372 jobs), seven scoped cases and four standard
 axiom checks passed. Next lift this relation to the loop driver proof.
+
+## 2026-12-14 · Round 2 transforms, lexical driver simulation
+
+`transformWithDebug_loop_scoped` transports repeated lexical declarations
+using the unchanged checker. All ten modules, LCC (2373 jobs), seven scoped
+guards, eight further axiom checks and unchanged inputs 01–04 passed.
+This theorem starts from typed C. Next support a separate scoped elaboration
+handoff. See `docs/progress/Round2-transforms.md`.
