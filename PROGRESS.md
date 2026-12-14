@@ -4845,3 +4845,10 @@ fragments. New optimization passes remain deferred.
   passed for unchanged programs 01–04. The loops executed 478 and 575
   non-directive instructions. Next compare with independently decoded
   AMD64 execution. See `docs/progress/Round2-expand.md`.
+
+## 2026-12-14 · AMD64 loop decoder and integer semantics
+
+Built two [loop modules](docs/progress/Round2-binary.md) and the root
+in 2,365 jobs. All 30 decode, arithmetic and rejection guards passed.
+The register refinement and condition-code proofs use only standard
+axioms. Next prove dynamic execution and connect it to the linked image.
