@@ -13,7 +13,7 @@ def checked (filename src : String) (flags : Clflags := {}) (fuel : Nat := 512) 
   guard (checkLoopTransforms flags initial es p ds)
   let v ← CSemantics.TypedLoops.runProgram fuel p
   -- Regression only. Neither the validator nor its proof needs this rerun.
-  guard (CSemantics.Loops.runProgram fuel q.program == some v)
+  guard (CSemantics.Loops.runProgram (LoopProof.targetFuel p fuel) q.program == some v)
   return v
 
 private def loopSrc := "int main(void){int a=3;do{a--;if(a==1)break;}while(a);return a;}"
@@ -29,6 +29,8 @@ private def infinite := "int main(void){while(1){}return 0;}"
 #guard (checked "l.c" labeled).isNone
 #guard (checked "l.c" "int main(void){int i=0;while(i<4){int b=i;i=b+1;}return i;}").isNone
 
+#print axioms TransformTrace.checkLoops_bound
+#print axioms transformWithDebug_loop_bound
 #print axioms TransformTrace.checkLoops_sound
 #print axioms transformWithDebug_loop_converges
 #print axioms transformWithDebug_loop_validated

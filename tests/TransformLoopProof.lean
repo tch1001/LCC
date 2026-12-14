@@ -16,7 +16,7 @@ private def stages (body : String) : Option (C.program × C.program) := do
 private def checked (body : String) : Bool :=
   match stages body with
   | some (p, q) => validate p q && (TypedLoops.runProgram 256 p).isSome &&
-    TypedLoops.runProgram 256 p == Loops.runProgram 256 q
+    TypedLoops.runProgram 256 p == Loops.runProgram (targetFuel p 256) q
   | none => false
 
 private def refused (a b : String) : Bool :=
@@ -42,6 +42,19 @@ private def post := "int x=0; do{x++;continue;}while(x<3);return x;"
 #guard refused "if(0)return 0;return 1;" "if(0)return 5;return 1;"
 #guard refused "int s=5; if(0)return *(&s);return s;" "int s=5; if(0)return *(&s);return s;"
 
+-- Flattening a wide block can make the target require more fuel than
+-- the source, even without a single dynamic loop iteration.
+private def wideBlock :=
+  "int a=0;" ++ String.join (List.replicate 48 "a++;") ++ "return a;"
+
+#guard match stages wideBlock with
+  | some (p, q) =>
+    validate p q && (TypedLoops.runProgram 4 p).isSome &&
+    (Loops.runProgram 4 q).isNone &&
+    TypedLoops.runProgram 4 p == Loops.runProgram (targetFuel p 4) q
+  | none => false
+
+#print axioms validate_bound
 #print axioms target_realizes
 #print axioms entry_read
 #print axioms validate_converges

@@ -126,53 +126,65 @@ def run : Nat → State → Code → Option Exit
           run n (← j.exec μ) (.loop .skip a j b)
       else return .normal τ
 
+mutual
+
+/-- The additive cost of expanding blocks into sequence trees. Deeper
+    nesting may require more fuel, while later iterations of the same
+    loop need no extra allowance for the previously expanded body. -/
+def extra : C.stmt → Nat
+  | ⟨.Sseq s t, _⟩ | ⟨.Sif _ s t, _⟩ => max (extra s) (extra t)
+  | ⟨.Sblock ss, _⟩ => extraBlock ss
+  | ⟨.Swhile _ b, _⟩ | ⟨.Sdowhile b _, _⟩ | ⟨.Sfor _ _ _ b, _⟩ => extra b
+  | _ => 0
+
+def extraBlock : List C.stmt → Nat
+  | [] => 0
+  | s :: ss => max (extra s) (extraBlock ss) + 1
+
+end
+
+def From (k : Nat) (σ : State) (c : Code) (o : Exit) : Prop :=
+  ∀ n ≥ k, run n σ c = some o
+
 /-- Eventual success at every larger fuel, never success by timeout. -/
 def Converges (σ : State) (c : Code) (o : Exit) : Prop :=
-  ∃ k, ∀ n ≥ k, run n σ c = some o
+  ∃ k, From k σ c o
 
-namespace Converges
-variable {σ : State} {o p : Exit} {x y : Code}
+namespace From
+variable {k : Nat} {σ : State} {o p : Exit} {x y : Code}
 
-theorem step {k : Nat} (h : ∀ n ≥ k, run (n+1) σ x = some o) : Converges σ x o := by
-  refine ⟨k+1, ?_⟩
+theorem weaken {j : Nat} (h : From k σ x o) (hk : k ≤ j) : From j σ x o :=
+  fun n hn => h n (Nat.le_trans hk hn)
+
+theorem step (h : ∀ n ≥ k, run (n+1) σ x = some o) : From (k+1) σ x o := by
   rintro (_ | n) hn
   · omega
   exact h n (by omega)
 
-theorem seq (h : Converges σ x o)
-    (hy : ∀ τ, o = .normal τ → Converges τ y p)
-    (hx : (∀ τ, o ≠ .normal τ) → p = o) : Converges σ (.seq x y) p := by
-  obtain ⟨k, hk⟩ := h
+theorem seq (h : From k σ x o)
+    (hy : ∀ τ, o = .normal τ → From k τ y p)
+    (hx : (∀ τ, o ≠ .normal τ) → p = o) : From (k+1) σ (.seq x y) p := by
+  apply step
+  intro n hn
+  rw [run, h n hn]
   cases o with
-  | normal τ =>
-    obtain ⟨j, hj⟩ := hy τ rfl
-    apply step (k := max k j)
-    intro n hn
-    rw [run, hk n (by omega)]
-    exact hj n (by omega)
-  | _ =>
-    rw [hx (by simp)]
-    apply step (k := k)
-    intro n hn
-    rw [run, hk n hn]
-    rfl
+  | normal τ => exact hy τ rfl n hn
+  | _ => rw [hx (by simp)]; rfl
 
-theorem skip (h : Converges σ (.atom .skip) o) : o = .normal σ := by
-  obtain ⟨k, hk⟩ := h
-  have hs := hk (k+1) (by omega)
-  exact (Option.some.inj hs).symm
+theorem skip (h : From k σ (.atom .skip) o) : o = .normal σ :=
+  (Option.some.inj (h (k+1) (by omega))).symm
 
-theorem join (h : Converges σ x o)
-    (hy : ∀ τ, o = .normal τ → Converges τ y p)
-    (hx : (∀ τ, o ≠ .normal τ) → p = o) : Converges σ (cons x y) p := by
+theorem join (h : From k σ x o)
+    (hy : ∀ τ, o = .normal τ → From k τ y p)
+    (hx : (∀ τ, o ≠ .normal τ) → p = o) : From (k+1) σ (cons x y) p := by
   unfold cons
   split
-  · exact hy _ h.skip
-  · suffices p = o by rwa [this]
+  · exact (hy _ h.skip).weaken (Nat.le_succ _)
+  · suffices p = o by rw [this]; exact h.weaken (Nat.le_succ _)
     cases o with
     | normal τ => exact (hy τ rfl).skip
     | _ => exact hx (by simp)
   · exact h.seq hy hx
 
-end Converges
+end From
 end LCC.Cparser.LoopProof
