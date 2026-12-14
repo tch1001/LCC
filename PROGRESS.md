@@ -4900,3 +4900,11 @@ Built two [loop modules](docs/progress/Round2-binary.md) and the root
 in 2,365 jobs. All 30 decode, arithmetic and rejection guards passed.
 The register refinement and condition-code proofs use only standard
 axioms. Next prove dynamic execution and connect it to the linked image.
+
+## 2026-12-14 — Round 2 AArch64 Linear and frame proofs
+
+Implemented ABI-specific Linear and Stacking. Proved type preservation,
+inferred bounds, frame contents, prologue and epilogue properties. The
+eight new modules, both roots and both AArch64 Lean suites passed.
+[Recovery notes](docs/progress/Round2-aarch64.md) describe the remaining
+operation injection and whole-program simulation work.
