@@ -11,17 +11,17 @@ namespace LCC.Integration
 open Pipeline Cparser
 
 /-- The file driver renders the checked output whenever the frontend
-    and typed compilation belong to the very input text it read. -/
-theorem compileCFile_execution [ExternalCalls] (s : Session)
+    and checked expansion belong to the very input text it read. -/
+theorem compileCFile_expanded [ExternalCalls] (s : Session)
     (hfront : s.frontEnd = defaultFrontEnd) {name input output text : String}
     {fuel : Nat} {o : Output} {w u t : Void IO.RealWorld}
     (hread : readPreprocessed input w = .ok text u)
     (hex : Execution s.options name text o.trees)
-    (ht : compileTyped s.options o.trees fuel = some (o.result, o.program))
+    (ht : compileExpanded s.options o.trees.tr fuel = some o.program)
     (hio : compileCFile s name input output w = .ok () t) :
     ∃ v, emitAssembly output (o.assembly s.options) v = .ok () t := by
   obtain ⟨hg, asm, htrace, he, _⟩ :=
-    compileExpanded_iff.mp (compileTyped_iff.mp ht).2.2
+    compileExpanded_iff.mp ht
   obtain ⟨_, _, tr, _, p, _, _, v, hr, hrun, hp, _, he', rfl, hv⟩ :=
     compileCFile_plain s hfront hg name input output hio
   rw [hread] at hr
@@ -36,6 +36,18 @@ theorem compileCFile_execution [ExternalCalls] (s : Session)
   rw [he] at he'
   cases he'
   exact ⟨v, hv⟩
+
+/-- The file driver renders the checked output whenever the frontend
+    and typed compilation belong to the very input text it read. -/
+theorem compileCFile_execution [ExternalCalls] (s : Session)
+    (hfront : s.frontEnd = defaultFrontEnd) {name input output text : String}
+    {fuel : Nat} {o : Output} {w u t : Void IO.RealWorld}
+    (hread : readPreprocessed input w = .ok text u)
+    (hex : Execution s.options name text o.trees)
+    (ht : compileTyped s.options o.trees fuel = some (o.result, o.program))
+    (hio : compileCFile s name input output w = .ok () t) :
+    ∃ v, emitAssembly output (o.assembly s.options) v = .ok () t :=
+  compileCFile_expanded s hfront hread hex (compileTyped_iff.mp ht).2.2 hio
 
 /-- For the canonical preprocessor output the actual file driver sends
     exactly the certified listing to its emission action, also in profiled

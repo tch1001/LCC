@@ -67,3 +67,32 @@ The explicit module plus root and driver proofs built in 2,398 jobs. All
 `tests/integration/LoopLanguage.lean` passed. The tests include the four
 unchanged programs as well as small budgets, malformed input, missing
 headers, uninitialized reads, division by zero and a nonterminating loop.
+
+## 2026-12-14 · Canonical source through expanded assembly
+
+`LoopSource.read` checks the candidate's spellings against the source
+preprocessing derivation and uses the actual driver on the unchanged
+candidate. `Input.sharedTyping` covers both Cabs trees against one
+typed program. `Input.typed` and `Input.parsed` transfer the canonical
+observation through this shared typing. Input and result uniqueness
+survive changed line markers. Only the result needs to agree across
+different accepted transcripts and compiler options.
+
+`LoopSource.prepare_sound` recovers each of the five real transformation
+outputs and transfers termination to each. The bounded result is read
+from the original Cabs tree. The transformed program need not terminate
+within the same budget. An existential derived bound suffices for direct
+C2C conversion, the actual traced compiler, checked expansion and strict
+assembly readback. `Prepared.returns` characterizes every expanded
+behavior by the raw source judgment. The file driver proof now factors
+through `compileCFile_expanded` so the same rendering result applies to
+both compiler routes.
+
+The three loop integration modules and FileIO built explicitly. Root and
+driver proofs completed 2,407 jobs. All 33 guards and 18 standard-only
+axiom reports passed across LoopLanguage, LoopInput and LoopValidation.
+The four original programs and a separate do/while loop all passed
+through expansion. A hand-written test initially omitted the required
+final newline. The positive and negative snippets now include it so
+evaluation checks are reached. The next step connects the checked
+listings to actual loaded byte traces and the optional command interface.

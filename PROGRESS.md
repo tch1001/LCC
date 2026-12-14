@@ -5002,3 +5002,8 @@ at every budget, plus transport and checked Elab soundness. ElabLoopProof
 and root built. Six standard axiom queries, nine guards and parse,
 elaboration and revalidation of unchanged 01–04 passed. Next, checker
 completeness. [Lane note](docs/progress/Round2-elab.md).
+
+- Round 2 integration proved [source through expanded assembly](docs/progress/Round2-integration.md)
+  for accepted structured loops, including the actual marked transcript,
+  every C-to-C intermediate and exact assembly readback. The four original
+  inputs and a separate do/while loop passed this stage.
