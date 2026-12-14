@@ -4888,3 +4888,10 @@ Added big-step Cabs execution rules. Proved declaration splitting preserves
 bounded execution. Built ElabLoopExec, ElabLoopGroups and root. Three
 standard axiom queries and two examples passed. Next, prove execution
 equivalence. [Lane note](docs/progress/Round2-elab.md).
+
+## 2026-12-14 • Round 2 Elab • Source adequacy
+
+Proved equivalence and determinism for inductive Cabs execution and
+successful evaluator runs. ElabLoopRealize, ElabLoopAdequacy and root
+built. Nine standard axiom checks and two examples passed. Next,
+compose with validation. [Lane note](docs/progress/Round2-elab.md).
