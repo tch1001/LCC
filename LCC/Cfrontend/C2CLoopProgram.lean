@@ -158,6 +158,49 @@ theorem skip_extern {g : C.globdecl} {xs : C.program} (hg : prototype g)
     · contradiction
     · exact hv
 
+/-- The recognized main is installed with a converted body and a valid
+    Csem initial state. This property is independent of termination. -/
+inductive InstalledProgram : C.program → Csyntax.program → Prop where
+  | unit {stamp loc ids s tp} : Installed (fun Γ => Compiled Γ s) tp →
+      InstalledProgram (localUnit stamp loc ids s) tp
+  | extern {g p tp} : prototype g → InstalledProgram p tp → InstalledProgram (g :: p) tp
+
+theorem InstalledProgram.initial {p : C.program} {tp : Csyntax.program}
+    (h : InstalledProgram p tp) : ∃ st, Csem.initial_state tp st := by
+  induction h with
+  | unit hi =>
+    obtain ⟨_, _, _, _, hm, _⟩ := hi
+    exact ⟨_, hm⟩
+  | extern _ _ ih => exact ih
+
+theorem InstalledProgram.exits [ExternalCalls] {p : C.program} {tp : Csyntax.program}
+    (h : InstalledProgram p tp) (hv : runProgram n p = some r) :
+    ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates E0 r := by
+  induction h with
+  | unit hi => exact installed_exits hi hv
+  | extern hg _ ih => exact ih (skip_extern hg hv)
+
+/-- Syntax alone suffices for the real debug-aware converter to succeed.
+    No source execution budget or external-call model is needed. -/
+theorem loopProgram_converts {p : C.program} (hp : loopProgram p)
+    (init : Env.Initial) (hi : (Env.initial_declarations init).all prototype)
+    (events : List Unblock.DebugEvent) (st : C2C.State) (ha : Regular st.atoms)
+    (hname : st.flags.main_function_name = "main") (d : Diagnostics.DiagState) :
+    ∃ tp st', C2C.convertProgramWithDebugEvents init C2C.process_pragma
+        events p st d = .ok ((tp, st'), d.reset) ∧ InstalledProgram p tp := by
+  fun_induction loopProgram p generalizing init
+  · rename_i stamp ds body loc
+    obtain ⟨ids, rfl, hb⟩ := loopBody_sound hp
+    obtain ⟨tp, st', hc, he⟩ := hb.convertProgram stamp loc init hi events st ha hname d
+    exact ⟨tp, st', hc, .unit he⟩
+  · rename_i g xs _ ih
+    simp only [Bool.and_eq_true] at hp
+    rw [convert_cons]
+    obtain ⟨tp, st', hc, he⟩ := ih hp.2 (extend init g) (by simp [extend, Env.initial_declarations,
+      hp.1, show init.decls.reverse.all prototype = true from hi])
+    exact ⟨tp, st', hc, .extern hp.1 he⟩
+  · contradiction
+
 theorem loopProgram_sound [ExternalCalls] {p : C.program} (hp : loopProgram p)
     (hv : runProgram n p = some r)
     (init : Env.Initial) (hi : (Env.initial_declarations init).all prototype)
@@ -166,17 +209,8 @@ theorem loopProgram_sound [ExternalCalls] {p : C.program} (hp : loopProgram p)
     ∃ tp st', C2C.convertProgramWithDebugEvents init C2C.process_pragma
         events p st d = .ok ((tp, st'), d.reset) ∧
       ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates E0 r := by
-  fun_induction loopProgram p generalizing init
-  · rename_i stamp ds body loc
-    obtain ⟨ids, rfl, hb⟩ := loopBody_sound hp
-    obtain ⟨tp, st', hc, he⟩ := hb.convertProgram stamp loc init hi events st ha hname d
-    exact ⟨tp, st', hc, installed_exits he (stamp := stamp) (loc := loc) (ids := ids) hv⟩
-  · rename_i g xs _ ih
-    simp only [Bool.and_eq_true] at hp
-    rw [convert_cons]
-    exact ih hp.2 (skip_extern hp.1 hv) (extend init g) (by simp [extend, Env.initial_declarations,
-      hp.1, show init.decls.reverse.all prototype = true from hi])
-  · contradiction
+  obtain ⟨tp, st', hc, he⟩ := loopProgram_converts hp init hi events st ha hname d
+  exact ⟨tp, st', hc, he.exits hv⟩
 
 /-- A finite run of a recognized source yields actual successful conversion
     and the sole observable behavior of the converted program. -/

@@ -76,3 +76,35 @@ source budgets 64 and 128 respectively and a common machine budget of
 exercise continue and return, and two checks reject insufficient fuel.
 The same upstream and downstream gaps remain. Next derive frontend
 success directly from conditions ending before conversion.
+
+## 2026-12-14 · Frontend success from conditions before C2C
+
+Split the direct program proof into `loopProgram_converts` and
+`InstalledProgram.exits`, retaining the `convertLoop_correct` API.
+Recognition alone now guarantees actual C2C success, preservation of
+the compiled body property and existence of a valid Csem initial state.
+It requires no source budget, evaluation result or external-call model.
+Deriving a return still requires a successful typed source run.
+
+`LCC.Driver.Integration.LoopPrefix` runs the real text checks, parser,
+Elab, removal replay, C-to-C transformations, diagnostic checkpoints
+and transformed grammar check. `checkLoopPrefix_iff` proves this prefix
+succeeds exactly when the real frontend succeeds on the same input, the
+entry and grammar checks pass, and the capture projects to the same
+parsed and elaborated trees, state, transformed tree and Unblock events.
+`checkLoopPrefix_csem` derives the real execution and behavior from
+this check and a finite typed return. `observeLoops` requires that return
+and never invokes the converter. `observeLoops_compile` connects it to
+the actual checked backend on that input. No claim about the source
+meaning of earlier passes follows from these equations alone.
+
+Five modules and LCC built (2367 jobs). Rechecked the existing loop
+program tests and the round-two tests. The new fifteen guards include
+unchanged 01–04, a line marker, non-default transformation flags and
+preprocessing, parse and elaboration failures. Unblock under -g inserted
+debug calls outside the grammar, so a successful frontend in that mode
+was correctly rejected by the syntax check. A divergent body, a read
+of an uninitialized local and an exhausted computation all passed the
+translation-only check and failed the semantic observation. Ten new
+axiom reports use only the standard three. Next give finite execution
+a budget-free inductive characterization of the loop rules.
