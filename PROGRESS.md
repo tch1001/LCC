@@ -4836,3 +4836,10 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+## 2026-12-14 · AMD64 loop decoder and integer semantics
+
+Built two [loop modules](docs/progress/Round2-binary.md) and the root
+in 2,365 jobs. All 30 decode, arithmetic and rejection guards passed.
+The register refinement and condition-code proofs use only standard
+axioms. Next prove dynamic execution and connect it to the linked image.
