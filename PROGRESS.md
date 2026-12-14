@@ -4929,3 +4929,11 @@ checks passed. Next, typed loop exit preservation.
   passed for unchanged programs 01–04. The loops executed 478 and 575
   non-directive instructions. Next compare with independently decoded
   AMD64 execution. See `docs/progress/Round2-expand.md`.
+
+## 2026-12-14 · AMD64 loop execution through RET
+
+[Loop.evaluate_sound](docs/progress/Round2-binary.md) proves projected
+execution of accepted linked integer leaves for arbitrary valid caller
+memory, volatile registers and flags. Both new modules and root built in
+2,367 jobs. All 40 guards passed, with only standard proof dependencies.
+Next add PIE and ET_EXEC differential checks and artifact mutation tests.

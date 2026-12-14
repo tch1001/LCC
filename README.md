@@ -156,6 +156,11 @@ executed instruction in an accepted single-function expanded Asm run to
 its checked position in both ELF files. It omits labels and CFI from the
 byte-PC list. This projection alone does not execute the linked bytes.
 
+A separate [integer loop proof](docs/progress/Round2-binary.md) covers
+projected execution of register-only AMD64 leaves with a 16-byte frame
+through RET. `LCC.Binary.Loop.evaluate` checks both files and returns
+the dynamic instruction offsets and low 32 bits of RAX.
+
 The optional [x86-64 printer checker](docs/progress/PostParity-printer.md)
 proves exact recovery of the expanded program from accepted non-debug Linux
 ELF assembly and explicit metadata. The strict version accepted 66/84 corpus

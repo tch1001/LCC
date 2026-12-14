@@ -26,3 +26,36 @@ PIEs. Both Lean modules and the root built in 2,365 jobs. All 30 guards in
 `Effect.preserves`. No open build failure. Next add bounded dynamic decoding,
 a proof of unbounded finite execution with an exact PC trace, and the
 frame and return bridge for an arbitrary `Machine.Entry`.
+
+## 2026-12-14 · Projected execution through RET
+
+`Loop.run` decodes at the current relative RIP. It stops only upon reaching
+the stack restoration and RET at the end of the symbol. It needs a defined
+RAX and enough fuel for both instructions. Transfers outside the body and
+unknown operands fail closed. `run_sound` constructs a finite `Path` with
+each instruction decoded from the current memory, for every refinement of
+the initially known registers and flags. The relation itself has no fuel.
+The result includes all relative PCs, with the prologue and epilogue.
+
+`Loop.evaluate_sound` checks both files against expanded Asm and locates
+the mapped main. The `Returns` conclusion holds for every `Machine.Entry`,
+all incoming volatile integer registers and all possible flags after the
+prologue. The frame steps use `Machine.step`. Body steps use the fixed RSP
+and post-store memory, so the bytes are still loaded when the body runs.
+The final two steps pop the original return address, set RSP to entry
+RSP + 8 and preserve the computed low 32 bits of RAX.
+
+The memory assumptions are the same as for the original constant-return
+machine. They include valid 64-bit addresses, the image bytes at a common
+bias, a return slot and eight scratch bytes disjoint from the symbol.
+This leaf projection omits permissions, faults, alignment and canonical
+address checks, dynamic loader and process startup, signals, other
+instructions, library execution and complete hardware semantics.
+
+The two new modules and root built in 2,367 jobs. All 40 guards and all
+six standard axiom queries passed. Runtime checks on both linked PIEs
+yielded 478 and 575 dynamic instructions including the frame. Both
+low-byte results agreed with native execution. Next automate differential
+checks on both PIE and ET_EXEC inputs, including artifact corruption,
+and verify regression coverage. The comparison with the expanded Asm
+trace is a separate proof in the expansion lane.
