@@ -4836,3 +4836,12 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+## 2026-12-14 · Round 2 C2C, captured loops to expanded Asm
+
+The actual driver execution, a recognized post-transformation program
+and successful typed loop evaluation yield the exact Csem and compiled
+behavior sets through checked non-debug expansion. The module and root
+built. Ten guards passed including unchanged 01–04, with five standard
+axiom reports. Next prove budget monotonicity and concrete run recovery.
+See docs/progress/Round2-c2c.md.
