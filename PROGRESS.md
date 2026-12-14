@@ -4858,3 +4858,11 @@ discharged in the next [composition step](docs/progress/Round2-aarch64.md).
 to unexpanded assembly, plus equal behavior sets for safe sources.
 Explicit module and both root builds and both Lean suites passed.
 [Proof scope and next execution checks](docs/progress/Round2-aarch64.md).
+
+## 2026-12-14 — Round 2 checked AArch64 Linear executions
+
+`LinearBackend.check_correct` identifies every source and generated
+assembly behavior from a successful internal Linear run and translation.
+The two new modules, roots and both suites passed. Thirteen direct
+assembly executions agreed with the checked results. See the
+[scope and continuation notes](docs/progress/Round2-aarch64.md).

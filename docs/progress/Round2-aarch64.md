@@ -71,3 +71,31 @@ tests/AArch64Stacking.lean passed 19 guards and 24 standard-axiom queries,
 including the composed simulations and behavior results. The original
 tests/AArch64.lean also passed. Next add direct semantic execution checks
 for internal calls, loops, stack slots and memory on both ABIs.
+
+## 2026-12-14 — Checked internal Linear execution
+
+`Linear.run` executes the silent internal transition rules, starting
+with the actual initialized memory, entry symbol and signature. It
+supports branches, loops, calls, tail calls, stack operations and memory
+accesses. An unsupported step, builtin or external call, failed lookup,
+stuck computation, non-integer return or fuel exhaustion fails the check.
+
+`advance_sound` and `advance_unique` show that each accepted transition
+exists in the Linear semantics and is forced. `run_correct` identifies
+**every** source behavior, ruling out divergence, reactions and failure
+on a successful run. `LinearBackend.check` returns the translation with
+the source integer, without executing the target. `check_correct` proves
+that the actual translation succeeds and that all source and target
+behaviors are exactly silent termination with that result. This needs no
+additional source-safety assumption. The unrestricted simulations do not
+require this checker or impose a fuel bound.
+
+Explicit LinearExec, LinearRun, LCC.AArch64 and LCC builds passed (2379
+jobs). tests/AArch64Stacking.lean passed 39 guards and 29 axiom queries.
+Thirteen tests also independently executed generated assembly with
+`Asm.exec_instr`, including loops, Linux and Apple stack arguments,
+a variadic Apple call, direct and indirect calls, tail calls, pointer
+round trips, jump tables and floating point. Seven further guards reject
+insufficient fuel and malformed executions. tests/AArch64.lean passed.
+Next consider separate translation and linking. Expansion and physical
+machine-code execution remain outside this backend.

@@ -2,6 +2,7 @@
 import LCC.AArch64.StackingFrames
 import LCC.AArch64.Stackingproof
 import LCC.AArch64.LinearBackend
+import LCC.AArch64.LinearRun
 
 namespace LCC.AArch64
 
@@ -107,5 +108,101 @@ example [ExternalCalls] (a : Archi.AbiKind) (rel : Asm.Relocation) (syms : Asmge
 #print axioms compile_backward
 #print axioms LinearBackend.behavior_improves
 #print axioms same_behaviors
+
+end LCC.AArch64
+
+namespace LCC.AArch64
+open LinearBackend
+
+private def relocation := Asm.Relocation.ofLow fun _ _ ofs => I64.zero_ext 12 ofs
+
+/-- Independent execution of the generated, unexpanded assembly.
+    It is deliberately not used by LinearBackend.check or its proof. -/
+private def runTarget (ge : Asm.Genv) (rs : Asm.Regset) (m : Mem) : Nat → Option Int32
+  | 0 => none
+  | fuel + 1 => do
+    if rs .PC = Vnullptr then
+      let .Vint n := rs (.IR .X0) | none
+      if rs .SP = Vnullptr then some n else none
+    else
+      let .Vptr b ofs := rs .PC | none
+      let some (.Internal f) := LCC.Genv.find_funct_ptr ge b | none
+      let i ← Asm.find_instr (POfs.unsigned ofs) f.fn_code
+      let .Next rs' m' := Asm.exec_instr relocation ge f i rs m | none
+      runTarget ge rs' m' fuel
+
+private def runBoth (a : Archi.AbiKind) (p : Linear.program) : Option Int32 := do
+  let (tp, n) ← check a symbols p 1024
+  let ge := LCC.Genv.globalenv tp
+  let m ← LCC.Genv.init_mem tp
+  let rs : Asm.Regset := fun
+    | .PC => LCC.Genv.symbol_address ge tp.prog_main 0
+    | .SP | .IR .X30 => Vnullptr
+    | _ => .Vundef
+  let actual ← runTarget ge rs m 4096
+  if n = actual then some n else none
+
+private def callProgram (sg : Signature) (pos : Int) (ty : Typ) (indirect : Bool) :
+    Linear.program :=
+  let target := Pos.xO .xH
+  let actual : Linear.code :=
+    if indirect then [.Lop (.Oaddrsymbol target 0) [] .R3, .Lcall sg (.inl .R3)]
+    else [.Lcall sg (.inr target)]
+  let caller : Linear.Function := ⟨signature_main, 0,
+    [.Lop (.Ointconst 13) [] .R19, .Lop (.Ointconst 29) [] .R1,
+      .Lsetstack .R1 .Outgoing pos ty] ++ actual ++ [.Lop .Oadd [.R0, .R19] .R0, .Lreturn]⟩
+  let callee : Linear.Function := ⟨sg, 0,
+    [.Lop (.Ointconst 100) [] .R19, .Lgetstack .Incoming pos ty .R15,
+     .Lgetstack .Incoming pos ty .R0, .Lreturn]⟩
+  ⟨[(.xH, .Gfun (.Internal caller)), (target, .Gfun (.Internal callee))], [.xH], .xH⟩
+
+private def tailProgram : Linear.program :=
+  let caller : Linear.Function := ⟨signature_main, 0, [.Lop (.Ointconst 47) [] .R0,
+    .Lop (.Ointconst 63) [] .R19, .Ltailcall signature_main (.inr (.xO .xH))]⟩
+  let callee : Linear.Function := ⟨signature_main, 0, [.Lop (.Oaddimm 9) [.R0] .R0, .Lreturn]⟩
+  ⟨[(.xH, .Gfun (.Internal caller)), (.xO .xH, .Gfun (.Internal callee))], [.xH], .xH⟩
+
+private def memoryProgram : Linear.program :=
+  mainOnly [.Lop (.Ointconst 271) [] .R1, .Lop (.Oaddrstack 8) [] .R2,
+    .Lstore .Mint32 (.Aindexed 0) [.R2] .R1, .Lload .Mint32 (.Ainstack 8) [] .R0,
+    .Lop (.Oaddrsymbol .xH 0) [] .R3, .Lstore .Mint64 (.Ainstack 0) [] .R3,
+    .Lload .Mint64 (.Ainstack 0) [] .R4, .Lcond (.Ccomplu .Cne) [.R4, .R3] .xH,
+    .Lreturn, .Llabel .xH, .Lop (.Ointconst 0) [] .R0, .Lreturn] 16
+
+private def tableProgram : Linear.program :=
+  mainOnly [.Lop (.Ointconst 1) [] .R1, .Ljumptable .R1 [.xH, .xO .xH],
+    .Llabel .xH, .Lop (.Ointconst 3) [] .R0, .Lreturn,
+    .Llabel (.xO .xH), .Lop (.Ointconst 91) [] .R0, .Lreturn]
+
+private def floatProgram : Linear.program :=
+  mainOnly [.Lop (.Ointconst 11) [] .R1, .Lop .Ofloatofint [.R1] .F8,
+    .Lop .Omulf [.F8, .F8] .F0, .Lop .Ointoffloat [.F0] .R0, .Lreturn]
+
+#guard runBoth .AAPCS64 (sum 17) == some 153
+#guard runBoth .Apple (sum 42) == some 903
+#guard runBoth .AAPCS64 (callProgram spillSig 2 .Tint false) == some 42
+#guard runBoth .Apple (callProgram spillSig 1 .Tint true) == some 42
+#guard runBoth .Apple (callProgram variadicSig 0 .Tany64 false) == some 42
+#guard runBoth .AAPCS64 tailProgram == some 56
+#guard runBoth .Apple tailProgram == some 56
+#guard runBoth .AAPCS64 memoryProgram == some 271
+#guard runBoth .Apple memoryProgram == some 271
+#guard runBoth .AAPCS64 tableProgram == some 91
+#guard runBoth .Apple tableProgram == some 91
+#guard runBoth .AAPCS64 floatProgram == some 121
+#guard runBoth .Apple floatProgram == some 121
+#guard (check .Apple symbols (sum 17) 8).isNone
+#guard (check .AAPCS64 symbols (mainOnly [.Llabel .xH, .Lgoto .xH]) 70).isNone
+#guard (check .Apple symbols (mainOnly [.Lgoto .xH]) 8).isNone
+#guard (check .AAPCS64 symbols (mainOnly [.Lcall spillSig (.inr .xH)]) 30).isNone
+#guard (check .Apple symbols (mainOnly [.Lreturn]) 12).isNone
+#guard (check .AAPCS64 symbols (mainOnly [.Lload .Mint32 (.Ainstack 0) [] .R0, .Lreturn]) 7).isNone
+#guard (check .Apple symbols (mainOnly [.Lop (.Ointconst 8) [] .R0, .Lreturn]) 0).isNone
+
+#print axioms Linear.advance_sound
+#print axioms Linear.advance_unique
+#print axioms Linear.runFuel_sound
+#print axioms Linear.run_correct
+#print axioms check_correct
 
 end LCC.AArch64
