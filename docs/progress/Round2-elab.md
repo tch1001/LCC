@@ -45,3 +45,15 @@ between arbitrary successful budgets on the same source, independently
 of validation. The module and root built. Four standard axiom checks and
 a corollary ordering failed and successful budgets passed in
 `tests/ElabLoopMonotone.lean`. Next, carry stores across typed loop exits.
+
+## 2026-12-14 • Preservation through loop back edges
+
+`ElabLoopFlow` relates each exit to its typed counterpart. The store
+relation tracks source names against typed stamps, restoring only the
+source stack on scope exit. `ElabLoopStmtProof` proves agreement across
+every checked statement and block at the same budget. It accounts for
+failed evaluations, reinstates the induction hypothesis after a loop
+iteration, and permits abrupt exits only in a loop body. Both modules
+and root built. Seven standard or weaker axiom reports and an uncaught
+continue exclusion corollary passed in `tests/ElabLoopStmtProof.lean`.
+Next, lift the result to full programs and the validator.
