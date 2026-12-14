@@ -469,3 +469,4 @@ import LCC.Driver.Integration.LoopRuns
 import LCC.Cparser.ElabLoopMonotone
 import LCC.Driver.Integration.LoopPrefix
 import LCC.Driver.Integration.LoopLanguage
+import LCC.Cparser.ElabLoopStmtProof
