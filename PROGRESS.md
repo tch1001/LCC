@@ -4836,3 +4836,13 @@ distinguishes these results from a general C-to-executable theorem.
 Next discharge ARM frame and call relations, connect AArch64 Stacking,
 and extend the source and linked execution results beyond the checked
 fragments. New optimization passes remain deferred.
+
+## 2026-12-14 · Round 2 integration · Source checker diagnostics
+
+Reproduced 31 accepted preprocessor transcripts and two full acceptances
+on the 74 default-option inputs. Proved the first-failure inspector erases
+to the original checker. Explicit module and root built, nine guards and
+four standard axiom reports passed. Both requested loops stop at typed
+statement validation. Next finish the per-file report and connect the
+source, typed loop and projected byte proofs. See
+[the integration log](docs/progress/Round2-integration.md).

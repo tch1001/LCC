@@ -457,3 +457,4 @@ import LCC.Driver.Integration.Interpret
 import LCC.ARM.PrintAsmProof
 import LCC.ARM.LinearBackend
 import LCC.ARM.StackingSlots
+import LCC.Driver.Integration.CandidateAudit

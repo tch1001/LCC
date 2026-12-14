@@ -186,6 +186,10 @@ of `verify main.c main.o main`. This checks token spellings and validates
 both parsed trees against the actual transcript's typed tree. The usual
 compiler continues to use GCC preprocessing and unchecked expansion. General source
 and executable behavior, startup, loader and hardware remain open.
+The [source checker audit](docs/progress/Round2-integration.md) diagnoses
+the first rejected stage. Lean proves that removing the diagnostic gives
+exactly the same result as the original `checkCandidate`.
+
 The default profile without supplied headers validates 31 of 74 compiler
 preprocessor transcripts and verifies 2 of 74 default-option programs
 through linked bytes. The separate 84-program regression checks assembly
