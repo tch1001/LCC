@@ -4868,3 +4868,10 @@ Next add PIE and ET_EXEC differential checks and artifact mutation tests.
   64-bit return address. See `docs/progress/Round2-expand.md`.
 - The three modules and root built. The 13 axiom reports, eight unchanged
   file pairs and negative tests passed. Next prove integer test agreement.
+
+### 2026-12-14 — Round 2 integer conditions
+- `LoopFlags` proves signed subtraction overflow and condition agreement for
+  CMP, TEST, Jcc and CMOV with agreeing operands. PF is undefined in Asm,
+  so parity conditions remain outside this result.
+- The module, root, eight regression cases and nine axiom checks passed.
+  See `docs/progress/Round2-expand.md`. Next combine uniqueness results.

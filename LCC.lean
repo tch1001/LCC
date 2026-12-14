@@ -412,6 +412,7 @@ import LCC.Cfrontend.C2CDirectStmt
 import LCC.Runtime.VarargCall
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.LoopRefinement
+import LCC.X86.Binary.LoopFlags
 import LCC.Driver.Integration.Emit
 import LCC.ARM.CoreExample
 import LCC.X86.Win64Entry

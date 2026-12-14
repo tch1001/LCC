@@ -69,3 +69,25 @@ on all eight artifacts. They matched exactly at the address counts and
 results recorded above. Exhausted fuel and both damaged files were
 rejected for each artifact. Next prove local integer condition agreement
 including signed overflow, independently of the whole-run check.
+
+## 2026-12-14 — Integer comparisons and conditional operations
+
+`LCC.X86.Binary.LoopFlags` compares the deployed `Asm.compare_ints` and
+condition semantics to the independently defined arithmetic model.
+`overflow` proves the equivalence of signed-range overflow and the
+two sign-bit tests on subtraction for all pairs of 32-bit operands.
+`compare_flags` covers ZF, CF, SF and OF. Asm deliberately leaves PF
+undefined, so the two parity conditions are excluded.
+
+`compare_jump` covers an immediate CMP followed by Jcc with agreeing
+low register words. `test_condition` establishes the same decisions
+after TEST with an immediate or register mask. `conditional_move` proves
+the low word of the CMOV destination agrees for either selection, given
+known inputs and matching condition decisions. These are local results
+independent of the dynamic acceptance check. They do not claim a
+full register invariant for all decoded instructions.
+
+The module and root built (2,371 jobs) and `lake env lean tests/LoopFlags.lean`
+passed signed/unsigned overflow edges, equality and the two parity
+counterexamples. Nine axiom queries used only the standard three or fewer.
+Next combine uniqueness of projected executions and Asm behaviors.
