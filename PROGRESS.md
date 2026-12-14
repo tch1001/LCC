@@ -5064,3 +5064,11 @@ Marker-bearing inputs 01–04 matched the native results. All four
 native regressions matched CompCert byte for byte and at runtime.
 Next compose upstream typed returns and downstream binary execution
 on the integration branch. See docs/progress/Round2-c2c.md.
+
+## 2026-12-14 — Round 2 checked AArch64 Linear executions
+
+`LinearBackend.check_correct` identifies every source and generated
+assembly behavior from a successful internal Linear run and translation.
+The two new modules, roots and both suites passed. Thirteen direct
+assembly executions agreed with the checked results. See the
+[scope and continuation notes](docs/progress/Round2-aarch64.md).
