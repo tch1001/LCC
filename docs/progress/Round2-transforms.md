@@ -15,3 +15,21 @@ Built `LCC.Cparser.TypedLoopSemantics` explicitly and launched the LCC build.
 including both kinds of loop exit, return, failed reads, nontermination and
 low fuel. Both printed equations use only propext and Quot.sound. Next prove
 a simulation through block flattening and local hoisting.
+
+## 2026-12-14 · Common expression terms and actions
+
+The first LCC build passed in 2364 jobs. Both typed and transformed
+evaluators observed the same results on unchanged 03 and 04 in a local
+inspection of the real parser, elaborator and transformation trace.
+
+`LoopEffects` defines symbolic expressions and actions independent of the
+spelling of stamped identifiers. `term_eval` proves their meaning for any
+store. `effect_source` and `declare_source` project successful executions
+into the same action semantics. `effect_target` and `clause_target` realize
+the corresponding target statement if the assignment slot is live. The
+proof also covers uninitialized declarations and the initial store of all
+hoisted locals. It gives no general memory or aliasing model.
+
+LoopEffects and LCC built (2365 jobs). The seven focused regressions and
+eight axiom queries passed, using only propext and Quot.sound. Next lift the
+simulation to whole control-flow trees, including early exits.

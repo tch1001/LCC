@@ -1,4 +1,4 @@
-import LCC.Cparser.TypedLoopSemantics
+import LCC.Cparser.LoopEffects
 import LCC.Driver.FrontendHook
 
 namespace LCC.Cparser.TypedLoopsTests
@@ -26,5 +26,11 @@ private def run (fuel : Nat) (body : String) : Option Int32 := do
 
 #print axioms TypedLoops.runBlock_cons
 #print axioms TypedLoops.run_block
+#print axioms LoopProof.term_eval
+#print axioms LoopProof.effect_source
+#print axioms LoopProof.effect_target
+#print axioms LoopProof.declare_source
+#print axioms LoopProof.clause_target
+#print axioms LoopProof.locals_read
 
 end LCC.Cparser.TypedLoopsTests
