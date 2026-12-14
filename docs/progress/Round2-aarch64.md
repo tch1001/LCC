@@ -99,3 +99,34 @@ round trips, jump tables and floating point. Seven further guards reject
 insufficient fuel and malformed executions. tests/AArch64.lean passed.
 Next consider separate translation and linking. Expansion and physical
 machine-code execution remain outside this backend.
+
+## 2026-12-14 — Separate compilation at the unexpanded assembly boundary
+
+`LinearBackend.compile_units` compiles each member of a nonempty list
+independently. `compile_link` proves that, given successful per-unit
+compilation and source linking, the target link succeeds and is exactly
+the ordinary compilation of the linked source. `separate_correct`
+provides both simulations on the linked programs. `separate_execution`
+recovers the unique target behavior directly from a successful run of
+the linked source. All units use a common ABI and symbol-placement
+decisions. Linking uses CompCert's semantic program linker. There is no
+assumption of a successful target link or a source-to-target result
+comparison.
+
+All 69 AArch64 modules, the umbrella and root built explicitly (2380
+jobs). tests/AArch64Stacking.lean passed with warnings promoted to errors,
+48 guards and 34 axiom checks. Of 16 independent assembly executions
+three use separately compiled units, including indirect and variadic
+calls. Negative tests cover invalid stack arguments, duplicate internal
+definitions, entry-point mismatches, missing main, builtins and external
+calls outside the execution checker. tests/AArch64.lean passed the prior
+120 guards and 90 axiom checks. All reports use at most propext,
+Classical.choice and Quot.sound. tests/AArch64Const.lean and
+tests/aarch64-constants.py passed 7670 constant cases. The proof boundary
+gate with all 70 AArch64 sources as additional files passed.
+
+The verified pipeline begins at AArch64 Linear. A future increment can
+specialize LTL and Linearize using the same location model and then
+compose into this boundary. Assembly expansion, object-file linking,
+physical execution and enabling AArch64 in the production driver are
+still outside this result.

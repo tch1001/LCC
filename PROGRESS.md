@@ -4866,3 +4866,11 @@ assembly behavior from a successful internal Linear run and translation.
 The two new modules, roots and both suites passed. Thirteen direct
 assembly executions agreed with the checked results. See the
 [scope and continuation notes](docs/progress/Round2-aarch64.md).
+
+## 2026-12-14 — Round 2 AArch64 separate compilation
+
+Proved that independent compilation commutes with program linking and
+preserves linked Linear semantics. All 69 AArch64 modules and the root
+built. The two suites passed 168 guards and 124 axiom checks, and the
+proof-boundary gate and 7670 constant differential cases passed. See
+[the final scope and next steps](docs/progress/Round2-aarch64.md).

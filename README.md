@@ -125,9 +125,11 @@ to unexpanded Asm on both Linux and Apple ABIs. Each successful translation
 preserves all observable behaviors of safe sources. The proofs use the
 external-call interface, symbol choices and a compatible relocation
 model. [Asmgen](docs/progress/PostParity-aarch64.md) supplies the required
-return-address relation. An optional internal Linear evaluator proves
-the exact integer return of accepted programs in both semantics. Earlier
-passes, expansion, printing and driver support remain open.
+return-address relation. Separate compilation commutes with CompCert's
+program linker when units share the ABI and symbol choices. An optional
+internal Linear evaluator proves the exact integer return of accepted
+programs in both semantics. Earlier passes, expansion, printing and driver
+support remain open.
 
 The experimental [PowerPC backend](docs/progress/PostParity-powerpc.md)
 checks integer mains and scalar companions, with packed section layout,
