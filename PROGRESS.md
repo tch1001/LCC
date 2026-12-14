@@ -4987,3 +4987,10 @@ modules and LCC (2370 jobs), three focused tests and 17 axiom checks passed.
 Unchanged C inputs 01–04 passed the parser, elaborator and five-stage
 validator. No production changes. Next make the target fuel bound explicit.
 See `docs/progress/Round2-transforms.md` for scope and proof interfaces.
+
+## 2026-12-14 · Real PIE and ET_EXEC loop checks
+
+All ten [linked checks](docs/progress/Round2-binary.md) agreed with native
+status. All 336 artifact mutations, missing fuel and malformed frames were
+rejected. The original binary suite passed. Next prove uniqueness of the
+returning trace from a fixed caller state.

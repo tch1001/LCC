@@ -59,3 +59,24 @@ low-byte results agreed with native execution. Next automate differential
 checks on both PIE and ET_EXEC inputs, including artifact corruption,
 and verify regression coverage. The comparison with the expanded Asm
 trace is a separate proof in the expansion lane.
+
+## 2026-12-14 · Differential and mutation checks
+
+After building `lcc`, `LCC.X86.Binary.Check` and `LCC.X86.Binary.Loop`, run
+`bash tests/binary-loop.sh`. It preprocesses the original inputs, recompiles
+them, links each as PIE and ET_EXEC, runs both natively and compares the
+native exit status with the checked low byte. The checker independently
+recomputes the default frontend and expanded Asm. No expected result is
+supplied to execution.
+
+All ten artifacts passed, with 6, 6, 478, 575 and 6 instructions respectively
+for 01, 02, 03, 04 and the negative signed return case. Exact fuel succeeded
+and one fewer step failed on all ten. All 336 mutations failed closed. The
+test changes the last byte of each distinct executed body instruction in
+the object alone, the linked image alone and both together. Separate checks
+damage the frame or RET and invoke the interpreter without validation.
+The existing `bash tests/binary-check.sh` regressions passed unchanged,
+including the earlier call and relocation tests.
+
+No current build failures. Next show that any two complete projected
+executions from the same entry agree on the trace and result.
