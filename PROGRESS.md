@@ -4913,3 +4913,10 @@ operation injection and whole-program simulation work.
   The original checker accepted two. Missing headers stopped 43, top-level
   shape stopped 22 and typed statements stopped seven. Run
   `bash tests/binary-corpus.sh --breakdown` to repeat the audit.
+
+## 2026-12-14 • Round 2 Elab • Unique loop observations
+
+Proved source evaluation monotone and successful return values unique
+across budgets. Built ElabLoopMonotone and root. Four standard axiom
+checks passed. Next, typed loop exit preservation.
+[Lane note](docs/progress/Round2-elab.md).
