@@ -4844,3 +4844,10 @@ inferred bounds, frame contents, prologue and epilogue properties. The
 eight new modules, both roots and both AArch64 Lean suites passed.
 [Recovery notes](docs/progress/Round2-aarch64.md) describe the remaining
 operation injection and whole-program simulation work.
+
+## 2026-12-14 — Round 2 AArch64 Stacking simulation
+
+Proved operation injection, external-call separation and forward
+simulation from Linear to Mach. The five new modules, roots and both
+AArch64 suites passed. The return-address existence parameter will be
+discharged in the next [composition step](docs/progress/Round2-aarch64.md).

@@ -126,9 +126,9 @@ instruction coverage, including conditional branches. The proofs use
 the external-call interface, symbol choices, a compatible relocation
 model and the translation's return-address relation. The separate
 [Linear and Stacking work](docs/progress/Round2-aarch64.md) proves
-typing, frame accesses and callee-save preservation. Full Linear
-simulation, earlier passes, expansion, printing and driver support
-remain open.
+forward simulation to Mach for matched programs and a return-address
+relation with a witness for every call. Composition, earlier passes,
+expansion, printing and driver support remain open.
 
 The experimental [PowerPC backend](docs/progress/PostParity-powerpc.md)
 checks integer mains and scalar companions, with packed section layout,
