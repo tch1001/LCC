@@ -50,3 +50,37 @@ Built LoopCode and LoopSource explicitly and LCC (2367 jobs). All focused
 source guards and ten axiom queries passed with at most propext,
 Classical.choice and Quot.sound. Next prove the converse direction at the
 hoisted target and compose the actual driver passes.
+
+## 2026-12-14 · Target simulation and five-stage driver proof
+
+`target_realizes` realizes one terminating tree execution in the actual
+post-hoisting `CSemantics.Loops.run`. It preserves the availability of all
+local slots at normal, break and continue exits. `LoopProof.validate`
+compares the complete symbolic trees and checks the two program entry frames,
+all control constructs, term operations and target slots. This comparison
+does not evaluate main. A source observation is a separate premise of
+`validate_converges`, which proves the target observation for all sufficiently
+large fuel. No hypothesis about the target result is needed.
+
+`LCC.Driver.FrontendHook.checkLoopTransforms` checks each transformation
+against the same original block-based tree in the existing exact driver
+trace. `TransformTrace.checkLoops_sound` proves convergence for all five
+intermediate results, including the optional emulation passes.
+`transformWithDebug_loop_validated` supplies the existential fuel needed by
+the direct C2C proof. The production driver is unchanged.
+
+All seven modules and LCC built together (2370 jobs). The focused tests
+TransformTypedLoops and TransformLoopProof and the additional
+TransformLoopDriverProof guards passed. All 17 axiom queries used only
+propext, Quot.sound and optionally Classical.choice. Reran the real parser,
+elaborator and transformation trace using the shared wrapper with
+`lake env lean --run tests/TransformLoopDriverProof.lean tests/c/0[1-4]*.c`.
+The four unchanged files passed, with observations 42, 30, 83 and 100.
+The test reruns both evaluators at 512 as a regression. The theorem does
+not require a common fuel or compare the two returned values.
+
+The validation is forward preservation of defined signed-integer results.
+This is a checked fragment and an optional companion to the production
+driver. Repeated execution of a declaration, globals, calls, memory, gotos
+and switches remain outside this particular proof. Next strengthen
+convergence to a computable fuel bound suitable for bounded clients.

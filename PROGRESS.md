@@ -4978,3 +4978,12 @@ whole-program validator soundness. [Lane note](docs/progress/Round2-elab.md).
 to unexpanded assembly, plus equal behavior sets for safe sources.
 Explicit module and both root builds and both Lean suites passed.
 [Proof scope and next execution checks](docs/progress/Round2-aarch64.md).
+
+## 2026-12-14 · Round 2 transforms, validated real loop pipeline
+
+`transformWithDebug_loop_validated` gives the post-hoisting loop result
+from a successful typed execution and checked real driver trace. All seven
+modules and LCC (2370 jobs), three focused tests and 17 axiom checks passed.
+Unchanged C inputs 01–04 passed the parser, elaborator and five-stage
+validator. No production changes. Next make the target fuel bound explicit.
+See `docs/progress/Round2-transforms.md` for scope and proof interfaces.

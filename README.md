@@ -401,6 +401,9 @@ The [C-to-C verification notes](docs/progress/PostParity-transforms.md)
 cover exact Cleanup graph reachability, a signed-integer translation validator,
 declaration hoisting, local name allocation, structured switch normalization,
 packed integer initialization and split-argument loads.
+A separate [loop validator](docs/progress/Round2-transforms.md) connects
+typed blocks, initializers, while, do and for statements to the post-hoisting
+loop evaluator, with a proof for each frontend transformation stage.
 The full source-language boundary remains open.
 
 An additional [Elab validation proof](docs/progress/PostParity-elab.md)
