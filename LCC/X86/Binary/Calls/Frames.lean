@@ -144,7 +144,7 @@ theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f 
     return address, `cs` the registers when it was entered. -/
 structure Frame (E : Env) (m : LCC.Mem) (mm : Machine.Mem) (A : Abs) (e : Nat) (cs : Reg → Word) :
     Prop where
-  saved : ∀ r o, (r,o) ∈ A.saved →
+  saved : ∀ r o, (r,o) ∈ A.saved → e + A.frame - o ≤ E.w.depth ∧
     BitVec.ofNat 64 (read mm (E.w.top - (e + A.frame - o)) 8) = cs r
   slot : ∀ o : Nat, A.slot = some o →
     Mem.loadv .Mint64 m (.Vptr E.w.stk (ofs ((e + A.frame - o : Nat) : Int))) =
@@ -210,7 +210,8 @@ theorem Frame.above {E m m' mm mm' A e cs} (h : Frame E m mm A e cs)
     (hA : A.Formed) (ha : Above E m m' mm mm' (e + A.frame)) : Frame E m' mm' A e cs := by
   constructor
   · intro r o hr
-    rw [← h.saved r o hr]
+    refine ⟨(h.saved r o hr).1,?_⟩
+    rw [← (h.saved r o hr).2]
     congr 1
     apply read_congr
     intro i _

@@ -303,11 +303,11 @@ structure Lowered (w : World) (i : Asm.Instruction) (rs rs' : regset) (m m' : LC
 section Shapes
 variable {w : World} {i : Asm.Instruction} {rs : regset} {m : LCC.Mem} {s : State}
 
-private theorem clear_flags {v : regset} {flags : Flags} : FlagRel (nextinstr_nf v) flags := by
+theorem clear_flags {v : regset} {flags : Flags} : FlagRel (nextinstr_nf v) flags := by
   intro c n h
   cases c <;> cases h
 
-private theorem regs_nf {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr_nf v) regs := h
+theorem regs_nf {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr_nf v) regs := h
 private theorem regs_next {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr v) regs := h
 
 /-- Instructions that leave the Asm flags undefined. -/
