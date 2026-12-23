@@ -1,0 +1,157 @@
+/- Build the table of all internal functions of a program from the object
+   and the linked image, with addresses, bytes and a certificate each. -/
+import LCC.X86.Binary.Calls.Infer
+import LCC.X86.Binary.Site
+
+namespace LCC.Binary.Calls
+
+open Asm Elf
+
+/-! ## Positions
+
+The offset of every instruction, derived from the encoding of the whole
+prefix in both files as in `LoopTrace.Indexed`. An instruction without
+bytes need not be a directive. -/
+
+inductive Placed (u : Input) (s : Location) (ms : Markers) :
+    Nat → Asm.code → List Nat → Block → Prop
+  | nil {pc} : Placed u s ms pc [] [] empty
+  | cons {pc i f code pcs out} (encoded : Encoded u s ms pc i f)
+      (tail : Placed u s ms (pc + f.obj.length) code pcs out) :
+      Placed u s ms pc (i :: code) (pc :: pcs) (prepend pc i f out)
+
+theorem Placed.stream {u s ms pc c pcs b} (h : Placed u s ms pc c pcs b) : Stream u s ms pc c b := by
+  induction h with
+  | nil => exact .nil
+  | cons he _ ih => exact .cons he ih
+
+theorem Placed.cut {u s ms pc c pcs b} {k p : Nat} (h : Placed u s ms pc c pcs b)
+    (hr : pcs[k]? = some p) :
+    ∃ left i right pre f, ∃ post : Block,
+      c = left ++ i :: right ∧ left.length = k ∧
+      Stream u s ms pc left pre ∧ pc + pre.obj.length = p ∧ Encoded u s ms p i f ∧
+      b.obj = pre.obj ++ f.obj ++ post.obj ∧ b.exe = pre.exe ++ f.exe ++ post.exe ∧
+      b.rels = pre.rels ++ f.rels ++ post.rels := by
+  induction h generalizing k with
+  | nil => simp at hr
+  | @cons pos i f c pcs out he _ ih =>
+    cases k with
+    | zero =>
+      cases hr
+      exact ⟨[],i,c,empty,f,out,rfl,rfl,.nil,rfl,he,rfl,rfl,rfl⟩
+    | succ k =>
+      obtain ⟨left,j,right,pre,g,post,hc,hlen,hpre,hp,hg,ho,hx,hrels⟩ := ih hr
+      refine ⟨i::left,j,right,prepend pos i f pre,g,post,?_,?_,.cons he hpre,?_,hg,?_,?_,?_⟩
+      · simp [hc]
+      · simp [hlen]
+      · simpa [prepend,Nat.add_assoc] using hp
+      · simp [prepend,ho,List.append_assoc]
+      · simp [prepend,hx,List.append_assoc]
+      · simp [prepend,hrels,List.append_assoc]
+
+def Layout (u : Input) (s : Location) (c : Asm.code) (pcs : List Nat) : Prop :=
+  ∃ ms rs, (ms.map Prod.fst).Nodup ∧ Relocations u.obj s.obj rs ∧
+    Placed u s ms 0 c pcs ⟨⟨s.obj.bytes u.obj, s.exe.bytes u.exe, rs⟩,ms⟩
+
+theorem Layout.body {u s c pcs} (h : Layout u s c pcs) : Body u s c := by
+  obtain ⟨ms, rs, hn, hr, hi⟩ := h
+  exact ⟨ms,rs,hn,hr,hi.stream⟩
+
+/-- The k-th instruction, its bytes in both files and its relocations. -/
+theorem Layout.site {u s c pcs} {k p : Nat} (h : Layout u s c pcs) (hr : pcs[k]? = some p) :
+    ∃ left i right f, c = left ++ i :: right ∧ left.length = k ∧ Site u s left i p f := by
+  obtain ⟨ms,rs,_,hrel,hi⟩ := h
+  obtain ⟨left,i,right,pre,f,post,hc,hlen,hpre,hp,he,ho,hx,hr'⟩ := hi.cut hr
+  obtain ⟨ob,obytes⟩ := slice_middle ho
+  obtain ⟨eb,ebytes⟩ := slice_middle hx
+  rw [← hpre.length_eq] at eb ebytes
+  rw [Nat.zero_add] at hp
+  rw [hp] at ob obytes eb ebytes
+  refine ⟨left,i,right,f,hc,hlen,⟨ms,pre,hpre,hp,he⟩,ob,eb,obytes,ebytes,?_⟩
+  intro r hmem
+  apply ((hrel.2.2.2 r).mp ?_).1
+  change rs = _ at hr'
+  rw [hr']
+  exact List.mem_append_left _ (List.mem_append_right _ hmem)
+
+def place (u : Input) (s : Location) (ms : Markers) :
+    (pc : Nat) → (c : Asm.code) → Option {p : List Nat × Block // Placed u s ms pc c p.1 p.2}
+  | _, [] => some ⟨([],empty),.nil⟩
+  | pc, i :: rest => do
+    let ⟨f,he⟩ ← encodeAt u s ms pc i
+    let ⟨(pcs,b),ht⟩ ← place u s ms (pc+f.obj.length) rest
+    return ⟨(pc :: pcs, prepend pc i f b),.cons he ht⟩
+
+def positions (u : Input) (s : Location) (c : Asm.code) : Option {pcs // Layout u s c pcs} := do
+  let ms := propose u.obj (s.obj.off u.obj) 0 c
+  let ⟨(pcs,b),hi⟩ ← place u s ms 0 c
+  if h : (ms.map Prod.fst).Nodup ∧ checkRelocations u.obj s.obj b.rels = true ∧
+      b.marks = ms ∧ b.obj = s.obj.bytes u.obj ∧ b.exe = s.exe.bytes u.exe then
+    return ⟨pcs, by
+      obtain ⟨hn,hr,hm,ho,he⟩ := h
+      refine ⟨ms,b.rels,hn,checkRelocations_sound hr,?_⟩
+      have eq : b = ⟨⟨s.obj.bytes u.obj, s.exe.bytes u.exe, b.rels⟩,ms⟩ := by
+        rw [← ho, ← he, ← hm]
+      change Placed u s ms 0 c pcs b at hi
+      rw [← eq]
+      exact hi⟩
+  else none
+
+/-! ## The table -/
+
+/-- One table entry describes one function of the program, at the block of
+    the global environment and with the symbol found in both files. -/
+structure Describes (u : Input) (f : Fn) (s : Location) (fn : Asm.Function) : Prop where
+  symbol : Genv.find_symbol (Genv.globalenv u.program) f.id = some f.block
+  code : Genv.find_funct_ptr (Genv.globalenv u.program) f.block = some (.Internal fn)
+  lines : fn.fn_code = f.code
+  located : Located u f.id s
+  addr : f.addr = s.exe.addr
+  bytes : f.body = s.exe.bytes u.exe
+  layout : Layout u s fn.fn_code (f.lines.map Line.pc)
+
+/-- Offsets of the machine instructions of one line. -/
+def emitted (bytes : Bytes) (pc next : Nat) (i : Asm.Instruction) : List Nat :=
+  if next = pc then [] else
+    let f : Fn := ⟨.xH,.xH,0,bytes,0,[]⟩
+    match lower i with
+    | some ops => ((f.follows ops pc).map Prod.fst).getD [pc]
+    | none => [pc]
+
+def makeLines (bytes : Bytes) (code : Asm.code) (pcs : List Nat) (facts : List (Option Abs)) :
+    List Line :=
+  match code, pcs, facts with
+  | i::code, pc::pcs, a::facts =>
+    ⟨i,a,pc,emitted bytes pc (pcs.headD bytes.length) i⟩ :: makeLines bytes code pcs facts
+  | _, _, _ => []
+
+def describe (u : Input) (id : Ident) : Option {f : Fn // ∃ s fn, Describes u f s fn} :=
+  match hs : Genv.find_symbol (Genv.globalenv u.program) id with
+  | none => none
+  | some b =>
+    match hf : Genv.find_funct_ptr (Genv.globalenv u.program) b, locate u id with
+    | some (.Internal fn), some ⟨s,hl⟩ =>
+      match positions u s fn.fn_code with
+      | none => none
+      | some ⟨pcs,hp⟩ =>
+        let bytes := s.exe.bytes u.exe
+        let ls := makeLines bytes fn.fn_code pcs (infer fn.fn_code)
+        if h : fn.fn_code = ls.map Line.instr ∧ ls.map Line.pc = pcs then
+          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code,ls⟩,s,fn,
+            hs,hf,h.1,hl,rfl,rfl,by rw [h.2]; exact hp⟩
+        else none
+    | _, _ => none
+
+/-- All internal functions, including unused ones. -/
+def tabulate (u : Input) : List Ident → Option {T : List Fn // ∀ f ∈ T, ∃ s fn, Describes u f s fn}
+  | [] => some ⟨[],by simp⟩
+  | id :: ids =>
+    match describe u id, tabulate u ids with
+    | some f, some T => some ⟨f.val :: T.val, by
+        intro g hg
+        rcases List.mem_cons.mp hg with rfl | hg
+        · exact f.property
+        · exact T.property g hg⟩
+    | _, _ => none
+
+end LCC.Binary.Calls
