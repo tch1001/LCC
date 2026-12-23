@@ -150,65 +150,78 @@ def evalSimple (call : Call) (ρ : SourceStore) : statement → Option Flow
   | .CONTINUE _ => some (.continued ρ)
   | _ => none
 
-/-- A call gives a value only when the body returns one. Reaching the
-    end of the body has no result, whether or not the caller uses it. -/
-def enter (run : Funs → SourceStore → statement → Option Flow) (G : Funs) : Call :=
-  fun f vs => do
-    let (d, G') ← find G f
-    let ρ ← bindParams [] d.params vs
-    match ← run G' ρ d.body with
-    | .returned v => some v
-    | _ => none
-
-/-- Fuel bounds the height of the derivation, through statements, loop
-    iterations and calls. Siblings share one budget. -/
-def run : Nat → Funs → SourceStore → statement → Option Flow
-  | 0, _, _, _ => none
-  | n+1, G, ρ, s =>
+/-- Fuel bounds nesting and loop iterations in one activation. The calls
+    made there all use the same function `call`. -/
+def run (call : Call) : Nat → SourceStore → statement → Option Flow
+  | 0, _, _ => none
+  | n+1, ρ, s =>
     match s with
-    | .BLOCK ss _ => close ρ (blockWith (run n G) ρ (expandDecls ss))
+    | .BLOCK ss _ => close ρ (blockWith (run call n) ρ (expandDecls ss))
     | .If c a b l => do
-        if ← test (enter (run n) G) ρ c then run n G ρ a else run n G ρ (b.getD (.NOP l))
+        if ← test call ρ c then run call n ρ a else run call n ρ (b.getD (.NOP l))
     | .WHILE c b _ => do
-        if ← test (enter (run n) G) ρ c then repeatFrom (← run n G ρ b) (fun σ => run n G σ s)
+        if ← test call ρ c then repeatFrom (← run call n ρ b) (fun σ => run call n σ s)
         else return .normal ρ
     | .DOWHILE c b _ => do
-        repeatFrom (← run n G ρ b) fun σ => do
-          if ← test (enter (run n) G) σ c then run n G σ s else return .normal σ
+        repeatFrom (← run call n ρ b) fun σ => do
+          if ← test call σ c then run call n σ s else return .normal σ
     | .FOR (some (.FC_DECL d)) c j b l =>
-        close ρ (blockWith (run n G) ρ (expandDecls (forBlock d c j b l)))
+        close ρ (blockWith (run call n) ρ (expandDecls (forBlock d c j b l)))
     | .FOR i c j b l => do
         let σ ← match i with
-          | some (.FC_EXP e) => evalComputation (enter (run n) G) ρ e
+          | some (.FC_EXP e) => evalComputation call ρ e
           | none => some ρ
           | some (.FC_DECL _) => none
-        if ← forTest (enter (run n) G) σ c then
-          repeatFrom (← run n G σ b) fun τ => do
-            let τ' ← action (enter (run n) G) τ j
-            run n G τ' (.FOR none c j b l)
+        if ← forTest call σ c then
+          repeatFrom (← run call n σ b) fun τ => do
+            let τ' ← action call τ j
+            run call n τ' (.FOR none c j b l)
         else return .normal σ
-    | s => evalSimple (enter (run n) G) ρ s
+    | .NOP l => evalSimple call ρ (.NOP l)
+    | .COMPUTATION e l => evalSimple call ρ (.COMPUTATION e l)
+    | .DEFINITION d => evalSimple call ρ (.DEFINITION d)
+    | .RETURN e l => evalSimple call ρ (.RETURN e l)
+    | .SWITCH e b l => evalSimple call ρ (.SWITCH e b l)
+    | .BREAK l => evalSimple call ρ (.BREAK l)
+    | .CONTINUE l => evalSimple call ρ (.CONTINUE l)
+    | _ => none
 
-def invoke (n : Nat) (G : Funs) : Call := enter (run n) G
+def runBlock (call : Call) (n : Nat) (ρ : SourceStore) (ss : List statement) : Option Flow :=
+  blockWith (run call n) ρ ss
 
-def runBlock (n : Nat) (G : Funs) (ρ : SourceStore) (ss : List statement) : Option Flow :=
-  blockWith (run n G) ρ ss
-
-theorem runBlock_cons (n : Nat) (G : Funs) (ρ : SourceStore) (s : statement)
+theorem runBlock_cons (call : Call) (n : Nat) (ρ : SourceStore) (s : statement)
     (ss : List statement) :
-    runBlock n G ρ (s :: ss) = (run n G ρ s >>= fun o =>
-      sequence o (fun τ => runBlock n G τ ss)) := rfl
+    runBlock call n ρ (s :: ss) = (run call n ρ s >>= fun o =>
+      sequence o (fun τ => runBlock call n τ ss)) := rfl
 
-theorem run_for (n : Nat) (G : Funs) (ρ : SourceStore) (i c j : Option expression)
+theorem run_for (call : Call) (n : Nat) (ρ : SourceStore) (i c j : Option expression)
     (b : statement) (l : loc) :
-    run (n+1) G ρ (.FOR (i.map for_clause.FC_EXP) c j b l) =
-      (do let σ ← action (invoke n G) ρ i
-          if ← forTest (invoke n G) σ c then
-            repeatFrom (← run n G σ b) fun τ => do
-              let τ' ← action (invoke n G) τ j
-              run n G τ' (.FOR none c j b l)
+    run call (n+1) ρ (.FOR (i.map for_clause.FC_EXP) c j b l) =
+      (do let σ ← action call ρ i
+          if ← forTest call σ c then
+            repeatFrom (← run call n σ b) fun τ => do
+              let τ' ← action call τ j
+              run call n τ' (.FOR none c j b l)
           else return .normal σ) := by
   cases i <;> rfl
+
+/-- A call gives a value only when the body returns one. Reaching the
+    end of the body has no result, whether or not the caller uses it. -/
+def returned : Flow → Option Int32
+  | .returned v => some v
+  | _ => none
+
+def runFunction (call : Call) (n : Nat) (d : Function) (vs : List Int32) : Option Int32 := do
+  let ρ ← bindParams [] d.params vs
+  returned (← run call n ρ d.body)
+
+/-- Each nested call lowers the budget by one. A callee can use the
+    functions that are in scope at its own definition. -/
+def invoke : Nat → Funs → Call
+  | 0, _ => fun _ _ => none
+  | n+1, G => fun f vs => do
+      let (d, H) ← find G f
+      runFunction (invoke n H) n d vs
 
 /-- The value of main, which is zero at the end of its body. -/
 def result : Flow → Option Int32
@@ -220,7 +233,7 @@ def result : Flow → Option Int32
 def evalProgram : Nat → List definition → Option Int32
   | n+2, src => do
       let (fs, ss) ← sourceUnit src
-      result (← runBlock n fs.reverse [] (expandDecls ss))
+      result (← runBlock (invoke (n+2) fs.reverse) n [] (expandDecls ss))
   | _, _ => none
 
 end LCC.Cparser.ElabProof.Functions
