@@ -76,19 +76,12 @@ structure Layout where
 /-- A call of the function in a block, at the type of the caller. -/
 abbrev Oracle := Block → Ctypes.type → List Val → Mem → Option (Out Val)
 
-/-- Everything an activation knows. `slots` has its local objects. -/
-structure Ctx where
-  names : Names
-  layout : Layout
-  call : Oracle
-  slots : List (Nat × Block)
-
 def span (k : Touch) (b : Block) (o : Ptrofs) (n : Int) : Log :=
   [⟨k, b, POfs.unsigned o, POfs.unsigned o + n⟩]
 
 /-- The value in an object. An array or function gives its address, and so
     does a structure, whose bytes are read by the assignment. -/
-def fetch (N : Names) (t : Ctypes.type) (m : Mem) : Item → Option (Val × Log)
+def fetch (K : Composites) (t : Ctypes.type) (m : Mem) : Item → Option (Val × Log)
   | .value v => some (v, [])
   | .place b o =>
       match access_mode t with
@@ -98,7 +91,7 @@ def fetch (N : Names) (t : Ctypes.type) (m : Mem) : Item → Option (Val × Log)
           guard (v != .Vundef)
           return (v, span .read b o (size_chunk chunk))
       | .By_reference => some (.Vptr b o, [])
-      | .By_copy => some (.Vptr b o, span .read b o (N.size t))
+      | .By_copy => some (.Vptr b o, span .read b o (K.size t))
       | .By_nothing => none
 
 /-- Structures may only overlap completely. -/
@@ -107,48 +100,185 @@ def separate (b : Block) (o : Ptrofs) (c : Block) (q : Ptrofs) (n : Int) : Bool 
     decide (POfs.unsigned q + n ≤ POfs.unsigned o) || decide (POfs.unsigned o + n ≤ POfs.unsigned q)
 
 /-- Store a value of type `t`, for a structure the bytes at its address. -/
-def assign (N : Names) (t : Ctypes.type) (b : Block) (o : Ptrofs) (v : Val) (m : Mem) :
-    Option (Mem × Log) :=
+def assign (K : Composites) (t : Ctypes.type) (b : Block) (o : Ptrofs) (v : Val) (m : Mem) :
+    Option (Out Unit) :=
   match access_mode t with
   | .By_value chunk => do
       guard (!type_is_volatile t)
-      return (← Mem.storev chunk m (.Vptr b o) v, span .pending b o (size_chunk chunk))
+      return ((), ← Mem.storev chunk m (.Vptr b o) v, span .pending b o (size_chunk chunk))
   | .By_copy =>
       match v with
       | .Vptr c q => do
-          let a := Ctypes.alignof_blockcopy N.env t
+          let a := Ctypes.alignof_blockcopy K.env t
           guard (decide (a ∣ POfs.unsigned q) && decide (a ∣ POfs.unsigned o) &&
-            separate b o c q (N.size t))
-          let bytes ← Mem.loadbytes m c (POfs.unsigned q) (N.size t)
-          return (← Mem.storebytes m b (POfs.unsigned o) bytes, span .pending b o (N.size t))
+            separate b o c q (K.size t))
+          let bytes ← Mem.loadbytes m c (POfs.unsigned q) (K.size t)
+          return ((), ← Mem.storebytes m b (POfs.unsigned o) bytes, span .pending b o (K.size t))
       | _ => none
   | _ => none
 
-/-- The value after an evaluation at type `t`. -/
-def rvalue (N : Names) (t : C.typ) (r : Option (Out Item)) : Option (Out Val) := do
+/-- The value of an operand of type `t`. -/
+def rvalue (K : Composites) (t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
   let (i, m, X) ← r
-  let (v, Y) ← fetch N (← N.type t) m i
+  let (v, Y) ← fetch K t m i
   return (v, m, X ++ Y)
+
+/-! ## Operators
+
+The operands come with their types, which C fixes without evaluation. An
+operand that is evaluated later is a function of the memory. -/
 
 def pointer : Val → Option Item
   | .Vptr b o => some (.place b o)
   | _ => none
 
 /-- The member of the object at an address of a structure or union type. -/
-def member (N : Names) (f : String) (t : Ctypes.type) (b : Block) (o : Ptrofs) : Option Item :=
+def member (K : Composites) (f : String) (t : Ctypes.type) (b : Block) (o : Ptrofs) : Option Item :=
   let at' (r : Res (Int × Ctypes.bitfield)) : Option Item := match r with
     | .ok (d, .Full) => some (.place b (POfs.add o (POfs.repr d)))
     | _ => none
   match t with
-  | .Tstruct s _ => do at' (Ctypes.field_offset N.env (atom f) (← PTree.get s N.env).co_members)
-  | .Tunion s _ => do at' (Ctypes.union_field_offset N.env (atom f) (← PTree.get s N.env).co_members)
+  | .Tstruct s _ => do at' (Ctypes.field_offset K.env (K.atom f) (← PTree.get s K.env).co_members)
+  | .Tunion s _ => do
+      at' (Ctypes.union_field_offset K.env (K.atom f) (← PTree.get s K.env).co_members)
   | _ => none
 
 /-- One more or one less, converted back to the type of the object. -/
-def stepped (N : Names) (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m : Mem) : Option Val := do
-  Cop.sem_cast (← Cop.sem_incrdecr N.env d v t m) (Cop.incrdecr_type t) t m
+def stepped (K : Composites) (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m : Mem) :
+    Option Val := do
+  Cop.sem_cast (← Cop.sem_incrdecr K.env d v t m) (Cop.incrdecr_type t) t m
+
+def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Option (Out Item)) :
+    Option (Out Item) :=
+  match op with
+  | .Oderef => do
+      let (v, m, X) ← rvalue K t r
+      return (← pointer v, m, X)
+  | .Oaddrof => do
+      let (.place b o, m, X) ← r | none
+      return (.value (.Vptr b o), m, X)
+  | .Odot f => do
+      let (.place b o, m, X) ← r | none
+      return (← member K f t b o, m, X)
+  | .Oarrow f => do
+      let (.Vptr b o, m, X) ← rvalue K t r | none
+      let .Tpointer t _ := t | none
+      return (← member K f t b o, m, X)
+  | op =>
+      match Scalars.unary op with
+      | .value u => do
+          let (v, m, X) ← rvalue K t r
+          return (.value (← Cop.sem_unary_operation u v t m), m, X)
+      | .same => do
+          let (v, m, X) ← rvalue K t r
+          return (.value v, m, X)
+      | .step d first => do
+          let (.place b o, m, X) ← r | none
+          let (old, Y) ← fetch K t m (.place b o)
+          let new ← stepped K d old t m
+          let (_, m, Z) ← assign K t b o new m
+          guard (apart (effects X) Z)
+          return (.value (if first then new else old), m, X ++ Y ++ Z)
+      | .none => none
+
+/-- The truth value of the second operand of a logical operator. -/
+def evalSecond (K : Composites) (t : Ctypes.type) (X : Log) (r : Option (Out Item)) :
+    Option (Out Item) := do
+  let (w, m, Y) ← rvalue K t r
+  return (.value (Val.of_bool (← Cop.bool_val w t m)), m, settle X ++ Y)
+
+/-- `u` is the type in which a compound assignment computes. -/
+def evalBinary (K : Composites) (op : C.binary_operator) (s t : Ctypes.type)
+    (u : Option Ctypes.type) (l : Option (Out Item)) (r : Mem → Option (Out Item)) :
+    Option (Out Item) :=
+  match op with
+  | .Oindex => do
+      let (v, m, X) ← rvalue K s l
+      let (w, m, Y) ← rvalue K t (r m)
+      guard (apart X Y)
+      return (← pointer (← Cop.sem_binary_operation K.env .Oadd v s w t m), m, X ++ Y)
+  | op =>
+      match Scalars.binary op with
+      | .value o => do
+          let (v, m, X) ← rvalue K s l
+          let (w, m, Y) ← rvalue K t (r m)
+          guard (apart X Y)
+          return (.value (← Cop.sem_binary_operation K.env o v s w t m), m, X ++ Y)
+      | .comma => do
+          let (_, m, X) ← rvalue K s l
+          let (w, m, Y) ← rvalue K t (r m)
+          return (.value w, m, settle X ++ Y)
+      | .both => do
+          let (v, m, X) ← rvalue K s l
+          if ← Cop.bool_val v s m then evalSecond K t X (r m)
+          else return (.value (Val.of_bool false), m, settle X)
+      | .either => do
+          let (v, m, X) ← rvalue K s l
+          if ← Cop.bool_val v s m then return (.value (Val.of_bool true), m, settle X)
+          else evalSecond K t X (r m)
+      | .assign => do
+          let (.place p o, m, X) ← l | none
+          let (v, m, Y) ← rvalue K t (r m)
+          guard (apart X Y)
+          let w ← Cop.sem_cast v t s m
+          let (_, m, Z) ← assign K s p o w m
+          guard (apart (effects (X ++ Y)) Z)
+          return (.value w, m, X ++ Y ++ Z)
+      | .update q => do
+          let (.place p o, m, X) ← l | none
+          let (v, m, Y) ← rvalue K t (r m)
+          let (old, R) ← fetch K s m (.place p o)
+          guard (apart (X ++ R) Y)
+          let w ← Cop.sem_cast (← Cop.sem_binary_operation K.env q old s v t m) (← u) s m
+          let (_, m, Z) ← assign K s p o w m
+          guard (apart (effects (X ++ Y)) Z)
+          return (.value w, m, X ++ R ++ Y ++ Z)
+      | .none => none
+
+/-- The value of an operand of type `s`, converted to `t`. -/
+def converted (K : Composites) (s t : Ctypes.type) (r : Option (Out Item)) : Option (Out Val) := do
+  let (v, m, X) ← rvalue K s r
+  return (← Cop.sem_cast v s t m, m, X)
+
+/-- `c ? a : b` of type `u`, with a condition of type `q`. -/
+def evalConditional (K : Composites) (q s t u : Ctypes.type) (c : Option (Out Item))
+    (a b : Mem → Option (Out Item)) : Option (Out Item) := do
+  let (v, m, X) ← rvalue K q c
+  let (w, m, Y) ← if ← Cop.bool_val v q m then converted K s u (a m) else converted K t u (b m)
+  return (.value w, m, settle X ++ Y)
+
+/-- The arguments are a function of the types of the parameters. -/
+def evalCall (K : Composites) (φ : Oracle) (t : Ctypes.type) (f : Option (Out Item))
+    (args : Mem → List Ctypes.type → Option (Out (List Val))) : Option (Out Item) := do
+  let (.Vptr b o, m, X) ← rvalue K t f | none
+  guard (o == POfs.zero)
+  let .fun_case_f ts r cc := Cop.classify_fun t | none
+  let (vs, m, Y) ← args m ts
+  guard (apart X Y)
+  let (v, m, Z) ← φ b (.Tfunction ts r cc) vs m
+  return (.value v, m, settle (X ++ Y) ++ Z)
+
+/-- One more argument in front of others. -/
+def evalMore (r : Option (Out Val)) (rs : Mem → Option (Out (List Val))) :
+    Option (Out (List Val)) := do
+  let (w, m, X) ← r
+  let (ws, m, Y) ← rs m
+  guard (apart X Y)
+  return (w :: ws, m, X ++ Y)
 
 /-! ## Expressions -/
+
+/-- Everything an activation knows. `slots` has its local objects. -/
+structure Ctx where
+  names : Names
+  layout : Layout
+  call : Oracle
+  slots : List (Nat × Block)
+
+/-- The type of an expression as the machine sees it. -/
+def Ctx.type (Γ : Ctx) (e : C.exp) : Option Ctypes.type := Γ.names.type e.etyp
+
+def Ctx.find (Γ : Ctx) (i : Nat) : Option Block := (Γ.slots.lookup i).or (Γ.layout.symbol i)
 
 mutual
 /-- The meaning of an expression. The left operand goes first where C
@@ -164,139 +294,40 @@ def eval (Γ : Ctx) (m : Mem) : C.exp → Option (Out Item)
       return (.value (Vptrofs (POfs.repr (Γ.names.size (← Γ.names.type t)))), m, [])
   | .mk (.EAlignof t) _ => do
       return (.value (Vptrofs (POfs.repr (Ctypes.alignof Γ.names.env (← Γ.names.type t)))), m, [])
-  | .mk (.EVar id) _ => do
-      let b ← (Γ.slots.lookup id.stamp).or (Γ.layout.symbol id.stamp)
-      return (.place b POfs.zero, m, [])
-  | .mk (.EUnop op e) _ =>
-      match op with
-      | .Oderef => do
-          let (v, m, X) ← rvalue Γ.names e.etyp (eval Γ m e)
-          return (← pointer v, m, X)
-      | .Oaddrof => do
-          let (.place b o, m, X) ← eval Γ m e | none
-          return (.value (.Vptr b o), m, X)
-      | .Odot f => do
-          let (.place b o, m, X) ← eval Γ m e | none
-          return (← member Γ.names f (← Γ.names.type e.etyp) b o, m, X)
-      | .Oarrow f => do
-          let (.Vptr b o, m, X) ← rvalue Γ.names e.etyp (eval Γ m e) | none
-          let .Tpointer t _ ← Γ.names.type e.etyp | none
-          return (← member Γ.names f t b o, m, X)
-      | op =>
-          match Scalars.unary op with
-          | .value u => do
-              let (v, m, X) ← rvalue Γ.names e.etyp (eval Γ m e)
-              return (.value (← Cop.sem_unary_operation u v (← Γ.names.type e.etyp) m), m, X)
-          | .same => do
-              let (v, m, X) ← rvalue Γ.names e.etyp (eval Γ m e)
-              return (.value v, m, X)
-          | .step d first => do
-              let (.place b o, m, X) ← eval Γ m e | none
-              let t ← Γ.names.type e.etyp
-              let (old, Y) ← fetch Γ.names t m (.place b o)
-              let new ← stepped Γ.names d old t m
-              let (m, Z) ← assign Γ.names t b o new m
-              guard (apart (effects X) Z)
-              return (.value (if first then new else old), m, X ++ Y ++ Z)
-          | .none => none
-  | .mk (.EBinop op a b tyop) _ =>
-      match op with
-      | .Oindex => do
-          let (v, m, X) ← rvalue Γ.names a.etyp (eval Γ m a)
-          let (w, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-          guard (apart X Y)
-          let r ← Cop.sem_binary_operation Γ.names.env .Oadd v (← Γ.names.type a.etyp) w
-            (← Γ.names.type b.etyp) m
-          return (← pointer r, m, X ++ Y)
-      | op =>
-          match Scalars.binary op with
-          | .value u => do
-              let (v, m, X) ← rvalue Γ.names a.etyp (eval Γ m a)
-              let (w, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-              guard (apart X Y)
-              let r ← Cop.sem_binary_operation Γ.names.env u v (← Γ.names.type a.etyp) w
-                (← Γ.names.type b.etyp) m
-              return (.value r, m, X ++ Y)
-          | .comma => do
-              let (_, m, X) ← rvalue Γ.names a.etyp (eval Γ m a)
-              let (w, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-              return (.value w, m, settle X ++ Y)
-          | .both => do
-              let (v, m, X) ← rvalue Γ.names a.etyp (eval Γ m a)
-              if ← Cop.bool_val v (← Γ.names.type a.etyp) m then
-                let (w, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-                return (.value (Val.of_bool (← Cop.bool_val w (← Γ.names.type b.etyp) m)), m,
-                  settle X ++ Y)
-              else return (.value (Val.of_bool false), m, settle X)
-          | .either => do
-              let (v, m, X) ← rvalue Γ.names a.etyp (eval Γ m a)
-              if ← Cop.bool_val v (← Γ.names.type a.etyp) m then
-                return (.value (Val.of_bool true), m, settle X)
-              else
-                let (w, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-                return (.value (Val.of_bool (← Cop.bool_val w (← Γ.names.type b.etyp) m)), m,
-                  settle X ++ Y)
-          | .assign => do
-              let (.place p o, m, X) ← eval Γ m a | none
-              let (v, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-              guard (apart X Y)
-              let t ← Γ.names.type a.etyp
-              let w ← Cop.sem_cast v (← Γ.names.type b.etyp) t m
-              let (m, Z) ← assign Γ.names t p o w m
-              guard (apart (effects (X ++ Y)) Z)
-              return (.value w, m, X ++ Y ++ Z)
-          | .update u => do
-              let (.place p o, m, X) ← eval Γ m a | none
-              let (v, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-              let t ← Γ.names.type a.etyp
-              let (old, R) ← fetch Γ.names t m (.place p o)
-              guard (apart (X ++ R) Y)
-              let r ← Cop.sem_binary_operation Γ.names.env u old t v (← Γ.names.type b.etyp) m
-              let w ← Cop.sem_cast r (← Γ.names.type tyop) t m
-              let (m, Z) ← assign Γ.names t p o w m
-              guard (apart (effects (X ++ Y)) Z)
-              return (.value w, m, X ++ R ++ Y ++ Z)
-          | .none => none
-  | .mk (.EConditional c a b) ty => do
-      let (v, m, X) ← rvalue Γ.names c.etyp (eval Γ m c)
-      if ← Cop.bool_val v (← Γ.names.type c.etyp) m then
-        let (w, m, Y) ← rvalue Γ.names a.etyp (eval Γ m a)
-        return (.value (← Cop.sem_cast w (← Γ.names.type a.etyp) (← Γ.names.type ty) m), m,
-          settle X ++ Y)
-      else
-        let (w, m, Y) ← rvalue Γ.names b.etyp (eval Γ m b)
-        return (.value (← Cop.sem_cast w (← Γ.names.type b.etyp) (← Γ.names.type ty) m), m,
-          settle X ++ Y)
+  | .mk (.EVar id) _ => do return (.place (← Γ.find id.stamp) POfs.zero, m, [])
+  | .mk (.EUnop op e) _ => do evalUnary Γ.names.toComposites op (← Γ.type e) (eval Γ m e)
+  | .mk (.EBinop op a b u) _ => do
+      evalBinary Γ.names.toComposites op (← Γ.type a) (← Γ.type b) (Γ.names.type u) (eval Γ m a)
+        fun m => eval Γ m b
+  | .mk (.EConditional c a b) u => do
+      evalConditional Γ.names.toComposites (← Γ.type c) (← Γ.type a) (← Γ.type b)
+        (← Γ.names.type u) (eval Γ m c) (fun m => eval Γ m a) fun m => eval Γ m b
   | .mk (.ECast t e) _ => do
-      let (v, m, X) ← rvalue Γ.names e.etyp (eval Γ m e)
-      return (.value (← Cop.sem_cast v (← Γ.names.type e.etyp) (← Γ.names.type t) m), m, X)
+      let (v, m, X) ← converted Γ.names.toComposites (← Γ.type e) (← Γ.names.type t) (eval Γ m e)
+      return (.value v, m, X)
   | .mk (.ECall f args) _ => do
-      let (.Vptr b o, m, X) ← rvalue Γ.names f.etyp (eval Γ m f) | none
-      guard (o == POfs.zero)
-      let .fun_case_f ts r cc := Cop.classify_fun (← Γ.names.type f.etyp) | none
-      let (vs, m, Y) ← evalArgs Γ m args ts
-      guard (apart X Y)
-      let (v, m, Z) ← Γ.call b (.Tfunction ts r cc) vs m
-      return (.value v, m, settle (X ++ Y) ++ Z)
+      evalCall Γ.names.toComposites Γ.call (← Γ.type f) (eval Γ m f) fun m ts => evalArgs Γ m args ts
   | .mk (.ECompound ..) _ => none
 
 /-- Arguments are converted to the types of the parameters. -/
 def evalArgs (Γ : Ctx) (m : Mem) : List C.exp → List Ctypes.type → Option (Out (List Val))
   | [], [] => some ([], m, [])
   | a :: as, t :: ts => do
-      let (v, m, X) ← rvalue Γ.names a.etyp (eval Γ m a)
-      let w ← Cop.sem_cast v (← Γ.names.type a.etyp) t m
-      let (ws, m, Y) ← evalArgs Γ m as ts
-      guard (apart X Y)
-      return (w :: ws, m, X ++ Y)
+      evalMore (converted Γ.names.toComposites (← Γ.type a) t (eval Γ m a))
+        fun m => evalArgs Γ m as ts
   | _, _ => none
 end
 
 /-- The value of an expression. -/
-def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := rvalue Γ.names e.etyp (eval Γ m e)
+def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
+  rvalue Γ.names.toComposites (← Γ.type e) (eval Γ m e)
+
+/-- The value of an expression converted to a type. -/
+def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
+  converted Γ.names.toComposites (← Γ.type e) t (eval Γ m e)
 
 def test (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Bool) := do
   let (v, m, X) ← value Γ m e
-  return (← Cop.bool_val v (← Γ.names.type e.etyp) m, m, X)
+  return (← Cop.bool_val v (← Γ.type e) m, m, X)
 
 end LCC.Cparser.CSemantics.Objects

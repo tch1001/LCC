@@ -90,6 +90,9 @@ def undefined (src : String) (n : Nat := 64) : Bool :=
 #guard gives "char *s=\"ab\"; char *names[2]={\"x\",\"yz\"}; int main(void){return s[1]+names[1][0];}" 219
 #guard gives "int a[3]={3,1,2}; int main(void){for(int i=0;i<3;i++)for(int j=0;j+1<3-i;j++)if(a[j]>a[j+1]){int t=a[j];a[j]=a[j+1];a[j+1]=t;} return a[0]*100+a[1]*10+a[2];}" 123
 
+#guard gives "typedef struct{int a,b;} S; typedef int R[2]; struct T{S s; R r;}; int main(void){S t[3]={{1,2}}; R m[2]={{3}}; struct T u={{4}}; return t[0].b*1000+t[2].b*100+m[0][0]*10+m[1][1]+u.s.a+u.r[1];}" 2034
+#guard gives "extern int f(void); int f(void){return 3;} int main(void){return f();}" 3
+
 -- A void function has no value, and a call must have the type of the definition.
 #guard undefined "int f(int x){if(x) return 1;} int main(void){f(0); return 2;}"
 #guard undefined "int f(int x){return x;} int main(void){return ((int(*)(void))f)();}"
