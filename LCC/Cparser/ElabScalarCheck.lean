@@ -42,6 +42,7 @@ def Ctx.past (Θ : Ctx) (n : Nat) : Ctx := ⟨Θ.entries, Θ.next + n⟩
 structure Callable where
   id : C.ident
   sig : Sig
+  deriving DecidableEq
 
 abbrev Globals := List Callable
 
@@ -463,11 +464,11 @@ inductive TypedBody : String → Kind → C.stmt → C.stmt → Prop where
       (.mk (.Sseq t (.mk (.Sreturn (some (.mk (.EConst (.CInt 0 .IInt "")) (ty .IInt)))) l)) m)
 
 /-- The declared variables of a function, with its parameters, have
-    distinct stamps. The function is in scope in its own body. -/
+    distinct stamps. The functions in scope include the function itself. -/
 inductive TypedFunction (Δ : Globals) (d : Function) (f : C.fundef) : Prop where
   | mk {Θ t} : CSemantics.Scalars.header f = true → f.fd_name.name = d.name →
       f.fd_ret = ty d.ret → f.fd_locals = [] → TypedParams {} d.params f.fd_params Θ →
-      TypedBody d.name d.ret t f.fd_body → TypedStmt (⟨f.fd_name, d.sig⟩ :: Δ) none Θ d.body t →
+      TypedBody d.name d.ret t f.fd_body → TypedStmt Δ none Θ d.body t →
       (f.fd_params.map (·.1.stamp) ++ stamps t).Nodup → TypedFunction Δ d f
 
 def checkBody (x : String) (k : Kind) (b : C.stmt) :
@@ -491,38 +492,75 @@ def checkFunction (Δ : Globals) (d : Function) (f : C.fundef) : Checked (TypedF
     checkParams {} d.params f.fd_params >>= fun ps =>
     checkBody d.name d.ret f.fd_body >>= fun b =>
     verify (P := (f.fd_params.map (·.1.stamp) ++ stamps b.val).Nodup) >>= fun distinct =>
-    checkStmt (⟨f.fd_name, d.sig⟩ :: Δ) none ps.val d.body b.val >>= fun body =>
+    checkStmt Δ none ps.val d.body b.val >>= fun body =>
     some ⟨.mk header.down name.down ret.down (List.isEmpty_iff.mp locals) ps.property b.property
       body.down distinct.down⟩
   else none
 
-/-- The definitions in source order, each checked with those before it. -/
-inductive TypedUnit : Globals → List Function → C.program → Prop where
-  | nil {Δ} : TypedUnit Δ [] []
-  | cons {Δ d ds f p l} : TypedFunction Δ d f → TypedUnit (⟨f.fd_name, d.sig⟩ :: Δ) ds p →
-      TypedUnit Δ (d :: ds) (⟨.Gfundef f, l⟩ :: p)
+/-- All declarations of a function have one identifier and one type. -/
+inductive TypedEnter (Δ : Globals) (i : C.ident) (s : Sig) : Globals → Prop where
+  | new : Δ.find i.name = none → TypedEnter Δ i s (⟨i, s⟩ :: Δ)
+  | again : Δ.find i.name = some ⟨i, s⟩ → TypedEnter Δ i s Δ
 
-def checkUnit (Δ : Globals) (ds : List Function) (p : C.program) : Checked (TypedUnit Δ ds p) :=
-  match ds, p with
-  | [], [] => some ⟨.nil⟩
-  | d :: ds, ⟨.Gfundef f, _⟩ :: p =>
-      checkFunction Δ d f >>= fun h =>
-      checkUnit (⟨f.fd_name, d.sig⟩ :: Δ) ds p >>= fun hs => some ⟨.cons h.down hs.down⟩
+/-- The storage class of a prototype does not matter. -/
+inductive TypedProto (x : String) (s : Sig) : C.decl → C.ident → Prop where
+  | mk {i ps sto} : i.name = x → sto = .Storage_extern ∨ sto = .Storage_default →
+      ps.map paramKind = s.params.map some →
+      TypedProto x s (.mk sto i (.TFun (ty s.ret) (some ps) false []) none) i
+
+/-- The items in source order. The last index has all functions. -/
+inductive TypedUnit : Globals → List Item → C.program → Globals → Prop where
+  | nil {Δ} : TypedUnit Δ [] [] Δ
+  | declare {Δ Δ' Ξ x s is d i p l} : TypedProto x s d i → TypedEnter Δ i s Δ' →
+      TypedUnit Δ' is p Ξ → TypedUnit Δ (.declare x s :: is) (⟨.Gdecl d, l⟩ :: p) Ξ
+  | define {Δ Δ' Ξ d is f p l} : TypedEnter Δ f.fd_name d.sig Δ' → TypedFunction Δ' d f →
+      TypedUnit Δ' is p Ξ → TypedUnit Δ (.define d :: is) (⟨.Gfundef f, l⟩ :: p) Ξ
+
+def checkEnter (Δ : Globals) (i : C.ident) (s : Sig) :
+    Option {Δ' : Globals // TypedEnter Δ i s Δ'} :=
+  match h : Δ.find i.name with
+  | none => some ⟨_, .new h⟩
+  | some g => if eq : g = ⟨i, s⟩ then some ⟨Δ, .again (eq ▸ h)⟩ else none
+
+def checkProto (x : String) (s : Sig) (d : C.decl) :
+    Option {i : C.ident // TypedProto x s d i} :=
+  match d with
+  | .mk sto i (.TFun (.TInt k []) (some ps) false []) none =>
+      if h : k = s.ret ∧ i.name = x ∧ (sto = .Storage_extern ∨ sto = .Storage_default) ∧
+          ps.map paramKind = s.params.map some then
+        some ⟨i, by obtain ⟨rfl, name, sto, ps⟩ := h; exact .mk name sto ps⟩
+      else none
+  | _ => none
+
+def checkUnit (Δ : Globals) (is : List Item) (p : C.program) :
+    Option {Ξ : Globals // TypedUnit Δ is p Ξ} :=
+  match is, p with
+  | [], [] => some ⟨Δ, .nil⟩
+  | .declare x s :: is, ⟨.Gdecl d, _⟩ :: p =>
+      checkProto x s d >>= fun i =>
+      checkEnter Δ i.val s >>= fun e =>
+      checkUnit e.val is p >>= fun r =>
+      some ⟨r.val, .declare i.property e.property r.property⟩
+  | .define d :: is, ⟨.Gfundef f, _⟩ :: p =>
+      checkEnter Δ f.fd_name d.sig >>= fun e =>
+      checkFunction e.val d f >>= fun h =>
+      checkUnit e.val is p >>= fun r =>
+      some ⟨r.val, .define e.property h.down r.property⟩
   | _, _ => none
 
-/-- The typed semantics finds functions by stamp, so these are distinct.
-    Their source names are distinct by `sourceUnit`. -/
+/-- The typed semantics finds functions by stamp, so those of all declared
+    functions are distinct. The rules of `sourceUnit` are part of this. -/
 inductive TypedProgram (src : List definition) (p : C.program) : Prop where
-  | mk {fs main} : sourceUnit src = some (fs, main) → TypedUnit [] (fs ++ [main]) p →
-      ((CSemantics.Calls.functions p).map Prod.fst).Nodup → TypedProgram src p
+  | mk {is G Δ} : sourceItems src = some is → sourceUnit src = some G → TypedUnit [] is p Δ →
+      (Δ.map (·.id.stamp)).Nodup → TypedProgram src p
 
 def checkProgram (src : List definition) (p : C.program) : Checked (TypedProgram src p) :=
-  match hs : sourceUnit src with
-  | some (fs, main) =>
-      checkUnit [] (fs ++ [main]) p >>= fun h =>
-      verify (P := ((CSemantics.Calls.functions p).map Prod.fst).Nodup) >>= fun distinct =>
-      some ⟨.mk hs h.down distinct.down⟩
-  | none => none
+  match hs : sourceItems src, hu : sourceUnit src with
+  | some is, some _ =>
+      checkUnit [] is p >>= fun h =>
+      verify (P := (h.val.map (·.id.stamp)).Nodup) >>= fun distinct =>
+      some ⟨.mk hs hu h.property distinct.down⟩
+  | _, _ => none
 
 def validate (src : List definition) (p : C.program) : Bool := (checkProgram src p).isSome
 

@@ -154,20 +154,47 @@ theorem TypedFunction.checked {d f} (h : TypedFunction Δ d f) :
   simp [checkFunction, verified header, verified name, kind, locals, params.checked, body.checked,
     verified distinct, typed.checked]
 
-theorem TypedUnit.checked {ds p} (h : TypedUnit Δ ds p) : checkUnit Δ ds p = some ⟨h⟩ := by
+theorem TypedEnter.checked {i s Δ'} (h : TypedEnter Δ i s Δ') :
+    checkEnter Δ i s = some ⟨Δ', h⟩ := by
+  cases h with
+  | new free =>
+      unfold checkEnter
+      split
+      · rfl
+      · rename_i eq
+        cases free.symm.trans eq
+  | again known =>
+      unfold checkEnter
+      split
+      · rename_i eq
+        cases known.symm.trans eq
+      · rename_i eq
+        cases known.symm.trans eq
+        rw [dif_pos rfl]
+
+theorem TypedProto.checked {x s d i} (h : TypedProto x s d i) :
+    checkProto x s d = some ⟨i, h⟩ := by
+  obtain ⟨name, sto, ps⟩ := id h
+  unfold checkProto ty
+  dsimp only
+  rw [dif_pos ⟨rfl, name, sto, ps⟩]
+
+theorem TypedUnit.checked {is p Ξ} (h : TypedUnit Δ is p Ξ) :
+    checkUnit Δ is p = some ⟨Ξ, h⟩ := by
   induction h with
   | nil => rfl
-  | cons hf _ ih => simp [checkUnit, hf.checked, ih]
+  | declare hp he _ ih => simp [checkUnit, hp.checked, he.checked, ih]
+  | define he hf _ ih => simp [checkUnit, he.checked, hf.checked, ih]
 
 theorem validate_complete {src p} (h : TypedProgram src p) : validate src p = true := by
-  obtain ⟨unit, typed, distinct⟩ := h
+  obtain ⟨items, unit, typed, distinct⟩ := h
   unfold validate checkProgram
   split
-  · rename_i eq
-    cases unit.symm.trans eq
+  · rename_i eq _
+    cases items.symm.trans eq
     simp [typed.checked, verified distinct]
-  · rename_i eq
-    cases unit.symm.trans eq
+  · rename_i no
+    exact absurd unit (no _ _ items)
 
 theorem validate_iff {src p} : validate src p = true ↔ TypedProgram src p :=
   ⟨validate_typed, validate_complete⟩

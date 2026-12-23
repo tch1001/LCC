@@ -613,15 +613,55 @@ def function : definition → Option Function
       return ⟨f, ← specified ss, ← paramList ps, .BLOCK body l⟩
   | _ => none
 
-/-- Functions in scope, the most recent definition first. A function runs
-    in the scope of its own definition. -/
-abbrev Funs := List Function
+/-- A declaration of a function or its definition. -/
+inductive Item where
+  | declare (name : String) (sig : Sig)
+  | define (d : Function)
 
-def sigs (G : Funs) : Sigs := G.map fun d => (d.name, d.sig)
+/-- The parameters of a prototype need no names. -/
+def paramType : parameter → Option Kind
+  | .PARAM ss _ .JUSTBASE [] _ => specified ss
+  | _ => none
 
-def find : Funs → String → Option (Function × Funs)
-  | [], _ => none
-  | d :: G, x => if d.name = x then some (d, d :: G) else find G x
+def paramTypes : List parameter → Option (List Kind)
+  | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => some []
+  | ps => ps.mapM paramType
+
+def prototype (ret : Kind) : init_name → Option Item
+  | .Init_name (.Name f (.PROTO .JUSTBASE (ps, false)) [] _) .NO_INIT => do
+      return .declare f ⟨ret, ← paramTypes ps⟩
+  | _ => none
+
+/-- An extern in front of a prototype has no effect. -/
+def external : List spec_elem → List spec_elem
+  | .SpecStorage .EXTERN :: ss => ss
+  | ss => ss
+
+/-- One declaration can introduce several functions. -/
+def items : definition → Option (List Item)
+  | .DECDEF (ss, ns) _ => do ns.mapM (prototype (← specified (external ss)))
+  | d => do return [.define (← function d)]
+
+def sourceItems (src : List definition) : Option (List Item) := List.flatten <$> src.mapM items
+
+/-- A repeated declaration must have the same type. -/
+def enter (S : Sigs) (x : String) (s : Sig) : Option Sigs :=
+  match S.lookup x with
+  | none => some ((x, s) :: S)
+  | some s' => if s' = s then some S else none
+
+/-- The functions of a unit, each with the functions declared before its
+    body. It is itself one of them. -/
+abbrev Code := List (Function × Sigs)
+
+def scopes (S : Sigs) : List Item → Option Code
+  | [] => some []
+  | .declare x s :: is => do scopes (← enter S x s) is
+  | .define d :: is => do
+      let T ← enter S d.name d.sig
+      return (d, T) :: (← scopes T is)
+
+def Code.find (G : Code) (x : String) : Option (Function × Sigs) := G.find? (·.1.name == x)
 
 /-- Parameters are the first objects of an activation. -/
 def bindParams (Γ : Env) (ρ : Store) : List (String × Kind) → List Val → Option (Env × Store)
@@ -641,17 +681,18 @@ def finish (enter : String → Store → Option Flow) (end? : Option Val) : Nat 
 def atEnd (d : Function) : Option Val :=
   if d.name = "main" then some (.Vint I32.zero) else none
 
-def runFunction (G : Funs) (φ : Call) (n : Nat) (d : Function) (vs : List Val) : Option Val := do
+def runFunction (S : Sigs) (φ : Call) (n : Nat) (d : Function) (vs : List Val) :
+    Option Val := do
   let (Γ, ρ) ← bindParams {} .empty d.params vs
-  finish (fun l σ => resume (sigs G) φ d.ret n (.label l) Γ σ d.body) (atEnd d) n
-    (← run (sigs G) φ d.ret n Γ ρ d.body)
+  finish (fun l σ => resume S φ d.ret n (.label l) Γ σ d.body) (atEnd d) n
+    (← run S φ d.ret n Γ ρ d.body)
 
 /-- One unit of budget is spent on entering a function. -/
-def invoke : Nat → Funs → Call
-  | 0, _ => fun _ _ => none
-  | n+1, G => fun f vs => do
-      let (d, H) ← find G f
-      runFunction H (invoke n H) n d vs
+def invoke (G : Code) : Nat → Call
+  | 0 => fun _ _ => none
+  | n+1 => fun f vs => do
+      let (d, S) ← G.find f
+      runFunction S (invoke G n) n d vs
 
 /-! The static rules of C that the evaluator does not look at. -/
 
@@ -674,26 +715,23 @@ decreasing_by all_goals simp_wf; omega
 end
 
 /-- Function names, the parameters of a function and its labels are
-    distinct. The last function is main, without parameters and with an
-    int result. -/
-def Wellformed (fs : List Function) (main : Function) : Prop :=
-  main.name = "main" ∧ main.ret = .IInt ∧ main.params = [] ∧
-  ((fs ++ [main]).map Function.name).Nodup ∧
-  ∀ f ∈ fs ++ [main], (f.params.map Prod.fst).Nodup ∧ (labels f.body).Nodup
+    distinct. The function main has no parameters and an int result. -/
+def Wellformed (G : Code) : Prop :=
+  (G.map (·.1.name)).Nodup ∧
+  (∃ d ∈ G, d.1.name = "main" ∧ d.1.ret = .IInt ∧ d.1.params = []) ∧
+  ∀ d ∈ G, (d.1.params.map Prod.fst).Nodup ∧ (labels d.1.body).Nodup
 
-instance {fs main} : Decidable (Wellformed fs main) := by unfold Wellformed; infer_instance
+instance {G} : Decidable (Wellformed G) := by unfold Wellformed; infer_instance
 
-/-- The functions defined before main, and main. -/
-def sourceUnit (src : List definition) : Option (List Function × Function) := do
-  let ds ← src.mapM function
-  let main ← ds.getLast?
-  if Wellformed ds.dropLast main then return (ds.dropLast, main) else none
+def sourceUnit (src : List definition) : Option Code := do
+  let G ← scopes [] (← sourceItems src)
+  if Wellformed G then return G else none
 
 /-- The exit value of a unit. -/
 def evalProgram (n : Nat) (src : List definition) : Option Int32 := do
-  let (fs, main) ← sourceUnit src
-  let G := (fs ++ [main]).reverse
-  let .Vint v ← runFunction G (invoke n G) n main [] | none
+  let G ← sourceUnit src
+  let (main, S) ← G.find "main"
+  let .Vint v ← runFunction S (invoke G n) n main [] | none
   return v
 
 end LCC.Cparser.ElabProof.Scalars
