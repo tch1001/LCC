@@ -98,6 +98,17 @@ def undefined (src : String) (n : Nat := 64) : Bool :=
 #guard undefined "int f(int x){return x;} int main(void){return ((int(*)(void))f)();}"
 #guard undefined "int main(void){int (*f)(void)=0; return f();}"
 
+/-! ## Storage classes, attributes, floating point -/
+
+#guard gives (body "register int i=2; register int a[2]={3,4}; return a[i-1]*10+i;") 42
+#guard gives "int f(c, n) char c; int n; {return c+n;} int main(void){return f(300,1);}" 45
+#guard gives "__attribute__((noinline)) static int f(int x){return x+1;} int main(void){return f(2);}" 3
+#guard gives "static inline int f(int x){return x+1;} int main(void){return f(2);}" 3
+#guard gives (body "double d=1.5; float f=2.25f; return (int)((d+f)*4)+(d<f)+(0x1p-2==0.25);") 17
+#guard gives (body "double a[2]={1e3,-0.5}; double *p=a; int n=p[0]*p[1]; return n+600;") 100
+#guard gives (body "float x=0.1f; double y=0.1; return (x==y)*2+((float)y==x);") 1
+#guard gives "double g=2.5; static double half(double x){return x/2;} int main(void){g=half(g)*8; return g;}" 10
+
 /-! ## Unsequenced accesses -/
 
 #guard undefined (body "int a[2]={0,0}; int i=0; a[i]=i++; return 0;")
