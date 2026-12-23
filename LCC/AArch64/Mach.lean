@@ -267,9 +267,19 @@ inductive State : Type where
   | Callstate (stack : List Stackframe) (f : Block) (rs : regset) (m : Mem)
   | Returnstate (stack : List Stackframe) (rs : regset) (m : Mem)
 
+/-- The stack pointer at program entry, which the first frame saves as its
+    back link. CompCert fixes it to the null pointer, and so does the default
+    instance. A machine whose frames all live in one stack block cannot, since
+    a real stack pointer is not null; it uses an undefined value instead. -/
+class Origin where
+  sp : Val
+  sp_type : Val.has_type sp Tptr
+
+instance (priority := low) Origin.null : Origin := ⟨Vnullptr, Val.Vnullptr_has_type⟩
+
 /-- `Mach.parent_sp`. -/
-def parent_sp : List Stackframe → Val
-  | [] => Vnullptr
+def parent_sp [Origin] : List Stackframe → Val
+  | [] => Origin.sp
   | .Stackframe _ sp _ _ :: _ => sp
 
 /-- `Mach.parent_ra`. -/
@@ -280,7 +290,7 @@ def parent_ra : List Stackframe → Val
 /-! ## Small-step semantics -/
 
 /-- `Mach.step`. -/
-inductive Step [ExternalCalls] (abi : Archi.AbiKind)
+inductive Step [ExternalCalls] [Origin] (abi : Archi.AbiKind)
     (return_address_offset : Function → code → Ptrofs → Prop)
     (ge : genv) : State → Trace → State → Prop where
   | exec_Mlabel (s f sp lbl c rs m) :
@@ -434,7 +444,7 @@ inductive FinalState : State → Int32 → Prop where
       FinalState (.Returnstate [] rs m) retcode
 
 /-- `Mach.semantics`. -/
-def semantics [ExternalCalls] (abi : Archi.AbiKind)
+def semantics [ExternalCalls] [Origin] (abi : Archi.AbiKind)
     (return_address_offset : Function → code → Ptrofs → Prop)
     (p : program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step abi return_address_offset)
@@ -553,7 +563,7 @@ private theorem wf_pop_frame
         hcode htail
 
 /-- `Mach.wf_step`. -/
-theorem wf_step [ExternalCalls] (abi : Archi.AbiKind)
+theorem wf_step [ExternalCalls] [Origin] (abi : Archi.AbiKind)
     (return_address_offset : Function → code → Ptrofs → Prop)
     (ge : genv) {S₁ S₂ : State} {t : Trace}
     (hstep : Step abi return_address_offset ge S₁ t S₂)
