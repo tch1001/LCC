@@ -28,7 +28,7 @@ private partial def closure (env : Environment) (todo : List Name) (seen : NameS
       closure env (used.toList ++ todo) (seen.insert n)
 
 private def foreign (m : Name) : Bool :=
-  (`LCC.X86).isPrefixOf m || (`LCC.Backend).isPrefixOf m || (`LCC.Cfrontend).isPrefixOf m
+  m == `LCC.Common.Builtins || (`LCC.X86).isPrefixOf m || (`LCC.Backend).isPrefixOf m || (`LCC.Cfrontend).isPrefixOf m
 
 private def shared : List Name :=
   [`LCC.Backend.Kildall, `LCC.Backend.Registers, `LCC.Cfrontend.Ctypes, `LCC.Cfrontend.Csyntax]
@@ -72,6 +72,13 @@ run_cmd liftCoreM do
   for n in found do
     unless dataModel.contains n || unused.contains n || syntaxOf.any (·.isPrefixOf n) do
       throwError "x86-64 definition {n} is reachable from the AArch64 statements"
+
+/- The headline theorems use the three axioms of Lean's library and no other. -/
+run_cmd liftCoreM do
+  for n in headlines do
+    for a in ← collectAxioms n do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains a do
+        throwError "{n} depends on the axiom {a}"
 
 example : LCC.Archi.ptr64 = LCC.AArch64.Archi.ptr64 ∧
     LCC.Archi.big_endian = LCC.AArch64.Archi.big_endian ∧
