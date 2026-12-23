@@ -4,55 +4,20 @@
 
     aarch64-run (linux|apple) [front-end options] FILE.i
 
+  With `-S OUT.s` after the ABI it writes the expanded assembly text instead.
+
   The standard output and the exit status are those of the C program.
   Internal steps are those of `Asm.advance`, which is proved equal to the
   transition relation. The harness itself, that is the C library functions
   below and the loop, is test code without a proof. Status 125 means that
   the compiler rejected the program, 123 that the code got stuck.
 -/
-import LCC.Driver.FrontendHook
-import LCC.Driver.Interp
-import LCC.AArch64.Compiler
 import LCC.AArch64.AsmRun
-import LCC.AArch64.Regalloc
-import LCC.AArch64.Linearizeaux
-import LCC.AArch64.Inliningaux
-import LCC.AArch64.Selectionaux
-import LCC.AArch64.RTLgenaux
+import LCC.AArch64.Pipeline
+import LCC.Driver.Interp
 
 namespace LCC.AArch64.RunC
 open Asm
-
-/-! ## Compilation -/
-
-structure Compiled where
-  code : Asm.Program
-  atoms : Atoms.Table
-
-def compile (kind : Archi.AbiKind) (flags : Clflags) (name text : String) :
-    Except String Compiled := do
-  let translation ← match Driver.FrontendHook.run { flags } name text with
-    | .ok (t, _) => pure t
-    | r@(.error _) => throw ("\n".intercalate (Driver.FrontendHook.diagnosticLines r))
-  let atoms := translation.c2cState.atoms
-  let decls := translation.c2cState.decl_atom
-  letI : ABI := ⟨kind⟩
-  letI : CompilerOptions := Clflags.compilerOptions flags
-  letI : SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident atoms⟩
-  letI : Selection.IfConversionHeuristic := Selectionaux.mkIfConversionHeuristic
-    { option_fifconversion := flags.option_fifconversion
-      option_Obranchless := flags.option_Obranchless }
-  letI : Inlining.InliningOracle := Inliningaux.mkInliningOracle { flags, atoms := decls }
-  let syms : Asmgen.Symbols :=
-    { relocatable := match kind with
-        | .Apple => C2C.atom_is_external flags decls
-        | .AAPCS64 => C2C.atom_needs_GOT_access flags decls
-      aligned := fun id size => C2C.atom_is_aligned decls id size.toNat }
-  match Compiler.transf_c_program syms translation.csyntax with
-  | .ok code => pure ⟨code, atoms⟩
-  | .error m => throw (String.join (m.map fun
-      | .MSG s => s
-      | .CTX p | .POS p => Atoms.extern_atom atoms p))
 
 /-! ## Registers
 
@@ -348,10 +313,10 @@ partial def sort (vm : Machine) (b : Block) (base : Int) (n size : Nat) (compare
   return .ok (.Vundef, m)
 end
 
-def execute (kind : Archi.AbiKind) (u : Compiled) : IO Outcome := do
+def execute (kind : Archi.AbiKind) (p : Asm.Program) : IO Outcome := do
   let rel := Relocation.ofLow fun _ _ ofs => I64.zero_ext 12 ofs
-  let vm : Machine := ⟨kind, LCC.Genv.globalenv u.code, rel⟩
-  let some s := Asm.start u.code | return .stuck "initial memory"
+  let vm : Machine := ⟨kind, LCC.Genv.globalenv p, rel⟩
+  let some s := Asm.start p | return .stuck "initial memory"
   match ← loop vm 0 s with
   | .error e => return e
   | .ok s => match Asm.result s with
@@ -365,24 +330,40 @@ def option (flags : Clflags) : String → Option Clflags
   | "-std=c11" => some flags
   | _ => none
 
+def usage := "usage: aarch64-run (linux|apple) [-S OUT.s] [OPTION...] FILE.i"
+
 def main (args : List String) : IO UInt32 := do
-  let kind :: rest := args | throw (.userError "usage: aarch64-run (linux|apple) [OPTION...] FILE")
-  let kind ← match kind with
+  let kind :: rest := args | throw (.userError usage)
+  let abi ← match kind with
     | "linux" => pure Archi.AbiKind.AAPCS64
     | "apple" => pure Archi.AbiKind.Apple
     | _ => throw (.userError s!"unknown ABI {kind}")
+  let (out, rest) := match rest with
+    | "-S" :: out :: rest => (some out, rest)
+    | _ => (none, rest)
   let some flags := rest.dropLast.foldlM option Clflags.defaultFlags
     | throw (.userError "unknown option")
   let file := rest.getLastD ""
-  match compile kind flags file (← IO.FS.readFile file) with
-  | .error e =>
+  let o : Pipeline.Options := { abi, flags }
+  let text ← IO.FS.readFile file
+  let rejected (e : String) : IO UInt32 := do
     IO.eprintln e
     return 125
-  | .ok u => match ← execute kind u with
-    | .exit n => return n
-    | .stuck why =>
-      IO.eprintln s!"stuck: {why}"
-      return 123
+  match Pipeline.parse o file text with
+  | .error e => rejected e
+  | .ok source =>
+    if let some out := out then match Pipeline.assembly o source with
+      | .error e => rejected e
+      | .ok text =>
+        IO.FS.writeFile out text
+        return 0
+    else match Pipeline.compile o source with
+      | .error e => rejected e
+      | .ok p => match ← execute abi p with
+        | .exit n => return n
+        | .stuck why =>
+          IO.eprintln s!"stuck: {why}"
+          return 123
 
 end LCC.AArch64.RunC
 
