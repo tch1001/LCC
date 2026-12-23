@@ -1,8 +1,8 @@
 # ARM: verified lowering from LTL to assembly
 
 Continues [PostParity-arm.md](PostParity-arm.md). The verified ARM backend
-starts at LTL and ends at assembly before the expansion of
-pseudo-instructions. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
+starts at LTL and ends at expanded assembly, the instructions that are
+printed. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
 both byte orders, and the soft-float and hard-float calling conventions.
 
 ## 2026-12-24: Stacking and the composed backend
@@ -58,8 +58,86 @@ The semantics of external calls is a parameter `ext`. The theorems ask for
 `Events.extcall_properties` that the proofs use: typed results, compatibility
 with memory extensions and memory injections, receptiveness, determinacy and
 at most one event. The target is the assembly model of Asm.lean.
-`Pallocframe`, `Pfreeframe`, `Pbtbl` and builtins are expanded later, by
-Asmexpand, and that step is not covered.
+`Pallocframe`, `Pfreeframe`, the argument copies and builtins are expanded
+later, by Asmexpand. The next section covers this step.
+
+## 2026-12-24: expanded assembly
+
+`Expanded.semantics cfg ext size` (Expanded.lean) runs the code after
+Asmexpand. There is one stack block of `size` bytes, allocated before `main`.
+No instruction allocates or frees memory and the pseudo-instructions for
+frames have no meaning. Calls follow the physical convention: before
+expansion a D register holds one value, afterwards the odd S registers and
+the core registers carry arguments and results as well.
+
+Verified are, for every success of the compiler and every `ExternalOk ext`:
+
+* `ExpandedBackend.compile_forward`, `compile_backward`,
+  `behavior_improves`, `same_behaviors` (ExpandedBackend.lean): between
+  `Linear.semantics` and `Expanded.semantics`, both ways;
+* `ExpandedLtl.compile_forward`, `compile_backward`, `same_behaviors`
+  (ExpandedLtl.lean): the same from LTL;
+* `separate_correct` in both: units compiled one by one link to the
+  compilation of the linked source, with the same simulations;
+* `ExpandedLtl.compile_eq`: the code is that of the compiler without the
+  checks below, so it is the code that `emitLinear` prints.
+
+These have two premises about the program. `complete` is a check on the linked
+program: `main` returns an integer, and the convention keeps the arguments
+and the result of each external function. `StackBound` says that no run has
+more than `size` bytes in its frames. `ExpandedBackend.build` and
+`ExpandedLtl.build` replace both by checks: `StackNeed.bound` computes a bound
+for programs without recursion, and `StackNeed.fits` proves it. A call
+through a register counts as a call of every function with its signature.
+`build_forward`, `build_backward` and `build_same_behaviors` have no premise
+beside `ExternalOk ext`.
+
+The proof has four steps.
+
+| Step | Modules | Theorem |
+| --- | --- | --- |
+| Linear does not see the convention | Passing, Kinds, KindsProof | `Kinds.program_correct` |
+| Stacking, for any convention and any address of the first frame | StackingCorrect | `Stacking.correct_for` |
+| all frames in one block | OneStack, OneStackProof, StackNeed | `OneStack.program_correct` |
+| Asmgen and Asmexpand together | Flat, FlatPlain, FlatPaths, FlatSteps, FlatProof, ExpandedLayout, ExpandedFrame, ExpandedCopies, ExpandedReplay, ExpandProgram | `Flat.expansion_correct` |
+
+The last step replays the Mach to Asm simulation for each instruction and
+adds the frame operations and copies, because one step of assembly before
+expansion has no counterpart when the frames share a block.
+
+### What the compiler refuses
+
+`ExpandedBackend.compile` refuses functions for which the simulation is false
+or not proved:
+
+* **Values that the convention loses.** Expansion packs arguments into the
+  registers of the EABI. A register that holds no argument may be overwritten,
+  and a double that is passed as a single does not come back. In
+  `tests/ARMExpanded.lean`, `leakDouble` returns 4 before expansion and gets
+  stuck afterwards. `Kinds` rejects a function that reads such a register. The
+  kinds of the registers at labels come from an untrusted analysis. Code from
+  a register allocator that respects the calling convention passes.
+* **Tail calls to a function that returns its result elsewhere.** This is a
+  defect of CompCert 3.17 on hard-float targets, see below.
+* **Definitions of variadic functions** (calls of external ones are covered),
+  and **inline builtins** other than annotations and inline assembly.
+
+### A defect of CompCert 3.17 on armhf
+
+    double vf(int n, ...);
+    double f(void) { return vf(1, 2); }
+    double g(void) { return f() + 1.0; }
+
+The Tailcall pass turns the call in `f` into a jump, since the result types of
+`f` and `vf` are equal. A variadic function returns a double in R0 and R1 even
+under the hard-float convention, and expansion adds the copy to D0 after a
+call but not after a tail call. So `f` ends in `b vf`, and `g` reads D0, which
+the convention does not define at that point. (No wrong result was observed:
+both CompCert and clang compute the value in D0 before they move it to R0 and
+R1, so D0 usually still holds it.) The output of an unmodified CompCert 3.17 for
+`armv7a-eabihf` shows this. The proof of CompCert ends before expansion, so
+its theorem is not contradicted. `OneStack.checkInstr` requires equal result
+registers at tail calls.
 
 ### Modules
 
@@ -78,6 +156,8 @@ Asmexpand, and that step is not covered.
 | LTL, LtlExec, Evaluator | LTL semantics and its evaluator |
 | Tunneling, Linearize, LinearizeProof, Linearizeaux, CleanupLabels | the passes from LTL to Linear |
 | Verified, LtlBackend | composition of passes, the LTL backend |
+| Expanded, ExpandedRun, ExpandCheck | semantics of expanded assembly, its evaluator, checked runs |
+| ExpandedBackend, ExpandedLtl | the composed results down to expanded assembly |
 
 `Backward` repeats the construction of `Common/Smallstep` with the trace
 relation as a parameter. The common version uses `Events.match_traces`, in
@@ -97,6 +177,7 @@ All commands go through `lean-job`.
     lake build LCC                              # passes
     lake env lean tests/ARMStacking.lean        # passes, 46 guards
     lake env lean tests/ARMLtl.lean             # passes, 24 guards
+    lake env lean tests/ARMExpanded.lean        # passes, 46 guards
     lake env lean tests/ARM.lean                # passes, 148 guards
     LEAN_JOB=../lean-job tests/arm-smoke.sh     # 288 emulated calls pass
 
@@ -113,3 +194,9 @@ theorems are printed: `propext`, `Classical.choice` and `Quot.sound`.
 `tests/ARMLtl.lean` does the same for LTL: chains of branches, conditional
 branches with one destination, unreachable blocks, loops, jump tables,
 recursion, tail calls, refused block orders, and two linked units.
+
+`tests/ARMExpanded.lean` runs the programs of `tests/ARMStacking.lean` in
+Linear and in expanded assembly and compares the results, checks that the
+verified compiler accepts them with a stack of exactly the computed size and
+refuses less, and that it refuses the leaks, variadic definitions and results
+of a wrong type.
