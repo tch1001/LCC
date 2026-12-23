@@ -117,10 +117,11 @@ def stmtOk (Γ : Sigs) (ls : List String) (ids : Vars) : C.stmt → Bool
   | .mk (.Sblock ss) _ => blockOk Γ ls ids ss
   | _ => false
 
-/-- A declaration is in scope in the rest of its own block only. -/
+/-- A declaration is in scope in its own initializer and in the rest of
+    its block. -/
 def blockOk (Γ : Sigs) (ls : List String) (ids : Vars) : List C.stmt → Bool
   | [] => true
-  | .mk (.Sdecl d) _ :: ss => declOk Γ ids d && blockOk Γ ls (extend ids d) ss
+  | .mk (.Sdecl d) _ :: ss => declOk Γ (extend ids d) d && blockOk Γ ls (extend ids d) ss
   | s :: ss => stmtOk Γ ls ids s && blockOk Γ ls ids ss
 end
 

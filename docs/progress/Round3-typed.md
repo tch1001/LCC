@@ -107,8 +107,8 @@ returned true, the unit from Elab has a defined result. Refused are `-g`
 output, switches that `-funstructured-switch` turns into gotos, globals,
 pointers, aggregates, floats, void functions and qualified types.
 
-`tests/ScalarSemantics.lean`: 57 programs with the values that gcc's
-executables print, 16 undefined ones, 7 outside the fragment.
+`tests/ScalarSemantics.lean`: 58 programs with the values that gcc's
+executables print, 17 undefined ones, 7 outside the fragment.
 `tests/ScalarDriverProof.lean`: 11 preserved, 4 checked with an undefined source, 5
 refused, 14 refused mutants, 19 axiom reports with the standard three at
 most. In both, unchanged 01-08, 16, 17, 32 and 34 are accepted with 42,
