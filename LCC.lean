@@ -520,6 +520,7 @@ import LCC.Cparser.ElabLoopGroups
 import LCC.Driver.Integration.CheckedSource
 import LCC.Driver.Integration.UnitInput
 import LCC.Driver.Integration.SourceInput
+import LCC.Driver.Integration.ObjectLanguage
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete

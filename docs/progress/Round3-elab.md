@@ -1,13 +1,74 @@
 # Cabs semantics and validation of the elaborator
 
-Two fragments are finished. Each has a semantics on the Cabs tree, a checker for the output of
+Three fragments are finished. Each has a semantics on the Cabs tree, a checker for the output of
 the real `Elab`, and proofs that accepted pairs have the same observations. The first section
-below describes the larger one.
+below describes the largest one.
 
 | Fragment | Unchanged corpus programs | Typed side |
 | --- | --- | --- |
+| Units with objects (`ElabObject*`) | 01-14, 16, 17, 23, 24, 26-28, 30-35 | `CSemantics.Objects` |
 | Integer units (`ElabScalar*`) | 01-08, 16, 17, 32, 34 | `CSemantics.Scalars` |
 | Int functions with calls (`ElabFun*`) | 01-05, 07, 08 | `CSemantics.Calls` |
+
+# Units with objects in memory
+
+Namespace `LCC.Cparser.ElabProof.Objects`. Modules `LCC/Cparser/ElabObject*.lean`.
+
+## Scope
+
+A unit is a list of declarations and function definitions: global and static variables (also static
+locals), functions that call each other, prototypes, typedefs, structures, unions and enumerations at
+file scope. Types: all integer types, pointers, arrays, structures, function pointers, `void`,
+`const`, `restrict`. Objects may have initializers, with nested braces, missing elements, strings and
+addresses. All operators on these types are covered, with `sizeof`, `_Alignof`, string literals and
+calls through pointers. Statements are those of the integer fragment.
+
+Not covered: floating point, `volatile`, `register`, `inline`, bit-fields, unnamed fields, nested
+structure definitions, tags used before their definition, designators, brace elision, initializers of
+unions, missing initializers of structure type, declarations of types, tags or functions in blocks,
+`sizeof` in constant expressions, prototypes with `...`, compound literals. A unit from which `Elab`
+drops an unused object or static function is not accepted either. Calls of external functions are
+typed but have no value (14, 27, 30 call `write`). 11 passes structures by value and has no value.
+
+## Semantics (a definition, and proofs about it)
+
+- `ElabObjectTypes`: meaning of specifiers and declarators, scopes, constant expressions and the type
+  of every expression, written from the standard and not from `Elab`.
+- `ElabObjectSemantics`, `ElabObjectRun`: names are resolved to objects by the place of their
+  declaration. The memory is CompCert's `Mem`. Rules for operators on evaluated operands and the log
+  of accesses are typed's `CSemantics.Objects`, which use `Cop`. Null pointer constants, initializers,
+  lifetimes and activations are defined on Cabs. An indeterminate byte, an access outside an object or
+  after its lifetime, a write to a constant object and two unsequenced conflicting accesses have no value.
+- `ElabObjectUnit.evalProgram n src`: static objects and string literals are placed in the order of the
+  text, their initial bytes are computed, then `main` runs.
+- `ElabObjectMonotone`: `evalProgram_mono`, `Returns.unique`, `returns_iff`.
+
+The value of an operator is thus shared by both sides, and a mistake there would not show in the
+comparison. The shared part is CompCert's definitions plus about 150 lines in `ObjectSemantics.lean`.
+
+## Validation (a checked translation validation, with a proof about the checker)
+
+- `ElabObjectCheck.validate src p` compares the unit with the typed program of the real `Elab`: tags,
+  layout of all structures, names, types of all expressions and conversions, initializers, static
+  objects, literals and functions. `numbered p` fixes the atoms of the tags of `p` in textual order.
+- `ElabObjectProof.validate_sound`: if it accepts, then `TypedProgram src p (numbered p)` holds and
+  `evalProgram n src = CSemantics.Objects.runProgram n p (numbered p)` for every `n`. The memories, logs
+  and undefined cases correspond too.
+- `ElabObjectComplete.validate_iff`: acceptance is equivalent to the typing relation.
+  `validate_returns_iff` relates `Returns` of both sides.
+
+`LCC/Driver/Integration/ObjectLanguage.lean` makes it the instance `objects` of `Language` (see the
+section on the driver below), so `Input.typed` and `Input.typed_iff` hold for raw text. With typed's
+`checkObjectTransforms` the unit given to C2C has the same result (example in the test).
+
+## Tests
+
+- `tests/ElabObjectProof.lean`: 22 unchanged corpus files with their gcc results at six budgets and a
+  relocated copy, five more files that are checked without a value, 13 small programs (values compared
+  with gcc), 15 undefined programs without a value, 8 invalid units, 22 altered programs in both
+  directions, 10 changes made in the typed tree. 28 was run once on both sides: 92, as with gcc, in
+  about ten minutes each, so it is not part of the test.
+- `tests/integration/ObjectInput.lean`: 12 files as marked transcripts through `read`, two rejections.
 
 # Integer units
 
