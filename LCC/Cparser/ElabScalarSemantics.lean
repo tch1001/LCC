@@ -513,11 +513,11 @@ def run (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (Γ : Env) (ρ : Store) :
   | .FOR (some (.FC_EXP e)) c j b _ => do
       loop (test Δ φ Γ c) (fun σ => run Δ φ R n Γ σ b) (action Δ φ Γ j) n
         (← action Δ φ Γ (some e) ρ)
-  | .FOR (some (.FC_DECL d)) c j b _ => do
+  | .FOR (some (.FC_DECL d)) c j b _ =>
       -- The declared variables live as long as the loop.
       let is := List.range' Γ.next (width d)
-      let (Θ, σ) ← declare Δ φ Γ (ρ.clear is) d
-      leave is (fun l => holds (.label l) b) <$>
+      leave is (fun l => holds (.label l) b) <$> do
+        let (Θ, σ) ← declare Δ φ Γ (ρ.clear is) d
         loop (test Δ φ Θ c) (fun τ => run Δ φ R n Θ τ b) (action Δ φ Θ j) n σ
   | .SWITCH e b _ => do
       let (v, σ) ← evalExpr Δ φ Γ ρ e
@@ -556,12 +556,13 @@ def resume (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (t : Target) (Γ : Env) 
   | .WHILE c b _ | .DOWHILE c b _ => do
       again (← resume Δ φ R n t Γ ρ b)
         (loop (test Δ φ Γ (some c)) (fun σ => run Δ φ R n Γ σ b) some n)
-  | .FOR (some (.FC_DECL d)) c j b _ => do
-      let Θ ← skipDecl Γ d
-      leave (List.range' Γ.next (width d)) (fun l => holds (.label l) b) <$>
-        (do again (← resume Δ φ R n t Θ ρ b) (fun σ => do
-              loop (test Δ φ Θ c) (fun τ => run Δ φ R n Θ τ b) (action Δ φ Θ j) n
-                (← action Δ φ Θ j σ)))
+  | .FOR (some (.FC_DECL d)) c j b _ =>
+      leave (List.range' Γ.next (width d)) (fun l => holds (.label l) b) <$> do
+        guard (holds t b)
+        let Θ ← skipDecl Γ d
+        again (← resume Δ φ R n t Θ ρ b) (fun σ => do
+          loop (test Δ φ Θ c) (fun τ => run Δ φ R n Θ τ b) (action Δ φ Θ j) n
+            (← action Δ φ Θ j σ))
   | .FOR _ c j b _ => do
       again (← resume Δ φ R n t Γ ρ b) (fun σ => do
         loop (test Δ φ Γ c) (fun τ => run Δ φ R n Γ τ b) (action Δ φ Γ j) n
