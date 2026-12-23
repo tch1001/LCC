@@ -1,5 +1,5 @@
 /- Run with lake env lean tests/ARMExpanded.lean -/
-import LCC.ARM.ExpandCheck
+import LCC.ARM.ExpandedLtl
 
 namespace LCC.ARM.ExpandedTests
 
@@ -213,7 +213,126 @@ def leakInteger : Linear.Program := leak [.Xsingle]
   [.Lop (.Ointconst 3) [] .R0,.Lop (.Osingleconst (Float32'.of_bits 0x40a00000)) [] .F0] []
 #guard configs.map (runBoth · leakInteger) == [none,some 3,some 3,none]
 
+/-! ## The verified backend
+
+   It accepts the programs above, with a static bound on their stack, and
+   gives the code of the unchecked compiler. The leaks do not pass. -/
+
+def built (cfg : Config) (size : Int) (p : Linear.Program) : Bool :=
+  match ExpandedBackend.build cfg size p, lower cfg p with
+  | .ok xp, .ok xp' => decide (xp.prog_defs.length = xp'.prog_defs.length) &&
+      (Expanded.run cfg size 4096 xp).isSome && Expanded.run cfg size 4096 xp == Linear.run cfg p 2048
+  | _, _ => false
+
+def accepted (p : Config → Linear.Program) (size : Int := 1024) : Bool :=
+  configs.all fun cfg => built cfg size (p cfg)
+
+/-- A tail call that states its argument, unlike `tailProgram`. -/
+def tailCall : Linear.Program :=
+  ⟨[(.xH,.Gfun (.Internal ⟨signature_main,8,[.Lop (.Ointconst 47) [] .R0,
+      .Lop (.Ointconst 63) [] .R4,.Ltailcall (sigOf [(.Xint,0)]) (.inr (.xO .xH))]⟩)),
+    (.xO .xH,.Gfun (.Internal ⟨sigOf [(.Xint,0)],0,[.Lop (.Oaddimm 9) [.R0] .R0,.Lreturn]⟩))],
+    [.xH],.xH⟩
+
+def compiles (cfg : Config) (p : Linear.Program) : Bool := ExpandedBackend.compile cfg p matches .ok _
+
+#guard accepted (callProgram ints false)
+#guard accepted (callProgram ints true)
+#guard accepted (callProgram mixed false)
+#guard accepted (callProgram mixed true)
+#guard accepted (callProgram floats false)
+#guard accepted longResult
+#guard accepted fun _ => sum 17
+#guard accepted fun _ => memoryProgram
+#guard accepted fun _ => tableProgram
+#guard accepted fun _ => floatProgram
+#guard accepted fun _ => tailCall
+
+/-! Definitions of variadic functions are outside of the theorem. -/
+#guard configs.all fun cfg => !compiles cfg (callProgram mixed false (some 1) cfg)
+#guard configs.all fun cfg => !compiles cfg leakDouble && !compiles cfg leakInteger && !compiles cfg tailProgram
+
+/-! Floating point results. In the base EABI a float returns in R0. A
+    result of the wrong type, or none at all, is not accepted. -/
+
+def result (ty : Xtype) (code : Linear.Code) (back : Operation) : Linear.Program :=
+  let sg : Signature := ⟨[],ty,cc_default⟩
+  ⟨[(.xH,.Gfun (.Internal ⟨signature_main,0,[.Lcall sg (.inr (.xO .xH)),.Lop back [.F0] .R0,.Lreturn]⟩)),
+    (.xO .xH,.Gfun (.Internal ⟨sg,0,code ++ [.Lreturn]⟩))],[.xH],.xH⟩
+def seven : Linear.Code := [.Lop (.Ointconst 7) [] .R3]
+#guard accepted fun _ => result .Xsingle (seven ++ [.Lop .Osingleofint [.R3] .F0]) .Ointofsingle
+#guard accepted fun _ => result .Xfloat (seven ++ [.Lop .Ofloatofint [.R3] .F0]) .Ointoffloat
+/-! Under the hard-float convention F0 is not copied, so every value survives. -/
+#guard configs.map (compiles · (result .Xsingle (seven ++ [.Lop .Ofloatofint [.R3] .F0]) .Ointoffloat))
+  == [false,true,true,false]
+
+/-! A value of a known kind through a loop, a spill and a register that the
+    callee saves. -/
+def loop : Linear.Program :=
+  let sg : Signature := ⟨[.Xsingle],.Xsingle,cc_default⟩
+  ⟨[(.xH,.Gfun (.Internal ⟨signature_main,0,[.Lop (.Ointconst 5) [] .R4,.Lop .Osingleofint [.R4] .F8,
+      .Llabel .xH,.Lop .Omove [.F8] .F0,.Lcall sg (.inr (.xO .xH)),.Lsetstack .F0 .Local 0 .Tsingle,
+      .Lgetstack .Local 0 .Tsingle .F1,.Lop .Omove [.F1] .F8,.Lop (.Oaddimm I32.mone) [.R4] .R4,
+      .Lcond (.Ccompimm .Cgt 0) [.R4] .xH,.Lop .Ointofsingle [.F8] .R0,.Lreturn]⟩)),
+    (.xO .xH,.Gfun (.Internal ⟨sg,0,[.Lop .Oaddfs [.F0,.F0] .F0,.Lreturn]⟩))],[.xH],.xH⟩
+#guard accepted fun _ => loop
+#guard Linear.run v6 loop 200 == some 160
+
+/-! ### Stack bounds -/
+
+def boundOf (cfg : Config) (p : Linear.Program) : Option Int := do
+  let .ok mp := ExpandedBackend.toMach cfg p | none
+  StackNeed.bound mp
+
+#guard configs.all fun cfg => boundOf cfg (sum 4) == some 16
+#guard configs.all fun cfg => match boundOf cfg (callProgram mixed true none cfg) with
+  | some n => built cfg n (callProgram mixed true none cfg) && !built cfg (n-8) (callProgram mixed true none cfg) &&
+      !built cfg (n+4) (callProgram mixed true none cfg)
+  | none => false
+
+/-- Recursion: compiled, but without a static bound. -/
+def countdown : Linear.Program :=
+  let sg := sigOf [(.Xint,0)]
+  ⟨[(.xH,.Gfun (.Internal ⟨signature_main,0,[.Lop (.Ointconst 5) [] .R0,.Lcall sg (.inr (.xO .xH)),.Lreturn]⟩)),
+    (.xO .xH,.Gfun (.Internal ⟨sg,0,[.Lcond (.Ccompimm .Ceq 0) [.R0] .xH,.Lop (.Oaddimm I32.mone) [.R0] .R0,
+      .Lcall sg (.inr (.xO .xH)),.Llabel .xH,.Lreturn]⟩))],[.xH],.xH⟩
+#guard configs.all fun cfg => compiles cfg countdown && (boundOf cfg countdown).isNone && !built cfg 1024 countdown
+/-- A call through a register may reach every function of its signature. -/
+def selfPointer : Linear.Program :=
+  mainOnly [.Lop (.Oaddrsymbol .xH 0) [] .R12,.Lcall signature_main (.inl .R12),.Lreturn]
+#guard configs.all fun cfg => compiles cfg selfPointer && (boundOf cfg selfPointer).isNone
+
+/-! `main` has to exist and to return an integer. -/
+#guard configs.all fun cfg => !ExpandedBackend.complete cfg ⟨[],[],.xH⟩
+#guard configs.map (ExpandedBackend.complete ·
+  ⟨[(.xH,.Gfun (.Internal ⟨⟨[],.Xfloat,cc_default⟩,0,[.Lreturn]⟩))],[.xH],.xH⟩) == [false,true,true,false]
+
+/-! ### From LTL, and separate units -/
+
+#guard configs.all fun cfg => match ExpandedLtl.build cfg 1024 ltl with
+  | .ok xp => Expanded.run cfg 1024 200 xp == some 42
+  | .error _ => false
+#guard configs.all fun cfg => ExpandedLtl.build cfg 8 ltl matches .error _
+
+def units (cfg : Config) : NList Linear.Program :=
+  let p := callProgram mixed false none cfg
+  let name := Pos.xO .xH
+  let stub : Linear.Fundef := .External (.EF_external "helper" (sigOf mixed))
+  .ncons ⟨p.prog_defs.take 1 ++ [(name,.Gfun stub)],[.xH,name],.xH⟩ (.nbase ⟨p.prog_defs.drop 1,[name],.xH⟩)
+#guard configs.all fun cfg =>
+  match compile_units (ExpandedBackend.compile cfg) (units cfg) with
+  | .ok ts => (do Expanded.run cfg 1024 400 (← link_list ts)) == some (expected mixed) &&
+      ((link_list (units cfg)).map (ExpandedBackend.complete cfg)) == some true
+  | .error _ => false
+
 /-! ## Theorems -/
+
+/-- No premise about the program or its runs beside the accepted compilation. -/
+example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p : LTL.Program) (xp : Asm.Program)
+    (h : ExpandedLtl.build cfg size p = .ok xp) :
+    ForwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size xp) ∧
+    BackwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size xp) :=
+  ⟨ExpandedLtl.build_forward E h,ExpandedLtl.build_backward E h⟩
 
 example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p : Asm.Program) :=
   Expanded.semantics_determinate (cfg := cfg) (size := size) E p
@@ -221,5 +340,21 @@ example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p
 #print axioms Expanded.semantics_determinate
 #print axioms Expanded.run_correct
 #print axioms ExpandCheck.check_correct
+#print axioms Kinds.program_correct
+#print axioms OneStack.program_correct
+#print axioms StackNeed.fits
+#print axioms Flat.expansion_correct
+#print axioms ExpandedBackend.compile_forward
+#print axioms ExpandedBackend.compile_backward
+#print axioms ExpandedBackend.behavior_improves
+#print axioms ExpandedBackend.same_behaviors
+#print axioms ExpandedBackend.build_same_behaviors
+#print axioms ExpandedBackend.separate_correct
+#print axioms ExpandedLtl.compile_backward
+#print axioms ExpandedLtl.build_forward
+#print axioms ExpandedLtl.build_backward
+#print axioms ExpandedLtl.build_same_behaviors
+#print axioms ExpandedLtl.separate_correct
+#print axioms ExpandedLtl.compile_eq
 
 end LCC.ARM.ExpandedTests
