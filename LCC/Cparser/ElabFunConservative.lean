@@ -17,7 +17,7 @@ def noCall : Call := fun _ _ => none
 theorem invoke_nil (n : Nat) : invoke n [] = noCall := by
   cases n <;> rfl
 
-private theorem eval_ext (ρ : SourceStore) :
+private theorem main_ext (ρ : SourceStore) :
     (∀ e, Ext (evalExpr noCall ρ e) (ElabProof.evalExpr (sourceEnv ρ) e)) ∧
     ∀ es, Ext (evalArgs noCall ρ es) (evalArgs noCall ρ es) := by
   refine evalExpr.mutual_induct ρ
@@ -48,15 +48,20 @@ private theorem eval_ext (ρ : SourceStore) :
 
 private theorem compute_ext (ρ : SourceStore) (e : expression) :
     Ext (evalComputation noCall ρ e) (ElabProof.evalComputation ρ e) := by
-  unfold evalComputation evalCore ElabProof.evalComputation ElabProof.evalCore
+  unfold evalComputation ElabProof.evalComputation
+  generalize lowerComputation e = a
+  unfold evalCore
   split
-  · refine ((eval_ext ρ).1 _).bind fun v => ?_
+  · rw [ElabProof.evalCore]
+    refine ((main_ext ρ).1 _).bind fun v => ?_
     intro σ h
-    dsimp only at h
     split at h
     · exact h
     · contradiction
-  · exact ((eval_ext ρ).1 _).bind fun _ => .refl _
+  · unfold ElabProof.evalCore
+    split
+    · exfalso; solve_by_elim
+    · exact ((main_ext ρ).1 _).bind fun _ => .refl _
 
 private theorem name_ext (ρ : SourceStore) (d : init_name) :
     Ext (evalName noCall ρ d) (ElabProof.evalName ρ d) := by
@@ -65,21 +70,23 @@ private theorem name_ext (ρ : SourceStore) (d : init_name) :
   · exact .refl _
   · intro σ h
     obtain ⟨v, he, h⟩ := Option.bind_eq_some_iff.mp h
-    simp only [ElabProof.evalName, (eval_ext _).1 _ v he]
+    rw [ElabProof.evalName]
+    simp only [(main_ext _).1 _ v he]
     exact h
   · exact .fail _
 
 private theorem decl_ext (ρ : SourceStore) (d : definition) :
     Ext (evalDecl noCall ρ d) (ElabProof.evalDecl ρ d) := by
-  unfold evalDecl ElabProof.evalDecl
+  unfold evalDecl
   split
   · rename_i ns _
+    rw [ElabProof.evalDecl]
     induction ns generalizing ρ with
     | nil => exact .refl _
     | cons n ns ih =>
         rw [List.foldlM_cons, List.foldlM_cons]
         exact (name_ext ρ n).bind fun _ => ih _
-  · exact .refl _
+  · exact .fail _
 
 private theorem arm_ext (ρ : SourceStore) (ops : List ArmOp) :
     Ext (runArm noCall ρ ops) (ElabProof.runArm ρ ops) := by
@@ -89,11 +96,11 @@ private theorem arm_ext (ρ : SourceStore) (ops : List ArmOp) :
       cases op <;> simp only [runArm, ElabProof.runArm]
       case label | fallback => exact ih ρ
       case effect e => exact (compute_ext ρ e).bind fun _ => ih _
-      case ret e => exact ((eval_ext ρ).1 e).map _
+      case ret e => exact ((main_ext ρ).1 e).map _
       case stop => exact .refl _
 
 private theorem test_ext' (ρ : SourceStore) (e : expression) :
-    Ext (test noCall ρ e) (Loops.test ρ e) := ((eval_ext ρ).1 e).map _
+    Ext (test noCall ρ e) (Loops.test ρ e) := ((main_ext ρ).1 e).map _
 
 private theorem forTest_ext' (ρ : SourceStore) (e : Option expression) :
     Ext (forTest noCall ρ e) (Loops.forTest ρ e) := by
@@ -155,22 +162,29 @@ theorem run_main_ext (n : Nat) (ρ : SourceStore) (s : statement) :
         · exact .close ρ (block_ext ih ρ (expandDecls (forBlock d c j b l)))
       case CASE | DEFAULT | LABEL | GOTO | ASM => exact .fail _
       case BREAK | CONTINUE => exact .refl _
-      case NOP => rw [run, Loops.run, ElabProof.evalStmt]; exact .refl _
+      case NOP l =>
+        change Ext (evalSimple noCall ρ (.NOP l)) ((ElabProof.evalStmt ρ (.NOP l)).map liftOutcome)
+        rw [evalSimple, ElabProof.evalStmt]
+        exact .refl _
       case COMPUTATION e l =>
-        rw [run, Loops.run, ElabProof.evalStmt]
+        change Ext (evalSimple noCall ρ (.COMPUTATION e l)) ((ElabProof.evalStmt ρ (.COMPUTATION e l)).map liftOutcome)
+        rw [evalSimple, ElabProof.evalStmt]
         exact lift_ext (compute_ext ρ e) _ _ _ fun _ => rfl
       case DEFINITION d =>
-        rw [run, Loops.run, ElabProof.evalStmt]
+        change Ext (evalSimple noCall ρ (.DEFINITION d)) ((ElabProof.evalStmt ρ (.DEFINITION d)).map liftOutcome)
+        rw [evalSimple, ElabProof.evalStmt]
         exact lift_ext (decl_ext ρ d) _ _ _ fun _ => rfl
       case SWITCH e b l =>
-        rw [run, Loops.run, ElabProof.evalStmt]
-        exact (((eval_ext ρ).1 e).bind fun _ => (Ext.refl _).bind fun _ => arm_ext ρ _).map _
+        change Ext (evalSimple noCall ρ (.SWITCH e b l)) ((ElabProof.evalStmt ρ (.SWITCH e b l)).map liftOutcome)
+        rw [evalSimple, ElabProof.evalStmt]
+        exact (((main_ext ρ).1 e).bind fun _ => (Ext.refl _).bind fun _ => arm_ext ρ _).map _
       case RETURN e l =>
         cases e with
         | none => exact .fail _
         | some e =>
-            rw [run, Loops.run, ElabProof.evalStmt]
-            exact lift_ext ((eval_ext ρ).1 e) _ _ _ fun _ => rfl
+            change Ext (evalSimple noCall ρ (.RETURN (some e) l)) ((ElabProof.evalStmt ρ (.RETURN (some e) l)).map liftOutcome)
+            rw [evalSimple, ElabProof.evalStmt]
+            exact lift_ext ((main_ext ρ).1 e) _ _ _ fun _ => rfl
 
 theorem sourceUnit_main {src ss} (h : sourceBody src = some ss) :
     sourceUnit src = some ([], ss) := by
@@ -194,7 +208,7 @@ theorem evalProgram_main {src ss n v} (h : sourceBody src = some ss)
   rw [old]
   cases x <;> exact run
 
-theorem Terminates.main {src ss v} (h : sourceBody src = some ss) (run : Terminates src v) :
+theorem Terminates.withoutCalls {src ss v} (h : sourceBody src = some ss) (run : Terminates src v) :
     Loops.Terminates src v := by
   obtain ⟨n, r⟩ := terminates_iff.mp run
   exact Loops.evalProgram_terminates (evalProgram_main h r)

@@ -492,3 +492,5 @@ import LCC.Driver.Integration.CheckedSource
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
+import LCC.Cparser.ElabFunComplete
+import LCC.Cparser.ElabFunConservative
