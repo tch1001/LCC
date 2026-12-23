@@ -14,6 +14,9 @@ abbrev FP32.binop_nan := Target.fp32.binop_nan Archi.arch
 abbrev FP64.of_int := Float.of_int
 abbrev FP32.of_int := Float32'.of_int
 
+-- The proofs name the definitions of both formats.
+set_option linter.unusedSimpArgs false
+
 /-! These four floating-point algebra facts are source declarations from
 `Floats.v` needed only by constant-propagation correctness.  They remain in
 this consumer module until the shared Flocq layer exposes proofs with small

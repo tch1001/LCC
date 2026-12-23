@@ -30,5 +30,4 @@ import LCC.AArch64.RTLgenaux
 import LCC.AArch64.CminorBackend
 import LCC.AArch64.Compiler
 import LCC.AArch64.Selectionaux
-import LCC.AArch64.ValueAnalysis
-import LCC.AArch64.FloatAlgebra
+import LCC.AArch64.Constpropproof

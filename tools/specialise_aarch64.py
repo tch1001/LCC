@@ -336,6 +336,9 @@ abbrev FP64.binop_nan := Target.fp64.binop_nan Archi.arch
 abbrev FP32.binop_nan := Target.fp32.binop_nan Archi.arch
 abbrev FP64.of_int := Float.of_int
 abbrev FP32.of_int := Float32'.of_int
+
+-- The proofs name the definitions of both formats.
+set_option linter.unusedSimpArgs false
 """,
         "cut": [("import LCC.X86.ConstpropOp\n", "\nnamespace LCC\n"),
                 ("namespace ConstpropOpproof\n", "end LCC\n")],
@@ -349,6 +352,8 @@ abbrev FP32.of_int := Float32'.of_int
         "edits": [("namespace Float\n", "namespace FP64\n"), ("end Float\n", "end FP64\n"),
                   ("namespace Float32'\n", "namespace FP32\n"), ("end Float32'\n", "end FP32\n")],
     },
+    "Constprop": {},
+    "Constpropproof": {},
     # C. The syntax is shared; the parser and the elaborator produce it.
     "Cop": FRONT | {
         "prelude": """
