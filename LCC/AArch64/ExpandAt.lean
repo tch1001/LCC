@@ -64,7 +64,7 @@ theorem At.expose {abi ge tf b rs p k} (h : At abi ge tf b rs (p ++ k)) :
       ∀ t, t .PC = .Vptr b (POfs.repr (list_length_z (flatten pre ++ flatten mid))) → At abi ge tf b t k := by
   obtain ⟨xf, pre, suf, fn, ex, gr, map, pc⟩ := h
   obtain ⟨mid, suf, rfl, hm, hs⟩ := divide map
-  obtain ⟨gs, gr', code, _, bound⟩ := expand_function_inv ex
+  obtain ⟨gs, gr', code, _, bound, _⟩ := expand_function_inv ex
   cases gr.symm.trans gr'
   have code' : xf.fn_code = flatten pre ++ (flatten mid ++ flatten suf) := by
     rw [code, flatten_append, flatten_append]
@@ -141,6 +141,22 @@ theorem At.step [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : G
   rw [gm] at here
   exact step_at abi here al run
 
+/-- The same for an instruction that depends on the function around it. -/
+theorem At.step_in [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : Genv} {tf : Function}
+    {b : Block} {i : Instruction} {k : Code} {rs rs' : Regset} {m m' : Mem}
+    (loc : At abi ge tf b rs (i :: k)) (s : single i = true) (al : Expanded.usesSP i = false)
+    (run : ∀ xf, LCC.Genv.find_funct_ptr ge b = some (.Internal xf) →
+      Expanded.exec rel ge xf i rs m = .Next rs' m') :
+    Expanded.Step abi rel ge (.State rs m) E0 (.State rs' m') := by
+  obtain ⟨xf, pre, mid, suf, fn, gr, code, _, hm, hs, pc, here, next⟩ := At.expose (p := [i]) loc
+  have gm : flatten mid = [i] := by
+    have shape := (groups_shape gr).1.split.2.split.1
+    rw [shape.single (fun j hj => by rw [hm] at hj; cases List.mem_singleton.mp hj; exact s), hm]
+  rw [gm] at here
+  obtain ⟨b', ofs, f, pc', fn', find⟩ := here.fetch
+  cases (Val.Vptr.inj (pc.symm.trans pc')).1
+  exact .internal b ofs f i rs m rs' m' pc' fn' find (by simp [al]) (run f fn')
+
 theorem At.next {abi : Archi.AbiKind} {ge : Genv} {tf : Function}
     {b : Block} {i : Instruction} {k : Code} {rs rs' : Regset}
     (loc : At abi ge tf b rs (i :: k)) (s : single i = true)
@@ -176,7 +192,7 @@ theorem At.goto {abi : Archi.AbiKind} {ge : Genv} {tf : Function} {b : Block} {c
         .Next (Asm.set temp .PC (.Vptr b ofs)) m) ∧
       ∀ t, t .PC = .Vptr b ofs → At abi ge tf b t ac := by
   obtain ⟨xf, gp, gq, fn, ex, gr, _, _⟩ := loc
-  obtain ⟨gs, gr', xcode, _, bound⟩ := expand_function_inv ex
+  obtain ⟨gs, gr', xcode, _, bound, _⟩ := expand_function_inv ex
   cases gr.symm.trans gr'
   obtain ⟨shape, map⟩ := groups_shape gr
   obtain ⟨a, d, eq, first, pos⟩ := label_pos_split label

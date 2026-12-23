@@ -71,21 +71,21 @@ theorem linked {syms : Symbols} {abi : Archi.AbiKind} {p : Mach.program} {tp xp 
 
 /-! ## Return addresses -/
 
-/-- The return address of a call that is followed by `c`: the position of
+/-- The return address of a call that is followed by `c`: the byte offset of
     the replacement of the code generated for `c`. -/
 def return_address (syms : Symbols) (abi : Archi.AbiKind) (f : Mach.Function) (c : Mach.code)
     (ofs : Ptrofs) : Prop :=
   ∀ tf xf tc, transf_function syms f = .ok tf → expand_function abi tf = .ok xf →
     transl_code syms f c false = .ok tc →
     ∃ pre suf, groups abi tf = .ok (pre ++ suf) ∧ suf.map Prod.fst = tc ∧
-      POfs.unsigned ofs = list_length_z (flatten pre)
+      POfs.unsigned ofs = bytes (flatten pre)
 
 theorem return_address_unique' {syms : Symbols} {abi : Archi.AbiKind} {f : Mach.Function}
     {c : Mach.code} {tf xf : Asm.Function} {tc : Code} {pre suf : List Group} {ra : Ptrofs}
     (h : return_address syms abi f c ra) (hf : transf_function syms f = .ok tf)
     (hx : expand_function abi tf = .ok xf) (hc : transl_code syms f c false = .ok tc)
     (gr : groups abi tf = .ok (pre ++ suf)) (map : suf.map Prod.fst = tc) :
-    ra = POfs.repr (list_length_z (flatten pre)) := by
+    ra = POfs.repr (bytes (flatten pre)) := by
   obtain ⟨p, s, gr', map', e⟩ := h tf xf tc hf hx hc
   have eq : p ++ s = pre ++ suf := Res.ok.inj (gr'.symm.trans gr)
   have len : s.length = suf.length := by
@@ -117,26 +117,58 @@ theorem return_address_exists' (syms : Symbols) (abi : Archi.AbiKind) {f : Mach.
     have map := (groups_shape gr).2
     rw [shape, ← eq] at map
     obtain ⟨pre, suf, rfl, _, map⟩ := divide (a := _ :: _ :: body) map
-    refine ⟨POfs.repr (list_length_z (flatten pre)), ?_⟩
+    refine ⟨POfs.repr (bytes (flatten pre)), ?_⟩
     intro tf' xf' tc' h₁ h₂ h₃
     cases htf.symm.trans h₁
     cases hk.symm.trans h₃
-    refine ⟨pre, suf, gr, map, I64.unsigned_repr _ (by simp [list_length_z]) ?_⟩
-    rw [code, flatten_append] at bound
-    simp only [list_length_z, List.length_append] at bound ⊢
+    refine ⟨pre, suf, gr, map, I64.unsigned_repr _ (Int.natCast_nonneg _) ?_⟩
+    have bound := bound.2
+    rw [code, flatten_append, Expanded.bytes_append] at bound
     change _ ≤ POfs.max_unsigned
     omega
 
-/-- At a call the saved program counter is the return address of the source. -/
+/-- At a call the address of the next instruction is the return address of
+    the source, and a jump to it leads to the code after the call. -/
 theorem At.returns {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.Function}
     {tf : Asm.Function} {b : Block} {rs : Regset} {i : Instruction} {k : Code} {c : Mach.code}
-    {ra : Ptrofs} (loc : At abi ge tf b rs (i :: k)) (s : single i = true)
+    {ra : Ptrofs} (loc : At abi ge tf b rs (i :: k)) (s : single i = true) (real : Expanded.isCall i = true)
     (hf : transf_function syms f = .ok tf) (hc : transl_code syms f c false = .ok k)
     (h : return_address syms abi f c ra) :
-    Val.offset_ptr (rs .PC) POfs.one = .Vptr b ra ∧ ∀ t, t .PC = .Vptr b ra → At abi ge tf b t k := by
-  obtain ⟨xf, pre, suf, fn, ex, gr, map, pc⟩ := loc.next (rs' := nextinstr rs) s rfl
-  have eq := return_address_unique' h hf ex hc gr map
-  exact ⟨by rw [eq]; exact pc, fun t ht => ⟨xf, pre, suf, fn, ex, gr, map, by rw [ht, eq]⟩⟩
+    (∀ xf, LCC.Genv.find_funct_ptr ge b = some (.Internal xf) →
+      Expanded.returnAddress xf (rs .PC) = .Vptr b ra) ∧
+    ∀ t, t .PC = Expanded.enter ge (.Vptr b ra) → At abi ge tf b t k := by
+  obtain ⟨xf, pre, mid, suf, fn, gr, code, bound, hm, hs, pc, _, next⟩ := At.expose (p := [i]) loc
+  have gm : flatten mid = [i] := by
+    have shape := (groups_shape gr).1.split.2.split.1
+    rw [shape.single (fun j hj => by rw [hm] at hj; cases List.mem_singleton.mp hj; exact s), hm]
+  obtain ⟨xf', _, _, fn', ex, _, _, _⟩ := loc
+  cases fn.symm.trans fn'
+  have eq := return_address_unique' h hf ex hc (pre := pre ++ mid) (by rw [gr, List.append_assoc]) hs
+  rw [flatten_append, gm] at eq
+  obtain ⟨gs, _, _, _, _, small⟩ := expand_function_inv ex
+  rw [gm] at code next
+  constructor
+  · intro xf' fn'
+    cases fn.symm.trans fn'
+    have bound' : list_length_z (flatten pre) ≤ POfs.max_unsigned := by
+      rw [code] at bound
+      simp only [list_length_z, List.length_append] at bound ⊢
+      omega
+    rw [pc, eq, Expanded.returnAddress, position_unsigned bound', code]
+    congr 4
+    simp only [list_length_z, Int.toNat_natCast]
+    rw [← List.append_assoc]
+    exact List.take_left' (by simp)
+  · intro t ht
+    refine next t ?_
+    rw [code, ← List.append_assoc, Expanded.bytes_append] at small
+    rw [ht, eq, Expanded.enter, fn]
+    simp only
+    rw [show POfs.unsigned (POfs.repr (bytes (flatten pre ++ [i]))) = bytes (flatten pre ++ [i]) from
+        I64.unsigned_repr _ (Int.natCast_nonneg _) (by change _ ≤ POfs.max_unsigned; omega),
+      Int.toNat_natCast, code, List.singleton_append, Expanded.position_append _ _ _ (Expanded.isCall_size real)]
+    simp only [Expanded.entryPoint_append _ _ _ real, if_true]
+    simp [list_length_z]
 
 /-! ## The stack -/
 
@@ -172,7 +204,8 @@ inductive Stack : List Mach.Stackframe → Int → Prop where
       (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function syms f = .ok tf) (frame : Frame stk abi j m tm f b δ q)
       (tr : transl_code syms f c false = .ok ac)
-      (resume : ∀ t : Regset, t .PC = .Vptr fb ra → At abi (LCC.Genv.globalenv xp) tf fb t ac) :
+      (resume : ∀ t : Regset, t .PC = Expanded.enter (LCC.Genv.globalenv xp) (.Vptr fb ra) →
+        At abi (LCC.Genv.globalenv xp) tf fb t ac) :
       Stack (.Stackframe fb (.Vptr b POfs.zero) (.Vptr fb ra) c :: s) δ
 end
 

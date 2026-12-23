@@ -246,15 +246,8 @@ def regextend (r : Ireg) : ExtendOp → String
 The `fmov` immediates have a 4-bit fraction and an exponent in -3 .. 4, so
 their decimal expansion has at most seven digits after the point. -/
 
-def is_immediate_float64 (bits : Int64) : Bool :=
-  let exp : Int := ((bits.toNat / 2 ^ 52) % 2048 : Nat) - 1023
-  let mant := bits.toNat % 2 ^ 52
-  decide (-3 ≤ exp) && decide (exp ≤ 4) && mant % 2 ^ 48 == 0
-
-def is_immediate_float32 (bits : Int32) : Bool :=
-  let exp : Int := ((bits.toNat / 2 ^ 23) % 256 : Nat) - 127
-  let mant := bits.toNat % 2 ^ 23
-  decide (-3 ≤ exp) && decide (exp ≤ 4) && mant % 2 ^ 19 == 0
+def is_immediate_float64 (bits : Int64) : Bool := Expand.fmovImmediate64 bits
+def is_immediate_float32 (bits : Int32) : Bool := Expand.fmovImmediate32 bits
 
 /-- `%.7f` for `(16 + frac) * 2 ^ (exp - 4)`, exact for the immediates. -/
 def fixed7 (neg : Bool) (frac : Nat) (exp : Int) : String :=
