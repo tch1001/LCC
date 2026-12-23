@@ -61,7 +61,10 @@ def value(rng):
 
 def floating(rng):
     import struct
-    k = rng.randrange(9)
+    k = rng.randrange(10)
+    if k == 9:  # near the limits of the integer types
+        x = rng.choice([1, -1]) * 2.0 ** rng.choice([0, 31, 32, 63, 64]) + rng.choice([0, 0.5, -0.5, -1, 1])
+        return struct.unpack("<Q", struct.pack("<d", x) if rng.randrange(2) else struct.pack("<f", x) * 2)[0]
     if k < 3:
         return struct.unpack("<Q", struct.pack("<d", rng.choice([0.0, -0.0, 1.0, -1.5, 3.25, 1e300, 1e-310, 2.0 ** 53,
                                                                 float("inf"), -float("inf"), rng.uniform(-9, 9)])))[0]
