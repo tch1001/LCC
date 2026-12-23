@@ -254,7 +254,7 @@ verified compiler accepts them with a stack of exactly the computed size and
 refuses less, and that it refuses the leaks, variadic definitions and results
 of a wrong type.
 For builtins it also runs the printed code: 64-bit operations for all
-overlaps of operands and results, block copies of 26 sizes, alignments and
+overlaps of operands and results, block copies of 16 sizes and alignments in several
 register choices against byte-wise copies, and volatile accesses at five
 kinds of addresses. The exception is negation in Thumb-2, whose text the
 model cannot run.
