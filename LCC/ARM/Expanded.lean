@@ -39,19 +39,23 @@ def core : Val → Val
   | .Vsingle s => .Vint s.to_bits
   | v => v
 
+/-- A single register holds no part of a wider value. -/
+def word : Val → Val
+  | .Vfloat _ | .Vlong _ => .Vundef
+  | v => v
+
 def vfp : Val → Val
   | .Vint n => .Vsingle (Float32'.of_bits n)
-  | v => v
+  | v => word v
 
 def lower : Val → Val
   | .Vfloat d => .Vsingle (Float32'.of_bits (I64.loword d.to_bits))
-  | .Vlong _ => .Vundef
-  | v => v
+  | v => word v
 
 def upper (v high : Val) : Val :=
   match v with
   | .Vfloat d => .Vsingle (Float32'.of_bits (I64.hiword d.to_bits))
-  | _ => high
+  | _ => word high
 
 /-- The double made of two core words. -/
 def pair (lo hi : Val) : Val :=
