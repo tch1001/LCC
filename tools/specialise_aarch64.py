@@ -14,8 +14,11 @@ set_option linter.unusedSectionVars false
 IMPORTS = {
     f"LCC.Backend.{m}": f"import LCC.AArch64.{m}"
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
-        Linearize Tunneling RTL RTLtyping Liveness Allocation""".split()
+        Linearize Tunneling RTL RTLtyping Liveness Allocation XTL Splitting IRC
+        Regalloc""".split()
 }
+IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
+IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
 IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.ExternalCalls"
 # Here LTL depends on Linear rather than the reverse, and re-exports the
 # operator and external-call lemmas.
@@ -87,5 +90,27 @@ MODULES = {
             ("cases hb : Archi.big_endian <;> simpa [hb] using hstore₂", "exact hstore₂"),
             ("eval_offset_addressing (", "eval_offset_addressing_32 (", 3),
         ],
+    },
+    # The untrusted allocator behind the validator. Its debugging trace and
+    # the tests with x86-64 registers are left out; tests/AArch64Rtl.lean has
+    # tests for the target.
+    "XTL": {"edits": [("LCC.is_stack_reg r", "AArch64.is_stack_reg r")]},
+    "Splitting": {},
+    "IRC": {
+        "cut": [("/-- Runtime representation of a `Machregs.mreg`",
+                 "/-- Runtime representation of an `AST.typ`"),
+                ("/-! ## Deterministic parity guards -/", "end IRC\n")],
+        "edits": [("/-- Runtime representation of an `AST.typ`. -/",
+                   "/-- Constant constructors, numbered in the order of `aarch64/Machregs.v`. -/\n"
+                   "def ovOfMreg (r : mreg) : OCamlValue := .imm (all_mregs.idxOf r)\n\n"
+                   "/-- Runtime representation of an `AST.typ`. -/")],
+    },
+    "Regalloc": {
+        "cut": [("-- An integer-register cycle is broken", "/-- `Regalloc.transl_instr`. -/"),
+                ("/-! ## Optional allocation trace", "/-- The instance the verified validator"),
+                ("/-! ## Tests", "end Regalloc\n")],
+        "edits": [("import LCC.Backend.PrintXTL\nimport LCC.Backend.PrintLTL\n", ""),
+                  ("namespace Regalloc\n",
+                   "namespace Regalloc\n\nderiving instance Inhabited for Loc\n")],
     },
 }

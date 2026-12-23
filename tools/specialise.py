@@ -89,6 +89,10 @@ def specialise(target, name):
         if text.count(spec["from"]) != 1:
             raise Failure(f"{source}: no unique marker {spec['from']!r}")
         text = "\nnamespace LCC\n\n" + text[text.index(spec["from"]):]
+    for start, stop in spec.get("cut", ()):
+        if text.count(start) != 1 or text.count(stop) != 1:
+            raise Failure(f"{source}: no unique markers {start!r} .. {stop!r}")
+        text = text[:text.index(start)] + text[text.index(stop):]
     for first, last in spec.get("drop_ranges", ()):
         parts = items(text)
         names = [declared_name(item) for item in parts]
