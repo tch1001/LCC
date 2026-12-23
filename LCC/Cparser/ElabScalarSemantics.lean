@@ -549,7 +549,7 @@ def resume (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (t : Target) (Γ : Env) 
   | .LABEL l s _ => if t.hitsLabel l then run Δ φ R n Γ ρ s else resume Δ φ R n t Γ ρ s
   | .CASE e s _ => if t.hitsCase e then run Δ φ R n Γ ρ s else resume Δ φ R n t Γ ρ s
   | .DEFAULT s _ => if t.hitsDefault then run Δ φ R n Γ ρ s else resume Δ φ R n t Γ ρ s
-  | .If _ a none _ => resume Δ φ R n t Γ ρ a
+  | .If _ a none _ => if holds t a then resume Δ φ R n t Γ ρ a else none
   | .If _ a (some b) _ =>
       if holds t a then resume Δ φ R n t Γ ρ a
       else resume Δ φ R n t (Γ.past (size a)) ρ b
