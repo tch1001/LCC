@@ -355,6 +355,13 @@ import LCC.Cparser.CallSource
 import LCC.Cparser.CallTarget
 import LCC.Cparser.CallTransform
 import LCC.Cparser.CallDriverProof
+import LCC.Cparser.ScalarSemantics
+import LCC.Cparser.ScalarShape
+import LCC.Cparser.ScalarMono
+import LCC.Cparser.ScalarFlat
+import LCC.Cparser.ScalarSame
+import LCC.Cparser.ScalarTransform
+import LCC.Cparser.ScalarDriverProof
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
