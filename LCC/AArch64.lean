@@ -27,5 +27,5 @@ import LCC.AArch64.OptBackend
 import LCC.AArch64.Inliningaux
 import LCC.AArch64.SelBackend
 import LCC.AArch64.RTLgenaux
-import LCC.AArch64.SelectOpproof
-import LCC.AArch64.SelectLongproof
+import LCC.AArch64.CminorBackend
+import LCC.AArch64.Selectionaux
