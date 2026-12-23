@@ -104,7 +104,7 @@ theorem After.moved {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → O
     ∃ a' X' u, w ≤ u ∧ c' w.right = some (a', u.right, X') ∧ Agree (grow (Reads X) X) m₁ u.left ∧
       LogRel u X X' ∧ r u a a' := by
   obtain ⟨m₂, h₂, ha⟩ := (hc m a m₁ X h).2.2.2.2 _ _ hw (fun _ _ h => h)
-    (by rintro _ _ ⟨_, h, _⟩; cases h)
+    (fun _ _ h => absurd h Writes.nil)
   obtain ⟨⟨a', m', X'⟩, h', u, hu, h₃, h₄, hX, hr⟩ := hs _ h₂
   dsimp only at h₃ h₄
   subst h₃ h₄
