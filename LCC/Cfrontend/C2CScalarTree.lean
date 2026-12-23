@@ -191,4 +191,68 @@ theorem convertTyp_int (env : Env.t) (k : C.ikind) :
   rw [he]
   cases k <;> rfl
 
+theorem paramTypes_convert (env : Env.t) (ps : List (C.ident × C.typ))
+    (h : ∀ p ∈ ps, ∃ k, p.2 = .TInt k []) (n : Nat) (hn : paramNodes ps ≤ n) :
+    paramWorker n env ps = Pure.pure (ps.map fun p => cty p.2) := by
+  induction ps generalizing n with
+  | nil =>
+    cases n with
+    | zero => contradiction
+    | succ n => rfl
+  | cons p ps ih =>
+    obtain ⟨id, t⟩ := p
+    obtain ⟨k, rfl⟩ : ∃ k, t = .TInt k [] := h _ (.head _)
+    have he : paramNodes ((id, .TInt k []) :: ps) = typeNodes (.TInt k []) + paramNodes ps + 1 := rfl
+    have h1 : typeNodes (.TInt k []) = 1 := rfl
+    obtain _ | _ | n := n
+    · omega
+    · omega
+    change (do return (← typeWorker (n+1) env (.TInt k []) none) :: (← paramWorker (n+1) env ps)
+      : C2C.C2CM _) = _
+    rw [ih (fun p hp => h p (.tail _ hp)) (n+1) (by omega)]
+    cases k <;> rfl
+
+theorem funTy_check (env : Env.t) (r : C.ikind) (ps : List (C.ident × C.typ))
+    (h : ∀ p ∈ ps, ∃ k, p.2 = .TInt k []) :
+    C2C.checkFunctionType env (.TInt r []) (some ps) = Pure.pure () := by
+  have hr : C2C.checkResultType env (.TInt r []) = Pure.pure () := by
+    simp [C2C.checkResultType, simple_noncomposite env (t := .TInt r []) rfl]
+    rfl
+  have ha : ∀ k, C2C.checkArgumentType env (.TInt k []) = Pure.pure () := by
+    intro k
+    simp [C2C.checkArgumentType, simple_noncomposite env (t := .TInt k []) rfl]
+    rfl
+  unfold C2C.checkFunctionType
+  rw [hr]
+  change ps.forM (fun p => C2C.checkArgumentType env p.2) = _
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    change (C2C.checkArgumentType env p.2 >>= fun _ =>
+      ps.forM (fun q => C2C.checkArgumentType env q.2)) = _
+    obtain ⟨k, hk⟩ := h p (.head _)
+    rw [hk, ha, ih fun q hq => h q (.tail _ hq)]
+    rfl
+
+theorem funTy_convert (env : Env.t) (r : C.ikind) (ps : List (C.ident × C.typ))
+    (h : ∀ p ∈ ps, ∃ k, p.2 = .TInt k []) :
+    C2C.convertTyp env (.TFun (.TInt r []) (some ps) false []) =
+      Pure.pure (funTy (.TInt r []) ps) := by
+  obtain ⟨n, hn, he⟩ := convertTyp_eq env (.TFun (.TInt r []) (some ps) false [])
+  have he' : typeNodes (.TFun (.TInt r []) (some ps) false []) =
+    typeNodes (.TInt r []) + paramNodes ps + 1 := rfl
+  have h1 : typeNodes (.TInt r []) = 1 := rfl
+  obtain _ | _ | n := n
+  · omega
+  · omega
+  rw [he]
+  change (do
+    C2C.checkFunctionType env (.TInt r []) (some ps)
+    let ys ← paramWorker (n+1) env ps
+    let y ← typeWorker (n+1) env (.TInt r []) none
+    Pure.pure (Ctypes.type.Tfunction ys y (C2C.convertCallconv (.TInt r []) (some ps) false []))
+    : C2C.C2CM _) = _
+  rw [funTy_check env r ps h, paramTypes_convert env ps h (n+1) (by omega)]
+  cases r <;> rfl
+
 end LCC.Cfrontend.C2CProof.Scalars
