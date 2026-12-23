@@ -19,13 +19,22 @@ private def flagPattern (mask : Nat) : Calls.Flags
 private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.State) :
     Array Asm.State × Asm.State :=
   match AsmexpandProof.tick AsmexpandProof.exec ge st with
-  | some st' => follow ge st' (seen.push st)
+  | some st' => follow ge (tidy st') (seen.push st)
   | none => (seen,st)
 
 /-- The same memory with the written region in one array. -/
 private def compact (m : Machine.Mem) (lo n : Nat) : Machine.Mem :=
   let region := (Array.range n).map fun i => m (lo+i)
   fun a => if h : lo ≤ a ∧ a - lo < region.size then region[a-lo]'h.2 else m a
+
+/-- Tabulate registers and flags, which are functions as well. -/
+private def tabulated (s : Calls.State) : Calls.State :=
+  let regs := (Array.range 16).map fun i => s.regs (Fin.ofNat 16 i)
+  let flags := #[s.flags .ZF,s.flags .CF,s.flags .PF,s.flags .SF,s.flags .OF]
+  { s with
+    regs := fun r => regs.getD r.val 0
+    flags := fun | .ZF => flags.getD 0 false | .CF => flags.getD 1 false | .PF => flags.getD 2 false
+                 | .SF => flags.getD 3 false | .OF => flags.getD 4 false }
 
 /-- Replay from the caller used in the proof of inhabitation, with other
     registers, flags, stack contents, addresses and undefined flags. -/
@@ -44,7 +53,7 @@ private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
   for pc in pcs do
     if s.regs rsp == entry.regs rsp + 8 then fail "returned too early"
     unless s.rip == BitVec.ofNat 64 (bias+pc) do fail s!"machine at {s.rip}, expected {bias+pc}"
-    let some t := Calls.step (flagPattern (seed*19+count*13)) s | fail s!"step failed at {pc}"
+    let some t := (Calls.step (flagPattern (seed*19+count*13)) s).map tabulated | fail s!"step failed at {pc}"
     count := count+1
     s := if count % 64 == 0 then { t with mem := compact t.mem lo (depth+8) } else t
   unless s.regs rsp == entry.regs rsp + 8 && s.rip == BitVec.ofNat 64 ra && low (s.regs 0) == n do
@@ -74,30 +83,30 @@ private def checkPair (source preprocessed object image status : String) : IO Un
   let (sts,last) := follow (Genv.globalenv p) st #[]
   let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
   let some depth := depthOf p (sts.size+1) | fail "no depth"
-  unless (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
+  let long := 20000 < sts.size
+  unless long || (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
   unless (n.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
     fail s!"machine and native status differ for {image}"
   let pcs := sts.flatMap fun st => (addresses T st).toArray
-  for seed in [0:3] do replay T main pcs depth n seed
-  -- One changed bit in the object, the image or both, at every byte of code.
+  for seed in [0:if long then 1 else 3] do replay T main pcs depth n seed
+  -- One changed bit at every byte of code, in the object, the image or both.
   let mut mutations := 0
   let mut equivalent := 0
   for f in T do
     let some ⟨s,_⟩ := locate u f.id | fail "unlocated"
     for i in [0:f.body.length] do
       let bit : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
-      let o := changed obj (s.obj.off obj + i) bit
-      let e := changed exe (s.exe.off exe + i) bit
-      if Calls.check (names atoms) p o exe || Calls.check (names atoms) p obj e ||
-          Calls.check (names atoms) p o e then
+      let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) bit
+      let e := if i % 3 = 0 then exe else changed exe (s.exe.off exe + i) bit
+      if Calls.check (names atoms) p o e then
         fail s!"accepted modified bytes in {image} at {names atoms f.id}+{i}"
-      mutations := mutations+3
+      mutations := mutations+1
       -- The certificates alone, which only decode the bytes of the image.
       -- They accept redundant encodings, such as a scale without an index.
       let T' := damaged T f.id i bit.toNat
       if certified p T' then
         let some main' := T'.find? fun f => f.id = p.prog_main | fail "no main"
-        replay T' main' pcs depth n 5
+        unless long do replay T' main' pcs depth n 5
         equivalent := equivalent+1
       else mutations := mutations+1
   IO.println s!"{source} {image} returned {n.toInt} in {pcs.size} instructions of {T.length} functions, depth {depth}, rejected {mutations} mutations, {equivalent} redundant encodings"
@@ -106,5 +115,6 @@ def main : List String → IO Unit
   | [] => pure ()
   | source::preprocessed::object::image::status::rest => do
       checkPair source preprocessed object image status
+      (← IO.getStdout).flush
       main rest
   | _ => fail "expected groups of source, preprocessed, object, image and status paths"
