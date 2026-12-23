@@ -1,114 +1,157 @@
-# AArch64 passes in front of Linear
+# Round 3: AArch64 from C to assembly
 
-The verified pipeline starts at the language named in the latest section and
-ends at unexpanded AArch64 assembly, for the Linux (AAPCS64) and Apple ABIs.
+Branch `round3/aarch64-front`. The verified AArch64 compiler now starts at
+CompCert C and has every pass of `driver/Compiler.v`. Everything is in
+`LCC/AArch64`; the x86-64 compiler and its theorems are unchanged.
 
-## How the passes are specialised
+## What is proved
 
-CompCert has one copy of `backend/*.v` and compiles it against the `Op`,
-`Machregs` and `Conventions1` of the configured architecture. LCC/Backend is
-that copy, fixed to x86-64. There were two ways to get the AArch64 one.
+For the Linux (AAPCS64) and Apple ABIs, with the theorem names of CompCert:
 
-* **Parameterise LCC/Backend** over an architecture class. This changes the
-  definitions behind `LCC.Compiler.transf_c_program_correct`, 100,000 lines of
-  proofs that rely on case analysis over the concrete `Operation`, `Mreg` and
-  `Addressing` types, and the compiled code of the production driver. The rule
-  that the production compiler and its theorem stay as they are excludes it.
+| theorem | statement |
+|---|---|
+| `Compiler.transf_c_program_correct` (`LCC/AArch64/Compiler.lean`) | if `transf_c_program syms p = .ok tp`, every behavior of the assembly program `tp` is one that the C semantics `Csem.semantics p` allows (backward simulation) |
+| `Compiler.separate_transf_c_program_correct` | units compiled one by one link, and the result is correct for the linked C program |
+| `ExpandedCompiler.transf_c_program_correct` (`ExpandedCompiler.lean`) | the same down to expanded assembly in a stack of `N` bytes, when the static checks of lane aarch64-back succeed |
+| `ExpandedCompiler.compile_correct` | the same for programs without a static stack bound, with the premise `FitsStack` |
+
+The passes compose from the back. Each language on the way is an entry point
+with the same theorems, so they can be used alone:
+
+| module | from | passes in front of the next module |
+|---|---|---|
+| `Compiler` | CompCert C | SimplExpr, SimplLocals, Cshmgen, Cminorgen |
+| `CminorBackend` | Cminor | Selection |
+| `SelBackend` | CminorSel | RTLgen |
+| `OptBackend` | RTL | Tailcall, Inlining, Renumber, Constprop, Renumber, CSE, Deadcode, Unusedglob, with upstream's options and order |
+| `RtlBackend` | RTL | Allocation |
+| `LtlBackend` | LTL | Tunneling, Linearize, CleanupLabels, Debugvar |
+| `LinearBackend` | Linear | Stacking, Asmgen (round 2) |
+
+Each has `lower` (to Linear) with `lower_sound`, `compile` (to Asm) with
+`compile_forward` and `compile_backward`, and `separate_correct`. Until
+Allocation a pass commutes with linking, so `separate_correct` gives the
+compilation of the linked program. Inlining and Unusedglob look at the whole
+unit; from there on it says that the compiled units link and that the result
+simulates the linked source.
+
+Semantic proofs: all passes above, for every input on which they succeed.
+Translation validation with a proved validator: Allocation (any answer of the
+allocator), Linearize (any block order), and the stack bound of
+`ExpandedCompiler`. The heuristics (inlining, if-conversion, branch
+prediction, fresh names, register allocation) are parameters of the theorems.
+
+Premises that remain:
+
+* `ExternalCalls`: a semantics for external functions and inline assembly that
+  satisfies CompCert's `extcall_properties`, as in `Events.v`;
+* `Asm.Relocation`: how the linker splits a symbol address in high and low part,
+  as in `Asm.v`;
+* `syms`, the symbol placement (`SelectOp.symbol_is_relocatable` and alignment);
+* `Cstrategy.StrategyDecisions`: excluded middle for two predicates of
+  Cstrategy.v, as for x86-64. `Classical` gives the instance;
+* all units use the same ABI.
+
+The theorems use the axioms `propext`, `Classical.choice` and `Quot.sound`.
+
+## Specialised copies
+
+CompCert has one copy of `backend/*.v` and `cfrontend/*.v` and compiles it
+against the `Archi`, `Op`, `Machregs`, `Conventions1` and `Builtins1` of the
+configured architecture. LCC/Backend and LCC/Cfrontend are that copy, fixed to
+x86-64. There were two ways to get the AArch64 one.
+
+* **Parameterise the shared passes** over an architecture class. This changes
+  the definitions behind `LCC.Compiler.transf_c_program_correct`, 100,000 lines
+  of proofs that rely on case analysis over the concrete `Operation`, `Mreg`
+  and `Addressing` types, and the compiled code of the production driver. The
+  rule that the production compiler and its theorem stay as they are excludes it.
 * **Specialised copies**, as CompCert's configure step makes them. This is
   what is done here, by a script instead of by hand.
 
-`tools/specialise.py aarch64` writes `LCC/AArch64/<Module>.lean` from
-`LCC/Backend/<Module>.lean`: namespace, imports, the ABI argument of
-`loc_arguments`, and the edits listed with their reasons in
-`tools/specialise_aarch64.py`. Each edit must match an exact number of times.
-`--check` fails if a committed file differs from the output, so the copies
-cannot drift from the x86-64 source unnoticed. The script is not trusted: the
-results are ordinary Lean files and the kernel checks every proof again.
+`tools/specialise.py aarch64` writes `LCC/AArch64/<Module>.lean` from the
+x86-64 source: namespace, imports, the ABI argument of `loc_arguments`, and the
+edits listed with their reasons in `tools/specialise_aarch64.py`. Each edit
+must match an exact number of times. `--check` fails if a committed file
+differs from the output, so the copies cannot drift from the source unnoticed.
+The script is not trusted: the results are ordinary Lean files and the kernel
+checks every proof again.
 
-A third target reuses this by adding `tools/specialise_<target>.py`, once it has:
+Written by hand, from `aarch64/*.v` and `*.vp`: `SelectOp`, `SelectLong`,
+`SelectDiv`, `ValueAOp`, `NeedOp`, `ConstpropOp`, `CombineOp` with their
+proofs, `Conventions` and `OpCompat`, the builtins and `Cparser/Machine.lean`.
 
-* `Op`, `Machregs`, `Conventions1`, `Locations`, `Conventions`, `Linear` in its
-  own namespace (the ABI instance is optional);
-* `OpCompat`: the lemmas of Op.v about injection, `lessdef`, preservation of
-  symbols and typing, under the names LCC/X86/Op.lean uses;
-* `ExternalCalls`: generated from Common/Events for the target's builtins.
+What a third target reuses:
 
-`LCC/Target/VerifiedPass.lean` is independent of the target. A `VerifiedPass`
-is a relation between programs with a proof that it commutes with linking and
-gives a forward simulation. Passes compose with `bind`, optional passes with
-`optional`, and the backward simulation, behavior preservation and separate
-compilation follow once for all compositions.
+* the script, with a `tools/specialise_<target>.py`. The generated modules ask
+  for the hand-written ones above, under the same names;
+* `LCC/Target/VerifiedPass.lean`: a `VerifiedPass` is a relation between
+  programs with a proof that it commutes with linking and gives a forward
+  simulation, a `SoundTranslation` a function whose result simulates the
+  source also after linking. `bind`, `optional` and `ofPass` compose them;
+  backward simulation, behavior preservation and separate compilation follow
+  once for all compositions;
+* `LCC/Target/Evaluator.lean`: a bounded evaluator for the silent programs of
+  any small-step semantics, whose result is proved to be the only behavior.
 
-## 2026-12-24: LTL to unexpanded assembly
+A 32-bit target cannot use the shared `Values` and `Events`, which fix 64-bit
+pointers; see the note of the arm lane.
 
-`LtlBackend.compile` runs Tunneling, Linearize, CleanupLabels, Debugvar (with
-`-g`), Stacking and Asmgen. For every success:
+A name that is missing in `LCC.AArch64` may silently resolve to the x86-64 one.
+`tests/AArch64Boundary.lean` therefore follows every definition that the
+statements depend on, and every definition that the executable compiler runs,
+and fails if one belongs to x86-64, apart from the data model (equal by `rfl`)
+and the default NaNs of `Float.neg` and `Float.abs` (proved unused). It found
+two such leaks: the builtin table of x86-64 in the first generated RTL
+modules, and x86-64 NaNs in constant initializers (`double x = 0.0/0.0;`).
 
-* `compile_forward`, `compile_backward`: simulations between `LTL.semantics`
-  and `Asm.semantics`, both ways;
-* `separate_correct`: units compiled one by one link to the compilation of the
-  linked source, with the same simulations.
+## The compiler
 
-Premises: the `ExternalCalls` interface, the symbol placement decisions and
-the `Asm.Relocation` model of `LinearBackend`, and one ABI for all units. The
-block numbering comes from an `EnumerationOracle`, whose answer Linearize
-checks. There is no assumption on termination, safety or input.
+`lake build lcc-aarch64` builds a driver with the command line of `ccomp`
+(`AArch64Main.lean`, `Pipeline.lean`): `-c`, `-S`, `-E`, linking, warnings,
+code generation options, and a `compcert.ini` with `arch=aarch64`, for Linux or
+macOS. Not verified: the C front end up to CompCert C (preprocessing, parser,
+`Elab`, `C2C`; copies for the target's data model, builtins and structure
+passing), the printer and the external tools. Not available: `-g`, `-interp`,
+the dump options.
 
-`tests/AArch64Boundary.lean` follows every definition that the statements
-depend on and fails if one belongs to the x86-64 instantiation, apart from the
-data model (equal by `rfl`) and the default NaNs (proved unused). This guards
-against a name that silently resolves to the x86-64 version.
+Two defects of the shared front end were found on the way. The AArch64 copies
+have the fixes, as listed edits; the x86-64 sources still have the defects:
 
-`tests/AArch64Ltl.lean` compiles LTL programs with loops, branches to branches,
-unreachable blocks, jump tables, calls, tail calls and two units, for both ABIs
-with and without `-g`, and compares the result of the checked `Linear.run` with
-an independent interpreter for the generated assembly.
+* `Elab.lean`: a call of an undeclared function is replaced by the function's
+  name. As a statement it disappears without an error.
+* `ExtendedAsm.lean`: `%[name]` in an asm statement is not replaced.
 
-## 2026-12-24: RTL to LTL
+`Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC, where
+CompCert's `sign_ext` behaves as for width 1. The smart constructors never
+produce such widths.
 
-`RtlBackend.compile` puts register allocation in front of `LtlBackend`, with
-the same theorems for `RTL.semantics`: `compile_forward`, `compile_backward`,
-`separate_correct`. As in CompCert this is a translation validation. The
-validator `Allocation.check_function` and its proof are specialised to the
-target, and the simulation holds for every allocation it accepts, whatever the
-`RegallocOracle` computes. The allocator itself (`Regalloc`, `IRC`,
-`Splitting`, `XTL`) is not trusted; it is the shared port with the target's
-registers, without the debugging trace.
+## Tests
 
-`LCC/Target/Evaluator.lean` runs silent programs of any small-step semantics
-for a bounded number of steps. `Evaluator.Valid.run_correct`: a result is the
-only behavior of the program. RTL (`RTL.evaluator`) and assembly
-(`Asm.evaluator`) have valid evaluators; external calls are outside of them.
+All of them compile C or RTL programs and run or compare the results.
 
-`tests/AArch64Rtl.lean` runs RTL programs in RTL, Linear and assembly, for both
-ABIs: recursion, more live integer and floating-point variables than registers,
-twelve parameters in a parallel move with a cycle, 64-bit tail calls, arrays,
-indirect calls, jump tables and separately compiled units. It checks that the
-validator refuses changed allocations (wrong constant, operand, scratch
-register, jump table order, frame size, entry point and spill slot).
+* `tests/aarch64-c-compare.sh linux|macos`: assembly text and messages of
+  `lcc-aarch64` against upstream `ccomp` built for AArch64, byte for byte, with
+  the same command line from the C file, on tests/c, tests/aarch64-upstream/c
+  and CompCert's own test directory (c, compression, raytracer, regression,
+  spass).
+* `tests/aarch64-c.sh`: tests/c, compiled and executed in the semantics of
+  `Asm.v` for both ABIs (`tests/AArch64C.lean`), against native binaries.
+* `tests/aarch64-run.py` (lane aarch64-back): the assembly text, assembled,
+  linked and executed in an AArch64 CPU emulator.
+* `tests/AArch64Rtl.lean`, `tests/AArch64Ltl.lean`: programs written in RTL and
+  LTL, executed before and after each part of the pipeline by the verified
+  evaluators, and compared with an independent interpreter for the generated
+  assembly. The allocation validator must refuse seven kinds of changed
+  allocations.
+* `tests/AArch64Boundary.lean`: dependencies and axioms, see above.
 
-## 2026-12-24: the first RTL passes
+RESULTS
 
-`OptBackend.compile` adds Tailcall (with `optim_tailcalls`), Inlining, Renumber
-and Unusedglob in front of `RtlBackend`, in the order of
-`Compiler.transf_rtl_program`. Constprop, CSE and Deadcode are left out so far.
-`compile_forward` and `compile_backward` are as before, for every choice of the
-`InliningOracle`. Inlining and Unusedglob depend on the whole unit, so
-`separate_correct` now says that the compiled units link and that the result
-simulates the linked source, not that it is the compilation of the linked
-source. `LCC.Target.SoundTranslation` composes such passes.
-
-The end of `tests/AArch64Rtl.lean` runs the programs through these passes, with
-the real inlining heuristic and with one that expands every call, and checks
-the numbers of remaining definitions, calls and tail calls.
-
-Commands, all through `lean-job`:
+Commands (Lean ones through `lean-job`):
 
     python3 tools/specialise.py aarch64 --check
-    lake build LCC.AArch64
-    lake env lean tests/AArch64Rtl.lean
-    lake env lean tests/AArch64Ltl.lean
-    lake env lean tests/AArch64Boundary.lean
-    lake env lean tests/AArch64Stacking.lean
-
-Next: RTLgen and Selection, then Constprop, CSE and Deadcode.
+    lake build LCC.AArch64 lcc-aarch64 aarch64-run
+    lake env lean tests/AArch64Boundary.lean        # also Rtl, Ltl, Stacking
+    UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-c-compare.sh linux
+    CCOMP=<x86-64 ccomp> RUNTIME=<its runtime> tests/aarch64-c.sh
