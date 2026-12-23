@@ -207,7 +207,7 @@ private theorem word_nat (n : LCC.Int64) : BitVec.ofInt 64 (n.toNat : Int) = n :
 
 private theorem of_long (n : LCC.Int64) : POfs.of_int64 n = BitVec.ofInt 64 (n.toNat : Int) := rfl
 
-private theorem callee_rsp {r : Reg} (h : r ∈ callee) : r ≠ rsp := by
+theorem callee_rsp {r : Reg} (h : r ∈ callee) : r ≠ rsp := by
   intro e; subst e; revert h; decide
 
 theorem Facts.enter_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}

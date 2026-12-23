@@ -226,4 +226,113 @@ theorem Facts.argument_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
     rw [set_ne fun e => of_decide_eq_true hn (congrArg num e)]
     exact h.plain r hr
 
+/-! ## Stores -/
+
+/-- Corresponding stores at one backed position. -/
+theorem written {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm ch n v x} {j : Nat}
+    (mem : MemRel E.w m mm) (bounded : Bounded m E.w.stk) (outside : E.Outside mm)
+    (hs : Stored ch n) (le : n ≤ j) (hd : j ≤ E.w.depth) (hv : Rel E.w v x)
+    (hst : Mem.storev ch m (.Vptr E.w.stk (ofs (j : Int))) v = some m') :
+    MemRel E.w m' (write mm (E.w.top - j) (digits n x.toNat)) ∧ Bounded m' E.w.stk ∧
+      E.Outside (write mm (E.w.top - j) (digits n x.toNat)) ∧
+      ∀ e, e + n ≤ j → Above E m m' mm (write mm (E.w.top - j) (digits n x.toNat)) e := by
+  have := good.fits.room
+  refine ⟨?_,bounded.store hst,?_,fun e he => .store good.fits hst hs.chunk (digits_length ..) hd he⟩
+  · have := mem.stack_store good.fits hs (k := (j : Int)) (by omega) (by omega) hv hst
+    rwa [position_toNat good.fits hd] at this
+  · intro a ha
+    rw [write_other (by rw [digits_length]; omega)]
+    exact outside a ha
+
+/-- A pointer stored with a 64-bit chunk is read back. -/
+theorem reload {m m' : LCC.Mem} {b b' : LCC.Block} {o o' : Ptrofs}
+    (h : Mem.storev .Mint64 m (.Vptr b o) (.Vptr b' o') = some m') :
+    Mem.loadv .Mint64 m' (.Vptr b o) = some (.Vptr b' o') := by
+  have hs := Mem.storev_store _ _ _ _ _ _ h
+  have hl := Mem.load_store_same _ _ _ _ _ _ hs
+  have hr : Val.load_result .Mint64 (.Vptr b' o') = .Vptr b' o' := by
+    simp only [Val.load_result, Archi.ptr64, if_true]
+  rw [hr] at hl
+  simp only [Mem.storev] at h
+  simp only [Mem.loadv]
+  split at h
+  · next hb =>
+    have hb' : POfs.unsigned o + size_chunk .Mint64 ≤ I64.modulus := hb
+    rw [if_pos hb']
+    exact hl
+  · contradiction
+
+theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+    {pc size : Nat} {i r ch rs' m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (deep : E.Deep (.State rs m))
+    (form : access i = some (.store r ch,.Addrmode (some .RSP) none (.inl (o : Nat))))
+    (code : f.fetch pc = some ⟨size,.store (decide (ch ≠ .Mint32)) ⟨some rsp,none,(o : Nat)⟩ (num r)⟩)
+    (clear : A.Clear o (width ch))
+    (next : f.Reaches (k+1) (A.stored ch r o) (pc+size))
+    (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  obtain ⟨hc,hex⟩ := access_store form
+  rw [hex] at hx
+  obtain ⟨hst,rfl⟩ := exec_store_inv hx
+  obtain ⟨inside,csaved,cslot⟩ := clear
+  have hj : ((e + A.frame : Nat) : Int) - (o : Int) = ((e + A.frame - o : Nat) : Int) := by omega
+  rw [stack_address ge h.sp, hj] at hst
+  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
+  have hd := h.backed good formed deep (by omega) hst
+  have hn : (if decide (ch ≠ .Mint32) then 8 else 4) = width ch := by
+    rcases hc with rfl | rfl | rfl <;> rfl
+  have ha : ((Address.mk (some rsp) none o).eval s.regs).toNat = E.w.top - (e + A.frame - o) := by
+    have := machine_address h.regs (b := .RSP) (o := o) h.sp
+    change (Address.mk (some rsp) none o).eval s.regs = _ at this
+    rw [this, hj, position_toNat good.fits hd]
+  obtain ⟨w1,w2,w3,w4⟩ := written good h.mem h.bounded h.outside hc.stored (by omega) hd (h.regs r) hst
+  have hAbove := w4 e (by omega)
+  have go := run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl
+  simp only [ha, hn] at go
+  have room := good.fits.room
+  have lim := good.fits.limit
+  refine ⟨_,go,Facts.arrive (e := e) (cs := cs) ?_ next⟩
+  refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,w1,w2,w3,h.stack.above good hAbove,h.low,
+    ⟨?_,?_⟩,h.kept,h.link,h.plain⟩
+  · change Val.offset_ptr (rs .PC) _ = _
+    rw [h.pc, next_index]
+  · have old : ∀ q p, (q,p) ∈ A.saved → e + A.frame - p ≤ E.w.depth ∧
+        BitVec.ofNat 64 (read (write s.mem (E.w.top - (e + A.frame - o))
+          (digits (width ch) (s.regs (num r)).toNat)) (E.w.top - (e + A.frame - p)) 8) = cs q := by
+      intro q p hq
+      obtain ⟨hd',hv⟩ := h.frame.saved q p hq
+      have := csaved _ hq
+      have := formed.1 _ hq
+      refine ⟨hd',?_⟩
+      rw [read_other (by rw [digits_length]; dsimp only at *; omega), hv]
+    intro q p hq
+    change (q,p) ∈ (if _ then _ else _) at hq
+    split at hq
+    · next hs =>
+      rcases List.mem_cons.mp hq with e' | hq
+      · cases e'
+        refine ⟨hd,?_⟩
+        have hw : width ch = 8 := if_neg hs.1
+        change BitVec.ofNat 64 (read (write s.mem (E.w.top - (e + A.frame - o))
+          (digits (width ch) (s.regs (num r)).toNat)) (E.w.top - (e + A.frame - o)) 8) = _
+        rw [hw, read_write]
+        exact h.kept _ hs.2
+      · exact old q p hq
+    · exact old q p hq
+  · intro p hp
+    change (if _ then _ else _) = some p at hp
+    split at hp
+    · next hs =>
+      cases hp
+      obtain ⟨rfl,rfl,hl,_⟩ := hs
+      rw [h.link hl] at hst
+      exact reload hst
+    · have := cslot p hp
+      have := formed.2.1 p hp
+      have hz := hc.stored.chunk
+      have := mint64_size
+      have := (h.bounded.coordinate (loadv_inv (h.frame.slot p hp)).1 (by omega) (by omega)).1
+      change Mem.loadv .Mint64 m' (.Vptr E.w.stk (ofs ((e + A.frame - p : Nat) : Int))) = _
+      exact slot_other hst (by omega) (by omega) (by omega) (by omega) (by omega) (h.frame.slot p hp)
+
 end LCC.Binary.Calls
