@@ -113,7 +113,8 @@ def assign (K : Composites) (t : Ctypes.type) (b : Block) (o : Ptrofs) (v : Val)
           guard (decide (a ∣ POfs.unsigned q) && decide (a ∣ POfs.unsigned o) &&
             separate b o c q (K.size t))
           let bytes ← Mem.loadbytes m c (POfs.unsigned q) (K.size t)
-          return ((), ← Mem.storebytes m b (POfs.unsigned o) bytes, span .pending b o (K.size t))
+          return ((), ← Mem.storebytes m b (POfs.unsigned o) bytes,
+            span .read c q (K.size t) ++ span .pending b o (K.size t))
       | _ => none
   | _ => none
 
