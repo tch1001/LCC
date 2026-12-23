@@ -55,12 +55,17 @@ def Comparable (V : List Var) (rs : regset) : Val → Prop
       ∃ p, rs (.IR .RSP) = .Vptr b p ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ outer
   | _ => True
 
+/-- The first instruction of a function whose requirements are met. -/
+def Callable (T : List Fn) (args : Nat) (A : Abs) (v : Val) : Prop :=
+  ∃ g ∈ T, v = .Vptr g.block POfs.zero ∧ g.args ≤ args ∧ ∀ r ∈ g.given, r ∈ A.clean
+
 /-- The condition of one guarded line. -/
 def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i : Asm.Instruction) : Prop :=
   match access i with
   | some (.load _ ch,a) => Readable V rs (width ch) (eval_addrmode64 ge a rs)
   | some (.store r ch,a) => Writable T V rs m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
-  | none => ∀ r ∈ scalars i, Comparable V rs (rs (.IR r))
+  | none => (∀ r ∈ scalars i, Comparable V rs (rs (.IR r))) ∧
+      ∀ x ∈ indirect i, Callable T (if x.2 then 0 else A.frame) A (rs (.IR x.1))
 
 /-- If the next line is guarded, its condition holds. -/
 def Guard (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Prop
@@ -235,11 +240,33 @@ theorem comparable_sound {V} {rs : regset} {v} (h : comparable V (rs (.IR .RSP))
       exact .inr ⟨_,hs,hx⟩
   | _ => trivial
 
+def callable (T : List Fn) (args : Nat) (A : Abs) : Val → Bool
+  | .Vptr b o =>
+    match T.find? fun g => decide (g.block = b) with
+    | some g => decide (o = POfs.zero ∧ g.args ≤ args ∧ ∀ r ∈ g.given, r ∈ A.clean)
+    | none => false
+  | _ => false
+
+theorem callable_sound {T args A v} (h : callable T args A v = true) : Callable T args A v := by
+  cases v with
+  | Vptr b o =>
+    unfold callable at h
+    dsimp only at h
+    split at h <;> try contradiction
+    next g hg =>
+    have hb := List.find?_some (p := fun g : Fn => decide (g.block = b)) hg
+    obtain ⟨h1,h2⟩ := of_decide_eq_true h
+    exact ⟨g,List.mem_of_find?_eq_some hg,by rw [of_decide_eq_true hb, h1],h2⟩
+  | _ => exact nomatch h
+
 def fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i : Asm.Instruction) : Bool :=
   match access i with
   | some (.load _ ch,a) => readable V (rs (.IR .RSP)) (width ch) (eval_addrmode64 ge a rs)
   | some (.store r ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
-  | none => (scalars i).all fun r => comparable V (rs (.IR .RSP)) (rs (.IR r))
+  | none => (scalars i).all (fun r => comparable V (rs (.IR .RSP)) (rs (.IR r))) &&
+      match indirect i with
+      | some (r,b) => callable T (if b then 0 else A.frame) A (rs (.IR r))
+      | none => true
 
 theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T V ge rs m A i := by
   unfold fair at h
@@ -247,7 +274,10 @@ theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T 
   split at h
   · exact readable_sound h
   · exact writable_sound h
-  · exact fun r hr => comparable_sound (List.all_eq_true.mp h r hr)
+  · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+    refine ⟨fun r hr => comparable_sound (List.all_eq_true.mp h1 r hr),fun x hx => ?_⟩
+    rw [Option.mem_def.mp hx] at h2
+    exact callable_sound h2
 
 /-- Decide the condition at one state. -/
 def guarded (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Bool

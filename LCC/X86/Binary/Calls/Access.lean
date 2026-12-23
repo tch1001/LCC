@@ -107,7 +107,7 @@ theorem Facts.assign {E : Env} {rs m s f k A e cs}
     (kept : ∀ r ∈ B.kept, (r ≠ num d ∧ r ∈ A.kept) ∨ (r = num d ∧ x = cs.word (num d) ∧ v = cs.val d))
     (link : B.link = true → (d ≠ .RAX ∧ A.link = true) ∨ (d = .RAX ∧ v = .Vptr E.w.stk (ofs ((e : Int) - 8))))
     (plain : ∀ r ∈ B.plain, (r ≠ num d ∧ r ∈ A.plain) ∨ (r = num d ∧ Scalar v))
-    (clean : ∀ r ∈ B.clean, (r ≠ num d ∧ r ∈ A.clean) ∨ (r = num d ∧ Clean E.w v)) :
+    (clean : ∀ r ∈ B.clean, (r ≠ num d ∧ r ∈ A.clean) ∨ (r = num d ∧ Clean E.w v x)) :
     Facts E (nextinstr_nf (Pregmap.set (.IR d) v rs)) m
       { s with rip := E.at f pc', regs := set s.regs (num d) x } f (k+1) pc' B e cs := by
   obtain ⟨b1,b2,b3,b4⟩ := hB
@@ -139,10 +139,11 @@ theorem Facts.assign {E : Env} {rs m s f k A e cs}
     · obtain rfl := num_inj he
       rw [set_eq]; exact hv
   · intro r hr
+    dsimp only
     rcases clean _ hr with ⟨hn,hr⟩ | ⟨he,hv⟩
-    · rw [set_ne fun e => hn (congrArg num e)]; exact h.clean r hr
+    · rw [set_ne fun e => hn (congrArg num e), set_other hn]; exact h.clean r hr
     · obtain rfl := num_inj he
-      rw [set_eq]; exact hv
+      rw [set_eq, show set s.regs (num r) x (num r) = x from if_pos rfl]; exact hv
 
 theorem small_scalar {m : LCC.Mem} {b : LCC.Block} {o : Ptrofs} {ch v} (hc : Chunk ch) (hs : small ch = true)
     (hl : Mem.loadv ch m (.Vptr b o) = some v) : Scalar v := by
@@ -231,11 +232,13 @@ theorem Facts.own_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e 
     rcases extra_mem hr with hr | ⟨rfl,hs⟩
     · exact .inl (other_mem hr)
     · refine .inr ⟨rfl,?_⟩
-      rw [(loadv_inv hl).2]
-      refine clean_value hc (hs.imp_right ?_)
-      rintro ⟨p,hp,he⟩ c hm
+      rcases hs with hs | ⟨p,hp,he⟩
+      · exact (small_scalar hc hs hl).clean hv
       cases he
-      obtain ⟨i,hi⟩ := List.getElem?_of_mem hm
+      obtain ⟨hd,hc'⟩ := h.frame.spill o hp
+      rw [ha, position_toNat good.fits hd, (loadv_inv hl).2]
+      refine clean_value hc (by rw [Mem.getN_length, hc.size]) ?_
+      intro i c hi
       have hlen := (List.getElem?_eq_some_iff.mp hi).1
       rw [Mem.getN_length] at hlen
       rw [getN_get hlen] at hi
@@ -244,7 +247,7 @@ theorem Facts.own_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e 
       rw [ofs_unsigned (by omega) (by omega)]
       rw [hc.size] at hlen
       have := hc.width.2
-      exact h.frame.spill o hp i (by omega)
+      exact hc' i (by omega)
 
 theorem Facts.argument_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {i d ch rs' m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
@@ -285,21 +288,23 @@ theorem Facts.argument_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
     rcases extra_mem hr with hr | ⟨rfl,hs⟩
     · exact .inl (other_mem hr)
     · rcases hs with hs | ⟨_,_,he⟩
-      · exact .inr ⟨rfl,.scalar (small_scalar hc hs hl)⟩
+      · exact .inr ⟨rfl,(small_scalar hc hs hl).clean hv⟩
       · exact nomatch he
 
 /-! ## Stores -/
 
 /-- Corresponding stores at one backed position. -/
 theorem written {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm ch v x} {j : Nat}
-    (mem : MemRel E.w m mm) (bounded : Bounded m E.w.stk) (data : Data E.w m) (outside : E.Outside mm)
+    (mem : MemRel E.w m mm) (bounded : Bounded m E.w.stk) (data : Data E.w m mm) (outside : E.Outside mm)
     (hc : Chunk ch) (le : width ch ≤ j) (hd : j ≤ E.w.depth) (hv : Rel E.w v x)
     (hst : Mem.storev ch m (.Vptr E.w.stk (ofs (j : Int))) v = some m') :
     MemRel E.w m' (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧ Bounded m' E.w.stk ∧
-      Data E.w m' ∧ E.Outside (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧
+      Data E.w m' (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧ E.Outside (write mm (E.w.top - j) (digits (width ch) x.toNat)) ∧
       ∀ e, e + width ch ≤ j → Above E m m' mm (write mm (E.w.top - j) (digits (width ch) x.toNat)) e := by
   have := good.fits.room
-  refine ⟨?_,bounded.store hst,data.store hc hst (.inr (.inr good.fits.own)),?_,
+  have ha := stack_addr good.fits (k := (j : Int)) (n := width ch) (by omega) (by omega)
+  rw [show ((E.w.top : Int) - (j : Int)).toNat = E.w.top - j by omega] at ha
+  refine ⟨?_,bounded.store hst,data.store good.fits hc hst hv ha (.inr (.inr good.fits.own)),?_,
     fun e he => .store good.fits hst hc.chunk (digits_length ..) hd he⟩
   · have := mem.stack_store good.fits hc (k := (j : Int)) (by omega) (by omega) hv hst
     rwa [position_toNat good.fits hd] at this
@@ -441,30 +446,43 @@ theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     rw [hu] at new cold
     have len : (encode_val ch (rs (.IR r))).length = width ch := by rw [encode_val_length, hc.size]
     -- A cell is either written now, with a clean one, or it was clean before.
-    have cell' : ∀ p, p + 8 ≤ A.frame → (∀ i : Nat, i < 8 →
-          CleanCell E.w (cell m E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i)) ∨ (p = o ∧ width ch = 8)) →
-        (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨ Clean E.w (rs (.IR r))) →
-        ∀ i : Nat, i < 8 → CleanCell E.w (cell m' E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i)) := by
-      intro p hp hclean hcase i hi
+    have cell' : ∀ p, p + 8 ≤ A.frame → e + A.frame - p ≤ E.w.depth → (∀ i : Nat, i < 8 →
+          CleanCell E.w (cell m E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
+            (s.mem (E.w.top - (e + A.frame - p) + i)) ∨ (p = o ∧ width ch = 8)) →
+        (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨ Clean E.w (rs (.IR r)) (s.regs (num r))) →
+        e + A.frame - p ≤ E.w.depth ∧
+        ∀ i : Nat, i < 8 → CleanCell E.w (cell m' E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
+          (write s.mem (E.w.top - (e + A.frame - o)) (digits (width ch) (s.regs (num r)).toNat)
+            (E.w.top - (e + A.frame - p) + i)) := by
+      intro p hp hdp hclean hcase
+      refine ⟨hdp,fun i hi => ?_⟩
       by_cases hin : o ≤ p + i ∧ p + i < o + width ch
       · have hk := List.getElem?_eq_getElem (l := encode_val ch (rs (.IR r))) (i := p + i - o) (by omega)
         have := new (p+i-o) _ hk
         rw [show outer - ((e + A.frame - p : Nat) : Int) + (i : Int) =
-          outer - ((e + A.frame - o : Nat) : Int) + ((p + i - o : Nat) : Int) by omega, this]
-        refine clean_cells hc ?_ _ (List.getElem_mem _)
+          outer - ((e + A.frame - o : Nat) : Int) + ((p + i - o : Nat) : Int) by omega, this,
+          show E.w.top - (e + A.frame - p) + i = E.w.top - (e + A.frame - o) + (p + i - o) by omega,
+          write_get (by rw [digits_length]; omega)]
+        have hd' := List.getElem?_eq_getElem (l := digits (width ch) (s.regs (num r)).toNat) (i := p + i - o)
+          (by rw [digits_length]; omega)
+        rw [digits_get (by omega)] at hd'
+        rw [← Option.some.inj hd']
+        refine clean_cells hc (h.regs r) ?_ hk
         rcases hcase with hx | hx | hx
         · omega
         · omega
         · exact hx
-      · rw [cold _ _ (.inr (by rw [hz]; omega))]
+      · rw [cold _ _ (.inr (by rw [hz]; omega)), write_other (by rw [digits_length]; omega)]
         rcases hclean i hi with hx | ⟨rfl,hx⟩
         · exact hx
         · omega
+    have before : ∀ p ∈ A.spill, (o + width ch ≤ p ∨ p + 8 ≤ o ∨ Calls.small ch = true ∨
+        Clean E.w (rs (.IR r)) (s.regs (num r))) → _ := fun p hp =>
+      cell' p (formed.2.2.2.2.1 p hp) (h.frame.spill p hp).1 fun i hi => .inl ((h.frame.spill p hp).2 i hi)
     intro p hp
     change p ∈ (if _ then _ else if _ then _ else _) at hp
     split at hp
-    · next hs =>
-      exact cell' p (formed.2.2.2.2.1 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (.inr (.inr (.inl hs)))
+    · next hs => exact before p hp (.inr (.inr (.inl hs)))
     · next hs =>
       split at hp
       · next hr =>
@@ -472,11 +490,11 @@ theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
         rcases List.mem_cons.mp hp with rfl | hp
         · have hw8 : width ch = 8 := by
             rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | exact absurd rfl hs
-          exact cell' p (by omega) (fun i _ => .inr ⟨rfl,hw8⟩) (.inr (.inr (.inr hv)))
-        · exact cell' p (formed.2.2.2.2.1 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (.inr (.inr (.inr hv)))
+          exact cell' p (by omega) hd (fun i _ => .inr ⟨rfl,hw8⟩) (.inr (.inr (.inr hv)))
+        · exact before p hp (.inr (.inr (.inr hv)))
       · obtain ⟨hp,hn⟩ := List.mem_filter.mp hp
         have hn := of_decide_eq_true hn
-        exact cell' p (formed.2.2.2.2.1 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (by omega)
+        exact before p hp (by omega)
 
 /-! ## Variables -/
 
@@ -484,7 +502,7 @@ theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
 theorem Facts.fetched {E : Env} {rs m s f k A e cs}
     {pc size : Nat} {d : Ireg} {ch : MemoryChunk} {v : Val} {x : Word} (h : Facts E rs m s f k pc A e cs)
     (sp : d ≠ .RSP) (hv : Rel E.w v x) (scalar : Calls.small ch = true → Scalar v)
-    (clean : Clean E.w v) : Facts E (nextinstr_nf (Pregmap.set (.IR d) v rs)) m
+    (clean : Clean E.w v x) : Facts E (nextinstr_nf (Pregmap.set (.IR d) v rs)) m
       { s with rip := E.at f (pc+size), regs := set s.regs (num d) x } f (k+1) (pc+size)
       (A.fetched ch d) e cs := by
   refine h.assign (B := A.fetched ch d) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_
@@ -501,16 +519,17 @@ theorem Facts.fetched {E : Env} {rs m s f k A e cs}
     · exact .inr ⟨rfl,clean⟩
     · exact .inl (other_mem hr)
 
-theorem clean_pointer {w : World} {ch m v u} (h : Clean w v) (hl : Mem.loadv ch m v = some u) :
-    ∃ b o, v = .Vptr b o ∧ (w.place b).isSome = true := by
+/-- A successful access through a known address is one to a variable. -/
+theorem known_pointer {w : World} {ch m mm v u} (data : Data w m mm) (h : Known w v)
+    (hl : Mem.loadv ch m v = some u) : ∃ b o, v = .Vptr b o ∧ (w.place b).isSome = true := by
   cases v with
-  | Vptr b o => exact ⟨b,o,rfl,h⟩
+  | Vptr b o => exact ⟨b,o,rfl,data.placed h (loadv_inv hl).1 (by constructor)⟩
   | _ => exact nomatch hl
 
-theorem clean_target {w : World} {ch m v u m'} (h : Clean w v) (hl : Mem.storev ch m v u = some m') :
-    ∃ b o, v = .Vptr b o ∧ (w.place b).isSome = true := by
+theorem known_target {w : World} {ch m mm v u m'} (data : Data w m mm) (h : Known w v)
+    (hl : Mem.storev ch m v u = some m') : ∃ b o, v = .Vptr b o ∧ (w.place b).isSome = true := by
   cases v with
-  | Vptr b o => exact ⟨b,o,rfl,h⟩
+  | Vptr b o => exact ⟨b,o,rfl,data.placed h (storev_inv hl).1 (by constructor)⟩
   | _ => exact nomatch hl
 
 /-- A load through a clean address, however the machine computes it. -/
@@ -520,15 +539,15 @@ theorem Facts.data_load {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e
     (code : f.fetch pc = some ⟨size,op⟩) (choices : Nat → Flags)
     (hop : op.exec (E.at f (pc+size)) (choices 0) s =
       some { s with rip := E.at f (pc+size), regs := set s.regs (num d) (got ch s.mem x.toNat) })
-    (ha : Rel E.w a x) (hcl : Clean E.w a) (hl : Mem.loadv ch m a = some v)
+    (ha : Rel E.w a x) (hcl : Known E.w a) (hl : Mem.loadv ch m a = some v)
     (next : f.Reaches (k+1) (A.fetched ch d) (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf (Pregmap.set (.IR d) v rs)) m) t := by
-  obtain ⟨b,o,rfl,hp⟩ := clean_pointer hcl hl
-  obtain ⟨hv,hclean⟩ := h.data.load good.fits h.mem hc hp ha hl
+  obtain ⟨b,o,rfl,hp⟩ := known_pointer h.data hcl hl
+  have hclean := h.data.load good.fits hc hp ha hl
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
-    (h.fetched sp hv (fun hs => small_scalar hc hs hl) hclean).arrive next⟩
+    (h.fetched sp hclean.rel (fun hs => small_scalar hc hs hl) hclean).arrive next⟩
 
 /-- A store through a clean address. -/
 theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
@@ -538,11 +557,11 @@ theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     (hop : op.exec (E.at f (pc+size)) (choices 0) s = some { s with
       rip := E.at f (pc+size)
       mem := write s.mem x.toNat (digits (width ch) (s.regs (num r)).toNat) })
-    (ha : Rel E.w a x) (hcl : Clean E.w a) (hst : Mem.storev ch m a (rs (.IR r)) = some m')
-    (source : Calls.small ch = true ∨ Clean E.w (rs (.IR r))) (next : f.Reaches (k+1) A (pc+size)) :
+    (ha : Rel E.w a x) (hcl : Known E.w a) (hst : Mem.storev ch m a (rs (.IR r)) = some m')
+    (source : Calls.small ch = true ∨ Clean E.w (rs (.IR r)) (s.regs (num r))) (next : f.Reaches (k+1) A (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf rs) m') t := by
-  obtain ⟨b,o,rfl,hp⟩ := clean_target hcl hst
+  obtain ⟨b,o,rfl,hp⟩ := known_target h.data hcl hst
   obtain ⟨w1,w2,hb,a,n,hpl,lo,hi⟩ := h.data.write good.fits h.mem hc hp ha (h.regs r) source hst
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) (s.regs (num r)).toNat) good.fits hst hb hpl

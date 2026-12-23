@@ -7,9 +7,9 @@ namespace LCC.Binary.Calls
 
 open Asm AsmexpandProof Elf
 
-/-- Link-time addresses and bytes of all functions and variables. -/
-def pieces (T : List Fn) (V : List Var) : List (Nat × Bytes) :=
-  T.map (fun f => (f.addr,f.body)) ++ V.map fun v => (v.addr,v.bytes)
+/-- Link-time addresses and loaded bytes of all functions and variables. -/
+def pieces (T : List Fn) (V : List Var) (bias : Nat) : List (Nat × Bytes) :=
+  T.map (fun f => (f.addr,f.body)) ++ V.map fun v => (v.addr,v.load bias)
 
 def covers (bias a : Nat) (x : Nat × Bytes) : Bool :=
   decide (bias + x.1 ≤ a ∧ a < bias + x.1 + x.2.length)
@@ -32,14 +32,15 @@ theorem callerState_rsp {P main bias sp ra s} :
   show set s.regs rsp (BitVec.ofNat 64 sp) rsp = _ from if_pos rfl
 
 /-- Two pieces with a common address are equal. -/
-theorem Linked.disjoint {p T V} (h : Linked p T V) {x y : Nat × Bytes} (hx : x ∈ pieces T V)
-    (hy : y ∈ pieces T V) {bias a : Nat} (cx : covers bias a x = true) (cy : covers bias a y = true) :
+theorem Linked.disjoint {p T V} (h : Linked p T V) {x y : Nat × Bytes} {bias : Nat} (hx : x ∈ pieces T V bias)
+    (hy : y ∈ pieces T V bias) {a : Nat} (cx : covers bias a x = true) (cy : covers bias a y = true) :
     x = y := by
   have cx := of_decide_eq_true cx
   have cy := of_decide_eq_true cy
   rcases List.mem_append.mp hx with hx | hx <;> rcases List.mem_append.mp hy with hy | hy <;>
     obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx <;> obtain ⟨g,hg,rfl⟩ := List.mem_map.mp hy <;>
-    dsimp only at cx cy
+    dsimp only at cx cy <;> try rw [Var.load_length] at cx
+  all_goals try rw [Var.load_length] at cy
   · rcases h.packed f hf g hg with e | e
     · rw [nodup_map h.distinct f hf g hg e]
     · omega
@@ -51,12 +52,12 @@ theorem Linked.disjoint {p T V} (h : Linked p T V) {x y : Nat × Bytes} (hx : x 
     · rw [nodup_map h.names f hf g hg e]
     · omega
 
-theorem Linked.piece {p T V} (h : Linked p T V) {x : Nat × Bytes} (hx : x ∈ pieces T V)
-    {main bias sp ra : Nat} {s : State} (hs : bias + x.1 + x.2.length ≤ sp) :
-    Machine.Holds (callerState (pieces T V) main bias sp ra s).mem (bias + x.1) x.2 := by
+theorem Linked.piece {p T V} (h : Linked p T V) {x : Nat × Bytes} {bias : Nat}
+    (hx : x ∈ pieces T V bias) {main sp ra : Nat} {s : State} (hs : bias + x.1 + x.2.length ≤ sp) :
+    Machine.Holds (callerState (pieces T V bias) main bias sp ra s).mem (bias + x.1) x.2 := by
   refine List.ext_getElem (Machine.fetch_length ..) fun i h1 h2 => ?_
   have hi : i < x.2.length := h2
-  have hget := fetch_get (m := (callerState (pieces T V) main bias sp ra s).mem) (p := bias + x.1) hi
+  have hget := fetch_get (m := (callerState (pieces T V bias) main bias sp ra s).mem) (p := bias + x.1) hi
   rw [List.getElem?_eq_getElem h1] at hget
   rw [Option.some.inj hget]
   change write _ _ _ _ = _
@@ -71,23 +72,25 @@ theorem Linked.piece {p T V} (h : Linked p T V) {x : Nat × Bytes} (hx : x ∈ p
     rfl
   · next hn => exact absurd cx (List.find?_eq_none.mp hn x hx)
 
-theorem Linked.high {p T V} (h : Linked p T V) {x : Nat × Bytes} (hx : x ∈ pieces T V) :
+theorem Linked.high {p T V} (h : Linked p T V) {x : Nat × Bytes} {bias : Nat} (hx : x ∈ pieces T V bias) :
     x.1 + x.2.length ≤ 2^45 := by
   rcases List.mem_append.mp hx with hx | hx <;> obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx
   · exact h.bounded f hf
-  · exact h.extent f hf
+  · dsimp only
+    rw [Var.load_length]
+    exact h.extent f hf
 
-theorem mem_function {T V} {f : Fn} (h : f ∈ T) : (f.addr,f.body) ∈ pieces T V :=
+theorem mem_function {T V bias} {f : Fn} (h : f ∈ T) : (f.addr,f.body) ∈ pieces T V bias :=
   List.mem_append_left _ (List.mem_map.mpr ⟨f,h,rfl⟩)
 
-theorem mem_variable {T V} {v : Var} (h : v ∈ V) : (v.addr,v.bytes) ∈ pieces T V :=
+theorem mem_variable {T V bias} {v : Var} (h : v ∈ V) : (v.addr,v.load bias) ∈ pieces T V bias :=
   List.mem_append_right _ (List.mem_map.mpr ⟨v,h,rfl⟩)
 
 /-- The contract holds with the stack anywhere above the loaded program. -/
 theorem Linked.caller {p T V} (h : Linked p T V) {bias depth sp ra : Nat} {s : State} {f : Fn}
-    (hf : f ∈ T) (hid : f.id = p.prog_main) (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp)
-    (high : sp + 8 < 2^64) : Entry p T V bias depth (callerState (pieces T V) f.addr bias sp ra s) := by
-  have hsp : ((callerState (pieces T V) f.addr bias sp ra s).regs rsp).toNat = sp := by
+    (hf : f ∈ T) (hid : f.id = p.prog_main) (still : ∀ f ∈ T, f.fixed = true → bias = 0) (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp)
+    (high : sp + 8 < 2^64) : Entry p T V bias depth (callerState (pieces T V bias) f.addr bias sp ra s) := by
+  have hsp : ((callerState (pieces T V bias) f.addr bias sp ra s).regs rsp).toNat = sp := by
     rw [callerState_rsp, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (by omega)
   constructor
@@ -102,7 +105,8 @@ theorem Linked.caller {p T V} (h : Linked p T V) {bias depth sp ra : Nat} {s : S
     exact h.piece (mem_function hg) (by dsimp only; omega)
   · intro v hv
     have := h.extent v hv
-    exact h.piece (mem_variable hv) (by dsimp only; omega)
+    exact h.piece (mem_variable hv) (by dsimp only; rw [Var.load_length]; omega)
+  · exact still
   · intro g hg
     have := h.bounded g hg
     omega
@@ -139,31 +143,32 @@ structure Framed (sp ra : Nat) (s s' : State) : Prop where
   ret : BitVec.ofNat 64 (read s'.mem (s'.regs rsp).toNat 8) = BitVec.ofNat 64 ra
 
 theorem Linked.inhabited {p T V} (h : Linked p T V) {bias depth sp ra : Nat}
+    (still : ∀ f ∈ T, f.fixed = true → bias = 0)
     (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : State) :
     ∃ s', Entry p T V bias depth s' ∧ Framed sp ra s s' := by
   obtain ⟨f,hf,hid,_⟩ := h.main
-  exact ⟨callerState (pieces T V) f.addr bias sp ra s,h.caller hf hid low room high,rfl,
+  exact ⟨callerState (pieces T V bias) f.addr bias sp ra s,h.caller hf hid still low room high,rfl,
     fun r hr => if_neg hr,callerState_rsp,callerState_return (by omega) hra⟩
 
 /-- Acceptance alone supplies a caller for every return address, any
     remaining registers, flags and memory, and any stack depth. -/
 theorem Parts.Lists.inhabited {L : Parts} {p T V} (hL : L.Lists p T V) (h : Linked p T V)
-    {bias depth sp ra : Nat} (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64)
-    (hra : ra < 2^64) (s : State) : ∃ s', Caller L bias depth s' ∧ Framed sp ra s s' := by
-  obtain ⟨s',he,hf⟩ := h.inhabited low room high hra s
-  exact ⟨s',hL.caller.mpr he,hf⟩
+    {bias depth sp ra : Nat} (still : L.fixed → bias = 0) (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp)
+    (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : State) : ∃ s', Caller L bias depth s' ∧ Framed sp ra s s' := by
+  obtain ⟨s',he,hf⟩ := h.inhabited (fun f hf hx => still (hL.fixed f hf hx)) low room high hra s
+  exact ⟨s',hL.caller.mpr ⟨still,he⟩,hf⟩
 
 theorem check_inhabited {name p obj exe} (hc : check name p obj exe = true) {bias depth sp ra : Nat}
     (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : State) :
     ∃ s', Caller (Input.parts ⟨name,p,obj,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
   obtain ⟨_,T,V,_,h,_⟩ := check_sound hc
-  exact h.lists.inhabited h.toLinked low room high hra s
+  exact h.lists.inhabited h.toLinked nofun low room high hra s
 
 theorem checkRun_inhabited {name p obj exe fuel k} (hc : checkRun name p obj exe fuel = some k)
     {bias depth sp ra : Nat} (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64)
     (hra : ra < 2^64) (s : State) :
     ∃ s', Caller (Input.parts ⟨name,p,obj,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
   obtain ⟨_,T,V,_,h,_⟩ := checkRun_sound hc
-  exact h.lists.inhabited h.toLinked low room high hra s
+  exact h.lists.inhabited h.toLinked nofun low room high hra s
 
 end LCC.Binary.Calls

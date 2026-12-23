@@ -111,11 +111,13 @@ structure Describes (u : Input) (f : Fn) (s : Location) (fn : Asm.Function) : Pr
   addr : f.addr = s.exe.addr
   bytes : f.body = s.exe.bytes u.exe
   layout : Layout u s fn.fn_code (f.lines.map Line.pc)
+  /-- The object leaves no address in the code. -/
+  free : f.fixed = false
 
 /-- Offsets of the machine instructions of one line. -/
 def emitted (bytes : Bytes) (pc next : Nat) (i : Asm.Instruction) : List Nat :=
   if next = pc then [] else
-    let f : Fn := ⟨.xH,.xH,0,bytes,0,[],false,[]⟩
+    let f : Fn := ⟨.xH,.xH,0,bytes,0,[],false,[],false⟩
     match lower i with
     | some ops => ((f.follows ops pc).map Prod.fst).getD [pc]
     | none => [pc]
@@ -141,8 +143,8 @@ def describe (u : Input) (ps : List Proposal) (id : Ident) :
         let bytes := s.exe.bytes u.exe
         let ls := makeLines bytes fn.fn_code pcs p.facts
         if h : fn.fn_code = ls.map Line.instr ∧ ls.map Line.pc = pcs then
-          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls⟩,rfl,s,fn,
-            hs,hf,h.1,hl,rfl,rfl,by rw [h.2]; exact hp⟩
+          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,false⟩,rfl,s,fn,
+            hs,hf,h.1,hl,rfl,rfl,by rw [h.2]; exact hp,rfl⟩
         else none
     | _, _, _ => none
 
@@ -165,7 +167,7 @@ def tabulate (u : Input) (ps : List Proposal) : (ids : List Ident) →
 structure Var.Names (v : Var) (u : Input) (s : Location) : Prop where
   located : DataAt u v.id s
   addr : v.addr = s.exe.addr
-  bytes : v.bytes = s.exe.bytes u.exe
+  bytes : v.pieces = plain (s.exe.bytes u.exe)
 
 def allocate (u : Input) (id : Ident) :
     Option {v : Var // v.id = id ∧ v.Holds u.program ∧ ∃ s, v.Names u s} :=
@@ -174,8 +176,8 @@ def allocate (u : Input) (id : Ident) :
   | some b =>
     match hg : Genv.find_var_info (Genv.globalenv u.program) b, locateData u id with
     | some g, some ⟨s,hl⟩ =>
-      if h : g.gvar_volatile = false ∧ contents g.gvar_init = some (s.exe.bytes u.exe) then
-        some ⟨⟨id,b,s.exe.addr,s.exe.bytes u.exe⟩,rfl,⟨hs,g,hg,h⟩,s,hl,rfl,rfl⟩
+      if h : g.gvar_volatile = false then
+        some ⟨⟨id,b,s.exe.addr,g.gvar_init,plain (s.exe.bytes u.exe)⟩,rfl,⟨hs,g,hg,h,rfl⟩,s,hl,rfl,rfl⟩
       else none
     | _, _ => none
 

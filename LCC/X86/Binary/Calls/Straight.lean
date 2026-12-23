@@ -142,24 +142,24 @@ theorem integral_scalar {ge f i d rs m rs' m'} (hi : d ∈ integral i)
 
 /-! ## Results that point where an operand points -/
 
-theorem Clean.scalar {w : World} {v : Val} (h : Scalar v) : Clean w v := by
+theorem Known.scalar {w : World} {v : Val} (h : Scalar v) : Known w v := by
   cases v with
   | Vptr b o => exact (h b o rfl).elim
   | _ => trivial
 
-theorem Clean.addl {w : World} {a b : Val} (ha : Clean w a) (hb : Clean w b) : Clean w (Val.addl a b) := by
+theorem Known.addl {w : World} {a b : Val} (ha : Known w a) (hb : Known w b) : Known w (Val.addl a b) := by
   cases a <;> cases b <;> first | exact ha | exact hb | trivial
 
-theorem Clean.subl {w : World} {a b : Val} (ha : Clean w a) : Clean w (Val.subl a b) := by
+theorem Known.subl {w : World} {a b : Val} (ha : Known w a) : Known w (Val.subl a b) := by
   cases a <;> cases b <;> first
     | exact ha
     | trivial
     | (simp only [Val.subl]; split <;> (try split) <;> trivial)
 
-theorem parts_clean {w : World} {ge : genv} {rs : regset} {b : Option Ireg} {x : Option (Ireg × Int)} {n : Int}
-    (h : ∀ r ∈ parts (.Addrmode b x (.inl n)), Clean w (rs (.IR r))) :
-    Clean w (eval_addrmode64 ge (.Addrmode b x (.inl n)) rs) := by
-  refine Clean.addl ?_ (Clean.addl ?_ trivial)
+theorem parts_known {w : World} {ge : genv} {rs : regset} {b : Option Ireg} {x : Option (Ireg × Int)} {n : Int}
+    (h : ∀ r ∈ parts (.Addrmode b x (.inl n)), Known w (rs (.IR r))) :
+    Known w (eval_addrmode64 ge (.Addrmode b x (.inl n)) rs) := by
+  refine Known.addl ?_ (Known.addl ?_ trivial)
   · cases b with
     | none => trivial
     | some r => exact h r (List.mem_append_left _ (.head _))
@@ -172,10 +172,10 @@ theorem parts_clean {w : World} {ge : genv} {rs : regset} {b : Option Ireg} {x :
       · exact h r (List.mem_append_right _ (.head _))
       · exact .scalar s_mull
 
-theorem derived_clean {w : World} {ge f i d ss rs m rs' m'} (hi : derived i = some (d,ss))
-    (hx : exec ge f i rs m = .Next rs' m') (h : ∀ r ∈ ss, Clean w (rs (.IR r))) :
-    Clean w (rs' (.IR d)) := by
-  have key : ∀ {d v}, Clean w v → Clean w (Pregmap.set (.IR d) v rs (.IR d)) := by
+theorem derived_known {w : World} {ge f i d ss rs m rs' m'} (hi : derived i = some (d,ss))
+    (hx : exec ge f i rs m = .Next rs' m') (h : ∀ r ∈ ss, Known w (rs (.IR r))) :
+    Known w (rs' (.IR d)) := by
+  have key : ∀ {d v}, Known w v → Known w (Pregmap.set (.IR d) v rs (.IR d)) := by
     intro d v hv
     simpa [Pregmap.set] using hv
   cases i
@@ -186,7 +186,7 @@ theorem derived_clean {w : World} {ge f i d ss rs m rs' m'} (hi : derived i = so
   case Pleaq d a =>
     obtain ⟨b,x,c⟩ := a
     cases c with
-    | inl n => cases hi; cases hx; exact key (parts_clean h)
+    | inl n => cases hi; cases hx; exact key (parts_known h)
     | inr => exact nomatch hi
   case Pcmov c d s =>
     cases hi; cases hx
@@ -197,6 +197,83 @@ theorem derived_clean {w : World} {ge f i d ss rs m rs' m'} (hi : derived i = so
       · exact h _ (.head _)
     · trivial
   all_goals exact nomatch hi
+
+theorem Scalar.clean {w : World} {v : Val} {x : Word} (h : Scalar v) (hr : Rel w v x) : Clean w v x :=
+  hr.clean fun b o e => (h b o e).elim
+
+/-- Only the given registers, and the flags. -/
+def only (ss : List Ireg) (rs : regset) : regset
+  | .IR r => if r ∈ ss then rs (.IR r) else .Vundef
+  | p => rs p
+
+/-- An address computed from known values is known on the machine too. The
+    other registers do not matter, as they may hold return addresses. -/
+theorem derived_run {w : World} {ge f i d ss ops rs m rs' m'} {s : State} {P : State → Prop}
+    (hi : derived i = some (d,ss)) (low : lower i = some ops) (hx : exec ge f i rs m = .Next rs' m')
+    (h : ∀ r ∈ ss, Clean w (rs (.IR r)) (s.regs (num r))) (hr' : RegRel w rs s.regs) (hf : FlagRel rs s.flags)
+    (run : Runs P ops s) :
+    Runs (fun t => P t ∧ ∀ b o, rs' (.IR d) = .Vptr b o → Rel w.wide (rs' (.IR d)) (t.regs (num d))) ops s := by
+  by_cases hp : ∃ b o, rs' (.IR d) = .Vptr b o
+  · obtain ⟨b,o,hp⟩ := hp
+    have key : ∀ {v v' : Val} {d : Ireg} {rs rs₀ : regset}, v' = v → Pregmap.set (.IR d) v rs (.IR d) = .Vptr b o →
+        Pregmap.set (.IR d) v' rs₀ (.IR d) = .Vptr b o := by
+      intro v v' d rs rs₀ e hv
+      rw [e]
+      exact (if_pos rfl).trans ((if_pos rfl).symm.trans hv)
+    have again : ∃ ks : List Ireg, (∀ r ∈ ks, Rel w.wide (rs (.IR r)) (s.regs (num r))) ∧ ordered i = false ∧
+        (∀ r ∈ scalars i, Scalar (only ks rs (.IR r))) ∧
+        ∃ rs₀', exec ge f i (only ks rs) m = .Next rs₀' m ∧ rs₀' (.IR d) = .Vptr b o := by
+      have on : ∀ {ks : List Ireg} {r}, r ∈ ks → only ks rs (.IR r) = rs (.IR r) := fun hr => if_pos hr
+      have h : ∀ r ∈ ss, Rel w.wide (rs (.IR r)) (s.regs (num r)) := fun r hr => (h r hr).2
+      cases i
+      case Pmov_rr => cases hi; cases hx; exact ⟨_,h,rfl,nofun,_,rfl,key (on (.head _)) hp⟩
+      case Paddq_ri => cases hi; cases hx; exact ⟨_,h,rfl,nofun,_,rfl,key (by rw [on (.head _)]) hp⟩
+      case Psubq_ri => cases hi; cases hx; exact ⟨_,h,rfl,nofun,_,rfl,key (by rw [on (.head _)]) hp⟩
+      case Psubq_rr d' s' =>
+        cases hi; cases hx
+        have hp : Pregmap.set (.IR d) (Val.subl (rs (.IR d)) (rs (.IR s'))) rs (.IR d) = .Vptr b o := hp
+        have he : Val.subl (rs (.IR d)) (rs (.IR s')) = .Vptr b o := (if_pos rfl).symm.trans hp
+        have hs : Scalar (rs (.IR s')) := by
+          intro b' o' e
+          rw [e] at he
+          revert he
+          cases rs (.IR d) <;> simp only [Val.subl] <;> intro he <;> (try contradiction)
+          split at he <;> (try split at he) <;> contradiction
+        refine ⟨[d,s'],?_,rfl,?_,_,rfl,key (by rw [on (.head _), on (.tail _ (.head _))]) hp⟩
+        · intro r hr
+          rcases List.mem_cons.mp hr with rfl | hr
+          · exact h _ (.head _)
+          · obtain rfl := List.mem_singleton.mp hr
+            exact (hr' _).widen fun b o e => (hs b o e).elim
+        · intro r hr
+          obtain rfl := List.mem_singleton.mp hr
+          rw [on (.tail _ (.head _))]
+          exact hs
+      case Pleaq d a =>
+        obtain ⟨b',x,c⟩ := a
+        cases c with
+        | inl n =>
+          cases hi; cases hx
+          refine ⟨_,h,rfl,nofun,_,rfl,key ?_ hp⟩
+          cases b' <;> cases x <;> simp [eval_addrmode64, parts, only]
+        | inr => exact nomatch hi
+      case Pcmov c d s =>
+        cases hi; cases hx
+        exact ⟨_,h,rfl,nofun,_,rfl,key (by rw [on (.head _), on (.tail _ (.head _))]; rfl) hp⟩
+      all_goals exact nomatch hi
+    obtain ⟨ks,hks,plain,none,rs₀,hx₀,hp₀⟩ := again
+    have regs : RegRel w.wide (only ks rs) s.regs := by
+      intro r
+      change Rel _ (if r ∈ ks then _ else _) _
+      split
+      · next hr => exact hks r hr
+      · trivial
+    have L := lower_sound (w := w.wide) low hx₀ (fun e => by rw [plain] at e; exact nomatch e)
+      (fun r hr => (none r hr).spot) regs hf
+    refine (run.and L.run).mono fun t ht => ⟨ht.1,fun _ _ _ => ?_⟩
+    have := ht.2.1 d
+    rwa [hp₀, ← hp] at this
+  · exact run.mono fun t ht => ⟨ht,fun b o e => (hp ⟨b,o,e⟩).elim⟩
 
 /-! ## Computation -/
 
@@ -225,9 +302,11 @@ theorem Facts.rsp_unclean {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k p
   intro hr
   have := h.clean _ hr
   rw [h.sp] at this
-  change (E.w.place E.w.stk).isSome = true at this
-  rw [good.fits.own] at this
-  exact nomatch this
+  rcases this.1 with this | this
+  · rw [good.fits.own] at this
+    exact nomatch this
+  · rw [good.fits.foreign] at this
+    exact nomatch this
 
 theorem Facts.small {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A e cs}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) : e + A.frame < 2^62 := by
@@ -244,17 +323,33 @@ theorem Facts.lowered_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) low hx good.fits h.data spots h.regs h.flags
+  have L := lower_sound (w := E.w) low hx (fun _ => ⟨good.fits,_,h.data⟩) spots h.regs h.flags
+  have R : Runs (fun t => (RegRel E.w rs' t.regs ∧ FlagRel rs' t.flags) ∧ ∀ d ss, derived i = some (d,ss) →
+      (∀ r ∈ ss, num r ∈ A.clean) → Clean E.w (rs' (.IR d)) (t.regs (num d))) ops s := by
+    cases hd : derived i with
+    | none => exact L.run.mono fun t ht => ⟨ht,nofun⟩
+    | some x =>
+      obtain ⟨d,ss⟩ := x
+      by_cases hs : ∀ r ∈ ss, num r ∈ A.clean
+      · have clean := fun r hr => h.clean r (hs r hr)
+        refine (derived_run hd low hx clean h.regs h.flags L.run).mono fun t ht => ⟨ht.1,fun d' ss' e _ => ?_⟩
+        cases e
+        have hk : Known E.w (rs' (.IR d)) := derived_known hd hx fun r hr => (clean r hr).1
+        by_cases hp : ∃ b o, rs' (.IR d) = .Vptr b o
+        · obtain ⟨b,o,hp⟩ := hp
+          exact ⟨hk,ht.2 b o hp⟩
+        · exact (ht.1.1 d).clean fun b o e => (hp ⟨b,o,e⟩).elim
+      · exact L.run.mono fun t ht => ⟨ht,fun d' ss' e hs' => by cases e; exact (hs hs').elim⟩
   have hsub : ∀ r, r ∉ touched i ops → r ∉ ops.flatMap Op.writes :=
     fun r hr hr' => hr (List.mem_append_right _ hr')
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
-  obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := run_ops good h.table hsmall code L.run h.outside
+  obtain ⟨t,ht,hrip,hmem,⟨⟨hregs,hflags⟩,hclean⟩,hsame⟩ := run_ops good h.table hsmall code R h.outside
     h.rip (hsub _ sp) h.rsp_eq choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have spEq : rs' (.IR .RSP) = rs (.IR .RSP) := L.same .RSP sp
   have hm := L.mem
   subst hm
-  refine ⟨h.table,?_,?_,hrip,hregs,hflags,?_,h.bounded,h.data,?_,?_,h.low,?_,?_,?_,?_,?_⟩
+  refine ⟨h.table,?_,?_,hrip,hregs,hflags,?_,h.bounded,by rw [hmem]; exact h.data,?_,?_,h.low,?_,?_,?_,?_,?_⟩
   · rw [L.pc, h.pc, next_index]
   · rw [spEq]; exact h.sp
   · rw [hmem]; exact h.mem
@@ -293,13 +388,13 @@ theorem Facts.lowered_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     · rcases List.mem_append.mp hr with hr | hr
       · obtain ⟨d,hd,he⟩ := List.mem_map.mp hr
         obtain rfl := num_inj he
-        exact .scalar (integral_scalar hd hx)
+        exact (integral_scalar hd hx).clean (hregs d)
       · obtain ⟨⟨d,ss⟩,hd,he⟩ := List.mem_map.mp hr
         obtain rfl := num_inj he
         obtain ⟨hd,hs⟩ := Option.filter_eq_some_iff.mp (Option.mem_toList.mp hd)
-        exact derived_clean hd hx fun r hr => h.clean r (of_decide_eq_true hs r hr)
+        exact hclean d ss hd (of_decide_eq_true hs)
     · obtain ⟨hr,hn⟩ := List.mem_filter.mp hr
-      rw [L.same r (of_decide_eq_true hn)]
+      rw [L.same r (of_decide_eq_true hn), hsame _ (hsub _ (of_decide_eq_true hn))]
       exact h.clean r hr
 
 theorem Facts.plain_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
@@ -342,14 +437,14 @@ theorem Facts.enter_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     (hx : exec ge fn (.Psubq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx good.fits h.data nofun h.regs h.flags
+  have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx nofun nofun h.regs h.flags
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := h.single good formed code L choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>
     L.same r (by simpa [touched, Op.writes] using fun e => hr (num_inj e))
   have hm := L.mem
   subst hm
-  refine ⟨h.table,?_,?_,hrip,hregs,hflags,?_,h.bounded,h.data,?_,?_,h.low,?_,?_,?_,?_,?_⟩
+  refine ⟨h.table,?_,?_,hrip,hregs,hflags,?_,h.bounded,by rw [hmem]; exact h.data,?_,?_,h.low,?_,?_,?_,?_,?_⟩
   · rw [L.pc, h.pc, next_index]
   · cases hx
     change Pregmap.set (.IR .RSP) (Val.subl (rs (.IR .RSP)) (.Vlong n)) rs (.IR .RSP) = _
@@ -400,7 +495,7 @@ theorem Facts.enter_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     by_cases e : r = .RSP
     · subst e
       exact absurd hr (h.rsp_unclean good)
-    · rw [other r e]
+    · rw [other r e, hsame _ (by simpa [Op.writes] using show num r ≠ rsp from fun e' => e (num_inj (b := .RSP) e'))]
       exact h.clean r hr
 
 theorem Facts.leave_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
@@ -411,14 +506,14 @@ theorem Facts.leave_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     (hx : exec ge fn (.Paddq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) (i := .Paddq_ri .RSP n) rfl hx good.fits h.data nofun h.regs h.flags
+  have L := lower_sound (w := E.w) (i := .Paddq_ri .RSP n) rfl hx nofun nofun h.regs h.flags
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := h.single good formed code L choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>
     L.same r (by simpa [touched, Op.writes] using fun e => hr (num_inj e))
   have hm := L.mem
   subst hm
-  refine ⟨h.table,?_,?_,hrip,hregs,hflags,?_,h.bounded,h.data,?_,?_,h.low,?_,?_,?_,?_,?_⟩
+  refine ⟨h.table,?_,?_,hrip,hregs,hflags,?_,h.bounded,by rw [hmem]; exact h.data,?_,?_,h.low,?_,?_,?_,?_,?_⟩
   · rw [L.pc, h.pc, next_index]
   · cases hx
     change Pregmap.set (.IR .RSP) (Val.addl (rs (.IR .RSP)) (.Vlong n)) rs (.IR .RSP) = _
@@ -456,7 +551,7 @@ theorem Facts.leave_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     by_cases e : r = .RSP
     · subst e
       exact absurd hr (h.rsp_unclean good)
-    · rw [other r e]
+    · rw [other r e, hsame _ (by simpa [Op.writes] using show num r ≠ rsp from fun e' => e (num_inj (b := .RSP) e'))]
       exact h.clean r hr
 
 end LCC.Binary.Calls

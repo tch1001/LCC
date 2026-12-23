@@ -79,6 +79,8 @@ inductive Op where
   | movslq (dst src : Reg)
   | jmp (cc : Option Nat) (disp : Int)
   | call (disp : Int)
+  | callReg (src : Reg)
+  | jmpReg (src : Reg)
   | ret
   deriving DecidableEq, Repr
 
@@ -267,6 +269,11 @@ def decodeModrm (op j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
   if op = 0x81 ∨ op = 0x83 then
     let w := if op = 0x83 then 1 else 4
     return ⟨k+w,.alu wide (← lift (group1 group)) rm (.imm (← immediate k w))⟩
+  if op = 0xff then
+    need (wide = false)
+    if group = 2 then return ⟨k,.callReg rm⟩
+    need (group = 4)
+    return ⟨k,.jmpReg rm⟩
   if op = 0x69 ∨ op = 0x6b then
     let w := if op = 0x6b then 1 else 4
     return ⟨k+w,.mul wide r rm (some (← immediate k w))⟩

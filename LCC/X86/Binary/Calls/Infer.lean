@@ -33,7 +33,7 @@ def area (code : Asm.code) (frame : Nat) : Nat × Nat :=
 def needs (facts : Option Abs) (i : Asm.Instruction) : Bool :=
   match facts, access i with
   | none, _ => false
-  | some A, none => (scalars i).any fun r => decide (num r ∉ A.plain)
+  | some A, none => (indirect i).isSome || (scalars i).any fun r => decide (num r ∉ A.plain)
   | some _, some (_,.Addrmode _ _ (.inr _)) => false
   | some A, some (x,.Addrmode b none (.inl o)) =>
     !(decide (b = some .RSP ∧ 0 ≤ o) || decide (b = some .RAX ∧ A.link = true) || direct A x b.toList)
@@ -70,6 +70,7 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
   | some (.jump l) => goto l
   | some (.branch _ l) => goto l ++ next A
   | some (.call id _) => next (A.called (promised P id))
+  | some (.callAny _ _) => next (A.called (P.all Promise.result))
   | some _ => []
   | none =>
     match access i with
@@ -114,31 +115,40 @@ def infer (P : List Promise) (given : List Reg) (code : Asm.code) : List (Option
   (settleFacts P code (code.length + 32)
     ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given)))).toList
 
+inductive Goal where
+  | function (id : Ident) | any | caller
+  deriving DecidableEq
+
 /-- The facts at each transfer to another function, and at each return. -/
-def leaves (code : Asm.code) (facts : List (Option Abs)) : List (Option Ident × Bool × Abs) :=
+def leaves (code : Asm.code) (facts : List (Option Abs)) : List (Goal × Bool × Abs) :=
   (code.zip facts).filterMap fun
-    | (.Pcall_s id _,some A) => some (some id,false,A)
-    | (.Pjmp_s id _,some A) => some (some id,true,A)
-    | (.Pret,some A) => some (none,true,A)
+    | (.Pcall_s id _,some A) => some (.function id,false,A)
+    | (.Pjmp_s id _,some A) => some (.function id,true,A)
+    | (.Pcall_r _ _,some A) => some (.any,false,A)
+    | (.Pjmp_r _ _,some A) => some (.any,true,A)
+    | (.Pret,some A) => some (.caller,true,A)
     | _ => none
 
-/-- Remove what some call or return does not support. -/
-def weaken (P : List Promise) (all : List (Ident × List (Option Ident × Bool × Abs))) : List Promise :=
+/-- Remove what some call or return does not support. An indirect call may
+    reach every function in `taken`. -/
+def weaken (taken : List Ident) (P : List Promise) (all : List (Ident × List (Goal × Bool × Abs))) : List Promise :=
   P.map fun p => {
     id := p.id
-    given := p.given.filter fun r => all.all fun g => g.2.all fun x => x.1 ≠ some p.id || r ∈ x.2.2.clean
+    given := p.given.filter fun r => all.all fun g => g.2.all fun x =>
+      !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.clean
     result := p.result && all.all fun g => g.1 ≠ p.id || g.2.all fun x => !x.2.1 ||
       match x.1 with
-      | some id => promised P id
-      | none => (0 : Reg) ∈ x.2.2.clean }
+      | .function id => promised P id
+      | .any => P.all Promise.result
+      | .caller => (0 : Reg) ∈ x.2.2.clean }
 
-def fixpoint (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
+def fixpoint (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
   | 0, P => P
   | fuel+1, P =>
-    let P' := weaken P (codes.map fun c =>
+    let P' := weaken taken P (codes.map fun c =>
       let given := match P.find? fun p => decide (p.id = c.1) with | some p => p.given | none => []
       (c.1,leaves c.2 (infer P given c.2)))
-    if P' = P then P else fixpoint codes fuel P'
+    if P' = P then P else fixpoint taken codes fuel P'
 
 /-- Bytes of stack arguments read through the back link. -/
 def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
@@ -155,9 +165,31 @@ structure Proposal where
   result : Bool
   facts : List (Option Abs)
 
-def proposals (codes : List (Ident × Asm.code)) : List Proposal :=
+/-- The code of all internal functions. -/
+def codes (p : Asm.program) : List (Ident × Asm.code) :=
+  p.prog_defs.filterMap fun d => match d.2 with
+    | .Gfun (.Internal fn) => some (d.1,fn.fn_code)
+    | _ => none
+
+/-- Symbols whose address an initializer contains. -/
+def exported (p : Asm.program) : List Ident :=
+  p.prog_defs.flatMap fun d => match d.2 with
+    | .Gvar v => v.gvar_init.filterMap fun
+      | .Init_addrof id _ => some id
+      | _ => none
+    | _ => []
+
+/-- Symbols whose address the program uses other than in a direct call. -/
+def taken (p : Asm.program) : List Ident :=
+  exported p ++ (codes p).flatMap fun c => c.2.filterMap fun
+    | .Pmov_rs _ id => some id
+    | .Pleaq _ (.Addrmode _ _ (.inr (id,_))) => some id
+    | _ => none
+
+def proposals (p : Asm.program) : List Proposal :=
+  let codes := codes p
   let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
-  let P := fixpoint codes (17 * codes.length + 1) (codes.map fun c => ⟨c.1,all,true⟩)
+  let P := fixpoint (taken p) codes (17 * codes.length + 1) (codes.map fun c => ⟨c.1,all,true⟩)
   P.map fun p => ⟨p.id,p.given,p.result,
     match codes.find? fun c => decide (c.1 = p.id) with
     | some c => infer P p.given c.2

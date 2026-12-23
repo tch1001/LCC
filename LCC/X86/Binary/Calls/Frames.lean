@@ -83,8 +83,11 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
     Genv.find_funct_ptr ge f.block = some (.Internal fn) ∧ fn.fn_code = f.code
   distinct : ∀ f ∈ E.table, ∀ g ∈ E.table, f.block = g.block → f = g
   foreign : ∀ f ∈ E.table, E.w.origin f.block = none
+  entry : ∀ f ∈ E.table, E.w.code f.block = some (E.bias + f.addr)
+  /-- Instructions which contain an address are right at one place only. -/
+  still : ∀ f ∈ E.table, f.fixed = true → E.bias = 0
   known : ∀ v ∈ E.vars, Genv.find_symbol ge v.id = some v.block ∧
-    E.w.place v.block = some (E.bias + v.addr,v.bytes.length)
+    E.w.place v.block = some (E.bias + v.addr,v.size)
   loaded : ∀ f ∈ E.table, Machine.Holds E.entry.mem (E.bias + f.addr) f.body
   range : ∀ f ∈ E.table, E.bias + f.addr + f.body.length ≤ 2^64
   apart : ∀ f ∈ E.table, E.bias + f.addr + f.body.length ≤ E.w.top - E.w.depth ∨
@@ -178,8 +181,8 @@ structure Frame (E : Env) (m : LCC.Mem) (mm : Machine.Mem) (A : Abs) (e : Nat) (
   slot : ∀ o : Nat, A.slot = some o →
     Mem.loadv .Mint64 m (.Vptr E.w.stk (ofs ((e + A.frame - o : Nat) : Int))) =
       some (.Vptr E.w.stk (ofs ((e : Int) - 8)))
-  spill : ∀ o ∈ A.spill, ∀ i : Nat, i < 8 →
-    CleanCell E.w (cell m E.w.stk (outer - ((e + A.frame - o : Nat) : Int) + i))
+  spill : ∀ o ∈ A.spill, e + A.frame - o ≤ E.w.depth ∧ ∀ i : Nat, i < 8 →
+    CleanCell E.w (cell m E.w.stk (outer - ((e + A.frame - o : Nat) : Int) + i)) (mm (E.w.top - (e + A.frame - o) + i))
 
 theorem Frame.mono {E m mm A B e cs} (h : Frame E m mm A e cs) (hab : A.Entails B) :
     Frame E m mm B e cs := by
@@ -204,7 +207,7 @@ theorem Frame.mono {E m mm A B e cs} (h : Frame E m mm A e cs) (hab : A.Entails 
 structure Resumes (w : World) (A : Abs) (cs : Bank) (result : Bool) : Prop where
   link : A.link = false
   plain : ∀ r, num r ∈ A.plain → num r ∈ callee ∧ Scalar (cs.val r)
-  clean : ∀ r, num r ∈ A.clean → (num r ∈ callee ∧ Clean w (cs.val r)) ∨ (num r = 0 ∧ result = true)
+  clean : ∀ r, num r ∈ A.clean → (num r ∈ callee ∧ Clean w (cs.val r) (cs.word (num r))) ∨ (num r = 0 ∧ result = true)
 
 /-- Suspended callers. The outermost return slot belongs to the machine
     caller: Asm keeps a null sentinel there, the machine an address. The
@@ -275,10 +278,12 @@ theorem Frame.above {E m m' mm mm' A e cs} (hw : E.w.Fits) (h : Frame E m mm A e
   · intro o ho
     have := hA.2.1 o ho
     exact ha.asm _ _ _ (by omega) (.inl (by omega)) (Int.le_of_eq mint64_size) (h.slot o ho)
-  · intro o ho i hi
+  · intro o ho
     have := hA.2.2.2.2.1 o ho
-    rw [ha.cells _ (by omega) (by omega)]
-    exact h.spill o ho i hi
+    obtain ⟨hd,hc⟩ := h.spill o ho
+    refine ⟨hd,fun i hi => ?_⟩
+    rw [ha.cells _ (by omega) (by omega), ha.bytes _ (by omega) (by omega)]
+    exact hc i hi
 
 theorem Stack.above {E : Env} {ge : genv} {m m' mm mm' e cs args result} (good : E.Good ge)
     (h : Stack E m mm e cs args result) (ha : Above E m m' mm mm' e) (low : e ≤ E.w.depth) :
@@ -339,14 +344,19 @@ theorem Above.data {E ch m m' v b o mm} {x n : Nat} {xs : Bytes} (hw : E.w.Fits)
     fun o => (storev_inv hs).2.2.1 _ _ (.inl (Ne.symm hb))
   refine ⟨fun e low => ⟨fun _ _ _ _ _ _ hl => load hl,fun a _ _ => write_other (by omega),
     fun o _ _ => cells o⟩,fun {A e cs} hA h => ⟨?_,fun r o hr => load (h.value r o hr),
-    fun o ho => load (h.slot o ho),fun o ho i hi => by rw [cells]; exact h.spill o ho i hi⟩⟩
-  intro r o hr
-  obtain ⟨hd,hv⟩ := h.saved r o hr
-  have := hA.1 _ hr
-  dsimp only at this
-  refine ⟨hd,?_⟩
-  rw [← hv]
-  exact congrArg (BitVec.ofNat 64) (read_congr fun i _ => write_other (by omega))
+    fun o ho => load (h.slot o ho),fun o ho => ?_⟩⟩
+  · intro r o hr
+    obtain ⟨hd,hv⟩ := h.saved r o hr
+    have := hA.1 _ hr
+    dsimp only at this
+    refine ⟨hd,?_⟩
+    rw [← hv]
+    exact congrArg (BitVec.ofNat 64) (read_congr fun i _ => write_other (by omega))
+  · have := hA.2.2.2.2.1 o ho
+    obtain ⟨hd,hc⟩ := h.spill o ho
+    refine ⟨hd,fun i hi => ?_⟩
+    rw [cells, write_other (by omega)]
+    exact hc i hi
 
 /-- A store away from all tracked slots of a frame. -/
 theorem Frame.other {E m m' mm A e cs ch v} {j n : Nat} {xs : Bytes} (hw : E.w.Fits) (hb : Bounded m E.w.stk)
@@ -375,12 +385,15 @@ theorem Frame.other {E m m' mm A e cs ch v} {j n : Nat} {xs : Bytes} (hw : E.w.F
     rw [read_other (by dsimp only at *; omega), hv]
   · exact fun r o hr => load (hA.1 _ hr) many64_size (away o (.inl ⟨_,hr⟩)) (h.value r o hr)
   · exact fun o ho => load (hA.2.1 o ho) mint64_size (away o (.inr (.inl ho))) (h.slot o ho)
-  · intro o ho i hi
+  · intro o ho
     have := hA.2.2.2.2.1 o ho
     have := away o (.inr (.inr ho))
-    refine (congrArg _ ((storev_inv hs).2.2.1 _ _ (.inr ?_))).mpr (h.spill o ho i hi)
-    rw [ofs_unsigned (by omega) (by omega)]
-    omega
+    obtain ⟨hd,hc⟩ := h.spill o ho
+    refine ⟨hd,fun i hi => ?_⟩
+    have := hc i hi
+    rwa [write_other (by omega), (storev_inv hs).2.2.1 _ _ (.inr (by
+      rw [ofs_unsigned (by omega) (by omega)]
+      omega))]
 
 theorem Active.low {T m b A o lo hi} (h : Active T m b A o lo hi) : o ≤ lo := by
   induction h with

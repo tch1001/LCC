@@ -51,7 +51,10 @@ private def dec (bs : Bytes) := decode.run bs
 #guard dec [0xeb,0xfe] == some ⟨2,.jmp none (-2)⟩
 #guard dec [0x0f,0x84,0,0,0,0x80] == some ⟨6,.jmp (some 4) (-2147483648)⟩
 #guard (dec [0xe8,0,0,0]).isNone                -- truncated displacement
-#guard (dec [0xff,0xe0]).isNone                 -- indirect jump
+#guard dec [0xff,0xe0] == some ⟨2,.jmpReg 0⟩
+#guard dec [0x41,0xff,0xd3] == some ⟨3,.callReg 11⟩
+#guard (dec [0xff,0x20]).isNone                 -- indirect jump through memory
+#guard (dec [0xff,0xd8]).isNone                 -- far call
 #guard (dec [0xc2,8,0]).isNone                  -- RET with a pop count
 #guard (dec [0x66,0x83,0xec,0x10]).isNone       -- 16-bit operand
 #guard (dec [0xf0,0x01,0x04,0x24]).isNone       -- LOCK
@@ -107,9 +110,9 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm)⟩
+  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false⟩
 /-- One variable of 16 bytes. -/
-private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,List.replicate 16 7⟩
+private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0)⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
   let g := make code args given
   closed [g] && g.sound [g] [v]
@@ -232,7 +235,7 @@ above: RSP at offset 96 with data in [104,112), called from a frame of 16
 bytes at offset 120 with data in [128,136). -/
 
 private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
-private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩]⟩
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩],false⟩
 private def stackMemory : Option LCC.Mem := do
   let (m,b) := Mem.alloc Mem.empty 0 200
   Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)

@@ -241,6 +241,13 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
       rip := next + BitVec.ofInt 64 disp
       regs := set r rsp p
       mem := write s.mem p.toNat (digits 8 next.toNat) }
+  | .callReg x =>
+    let p := r rsp - 8
+    some { s with
+      rip := r x
+      regs := set r rsp p
+      mem := write s.mem p.toNat (digits 8 next.toNat) }
+  | .jmpReg x => some { s with rip := r x }
   | .ret =>
     some { s with
       rip := BitVec.ofNat 64 (read s.mem (r rsp).toNat 8)

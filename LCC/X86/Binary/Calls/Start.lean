@@ -9,11 +9,11 @@ open Asm AsmexpandProof
 
 abbrev Separate (a n b k : Nat) : Prop := a + n ≤ b ∨ b + k ≤ a
 
-/-- A variable of the program, whose initial contents are these bytes. -/
+/-- A variable of the program, with its initializer. -/
 structure Var.Holds (v : Var) (p : Asm.program) : Prop where
   symbol : Genv.find_symbol (Genv.globalenv p) v.id = some v.block
   info : ∃ g, Genv.find_var_info (Genv.globalenv p) v.block = some g ∧ g.gvar_volatile = false ∧
-    contents g.gvar_init = some v.bytes
+    g.gvar_init = v.init
 
 /-- Functions and variables of a program at their link-time addresses, with
     a certificate for each function. A program may have more variables, but
@@ -22,18 +22,20 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   function : ∀ f ∈ T, ∃ fn, Genv.find_symbol (Genv.globalenv p) f.id = some f.block ∧
     Genv.find_funct_ptr (Genv.globalenv p) f.block = some (.Internal fn) ∧ fn.fn_code = f.code
   «variable» : ∀ v ∈ V, v.Holds p
+  /-- Addresses in initializers are link-time addresses of symbols. -/
+  filled : ∀ v ∈ V, contents (named T V) v.init = some v.pieces
   distinct : (T.map Fn.block).Nodup
   packed : ∀ f ∈ T, ∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length
-  single : ∀ v ∈ V, ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.bytes.length v'.addr v'.bytes.length
+  single : ∀ v ∈ V, ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size
   names : (V.map Var.block).Nodup
-  constant : ∀ f ∈ T, ∀ v ∈ V, Separate f.addr f.body.length v.addr v.bytes.length
+  constant : ∀ f ∈ T, ∀ v ∈ V, Separate f.addr f.body.length v.addr v.size
   sound : ∀ f ∈ T, f.Sound T V
   lengths : ∀ f ∈ T, f.lines.length < 2^64
   /-- Registers hold no pointer at the start except RSP. -/
   main : ∃ f ∈ T, f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given
   /-- Link-time addresses leave room for a stack above them. -/
   bounded : ∀ f ∈ T, f.addr + f.body.length ≤ 2^45
-  extent : ∀ v ∈ V, v.addr + v.bytes.length ≤ 2^45
+  extent : ∀ v ∈ V, v.addr + v.size ≤ 2^45
   /-- No variable is at the null address. -/
   positive : ∀ v ∈ V, 0 < v.addr
 
@@ -43,27 +45,34 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
 structure Entry (p : Asm.program) (T : List Fn) (V : List Var) (bias depth : Nat) (s : State) : Prop where
   rip : ∀ f ∈ T, f.id = p.prog_main → s.rip = BitVec.ofNat 64 (bias + f.addr)
   code : ∀ f ∈ T, Machine.Holds s.mem (bias + f.addr) f.body
-  data : ∀ v ∈ V, Machine.Holds s.mem (bias + v.addr) v.bytes
+  data : ∀ v ∈ V, Machine.Holds s.mem (bias + v.addr) (v.load bias)
+  /-- Code which contains link-time addresses is where it was linked. -/
+  still : ∀ f ∈ T, f.fixed = true → bias = 0
   range : ∀ f ∈ T, bias + f.addr + f.body.length ≤ 2^64
-  extent : ∀ v ∈ V, bias + v.addr + v.bytes.length < 2^64
+  extent : ∀ v ∈ V, bias + v.addr + v.size < 2^64
   /-- The stack region neither wraps nor meets the code or the data. -/
   room : depth < (s.regs rsp).toNat
   high : (s.regs rsp).toNat + 8 < 2^64
   apart : ∀ f ∈ T, Separate ((s.regs rsp).toNat - depth) depth (bias + f.addr) f.body.length
-  clear : ∀ v ∈ V, Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + v.addr) v.bytes.length
+  clear : ∀ v ∈ V, Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + v.addr) v.size
 
 /-- The variables at their loaded addresses. -/
 def placed (V : List Var) (bias : Nat) (b : LCC.Block) : Option (Nat × Nat) :=
-  (V.find? fun v => decide (v.block = b)).map fun v => (bias + v.addr,v.bytes.length)
+  (V.find? fun v => decide (v.block = b)).map fun v => (bias + v.addr,v.size)
+
+/-- The functions at their loaded addresses. -/
+def entries (T : List Fn) (bias : Nat) (b : LCC.Block) : Option Nat :=
+  (T.find? fun f => decide (f.block = b)).map fun f => bias + f.addr
 
 /-- The interpretation of Asm memory for one caller. -/
-def world (V : List Var) (b : LCC.Block) (bias top depth : Nat) : World := ⟨placed V bias,b,top,depth⟩
+def world (T : List Fn) (V : List Var) (b : LCC.Block) (bias top depth : Nat) : World :=
+  ⟨placed V bias,b,top,depth,entries T bias⟩
 
 def env (T : List Fn) (V : List Var) (b : LCC.Block) (bias depth : Nat) (s : State) : Env :=
-  ⟨world V b bias (s.regs rsp).toNat depth,T,V,bias,s⟩
+  ⟨world T V b bias (s.regs rsp).toNat depth,T,V,bias,s⟩
 
 theorem placed_inv {V bias b a n} (h : placed V bias b = some (a,n)) :
-    ∃ v ∈ V, v.block = b ∧ a = bias + v.addr ∧ n = v.bytes.length := by
+    ∃ v ∈ V, v.block = b ∧ a = bias + v.addr ∧ n = v.size := by
   obtain ⟨v,hv,he⟩ := Option.map_eq_some_iff.mp h
   have hb : decide (v.block = b) = true := List.find?_some (p := fun v : Var => decide (v.block = b)) hv
   cases he
@@ -87,7 +96,7 @@ theorem nodup_map {α β : Type} {g : α → β} {T : List α} (h : (T.map g).No
     · exact ih h.2 f h1 f' h2 e
 
 theorem placed_eq {V : List Var} (h : (V.map Var.block).Nodup) {bias v} (hv : v ∈ V) :
-    placed V bias v.block = some (bias + v.addr,v.bytes.length) := by
+    placed V bias v.block = some (bias + v.addr,v.size) := by
   unfold placed
   have hp : decide (v.block = v.block) = true := decide_eq_true rfl
   cases hg : V.find? fun g => decide (g.block = v.block) with
@@ -96,6 +105,25 @@ theorem placed_eq {V : List Var} (h : (V.map Var.block).Nodup) {bias v} (hv : v 
     have hb : decide (g.block = v.block) = true :=
       List.find?_some (p := fun g : Var => decide (g.block = v.block)) hg
     rw [nodup_map h g (List.mem_of_find?_eq_some hg) v hv (of_decide_eq_true hb)]
+    rfl
+
+theorem entries_inv {T bias b a} (h : entries T bias b = some a) :
+    ∃ f ∈ T, f.block = b ∧ a = bias + f.addr := by
+  obtain ⟨f,hf,he⟩ := Option.map_eq_some_iff.mp h
+  have hb : decide (f.block = b) = true := List.find?_some (p := fun f : Fn => decide (f.block = b)) hf
+  cases he
+  exact ⟨f,List.mem_of_find?_eq_some hf,of_decide_eq_true hb,rfl⟩
+
+theorem entries_eq {T : List Fn} (h : (T.map Fn.block).Nodup) {bias f} (hf : f ∈ T) :
+    entries T bias f.block = some (bias + f.addr) := by
+  unfold entries
+  have hp : decide (f.block = f.block) = true := decide_eq_true rfl
+  cases hg : T.find? fun g => decide (g.block = f.block) with
+  | none => exact absurd hp (List.find?_eq_none.mp hg f hf)
+  | some g =>
+    have hb : decide (g.block = f.block) = true :=
+      List.find?_some (p := fun g : Fn => decide (g.block = f.block)) hg
+    rw [nodup_map h g (List.mem_of_find?_eq_some hg) f hf (of_decide_eq_true hb)]
     rfl
 
 theorem not_function {p : Asm.program} {b : LCC.Block} {f g}
@@ -117,7 +145,13 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       obtain ⟨v,hv,hb',_⟩ := placed_inv (a := x.1) (n := x.2) hp
       exact absurd hb' (hb v hv)
   constructor
-  · refine ⟨entry.room,limit,entry.high,none_of new,?_,?_,?_⟩
+  · refine ⟨entry.room,limit,entry.high,none_of new,?_,?_,?_,?_⟩
+    · change entries T bias b = none
+      cases he : entries T bias b with
+      | none => rfl
+      | some a =>
+        obtain ⟨f,hf,hb,_⟩ := entries_inv he
+        exact absurd hb (fresh f hf)
     · intro b' a n hp
       obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
       exact ⟨Nat.lt_of_lt_of_le (h.positive v hv) (Nat.le_add_left _ _),entry.extent v hv⟩
@@ -145,6 +179,8 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     · obtain ⟨g,hg,_⟩ := (h.variable v hv).info
       rw [e] at hg
       exact not_function hfn hg
+  · exact fun f hf => entries_eq h.distinct hf
+  · exact entry.still
   · exact fun v hv => ⟨(h.variable v hv).symbol,placed_eq h.names hv⟩
   · exact entry.code
   · exact entry.range
@@ -232,25 +268,31 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     rw [old b' o (.inl hb)]
     unfold cell
     rw [Mem.alloc_contents _ _ _ _ _ ha, PMap.gso _ _ _ _ (by rwa [← Mem.alloc_result _ _ _ _ _ ha])]
+  have access : ∀ b' o k q, b' ≠ b → Mem.perm m b' o k q → Mem.perm m₀ b' o k q := by
+    intro b' o k q hb hq
+    unfold Mem.perm at hq
+    rw [hacc] at hq
+    exact Mem.perm_alloc_4 _ _ _ _ _ ha b' o k q hq hb
   have filled : ∀ b' a n, placed V bias b' = some (a,n) → b' ≠ b ∧
       (∀ o k q, Mem.perm m b' o k q → 0 ≤ o ∧ o < n) ∧
-      ∀ i < n, ∃ x, s.mem (a + i) = x ∧ x < 256 ∧ cell m b' i = .Byte (BitVec.ofNat 8 x) := by
+      ∀ i : Nat, i < n → CleanCell (env T V b bias depth s).w (cell m b' i) (s.mem (a + i)) := by
     intro b' a n hp
     obtain ⟨v,hv,rfl,rfl,rfl⟩ := placed_inv hp
-    obtain ⟨g,hg,hvol,hc⟩ := (h.variable v hv).info
-    obtain ⟨h1,h2⟩ := contents_memory hg hm hvol hc
+    obtain ⟨g,hg,hvol,hinit⟩ := (h.variable v hv).info
+    have hc := h.filled v hv
+    rw [← hinit] at hc
+    obtain ⟨h1,h2⟩ := contents_memory (fun id a o hn => named_clean good (named_sound hn) o) hg hm hvol hc
+    change (∀ o k q, Mem.perm m₀ v.block o k q → 0 ≤ o ∧ o < (v.load bias).length) at h1
+    rw [v.load_length] at h1
     have hb := new v hv
-    refine ⟨hb,fun o k q hq => h1 o k q ?_,fun i hi => ?_⟩
-    · unfold Mem.perm at hq
-      rw [hacc] at hq
-      exact Mem.perm_alloc_4 _ _ _ _ _ ha v.block o k q hq hb
-    · obtain ⟨x,hx,hs,hcell⟩ := h2 i hi
-      refine ⟨x,?_,hs,(same _ _ hb).trans hcell⟩
-      have := entry.data v hv
-      unfold Machine.Holds at this
-      have hget := fetch_get (m := s.mem) (p := bias + v.addr) hi
-      rw [this, hx] at hget
-      exact (Option.some.inj hget).symm
+    refine ⟨hb,fun o k q hq => h1 o k q (access _ o k q hb hq),fun i hi => ?_⟩
+    rw [same _ _ hb]
+    refine h2 i _ ?_
+    have hlen : i < (v.load bias).length := by rw [v.load_length]; exact hi
+    have hget := fetch_get (m := s.mem) (p := bias + v.addr) hlen
+    have := entry.data v hv
+    unfold Machine.Holds at this
+    rwa [this] at hget
   refine Facts.arrive (f := f) (k := 0) (pc := 0) (A := .entry f.given) (e := 0)
     (cs := bank (entryRegs p (.Vptr b (ofs 0)) .Vundef) s) ?_ (h.sound f hf).entry
   have undef : ∀ r, r ≠ .RSP → entryRegs p (.Vptr b (ofs 0)) .Vundef (.IR r) = .Vundef := by
@@ -289,11 +331,9 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
           trivial
         · exact nomatch hq
       · obtain ⟨a,n,hp,lo,hi,rfl⟩ := World.data_some hq
-        obtain ⟨x,hx,hs,hcell⟩ := (filled b' a n hp).2.2 o.toNat (by omega)
+        have hcell := (filled b' a n hp).2.2 o.toNat (by omega)
         rw [show (o.toNat : Int) = o by omega] at hcell
-        rw [hcell, hx]
-        change x = (BitVec.ofNat 8 x).toNat
-        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hs]
+        exact hcell.cell
     · intro o ho
       have : (0 : Int) ≤ (depth : Int) := Int.natCast_nonneg _
       exact blank o (Int.lt_of_lt_of_le ho (Int.sub_le_self _ this))
@@ -303,11 +343,12 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     exact Mem.perm_alloc_3 _ _ _ _ _ ha o k q hq
   · constructor
     · exact fun b' a n hp => (filled b' a n hp).2.1
-    · intro b' a n hp o lo hi
-      obtain ⟨x,_,_,hcell⟩ := (filled b' a n hp).2.2 o.toNat (by omega)
-      rw [show (o.toNat : Int) = o by omega] at hcell
-      rw [hcell]
-      trivial
+    · exact fun b' a n hp => (filled b' a n hp).2.2
+    · intro b' hc o k q hq
+      obtain ⟨a,he⟩ := Option.isSome_iff_exists.mp hc
+      obtain ⟨g,hg,rfl,_⟩ := entries_inv he
+      obtain ⟨_,_,hfn,_⟩ := h.function g hg
+      exact ((Genv.init_mem_characterization_2 p hfn hm).2 o k q (access _ o k q (fresh g hg) hq)).2
   · exact fun _ _ _ => rfl
   · rw [hargs]
     exact .base (sentinel_load hst)

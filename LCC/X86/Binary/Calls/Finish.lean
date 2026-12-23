@@ -26,7 +26,7 @@ structure Returned (data : Nat → Prop) (n : Int32) (depth : Nat) (s t : State)
 
 /-- Addresses of the variables in a table. -/
 def Variable (V : List Var) (bias a : Nat) : Prop :=
-  ∃ v ∈ V, bias + v.addr ≤ a ∧ a < bias + v.addr + v.bytes.length
+  ∃ v ∈ V, bias + v.addr ≤ a ∧ a < bias + v.addr + v.size
 
 theorem env_stop {T V b bias depth s} : (env T V b bias depth s).Stop = Popped s := by
   funext t
@@ -77,7 +77,7 @@ theorem Arrives.returned {T V b bias depth s u t n} (h : Arrives (env T V b bias
     · have := h.stop
       rwa [env_stop] at this
     · obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
-      have : ¬ (bias + v.addr ≤ a ∧ a < bias + v.addr + v.bytes.length) := fun h => hd ⟨v,hv,h⟩
+      have : ¬ (bias + v.addr ≤ a ∧ a < bias + v.addr + v.size) := fun h => hd ⟨v,hv,h⟩
       omega
 
 theorem Enough.limit {p : Asm.program} {depth : Nat} (h : Enough p depth) : (depth : Int) ≤ outer := by
@@ -132,9 +132,9 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
   decide ((T.map Fn.block).Nodup ∧ (V.map Var.block).Nodup) &&
     T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ f.addr + f.body.length ≤ 2^45 ∧
       (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
-      ∀ v ∈ V, Separate f.addr f.body.length v.addr v.bytes.length)) &&
-    V.all (fun v => decide (v.addr + v.bytes.length ≤ 2^45 ∧ 0 < v.addr ∧
-      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.bytes.length v'.addr v'.bytes.length)) &&
+      ∀ v ∈ V, Separate f.addr f.body.length v.addr v.size)) &&
+    V.all (fun v => decide (contents (named T V) v.init = some v.pieces ∧ v.addr + v.size ≤ 2^45 ∧ 0 < v.addr ∧
+      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size)) &&
     T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
 
 theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
@@ -143,9 +143,9 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (variables : ∀ v ∈ V, v.Holds p) : Linked p T V := by
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
   obtain ⟨⟨⟨⟨h1,h2⟩,hT⟩,hV⟩,hm⟩ := h
-  exact ⟨functions,variables,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2,h2,
+  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,h2,
     fun f hf => (hT f hf).2.2.2.2,
     fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
-    fun v hv => (hV v hv).1,fun v hv => (hV v hv).2.1⟩
+    fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1⟩
 
 end LCC.Binary.Calls

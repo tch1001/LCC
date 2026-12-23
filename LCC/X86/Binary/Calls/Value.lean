@@ -102,6 +102,8 @@ structure World where
   /-- Address of the caller's return slot, that is RSP at entry. -/
   top : Nat
   depth : Nat
+  /-- Address of the first instruction of each function. -/
+  code : LCC.Block → Option Nat
 
 /-- Address of a data byte outside the stack. -/
 def World.data (w : World) (b : LCC.Block) (o : Int) : Option Nat :=
@@ -128,21 +130,92 @@ def Rel (w : World) : Val → Word → Prop
 theorem Rel.stack {w : World} {o x} : Rel w (.Vptr w.stk o) x ↔ x = w.slot o := by
   simp [Rel, World.origin, World.slot]
 
-/-- An address in a data block, or no address at all. -/
-def Clean (w : World) : Val → Prop
-  | .Vptr b _ => (w.place b).isSome = true
-  | _ => True
-
-/-- A cell with no part of any other address. -/
-def CleanCell (w : World) : Memval → Prop
-  | .Fragment v _ _ => Clean w v
-  | _ => True
-
 def MRel (w : World) : Memval → Nat → Prop
   | .Undef, _ => True
   | .Byte b, y => y = b.toNat
   | .Fragment v .Q64 k, y => k < 8 ∧ ∃ x, Rel w v x ∧ y = byteOf x.toNat (7-k)
   | .Fragment _ .Q32 _, _ => False
+
+/-! ## Known values
+
+A code pointer in Asm is a return address or the address of a function.
+`Rel` leaves both open. Registers and cells known to be clean hold no return
+address and no address in the stack, and there a function pointer is the
+address of its first instruction. -/
+
+/-- The same memory, where code blocks also have an address. -/
+def World.wide (w : World) : World :=
+  { w with place := fun b => (w.place b).or ((w.code b).map fun a => (a,0)) }
+
+/-- No address, or one of a variable or function. -/
+def Known (w : World) : Val → Prop
+  | .Vptr b _ => (w.place b).isSome = true ∨ (w.code b).isSome = true
+  | _ => True
+
+/-- A known value and its word. -/
+def Clean (w : World) (v : Val) (x : Word) : Prop := Known w v ∧ Rel w.wide v x
+
+def KnownCell (w : World) : Memval → Prop
+  | .Fragment v _ _ => Known w v
+  | _ => True
+
+/-- A cell with no part of any other address, and its byte. -/
+def CleanCell (w : World) (c : Memval) (y : Nat) : Prop := KnownCell w c ∧ MRel w.wide c y
+
+theorem World.wide_origin {w : World} {b : LCC.Block} (h : b = w.stk ∨ (w.place b).isSome = true) :
+    w.wide.origin b = w.origin b := by
+  unfold World.origin
+  change (if b = w.stk then _ else ((w.place b).or _).map _) = _
+  split
+  · rfl
+  · next hb =>
+    obtain ⟨x,hx⟩ := Option.isSome_iff_exists.mp (h.resolve_left hb)
+    rw [hx]
+    rfl
+
+/-- What is related in the stack and in variables is so in either sense. -/
+theorem Rel.widen {w : World} {v x} (h : Rel w v x)
+    (hv : ∀ b o, v = .Vptr b o → b = w.stk ∨ (w.place b).isSome = true) : Rel w.wide v x := by
+  cases v with
+  | Vptr b o =>
+    intro a ha
+    rw [World.wide_origin (hv b o rfl)] at ha
+    exact h a ha
+  | _ => exact h
+
+/-- A value which is no address of code is clean by itself. -/
+theorem Rel.clean {w : World} {v x} (h : Rel w v x)
+    (hv : ∀ b o, v = .Vptr b o → (w.place b).isSome = true) : Clean w v x := by
+  refine ⟨?_,h.widen fun b o e => .inr (hv b o e)⟩
+  cases v with
+  | Vptr b o => exact .inl (hv b o rfl)
+  | _ => trivial
+
+theorem Clean.rel {w : World} {v x} (h : Clean w v x) : Rel w v x := by
+  cases v with
+  | Vptr b o =>
+    intro a ha
+    refine h.2 a ?_
+    rw [World.wide_origin]
+    · exact ha
+    · by_cases hb : b = w.stk
+      · exact .inl hb
+      · unfold World.origin at ha
+        rw [if_neg hb] at ha
+        obtain ⟨y,hy,_⟩ := Option.map_eq_some_iff.mp ha
+        exact .inr (by rw [hy]; rfl)
+  | _ => exact h.2
+
+theorem CleanCell.cell {w : World} {c y} (h : CleanCell w c y) : MRel w c y := by
+  obtain ⟨h1,h2⟩ := h
+  cases c with
+  | Fragment v q k =>
+    cases q with
+    | Q64 =>
+      obtain ⟨hk,x,hx,hy⟩ := h2
+      exact ⟨hk,x,Clean.rel ⟨h1,hx⟩,hy⟩
+    | Q32 => exact h2
+  | _ => exact h2
 
 @[simp] theorem Rel.undef {w x} : Rel w .Vundef x := trivial
 @[simp] theorem Rel.int {w n x} : Rel w (.Vint n) x ↔ low x = n := Iff.rfl
@@ -388,11 +461,9 @@ theorem load_value {w : World} {m p} {ch : MemoryChunk} {cs : List Memval} (hc :
   · exact load64 (.inr rfl) len h
   · exact narrow_value hc len h
 
-/-- Values read from clean cells are clean, and small ones always are. -/
-theorem clean_value {w : World} {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch)
-    (h : small ch = true ∨ ∀ c ∈ cs, CleanCell w c) : Clean w (decode_val ch cs) := by
-  have large : (∀ c ∈ cs, CleanCell w c) → Clean w (proj_value .Q64 cs) := by
-    intro h
+private theorem known_value {w : World} {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch)
+    (h : ∀ c ∈ cs, KnownCell w c) : Known w (decode_val ch cs) := by
+  have large : Known w (proj_value .Q64 cs) := by
     unfold proj_value
     split
     next v _ _ _ =>
@@ -405,10 +476,17 @@ theorem clean_value {w : World} {ch : MemoryChunk} {cs : List Memval} (hc : Chun
   · rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact trivial
   · rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first
       | exact trivial
-      | (have := large (h.resolve_left (by decide))
-         revert this
+      | (revert large
          simp only [Archi.ptr64, if_true]
          cases proj_value .Q64 cs <;> intro key <;> first | exact key | trivial)
+
+/-- Values read from clean cells are clean. -/
+theorem clean_value {w : World} {m p} {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch)
+    (len : cs.length = width ch) (h : ∀ k c, cs[k]? = some c → CleanCell w c (m (p+k))) :
+    Clean w (decode_val ch cs) (got ch m p) := by
+  refine ⟨known_value hc fun c hm => ?_,load_value hc len fun k c hk => (h k c hk).2⟩
+  obtain ⟨k,hk⟩ := List.getElem?_of_mem hm
+  exact (h k c hk).1
 
 theorem small_value {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch) (h : small ch = true) (b o) :
     decode_val ch cs ≠ .Vptr b o := by
@@ -503,21 +581,20 @@ theorem encoded {w ch v x} (hc : Chunk ch) (hv : Rel w v x) :
   · cases v <;> first | exact undef_cells (n := 2) h | exact part (by decide) hv h
 
 /-- A store leaves clean cells, unless it stores an address. -/
-theorem clean_cells {w : World} {ch : MemoryChunk} {v : Val} (hc : Chunk ch)
-    (h : small ch = true ∨ Clean w v) : ∀ c ∈ encode_val ch v, CleanCell w c := by
-  intro c hm
-  obtain ⟨k,hk⟩ := List.getElem?_of_mem hm
-  have undef : ∀ {n : Nat}, (List.replicate n Memval.Undef)[k]? = some c → CleanCell w c := by
+theorem clean_cells {w : World} {ch : MemoryChunk} {v : Val} {x : Word} (hc : Chunk ch) (hr : Rel w v x)
+    (h : small ch = true ∨ Clean w v x) {k c} (hk : (encode_val ch v)[k]? = some c) :
+    CleanCell w c (byteOf x.toNat k) := by
+  have undef : ∀ {n : Nat}, (List.replicate n Memval.Undef)[k]? = some c → CleanCell w c (byteOf x.toNat k) := by
     intro n h
     obtain ⟨_,he⟩ := List.getElem?_eq_some_iff.mp h
     rw [List.getElem_replicate] at he
     subst he
-    trivial
-  have bytes : ∀ {bl : List LCC.Byte}, (inj_bytes bl)[k]? = some c → CleanCell w c := by
+    exact ⟨trivial,trivial⟩
+  have bytes : ∀ {bl : List LCC.Byte}, (inj_bytes bl)[k]? = some c → KnownCell w c := by
     intro bl h
     obtain ⟨b,_,rfl⟩ := List.mem_map.mp (List.mem_of_getElem? h)
     trivial
-  have value : ∀ {v}, Clean w v → (inj_value .Q64 v)[k]? = some c → CleanCell w c := by
+  have value : ∀ {v}, Known w v → (inj_value .Q64 v)[k]? = some c → KnownCell w c := by
     intro v hv h
     have hk : k < 8 := by
       have := (List.getElem?_eq_some_iff.mp h).1
@@ -525,10 +602,23 @@ theorem clean_cells {w : World} {ch : MemoryChunk} {v : Val} (hc : Chunk ch)
     rw [fragment_cells hk] at h
     cases h
     exact hv
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases v <;> first
-    | exact undef hk
-    | exact bytes hk
-    | exact value (h.resolve_left (by decide)) hk
-    | exact value (v := _) trivial hk
+  by_cases hs : small ch = true ∧ ∃ b o, v = .Vptr b o
+  · obtain ⟨hs,b,o,rfl⟩ := hs
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first
+      | exact absurd hs (by decide)
+      | exact undef (n := 4) hk
+      | exact undef (n := 1) hk
+      | exact undef (n := 2) hk
+  · have wide : Rel w.wide v x ∧ (small ch = true ∨ Known w v) := by
+      rcases h with h | h
+      · exact ⟨hr.widen fun b o e => (hs ⟨h,b,o,e⟩).elim,.inl h⟩
+      · exact ⟨h.2,.inr h.1⟩
+    refine ⟨?_,encoded hc wide.1 k c hk⟩
+    have h := wide.2
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases v <;> first
+      | exact (undef hk).1
+      | exact bytes hk
+      | exact value (h.resolve_left (by decide)) hk
+      | exact value (v := _) trivial hk
 
 end LCC.Binary.Calls

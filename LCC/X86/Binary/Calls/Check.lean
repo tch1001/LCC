@@ -22,15 +22,9 @@ structure Table (u : Input) (T : List Fn) (V : List Var) : Prop extends Linked u
   whole : V.map Var.id = variableIds u.program
   named : ∀ v ∈ V, ∃ s, v.Names u s
 
-/-- The code of all internal functions. -/
-def codes (p : Asm.program) : List (Ident × Asm.code) :=
-  p.prog_defs.filterMap fun d => match d.2 with
-    | .Gfun (.Internal fn) => some (d.1,fn.fn_code)
-    | _ => none
-
 /-- The certified table of all internal functions and variables. -/
 def table (u : Input) : Option (List Fn × List Var) :=
-  match tabulate u (proposals (codes u.program)) (definedIds u.program), allocateAll u (variableIds u.program) with
+  match tabulate u (proposals u.program) (definedIds u.program), allocateAll u (variableIds u.program) with
   | some T, some V => if certified u.program T.val V.val then some (T.val,V.val) else none
   | _, _ => none
 
@@ -78,11 +72,13 @@ theorem checkRun_sound {name p obj exe fuel depth} (h : checkRun name p obj exe 
 
 /-! ## The entry contract -/
 
-/-- Symbols present in both files, and their bytes in the linked image. -/
+/-- Symbols present in both files, and their bytes in the linked image,
+    which holds no address. -/
 def _root_.LCC.Binary.Input.parts (u : Input) : Parts where
   main a := ∃ l, Located u u.program.prog_main l ∧ l.exe.addr = a
   code a xs := ∃ id l, Located u id l ∧ l.exe.addr = a ∧ l.exe.bytes u.exe = xs
-  data a xs := ∃ id l, DataAt u id l ∧ l.exe.addr = a ∧ l.exe.bytes u.exe = xs
+  data _ a xs := ∃ id l, DataAt u id l ∧ l.exe.addr = a ∧ l.exe.bytes u.exe = xs
+  fixed := False
 
 theorem Table.lookup {u T V} (h : Table u T V) {id l} (hl : Located u id l) :
     ∃ f ∈ T, f.id = id ∧ f.addr = l.exe.addr ∧ f.body = l.exe.bytes u.exe := by
@@ -93,7 +89,7 @@ theorem Table.lookup {u T V} (h : Table u T V) {id l} (hl : Located u id l) :
   exact ⟨f,hf,rfl,d.addr,d.bytes⟩
 
 theorem Table.lists {u T V} (h : Table u T V) : u.parts.Lists u.program T V := by
-  constructor
+  refine ⟨?_,?_,?_,?_⟩
   · intro a
     constructor
     · rintro ⟨l,hl,rfl⟩
@@ -110,17 +106,24 @@ theorem Table.lists {u T V} (h : Table u T V) : u.parts.Lists u.program T V := b
     · rintro ⟨f,hf,rfl,rfl⟩
       obtain ⟨l,fn,d⟩ := h.described f hf
       exact ⟨_,l,d.located,d.addr.symm,d.bytes.symm⟩
-  · intro a xs
+  · intro bias _ a xs
+    have load : ∀ {v : Var} {l}, v.Names u l → v.load bias = l.exe.bytes u.exe := by
+      intro v l d
+      rw [Var.load, d.bytes, plain_load]
     constructor
     · rintro ⟨id,l,hl,rfl,rfl⟩
       have hm : id ∈ V.map Var.id := by rw [h.whole]; exact hl.1
       obtain ⟨v,hv,rfl⟩ := List.mem_map.mp hm
       obtain ⟨l',d⟩ := h.named v hv
       obtain rfl := d.located.unique hl
-      exact ⟨v,hv,d.addr,d.bytes⟩
+      exact ⟨v,hv,d.addr,load d⟩
     · rintro ⟨v,hv,rfl,rfl⟩
       obtain ⟨l,d⟩ := h.named v hv
-      exact ⟨_,l,d.located,d.addr.symm,d.bytes.symm⟩
+      exact ⟨_,l,d.located,d.addr.symm,(load d).symm⟩
+  · intro f hf hx
+    obtain ⟨_,_,d⟩ := h.described f hf
+    rw [d.free] at hx
+    exact nomatch hx
 
 /-! ## Composition with the expanded semantics -/
 

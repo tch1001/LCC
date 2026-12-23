@@ -93,13 +93,47 @@ structure Fn where
   /-- Whether RAX is clean on return. -/
   result : Bool
   lines : List Line
+  /-- Some instruction contains the link-time address of a symbol. -/
+  fixed : Bool := false
 
-/-- A global variable: link-time address and bytes at program start. -/
+/-- Initial contents of a variable: one byte, or eight bytes which hold the
+    loaded address of something at the given link-time address. -/
+inductive Piece where
+  | byte (x : Nat)
+  | word (a : Nat)
+  deriving DecidableEq, Repr
+
+def Piece.size : Piece → Nat
+  | .byte _ => 1
+  | .word _ => 8
+
+def Piece.load (bias : Nat) : Piece → Bytes
+  | .byte x => [x]
+  | .word a => digits 8 (bias + a)
+
+/-- A global variable: initializer, link-time address and contents. -/
 structure Var where
   id : Ident
   block : LCC.Block
   addr : Nat
-  bytes : Bytes
+  init : List InitData
+  pieces : List Piece
+
+def Var.size (v : Var) : Nat := (v.pieces.map Piece.size).sum
+
+/-- The bytes at program start. -/
+def Var.load (v : Var) (bias : Nat) : Bytes := v.pieces.flatMap (Piece.load bias)
+
+theorem Piece.load_length (p : Piece) (bias : Nat) : (p.load bias).length = p.size := by
+  cases p
+  · rfl
+  · exact digits_length ..
+
+@[simp] theorem Var.load_length (v : Var) (bias : Nat) : (v.load bias).length = v.size := by
+  unfold Var.load Var.size
+  rw [List.length_flatMap]
+  congr 1
+  exact List.map_congr_left fun p _ => p.load_length bias
 
 def Fn.code (f : Fn) : Asm.code := f.lines.map Line.instr
 
@@ -227,6 +261,12 @@ def access : Asm.Instruction → Option (Access × Addrmode)
   | .Pmov_mr_a a r => some (.store r .Many64,a)
   | _ => none
 
+/-- Calls and jumps through a register. The flag marks a jump. -/
+def indirect : Asm.Instruction → Option (Ireg × Bool)
+  | .Pcall_r r _ => some (r,false)
+  | .Pjmp_r r _ => some (r,true)
+  | _ => none
+
 /-- The machine forms of loads and stores through registers. -/
 def loadOp (ch : MemoryChunk) (d : Reg) (x : Address) : Op :=
   match ch with
@@ -247,18 +287,49 @@ def Target (f g : Fn) (pc : Nat) (disp : Int) (args : Nat) (A : Abs) : Prop :=
 instance (f g : Fn) (pc : Nat) (disp : Int) (args : Nat) (A : Abs) : Decidable (Target f g pc disp args A) := by
   unfold Target; infer_instance
 
+/-- The link-time address of a variable or function. -/
+def Named (T : List Fn) (V : List Var) (id : Ident) (a : Nat) : Prop :=
+  (∃ v ∈ V, v.id = id ∧ v.addr = a) ∨ ∃ g ∈ T, g.id = id ∧ g.addr = a
+
+def named (T : List Fn) (V : List Var) (id : Ident) : Option Nat :=
+  match V.find? fun v => decide (v.id = id) with
+  | some v => some v.addr
+  | none => (T.find? fun g => decide (g.id = id)).map Fn.addr
+
+theorem named_sound {T V id a} (h : named T V id = some a) : Named T V id a := by
+  unfold named at h
+  split at h
+  · next v hv =>
+    have hb := List.find?_some (p := fun v : Var => decide (v.id = id)) hv
+    exact .inl ⟨v,List.mem_of_find?_eq_some hv,of_decide_eq_true hb,Option.some.inj h⟩
+  · obtain ⟨g,hg,he⟩ := Option.map_eq_some_iff.mp h
+    have hb := List.find?_some (p := fun g : Fn => decide (g.id = id)) hg
+    exact .inr ⟨g,List.mem_of_find?_eq_some hg,of_decide_eq_true hb,he⟩
+
 /-- A RIP-relative operand of an instruction ending at `pc` denotes the
-    given offset from a variable. -/
-def Refers (V : List Var) (f : Fn) (id : Ident) (o : Ptrofs) (pc : Nat) (disp : Int) : Prop :=
-  ∃ v ∈ V, v.id = id ∧ BitVec.ofInt 64 ((f.addr : Int) + pc + disp) = BitVec.ofNat 64 v.addr + o
+    given offset from a symbol. -/
+def Refers (T : List Fn) (V : List Var) (f : Fn) (id : Ident) (o : Ptrofs) (pc : Nat) (disp : Int) : Prop :=
+  ∃ a, Named T V id a ∧ BitVec.ofInt 64 ((f.addr : Int) + pc + disp) = BitVec.ofNat 64 a + o
 
-def refers (V : List Var) (f : Fn) (id : Ident) (o : Ptrofs) (pc : Nat) (disp : Int) : Bool :=
-  V.any fun v => decide (v.id = id ∧ BitVec.ofInt 64 ((f.addr : Int) + pc + disp) = BitVec.ofNat 64 v.addr + o)
+def refers (T : List Fn) (V : List Var) (f : Fn) (id : Ident) (o : Ptrofs) (pc : Nat) (disp : Int) : Bool :=
+  match named T V id with
+  | some a => decide (BitVec.ofInt 64 ((f.addr : Int) + pc + disp) = BitVec.ofNat 64 a + o)
+  | none => false
 
-theorem refers_sound {V f id o pc disp} (h : refers V f id o pc disp = true) :
-    Refers V f id o pc disp := by
-  obtain ⟨v,hv,h⟩ := List.any_eq_true.mp h
-  exact ⟨v,hv,of_decide_eq_true h⟩
+theorem refers_sound {T V f id o pc disp} (h : refers T V f id o pc disp = true) :
+    Refers T V f id o pc disp := by
+  unfold refers at h
+  split at h
+  · next a ha => exact ⟨a,named_sound ha,of_decide_eq_true h⟩
+  · contradiction
+
+/-- Accesses to memory refer to variables only. -/
+theorem Refers.variable {T V f id o pc disp} (h : Refers [] V f id o pc disp) : Refers T V f id o pc disp := by
+  obtain ⟨a,ha,he⟩ := h
+  exact ⟨a,.inl (ha.resolve_right fun ⟨_,h,_⟩ => nomatch h),he⟩
+
+/-- Whether every function returns a clean RAX. -/
+def allClean (T : List Fn) : Bool := T.all Fn.result
 
 /-- Restored registers and frame, as required to leave a function. -/
 def Abs.Restored (A : Abs) : Prop := A.frame = 0 ∧ ∀ r ∈ callee, r ∈ A.kept
@@ -302,19 +373,23 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
   | readVar {i d ch id o disp size}
       (form : access i = some (.load d ch,.Addrmode none none (.inr (id,o))))
       (code : f.fetch pc = some ⟨size,.rip (.load (piece ch).1 (piece ch).2 (num d)) disp⟩)
-      (place : Refers V f id o (pc+size) disp)
+      (place : Refers T V f id o (pc+size) disp)
       (sp : d ≠ .RSP) (next : f.Reaches (k+1) (A.fetched ch d) (pc+size)) : Certified T V f k A pc guard [pc] i
   | writeVar {i r ch id o disp size}
       (form : access i = some (.store r ch,.Addrmode none none (.inr (id,o))))
       (code : f.fetch pc = some ⟨size,.rip (.store (piece ch).1 (num r)) disp⟩)
-      (place : Refers V f id o (pc+size) disp) (source : small ch = true ∨ num r ∈ A.clean)
+      (place : Refers T V f id o (pc+size) disp) (source : small ch = true ∨ num r ∈ A.clean)
       (next : f.Reaches (k+1) A (pc+size)) : Certified T V f k A pc guard [pc] i
   | variable {d id o disp size} (code : f.fetch pc = some ⟨size,.rip (.lea (num d)) disp⟩)
-      (place : Refers V f id o (pc+size) disp) (sp : d ≠ .RSP)
+      (place : Refers T V f id o (pc+size) disp) (sp : d ≠ .RSP)
       (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pleaq d (.Addrmode none none (.inr (id,o))))
   | symbol {d id disp size} (code : f.fetch pc = some ⟨size,.rip (.lea (num d)) disp⟩)
-      (place : Refers V f id POfs.zero (pc+size) disp) (sp : d ≠ .RSP)
+      (place : Refers T V f id POfs.zero (pc+size) disp) (sp : d ≠ .RSP)
+      (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size)) :
+      Certified T V f k A pc guard [pc] (.Pmov_rs d id)
+  | absolute {d id a size} (code : f.fetch pc = some ⟨size,.literal (num d) (BitVec.ofNat 64 a)⟩)
+      (place : Named T V id a) (fixed : f.fixed = true) (sp : d ≠ .RSP)
       (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pmov_rs d id)
   | readAny {i d ch a x size} (checked : guard = true) (form : access i = some (.load d ch,a))
@@ -339,6 +414,12 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
   | tail {g sg size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (member : g ∈ T)
       (goal : Target f g (pc+size) disp f.args A) (result : f.result = true → g.result = true)
       (restored : A.Restored) : Certified T V f k A pc guard [pc] (.Pjmp_s g.id sg)
+  | callAny {r sg size} (checked : guard = true) (code : f.fetch pc = some ⟨size,.callReg (num r)⟩)
+      (clean : num r ∈ A.clean) (next : f.Reaches (k+1) (A.called (allClean T)) (pc+size)) :
+      Certified T V f k A pc guard [pc] (.Pcall_r r sg)
+  | tailAny {r sg size} (checked : guard = true) (code : f.fetch pc = some ⟨size,.jmpReg (num r)⟩)
+      (clean : num r ∈ A.clean) (result : f.result = true → allClean T = true)
+      (restored : A.Restored) : Certified T V f k A pc guard [pc] (.Pjmp_r r sg)
   | ret {size} (code : f.fetch pc = some ⟨size,.ret⟩) (restored : A.Restored)
       (result : f.result = true → (0 : Reg) ∈ A.clean) : Certified T V f k A pc guard [pc] .Pret
 
@@ -378,7 +459,7 @@ def certifyStack (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) :
   | _, _ => false
 
 /-- Accesses to variables. -/
-def certifyData (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) : Bool :=
+def certifyData (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) : Bool :=
   match f.fetch pc with
   | none => false
   | some ⟨size,op⟩ =>
@@ -386,12 +467,12 @@ def certifyData (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.
     | some (.load d ch,.Addrmode none none (.inr (id,o))) =>
       match op with
       | .rip m disp => decide (m = .load (piece ch).1 (piece ch).2 (num d) ∧ d ≠ .RSP) &&
-          refers V f id o (pc+size) disp && f.reaches (k+1) (A.fetched ch d) (pc+size)
+          refers [] V f id o (pc+size) disp && f.reaches (k+1) (A.fetched ch d) (pc+size)
       | _ => false
     | some (.store r ch,.Addrmode none none (.inr (id,o))) =>
       match op with
       | .rip m disp => decide (m = .store (piece ch).1 (num r) ∧ (small ch = true ∨ num r ∈ A.clean)) &&
-          refers V f id o (pc+size) disp && f.reaches (k+1) A (pc+size)
+          refers [] V f id o (pc+size) disp && f.reaches (k+1) A (pc+size)
       | _ => false
     | some (.load d ch,a) =>
       match address a with
@@ -406,9 +487,14 @@ def certifyData (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.
     | none =>
       match i, op with
       | .Pleaq d (.Addrmode none none (.inr (id,o))), .rip m disp => decide (m = .lea (num d) ∧ d ≠ .RSP) &&
-          refers V f id o (pc+size) disp && f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
+          refers T V f id o (pc+size) disp && f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
       | .Pmov_rs d id, .rip m disp => decide (m = .lea (num d) ∧ d ≠ .RSP) &&
-          refers V f id POfs.zero (pc+size) disp && f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
+          refers T V f id POfs.zero (pc+size) disp && f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
+      | .Pmov_rs d id, .literal r n =>
+        match named T V id with
+        | some a => decide (r = num d ∧ n = BitVec.ofNat 64 a ∧ f.fixed = true ∧ d ≠ .RSP) &&
+            f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
+        | none => false
       | _, _ => false
 
 /-- Accesses through any register, for guarded lines. -/
@@ -428,6 +514,7 @@ inductive Control where
   | enter (n : LCC.Int64) | leave (n : LCC.Int64)
   | jump (l : label) | branch (c : Testcond) (l : label)
   | call (id : Ident) (sg : Signature) | tail (id : Ident) (sg : Signature)
+  | callAny (r : Ireg) (sg : Signature) | tailAny (r : Ireg) (sg : Signature)
   | ret
 
 def Control.instr : Control → Asm.Instruction
@@ -437,6 +524,8 @@ def Control.instr : Control → Asm.Instruction
   | .branch c l => .Pjcc c l
   | .call id sg => .Pcall_s id sg
   | .tail id sg => .Pjmp_s id sg
+  | .callAny r sg => .Pcall_r r sg
+  | .tailAny r sg => .Pjmp_r r sg
   | .ret => .Pret
 
 def control : Asm.Instruction → Option Control
@@ -446,6 +535,8 @@ def control : Asm.Instruction → Option Control
   | .Pjcc c l => some (.branch c l)
   | .Pcall_s id sg => some (.call id sg)
   | .Pjmp_s id sg => some (.tail id sg)
+  | .Pcall_r r sg => some (.callAny r sg)
+  | .Pjmp_r r sg => some (.tailAny r sg)
   | .Pret => some .ret
   | _ => none
 
@@ -456,10 +547,10 @@ theorem control_sound {i c} (h : control i = some c) : i = c.instr := by
     split at h
     · next e => cases h; subst e; rfl
     · contradiction
-  case Pjmp_l | Pjcc | Pcall_s | Pjmp_s | Pret => cases h; rfl
+  case Pjmp_l | Pjcc | Pcall_s | Pjmp_s | Pcall_r | Pjmp_r | Pret => cases h; rfl
   all_goals exact nomatch h
 
-def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (op : Op) :
+def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (op : Op) (guard : Bool) :
     Control → Bool
   | .enter n => decide (op = .alu true .sub rsp (.imm (I64.signed n)) ∧ n.toNat < 2147483648 ∧
       A.frame = 0 ∧ A.saved = [] ∧ A.slot = none ∧ A.spill = []) &&
@@ -486,15 +577,19 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
     | .jmp none disp, some g => decide (Target f g (pc+size) disp f.args A ∧
         (f.result = true → g.result = true) ∧ A.Restored)
     | _, _ => false
+  | .callAny r _ => decide (op = .callReg (num r) ∧ guard = true ∧ num r ∈ A.clean) &&
+      f.reaches (k+1) (A.called (allClean T)) (pc+size)
+  | .tailAny r _ => decide (op = .jmpReg (num r) ∧ guard = true ∧ num r ∈ A.clean ∧
+      (f.result = true → allClean T = true) ∧ A.Restored)
   | .ret => decide (op = .ret ∧ A.Restored ∧ (f.result = true → (0 : Reg) ∈ A.clean))
 
 def certify (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (l : Line) : Bool :=
   certifyPlain f k A l.pc l.emits l.instr || l.guard && certifyCompare f k A l.pc l.emits l.instr ||
     decide (l.emits = [l.pc]) &&
-      (certifyStack f k A l.pc l.instr || certifyData V f k A l.pc l.instr ||
+      (certifyStack f k A l.pc l.instr || certifyData T V f k A l.pc l.instr ||
         l.guard && certifyAny f k A l.pc l.instr ||
         match f.fetch l.pc, control l.instr with
-        | some i, some c => certifyControl T f k A l.pc i.size i.op c
+        | some i, some c => certifyControl T f k A l.pc i.size i.op l.guard c
         | _, _ => false)
 
 theorem certifyPlain_sound {T V f k A pc guard emits i} (h : certifyPlain f k A pc emits i = true) :
@@ -556,7 +651,7 @@ theorem certifyStack_sound {T V f k A pc guard i} (h : certifyStack f k A pc i =
     obtain ⟨o,rfl⟩ := Int.eq_ofNat_of_zero_le lo
     exact .store ha hf hc (Fn.reaches_sound hn)
 
-theorem certifyData_sound {T V f k A pc guard i} (h : certifyData V f k A pc i = true) :
+theorem certifyData_sound {T V f k A pc guard i} (h : certifyData T V f k A pc i = true) :
     Certified T V f k A pc guard [pc] i := by
   unfold certifyData at h
   split at h <;> try contradiction
@@ -567,13 +662,13 @@ theorem certifyData_sound {T V f k A pc guard i} (h : certifyData V f k A pc i =
     next m disp =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
-    exact .readVar ha hf (refers_sound hr) sp (Fn.reaches_sound hn)
+    exact .readVar ha hf (refers_sound hr).variable sp (Fn.reaches_sound hn)
   · next r ch id o ha =>
     split at h <;> try contradiction
     next m disp =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨rfl,hs⟩,hr⟩,hn⟩ := h
-    exact .writeVar ha hf (refers_sound hr) hs (Fn.reaches_sound hn)
+    exact .writeVar ha hf (refers_sound hr).variable hs (Fn.reaches_sound hn)
   · next d ch a ha =>
     split at h <;> try contradiction
     next x hx =>
@@ -587,15 +682,20 @@ theorem certifyData_sound {T V f k A pc guard i} (h : certifyData V f k A pc i =
     obtain ⟨⟨rfl,hc,hs⟩,hn⟩ := h
     exact .write ha hx hf hc hs (Fn.reaches_sound hn)
   · split at h <;> try contradiction
-    all_goals
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
-    first
-      | exact .variable hf (refers_sound hr) sp (Fn.reaches_sound hn)
-      | exact .symbol hf (refers_sound hr) sp (Fn.reaches_sound hn)
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
+      exact .variable hf (refers_sound hr) sp (Fn.reaches_sound hn)
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
+      exact .symbol hf (refers_sound hr) sp (Fn.reaches_sound hn)
+    · split at h <;> try contradiction
+      next a ha =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨rfl,rfl,hx,sp⟩,hn⟩ := h
+      exact .absolute hf (named_sound ha) hx sp (Fn.reaches_sound hn)
 
 theorem certifyControl_sound {T V f k A pc guard size op c} (hf : f.fetch pc = some ⟨size,op⟩)
-    (h : certifyControl T f k A pc size op c = true) : Certified T V f k A pc guard [pc] c.instr := by
+    (h : certifyControl T f k A pc size op guard c = true) : Certified T V f k A pc guard [pc] c.instr := by
   cases c <;> simp only [certifyControl] at h
   case enter | leave =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -631,6 +731,14 @@ theorem certifyControl_sound {T V f k A pc guard size op c} (hf : f.fetch pc = s
     have hid := List.find?_some (p := fun g : Fn => decide (g.id = _)) hg
     rw [← of_decide_eq_true hid]
     exact .tail hf (List.mem_of_find?_eq_some hg) h.1 h.2.1 h.2.2
+  case callAny =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,hg,hc⟩,hn⟩ := h
+    exact .callAny hg hf hc (Fn.reaches_sound hn)
+  case tailAny =>
+    simp only [decide_eq_true_eq] at h
+    obtain ⟨rfl,hg,hc,hr,hs⟩ := h
+    exact .tailAny hg hf hc hr hs
   case ret =>
     simp only [decide_eq_true_eq] at h
     obtain ⟨rfl,h,hr⟩ := h

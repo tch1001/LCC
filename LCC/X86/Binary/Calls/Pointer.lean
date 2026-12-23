@@ -14,10 +14,10 @@ theorem Env.Good.global {E : Env} {ge : genv} (good : E.Good ge) {b : LCC.Block}
   rw [(good.known x hx).2]
   rfl
 
-theorem Tame.clean {E : Env} {ge : genv} (good : E.Good ge) {v} (h : Tame E.vars v) : Clean E.w v := by
-  cases v with
-  | Vptr b o => exact good.global h
-  | _ => trivial
+theorem Tame.clean {E : Env} {ge : genv} (good : E.Good ge) {v x} (h : Tame E.vars v) (hr : Rel E.w v x) :
+    Clean E.w v x := hr.clean fun b o e => by
+  subst e
+  exact good.global h
 
 /-- An Asm offset as a distance below the return slot of the program. -/
 theorem offset_ofs (o : Ptrofs) : o = ofs (outer - POfs.unsigned o) := by
@@ -64,7 +64,7 @@ theorem Facts.readAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     cases u with
     | Vptr b o =>
       rcases fair with hg | ⟨⟨p,hs⟩,hi⟩
-      · exact (h.data.load good.fits h.mem hc (good.global hg) ha hl).1
+      · exact (h.data.load good.fits hc (good.global hg) ha hl).rel
       · obtain ⟨rfl,_⟩ := h.stack_block hs
         have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
         have ho := offset_ofs o
@@ -100,7 +100,7 @@ theorem Facts.readAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     rcases extra_mem hr with hr | ⟨rfl,hs⟩
     · exact .inl (other_mem hr)
     · rcases hs with hs | ⟨_,_,he⟩
-      · exact .inr ⟨rfl,.scalar (scalar hs)⟩
+      · exact .inr ⟨rfl,(scalar hs).clean hv⟩
       · exact nomatch he
 
 theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
@@ -122,8 +122,8 @@ theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
   cases u with
   | Vptr b o =>
     rcases fair with ⟨hg,source⟩ | ⟨p,lo,hi,hs,active,h1,h2⟩
-    · exact h.data_store good formed hc code choices (storeOp_exec hc) ha (good.global hg) hst
-        (source.imp_right (Tame.clean good)) next
+    · exact h.data_store good formed hc code choices (storeOp_exec hc) ha (.inl (good.global hg)) hst
+        (source.imp_right fun hs => hs.clean good (h.regs r)) next
     · obtain ⟨rfl,rfl⟩ := h.stack_block hs
       have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
       have hsmall := h.small good formed
@@ -166,7 +166,7 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     unfold Fair at fair
     have : access i = none := by cases i <;> first | rfl | exact absurd rfl kind
     rw [this] at fair
-    exact fair r hr
+    exact fair.1 r hr
   cases hv : rs (.IR r) with
   | Vptr b o =>
     rw [hv] at hr
@@ -188,14 +188,30 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
 theorem Facts.symbol_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {d id disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.rip (.lea (num d)) disp⟩)
-    (place : Refers E.vars f id POfs.zero (pc+size) disp) (sp : d ≠ .RSP)
+    (place : Refers E.table E.vars f id POfs.zero (pc+size) disp) (sp : d ≠ .RSP)
     (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size))
     (hx : exec ge fn (.Pmov_rs d id) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   cases hx
-  obtain ⟨ha,hcl⟩ := symbol_known good place
+  have hcl := symbol_known good place
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,
-    (h.fetched (ch := .Mint64) sp ha nofun hcl).arrive next⟩
+    (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl).arrive next⟩
+
+/-- The same when the linker inserted the address itself. This is right at
+    the address for which the image was linked. -/
+theorem Facts.absolute_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+    {pc size : Nat} {d id a rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (code : f.fetch pc = some ⟨size,.literal (num d) (BitVec.ofNat 64 a)⟩)
+    (place : Named E.table E.vars id a) (fixed : f.fixed = true) (sp : d ≠ .RSP)
+    (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size))
+    (hx : exec ge fn (.Pmov_rs d id) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  cases hx
+  have hcl := named_clean good place POfs.zero
+  rw [good.still f h.table fixed, Nat.zero_add, show BitVec.ofNat 64 a + POfs.zero = _ from BitVec.add_zero _] at hcl
+  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
+  exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,
+    (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl).arrive next⟩
 
 end LCC.Binary.Calls

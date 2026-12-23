@@ -92,6 +92,12 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     exact lift (h.writeVar_step good formed form code place source next hx choices)
   | «variable» code place sp next => exact lift (h.variable_step good formed code place sp next hx choices)
   | symbol code place sp next => exact lift (h.symbol_step good formed code place sp next hx choices)
+  | absolute code place fixed sp next =>
+    exact lift (h.absolute_step good formed code place fixed sp next hx choices)
+  | callAny checked code clean next =>
+    exact lift (h.callAny_step good formed deep' (fair checked) code clean next hx choices)
+  | tailAny checked code clean result restored =>
+    exact lift (h.tailAny_step good formed (fair checked) code clean result restored hx choices)
   | readAny checked form place code sp next =>
     exact lift (h.readAny_step good formed (fair checked) form place code sp next hx choices)
   | writeAny checked form place code next =>

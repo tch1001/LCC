@@ -50,14 +50,15 @@ private def tabulated (s : Calls.State) : Calls.State :=
     registers, flags, stack contents, addresses and undefined flags. -/
 private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array Nat) (depth : Nat)
     (n : LCC.Int32) (seed : Nat) : IO Unit := do
-  let bias := seed * 0x10000000
+  -- Absolute addresses in the image are right at one place only.
+  let bias := if T.any Fn.fixed then 0 else seed * 0x10000000
   let sp := 0x7fffffffe008 - seed*24
   let ra := 0x7fff00001234 + seed
   let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
   let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256⟩
-  let entry := callerState (pieces T V) main.addr bias sp ra before
+  let entry := callerState (pieces T V bias) main.addr bias sp ra before
   let lo := sp - depth
-  let data := V.map fun v => (bias + v.addr,v.bytes.length)
+  let data := V.map fun v => (bias + v.addr,v.size)
   let old := region entry.mem (tabulateMem entry.mem ((lo,sp + 64 - lo) :: data))
   let mut s := entry
   let mut count := 0
@@ -81,9 +82,14 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
   for a in [sp:sp+64] do unless s.mem a == old a do fail "write above the return slot"
   -- The variables end with the contents of the Asm memory.
   for v in V do
-    for i in [0:v.bytes.length] do
+    for i in [0:v.size] do
       match cell last v.block i with
       | .Byte b => unless s.mem (bias + v.addr + i) == b.toNat do fail "variable differs from Asm"
+      | .Fragment (.Vptr b o) _ k =>
+        let some a := (V.find? fun v => decide (v.block = b)).map Var.addr <|>
+          (T.find? fun f => decide (f.block = b)).map Fn.addr | fail "variable holds another address"
+        unless s.mem (bias + v.addr + i) == byteOf (BitVec.ofNat 64 (bias + a) + o).toNat (7-k) do
+          fail "address in a variable differs from Asm"
       | _ => pure ()
 
 private def changed (b : ByteArray) (i : Nat) (bit : UInt8) : ByteArray := b.set! i (b[i]! ^^^ bit)
@@ -156,7 +162,7 @@ private def checkPair (nm : Ident → String) (x : Expected) (obj exe : ByteArra
       else mutations := mutations+1
   for v in V do
     let some ⟨s,_⟩ := locateData u v.id | fail "unlocated"
-    regions := (v.id,s,v.bytes.length) :: regions
+    regions := (v.id,s,v.size) :: regions
   for (id,s,n) in regions do
     for i in [0:n] do
       let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) (bit i)
@@ -178,12 +184,13 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
   x.run T V [0,1,2]
   let mut mutations := 0
   let mut equivalent := 0
-  for (id,n,type) in T.map (fun f => (f.id,f.body.length,2)) ++ V.map fun v => (v.id,v.bytes.length,1) do
+  for (id,n,type) in T.map (fun f => (f.id,f.body.length,2)) ++ V.map fun v => (v.id,v.size,1) do
     let some ⟨(s,g),_⟩ := u.at type id | fail "unlocated"
     for i in [0:n] do
       let e := changed exe (g.off + (s.addr - g.addr) + i) (bit i)
+      let written := (relocations exe).any (Relocation.covers (s.addr + i))
       if g.addr + g.filed ≤ s.addr + i then pure ()
-      else if type = 1 then
+      else if type = 1 && !written then
         if x.image nm e then fail s!"accepted modified variable {nm id}+{i}"
         mutations := mutations+1
       -- Every accepted image has to behave as the original.
@@ -192,6 +199,16 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
         x.run T' V' [5]
         equivalent := equivalent+1
       else mutations := mutations+1
+  -- Every bit of the relocation table which gives an address to a variable.
+  if let (some a,some n) := (tag exe 7,tag exe 8) then
+    if let some g := (segments exe).find? fun g => decide (g.Contains a n) then
+      for k in [0:n/24] do
+        let r := loadedWord exe (a + 24*k)
+        if V.any fun v => decide (v.addr ≤ r ∧ r < v.addr + v.size) then
+          for i in [0:192] do
+            if x.image nm (changed exe (g.off + (a - g.addr) + 24*k + i/8) (bit i)) then
+              fail s!"accepted modified relocation {k}+{i}"
+            mutations := mutations+1
   return s!"{report}, image: {mutations} mutations rejected, {equivalent} redundant encodings"
 
 private def checkFiles (mode source preprocessed object image status : String) : IO Unit := do

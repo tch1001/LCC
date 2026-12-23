@@ -13,8 +13,11 @@ structure Parts where
   main : Nat → Prop
   /-- Every function. -/
   code : Nat → Bytes → Prop
-  /-- Every variable. -/
-  data : Nat → Bytes → Prop
+  /-- Every variable, with its initial value for the given load bias. An
+      initializer may contain addresses. -/
+  data : Nat → Nat → Bytes → Prop
+  /-- The program may only be loaded at its link-time addresses. -/
+  fixed : Prop
 
 /-- What the machine provides at the first instruction of main. All other
     registers, all flags and all other memory are arbitrary. `depth` bytes
@@ -24,19 +27,20 @@ structure Caller (L : Parts) (bias depth : Nat) (s : State) : Prop where
   rip : ∀ a, L.main a → s.rip = BitVec.ofNat 64 (bias + a)
   /-- Every function is loaded, and every variable has its initial value. -/
   code : ∀ a xs, L.code a xs → Machine.Holds s.mem (bias + a) xs
-  data : ∀ a xs, L.data a xs → Machine.Holds s.mem (bias + a) xs
+  data : ∀ a xs, L.data bias a xs → Machine.Holds s.mem (bias + a) xs
+  still : L.fixed → bias = 0
   range : ∀ a xs, L.code a xs → bias + a + xs.length ≤ 2^64
-  extent : ∀ a xs, L.data a xs → bias + a + xs.length < 2^64
+  extent : ∀ a xs, L.data bias a xs → bias + a + xs.length < 2^64
   /-- The stack region neither wraps nor meets the code or the data, and the
       return address is not in a variable. -/
   room : depth < (s.regs rsp).toNat
   high : (s.regs rsp).toNat + 8 < 2^64
   apart : ∀ a xs, L.code a xs → Separate ((s.regs rsp).toNat - depth) depth (bias + a) xs.length
-  clear : ∀ a xs, L.data a xs → Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + a) xs.length
+  clear : ∀ a xs, L.data bias a xs → Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + a) xs.length
 
 /-- Addresses of the variables. -/
 def Parts.Owned (L : Parts) (bias x : Nat) : Prop :=
-  ∃ a xs, L.data a xs ∧ bias + a ≤ x ∧ x < bias + a + xs.length
+  ∃ a xs, L.data bias a xs ∧ bias + a ≤ x ∧ x < bias + a + xs.length
 
 /-- For every caller and every choice of undefined flags the bytes run to
     the caller's return address along the same link-time addresses. -/
@@ -69,45 +73,54 @@ theorem Completes.iff_run {L depth pcs n} (h : Completes L depth pcs n) {bias s}
 structure Parts.Lists (L : Parts) (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   main : ∀ a, L.main a ↔ ∃ f ∈ T, f.id = p.prog_main ∧ f.addr = a
   code : ∀ a xs, L.code a xs ↔ ∃ f ∈ T, f.addr = a ∧ f.body = xs
-  data : ∀ a xs, L.data a xs ↔ ∃ v ∈ V, v.addr = a ∧ v.bytes = xs
+  data : ∀ bias, (L.fixed → bias = 0) → ∀ a xs, L.data bias a xs ↔ ∃ v ∈ V, v.addr = a ∧ v.load bias = xs
+  fixed : ∀ f ∈ T, f.fixed = true → L.fixed
 
 theorem Parts.Lists.caller {L : Parts} {p T V} (h : L.Lists p T V) {bias depth s} :
-    Caller L bias depth s ↔ Entry p T V bias depth s := by
+    Caller L bias depth s ↔ (L.fixed → bias = 0) ∧ Entry p T V bias depth s := by
   constructor
   · intro c
-    exact ⟨fun f hf hid => c.rip _ ((h.main _).mpr ⟨f,hf,hid,rfl⟩),
+    have data := h.data bias c.still
+    refine ⟨c.still,fun f hf hid => c.rip _ ((h.main _).mpr ⟨f,hf,hid,rfl⟩),
       fun f hf => c.code _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),
-      fun v hv => c.data _ _ ((h.data _ _).mpr ⟨v,hv,rfl,rfl⟩),
-      fun f hf => c.range _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),
-      fun v hv => c.extent _ _ ((h.data _ _).mpr ⟨v,hv,rfl,rfl⟩),c.room,c.high,
-      fun f hf => c.apart _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),
-      fun v hv => c.clear _ _ ((h.data _ _).mpr ⟨v,hv,rfl,rfl⟩)⟩
-  · intro e
-    refine ⟨fun a ha => ?_,fun a xs ha => ?_,fun a xs ha => ?_,fun a xs ha => ?_,fun a xs ha => ?_,
+      fun v hv => c.data _ _ ((data _ _).mpr ⟨v,hv,rfl,rfl⟩),fun f hf hx => c.still (h.fixed f hf hx),
+      fun f hf => c.range _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),fun v hv => ?_,c.room,c.high,
+      fun f hf => c.apart _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),fun v hv => ?_⟩
+    · have := c.extent _ _ ((data _ _).mpr ⟨v,hv,rfl,rfl⟩)
+      rwa [v.load_length] at this
+    · have := c.clear _ _ ((data _ _).mpr ⟨v,hv,rfl,rfl⟩)
+      rwa [v.load_length] at this
+  · rintro ⟨still,e⟩
+    have data := h.data bias still
+    refine ⟨fun a ha => ?_,fun a xs ha => ?_,fun a xs ha => ?_,still,fun a xs ha => ?_,fun a xs ha => ?_,
       e.room,e.high,fun a xs ha => ?_,fun a xs ha => ?_⟩
     · obtain ⟨f,hf,hid,rfl⟩ := (h.main a).mp ha
       exact e.rip f hf hid
     · obtain ⟨f,hf,rfl,rfl⟩ := (h.code _ _).mp ha
       exact e.code f hf
-    · obtain ⟨v,hv,rfl,rfl⟩ := (h.data _ _).mp ha
+    · obtain ⟨v,hv,rfl,rfl⟩ := (data _ _).mp ha
       exact e.data v hv
     · obtain ⟨f,hf,rfl,rfl⟩ := (h.code _ _).mp ha
       exact e.range f hf
-    · obtain ⟨v,hv,rfl,rfl⟩ := (h.data _ _).mp ha
+    · obtain ⟨v,hv,rfl,rfl⟩ := (data _ _).mp ha
+      rw [v.load_length]
       exact e.extent v hv
     · obtain ⟨f,hf,rfl,rfl⟩ := (h.code _ _).mp ha
       exact e.apart f hf
-    · obtain ⟨v,hv,rfl,rfl⟩ := (h.data _ _).mp ha
+    · obtain ⟨v,hv,rfl,rfl⟩ := (data _ _).mp ha
+      rw [v.load_length]
       exact e.clear v hv
 
-theorem Parts.Lists.owned {L : Parts} {p T V} (h : L.Lists p T V) {bias : Nat} :
+theorem Parts.Lists.owned {L : Parts} {p T V} (h : L.Lists p T V) {bias : Nat} (still : L.fixed → bias = 0) :
     Variable V bias = L.Owned bias := by
   funext x
   refine propext ⟨?_,?_⟩
   · rintro ⟨v,hv,hx⟩
-    exact ⟨_,_,(h.data _ _).mpr ⟨v,hv,rfl,rfl⟩,hx⟩
+    rw [← v.load_length bias] at hx
+    exact ⟨_,_,(h.data bias still _ _).mpr ⟨v,hv,rfl,rfl⟩,hx⟩
   · rintro ⟨a,xs,ha,hx⟩
-    obtain ⟨v,hv,rfl,rfl⟩ := (h.data _ _).mp ha
+    obtain ⟨v,hv,rfl,rfl⟩ := (h.data bias still _ _).mp ha
+    rw [v.load_length] at hx
     exact ⟨v,hv,hx⟩
 
 /-- A complete Asm path fixes the outcome of every caller. -/
@@ -116,8 +129,8 @@ theorem Parts.Lists.completes {L : Parts} {p : Asm.program} {T V} (hL : L.Lists 
     (path : Path (Genv.globalenv p) st sts sf) (exit : exitResult sf = some n) (hd : Enough p depth)
     (safe : Safe p T V) : Completes L depth (trace T sts) n := by
   intro bias s caller choices
-  rw [← hL.owned]
-  exact h.completes hs path exit hd safe (hL.caller.mp caller) choices
+  rw [← hL.owned caller.still]
+  exact h.completes hs path exit hd safe (hL.caller.mp caller).2 choices
 
 /-- The behavior of the expanded program may be established in any way, for
     instance by the compiler's correctness. -/

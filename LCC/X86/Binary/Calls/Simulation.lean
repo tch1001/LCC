@@ -25,7 +25,7 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   flags : FlagRel rs s.flags
   mem : MemRel E.w m s.mem
   bounded : Bounded m E.w.stk
-  data : Data E.w m
+  data : Data E.w m s.mem
   outside : E.Outside s.mem
   stack : Stack E m s.mem e cs f.args f.result
   low : e ≤ E.w.depth
@@ -33,7 +33,7 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   kept : Bank.Agree A.kept (bank rs s) cs
   link : A.link = true → rs (.IR .RAX) = .Vptr E.w.stk (ofs ((e : Int) - 8))
   plain : ∀ r, num r ∈ A.plain → Scalar (rs (.IR r))
-  clean : ∀ r, num r ∈ A.clean → Clean E.w (rs (.IR r))
+  clean : ∀ r, num r ∈ A.clean → Clean E.w (rs (.IR r)) (s.regs (num r))
 
 /-- Correspondence of whole states at some line of the table. -/
 def Match (E : Env) : Asm.State → State → Prop
@@ -118,20 +118,19 @@ end Position
 
 /-! ## Machine steps of one line -/
 
-theorem run_ops {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table) {rs : regset}
+theorem run_ops {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table) {P : State → Prop}
     {j : Nat} (hj : j < 2^63) :
     ∀ {ops : List Op} {pc : Nat} {emits pc'} {s : State}, f.follows ops pc = some (emits,pc') →
-      Realises E.w rs ops s → E.Outside s.mem → s.rip = E.at f pc → rsp ∉ ops.flatMap Op.writes →
+      Runs P ops s → E.Outside s.mem → s.rip = E.at f pc → rsp ∉ ops.flatMap Op.writes →
       s.regs rsp = BitVec.ofInt 64 (E.w.top - (j : Int)) → ∀ choices, ∃ t,
         Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ t.rip = E.at f pc' ∧
-        t.mem = s.mem ∧ RegRel E.w rs t.regs ∧ FlagRel rs t.flags ∧
-        ∀ r, r ∉ ops.flatMap Op.writes → t.regs r = s.regs r := by
+        t.mem = s.mem ∧ P t ∧ ∀ r, r ∉ ops.flatMap Op.writes → t.regs r = s.regs r := by
   intro ops
   induction ops with
   | nil =>
     intro pc emits pc' s hc hr _ hp _ _ choices
     cases hc
-    exact ⟨s,.nil,hp,rfl,hr.1,hr.2,fun _ _ => rfl⟩
+    exact ⟨s,.nil,hp,rfl,hr,fun _ _ => rfl⟩
   | cons op ops ih =>
     intro pc emits pc' s hc hr ho hp hw hsp choices
     rw [Fn.follows] at hc
@@ -146,10 +145,10 @@ theorem run_ops {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.
     rw [List.flatMap_cons, List.mem_append, not_or] at hw
     have hsp' : t.regs rsp = BitVec.ofInt 64 (E.w.top - (j : Int)) := by
       rw [Op.exec_writes ht hw.1, hsp]
-    obtain ⟨u,hu,h1,h2,h3,h4,h5⟩ := ih hc' hr (hmem ▸ ho) hrip hw.2 hsp' (fun n => choices (n+1))
+    obtain ⟨u,hu,h1,h2,h3,h5⟩ := ih hc' hr (hmem ▸ ho) hrip hw.2 hsp' (fun n => choices (n+1))
     have one := good.step hf ho hi (choices 0) rfl hp
     rw [show (pc : Int) + (i.size : Int) = ((pc + i.size : Nat) : Int) by omega, ht] at one
-    refine ⟨u,?_,h1,h2.trans hmem,h3,h4,?_⟩
+    refine ⟨u,?_,h1,h2.trans hmem,h3,?_⟩
     · have := Steps.cons (not_stop good.fits hj hsp) one hu
       rw [hp] at this
       exact this

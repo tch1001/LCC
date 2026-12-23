@@ -34,7 +34,7 @@ structure Visit (p : Asm.program) (T : List Fn) (bias : Nat) (w : World) (rs : r
 theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
     (entry : Entry p T V bias depth s)
     {rs m x} (hm : Match (env T V b bias depth s) (.State rs m) x) :
-    ∃ f k l fn, Visit p T bias (world V b bias (s.regs rsp).toNat depth) rs m x f k l fn := by
+    ∃ f k l fn, Visit p T bias (world T V b bias (s.regs rsp).toNat depth) rs m x f k l fn := by
   obtain ⟨f,k,l,A,e,cs,hl,hA,hm⟩ := hm
   have hf : f ∈ T := hm.table
   obtain ⟨fn,_,hfn,hc⟩ := h.function f hf
@@ -74,7 +74,7 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
     (exit : exitResult sf = some n) (hd : Enough p depth) (safe : Safe p T V) {bias s}
     (entry : Entry p T V bias depth s) : ∃ b, ∀ choices pre rs m post, sts = pre ++ .State rs m :: post →
       ∃ x y t, Steps (Popped s) choices s (loaded bias (trace T pre)) x ∧
-        (∃ f k l fn, Visit p T bias (world V b bias (s.regs rsp).toNat depth) rs m x f k l fn) ∧
+        (∃ f k l fn, Visit p T bias (world T V b bias (s.regs rsp).toNat depth) rs m x f k l fn) ∧
         Steps (Popped s) (fun i => choices (i + (trace T pre).length)) x
           (loaded bias (addresses T (.State rs m))) y ∧
         Run (Popped s) (fun i => choices (i + (trace T (pre ++ [.State rs m])).length)) y

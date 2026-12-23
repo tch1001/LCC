@@ -43,8 +43,8 @@ def Op.writes : Op → List Reg
   | .alu _ k d _ => if k = .cmp ∨ k = .test then [] else [d]
   | .mulPair .. | .divPair .. => [0,2]
   | .extend _ => [2]
-  | .store .. | .jmp .. => []
-  | .call _ | .ret => [rsp]
+  | .store .. | .jmp .. | .jmpReg _ => []
+  | .call _ | .callReg _ | .ret => [rsp]
 
 theorem set_other {regs : Reg → Word} {d r x} (h : r ≠ d) : set regs d x r = regs r := if_neg h
 
@@ -90,11 +90,11 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     · exact set_other fun e => hr (by simp [Op.writes, e])
     · rfl
   | store wide => simp only [Op.exec] at h; injection h with h; subst h; rfl
-  | jmp => cases h; rfl
+  | jmp | jmpReg => cases h; rfl
   | extend wide =>
     cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
       injection h with h <;> subst h <;> exact set_other fun e => hr (by simp [Op.writes, e])
-  | call | ret =>
+  | call | callReg | ret =>
     simp only [Op.exec] at h
     injection h with h
     subst h
@@ -299,12 +299,40 @@ def scalars : Asm.Instruction → List Ireg
   | .Pcmpq_ri a _ => [a]
   | _ => []
 
+/-- Comparisons whose flags may depend on the layout of memory. -/
+def ordered : Asm.Instruction → Bool
+  | .Pcmpq_rr .. | .Pcmpq_ri .. | .Ptestq_rr .. => true
+  | _ => false
+
 /-- The operations run in turn from any state with the given registers and
     flags, wherever they are placed and whichever undefined flags arise. -/
-def Realises (w : World) (rs : regset) : List Op → State → Prop
-  | [], s => RegRel w rs s.regs ∧ FlagRel rs s.flags
+def Runs (P : State → Prop) : List Op → State → Prop
+  | [], s => P s
   | op :: ops, s => ∀ next choice, ∃ t, op.exec next choice s = some t ∧
-      t.rip = next ∧ t.mem = s.mem ∧ Realises w rs ops t
+      t.rip = next ∧ t.mem = s.mem ∧ Runs P ops t
+
+/-- They end with registers and flags as in Asm. -/
+abbrev Realises (w : World) (rs : regset) : List Op → State → Prop :=
+  Runs fun s => RegRel w rs s.regs ∧ FlagRel rs s.flags
+
+theorem Runs.and {P Q : State → Prop} {ops s} (h : Runs P ops s) (h' : Runs Q ops s) :
+    Runs (fun t => P t ∧ Q t) ops s := by
+  induction ops generalizing s with
+  | nil => exact ⟨h,h'⟩
+  | cons op ops ih =>
+    intro next choice
+    obtain ⟨t,ht,h1,h2,h3⟩ := h next choice
+    obtain ⟨t',ht',_,_,h3'⟩ := h' next choice
+    cases Option.some.inj (ht.symm.trans ht')
+    exact ⟨t,ht,h1,h2,ih h3 h3'⟩
+
+theorem Runs.mono {P Q : State → Prop} {ops s} (h : Runs P ops s) (hpq : ∀ t, P t → Q t) : Runs Q ops s := by
+  induction ops generalizing s with
+  | nil => exact hpq _ h
+  | cons op ops ih =>
+    intro next choice
+    obtain ⟨t,ht,h1,h2,h3⟩ := h next choice
+    exact ⟨t,ht,h1,h2,ih h3⟩
 
 /-- Registers whose Asm value may change. `Pmovls_rr` has no machine
     instruction and narrows the view of its register. -/
@@ -431,7 +459,7 @@ private theorem test32 {w : World} {v : Val} {x : Int32} {rs m choice}
     (show Rel w Vzero 0 from rfl)
   rwa [low_wide, show low 0 = 0 from rfl, ← sub_zero_flags] at this
 
-private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m choice} (hw : w.Fits) (data : Data w m)
+private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m mm choice} (hw : w.Fits) (data : Data w m mm)
     (ha : Rel w a x) (hb : Rel w b y) :
     FlagRel (compare_longs (Val.andl a b) (.Vlong I64.zero) rs m) (settle (logicFlags (x &&& y)) choice) := by
   have hs : Scalar (Val.andl a b) := by
@@ -506,7 +534,7 @@ theorem idivq_inv {ge f r rs m rs' m'}
 set_option maxHeartbeats 1000000 in
 /-- Registers and flags after an accepted instruction agree with Asm. -/
 theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower i = some ops)
-    (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m') (hw : w.Fits) (data : Data w m)
+    (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m') (layout : ordered i = true → w.Fits ∧ ∃ mm, Data w m mm)
     (hs : ∀ r ∈ scalars i, Spot w (rs (.IR r)))
     (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) : Lowered w i rs rs' m m' ops s := by
   have cl : Counts (rs (.IR .RCX)) ((s.regs 1).toNat % 256) := Counts.cl (hr .RCX)
@@ -706,9 +734,11 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (.imm32 n)⟩
   case Pcmpq_rr a b =>
     cases hl; cases hx
+    obtain ⟨hw,_,data⟩ := layout rfl
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hr _) (hr _)⟩
   case Pcmpq_ri a n =>
     cases hl; cases hx
+    obtain ⟨hw,_,data⟩ := layout rfl
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial (hr _) (.imm64 n)⟩
   case Ptestl_rr a b =>
     cases hl; cases hx
@@ -720,6 +750,7 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
       ⟨_,rfl,test32 (.and (low_wide _) (hr _) (.imm32 n))⟩
   case Ptestq_rr a b =>
     cases hl; cases hx
+    obtain ⟨hw,_,data⟩ := layout rfl
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,test64 hw data (hr _) (hr _)⟩
   case Pleal d a =>
     obtain ⟨x,ha,rfl⟩ := Option.map_eq_some_iff.mp hl
