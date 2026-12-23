@@ -729,8 +729,10 @@ theorem eval_sim : ∀ (e : C.exp) (w : World) (Γ Γ' : Ctx), CtxRel w Γ Γ' �
       exact Sim.done hu hX (.value hv)
   | .mk (.ECall f as) _, w, Γ, Γ', h => by
       simp only [eval, h.names, h.type]
-      exact Fits.step fun _ _ => evalCall_sim h.call (eval_sim f w Γ Γ' h)
-        fun ts u hu => evalArgs_sim as ts u Γ Γ' (h.mono hu)
+      have hf : ∀ t, Γ'.further t as = Γ.further t as := fun t => by simp only [Ctx.further, h.type]
+      simp only [hf]
+      exact Fits.step fun _ _ => Fits.step fun us _ => evalCall_sim h.call (eval_sim f w Γ Γ' h)
+        fun ts u hu => evalArgs_sim as (ts ++ us) u Γ Γ' (h.mono hu)
   | .mk (.ECompound ..) _, _, _, _, _ => by simp only [eval]; exact .none
 
 theorem evalArgs_sim : ∀ (as : List C.exp) (ts : List Ctypes.type) (w : World) (Γ Γ' : Ctx),

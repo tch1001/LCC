@@ -107,7 +107,7 @@ theorem setUp_steady {N : Names} {Λ : Layout} (hs : ∀ i b, Λ.symbol i = some
     (hl : ∀ c b, Λ.literal c = some b → b ∈ bs) : ∀ (os : List Object) {m m' : Mem},
     Steady bs m → setUp N Λ os m = some m' → Steady bs m'
   | [], m, m', h, hr => by cases hr; exact h
-  | .function f :: os, m, m', h, hr => by
+  | .function _ :: os, m, m', h, hr | .external .. :: os, m, m', h, hr => by
       simp only [setUp] at hr
       exact setUp_steady hs hl os h hr
   | .variable x t none :: os, m, m', h, hr => by

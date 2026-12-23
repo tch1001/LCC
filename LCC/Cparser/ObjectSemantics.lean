@@ -323,6 +323,16 @@ def Ctx.find (Γ : Ctx) (i : Nat) : Option Block :=
   | some (b, _) => some b
   | none => Γ.layout.symbol i
 
+/-- The types for arguments after the parameters. A function with variable
+    arguments gets them promoted, the others have none. -/
+def Ctx.further (Γ : Ctx) (t : Ctypes.type) (args : List C.exp) : Option (List Ctypes.type) :=
+  match Cop.classify_fun t with
+  | .fun_case_f ts _ cc =>
+      if cc.cc_vararg.isSome then
+        (args.drop ts.length).mapM fun e => (Γ.type e).map Ctypes.default_argument_conversion
+      else some []
+  | .fun_default => some []
+
 mutual
 /-- The meaning of an expression. The left operand goes first where C
     leaves the order open. -/
@@ -349,7 +359,9 @@ def eval (Γ : Ctx) (m : Mem) : C.exp → Option (Out Item)
       let (v, m, X) ← converted Γ.names.toComposites (← Γ.type e) (← Γ.names.type t) (eval Γ m e)
       return (.value v, m, X)
   | .mk (.ECall f args) _ => do
-      evalCall Γ.names.toComposites Γ.call (← Γ.type f) (eval Γ m f) fun m ts => evalArgs Γ m args ts
+      let t ← Γ.type f
+      let us ← Γ.further t args
+      evalCall Γ.names.toComposites Γ.call t (eval Γ m f) fun m ts => evalArgs Γ m args (ts ++ us)
   | .mk (.ECompound ..) _ => none
 
 /-- Arguments are converted to the types of the parameters. -/
