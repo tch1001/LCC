@@ -379,6 +379,8 @@ import LCC.Cparser.ObjectDriverProof
 import LCC.Cparser.ObjectLocal
 import LCC.Cparser.ObjectLocalRun
 import LCC.Cparser.ObjectMove
+import LCC.Cparser.ObjectAtoms
+import LCC.Cparser.ObjectAtomsRun
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
