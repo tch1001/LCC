@@ -104,6 +104,15 @@ private def undefined (name text : String) : IO Unit := do
 #eval accept "return.c" "int f(int x) { if (x) return 1; } int main(void) { return f(2); }" 1
 #eval accept "initialized.c" "int f(int x) { int y; if (x) y = 1; return y; } int main(void) { return f(3); }" 1
 
+-- Typed's static check is stricter in one case: it rejects a variable that is
+-- read by its own initializer, even in code that is never executed. So the
+-- pipeline has to run it as well.
+#eval show IO Unit from do
+  let text := "int main(void) { if (0) { int y = y; } return 1; }"
+  accept "dead-own-initializer.c" text 1
+  let some p := elab? (← parse "dead-own-initializer.c" text) | throw (IO.userError "not elaborated")
+  if CSemantics.Calls.shape p then throw (IO.userError "shape accepts it now")
+
 /-- No path from this text ends in an accepted translation. The elaborator
     may reject it itself, or leave a program that is not checked. -/
 private def reject (name text : String) : IO Unit := do
