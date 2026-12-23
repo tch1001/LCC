@@ -10,31 +10,6 @@ open Scalars (Target select holds holdsList)
 
 /-! ## Initializers -/
 
-def number (n : Int) : C.exp := .mk (.EConst (.CInt n .IInt "")) (.TInt .IInt [])
-
-def null : C.exp := .mk (.ECast (.TPtr (.TVoid []) []) (number 0)) (.TPtr (.TVoid []) [])
-
-def gets (path e : C.exp) : C.exp := .mk (.EBinop .Oassign path e path.etyp) path.etyp
-
-def index (path : C.exp) (i : Nat) (t : C.typ) : C.exp :=
-  .mk (.EBinop .Oindex path (number i) (.TPtr t [])) t
-
-def dot (path : C.exp) (f : C.field) : C.exp := .mk (.EUnop (.Odot f.fld_name) path) f.fld_typ
-
-/-- Assignments that set an object of type `t` to zero. Structures in this
-    place are not supported. -/
-def zeros (N : Names) (path : C.exp) : C.typ → Option (List C.exp)
-  | .TInt _ _ | .TEnum _ _ => some [gets path (number 0)]
-  | .TPtr _ _ => some [gets path null]
-  | .TArray t (some n) _ => do
-      return (← (List.range n.toNat).mapM fun i => zeros N (index path i t) t).flatten
-  | .TNamed id a =>
-      match N.unroll (.TNamed id a) with
-      | .TInt _ _ | .TEnum _ _ => some [gets path (number 0)]
-      | .TPtr _ _ => some [gets path null]
-      | _ => none
-  | _ => none
-
 mutual
 /-- An initializer as assignments to the parts of an object, in order. With
     `fill`, the elements of an array without an initializer become zero. An
@@ -52,7 +27,7 @@ def elements (N : Names) (fill : Bool) (path : C.exp) (t : C.typ) (n k : Nat) :
     List C.init → Option (List C.exp)
   | [] =>
       if fill then do
-        return (← (List.range (n - k)).mapM fun i => zeros N (index path (k + i) t) t).flatten
+        return (← (List.range (n - k)).mapM fun i => N.zero t (index path (k + i) t)).flatten
       else some []
   | i :: is => do
       guard (decide (k < n))
@@ -145,16 +120,16 @@ def enter (bs : List (Block × Int)) (m : Mem) : Mem := bs.foldl (fun m p => Mem
 def join (bs : List (Block × Int)) (m : Mem) : Mem :=
   bs.foldl (fun m p => if Mem.valid_pointer m p.1 0 then m else Mem.renew m p.1 p.2) m
 
-def exit (bs : List (Block × Int)) (m : Mem) : Mem := bs.foldl (fun m p => Mem.retire m p.1) m
+def exit (bs : List Block) (m : Mem) : Mem := bs.foldl Mem.retire m
 
 /-- The lifetimes of the objects of a block end with its execution, and a
     pointer to one of them is no result. A jump to a label in the same
     block does not leave it. -/
-def leave (bs : List (Block × Int)) (ss : List C.stmt) : Out Flow → Option (Out Flow)
+def leave (bs : List Block) (ss : List C.stmt) : Out Flow → Option (Out Flow)
   | (.jumped l, m, X) =>
       some (.jumped l, if holdsList (.label l) ss then m else exit bs m, X)
   | (.returned (.Vptr b o), m, X) =>
-      if bs.any (·.1 == b) then none else some (.returned (.Vptr b o), exit bs m, X)
+      if b ∈ bs then none else some (.returned (.Vptr b o), exit bs m, X)
   | (o, m, X) => some (o, exit bs m, X)
 
 /-- Evaluate full expressions for their effects. -/
@@ -180,9 +155,8 @@ def action (Γ : Ctx) (m : Mem) : C.stmt → Option (Out Unit)
   | .mk (.Sdo e) _ => perform Γ [e] m
   | _ => none
 
-def selector (N : Names) (v : Val) (t : C.typ) : Option (Bool × Int) := do
-  let u ← N.type t
-  return (Cop.classify_switch u == .switch_case_l, ← Cop.sem_switch_arg v u)
+def selector (v : Val) (t : Ctypes.type) : Option (Bool × Int) := do
+  return (Cop.classify_switch t == .switch_case_l, ← Cop.sem_switch_arg v t)
 
 /-! ## Statements -/
 
@@ -197,8 +171,8 @@ def run (Γ : Ctx) (R : Ctypes.type) (n : Nat) (m : Mem) : C.stmt → Option (Ou
       let (_, m, X) ← declare Γ m d
       return (.normal, m, X)
   | .mk (.Sreturn (some e)) _ => do
-      let (v, m, X) ← value Γ m e
-      return (.returned (← Cop.sem_cast v (← Γ.names.type e.etyp) R m), m, X)
+      let (v, m, X) ← valueAt Γ R m e
+      return (.returned v, m, X)
   | .mk (.Sreturn none) _ => do
       guard (R == .Tvoid)
       return (.returned .Vundef, m, [])
@@ -220,13 +194,13 @@ def run (Γ : Ctx) (R : Ctypes.type) (n : Nat) (m : Mem) : C.stmt → Option (Ou
       after X (loop (test Γ · a) (fun m => run Γ R n m b) (action Γ · j) n m)
   | .mk (.Sswitch e b) _ => do
       let (v, m, X) ← value Γ m e
-      let (wide, z) ← selector Γ.names v e.etyp
+      let (wide, z) ← selector v (← Γ.type e)
       match select wide z b with
       | none => return (.normal, m, X)
       | some t => after X (switched <$> resume Γ R n t m b)
   | .mk (.Sblock ss) _ => do
       let bs ← (locals ss).mapM (slot Γ)
-      leave bs ss (← runList Γ R n (enter bs m) ss)
+      leave (bs.map (·.1)) ss (← runList Γ R n (enter bs m) ss)
   | _ => none
 
 def runList (Γ : Ctx) (R : Ctypes.type) (n : Nat) (m : Mem) : List C.stmt → Option (Out Flow)
@@ -253,7 +227,7 @@ def resume (Γ : Ctx) (R : Ctypes.type) (n : Nat) (t : Target) (m : Mem) :
       if t.deep then switched <$> resume Γ R n t m b else none
   | .mk (.Sblock ss) _ => do
       let bs ← (locals ss).mapM (slot Γ)
-      leave bs ss (← resumeList Γ R n t (join bs m) ss)
+      leave (bs.map (·.1)) ss (← resumeList Γ R n t (join bs m) ss)
   | _ => none
 
 def resumeList (Γ : Ctx) (R : Ctypes.type) (n : Nat) (t : Target) (m : Mem) :
@@ -266,10 +240,13 @@ end
 
 /-! ## Functions -/
 
-/-- A function without attributes or variable arguments. -/
+/-- A function without attributes or variable arguments. An inline function
+    must be static. -/
 def header (f : C.fundef) : Bool :=
-  (f.fd_storage == .Storage_default && !f.fd_inline || f.fd_storage == .Storage_static) &&
-    f.fd_attrib.isEmpty && !f.fd_vararg
+  (match f.fd_storage with
+    | .Storage_default | .Storage_extern => !f.fd_inline
+    | .Storage_static => true
+    | _ => false) && f.fd_attrib.isEmpty && !f.fd_vararg
 
 /-- The type of a function, as its callers see it. -/
 def funType (N : Names) (f : C.fundef) : Option Ctypes.type :=
@@ -282,12 +259,12 @@ def frame (f : C.fundef) : List (C.ident × C.typ) :=
 def sizes (N : Names) (ps : List (C.ident × C.typ)) : Option (List (Nat × Int)) :=
   ps.mapM fun p => do return (p.1.stamp, N.size (← N.type p.2))
 
-/-- One block for each object. Those of inner blocks are not alive yet. -/
-def allocate (live : Bool) : List (Nat × Int) → Mem → List (Nat × Block) × Mem
+/-- One block for each object. -/
+def allocate : List (Nat × Int) → Mem → List (Nat × Block) × Mem
   | [], m => ([], m)
   | (i, n) :: ds, m =>
-      let r := Mem.alloc m 0 (if live then n else 0)
-      let s := allocate live ds r.1
+      let r := Mem.alloc m 0 n
+      let s := allocate ds r.1
       ((i, r.2) :: s.1, s.2)
 
 /-- Parameters are initialized objects, and their number must match. -/
@@ -295,7 +272,7 @@ def bindParams (N : Names) : List (C.ident × C.typ) → List (Nat × Block) →
     Option Mem
   | [], _, [], m => some m
   | (_, t) :: ps, (_, b) :: E, v :: vs, m => do
-      let (m, _) ← assign N (← N.type t) b POfs.zero v m
+      let (_, m, _) ← assign N.toComposites (← N.type t) b POfs.zero v m
       bindParams N ps E vs m
   | _, _, _, _ => none
 
@@ -312,20 +289,22 @@ def finish (R : Ctypes.type) (enter : String → Mem → Option (Out Flow)) :
 def owned (E : List (Nat × Block)) (ds : List (Nat × Int)) : List (Block × Int × Int) :=
   List.zipWith (fun p d => (p.2, 0, d.2)) E ds
 
-/-- An activation. The caller sees the accesses to objects it could know. -/
+/-- An activation. The objects of inner blocks have a block without a size
+    until their block is entered, and they are gone at the end. The caller
+    sees the accesses to objects it could know. -/
 def runFun (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (vs : List Val)
     (m : Mem) : Option (Out Val) := do
   guard (header f)
   let R ← N.type f.fd_ret
   let ds ← sizes N (frame f)
   let is ← sizes N (nested f.fd_body)
-  let (E, m₁) := allocate true ds m
-  let (E', m₂) := allocate false is m₁
-  let m₃ ← bindParams N f.fd_params E vs m₂
-  let Γ : Ctx := ⟨N, Λ, φ, E ++ E'⟩
-  let (v, m₄, X) ← finish R (fun l m => resume Γ R n (.label l) m f.fd_body) n
-    (← run Γ R n m₃ f.fd_body)
-  return (v, ← Mem.free_list m₄ (owned E ds), settle (before m.nextblock X))
+  let (E, m₁) := allocate (ds ++ is.map fun d => (d.1, 0)) m
+  let m₂ ← bindParams N f.fd_params E vs m₁
+  let Γ : Ctx := ⟨N, Λ, φ, E⟩
+  let (v, m₃, X) ← finish R (fun l m => resume Γ R n (.label l) m f.fd_body) n
+    (← run Γ R n m₂ f.fd_body)
+  let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2)) m₃) (owned E ds)
+  return (v, m₄, settle (before m.nextblock X))
 
 /-- One unit of budget is spent on entering a function. The caller's type
     must be that of the definition. -/

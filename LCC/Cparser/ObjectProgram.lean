@@ -131,8 +131,8 @@ def functionAt (bs : List (Block × Object)) (b : Block) : Option C.fundef :=
   | some (.function f) => some f
   | _ => none
 
-def image (p : C.program) : Option Image := do
-  let N ← names p
+def image (p : C.program) (N : Names := {}) : Option Image := do
+  let N ← names p N
   let os ← objects p
   guard (os.map Object.stamp).Nodup
   let cs := (os.flatMap objectLiterals).eraseDups
@@ -152,8 +152,8 @@ def functions (p : C.program) : List C.fundef := p.filterMap fun g => match g.gd
   | _ => none
 
 /-- The unique main is entered without arguments and returns an int. -/
-def runProgram (n : Nat) (p : C.program) : Option Int32 := do
-  let I ← image p
+def runProgram (n : Nat) (p : C.program) (N : Names := {}) : Option Int32 := do
+  let I ← image p N
   let [f] := (functions p).filter (·.fd_name.name == "main") | none
   let (.Vint r, _) ← runFun I.names I.layout (call I.names I.layout I.code n) n f [] I.mem | none
   return r
