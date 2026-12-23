@@ -10,6 +10,8 @@ open LCC.Separation hiding minjection alloc_parallel_rule free_parallel_rule con
 open LCC.ARM.Separation
 open LCC.Smallstep
 
+attribute [local instance high] Mach.Host.toPassing
+
 variable [Mach.Host] {cfg : Config} {ext : ExternalCall} {p : Linear.Program} {tp : Mach.Program}
   {ra : Mach.Function → Mach.Code → Ptrofs → Prop}
 
@@ -152,7 +154,13 @@ theorem correct_for (RA : Returns ra) (h : transf_program cfg p = .ok tp) (typed
     obtain ⟨q',run,m'⟩ := step_simulation RA env E st wt m
     exact ⟨q',run,Lineartyping.step_preserved typed wp st wt,m'⟩
 
-omit [Mach.Host] in
+end LCC.ARM.Stacking
+
+namespace LCC.ARM.Stacking
+open Separation Smallstep
+
+variable {cfg : Config} {ext : ExternalCall} {p : Linear.Program} {tp : Mach.Program}
+
 /-- With CompCert's Mach semantics and the return addresses of Asmgen. -/
 theorem transf_program_correct (h : transf_program cfg p = .ok tp) (typed : ExternalTyped ext)
     (E : ExternalInjects ext) :

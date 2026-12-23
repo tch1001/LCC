@@ -1,6 +1,7 @@
 /- CompCert backend/Mach.v small steps instantiated with the ARM operations,
    register file, argument layout, symbol environment and pointer memory. -/
 import LCC.ARM.AsmSemantics
+import LCC.ARM.Passing
 
 namespace LCC.ARM.Mach
 
@@ -189,11 +190,13 @@ inductive State : Type where
     real stack pointer at the entry of the program. It may ask for an empty
     block that stands for this address, since a null pointer cannot. It may
     also ask that a call states the signature of the function it reaches. -/
-class Host where
+class Host extends Passing where
   sp : Val
   sp_type : sp.has_type Tptr
   block : Bool
   strict : Bool
+
+attribute [-instance] Host.toPassing
 
 instance (priority := low) Host.default : Host := ⟨Vnullptr,trivial,false,false⟩
 
@@ -201,7 +204,7 @@ instance (priority := low) Host.default : Host := ⟨Vnullptr,trivial,false,fals
 def Host.boot [Host] (m : Mem) : Mem := if Host.block then (Mem.alloc m 0 0).1 else m
 
 def Host.agrees [Host] (ge : genv) (f : Block) (sg : Signature) : Prop :=
-  Host.strict = true → ∀ fd, Genv.find_funct_ptr ge f = some fd → funsig fd = sg
+  Host.strict = true → ∃ fd, Genv.find_funct_ptr ge f = some fd ∧ funsig fd = sg
 
 /-- `Mach.parent_sp`. -/
 def parent_sp [Host] : List Stackframe → Val
@@ -330,7 +333,7 @@ inductive Step [Host] (cfg : Config) (ext : ExternalCall)
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step cfg ext return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs) (.Mreturn :: c) rs m) []
-        (.Returnstate s rs m')
+        (.Returnstate s (Host.toPassing.resultRegs f.fn_sig rs) m')
   | exec_function_internal (s fb rs m f m₁ m₂ m₃ stackBlock rs')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
       (halloc : Mem.alloc m 0 f.fn_stacksize = (m₁, stackBlock))
@@ -338,15 +341,16 @@ inductive Step [Host] (cfg : Config) (ext : ExternalCall)
         f.fn_link_ofs (parent_sp s) = some m₂)
       (hretaddr : store_stack cfg m₂ (.Vptr stackBlock I32.zero) Tptr
         f.fn_retaddr_ofs (parent_ra s) = some m₃)
-      (hrs : rs' = undef_regs destroyed_at_function_entry rs) :
+      (hrs : rs' = undef_regs destroyed_at_function_entry (Host.toPassing.argRegs f.fn_sig rs)) :
       Step cfg ext return_address_offset ge (.Callstate s fb rs m) []
         (.State s fb (.Vptr stackBlock I32.zero) f.fn_code rs' m₃)
   | exec_function_external (s fb rs m t rs' ef args result m')
       (hfun : Genv.find_funct_ptr ge fb = some (.External ef))
-      (hargs : extcall_arguments cfg rs m (parent_sp s) (ef_sig ef) = some args)
+      (hargs : extcall_arguments cfg (Host.toPassing.argRegs (ef_sig ef) rs) m (parent_sp s) (ef_sig ef) =
+        some args)
       (hext : ext ef (Genv.toSenv ge) args m t result m')
-      (hrs : rs' = set_pair (loc_result cfg (ef_sig ef)) result
-        (undef_caller_save_regs rs)) :
+      (hrs : rs' = Host.toPassing.resultRegs (ef_sig ef) (set_pair (loc_result cfg (ef_sig ef)) result
+        (undef_caller_save_regs (Host.toPassing.argRegs (ef_sig ef) rs)))) :
       Step cfg ext return_address_offset ge (.Callstate s fb rs m) t
         (.Returnstate s rs' m')
   | exec_return (s f sp ra c rs m) :

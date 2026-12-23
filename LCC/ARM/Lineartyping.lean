@@ -222,7 +222,46 @@ theorem undef_caller_save_agree {ls parent : Locmap.t} (h : agree_callee_save ls
   · exact h _ g
   · exact absurd rfl g
 
-theorem step_preserved {ext : ExternalCall} (typed : ExternalTyped ext) {p : Linear.Program}
+section Passing
+variable [Passing] {sg : Signature} {ls parent : Locmap.t}
+
+theorem wt_argLocs (h : wt_locset ls) : wt_locset (Passing.argLocs sg ls) := by
+  intro l
+  rcases Passing.argLocs_or (sg := sg) (ls := ls) l with e|e <;> rw [e]
+  · trivial
+  · exact h l
+
+theorem wt_resultLocs (h : wt_locset ls) : wt_locset (Passing.resultLocs sg ls) := by
+  intro l
+  rcases Passing.resultLocs_or (sg := sg) (ls := ls) l with e|e <;> rw [e]
+  · trivial
+  · exact h l
+
+theorem saved_argLocs (h : agree_callee_save ls parent) : agree_callee_save (Passing.argLocs sg ls) parent := by
+  intro l g
+  rw [← h l g]
+  cases l with
+  | R r => exact Passing.argLocs_saved g
+  | S => simp
+
+theorem saved_resultLocs (h : agree_callee_save ls parent) :
+    agree_callee_save (Passing.resultLocs sg ls) parent := by
+  intro l g
+  rw [← h l g]
+  cases l with
+  | R r => exact Passing.resultLocs_saved g
+  | S => simp
+
+theorem outgoing_argLocs {sg' : Signature} (h : agree_outgoing_arguments cfg sg ls parent) :
+    agree_outgoing_arguments cfg sg (Passing.argLocs sg' ls) parent := by
+  intro ty ofs m; rw [Passing.argLocs_slot]; exact h ty ofs m
+
+theorem undef_resultLocs (h : outgoing_undef ls) : outgoing_undef (Passing.resultLocs sg ls) := by
+  intro ty ofs; rw [Passing.resultLocs_slot]; exact h ty ofs
+
+end Passing
+
+theorem step_preserved [Passing] {ext : ExternalCall} (typed : ExternalTyped ext) {p : Linear.Program}
     (wp : wt_program cfg p) {s s' : State} {t : Trace}
     (st : Step cfg ext (Genv.globalenv p) s t s') (h : wt_state cfg s) : wt_state cfg s' := by
   cases st with
@@ -303,19 +342,20 @@ theorem step_preserved {ext : ExternalCall} (typed : ExternalTyped ext) {p : Lin
     exact .state _ _ _ _ _ _ stk wf (wt_find_label wf hf) (wt_undef_regs _ wr)
   | exec_Lreturn s f stk c rs m m' free =>
     cases h with | state _ _ _ _ _ _ stk wf wc wr =>
-    exact .ret _ _ _ stk (wt_return_regs (wt_parent_locset stk) wr) (return_regs_agree _ _)
-      (fun _ _ => rfl)
+    exact .ret _ _ _ stk (wt_resultLocs (wt_return_regs (wt_parent_locset stk) wr))
+      (saved_resultLocs (return_regs_agree _ _)) (undef_resultLocs fun _ _ => rfl)
   | exec_function_internal s f rs m rs' m' stk al hrs =>
     cases h with | call _ _ _ _ stk wf wr _ _ =>
     rw [hrs]
-    exact .state _ _ _ _ _ _ stk wf wf (wt_undef_regs _ (wt_call_regs wr))
+    exact .state _ _ _ _ _ _ stk wf wf (wt_undef_regs _ (wt_call_regs (wt_argLocs wr)))
   | exec_function_external s ef args result rs₁ rs₂ m t m' ha call hrs =>
     cases h with | call _ _ _ _ stk wf wr cs _ =>
     rw [hrs]
-    refine .ret _ _ _ stk (wt_setpair _ (typed call) (wt_undef_caller_save_regs wr)) ?_ ?_
+    refine .ret _ _ _ stk (wt_resultLocs (wt_setpair _ (typed call) (wt_undef_caller_save_regs (wt_argLocs wr))))
+      (saved_resultLocs ?_) (undef_resultLocs ?_)
     · intro l g
       rw [setpair_result_other cfg _ _ _ l (by cases l <;> first | exact g | trivial)]
-      exact undef_caller_save_agree cs l g
+      exact undef_caller_save_agree (saved_argLocs cs) l g
     · intro ty ofs
       rw [setpair_result_other cfg _ _ _ _ trivial]
       rfl

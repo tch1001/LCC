@@ -10,6 +10,8 @@ open LCC.Separation hiding minjection alloc_parallel_rule free_parallel_rule con
 open LCC.ARM.Separation
 open LCC.Smallstep
 
+attribute [local instance high] Mach.Host.toPassing
+
 variable [Mach.Host] {cfg : Config} {ext : ExternalCall} {ge : Linear.genv} {te : Mach.genv}
   {ra : Mach.Function → Mach.Code → Ptrofs → Prop}
 
@@ -324,10 +326,7 @@ theorem sim_jumptable (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {a
 
 theorem agrees {fd : Linear.Fundef} {tfd : Mach.Fundef} {b : Block}
     (find : te.find_funct_ptr b = some tfd) (tr : transf_fundef cfg fd = .ok tfd) :
-    Mach.Host.agrees te b (Linear.funsig fd) := by
-  intro _ d h
-  cases find.symm.trans h
-  exact funsig_preserved tr
+    Mach.Host.agrees te b (Linear.funsig fd) := fun _ => ⟨tfd,find,funsig_preserved tr⟩
 
 theorem sim_call (RA : Returns ra) (env : EnvMatch cfg ge te) (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
     {ros : Sum Mreg Ident} {fd : Linear.Fundef} (tail : .Lcall (Linear.funsig fd) ros :: c <:+ f.fn_code)
@@ -358,15 +357,43 @@ theorem sim_tailcall (env : EnvMatch cfg ge te) (h : Here cfg ge te cs f sp ls m
     (.call _ _ _ _ _ _ _ _ j tfd (h.stk.resign (zero_size_arguments_tailcall_possible cfg _ zero))
       tr find agr mem)
 
+theorem same_sig (h : transf_function cfg f = .ok tf) : tf.fn_sig = f.fn_sig := by
+  have := (transf_function_inv h).2.2
+  rw [this]
+
+/-! ### The physical convention
+
+    Both languages lose the same values. -/
+
+theorem _root_.LCC.ARM.Val.inject.filtered {j : Meminj} (k : Kind) {v w : Val} (h : Val.inject j v w)
+    (e : k.filter v = v) (ne : k.filter v ≠ .Vundef) : Val.inject j (k.filter v) (k.filter w) := by
+  rw [e] at ne ⊢
+  cases k
+  · exact h
+  · cases v <;> first | (cases h; constructor) | cases e | exact absurd rfl ne
+  · cases v <;> first | (cases h; constructor) | cases e | exact absurd rfl ne
+  · rw [Kind.filter_lost] at e; exact absurd e.symm ne
+
+theorem agr_args {j : Meminj} {ls : Linear.locset} {rs : Mach.regset} (sg : Signature)
+    (h : agree_regs j ls rs) :
+    agree_regs j (Passing.argLocs sg ls) (Passing.argRegs sg rs) := fun r =>
+  Passing.args_related (R := Val.inject j) .undef (fun k _ _ h e n => h.filtered k e n) (h r)
+
+theorem agr_results {j : Meminj} {ls : Linear.locset} {rs : Mach.regset} (sg : Signature)
+    (h : agree_regs j ls rs) :
+    agree_regs j (Passing.resultLocs sg ls) (Passing.resultRegs sg rs) := fun r =>
+  Passing.results_related (R := Val.inject j) .undef (fun k _ _ h e n => h.filtered k e n) (h r)
+
 theorem sim_return (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
     (free : Mem.free m sp 0 f.fn_stacksize = some m₁) :
-    Reaches cfg ext ra ge te [] (.Returnstate cs (LTL.return_regs (Linear.parent_locset cs) ls) m₁)
+    Reaches cfg ext ra ge te [] (.Returnstate cs (Passing.resultLocs f.fn_sig
+        (LTL.return_regs (Linear.parent_locset cs) ls)) m₁)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lreturn :: c)) rs m') := by
   obtain ⟨rs₁,n,link,ret,free',steps,agr,mem⟩ := leave ext ra te
     h.tr h.mem h.agr h.agl h.map free
   exact steps_then (steps _ _ _) (.exec_Mreturn _ _ _ _ _ _ _ _ _ h.find link ret free')
-    (.ret _ _ _ _ _ _ j f.fn_sig h.stk agr mem)
+    (.ret _ _ _ _ _ _ j f.fn_sig h.stk (same_sig h.tr ▸ agr_results _ agr) mem)
 
 theorem sim_resume {ls₀ : Linear.locset} {v : Val} {s : Mach.State}
     (cs₀ : agree_callee_save ls ls₀) (out : Lineartyping.outgoing_undef ls)
@@ -432,13 +459,15 @@ theorem sim_builtin (env : EnvMatch cfg ge te) (E : ExternalInjects ext)
 theorem sim_external (env : EnvMatch cfg ge te) (E : ExternalInjects ext) {ef : ExternalFunction}
     {t : Trace} {s : Mach.State}
     (args : Lineartyping.agree_outgoing_arguments cfg (ef_sig ef) ls (Linear.parent_locset cs))
-    (call : ext ef ge.toSenv ((loc_arguments cfg (ef_sig ef)).map fun p => Locmap.getpair p ls) m t v m₁)
+    (call : ext ef ge.toSenv ((loc_arguments cfg (ef_sig ef)).map fun p =>
+      Locmap.getpair p (Passing.argLocs (ef_sig ef) ls)) m t v m₁)
     (h : match_states cfg ge te (.Callstate cs (.External ef) ls m) s) :
-    Reaches cfg ext ra ge te t (.Returnstate cs
-        (Locmap.setpair (loc_result cfg (ef_sig ef)) v (LTL.undef_caller_save_regs ls)) m₁) s := by
+    Reaches cfg ext ra ge te t (.Returnstate cs (Passing.resultLocs (ef_sig ef)
+        (Locmap.setpair (loc_result cfg (ef_sig ef)) v
+          (LTL.undef_caller_save_regs (Passing.argLocs (ef_sig ef) ls)))) m₁) s := by
   cases h with | call _ _ _ _ cs' fb rs m' j tfd stk tr find agr mem =>
   cases tr
-  obtain ⟨tvs,ht,iargs⟩ := extcall_arguments_inject stk mem.2.1 agr args
+  obtain ⟨tvs,ht,iargs⟩ := extcall_arguments_inject stk mem.2.1 (agr_args _ agr) (Lineartyping.outgoing_argLocs args)
   have mem := (sepconj_morph_imp (massert_imp_refl _) (sep_comm_imp _ _)).1 _ mem
   obtain ⟨j',tv,n,call',iv,mem,up,sep⟩ := external_call_parallel_rule E call mem iargs
   rw [← env.senv] at call'
@@ -446,7 +475,7 @@ theorem sim_external (env : EnvMatch cfg ge te) (E : ExternalInjects ext) {ef : 
   have mem := stack_incr up ((sep_swap _ _ _).1.1 _ mem)
   exact one_step (.exec_function_external _ _ _ _ _ _ _ _ _ _ find ht call' rfl)
     (.ret _ _ _ _ _ _ j' _ (stk.incr up)
-      (((agr.incr up).undef_caller_save).setpair _ iv) ((sep_swap _ _ _).1.1 _ mem))
+      (agr_results _ ((((agr_args _ agr).incr up).undef_caller_save).setpair _ iv)) ((sep_swap _ _ _).1.1 _ mem))
 
 /-! ## Function entry -/
 
@@ -462,7 +491,7 @@ theorem sim_function (cc : agree_callee_save ls (Linear.parent_locset cs))
     (wt : Lineartyping.wt_locset ls) (al : Mem.alloc m 0 f.fn_stacksize = (m₁,sp)) {s : Mach.State}
     (h : match_states cfg ge te (.Callstate cs (.Internal f) ls m) s) :
     Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) f.fn_code
-      (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls)) m₁) s := by
+      (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs (Passing.argLocs f.fn_sig ls))) m₁) s := by
   cases h with | call _ _ _ _ cs' fb rs m' j tfd stk tr find agr mem =>
   simp only [transf_fundef,transf_partial_fundef] at tr
   cases e : transf_function cfg f with
@@ -475,7 +504,8 @@ theorem sim_function (cc : agree_callee_save ls (Linear.parent_locset cs))
     ⟨mem.1,⟨mem.2.1.1,Pos.le_refl _,fun _ _ _ x => x.elim⟩,
       fun b o x y => mem.2.2 b o x (y.elim .inl False.elim)⟩
   obtain ⟨j',sp',n₁,n₂,n₃,n,ha,hl,hr,steps,agr',agl,after,up,sep,new⟩ :=
-    enter ext ra te e mem al agr cc args wt stk.type_sp stk.type_ra
+    enter ext ra te e mem al (agr_args f.fn_sig agr) (Lineartyping.saved_argLocs cc)
+      (Lineartyping.outgoing_argLocs args) (Lineartyping.wt_argLocs wt) stk.type_sp stk.type_ra
   have a := (sep_swap23 _ _ _ _).1.1 _ after
   have a := stack_incr up ((sep_swap _ _ _).1.1 _ a)
   have a := (sep_swap23 _ _ _ _).1.1 _ ((sep_swap _ _ _).1.1 _ a)
@@ -484,13 +514,13 @@ theorem sim_function (cc : agree_callee_save ls (Linear.parent_locset cs))
     obtain ⟨bound,le,g⟩ := globals_incr glob up sep
     exact ⟨bound,Pos.le_trans le later,g⟩
   have last : n ⊨ frame cfg (Bounds.function_bounds cfg f) j' sp'
-      (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls)) (Linear.parent_locset cs)
-      (Mach.parent_sp cs') (Mach.parent_ra cs') ** minjection j' m₁ ** stack cfg j' cs cs' **
+      (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs (Passing.argLocs f.fn_sig ls)))
+      (Linear.parent_locset cs) (Mach.parent_sp cs') (Mach.parent_ra cs') ** minjection j' m₁ ** stack cfg j' cs cs' **
         globals ge j' :=
     ⟨a.1,⟨a.2.1.1,⟨a.2.1.2.1.1,glob',fun _ _ _ x => x.elim⟩,
       fun b o x y => a.2.1.2.2 b o x (y.elim .inl False.elim)⟩,
       fun b o x y => a.2.2 b o x (y.elim .inl fun y => .inr (y.elim .inl False.elim))⟩
-  exact step_then (.exec_function_internal _ _ _ _ _ _ _ _ _ _ find ha hl hr rfl) (steps _ _)
+  exact step_then (.exec_function_internal _ _ _ _ _ _ _ _ _ _ find ha hl hr (by rw [same_sig e])) (steps _ _)
     (.state _ _ _ _ _ _ _ _ _ _ _ j' tf ⟨stk.incr up,e,find,agr',agl,new,last⟩ (List.suffix_refl _))
 
 end LCC.ARM.Stacking

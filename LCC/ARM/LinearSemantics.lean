@@ -1,5 +1,5 @@
 /- ARM32 operational semantics for register-allocated Linear. -/
-import LCC.ARM.Locations
+import LCC.ARM.Passing
 import LCC.ARM.Smallstep
 
 namespace LCC.ARM
@@ -77,7 +77,7 @@ def parent_locset : List Stackframe → locset
 /-! ## Small-step semantics -/
 
 /-- `Linear.step`. -/
-inductive Step (cfg : Config) (ext : ExternalCall) (ge : genv) : State → Trace → State → Prop where
+inductive Step [Passing] (cfg : Config) (ext : ExternalCall) (ge : genv) : State → Trace → State → Prop where
   | exec_Lgetstack (s f sp sl ofs ty dst c rs m rs')
       (hrs : rs' = Locmap.set (.R dst) (rs (.S sl ofs ty))
         (LTL.undef_regs (LTL.destroyed_by_getstack sl) rs)) :
@@ -155,19 +155,19 @@ inductive Step (cfg : Config) (ext : ExternalCall) (ge : genv) : State → Trace
   | exec_Lreturn (s f stackBlock c rs m m')
       (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
       Step cfg ext ge (.State s f (.Vptr stackBlock I32.zero) (.Lreturn :: c) rs m) []
-        (.Returnstate s (LTL.return_regs (parent_locset s) rs) m')
+        (.Returnstate s (Passing.resultLocs f.fn_sig (LTL.return_regs (parent_locset s) rs)) m')
   | exec_function_internal (s f rs m rs' m' stackBlock)
       (halloc : Mem.alloc m 0 f.fn_stacksize = (m', stackBlock))
       (hrs : rs' = LTL.undef_regs destroyed_at_function_entry
-        (LTL.call_regs rs)) :
+        (LTL.call_regs (Passing.argLocs f.fn_sig rs))) :
       Step cfg ext ge (.Callstate s (.Internal f) rs m) []
         (.State s f (.Vptr stackBlock I32.zero) f.fn_code rs' m')
   | exec_function_external (s ef args result rs₁ rs₂ m t m')
       (hargs : args = (loc_arguments cfg (ef_sig ef)).map
-        (fun p => Locmap.getpair p rs₁))
+        (fun p => Locmap.getpair p (Passing.argLocs (ef_sig ef) rs₁)))
       (hext : ext ef (Genv.toSenv ge) args m t result m')
-      (hrs : rs₂ = Locmap.setpair (loc_result cfg (ef_sig ef)) result
-        (LTL.undef_caller_save_regs rs₁)) :
+      (hrs : rs₂ = Passing.resultLocs (ef_sig ef) (Locmap.setpair (loc_result cfg (ef_sig ef)) result
+        (LTL.undef_caller_save_regs (Passing.argLocs (ef_sig ef) rs₁)))) :
       Step cfg ext ge (.Callstate s (.External ef) rs₁ m) t
         (.Returnstate s rs₂ m')
   | exec_return (s f sp rs₀ c rs m) :
@@ -192,11 +192,11 @@ inductive FinalState (cfg : Config) : State → Int32 → Prop where
         .Vint result) :
       FinalState cfg (.Returnstate [] rs m) result
 
-def common_step (cfg : Config) (ext : ExternalCall) (ge : genv)
+def common_step [Passing] (cfg : Config) (ext : ExternalCall) (ge : genv)
     (s : State) (t : LCC.Trace) (s' : State) : Prop :=
   ∃ tr, Step cfg ext ge s tr s' ∧ Adapter.trace tr = t
 
-def semantics (cfg : Config) (ext : ExternalCall) (p : Program) : Smallstep.Semantics :=
+def semantics [Passing] (cfg : Config) (ext : ExternalCall) (p : Program) : Smallstep.Semantics :=
   ⟨State,genv,common_step cfg ext,InitialState cfg p,FinalState cfg,
     Genv.globalenv p,Adapter.symbols p⟩
 
