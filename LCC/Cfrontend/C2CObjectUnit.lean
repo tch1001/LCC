@@ -85,7 +85,7 @@ structure Fits (T : Table) (p : C.program) (I : Image) (tp : Csyntax.program) (o
   left : ((blocksOf rs).map (·.1)).Nodup
   right : ((blocksOf rs).map (·.2)).Nodup
   data : ∀ r ∈ rs, defExtent (globalenv tp).genv_genv r.2.1 = some r.2.2 ∧
-    bytesFit (blocksOf rs) I.mem m₀ r.1 r.2.1 r.2.2.1 ∧
+    (r.2.2.2 = .Nonempty ∨ bytesFit (blocksOf rs) I.mem m₀ r.1 r.2.1 r.2.2.1) ∧
     ∀ f, I.code r.1 = some f → hasCode (globalenv tp) T f r.2.1
   env : tp.prog_comp_env = I.names.env
   main : ∃ f f' b, mains p = [f] ∧ trFun T f = some f' ∧
@@ -104,7 +104,7 @@ def fits (T : Table) (p : C.program) (I : Image) (tp : Csyntax.program) : Bool :
         let ρ := blocksOf rs
         (ρ.map (·.1)).Nodup && (ρ.map (·.2)).Nodup &&
         rs.all (fun r => defExtent ge.genv_genv r.2.1 = some r.2.2 &&
-          bytesFit ρ I.mem m₀ r.1 r.2.1 r.2.2.1 &&
+          (r.2.2.2 = .Nonempty || bytesFit ρ I.mem m₀ r.1 r.2.1 r.2.2.1) &&
           match I.code r.1 with
           | some f => hasCode ge T f r.2.1
           | none => true) &&
@@ -137,7 +137,7 @@ theorem fits_sound {T : Table} {p : C.program} {I : Image} {tp : Csyntax.program
   refine ⟨os, xs, ys, m₀, rs, hos, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄,
     f, f', b, hf, hf', hb, hg', h₅.2⟩
   have := List.all_eq_true.mp h₃ r hr
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
   obtain ⟨⟨h₁, h₂⟩, h₃⟩ := this
   refine ⟨h₁, h₂, fun f hf => ?_⟩
   rw [hf] at h₃

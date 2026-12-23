@@ -117,7 +117,7 @@ theorem bytesFit_inject {ρ : Links} {m m' : Mem} {b b' : Block} {n : Int} (h : 
 
 /-- What a pair of blocks has to satisfy. -/
 def Matches (ρ : Links) (m m' : Mem) (b b' : Block) : Prop :=
-  ∃ n p, Extent m b n p ∧ Extent m' b' n p ∧ bytesFit ρ m m' b b' n
+  ∃ n p, Extent m b n p ∧ Extent m' b' n p ∧ (p = .Nonempty ∨ bytesFit ρ m m' b b' n)
 
 theorem Links.map_some {ρ : Links} {b b' : Block} {d : Int} (h : ρ.inj b = some (b', d)) :
     (b, b') ∈ ρ ∧ d = 0 := by
@@ -166,8 +166,10 @@ def opening (ρ : Links) (m m' : Mem) (hd : (ρ.map (·.2)).Nodup)
         exact h₂.perm.mpr (h₁.perm.mp hp)
       · intro b b' o hb hp
         obtain ⟨n, q, h₁, _, hc⟩ := h b b' (Links.map_some hb).1
-        obtain ⟨⟨h₀, h₁⟩, _⟩ := h₁.perm.mp hp
-        exact bytesFit_inject hc h₀ h₁
+        obtain ⟨⟨h₀, h₁⟩, hq⟩ := h₁.perm.mp hp
+        rcases hc with rfl | hc
+        · cases hq
+        · exact bytesFit_inject hc h₀ h₁
       · intro b hb
         cases hj : Links.inj ρ b with
         | none => rfl
