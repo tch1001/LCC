@@ -151,6 +151,15 @@ def duff : String := body
 
 #guard (trees duff).any fun r => r.2.isNone && shape r.1 && runProgram 64 r.1 == some (I32.repr 7)
 
+/-! ## Prototypes -/
+
+#guard gives "int odd(int n); int even(int n){return n==0?1:odd(n-1);} int odd(int n){return n==0?0:even(n-1);} int main(void){return even(10)*10+odd(7);}" 11
+#guard gives "long long g(unsigned char); int main(void); int main(void){return g(300);} long long g(unsigned char c){return c;}" 44
+#guard gives "int g(int), h(double); int main(void){return 5;}" 5
+#guard rejected "int g(int); int main(void){return g(1);}"
+#guard rejected "int main(void); int f(void){return main();}"
+#guard gives "int f(void){return 1;} int main(void){int f=2; return f;}" 2
+
 /-! ## Outside the fragment -/
 
 #guard rejected (body "int a[2]; a[0]=1; return a[0];")
