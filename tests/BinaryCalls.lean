@@ -1,0 +1,135 @@
+/- Dependency audit, decoder and execution examples, and hand-assembled
+   functions which the static certificate has to reject. -/
+import LCC.X86.Binary.Calls.Visit
+import LCC.X86.Binary.Calls.Witness
+
+open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
+
+#print axioms decode_append
+#print axioms Run.unique
+#print axioms lower_sound
+#print axioms Fn.sound_sound
+#print axioms Match.advance
+#print axioms Path.follow
+#print axioms Table.begins
+#print axioms Table.completes
+#print axioms check_sound
+#print axioms check_terminates
+#print axioms Completes.iff_run
+#print axioms depthOf_sound
+#print axioms Table.visits
+#print axioms trace_occurrence
+#print axioms check_inhabited
+
+/-! ## Decoder -/
+
+private def dec (bs : Bytes) := decode.run bs
+#guard dec [0xe8,0xfb,0xff,0xff,0xff] == some ⟨5,.call (-5)⟩
+#guard dec [0xc3] == some ⟨1,.ret⟩
+#guard dec [0x48,0x81,0xec,0,1,0,0] == some ⟨7,.alu true .sub 4 (.imm 256)⟩
+#guard dec [0x48,0x83,0xec,0x80] == some ⟨4,.alu true .sub 4 (.imm (-128))⟩
+#guard dec [0x4c,0x89,0x6c,0x24,0x18] == some ⟨5,.store true ⟨some 4,none,24⟩ 13⟩
+#guard dec [0x8b,0x84,0x24,0,1,0,0] == some ⟨7,.load false 0 ⟨some 4,none,256⟩⟩
+#guard dec [0x44,0x8b,0x48,0xff] == some ⟨4,.load false 9 ⟨some 0,none,-1⟩⟩
+#guard dec [0x49,0xf7,0xf0] == some ⟨3,.divPair true false 8⟩
+#guard dec [0xeb,0xfe] == some ⟨2,.jmp none (-2)⟩
+#guard dec [0x0f,0x84,0,0,0,0x80] == some ⟨6,.jmp (some 4) (-2147483648)⟩
+#guard (dec [0xe8,0,0,0]).isNone                -- truncated displacement
+#guard (dec [0xff,0xe0]).isNone                 -- indirect jump
+#guard (dec [0xc2,8,0]).isNone                  -- RET with a pop count
+#guard (dec [0x66,0x83,0xec,0x10]).isNone       -- 16-bit operand
+#guard (dec [0xf0,0x01,0x04,0x24]).isNone       -- LOCK
+#guard (dec [0x64,0x48,0x8b,0x04,0x25,0x28,0,0,0]).isNone -- FS segment
+#guard (dec [0x8b,0x05,0,0,0,0]).isNone         -- RIP-relative load
+
+/-! ## Machine steps -/
+
+private def state (code : Bytes) (regs : List (Reg × Word) := []) : Calls.State :=
+  ⟨0x1000,fun r => (regs.lookup r).getD (if r = 4 then 0x8000 else 0),fun _ => false,
+    write (fun _ => 0) 0x1000 code⟩
+private def one (code : Bytes) (regs : List (Reg × Word) := []) := step (fun _ => true) (state code regs)
+
+-- CALL pushes the next address below the old RSP and RET pops it.
+#guard (one [0xe8,0x10,0,0,0]).map (fun s => (s.rip,s.regs 4,read s.mem 0x7ff8 8)) ==
+  some (0x1015,0x7ff8,0x1005)
+#guard ((one [0xe8,0xfb,0xff,0xff,0xff]).map (·.rip)) == some 0x1000
+#guard (one [0xc3] [(4,0x1000)]).map (fun s => (s.rip,s.regs 4)) == some (0xc3,0x1008)
+-- A 32-bit load clears the upper half, a 32-bit store writes four bytes.
+#guard (one [0x8b,0x04,0x24] [(4,0x1000),(0,-1)]).map (·.regs 0) == some 0x24048b
+#guard (one [0x89,0x04,0x24] [(0,-1),(4,0x8000)]).map (fun s => read s.mem 0x8000 8) == some 0xffffffff
+-- Division traps on zero and on a quotient that does not fit.
+#guard (one [0x48,0xf7,0xf1] [(0,7)]).isNone
+#guard (one [0x48,0xf7,0xf1] [(0,7),(1,2)]).map (fun s => (s.regs 0,s.regs 2)) == some (3,1)
+#guard (one [0x48,0xf7,0xf1] [(2,2),(1,2)]).isNone
+#guard (one [0x48,0xf7,0xf9] [(0,BitVec.intMin 64),(2,-1),(1,-1)]).isNone
+-- Flags after division are chosen by the environment, after CMP they are not.
+#guard (one [0x48,0xf7,0xf1] [(0,7),(1,2)]).map (·.flags .ZF) == some true
+#guard (one [0x39,0xc1] [(0,7),(1,2)]).map (·.flags .ZF) == some false
+
+/-! ## Certificates
+
+Each function is given by its Asm code, the bytes of every instruction and
+the number of argument bytes, with certificates proposed by the inference. -/
+
+private def f : Ident := .xH
+private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) : Fn :=
+  let bytes := code.flatMap Prod.snd
+  let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
+  let asm := code.map Prod.fst
+  ⟨f,.xH,0x1000,bytes,args,makeLines bytes asm pcs (infer asm)⟩
+private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) : Bool :=
+  let g := make code args
+  g.sound [g]
+
+private def sp (o : Int) : Addrmode := .Addrmode (some .RSP) none (.inl o)
+private def ax (o : Int) : Addrmode := .Addrmode (some .RAX) none (.inl o)
+private def enter : Asm.Instruction × Bytes := (.Psubq_ri .RSP 8,[0x48,0x83,0xec,8])
+private def leave : Asm.Instruction × Bytes := (.Paddq_ri .RSP 8,[0x48,0x83,0xc4,8])
+private def ret : Asm.Instruction × Bytes := (.Pret,[0xc3])
+private def save : Asm.Instruction × Bytes := (.Pmov_mr_a (sp 0) .RBX,[0x48,0x89,0x1c,0x24])
+private def restore : Asm.Instruction × Bytes := (.Pmov_rm_a .RBX (sp 0),[0x48,0x8b,0x1c,0x24])
+private def clobber : Asm.Instruction × Bytes := (.Pmovl_ri .RBX 1,[0xbb,1,0,0,0])
+private def again : Asm.Instruction × Bytes :=
+  (.Pcall_s f signature_main,[0xe8,0xf7,0xff,0xff,0xff])
+
+#guard accepted [ret]
+#guard accepted [enter,leave,ret]
+#guard accepted [enter,save,clobber,restore,leave,ret]
+#guard !accepted [enter,ret]                                   -- frame not released
+#guard !accepted [enter,(.Paddq_ri .RSP 16,[0x48,0x83,0xc4,16]),ret]
+#guard !accepted [clobber,ret]                                 -- RBX lost
+#guard !accepted [enter,save,clobber,leave,ret]                -- RBX not restored
+#guard !accepted [enter,clobber,save,restore,leave,ret]        -- saved too late
+#guard !accepted [enter,save,clobber,leave,restore,ret]        -- read after release
+#guard !accepted [enter,save,(.Pmovl_mr (sp 4) .RCX,[0x89,0x4c,0x24,4]),clobber,restore,leave,ret]
+#guard !accepted [enter,(.Pmovl_mr (sp 0) .RBX,[0x89,0x1c,0x24]),clobber,
+  (.Pmovl_rm .RBX (sp 0),[0x8b,0x1c,0x24]),leave,ret]          -- lower half only
+#guard !accepted [(.Pmov_mr_a (sp 0) .RCX,[0x48,0x89,0x0c,0x24]),ret]    -- return address
+#guard !accepted [enter,(.Pmov_mr_a (sp 8) .RCX,[0x48,0x89,0x4c,0x24,8]),leave,ret]
+#guard !accepted [enter,(.Pmov_mr_a (sp 1) .RCX,[0x48,0x89,0x4c,0x24,1]),leave,ret]
+#guard !accepted [(.Pmov_rr .RSP .RCX,[0x48,0x89,0xcc]),ret]            -- RSP written
+#guard !accepted [enter,leave]                                 -- falls off the end
+-- Recursion is accepted without a bound: nothing is claimed about
+-- termination, and the bytes of the call have to reach the callee.
+#guard accepted [enter,again,leave,ret]
+#guard !accepted [enter,(again.1,[0xe8,0xf8,0xff,0xff,0xff]),leave,ret]  -- callee+1
+#guard !accepted [again,ret]                                   -- displacement of another site
+#guard !accepted [enter,(.Pjmp_s f signature_main,[0xeb,0xfa])]     -- tail call in a frame
+#guard accepted [(.Pjmp_s f signature_main,[0xeb,0xfe])]
+-- Stack arguments are read through the back link only, inside the
+-- argument area which the certificate of each caller has to provide.
+private def link : Asm.Instruction × Bytes := (.Pleaq .RAX (sp 16),[0x48,0x8d,0x44,0x24,16])
+private def arg : Asm.Instruction × Bytes := (.Pmovl_rm .RCX (ax 0),[0x8b,8])
+#guard accepted [enter,link,arg,leave,ret] 4
+#guard !accepted [enter,link,arg,leave,ret] 3
+#guard !accepted [enter,arg,leave,ret] 4                       -- RAX is not the link
+#guard !accepted [enter,(.Pleaq .RAX (sp 8),[0x48,0x8d,0x44,0x24,8]),arg,leave,ret] 4
+#guard !accepted [enter,again,link,arg,leave,ret] 16           -- own frame too small as caller
+-- Comparisons of registers that may hold addresses have no counterpart.
+private def cmp : Asm.Instruction × Bytes := (.Pcmpq_rr .RCX .RDX,[0x48,0x39,0xd1])
+private def zero (r : Ireg) (b : Nat) : Asm.Instruction × Bytes := (.Pxorl_r r,[0x31,b])
+#guard !accepted [cmp,ret]
+#guard accepted [zero .RCX 0xc9,zero .RDX 0xd2,cmp,ret]
+-- The decoded operation decides, not the claimed instruction.
+#guard !accepted [enter,save,clobber,(restore.1,[0x48,0x8b,0x0c,0x24]),leave,ret]
+#guard !accepted [(.Pxorl_r .RAX,[0x31,0xc9]),ret]

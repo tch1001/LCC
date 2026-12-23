@@ -1,0 +1,110 @@
+/- Differential check of linked programs with calls. Native exit status is
+   read after the machine run and never used as an input to it. -/
+import LCC.X86.Binary.Check
+import LCC.X86.Binary.Calls.Visit
+import LCC.X86.Binary.Calls.Witness
+
+open LCC LCC.Binary LCC.Binary.Calls
+
+private def fail (msg : String) : IO α := throw (IO.userError msg)
+
+private def flagPattern (mask : Nat) : Calls.Flags
+  | .CF => mask.testBit 0
+  | .ZF => mask.testBit 1
+  | .OF => mask.testBit 2
+  | .SF => mask.testBit 3
+  | .PF => mask.testBit 4
+
+/-- All states of the expanded execution, the final one last. -/
+private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.State) :
+    Array Asm.State × Asm.State :=
+  match AsmexpandProof.tick AsmexpandProof.exec ge st with
+  | some st' => follow ge st' (seen.push st)
+  | none => (seen,st)
+
+/-- The same memory with the written region in one array. -/
+private def compact (m : Machine.Mem) (lo n : Nat) : Machine.Mem :=
+  let region := (Array.range n).map fun i => m (lo+i)
+  fun a => if h : lo ≤ a ∧ a - lo < region.size then region[a-lo]'h.2 else m a
+
+/-- Replay from the caller used in the proof of inhabitation, with other
+    registers, flags, stack contents, addresses and undefined flags. -/
+private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
+    (n : LCC.Int32) (seed : Nat) : IO Unit := do
+  let bias := seed * 0x10000000
+  let sp := 0x7fffffffe008 - seed*24
+  let ra := 0x7fff00001234 + seed
+  let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
+  let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256⟩
+  let entry := callerState T main.addr bias sp ra before
+  let lo := sp - depth
+  let old := entry.mem
+  let mut s := entry
+  let mut count := 0
+  for pc in pcs do
+    if s.regs rsp == entry.regs rsp + 8 then fail "returned too early"
+    unless s.rip == BitVec.ofNat 64 (bias+pc) do fail s!"machine at {s.rip}, expected {bias+pc}"
+    let some t := Calls.step (flagPattern (seed*19+count*13)) s | fail s!"step failed at {pc}"
+    count := count+1
+    s := if count % 64 == 0 then { t with mem := compact t.mem lo (depth+8) } else t
+  unless s.regs rsp == entry.regs rsp + 8 && s.rip == BitVec.ofNat 64 ra && low (s.regs 0) == n do
+    fail "concrete return value, address or stack pointer disagrees"
+  for r in callee do
+    unless s.regs r == entry.regs r do fail s!"register {r.val} was not restored"
+  for a in [lo-64:lo] do unless s.mem a == old a do fail "write below the measured depth"
+  for a in [sp:sp+64] do unless s.mem a == old a do fail "write above the return slot"
+
+private def changed (b : ByteArray) (i : Nat) (bit : UInt8) : ByteArray := b.set! i (b[i]! ^^^ bit)
+
+private def damaged (T : List Fn) (id : Ident) (i : Nat) (bit : Nat) : List Fn :=
+  T.map fun f => if f.id = id then { f with body := f.body.set i (f.body[i]! ^^^ bit) } else f
+
+private def checkPair (source preprocessed object image status : String) : IO Unit := do
+  let .ok (t,_) := Driver.FrontendHook.run {} source (← IO.FS.readFile preprocessed)
+    | fail s!"frontend failed on {source}"
+  let atoms := t.c2cState.atoms
+  let .ok p := expanded (traceResult t) atoms {} | fail s!"backend failed on {source}"
+  let obj ← IO.FS.readBinFile object
+  let exe ← IO.FS.readBinFile image
+  let u : Input := ⟨names atoms,p,obj,exe⟩
+  unless Calls.check (names atoms) p obj exe do fail s!"rejected {image}"
+  let some T := table u | fail "no table"
+  let some main := T.find? fun f => f.id = p.prog_main | fail "no main"
+  let some st := AsmexpandProof.start p | fail "no startup state"
+  let (sts,last) := follow (Genv.globalenv p) st #[]
+  let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
+  let some depth := depthOf p (sts.size+1) | fail "no depth"
+  unless (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
+  unless (n.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
+    fail s!"machine and native status differ for {image}"
+  let pcs := sts.flatMap fun st => (addresses T st).toArray
+  for seed in [0:3] do replay T main pcs depth n seed
+  -- One changed bit in the object, the image or both, at every byte of code.
+  let mut mutations := 0
+  let mut equivalent := 0
+  for f in T do
+    let some ⟨s,_⟩ := locate u f.id | fail "unlocated"
+    for i in [0:f.body.length] do
+      let bit : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
+      let o := changed obj (s.obj.off obj + i) bit
+      let e := changed exe (s.exe.off exe + i) bit
+      if Calls.check (names atoms) p o exe || Calls.check (names atoms) p obj e ||
+          Calls.check (names atoms) p o e then
+        fail s!"accepted modified bytes in {image} at {names atoms f.id}+{i}"
+      mutations := mutations+3
+      -- The certificates alone, which only decode the bytes of the image.
+      -- They accept redundant encodings, such as a scale without an index.
+      let T' := damaged T f.id i bit.toNat
+      if certified p T' then
+        let some main' := T'.find? fun f => f.id = p.prog_main | fail "no main"
+        replay T' main' pcs depth n 5
+        equivalent := equivalent+1
+      else mutations := mutations+1
+  IO.println s!"{source} {image} returned {n.toInt} in {pcs.size} instructions of {T.length} functions, depth {depth}, rejected {mutations} mutations, {equivalent} redundant encodings"
+
+def main : List String → IO Unit
+  | [] => pure ()
+  | source::preprocessed::object::image::status::rest => do
+      checkPair source preprocessed object image status
+      main rest
+  | _ => fail "expected groups of source, preprocessed, object, image and status paths"

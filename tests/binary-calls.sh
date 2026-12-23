@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Run at repository root after building lcc, LCC.X86.Binary.Check,
+# LCC.X86.Binary.Calls.Visit and LCC.X86.Binary.Calls.Witness.
+# Arguments select test numbers. The default covers calls, recursion,
+# switch, 64-bit arithmetic and the earlier single functions.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+lcc=${LCC:-.lake/build/bin/lcc}
+runtime=${RUNTIME:-../runtime}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 32 34; fi
+lake env lean tests/BinaryCalls.lean
+pairs=()
+for number in "$@"; do
+  src=$(ls tests/c/"$number"_*.c)
+  path="$work/${src##*/}"
+  "$lcc" -stdlib "$runtime" -E "$src" > "$path.i"
+  "$lcc" -stdlib "$runtime" -c "$src" -o "$path.o"
+  for model in -pie -no-pie; do
+    image="$path$model"
+    "$lcc" -stdlib "$runtime" "$model" "$path.o" -o "$image"
+    status=0
+    "$image" > /dev/null || status=$?
+    printf '%d\n' "$status" > "$image.status"
+    pairs+=("$src" "$path.i" "$path.o" "$image" "$image.status")
+  done
+done
+lake env lean --run tests/BinaryCallsFiles.lean "${pairs[@]}"
