@@ -102,6 +102,8 @@ private def body (s : String) : String := "int main(void){ " ++ s ++ " }"
     typed rules give no value then. `f()-f()` is -1 or 1 in Csem. -/
 
 #guard undefined ("int g; int f(void){ return ++g; } " ++ body "return f()-f();")
+-- This one is unique in Csem. The condition is sufficient, not necessary.
+#guard undefined ("int g; int f(void){ return ++g; } " ++ body "return f()+f();")
 #guard undefined ("int g; int f(void){ return ++g; } " ++ body "return f()+g;")
 #guard undefined ("int set(int *p,int v){ return *p=v; } " ++ body "int x=0; return set(&x,1)+set(&x,2);")
 #guard undefined (body "int a[2]={0,0}; int i=0; a[i]=i++; return a[0];")
