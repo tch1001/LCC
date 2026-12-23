@@ -115,7 +115,7 @@ theorem storebytes_contents {m m' : Mem} {b : Block} {o : Int} {vs : List Memval
 structure Site where
   base : Mem
   env : composite_env
-  find : Ident → Ctypes.type → Option Block
+  find : Ident → Ctypes.type → Block → Prop
   call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Prop
 
 /-- The value of an object of type `ty`, and the bytes read. -/

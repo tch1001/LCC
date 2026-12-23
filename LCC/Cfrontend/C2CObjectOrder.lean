@@ -19,7 +19,7 @@ structure Arena [ExternalCalls] (S : Site) (w : World) (N : Block) (ge : genv) (
   base : S.base = w.left
   env : S.env = ge.genv_cenv
   local_ : Local S
-  find : ∀ {id ty b}, S.find id ty = some b → ∃ b', w.map b = some (b', 0) ∧
+  find : ∀ {id ty b}, S.find id ty b → ∃ b', w.map b = some (b', 0) ∧
     (PTree.get id e = some (b', ty) ∨
       PTree.get id e = none ∧ Genv.find_symbol ge.genv_genv id = some b')
   call : ∀ {j σ m b t vs v σ' X W b' vs'}, Realizes w N j σ m → S.call b t vs σ v σ' X W →

@@ -36,7 +36,7 @@ inductive Den (S : Site) (j : Val.Meminj) :
   | value {σ v v' ty} : Val.inject j v v' → Den S j σ .RV (.Eval v' ty) v σ no no
   | loc {σ b b' o ty} : j b = some (b', 0) →
       Den S j σ .LV (.Eloc b' o .Full ty) (.Vptr b o) σ no no
-  | name {σ id ty b} : S.find id ty = some b →
+  | name {σ id ty b} : S.find id ty b →
       Den S j σ .LV (.Evar id ty) (.Vptr b POfs.zero) σ no no
   | deref {σ a ty b o σ' X W} : Den S j σ .RV a (.Vptr b o) σ' X W →
       Den S j σ .LV (.Ederef a ty) (.Vptr b o) σ' X W

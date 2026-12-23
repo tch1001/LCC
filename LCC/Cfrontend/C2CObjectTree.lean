@@ -1,0 +1,178 @@
+/-
+  C2C on units with objects as a pure translation of trees. The types are
+  the ones that the typed semantics computes. The atoms of objects,
+  functions and literals come from a table, since the converter makes them
+  while it runs.
+-/
+import LCC.Cparser.ObjectRun
+import LCC.Cfrontend.C2CScalarTree
+import LCC.Cfrontend.Csyntax
+
+namespace LCC.Cfrontend.C2CProof.Objects
+open Cparser Csem Ctypes Csyntax Cop
+open Cparser.CSemantics.Objects
+open Scalars (one stepOp caseKey)
+open Cparser.CSemantics.Scalars (kindType literal)
+
+/-- The atoms of a scope. A name has one at its type if the declaration in
+    scope is the one that the typed tree refers to. -/
+structure Scope where
+  names : Names
+  name : C.ident → Ctypes.type → Option Ident
+  literal : C.constant → Option Ident
+
+/-- The converter distinguishes places from values. -/
+inductive Side where
+  | left (l : expr)
+  | right (r : expr)
+
+/-- An operand of an operator. -/
+def Side.value : Side → expr
+  | .left l => .Evalof l (typeof l)
+  | .right r => r
+
+def Side.place : Side → Option expr
+  | .left l => some l
+  | .right _ => none
+
+/-- The tree has the type of the typed tree. -/
+def Side.at (x : Side) (t : Ctypes.type) : Option Side :=
+  if typeof x.value = t then some x else none
+
+/-- An operator applied to an operand of type `s`, with a result of type `t`. -/
+def trUnary (N : Names) (op : C.unary_operator) (s t : Ctypes.type) (x : Side) : Option Side :=
+  match op with
+  | .Oderef => some (.left (.Ederef x.value t))
+  | .Oaddrof => do return .right (.Eaddrof (← x.place) t)
+  | .Odot f => do return .left (.Efield (.Evalof (← x.place) s) (N.atom f) t)
+  | .Oarrow f => do
+      let .Tpointer u _ := typeconv s | none
+      return .left (.Efield (.Evalof (.Ederef x.value u) u) (N.atom f) t)
+  | op =>
+      match Cparser.CSemantics.Scalars.unary op with
+      | .value u => some (.right (.Eunop u x.value t))
+      | .same => some (.right x.value)
+      | .step d true => do
+          return .right (.Eassignop (stepOp d) (← x.place) one (incrdecr_type s) s)
+      | .step d false => do return .right (.Epostincr d (← x.place) s)
+      | .none => none
+
+/-- `u` is the type in which a compound assignment computes. -/
+def trBinary (op : C.binary_operator) (s : Ctypes.type) (u : Option Ctypes.type) (t : Ctypes.type)
+    (x y : Side) : Option Side :=
+  match op with
+  | .Oindex => some (.left (.Ederef (.Ebinop .Oadd x.value y.value (.Tpointer t noattr)) t))
+  | op =>
+      match Cparser.CSemantics.Scalars.binary op with
+      | .value o => some (.right (.Ebinop o x.value y.value t))
+      | .comma => some (.right (.Ecomma x.value y.value (typeof y.value)))
+      | .both => some (.right (.Eseqand x.value y.value t))
+      | .either => some (.right (.Eseqor x.value y.value t))
+      | .assign => do return .right (.Eassign (← x.place) y.value s)
+      | .update o => do return .right (.Eassignop o (← x.place) y.value (← u) s)
+      | .none => none
+
+mutual
+/-- The conversion of an expression. -/
+def tr (K : Scope) : C.exp → Option Side
+  | .mk (.EConst c) ty => do
+      let t ← K.names.type ty
+      match c with
+      | .CInt n k _ => return .right (.Eval (literal k n) t)
+      | .CEnum _ n => return .right (.Eval (literal .IInt n) t)
+      | .CFloat f k => return .right (.Eval (← real f k) t)
+      | c => return .left (.Evar (← K.literal c) t)
+  | .mk (.ESizeof u) ty => do return .right (.Esizeof (← K.names.type u) (← K.names.type ty))
+  | .mk (.EAlignof u) ty => do return .right (.Ealignof (← K.names.type u) (← K.names.type ty))
+  | .mk (.EVar id) ty => do
+      let t ← K.names.type ty
+      return .left (.Evar (← K.name id t) t)
+  | .mk (.EUnop op a) ty => do
+      let t ← K.names.type ty
+      (← trUnary K.names op (← K.names.type a.etyp) t (← tr K a)).at t
+  | .mk (.EBinop op a b u) ty => do
+      let t ← K.names.type ty
+      (← trBinary op (← K.names.type a.etyp) (K.names.type u) t (← tr K a) (← tr K b)).at t
+  | .mk (.EConditional c a b) ty => do
+      return .right (.Econdition (← tr K c).value (← tr K a).value (← tr K b).value
+        (← K.names.type ty))
+  | .mk (.ECast u a) ty => do
+      (Side.right (.Ecast (← tr K a).value (← K.names.type u))).at (← K.names.type ty)
+  | .mk (.ECall f args) ty => do
+      return .right (.Ecall (← tr K f).value (← trArgs K args) (← K.names.type ty))
+  | .mk (.ECompound ..) _ => none
+
+def trArgs (K : Scope) : List C.exp → Option exprlist
+  | [] => some .Enil
+  | a :: as => do return .Econs (← tr K a).value (← trArgs K as)
+end
+
+variable {K : Scope}
+
+theorem Side.at_inv {x y : Side} {t : Ctypes.type} (h : x.at t = some y) :
+    x = y ∧ typeof y.value = t := by
+  unfold Side.at at h
+  split at h
+  · cases h; exact ⟨rfl, by assumption⟩
+  · contradiction
+
+/-- The type of the converted tree. -/
+theorem tr_type {e : C.exp} {x : Side} (h : tr K e = some x) :
+    K.names.type e.etyp = some (typeof x.value) := by
+  obtain ⟨d, ty⟩ := e
+  change K.names.type ty = _
+  cases d with
+  | EConst c =>
+    rw [tr] at h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    rw [ht]
+    cases c with
+    | CInt | CEnum => cases h; rfl
+    | CFloat | CStr | CWStr => obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h; rfl
+  | ESizeof | EAlignof =>
+    rw [tr] at h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; exact ht
+  | EVar =>
+    rw [tr] at h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; exact ht
+  | EUnop =>
+    rw [tr] at h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    rw [ht, (Side.at_inv h).2]
+  | EBinop =>
+    rw [tr] at h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    rw [ht, (Side.at_inv h).2]
+  | EConditional =>
+    rw [tr] at h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; exact ht
+  | ECast =>
+    rw [tr] at h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    rw [ht, (Side.at_inv h).2]
+  | ECall =>
+    rw [tr] at h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; exact ht
+  | ECompound => rw [tr] at h; contradiction
+
+end LCC.Cfrontend.C2CProof.Objects
