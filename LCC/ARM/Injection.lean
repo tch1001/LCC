@@ -409,7 +409,7 @@ private theorem setN_get (l : List Memval) (p q : Int) (c : ZMap.t Memval)
       have : (q - p).toNat = (q - (p + 1)).toNat + 1 := by omega
       simp [this]
 
-private theorem forall_get {P : Memval → Memval → Prop} {l l' : List Memval}
+theorem forall_get {P : Memval → Memval → Prop} {l l' : List Memval}
     (h : ListForall2 P l l') : ∀ i (a : i < l.length) (a' : i < l'.length), P l[i] l'[i] := by
   induction h with
   | nil => intro i a; simp at a
@@ -519,6 +519,12 @@ theorem _root_.LCC.ARM.Memory.store_range {cfg : Config} {c : MemoryChunk} {v : 
   split at st <;> try contradiction
   have hr := Mem.storebytes_range_perm _ _ _ _ _ st
   rwa [Target.encode_val_length, ← size_chunk_conv] at hr
+
+theorem _root_.LCC.ARM.Memory.store_nextblock {cfg : Config} {c : MemoryChunk} {v : Val}
+    (st : Memory.store cfg c m b ofs v = some m') : m'.nextblock = m.nextblock := by
+  unfold Memory.store at st
+  split at st <;> try contradiction
+  exact Mem.nextblock_storebytes _ _ _ _ _ st
 
 private theorem store_nonempty {cfg : Config} {c : MemoryChunk} {v : Val}
     (st : Memory.store cfg c m b ofs v = some m') : Mem.perm m b ofs .Max .Nonempty := by
