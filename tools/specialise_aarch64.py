@@ -16,10 +16,13 @@ IMPORTS = {
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
         Linearize Tunneling RTL RTLtyping Liveness Allocation XTL Splitting IRC
         Regalloc Renumber Unusedglob Tailcall Inlining Inliningspec Cminor CminorSel RTLgen
-        RTLgenspec""".split()
+        RTLgenspec Cminortyping""".split()
 }
 IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
+IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
+            for m in "SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof".split()}
+IMPORTS["LCC.X86.SelectLong"] += "\nimport LCC.AArch64.SplitLong"
 IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.ExternalCalls"
 # Here LTL depends on Linear rather than the reverse, and re-exports the
 # operator and external-call lemmas.
@@ -151,4 +154,60 @@ MODULES = {
     "RTLgenspec": {},
     "RTLgenproof": {"edits": [("Archi.ptr64", "LCC.Archi.ptr64", 2)]},
     "RTLgenaux": {},
+    "Cminortyping": {
+        "edits": [("Val.singleoffloat, Val.floatofsingle,", "singleoffloat, floatofsingle,"),
+                  ("Val.addf, Val.subf, Val.mulf, Val.divf,", "FP64.lift,"),
+                  ("Val.addfs, Val.subfs, Val.mulfs, Val.divfs,", "FP32.lift,"),
+                  ("Archi.ptr64", "LCC.Archi.ptr64", 4)],
+    },
+    # 64-bit integers are not split. What remains is the interface to the
+    # runtime helpers, which Selection requires to be declared, the
+    # recognition of constants and the low word.
+    "SplitLong": {
+        "source": "LCC/X86/SplitLong.lean",
+        "imports": ["LCC.AArch64.SelectOp"],
+        "keep": ["HelperFunctions", "lowlong", "is_longconst"]
+            + [f"sig_{s}" for s in "l_l l_f l_s f_l ll_l li_l".split()],
+        "prelude": "\nnamespace SplitLong\n\nopen CminorSel Xtype\n",
+        "edits": [("\nend LCC.AArch64\n", "\nend SplitLong\nend LCC.AArch64\n")],
+    },
+    # As upstream, only constants built from two halves are recognised.
+    "SelectDiv": {
+        "source": "LCC/X86/SelectDiv.lean",
+        "prelude": "\n",
+        "edits": [("SelectLong.is_longconst", "SplitLong.is_longconst", None),
+                  (" [SplitLong.HelperFunctions]", "", None)],
+    },
+    # The arithmetic is that of the shared proof. The 64-bit operators, for which
+    # that proof has its own lemmas, come from SelectLongproof.
+    "SelectDivproof": {
+        "source": "LCC/X86/SelectDivproof.lean",
+        "prelude": "\n",
+        "drop": """eval_andlimm64 eval_addlimm64 eval_oleal1_inv addl_zero_lessdef eval_shllimm64
+            val_mull_shl_one eval_mullimm_base64""".split(),
+        "proofs": {
+            f"eval_{op}64": f"SelectLongproof.eval_{op} ge sp e mem {args}"
+            for ops, args in (
+                ("longconst", "le n"),
+                ("divlu_base divls_base", "le a b x y z ha hb hdiv"),
+                ("modlu_base modls_base", "le a b x y z ha hb hmod"),
+                ("shrluimm shrlimm mullhu mullhs mullimm", "n le a x ha"),
+                ("shrxlimm", "le a n x z ha hshift"),
+                ("andl addl subl", "le a x b y ha hb"))
+            for op in ops.split()
+        } | {"is_longconst64_sound": "SplitLongproof.is_longconst_sound ge sp e mem le a v n hc ha"},
+        "edits": [("import LCC.AArch64.SelectOpproof",
+                   "import LCC.AArch64.SelectLongproof")]
+            + [(f"Val.{op}{ty} x", f"FP{bits}.lift FP{bits}.{op} x", None)
+               for ty, bits in (("f", 64), ("fs", 32)) for op in ("mul", "div")]
+            + [("    Float.div x y = Float.mul x z", "    FP64.div x y = FP64.mul x z"),
+               ("    Float32'.div x y = Float32'.mul x z", "    FP32.div x y = FP32.mul x z"),
+               ("unfold Float.div Float.mul BinaryFloat.Bdiv",
+                "unfold FP64.div FP64.mul Target.Format.div Target.Format.mul BinaryFloat.Bdiv"),
+               ("unfold Float32'.div Float32'.mul BinaryFloat.Bdiv",
+                "unfold FP32.div FP32.mul Target.Format.div Target.Format.mul BinaryFloat.Bdiv"),
+               ("SelectLong.is_longconst", "SplitLong.is_longconst", None),
+               ("variable [SplitLong.HelperFunctions]\n\n", ""),
+               (" [SplitLong.HelperFunctions]", "", None)],
+    },
 }
