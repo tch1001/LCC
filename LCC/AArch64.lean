@@ -28,4 +28,5 @@ import LCC.AArch64.Inliningaux
 import LCC.AArch64.SelBackend
 import LCC.AArch64.RTLgenaux
 import LCC.AArch64.CminorBackend
+import LCC.AArch64.Compiler
 import LCC.AArch64.Selectionaux

@@ -5,7 +5,7 @@
    and Events libraries read the data model from LCC.X86.Archi, which agrees
    with AArch64. Everything else must be on the list below.
    Run with lake env lean tests/AArch64Boundary.lean -/
-import LCC.AArch64.OptBackend
+import LCC.AArch64.Compiler
 import Lean.Elab.Command
 
 open Lean Elab Command
@@ -30,7 +30,17 @@ private partial def closure (env : Environment) (todo : List Name) (seen : NameS
 private def foreign (m : Name) : Bool :=
   (`LCC.X86).isPrefixOf m || (`LCC.Backend).isPrefixOf m || (`LCC.Cfrontend).isPrefixOf m
 
-private def shared : List Name := [`LCC.Backend.Kildall, `LCC.Backend.Registers]
+private def shared : List Name :=
+  [`LCC.Backend.Kildall, `LCC.Backend.Registers, `LCC.Cfrontend.Ctypes, `LCC.Cfrontend.Csyntax]
+
+/-- Syntax, states and value-free functions taken from the modules that also
+    hold the x86-64 semantics of Cminor and of the C operators. -/
+private def syntaxOf : List Name :=
+  [`LCC.Cop.unary_operation, `LCC.Cop.binary_operation, `LCC.Cop.incr_or_decr] ++
+  [`Constant, `UnaryOperation, `BinaryOperation, `Expr, `Label, `Stmt, `Function, `fundef,
+    `program, `funsig, `genv, `env, `set_params, `set_locals, `set_optvar, `Cont, `State,
+    `eval_constant, `call_cont, `is_call_cont, `find_label, `InitialState, `FinalState].map
+    (`LCC.Cminor ++ ·)
 
 private def leaks (names : List Name) : CoreM (List Name) := do
   let env ← getEnv
@@ -52,12 +62,15 @@ private def unused : List Name :=
    `LCC.Archi.default_nan_32, `LCC.Pos.iterXO, `LCC.Pos.iterXO._f, `LCC.Pos.iterXO.match_1]
 
 private def headlines : List Name :=
-  [`LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
+  [`LCC.AArch64.Compiler.transf_c_program_correct,
+   `LCC.AArch64.Compiler.separate_transf_c_program_correct,
+   `LCC.AArch64.CminorBackend.separate_correct, `LCC.AArch64.SelBackend.compile_forward,
+   `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
 
 run_cmd liftCoreM do
   let found ← leaks headlines
   for n in found do
-    unless dataModel.contains n || unused.contains n do
+    unless dataModel.contains n || unused.contains n || syntaxOf.any (·.isPrefixOf n) do
       throwError "x86-64 definition {n} is reachable from the AArch64 statements"
 
 example : LCC.Archi.ptr64 = LCC.AArch64.Archi.ptr64 ∧

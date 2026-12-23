@@ -263,16 +263,23 @@ theorem backward (h : f p = .ok tp) (receptive : Receptive (ssem p))
   forward_to_backward_simulation _ _ (pass.forward h) receptive determinate
 
 /-- Units translated one by one link, if the sources do, and the result
-    simulates the linked source. This is the statement of
-    `Compiler.separate_transf_c_program_correct` for any translation. -/
+    simulates the linked source. -/
+theorem separate_forward {ps : NList S} {ts : NList T} (units : compileUnits f ps = .ok ts)
+    (l : link_list ps = some p) :
+    ∃ tp, link_list ts = some tp ∧ ForwardSimulation (ssem p) (tsem tp) := by
+  obtain ⟨_, pass, ok⟩ := pass.exists_pass
+  obtain ⟨tp, lt, h⟩ := pass.link_units ((compileUnits_match units).imply fun p tp _ _ => ok p tp) l
+  exact ⟨tp, lt, pass.forward h⟩
+
+/-- The statement of `Compiler.separate_transf_c_program_correct` for any
+    translation from a receptive source. -/
 theorem separate {ps : NList S} {ts : NList T} (units : compileUnits f ps = .ok ts)
     (l : link_list ps = some p) (receptive : Receptive (ssem p))
     (determinate : ∀ tp, Determinate (tsem tp)) :
     ∃ tp, link_list ts = some tp ∧ ForwardSimulation (ssem p) (tsem tp) ∧
       BackwardSimulation (ssem p) (tsem tp) := by
-  obtain ⟨_, pass, ok⟩ := pass.exists_pass
-  obtain ⟨tp, lt, h⟩ := pass.link_units ((compileUnits_match units).imply fun p tp _ _ => ok p tp) l
-  exact ⟨tp, lt, pass.forward h, pass.backward h receptive (determinate tp)⟩
+  obtain ⟨tp, lt, sim⟩ := pass.separate_forward units l
+  exact ⟨tp, lt, sim, forward_to_backward_simulation _ _ sim receptive (determinate tp)⟩
 
 end Results
 end SoundTranslation
