@@ -53,11 +53,11 @@ def Like (m₀ m : Mem) (σ : Cells) : Prop := ∀ b o, valid_block m₀ b → �
 variable {S : Site} {j : Val.Meminj}
 
 /-- What a computation from `m` to `m₁` may touch, and what it may modify. -/
-def Rd (S : Site) (m m₁ : Mem) (Z : Log) : Foot := fun b o =>
-  (valid_block S.base b ∧ (Reads Z b o ∨ Writes Z b o)) ∨ (¬ valid_block m b ∧ valid_block m₁ b)
+def Rd (m₀ m m₁ : Mem) (Z : Log) : Foot := fun b o =>
+  (valid_block m₀ b ∧ (Reads Z b o ∨ Writes Z b o)) ∨ (¬ valid_block m b ∧ valid_block m₁ b)
 
-def Wr (S : Site) (m m₁ : Mem) (Z : Log) : Foot := fun b o =>
-  (valid_block S.base b ∧ Writes Z b o) ∨ (¬ valid_block m b ∧ valid_block m₁ b)
+def Wr (m₀ m m₁ : Mem) (Z : Log) : Foot := fun b o =>
+  (valid_block m₀ b ∧ Writes Z b o) ∨ (¬ valid_block m b ∧ valid_block m₁ b)
 
 abbrev Effect := Cells → Cells → Foot → Foot → Prop
 
@@ -80,7 +80,7 @@ structure Reach (S : Site) (m : Mem) (P : Effect) (m₁ : Mem) (Z : Log) : Prop 
   keeps : Keeps S.base m₁
   next : Pos.le m.nextblock m₁.nextblock
   effect : ∀ σ, Like S.base m σ → ∃ σ' X W, P σ σ' X W ∧ Like S.base m₁ σ' ∧
-    (∀ b o, X b o → Rd S m m₁ Z b o) ∧ ∀ b o, W b o → Wr S m m₁ Z b o
+    (∀ b o, X b o → Rd S.base m m₁ Z b o) ∧ ∀ b o, W b o → Wr S.base m m₁ Z b o
 
 variable {P Q R : Effect} {X Y Z : Log}
 
@@ -106,8 +106,8 @@ theorem Reach.idle (hk : Keeps S.base m) (h : ∀ σ, P σ σ no no) : Reach S m
   ⟨hk, Pos.le_refl _, fun σ hσ => ⟨σ, no, no, h σ, hσ, fun _ _ h => h.elim, fun _ _ h => h.elim⟩⟩
 
 private theorem step_rd (h₁ : Pos.le m.nextblock m₁.nextblock) (h₂ : Pos.le m₁.nextblock m₂.nextblock)
-    {A C : Foot} (hA : ∀ b o, A b o → Rd S m m₁ X b o) (hC : ∀ b o, C b o → Rd S m₁ m₂ Y b o) :
-    ∀ b o, join A C b o → Rd S m m₂ (X ++ Y) b o := by
+    {A C : Foot} (hA : ∀ b o, A b o → Rd S.base m m₁ X b o) (hC : ∀ b o, C b o → Rd S.base m₁ m₂ Y b o) :
+    ∀ b o, join A C b o → Rd S.base m m₂ (X ++ Y) b o := by
   rintro b o (h | h)
   · rcases hA b o h with ⟨hv, h⟩ | ⟨hn, hv⟩
     · exact .inl ⟨hv, by simp only [Reads.append, Writes.append]; tauto⟩
@@ -117,8 +117,8 @@ private theorem step_rd (h₁ : Pos.le m.nextblock m₁.nextblock) (h₂ : Pos.l
     · exact .inr ⟨fun h => hn (Pos.lt_le_trans h h₁), hv⟩
 
 private theorem step_wr (h₁ : Pos.le m.nextblock m₁.nextblock) (h₂ : Pos.le m₁.nextblock m₂.nextblock)
-    {A C : Foot} (hA : ∀ b o, A b o → Wr S m m₁ X b o) (hC : ∀ b o, C b o → Wr S m₁ m₂ Y b o) :
-    ∀ b o, join A C b o → Wr S m m₂ (X ++ Y) b o := by
+    {A C : Foot} (hA : ∀ b o, A b o → Wr S.base m m₁ X b o) (hC : ∀ b o, C b o → Wr S.base m₁ m₂ Y b o) :
+    ∀ b o, join A C b o → Wr S.base m m₂ (X ++ Y) b o := by
   rintro b o (h | h)
   · rcases hA b o h with ⟨hv, h⟩ | ⟨hn, hv⟩
     · exact .inl ⟨hv, Writes.append.mpr (.inl h)⟩
