@@ -20,6 +20,7 @@
 import LCC.Cparser.ObjectMemory
 import LCC.Cparser.ObjectTypes
 import LCC.Cfrontend.Cop
+import LCC.Common.Events
 
 namespace LCC.Cparser.CSemantics.Objects
 open Ctypes (access_mode type_is_volatile)
@@ -32,31 +33,42 @@ inductive Touch where
   | read | write | pending
   deriving DecidableEq, Repr
 
-/-- An access to the bytes from `lo` to `hi` of a block. -/
-structure Access where
-  touch : Touch
-  block : Block
-  lo : Int
-  hi : Int
+/-- An access to the bytes from `lo` to `hi` of a block, or an event of an external function. -/
+inductive Access where
+  | bytes (touch : Touch) (block : Block) (lo hi : Int)
+  | event (e : Event)
   deriving DecidableEq, Repr
 
 abbrev Log := List Access
 
-def Access.clash (a b : Access) : Bool :=
-  a.block == b.block && decide (a.lo < b.hi) && decide (b.lo < a.hi) &&
-    (a.touch != .read || b.touch != .read)
+/-- C does not fix the order of two events either. -/
+def Access.clash : Access → Access → Bool
+  | .bytes k b lo hi, .bytes k' b' lo' hi' =>
+      b == b' && decide (lo < hi') && decide (lo' < hi) && (k != .read || k' != .read)
+  | .event _, .event _ => true
+  | _, _ => false
 
 /-- No access of one log conflicts with one of the other. -/
 def apart (X Y : Log) : Bool := X.all fun a => Y.all fun b => !a.clash b
 
 /-- The effect of a sequence point. -/
-def settle (X : Log) : Log :=
-  X.map fun a => match a.touch with | .pending => { a with touch := .write } | _ => a
+def settle (X : Log) : Log := X.map fun
+  | .bytes .pending b lo hi => .bytes .write b lo hi
+  | a => a
 
-def effects (X : Log) : Log := X.filter (·.touch == .pending)
+def effects (X : Log) : Log := X.filter fun
+  | .bytes .pending _ _ _ => true
+  | _ => false
 
-/-- The accesses to the first blocks of the memory. -/
-def before (n : Block) (X : Log) : Log := X.filter fun a => decide (Pos.lt a.block n)
+/-- The events, and the accesses to the first blocks of the memory. -/
+def before (n : Block) (X : Log) : Log := X.filter fun
+  | .bytes _ b _ _ => decide (Pos.lt b n)
+  | .event _ => true
+
+/-- The events in the order of evaluation. -/
+def events (X : Log) : Trace := X.filterMap fun
+  | .event e => some e
+  | .bytes .. => none
 
 /-! ## Loads and stores -/
 
@@ -77,7 +89,7 @@ structure Layout where
 abbrev Oracle := Block → Ctypes.type → List Val → Mem → Option (Out Val)
 
 def span (k : Touch) (b : Block) (o : Ptrofs) (n : Int) : Log :=
-  [⟨k, b, POfs.unsigned o, POfs.unsigned o + n⟩]
+  [.bytes k b (POfs.unsigned o) (POfs.unsigned o + n)]
 
 /-- The value in an object. An array or function gives its address, and so
     does a structure, whose bytes are read by the assignment. -/
@@ -311,6 +323,16 @@ def Ctx.find (Γ : Ctx) (i : Nat) : Option Block :=
   | some (b, _) => some b
   | none => Γ.layout.symbol i
 
+/-- The types for arguments after the parameters. A function with variable
+    arguments gets them promoted, the others have none. -/
+def Ctx.further (Γ : Ctx) (t : Ctypes.type) (args : List C.exp) : Option (List Ctypes.type) :=
+  match Cop.classify_fun t with
+  | .fun_case_f ts _ cc =>
+      if cc.cc_vararg.isSome then
+        (args.drop ts.length).mapM fun e => (Γ.type e).map Ctypes.default_argument_conversion
+      else some []
+  | .fun_default => some []
+
 mutual
 /-- The meaning of an expression. The left operand goes first where C
     leaves the order open. -/
@@ -337,7 +359,9 @@ def eval (Γ : Ctx) (m : Mem) : C.exp → Option (Out Item)
       let (v, m, X) ← converted Γ.names.toComposites (← Γ.type e) (← Γ.names.type t) (eval Γ m e)
       return (.value v, m, X)
   | .mk (.ECall f args) _ => do
-      evalCall Γ.names.toComposites Γ.call (← Γ.type f) (eval Γ m f) fun m ts => evalArgs Γ m args ts
+      let t ← Γ.type f
+      let us ← Γ.further t args
+      evalCall Γ.names.toComposites Γ.call t (eval Γ m f) fun m ts => evalArgs Γ m args (ts ++ us)
   | .mk (.ECompound ..) _ => none
 
 /-- Arguments are converted to the types of the parameters. -/

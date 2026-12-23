@@ -31,5 +31,5 @@ example {α β : Type} {c : Mem → Option (Out α)} {d : Mem → Option (Out β
     (f.contents b o (by unfold Mem.valid_block at hb; rwa [hn] at hb) fun hw =>
       ((apart_bytes hp).1 hw).1 hr).symm⟩
   obtain ⟨m', h, _⟩ := (hd _ _ _ _ k).2.2.2.2 _ _ ha (fun _ _ h => h)
-    (by rintro _ _ ⟨_, h, _⟩; cases h)
+    (fun _ _ h => absurd h Writes.nil)
   exact ⟨m', h⟩

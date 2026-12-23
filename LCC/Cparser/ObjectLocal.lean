@@ -263,13 +263,19 @@ end
 
 /-! ## The bytes of a log -/
 
-def Access.at (a : Access) (b : Block) (o : Int) : Prop := a.block = b ∧ a.lo ≤ o ∧ o < a.hi
-
 /-- The bytes that a log has read. -/
-def Reads (X : Log) (b : Block) (o : Int) : Prop := ∃ a ∈ X, a.touch = .read ∧ a.at b o
+def Reads (X : Log) (b : Block) (o : Int) : Prop :=
+  ∃ lo hi, .bytes .read b lo hi ∈ X ∧ lo ≤ o ∧ o < hi
 
 /-- The bytes that a log has written. -/
-def Writes (X : Log) (b : Block) (o : Int) : Prop := ∃ a ∈ X, a.touch ≠ .read ∧ a.at b o
+def Writes (X : Log) (b : Block) (o : Int) : Prop :=
+  ∃ k lo hi, k ≠ .read ∧ .bytes k b lo hi ∈ X ∧ lo ≤ o ∧ o < hi
+
+theorem Reads.nil {b : Block} {o : Int} : ¬ Reads [] b o := by
+  rintro ⟨_, _, h, _⟩; cases h
+
+theorem Writes.nil {b : Block} {o : Int} : ¬ Writes [] b o := by
+  rintro ⟨_, _, _, _, h, _⟩; cases h
 
 theorem Reads.append {X Y : Log} {b : Block} {o : Int} :
     Reads (X ++ Y) b o ↔ Reads X b o ∨ Reads Y b o := by
@@ -277,64 +283,91 @@ theorem Reads.append {X Y : Log} {b : Block} {o : Int} :
 
 theorem Writes.append {X Y : Log} {b : Block} {o : Int} :
     Writes (X ++ Y) b o ↔ Writes X b o ∨ Writes Y b o := by
-  simp only [Writes, List.mem_append, or_and_right, exists_or]
+  simp only [Writes, List.mem_append, or_and_right, and_or_left, exists_or]
+
+theorem mem_settle {X : Log} {k : Touch} {b : Block} {lo hi : Int} :
+    .bytes k b lo hi ∈ settle X ↔ (k ≠ .pending ∧ .bytes k b lo hi ∈ X) ∨
+      (k = .write ∧ .bytes .pending b lo hi ∈ X) := by
+  simp only [Objects.settle, List.mem_map]
+  constructor
+  · rintro ⟨a, ha, he⟩
+    split at he
+    · cases he; exact .inr ⟨rfl, ha⟩
+    · subst he
+      rename_i hk
+      exact .inl ⟨fun h => by subst h; exact hk _ _ _ rfl, ha⟩
+  · rintro (⟨hk, ha⟩ | ⟨rfl, ha⟩)
+    · refine ⟨_, ha, ?_⟩
+      cases k <;> first | rfl | exact absurd rfl hk
+    · exact ⟨_, ha, rfl⟩
 
 theorem Reads.settle {X : Log} {b : Block} {o : Int} : Reads (settle X) b o ↔ Reads X b o := by
-  simp only [Reads, Objects.settle, List.mem_map]
-  constructor
-  · rintro ⟨_, ⟨⟨t, c, l, h⟩, ha, rfl⟩, ht, hat⟩
-    refine ⟨_, ha, ?_, ?_⟩ <;> cases t <;> simp_all [Access.at]
-  · rintro ⟨⟨t, c, l, h⟩, ha, ht, hat⟩
-    refine ⟨_, ⟨_, ha, rfl⟩, ?_, ?_⟩ <;> cases t <;> simp_all [Access.at]
+  simp [Reads, mem_settle]
 
 theorem Writes.settle {X : Log} {b : Block} {o : Int} : Writes (settle X) b o ↔ Writes X b o := by
-  simp only [Writes, Objects.settle, List.mem_map]
+  simp only [Writes, mem_settle]
   constructor
-  · rintro ⟨_, ⟨⟨t, c, l, h⟩, ha, rfl⟩, ht, hat⟩
-    refine ⟨_, ha, ?_, ?_⟩ <;> cases t <;> simp_all [Access.at]
-  · rintro ⟨⟨t, c, l, h⟩, ha, ht, hat⟩
-    refine ⟨_, ⟨_, ha, rfl⟩, ?_, ?_⟩ <;> cases t <;> simp_all [Access.at]
+  · rintro ⟨k, lo, hi, hk, ⟨_, h⟩ | ⟨_, h⟩, hr⟩
+    · exact ⟨k, lo, hi, hk, h, hr⟩
+    · exact ⟨.pending, lo, hi, by decide, h, hr⟩
+  · rintro ⟨k, lo, hi, hk, h, hr⟩
+    by_cases hp : k = .pending
+    · subst hp; exact ⟨.write, lo, hi, by decide, .inr ⟨rfl, h⟩, hr⟩
+    · exact ⟨k, lo, hi, hk, .inl ⟨hp, h⟩, hr⟩
 
 theorem Reads.before {n : Block} {X : Log} {b : Block} {o : Int} :
     Reads (before n X) b o ↔ Reads X b o ∧ Pos.lt b n := by
-  simp only [Reads, Objects.before, List.mem_filter, decide_eq_true_eq, Access.at]
+  simp only [Reads, Objects.before, List.mem_filter, decide_eq_true_eq]
   constructor
-  · rintro ⟨a, ⟨ha, hn⟩, ht, rfl, hr⟩; exact ⟨⟨a, ha, ht, rfl, hr⟩, hn⟩
-  · rintro ⟨⟨a, ha, ht, rfl, hr⟩, hn⟩; exact ⟨a, ⟨ha, hn⟩, ht, rfl, hr⟩
+  · rintro ⟨lo, hi, ⟨h, hn⟩, hr⟩; exact ⟨⟨lo, hi, h, hr⟩, hn⟩
+  · rintro ⟨⟨lo, hi, h, hr⟩, hn⟩; exact ⟨lo, hi, ⟨h, hn⟩, hr⟩
 
 theorem Writes.before {n : Block} {X : Log} {b : Block} {o : Int} :
     Writes (before n X) b o ↔ Writes X b o ∧ Pos.lt b n := by
-  simp only [Writes, Objects.before, List.mem_filter, decide_eq_true_eq, Access.at]
+  simp only [Writes, Objects.before, List.mem_filter, decide_eq_true_eq]
   constructor
-  · rintro ⟨a, ⟨ha, hn⟩, ht, rfl, hr⟩; exact ⟨⟨a, ha, ht, rfl, hr⟩, hn⟩
-  · rintro ⟨⟨a, ha, ht, rfl, hr⟩, hn⟩; exact ⟨a, ⟨ha, hn⟩, ht, rfl, hr⟩
+  · rintro ⟨k, lo, hi, hk, ⟨h, hn⟩, hr⟩; exact ⟨⟨k, lo, hi, hk, h, hr⟩, hn⟩
+  · rintro ⟨⟨k, lo, hi, hk, h, hr⟩, hn⟩; exact ⟨k, lo, hi, hk, ⟨h, hn⟩, hr⟩
 
 theorem Reads.span {b c : Block} {o : Ptrofs} {n i : Int} :
     Reads (span .read b o n) c i ↔ b = c ∧ POfs.unsigned o ≤ i ∧ i < POfs.unsigned o + n := by
-  simp [Reads, Objects.span, Access.at]
+  simp only [Reads, Objects.span, List.mem_singleton, Access.bytes.injEq, true_and]
+  constructor
+  · rintro ⟨_, _, ⟨rfl, rfl, rfl⟩, h⟩; exact ⟨rfl, h⟩
+  · rintro ⟨rfl, h⟩; exact ⟨_, _, ⟨rfl, rfl, rfl⟩, h⟩
 
 theorem Writes.span {b c : Block} {o : Ptrofs} {n i : Int} :
     Writes (span .pending b o n) c i ↔ b = c ∧ POfs.unsigned o ≤ i ∧ i < POfs.unsigned o + n := by
-  simp [Writes, Objects.span, Access.at]
+  simp only [Writes, Objects.span, List.mem_singleton, Access.bytes.injEq]
+  constructor
+  · rintro ⟨_, _, _, _, ⟨rfl, rfl, rfl, rfl⟩, h⟩; exact ⟨rfl, h⟩
+  · rintro ⟨rfl, h⟩; exact ⟨.pending, _, _, by decide, ⟨rfl, rfl, rfl, rfl⟩, h⟩
+
+theorem Writes.of_read {b c : Block} {o : Ptrofs} {n i : Int} : ¬ Writes (Objects.span .read b o n) c i := by
+  simp only [Writes, Objects.span, List.mem_singleton, Access.bytes.injEq]
+  rintro ⟨_, _, _, hk, ⟨rfl, _⟩, _⟩; exact hk rfl
+
+theorem Reads.of_pending {b c : Block} {o : Ptrofs} {n i : Int} : ¬ Reads (Objects.span .pending b o n) c i := by
+  simp [Reads, Objects.span]
 
 /-- Logs without a conflict: neither side writes what the other one touches. -/
 theorem apart_bytes {X Y : Log} (h : apart X Y) {b : Block} {o : Int} :
     (Writes X b o → ¬ Reads Y b o ∧ ¬ Writes Y b o) ∧ (Reads X b o → ¬ Writes Y b o) := by
-  have key : ∀ x ∈ X, ∀ y ∈ Y, x.at b o → y.at b o → x.touch = .read ∧ y.touch = .read := by
-    intro x hx y hy ⟨h₁, h₂, h₃⟩ ⟨k₁, k₂, k₃⟩
-    have := List.all_eq_true.mp (List.all_eq_true.mp h x hx) y hy
-    simp only [Access.clash, h₁, k₁, beq_self_eq_true, Bool.true_and, Bool.not_eq_true',
+  have key : ∀ {k k' lo hi lo' hi'}, .bytes k b lo hi ∈ X → .bytes k' b lo' hi' ∈ Y →
+      lo ≤ o ∧ o < hi → lo' ≤ o ∧ o < hi' → k = .read ∧ k' = .read := by
+    intro k k' lo hi lo' hi' hx hy h₁ h₂
+    have := List.all_eq_true.mp (List.all_eq_true.mp h _ hx) _ hy
+    simp only [Access.clash, beq_self_eq_true, Bool.true_and, Bool.not_eq_true',
       Bool.and_eq_false_iff, decide_eq_false_iff_not, Bool.or_eq_false_iff, bne_eq_false_iff_eq] at this
     rcases this with (h | h) | h
     · omega
     · omega
     · exact h
   constructor
-  · rintro ⟨x, hx, ht, ha⟩
-    exact ⟨fun ⟨y, hy, _, hb⟩ => ht (key x hx y hy ha hb).1, fun ⟨y, hy, _, hb⟩ =>
-      ht (key x hx y hy ha hb).1⟩
-  · rintro ⟨x, hx, _, ha⟩ ⟨y, hy, ht, hb⟩
-    exact ht (key x hx y hy ha hb).2
+  · rintro ⟨k, lo, hi, hk, hx, hr⟩
+    exact ⟨fun ⟨_, _, hy, hs⟩ => hk (key hx hy hr hs).1, fun ⟨_, _, _, _, hy, hs⟩ => hk (key hx hy hr hs).1⟩
+  · rintro ⟨lo, hi, hx, hr⟩ ⟨k, _, _, hk, hy, hs⟩
+    exact hk (key hx hy hr hs).2
 
 /-! ## Local computations -/
 
@@ -382,7 +415,7 @@ theorem After.bind {c : Mem → Option (Out α)} (hc : Local c) {k : Out α → 
   · have hn₁ := Pos.le_trans hn (f₁ n hn).next
     exact ((f₁ n hn).trans (f₂ n hn₁)).mono fun b o _ h => h.elim (hY b o) id
   · obtain ⟨m₁', e₁, hs₁⟩ := s₁ F m' hs (fun b o h => hr b o (r₂ b o (Reads.append.mpr (.inr h))))
-      (fun b o h => by rcases h with ⟨_, h, _⟩; cases h)
+      (fun b o h => absurd h Writes.nil)
     obtain ⟨m₂', e₂, hs₂⟩ := s₂ _ m₁' hs₁ (fun b o h => .inl (hr b o h)) fun b o h =>
       (Writes.append.mp h).elim (fun h => .inl (hw b o h)) .inr
     refine ⟨m₂', Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩, hs₂.mono fun b o _ h => ?_⟩
@@ -428,14 +461,14 @@ theorem After.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem → Opt
     refine fun b o => ⟨?_, fun h => r b o (Reads.append.mpr (.inr h))⟩
     unfold Objects.fetch at h₁
     split at h₁
-    · cases h₁; rintro ⟨_, h, _⟩; cases h
+    · cases h₁; exact Writes.nil
     · split at h₁
       · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
-        cases h₁; simp [Writes, Objects.span]
-      · cases h₁; rintro ⟨_, h, _⟩; cases h
-      · cases h₁; simp [Writes, Objects.span]
+        cases h₁; exact Writes.of_read
+      · cases h₁; exact Writes.nil
+      · cases h₁; exact Writes.of_read
       · contradiction
   refine ⟨fun b o h => r b o (Reads.append.mpr (.inl h)), fun b o h =>
     w b o (Writes.append.mpr (.inl h)), f, d, fun F m' hs hr hw => ?_⟩
@@ -490,7 +523,7 @@ theorem assign_local {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
     Local (assign K t b o v) := by
   intro m a m₁ L h
   have nil : ∀ {P : Prop} c i, (Reads [] c i → P) ∧ (Writes [] c i → P) := by
-    intro P c i; constructor <;> (rintro ⟨_, h, _⟩; cases h)
+    intro P c i; constructor <;> (intro h; first | exact absurd h Reads.nil | exact absurd h Writes.nil)
   refine ⟨fun c i => (nil c i).1, fun c i => (nil c i).2, ?_⟩
   unfold assign at h ⊢
   split at h
@@ -534,8 +567,8 @@ theorem assign_local {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
         rw [hv, hb']
         simp only [Option.bind_eq_bind, Option.bind_some, hm']
         rfl
-      · rcases Writes.append.mp hw with ⟨_, h, ht, _⟩ | hw
-        · simp only [Objects.span, List.mem_singleton] at h; subst h; exact absurd rfl ht
+      · rcases Writes.append.mp hw with hw | hw
+        · exact absurd hw Writes.of_read
         · obtain ⟨rfl, h₁, h₂⟩ := Writes.span.mp hw
           exact ⟨rfl, h₁, by omega⟩
     · contradiction
@@ -686,7 +719,8 @@ theorem eval_local (hφ : LocalOracle Γ.call) : ∀ e, Local (eval Γ · e)
       | ECompound => simp only [eval]; exact .none
       | ECall f args =>
         simp only [eval]
-        exact After.fixed fun _ _ => evalCall_local hφ (eval_local hφ f) (evalArgs_local hφ args)
+        exact After.fixed fun _ _ => After.fixed fun us _ =>
+          evalCall_local hφ (eval_local hφ f) fun ts => evalArgs_local hφ args (ts ++ us)
 
 theorem evalArgs_local (hφ : LocalOracle Γ.call) : ∀ es ts, Local (evalArgs Γ · es ts)
   | [], [] => by simp only [evalArgs]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
