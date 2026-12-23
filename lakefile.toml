@@ -30,6 +30,11 @@ root = "LCCMain"
 name = "clightgen"
 root = "ClightgenMain"
 
+# The C compiler for AArch64 Linux and macOS.
+[[lean_exe]]
+name = "lcc-aarch64"
+root = "AArch64Main"
+
 # Test driver (tests/aarch64-c.sh): compiles a C file with the AArch64
 # pipeline and runs the assembly code in the semantics of Asm.v.
 [[lean_exe]]

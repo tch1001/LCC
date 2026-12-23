@@ -371,8 +371,8 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln e
     return 125
   match Pipeline.parse o file text with
-  | .error e => rejected e
-  | .ok source =>
+  | .error lines => rejected ("\n".intercalate lines)
+  | .ok (source, _) =>
     if let some out := out then match Pipeline.assembly o source with
       | .error e => rejected e
       | .ok text =>

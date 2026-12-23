@@ -16,6 +16,7 @@ namespace LCC.AArch64.Pipeline
 structure Options where
   abi : Archi.AbiKind
   flags : Clflags := Clflags.defaultFlags
+  diagnostics : LCC.Cparser.Diagnostics.DiagState := {}
   /-- The command line, for the header of the assembly file. -/
   argv : List String := []
 
@@ -24,6 +25,8 @@ structure Source where
   program : Csyntax.program
   atoms : Atoms.Table
   decls : LCC.C2C.AtomTable
+  /-- Registers reserved by a pragma, which the allocator must not use. -/
+  reserved : List Mreg
 
 def message (atoms : Atoms.Table) (m : Errmsg) : String :=
   String.join (m.map fun
@@ -31,12 +34,14 @@ def message (atoms : Atoms.Table) (m : Errmsg) : String :=
     | .CTX p | .POS p => Atoms.extern_atom atoms p)
 
 /-- The C front end with the type sizes, the signedness of char and the
-    builtins of the ABI. It is not verified. -/
-def parse (o : Options) (name text : String) : Except String Source :=
+    builtins of the ABI. It is not verified. The result comes with the
+    warnings, a failure with all diagnostics. -/
+def parse (o : Options) (name text : String) : Except (List String) (Source × List String) :=
   letI : ABI := ⟨o.abi⟩
-  match FrontendHook.run { flags := o.flags } name text with
-  | .ok (t, _) => .ok ⟨t.csyntax, t.c2cState.atoms, t.c2cState.decl_atom⟩
-  | r@(.error _) => .error ("\n".intercalate (FrontendHook.diagnosticLines r))
+  match FrontendHook.run { flags := o.flags, diagnostics := o.diagnostics } name text with
+  | r@(.ok (t, _)) => .ok (⟨t.csyntax, t.c2cState.atoms, t.c2cState.decl_atom,
+      t.c2cState.pragmaMetadata.reserved_registers⟩, FrontendHook.diagnosticLines r)
+  | r => .error (FrontendHook.diagnosticLines r)
 
 /-- `Asmgen.symbol_is_aligned` and `symbol_is_relocatable` as extracted. -/
 def symbols (o : Options) (s : Source) : Asmgen.Symbols where
@@ -49,7 +54,7 @@ def symbols (o : Options) (s : Source) : Asmgen.Symbols where
 def withOracles {T : Type} (o : Options) (s : Source)
     (stage : [ABI] → [CompilerOptions] → [SimplExpr.FreshIdentOracle] →
       [Selection.IfConversionHeuristic] → [Inlining.InliningOracle] →
-      Asmgen.Symbols → Csyntax.program → Res T) : Except String T :=
+      [Allocation.RegallocOracle] → Asmgen.Symbols → Csyntax.program → Res T) : Except String T :=
   letI : ABI := ⟨o.abi⟩
   letI : CompilerOptions := Clflags.compilerOptions o.flags
   letI : SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident s.atoms⟩
@@ -58,6 +63,8 @@ def withOracles {T : Type} (o : Options) (s : Source)
       option_Obranchless := o.flags.option_Obranchless }
   letI : Inlining.InliningOracle :=
     Inliningaux.mkInliningOracle { flags := o.flags, atoms := s.decls }
+  letI : Allocation.RegallocOracle :=
+    ⟨Regalloc.regalloc_with_config { reserved_registers := s.reserved }⟩
   match stage (symbols o s) s.program with
   | .ok t => .ok t
   | .error m => .error (message s.atoms m)
