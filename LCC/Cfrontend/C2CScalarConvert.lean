@@ -455,8 +455,7 @@ private theorem call_plain (n : Nat) (env : Env.t) (e : C.exp) (id : C.ident) (t
     intros
     first
     | (rename_i he; cases he; simp [special, specialNames] at h; done)
-    | (rename_i he _; cases he; simp [special, specialNames] at h; done)
-    | (intro he; cases he; simp [special, specialNames] at h; done)
+    | (rename_i he _; cases he; simp [special, specialNames] at h)
 
 theorem simple_int (env : Env.t) (k : C.ikind) :
     Cutil.is_composite_type env (.TInt k []) = false := rfl

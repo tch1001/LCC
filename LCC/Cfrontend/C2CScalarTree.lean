@@ -7,6 +7,7 @@
 -/
 import LCC.Cparser.ScalarShape
 import LCC.Cfrontend.C2CCallConvert
+import Mathlib.Logic.Equiv.List
 
 namespace LCC.Cfrontend.C2CProof.Scalars
 open Cparser Cparser.CSemantics Ctypes Csyntax Cop Direct C2C.Proof
@@ -66,6 +67,60 @@ def trA (F : Names) : List C.exp → exprlist
   | a :: as => .Econs (trE F a) (trA F as)
 end
 
+/-- The selector of a switch has 64 bits. -/
+def wideType (t : C.typ) : Bool := classify_switch (cty t) == .switch_case_l
+
+def caseKey (wide : Bool) : C.slabel → Option Int
+  | .Scase _ v => some (caseValue wide v)
+  | _ => none
+
+mutual
+def trS (F : Names) : C.stmt → statement
+  | .mk (.Sdo e) _ => .Sdo (trE F e)
+  | .mk (.Sseq a b) _ => .Ssequence (trS F a) (trS F b)
+  | .mk (.Sif e a b) _ => .Sifthenelse (trE F e) (trS F a) (trS F b)
+  | .mk (.Swhile e a) _ => .Swhile (trE F e) (trS F a)
+  | .mk (.Sdowhile a e) _ => .Sdowhile (trE F e) (trS F a)
+  | .mk (.Sfor i e j a) _ => .Sfor (trS F i) (trE F e) (trS F j) (trS F a)
+  | .mk .Sbreak _ => .Sbreak
+  | .mk .Scontinue _ => .Scontinue
+  | .mk (.Sswitch e b) _ => .Sswitch (trE F e) (trC F (wideType e.etyp) b)
+  | .mk (.Slabeled (.Slabel l) s) _ => .Slabel (F l) (trS F s)
+  | .mk (.Sgoto l) _ => .Sgoto (F l)
+  | .mk (.Sreturn none) _ => .Sreturn none
+  | .mk (.Sreturn (some e)) _ => .Sreturn (some (trE F e))
+  | _ => .Sskip
+
+/-- The cases of a normalized switch body. -/
+def trC (F : Names) (wide : Bool) : C.stmt → labeled_statements
+  | .mk (.Slabeled l s) _ => .LScons (caseKey wide l) (trS F s) .LSnil
+  | .mk (.Sseq (.mk (.Slabeled l s) _) rest) _ =>
+      .LScons (caseKey wide l) (trS F s) (trC F wide rest)
+  | _ => .LSnil
+end
+
+def isCase : C.slabel → Bool
+  | .Slabel _ => false
+  | _ => true
+
+mutual
+/-- Case labels occur only at the top of a switch body, which is a
+    sequence of labeled statements, as after SwitchNorm. -/
+def normal : C.stmt → Bool
+  | .mk (.Sseq a b) _ | .mk (.Sif _ a b) _ => normal a && normal b
+  | .mk (.Swhile _ s) _ | .mk (.Sdowhile s _) _ | .mk (.Sfor _ _ _ s) _ => normal s
+  | .mk (.Slabeled l s) _ => !isCase l && normal s
+  | .mk (.Sswitch _ b) _ => normalCases b
+  | .mk (.Sblock _) _ | .mk (.Sdecl _) _ | .mk (.Sasm ..) _ => false
+  | _ => true
+
+def normalCases : C.stmt → Bool
+  | .mk .Sskip _ => true
+  | .mk (.Slabeled l s) _ => isCase l && normal s
+  | .mk (.Sseq (.mk (.Slabeled l s) _) rest) _ => isCase l && normal s && normalCases rest
+  | _ => false
+end
+
 /-! ## Atoms -/
 
 /-- `F` agrees with every atom in the table. -/
@@ -74,6 +129,48 @@ def Extends (F : Names) (t : Atoms.Table) : Prop :=
 
 theorem Extends.exists (t : Atoms.Table) : ∃ F, Extends F t :=
   ⟨fun s => (Atoms.lookup t s).getD .xH, fun s i h => by simp [h]⟩
+
+/-- Names can be chosen without collisions, also for strings that are not
+    in the table. -/
+theorem Extends.injective {t : Atoms.Table} (h : Regular t) :
+    ∃ F, Extends F t ∧ Function.Injective F := by
+  have hc : Countable Char :=
+    Function.Injective.countable (f := Char.toNat) fun _ _ h => Char.toNat_inj.mp h
+  have hs : Countable String :=
+    Function.Injective.countable (f := String.toList) fun _ _ h => String.toList_inj.mp h
+  obtain ⟨g, hg⟩ := Countable.exists_injective_nat String
+  have num : ∀ n, (Pos.ofNat (t.next_atom + n)).toNat = t.next_atom + n := fun n => by
+    rw [Pos.ofNat_eq_ofNat2]
+    exact Pos.toNat_ofNat2 _ (Nat.lt_of_lt_of_le h.pos (Nat.le_add_right _ _))
+  refine ⟨fun s => (Atoms.lookup t s).getD (Pos.ofNat (t.next_atom + g s)),
+    fun s i hi => by simp [hi], fun a b hab => ?_⟩
+  dsimp only at hab
+  cases ha : Atoms.lookup t a with
+  | some i =>
+    have := h.bound a i ha
+    cases hb : Atoms.lookup t b with
+    | some j =>
+      rw [ha, hb] at hab
+      cases hab
+      exact h.unique a b _ ha hb
+    | none =>
+      rw [ha, hb] at hab
+      change i = Pos.ofNat _ at hab
+      rw [hab, num] at this
+      omega
+  | none =>
+    cases hb : Atoms.lookup t b with
+    | some j =>
+      have := h.bound b j hb
+      rw [ha, hb] at hab
+      change Pos.ofNat _ = j at hab
+      rw [← hab, num] at this
+      omega
+    | none =>
+      rw [ha, hb] at hab
+      have := congrArg Pos.toNat hab
+      simp only [Option.getD_none, num] at this
+      exact hg (by omega)
 
 theorem Extends.step {F : Names} {st st' : C2C.State} (h : Extends F st'.atoms)
     (hs : Step st st') : Extends F st.atoms := fun s i hi => h s i (hs.keep s i hi)
@@ -126,6 +223,13 @@ theorem Conv.at {c : C2C.C2CM α} {g : Names → α} (hc : Conv c g) (loc : C.lo
   intro st d hr
   obtain ⟨st', hr', hs, he⟩ := hc { st with currentLocation := loc } d hr
   exact ⟨st', hr', ⟨hs.flags, hs.strings, hs.wstrings, hs.keep⟩, he⟩
+
+/-- The same when the location is recorded by the converter itself. -/
+theorem Conv.stmt {c c' : C2C.C2CM α} {g : Names → α} (loc : C.location)
+    (he : ∀ st d, c' st d = c { st with currentLocation := loc } d) (h : Conv c g) :
+    Conv c' g := fun st d hr => by
+  simp only [he]
+  exact h.at loc st d hr
 
 theorem ewrap_ok {x : Res expr} {y : expr} (h : x = .ok y) : C2C.ewrap x = Pure.pure y := by
   rw [h]; rfl
