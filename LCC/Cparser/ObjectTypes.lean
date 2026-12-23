@@ -1,0 +1,149 @@
+/-
+  Types, names and layout for the semantics of objects in memory. The
+  typed tree refers to typedefs, tags and objects by stamp, and to fields
+  by name. Everything here is computed from the unit alone.
+-/
+import LCC.Cparser.ScalarSemantics
+import LCC.Cfrontend.Ctypes
+
+namespace LCC.Cparser.CSemantics.Objects
+
+/-- `const` and `restrict` do not change the meaning of an access that is
+    allowed. Volatile and aligned types are not supported. -/
+def plainAttr (a : C.attributes) : Bool := a.all fun
+  | .AConst | .ARestrict => true
+  | _ => false
+
+/-- Structures and unions as CompCert C has them, and the atoms of the
+    names of their fields. -/
+structure Composites where
+  env : Ctypes.composite_env := PTree.empty _
+  atom : String → Ident := fun s =>
+    Pos.ofNat2 (s.toList.foldl (fun n c => n * 0x110000 + c.toNat) 1)
+
+def Composites.size (K : Composites) (t : Ctypes.type) : Int := Ctypes.sizeof K.env t
+
+/-- Assignments that set an object to zero. -/
+abbrev Zeros := C.exp → Option (List C.exp)
+
+/-- What a typedef stands for: a type that is not a typedef, the converted
+    type, whether an object of the type is constant, and its zero. -/
+structure Alias where
+  head : C.typ
+  type : Ctypes.type
+  const : Bool
+  zeros : Zeros
+
+/-- The typedefs and tags of a unit. `env` comes from `defs`. The atoms of tags and fields are a
+    choice. C2C makes another one than the default here. -/
+structure Names extends Composites where
+  tag : Nat → Ident := fun n => Pos.ofNat2 (n + 1)
+  defs : List Ctypes.composite_definition := []
+  types : List (Nat × Alias) := []
+  zeros : List (Nat × Zeros) := []
+
+/-- Hints for the compiler, which have no meaning. -/
+def hint : C.attribute' → Bool
+  | .Attr s _ => ["noinline", "always_inline", "unused"].contains s
+  | _ => false
+
+mutual
+/-- C2C's conversion of types, on the supported ones. -/
+def Names.type (N : Names) : C.typ → Option Ctypes.type
+  | .TVoid _ => some .Tvoid
+  | .TInt k a => if plainAttr a then some (Scalars.kindType k) else none
+  | .TFloat .FFloat a => if plainAttr a then some (.Tfloat .F32 Ctypes.noattr) else none
+  | .TFloat .FDouble a => if plainAttr a then some (.Tfloat .F64 Ctypes.noattr) else none
+  | .TPtr t a => do
+      guard (plainAttr a)
+      return .Tpointer (← N.type t) Ctypes.noattr
+  | .TArray t (some n) a => do
+      guard (plainAttr a)
+      return .Tarray (← N.type t) n Ctypes.noattr
+  | .TFun r (some ps) false a => do
+      guard (a.all hint)
+      return .Tfunction (← N.params ps) (← N.type r) cc_default
+  | .TNamed id a => do
+      guard (plainAttr a)
+      return (← N.types.lookup id.stamp).type
+  | .TStruct id a => if plainAttr a then some (.Tstruct (N.tag id.stamp) Ctypes.noattr) else none
+  | .TUnion id a => if plainAttr a then some (.Tunion (N.tag id.stamp) Ctypes.noattr) else none
+  | .TEnum _ a => if plainAttr a then some (Scalars.kindType .IInt) else none
+  | _ => none
+
+def Names.params (N : Names) : List (C.ident × C.typ) → Option (List Ctypes.type)
+  | [] => some []
+  | (_, t) :: ps => do return (← N.type t) :: (← N.params ps)
+end
+
+/-- The type that a chain of typedefs ends in. -/
+def Names.unroll (N : Names) : C.typ → C.typ
+  | .TNamed id a => match N.types.lookup id.stamp with
+      | some a => a.head
+      | none => .TNamed id a
+  | t => t
+
+/-- An array of constant elements is constant. -/
+def Names.const (N : Names) : C.typ → Bool
+  | .TInt _ a | .TFloat _ a | .TPtr _ a | .TStruct _ a | .TUnion _ a | .TEnum _ a =>
+      a.contains .AConst
+  | .TArray t _ a => a.contains .AConst || N.const t
+  | .TNamed id a => a.contains .AConst || (N.types.lookup id.stamp).any (·.const)
+  | _ => false
+
+/-! ## Zero -/
+
+def number (n : Int) : C.exp := .mk (.EConst (.CInt n .IInt "")) (.TInt .IInt [])
+
+def null : C.exp := .mk (.ECast (.TPtr (.TVoid []) []) (number 0)) (.TPtr (.TVoid []) [])
+
+def gets (path e : C.exp) : C.exp := .mk (.EBinop .Oassign path e path.etyp) path.etyp
+
+def index (path : C.exp) (i : Nat) (t : C.typ) : C.exp :=
+  .mk (.EBinop .Oindex path (number i) (.TPtr t [])) t
+
+def dot (path : C.exp) (f : C.field) : C.exp := .mk (.EUnop (.Odot f.fld_name) path) f.fld_typ
+
+/-- The parts of an object of type `t` in order, with their zeros. -/
+def Names.zero (N : Names) : C.typ → Zeros
+  | .TInt _ _, path | .TEnum _ _, path => some [gets path (number 0)]
+  | .TPtr _ _, path => some [gets path null]
+  | .TArray t (some n) _, path => do
+      return (← (List.range n.toNat).mapM fun i => N.zero t (index path i t)).flatten
+  | .TNamed id _, path => do (← N.types.lookup id.stamp).zeros path
+  | .TStruct id _, path | .TUnion id _, path => do (← N.zeros.lookup id.stamp) path
+  | _, _ => none
+
+/-- A structure has all its fields, a union the first one. -/
+def Names.zeroFields (N : Names) (su : C.struct_or_union) (fs : List C.field) : Zeros := fun path =>
+  match su with
+  | .Struct => do return (← fs.mapM fun f => N.zero f.fld_typ (dot path f)).flatten
+  | .Union => do N.zero (← fs.head?).fld_typ (dot path (← fs.head?))
+
+/-! ## Global declarations -/
+
+/-- Fields without bit-fields. -/
+def members (N : Names) : List C.field → Option Ctypes.members
+  | [] => some []
+  | f :: fs => do
+      guard (f.fld_bitfield.isNone && f.fld_name != "")
+      return .Member_plain (N.atom f.fld_name) (← N.type f.fld_typ) :: (← members N fs)
+
+/-- The names that a global declaration adds. -/
+def Names.add (N : Names) (g : C.globdecl) : Option Names :=
+  match g.gdesc with
+  | .Gtypedef id t => do
+      return { N with types := (id.stamp, ⟨N.unroll t, ← N.type t, N.const t, N.zero t⟩) :: N.types }
+  | .Gcompositedef su id [] fs => do
+      let ms ← members N fs
+      let d := .Composite (N.tag id.stamp)
+        (match su with | .Struct => .Struct | .Union => .Union) ms Ctypes.noattr
+      let .ok env := Ctypes.add_composite_definitions N.env [d] | none
+      return { N with env, defs := N.defs ++ [d], zeros := (id.stamp, N.zeroFields su fs) :: N.zeros }
+  | .Gcompositedef .. => none
+  | _ => some N
+
+/-- All names of a unit, for a choice of atoms. -/
+def names (p : C.program) (N : Names := {}) : Option Names := p.foldlM Names.add N
+
+end LCC.Cparser.CSemantics.Objects
