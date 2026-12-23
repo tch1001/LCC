@@ -99,7 +99,7 @@ theorem At.replay [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge :
         Located ge' t [] ∧ SameBlock rs t ∧ Q t m') :
     ∃ t m', Star (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m') ∧
       (c ≠ [] → Plus (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m')) ∧
-      At abi ge tf b t k ∧ t .SP = rs .SP ∧ Flags t ∧ Q t m' := by
+      At abi ge tf b t k ∧ t .SP = rs .SP ∧ Flags t ∧ Bounded m m' ∧ Q t m' := by
   obtain ⟨xf, pre, mid, suf, fn, gr, code, _, hm, hs, pc, here, next⟩ := loc.expose
   have gm : flatten mid = c := by
     have shape := (groups_shape gr).1.split.2.split.1
@@ -107,7 +107,7 @@ theorem At.replay [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge :
   rw [gm] at here
   obtain ⟨t, m', run, q⟩ := isolate abi p here thm
   obtain ⟨star, plus, after, sp, block⟩ := run.steps abi p here al
-  refine ⟨t, m', star, plus, next t ?_, sp, run.flags p fl, q⟩
+  refine ⟨t, m', star, plus, next t ?_, sp, run.flags p fl, run.bounded p, q⟩
   exact located_after fn (by rw [code, List.append_assoc]) after (block b ⟨_, pc⟩)
 
 /-- One step from the first instruction of a source position. -/

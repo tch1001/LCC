@@ -150,6 +150,61 @@ theorem Run.flags {rel ge c rs m t m'} (run : Run rel ge c rs m t m') (p : ∀ i
   | cons h _ ih =>
     exact ih (fun j hj => p j (by simp [hj])) (plain_flags (p _ (by simp)) fl (h ⟨signature_main, []⟩))
 
+/-! ## Permissions -/
+
+/-- `m'` permits nothing that `m` did not. -/
+def Bounded (m m' : Mem) : Prop := ∀ b x k p, Mem.perm m' b x k p → Mem.perm m b x k p
+
+theorem Bounded.refl (m : Mem) : Bounded m m := fun _ _ _ _ h => h
+
+theorem Bounded.trans {m m₁ m₂ : Mem} (h : Bounded m m₁) (h' : Bounded m₁ m₂) : Bounded m m₂ :=
+  fun _ _ _ _ hp => h _ _ _ _ (h' _ _ _ _ hp)
+
+theorem bounded_storev {chunk : MemoryChunk} {m m' : Mem} {a v : Val}
+    (s : Mem.storev chunk m a v = some m') : Bounded m m' := by
+  cases a <;> simp only [Mem.storev] at s <;> try contradiction
+  split at s
+  · exact fun _ _ _ _ => Mem.perm_store_2 _ _ _ _ _ _ s _ _ _ _
+  · contradiction
+
+theorem bounded_load {rel ge chunk transf a r rs m rs' m'}
+    (e : exec_load rel ge chunk transf a r rs m = .Next rs' m') : Bounded m m' := by
+  unfold exec_load at e
+  split at e
+  · contradiction
+  · cases e
+    exact .refl _
+
+theorem bounded_store {rel ge chunk a v rs m rs' m'}
+    (e : exec_store rel ge chunk a v rs m = .Next rs' m') : Bounded m m' := by
+  unfold exec_store at e
+  split at e
+  · contradiction
+  · rename_i s
+    cases e
+    exact bounded_storev s
+
+set_option maxHeartbeats 4000000 in
+theorem plain_bounded {rel ge f i rs m rs' m'} (p : plain i = true)
+    (h : exec_instr rel ge f i rs m = .Next rs' m') : Bounded m m' := by
+  cases i
+  all_goals first
+    | (cases p; done)
+    | (cases h; exact .refl _)
+    | exact bounded_load h
+    | exact bounded_store h
+    | (cases ‹Isize› <;> first | exact bounded_load h | (cases h; exact .refl _))
+    | (cases ‹Fsize› <;> cases h <;> exact .refl _)
+    | (cases ‹Isize› <;> cases ‹Fsize› <;> cases h <;> exact .refl _)
+
+theorem Run.bounded {rel ge c rs m t m'} (run : Run rel ge c rs m t m')
+    (p : ∀ i ∈ c, plain i = true) : Bounded m m' := by
+  induction run with
+  | nil => exact .refl _
+  | cons h _ ih =>
+    exact (plain_bounded (p _ (by simp)) (h ⟨signature_main, []⟩)).trans
+      (ih (fun j hj => p j (by simp [hj])))
+
 /-! ## Conditional branches -/
 
 /-- Whether a conditional branch is taken. -/

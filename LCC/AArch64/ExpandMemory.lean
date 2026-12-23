@@ -75,6 +75,16 @@ theorem Shared.store {chunk : MemoryChunk} {a a' v v' : Val} (h : Shared bound s
   · exact .of_perm (fun _ _ _ _ => Mem.perm_store_2 _ _ _ _ _ _ r _ _ _ _)
       (fun _ _ _ => Mem.perm_store_1 _ _ _ _ _ _ r' _ _ _ _)
 
+/-- The target memory may become more defined, as long as it does not grow. -/
+theorem Shared.extended (h : Shared bound stk size j m tm) (e : Mem.«extends» tm tm')
+    (less : Bounded tm tm') : Shared bound stk size j m tm' ∧ Spares stk j j m m tm tm' := by
+  refine ⟨⟨Mem.inject_extends_compose h.inj e, h.globals, h.apart, h.next, h.stack, ?_,
+    fun x k p hp => h.range x k p (less _ _ _ _ hp)⟩,
+    .of_perm (fun _ _ _ _ hp => hp) (fun _ _ _ => Mem.perm_extends e)⟩
+  have v := h.valid
+  unfold Mem.valid_block at v ⊢
+  rwa [← e.mext_next]
+
 /-- Stores into spare bytes are invisible to the source. -/
 theorem Shared.fills {lo hi : Int} (h : Shared bound stk size j m tm) (f : Fills stk lo hi tm tm')
     (spare : ∀ x, lo ≤ x → x < hi → Spare j m tm stk x) :
