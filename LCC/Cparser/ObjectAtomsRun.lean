@@ -388,10 +388,9 @@ theorem Distinct.numbered {N : Names} (h : Distinct N) : Distinct { atom := N.at
   rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at this
   omega
 
-/-- The names with the tags numbered by their stamps are a recoloring. -/
-theorem Distinct.numbered_rel {N : Names} (h : Distinct N) :
-    Recoloring (fun i => N.tag (i.toNat - 1)) N.atom N.atom ∧
-      NamesRel (fun i => N.tag (i.toNat - 1)) N.atom N.atom { atom := N.atom } N := by
+/-- The names with the tags numbered by their stamps. -/
+theorem runProgram_numbered {N : Names} (h : Distinct N) (n : Nat) (p : C.program) :
+    runProgram n p N = runProgram n p { atom := N.atom } := by
   have hσ : ∀ i j : Pos, N.tag (i.toNat - 1) = N.tag (j.toNat - 1) → i = j := by
     intro i j e
     have := h.tag e
@@ -400,13 +399,10 @@ theorem Distinct.numbered_rel {N : Names} (h : Distinct N) :
     rw [← Pos.ofNat2_toNat i, ← Pos.ofNat2_toNat j]
     congr 1
     omega
-  refine ⟨⟨fun {i j} => hσ i j, h.atom, h.atom⟩, h.numbered.rel h fun i => ?_⟩
+  refine NamesRel.runProgram (σ := fun i => N.tag (i.toNat - 1)) (a := N.atom) (b := N.atom)
+    ⟨fun {i j} => hσ i j, h.atom, h.atom⟩ (h.numbered.rel h fun i => ?_) n p
   show N.tag i = N.tag ((Pos.ofNat2 (i + 1)).toNat - 1)
   rw [Pos.toNat_ofNat2 _ (by omega), Nat.add_sub_cancel]
-
-theorem runProgram_numbered {N : Names} (h : Distinct N) (n : Nat) (p : C.program) :
-    runProgram n p N = runProgram n p { atom := N.atom } :=
-  h.numbered_rel.2.runProgram h.numbered_rel.1 n p
 
 /-- **Two choices of distinct atoms give the same result.** -/
 theorem runProgram_atoms {N N' : Names} (h : Distinct N) (h' : Distinct N') (n : Nat) (p : C.program) :
