@@ -186,6 +186,15 @@ theorem Reach.pair (hP : Proper P) (hQ : Proper Q) (hk : Keeps S.base m)
   refine ⟨_, _, _, f _ _ _ _ _ _ _ hp hq' hApart, by rw [he]; exact hl₂,
     step_rd ha.next hb.next hA hC, step_wr ha.next hb.next hB hD⟩
 
+/-- Two effects in no order. -/
+def Both (P Q : Effect) : Effect := fun σ τ X W => ∃ σ₁ σ₂ A B C D, P σ σ₁ A B ∧ Q σ σ₂ C D ∧
+  Apart A B C D ∧ τ = merge B σ₁ σ₂ ∧ X = join A C ∧ W = join B D
+
+theorem Reach.both (hP : Proper P) (hQ : Proper Q) (hk : Keeps S.base m)
+    (ha : Reach S m P m₁ X) (hb : Reach S m₁ Q m₂ Y) (hap : apart X Y) :
+    Reach S m (Both P Q) m₂ (X ++ Y) :=
+  ha.pair hP hQ hk hb hap fun _ _ _ _ _ _ _ h₁ h₂ h₃ => ⟨_, _, _, _, _, _, h₁, h₂, h₃, rfl, rfl, rfl⟩
+
 /-! ## Loads and stores -/
 
 variable {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val}
