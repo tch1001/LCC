@@ -16,7 +16,8 @@ IMPORTS = {
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
         Linearize Tunneling RTL RTLtyping Liveness Allocation XTL Splitting IRC
         Regalloc Renumber Unusedglob Tailcall Inlining Inliningspec Cminor CminorSel RTLgen
-        RTLgenspec Cminortyping Selection""".split()
+        RTLgenspec Cminortyping Selection ValueDomain ValueAnalysis NeedDomain Constprop
+        CSEdomain CSE Deadcode""".split()
 }
 IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
@@ -25,7 +26,8 @@ IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.{m}"
                 SimplLocals Cshmgen Cminorgen""".split()}
 IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
             for m in """SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof
-                SelectLongproof SelectDivproof""".split()}
+                SelectLongproof SelectDivproof ValueAOp ConstpropOp ConstpropOpproof CombineOp
+                CombineOpproof NeedOp""".split()}
 IMPORTS["LCC.X86.Archi"] = "import LCC.AArch64.Archi"
 IMPORTS["LCC.X86.SelectLong"] += "\nimport LCC.AArch64.SplitLong"
 IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.ExternalCalls"
@@ -50,8 +52,8 @@ REGEXES = [
 # The front end reads the data model from the shared libraries: LCC.Archi and
 # the Archi of the target are equal by computation. The ABI matters only
 # where narrow arguments and results are normalised.
-FRONT = {"dir": "LCC/Cfrontend", "prelude": "\n",
-         "regexes": [(r"(?<![\w.])Archi\.", "LCC.Archi.")]}
+SHARED_ARCHI = [(r"(?<![\w.])Archi\.", "LCC.Archi.")]
+FRONT = {"dir": "LCC/Cfrontend", "prelude": "\n", "regexes": SHARED_ARCHI}
 
 
 def float_operations(args, count):
@@ -59,6 +61,12 @@ def float_operations(args, count):
     return [(f"({source}.{op} {args})", f"({new}.{op} {args})", count)
             for source, new in (("Float", "FP64"), ("Float32'", "FP32"))
             for op in ("add", "sub", "mul", "div")]
+
+
+def float_values(count):
+    """Edits that select the target's NaN results in operations on values."""
+    return [(f"Val.{op}{ty} ", f"FP{bits}.lift FP{bits}.{op} ", count)
+            for ty, bits in (("f", 64), ("fs", 32)) for op in ("add", "sub", "mul", "div")]
 
 
 # The semantics of external calls looks builtins up without the abbreviation.
@@ -285,6 +293,61 @@ MODULES = {
                 f"SelectLongproof.eval_{op} (Genv.globalenv tprog) sp e m le a₁ v₁ v\n"
                 "        heval hsem")
                for op in "longuoffloat floatoflongu longuofsingle singleoflongu".split()],
+    },
+    # Abstract values. The target determines the results of floating-point
+    # operations only.
+    "ValueDomain": {
+        "prelude": "\n",
+        "imports": ["LCC.AArch64.Floats"],
+        "regexes": SHARED_ARCHI,
+        "edits": float_values(1)
+            + [(f"[Val.{op}{ty},", f"[FP{bits}.lift,")
+               for ty, bits in (("f", 64), ("fs", 32)) for op in ("add", "sub", "mul", "div")]
+            + [(f"binop_{kind} {source}.{op}\n", f"binop_{kind} FP{bits}.{op}\n")
+               for kind, source, bits in (("float", "Float", 64), ("single", "Float32'", 32))
+               for op in ("add", "sub", "mul", "div")]
+            + [("(Float.to_single f)", "(Archi.arch.to_single f)"),
+               ("(Float.of_single f)", "(Archi.arch.of_single f)"),
+               ("(Val.singleoffloat v)", "(AArch64.singleoffloat v)"),
+               ("(Val.floatofsingle v)", "(AArch64.floatofsingle v)"),
+               ("[Val.singleoffloat,", "[AArch64.singleoffloat,"),
+               ("[Val.floatofsingle,", "[AArch64.floatofsingle,"),
+               ("def einit_regs :", "def einit_regs [abi : ABI] :"),
+               ("theorem ematch_init {bc", "theorem ematch_init [abi : ABI] {bc"),
+               ("""                  simpa [RTL.init_regs, einit_regs,
+                    parameter_needs_normalization] using
+                    (ematch_update hrec hv)
+""", """                  by_cases hnorm : parameter_needs_normalization abi.kind t = true
+                  · simpa [RTL.init_regs, einit_regs, hnorm] using
+                      (ematch_update hrec (hvalues v List.mem_cons_self))
+                  · simpa [RTL.init_regs, einit_regs, hnorm] using
+                      (ematch_update hrec hv)
+""")],
+    },
+    "ValueAnalysis": {"regexes": SHARED_ARCHI,
+                      "imports": ["LCC.AArch64.Builtins", "LCC.AArch64.ExternalCalls"]},
+    # x + x = x * 2 and commutativity, from the start of the x86-64 file, for the
+    # operations with the target's NaN results.
+    "FloatAlgebra": {
+        "source": "LCC/X86/ConstpropOpproof.lean",
+        "imports": ["LCC.AArch64.Floats", "LCC.Flocq.FloatConv"],
+        "prelude": """
+abbrev FP64.binop_nan := Target.fp64.binop_nan Archi.arch
+abbrev FP32.binop_nan := Target.fp32.binop_nan Archi.arch
+abbrev FP64.of_int := Float.of_int
+abbrev FP32.of_int := Float32'.of_int
+""",
+        "cut": [("import LCC.X86.ConstpropOp\n", "\nnamespace LCC\n"),
+                ("namespace ConstpropOpproof\n", "end LCC\n")],
+        "regexes": [(r"(?<![\w.])cons_pl\b", "Float.cons_pl, Float32'.cons_pl"),
+                    (r"simp only \[add, mul, ", "simp only [add, mul, Target.Format.add, Target.Format.mul, "),
+                    (r"  rw \[hnan\]", "  simp only [binop_nan] at hnan\n  rw [hnan]"),
+                    (r"(?<!only )\[((?:BinaryFloat\.is_nan, )?)(add, )?mul, ",
+                     r"[\1\2mul, Target.Format.add, Target.Format.mul, Target.fp64, Target.fp32, "),
+                    (r"binop_nan, (Float\.cons_pl)", r"Target.Format.binop_nan, \1"),
+                    (r"Archi\.choose_nan_(64|32)", "Target.choose_nan_idem")],
+        "edits": [("namespace Float\n", "namespace FP64\n"), ("end Float\n", "end FP64\n"),
+                  ("namespace Float32'\n", "namespace FP32\n"), ("end Float32'\n", "end FP32\n")],
     },
     # C. The syntax is shared; the parser and the elaborator produce it.
     "Cop": FRONT | {

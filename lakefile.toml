@@ -29,3 +29,10 @@ root = "LCCMain"
 [[lean_exe]]
 name = "clightgen"
 root = "ClightgenMain"
+
+# Test driver (tests/aarch64-c.sh): compiles a C file with the AArch64
+# pipeline and runs the assembly code in the semantics of Asm.v.
+[[lean_exe]]
+name = "aarch64-run"
+srcDir = "tests"
+root = "AArch64C"
