@@ -9,6 +9,7 @@
    This language stands between Mach, whose frames are separate blocks, and
    expanded assembly. -/
 import LCC.ARM.Expanded
+import LCC.ARM.Passing
 import LCC.ARM.FixupLocations
 import LCC.ARM.FixupProof
 
@@ -36,17 +37,6 @@ open Mach Asmexpand
 
 /-! ## What survives a call -/
 
-/-- `any`: every value. `single` and `double`: values of that type. -/
-inductive Kind where
-  | any | single | double | lost
-  deriving DecidableEq, Repr, Inhabited
-
-def Kind.filter : Kind → Val → Val
-  | .any, v => v
-  | .single, .Vsingle s => .Vsingle s
-  | .double, .Vfloat d => .Vfloat d
-  | _, _ => .Vundef
-
 /-- The effect on a register of performing copies and their inverse. -/
 def border (xs : List Copy) (r : Mreg) : Kind :=
   if xs.any (fun a => a.real && (a.touches r || a.mreg == r)) then
@@ -55,7 +45,7 @@ def border (xs : List Copy) (r : Mreg) : Kind :=
     | none => .lost
   else .any
 
-def cross (xs : List Copy) (rs : regset) : regset := fun r => (border xs r).filter (rs r)
+def cross (xs : List Copy) (rs : regset) : regset := Passing.regs (border xs) rs
 
 /-! ## States -/
 

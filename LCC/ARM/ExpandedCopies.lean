@@ -566,7 +566,7 @@ theorem cross_moves {xs : List Copy} (ho : Ordered xs) {rs : Mach.regset} {r : R
       ((moves (emitCopies .incoming xs) (moves (emitCopies .outgoing xs) r)).rs (preg_of m)) := by
   obtain ⟨keep,back⟩ := round_trip ho r
   generalize moves (emitCopies .incoming xs) (moves (emitCopies .outgoing xs) r) = z at keep back
-  unfold Flat.cross Flat.border
+  unfold Flat.cross Passing.regs Flat.border
   split
   next =>
     cases e : xs.find? (fun a => a.mreg == m) with

@@ -99,7 +99,7 @@ theorem initial_match (h : transf_program cfg p = .ok tp) (hx : expandProgram cf
   refine ⟨_,rfl,.call .base rfl rfl rfl ?_ (.refl _)⟩
   intro fd _ q
   refine .inl ?_
-  unfold cross
+  unfold cross Passing.regs
   change Kind.filter _ Vundef = Vundef
   cases border _ q <;> rfl
 
