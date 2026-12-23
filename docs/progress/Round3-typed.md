@@ -71,5 +71,48 @@ unchanged 01-05, 07, 08 with 42, 30, 83, 100, 83, 82, 85, as with gcc.
 A switch in a loop passes when its arms have the linear form (effects,
 return, break). `lake build LCC` passed (2443 jobs).
 
-Next: with lane elab, the typed side of goto (06), other integer types
-(16, 17, 32), embedded assignment and comma (34), general switch bodies.
+## 2026-12-24 · All integer types, side effects, goto and general switch
+
+`ScalarSemantics` (`LCC.Cparser.CSemantics.Scalars`) is a second typed
+semantics beside `Calls`. New are:
+
+* Values of all integer types. Operators, conversions and truth values
+  are those of `Cop` at the converted type.
+* Side effects anywhere in an expression, with the comma operator.
+  Unsequenced operands that conflict give no value (`apart`), so the left
+  to right order of the evaluator is not observable.
+* `goto` and labels at any depth, and switch bodies of any shape, through
+  `resume`, which starts a statement at a target inside it. A variable
+  lives while its block runs and survives a jump within the block.
+
+`run` is structurally recursive. The budget bounds loop iterations, jumps
+of an activation and call depth, but not nesting. `ScalarShape` is the
+static fragment. It requires the types that `Ctyping` recomputes in C2C.
+
+Proved, without premises on the program unless listed:
+
+* `ScalarMono`: `run_mono`, `resume_mono`, `call_mono`, `runProgram_mono`,
+  `Returns.unique`, `returns_iff`.
+* `ScalarFlat`, `ScalarSame`, `ScalarTransform`: the normal form of a body
+  does what the body does (`run_flat`, `resume_flat`) and equals it for
+  trees without blocks (`flat_run`, `flat_resume`). `validate_run` carries
+  a result between two units whose normal forms agree up to names.
+* `ScalarDriverProof`: `transformWithDebug_scalars_run` (same budget),
+  `transformWithDebug_scalars` (`Returns p r → Returns out.program r`),
+  `transformWithDebug_scalars_shape` and `transformWithDebug_scalars_stages`.
+
+The last group is checked translation validation with a proved checker, as
+above. Premises: `transformWithDebug` succeeded, `checkScalarTransforms`
+returned true, the unit from Elab has a defined result. Refused are `-g`
+output, switches that `-funstructured-switch` turns into gotos, globals,
+pointers, aggregates, floats, void functions and qualified types.
+
+`tests/ScalarSemantics.lean`: 57 programs with the values that gcc's
+executables print, 16 undefined ones, 7 outside the fragment.
+`tests/ScalarDriverProof.lean`: 11 preserved, 4 checked with an undefined source, 5
+refused, 14 refused mutants, 19 axiom reports with the standard three at
+most. In both, unchanged 01-08, 16, 17, 32 and 34 are accepted with 42,
+30, 83, 100, 83, 85, 82, 85, 34, 84, 71 and 72, as with gcc.
+
+Next: results of `Calls` carry over to `Scalars`, finite derivations for
+`Scalars`, and well-typed values for lane c2c.
