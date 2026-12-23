@@ -1,0 +1,363 @@
+/-
+  Source semantics of statements and functions over objects in memory.
+
+  Every local object gets its block when the function is entered, in the
+  order of the text. A block of the source starts and ends the lifetimes of
+  its objects. A static local object is an object of the unit.
+
+  No value means undefined behaviour, a form outside the fragment, or an
+  exhausted budget. The budget bounds loop iterations, jumps and call
+  depth, not nesting.
+-/
+import LCC.Cparser.ElabObjectSemantics
+
+namespace LCC.Cparser.ElabProof.Objects
+
+open CSemantics.Objects (Out Oracle Flow after andThen again switched loop settle before enter join
+  exit allocate owned)
+open CSemantics.Scalars (Target)
+
+/-! ## Declarations -/
+
+/-- A variable declared in a function. `scope` is that of its initializer,
+    where the variable itself is already known. -/
+structure Local where
+  index : Nat
+  type : Ty
+  const : Bool
+  static : Bool
+  init : init_expression
+  scope : Scope
+
+/-- The size that an initializer gives to an array without one. -/
+def measure : init_expression → Option Int
+  | .SINGLE_INIT (.CONSTANT (.CONST_STRING .EncNone cs)) => some (cs.length + 1)
+  | .COMPOUND_INIT is => if is.isEmpty then none else some is.length
+  | _ => none
+
+/-- The names of a group, which are in scope from their declarators on. -/
+def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Scope × List Local)
+  | [] => some (ρ, [])
+  | .Init_name (.Name x d [] _) i :: ns => do
+      let (t, c) ← s.type ρ
+      let (t, c) ← declared ρ (measure i) t c d
+      guard (!isFunction t && t != .Tvoid)
+      let static := s.storage = .static
+      let r := if static then .symbol (.block ρ.owner ρ.next) else .slot ρ.next
+      let σ := (ρ.enter x (.object t r)).past 1
+      let (τ, ls) ← introduceNames s σ ns
+      return (τ, ⟨ρ.next, t, c, static, i, σ⟩ :: ls)
+  | _ => none
+
+/-- The variables of a declaration in a block, and the scope after it. -/
+def introduce (ρ : Scope) : definition → Option (Scope × List Local)
+  | .DECDEF (ss, ns) _ => do
+      let s ← specifier ss
+      guard (s.storage = .plain ∨ s.storage = .static)
+      introduceNames s ρ ns
+  | _ => none
+
+/-- The variables declared directly in a block. -/
+def direct (ρ : Scope) : List statement → Option (List Local)
+  | [] => some []
+  | .DEFINITION d :: ss => do
+      let (σ, ls) ← introduce ρ d
+      return ls ++ (← direct σ ss)
+  | s :: ss => direct (ρ.past (Scalars.size s)) ss
+
+mutual
+/-- All variables declared in a statement, in the order of the text. -/
+def nested (ρ : Scope) : statement → Option (List Local)
+  | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ | .WHILE _ s _ | .DOWHILE _ s _ | .SWITCH _ s _
+  | .If _ s none _ => nested ρ s
+  | .If _ a (some b) _ => do return (← nested ρ a) ++ (← nested (ρ.past (Scalars.size a)) b)
+  | .FOR (some (.FC_DECL d)) _ _ s _ => do
+      let (σ, ls) ← introduce ρ d
+      return ls ++ (← nested σ s)
+  | .FOR _ _ _ s _ => nested ρ s
+  | .BLOCK ss _ => nestedList ρ ss
+  | _ => some []
+termination_by s => sizeOf s
+decreasing_by all_goals (simp_wf <;> omega)
+
+def nestedList (ρ : Scope) : List statement → Option (List Local)
+  | [] => some []
+  | .DEFINITION d :: ss => do
+      let (σ, ls) ← introduce ρ d
+      return ls ++ (← nestedList σ ss)
+  | s :: ss => do return (← nested ρ s) ++ (← nestedList (ρ.past (Scalars.size s)) ss)
+termination_by ss => sizeOf ss
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+/-- The local objects among the variables, with their sizes. -/
+def automatic (ce : Ctypes.composite_env) (ls : List Local) : List (Nat × Int) :=
+  (ls.filter (!·.static)).map fun l => (l.index, Ctypes.sizeof ce l.type)
+
+/-- Their blocks. -/
+def blocks (Γ : Ctx) (ls : List Local) : Option (List (Block × Int)) :=
+  (automatic Γ.env ls).mapM fun (i, n) => do return (← Γ.slots.lookup i, n)
+
+/-- Reaching a declaration sets the object to its initializer, or makes it
+    indeterminate. -/
+def start (Γ : Ctx) : List Local → Mem → Option (Out Unit)
+  | [], m => some ((), m, [])
+  | l :: ls, m =>
+      if l.static then start Γ ls m else do
+        let b ← Γ.slots.lookup l.index
+        match l.init with
+        | .NO_INIT => start Γ ls (Mem.renew m b (Ctypes.sizeof Γ.env l.type))
+        | i => do
+            let (_, m, X) ← assignAll Γ l.scope b (← plan Γ.env true l.type POfs.zero i) m
+            after X (start Γ ls m)
+
+/-! ## Labels -/
+
+/-- The constant of a case label at the type of the selector. -/
+def caseValue (ρ : Scope) (wide : Bool) (e : expression) : Option Int := do
+  let (t, v) ← constant ρ e
+  match ← Cop.sem_cast v t (if wide then .Tlong .Signed Ctypes.noattr else int) Mem.empty with
+  | .Vint n => some (I32.unsigned n)
+  | .Vlong n => some (I64.unsigned n)
+  | _ => none
+
+def hitsCase (t : Target) (ρ : Scope) (e : expression) : Bool :=
+  match t with
+  | .case w z => caseValue ρ w e == some z
+  | _ => false
+
+mutual
+/-- The target lies in the statement. -/
+def holds (t : Target) (ρ : Scope) : statement → Bool
+  | .LABEL l s _ => t.hits (.Slabel l) || holds t ρ s
+  | .CASE e s _ => hitsCase t ρ e || holds t ρ s
+  | .DEFAULT s _ => t.hits .Sdefault || holds t ρ s
+  | .If _ a none _ => holds t ρ a
+  | .If _ a (some b) _ => holds t ρ a || holds t (ρ.past (Scalars.size a)) b
+  | .FOR (some (.FC_DECL d)) _ _ b _ =>
+      match introduce ρ d with
+      | some (σ, _) => holds t σ b
+      | none => false
+  | .WHILE _ b _ | .DOWHILE _ b _ | .FOR _ _ _ b _ => holds t ρ b
+  | .SWITCH _ b _ => t.deep && holds t ρ b
+  | .BLOCK ss _ => holdsList t ρ ss
+  | _ => false
+termination_by s => sizeOf s
+decreasing_by all_goals (simp_wf <;> omega)
+
+def holdsList (t : Target) (ρ : Scope) : List statement → Bool
+  | [] => false
+  | .DEFINITION d :: ss =>
+      match introduce ρ d with
+      | some (σ, _) => holdsList t σ ss
+      | none => false
+  | s :: ss => holds t ρ s || holdsList t (ρ.past (Scalars.size s)) ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+/-- Where a switch body starts: at the matching case, else at default,
+    else nowhere. -/
+def select (wide : Bool) (z : Int) (ρ : Scope) (b : statement) : Option Target :=
+  if holds (.case wide z) ρ b then some (.case wide z)
+  else if holds .default ρ b then some .default else none
+
+/-- The number that the case labels are compared with, and whether it has
+    64 bits. -/
+def selector (t : Ty) (v : Val) : Option (Bool × Int) := do
+  return (Cop.classify_switch t == .switch_case_l, ← Cop.sem_switch_arg v t)
+
+/-- The lifetimes of the objects of a block end with its execution, and a
+    pointer to one of them is no result. A jump to a label in the same
+    block does not leave it. -/
+def leave (bs : List (Block × Int)) (inside : String → Bool) : Out Flow → Option (Out Flow)
+  | (.jumped l, m, X) => some (.jumped l, if inside l then m else exit bs m, X)
+  | (.returned (.Vptr b o), m, X) =>
+      if bs.any (·.1 == b) then none else some (.returned (.Vptr b o), exit bs m, X)
+  | (o, m, X) => some (o, exit bs m, X)
+
+/-! ## Statements -/
+
+def action (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out Unit)
+  | none => some ((), m, [])
+  | some e => do
+      let (_, m, X) ← value Γ ρ m e
+      return ((), m, X)
+
+mutual
+/-- Statements of one activation with the result type `R`. -/
+def run (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) : statement → Option (Out Flow)
+  | .NOP _ => some (.normal, m, [])
+  | .COMPUTATION e _ => do
+      let (_, m, X) ← value Γ ρ m e
+      return (.normal, m, X)
+  | .RETURN (some e) _ => do
+      let (v, m, X) ← value Γ ρ m e
+      return (.returned (← Cop.sem_cast v (← typeOf Γ.env ρ e) R m), m, X)
+  | .RETURN none _ => do
+      guard (R = .Tvoid)
+      return (.returned .Vundef, m, [])
+  | .BREAK _ => some (.broken, m, [])
+  | .CONTINUE _ => some (.continued, m, [])
+  | .GOTO l _ => some (.jumped l, m, [])
+  | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ => run Γ R n ρ m s
+  | .If c a none _ => do
+      let (b, m, X) ← test Γ ρ m (some c)
+      after X (if b then run Γ R n ρ m a else some (.normal, m, []))
+  | .If c a (some e) _ => do
+      let (b, m, X) ← test Γ ρ m (some c)
+      after X (if b then run Γ R n ρ m a else run Γ R n (ρ.past (Scalars.size a)) m e)
+  | .WHILE c b _ =>
+      loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n m
+  | .DOWHILE c b _ => do
+      again (← run Γ R n ρ m b)
+        (loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n)
+  | .FOR none c j b _ =>
+      loop (test Γ ρ · c) (fun m => run Γ R n ρ m b) (action Γ ρ · j) n m
+  | .FOR (some (.FC_EXP e)) c j b _ => do
+      let (_, m, X) ← action Γ ρ m (some e)
+      after X (loop (test Γ ρ · c) (fun m => run Γ R n ρ m b) (action Γ ρ · j) n m)
+  | .FOR (some (.FC_DECL d)) c j b _ => do
+      -- The declared variables live as long as the loop.
+      let (σ, ls) ← introduce ρ d
+      let bs ← blocks Γ ls
+      let (_, m, X) ← start Γ ls (enter bs m)
+      leave bs (fun l => holds (.label l) σ b)
+        (← after X (loop (test Γ σ · c) (fun m => run Γ R n σ m b) (action Γ σ · j) n m))
+  | .SWITCH e b _ => do
+      let (v, m, X) ← value Γ ρ m e
+      let (wide, z) ← selector (← typeOf Γ.env ρ e) v
+      match select wide z ρ b with
+      | none => return (.normal, m, X)
+      | some t => after X (switched <$> resume Γ R n t ρ m b)
+  | .BLOCK ss _ => do
+      let bs ← blocks Γ (← direct ρ ss)
+      leave bs (fun l => holdsList (.label l) ρ ss) (← runList Γ R n ρ (enter bs m) ss)
+  | _ => none
+termination_by s => (sizeOf s, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+def runList (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) :
+    List statement → Option (Out Flow)
+  | [] => some (.normal, m, [])
+  | .DEFINITION d :: ss => do
+      let (σ, ls) ← introduce ρ d
+      let (_, m, X) ← start Γ ls m
+      after X (runList Γ R n σ m ss)
+  | s :: ss => do
+      andThen (← run Γ R n ρ m s) (fun m => runList Γ R n (ρ.past (Scalars.size s)) m ss)
+termination_by ss => (sizeOf ss, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Execution of a statement from a target inside it. -/
+def resume (Γ : Ctx) (R : Ty) (n : Nat) (t : Target) (ρ : Scope) (m : Mem) :
+    statement → Option (Out Flow)
+  | .LABEL l s _ => if t.hits (.Slabel l) then run Γ R n ρ m s else resume Γ R n t ρ m s
+  | .CASE e s _ => if hitsCase t ρ e then run Γ R n ρ m s else resume Γ R n t ρ m s
+  | .DEFAULT s _ => if t.hits .Sdefault then run Γ R n ρ m s else resume Γ R n t ρ m s
+  | .If _ a none _ => if holds t ρ a then resume Γ R n t ρ m a else none
+  | .If _ a (some b) _ =>
+      if holds t ρ a then resume Γ R n t ρ m a
+      else resume Γ R n t (ρ.past (Scalars.size a)) m b
+  | .WHILE c b _ | .DOWHILE c b _ => do
+      again (← resume Γ R n t ρ m b)
+        (loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n)
+  | .FOR (some (.FC_DECL d)) c j b _ => do
+      let (σ, ls) ← introduce ρ d
+      let bs ← blocks Γ ls
+      guard (holds t σ b)
+      leave bs (fun l => holds (.label l) σ b) (← do
+        again (← resume Γ R n t σ (join bs m) b) (fun m => do
+          let (_, m, X) ← action Γ σ m j
+          after X (loop (test Γ σ · c) (fun m => run Γ R n σ m b) (action Γ σ · j) n m)))
+  | .FOR _ c j b _ => do
+      again (← resume Γ R n t ρ m b) (fun m => do
+        let (_, m, X) ← action Γ ρ m j
+        after X (loop (test Γ ρ · c) (fun m => run Γ R n ρ m b) (action Γ ρ · j) n m))
+  | .SWITCH _ b _ => if t.deep then switched <$> resume Γ R n t ρ m b else none
+  | .BLOCK ss _ => do
+      let bs ← blocks Γ (← direct ρ ss)
+      leave bs (fun l => holdsList (.label l) ρ ss) (← resumeList Γ R n t ρ (join bs m) ss)
+  | _ => none
+termination_by s => (sizeOf s, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+def resumeList (Γ : Ctx) (R : Ty) (n : Nat) (t : Target) (ρ : Scope) (m : Mem) :
+    List statement → Option (Out Flow)
+  | [] => none
+  | .DEFINITION d :: ss => do
+      let (σ, _) ← introduce ρ d
+      resumeList Γ R n t σ m ss
+  | s :: ss =>
+      if holds t ρ s then do
+        andThen (← resume Γ R n t ρ m s)
+          (fun m => runList Γ R n (ρ.past (Scalars.size s)) m ss)
+      else resumeList Γ R n t (ρ.past (Scalars.size s)) m ss
+termination_by ss => (sizeOf ss, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+/-! ## Functions -/
+
+/-- A function definition. The scope is that of the body, with the
+    parameters, which are its first objects. -/
+structure Function where
+  name : String
+  ret : Ty
+  params : List Ty
+  scope : Scope
+  body : statement
+
+def Function.type (d : Function) : Ty := .Tfunction d.params d.ret cc_default
+
+/-- Parameters are initialized objects, and their number must match. -/
+def bindParams (ce : Ctypes.composite_env) :
+    List Ty → List (Nat × Block) → List Val → Mem → Option Mem
+  | [], _, [], m => some m
+  | t :: ts, (_, b) :: E, v :: vs, m => do
+      let (m, _) ← CSemantics.Objects.assign (shared ce) t b POfs.zero v m
+      bindParams ce ts E vs m
+  | _, _, _, _ => none
+
+/-- The result at the end of the body. Only main has one if it is not void,
+    which is zero. -/
+def Function.atEnd (d : Function) : Option Val :=
+  if d.name = "main" then some (.Vint I32.zero)
+  else if d.ret = .Tvoid then some .Vundef else none
+
+/-- Follow the jumps of an activation. -/
+def finish (enter : String → Mem → Option (Out Flow)) (end? : Option Val) :
+    Nat → Out Flow → Option (Out Val)
+  | _, (.returned v, m, X) => some (v, m, X)
+  | _, (.normal, m, X) => (·, m, X) <$> end?
+  | n+1, (.jumped l, m, X) => do after X (finish enter end? n (← enter l m))
+  | _, _ => none
+
+def sizes (ce : Ctypes.composite_env) (ts : List Ty) : List (Nat × Int) :=
+  ts.zipIdx.map fun (t, i) => (i, Ctypes.sizeof ce t)
+
+/-- An activation. The caller sees the accesses to objects it could know. -/
+def runFunction (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
+    (literal : C.constant → Option Block) (φ : Oracle) (n : Nat) (d : Function) (vs : List Val)
+    (m : Mem) : Option (Out Val) := do
+  let ls ← nested d.scope d.body
+  let ds := sizes ce d.params
+  let (E, m₁) := allocate true ds m
+  let (E', m₂) := allocate false (automatic ce ls) m₁
+  let m₃ ← bindParams ce d.params E vs m₂
+  let Γ : Ctx := ⟨ce, symbol, literal, φ, E ++ E'⟩
+  let (v, m₄, X) ← finish (fun l m => resume Γ d.ret n (.label l) d.scope m d.body) d.atEnd n
+    (← run Γ d.ret n d.scope m₃ d.body)
+  return (v, ← Mem.free_list m₄ (owned E ds), settle (before m.nextblock X))
+
+/-- One unit of budget is spent on entering a function. The type that the
+    caller uses must be that of the definition. -/
+def call (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
+    (literal : C.constant → Option Block) (code : Block → Option Function) : Nat → Oracle
+  | 0, _, _, _, _ => none
+  | n+1, b, t, vs, m => do
+      let d ← code b
+      guard (d.type = t)
+      runFunction ce symbol literal (call ce symbol literal code n) n d vs m
+
+end LCC.Cparser.ElabProof.Objects

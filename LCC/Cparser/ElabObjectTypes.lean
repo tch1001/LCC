@@ -47,11 +47,12 @@ inductive Tag where
   | composite (su : Ctypes.struct_or_union) (id : Ident)
   | enumeration
 
-/-- The names in scope, latest first, and the number of variables declared
-    in the text of the function so far. -/
+/-- The names in scope, latest first, the function that the text belongs
+    to, and the number of variables declared in its text so far. -/
 structure Scope where
   names : List (String × Meaning) := []
   tags : List (String × Tag) := []
+  owner : String := ""
   next : Nat := 0
 
 def Scope.find (ρ : Scope) (x : String) : Option Meaning := ρ.names.lookup x
@@ -116,7 +117,8 @@ def integer : Ty × Val → Option Int
   | (.Tlong .Signed _, .Vlong n) => some (I64.signed n)
   | _ => none
 
-def size (ρ : Scope) (e : expression) : Option Int := do
+/-- The size of an array. -/
+def extent (ρ : Scope) (e : expression) : Option Int := do
   let n ← integer (← constant ρ e)
   guard (0 < n)
   return n
@@ -180,8 +182,9 @@ def pointerConst : List cvspec → Option Bool
   | .CV_RESTRICT :: cs => pointerConst cs
   | _ => none
 
-/-- The type of a parameter that is declared as an array or function. -/
-def adjust : Ty → Ty
+/-- An array or a function as an operand is a pointer. Parameters of such a
+    type are declared as pointers. -/
+def decay : Ty → Ty
   | .Tarray t _ _ => .Tpointer t Ctypes.noattr
   | .Tfunction ts t cc => .Tpointer (.Tfunction ts t cc) Ctypes.noattr
   | t => t
@@ -193,7 +196,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Bool) : decl_type → O
   | .JUSTBASE => some (t, c)
   | .PTR cs d => do declared ρ n (.Tpointer t Ctypes.noattr) (← pointerConst cs) d
   | .ARRAY .JUSTBASE [] false none => do return (.Tarray t (← n) Ctypes.noattr, c)
-  | .ARRAY d [] false (some e) => do declared ρ n (.Tarray t (← size ρ e) Ctypes.noattr) c d
+  | .ARRAY d [] false (some e) => do declared ρ n (.Tarray t (← extent ρ e) Ctypes.noattr) c d
   | .PROTO d (ps, false) => do
       let ps ← parameters ρ ps
       declared ρ n (.Tfunction (ps.map Prod.snd) t cc_default) false d
@@ -201,7 +204,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Bool) : decl_type → O
 termination_by d => sizeOf d
 decreasing_by all_goals simp_wf; omega
 
-/-- The names and the adjusted types of parameters. The names may be
+/-- The names and types of parameters. The names may be
     omitted in a prototype. -/
 def parameters (ρ : Scope) (ps : List parameter) : Option (List (Option String × Ty)) :=
   match ps with
@@ -219,7 +222,7 @@ def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
       guard (s.storage = .plain)
       let (t, c) ← s.type ρ
       let (t, _) ← declared ρ (some 0) t c d
-      return (x, adjust t)
+      return (x, decay t)
   | _ => none
 termination_by sizeOf p
 decreasing_by all_goals simp_wf; omega
@@ -237,12 +240,6 @@ def typeName (ρ : Scope) (n : List spec_elem × decl_type) : Option Ty := do
 /-- A field name as an atom, whatever structure it belongs to. -/
 def field (f : String) : Ident :=
   Pos.ofNat2 (f.toList.foldl (fun n c => n * 0x110000 + c.toNat) 1)
-
-/-- An array or a function as an operand is a pointer. -/
-def decay : Ty → Ty
-  | .Tarray t _ _ => .Tpointer t Ctypes.noattr
-  | .Tfunction ts t cc => .Tpointer (.Tfunction ts t cc) Ctypes.noattr
-  | t => t
 
 def isPointer (t : Ty) : Bool := match decay t with | .Tpointer .. => true | _ => false
 def isFunction : Ty → Bool | .Tfunction .. => true | _ => false
