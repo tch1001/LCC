@@ -43,13 +43,13 @@ def tool(name):
     raise RuntimeError(f"{name} is not installed")
 
 
-def link(system, work, objects, out):
+def link(system, work, objects, out, *options):
     if system == "linux":
-        sh(tool("ld.lld"), "-static", "-e", "main", "-z", "max-page-size=4096", "-o", out, *objects)
+        sh(tool("ld.lld"), "-static", "-e", "main", "-z", "max-page-size=4096", *options, "-o", out, *objects)
     else:
         sh(tool("ld64.lld"), "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
            "-no_fixup_chains", "-no_adhoc_codesign", "-dead_strip_dylibs", "-e", "_main",
-           "-undefined", "error", "-o", out, *objects)
+           "-undefined", "error", *options, "-o", out, *objects)
 
 
 def segments(system, data):
@@ -278,4 +278,5 @@ def main():
     return bad != 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

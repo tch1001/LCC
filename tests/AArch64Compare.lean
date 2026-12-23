@@ -2,12 +2,16 @@
 
    usage: lean --run tests/AArch64Compare.lean linux|macos DUMP OUT [DUMP OUT ...]
           lean --run tests/AArch64Compare.lean coverage linux|macos DUMP ...
+          lean --run tests/AArch64Compare.lean words linux|macos DUMP ADDRESSES OUT [...]
 
-   The second form tells which programs the expansion proof covers.
+   The second form tells which programs the expansion proof covers. The third
+   writes the machine words of every function, given a file with the lines
+   `symbol NAME ADDRESS` and `double|single BITS ADDRESS` (decimal numbers).
 
    tests/aarch64-compare.sh compares the results with upstream's own output. -/
 import LCC.AArch64.ExpandedBackend
 import LCC.AArch64.PrintAsm
+import LCC.AArch64.Machine.Lower
 
 namespace LCC.AArch64.Dump
 
@@ -625,7 +629,63 @@ def compile (abi : Archi.AbiKind) (text : String) : Except String String := do
     | .error e => throw (showError e)
     | .ok s => return s
 
+/-- Machine words for given addresses of symbols and floating-point constants.
+    Instructions that have no words are replaced by a mark, and named. -/
+def words (abi : Archi.AbiKind) (text addresses : String) : Except String (String × List String) := do
+  let u ← load text
+  let t : TargetPrinter.Target := ⟨abi, config abi u⟩
+  let mut names : Std.HashMap String Nat := {}
+  let mut constants : Std.HashMap (Bool × Nat) Nat := {}
+  for l in addresses.splitOn "\n" do
+    match l.splitOn " " with
+    | ["symbol", s, a] => names := names.insert s a.toNat!
+    | [k, s, a] => constants := constants.insert (k == "double", s.toNat!) a.toNat!
+    | _ => pure ()
+  let p ← match LinearBackend.compile abi (symbols u) u.prog with
+    | .error e => throw (showError e)
+    | .ok p => match Expand.expand_program abi p with
+      | .error e => throw (showError e)
+      | .ok p => pure p
+  let mut out := ""
+  let mut bad := []
+  for (id, d) in p.prog_defs do
+    if let .Gfun (.Internal f) := d then
+      if t.cfg.atom_is_iso_inline_definition id then continue
+      let name := TargetPrinter.symbol t id
+      let some base := names.get? name | throw s!"no address for {name}"
+      let e : Machine.Env :=
+        { code := f.fn_code, base := BitVec.ofNat 64 base
+          symbol := fun id => (names.get? (TargetPrinter.symbol t id)).map (BitVec.ofNat 64)
+          literal := fun dbl bits => (constants.get? (dbl, bits.toNat)).map (BitVec.ofNat 64) }
+      let mut pc := base
+      out := out ++ s!"{name} {base}"
+      for i in f.fn_code do
+        let n := Expand.byteSize i
+        match Machine.lower e (BitVec.ofNat 64 pc) i with
+        | some l =>
+          if 4 * l.length ≠ n then throw s!"{name}: wrong size at {pc}"
+          for w in l do out := out ++ s!" {w.encode.toNat}"
+        | none =>
+          let text := match (TargetPrinter.instruction t i).run {} with
+            | .ok (s, _) => s
+            | .error _ => "?"
+          bad := s!"{name}: no machine code for{text}" :: bad
+          for _ in List.range (n / 4) do out := out ++ " -"
+        pc := pc + n
+      out := out ++ "\n"
+  return (out, bad.reverse)
+
 end LCC.AArch64.Dump
+
+partial def writeWords (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (bad : UInt32) : IO UInt32 := do
+  match args with
+  | dump :: addresses :: out :: rest =>
+    match LCC.AArch64.Dump.words abi (← IO.FS.readFile dump) (← IO.FS.readFile addresses) with
+    | .ok (s, marks) =>
+      for m in marks do IO.println s!"{(System.FilePath.mk dump).fileStem.getD dump}: {m}"
+      IO.FS.writeFile out s; writeWords abi rest bad
+    | .error e => IO.eprintln s!"{dump}: {e}"; writeWords abi rest 1
+  | _ => return bad
 
 partial def run (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (bad : UInt32) : IO UInt32 := do
   match args with
@@ -646,6 +706,8 @@ def report (abi : LCC.AArch64.Archi.AbiKind) (dumps : List String) : IO UInt32 :
 def main : List String → IO UInt32
   | "coverage" :: "linux" :: args => report .AAPCS64 args
   | "coverage" :: "macos" :: args => report .Apple args
+  | "words" :: "linux" :: args => writeWords .AAPCS64 args 0
+  | "words" :: "macos" :: args => writeWords .Apple args 0
   | "linux" :: args => run .AAPCS64 args 0
   | "macos" :: args => run .Apple args 0
-  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ... or coverage linux|macos DUMP ..."; return 2
+  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ..., coverage linux|macos DUMP ... or words linux|macos DUMP ADDRESSES OUT ..."; return 2
