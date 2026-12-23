@@ -381,6 +381,11 @@ import LCC.Cparser.ObjectLocalRun
 import LCC.Cparser.ObjectMove
 import LCC.Cparser.ObjectAtoms
 import LCC.Cparser.ObjectAtomsRun
+import LCC.Cparser.ObjectLink
+import LCC.Cparser.ObjectLinkProof
+import LCC.Cparser.ObjectLinkAtoms
+import LCC.Cparser.ObjectModel
+import LCC.Cparser.ObjectConsole
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
