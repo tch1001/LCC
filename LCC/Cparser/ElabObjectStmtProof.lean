@@ -57,6 +57,11 @@ theorem TypedLocals.blocks {ls ds} (h : TypedLocals W ls ds) (A : Active W Γ Γ
       unfold Blocks Objects.blocks automatic at *
       rw [List.filter_cons_of_pos (by simp [hs]), locals, List.mapM_cons, List.mapM_cons, ih, hp, hq]
 
+theorem declare_init (m : Mem) (id : C.ident) (ty : C.typ) (i : C.init) :
+    CSemantics.Objects.declare Γ' m (.mk .Storage_auto id ty (some i)) = (do
+      let es ← CSemantics.Objects.steps Γ'.names true (.mk (.EVar id) ty) i
+      CSemantics.Objects.perform Γ' es m) := rfl
+
 theorem TypedLocal.start {l d} (h : TypedLocal W l d) (hs : l.static = false) (A : Active W Γ Γ')
     (ls : List Local) (m : Mem) : start Γ (l :: ls) m = (do
       let (_, m, X) ← CSemantics.Objects.declare Γ' m d
@@ -71,7 +76,7 @@ theorem TypedLocal.start {l d} (h : TypedLocal W l d) (hs : l.static = false) (A
   | init hr hi =>
       have found : Γ'.find _ = some b := (A.find (r := .slot l.index) hr).trans (by
         rw [Ctx.object, hp]; rfl)
-      rw [CSemantics.Objects.declare, hi.perform A.toLinked found]
+      rw [declare_init, hi.perform A.toLinked found]
       have : l.init ≠ .NO_INIT := by
         intro none
         obtain ⟨hs, _, _⟩ := hi
