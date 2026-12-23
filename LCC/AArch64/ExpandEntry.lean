@@ -234,7 +234,7 @@ theorem At.leave [ExternalCalls] {f : Mach.Function} {δ : Int} {v : Val}
   rw [shape] at loc
   obtain ⟨t, _, _, plus, next, tsp, fl', _, rfl, x30, kept⟩ := loc.replay (rel := rel) (m := tm)
     (Q := fun t m' => tm = m' ∧ t (.IR .X30) = v ∧ ∀ r, t (preg_of r) = rs (preg_of r)) plain al fl (by
-      intro rel' ge' _ here
+      intro rel' ge' _ _ here
       have here : Located ge' rs (indexed_memory_access (.Pldrx .X30) 8 .XSP f.fn_retaddr_ofs []) := by
         have h := shape []
         rw [List.append_nil] at h

@@ -314,14 +314,26 @@ private theorem extract [ExternalCalls] {abi : Archi.AbiKind} {rel rel' : Reloca
         cases (Val.Vptr.inj (pc.symm.trans hpc)).1
         cases hf.symm.trans fn
 
+/-- Nothing can happen at the end of a program. -/
+def Ends [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Genv) (rs : Regset) (c : Code) :
+    Prop :=
+  c = [] → ∀ m t s, ¬ Asm.Step abi rel ge (.State rs m) t s
+
+theorem Ends.nonempty [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : Genv} {rs : Regset}
+    {c : Code} {m : Mem} {t : Trace} {s : State} (h : Ends abi rel ge rs c)
+    (run : Plus (Asm.Step abi rel) ge (.State rs m) t s) : c ≠ [] := by
+  intro e
+  cases run with
+  | left first _ _ => exact h e _ _ _ first
+
 /-- Replay a fragment: a theorem about unexpanded executions of `c`, valid in
     every environment with the symbols of `ge`, yields a run of `c`. -/
 theorem isolate [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation} {ge : Genv} {c k : Code}
     {rs : Regset} {m : Mem} {Q : Regset → Mem → Prop} (p : ∀ i ∈ c, plain i = true)
     (loc : Located ge rs (c ++ k))
     (thm : ∀ (rel' : Relocation) (ge' : Genv),
-      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Located ge' rs c →
-      ∃ t m', Star (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
+      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Ends abi rel' ge' rs c →
+      Located ge' rs c → ∃ t m', Star (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
         Located ge' t [] ∧ SameBlock rs t ∧ Q t m') :
     ∃ t m', Run rel ge c rs m t m' ∧ Q t m' := by
   obtain ⟨b, f, pre, fn, bound, code, pc⟩ := loc
@@ -339,7 +351,27 @@ theorem isolate [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation} {ge : G
     rw [code] at bound
     simp only [g, list_length_z, List.length_append] at bound ⊢
     omega
-  obtain ⟨t, m', run, stop, block, q⟩ := thm (moved rel ge ge' same) ge' (fun _ => rfl)
+  have ends : Ends abi (moved rel ge ge' same) ge' rs c := by
+    rintro rfl m t s h
+    have ge_eq : g.fn_code = pre := List.append_nil pre
+    have none : ∀ {ofs i}, rs .PC = .Vptr b ofs → find_instr (POfs.unsigned ofs) g.fn_code ≠ some i := by
+      intro ofs i h' find
+      rw [ge_eq] at gb
+      rw [ge_eq, (Val.Vptr.inj (h'.symm.trans pc)).2, position_unsigned gb, find_instr_end] at find
+      cases find
+    cases h with
+    | exec_step_internal b' _ f' _ _ _ _ _ pc' fn' find' _ =>
+      cases (Val.Vptr.inj (pc'.symm.trans pc)).1
+      cases fn'.symm.trans isolated_find
+      exact none pc' find'
+    | exec_step_builtin b' _ f' _ _ _ _ _ _ _ _ _ _ pc' fn' find' _ _ _ =>
+      cases (Val.Vptr.inj (pc'.symm.trans pc)).1
+      cases fn'.symm.trans isolated_find
+      exact none pc' find'
+    | exec_step_external b' _ _ _ _ _ _ _ _ pc' fn' _ _ _ =>
+      cases (Val.Vptr.inj (pc'.symm.trans pc)).1
+      cases fn'.symm.trans isolated_find
+  obtain ⟨t, m', run, stop, block, q⟩ := thm (moved rel ge ge' same) ge' (fun _ => rfl) ends
     ⟨b, g, pre, isolated_find, gb, rfl, pc⟩
   obtain ⟨b', f', pre', fn', _, code', pc'⟩ := stop
   obtain ⟨ofs, h⟩ := block b ⟨_, pc⟩
@@ -387,8 +419,8 @@ theorem replay [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation} {ge : Ge
     {rs : Regset} {m : Mem} {Q : Regset → Mem → Prop} (p : ∀ i ∈ c, plain i = true)
     (loc : Located ge rs (c ++ k)) (al : Expanded.Aligned (rs .SP))
     (thm : ∀ (rel' : Relocation) (ge' : Genv),
-      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Located ge' rs c →
-      ∃ t m', Star (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
+      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Ends abi rel' ge' rs c →
+      Located ge' rs c → ∃ t m', Star (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
         Located ge' t [] ∧ SameBlock rs t ∧ Q t m') :
     ∃ t m', Star (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m') ∧
       (c ≠ [] → Plus (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m')) ∧

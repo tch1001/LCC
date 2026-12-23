@@ -94,8 +94,8 @@ theorem At.replay [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge :
     (loc : At abi ge tf b rs (c ++ k)) (p : ∀ i ∈ c, plain i = true)
     (al : Expanded.Aligned (rs .SP)) (fl : Flags rs)
     (thm : ∀ (rel' : Relocation) (ge' : Genv),
-      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Located ge' rs c →
-      ∃ t m', Star (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
+      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Ends abi rel' ge' rs c →
+      Located ge' rs c → ∃ t m', Star (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
         Located ge' t [] ∧ SameBlock rs t ∧ Q t m') :
     ∃ t m', Star (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m') ∧
       (c ≠ [] → Plus (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m')) ∧
@@ -109,6 +109,23 @@ theorem At.replay [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge :
   obtain ⟨star, plus, after, sp, block⟩ := run.steps abi p here al
   refine ⟨t, m', star, plus, next t ?_, sp, run.flags p fl, run.bounded p, q⟩
   exact located_after fn (by rw [code, List.append_assoc]) after (block b ⟨_, pc⟩)
+
+/-- The same for executions of at least one step. -/
+theorem At.replay_plus [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : Genv}
+    {tf : Function} {b : Block} {c k : Code} {rs : Regset} {m : Mem} {Q : Regset → Mem → Prop}
+    (loc : At abi ge tf b rs (c ++ k)) (p : ∀ i ∈ c, plain i = true)
+    (al : Expanded.Aligned (rs .SP)) (fl : Flags rs)
+    (thm : ∀ (rel' : Relocation) (ge' : Genv),
+      (∀ id, LCC.Genv.find_symbol ge' id = LCC.Genv.find_symbol ge id) → Located ge' rs c →
+      ∃ t m', Plus (Asm.Step abi rel') ge' (.State rs m) E0 (.State t m') ∧
+        Located ge' t [] ∧ SameBlock rs t ∧ Q t m') :
+    ∃ t m', Plus (Expanded.Step abi rel) ge (.State rs m) E0 (.State t m') ∧
+      At abi ge tf b t k ∧ t .SP = rs .SP ∧ Flags t ∧ Bounded m m' ∧ Q t m' := by
+  obtain ⟨t, m', _, plus, next, sp, fl', less, ne, q⟩ := loc.replay (rel := rel) (m := m)
+    (Q := fun t m' => c ≠ [] ∧ Q t m') p al fl (fun rel' ge' sym ends here => by
+      obtain ⟨t, m', run, h₁, h₂, q⟩ := thm rel' ge' sym here
+      exact ⟨t, m', plus_star _ run, h₁, h₂, ends.nonempty run, q⟩)
+  exact ⟨t, m', plus ne, next, sp, fl', less, q⟩
 
 /-- One step from the first instruction of a source position. -/
 theorem At.step [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : Genv} {tf : Function}

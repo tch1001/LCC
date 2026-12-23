@@ -162,7 +162,7 @@ theorem At.cond [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : G
     obtain ⟨t, m', run, _, next, tsp, fl', _, rfl, kept, val⟩ := loc.replay (rel := rel) (m := m)
       (Q := fun t m' => m' = m ∧ (∀ r, t (preg_of r) = rs (preg_of r)) ∧
         eval_testcond (cond_for_cond c) t = some test) plain al fl (by
-        intro rel' ge' _ here
+        intro rel' ge' _ _ here
         obtain ⟨t, run, done, _, same, kept, val⟩ :=
           (condition_plan rel' ge' m rs tr').steps abi here
         exact ⟨t, m, plus_star _ run, done, same, rfl, kept, val test ev⟩)

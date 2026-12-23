@@ -209,8 +209,11 @@ theorem Stack.bounds (h : Stack syms abi p xp stk N j m tm s q) (al : N % 16 = 0
     have := frame.le_top
     exact ⟨frame.aligned, frame.low, by omega⟩
 
-/-- The stack pointer of the caller, undefined for `main`. -/
-instance undefinedOrigin : Mach.Origin := ⟨.Vundef, trivial⟩
+/-- The stack pointer of the caller, undefined for `main`. Not an instance
+    elsewhere, so that other files keep CompCert's null pointer. -/
+@[reducible] def undefinedOrigin : Mach.Origin := ⟨.Vundef, trivial⟩
+
+attribute [local instance] undefinedOrigin
 
 theorem inject_base {b : Block} {δ : Int} (h : j b = some (stk, δ)) :
     Val.inject j (.Vptr b POfs.zero) (.Vptr stk (POfs.repr δ)) :=
