@@ -15,7 +15,7 @@ import LCC.Lib.Integers
 import LCC.Lib.Floats
 import LCC.Lib.Lattice
 import LCC.Driver.Compopts
-import LCC.Common.Builtins
+import LCC.AArch64.Builtins
 import LCC.Common.Events
 import LCC.Backend.Registers
 import LCC.AArch64.RTL

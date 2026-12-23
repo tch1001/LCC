@@ -10,7 +10,7 @@
 -/
 import LCC.Common.Smallstep
 import LCC.Common.Switch
-import LCC.Common.Builtins
+import LCC.AArch64.Builtins
 import LCC.Common.Linking
 import LCC.Backend.Registers
 import LCC.AArch64.OpCompat

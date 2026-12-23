@@ -31,6 +31,7 @@ IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
 IMPORTS["LCC.X86.Archi"] = "import LCC.AArch64.Archi"
 IMPORTS["LCC.X86.SelectLong"] += "\nimport LCC.AArch64.SplitLong"
 IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.ExternalCalls"
+IMPORTS["LCC.Common.Builtins"] = "import LCC.AArch64.Builtins"
 # Here LTL depends on Linear rather than the reverse, and re-exports the
 # operator and external-call lemmas.
 IMPORTS["LCC.Backend.Linear"] = "import LCC.AArch64.LTL"
@@ -251,7 +252,6 @@ MODULES = {
     },
     "Selection": {
         "edits": [
-            ("import LCC.Common.Builtins\n", "import LCC.AArch64.Builtins\n"),
             ("  | .BI_platform b, _ => SelectOp.platform_builtin b args\n", ""),
             (".BI_standard (.BI_select ty)", ".BI_select ty"),
             (".BI_standard .BI_fabs", ".BI_fabs", 2),
@@ -354,6 +354,19 @@ set_option linter.unusedSimpArgs false
     },
     "Constprop": {},
     "Constpropproof": {},
+    "NeedDomain": {"regexes": SHARED_ARCHI, "prelude": "\n"},
+    "Deadcode": {},
+    "Deadcodeproof": {"regexes": SHARED_ARCHI},
+    "CSEdomain": {"regexes": SHARED_ARCHI, "prelude": "\n"},
+    "CSE": {},
+    "CSEproof": {
+        "edits": [("namespace CSEproof\n", """
+private theorem eval_addressing_Ainstack {F V : Type} (ge : Genv.T F V) (sp : Val) (ofs : Ptrofs) :
+    eval_addressing ge sp (.Ainstack ofs) [] = some (Val.offset_ptr sp ofs) := rfl
+
+namespace CSEproof
+""")],
+    },
     # C. The syntax is shared; the parser and the elaborator produce it.
     "Cop": FRONT | {
         "prelude": """
