@@ -507,9 +507,10 @@ import LCC.Cparser.ElabLoopExec
 import LCC.Cparser.ElabLoopGroups
 import LCC.Driver.Integration.CheckedSource
 import LCC.Driver.Integration.UnitInput
+import LCC.Driver.Integration.SourceInput
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
 import LCC.Cparser.ElabFunComplete
 import LCC.Cparser.ElabFunConservative
-import LCC.Cparser.ElabScalarProof
+import LCC.Cparser.ElabScalarComplete

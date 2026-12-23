@@ -5,6 +5,7 @@
   arities, missing returns and exhaustion give no value on either side.
 -/
 import LCC.Cparser.ElabScalarStmtProof
+import LCC.Cparser.ElabScalarMonotone
 
 namespace LCC.Cparser.ElabProof.Scalars
 
@@ -475,5 +476,15 @@ theorem validate_sound {src p} (ok : validate src p = true) :
     TypedProgram src p ∧ ∀ n, evalProgram n src = CSemantics.Scalars.runProgram n p := by
   have h := validate_typed ok
   exact ⟨h, h.eval_eq⟩
+
+theorem validate_returns_iff {src p v} (ok : validate src p = true) :
+    Returns src v ↔ CSemantics.Scalars.Returns p v :=
+  exists_congr fun n => by rw [(validate_sound ok).2 n]
+
+/-- Two trees of one source text can differ in their locations. If both are
+    checked against one typed program, they have the same observations. -/
+theorem validate_transport {src₁ src₂ p} (a : validate src₁ p = true)
+    (b : validate src₂ p = true) (n : Nat) : evalProgram n src₁ = evalProgram n src₂ :=
+  ((validate_sound a).2 n).trans ((validate_sound b).2 n).symm
 
 end LCC.Cparser.ElabProof.Scalars

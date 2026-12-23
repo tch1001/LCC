@@ -1,4 +1,81 @@
-# Cabs functions and their elaboration
+# Cabs semantics and validation of the elaborator
+
+Two fragments are finished. Each has a semantics on the Cabs tree, a checker for the output of
+the real `Elab`, and proofs that accepted pairs have the same observations. The first section
+below describes the larger one.
+
+| Fragment | Unchanged corpus programs | Typed side |
+| --- | --- | --- |
+| Integer units (`ElabScalar*`) | 01-08, 16, 17, 32, 34 | `CSemantics.Scalars` |
+| Int functions with calls (`ElabFun*`) | 01-05, 07, 08 | `CSemantics.Calls` |
+
+# Integer units
+
+Namespace `LCC.Cparser.ElabProof.Scalars`. Modules `LCC/Cparser/ElabScalar*.lean`.
+
+## Scope
+
+A unit is a list of function definitions and prototypes over all integer types (`_Bool`, `char` to
+`long long`, signed and unsigned). Functions can call each other, also before their definition if a
+prototype is in scope. One definition is `int main(void)`, at any place in the unit.
+
+Expressions: integer and simple character constants with suffixes, variables, all unary and binary
+operators except `&`, `*` and `sizeof`, casts, `&&`, `||`, `?:`, comma, assignments, compound
+assignments, `++` and `--` inside expressions, and calls. Statements: all of C, with declarations of
+integer variables in blocks and `for`, `goto` in every direction, and `switch` with labels at any
+depth. Not covered: globals, storage classes (except `extern` on prototypes, whose definitions the
+typed side then rejects), qualifiers, `void` functions, enums, typedefs, pointers, arrays, structures
+and floating point.
+
+## Semantics (a definition, and proofs about it)
+
+- `ElabScalarTypes`: types of constants and operators, conversions and promotions, written from the
+  standard and not from `Elab`. Operators on values are CompCert's `Cop`.
+- `ElabScalarSemantics`: names and objects are separate. Each declaration in the text of a function
+  has its own object, numbered by its place. A block makes its objects indeterminate at entry and at
+  exit, but a jump to a label of the same block keeps them. `resume` runs a statement from a label
+  inside it. The budget bounds loop tests, jumps and the depth of calls.
+- Order of evaluation: an expression has a value only if no two unsequenced operands conflict
+  (`apart`). The test is on the syntax, so a conflict in an operand that would be skipped also
+  counts. For accepted expressions the order does not matter, which lane c2c proves for `Csem`.
+- `ElabScalarMonotone`: a value stays with a larger budget (`evalProgram_mono`), so
+  `Returns src v := ∃ n, evalProgram n src = some v` gives at most one value (`Returns.unique`).
+- `sourceUnit` also checks rules of C that the evaluator does not need: distinct names and labels,
+  existing goto targets, places of `break`, `continue`, `case`, equal types of repeated declarations.
+  It does not detect two equal `case` constants in one switch. The first one is taken.
+
+## Validation (a checked translation validation, with a proof about the checker)
+
+- `ElabScalarCheck.validate src p` compares the Cabs unit with the typed program of the real `Elab`.
+  All types and conversions are recomputed. Unreferenced prototypes, which `Elab` drops, may be missing.
+- `ElabScalarProof.validate_sound`: if it accepts, then `TypedProgram src p` holds and
+  `evalProgram n src = Scalars.runProgram n p` for every `n`, so undefined behaviour and exhaustion
+  correspond as well. `validate_returns_iff` is the same for `Returns`.
+- `ElabScalarComplete.validate_iff`: acceptance is equivalent to the typing relation.
+
+As for the first fragment, nothing is claimed when `validate` rejects or `Elab` fails.
+
+## Driver side
+
+`LCC/Driver/Integration/SourceLanguage.lean` and `SourceInput.lean`, namespace `LCC.Integration.Source`.
+They are generic in a `Language` (two evaluators and a sound checker), of which `scalars` is an instance.
+`Returns L env name source r` is the meaning of raw source text, computed by `observe` (`observe_iff`,
+`Returns.unique`). `read` checks the canonical tree and the tree of the captured compiler run against the
+same typed program. `Input.typed` and `Input.typed_iff` give the premises of the later stages.
+
+## Tests
+
+- `tests/ElabScalarProof.lean`: the 12 unchanged files and 10 small programs through the real elaborator,
+  with typed's `shape`, agreement at eight budgets, and a relocated copy. All values are those of gcc.
+  13 undefined programs without a value, 16 invalid units, 20 altered programs checked in both
+  directions, 10 changes made in the typed tree.
+- `tests/ElabScalarMonotone.lean`: axiom reports and exact budgets of small programs.
+- `tests/integration/SourceInput.lean`: the 12 files as marked transcripts through `read` with the real
+  compiler front end, six rejections.
+
+Every axiom report shows `propext`, `Classical.choice` and `Quot.sound` only.
+
+# Int functions with calls
 
 Namespace `LCC.Cparser.ElabProof.Functions`. Modules `LCC/Cparser/ElabFun*.lean`.
 Nothing in the round 2 checkers or theorems changes.
