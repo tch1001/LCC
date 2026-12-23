@@ -14,7 +14,7 @@ open Asm AsmexpandProof
 
 def certified (p : Asm.program) (T : List Fn) : Bool :=
   decide (T.map Fn.block).Nodup &&
-    T.all (fun f => f.sound T && decide (f.lines.length < 2^64)) &&
+    T.all (fun f => f.sound T && decide (f.lines.length < 2^64 ∧ f.addr + f.body.length ≤ 2^45)) &&
     T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0)
 
 /-- The certified table of all internal functions. -/
@@ -34,7 +34,8 @@ theorem table_sound {u : Input} {T : List Fn} (h : table u = some T) : Table u T
   next hc =>
   cases h
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at hc
-  exact ⟨T'.property,hc.1.1,fun f hf => Fn.sound_sound (hc.1.2 f hf).1,fun f hf => (hc.1.2 f hf).2,hc.2⟩
+  exact ⟨T'.property.1,T'.property.2,hc.1.1,fun f hf => Fn.sound_sound (hc.1.2 f hf).1,
+    fun f hf => (hc.1.2 f hf).2.1,hc.2,fun f hf => (hc.1.2 f hf).2.2⟩
 
 /-- File contents, all function bodies and all certificates. -/
 theorem check_sound {name p obj exe} (h : check name p obj exe = true) :

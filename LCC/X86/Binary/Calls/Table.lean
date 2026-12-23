@@ -125,7 +125,7 @@ def makeLines (bytes : Bytes) (code : Asm.code) (pcs : List Nat) (facts : List (
     ⟨i,a,pc,emitted bytes pc (pcs.headD bytes.length) i⟩ :: makeLines bytes code pcs facts
   | _, _, _ => []
 
-def describe (u : Input) (id : Ident) : Option {f : Fn // ∃ s fn, Describes u f s fn} :=
+def describe (u : Input) (id : Ident) : Option {f : Fn // f.id = id ∧ ∃ s fn, Describes u f s fn} :=
   match hs : Genv.find_symbol (Genv.globalenv u.program) id with
   | none => none
   | some b =>
@@ -137,21 +137,22 @@ def describe (u : Input) (id : Ident) : Option {f : Fn // ∃ s fn, Describes u 
         let bytes := s.exe.bytes u.exe
         let ls := makeLines bytes fn.fn_code pcs (infer fn.fn_code)
         if h : fn.fn_code = ls.map Line.instr ∧ ls.map Line.pc = pcs then
-          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code,ls⟩,s,fn,
+          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code,ls⟩,rfl,s,fn,
             hs,hf,h.1,hl,rfl,rfl,by rw [h.2]; exact hp⟩
         else none
     | _, _ => none
 
 /-- All internal functions, including unused ones. -/
-def tabulate (u : Input) : List Ident → Option {T : List Fn // ∀ f ∈ T, ∃ s fn, Describes u f s fn}
-  | [] => some ⟨[],by simp⟩
+def tabulate (u : Input) : (ids : List Ident) →
+    Option {T : List Fn // T.map Fn.id = ids ∧ ∀ f ∈ T, ∃ s fn, Describes u f s fn}
+  | [] => some ⟨[],rfl,by simp⟩
   | id :: ids =>
     match describe u id, tabulate u ids with
-    | some f, some T => some ⟨f.val :: T.val, by
+    | some f, some T => some ⟨f.val :: T.val, by rw [List.map_cons, f.property.1, T.property.1], by
         intro g hg
         rcases List.mem_cons.mp hg with rfl | hg
-        · exact f.property
-        · exact T.property g hg⟩
+        · exact f.property.2
+        · exact T.property.2 g hg⟩
     | _, _ => none
 
 end LCC.Binary.Calls

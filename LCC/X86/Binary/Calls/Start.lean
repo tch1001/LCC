@@ -26,11 +26,14 @@ structure Caller (u : Input) (bias depth : Nat) (s : State) : Prop where
 
 /-- A table with a certificate for each internal function of a program. -/
 structure Table (u : Input) (T : List Fn) : Prop where
+  complete : T.map Fn.id = definedIds u.program
   described : ∀ f ∈ T, ∃ s fn, Describes u f s fn
   distinct : (T.map Fn.block).Nodup
   sound : ∀ f ∈ T, f.Sound T
   lengths : ∀ f ∈ T, f.lines.length < 2^64
   main : ∃ f ∈ T, f.id = u.program.prog_main ∧ f.args = 0
+  /-- Link-time code addresses leave room for a stack above them. -/
+  bounded : ∀ f ∈ T, f.addr + f.body.length ≤ 2^45
 
 /-- The interpretation of Asm memory for one caller. -/
 def world (b : LCC.Block) (top depth : Nat) : World := ⟨fun _ => none,fun _ _ => none,b,top,depth⟩
