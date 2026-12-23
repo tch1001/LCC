@@ -480,6 +480,12 @@ import LCC.Cfrontend.C2CCallAction
 import LCC.Cfrontend.C2CCallStmt
 import LCC.Cfrontend.C2CCallSwitch
 import LCC.Cfrontend.C2CCallLoop
+import LCC.Cfrontend.C2CCallFrame
+import LCC.Cfrontend.C2CCallCheck
+import LCC.Cfrontend.C2CCallFunction
+import LCC.Cfrontend.C2CCallRun
+import LCC.Cfrontend.C2CCallUnit
+import LCC.Cfrontend.C2CCallProgram
 import LCC.Driver.Integration.Interpret
 import LCC.ARM.PrintAsmProof
 import LCC.ARM.LinearBackend
