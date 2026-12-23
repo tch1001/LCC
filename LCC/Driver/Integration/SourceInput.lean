@@ -13,12 +13,14 @@ namespace LCC.Integration.Source
 
 open Cparser
 
-def shared (L : Language) (ast : List definition) (c : Capture) : Bool :=
+variable {α : Type}
+
+def shared (L : Language α) (ast : List definition) (c : Capture) : Bool :=
   L.validate ast c.typed && L.validate c.parsed c.typed
 
 /-- Later stages add their own checks on the captured trees. -/
-def read (L : Language) (opts : Pipeline.Options) (fuel : Nat) (env : Preprocess.Env)
-    (name source candidate : String) : Option (Capture × Int32) := do
+def read (L : Language α) (opts : Pipeline.Options) (fuel : Nat) (env : Preprocess.Env)
+    (name source candidate : String) : Option (Capture × α) := do
   let text ← Preprocess.validate env source candidate
   let ast ← (Parse.parse_string name text).toOption
   let c ← capture opts name candidate
@@ -27,8 +29,8 @@ def read (L : Language) (opts : Pipeline.Options) (fuel : Nat) (env : Preprocess
     return (c, r)
   else none
 
-structure Input (L : Language) (opts : Pipeline.Options) (fuel : Nat) (env : Preprocess.Env)
-    (name source candidate : String) (c : Capture) (r : Int32) : Prop where
+structure Input (L : Language α) (opts : Pipeline.Options) (fuel : Nat) (env : Preprocess.Env)
+    (name source candidate : String) (c : Capture) (r : α) : Prop where
   canonical : ∃ text ast, Preprocess.Validated env source candidate text ∧
     Parse.parse_preprocessed_text name text = .ok ast ∧
     shared L ast c ∧ L.eval fuel ast = some r
@@ -36,8 +38,8 @@ structure Input (L : Language) (opts : Pipeline.Options) (fuel : Nat) (env : Pre
   execution : Execution opts name candidate c
   main : opts.flags.main_function_name = "main"
 
-variable {L : Language} {opts : Pipeline.Options} {fuel : Nat} {env : Preprocess.Env}
-  {name source candidate : String} {c : Capture} {r : Int32}
+variable {L : Language α} {opts : Pipeline.Options} {fuel : Nat} {env : Preprocess.Env}
+  {name source candidate : String} {c : Capture} {r : α}
 
 theorem read_sound (h : read L opts fuel env name source candidate = some (c, r)) :
     Input L opts fuel env name source candidate c r := by
@@ -71,7 +73,7 @@ theorem Input.typed (i : Input L opts fuel env name source candidate c r) :
   exact (L.sound ok.1 fuel).symm.trans observed
 
 /-- The typed program has no other value, at any budget. -/
-theorem Input.typed_iff (i : Input L opts fuel env name source candidate c r) (v : Int32) :
+theorem Input.typed_iff (i : Input L opts fuel env name source candidate c r) (v : α) :
     (∃ n, L.run n c.typed = some v) ↔ Returns L env name source v := by
   obtain ⟨text, ast, hp, ha, ok, _⟩ := i.canonical
   simp only [shared, Bool.and_eq_true] at ok
@@ -95,7 +97,7 @@ theorem Input.parsed (i : Input L opts fuel env name source candidate c r) :
 
 /-- The transcript, the options and the budget do not affect the result. -/
 theorem read_unique {opts' : Pipeline.Options} {fuel' : Nat} {candidate' : String}
-    {c' : Capture} {r' : Int32}
+    {c' : Capture} {r' : α}
     (h : read L opts fuel env name source candidate = some (c, r))
     (h' : read L opts' fuel' env name source candidate' = some (c', r')) : r = r' :=
   (read_sound h).sourceReturn.unique (read_sound h').sourceReturn

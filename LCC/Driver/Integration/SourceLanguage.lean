@@ -11,12 +11,14 @@ namespace LCC.Integration.Source
 open Cparser
 
 /-- The semantics of Cabs trees and of typed trees in one fragment, with a
-    checker for pairs of them. A budget bounds loops and calls. -/
-structure Language where
-  eval : Nat → List definition → Option Int32
+    checker for pairs of them. A budget bounds loops and calls. The result
+    of a unit is its exit value or, where functions of other units make
+    events, the exit value with these events. -/
+structure Language (α : Type := Int32) where
+  eval : Nat → List definition → Option α
   mono : ∀ {n m src v}, eval n src = some v → n ≤ m → eval m src = some v
   validate : List definition → C.program → Bool
-  run : Nat → C.program → Option Int32
+  run : Nat → C.program → Option α
   sound : ∀ {src p}, validate src p = true → ∀ n, eval n src = run n p
 
 /-- All integer types, side effects in expressions, goto and switch. -/
@@ -27,15 +29,17 @@ def scalars : Language where
   run := CSemantics.Scalars.runProgram
   sound ok := (ElabProof.Scalars.validate_sound ok).2
 
-/-- The text is a unit that terminates with this exit value. -/
-def Returns (L : Language) (env : Preprocess.Env) (name source : String) (r : Int32) : Prop :=
+variable {α : Type}
+
+/-- The text is a unit that terminates with this result. -/
+def Returns (L : Language α) (env : Preprocess.Env) (name source : String) (r : α) : Prop :=
   ∃ text tokens ast n,
     Preprocess.Translates env source text ∧
     Parse.tokens_stream name text = .ok tokens ∧ Parse.Accepts tokens ast ∧
     L.eval n ast = some r
 
-variable {L : Language} {env : Preprocess.Env} {name source text : String}
-  {a b : Int32} {ast : List definition} {n : Nat}
+variable {L : Language α} {env : Preprocess.Env} {name source text : String}
+  {a b : α} {ast : List definition} {n : Nat}
 
 theorem Returns.of_parse (hp : Preprocess.Translates env source text)
     (ha : Parse.parse_string name text = .ok ast) (he : L.eval n ast = some a) :
@@ -71,8 +75,8 @@ theorem Returns.unique (ha : Returns L env name source a) (hb : Returns L env na
   cases Except.ok.inj (pa.symm.trans pb)
   exact L.unique ea eb
 
-def observe (L : Language) (env : Preprocess.Env) (name source : String) (n : Nat) :
-    Option Int32 := do
+def observe (L : Language α) (env : Preprocess.Env) (name source : String) (n : Nat) :
+    Option α := do
   let txt ← Preprocess.run env source
   let p ← (Parse.parse_string name txt).toOption
   L.eval n p
