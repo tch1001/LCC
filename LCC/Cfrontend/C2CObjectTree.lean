@@ -20,6 +20,7 @@ structure Scope where
   names : Names
   name : C.ident → Ctypes.type → Option Ident
   literal : C.constant → Option Ident
+  label : String → Option Ident
 
 /-- The converter distinguishes places from values. -/
 inductive Side where
@@ -105,6 +106,53 @@ def tr (K : Scope) : C.exp → Option Side
 def trArgs (K : Scope) : List C.exp → Option exprlist
   | [] => some .Enil
   | a :: as => do return .Econs (← tr K a).value (← trArgs K as)
+end
+
+/-! ## Statements -/
+
+/-- A clause of a for loop. -/
+def trClause (K : Scope) : C.stmt → Option statement
+  | .mk .Sskip _ => some .Sskip
+  | .mk (.Sdo e) _ => do return .Sdo (← tr K e).value
+  | _ => none
+
+/-- The selector of a switch has 64 bits. -/
+def wideType (t : Ctypes.type) : Bool := classify_switch t == .switch_case_l
+
+/-- The labels of the arms of a switch. -/
+def armKey (wide : Bool) : C.slabel → Option (Option Int)
+  | .Slabel _ => none
+  | l => some (caseKey wide l)
+
+mutual
+/-- The conversion of a statement without blocks, in which the body of a
+    switch is a list of arms. -/
+def trS (K : Scope) : C.stmt → Option statement
+  | .mk .Sskip _ => some .Sskip
+  | .mk (.Sdo e) _ => do return .Sdo (← tr K e).value
+  | .mk (.Sseq a b) _ => do return .Ssequence (← trS K a) (← trS K b)
+  | .mk (.Sif e a b) _ => do return .Sifthenelse (← tr K e).value (← trS K a) (← trS K b)
+  | .mk (.Swhile e b) _ => do return .Swhile (← tr K e).value (← trS K b)
+  | .mk (.Sdowhile b e) _ => do return .Sdowhile (← tr K e).value (← trS K b)
+  | .mk (.Sfor i e j b) _ => do
+      return .Sfor (← trClause K i) (← tr K e).value (← trClause K j) (← trS K b)
+  | .mk .Sbreak _ => some .Sbreak
+  | .mk .Scontinue _ => some .Scontinue
+  | .mk (.Sswitch e b) _ => do
+      let x ← tr K e
+      return .Sswitch x.value (← trC K (wideType (typeof x.value)) b)
+  | .mk (.Slabeled (.Slabel l) s) _ => do return .Slabel (← K.label l) (← trS K s)
+  | .mk (.Sgoto l) _ => do return .Sgoto (← K.label l)
+  | .mk (.Sreturn none) _ => some (.Sreturn none)
+  | .mk (.Sreturn (some e)) _ => do return .Sreturn (some (← tr K e).value)
+  | _ => none
+
+def trC (K : Scope) (wide : Bool) : C.stmt → Option labeled_statements
+  | .mk .Sskip _ => some .LSnil
+  | .mk (.Slabeled l s) _ => do return .LScons (← armKey wide l) (← trS K s) .LSnil
+  | .mk (.Sseq (.mk (.Slabeled l s) _) rest) _ => do
+      return .LScons (← armKey wide l) (← trS K s) (← trC K wide rest)
+  | _ => none
 end
 
 variable {K : Scope}
