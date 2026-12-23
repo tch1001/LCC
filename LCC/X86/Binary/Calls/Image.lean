@@ -66,6 +66,7 @@ def tag (b : ByteArray) (t : Nat) : Option Nat :=
 
 structure Relocation where
   kind : Nat
+  symbol : Nat
   addr : Nat
   addend : Nat
   deriving DecidableEq, Repr
@@ -73,7 +74,7 @@ structure Relocation where
 /-- The table with this address and this size in bytes. -/
 def relocationsAt (b : ByteArray) : Option Nat → Option Nat → List Relocation
   | some a, some n => (List.range (n/24)).map fun i =>
-      ⟨loadedWord b (a + 24*i + 8) % 2^32,loadedWord b (a + 24*i),loadedWord b (a + 24*i + 16)⟩
+      ⟨loadedWord b (a + 24*i + 8) % 2^32,loadedWord b (a + 24*i + 8) / 2^32,loadedWord b (a + 24*i),loadedWord b (a + 24*i + 16)⟩
   | _, _ => []
 
 /-- DT_RELA and DT_JMPREL. -/
@@ -99,7 +100,7 @@ def Loadable (b : ByteArray) : Prop :=
     g.off % 4096 = g.addr % 4096) ∧
   (segments b).Pairwise fun g h => Separate g.addr g.size h.addr h.size) ∧
   (tag b 17 = none ∧ tag b 36 = none ∧ (∀ n ∈ tag b 9, n = 24) ∧ ∀ n ∈ tag b 20, n = 7) ∧
-  (∀ r ∈ relocations b, r.kind ∈ [1,6,7,8,37]) ∧
+  (∀ r ∈ relocations b, r.kind ∈ [1,6,7,8,37] ∧ (r.kind = 8 → r.symbol = 0)) ∧
   (relocations b).Pairwise fun r s => Separate r.addr 8 s.addr 8
 
 instance (b : ByteArray) : Decidable (Loadable b) := by unfold Loadable; infer_instance
@@ -111,7 +112,7 @@ def agrees (rs : List Relocation) : Nat → List Piece → Bytes → Bool
   | a, .byte x :: ps, y :: ys => decide (x = y) && (rs.find? (Relocation.covers a)).isNone && agrees rs (a+1) ps ys
   | _, .byte _ :: _, [] => false
   | a, .word t :: ps, ys => decide (8 ≤ ys.length) &&
-      ((List.range 8).all fun i => decide (rs.find? (Relocation.covers (a+i)) = some ⟨8,a,t⟩)) &&
+      ((List.range 8).all fun i => decide (rs.find? (Relocation.covers (a+i)) = some ⟨8,0,a,t⟩)) &&
       agrees rs (a+8) ps (ys.drop 8)
 
 @[simp] theorem relocated_length (rs bias a xs) : (relocated rs bias a xs).length = xs.length := by
