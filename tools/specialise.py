@@ -32,6 +32,9 @@ COMMAND = re.compile(
     r"variable |universe |omit |include |set_option |attribute |mutual|#|--|/-)")
 
 
+TEST = re.compile(r"^(?:#guard|#eval|example)\b", re.M)
+
+
 def items(text):
     """Split a file into its top-level commands, each with the docstring,
     attributes and `omit ... in` lines in front of it."""
@@ -77,10 +80,12 @@ def replace(text, old, new, count, where):
 def specialise(target, name):
     spec = target.MODULES[name]
     source = spec.get("source", f"{spec.get('dir', 'LCC/Backend')}/{name}.lean")
-    text = (ROOT / source).read_text()
+    text = (ROOT / source).read_text().rstrip() + "\n"
     if "namespace" in spec:
         old = spec["namespace"]
-        inner = old.split(".")[-1]
+        inner = spec.get("as", old.split(".")[-1])
+        if f"\nend {old}\n" not in text:  # a namespace open to the end of the file
+            text += f"\nend {old}\n"
         text = replace(text, f"\nnamespace {old}\n", f"\nnamespace LCC\nnamespace {inner}\n", 1, source)
         text = replace(text, f"\nend {old}\n", f"\nend {inner}\nend LCC\n", 1, source)
     if "keep" in spec:
@@ -121,6 +126,8 @@ def specialise(target, name):
         if proofs:
             raise Failure(f"{source}: no theorem {sorted(proofs)}")
         text = "".join(parts)
+    if spec.get("untested"):
+        text = "".join(item for item in items(text) if not TEST.search(item))
     shared = spec.get("share", ())
     drop = set(spec.get("drop", ())) | set(shared)
     if drop:
@@ -172,6 +179,7 @@ def main():
     status = 0
     for name in args.modules or target.MODULES:
         out = ROOT / "LCC" / target.NAME / f"{name}.lean"
+        out.parent.mkdir(exist_ok=True)
         try:
             text = specialise(target, name)
         except Failure as e:

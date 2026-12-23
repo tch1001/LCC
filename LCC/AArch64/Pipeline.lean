@@ -3,13 +3,13 @@
    Counterpart of LCC/Driver/Pipeline.lean for one unit without -g. -/
 import LCC.AArch64.Compiler
 import LCC.AArch64.ExpandedBackend
+import LCC.AArch64.FrontendHook
 import LCC.AArch64.Inliningaux
 import LCC.AArch64.Linearizeaux
 import LCC.AArch64.PrintAsm
 import LCC.AArch64.RTLgenaux
 import LCC.AArch64.Regalloc
 import LCC.AArch64.Selectionaux
-import LCC.Driver.FrontendHook
 
 namespace LCC.AArch64.Pipeline
 
@@ -30,10 +30,13 @@ def message (atoms : Atoms.Table) (m : Errmsg) : String :=
     | .MSG s => s
     | .CTX p | .POS p => Atoms.extern_atom atoms p)
 
+/-- The C front end with the type sizes, the signedness of char and the
+    builtins of the ABI. It is not verified. -/
 def parse (o : Options) (name text : String) : Except String Source :=
-  match Driver.FrontendHook.run { flags := o.flags } name text with
+  letI : ABI := ⟨o.abi⟩
+  match FrontendHook.run { flags := o.flags } name text with
   | .ok (t, _) => .ok ⟨t.csyntax, t.c2cState.atoms, t.c2cState.decl_atom⟩
-  | r@(.error _) => .error ("\n".intercalate (Driver.FrontendHook.diagnosticLines r))
+  | r@(.error _) => .error ("\n".intercalate (FrontendHook.diagnosticLines r))
 
 /-- `Asmgen.symbol_is_aligned` and `symbol_is_relocatable` as extracted. -/
 def symbols (o : Options) (s : Source) : Asmgen.Symbols where

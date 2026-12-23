@@ -57,6 +57,31 @@ SHARED_ARCHI = [(r"(?<![\w.])Archi\.", "LCC.Archi.")]
 FRONT = {"dir": "LCC/Cfrontend", "prelude": "\n", "regexes": SHARED_ARCHI}
 
 
+# The unverified front end from preprocessed text to CompCert C. The copies
+# read the machine description and the builtins of the target; both depend on
+# the ABI. Tests and lemmas about the x86-64 configuration are left out.
+CPARSER = """Cutil Ceval Checks Cleanup Cprint Elab ExtendedAsm PackedStructs Parse Rename
+    StructPassing SwitchNorm Transform Unblock""".split()
+IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in CPARSER}
+IMPORTS["LCC.Cparser.Machine"] = "import LCC.AArch64.Cparser.Machine"
+IMPORTS["LCC.X86.Machregsaux"] = "import LCC.AArch64.Cparser.Machine"
+IMPORTS["LCC.Cfrontend.C2C"] = "import LCC.AArch64.C2C"
+IMPORTS["LCC.Cfrontend.CPragmas"] = "import LCC.AArch64.CPragmas"
+IMPORTS["LCC.Backend.AisAnnot"] = "import LCC.AArch64.AisAnnot"
+IMPORTS["LCC.Debug.DebugInformation"] = "import LCC.AArch64.DebugInformation"
+
+
+def cparser(name, source=None, **more):
+    copied = f"Cparser\\.(?:{'|'.join(CPARSER)})\\b|(?:Cfrontend\\.C2C|Cfrontend\\.CPragmas|Debug\\.DebugInformation)\\b"
+    # Several names in a line are replaced one at a time.
+    qualified = [(rf"(?m)^(?!import)(.*)(?<!AArch64\.)\bLCC\.({copied})", r"\1LCC.AArch64.\2")] * 4
+    return {"source": source or f"LCC/Cparser/{name}.lean", "untested": True,
+            "regexes": [*qualified, (r"(?<![\w.])Machine\.config\b", "AArch64.Cparser.Machine.config"),
+                        (r"(?m)^open LCC\.Cparser$", "open LCC.Cparser LCC.AArch64.Cparser"),
+                        (r"LCC\.Machregsaux\.", "AArch64.Machregsaux.")],
+            **more}
+
+
 def float_operations(args, count):
     """Edits that select the target's NaN results in the operations of Cop.v."""
     return [(f"({source}.{op} {args})", f"({new}.{op} {args})", count)
@@ -411,4 +436,40 @@ def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
                   ("Val.addf, Val.subf,", "FP64.lift, FP32.lift,"),
                   ("Val.mulf, Val.divf, Val.addfs, Val.subfs, Val.mulfs, Val.divfs,", "")],
     },
-}
+    "AisAnnot": cparser("AisAnnot", "LCC/Backend/AisAnnot.lean"),
+    "DebugInformation": cparser("DebugInformation", "LCC/Debug/DebugInformation.lean",
+                                edits=[("open Cparser\nopen Cparser.Cutil\nopen DebugTypes\n",
+                                        "open LCC.Cparser LCC.AArch64.Cparser\nopen LCC.AArch64.Cparser.Cutil\n"
+                                        "open LCC.Debug LCC.Debug.DebugTypes\n")]),
+    # The builtins of the target are in Cparser/Machine.lean.
+    "CPragmas": cparser("CPragmas", "LCC/Cfrontend/CPragmas.lean",
+                        **{"namespace": "LCC.Cfrontend.CPragmas", "as": "Cfrontend.CPragmas"}),
+    "C2C": cparser("C2C", "LCC/Cfrontend/C2C.lean", drop=["pragmaScopeCheck"],
+                   cut=[("/-! ## Processor-dependent builtins (`x86/CBuiltins.ml`) -/\n",
+                         "/-! ## The builtin environment -/")],
+                   edits=[("open LCC.Debug\n", "open LCC.Debug LCC.AArch64.Debug\n"),
+                          ('Configuration.system != "macos" && Configuration.system != "cygwin"',
+                           "abi.kind == .AAPCS64")]),
+    "FrontendHook": cparser("FrontendHook", "LCC/Driver/FrontendHook.lean",
+                            namespace="LCC.Driver.FrontendHook"),
+} | {f"Cparser/{m}": cparser(m, **{"namespace": f"LCC.Cparser.{m}", "as": f"Cparser.{m}"})
+     for m in CPARSER}
+# In the source the names of Cabs.lean take precedence over those of C.lean,
+# because they are in the enclosing namespace.
+MODULES["Cparser/Parse"]["prelude"] = PRELUDE + """
+namespace Cparser
+export LCC.Cparser (loc)
+end Cparser
+"""
+MODULES["Cparser/Elab"]["prelude"] = PRELUDE + """
+namespace Cparser
+export LCC.Cparser (string char_code loc floatInfo encoding structOrUnion typeSpecifier storage
+  cvspec funspec spec_elem decl_type parameter field_group name init_name binary_operator
+  unary_operator expression constant init_expression initwhat attribute' gcc_attribute
+  gcc_attribute_word init_name_group name_group type_name generic_assoc asm_operand asm_flag
+  definition statement for_clause isStatic isExtern isInline isTypedef get_definitionloc
+  get_statementloc string_of_loc format_loc)
+end Cparser
+"""
+MODULES["Cparser/ExtendedAsm"]["edits"] = [("x86_hooks", "aarch64_hooks", None),
+                                           ('s!"0({argument})"', 's!"[{argument}]"')]

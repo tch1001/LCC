@@ -66,6 +66,9 @@ structure Machine where
   kind : Archi.AbiKind
   genv : Genv
   rel : Relocation
+  /-- The devices behind volatile variables. In CompCert's memory these
+      variables cannot be accessed: each access is an event. -/
+  devices : IO.Ref Mem
 
 inductive Outcome where
   | exit (status : UInt32)
@@ -80,16 +83,19 @@ def writeBytes (s : String) : IO Unit := do
 def float1 (f : _root_.Float → _root_.Float) (v : LCC.Float) : Val :=
   .Vfloat (LCC.Float.of_bits (I64.repr (f (.ofBits (.ofNat (LCC.Float.to_bits v).toNat))).toBits.toNat))
 
+/-- The memory that an access marked as volatile goes to. -/
+def accessed (vm : Machine) (a : Val) (m : Mem) : IO Mem :=
+  match a with
+  | .Vptr b _ => if LCC.Genv.block_is_volatile vm.genv b then vm.devices.get else return m
+  | _ => return m
+
 /-- The external functions with a meaning of their own, and the bit builtins,
-    which CompCert defines by their expansion. A volatile access goes to the
-    memory, which is one of the behaviors that the semantics allows. -/
+    which CompCert defines by their expansion. -/
 def known (ef : ExternalFunction) (args : Args) (m : Mem) : Option (Val × Mem) :=
   let world : World := ⟨fun _ _ _ => none, fun _ _ _ _ => none, fun _ _ _ _ _ => none, []⟩
   let value : Option (World × Trace × Val × Mem) → Option (Val × Mem) :=
     Option.map fun (_, _, v, m) => (v, m)
   match ef, args with
-  | .EF_vload chunk, [a] => (Mem.loadv chunk m a).map (·, m)
-  | .EF_vstore chunk, [a, v] => (Mem.storev chunk m a v).map (.Vundef, ·)
   | .EF_malloc, _ => value (Cexec.do_ef_malloc world args m)
   | .EF_free, _ => value (Cexec.do_ef_free world args m)
   | .EF_memcpy size al, _ => value (Cexec.do_ef_memcpy size al world args m)
@@ -241,6 +247,17 @@ partial def call (vm : Machine) (ef : ExternalFunction) (args : Args) (rs : Regs
     IO (Except Outcome (Val × Mem)) := do
   if let some r := known ef args m then return .ok r
   match ef, args with
+  | .EF_vload chunk, [a] =>
+    let some v := Mem.loadv chunk (← accessed vm a m) a | return .error (.stuck "volatile load")
+    return .ok (v, m)
+  | .EF_vstore chunk, [.Vptr b ofs, v] =>
+    let a := Val.Vptr b ofs
+    let some m' := Mem.storev chunk (← accessed vm a m) a v
+      | return .error (.stuck "volatile store")
+    if LCC.Genv.block_is_volatile vm.genv b then
+      vm.devices.set m'
+      return .ok (.Vundef, m)
+    else return .ok (.Vundef, m')
   | .EF_external "printf" _, [.Vptr b ofs] =>
     let some text := do format rs m (.start vm.kind) [] (← readString m b ofs).toList
       | return .error (.stuck "printf")
@@ -315,7 +332,11 @@ end
 
 def execute (kind : Archi.AbiKind) (p : Asm.Program) : IO Outcome := do
   let rel := Relocation.ofLow fun _ _ ofs => I64.zero_ext 12 ofs
-  let vm : Machine := ⟨kind, LCC.Genv.globalenv p, rel⟩
+  let plain : Asm.Program := { p with prog_defs := p.prog_defs.map fun
+    | (id, .Gvar v) => (id, .Gvar { v with gvar_volatile := false, gvar_readonly := false })
+    | d => d }
+  let some devices := LCC.Genv.init_mem plain | return .stuck "initial memory"
+  let vm : Machine := ⟨kind, LCC.Genv.globalenv p, rel, ← IO.mkRef devices⟩
   let some s := Asm.start p | return .stuck "initial memory"
   match ← loop vm 0 s with
   | .error e => return e
