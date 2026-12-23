@@ -26,3 +26,18 @@ These are tests and prove nothing about other programs.
 
 Next: monotonicity, determinism, adequacy, agreement with ScopedLoops on
 units with a single main, then the transformation driver.
+
+## 2026-12-24 · Stability, adequacy and agreement with the loop semantics
+
+* `CallFuel`: `run_mono`, `call_mono` and `runProgram_mono` (budget and
+  call function may grow), `call_unique`, `Returns.unique`, `returns_iff`.
+* `CallAdequacy`: `evaluates_iff`, `executes_iff`, `invokes_iff` and
+  `derives_iff` identify finite derivations with success at some budget,
+  and derivations are single-valued. No premises about the program.
+* `CallConservative`: `runProgram_scoped` proves
+  `Calls.runProgram n p = ScopedLoops.runProgram n p` at every budget,
+  failures included, if the unique main passes the grammar with no
+  function in scope. `run_pure` is the same fact for one statement.
+
+These are semantic proofs. `tests/CallAdequacy.lean` prints 12 axiom
+reports with at most propext, Classical.choice and Quot.sound.

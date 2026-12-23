@@ -347,6 +347,9 @@ import LCC.Cparser.LoopScopeProof
 import LCC.Cparser.LoopStageProof
 import LCC.Cparser.CallSemantics
 import LCC.Cparser.CallBigstep
+import LCC.Cparser.CallFuel
+import LCC.Cparser.CallAdequacy
+import LCC.Cparser.CallConservative
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
