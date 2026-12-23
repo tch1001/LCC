@@ -145,75 +145,18 @@ theorem Linked.inhabited {p T V} (h : Linked p T V) {bias depth sp ra : Nat}
   exact ⟨callerState (pieces T V) f.addr bias sp ra s,h.caller hf hid low room high,rfl,
     fun r hr => if_neg hr,callerState_rsp,callerState_return (by omega) hra⟩
 
-/-! ## Files -/
-
-theorem loaded_of {exe : ByteArray} {l : Symbol} {bias : Nat} {m : Machine.Mem}
-    (h : Machine.Holds m (bias + l.addr) (l.bytes exe)) : Machine.Loaded exe l bias m := by
-  intro i hi
-  have hget := fetch_get (m := m) (p := bias + l.addr) (n := (l.bytes exe).length) (k := i)
-    (by rw [Symbol.bytes, slice_length]; exact hi)
-  unfold Machine.Holds at h
-  rw [h, Symbol.bytes, slice, List.getElem?_map, List.getElem?_range hi] at hget
-  exact (Option.some.inj hget).symm
-
-theorem Table.caller {u T V} (h : Table u T V) {bias depth s} (entry : Entry u.program T V bias depth s) :
-    Caller u bias depth s := by
-  have code : ∀ id l, Located u id l → ∃ f ∈ T, f.id = id ∧ f.addr = l.exe.addr ∧ f.body = l.exe.bytes u.exe := by
-    intro id l hl
-    have hm : id ∈ T.map Fn.id := by rw [h.complete]; exact hl.1
-    obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hm
-    obtain ⟨l',fn,d⟩ := h.described f hf
-    obtain rfl := d.located.unique hl
-    exact ⟨f,hf,rfl,d.addr,d.bytes⟩
-  have data : ∀ id l, DataAt u id l → ∃ v ∈ V, v.addr = l.exe.addr ∧ v.bytes = l.exe.bytes u.exe := by
-    intro id l hl
-    have hm : id ∈ V.map Var.id := by rw [h.whole]; exact hl.1
-    obtain ⟨v,hv,rfl⟩ := List.mem_map.mp hm
-    obtain ⟨l',d⟩ := h.named v hv
-    obtain rfl := d.located.unique hl
-    exact ⟨v,hv,d.addr,d.bytes⟩
-  constructor
-  · intro l hl
-    obtain ⟨f,hf,hid,ha,_⟩ := code _ l hl
-    rw [entry.rip f hf hid, ha]
-  · intro id l hl
-    obtain ⟨f,hf,_,ha,hb⟩ := code id l hl
-    have := entry.code f hf
-    rw [ha, hb] at this
-    exact loaded_of this
-  · intro id l hl
-    obtain ⟨f,hf,_,ha,hb⟩ := code id l hl
-    have := entry.range f hf
-    rwa [ha, hb, Symbol.bytes, slice_length] at this
-  · intro id l hl
-    obtain ⟨v,hv,ha,hb⟩ := data id l hl
-    have := entry.data v hv
-    rw [ha, hb] at this
-    exact loaded_of this
-  · intro id l hl
-    obtain ⟨v,hv,ha,hb⟩ := data id l hl
-    have := entry.extent v hv
-    rwa [ha, hb, Symbol.bytes, slice_length] at this
-  · exact entry.room
-  · exact entry.high
-  · intro id l hl
-    obtain ⟨f,hf,_,ha,hb⟩ := code id l hl
-    have := entry.apart f hf
-    rwa [ha, hb, Symbol.bytes, slice_length] at this
-  · intro id l hl
-    obtain ⟨v,hv,ha,hb⟩ := data id l hl
-    have := entry.clear v hv
-    rwa [ha, hb, Symbol.bytes, slice_length] at this
-
 /-- Acceptance alone supplies a caller for every return address, any
     remaining registers, flags and memory, and any stack depth. -/
+theorem Parts.Lists.inhabited {L : Parts} {p T V} (hL : L.Lists p T V) (h : Linked p T V)
+    {bias depth sp ra : Nat} (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64)
+    (hra : ra < 2^64) (s : State) : ∃ s', Caller L bias depth s' ∧ Framed sp ra s s' := by
+  obtain ⟨s',he,hf⟩ := h.inhabited low room high hra s
+  exact ⟨s',hL.caller.mpr he,hf⟩
+
 theorem check_inhabited {name p obj exe} (hc : check name p obj exe = true) {bias depth sp ra : Nat}
     (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : State) :
-    ∃ s', Caller ⟨name,p,obj,exe⟩ bias depth s' ∧ s'.flags = s.flags ∧
-      (∀ r, r ≠ rsp → s'.regs r = s.regs r) ∧ s'.regs rsp = BitVec.ofNat 64 sp ∧
-      BitVec.ofNat 64 (read s'.mem (s'.regs rsp).toNat 8) = BitVec.ofNat 64 ra := by
+    ∃ s', Caller (Input.parts ⟨name,p,obj,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
   obtain ⟨_,T,V,_,h⟩ := check_sound hc
-  obtain ⟨s',he,hf⟩ := h.toLinked.inhabited low room high hra s
-  exact ⟨s',h.caller he,hf.flags,hf.regs,hf.sp,hf.ret⟩
+  exact h.lists.inhabited h.toLinked low room high hra s
 
 end LCC.Binary.Calls

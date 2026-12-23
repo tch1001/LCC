@@ -491,4 +491,4 @@ import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
 import LCC.X86.Binary.Calls.Visit
-import LCC.X86.Binary.Calls.Witness
+import LCC.X86.Binary.Calls.Image

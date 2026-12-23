@@ -1,8 +1,10 @@
 /- Differential check of linked programs with calls. Native exit status is
-   read after the machine run and never used as an input to it. -/
+   read after the machine run and never used as an input to it. A program
+   is checked as a pair of object and image, and again as an image alone.
+   Local or zero-initialized variables are supported by the latter only. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
-import LCC.X86.Binary.Calls.Witness
+import LCC.X86.Binary.Calls.Image
 
 open LCC LCC.Binary LCC.Binary.Calls
 
@@ -87,62 +89,117 @@ private def changed (b : ByteArray) (i : Nat) (bit : UInt8) : ByteArray := b.set
 private def damaged (T : List Fn) (id : Ident) (i : Nat) (bit : Nat) : List Fn :=
   T.map fun f => if f.id = id then { f with body := f.body.set i (f.body[i]! ^^^ bit) } else f
 
-private def checkPair (source preprocessed object image status : String) : IO Unit := do
+/-- The execution of the expanded Asm, for comparison. -/
+private structure Expected where
+  p : Asm.program
+  last : LCC.Mem
+  states : Array Asm.State
+  result : LCC.Int32
+  depth : Nat
+
+private def Expected.pcs (x : Expected) (T : List Fn) : Array Nat :=
+  x.states.flatMap fun st => (addresses T st).toArray
+
+private def Expected.long (x : Expected) : Bool := 20000 < x.states.size
+
+private def Expected.run (x : Expected) (T : List Fn) (V : List Var) (seeds : List Nat) : IO Unit := do
+  let some main := T.find? fun f => f.id = x.p.prog_main | fail "no main"
+  let pcs := x.pcs T
+  for seed in seeds do replay T V main x.last pcs x.depth x.result seed
+
+private def expect (source : String) (p : Asm.program) : IO Expected := do
+  let some st := AsmexpandProof.start p | fail "no startup state"
+  let (sts,last) := follow (Genv.globalenv p) st #[]
+  let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
+  let some depth := depthOf p (sts.size+1) | fail "no depth"
+  let .State _ memory := last
+  let x : Expected := ⟨p,memory,sts,n,depth⟩
+  unless x.long || (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
+  return x
+
+private def bit (i : Nat) : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
+
+/-- One changed bit at every byte of code and data, in the object, the
+    image or both. Changes of the image are also given to the certificates
+    alone, which only decode its bytes. They accept redundant encodings, such
+    as a scale without an index. -/
+private def checkPair (nm : Ident → String) (x : Expected) (obj exe : ByteArray) : IO (Nat × Nat) := do
+  let p := x.p
+  let u : Input := ⟨nm,p,obj,exe⟩
+  unless Calls.check nm p obj exe do fail "rejected pair"
+  let some (T,V) := Calls.table u | fail "no table"
+  x.run T V (if x.long then [0] else [0,1,2])
+  let mut mutations := 0
+  let mut equivalent := 0
+  let mut regions := []
+  for f in T do
+    let some ⟨s,_⟩ := locate u f.id | fail "unlocated"
+    regions := (f.id,s,f.body.length) :: regions
+    for i in [0:f.body.length] do
+      let T' := damaged T f.id i (bit i).toNat
+      if certified p T' V then
+        unless x.long do x.run T' V [5]
+        equivalent := equivalent+1
+      else mutations := mutations+1
+  for v in V do
+    let some ⟨s,_⟩ := locateData u v.id | fail "unlocated"
+    regions := (v.id,s,v.bytes.length) :: regions
+  for (id,s,n) in regions do
+    for i in [0:n] do
+      let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) (bit i)
+      let e := if i % 3 = 0 then exe else changed exe (s.exe.off exe + i) (bit i)
+      if Calls.check nm p o e then fail s!"accepted modified {nm id}+{i}"
+      mutations := mutations+1
+  return (mutations,equivalent)
+
+private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) : IO String := do
+  let p := x.p
+  let u : Calls.Image := ⟨nm,p,exe⟩
+  unless checkImage nm p exe do fail "rejected image"
+  let some (T,V) := u.table | fail "no table"
+  let report := s!"{(x.pcs T).size} instructions of {T.length} functions, {V.length} variables, depth {x.depth}"
+  if x.long then return report
+  x.run T V [0,1,2]
+  let mut mutations := 0
+  let mut equivalent := 0
+  for (id,n,type) in T.map (fun f => (f.id,f.body.length,2)) ++ V.map fun v => (v.id,v.bytes.length,1) do
+    let some ⟨(s,g),_⟩ := u.at type id | fail "unlocated"
+    for i in [0:n] do
+      let e := changed exe (g.off + (s.addr - g.addr) + i) (bit i)
+      if g.addr + g.filed ≤ s.addr + i then pure ()
+      else if type = 1 then
+        if checkImage nm p e then fail s!"accepted modified variable {nm id}+{i}"
+        mutations := mutations+1
+      -- Every accepted image has to behave as the original.
+      else if checkImage nm p e then
+        let some (T',V') := Image.table ⟨nm,p,e⟩ | fail "no table"
+        x.run T' V' [5]
+        equivalent := equivalent+1
+      else mutations := mutations+1
+  return s!"{report}, image: {mutations} mutations rejected, {equivalent} redundant encodings"
+
+private def checkFiles (mode source preprocessed object image status : String) : IO Unit := do
   let .ok (t,_) := Driver.FrontendHook.run {} source (← IO.FS.readFile preprocessed)
     | fail s!"frontend failed on {source}"
   let atoms := t.c2cState.atoms
   let .ok p := expanded (traceResult t) atoms {} | fail s!"backend failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
-  let u : Input := ⟨names atoms,p,obj,exe⟩
-  unless Calls.check (names atoms) p obj exe do fail s!"rejected {image}"
-  let some (T,V) := table u | fail "no table"
-  let some main := T.find? fun f => f.id = p.prog_main | fail "no main"
-  let some st := AsmexpandProof.start p | fail "no startup state"
-  let (sts,last) := follow (Genv.globalenv p) st #[]
-  let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
-  let some depth := depthOf p (sts.size+1) | fail "no depth"
-  let long := 20000 < sts.size
-  unless long || (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
-  unless (n.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
+  let x ← expect source p
+  unless (x.result.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
     fail s!"machine and native status differ for {image}"
-  let .State _ memory := last
-  let pcs := sts.flatMap fun st => (addresses T st).toArray
-  for seed in [0:if long then 1 else 3] do replay T V main memory pcs depth n seed
-  -- One changed bit at every byte of code, in the object, the image or both.
-  let mut mutations := 0
-  let mut equivalent := 0
-  for f in T do
-    let some ⟨s,_⟩ := locate u f.id | fail "unlocated"
-    for i in [0:f.body.length] do
-      let bit : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
-      let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) bit
-      let e := if i % 3 = 0 then exe else changed exe (s.exe.off exe + i) bit
-      if Calls.check (names atoms) p o e then
-        fail s!"accepted modified bytes in {image} at {names atoms f.id}+{i}"
-      mutations := mutations+1
-      -- The certificates alone, which only decode the bytes of the image.
-      -- They accept redundant encodings, such as a scale without an index.
-      let T' := damaged T f.id i bit.toNat
-      if certified p T' V then
-        let some main' := T'.find? fun f => f.id = p.prog_main | fail "no main"
-        unless long do replay T' V main' memory pcs depth n 5
-        equivalent := equivalent+1
-      else mutations := mutations+1
-  for v in V do
-    let some ⟨s,_⟩ := locateData u v.id | fail "unlocated"
-    for i in [0:v.bytes.length] do
-      let bit : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
-      let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) bit
-      let e := if i % 3 = 0 then exe else changed exe (s.exe.off exe + i) bit
-      if Calls.check (names atoms) p o e then fail s!"accepted modified variable {names atoms v.id}+{i}"
-      mutations := mutations+1
-  IO.println s!"{source} {image} returned {n.toInt} in {pcs.size} instructions of {T.length} functions, {V.length} variables, depth {depth}, rejected {mutations} mutations, {equivalent} redundant encodings"
+  let report := s!"{source} {image} returned {x.result.toInt} in {← checkAlone (names atoms) x exe}"
+  if mode = "pair" then
+    let (mutations,equivalent) ← checkPair (names atoms) x obj exe
+    IO.println s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
+  else
+    if Calls.check (names atoms) p obj exe then fail s!"unexpected support by the pair check of {source}"
+    IO.println report
 
 def main : List String → IO Unit
   | [] => pure ()
-  | source::preprocessed::object::image::status::rest => do
-      checkPair source preprocessed object image status
+  | mode::source::preprocessed::object::image::status::rest => do
+      checkFiles mode source preprocessed object image status
       (← IO.getStdout).flush
       main rest
-  | _ => fail "expected groups of source, preprocessed, object, image and status paths"
+  | _ => fail "expected groups of mode, source, preprocessed, object, image and status"

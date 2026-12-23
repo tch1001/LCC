@@ -3,10 +3,9 @@
    and no execution, hence no fuel and no bound on recursion. Acceptance
    turns every terminating behavior of the expanded Asm semantics into a
    run of the bytes, with a trace fixed before the caller is known. -/
-import LCC.X86.Binary.Calls.Finish
+import LCC.X86.Binary.Calls.Caller
 import LCC.X86.Binary.Calls.Table
 import LCC.X86.Binary.Validate
-import LCC.X86.Binary.Call
 
 namespace LCC.Binary.Calls
 
@@ -57,124 +56,58 @@ theorem check_sound {name p obj exe} (h : check name p obj exe = true) :
 
 /-! ## The entry contract -/
 
-/-- What the machine provides at the first instruction of main. All other
-    registers, all flags and all other memory are arbitrary. `depth` bytes
-    below the return slot are ordinary writable stack. -/
-structure Caller (u : Input) (bias depth : Nat) (s : State) : Prop where
-  /-- RIP is the loaded address of main. -/
-  rip : ∀ l, Located u u.program.prog_main l → s.rip = BitVec.ofNat 64 (bias + l.exe.addr)
-  /-- Every function has the bytes of the linked image. -/
-  code : ∀ id l, Located u id l → Machine.Loaded u.exe l.exe bias s.mem
-  range : ∀ id l, Located u id l → bias + l.exe.addr + l.exe.size ≤ 2^64
-  /-- Every variable has its initial contents from the linked image. -/
-  data : ∀ id l, DataAt u id l → Machine.Loaded u.exe l.exe bias s.mem
-  extent : ∀ id l, DataAt u id l → bias + l.exe.addr + l.exe.size ≤ 2^64
-  /-- The stack region neither wraps nor meets the code or the data, and the
-      return address is not in a variable. -/
-  room : depth ≤ (s.regs rsp).toNat
-  high : (s.regs rsp).toNat + 8 < 2^64
-  apart : ∀ id l, Located u id l →
-    Apart ((s.regs rsp).toNat - depth) depth (bias + l.exe.addr) l.exe.size
-  clear : ∀ id l, DataAt u id l →
-    Apart ((s.regs rsp).toNat - depth) (depth + 8) (bias + l.exe.addr) l.exe.size
+/-- Symbols present in both files, and their bytes in the linked image. -/
+def _root_.LCC.Binary.Input.parts (u : Input) : Parts where
+  main a := ∃ l, Located u u.program.prog_main l ∧ l.exe.addr = a
+  code a xs := ∃ id l, Located u id l ∧ l.exe.addr = a ∧ l.exe.bytes u.exe = xs
+  data a xs := ∃ id l, DataAt u id l ∧ l.exe.addr = a ∧ l.exe.bytes u.exe = xs
 
-/-- Addresses of the program's variables. -/
-def Owned (u : Input) (bias a : Nat) : Prop :=
-  ∃ id l, DataAt u id l ∧ bias + l.exe.addr ≤ a ∧ a < bias + l.exe.addr + l.exe.size
+theorem Table.lookup {u T V} (h : Table u T V) {id l} (hl : Located u id l) :
+    ∃ f ∈ T, f.id = id ∧ f.addr = l.exe.addr ∧ f.body = l.exe.bytes u.exe := by
+  have hm : id ∈ T.map Fn.id := by rw [h.complete]; exact hl.1
+  obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hm
+  obtain ⟨l',fn,d⟩ := h.described f hf
+  obtain rfl := d.located.unique hl
+  exact ⟨f,hf,rfl,d.addr,d.bytes⟩
 
-theorem Table.entry {u T V} (h : Table u T V) {bias depth s} (caller : Caller u bias depth s) :
-    Entry u.program T V bias depth s := by
+theorem Table.lists {u T V} (h : Table u T V) : u.parts.Lists u.program T V := by
   constructor
-  · intro f hf hid
-    obtain ⟨l,fn,d⟩ := h.described f hf
-    rw [caller.rip l (hid ▸ d.located), d.addr]
-  · intro f hf
-    obtain ⟨l,fn,d⟩ := h.described f hf
-    rw [d.addr, d.bytes]
-    exact (caller.code _ l d.located).holds
-  · intro v hv
-    obtain ⟨l,d⟩ := h.named v hv
-    rw [d.addr, d.bytes]
-    exact (caller.data _ l d.located).holds
-  · intro f hf
-    obtain ⟨l,fn,d⟩ := h.described f hf
-    have := caller.range _ l d.located
-    rw [d.addr, d.bytes, Symbol.bytes, slice_length]
-    exact this
-  · intro v hv
-    obtain ⟨l,d⟩ := h.named v hv
-    have := caller.extent _ l d.located
-    rw [d.addr, d.bytes, Symbol.bytes, slice_length]
-    exact this
-  · exact caller.room
-  · exact caller.high
-  · intro f hf
-    obtain ⟨l,fn,d⟩ := h.described f hf
-    rw [d.addr, d.bytes, Symbol.bytes, slice_length]
-    exact caller.apart _ l d.located
-  · intro v hv
-    obtain ⟨l,d⟩ := h.named v hv
-    rw [d.addr, d.bytes, Symbol.bytes, slice_length]
-    exact caller.clear _ l d.located
-
-theorem Table.owned {u T V} (h : Table u T V) {bias a} (ha : Variable V bias a) : Owned u bias a := by
-  obtain ⟨v,hv,ha⟩ := ha
-  obtain ⟨l,d⟩ := h.named v hv
-  rw [d.addr, d.bytes, Symbol.bytes, slice_length] at ha
-  exact ⟨_,l,d.located,ha⟩
-
-theorem Returned.mono {data data' : Nat → Prop} {n depth s t} (h : Returned data n depth s t)
-    (hd : ∀ a, data a → data' a) : Returned data' n depth s t :=
-  ⟨h.value,h.rip,h.sp,h.kept,fun a ha hn => h.memory a ha fun h => hn (hd a h)⟩
-
-/-! ## The outcome -/
-
-/-- For every caller and every choice of undefined flags the bytes run to
-    the caller's return address along the same link-time addresses. -/
-def Completes (u : Input) (depth : Nat) (pcs : List Nat) (n : Int32) : Prop :=
-  ∀ bias s, Caller u bias depth s → ∀ choices, ∃ t,
-    Run (Popped s) choices s (loaded bias pcs) t ∧ Returned (Owned u bias) n depth s t
-
-/-- A complete Asm path fixes the outcome of every caller. -/
-theorem Table.completes {u : Input} {T V} (h : Table u T V) {depth : Nat} {st sts sf n}
-    (hs : start u.program = some st) (path : Path (Genv.globalenv u.program) st sts sf)
-    (exit : exitResult sf = some n) (hd : Enough u.program depth) :
-    Completes u depth (trace T sts) n := by
-  intro bias s caller choices
-  obtain ⟨t,ht,hr⟩ := h.toLinked.completes hs path exit hd (h.entry caller) choices
-  exact ⟨t,ht,hr.mono fun _ => h.owned⟩
-
-/-- No other trace, final state or result is possible. -/
-theorem Completes.unique {u depth pcs n} (h : Completes u depth pcs n) {bias s}
-    (caller : Caller u bias depth s) {choices ws t} (hr : Run (Popped s) choices s ws t) :
-    ws = loaded bias pcs ∧ Returned (Owned u bias) n depth s t := by
-  obtain ⟨t',ht,hret⟩ := h bias s caller choices
-  obtain ⟨rfl,rfl⟩ := hr.unique ht
-  exact ⟨rfl,hret⟩
-
-/-- A run with a given trace and value of EAX exists exactly for the
-    certified trace and result. -/
-theorem Completes.iff_run {u depth pcs n} (h : Completes u depth pcs n) {bias s}
-    (caller : Caller u bias depth s) (choices : Nat → Flags) {ws : List Word} {v : Int32} :
-    (∃ t, Run (Popped s) choices s ws t ∧ low (t.regs 0) = v) ↔ ws = loaded bias pcs ∧ v = n := by
-  constructor
-  · rintro ⟨t,ht,rfl⟩
-    obtain ⟨rfl,hr⟩ := h.unique caller ht
-    exact ⟨rfl,hr.value⟩
-  · rintro ⟨rfl,rfl⟩
-    obtain ⟨t,ht,hr⟩ := h bias s caller choices
-    exact ⟨t,ht,hr.value⟩
+  · intro a
+    constructor
+    · rintro ⟨l,hl,rfl⟩
+      obtain ⟨f,hf,hid,ha,_⟩ := h.lookup hl
+      exact ⟨f,hf,hid,ha⟩
+    · rintro ⟨f,hf,hid,rfl⟩
+      obtain ⟨l,fn,d⟩ := h.described f hf
+      exact ⟨l,hid ▸ d.located,d.addr.symm⟩
+  · intro a xs
+    constructor
+    · rintro ⟨id,l,hl,rfl,rfl⟩
+      obtain ⟨f,hf,_,ha,hb⟩ := h.lookup hl
+      exact ⟨f,hf,ha,hb⟩
+    · rintro ⟨f,hf,rfl,rfl⟩
+      obtain ⟨l,fn,d⟩ := h.described f hf
+      exact ⟨_,l,d.located,d.addr.symm,d.bytes.symm⟩
+  · intro a xs
+    constructor
+    · rintro ⟨id,l,hl,rfl,rfl⟩
+      have hm : id ∈ V.map Var.id := by rw [h.whole]; exact hl.1
+      obtain ⟨v,hv,rfl⟩ := List.mem_map.mp hm
+      obtain ⟨l',d⟩ := h.named v hv
+      obtain rfl := d.located.unique hl
+      exact ⟨v,hv,d.addr,d.bytes⟩
+    · rintro ⟨v,hv,rfl,rfl⟩
+      obtain ⟨l,d⟩ := h.named v hv
+      exact ⟨_,l,d.located,d.addr.symm,d.bytes.symm⟩
 
 /-! ## Composition with the expanded semantics -/
 
-/-- Statement for integration. The behavior of the expanded program may be
-    established in any way, for instance by the compiler's correctness. -/
+/-- Statement for integration. -/
 theorem check_terminates {name p obj exe} {n : Int32} {depth : Nat}
     (hc : check name p obj exe = true)
     (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) (hd : Enough p depth) :
-    ∃ pcs, Completes ⟨name,p,obj,exe⟩ depth pcs n := by
+    ∃ pcs, Completes (Input.parts ⟨name,p,obj,exe⟩) depth pcs n := by
   obtain ⟨_,T,V,_,h⟩ := check_sound hc
-  obtain ⟨st,sts,sf,hs,hp,hx⟩ := terminates_path hb
-  exact ⟨_,h.completes hs hp hx hd⟩
+  exact h.lists.terminates h.toLinked hb hd
 
 end LCC.Binary.Calls

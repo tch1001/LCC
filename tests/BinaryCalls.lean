@@ -1,7 +1,7 @@
 /- Dependency audit, decoder and execution examples, and hand-assembled
    functions which the static certificate has to reject. -/
 import LCC.X86.Binary.Calls.Visit
-import LCC.X86.Binary.Calls.Witness
+import LCC.X86.Binary.Calls.Image
 
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
@@ -15,12 +15,15 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Linked.begins
 #print axioms Linked.completes
 #print axioms Linked.inhabited
-#print axioms Table.completes
+#print axioms Linked.visits
 #print axioms check_sound
 #print axioms check_terminates
+#print axioms checkImage_sound
+#print axioms checkImage_terminates
+#print axioms checkImage_inhabited
 #print axioms Completes.iff_run
 #print axioms depthOf_sound
-#print axioms Table.visits
+#print axioms Table.site
 #print axioms trace_occurrence
 #print axioms check_inhabited
 
