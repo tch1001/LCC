@@ -108,10 +108,6 @@ def nestedList : List C.stmt → List (C.ident × C.typ)
   | s :: ss => nested s ++ nestedList ss
 end
 
-/-- The block and the size of a local object. -/
-def slot (Γ : Ctx) (p : C.ident × C.typ) : Option (Block × Int) := do
-  return (← Γ.slots.lookup p.1.stamp, Γ.names.size (← Γ.names.type p.2))
-
 /-- Start the lifetimes of the objects of a block. -/
 def enter (bs : List (Block × Int)) (m : Mem) : Mem := bs.foldl (fun m p => Mem.renew m p.1 p.2) m
 
@@ -142,8 +138,8 @@ def perform (Γ : Ctx) : List C.exp → Mem → Option (Out Unit)
 /-- Without an initializer the object becomes indeterminate each time the
     declaration is reached. -/
 def declare (Γ : Ctx) (m : Mem) : C.decl → Option (Out Unit)
-  | .mk .Storage_auto id ty none => do
-      let (b, n) ← slot Γ (id, ty)
+  | .mk .Storage_auto id _ none => do
+      let (b, n) ← Γ.slots.lookup id.stamp
       return ((), Mem.renew m b n, [])
   | .mk .Storage_auto id ty (some i) => do
       perform Γ (← steps Γ.names true (.mk (.EVar id) ty) i) m
@@ -199,7 +195,7 @@ def run (Γ : Ctx) (R : Ctypes.type) (n : Nat) (m : Mem) : C.stmt → Option (Ou
       | none => return (.normal, m, X)
       | some t => after X (switched <$> resume Γ R n t m b)
   | .mk (.Sblock ss) _ => do
-      let bs ← (locals ss).mapM (slot Γ)
+      let bs ← (locals ss).mapM fun d => Γ.slots.lookup d.1.stamp
       leave (bs.map (·.1)) ss (← runList Γ R n (enter bs m) ss)
   | _ => none
 
@@ -226,7 +222,7 @@ def resume (Γ : Ctx) (R : Ctypes.type) (n : Nat) (t : Target) (m : Mem) :
   | .mk (.Sswitch _ b) _ =>
       if t.deep then switched <$> resume Γ R n t m b else none
   | .mk (.Sblock ss) _ => do
-      let bs ← (locals ss).mapM (slot Γ)
+      let bs ← (locals ss).mapM fun d => Γ.slots.lookup d.1.stamp
       leave (bs.map (·.1)) ss (← resumeList Γ R n t (join bs m) ss)
   | _ => none
 
@@ -256,22 +252,24 @@ def funType (N : Names) (f : C.fundef) : Option Ctypes.type :=
 def frame (f : C.fundef) : List (C.ident × C.typ) :=
   f.fd_params ++ f.fd_locals.map fun d => (d.id, d.ty)
 
-def sizes (N : Names) (ps : List (C.ident × C.typ)) : Option (List (Nat × Int)) :=
-  ps.mapM fun p => do return (p.1.stamp, N.size (← N.type p.2))
+/-- The stamps and sizes of objects, and whether they are alive at entry. -/
+def sizes (N : Names) (live : Bool) (ps : List (C.ident × C.typ)) :
+    Option (List (Nat × Int × Bool)) :=
+  ps.mapM fun p => do return (p.1.stamp, N.size (← N.type p.2), live)
 
-/-- One block for each object. -/
-def allocate : List (Nat × Int) → Mem → List (Nat × Block) × Mem
+/-- One block for each object, without a size if it is not alive. -/
+def allocate : List (Nat × Int × Bool) → Mem → List (Nat × Block × Int) × Mem
   | [], m => ([], m)
-  | (i, n) :: ds, m =>
-      let r := Mem.alloc m 0 n
+  | (i, n, live) :: ds, m =>
+      let r := Mem.alloc m 0 (if live then n else 0)
       let s := allocate ds r.1
-      ((i, r.2) :: s.1, s.2)
+      ((i, r.2, n) :: s.1, s.2)
 
 /-- Parameters are initialized objects, and their number must match. -/
-def bindParams (N : Names) : List (C.ident × C.typ) → List (Nat × Block) → List Val → Mem →
-    Option Mem
+def bindParams (N : Names) : List (C.ident × C.typ) → List (Nat × Block × Int) → List Val →
+    Mem → Option Mem
   | [], _, [], m => some m
-  | (_, t) :: ps, (_, b) :: E, v :: vs, m => do
+  | (_, t) :: ps, (_, b, _) :: E, v :: vs, m => do
       let (_, m, _) ← assign N.toComposites (← N.type t) b POfs.zero v m
       bindParams N ps E vs m
   | _, _, _, _ => none
@@ -285,25 +283,22 @@ def finish (R : Ctypes.type) (enter : String → Mem → Option (Out Flow)) :
   | n+1, (.jumped l, m, X) => do after X (finish R enter n (← enter l m))
   | _, _ => none
 
-/-- The blocks that Csem frees when the function returns. -/
-def owned (E : List (Nat × Block)) (ds : List (Nat × Int)) : List (Block × Int × Int) :=
-  List.zipWith (fun p d => (p.2, 0, d.2)) E ds
-
-/-- An activation. The objects of inner blocks have a block without a size
-    until their block is entered, and they are gone at the end. The caller
-    sees the accesses to objects it could know. -/
+/-- An activation. The objects of inner blocks have no size until their
+    block is entered, and they are gone at the end. The caller sees the
+    accesses to objects it could know. -/
 def runFun (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (vs : List Val)
     (m : Mem) : Option (Out Val) := do
   guard (header f)
   let R ← N.type f.fd_ret
-  let ds ← sizes N (frame f)
-  let is ← sizes N (nested f.fd_body)
-  let (E, m₁) := allocate (ds ++ is.map fun d => (d.1, 0)) m
+  let ds ← sizes N true (frame f)
+  let is ← sizes N false (nested f.fd_body)
+  let (E, m₁) := allocate (ds ++ is) m
   let m₂ ← bindParams N f.fd_params E vs m₁
   let Γ : Ctx := ⟨N, Λ, φ, E⟩
   let (v, m₃, X) ← finish R (fun l m => resume Γ R n (.label l) m f.fd_body) n
     (← run Γ R n m₂ f.fd_body)
-  let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2)) m₃) (owned E ds)
+  let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2.1)) m₃)
+    ((E.take ds.length).map fun s => (s.2.1, 0, s.2.2))
   return (v, m₄, settle (before m.nextblock X))
 
 /-- One unit of budget is spent on entering a function. The caller's type

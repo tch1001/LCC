@@ -162,7 +162,7 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
       return (← member K f t b o, m, X)
   | .Oarrow f => do
       let (.Vptr b o, m, X) ← rvalue K t r | none
-      let .Tpointer t _ := t | none
+      let .Tpointer t _ := Ctypes.typeconv t | none
       return (← member K f t b o, m, X)
   | op =>
       match Scalars.unary op with
@@ -268,17 +268,21 @@ def evalMore (r : Option (Out Val)) (rs : Mem → Option (Out (List Val))) :
 
 /-! ## Expressions -/
 
-/-- Everything an activation knows. `slots` has its local objects. -/
+/-- Everything an activation knows. `slots` has the blocks of its local
+    objects with their sizes. -/
 structure Ctx where
   names : Names
   layout : Layout
   call : Oracle
-  slots : List (Nat × Block)
+  slots : List (Nat × Block × Int)
 
 /-- The type of an expression as the machine sees it. -/
 def Ctx.type (Γ : Ctx) (e : C.exp) : Option Ctypes.type := Γ.names.type e.etyp
 
-def Ctx.find (Γ : Ctx) (i : Nat) : Option Block := (Γ.slots.lookup i).or (Γ.layout.symbol i)
+def Ctx.find (Γ : Ctx) (i : Nat) : Option Block :=
+  match Γ.slots.lookup i with
+  | some (b, _) => some b
+  | none => Γ.layout.symbol i
 
 mutual
 /-- The meaning of an expression. The left operand goes first where C
