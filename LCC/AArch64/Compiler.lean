@@ -19,9 +19,13 @@ def frontEnd (p : Csyntax.program) : Res Cminor.program :=
   (SimplLocals.transf_program p).bind fun p =>
   (Cshmgen.transl_program p).bind Cminorgen.transl_program
 
+/-- All passes in front of Stacking. -/
+def lower (syms : Asmgen.Symbols) (p : Csyntax.program) : Res Linear.program :=
+  (frontEnd p).bind (CminorBackend.lower syms)
+
 /-- `Compiler.transf_c_program`. -/
 def transf_c_program (syms : Asmgen.Symbols) (p : Csyntax.program) : Res Asm.Program :=
-  (frontEnd p).bind (CminorBackend.compile syms)
+  (lower syms p).bind (LinearBackend.compile abi.kind syms)
 
 variable [ExternalCalls]
 
@@ -45,20 +49,23 @@ theorem frontEnd_sound : SoundTranslation Cstrategy.semantics Cminor.semantics f
       fun p tp h => Cminorgenproof.transl_program_correct p tp h
   simplExpr.bind (simplLocals.bind (cshmgen.bind cminorgen))
 
+theorem lower_sound (syms : Asmgen.Symbols) :
+    SoundTranslation Cstrategy.semantics Linear.semantics (lower syms) :=
+  frontEnd_sound.bind (CminorBackend.lower_sound syms)
+
 theorem sound (syms : Asmgen.Symbols) (rel : Asm.Relocation) :
     SoundTranslation Cstrategy.semantics (Asm.semantics abi.kind rel) (transf_c_program syms) :=
-  frontEnd_sound.bind (CminorBackend.sound syms rel)
+  (lower_sound syms).bind (.ofPass (LinearBackend.verified syms rel))
 
 omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic]
   [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle] [Linearize.EnumerationOracle]
   [Allocation.RegallocOracle] in
 /-- From the evaluation strategy to every evaluation order allowed by C, as
     in the last part of `Compiler.c_semantic_preservation`. -/
-theorem c_backward (rel : Asm.Relocation) (p : Csyntax.program) (tp : Asm.Program)
-    [Cstrategy.StrategyDecisions (Csem.globalenv p)]
-    (sim : ForwardSimulation (Cstrategy.semantics p) (Asm.semantics abi.kind rel tp)) :
-    BackwardSimulation (Csem.semantics p) (Asm.semantics abi.kind rel tp) := by
-  have target := Asm.semantics_determinate abi.kind rel tp
+theorem c_backward (p : Csyntax.program) [Cstrategy.StrategyDecisions (Csem.globalenv p)]
+    {code : Semantics} (target : Determinate code)
+    (sim : ForwardSimulation (Cstrategy.semantics p) code) :
+    BackwardSimulation (Csem.semantics p) code := by
   have source : StronglyReceptive (Cstrategy.semantics p) :=
     let ⟨receptive, traces⟩ := Cstrategy.semantics_strongly_receptive p
     ⟨receptive, fun s t s' h => traces s t s' h⟩
@@ -76,7 +83,7 @@ variable {syms : Asmgen.Symbols} (rel : Asm.Relocation)
 theorem transf_c_program_correct (p : Csyntax.program) (tp : Asm.Program)
     [Cstrategy.StrategyDecisions (Csem.globalenv p)] (h : transf_c_program syms p = .ok tp) :
     BackwardSimulation (Csem.semantics p) (Asm.semantics abi.kind rel tp) :=
-  c_backward rel p tp ((sound syms rel).forward h)
+  c_backward p (Asm.semantics_determinate abi.kind rel tp) ((sound syms rel).forward h)
 
 /-- `Compiler.separate_transf_c_program_correct`: units compiled one by one
     link to assembly code that is correct for the linked C program. -/
@@ -86,6 +93,6 @@ theorem separate_transf_c_program_correct {ps : NList Csyntax.program} {ts : NLi
     ∃ tp, link_list ts = some tp ∧
       BackwardSimulation (Csem.semantics p) (Asm.semantics abi.kind rel tp) := by
   obtain ⟨tp, lt, sim⟩ := (sound syms rel).separate_forward ok linked
-  exact ⟨tp, lt, c_backward rel p tp sim⟩
+  exact ⟨tp, lt, c_backward p (Asm.semantics_determinate abi.kind rel tp) sim⟩
 
 end LCC.AArch64.Compiler

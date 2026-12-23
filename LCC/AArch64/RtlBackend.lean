@@ -1,5 +1,6 @@
-/- Verified AArch64 compilation from RTL to unexpanded assembly: register
-   allocation, checked by the proved validator, in front of LtlBackend. -/
+/- Verified AArch64 compilation from RTL to Linear and unexpanded assembly:
+   register allocation, checked by the proved validator, in front of
+   LtlBackend. -/
 import LCC.AArch64.Allocproof
 import LCC.AArch64.LtlBackend
 
@@ -10,8 +11,11 @@ variable [abi : ABI] [CompilerOptions] [Linearize.EnumerationOracle] [Allocation
 
 /-- The allocator and the block order are oracles. The validators run on
     their answers, so nothing below depends on how they are computed. -/
+def lower (p : RTL.program) : Res Linear.program :=
+  (Allocation.transf_program p).bind LtlBackend.lower
+
 def compile (syms : Asmgen.Symbols) (p : RTL.program) : Res Asm.Program :=
-  (Allocation.transf_program p).bind (LtlBackend.compile syms)
+  (lower p).bind (LinearBackend.compile abi.kind syms)
 
 variable [ExternalCalls]
 
@@ -21,9 +25,12 @@ theorem allocation : VerifiedPass RTL.semantics LTL.semantics
   .partial Allocation.transf_fundef (link := TransfPartialLink Allocation.transf_function)
     fun p tp h => Allocproof.transf_program_correct p tp h
 
+theorem lower_verified : VerifiedPass RTL.semantics Linear.semantics (Graph lower) :=
+  allocation.bind LtlBackend.lower_verified
+
 theorem verified (syms : Asmgen.Symbols) (rel : Asm.Relocation) :
     VerifiedPass RTL.semantics (Asm.semantics abi.kind rel) (Graph (compile syms)) :=
-  allocation.bind (LtlBackend.verified syms rel)
+  lower_verified.bind (LinearBackend.verified syms rel)
 
 variable {syms : Asmgen.Symbols} {p : RTL.program} {tp : Asm.Program} (rel : Asm.Relocation)
 

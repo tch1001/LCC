@@ -37,8 +37,11 @@ def optimize (syms : Asmgen.Symbols) (p : RTL.program) : Res RTL.program :=
 
 variable [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
+def lower (syms : Asmgen.Symbols) (p : RTL.program) : Res Linear.program :=
+  (optimize syms p).bind RtlBackend.lower
+
 def compile (syms : Asmgen.Symbols) (p : RTL.program) : Res Asm.Program :=
-  (optimize syms p).bind (RtlBackend.compile syms)
+  (lower syms p).bind (LinearBackend.compile abi.kind syms)
 
 variable [ExternalCalls]
 
@@ -107,9 +110,13 @@ theorem optimize_sound (syms : Asmgen.Symbols) :
     (SoundTranslation.optional _ cse).bind <|
     (SoundTranslation.optional _ deadcode).bind unusedglob
 
+theorem lower_sound (syms : Asmgen.Symbols) :
+    SoundTranslation RTL.semantics Linear.semantics (lower syms) :=
+  (optimize_sound syms).bind (.ofPass RtlBackend.lower_verified)
+
 theorem sound (syms : Asmgen.Symbols) (rel : Asm.Relocation) :
     SoundTranslation RTL.semantics (Asm.semantics abi.kind rel) (compile syms) :=
-  (optimize_sound syms).bind (.ofPass (RtlBackend.verified syms rel))
+  (lower_sound syms).bind (.ofPass (LinearBackend.verified syms rel))
 
 variable {syms : Asmgen.Symbols} {p : RTL.program} {tp : Asm.Program} (rel : Asm.Relocation)
 

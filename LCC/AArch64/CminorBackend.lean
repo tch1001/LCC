@@ -15,8 +15,11 @@ def select (syms : Asmgen.Symbols) (p : Cminor.program) : Res CminorSel.program 
   letI := OptBackend.relocation syms
   Selection.sel_program p
 
+def lower (syms : Asmgen.Symbols) (p : Cminor.program) : Res Linear.program :=
+  (select syms p).bind (SelBackend.lower syms)
+
 def compile (syms : Asmgen.Symbols) (p : Cminor.program) : Res Asm.Program :=
-  (select syms p).bind (SelBackend.compile syms)
+  (lower syms p).bind (LinearBackend.compile abi.kind syms)
 
 variable [ExternalCalls]
 
@@ -28,9 +31,13 @@ theorem selection (syms : Asmgen.Symbols) :
   .ofRel Selectionproof.match_prog Selectionproof.transf_program_match
     fun p tp h => Selectionproof.transf_program_correct p tp h
 
+theorem lower_sound (syms : Asmgen.Symbols) :
+    SoundTranslation Cminor.semantics Linear.semantics (lower syms) :=
+  (selection syms).bind (SelBackend.lower_sound syms)
+
 theorem sound (syms : Asmgen.Symbols) (rel : Asm.Relocation) :
     SoundTranslation Cminor.semantics (Asm.semantics abi.kind rel) (compile syms) :=
-  (selection syms).bind (SelBackend.sound syms rel)
+  (lower_sound syms).bind (.ofPass (LinearBackend.verified syms rel))
 
 variable {syms : Asmgen.Symbols} {p : Cminor.program} {tp : Asm.Program} (rel : Asm.Relocation)
 

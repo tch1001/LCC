@@ -10,8 +10,11 @@ variable [abi : ABI] [CompilerOptions] [RTLgen.BranchPredictionOracle] [Inlining
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
 /-- Which branch of a conditional falls through is left to an oracle. -/
+def lower (syms : Asmgen.Symbols) (p : CminorSel.program) : Res Linear.program :=
+  (RTLgen.transl_program p).bind (OptBackend.lower syms)
+
 def compile (syms : Asmgen.Symbols) (p : CminorSel.program) : Res Asm.Program :=
-  (RTLgen.transl_program p).bind (OptBackend.compile syms)
+  (lower syms p).bind (LinearBackend.compile abi.kind syms)
 
 variable [ExternalCalls]
 
@@ -21,9 +24,13 @@ theorem rtlgen : VerifiedPass CminorSel.semantics RTL.semantics (Graph RTLgen.tr
   .partial RTLgen.transl_fundef (link := TransfPartialLink RTLgen.transl_function)
     fun p tp h => RTLgenproof.transf_program_correct p tp h
 
+theorem lower_sound (syms : Asmgen.Symbols) :
+    SoundTranslation CminorSel.semantics Linear.semantics (lower syms) :=
+  (SoundTranslation.ofPass rtlgen).bind (OptBackend.lower_sound syms)
+
 theorem sound (syms : Asmgen.Symbols) (rel : Asm.Relocation) :
     SoundTranslation CminorSel.semantics (Asm.semantics abi.kind rel) (compile syms) :=
-  (SoundTranslation.ofPass rtlgen).bind (OptBackend.sound syms rel)
+  (lower_sound syms).bind (.ofPass (LinearBackend.verified syms rel))
 
 theorem compile_forward {syms : Asmgen.Symbols} {p : CminorSel.program} {tp : Asm.Program}
     (rel : Asm.Relocation) (h : compile syms p = .ok tp) :

@@ -30,3 +30,6 @@ import LCC.AArch64.RTLgenaux
 import LCC.AArch64.CminorBackend
 import LCC.AArch64.Compiler
 import LCC.AArch64.Selectionaux
+import LCC.AArch64.PrintAsm
+import LCC.AArch64.ExpandedBackend
+import LCC.AArch64.ExpandedCompiler
