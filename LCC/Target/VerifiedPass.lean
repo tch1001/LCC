@@ -218,6 +218,23 @@ theorem compileUnits_match {S T : Type} {f : S → Res T} {ps : NList S} {ts : N
     cases e
     exact .ncons_forall2 h (ih rest)
 
+/-- Compiling units in two phases, with all results of the first at hand. -/
+theorem compileUnits_bind {S M T : Type} {f : S → Res M} {g : M → Res T} {ps : NList S}
+    {ts : NList T} (ok : compileUnits (fun p => (f p).bind g) ps = .ok ts) :
+    ∃ ms, compileUnits f ps = .ok ms ∧ compileUnits g ms = .ok ts := by
+  induction ps generalizing ts with
+  | nbase p =>
+    obtain ⟨tp, h, e⟩ := bind_ok.mp ok
+    obtain ⟨m, hf, hg⟩ := bind_ok.mp h
+    exact ⟨.nbase m, bind_ok.mpr ⟨m, hf, rfl⟩, bind_ok.mpr ⟨tp, hg, e⟩⟩
+  | ncons p ps ih =>
+    obtain ⟨tp, h, ok⟩ := bind_ok.mp ok
+    obtain ⟨m, hf, hg⟩ := bind_ok.mp h
+    obtain ⟨tps, rest, e⟩ := bind_ok.mp ok
+    obtain ⟨ms, hms, hts⟩ := ih rest
+    exact ⟨.ncons m ms, bind_ok.mpr ⟨m, hf, bind_ok.mpr ⟨ms, hms, rfl⟩⟩,
+      bind_ok.mpr ⟨tp, hg, bind_ok.mpr ⟨tps, hts, e⟩⟩⟩
+
 /-- A translation function whose successes are instances of some verified
     pass. Unlike `VerifiedPass (Graph f)` this does not say that the units
     link to the translation of the linked source, which fails for passes that

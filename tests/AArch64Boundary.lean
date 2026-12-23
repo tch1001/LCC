@@ -5,7 +5,7 @@
    and Events libraries read the data model from LCC.X86.Archi, which agrees
    with AArch64. Everything else must be on the list below.
    Run with lake env lean tests/AArch64Boundary.lean -/
-import LCC.AArch64.ExpandedCompiler
+import LCC.AArch64.Complements
 import LCC.AArch64.Pipeline
 import Lean.Elab.Command
 
@@ -67,6 +67,11 @@ private def headlines : List Name :=
    `LCC.AArch64.Compiler.separate_transf_c_program_correct,
    `LCC.AArch64.ExpandedCompiler.transf_c_program_correct,
    `LCC.AArch64.ExpandedCompiler.compile_correct,
+   `LCC.AArch64.ExpandedCompiler.separate_compile_correct,
+   `LCC.AArch64.ExpandedCompiler.transf_c_units_correct,
+   `LCC.AArch64.Complements.transf_c_program, `LCC.AArch64.Complements.transf_c_units,
+   `LCC.AArch64.Complements.separate_transf_c_program,
+   `LCC.AArch64.Complements.cstrategy_preservation, `LCC.AArch64.Complements.bigstep_preservation,
    `LCC.AArch64.CminorBackend.separate_correct, `LCC.AArch64.SelBackend.compile_forward,
    `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
 
