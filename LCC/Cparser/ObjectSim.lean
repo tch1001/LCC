@@ -8,7 +8,6 @@
 -/
 import LCC.Cparser.ObjectSemantics
 import LCC.Cparser.ScalarMono
-import LCC.Common.Events
 
 namespace LCC.Cparser.CSemantics.Objects
 open Mem (Renaming perm valid_block)
@@ -96,8 +95,15 @@ theorem World.maps_beq {w : World} {b c b' c' : Block} (h : w.maps b b') (k : w.
 
 /-! ## Logs -/
 
-def AccessRel (w : World) (a b : Access) : Prop :=
-  a.touch = b.touch ∧ a.lo = b.lo ∧ a.hi = b.hi ∧ w.maps a.block b.block
+inductive AccessRel (w : World) : Access → Access → Prop where
+  | bytes {k b b' lo hi} : w.maps b b' → AccessRel w (.bytes k b lo hi) (.bytes k b' lo hi)
+  | event {e} : AccessRel w (.event e) (.event e)
+
+theorem AccessRel.mono {w u : World} (h : ∀ {b b'}, w.maps b b' → u.maps b b') {a b : Access}
+    (k : AccessRel w a b) : AccessRel u a b := by
+  cases k with
+  | bytes hb => exact .bytes (h hb)
+  | event => exact .event
 
 /-- The same accesses in renamed blocks. -/
 def LogRel (w : World) : Log → Log → Prop := ListForall2 (AccessRel w)
@@ -105,7 +111,7 @@ def LogRel (w : World) : Log → Log → Prop := ListForall2 (AccessRel w)
 theorem LogRel.mono {w u : World} (h : w ≤ u) {X Y : Log} (hX : LogRel w X Y) : LogRel u X Y := by
   induction hX with
   | nil => exact .nil
-  | cons ha _ ih => exact .cons ⟨ha.1, ha.2.1, ha.2.2.1, ha.2.2.2.mono h⟩ ih
+  | cons ha _ ih => exact .cons (ha.mono fun k => k.mono h) ih
 
 theorem LogRel.append {w : World} {X X' Y Y' : Log} (h : LogRel w X X') (k : LogRel w Y Y') :
     LogRel w (X ++ Y) (X' ++ Y') := by
@@ -114,11 +120,13 @@ theorem LogRel.append {w : World} {X X' Y Y' : Log} (h : LogRel w X X') (k : Log
   | cons ha _ ih => exact .cons ha ih
 
 theorem LogRel.span {w : World} {b b' : Block} (h : w.maps b b') (k : Touch) (o : Ptrofs) (n : Int) :
-    LogRel w (span k b o n) (span k b' o n) := .cons ⟨rfl, rfl, rfl, h⟩ .nil
+    LogRel w (span k b o n) (span k b' o n) := .cons (.bytes h) .nil
 
 theorem AccessRel.clash {w : World} {a a' b b' : Access} (h : AccessRel w a a')
     (k : AccessRel w b b') : a'.clash b' = a.clash b := by
-  simp only [Access.clash, h.1, h.2.1, h.2.2.1, k.1, k.2.1, k.2.2.1, World.maps_beq h.2.2.2 k.2.2.2]
+  cases h <;> cases k <;> simp only [Access.clash]
+  rename_i h _ _ _ _ _ k
+  rw [World.maps_beq h k]
 
 theorem LogRel.apart {w : World} {X X' Y Y' : Log} (h : LogRel w X X') (k : LogRel w Y Y') :
     apart X' Y' = apart X Y := by
@@ -139,32 +147,37 @@ theorem LogRel.settle {w : World} {X X' : Log} (h : LogRel w X X') :
   | nil => exact .nil
   | cons ha _ ih =>
     refine .cons ?_ ih
-    dsimp only
-    rw [← ha.1]
-    split
-    · exact ⟨rfl, ha.2⟩
-    · exact ha
+    cases ha with
+    | @bytes k b b' lo hi hb => cases k <;> exact .bytes hb
+    | event => exact .event
 
-theorem LogRel.effects {w : World} {X X' : Log} (h : LogRel w X X') :
-    LogRel w (effects X) (effects X') := by
+/-- A filter that answers alike for related accesses. -/
+theorem LogRel.filter {w : World} {p q : Access → Bool} (hp : ∀ a b, AccessRel w a b → q b = p a)
+    {X X' : Log} (h : LogRel w X X') : LogRel w (X.filter p) (X'.filter q) := by
   induction h with
   | nil => exact .nil
   | cons ha _ ih =>
-    simp only [Objects.effects, List.filter_cons, ha.1]
+    simp only [List.filter_cons, hp _ _ ha]
     split
     · exact .cons ha ih
     · exact ih
 
+theorem LogRel.effects {w : World} {X X' : Log} (h : LogRel w X X') :
+    LogRel w (effects X) (effects X') :=
+  h.filter fun a b hab => by
+    cases hab with
+    | @bytes k => cases k <;> rfl
+    | event => rfl
+
 /-- What the caller sees of a log depends on its own blocks. -/
 theorem LogRel.before {w u : World} (hw : w ≤ u) {X X' : Log} (h : LogRel u X X') :
-    LogRel u (before w.left.nextblock X) (before w.right.nextblock X') := by
-  induction h with
-  | nil => exact .nil
-  | cons ha _ ih =>
-    rename_i a a' _ _ _
-    have : decide (Pos.lt a'.block w.right.nextblock) = decide (Pos.lt a.block w.left.nextblock) := by
-      have hb := ha.2.2.2
-      cases hm : w.map a.block with
+    LogRel u (before w.left.nextblock X) (before w.right.nextblock X') :=
+  h.filter fun a a' hab => by
+    cases hab with
+    | event => rfl
+    | @bytes _ b b' _ _ hb =>
+      show decide (Pos.lt b' w.right.nextblock) = decide (Pos.lt b w.left.nextblock)
+      cases hm : w.map b with
       | none =>
         have := hw.fresh hm hb
         simp only [valid_block] at this
@@ -174,13 +187,15 @@ theorem LogRel.before {w u : World} (hw : w ≤ u) {X X' : Log} (h : LogRel u X 
         have he := hw.incr hm
         rw [hb] at he
         cases he
-        have h₁ : Pos.lt a.block w.left.nextblock := Mem.valid_block_inject_1 hm w.inj
-        have h₂ : Pos.lt a'.block w.right.nextblock := Mem.valid_block_inject_2 hm w.inj
+        have h₁ : Pos.lt b w.left.nextblock := Mem.valid_block_inject_1 hm w.inj
+        have h₂ : Pos.lt b' w.right.nextblock := Mem.valid_block_inject_2 hm w.inj
         simp [h₁, h₂]
-    simp only [Objects.before, List.filter_cons, this]
-    split
-    · exact .cons ha ih
-    · exact ih
+
+/-- Related logs have the same events. -/
+theorem LogRel.events {w : World} {X X' : Log} (h : LogRel w X X') : events X' = events X := by
+  induction h with
+  | nil => rfl
+  | cons ha _ ih => cases ha <;> simp_all [Objects.events]
 
 /-! ## Related results -/
 
