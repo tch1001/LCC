@@ -4,18 +4,11 @@
 -/
 import LCC.AArch64.Linear
 import LCC.AArch64.OpTyping
+import LCC.AArch64.ExternalCalls
 
 namespace LCC.AArch64
 
 variable [abi : ABI]
-omit abi in
-theorem external_call_well_typed [ExternalCalls] {ef : ExternalFunction}
-    {ge : Senv.T} {vargs : List Val} {m₁ : Mem} {t : Trace}
-    {vres : Val} {m₂ : Mem}
-    (h : external_call ef ge vargs m₁ t vres m₂) :
-    Val.has_type vres (proj_sig_res (ef_sig ef)) :=
-  Val.has_proj_xtype vres (ef_sig ef).sig_res
-    ((external_call_spec ef).ec_well_typed ge vargs m₁ t vres m₂ h)
 
 namespace Lineartyping
 

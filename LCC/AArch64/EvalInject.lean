@@ -54,19 +54,19 @@ private theorem ternary_inj {f : Val → Val → Val → Option Val} (args : Val
         | inject_list_cons => exact .none
 
 private theorem cond_inj (c : Condition) {m m' : Mem}
-    (args : Val.inject_list j xs ys) (mem : Mem.inject j m m') :
+    (args : Val.inject_list j xs ys) (mem : PointerCompat j m m') :
     eval_condition c xs m = none ∨ eval_condition c xs m = eval_condition c ys m' := by
   cases h : eval_condition c xs m with
   | none => exact .inl rfl
-  | some b => exact .inr (eval_condition_inject args mem h).symm
+  | some b => exact .inr (EvalInject.condition args mem h).symm
 
 set_option maxHeartbeats 1600000 in
-theorem eval_operation_inject {F V : Type u} {F' V' : Type v}
+theorem EvalInject.operation {F V : Type u} {F' V' : Type v}
     {ge : Genv.T F V} {ge' : Genv.T F' V'} {sp sp' : Val}
     {op : Operation} {m m' : Mem} {v : Val}
-    (sym : ∀ id ofs, Val.inject j (Genv.symbol_address ge id ofs)
-      (Genv.symbol_address ge' id ofs))
-    (mem : Mem.inject j m m') (stack : Val.inject j sp sp') (args : Val.inject_list j xs ys)
+    (sym : ∀ id ofs, id ∈ globals_operation op →
+      Val.inject j (Genv.symbol_address ge id ofs) (Genv.symbol_address ge' id ofs))
+    (mem : PointerCompat j m m') (stack : Val.inject j sp sp') (args : Val.inject_list j xs ys)
     (ev : eval_operation ge sp op xs m = some v) :
     ∃ w, eval_operation ge' sp' op ys m' = some w ∧ Val.inject j v w := by
   apply Result.get _ ev
@@ -76,7 +76,7 @@ theorem eval_operation_inject {F V : Type u} {F' V' : Type v}
   case Olongconst n => exact nullary_inj args (.inject_long n)
   case Ofloatconst n => exact nullary_inj args (.inject_float n)
   case Osingleconst n => exact nullary_inj args (.inject_single n)
-  case Oaddrsymbol _ _ => exact nullary_inj args (sym _ _)
+  case Oaddrsymbol _ _ => exact nullary_inj args (sym _ _ (.head _))
   case Oaddrstack _ => exact nullary_inj args (Val.offset_ptr_inject _ _ _ _ stack)
   case Oshift s a => exact unary_inj args (fun hx => .some (shift_inj s a hx))
   case Oadd => exact binary_inj args (fun hx hy => .some (Val.add_inject _ _ _ _ _ hx hy))
@@ -238,5 +238,15 @@ theorem eval_operation_inject {F V : Type u} {F' V' : Type v}
       | inject_list_nil => exact .none
       | inject_list_cons hy tail =>
         exact .some (Val.select_inject _ _ _ _ _ _ _ ty (cond_inj c tail mem) hx hy)
+
+theorem eval_operation_inject {F V : Type u} {F' V' : Type v}
+    {ge : Genv.T F V} {ge' : Genv.T F' V'} {sp sp' : Val}
+    {op : Operation} {m m' : Mem} {v : Val}
+    (sym : ∀ id ofs, Val.inject j (Genv.symbol_address ge id ofs)
+      (Genv.symbol_address ge' id ofs))
+    (mem : Mem.inject j m m') (stack : Val.inject j sp sp') (args : Val.inject_list j xs ys)
+    (ev : eval_operation ge sp op xs m = some v) :
+    ∃ w, eval_operation ge' sp' op ys m' = some w ∧ Val.inject j v w :=
+  EvalInject.operation (fun id ofs _ => sym id ofs) (.inject mem) stack args ev
 
 end LCC.AArch64
