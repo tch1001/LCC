@@ -510,3 +510,4 @@ import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
 import LCC.Cparser.ElabFunComplete
 import LCC.Cparser.ElabFunConservative
+import LCC.Cparser.ElabScalarProof
