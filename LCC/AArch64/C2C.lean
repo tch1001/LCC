@@ -65,7 +65,7 @@ import LCC.AArch64.Cparser.ExtendedAsm
 import LCC.AArch64.Cparser.Unblock
 import LCC.Cfrontend.Csyntax
 import LCC.AArch64.Ctyping
-import LCC.Cfrontend.Initializers
+import LCC.AArch64.Initializers
 import LCC.Cfrontend.Atoms
 import LCC.AArch64.CPragmas
 import LCC.Common.Sections

@@ -5,7 +5,8 @@
    and Events libraries read the data model from LCC.X86.Archi, which agrees
    with AArch64. Everything else must be on the list below.
    Run with lake env lean tests/AArch64Boundary.lean -/
-import LCC.AArch64.Compiler
+import LCC.AArch64.ExpandedCompiler
+import LCC.AArch64.Pipeline
 import Lean.Elab.Command
 
 open Lean Elab Command
@@ -64,14 +65,35 @@ private def unused : List Name :=
 private def headlines : List Name :=
   [`LCC.AArch64.Compiler.transf_c_program_correct,
    `LCC.AArch64.Compiler.separate_transf_c_program_correct,
+   `LCC.AArch64.ExpandedCompiler.transf_c_program_correct,
+   `LCC.AArch64.ExpandedCompiler.compile_correct,
    `LCC.AArch64.CminorBackend.separate_correct, `LCC.AArch64.SelBackend.compile_forward,
    `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
 
+private def allowed (n : Name) : Bool :=
+  dataModel.contains n || unused.contains n || syntaxOf.any (·.isPrefixOf n)
+
 run_cmd liftCoreM do
-  let found ← leaks headlines
-  for n in found do
-    unless dataModel.contains n || unused.contains n || syntaxOf.any (·.isPrefixOf n) do
+  for n in ← leaks headlines do
+    unless allowed n do
       throwError "x86-64 definition {n} is reachable from the AArch64 statements"
+
+/- The executable compiler, whose front end and printer have no proof, does not
+   run x86-64 code either. Shared are the names of atoms, the output of numbers
+   and strings, and the rounding of floating-point literals, which are no NaNs. -/
+run_cmd liftCoreM do
+  let env ← getEnv
+  for n in ← leaks [`LCC.AArch64.Pipeline.parse, `LCC.AArch64.Pipeline.assembly] do
+    let some i := env.getModuleIdxFor? n | continue
+    unless allowed n || n == `LCC.Archi.float_conversion_default_nan ||
+        [`LCC.Backend.PrintAsmaux, `LCC.Cfrontend.PrintCsyntax, `LCC.Cfrontend.Atoms].contains
+          env.header.moduleNames[i.toNat]! do
+      throwError "x86-64 definition {n} is reachable from the AArch64 compiler"
+  for m in ["Cutil", "Ceval", "Elab", "StructPassing", "ExtendedAsm"] do
+    if (closure env [`LCC.AArch64.Pipeline.parse] {}).toList.any fun n =>
+        env.getModuleIdxFor? n |>.any fun i =>
+          env.header.moduleNames[i.toNat]! == `LCC.Cparser ++ m.toName then
+      throwError "the front end of the AArch64 compiler uses LCC.Cparser.{m}"
 
 /- The headline theorems use the three axioms of Lean's library and no other. -/
 run_cmd liftCoreM do

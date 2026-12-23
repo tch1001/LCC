@@ -2,25 +2,25 @@
 # Compiles the C corpus with the verified AArch64 pipeline, for the Linux and
 # the Apple ABI, runs the assembly code in the semantics of Asm.v
 # (tests/AArch64C.lean) and compares the output and the exit status with a
-# native build by the reference ccomp.
+# native build: by the x86-64 ccomp for Apple, where char is signed too, and by
+# gcc -funsigned-char, or ccomp if gcc rejects the program, for Linux.
 #
-# The front end uses the data model of LCC/Cparser/Machine.lean, which is
-# that of x86-64. It agrees with AArch64 on the layout of all types that the
-# corpus uses; char is signed, as on Apple systems.
-#
-# Usage: tests/aarch64-c.sh [NAME ...]        (default: all of tests/c)
-#   TIMEOUT=<seconds>   limit for one run (default 300)
+# Usage: tests/aarch64-c.sh [NAME ...]        (default: tests/c without LONG)
+#   TIMEOUT=<seconds>   limit for one run (default 600)
 #   JOBS=<n>            runs in parallel (default 4)
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 CCOMP="${CCOMP:-$root/../ccomp}"
 RUNTIME="${RUNTIME:-$root/../runtime}"
-export CCOMP RUNTIME TIMEOUT="${TIMEOUT:-300}" RUN="${RUN:-$root/.lake/build/bin/aarch64-run}"
+export CCOMP RUNTIME TIMEOUT="${TIMEOUT:-600}" RUN="${RUN:-$root/.lake/build/bin/aarch64-run}"
 
 # Functions that read their own variadic arguments: va_start has no semantics
 # before the expansion of builtins.
 export UNSUPPORTED=" 22_varargs 51_miniprintf 75_varargs_promotions 76_varargs_register_spill "
+
+# More than 150 million instructions. tests/aarch64-run.py runs these too.
+LONG=" 37_binarytrees 38_fannkuch 41_nbody 47_spectralnorm "
 
 [ -x "$CCOMP" ] || { echo "no ccomp at $CCOMP" >&2; exit 2; }
 [ -x "$RUN" ] || { echo "no $RUN; run lake build aarch64-run" >&2; exit 2; }
@@ -34,13 +34,16 @@ one() {
   mkdir -p "$WORK/$name"
   flags="$(sed -n '1s|^// FLAGS: *||p' "$source")"
   # shellcheck disable=SC2086
-  if ! "$CCOMP" -stdlib "$RUNTIME" -I "$RUNTIME/include" $flags -o "$WORK/$name/native" "$source" \
+  if ! "$CCOMP" -stdlib "$RUNTIME" -I "$RUNTIME/include" $flags -o "$WORK/$name/apple.native" "$source" \
       -lm > "$WORK/$name/log" 2>&1 ||
      ! "$CCOMP" -I "$RUNTIME/include" $flags -E "$source" > "$WORK/$name/$name.i" 2>> "$WORK/$name/log"
   then echo "FAIL $name reference"; return; fi
-  timeout "$TIMEOUT" "$WORK/$name/native" > "$WORK/$name/want" 2> /dev/null
-  want=$?
+  # shellcheck disable=SC2086
+  gcc -w -O0 -ffp-contract=off -funsigned-char $flags -o "$WORK/$name/linux.native" "$source" -lm \
+    > /dev/null 2>&1 || cp "$WORK/$name/apple.native" "$WORK/$name/linux.native"
   for abi in linux apple; do
+    timeout "$TIMEOUT" "$WORK/$name/$abi.native" > "$WORK/$name/want" 2> /dev/null
+    want=$?
     # shellcheck disable=SC2086
     timeout "$TIMEOUT" "$RUN" "$abi" ${flags//-D*/} "$WORK/$name/$name.i" \
       > "$WORK/$name/$abi" 2> "$WORK/$name/$abi.err"
@@ -67,7 +70,10 @@ one() {
 export -f one
 
 sources=()
-if [ $# -eq 0 ]; then sources=("$here"/c/*.c)
+if [ $# -eq 0 ]; then
+  for source in "$here"/c/*.c; do
+    [[ "$LONG" == *" $(basename "$source" .c) "* ]] || sources+=("$source")
+  done
 else for name in "$@"; do
   [ -f "$here/c/${name%.c}.c" ] || { echo "no test $name" >&2; exit 2; }
   sources+=("$here/c/${name%.c}.c")

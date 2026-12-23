@@ -23,7 +23,7 @@ IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.{m}"
             for m in """Cop Csem Cstrategy Ctyping Clight Csharpminor SimplExpr SimplExprspec
-                SimplLocals Cshmgen Cminorgen""".split()}
+                SimplLocals Cshmgen Cminorgen Initializers""".split()}
 IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
             for m in """SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof
                 SelectLongproof SelectDivproof ValueAOp ConstpropOp ConstpropOpproof CombineOp
@@ -416,6 +416,8 @@ def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
         "edits": BUILTIN_SEL + [("(.BI_standard (.BI_select T))", "(.BI_select T)")],
     },
     "Cstrategy": FRONT,
+    "Initializers": FRONT | {"imports": ["LCC.Cfrontend.Csyntax", "LCC.AArch64.Cop"]},
+    "Initializersproof": FRONT,
     "Clight": FRONT | {"imports": ["LCC.AArch64.ExternalCalls"]},
     "SimplExpr": FRONT,
     "SimplExprspec": FRONT,

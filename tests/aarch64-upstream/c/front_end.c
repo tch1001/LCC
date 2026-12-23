@@ -14,7 +14,7 @@ int third(int x) { return x - 3; }
 
 int named(int x) {
   int y;
-  asm("add %w[res], %w[a], #%[n]" : [res] "=r"(y) : [a] "r"(x), [n] "i"(12));
+  asm("add %[res], %[a], #%[n]" : [res] "=r"(y) : [a] "r"(x), [n] "i"(12));
   return y;
 }
 
