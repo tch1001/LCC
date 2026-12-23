@@ -469,6 +469,8 @@ import LCC.ARM.ExpandFrameProof
 import LCC.Cfrontend.C2CLoopFor
 import LCC.Cparser.ElabGroupProof
 import LCC.Cfrontend.C2CLoopProgram
+import LCC.Cfrontend.C2CCallMemory
+import LCC.Cfrontend.C2CCallExpr
 import LCC.Driver.Integration.Interpret
 import LCC.ARM.PrintAsmProof
 import LCC.ARM.LinearBackend
