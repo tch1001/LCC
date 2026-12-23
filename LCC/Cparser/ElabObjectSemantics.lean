@@ -3,53 +3,86 @@
   on the parser's Cabs tree. Names are resolved in the scope of the
   expression, and types are computed from the declarations.
 
-  The memory, the loads and stores and the log of accesses are those of
-  `CSemantics.Objects`. The rules for each form of expression are written
-  here again, for the source.
+  The memory, the log of accesses and the rules of the operators on
+  evaluated operands are those of `CSemantics.Objects`. Everything that
+  depends on the text is defined here: scopes, declared types, the types of
+  expressions, conversions, null pointer constants and initializers.
 -/
 import LCC.Cparser.ElabObjectTypes
 import LCC.Cparser.ObjectRun
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open Scalars (machineType literal number character isComparison)
-open CSemantics.Objects (Item Out Log Oracle Names apart settle effects pointer after)
+open Scalars (machineType literal number character)
+open CSemantics.Objects (Item Out Log Oracle Composites apart effects after rvalue converted
+  assign evalUnary evalBinary evalConditional evalCall evalMore)
 
-/-- The layout of structures, for the shared rules of loads and stores. -/
-def shared (ce : Ctypes.composite_env) : Names := { env := ce }
-
-/-- What an activation knows. `slots` has its local objects by position. -/
+/-- What an activation knows. `slots` has its local objects by position,
+    each with its block and its size. -/
 structure Ctx where
   env : Ctypes.composite_env
   symbol : Symbol → Option Block
   literal : C.constant → Option Block
   call : Oracle
-  slots : List (Nat × Block)
+  slots : List (Nat × Block × Int)
+
+/-- The layout of structures, for the shared rules. -/
+def layout (ce : Ctypes.composite_env) : Composites := { env := ce }
 
 def Ctx.object (Γ : Ctx) : Ref → Option Block
-  | .slot i => Γ.slots.lookup i
+  | .slot i => (Γ.slots.lookup i).map (·.1)
   | .symbol s => Γ.symbol s
-
-/-- The value after an evaluation of an expression of type `t`. -/
-def load (ce : Ctypes.composite_env) (t : Option Ty) (r : Option (Out Item)) :
-    Option (Out Val) := do
-  let (i, m, X) ← r
-  let (v, Y) ← CSemantics.Objects.fetch (shared ce) (← t) m i
-  return (v, m, X ++ Y)
 
 /-- The bytes of a string literal. -/
 def text (cs : List char_code) : C.constant :=
   .CStr (String.ofList (cs.map fun c => Char.ofNat (c % 256)))
 
+/-! ## Operators -/
+
+/-- The operators whose rules `CSemantics.Objects` has. -/
+def unaryTo : unary_operator → C.unary_operator
+  | .MINUS => .Ominus | .PLUS => .Oplus | .NOT => .Olognot | .BNOT => .Onot
+  | .MEMOF => .Oderef | .ADDROF => .Oaddrof
+  | .PREINCR => .Opreincr | .POSINCR => .Opostincr
+  | .PREDECR => .Opredecr | .POSDECR => .Opostdecr
+
+def binaryTo : binary_operator → C.binary_operator
+  | .ADD => .Oadd | .SUB => .Osub | .MUL => .Omul | .DIV => .Odiv | .MOD => .Omod
+  | .AND => .Ologand | .OR => .Ologor | .BAND => .Oand | .BOR => .Oor | .XOR => .Oxor
+  | .SHL => .Oshl | .SHR => .Oshr
+  | .EQ => .Oeq | .NE => .One | .LT => .Olt | .GT => .Ogt | .LE => .Ole | .GE => .Oge
+  | .ASSIGN => .Oassign
+  | .ADD_ASSIGN => .Oadd_assign | .SUB_ASSIGN => .Osub_assign | .MUL_ASSIGN => .Omul_assign
+  | .DIV_ASSIGN => .Odiv_assign | .MOD_ASSIGN => .Omod_assign | .BAND_ASSIGN => .Oand_assign
+  | .BOR_ASSIGN => .Oor_assign | .XOR_ASSIGN => .Oxor_assign | .SHL_ASSIGN => .Oshl_assign
+  | .SHR_ASSIGN => .Oshr_assign
+  | .COMMA => .Ocomma
+
+def isCompare : binary_operator → Bool
+  | .EQ | .NE | .LT | .GT | .LE | .GE => true
+  | _ => false
+
+def isDeref : unary_operator → Bool | .MEMOF => true | _ => false
+
+/-- An operand that is a constant zero becomes a null pointer if the other
+    one is a pointer of the type `t`. -/
+def isNull (t : Ty) (e : expression) : Bool := isPointer t && isZero e
+
 /-- The null pointer that a constant zero becomes. -/
-def nullPointer (m : Mem) : Option (Out Val) := do
-  return (← Cop.sem_cast (number .IInt 0) int pointerToVoid m, m, [])
+def nullItem (K : Composites) (m : Mem) : Option (Out Item) := do
+  let (v, m, X) ← converted K int pointerToVoid (some (.value (number .IInt 0), m, []))
+  return (.value v, m, X)
 
-/-- The value and type of an operand, unless it is a null pointer constant. -/
-def operand (null : Bool) (m : Mem) (r : Option (Out Val)) : Option (Out Val) :=
-  if null then nullPointer m else r
+def orNull (K : Composites) (null : Bool) (m : Mem) (r : Option (Out Item)) : Option (Out Item) :=
+  if null then nullItem K m else r
 
-def operandType (null : Bool) (t : Ty) : Ty := if null then pointerToVoid else t
+def orNullType (null : Bool) (t : Ty) : Ty := if null then pointerToVoid else t
+
+/-- The type in which a compound assignment computes. -/
+def computeType (op : binary_operator) (s t : Ty) : Option Ty :=
+  match Scalars.binary op with
+  | .update u => ok (Ctyping.type_binop u s t)
+  | _ => none
 
 /-! ## Expressions -/
 
@@ -76,118 +109,39 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       return (.value (Vptrofs (POfs.repr (Ctypes.sizeof Γ.env (← typeName ρ n)))), m, [])
   | .ALIGNOF n => do
       return (.value (Vptrofs (POfs.repr (Ctypes.alignof Γ.env (← typeName ρ n)))), m, [])
-  | .UNARY op a =>
-      match op with
-      | .MEMOF => do
-          -- `*f` for a function is the function.
-          if (typeOf Γ.env ρ a).any isFunction then eval Γ ρ m a else
-            let (v, m, X) ← load Γ.env (typeOf Γ.env ρ a) (eval Γ ρ m a)
-            return (← pointer v, m, X)
-      | .ADDROF => do
-          let (.place b o, m, X) ← eval Γ ρ m a | none
-          return (.value (.Vptr b o), m, X)
-      | op =>
-          match Scalars.unary op with
-          | .value u => do
-              let (v, m, X) ← load Γ.env (typeOf Γ.env ρ a) (eval Γ ρ m a)
-              return (.value (← Cop.sem_unary_operation u v (← typeOf Γ.env ρ a) m), m, X)
-          | .plus => do
-              let (v, m, X) ← load Γ.env (typeOf Γ.env ρ a) (eval Γ ρ m a)
-              return (.value v, m, X)
-          | .step d first => do
-              let (.place b o, m, X) ← eval Γ ρ m a | none
-              let t ← typeOf Γ.env ρ a
-              let (old, Y) ← CSemantics.Objects.fetch (shared Γ.env) t m (.place b o)
-              let new ← CSemantics.Objects.stepped (shared Γ.env) d old t m
-              let (m, Z) ← CSemantics.Objects.assign (shared Γ.env) t b o new m
-              guard (apart (effects X) Z)
-              return (.value (if first then new else old), m, X ++ Y ++ Z)
-          | .none => none
+  | .UNARY op a => do
+      let t ← typeOf Γ.env ρ a
+      -- `*f` for a function is the function.
+      if isDeref op && isFunction t then eval Γ ρ m a
+      else evalUnary (layout Γ.env) (unaryTo op) t (eval Γ ρ m a)
   | .BINARY op a b => do
       let s ← typeOf Γ.env ρ a
       let t ← typeOf Γ.env ρ b
-      match Scalars.binary op with
-      | .value u => do
-          let left := isComparison u && isPointer t && isZero a
-          let right := isComparison u && isPointer s && isZero b
-          let (v, m, X) ← operand left m (load Γ.env (some s) (eval Γ ρ m a))
-          let (w, m, Y) ← operand right m (load Γ.env (some t) (eval Γ ρ m b))
-          guard (apart X Y)
-          let r ← Cop.sem_binary_operation Γ.env u v (operandType left s) w (operandType right t) m
-          return (.value r, m, X ++ Y)
-      | .comma => do
-          let (_, m, X) ← load Γ.env (some s) (eval Γ ρ m a)
-          let (w, m, Y) ← load Γ.env (some t) (eval Γ ρ m b)
-          return (.value w, m, settle X ++ Y)
-      | .both => do
-          let (v, m, X) ← load Γ.env (some s) (eval Γ ρ m a)
-          if ← Cop.bool_val v s m then
-            let (w, m, Y) ← load Γ.env (some t) (eval Γ ρ m b)
-            return (.value (Val.of_bool (← Cop.bool_val w t m)), m, settle X ++ Y)
-          else return (.value (Val.of_bool false), m, settle X)
-      | .either => do
-          let (v, m, X) ← load Γ.env (some s) (eval Γ ρ m a)
-          if ← Cop.bool_val v s m then return (.value (Val.of_bool true), m, settle X)
-          else
-            let (w, m, Y) ← load Γ.env (some t) (eval Γ ρ m b)
-            return (.value (Val.of_bool (← Cop.bool_val w t m)), m, settle X ++ Y)
-      | .assign => do
-          let (.place p o, m, X) ← eval Γ ρ m a | none
-          let (v, m, Y) ← load Γ.env (some t) (eval Γ ρ m b)
-          guard (apart X Y)
-          let w ← Cop.sem_cast v t s m
-          let (m, Z) ← CSemantics.Objects.assign (shared Γ.env) s p o w m
-          guard (apart (effects (X ++ Y)) Z)
-          return (.value w, m, X ++ Y ++ Z)
-      | .update u => do
-          let (.place p o, m, X) ← eval Γ ρ m a | none
-          let (v, m, Y) ← load Γ.env (some t) (eval Γ ρ m b)
-          let (old, R) ← CSemantics.Objects.fetch (shared Γ.env) s m (.place p o)
-          guard (apart (X ++ R) Y)
-          let r ← Cop.sem_binary_operation Γ.env u old s v t m
-          let w ← Cop.sem_cast r (← ok (Ctyping.type_binop u s t)) s m
-          let (m, Z) ← CSemantics.Objects.assign (shared Γ.env) s p o w m
-          guard (apart (effects (X ++ Y)) Z)
-          return (.value w, m, X ++ R ++ Y ++ Z)
+      let left := isCompare op && isNull t a
+      let right := isCompare op && isNull s b
+      evalBinary (layout Γ.env) (binaryTo op) (orNullType left s) (orNullType right t)
+        (computeType op s t) (orNull (layout Γ.env) left m (eval Γ ρ m a))
+        fun m => orNull (layout Γ.env) right m (eval Γ ρ m b)
   | .INDEX a b => do
-      let s ← typeOf Γ.env ρ a
-      let t ← typeOf Γ.env ρ b
-      let (v, m, X) ← load Γ.env (some s) (eval Γ ρ m a)
-      let (w, m, Y) ← load Γ.env (some t) (eval Γ ρ m b)
-      guard (apart X Y)
-      let r ← Cop.sem_binary_operation Γ.env .Oadd v s w t m
-      return (← pointer r, m, X ++ Y)
+      evalBinary (layout Γ.env) .Oindex (← typeOf Γ.env ρ a) (← typeOf Γ.env ρ b) none
+        (eval Γ ρ m a) fun m => eval Γ ρ m b
   | .MEMBEROF a f => do
-      let (.place b o, m, X) ← eval Γ ρ m a | none
-      return (← CSemantics.Objects.member (shared Γ.env) f (← typeOf Γ.env ρ a) b o, m, X)
+      evalUnary (layout Γ.env) (.Odot f) (← typeOf Γ.env ρ a) (eval Γ ρ m a)
   | .MEMBEROFPTR a f => do
-      let (.Vptr b o, m, X) ← load Γ.env (typeOf Γ.env ρ a) (eval Γ ρ m a) | none
-      let .Tpointer t _ ← decay <$> typeOf Γ.env ρ a | none
-      return (← CSemantics.Objects.member (shared Γ.env) f t b o, m, X)
+      evalUnary (layout Γ.env) (.Oarrow f) (← typeOf Γ.env ρ a) (eval Γ ρ m a)
   | .QUESTION c a b => do
       let s ← typeOf Γ.env ρ a
       let t ← typeOf Γ.env ρ b
-      let r ← branchType s t a b
-      let (v, m, X) ← load Γ.env (typeOf Γ.env ρ c) (eval Γ ρ m c)
-      if ← Cop.bool_val v (← typeOf Γ.env ρ c) m then
-        let null := isPointer t && isZero a
-        let (w, m, Y) ← operand null m (load Γ.env (some s) (eval Γ ρ m a))
-        return (.value (← Cop.sem_cast w (operandType null s) r m), m, settle X ++ Y)
-      else
-        let null := isPointer s && isZero b
-        let (w, m, Y) ← operand null m (load Γ.env (some t) (eval Γ ρ m b))
-        return (.value (← Cop.sem_cast w (operandType null t) r m), m, settle X ++ Y)
+      evalConditional (layout Γ.env) (← typeOf Γ.env ρ c) (orNullType (isNull t a) s)
+        (orNullType (isNull s b) t) (← branchType s t a b) (eval Γ ρ m c)
+        (fun m => orNull (layout Γ.env) (isNull t a) m (eval Γ ρ m a))
+        fun m => orNull (layout Γ.env) (isNull s b) m (eval Γ ρ m b)
   | .CAST n (.SINGLE_INIT a) => do
-      let (v, m, X) ← load Γ.env (typeOf Γ.env ρ a) (eval Γ ρ m a)
-      return (.value (← Cop.sem_cast v (← typeOf Γ.env ρ a) (← typeName ρ n) m), m, X)
+      let (v, m, X) ← converted (layout Γ.env) (← typeOf Γ.env ρ a) (← typeName ρ n) (eval Γ ρ m a)
+      return (.value v, m, X)
   | .CALL f as => do
-      let (.Vptr b o, m, X) ← load Γ.env (typeOf Γ.env ρ f) (eval Γ ρ m f) | none
-      guard (o == POfs.zero)
-      let .fun_case_f ts r cc := Cop.classify_fun (← typeOf Γ.env ρ f) | none
-      let (vs, m, Y) ← evalArgs Γ ρ m as ts
-      guard (apart X Y)
-      let (v, m, Z) ← Γ.call b (.Tfunction ts r cc) vs m
-      return (.value v, m, settle (X ++ Y) ++ Z)
+      evalCall (layout Γ.env) Γ.call (← typeOf Γ.env ρ f) (eval Γ ρ m f)
+        fun m ts => evalArgs Γ ρ m as ts
   | _ => none
 termination_by e => sizeOf e
 decreasing_by all_goals (simp_wf <;> omega)
@@ -197,19 +151,20 @@ def evalArgs (Γ : Ctx) (ρ : Scope) (m : Mem) :
     List expression → List Ty → Option (Out (List Val))
   | [], [] => some ([], m, [])
   | a :: as, t :: ts => do
-      let (v, m, X) ← load Γ.env (typeOf Γ.env ρ a) (eval Γ ρ m a)
-      let w ← Cop.sem_cast v (← typeOf Γ.env ρ a) t m
-      let (ws, m, Y) ← evalArgs Γ ρ m as ts
-      guard (apart X Y)
-      return (w :: ws, m, X ++ Y)
+      evalMore (converted (layout Γ.env) (← typeOf Γ.env ρ a) t (eval Γ ρ m a))
+        fun m => evalArgs Γ ρ m as ts
   | _, _ => none
 termination_by es => sizeOf es
 decreasing_by all_goals (simp_wf <;> omega)
 end
 
 /-- The value of an expression. -/
-def value (Γ : Ctx) (ρ : Scope) (m : Mem) (e : expression) : Option (Out Val) :=
-  load Γ.env (typeOf Γ.env ρ e) (eval Γ ρ m e)
+def value (Γ : Ctx) (ρ : Scope) (m : Mem) (e : expression) : Option (Out Val) := do
+  rvalue (layout Γ.env) (← typeOf Γ.env ρ e) (eval Γ ρ m e)
+
+/-- The value of an expression converted to a type. -/
+def valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) (e : expression) : Option (Out Val) := do
+  converted (layout Γ.env) (← typeOf Γ.env ρ e) t (eval Γ ρ m e)
 
 /-- An omitted test is true. -/
 def test (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out Bool)
@@ -329,19 +284,18 @@ termination_by (sizeOf is, sizeOf ms)
 decreasing_by all_goals (simp_wf <;> omega)
 end
 
-/-- The value for a part, with its type. -/
-def Source.value (Γ : Ctx) (ρ : Scope) (m : Mem) : Source → Option (Ty × Out Val)
-  | .expr e => do return (← typeOf Γ.env ρ e, ← Objects.value Γ ρ m e)
-  | .number n => some (int, Scalars.number .IInt n, m, [])
-  | .null => do return (pointerToVoid, ← nullPointer m)
+/-- The value for a part of the type `t`. -/
+def Source.valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) : Source → Option (Out Val)
+  | .expr e => Objects.valueAt Γ ρ t m e
+  | .number n => converted (layout Γ.env) int t (some (.value (Scalars.number .IInt n), m, []))
+  | .null => converted (layout Γ.env) pointerToVoid t (nullItem (layout Γ.env) m)
 
 /-- Each part is assigned by a full expression. -/
 def assignAll (Γ : Ctx) (ρ : Scope) (b : Block) : List Step → Mem → Option (Out Unit)
   | [], m => some ((), m, [])
   | s :: ss, m => do
-      let (t, v, m, X) ← s.source.value Γ ρ m
-      let w ← Cop.sem_cast v t s.type m
-      let (m, Y) ← CSemantics.Objects.assign (shared Γ.env) s.type b s.offset w m
+      let (v, m, X) ← s.source.valueAt Γ ρ s.type m
+      let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
       guard (apart (effects X) Y)
       after (X ++ Y) (assignAll Γ ρ b ss m)
 

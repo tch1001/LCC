@@ -14,7 +14,7 @@ import LCC.Cparser.ElabObjectSemantics
 namespace LCC.Cparser.ElabProof.Objects
 
 open CSemantics.Objects (Out Oracle Flow after andThen again switched loop settle before enter join
-  exit allocate owned)
+  exit assign)
 open CSemantics.Scalars (Target)
 
 /-! ## Declarations -/
@@ -90,13 +90,12 @@ termination_by ss => sizeOf ss
 decreasing_by all_goals (simp_wf <;> omega)
 end
 
-/-- The local objects among the variables, with their sizes. -/
-def automatic (ce : Ctypes.composite_env) (ls : List Local) : List (Nat × Int) :=
-  (ls.filter (!·.static)).map fun l => (l.index, Ctypes.sizeof ce l.type)
+/-- The variables that are local objects. -/
+def automatic (ls : List Local) : List Local := ls.filter (!·.static)
 
-/-- Their blocks. -/
+/-- Their blocks and sizes. -/
 def blocks (Γ : Ctx) (ls : List Local) : Option (List (Block × Int)) :=
-  (automatic Γ.env ls).mapM fun (i, n) => do return (← Γ.slots.lookup i, n)
+  (automatic ls).mapM fun l => Γ.slots.lookup l.index
 
 /-- Reaching a declaration sets the object to its initializer, or makes it
     indeterminate. -/
@@ -104,9 +103,9 @@ def start (Γ : Ctx) : List Local → Mem → Option (Out Unit)
   | [], m => some ((), m, [])
   | l :: ls, m =>
       if l.static then start Γ ls m else do
-        let b ← Γ.slots.lookup l.index
+        let (b, n) ← Γ.slots.lookup l.index
         match l.init with
-        | .NO_INIT => start Γ ls (Mem.renew m b (Ctypes.sizeof Γ.env l.type))
+        | .NO_INIT => start Γ ls (Mem.renew m b n)
         | i => do
             let (_, m, X) ← assignAll Γ l.scope b (← plan Γ.env true l.type POfs.zero i) m
             after X (start Γ ls m)
@@ -164,16 +163,16 @@ def select (wide : Bool) (z : Int) (ρ : Scope) (b : statement) : Option Target 
 
 /-- The number that the case labels are compared with, and whether it has
     64 bits. -/
-def selector (t : Ty) (v : Val) : Option (Bool × Int) := do
+def selector (v : Val) (t : Ty) : Option (Bool × Int) := do
   return (Cop.classify_switch t == .switch_case_l, ← Cop.sem_switch_arg v t)
 
 /-- The lifetimes of the objects of a block end with its execution, and a
     pointer to one of them is no result. A jump to a label in the same
     block does not leave it. -/
-def leave (bs : List (Block × Int)) (inside : String → Bool) : Out Flow → Option (Out Flow)
+def leave (bs : List Block) (inside : String → Bool) : Out Flow → Option (Out Flow)
   | (.jumped l, m, X) => some (.jumped l, if inside l then m else exit bs m, X)
   | (.returned (.Vptr b o), m, X) =>
-      if bs.any (·.1 == b) then none else some (.returned (.Vptr b o), exit bs m, X)
+      if b ∈ bs then none else some (.returned (.Vptr b o), exit bs m, X)
   | (o, m, X) => some (o, exit bs m, X)
 
 /-! ## Statements -/
@@ -192,8 +191,8 @@ def run (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) : statement → Opt
       let (_, m, X) ← value Γ ρ m e
       return (.normal, m, X)
   | .RETURN (some e) _ => do
-      let (v, m, X) ← value Γ ρ m e
-      return (.returned (← Cop.sem_cast v (← typeOf Γ.env ρ e) R m), m, X)
+      let (v, m, X) ← valueAt Γ ρ R m e
+      return (.returned v, m, X)
   | .RETURN none _ => do
       guard (R = .Tvoid)
       return (.returned .Vundef, m, [])
@@ -222,17 +221,17 @@ def run (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) : statement → Opt
       let (σ, ls) ← introduce ρ d
       let bs ← blocks Γ ls
       let (_, m, X) ← start Γ ls (enter bs m)
-      leave bs (fun l => holds (.label l) σ b)
+      leave (bs.map (·.1)) (fun l => holds (.label l) σ b)
         (← after X (loop (test Γ σ · c) (fun m => run Γ R n σ m b) (action Γ σ · j) n m))
   | .SWITCH e b _ => do
       let (v, m, X) ← value Γ ρ m e
-      let (wide, z) ← selector (← typeOf Γ.env ρ e) v
+      let (wide, z) ← selector v (← typeOf Γ.env ρ e)
       match select wide z ρ b with
       | none => return (.normal, m, X)
       | some t => after X (switched <$> resume Γ R n t ρ m b)
   | .BLOCK ss _ => do
       let bs ← blocks Γ (← direct ρ ss)
-      leave bs (fun l => holdsList (.label l) ρ ss) (← runList Γ R n ρ (enter bs m) ss)
+      leave (bs.map (·.1)) (fun l => holdsList (.label l) ρ ss) (← runList Γ R n ρ (enter bs m) ss)
   | _ => none
 termination_by s => (sizeOf s, 0)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -266,7 +265,7 @@ def resume (Γ : Ctx) (R : Ty) (n : Nat) (t : Target) (ρ : Scope) (m : Mem) :
       let (σ, ls) ← introduce ρ d
       let bs ← blocks Γ ls
       guard (holds t σ b)
-      leave bs (fun l => holds (.label l) σ b) (← do
+      leave (bs.map (·.1)) (fun l => holds (.label l) σ b) (← do
         again (← resume Γ R n t σ (join bs m) b) (fun m => do
           let (_, m, X) ← action Γ σ m j
           after X (loop (test Γ σ · c) (fun m => run Γ R n σ m b) (action Γ σ · j) n m)))
@@ -277,7 +276,7 @@ def resume (Γ : Ctx) (R : Ty) (n : Nat) (t : Target) (ρ : Scope) (m : Mem) :
   | .SWITCH _ b _ => if t.deep then switched <$> resume Γ R n t ρ m b else none
   | .BLOCK ss _ => do
       let bs ← blocks Γ (← direct ρ ss)
-      leave bs (fun l => holdsList (.label l) ρ ss) (← resumeList Γ R n t ρ (join bs m) ss)
+      leave (bs.map (·.1)) (fun l => holdsList (.label l) ρ ss) (← resumeList Γ R n t ρ (join bs m) ss)
   | _ => none
 termination_by s => (sizeOf s, 0)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -299,6 +298,14 @@ end
 
 /-! ## Functions -/
 
+/-- TEMPORARY copy, until typed's version is merged. -/
+def allocate : List (Nat × Int × Bool) → Mem → List (Nat × Block × Int) × Mem
+  | [], m => ([], m)
+  | (i, n, live) :: ds, m =>
+      let r := Mem.alloc m 0 (if live then n else 0)
+      let s := allocate ds r.1
+      ((i, r.2, n) :: s.1, s.2)
+
 /-- A function definition. The scope is that of the body, with the
     parameters, which are its first objects. -/
 structure Function where
@@ -312,10 +319,10 @@ def Function.type (d : Function) : Ty := .Tfunction d.params d.ret cc_default
 
 /-- Parameters are initialized objects, and their number must match. -/
 def bindParams (ce : Ctypes.composite_env) :
-    List Ty → List (Nat × Block) → List Val → Mem → Option Mem
+    List Ty → List (Nat × Block × Int) → List Val → Mem → Option Mem
   | [], _, [], m => some m
-  | t :: ts, (_, b) :: E, v :: vs, m => do
-      let (m, _) ← CSemantics.Objects.assign (shared ce) t b POfs.zero v m
+  | t :: ts, (_, b, _) :: E, v :: vs, m => do
+      let (_, m, _) ← assign (layout ce) t b POfs.zero v m
       bindParams ce ts E vs m
   | _, _, _, _ => none
 
@@ -333,22 +340,26 @@ def finish (enter : String → Mem → Option (Out Flow)) (end? : Option Val) :
   | n+1, (.jumped l, m, X) => do after X (finish enter end? n (← enter l m))
   | _, _ => none
 
-def sizes (ce : Ctypes.composite_env) (ts : List Ty) : List (Nat × Int) :=
-  ts.zipIdx.map fun (t, i) => (i, Ctypes.sizeof ce t)
+/-- The objects of an activation: the parameters, which are alive from the
+    start, and the local objects, with their sizes. -/
+def Function.objects (ce : Ctypes.composite_env) (d : Function) (ls : List Local) :
+    List (Nat × Int × Bool) :=
+  d.params.zipIdx.map (fun (t, i) => (i, Ctypes.sizeof ce t, true)) ++
+    (automatic ls).map fun l => (l.index, Ctypes.sizeof ce l.type, false)
 
 /-- An activation. The caller sees the accesses to objects it could know. -/
 def runFunction (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
     (literal : C.constant → Option Block) (φ : Oracle) (n : Nat) (d : Function) (vs : List Val)
     (m : Mem) : Option (Out Val) := do
   let ls ← nested d.scope d.body
-  let ds := sizes ce d.params
-  let (E, m₁) := allocate true ds m
-  let (E', m₂) := allocate false (automatic ce ls) m₁
-  let m₃ ← bindParams ce d.params E vs m₂
-  let Γ : Ctx := ⟨ce, symbol, literal, φ, E ++ E'⟩
-  let (v, m₄, X) ← finish (fun l m => resume Γ d.ret n (.label l) d.scope m d.body) d.atEnd n
-    (← run Γ d.ret n d.scope m₃ d.body)
-  return (v, ← Mem.free_list m₄ (owned E ds), settle (before m.nextblock X))
+  let (E, m₁) := allocate (d.objects ce ls) m
+  let m₂ ← bindParams ce d.params E vs m₁
+  let Γ : Ctx := ⟨ce, symbol, literal, φ, E⟩
+  let (v, m₃, X) ← finish (fun l m => resume Γ d.ret n (.label l) d.scope m d.body) d.atEnd n
+    (← run Γ d.ret n d.scope m₂ d.body)
+  let m₄ ← Mem.free_list (exit ((E.drop d.params.length).map (·.2.1)) m₃)
+    ((E.take d.params.length).map fun s => (s.2.1, 0, s.2.2))
+  return (v, m₄, settle (before m.nextblock X))
 
 /-- One unit of budget is spent on entering a function. The type that the
     caller uses must be that of the definition. -/

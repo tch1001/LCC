@@ -1,8 +1,7 @@
 /-
   Source semantics of whole units with objects in memory: declarations at
   file scope, the objects with static storage, their initialization, and
-  the exit value. A parameter `τ` numbers the structures and unions in the
-  order of their definitions.
+  the exit value.
 
   Every object and function gets one block, in the order of the
   definitions, then every string literal. This is the layout of the typed
@@ -70,9 +69,12 @@ def enumerators (T : Table) (n : Int) :
         | some e => integer (← constant T.scope e)
       enumerators (← T.declare x (.constant n)) (n + 1) is
 
+/-- Structures and unions are numbered in the order of their definitions. -/
+def tagAtom (n : Nat) : Ident := Pos.ofNat2 (n + 1)
+
 /-- A specifier that defines a tag is replaced by one that names it. The
     name of an untagged structure is a number, which no identifier is. -/
-def Table.tagged (τ : Nat → Ident) (T : Table) : spec_elem → Option (Table × spec_elem)
+def Table.tagged (T : Table) : spec_elem → Option (Table × spec_elem)
   | .SpecType (.Tstruct_union su x (some gs) []) => do
       let n := T.defs.length
       let x := x.getD (toString n)
@@ -80,9 +82,9 @@ def Table.tagged (τ : Nat → Ident) (T : Table) : spec_elem → Option (Table 
       let kind := match su with
         | .STRUCT => Ctypes.struct_or_union.Struct
         | .UNION => .Union
-      let ρ := { T.scope with tags := (x, .composite kind (τ n)) :: T.scope.tags }
+      let ρ := { T.scope with tags := (x, .composite kind (tagAtom n)) :: T.scope.tags }
       let ms ← gs.mapM (fieldGroup ρ)
-      return ({ T with scope := ρ, defs := T.defs ++ [.Composite (τ n) kind ms.flatten Ctypes.noattr] },
+      return ({ T with scope := ρ, defs := T.defs ++ [.Composite (tagAtom n) kind ms.flatten Ctypes.noattr] },
         .SpecType (.Tstruct_union su (some x) none []))
   | .SpecType (.Tenum x (some is) []) => do
       let T ← enumerators T 0 is
@@ -94,12 +96,12 @@ def Table.tagged (τ : Nat → Ident) (T : Table) : spec_elem → Option (Table 
             .SpecType .Tint)
   | s => some (T, s)
 
-def Table.specifiers (τ : Nat → Ident) (T : Table) :
+def Table.specifiers (T : Table) :
     List spec_elem → Option (Table × List spec_elem)
   | [] => some (T, [])
   | s :: ss => do
-      let (T, s) ← T.tagged τ s
-      let (T, ss) ← T.specifiers τ ss
+      let (T, s) ← T.tagged s
+      let (T, ss) ← T.specifiers ss
       return (T, s :: ss)
 
 /-- One declared name. An object is defined unless it is extern. An
@@ -136,9 +138,9 @@ def staticObject (f : String) (l : Local) : Object :=
   .variable (.block f l.index) l.type l.const l.init l.scope
 
 /-- The static objects of a function are defined before it. -/
-def Table.item (τ : Nat → Ident) (T : Table) : definition → Option Table
+def Table.item (T : Table) : definition → Option Table
   | .DECDEF (ss, ns) _ => do
-      let (T, ss) ← T.specifiers τ ss
+      let (T, ss) ← T.specifiers ss
       ns.foldlM (Table.name (← specifier ss)) T
   | .FUNDEF ss (.Name f d [] _) [] body _ => do
       let s ← specifier ss
@@ -187,7 +189,7 @@ def initLiterals (ce : Ctypes.composite_env) (fill : Bool) (t : Ty) (i : init_ex
   | i => ((plan ce fill t POfs.zero i).getD []).flatMap (·.source.literals)
 
 def localLiterals (ce : Ctypes.composite_env) (ls : List Local) : List C.constant :=
-  (ls.filter (!·.static)).flatMap fun l => initLiterals ce true l.type l.init
+  (automatic ls).flatMap fun l => initLiterals ce true l.type l.init
 
 def optLiterals (e : Option expression) : List C.constant := (e.map literals).getD []
 
@@ -279,12 +281,12 @@ def functions (os : List Object) : List Function := os.filterMap fun
   | .function d => some d
   | _ => none
 
-def table (τ : Nat → Ident) (src : List definition) : Option Table := src.foldlM (Table.item τ) {}
+def table (src : List definition) : Option Table := src.foldlM (Table.item) {}
 
 /-- The exit value of a unit. The unique main is entered without arguments
     and returns an int. -/
-def evalProgram (τ : Nat → Ident) (n : Nat) (src : List definition) : Option Int32 := do
-  let T ← table τ src
+def evalProgram (n : Nat) (src : List definition) : Option Int32 := do
+  let T ← table src
   let I ← T.image
   let [d] := (functions T.objects).filter (·.name == "main") | none
   let (.Vint r, _) ← runFunction I.env I.symbol I.literal
