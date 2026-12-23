@@ -20,6 +20,9 @@ IMPORTS = {
 }
 IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
+IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.{m}"
+            for m in """Cop Csem Cstrategy Ctyping Clight Csharpminor SimplExpr SimplExprspec
+                SimplLocals Cshmgen Cminorgen""".split()}
 IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
             for m in """SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof
                 SelectLongproof SelectDivproof""".split()}
@@ -31,10 +34,12 @@ IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.Externa
 IMPORTS["LCC.Backend.Linear"] = "import LCC.AArch64.LTL"
 
 REGEXES = [
-    # Cminor has its syntax in LCC.Cminor and its semantics here.
-    (r"(?m)^(open .*)\bCminor\b", r"\1AArch64.Cminor"),
+    # Cminor and Cop have their syntax in LCC and their semantics here.
+    (r"(?m)^(open .*)(?<!\.)\b(Cminor|Cop)\b(?!\.)", r"\1AArch64.\2"),
     # The ABI selects the argument locations.
     (r"(?<![\w.])loc_arguments(_acceptable)? (?=[(\w])", r"loc_arguments\1 abi.kind "),
+    (r"(?<![\w.])(parameter|return_value)_needs_normalization (?=[(\w])",
+     r"\1_needs_normalization abi.kind "),
     # The proof for x86-64 takes the program instead of its global environment.
     (r"(S(?:elect|plit)Longproof\.eval_\w+) tprog ", r"\1 (Genv.globalenv tprog) "),
     # Same lemmas with another order or number of explicit arguments.
@@ -42,10 +47,30 @@ REGEXES = [
     (r"is_move_operation_correct \w+ \w+ \w+ (\w+)", r"is_move_operation_correct \1"),
 ]
 
+# The front end reads the data model from the shared libraries: LCC.Archi and
+# the Archi of the target are equal by computation. The ABI matters only
+# where narrow arguments and results are normalised.
+FRONT = {"dir": "LCC/Cfrontend", "prelude": "\n",
+         "regexes": [(r"(?<![\w.])Archi\.", "LCC.Archi.")]}
+
+
+def float_operations(args, count):
+    """Edits that select the target's NaN results in the operations of Cop.v."""
+    return [(f"({source}.{op} {args})", f"({new}.{op} {args})", count)
+            for source, new in (("Float", "FP64"), ("Float32'", "FP32"))
+            for op in ("add", "sub", "mul", "div")]
+
+
+# The semantics of external calls looks builtins up without the abbreviation.
+BUILTIN_SEL = [('have hlk : lookup_builtin_function "__builtin_sel" sg =',
+                'have hlk : lookup_builtin standard_builtin_sig "__builtin_sel" sg standard_builtin_table ='),
+               (" lookup_builtin_function,", "", None)]
+
 MODULES = {
     # Corollaries of external_call_spec for the target's builtin semantics.
     "ExternalCalls": {
         "source": "LCC/Common/Events.lean",
+        "prelude": "\n",
         "imports": ["LCC.AArch64.Conventions", "LCC.AArch64.Events"],
         "keep": ["external_call_" + s for s in
                  """well_typed_gen symbols_preserved valid_block max_perm readonly
@@ -145,6 +170,7 @@ MODULES = {
     # semantics does: NaN results and builtin functions differ.
     "Cminor": {
         "imports": ["LCC.Backend.Cminor", "LCC.AArch64.ExternalCalls", "LCC.AArch64.Floats"],
+        "prelude": "\n",
         "cut": [("/-! ## Alternate big-step operational semantics -/", "end Cminor\n")],
         "share": """Constant UnaryOperation BinaryOperation Expr Label Stmt Function fundef program
             funsig genv env set_params set_locals set_optvar Cont State eval_constant call_cont
@@ -159,6 +185,7 @@ MODULES = {
     "RTLgenproof": {"edits": [("Archi.ptr64", "LCC.Archi.ptr64", 2)]},
     "RTLgenaux": {},
     "Cminortyping": {
+        "prelude": "\n",
         "edits": [("Val.singleoffloat, Val.floatofsingle,", "singleoffloat, floatofsingle,"),
                   ("Val.addf, Val.subf, Val.mulf, Val.divf,", "FP64.lift,"),
                   ("Val.addfs, Val.subfs, Val.mulfs, Val.divfs,", "FP32.lift,"),
@@ -216,18 +243,7 @@ MODULES = {
     },
     "Selection": {
         "edits": [
-            ("import LCC.Common.Builtins\n", ""),
-            ("namespace Selection\n",
-             """/-- AArch64 has no builtin functions of its own: `aarch64/Builtins1.v` defines
-    an empty type, so the functions of `Builtins.v` are the standard ones. -/
-abbrev builtin_function := standard_builtin
-
-/-- `Builtins.lookup_builtin_function`. -/
-abbrev lookup_builtin_function (name : String) (sg : Signature) : Option builtin_function :=
-  lookup_builtin standard_builtin_sig name sg standard_builtin_table
-
-namespace Selection
-"""),
+            ("import LCC.Common.Builtins\n", "import LCC.AArch64.Builtins\n"),
             ("  | .BI_platform b, _ => SelectOp.platform_builtin b args\n", ""),
             (".BI_standard (.BI_select ty)", ".BI_select ty"),
             (".BI_standard .BI_fabs", ".BI_fabs", 2),
@@ -269,5 +285,49 @@ namespace Selection
                 f"SelectLongproof.eval_{op} (Genv.globalenv tprog) sp e m le a₁ v₁ v\n"
                 "        heval hsem")
                for op in "longuoffloat floatoflongu longuofsingle singleoflongu".split()],
+    },
+    # C. The syntax is shared; the parser and the elaborator produce it.
+    "Cop": FRONT | {
+        "prelude": """
+/-- `Float.of_single` with the NaN results of the target. -/
+def FP64.of_single : Float32' → Float := AArch64.Archi.arch.of_single
+
+/-- `Float.to_single` with the NaN results of the target. -/
+def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
+""",
+        "imports": ["LCC.Cfrontend.Cop", "LCC.AArch64.Floats"],
+        "share": ["unary_operation", "binary_operation", "incr_or_decr"],
+        "edits": float_operations("n₁ n₂", 2) + [
+            ("Float.of_single f", "FP64.of_single f", None),
+            ("Float.to_single f", "FP32.of_double f", None),
+            ("theorem sem_binarith_inject", "set_option maxHeartbeats 400000 in\ntheorem sem_binarith_inject")],
+    },
+    "Csem": FRONT | {
+        "imports": ["LCC.AArch64.Cop", "LCC.AArch64.ExternalCalls", "LCC.AArch64.Builtins"],
+        "edits": BUILTIN_SEL + [("(.BI_standard (.BI_select t))", "(.BI_select t)")],
+    },
+    "Ctyping": FRONT | {
+        "edits": BUILTIN_SEL + [("(.BI_standard (.BI_select T))", "(.BI_select T)")],
+    },
+    "Cstrategy": FRONT,
+    "Clight": FRONT | {"imports": ["LCC.AArch64.ExternalCalls"]},
+    "SimplExpr": FRONT,
+    "SimplExprspec": FRONT,
+    "SimplExprproof": FRONT,
+    "SimplLocals": FRONT | {"prelude": PRELUDE},
+    "SimplLocalsproof": FRONT | {"prelude": PRELUDE},
+    "Csharpminor": FRONT,
+    "Cshmgen": FRONT | {"prelude": PRELUDE},
+    "Cshmgenproof": FRONT | {
+        "prelude": PRELUDE,
+        "edits": float_operations("x y", 1) + [
+            ("(Float.to_single n)", "(FP32.of_double n)"),
+            ("(Float.of_single n)", "(FP64.of_single n)")],
+    },
+    "Cminorgen": FRONT,
+    "Cminorgenproof": FRONT | {
+        "edits": [("Val.singleoffloat, Val.floatofsingle,", "singleoffloat, floatofsingle,"),
+                  ("Val.addf, Val.subf,", "FP64.lift, FP32.lift,"),
+                  ("Val.mulf, Val.divf, Val.addfs, Val.subfs, Val.mulfs, Val.divfs,", "")],
     },
 }

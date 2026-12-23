@@ -5,8 +5,6 @@ import LCC.AArch64.Events
 
 namespace LCC.AArch64
 
-variable [abi : ABI]
-set_option linter.unusedSectionVars false
 
 /-- `Events.external_call_well_typed_gen`. -/
 abbrev external_call_well_typed_gen [ExternalCalls] (ef : ExternalFunction) :=

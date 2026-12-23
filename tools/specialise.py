@@ -76,7 +76,7 @@ def replace(text, old, new, count, where):
 
 def specialise(target, name):
     spec = target.MODULES[name]
-    source = spec.get("source", f"LCC/Backend/{name}.lean")
+    source = spec.get("source", f"{spec.get('dir', 'LCC/Backend')}/{name}.lean")
     text = (ROOT / source).read_text()
     if "namespace" in spec:
         old = spec["namespace"]
@@ -146,7 +146,7 @@ def specialise(target, name):
     if shared:
         text = replace(text, f"\nnamespace {name}\n",
                        f"\nnamespace {name}\n\nexport LCC.{name} ({' '.join(shared)})\n", 1, source)
-    for pattern, new in target.REGEXES:
+    for pattern, new in [*target.REGEXES, *spec.get("regexes", ())]:
         text = re.sub(pattern, new, text)
     for edit in spec.get("edits", ()):
         old, new, *count = edit

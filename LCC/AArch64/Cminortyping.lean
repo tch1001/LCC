@@ -12,8 +12,6 @@ import LCC.Common.Unityping
 
 namespace LCC.AArch64
 
-variable [abi : ABI]
-set_option linter.unusedSectionVars false
 namespace Cminortyping
 
 open AArch64.Cminor

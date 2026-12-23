@@ -16,8 +16,6 @@ import LCC.Common.Switch
 
 namespace LCC.AArch64
 
-variable [abi : ABI]
-set_option linter.unusedSectionVars false
 namespace Cminor
 
 export LCC.Cminor (Constant UnaryOperation BinaryOperation Expr Label Stmt Function fundef program funsig genv env set_params set_locals set_optvar Cont State eval_constant call_cont is_call_cont find_label InitialState FinalState)
