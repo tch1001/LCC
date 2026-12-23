@@ -196,17 +196,18 @@ private theorem callee {ge : Mach.genv} {ros : Sum Mreg Ident} {fb : Block}
 theorem call_shape {syms : Symbols} {f : Mach.Function} {before : Bool} {sg : Signature}
     {ros : Sum Mreg Ident} {k ac : Code} (h : transl_instr syms f (.Mcall sg ros) before k = .ok ac)
     (rel : Relocation) (ge : Genv) :
-    ∃ i, ac = i :: k ∧ single i = true ∧ Expanded.usesSP i = false ∧
+    ∃ i, ac = i :: k ∧ single i = true ∧ Expanded.usesSP i = false ∧ 0 < byteSize i ∧
       ∀ (pge : Mach.genv) (j : Meminj) (ms : Mach.regset) (rs : Regset) (fb : Block),
         (∀ id, LCC.Genv.find_symbol ge id = LCC.Genv.find_symbol pge id) →
         (∀ b, Pos.lt b pge.genv_next → j b = some (b, 0)) → Related j ms (rs ∘ preg_of) →
         Mach.find_function_ptr pge ros ms = some fb →
         ∃ pc, Val.inject j (.Vptr fb POfs.zero) pc ∧ ∀ f m, Expanded.exec rel ge f i rs m =
-          .Next (Asm.set (Asm.set rs (.IR .X30) (Val.offset_ptr (rs .PC) POfs.one)) .PC pc) m := by
+          .Next (Asm.set (Asm.set rs (.IR .X30) (Expanded.returnAddress f (rs .PC))) .PC
+            (Expanded.enter ge pc)) m := by
   cases ros with
   | inr id =>
     cases h
-    refine ⟨_, rfl, rfl, rfl, fun pge j ms rs fb sym g regs find => ⟨_, callee regs g find, fun _ _ => ?_⟩⟩
+    refine ⟨_, rfl, rfl, rfl, Nat.zero_lt_succ 3, fun pge j ms rs fb sym g regs find => ⟨_, callee regs g find, fun _ _ => ?_⟩⟩
     have : LCC.Genv.symbol_address pge id POfs.zero = LCC.Genv.symbol_address ge id 0 := by
       simp only [LCC.Genv.symbol_address, sym]
       rfl
@@ -216,7 +217,7 @@ theorem call_shape {syms : Symbols} {f : Mach.Function} {before : Bool} {sg : Si
     change Res.bind (ireg_of r) (fun a => .ok (.Pblr a sg :: k)) = .ok ac at h
     cases hr : ireg_of r <;> simp only [hr, Res.bind] at h <;> try contradiction
     cases h
-    refine ⟨_, rfl, rfl, rfl, fun pge j ms rs fb sym g regs find => ⟨_, callee regs g find, fun _ _ => ?_⟩⟩
+    refine ⟨_, rfl, rfl, rfl, Nat.zero_lt_succ 3, fun pge j ms rs fb sym g regs find => ⟨_, callee regs g find, fun _ _ => ?_⟩⟩
     rw [ireg_of_eq hr]
     rfl
 
@@ -229,7 +230,7 @@ theorem tailcall_shape {syms : Symbols} {f : Mach.Function} {before : Bool} {sg 
         (∀ b, Pos.lt b pge.genv_next → j b = some (b, 0)) → Related j ms (rs ∘ preg_of) →
         Mach.find_function_ptr pge ros ms = some fb →
         ∃ pc, Val.inject j (.Vptr fb POfs.zero) pc ∧ ∀ f m, Expanded.exec rel ge f i rs m =
-          .Next (Asm.set rs .PC pc) m := by
+          .Next (Asm.set rs .PC (Expanded.enter ge pc)) m := by
   cases ros with
   | inr id =>
     cases h

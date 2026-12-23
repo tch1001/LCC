@@ -133,11 +133,16 @@ theorem plain_falls {rel ge f i rs m rs' m'} (p : plain i = true)
     | exact falls_store h
     | (cases ‹Isize› <;> exact (falls_load h (by constructor <;> intro e <;> cases e)).1)
 
+/-- Frame pseudo-instructions, and jumps to code addresses. -/
+def transfers : Instruction → Bool
+  | .Pallocframe _ _ _ | .Pfreeframe _ _ | .Pbl _ _ | .Pblr _ _ | .Pbs _ _ | .Pbr _ _ | .Pret _ => true
+  | _ => false
+
 set_option maxRecDepth 4096 in
-/-- The expanded machine agrees on every instruction that is not a frame
-    pseudo-instruction, wherever unexpanded assembly has a behavior. -/
+/-- The expanded machine agrees on all other instructions, wherever
+    unexpanded assembly has a behavior. -/
 theorem exec_expanded {rel ge f i rs m rs' m'} (h : exec_instr rel ge f i rs m = .Next rs' m')
-    (alloc : ∀ sz link ra, i ≠ .Pallocframe sz link ra) (free : ∀ sz link, i ≠ .Pfreeframe sz link) :
+    (t : transfers i = false) :
     Expanded.exec rel ge f i rs m = .Next rs' m' := by
   have load : ∀ {chunk a r}, exec_load rel ge chunk (fun v => v) a r rs m = .Next rs' m' →
       Expanded.load rel ge chunk a r rs m = .Next rs' m' := by
@@ -160,8 +165,7 @@ theorem exec_expanded {rel ge f i rs m rs' m'} (h : exec_instr rel ge f i rs m =
         | (simp only [Asm.eval_addressing, Mem.storev] at hv; contradiction)
         | (simp only [Expanded.store, Expanded.writesBack, Expanded.address, hv]; exact h)
   cases i
-  case Pallocframe => exact absurd rfl (alloc _ _ _)
-  case Pfreeframe => exact absurd rfl (free _ _)
+  case Pallocframe | Pfreeframe | Pbl | Pblr | Pbs | Pbr | Pret => cases t
   case Pldrx | Pldrw => exact load h
   case Pstrx | Pstrw | Pstrh | Pstrb => exact store h
   case Pldrh sz _ _ | Pldrb sz _ _ =>
@@ -392,9 +396,8 @@ theorem step_at [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation} {ge : G
   obtain ⟨b, ofs, f, pc, fn, find⟩ := loc.fetch
   exact .internal b ofs f i rs m rs' m' pc fn find al (run f)
 
-theorem plain_not_frame {i : Instruction} (p : plain i = true) :
-    (∀ sz link ra, i ≠ .Pallocframe sz link ra) ∧ (∀ sz link, i ≠ .Pfreeframe sz link) := by
-  constructor <;> intros <;> rintro rfl <;> cases p
+theorem plain_stays {i : Instruction} (p : plain i = true) : transfers i = false := by
+  cases i <;> first | rfl | cases p
 
 theorem Run.steps [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation} {ge : Genv}
     {c k : Code} {rs t : Regset} {m m' : Mem} (run : Run rel ge c rs m t m')
@@ -409,7 +412,7 @@ theorem Run.steps [ExternalCalls] (abi : Archi.AbiKind) {rel : Relocation} {ge :
     obtain ⟨pc, sp⟩ := plain_falls pi (h ⟨signature_main, []⟩)
     have step : Expanded.Step abi rel ge (.State rs m) E0 (.State rs₁ m₁) :=
       step_at abi loc (fun _ => al)
-        (fun f => exec_expanded (h f) (plain_not_frame pi).1 (plain_not_frame pi).2)
+        (fun f => exec_expanded (h f) (plain_stays pi))
     obtain ⟨rest, _, next, sp', block⟩ := ih (fun j hj => p j (by simp [hj])) (loc.next pc) (sp ▸ al)
     exact ⟨.step step rest rfl, fun _ => .left step rest rfl, next, sp'.trans sp,
       fun b hb => block b (same_block_next pc b hb)⟩

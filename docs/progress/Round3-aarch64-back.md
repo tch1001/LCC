@@ -19,7 +19,9 @@ of all pseudo-instructions, branch relaxation. `LCC/AArch64/ExpandedBackend.lean
 The target semantics is `Expanded.semantics` (`Expanded.lean`): one stack block of `N` bytes,
 allocated before `main`; no instruction allocates or frees; `Pallocframe` and `Pfreeframe` are
 stuck; load/store pair and writeback have their own rules; a memory access through a stack
-pointer that is not 16-aligned is stuck. It is determinate.
+pointer that is not 16-aligned is stuck. Return addresses are byte offsets (`byteSize`), so
+that arithmetic on them agrees with the hardware; the program counter itself is the position
+of an instruction, as in `Asm`. The semantics is determinate.
 
 | module | content |
 |---|---|

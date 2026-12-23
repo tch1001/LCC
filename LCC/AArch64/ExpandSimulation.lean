@@ -35,7 +35,9 @@ structure Waiting (stk : Block) (s : List Mach.Stackframe) (q : Int) (j : Meminj
 inductive Matches : Mach.State → State → Prop where
   | entry {stk s q j m tm fb ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr q))
-      (pc : Val.inject j (.Vptr fb POfs.zero) (rs .PC)) (ra : rs (.IR .X30) = Mach.parent_ra s) :
+      (pc : ∃ v, Val.inject j (.Vptr fb POfs.zero) v ∧
+        rs .PC = Expanded.enter (LCC.Genv.globalenv xp) v)
+      (ra : rs (.IR .X30) = Mach.parent_ra s) :
       Matches (.Callstate s fb ms m) (.State rs tm)
   | run {stk s f b δ top j m tm fb ms c before ac tf} {rs : Regset}
       (world : Running syms abi p xp N stk s f b δ top j m tm)
@@ -47,7 +49,7 @@ inductive Matches : Mach.State → State → Prop where
       Matches (.State s fb (.Vptr b POfs.zero) c ms m) (.State rs tm)
   | done {stk s q j m tm ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr q))
-      (pc : rs .PC = Mach.parent_ra s) :
+      (pc : rs .PC = Expanded.enter (LCC.Genv.globalenv xp) (Mach.parent_ra s)) :
       Matches (.Returnstate s ms m) (.State rs tm)
 end
 
@@ -158,23 +160,31 @@ theorem Running.saved (h : Running syms abi p xp N stk s f b δ top j m tm) {o :
   rw [(h.stack.parent_ra h.shared.globals).2 w hw] at load'
   exact load'
 
-theorem code_pointer {fb : Block} {fd : Mach.fundef} {v : Val} {bound size : _}
+theorem code_pointer {ge : Genv} {fb : Block} {fd : Mach.fundef} {v : Val} {bound size : _}
     (sh : Shared (LCC.Genv.globalenv p).genv_next bound size j m tm)
     (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some fd)
-    (h : Val.inject j (.Vptr fb POfs.zero) v) : v = .Vptr fb POfs.zero := by
+    (h : ∃ w, Val.inject j (.Vptr fb POfs.zero) w ∧ v = Expanded.enter ge w) : v = .Vptr fb POfs.zero := by
+  obtain ⟨w, h, rfl⟩ := h
   have hb := sh.globals _ ((LCC.Genv.globalenv p).genv_defs_range (LCC.Genv.find_funct_ptr_iff.mp fn))
   cases h with
   | inject_ptr _ _ _ _ _ h e =>
     cases hb.symm.trans h
-    rw [e]
-    exact congrArg _ (I64.add_zero _)
+    rw [e, show POfs.add POfs.zero (POfs.repr 0) = POfs.zero from I64.add_zero _]
+    exact Expanded.enter_function ge fb
 
 /-- The first instruction of a function. -/
 theorem at_start {tf xf : Asm.Function} {fb : Block} {rs : Regset} {ge : Genv}
     (fn : LCC.Genv.find_funct_ptr ge fb = some (.Internal xf)) (ex : expand_function abi tf = .ok xf)
     (pc : rs .PC = .Vptr fb POfs.zero) : At abi ge tf fb rs tf.fn_code := by
-  obtain ⟨gs, gr, _, _, _⟩ := expand_function_inv ex
+  obtain ⟨gs, gr, _, _, _, _⟩ := expand_function_inv ex
   exact ⟨xf, [], gs, fn, ex, gr, (groups_shape gr).2, pc⟩
+
+theorem agree_pc {ms : Mach.regset} {rs : Regset} {v w : Val} (h : Agree ms (Asm.set rs .PC v)) :
+    Agree ms (Asm.set rs .PC w) := by
+  intro r
+  have h := h r
+  rw [Asm.set, if_neg (preg_not_reserved r).2.2.2.2] at h ⊢
+  exact h
 
 /-- A return from the intermediate state is silent. -/
 def waits : Mach.State → Nat
@@ -350,13 +360,13 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
     | run world fn trf tr loc regs fl sp cached =>
       cases fn.symm.trans hfun
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
-      obtain ⟨i, rfl, one, nosp, shape⟩ := call_shape hi rel (LCC.Genv.globalenv xp)
+      obtain ⟨i, rfl, one, nosp, real, shape⟩ := call_shape hi rel (LCC.Genv.globalenv xp)
       obtain ⟨pc, hpc, exec⟩ := shape _ _ _ _ _ sym world.shared.globals regs find
-      obtain ⟨back, resume⟩ := loc.returns one trf hk hra
+      obtain ⟨back, resume⟩ := loc.returns one real trf hk hra
       have res := preg_not_reserved
-      refine .inl ⟨_, plus_one _ (loc.step one (by simp [nosp]) (fun f => exec f _)),
+      refine .inl ⟨_, plus_one _ (loc.step_in one nosp (fun xf fx => (exec xf _).trans (by rw [back xf fx]))),
         .entry ⟨world.shared, .push world.stack fn trf world.frame hk resume, world.free⟩
-          (regs.same fun r => ?_) ((fl.set (by simp)).set (by simp)) ?_ hpc back⟩
+          (regs.same fun r => ?_) ((fl.set (by simp)).set (by simp)) ?_ ⟨_, hpc, rfl⟩ rfl⟩
       · simp [Asm.set, (res r).2.2.2.2, (res r).2.2.1]
       · exact sp
   | exec_Mtailcall s fb b o sig ros c ms m f f' m' find hfun hlink load free =>
@@ -371,7 +381,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
       obtain ⟨pc, hpc, exec⟩ := shape _ _ _ _ _ sym world.shared.globals regs' find
       obtain ⟨_, _, sig, _⟩ := transf_function_inv trf
       refine .inl ⟨_, plus_star_trans _ run (star_one _ (next.step one (by simp [nosp]) (fun f => exec f _))) rfl,
-        .entry (world.release free) (regs'.same fun r => ?_) (fl'.set (by simp)) ?_ hpc ra⟩
+        .entry (world.release free) (regs'.same fun r => ?_) (fl'.set (by simp)) ?_ ⟨_, hpc, rfl⟩ ra⟩
       · simp [Asm.set, (preg_not_reserved r).2.2.2.2]
       · change t .SP = _
         rw [tsp, sig, world.frame.size]
@@ -386,10 +396,10 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
         (sp ▸ world.aligned al pos small) (world.saved load)
       obtain ⟨_, _, sig, _⟩ := transf_function_inv trf
       have back : ∀ tm, Expanded.Step abi rel (LCC.Genv.globalenv xp) (.State t tm) E0
-          (.State (Asm.set t .PC (t (.IR .X30))) tm) :=
+          (.State (Asm.set t .PC (Expanded.enter (LCC.Genv.globalenv xp) (t (.IR .X30)))) tm) :=
         fun _ => next.step rfl (fun h => by cases h) (fun _ => rfl)
       refine .inl ⟨_, plus_star_trans _ run (star_one _ (back _)) rfl,
-        .done (world.release free) ((regs.same kept).same fun r => ?_) (fl'.set (by simp)) ?_ ra⟩
+        .done (world.release free) ((regs.same kept).same fun r => ?_) (fl'.set (by simp)) ?_ (congrArg (Expanded.enter _) ra)⟩
       · simp [Asm.set, (preg_not_reserved r).2.2.2.2]
       · change t .SP = _
         rw [tsp, sig, world.frame.size]
@@ -445,16 +455,17 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
   | exec_function_external s fb ms m _ ms' ef args v m' hfun hargs call hrs =>
     subst hrs
     cases match_ with
-    | entry world regs fl sp pc ra =>
+    | @entry _ _ _ _ _ _ _ _ rs world regs fl sp pc ra =>
       obtain ⟨q16, q0, qN⟩ := world.stack.bounds al pos
       obtain ⟨ws, hargs', hws⟩ := external_args_inject regs (sp ▸ world.stack.parent_sp) world.shared.inj hargs
       obtain ⟨j', w, tm', call', hw, sh, incr, sps⟩ :=
         world.shared.external (Pos.le_refl _) link.senv call hws
-      obtain ⟨tpc, tsp, agree⟩ := external_result (ef_sig ef) (fun _ => .lessdef_refl _) (.lessdef_refl w)
+      obtain ⟨_, tsp, agree⟩ := external_result (rs := rs) (ef_sig ef) (fun _ => .lessdef_refl _) (.lessdef_refl w)
       refine .inl ⟨_, plus_one _ (.external fb ef ws w _ _ _ _ tm' (code_pointer world.shared hfun pc)
         (link.external _ _ hfun) (sp ▸ aligned_ptr q16 q0 (by omega)) hargs' call' rfl),
         .done ⟨sh, world.stack.keep incr fun x _ => sps x, fun x h₁ h₂ => sps x (world.free x h₁ h₂)⟩
-          (((regs.incr incr).returned (ef_sig ef) hw).through agree) ?_ (tsp.trans sp) (tpc.trans ra)⟩
+          (((regs.incr incr).returned (ef_sig ef) hw).through (agree_pc agree)) ?_ (tsp.trans sp)
+          (congrArg (Expanded.enter _) ra)⟩
       intro c
       obtain ⟨d, hd⟩ := loc_result_one (ef_sig ef)
       refine .inl ?_

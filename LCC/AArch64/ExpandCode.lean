@@ -76,13 +76,13 @@ theorem groups_shape {abi : Archi.AbiKind} {f : Asm.Function} {gs : List Group}
 theorem expand_function_inv {abi : Archi.AbiKind} {f tf : Asm.Function}
     (h : expand_function abi f = .ok tf) :
     ∃ gs, groups abi f = .ok gs ∧ tf.fn_code = flatten gs ∧ tf.fn_sig = f.fn_sig ∧
-      list_length_z tf.fn_code ≤ POfs.max_unsigned := by
+      list_length_z tf.fn_code ≤ POfs.max_unsigned ∧ (bytes tf.fn_code : Int) ≤ POfs.max_unsigned := by
   simp only [expand_function, Res.bind_def, Res.pure_def] at h
   cases hg : groups abi f <;> simp only [hg, Res.bind] at h <;> try contradiction
   split at h
   · contradiction
   · cases h
-    exact ⟨_, rfl, rfl, rfl, Int.le_of_not_gt (by assumption)⟩
+    exact ⟨_, rfl, rfl, rfl, Int.max_le.mp (Int.le_of_not_gt (by assumption))⟩
 
 /-! ## Splitting -/
 

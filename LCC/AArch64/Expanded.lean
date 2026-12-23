@@ -9,10 +9,15 @@
   through a stack pointer that is not 16-aligned is stuck: hardware checks
   this alignment, and the pre-expansion model has no notion of it.
 
+  The program counter is the position of an instruction in the code, as in
+  `Asm`. Return addresses are different: they are values that a program can
+  store and compute with, so they are byte offsets, as on hardware.
+
   Not modelled: the size limit of the stack is a parameter, condition flags
   set by nothing in the expansion, and hardware effects of `Pnop`.
 -/
 import LCC.AArch64.AsmStep
+import LCC.AArch64.Expand
 
 namespace LCC.AArch64.Expanded
 open Asm
@@ -135,10 +140,39 @@ def Aligned : Val → Prop
   | .Vptr _ ofs => POfs.unsigned ofs % 16 = 0
   | _ => False
 
+/-- The first instruction at a byte offset. -/
+def position : Code → Nat → Option Nat
+  | _, 0 => some 0
+  | [], _ + 1 => none
+  | i :: c, n => if n < Expand.byteSize i then none else (position c (n - Expand.byteSize i)).map (· + 1)
+
+/-- The program counter after a jump to a code address. Other addresses, such
+    as those of external functions, stay as they are. -/
+def enter (ge : Genv) (v : Val) : Val :=
+  match v with
+  | .Vptr b ofs =>
+    match LCC.Genv.find_funct_ptr ge b with
+    | some (.Internal f) =>
+      match position f.fn_code (POfs.unsigned ofs).toNat with
+      | some n => .Vptr b (POfs.repr n)
+      | none => .Vundef
+    | _ => v
+  | _ => v
+
+/-- The address of the instruction after the one at a program counter. -/
+def returnAddress (f : Function) : Val → Val
+  | .Vptr b ofs => .Vptr b (POfs.repr (Expand.bytes (f.fn_code.take ((POfs.unsigned ofs).toNat + 1))))
+  | _ => .Vundef
+
 def exec (rel : Relocation) (ge : Genv) (f : Function) (i : Instruction)
     (rs : Regset) (m : Mem) : Outcome :=
   match i with
   | .Pallocframe .. | .Pfreeframe .. => .Stuck
+  | .Pbl id _ => .Next (set (set rs (.IR .X30) (returnAddress f (rs .PC))) .PC
+      (enter ge (LCC.Genv.symbol_address ge id 0))) m
+  | .Pblr r _ => .Next (set (set rs (.IR .X30) (returnAddress f (rs .PC))) .PC (enter ge (rs (.IR r)))) m
+  | .Pbs id _ => .Next (set rs .PC (enter ge (LCC.Genv.symbol_address ge id 0))) m
+  | .Pbr r _ | .Pret r => .Next (set rs .PC (enter ge (rs (.IR r)))) m
   | .Pldp r₁ r₂ a => loadPair rel ge a (.IR r₁) (.IR r₂) rs m
   | .Pstp r₁ r₂ a => storePair rel ge a (.IR r₁) (.IR r₂) rs m
   | .Pldrx r a => load rel ge .Mint64 a (.IR r) rs m
@@ -206,7 +240,7 @@ inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Ge
       (hargs : extcall_arguments abi rs m (ef_sig ef) args)
       (hext : external_call ef (LCC.Genv.to_senv ge) args m t result m')
       (hrs : rs' = set (set_pair (loc_external_result (ef_sig ef)) result
-        (undef_caller_save_regs rs)) .PC (rs (.IR .X30))) :
+        (undef_caller_save_regs rs)) .PC (enter ge (rs (.IR .X30)))) :
       Step abi rel ge (.State rs m) t (.State rs' m')
 
 /-- `size` bytes of stack, with the stack pointer at its upper end. -/
@@ -220,6 +254,41 @@ inductive InitialState (size : Int) (p : Asm.Program) : State → Prop where
 def semantics [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
     (p : Asm.Program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step abi rel) (InitialState size p) FinalState (LCC.Genv.globalenv p)
+
+/-! ## Code addresses -/
+
+theorem position_zero (c : Code) : position c 0 = some 0 := by cases c <;> rfl
+
+theorem position_cons {n : Nat} (i : Instruction) (c : Code) (h : 0 < n) : position (i :: c) n =
+    if n < Expand.byteSize i then none else (position c (n - Expand.byteSize i)).map (· + 1) := by
+  obtain ⟨n, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt h)
+  rw [position]
+  simp
+
+theorem bytes_append (a b : Code) : Expand.bytes (a ++ b) = Expand.bytes a + Expand.bytes b := by
+  induction a with
+  | nil => simp [Expand.bytes]
+  | cons i a ih => simp only [List.cons_append, Expand.bytes, ih]; omega
+
+theorem position_append (pre : Code) (i : Instruction) (suf : Code) (h : 0 < Expand.byteSize i) :
+    position (pre ++ i :: suf) (Expand.bytes (pre ++ [i])) = some (pre.length + 1) := by
+  rw [bytes_append]
+  simp only [Expand.bytes, Nat.add_zero]
+  induction pre with
+  | nil => rw [List.nil_append, position_cons _ _ (by omega), if_neg (by simp [Expand.bytes]),
+      Expand.bytes, Nat.zero_add, Nat.sub_self, position_zero]; rfl
+  | cons j pre ih =>
+    rw [List.cons_append, position_cons _ _ (by omega), if_neg (by simp only [Expand.bytes]; omega),
+      Expand.bytes, show Expand.byteSize j + Expand.bytes pre + Expand.byteSize i - Expand.byteSize j =
+        Expand.bytes pre + Expand.byteSize i by omega, ih]
+    rfl
+
+theorem enter_function (ge : Genv) (b : Block) : enter ge (.Vptr b POfs.zero) = .Vptr b POfs.zero := by
+  simp only [enter]
+  split
+  · rw [show (POfs.unsigned POfs.zero).toNat = 0 from rfl, position_zero]
+    rfl
+  · rfl
 
 /-! ## Determinacy -/
 

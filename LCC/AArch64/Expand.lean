@@ -407,6 +407,36 @@ def instrSize : Instruction → Int
 
 def codeSize (c : Code) : Int := c.foldl (fun n i => n + instrSize i) 0
 
+/-! ## Exact sizes -/
+
+/-- `FMOV` has an immediate form for this constant. -/
+def fmovImmediate64 (bits : Int64) : Bool :=
+  let exp : Int := ((bits.toNat / 2 ^ 52) % 2048 : Nat) - 1023
+  let mant := bits.toNat % 2 ^ 52
+  decide (-3 ≤ exp) && decide (exp ≤ 4) && mant % 2 ^ 48 == 0
+
+def fmovImmediate32 (bits : Int32) : Bool :=
+  let exp : Int := ((bits.toNat / 2 ^ 23) % 256 : Nat) - 127
+  let mant := bits.toNat % 2 ^ 23
+  decide (-3 ≤ exp) && decide (exp ≤ 4) && mant % 2 ^ 19 == 0
+
+/-- Bytes that an instruction of expanded code occupies. Inline assembly
+    counts as empty: its size is not known. -/
+def byteSize : Instruction → Nat
+  | .Pfmovimmd _ f => if fmovImmediate64 (Float.to_bits f) then 4 else 8
+  | .Pfmovimms _ f => if fmovImmediate32 (Float32'.to_bits f) then 4 else 8
+  | .Ploadsymbol .. => 8
+  | .Pbtbl _ tbl => 12 + 4 * tbl.length
+  | .Plabel _ | .Pcfi_adjust _ | .Pcfi_rel_offset _ | .Pcvtx2w _ | .Pbuiltin .. => 0
+  | _ => 4
+
+/-- Bytes of a code sequence. -/
+def bytes : Code → Nat
+  | [] => 0
+  | i :: c => byteSize i + bytes c
+
+/-! ## Relaxation -/
+
 def labelMap (tbl : PTree.t Int) (pc : Int) : List Group → PTree.t Int
   | [] => tbl
   | (_, c) :: gs =>
@@ -462,7 +492,7 @@ def groups (abi : Archi.AbiKind) (f : Asm.Function) : Res (List Group) := do
 
 def expand_function (abi : Archi.AbiKind) (f : Asm.Function) : Res Asm.Function := do
   let gs ← groups abi f
-  if POfs.max_unsigned < list_length_z (flatten gs) then .error (msg "code size exceeded")
+  if POfs.max_unsigned < max (list_length_z (flatten gs)) (bytes (flatten gs)) then .error (msg "code size exceeded")
   else return ⟨f.fn_sig, flatten gs⟩
 
 def expand_fundef (abi : Archi.AbiKind) := transf_partial_fundef (expand_function abi)

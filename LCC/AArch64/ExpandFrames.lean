@@ -72,7 +72,7 @@ theorem exec_moves {c k : Code} {rs t : Regset} (h : Executes exec_move c rs k t
   | @step i c k rs rs' rs'' h _ ih =>
     obtain ⟨p, rfl, run⟩ := ih
     refine ⟨i :: p, rfl, .cons (fun f => ?_) ?_ (exec_move_pc h) run⟩
-    · refine exec_expanded (exec_instr_move rel ge f m h) ?_ ?_ <;> intros <;> rintro rfl <;> cases h
+    · exact exec_expanded (exec_instr_move rel ge f m h) (by cases i <;> first | rfl | cases h)
     · intro hs
       cases i <;> first | (cases h; done) | (cases hs; done)
 
