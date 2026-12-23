@@ -78,6 +78,11 @@ def specialise(target, name):
     spec = target.MODULES[name]
     source = spec.get("source", f"LCC/Backend/{name}.lean")
     text = (ROOT / source).read_text()
+    if "namespace" in spec:
+        old = spec["namespace"]
+        inner = old.split(".")[-1]
+        text = replace(text, f"\nnamespace {old}\n", f"\nnamespace LCC\nnamespace {inner}\n", 1, source)
+        text = replace(text, f"\nend {old}\n", f"\nend {inner}\nend LCC\n", 1, source)
     if "keep" in spec:
         keep = set(spec["keep"])
         kept = []

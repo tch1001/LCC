@@ -16,12 +16,14 @@ IMPORTS = {
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
         Linearize Tunneling RTL RTLtyping Liveness Allocation XTL Splitting IRC
         Regalloc Renumber Unusedglob Tailcall Inlining Inliningspec Cminor CminorSel RTLgen
-        RTLgenspec Cminortyping""".split()
+        RTLgenspec Cminortyping Selection""".split()
 }
 IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
 IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
-            for m in "SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof".split()}
+            for m in """SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof
+                SelectLongproof SelectDivproof""".split()}
+IMPORTS["LCC.X86.Archi"] = "import LCC.AArch64.Archi"
 IMPORTS["LCC.X86.SelectLong"] += "\nimport LCC.AArch64.SplitLong"
 IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.ExternalCalls"
 # Here LTL depends on Linear rather than the reverse, and re-exports the
@@ -33,6 +35,8 @@ REGEXES = [
     (r"(?m)^(open .*)\bCminor\b", r"\1AArch64.Cminor"),
     # The ABI selects the argument locations.
     (r"(?<![\w.])loc_arguments(_acceptable)? (?=[(\w])", r"loc_arguments\1 abi.kind "),
+    # The proof for x86-64 takes the program instead of its global environment.
+    (r"(S(?:elect|plit)Longproof\.eval_\w+) tprog ", r"\1 (Genv.globalenv tprog) "),
     # Same lemmas with another order or number of explicit arguments.
     (r"(type_of_operation_sound \w+) (\w+) (\([^()]*\)|\w+) (\w+)", r"\1 \4 \2 \3"),
     (r"is_move_operation_correct \w+ \w+ \w+ (\w+)", r"is_move_operation_correct \1"),
@@ -209,5 +213,61 @@ MODULES = {
                ("SelectLong.is_longconst", "SplitLong.is_longconst", None),
                ("variable [SplitLong.HelperFunctions]\n\n", ""),
                (" [SplitLong.HelperFunctions]", "", None)],
+    },
+    "Selection": {
+        "edits": [
+            ("import LCC.Common.Builtins\n", ""),
+            ("namespace Selection\n",
+             """/-- AArch64 has no builtin functions of its own: `aarch64/Builtins1.v` defines
+    an empty type, so the functions of `Builtins.v` are the standard ones. -/
+abbrev builtin_function := standard_builtin
+
+/-- `Builtins.lookup_builtin_function`. -/
+abbrev lookup_builtin_function (name : String) (sg : Signature) : Option builtin_function :=
+  lookup_builtin standard_builtin_sig name sg standard_builtin_table
+
+namespace Selection
+"""),
+            ("  | .BI_platform b, _ => SelectOp.platform_builtin b args\n", ""),
+            (".BI_standard (.BI_select ty)", ".BI_select ty"),
+            (".BI_standard .BI_fabs", ".BI_fabs", 2),
+            # Here the addressing of a symbol depends on its relocation.
+            ("def load (chunk", "def load [SelectOp.SymbolRelocationOracle] (chunk"),
+            ("def store (chunk", "def store [SelectOp.SymbolRelocationOracle] (chunk")]
+            + [(f"SplitLong.{op} arg", f"SelectLong.{op} arg") for op in
+               "longuoffloat floatoflongu longuofsingle singleoflongu".split()],
+    },
+    # Every scalar type has a fast conditional selection here.
+    "Selectionaux": {
+        "namespace": "LCC.Backend.Selectionaux",
+        "prelude": "\n",
+        "edits": [("LCC targets x86-64, so the architecture-dependent `fast_cmove` decision\n"
+                   "  is specialized to the existing `Archi.ptr64` definition.",
+                   "The architecture-dependent `fast_cmove` decision is the one for AArch64."),
+                  ("\nopen LCC\n", ""),
+                  ("  | .Tint => true\n  | .Tlong => Archi.ptr64\n",
+                   "  | .Tint | .Tlong | .Tfloat | .Tsingle => true\n"),
+                  ("LCC.Selection.", "Selection.", 2)],
+    },
+    "Selectionproof": {
+        "edits": [
+            ("""  cases bf with
+  | BI_platform platform =>
+      exact SelectOpproof.eval_platform_builtin (opsGe tprog) sp e m platform
+        args a values v le (by simpa [Selection.sel_known_builtin] using hselect)
+        hargs hsem
+  | BI_standard standard =>
+      cases standard with
+""", "  cases bf with\n"),
+            ("(.BI_standard .BI_fabs", "(.BI_fabs", 2),
+            ("LCC.Selectionproof.", "Selectionproof.", None),
+            ("theorem eval_load {sp", "theorem eval_load [SelectOp.SymbolRelocationOracle] {sp"),
+            ("theorem eval_store {sp", "theorem eval_store [SelectOp.SymbolRelocationOracle] {sp")]
+            + [("(Genv.globalenv tprog) sp e m HELPERS", "(Genv.globalenv tprog) sp e m", 8)]
+            + [(f"SplitLongproof.eval_{op} (Genv.globalenv tprog) hf sp e m le a₁ v₁ v\n"
+                "        heval hsem HELPERS",
+                f"SelectLongproof.eval_{op} (Genv.globalenv tprog) sp e m le a₁ v₁ v\n"
+                "        heval hsem")
+               for op in "longuoffloat floatoflongu longuofsingle singleoflongu".split()],
     },
 }
