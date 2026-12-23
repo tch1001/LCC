@@ -5,6 +5,7 @@
   syntactic check of the unit and the typed evaluation alone.
 -/
 import LCC.Cparser.CallBigstep
+import LCC.Cparser.CallConservative
 import LCC.Cfrontend.C2CCallUnit
 
 namespace LCC.Cfrontend.C2CProof.Calls
