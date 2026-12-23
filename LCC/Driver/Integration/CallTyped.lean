@@ -185,33 +185,33 @@ theorem Execution.call_transformed (h : Execution opts name text c)
 
 /-- All static checks of the path from Elab to the printed program, with
     the compiler. Nothing here evaluates the source or the typed unit. -/
-def compileUnit (opts : Pipeline.Options) (name : String) (c : Capture) (fuel : Nat) :
+def compileCallUnit (opts : Pipeline.Options) (name : String) (c : Capture) (fuel : Nat) :
     Option Asm.program :=
   if opts.flags.main_function_name == "main" && callPasses opts name c &&
       callProgram c.tr.cAst then compileExpanded opts c.tr fuel else none
 
-theorem compileUnit_iff :
-    compileUnit opts name c fuel = some q ↔ opts.flags.main_function_name = "main" ∧
+theorem compileCallUnit_iff :
+    compileCallUnit opts name c fuel = some q ↔ opts.flags.main_function_name = "main" ∧
       callPasses opts name c ∧ callProgram c.tr.cAst ∧
       compileExpanded opts c.tr fuel = some q := by
-  simp [compileUnit, and_assoc]
+  simp [compileCallUnit, and_assoc]
 
 /-- The interface for a source proof. It supplies the execution and a
     result of the elaborated unit. Everything after Elab is covered. -/
-theorem compileUnit_result [ExternalCalls] (h : Execution opts name text c)
+theorem compileCallUnit_result [ExternalCalls] (h : Execution opts name text c)
     (run : CSemantics.Calls.Derives c.typed r)
-    (compiled : compileUnit opts name c fuel = some q) : CallResult opts c fuel r q := by
-  obtain ⟨main, passes, shape, compiled⟩ := compileUnit_iff.mp compiled
+    (compiled : compileCallUnit opts name c fuel = some q) : CallResult opts c fuel r q := by
+  obtain ⟨main, passes, shape, compiled⟩ := compileCallUnit_iff.mp compiled
   exact h.call_result main shape (h.call_transformed passes run) compiled
 
-theorem compileUnit_behaviors [ExternalCalls] (h : Execution opts name text c)
+theorem compileCallUnit_behaviors [ExternalCalls] (h : Execution opts name text c)
     (run : CSemantics.Calls.Derives c.typed r)
-    (compiled : compileUnit opts name c fuel = some q) :
+    (compiled : compileCallUnit opts name c fuel = some q) :
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
     ∀ b, (ProgramBehaves (Csem.semantics c.tr.csyntax) b ↔ CallBehavior c.typed b) ∧
       (ProgramBehaves (Asm.semantics p) b ↔ CallBehavior c.typed b) ∧
       (ProgramBehaves (AsmexpandProof.semantics q) b ↔ CallBehavior c.typed b) := by
-  have result := compileUnit_result h run compiled
+  have result := compileCallUnit_result h run compiled
   obtain ⟨p, trace, expansion, _, before⟩ := result.asm
   refine ⟨p, trace, expansion, fun b => ?_⟩
   rw [callBehavior_iff run]

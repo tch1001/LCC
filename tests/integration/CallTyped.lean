@@ -9,7 +9,7 @@ open Cfrontend.C2CProof.Calls (callProgram)
 private def returns (text : String) (steps := 1024) (budget := 8192)
     (opts : Pipeline.Options := {}) : Option Int32 := do
   let c ← capture opts "calls.c" text
-  let q ← compileUnit opts "calls.c" c budget
+  let q ← compileCallUnit opts "calls.c" c budget
   let r ← Cparser.CSemantics.Calls.runProgram steps c.typed
   let s ← AsmexpandProof.start q
   let actual ← AsmexpandProof.targetRun q budget s
@@ -101,8 +101,8 @@ int main(void) { return gcd(1071, 462) + depth(9); }"
 #print axioms Execution.call_asm
 #print axioms Execution.call_expanded
 #print axioms compileCalls_sound
-#print axioms compileUnit_result
-#print axioms compileUnit_behaviors
+#print axioms compileCallUnit_result
+#print axioms compileCallUnit_behaviors
 #print axioms CallResult.behaviors
 #print axioms CallResult.runs
 #print axioms compileCalls_unique

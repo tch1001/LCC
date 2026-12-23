@@ -8,7 +8,7 @@ namespace LCC.Integration.CallNative
 
 def value (path text : String) (budget : Nat) : Option Int32 := do
   let c ← capture {} path text
-  let _ ← compileUnit {} path c budget
+  let _ ← compileCallUnit {} path c budget
   Cparser.CSemantics.Calls.runProgram 1024 c.typed
 
 end LCC.Integration.CallNative

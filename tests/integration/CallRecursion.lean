@@ -7,7 +7,7 @@ namespace LCC.Integration.CallRecursionTests
 
 private def result : Option (Int32 × Int32) := do
   let c ← capture {} "08_recursion.c" (include_str "../c/08_recursion.c")
-  let q ← compileUnit {} "08_recursion.c" c 1000000
+  let q ← compileCallUnit {} "08_recursion.c" c 1000000
   let r ← Cparser.CSemantics.Calls.runProgram 64 c.typed
   let s ← AsmexpandProof.start q
   let actual ← AsmexpandProof.targetRun q 1000000 s

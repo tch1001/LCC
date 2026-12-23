@@ -35,7 +35,8 @@ while read -r src expected; do
   a=$(native "$work/$name.lcc")
   b=$(native "$work/$name.gcc")
   echo "$name proved=$expected lcc=$a gcc=$b"
-  test "$a" = "$expected" && test "$b" = "$expected"
+  test "$a" = "$expected"
+  test "$b" = "$expected"
 done < "$work/results"
 cat > "$work/undefined.c" <<'C'
 int f(int x) { return 7 / x; }
