@@ -1,7 +1,7 @@
-# ARM: verified lowering from Linear to assembly
+# ARM: verified lowering from LTL to assembly
 
 Continues [PostParity-arm.md](PostParity-arm.md). The verified ARM backend
-starts at Linear and ends at assembly before the expansion of
+starts at LTL and ends at assembly before the expansion of
 pseudo-instructions. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
 both byte orders, and the soft-float and hard-float calling conventions.
 
@@ -29,6 +29,28 @@ source. `check_correct`: if it returns a number, the source and the assembly
 have exactly one behavior, terminating with that number. Running out of
 steps, builtins and external calls all give no answer.
 
+## 2026-12-24: LTL
+
+`LtlBackend.compile` (LtlBackend.lean) puts Tunneling, Linearize and
+CleanupLabels in front. `LtlBackend.verified` is the composed result, and
+`compile_forward`, `compile_backward`, `same_behaviors` and
+`separate_correct` state it for each program. `LtlBackend.check` and
+`check_correct` compile and evaluate LTL programs as above.
+
+* `Tunneling.transf_program_correct`: equal registers and memories, since no
+  ARM condition or jump table destroys a register.
+* `Linearize.transf_program_correct` holds for every order of the blocks
+  that the check accepts. `compileWith` takes the order as an argument;
+  `compile` uses CompCert's (Linearizeaux.lean), which is not trusted.
+* `CleanupLabels.transf_program_correct` has no premise.
+* Debugvar, which CompCert only runs with `-g`, is not ported for ARM.
+
+`Verified` (Verified.lean) collects what a path to assembly must provide:
+forward simulation, receptiveness of the source, equal symbols, and
+commutation with linking. Backward simulation, behaviors and separate
+compilation are derived from it once, and `Verified.pass` and
+`Verified.total` add a pass in front.
+
 ### Premises
 
 The semantics of external calls is a parameter `ext`. The theorems ask for
@@ -52,6 +74,10 @@ Asmexpand, and that step is not covered.
 | Backward | forward to backward simulation, for any relation between competing traces |
 | LinearCorrect, LinearExec, LinearRun | the composed theorems and the evaluator |
 | Linking, LinearLink | program linking, separate compilation |
+| Transform | global environments and initial memories under a function-wise pass |
+| LTL, LtlExec, Evaluator | LTL semantics and its evaluator |
+| Tunneling, Linearize, LinearizeProof, Linearizeaux, CleanupLabels | the passes from LTL to Linear |
+| Verified, LtlBackend | composition of passes, the LTL backend |
 
 `Backward` repeats the construction of `Common/Smallstep` with the trace
 relation as a parameter. The common version uses `Events.match_traces`, in
@@ -70,6 +96,7 @@ All commands go through `lean-job`.
 
     lake build LCC                              # passes
     lake env lean tests/ARMStacking.lean        # passes, 46 guards
+    lake env lean tests/ARMLtl.lean             # passes, 24 guards
     lake env lean tests/ARM.lean                # passes, 148 guards
     LEAN_JOB=../lean-job tests/arm-smoke.sh     # 288 emulated calls pass
 
@@ -82,3 +109,7 @@ and floating-point registers and in a stack slot. Other programs cover loops,
 byte order, stack and global addresses, jump tables, tail calls, a 64-bit
 result, and linking of separately compiled units. The axioms of the main
 theorems are printed: `propext`, `Classical.choice` and `Quot.sound`.
+
+`tests/ARMLtl.lean` does the same for LTL: chains of branches, conditional
+branches with one destination, unreachable blocks, loops, jump tables,
+recursion, tail calls, refused block orders, and two linked units.
