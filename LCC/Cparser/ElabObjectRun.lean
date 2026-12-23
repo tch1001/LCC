@@ -14,7 +14,7 @@ import LCC.Cparser.ElabObjectSemantics
 namespace LCC.Cparser.ElabProof.Objects
 
 open CSemantics.Objects (Out Oracle Flow after andThen again switched loop settle before enter join
-  exit assign)
+  exit assign allocate selector)
 open CSemantics.Scalars (Target)
 
 /-! ## Declarations -/
@@ -161,11 +161,6 @@ def select (wide : Bool) (z : Int) (ρ : Scope) (b : statement) : Option Target 
   if holds (.case wide z) ρ b then some (.case wide z)
   else if holds .default ρ b then some .default else none
 
-/-- The number that the case labels are compared with, and whether it has
-    64 bits. -/
-def selector (v : Val) (t : Ty) : Option (Bool × Int) := do
-  return (Cop.classify_switch t == .switch_case_l, ← Cop.sem_switch_arg v t)
-
 /-- The lifetimes of the objects of a block end with its execution, and a
     pointer to one of them is no result. A jump to a label in the same
     block does not leave it. -/
@@ -297,14 +292,6 @@ decreasing_by all_goals (simp_wf <;> omega)
 end
 
 /-! ## Functions -/
-
-/-- TEMPORARY copy, until typed's version is merged. -/
-def allocate : List (Nat × Int × Bool) → Mem → List (Nat × Block × Int) × Mem
-  | [], m => ([], m)
-  | (i, n, live) :: ds, m =>
-      let r := Mem.alloc m 0 (if live then n else 0)
-      let s := allocate ds r.1
-      ((i, r.2, n) :: s.1, s.2)
 
 /-- A function definition. The scope is that of the body, with the
     parameters, which are its first objects. -/
