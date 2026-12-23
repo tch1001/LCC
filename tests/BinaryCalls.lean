@@ -11,7 +11,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Fn.sound_sound
 #print axioms Match.advance
 #print axioms Path.follow
-#print axioms Table.begins
+#print axioms contents_memory
+#print axioms Linked.begins
+#print axioms Linked.completes
+#print axioms Linked.inhabited
 #print axioms Table.completes
 #print axioms check_sound
 #print axioms check_terminates
@@ -40,7 +43,16 @@ private def dec (bs : Bytes) := decode.run bs
 #guard (dec [0x66,0x83,0xec,0x10]).isNone       -- 16-bit operand
 #guard (dec [0xf0,0x01,0x04,0x24]).isNone       -- LOCK
 #guard (dec [0x64,0x48,0x8b,0x04,0x25,0x28,0,0,0]).isNone -- FS segment
-#guard (dec [0x8b,0x05,0,0,0,0]).isNone         -- RIP-relative load
+-- Relative to RIP, never through RBP. Byte and halfword moves name the
+-- low byte of SPL to DIL with a REX prefix only.
+#guard dec [0x8b,0x05,0xfa,0xff,0xff,0xff] == some ⟨6,.rip (.load .b4 false 0) (-6)⟩
+#guard dec [0x48,0x89,0x0d,1,0,0,0] == some ⟨7,.rip (.store .b8 1) 1⟩
+#guard dec [0x48,0x8d,0x35,0,1,0,0] == some ⟨7,.rip (.lea 6) 256⟩
+#guard dec [0x0f,0xbe,0x04,0x08] == some ⟨4,.move (.load .b1 true 0) ⟨some 0,some (1,1),0⟩⟩
+#guard dec [0x40,0x88,0x37] == some ⟨3,.move (.store .b1 6) ⟨some 7,none,0⟩⟩
+#guard (dec [0x88,0x37]).isNone                 -- DH
+#guard dec [0x66,0x89,0x08] == some ⟨3,.move (.store .b2 1) ⟨some 0,none,0⟩⟩
+#guard (dec [0x8b,0x05,0,0,0]).isNone           -- truncated displacement
 
 /-! ## Machine steps -/
 
@@ -57,6 +69,12 @@ private def one (code : Bytes) (regs : List (Reg × Word) := []) := step (fun _ 
 -- A 32-bit load clears the upper half, a 32-bit store writes four bytes.
 #guard (one [0x8b,0x04,0x24] [(4,0x1000),(0,-1)]).map (·.regs 0) == some 0x24048b
 #guard (one [0x89,0x04,0x24] [(0,-1),(4,0x8000)]).map (fun s => read s.mem 0x8000 8) == some 0xffffffff
+-- RIP-relative addresses count from the next instruction. Narrow loads
+-- extend, narrow stores leave the neighbours alone.
+#guard (one [0x8b,0x05,0xfa,0xff,0xff,0xff]).map (·.regs 0) == some 0xfffa058b
+#guard (one [0x0f,0xbe,0x00] [(0,0x1001)]).map (·.regs 0) == some 0xffffffbe
+#guard (one [0x0f,0xb7,0x00] [(0,0x1000)]).map (·.regs 0) == some 0xb70f
+#guard (one [0x66,0x89,0x08] [(0,0x1000),(1,-1)]).map (fun s => read s.mem 0x1000 4) == some 0x8ffff
 -- Division traps on zero and on a quotient that does not fit.
 #guard (one [0x48,0xf7,0xf1] [(0,7)]).isNone
 #guard (one [0x48,0xf7,0xf1] [(0,7),(1,2)]).map (fun s => (s.regs 0,s.regs 2)) == some (3,1)
@@ -72,14 +90,16 @@ Each function is given by its Asm code, the bytes of every instruction and
 the number of argument bytes, with certificates proposed by the inference. -/
 
 private def f : Ident := .xH
-private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) : Fn :=
+private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Fn :=
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,makeLines bytes asm pcs (infer asm)⟩
-private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) : Bool :=
-  let g := make code args
-  g.sound [g]
+  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm)⟩
+/-- One variable of 16 bytes. -/
+private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,List.replicate 16 7⟩
+private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
+  let g := make code args given
+  g.sound [g] [v]
 
 private def sp (o : Int) : Addrmode := .Addrmode (some .RSP) none (.inl o)
 private def ax (o : Int) : Addrmode := .Addrmode (some .RAX) none (.inl o)
@@ -133,3 +153,42 @@ private def zero (r : Ireg) (b : Nat) : Asm.Instruction × Bytes := (.Pxorl_r r,
 -- The decoded operation decides, not the claimed instruction.
 #guard !accepted [enter,save,clobber,(restore.1,[0x48,0x8b,0x0c,0x24]),leave,ret]
 #guard !accepted [(.Pxorl_r .RAX,[0x31,0xc9]),ret]
+
+/-! ## Variables -/
+
+private def rel (o : Nat) : Addrmode := .Addrmode none none (.inr (v.id,BitVec.ofNat 64 o))
+-- Function at 0x1000, variable at 0x2000.
+#guard accepted [(.Pmovl_rm .RAX (rel 0),[0x8b,0x05,0xfa,0x0f,0,0]),ret]
+#guard accepted [(.Pmovl_rm .RAX (rel 4),[0x8b,0x05,0xfe,0x0f,0,0]),ret]
+#guard !accepted [(.Pmovl_rm .RAX (rel 0),[0x8b,0x05,0xfb,0x0f,0,0]),ret]        -- one byte off
+#guard !accepted [(.Pmovq_rm .RAX (rel 0),[0x8b,0x05,0xfa,0x0f,0,0]),ret]        -- wrong width
+#guard !accepted [(.Pmovl_rm .RAX (.Addrmode none none (.inr (f,0))),[0x8b,0x05,0xfa,0xff,0xff,0xff]),ret] -- code
+#guard accepted [(.Pmovzb_rm .RAX (rel 3),[0x0f,0xb6,0x05,0xfc,0x0f,0,0]),ret]
+#guard !accepted [(.Pmovsb_rm .RAX (rel 3),[0x0f,0xb6,0x05,0xfc,0x0f,0,0]),ret]  -- other extension
+#guard accepted [(.Pmovl_mr (rel 0) .RCX,[0x89,0x0d,0xfa,0x0f,0,0]),ret]
+-- Through registers, only after the address of the variable is taken.
+private def address : Asm.Instruction × Bytes := (.Pleaq .RCX (rel 0),[0x48,0x8d,0x0d,0xf9,0x0f,0,0])
+private def through (o : Int) : Addrmode := .Addrmode (some .RCX) none (.inl o)
+private def put : Asm.Instruction × Bytes := (.Pmovl_mr (through 4) .RDX,[0x89,0x51,4])
+#guard accepted [address,put,ret]
+#guard !accepted [put,ret]
+#guard accepted [put,ret] 0 [1]                                -- if all callers promise it
+#guard !accepted [enter,again,leave,put,ret] 0 [1]             -- not after a call
+#guard !accepted [enter,(.Pmovl_ri .RCX 0,[0xb9,0,0,0,0]),(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),put,leave,ret]
+#guard accepted [address,(.Paddq_ri .RCX 4,[0x48,0x83,0xc1,4]),put,ret]
+-- An index is an integer, but an unknown one might be a stack address.
+private def index (r : Ireg) (b : Nat) : Asm.Instruction × Bytes :=
+  (.Pmovl_rm .RAX (.Addrmode (some .RCX) (some (r,4)) (.inl 0)),[0x8b,0x04,b])
+#guard accepted [address,(.Pmovsl_rr .RDX .RDX,[0x48,0x63,0xd2]),index .RDX 0x91,ret]
+#guard !accepted [address,index .RDX 0x91,ret]
+-- Stack addresses never reach a variable, so a pointer read back is clean.
+private def keep : Asm.Instruction × Bytes := (.Pmovq_mr (through 8) .RDX,[0x48,0x89,0x51,8])
+#guard !accepted [address,keep,ret]
+#guard accepted [address,zero .RDX 0xd2,keep,ret]
+#guard accepted [address,(.Pmovq_rm .RCX (through 8),[0x48,0x8b,0x49,8]),put,ret]
+-- Spilled and reloaded, unless the slot was overwritten.
+private def spill : Asm.Instruction × Bytes := (.Pmovq_mr (sp 0) .RCX,[0x48,0x89,0x0c,0x24])
+private def reload : Asm.Instruction × Bytes := (.Pmovq_rm .RCX (sp 0),[0x48,0x8b,0x0c,0x24])
+#guard accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,reload,put,leave,ret]
+#guard !accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,
+  (.Pmovq_mr (sp 0) .RDX,[0x48,0x89,0x14,0x24]),reload,put,leave,ret]

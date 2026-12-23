@@ -1,0 +1,143 @@
+/- A certified program runs its bytes exactly as the expanded Asm runs. This
+   is stated for a table and an entry state, whatever files they are from. -/
+import LCC.X86.Binary.Calls.Start
+import LCC.X86.Binary.Calls.Depth
+
+namespace LCC.Binary.Calls
+
+open Asm AsmexpandProof
+
+/-- RSP is above the return slot, for the first time in a `Run`. -/
+def Popped (s t : State) : Prop := t.regs rsp = s.regs rsp + 8
+
+/-- What the machine caller observes. `data` are the addresses of the
+    program's variables. -/
+structure Returned (data : Nat → Prop) (n : Int32) (depth : Nat) (s t : State) : Prop where
+  /-- EAX holds the result. -/
+  value : low (t.regs 0) = n
+  /-- Control is at the address found in the caller's return slot. -/
+  rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8)
+  sp : t.regs rsp = s.regs rsp + 8
+  /-- RBX, RBP and R12 to R15 have their entry values. -/
+  kept : ∀ r ∈ callee, t.regs r = s.regs r
+  /-- Only variables and the stack region below the return slot were
+      written. -/
+  memory : ∀ a, a < (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ a → ¬ data a → t.mem a = s.mem a
+
+/-- Addresses of the variables in a table. -/
+def Variable (V : List Var) (bias a : Nat) : Prop :=
+  ∃ v ∈ V, bias + v.addr ≤ a ∧ a < bias + v.addr + v.bytes.length
+
+theorem env_stop {T V b bias depth s} : (env T V b bias depth s).Stop = Popped s := by
+  funext t
+  unfold Env.Stop Popped
+  change (t.regs rsp = BitVec.ofNat 64 ((s.regs rsp).toNat + 8)) = _
+  rw [BitVec.ofNat_add, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  rfl
+
+theorem exit_inv {rs m n} (h : exitResult (.State rs m) = some n) :
+    rs .PC = Vnullptr ∧ rs (.IR .RAX) = .Vint n ∧ ∃ b, rs (.IR .RSP) = .Vptr b (POfs.repr stackSize) := by
+  simp only [exitResult] at h
+  split at h <;> try contradiction
+  next b o hb =>
+  split at h <;> try contradiction
+  next hc =>
+  simp only [result] at h
+  split at h <;> try contradiction
+  next hp =>
+  split at h <;> try contradiction
+  next r hr =>
+  cases h
+  exact ⟨hp,hr,b,by rw [hb, hc.2]⟩
+
+theorem exit_deep {E : Env} {u n} (h : exitResult u = some n) : E.Deep u := by
+  cases u with
+  | State rs m =>
+  obtain ⟨_,_,b,hb⟩ := exit_inv h
+  refine .inr ?_
+  intro b' o hr
+  rw [hb] at hr
+  cases hr
+  change (ofs (-8) - ofs (-8)).toNat ≤ _
+  rw [BitVec.sub_self]
+  exact Nat.zero_le _
+
+theorem Arrives.returned {T V b bias depth s u t n} (h : Arrives (env T V b bias depth s) u t)
+    (exit : exitResult u = some n) : Returned (Variable V bias) n depth s t := by
+  cases u with
+  | State rs m =>
+  obtain ⟨hpc,hax,_⟩ := exit_inv exit
+  rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩
+  · rw [h.pc] at hpc
+    exact nomatch hpc
+  · cases he
+    have hv := h.regs .RAX
+    rw [hax] at hv
+    refine ⟨hv,h.rip,?_,h.kept,fun a ha hd => h.outside a ha fun b' x k hp => ?_⟩
+    · have := h.stop
+      rwa [env_stop] at this
+    · obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
+      have : ¬ (bias + v.addr ≤ a ∧ a < bias + v.addr + v.bytes.length) := fun h => hd ⟨v,hv,h⟩
+      omega
+
+theorem Enough.limit {p : Asm.program} {depth : Nat} (h : Enough p depth) : (depth : Int) ≤ outer := by
+  rcases h with h | h
+  · exact Int.le_of_eq h
+  · exact h.1
+
+theorem Enough.deep {p : Asm.program} {depth : Nat} (h : Enough p depth) {st sts sf}
+    (hs : start p = some st) (path : Path (Genv.globalenv p) st sts sf) {T V b bias s} :
+    ∀ x ∈ sts, (env T V b bias depth s).Deep x := by
+  intro x hx
+  rcases h with h | h
+  · exact .inl h
+  · refine .inr (h.2 x ⟨st,hs,?_⟩)
+    obtain ⟨xs,ys,rfl⟩ := List.append_of_mem hx
+    exact path.split.1.star
+
+/-- The main step: a complete Asm path fixes the outcome of every entry. -/
+theorem Linked.completes {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {st sts sf n}
+    (hs : start p = some st) (path : Path (Genv.globalenv p) st sts sf)
+    (exit : exitResult sf = some n) (hd : Enough p depth) {bias s} (entry : Entry p T V bias depth s)
+    (choices : Nat → Flags) : ∃ t, Run (Popped s) choices s (loaded bias (trace T sts)) t ∧
+      Returned (Variable V bias) n depth s t := by
+  obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs
+  obtain ⟨t,ht,ha⟩ := path.follow good h.lengths (.inl hm) (hd.deep hs path) (exit_deep exit) choices
+  have hr := ha.returned exit
+  rw [env_stop] at ht
+  exact ⟨t,ht.finish hr.sp,hr⟩
+
+theorem terminates_path {p : Asm.program} {n : Int32}
+    (h : ProgramBehaves (semantics p) (.Terminates E0 n)) :
+    ∃ st sts sf, start p = some st ∧ Path (Genv.globalenv p) st sts sf ∧ exitResult sf = some n := by
+  cases h with
+  | program_runs st _ hi hb =>
+    cases hb with
+    | state_terminates _ sf _ hs hf =>
+      obtain ⟨sts,hp⟩ := Path.of_star hs
+      exact ⟨st,sts,sf,hi,hp,hf⟩
+
+/-! ## Certificates -/
+
+/-- All conditions on a table that need no file. -/
+def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
+  decide ((T.map Fn.block).Nodup ∧ (V.map Var.block).Nodup) &&
+    T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ f.addr + f.body.length ≤ 2^45 ∧
+      (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
+      ∀ v ∈ V, Separate f.addr f.body.length v.addr v.bytes.length)) &&
+    V.all (fun v => decide (v.addr + v.bytes.length ≤ 2^45 ∧
+      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.bytes.length v'.addr v'.bytes.length)) &&
+    T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
+
+theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
+    (functions : ∀ f ∈ T, ∃ fn, Genv.find_symbol (Genv.globalenv p) f.id = some f.block ∧
+      Genv.find_funct_ptr (Genv.globalenv p) f.block = some (.Internal fn) ∧ fn.fn_code = f.code)
+    (variables : ∀ v ∈ V, v.Holds p) : Linked p T V := by
+  simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
+  obtain ⟨⟨⟨⟨h1,h2⟩,hT⟩,hV⟩,hm⟩ := h
+  exact ⟨functions,variables,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2,h2,
+    fun f hf => (hT f hf).2.2.2.2,
+    fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
+    fun v hv => (hV v hv).1⟩
+
+end LCC.Binary.Calls

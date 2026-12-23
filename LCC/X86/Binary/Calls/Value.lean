@@ -95,21 +95,26 @@ def outer : Int := stackSize - 8
 /-- Interpretation of blocks at machine addresses. The stack block grows
     down from the caller's return slot, of which `depth` bytes are backed. -/
 structure World where
-  /-- Address of offset zero in each data block. Code blocks have none:
-      their offsets count instructions, not bytes. -/
-  base : LCC.Block → Option Word
-  /-- Address of each data byte outside the stack. -/
-  data : LCC.Block → Int → Option Nat
+  /-- Address and size of each data block. Code blocks have none: their
+      offsets count instructions, not bytes. -/
+  place : LCC.Block → Option (Nat × Nat)
   stk : LCC.Block
   /-- Address of the caller's return slot, that is RSP at entry. -/
   top : Nat
   depth : Nat
 
+/-- Address of a data byte outside the stack. -/
+def World.data (w : World) (b : LCC.Block) (o : Int) : Option Nat :=
+  match w.place b with
+  | some (a,n) => if 0 ≤ o ∧ o < n then some (a + o.toNat) else none
+  | none => none
+
 def World.slot (w : World) (o : Ptrofs) : Word :=
   BitVec.ofNat 64 w.top - BitVec.ofInt 64 outer + o
 
 def World.origin (w : World) (b : LCC.Block) : Option Word :=
-  if b = w.stk then some (BitVec.ofNat 64 w.top - BitVec.ofInt 64 outer) else w.base b
+  if b = w.stk then some (BitVec.ofNat 64 w.top - BitVec.ofInt 64 outer) else
+    (w.place b).map fun x => BitVec.ofNat 64 x.1
 
 /-- Return addresses are constrained by the invariant on frames and not
     here, so a register holding a stale code pointer matches any word. -/
@@ -122,6 +127,16 @@ def Rel (w : World) : Val → Word → Prop
 
 theorem Rel.stack {w : World} {o x} : Rel w (.Vptr w.stk o) x ↔ x = w.slot o := by
   simp [Rel, World.origin, World.slot]
+
+/-- An address in a data block, or no address at all. -/
+def Clean (w : World) : Val → Prop
+  | .Vptr b _ => (w.place b).isSome = true
+  | _ => True
+
+/-- A cell with no part of any other address. -/
+def CleanCell (w : World) : Memval → Prop
+  | .Fragment v _ _ => Clean w v
+  | _ => True
 
 def MRel (w : World) : Memval → Nat → Prop
   | .Undef, _ => True
@@ -300,6 +315,108 @@ theorem load64 {w m p} {cs : List Memval} {ch : MemoryChunk} (hc : ch = .Mint64 
       cases proj_value .Q64 cs <;> intro key <;> first | exact key | trivial
     · exact key
 
+/-- The integer chunks, and the operand of the instructions using them. -/
+def piece (ch : MemoryChunk) : Size × Bool :=
+  match ch with
+  | .Mint8unsigned => (.b1,false) | .Mint8signed => (.b1,true)
+  | .Mint16unsigned => (.b2,false) | .Mint16signed => (.b2,true)
+  | .Mint32 => (.b4,false)
+  | _ => (.b8,false)
+
+/-- Bytes accessed by an integer chunk. -/
+def width (ch : MemoryChunk) : Nat := (piece ch).1.bytes
+
+/-- Loads which never give an address. -/
+def small : MemoryChunk → Bool
+  | .Mint64 | .Many64 => false
+  | _ => true
+
+/-- The memory chunks of the fragment. -/
+def Chunk (ch : MemoryChunk) : Prop :=
+  ch = .Mint32 ∨ ch = .Mint64 ∨ ch = .Many64 ∨ ch = .Mint8unsigned ∨ ch = .Mint8signed ∨
+    ch = .Mint16unsigned ∨ ch = .Mint16signed
+
+theorem Chunk.size {ch} (h : Chunk ch) : size_chunk_nat ch = width ch := by
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem Chunk.chunk {ch} (h : Chunk ch) : size_chunk ch = (width ch : Int) := by
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem Chunk.width {ch} (h : Chunk ch) : 0 < width ch ∧ width ch ≤ 8 := by
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+/-- What a machine load leaves in its destination. -/
+def got (ch : MemoryChunk) (m : Machine.Mem) (p : Nat) : Word :=
+  (piece ch).1.extend (piece ch).2 (read m p (width ch))
+
+private theorem repr_part {n : Nat} (hn : n ≤ 32) (x : Nat) :
+    (I32.repr (x : Int)).setWidth n = BitVec.ofNat n x := by
+  apply BitVec.eq_of_toNat_eq
+  rw [I32.repr, BitVec.ofInt_natCast, BitVec.toNat_setWidth, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+  exact Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 hn)
+
+private theorem narrow_value {w : World} {m p} {ch : MemoryChunk} {cs : List Memval}
+    (hc : ch = .Mint8unsigned ∨ ch = .Mint8signed ∨ ch = .Mint16unsigned ∨ ch = .Mint16signed)
+    (len : cs.length = width ch) (h : Cells w cs m p) : Rel w (decode_val ch cs) (got ch m p) := by
+  unfold decode_val
+  split
+  next bl hb =>
+    have he := inj_proj_bytes _ _ hb
+    subst he
+    rw [length_inj_bytes] at len
+    have hf := h.bytes
+    rw [len] at hf
+    have hr : read m p (width ch) = unsigned (bl.map BitVec.toNat) := by rw [read, hf]
+    unfold got
+    rw [hr]
+    rcases hc with rfl | rfl | rfl | rfl
+    all_goals
+      dsimp only
+      rw [Rel.int, decode_int_eq]
+      simp only [piece, Size.extend, if_true, if_false, Bool.false_eq_true, low_wide]
+    · exact congrArg (BitVec.setWidth 32) (repr_part (n := 8) (by decide) _).symm
+    · exact congrArg (BitVec.signExtend 32) (repr_part (n := 8) (by decide) _).symm
+    · exact congrArg (BitVec.setWidth 32) (repr_part (n := 16) (by decide) _).symm
+    · exact congrArg (BitVec.signExtend 32) (repr_part (n := 16) (by decide) _).symm
+  next => rcases hc with rfl | rfl | rfl | rfl <;> exact trivial
+
+theorem load_value {w : World} {m p} {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch)
+    (len : cs.length = width ch) (h : Cells w cs m p) : Rel w (decode_val ch cs) (got ch m p) := by
+  rcases hc with rfl | rfl | rfl | hc
+  · exact load32 len h
+  · exact load64 (.inl rfl) len h
+  · exact load64 (.inr rfl) len h
+  · exact narrow_value hc len h
+
+/-- Values read from clean cells are clean, and small ones always are. -/
+theorem clean_value {w : World} {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch)
+    (h : small ch = true ∨ ∀ c ∈ cs, CleanCell w c) : Clean w (decode_val ch cs) := by
+  have large : (∀ c ∈ cs, CleanCell w c) → Clean w (proj_value .Q64 cs) := by
+    intro h
+    unfold proj_value
+    split
+    next v _ _ _ =>
+      split
+      · exact h _ (.head _)
+      · trivial
+    · trivial
+  unfold decode_val
+  split
+  · rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact trivial
+  · rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first
+      | exact trivial
+      | (have := large (h.resolve_left (by decide))
+         revert this
+         simp only [Archi.ptr64, if_true]
+         cases proj_value .Q64 cs <;> intro key <;> first | exact key | trivial)
+
+theorem small_value {ch : MemoryChunk} {cs : List Memval} (hc : Chunk ch) (h : small ch = true) (b o) :
+    decode_val ch cs ≠ .Vptr b o := by
+  unfold decode_val
+  split <;> rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first
+    | exact absurd h (by decide)
+    | (intro h; cases h)
+
 /-! ## Stores -/
 
 private theorem fragment_get {v : Val} {n k : Nat} (h : k < n) :
@@ -362,25 +479,17 @@ private theorem value_cells {w : World} {v : Val} {x : Word} {k : Nat} {c : Memv
   cases h
   exact ⟨by omega,x,hv,by congr 1; omega⟩
 
-/-- Bytes used by one of the three integer chunks. -/
-def Stored (ch : MemoryChunk) (n : Nat) : Prop :=
-  (ch = .Mint32 ∧ n = 4) ∨ (ch = .Mint64 ∧ n = 8) ∨ (ch = .Many64 ∧ n = 8)
-
-theorem Stored.size {ch n} (h : Stored ch n) : size_chunk_nat ch = n := by
-  rcases h with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> rfl
-
-theorem Stored.chunk {ch n} (h : Stored ch n) : size_chunk ch = (n : Int) := by
-  rcases h with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> rfl
-
-theorem encoded {w ch n v x} (hs : Stored ch n) (hv : Rel w v x) :
+theorem encoded {w ch v x} (hc : Chunk ch) (hv : Rel w v x) :
     ∀ k c, (encode_val ch v)[k]? = some c → MRel w c (byteOf x.toNat k) := by
   intro k c h
-  rcases hs with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
-  · cases v <;> first
-      | exact undef_cells (n := 4) h
-      | (refine byte_cells (n := 4) h ?_
-         intro k hk
-         rw [← show low x = _ from hv, byteOf_low hk])
+  have part : ∀ {n : Nat} {i : Int32}, n ≤ 4 → low x = i →
+      (inj_bytes (encode_int n (I32.unsigned i)))[k]? = some c → MRel w c (byteOf x.toNat k) := by
+    intro n i hn hi h
+    refine byte_cells h ?_
+    intro k hk
+    rw [← hi, byteOf_low (by omega)]
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · cases v <;> first | exact undef_cells (n := 4) h | exact part (by decide) hv h
   · cases v <;> first
       | exact undef_cells (n := 8) h
       | (refine byte_cells (n := 8) h ?_
@@ -388,5 +497,38 @@ theorem encoded {w ch n v x} (hs : Stored ch n) (hv : Rel w v x) :
          rw [show x = _ from hv])
       | exact value_cells h hv
   · cases v <;> exact value_cells h hv
+  · cases v <;> first | exact undef_cells (n := 1) h | exact part (by decide) hv h
+  · cases v <;> first | exact undef_cells (n := 1) h | exact part (by decide) hv h
+  · cases v <;> first | exact undef_cells (n := 2) h | exact part (by decide) hv h
+  · cases v <;> first | exact undef_cells (n := 2) h | exact part (by decide) hv h
+
+/-- A store leaves clean cells, unless it stores an address. -/
+theorem clean_cells {w : World} {ch : MemoryChunk} {v : Val} (hc : Chunk ch)
+    (h : small ch = true ∨ Clean w v) : ∀ c ∈ encode_val ch v, CleanCell w c := by
+  intro c hm
+  obtain ⟨k,hk⟩ := List.getElem?_of_mem hm
+  have undef : ∀ {n : Nat}, (List.replicate n Memval.Undef)[k]? = some c → CleanCell w c := by
+    intro n h
+    obtain ⟨_,he⟩ := List.getElem?_eq_some_iff.mp h
+    rw [List.getElem_replicate] at he
+    subst he
+    trivial
+  have bytes : ∀ {bl : List LCC.Byte}, (inj_bytes bl)[k]? = some c → CleanCell w c := by
+    intro bl h
+    obtain ⟨b,_,rfl⟩ := List.mem_map.mp (List.mem_of_getElem? h)
+    trivial
+  have value : ∀ {v}, Clean w v → (inj_value .Q64 v)[k]? = some c → CleanCell w c := by
+    intro v hv h
+    have hk : k < 8 := by
+      have := (List.getElem?_eq_some_iff.mp h).1
+      rwa [length_inj_value] at this
+    rw [fragment_cells hk] at h
+    cases h
+    exact hv
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases v <;> first
+    | exact undef hk
+    | exact bytes hk
+    | exact value (h.resolve_left (by decide)) hk
+    | exact value (v := _) trivial hk
 
 end LCC.Binary.Calls

@@ -45,6 +45,18 @@ def Address.eval32 (a : Address) (regs : Reg → Word) : LCC.Int32 :=
   (a.base.map fun r => low (regs r)).getD 0 +
     ((a.index.map fun x => low (regs x.1) * BitVec.ofNat 32 x.2).getD 0 + BitVec.ofInt 32 a.disp)
 
+def Size.bytes : Size → Nat
+  | .b1 => 1 | .b2 => 2 | .b4 => 4 | .b8 => 8
+
+/-- The register contents after a load, from the value read. -/
+def Size.extend (n : Size) (sign : Bool) (x : Nat) : Word :=
+  let part (w : Nat) := (if sign then (BitVec.ofNat w x).signExtend 32 else (BitVec.ofNat w x).setWidth 32).setWidth 64
+  match n with
+  | .b1 => part 8
+  | .b2 => part 16
+  | .b4 => (BitVec.ofNat 32 x).setWidth 64
+  | .b8 => BitVec.ofNat 64 x
+
 def settle (f : Loop.Flags) (choice : Flags) : Flags := fun b => (f b).getD (choice b)
 
 /-- All sixteen architectural conditions, by the low opcode nibble. -/
@@ -147,6 +159,13 @@ def Count.value (c : Count) (regs : Reg → Word) : Nat :=
   | .imm n => n
   | .cl => (regs 1).toNat % 256
 
+/-- An operation on a computed address. -/
+def Move.exec (m : Move) (p : Word) (s : State) : State :=
+  match m with
+  | .load n sign d => { s with regs := set s.regs d (n.extend sign (read s.mem p.toNat n.bytes)) }
+  | .store n x => { s with mem := write s.mem p.toNat (digits n.bytes (s.regs x).toNat) }
+  | .lea d => { s with regs := set s.regs d p }
+
 /-- One instruction, given the address of its successor. -/
 def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State :=
   let r := s.regs
@@ -209,6 +228,9 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
     let v : Word := (r d >>> 8) <<< 8 ||| (if holds s.flags c then 1 else 0)
     some { t with regs := set r d v }
   | .movzb d x => some { t with regs := set r d ((r x).setWidth 8 |>.setWidth 64) }
+  | .narrow n sign d x => some { t with regs := set r d (n.extend sign (r x).toNat) }
+  | .move m a => some (m.exec (a.eval r) t)
+  | .rip m d => some (m.exec (next + BitVec.ofInt 64 d) t)
   | .movslq d x => some { t with regs := set r d ((low (r x)).signExtend 64) }
   | .jmp c disp =>
     let taken := (c.map (holds s.flags)).getD true

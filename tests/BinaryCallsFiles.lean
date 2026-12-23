@@ -22,11 +22,16 @@ private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.St
   | some st' => follow ge (tidy st') (seen.push st)
   | none => (seen,st)
 
-/-- Memory outside the stack region of `old`, inside it from an array. -/
-@[noinline] private def region (old : Machine.Mem) (lo : Nat) (bytes : Array Nat) (a : Nat) : Nat :=
-  if h : lo ≤ a ∧ a - lo < bytes.size then bytes[a-lo]'h.2 else old a
+/-- Memory outside the given regions of `old`, inside them from arrays. -/
+@[noinline] private def region (old : Machine.Mem) (parts : List (Nat × Array Nat)) (a : Nat) : Nat :=
+  match parts.find? fun x => decide (x.1 ≤ a ∧ a - x.1 < x.2.size) with
+  | some x => x.2.getD (a - x.1) 0
+  | none => old a
 
 private def cells (m : Machine.Mem) (lo n : Nat) : Array Nat := (Array.range n).map fun i => m (lo+i)
+
+private def tabulateMem (m : Machine.Mem) (ranges : List (Nat × Nat)) : List (Nat × Array Nat) :=
+  ranges.map fun x => (x.1,cells m x.1 x.2)
 
 /-- Tabulate registers and flags, which are functions as well. -/
 private def tabulated (s : Calls.State) : Calls.State :=
@@ -39,16 +44,17 @@ private def tabulated (s : Calls.State) : Calls.State :=
 
 /-- Replay from the caller used in the proof of inhabitation, with other
     registers, flags, stack contents, addresses and undefined flags. -/
-private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
+private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array Nat) (depth : Nat)
     (n : LCC.Int32) (seed : Nat) : IO Unit := do
   let bias := seed * 0x10000000
   let sp := 0x7fffffffe008 - seed*24
   let ra := 0x7fff00001234 + seed
   let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
   let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256⟩
-  let entry := callerState T main.addr bias sp ra before
+  let entry := callerState (pieces T V) main.addr bias sp ra before
   let lo := sp - depth
-  let old := region entry.mem lo (cells entry.mem lo (sp + 64 - lo))
+  let data := V.map fun v => (bias + v.addr,v.bytes.length)
+  let old := region entry.mem (tabulateMem entry.mem ((lo,sp + 64 - lo) :: data))
   let mut s := entry
   let mut count := 0
   for pc in pcs do
@@ -61,7 +67,7 @@ private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
     if count % 64 == 0 then
       for a in [lo-16:lo] do unless t.mem a == old a do fail "write below the measured depth"
       for a in [sp:sp+16] do unless t.mem a == old a do fail "write above the return slot"
-      s := { t with mem := region old lo (cells t.mem lo depth) }
+      s := { t with mem := region old (tabulateMem t.mem ((lo,depth) :: data)) }
     else s := t
   unless s.regs rsp == entry.regs rsp + 8 && s.rip == BitVec.ofNat 64 ra && low (s.regs 0) == n do
     fail "concrete return value, address or stack pointer disagrees"
@@ -69,6 +75,12 @@ private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
     unless s.regs r == entry.regs r do fail s!"register {r.val} was not restored"
   for a in [lo-64:lo] do unless s.mem a == old a do fail "write below the measured depth"
   for a in [sp:sp+64] do unless s.mem a == old a do fail "write above the return slot"
+  -- The variables end with the contents of the Asm memory.
+  for v in V do
+    for i in [0:v.bytes.length] do
+      match cell last v.block i with
+      | .Byte b => unless s.mem (bias + v.addr + i) == b.toNat do fail "variable differs from Asm"
+      | _ => pure ()
 
 private def changed (b : ByteArray) (i : Nat) (bit : UInt8) : ByteArray := b.set! i (b[i]! ^^^ bit)
 
@@ -84,7 +96,7 @@ private def checkPair (source preprocessed object image status : String) : IO Un
   let exe ← IO.FS.readBinFile image
   let u : Input := ⟨names atoms,p,obj,exe⟩
   unless Calls.check (names atoms) p obj exe do fail s!"rejected {image}"
-  let some T := table u | fail "no table"
+  let some (T,V) := table u | fail "no table"
   let some main := T.find? fun f => f.id = p.prog_main | fail "no main"
   let some st := AsmexpandProof.start p | fail "no startup state"
   let (sts,last) := follow (Genv.globalenv p) st #[]
@@ -94,8 +106,9 @@ private def checkPair (source preprocessed object image status : String) : IO Un
   unless long || (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
   unless (n.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
     fail s!"machine and native status differ for {image}"
+  let .State _ memory := last
   let pcs := sts.flatMap fun st => (addresses T st).toArray
-  for seed in [0:if long then 1 else 3] do replay T main pcs depth n seed
+  for seed in [0:if long then 1 else 3] do replay T V main memory pcs depth n seed
   -- One changed bit at every byte of code, in the object, the image or both.
   let mut mutations := 0
   let mut equivalent := 0
@@ -111,12 +124,20 @@ private def checkPair (source preprocessed object image status : String) : IO Un
       -- The certificates alone, which only decode the bytes of the image.
       -- They accept redundant encodings, such as a scale without an index.
       let T' := damaged T f.id i bit.toNat
-      if certified p T' then
+      if certified p T' V then
         let some main' := T'.find? fun f => f.id = p.prog_main | fail "no main"
-        unless long do replay T' main' pcs depth n 5
+        unless long do replay T' V main' memory pcs depth n 5
         equivalent := equivalent+1
       else mutations := mutations+1
-  IO.println s!"{source} {image} returned {n.toInt} in {pcs.size} instructions of {T.length} functions, depth {depth}, rejected {mutations} mutations, {equivalent} redundant encodings"
+  for v in V do
+    let some ⟨s,_⟩ := locateData u v.id | fail "unlocated"
+    for i in [0:v.bytes.length] do
+      let bit : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
+      let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) bit
+      let e := if i % 3 = 0 then exe else changed exe (s.exe.off exe + i) bit
+      if Calls.check (names atoms) p o e then fail s!"accepted modified variable {names atoms v.id}+{i}"
+      mutations := mutations+1
+  IO.println s!"{source} {image} returned {n.toInt} in {pcs.size} instructions of {T.length} functions, {V.length} variables, depth {depth}, rejected {mutations} mutations, {equivalent} redundant encodings"
 
 def main : List String → IO Unit
   | [] => pure ()

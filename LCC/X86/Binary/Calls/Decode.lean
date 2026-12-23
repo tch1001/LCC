@@ -1,8 +1,9 @@
 /- An AMD64 long-mode integer decoder for whole call graphs. It consumes
    only bytes: no Asm instruction, label, symbol or relocation is visible
-   here. All sixteen integer registers, base+index*scale+disp operands,
-   near CALL and RET are covered. A successful decode never changes when
-   further bytes are appended. -/
+   here. All sixteen integer registers, base+index*scale+disp and
+   RIP-relative operands, 8, 16, 32 and 64-bit loads and stores, near CALL
+   and RET are covered. A successful decode never changes when further
+   bytes are appended. -/
 import LCC.X86.Binary.Loop.Decode
 
 namespace LCC.Binary.Calls
@@ -40,8 +41,21 @@ inductive Count where
   | cl
   deriving DecidableEq, Repr
 
+inductive Size where
+  | b1 | b2 | b4 | b8
+  deriving DecidableEq, Repr
+
+/-- What is done with a computed address. A load of fewer than eight bytes
+    writes a 32-bit register, with zero or sign extension. -/
+inductive Move where
+  | load (n : Size) (sign : Bool) (dst : Reg)
+  | store (n : Size) (src : Reg)
+  | lea (dst : Reg)
+  deriving DecidableEq, Repr
+
 /-- `wide` selects 64-bit operands. Address computation is always 64 bits
-    except for LEA under the 67 prefix, which is the constructor `lea32`. -/
+    except for LEA under the 67 prefix, which is the constructor `lea32`.
+    `move` is used for one and two bytes, `rip` for all sizes. -/
 inductive Op where
   | mov (wide : Bool) (dst src : Reg)
   | literal (dst : Reg) (n : LCC.Int64)
@@ -59,6 +73,9 @@ inductive Op where
   | cmov (cc : Nat) (dst src : Reg)
   | setcc (cc : Nat) (dst : Reg)
   | movzb (dst src : Reg)
+  | narrow (n : Size) (sign : Bool) (dst src : Reg)
+  | move (m : Move) (a : Address)
+  | rip (m : Move) (disp : Int)
   | movslq (dst src : Reg)
   | jmp (cc : Option Nat) (disp : Int)
   | call (disp : Int)
@@ -155,6 +172,16 @@ def operand (start rex : Nat) : Parse (Reg × Address × Nat) := do
   let d ← if w = 0 then pure 0 else immediate (start+i) w
   return (r,⟨base,index,d⟩,i+w)
 
+/-- A memory operand with the instruction built from it. The displacement
+    of a RIP-relative operand ends the instruction in this fragment, so it
+    is relative to the next one. -/
+def memory (start rex : Nat) (rip : Reg → Move) (other : Reg → Address → Op) : Parse Instruction := do
+  let mr ← octet start
+  if mr / 64 = 0 ∧ mr % 8 = 5 then
+    return ⟨start+5,.rip (rip (register (mr / 8 % 8 + (rex / 4 % 2) * 8))) (← immediate (start+1) 4)⟩
+  let (r,a,n) ← operand start rex
+  return ⟨start+n,other r a⟩
+
 def group1 : Nat → Option Alu
   | 0 => some .add | 1 => some .or | 4 => some .and
   | 5 => some .sub | 6 => some .xor | 7 => some .cmp
@@ -177,10 +204,21 @@ def shiftGroup : Nat → Option Shift
   | 1 => some .ror | 4 => some .shl | 5 => some .shr | 7 => some .sar
   | _ => none
 
+/-- Extension of a byte or halfword: MOVZX and MOVSX. -/
+def extension : Nat → Option (Size × Bool)
+  | 0xb6 => some (.b1,false) | 0xb7 => some (.b2,false)
+  | 0xbe => some (.b1,true) | 0xbf => some (.b2,true)
+  | _ => none
+
 /-- Two-byte opcodes. `j` is the position following the 0F escape. -/
 def decodeEscape (j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
   let op ← octet j
   let mr ← octet (j+1)
+  if mr / 64 < 3 then
+    need (wide = false)
+    let (n,sign) ← lift (extension op)
+    memory (j+1) rex (.load n sign) fun r => .move (.load n sign r)
+  else
   need (mr / 64 = 3)
   let rm := register (mr % 8 + (rex % 2) * 8)
   let r := register (mr / 8 % 8 + (rex / 4 % 2) * 8)
@@ -189,26 +227,35 @@ def decodeEscape (j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
     need (wide = true)
     return ⟨next,.cmov (op % 16) r rm⟩
   -- Without REX, byte registers four to seven are AH to BH.
-  need (hasRex = true ∨ mr % 8 < 4 ∨ op = 0xaf)
+  need (hasRex = true ∨ mr % 8 < 4 ∨ op = 0xaf ∨ op = 0xb7 ∨ op = 0xbf)
   if 0x90 ≤ op ∧ op < 0xa0 then return ⟨next,.setcc (op % 16) rm⟩
   if op = 0xb6 then
     need (wide = false)
     return ⟨next,.movzb r rm⟩
+  if op = 0xb7 ∨ op = 0xbe ∨ op = 0xbf then
+    need (wide = false)
+    let (n,sign) ← lift (extension op)
+    return ⟨next,.narrow n sign r rm⟩
   need (op = 0xaf)
   return ⟨next,.mul wide r rm none⟩
 
 /-- One-byte opcodes with a ModRM operand. -/
-def decodeModrm (op j rex : Nat) (wide : Bool) : Parse Instruction := do
+def decodeModrm (op j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
   if op = 0x8d then
     need (wide = true)
-    let (r,a,n) ← operand j rex
-    return ⟨j+n,.lea64 r a⟩
+    memory j rex .lea .lea64
+  else
   let mr ← octet j
   if mr / 64 < 3 then
-    let (r,a,n) ← operand j rex
-    if op = 0x8b then return ⟨j+n,.load wide r a⟩
-    need (op = 0x89)
-    return ⟨j+n,.store wide a r⟩
+    let n : Size := if wide then .b8 else .b4
+    if op = 0x8b then memory j rex (.load n false) (.load wide)
+    else if op = 0x89 then memory j rex (.store n) fun r a => .store wide a r
+    else
+      need (op = 0x88 ∧ wide = false)
+      -- Without REX, registers four to seven are AH to BH.
+      need (hasRex = true ∨ mr / 8 % 8 < 4)
+      memory j rex (.store .b1) fun r => .move (.store .b1 r)
+  else
   let rm := register (mr % 8 + (rex % 2) * 8)
   let r := register (mr / 8 % 8 + (rex / 4 % 2) * 8)
   let group := mr / 8 % 8
@@ -255,6 +302,14 @@ def decode : Parse Instruction := do
     need ((← octet j) = 0x8d)
     let (r,a,n) ← operand (j+1) (if hasRex then r % 16 else 0)
     return ⟨j+1+n,.lea32 r a⟩
+  if b = 0x66 then
+    -- Only a 16-bit store uses an operand-size override.
+    let r ← octet 1
+    let hasRex := 0x40 ≤ r ∧ r < 0x48
+    let j := if hasRex then 2 else 1
+    need ((← octet j) = 0x89)
+    memory (j+1) (if hasRex then r % 16 else 0) (.store .b2) fun r => .move (.store .b2 r)
+  else
   let hasRex := decide (0x40 ≤ b ∧ b < 0x50)
   let rex := if hasRex then b % 16 else 0
   let wide := decide (8 ≤ rex)
@@ -284,7 +339,7 @@ def decode : Parse Instruction := do
         need (hasRex = false)
         return ⟨6,.jmp (some (cc % 16)) (← immediate 2 4)⟩
       decodeEscape (i+1) rex hasRex wide
-    else decodeModrm op (i+1) rex wide
+    else decodeModrm op (i+1) rex hasRex wide
 
 theorem decode_append {xs i} (h : decode.run xs = some i) (ys : Bytes) :
     decode.run (xs ++ ys) = some i := decode.stable ys h

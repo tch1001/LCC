@@ -86,13 +86,22 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   | argument form code linked inside sp next =>
     exact lift (h.argument_step good formed form code linked inside sp next hx choices)
   | store form code clear next => exact lift (h.store_step good formed deep form code clear next hx choices)
+  | read form place code clean sp next =>
+    exact lift (h.read_step good formed form place code clean sp next hx choices)
+  | write form place code clean source next =>
+    exact lift (h.write_step good formed form place code clean source next hx choices)
+  | readVar form code place sp next => exact lift (h.readVar_step good formed form code place sp next hx choices)
+  | writeVar form code place source next =>
+    exact lift (h.writeVar_step good formed form code place source next hx choices)
+  | «variable» code place sp next => exact lift (h.variable_step good formed code place sp next hx choices)
   | jump code label next => exact lift (h.jump_step good formed hc code label next hx choices)
   | branch code label next other => exact lift (h.branch_step good formed hc code label next other hx choices)
-  | call code goal next => exact lift (h.call_step good formed deep' code goal next hx choices)
-  | tail code goal restored => exact lift (h.tail_step good formed code goal restored hx choices)
-  | ret code restored => exact h.ret_step good formed code restored hx choices
+  | call code member goal next => exact lift (h.call_step good formed deep' code member goal next hx choices)
+  | tail code member goal result restored =>
+    exact lift (h.tail_step good formed code member goal result restored hx choices)
+  | ret code restored result => exact h.ret_step good formed code restored result hx choices
 
-theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs s)
+theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)
     (ht : tick exec ge (.State rs m) = some st') : False := by
   obtain ⟨b,o,_,_,_,_,hp,_⟩ := tick_internal ht
   rw [h.pc] at hp

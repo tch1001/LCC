@@ -31,9 +31,15 @@ theorem RegRel.set {w rs regs} (h : RegRel w rs regs) {d v x} (hv : Rel w v x) :
 
 /-! ## Machine effects outside the destination -/
 
+def Move.writes : Move → List Reg
+  | .load _ _ d | .lea d => [d]
+  | .store .. => []
+
 def Op.writes : Op → List Reg
   | .mov _ d _ | .literal d _ | .lea32 d _ | .lea64 d _ | .load _ d _ | .unary _ _ d
-  | .mul _ d _ _ | .shift _ _ d _ | .cmov _ d _ | .setcc _ d | .movzb d _ | .movslq d _ => [d]
+  | .mul _ d _ _ | .shift _ _ d _ | .cmov _ d _ | .setcc _ d | .movzb d _ | .movslq d _
+  | .narrow _ _ d _ => [d]
+  | .move m _ | .rip m _ => m.writes
   | .alu _ k d _ => if k = .cmp ∨ k = .test then [] else [d]
   | .mulPair .. | .divPair .. => [0,2]
   | .extend _ => [2]
@@ -42,12 +48,21 @@ def Op.writes : Op → List Reg
 
 theorem set_other {regs : Reg → Word} {d r x} (h : r ≠ d) : set regs d x r = regs r := if_neg h
 
+theorem Move.exec_writes {m : Move} {p s} {r : Reg} (hr : r ∉ m.writes) :
+    (m.exec p s).regs r = s.regs r := by
+  cases m with
+  | load | lea => exact set_other fun e => hr (by simp [Move.writes, e])
+  | store => rfl
+
 theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = some t)
     {r : Reg} (hr : r ∉ op.writes) : t.regs r = s.regs r := by
   cases op with
   | mov wide =>
     cases wide <;> cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
-  | literal | lea32 | lea64 | setcc | movzb | movslq =>
+  | move | rip =>
+    cases h
+    exact Move.exec_writes hr
+  | literal | lea32 | lea64 | setcc | movzb | movslq | narrow =>
     cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
   | load wide =>
     cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
@@ -207,6 +222,9 @@ def lower : Asm.Instruction → Option (List Op)
   | .Pmovl_ri d n => some [.literal (num d) (n.setWidth 64)]
   | .Pmovq_ri d n => some [.literal (num d) n]
   | .Pmovzb_rr d s => some [.movzb (num d) (num s)]
+  | .Pmovsb_rr d s => some [.narrow .b1 true (num d) (num s)]
+  | .Pmovzw_rr d s => some [.narrow .b2 false (num d) (num s)]
+  | .Pmovsw_rr d s => some [.narrow .b2 true (num d) (num s)]
   | .Pmovzl_rr d s => some [.mov false (num d) (num s)]
   | .Pmovsl_rr d s => some [.movslq (num d) (num s)]
   | .Pleal d a => (address a).map fun x => [.lea32 (num d) x]
@@ -421,7 +439,7 @@ private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m choice}
   rw [sub_zero_flags]
   exact compare_longs_rel hs .long (.andl rfl ha hb) rfl
 
-private theorem divl_inv {ge f r rs m rs' m'}
+theorem divl_inv {ge f r rs m rs' m'}
     (hx : exec_instr ge f (.Pdivl r) rs m = .Next rs' m') :
     ∃ h l d q u, rs (.IR .RDX) = .Vint h ∧ rs (.IR .RAX) = .Vint l ∧ rs (.IR r) = .Vint d ∧
       I32.divmodu2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
@@ -437,7 +455,7 @@ private theorem divl_inv {ge f r rs m rs' m'}
   cases hx
   exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
 
-private theorem divq_inv {ge f r rs m rs' m'}
+theorem divq_inv {ge f r rs m rs' m'}
     (hx : exec_instr ge f (.Pdivq r) rs m = .Next rs' m') :
     ∃ h l d q u, rs (.IR .RDX) = .Vlong h ∧ rs (.IR .RAX) = .Vlong l ∧ rs (.IR r) = .Vlong d ∧
       I64.divmodu2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
@@ -453,7 +471,7 @@ private theorem divq_inv {ge f r rs m rs' m'}
   cases hx
   exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
 
-private theorem idivl_inv {ge f r rs m rs' m'}
+theorem idivl_inv {ge f r rs m rs' m'}
     (hx : exec_instr ge f (.Pidivl r) rs m = .Next rs' m') :
     ∃ h l d q u, rs (.IR .RDX) = .Vint h ∧ rs (.IR .RAX) = .Vint l ∧ rs (.IR r) = .Vint d ∧
       I32.divmods2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
@@ -469,7 +487,7 @@ private theorem idivl_inv {ge f r rs m rs' m'}
   cases hx
   exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
 
-private theorem idivq_inv {ge f r rs m rs' m'}
+theorem idivq_inv {ge f r rs m rs' m'}
     (hx : exec_instr ge f (.Pidivq r) rs m = .Next rs' m') :
     ∃ h l d q u, rs (.IR .RDX) = .Vlong h ∧ rs (.IR .RAX) = .Vlong l ∧ rs (.IR r) = .Vlong d ∧
       I64.divmods2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
@@ -521,6 +539,18 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
   case Pmovzb_rr d r =>
     cases hl; cases hx
     exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.zero_ext (low_byte _) (hr _)⟩
+  case Pmovsb_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.sign_ext ((low_wide _).trans
+      (congrArg (BitVec.signExtend 32) (low_part (n := 8) (by decide) _).symm)) (hr _)⟩
+  case Pmovzw_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.zero_ext ((low_wide _).trans
+      (congrArg (BitVec.setWidth 32) (low_part (n := 16) (by decide) _).symm)) (hr _)⟩
+  case Pmovsw_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.sign_ext ((low_wide _).trans
+      (congrArg (BitVec.signExtend 32) (low_part (n := 16) (by decide) _).symm)) (hr _)⟩
   case Pmovzl_rr d r =>
     cases hl; cases hx
     exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.longofintu rfl (hr _)⟩

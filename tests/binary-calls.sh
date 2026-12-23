@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run at repository root after building lcc, LCC.X86.Binary.Check,
 # LCC.X86.Binary.Calls.Visit and LCC.X86.Binary.Calls.Witness.
-# Arguments select test numbers. The default covers calls, recursion,
-# switch, 64-bit arithmetic and the earlier single functions.
+# Arguments select test numbers or C files. The default covers calls,
+# recursion, switch, 64-bit arithmetic, global variables, arrays on the
+# stack and the earlier single functions.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 lcc=${LCC:-.lake/build/bin/lcc}
@@ -10,11 +11,14 @@ runtime=${RUNTIME:-../runtime}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 32 34; fi
+if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 26 29 32 34 tests/binary/pc32.c; fi
 lake env lean tests/BinaryCalls.lean
 pairs=()
 for number in "$@"; do
-  src=$(ls tests/c/"$number"_*.c)
+  case $number in
+    *.c) src=$number ;;
+    *) src=$(ls tests/c/"$number"_*.c) ;;
+  esac
   path="$work/${src##*/}"
   "$lcc" -stdlib "$runtime" -E "$src" > "$path.i"
   "$lcc" -stdlib "$runtime" -c "$src" -o "$path.o"

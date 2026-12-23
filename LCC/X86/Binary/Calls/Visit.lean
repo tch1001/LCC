@@ -1,13 +1,13 @@
 /- Correspondence at every occurrence of an instruction. A position in the
    expanded execution determines a prefix of the machine execution, the
    instruction site in both files and the machine state before it. All
-   registers and the whole stack memory correspond there. The machine
+   registers, the whole stack memory and all variables correspond there. The machine
    instructions executed next are those of that occurrence. -/
 import LCC.X86.Binary.Calls.Check
 
 namespace LCC.Binary.Calls
 
-open Asm AsmexpandProof
+open Asm AsmexpandProof Elf
 
 /-- One visited line: the Asm state `rs, m` and the machine state `x`. -/
 structure Visit (u : Input) (T : List Fn) (bias : Nat) (w : World) (rs : regset) (m : LCC.Mem)
@@ -30,10 +30,10 @@ structure Visit (u : Input) (T : List Fn) (bias : Nat) (w : World) (rs : regset)
   sp : ∃ j : Nat, j ≤ w.depth + 2147483648 ∧ rs (.IR .RSP) = .Vptr w.stk (ofs j) ∧
     x.regs rsp = BitVec.ofInt 64 (w.top - (j : Int))
 
-theorem Match.visit {u : Input} {T : List Fn} (h : Table u T) {b bias depth s}
+theorem Match.visit {u : Input} {T V} (h : Table u T V) {b bias depth s}
     (caller : Caller u bias depth s)
-    {rs m x} (hm : Match (env T b bias depth s) (.State rs m) x) :
-    ∃ l fn b' left i right pc frag, Visit u T bias (world b (s.regs rsp).toNat depth) rs m x l fn b'
+    {rs m x} (hm : Match (env T V b bias depth s) (.State rs m) x) :
+    ∃ l fn b' left i right pc frag, Visit u T bias (world V b bias (s.regs rsp).toNat depth) rs m x l fn b'
       left i right pc frag := by
   obtain ⟨f,k,line,A,e,cs,hl,hA,hm⟩ := hm
   obtain ⟨l,fn,d⟩ := h.described f hm.table
@@ -48,11 +48,16 @@ theorem Match.visit {u : Input} {T : List Fn} (h : Table u T) {b bias depth s}
     intro a ha
     rw [← caller.code _ l d.located a ha]
     apply hm.outside
-    have := caller.apart _ l d.located
-    have := caller.room
-    change _ < (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ _
-    unfold Apart at *
-    omega
+    · have := caller.apart _ l d.located
+      have := caller.room
+      change _ < (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ _
+      unfold Apart at *
+      omega
+    · intro b' a' n hp
+      obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
+      have := h.constant f hm.table v hv
+      rw [d.addr, d.bytes, Symbol.bytes, slice_length] at this
+      omega
   refine ⟨l,fn,f.block,left,i,right,line.pc,frag,?_⟩
   constructor
   · rw [hm.pc, hlen]
@@ -69,39 +74,28 @@ theorem Match.visit {u : Input} {T : List Fn} (h : Table u T) {b bias depth s}
   · exact hm.mem
   · have formed := ((h.sound f hm.table).line k line A hl hA).1
     have hlow : e ≤ depth := hm.low
-    have hframe := formed.2.2.2
+    have hframe := formed.2.2.2.1
     exact ⟨e + A.frame,Nat.add_le_add hlow (Nat.le_of_lt hframe),hm.sp,hm.rsp_eq⟩
 
 /-- Every occurrence, in every execution of every caller. `pre` and `post`
     are the earlier and later Asm states, so repeated visits to one
     address are different occurrences. -/
-theorem Table.visits {u : Input} {T : List Fn} (h : Table u T) {depth : Nat} {st sts sf n}
+theorem Table.visits {u : Input} {T V} (h : Table u T V) {depth : Nat} {st sts sf n}
     (hs : start u.program = some st) (path : Path (Genv.globalenv u.program) st sts sf)
     (exit : exitResult sf = some n) (hd : Enough u.program depth) {bias s}
     (caller : Caller u bias depth s) : ∃ b, ∀ choices pre rs m post, sts = pre ++ .State rs m :: post →
       ∃ x y t, Steps (Popped s) choices s (loaded bias (trace T pre)) x ∧
-        (∃ l fn b' left i right pc frag, Visit u T bias (world b (s.regs rsp).toNat depth) rs m x
+        (∃ l fn b' left i right pc frag, Visit u T bias (world V b bias (s.regs rsp).toNat depth) rs m x
           l fn b' left i right pc frag) ∧
         Steps (Popped s) (fun i => choices (i + (trace T pre).length)) x
           (loaded bias (addresses T (.State rs m))) y ∧
         Run (Popped s) (fun i => choices (i + (trace T (pre ++ [.State rs m])).length)) y
-          (loaded bias (trace T post)) t ∧ Returned n depth s t := by
-  have limit : (depth : Int) ≤ outer := by
-    rcases hd with hd | hd
-    · exact Int.le_of_eq hd
-    · exact hd.1
-  obtain ⟨b,good,hm⟩ := h.begins caller limit hs
+          (loaded bias (trace T post)) t ∧ Returned (Owned u bias) n depth s t := by
+  obtain ⟨b,good,hm⟩ := h.begins (h.entry caller) hd.limit hs
   refine ⟨b,?_⟩
   intro choices pre rs m post hsts
   subst hsts
-  have deep : ∀ x ∈ pre ++ .State rs m :: post, (env T b bias depth s).Deep x := by
-    intro x hx
-    rcases hd with hd | hd
-    · exact .inl hd
-    · refine .inr (hd.2 x ⟨st,hs,?_⟩)
-      obtain ⟨xs,ys,he⟩ := List.append_of_mem hx
-      rw [he] at path
-      exact path.split.1.star
+  have deep : ∀ x ∈ pre ++ .State rs m :: post, (env T V b bias depth s).Deep x := hd.deep hs path
   obtain ⟨p1,p2⟩ := path.split
   cases p2 with
   | cons one rest =>
@@ -119,7 +113,7 @@ theorem Table.visits {u : Input} {T : List Fn} (h : Table u T) {depth : Nat} {st
   obtain ⟨t,ht,at'⟩ := rest.follow good h.lengths ay
     (fun z hz => deep z (List.mem_append_right _ (.tail _ hz))) (exit_deep exit)
     (fun i => choices (i + (trace T (pre ++ [.State rs m])).length))
-  have hr := at'.returned exit
+  have hr := (at'.returned exit).mono fun _ => h.owned
   rw [env_stop] at hx hy ht
   have single : trace T [.State rs m] = addresses T (.State rs m) := List.append_nil _
   refine ⟨x,y,t,hx,mx.visit h caller,?_,ht.finish hr.sp,hr⟩

@@ -1,5 +1,6 @@
-/- Propose the certificate of a function by forward data flow. Nothing
-   here is trusted: the result is checked line by line afterwards. -/
+/- Propose the certificates of all functions by forward data flow in each
+   function and a fixed point over the promises between them. Nothing here
+   is trusted: the result is checked line by line afterwards. -/
 import LCC.X86.Binary.Calls.Static
 
 namespace LCC.Binary.Calls
@@ -13,34 +14,56 @@ def Abs.join (A B : Abs) : Abs where
   link := A.link && B.link
   slot := if A.slot = B.slot then A.slot else none
   plain := A.plain.filter (· ∈ B.plain)
+  clean := A.clean.filter (· ∈ B.clean)
+  spill := A.spill.filter (· ∈ B.spill)
+
+/-- What callers guarantee to a function, and what it guarantees to them. -/
+structure Promise where
+  id : Ident
+  given : List Reg
+  result : Bool
+  deriving DecidableEq
+
+def promised (P : List Promise) (id : Ident) : Bool :=
+  match P.find? fun p => decide (p.id = id) with
+  | some p => p.result
+  | none => false
 
 /-- Facts passed to each successor, by instruction index. -/
-def flow (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
-  let next (B : Abs) := [(k+1,B)]
+def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
+  let next (B : Abs) := [(k+1,{ B with plain := B.plain.eraseDups, clean := B.clean.eraseDups })]
   let goto (l : label) := ((label_pos l 0 code).map fun t => (t.toNat,A)).toList
   match control i with
   | some (.enter n) => next { A with frame := n.toNat }
-  | some (.leave _) => next { A with frame := 0, saved := [], slot := none }
+  | some (.leave _) => next { A with frame := 0, saved := [], slot := none, spill := [] }
   | some (.jump l) => goto l
   | some (.branch _ l) => goto l ++ next A
-  | some (.call ..) => next A.called
+  | some (.call id _) => next (A.called (promised P id))
   | some _ => []
   | none =>
     match access i with
-    | some (.load d ch,.Addrmode (some b) none (.inl o)) =>
-      next (A.loaded ch d (if b = .RSP then some o.toNat else none))
-    | some (.store r ch,.Addrmode _ _ (.inl o)) => next (A.stored ch r o.toNat)
-    | some _ => []
+    | some (.load d ch,.Addrmode (some .RSP) none (.inl o)) => next (A.loaded ch d (some o.toNat))
+    | some (.store r ch,.Addrmode (some .RSP) none (.inl o)) => next (A.stored ch r o.toNat)
+    | some (.load d ch,a) =>
+      match a with
+      | .Addrmode (some .RAX) none (.inl _) => next (if A.link then A.loaded ch d none else A.fetched ch d)
+      | _ => next (A.fetched ch d)
+    | some (.store ..,_) => next A
     | none =>
-      match lower i with
-      | some ops => next (A.after i ops)
-      | none => []
+      match i with
+      | .Pleaq d (.Addrmode none none (.inr _)) => next (A.fetched .Mint64 d)
+      | _ =>
+        match lower i with
+        | some ops => next (A.after i ops)
+        | none => []
+
+abbrev FactTable := Array (Option Abs)
 
 /-- One pass over the code. The flag records a change. -/
-def sweep (code : Asm.code) (facts : Array (Option Abs)) : Array (Option Abs) × Bool :=
-  code.zipIdx.foldl (fun (st : Array (Option Abs) × Bool) ik =>
+def sweep (P : List Promise) (code : Asm.code) (facts : FactTable) : FactTable × Bool :=
+  code.zipIdx.foldl (fun (st : FactTable × Bool) ik =>
     match st.1[ik.2]? with
-    | some (some A) => (flow code ik.2 A ik.1).foldl (fun st kB =>
+    | some (some A) => (flow P code ik.2 A ik.1).foldl (fun st kB =>
         match st.1[kB.1]? with
         | some none => (st.1.setIfInBounds kB.1 (some kB.2),true)
         | some (some B) =>
@@ -49,22 +72,64 @@ def sweep (code : Asm.code) (facts : Array (Option Abs)) : Array (Option Abs) ×
         | none => st) st
     | _ => st) (facts,false)
 
-def settleFacts (code : Asm.code) : Nat → Array (Option Abs) → Array (Option Abs)
+def settleFacts (P : List Promise) (code : Asm.code) : Nat → FactTable → FactTable
   | 0, facts => facts
   | fuel+1, facts =>
-    match sweep code facts with
-    | (facts,true) => settleFacts code fuel facts
+    match sweep P code facts with
+    | (facts,true) => settleFacts P code fuel facts
     | (facts,false) => facts
 
-def infer (code : Asm.code) : List (Option Abs) :=
-  (settleFacts code (code.length + 32)
-    ((Array.replicate code.length none).setIfInBounds 0 (some .entry))).toList
+def infer (P : List Promise) (given : List Reg) (code : Asm.code) : List (Option Abs) :=
+  (settleFacts P code (code.length + 32)
+    ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given)))).toList
+
+/-- The facts at each transfer to another function, and at each return. -/
+def leaves (code : Asm.code) (facts : List (Option Abs)) : List (Option Ident × Bool × Abs) :=
+  (code.zip facts).filterMap fun
+    | (.Pcall_s id _,some A) => some (some id,false,A)
+    | (.Pjmp_s id _,some A) => some (some id,true,A)
+    | (.Pret,some A) => some (none,true,A)
+    | _ => none
+
+/-- Remove what some call or return does not support. -/
+def weaken (P : List Promise) (all : List (Ident × List (Option Ident × Bool × Abs))) : List Promise :=
+  P.map fun p => {
+    id := p.id
+    given := p.given.filter fun r => all.all fun g => g.2.all fun x => x.1 ≠ some p.id || r ∈ x.2.2.clean
+    result := p.result && all.all fun g => g.1 ≠ p.id || g.2.all fun x => !x.2.1 ||
+      match x.1 with
+      | some id => promised P id
+      | none => (0 : Reg) ∈ x.2.2.clean }
+
+def fixpoint (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
+  | 0, P => P
+  | fuel+1, P =>
+    let P' := weaken P (codes.map fun c =>
+      let given := match P.find? fun p => decide (p.id = c.1) with | some p => p.given | none => []
+      (c.1,leaves c.2 (infer P given c.2)))
+    if P' = P then P else fixpoint codes fuel P'
 
 /-- Bytes of stack arguments read through the back link. -/
-def argumentBytes (code : Asm.code) : Nat :=
-  code.foldl (fun n i =>
-    match access i with
-    | some (.load _ ch,.Addrmode (some .RAX) none (.inl o)) => max n (o.toNat + width ch)
-    | _ => n) 0
+def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
+  (code.zip facts).foldl (fun n i =>
+    match access i.1, i.2 with
+    | some (.load _ ch,.Addrmode (some .RAX) none (.inl o)), some A =>
+      if A.link then max n (o.toNat + width ch) else n
+    | _, _ => n) 0
+
+/-- The proposal for one function. -/
+structure Proposal where
+  id : Ident
+  given : List Reg
+  result : Bool
+  facts : List (Option Abs)
+
+def proposals (codes : List (Ident × Asm.code)) : List Proposal :=
+  let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
+  let P := fixpoint codes (17 * codes.length + 1) (codes.map fun c => ⟨c.1,all,true⟩)
+  P.map fun p => ⟨p.id,p.given,p.result,
+    match codes.find? fun c => decide (c.1 = p.id) with
+    | some c => infer P p.given c.2
+    | none => []⟩
 
 end LCC.Binary.Calls

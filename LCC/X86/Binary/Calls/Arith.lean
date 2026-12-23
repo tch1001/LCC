@@ -92,6 +92,17 @@ theorem Rel.zero_ext {n : Nat} (hz : low z = ((low x).setWidth n).setWidth 32) (
     | trivial
     | exact hz.trans (by rw [show low x = _ from ha]; rfl)
 
+theorem Rel.sign_ext {n : Nat} (hz : low z = ((low x).setWidth n).signExtend 32) (ha : Rel w a x) :
+    Rel w (Val.sign_ext n a) z := by
+  cases a <;> first
+    | trivial
+    | exact hz.trans (by rw [show low x = _ from ha]; rfl)
+
+theorem low_part {n : Nat} (hn : n ≤ 32) (x : Word) : (low x).setWidth n = BitVec.ofNat n x.toNat := by
+  apply BitVec.eq_of_toNat_eq
+  rw [low, BitVec.toNat_setWidth, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+  exact Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 hn)
+
 theorem Rel.loword (ha : Rel w a x) : Rel w (Val.loword a) x := by
   cases a <;> first
     | trivial

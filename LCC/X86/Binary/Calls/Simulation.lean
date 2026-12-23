@@ -10,10 +10,13 @@ open Asm AsmexpandProof
 /-- RSP has risen above the caller's return slot. -/
 def Env.Stop (E : Env) (s : State) : Prop := s.regs rsp = BitVec.ofNat 64 (E.w.top + 8)
 
+/-- The registers at one moment of both executions. -/
+def bank (rs : regset) (s : State) : Bank := ⟨s.regs,fun r => rs (.IR r)⟩
+
 /-- Correspondence at one line. `e` is the position of the return address
     of the active function and `cs` the registers at its entry. -/
 structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : Nat) (pos : Int)
-    (A : Abs) (e : Nat) (cs : Reg → Word) : Prop where
+    (A : Abs) (e : Nat) (cs : Bank) : Prop where
   table : f ∈ E.table
   pc : rs .PC = .Vptr f.block (BitVec.ofNat 64 k)
   sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e + A.frame : Nat) : Int))
@@ -22,13 +25,15 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   flags : FlagRel rs s.flags
   mem : MemRel E.w m s.mem
   bounded : Bounded m E.w.stk
+  data : Data E.w m
   outside : E.Outside s.mem
-  stack : Stack E m s.mem e cs f.args
+  stack : Stack E m s.mem e cs f.args f.result
   low : e ≤ E.w.depth
   frame : Frame E m s.mem A e cs
-  kept : ∀ r ∈ A.kept, s.regs r = cs r
+  kept : Bank.Agree A.kept (bank rs s) cs
   link : A.link = true → rs (.IR .RAX) = .Vptr E.w.stk (ofs ((e : Int) - 8))
   plain : ∀ r, num r ∈ A.plain → Scalar (rs (.IR r))
+  clean : ∀ r, num r ∈ A.clean → Clean E.w (rs (.IR r))
 
 /-- Correspondence of whole states at some line of the table. -/
 def Match (E : Env) : Asm.State → State → Prop
@@ -39,25 +44,26 @@ theorem Facts.arrive {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs)
     (hr : f.Reaches k A pc) : Match E (.State rs m) s := by
   obtain ⟨l,B,hl,hB,rfl,hab⟩ := hr
   have hab' := hab
-  obtain ⟨hf,_,hk,hlink,_,hp⟩ := hab
-  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,h.flags,h.mem,h.bounded,h.outside,
-    h.stack,h.low,h.frame.mono hab',fun r hr => h.kept r (hk r hr),fun hl => h.link (hlink hl),
-    fun r hr => h.plain r (hp _ hr)⟩
+  obtain ⟨hf,_,hk,hlink,_,hp,hc,_⟩ := hab
+  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,h.flags,h.mem,h.bounded,h.data,h.outside,
+    h.stack,h.low,h.frame.mono hab',h.kept.sub hk,fun hl => h.link (hlink hl),
+    fun r hr => h.plain r (hp _ hr),fun r hr => h.clean r (hc _ hr)⟩
   rw [hf]
   exact h.sp
 
 /-- The machine is back in the caller. -/
-structure Done (E : Env) (rs : regset) (s : State) : Prop where
+structure Done (E : Env) (rs : regset) (m : LCC.Mem) (s : State) : Prop where
   pc : rs .PC = Vnullptr
   sp : rs (.IR .RSP) = .Vptr E.w.stk (POfs.repr stackSize)
   regs : RegRel E.w rs s.regs
   rip : s.rip = BitVec.ofNat 64 (read E.entry.mem E.w.top 8)
   stop : E.Stop s
+  mem : MemRel E.w m s.mem
   outside : E.Outside s.mem
   kept : ∀ r ∈ callee, s.regs r = E.entry.regs r
 
 def Arrives (E : Env) (st : Asm.State) (s : State) : Prop :=
-  Match E st s ∨ ∃ rs m, st = .State rs m ∧ Done E rs s
+  Match E st s ∨ ∃ rs m, st = .State rs m ∧ Done E rs m s
 
 /-- Stack stores never go below the backed depth. -/
 def Shallow (d : Nat) : Asm.State → Prop
@@ -88,7 +94,7 @@ theorem Env.at_disp (E : Env) (f : Fn) (pc d : Int) :
 
 section Position
 variable {E : Env} {rs : regset} {m : LCC.Mem} {s : State} {f : Fn} {k : Nat} {pc : Int}
-  {A : Abs} {e : Nat} {cs : Reg → Word}
+  {A : Abs} {e : Nat} {cs : Bank}
 
 /-- The machine's RSP. -/
 theorem Facts.rsp_eq (h : Facts E rs m s f k pc A e cs) :
