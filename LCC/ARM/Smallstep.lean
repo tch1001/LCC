@@ -124,6 +124,17 @@ def Mach.semantics (cfg : Config) (ext : ExternalCall) (p : Mach.Program) : Smal
   ⟨Mach.State,Mach.genv,Mach.common_step cfg ext,Mach.InitialState cfg p,Mach.FinalState cfg,
     Genv.globalenv p,Adapter.symbols p⟩
 
+/-- For a machine that decides where a call returns to. -/
+def Mach.step_of [Mach.Host] (cfg : Config) (ext : ExternalCall)
+    (ra : Mach.Function → Mach.Code → Ptrofs → Prop) (ge : Mach.genv)
+    (s : Mach.State) (t : LCC.Trace) (s' : Mach.State) : Prop :=
+  ∃ tr, Mach.Step cfg ext ra ge s tr s' ∧ Adapter.trace tr = t
+
+def Mach.semantics_of [Mach.Host] (cfg : Config) (ext : ExternalCall)
+    (ra : Mach.Function → Mach.Code → Ptrofs → Prop) (p : Mach.Program) : Smallstep.Semantics :=
+  ⟨Mach.State,Mach.genv,Mach.step_of cfg ext ra,Mach.InitialState cfg p,Mach.FinalState cfg,
+    Genv.globalenv p,Adapter.symbols p⟩
+
 def Asm.semantics (cfg : Config) (ext : ExternalCall) (p : Asm.Program) : Smallstep.Semantics :=
   ⟨Asm.State,Genv Asm.Fundef,Asm.common_step cfg ext,
     fun s => initial_state cfg p = some s, fun s n => final_state s = some n,

@@ -24,7 +24,7 @@ theorem prepare_address (base scratch : Ireg) (op : Ireg → Int32 → Instructi
     (imm : Int32 → Int32) (n : Int32) (m : Mem) (ext : ExternalCall)
     (h : AtCode ge fb tf rs (if n = imm n then op base n :: k
         else addimm cfg scratch base (I32.sub n (imm n)) (op scratch (imm n) :: k))) :
-    ∃ out a d, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb tf out (op a d :: k) ∧
+    ∃ out a d, Quiet cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb tf out (op a d :: k) ∧
       Val.add (out (IR a)) (Vint d) = Val.add (rs (IR base)) (Vint n) ∧
       (∀ t, t ≠ IR scratch → if_preg t = true → out t = rs t) ∧
       (n = imm n → out = rs) := by
@@ -41,7 +41,7 @@ theorem prepare_address (base scratch : Ireg) (op : Ireg → Int32 → Instructi
 theorem save_lr_steps (ext : ExternalCall)
     (h : AtCode ge fb tf rs (save_lr cfg ofs k))
     (hs : Memory.storev cfg .Mint32 m (Val.add (rs (IR SP)) (Vint ofs)) (rs (IR RA)) = some m') :
-    ∃ out, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m'⟩ ∧ AtCode ge fb tf out k ∧
+    ∃ out, Quiet cfg ge ext ⟨rs,m⟩ ⟨out,m'⟩ ∧ AtCode ge fb tf out k ∧
       (∀ t, t ≠ IR IR12 → if_preg t = true → out t = rs t) ∧
       (save_lr_preserves_R12 cfg ofs → out (IR IR12) = rs (IR IR12)) := by
   obtain ⟨mid, a, d, steps, pc, addr, keep, short⟩ :=
@@ -52,7 +52,7 @@ theorem save_lr_steps (ext : ExternalCall)
     change exec_store cfg .Mint32 (Val.add (mid (IR a)) (Vint d)) (IR RA) mid m = _
     rw [addr]
     simp [exec_store, keep (IR RA) (by decide) rfl, hs]
-  refine ⟨_, steps.trans (.cons (pc.step e ext) (.refl _)), pc.next rfl, ?_, ?_⟩
+  refine ⟨_, steps.trans (.cons (pc.calm m rfl) (pc.step e ext) (.refl _)), pc.next rfl, ?_, ?_⟩
   · intro t ne ok
     have := keep t ne ok
     cases t <;> first | contradiction | exact this
@@ -63,7 +63,7 @@ theorem save_lr_steps (ext : ExternalCall)
 theorem loadind_int_steps (base dst : Ireg) (v : Val) (ext : ExternalCall)
     (h : AtCode ge fb tf rs (loadind_int cfg base ofs dst k))
     (hl : Memory.loadv cfg .Mint32 m (Val.add (rs (IR base)) (Vint ofs)) = some v) :
-    ∃ out, Silent cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb tf out k ∧
+    ∃ out, Quiet cfg ge ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode ge fb tf out k ∧
       out (IR dst) = v ∧
       ∀ t, t ≠ IR RA → t ≠ IR dst → if_preg t = true → out t = rs t := by
   obtain ⟨mid, a, d, steps, pc, addr, keep, _⟩ :=
@@ -74,7 +74,7 @@ theorem loadind_int_steps (base dst : Ireg) (v : Val) (ext : ExternalCall)
     change exec_load cfg .Mint32 (Val.add (mid (IR a)) (Vint d)) (IR dst) mid m = _
     rw [addr]
     simp [exec_load, hl]
-  refine ⟨_, steps.trans (.cons (pc.step e ext) (.refl _)), pc.next rfl, set_same .., ?_⟩
+  refine ⟨_, steps.trans (.cons (pc.calm m rfl) (pc.step e ext) (.refl _)), pc.next rfl, set_same .., ?_⟩
   intro t ne ne' ok
   have := (set_other mid (IR dst) v t ne').trans (keep t ne ok)
   cases t <;> first | contradiction | exact this

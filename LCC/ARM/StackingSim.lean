@@ -10,7 +10,12 @@ open LCC.Separation hiding minjection alloc_parallel_rule free_parallel_rule con
 open LCC.ARM.Separation
 open LCC.Smallstep
 
-variable {cfg : Config} {ext : ExternalCall} {ge : Linear.genv} {te : Mach.genv}
+variable [Mach.Host] {cfg : Config} {ext : ExternalCall} {ge : Linear.genv} {te : Mach.genv}
+  {ra : Mach.Function → Mach.Code → Ptrofs → Prop}
+
+/-- Every call has a return address. -/
+def Returns (ra : Mach.Function → Mach.Code → Ptrofs → Prop) : Prop :=
+  ∀ {f : Mach.Function} {sg ros c}, .Mcall sg ros :: c <:+ f.fn_code → ∃ ofs, ra f c ofs
 
 /-- Execution stands in a function whose frame is allocated. -/
 structure Here (cfg : Config) (ge : Linear.genv) (te : Mach.genv) (cs : List Linear.Stackframe)
@@ -40,32 +45,33 @@ inductive match_states (cfg : Config) (ge : Linear.genv) (te : Mach.genv) :
       match_states cfg ge te (.Returnstate cs ls m) (.Returnstate cs' rs m')
 
 /-- At least one Mach transition reaches a matching state. -/
-def Reaches (cfg : Config) (ext : ExternalCall) (ge : Linear.genv) (te : Mach.genv)
+def Reaches (cfg : Config) (ext : ExternalCall)
+    (ra : Mach.Function → Mach.Code → Ptrofs → Prop) (ge : Linear.genv) (te : Mach.genv)
     (t : Trace) (out : Linear.State) (s : Mach.State) : Prop :=
-  ∃ s', Plus (Mach.common_step cfg ext) te s (Adapter.trace t) s' ∧ match_states cfg ge te out s'
+  ∃ s', Plus (Mach.step_of cfg ext ra) te s (Adapter.trace t) s' ∧ match_states cfg ge te out s'
 
 theorem steps_star {s s' : Mach.State} {t : Trace}
-    (h : Mach.Steps cfg ext (Asmgen.return_address_offset cfg) te s t s') :
-    Star (Mach.common_step cfg ext) te s (Adapter.trace t) s' := by
+    (h : Mach.Steps cfg ext ra te s t s') :
+    Star (Mach.step_of cfg ext ra) te s (Adapter.trace t) s' := by
   induction h with
   | refl => exact .refl _
   | cons h _ ih => exact .step ⟨_,h,rfl⟩ ih (by simp [Adapter.trace,LCC.Eapp])
 
 theorem one_step {s s' : Mach.State} {t : Trace} {out : Linear.State}
-    (h : Mach.Step cfg ext (Asmgen.return_address_offset cfg) te s t s')
-    (m : match_states cfg ge te out s') : Reaches cfg ext ge te t out s :=
+    (h : Mach.Step cfg ext ra te s t s')
+    (m : match_states cfg ge te out s') : Reaches cfg ext ra ge te t out s :=
   ⟨s',plus_one _ ⟨t,h,rfl⟩,m⟩
 
 theorem steps_then {s x s' : Mach.State} {out : Linear.State}
-    (h : Mach.Steps cfg ext (Asmgen.return_address_offset cfg) te s [] x)
-    (g : Mach.Step cfg ext (Asmgen.return_address_offset cfg) te x [] s')
-    (m : match_states cfg ge te out s') : Reaches cfg ext ge te [] out s :=
+    (h : Mach.Steps cfg ext ra te s [] x)
+    (g : Mach.Step cfg ext ra te x [] s')
+    (m : match_states cfg ge te out s') : Reaches cfg ext ra ge te [] out s :=
   ⟨s',plus_right _ (steps_star h) ⟨[],g,rfl⟩ rfl,m⟩
 
 theorem step_then {s x s' : Mach.State} {out : Linear.State}
-    (g : Mach.Step cfg ext (Asmgen.return_address_offset cfg) te s [] x)
-    (h : Mach.Steps cfg ext (Asmgen.return_address_offset cfg) te x [] s')
-    (m : match_states cfg ge te out s') : Reaches cfg ext ge te [] out s :=
+    (g : Mach.Step cfg ext ra te s [] x)
+    (h : Mach.Steps cfg ext ra te x [] s')
+    (m : match_states cfg ge te out s') : Reaches cfg ext ra ge te [] out s :=
   ⟨s',.left ⟨[],g,rfl⟩ (steps_star h) rfl,m⟩
 
 variable {cs : List Linear.Stackframe} {f : Linear.Function} {sp : Block} {ls ls' : Linear.locset}
@@ -163,7 +169,7 @@ end Here
 theorem sim_getstack (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {sl : Slot} {ofs : Int}
     {ty : Typ} {dst : Mreg} (tail : .Lgetstack sl ofs ty dst :: c <:+ f.fn_code)
     (wt : Lineartyping.wt_instr cfg f (.Lgetstack sl ofs ty dst) = true) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c
         (Locmap.set (.R dst) (ls (.S sl ofs ty)) (LTL.undef_regs (LTL.destroyed_by_getstack sl) ls)) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lgetstack sl ofs ty dst :: c)) rs m') := by
@@ -192,7 +198,7 @@ theorem sim_getstack (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {sl
 theorem sim_setstack (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {sl : Slot} {ofs : Int}
     {ty : Typ} {src : Mreg} (tail : .Lsetstack src sl ofs ty :: c <:+ f.fn_code)
     (wt : Lineartyping.wt_instr cfg f (.Lsetstack src sl ofs ty) = true) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c
         (Locmap.set (.S sl ofs ty) (ls (.R src)) (LTL.undef_regs (destroyed_by_setstack ty) ls)) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lsetstack src sl ofs ty :: c)) rs m') := by
@@ -218,7 +224,7 @@ theorem stack_pointer (map : j sp = some (sp',(make_env (Bounds.function_bounds 
 theorem sim_op (env : EnvMatch cfg ge te) (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
     {op : Operation} {args : List Mreg} {res : Mreg} (tail : .Lop op args res :: c <:+ f.fn_code)
     (ev : eval_operation cfg ge.symbols (.Vptr sp 0) op (LTL.reglist ls args) (Mem.valid_pointer m) = some v) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c
         (Locmap.set (.R res) v (LTL.undef_regs (destroyed_by_op cfg op) ls)) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lop op args res :: c)) rs m') := by
@@ -235,7 +241,7 @@ theorem sim_load (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {chunk 
     (tail : .Lload chunk addr args dst :: c <:+ f.fn_code)
     (ha : eval_addressing (.Vptr sp 0) addr (LTL.reglist ls args) = some a)
     (ld : Memory.loadv cfg chunk m a = some v) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c
         (Locmap.set (.R dst) v (LTL.undef_regs (destroyed_by_load chunk addr) ls)) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lload chunk addr args dst :: c)) rs m') := by
@@ -256,7 +262,7 @@ theorem sim_store (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {chunk
     (tail : .Lstore chunk addr args src :: c <:+ f.fn_code)
     (ha : eval_addressing (.Vptr sp 0) addr (LTL.reglist ls args) = some a)
     (st : Memory.storev cfg chunk m a (ls (.R src)) = some m₁) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c
         (LTL.undef_regs (destroyed_by_store chunk addr) ls) m₁)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lstore chunk addr args src :: c)) rs m') := by
@@ -273,7 +279,7 @@ theorem sim_store (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {chunk
 
 theorem sim_goto (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {l : Pos}
     (e : Linear.find_label l f.fn_code = some c') :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c' ls m)
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c' ls m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lgoto l :: c)) rs m') :=
   one_step (.exec_Mgoto _ _ _ _ _ _ _ _ _ h.find (h.label e))
@@ -283,7 +289,7 @@ theorem sim_cond_true (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {c
     {args : List Mreg} {l : Pos}
     (ev : eval_condition cond (LTL.reglist ls args) (Mem.valid_pointer m) = some true)
     (e : Linear.find_label l f.fn_code = some c') :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c' (LTL.undef_regs (destroyed_by_cond cond) ls) m)
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c' (LTL.undef_regs (destroyed_by_cond cond) ls) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lcond cond args l :: c)) rs m') :=
   one_step (.exec_Mcond_true _ _ _ _ _ _ _ _ _ _ _ _
@@ -293,7 +299,7 @@ theorem sim_cond_true (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {c
 theorem sim_cond_false (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {cond : Condition}
     {args : List Mreg} {l : Pos} (tail : .Lcond cond args l :: c <:+ f.fn_code)
     (ev : eval_condition cond (LTL.reglist ls args) (Mem.valid_pointer m) = some false) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c (LTL.undef_regs (destroyed_by_cond cond) ls) m)
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c (LTL.undef_regs (destroyed_by_cond cond) ls) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lcond cond args l :: c)) rs m') :=
   one_step (.exec_Mcond_false _ _ _ _ _ _ _ _ _ _
@@ -303,7 +309,7 @@ theorem sim_cond_false (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {
 theorem sim_jumptable (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {arg : Mreg}
     {table : List Pos} {n : Int32} {l : Pos} (ha : ls (.R arg) = .Vint n)
     (hn : table[n.toNat]? = some l) (e : Linear.find_label l f.fn_code = some c') :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) c' (LTL.undef_regs destroyed_by_jumptable ls) m)
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) c' (LTL.undef_regs destroyed_by_jumptable ls) m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Ljumptable arg table :: c)) rs m') := by
   have i := h.agr arg
@@ -316,17 +322,24 @@ theorem sim_jumptable (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf) {a
 
 /-! ## Calls and returns -/
 
-theorem sim_call (env : EnvMatch cfg ge te) (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
+theorem agrees {fd : Linear.Fundef} {tfd : Mach.Fundef} {b : Block}
+    (find : te.find_funct_ptr b = some tfd) (tr : transf_fundef cfg fd = .ok tfd) :
+    Mach.Host.agrees te b (Linear.funsig fd) := by
+  intro _ d h
+  cases find.symm.trans h
+  exact funsig_preserved tr
+
+theorem sim_call (RA : Returns ra) (env : EnvMatch cfg ge te) (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
     {ros : Sum Mreg Ident} {fd : Linear.Fundef} (tail : .Lcall (Linear.funsig fd) ros :: c <:+ f.fn_code)
     (hf : Linear.find_function ge ros ls = some fd) :
-    Reaches cfg ext ge te [] (.Callstate (.Stackframe f (.Vptr sp 0) ls c :: cs) fd ls m)
+    Reaches cfg ext ra ge te [] (.Callstate (.Stackframe f (.Vptr sp 0) ls c :: cs) fd ls m)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lcall (Linear.funsig fd) ros :: c)) rs m') := by
   obtain ⟨b,tfd,des,find,tr⟩ := find_function_inject env h.agr h.glob hf
-  obtain ⟨ra,hra⟩ := Asmgen.return_address_exists cfg (h.code tail)
-  refine one_step (.exec_Mcall _ _ _ _ _ _ _ _ _ _ _ des h.find hra)
+  obtain ⟨pos,hra⟩ := RA (h.code tail)
+  refine one_step (.exec_Mcall _ _ _ _ _ _ _ _ _ _ _ (agrees find tr) des h.find hra)
     (.call _ _ _ _ _ _ _ _ j tfd ?_ tr find h.agr ?_)
-  · exact .cons f sp ls c cs fb sp' (.Vptr fb ra) cs' _ tf (tail_of_tail tail) h.find h.tr h.map
+  · exact .cons f sp ls c cs fb sp' (.Vptr fb pos) cs' _ tf (tail_of_tail tail) h.find h.tr h.map
       trivial h.agl (.inl (Bounds.call_area cfg f _ _ (mem_of_tail tail))) h.stk
   · have := (sep_swap _ _ _).1.1 _ h.mem
     exact (sepconj_morph_imp (massert_imp_refl _) (sep_assoc_imp₂ _ _ _)).1 _ this
@@ -335,22 +348,22 @@ theorem sim_tailcall (env : EnvMatch cfg ge te) (h : Here cfg ge te cs f sp ls m
     {ros : Sum Mreg Ident} {fd : Linear.Fundef} (zero : size_arguments cfg (Linear.funsig fd) = 0)
     (hf : Linear.find_function ge ros (LTL.return_regs (Linear.parent_locset cs) ls) = some fd)
     (free : Mem.free m sp 0 f.fn_stacksize = some m₁) :
-    Reaches cfg ext ge te [] (.Callstate cs fd (LTL.return_regs (Linear.parent_locset cs) ls) m₁)
+    Reaches cfg ext ra ge te [] (.Callstate cs fd (LTL.return_regs (Linear.parent_locset cs) ls) m₁)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Ltailcall (Linear.funsig fd) ros :: c)) rs m') := by
-  obtain ⟨rs₁,n,link,ret,free',steps,agr,mem⟩ := leave ext (Asmgen.return_address_offset cfg) te
+  obtain ⟨rs₁,n,link,ret,free',steps,agr,mem⟩ := leave ext ra te
     h.tr h.mem h.agr h.agl h.map free
   obtain ⟨b,tfd,des,find,tr⟩ := find_function_inject env agr mem.2.1.2.1 hf
-  exact steps_then (steps _ _ _) (.exec_Mtailcall _ _ _ _ _ _ _ _ _ _ _ _ des h.find link ret free')
+  exact steps_then (steps _ _ _) (.exec_Mtailcall _ _ _ _ _ _ _ _ _ _ _ _ (agrees find tr) des h.find link ret free')
     (.call _ _ _ _ _ _ _ _ j tfd (h.stk.resign (zero_size_arguments_tailcall_possible cfg _ zero))
       tr find agr mem)
 
 theorem sim_return (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
     (free : Mem.free m sp 0 f.fn_stacksize = some m₁) :
-    Reaches cfg ext ge te [] (.Returnstate cs (LTL.return_regs (Linear.parent_locset cs) ls) m₁)
+    Reaches cfg ext ra ge te [] (.Returnstate cs (LTL.return_regs (Linear.parent_locset cs) ls) m₁)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lreturn :: c)) rs m') := by
-  obtain ⟨rs₁,n,link,ret,free',steps,agr,mem⟩ := leave ext (Asmgen.return_address_offset cfg) te
+  obtain ⟨rs₁,n,link,ret,free',steps,agr,mem⟩ := leave ext ra te
     h.tr h.mem h.agr h.agl h.map free
   exact steps_then (steps _ _ _) (.exec_Mreturn _ _ _ _ _ _ _ _ _ h.find link ret free')
     (.ret _ _ _ _ _ _ j f.fn_sig h.stk agr mem)
@@ -358,7 +371,7 @@ theorem sim_return (h : Here cfg ge te cs f sp ls m cs' fb sp' rs m' j tf)
 theorem sim_resume {ls₀ : Linear.locset} {v : Val} {s : Mach.State}
     (cs₀ : agree_callee_save ls ls₀) (out : Lineartyping.outgoing_undef ls)
     (h : match_states cfg ge te (.Returnstate (.Stackframe f v ls₀ c :: cs) ls m) s) :
-    Reaches cfg ext ge te [] (.State cs f v c ls m) s := by
+    Reaches cfg ext ra ge te [] (.State cs f v c ls m) s := by
   cases h with | ret _ _ _ cs'' rs m' j sg stk agr mem =>
   cases stk with | cons _ sp _ _ _ fb sp' ret cs' _ tf tail find tr map tret agl args rest =>
   have mem := (sepconj_morph_imp (massert_imp_refl _) (sep_assoc_imp₁ _ _ _)).1 _ mem
@@ -380,7 +393,7 @@ theorem sim_builtin (env : EnvMatch cfg ge te) (E : ExternalInjects ext)
     (wt : Lineartyping.wt_instr cfg f (.Lbuiltin ef args res) = true)
     (ha : args.mapM (eval_builtin_arg cfg ge.symbols ls (.Vptr sp 0) m) = some vs)
     (call : ext ef ge.toSenv vs m t v m₁) :
-    Reaches cfg ext ge te t (.State cs f (.Vptr sp 0) c
+    Reaches cfg ext ra ge te t (.State cs f (.Vptr sp 0) c
         (Locmap.setres res v (LTL.undef_regs (destroyed_by_builtin ef) ls)) m₁)
       (.State cs' fb (.Vptr sp' 0) (transl_code (make_env (Bounds.function_bounds cfg f))
         (.Lbuiltin ef args res :: c)) rs m') := by
@@ -421,7 +434,7 @@ theorem sim_external (env : EnvMatch cfg ge te) (E : ExternalInjects ext) {ef : 
     (args : Lineartyping.agree_outgoing_arguments cfg (ef_sig ef) ls (Linear.parent_locset cs))
     (call : ext ef ge.toSenv ((loc_arguments cfg (ef_sig ef)).map fun p => Locmap.getpair p ls) m t v m₁)
     (h : match_states cfg ge te (.Callstate cs (.External ef) ls m) s) :
-    Reaches cfg ext ge te t (.Returnstate cs
+    Reaches cfg ext ra ge te t (.Returnstate cs
         (Locmap.setpair (loc_result cfg (ef_sig ef)) v (LTL.undef_caller_save_regs ls)) m₁) s := by
   cases h with | call _ _ _ _ cs' fb rs m' j tfd stk tr find agr mem =>
   cases tr
@@ -448,7 +461,7 @@ theorem sim_function (cc : agree_callee_save ls (Linear.parent_locset cs))
     (args : Lineartyping.agree_outgoing_arguments cfg f.fn_sig ls (Linear.parent_locset cs))
     (wt : Lineartyping.wt_locset ls) (al : Mem.alloc m 0 f.fn_stacksize = (m₁,sp)) {s : Mach.State}
     (h : match_states cfg ge te (.Callstate cs (.Internal f) ls m) s) :
-    Reaches cfg ext ge te [] (.State cs f (.Vptr sp 0) f.fn_code
+    Reaches cfg ext ra ge te [] (.State cs f (.Vptr sp 0) f.fn_code
       (LTL.undef_regs destroyed_at_function_entry (LTL.call_regs ls)) m₁) s := by
   cases h with | call _ _ _ _ cs' fb rs m' j tfd stk tr find agr mem =>
   simp only [transf_fundef,transf_partial_fundef] at tr
@@ -462,7 +475,7 @@ theorem sim_function (cc : agree_callee_save ls (Linear.parent_locset cs))
     ⟨mem.1,⟨mem.2.1.1,Pos.le_refl _,fun _ _ _ x => x.elim⟩,
       fun b o x y => mem.2.2 b o x (y.elim .inl False.elim)⟩
   obtain ⟨j',sp',n₁,n₂,n₃,n,ha,hl,hr,steps,agr',agl,after,up,sep,new⟩ :=
-    enter ext (Asmgen.return_address_offset cfg) te e mem al agr cc args wt stk.type_sp stk.type_ra
+    enter ext ra te e mem al agr cc args wt stk.type_sp stk.type_ra
   have a := (sep_swap23 _ _ _ _).1.1 _ after
   have a := stack_incr up ((sep_swap _ _ _).1.1 _ a)
   have a := (sep_swap23 _ _ _ _).1.1 _ ((sep_swap _ _ _).1.1 _ a)

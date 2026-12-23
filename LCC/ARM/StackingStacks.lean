@@ -9,7 +9,7 @@ namespace LCC.ARM.Stacking
 open LCC.Separation hiding minjection alloc_parallel_rule free_parallel_rule contains hasvalue
 open LCC.ARM.Separation
 
-variable {cfg : Config} {j j' : Meminj} {m m' : Mem} {P : Massert}
+variable [Mach.Host] {cfg : Config} {j j' : Meminj} {m m' : Mem} {P : Massert}
   {cs : List Linear.Stackframe} {cs' : List Mach.Stackframe} {sg : Signature}
   {ge : Linear.genv} {te : Mach.genv} {ls ls₀ : Linear.locset} {rs : Mach.regset}
   {f : Linear.Function} {tf : Mach.Function}
@@ -67,7 +67,10 @@ theorem match_stacks.resign (h : match_stacks cfg te j cs cs' sg) {sg' : Signatu
     exact .cons f sp ls c cs fb sp' ret cs' sg' tf tail find tr map tret agl (.inr t) rest
 
 theorem match_stacks.type_sp (h : match_stacks cfg te j cs cs' sg) :
-    (Mach.parent_sp cs').has_type Tptr := by cases h <;> trivial
+    (Mach.parent_sp cs').has_type Tptr := by
+  cases h with
+  | nil => exact Mach.Host.sp_type
+  | cons => trivial
 
 theorem match_stacks.type_ra (h : match_stacks cfg te j cs cs' sg) :
     (Mach.parent_ra cs').has_type Tptr := by

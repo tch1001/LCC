@@ -26,7 +26,7 @@ theorem loadind_ready (ext : ExternalCall) (sp' : Val)
     cases tr
     apply indexed_ready ext base ofs atc eq
     intro b n mid
-    rw [Load, h]; rfl
+    rw [Load, h]; exact ⟨rfl,rfl⟩
 
 theorem storeind_ready (ext : ExternalCall)
     (ag : Agree ms sp rs) (st : Mach.store_stack cfg m sp ty ofs v = some m')
@@ -41,18 +41,18 @@ theorem storeind_ready (ext : ExternalCall)
     cases tr
     apply indexed_ready ext SP ofs atc eq
     intro b n mid
-    rw [Store, h]; rfl
+    rw [Store, h]; exact ⟨rfl,rfl⟩
 
 theorem Ready.load (h : Ready cfg te fb tf ext rs m k a (Load cfg te tf m chunk r))
     (ld : Memory.loadv cfg chunk m a = some v) :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode te fb tf out k ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ AtCode te fb tf out k ∧
       out (preg_of r) = v ∧
       ∀ t, t ≠ preg_of r → t ≠ IR RA → if_preg t = true → out t = rs t := by
-  obtain ⟨mid, i, steps, pc, keep, instr⟩ := h
+  obtain ⟨mid, i, steps, pc, keep, ok, instr⟩ := h
   have e : exec_instr cfg te.symbols tf i mid m =
       some ⟨nextinstr (set mid (preg_of r) v), m⟩ := by
     rw [instr]; simp [exec_load, ld]
-  refine ⟨_, steps.then_progress (.cons (pc.step e ext) (.refl _)), pc.next ?_, ?_, ?_⟩
+  refine ⟨_, steps.then_progress (.cons (pc.calm m ok) (pc.step (cfg := cfg) e ext) (.refl _)), pc.next ?_, ?_, ?_⟩
   · rw [nextinstr, set_same, set_other _ _ _ _ (Ne.symm (preg_of_data r).1)]
   · rw [nextinstr, set_other _ _ _ _ (preg_of_data r).1, set_same]
   · intro t ne nr ok
@@ -73,14 +73,14 @@ theorem Agree.write {out : Regset} (ag : Agree ms sp rs) (res : out (preg_of r) 
 theorem Ready.store (h : Ready cfg te fb tf ext rs m k a (Store cfg te tf m chunk r))
     (ag : Agree ms sp rs)
     (st : Memory.storev cfg chunk m a (rs (preg_of r)) = some m') :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧ AtCode te fb tf out k ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧ AtCode te fb tf out k ∧
       Agree ms sp out ∧ out (IR IR12) = rs (IR IR12) := by
-  obtain ⟨mid, i, steps, pc, keep, instr⟩ := h
+  obtain ⟨mid, i, steps, pc, keep, ok, instr⟩ := h
   have e : exec_instr cfg te.symbols tf i mid m = some ⟨nextinstr mid,m'⟩ := by
     rw [instr, exec_store, keep _ (preg_of_data r).2.2.1 (by cases r <;> rfl),
       st]
     rfl
-  refine ⟨_, steps.then_progress (.cons (pc.step e ext) (.refl _)), pc.next rfl,
+  refine ⟨_, steps.then_progress (.cons (pc.calm m ok) (pc.step (cfg := cfg) e ext) (.refl _)), pc.next rfl,
     ⟨(keep (IR SP) (by decide) rfl).trans ag.stack, ?_⟩, keep _ (by decide) rfl⟩
   intro t
   rw [nextinstr, set_other _ _ _ _ (preg_of_data t).1,
@@ -91,7 +91,7 @@ theorem exec_Mload (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mload chunk addr args r :: c) ms m) ⟨rs,m⟩)
     (ev : eval_addressing sp addr (Mach.reglist ms args) = some a)
     (ld : Memory.loadv cfg chunk m a = some v) :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c (Mach.Regmap.set r v ms) m) ⟨out,m⟩ := by
   cases hm with
   | state stack find tr body pc ag _ =>
@@ -103,7 +103,7 @@ theorem exec_Mload (ext : ExternalCall)
 theorem exec_Mgetstack (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mgetstack ofs ty r :: c) ms m) ⟨rs,m⟩)
     (ld : Mach.load_stack cfg m sp ty ofs = some v) :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧
       Match cfg ge te (.State s fb sp c (Mach.Regmap.set r v ms) m) ⟨out,m⟩ := by
   cases hm with
   | state stack find tr body pc ag _ =>
@@ -116,7 +116,7 @@ theorem exec_Mstore (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Mstore chunk addr args r :: c) ms m) ⟨rs,m⟩)
     (ev : eval_addressing sp addr (Mach.reglist ms args) = some a)
     (st : Memory.storev cfg chunk m a (rs (preg_of r)) = some m') :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧
       Match cfg ge te (.State s fb sp c ms m') ⟨out,m'⟩ := by
   cases hm with
   | state stack find tr body pc ag _ =>
@@ -128,7 +128,7 @@ theorem exec_Mstore (ext : ExternalCall)
 theorem exec_Msetstack (ext : ExternalCall)
     (hm : Match cfg ge te (.State s fb sp (.Msetstack r ofs ty :: c) ms m) ⟨rs,m⟩)
     (st : Mach.store_stack cfg m sp ty ofs (rs (preg_of r)) = some m') :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m'⟩ ∧
       Match cfg ge te (.State s fb sp c ms m') ⟨out,m'⟩ := by
   cases hm with
   | state stack find tr body pc ag parent =>
@@ -142,7 +142,7 @@ theorem exec_Mgetparam {f : Mach.Function} (ext : ExternalCall)
     (find : ge.find_funct_ptr fb = some (.Internal f))
     (link : Mach.load_stack cfg m sp Tptr f.fn_link_ofs = some (Mach.parent_sp s))
     (ld : Mach.load_stack cfg m (Mach.parent_sp s) ty ofs = some v) :
-    ∃ out, Progress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
+    ∃ out, QuietProgress cfg te ext ⟨rs,m⟩ ⟨out,m⟩ ∧ Match cfg ge te
       (.State s fb sp c (Mach.Regmap.set r v
         (Mach.Regmap.set temp_for_parent_frame Vundef ms)) m) ⟨out,m⟩ := by
   cases hm with
@@ -154,7 +154,7 @@ theorem exec_Mgetparam {f : Mach.Function} (ext : ExternalCall)
     simp only [transl_instr] at gen
     obtain ⟨code, hcode, gen'⟩ := Res.bind_inversion gen
     cases gen'
-    have head : ∃ mid, Silent cfg te ext ⟨rs,m⟩ ⟨mid,m⟩ ∧ AtCode te fb tf mid code ∧
+    have head : ∃ mid, Quiet cfg te ext ⟨rs,m⟩ ⟨mid,m⟩ ∧ AtCode te fb tf mid code ∧
         mid (IR IR12) = Mach.parent_sp s ∧ Agree (Mach.Regmap.set .R12 Vundef ms) sp mid := by
       have aux (mid : Regset)
           (keep : ∀ t, t ≠ IR RA → t ≠ IR IR12 → if_preg t = true → mid t = rs t) :

@@ -2,6 +2,7 @@
    Linear program accepted by the pass simulates its Mach translation, with
    the return addresses that Asmgen assigns. -/
 import LCC.ARM.StackingSim
+import LCC.ARM.InjectionAlloc
 
 namespace LCC.ARM.Stacking
 
@@ -9,12 +10,13 @@ open LCC.Separation hiding minjection alloc_parallel_rule free_parallel_rule con
 open LCC.ARM.Separation
 open LCC.Smallstep
 
-variable {cfg : Config} {ext : ExternalCall} {p : Linear.Program} {tp : Mach.Program}
+variable [Mach.Host] {cfg : Config} {ext : ExternalCall} {p : Linear.Program} {tp : Mach.Program}
+  {ra : Mach.Function → Mach.Code → Ptrofs → Prop}
 
-theorem step_simulation {ge : Linear.genv} {te : Mach.genv} (env : EnvMatch cfg ge te)
+theorem step_simulation (RA : Returns ra) {ge : Linear.genv} {te : Mach.genv} (env : EnvMatch cfg ge te)
     (E : ExternalInjects ext) {s s' : Linear.State} {t : Trace} (st : Linear.Step cfg ext ge s t s')
     (wt : Lineartyping.wt_state cfg s) {q : Mach.State} (h : match_states cfg ge te s q) :
-    Reaches cfg ext ge te t s' q := by
+    Reaches cfg ext ra ge te t s' q := by
   cases st with
   | exec_Lgetstack s f sp sl ofs ty dst c rs m rs' hrs =>
     subst hrs
@@ -43,7 +45,7 @@ theorem step_simulation {ge : Linear.genv} {te : Mach.genv} (env : EnvMatch cfg 
   | exec_Lcall s f sp sig ros c rs m fd hf hsig =>
     subst hsig
     cases h with | state _ _ _ _ _ _ _ _ _ _ _ _ _ h tail =>
-    exact sim_call env h tail hf
+    exact sim_call RA env h tail hf
   | exec_Ltailcall s f stk sig ros c rs m rs' fd m' hrs hf hsig free =>
     subst hrs hsig
     cases h with | state _ _ _ _ _ _ _ _ _ _ _ _ _ h tail =>
@@ -90,6 +92,17 @@ theorem step_simulation {ge : Linear.genv} {te : Mach.genv} (env : EnvMatch cfg 
     cases wt with | ret _ _ _ _ _ cc out =>
     exact sim_resume cc out h
 
+theorem boot_start {ge : Linear.genv} {j : Meminj} {m m' : Mem}
+    (h : m' ⊨ minjection j m ** stack cfg j [] [] ** globals ge j) :
+    Mach.Host.boot m' ⊨ minjection j m ** stack cfg j [] [] ** globals ge j := by
+  obtain ⟨i,⟨t,⟨bound,le,g⟩,d⟩,d'⟩ := h
+  unfold Mach.Host.boot
+  split
+  · refine ⟨Inject.alloc_right (lo := 0) (hi := 0) (show Inject j m m' from i) rfl,
+      ⟨t,⟨bound,Pos.le_trans le ?_,g⟩,d⟩,d'⟩
+    exact (Mem.alloc_unchanged_on (fun _ _ => True) (lo := 0) (hi := 0) (m := m') rfl).unchanged_on_nextblock
+  · exact ⟨i,⟨t,⟨bound,le,g⟩,d⟩,d'⟩
+
 theorem initial_states (h : transf_program cfg p = .ok tp) {s : Linear.State}
     (init : Linear.InitialState cfg p s) :
     ∃ q, Mach.InitialState cfg tp q ∧
@@ -97,10 +110,10 @@ theorem initial_states (h : transf_program cfg p = .ok tp) {s : Linear.State}
   have env := globalenv_preserved h
   cases init with | initial_state_intro b f m₀ hmem hsym hfun hsig =>
   obtain ⟨tf,find,tr⟩ := env.funcs b f hfun
-  refine ⟨.Callstate [] b (Mach.Regmap.init .Vundef) m₀,.initial_state_intro b m₀ ?_ ?_,
-    .call [] f _ m₀ [] b _ m₀ (Mem.flat_inj m₀.nextblock) tf (.nil _ ?_) tr find (fun _ => .undef _)
-      ⟨Genv.init_mem_inject hmem,⟨trivial,Genv.init_mem_globals hmem,fun _ _ x => x.elim⟩,
-        fun _ _ _ x => x.elim False.elim False.elim⟩⟩
+  refine ⟨.Callstate [] b (Mach.Regmap.init .Vundef) (Mach.Host.boot m₀),.initial_state_intro b m₀ ?_ ?_,
+    .call [] f _ m₀ [] b _ _ (Mem.flat_inj m₀.nextblock) tf (.nil _ ?_) tr find (fun _ => .undef _)
+      (boot_start ⟨Genv.init_mem_inject hmem,⟨trivial,Genv.init_mem_globals hmem,fun _ _ x => x.elim⟩,
+        fun _ _ _ x => x.elim False.elim False.elim⟩)⟩
   · rw [init_mem_preserved h]; exact hmem
   · rw [env.symbols,(transf_program_inv h).1]; exact hsym
   · rw [hsig]
@@ -120,13 +133,14 @@ theorem final_states {ge : Linear.genv} {te : Mach.genv} {s : Linear.State} {q :
   generalize rs' .R0 = x at i
   cases i; rfl
 
-/-- Linear to Mach, for every configuration of the ARM back end. -/
-theorem transf_program_correct (h : transf_program cfg p = .ok tp) (typed : ExternalTyped ext)
+/-- Linear to Mach, for every configuration of the ARM back end, every
+    kind of host and every assignment of return addresses. -/
+theorem correct_for (RA : Returns ra) (h : transf_program cfg p = .ok tp) (typed : ExternalTyped ext)
     (E : ExternalInjects ext) :
-    ForwardSimulation (Linear.semantics cfg ext p) (Mach.semantics cfg ext tp) := by
+    ForwardSimulation (Linear.semantics cfg ext p) (Mach.semantics_of cfg ext ra tp) := by
   have env := globalenv_preserved h
   have wp := wt_source h
-  refine forward_simulation_plus (L₁ := Linear.semantics cfg ext p) (L₂ := Mach.semantics cfg ext tp)
+  refine forward_simulation_plus (L₁ := Linear.semantics cfg ext p) (L₂ := Mach.semantics_of cfg ext ra tp)
     (public_preserved h)
     (fun s q => Lineartyping.wt_state cfg s ∧
       match_states cfg (Genv.globalenv p) (Genv.globalenv tp) s q) ?_ ?_ ?_
@@ -135,7 +149,14 @@ theorem transf_program_correct (h : transf_program cfg p = .ok tp) (typed : Exte
     exact ⟨q,hq,Lineartyping.initial_state wp init,m⟩
   · exact fun _ _ _ m fin => final_states m.2 fin
   · rintro s _ s' ⟨t,st,rfl⟩ q ⟨wt,m⟩
-    obtain ⟨q',run,m'⟩ := step_simulation env E st wt m
+    obtain ⟨q',run,m'⟩ := step_simulation RA env E st wt m
     exact ⟨q',run,Lineartyping.step_preserved typed wp st wt,m'⟩
+
+omit [Mach.Host] in
+/-- With CompCert's Mach semantics and the return addresses of Asmgen. -/
+theorem transf_program_correct (h : transf_program cfg p = .ok tp) (typed : ExternalTyped ext)
+    (E : ExternalInjects ext) :
+    ForwardSimulation (Linear.semantics cfg ext p) (Mach.semantics cfg ext tp) :=
+  correct_for (ra := Asmgen.return_address_offset cfg) (Asmgen.return_address_exists cfg) h typed E
 
 end LCC.ARM.Stacking

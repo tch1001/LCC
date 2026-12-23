@@ -184,9 +184,28 @@ inductive State : Type where
   | Callstate (stack : List Stackframe) (f : Block) (rs : regset) (m : Mem)
   | Returnstate (stack : List Stackframe) (rs : regset) (m : Mem)
 
+/-- Parameters of the entry point and of calls. The default instance is
+    CompCert's semantics. A machine whose frames share one stack block has a
+    real stack pointer at the entry of the program. It may ask for an empty
+    block that stands for this address, since a null pointer cannot. It may
+    also ask that a call states the signature of the function it reaches. -/
+class Host where
+  sp : Val
+  sp_type : sp.has_type Tptr
+  block : Bool
+  strict : Bool
+
+instance (priority := low) Host.default : Host := ⟨Vnullptr,trivial,false,false⟩
+
+/-- The memory at entry, given the initial data. -/
+def Host.boot [Host] (m : Mem) : Mem := if Host.block then (Mem.alloc m 0 0).1 else m
+
+def Host.agrees [Host] (ge : genv) (f : Block) (sg : Signature) : Prop :=
+  Host.strict = true → ∀ fd, Genv.find_funct_ptr ge f = some fd → funsig fd = sg
+
 /-- `Mach.parent_sp`. -/
-def parent_sp : List Stackframe → Val
-  | [] => Vnullptr
+def parent_sp [Host] : List Stackframe → Val
+  | [] => Host.sp
   | .Stackframe _ sp _ _ :: _ => sp
 
 /-- `Mach.parent_ra`. -/
@@ -197,7 +216,7 @@ def parent_ra : List Stackframe → Val
 /-! ## Small-step semantics -/
 
 /-- `Mach.step`. -/
-inductive Step (cfg : Config) (ext : ExternalCall)
+inductive Step [Host] (cfg : Config) (ext : ExternalCall)
     (return_address_offset : Function → Code → Ptrofs → Prop)
     (ge : genv) : State → Trace → State → Prop where
   | exec_Mlabel (s f sp lbl c rs m) :
@@ -245,7 +264,7 @@ inductive Step (cfg : Config) (ext : ExternalCall)
       Step cfg ext return_address_offset ge
         (.State s f sp (.Mstore chunk addr args src :: c) rs m) []
         (.State s f sp c rs' m')
-  | exec_Mcall (s fb sp sig ros c rs m f f' ra)
+  | exec_Mcall (s fb sp sig ros c rs m f f' ra) (hsig : Host.agrees ge f' sig)
       (hfind : find_function_ptr ge ros rs = some f')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
       (hra : return_address_offset f c ra) :
@@ -253,6 +272,7 @@ inductive Step (cfg : Config) (ext : ExternalCall)
         (.State s fb sp (.Mcall sig ros :: c) rs m) []
         (.Callstate (.Stackframe fb sp (.Vptr fb ra) c :: s) f' rs m)
   | exec_Mtailcall (s fb stackBlock stackOfs sig ros c rs m f f' m')
+      (hsig : Host.agrees ge f' sig)
       (hfind : find_function_ptr ge ros rs = some f')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
       (hlink : load_stack cfg m (.Vptr stackBlock stackOfs) Tptr f.fn_link_ofs =
@@ -337,11 +357,11 @@ inductive Step (cfg : Config) (ext : ExternalCall)
 /-! ## Whole-Program semantics -/
 
 /-- `Mach.initial_state`. -/
-inductive InitialState (cfg : Config) (p : Program) : State → Prop where
+inductive InitialState [Host] (cfg : Config) (p : Program) : State → Prop where
   | initial_state_intro (fb : Block) (m₀ : Mem)
       (hmem : Genv.init_mem cfg p = some m₀)
       (hsymbol : Genv.symbols (Genv.globalenv p) p.prog_main = some fb) :
-      InitialState cfg p (.Callstate [] fb (Regmap.init .Vundef) m₀)
+      InitialState cfg p (.Callstate [] fb (Regmap.init .Vundef) (Host.boot m₀))
 
 /-- `Mach.final_state`. -/
 inductive FinalState (cfg : Config) : State → Int32 → Prop where
@@ -463,7 +483,7 @@ private theorem wf_pop_frame
         hcode htail
 
 /-- `Mach.wf_step`. -/
-theorem wf_step (cfg : Config) (ext : ExternalCall)
+theorem wf_step [Host] (cfg : Config) (ext : ExternalCall)
     (return_address_offset : Function → Code → Ptrofs → Prop)
     (ge : genv) {S₁ S₂ : State} {t : Trace}
     (hstep : Step cfg ext return_address_offset ge S₁ t S₂)
@@ -492,7 +512,7 @@ theorem wf_step (cfg : Config) (ext : ExternalCall)
   all_goals apply wf_normal_after <;> assumption
 
 /-- `Mach.wf_initial`. -/
-theorem wf_initial (cfg : Config) (p : Program) {S : State}
+theorem wf_initial [Host] (cfg : Config) (p : Program) {S : State}
     (hinit : InitialState cfg p S) : WfState (Genv.globalenv p) S := by
   cases hinit
   exact .wf_call_state _ _ _ _ (by simp)

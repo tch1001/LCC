@@ -136,7 +136,7 @@ theorem exec_function_internal (env : EnvMatch cfg ge te) (ext : ExternalCall)
       (start.next (rs' := r1) rfl) (m := m₂) (m' := m₃) (by rw [hsp, hlr]; exact save)
     have cfi : exec_data cfg te.symbols (Mem.valid_pointer m₃)
         (Pcfi_rel_offset f.fn_retaddr_ofs) r2 = some (nextinstr r2) := rfl
-    refine ⟨_, .cons (start.step e ext) (run.trans (.cons (atc.step_data cfi ext) (.refl _))),
+    refine ⟨_, .cons (start.step e ext) (run.silent.trans (.cons (atc.step_data cfi ext) (.refl _))),
       .state stack find tr hb (atc.next rfl) ⟨?_, ?_⟩ ?_⟩
     · exact (keep _ (by decide) rfl).trans hsp
     · intro r
@@ -175,7 +175,7 @@ theorem freeframe_steps {pos : Ptrofs} (ext : ExternalCall)
       some (Mach.parent_sp s) at link
     simp only [exec_misc, sp, link, free]
     rfl
-  refine ⟨out, steps.trans (.cons (pc.step e ext) (.refl _)), pc.next rfl,
+  refine ⟨out, steps.silent.trans (.cons (pc.step e ext) (.refl _)), pc.next rfl,
     ⟨rfl, ?_⟩, restored⟩
   intro r
   obtain ⟨npc, nsp, nra, _⟩ := preg_of_data r

@@ -158,7 +158,7 @@ theorem SlotOk.checked {f : Linear.Function}
   cases sl <;> simp [Lineartyping.slot_valid,Lineartyping.slot_writable] at hs hw
   all_goals exact ⟨rfl,hs.1,hs.2,hb⟩
 
-variable (ext : ExternalCall) (ra : Mach.Function → Mach.Code → Ptrofs → Prop)
+variable [Mach.Host] (ext : ExternalCall) (ra : Mach.Function → Mach.Code → Ptrofs → Prop)
   (ge : Mach.genv) (stack : List Mach.Stackframe) (fb : Block) (c : Linear.Code)
 
 /-- Execute the actual translated instruction, and preserve all valid

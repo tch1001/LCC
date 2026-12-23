@@ -171,7 +171,7 @@ theorem frame_incr (h : m ⊨ frame cfg b j sp ls ls₀ parent ret ** P) (up : i
 
 /-! ## Function entry -/
 
-variable (ext : ExternalCall) (ra : Mach.Function → Mach.Code → Ptrofs → Prop) (ge : Mach.genv)
+variable [Mach.Host] (ext : ExternalCall) (ra : Mach.Function → Mach.Code → Ptrofs → Prop) (ge : Mach.genv)
 
 private theorem slot_chunk (t : Typ) : size_chunk (chunk_of_type t) = typesize t := by
   cases t <;> rfl
