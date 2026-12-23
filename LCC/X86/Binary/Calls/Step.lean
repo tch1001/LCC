@@ -1,0 +1,287 @@
+/- Concrete AMD64 execution of the decoded integer fragment, with one flat
+   memory shared by code and stack. Every register, flag and byte has a
+   value. Instructions are fetched from the current memory at RIP on every
+   step, so nothing here assumes that code is immutable. Where the
+   architecture leaves a flag undefined, the caller supplies a value for
+   that particular dynamic step. Paging, permissions, alignment checks,
+   canonical addresses, interrupts and other cores are outside the model. -/
+import LCC.X86.Binary.Calls.Decode
+import LCC.X86.Binary.Loop.Integer
+
+namespace LCC.Binary.Calls
+
+abbrev Word := LCC.Int64
+abbrev Flags := Machine.Flags
+
+structure State where
+  rip : Word
+  regs : Reg → Word
+  flags : Flags
+  mem : Machine.Mem
+
+/-- The stack pointer is register four. -/
+abbrev rsp : Reg := 4
+
+def set (regs : Reg → Word) (r : Reg) (v : Word) : Reg → Word :=
+  fun t => if t = r then v else regs t
+
+def low (v : Word) : LCC.Int32 := v.setWidth 32
+
+/-- A 32-bit result clears the upper half of its destination. -/
+def set32 (regs : Reg → Word) (r : Reg) (v : LCC.Int32) : Reg → Word :=
+  set regs r (v.setWidth 64)
+
+def write (m : Machine.Mem) (p : Nat) (xs : Bytes) : Machine.Mem :=
+  fun a => if p ≤ a ∧ a < p + xs.length then xs[a-p]?.getD 0 else m a
+
+def read (m : Machine.Mem) (p n : Nat) : Nat := unsigned (Machine.fetch m p n)
+
+def Address.eval (a : Address) (regs : Reg → Word) : Word :=
+  (a.base.map regs).getD 0 +
+    ((a.index.map fun x => regs x.1 * BitVec.ofNat 64 x.2).getD 0 + BitVec.ofInt 64 a.disp)
+
+/-- The 67 prefix computes an address modulo 2^32. -/
+def Address.eval32 (a : Address) (regs : Reg → Word) : LCC.Int32 :=
+  (a.base.map fun r => low (regs r)).getD 0 +
+    ((a.index.map fun x => low (regs x.1) * BitVec.ofNat 32 x.2).getD 0 + BitVec.ofInt 32 a.disp)
+
+def settle (f : Loop.Flags) (choice : Flags) : Flags := fun b => (f b).getD (choice b)
+
+/-- All sixteen architectural conditions, by the low opcode nibble. -/
+def holds (f : Flags) (cc : Nat) : Bool :=
+  let yes := match cc / 2 with
+    | 0 => f .OF | 1 => f .CF | 2 => f .ZF | 3 => f .CF || f .ZF
+    | 4 => f .SF | 5 => f .PF | 6 => f .SF != f .OF
+    | _ => f .ZF || (f .SF != f .OF)
+  if cc % 2 = 0 then yes else !yes
+
+theorem holds_cc (f : Flags) (c : Asm.Testcond) :
+    holds f (cc c) = Machine.condition f (cc c) := by
+  cases c <;> simp only [holds, cc, Machine.condition] <;>
+    cases f .ZF <;> cases f .OF <;> cases f .SF <;> cases f .CF <;> rfl
+
+section Arithmetic
+variable {w : Nat}
+
+def resultFlags (v : BitVec w) (carry : Bool) (overflow : Option Bool) : Loop.Flags
+  | .ZF => some (v == 0)
+  | .SF => some v.msb
+  | .PF => some ((List.range 8).foldl (fun p i => p != v.getLsbD i) true)
+  | .CF => some carry
+  | .OF => overflow
+
+def subFlags (x y : BitVec w) : Loop.Flags :=
+  resultFlags (x-y) (x.toNat < y.toNat) (some (x.msb != y.msb && x.msb != (x-y).msb))
+
+def addFlags (x y : BitVec w) : Loop.Flags :=
+  resultFlags (x+y) ((x+y).toNat < x.toNat) (some (x.msb == y.msb && x.msb != (x+y).msb))
+
+def logicFlags (v : BitVec w) : Loop.Flags := resultFlags v false (some false)
+
+/-- Result, whether it is written back, and flags. -/
+def Alu.apply (k : Alu) (x y : BitVec w) : Option (BitVec w) × Loop.Flags :=
+  match k with
+  | .add => (some (x+y),addFlags x y)
+  | .sub => (some (x-y),subFlags x y)
+  | .cmp => (none,subFlags x y)
+  | .and => (some (x &&& y),logicFlags (x &&& y))
+  | .or => (some (x ||| y),logicFlags (x ||| y))
+  | .xor => (some (x ^^^ y),logicFlags (x ^^^ y))
+  | .test => (none,logicFlags (x &&& y))
+
+/-- Only CF and OF are defined after a multiplication. -/
+def mulFlags (overflow : Bool) : Loop.Flags
+  | .CF | .OF => some overflow
+  | _ => none
+
+/-- Shift by an already masked count, with the new flag bank. A zero count
+    leaves the flags alone. OF is defined for a count of one only. A
+    rotation changes CF and OF and keeps the other three. -/
+def Shift.apply (k : Shift) (x : BitVec w) (n : Nat) (old choice : Flags) : BitVec w × Flags :=
+  let v := match k with
+    | .shl => x <<< n | .shr => x >>> n | .sar => x.sshiftRight n | .ror => x.rotateRight n
+  let carry := match k with
+    | .shl => x.getLsbD (w-n) | .ror => v.msb | _ => x.getLsbD (n-1)
+  let one := match k with
+    | .shl => v.msb != carry | .shr => x.msb | .sar => false
+    | .ror => v.msb != v.getLsbD (w-2)
+  let overflow := if n = 1 then some one else none
+  (v, if n = 0 then old else match k with
+    | .ror => fun f => match f with
+        | .CF => carry | .OF => overflow.getD (choice .OF) | _ => old f
+    | _ => settle (resultFlags v carry overflow) choice)
+
+/-- Quotient and remainder of a double-width dividend. A zero divisor and
+    a quotient outside the operand width raise #DE, here `none`. -/
+def divide (sign : Bool) (hi lo d : BitVec w) : Option (BitVec w × BitVec w) :=
+  if d = 0 then none
+  else if sign then
+    let n : Int := hi.toInt * (2^w : Nat) + lo.toNat
+    let q := n.tdiv d.toInt
+    if -(2^(w-1) : Nat) ≤ q ∧ q < (2^(w-1) : Nat) then
+      some (BitVec.ofInt w q,BitVec.ofInt w (n.tmod d.toInt)) else none
+  else
+    let n := hi.toNat * 2^w + lo.toNat
+    if n / d.toNat < 2^w then
+      some (BitVec.ofNat w (n / d.toNat),BitVec.ofNat w (n % d.toNat)) else none
+
+/-- Low and high halves of the double-width product, and whether the high
+    half carries information. -/
+def multiply (sign : Bool) (x y : BitVec w) : BitVec w × BitVec w × Bool :=
+  if sign then
+    let z := x.toInt * y.toInt
+    (BitVec.ofInt w z,BitVec.ofInt w (z / (2^w : Nat)),(BitVec.ofInt w z).toInt != z)
+  else
+    let z := x.toNat * y.toNat
+    (BitVec.ofNat w z,BitVec.ofNat w (z / 2^w),decide (2^w ≤ z))
+
+end Arithmetic
+
+def Source.value (s : Source) (regs : Reg → Word) : Word :=
+  match s with
+  | .reg r => regs r
+  | .imm n => BitVec.ofInt 64 n
+
+def Count.value (c : Count) (regs : Reg → Word) : Nat :=
+  match c with
+  | .imm n => n
+  | .cl => (regs 1).toNat % 256
+
+/-- One instruction, given the address of its successor. -/
+def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State :=
+  let r := s.regs
+  let t := { s with rip := next }
+  match op with
+  | .mov wide d x => some { t with regs := if wide then set r d (r x) else set32 r d (low (r x)) }
+  | .literal d n => some { t with regs := set r d n }
+  | .lea32 d a => some { t with regs := set32 r d (a.eval32 r) }
+  | .lea64 d a => some { t with regs := set r d (a.eval r) }
+  | .load wide d a =>
+    let p := (a.eval r).toNat
+    if wide then some { t with regs := set r d (BitVec.ofNat 64 (read s.mem p 8)) }
+    else some { t with regs := set32 r d (BitVec.ofNat 32 (read s.mem p 4)) }
+  | .store wide a x =>
+    let p := (a.eval r).toNat
+    some { t with mem := write s.mem p (digits (if wide then 8 else 4) (r x).toNat) }
+  | .alu wide k d src =>
+    if wide then
+      let (v,f) := k.apply (r d) (src.value r)
+      some { t with regs := (v.map (set r d)).getD r, flags := settle f choice }
+    else
+      let (v,f) := k.apply (low (r d)) (low (src.value r))
+      some { t with regs := (v.map (set32 r d)).getD r, flags := settle f choice }
+  | .unary wide .not d =>
+    some { t with regs := if wide then set r d (~~~ r d) else set32 r d (~~~ low (r d)) }
+  | .unary wide .neg d =>
+    if wide then some { t with regs := set r d (-(r d)), flags := settle (subFlags 0 (r d)) choice }
+    else some { t with regs := set32 r d (-(low (r d))), flags := settle (subFlags 0 (low (r d))) choice }
+  | .mul wide d x factor =>
+    if wide then
+      let (v,_,o) := multiply true (r x) ((factor.map (BitVec.ofInt 64)).getD (r d))
+      some { t with regs := set r d v, flags := settle (mulFlags o) choice }
+    else
+      let (v,_,o) := multiply true (low (r x)) ((factor.map (BitVec.ofInt 32)).getD (low (r d)))
+      some { t with regs := set32 r d v, flags := settle (mulFlags o) choice }
+  | .mulPair wide sign x =>
+    if wide then
+      let (v,h,o) := multiply sign (r 0) (r x)
+      some { t with regs := set (set r 0 v) 2 h, flags := settle (mulFlags o) choice }
+    else
+      let (v,h,o) := multiply sign (low (r 0)) (low (r x))
+      some { t with regs := set32 (set32 r 0 v) 2 h, flags := settle (mulFlags o) choice }
+  | .divPair wide sign x =>
+    if wide then (divide sign (r 2) (r 0) (r x)).map fun (q,m) =>
+      { t with regs := set (set r 0 q) 2 m, flags := choice }
+    else (divide sign (low (r 2)) (low (r 0)) (low (r x))).map fun (q,m) =>
+      { t with regs := set32 (set32 r 0 q) 2 m, flags := choice }
+  | .extend wide =>
+    if wide then some { t with regs := set r 2 ((r 0).sshiftRight 63) }
+    else some { t with regs := set32 r 2 ((low (r 0)).sshiftRight 31) }
+  | .shift wide k d c =>
+    if wide then
+      let (v,f) := k.apply (r d) (c.value r % 64) s.flags choice
+      some { t with regs := set r d v, flags := f }
+    else
+      let (v,f) := k.apply (low (r d)) (c.value r % 32) s.flags choice
+      some { t with regs := set32 r d v, flags := f }
+  | .cmov c d x => some { t with regs := if holds s.flags c then set r d (r x) else r }
+  | .setcc c d =>
+    let v : Word := (r d >>> 8) <<< 8 ||| (if holds s.flags c then 1 else 0)
+    some { t with regs := set r d v }
+  | .movzb d x => some { t with regs := set r d ((r x).setWidth 8 |>.setWidth 64) }
+  | .movslq d x => some { t with regs := set r d ((low (r x)).signExtend 64) }
+  | .jmp c disp =>
+    let taken := (c.map (holds s.flags)).getD true
+    some { s with rip := if taken then next + BitVec.ofInt 64 disp else next }
+  | .call disp =>
+    let p := r rsp - 8
+    some { s with
+      rip := next + BitVec.ofInt 64 disp
+      regs := set r rsp p
+      mem := write s.mem p.toNat (digits 8 next.toNat) }
+  | .ret =>
+    some { s with
+      rip := BitVec.ofNat 64 (read s.mem (r rsp).toNat 8)
+      regs := set r rsp (r rsp + 8) }
+
+/-- An instruction has at most fifteen bytes. The fetch ignores which
+    symbol, section or file they came from. -/
+def step (choice : Flags) (s : State) : Option State :=
+  (decode.run (Machine.fetch s.mem s.rip.toNat 15)).bind fun i =>
+    i.op.exec (s.rip + BitVec.ofNat 64 i.size) choice s
+
+/-- Finite execution up to the *first* state satisfying `stop`, with all
+    instruction addresses. `choices` is indexed by dynamic step, so two
+    visits to one address can leave different undefined flags. -/
+inductive Run (stop : State → Prop) : (Nat → Flags) → State → List Word → State → Prop
+  | done {choices s} (h : stop s) : Run stop choices s [] s
+  | more {choices s t pcs u} (go : ¬ stop s) (one : step (choices 0) s = some t)
+      (rest : Run stop (fun i => choices (i+1)) t pcs u) : Run stop choices s (s.rip :: pcs) u
+
+theorem Run.unique {stop choices s pcs t pcs' t'}
+    (a : Run stop choices s pcs t) (b : Run stop choices s pcs' t') : pcs = pcs' ∧ t = t' := by
+  induction a generalizing pcs' t' with
+  | done h =>
+    cases b with
+    | done => exact ⟨rfl,rfl⟩
+    | more go => exact (go h).elim
+  | more go one _ ih =>
+    cases b with
+    | done h => exact (go h).elim
+    | more _ one' rest =>
+      cases Option.some.inj (one.symm.trans one')
+      obtain ⟨rfl,rfl⟩ := ih rest
+      exact ⟨rfl,rfl⟩
+
+/-- Execution without a stopping condition, used to build a `Run`. -/
+inductive Steps (stop : State → Prop) : (Nat → Flags) → State → List Word → State → Prop
+  | nil {choices s} : Steps stop choices s [] s
+  | cons {choices s t pcs u} (go : ¬ stop s) (one : step (choices 0) s = some t)
+      (rest : Steps stop (fun i => choices (i+1)) t pcs u) : Steps stop choices s (s.rip :: pcs) u
+
+theorem Steps.append {stop choices s xs t ys u} (a : Steps stop choices s xs t)
+    (b : Steps stop (fun i => choices (i + xs.length)) t ys u) :
+    Steps stop choices s (xs ++ ys) u := by
+  induction a with
+  | nil => exact b
+  | cons go one _ ih =>
+    refine .cons go one (ih ?_)
+    simpa only [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using b
+
+theorem Steps.finish {stop choices s xs t} (a : Steps stop choices s xs t) (h : stop t) :
+    Run stop choices s xs t := by
+  induction a with
+  | nil => exact .done h
+  | cons go one _ ih => exact .more go one (ih h)
+
+/-- The same execution as a computable function, for differential tests. -/
+def simulate (stop : State → Bool) (choices : Nat → Flags) : Nat → Nat → State →
+    List Word → Option (List Word × State)
+  | 0, _, _, _ => none
+  | fuel+1, i, s, pcs =>
+    if stop s then some (pcs.reverse,s)
+    else match step (choices i) s with
+      | some t => simulate stop choices fuel (i+1) t (s.rip :: pcs)
+      | none => none
+
+end LCC.Binary.Calls
