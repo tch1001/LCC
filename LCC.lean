@@ -362,6 +362,8 @@ import LCC.Cparser.ScalarFlat
 import LCC.Cparser.ScalarSame
 import LCC.Cparser.ScalarTransform
 import LCC.Cparser.ScalarDriverProof
+import LCC.Cparser.ScalarValues
+import LCC.Cparser.ScalarTyping
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter

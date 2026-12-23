@@ -525,7 +525,7 @@ theorem call_mono (E : Funs) {n m : Nat} (hm : n ≤ m) : (call E n).Le (call E 
 
 theorem runProgram_iff {n : Nat} {p : C.program} {v : Int32} :
     runProgram n p = some v ↔
-      ∃ f, findMain p = some [f] ∧ runFun (call (functions p) n) n f [] = some (.Vint v) := by
+      ∃ f, mains p = some [f] ∧ runFun (call (functions p) n) n f [] = some (.Vint v) := by
   unfold runProgram
   constructor
   · intro h

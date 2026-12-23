@@ -77,6 +77,14 @@ theorem transformWithDebug_scalars_shape
   rw [TransformTrace.checkScalars, Bool.and_eq_true] at hc
   exact hc.2
 
+/-- The unit given to C2C has no blocks and no local declarations. -/
+theorem transformWithDebug_scalars_lowered
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkScalarTransforms flags initial es p ds) : Scalars.lowered out.program := by
+  obtain ⟨t, _, rfl, hc⟩ := checkScalarTransforms_trace hr hc
+  rw [TransformTrace.checkScalars, Bool.and_eq_true, List.all_eq_true] at hc
+  exact Scalars.validate_lowered (hc.1 _ (by simp [TransformTrace.callStages]))
+
 /-- Every intermediate unit has the result, not only the last one. -/
 theorem transformWithDebug_scalars_stages
     (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))

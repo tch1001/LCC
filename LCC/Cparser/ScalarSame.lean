@@ -5,7 +5,6 @@
   Only forms that ScalarSemantics gives a meaning to pass it.
 -/
 import LCC.Cparser.ScalarFlat
-import LCC.Cparser.ScalarShape
 
 namespace LCC.Cparser.CSemantics.Scalars
 
