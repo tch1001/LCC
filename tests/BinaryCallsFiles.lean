@@ -22,10 +22,11 @@ private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.St
   | some st' => follow ge (tidy st') (seen.push st)
   | none => (seen,st)
 
-/-- The same memory with the written region in one array. -/
-private def compact (m : Machine.Mem) (lo n : Nat) : Machine.Mem :=
-  let region := (Array.range n).map fun i => m (lo+i)
-  fun a => if h : lo ≤ a ∧ a - lo < region.size then region[a-lo]'h.2 else m a
+/-- Memory outside the stack region of `old`, inside it from an array. -/
+@[noinline] private def region (old : Machine.Mem) (lo : Nat) (bytes : Array Nat) (a : Nat) : Nat :=
+  if h : lo ≤ a ∧ a - lo < bytes.size then bytes[a-lo]'h.2 else old a
+
+private def cells (m : Machine.Mem) (lo n : Nat) : Array Nat := (Array.range n).map fun i => m (lo+i)
 
 /-- Tabulate registers and flags, which are functions as well. -/
 private def tabulated (s : Calls.State) : Calls.State :=
@@ -47,7 +48,7 @@ private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
   let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256⟩
   let entry := callerState T main.addr bias sp ra before
   let lo := sp - depth
-  let old := entry.mem
+  let old := region entry.mem lo (cells entry.mem lo (sp + 64 - lo))
   let mut s := entry
   let mut count := 0
   for pc in pcs do
@@ -55,7 +56,13 @@ private def replay (T : List Fn) (main : Fn) (pcs : Array Nat) (depth : Nat)
     unless s.rip == BitVec.ofNat 64 (bias+pc) do fail s!"machine at {s.rip}, expected {bias+pc}"
     let some t := (Calls.step (flagPattern (seed*19+count*13)) s).map tabulated | fail s!"step failed at {pc}"
     count := count+1
-    s := if count % 64 == 0 then { t with mem := compact t.mem lo (depth+8) } else t
+    -- Writes outside this region are found by the check of the last state,
+    -- which only then drops the chain of single writes.
+    if count % 64 == 0 then
+      for a in [lo-16:lo] do unless t.mem a == old a do fail "write below the measured depth"
+      for a in [sp:sp+16] do unless t.mem a == old a do fail "write above the return slot"
+      s := { t with mem := region old lo (cells t.mem lo depth) }
+    else s := t
   unless s.regs rsp == entry.regs rsp + 8 && s.rip == BitVec.ofNat 64 ra && low (s.regs 0) == n do
     fail "concrete return value, address or stack pointer disagrees"
   for r in callee do
