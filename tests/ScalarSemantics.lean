@@ -128,6 +128,10 @@ def rejected (src : String) : Bool :=
 #guard undefined (body "int i=0; { int x; in: if(i) return x; x=1; i=1; } goto in;")
 #guard undefined (body "l: goto l;") 200
 
+-- A variable is in scope in its own initializer, without a value there.
+#guard gives (body "if(0){int y=y;} return 3;") 3
+#guard undefined (body "int y=y; return 3;")
+
 /-! ## Switch -/
 
 #guard gives (body "int x=2,s=0; switch(x){case 1: s=1; case 2: for(int i=0;i<4;i++){if(i==1)continue; s+=i;} case 3: s*=10; break; default: s=99;} return s;") 50
