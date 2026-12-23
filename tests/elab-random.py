@@ -53,6 +53,8 @@ class Unit:
         self.count = 0
         self.text = []
         self.live = []
+        self.functions = []
+        self.walkers = []
         self.auto = False
 
     def fresh(self, p):
@@ -221,6 +223,88 @@ class Unit:
             return f"{{ {u.name} *{y} = &{p}; *{y} = {self.number(u)}; }}"
         return f"if ({p} == {self.number(u)}) {p} = {r.randint(0, 9)};"
 
+    # Expressions. `reads` has members with their types. Signed operands are
+    # masked, so that nothing overflows.
+
+    def atom(self, reads):
+        r = self.r
+        if reads and r.random() < 0.75:
+            p, t = r.choice(reads)
+            if t.name in ("double", "float"):
+                return f"({p} > {r.choice(['0', '1.5', '2.25f', '-1'])})"
+            k = r.random()
+            if k < 0.3:
+                return f"({p} & {r.choice(['7', '63', '0x7fu', '31L', '15ul'])})"
+            if k < 0.5:
+                return f"({r.choice(['unsigned', 'unsigned long', 'unsigned char', 'unsigned short', 'signed char', '_Bool'])}) {p}"
+            if k < 0.6:
+                return f"{r.choice(['!', '~', '-', '+'])}({p} & 31)"
+            if t.name in ("unsigned", "unsigned long", "byte", "unsigned char", "_Bool"):
+                return p
+            return f"({p} & 255)"
+        return r.choice(["1", "2u", "3L", "'d'", "5ul", "BLUE", "sizeof(short)", "077", "0x1Fu"])
+
+    def expr(self, reads, depth):
+        r = self.r
+        if depth == 0 or r.random() < 0.15:
+            return self.atom(reads)
+        a, b = self.expr(reads, depth - 1), self.expr(reads, depth - 1)
+        k = r.random()
+        if k < 0.4:
+            # A 64-bit unsigned operand, or small ones.
+            u = r.choice(["unsigned long", "unsigned"])
+            return f"(({u}) {a} {r.choice(['+', '-', '*', '&', '|', '^'])} {b})"
+        if k < 0.5:
+            return f"((unsigned) {a} {r.choice(['/', '%'])} (({b}) | 1u))"
+        if k < 0.6:
+            return f"((unsigned long) {a} {r.choice(['<<', '>>'])} (({b}) & 15))"
+        if k < 0.75:
+            return f"({a} {r.choice(['<', '>', '<=', '>=', '==', '!='])} {b})"
+        if k < 0.85:
+            return f"({a} {r.choice(['&&', '||'])} {b})"
+        if k < 0.95:
+            return f"({a} ? {b} : {self.expr(reads, depth - 1)})"
+        return f"({a}, {b})"
+
+    def function(self):
+        """A function that walks over a structure or an array."""
+        r = self.r
+        t = r.choice(self.records)
+        reads = self.leaves(t, "(*p)")
+        if not reads:
+            return
+        f = self.fresh("f")
+        n = r.randint(2, 4)
+        small = [x for x in reads if x[1].name not in ("enum color", "_Bool")]
+        step = ""
+        if small:
+            q, u = r.choice(small)
+            step = f"{q} = {'1.5' if u.name in ('double', 'float') else self.expr(reads, 1)};"
+        local = Scalar("unsigned long")
+        reads += [("a", Scalar("int")), ("s", local), ("i", Scalar("int"))]
+        other = f" + {self.r.choice(self.functions)[0]}(a, a)" if self.functions and r.random() < 0.4 else ""
+        kind = r.random()
+        if kind < 0.4:
+            body = f"for (i = 0; i < {n}; i++) {{ if (i == a) {r.choice(['continue', 'break'])}; s += {self.expr(reads, 2)}; {step} }}"
+        elif kind < 0.7:
+            cases = " ".join(f"case {c}: s = {self.expr(reads, 1)}; {r.choice(['', 'break;'])}"
+                             for c in r.sample(range(8), 3))
+            body = f"switch (a & 7) {{ {cases} default: s ^= {self.expr(reads, 2)}; }} {step}"
+        else:
+            body = f"while (i < {n}) {{ s = s * 3 + {self.expr(reads, 2)}; i++; if (s & 64) goto out; {step} }} out: s++;"
+        self.text.append(f"static unsigned long {f}({t.declare('*p')}, int a) {{ int i = 0; unsigned long s = 1; "
+                         f"{body} return s{other}; }}")
+        self.walkers.append((f, t))
+
+    def plain(self):
+        f = self.fresh("g")
+        reads = [("x", Scalar(self.r.choice(list(INTS)))), ("y", Scalar(self.r.choice(list(INTS))))]
+        t = self.r.choice(["unsigned long", "int", "unsigned char", "short", "_Bool", "unsigned"])
+        e = self.expr(reads, 3)
+        # The conversion of a large value to a signed type is defined by gcc.
+        self.text.append(f"static {t} {f}({reads[0][1].name} x, {reads[1][1].name} y) {{ return {e}; }}")
+        self.functions.append((f, t))
+
     def mix(self, x, t):
         out, ls = [], self.leaves(t, x)
         for p, u in ls if len(ls) <= 40 else self.r.sample(ls, 40):
@@ -230,9 +314,14 @@ class Unit:
 
     def unit(self):
         r = self.r
-        self.text += ["typedef unsigned char byte;", "enum color { RED, GREEN = 'c', BLUE };"]
+        # With a negative constant, gcc also takes int for the type.
+        self.text += ["typedef unsigned char byte;", "enum color { RED, GREEN = 'c', BLUE, DARK = -9 };"]
         for _ in range(r.randint(2, 5)):
             self.record()
+        for _ in range(r.randint(0, 2)):
+            self.plain()
+        for _ in range(r.randint(0, 2)):
+            self.function()
         body, last = [], []
         for _ in range(r.randint(2, 5)):
             t = self.type(3)
@@ -264,6 +353,15 @@ class Unit:
                 last += self.mix(y, t)
             for _ in range(r.randint(0, 3)):
                 last.append(self.change(x, t))
+            for f, u in self.walkers:
+                if u is t:
+                    last.append(f"h = h * 31 + {f}(&{x}, {r.randint(0, 9)});")
+            reads = self.leaves(t, x)[:20]
+            if reads and r.random() < 0.7:
+                last.append(f"h ^= {self.expr(reads, 3)};")
+            if reads and self.functions and r.random() < 0.5:
+                g, _ = r.choice(self.functions)
+                last.append(f"h += {g}({self.expr(reads, 1)}, {self.expr(reads, 1)});")
             last += self.mix(x, t)
             if r.random() < 0.3:
                 last.append(f"h += sizeof {x};")
