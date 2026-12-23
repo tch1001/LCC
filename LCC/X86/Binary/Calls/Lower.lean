@@ -1,0 +1,786 @@
+/- The machine instructions of each expanded Asm instruction without memory
+   or control effects, and the proof that they compute the same registers
+   and flags, for every choice of the flags AMD64 leaves undefined. -/
+import LCC.X86.Binary.Calls.Arith
+
+namespace LCC.Binary.Calls
+
+open Asm
+
+def num (r : Ireg) : Reg := ⟨reg r,reg_lt r⟩
+
+theorem num_inj {a b : Ireg} (h : num a = num b) : a = b := by
+  revert h
+  cases a <;> cases b <;> first | (intro; rfl) | (intro h; exact absurd h (by decide))
+
+/-- All sixteen integer registers correspond. -/
+def RegRel (w : World) (rs : regset) (regs : Reg → Word) : Prop :=
+  ∀ r : Ireg, Rel w (rs (.IR r)) (regs (num r))
+
+theorem RegRel.replace {w rs regs d} (h : ∀ r ≠ d, Rel w (rs (.IR r)) (regs (num r))) {v x}
+    (hv : Rel w v x) : RegRel w (Pregmap.set (.IR d) v rs) (set regs (num d) x) := by
+  intro r
+  by_cases hr : r = d
+  · subst r
+    simpa [Pregmap.set, Calls.set] using hv
+  · rw [show Calls.set regs (num d) x (num r) = regs (num r) from if_neg fun e => hr (num_inj e)]
+    simpa [Pregmap.set, hr] using h r hr
+
+theorem RegRel.set {w rs regs} (h : RegRel w rs regs) {d v x} (hv : Rel w v x) :
+    RegRel w (Pregmap.set (.IR d) v rs) (set regs (num d) x) := .replace (fun r _ => h r) hv
+
+/-! ## Machine effects outside the destination -/
+
+def Op.writes : Op → List Reg
+  | .mov _ d _ | .literal d _ | .lea32 d _ | .lea64 d _ | .load _ d _ | .unary _ _ d
+  | .mul _ d _ _ | .shift _ _ d _ | .cmov _ d _ | .setcc _ d | .movzb d _ | .movslq d _ => [d]
+  | .alu _ k d _ => if k = .cmp ∨ k = .test then [] else [d]
+  | .mulPair .. | .divPair .. => [0,2]
+  | .extend _ => [2]
+  | .store .. | .jmp .. => []
+  | .call _ | .ret => [rsp]
+
+theorem set_other {regs : Reg → Word} {d r x} (h : r ≠ d) : set regs d x r = regs r := if_neg h
+
+theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = some t)
+    {r : Reg} (hr : r ∉ op.writes) : t.regs r = s.regs r := by
+  cases op with
+  | mov wide =>
+    cases wide <;> cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
+  | literal | lea32 | lea64 | setcc | movzb | movslq =>
+    cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
+  | load wide =>
+    cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+      injection h with h <;> subst h <;> exact set_other fun e => hr (by simp [Op.writes, e])
+  | mul wide =>
+    cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h
+    · generalize multiply true _ _ = p at h
+      injection h with h; subst h; exact set_other fun e => hr (by simp [Op.writes, e])
+    · generalize multiply true _ _ = p at h
+      injection h with h; subst h; exact set_other fun e => hr (by simp [Op.writes, e])
+  | shift wide =>
+    cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h
+    · generalize Shift.apply _ _ _ _ _ = p at h
+      injection h with h; subst h; exact set_other fun e => hr (by simp [Op.writes, e])
+    · generalize Shift.apply _ _ _ _ _ = p at h
+      injection h with h; subst h; exact set_other fun e => hr (by simp [Op.writes, e])
+  | unary wide kind =>
+    cases kind <;> cases wide <;>
+      simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+      injection h with h <;> subst h <;> exact set_other fun e => hr (by simp [Op.writes, e])
+  | cmov c =>
+    cases h
+    dsimp only
+    split
+    · exact set_other fun e => hr (by simp [Op.writes, e])
+    · rfl
+  | store wide => simp only [Op.exec] at h; injection h with h; subst h; rfl
+  | jmp => cases h; rfl
+  | extend wide =>
+    cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+      injection h with h <;> subst h <;> exact set_other fun e => hr (by simp [Op.writes, e])
+  | call | ret =>
+    simp only [Op.exec] at h
+    injection h with h
+    subst h
+    exact set_other fun e => hr (by simp [Op.writes, e])
+  | mulPair wide =>
+    have h0 : r ≠ 0 := fun e => hr (by simp [Op.writes, e])
+    have h2 : r ≠ 2 := fun e => hr (by simp [Op.writes, e])
+    cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+      injection h with h <;> subst h <;> exact (set_other h2).trans (set_other h0)
+  | divPair wide =>
+    have h0 : r ≠ 0 := fun e => hr (by simp [Op.writes, e])
+    have h2 : r ≠ 2 := fun e => hr (by simp [Op.writes, e])
+    cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+      obtain ⟨⟨q,m⟩,_,rfl⟩ := Option.map_eq_some_iff.mp h <;>
+      exact (set_other h2).trans (set_other h0)
+  | alu wide k d src =>
+    cases k with
+    | cmp | test =>
+      cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+        injection h with h <;> subst h <;> rfl
+    | _ =>
+      cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
+        injection h with h <;> subst h <;>
+        exact set_other fun e => hr (by simp [Op.writes, e])
+
+/-! ## Operands -/
+
+/-- Base, index and scale of an address without a symbol. -/
+def address : Addrmode → Option Address
+  | .Addrmode b idx (.inl d) =>
+    if idx.all fun p => decide (0 ≤ p.2) then
+      some ⟨b.map num,idx.map fun p => (num p.1,p.2.toNat),d⟩ else none
+  | _ => none
+
+theorem address_eval {w rs regs a x} (ge : genv) (h : address a = some x) (hr : RegRel w rs regs) :
+    Rel w (eval_addrmode64 ge a rs) (x.eval regs) := by
+  obtain ⟨b,idx,c⟩ := a
+  cases c with
+  | inr => contradiction
+  | inl d =>
+    simp only [address] at h
+    split at h <;> try contradiction
+    next hk =>
+    injection h with h
+    subst h
+    refine Rel.addl rfl ?_ (Rel.addl rfl ?_ rfl)
+    · cases b with
+      | none => rfl
+      | some r => exact hr r
+    · cases idx with
+      | none => rfl
+      | some p =>
+        obtain ⟨r,k⟩ := p
+        have hk : 0 ≤ k := of_decide_eq_true hk
+        dsimp only [Option.map, Option.getD]
+        split
+        next he =>
+          subst he
+          change Rel w (rs (.IR r)) (regs (num r) * 1#64)
+          rw [BitVec.mul_one]
+          exact hr r
+        next =>
+          refine Rel.mull rfl (hr r) ?_
+          rw [Rel.long]
+          obtain ⟨n,rfl⟩ := Int.eq_ofNat_of_zero_le hk
+          simp [I64.repr]
+
+private theorem base32 {w rs regs} (hr : RegRel w rs regs) (b : Option Ireg) :
+    ∃ p : Word, low p = ((b.map num).map fun r => low (regs r)).getD 0 ∧
+      Rel w (match b with | none => .Vint I32.zero | some r => rs (.IR r)) p := by
+  cases b with
+  | none => exact ⟨0,rfl,rfl⟩
+  | some r => exact ⟨_,rfl,hr r⟩
+
+private theorem index32 {w rs regs} (hr : RegRel w rs regs) (idx : Option (Ireg × Int)) :
+    idx.all (fun p => decide (0 ≤ p.2)) = true → ∃ q : Word, low q = ((idx.map fun p => (num p.1,p.2.toNat)).map fun x =>
+        low (regs x.1) * BitVec.ofNat 32 x.2).getD 0 ∧
+      Rel w (match idx with
+        | none => .Vint I32.zero
+        | some (r, scale) => if scale = 1 then rs (.IR r)
+          else Val.mul (rs (.IR r)) (.Vint (I32.repr scale))) q := by
+  intro hk
+  cases idx with
+  | none => exact ⟨0,rfl,rfl⟩
+  | some p =>
+    obtain ⟨r,k⟩ := p
+    have hk : 0 ≤ k := of_decide_eq_true hk
+    dsimp only [Option.map, Option.getD]
+    split
+    next he =>
+      subst he
+      refine ⟨regs (num r),?_,hr r⟩
+      change _ = low (regs (num r)) * 1#32
+      rw [BitVec.mul_one]
+    next =>
+      refine ⟨(low (regs (num r)) * BitVec.ofNat 32 k.toNat).setWidth 64,low_wide _,?_⟩
+      refine Rel.mul (y := BitVec.ofInt 64 k) ?_ (hr r) (low_ofInt k)
+      rw [low_wide, low_ofInt]
+      obtain ⟨n,rfl⟩ := Int.eq_ofNat_of_zero_le hk
+      simp
+
+theorem address_eval32 {w rs regs a x z} (ge : genv) (h : address a = some x)
+    (hz : low z = x.eval32 regs) (hr : RegRel w rs regs) : Rel w (eval_addrmode32 ge a rs) z := by
+  obtain ⟨b,idx,c⟩ := a
+  cases c with
+  | inr => contradiction
+  | inl d =>
+    simp only [address] at h
+    split at h <;> try contradiction
+    next hk =>
+    injection h with h
+    subst h
+    obtain ⟨p,hp,hp'⟩ := base32 hr b
+    obtain ⟨q,hq,hq'⟩ := index32 hr idx hk
+    refine Rel.add (x := p) (y := q + BitVec.ofInt 64 d) ?_ hp'
+      (Rel.add (low_add _ _) hq' (low_ofInt d))
+    rw [hz, low_add, hp, hq, low_ofInt]
+    rfl
+
+/-! ## Lowering -/
+
+def lower : Asm.Instruction → Option (List Op)
+  | .Plabel _ | .Pcfi_adjust _ | .Pmovls_rr _ => some []
+  | .Pmov_rr d s => some [.mov true (num d) (num s)]
+  | .Pmovl_ri d n => some [.literal (num d) (n.setWidth 64)]
+  | .Pmovq_ri d n => some [.literal (num d) n]
+  | .Pmovzb_rr d s => some [.movzb (num d) (num s)]
+  | .Pmovzl_rr d s => some [.mov false (num d) (num s)]
+  | .Pmovsl_rr d s => some [.movslq (num d) (num s)]
+  | .Pleal d a => (address a).map fun x => [.lea32 (num d) x]
+  | .Pleaq d a => (address a).map fun x => [.lea64 (num d) x]
+  | .Pnegl d => some [.unary false .neg (num d)]
+  | .Pnegq d => some [.unary true .neg (num d)]
+  | .Pnotl d => some [.unary false .not (num d)]
+  | .Pnotq d => some [.unary true .not (num d)]
+  | .Paddl_ri d n => some [.alu false .add (num d) (.imm (I32.signed n))]
+  | .Paddq_ri d n => some [.alu true .add (num d) (.imm (I64.signed n))]
+  | .Psubl_rr d s => some [.alu false .sub (num d) (.reg (num s))]
+  | .Psubq_rr d s => some [.alu true .sub (num d) (.reg (num s))]
+  | .Psubq_ri d n => some [.alu true .sub (num d) (.imm (I64.signed n))]
+  | .Pimull_rr d s => some [.mul false (num d) (num s) none]
+  | .Pimulq_rr d s => some [.mul true (num d) (num s) none]
+  | .Pimull_ri d n => some [.mul false (num d) (num d) (some (I32.signed n))]
+  | .Pimulq_ri d n => some [.mul true (num d) (num d) (some (I64.signed n))]
+  | .Pimull_r s => some [.mulPair false true (num s)]
+  | .Pimulq_r s => some [.mulPair true true (num s)]
+  | .Pmull_r s => some [.mulPair false false (num s)]
+  | .Pmulq_r s => some [.mulPair true false (num s)]
+  | .Pcltd => some [.extend false]
+  | .Pcqto => some [.extend true]
+  | .Pdivl s => some [.divPair false false (num s)]
+  | .Pdivq s => some [.divPair true false (num s)]
+  | .Pidivl s => some [.divPair false true (num s)]
+  | .Pidivq s => some [.divPair true true (num s)]
+  | .Pandl_rr d s => some [.alu false .and (num d) (.reg (num s))]
+  | .Pandq_rr d s => some [.alu true .and (num d) (.reg (num s))]
+  | .Pandl_ri d n => some [.alu false .and (num d) (.imm (I32.signed n))]
+  | .Pandq_ri d n => some [.alu true .and (num d) (.imm (I64.signed n))]
+  | .Porl_rr d s => some [.alu false .or (num d) (.reg (num s))]
+  | .Porq_rr d s => some [.alu true .or (num d) (.reg (num s))]
+  | .Porl_ri d n => some [.alu false .or (num d) (.imm (I32.signed n))]
+  | .Porq_ri d n => some [.alu true .or (num d) (.imm (I64.signed n))]
+  | .Pxorl_r d => some [.alu false .xor (num d) (.reg (num d))]
+  | .Pxorq_r d => some [.alu true .xor (num d) (.reg (num d))]
+  | .Pxorl_rr d s => some [.alu false .xor (num d) (.reg (num s))]
+  | .Pxorq_rr d s => some [.alu true .xor (num d) (.reg (num s))]
+  | .Pxorl_ri d n => some [.alu false .xor (num d) (.imm (I32.signed n))]
+  | .Pxorq_ri d n => some [.alu true .xor (num d) (.imm (I64.signed n))]
+  | .Psall_rcl d => some [.shift false .shl (num d) .cl]
+  | .Psalq_rcl d => some [.shift true .shl (num d) .cl]
+  | .Pshrl_rcl d => some [.shift false .shr (num d) .cl]
+  | .Pshrq_rcl d => some [.shift true .shr (num d) .cl]
+  | .Psarl_rcl d => some [.shift false .sar (num d) .cl]
+  | .Psarq_rcl d => some [.shift true .sar (num d) .cl]
+  | .Psall_ri d n => some [.shift false .shl (num d) (.imm n.toNat)]
+  | .Psalq_ri d n => some [.shift true .shl (num d) (.imm n.toNat)]
+  | .Pshrl_ri d n => some [.shift false .shr (num d) (.imm n.toNat)]
+  | .Pshrq_ri d n => some [.shift true .shr (num d) (.imm n.toNat)]
+  | .Psarl_ri d n => some [.shift false .sar (num d) (.imm n.toNat)]
+  | .Psarq_ri d n => some [.shift true .sar (num d) (.imm n.toNat)]
+  | .Prorl_ri d n => some [.shift false .ror (num d) (.imm n.toNat)]
+  | .Prorq_ri d n => some [.shift true .ror (num d) (.imm n.toNat)]
+  | .Pcmpl_rr a b => some [.alu false .cmp (num a) (.reg (num b))]
+  | .Pcmpq_rr a b => some [.alu true .cmp (num a) (.reg (num b))]
+  | .Pcmpl_ri a n => some [.alu false .cmp (num a) (.imm (I32.signed n))]
+  | .Pcmpq_ri a n => some [.alu true .cmp (num a) (.imm (I64.signed n))]
+  | .Ptestl_rr a b => some [.alu false .test (num a) (.reg (num b))]
+  | .Ptestq_rr a b => some [.alu true .test (num a) (.reg (num b))]
+  | .Ptestl_ri a n => some [.alu false .test (num a) (.imm (I32.signed n))]
+  | .Pcmov c d s => some [.cmov (cc c) (num d) (num s)]
+  | .Psetcc c d => some [.setcc (cc c) (num d),.movzb (num d) (num d)]
+  | _ => none
+
+/-- Operands which must not hold an address. Asm subtracts and compares
+    addresses by block, which has no counterpart for return addresses. -/
+def scalars : Asm.Instruction → List Ireg
+  | .Psubq_rr _ s => [s]
+  | .Pcmpq_rr a b => [a,b]
+  | .Pcmpq_ri a _ => [a]
+  | _ => []
+
+/-- The operations run in turn from any state with the given registers and
+    flags, wherever they are placed and whichever undefined flags arise. -/
+def Realises (w : World) (rs : regset) : List Op → State → Prop
+  | [], s => RegRel w rs s.regs ∧ FlagRel rs s.flags
+  | op :: ops, s => ∀ next choice, ∃ t, op.exec next choice s = some t ∧
+      t.rip = next ∧ t.mem = s.mem ∧ Realises w rs ops t
+
+/-- Registers whose Asm value may change. `Pmovls_rr` has no machine
+    instruction and narrows the view of its register. -/
+def touched (i : Asm.Instruction) (ops : List Op) : List Reg :=
+  (match i with | .Pmovls_rr d => [num d] | _ => []) ++ ops.flatMap Op.writes
+
+structure Lowered (w : World) (i : Asm.Instruction) (rs rs' : regset) (m m' : LCC.Mem) (ops : List Op)
+    (s : State) : Prop where
+  mem : m' = m
+  pc : rs' .PC = Val.offset_ptr (rs .PC) POfs.one
+  same : ∀ r, num r ∉ touched i ops → rs' (.IR r) = rs (.IR r)
+  run : Realises w rs' ops s
+
+section Shapes
+variable {w : World} {i : Asm.Instruction} {rs : regset} {m : LCC.Mem} {s : State}
+
+private theorem clear_flags {v : regset} {flags : Flags} : FlagRel (nextinstr_nf v) flags := by
+  intro c n h
+  cases c <;> cases h
+
+private theorem regs_nf {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr_nf v) regs := h
+private theorem regs_next {v : regset} {regs} (h : RegRel w v regs) : RegRel w (nextinstr v) regs := h
+
+/-- Instructions that leave the Asm flags undefined. -/
+private theorem one_nf {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs)
+    (hw : op.writes = [num d])
+    (hv : ∀ next choice, ∃ x f, op.exec next choice s = some ⟨next,set s.regs (num d) x,f,s.mem⟩ ∧
+      Rel w v x) :
+    Lowered w i rs (nextinstr_nf (Pregmap.set (.IR d) v rs)) m m [op] s where
+  mem := rfl
+  pc := rfl
+  same r h := by
+    have : r ≠ d := fun e => h (by simp [touched, hw, e])
+    change Pregmap.set (.IR d) v rs (.IR r) = _
+    simp [Pregmap.set, this]
+  run next choice := by
+    obtain ⟨x,f,he,hx⟩ := hv next choice
+    exact ⟨_,he,rfl,rfl,regs_nf (hr.set hx),clear_flags⟩
+
+/-- Instructions that keep the flags. -/
+private theorem one_keep {op : Op} {d : Ireg} {v : Val} (hr : RegRel w rs s.regs)
+    (hf : FlagRel rs s.flags) (hw : op.writes = [num d])
+    (hv : ∀ next choice, ∃ x, op.exec next choice s =
+      some ⟨next,set s.regs (num d) x,s.flags,s.mem⟩ ∧ Rel w v x) :
+    Lowered w i rs (nextinstr (Pregmap.set (.IR d) v rs)) m m [op] s where
+  mem := rfl
+  pc := rfl
+  same r h := by
+    have : r ≠ d := fun e => h (by simp [touched, hw, e])
+    change Pregmap.set (.IR d) v rs (.IR r) = _
+    simp [Pregmap.set, this]
+  run next choice := by
+    obtain ⟨x,he,hx⟩ := hv next choice
+    exact ⟨_,he,rfl,rfl,regs_next (hr.set hx),fun c n h => hf c n h⟩
+
+/-- The two implicit destinations of a widening multiplication or a division. -/
+private theorem pair_nf {op : Op} {v u : Val} (hr : RegRel w rs s.regs) (hw : op.writes = [0,2])
+    (hv : ∀ next choice, ∃ x y f, op.exec next choice s =
+      some ⟨next,set (set s.regs 0 x) 2 y,f,s.mem⟩ ∧ Rel w v x ∧ Rel w u y) :
+    Lowered w i rs (nextinstr_nf (Pregmap.set (.IR .RDX) u (Pregmap.set (.IR .RAX) v rs))) m m [op] s where
+  mem := rfl
+  pc := rfl
+  same r h := by
+    have h0 : r ≠ .RAX := fun e =>
+      h (List.mem_append_right _ (by rw [e]; simp [hw]; decide))
+    have h2 : r ≠ .RDX := fun e =>
+      h (List.mem_append_right _ (by rw [e]; simp [hw]; decide))
+    change Pregmap.set (.IR .RDX) u (Pregmap.set (.IR .RAX) v rs) (.IR r) = _
+    simp [Pregmap.set, h0, h2]
+  run next choice := by
+    obtain ⟨x,y,f,he,hx,hy⟩ := hv next choice
+    exact ⟨_,he,rfl,rfl,regs_nf ((hr.set (d := .RAX) hx).set (d := .RDX) hy),clear_flags⟩
+
+private theorem compare_shape {op : Op} {v : regset} (hr : RegRel w rs s.regs)
+    (hv : ∀ r, v (.IR r) = rs (.IR r)) (hp : v .PC = rs .PC)
+    (h : ∀ next choice, ∃ f, op.exec next choice s = some ⟨next,s.regs,f,s.mem⟩ ∧ FlagRel v f) :
+    Lowered w i rs (nextinstr v) m m [op] s where
+  mem := rfl
+  pc := by change Val.offset_ptr (v .PC) _ = _; rw [hp]
+  same r _ := hv r
+  run next choice := by
+    obtain ⟨f,he,hf⟩ := h next choice
+    refine ⟨_,he,rfl,rfl,?_,fun c n h => hf c n h⟩
+    intro r
+    change Rel w (v (.IR r)) _
+    rw [hv]
+    exact hr r
+
+end Shapes
+
+private theorem sub_zero_flags {n : Nat} (x : BitVec n) (choice : Flags) :
+    settle (logicFlags x) choice = settle (subFlags x 0) choice := by
+  funext c
+  cases c <;> simp [settle, logicFlags, subFlags, resultFlags]
+
+private theorem low_byte (x : Word) :
+    low ((x.setWidth 8).setWidth 64) = ((low x).setWidth 8).setWidth 32 := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [low, BitVec.toNat_setWidth]
+  omega
+
+private theorem signed_mul {n : Nat} (u v : BitVec n) : BitVec.ofInt n (u.toInt * v.toInt) = u * v := by
+  simp [BitVec.ofInt_mul]
+
+private theorem unsigned_mul {n : Nat} (u v : BitVec n) : BitVec.ofNat n (u.toNat * v.toNat) = u * v := by
+  simp [BitVec.ofNat_mul]
+
+private theorem set_same (regs : Reg → Word) (r : Reg) : set regs r (regs r) = regs := by
+  funext t
+  by_cases h : t = r
+  · subst t; exact if_pos rfl
+  · exact if_neg h
+
+private theorem byte_bool (x : Word) (b : Bool) :
+    (((x >>> 8) <<< 8 ||| (if b then 1 else 0)).setWidth 8).setWidth 64 = (if b then 1 else 0 : Word) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  cases b <;> simp <;> omega
+
+private theorem test32 {w : World} {v : Val} {x : Int32} {rs m choice}
+    (h : Rel w v (x.setWidth 64)) :
+    FlagRel (compare_ints v Vzero rs m) (settle (logicFlags x) choice) := by
+  have := compare_ints_rel (rs := rs) (m := m) (choice := choice) h
+    (show Rel w Vzero 0 from rfl)
+  rwa [low_wide, show low 0 = 0 from rfl, ← sub_zero_flags] at this
+
+private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m choice}
+    (ha : Rel w a x) (hb : Rel w b y) :
+    FlagRel (compare_longs (Val.andl a b) (.Vlong I64.zero) rs m) (settle (logicFlags (x &&& y)) choice) := by
+  have hs : Scalar (Val.andl a b) := by
+    cases a <;> cases b <;> first | exact .undef | exact .long
+  rw [sub_zero_flags]
+  exact compare_longs_rel hs .long (.andl rfl ha hb) rfl
+
+private theorem divl_inv {ge f r rs m rs' m'}
+    (hx : exec_instr ge f (.Pdivl r) rs m = .Next rs' m') :
+    ∃ h l d q u, rs (.IR .RDX) = .Vint h ∧ rs (.IR .RAX) = .Vint l ∧ rs (.IR r) = .Vint d ∧
+      I32.divmodu2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
+        (Pregmap.set (.IR .RDX) (.Vint u) (Pregmap.set (.IR .RAX) (.Vint q) rs)) := by
+  unfold exec_instr at hx
+  dsimp only at hx
+  split at hx
+  case h_2 => cases hx
+  rename_i h l d h2 h0 hd
+  split at hx
+  case h_2 => cases hx
+  rename_i q u hq
+  cases hx
+  exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
+
+private theorem divq_inv {ge f r rs m rs' m'}
+    (hx : exec_instr ge f (.Pdivq r) rs m = .Next rs' m') :
+    ∃ h l d q u, rs (.IR .RDX) = .Vlong h ∧ rs (.IR .RAX) = .Vlong l ∧ rs (.IR r) = .Vlong d ∧
+      I64.divmodu2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
+        (Pregmap.set (.IR .RDX) (.Vlong u) (Pregmap.set (.IR .RAX) (.Vlong q) rs)) := by
+  unfold exec_instr at hx
+  dsimp only at hx
+  split at hx
+  case h_2 => cases hx
+  rename_i h l d h2 h0 hd
+  split at hx
+  case h_2 => cases hx
+  rename_i q u hq
+  cases hx
+  exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
+
+private theorem idivl_inv {ge f r rs m rs' m'}
+    (hx : exec_instr ge f (.Pidivl r) rs m = .Next rs' m') :
+    ∃ h l d q u, rs (.IR .RDX) = .Vint h ∧ rs (.IR .RAX) = .Vint l ∧ rs (.IR r) = .Vint d ∧
+      I32.divmods2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
+        (Pregmap.set (.IR .RDX) (.Vint u) (Pregmap.set (.IR .RAX) (.Vint q) rs)) := by
+  unfold exec_instr at hx
+  dsimp only at hx
+  split at hx
+  case h_2 => cases hx
+  rename_i h l d h2 h0 hd
+  split at hx
+  case h_2 => cases hx
+  rename_i q u hq
+  cases hx
+  exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
+
+private theorem idivq_inv {ge f r rs m rs' m'}
+    (hx : exec_instr ge f (.Pidivq r) rs m = .Next rs' m') :
+    ∃ h l d q u, rs (.IR .RDX) = .Vlong h ∧ rs (.IR .RAX) = .Vlong l ∧ rs (.IR r) = .Vlong d ∧
+      I64.divmods2 h l d = some (q,u) ∧ m' = m ∧ rs' = nextinstr_nf
+        (Pregmap.set (.IR .RDX) (.Vlong u) (Pregmap.set (.IR .RAX) (.Vlong q) rs)) := by
+  unfold exec_instr at hx
+  dsimp only at hx
+  split at hx
+  case h_2 => cases hx
+  rename_i h l d h2 h0 hd
+  split at hx
+  case h_2 => cases hx
+  rename_i q u hq
+  cases hx
+  exact ⟨h,l,d,q,u,h2,h0,hd,hq,rfl,rfl⟩
+
+set_option maxHeartbeats 1000000 in
+/-- Registers and flags after an accepted instruction agree with Asm. -/
+theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower i = some ops)
+    (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m')
+    (hs : ∀ r ∈ scalars i, Scalar (rs (.IR r)))
+    (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) : Lowered w i rs rs' m m' ops s := by
+  have cl : Counts (rs (.IR .RCX)) ((s.regs 1).toNat % 256) := Counts.cl (hr .RCX)
+  cases i
+  case Plabel | Pcfi_adjust =>
+    cases hl; cases hx
+    exact ⟨rfl,rfl,fun _ _ => rfl,hr,fun c n h => hf c n h⟩
+  case Pmovls_rr d =>
+    cases hl; cases hx
+    refine ⟨rfl,rfl,?_,?_,fun c n h => hf c n h⟩
+    · intro r h
+      have : r ≠ d := fun e => h (by simp [touched, e])
+      change Pregmap.set (.IR d) _ rs (.IR r) = _
+      simp [Pregmap.set, this]
+    · intro r
+      change Rel w (Pregmap.set (.IR d) _ rs (.IR r)) _
+      by_cases h : r = d
+      · subst r
+        simpa [Pregmap.set] using Rel.loword (hr d)
+      · simpa [Pregmap.set, h] using hr r
+  case Pmov_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,hr _⟩
+  case Pmovl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.int32⟩
+  case Pmovq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,rfl⟩
+  case Pmovzb_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.zero_ext (low_byte _) (hr _)⟩
+  case Pmovzl_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.longofintu rfl (hr _)⟩
+  case Pmovsl_rr d r =>
+    cases hl; cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,.longofint rfl (hr _)⟩
+  case Paddl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.add (low_wide _) (hr _) (.imm32 n)⟩
+  case Paddq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.addl rfl (hr _) (.imm64 n)⟩
+  case Pandl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.and (low_wide _) (hr _) (.imm32 n)⟩
+  case Pandl_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.and (low_wide _) (hr _) (hr _)⟩
+  case Pandq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.andl rfl (hr _) (.imm64 n)⟩
+  case Pandq_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.andl rfl (hr _) (hr _)⟩
+  case Porl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.or (low_wide _) (hr _) (.imm32 n)⟩
+  case Porl_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.or (low_wide _) (hr _) (hr _)⟩
+  case Porq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.orl rfl (hr _) (.imm64 n)⟩
+  case Porq_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.orl rfl (hr _) (hr _)⟩
+  case Pxorl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xor (low_wide _) (hr _) (.imm32 n)⟩
+  case Pxorl_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xor (low_wide _) (hr _) (hr _)⟩
+  case Pxorq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xorl rfl (hr _) (.imm64 n)⟩
+  case Pxorq_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.xorl rfl (hr _) (hr _)⟩
+  case Psubl_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.sub (low_wide _) (hr _) (hr _)⟩
+  case Psubq_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl (hs r (by simp [scalars])) (hr _) (hr _)⟩
+  case Psubq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl .long (hr _) (.imm64 n)⟩
+  case Pimull_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mul ((low_wide _).trans ((signed_mul _ _).trans (BitVec.mul_comm _ _))) (hr _) (hr _)⟩
+  case Pimulq_rr d r =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mull ((signed_mul _ _).trans (BitVec.mul_comm _ _)) (hr _) (hr _)⟩
+  case Pimull_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mul (by rw [low_wide, low_ofInt]; exact signed_mul _ _) (hr _) (.imm32 n)⟩
+  case Pimulq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mull (signed_mul _ _) (hr _) (.imm64 n)⟩
+  case Pnegl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.neg (low_wide _) (hr _)⟩
+  case Pnegq d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.negl rfl (hr _)⟩
+  case Pnotl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.not (low_wide _) (hr _)⟩
+  case Pnotq d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.notl rfl (hr _)⟩
+  case Pxorl_r d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,(low_wide _).trans BitVec.xor_self⟩
+  case Pxorq_r d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,BitVec.xor_self⟩
+  case Pimull_r r =>
+    cases hl; cases hx
+    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mul ((low_wide _).trans (signed_mul _ _)) (hr _) (hr _),.mulhs (low_wide _) (hr _) (hr _)⟩
+  case Pmull_r r =>
+    cases hl; cases hx
+    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mul ((low_wide _).trans (unsigned_mul _ _)) (hr _) (hr _),.mulhu (low_wide _) (hr _) (hr _)⟩
+  case Pimulq_r r =>
+    cases hl; cases hx
+    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mull (signed_mul _ _) (hr _) (hr _),.mullhs rfl (hr _) (hr _)⟩
+  case Pmulq_r r =>
+    cases hl; cases hx
+    exact pair_nf hr rfl fun _ _ => ⟨_,_,_,rfl,.mull (unsigned_mul _ _) (hr _) (hr _),.mullhu rfl (hr _) (hr _)⟩
+  case Pcltd =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shr (n := 31) (low_wide _) (hr _) (.imm (I32.repr 31))⟩
+  case Pcqto =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrl (n := 63) rfl (hr _) (.imm (I32.repr 63))⟩
+  case Psall_rcl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shl (low_wide _) (hr _) cl⟩
+  case Psalq_rcl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shll rfl (hr _) cl⟩
+  case Psall_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shl (low_wide _) (hr _) (.imm n)⟩
+  case Psalq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shll rfl (hr _) (.imm n)⟩
+  case Pshrl_rcl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shru (low_wide _) (hr _) cl⟩
+  case Pshrq_rcl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrlu rfl (hr _) cl⟩
+  case Pshrl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shru (low_wide _) (hr _) (.imm n)⟩
+  case Pshrq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrlu rfl (hr _) (.imm n)⟩
+  case Psarl_rcl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shr (low_wide _) (hr _) cl⟩
+  case Psarq_rcl d =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrl rfl (hr _) cl⟩
+  case Psarl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shr (low_wide _) (hr _) (.imm n)⟩
+  case Psarq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.shrl rfl (hr _) (.imm n)⟩
+  case Prorl_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.ror (low_wide _) (hr _)⟩
+  case Prorq_ri d n =>
+    cases hl; cases hx
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.rorl rfl (hr _)⟩
+  case Pcmpl_rr a b =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (hr _)⟩
+  case Pcmpl_ri a n =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (.imm32 n)⟩
+  case Pcmpq_rr a b =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hr _) (hr _)⟩
+  case Pcmpq_ri a n =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel (hs a (by simp [scalars])) .long (hr _) (.imm64 n)⟩
+  case Ptestl_rr a b =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ =>
+      ⟨_,rfl,test32 (.and (low_wide _) (hr _) (hr _))⟩
+  case Ptestl_ri a n =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ =>
+      ⟨_,rfl,test32 (.and (low_wide _) (hr _) (.imm32 n))⟩
+  case Ptestq_rr a b =>
+    cases hl; cases hx
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,test64 (hr _) (hr _)⟩
+  case Pleal d a =>
+    obtain ⟨x,ha,rfl⟩ := Option.map_eq_some_iff.mp hl
+    cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,address_eval32 ge ha (low_wide _) hr⟩
+  case Pleaq d a =>
+    obtain ⟨x,ha,rfl⟩ := Option.map_eq_some_iff.mp hl
+    cases hx
+    exact one_keep hr hf rfl fun _ _ => ⟨_,rfl,address_eval ge ha hr⟩
+  case Pdivl r =>
+    cases hl
+    obtain ⟨nh,nl,d,q,u,h2,h0,hd,hq,rfl,rfl⟩ := divl_inv (ge := ge) (f := f) hx
+    have e2 : low (s.regs 2) = nh := by have := hr .RDX; rw [h2] at this; exact this
+    have e0 : low (s.regs 0) = nl := by have := hr .RAX; rw [h0] at this; exact this
+    have ed : low (s.regs (num r)) = d := by have := hr r; rw [hd] at this; exact this
+    refine pair_nf hr rfl fun _ choice => ⟨q.setWidth 64,u.setWidth 64,choice,?_,.int32,.int32⟩
+    rw [divide_unsigned32, ← e2, ← e0, ← ed] at hq
+    simp only [Op.exec, if_false, Bool.false_eq_true]
+    rw [hq]
+    rfl
+  case Pdivq r =>
+    cases hl
+    obtain ⟨nh,nl,d,q,u,h2,h0,hd,hq,rfl,rfl⟩ := divq_inv (ge := ge) (f := f) hx
+    have e2 : s.regs 2 = nh := by have := hr .RDX; rw [h2] at this; exact this
+    have e0 : s.regs 0 = nl := by have := hr .RAX; rw [h0] at this; exact this
+    have ed : s.regs (num r) = d := by have := hr r; rw [hd] at this; exact this
+    refine pair_nf hr rfl fun _ choice => ⟨q,u,choice,?_,rfl,rfl⟩
+    rw [divide_unsigned64, ← e2, ← e0, ← ed] at hq
+    simp only [Op.exec, if_true]
+    rw [hq]
+    rfl
+  case Pidivl r =>
+    cases hl
+    obtain ⟨nh,nl,d,q,u,h2,h0,hd,hq,rfl,rfl⟩ := idivl_inv (ge := ge) (f := f) hx
+    have e2 : low (s.regs 2) = nh := by have := hr .RDX; rw [h2] at this; exact this
+    have e0 : low (s.regs 0) = nl := by have := hr .RAX; rw [h0] at this; exact this
+    have ed : low (s.regs (num r)) = d := by have := hr r; rw [hd] at this; exact this
+    refine pair_nf hr rfl fun _ choice => ⟨q.setWidth 64,u.setWidth 64,choice,?_,.int32,.int32⟩
+    rw [divide_signed32, ← e2, ← e0, ← ed] at hq
+    simp only [Op.exec, if_false, Bool.false_eq_true]
+    rw [hq]
+    rfl
+  case Pidivq r =>
+    cases hl
+    obtain ⟨nh,nl,d,q,u,h2,h0,hd,hq,rfl,rfl⟩ := idivq_inv (ge := ge) (f := f) hx
+    have e2 : s.regs 2 = nh := by have := hr .RDX; rw [h2] at this; exact this
+    have e0 : s.regs 0 = nl := by have := hr .RAX; rw [h0] at this; exact this
+    have ed : s.regs (num r) = d := by have := hr r; rw [hd] at this; exact this
+    refine pair_nf hr rfl fun _ choice => ⟨q,u,choice,?_,rfl,rfl⟩
+    rw [divide_signed64, ← e2, ← e0, ← ed] at hq
+    simp only [Op.exec, if_true]
+    rw [hq]
+    rfl
+  case Pcmov c d r =>
+    cases hl; cases hx
+    refine one_keep hr hf rfl fun _ _ =>
+      ⟨if holds s.flags (cc c) then s.regs (num r) else s.regs (num d),?_,?_⟩
+    · simp only [Op.exec]
+      split
+      · rfl
+      · rw [set_same]
+    · cases h : eval_testcond c rs with
+      | none => trivial
+      | some b =>
+        rw [hf.condition h]
+        cases b
+        · exact hr d
+        · exact hr r
+  case Psetcc c d =>
+    cases hl; cases hx
+    refine ⟨rfl,rfl,?_,?_⟩
+    · intro r h
+      have : r ≠ d := fun e => h (by simp [touched, Op.writes, e])
+      change Pregmap.set (.IR d) _ rs (.IR r) = _
+      simp [Pregmap.set, this]
+    · intro next choice
+      refine ⟨_,rfl,rfl,rfl,fun next' choice' => ⟨_,rfl,rfl,rfl,?_,fun c n h => hf c n h⟩⟩
+      refine regs_next (.replace ?_ ?_)
+      · intro r h
+        have : num r ≠ num d := fun e => h (num_inj e)
+        change Rel w _ (Calls.set s.regs (num d) _ (num r))
+        rw [set_other this]
+        exact hr r
+      · change Rel w _ (((Calls.set s.regs (num d) _ (num d)).setWidth 8).setWidth 64)
+        rw [show ∀ (g : Reg → Word) x, Calls.set g (num d) x (num d) = x from
+          fun _ _ => if_pos rfl, byte_bool]
+        cases h : eval_testcond c rs with
+        | none => trivial
+        | some b =>
+          rw [hf.condition h]
+          cases b <;> rfl
+  all_goals exact nomatch hl
+
+end LCC.Binary.Calls
