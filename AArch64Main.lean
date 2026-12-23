@@ -7,8 +7,9 @@
   to assembly is the one of LCC.AArch64.Compiler; the front end, the printer
   and this driver are not verified.
 
-  Not available: -g, -interp and the options that dump intermediate code.
+  Not available: -g and the options that dump intermediate code.
 -/
+import LCC.AArch64.InterpRuntime
 import LCC.AArch64.Pipeline
 import LCC.Driver.Pipeline
 import LCC.Lib.Responsefile
@@ -66,21 +67,47 @@ def preprocess (abi : Archi.AbiKind) (s : Pipeline.Session) (source output : Str
     if output ≠ "-" then Driveraux.safe_remove ⟨output⟩
     throw (.userError s!"preprocessing of {source} failed")
 
-/-- From a preprocessed file to assembly text. -/
-def compile (abi : Archi.AbiKind) (s : Pipeline.Session) (source input output : String) :
-    IO Unit := do
-  let o : AArch64.Pipeline.Options :=
-    { abi, flags := s.flags, diagnostics := s.state.common.diagnostics, argv := s.argv }
+def options (abi : Archi.AbiKind) (s : Pipeline.Session) : AArch64.Pipeline.Options :=
+  { abi, flags := s.flags, diagnostics := s.state.common.diagnostics, argv := s.argv }
+
+/-- The C front end on a preprocessed file. -/
+def parse (abi : Archi.AbiKind) (s : Pipeline.Session) (source input : String) :
+    IO AArch64.Pipeline.Source := do
   let stderr ← IO.getStderr
-  match AArch64.Pipeline.parse o source (← Pipeline.readPreprocessed input) with
+  match AArch64.Pipeline.parse (options abi s) source (← Pipeline.readPreprocessed input) with
   | .error lines =>
     lines.forM stderr.putStrLn
     throw (.userError Pipeline.frontEndErrorMessage)
   | .ok (unit, warnings) =>
     warnings.forM stderr.putStrLn
-    match AArch64.Pipeline.assembly o unit with
-    | .error e => throw (.userError s!"{source}: {e}")
-    | .ok text => Pipeline.emitAssembly output text
+    return unit
+
+def compile (abi : Archi.AbiKind) (s : Pipeline.Session) (source input output : String) :
+    IO Unit := do
+  match AArch64.Pipeline.assembly (options abi s) (← parse abi s source input) with
+  | .error e => throw (.userError s!"{source}: {e}")
+  | .ok text => Pipeline.emitAssembly output text
+
+/-- The reference interpreter, whose steps are those of `Csem` for the
+    target by `Cexec.do_step_sound` and `do_step_complete`. -/
+def interpret (abi : Archi.AbiKind) (s : Pipeline.Session) (source input : String) :
+    IO (Option UInt32) := do
+  let some executionFuel := s.state.interpreterFuel
+    | throw (.userError "-interp requires -interp-fuel N")
+  let some maxStringBytes := s.state.interpreterStringLimit
+    | throw (.userError "-interp requires -interp-string-limit N")
+  let unit ← parse abi s source input
+  let _ : ABI := ⟨abi⟩
+  let mode : AArch64.Interp.Mode := match s.state.interpreterMode with
+    | .First => .First
+    | .Random => .Random
+    | .All => .All
+  let result ← AArch64.InterpRuntime.runDetailed
+    { executionFuel, maxStringBytes, mode, trace := s.state.interpreterTrace }
+    unit.program unit.atoms
+  match result.completion with
+  | .allCompleted => return none
+  | completion => return some completion.exitStatus
 
 def run (abi : Archi.AbiKind) (s : Pipeline.Session) : PlanAction → IO (Option UInt32)
   | .preprocess source output => do
@@ -89,7 +116,7 @@ def run (abi : Archi.AbiKind) (s : Pipeline.Session) : PlanAction → IO (Option
   | .compileC source input output => do
     compile abi s source (← s.artifactPath input) (← s.artifactPath output)
     return none
-  | .interpret .. => throw (.userError "-interp is not available for AArch64")
+  | .interpret source input => do interpret abi s source (← s.artifactPath input)
   | action => Pipeline.runAction s action
 
 def unavailable (f : Clflags) : List String :=

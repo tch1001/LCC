@@ -14,6 +14,8 @@ For the Linux (AAPCS64) and Apple ABIs, with the theorem names of CompCert:
 | `Compiler.separate_transf_c_program_correct` | units compiled one by one link, and the result is correct for the linked C program |
 | `ExpandedCompiler.transf_c_program_correct` (`ExpandedCompiler.lean`) | the same down to expanded assembly in a stack of `N` bytes, when the static checks of lane aarch64-back succeed |
 | `ExpandedCompiler.compile_correct` | the same for programs without a static stack bound, with the premise `FitsStack` |
+| `ExpandedCompiler.transf_c_units_correct`, `separate_compile_correct` (`ExpandedLink.lean`) | separate compilation to expanded assembly; the stack bound is checked, or assumed, for the linked program |
+| `Complements.*` (`Complements.lean`) | `driver/Complements.v` for both assembly languages: preservation and refinement of behaviors, specifications, initial traces, and preservation in both directions for the evaluation order of the compiler |
 
 The passes compose from the back. Each language on the way is an entry point
 with the same theorems, so they can be used alone:
@@ -109,18 +111,22 @@ modules, and x86-64 NaNs in constant initializers (`double x = 0.0/0.0;`).
 
 `lake build lcc-aarch64` builds a driver with the command line of `ccomp`
 (`AArch64Main.lean`, `Pipeline.lean`): `-c`, `-S`, `-E`, linking, warnings,
-code generation options, and a `compcert.ini` with `arch=aarch64`, for Linux or
-macOS. Not verified: the C front end up to CompCert C (preprocessing, parser,
-`Elab`, `C2C`; copies for the target's data model, builtins and structure
-passing), the printer and the external tools. Not available: `-g`, `-interp`,
-the dump options.
+code generation options, `-interp`, and a `compcert.ini` with `arch=aarch64`,
+for Linux or macOS. Not verified: the C front end up to CompCert C
+(preprocessing, parser, `Elab`, `C2C`; copies for the target's data model,
+builtins and structure passing), the printer and the external tools. Not
+available: `-g`, the dump options. The interpreter executes `Cexec.do_step`,
+which is proved sound and complete for `Csem` as in Cexec.v (copied with its
+proof); its external functions and output are not verified.
 
-Two defects of the shared front end were found on the way. The AArch64 copies
+Three defects of the shared code were found on the way. The AArch64 copies
 have the fixes, as listed edits; the x86-64 sources still have the defects:
 
 * `Elab.lean`: a call of an undeclared function is replaced by the function's
   name. As a statement it disappears without an error.
 * `ExtendedAsm.lean`: `%[name]` in an asm statement is not replaced.
+* `Interp.lean`, `InterpRuntime.lean`: `printf` in the interpreter counts and
+  prints the bytes from 128 on as two bytes each, in UTF-8.
 
 `Val.sign_ext` and `zero_ext` with a width of 0 or less give 0 in LCC, where
 CompCert's `sign_ext` behaves as for width 1. The smart constructors never
@@ -137,6 +143,8 @@ All of them compile C or RTL programs and run or compare the results.
   spass).
 * `tests/aarch64-c.sh`: tests/c, compiled and executed in the semantics of
   `Asm.v` for both ABIs (`tests/AArch64C.lean`), against native binaries.
+* `tests/aarch64-interp.sh linux|macos`: `-interp` against upstream, output,
+  messages and status.
 * `tests/aarch64-run.py` (lane aarch64-back): the assembly text, assembled,
   linked and executed in an AArch64 CPU emulator.
 * `tests/AArch64Rtl.lean`, `tests/AArch64Ltl.lean`: programs written in RTL and
@@ -146,7 +154,27 @@ All of them compile C or RTL programs and run or compare the results.
   allocations.
 * `tests/AArch64Boundary.lean`: dependencies and axioms, see above.
 
-RESULTS
+Results of 2026-12-24:
+
+| test | Linux | macOS |
+|---|---|---|
+| comparison with upstream, 300 C files | 295 identical, 1 corrected prologue, 4 rejected by both | 293 identical, 3 corrected prologues, 4 rejected by both |
+| the same with `-O0`, `-Os` and 6 other sets of options | no other difference | no other difference |
+| emulator, 91 programs | all agree with a reference | all agree with a reference |
+| `-interp`, 187 programs | 146 agree, 41 undefined for both | the same |
+| execution in `Asm.v`, 80 programs | 72 pass, 8 skipped | the same |
+
+The corrected prologue is lane aarch64-back's deliberate deviation. Left out:
+12 programs for which upstream's interpreter takes more than 5 seconds; 4 with
+more than 150 million instructions in the semantics of `Asm.v`, which run in
+the emulator. Skipped there: 4 programs that use `va_start`, which has no
+semantics before expansion, and 4 whose behavior is undefined according to
+`ccomp -interp`.
+
+`aarch64-run linux -coverage FILE.i` tells whether `ExpandedCompiler` accepts a
+program: of 190 C files (tests/c, CompCert's c, compression, raytracer and
+spass) 161 are covered and 117 of these have a static stack bound. The others
+use builtins without an expansion proof, mostly block copies.
 
 Commands (Lean ones through `lean-job`):
 

@@ -23,7 +23,7 @@ IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.{m}"
             for m in """Cop Csem Cstrategy Ctyping Clight Csharpminor SimplExpr SimplExprspec
-                SimplLocals Cshmgen Cminorgen Initializers""".split()}
+                SimplLocals Cshmgen Cminorgen Initializers Cexec""".split()}
 IMPORTS |= {f"LCC.X86.{m}": f"import LCC.AArch64.{m}"
             for m in """SelectOp SelectLong SelectDiv SplitLong SelectOpproof SplitLongproof
                 SelectLongproof SelectDivproof ValueAOp ConstpropOp ConstpropOpproof CombineOp
@@ -68,6 +68,7 @@ IMPORTS["LCC.X86.Machregsaux"] = "import LCC.AArch64.Cparser.Machine"
 IMPORTS["LCC.Cfrontend.C2C"] = "import LCC.AArch64.C2C"
 IMPORTS["LCC.Cfrontend.CPragmas"] = "import LCC.AArch64.CPragmas"
 IMPORTS["LCC.Backend.AisAnnot"] = "import LCC.AArch64.AisAnnot"
+IMPORTS["LCC.Driver.Interp"] = "import LCC.AArch64.Interp"
 IMPORTS["LCC.Debug.DebugInformation"] = "import LCC.AArch64.DebugInformation"
 
 
@@ -418,6 +419,7 @@ def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
     "Cstrategy": FRONT,
     "Initializers": FRONT | {"imports": ["LCC.Cfrontend.Csyntax", "LCC.AArch64.Cop"]},
     "Initializersproof": FRONT,
+    "Cexec": FRONT | {"edits": [("=> binary_operation.O", "=> LCC.Cop.binary_operation.O", 2)]},
     "Clight": FRONT | {"imports": ["LCC.AArch64.ExternalCalls"]},
     "SimplExpr": FRONT,
     "SimplExprspec": FRONT,
@@ -452,6 +454,19 @@ def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
                    edits=[("open LCC.Debug\n", "open LCC.Debug LCC.AArch64.Debug\n"),
                           ('Configuration.system != "macos" && Configuration.system != "cygwin"',
                            "abi.kind == .AAPCS64")]),
+    # Defect of the source: the characters of the output stand for bytes, but
+    # were counted and printed in UTF-8.
+    "Interp": cparser("Interp", "LCC/Driver/Interp.lean",
+                      edits=[("(output.toUTF8.size : Int)", "(output.length : Int)"),
+                             ("column + output.utf8ByteSize", "column + output.length")]),
+    "InterpRuntime": cparser(
+        "InterpRuntime", "LCC/Driver/InterpRuntime.lean",
+        edits=[("    unless output.isEmpty do IO.print output\n",
+                """    match event with
+    | .callback _ bytes =>
+      (← IO.getStdout).write ⟨(bytes.toList.map fun c => c.toNat.toUInt8).toArray⟩
+    | _ => unless output.isEmpty do IO.print output
+""")]),
     "FrontendHook": cparser("FrontendHook", "LCC/Driver/FrontendHook.lean",
                             namespace="LCC.Driver.FrontendHook"),
 } | {f"Cparser/{m}": cparser(m, **{"namespace": f"LCC.Cparser.{m}", "as": f"Cparser.{m}"})

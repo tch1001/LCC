@@ -54,7 +54,7 @@ one() {
   else
     diff "$work/upstream/$n.s" "$work/lean/$n.s" > "$work/$n.diff"
     if ! grep '^[<>]' "$work/$n.diff" |
-      grep -qvP '^. \t(sub\tsp, sp, #\d+|movz\tx16, #\d+, lsl #0|stp\tx15, x30, \[sp, #\d+\]|\.cfi_adjust_cfa_offset\t\d+)$'
+      grep -qvP '^. \t(sub\tsp, sp, #\d+|movz\tx16, #\d+, lsl #0|add\tx16, sp, #\d+|stp\tx15, x30, \[(sp|x16), #\d+\]|\.cfi_adjust_cfa_offset\t\d+)$'
     then echo "prologue $n"; return; fi
     echo "DIFF $n: $(grep -c '^[<>]' "$work/$n.diff") lines"
   fi
