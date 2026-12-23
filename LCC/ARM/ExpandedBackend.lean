@@ -10,6 +10,8 @@ import LCC.ARM.ExpandedRun
 import LCC.ARM.KindsProof
 import LCC.ARM.OneStackProof
 import LCC.ARM.LinearLink
+import LCC.ARM.Verified
+import LCC.ARM.StackNeed
 
 namespace LCC.ARM
 
@@ -201,6 +203,106 @@ theorem same_behaviors (E : ExternalOk ext) (h : compile cfg p = .ok tp) (c : co
     ProgramBehaves (Linear.semantics cfg ext p) b ↔ ProgramBehaves (Expanded.semantics cfg ext size tp) b :=
   ⟨fun s => forward_simulation_same_safe_behavior (compile_forward E h c z bound) s (safe b s),
    backward_simulation_same_safe_behavior (compile_backward E h c z bound) safe⟩
+
+/-! ## Programs without recursion
+
+    Here a check replaces the premise about the stack. -/
+
+/-- Compile a complete program for a stack of `size` bytes. -/
+def build (cfg : Config) (size : Int) (p : Linear.Program) : Res Asm.Program := do
+  let mp ← toMach cfg p
+  if complete cfg p && decide (0 ≤ size ∧ size ≤ I32.max_unsigned ∧ (8:Int) ∣ size) then
+    match StackNeed.bound mp with
+    | none => .error (msg "ARM: no static bound on the stack")
+    | some n =>
+      if n ≤ size then do
+        let ap ← Asmgen.transf_program cfg mp
+        Flat.expandProgram cfg ap
+      else .error (msg "ARM: the program needs more stack")
+  else .error (msg "ARM: main or an external function outside of the verified calling convention")
+
+theorem build_inv (h : build cfg size p = .ok tp) :
+    compile cfg p = .ok tp ∧ complete cfg p = true ∧ StackSize size ∧ StackBound cfg ext p size := by
+  obtain ⟨mp,hm,h⟩ := Res.bind_inversion h
+  split at h <;> try contradiction
+  next c =>
+  split at h <;> try contradiction
+  next n hn =>
+  split at h <;> try contradiction
+  next le =>
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at c
+  refine ⟨?_,c.1,⟨c.2.1,c.2.2.1,c.2.2.2⟩,fun mp' hm' => ?_⟩
+  · simp only [compile,hm,Res.bind_def,Res.bind]
+    exact h
+  · cases hm.symm.trans hm'
+    exact StackNeed.fits hn c.2.1 le
+
+theorem build_forward (E : ExternalOk ext) (h : build cfg size p = .ok tp) :
+    ForwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) :=
+  have ⟨a,b,c,d⟩ := build_inv h
+  compile_forward E a b c d
+
+theorem build_backward (E : ExternalOk ext) (h : build cfg size p = .ok tp) :
+    BackwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) :=
+  have ⟨a,b,c,d⟩ := build_inv h
+  compile_backward E a b c d
+
+theorem build_behavior_improves (E : ExternalOk ext) (h : build cfg size p = .ok tp) {b : ProgramBehavior}
+    (target : ProgramBehaves (Expanded.semantics cfg ext size tp) b) :
+    ∃ b', ProgramBehaves (Linear.semantics cfg ext p) b' ∧ LCC.behavior_improves b' b :=
+  backward_simulation_behavior_improves (build_backward E h) target
+
+theorem build_same_behaviors (E : ExternalOk ext) (h : build cfg size p = .ok tp)
+    (safe : ∀ b, ProgramBehaves (Linear.semantics cfg ext p) b → not_wrong b) (b : ProgramBehavior) :
+    ProgramBehaves (Linear.semantics cfg ext p) b ↔ ProgramBehaves (Expanded.semantics cfg ext size tp) b :=
+  have ⟨a,x,c,d⟩ := build_inv h
+  same_behaviors E a x c d safe b
+
+/-! ## Separate compilation -/
+
+open LCC (TransfLink NList link_list link_list_match)
+
+instance compile_translation (cfg : Config) : TransfLink fun p tp => compile cfg p = .ok tp where
+  transf_link := by
+    intro p₁ p₂ tp₁ tp₂ p linked h₁ h₂
+    obtain ⟨m₁,a₁,hm₁,ha₁,hx₁⟩ := compile_inv h₁
+    obtain ⟨m₂,a₂,hm₂,ha₂,hx₂⟩ := compile_inv h₂
+    obtain ⟨q₁,k₁,hm₁⟩ := Res.bind_inversion hm₁
+    obtain ⟨q₂,k₂,hm₂⟩ := Res.bind_inversion hm₂
+    obtain ⟨n₁,s₁,f₁⟩ := Res.bind_inversion hm₁
+    obtain ⟨n₂,s₂,f₂⟩ := Res.bind_inversion hm₂
+    rw [LinearBackend.stacking_transform] at s₁ s₂
+    rw [LinearBackend.asmgen_transform] at ha₁ ha₂
+    obtain ⟨q,lq,k⟩ := (transform_link (guarded (Kinds.checkFunction cfg))).transf_link linked k₁ k₂
+    obtain ⟨n,ln,s⟩ := (transform_link (Stacking.transf_function cfg)).transf_link lq s₁ s₂
+    obtain ⟨m,lm,f⟩ := (transform_link (guarded (OneStack.checkFunction cfg))).transf_link ln f₁ f₂
+    obtain ⟨a,la,ha⟩ := (transform_link (Asmgen.transf_function cfg)).transf_link lm ha₁ ha₂
+    obtain ⟨tp,lt,hx⟩ := (transform_link (Flat.expandFunction cfg)).transf_link la hx₁ hx₂
+    refine ⟨tp,lt,?_⟩
+    have k : checkKinds cfg p = .ok q := k
+    have f : checkFrames cfg n = .ok m := f
+    have s : Stacking.transf_program cfg q = .ok n := (LinearBackend.stacking_transform cfg q).trans s
+    have ha : Asmgen.transf_program cfg m = .ok a := (LinearBackend.asmgen_transform cfg m).trans ha
+    have hx : Flat.expandProgram cfg a = .ok tp := hx
+    simp only [compile,toMach,k,s,f,ha,Res.bind_def,Res.bind,hx]
+
+variable {ps : NList Linear.Program} {ts : NList Asm.Program}
+
+/-- The target link succeeds and gives the code of the linked source. -/
+theorem compile_link (ok : compile_units (compile cfg) ps = .ok ts) (linked : link_list ps = some p) :
+    ∃ tp, link_list ts = some tp ∧ compile cfg p = .ok tp :=
+  link_list_match _ (compile_units_match ok) linked
+
+/-- Units compiled one by one. The conditions on `main`, on external
+    functions and on the stack concern the linked program. -/
+theorem separate_correct (E : ExternalOk ext) (ok : compile_units (compile cfg) ps = .ok ts)
+    (linked : link_list ps = some p) (c : complete cfg p = true) (z : StackSize size)
+    (bound : StackBound cfg ext p size) :
+    ∃ tp, link_list ts = some tp ∧
+      ForwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) ∧
+      BackwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
+  obtain ⟨tp,lt,tr⟩ := compile_link ok linked
+  exact ⟨tp,lt,compile_forward E tr c z bound,compile_backward E tr c z bound⟩
 
 end ExpandedBackend
 end LCC.ARM
