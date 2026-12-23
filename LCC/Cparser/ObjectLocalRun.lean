@@ -214,6 +214,31 @@ theorem allocate_frame : ∀ (ds : List (Nat × Int × Bool)) (m : Mem) {n : Blo
       have h₁ := alloc_frame (W := W) m 0 (if live then k else 0) h
       exact (h₁.trans (allocate_frame ds _ (Pos.le_trans h h₁.next))).mono fun _ _ _ h => h.elim id id
 
+/-- The new blocks have permissions only within the size of their object. -/
+theorem allocate_perm : ∀ (ds : List (Nat × Int × Bool)) {m : Mem} {b : Block} {o : Int}
+    {k : PermKind} {p : Permission}, ¬ valid_block m b → Mem.perm (allocate ds m).2 b o k p →
+    ∃ s ∈ (allocate ds m).1, s.2.1 = b ∧ 0 ≤ o ∧ o < s.2.2
+  | [], m, b, o, k, p, hb, h => absurd (Mem.perm_valid_block m b o k p h) hb
+  | (i, n, live) :: ds, m, b, o, k, p, hb, h => by
+      cases ha : Mem.alloc m 0 (if live then n else 0) with
+      | mk m₁ c =>
+      simp only [allocate, ha] at h ⊢
+      by_cases hv : valid_block m₁ b
+      · have hc : b = c := by
+          rcases Mem.valid_block_alloc_inv _ _ _ _ _ ha b hv with h | h
+          · exact h
+          · exact absurd h hb
+        subst hc
+        have hp : Mem.perm m₁ b o k p := by
+          unfold Mem.perm at h ⊢
+          rwa [← (allocate_frame (W := fun _ _ => False) ds m₁ (Pos.le_refl _)).access b hv]
+        have := Mem.perm_alloc_3 _ _ _ _ _ ha o k p hp
+        cases live
+        · simp at this; omega
+        · exact ⟨_, List.mem_cons_self .., rfl, this⟩
+      · obtain ⟨s, hs, h⟩ := allocate_perm ds hv h
+        exact ⟨s, List.mem_cons_of_mem _ hs, h⟩
+
 theorem free_same {m m' m₁ : Mem} (h : Agree F m m') {b : Block} {lo hi : Int}
     (hf : Mem.free m b lo hi = some m₁) : ∃ m₁', Mem.free m' b lo hi = some m₁' ∧ Agree F m₁ m₁' := by
   unfold Mem.free at hf
@@ -299,7 +324,7 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
         obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨⟨_, m₂, Z⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
         obtain ⟨hw, hr⟩ := assign_log ha
-        obtain ⟨-, -, f₁, s₁⟩ := assign_local _ _ _ _ ha
+        obtain ⟨-, -, f₁, -, s₁⟩ := assign_local _ _ _ _ ha
         obtain ⟨f₂, s₂⟩ := bindParams_local ps h
         constructor
         · intro n hn hE
@@ -314,6 +339,25 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
             (by rintro _ _ ⟨_, h, _⟩; cases h)
           obtain ⟨m₁', e₂, hs₁⟩ := s₂ hp.2 m₂' (hs₂.mono fun _ _ _ h => .inl h)
           exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨t, ht, Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩⟩, hs₁⟩
+      | [], _, h => simp [bindParams] at h
+      | _ :: _, [], h => simp [bindParams] at h
+
+theorem bindParams_keeps : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × Block × Int)}
+    {vs : List Val} {m m₁ : Mem}, bindParams N ps E vs m = some m₁ →
+    m₁.nextblock = m.nextblock ∧ m₁.mem_access = m.mem_access
+  | [], E, vs, m, m₁, h => by
+      cases vs with
+      | nil => simp only [bindParams] at h; cases h; exact ⟨rfl, rfl⟩
+      | cons => simp [bindParams] at h
+  | (i, t) :: ps, E, vs, m, m₁, h => by
+      match E, vs, h with
+      | (j, c, k) :: E, v :: vs, h =>
+        simp only [bindParams] at h
+        obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨⟨_, m₂, Z⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
+        have h₁ := assign_keeps ha
+        have h₂ := bindParams_keeps ps h
+        exact ⟨h₂.1.trans h₁.1, h₂.2.trans h₁.2⟩
       | [], _, h => simp [bindParams] at h
       | _ :: _, [], h => simp [bindParams] at h
 
@@ -348,13 +392,13 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
       finish R (fun l m => resume ⟨N, Λ, φ, E⟩ R n (.label l) m f.fd_body) n o :=
     After.bind (run_local (Γ := ⟨N, Λ, φ, E⟩) hφ _ hn n) fun o Y =>
       finish_local (fun l => resume_local (Γ := ⟨N, Λ, φ, E⟩) hφ _ hn n _) n o Y
-  obtain ⟨-, -, fr₃, ag₃⟩ := body m₂ v m₃ X (Option.bind_eq_some_iff.mpr ⟨o, ho, hx⟩)
+  obtain ⟨-, -, fr₃, de₃, ag₃⟩ := body m₂ v m₃ X (Option.bind_eq_some_iff.mpr ⟨o, ho, hx⟩)
   have hd : E.drop ds.length = [] := List.drop_of_length_le (by omega)
   rw [hd] at hf
   have hnew : ∀ k, Pos.le k m.nextblock → ∀ s ∈ E, ¬ Pos.lt s.2.1 k := fun k hk s hs h =>
     hfresh.1 s hs (Pos.lt_le_trans h hk)
   refine ⟨(by rintro _ _ ⟨_, h, _⟩; cases h), (by rintro _ _ ⟨_, h, _⟩; cases h), fun k hk => ?_,
-    fun F m' hs hr _ => ?_⟩
+    fun b hv => ?_, fun F m' hs hr _ => ?_⟩
   · have h₁ := fr₁ k hk
     have h₂ := (bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params hb).1 k
       (Pos.le_trans hk h₁.next) (hnew k hk)
@@ -366,6 +410,24 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
     refine (((h₁.trans h₂).trans h₃).trans h₄).mono fun b o hb h => ?_
     exact Writes.settle.mpr (Writes.before.mpr
       ⟨by simpa using h, Pos.lt_le_trans hb hk⟩)
+  · have none : ∀ o k p, ¬ Mem.perm m₄ b o k p := by
+      intro o k p hp
+      obtain ⟨hp, hout⟩ := Mem.perm_free_list hf hp
+      obtain ⟨hn₂, ha₂⟩ := bindParams_keeps _ hb
+      by_cases hv₂ : valid_block m₂ b
+      · have hp₁ : Mem.perm (allocate ds m).2 b o k p := by
+          rw [ha]
+          unfold Mem.perm at hp ⊢
+          rw [← ha₂, ← (fr₃ _ (Pos.le_refl _)).access b hv₂]
+          exact hp
+        obtain ⟨s, hs, rfl, h₁, h₂⟩ := allocate_perm ds hv hp₁
+        rw [ha] at hs
+        exact hout 0 s.2.2 (List.mem_map.mpr ⟨s, by rwa [List.take_of_length_le (by omega)], rfl⟩) h₁ h₂
+      · exact de₃.perm hv₂ hp
+    funext o k
+    cases h : PMap.get b m₄.mem_access o k with
+    | none => rfl
+    | some p => exact absurd (by unfold Mem.perm; rw [h]; exact .perm_refl p) (none o k p)
   · let G : Block → Int → Prop := fun b o => F b o ∨ ¬ Pos.lt b m.nextblock
     have hG : Agree G m m' := hs.mono fun b o hv h => h.resolve_right fun h => h hv
     obtain ⟨g₁, e₁⟩ := ag₁ G m' hG
