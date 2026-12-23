@@ -13,21 +13,21 @@ variable {σ : Ident → Ident} {a b : String → Ident}
 /-! ## Expressions -/
 
 /-- The same activation with other atoms. -/
-structure CtxRel (σ : Ident → Ident) (a b : String → Ident) (Γ Γ' : Ctx) : Prop where
+structure CtxAtoms (σ : Ident → Ident) (a b : String → Ident) (Γ Γ' : Ctx) : Prop where
   names : NamesRel σ a b Γ.names Γ'.names
   layout : Γ'.layout = Γ.layout
   call : OracleEq σ Γ.call Γ'.call
   slots : Γ'.slots = Γ.slots
 
 section
-variable {Γ Γ' : Ctx} (hr : Recoloring σ a b) (hΓ : CtxRel σ a b Γ Γ')
+variable {Γ Γ' : Ctx} (hr : Recoloring σ a b) (hΓ : CtxAtoms σ a b Γ Γ')
 include hr hΓ
 
 omit hr in
-theorem CtxRel.type (e : C.exp) : Γ'.type e = (Γ.type e).map (recolor σ) := hΓ.names.type e.etyp
+theorem CtxAtoms.type (e : C.exp) : Γ'.type e = (Γ.type e).map (recolor σ) := hΓ.names.type e.etyp
 
 omit hr in
-theorem CtxRel.find (i : Nat) : Γ'.find i = Γ.find i := by
+theorem CtxAtoms.find (i : Nat) : Γ'.find i = Γ.find i := by
   simp only [Ctx.find, hΓ.slots, hΓ.layout]
 
 mutual
@@ -126,7 +126,7 @@ end
 end
 
 section
-variable {Γ Γ' : Ctx} (hr : Recoloring σ a b) (hΓ : CtxRel σ a b Γ Γ')
+variable {Γ Γ' : Ctx} (hr : Recoloring σ a b) (hΓ : CtxAtoms σ a b Γ Γ')
 include hr hΓ
 
 theorem recolor_declare (m : Mem) (d : C.decl) : declare Γ' m d = declare Γ m d := by
@@ -251,7 +251,7 @@ theorem runFun_eq (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.funde
 theorem NamesRel.activate (Λ : Layout) {φ ψ : Oracle} (hφ : OracleEq σ φ ψ) (n : Nat) (f : C.fundef)
     (vs : List Val) (m : Mem) (R : Ctypes.type) :
     Objects.activate N' Λ ψ n f vs m (recolor σ R) = Objects.activate N Λ φ n f vs m R := by
-  have hΓ : ∀ E, CtxRel σ a b ⟨N, Λ, φ, E⟩ ⟨N', Λ, ψ, E⟩ := fun E => ⟨hN, rfl, hφ, rfl⟩
+  have hΓ : ∀ E, CtxAtoms σ a b ⟨N, Λ, φ, E⟩ ⟨N', Λ, ψ, E⟩ := fun E => ⟨hN, rfl, hφ, rfl⟩
   unfold Objects.activate
   rw [hN.sizes, hN.sizes]
   refine bind_next fun ds => bind_next fun is => ?_
@@ -294,7 +294,7 @@ theorem NamesRel.setUp (Λ : Layout) : ∀ (os : List Object) (m : Mem), setUp N
   | .function _ :: os, m => by simp only [Objects.setUp, NamesRel.setUp Λ os]
   | .variable _ _ none :: os, m => by simp only [Objects.setUp, NamesRel.setUp Λ os]
   | .variable id t (some i) :: os, m => by
-      have hΓ : CtxRel σ a b ⟨N, Λ, fun _ _ _ _ => none, []⟩ ⟨N', Λ, fun _ _ _ _ => none, []⟩ :=
+      have hΓ : CtxAtoms σ a b ⟨N, Λ, fun _ _ _ _ => none, []⟩ ⟨N', Λ, fun _ _ _ _ => none, []⟩ :=
         ⟨hN, rfl, fun _ _ _ _ => rfl, rfl⟩
       simp only [Objects.setUp, hN.steps, recolor_perform hr hΓ, NamesRel.setUp Λ os]
 
