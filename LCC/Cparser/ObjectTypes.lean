@@ -60,9 +60,10 @@ def Names.type (N : Names) : C.typ → Option Ctypes.type
   | .TArray t (some n) a => do
       guard (plainAttr a)
       return .Tarray (← N.type t) n Ctypes.noattr
-  | .TFun r (some ps) false a => do
+  | .TFun r (some ps) variadic a => do
       guard (a.all hint)
-      return .Tfunction (← N.params ps) (← N.type r) cc_default
+      let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
+      return .Tfunction (← N.params ps) (← N.type r) cc
   | .TNamed id a => do
       guard (plainAttr a)
       return (← N.types.lookup id.stamp).type
@@ -97,6 +98,9 @@ def number (n : Int) : C.exp := .mk (.EConst (.CInt n .IInt "")) (.TInt .IInt []
 
 def null : C.exp := .mk (.ECast (.TPtr (.TVoid []) []) (number 0)) (.TPtr (.TVoid []) [])
 
+/-- The constant 0.0. -/
+def zeroReal : C.exp := .mk (.EConst (.CFloat ⟨false, "0", "0", "0"⟩ .FDouble)) (.TFloat .FDouble [])
+
 def gets (path e : C.exp) : C.exp := .mk (.EBinop .Oassign path e path.etyp) path.etyp
 
 def index (path : C.exp) (i : Nat) (t : C.typ) : C.exp :=
@@ -107,6 +111,7 @@ def dot (path : C.exp) (f : C.field) : C.exp := .mk (.EUnop (.Odot f.fld_name) p
 /-- The parts of an object of type `t` in order, with their zeros. -/
 def Names.zero (N : Names) : C.typ → Zeros
   | .TInt _ _, path | .TEnum _ _, path => some [gets path (number 0)]
+  | .TFloat _ _, path => some [gets path zeroReal]
   | .TPtr _ _, path => some [gets path null]
   | .TArray t (some n) _, path => do
       return (← (List.range n.toNat).mapM fun i => N.zero t (index path i t)).flatten
