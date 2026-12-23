@@ -40,14 +40,15 @@ def Ctx.past (Θ : Ctx) (n : Nat) : Ctx := ⟨Θ.entries, Θ.next + n⟩
 
 /-- Functions in scope, latest first. -/
 structure Callable where
-  id : C.ident
+  name : String
+  id : Option C.ident
   sig : Sig
   deriving DecidableEq
 
 abbrev Globals := List Callable
 
-def Globals.find (Δ : Globals) (f : String) : Option Callable := Δ.find? (·.id.name == f)
-def Globals.sigs (Δ : Globals) : Sigs := Δ.map fun g => (g.id.name, g.sig)
+def Globals.find (Δ : Globals) (f : String) : Option Callable := Δ.find? (·.name == f)
+def Globals.sigs (Δ : Globals) : Sigs := Δ.map fun g => (g.name, g.sig)
 
 /-! ## Operators -/
 
@@ -111,10 +112,10 @@ mutual
         TypedExpr Δ Θ (.QUESTION c a b) (.mk (.EConditional c' a' b') (ty (usual k l))) (usual k l)
     | cast {ss a a' j k} : specified ss = some k → TypedExpr Δ Θ a a' j →
         TypedExpr Δ Θ (.CAST (ss, .JUSTBASE) (.SINGLE_INIT a)) (.mk (.ECast (ty k) a') (ty k)) k
-    | call {f g ps es ts} : Θ.find f = none → Δ.find f = some g →
+    | call {f g i ps es ts} : Θ.find f = none → Δ.find f = some g → g.id = some i →
         ps.map paramKind = g.sig.params.map some → TypedArgs Δ Θ es ts g.sig.params.length →
         TypedExpr Δ Θ (.CALL (.VARIABLE f) es)
-          (.mk (.ECall (.mk (.EVar g.id) (.TFun (ty g.sig.ret) (some ps) false [])) ts)
+          (.mk (.ECall (.mk (.EVar i) (.TFun (ty g.sig.ret) (some ps) false [])) ts)
             (ty g.sig.ret)) g.sig.ret
 
   /-- The last index is the number of arguments. -/
@@ -183,11 +184,11 @@ mutual
         .mk (.ECall (.mk (.EVar i) (.TFun (.TInt r []) (some ps) false [])) ts) (.TInt r' []) =>
         match hf : Θ.find f, hg : Δ.find f with
         | none, some g =>
-            if h : g.id = i ∧ r = g.sig.ret ∧ r' = r then
+            if h : g.id = some i ∧ r = g.sig.ret ∧ r' = r then
               verify (P := ps.map paramKind = g.sig.params.map some) >>= fun hp =>
               checkArgs Δ Θ es ts g.sig.params.length >>= fun hs =>
               some ⟨g.sig.ret, by
-                obtain ⟨rfl, rfl, rfl⟩ := h; exact .call hf hg hp.down hs.down⟩
+                obtain ⟨hi, rfl, rfl⟩ := h; exact .call hf hg hi hp.down hs.down⟩
             else none
         | _, _ => none
     | _, _ => none
@@ -497,10 +498,15 @@ def checkFunction (Δ : Globals) (d : Function) (f : C.fundef) : Checked (TypedF
       body.down distinct.down⟩
   else none
 
-/-- All declarations of a function have one identifier and one type. -/
-inductive TypedEnter (Δ : Globals) (i : C.ident) (s : Sig) : Globals → Prop where
-  | new : Δ.find i.name = none → TypedEnter Δ i s (⟨i, s⟩ :: Δ)
-  | again : Δ.find i.name = some ⟨i, s⟩ → TypedEnter Δ i s Δ
+/-- All declarations of a function have one type, and one identifier
+    unless Elab drops them. -/
+def Globals.enter (Δ : Globals) (x : String) (i : Option C.ident) (s : Sig) : Option Globals :=
+  match Δ.find x with
+  | none => some (⟨x, i, s⟩ :: Δ)
+  | some g =>
+      if g.sig = s ∧ (g.id = none ∨ i = none ∨ g.id = i) then
+        some (⟨x, i.or g.id, s⟩ :: Δ)
+      else none
 
 /-- The storage class of a prototype does not matter. -/
 inductive TypedProto (x : String) (s : Sig) : C.decl → C.ident → Prop where
@@ -508,19 +514,30 @@ inductive TypedProto (x : String) (s : Sig) : C.decl → C.ident → Prop where
       ps.map paramKind = s.params.map some →
       TypedProto x s (.mk sto i (.TFun (ty s.ret) (some ps) false []) none) i
 
-/-- The items in source order. The last index has all functions. -/
+/-- The next definition is a declaration of x. -/
+def declares (x : String) : C.program → Bool
+  | ⟨.Gdecl d, _⟩ :: _ => d.id.name == x
+  | _ => false
+
+/-- The items in source order. The last index has all functions. Elab
+    drops declarations of functions that no expression refers to. -/
 inductive TypedUnit : Globals → List Item → C.program → Globals → Prop where
   | nil {Δ} : TypedUnit Δ [] [] Δ
-  | declare {Δ Δ' Ξ x s is d i p l} : TypedProto x s d i → TypedEnter Δ i s Δ' →
-      TypedUnit Δ' is p Ξ → TypedUnit Δ (.declare x s :: is) (⟨.Gdecl d, l⟩ :: p) Ξ
-  | define {Δ Δ' Ξ d is f p l} : TypedEnter Δ f.fd_name d.sig Δ' → TypedFunction Δ' d f →
-      TypedUnit Δ' is p Ξ → TypedUnit Δ (.define d :: is) (⟨.Gfundef f, l⟩ :: p) Ξ
+  | declare {Δ Δ' Ξ x s is d i p l} : declares x (⟨.Gdecl d, l⟩ :: p) = true →
+      TypedProto x s d i → Δ.enter x (some i) s = some Δ' → TypedUnit Δ' is p Ξ →
+      TypedUnit Δ (.declare x s :: is) (⟨.Gdecl d, l⟩ :: p) Ξ
+  | drop {Δ Δ' Ξ x s is p} : declares x p = false → Δ.enter x none s = some Δ' →
+      TypedUnit Δ' is p Ξ → TypedUnit Δ (.declare x s :: is) p Ξ
+  | define {Δ Δ' Ξ d is f p l} : Δ.enter d.name (some f.fd_name) d.sig = some Δ' →
+      TypedFunction Δ' d f → TypedUnit Δ' is p Ξ →
+      TypedUnit Δ (.define d :: is) (⟨.Gfundef f, l⟩ :: p) Ξ
 
-def checkEnter (Δ : Globals) (i : C.ident) (s : Sig) :
-    Option {Δ' : Globals // TypedEnter Δ i s Δ'} :=
-  match h : Δ.find i.name with
-  | none => some ⟨_, .new h⟩
-  | some g => if eq : g = ⟨i, s⟩ then some ⟨Δ, .again (eq ▸ h)⟩ else none
+/-- The typed semantics finds functions by stamp, so different functions
+    have different stamps. -/
+def Globals.Distinct (Δ : Globals) : Prop :=
+  ∀ g ∈ Δ, ∀ h ∈ Δ, ∀ i ∈ g.id, ∀ j ∈ h.id, i.stamp = j.stamp → g.name = h.name
+
+instance {Δ : Globals} : Decidable Δ.Distinct := by unfold Globals.Distinct; infer_instance
 
 def checkProto (x : String) (s : Sig) (d : C.decl) :
     Option {i : C.ident // TypedProto x s d i} :=
@@ -536,29 +553,42 @@ def checkUnit (Δ : Globals) (is : List Item) (p : C.program) :
     Option {Ξ : Globals // TypedUnit Δ is p Ξ} :=
   match is, p with
   | [], [] => some ⟨Δ, .nil⟩
-  | .declare x s :: is, ⟨.Gdecl d, _⟩ :: p =>
-      checkProto x s d >>= fun i =>
-      checkEnter Δ i.val s >>= fun e =>
-      checkUnit e.val is p >>= fun r =>
-      some ⟨r.val, .declare i.property e.property r.property⟩
+  | .declare x s :: is, p =>
+      if h : declares x p = true then
+        match p with
+        | ⟨.Gdecl d, _⟩ :: p =>
+            checkProto x s d >>= fun i =>
+            match he : Δ.enter x (some i.val) s with
+            | none => none
+            | some Δ' =>
+                checkUnit Δ' is p >>= fun r =>
+                some ⟨r.val, .declare h i.property he r.property⟩
+        | _ => none
+      else
+        match he : Δ.enter x none s with
+        | none => none
+        | some Δ' =>
+            checkUnit Δ' is p >>= fun r =>
+            some ⟨r.val, .drop (Bool.eq_false_iff.mpr h) he r.property⟩
   | .define d :: is, ⟨.Gfundef f, _⟩ :: p =>
-      checkEnter Δ f.fd_name d.sig >>= fun e =>
-      checkFunction e.val d f >>= fun h =>
-      checkUnit e.val is p >>= fun r =>
-      some ⟨r.val, .define e.property h.down r.property⟩
+      match he : Δ.enter d.name (some f.fd_name) d.sig with
+      | none => none
+      | some Δ' =>
+          checkFunction Δ' d f >>= fun h =>
+          checkUnit Δ' is p >>= fun r =>
+          some ⟨r.val, .define he h.down r.property⟩
   | _, _ => none
 
-/-- The typed semantics finds functions by stamp, so those of all declared
-    functions are distinct. The rules of `sourceUnit` are part of this. -/
+/-- The rules of C in `sourceUnit` are part of this. -/
 inductive TypedProgram (src : List definition) (p : C.program) : Prop where
   | mk {is G Δ} : sourceItems src = some is → sourceUnit src = some G → TypedUnit [] is p Δ →
-      (Δ.map (·.id.stamp)).Nodup → TypedProgram src p
+      Δ.Distinct → TypedProgram src p
 
 def checkProgram (src : List definition) (p : C.program) : Checked (TypedProgram src p) :=
   match hs : sourceItems src, hu : sourceUnit src with
   | some is, some _ =>
       checkUnit [] is p >>= fun h =>
-      verify (P := (h.val.map (·.id.stamp)).Nodup) >>= fun distinct =>
+      verify (P := h.val.Distinct) >>= fun distinct =>
       some ⟨.mk hs hu h.property distinct.down⟩
   | _, _ => none
 

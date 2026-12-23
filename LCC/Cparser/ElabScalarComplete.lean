@@ -47,12 +47,12 @@ mutual
     | binary hr ha hb => simp [checkExpr, ty, ha.checked, hb.checked, verified hr]
     | cond hc ha hb => simp [checkExpr, ty, hc.checked, ha.checked, hb.checked]
     | cast hs ha => simp [checkExpr, ty, verified hs, ha.checked]
-    | call free known params hs =>
+    | call free known callable params hs =>
         unfold checkExpr ty
         split
         · rename_i eq
           cases known.symm.trans eq
-          rw [dif_pos ⟨rfl, rfl, rfl⟩, verified params, hs.checked]
+          rw [dif_pos ⟨callable, rfl, rfl⟩, verified params, hs.checked]
           rfl
         · rename_i no
           exact absurd known (no _ free)
@@ -154,24 +154,6 @@ theorem TypedFunction.checked {d f} (h : TypedFunction Δ d f) :
   simp [checkFunction, verified header, verified name, kind, locals, params.checked, body.checked,
     verified distinct, typed.checked]
 
-theorem TypedEnter.checked {i s Δ'} (h : TypedEnter Δ i s Δ') :
-    checkEnter Δ i s = some ⟨Δ', h⟩ := by
-  cases h with
-  | new free =>
-      unfold checkEnter
-      split
-      · rfl
-      · rename_i eq
-        cases free.symm.trans eq
-  | again known =>
-      unfold checkEnter
-      split
-      · rename_i eq
-        cases known.symm.trans eq
-      · rename_i eq
-        cases known.symm.trans eq
-        rw [dif_pos rfl]
-
 theorem TypedProto.checked {x s d i} (h : TypedProto x s d i) :
     checkProto x s d = some ⟨i, h⟩ := by
   obtain ⟨name, sto, ps⟩ := id h
@@ -183,8 +165,38 @@ theorem TypedUnit.checked {is p Ξ} (h : TypedUnit Δ is p Ξ) :
     checkUnit Δ is p = some ⟨Ξ, h⟩ := by
   induction h with
   | nil => rfl
-  | declare hp he _ ih => simp [checkUnit, hp.checked, he.checked, ih]
-  | define he hf _ ih => simp [checkUnit, he.checked, hf.checked, ih]
+  | declare head hp he _ ih =>
+      unfold checkUnit
+      rw [dif_pos head]
+      dsimp only
+      rw [hp.checked]
+      simp only [bind, Option.bind_some]
+      split
+      · rename_i eq
+        cases he.symm.trans eq
+      · rename_i eq
+        cases he.symm.trans eq
+        rw [ih]
+        rfl
+  | drop head he _ ih =>
+      unfold checkUnit
+      rw [dif_neg (by simp [head])]
+      split
+      · rename_i eq
+        cases he.symm.trans eq
+      · rename_i eq
+        cases he.symm.trans eq
+        rw [ih]
+        rfl
+  | define he hf _ ih =>
+      unfold checkUnit
+      split
+      · rename_i eq
+        cases he.symm.trans eq
+      · rename_i eq
+        cases he.symm.trans eq
+        rw [hf.checked, ih]
+        rfl
 
 theorem validate_complete {src p} (h : TypedProgram src p) : validate src p = true := by
   obtain ⟨items, unit, typed, distinct⟩ := h

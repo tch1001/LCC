@@ -283,28 +283,51 @@ theorem TypedFunction.run_eq {d f} (h : TypedFunction Δ d f)
 theorem TypedFunction.named {d f} (h : TypedFunction Δ d f) : f.fd_name.name = d.name := by
   obtain ⟨_, named, _⟩ := h; exact named
 
-/-- Scopes only grow. -/
-def Globals.Sub (Δ Ξ : Globals) : Prop := ∀ x g, Δ.find x = some g → Ξ.find x = some g
+/-- An identifier in scope stays in scope. -/
+def Globals.Sub (Δ Ξ : Globals) : Prop :=
+  ∀ x g i, Δ.find x = some g → g.id = some i → ∃ h, Ξ.find x = some h ∧ h.id = some i
 
-theorem Globals.find_name {Δ : Globals} {x g} (h : Δ.find x = some g) :
-    g ∈ Δ ∧ g.id.name = x :=
+theorem Globals.Sub.trans {Δ Δ' Ξ : Globals} (a : Δ.Sub Δ') (b : Δ'.Sub Ξ) : Δ.Sub Ξ :=
+  fun x g i h hi => let ⟨g', h', hi'⟩ := a x g i h hi; b x g' i h' hi'
+
+theorem Globals.find_name {Δ : Globals} {x g} (h : Δ.find x = some g) : g ∈ Δ ∧ g.name = x :=
   ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
-theorem TypedEnter.spec {Δ Δ' i s} (h : TypedEnter Δ i s Δ') :
-    enter Δ.sigs i.name s = some Δ'.sigs ∧ Δ.Sub Δ' ∧ Δ'.find i.name = some ⟨i, s⟩ := by
-  cases h with
-  | new free =>
-      refine ⟨by rw [enter, sigs_lookup, free]; rfl, fun x g h => ?_,
-        by simp [Globals.find]⟩
-      have ne : i.name ≠ x := by rintro rfl; rw [free] at h; contradiction
-      simpa [Globals.find, ne] using h
-  | again known => exact ⟨by simp [enter, sigs_lookup, known], fun _ _ h => h, known⟩
+theorem Globals.enter_spec {Δ Δ' : Globals} {x i s} (h : Δ.enter x i s = some Δ') :
+    Scalars.enter Δ.sigs x s = some Δ'.sigs ∧ Δ.Sub Δ' ∧
+      ∀ j, i = some j → ∃ g, Δ'.find x = some g ∧ g.id = some j := by
+  unfold Globals.enter at h
+  rw [Scalars.enter, sigs_lookup]
+  split at h
+  · rename_i free
+    cases h
+    refine ⟨by simp [free, Globals.sigs], fun y g j h hj => ?_, fun j hj => ⟨⟨x, i, s⟩, ?_, hj⟩⟩
+    · have ne : x ≠ y := by rintro rfl; rw [free] at h; contradiction
+      exact ⟨g, by simpa [Globals.find, ne] using h, hj⟩
+    · simp [Globals.find]
+  · rename_i g known
+    split at h <;> try contradiction
+    rename_i ok
+    obtain ⟨rfl, ids⟩ := ok
+    cases h
+    refine ⟨by simp [known, Globals.sigs], fun y g' j h hj => ?_, ?_⟩
+    · by_cases eq : x = y
+      · subst eq
+        cases known.symm.trans h
+        refine ⟨⟨x, i.or g.id, g.sig⟩, by simp [Globals.find], ?_⟩
+        rcases ids with no | rfl | same
+        · rw [hj] at no; contradiction
+        · exact hj
+        · rw [← same]; simp [hj]
+      · exact ⟨g', by simpa [Globals.find, eq] using h, hj⟩
+    · rintro j rfl
+      exact ⟨⟨x, some j, g.sig⟩, by simp [Globals.find], rfl⟩
 
 /-- A source function and its elaborated definition. `Ξ` has all functions
     of the unit, and Δ those in scope in this one. -/
 def Pair (Ξ : Globals) (d : Function × Sigs) (f : C.fundef) : Prop :=
-  ∃ Δ : Globals, d.2 = Δ.sigs ∧ Δ.Sub Ξ ∧ Ξ.find d.1.name = some ⟨f.fd_name, d.1.sig⟩ ∧
-    TypedFunction Δ d.1 f
+  ∃ Δ : Globals, d.2 = Δ.sigs ∧ Δ.Sub Ξ ∧
+    (∃ g, Ξ.find d.1.name = some g ∧ g.id = some f.fd_name) ∧ TypedFunction Δ d.1 f
 
 theorem Pair.named {Ξ d f} (h : Pair Ξ d f) : f.fd_name.name = d.1.name := by
   obtain ⟨_, _, _, _, typed⟩ := h; exact typed.named
@@ -319,56 +342,49 @@ theorem TypedUnit.pairs {Δ is p Ξ} (h : TypedUnit Δ is p Ξ) :
       CSemantics.Calls.functions p = fs.map (fun f => (f.fd_name.stamp, f)) ∧
       CSemantics.Scalars.mains p = some (fs.filter (·.fd_name.name == "main")) := by
   induction h with
-  | nil => exact ⟨fun _ _ h => h, [], [], rfl, .nil, rfl, rfl⟩
-  | declare proto enter _ ih =>
+  | nil => exact ⟨fun _ _ _ h hi => ⟨_, h, hi⟩, [], [], rfl, .nil, rfl, rfl⟩
+  | declare _ proto enter _ ih =>
       obtain ⟨rfl, sto, _⟩ := proto
-      obtain ⟨entered, sub, _⟩ := enter.spec
+      obtain ⟨entered, sub, _⟩ := Globals.enter_spec enter
       obtain ⟨sub', G, fs, sc, pairs, all, mains⟩ := ih
-      refine ⟨fun x g h => sub' x g (sub x g h), G, fs, ?_, pairs, ?_, ?_⟩
-      · simp [scopes, entered, sc]
+      refine ⟨sub.trans sub', G, fs, by simp [scopes, entered, sc], pairs, ?_, ?_⟩
       · simpa [CSemantics.Calls.functions] using all
       · rcases sto with rfl | rfl <;>
           simpa [CSemantics.Scalars.mains, CSemantics.Scalars.isFunction] using mains
+  | drop _ enter _ ih =>
+      obtain ⟨entered, sub, _⟩ := Globals.enter_spec enter
+      obtain ⟨sub', G, fs, sc, rest⟩ := ih
+      exact ⟨sub.trans sub', G, fs, by simp [scopes, entered, sc], rest⟩
   | define enter typed _ ih =>
-      obtain ⟨entered, sub, known⟩ := enter.spec
+      obtain ⟨entered, sub, known⟩ := Globals.enter_spec enter
       obtain ⟨sub', G, fs, sc, pairs, all, mains⟩ := ih
-      rw [typed.named] at entered known
-      refine ⟨fun x g h => sub' x g (sub x g h), (_, _) :: G, _ :: fs, ?_,
-        .cons ⟨_, rfl, sub', sub' _ _ known, typed⟩ pairs, ?_, ?_⟩
-      · simp [scopes, entered, sc]; rfl
+      obtain ⟨g, found, id⟩ := known _ rfl
+      refine ⟨sub.trans sub', (_, _) :: G, _ :: fs, ?_,
+        .cons ⟨_, rfl, sub', sub' _ _ _ found id, typed⟩ pairs, ?_, ?_⟩
+      · simp only [scopes, entered, sc, bind, Option.bind_some, pure]; rfl
       · simpa [CSemantics.Calls.functions] using all
       · rw [CSemantics.Scalars.mains, mains]
         simp only [bind, Option.bind_some, pure, List.filter_cons]
 
-private theorem same_of_map {α β : Type} {l : List α} {f : α → β} (h : (l.map f).Nodup) {a b}
-    (ha : a ∈ l) (hb : b ∈ l) (eq : f a = f b) : a = b := by
-  induction l with
-  | nil => contradiction
-  | cons c l ih =>
-      rw [List.map_cons, List.nodup_cons] at h
-      rcases List.mem_cons.mp ha with rfl | ma <;> rcases List.mem_cons.mp hb with rfl | mb
-      · rfl
-      · exact absurd (eq ▸ List.mem_map_of_mem mb) h.1
-      · exact absurd (eq ▸ List.mem_map_of_mem ma) h.1
-      · exact ih h.2 ma mb
-
 /-- Finding a function by its name and by its stamp gives the same one. -/
-theorem Pairs.find {Ξ : Globals} (distinct : (Ξ.map (·.id.stamp)).Nodup) {G : Code} {fs}
-    (pairs : Pairs Ξ G fs) {x g} (known : Ξ.find x = some g) :
-    Both (Pair Ξ) (G.find x) ((fs.map fun f => (f.fd_name.stamp, f)).lookup g.id.stamp) := by
+theorem Pairs.find {Ξ : Globals} (distinct : Ξ.Distinct) {G : Code} {fs}
+    (pairs : Pairs Ξ G fs) {x g i} (known : Ξ.find x = some g) (id : g.id = some i) :
+    Both (Pair Ξ) (G.find x) ((fs.map fun f => (f.fd_name.stamp, f)).lookup i.stamp) := by
   induction pairs with
   | nil => exact .none
   | @cons d f G fs h _ ih =>
-      obtain ⟨_, _, _, entry, _⟩ := id h
+      obtain ⟨_, _, _, ⟨g', entry, id'⟩, _⟩ := (show Pair Ξ d f from h)
       rw [Code.find, List.find?_cons, List.map_cons, List.lookup_cons]
       by_cases hx : d.1.name = x
       · subst hx
         cases known.symm.trans entry
+        cases id.symm.trans id'
         simp only [beq_self_eq_true]
         exact .some h
-      · have other : g.id.stamp ≠ f.fd_name.stamp := fun eq => hx <| by
-          rw [← (Globals.find_name known).2, ← (Globals.find_name entry).2,
-            same_of_map distinct (Globals.find_name known).1 (Globals.find_name entry).1 eq]
+      · have other : i.stamp ≠ f.fd_name.stamp := fun eq => hx <| by
+          have := distinct _ (Globals.find_name known).1 _ (Globals.find_name entry).1
+            i id _ id' eq
+          rw [← (Globals.find_name known).2, ← (Globals.find_name entry).2, this]
         rw [beq_eq_false_iff_ne.mpr hx, beq_eq_false_iff_ne.mpr other]
         exact ih
 
@@ -379,19 +395,22 @@ theorem Both.bind_eq {α β γ : Type _} {R : α → β → Prop} {a : Option α
   | none => rfl
   | some r => exact next _ _ r
 
+theorem Calls.sub {Δ Ξ : Globals} (h : Calls Ξ φ ψ) (sub : Δ.Sub Ξ) : Calls Δ φ ψ :=
+  fun x g i known id vs => let ⟨g', known', id'⟩ := sub x g i known id; h x g' i known' id' vs
+
 /-- Equal calls at every budget follow by induction on the budget alone,
     which also covers recursive functions. -/
-theorem calls_eq {Ξ : Globals} (distinct : (Ξ.map (·.id.stamp)).Nodup) {G : Code} {fs}
+theorem calls_eq {Ξ : Globals} (distinct : Ξ.Distinct) {G : Code} {fs}
     (pairs : Pairs Ξ G fs) (n : Nat) :
     Calls Ξ (invoke G n)
       (CSemantics.Scalars.call (fs.map fun f => (f.fd_name.stamp, f)) n) := by
   induction n with
-  | zero => intro x g _ vs; rfl
+  | zero => intro x g i _ _ vs; rfl
   | succ n ih =>
-      intro x g known vs
+      intro x g i known id vs
       rw [invoke, CSemantics.Scalars.call]
-      refine (pairs.find distinct known).bind_eq fun d f ⟨Δ, eq, sub, _, typed⟩ => ?_
-      rw [← typed.run_eq (fun x g h => ih x g (sub x g h)) n vs, ← eq]
+      refine (pairs.find distinct known id).bind_eq fun d f ⟨Δ, eq, sub, _, typed⟩ => ?_
+      rw [← typed.run_eq (ih.sub sub) n vs, ← eq]
 
 private theorem Pairs.no_main {Ξ : Globals} {G : Code} {fs} (pairs : Pairs Ξ G fs)
     (h : ∀ d ∈ G, d.1.name ≠ "main") : fs.filter (·.fd_name.name == "main") = [] := by
@@ -443,7 +462,7 @@ theorem TypedProgram.eval_eq {src p} (h : TypedProgram src p) (n : Nat) :
   cases sc.symm.trans sc'
   obtain ⟨d, f, found, only, _, eq, sub, _, main⟩ := pairs.main wf.1
     (wf.2.1.imp fun _ h => ⟨h.1, h.2.1⟩)
-  have same := main.run_eq (fun x g h => calls_eq distinct pairs n x g (sub x g h)) n []
+  have same := main.run_eq ((calls_eq distinct pairs n).sub sub) n []
   rw [evalProgram, CSemantics.Scalars.runProgram, unit, mains, only, functions]
   simp only [bind, Option.bind_some, found, eq, same]
   rcases CSemantics.Scalars.runFun _ n f [] with _ | v

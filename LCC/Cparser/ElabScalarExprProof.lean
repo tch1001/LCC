@@ -118,7 +118,7 @@ theorem sigs_lookup (Δ : Globals) (x : String) :
   | nil => rfl
   | cons g Δ ih =>
       rw [List.map_cons, List.lookup_cons, List.find?_cons, ih, Bool.beq_comm]
-      cases g.id.name == x <;> rfl
+      cases g.name == x <;> rfl
 
 /-! ## Operators at related types -/
 
@@ -253,7 +253,7 @@ mutual
           hc.vars.2, ha.vars.2, hb.vars.2]
         exact ⟨Ctx.has_append.mpr ⟨Ctx.has_append.mpr ⟨hc.vars.1, ha.vars.1⟩, hb.vars.1⟩, rfl⟩
     | cast _ ha => rw [Scalars.vars, CSemantics.Scalars.vars]; exact ha.vars
-    | call _ _ _ hs => rw [Scalars.vars, CSemantics.Scalars.vars]; exact hs.vars
+    | call _ _ _ _ hs => rw [Scalars.vars, CSemantics.Scalars.vars]; exact hs.vars
 
   theorem TypedArgs.vars {es ts n} (h : TypedArgs Δ Θ es ts n) :
       Θ.has (varsList es) ∧ CSemantics.Scalars.varsList ts = (varsList es).map Θ.stamp := by
@@ -318,7 +318,7 @@ mutual
         exact ⟨Ctx.has_append.mpr ⟨Ctx.has_append.mpr ⟨hc.writes.1, ha.writes.1⟩,
           hb.writes.1⟩, rfl⟩
     | cast _ ha => rw [Scalars.writes, CSemantics.Scalars.writes]; exact ha.writes
-    | call _ _ _ hs => rw [Scalars.writes, CSemantics.Scalars.writes]; exact hs.writes
+    | call _ _ _ _ hs => rw [Scalars.writes, CSemantics.Scalars.writes]; exact hs.writes
 
   theorem TypedArgs.writes {es ts n} (h : TypedArgs Δ Θ es ts n) :
       Θ.has (writesList es) ∧
@@ -390,7 +390,7 @@ theorem TypedArgs.apart_eq {f n} (g : Good f n Θ) (inj : Injective f n) {es ts 
 
 /-- The callable functions give the same results by name and by stamp. -/
 def Calls (Δ : Globals) (φ : Call) (ψ : CSemantics.Scalars.Oracle) : Prop :=
-  ∀ x g, Δ.find x = some g → ∀ vs, φ x vs = ψ g.id.stamp vs
+  ∀ x g i, Δ.find x = some g → g.id = some i → ∀ vs, φ x vs = ψ i.stamp vs
 
 /-- The same value, of the static type, and related stores. -/
 def Result (f : Nat → Nat) (n : Nat) (k : Kind) (a : Value × Store)
@@ -602,14 +602,14 @@ mutual
         dsimp only at eq agree' ⊢
         rw [eq, ha.etyp]
         exact Both.convert.bind fun a v eq => .some ⟨eq, agree'⟩
-    | @call x d ps es ts free known params hs =>
+    | @call x d i ps es ts free known callable params hs =>
         rw [evalExpr, CSemantics.Scalars.evalExp, env_find, free, sigs_lookup, known]
         simp only [Option.map_none, Option.isSome_none, Bool.false_eq_true, ↓reduceIte,
           Option.map_some, bind, Option.bind_some]
         refine (Both.guard (hs.apart_eq g inj).symm).bind fun _ _ _ => ?_
         refine (hs.sim calls g inj agree params rfl).bind fun ⟨vs, ρ'⟩ ⟨ws, σ'⟩ ⟨eq, agree'⟩ => ?_
         dsimp only at eq agree' ⊢
-        rw [eq, calls x d known]
+        rw [eq, calls x d i known callable]
         exact (Both.refl _).bind fun b _ same => .some ⟨by rw [same], agree'⟩
 
   theorem TypedArgs.sim {es ts m} (h : TypedArgs Δ Θ es ts m) (calls : Calls Δ φ ψ)

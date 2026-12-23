@@ -646,9 +646,7 @@ def sourceItems (src : List definition) : Option (List Item) := List.flatten <$>
 
 /-- A repeated declaration must have the same type. -/
 def enter (S : Sigs) (x : String) (s : Sig) : Option Sigs :=
-  match S.lookup x with
-  | none => some ((x, s) :: S)
-  | some s' => if s' = s then some S else none
+  if (S.lookup x).all (· = s) then some ((x, s) :: S) else none
 
 /-- The functions of a unit, each with the functions declared before its
     body. It is itself one of them. -/
@@ -714,12 +712,61 @@ termination_by ss => sizeOf ss
 decreasing_by all_goals simp_wf; omega
 end
 
-/-- Function names, the parameters of a function and its labels are
-    distinct. The function main has no parameters and an int result. -/
+mutual
+/-- The labels that goto statements name. -/
+def targets : statement → List String
+  | .GOTO l _ => [l]
+  | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ | .WHILE _ s _ | .DOWHILE _ s _ | .FOR _ _ _ s _
+  | .SWITCH _ s _ | .If _ s none _ => targets s
+  | .If _ a (some b) _ => targets a ++ targets b
+  | .BLOCK ss _ => targetsList ss
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by all_goals simp_wf; omega
+
+def targetsList : List statement → List String
+  | [] => []
+  | s :: ss => targets s ++ targetsList ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals simp_wf; omega
+end
+
+mutual
+/-- Break and continue stand in a loop, or break in a switch. A case or
+    default label belongs to a switch. -/
+def placed (loop sw : Bool) : statement → Bool
+  | .BREAK _ => loop || sw
+  | .CONTINUE _ => loop
+  | .CASE _ s _ | .DEFAULT s _ => sw && placed loop sw s
+  | .LABEL _ s _ | .If _ s none _ => placed loop sw s
+  | .If _ a (some b) _ => placed loop sw a && placed loop sw b
+  | .WHILE _ s _ | .DOWHILE _ s _ | .FOR _ _ _ s _ => placed true sw s
+  | .SWITCH _ s _ => placed loop true s
+  | .BLOCK ss _ => placedList loop sw ss
+  | _ => true
+termination_by s => sizeOf s
+decreasing_by all_goals simp_wf; omega
+
+def placedList (loop sw : Bool) : List statement → Bool
+  | [] => true
+  | s :: ss => placed loop sw s && placedList loop sw ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals simp_wf; omega
+end
+
+def Function.Wellformed (d : Function) : Prop :=
+  (d.params.map Prod.fst).Nodup ∧ (labels d.body).Nodup ∧
+    (∀ l ∈ targets d.body, l ∈ labels d.body) ∧ placed false false d.body = true
+
+instance {d : Function} : Decidable d.Wellformed := by
+  unfold Function.Wellformed; infer_instance
+
+/-- Functions have distinct names. One of them is main, without parameters
+    and with an int result. -/
 def Wellformed (G : Code) : Prop :=
   (G.map (·.1.name)).Nodup ∧
   (∃ d ∈ G, d.1.name = "main" ∧ d.1.ret = .IInt ∧ d.1.params = []) ∧
-  ∀ d ∈ G, (d.1.params.map Prod.fst).Nodup ∧ (labels d.1.body).Nodup
+  ∀ d ∈ G, d.1.Wellformed
 
 instance {G} : Decidable (Wellformed G) := by unfold Wellformed; infer_instance
 
