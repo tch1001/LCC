@@ -5,7 +5,7 @@
    and Events libraries read the data model from LCC.X86.Archi, which agrees
    with AArch64. Everything else must be on the list below.
    Run with lake env lean tests/AArch64Boundary.lean -/
-import LCC.AArch64.RtlBackend
+import LCC.AArch64.OptBackend
 import Lean.Elab.Command
 
 open Lean Elab Command
@@ -52,7 +52,7 @@ private def unused : List Name :=
    `LCC.Archi.default_nan_32, `LCC.Pos.iterXO, `LCC.Pos.iterXO._f, `LCC.Pos.iterXO.match_1]
 
 private def headlines : List Name :=
-  [`LCC.AArch64.RtlBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
+  [`LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct]
 
 run_cmd liftCoreM do
   let found ← leaks headlines

@@ -215,4 +215,65 @@ theorem compileUnits_match {S T : Type} {f : S → Res T} {ps : NList S} {ts : N
     cases e
     exact .ncons_forall2 h (ih rest)
 
+/-- A translation function whose successes are instances of some verified
+    pass. Unlike `VerifiedPass (Graph f)` this does not say that the units
+    link to the translation of the linked source, which fails for passes that
+    look at the whole unit, such as Inlining and Unusedglob. -/
+structure SoundTranslation {S T : Type} [Linker S] [Linker T] (ssem : S → Semantics)
+    (tsem : T → Semantics) (f : S → Res T) : Prop where
+  exists_pass : ∃ rel, VerifiedPass ssem tsem rel ∧ ∀ p tp, f p = .ok tp → rel p tp
+
+namespace SoundTranslation
+variable {S M T : Type} [Linker S] [Linker M] [Linker T]
+    {ssem : S → Semantics} {msem : M → Semantics} {tsem : T → Semantics}
+
+theorem ofPass {f : S → Res T} (pass : VerifiedPass ssem tsem (Graph f)) :
+    SoundTranslation ssem tsem f := ⟨_, pass, fun _ _ h => h⟩
+
+theorem ofRel {f : S → Res T} (rel : S → T → Prop) [linked : TransfLink rel]
+    (translated : ∀ p tp, f p = .ok tp → rel p tp)
+    (forward : ∀ p tp, rel p tp → ForwardSimulation (ssem p) (tsem tp)) :
+    SoundTranslation ssem tsem f := ⟨rel, ⟨linked, forward _ _⟩, translated⟩
+
+theorem bind {f : S → Res M} {g : M → Res T} (first : SoundTranslation ssem msem f)
+    (second : SoundTranslation msem tsem g) :
+    SoundTranslation ssem tsem fun p => (f p).bind g := by
+  obtain ⟨r, pass₁, h₁⟩ := first.exists_pass
+  obtain ⟨q, pass₂, h₂⟩ := second.exists_pass
+  refine ⟨_, pass₁.comp pass₂, fun p tp h => ?_⟩
+  obtain ⟨m, hm, ht⟩ := bind_ok.mp h
+  exact ⟨m, h₁ _ _ hm, h₂ _ _ ht⟩
+
+theorem optional (flag : Bool) {f : S → Res S} (pass : SoundTranslation ssem ssem f) :
+    SoundTranslation ssem ssem (passIf flag f) := by
+  cases flag
+  · exact ofPass .identity
+  · exact pass
+
+section Results
+variable {f : S → Res T} (pass : SoundTranslation ssem tsem f) {p : S} {tp : T}
+include pass
+
+theorem forward (h : f p = .ok tp) : ForwardSimulation (ssem p) (tsem tp) := by
+  obtain ⟨_, pass, ok⟩ := pass.exists_pass
+  exact pass.forward (ok _ _ h)
+
+theorem backward (h : f p = .ok tp) (receptive : Receptive (ssem p))
+    (determinate : Determinate (tsem tp)) : BackwardSimulation (ssem p) (tsem tp) :=
+  forward_to_backward_simulation _ _ (pass.forward h) receptive determinate
+
+/-- Units translated one by one link, if the sources do, and the result
+    simulates the linked source. This is the statement of
+    `Compiler.separate_transf_c_program_correct` for any translation. -/
+theorem separate {ps : NList S} {ts : NList T} (units : compileUnits f ps = .ok ts)
+    (l : link_list ps = some p) (receptive : Receptive (ssem p))
+    (determinate : ∀ tp, Determinate (tsem tp)) :
+    ∃ tp, link_list ts = some tp ∧ ForwardSimulation (ssem p) (tsem tp) ∧
+      BackwardSimulation (ssem p) (tsem tp) := by
+  obtain ⟨_, pass, ok⟩ := pass.exists_pass
+  obtain ⟨tp, lt, h⟩ := pass.link_units ((compileUnits_match units).imply fun p tp _ _ => ok p tp) l
+  exact ⟨tp, lt, pass.forward h, pass.backward h receptive (determinate tp)⟩
+
+end Results
+end SoundTranslation
 end LCC.Target

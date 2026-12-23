@@ -15,7 +15,7 @@ IMPORTS = {
     f"LCC.Backend.{m}": f"import LCC.AArch64.{m}"
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
         Linearize Tunneling RTL RTLtyping Liveness Allocation XTL Splitting IRC
-        Regalloc""".split()
+        Regalloc Renumber Unusedglob Tailcall Inlining Inliningspec""".split()
 }
 IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
@@ -113,4 +113,22 @@ MODULES = {
                   ("namespace Regalloc\n",
                    "namespace Regalloc\n\nderiving instance Inhabited for Loc\n")],
     },
+    "Renumber": {},
+    "Renumberproof": {},
+    "Unusedglob": {},
+    # The lemmas on the evaluation of x86-64 operators are not used.
+    "Unusedglobproof": {
+        "cut": [("/-! ### Injection compatibility of x86 evaluations", "end Soundness\n")],
+        "edits": [("⟨if Archi.ptr64 then", "⟨if LCC.Archi.ptr64 then"),
+                  ("      cases Archi.ptr64\n", "      cases LCC.Archi.ptr64\n")],
+    },
+    "Tailcall": {},
+    "Tailcallproof": {
+        "drop_ranges": [("eval_condition_extends", "eval_operation_lessdef")],
+    },
+    # Independent of the ABI. A [csimp] theorem admits no further argument.
+    "Inlining": {"prelude": "\n"},
+    "Inliningspec": {},
+    "Inliningproof": {"edits": [("Archi.ptr64", "LCC.Archi.ptr64", 2)]},
+    "Inliningaux": {},
 }

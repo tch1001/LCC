@@ -87,6 +87,21 @@ indirect calls, jump tables and separately compiled units. It checks that the
 validator refuses changed allocations (wrong constant, operand, scratch
 register, jump table order, frame size, entry point and spill slot).
 
+## 2026-12-24: the first RTL passes
+
+`OptBackend.compile` adds Tailcall (with `optim_tailcalls`), Inlining, Renumber
+and Unusedglob in front of `RtlBackend`, in the order of
+`Compiler.transf_rtl_program`. Constprop, CSE and Deadcode are left out so far.
+`compile_forward` and `compile_backward` are as before, for every choice of the
+`InliningOracle`. Inlining and Unusedglob depend on the whole unit, so
+`separate_correct` now says that the compiled units link and that the result
+simulates the linked source, not that it is the compilation of the linked
+source. `LCC.Target.SoundTranslation` composes such passes.
+
+The end of `tests/AArch64Rtl.lean` runs the programs through these passes, with
+the real inlining heuristic and with one that expands every call, and checks
+the numbers of remaining definitions, calls and tail calls.
+
 Commands, all through `lean-job`:
 
     python3 tools/specialise.py aarch64 --check
@@ -96,4 +111,4 @@ Commands, all through `lean-job`:
     lake env lean tests/AArch64Boundary.lean
     lake env lean tests/AArch64Stacking.lean
 
-Next: Renumber, Unusedglob, Tailcall and Inlining, then RTLgen and Selection.
+Next: RTLgen and Selection, then Constprop, CSE and Deadcode.

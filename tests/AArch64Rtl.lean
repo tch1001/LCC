@@ -3,7 +3,8 @@ import LCC.AArch64.AsmRun
 import LCC.AArch64.LinearRun
 import LCC.AArch64.Linearizeaux
 import LCC.AArch64.Regalloc
-import LCC.AArch64.RtlBackend
+import LCC.AArch64.Inliningaux
+import LCC.AArch64.OptBackend
 import LCC.AArch64.RtlRun
 
 namespace LCC.AArch64
@@ -228,6 +229,79 @@ private def runUnits (a : Archi.AbiKind) (ps : NList RTL.program) : Option Int32
 #guard runUnits .Apple split == some 1000
 #guard (runUnits .Apple (.ncons fib (.nbase fib))).isNone
 
+/-! ## RTL to RTL passes -/
+
+/-- Expand every direct call that the depth limit of Inlining allows. -/
+@[reducible] private def inlineAll : Inlining.InliningOracle := ⟨Unit, fun _ => (), fun _ _ _ => true⟩
+
+/-- The result of the program after the RTL passes and as assembly. -/
+private def optimized (inl : Inlining.InliningOracle) (p : RTL.program) :
+    Option (RTL.program × Int32) := do
+  let _ : ABI := ⟨.AAPCS64⟩
+  let _ : CompilerOptions := { options false with optimTailcalls := true }
+  let .ok q := OptBackend.optimize p | none
+  let .ok asm := OptBackend.compile symbols p | none
+  let n ← (RTL.evaluator p).run 20000
+  if (RTL.evaluator q).run 20000 = some n ∧ (Asm.evaluator relocation asm).run 60000 = some n
+  then some (q, n) else none
+
+private def agrees (p : RTL.program) (n : Int32) (inl : Inlining.InliningOracle := inlineAll) :
+    Bool :=
+  (optimized inl p).any (·.2 = n)
+
+private def count (f : RTL.Instruction → Bool) (p : RTL.program) : Nat :=
+  (p.prog_defs.map fun
+    | (_, .Gfun (.Internal f')) => (PTree.elements f'.fn_code).countP (f ·.2)
+    | _ => 0).sum
+
+/-- A chain of calls in tail position with unused functions and variables. -/
+private def chain : RTL.program :=
+  let sg := sig 1
+  let next (i : Nat) : RTL.Function := func sg [1] 0 [(1, op (.Oaddimm 7) [1] 2 2),
+    (2, .Icall sg (.inr (pos i)) [pos 2] (pos 3) (pos 3)), (3, op .Omove [3] 4 4), (4, ret 4)]
+  let p := program [
+    func signature_main [] 0 [(1, int 5 1 2),
+      (2, .Icall sg (.inr (pos 2)) [pos 1] (pos 2) (pos 3)), (3, ret 2)],
+    next 3, next 4, func sg [1] 0 [(1, op (.Oshift .Slsl ⟨3, by decide⟩) [1] 2 2), (2, ret 2)],
+    next 6, next 5]
+  { p with
+    prog_public := [pos 1]
+    prog_defs := p.prog_defs ++ [(pos 7, .Gvar ⟨(), [.Init_addrof (pos 5) 0], true, false⟩)] }
+
+#guard agrees chain 152
+#guard agrees chain 152 Inliningaux.instInliningOracle
+#guard agrees fib 233
+#guard agrees rotate 83
+#guard agrees gcd 1000
+#guard agrees arrayProgram 2025
+#guard agrees (table 1) 38
+
+private def isCall : RTL.Instruction → Bool
+  | .Icall .. => true
+  | _ => false
+
+private def isTail : RTL.Instruction → Bool
+  | .Itailcall .. => true
+  | _ => false
+
+private def shape (inl : Inlining.InliningOracle) (p : RTL.program) : Option (Nat × Nat × Nat) :=
+  (optimized inl p).map fun (q, _) => (q.prog_defs.length, count isCall q, count isTail q)
+
+-- Definitions, calls and tail calls: the unused definitions disappear, the
+-- calls become tail calls or are expanded.
+#guard (chain.prog_defs.length, count isCall chain, count isTail chain) == (7, 5, 0)
+#guard shape Inliningaux.instInliningOracle chain == some (4, 0, 3)
+#guard shape inlineAll chain == some (1, 0, 0)
+
+private def runOptimizedUnits (ps : NList RTL.program) : Option Int32 := do
+  let _ : ABI := ⟨.AAPCS64⟩
+  let _ : CompilerOptions := { options true with optimTailcalls := true }
+  let _ := inlineAll
+  let .ok ts := compileUnits (OptBackend.compile symbols) ps | none
+  (Asm.evaluator relocation (← link_list ts)).run 60000
+
+#guard runOptimizedUnits split == some 1000
+
 example [abi : ABI] [CompilerOptions] [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
     [ExternalCalls] (syms : Asmgen.Symbols) (rel : Asm.Relocation) (p : RTL.program)
     (tp : Asm.Program) (h : compile syms p = .ok tp) :
@@ -242,6 +316,10 @@ example [abi : ABI] [CompilerOptions] [Linearize.EnumerationOracle] [Allocation.
 #print axioms RtlBackend.compile_forward
 #print axioms RtlBackend.compile_backward
 #print axioms RtlBackend.separate_correct
+#print axioms OptBackend.optimize_sound
+#print axioms OptBackend.compile_forward
+#print axioms OptBackend.compile_backward
+#print axioms OptBackend.separate_correct
 #print axioms RTL.run_correct
 #print axioms Asm.run_correct
 

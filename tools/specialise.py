@@ -131,7 +131,7 @@ def specialise(target, name):
 
     text = re.sub(r"^import (\S+)\n", imported, text, flags=re.M)
     text = replace(text, "\nnamespace LCC\n",
-                   f"\nnamespace LCC.{target.NAME}\n{target.PRELUDE}", 1, source)
+                   f"\nnamespace LCC.{target.NAME}\n{spec.get('prelude', target.PRELUDE)}", 1, source)
     text = replace(text, "\nend LCC\n", f"\nend LCC.{target.NAME}\n", 1, source)
     for pattern, new in target.REGEXES:
         text = re.sub(pattern, new, text)
