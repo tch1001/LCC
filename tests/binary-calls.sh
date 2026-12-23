@@ -2,9 +2,11 @@
 # Run at repository root after building lcc, LCC.X86.Binary.Check,
 # LCC.X86.Binary.Calls.Visit and LCC.X86.Binary.Calls.Image.
 # Arguments select test numbers or C files, after -image those which only
-# the validator of the linked image alone supports. The default covers calls,
-# recursion, switch, 64-bit arithmetic, global variables, arrays on the
-# stack and the earlier single functions.
+# the validator of the linked image alone supports, after -run and -run-image
+# those which need conditions on the run of the Asm, as stores through
+# pointers to local variables do. The default covers calls, recursion,
+# switch, 64-bit arithmetic, global variables, arrays and structures on the
+# stack, pointers into them and the earlier single functions.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 lcc=${LCC:-.lake/build/bin/lcc}
@@ -13,12 +15,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 26 29 32 34 tests/binary/pc32.c \
-  -image 23 25 28 33 35; fi
+  -image 23 25 28 33 35 -run 10 12; fi
 lake env lean tests/BinaryCalls.lean
 pairs=()
 mode=pair
 for number in "$@"; do
-  if [ "$number" = -image ]; then mode=image; continue; fi
+  case $number in -pair|-image|-run|-run-image) mode=${number#-}; continue ;; esac
   case $number in
     *.c) src=$number ;;
     *) src=$(ls tests/c/"$number"_*.c) ;;

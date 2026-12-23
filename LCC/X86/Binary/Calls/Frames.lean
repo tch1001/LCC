@@ -2,7 +2,7 @@
    possibly undefined saved registers. The machine sees words. Both views
    are tied to one position per frame, its distance below the caller's
    return slot, and survive every store below that position. -/
-import LCC.X86.Binary.Calls.Static
+import LCC.X86.Binary.Calls.Guard
 import LCC.X86.Binary.Calls.Memory
 
 namespace LCC.Binary.Calls
@@ -183,7 +183,7 @@ structure Frame (E : Env) (m : LCC.Mem) (mm : Machine.Mem) (A : Abs) (e : Nat) (
 
 theorem Frame.mono {E m mm A B e cs} (h : Frame E m mm A e cs) (hab : A.Entails B) :
     Frame E m mm B e cs := by
-  obtain ⟨hf,hs,_,_,hl,_,_,hc⟩ := hab
+  obtain ⟨hf,hs,_,_,hl,_,_,hc,_⟩ := hab
   constructor
   · intro r o hr
     rw [hf]
@@ -276,7 +276,7 @@ theorem Frame.above {E m m' mm mm' A e cs} (hw : E.w.Fits) (h : Frame E m mm A e
     have := hA.2.1 o ho
     exact ha.asm _ _ _ (by omega) (.inl (by omega)) (Int.le_of_eq mint64_size) (h.slot o ho)
   · intro o ho i hi
-    have := hA.2.2.2.2 o ho
+    have := hA.2.2.2.2.1 o ho
     rw [ha.cells _ (by omega) (by omega)]
     exact h.spill o ho i hi
 
@@ -347,5 +347,142 @@ theorem Above.data {E ch m m' v b o mm} {x n : Nat} {xs : Bytes} (hw : E.w.Fits)
   refine ⟨hd,?_⟩
   rw [← hv]
   exact congrArg (BitVec.ofNat 64) (read_congr fun i _ => write_other (by omega))
+
+/-- A store away from all tracked slots of a frame. -/
+theorem Frame.other {E m m' mm A e cs ch v} {j n : Nat} {xs : Bytes} (hw : E.w.Fits) (hb : Bounded m E.w.stk)
+    (h : Frame E m mm A e cs) (hA : A.Formed) (hs : Mem.storev ch m (.Vptr E.w.stk (ofs (j : Int))) v = some m')
+    (hn : size_chunk ch = n) (len : xs.length = n) (hj : j ≤ E.w.depth) (low : e ≤ E.w.depth)
+    (away : ∀ o, ((∃ r, (r,o) ∈ A.saved) ∨ A.slot = some o ∨ o ∈ A.spill) →
+      j + 8 ≤ e + A.frame - o ∨ e + A.frame - o + n ≤ j) :
+    Frame E m' (write mm (E.w.top - j) xs) A e cs := by
+  have room := hw.room
+  have lim := hw.limit
+  have small := hA.2.2.2.1
+  have load : ∀ {ch' o u}, o + 8 ≤ A.frame → size_chunk ch' = 8 →
+      j + 8 ≤ e + A.frame - o ∨ e + A.frame - o + n ≤ j →
+      Mem.loadv ch' m (.Vptr E.w.stk (ofs ((e + A.frame - o : Nat) : Int))) = some u →
+      Mem.loadv ch' m' (.Vptr E.w.stk (ofs ((e + A.frame - o : Nat) : Int))) = some u := by
+    intro ch' o u inside hz ha hl
+    have := outer_eq
+    have := (hb.coordinate (loadv_inv hl).1 (by omega) (by omega)).1
+    exact slot_other hs (by omega) (by omega) (by omega) (by omega) (by omega) hl
+  constructor
+  · intro r o hr
+    obtain ⟨hd,hv⟩ := h.saved r o hr
+    have := hA.1 _ hr
+    have := away o (.inl ⟨r,hr⟩)
+    refine ⟨hd,?_⟩
+    rw [read_other (by dsimp only at *; omega), hv]
+  · exact fun r o hr => load (hA.1 _ hr) many64_size (away o (.inl ⟨_,hr⟩)) (h.value r o hr)
+  · exact fun o ho => load (hA.2.1 o ho) mint64_size (away o (.inr (.inl ho))) (h.slot o ho)
+  · intro o ho i hi
+    have := hA.2.2.2.2.1 o ho
+    have := away o (.inr (.inr ho))
+    refine (congrArg _ ((storev_inv hs).2.2.1 _ _ (.inr ?_))).mpr (h.spill o ho i hi)
+    rw [ofs_unsigned (by omega) (by omega)]
+    omega
+
+theorem Active.low {T m b A o lo hi} (h : Active T m b A o lo hi) : o ≤ lo := by
+  induction h with
+  | here => omega
+  | up _ _ _ _ _ _ ih => omega
+
+/-- The caller found through the return address in Asm memory is the one of
+    the correspondence, and it may be put back after a store. -/
+theorem Stack.caller {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {m : LCC.Mem} {mm : Machine.Mem} {e cs args result} (st : Stack E m mm e cs args result) {f : Fn} {k : Nat} {l B}
+    (member : f ∈ E.table) (line : f.lines[k]? = some l) (abs : l.abs = some B) (bound : k < 2^64)
+    (ret : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some (.Vptr f.block (BitVec.ofNat 64 k))) :
+    ∃ e' cs', e = e' + B.frame + 8 ∧ B.Formed ∧ Frame E m mm B e' cs' ∧ Stack E m mm e' cs' f.args f.result ∧
+      ∀ {m' mm'}, Mem.loadv Mptr m' (.Vptr E.w.stk (ofs (e : Int))) = some (.Vptr f.block (BitVec.ofNat 64 k)) →
+        read mm' (E.w.top - e) 8 = read mm (E.w.top - e) 8 → Frame E m' mm' B e' cs' →
+        Stack E m' mm' e' cs' f.args f.result → Stack E m' mm' e cs args result := by
+  cases st with
+  | base hs0 =>
+    rw [Int.natCast_zero, hs0] at ret
+    exact nomatch ret
+  | @call f' k' l' A' e' args cs' _ _ table hl' hab blank asm ret' frame kept' room' tail =>
+    rw [asm] at ret
+    injection ret with ret
+    injection ret with r1 r2
+    obtain rfl := good.distinct f' table f member r1
+    have hk : k' = k := by
+      have := len f' table
+      have := (List.getElem?_eq_some_iff.mp hl').1
+      have := congrArg BitVec.toNat r2
+      rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt bound] at this
+      exact this
+    subst hk
+    cases hl'.symm.trans line
+    cases hab.symm.trans abs
+    refine ⟨e',cs',rfl,((good.sound f' table).line _ _ _ hl' hab).1,frame,tail,?_⟩
+    intro m' mm' h1 h2 h3 h4
+    exact .call table hl' hab blank h1 (by rw [h2, ret']) h3 kept' room' h4
+
+/-- The offset of the return slot of the innermost function. -/
+private theorem return_slot {o : Int} {e n : Nat} (h : o = outer - ((e + n : Nat) : Int)) :
+    BitVec.ofInt 64 (o + (n : Int)) = ofs (e : Int) := congrArg (BitVec.ofInt 64) (by omega)
+
+/-- Data of active functions is below the return slot of the program. -/
+theorem Active.high {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {m : LCC.Mem} {mm : Machine.Mem} {A o lo hi} (ha : Active E.table m E.w.stk A o lo hi) :
+    ∀ {e cs args result}, o = outer - ((e + A.frame : Nat) : Int) → A.Formed →
+      Stack E m mm e cs args result → hi ≤ outer := by
+  induction ha with
+  | here =>
+    intro e cs args result ho formed _
+    have := formed.2.2.2.2.2.1
+    omega
+  | up member line abs bound ret rest ih =>
+    intro e cs args result ho formed st
+    rw [return_slot ho] at ret
+    obtain ⟨e',cs',rfl,formed',_,tail,_⟩ := st.caller good len member line abs bound ret
+    exact ih (by omega) formed' tail
+
+/-- A store to the data of an active function keeps the tracked slots of all
+    active functions. -/
+theorem Active.write {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {m m' : LCC.Mem} {mm : Machine.Mem} {A o lo hi} (ha : Active E.table m E.w.stk A o lo hi)
+    {ch v} {j n : Nat} {xs : Bytes} (hb : Bounded m E.w.stk)
+    (hs : Mem.storev ch m (.Vptr E.w.stk (ofs (j : Int))) v = some m')
+    (hn : size_chunk ch = n) (length : xs.length = n) (hj : j ≤ E.w.depth) (h1 : lo ≤ outer - j)
+    (h2 : outer - j + n ≤ hi) : ∀ {e cs args result}, o = outer - ((e + A.frame : Nat) : Int) → A.Formed →
+      e ≤ E.w.depth → Frame E m mm A e cs → Stack E m mm e cs args result →
+      Frame E m' (Calls.write mm (E.w.top - j) xs) A e cs ∧
+      Stack E m' (Calls.write mm (E.w.top - j) xs) e cs args result := by
+  have inside : ∀ {A : Abs} {p}, A.Formed → ((∃ r, (r,p) ∈ A.saved) ∨ A.slot = some p ∨ p ∈ A.spill) →
+      p + 8 ≤ A.frame := by
+    intro A p formed hp
+    rcases hp with ⟨r,hp⟩ | hp | hp
+    · exact formed.1 _ hp
+    · exact formed.2.1 _ hp
+    · exact formed.2.2.2.2.1 _ hp
+  induction ha with
+  | @here A o =>
+    intro e cs args result ho formed low fr st
+    obtain ⟨a1,a2,a3,a4⟩ := formed.2.2.2.2.2
+    refine ⟨fr.other good.fits hb formed hs hn length hj low ?_,
+      st.above good (.store good.fits hs hn length hj (by omega)) low⟩
+    intro p hp
+    have := inside formed hp
+    have : p + 8 ≤ A.area.1 ∨ A.area.2 ≤ p := by
+      rcases hp with ⟨r,hp⟩ | hp | hp
+      · exact a2 _ hp
+      · exact a3 _ hp
+      · exact a4 _ hp
+    omega
+  | @up A o f k l B lo hi member line abs bound ret rest ih =>
+    intro e cs args result ho formed low fr st
+    rw [return_slot ho] at ret
+    obtain ⟨e',cs',he,formed',frame,tail,back⟩ := st.caller good len member line abs bound ret
+    have hlo := rest.low
+    have room := good.fits.room
+    have lim := good.fits.limit
+    obtain ⟨fr',st'⟩ := ih h1 h2 (by omega) formed' (by omega) frame tail
+    refine ⟨fr.other good.fits hb formed hs hn length hj low fun p hp => ?_,back ?_ ?_ fr' st'⟩
+    · have := inside formed hp
+      omega
+    · exact slot_other hs (by omega) (by omega) (by omega) (by omega) (.inr (by rw [mptr_size]; omega)) ret
+    · exact read_other (by omega)
 
 end LCC.Binary.Calls

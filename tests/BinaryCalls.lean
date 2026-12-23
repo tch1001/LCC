@@ -26,6 +26,16 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Table.site
 #print axioms trace_occurrence
 #print axioms check_inhabited
+#print axioms compare_longs_rel
+#print axioms Active.write
+#print axioms guarded_sound
+#print axioms survey_safe
+#print axioms checkRun_sound
+#print axioms checkRun_terminates
+#print axioms checkRun_inhabited
+#print axioms checkImageRun_sound
+#print axioms checkImageRun_terminates
+#print axioms checkImageRun_inhabited
 
 /-! ## Decoder -/
 
@@ -102,7 +112,11 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,List.replicate 16 7⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
   let g := make code args given
-  g.sound [g] [v]
+  closed [g] && g.sound [g] [v]
+/-- Accepted under conditions on the run, and not without. -/
+private def conditional (code : List (Asm.Instruction × Bytes)) : Bool :=
+  let g := make code
+  !closed [g] && g.sound [g] [v]
 
 private def sp (o : Int) : Addrmode := .Addrmode (some .RSP) none (.inl o)
 private def ax (o : Int) : Addrmode := .Addrmode (some .RAX) none (.inl o)
@@ -195,3 +209,39 @@ private def reload : Asm.Instruction × Bytes := (.Pmovq_rm .RCX (sp 0),[0x48,0x
 #guard accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,reload,put,leave,ret]
 #guard !accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,
   (.Pmovq_mr (sp 0) .RDX,[0x48,0x89,0x14,0x24]),reload,put,leave,ret]
+
+/-! ## Conditions on the run -/
+
+private def local_ : Asm.Instruction × Bytes := (.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24])
+-- Through a pointer to a local variable, and through an unknown one.
+#guard conditional [enter,local_,put,leave,ret]
+#guard conditional [put,ret]
+#guard conditional [cmp,ret]
+#guard conditional [address,keep,ret]
+-- Never where a certificate keeps the register of a caller.
+#guard !conditional [enter,save,clobber,local_,put,restore,leave,ret]
+private def wide (n : Nat) (i : Asm.Instruction) : Asm.Instruction × Bytes := (i,[0x48,0x83,n,16])
+#guard conditional [wide 0xec (.Psubq_ri .RSP 16),save,clobber,(.Pleaq .RCX (sp 8),[0x48,0x8d,0x4c,0x24,8]),put,
+  restore,wide 0xc4 (.Paddq_ri .RSP 16),ret]
+-- A changed instruction is refused in spite of the condition.
+#guard !conditional [enter,local_,(put.1,[0x89,0x51,5]),leave,ret]
+#guard !conditional [enter,local_,(put.1,[0x89,0x59,4]),leave,ret]
+
+/-! The condition itself, for the state before the store in the function
+above: RSP at offset 96 with data in [104,112), called from a frame of 16
+bytes at offset 120 with data in [128,136). -/
+
+private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩]⟩
+private def stackMemory : Option LCC.Mem := do
+  let (m,b) := Mem.alloc Mem.empty 0 200
+  Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)
+private def inside (x : Int) (n : Nat) : Option Bool := stackMemory.map fun m =>
+  walk [caller'] m .xH x n 10 inner 96
+#guard inside 104 8 == some true
+#guard inside 108 4 == some true
+#guard inside 103 1 == some false                              -- a tracked slot
+#guard inside 108 8 == some false                              -- the return slot
+#guard inside 128 8 == some true                               -- data of the caller
+#guard inside 120 8 == some false                              -- a slot of the caller
+#guard inside 136 1 == some false                              -- beyond all frames

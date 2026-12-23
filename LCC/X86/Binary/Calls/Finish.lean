@@ -95,14 +95,22 @@ theorem Enough.deep {p : Asm.program} {depth : Nat} (h : Enough p depth) {st sts
     obtain ⟨xs,ys,rfl⟩ := List.append_of_mem hx
     exact path.split.1.star
 
+theorem Safe.path {p : Asm.program} {T V} (h : Safe p T V) {st sts sf}
+    (hs : start p = some st) (path : Path (Genv.globalenv p) st sts sf) :
+    ∀ x ∈ sts, Guard T V (Genv.globalenv p) x := by
+  intro x hx
+  refine h x ⟨st,hs,?_⟩
+  obtain ⟨xs,ys,rfl⟩ := List.append_of_mem hx
+  exact path.split.1.star
+
 /-- The main step: a complete Asm path fixes the outcome of every entry. -/
 theorem Linked.completes {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {st sts sf n}
     (hs : start p = some st) (path : Path (Genv.globalenv p) st sts sf)
-    (exit : exitResult sf = some n) (hd : Enough p depth) {bias s} (entry : Entry p T V bias depth s)
+    (exit : exitResult sf = some n) (hd : Enough p depth) (safe : Safe p T V) {bias s} (entry : Entry p T V bias depth s)
     (choices : Nat → Flags) : ∃ t, Run (Popped s) choices s (loaded bias (trace T sts)) t ∧
       Returned (Variable V bias) n depth s t := by
   obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs
-  obtain ⟨t,ht,ha⟩ := path.follow good h.lengths (.inl hm) (hd.deep hs path) (exit_deep exit) choices
+  obtain ⟨t,ht,ha⟩ := path.follow good h.lengths (.inl hm) (hd.deep hs path) (exit_deep exit) (safe.path hs path) choices
   have hr := ha.returned exit
   rw [env_stop] at ht
   exact ⟨t,ht.finish hr.sp,hr⟩
@@ -125,7 +133,7 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
     T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ f.addr + f.body.length ≤ 2^45 ∧
       (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
       ∀ v ∈ V, Separate f.addr f.body.length v.addr v.bytes.length)) &&
-    V.all (fun v => decide (v.addr + v.bytes.length ≤ 2^45 ∧
+    V.all (fun v => decide (v.addr + v.bytes.length ≤ 2^45 ∧ 0 < v.addr ∧
       ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.bytes.length v'.addr v'.bytes.length)) &&
     T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
 
@@ -135,9 +143,9 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (variables : ∀ v ∈ V, v.Holds p) : Linked p T V := by
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
   obtain ⟨⟨⟨⟨h1,h2⟩,hT⟩,hV⟩,hm⟩ := h
-  exact ⟨functions,variables,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2,h2,
+  exact ⟨functions,variables,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2,h2,
     fun f hf => (hT f hf).2.2.2.2,
     fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
-    fun v hv => (hV v hv).1⟩
+    fun v hv => (hV v hv).1,fun v hv => (hV v hv).2.1⟩
 
 end LCC.Binary.Calls

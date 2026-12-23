@@ -7,13 +7,6 @@ namespace LCC.Binary.Calls
 
 open Asm AsmexpandProof
 
-/-- The function and line at the program counter. -/
-def site (T : List Fn) : Asm.State → Option (Fn × Nat)
-  | .State rs _ =>
-    match rs .PC with
-    | .Vptr b o => (T.find? fun f => decide (f.block = b)).map fun f => (f,o.toNat)
-    | _ => none
-
 /-- Link-time addresses of the machine instructions at one Asm state. -/
 def addresses (T : List Fn) (st : Asm.State) : List Nat :=
   match site T st with
@@ -58,6 +51,7 @@ theorem Env.at_loaded (E : Env) (f : Fn) (emits : List Nat) :
 /-- One Asm step from a matched state. -/
 theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
     {st st' s} (h : Match E st s) (ht : tick exec ge st = some st') (deep : E.Deep st) (deep' : E.Deep st')
+    (guard : Guard E.table E.vars ge st)
     (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (loaded E.bias (addresses E.table st)) t ∧ Arrives E st' t := by
   cases st with
@@ -73,10 +67,13 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     rfl
   rw [hadd]
   obtain ⟨formed,cert⟩ := (good.sound f h.table).line k l A hl hA
+  have fair : l.guard = true → Fair E.table E.vars ge rs m A l.instr := fun hg =>
+    guard f k l A (h.site good hk) hl hg hA
+  generalize l.guard = guarded at cert fair
   have lift : (∃ t, Steps E.Stop choices s (l.emits.map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t) → ∃ t, Steps E.Stop choices s (l.emits.map fun p : Nat => E.at f p) t ∧
       Arrives E (.State rs' m') t := fun ⟨t,ht,hm⟩ => ⟨t,ht,.inl hm⟩
-  generalize l.instr = i at hx cert
+  generalize l.instr = i at hx cert fair
   generalize l.emits = emits at cert lift ⊢
   cases cert with
   | plain low code sp integers next => exact lift (h.plain_step good formed low code sp integers next hx choices)
@@ -94,6 +91,13 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   | writeVar form code place source next =>
     exact lift (h.writeVar_step good formed form code place source next hx choices)
   | «variable» code place sp next => exact lift (h.variable_step good formed code place sp next hx choices)
+  | symbol code place sp next => exact lift (h.symbol_step good formed code place sp next hx choices)
+  | readAny checked form place code sp next =>
+    exact lift (h.readAny_step good formed (fair checked) form place code sp next hx choices)
+  | writeAny checked form place code next =>
+    exact lift (h.writeAny_step good len formed deep (fair checked) form place code next hx choices)
+  | compare checked kind low code sp next =>
+    exact lift (h.compare_step good formed deep (fair checked) kind low code sp next hx choices)
   | jump code label next => exact lift (h.jump_step good formed hc code label next hx choices)
   | branch code label next other => exact lift (h.branch_step good formed hc code label next other hx choices)
   | call code member goal next => exact lift (h.call_step good formed deep' code member goal next hx choices)
@@ -162,17 +166,18 @@ theorem Path.split {ge : genv} {xs ys st y u} (h : Path ge st (xs ++ y :: ys) u)
 /-- The machine follows a whole Asm execution. -/
 theorem Path.follow {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
     {st sts u} (h : Path ge st sts u) : ∀ {s}, Arrives E st s → (∀ x ∈ sts, E.Deep x) → E.Deep u →
+      (∀ x ∈ sts, Guard E.table E.vars ge x) →
       ∀ choices, ∃ t, Steps E.Stop choices s (loaded E.bias (trace E.table sts)) t ∧ Arrives E u t := by
   induction h with
-  | nil => exact fun h _ _ _ => ⟨_,.nil,h⟩
+  | nil => exact fun h _ _ _ _ => ⟨_,.nil,h⟩
   | @cons st st' sts u one rest ih =>
-    intro s h deep last choices
+    intro s h deep last guard choices
     have next : E.Deep st' := by
       cases rest with
       | nil => exact last
       | cons => exact deep _ (.tail _ (.head _))
-    obtain ⟨t,ht,hm⟩ := (h.matched one).advance good len one (deep _ (.head _)) next choices
-    obtain ⟨v,hv,hu⟩ := ih hm (fun x hx => deep x (.tail _ hx)) last
+    obtain ⟨t,ht,hm⟩ := (h.matched one).advance good len one (deep _ (.head _)) next (guard _ (.head _)) choices
+    obtain ⟨v,hv,hu⟩ := ih hm (fun x hx => deep x (.tail _ hx)) last (fun x hx => guard x (.tail _ hx))
       (fun i => choices (i + (loaded E.bias (addresses E.table st)).length))
     refine ⟨v,?_,hu⟩
     have := ht.append hv

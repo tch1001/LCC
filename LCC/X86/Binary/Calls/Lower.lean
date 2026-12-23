@@ -291,8 +291,8 @@ def lower : Asm.Instruction → Option (List Op)
   | .Psetcc c d => some [.setcc (cc c) (num d),.movzb (num d) (num d)]
   | _ => none
 
-/-- Operands which must not hold an address. Asm subtracts and compares
-    addresses by block, which has no counterpart for return addresses. -/
+/-- Operands which must not hold a return address. Asm subtracts and compares
+    addresses by block, which has no counterpart for code. -/
 def scalars : Asm.Instruction → List Ireg
   | .Psubq_rr _ s => [s]
   | .Pcmpq_rr a b => [a,b]
@@ -431,13 +431,13 @@ private theorem test32 {w : World} {v : Val} {x : Int32} {rs m choice}
     (show Rel w Vzero 0 from rfl)
   rwa [low_wide, show low 0 = 0 from rfl, ← sub_zero_flags] at this
 
-private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m choice}
+private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m choice} (hw : w.Fits) (data : Data w m)
     (ha : Rel w a x) (hb : Rel w b y) :
     FlagRel (compare_longs (Val.andl a b) (.Vlong I64.zero) rs m) (settle (logicFlags (x &&& y)) choice) := by
   have hs : Scalar (Val.andl a b) := by
     cases a <;> cases b <;> first | exact .undef | exact .long
   rw [sub_zero_flags]
-  exact compare_longs_rel hs .long (.andl rfl ha hb) rfl
+  exact compare_longs_rel hw data hs.spot trivial (.andl rfl ha hb) rfl
 
 theorem divl_inv {ge f r rs m rs' m'}
     (hx : exec_instr ge f (.Pdivl r) rs m = .Next rs' m') :
@@ -506,8 +506,8 @@ theorem idivq_inv {ge f r rs m rs' m'}
 set_option maxHeartbeats 1000000 in
 /-- Registers and flags after an accepted instruction agree with Asm. -/
 theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower i = some ops)
-    (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m')
-    (hs : ∀ r ∈ scalars i, Scalar (rs (.IR r)))
+    (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m') (hw : w.Fits) (data : Data w m)
+    (hs : ∀ r ∈ scalars i, Spot w (rs (.IR r)))
     (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) : Lowered w i rs rs' m m' ops s := by
   have cl : Counts (rs (.IR .RCX)) ((s.regs 1).toNat % 256) := Counts.cl (hr .RCX)
   cases i
@@ -607,7 +607,7 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl (hs r (by simp [scalars])) (hr _) (hr _)⟩
   case Psubq_ri d n =>
     cases hl; cases hx
-    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl .long (hr _) (.imm64 n)⟩
+    exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.subl rfl trivial (hr _) (.imm64 n)⟩
   case Pimull_rr d r =>
     cases hl; cases hx
     exact one_nf hr rfl fun _ _ => ⟨_,_,rfl,.mul ((low_wide _).trans ((signed_mul _ _).trans (BitVec.mul_comm _ _))) (hr _) (hr _)⟩
@@ -706,10 +706,10 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_ints_rel (hr _) (.imm32 n)⟩
   case Pcmpq_rr a b =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hr _) (hr _)⟩
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hr _) (hr _)⟩
   case Pcmpq_ri a n =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel (hs a (by simp [scalars])) .long (hr _) (.imm64 n)⟩
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial (hr _) (.imm64 n)⟩
   case Ptestl_rr a b =>
     cases hl; cases hx
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ =>
@@ -720,7 +720,7 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
       ⟨_,rfl,test32 (.and (low_wide _) (hr _) (.imm32 n))⟩
   case Ptestq_rr a b =>
     cases hl; cases hx
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,test64 (hr _) (hr _)⟩
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,test64 hw data (hr _) (hr _)⟩
   case Pleal d a =>
     obtain ⟨x,ha,rfl⟩ := Option.map_eq_some_iff.mp hl
     cases hx

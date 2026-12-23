@@ -26,10 +26,10 @@ structure Caller (L : Parts) (bias depth : Nat) (s : State) : Prop where
   code : ∀ a xs, L.code a xs → Machine.Holds s.mem (bias + a) xs
   data : ∀ a xs, L.data a xs → Machine.Holds s.mem (bias + a) xs
   range : ∀ a xs, L.code a xs → bias + a + xs.length ≤ 2^64
-  extent : ∀ a xs, L.data a xs → bias + a + xs.length ≤ 2^64
+  extent : ∀ a xs, L.data a xs → bias + a + xs.length < 2^64
   /-- The stack region neither wraps nor meets the code or the data, and the
       return address is not in a variable. -/
-  room : depth ≤ (s.regs rsp).toNat
+  room : depth < (s.regs rsp).toNat
   high : (s.regs rsp).toNat + 8 < 2^64
   apart : ∀ a xs, L.code a xs → Separate ((s.regs rsp).toNat - depth) depth (bias + a) xs.length
   clear : ∀ a xs, L.data a xs → Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + a) xs.length
@@ -113,19 +113,19 @@ theorem Parts.Lists.owned {L : Parts} {p T V} (h : L.Lists p T V) {bias : Nat} :
 /-- A complete Asm path fixes the outcome of every caller. -/
 theorem Parts.Lists.completes {L : Parts} {p : Asm.program} {T V} (hL : L.Lists p T V)
     (h : Linked p T V) {depth : Nat} {st sts sf n} (hs : start p = some st)
-    (path : Path (Genv.globalenv p) st sts sf) (exit : exitResult sf = some n) (hd : Enough p depth) :
-    Completes L depth (trace T sts) n := by
+    (path : Path (Genv.globalenv p) st sts sf) (exit : exitResult sf = some n) (hd : Enough p depth)
+    (safe : Safe p T V) : Completes L depth (trace T sts) n := by
   intro bias s caller choices
   rw [← hL.owned]
-  exact h.completes hs path exit hd (hL.caller.mp caller) choices
+  exact h.completes hs path exit hd safe (hL.caller.mp caller) choices
 
 /-- The behavior of the expanded program may be established in any way, for
     instance by the compiler's correctness. -/
 theorem Parts.Lists.terminates {L : Parts} {p : Asm.program} {T V} (hL : L.Lists p T V)
     (h : Linked p T V) {n : Int32} {depth : Nat}
-    (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) (hd : Enough p depth) :
-    ∃ pcs, Completes L depth pcs n := by
+    (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) (hd : Enough p depth)
+    (safe : Safe p T V) : ∃ pcs, Completes L depth pcs n := by
   obtain ⟨st,sts,sf,hs,hp,hx⟩ := terminates_path hb
-  exact ⟨_,hL.completes h hs hp hx hd⟩
+  exact ⟨_,hL.completes h hs hp hx hd safe⟩
 
 end LCC.Binary.Calls

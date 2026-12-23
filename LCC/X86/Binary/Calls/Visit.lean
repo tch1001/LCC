@@ -71,7 +71,7 @@ theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
     address are different occurrences. -/
 theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {st sts sf n}
     (hs : start p = some st) (path : Path (Genv.globalenv p) st sts sf)
-    (exit : exitResult sf = some n) (hd : Enough p depth) {bias s}
+    (exit : exitResult sf = some n) (hd : Enough p depth) (safe : Safe p T V) {bias s}
     (entry : Entry p T V bias depth s) : ∃ b, ∀ choices pre rs m post, sts = pre ++ .State rs m :: post →
       ∃ x y t, Steps (Popped s) choices s (loaded bias (trace T pre)) x ∧
         (∃ f k l fn, Visit p T bias (world V b bias (s.regs rsp).toNat depth) rs m x f k l fn) ∧
@@ -84,11 +84,12 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
   intro choices pre rs m post hsts
   subst hsts
   have deep : ∀ x ∈ pre ++ .State rs m :: post, (env T V b bias depth s).Deep x := hd.deep hs path
+  have guard := safe.path hs path
   obtain ⟨p1,p2⟩ := path.split
   cases p2 with
   | cons one rest =>
   obtain ⟨x,hx,ax⟩ := p1.follow good h.lengths (.inl hm) (fun y hy => deep y (List.mem_append_left _ hy))
-    (deep _ (List.mem_append_right _ (.head _))) choices
+    (deep _ (List.mem_append_right _ (.head _))) (fun y hy => guard y (List.mem_append_left _ hy)) choices
   have mx := ax.matched one
   obtain ⟨y,hy,ay⟩ := (Path.cons one .nil).follow good h.lengths (.inl mx)
     (fun z hz => deep z (List.mem_append_right _ (by
@@ -97,9 +98,12 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
       cases rest with
       | nil => exact exit_deep exit
       | cons => exact deep _ (List.mem_append_right _ (.tail _ (.head _))))
+    (fun z hz => guard z (List.mem_append_right _ (by
+      rw [List.mem_singleton.mp hz]; exact .head _)))
     (fun i => choices (i + (trace T pre).length))
   obtain ⟨t,ht,at'⟩ := rest.follow good h.lengths ay
     (fun z hz => deep z (List.mem_append_right _ (.tail _ hz))) (exit_deep exit)
+    (fun z hz => guard z (List.mem_append_right _ (.tail _ hz)))
     (fun i => choices (i + (trace T (pre ++ [.State rs m])).length))
   have hr := at'.returned exit
   rw [env_stop] at hx hy ht

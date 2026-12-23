@@ -1,7 +1,7 @@
 /- Lines which transfer control: jumps and branches in a function, calls
    and tail calls through the table, and returns to an Asm caller or, from
    the outermost frame, to the machine caller. -/
-import LCC.X86.Binary.Calls.Variable
+import LCC.X86.Binary.Calls.Pointer
 
 namespace LCC.Binary.Calls
 

@@ -39,14 +39,13 @@ theorem Facts.write_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_store_inv hx
   exact h.data_store good formed hc code choices (storeOp_exec hc) (address_eval ge place h.regs)
-    (address_clean place fun r hr => h.clean r (clean r hr)) hst source next
+    (address_clean place fun r hr => h.clean r (clean r hr)) hst (source.imp_right (h.clean r)) next
 
 /-- A symbol of Asm and the RIP-relative operand of the machine. -/
-theorem symbol_place {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {pc size : Nat} {disp : Int}
-    (h : Refers E.vars f id o (pc+size) disp) (rs : regset) :
-    Rel E.w (eval_addrmode64 ge (.Addrmode none none (.inr (id,o))) rs)
-        (E.at f (pc+size) + BitVec.ofInt 64 disp) ∧
-      Clean E.w (eval_addrmode64 ge (.Addrmode none none (.inr (id,o))) rs) := by
+theorem symbol_known {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {pc size : Nat} {disp : Int}
+    (h : Refers E.vars f id o (pc+size) disp) :
+    Rel E.w (Genv.symbol_address ge id o) (E.at f (pc+size) + BitVec.ofInt 64 disp) ∧
+      Clean E.w (Genv.symbol_address ge id o) := by
   obtain ⟨v,hv,rfl,he⟩ := h
   obtain ⟨hs,hp⟩ := good.known v hv
   have hb : v.block ≠ E.w.stk := by
@@ -56,8 +55,8 @@ theorem symbol_place {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {p
   have ha : Genv.symbol_address ge v.id o = .Vptr v.block o := by
     unfold Genv.symbol_address
     rw [hs]
-  have rel : Rel E.w (Genv.symbol_address ge v.id o) (E.at f (pc+size) + BitVec.ofInt 64 disp) := by
-    rw [ha]
+  constructor
+  · rw [ha]
     intro a hor
     unfold World.origin at hor
     rw [if_neg hb, hp] at hor
@@ -67,11 +66,17 @@ theorem symbol_place {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {p
       (E.bias : Int) + ((f.addr : Int) + ((pc + size : Nat) : Int) + disp) := by omega
     unfold Env.at
     rw [e, BitVec.ofInt_add, he, BitVec.ofInt_natCast, ← BitVec.add_assoc, ← BitVec.ofNat_add]
-  have clean : Clean E.w (Genv.symbol_address ge v.id o) := by
-    rw [ha]
+  · rw [ha]
     change (E.w.place v.block).isSome = true
     rw [hp]
     rfl
+
+theorem symbol_place {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {pc size : Nat} {disp : Int}
+    (h : Refers E.vars f id o (pc+size) disp) (rs : regset) :
+    Rel E.w (eval_addrmode64 ge (.Addrmode none none (.inr (id,o))) rs)
+        (E.at f (pc+size) + BitVec.ofInt 64 disp) ∧
+      Clean E.w (eval_addrmode64 ge (.Addrmode none none (.inr (id,o))) rs) := by
+  obtain ⟨rel,clean⟩ := symbol_known good h
   refine ⟨Rel.addl (x := 0) (y := 0 + (E.at f (pc+size) + BitVec.ofInt 64 disp)) ?_ rfl (Rel.addl rfl rfl rel),
     Clean.addl trivial (Clean.addl trivial clean)⟩
   exact ((BitVec.zero_add _).trans (BitVec.zero_add _)).symm
@@ -108,7 +113,7 @@ theorem Facts.writeVar_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_store_inv hx
   obtain ⟨ha,hcl⟩ := symbol_place good place rs
-  exact h.data_store good formed hc code choices rfl ha hcl hst source next
+  exact h.data_store good formed hc code choices rfl ha hcl hst (source.imp_right (h.clean r)) next
 
 theorem Facts.variable_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {d id o disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)

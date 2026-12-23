@@ -118,7 +118,7 @@ def decodeLines (f : Calls.Fn) : Nat → Asm.code → List (Option Abs) → List
     let (emits,next) := match lower i with
       | some ops => (f.follows ops pc).getD ([pc],pc)
       | none => ([pc],pc + ((f.fetch pc).map Instruction.size).getD 0)
-    ⟨i,facts.headD none,pc,emits⟩ :: decodeLines f next code facts.tail
+    ⟨i,facts.headD none,pc,emits,needs (facts.headD none) i⟩ :: decodeLines f next code facts.tail
   | _, [], _ => []
 
 def Image.describe (u : Image) (ps : List Proposal) (id : Ident) :
@@ -195,14 +195,33 @@ theorem Image.table_sound {u : Image} {T V} (h : u.table = some (T,V)) : u.Table
 
 def checkImage (name : Ident → String) (p : Asm.program) (exe : ByteArray) : Bool :=
   decide (Header exe true) && decide (Loadable exe) && decide (Shape name p) &&
-    (Image.table ⟨name,p,exe⟩).isSome
+    match Image.table ⟨name,p,exe⟩ with
+    | some t => closed t.1
+    | none => false
+
+/-- One execution of the expanded Asm within the given number of steps shows
+    the conditions of guarded lines. The result is its stack depth. -/
+def checkImageRun (name : Ident → String) (p : Asm.program) (exe : ByteArray) (fuel : Nat) : Option Nat :=
+  if Header exe true ∧ Loadable exe ∧ Shape name p then
+    (Image.table ⟨name,p,exe⟩).bind fun t => survey (guarded t.1 t.2 (Genv.globalenv p)) p fuel
+  else none
 
 theorem checkImage_sound {name p exe} (h : checkImage name p exe = true) :
     Header exe true ∧ Loadable exe ∧ Shape name p ∧
-      ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧ Image.Table ⟨name,p,exe⟩ T V := by
+      ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧ Image.Table ⟨name,p,exe⟩ T V ∧ closed T = true := by
   simp only [checkImage, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨T,V⟩,ht⟩ := Option.isSome_iff_exists.mp h.2
-  exact ⟨h.1.1.1,h.1.1.2,h.1.2,T,V,ht,Image.table_sound ht⟩
+  obtain ⟨⟨⟨h1,h2⟩,h3⟩,ht⟩ := h
+  split at ht <;> try contradiction
+  next t hs => exact ⟨h1,h2,h3,t.1,t.2,hs,Image.table_sound hs,ht⟩
+
+theorem checkImageRun_sound {name p exe fuel depth} (h : checkImageRun name p exe fuel = some depth) :
+    Header exe true ∧ Loadable exe ∧ Shape name p ∧ ∃ T V, Image.table ⟨name,p,exe⟩ = some (T,V) ∧
+      Image.Table ⟨name,p,exe⟩ T V ∧ Enough p depth ∧ Safe p T V := by
+  unfold checkImageRun at h
+  split at h <;> try contradiction
+  next hv =>
+  obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp h
+  exact ⟨hv.1,hv.2.1,hv.2.2,t.1,t.2,hs,Image.table_sound hs,survey_safe h⟩
 
 theorem Image.Table.lists {u : Image} {T V} (h : u.Table T V) : u.parts.Lists u.program T V := by
   constructor
@@ -246,13 +265,28 @@ theorem checkImage_terminates {name p exe} {n : Int32} {depth : Nat}
     (hc : checkImage name p exe = true)
     (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) (hd : Enough p depth) :
     ∃ pcs, Completes (Image.parts ⟨name,p,exe⟩) depth pcs n := by
-  obtain ⟨_,_,_,T,V,_,h⟩ := checkImage_sound hc
-  exact h.lists.terminates h.toLinked hb hd
+  obtain ⟨_,_,_,T,V,_,h,hs⟩ := checkImage_sound hc
+  exact h.lists.terminates h.toLinked hb hd (.closed hs)
+
+/-- The same with guarded lines. The depth comes from the evaluation. -/
+theorem checkImageRun_terminates {name p exe fuel} {n : Int32} {depth : Nat}
+    (hc : checkImageRun name p exe fuel = some depth)
+    (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) :
+    ∃ pcs, Completes (Image.parts ⟨name,p,exe⟩) depth pcs n := by
+  obtain ⟨_,_,_,T,V,_,h,hd,hs⟩ := checkImageRun_sound hc
+  exact h.lists.terminates h.toLinked hb hd hs
 
 theorem checkImage_inhabited {name p exe} (hc : checkImage name p exe = true) {bias depth sp ra : Nat}
     (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : State) :
     ∃ s', Caller (Image.parts ⟨name,p,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
-  obtain ⟨_,_,_,T,V,_,h⟩ := checkImage_sound hc
+  obtain ⟨_,_,_,T,V,_,h,_⟩ := checkImage_sound hc
+  exact h.lists.inhabited h.toLinked low room high hra s
+
+theorem checkImageRun_inhabited {name p exe fuel k} (hc : checkImageRun name p exe fuel = some k)
+    {bias depth sp ra : Nat} (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64)
+    (hra : ra < 2^64) (s : State) :
+    ∃ s', Caller (Image.parts ⟨name,p,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
+  obtain ⟨_,_,_,T,V,_,h,_⟩ := checkImageRun_sound hc
   exact h.lists.inhabited h.toLinked low room high hra s
 
 end LCC.Binary.Calls

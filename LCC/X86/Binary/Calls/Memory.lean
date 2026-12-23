@@ -156,11 +156,11 @@ theorem World.data_some {w : World} {b o p} (h : w.data b o = some p) :
 
 /-- Requirements on the layout alone. -/
 structure World.Fits (w : World) : Prop where
-  room : w.depth ≤ w.top
+  room : w.depth < w.top
   limit : (w.depth : Int) ≤ outer
   high : w.top + 8 < 2^64
   own : w.place w.stk = none
-  range : ∀ b a n, w.place b = some (a,n) → a + n ≤ 2^64
+  range : ∀ b a n, w.place b = some (a,n) → 0 < a ∧ a + n < 2^64
   /-- Data is apart from the stack and from the caller's return slot. -/
   apart : ∀ b a n, w.place b = some (a,n) → a + n ≤ w.top - w.depth ∨ w.top + 8 ≤ a
   single : ∀ b b' a n a' n', w.place b = some (a,n) → w.place b' = some (a',n') → b ≠ b' →
@@ -434,5 +434,88 @@ theorem Data.write {w m mm} (h : Data w m) (hw : w.Fits) (hm : MemRel w m mm) {c
       ∃ a n, w.place b = some (a,n) ∧ a ≤ x.toNat ∧ x.toNat + width ch ≤ a + n := by
   obtain ⟨a,n,hp',h1,h2,_,hb,he⟩ := h.address hw hc hp hr (storev_inv hst).1
   exact ⟨hm.store hw hc hv hst he,h.store hc hst (hs.imp_right .inl),hb,a,n,hp',h1,h2⟩
+
+/-! ## Comparing addresses -/
+
+/-- Values which the machine compares as Asm does. An address has to be in
+    a variable or in the backed stack, or be the caller's return slot. -/
+def Spot (w : World) : Val → Prop
+  | .Vptr b o => (w.place b).isSome = true ∨
+      b = w.stk ∧ outer - w.depth ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ outer
+  | _ => True
+
+/-- Machine address of offset zero. -/
+def World.base (w : World) (b : LCC.Block) : Int :=
+  if b = w.stk then w.top - outer else
+    match w.place b with
+    | some (a,_) => a
+    | none => 0
+
+theorem Spot.cases {w b o} (hw : w.Fits) (h : Spot w (.Vptr b o)) :
+    (b ≠ w.stk ∧ ∃ a n, w.place b = some (a,n) ∧ w.base b = a) ∨
+      (b = w.stk ∧ w.base b = w.top - outer ∧ outer - w.depth ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ outer) := by
+  rcases h with h | ⟨rfl,h⟩
+  · obtain ⟨⟨a,n⟩,h⟩ := Option.isSome_iff_exists.mp h
+    have hb : b ≠ w.stk := by
+      intro e
+      rw [e, hw.own] at h
+      exact nomatch h
+    exact .inl ⟨hb,a,n,h,by rw [World.base, if_neg hb, h]⟩
+  · exact .inr ⟨rfl,if_pos rfl,h⟩
+
+/-- The machine address of a compared pointer. -/
+theorem Spot.word {w b o x} (hw : w.Fits) (h : Spot w (.Vptr b o)) (hr : Rel w (.Vptr b o) x) :
+    x = BitVec.ofInt 64 (w.base b + POfs.unsigned o) := by
+  have hu : BitVec.ofInt 64 (POfs.unsigned o) = o := by
+    change BitVec.ofInt 64 ((o.toNat : Nat) : Int) = o
+    rw [BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  rw [BitVec.ofInt_add, hu]
+  rcases h.cases hw with ⟨hb,a,n,hp,he⟩ | ⟨rfl,he,_⟩
+  · refine (hr (BitVec.ofNat 64 a) ?_).trans ?_
+    · unfold World.origin
+      rw [if_neg hb, hp]
+      rfl
+    · rw [he, BitVec.ofInt_natCast]
+  · rw [he, Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg, ← BitVec.sub_eq_add_neg, BitVec.ofInt_natCast]
+    exact Rel.stack.mp hr
+
+theorem Spot.inside {w m b o} (hw : w.Fits) (hd : Data w m) (h : Spot w (.Vptr b o))
+    (hv : Mem.weak_valid_pointer m b (POfs.unsigned o) = true) :
+    0 < w.base b + POfs.unsigned o ∧ w.base b + POfs.unsigned o < 2^64 := by
+  rcases h.cases hw with ⟨hb,a,n,hp,he⟩ | ⟨rfl,he,lo,hi⟩
+  · have := hw.range _ _ _ hp
+    have : 0 ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ n := by
+      refine ⟨Int.natCast_nonneg _,?_⟩
+      rcases (Mem.weak_valid_pointer_spec _ _ _).mp hv with h | h
+      · have := hd.bounded _ _ _ hp _ _ _ ((Mem.valid_pointer_nonempty_perm _ _ _).mp h)
+        omega
+      · have := hd.bounded _ _ _ hp _ _ _ ((Mem.valid_pointer_nonempty_perm _ _ _).mp h)
+        omega
+    rw [he]
+    omega
+  · have := hw.room
+    have := hw.high
+    rw [he]
+    omega
+
+theorem Spot.apart {w m b o b' o'} (hw : w.Fits) (hd : Data w m) (h : Spot w (.Vptr b o))
+    (h' : Spot w (.Vptr b' o')) (hb : b ≠ b') (hv : Mem.valid_pointer m b (POfs.unsigned o) = true)
+    (hv' : Mem.valid_pointer m b' (POfs.unsigned o') = true) :
+    w.base b + POfs.unsigned o ≠ w.base b' + POfs.unsigned o' := by
+  have hv := (Mem.valid_pointer_nonempty_perm _ _ _).mp hv
+  have hv' := (Mem.valid_pointer_nonempty_perm _ _ _).mp hv'
+  have := hw.room
+  rcases h.cases hw with ⟨_,a,n,hp,he⟩ | ⟨rfl,he,lo,hi⟩ <;>
+    rcases h'.cases hw with ⟨_,a',n',hp',he'⟩ | ⟨e,he',lo',hi'⟩ <;> (try exact (hb e.symm).elim) <;> rw [he, he']
+  · have := hd.bounded _ _ _ hp _ _ _ hv
+    have := hd.bounded _ _ _ hp' _ _ _ hv'
+    have := hw.single _ _ _ _ _ _ hp hp' hb
+    omega
+  · have := hd.bounded _ _ _ hp _ _ _ hv
+    have := hw.apart _ _ _ hp
+    omega
+  · have := hd.bounded _ _ _ hp' _ _ _ hv'
+    have := hw.apart _ _ _ hp'
+    omega
 
 end LCC.Binary.Calls

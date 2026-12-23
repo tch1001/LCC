@@ -149,7 +149,7 @@ theorem small_scalar {m : LCC.Mem} {b : LCC.Block} {o : Ptrofs} {ch v} (hc : Chu
   rw [(loadv_inv hl).2]
   exact small_value hc hs
 
-private theorem other_mem {d r : Reg} {rs : List Reg} (h : r ∈ rs.filter (· ≠ d)) : r ≠ d ∧ r ∈ rs :=
+theorem other_mem {d r : Reg} {rs : List Reg} (h : r ∈ rs.filter (· ≠ d)) : r ≠ d ∧ r ∈ rs :=
   let ⟨h,hn⟩ := List.mem_filter.mp h
   ⟨of_decide_eq_true hn,h⟩
 
@@ -464,7 +464,7 @@ theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     change p ∈ (if _ then _ else if _ then _ else _) at hp
     split at hp
     · next hs =>
-      exact cell' p (formed.2.2.2.2 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (.inr (.inr (.inl hs)))
+      exact cell' p (formed.2.2.2.2.1 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (.inr (.inr (.inl hs)))
     · next hs =>
       split at hp
       · next hr =>
@@ -473,10 +473,10 @@ theorem Facts.store_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
         · have hw8 : width ch = 8 := by
             rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | exact absurd rfl hs
           exact cell' p (by omega) (fun i _ => .inr ⟨rfl,hw8⟩) (.inr (.inr (.inr hv)))
-        · exact cell' p (formed.2.2.2.2 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (.inr (.inr (.inr hv)))
+        · exact cell' p (formed.2.2.2.2.1 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (.inr (.inr (.inr hv)))
       · obtain ⟨hp,hn⟩ := List.mem_filter.mp hp
         have hn := of_decide_eq_true hn
-        exact cell' p (formed.2.2.2.2 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (by omega)
+        exact cell' p (formed.2.2.2.2.1 p hp) (fun i hi => .inl (h.frame.spill p hp i hi)) (by omega)
 
 /-! ## Variables -/
 
@@ -539,12 +539,11 @@ theorem Facts.data_store {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
       rip := E.at f (pc+size)
       mem := write s.mem x.toNat (digits (width ch) (s.regs (num r)).toNat) })
     (ha : Rel E.w a x) (hcl : Clean E.w a) (hst : Mem.storev ch m a (rs (.IR r)) = some m')
-    (source : Calls.small ch = true ∨ num r ∈ A.clean) (next : f.Reaches (k+1) A (pc+size)) :
+    (source : Calls.small ch = true ∨ Clean E.w (rs (.IR r))) (next : f.Reaches (k+1) A (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf rs) m') t := by
   obtain ⟨b,o,rfl,hp⟩ := clean_target hcl hst
-  obtain ⟨w1,w2,hb,a,n,hpl,lo,hi⟩ := h.data.write good.fits h.mem hc hp ha (h.regs r)
-    (source.imp_right (h.clean r)) hst
+  obtain ⟨w1,w2,hb,a,n,hpl,lo,hi⟩ := h.data.write good.fits h.mem hc hp ha (h.regs r) source hst
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   obtain ⟨above,fr⟩ := Above.data (mm := s.mem) (xs := digits (width ch) (s.regs (num r)).toNat) good.fits hst hb hpl
     lo hi (digits_length ..)

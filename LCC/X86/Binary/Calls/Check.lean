@@ -1,7 +1,9 @@
 /- Validate the object and the linked image of a program with calls against
-   its expanded Asm. The check is static: one certificate per instruction
-   and no execution, hence no fuel and no bound on recursion. Acceptance
-   turns every terminating behavior of the expanded Asm semantics into a
+   its expanded Asm. `check` is static: one certificate per instruction
+   and no execution, hence no fuel and no bound on recursion. `checkRun`
+   also accepts lines which need a condition on the run, as accesses
+   through pointers to local variables do, and evaluates that condition.
+   Acceptance turns every terminating behavior of the expanded Asm into a
    run of the bytes, with a trace fixed before the caller is known. -/
 import LCC.X86.Binary.Calls.Caller
 import LCC.X86.Binary.Calls.Table
@@ -33,7 +35,17 @@ def table (u : Input) : Option (List Fn × List Var) :=
   | _, _ => none
 
 def check (name : Ident → String) (p : Asm.program) (obj exe : ByteArray) : Bool :=
-  validate name p obj exe && (table ⟨name,p,obj,exe⟩).isSome
+  validate name p obj exe &&
+    match table ⟨name,p,obj,exe⟩ with
+    | some t => closed t.1
+    | none => false
+
+/-- One execution of the expanded Asm within the given number of steps shows
+    the conditions of guarded lines. The result is its stack depth. -/
+def checkRun (name : Ident → String) (p : Asm.program) (obj exe : ByteArray) (fuel : Nat) : Option Nat :=
+  if validate name p obj exe then
+    (table ⟨name,p,obj,exe⟩).bind fun t => survey (guarded t.1 t.2 (Genv.globalenv p)) p fuel
+  else none
 
 theorem table_sound {u : Input} {T V} (h : table u = some (T,V)) : Table u T V := by
   unfold table at h
@@ -49,10 +61,20 @@ theorem table_sound {u : Input} {T V} (h : table u = some (T,V)) : Table u T V :
 
 /-- File contents, all function bodies and all certificates. -/
 theorem check_sound {name p obj exe} (h : check name p obj exe = true) :
-    Valid name p obj exe ∧ ∃ T V, table ⟨name,p,obj,exe⟩ = some (T,V) ∧ Table ⟨name,p,obj,exe⟩ T V := by
+    Valid name p obj exe ∧ ∃ T V, table ⟨name,p,obj,exe⟩ = some (T,V) ∧ Table ⟨name,p,obj,exe⟩ T V ∧
+      closed T = true := by
   obtain ⟨hv,ht⟩ := Bool.and_eq_true_iff.mp h
-  obtain ⟨⟨T,V⟩,ht⟩ := Option.isSome_iff_exists.mp ht
-  exact ⟨validate_sound hv,T,V,ht,table_sound ht⟩
+  split at ht <;> try contradiction
+  next t hs => exact ⟨validate_sound hv,t.1,t.2,hs,table_sound hs,ht⟩
+
+theorem checkRun_sound {name p obj exe fuel depth} (h : checkRun name p obj exe fuel = some depth) :
+    Valid name p obj exe ∧ ∃ T V, table ⟨name,p,obj,exe⟩ = some (T,V) ∧ Table ⟨name,p,obj,exe⟩ T V ∧
+      Enough p depth ∧ Safe p T V := by
+  unfold checkRun at h
+  split at h <;> try contradiction
+  next hv =>
+  obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp h
+  exact ⟨validate_sound hv,t.1,t.2,hs,table_sound hs,survey_safe h⟩
 
 /-! ## The entry contract -/
 
@@ -107,7 +129,15 @@ theorem check_terminates {name p obj exe} {n : Int32} {depth : Nat}
     (hc : check name p obj exe = true)
     (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) (hd : Enough p depth) :
     ∃ pcs, Completes (Input.parts ⟨name,p,obj,exe⟩) depth pcs n := by
-  obtain ⟨_,T,V,_,h⟩ := check_sound hc
-  exact h.lists.terminates h.toLinked hb hd
+  obtain ⟨_,T,V,_,h,hs⟩ := check_sound hc
+  exact h.lists.terminates h.toLinked hb hd (.closed hs)
+
+/-- The same with guarded lines. The depth comes from the evaluation. -/
+theorem checkRun_terminates {name p obj exe fuel} {n : Int32} {depth : Nat}
+    (hc : checkRun name p obj exe fuel = some depth)
+    (hb : ProgramBehaves (semantics p) (.Terminates E0 n)) :
+    ∃ pcs, Completes (Input.parts ⟨name,p,obj,exe⟩) depth pcs n := by
+  obtain ⟨_,T,V,_,h,hd,hs⟩ := checkRun_sound hc
+  exact h.lists.terminates h.toLinked hb hd hs
 
 end LCC.Binary.Calls

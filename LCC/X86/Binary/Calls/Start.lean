@@ -34,6 +34,8 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   /-- Link-time addresses leave room for a stack above them. -/
   bounded : ∀ f ∈ T, f.addr + f.body.length ≤ 2^45
   extent : ∀ v ∈ V, v.addr + v.bytes.length ≤ 2^45
+  /-- No variable is at the null address. -/
+  positive : ∀ v ∈ V, 0 < v.addr
 
 /-- What the machine provides at the first instruction of main. All other
     registers, all flags and all other memory are arbitrary. `depth` bytes
@@ -43,9 +45,9 @@ structure Entry (p : Asm.program) (T : List Fn) (V : List Var) (bias depth : Nat
   code : ∀ f ∈ T, Machine.Holds s.mem (bias + f.addr) f.body
   data : ∀ v ∈ V, Machine.Holds s.mem (bias + v.addr) v.bytes
   range : ∀ f ∈ T, bias + f.addr + f.body.length ≤ 2^64
-  extent : ∀ v ∈ V, bias + v.addr + v.bytes.length ≤ 2^64
+  extent : ∀ v ∈ V, bias + v.addr + v.bytes.length < 2^64
   /-- The stack region neither wraps nor meets the code or the data. -/
-  room : depth ≤ (s.regs rsp).toNat
+  room : depth < (s.regs rsp).toNat
   high : (s.regs rsp).toNat + 8 < 2^64
   apart : ∀ f ∈ T, Separate ((s.regs rsp).toNat - depth) depth (bias + f.addr) f.body.length
   clear : ∀ v ∈ V, Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + v.addr) v.bytes.length
@@ -118,7 +120,7 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
   · refine ⟨entry.room,limit,entry.high,none_of new,?_,?_,?_⟩
     · intro b' a n hp
       obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
-      exact entry.extent v hv
+      exact ⟨Nat.lt_of_lt_of_le (h.positive v hv) (Nat.le_add_left _ _),entry.extent v hv⟩
     · intro b' a n hp
       obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
       have := entry.clear v hv

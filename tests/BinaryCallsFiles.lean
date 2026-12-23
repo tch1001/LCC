@@ -1,7 +1,9 @@
 /- Differential check of linked programs with calls. Native exit status is
    read after the machine run and never used as an input to it. A program
    is checked as a pair of object and image, and again as an image alone.
-   Local or zero-initialized variables are supported by the latter only. -/
+   Local or zero-initialized variables are supported by the latter only.
+   Programs which store through pointers to local variables are accepted
+   with their run, and the static check has to refuse them. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
@@ -96,6 +98,8 @@ private structure Expected where
   states : Array Asm.State
   result : LCC.Int32
   depth : Nat
+  /-- Whether conditions on the run are needed. -/
+  guarded : Bool
 
 private def Expected.pcs (x : Expected) (T : List Fn) : Array Nat :=
   x.states.flatMap fun st => (addresses T st).toArray
@@ -107,13 +111,19 @@ private def Expected.run (x : Expected) (T : List Fn) (V : List Var) (seeds : Li
   let pcs := x.pcs T
   for seed in seeds do replay T V main x.last pcs x.depth x.result seed
 
-private def expect (source : String) (p : Asm.program) : IO Expected := do
+private def Expected.pair (x : Expected) (nm : Ident → String) (obj exe : ByteArray) : Bool :=
+  if x.guarded then checkRun nm x.p obj exe (x.states.size+1) == some x.depth else Calls.check nm x.p obj exe
+
+private def Expected.image (x : Expected) (nm : Ident → String) (exe : ByteArray) : Bool :=
+  if x.guarded then checkImageRun nm x.p exe (x.states.size+1) == some x.depth else checkImage nm x.p exe
+
+private def expect (source : String) (p : Asm.program) (guarded : Bool) : IO Expected := do
   let some st := AsmexpandProof.start p | fail "no startup state"
   let (sts,last) := follow (Genv.globalenv p) st #[]
   let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
   let some depth := depthOf p (sts.size+1) | fail "no depth"
   let .State _ memory := last
-  let x : Expected := ⟨p,memory,sts,n,depth⟩
+  let x : Expected := ⟨p,memory,sts,n,depth,guarded⟩
   unless x.long || (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
   return x
 
@@ -126,7 +136,10 @@ private def bit (i : Nat) : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
 private def checkPair (nm : Ident → String) (x : Expected) (obj exe : ByteArray) : IO (Nat × Nat) := do
   let p := x.p
   let u : Input := ⟨nm,p,obj,exe⟩
-  unless Calls.check nm p obj exe do fail "rejected pair"
+  unless x.pair nm obj exe do fail "rejected pair"
+  if x.guarded then
+    if Calls.check nm p obj exe then fail "conditions are not needed"
+    if (checkRun nm p obj exe x.states.size).isSome then fail "accepted on exhaustion"
   let some (T,V) := Calls.table u | fail "no table"
   x.run T V (if x.long then [0] else [0,1,2])
   let mut mutations := 0
@@ -148,14 +161,17 @@ private def checkPair (nm : Ident → String) (x : Expected) (obj exe : ByteArra
     for i in [0:n] do
       let o := if i % 3 = 1 then obj else changed obj (s.obj.off obj + i) (bit i)
       let e := if i % 3 = 0 then exe else changed exe (s.exe.off exe + i) (bit i)
-      if Calls.check nm p o e then fail s!"accepted modified {nm id}+{i}"
+      if x.pair nm o e then fail s!"accepted modified {nm id}+{i}"
       mutations := mutations+1
   return (mutations,equivalent)
 
 private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) : IO String := do
   let p := x.p
   let u : Calls.Image := ⟨nm,p,exe⟩
-  unless checkImage nm p exe do fail "rejected image"
+  unless x.image nm exe do fail "rejected image"
+  if x.guarded then
+    if checkImage nm p exe then fail "conditions are not needed"
+    if (checkImageRun nm p exe x.states.size).isSome then fail "accepted on exhaustion"
   let some (T,V) := u.table | fail "no table"
   let report := s!"{(x.pcs T).size} instructions of {T.length} functions, {V.length} variables, depth {x.depth}"
   if x.long then return report
@@ -168,10 +184,10 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
       let e := changed exe (g.off + (s.addr - g.addr) + i) (bit i)
       if g.addr + g.filed ≤ s.addr + i then pure ()
       else if type = 1 then
-        if checkImage nm p e then fail s!"accepted modified variable {nm id}+{i}"
+        if x.image nm e then fail s!"accepted modified variable {nm id}+{i}"
         mutations := mutations+1
       -- Every accepted image has to behave as the original.
-      else if checkImage nm p e then
+      else if x.image nm e then
         let some (T',V') := Image.table ⟨nm,p,e⟩ | fail "no table"
         x.run T' V' [5]
         equivalent := equivalent+1
@@ -185,15 +201,15 @@ private def checkFiles (mode source preprocessed object image status : String) :
   let .ok p := expanded (traceResult t) atoms {} | fail s!"backend failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
-  let x ← expect source p
+  let x ← expect source p (mode = "run" || mode = "run-image")
   unless (x.result.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
     fail s!"machine and native status differ for {image}"
   let report := s!"{source} {image} returned {x.result.toInt} in {← checkAlone (names atoms) x exe}"
-  if mode = "pair" then
+  if mode = "pair" || mode = "run" then
     let (mutations,equivalent) ← checkPair (names atoms) x obj exe
     IO.println s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
   else
-    if Calls.check (names atoms) p obj exe then fail s!"unexpected support by the pair check of {source}"
+    if x.pair (names atoms) obj exe then fail s!"unexpected support by the pair check of {source}"
     IO.println report
 
 def main : List String → IO Unit

@@ -16,6 +16,34 @@ def Abs.join (A B : Abs) : Abs where
   plain := A.plain.filter (· ∈ B.plain)
   clean := A.clean.filter (· ∈ B.clean)
   spill := A.spill.filter (· ∈ B.spill)
+  area := A.area
+
+/-- The data of a frame whose address may be taken: from the least offset of
+    an address computed from RSP, other than the back link, to the end. -/
+def area (code : Asm.code) (frame : Nat) : Nat × Nat :=
+  let taken := code.filterMap fun
+    | .Pleaq _ (.Addrmode b x (.inl d)) =>
+      if b = some .RSP ∧ ¬ (x = none ∧ d = frame + 8) then some d.toNat else none
+    | _ => none
+  match taken with
+  | [] => (0,0)
+  | d :: ds => (ds.foldl min d,frame)
+
+/-- Whether a line is accepted only under a condition on the run. -/
+def needs (facts : Option Abs) (i : Asm.Instruction) : Bool :=
+  match facts, access i with
+  | none, _ => false
+  | some A, none => (scalars i).any fun r => decide (num r ∉ A.plain)
+  | some _, some (_,.Addrmode _ _ (.inr _)) => false
+  | some A, some (x,.Addrmode b none (.inl o)) =>
+    !(decide (b = some .RSP ∧ 0 ≤ o) || decide (b = some .RAX ∧ A.link = true) || direct A x b.toList)
+  | some A, some (x,a) => !direct A x (parts a)
+where
+  direct (A : Abs) (x : Access) (rs : List Ireg) : Bool :=
+    rs.all (fun r => decide (num r ∈ A.clean)) &&
+      match x with
+      | .load .. => true
+      | .store r ch => small ch || decide (num r ∈ A.clean)
 
 /-- What callers guarantee to a function, and what it guarantees to them. -/
 structure Promise where
@@ -31,11 +59,14 @@ def promised (P : List Promise) (id : Ident) : Bool :=
 
 /-- Facts passed to each successor, by instruction index. -/
 def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
-  let next (B : Abs) := [(k+1,{ B with plain := B.plain.eraseDups, clean := B.clean.eraseDups })]
+  let next (B : Abs) := [(k+1,{ B with
+    plain := B.plain.eraseDups
+    clean := B.clean.eraseDups
+    spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o) })]
   let goto (l : label) := ((label_pos l 0 code).map fun t => (t.toNat,A)).toList
   match control i with
-  | some (.enter n) => next { A with frame := n.toNat }
-  | some (.leave _) => next { A with frame := 0, saved := [], slot := none, spill := [] }
+  | some (.enter n) => next { A with frame := n.toNat, area := area code n.toNat }
+  | some (.leave _) => next { A with frame := 0, saved := [], slot := none, spill := [], area := (0,0) }
   | some (.jump l) => goto l
   | some (.branch _ l) => goto l ++ next A
   | some (.call id _) => next (A.called (promised P id))
@@ -46,12 +77,12 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
     | some (.store r ch,.Addrmode (some .RSP) none (.inl o)) => next (A.stored ch r o.toNat)
     | some (.load d ch,a) =>
       match a with
-      | .Addrmode (some .RAX) none (.inl _) => next (if A.link then A.loaded ch d none else A.fetched ch d)
-      | _ => next (A.fetched ch d)
+      | .Addrmode _ _ (.inr _) => next (A.fetched ch d)
+      | a => next (if (parts a).all fun r => decide (num r ∈ A.clean) then A.fetched ch d else A.loaded ch d none)
     | some (.store ..,_) => next A
     | none =>
       match i with
-      | .Pleaq d (.Addrmode none none (.inr _)) => next (A.fetched .Mint64 d)
+      | .Pleaq d (.Addrmode none none (.inr _)) | .Pmov_rs d _ => next (A.fetched .Mint64 d)
       | _ =>
         match lower i with
         | some ops => next (A.after i ops)

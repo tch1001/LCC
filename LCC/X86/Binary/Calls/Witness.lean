@@ -156,7 +156,14 @@ theorem Parts.Lists.inhabited {L : Parts} {p T V} (hL : L.Lists p T V) (h : Link
 theorem check_inhabited {name p obj exe} (hc : check name p obj exe = true) {bias depth sp ra : Nat}
     (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : State) :
     ∃ s', Caller (Input.parts ⟨name,p,obj,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
-  obtain ⟨_,T,V,_,h⟩ := check_sound hc
+  obtain ⟨_,T,V,_,h,_⟩ := check_sound hc
+  exact h.lists.inhabited h.toLinked low room high hra s
+
+theorem checkRun_inhabited {name p obj exe fuel k} (hc : checkRun name p obj exe fuel = some k)
+    {bias depth sp ra : Nat} (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp) (high : sp + 8 < 2^64)
+    (hra : ra < 2^64) (s : State) :
+    ∃ s', Caller (Input.parts ⟨name,p,obj,exe⟩) bias depth s' ∧ Framed sp ra s s' := by
+  obtain ⟨_,T,V,_,h,_⟩ := checkRun_sound hc
   exact h.lists.inhabited h.toLinked low room high hra s
 
 end LCC.Binary.Calls

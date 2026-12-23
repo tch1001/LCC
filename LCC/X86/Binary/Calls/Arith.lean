@@ -1,7 +1,7 @@
 /- Every integer operation of the Asm value domain is matched by the
    machine operation on words. A result which Asm leaves undefined
    matches anything, so only defined operands need an argument. -/
-import LCC.X86.Binary.Calls.Value
+import LCC.X86.Binary.Calls.Memory
 import LCC.X86.Binary.LoopFlags
 
 namespace LCC.Binary.Calls
@@ -127,12 +127,44 @@ theorem Rel.addl (hz : z = x + y) (ha : Rel w a x) (hb : Rel w b y) : Rel w (Val
               BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
             ac_rfl))
 
-theorem Rel.subl (hz : z = x - y) (hs : Scalar b) (ha : Rel w a x) (hb : Rel w b y) :
+theorem Scalar.spot {v : Val} (h : Scalar v) : Spot w v := by
+  cases v with
+  | Vptr b o => exact (h b o rfl).elim
+  | _ => trivial
+
+/-- The difference of two addresses in one block is that of their offsets. -/
+theorem Rel.differ {b b' : LCC.Block} {o o' : Ptrofs} (hs : Spot w (.Vptr b' o'))
+    (ha : Rel w (.Vptr b o) x) (hb : Rel w (.Vptr b' o') y) (e : b = b') :
+    x - y = POfs.to_int64 (POfs.sub o o') := by
+  subst e
+  have he : POfs.to_int64 (POfs.sub o o') = o - o' :=
+    (BitVec.ofInt_natCast ..).trans ((BitVec.ofNat_toNat ..).trans (BitVec.setWidth_eq _))
+  rw [he]
+  have ho : ∃ c, w.origin b = some c := by
+    unfold World.origin
+    rcases hs with hs | ⟨rfl,_⟩
+    · split
+      · exact ⟨_,rfl⟩
+      · obtain ⟨v,hv⟩ := Option.isSome_iff_exists.mp hs
+        exact ⟨_,by rw [hv]; rfl⟩
+    · exact ⟨_,if_pos rfl⟩
+  obtain ⟨c,hc⟩ := ho
+  rw [ha c hc, hb c hc]
+  simp only [BitVec.sub_eq_add_neg, BitVec.neg_add]
+  rw [show c + o + (-c + -o') = (c + -c) + (o + -o') by ac_rfl, BitVec.add_right_neg]
+  exact BitVec.zero_add _
+
+theorem Rel.subl (hz : z = x - y) (hs : Spot w b) (ha : Rel w a x) (hb : Rel w b y) :
     Rel w (Val.subl a b) z := by
   subst hz
   cases a <;> cases b <;> first
     | trivial
-    | exact (hs _ _ rfl).elim
+    | (rename_i b o b' o'
+       by_cases e : b = b'
+       · rw [show Val.subl (.Vptr b o) (.Vptr b' o') = .Vlong (POfs.to_int64 (POfs.sub o o')) from if_pos e]
+         exact Rel.differ hs ha hb e
+       · rw [show Val.subl (.Vptr b o) (.Vptr b' o') = .Vundef from if_neg e]
+         trivial)
     | (rw [show x = _ from ha, show y = _ from hb]; rfl)
     | (intro c hc
        simp only [Rel] at ha hb
@@ -501,22 +533,18 @@ private theorem overflow64 (x y : LCC.Int64) :
     show (I64.zero : LCC.Int64).toInt = 0 by decide, Int.sub_zero, Machine.flagValue, h]
   split <;> decide
 
-/-- Comparison of 64-bit integers. Addresses are excluded, since Asm
-    compares pointers by block and offset. -/
-theorem compare_longs_rel {w : World} {a b x y rs m choice} (sa : Scalar a) (sb : Scalar b)
-    (ha : Rel w a x) (hb : Rel w b y) :
-    FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) := by
+private theorem zero_flag (x y : Word) : ((x - y) == 0) = (x == y) := by
+  apply Bool.eq_iff_iff.mpr
+  simp [BitVec.sub_eq_iff_eq_add]
+
+private theorem compare_ints64 {w : World} {p q : LCC.Int64} {x y : Word} {rs m choice}
+    (ha : Rel w (.Vlong p) x) (hb : Rel w (.Vlong q) y) :
+    FlagRel (compare_longs (.Vlong p) (.Vlong q) rs m) (settle (subFlags x y) choice) := by
   intro c n h
   by_cases hc : c = .PF
   · subst hc; cases h
   obtain ⟨v,hv⟩ := sub_defined x y hc
   rw [settle_some hv]
-  cases a <;> cases b <;> first
-    | exact (sa _ _ rfl).elim
-    | exact (sb _ _ rfl).elim
-    | (cases c <;> first | exact (hc rfl).elim | cases h)
-    | skip
-  rename_i p q
   rw [show x = p from ha, show y = q from hb] at hv
   cases c with
   | PF => exact (hc rfl).elim
@@ -525,10 +553,7 @@ theorem compare_longs_rel {w : World} {a b x y rs m choice} (sa : Scalar a) (sb 
     change Val.of_bool (p == q) = _ at h
     rw [of_bool] at h
     injection h with h
-    rw [← h, ← hv]
-    congr 1
-    apply Bool.eq_iff_iff.mpr
-    simp [BitVec.sub_eq_iff_eq_add]
+    rw [← h, ← hv, zero_flag]
   | CF =>
     injection hv with hv
     change Val.of_bool (I64.ltu p q) = _ at h
@@ -548,5 +573,159 @@ theorem compare_longs_rel {w : World} {a b x y rs m choice} (sa : Scalar a) (sb 
     injection h with h
     rw [← h, ← hv]
     exact overflow64 _ _
+
+/-- What Asm says about flags after comparing addresses. -/
+private theorem flags_of {a b : Val} {x y : Word} {rs m choice}
+    (zero : ∀ v, Val.cmplu_bool (Mem.valid_pointer m) .Ceq a b = some v → v = (x == y))
+    (carry : ∀ v, Val.cmplu_bool (Mem.valid_pointer m) .Clt a b = some v → v = decide (x.toNat < y.toNat))
+    (sign : ∀ n, Val.subl a b = .Vlong n → n = x - y) (over : Val.subl_overflow a b = .Vundef) :
+    FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) := by
+  have total : ∀ {c : Comparison} {n}, Val.maketotal (Val.cmplu (Mem.valid_pointer m) c a b) = .Vint n →
+      ∃ v, Val.cmplu_bool (Mem.valid_pointer m) c a b = some v ∧ n = Machine.flagValue v := by
+    intro c n h
+    unfold Val.cmplu at h
+    cases hc : Val.cmplu_bool (Mem.valid_pointer m) c a b with
+    | none => rw [hc] at h; exact nomatch h
+    | some v =>
+      rw [hc] at h
+      change Val.of_bool v = _ at h
+      rw [of_bool] at h
+      injection h with h
+      exact ⟨v,rfl,h.symm⟩
+  intro c n h
+  cases c with
+  | PF => exact nomatch h
+  | ZF =>
+    change Val.maketotal (Val.cmplu _ .Ceq a b) = _ at h
+    obtain ⟨v,hv,rfl⟩ := total h
+    rw [zero v hv]
+    exact congrArg Machine.flagValue ((settle_some rfl).trans (zero_flag x y)).symm
+  | CF =>
+    change Val.maketotal (Val.cmplu _ .Clt a b) = _ at h
+    obtain ⟨v,hv,rfl⟩ := total h
+    rw [carry v hv]
+    exact congrArg Machine.flagValue (settle_some rfl).symm
+  | SF =>
+    change Val.negativel (Val.subl a b) = _ at h
+    cases hs : Val.subl a b with
+    | Vlong k =>
+      rw [hs] at h
+      change Val.Vint _ = _ at h
+      injection h with h
+      rw [← h, sign k hs]
+      exact (sign64 _).trans (congrArg Machine.flagValue (settle_some rfl).symm)
+    | _ => rw [hs] at h; exact nomatch h
+  | OF =>
+    change Val.subl_overflow a b = _ at h
+    rw [over] at h
+    exact nomatch h
+
+/-- Comparison of 64-bit integers and of addresses. Asm compares addresses
+    by block and offset, and only those of permitted places. -/
+theorem compare_longs_rel {w : World} {a b x y rs m choice} (hw : w.Fits) (hd : Data w m)
+    (sa : Spot w a) (sb : Spot w b) (ha : Rel w a x) (hb : Rel w b y) :
+    FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) := by
+  have nat : ∀ {z : Int}, 0 < z → z < 2^64 → ((BitVec.ofInt 64 z).toNat : Int) = z := by
+    intro z lo hi
+    rw [word_toNat (by omega) hi, Int.toNat_of_nonneg (by omega)]
+  have ends : ∀ {v v' : Bool}, (v && v') = true → v = true ∧ v' = true := Bool.and_eq_true_iff.mp
+  -- An address in a permitted place is not null.
+  have null : ∀ {b o x} {n : LCC.Int64} {v}, Spot w (.Vptr b o) → Rel w (.Vptr b o) x → ∀ c,
+      (if I64.eq n I64.zero && Val.weak_valid_ptr (Mem.valid_pointer m) b (POfs.unsigned o)
+        then Val.cmp_different_blocks c else none) = some v →
+      n = 0 ∧ x.toNat ≠ 0 ∧ Val.cmp_different_blocks c = some v := by
+    intro b o x n v hs hr c h
+    split at h
+    · next hc =>
+      obtain ⟨h1,h2⟩ := ends hc
+      obtain ⟨lo,hi⟩ := hs.inside hw hd h2
+      have := nat lo hi
+      rw [← hs.word hw hr] at this
+      refine ⟨of_decide_eq_true h1,by omega,h⟩
+    · exact nomatch h
+  cases a <;> cases b
+  case Vlong.Vlong => exact compare_ints64 ha hb
+  case Vptr.Vptr b o b' o' =>
+    have ordered : b = b' → ∀ v c, Val.cmplu_bool (Mem.valid_pointer m) c (.Vptr b o) (.Vptr b' o') = some v →
+        v = POfs.cmpu c o o' ∧ (x.toNat : Int) = w.base b + POfs.unsigned o ∧
+          (y.toNat : Int) = w.base b + POfs.unsigned o' := by
+      rintro rfl v c h
+      change (if b = b then if _ then _ else _ else _) = _ at h
+      rw [if_pos rfl] at h
+      split at h
+      · next hc =>
+        obtain ⟨h1,h2⟩ := ends hc
+        obtain ⟨lo,hi⟩ := sa.inside hw hd h1
+        obtain ⟨lo',hi'⟩ := sb.inside hw hd h2
+        refine ⟨(Option.some.inj h).symm,?_,?_⟩
+        · rw [sa.word hw ha]; exact nat lo hi
+        · rw [sb.word hw hb]; exact nat lo' hi'
+      · exact nomatch h
+    have distinct : b ≠ b' → ∀ v c, Val.cmplu_bool (Mem.valid_pointer m) c (.Vptr b o) (.Vptr b' o') = some v →
+        x ≠ y ∧ Val.cmp_different_blocks c = some v := by
+      intro e v c h
+      change (if b = b' then _ else if _ then _ else _) = _ at h
+      rw [if_neg e] at h
+      split at h
+      · next hc =>
+        obtain ⟨h1,h2⟩ := ends hc
+        have := sa.apart hw hd sb e h1 h2
+        obtain ⟨lo,hi⟩ := sa.inside hw hd (Bool.or_eq_true_iff.mpr (.inl h1))
+        obtain ⟨lo',hi'⟩ := sb.inside hw hd (Bool.or_eq_true_iff.mpr (.inl h2))
+        refine ⟨fun e => ?_,h⟩
+        have hx := nat lo hi
+        have hy := nat lo' hi'
+        rw [← sa.word hw ha] at hx
+        rw [← sb.word hw hb] at hy
+        rw [e] at hx
+        omega
+      · exact nomatch h
+    refine flags_of ?_ ?_ ?_ rfl
+    · intro v h
+      by_cases e : b = b'
+      · obtain ⟨rfl,hx,hy⟩ := ordered e v _ h
+        apply Bool.eq_iff_iff.mpr
+        change (o == o') = true ↔ _
+        rw [beq_iff_eq, beq_iff_eq, ← BitVec.toNat_inj, ← BitVec.toNat_inj]
+        change _ = _ + ((o.toNat : Nat) : Int) at hx
+        change _ = _ + ((o'.toNat : Nat) : Int) at hy
+        omega
+      · obtain ⟨hn,h⟩ := distinct e v _ h
+        cases h
+        exact (beq_eq_false_iff_ne.mpr hn).symm
+    · intro v h
+      by_cases e : b = b'
+      · obtain ⟨rfl,hx,hy⟩ := ordered e v _ h
+        change I64.ltu o o' = _
+        change _ = _ + ((o.toNat : Nat) : Int) at hx
+        change _ = _ + ((o'.toNat : Nat) : Int) at hy
+        apply Bool.eq_iff_iff.mpr
+        rw [decide_eq_true_eq]
+        change BitVec.ult o o' = true ↔ _
+        rw [BitVec.ult, decide_eq_true_eq]
+        omega
+      · exact nomatch (distinct e v _ h).2
+    · intro n h
+      change (if b = b' then _ else _) = _ at h
+      split at h
+      · next e =>
+        injection h with h
+        exact h.symm.trans (Rel.differ sb ha hb e).symm
+      · exact nomatch h
+  case Vptr.Vlong b o q =>
+    refine flags_of (fun v h => ?_) (fun v h => nomatch (null sa ha _ h).2.2) nofun rfl
+    obtain ⟨rfl,hx,h⟩ := null sa ha _ h
+    cases h
+    refine (beq_eq_false_iff_ne.mpr fun e => hx ?_).symm
+    rw [e, show y = 0 from hb]
+    rfl
+  case Vlong.Vptr p b o =>
+    refine flags_of (fun v h => ?_) (fun v h => nomatch (null sb hb _ h).2.2) nofun rfl
+    obtain ⟨rfl,hx,h⟩ := null sb hb _ h
+    cases h
+    refine (beq_eq_false_iff_ne.mpr fun e => hx ?_).symm
+    rw [← e, show x = 0 from ha]
+    rfl
+  all_goals exact flags_of nofun nofun nofun rfl
 
 end LCC.Binary.Calls

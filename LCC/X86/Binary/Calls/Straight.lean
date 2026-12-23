@@ -237,14 +237,14 @@ theorem Facts.small {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A e 
   have := h.low
   omega
 
-theorem Facts.plain_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+theorem Facts.lowered_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
     (formed : A.Formed) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
-    (sp : rsp ∉ touched i ops) (integers : ∀ r ∈ scalars i, num r ∈ A.plain)
+    (sp : rsp ∉ touched i ops) (spots : ∀ r ∈ scalars i, Spot E.w (rs (.IR r)))
     (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) low hx (fun r hr => h.plain r (integers r hr)) h.regs h.flags
+  have L := lower_sound (w := E.w) low hx good.fits h.data spots h.regs h.flags
   have hsub : ∀ r, r ∉ touched i ops → r ∉ ops.flatMap Op.writes :=
     fun r hr hr' => hr (List.mem_append_right _ hr')
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
@@ -302,6 +302,15 @@ theorem Facts.plain_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
       rw [L.same r (of_decide_eq_true hn)]
       exact h.clean r hr
 
+theorem Facts.plain_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+    {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
+    (formed : A.Formed) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
+    (sp : rsp ∉ touched i ops) (integers : ∀ r ∈ scalars i, num r ∈ A.plain)
+    (next : f.Reaches (k+1) (A.after i ops) pc')
+    (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t :=
+  h.lowered_step good formed low code sp (fun r hr => (h.plain r (integers r hr)).spot) next hx choices
+
 /-! ## Moving RSP -/
 
 /-- Any single operation of the lowering, at its place in the function. -/
@@ -326,14 +335,14 @@ theorem callee_rsp {r : Reg} (h : r ∈ callee) : r ≠ rsp := by
   intro e; subst e; revert h; decide
 
 theorem Facts.enter_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
-    {pc size : Nat} {n : LCC.Int64} {rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    {pc size : Nat} {n : LCC.Int64} {area rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.alu true .sub rsp (.imm (I64.signed n))⟩)
     (bare : A.frame = 0 ∧ A.saved = [] ∧ A.slot = none ∧ A.spill = [])
-    (next : f.Reaches (k+1) { A with frame := n.toNat } (pc+size))
+    (next : f.Reaches (k+1) { A with frame := n.toNat, area := area } (pc+size))
     (hx : exec ge fn (.Psubq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx nofun h.regs h.flags
+  have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx good.fits h.data nofun h.regs h.flags
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := h.single good formed code L choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>
@@ -398,11 +407,11 @@ theorem Facts.leave_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     {pc size : Nat} {n : LCC.Int64} {rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.alu true .add rsp (.imm (I64.signed n))⟩)
     (whole : A.frame = n.toNat)
-    (next : f.Reaches (k+1) { A with frame := 0, saved := [], slot := none, spill := [] } (pc+size))
+    (next : f.Reaches (k+1) { A with frame := 0, saved := [], slot := none, spill := [], area := (0,0) } (pc+size))
     (hx : exec ge fn (.Paddq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) (i := .Paddq_ri .RSP n) rfl hx nofun h.regs h.flags
+  have L := lower_sound (w := E.w) (i := .Paddq_ri .RSP n) rfl hx good.fits h.data nofun h.regs h.flags
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := h.single good formed code L choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>

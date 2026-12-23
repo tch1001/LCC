@@ -1,6 +1,7 @@
-/- How much stack an execution of the expanded Asm needs, and an evaluator
-   which measures it. -/
+/- How much stack an execution of the expanded Asm needs, whether it meets
+   the conditions of guarded lines, and an evaluator for both. -/
 import LCC.X86.Binary.Calls.Simulation
+import LCC.X86.Binary.Calls.Guard
 import LCC.X86.AsmexpandProof.Behavior
 
 namespace LCC.Binary.Calls
@@ -15,6 +16,13 @@ def Reached (p : Asm.program) (st : Asm.State) : Prop :=
     full stack of the Asm semantics always does. -/
 def Enough (p : Asm.program) (depth : Nat) : Prop :=
   (depth : Int) = outer ∨ (depth : Int) ≤ outer ∧ ∀ st, Reached p st → Shallow depth st
+
+/-- The execution meets the condition of every guarded line. -/
+def Safe (p : Asm.program) (T : List Fn) (V : List Var) : Prop :=
+  ∀ st, Reached p st → Guard T V (Genv.globalenv p) st
+
+theorem Safe.closed {p : Asm.program} {T V} (h : Calls.closed T = true) : Safe p T V :=
+  fun st _ => closed_guard h st
 
 theorem Enough.full (p : Asm.program) : Enough p 8388600 := .inl (by decide)
 
@@ -76,40 +84,48 @@ theorem tidy_eq (st : Asm.State) : tidy st = st := by
     | _ => rfl
   exact congrArg (Asm.State.State · m) this
 
-/-- The largest distance during a complete execution. -/
-def measure (ge : genv) : Nat → Asm.State → Option Nat
+/-- The largest distance during a complete execution whose states all pass a
+    test. -/
+def measure (ok : Asm.State → Bool) (ge : genv) : Nat → Asm.State → Option Nat
   | fuel, st => go fuel st 0
 where
   go : Nat → Asm.State → Nat → Option Nat
   | 0, _, _ => none
   | fuel+1, st, d =>
-    match tick exec ge st with
-    | none => some (max d (used st))
-    | some st' => go fuel (tidy st') (max d (used st))
+    if ok st then
+      match tick exec ge st with
+      | none => some (max d (used st))
+      | some st' => go fuel (tidy st') (max d (used st))
+    else none
 
-def depthOf (p : Asm.program) (fuel : Nat) : Option Nat := do
+/-- Run the expanded Asm and test every state. -/
+def survey (ok : Asm.State → Bool) (p : Asm.program) (fuel : Nat) : Option Nat := do
   let st ← start p
-  let d ← measure (Genv.globalenv p) fuel st
+  let d ← measure ok (Genv.globalenv p) fuel st
   if (d : Int) ≤ outer then some d else none
 
-private theorem go_sound {ge : genv} {fuel st c d} (h : measure.go ge fuel st c = some d) :
-    c ≤ d ∧ ∀ {t : Trace} {u}, Smallstep.Star Step ge st t u → used u ≤ d := by
+def depthOf (p : Asm.program) (fuel : Nat) : Option Nat := survey (fun _ => true) p fuel
+
+private theorem go_sound {ok : Asm.State → Bool} {ge : genv} {fuel st c d} (h : measure.go ok ge fuel st c = some d) :
+    c ≤ d ∧ ∀ {t : Trace} {u}, Smallstep.Star Step ge st t u → used u ≤ d ∧ ok u = true := by
   induction fuel generalizing st c with
   | zero => exact nomatch h
   | succ fuel ih =>
     rw [measure.go] at h
+    split at h <;> try contradiction
+    next hok =>
     split at h
     · next hn =>
       cases h
       refine ⟨Nat.le_max_left _ _,fun hs => ?_⟩
       cases hs with
-      | refl => exact Nat.le_max_right _ _
+      | refl => exact ⟨Nat.le_max_right _ _,hok⟩
       | step one => rw [one.2] at hn; exact nomatch hn
     · next st' hn =>
       obtain ⟨hd,hr⟩ := ih h
       refine ⟨Nat.le_trans (Nat.le_max_left _ _) hd,fun hs => ?_⟩
       cases hs with
-      | refl => exact Nat.le_trans (Nat.le_max_right _ _) hd
+      | refl => exact ⟨Nat.le_trans (Nat.le_max_right _ _) hd,hok⟩
       | step one rest =>
         have := one.2
         rw [hn] at this
@@ -117,18 +133,27 @@ private theorem go_sound {ge : genv} {fuel st c d} (h : measure.go ge fuel st c 
         rw [tidy_eq] at hr
         exact hr rest
 
-theorem measure_sound {ge : genv} {fuel st d} (h : measure ge fuel st = some d) {t : Trace} {u}
-    (hs : Smallstep.Star Step ge st t u) : used u ≤ d := (go_sound h).2 hs
+theorem measure_sound {ok : Asm.State → Bool} {ge : genv} {fuel st d} (h : measure ok ge fuel st = some d)
+    {t : Trace} {u} (hs : Smallstep.Star Step ge st t u) : used u ≤ d ∧ ok u = true := (go_sound h).2 hs
 
-theorem depthOf_sound {p : Asm.program} {fuel d} (h : depthOf p fuel = some d) : Enough p d := by
-  simp only [depthOf, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+theorem survey_sound {ok : Asm.State → Bool} {p : Asm.program} {fuel d} (h : survey ok p fuel = some d) :
+    Enough p d ∧ ∀ st, Reached p st → ok st = true := by
+  simp only [survey, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨st,hs,d',hd,h⟩ := h
   split at h <;> try contradiction
   next hle =>
   cases h
-  refine .inr ⟨hle,fun u hu => ?_⟩
-  obtain ⟨st₀,hs',hstar⟩ := hu
-  cases Option.some.inj (hs.symm.trans hs')
-  exact used_shallow (measure_sound hd hstar)
+  have key : ∀ u, Reached p u → used u ≤ d ∧ ok u = true := by
+    rintro u ⟨st₀,hs',hstar⟩
+    cases Option.some.inj (hs.symm.trans hs')
+    exact measure_sound hd hstar
+  exact ⟨.inr ⟨hle,fun u hu => used_shallow (key u hu).1⟩,fun u hu => (key u hu).2⟩
+
+theorem depthOf_sound {p : Asm.program} {fuel d} (h : depthOf p fuel = some d) : Enough p d :=
+  (survey_sound h).1
+
+theorem survey_safe {p : Asm.program} {T V fuel d} (h : survey (guarded T V (Genv.globalenv p)) p fuel = some d) :
+    Enough p d ∧ Safe p T V :=
+  ⟨(survey_sound h).1,fun st hs => guarded_sound ((survey_sound h).2 st hs)⟩
 
 end LCC.Binary.Calls
