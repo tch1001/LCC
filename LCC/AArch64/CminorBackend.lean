@@ -10,14 +10,9 @@ variable [abi : ABI] [CompilerOptions] [Selection.IfConversionHeuristic]
   [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
-/-- `SelectOp.symbol_is_relocatable` and `Asmgen` ask the same question. A
-    symbol whose address needs a relocated load has no absolute addressing. -/
-@[reducible] def relocation (syms : Asmgen.Symbols) : SelectOp.SymbolRelocationOracle :=
-  ⟨syms.relocatable⟩
-
 /-- Selection fails unless the program declares the 64-bit runtime helpers. -/
 def select (syms : Asmgen.Symbols) (p : Cminor.program) : Res CminorSel.program :=
-  letI := relocation syms
+  letI := OptBackend.relocation syms
   Selection.sel_program p
 
 def compile (syms : Asmgen.Symbols) (p : Cminor.program) : Res Asm.Program :=
@@ -29,7 +24,7 @@ omit [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
 theorem selection (syms : Asmgen.Symbols) :
     SoundTranslation Cminor.semantics CminorSel.semantics (select syms) :=
-  letI := relocation syms
+  letI := OptBackend.relocation syms
   .ofRel Selectionproof.match_prog Selectionproof.transf_program_match
     fun p tp h => Selectionproof.transf_program_correct p tp h
 

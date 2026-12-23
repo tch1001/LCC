@@ -1,6 +1,5 @@
 /- The verified compiler from CompCert C to unexpanded AArch64 assembly:
-   driver/Compiler.v for this target, without the optional passes Constprop,
-   CSE and Deadcode. -/
+   driver/Compiler.v for this target, with all its passes. -/
 import LCC.AArch64.CminorBackend
 import LCC.AArch64.Cminorgenproof
 import LCC.AArch64.Cshmgenproof

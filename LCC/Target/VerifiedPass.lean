@@ -23,6 +23,9 @@ def Graph {S T : Type} (f : S → Res T) (p : S) (tp : T) : Prop := f p = .ok tp
 def passIf {A : Type} (flag : Bool) (f : A → Res A) (p : A) : Res A :=
   if flag then f p else .ok p
 
+/-- A transformation that never fails, as one that may. -/
+def total {A B : Type} (f : A → B) (p : A) : Res B := .ok (f p)
+
 theorem bind_ok {A B : Type} {x : Res A} {f : A → Res B} {b : B} :
     x.bind f = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
   cases x <;> simp [Res.bind]
@@ -107,7 +110,7 @@ theorem VerifiedPass.total (f : A → B)
     [link : TransfLink (match_program (F₁ := A) (V₁ := V) (fun _ x y => y = f x) Eq)]
     (sim : ∀ p tp, match_program (fun _ x y => y = f x) Eq p tp →
       ForwardSimulation (ssem p) (tsem tp)) :
-    VerifiedPass ssem tsem (Graph fun p => .ok (transform_program f p)) where
+    VerifiedPass ssem tsem (Graph (total (transform_program f))) where
   linked := ⟨fun l h₁ h₂ => by
     cases h₁
     cases h₂

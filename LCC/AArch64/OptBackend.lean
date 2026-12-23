@@ -1,5 +1,8 @@
 /- Verified AArch64 compilation from RTL as RTLgen produces it: the RTL to RTL
    passes of Compiler.transf_rtl_program in front of RtlBackend. -/
+import LCC.AArch64.CSEproof
+import LCC.AArch64.Constpropproof
+import LCC.AArch64.Deadcodeproof
 import LCC.AArch64.Inliningproof
 import LCC.AArch64.Renumberproof
 import LCC.AArch64.RtlBackend
@@ -11,31 +14,45 @@ open Smallstep Target
 
 variable [abi : ABI] [CompilerOptions] [Inlining.InliningOracle]
 
-/-- The RTL passes. Inlining follows an oracle: any choice of the calls to
-    expand is correct. -/
-def optimize (p : RTL.program) : Res RTL.program :=
-  (passIf (optim_tailcalls ()) (fun p => .ok (Tailcall.transf_program p)) p).bind fun p =>
+/-- `SelectOp.symbol_is_relocatable` and `Asmgen` ask the same question. A
+    symbol whose address needs a relocated load has no absolute addressing. -/
+@[reducible] def relocation (syms : Asmgen.Symbols) : SelectOp.SymbolRelocationOracle :=
+  ⟨syms.relocatable⟩
+
+/-- Constant propagation with the relocations of the target. -/
+def propagate (syms : Asmgen.Symbols) (p : RTL.program) : RTL.program :=
+  letI := relocation syms
+  Constprop.transf_program p
+
+/-- The RTL passes, in CompCert's order and under its options. Inlining
+    follows an oracle: any choice of the calls to expand is correct. -/
+def optimize (syms : Asmgen.Symbols) (p : RTL.program) : Res RTL.program :=
+  (passIf (optim_tailcalls ()) (total Tailcall.transf_program) p).bind fun p =>
   (Inlining.transf_program p).bind fun p =>
-  Unusedglob.transform_program (Renumber.transf_program p)
+  (total Renumber.transf_program p).bind fun p =>
+  (passIf (optim_constprop ()) (total (propagate syms)) p).bind fun p =>
+  (passIf (optim_constprop ()) (total Renumber.transf_program) p).bind fun p =>
+  (passIf (optim_CSE ()) CSE.transf_program p).bind fun p =>
+  (passIf (optim_redundancy ()) Deadcode.transf_program p).bind Unusedglob.transform_program
 
 variable [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
 def compile (syms : Asmgen.Symbols) (p : RTL.program) : Res Asm.Program :=
-  (optimize p).bind (RtlBackend.compile syms)
+  (optimize syms p).bind (RtlBackend.compile syms)
 
 variable [ExternalCalls]
 
 omit [CompilerOptions] [Inlining.InliningOracle] [Linearize.EnumerationOracle]
   [Allocation.RegallocOracle] in
 theorem tailcall : VerifiedPass RTL.semantics RTL.semantics
-    (Graph fun p => .ok (Tailcall.transf_program p)) :=
+    (Graph (total Tailcall.transf_program)) :=
   .total Tailcall.transf_fundef (link := TransfTotalLink Tailcall.transf_function)
     fun p tp h => Tailcallproof.transf_program_correct p tp h
 
 omit [CompilerOptions] [Inlining.InliningOracle] [Linearize.EnumerationOracle]
   [Allocation.RegallocOracle] in
 theorem renumber : VerifiedPass RTL.semantics RTL.semantics
-    (Graph fun p => .ok (Renumber.transf_program p)) :=
+    (Graph (total Renumber.transf_program)) :=
   .total Renumber.transf_fundef (link := TransfTotalLink Renumber.transf_function)
     fun p tp h => Renumberproof.transf_program_correct p tp h
 
@@ -47,6 +64,33 @@ theorem inlining : SoundTranslation RTL.semantics RTL.semantics Inlining.transf_
   .ofRel Inliningproof.match_prog (fun _ _ => Inliningproof.transf_program_match)
     fun p tp h => Inliningproof.transf_program_correct p tp h
 
+omit [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem constprop (syms : Asmgen.Symbols) :
+    SoundTranslation RTL.semantics RTL.semantics (total (propagate syms)) :=
+  letI := relocation syms
+  haveI : TransfLink Constpropproof.match_prog := by
+    unfold Constpropproof.match_prog Constprop.transf_fundef
+    infer_instance
+  .ofRel Constpropproof.match_prog
+    (fun p _ h => by cases h; exact Constpropproof.transf_program_match p)
+    fun p tp h => Constpropproof.transf_program_correct p tp h
+
+omit [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem cse : SoundTranslation RTL.semantics RTL.semantics CSE.transf_program :=
+  haveI : TransfLink CSEproof.match_prog := by
+    unfold CSEproof.match_prog CSE.transf_fundef
+    infer_instance
+  .ofRel CSEproof.match_prog (fun _ _ => CSEproof.transf_program_match)
+    fun p tp h => CSEproof.transf_program_correct p tp h
+
+omit [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem deadcode : SoundTranslation RTL.semantics RTL.semantics Deadcode.transf_program :=
+  haveI : TransfLink Deadcodeproof.match_prog := by
+    unfold Deadcodeproof.match_prog Deadcode.transf_fundef
+    infer_instance
+  .ofRel Deadcodeproof.match_prog (fun _ _ => Deadcodeproof.transf_program_match)
+    fun p tp h => Deadcodeproof.transf_program_correct p tp h
+
 omit [CompilerOptions] [Inlining.InliningOracle] [Linearize.EnumerationOracle]
   [Allocation.RegallocOracle] in
 theorem unusedglob : SoundTranslation RTL.semantics RTL.semantics Unusedglob.transform_program :=
@@ -54,13 +98,18 @@ theorem unusedglob : SoundTranslation RTL.semantics RTL.semantics Unusedglob.tra
     fun _ _ => Unusedglobproof.transf_program_correct
 
 omit [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
-theorem optimize_sound : SoundTranslation RTL.semantics RTL.semantics optimize :=
-  (SoundTranslation.optional _ (.ofPass tailcall)).bind
-    (inlining.bind ((SoundTranslation.ofPass renumber).bind unusedglob))
+theorem optimize_sound (syms : Asmgen.Symbols) :
+    SoundTranslation RTL.semantics RTL.semantics (optimize syms) :=
+  (SoundTranslation.optional _ (.ofPass tailcall)).bind <| inlining.bind <|
+    (SoundTranslation.ofPass renumber).bind <|
+    (SoundTranslation.optional _ (constprop syms)).bind <|
+    (SoundTranslation.optional _ (.ofPass renumber)).bind <|
+    (SoundTranslation.optional _ cse).bind <|
+    (SoundTranslation.optional _ deadcode).bind unusedglob
 
 theorem sound (syms : Asmgen.Symbols) (rel : Asm.Relocation) :
     SoundTranslation RTL.semantics (Asm.semantics abi.kind rel) (compile syms) :=
-  optimize_sound.bind (.ofPass (RtlBackend.verified syms rel))
+  (optimize_sound syms).bind (.ofPass (RtlBackend.verified syms rel))
 
 variable {syms : Asmgen.Symbols} {p : RTL.program} {tp : Asm.Program} (rel : Asm.Relocation)
 

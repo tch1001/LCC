@@ -26,7 +26,6 @@ open Asm
 /-! ## Compilation -/
 
 structure Compiled where
-  source : Csyntax.program
   code : Asm.Program
   atoms : Atoms.Table
 
@@ -50,16 +49,18 @@ def compile (kind : Archi.AbiKind) (flags : Clflags) (name text : String) :
         | .AAPCS64 => C2C.atom_needs_GOT_access flags decls
       aligned := fun id size => C2C.atom_is_aligned decls id size.toNat }
   match Compiler.transf_c_program syms translation.csyntax with
-  | .ok code => pure ⟨translation.csyntax, code, atoms⟩
+  | .ok code => pure ⟨code, atoms⟩
   | .error m => throw (String.join (m.map fun
       | .MSG s => s
       | .CTX p | .POS p => Atoms.extern_atom atoms p))
 
 /-! ## Registers
 
-  `Asm.set` represents a register file as a chain of closures. The loop
-  tabulates it from time to time. The compiler must not move the tabulation
-  into a closure, hence `noinline` and the function on states. -/
+  `Asm.set` represents a register file as a chain of closures, and compiled
+  code evaluates the values stored by `nextinstr` or `compare_int` at each
+  read. The loop therefore tabulates the registers after each step. The
+  compiler must not move the tabulation into a closure, hence `noinline` and
+  the function on states. -/
 
 def index : Preg → Nat
   | .IR r => r.ctorIdx
@@ -68,7 +69,7 @@ def index : Preg → Nat
   | .SP => 67
   | .PC => 68
 
-def registers : List Preg :=
+def registers : Array Preg := .mk <|
   [.X0, .X1, .X2, .X3, .X4, .X5, .X6, .X7, .X8, .X9, .X10, .X11, .X12, .X13, .X14, .X15, .X16,
     .X17, .X18, .X19, .X20, .X21, .X22, .X23, .X24, .X25, .X26, .X27, .X28, .X29, .X30].map .IR ++
   [.D0, .D1, .D2, .D3, .D4, .D5, .D6, .D7, .D8, .D9, .D10, .D11, .D12, .D13, .D14, .D15, .D16,
@@ -77,11 +78,13 @@ def registers : List Preg :=
 
 @[noinline] def fromTable (table : Array Val) : Regset := fun r => table.getD (index r) .Vundef
 
-@[noinline] def tabulate (rs : Regset) : Array Val := (registers.map rs).toArray
+@[noinline] def tabulate (rs : Regset) : Array Val := registers.map rs
 
 theorem fromTable_tabulate (rs : Regset) : fromTable (tabulate rs) = rs := by
   funext r
-  rcases r with r | r | r | _ | _ <;> (try cases r) <;> rfl
+  have h : registers[index r]? = some r := by
+    rcases r with r | r | r | _ | _ <;> (try cases r) <;> rfl
+  simp [fromTable, tabulate, h]
 
 @[noinline] def compact : State → State
   | .State rs m => .State (fromTable (tabulate rs)) m
@@ -97,7 +100,6 @@ abbrev Args := List Val
 structure Machine where
   kind : Archi.AbiKind
   genv : Genv
-  csem : LCC.Csem.genv
   rel : Relocation
 
 inductive Outcome where
@@ -112,6 +114,36 @@ def writeBytes (s : String) : IO Unit := do
 
 def float1 (f : _root_.Float → _root_.Float) (v : LCC.Float) : Val :=
   .Vfloat (LCC.Float.of_bits (I64.repr (f (.ofBits (.ofNat (LCC.Float.to_bits v).toNat))).toBits.toNat))
+
+/-- The external functions with a meaning of their own, and the bit builtins,
+    which CompCert defines by their expansion. A volatile access goes to the
+    memory, which is one of the behaviors that the semantics allows. -/
+def known (ef : ExternalFunction) (args : Args) (m : Mem) : Option (Val × Mem) :=
+  let world : World := ⟨fun _ _ _ => none, fun _ _ _ _ => none, fun _ _ _ _ _ => none, []⟩
+  let value : Option (World × Trace × Val × Mem) → Option (Val × Mem) :=
+    Option.map fun (_, _, v, m) => (v, m)
+  match ef, args with
+  | .EF_vload chunk, [a] => (Mem.loadv chunk m a).map (·, m)
+  | .EF_vstore chunk, [a, v] => (Mem.storev chunk m a v).map (.Vundef, ·)
+  | .EF_malloc, _ => value (Cexec.do_ef_malloc world args m)
+  | .EF_free, _ => value (Cexec.do_ef_free world args m)
+  | .EF_memcpy size al, _ => value (Cexec.do_ef_memcpy size al world args m)
+  | .EF_debug .., _ | .EF_annot .., _ | .EF_builtin "__builtin_membar" _, _ => some (.Vundef, m)
+  | .EF_annot_val .., [v] => some (v, m)
+  | .EF_builtin name sg, _ | .EF_runtime name sg, _ =>
+    match lookup_builtin_function name sg, args with
+    | some f, _ => (builtin_function_sem f args).map (·, m)
+    | none, [.Vint n] => (bits name 32 n.toNat).map (·, m)
+    | none, [.Vlong n] => (bits name 64 n.toNat).map (·, m)
+    | none, _ => none
+  | _, _ => none
+where
+  bits (name : String) (width n : Nat) : Option Val :=
+    if n = 0 then none
+    else if name.startsWith "__builtin_clz" then some (.Vint (I32.repr (width - 1 - n.log2 : Nat)))
+    else if name.startsWith "__builtin_ctz" then
+      ((List.range width).find? n.testBit).map fun i => .Vint (I32.repr i)
+    else none
 
 def argument (abi : Archi.AbiKind) (rs : Regset) (m : Mem) (sg : Signature) : Option Args :=
   let one : Loc → Option Val
@@ -150,6 +182,15 @@ where slot := do
   let v ← Mem.loadv (va.slot ty) m (Val.offset_ptr (rs .SP) (POfs.repr va.stack))
   return (v, { va with stack := va.stack + 8 })
 
+/-- `Interp.format_printf_value` prints an error text for an argument of the
+    wrong kind, in particular for an undefined one. Here the run is stuck. -/
+def formatValue (m : Mem) (spec : Interp.PrintfConversion) (v : Val) : Option String :=
+  match spec.conversion, v with
+  | 'p', .Vlong n => some (if n = 0 then "(nil)" else "0x" ++ String.ofList (Nat.toDigits 16 n.toNat))
+  | 'p', .Vptr .. | _, .Vint _ | _, .Vlong _ | _, .Vfloat _ =>
+    some (Interp.format_printf_value 0 m spec v)
+  | _, _ => none
+
 def pad (spec : Interp.PrintfConversion) (s : String) : String :=
   let blanks := String.ofList (List.replicate (spec.width.getD 0 - s.length) ' ')
   if spec.flags.contains '-' then s ++ blanks else blanks ++ s
@@ -163,7 +204,7 @@ partial def format (rs : Regset) (m : Mem) (va : VaList) : List Char → List Ch
     if spec.conversion = '%' then emit "%" va
     else if "aeEfgG".toList.contains spec.conversion then
       let (v, va) ← va.next rs m .Tfloat
-      emit (Interp.format_printf_value 0 m spec v) va
+      emit (← formatValue m spec v) va
     else if spec.conversion = 's' then
       let (.Vptr b ofs, va) ← va.next rs m .Tlong | none
       let limit := spec.precision.getD 1000000
@@ -175,7 +216,7 @@ partial def format (rs : Regset) (m : Mem) (va : VaList) : List Char → List Ch
       emit (pad spec (String.ofList (chars limit (POfs.unsigned ofs)))) va
     else
       let (v, va) ← va.next rs m (if wide || spec.conversion = 'p' then .Tlong else .Tint)
-      emit (Interp.format_printf_value 0 m { spec with length := if wide then "ll" else spec.length } v) va
+      emit (← formatValue m { spec with length := if wide then "ll" else spec.length } v) va
   | done, c :: rest => format rs m va (c :: done) rest
 
 def builtinArgument (ge : Genv) (rs : Regset) (m : Mem) : BuiltinArg Preg → Option Val
@@ -199,11 +240,10 @@ partial def loop (vm : Machine) (count : Nat) (s : State) : IO (Except Outcome S
   let .State rs m := s
   if rs .PC = Vnullptr then return .ok s
   if count = steps then return .error (.stuck "too many steps")
-  if count % 32 = 31 then loop vm (count + 1) (compact s)
-  else match advance vm.rel vm.genv s with
-  | some s => loop vm (count + 1) s
+  match advance vm.rel vm.genv s with
+  | some s => loop vm (count + 1) (compact s)
   | none => match ← external vm rs m with
-    | .ok s => loop vm (count + 1) s
+    | .ok s => loop vm (count + 1) (compact s)
     | .error e => return .error e
 
 /-- The steps for builtins and external functions. -/
@@ -234,13 +274,7 @@ partial def external (vm : Machine) (rs : Regset) (m : Mem) : IO (Except Outcome
 
 partial def call (vm : Machine) (ef : ExternalFunction) (args : Args) (rs : Regset) (m : Mem) :
     IO (Except Outcome (Val × Mem)) := do
-  let known := match ef with
-    | .EF_external .. => none
-    | .EF_builtin name sg | .EF_runtime name sg => do
-      return (← builtin_function_sem (← lookup_builtin_function name sg) args, m)
-    | _ => (Cexec.do_external vm.csem (fun _ _ _ _ _ _ => none) (fun _ _ _ _ _ _ => none)
-        ef (Interp.world vm.csem m) args m).map fun (_, _, v, m) => (v, m)
-  if let some r := known then return .ok r
+  if let some r := known ef args m then return .ok r
   match ef, args with
   | .EF_external "printf" _, [.Vptr b ofs] =>
     let some text := do format rs m (.start vm.kind) [] (← readString m b ofs).toList
@@ -262,9 +296,30 @@ partial def call (vm : Machine) (ef : ExternalFunction) (args : Args) (rs : Regs
   | .EF_external "cos" _, [.Vfloat x] => return .ok (float1 .cos x, m)
   | .EF_external "qsort" _, [.Vptr b ofs, .Vlong n, .Vlong size, compare] =>
     sort vm b (POfs.unsigned ofs) n.toNat size.toNat compare rs m
+  | .EF_external "bsearch" _, [key, .Vptr b ofs, .Vlong n, .Vlong size, compare] =>
+    let mut m := m
+    for i in [0:n.toNat] do
+      let entry := Val.Vptr b (POfs.repr (POfs.unsigned ofs + i * size.toNat))
+      match ← order vm compare key entry rs m with
+      | .error e => return .error e
+      | .ok (sign, m') =>
+        m := m'
+        if sign = 0 then return .ok (entry, m)
+    return .ok (Vnullptr, m)
   | .EF_external name _, _ | .EF_builtin name _, _ | .EF_runtime name _, _ =>
     return .error (.stuck s!"unsupported external function {name}")
   | _, _ => return .error (.stuck "external call")
+
+/-- Calls a comparison function of the program. -/
+partial def order (vm : Machine) (compare x y : Val) (rs : Regset) (m : Mem) :
+    IO (Except Outcome (Int × Mem)) := do
+  let entry := set (set (set (set (undef_caller_save_regs rs) (.IR .X0) x) (.IR .X1) y)
+    (.IR .X30) Vnullptr) .PC compare
+  match ← loop vm 0 (.State entry m) with
+  | .error e => return .error e
+  | .ok (.State after m) =>
+    let .Vint n := after (.IR .X0) | return .error (.stuck "result of a comparison function")
+    return .ok (I32.signed n, m)
 
 /-- Insertion sort with the comparison function of the program. -/
 partial def sort (vm : Machine) (b : Block) (base : Int) (n size : Nat) (compare : Val)
@@ -274,14 +329,11 @@ partial def sort (vm : Machine) (b : Block) (base : Int) (n size : Nat) (compare
   for i in [1:n] do
     let mut j := i
     while j > 0 do
-      let entry := set (set (set (set (undef_caller_save_regs rs) (.IR .X0) (address (j - 1)))
-        (.IR .X1) (address j)) (.IR .X30) Vnullptr) .PC compare
-      match ← loop vm 0 (.State entry m) with
+      match ← order vm compare (address (j - 1)) (address j) rs m with
       | .error e => return .error e
-      | .ok (.State after m') =>
+      | .ok (sign, m') =>
         m := m'
-        let .Vint order := after (.IR .X0) | return .error (.stuck "qsort: comparison")
-        if I32.signed order ≤ 0 then break
+        if sign ≤ 0 then break
         let some (x, y) := do
             let x ← Mem.loadbytes m b (base + (j - 1 : Nat) * size) size
             let y ← Mem.loadbytes m b (base + j * size) size
@@ -298,7 +350,7 @@ end
 
 def execute (kind : Archi.AbiKind) (u : Compiled) : IO Outcome := do
   let rel := Relocation.ofLow fun _ _ ofs => I64.zero_ext 12 ofs
-  let vm : Machine := ⟨kind, LCC.Genv.globalenv u.code, LCC.Csem.globalenv u.source, rel⟩
+  let vm : Machine := ⟨kind, LCC.Genv.globalenv u.code, rel⟩
   let some s := Asm.start u.code | return .stuck "initial memory"
   match ← loop vm 0 s with
   | .error e => return e

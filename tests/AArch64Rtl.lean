@@ -239,7 +239,7 @@ private def optimized (inl : Inlining.InliningOracle) (p : RTL.program) :
     Option (RTL.program × Int32) := do
   let _ : ABI := ⟨.AAPCS64⟩
   let _ : CompilerOptions := { options false with optimTailcalls := true }
-  let .ok q := OptBackend.optimize p | none
+  let .ok q := OptBackend.optimize symbols p | none
   let .ok asm := OptBackend.compile symbols p | none
   let n ← (RTL.evaluator p).run 20000
   if (RTL.evaluator q).run 20000 = some n ∧ (Asm.evaluator relocation asm).run 60000 = some n
