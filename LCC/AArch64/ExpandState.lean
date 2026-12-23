@@ -131,7 +131,7 @@ theorem return_address_exists' (syms : Symbols) (abi : Archi.AbiKind) {f : Mach.
     the source, and a jump to it leads to the code after the call. -/
 theorem At.returns {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.Function}
     {tf : Asm.Function} {b : Block} {rs : Regset} {i : Instruction} {k : Code} {c : Mach.code}
-    {ra : Ptrofs} (loc : At abi ge tf b rs (i :: k)) (s : single i = true) (real : 0 < byteSize i)
+    {ra : Ptrofs} (loc : At abi ge tf b rs (i :: k)) (s : single i = true) (real : Expanded.isCall i = true)
     (hf : transf_function syms f = .ok tf) (hc : transl_code syms f c false = .ok k)
     (h : return_address syms abi f c ra) :
     (∀ xf, LCC.Genv.find_funct_ptr ge b = some (.Internal xf) →
@@ -166,7 +166,8 @@ theorem At.returns {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.
     simp only
     rw [show POfs.unsigned (POfs.repr (bytes (flatten pre ++ [i]))) = bytes (flatten pre ++ [i]) from
         I64.unsigned_repr _ (Int.natCast_nonneg _) (by change _ ≤ POfs.max_unsigned; omega),
-      Int.toNat_natCast, code, List.singleton_append, Expanded.position_append _ _ _ real]
+      Int.toNat_natCast, code, List.singleton_append, Expanded.position_append _ _ _ (Expanded.isCall_size real)]
+    simp only [Expanded.entryPoint_append _ _ _ real, if_true]
     simp [list_length_z]
 
 /-! ## The stack -/

@@ -146,15 +146,25 @@ def position : Code → Nat → Option Nat
   | [], _ + 1 => none
   | i :: c, n => if n < Expand.byteSize i then none else (position c (n - Expand.byteSize i)).map (· + 1)
 
-/-- The program counter after a jump to a code address. Other addresses, such
-    as those of external functions, stay as they are. -/
+def isCall : Instruction → Bool
+  | .Pbl .. | .Pblr .. => true
+  | _ => false
+
+/-- Control enters a function at its start and after its calls. -/
+def entryPoint (c : Code) : Nat → Bool
+  | 0 => true
+  | n + 1 => (c[n]?).any isCall
+
+/-- The program counter after a jump to a code address. Addresses of external
+    functions stay as they are; a jump into the middle of a function that is
+    not a return has no meaning. -/
 def enter (ge : Genv) (v : Val) : Val :=
   match v with
   | .Vptr b ofs =>
     match LCC.Genv.find_funct_ptr ge b with
     | some (.Internal f) =>
       match position f.fn_code (POfs.unsigned ofs).toNat with
-      | some n => .Vptr b (POfs.repr n)
+      | some n => if entryPoint f.fn_code n then .Vptr b (POfs.repr n) else .Vundef
       | none => .Vundef
     | _ => v
   | _ => v
@@ -282,6 +292,13 @@ theorem position_append (pre : Code) (i : Instruction) (suf : Code) (h : 0 < Exp
       Expand.bytes, show Expand.byteSize j + Expand.bytes pre + Expand.byteSize i - Expand.byteSize j =
         Expand.bytes pre + Expand.byteSize i by omega, ih]
     rfl
+
+theorem isCall_size {i : Instruction} (h : isCall i = true) : 0 < Expand.byteSize i := by
+  cases i <;> first | contradiction | exact Nat.zero_lt_succ 3
+
+theorem entryPoint_append (pre : Code) (i : Instruction) (suf : Code) (h : isCall i = true) :
+    entryPoint (pre ++ i :: suf) (pre.length + 1) = true := by
+  simp [entryPoint, h]
 
 theorem enter_function (ge : Genv) (b : Block) : enter ge (.Vptr b POfs.zero) = .Vptr b POfs.zero := by
   simp only [enter]
