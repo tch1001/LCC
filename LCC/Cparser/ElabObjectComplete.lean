@@ -30,6 +30,12 @@ theorem TypedExpr.checked {e t} (h : TypedExpr W ρ e t) : checkExpr W ρ e t = 
       · rename_i eq; cases hl.symm.trans eq
       · rename_i eq; cases hl.symm.trans eq
         simp [verified hn, verified hy]
+  | real hl hr hy =>
+      unfold checkExpr
+      split
+      · rename_i eq; cases hl.symm.trans eq
+      · rename_i eq; cases hl.symm.trans eq
+        simp [verified hr, verified hy]
   | string hs hy => simp [checkExpr, verified hs, verified hy]
   | var hx hr hy =>
       unfold checkExpr
@@ -101,6 +107,7 @@ theorem TypedSource.checked {s e} (h : TypedSource W ρ s e) : checkSource W ρ 
   cases h with
   | expr h => simp [checkSource, h.checked]
   | number h => exact dif_pos ⟨rfl, h⟩
+  | real => rfl
   | null => simp [checkSource, checkNull_null]
 
 theorem TypedStep.checked {k s e} (h : TypedStep W ρ k s e) : checkStep W ρ k s e = some ⟨h⟩ := by
@@ -127,13 +134,13 @@ theorem TypedInit.checked {fill t i id ty i'} (h : TypedInit W ρ fill t i id ty
 
 theorem TypedLocal.checked {l d} (h : TypedLocal W l d) : checkLocal W l d = some ⟨h⟩ := by
   cases h with
-  | plain hr hi =>
+  | plain sto hr hi =>
       unfold checkLocal
-      simp only [verified hr, bind, Option.bind_some]
+      simp only [verified sto, verified hr, bind, Option.bind_some]
       split
       · rfl
       · rename_i no; exact absurd hi (by simpa using no)
-  | init hr hi => simp [checkLocal, verified hr, hi.checked]
+  | init sto hr hi => simp [checkLocal, verified sto, verified hr, hi.checked]
 
 theorem TypedLocals.checked {ls ds} (h : TypedLocals W ls ds) (rest : List C.stmt) :
     checkLocals W ls (ds ++ rest) = some ⟨ds, rest, rfl, h⟩ := by
@@ -252,13 +259,13 @@ theorem TypedProgram.checked {src p N} (h : TypedProgram src p N) :
 
 /-- The validator decides the typing relation. -/
 theorem validate_iff {src : List definition} {p : C.program} :
-    validate src p = true ↔ TypedProgram src p (numbered p) :=
+    validate src p = true ↔ TypedProgram src p (numbered src p) :=
   ⟨validate_typed, fun h => by rw [validate, h.checked]; rfl⟩
 
 /-- For a checked pair, the source has the value exactly if the typed unit
     has it. -/
 theorem validate_returns_iff {src : List definition} {p : C.program} (h : validate src p = true)
-    {r : Int32} : Returns src r ↔ CSemantics.Objects.Returns p r (numbered p) := by
+    {r : Int32} : Returns src r ↔ CSemantics.Objects.Returns p r := by
   simp only [Returns, CSemantics.Objects.Returns, (validate_sound h).2]
 
 end LCC.Cparser.ElabProof.Objects

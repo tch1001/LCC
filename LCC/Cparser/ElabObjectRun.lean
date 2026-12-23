@@ -19,42 +19,58 @@ open CSemantics.Scalars (Target)
 
 /-! ## Declarations -/
 
+/-- What a declaration in a function makes. Only the first kind belongs to
+    the activation, the others to the unit. -/
+inductive Lifetime where
+  | automatic
+  | static
+  | tag (d : Ctypes.composite_definition)
+
 /-- A variable declared in a function. `scope` is that of its initializer,
-    where the variable itself is already known. -/
+    where the variable itself is already known. The definition of a structure
+    is a variable without a name here. -/
 structure Local where
   index : Nat
   type : Ty
   const : Bool
-  static : Bool
+  life : Lifetime
   init : init_expression
   scope : Scope
 
-/-- The size that an initializer gives to an array without one. -/
-def measure : init_expression → Option Int
-  | .SINGLE_INIT (.CONSTANT (.CONST_STRING .EncNone cs)) => some (cs.length + 1)
-  | .COMPOUND_INIT is => if is.isEmpty then none else some is.length
-  | _ => none
+def Local.static (l : Local) : Bool := match l.life with | .automatic => false | _ => true
 
-/-- The names of a group, which are in scope from their declarators on. -/
+def isBare : init_expression → Bool | .NO_INIT => true | _ => false
+
+/-- The names of a group, which are in scope from their declarators on. A
+    function or an extern object declared here is one of the unit. -/
 def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Scope × List Local)
   | [] => some (ρ, [])
-  | .Init_name (.Name x d [] _) i :: ns => do
+  | .Init_name (.Name x d as _) i :: ns => do
+      guard (as.all isHint)
       let (t, c) ← s.type ρ
-      let (t, c) ← declared ρ (measure i) t c d
-      guard (!isFunction t && t != .Tvoid)
-      let static := s.storage = .static
-      let r := if static then .symbol (.block ρ.owner ρ.next) else .slot ρ.next
-      let σ := (ρ.enter x (.object t r)).past 1
-      let (τ, ls) ← introduceNames s σ ns
-      return (τ, ⟨ρ.next, t, c, static, i, σ⟩ :: ls)
-  | _ => none
+      let (t, c) ← initialized ρ t c d i
+      if s.storage = .typedef || s.storage = .extern || isFunction t then
+        guard (isBare i && s.storage != .static)
+        let a := if s.storage = .typedef then .alias t c else .object t (.symbol (.file x))
+        introduceNames s ((ρ.enter x a).past 1) ns
+      else
+        guard (Ctypes.complete_type ρ.env t)
+        let static := s.storage = .static
+        let r := if static then .symbol (.block ρ.owner ρ.next) else .slot ρ.next
+        let σ := (ρ.enter x (.object t r)).past 1
+        let (τ, ls) ← introduceNames s σ ns
+        return (τ, ⟨ρ.next, t, c, if static then .static else .automatic, i, σ⟩ :: ls)
 
 /-- The variables of a declaration in a block, and the scope after it. -/
 def introduce (ρ : Scope) : definition → Option (Scope × List Local)
-  | .DECDEF (ss, ns) _ => do
-      let s ← specifier ss
-      guard (s.storage = .plain ∨ s.storage = .static)
-      introduceNames s ρ ns
+  | .DECDEF (ss, ns) l => do
+      let (σ, ds, ss') ← defineAll ρ ss
+      let s ← specifier ss'
+      guard (!s.inline)
+      let (τ, ls) ← introduceNames s σ ns
+      return ({ τ with next := ρ.next + width (.DECDEF (ss, ns) l) },
+        ds.map (fun d => ⟨ρ.next, .Tvoid, false, .tag d, .NO_INIT, ρ⟩) ++ ls)
+  | .STATIC_ASSERT e .. => do guard (asserted ρ e); return (ρ, [])
   | _ => none
 
 /-- The variables declared directly in a block. -/
@@ -63,14 +79,14 @@ def direct (ρ : Scope) : List statement → Option (List Local)
   | .DEFINITION d :: ss => do
       let (σ, ls) ← introduce ρ d
       return ls ++ (← direct σ ss)
-  | s :: ss => direct (ρ.past (Scalars.size s)) ss
+  | s :: ss => direct (ρ.past (extent s)) ss
 
 mutual
 /-- All variables declared in a statement, in the order of the text. -/
 def nested (ρ : Scope) : statement → Option (List Local)
   | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ | .WHILE _ s _ | .DOWHILE _ s _ | .SWITCH _ s _
   | .If _ s none _ => nested ρ s
-  | .If _ a (some b) _ => do return (← nested ρ a) ++ (← nested (ρ.past (Scalars.size a)) b)
+  | .If _ a (some b) _ => do return (← nested ρ a) ++ (← nested (ρ.past (extent a)) b)
   | .FOR (some (.FC_DECL d)) _ _ s _ => do
       let (σ, ls) ← introduce ρ d
       return ls ++ (← nested σ s)
@@ -85,7 +101,7 @@ def nestedList (ρ : Scope) : List statement → Option (List Local)
   | .DEFINITION d :: ss => do
       let (σ, ls) ← introduce ρ d
       return ls ++ (← nestedList σ ss)
-  | s :: ss => do return (← nested ρ s) ++ (← nestedList (ρ.past (Scalars.size s)) ss)
+  | s :: ss => do return (← nested ρ s) ++ (← nestedList (ρ.past (extent s)) ss)
 termination_by ss => sizeOf ss
 decreasing_by all_goals (simp_wf <;> omega)
 end
@@ -107,7 +123,7 @@ def start (Γ : Ctx) : List Local → Mem → Option (Out Unit)
         match l.init with
         | .NO_INIT => start Γ ls (Mem.renew m b n)
         | i => do
-            let (_, m, X) ← assignAll Γ l.scope b (← plan Γ.env true l.type POfs.zero i) m
+            let (_, m, X) ← assignAll Γ l.scope b (← plan l.scope Γ.env true l.type POfs.zero i) m
             after X (start Γ ls m)
 
 /-! ## Labels -/
@@ -132,7 +148,7 @@ def holds (t : Target) (ρ : Scope) : statement → Bool
   | .CASE e s _ => hitsCase t ρ e || holds t ρ s
   | .DEFAULT s _ => t.hits .Sdefault || holds t ρ s
   | .If _ a none _ => holds t ρ a
-  | .If _ a (some b) _ => holds t ρ a || holds t (ρ.past (Scalars.size a)) b
+  | .If _ a (some b) _ => holds t ρ a || holds t (ρ.past (extent a)) b
   | .FOR (some (.FC_DECL d)) _ _ b _ =>
       match introduce ρ d with
       | some (σ, _) => holds t σ b
@@ -150,7 +166,7 @@ def holdsList (t : Target) (ρ : Scope) : List statement → Bool
       match introduce ρ d with
       | some (σ, _) => holdsList t σ ss
       | none => false
-  | s :: ss => holds t ρ s || holdsList t (ρ.past (Scalars.size s)) ss
+  | s :: ss => holds t ρ s || holdsList t (ρ.past (extent s)) ss
 termination_by ss => sizeOf ss
 decreasing_by all_goals (simp_wf <;> omega)
 end
@@ -200,7 +216,7 @@ def run (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) : statement → Opt
       after X (if b then run Γ R n ρ m a else some (.normal, m, []))
   | .If c a (some e) _ => do
       let (b, m, X) ← test Γ ρ m (some c)
-      after X (if b then run Γ R n ρ m a else run Γ R n (ρ.past (Scalars.size a)) m e)
+      after X (if b then run Γ R n ρ m a else run Γ R n (ρ.past (extent a)) m e)
   | .WHILE c b _ =>
       loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n m
   | .DOWHILE c b _ => do
@@ -239,7 +255,7 @@ def runList (Γ : Ctx) (R : Ty) (n : Nat) (ρ : Scope) (m : Mem) :
       let (_, m, X) ← start Γ ls m
       after X (runList Γ R n σ m ss)
   | s :: ss => do
-      andThen (← run Γ R n ρ m s) (fun m => runList Γ R n (ρ.past (Scalars.size s)) m ss)
+      andThen (← run Γ R n ρ m s) (fun m => runList Γ R n (ρ.past (extent s)) m ss)
 termination_by ss => (sizeOf ss, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
@@ -252,7 +268,7 @@ def resume (Γ : Ctx) (R : Ty) (n : Nat) (t : Target) (ρ : Scope) (m : Mem) :
   | .If _ a none _ => if holds t ρ a then resume Γ R n t ρ m a else none
   | .If _ a (some b) _ =>
       if holds t ρ a then resume Γ R n t ρ m a
-      else resume Γ R n t (ρ.past (Scalars.size a)) m b
+      else resume Γ R n t (ρ.past (extent a)) m b
   | .WHILE c b _ | .DOWHILE c b _ => do
       again (← resume Γ R n t ρ m b)
         (loop (test Γ ρ · (some c)) (fun m => run Γ R n ρ m b) (action Γ ρ · none) n)
@@ -285,8 +301,8 @@ def resumeList (Γ : Ctx) (R : Ty) (n : Nat) (t : Target) (ρ : Scope) (m : Mem)
   | s :: ss =>
       if holds t ρ s then do
         andThen (← resume Γ R n t ρ m s)
-          (fun m => runList Γ R n (ρ.past (Scalars.size s)) m ss)
-      else resumeList Γ R n t (ρ.past (Scalars.size s)) m ss
+          (fun m => runList Γ R n (ρ.past (extent s)) m ss)
+      else resumeList Γ R n t (ρ.past (extent s)) m ss
 termination_by ss => (sizeOf ss, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 end

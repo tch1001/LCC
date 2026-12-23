@@ -25,102 +25,47 @@ def Object.symbol : Object → Symbol
   | .function d => .file d.name
   | .variable s _ _ _ _ => s
 
-/-- What the text of a unit has defined so far. -/
+/-- What the text of a unit has defined so far. `defs` has the structures
+    and unions, also those of blocks, and `hidden` the names with internal
+    linkage. -/
 structure Table where
   scope : Scope := {}
-  defs : List Ctypes.composite_definition := []
+  defs : Defs := []
   objects : List Object := []
+  functions : Nat := 0
+  hidden : List String := []
 
-/-- A repeated declaration of an object or function must have the same
-    type. A repeated name of another kind is an error. -/
-def Table.declare (T : Table) (x : String) (a : Meaning) : Option Table := do
-  match T.scope.find x, a with
-  | none, _ => return { T with scope := T.scope.enter x a }
-  | some (.object t _), .object u _ => if t = u then return T else none
-  | _, _ => none
-
-def Table.define (T : Table) (o : Object) : Table := { T with objects := T.objects ++ [o] }
-
-/-- The fields of a structure. Bit-fields, unnamed fields and definitions
-    inside are not supported. -/
-def fieldNames (ρ : Scope) (t : Ty) (c : Bool) :
-    List (Option name × Option expression) → Option Ctypes.members
-  | [] => some []
-  | (some (.Name x d [] _), none) :: ns => do
-      let (t, _) ← declared ρ none t c d
-      return .Member_plain (field x) t :: (← fieldNames ρ t c ns)
-  | _ => none
-
-def fieldGroup (ρ : Scope) : field_group → Option Ctypes.members
-  | .Field_group ss ns _ => do
-      let s ← specifier ss
-      guard (s.storage = .plain)
-      let (t, c) ← s.type ρ
-      fieldNames ρ t c ns
-  | _ => none
-
-/-- The constants of an enumeration, counted from `n`. -/
-def enumerators (T : Table) (n : Int) :
-    List ((String × Option expression) × loc) → Option Table
-  | [] => some T
-  | ((x, e), _) :: is => do
-      let n ← match e with
-        | none => some n
-        | some e => integer (← constant T.scope e)
-      enumerators (← T.declare x (.constant n)) (n + 1) is
-
-/-- Structures and unions are numbered in the order of their definitions. -/
-def tagAtom (n : Nat) : Ident := Pos.ofNat2 (n + 1)
-
-/-- A specifier that defines a tag is replaced by one that names it. The
-    name of an untagged structure is a number, which no identifier is. -/
-def Table.tagged (T : Table) : spec_elem → Option (Table × spec_elem)
-  | .SpecType (.Tstruct_union su x (some gs) []) => do
-      let n := T.defs.length
-      let x := x.getD (toString n)
-      guard ((T.scope.tags.lookup x).isNone = true)
-      let kind := match su with
-        | .STRUCT => Ctypes.struct_or_union.Struct
-        | .UNION => .Union
-      let ρ := { T.scope with tags := (x, .composite kind (tagAtom n)) :: T.scope.tags }
-      let ms ← gs.mapM (fieldGroup ρ)
-      return ({ T with scope := ρ, defs := T.defs ++ [.Composite (tagAtom n) kind ms.flatten Ctypes.noattr] },
-        .SpecType (.Tstruct_union su (some x) none []))
-  | .SpecType (.Tenum x (some is) []) => do
-      let T ← enumerators T 0 is
-      match x with
-      | none => return (T, .SpecType .Tint)
-      | some x =>
-          guard ((T.scope.tags.lookup x).isNone = true)
-          return ({ T with scope := { T.scope with tags := (x, .enumeration) :: T.scope.tags } },
-            .SpecType .Tint)
-  | s => some (T, s)
-
-def Table.specifiers (T : Table) :
-    List spec_elem → Option (Table × List spec_elem)
-  | [] => some (T, [])
-  | s :: ss => do
-      let (T, s) ← T.tagged s
-      let (T, ss) ← T.specifiers ss
-      return (T, s :: ss)
+def declaresFunction : decl_type → Bool
+  | .PROTO .JUSTBASE _ | .PROTO_OLD .JUSTBASE _ => true
+  | .PROTO d _ | .PROTO_OLD d _ | .PTR _ d | .ARRAY d _ _ _ => declaresFunction d
+  | _ => false
 
 /-- One declared name. An object is defined unless it is extern. An
-    initializer is evaluated in the scope of the new name. -/
+    initializer is evaluated in the scope of the new name. The name of a
+    typedef or prototype with a type outside the fragment is unknown. -/
 def Table.name (s : Specifier) (T : Table) : init_name → Option Table
-  | .Init_name (.Name x d [] _) i => do
-      let (t, c) ← s.type T.scope
-      let (t, c) ← declared T.scope (measure i) t c d
-      let bare : Bool := match i with | .NO_INIT => true | _ => false
-      if s.storage = .typedef then
-        guard bare
-        T.declare x (.alias t c)
-      else
-        let T ← T.declare x (.object t (.symbol (.file x)))
-        if isFunction t || s.storage = .extern then
-          guard bare
-          return T
-        else return T.define (.variable (.file x) t c i T.scope)
-  | _ => none
+  | .Init_name (.Name x d as _) i => do
+      let hidden := if s.storage = .static then x :: T.hidden else T.hidden
+      match (do
+        guard (as.all isHint)
+        let (t, c) ← s.type T.scope
+        initialized T.scope t c d i) with
+      | none =>
+          guard (isBare i && (s.storage = .typedef || s.storage = .extern || declaresFunction d))
+          return { T with scope := ← T.scope.declare x .unknown, hidden }
+      | some (t, c) =>
+        guard (!s.inline || isFunction t)
+        if s.storage = .typedef then
+          guard (isBare i)
+          return { T with scope := ← T.scope.declare x (.alias t c) }
+        else
+          guard (s.storage ∈ [.plain, .static, .extern])
+          let ρ ← T.scope.declare x (.object t (.symbol (.file x)))
+          if isFunction t || s.storage = .extern then
+            guard (isBare i)
+            return { T with scope := ρ, hidden }
+          else return { T with
+            scope := ρ, hidden, objects := T.objects ++ [.variable (.file x) t c i ρ] }
 
 /-- The parameters of the function that a declarator declares. -/
 def definedParams : decl_type → Option (List parameter)
@@ -128,32 +73,238 @@ def definedParams : decl_type → Option (List parameter)
   | .PROTO d _ | .PTR _ d | .ARRAY d _ _ _ => definedParams d
   | _ => none
 
+/-! An old-style definition `f(x, y) char x; int *y; { ... }` is read as
+`f(int #x, int *y) { char x = #x; { ... } }`, since the caller promotes the
+arguments. The new names are no identifiers. -/
+
+/-- The specifiers and the declarator of the parameter `x`. -/
+def oldParam (x : String) : List definition → Option (List spec_elem × decl_type)
+  | [] => none
+  | .DECDEF (ss, ns) _ :: ds =>
+      match ns.findSome? fun
+          | .Init_name (.Name y d [] _) .NO_INIT => if y = x then some d else none
+          | _ => none with
+      | some d => some (ss, d)
+      | none => oldParam x ds
+  | _ => none
+
+/-- The type that the default argument promotions give to `t`, if it is
+    another one. -/
+def widened : Ty → Option typeSpecifier
+  | .Tint .I8 .. | .Tint .I16 .. | .Tint .IBool .. => some .Tint
+  | .Tfloat .F32 _ => some .Tdouble
+  | _ => none
+
+/-- The new parameters, and the declarations of the old ones. -/
+def modernParams (ρ : Scope) (ds : List definition) (l : loc) :
+    List String → Option (List parameter × List statement)
+  | [] => some ([], [])
+  | x :: xs => do
+      let (ss, d) ← oldParam x ds
+      let (t, c) ← plainType ρ true ss
+      let (t, _) ← declared ρ none t c d
+      let (ps, bs) ← modernParams ρ ds l xs
+      match widened t with
+      | none => return (.PARAM ss (some x) d [] l :: ps, bs)
+      | some w =>
+          let y := "#" ++ x
+          return (.PARAM [.SpecType w] (some y) .JUSTBASE [] l :: ps,
+            .DEFINITION (.DECDEF (ss, [.Init_name (.Name x d [] l) (.SINGLE_INIT (.VARIABLE y))]) l) ::
+              bs)
+
+/-- The declarator and body of a definition with a prototype. -/
+def modern (ρ : Scope) (ds : List definition) (body : statement) (l : loc) :
+    decl_type → Option (decl_type × statement)
+  | .PROTO_OLD .JUSTBASE [] => do
+      guard ds.isEmpty
+      return (.PROTO .JUSTBASE ([.PARAM [.SpecType .Tvoid] none .JUSTBASE [] l], false), body)
+  | .PROTO_OLD .JUSTBASE xs => do
+      let (ps, bs) ← modernParams ρ ds l xs
+      return (.PROTO .JUSTBASE (ps, false), if bs.isEmpty then body else .BLOCK (bs ++ [body]) l)
+  | .PROTO d ps => do let (d, b) ← modern ρ ds body l d; return (.PROTO d ps, b)
+  | .PTR cs d => do let (d, b) ← modern ρ ds body l d; return (.PTR cs d, b)
+  | .ARRAY d cs s n => do let (d, b) ← modern ρ ds body l d; return (.ARRAY d cs s n, b)
+  | .JUSTBASE => if ds.isEmpty then some (.JUSTBASE, body) else none
+  | _ => none
+
 def enterParams (ρ : Scope) : List (Option String × Ty) → Option Scope
   | [] => some ρ
   | (some x, t) :: ps => enterParams ((ρ.enter x (.object t (.slot ρ.next))).past 1) ps
   | _ => none
 
-/-- A static local object, as an object of the unit. -/
-def staticObject (f : String) (l : Local) : Object :=
-  .variable (.block f l.index) l.type l.const l.init l.scope
+/-- What a declaration in the function `f` adds to the unit: an object for a
+    static variable, or the definition of a structure. -/
+def Local.object (f : String) (l : Local) : Option Object :=
+  match l.life with
+  | .static => some (.variable (.block f l.index) l.type l.const l.init l.scope)
+  | _ => none
 
-/-- The static objects of a function are defined before it. -/
+def Local.definition (l : Local) : Option Ctypes.composite_definition :=
+  match l.life with
+  | .tag d => some d
+  | _ => none
+
+/-- The static objects of a function are defined before it. An inline
+    function must have internal linkage. -/
 def Table.item (T : Table) : definition → Option Table
   | .DECDEF (ss, ns) _ => do
-      let (T, ss) ← T.specifiers ss
-      ns.foldlM (Table.name (← specifier ss)) T
-  | .FUNDEF ss (.Name f d [] _) [] body _ => do
+      let (ρ, ds, ss) ← defineAll T.scope ss
+      ns.foldlM (Table.name (← specifier ss)) { T with scope := ρ, defs := T.defs ++ ds }
+  | .FUNDEF ss (.Name f d as _) old body l => do
+      guard (as.all isHint)
+      let (ρ, ds, ss) ← defineAll T.scope ss
       let s ← specifier ss
-      guard (s.storage = .plain ∨ s.storage = .static)
-      let (t, c) ← s.type T.scope
-      let (.Tfunction ts r cc, _) ← declared T.scope none t c d | none
-      let T ← T.declare f (.object (.Tfunction ts r cc) (.symbol (.file f)))
-      let ps ← parameters T.scope (← definedParams d)
-      let ρ ← enterParams { T.scope with owner := f, next := 0 } ps
-      let ls ← nested ρ body
-      let T := (ls.filter (·.static)).foldl (fun T l => T.define (staticObject f l)) T
-      return T.define (.function ⟨f, r, ts, ρ, body⟩)
+      guard (s.storage ∈ [.plain, .static, .extern])
+      let hidden := if s.storage = .static then f :: T.hidden else T.hidden
+      guard (!s.inline || hidden.contains f)
+      let (t, c) ← s.type ρ
+      let (d, body) ← modern ρ old body l d
+      let (.Tfunction ts r cc, _) ← declared ρ none t c d | none
+      guard (cc = cc_default)
+      let ρ ← ρ.declare f (.object (.Tfunction ts r cc) (.symbol (.file f)))
+      let ps ← parameters ρ (← definedParams d)
+      let σ ← enterParams { ρ with owner := f, part := T.functions + 1, next := 0 } ps
+      let ls ← nested σ body
+      return {
+        scope := ρ
+        defs := T.defs ++ ds ++ ls.filterMap Local.definition
+        objects := T.objects ++ ls.filterMap (Local.object f) ++ [.function ⟨f, r, ts, σ, body⟩]
+        functions := T.functions + 1
+        hidden }
+  | .STATIC_ASSERT e .. => do guard (asserted T.scope e); return T
   | _ => none
+
+/-! ## Unused definitions
+
+An object with internal linkage that nothing uses gets no place, and
+neither does a structure that nothing mentions. No execution can tell. -/
+
+/-- Something that the text of a definition uses. -/
+inductive Use where
+  | object (s : Symbol)
+  | tag (i : Ident)
+  deriving DecidableEq
+
+mutual
+def typeUses : Ty → List Use
+  | .Tpointer t _ | .Tarray t _ _ => typeUses t
+  | .Tfunction ts t _ => typesUses ts ++ typeUses t
+  | .Tstruct i _ | .Tunion i _ => [.tag i]
+  | _ => []
+
+def typesUses : List Ty → List Use
+  | [] => []
+  | t :: ts => typeUses t ++ typesUses ts
+end
+
+def maybeUses (t : Option Ty) : List Use := (t.map typeUses).getD []
+
+mutual
+/-- The operand of sizeof is not evaluated. Only its type counts. -/
+def uses (ρ : Scope) : expression → List Use
+  | .VARIABLE x =>
+      match ρ.find x with
+      | some (.object t (.symbol s)) => .object s :: typeUses t
+      | some (.object t _) => typeUses t
+      | _ => []
+  | .EXPR_SIZEOF a => maybeUses (typeOf ρ.env ρ a)
+  | .TYPE_SIZEOF n | .ALIGNOF n => maybeUses (typeName ρ n)
+  | .CAST n (.SINGLE_INIT a) => maybeUses (typeName ρ n) ++ uses ρ a
+  | .UNARY _ a | .MEMBEROF a _ | .MEMBEROFPTR a _ => uses ρ a
+  | .BINARY _ a b | .INDEX a b => uses ρ a ++ uses ρ b
+  | .QUESTION c a b => uses ρ c ++ uses ρ a ++ uses ρ b
+  | .CALL f as => uses ρ f ++ usesList ρ as
+  | _ => []
+termination_by e => sizeOf e
+decreasing_by all_goals (simp_wf <;> omega)
+
+def usesList (ρ : Scope) : List expression → List Use
+  | [] => []
+  | e :: es => uses ρ e ++ usesList ρ es
+termination_by es => sizeOf es
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+mutual
+def initUses (ρ : Scope) : init_expression → List Use
+  | .NO_INIT => []
+  | .SINGLE_INIT e => uses ρ e
+  | .COMPOUND_INIT is => itemUses ρ is
+termination_by i => sizeOf i
+decreasing_by all_goals (simp_wf <;> omega)
+
+def itemUses (ρ : Scope) : Items → List Use
+  | [] => []
+  | (_, i) :: is => initUses ρ i ++ itemUses ρ is
+termination_by is => sizeOf is
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+def localUses (ls : List Local) : List Use :=
+  (automatic ls).flatMap fun l => typeUses l.type ++ initUses l.scope l.init
+
+def optUses (ρ : Scope) (e : Option expression) : List Use := (e.map (uses ρ)).getD []
+
+mutual
+def stmtUses (ρ : Scope) : statement → List Use
+  | .COMPUTATION e _ | .RETURN (some e) _ => uses ρ e
+  | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ => stmtUses ρ s
+  | .If e a none _ => uses ρ e ++ stmtUses ρ a
+  | .If e a (some b) _ => uses ρ e ++ stmtUses ρ a ++ stmtUses (ρ.past (extent a)) b
+  | .WHILE e b _ | .DOWHILE e b _ | .SWITCH e b _ => uses ρ e ++ stmtUses ρ b
+  | .FOR (some (.FC_DECL d)) a j b _ =>
+      match introduce ρ d with
+      | some (σ, ls) => localUses ls ++ optUses σ a ++ optUses σ j ++ stmtUses σ b
+      | none => []
+  | .FOR (some (.FC_EXP i)) a j b _ => uses ρ i ++ optUses ρ a ++ optUses ρ j ++ stmtUses ρ b
+  | .FOR none a j b _ => optUses ρ a ++ optUses ρ j ++ stmtUses ρ b
+  | .BLOCK ss _ => listUses ρ ss
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by all_goals (simp_wf <;> omega)
+
+def listUses (ρ : Scope) : List statement → List Use
+  | [] => []
+  | .DEFINITION d :: ss =>
+      match introduce ρ d with
+      | some (σ, ls) => localUses ls ++ listUses σ ss
+      | none => []
+  | s :: ss => stmtUses ρ s ++ listUses (ρ.past (extent s)) ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+def Object.uses : Object → List Use
+  | .function d => typeUses d.type ++ stmtUses d.scope d.body
+  | .variable _ t _ i ρ => typeUses t ++ initUses ρ i
+
+def definitionId : Ctypes.composite_definition → Ident
+  | .Composite i _ _ _ => i
+
+def definitionUses : Ctypes.composite_definition → List Use
+  | .Composite _ _ ms _ => ms.flatMap fun m => typeUses (Ctypes.type_member m)
+
+/-- What can be reached in `n` steps. -/
+def reach (next : Use → List Use) : Nat → List Use → List Use
+  | 0, us => us
+  | n+1, us =>
+      let more := ((us.flatMap next).eraseDups).filter (!us.contains ·)
+      if more.isEmpty then us else reach next n (us ++ more)
+
+/-- An object with external linkage is always used. -/
+def Table.used (T : Table) : List Use :=
+  let edges := T.objects.map (fun o => (Use.object o.symbol, o.uses)) ++
+    T.defs.map fun d => (.tag (definitionId d), definitionUses d)
+  let roots := T.objects.filterMap fun o => match o.symbol with
+    | .file x => if T.hidden.contains x then none else some (.object o.symbol)
+    | _ => none
+  reach (fun u => (edges.lookup u).getD []) (edges.length + 1) roots
+
+def Table.prune (T : Table) : Table :=
+  let us := T.used
+  { T with
+    objects := T.objects.filter fun o => us.contains (.object o.symbol)
+    defs := T.defs.filter fun d => us.contains (.tag (definitionId d)) }
 
 /-! ## String literals -/
 
@@ -182,14 +333,14 @@ def Source.literals : Source → List C.constant
   | _ => []
 
 /-- A string that initializes an array of characters is no object. -/
-def initLiterals (ce : Ctypes.composite_env) (fill : Bool) (t : Ty) (i : init_expression) :
-    List C.constant :=
+def initLiterals (ρ : Scope) (ce : Ctypes.composite_env) (fill : Bool) (t : Ty)
+    (i : init_expression) : List C.constant :=
   match i with
   | .NO_INIT => []
-  | i => ((plan ce fill t POfs.zero i).getD []).flatMap (·.source.literals)
+  | i => ((plan ρ ce fill t POfs.zero i).getD []).flatMap (·.source.literals)
 
 def localLiterals (ce : Ctypes.composite_env) (ls : List Local) : List C.constant :=
-  (automatic ls).flatMap fun l => initLiterals ce true l.type l.init
+  (automatic ls).flatMap fun l => initLiterals l.scope ce true l.type l.init
 
 def optLiterals (e : Option expression) : List C.constant := (e.map literals).getD []
 
@@ -199,7 +350,7 @@ def stmtLiterals (ce : Ctypes.composite_env) (ρ : Scope) : statement → List C
   | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ => stmtLiterals ce ρ s
   | .If e a none _ => literals e ++ stmtLiterals ce ρ a
   | .If e a (some b) _ =>
-      literals e ++ stmtLiterals ce ρ a ++ stmtLiterals ce (ρ.past (Scalars.size a)) b
+      literals e ++ stmtLiterals ce ρ a ++ stmtLiterals ce (ρ.past (extent a)) b
   | .WHILE e b _ | .DOWHILE e b _ | .SWITCH e b _ => literals e ++ stmtLiterals ce ρ b
   | .FOR (some (.FC_DECL d)) a j b _ =>
       match introduce ρ d with
@@ -220,14 +371,14 @@ def listLiterals (ce : Ctypes.composite_env) (ρ : Scope) : List statement → L
       match introduce ρ d with
       | some (σ, ls) => localLiterals ce ls ++ listLiterals ce σ ss
       | none => []
-  | s :: ss => stmtLiterals ce ρ s ++ listLiterals ce (ρ.past (Scalars.size s)) ss
+  | s :: ss => stmtLiterals ce ρ s ++ listLiterals ce (ρ.past (extent s)) ss
 termination_by ss => sizeOf ss
 decreasing_by all_goals (simp_wf <;> omega)
 end
 
 def Object.literals (ce : Ctypes.composite_env) : Object → List C.constant
   | .function d => stmtLiterals ce d.scope d.body
-  | .variable _ t _ i _ => initLiterals ce false t i
+  | .variable _ t _ i ρ => initLiterals ρ ce false t i
 
 /-! ## The initial memory -/
 
@@ -242,7 +393,7 @@ def setUp (Γ : Ctx) : List Object → Mem → Option Mem
   | .variable _ _ _ .NO_INIT _ :: os, m => setUp Γ os m
   | .variable s t _ i ρ :: os, m => do
       let b ← Γ.symbol s
-      let (_, m, _) ← assignAll Γ ρ b (← plan Γ.env false t POfs.zero i) m
+      let (_, m, _) ← assignAll Γ ρ b (← plan ρ Γ.env false t POfs.zero i) m
       setUp Γ os m
   | .function _ :: os, m => setUp Γ os m
 
@@ -281,7 +432,8 @@ def functions (os : List Object) : List Function := os.filterMap fun
   | .function d => some d
   | _ => none
 
-def table (src : List definition) : Option Table := src.foldlM (Table.item) {}
+def table (src : List definition) : Option Table := do
+  return (← src.foldlM Table.item {}).prune
 
 /-- The exit value of a unit. The unique main is entered without arguments
     and returns an int. -/

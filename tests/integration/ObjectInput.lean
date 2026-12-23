@@ -34,10 +34,8 @@ private def globals := include_str "../c/13_globals_init.c"
 example {opts fuel env name source candidate c r flags initial es ds ds' out}
     (i : Input objects opts fuel env name source candidate c r)
     (hr : Driver.FrontendHook.transformWithDebug flags initial es c.typed ds = .ok (out, ds'))
-    (hc : Driver.FrontendHook.checkObjectTransforms flags initial es c.typed ds
-      (Cparser.ElabProof.Objects.numbered c.typed)) :
-    Cparser.CSemantics.Objects.runProgram fuel out.program
-      (Cparser.ElabProof.Objects.numbered c.typed) = some r :=
+    (hc : Driver.FrontendHook.checkObjectTransforms flags initial es c.typed ds) :
+    Cparser.CSemantics.Objects.runProgram fuel out.program = some r :=
   Driver.FrontendHook.transformWithDebug_objects_run hr hc (Nat.le_refl _) i.typed
 
 #print axioms objects

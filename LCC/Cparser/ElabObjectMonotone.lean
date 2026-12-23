@@ -156,7 +156,7 @@ theorem source_le (h : OracleLe φ ψ) (ρ : Scope) (t : Ty) (m : Mem) (s : Sour
     Le (s.valueAt (Γ.with φ) ρ t m) (s.valueAt (Γ.with ψ) ρ t m) := by
   cases s with
   | expr e => exact valueAt_le h _ _ _ _
-  | number | null => exact .refl _
+  | number | real | null => exact .refl _
 
 theorem assignAll_le (h : OracleLe φ ψ) (ρ : Scope) (b : Block) (ss : List Step) (m : Mem) :
     Le (assignAll (Γ.with φ) ρ b ss m) (assignAll (Γ.with ψ) ρ b ss m) := by

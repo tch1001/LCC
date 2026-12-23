@@ -1,12 +1,12 @@
 /-
   Types and scopes in the Cabs semantics with objects in memory: the
-  meaning of specifiers and declarators, file-scope typedefs, tags and
-  enumeration constants, constant expressions, and the type of every
-  expression. The rules are written from the standard and do not use Elab.
-  Types are those of CompCert C, and arithmetic on them is that of
-  `Ctyping`.
+  meaning of specifiers and declarators, typedefs, tags and enumeration
+  constants, constant expressions, and the type of every expression. The
+  rules are written from the standard and do not use Elab. Types are those
+  of CompCert C, and arithmetic on them is that of `Ctyping`.
 -/
 import LCC.Cparser.ElabScalarSemantics
+import LCC.Cparser.ObjectSemantics
 import LCC.Cfrontend.Ctyping
 
 namespace LCC.Cparser.ElabProof.Objects
@@ -37,22 +37,30 @@ inductive Ref where
   | symbol (s : Symbol)
   deriving DecidableEq
 
+/-- The name of a declaration outside the fragment is `unknown`. It cannot
+    be used. -/
 inductive Meaning where
   | object (t : Ty) (r : Ref)
   | constant (n : Int)
   | alias (t : Ty) (const : Bool)
+  | unknown
 
-/-- What a tag stands for. An enumerated type is compatible with int. -/
+/-- What a tag stands for. A structure or union may still be without a
+    definition. An enumerated type is compatible with int. -/
 inductive Tag where
   | composite (su : Ctypes.struct_or_union) (id : Ident)
   | enumeration
 
-/-- The names in scope, latest first, the function that the text belongs
-    to, and the number of variables declared in its text so far. -/
+/-- The names in scope, latest first, and the layout of the structures that
+    are complete. `part` is zero at file scope and the number of the function
+    otherwise, whose name is `owner`. `next` counts the names and tags in the
+    text of the part so far. -/
 structure Scope where
   names : List (String × Meaning) := []
   tags : List (String × Tag) := []
+  env : Ctypes.composite_env := PTree.empty _
   owner : String := ""
+  part : Nat := 0
   next : Nat := 0
 
 def Scope.find (ρ : Scope) (x : String) : Option Meaning := ρ.names.lookup x
@@ -60,99 +68,56 @@ def Scope.find (ρ : Scope) (x : String) : Option Meaning := ρ.names.lookup x
 def Scope.enter (ρ : Scope) (x : String) (a : Meaning) : Scope :=
   { ρ with names := (x, a) :: ρ.names }
 
-/-- The place after a statement whose text declares `n` variables. -/
+/-- The place after a text with `n` names and tags. -/
 def Scope.past (ρ : Scope) (n : Nat) : Scope := { ρ with next := ρ.next + n }
 
-/-! ## Constant expressions -/
+/-! ## Specifiers -/
 
 /-- The integer types among the specifiers. -/
 def arithmetic (ts : List typeSpecifier) : Option Ty := do
   return machineType (← (← (ts.map .SpecType).foldlM Words.add {}).kind)
 
-/-- The words of a specifier that has nothing else. -/
-def words : List spec_elem → Option (List typeSpecifier)
-  | [] => some []
-  | .SpecType t :: ss => (t :: ·) <$> words ss
-  | _ => none
-
-/-- An integer constant expression, with its type. Casts to typedef names
-    and sizeof are not supported here. -/
-def constant (ρ : Scope) : expression → Option (Ty × Val)
-  | .CONSTANT (.CONST_INT s) => do
-      let (n, k) ← literal s
-      return (machineType k, number k n)
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => do return (int, number .IInt (← character c))
-  | .VARIABLE x =>
-      match ρ.find x with
-      | some (.constant n) => some (int, number .IInt n)
-      | _ => none
-  | .UNARY op a =>
-      match Scalars.unary op with
-      | .value u => do
-          let (t, v) ← constant ρ a
-          return (← ok (Ctyping.type_unop u t), ← Cop.sem_unary_operation u v t Mem.empty)
-      | .plus => do
-          let (t, v) ← constant ρ a
-          return (Ctypes.typeconv t, v)
-      | _ => none
-  | .BINARY op a b =>
-      match Scalars.binary op with
-      | .value u => do
-          let (t, v) ← constant ρ a
-          let (s, w) ← constant ρ b
-          return (← ok (Ctyping.type_binop u t s),
-            ← Cop.sem_binary_operation (PTree.empty _) u v t w s Mem.empty)
-      | _ => none
-  | .CAST (ss, .JUSTBASE) (.SINGLE_INIT a) => do
-      let t ← arithmetic (← words ss)
-      let (s, v) ← constant ρ a
-      return (t, ← Cop.sem_cast v s t Mem.empty)
-  | _ => none
-
-/-- The number that a value of an integer type stands for. -/
-def integer : Ty × Val → Option Int
-  | (.Tint _ .Unsigned _, .Vint n) => some (I32.unsigned n)
-  | (.Tint _ .Signed _, .Vint n) => some (I32.signed n)
-  | (.Tlong .Unsigned _, .Vlong n) => some (I64.unsigned n)
-  | (.Tlong .Signed _, .Vlong n) => some (I64.signed n)
-  | _ => none
-
-/-- The size of an array. -/
-def extent (ρ : Scope) (e : expression) : Option Int := do
-  let n ← integer (← constant ρ e)
-  guard (0 < n)
-  return n
-
-/-! ## Specifiers -/
-
 inductive Storage where
-  | plain | static | extern | typedef
+  | plain | automatic | register | static | extern | typedef
   deriving DecidableEq
 
-/-- The parts of a specifier. Volatile, inline, auto and register are not
-    supported. -/
+/-- The parts of a specifier. Volatile is not supported. -/
 structure Specifier where
   storage : Storage := .plain
   const : Bool := false
+  inline : Bool := false
   types : List typeSpecifier := []
 
 def Specifier.store (s : Specifier) (c : Storage) : Option Specifier :=
   if s.storage = .plain then some { s with storage := c } else none
 
+/-- Attributes without a meaning for the program. -/
+def isHint : attribute' → Bool
+  | .GCC_ATTR as _ => as.all fun
+      | .GCC_ATTR_NOARGS (.GCC_ATTR_IDENT w) => ["noinline", "always_inline", "unused"].contains w
+      | _ => false
+  | _ => false
+
 def Specifier.add (s : Specifier) : spec_elem → Option Specifier
+  | .SpecStorage .AUTO => s.store .automatic
+  | .SpecStorage .REGISTER => s.store .register
   | .SpecStorage .STATIC => s.store .static
   | .SpecStorage .EXTERN => s.store .extern
   | .SpecStorage .TYPEDEF => s.store .typedef
   | .SpecCV .CV_CONST => some { s with const := true }
+  | .SpecCV (.CV_ATTR a) => if isHint a then some s else none
+  | .SpecFunction .INLINE => some { s with inline := true }
   | .SpecType t => some { s with types := s.types ++ [t] }
   | _ => none
 
 def specifier (ss : List spec_elem) : Option Specifier := ss.foldlM Specifier.add {}
 
 /-- The type that the words of a specifier name, and whether it is
-    constant. A tag must have been defined before. -/
+    constant. A tag must be known. -/
 def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Bool)
   | [.Tvoid] => some (.Tvoid, false)
+  | [.Tfloat] => some (.Tfloat .F32 Ctypes.noattr, false)
+  | [.Tdouble] => some (.Tfloat .F64 Ctypes.noattr, false)
   | [.Tnamed x] =>
       match ρ.find x with
       | some (.alias t c) => some (t, c)
@@ -172,7 +137,14 @@ def Specifier.type (s : Specifier) (ρ : Scope) : Option (Ty × Bool) := do
   let (t, c) ← ρ.base s.types
   return (t, c || s.const)
 
-/-! ## Declarators -/
+/-- The type and constness that specifiers of a parameter, a field or a
+    type name give. -/
+def plainType (ρ : Scope) (register : Bool) (ss : List spec_elem) : Option (Ty × Bool) := do
+  let s ← specifier ss
+  guard (!s.inline && (s.storage = .plain || register && s.storage = .register))
+  s.type ρ
+
+/-! ## Operators on types -/
 
 /-- Const and restrict on a pointer. The result says whether the pointer is
     constant. -/
@@ -188,54 +160,6 @@ def decay : Ty → Ty
   | .Tarray t _ _ => .Tpointer t Ctypes.noattr
   | .Tfunction ts t cc => .Tpointer (.Tfunction ts t cc) Ctypes.noattr
   | t => t
-
-mutual
-/-- The type of a declarator around the type `t`, which is constant if `c`
-    is true. An outermost array without a size gets the size `n`. -/
-def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Bool) : decl_type → Option (Ty × Bool)
-  | .JUSTBASE => some (t, c)
-  | .PTR cs d => do declared ρ n (.Tpointer t Ctypes.noattr) (← pointerConst cs) d
-  | .ARRAY .JUSTBASE [] false none => do return (.Tarray t (← n) Ctypes.noattr, c)
-  | .ARRAY d [] false (some e) => do declared ρ n (.Tarray t (← extent ρ e) Ctypes.noattr) c d
-  | .PROTO d (ps, false) => do
-      let ps ← parameters ρ ps
-      declared ρ n (.Tfunction (ps.map Prod.snd) t cc_default) false d
-  | _ => none
-termination_by d => sizeOf d
-decreasing_by all_goals simp_wf; omega
-
-/-- The names and types of parameters. The names may be
-    omitted in a prototype. -/
-def parameters (ρ : Scope) (ps : List parameter) : Option (List (Option String × Ty)) :=
-  match ps with
-  | [] => none
-  | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => some []
-  | [p] => do return [← param ρ p]
-  | p :: ps => do return (← param ρ p) :: (← parameters ρ ps)
-termination_by sizeOf ps
-decreasing_by all_goals simp_wf; omega
-
-def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
-  match p with
-  | .PARAM ss x d [] _ => do
-      let s ← specifier ss
-      guard (s.storage = .plain)
-      let (t, c) ← s.type ρ
-      let (t, _) ← declared ρ (some 0) t c d
-      return (x, decay t)
-  | _ => none
-termination_by sizeOf p
-decreasing_by all_goals simp_wf; omega
-end
-
-/-- The type that a type name stands for. -/
-def typeName (ρ : Scope) (n : List spec_elem × decl_type) : Option Ty := do
-  let s ← specifier n.1
-  guard (s.storage = .plain)
-  let (t, c) ← s.type ρ
-  return (← declared ρ none t c n.2).1
-
-/-! ## Types of expressions -/
 
 /-- A field name as an atom, whatever structure it belongs to. -/
 def field (f : String) : Ident :=
@@ -270,11 +194,141 @@ def branchType (s t : Ty) (a b : expression) : Option Ty :=
   else if isPointer t && isZero a then some (decay t)
   else ok (Ctyping.type_conditional s t)
 
+/-- The value and type of a floating constant. `real` rounds its digits. A
+    long double is not supported. -/
+def floating (f : floatInfo) : Option (Ty × Val) := do
+  let c : C.float_cst := ⟨f.isHex_FI, f.integer_FI.getD "0", f.fraction_FI.getD "0",
+    f.exponent_FI.getD "0"⟩
+  match f.suffix_FI with
+  | none => return (.Tfloat .F64 Ctypes.noattr, ← CSemantics.Objects.real c .FDouble)
+  | some "f" | some "F" => return (.Tfloat .F32 Ctypes.noattr, ← CSemantics.Objects.real c .FFloat)
+  | _ => none
+
+/-- The number that a value of an integer type stands for. -/
+def integer : Ty × Val → Option Int
+  | (.Tint _ .Unsigned _, .Vint n) => some (I32.unsigned n)
+  | (.Tint _ .Signed _, .Vint n) => some (I32.signed n)
+  | (.Tlong .Unsigned _, .Vlong n) => some (I64.unsigned n)
+  | (.Tlong .Signed _, .Vlong n) => some (I64.signed n)
+  | _ => none
+
+/-- A constant of type `size_t`. -/
+def size (n : Int) : Ty × Val := (Ctyping.size_t, Vptrofs (POfs.repr n))
+
+/-- The operand of sizeof and _Alignof must have a complete object type. -/
+def sized (ce : Ctypes.composite_env) (t : Option Ty) : Option Ty :=
+  t.filter (Ctypes.complete_type ce)
+
+/-! ## Declarators, constant expressions and types of expressions
+
+A declarator can contain a constant expression as the size of an array, and
+an expression can contain a type name. -/
+
+mutual
+/-- The type of a declarator around the type `t`, which is constant if `c`
+    is true. An outermost array without a size gets the size `n`. -/
+def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Bool) : decl_type → Option (Ty × Bool)
+  | .JUSTBASE => some (t, c)
+  | .PTR cs d => do declared ρ n (.Tpointer t Ctypes.noattr) (← pointerConst cs) d
+  | .ARRAY .JUSTBASE [] false none => do return (.Tarray t (← n) Ctypes.noattr, c)
+  | .ARRAY d [] false (some e) => do
+      let n' ← integer (← constant ρ e)
+      guard (0 < n')
+      declared ρ n (.Tarray t n' Ctypes.noattr) c d
+  | .PROTO d (ps, variadic) => do
+      let ps ← parameters ρ ps
+      let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
+      declared ρ n (.Tfunction (ps.map Prod.snd) t cc) false d
+  | _ => none
+termination_by d => sizeOf d
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The names and types of parameters. The names may be
+    omitted in a prototype. -/
+def parameters (ρ : Scope) (ps : List parameter) : Option (List (Option String × Ty)) :=
+  match ps with
+  | [] => none
+  | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => some []
+  | [p] => do return [← param ρ p]
+  | p :: ps => do return (← param ρ p) :: (← parameters ρ ps)
+termination_by sizeOf ps
+decreasing_by all_goals (simp_wf <;> omega)
+
+def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
+  match p with
+  | .PARAM ss x d [] _ => do
+      let (t, c) ← plainType ρ true ss
+      let (t, _) ← declared ρ (some 0) t c d
+      return (x, decay t)
+  | _ => none
+termination_by sizeOf p
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The type that a type name stands for. -/
+def typeName (ρ : Scope) (n : List spec_elem × decl_type) : Option Ty :=
+  match n with
+  | (ss, d) => do
+      let (t, c) ← plainType ρ false ss
+      return (← declared ρ none t c d).1
+termination_by sizeOf n
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- A constant expression, with its type. -/
+def constant (ρ : Scope) : expression → Option (Ty × Val)
+  | .CONSTANT (.CONST_INT s) => do
+      let (n, k) ← literal s
+      return (machineType k, number k n)
+  | .CONSTANT (.CONST_CHAR .EncNone [c]) => do return (int, number .IInt (← character c))
+  | .CONSTANT (.CONST_FLOAT f) => floating f
+  | .VARIABLE x =>
+      match ρ.find x with
+      | some (.constant n) => some (int, number .IInt n)
+      | _ => none
+  | .EXPR_SIZEOF a => do return size (Ctypes.sizeof ρ.env (← sized ρ.env (typeOf ρ.env ρ a)))
+  | .TYPE_SIZEOF n => do return size (Ctypes.sizeof ρ.env (← sized ρ.env (typeName ρ n)))
+  | .ALIGNOF n => do return size (Ctypes.alignof ρ.env (← sized ρ.env (typeName ρ n)))
+  | .UNARY op a =>
+      match Scalars.unary op with
+      | .value u => do
+          let (t, v) ← constant ρ a
+          return (← ok (Ctyping.type_unop u t), ← Cop.sem_unary_operation u v t Mem.empty)
+      | .plus => do
+          let (t, v) ← constant ρ a
+          return (Ctypes.typeconv t, v)
+      | _ => none
+  | .BINARY op a b => do
+      let (t, v) ← constant ρ a
+      let (s, w) ← constant ρ b
+      match Scalars.binary op with
+      | .value u =>
+          return (← if isComparison u then some int else ok (Ctyping.type_binop u t s),
+            ← Cop.sem_binary_operation (PTree.empty _) u v t w s Mem.empty)
+      | .both => return (int, Val.of_bool ((← Cop.bool_val v t Mem.empty) && (← Cop.bool_val w s Mem.empty)))
+      | .either =>
+          return (int, Val.of_bool ((← Cop.bool_val v t Mem.empty) || (← Cop.bool_val w s Mem.empty)))
+      | _ => none
+  | .QUESTION c a b => do
+      let (q, x) ← constant ρ c
+      let (t, v) ← constant ρ a
+      let (s, w) ← constant ρ b
+      let u ← ok (Ctyping.type_conditional t s)
+      let r ← if ← Cop.bool_val x q Mem.empty then Cop.sem_cast v t u Mem.empty
+        else Cop.sem_cast w s u Mem.empty
+      return (u, r)
+  | .CAST n (.SINGLE_INIT a) => do
+      let t ← typeName ρ n
+      let (s, v) ← constant ρ a
+      return (t, ← Cop.sem_cast v s t Mem.empty)
+  | _ => none
+termination_by e => sizeOf e
+decreasing_by all_goals (simp_wf <;> omega)
+
 /-- The type of an expression, before an array or function becomes a
     pointer. C fixes it without evaluation. -/
 def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
   | .CONSTANT (.CONST_INT s) => do return machineType (← literal s).2
   | .CONSTANT (.CONST_CHAR .EncNone [_]) => some int
+  | .CONSTANT (.CONST_FLOAT f) => do return (← floating f).1
   | .CONSTANT (.CONST_STRING .EncNone cs) => some (stringType cs)
   | .VARIABLE x =>
       match ρ.find x with
@@ -313,5 +367,166 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       | .fun_case_f _ t _ => some t
       | _ => none
   | _ => none
+termination_by e => sizeOf e
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+/-- The condition of a static assertion holds. -/
+def asserted (ρ : Scope) (e : expression) : Bool := ((constant ρ e).bind integer).any (· ≠ 0)
+
+/-! ## Definitions of tags and enumeration constants -/
+
+/-- An atom for a tag, from its place in the text of a part of the unit. -/
+def tagAtom (part next : Nat) : Ident :=
+  Pos.ofNat2 ((part + next) * (part + next + 1) / 2 + next + 1)
+
+/-- At file scope a repeated declaration of an object or function must have
+    the same type, and another repeated name is an error. In a block the new
+    name hides the old one. -/
+def Scope.declare (ρ : Scope) (x : String) (a : Meaning) : Option Scope :=
+  match ρ.part, ρ.find x, a with
+  | 0, some .unknown, _ | 0, _, .unknown => some (ρ.enter x a)
+  | 0, some (.object t _), .object u _ => if t = u then some ρ else none
+  | 0, some _, _ => none
+  | _, _, _ => some (ρ.enter x a)
+
+/-- The constants of an enumeration, counted from `n`. -/
+def enumerators (ρ : Scope) (n : Int) :
+    List ((String × Option expression) × loc) → Option Scope
+  | [] => some ρ
+  | ((x, e), _) :: is => do
+      let n ← match e with
+        | none => some n
+        | some e => integer (← constant ρ e)
+      enumerators (← ρ.declare x (.constant n)) (n + 1) is
+
+def structKind : structOrUnion → Ctypes.struct_or_union
+  | .STRUCT => .Struct
+  | .UNION => .Union
+
+/-- The scope in which the tag `x` of a structure is defined, with its atom.
+    At file scope a tag can be used before its definition. In a block a new
+    tag hides a complete one. -/
+def Scope.tagFor (ρ : Scope) (su : Ctypes.struct_or_union) (x : String) : Option (Scope × Ident) :=
+  let id := tagAtom ρ.part ρ.next
+  let fresh := ({ ρ with tags := (x, .composite su id) :: ρ.tags }, id)
+  match ρ.tags.lookup x with
+  | none => some fresh
+  | some (.composite su' id') =>
+      if (PTree.get id' ρ.env).isNone then
+        if ρ.part = 0 ∧ su = su' then some (ρ, id') else none
+      else if ρ.part = 0 then none else some fresh
+  | some .enumeration => if ρ.part = 0 then none else some fresh
+
+/-- The fields that a list of declarators declares. Bit-fields and unnamed
+    fields are not supported. -/
+def fieldNames (ρ : Scope) (t : Ty) (c : Bool) :
+    List (Option name × Option expression) → Option Ctypes.members
+  | [] => some []
+  | (some (.Name x d [] _), none) :: ns => do
+      let (u, _) ← declared ρ none t c d
+      return .Member_plain (field x) u :: (← fieldNames ρ t c ns)
+  | _ => none
+
+abbrev Defs := List Ctypes.composite_definition
+
+mutual
+/-- Enter the tags of a specifier into the scope. A specifier that defines a
+    tag is replaced by one that names it. An untagged structure gets a name
+    that no identifier has. -/
+def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
+  match s with
+  | .SpecType (.Tstruct_union su x fs []) => do
+      let x := x.getD s!"#{ρ.next}"
+      let s := .SpecType (.Tstruct_union su (some x) none [])
+      match fs with
+      | none =>
+          if (ρ.tags.lookup x).isSome then return (ρ.past 1, [], s)
+          return ((← ρ.tagFor (structKind su) x).1.past 1, [], s)
+      | some gs => do
+          let (σ, id) ← ρ.tagFor (structKind su) x
+          let (σ, ds, ms) ← defineFields (σ.past 1) gs
+          let d := .Composite id (structKind su) ms Ctypes.noattr
+          return ({ σ with env := ← ok (Ctypes.add_composite_definitions σ.env [d]) }, ds ++ [d], s)
+  | .SpecType (.Tenum x (some is) []) => do
+      let σ ← enumerators ρ 0 is
+      match x with
+      | none => return (σ, [], .SpecType .Tint)
+      | some x =>
+          guard (ρ.part ≠ 0 ∨ (ρ.tags.lookup x).isNone)
+          return ({ σ with tags := (x, .enumeration) :: σ.tags }, [], .SpecType .Tint)
+  | s => some (ρ, [], s)
+termination_by sizeOf s
+decreasing_by all_goals (simp_wf <;> omega)
+
+def defineAll (ρ : Scope) (ss : List spec_elem) : Option (Scope × Defs × List spec_elem) :=
+  match ss with
+  | [] => some (ρ, [], [])
+  | s :: ss => do
+      let (ρ, ds, s) ← define ρ s
+      let (ρ, es, ss) ← defineAll ρ ss
+      return (ρ, ds ++ es, s :: ss)
+termination_by sizeOf ss
+decreasing_by all_goals (simp_wf <;> omega)
+
+def defineFields (ρ : Scope) (gs : List field_group) : Option (Scope × Defs × Ctypes.members) :=
+  match gs with
+  | [] => some (ρ, [], [])
+  | .Field_group ss ns _ :: gs => do
+      let (ρ, ds, ss) ← defineAll ρ ss
+      let (t, c) ← plainType ρ false ss
+      let ms ← fieldNames ρ t c ns
+      let (ρ, es, ms') ← defineFields ρ gs
+      return (ρ, ds ++ es, ms ++ ms')
+  | _ => none
+termination_by sizeOf gs
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+/-! ## The size of a text
+
+Every declared name and every structure or union specifier counts. -/
+
+mutual
+def specWidth : List spec_elem → Nat
+  | [] => 0
+  | .SpecType (.Tstruct_union _ _ (some gs) _) :: ss => 1 + fieldWidth gs + specWidth ss
+  | .SpecType (.Tstruct_union ..) :: ss => 1 + specWidth ss
+  | _ :: ss => specWidth ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals (simp_wf <;> omega)
+
+def fieldWidth : List field_group → Nat
+  | [] => 0
+  | .Field_group ss _ _ :: gs => specWidth ss + fieldWidth gs
+  | _ :: gs => fieldWidth gs
+termination_by gs => sizeOf gs
+decreasing_by all_goals (simp_wf <;> omega)
+end
+
+def width : definition → Nat
+  | .DECDEF (ss, ns) _ => specWidth ss + ns.length
+  | _ => 0
+
+mutual
+/-- The names and tags declared in a statement. -/
+def extent : statement → Nat
+  | .DEFINITION d => width d
+  | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ | .WHILE _ s _ | .DOWHILE _ s _
+  | .SWITCH _ s _ | .If _ s none _ => extent s
+  | .If _ a (some b) _ => extent a + extent b
+  | .FOR (some (.FC_DECL d)) _ _ s _ => width d + extent s
+  | .FOR _ _ _ s _ => extent s
+  | .BLOCK ss _ => extentList ss
+  | _ => 0
+termination_by s => sizeOf s
+decreasing_by all_goals (simp_wf <;> omega)
+
+def extentList : List statement → Nat
+  | [] => 0
+  | s :: ss => extent s + extentList ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals (simp_wf <;> omega)
+end
 
 end LCC.Cparser.ElabProof.Objects

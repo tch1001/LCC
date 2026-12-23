@@ -32,8 +32,7 @@ private def elaborate (name : String) (src : List definition) : IO C.program :=
   | some (p, false) => return p
   | _ => throw (IO.userError s!"not elaborated: {name}")
 
-private def typed (n : Nat) (p : C.program) : Option Int32 :=
-  CSemantics.Objects.runProgram n p (numbered p)
+private def typed (n : Nat) (p : C.program) : Option Int32 := CSemantics.Objects.runProgram n p
 
 /-- The unchanged text through the real parser and elaborator. The expected
     value is the one gcc gives for the same text. -/
@@ -68,14 +67,36 @@ private def file (path : String) (expected : Int) : IO Unit := do
 #eval file "tests/c/13_globals_init.c" 68
 #eval file "tests/c/16_longlong.c" 34
 #eval file "tests/c/17_unsigned.c" 84
+#eval file "tests/c/18_float.c" 99
+#eval file "tests/c/20_sizeof_casts.c" 12
 #eval file "tests/c/23_static_extern.c" 52
 #eval file "tests/c/24_const_typedef_enum.c" 32
 #eval file "tests/c/26_bubblesort.c" 22
+#eval file "tests/c/29_nested_struct_union.c" 7
 #eval file "tests/c/31_func_ptr_table.c" 35
 #eval file "tests/c/32_shift_promote.c" 71
 #eval file "tests/c/33_array2d.c" 20
 #eval file "tests/c/34_ternary_comma.c" 72
 #eval file "tests/c/35_logic_shortcircuit.c" 36
+
+-- Types, initializers and definitions.
+#eval file "tests/elab/asserted.c" 18
+#eval file "tests/elab/blank.c" 11
+#eval file "tests/elab/blockdecl.c" 44
+#eval file "tests/elab/designated.c" 78
+#eval file "tests/elab/elision.c" 73
+#eval file "tests/elab/float.c" 88
+#eval file "tests/elab/floatconv.c" 210
+#eval file "tests/elab/forward.c" 43
+#eval file "tests/elab/hint.c" 2
+#eval file "tests/elab/nested.c" 41
+#eval file "tests/elab/oldstyle.c" 3
+#eval file "tests/elab/promoted.c" 107
+#eval file "tests/elab/proto.c" 4
+#eval file "tests/elab/sizeconst.c" 98
+#eval file "tests/elab/storage.c" 13
+#eval file "tests/elab/unions.c" 134
+#eval file "tests/elab/unused.c" 18
 
 /-- Checked only. The value needs a call of `write`, or the evaluation takes
     too long. -/
@@ -109,6 +130,7 @@ private def valid (path : String) : IO Unit := do
 #eval accept "null.c" "int *p; int main(void) { int x = 1; p = p ? p : &x; void *v = p; int *q = v; return (q != 0) + !p + *q; }" 2
 #eval accept "byte-view.c" "int main(void) { int x = 0x01020304; unsigned char *p = (unsigned char *) &x; p[1] = 9; return (x >> 8 & 255) * 10 + *p; }" 94
 #eval accept "difference.c" "long a[5]; int main(void) { long *p = &a[4]; p -= 3; return (&a[4] - p) * 10 + (p > a) + (char *) p - (char *) a; }" 39
+#eval accept "text-override.c" "struct { signed char a[3]; } a = {\"xy\", .a[0] = 5}; int main(void) { signed char b[2][3] = {\"x\", [0][2] = 5}; return a.a[1] + b[0][2] - b[0][1]; }" 126
 #eval accept "block-objects.c" "int main(void) { int s = 0; for (int i = 0; i < 3; i++) { int a[2]; int *p = a; p[i & 1] = i; s += *(p + (i & 1)); } return s; }" 3
 
 /-- The real elaborator and checker accept the program, but no budget has a
@@ -153,6 +175,10 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "missing-label.c" "int main(void) { goto l; return 1; }"
 #eval reject "assigned-array.c" "int main(void) { int a[1], b[1] = {1}; a = b; return 1; }"
 #eval reject "too-many-initializers.c" "int a[2] = {1, 2, 3}; int main(void) { return a[0]; }"
+#eval reject "assertion.c" "_Static_assert(sizeof(int) == 8, \"int\"); int main(void) { return 1; }"
+#eval reject "overridden.c" "struct p { int x, y; } a = {1, 2}; int main(void) { struct { struct p p; } b = {.p = a, .p.x = 3}; return b.p.x; }"
+#eval reject "array-designator.c" "int a[2] = {[2] = 1}; int main(void) { return a[0]; }"
+#eval reject "incomplete.c" "struct p; int main(void) { return sizeof(struct p); }"
 #eval reject "void-value.c" "void f(void) { } int main(void) { return f(); }"
 
 -- Elab reports the violated constraint. The source semantics does not look at
@@ -200,6 +226,21 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "field-order.c" "struct p { int x, y; } a; int main(void) { return a.x; }" "struct p { int y, x; } a; int main(void) { return a.x; }"
 #eval altered "table.c" "int f(void) { return 1; } int g(void) { return 2; } int (*t[2])(void) = {f, g}; int main(void) { return t[0](); }"
   "int f(void) { return 1; } int g(void) { return 2; } int (*t[2])(void) = {g, f}; int main(void) { return t[0](); }"
+-- Types and initializers.
+#eval altered "designator.c" "int a[3] = {[1] = 5}; int main(void) { return a[1]; }" "int a[3] = {[2] = 5}; int main(void) { return a[1]; }"
+#eval altered "member.c" "union u { int i; int j; char c[4]; } a = {.i = 5}; int main(void) { return a.i; }"
+  "union u { int i; int j; char c[4]; } a = {.c = {5}}; int main(void) { return a.i; }"
+#eval altered "elided.c" "int a[2][2] = {1, 2, 3}; int main(void) { return a[1][0]; }" "int a[2][2] = {{1}, 2, 3}; int main(void) { return a[1][0]; }"
+#eval altered "enumerator.c" "enum { A = 3 }; int main(void) { return A; }" "enum { A = 4 }; int main(void) { return A; }"
+#eval altered "double.c" "double x = 1.5; int main(void) { return x; }" "double x = 1.25; int main(void) { return x; }"
+#eval altered "single.c" "int main(void) { return 0.1f == 0.1; }" "int main(void) { return 0.1 == 0.1; }"
+#eval altered "sizeof.c" "struct s { int a; char b; } x; int main(void) { return sizeof x; }" "struct s { int a; char b; } x; int main(void) { return sizeof x.a; }"
+#eval altered "old-style.c" "int f(a, b) int a, b; { return a; } int main(void) { return f(1, 2); }" "int f(b, a) int a, b; { return a; } int main(void) { return f(1, 2); }"
+#eval altered "old-width.c" "int f(a) char a; { return a; } int main(void) { return f(300); }" "int f(a) short a; { return a; } int main(void) { return f(300); }"
+#eval altered "hidden.c" "static int a = 1; int b = 2; int main(void) { return b; }" "int a = 1; int b = 2; int main(void) { return b; }"
+#eval altered "used.c" "static int a = 1, b = 2; int main(void) { return a; }" "static int a = 1, b = 2; int main(void) { return b; }"
+#eval altered "shadowed.c" "struct s { int a; } x; int main(void) { struct s { char a[9]; } y; return sizeof(struct s) + sizeof y; }"
+  "struct s { int a; } x; int main(void) { struct s y; return sizeof(struct s) + sizeof y; }"
 #eval altered "void.c" "int g; void f(void) { g = 1; } int main(void) { f(); return g; }" "int g; void f(void) { g = 1; return; } int main(void) { f(); return g; }"
 
 /-- Changes that no source text produces are made in the typed tree. -/
@@ -237,7 +278,7 @@ private def mapDecls (f : C.decl → C.decl) : C.program → C.program :=
   | g => g)
 
 /-- A rejected pair has no derivation. -/
-example {src p} (h : validate src p = false) : ¬ TypedProgram src p (numbered p) := by
+example {src p} (h : validate src p = false) : ¬ TypedProgram src p (numbered src p) := by
   simpa [← validate_iff] using h
 
 end LCC.Cparser.ElabProof.Objects

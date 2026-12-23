@@ -62,6 +62,9 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       CSemantics.Scalars.literal k' n = number .IInt m →
       typeOf W.env ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) = W.names.type ty →
       TypedExpr ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) (.mk (.EConst (.CInt n k' s')) ty)
+  | real {f f' k t v ty} : floating f = some (t, v) → CSemantics.Objects.real f' k = some v →
+      typeOf W.env ρ (.CONSTANT (.CONST_FLOAT f)) = W.names.type ty →
+      TypedExpr ρ (.CONSTANT (.CONST_FLOAT f)) (.mk (.EConst (.CFloat f' k)) ty)
   | string {cs s ty} : text cs = .CStr s →
       typeOf W.env ρ (.CONSTANT (.CONST_STRING .EncNone cs)) = W.names.type ty →
       TypedExpr ρ (.CONSTANT (.CONST_STRING .EncNone cs)) (.mk (.EConst (.CStr s)) ty)
@@ -72,13 +75,13 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       CSemantics.Scalars.literal .IInt n' = number .IInt n →
       typeOf W.env ρ (.VARIABLE x) = W.names.type ty →
       TypedExpr ρ (.VARIABLE x) (.mk (.EConst (.CEnum i n')) ty)
-  | sizeofExpr {a u ty} : typeOf W.env ρ a = W.names.type u →
+  | sizeofExpr {a u ty} : sized W.env (typeOf W.env ρ a) = W.names.type u →
       typeOf W.env ρ (.EXPR_SIZEOF a) = W.names.type ty →
       TypedExpr ρ (.EXPR_SIZEOF a) (.mk (.ESizeof u) ty)
-  | sizeofType {n u ty} : typeName ρ n = W.names.type u →
+  | sizeofType {n u ty} : sized W.env (typeName ρ n) = W.names.type u →
       typeOf W.env ρ (.TYPE_SIZEOF n) = W.names.type ty →
       TypedExpr ρ (.TYPE_SIZEOF n) (.mk (.ESizeof u) ty)
-  | alignof {n u ty} : typeName ρ n = W.names.type u →
+  | alignof {n u ty} : sized W.env (typeName ρ n) = W.names.type u →
       typeOf W.env ρ (.ALIGNOF n) = W.names.type ty →
       TypedExpr ρ (.ALIGNOF n) (.mk (.EAlignof u) ty)
   | function {op a a' t} : typeOf W.env ρ a = some t → (isDeref op && isFunction t) = true →
@@ -155,6 +158,13 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
           verify (P := typeOf W.env ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) = W.names.type ty)
             >>= fun hy =>
           some ⟨.char hl h.down hy.down⟩
+  | .CONSTANT (.CONST_FLOAT f), .mk (.EConst (.CFloat f' k)) ty =>
+      match hl : floating f with
+      | none => none
+      | some (_, v) =>
+          verify (P := CSemantics.Objects.real f' k = some v) >>= fun h =>
+          verify (P := typeOf W.env ρ (.CONSTANT (.CONST_FLOAT f)) = W.names.type ty) >>= fun hy =>
+          some ⟨.real hl h.down hy.down⟩
   | .CONSTANT (.CONST_STRING .EncNone cs), .mk (.EConst (.CStr s)) ty =>
       verify (P := text cs = .CStr s) >>= fun h =>
       verify (P := typeOf W.env ρ (.CONSTANT (.CONST_STRING .EncNone cs)) = W.names.type ty)
@@ -175,15 +185,15 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
           some ⟨.enumerator hx h.down hy.down⟩
       | _ => none
   | .EXPR_SIZEOF a, .mk (.ESizeof u) ty =>
-      verify (P := typeOf W.env ρ a = W.names.type u) >>= fun h =>
+      verify (P := sized W.env (typeOf W.env ρ a) = W.names.type u) >>= fun h =>
       verify (P := typeOf W.env ρ (.EXPR_SIZEOF a) = W.names.type ty) >>= fun hy =>
       some ⟨.sizeofExpr h.down hy.down⟩
   | .TYPE_SIZEOF n, .mk (.ESizeof u) ty =>
-      verify (P := typeName ρ n = W.names.type u) >>= fun h =>
+      verify (P := sized W.env (typeName ρ n) = W.names.type u) >>= fun h =>
       verify (P := typeOf W.env ρ (.TYPE_SIZEOF n) = W.names.type ty) >>= fun hy =>
       some ⟨.sizeofType h.down hy.down⟩
   | .ALIGNOF n, .mk (.EAlignof u) ty =>
-      verify (P := typeName ρ n = W.names.type u) >>= fun h =>
+      verify (P := sized W.env (typeName ρ n) = W.names.type u) >>= fun h =>
       verify (P := typeOf W.env ρ (.ALIGNOF n) = W.names.type ty) >>= fun hy =>
       some ⟨.alignof h.down hy.down⟩
   | .UNARY op a, t =>
@@ -299,6 +309,7 @@ inductive TypedSource (ρ : Scope) : Source → C.exp → Prop where
   | expr {e t} : TypedExpr W ρ e t → TypedSource ρ (.expr e) t
   | number {n} : CSemantics.Scalars.literal .IInt n = Scalars.number .IInt n →
       TypedSource ρ (.number n) (CSemantics.Objects.number n)
+  | real : TypedSource ρ .real CSemantics.Objects.zeroReal
   | null : TypedSource ρ .null CSemantics.Objects.null
 
 /-- An assignment to a part of the object with the stamp `k`. -/
@@ -316,7 +327,7 @@ inductive TypedSteps (ρ : Scope) (k : Nat) : List Step → List C.exp → Prop 
     make the same assignments. -/
 inductive TypedInit (ρ : Scope) (fill : Bool) (t : Ty) (i : init_expression) (id : C.ident)
     (ty : C.typ) (i' : C.init) : Prop where
-  | mk {ss es} : plan W.env fill t POfs.zero i = some ss →
+  | mk {ss es} : plan ρ W.env fill t POfs.zero i = some ss →
       CSemantics.Objects.steps W.names fill (.mk (.EVar id) ty) i' = some es →
       TypedSteps W ρ id.stamp ss es → TypedInit ρ fill t i id ty i'
 
@@ -329,6 +340,10 @@ def checkSource (ρ : Scope) (s : Source) (e : C.exp) : Checked (TypedSource W �
           if h : n' = n ∧ CSemantics.Scalars.literal .IInt n = Scalars.number .IInt n then
             some ⟨by obtain ⟨rfl, h⟩ := h; exact .number h⟩
           else none
+      | _ => none
+  | .real =>
+      match e with
+      | .mk (.EConst (.CFloat ⟨false, "0", "0", "0"⟩ .FDouble)) (.TFloat .FDouble []) => some ⟨.real⟩
       | _ => none
   | .null => checkNull e >>= fun h => some ⟨h.down ▸ .null⟩
 
@@ -351,7 +366,7 @@ def checkSteps (ρ : Scope) (k : Nat) : (ss : List Step) → (es : List C.exp) �
 
 def checkInit (ρ : Scope) (fill : Bool) (t : Ty) (i : init_expression) (id : C.ident)
     (ty : C.typ) (i' : C.init) : Checked (TypedInit W ρ fill t i id ty i') :=
-  match hs : plan W.env fill t POfs.zero i,
+  match hs : plan ρ W.env fill t POfs.zero i,
       he : CSemantics.Objects.steps W.names fill (.mk (.EVar id) ty) i' with
   | some ss, some es => checkSteps W ρ id.stamp ss es >>= fun h => some ⟨.mk hs he h.down⟩
   | _, _ => none
@@ -360,11 +375,12 @@ def checkInit (ρ : Scope) (fill : Bool) (t : Ty) (i : init_expression) (id : C.
 
 /-- A local object of the source has a declaration with its stamp. -/
 inductive TypedLocal : Local → C.decl → Prop where
-  | plain {l id ty} : W.links.slots.lookup l.index = some id.stamp → l.init = .NO_INIT →
-      TypedLocal l (.mk .Storage_auto id ty none)
-  | init {l id ty i} : W.links.slots.lookup l.index = some id.stamp → 
-      TypedInit W l.scope true l.type l.init id ty i →
-      TypedLocal l (.mk .Storage_auto id ty (some i))
+  | plain {l sto id ty} : CSemantics.Objects.automatic sto = true →
+      W.links.slots.lookup l.index = some id.stamp → l.init = .NO_INIT →
+      TypedLocal l (.mk sto id ty none)
+  | init {l sto id ty i} : CSemantics.Objects.automatic sto = true →
+      W.links.slots.lookup l.index = some id.stamp →
+      TypedInit W l.scope true l.type l.init id ty i → TypedLocal l (.mk sto id ty (some i))
 
 /-- Elab makes one statement of each variable, in order, except for static
     ones, which it moves out of the function. -/
@@ -376,15 +392,15 @@ inductive TypedLocals : List Local → List C.stmt → Prop where
 
 def checkLocal (l : Local) (d : C.decl) : Checked (TypedLocal W l d) :=
   match d with
-  | .mk .Storage_auto id ty i =>
+  | .mk sto id ty i =>
+      verify (P := CSemantics.Objects.automatic sto = true) >>= fun ha =>
       verify (P := W.links.slots.lookup l.index = some id.stamp) >>= fun h =>
       match i with
       | none => match hi : l.init with
-          | .NO_INIT => some ⟨.plain h.down hi⟩
+          | .NO_INIT => some ⟨.plain ha.down h.down hi⟩
           | _ => none
       | some i => checkInit W l.scope true l.type l.init id ty i >>= fun hi =>
-          some ⟨.init h.down hi.down⟩
-  | _ => none
+          some ⟨.init ha.down h.down hi.down⟩
 
 /-- The statements for some variables and those after them. -/
 structure Split (ls : List Local) (ts : List C.stmt) where
@@ -458,7 +474,7 @@ inductive TypedStmt : Option Bool → Scope → statement → C.stmt → Prop wh
   | ifThen {sw ρ c c' a a' l m m'} : TypedExpr W ρ c c' → TypedStmt sw ρ a a' →
       TypedStmt sw ρ (.If c a none l) (.mk (.Sif c' a' (.mk .Sskip m')) m)
   | ifElse {sw ρ c c' a a' b b' l m} : TypedExpr W ρ c c' → TypedStmt sw ρ a a' →
-      TypedStmt sw (ρ.past (Scalars.size a)) b b' →
+      TypedStmt sw (ρ.past (extent a)) b b' →
       TypedStmt sw ρ (.If c a (some b) l) (.mk (.Sif c' a' b') m)
   | while {sw ρ c c' b b' l m} : TypedExpr W ρ c c' → TypedStmt sw ρ b b' →
       TypedStmt sw ρ (.WHILE c b l) (.mk (.Swhile c' b') m)
@@ -482,7 +498,7 @@ inductive TypedList : Option Bool → Scope → List statement → List C.stmt �
   | decl {sw ρ σ d ls ds ss ts} : introduce ρ d = some (σ, ls) → TypedLocals W ls ds →
       TypedList sw σ ss ts → TypedList sw ρ (.DEFINITION d :: ss) (ds ++ ts)
   | cons {sw ρ s t ss ts} : TypedStmt sw ρ s t →
-      TypedList sw (ρ.past (Scalars.size s)) ss ts → TypedList sw ρ (s :: ss) (t :: ts)
+      TypedList sw (ρ.past (extent s)) ss ts → TypedList sw ρ (s :: ss) (t :: ts)
 end
 
 mutual
@@ -511,7 +527,7 @@ def checkStmt (sw : Option Bool) (ρ : Scope) (s : statement) (t : C.stmt) :
   | sw, .If c a (some b) _, .mk (.Sif c' a' b') _ =>
       checkExpr W ρ c c' >>= fun hc =>
       checkStmt sw ρ a a' >>= fun ha =>
-      checkStmt sw (ρ.past (Scalars.size a)) b b' >>= fun hb =>
+      checkStmt sw (ρ.past (extent a)) b b' >>= fun hb =>
       some ⟨.ifElse hc.down ha.down hb.down⟩
   | sw, .WHILE c b _, .mk (.Swhile c' b') _ =>
       checkExpr W ρ c c' >>= fun hc =>
@@ -570,7 +586,7 @@ def checkList (sw : Option Bool) (ρ : Scope) (ss : List statement) (ts : List C
         checkList sw σ ss r.rest >>= fun hs => some ⟨r.eq ▸ .decl hd r.typed hs.down⟩
   | s :: ss, t :: ts =>
       checkStmt sw ρ s t >>= fun h =>
-      checkList sw (ρ.past (Scalars.size s)) ss ts >>= fun hs => some ⟨.cons h.down hs.down⟩
+      checkList sw (ρ.past (extent s)) ss ts >>= fun hs => some ⟨.cons h.down hs.down⟩
   | _, _ => none
 termination_by sizeOf ss
 decreasing_by all_goals (simp_wf <;> omega)
@@ -698,21 +714,36 @@ def checkProgram (src : List definition) (p : C.program) (N : Names) :
       some ⟨.mk ht hn env.down ho symbols.down stamps.down literals.down extents.down h.down⟩
   | _, _, _ => none
 
-/-- Atoms for the tags of a unit: structures and unions are numbered in the
-    order of their definitions, as in the source semantics. The other
-    stamps follow, so different stamps have different atoms. -/
-def numbered (p : C.program) : Names :=
-  let ids := p.filterMap fun g => match g.gdesc with
+/-- The atoms that the source gives to the tags of a unit, by stamp. The
+    definitions of structures and unions are those of the source in the same
+    order. A tag without a definition is found by its name. -/
+def knownTags (src : List definition) (p : C.program) : List (Nat × Ident) :=
+  let T := (table src).getD {}
+  let defined := (p.filterMap fun g => match g.gdesc with
     | .Gcompositedef _ id _ _ => some id.stamp
+    | _ => none).zip (T.defs.map definitionId)
+  let declared := p.filterMap fun g => match g.gdesc with
+    | .Gcompositedecl _ id _ =>
+        match defined.lookup id.stamp, T.scope.tags.lookup id.name with
+        | none, some (.composite _ i) => some (id.stamp, i)
+        | _, _ => none
     | _ => none
-  { tag := fun i => match ids.idxOf? i with
-      | some k => Pos.ofNat2 (k + 1)
-      | none => Pos.ofNat2 (ids.length + i + 1) }
+  defined ++ declared.eraseDups
+
+/-- Names with these atoms. The other stamps follow, so different stamps
+    have different atoms. -/
+def numbered (src : List definition) (p : C.program) : Names :=
+  let known := knownTags src p
+  if (known.map Prod.snd).Nodup then
+    let bound := known.foldl (fun n p => max n (Pos.toNat p.2)) 0
+    { tag := fun i => (known.lookup i).getD (Pos.ofNat2 (bound + i + 1)) }
+  else {}
 
 def validate (src : List definition) (p : C.program) : Bool :=
-  (checkProgram src p (numbered p)).isSome
+  (checkProgram src p (numbered src p)).isSome
 
-theorem validate_typed {src p} (h : validate src p = true) : TypedProgram src p (numbered p) :=
-  checked_sound (c := checkProgram src p (numbered p)) h
+theorem validate_typed {src p} (h : validate src p = true) :
+    TypedProgram src p (numbered src p) :=
+  checked_sound (c := checkProgram src p (numbered src p)) h
 
 end LCC.Cparser.ElabProof.Objects

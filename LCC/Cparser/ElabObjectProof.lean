@@ -4,6 +4,7 @@
   budget.
 -/
 import LCC.Cparser.ElabObjectFunProof
+import LCC.Cparser.ObjectAtomsRun
 
 namespace LCC.Cparser.ElabProof.Objects
 
@@ -282,11 +283,93 @@ theorem TypedProgram.sound {src p N} (h : TypedProgram src p N)
         rfl
       · rw [h₁, h₂]
 
+theorem lookup_mem {α β} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
+    (h : l.lookup a = some b) : (a, b) ∈ l := by
+  induction l with
+  | nil => cases h
+  | cons x l ih =>
+      obtain ⟨c, d⟩ := x
+      rw [List.lookup_cons] at h
+      split at h
+      · rename_i e; cases h; rw [beq_iff_eq.mp e]; exact List.mem_cons_self ..
+      · exact List.mem_cons_of_mem _ (ih h)
+
+theorem nodup_snd {α β} {l : List (α × β)} (h : (l.map Prod.snd).Nodup) {x y : α × β}
+    (hx : x ∈ l) (hy : y ∈ l) (e : x.2 = y.2) : x = y := by
+  induction l with
+  | nil => cases hx
+  | cons z l ih =>
+      rw [List.map_cons, List.nodup_cons] at h
+      rcases List.mem_cons.mp hx with ex | hx <;> rcases List.mem_cons.mp hy with ey | hy
+      · exact ex.trans ey.symm
+      · exact absurd (List.mem_map_of_mem hy) (e ▸ ex ▸ h.1)
+      · exact absurd (List.mem_map_of_mem hx) (e ▸ ey ▸ h.1)
+      · exact ih h.2 hx hy
+
+theorem le_foldl_max (l : List (Nat × Ident)) (n : Nat) :
+    n ≤ l.foldl (fun n p => max n (Pos.toNat p.2)) n ∧
+      ∀ x ∈ l, Pos.toNat x.2 ≤ l.foldl (fun n p => max n (Pos.toNat p.2)) n := by
+  induction l generalizing n with
+  | nil => exact ⟨Nat.le_refl _, fun _ h => nomatch h⟩
+  | cons x l ih =>
+      obtain ⟨h₁, h₂⟩ := ih (max n (Pos.toNat x.2))
+      refine ⟨Nat.le_trans (Nat.le_max_left ..) h₁, fun y hy => ?_⟩
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact Nat.le_trans (Nat.le_max_right ..) h₁
+      · exact h₂ y hy
+
+/-- Different tags have different atoms. -/
+theorem numbered_distinct (src : List definition) (p : C.program) :
+    CSemantics.Objects.Distinct (numbered src p) := by
+  unfold numbered
+  dsimp only
+  split
+  · rename_i nodup
+    refine ⟨fun {i j} h => ?_, CSemantics.Objects.Distinct.default.atom, rfl, rfl, rfl⟩
+    have bound := (le_foldl_max (knownTags src p) 0).2
+    dsimp only at h
+    cases hi : (knownTags src p).lookup i with
+    | none =>
+      cases hj : (knownTags src p).lookup j with
+      | none =>
+          rw [hi, hj] at h
+          have := congrArg Pos.toNat h
+          simp only [Option.getD_none] at this
+          rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at this
+          omega
+      | some b =>
+          rw [hi, hj] at h
+          have := congrArg Pos.toNat h
+          simp only [Option.getD_none, Option.getD_some] at this
+          rw [Pos.toNat_ofNat2 _ (by omega)] at this
+          have := bound _ (lookup_mem hj)
+          dsimp only at this
+          omega
+    | some a =>
+      cases hj : (knownTags src p).lookup j with
+      | none =>
+          rw [hi, hj] at h
+          have := congrArg Pos.toNat h
+          simp only [Option.getD_none, Option.getD_some] at this
+          rw [Pos.toNat_ofNat2 _ (by omega)] at this
+          have := bound _ (lookup_mem hi)
+          dsimp only at this
+          omega
+      | some b =>
+          rw [hi, hj] at h
+          cases (h : a = b)
+          exact congrArg Prod.fst (nodup_snd nodup (lookup_mem hi) (lookup_mem hj) rfl)
+  · exact .default
+
 /-- Soundness of the validator. A unit that it accepts has the same exit
     value on both sides, at every budget. -/
 theorem validate_sound {src : List definition} {p : C.program} (h : validate src p = true) :
-    TypedProgram src p (numbered p) ∧
-      ∀ n, evalProgram n src = CSemantics.Objects.runProgram n p (numbered p) :=
-  ⟨validate_typed h, (validate_typed h).sound rfl⟩
+    TypedProgram src p (numbered src p) ∧
+      ∀ n, evalProgram n src = CSemantics.Objects.runProgram n p :=
+  ⟨validate_typed h, fun n => by
+    have atom : (numbered src p).atom = (layout (PTree.empty _)).atom := by
+      unfold numbered; dsimp only; split <;> rfl
+    rw [(validate_typed h).sound atom n]
+    exact CSemantics.Objects.runProgram_atoms (numbered_distinct src p) .default n p⟩
 
 end LCC.Cparser.ElabProof.Objects

@@ -57,10 +57,13 @@ theorem TypedLocals.blocks {ls ds} (h : TypedLocals W ls ds) (A : Active W Γ Γ
       unfold Blocks Objects.blocks automatic at *
       rw [List.filter_cons_of_pos (by simp [hs]), locals, List.mapM_cons, List.mapM_cons, ih, hp, hq]
 
-theorem declare_init (m : Mem) (id : C.ident) (ty : C.typ) (i : C.init) :
-    CSemantics.Objects.declare Γ' m (.mk .Storage_auto id ty (some i)) = (do
+theorem declare_init {sto : C.storage} (h : CSemantics.Objects.automatic sto = true) (m : Mem)
+    (id : C.ident) (ty : C.typ) (i : C.init) :
+    CSemantics.Objects.declare Γ' m (.mk sto id ty (some i)) = (do
       let es ← CSemantics.Objects.steps Γ'.names true (.mk (.EVar id) ty) i
-      CSemantics.Objects.perform Γ' es m) := rfl
+      CSemantics.Objects.perform Γ' es m) := by
+  rw [CSemantics.Objects.declare, h]
+  rfl
 
 theorem TypedLocal.start {l d} (h : TypedLocal W l d) (hs : l.static = false) (A : Active W Γ Γ')
     (ls : List Local) (m : Mem) : start Γ (l :: ls) m = (do
@@ -69,14 +72,14 @@ theorem TypedLocal.start {l d} (h : TypedLocal W l d) (hs : l.static = false) (A
   obtain ⟨⟨b, n⟩, hp, hq⟩ := A.slot h.stamp
   rw [Objects.start, if_neg (by simp [hs]), hp]
   cases h with
-  | plain _ hi =>
+  | plain sto _ hi =>
       simp only [C.decl.id] at hq
-      rw [CSemantics.Objects.declare, hq, hi]
+      rw [CSemantics.Objects.declare, hq, hi, sto]
       exact (after_nil _).symm
-  | init hr hi =>
+  | init sto hr hi =>
       have found : Γ'.find _ = some b := (A.find (r := .slot l.index) hr).trans (by
         rw [Ctx.object, hp]; rfl)
-      rw [declare_init, hi.perform A.toLinked found]
+      rw [declare_init sto, hi.perform A.toLinked found]
       have : l.init ≠ .NO_INIT := by
         intro none
         obtain ⟨hs, _, _⟩ := hi
@@ -222,7 +225,7 @@ theorem TypedList.blocks {sw ρ ss ts} (h : TypedList W sw ρ ss ts) (A : Active
           exact (hd.blocks A).append same
       | @cons _ _ _ t _ ts h hs =>
           obtain ⟨ls, eq, same⟩ := ih hs
-          have left : direct ρ (s :: ss) = direct (ρ.past (Scalars.size s)) ss := by
+          have left : direct ρ (s :: ss) = direct (ρ.past (extent s)) ss := by
             cases h <;> simp [direct]
           have right : locals (t :: ts) = locals ts := by
             cases h <;> simp [locals]

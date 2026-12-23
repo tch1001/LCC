@@ -6,7 +6,7 @@ below describes the largest one.
 
 | Fragment | Unchanged corpus programs | Typed side |
 | --- | --- | --- |
-| Units with objects (`ElabObject*`) | 01-14, 16, 17, 23, 24, 26-28, 30-35 | `CSemantics.Objects` |
+| Units with objects (`ElabObject*`) | 62 of 84, see its tests | `CSemantics.Objects` |
 | Integer units (`ElabScalar*`) | 01-08, 16, 17, 32, 34 | `CSemantics.Scalars` |
 | Int functions with calls (`ElabFun*`) | 01-05, 07, 08 | `CSemantics.Calls` |
 
@@ -16,19 +16,25 @@ Namespace `LCC.Cparser.ElabProof.Objects`. Modules `LCC/Cparser/ElabObject*.lean
 
 ## Scope
 
-A unit is a list of declarations and function definitions: global and static variables (also static
-locals), functions that call each other, prototypes, typedefs, structures, unions and enumerations at
-file scope. Types: all integer types, pointers, arrays, structures, function pointers, `void`,
-`const`, `restrict`. Objects may have initializers, with nested braces, missing elements, strings and
-addresses. All operators on these types are covered, with `sizeof`, `_Alignof`, string literals and
-calls through pointers. Statements are those of the integer fragment.
+A unit is a list of declarations and function definitions, as they come out of the preprocessor with
+the system headers. Types: integers, `float`, `double`, enumerations, pointers, arrays, structures and
+unions (nested, anonymous, declared before their definition), function pointers, `void`, `const`,
+`restrict`. Storage: global, static, `extern`, `register`, `auto`, `static inline`. Objects can have
+initializers with nested braces, designators, brace elision, strings, addresses and missing elements.
+Blocks can declare types, tags, functions and static objects. Constant expressions have casts,
+`sizeof`, `_Alignof`, `?:` and floating constants. Old-style definitions are read as prototypes that
+take the promoted arguments. Static assertions are checked. All operators on these types are covered,
+also calls through pointers. Statements are those of the integer fragment.
 
-Not covered: floating point, `volatile`, `register`, `inline`, bit-fields, unnamed fields, nested
-structure definitions, tags used before their definition, designators, brace elision, initializers of
-unions, missing initializers of structure type, declarations of types, tags or functions in blocks,
-`sizeof` in constant expressions, prototypes with `...`, compound literals. A unit from which `Elab`
-drops an unused object or static function is not accepted either. Calls of external functions are
-typed but have no value (14, 27, 30 call `write`). 11 passes structures by value and has no value.
+Not covered: `volatile`, bit-fields, unnamed fields, compound literals, `long double`, `_Alignas`,
+functions with variable arguments (their prototypes are read), `__builtin_*` functions, calls without a
+prototype, wide strings. A declaration in a header with such a type is read, but its name cannot be
+used. Calls of external functions are typed but have no value yet, so all programs that print have none.
+11 passes structures by value and has no value.
+
+`Elab` drops static functions, static objects and structures that nothing uses, and so does
+`Table.prune`. It keeps a structure that only the expression of an enumeration constant mentions. Such
+a unit is rejected.
 
 ## Semantics (a definition, and proofs about it)
 
@@ -50,10 +56,10 @@ comparison. The shared part is CompCert's definitions plus about 150 lines in `O
 
 - `ElabObjectCheck.validate src p` compares the unit with the typed program of the real `Elab`: tags,
   layout of all structures, names, types of all expressions and conversions, initializers, static
-  objects, literals and functions. `numbered p` fixes the atoms of the tags of `p` in textual order.
-- `ElabObjectProof.validate_sound`: if it accepts, then `TypedProgram src p (numbered p)` holds and
-  `evalProgram n src = CSemantics.Objects.runProgram n p (numbered p)` for every `n`. The memories, logs
-  and undefined cases correspond too.
+  objects, literals and functions. `numbered src p` pairs the atoms of tags on both sides.
+- `ElabObjectProof.validate_sound`: if it accepts, then `TypedProgram src p (numbered src p)` holds and
+  `evalProgram n src = CSemantics.Objects.runProgram n p` for every `n`. The memories, logs and undefined
+  cases correspond too. The atoms do not matter by `numbered_distinct` and typed's `runProgram_atoms`.
 - `ElabObjectComplete.validate_iff`: acceptance is equivalent to the typing relation.
   `validate_returns_iff` relates `Returns` of both sides.
 
@@ -63,11 +69,16 @@ section on the driver below), so `Input.typed` and `Input.typed_iff` hold for ra
 
 ## Tests
 
-- `tests/ElabObjectProof.lean`: 22 unchanged corpus files with their gcc results at six budgets and a
-  relocated copy, five more files that are checked without a value, 13 small programs (values compared
-  with gcc), 15 undefined programs without a value, 8 invalid units, 22 altered programs in both
-  directions, 10 changes made in the typed tree. 28 was run once on both sides: 92, as with gcc, in
-  about ten minutes each, so it is not part of the test.
+- `tests/ElabObjectProof.lean`: 24 unchanged corpus files and 17 files of `tests/elab` with their gcc
+  results at six budgets and a relocated copy, five more files that are checked without a value, 14 small
+  programs (values compared with gcc), 15 undefined programs without a value, 12 invalid units, 34 altered
+  programs in both directions, 10 changes made in the typed tree. 28 was run once on both sides: 92, as
+  with gcc, in about ten minutes each, so it is not part of the test.
+- `tests/elab-objects.sh`: every program of `tests/c`, preprocessed with the system headers and the flags of
+  the compiler. The validator accepts 62 and refuses 19, 21, 22, 41, 47, 51, 54, 61-68, 72, 74-76 and 80-82.
+  It then makes random units with `tests/elab-random.py` (types, initializers, assignments through members
+  and pointers) and compares the values of both semantics with gcc. The script runs 200. 4500 were run once.
+  They found one mistake in the source semantics, a designator that selects a character of a string.
 - `tests/integration/ObjectInput.lean`: 12 files as marked transcripts through `read`, two rejections.
 
 # Integer units

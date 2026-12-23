@@ -36,7 +36,7 @@ theorem Linked.names_env (L : Linked W Γ Γ') : Γ'.names.env = Γ.env := by
 /-! ## Types -/
 
 theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp = typeOf W.env ρ e
-  | _, _, .const _ _ h | _, _, .char _ _ h | _, _, .string _ h | _, _, .var _ _ h
+  | _, _, .const _ _ h | _, _, .char _ _ h | _, _, .real _ _ h | _, _, .string _ h | _, _, .var _ _ h
   | _, _, .enumerator _ _ h | _, _, .sizeofExpr _ h | _, _, .sizeofType _ h | _, _, .alignof _ h
   | _, _, .unary _ _ _ h | _, _, .binary _ _ _ _ _ h | _, _, .index _ _ h | _, _, .member _ h
   | _, _, .arrow _ h | _, _, .cast _ _ h | _, _, .call _ _ h => h.symm
@@ -83,6 +83,7 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
   cases h with
   | const hl hn => rw [CSemantics.Objects.eval, Objects.eval, hl, hn]; rfl
   | char hc hn => rw [CSemantics.Objects.eval, Objects.eval, hc, hn]; rfl
+  | real hf hr => rw [CSemantics.Objects.eval, Objects.eval, hf, hr]; rfl
   | string hs =>
       rw [CSemantics.Objects.eval, Objects.eval, hs, L.literal] <;> intros <;> contradiction
   | var hx hr => rw [CSemantics.Objects.eval, Objects.eval, hx, L.find hr]
@@ -91,10 +92,10 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
       rw [CSemantics.Objects.eval, Objects.eval, ← L.env, hu]
       simp only [L.names, L.size, L.env]
   | sizeofType hu =>
-      rw [CSemantics.Objects.eval, Objects.eval, hu]
-      simp only [L.names, L.size]
+      rw [CSemantics.Objects.eval, Objects.eval, ← L.env, hu]
+      simp only [L.names, L.size, L.env]
   | alignof hu =>
-      rw [CSemantics.Objects.eval, Objects.eval, hu, L.names_env, L.names]
+      rw [CSemantics.Objects.eval, Objects.eval, ← L.env, hu, L.env, L.names_env, L.names]
   | function ht hf h =>
       rw [Objects.eval, ← L.env, ht]
       simp only [bind, Option.bind_some]

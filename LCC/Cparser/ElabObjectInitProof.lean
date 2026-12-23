@@ -101,6 +101,10 @@ theorem TypedSource.valueAt {s e} (h : TypedSource W ρ s e) (L : Linked W Γ Γ
   | number h =>
       rw [CSemantics.Objects.valueAt, Source.valueAt, L.names, L.layout, ← h]
       rfl
+  | real =>
+      rw [CSemantics.Objects.valueAt, Source.valueAt, L.names, L.layout, CSemantics.Objects.zeroReal,
+        CSemantics.Objects.eval]
+      cases CSemantics.Objects.real _ _ <;> rfl
   | null =>
       rw [CSemantics.Objects.valueAt, Source.valueAt, L.names, L.layout, eval_null L]
       rfl
@@ -143,7 +147,7 @@ theorem TypedInit.perform {fill t i id ty i' b} (h : TypedInit W ρ fill t i id 
     (L : Linked W Γ Γ') (hb : Γ'.find id.stamp = some b) (m : Mem) : (do
       let es ← CSemantics.Objects.steps Γ'.names fill (.mk (.EVar id) ty) i'
       CSemantics.Objects.perform Γ' es m) = (do
-      let ss ← plan Γ.env fill t POfs.zero i
+      let ss ← plan ρ Γ.env fill t POfs.zero i
       assignAll Γ ρ b ss m) := by
   obtain ⟨hs, he, h⟩ := h
   rw [L.names, he, ← L.env, hs]
