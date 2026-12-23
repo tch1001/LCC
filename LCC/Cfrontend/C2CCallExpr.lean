@@ -535,7 +535,7 @@ theorem Den.callred {a : expr} {v : Val} {fd : fundef} {vs : List Val} {ty : Cty
 /-- What a caller may assume about a call: it silently comes back with the
     given result in a grown memory, for any continuation of the caller. -/
 def Returns (ge : genv) (R : Results) : Prop :=
-  ∀ fd vs v, R fd vs v → ∀ r k m,
+  ∀ fd vs v, R fd vs v → ∀ r k m, call_cont k = k →
     (∀ m', Grows m m' → Exits ge r (.Returnstate v k m')) → Exits ge r (.Callstate fd vs k m)
 
 variable {f : function} {k : cont} {r : Int32}
@@ -608,7 +608,7 @@ theorem Den.exits {m : Mem} (hR : Returns ge R) {a : expr} {v : Val} (h : Den ge
   intro t s hs
   rcases (h.estep (inv t s hs)).2 with ⟨z, rfl, hz, ht, hl⟩ | ⟨fd, vs, C, ty, w, rfl, hw, rest⟩
   · exact Den.exits hR hz (by rw [ht]; exact next)
-  · refine hR fd vs w hw r _ m fun m' hg => Exits.returned ?_
+  · refine hR fd vs w hw r _ m rfl fun m' hg => Exits.returned ?_
     obtain ⟨hz, ht, hl⟩ := rest m' hg
     exact Den.exits hR hz fun m'' hg' => by rw [ht]; exact next m'' (hg.trans hg')
 termination_by rank a

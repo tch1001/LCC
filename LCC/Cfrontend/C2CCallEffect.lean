@@ -147,12 +147,12 @@ theorem TwoOperands.exits [ExternalCalls] {S : expr → expr → expr} (hS : Two
       · subst hx; exact (hS.nocall hr).elim
       · obtain ⟨w, hw, rep⟩ := Den.context hD x _ hl
         obtain ⟨hv, ht, hpos⟩ := hw.callred hr
-        refine ⟨rfl, hR _ _ _ hv r _ m fun m' hg => Exits.returned ?_⟩
+        refine ⟨rfl, hR _ _ _ hv r _ m rfl fun m' hg => Exits.returned ?_⟩
         obtain ⟨h₁, h₂, h₃⟩ := rep m' _ hg (.value w ty) ht.symm (by simpa [rank] using hpos)
         rw [hz]; exact onLeft hg h₁ h₂ h₃
       · obtain ⟨w, hw, rep⟩ := Den.context hD x _ ha
         obtain ⟨hv, ht, hpos⟩ := hw.callred hr
-        refine ⟨rfl, hR _ _ _ hv r _ m fun m' hg => Exits.returned ?_⟩
+        refine ⟨rfl, hR _ _ _ hv r _ m rfl fun m' hg => Exits.returned ?_⟩
         obtain ⟨h₁, h₂, h₃⟩ := rep m' _ hg (.value w ty) ht.symm (by simpa [rank] using hpos)
         rw [hz]; exact onRight hg h₁ h₂ h₃
     | step_stuck C _ x _ _ _ K hc hn =>
