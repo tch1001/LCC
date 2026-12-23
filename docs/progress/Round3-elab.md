@@ -50,6 +50,18 @@ belongs to lane c2c.
 The theorems hold for checked results. There is no theorem that `Elab` succeeds on every
 well-formed unit, and none about programs that `validate` rejects.
 
+## Driver side
+
+`LCC/Driver/Integration/UnitLanguage.lean` and `UnitInput.lean`, namespace `LCC.Integration.UnitSource`:
+
+- `Returns env name source r` is the meaning of raw source text: a preprocessing derivation, a
+  derivation of the full grammar and `Terminates` on the resulting tree. `observe` computes it,
+  with `observe_iff` and `Returns.unique`. `Returns.compatible`: it agrees with the round 2
+  `LoopSource.Returns` where both hold.
+- `read` checks the canonical tree and the tree of the captured compiler run against the same
+  typed program. `Input.typed` gives `Calls.runProgram fuel c.typed = some r`, and `Input.typed_iff`
+  relates every value of the typed program to `Returns`. Later stages add their own checks.
+
 ## Undefined behaviour
 
 Division by zero, `INT_MIN / -1`, bad shift counts, reads without a value, a body that ends without
@@ -70,5 +82,7 @@ fragment rejects it. Signed overflow wraps, as in CompCert.
   switch) whose values were compared with gcc; ten undefined programs without a value; sixteen
   invalid units; thirteen altered programs (callee, swapped arguments, dead branch, uncalled
   function, missing return, ...), checked in both directions; ten changes made in the typed tree.
+- `tests/integration/UnitInput.lean`: seven marked transcripts accepted through `read` with the
+  real compiler front end, six rejected (altered transcripts and sources).
 
 Every axiom report shows `propext`, `Classical.choice` and `Quot.sound` only.

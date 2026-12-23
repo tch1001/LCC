@@ -497,6 +497,7 @@ import LCC.Driver.Integration.LoopDerivation
 import LCC.Cparser.ElabLoopExec
 import LCC.Cparser.ElabLoopGroups
 import LCC.Driver.Integration.CheckedSource
+import LCC.Driver.Integration.UnitInput
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
