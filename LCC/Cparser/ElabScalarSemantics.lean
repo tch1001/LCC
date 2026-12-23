@@ -4,9 +4,11 @@
   be any statement, and goto can reach every label of its function.
 
   Names and objects are kept apart. The environment gives the names in
-  scope, and the store has the values. The objects of a block live as long
-  as its execution, so a jump back in the same block keeps their values
-  and a jump into a block finds them indeterminate.
+  scope, and the store has the values. Each declaration in the text of a
+  function has its own object, known by the position of the declaration.
+  The objects of a block live as long as its execution, so a jump back in
+  the same block keeps their values, and a jump into a block finds them
+  indeterminate.
 
   No value means undefined behaviour, a form outside the fragment, or an
   exhausted budget. The budget bounds loop iterations, jumps and call
@@ -22,31 +24,28 @@ structure Var where
   kind : Kind
   loc : Nat
 
-/-- The names in scope, latest first, with the object that the next
-    declaration of the current block uses, and the first object that no
-    enclosing block uses. -/
+/-- The names in scope, latest first, and the number of variables that
+    are declared in the text of the function so far. -/
 structure Env where
   vars : List (String × Var) := []
-  slot : Nat := 0
   next : Nat := 0
 
 abbrev Store := Nat → Option Val
 
 def Store.empty : Store := fun _ => none
 def Store.set (ρ : Store) (i : Nat) (v : Val) : Store := fun j => if j = i then some v else ρ j
-def Store.clear (ρ : Store) (i : Nat) : Store := fun j => if j = i then none else ρ j
 
-/-- The objects from `b` on are gone. -/
-def Store.below (ρ : Store) (b : Nat) : Store := fun j => if j < b then ρ j else none
+/-- The listed objects become indeterminate. -/
+def Store.clear (ρ : Store) (is : List Nat) : Store := fun j => if j ∈ is then none else ρ j
 
 def Env.find (Γ : Env) (x : String) : Option Var := Γ.vars.lookup x
 
 /-- The scope of a name starts here. Its object already exists. -/
 def Env.declare (Γ : Env) (x : String) (k : Kind) : Env :=
-  ⟨(x, ⟨k, Γ.slot⟩) :: Γ.vars, Γ.slot + 1, Γ.next⟩
+  ⟨(x, ⟨k, Γ.next⟩) :: Γ.vars, Γ.next + 1⟩
 
-/-- A block with `n` variables of its own. -/
-def Env.enter (Γ : Env) (n : Nat) : Env := ⟨Γ.vars, Γ.next, Γ.next + n⟩
+/-- The place after a statement whose text declares `n` variables. -/
+def Env.past (Γ : Env) (n : Nat) : Env := ⟨Γ.vars, Γ.next + n⟩
 
 /-! ## Functions in scope -/
 
@@ -298,11 +297,32 @@ def width : definition → Nat
   | .DECDEF (_, ns) _ => ns.length
   | _ => 0
 
-/-- The variables declared directly in a block. -/
-def locals : List statement → Nat
+mutual
+/-- The number of variables declared anywhere in a statement. -/
+def size : statement → Nat
+  | .DEFINITION d => width d
+  | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ | .WHILE _ s _ | .DOWHILE _ s _
+  | .SWITCH _ s _ | .If _ s none _ => size s
+  | .If _ a (some b) _ => size a + size b
+  | .FOR (some (.FC_DECL d)) _ _ s _ => width d + size s
+  | .FOR _ _ _ s _ => size s
+  | .BLOCK ss _ => sizeList ss
+  | _ => 0
+termination_by s => sizeOf s
+decreasing_by all_goals simp_wf; omega
+
+def sizeList : List statement → Nat
   | [] => 0
-  | .DEFINITION d :: ss => width d + locals ss
-  | _ :: ss => locals ss
+  | s :: ss => size s + sizeList ss
+termination_by ss => sizeOf ss
+decreasing_by all_goals simp_wf; omega
+end
+
+/-- The objects of the variables declared directly in a block. -/
+def locals (b : Nat) : List statement → List Nat
+  | [] => []
+  | .DEFINITION d :: ss => List.range' b (width d) ++ locals (b + width d) ss
+  | s :: ss => locals (b + size s) ss
 
 /-- The scopes after a declaration that a jump has passed over. -/
 def skipName (k : Kind) (Γ : Env) : init_name → Option Env
@@ -317,7 +337,7 @@ def skipDecl (Γ : Env) : definition → Option Env
     Without one the object becomes indeterminate. -/
 def declareName (Δ : Sigs) (φ : Call) (k : Kind) (Γ : Env) (ρ : Store) :
     init_name → Option (Env × Store)
-  | .Init_name (.Name x .JUSTBASE [] _) .NO_INIT => some (Γ.declare x k, ρ.clear Γ.slot)
+  | .Init_name (.Name x .JUSTBASE [] _) .NO_INIT => some (Γ.declare x k, ρ.clear [Γ.next])
   | .Init_name (.Name x .JUSTBASE [] _) (.SINGLE_INIT e) => do
       let (_, σ) ← evalExpr Δ φ (Γ.declare x k) ρ (.BINARY .ASSIGN (.VARIABLE x) e)
       return (Γ.declare x k, σ)
@@ -370,14 +390,14 @@ def loop (head : Store → Option (Bool × Store)) (body : Store → Option Flow
       if b then again (← body σ) (fun τ => do loop head body next n (← next τ))
       else return .normal σ
 
-/-- The end of a block ends the life of its objects, which are those from
-    `b` on. A jump to a label inside the block does not leave it. -/
-def leave (b : Nat) (inside : String → Bool) : Flow → Flow
-  | .normal ρ => .normal (ρ.below b)
-  | .broken ρ => .broken (ρ.below b)
-  | .continued ρ => .continued (ρ.below b)
+/-- The end of a block ends the life of its objects `is`. A jump to a
+    label inside the block does not leave it. -/
+def leave (is : List Nat) (inside : String → Bool) : Flow → Flow
+  | .normal ρ => .normal (ρ.clear is)
+  | .broken ρ => .broken (ρ.clear is)
+  | .continued ρ => .continued (ρ.clear is)
   | .returned v => .returned v
-  | .jumped l ρ => .jumped l (if inside l then ρ else ρ.below b)
+  | .jumped l ρ => .jumped l (if inside l then ρ else ρ.clear is)
 
 /-- A place inside a statement where execution can start. A case has the
     value of the selector, whose promoted type has 64 bits or 32. -/
@@ -483,7 +503,7 @@ def run (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (Γ : Env) (ρ : Store) :
       if b then run Δ φ R n Γ σ a else return .normal σ
   | .If c a (some e) _ => do
       let (b, σ) ← test Δ φ Γ (some c) ρ
-      if b then run Δ φ R n Γ σ a else run Δ φ R n Γ σ e
+      if b then run Δ φ R n Γ σ a else run Δ φ R n (Γ.past (size a)) σ e
   | .WHILE c b _ => loop (test Δ φ Γ (some c)) (fun σ => run Δ φ R n Γ σ b) some n ρ
   | .DOWHILE c b _ => do
       again (← run Δ φ R n Γ ρ b)
@@ -495,8 +515,9 @@ def run (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (Γ : Env) (ρ : Store) :
         (← action Δ φ Γ (some e) ρ)
   | .FOR (some (.FC_DECL d)) c j b _ => do
       -- The declared variables live as long as the loop.
-      let (Θ, σ) ← declare Δ φ (Γ.enter (width d)) (ρ.below Γ.next) d
-      leave Γ.next (fun l => holds (.label l) b) <$>
+      let is := List.range' Γ.next (width d)
+      let (Θ, σ) ← declare Δ φ Γ (ρ.clear is) d
+      leave is (fun l => holds (.label l) b) <$>
         loop (test Δ φ Θ c) (fun τ => run Δ φ R n Θ τ b) (action Δ φ Θ j) n σ
   | .SWITCH e b _ => do
       let (v, σ) ← evalExpr Δ φ Γ ρ e
@@ -505,8 +526,8 @@ def run (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (Γ : Env) (ρ : Store) :
       | none => return .normal σ
       | some t => switched <$> resume Δ φ R n t Γ σ b
   | .BLOCK ss _ =>
-      leave Γ.next (fun l => holdsList (.label l) ss) <$>
-        runList Δ φ R n (Γ.enter (locals ss)) (ρ.below Γ.next) ss
+      leave (locals Γ.next ss) (fun l => holdsList (.label l) ss) <$>
+        runList Δ φ R n Γ (ρ.clear (locals Γ.next ss)) ss
   | _ => none
 termination_by s => (sizeOf s, 0)
 decreasing_by all_goals simp_wf; omega
@@ -517,7 +538,8 @@ def runList (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (Γ : Env) (ρ : Store)
   | .DEFINITION d :: ss => do
       let (Θ, σ) ← declare Δ φ Γ ρ d
       runList Δ φ R n Θ σ ss
-  | s :: ss => do andThen (← run Δ φ R n Γ ρ s) (fun σ => runList Δ φ R n Γ σ ss)
+  | s :: ss => do
+      andThen (← run Δ φ R n Γ ρ s) (fun σ => runList Δ φ R n (Γ.past (size s)) σ ss)
 termination_by ss => (sizeOf ss, 0)
 decreasing_by all_goals simp_wf; omega
 
@@ -529,13 +551,14 @@ def resume (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (t : Target) (Γ : Env) 
   | .DEFAULT s _ => if t.hitsDefault then run Δ φ R n Γ ρ s else resume Δ φ R n t Γ ρ s
   | .If _ a none _ => resume Δ φ R n t Γ ρ a
   | .If _ a (some b) _ =>
-      if holds t a then resume Δ φ R n t Γ ρ a else resume Δ φ R n t Γ ρ b
+      if holds t a then resume Δ φ R n t Γ ρ a
+      else resume Δ φ R n t (Γ.past (size a)) ρ b
   | .WHILE c b _ | .DOWHILE c b _ => do
       again (← resume Δ φ R n t Γ ρ b)
         (loop (test Δ φ Γ (some c)) (fun σ => run Δ φ R n Γ σ b) some n)
   | .FOR (some (.FC_DECL d)) c j b _ => do
-      let Θ ← skipDecl (Γ.enter (width d)) d
-      leave Γ.next (fun l => holds (.label l) b) <$>
+      let Θ ← skipDecl Γ d
+      leave (List.range' Γ.next (width d)) (fun l => holds (.label l) b) <$>
         (do again (← resume Δ φ R n t Θ ρ b) (fun σ => do
               loop (test Δ φ Θ c) (fun τ => run Δ φ R n Θ τ b) (action Δ φ Θ j) n
                 (← action Δ φ Θ j σ)))
@@ -545,8 +568,8 @@ def resume (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (t : Target) (Γ : Env) 
           (← action Δ φ Γ j σ))
   | .SWITCH _ b _ => if t.deep then switched <$> resume Δ φ R n t Γ ρ b else none
   | .BLOCK ss _ =>
-      leave Γ.next (fun l => holdsList (.label l) ss) <$>
-        resumeList Δ φ R n t (Γ.enter (locals ss)) ρ ss
+      leave (locals Γ.next ss) (fun l => holdsList (.label l) ss) <$>
+        resumeList Δ φ R n t Γ ρ ss
   | _ => none
 termination_by s => (sizeOf s, 0)
 decreasing_by all_goals simp_wf; omega
@@ -557,8 +580,9 @@ def resumeList (Δ : Sigs) (φ : Call) (R : Kind) (n : Nat) (t : Target) (Γ : E
   | .DEFINITION d :: ss => do resumeList Δ φ R n t (← skipDecl Γ d) ρ ss
   | s :: ss =>
       if holds t s then do
-        andThen (← resume Δ φ R n t Γ ρ s) (fun σ => runList Δ φ R n Γ σ ss)
-      else resumeList Δ φ R n t Γ ρ ss
+        andThen (← resume Δ φ R n t Γ ρ s)
+          (fun σ => runList Δ φ R n (Γ.past (size s)) σ ss)
+      else resumeList Δ φ R n t (Γ.past (size s)) ρ ss
 termination_by ss => (sizeOf ss, 0)
 decreasing_by all_goals simp_wf; omega
 end
@@ -600,9 +624,8 @@ def find : Funs → String → Option (Function × Funs)
 
 /-- Parameters are the first objects of an activation. -/
 def bindParams (Γ : Env) (ρ : Store) : List (String × Kind) → List Val → Option (Env × Store)
-  | [], [] => some (Γ.enter 0, ρ)
-  | (x, k) :: ps, v :: vs =>
-      bindParams ⟨(x, ⟨k, Γ.next⟩) :: Γ.vars, Γ.next + 1, Γ.next + 1⟩ (ρ.set Γ.next v) ps vs
+  | [], [] => some (Γ, ρ)
+  | (x, k) :: ps, v :: vs => bindParams (Γ.declare x k) (ρ.set Γ.next v) ps vs
   | _, _ => none
 
 /-- Follow the jumps of an activation. The last argument is the result at
