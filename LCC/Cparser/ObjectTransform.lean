@@ -166,7 +166,7 @@ theorem validateFun_run (h : validateFun N N' f g) (vs : List Val) (m : Mem) :
 theorem validateFun_type (h : validateFun N N' f g) : funType N' g = funType N f := by
   simp only [validateFun, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨_, hr⟩, hp⟩, _⟩, _⟩, _⟩ := h
-  simp only [funType, Names.type, params_types hp, sameType_eq hr]
+  simp only [funType, Names.type, params_types hp, sameType_eq hr, Bool.false_eq_true, if_false]
 
 /-! ## Objects with static storage -/
 

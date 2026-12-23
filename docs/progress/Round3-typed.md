@@ -142,3 +142,53 @@ rules for `runProgram` only changed in `mains`, which skips prototypes
 
 Next: results of `Calls` carry over to `Scalars`, and finite derivations
 for `Scalars`.
+
+## 2026-12-24 · Objects in memory
+
+`LCC.Cparser.CSemantics.Objects` is a third typed semantics. Its state is
+CompCert's `Mem`, so pointers, arrays, structures, unions, globals, string
+literals, function pointers, static objects, `float` and `double` have the
+representation that the compiler gives them. Operators are those of `Cop`,
+layouts those of `Ctypes`.
+
+* An expression gives an item (a value or a place), a memory and a log of
+  the bytes it read and wrote. Operands whose logs conflict have no value.
+  A log keeps only accesses to objects that existed before the operand.
+* Every local object has its block from the entry of the function. An
+  object of an inner block has no permissions outside the lifetime of its
+  block. A jump within a block keeps its objects.
+* `image` lays out the definitions and string literals and runs the
+  initializers as assignments. `runProgram n p N` runs the unique main.
+  `N : Names` has the atoms of tags and fields.
+
+Not covered: external calls (`printf`), volatile, `_Alignas`, bit-fields,
+compound literals, `long double`, variadic definitions, and structures as
+results of calls. The last ones have no value in CompCert C either.
+
+Proved:
+
+* `ObjectDriverProof`: `transformWithDebug_objects_run` (same budget),
+  `transformWithDebug_objects` (`Returns p r → Returns out.program r`),
+  `transformWithDebug_objects_stages`. Checked translation validation with
+  a proved checker. Premises: `transformWithDebug` succeeded,
+  `checkObjectTransforms` returned true, the unit from Elab has a defined
+  result. The direction is forward only.
+* `ObjectLocal`, `ObjectLocalRun`: a computation changes only what its log
+  says, blocks made by it are dead at its end, and it does the same in
+  each memory that agrees on the bytes it read (`eval_local`, `run_local`,
+  `call_local`). For bodies without nested declarations, as after the
+  passes. `ObjectMove`: a masked memory and the memory injection for it.
+* `ObjectAtoms`, `ObjectAtomsRun`: `runProgram_atoms`: two choices of names
+  that are injective on tags and on fields give the same result, at each
+  budget and for each unit. `Distinct.default` is the injectivity of the
+  default. No premise about the program.
+
+Tests: `tests/ObjectSemantics.lean` runs the definition on 41 programs with
+the values from gcc's executables (one of them, a register array, gcc cannot
+compile) and on undefined ones. `tests/ObjectDriverProof.lean` has preserved,
+refused and mutated units. `tests/ObjectLocal.lean` and
+`tests/ObjectAtoms.lean` print axioms, the standard three at most. The
+driver check accepts all stages of 70 of 83 preprocessed programs in
+`tests/c`. It refuses 19, 21, 22, 51, 54, 62, 63, 65, 66, 72, 75, 76 and 80.
+At budget 256 the check passes and the result is the same before and after
+the passes for 01-10, 12, 13, 16-18, 20, 23-26, 29 and 31-35.
