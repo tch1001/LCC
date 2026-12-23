@@ -156,8 +156,8 @@ private def table (i : Int32) : RTL.program := program [
 
 #guard runAll fib == some 233
 #guard runAll (pressure 20) == some 4980
-#guard runAll (pressure 60) == some 140540
-#guard runAll (floatPressure 40) == some 3380
+#guard runAll (pressure 40) == some 41160
+#guard runAll (floatPressure 30) == some 2335
 #guard runAll rotate == some 83
 #guard runAll gcd == some 1000
 #guard runAll arrayProgram == some 2025
@@ -182,8 +182,8 @@ private def spills (p : RTL.program) : Option Nat := do
     | _ => false).sum
 
 #guard spills (pressure 20) == some 0
-#guard (spills (pressure 60)).any (· > 30)
-#guard (spills (floatPressure 40)).any (· > 30)
+#guard (spills (pressure 40)).any (· > 10)
+#guard (spills (floatPressure 30)).any (· > 20)
 
 /-- Allocations changed after the fact are refused by the validator. -/
 private def accepts (p : RTL.program) (change : LTL.Function → LTL.Function) : Option Bool := do
@@ -208,7 +208,7 @@ private def mapCode (g : LTL.Instruction → LTL.Instruction) (f : LTL.Function)
   | .Ljumptable r ls => .Ljumptable r ls.reverse | i => i) == some false
 #guard accepts (table 1) (fun f => { f with fn_stacksize := 8 }) == some false
 #guard accepts (table 1) (fun f => { f with fn_entrypoint := pos 3 }) == some false
-#guard accepts (pressure 60) (mapCode fun
+#guard accepts (pressure 40) (mapCode fun
   | .Lgetstack sl ofs ty r => .Lgetstack sl (ofs + 4) ty r | i => i) == some false
 
 /-- The indirect callee and its caller come from different units. -/

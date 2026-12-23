@@ -64,12 +64,36 @@ unreachable blocks, jump tables, calls, tail calls and two units, for both ABIs
 with and without `-g`, and compares the result of the checked `Linear.run` with
 an independent interpreter for the generated assembly.
 
+## 2026-12-24: RTL to LTL
+
+`RtlBackend.compile` puts register allocation in front of `LtlBackend`, with
+the same theorems for `RTL.semantics`: `compile_forward`, `compile_backward`,
+`separate_correct`. As in CompCert this is a translation validation. The
+validator `Allocation.check_function` and its proof are specialised to the
+target, and the simulation holds for every allocation it accepts, whatever the
+`RegallocOracle` computes. The allocator itself (`Regalloc`, `IRC`,
+`Splitting`, `XTL`) is not trusted; it is the shared port with the target's
+registers, without the debugging trace.
+
+`LCC/Target/Evaluator.lean` runs silent programs of any small-step semantics
+for a bounded number of steps. `Evaluator.Valid.run_correct`: a result is the
+only behavior of the program. RTL (`RTL.evaluator`) and assembly
+(`Asm.evaluator`) have valid evaluators; external calls are outside of them.
+
+`tests/AArch64Rtl.lean` runs RTL programs in RTL, Linear and assembly, for both
+ABIs: recursion, more live integer and floating-point variables than registers,
+twelve parameters in a parallel move with a cycle, 64-bit tail calls, arrays,
+indirect calls, jump tables and separately compiled units. It checks that the
+validator refuses changed allocations (wrong constant, operand, scratch
+register, jump table order, frame size, entry point and spill slot).
+
 Commands, all through `lean-job`:
 
     python3 tools/specialise.py aarch64 --check
     lake build LCC.AArch64
+    lake env lean tests/AArch64Rtl.lean
     lake env lean tests/AArch64Ltl.lean
     lake env lean tests/AArch64Boundary.lean
     lake env lean tests/AArch64Stacking.lean
 
-Next: Allocation, from RTL to LTL.
+Next: Renumber, Unusedglob, Tailcall and Inlining, then RTLgen and Selection.

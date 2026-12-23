@@ -19,3 +19,7 @@ import LCC.AArch64.LinearRun
 import LCC.AArch64.LinearLink
 import LCC.AArch64.LtlBackend
 import LCC.AArch64.Linearizeaux
+import LCC.AArch64.RtlBackend
+import LCC.AArch64.RtlRun
+import LCC.AArch64.AsmRun
+import LCC.AArch64.Regalloc
