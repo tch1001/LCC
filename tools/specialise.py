@@ -11,6 +11,10 @@ committed Lean files, checked by the kernel; the script is not trusted.
   tools/specialise.py aarch64 [Module ...]   write the outputs
   tools/specialise.py aarch64 --check        fail if a committed output differs
 
+The keys of a module are described where specialise() reads them. `share`
+lists declarations that the target takes from the source module instead of
+getting a copy: target-independent syntax and state.
+
 Every edit must match the stated number of times, so a change to the shared
 source that affects an edit is reported instead of being silently dropped.
 """
@@ -112,7 +116,8 @@ def specialise(target, name):
         if proofs:
             raise Failure(f"{source}: no theorem {sorted(proofs)}")
         text = "".join(parts)
-    drop = set(spec.get("drop", ()))
+    shared = spec.get("share", ())
+    drop = set(spec.get("drop", ())) | set(shared)
     if drop:
         kept = []
         for item in items(text):
@@ -133,6 +138,9 @@ def specialise(target, name):
     text = replace(text, "\nnamespace LCC\n",
                    f"\nnamespace LCC.{target.NAME}\n{spec.get('prelude', target.PRELUDE)}", 1, source)
     text = replace(text, "\nend LCC\n", f"\nend LCC.{target.NAME}\n", 1, source)
+    if shared:
+        text = replace(text, f"\nnamespace {name}\n",
+                       f"\nnamespace {name}\n\nexport LCC.{name} ({' '.join(shared)})\n", 1, source)
     for pattern, new in target.REGEXES:
         text = re.sub(pattern, new, text)
     for edit in spec.get("edits", ()):

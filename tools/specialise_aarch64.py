@@ -15,7 +15,8 @@ IMPORTS = {
     f"LCC.Backend.{m}": f"import LCC.AArch64.{m}"
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
         Linearize Tunneling RTL RTLtyping Liveness Allocation XTL Splitting IRC
-        Regalloc Renumber Unusedglob Tailcall Inlining Inliningspec""".split()
+        Regalloc Renumber Unusedglob Tailcall Inlining Inliningspec Cminor CminorSel RTLgen
+        RTLgenspec""".split()
 }
 IMPORTS["LCC.X86.Machregs"] = "import LCC.AArch64.Machregs"
 IMPORTS["LCC.X86.Conventions1"] = "import LCC.AArch64.Conventions"
@@ -25,6 +26,8 @@ IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.Externa
 IMPORTS["LCC.Backend.Linear"] = "import LCC.AArch64.LTL"
 
 REGEXES = [
+    # Cminor has its syntax in LCC.Cminor and its semantics here.
+    (r"(?m)^(open .*)\bCminor\b", r"\1AArch64.Cminor"),
     # The ABI selects the argument locations.
     (r"(?<![\w.])loc_arguments(_acceptable)? (?=[(\w])", r"loc_arguments\1 abi.kind "),
     # Same lemmas with another order or number of explicit arguments.
@@ -131,4 +134,21 @@ MODULES = {
     "Inliningspec": {},
     "Inliningproof": {"edits": [("Archi.ptr64", "LCC.Archi.ptr64", 2)]},
     "Inliningaux": {},
+    # The syntax and the states of Cminor do not depend on the target. The
+    # semantics does: NaN results and builtin functions differ.
+    "Cminor": {
+        "imports": ["LCC.Backend.Cminor", "LCC.AArch64.ExternalCalls", "LCC.AArch64.Floats"],
+        "cut": [("/-! ## Alternate big-step operational semantics -/", "end Cminor\n")],
+        "share": """Constant UnaryOperation BinaryOperation Expr Label Stmt Function fundef program
+            funsig genv env set_params set_locals set_optvar Cont State eval_constant call_cont
+            is_call_cont find_label InitialState FinalState""".split(),
+        "edits": [(f"Val.{op}{ty} arg₁ arg₂", f"FP{bits}.lift FP{bits}.{op} arg₁ arg₂")
+                  for ty, bits in (("f", 64), ("fs", 32)) for op in ("add", "sub", "mul", "div")]
+            + [(f"Val.{op} arg", f"{op} arg") for op in ("singleoffloat", "floatofsingle")],
+    },
+    "CminorSel": {"prelude": "\n", "edits": [("\ninfixr:60", "\nscoped infixr:60")]},
+    "RTLgen": {},
+    "RTLgenspec": {},
+    "RTLgenproof": {"edits": [("Archi.ptr64", "LCC.Archi.ptr64", 2)]},
+    "RTLgenaux": {},
 }

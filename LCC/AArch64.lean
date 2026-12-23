@@ -25,3 +25,5 @@ import LCC.AArch64.AsmRun
 import LCC.AArch64.Regalloc
 import LCC.AArch64.OptBackend
 import LCC.AArch64.Inliningaux
+import LCC.AArch64.SelBackend
+import LCC.AArch64.RTLgenaux
