@@ -17,3 +17,5 @@ import LCC.AArch64.Stackingproof
 import LCC.AArch64.LinearBackend
 import LCC.AArch64.LinearRun
 import LCC.AArch64.LinearLink
+import LCC.AArch64.PrintAsm
+import LCC.AArch64.ExpandedBackend

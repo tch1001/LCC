@@ -1,9 +1,12 @@
 /- Compile Linear programs dumped by upstream CompCert down to assembly text.
 
    usage: lean --run tests/AArch64Compare.lean linux|macos DUMP OUT [DUMP OUT ...]
+          lean --run tests/AArch64Compare.lean coverage linux|macos DUMP ...
+
+   The second form tells which programs the expansion proof covers.
 
    tests/aarch64-compare.sh compares the results with upstream's own output. -/
-import LCC.AArch64.LinearBackend
+import LCC.AArch64.ExpandedBackend
 import LCC.AArch64.PrintAsm
 
 namespace LCC.AArch64.Dump
@@ -585,9 +588,37 @@ def showError : Errmsg → String := fun m => String.join (m.map fun
   | .CTX i => s!" {i.toNat}"
   | .POS i => s!" {i.toNat}")
 
-def compile (abi : Archi.AbiKind) (text : String) : Except String String := do
+def load (text : String) : Except String Unit := do
   let mut u : Unit := { prog := ⟨[], [], Pos.xH⟩ }
   for s in ← parse (tokens text) do u ← item u s
+  return u
+
+/-- What the proof of the expansion says about a program. -/
+def coverage (abi : Archi.AbiKind) (text : String) : Except String String := do
+  let u ← load text
+  match LinearBackend.compile abi (symbols u) u.prog, Stacking.transf_program (abi := ⟨abi⟩) u.prog with
+  | .ok p, .ok mp =>
+    let missing := p.prog_defs.flatMap fun
+      | (_, .Gfun (.Internal f)) => f.fn_code.filterMap fun
+        | .Pbuiltin ef _ _ => if Expand.coveredExternal ef then none else some <| match ef with
+          | .EF_builtin name _ | .EF_external name _ | .EF_runtime name _ => name
+          | .EF_vload _ => "volatile load"
+          | .EF_vstore _ => "volatile store"
+          | .EF_memcpy .. => "memcpy"
+          | _ => "other"
+        | _ => none
+      | _ => []
+    if !missing.isEmpty then return s!"not covered: {", ".intercalate missing.eraseDups}"
+    let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16
+    match ExpandedBackend.compile abi (symbols u) u.prog,
+      ExpandedBackend.compileBounded abi (symbols u) need u.prog with
+    | .error e, _ => throw (showError e)
+    | .ok _, .error _ => return "covered, no static stack bound"
+    | .ok _, .ok _ => return s!"covered, {need} bytes of stack"
+  | .error e, _ | _, .error e => throw (showError e)
+
+def compile (abi : Archi.AbiKind) (text : String) : Except String String := do
+  let u ← load text
   match LinearBackend.compile abi (symbols u) u.prog with
   | .error e => throw (showError e)
   | .ok p => match PrintAsm.emit ⟨abi, config abi u⟩ p with
@@ -604,7 +635,17 @@ partial def run (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (bad : UI
     | .error e => IO.eprintln s!"{dump}: {e}"; run abi rest 1
   | _ => return bad
 
+def report (abi : LCC.AArch64.Archi.AbiKind) (dumps : List String) : IO UInt32 := do
+  for dump in dumps do
+    let text ← IO.FS.readFile dump
+    IO.println s!"{(System.FilePath.mk dump).fileStem.getD dump}: {match LCC.AArch64.Dump.coverage abi text with
+      | .ok s => s
+      | .error e => "error: " ++ e}"
+  return 0
+
 def main : List String → IO UInt32
+  | "coverage" :: "linux" :: args => report .AAPCS64 args
+  | "coverage" :: "macos" :: args => report .Apple args
   | "linux" :: args => run .AAPCS64 args 0
   | "macos" :: args => run .Apple args 0
-  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ..."; return 2
+  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ... or coverage linux|macos DUMP ..."; return 2
