@@ -719,7 +719,8 @@ theorem eval_local (hφ : LocalOracle Γ.call) : ∀ e, Local (eval Γ · e)
       | ECompound => simp only [eval]; exact .none
       | ECall f args =>
         simp only [eval]
-        exact After.fixed fun _ _ => evalCall_local hφ (eval_local hφ f) (evalArgs_local hφ args)
+        exact After.fixed fun _ _ => After.fixed fun us _ =>
+          evalCall_local hφ (eval_local hφ f) fun ts => evalArgs_local hφ args (ts ++ us)
 
 theorem evalArgs_local (hφ : LocalOracle Γ.call) : ∀ es ts, Local (evalArgs Γ · es ts)
   | [], [] => by simp only [evalArgs]; exact .done (fun _ _ => .rfl) fun _ _ => .rfl
