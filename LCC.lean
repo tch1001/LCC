@@ -473,6 +473,13 @@ import LCC.Cparser.ElabGroupProof
 import LCC.Cfrontend.C2CLoopProgram
 import LCC.Cfrontend.C2CCallMemory
 import LCC.Cfrontend.C2CCallExpr
+import LCC.Cfrontend.C2CCallEffect
+import LCC.Cfrontend.C2CCallNames
+import LCC.Cfrontend.C2CCallConvert
+import LCC.Cfrontend.C2CCallAction
+import LCC.Cfrontend.C2CCallStmt
+import LCC.Cfrontend.C2CCallSwitch
+import LCC.Cfrontend.C2CCallLoop
 import LCC.Driver.Integration.Interpret
 import LCC.ARM.PrintAsmProof
 import LCC.ARM.LinearBackend
