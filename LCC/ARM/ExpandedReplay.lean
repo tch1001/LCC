@@ -63,8 +63,8 @@ theorem advance_of {r : Regs} {s : State} (h : AtCode xe fb xf r.rs (i :: k))
   simp only [advance,h.fetch_head,Option.bind_eq_bind,Option.bind_some]
   exact e
 
-private theorem plain_expand (hp : plain i = true) (sg : Signature) :
-    expand_instruction cfg sg 0 .xH i = .ok [i] := by
+private theorem plain_expand (hp : plain i = true) (sg : Signature) (l : Pos) :
+    lower cfg sg l i = .ok [i] := by
   cases i <;> first | rfl | cases hp
 
 theorem replay_step (H : Here cfg te xe fb f xf) (hf : Follows cfg fb f xs rs) (odd : Freg → Val)
@@ -94,8 +94,8 @@ theorem replay_step (H : Here cfg te xe fb f xf) (hf : Follows cfg fb f xs rs) (
   obtain ⟨lt,gi⟩ := List.getElem?_eq_some_iff.mp hi
   have hd : f'.fn_code.drop n = i :: f'.fn_code.drop (n+1) := by
     rw [List.drop_eq_getElem_cons lt,gi]
-  obtain ⟨b,_,pn,_⟩ := H.layout.code n
-  obtain ⟨a,ha,code⟩ := H.layout.head hd
+  have pn := H.layout.bound hd
+  obtain ⟨a,ha,code,next⟩ := H.layout.head hd
   rw [plain_expand hp] at ha; cases ha
   have atx := at_code (xs := at_ rs (Vptr fb (I32.repr (place cfg f' n)))) H at_pc pn code
   have run : ∀ {r'}, exec_instr cfg te.symbols xf i (at_ rs (Vptr fb (I32.repr (place cfg f' n)))) m =
@@ -109,7 +109,7 @@ theorem replay_step (H : Here cfg te xe fb f xf) (hf : Follows cfg fb f xs rs) (
   · obtain ⟨odd',e⟩ := run (all xf _)
     refine ⟨_,odd',e,n+1,lt,?_,?_⟩
     · rw [fall,pc,next_place]
-    · rw [next_place,H.layout.next hd (plain_expand hp _)]; rfl
+    · rw [next_place,next]; rfl
   · obtain ⟨hl',le⟩ := H.layout.label hl
     rw [pc] at old; cases old
     obtain ⟨odd',e⟩ := run (all xf _ _ _ hl')

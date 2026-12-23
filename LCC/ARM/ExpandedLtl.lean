@@ -47,31 +47,31 @@ structure Runnable (oracle : Linearize.Oracle) (cfg : Config) (ext : ExternalCal
   complete : ∀ lp, lower oracle p = .ok lp → ExpandedBackend.complete cfg lp = true
   bound : ∀ lp, lower oracle p = .ok lp → ExpandedBackend.StackBound cfg ext lp size
 
-theorem compile_forward (E : ExternalOk ext) (h : compileWith oracle cfg p = .ok tp)
+theorem compile_forward (E : ExternalOk ext) (K : Events.Known cfg ext) (h : compileWith oracle cfg p = .ok tp)
     (r : Runnable oracle cfg ext p size) :
     ForwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
   obtain ⟨lp,hl,h⟩ := Res.bind_inversion h
   exact compose_forward_simulations (lower_forward hl cfg ext)
-    (ExpandedBackend.compile_forward E h (r.complete lp hl) r.stack (r.bound lp hl))
+    (ExpandedBackend.compile_forward E K h (r.complete lp hl) r.stack (r.bound lp hl))
 
 theorem compile_senv (h : compileWith oracle cfg p = .ok tp) :
     (Genv.globalenv tp).toSenv = (Genv.globalenv p).toSenv := by
   obtain ⟨lp,hl,h⟩ := Res.bind_inversion h
   exact (ExpandedBackend.compile_senv h).trans (lower_senv hl)
 
-theorem compile_backward (E : ExternalOk ext) (h : compileWith oracle cfg p = .ok tp)
+theorem compile_backward (E : ExternalOk ext) (K : Events.Known cfg ext) (h : compileWith oracle cfg p = .ok tp)
     (r : Runnable oracle cfg ext p size) :
     BackwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
   have det := Expanded.semantics_determinate (cfg := cfg) (size := size) E tp
   rw [compile_senv h] at det
-  exact Backward.forward_to_backward_simulation _ _ (compile_forward E h r) (LTL.semantics_receptive E p) det
+  exact Backward.forward_to_backward_simulation _ _ (compile_forward E K h r) (LTL.semantics_receptive E p) det
 
-theorem same_behaviors (E : ExternalOk ext) (h : compileWith oracle cfg p = .ok tp)
+theorem same_behaviors (E : ExternalOk ext) (K : Events.Known cfg ext) (h : compileWith oracle cfg p = .ok tp)
     (r : Runnable oracle cfg ext p size)
     (safe : ∀ b, ProgramBehaves (LTL.semantics cfg ext p) b → not_wrong b) (b : ProgramBehavior) :
     ProgramBehaves (LTL.semantics cfg ext p) b ↔ ProgramBehaves (Expanded.semantics cfg ext size tp) b :=
-  ⟨fun s => forward_simulation_same_safe_behavior (compile_forward E h r) s (safe b s),
-   backward_simulation_same_safe_behavior (compile_backward E h r) safe⟩
+  ⟨fun s => forward_simulation_same_safe_behavior (compile_forward E K h r) s (safe b s),
+   backward_simulation_same_safe_behavior (compile_backward E K h r) safe⟩
 
 /-! ## Programs without recursion -/
 
@@ -84,18 +84,19 @@ theorem build_inv (h : buildWith oracle cfg size p = .ok tp) :
   · intro lp' hl'; cases hl.symm.trans hl'; exact b
   · intro lp' hl'; cases hl.symm.trans hl'; exact d
 
-theorem build_forward (E : ExternalOk ext) (h : buildWith oracle cfg size p = .ok tp) :
+theorem build_forward (E : ExternalOk ext) (K : Events.Known cfg ext) (h : buildWith oracle cfg size p = .ok tp) :
     ForwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size tp) :=
-  compile_forward E (build_inv (ext := ext) h).1 (build_inv h).2
+  compile_forward E K (build_inv (ext := ext) h).1 (build_inv h).2
 
-theorem build_backward (E : ExternalOk ext) (h : buildWith oracle cfg size p = .ok tp) :
+theorem build_backward (E : ExternalOk ext) (K : Events.Known cfg ext) (h : buildWith oracle cfg size p = .ok tp) :
     BackwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size tp) :=
-  compile_backward E (build_inv (ext := ext) h).1 (build_inv h).2
+  compile_backward E K (build_inv (ext := ext) h).1 (build_inv h).2
 
-theorem build_same_behaviors (E : ExternalOk ext) (h : buildWith oracle cfg size p = .ok tp)
+theorem build_same_behaviors (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (h : buildWith oracle cfg size p = .ok tp)
     (safe : ∀ b, ProgramBehaves (LTL.semantics cfg ext p) b → not_wrong b) (b : ProgramBehavior) :
     ProgramBehaves (LTL.semantics cfg ext p) b ↔ ProgramBehaves (Expanded.semantics cfg ext size tp) b :=
-  same_behaviors E (build_inv (ext := ext) h).1 (build_inv h).2 safe b
+  same_behaviors E K (build_inv (ext := ext) h).1 (build_inv h).2 safe b
 
 /-! ## Separate compilation -/
 
@@ -140,18 +141,20 @@ variable {ps : NList LTL.Program} {ts : NList Asm.Program}
 
 /-- The conditions on `main`, on external functions and on the stack concern
     the linked program. -/
-theorem separate_correct (E : ExternalOk ext) (ok : compile_units (compileWith oracle cfg) ps = .ok ts)
+theorem separate_correct (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (ok : compile_units (compileWith oracle cfg) ps = .ok ts)
     (linked : link_list ps = some p) (r : Runnable oracle cfg ext p size) :
     ∃ tp, link_list ts = some tp ∧
       ForwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size tp) ∧
       BackwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
   obtain ⟨tp,lt,tr⟩ := link_list_match _ (compile_units_match ok) linked
-  exact ⟨tp,lt,compile_forward E tr r,compile_backward E tr r⟩
+  exact ⟨tp,lt,compile_forward E K tr r,compile_backward E K tr r⟩
 
 /-! ## The code that is printed -/
 
-/-- The checks do not change the code of the compiler without them. -/
-theorem compile_eq (h : compile cfg p = .ok tp) : ExpandCheck.compile cfg p = .ok tp := by
+/-- The printed code is that of the compiler without the checks. -/
+theorem compile_eq (h : compile cfg p = .ok tp) :
+    ExpandCheck.compile cfg p = .ok (Inline.renderProgram cfg tp) := by
   obtain ⟨lp,hl,h⟩ := Res.bind_inversion h
   obtain ⟨q,hq,e⟩ := Res.bind_inversion hl
   cases e
@@ -159,5 +162,28 @@ theorem compile_eq (h : compile cfg p = .ok tp) : ExpandCheck.compile cfg p = .o
   have st := (ExpandedBackend.toMach_inv hm).2.1
   simp only [ExpandCheck.compile,LtlBackend.compile,LtlBackend.compileWith,LinearBackend.compile,hq,st,ha,
     Res.bind_def,Res.bind,Flat.expandProgram_eq hx]
+
+/-! ## The calls of `Events`
+
+    The premises on external calls hold for a semantics with volatile
+    accesses, malloc, free, block copies, annotations and the known
+    builtins. `calls` is the meaning of the other external functions. -/
+
+theorem events_forward {calls : Calls} (C : calls.Ok) (h : buildWith oracle cfg size p = .ok tp) :
+    ForwardSimulation (LTL.semantics cfg (Events.external_call cfg calls) p)
+      (Expanded.semantics cfg (Events.external_call cfg calls) size tp) :=
+  build_forward (Events.external_ok cfg C) (Events.external_known cfg calls) h
+
+theorem events_backward {calls : Calls} (C : calls.Ok) (h : buildWith oracle cfg size p = .ok tp) :
+    BackwardSimulation (LTL.semantics cfg (Events.external_call cfg calls) p)
+      (Expanded.semantics cfg (Events.external_call cfg calls) size tp) :=
+  build_backward (Events.external_ok cfg C) (Events.external_known cfg calls) h
+
+theorem events_same_behaviors {calls : Calls} (C : calls.Ok) (h : buildWith oracle cfg size p = .ok tp)
+    (safe : ∀ b, ProgramBehaves (LTL.semantics cfg (Events.external_call cfg calls) p) b → not_wrong b)
+    (b : ProgramBehavior) :
+    ProgramBehaves (LTL.semantics cfg (Events.external_call cfg calls) p) b ↔
+      ProgramBehaves (Expanded.semantics cfg (Events.external_call cfg calls) size tp) b :=
+  build_same_behaviors (Events.external_ok cfg C) (Events.external_known cfg calls) h safe b
 
 end LCC.ARM.ExpandedLtl

@@ -161,7 +161,8 @@ theorem returns_exist (cfg : Config) : Stacking.Returns (Flat.returns cfg) :=
   fun _ => ⟨_,rfl⟩
 
 /-- The stack bound is the only premise about the run. -/
-theorem compile_forward (E : ExternalOk ext) (h : compile cfg p = .ok tp) (c : complete cfg p = true)
+theorem compile_forward (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (h : compile cfg p = .ok tp) (c : complete cfg p = true)
     (z : StackSize size) (bound : StackBound cfg ext p size) :
     ForwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
   obtain ⟨mp,ap,hm,ha,hx⟩ := compile_inv h
@@ -172,7 +173,7 @@ theorem compile_forward (E : ExternalOk ext) (h : compile cfg p = .ok tp) (c : c
     letI := OneStack.host cfg mp
     Stacking.correct_for (ra := Flat.returns cfg) (returns_exist cfg) st E.typed E.injects
   have s₃ := OneStack.program_correct (frames_checked hm c) z.nonneg z.small z.align E.injects (bound mp hm)
-  have s₄ := Flat.expansion_correct (size := size) ha hx E.compatible
+  have s₄ := Flat.expansion_correct (size := size) ha hx K E.compatible
   exact compose_forward_simulations s₁ (compose_forward_simulations s₂ (compose_forward_simulations s₃ s₄))
 
 theorem compile_senv (h : compile cfg p = .ok tp) :
@@ -181,28 +182,31 @@ theorem compile_senv (h : compile cfg p = .ok tp) :
   exact (transform_env hx).senv.trans
     ((Asmgen.symbol_env_preserved ha).trans (Stacking.globalenv_preserved (toMach_inv hm).2.1).senv)
 
-theorem compile_backward (E : ExternalOk ext) (h : compile cfg p = .ok tp) (c : complete cfg p = true)
+theorem compile_backward (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (h : compile cfg p = .ok tp) (c : complete cfg p = true)
     (z : StackSize size) (bound : StackBound cfg ext p size) :
     BackwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
   have det := Expanded.semantics_determinate (cfg := cfg) (size := size) E tp
   rw [compile_senv h] at det
-  exact Backward.forward_to_backward_simulation _ _ (compile_forward E h c z bound)
+  exact Backward.forward_to_backward_simulation _ _ (compile_forward E K h c z bound)
     (Linear.semantics_receptive E p) det
 
 /-- Every behavior of the output improves some behavior of the source. -/
-theorem behavior_improves (E : ExternalOk ext) (h : compile cfg p = .ok tp) (c : complete cfg p = true)
+theorem behavior_improves (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (h : compile cfg p = .ok tp) (c : complete cfg p = true)
     (z : StackSize size) (bound : StackBound cfg ext p size) {b : ProgramBehavior}
     (target : ProgramBehaves (Expanded.semantics cfg ext size tp) b) :
     ∃ b', ProgramBehaves (Linear.semantics cfg ext p) b' ∧ LCC.behavior_improves b' b :=
-  backward_simulation_behavior_improves (compile_backward E h c z bound) target
+  backward_simulation_behavior_improves (compile_backward E K h c z bound) target
 
 /-- For safe source programs the observable behaviors are the same. -/
-theorem same_behaviors (E : ExternalOk ext) (h : compile cfg p = .ok tp) (c : complete cfg p = true)
+theorem same_behaviors (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (h : compile cfg p = .ok tp) (c : complete cfg p = true)
     (z : StackSize size) (bound : StackBound cfg ext p size)
     (safe : ∀ b, ProgramBehaves (Linear.semantics cfg ext p) b → not_wrong b) (b : ProgramBehavior) :
     ProgramBehaves (Linear.semantics cfg ext p) b ↔ ProgramBehaves (Expanded.semantics cfg ext size tp) b :=
-  ⟨fun s => forward_simulation_same_safe_behavior (compile_forward E h c z bound) s (safe b s),
-   backward_simulation_same_safe_behavior (compile_backward E h c z bound) safe⟩
+  ⟨fun s => forward_simulation_same_safe_behavior (compile_forward E K h c z bound) s (safe b s),
+   backward_simulation_same_safe_behavior (compile_backward E K h c z bound) safe⟩
 
 /-! ## Programs without recursion
 
@@ -237,26 +241,27 @@ theorem build_inv (h : build cfg size p = .ok tp) :
   · cases hm.symm.trans hm'
     exact StackNeed.fits hn c.2.1 le
 
-theorem build_forward (E : ExternalOk ext) (h : build cfg size p = .ok tp) :
+theorem build_forward (E : ExternalOk ext) (K : Events.Known cfg ext) (h : build cfg size p = .ok tp) :
     ForwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) :=
   have ⟨a,b,c,d⟩ := build_inv h
-  compile_forward E a b c d
+  compile_forward E K a b c d
 
-theorem build_backward (E : ExternalOk ext) (h : build cfg size p = .ok tp) :
+theorem build_backward (E : ExternalOk ext) (K : Events.Known cfg ext) (h : build cfg size p = .ok tp) :
     BackwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) :=
   have ⟨a,b,c,d⟩ := build_inv h
-  compile_backward E a b c d
+  compile_backward E K a b c d
 
-theorem build_behavior_improves (E : ExternalOk ext) (h : build cfg size p = .ok tp) {b : ProgramBehavior}
+theorem build_behavior_improves (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (h : build cfg size p = .ok tp) {b : ProgramBehavior}
     (target : ProgramBehaves (Expanded.semantics cfg ext size tp) b) :
     ∃ b', ProgramBehaves (Linear.semantics cfg ext p) b' ∧ LCC.behavior_improves b' b :=
-  backward_simulation_behavior_improves (build_backward E h) target
+  backward_simulation_behavior_improves (build_backward E K h) target
 
-theorem build_same_behaviors (E : ExternalOk ext) (h : build cfg size p = .ok tp)
+theorem build_same_behaviors (E : ExternalOk ext) (K : Events.Known cfg ext) (h : build cfg size p = .ok tp)
     (safe : ∀ b, ProgramBehaves (Linear.semantics cfg ext p) b → not_wrong b) (b : ProgramBehavior) :
     ProgramBehaves (Linear.semantics cfg ext p) b ↔ ProgramBehaves (Expanded.semantics cfg ext size tp) b :=
   have ⟨a,x,c,d⟩ := build_inv h
-  same_behaviors E a x c d safe b
+  same_behaviors E K a x c d safe b
 
 /-! ## Separate compilation -/
 
@@ -295,14 +300,15 @@ theorem compile_link (ok : compile_units (compile cfg) ps = .ok ts) (linked : li
 
 /-- Units compiled one by one. The conditions on `main`, on external
     functions and on the stack concern the linked program. -/
-theorem separate_correct (E : ExternalOk ext) (ok : compile_units (compile cfg) ps = .ok ts)
+theorem separate_correct (E : ExternalOk ext) (K : Events.Known cfg ext)
+    (ok : compile_units (compile cfg) ps = .ok ts)
     (linked : link_list ps = some p) (c : complete cfg p = true) (z : StackSize size)
     (bound : StackBound cfg ext p size) :
     ∃ tp, link_list ts = some tp ∧
       ForwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) ∧
       BackwardSimulation (Linear.semantics cfg ext p) (Expanded.semantics cfg ext size tp) := by
   obtain ⟨tp,lt,tr⟩ := compile_link ok linked
-  exact ⟨tp,lt,compile_forward E tr c z bound,compile_backward E tr c z bound⟩
+  exact ⟨tp,lt,compile_forward E K tr c z bound,compile_backward E K tr c z bound⟩
 
 end ExpandedBackend
 end LCC.ARM

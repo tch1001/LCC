@@ -147,7 +147,39 @@ def storePost (cfg : Config) (c : MemoryChunk) (r b : Ireg) (s : ShiftOp) (rs : 
   let m' ← Memory.storev cfg c m (rs (IR b)) (rs (IR r))
   return ⟨nextinstr (set rs (IR b) (Val.add (rs (IR b)) (eval_shift_op s rs))), m'⟩
 
-/-- Instructions that only expansion introduces, except for copies. -/
+/-- The alignment that an access to `w` bytes needs. VFP accesses need words. -/
+def copyAlign (w : Nat) : Int := if w = 8 then 4 else w
+
+/-- Copy `w` bytes. A register holds any bytes, but the values of this
+    model describe only words that are defined as a whole. A load and a store
+    through a scratch register are therefore one instruction here. -/
+def copyBytes (w : Nat) (dst src : Val) (m : Mem) : Option Mem :=
+  match dst, src with
+  | .Vptr bd od, .Vptr bs os =>
+    if w ∈ [1,2,4,8] ∧ (copyAlign w ∣ I32.unsigned od ∧ I32.unsigned od + w ≤ I32.modulus) ∧
+        copyAlign w ∣ I32.unsigned os ∧ I32.unsigned os + w ≤ I32.modulus then
+      (Mem.loadbytes m bs (I32.unsigned os) w).bind (Mem.storebytes m bd (I32.unsigned od))
+    else none
+  | _, _ => none
+
+def copyScratch (w : Nat) : Preg := if w = 8 then FR FR7 else IR IR14
+
+def copyFixed (w : Nat) (s : Ireg) (a : Int32) (d : Ireg) (b : Int32) (rs : Regset) (m : Mem) :
+    Option Asm.State :=
+  if d = IR14 then none else
+    (copyBytes w (Val.add (rs (IR d)) (.Vint b)) (Val.add (rs (IR s)) (.Vint a)) m).map fun m' =>
+      ⟨nextinstr (set rs (copyScratch w) .Vundef), m'⟩
+
+/-- The load, the decrement of the counter `IR14`, and the store. -/
+def copyPost (w : Nat) (s d : Ireg) (rs : Regset) (m : Mem) : Option Asm.State :=
+  if s = d ∨ s ∈ [IR12,IR14] ∨ d ∈ [IR12,IR14] then none else
+    (copyBytes w (rs (IR d)) (rs (IR s)) m).map fun m' =>
+      ⟨nextinstr (set (set (set (set (subFlags rs (rs (IR IR14)) (.Vint 1)) (IR IR14)
+        (Val.sub (rs (IR IR14)) (.Vint 1))) (IR IR12) .Vundef)
+        (IR s) (Val.add (rs (IR s)) (.Vint (I32.repr w)))) (IR d) (Val.add (rs (IR d)) (.Vint (I32.repr w)))), m'⟩
+
+/-- Instructions that only expansion introduces, except for the copies of the
+    calling convention. -/
 def exec_expanded (cfg : Config) (f : Function) (i : Instruction) (rs : Regset) (m : Mem) :
     Option Asm.State :=
   let wr := fun r v => some ⟨nextinstr (set rs (IR r) v), m⟩
@@ -183,6 +215,8 @@ def exec_expanded (cfg : Config) (f : Function) (i : Instruction) (rs : Regset) 
   | .Pstr_p r b s => storePost cfg .Mint32 r b s rs m
   | .Pstrb_p r b s => storePost cfg .Mint8unsigned r b s rs m
   | .Pstrh_p r b s => storePost cfg .Mint16unsigned r b s rs m
+  | .Pcopy w s a d b => copyFixed w s a d b rs m
+  | .Pcopy_p w s d => copyPost w s d rs m
   | _ => none
 
 /-- Jumps and calls leave the physical argument registers alone. -/
@@ -205,9 +239,11 @@ def exec (cfg : Config) (ge : Symbols) (f : Function) (i : Instruction) (s : Sta
 /-! ## Programs -/
 
 /-- Builtins that expansion leaves in the code. They stand for text that the
-    printer emits, and their events come from the external semantics. -/
+    printer emits, and their events come from the external semantics. A
+    volatile access has the address in a register and stands for the loads
+    or stores of `Inline.render`. -/
 def kept : ExternalFunction → Bool
-  | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. => true
+  | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. | .EF_vload _ | .EF_vstore _ => true
   | _ => false
 
 def advance (cfg : Config) (ge : Genv Asm.Fundef) (s : State) : Option State := do

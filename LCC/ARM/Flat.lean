@@ -100,7 +100,7 @@ inductive Step (cfg : Config) (ext : ExternalCall) (ra : Function → Code → P
       (link : load_stack cfg m sp Tptr f.fn_link_ofs = some s.sp)
       (saved : load_stack cfg m sp Tptr f.fn_retaddr_ofs = some s.ra) :
       Step cfg ext ra ge (.State s fb sp (.Mtailcall sg ros :: c) rs m) [] (.Call s f' rs m)
-  | builtin {s f sp rs m ef args res c vargs t vres m'} (hk : Expanded.kept ef = true)
+  | builtin {s f sp rs m ef args res c vargs t vres m'}
       (ha : args.mapM (eval_builtin_arg cfg ge.symbols rs sp m) = some vargs)
       (call : ext ef (Genv.toSenv ge) vargs m t vres m') :
       Step cfg ext ra ge (.State s f sp (.Mbuiltin ef args res :: c) rs m) t

@@ -87,7 +87,7 @@ private theorem keeps_sp (r : Regset) (v : Val) : Keeps r (nextinstr (set r (IR 
   intro q ne ok
   cases q <;> first | contradiction | exact set_other r (IR IR13) v _ ne
 
-private theorem exec_only {i : Instruction} {r : Regs} {t : Asm.State} (a : r.move i = none)
+theorem exec_only {i : Instruction} {r : Regs} {t : Asm.State} (a : r.move i = none)
     (b : frames i = false) (c : jumps i = false) (e : exec_expanded cfg xf i r.rs m = some t) :
     exec cfg xe.symbols xf i ⟨r,m⟩ = some ⟨.of t.rs,t.m⟩ := by
   simp only [exec,a,b,c,e,Bool.false_eq_true,↓reduceIte]

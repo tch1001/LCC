@@ -5,64 +5,67 @@ import LCC.ARM.Transform
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded LCC.Smallstep
 
-/-- Expansion of a function without inlined builtins and with a length that
-    fits in 32 bits. -/
-def expandFunction (cfg : Config) (f : Asm.Function) : Res Asm.Function :=
-  if f.fn_code.all simple then do
-    let xf ← expand_function cfg f
-    if I32.max_unsigned < (xf.fn_code.length : Int) then .error (msg "code size exceeded") else .ok xf
-  else .error (msg "ARM builtin outside of the verified expansion")
+/-- Expansion into instructions with a semantics. It accepts a function only
+    if their text is the output of `Asmexpand` and if the length fits in 32
+    bits. -/
+def expandFunction (cfg : Config) (f : Asm.Function) : Res Asm.Function := do
+  let yf ← Inline.lower_function cfg f
+  let xf ← expand_function cfg f
+  if Inline.renderFunction cfg yf ≠ xf then .error (msg "ARM expansion outside of the verified one")
+  else if I32.max_unsigned < (yf.fn_code.length : Int) then .error (msg "code size exceeded")
+  else .ok yf
 
 def expandProgram (cfg : Config) (p : Asm.Program) : Res Asm.Program :=
   transform (transf_partial_fundef (expandFunction cfg)) p
 
-theorem expandFunction_layout {cfg : Config} {f xf : Asm.Function} (h : expandFunction cfg f = .ok xf) :
-    Layout cfg f xf := by
-  unfold expandFunction at h
-  split at h <;> try contradiction
-  next hs =>
+theorem expandFunction_inv {cfg : Config} {f xf : Asm.Function} (h : expandFunction cfg f = .ok xf) :
+    Layout cfg f xf ∧ expand_function cfg f = .ok (Inline.renderFunction cfg xf) := by
+  obtain ⟨yf,hy,h⟩ := Res.bind_inversion h
   obtain ⟨g,hg,h⟩ := Res.bind_inversion h
+  split at h <;> try contradiction
+  next text =>
   split at h <;> try contradiction
   next len =>
   cases h
-  exact ⟨List.all_eq_true.mp hs,hg,Int.not_lt.mp len⟩
+  exact ⟨⟨hy,Int.not_lt.mp len⟩,by rw [hg,Classical.not_not.mp text]⟩
 
-/-- The checks do not change the expansion. -/
+theorem expandFunction_layout {cfg : Config} {f xf : Asm.Function} (h : expandFunction cfg f = .ok xf) :
+    Layout cfg f xf := (expandFunction_inv h).1
+
+/-- The program with a semantics is printed as the output of `Asmexpand`. -/
 theorem expandProgram_eq {cfg : Config} {p xp : Asm.Program} (h : expandProgram cfg p = .ok xp) :
-    expand_program cfg p = .ok xp := by
+    expand_program cfg p = .ok (Inline.renderProgram cfg xp) := by
   have one : ∀ d x, transformDef (transf_partial_fundef (expandFunction cfg)) d = .ok x →
-      expand_globdef cfg d = .ok x := by
+      expand_globdef cfg d = .ok (Inline.renderDef cfg x) := by
     rintro ⟨id,d⟩ x h
     cases d with
-    | Gvar v => exact h
+    | Gvar v => cases h; rfl
     | Gfun f =>
       simp only [transformDef] at h
       split at h <;> try contradiction
       next tf ht =>
       cases h
-      have : expand_fundef cfg f = .ok tf := by
-        cases f with
-        | External ef => exact ht
-        | Internal f =>
-          obtain ⟨g,hg,he⟩ := Res.bind_inversion ht
-          cases he
-          have := (expandFunction_layout hg).expand
-          simp only [expand_fundef,transf_partial_fundef,this,Res.bind_def,Res.bind]; rfl
-      simp only [expand_globdef,this]
+      cases f with
+      | External ef => cases ht; rfl
+      | Internal f =>
+        obtain ⟨g,hg,he⟩ := Res.bind_inversion ht
+        cases he
+        have := (expandFunction_inv hg).2
+        simp only [expand_globdef,expand_fundef,transf_partial_fundef,this,Res.bind_def,Res.bind]; rfl
   unfold expandProgram transform at h
   obtain ⟨gl,hg,he⟩ := Res.bind_inversion h
   cases he
   have all : ∀ {l gl}, Res.mmap (transformDef (transf_partial_fundef (expandFunction cfg))) l = .ok gl →
-      Res.mmap (expand_globdef cfg) l = .ok gl := by
+      Res.mmap (expand_globdef cfg) l = .ok (gl.map (Inline.renderDef cfg)) := by
     intro l
     induction l with
-    | nil => intro gl h; exact h
+    | nil => intro gl h; cases h; rfl
     | cons d l ih =>
       intro gl h
       obtain ⟨x,hx,h⟩ := Res.bind_inversion h
       obtain ⟨xs,hxs,h⟩ := Res.bind_inversion h
       cases h
-      simp only [Res.mmap,one _ _ hx,ih hxs,Res.bind_def,Res.bind]
+      simp only [Res.mmap,one _ _ hx,ih hxs,Res.bind_def,Res.bind]; rfl
   simp only [expand_program,all hg,Res.bind_def,Res.bind]; rfl
 
 variable {cfg : Config} {ext : ExternalCall} {size : Int} {p : Mach.Program} {tp xp : Asm.Program}
@@ -125,17 +128,18 @@ theorem runs_star {ge : Genv Asm.Fundef} {j : Nat} {s t : Expanded.State} (h : R
   | cons h _ ih => exact .step ⟨[],.internal h,rfl⟩ ih rfl
 
 theorem expansion_correct (h : transf_program cfg p = .ok tp) (hx : expandProgram cfg tp = .ok xp)
-    (compat : ExternalCompatible ext) :
+    (known : Events.Known cfg ext) (compat : ExternalCompatible ext) :
     ForwardSimulation (Flat.semantics cfg ext (returns cfg) size p) (Expanded.semantics cfg ext size xp) := by
   apply forward_simulation_star (fun id => (transform_public hx id).trans (public_preserved h id))
     (MatchX cfg (Genv.globalenv p) (Genv.globalenv tp) (Genv.globalenv xp))
     (fun _ init => initial_match h hx init) (fun _ _ _ hm hf => final_match hm hf) measure
   intro s tr s' st t hm
   obtain ⟨events,source,rfl⟩ := st
-  obtain ⟨t',mt,⟨rfl,j,run,ok⟩|run⟩ := step (program_env h hx) compat source hm
+  obtain ⟨t',mt,⟨rfl,j,run,ok⟩|⟨i,j,u,u',pre,mid,post⟩⟩ := step (program_env h hx) known compat source hm
   · cases run with
     | refl => exact .inr ⟨ok.resolve_left (Nat.lt_irrefl 0),rfl,mt⟩
     | cons first run => exact .inl ⟨_,.left ⟨[],.internal first,rfl⟩ (runs_star run) rfl,mt⟩
-  · exact .inl ⟨_,plus_one _ ⟨events,run,rfl⟩,mt⟩
+  · exact .inl ⟨_,plus_star_trans _ (plus_right _ (runs_star pre) ⟨events,mid,rfl⟩ rfl) (runs_star post)
+      (E0_right _).symm,mt⟩
 
 end LCC.ARM.Flat

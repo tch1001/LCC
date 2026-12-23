@@ -503,15 +503,12 @@ theorem step {e : Block} (he : endBlock cfg p = e) (E : ExternalInjects ext) (sm
   | exec_Mbuiltin cs fb sp rs m ef args res c vargs t v _ m₁ ha call hrs =>
     rw [hrs]
     cases h with | @state j _ s _ f₀ b low _ _ rs' _ m' find code map bound stack room regs =>
-    have ok := F _ _ find
-    simp only [checkFunction,Bool.and_eq_true] at ok
-    have ok := List.all_eq_true.mp ok.1.1.1 _ (code.subset List.mem_cons_self)
     have isp : Val.inject j (.Vptr b I32.zero) (.Vptr stk (I32.repr low)) := .ptr _ _ _ _ _ map (I32.add_zero_l _).symm
     obtain ⟨ws,ha',iw⟩ := mapM_inject (fun a _ v h => eval_builtin_arg_inject room.sym room.inj isp (fun r _ => regs r) h) ha
     obtain ⟨j',v',m₁',call',iv,up,room'⟩ := room.external E call iw
     have less : ∀ b o k p, Mem.valid_block m b → Mem.perm m₁ b o k p → ∃ k', Mem.perm m b o k' p :=
       fun b o k p val hp => ⟨.Max,E.max_perm call b o p val (Mem.perm_max _ _ _ k _ hp)⟩
-    refine ⟨_,.builtin ok ha' call',.state find ((List.suffix_cons _ c).trans code) (up _ _ _ map) (fun o k p hp => ?_)
+    refine ⟨_,.builtin ha' call',.state find ((List.suffix_cons _ c).trans code) (up _ _ _ map) (fun o k p hp => ?_)
       (stack.mono up (fun _ _ _ map => (room.inj.valid map).1) less) room' (((regs.incr up).undef _).res res iv)⟩
     obtain ⟨k',hp⟩ := less b o k p (room.inj.valid map).1 hp
     exact bound o k' p hp

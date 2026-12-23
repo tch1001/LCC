@@ -1,5 +1,6 @@
 /- Flat Mach is simulated by expanded assembly. -/
 import LCC.ARM.FlatSteps
+import LCC.ARM.ExpandedInline
 
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
@@ -54,13 +55,12 @@ theorem external_step (env : Env cfg ge te xe) (compat : ExternalCompatible ext)
     simp only [Regs.of,set_same]; exact lr
   · exact (ir _ (result_ordered _ _) (.inl rfl)).trans ag'.stack
 
-theorem builtin_step (env : Env cfg ge te xe) (compat : ExternalCompatible ext)
+theorem builtin_step (env : Env cfg ge te xe) (known : Events.Known cfg ext) (compat : ExternalCompatible ext)
     {args : List (BuiltinArg Mreg)} {res : BuiltinRes Mreg}
     (hm : MatchX cfg ge te xe (.State s fb sp (.Mbuiltin ef args res :: c) rs m) ⟨r,tm⟩)
-    (hk : kept ef = true)
     (ha : args.mapM (eval_builtin_arg cfg ge.symbols rs sp m) = some vs)
     (call : ext ef ge.toSenv vs m tr v m') :
-    ∃ t, Expanded.Step cfg xe ext ⟨r,tm⟩ tr t ∧ MatchX cfg ge te xe
+    ∃ t, Acts cfg xe ext tr ⟨r,tm⟩ t ∧ MatchX cfg ge te xe
       (.State s fb sp c (Mach.set_res res v (Mach.undef_regs (destroyed_by_builtin ef) rs)) m') t := by
   cases hm with
   | @state _ _ _ _ _ _ g tf xf ep n _ _ _ stack built under site pc ag _ mem =>
@@ -70,42 +70,36 @@ theorem builtin_step (env : Env cfg ge te xe) (compat : ExternalCompatible ext)
   simp only [transl_instr,Res.ok.injEq] at e
   subst e
   obtain ⟨tvs,ta,ld⟩ := builtin_arguments_match ag mem ha
-  obtain ⟨tv,tm',tc,result,mem'⟩ := compat _ _ _ _ _ _ _ _ _ call ld mem
-  rw [← env.senv] at tc
+  rw [← env.senv] at call
   rw [← env.first.symbols,← env.symbols] at ta
   have H := built.here
-  obtain ⟨a,hx,code⟩ := H.layout.head hc
-  have expand : expand_instruction cfg tf.fn_sig 0 .xH
-      (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)) =
-      .ok [.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)] := by
-    cases ef <;> first | rfl | cases hk
-  rw [expand] at hx; cases hx
-  have atc := at_code H pc (H.layout.code n).choose_spec.2.1 code
-  have next := H.layout.next hc expand
+  obtain ⟨a,hx,code,next⟩ := H.layout.head hc
   have lt : n < tf.fn_code.length := by
     have := congrArg List.length hc
     simp at this; omega
-  refine ⟨_,.builtin atc.fetch_head hk ta tc,
-    .state (n := n+1) stack built under ⟨hk',lt,by rw [← List.drop_drop,hc]; rfl⟩ ?_
-      (((ag.builtin _).set_res _ result).set_pc _) nofun mem'⟩
-  rw [pc_at,next]
-  change nextinstr _ PC = _
-  rw [nextinstr,set_same,set_res_pc,undef_preserve,pc,pc_at]
-  · exact next_place _ _
-  simp only [List.mem_cons,not_or]
-  exact ⟨by decide,fun h => by
-    obtain ⟨r,_,eq⟩ := List.mem_map.mp h
-    exact (preg_of_data r).1 eq⟩
+  obtain ⟨tv,rs',tm',lv,mem',meets,b,run⟩ := inline_run H known compat (lbl := label_at tf n) hx ta call ld mem
+    (by intro e he; obtain ⟨_,_,rfl⟩ := List.mem_map.mp he; exact data_arg _) (data_res res)
+    (by rintro u w rfl no; exact H.layout.own_label hc hx no)
+    ⟨pc,H.layout.bound hc,code⟩
+  obtain ⟨odd',run⟩ := run r.odd
+  have hsp : sp ≠ Vundef := by obtain ⟨_,_,_,e⟩ := under; rw [e]; simp
+  refine ⟨_,run,.state (n := n+1) stack built under ⟨hk',lt,by rw [← List.drop_drop,hc]; rfl⟩ ?_
+      (meets.agree ((ag.builtin _).set_res _ lv) hsp) nofun mem'⟩
+  rw [pc_at,next]; exact b.pc
 
+/-- A builtin can expand into no code. -/
 def measure : Flat.State → Nat
+  | .Return (.frame _ _ _ _ c _) .. => c.length + 1
   | .Return .. => 1
+  | .State _ _ _ c .. => c.length
   | _ => 0
 
-theorem step (env : Env cfg ge te xe) (compat : ExternalCompatible ext) {s s' : Flat.State}
-    {t : Expanded.State} (h : Step cfg ext (returns cfg) ge s tr s') (hm : MatchX cfg ge te xe s t) :
+theorem step (env : Env cfg ge te xe) (known : Events.Known cfg ext) (compat : ExternalCompatible ext)
+    {s s' : Flat.State} {t : Expanded.State} (h : Step cfg ext (returns cfg) ge s tr s')
+    (hm : MatchX cfg ge te xe s t) :
     ∃ t', MatchX cfg ge te xe s' t' ∧
       ((tr = [] ∧ ∃ j, Runs cfg xe j t t' ∧ (0 < j ∨ measure s' < measure s)) ∨
-        Expanded.Step cfg xe ext t tr t') := by
+        ∃ i j u u', Runs cfg xe i t u ∧ Expanded.Step cfg xe ext u tr u' ∧ Runs cfg xe j u' t') := by
   obtain ⟨r,tm⟩ := t
   cases h with
   | plain hp h =>
@@ -117,9 +111,12 @@ theorem step (env : Env cfg ge te xe) (compat : ExternalCompatible ext) {s s' : 
   | tailcall addr find sig free link saved =>
     obtain ⟨j,t,pos,run,mt⟩ := tailcall_step env hm addr find sig free link saved
     exact ⟨t,mt,.inl ⟨rfl,j,run,.inl pos⟩⟩
-  | builtin hk ha call =>
-    obtain ⟨t,run,mt⟩ := builtin_step env compat hm hk ha call
-    exact ⟨t,mt,.inr run⟩
+  | builtin ha call =>
+    obtain ⟨t,run,mt⟩ := builtin_step env known compat hm ha call
+    refine ⟨t,mt,?_⟩
+    rcases run with ⟨e,j,run⟩|run
+    · exact .inl ⟨e,j,run,.inr (by simp [measure])⟩
+    · exact .inr run
   | ret find link saved =>
     obtain ⟨j,t,pos,run,mt⟩ := return_step hm find link saved
     exact ⟨t,mt,.inl ⟨rfl,j,run,.inl pos⟩⟩
@@ -129,9 +126,9 @@ theorem step (env : Env cfg ge te xe) (compat : ExternalCompatible ext) {s s' : 
   | external find hrs ha call =>
     subst hrs
     obtain ⟨t,run,mt⟩ := external_step env compat hm find ha call
-    exact ⟨t,mt,.inr run⟩
+    exact ⟨t,mt,.inr ⟨0,0,_,_,.refl _,run,.refl _⟩⟩
   | resume same =>
     obtain ⟨j,t,run,mt⟩ := resume_step same hm
-    exact ⟨t,mt,.inl ⟨rfl,j,run,.inr (Nat.zero_lt_one)⟩⟩
+    exact ⟨t,mt,.inl ⟨rfl,j,run,.inr (by simp [measure])⟩⟩
 
 end LCC.ARM.Flat

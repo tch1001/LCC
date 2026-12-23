@@ -166,12 +166,12 @@ theorem leave (stack : Stacks cfg ge te xe s) (built : Built cfg ge te xe fb f t
       have := mem.load_frame saved stack.ra_defined
       rw [at_ir,ag.stack]; exact this)
   obtain ⟨j,r₁,n₁,run,le₁,code₁,eq₁⟩ := replay_to H le pc steps atc
-  obtain ⟨x,hx,codex⟩ := H.layout.head code₁
+  obtain ⟨x,hx,codex,next⟩ := H.layout.head code₁
   change release cfg tf.fn_sig f.fn_stacksize f.fn_link_ofs = .ok x at hx
   have sp₁ : r₁.rs (IR SP) = Vptr b (p - I32.repr f.fn_stacksize) := by
     rw [eq₁,at_ir,keep _ (by decide) (by decide) rfl,at_ir]; exact ag.stack
   have here : At xf fb (place cfg tf n₁) r₁.rs (x ++ xf.fn_code.drop (place cfg tf (n₁+1))) :=
-    ⟨by rw [eq₁]; exact at_pc,(H.layout.code n₁).choose_spec.2.1,codex⟩
+    ⟨by rw [eq₁]; exact at_pc,H.layout.bound code₁,codex⟩
   have ld := mem.load_frame link (by rw [esp]; simp)
   rw [esp] at ld
   obtain ⟨rs₂,seg,at₂,sp₂,keep₂⟩ := here.release H (m := tm) hx (by rw [sg]; exact built.fixed) sp₁ ld
@@ -185,7 +185,7 @@ theorem leave (stack : Stacks cfg ge te xe s) (built : Built cfg ge te xe fb f t
       at_other (by intro e; subst e; cases ok)]
   refine ⟨_,⟨rs₂,odd₂⟩,n₁+1,run.trans run₂,lt,?_,?_,⟨by rw [esp]; exact sp₂,?_⟩,?_⟩
   · rw [← List.drop_drop,code₁]; rfl
-  · rw [pc_at,H.layout.next code₁ (a := x) hx]; exact at₂.pc
+  · rw [pc_at,next]; exact at₂.pc
   · intro q
     obtain ⟨_,nsp,nra,_⟩ := preg_of_data q
     change Lessdef _ (rs₂ _)

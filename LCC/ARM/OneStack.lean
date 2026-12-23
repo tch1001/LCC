@@ -35,7 +35,6 @@ def checkInstr (cfg : Config) (f : Function) : Instruction → Bool
   | .Mtailcall sg ros =>
       clears cfg sg ros &&
         decide (Asmexpand.resultCopies cfg sg = Asmexpand.resultCopies cfg f.fn_sig)
-  | .Mbuiltin ef _ _ => Expanded.kept ef
   | _ => true
 
 def checkFunction (cfg : Config) (f : Function) : Bool :=

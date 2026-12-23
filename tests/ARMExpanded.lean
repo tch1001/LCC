@@ -325,14 +325,151 @@ def units (cfg : Config) : NList Linear.Program :=
       ((link_list (units cfg)).map (ExpandedBackend.complete cfg)) == some true
   | .error _ => false
 
+/-! ## Builtins
+
+   The program with a semantics and the printed program both run, except
+   that a kept builtin has no run without the outside world. -/
+
+def words (p : Asm.Program) : List (Option Asm.Function) := p.prog_defs.map fun
+  | (_,.Gfun (.Internal f)) => some f
+  | _ => none
+
+/-- The compiler accepts `p`, prints the code of `Asmexpand` and both forms
+    return `n`. -/
+def inlined (cfg : Config) (p : Linear.Program) (n : Option Int32) (machine text : Bool := true) : Bool :=
+  match ExpandedBackend.build cfg 1024 p, lower cfg p with
+  | .ok xp, .ok xp' => n.isSome && decide (words (Inline.renderProgram cfg xp) = words xp') &&
+      (!machine || Expanded.run cfg 1024 4096 xp == n) && (!text || Expanded.run cfg 1024 4096 xp' == n)
+  | _, _ => false
+
+def longs (n : Nat) : Signature := ⟨List.replicate n .Xlong,.Xlong,cc_default⟩
+def pairArg (hi lo : Mreg) : BuiltinArg Loc := .BA_splitlong (.BA (.R hi)) (.BA (.R lo))
+
+/-- Both halves of a 64-bit result, for operands in registers that the
+    result may overwrite. -/
+def longBuiltin (name : String) (sg : Signature) (regs : List (Mreg × Int32)) (args : List (BuiltinArg Loc))
+    (hi lo : Mreg) (value : Int64) : Bool :=
+  configs.all fun cfg => [(hi,I64.hiword value),(lo,I64.loword value)].all fun (r,n) =>
+    inlined cfg (mainOnly (regs.map (fun (r,n) => .Lop (.Ointconst n) [] r) ++
+      [.Lbuiltin (.EF_builtin name sg) args (.BR_splitlong (.BR hi) (.BR lo)),.Lop .Omove [r] .R0,.Lreturn])) (some n)
+      (text := !(name == "__builtin_negl" && cfg.thumb))
+
+def operands : List (Mreg × Int32) := [(.R0,0x01234567),(.R1,0x89abcdef),(.R2,0x7edcba98),(.R3,0x89abcdf0)]
+def left : Int64 := I64.ofwords 0x01234567 0x89abcdef
+def right : Int64 := I64.ofwords 0x7edcba98 0x89abcdf0
+def results : List (Mreg × Mreg) := [(.R4,.R5),(.R0,.R1),(.R1,.R0),(.R2,.R0),(.R3,.R2),(.R5,.R2)]
+def fourRegs : List (BuiltinArg Loc) := [pairArg .R0 .R1,pairArg .R2 .R3]
+
+#guard results.all fun (h,l) => longBuiltin "__builtin_addl" (longs 2) operands fourRegs h l (left + right)
+#guard results.all fun (h,l) => longBuiltin "__builtin_subl" (longs 2) operands fourRegs h l (left - right)
+#guard results.all fun (h,l) => longBuiltin "__builtin_negl" (longs 1) operands [pairArg .R0 .R1] h l (-left)
+#guard results.all fun (h,l) => longBuiltin "__builtin_bswap64" (longs 1) operands [pairArg .R0 .R1] h l
+  (I64.ofwords 0xefcdab89 0x67452301)
+#guard results.all fun (h,l) => longBuiltin "__builtin_mull" ⟨[.Xint,.Xint],.Xlong,cc_default⟩ operands
+  [.BA (.R .R1),.BA (.R .R2)] h l (I64.repr (0x89abcdef * 0x7edcba98))
+#guard configs.all fun cfg => inlined cfg (mainOnly [.Lop (.Ointconst 0x01020304) [] .R1,
+  .Lbuiltin (.EF_builtin "__builtin_bswap32" ⟨[.Xint],.Xint,cc_default⟩) [.BA (.R .R1)] (.BR .R0),.Lreturn])
+  (some 0x04030201)
+#guard configs.all fun cfg => inlined cfg (mainOnly [.Lop (.Ointconst 144) [] .R1,.Lop .Ofloatofint [.R1] .F1,
+  .Lbuiltin (.EF_builtin "__builtin_fsqrt" ⟨[.Xfloat],.Xfloat,cc_default⟩) [.BA (.R .F1)] (.BR .F2),
+  .Lop .Ointoffloat [.F2] .R0,.Lreturn]) (some 12)
+
+/-! ### Block copies
+
+   The expected value is that of byte loads and stores. -/
+
+def at4 (base : Int32) (n : Nat) : List Int32 := (List.range n).map fun i => base + 4 * BitVec.ofNat 32 i
+
+/-- Copy `sz` bytes from offset 8 to offset 88 of the frame. -/
+def copying (cfg : Config) (sz : Nat) (copy : Linear.Code) : Linear.Program :=
+  mainOnly ((at4 8 ((sz+3)/4 + 1)).flatMap (fun a => [.Lop (.Ointconst (0x01050b17 * a + 0x40302010)) [] .R1,
+      .Lstore .Mint32 (.Ainstack a) [] .R1,.Lstore .Mint32 (.Ainstack (a+80)) [] .R1]) ++
+    (at4 88 ((sz+3)/4 + 1)).flatMap (fun a => [.Lop (.Ointconst (0x35791 * a)) [] .R1,
+      .Lstore .Mint32 (.Ainstack a) [] .R1]) ++ copy ++ [.Lop (.Ointconst 0) [] .R0] ++
+    (at4 88 ((sz+3)/4 + 1)).flatMap (fun a => [.Lload .Mint32 (.Ainstack a) [] .R1,
+      .Lop .Omul [.R0,.R5] .R0,.Lop .Oadd [.R0,.R1] .R0]) ++ [.Lreturn]) (if cfg.thumb then 176 else 168)
+
+def byBytes (sz : Nat) : Linear.Code := .Lop (.Ointconst 31) [] .R5 :: (List.range sz).flatMap fun i =>
+  [.Lload .Mint8unsigned (.Ainstack (8 + BitVec.ofNat 32 i)) [] .R1,
+   .Lstore .Mint8unsigned (.Ainstack (88 + BitVec.ofNat 32 i)) [] .R1]
+
+def place (r : Option Mreg) (a : Int32) : Linear.Code × BuiltinArg Loc :=
+  match r with
+  | some r => ([.Lop (.Oaddrstack a) [] r],.BA (.R r))
+  | none => ([],.BA_addrstack a)
+
+def block (sz al : Nat) (dst src : Option Mreg) : Linear.Code :=
+  let (a,d) := place dst 88
+  let (b,s) := place src 8
+  [.Lop (.Ointconst 31) [] .R5] ++ a ++ b ++ [.Lbuiltin (.EF_memcpy sz al) [d,s] .BR_none]
+
+def copies (sz al : Nat) (dst src : Option Mreg) : Bool :=
+  configs.all fun cfg => inlined cfg (copying cfg sz (block sz al dst src))
+    (Linear.run cfg (copying cfg sz (byBytes sz)) 4096)
+
+def homes : List (Option Mreg × Option Mreg) :=
+  [(none,none),(some .R2,none),(none,some .R3),(some .R2,some .R3),(some .R3,some .R2),(some .R4,some .R12),
+   (some .R12,some .R4)]
+#guard homes.all fun (d,s) => copies 12 4 d s && copies 32 8 d s
+#guard homes.all fun (d,s) => copies 40 8 d s && copies 36 2 d s
+#guard [(0,1),(0,4),(1,1),(3,1),(6,2),(7,1),(28,4),(30,2),(32,1),(33,1),(48,4),(64,8)].all fun (sz,al) =>
+  copies sz al none none && copies sz al (some .R4) (some .R0)
+/-! A size that is no multiple of the alignment. -/
+#guard configs.all fun cfg => !compiles cfg (copying cfg 6 (block 6 4 none none))
+
+/-! ### Volatile accesses and annotated values
+
+   The machine keeps an access as an event. The printed loads and stores
+   run like those of a memory that is not volatile. -/
+
+def volatile (c : MemoryChunk) (addr : BuiltinArg Loc) (setup : Linear.Code) : Linear.Program :=
+  mainOnly (setup ++ [.Lop (.Ointconst 0x0181) [] .R1,
+    .Lbuiltin (.EF_vstore c) [addr,.BA (.R .R1)] .BR_none,.Lbuiltin (.EF_vload c) [addr] (.BR .R0),.Lreturn]) 5000
+def addresses : List (Linear.Code × BuiltinArg Loc) :=
+  [([],.BA_addrstack 16),([],.BA_addrstack 4800),([.Lop (.Oaddrstack 24) [] .R3],.BA (.R .R3)),
+   ([.Lop (.Oaddrstack 24) [] .R3],.BA_addptr (.BA (.R .R3)) (.BA_int 8)),
+   ([.Lop (.Oaddrstack 24) [] .R3],.BA_addptr (.BA (.R .R3)) (.BA_int 4720))]
+def volatileRuns (c : MemoryChunk) (n : Int32) : Bool :=
+  configs.all fun cfg => addresses.all fun (setup,a) =>
+    match ExpandedBackend.build cfg 8192 (volatile c a setup), lower cfg (volatile c a setup) with
+    | .ok xp, .ok xp' => decide (words (Inline.renderProgram cfg xp) = words xp') &&
+        Expanded.run cfg 8192 100 xp' == some n && (Expanded.run cfg 8192 100 xp).isNone
+    | _, _ => false
+#guard volatileRuns .Mint32 0x181 && volatileRuns .Mint8unsigned 0x81 && volatileRuns .Mint8signed (-127) &&
+  volatileRuns .Mint16unsigned 0x181 && volatileRuns .Mint16signed 0x181
+
+/-- One name for two registers, and the same register. -/
+def annotated (a b : Mreg) (ty : Typ) : Linear.Program :=
+  mainOnly [.Lop (.Ointconst 5) [] .R0,.Lop (.Ointconst 6) [] .R1,.Lop .Ofloatofint [.R1] .F1,
+    .Lbuiltin (.EF_annot_val .xH "value %1" ty) [.BA (.R a)] (.BR b),.Lreturn]
+#guard configs.all fun cfg => [(.R0,.R0,.Tint),(.R1,.R0,.Tint),(.F1,.F0,.Tfloat)].all fun (a,b,ty) =>
+  match ExpandedBackend.build cfg 64 (annotated a b ty), lower cfg (annotated a b ty) with
+  | .ok xp, .ok xp' => decide (words (Inline.renderProgram cfg xp) = words xp')
+  | _, _ => false
+
+/-! Builtins without a theorem are refused, also where `Asmexpand` has code
+    for them. `rev16` does not implement `__builtin_bswap16` for arguments
+    of more than 16 bits. -/
+def one (name : String) (args : List Xtype) (res : Xtype) : Linear.Program :=
+  mainOnly [.Lbuiltin (.EF_builtin name ⟨args,res,cc_default⟩) (args.map fun _ => .BA (.R .R1)) (.BR .R0),.Lreturn]
+#guard configs.all fun cfg => ["__builtin_bswap16","__builtin_clz","__builtin_ctz"].all fun name =>
+  !compiles cfg (one name [.Xint] .Xint) && (lower cfg (one name [.Xint] .Xint) matches .ok _)
+#guard Builtins.function v7a .BI_i16_bswap [.Vint 0x10000] == some (.Vint 0)
+
 /-! ## Theorems -/
 
-/-- No premise about the program or its runs beside the accepted compilation. -/
-example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p : LTL.Program) (xp : Asm.Program)
-    (h : ExpandedLtl.build cfg size p = .ok xp) :
-    ForwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size xp) ∧
-    BackwardSimulation (LTL.semantics cfg ext p) (Expanded.semantics cfg ext size xp) :=
-  ⟨ExpandedLtl.build_forward E h,ExpandedLtl.build_backward E h⟩
+/-- No premise about the program or its runs beside the accepted compilation.
+    External calls have the meaning that `Events` gives them. -/
+example (cfg : Config) (size : Int) (p : LTL.Program) (xp : Asm.Program) (h : ExpandedLtl.build cfg size p = .ok xp) :
+    ForwardSimulation (LTL.semantics cfg (Events.external_call cfg Events.syscalls) p)
+      (Expanded.semantics cfg (Events.external_call cfg Events.syscalls) size xp) ∧
+    BackwardSimulation (LTL.semantics cfg (Events.external_call cfg Events.syscalls) p)
+      (Expanded.semantics cfg (Events.external_call cfg Events.syscalls) size xp) :=
+  ⟨ExpandedLtl.events_forward Events.syscalls_ok h,ExpandedLtl.events_backward Events.syscalls_ok h⟩
+
+/-- The text is that of the expansion after CompCert's `Asmexpand`. -/
+example (cfg : Config) (p : LTL.Program) (xp : Asm.Program) (h : ExpandedLtl.compile cfg p = .ok xp) :
+    ExpandCheck.compile cfg p = .ok (Inline.renderProgram cfg xp) := ExpandedLtl.compile_eq h
 
 example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p : Asm.Program) :=
   Expanded.semantics_determinate (cfg := cfg) (size := size) E p
@@ -340,6 +477,11 @@ example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p
 #print axioms Expanded.semantics_determinate
 #print axioms Expanded.run_correct
 #print axioms ExpandCheck.check_correct
+#print axioms Events.external_ok
+#print axioms Events.external_known
+#print axioms Expanded.arith_run
+#print axioms Expanded.memcpy_run
+#print axioms Expanded.inline_run
 #print axioms Kinds.program_correct
 #print axioms OneStack.program_correct
 #print axioms StackNeed.fits
@@ -356,5 +498,8 @@ example {ext : ExternalCall} (E : ExternalOk ext) (cfg : Config) (size : Int) (p
 #print axioms ExpandedLtl.build_same_behaviors
 #print axioms ExpandedLtl.separate_correct
 #print axioms ExpandedLtl.compile_eq
+#print axioms ExpandedLtl.events_forward
+#print axioms ExpandedLtl.events_backward
+#print axioms ExpandedLtl.events_same_behaviors
 
 end LCC.ARM.ExpandedTests

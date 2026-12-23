@@ -79,8 +79,8 @@ Verified are, for every success of the compiler and every `ExternalOk ext`:
   (ExpandedLtl.lean): the same from LTL;
 * `separate_correct` in both: units compiled one by one link to the
   compilation of the linked source, with the same simulations;
-* `ExpandedLtl.compile_eq`: the code is that of the compiler without the
-  checks below, so it is the code that `emitLinear` prints.
+* `ExpandedLtl.compile_eq`: the printed code is that of the compiler without
+  the checks below, see "Builtins".
 
 These have two premises about the program. `complete` is a check on the linked
 program: `main` returns an integer, and the convention keeps the arguments
@@ -99,7 +99,7 @@ The proof has four steps.
 | Linear does not see the convention | Passing, Kinds, KindsProof | `Kinds.program_correct` |
 | Stacking, for any convention and any address of the first frame | StackingCorrect | `Stacking.correct_for` |
 | all frames in one block | OneStack, OneStackProof, StackNeed | `OneStack.program_correct` |
-| Asmgen and Asmexpand together | Flat, FlatPlain, FlatPaths, FlatSteps, FlatProof, ExpandedLayout, ExpandedFrame, ExpandedCopies, ExpandedReplay, ExpandProgram | `Flat.expansion_correct` |
+| Asmgen and Asmexpand together | Flat, FlatPlain, FlatPaths, FlatSteps, FlatProof, ExpandedLayout, ExpandedFrame, ExpandedCopies, ExpandedReplay, ExpandedArith, ExpandedCopy, ExpandedInline, ExpandProgram | `Flat.expansion_correct` |
 
 The last step replays the Mach to Asm simulation for each instruction and
 adds the frame operations and copies, because one step of assembly before
@@ -119,8 +119,59 @@ or not proved:
   a register allocator that respects the calling convention passes.
 * **Tail calls to a function that returns its result elsewhere.** This is a
   defect of CompCert 3.17 on hard-float targets, see below.
-* **Definitions of variadic functions** (calls of external ones are covered),
-  and **inline builtins** other than annotations and inline assembly.
+* **Definitions of variadic functions** (calls of external ones are covered).
+* **Builtins without a theorem**: `__builtin_bswap16`, `clz` and `ctz`,
+  reversed accesses, barriers and `va_start`.
+
+### Builtins
+
+`Inline.lower_function` (Inline.lean) expands builtins into instructions
+that have a semantics. `Expanded.inline_run` (ExpandedInline.lean) proves for
+each of them that the code has the effect of the call:
+
+* 64-bit addition, subtraction, negation and multiplication of 32-bit words,
+  32-bit and 64-bit byte swaps, square roots, `__builtin_unreachable`;
+* block copies of every size and alignment, small ones and the loop
+  (`Expanded.memcpy_run`);
+* volatile loads and stores: the computation of the address, and an access
+  that is an event;
+* annotations, annotated values and inline assembly.
+
+Three kinds of code have no meaning in the values of this model, so the
+semantics has its own instructions and `Inline.render` gives their text.
+`expandFunction` accepts a function only if the rendered text is the output of
+`Asmexpand`. That the text keeps the meaning is an assumption, like the
+printer:
+
+* A block copy loads and stores words that may be partly undefined. `Pcopy`
+  and `Pcopy_p` move bytes.
+* A volatile access is an event with an address and a value. It is printed as
+  loads and stores.
+* Thumb-2 has no `rsc`. `Asmexpand` negates with `mvn` and `adc` and relies on
+  `mvn` keeping the carry, which the model of `mvn` forgets.
+
+`__builtin_bswap16` is refused because the simulation is false. CompCert's
+semantics takes the argument modulo 2^16, so `bswap16(0x10000)` is 0, but
+`rev16` swaps the bytes of both halfwords and gives 0x01000000. The C type of
+the parameter is `unsigned short`, so callers normally pass a smaller value,
+but nothing in Mach says so.
+
+### External calls
+
+The theorems have the premises `ExternalOk ext` and `Events.Known cfg ext`: the
+second says that block copies, annotations and known builtins mean what they
+should. `Events.external_call cfg calls` (Events.lean) satisfies both
+(`external_ok`, `external_known`). It is `Events.external_call` of CompCert for
+ARM: volatile accesses, malloc, free, block copies, annotations and the known
+builtins (Builtins.lean) are defined, and `calls` is the meaning of the other
+external functions and of inline assembly. `Events.syscalls` is an instance.
+`ExpandedLtl.events_forward`, `events_backward` and `events_same_behaviors`
+state the results for this semantics.
+
+Two conditions differ from CompCert. An event may name a global only if its
+block has one name; global environments satisfy this (`globalenv_names`),
+CompCert requires it of every symbol environment. A block copy does not cross
+the end of the address space.
 
 ### A defect of CompCert 3.17 on armhf
 
@@ -157,6 +208,8 @@ registers at tail calls.
 | Tunneling, Linearize, LinearizeProof, Linearizeaux, CleanupLabels | the passes from LTL to Linear |
 | Verified, LtlBackend | composition of passes, the LTL backend |
 | Expanded, ExpandedRun, ExpandCheck | semantics of expanded assembly, its evaluator, checked runs |
+| Builtins, Events | the known builtins, a semantics of external calls |
+| Inline | expansion of builtins, and its text |
 | ExpandedBackend, ExpandedLtl | the composed results down to expanded assembly |
 
 `Backward` repeats the construction of `Common/Smallstep` with the trace
@@ -177,7 +230,7 @@ All commands go through `lean-job`.
     lake build LCC                              # passes
     lake env lean tests/ARMStacking.lean        # passes, 46 guards
     lake env lean tests/ARMLtl.lean             # passes, 24 guards
-    lake env lean tests/ARMExpanded.lean        # passes, 46 guards
+    lake env lean tests/ARMExpanded.lean        # passes, 61 guards
     lake env lean tests/ARM.lean                # passes, 148 guards
     LEAN_JOB=../lean-job tests/arm-smoke.sh     # 288 emulated calls pass
 
@@ -200,3 +253,8 @@ Linear and in expanded assembly and compares the results, checks that the
 verified compiler accepts them with a stack of exactly the computed size and
 refuses less, and that it refuses the leaks, variadic definitions and results
 of a wrong type.
+For builtins it also runs the printed code: 64-bit operations for all
+overlaps of operands and results, block copies of 26 sizes, alignments and
+register choices against byte-wise copies, and volatile accesses at five
+kinds of addresses. The exception is negation in Thumb-2, whose text the
+model cannot run.

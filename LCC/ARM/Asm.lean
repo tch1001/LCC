@@ -1,5 +1,7 @@
 /- CompCert arm/Asm.v syntax. Includes the pseudo-instructions for
-   the pre-expansion language and the post-expansion printing forms. -/
+   the pre-expansion language and the post-expansion printing forms.
+   The two copy instructions are not in CompCert. They belong to the
+   semantics of expanded code (Expanded, Inline). -/
 import LCC.ARM.Mach
 
 namespace LCC.ARM.Asm
@@ -225,6 +227,10 @@ inductive Instruction where
   | Pflid_imm : Freg → Float → Instruction
   | Pflis_imm : Freg → Float32' → Instruction
   | Ploadsymbol_lbl : Ireg → Pos → Ident → Ptrofs → Instruction
+  /-- A load and a store of `w` bytes, from `[s, #a]` to `[d, #b]`. -/
+  | Pcopy (w : Nat) (s : Ireg) (a : Int32) (d : Ireg) (b : Int32) : Instruction
+  /-- A load and a store with post-increment, and a decrement of `IR14`. -/
+  | Pcopy_p (w : Nat) (s d : Ireg) : Instruction
   deriving DecidableEq, Repr
 
 abbrev Code := List Instruction

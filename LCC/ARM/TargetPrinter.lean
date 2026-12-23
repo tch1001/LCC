@@ -237,5 +237,6 @@ def instruction (cfg : Config) (names : Names) (fn : Ident) : Instruction → Re
   | .Pbuiltin (.EF_debug ..) _ _ => .ok ""
   | .Pbuiltin .. => .error (msg "unexpanded ARM builtin or unsupported inline assembly")
   | .Pallocframe .. | .Pfreeframe .. => .error (msg "unexpanded ARM frame operation")
+  | .Pcopy .. | .Pcopy_p .. => .error (msg "ARM copy that was not rendered")
 
 end LCC.ARM.TargetPrinter

@@ -1,5 +1,6 @@
 /- Where the instructions of a function are after expansion. -/
 import LCC.ARM.AsmPosition
+import LCC.ARM.Inline
 
 namespace LCC.ARM.Expanded
 open Asm Asmexpand Preg Asmgen
@@ -22,142 +23,138 @@ theorem exec_plain {cfg : Config} {ge : Symbols} {f : Function} {i : Instruction
     | (cases h; exact ⟨_,rfl⟩)
     | (cases h; done)
 
-/-! ## Expansion without new labels -/
+/-! ## Expansion with fresh labels -/
 
-/-- The expansion of this instruction has no labels of its own. -/
-def simple : Instruction → Bool
-  | .Pbuiltin ef .. => kept ef
-  | _ => true
+export Inline (lower lower_code lower_function)
 
-abbrev expansion (cfg : Config) (sg : Signature) (c : Code) : Res Code := expand_code cfg sg c 0 .xH
+variable {cfg : Config} {sg : Signature} {i : Instruction} {c k x y a : Code} {l lbl : Pos} {n : Nat}
 
-variable {cfg : Config} {sg : Signature} {i : Instruction} {c k x y a : Code} {l : Pos}
+/-- The label for the `n`-th instruction after the one with label `l`. -/
+def later (l : Pos) : Nat → Pos
+  | 0 => l
+  | n+1 => later l.succ.succ n
 
-theorem expand_one (h : simple i = true) (st : Int32) (l : Pos) :
-    expand_instruction cfg sg st l i = expand_instruction cfg sg 0 .xH i := by
-  cases i <;> try rfl
-  next ef args res => cases ef <;> first | rfl | cases h
+theorem later_toNat : (later l n).toNat = l.toNat + 2*n := by
+  induction n generalizing l with
+  | zero => rfl
+  | succ n ih => rw [later,ih,Pos.toNat_succ,Pos.toNat_succ]; omega
 
-theorem expand_any (h : ∀ i ∈ c, simple i = true) (st : Int32) (l : Pos) :
-    expand_code cfg sg c st l = expansion cfg sg c := by
-  suffices ∀ st l st' l', expand_code cfg sg c st l = expand_code cfg sg c st' l' from this ..
-  induction c with
-  | nil => intros; rfl
-  | cons i c ih =>
-    intro st l st' l'
-    simp only [expand_code]
-    rw [expand_one (h i (by simp)) st l,expand_one (h i (by simp)) st' l',
-      ih (fun j hj => h j (List.mem_cons_of_mem _ hj))]
+theorem later_later {j : Nat} : later (later l n) j = later l (n+j) := by
+  induction n generalizing l with
+  | zero => rw [Nat.zero_add]; rfl
+  | succ n ih => rw [Nat.add_right_comm]; exact ih
 
-theorem expansion_cons (h : ∀ j ∈ i :: c, simple j = true) :
-    expansion cfg sg (i :: c) = do
-      let a ← expand_instruction cfg sg 0 .xH i
-      let k ← expansion cfg sg c
-      return a ++ k := by
-  simp only [expansion,expand_code]
-  rw [expand_any (fun j hj => h j (List.mem_cons_of_mem _ hj))]
-
-@[simp] theorem expansion_nil : expansion cfg sg [] = .ok [] := rfl
-
-theorem expansion_append (h : ∀ j ∈ x ++ y, simple j = true) (e : expansion cfg sg (x ++ y) = .ok k) :
-    ∃ a b, expansion cfg sg x = .ok a ∧ expansion cfg sg y = .ok b ∧ k = a ++ b := by
-  induction x generalizing k with
+theorem lower_append (e : lower_code cfg sg (x ++ y) l = .ok k) :
+    ∃ a b, lower_code cfg sg x l = .ok a ∧ lower_code cfg sg y (later l x.length) = .ok b ∧ k = a ++ b := by
+  induction x generalizing k l with
   | nil => exact ⟨[],k,rfl,e,rfl⟩
   | cons i x ih =>
-    change ∀ j ∈ i :: (x ++ y), simple j = true at h
-    change expansion cfg sg (i :: (x ++ y)) = .ok k at e
-    rw [expansion_cons h] at e
+    change lower_code cfg sg (i :: (x ++ y)) l = .ok k at e
     obtain ⟨p,hp,e⟩ := Res.bind_inversion e
     obtain ⟨q,hq,e⟩ := Res.bind_inversion e
     cases e
-    obtain ⟨a,b,ha,hb,rfl⟩ := ih (fun j hj => h j (List.mem_cons_of_mem _ hj)) hq
+    obtain ⟨a,b,ha,hb,rfl⟩ := ih hq
     refine ⟨p++a,b,?_,hb,(List.append_assoc ..).symm⟩
-    rw [expansion_cons (fun j hj => h j (by
-      rcases List.mem_cons.mp hj with rfl|hj
-      · simp
-      · simp [hj])),hp]
-    simp [ha]
+    simp only [lower_code,hp,ha,Res.bind_def,Res.bind,Res.pure_def]
+
+private theorem lower_snoc (hx : lower_code cfg sg x l = .ok y)
+    (ha : lower cfg sg (later l x.length) i = .ok a) : lower_code cfg sg (x ++ [i]) l = .ok (y ++ a) := by
+  induction x generalizing l y with
+  | nil =>
+    cases hx
+    simp only [later,List.length_nil] at ha
+    simp only [List.nil_append,lower_code,ha,Res.bind_def,Res.bind,Res.pure_def,List.append_nil]
+  | cons j x ih =>
+    obtain ⟨u,hu,hx⟩ := Res.bind_inversion hx
+    obtain ⟨v,hv,hx⟩ := Res.bind_inversion hx
+    cases hx
+    simp only [List.cons_append,lower_code,hu,ih hv ha,Res.bind_def,Res.bind,Res.pure_def,List.append_assoc]
+
+/-- The label that the instruction at `n` may define. -/
+def label_at (f : Function) (n : Nat) : Pos := later (fresh f.fn_code) n
 
 /-- The position in the expanded function of the instruction at `n`. -/
 def place (cfg : Config) (f : Function) (n : Nat) : Nat :=
   (fixup_arguments cfg .incoming f.fn_sig).length +
-    match expansion cfg f.fn_sig (f.fn_code.take n) with
+    match lower_code cfg f.fn_sig (f.fn_code.take n) (fresh f.fn_code) with
     | .ok a => a.length
     | .error _ => 0
 
 structure Layout (cfg : Config) (f xf : Function) : Prop where
-  simple : ∀ i ∈ f.fn_code, Expanded.simple i = true
-  expand : expand_function cfg f = .ok xf
+  expand : lower_function cfg f = .ok xf
   small : (xf.fn_code.length : Int) ≤ I32.max_unsigned
 
 namespace Layout
 
-variable {f xf : Function} {n : Nat}
+variable {f xf : Function}
 
 theorem split (L : Layout cfg f xf) (e : f.fn_code = x ++ y) :
-    ∃ a b, expansion cfg f.fn_sig x = .ok a ∧ expansion cfg f.fn_sig y = .ok b ∧
+    ∃ a b, lower_code cfg f.fn_sig x (fresh f.fn_code) = .ok a ∧
+      lower_code cfg f.fn_sig y (label_at f x.length) = .ok b ∧
       xf.fn_code = fixup_arguments cfg .incoming f.fn_sig ++ a ++ b := by
-  obtain ⟨_,body,hb,hc⟩ := expand_function_inv L.expand
-  rw [expand_any L.simple,e] at hb
-  obtain ⟨a,b,ha,hy,rfl⟩ := expansion_append (e ▸ L.simple) hb
-  exact ⟨a,b,ha,hy,by rw [hc,List.append_assoc]⟩
+  obtain ⟨body,hb,he⟩ := Res.bind_inversion L.expand
+  cases he
+  have hb' := hb
+  rw [show lower_code cfg f.fn_sig f.fn_code = lower_code cfg f.fn_sig (x ++ y) from by rw [e]] at hb'
+  obtain ⟨a,b,ha,hy,rfl⟩ := lower_append hb'
+  exact ⟨a,b,ha,hy,(List.append_assoc ..).symm⟩
 
-theorem sig (L : Layout cfg f xf) : xf.fn_sig = f.fn_sig := (expand_function_inv L.expand).1
+theorem sig (L : Layout cfg f xf) : xf.fn_sig = f.fn_sig := by
+  obtain ⟨body,hb,he⟩ := Res.bind_inversion L.expand
+  cases he; rfl
 
 /-- The code after `place n` is the expansion of the code after `n`. -/
-theorem code (L : Layout cfg f xf) (n : Nat) :
-    ∃ b, expansion cfg f.fn_sig (f.fn_code.drop n) = .ok b ∧ place cfg f n ≤ xf.fn_code.length ∧
-      xf.fn_code.drop (place cfg f n) = b := by
+theorem code (L : Layout cfg f xf) (n : Nat) (le : n ≤ f.fn_code.length) :
+    ∃ b, lower_code cfg f.fn_sig (f.fn_code.drop n) (label_at f n) = .ok b ∧
+      place cfg f n ≤ xf.fn_code.length ∧ xf.fn_code.drop (place cfg f n) = b := by
   obtain ⟨a,b,ha,hb,hc⟩ := L.split (List.take_append_drop n _).symm
   have len : place cfg f n = (fixup_arguments cfg .incoming f.fn_sig ++ a).length := by
     simp [place,ha]
+  rw [List.length_take,Nat.min_eq_left le] at hb
   refine ⟨b,hb,?_,?_⟩
   · rw [hc,len]; simp
   · rw [hc,len,List.drop_left]
 
 theorem start (L : Layout cfg f xf) :
-    ∃ b, expansion cfg f.fn_sig f.fn_code = .ok b ∧
+    ∃ b, lower_code cfg f.fn_sig f.fn_code (fresh f.fn_code) = .ok b ∧
       xf.fn_code = fixup_arguments cfg .incoming f.fn_sig ++ b ∧
       place cfg f 0 = (fixup_arguments cfg .incoming f.fn_sig).length := by
   obtain ⟨a,b,ha,hb,hc⟩ := L.split (x := []) rfl
   cases ha
-  exact ⟨b,hb,by simpa using hc,by simp [place]⟩
+  exact ⟨b,hb,by simpa using hc,by simp [place,lower_code]⟩
+
+private theorem lt_of (h : f.fn_code.drop n = i :: k) : n < f.fn_code.length := by
+  have := congrArg List.length h
+  simp at this; omega
 
 private theorem take_next (h : f.fn_code.drop n = i :: k) : f.fn_code.take (n+1) = f.fn_code.take n ++ [i] := by
-  have lt : n < f.fn_code.length := by
-    have := congrArg List.length h
-    simp at this; omega
+  have lt := lt_of h
   rw [List.drop_eq_getElem_cons lt] at h
   rw [List.take_succ_eq_append_getElem lt,(List.cons.inj h).1]
 
-theorem next (L : Layout cfg f xf) (h : f.fn_code.drop n = i :: k)
-    (e : expand_instruction cfg f.fn_sig 0 .xH i = .ok a) :
-    place cfg f (n+1) = place cfg f n + a.length := by
-  have t := take_next h
-  have s : ∀ j ∈ f.fn_code.take n ++ [i], Expanded.simple j = true :=
-    fun j hj => L.simple j (List.mem_of_mem_take (t ▸ hj))
-  obtain ⟨p,_,hp,_,_⟩ := L.split (List.take_append_drop (n+1) _).symm
-  rw [t] at hp
-  obtain ⟨b,q,hb,hq,rfl⟩ := expansion_append s hp
-  have eq : q = a := by
-    rw [expansion_cons (fun j hj => s j (by simp at hj ⊢; exact .inr hj)),e] at hq
-    simp only [expansion_nil,Res.bind_def,Res.bind,Res.pure_def,List.append_nil,Res.ok.injEq] at hq
-    exact hq.symm
-  subst eq
-  simp [place,t,hp,hb,Nat.add_assoc]
-
 /-- The expansion of the instruction at `n`, in place. -/
 theorem head (L : Layout cfg f xf) (h : f.fn_code.drop n = i :: k) :
-    ∃ a, expand_instruction cfg f.fn_sig 0 .xH i = .ok a ∧
-      xf.fn_code.drop (place cfg f n) = a ++ xf.fn_code.drop (place cfg f (n+1)) := by
-  obtain ⟨b,hb,_,hd⟩ := L.code n
-  have s : ∀ j ∈ i :: k, Expanded.simple j = true := fun j hj => L.simple j (List.mem_of_mem_drop (h ▸ hj))
-  rw [h,expansion_cons s] at hb
-  obtain ⟨a,ha,hb⟩ := Res.bind_inversion hb
-  obtain ⟨q,hq,hb⟩ := Res.bind_inversion hb
-  cases hb
-  refine ⟨a,ha,?_⟩
-  rw [L.next h ha,← List.drop_drop,hd,List.drop_left]
+    ∃ a, lower cfg f.fn_sig (label_at f n) i = .ok a ∧
+      xf.fn_code.drop (place cfg f n) = a ++ xf.fn_code.drop (place cfg f (n+1)) ∧
+      place cfg f (n+1) = place cfg f n + a.length := by
+  have lt := lt_of h
+  have e : f.fn_code = f.fn_code.take n ++ (i :: k) := by rw [← h,List.take_append_drop]
+  obtain ⟨p,q,hp,hq,hc⟩ := L.split e
+  rw [List.length_take,Nat.min_eq_left (Nat.le_of_lt lt)] at hq
+  obtain ⟨a,ha,hq⟩ := Res.bind_inversion hq
+  obtain ⟨b,hb,hq⟩ := Res.bind_inversion hq
+  cases hq
+  have here : place cfg f n = (fixup_arguments cfg .incoming f.fn_sig ++ p).length := by simp [place,hp]
+  have next : place cfg f (n+1) = place cfg f n + a.length := by
+    have : lower_code cfg f.fn_sig (f.fn_code.take (n+1)) (fresh f.fn_code) = .ok (p ++ a) := by
+      rw [take_next h]
+      exact lower_snoc hp (by rw [List.length_take,Nat.min_eq_left (Nat.le_of_lt lt)]; exact ha)
+    simp [place,this,hp,Nat.add_assoc]
+  refine ⟨a,ha,?_,next⟩
+  rw [next,← List.drop_drop,hc,here,List.drop_left,List.drop_left]
+
+theorem bound (L : Layout cfg f xf) (h : f.fn_code.drop n = i :: k) : place cfg f n ≤ xf.fn_code.length :=
+  (L.code n (Nat.le_of_lt (lt_of h))).choose_spec.2.1
 
 end Layout
 
@@ -195,7 +192,7 @@ private theorem label_found : ∀ {x y : Code} {p : Nat}, .Plabel l ∉ x →
     rw [List.cons_append,this,ih h.2]
     simp; omega
 
-private theorem of_nolabel {k c : Code} (h : NoLabel k c) (n : .Plabel l ∉ k) : .Plabel l ∉ c := by
+theorem of_nolabel {k c : Code} (h : NoLabel k c) (n : .Plabel l ∉ k) : .Plabel l ∉ c := by
   induction h with
   | refl => exact n
   | cons hi _ ih =>
@@ -231,56 +228,179 @@ private theorem release_nolabel {sz : Int} {ofs : Ptrofs} (h : release cfg sg sz
   · cases h; exact this
   split at h <;> cases h <;> simp [this]
 
-private theorem expand_label (hs : simple i = true) (h : expand_instruction cfg sg 0 .xH i = .ok a)
-    (m : .Plabel l ∈ a) : i = .Plabel l := by
+private theorem arith_nolabel {b : standard_builtin} {args : List Arg} {res : Result}
+    (h : Inline.arith b args res = some a) : .Plabel l ∉ a := by
+  have low : ∀ {t : Bool} {r : Ireg} {e : Ireg → Code}, (∀ r, .Plabel l ∉ e r) → .Plabel l ∉ withLow t r e := by
+    intro t r e h
+    unfold withLow
+    split <;> simp [h]
+  unfold Inline.arith at h
+  split at h <;> (try split at h) <;> cases h <;> first
+    | (simp; done)
+    | exact low (by simp)
+
+private theorem small_nolabel {al : Nat} {s d : Ireg} {n : Nat} : ∀ {a b : Int32},
+    .Plabel l ∉ Inline.smallCopy al s d a b n := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro a b
+    rw [Inline.smallCopy]
+    split
+    · simp [ih (n-8) (by omega)]
+    split
+    · simp [ih (n-4) (by omega)]
+    split
+    · simp [ih (n-2) (by omega)]
+    split
+    · simp [ih (n-1) (by omega)]
+    · simp
+
+private theorem address_nolabel {ch : MemoryChunk} {e : Arg} {b : Ireg} {o : Int32}
+    (h : memAddress cfg ch e = .ok (a,b,o)) : .Plabel l ∉ a := by
+  have im := @immediate_nolabel cfg l
+  unfold memAddress at h
+  dsimp only at h
+  split at h <;> (try split at h) <;> cases h <;> simp [im]
+
+private theorem small_arg_nolabel {sz : Int} {t : Ireg} {e : Arg} {b : Ireg} {o : Int32}
+    (h : smallArg cfg sz t e = .ok (a,b,o)) : .Plabel l ∉ a := by
+  have im := @immediate_nolabel cfg l
+  unfold smallArg at h
+  split at h <;> (try split at h) <;> cases h <;> simp [im]
+
+theorem large_arg_nolabel {t : Ireg} {e : Arg} (h : largeArg cfg t e = .ok a) : .Plabel l ∉ a := by
+  have im := @immediate_nolabel cfg l
+  unfold largeArg at h
+  split at h <;> cases h
+  · split <;> simp
+  · exact im
+
+private theorem memcpy_label {sz al : Int} {d s : Arg} (h : Inline.memcpy cfg lbl sz al d s = .ok a)
+    (m : .Plabel l ∈ a) : l = lbl := by
+  unfold Inline.memcpy at h
+  split at h
+  · cases h
+  dsimp only at h
+  split at h
+  · obtain ⟨⟨a₁,_,_⟩,h₁,h⟩ := Res.bind_inversion h
+    obtain ⟨⟨a₂,_,_⟩,h₂,h⟩ := Res.bind_inversion h
+    cases h
+    simp [small_arg_nolabel h₁,small_arg_nolabel h₂,small_nolabel] at m
+  · obtain ⟨a₁,h₁,h⟩ := Res.bind_inversion h
+    obtain ⟨a₂,h₂,h⟩ := Res.bind_inversion h
+    cases h
+    simp only [List.mem_append,large_arg_nolabel h₁,large_arg_nolabel h₂,false_or] at m
+    apply Classical.byContradiction
+    intro ne
+    exact of_nolabel nolabel_loadimm (by simp [ne]) m
+
+private theorem inline_label {ef : ExternalFunction} {args : List Arg} {res : Result}
+    (h : Inline.inline cfg lbl ef args res = .ok a) (m : .Plabel l ∈ a) : l = lbl := by
+  unfold Inline.inline at h
+  split at h
+  · cases h; simp at m
+  · cases h; simp at m
+  · cases h; simp at m
+  · split at h <;> try contradiction
+    split at h <;> try contradiction
+    next ha => cases h; exact (arith_nolabel ha m).elim
+  · obtain ⟨⟨p,_,_⟩,hp,h⟩ := Res.bind_inversion h
+    cases h; simp [address_nolabel hp] at m
+  · obtain ⟨⟨p,_,_⟩,hp,h⟩ := Res.bind_inversion h
+    cases h; simp [address_nolabel hp] at m
+  · exact memcpy_label h m
+  · dsimp only at h
+    split at h <;> cases h <;> revert m <;> split <;> simp
+  · cases h
+
+private theorem lower_label (h : lower cfg sg lbl i = .ok a) (m : .Plabel l ∈ a) :
+    i = .Plabel l ∨ l = lbl := by
   have single : Res.ok [i] = Res.ok a → i = .Plabel l := by
     intro e; cases e; simpa using (List.mem_singleton.mp m).symm
   have c := @copies_nolabel l
-  cases i <;> try exact single h
+  cases i <;> try exact .inl (single h)
   case Pallocframe => exact (allocate_nolabel h m).elim
   case Pfreeframe => exact (release_nolabel h m).elim
-  case Pbuiltin ef args res =>
-    cases ef <;> first | exact single h | cases hs
+  case Pbuiltin ef args res => exact .inr (inline_label h m)
   case Pbsymb => cases h; simp [fixup_arguments,c] at m
   case Pbreg r s => cases h; revert m; split <;> simp [fixup_arguments,fixup_result,c]
   case Pblreg => cases h; simp [fixup_arguments,fixup_result,c] at m
   case Pblsymb => cases h; simp [fixup_arguments,fixup_result,c] at m
 
-private theorem expansion_label (hs : ∀ j ∈ x, simple j = true) (h : expansion cfg sg x = .ok a)
-    (m : .Plabel l ∈ a) : .Plabel l ∈ x := by
-  induction x generalizing a with
+private theorem code_label (h : lower_code cfg sg x lbl = .ok a) (m : .Plabel l ∈ a) :
+    .Plabel l ∈ x ∨ (lbl.toNat ≤ l.toNat ∧ l.toNat < lbl.toNat + 2*x.length) := by
+  induction x generalizing a lbl with
   | nil => cases h; cases m
   | cons i x ih =>
-    rw [expansion_cons hs] at h
     obtain ⟨p,hp,h⟩ := Res.bind_inversion h
     obtain ⟨q,hq,h⟩ := Res.bind_inversion h
     cases h
     rcases List.mem_append.mp m with m|m
-    · rw [expand_label (hs i (by simp)) hp m]; simp
-    · exact List.mem_cons_of_mem _ (ih (fun j hj => hs j (List.mem_cons_of_mem _ hj)) hq m)
+    · rcases lower_label hp m with rfl|rfl
+      · simp
+      · exact .inr ⟨Nat.le_refl _,by simp⟩
+    · rcases ih hq m with h|⟨a,b⟩
+      · exact .inl (List.mem_cons_of_mem _ h)
+      · rw [Pos.toNat_succ,Pos.toNat_succ] at a b
+        exact .inr ⟨by omega,by simp; omega⟩
 
 theorem Layout.label {f xf : Function} {n : Nat} (L : Layout cfg f xf)
     (h : label_pos l 0 f.fn_code = some n) :
     label_pos l 0 xf.fn_code = some (place cfg f n) ∧ n ≤ f.fn_code.length := by
   obtain ⟨x,y,e,rfl,no⟩ := label_inv h
+  have below := fresh_above f.fn_code (.Plabel l) (by rw [e]; simp)
+  simp only [labelBound] at below
   obtain ⟨a,b,ha,hb,hc⟩ := L.split e
   have d : f.fn_code.drop x.length = .Plabel l :: y := by rw [e,List.drop_left]
-  have sy : ∀ j ∈ .Plabel l :: y, Expanded.simple j = true := fun j hj => L.simple j (by rw [e]; simp [hj])
-  rw [expansion_cons sy] at hb
-  obtain ⟨p,hp,hb⟩ := Res.bind_inversion hb
+  obtain ⟨p,hp,_,next⟩ := L.head d
+  cases hp
   obtain ⟨q,hq,hb⟩ := Res.bind_inversion hb
   cases hb
-  cases hp
   have pl : place cfg f x.length = (fixup_arguments cfg .incoming f.fn_sig ++ a).length := by
-    simp [place,e,ha]
+    have t : f.fn_code.take x.length = x := by rw [e,List.take_left]
+    simp only [place,t,ha,List.length_append]
   constructor
   · rw [hc,show [Instruction.Plabel l] ++ q = .Plabel l :: q from rfl,label_found,
-      show 0 + x.length + 1 = x.length + 1 by omega,L.next d rfl,pl]
+      show 0 + x.length + 1 = x.length + 1 by omega,next,pl]
     · rw [Nat.zero_add]; rfl
     · intro m
       rcases List.mem_append.mp m with m|m
       · exact copies_nolabel m
-      · exact no (expansion_label (fun j hj => L.simple j (by rw [e]; simp [hj])) ha m)
+      · rcases code_label ha m with m|m
+        · exact no m
+        · omega
   · rw [e]; simp
+
+/-- The label of the loop that the instruction at `n` expands to. -/
+theorem Layout.own_label {f xf : Function} {n : Nat} {u v : Code} (L : Layout cfg f xf)
+    (h : f.fn_code.drop n = i :: k)
+    (e : lower cfg f.fn_sig (label_at f n) i = .ok (u ++ .Plabel (label_at f n) :: v))
+    (no : .Plabel (label_at f n) ∉ u) :
+    label_pos (label_at f n) 0 xf.fn_code = some (place cfg f n + u.length + 1) := by
+  have lt : n < f.fn_code.length := by
+    have := congrArg List.length h
+    simp at this; omega
+  have num : (label_at f n).toNat = (fresh f.fn_code).toNat + 2*n := later_toNat
+  obtain ⟨a,b,ha,hb,hc⟩ := L.split (x := f.fn_code.take n) (y := i :: k) (by rw [← h,List.take_append_drop])
+  rw [List.length_take,Nat.min_eq_left (Nat.le_of_lt lt)] at hb
+  obtain ⟨p,hp,hb⟩ := Res.bind_inversion hb
+  obtain ⟨q,hq,hb⟩ := Res.bind_inversion hb
+  cases hb
+  rw [e] at hp; cases hp
+  have pl : place cfg f n = (fixup_arguments cfg .incoming f.fn_sig ++ a).length := by simp [place,ha]
+  rw [hc,show fixup_arguments cfg .incoming f.fn_sig ++ a ++ (u ++ .Plabel (label_at f n) :: v ++ q) =
+    (fixup_arguments cfg .incoming f.fn_sig ++ a ++ u) ++ .Plabel (label_at f n) :: (v ++ q) by simp,label_found,pl]
+  · simp; omega
+  · intro m
+    rcases List.mem_append.mp m with m|m
+    · rcases List.mem_append.mp m with m|m
+      · exact copies_nolabel m
+      · rcases code_label ha m with m|m
+        · have := fresh_above f.fn_code _ (List.mem_of_mem_take m)
+          simp only [labelBound] at this
+          omega
+        · rw [List.length_take,Nat.min_eq_left (Nat.le_of_lt lt)] at m
+          omega
+    · exact no m
 
 end LCC.ARM.Expanded

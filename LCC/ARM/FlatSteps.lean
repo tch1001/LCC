@@ -103,16 +103,15 @@ theorem call_step (env : Env cfg ge te xe)
           (Vptr f' 0),tm⟩) → ∃ j t, 0 < j ∧ Runs cfg xe j ⟨r,tm⟩ t ∧
       MatchX cfg ge te xe (.Call (.frame fb sp (.Vptr fb ofs) sg c s) f' rs m) t := by
     intro i hd hi e
-    obtain ⟨a,ha,code⟩ := H.layout.head hd
+    obtain ⟨a,ha,code,next⟩ := H.layout.head hd
     have ha' : a = fixup_arguments cfg .outgoing sg ++ [i] ++ fixup_result cfg .incoming sg := by
       rcases hi with ⟨_,rfl⟩|⟨_,rfl⟩ <;> cases ha <;> rfl
     subst ha'
     simp only [List.append_assoc,List.cons_append,List.nil_append] at code
     subst hv
-    obtain ⟨run,le₂,code₂⟩ := out_jump H (xs := argumentCopies cfg sg) pc (H.layout.code n).choose_spec.2.1
+    obtain ⟨run,le₂,code₂⟩ := out_jump H (xs := argumentCopies cfg sg) pc (H.layout.bound hd)
       code (by rcases hi with ⟨_,rfl⟩|⟨_,rfl⟩ <;> rfl) e
     obtain ⟨lt,_,_,hd'⟩ := drop_get hd
-    have next := H.layout.next hd ha
     simp only [List.length_append,List.length_cons,List.length_nil] at next
     change _ + (fixup_arguments cfg .outgoing sg).length + 1 ≤ _ at le₂
     have place_eq : returnPlace cfg f c = place cfg tf n + (fixup_arguments cfg .outgoing sg).length + 1 := by
@@ -170,7 +169,7 @@ theorem tailcall_step (env : Env cfg ge te xe)
   have H := built.here
   have go : ∀ i, tf.fn_code.drop n = loadind_int cfg SP f.fn_retaddr_ofs RA
         (.Pfreeframe f.fn_stacksize f.fn_link_ofs :: i :: k) →
-      expand_instruction cfg tf.fn_sig 0 .xH i = .ok (fixup_arguments cfg .outgoing sg ++ [i]) →
+      (∀ l, lower cfg tf.fn_sig l i = .ok (fixup_arguments cfg .outgoing sg ++ [i])) →
       leaves i = true →
       (∀ r₁ v, Agree rs s.sp r₁.rs →
         exec_instr cfg xe.symbols xf i (at_ (moves (fixup_arguments cfg .outgoing sg) r₁).rs v) tm =
@@ -178,10 +177,10 @@ theorem tailcall_step (env : Env cfg ge te xe)
       ∃ j t, 0 < j ∧ Runs cfg xe j ⟨r,tm⟩ t ∧ MatchX cfg ge te xe (.Call s f' rs m) t := by
     intro i hd ha hi e
     obtain ⟨j,r₁,n₁,run,le₁,hd₁,pc₁,ag₁,lr₁⟩ := leave stack built under pc le hd ag mem link saved
-    obtain ⟨a,ha',code⟩ := H.layout.head hd₁
+    obtain ⟨a,ha',code,_⟩ := H.layout.head hd₁
     rw [ha] at ha'; cases ha'
     simp only [List.append_assoc,List.cons_append,List.nil_append] at code
-    obtain ⟨run',_,_⟩ := out_jump H (xs := argumentCopies cfg sg) pc₁ (H.layout.code n₁).choose_spec.2.1
+    obtain ⟨run',_,_⟩ := out_jump H (xs := argumentCopies cfg sg) pc₁ (H.layout.bound hd₁)
       code hi (e r₁ _ ag₁)
     refine ⟨_,_,Nat.lt_of_lt_of_le (Nat.succ_pos _) (Nat.le_add_left _ j),run.trans run',
       .call stack (by dsimp only; exact set_same ..) ?_ ?_ ?_ mem⟩
@@ -205,12 +204,12 @@ theorem tailcall_step (env : Env cfg ge te xe)
     obtain ⟨i,hi,he⟩ := Res.bind_inversion e
     cases he
     have ne : i ≠ .IR14 := fun x => (preg_of_data q).2.2.1 (by rw [ireg_of_ok hi,x]; rfl)
-    refine go _ hc (congrArg (fun x : Asm.Code => Res.ok (x ++ [_])) (if_neg ne)) rfl fun r₁ v ag₁ => ?_
+    refine go _ hc (fun _ => congrArg (fun x : Asm.Code => Res.ok (x ++ [_])) (if_neg ne)) rfl fun r₁ v ag₁ => ?_
     rw [← (callee_address env ag₁ addr free v).2 q i rfl hi]; rfl
   | inr id =>
     simp only [transl_instr,Res.ok.injEq] at e
     subst e
-    refine go _ hc rfl rfl fun r₁ v ag₁ => ?_
+    refine go _ hc (fun _ => rfl) rfl fun r₁ v ag₁ => ?_
     rw [← (callee_address env ag₁ addr free v).1 id rfl]; rfl
 
 theorem return_step
@@ -230,11 +229,11 @@ theorem return_step
   subst e
   have H := built.here
   obtain ⟨j,r₁,n₁,run,le₁,hd₁,pc₁,ag₁,lr₁⟩ := leave stack built under pc le hc ag mem link saved
-  obtain ⟨a,ha,code⟩ := H.layout.head hd₁
+  obtain ⟨a,ha,code,_⟩ := H.layout.head hd₁
   cases ha
   simp only [↓reduceIte,List.append_assoc,List.cons_append,List.nil_append] at code
   obtain ⟨run',_,_⟩ := out_jump (m' := tm) H (xs := resultCopies cfg f.fn_sig) pc₁
-    (H.layout.code n₁).choose_spec.2.1 code rfl rfl
+    (H.layout.bound hd₁) code rfl rfl
   refine ⟨_,_,Nat.lt_of_lt_of_le (Nat.succ_pos _) (Nat.le_add_left _ j),run.trans run',
     .ret stack ?_ ?_ ?_ mem⟩
   · dsimp only
@@ -283,7 +282,7 @@ theorem enter_step (env : Env cfg ge te xe) {m₂ m₃ : Mem}
   have eq₁ : 0 + (emitCopies .incoming (argumentCopies cfg f.fn_sig)).length = place cfg tf 0 := by
     rw [place0,sg,Nat.zero_add]; rfl
   rw [eq₁] at run₁ le₁ hd₁
-  obtain ⟨x,hx,codex⟩ := H.layout.head (n := 0) code
+  obtain ⟨x,hx,codex,next⟩ := H.layout.head (n := 0) code
   change allocate cfg tf.fn_sig f.fn_stacksize f.fn_link_ofs = .ok x at hx
   generalize hr₁ : (moves (emitCopies .incoming (argumentCopies cfg f.fn_sig)) r) = r₁ at run₁
   have ir₁ : ∀ {i : Ireg}, (i = .IR13 ∨ i = .IR14) → r₁.rs (IR i) = r.rs (IR i) := by
@@ -295,8 +294,7 @@ theorem enter_step (env : Env cfg ge te xe) {m₂ m₃ : Mem}
   obtain ⟨rs₂,seg,_,a₂,sp₂,ip₂,rest₂⟩ := a₁.allocate H (m := tm) (m' := tm₂) (b := b) (p := p) hx
     (by rw [sg]; exact fixed) ((ir₁ (.inl rfl)).trans (sp₀.trans esp)) link'
   obtain ⟨odd₂,run₂⟩ := seg r₁.odd
-  have next : place cfg tf 1 = place cfg tf 0 + x.length := H.layout.next (n := 0) code hx
-  rw [← next] at a₂
+  rw [← show place cfg tf 1 = place cfg tf 0 + x.length from next] at a₂
   have hd₂ : tf.fn_code.drop 1 = save_lr cfg f.fn_retaddr_ofs (.Pcfi_rel_offset f.fn_retaddr_ofs :: body) := by
     rw [code]; rfl
   have le₂ : 1 ≤ tf.fn_code.length := by rw [code]; simp
