@@ -300,7 +300,7 @@ theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (
         · exact Mem.nextblock_storebytes _ _ _ _ _ hm'
         · exact Mem.perm_storebytes_1 _ _ _ _ _ hm'
       · rintro m m' ⟨u, hu, _, rfl, rfl⟩
-        exact Sim.done hu (.span (hb.mono hu) ..) rfl
+        exact Sim.done hu (.append (.span (hc.mono hu) ..) (.span (hb.mono hu) ..)) rfl
     | _ => exact .none
   · exact .none
 
