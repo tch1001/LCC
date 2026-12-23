@@ -27,23 +27,23 @@ end Image
 
 /-- The static conditions on a function under which the proof applies. -/
 def checkCode (c : Code) : Bool :=
-  decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack
+  decide (Expand.bytes c < 2 ^ 64) && decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack
 
-structure Placed (A : Place) (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
+structure Placed (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
     (mem : Memory) (f : Function) (base : Address) : Prop where
   aligned : base.toNat % 4 = 0
   check : checkCode f.fn_code = true
   code : ∃ out, lowerCode (img.env f base) base f.fn_code = some out ∧ Holds mem base out
   fixed : ∀ k, k < Expand.bytes f.fn_code → fixed (base + BitVec.ofNat 64 k)
-  inside : ∀ n, library (base + BitVec.ofNat 64 (Expand.bytes (f.fn_code.take n))) = none
+  inside : ∀ k, k < Expand.bytes f.fn_code → base + BitVec.ofNat 64 k ≠ 0 ∧ library (base + BitVec.ofNat 64 k) = none
 
 /-- The program is loaded at the places given by `A`. -/
 structure World (A : Place) (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
     (ge : Genv) (mem : Memory) : Prop where
   symbol : ∀ id b a, LCC.Genv.find_symbol ge id = some b → img.address id = some a → A b = some a
   internal : ∀ b f, LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
-    ∃ base, A b = some base ∧ Placed A fixed img library mem f base
-  external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) → ∃ a, A b = some a ∧ library a = some ef
+    ∃ base, A b = some base ∧ Placed fixed img library mem f base
+  external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) → ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef
   literal : ∀ dbl bits a, img.literal dbl bits = some a →
     BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits ∧
       ∀ k, k < (if dbl then 8 else 4) → fixed (a + BitVec.ofNat 64 k)
@@ -59,8 +59,8 @@ theorem readBytes_congr {mem mem' : Memory} {a : Address} {n : Nat}
 
 variable {img : Image} {library : Address → Option ExternalFunction} {mem mem' : Memory}
 
-theorem Placed.congr (h : Placed A fixed img library mem f base) (hm : ∀ x, fixed x → mem' x = mem x) :
-    Placed A fixed img library mem' f base := by
+theorem Placed.congr (h : Placed fixed img library mem f base) (hm : ∀ x, fixed x → mem' x = mem x) :
+    Placed fixed img library mem' f base := by
   obtain ⟨out, hl, hh⟩ := h.code
   refine ⟨h.aligned, h.check, ⟨out, hl, fun k x hx => ?_⟩, h.fixed, h.inside⟩
   rw [readBytes_congr, hh k x hx]
@@ -104,6 +104,14 @@ theorem World.linked (h : World A fixed img library ge mem) (f : Function) (base
       bv_omega
     · trivial
 
+theorem World.mono {A' : Place} (h : World A fixed img library ge mem) (sub : ∀ b a, A b = some a → A' b = some a) :
+    World A' fixed img library ge mem := by
+  refine ⟨fun id b a hs ha => sub _ _ (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_, h.literal⟩
+  · obtain ⟨base, hb, hp⟩ := h.internal b f hf
+    exact ⟨base, sub _ _ hb, hp⟩
+  · obtain ⟨a, ha, ho⟩ := h.external b ef hf
+    exact ⟨a, sub _ _ ha, ho⟩
+
 /-! ## Program counters -/
 
 structure PcRel (A : Place) (ge : Genv) (rs : Regset) (s : MState) : Prop where
@@ -121,14 +129,18 @@ structure Here (A : Place) (fixed : Address → Prop) (img : Image) (library : A
   func : LCC.Genv.find_funct_ptr ge b = some (.Internal f)
   instr : find_instr (POfs.unsigned o) f.fn_code = some i
   place : A b = some base
-  placed : Placed A fixed img library s.mem f base
+  placed : Placed fixed img library s.mem f base
   next : s.pc = base + BitVec.ofNat 64 (Expand.bytes (f.fn_code.take o.toNat))
   carry : needsCarry (f.fn_code.drop o.toNat) = true → Bit (rs (.CR .CC)) s.flags.c
 
 theorem checkCode_some {c : Code} (h : checkCode c = true) :
     c.length < 2 ^ 64 ∧ carryOk c = true ∧ needsCarry c = false ∧ ∀ i ∈ c, keepsStack i = true := by
   simp only [checkCode, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', List.all_eq_true] at h
-  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+theorem checkCode_bytes {c : Code} (h : checkCode c = true) : Expand.bytes c < 2 ^ 64 := by
+  simp only [checkCode, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.1.1
 
 theorem unsigned_toNat (o : Ptrofs) : (POfs.unsigned o).toNat = o.toNat := by
   simp [POfs.unsigned, I64.unsigned]

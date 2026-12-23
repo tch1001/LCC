@@ -8,19 +8,55 @@ variable {A : Place} {fixed : Address → Prop} {rs rs₀ rs' : Regset} {m m' : 
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v : Val} {w : BitVec 64}
   {b : Block} {o : Ptrofs} {base : Address} {img : Image} {library : Address → Option ExternalFunction} {lbl : Label}
 
+/-- At least one instruction runs. -/
+def Ran (fixed : Address → Prop) (l : List Inst) (s s' : MState) : Prop :=
+  ∃ x s₁, l[0]? = some x ∧ exec x s = some s₁ ∧ (∀ a, fixed a → s₁.mem a = s.mem a) ∧ Run fixed l s.pc s₁ s'
+
+theorem Ran.one {x : Inst} (h : exec x s = some s') (hm : ∀ a, fixed a → s'.mem a = s.mem a) : Ran fixed [x] s s' :=
+  ⟨x, s', rfl, h, hm, .done _⟩
+
 /-- The machine instructions `l` do what `i` does, wherever control goes. -/
 def Moves (A : Place) (fixed : Address → Prop) (ge : Genv) (i : Instruction) (l : List Inst) (rs : Regset) (s : MState)
     (out : Outcome) : Prop :=
-  ∀ rs' m', out = .Next rs' m' → ∃ s', Run fixed l s.pc s s' ∧ Start A fixed rs' m' s' ∧
+  ∀ rs' m', out = .Next rs' m' → ∃ s',
+    (Ran fixed l s s' ∨ l = [] ∧ s' = s ∧ rs' .PC = Val.offset_ptr (rs .PC) POfs.one) ∧ Start A fixed rs' m' s' ∧
     (∀ x, fixed x → s'.mem x = s.mem x) ∧ PcRel A ge rs' s' ∧
-    (keepsStack i = true → ∀ b o, rs' .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o') ∧
-    (l = [] → rs' .PC = Val.offset_ptr (rs .PC) POfs.one)
+    (keepsStack i = true → ∀ b o, rs' .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o')
 
-theorem Sim.moves {out : Outcome} (h : Sim A fixed i l rs s out) (here : Here A fixed img library ge f b o base i rs s) :
-    Moves A fixed ge i l rs s out := by
+theorem Here.size (h : Here A fixed img library ge f b o base i rs s) : Expand.byteSize i < 2 ^ 64 := by
+  obtain ⟨pre, suf, e, -⟩ := find_split h.instr
+  have := checkCode_bytes h.placed.check
+  rw [e, Expanded.bytes_append, Expand.bytes] at this
+  omega
+
+theorem Sim.moves {out : Outcome} (h : Sim A fixed i l rs s out) (here : Here A fixed img library ge f b o base i rs s)
+    (size : 4 * l.length = Expand.byteSize i) : Moves A fixed ge i l rs s out := by
   intro rs' m' eq
   obtain ⟨s', run, post⟩ := h rs' m' eq
-  exact ⟨s', run, post.start, post.code, here.step post.pc post.next post.carry, post.stack, fun _ => post.pc⟩
+  refine ⟨s', ?_, post.start, post.code, here.step post.pc post.next post.carry, post.stack⟩
+  generalize hb : s.pc = base' at run
+  cases run with
+  | done =>
+    refine .inr ⟨?_, rfl, post.pc⟩
+    have := here.size
+    have next := post.next
+    cases l with
+    | nil => rfl
+    | cons x l =>
+      simp only [List.length_cons] at size
+      have : (BitVec.ofNat 64 (Expand.byteSize i)).toNat = 0 := by
+        rw [show BitVec.ofNat 64 (Expand.byteSize i) = 0 by simpa using next]; rfl
+      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt here.size] at this
+      omega
+  | step k hpc hi he hm tail =>
+    subst hb
+    refine .inl ⟨_, _, ?_, he, hm, tail⟩
+    have lt := (List.getElem?_eq_some_iff.mp hi).1
+    have small := here.size
+    have : (BitVec.ofNat 64 (4 * k)).toNat = 0 := by
+      rw [show BitVec.ofNat 64 (4 * k) = 0 by simpa using hpc]; rfl
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at this
+    rwa [show k = 0 by omega] at hi
 
 /-! ## Branches to labels -/
 
@@ -92,20 +128,19 @@ theorem branch_moves (st : Start A fixed rs m s) (here : Here A fixed img librar
     subst ty
     simp only [tk, beq_self_eq_true, if_true] at he
     obtain ⟨rfl, ⟨v, rfl⟩, pc⟩ := here.goto (s' := { s with pc := a }) label here.pc rfl eq
-    refine ⟨_, .one he fun _ _ => rfl, ⟨(st.regs.setPC v).congr (fun _ _ _ => rfl) rfl rfl rfl rfl, st.mem, st.layout⟩,
-      fun _ _ => rfl, pc, fun _ b o h => ⟨o, by simpa [Asm.set] using h⟩, fun h => by contradiction⟩
+    refine ⟨_, .inl (.one he fun _ _ => rfl), ⟨(st.regs.setPC v).congr (fun _ _ _ => rfl) rfl rfl rfl rfl, st.mem, st.layout⟩,
+      fun _ _ => rfl, pc, fun _ b o h => ⟨o, by simpa [Asm.set] using h⟩⟩
   · rename_i ty
     have : (t == yes) = false := by simpa using ty
     rw [tk, this] at he
     cases eq
-    refine ⟨_, .one he fun _ _ => rfl, ⟨st.regs.next, st.mem, st.layout⟩, fun _ _ => rfl, here.step ?_ ?_ ?_, ?_, ?_⟩
+    refine ⟨_, .inl (.one he fun _ _ => rfl), ⟨st.regs.next, st.mem, st.layout⟩, fun _ _ => rfl, here.step ?_ ?_ ?_, ?_⟩
     · simp [nextinstr, Asm.set]
     · rw [size]; rfl
     · intro _ h
       rw [hs hi] at h
       simpa [nextinstr, Asm.set, MState.next] using h
     · exact fun _ b o h => ⟨o, by simpa [nextinstr, Asm.set] using h⟩
-    · exact fun h => by contradiction
 
 theorem sim_b (st : Start A fixed rs m s) (here : Here A fixed img library ge f b o base (.Pb lbl) rs s)
     (h : lower (img.env f base) s.pc (.Pb lbl) = some l) :
@@ -250,8 +285,7 @@ theorem Moves.jump {x : Inst} (hl : l = [x]) (he : exec x s = some s') (st : Sta
   intro rs'' m' eq
   cases eq
   subst hl
-  exact ⟨s', .one he fun _ _ => by rw [mem], st, fun _ _ => by rw [mem], pc, fun _ b o h => ⟨o, by rw [← sp, h]⟩,
-    fun h => by contradiction⟩
+  exact ⟨s', .inl (.one he fun _ _ => by rw [mem]), st, fun _ _ => by rw [mem], pc, fun _ b o h => ⟨o, by rw [← sp, h]⟩⟩
 
 theorem callTo_some {e : Env} {pc : Address} {id : Ident} {link : Bool} {x : Inst} (h : callTo e pc id link = some x) :
     ∃ imm a, x = .branch link imm ∧ e.symbolAt id 0 = some a ∧ target pc imm = a := by

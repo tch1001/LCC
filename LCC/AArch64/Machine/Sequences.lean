@@ -247,9 +247,10 @@ theorem sim_btbl {r : Ireg} {tbl : List Label} (st : Start A fixed rs m s)
   have mem₁ : s₁.mem = s.mem := by simp only [s₁, setR_xr]; rfl
   have mem₂ : s₂.mem = s.mem := by simp only [s₂, setR_xr]; rfl
   obtain ⟨rfl, ⟨v, rfl⟩, pc⟩ := here.goto (s' := s₄) ha (rs₀ := Asm.set rs (.IR .X16) .Vundef) (by simpa [Asm.set] using here.pc) rfl eq
-  refine ⟨s₄, ?_, ⟨?_, ?_, st.layout⟩, fun _ _ => by rw [← mem₂], pc, ?_, fun h => by contradiction⟩
-  · refine .step 0 (by simp) rfl e₁ (fun _ _ => by rw [mem₁]) (.step 1 ?_ rfl e₂ (fun _ _ => by rw [mem₁, mem₂])
-      (.step 2 ?_ rfl e₃ (fun _ _ => rfl) (.step (3 + n.toNat) ?_ ?_ e₄ (fun _ _ => rfl) (.done _))))
+  refine ⟨s₄, ?_, ⟨?_, ?_, st.layout⟩, fun _ _ => by rw [← mem₂], pc, ?_⟩
+  · refine .inl ⟨_, s₁, rfl, e₁, fun _ _ => by rw [mem₁], ?_⟩
+    refine .step 1 ?_ rfl e₂ (fun _ _ => by rw [mem₁, mem₂])
+      (.step 2 ?_ rfl e₃ (fun _ _ => rfl) (.step (3 + n.toNat) ?_ ?_ e₄ (fun _ _ => rfl) (.done _)))
     · simp only [s₁, setR_xr]; rfl
     · simp only [s₂, setR_xr]
       change s.pc + 4 + 4 = s.pc + 8#64
