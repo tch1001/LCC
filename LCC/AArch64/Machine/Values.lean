@@ -52,6 +52,7 @@ theorem Rep.low (h : Rep A v w) : Low v w := by
 
 theorem Low.rep (n : Int32) (h : w.setWidth 32 = n) : Rep A (.Vint n) w := h
 
+set_option hygiene false in
 /-- Case analysis on operands, with the undefined results dismissed. -/
 macro "values" : tactic =>
   `(tactic| first

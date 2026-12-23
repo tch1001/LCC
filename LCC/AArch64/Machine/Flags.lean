@@ -291,15 +291,53 @@ theorem Match.cond {rs : Regset} {f : Flags} (h : Match rs f) {c : Testcond}
 /-! ## Comparisons by addition and by AND -/
 
 /-- Comparing with a negative number by adding its magnitude. The carry flag
-    agrees unless the number is zero. -/
-theorem addition_flags {n : Nat} (hn : 0 < n) (x k : BitVec n) (h : k ≠ 0) :
+    disagrees for zero, the overflow flag for the least number. -/
+theorem addition_flags {n : Nat} (x k : BitVec (n + 1)) (pos : 0 < k.toNat) (small : k.toNat < 2 ^ n) :
     addWithCarry x k false = (x - (-k), difference x (-k)) := by
-  sorry
+  have r : x + k + (BitVec.ofBool false).setWidth (n + 1) = x - (-k) := by
+    rw [add_zero, BitVec.sub_eq_add_neg, BitVec.neg_neg]
+  have e : 2 ^ (n + 1) = 2 * 2 ^ n := by rw [Nat.pow_succ, Nat.mul_comm]
+  have ti : (-k).toInt = -k.toInt := by
+    simp only [BitVec.toInt_eq_toNat_cond, BitVec.toNat_neg]
+    rw [Nat.mod_eq_of_lt (by omega)]
+    split <;> split <;> omega
+  simp only [addWithCarry, difference]
+  rw [r]
+  congr 2
+  · rw [Bool.eq_iff_iff]
+    simp only [beq_iff_eq, BitVec.sub_eq_iff_eq_add, BitVec.zero_add]
+  · rw [Bool.eq_iff_iff]
+    simp only [bne_iff_ne, BitVec.toNat_sub, BitVec.toNat_neg, Bool.toNat_false, Bool.not_eq_true',
+      BitVec.ult_eq_decide, decide_eq_false_iff_not]
+    have := x.isLt
+    rw [Nat.mod_eq_of_lt (show 2 ^ (n + 1) - k.toNat < 2 ^ (n + 1) by omega)]
+    by_cases h : x.toNat + k.toNat < 2 ^ (n + 1)
+    · rw [Nat.mod_eq_of_lt (by omega)]
+      omega
+    · rw [show 2 ^ (n + 1) - (2 ^ (n + 1) - k.toNat) + x.toNat = (x.toNat + k.toNat - 2 ^ (n + 1)) + 2 ^ (n + 1) by omega,
+        Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      omega
+  · rw [Bool.eq_iff_iff]
+    simp only [bne_iff_ne, Bool.toNat_false]
+    by_cases h : x.ssubOverflow (-k) = true
+    · simp only [h, iff_true]
+      have := (x - (-k)).toInt_lt
+      have := (x - (-k)).le_toInt
+      simp only [BitVec.ssubOverflow, Bool.or_eq_true, decide_eq_true_eq] at h
+      omega
+    · refine ⟨fun h' => absurd ?_ h', fun h' => absurd h' h⟩
+      rw [BitVec.toInt_sub_of_not_ssubOverflow h]
+      omega
 
 /-- ANDS leaves the overflow flag clear, as a comparison with zero does. -/
-theorem compare_zero {n : Nat} (x : BitVec n) :
-    difference x 0#n = { n := x.msb, z := x == 0#n, c := true, v := false } := by
-  simp [difference, BitVec.ult_eq_decide, BitVec.ssubOverflow]
-  sorry
+theorem compare_zero {n : Nat} (x : BitVec (n + 1)) :
+    difference x 0#(n + 1) = { n := x.msb, z := x == 0#(n + 1), c := true, v := false } := by
+  have := x.toInt_lt
+  have := x.le_toInt
+  simp only [difference, BitVec.sub_zero, BitVec.ult_eq_decide, BitVec.toNat_ofNat, Nat.zero_mod, Nat.not_lt_zero,
+    decide_false, Bool.not_false, BitVec.ssubOverflow, BitVec.toInt_zero, Int.sub_zero]
+  congr 1
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]
+  omega
 
 end LCC.AArch64.Machine
