@@ -267,39 +267,52 @@ def volatileAccess (chunk : MemoryChunk) (arg : BuiltinArg Preg)
 
 /-! ## Inline builtins -/
 
+/-- Builtins without arguments. -/
+def inlineNone : List (String × Code) :=
+  [("__builtin_membar", []), ("__builtin_unreachable", []), ("__builtin_nop", [.Pnop])]
+
+/-- Builtins from one integer register to another. -/
+def inlineInt (r a : Ireg) : List (String × Code) :=
+  [("__builtin_bswap", [.Prev .W r a]), ("__builtin_bswap32", [.Prev .W r a]),
+   ("__builtin_bswap64", [.Prev .X r a]),
+   ("__builtin_bswap16", [.Prev16 .W r a, .Pandimm .W r (.RR0 r) 0xffff]),
+   ("__builtin_clz", [.Pclz .W r a]), ("__builtin_clzl", [.Pclz .X r a]),
+   ("__builtin_clzll", [.Pclz .X r a]),
+   ("__builtin_cls", [.Pcls .W r a]), ("__builtin_clsl", [.Pcls .X r a]),
+   ("__builtin_clsll", [.Pcls .X r a]),
+   ("__builtin_ctz", [.Prbit .W r a, .Pclz .W r r]), ("__builtin_ctzl", [.Prbit .X r a, .Pclz .X r r]),
+   ("__builtin_ctzll", [.Prbit .X r a, .Pclz .X r r])]
+
+def inlineFloat (r : Freg) : List Freg → List (String × Code)
+  | [a] => [("__builtin_fsqrt", [.Pfsqrt .D r a]), ("__builtin_sqrt", [.Pfsqrt .D r a])]
+  | [a, b] => [("__builtin_fmax", [.Pfmax .D r a b]), ("__builtin_fmin", [.Pfmin .D r a b])]
+  | [a, b, c] =>
+    [("__builtin_fmadd", [.Pfmadd .D r a b c]), ("__builtin_fmsub", [.Pfmsub .D r a b c]),
+     ("__builtin_fnmadd", [.Pfnmadd .D r a b c]), ("__builtin_fnmsub", [.Pfnmsub .D r a b c])]
+  | _ => []
+
 def expandInline (e : Env) (name : String) (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) :
     Res Code :=
-  match name, args, res with
-  | "__builtin_membar", [], _ | "__builtin_unreachable", [], _ => .ok []
-  | "__builtin_nop", [], _ => .ok [.Pnop]
-  | "__builtin_bswap", [.BA (.IR a)], .BR (.IR r)
-  | "__builtin_bswap32", [.BA (.IR a)], .BR (.IR r) => .ok [.Prev .W r a]
-  | "__builtin_bswap64", [.BA (.IR a)], .BR (.IR r) => .ok [.Prev .X r a]
-  | "__builtin_bswap16", [.BA (.IR a)], .BR (.IR r) =>
-    .ok [.Prev16 .W r a, .Pandimm .W r (.RR0 r) 0xffff]
-  | "__builtin_clz", [.BA (.IR a)], .BR (.IR r) => .ok [.Pclz .W r a]
-  | "__builtin_clzl", [.BA (.IR a)], .BR (.IR r)
-  | "__builtin_clzll", [.BA (.IR a)], .BR (.IR r) => .ok [.Pclz .X r a]
-  | "__builtin_cls", [.BA (.IR a)], .BR (.IR r) => .ok [.Pcls .W r a]
-  | "__builtin_clsl", [.BA (.IR a)], .BR (.IR r)
-  | "__builtin_clsll", [.BA (.IR a)], .BR (.IR r) => .ok [.Pcls .X r a]
-  | "__builtin_ctz", [.BA (.IR a)], .BR (.IR r) => .ok [.Prbit .W r a, .Pclz .W r r]
-  | "__builtin_ctzl", [.BA (.IR a)], .BR (.IR r)
-  | "__builtin_ctzll", [.BA (.IR a)], .BR (.IR r) => .ok [.Prbit .X r a, .Pclz .X r r]
-  | "__builtin_fsqrt", [.BA (.FR a)], .BR (.FR r)
-  | "__builtin_sqrt", [.BA (.FR a)], .BR (.FR r) => .ok [.Pfsqrt .D r a]
-  | "__builtin_fmadd", [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) =>
-    .ok [.Pfmadd .D r a b c]
-  | "__builtin_fmsub", [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) =>
-    .ok [.Pfmsub .D r a b c]
-  | "__builtin_fnmadd", [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) =>
-    .ok [.Pfnmadd .D r a b c]
-  | "__builtin_fnmsub", [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) =>
-    .ok [.Pfnmsub .D r a b c]
-  | "__builtin_fmax", [.BA (.FR a), .BA (.FR b)], .BR (.FR r) => .ok [.Pfmax .D r a b]
-  | "__builtin_fmin", [.BA (.FR a), .BA (.FR b)], .BR (.FR r) => .ok [.Pfmin .D r a b]
-  | "__builtin_va_start", [.BA (.IR a)], _ => va_start e a
-  | _, _, _ => .error (msg ("unrecognized builtin " ++ name))
+  let find := fun (table : List (String × Code)) => match table.lookup name with
+    | some c => Res.ok c
+    | none => .error (msg ("unrecognized builtin " ++ name))
+  match args with
+  | [] => find inlineNone
+  | [.BA (.IR a)] =>
+    if name = "__builtin_va_start" then va_start e a
+    else match res with
+      | .BR (.IR r) => find (inlineInt r a)
+      | _ => find []
+  | [.BA (.FR a)] => match res with
+    | .BR (.FR r) => find (inlineFloat r [a])
+    | _ => find []
+  | [.BA (.FR a), .BA (.FR b)] => match res with
+    | .BR (.FR r) => find (inlineFloat r [a, b])
+    | _ => find []
+  | [.BA (.FR a), .BA (.FR b), .BA (.FR c)] => match res with
+    | .BR (.FR r) => find (inlineFloat r [a, b, c])
+    | _ => find []
+  | _ => find []
 
 def annotVal (kind : Pos) (txt : String) (targ : Typ) (args : List (BuiltinArg Preg))
     (res : BuiltinRes Preg) : Res Code :=

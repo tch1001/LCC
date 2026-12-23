@@ -1,0 +1,315 @@
+/-
+  Execution of expanded AArch64 assembly.
+
+  Every frame lives in one stack block of a fixed size, allocated before
+  `main` starts; no instruction allocates or frees memory. On top of
+  `Asm.exec_instr` this gives meaning to load/store pair, writeback
+  addressing and the instructions that only expansion introduces, and it
+  takes meaning away from the frame pseudo-instructions. A memory access
+  through a stack pointer that is not 16-aligned is stuck: hardware checks
+  this alignment, and the pre-expansion model has no notion of it.
+
+  Not modelled: the size limit of the stack is a parameter, condition flags
+  set by nothing in the expansion, and hardware effects of `Pnop`.
+-/
+import LCC.AArch64.AsmStep
+
+namespace LCC.AArch64.Expanded
+open Asm
+
+/-! ## Values of the instructions that only expansion introduces -/
+
+def byteswap32 (n : Int32) : Int32 := I32.repr (decode_int (encode_int 4 (I32.unsigned n)).reverse)
+def byteswap64 (n : Int64) : Int64 := I64.repr (decode_int (encode_int 8 (I64.unsigned n)).reverse)
+
+/-- Swap the two bytes of every halfword. -/
+def halfswap {w : Nat} (n : BitVec w) (mask : BitVec w) : BitVec w :=
+  ((n >>> 8) &&& mask) ||| ((n &&& mask) <<< 8)
+
+def leadingSigns {w : Nat} (n : BitVec w) : BitVec w :=
+  (n ^^^ (n.sshiftRight 1)).clz - 1#w
+
+def onInt (f : Int32 → Int32) : Val → Val
+  | .Vint n => .Vint (f n)
+  | _ => .Vundef
+
+def onLong (f : Int64 → Int64) : Val → Val
+  | .Vlong n => .Vlong (f n)
+  | _ => .Vundef
+
+def onSize (sz : Isize) (f : Int32 → Int32) (g : Int64 → Int64) : Val → Val :=
+  match sz with
+  | .W => onInt f
+  | .X => onLong g
+
+/-- `z + x * y` with one rounding, for FMADD and its negated forms. -/
+def fused (sz : Fsize) (negProduct negAddend : Bool) (x y z : Val) : Val :=
+  match sz, x, y, z with
+  | .D, .Vfloat x, .Vfloat y, .Vfloat z =>
+    .Vfloat (FP64.fma (if negProduct then Float.neg x else x) y (if negAddend then Float.neg z else z))
+  | .S, .Vsingle x, .Vsingle y, .Vsingle z =>
+    .Vsingle (FP32.fma (if negProduct then Float32'.neg x else x) y
+      (if negAddend then Float32'.neg z else z))
+  | _, _, _, _ => .Vundef
+
+def fsqrt : Fsize → Val → Val
+  | .D, .Vfloat x => .Vfloat (FP64.sqrt x)
+  | .S, .Vsingle x => .Vsingle (FP32.sqrt x)
+  | _, _ => .Vundef
+
+/-! ## Memory accesses -/
+
+/-- The accessed address and the registers after writeback. -/
+def address (rel : Relocation) (ge : Genv) (a : Asm.Addressing) (rs : Regset) : Val × Regset :=
+  match a with
+  | .ADpreincr b n =>
+    let v := Val.addl (rs (preg_of_iregsp b)) (.Vlong n)
+    (v, set rs (preg_of_iregsp b) v)
+  | .ADpostincr b n =>
+    let v := rs (preg_of_iregsp b)
+    (v, set rs (preg_of_iregsp b) (Val.addl v (.Vlong n)))
+  | a => (Asm.eval_addressing rel ge a rs, rs)
+
+def writesBack : Asm.Addressing → Option Preg
+  | .ADpreincr b _ | .ADpostincr b _ => some (preg_of_iregsp b)
+  | _ => none
+
+def load (rel : Relocation) (ge : Genv) (chunk : MemoryChunk) (a : Asm.Addressing) (r : Preg)
+    (rs : Regset) (m : Mem) : Outcome :=
+  if writesBack a = some r then .Stuck else
+  let (v, rs') := address rel ge a rs
+  match Mem.loadv chunk m v with
+  | some x => .Next (write rs' r x) m
+  | none => .Stuck
+
+def store (rel : Relocation) (ge : Genv) (chunk : MemoryChunk) (a : Asm.Addressing) (r : Preg)
+    (rs : Regset) (m : Mem) : Outcome :=
+  if writesBack a = some r then .Stuck else
+  let (v, rs') := address rel ge a rs
+  match Mem.storev chunk m v (rs r) with
+  | some m' => .Next (nextinstr rs') m'
+  | none => .Stuck
+
+/-- LDP and STP access two consecutive 64-bit words, lower address first. -/
+def loadPair (rel : Relocation) (ge : Genv) (a : Asm.Addressing) (r₁ r₂ : Preg)
+    (rs : Regset) (m : Mem) : Outcome :=
+  if r₁ = r₂ ∨ writesBack a = some r₁ ∨ writesBack a = some r₂ then .Stuck else
+  let (v, rs') := address rel ge a rs
+  match Mem.loadv .Mint64 m v, Mem.loadv .Mint64 m (Val.addl v (.Vlong 8)) with
+  | some x, some y => .Next (write (set rs' r₁ x) r₂ y) m
+  | _, _ => .Stuck
+
+def storePair (rel : Relocation) (ge : Genv) (a : Asm.Addressing) (r₁ r₂ : Preg)
+    (rs : Regset) (m : Mem) : Outcome :=
+  if writesBack a = some r₁ ∨ writesBack a = some r₂ then .Stuck else
+  let (v, rs') := address rel ge a rs
+  match Mem.storev .Mint64 m v (rs r₁) with
+  | none => .Stuck
+  | some m₁ =>
+    match Mem.storev .Mint64 m₁ (Val.addl v (.Vlong 8)) (rs r₂) with
+    | none => .Stuck
+    | some m₂ => .Next (nextinstr rs') m₂
+
+/-! ## Instructions -/
+
+/-- The addressing mode of a memory instruction. -/
+def accessOf : Instruction → Option Asm.Addressing
+  | .Pldrw _ a | .Pldrw_a _ a | .Pldrx _ a | .Pldrx_a _ a | .Pldrb _ _ a | .Pldrsb _ _ a
+  | .Pldrh _ _ a | .Pldrsh _ _ a | .Pldrzw _ a | .Pldrsw _ a | .Pldp _ _ a
+  | .Pstrw _ a | .Pstrw_a _ a | .Pstrx _ a | .Pstrx_a _ a | .Pstrb _ a | .Pstrh _ a | .Pstp _ _ a
+  | .Pldrs _ a | .Pldrd _ a | .Pldrd_a _ a | .Pstrs _ a | .Pstrd _ a | .Pstrd_a _ a => some a
+  | _ => none
+
+def baseOf : Asm.Addressing → Iregsp
+  | .ADimm b _ | .ADreg b _ | .ADlsl b _ _ | .ADsxt b _ _ | .ADuxt b _ _ | .ADadr b _ _
+  | .ADpostincr b _ | .ADpreincr b _ => b
+
+/-- The instruction addresses memory through the stack pointer. -/
+def usesSP (i : Instruction) : Bool :=
+  match accessOf i with
+  | some a => baseOf a == .XSP
+  | none => false
+
+/-- The stack block itself is 16-aligned. -/
+def Aligned : Val → Prop
+  | .Vptr _ ofs => POfs.unsigned ofs % 16 = 0
+  | _ => False
+
+def exec (rel : Relocation) (ge : Genv) (f : Function) (i : Instruction)
+    (rs : Regset) (m : Mem) : Outcome :=
+  match i with
+  | .Pallocframe .. | .Pfreeframe .. => .Stuck
+  | .Pldp r₁ r₂ a => loadPair rel ge a (.IR r₁) (.IR r₂) rs m
+  | .Pstp r₁ r₂ a => storePair rel ge a (.IR r₁) (.IR r₂) rs m
+  | .Pldrx r a => load rel ge .Mint64 a (.IR r) rs m
+  | .Pldrw r a => load rel ge .Mint32 a (.IR r) rs m
+  | .Pldrh .W r a => load rel ge .Mint16unsigned a (.IR r) rs m
+  | .Pldrb .W r a => load rel ge .Mint8unsigned a (.IR r) rs m
+  | .Pstrx r a => store rel ge .Mint64 a (.IR r) rs m
+  | .Pstrw r a => store rel ge .Mint32 a (.IR r) rs m
+  | .Pstrh r a => store rel ge .Mint16unsigned a (.IR r) rs m
+  | .Pstrb r a => store rel ge .Mint8unsigned a (.IR r) rs m
+  | .Pcls sz rd r => .Next (write rs (.IR rd) (onSize sz leadingSigns leadingSigns (rs (.IR r)))) m
+  | .Pclz sz rd r => .Next (write rs (.IR rd) (onSize sz BitVec.clz BitVec.clz (rs (.IR r)))) m
+  | .Prev sz rd r => .Next (write rs (.IR rd) (onSize sz byteswap32 byteswap64 (rs (.IR r)))) m
+  | .Prev16 sz rd r =>
+    .Next (write rs (.IR rd) (onSize sz (halfswap · 0x00ff00ff#32)
+      (halfswap · 0x00ff00ff00ff00ff#64) (rs (.IR r)))) m
+  | .Prbit sz rd r => .Next (write rs (.IR rd) (onSize sz BitVec.reverse BitVec.reverse (rs (.IR r)))) m
+  | .Pfsqrt sz rd r => .Next (write rs (.FR rd) (fsqrt sz (rs (.FR r)))) m
+  | .Pfmadd sz rd r₁ r₂ r₃ =>
+    .Next (write rs (.FR rd) (fused sz false false (rs (.FR r₁)) (rs (.FR r₂)) (rs (.FR r₃)))) m
+  | .Pfmsub sz rd r₁ r₂ r₃ =>
+    .Next (write rs (.FR rd) (fused sz true false (rs (.FR r₁)) (rs (.FR r₂)) (rs (.FR r₃)))) m
+  | .Pfnmadd sz rd r₁ r₂ r₃ =>
+    .Next (write rs (.FR rd) (fused sz true true (rs (.FR r₁)) (rs (.FR r₂)) (rs (.FR r₃)))) m
+  | .Pfnmsub sz rd r₁ r₂ r₃ =>
+    .Next (write rs (.FR rd) (fused sz false true (rs (.FR r₁)) (rs (.FR r₂)) (rs (.FR r₃)))) m
+  | .Pnop | .Pcfi_adjust _ => .Next (nextinstr rs) m
+  | i => exec_instr rel ge f i rs m
+
+/-! ## Whole programs -/
+
+/-- Builtins that expansion leaves in the code: they stand for text that the
+    printer emits, and their events come from the external semantics. -/
+def kept : ExternalFunction → Bool
+  | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. => true
+  | _ => false
+
+inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Genv) :
+    State → Trace → State → Prop where
+  | internal (b : Block) (ofs : Ptrofs) (f : Function) (i : Instruction)
+      (rs : Regset) (m : Mem) (rs' : Regset) (m' : Mem)
+      (hpc : rs .PC = .Vptr b ofs)
+      (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f))
+      (hinstr : find_instr (POfs.unsigned ofs) f.fn_code = some i)
+      (haligned : usesSP i = true → Aligned (rs .SP))
+      (hexec : exec rel ge f i rs m = .Next rs' m') :
+      Step abi rel ge (.State rs m) E0 (.State rs' m')
+  | builtin (b : Block) (ofs : Ptrofs) (f : Function) (ef : ExternalFunction)
+      (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) (rs : Regset) (m : Mem)
+      (vargs : List Val) (t : Trace) (vres : Val) (rs' : Regset) (m' : Mem)
+      (hpc : rs .PC = .Vptr b ofs)
+      (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f))
+      (hinstr : find_instr (POfs.unsigned ofs) f.fn_code = some (.Pbuiltin ef args res))
+      (hkept : kept ef = true)
+      (hargs : EvalBuiltinArgs (LCC.Genv.to_senv ge) rs (rs .SP) m args vargs)
+      (hext : external_call ef (LCC.Genv.to_senv ge) vargs m t vres m')
+      (hrs : rs' = nextinstr (set_res res vres
+        (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs))) :
+      Step abi rel ge (.State rs m) t (.State rs' m')
+  | external (b : Block) (ef : ExternalFunction) (args : List Val) (result : Val)
+      (rs : Regset) (m : Mem) (t : Trace) (rs' : Regset) (m' : Mem)
+      (hpc : rs .PC = .Vptr b POfs.zero)
+      (hfun : LCC.Genv.find_funct_ptr ge b = some (.External ef))
+      (haligned : Aligned (rs .SP))
+      (hargs : extcall_arguments abi rs m (ef_sig ef) args)
+      (hext : external_call ef (LCC.Genv.to_senv ge) args m t result m')
+      (hrs : rs' = set (set_pair (loc_external_result (ef_sig ef)) result
+        (undef_caller_save_regs rs)) .PC (rs (.IR .X30))) :
+      Step abi rel ge (.State rs m) t (.State rs' m')
+
+/-- `size` bytes of stack, with the stack pointer at its upper end. -/
+inductive InitialState (size : Int) (p : Asm.Program) : State → Prop where
+  | intro (m₀ m : Mem) (stk : Block)
+      (hmem : LCC.Genv.init_mem p = some m₀) (hstack : Mem.alloc m₀ 0 size = (m, stk)) :
+      InitialState size p (.State (set (set (set (fun _ => .Vundef) .PC
+        (LCC.Genv.symbol_address (LCC.Genv.globalenv p) p.prog_main POfs.zero))
+        (.IR .X30) Vnullptr) .SP (.Vptr stk (POfs.repr size))) m)
+
+def semantics [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
+    (p : Asm.Program) : Smallstep.Semantics :=
+  Smallstep.Semantics.ofGenv (Step abi rel) (InitialState size p) FinalState (LCC.Genv.globalenv p)
+
+/-! ## Determinacy -/
+
+/-- One step fetches at most one instruction or external function. -/
+private theorem same_code {ge : Genv} {rs : Regset} {b b' : Block} {ofs ofs' : Ptrofs}
+    {fd fd' : Fundef Function} (h : rs .PC = .Vptr b ofs) (h' : rs .PC = .Vptr b' ofs')
+    (f : LCC.Genv.find_funct_ptr ge b = some fd) (f' : LCC.Genv.find_funct_ptr ge b' = some fd') :
+    ofs = ofs' ∧ fd = fd' := by
+  obtain ⟨rfl, rfl⟩ := Val.Vptr.inj (h.symm.trans h')
+  exact ⟨rfl, Option.some.inj (f.symm.trans f')⟩
+
+private theorem exec_builtin (rel : Relocation) (ge : Genv) (f : Function) (rs : Regset) (m : Mem)
+    (ef : ExternalFunction) (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) :
+    exec rel ge f (.Pbuiltin ef args res) rs m = .Stuck := rfl
+
+private theorem step_determ [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocation} {ge : Genv}
+    {s s₁ s₂ : State} {t₁ t₂ : Trace} (h₁ : Step abi rel ge s t₁ s₁) (h₂ : Step abi rel ge s t₂ s₂) :
+    MatchTraces (LCC.Genv.to_senv ge) t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂) := by
+  cases h₁ with
+  | internal b ofs f i rs m rs' m' pc fn ins _ ex =>
+    cases h₂ with
+    | internal _ _ _ _ _ _ _ _ pc' fn' ins' _ ex' =>
+      obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
+      cases h
+      cases ins.symm.trans ins'
+      cases ex.symm.trans ex'
+      exact ⟨.match_traces_E0, fun _ => rfl⟩
+    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' ins' _ _ _ _ =>
+      obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
+      cases h
+      cases ins.symm.trans ins'
+      cases ex
+    | external _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ =>
+      cases (same_code pc pc' fn fn').2
+  | builtin b ofs f ef args res rs m vargs t v rs' m' pc fn ins _ ha hc hr =>
+    cases h₂ with
+    | internal _ _ _ _ _ _ _ _ pc' fn' ins' _ ex' =>
+      obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
+      cases h
+      cases ins.symm.trans ins'
+      cases ex'
+    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' ins' _ ha' hc' hr' =>
+      obtain ⟨rfl, h⟩ := same_code pc pc' fn fn'
+      cases h
+      cases ins.symm.trans ins'
+      cases eval_builtin_args_determ ha ha'
+      obtain ⟨tm, eq⟩ := (external_call_spec ef).ec_determ _ _ _ _ _ _ _ _ _ hc hc'
+      refine ⟨tm, fun ht => ?_⟩
+      obtain ⟨rfl, rfl⟩ := eq ht
+      rw [hr, hr']
+    | external _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ =>
+      cases (same_code pc pc' fn fn').2
+  | external b ef args v rs m t rs' m' pc fn _ ha hc hr =>
+    cases h₂ with
+    | internal _ _ _ _ _ _ _ _ pc' fn' _ _ _ => cases (same_code pc pc' fn fn').2
+    | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ _ => cases (same_code pc pc' fn fn').2
+    | external _ _ _ _ _ _ _ _ _ pc' fn' _ ha' hc' hr' =>
+      obtain ⟨_, h⟩ := same_code pc pc' fn fn'
+      cases h
+      cases extcall_arguments_determ abi rs m _ _ _ ha ha'
+      obtain ⟨tm, eq⟩ := (external_call_spec ef).ec_determ _ _ _ _ _ _ _ _ _ hc hc'
+      refine ⟨tm, fun ht => ?_⟩
+      obtain ⟨rfl, rfl⟩ := eq ht
+      rw [hr, hr']
+
+theorem semantics_determinate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
+    (p : Asm.Program) : Smallstep.Determinate (semantics abi rel size p) := by
+  constructor
+  · exact fun _ _ _ _ _ h h' => step_determ h h'
+  · intro s t s' h
+    cases h with
+    | internal => simp [E0]
+    | builtin _ _ _ ef _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc _ =>
+      exact (external_call_spec ef).ec_trace_length _ _ _ _ _ _ hc
+    | external _ ef _ _ _ _ _ _ _ _ _ _ _ hc _ =>
+      exact (external_call_spec ef).ec_trace_length _ _ _ _ _ _ hc
+  · intro s₁ s₂ h₁ h₂
+    cases h₁ with
+    | intro m₀ m stk hm ha =>
+      cases h₂ with
+      | intro m₀' m' stk' hm' ha' =>
+        cases LCC.Genv.init_mem_determ p hm hm'
+        cases ha.symm.trans ha'
+        rfl
+  · intro s r final t s' h
+    cases final
+    cases h <;> simp_all [Vnullptr, LCC.Archi.ptr64]
+  · intro s r r' h h'
+    cases h
+    cases h'
+    simp_all
+
+end LCC.AArch64.Expanded
