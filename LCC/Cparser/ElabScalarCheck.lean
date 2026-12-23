@@ -456,10 +456,10 @@ def checkParams (Θ : Ctx) (ps : List (String × Kind)) (qs : List (C.ident × C
       else none
   | _, _ => none
 
-/-- Elab adds `return 0` at the end of main. -/
-inductive TypedBody : String → C.stmt → C.stmt → Prop where
-  | other {x t} : x ≠ "main" → TypedBody x t t
-  | main {t l m} : TypedBody "main" t
+/-- Elab adds `return 0` at the end of main, whose result is an int. -/
+inductive TypedBody : String → Kind → C.stmt → C.stmt → Prop where
+  | other {x k t} : x ≠ "main" → TypedBody x k t t
+  | main {t l m} : TypedBody "main" .IInt t
       (.mk (.Sseq t (.mk (.Sreturn (some (.mk (.EConst (.CInt 0 .IInt "")) (ty .IInt)))) l)) m)
 
 /-- The declared variables of a function, with its parameters, have
@@ -467,15 +467,16 @@ inductive TypedBody : String → C.stmt → C.stmt → Prop where
 inductive TypedFunction (Δ : Globals) (d : Function) (f : C.fundef) : Prop where
   | mk {Θ t} : CSemantics.Scalars.header f = true → f.fd_name.name = d.name →
       f.fd_ret = ty d.ret → f.fd_locals = [] → TypedParams {} d.params f.fd_params Θ →
-      TypedBody d.name t f.fd_body → TypedStmt (⟨f.fd_name, d.sig⟩ :: Δ) none Θ d.body t →
+      TypedBody d.name d.ret t f.fd_body → TypedStmt (⟨f.fd_name, d.sig⟩ :: Δ) none Θ d.body t →
       (f.fd_params.map (·.1.stamp) ++ stamps t).Nodup → TypedFunction Δ d f
 
-def checkBody (x : String) (b : C.stmt) : Option {t : C.stmt // TypedBody x t b} :=
+def checkBody (x : String) (k : Kind) (b : C.stmt) :
+    Option {t : C.stmt // TypedBody x k t b} :=
   if h : x = "main" then
-    match b with
-    | .mk (.Sseq t (.mk (.Sreturn (some (.mk (.EConst (.CInt 0 .IInt "")) (.TInt .IInt [])))) _)) _ =>
-        some ⟨t, h ▸ .main⟩
-    | _ => none
+    match k, b with
+    | .IInt, .mk (.Sseq t (.mk (.Sreturn (some
+        (.mk (.EConst (.CInt 0 .IInt "")) (.TInt .IInt [])))) _)) _ => some ⟨t, h ▸ .main⟩
+    | _, _ => none
   else some ⟨b, .other h⟩
 
 def isKind (k : Kind) : (t : C.typ) → Checked (t = ty k)
@@ -488,7 +489,7 @@ def checkFunction (Δ : Globals) (d : Function) (f : C.fundef) : Checked (TypedF
   isKind d.ret f.fd_ret >>= fun ret =>
   if locals : f.fd_locals.isEmpty then
     checkParams {} d.params f.fd_params >>= fun ps =>
-    checkBody d.name f.fd_body >>= fun b =>
+    checkBody d.name d.ret f.fd_body >>= fun b =>
     verify (P := (f.fd_params.map (·.1.stamp) ++ stamps b.val).Nodup) >>= fun distinct =>
     checkStmt (⟨f.fd_name, d.sig⟩ :: Δ) none ps.val d.body b.val >>= fun body =>
     some ⟨.mk header.down name.down ret.down (List.isEmpty_iff.mp locals) ps.property b.property
