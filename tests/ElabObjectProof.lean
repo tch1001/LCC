@@ -11,6 +11,11 @@ namespace LCC.Cparser.ElabProof.Objects
 #print axioms validate_sound
 #print axioms validate_iff
 #print axioms validate_returns_iff
+#print axioms validate_behave
+#print axioms validate_behaves_iff
+#print axioms behave_mono
+#print axioms Behaves.unique
+#print axioms CSemantics.Objects.runLinked_atoms
 #print axioms evalProgram_mono
 #print axioms Returns.unique
 #print axioms returns_iff
@@ -242,6 +247,13 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "shadowed.c" "struct s { int a; } x; int main(void) { struct s { char a[9]; } y; return sizeof(struct s) + sizeof y; }"
   "struct s { int a; } x; int main(void) { struct s y; return sizeof(struct s) + sizeof y; }"
 #eval altered "void.c" "int g; void f(void) { g = 1; } int main(void) { f(); return g; }" "int g; void f(void) { g = 1; return; } int main(void) { f(); return g; }"
+
+-- Functions of other units.
+#eval altered "external.c" "int f(int), g(int); int main(void) { return f(1); }" "int f(int), g(int); int main(void) { return g(1); }"
+#eval altered "external-type.c" "int f(int); int main(void) { return f(1); }" "int f(char); int main(void) { return f(1); }"
+#eval altered "external-variadic.c" "int f(int); int main(void) { return f(1); }" "int f(int, ...); int main(void) { return f(1); }"
+#eval altered "external-order.c" "int f(int), g(int); int main(void) { return f(1) + g(1); }" "int g(int), f(int); int main(void) { return f(1) + g(1); }"
+#eval altered "defined.c" "int f(int x) { return x; } int main(void) { return f(1); }" "int f(int x); int main(void) { return f(1); }"
 
 /-- Changes that no source text produces are made in the typed tree. -/
 private def tampered (name : String) (change : C.program → C.program) : IO Unit := do
