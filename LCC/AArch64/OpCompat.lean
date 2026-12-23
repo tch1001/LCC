@@ -42,9 +42,30 @@ theorem eval_condition_inj {cond : Condition} {vl₁ vl₂ : List Val} {b : Bool
     eval_condition cond vl₂ m₂ = some b :=
   EvalInject.condition hvals ⟨validPointer, weakPointer, noOverflow, differentPointers⟩ heval
 
+end Injection
+
 /-- `Op.eval_operation_inj`. -/
 theorem eval_operation_inj {F₁ F₂ V₁ V₂ : Type u}
-    (ge₁ : Genv.T F₁ V₁) (ge₂ : Genv.T F₂ V₂)
+    (ge₁ : Genv.T F₁ V₁) (ge₂ : Genv.T F₂ V₂) {f : Val.Meminj} {m₁ m₂ : Mem}
+    (validPointer : ∀ b₁ ofs b₂ delta, f b₁ = some (b₂, delta) →
+      Mem.valid_pointer m₁ b₁ (POfs.unsigned ofs) = true →
+      Mem.valid_pointer m₂ b₂
+        (POfs.unsigned (POfs.add ofs (POfs.repr delta))) = true)
+    (weakPointer : ∀ b₁ ofs b₂ delta, f b₁ = some (b₂, delta) →
+      Mem.weak_valid_pointer m₁ b₁ (POfs.unsigned ofs) = true →
+      Mem.weak_valid_pointer m₂ b₂
+        (POfs.unsigned (POfs.add ofs (POfs.repr delta))) = true)
+    (noOverflow : ∀ b₁ ofs b₂ delta, f b₁ = some (b₂, delta) →
+      Mem.weak_valid_pointer m₁ b₁ (POfs.unsigned ofs) = true →
+      0 ≤ POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ∧
+        POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ≤
+          POfs.max_unsigned)
+    (differentPointers : ∀ b₁ ofs₁ b₂ ofs₂ b₁' delta₁ b₂' delta₂,
+      b₁ ≠ b₂ → Mem.valid_pointer m₁ b₁ (POfs.unsigned ofs₁) = true →
+      Mem.valid_pointer m₁ b₂ (POfs.unsigned ofs₂) = true →
+      f b₁ = some (b₁', delta₁) → f b₂ = some (b₂', delta₂) →
+      b₁' ≠ b₂' ∨ POfs.unsigned (POfs.add ofs₁ (POfs.repr delta₁)) ≠
+        POfs.unsigned (POfs.add ofs₂ (POfs.repr delta₂)))
     {op : Operation} {sp₁ sp₂ : Val} {vl₁ vl₂ : List Val} {v₁ : Val}
     (hsymbol : ∀ id ofs, id ∈ globals_operation op →
       Val.inject f (Genv.symbol_address ge₁ id ofs)
@@ -55,8 +76,6 @@ theorem eval_operation_inj {F₁ F₂ V₁ V₂ : Type u}
       Val.inject f v₁ v₂ :=
   EvalInject.operation hsymbol ⟨validPointer, weakPointer, noOverflow, differentPointers⟩
     hsp hvals heval
-
-end Injection
 
 /-- `Op.eval_addressing_inj`. -/
 theorem eval_addressing_inj {F₁ F₂ V₁ V₂ : Type u}
@@ -106,4 +125,16 @@ theorem eval_addressing_lessdef {F V : Type u} {ge : Genv.T F V}
   exact ⟨v₂, h, (val_inject_lessdef _ _).mpr hv⟩
 
 end Lessdef
+
+/-- `Op.eval_offset_addressing` for 32-bit pointers, as used by the passes
+    that split 64-bit accesses. There are none on this target. -/
+theorem eval_offset_addressing_32 {F V : Type u} (ge : Genv.T F V)
+    (sp : Val) (addr : Addressing) (args : List Val) (delta : Int)
+    (addr' : Addressing) (v : Val)
+    (_ : offset_addressing addr delta = some addr')
+    (_ : eval_addressing ge sp addr args = some v)
+    (hptr : Archi.ptr64 = false) :
+    eval_addressing ge sp addr' args = some (Val.add v (.Vint (I32.repr delta))) :=
+  absurd hptr (by decide)
+
 end LCC.AArch64

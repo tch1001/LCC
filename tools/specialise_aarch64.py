@@ -14,15 +14,19 @@ set_option linter.unusedSectionVars false
 IMPORTS = {
     f"LCC.Backend.{m}": f"import LCC.AArch64.{m}"
     for m in """LTL Lineartyping Conventions Locations Debugvar CleanupLabels
-        Linearize Tunneling""".split()
+        Linearize Tunneling RTL RTLtyping Liveness Allocation""".split()
 }
+IMPORTS["LCC.X86.Op"] = "import LCC.AArch64.OpCompat\nimport LCC.AArch64.ExternalCalls"
 # Here LTL depends on Linear rather than the reverse, and re-exports the
 # operator and external-call lemmas.
 IMPORTS["LCC.Backend.Linear"] = "import LCC.AArch64.LTL"
 
 REGEXES = [
     # The ABI selects the argument locations.
-    (r"(?<![\w.])loc_arguments (?=[(\w])", "loc_arguments abi.kind "),
+    (r"(?<![\w.])loc_arguments(_acceptable)? (?=[(\w])", r"loc_arguments\1 abi.kind "),
+    # Same lemmas with another order or number of explicit arguments.
+    (r"(type_of_operation_sound \w+) (\w+) (\([^()]*\)|\w+) (\w+)", r"\1 \4 \2 \3"),
+    (r"is_move_operation_correct \w+ \w+ \w+ (\w+)", r"is_move_operation_correct \1"),
 ]
 
 MODULES = {
@@ -36,13 +40,22 @@ MODULES = {
                     well_typed nextblock mem_inject match_traces
                     deterministic""".split()],
     },
+    # The target's Locations was written without the ordering of locations.
+    "LocationsOrder": {
+        "source": "LCC/Backend/Locations.lean",
+        "imports": ["LCC.AArch64.Conventions", "LCC.Lib.Ordered"],
+        "from": "/-! ## Total ordering over locations -/",
+        # Here a slot size is computed from typesize, not listed.
+        "edits": [("IndexedTyp.index, slot_typesize,",
+                   "IndexedTyp.index, slot_typesize, typesize,", 2)],
+    },
     # LCC.AArch64.Linear already holds the location-set functions of LTL.v.
     "LTL": {
         "drop": ["locset", "call_regs", "return_regs", "undef_caller_save_regs",
                  "reglist", "undef_regs", "destroyed_by_getstack"],
         "edits": [("import LCC.AArch64.Conventions",
                    "import LCC.AArch64.Linear\nimport LCC.AArch64.OpCompat\n"
-                   "import LCC.AArch64.ExternalCalls")],
+                   "import LCC.AArch64.ExternalCalls\nimport LCC.AArch64.LocationsOrder")],
     },
     "Debugvar": {},
     "Debugvarproof": {},
@@ -56,5 +69,23 @@ MODULES = {
     # target they come from OpCompat.
     "Tunnelingproof": {
         "drop_ranges": [("eval_condition_extends", "eval_operation_lessdef")],
+    },
+    "RTL": {},
+    "Liveness": {},
+    "RTLtyping": {},
+    "Allocation": {},
+    # Archi names the target's parameters here. They equal those of the shared
+    # libraries by computation, but not syntactically. The cases for targets
+    # that split 64-bit integers are vacuous.
+    "Allocproof": {
+        "proofs": {"addressing_not_long": "absurd hsplit (by decide)"},
+        "edits": [
+            ("case Vptr => simp [hptr] at hty", "case Vptr => exact absurd hptr (by decide)", 1),
+            ("refine ⟨if Archi.ptr64 then", "refine ⟨if LCC.Archi.ptr64 then"),
+            ("              cases Archi.ptr64\n", "              cases LCC.Archi.ptr64\n"),
+            ("cases hb : Archi.big_endian <;> simpa [hb] using hstore₁", "exact hstore₁"),
+            ("cases hb : Archi.big_endian <;> simpa [hb] using hstore₂", "exact hstore₂"),
+            ("eval_offset_addressing (", "eval_offset_addressing_32 (", 3),
+        ],
     },
 }

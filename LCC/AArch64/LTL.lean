@@ -14,6 +14,7 @@ import LCC.Common.Switch
 import LCC.AArch64.Linear
 import LCC.AArch64.OpCompat
 import LCC.AArch64.ExternalCalls
+import LCC.AArch64.LocationsOrder
 
 namespace LCC.AArch64
 

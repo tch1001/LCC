@@ -85,12 +85,29 @@ def specialise(target, name):
         if keep:
             raise Failure(f"{source}: no declaration {sorted(keep)}")
         text = "\nnamespace LCC\n\n" + "\n".join(kept) + "\nend LCC\n"
+    if "from" in spec:
+        if text.count(spec["from"]) != 1:
+            raise Failure(f"{source}: no unique marker {spec['from']!r}")
+        text = "\nnamespace LCC\n\n" + text[text.index(spec["from"]):]
     for first, last in spec.get("drop_ranges", ()):
         parts = items(text)
         names = [declared_name(item) for item in parts]
         if names.count(first) != 1 or names.count(last) != 1 or names.index(last) < names.index(first):
             raise Failure(f"{source}: no unique range {first} .. {last}")
         text = "".join(parts[:names.index(first)] + parts[names.index(last) + 1:])
+    proofs = dict(spec.get("proofs", {}))
+    if proofs:
+        parts = items(text)
+        for i, item in enumerate(parts):
+            proof = proofs.pop(declared_name(item), None)
+            if proof is not None:
+                statement, found, _ = item.partition(" := by\n")
+                if not found:
+                    raise Failure(f"{source}: no tactic proof in\n{item}")
+                parts[i] = f"{statement} := {proof}\n\n"
+        if proofs:
+            raise Failure(f"{source}: no theorem {sorted(proofs)}")
+        text = "".join(parts)
     drop = set(spec.get("drop", ()))
     if drop:
         kept = []
