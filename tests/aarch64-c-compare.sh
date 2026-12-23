@@ -1,47 +1,75 @@
 #!/usr/bin/env bash
-# Compares the assembly text of the whole Lean AArch64 pipeline, from C, with
-# that of upstream CompCert, byte for byte after the two comment lines at the
-# top. Both compilers get the same preprocessed file.
+# Compares the assembly text and the messages of lcc-aarch64 with those of
+# upstream CompCert, byte for byte. Both start from the C file with the same
+# command line. One difference is intended and counted apart: the prologue of
+# large frames with an odd number of argument words, where upstream lets SP lose
+# its alignment (docs/progress/Round3-aarch64-back.md).
 #
-#   tests/aarch64-c-compare.sh (linux|apple) [FILE.c ...]    (default: tests/c)
+#   tests/aarch64-c-compare.sh (linux|macos) [FILE.c ...]
 #
-# Needs the compilers of tests/aarch64-upstream/build.sh (UPSTREAM is their
-# directory) and lake build aarch64-run. KEEP=<dir> keeps the outputs.
+# Default: tests/c, tests/aarch64-upstream/c and, with COMPCERT_ROOT, the
+# programs of CompCert's own test directory. Needs the compilers of
+# tests/aarch64-upstream/build.sh (UPSTREAM is their directory) and
+# lake build lcc-aarch64. KEEP=<dir> keeps the outputs, FLAGS adds options.
 set -u
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-abi="${1:?linux or apple}"; shift
-case "$abi" in linux) system=linux ;; apple) system=macos ;; *) echo "unknown ABI $abi" >&2; exit 2 ;; esac
+system="${1:?linux or macos}"; shift
 UP="${UPSTREAM:-$repo/.lake/upstream}"
 CC="$UP/ccomp-$system"
-RUN="${RUN:-$repo/.lake/build/bin/aarch64-run}"
+LCC="${LCC:-$repo/.lake/build/bin/lcc-aarch64}"
 [ -x "$CC/ccomp" ] || { echo "no $CC/ccomp" >&2; exit 2; }
-[ -x "$RUN" ] || { echo "no $RUN; run lake build aarch64-run" >&2; exit 2; }
+[ -x "$LCC" ] || { echo "no $LCC; run lake build lcc-aarch64" >&2; exit 2; }
 work="${KEEP:-$(mktemp -d)}"
-[ -n "${KEEP:-}" ] && mkdir -p "$KEEP" || trap 'rm -rf "$work"' EXIT
-export abi CC RUN work conf="$UP/conf/$system.ini"
+[ -n "${KEEP:-}" ] || trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/upstream" "$work/lean"
+export CC LCC work FLAGS="${FLAGS:-}" conf="$UP/conf/$system.ini"
+
+# The options of CompCert's makefiles and of our own corpora.
+options() {
+  case "$1" in
+    */test/regression/*) echo "-fall -DARCH_aarch64 -DMODEL_default" ;;
+    */test/compression/*) echo "-U__GNUC__" ;;
+    */test/spass/*|*/test/raytracer/*) echo "-fstruct-passing" ;;
+    */aarch64-upstream/*) echo "-fstruct-passing -fpacked-structs -finline-asm" ;;
+  esac
+  sed -n '1s|^// FLAGS: *||p' "$1"
+}
 
 one() {
-  local n flags b
-  n="$(basename "$1" .c)"; b="$work/$n"
-  flags="$(sed -n '1s|^// FLAGS: *||p' "$1")"
-  # shellcheck disable=SC2086
-  if ! "$CC/ccomp" -conf "$conf" -stdlib "$CC/runtime" -I "$CC/runtime/include" $flags ${DEFS:-} -E "$1" > "$b.i" 2> "$b.log" ||
-     ! "$CC/ccomp" -conf "$conf" -stdlib "$CC/runtime" ${flags//-D*/} -S "$b.i" -o "$b.up.s" 2>> "$b.log"
-  then echo "rejected by upstream: $n"; return; fi
-  # shellcheck disable=SC2086
-  if ! "$RUN" "$abi" -S "$b.lean.s" ${flags//-D*/} "$b.i" 2> "$b.err"; then
-    echo "FAIL $n: $(head -c 300 "$b.err" | tr '\n' ' ')"
-  elif cmp -s <(tail -n +3 "$b.up.s") <(tail -n +3 "$b.lean.s"); then echo "same $n"
+  local n flags file
+  file="$(realpath "$1")"
+  n="$(basename "$(dirname "$1")")-$(basename "$1" .c)"
+  read -ra flags < <(echo $(options "$1") $FLAGS)
+  set -- -conf "$conf" -stdlib "$CC/runtime" -I "$CC/runtime/include" \
+    ${flags[@]+"${flags[@]}"} -S "$file" -o "$n.s"
+  (cd "$work/upstream" && "$CC/ccomp" "$@") > "$work/upstream/$n.log" 2>&1
+  local expected=$?
+  (cd "$work/lean" && "$LCC" "$@") > "$work/lean/$n.log" 2>&1
+  local actual=$?
+  if [ "$expected" -ne "$actual" ]; then
+    echo "STATUS $n: $actual instead of $expected: $(tail -n 2 "$work/lean/$n.log" | cut -c-300 | tr '\n' ' ')"
+  elif ! cmp -s "$work/upstream/$n.log" "$work/lean/$n.log"; then echo "MESSAGES $n"
+  elif [ "$expected" -ne 0 ]; then echo "rejected $n"
+  elif cmp -s "$work/upstream/$n.s" "$work/lean/$n.s"; then echo "same $n"
   else
-    diff "$b.up.s" "$b.lean.s" > "$b.diff"
-    echo "DIFF $n: $(grep -c '^[<>]' "$b.diff") lines"
+    diff "$work/upstream/$n.s" "$work/lean/$n.s" > "$work/$n.diff"
+    if ! grep '^[<>]' "$work/$n.diff" |
+      grep -qvP '^. \t(sub\tsp, sp, #\d+|stp\tx15, x30, \[sp, #\d+\]|\.cfi_adjust_cfa_offset\t\d+)$'
+    then echo "prologue $n"; return; fi
+    echo "DIFF $n: $(grep -c '^[<>]' "$work/$n.diff") lines"
   fi
 }
-export -f one
+export -f one options
 
-[ $# -gt 0 ] || set -- "$repo"/tests/c/*.c
+if [ $# -eq 0 ]; then
+  set -- "$repo"/tests/c/*.c "$repo"/tests/aarch64-upstream/c/*.c
+  if [ -n "${COMPCERT_ROOT:-}" ]; then
+    set -- "$@" "$COMPCERT_ROOT"/test/{c,compression,raytracer,regression,spass}/*.c
+  fi
+fi
 printf '%s\0' "$@" | xargs -0 -P "${JOBS:-4}" -I{} bash -c 'one "$1"' _ {} | sort > "$work/results"
 grep -v '^same' "$work/results"
-echo "$abi: $(grep -c '^same' "$work/results") identical, $(grep -c '^DIFF' "$work/results") different," \
-  "$(grep -c '^FAIL' "$work/results") failed, $(grep -c '^rejected' "$work/results") rejected by upstream"
-[ "$(grep -vc '^same\|^rejected' "$work/results")" -eq 0 ]
+count() { grep -c "^$1" "$work/results"; }
+echo "$system: $(count same) identical, $(count prologue) with another prologue, $(count DIFF) different," \
+  "$(count MESSAGES) with other messages, $(count STATUS) with another status, $(count rejected) rejected by both"
+! grep -q '^[A-Z]' "$work/results"

@@ -2603,7 +2603,7 @@ private def elabExprCore (fuel : Nat) (ctx : elab_context) (l : loc) (env : Env.
                 enter_or_refine_ident true l env n .Storage_extern ty
               -- Emit an extern declaration for it
               emit_elab env l (.Gdecl ⟨sto, id, ty, none⟩) (linkage := linkage)
-              return (⟨.EVar id, ty⟩, env)
+              pure (⟨.EVar id, ty⟩, env)
             else elabExprFuel fuel ctx l env a1
         | _ => elabExprFuel fuel ctx l env a1
       let (bl, env) ← mmap (fun e a => do

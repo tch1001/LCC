@@ -248,7 +248,7 @@ private def take_identifier_tail : List Char → List Char × List Char
 
 private def parse_bracket_identifier : List Char →
     Option (List Char × List Char)
-  | c :: rest =>
+  | '[' :: c :: rest =>
       if is_identifier_start c then
         let (tail, remainder) := take_identifier_tail rest
         match remainder with
@@ -256,7 +256,7 @@ private def parse_bracket_identifier : List Char →
         | _ => none
       else
         none
-  | [] => none
+  | _ => none
 
 private def parse_operand_suffix : List Char → Option (List Char × List Char)
   | chars =>

@@ -472,4 +472,13 @@ export LCC.Cparser (string char_code loc floatInfo encoding structOrUnion typeSp
 end Cparser
 """
 MODULES["Cparser/ExtendedAsm"]["edits"] = [("x86_hooks", "aarch64_hooks", None),
-                                           ('s!"0({argument})"', 's!"[{argument}]"')]
+                                           ('s!"0({argument})"', 's!"[{argument}]"'),
+                                           # Defect of the source: %[name] was not recognised.
+                                           ("  | c :: rest =>\n      if is_identifier_start c then",
+                                            "  | '[' :: c :: rest =>\n      if is_identifier_start c then"),
+                                           ("        none\n  | [] => none", "        none\n  | _ => none")]
+# Defect of the source: `return` left the whole function, so that a call of an
+# undeclared function was replaced by the function's name.
+MODULES["Cparser/Elab"]["edits"] = [
+    ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
+     "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
