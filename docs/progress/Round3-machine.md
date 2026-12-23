@@ -36,11 +36,18 @@ theorem is a forward simulation from the expanded Asm semantics.
    passes clean, and whether RAX is clean on return. The facts are proposed by
    an untrusted data flow pass and checked once per line against the decoded
    bytes of the image. No fuel, and no bound on recursion.
+   Lines whose address or comparison cannot be placed this way (pointers to
+   local variables) are marked as *guarded*. `Guard` states what the Asm state
+   has to satisfy there: the access lies in the local data of an active frame
+   or in a variable, and avoids saved registers, back links, return addresses
+   and tracked spill slots.
 4. `Frames`, `Simulation`, `Straight`, `Access`, `Variable`, `Transfer`,
    `Walk`: the simulation, for any number of active frames. The trace of the
    machine is a function of the visited Asm states alone (`trace`).
+   `Pointer` is the simulation of guarded lines.
 5. `Contents`, `Start`, `Depth`, `Finish`: initial variables, correspondence of
-   the startup states, stack depth, outcome. Stated for a table of functions
+   the startup states, stack depth and guards along the Asm run (`survey`),
+   outcome. Stated for a table of functions
    and variables, independent of files (`Linked`, `Entry`).
 6. `Caller`, `Witness`, `Visit`: the public contract over link-time addresses
    and bytes, existence of callers, correspondence per occurrence.
@@ -62,6 +69,11 @@ In namespace `LCC.Binary.Calls`:
   variables of the program.
 * `checkImage_terminates` (Image.lean): the same from
   `checkImage name p exe = true`, without an object.
+* `checkRun_terminates`, `checkImageRun_terminates`: the same conclusion for
+  programs with guarded lines, from `checkRun name p obj exe fuel = some depth`
+  or `checkImageRun name p exe fuel = some depth`. These evaluate the Asm run
+  once, with fuel, to decide the guards and to measure the stack. Exhausted fuel
+  is a refusal.
 * `Completes.iff_run`: a run with trace `ws` and EAX `v` exists exactly for
   the certified trace and result. `Completes.unique`: every run is that one.
 * `Linked.visits` (Visit.lean): at every position of the Asm execution the
@@ -103,7 +115,10 @@ In namespace `LCC.Binary.Calls`:
 * The relation leaves a register that holds a return address (a code pointer
   read from stale stack) unconstrained. Subtractions and 64-bit comparisons
   are therefore accepted only for registers that provably hold no address.
-* Not covered: addresses of locals, variables initialized with addresses,
+* Guards are conditions on the one terminating run, not on all programs states.
+  Addresses of locals may be kept in registers and in the stack, passed to
+  functions and compared, but not stored to a variable.
+* Not covered: variables initialized with addresses,
   volatile variables, indirect calls, jump tables, floating point, external
   calls.
 
@@ -116,7 +131,8 @@ RUNTIME=... tests/binary-calls.sh
 
 `check` and `checkImage` accept 01-08, 16, 17, 26, 29, 32, 34 and
 `tests/binary/pc32.c`, `checkImage` also 23, 25, 28, 33 and 35, each as PIE and as
-ET_EXEC. Results equal the native exit statuses. A replay on the machine model
+ET_EXEC. `checkRun` accepts 10 and 12 as PIE and as ET_EXEC, `checkImageRun` also 09
+as PIE. The static checkers refuse these. Results equal the native exit statuses. A replay on the machine model
 with other registers, flags, stack contents, bias and return address follows the
 predicted trace and ends with the variables of the Asm memory. One changed bit
 at every byte of code and data, in the object, the image or both, is rejected by
@@ -133,3 +149,6 @@ index), which run to the same result.
 * 2026-12-24 06:30 · Validator of the linked image alone: 23, 25, 28, 33, 35.
   The contract is now stated over addresses and bytes (`Parts`) and shared by
   both validators.
+* 2026-12-24 06:50 · Pointers to locals under conditions on the run: 10, 12, and
+  09 as PIE. 09 as ET_EXEC is refused: there the linker relaxes the GOT load of the
+  address of a variable to `mov $imm32, %reg`, an absolute address.
