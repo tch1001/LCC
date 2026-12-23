@@ -652,6 +652,14 @@ theorem CtxRel.find (h : CtxRel w Γ Γ') (i : Nat) : Fits w.maps (Γ.find i) (�
 theorem CtxRel.type (h : CtxRel w Γ Γ') (e : C.exp) : Γ'.type e = Γ.type e := by
   simp only [Ctx.type, h.names]
 
+theorem real_rel {f : C.float_cst} {k : C.fkind} {v : Val} (h : real f k = some v) : w.rel v v := by
+  unfold real at h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h; constructor
+  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h; constructor
+  · contradiction
+
 mutual
 /-- An expression has renamed results in renamed memories. -/
 theorem eval_sim : ∀ (e : C.exp) (w : World) (Γ Γ' : Ctx), CtxRel w Γ Γ' →
@@ -673,7 +681,9 @@ theorem eval_sim : ∀ (e : C.exp) (w : World) (Γ Γ' : Ctx), CtxRel w Γ Γ' �
           refine Sim.done w.le_refl .nil (.value ?_)
           unfold Scalars.literal
           split <;> constructor
-      | CFloat => simp only [eval]; exact .none
+      | CFloat f k =>
+          simp only [eval]
+          exact Fits.step fun v hv => Sim.done w.le_refl .nil (.value (real_rel hv))
       | _ => simp only [eval]; exact hl _
   | .mk (.ESizeof t) _, w, Γ, Γ', h => by
       simp only [eval, h.names]

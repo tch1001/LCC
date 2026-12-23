@@ -135,15 +135,20 @@ def perform (Γ : Ctx) : List C.exp → Mem → Option (Out Unit)
       let (_, m, X) ← value Γ m e
       after X (perform Γ es m)
 
+/-- The declaration of an object of a block. Elab moves static ones out. -/
+def automatic (s : C.storage) : Bool :=
+  s == .Storage_auto || s == .Storage_register || s == .Storage_default
+
 /-- Without an initializer the object becomes indeterminate each time the
     declaration is reached. -/
 def declare (Γ : Ctx) (m : Mem) : C.decl → Option (Out Unit)
-  | .mk .Storage_auto id _ none => do
+  | .mk s id _ none => do
+      guard (automatic s)
       let (b, n) ← Γ.slots.lookup id.stamp
       return ((), Mem.renew m b n, [])
-  | .mk .Storage_auto id ty (some i) => do
+  | .mk s id ty (some i) => do
+      guard (automatic s)
       perform Γ (← steps Γ.names true (.mk (.EVar id) ty) i) m
-  | _ => none
 
 /-- The clauses of a for loop are skips or expression statements. -/
 def action (Γ : Ctx) (m : Mem) : C.stmt → Option (Out Unit)
@@ -236,13 +241,13 @@ end
 
 /-! ## Functions -/
 
-/-- A function without attributes or variable arguments. An inline function
-    must be static. -/
+/-- A function without variable arguments. An inline function must be
+    static. -/
 def header (f : C.fundef) : Bool :=
   (match f.fd_storage with
     | .Storage_default | .Storage_extern => !f.fd_inline
     | .Storage_static => true
-    | _ => false) && f.fd_attrib.isEmpty && !f.fd_vararg
+    | _ => false) && f.fd_attrib.all hint && !f.fd_vararg
 
 /-- The type of a function, as its callers see it. -/
 def funType (N : Names) (f : C.fundef) : Option Ctypes.type :=

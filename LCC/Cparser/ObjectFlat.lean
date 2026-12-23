@@ -23,12 +23,15 @@ open Scalars (Fits Target select holds holdsList plain here asBlock holdsList_ap
 def noStep : C.stmt := here (.Sasm [] "" [] [] [])
 
 def flatDecl (N : Names) : C.decl → List C.stmt
-  | .mk .Storage_auto _ _ none => []
-  | .mk .Storage_auto id ty (some i) =>
-      match steps N true (.mk (.EVar id) ty) i with
-      | some es => es.map fun e => here (.Sdo e)
-      | none => [noStep]
-  | _ => [noStep]
+  | .mk s id ty i =>
+    if automatic s then
+      match i with
+      | none => []
+      | some i =>
+        match steps N true (.mk (.EVar id) ty) i with
+        | some es => es.map fun e => here (.Sdo e)
+        | none => [noStep]
+    else [noStep]
 
 mutual
 def flat (N : Names) : C.stmt → List C.stmt
@@ -165,27 +168,31 @@ theorem locals_append (xs ys : List C.stmt) : locals (xs ++ ys) = locals xs ++ l
     cases d <;> simp [locals, ih]
 
 theorem flatDecl_locals (d : C.decl) : locals (flatDecl N d) = [] := by
-  unfold flatDecl
+  rcases d with ⟨s, id, ty, i⟩
+  simp only [flatDecl]
   split
-  · rfl
   · split
-    · rename_i es h; clear h
-      induction es with
-      | nil => rfl
-      | cons e es ih => simpa [locals, here] using ih
     · rfl
+    · split
+      · rename_i es h; clear h
+        induction es with
+        | nil => rfl
+        | cons e es ih => simpa [locals, here] using ih
+      · rfl
   · rfl
 
 theorem flatDecl_holds (t : Target) (d : C.decl) : holdsList t (flatDecl N d) = false := by
-  unfold flatDecl
+  rcases d with ⟨s, id, ty, i⟩
+  simp only [flatDecl]
   split
-  · rfl
   · split
-    · rename_i es h; clear h
-      induction es with
-      | nil => rfl
-      | cons e es ih => simpa [holdsList, holds, here] using ih
-    · simp [holdsList, holds, here, noStep]
+    · rfl
+    · split
+      · rename_i es h; clear h
+        induction es with
+        | nil => rfl
+        | cons e es ih => simpa [holdsList, holds, here] using ih
+      · simp [holdsList, holds, here, noStep]
   · simp [holdsList, holds, here, noStep]
 
 mutual
@@ -214,15 +221,17 @@ theorem nested_asBlock (ss : List C.stmt) : nested (asBlock ss) = nestedList ss 
   simp only [asBlock, here, nested]
 
 theorem flatDecl_nested (d : C.decl) : nestedList (flatDecl N d) = [] := by
-  unfold flatDecl
+  rcases d with ⟨s, id, ty, i⟩
+  simp only [flatDecl]
   split
-  · rfl
   · split
-    · rename_i es h; clear h
-      induction es with
-      | nil => rfl
-      | cons e es ih => simpa [nestedList, nested, here] using ih
-    · simp [nestedList, nested, here, noStep]
+    · rfl
+    · split
+      · rename_i es h; clear h
+        induction es with
+        | nil => rfl
+        | cons e es ih => simpa [nestedList, nested, here] using ih
+      · simp [nestedList, nested, here, noStep]
   · simp [nestedList, nested, here, noStep]
 
 mutual
@@ -709,28 +718,37 @@ theorem flatDecl_sim (h : CtxRel w Γ Γ') (d : C.decl) :
     Sim w FlowRel (run Γ R n w.left (.mk (.Sdecl d) l))
       (runList Γ' R n' w.right (flatDecl Γ.names d)) := by
   simp only [run]
+  rcases d with ⟨s, id, ty, i⟩
   unfold declare flatDecl
-  split
-  · rename_i id _
-    rcases h.slots.lookup id.stamp with ⟨h₁, _⟩ | ⟨s, s', h₁, _, hs⟩
-    · rw [h₁]; exact .none
-    · rw [h₁]
-      obtain ⟨u, hu, hl, hr⟩ := renew_sim (w := w) (s := s) ⟨_, hs.2.1, hs.2.2.2⟩
-      simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, runList]
-      rw [hl, hr]
-      exact Sim.done hu .nil .normal
-  · rename_i id ty i
-    cases hs : steps Γ.names true (.mk (.EVar id) ty) i with
-    | none => exact .none
-    | some es =>
-      simp only [hs]
-      rw [runList_perform]
-      intro o ho
-      obtain ⟨⟨_, m, X⟩, hp, ho⟩ := Option.bind_eq_some_iff.mp ho
-      cases ho
-      obtain ⟨⟨_, m', X'⟩, hp', u, hu, h₁, h₂, hX, _⟩ := perform_sim es w h _ hp
-      exact ⟨_, by rw [hp']; rfl, u, hu, h₁, h₂, hX, .normal⟩
-  · exact .none
+  by_cases ha : automatic s = true
+  · have g : ∀ {α : Type} (k : PUnit → Option α), (guard (automatic s = true) >>= k) = k ⟨⟩ := by
+      intro α k; unfold guard; rw [if_pos ha]; rfl
+    simp only [ha, ↓reduceIte]
+    cases i with
+    | none =>
+      simp only [g]
+      rcases h.slots.lookup id.stamp with ⟨h₁, _⟩ | ⟨s, s', h₁, _, hs⟩
+      · rw [h₁]; exact .none
+      · rw [h₁]
+        obtain ⟨u, hu, hl, hr⟩ := renew_sim (w := w) (s := s) ⟨_, hs.2.1, hs.2.2.2⟩
+        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, runList]
+        rw [hl, hr]
+        exact Sim.done hu .nil .normal
+    | some i =>
+      simp only [g]
+      cases hs : steps Γ.names true (.mk (.EVar id) ty) i with
+      | none => exact .none
+      | some es =>
+        simp only []
+        rw [runList_perform]
+        intro o ho
+        obtain ⟨⟨_, m, X⟩, hp, ho⟩ := Option.bind_eq_some_iff.mp ho
+        cases ho
+        obtain ⟨⟨_, m', X'⟩, hp', u, hu, h₁, h₂, hX, _⟩ := perform_sim es w h _ hp
+        exact ⟨_, by rw [hp']; rfl, u, hu, h₁, h₂, hX, .normal⟩
+  · have g : ∀ {α : Type} (k : PUnit → Option α), (guard (automatic s = true) >>= k) = none := by
+      intro α k; unfold guard; rw [if_neg ha]; rfl
+    cases i <;> simp only [g] <;> exact .none
 
 theorem skip_sim : Next w Same (fun m => some ((), m, [])) (fun m => some ((), m, [])) :=
   fun u _ => Sim.done u.le_refl .nil rfl

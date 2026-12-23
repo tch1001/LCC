@@ -369,6 +369,13 @@ import LCC.Cparser.ObjectTypes
 import LCC.Cparser.ObjectSemantics
 import LCC.Cparser.ObjectRun
 import LCC.Cparser.ObjectProgram
+import LCC.Cparser.ObjectSim
+import LCC.Cparser.ObjectFlat
+import LCC.Cparser.ObjectCall
+import LCC.Cparser.ObjectSame
+import LCC.Cparser.ObjectStart
+import LCC.Cparser.ObjectTransform
+import LCC.Cparser.ObjectDriverProof
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter

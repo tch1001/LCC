@@ -131,9 +131,9 @@ def functionAt (bs : List (Block × Object)) (b : Block) : Option C.fundef :=
   | some (.function f) => some f
   | _ => none
 
-def image (p : C.program) (N : Names := {}) : Option Image := do
-  let N ← names p N
-  let os ← objects p
+/-- Blocks for the definitions and the string literals, and the memory
+    after all initializers. -/
+def place (N : Names) (os : List Object) : Option (List Block × Layout × Mem) := do
   guard (os.map Object.stamp).Nodup
   let cs := (os.flatMap objectLiterals).eraseDups
   let ts ← cs.mapM bytes
@@ -145,17 +145,32 @@ def image (p : C.program) (N : Names := {}) : Option Image := do
   let Λ : Layout := ⟨fun i => ((os.map Object.stamp).zip gs).lookup i, fun c => (cs.zip ls).lookup c⟩
   let m ← setUp N Λ os m
   let m ← protect (gs.zip ps ++ ls.zip (ts.map fun t => ((t.length : Int), .Readable))) m
+  return (gs, Λ, m)
+
+def image (p : C.program) (N : Names := {}) : Option Image := do
+  let N ← names p N
+  let os ← objects p
+  let (gs, Λ, m) ← place N os
   return ⟨N, Λ, functionAt (gs.zip os), m⟩
 
 def functions (p : C.program) : List C.fundef := p.filterMap fun g => match g.gdesc with
   | .Gfundef f => some f
   | _ => none
 
+/-- The definitions of main. -/
+def mains (p : C.program) : List C.fundef := (functions p).filter (·.fd_name.name == "main")
+
 /-- The unique main is entered without arguments and returns an int. -/
-def runProgram (n : Nat) (p : C.program) (N : Names := {}) : Option Int32 := do
-  let I ← image p N
-  let [f] := (functions p).filter (·.fd_name.name == "main") | none
+def runMain (n : Nat) (I : Image) (f : C.fundef) : Option Int32 := do
   let (.Vint r, _) ← runFun I.names I.layout (call I.names I.layout I.code n) n f [] I.mem | none
   return r
+
+def runProgram (n : Nat) (p : C.program) (N : Names := {}) : Option Int32 := do
+  let I ← image p N
+  let [f] := mains p | none
+  runMain n I f
+
+/-- The unit returns `r` with some budget. -/
+def Returns (p : C.program) (r : Int32) (N : Names := {}) : Prop := ∃ n, runProgram n p N = some r
 
 end LCC.Cparser.CSemantics.Objects

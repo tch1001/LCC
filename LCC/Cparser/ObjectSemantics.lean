@@ -1,7 +1,7 @@
 /-
   Typed semantics for units with objects in memory: globals, pointers,
   arrays, members of structures and unions, function pointers and void
-  functions, over the integer types. Values, casts, operators and memory
+  functions, over the arithmetic types. Values, casts, operators and memory
   are those of CompCert (`Cop`, `Mem`).
 
   * An expression gives a value, the memory after its side effects and a
@@ -268,6 +268,32 @@ def evalMore (r : Option (Out Val)) (rs : Mem → Option (Out (List Val))) :
 
 /-! ## Expressions -/
 
+/-- The number that a string of digits stands for. -/
+def digits (base : Nat) (s : String) : Nat :=
+  s.toList.foldl (fun n c => n * base + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
+
+/-- A floating-point constant, rounded to nearest. An overflow has no value.
+    The exponent of a hexadecimal constant is a power of 2. -/
+def real (f : C.float_cst) (k : C.fkind) : Option Val :=
+  let base := if f.hex then 16 else 10
+  let m := digits base (f.intPart ++ f.fracPart)
+  let e : Int := match f.exp.toList with
+    | '-' :: cs => -(digits 10 (.ofList cs) : Int)
+    | '+' :: cs => digits 10 (.ofList cs)
+    | cs => digits 10 (.ofList cs)
+  let e := e - (if f.hex then 4 else 1) * f.fracPart.length
+  let b := Pos.ofNat (if f.hex then 2 else 10)
+  match k with
+  | .FFloat => do
+      let x := if m = 0 then Float.to_single Float.zero else Float32'.from_parsed b (Pos.ofNat2 m) e
+      guard (Flocq.BinaryFloat.is_finite x)
+      return .Vsingle x
+  | .FDouble => do
+      let x := if m = 0 then Float.zero else Float.from_parsed b (Pos.ofNat2 m) e
+      guard (Flocq.BinaryFloat.is_finite x)
+      return .Vfloat x
+  | _ => none
+
 /-- Everything an activation knows. `slots` has the blocks of its local
     objects with their sizes. -/
 structure Ctx where
@@ -292,7 +318,7 @@ def eval (Γ : Ctx) (m : Mem) : C.exp → Option (Out Item)
       match c with
       | .CInt n k _ => some (.value (literal k n), m, [])
       | .CEnum _ n => some (.value (literal .IInt n), m, [])
-      | .CFloat .. => none
+      | .CFloat f k => do return (.value (← real f k), m, [])
       | c => do return (.place (← Γ.layout.literal c) POfs.zero, m, [])
   | .mk (.ESizeof t) _ => do
       return (.value (Vptrofs (POfs.repr (Γ.names.size (← Γ.names.type t)))), m, [])

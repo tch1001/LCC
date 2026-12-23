@@ -34,12 +34,18 @@ structure Alias where
   const : Bool
   zeros : Zeros
 
-/-- The typedefs and tags of a unit. The atoms of tags and fields are a
+/-- The typedefs and tags of a unit. `env` comes from `defs`. The atoms of tags and fields are a
     choice. C2C makes another one than the default here. -/
 structure Names extends Composites where
   tag : Nat → Ident := fun n => Pos.ofNat2 (n + 1)
+  defs : List Ctypes.composite_definition := []
   types : List (Nat × Alias) := []
   zeros : List (Nat × Zeros) := []
+
+/-- Hints for the compiler, which have no meaning. -/
+def hint : C.attribute' → Bool
+  | .Attr s _ => ["noinline", "always_inline", "unused"].contains s
+  | _ => false
 
 mutual
 /-- C2C's conversion of types, on the supported ones. -/
@@ -54,7 +60,9 @@ def Names.type (N : Names) : C.typ → Option Ctypes.type
   | .TArray t (some n) a => do
       guard (plainAttr a)
       return .Tarray (← N.type t) n Ctypes.noattr
-  | .TFun r (some ps) false [] => do return .Tfunction (← N.params ps) (← N.type r) cc_default
+  | .TFun r (some ps) false a => do
+      guard (a.all hint)
+      return .Tfunction (← N.params ps) (← N.type r) cc_default
   | .TNamed id a => do
       guard (plainAttr a)
       return (← N.types.lookup id.stamp).type
@@ -128,9 +136,10 @@ def Names.add (N : Names) (g : C.globdecl) : Option Names :=
       return { N with types := (id.stamp, ⟨N.unroll t, ← N.type t, N.const t, N.zero t⟩) :: N.types }
   | .Gcompositedef su id [] fs => do
       let ms ← members N fs
-      let .ok env := Ctypes.add_composite_definitions N.env [.Composite (N.tag id.stamp)
-        (match su with | .Struct => .Struct | .Union => .Union) ms Ctypes.noattr] | none
-      return { N with env, zeros := (id.stamp, N.zeroFields su fs) :: N.zeros }
+      let d := .Composite (N.tag id.stamp)
+        (match su with | .Struct => .Struct | .Union => .Union) ms Ctypes.noattr
+      let .ok env := Ctypes.add_composite_definitions N.env [d] | none
+      return { N with env, defs := N.defs ++ [d], zeros := (id.stamp, N.zeroFields su fs) :: N.zeros }
   | .Gcompositedef .. => none
   | _ => some N
 
