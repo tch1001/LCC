@@ -4,7 +4,8 @@
 
     aarch64-run (linux|apple) [front-end options] FILE.i
 
-  With `-S OUT.s` after the ABI it writes the expanded assembly text instead.
+  With `-coverage` after the ABI it prints instead whether the theorems of
+  ExpandedCompiler apply to the program, down to expanded assembly.
 
   The standard output and the exit status are those of the C program.
   Internal steps are those of `Asm.advance`, which is proved equal to the
@@ -13,6 +14,7 @@
   the compiler rejected the program, 123 that the code got stuck.
 -/
 import LCC.AArch64.AsmRun
+import LCC.AArch64.ExpandedCompiler
 import LCC.AArch64.Pipeline
 import LCC.Driver.Interp
 
@@ -351,7 +353,30 @@ def option (flags : Clflags) : String → Option Clflags
   | "-std=c11" => some flags
   | _ => none
 
-def usage := "usage: aarch64-run (linux|apple) [-S OUT.s] [OPTION...] FILE.i"
+/-- `ExpandedCompiler` on one unit: the builtins without an expansion proof,
+    or the static bound of the stack. -/
+def coverage (o : Pipeline.Options) (s : Pipeline.Source) : Except String String := do
+  let asm ← Pipeline.compile o s
+  let missing := asm.prog_defs.flatMap fun
+    | (_, .Gfun (.Internal f)) => f.fn_code.filterMap fun
+      | .Pbuiltin ef _ _ => if Expand.coveredExternal ef then none else some <| match ef with
+        | .EF_builtin name _ => name
+        | .EF_vload _ => "volatile load"
+        | .EF_vstore _ => "volatile store"
+        | .EF_memcpy .. => "memcpy"
+        | _ => "other"
+      | _ => none
+    | _ => []
+  if !missing.isEmpty then return s!"not covered: {", ".intercalate missing.eraseDups}"
+  let _ ← Pipeline.withOracles o s ExpandedCompiler.compile
+  let lowered ← Pipeline.withOracles o s Compiler.lower
+  let .ok mach := Stacking.transf_program (abi := ⟨o.abi⟩) lowered | throw "Stacking"
+  let need := ((PTree.get mach.prog_main (Expand.stackNeed o.abi mach)).getD 0 + 15) / 16 * 16
+  match Pipeline.withOracles o s fun syms => ExpandedCompiler.transf_c_program syms need with
+  | .ok _ => return s!"covered, {need} bytes of stack"
+  | .error _ => return "covered, no static stack bound"
+
+def usage := "usage: aarch64-run (linux|apple) [-coverage] [OPTION...] FILE.i"
 
 def main (args : List String) : IO UInt32 := do
   let kind :: rest := args | throw (.userError usage)
@@ -359,9 +384,9 @@ def main (args : List String) : IO UInt32 := do
     | "linux" => pure Archi.AbiKind.AAPCS64
     | "apple" => pure Archi.AbiKind.Apple
     | _ => throw (.userError s!"unknown ABI {kind}")
-  let (out, rest) := match rest with
-    | "-S" :: out :: rest => (some out, rest)
-    | _ => (none, rest)
+  let (covered, rest) := match rest with
+    | "-coverage" :: rest => (true, rest)
+    | _ => (false, rest)
   let some flags := rest.dropLast.foldlM option Clflags.defaultFlags
     | throw (.userError "unknown option")
   let file := rest.getLastD ""
@@ -373,10 +398,10 @@ def main (args : List String) : IO UInt32 := do
   match Pipeline.parse o file text with
   | .error lines => rejected ("\n".intercalate lines)
   | .ok (source, _) =>
-    if let some out := out then match Pipeline.assembly o source with
+    if covered then match coverage o source with
       | .error e => rejected e
-      | .ok text =>
-        IO.FS.writeFile out text
+      | .ok result =>
+        IO.println result
         return 0
     else match Pipeline.compile o source with
       | .error e => rejected e
