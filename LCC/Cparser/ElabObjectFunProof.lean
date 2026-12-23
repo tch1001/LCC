@@ -265,24 +265,36 @@ theorem TypedFunction.run {d f} (h : TypedFunction W d f) {symbol literal Λ}
       simp only [bind, Option.bind_some, drop, take] at ends ⊢
       rw [← Option.bind_assoc, ← Option.bind_assoc, ends]
 
+/-- What a block holds on the two sides. -/
+inductive SameCallee (W : World) : Option Callee → Option CSemantics.Objects.Callee → Prop where
+  | none : SameCallee W none none
+  | defined {d f} : TypedFunction W d f → SameCallee W (some (.defined d)) (some (.defined f))
+  | external {x t ty} : W.names.type ty = some t →
+      SameCallee W (some (.external x t)) (some (.external x ty))
+
 /-- Calls behave alike at every budget if every block has corresponding
     functions. -/
-theorem call_eq {symbol literal Λ} (P : Placed W symbol literal Λ)
-    {code : Block → Option Function} {code' : Block → Option C.fundef}
-    (same : ∀ b, code b = none ∧ code' b = none ∨
-      ∃ d f, code b = some d ∧ code' b = some f ∧ TypedFunction W d f) (n : Nat) :
-    CSemantics.Objects.call W.names Λ code' n = call W.env symbol literal code n := by
+theorem call_eq (X : CSemantics.Objects.Model) {symbol literal Λ} (P : Placed W symbol literal Λ)
+    {code : Block → Option Callee} {code' : Block → Option CSemantics.Objects.Callee}
+    (same : ∀ b, SameCallee W (code b) (code' b)) (n : Nat) :
+    CSemantics.Objects.callWith X W.names Λ code' n = call X W.env symbol literal code n := by
   induction n with
   | zero => rfl
   | succ n ih =>
       funext b t vs m
-      rw [CSemantics.Objects.call, call, ih]
-      rcases same b with ⟨h, h'⟩ | ⟨d, f, h, h', typed⟩
-      · rw [h, h']; rfl
-      · have type : CSemantics.Objects.funType W.names f = some d.type := by
-          obtain ⟨_, _, _, h, _⟩ := typed; exact h
-        rw [h, h']
-        simp only [bind, Option.bind_some, typed.run P, type]
-        by_cases eq : d.type = t <;> simp [eq, guard]
+      rw [CSemantics.Objects.callWith, call, ih]
+      have := same b
+      generalize code b = c at this ⊢
+      generalize code' b = c' at this ⊢
+      cases this with
+      | none => rfl
+      | @defined d f typed =>
+          have type : CSemantics.Objects.funType W.names f = some d.type := by
+            obtain ⟨_, _, _, h, _⟩ := typed; exact h
+          simp only [bind, Option.bind_some, typed.run P, type]
+          by_cases eq : d.type = t <;> simp [eq, guard]
+      | @external x u ty type =>
+          simp only [bind, Option.bind_some, type]
+          by_cases eq : u = t <;> simp [eq, guard] <;> cases t <;> rfl
 
 end LCC.Cparser.ElabProof.Objects

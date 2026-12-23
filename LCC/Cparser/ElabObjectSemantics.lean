@@ -84,6 +84,18 @@ def computeType (op : binary_operator) (s t : Ty) : Option Ty :=
   | .update u => ok (Ctyping.type_binop u s t)
   | _ => none
 
+/-- The types of the arguments after the parameters of a function of type
+    `t`. The default promotions apply to them. Only a function with variable
+    arguments has them. -/
+def further (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty) (as : List expression) :
+    Option (List Ty) :=
+  match Cop.classify_fun t with
+  | .fun_case_f ts _ cc =>
+      if cc.cc_vararg.isSome then
+        (as.drop ts.length).mapM fun a => (typeOf ce ρ a).map Ctypes.default_argument_conversion
+      else some []
+  | .fun_default => some []
+
 /-! ## Expressions -/
 
 mutual
@@ -144,8 +156,9 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       let (v, m, X) ← converted (layout Γ.env) (← typeOf Γ.env ρ a) (← typeName ρ n) (eval Γ ρ m a)
       return (.value v, m, X)
   | .CALL f as => do
-      evalCall (layout Γ.env) Γ.call (← typeOf Γ.env ρ f) (eval Γ ρ m f)
-        fun m ts => evalArgs Γ ρ m as ts
+      let t ← typeOf Γ.env ρ f
+      let us ← further Γ.env ρ t as
+      evalCall (layout Γ.env) Γ.call t (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as (ts ++ us)
   | _ => none
 termination_by e => sizeOf e
 decreasing_by all_goals (simp_wf <;> omega)

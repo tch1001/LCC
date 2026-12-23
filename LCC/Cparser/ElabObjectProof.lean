@@ -1,10 +1,10 @@
 /-
   Soundness of the validator for units with objects in memory: the parsed
   source and the checked tree from Elab have the same exit value at every
-  budget.
+  budget. If external functions behave alike, the events are the same too.
 -/
 import LCC.Cparser.ElabObjectFunProof
-import LCC.Cparser.ObjectAtomsRun
+import LCC.Cparser.ObjectLinkAtoms
 
 namespace LCC.Cparser.ElabProof.Objects
 
@@ -36,8 +36,7 @@ theorem TypedObjects.setUp {as bs} (h : TypedObjects W as bs) {symbol literal Λ
       have ih := ih fun a ha => found a (List.mem_cons_of_mem _ ha)
       have found := found _ List.mem_cons_self
       cases h with
-      | function => exact ih m
-      | zero => exact ih m
+      | function | zero | external => exact ih m
       | @«variable» s t c i ρ id ty i' hr hi =>
           obtain ⟨b, hb⟩ := found
           have hb : symbol s = some b := hb
@@ -73,16 +72,55 @@ theorem TypedObjects.lookup {as bs} (h : TypedObjects W as bs) (gs : List Block)
           · exact .inr ⟨_, _, rfl, rfl, h⟩
 
 theorem TypedObjects.code {as bs} (h : TypedObjects W as bs) (gs : List Block) (b : Block) :
-    functionAt (gs.zip as) b = none ∧ CSemantics.Objects.functionAt (gs.zip bs) b = none ∨
-      ∃ d f, functionAt (gs.zip as) b = some d ∧
-        CSemantics.Objects.functionAt (gs.zip bs) b = some f ∧ TypedFunction W d f := by
-  unfold functionAt CSemantics.Objects.functionAt
+    SameCallee W (calleeAt (gs.zip as) b) (CSemantics.Objects.calleeAt (gs.zip bs) b) := by
+  unfold calleeAt CSemantics.Objects.calleeAt
   rcases h.lookup gs b with ⟨h, h'⟩ | ⟨x, y, h, h', typed⟩
-  · rw [h, h']; exact .inl ⟨rfl, rfl⟩
+  · rw [h, h']; exact .none
   · rw [h, h']
     cases typed with
-    | function typed => exact .inr ⟨_, _, rfl, rfl, typed⟩
-    | zero | «variable» => exact .inl ⟨rfl, rfl⟩
+    | function typed => exact .defined typed
+    | zero | «variable» => exact .none
+    | external name type => cases name; exact .external type
+
+theorem TypedObjects.append {as bs xs ys} (h : TypedObjects W as bs) (h' : TypedObjects W xs ys) :
+    TypedObjects W (as ++ xs) (bs ++ ys) := by
+  induction h with
+  | nil => exact h'
+  | cons h _ ih => exact .cons h ih
+
+/-- The definitions of a unit contain no external function. -/
+theorem defined_objects {p os} (h : CSemantics.Objects.objects p = some os) :
+    ∀ id t, .external id t ∉ os := by
+  induction p generalizing os with
+  | nil => cases h; exact fun _ _ h => nomatch h
+  | cons g p ih =>
+      obtain ⟨g, l⟩ := g
+      unfold CSemantics.Objects.objects at h
+      split at h
+      all_goals rename_i eq
+      all_goals first
+        | contradiction
+        | (cases eq; exact ih h; done)
+        | (cases eq
+           simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+           first
+             | (obtain ⟨_, _, os', h, rfl⟩ := h
+                exact fun id t => by simpa using ih h id t)
+             | (obtain ⟨os', h, rfl⟩ := h
+                exact fun id t => by simpa using ih h id t))
+
+theorem calleeAt_defined {p os} (h : CSemantics.Objects.objects p = some os) (gs : List Block) :
+    CSemantics.Objects.calleeAt (gs.zip os) =
+      fun b => (CSemantics.Objects.functionAt (gs.zip os) b).map .defined := by
+  funext b
+  unfold CSemantics.Objects.calleeAt CSemantics.Objects.functionAt
+  cases eq : (gs.zip os).lookup b with
+  | none => rfl
+  | some o =>
+      cases o with
+      | function | «variable» => rfl
+      | external id t =>
+          exact absurd (List.of_mem_zip (mem_of_lookup eq)).2 (defined_objects h id t)
 
 /-- The functions of a unit are among its definitions. -/
 def bodies (os : List CSemantics.Objects.Object) : List C.fundef := os.filterMap fun
@@ -121,7 +159,7 @@ theorem TypedObjects.mains {as bs} (h : TypedObjects W as bs) (x : String) :
   | nil => exact .inl ⟨rfl, rfl⟩
   | cons h _ ih =>
       cases h with
-      | zero | «variable» => exact ih
+      | zero | «variable» | external => exact ih
       | @function d f h =>
           have name : f.fd_name.name = d.name := by obtain ⟨_, h, _⟩ := h; exact h
           simp only [functions, bodies, List.filterMap_cons] at ih ⊢
@@ -160,32 +198,48 @@ theorem lookup_of_mem {α β} [DecidableEq α] {as : List α} {bs : List β} (h 
         exact ih (by simpa using h) (by simpa [eq] using ha)
 
 /-- Symbols and stamps of the same definitions have the same blocks. -/
-theorem placed_symbol {xs : List Symbol} {ks : List Nat} {gs : List Block}
-    (h₁ : xs.length = ks.length) (h₂ : gs.length = ks.length) (distinct : ks.Nodup) {s k}
+theorem placed_symbol {xs : List Symbol} {ks : List Nat} (gs : List Block)
+    (len : xs.length = ks.length) (distinct : ks.Nodup) {s k}
     (h : (xs.zip ks).lookup s = some k ∨
       (xs.zip ks).lookup s = none ∧ k ∉ (xs.zip ks).map Prod.snd) :
     (ks.zip gs).lookup k = (xs.zip gs).lookup s := by
-  rcases h with h | ⟨h, out⟩
-  · obtain ⟨g, h₁, h₂⟩ := lookup_paired h₁ h₂ distinct h
-    rw [h₁, h₂]
-  · rw [List.map_snd_zip (by omega)] at out
-    rw [lookup_absent, lookup_absent]
-    · rw [List.map_fst_zip (by omega)]
-      intro hs
-      obtain ⟨b, hb⟩ := lookup_of_mem (by omega : xs.length ≤ ks.length) hs
-      rw [hb] at h
-      cases h
-    · rw [List.map_fst_zip (by omega)]
-      exact out
+  induction xs generalizing ks gs with
+  | nil => cases ks <;> simp_all
+  | cons x xs ih =>
+      obtain _ | ⟨k', ks⟩ := ks
+      · cases len
+      obtain _ | ⟨g, gs⟩ := gs
+      · simp
+      rw [List.nodup_cons] at distinct
+      simp only [List.zip_cons_cons, List.lookup_cons, List.map_cons, List.mem_cons, not_or] at h ⊢
+      by_cases eq : s = x
+      · subst eq
+        simp only [beq_self_eq_true, Option.some.injEq, reduceCtorEq, false_and, or_false] at h
+        simp [h]
+      · rw [beq_false_of_ne eq] at h ⊢
+        have : k ≠ k' := by
+          rcases h with h | h
+          · exact fun e => distinct.1 (e ▸ (List.of_mem_zip (mem_of_lookup h)).2)
+          · exact h.2.1
+        rw [beq_false_of_ne this]
+        exact ih gs (by simpa using len) distinct.2 (h.imp_right fun h => ⟨h.1, h.2.2⟩)
+
+/-- The rest of a list plays no role once the blocks run out. -/
+theorem zip_append {α β} (as xs : List α) (gs : List β) (h : gs.length ≤ as.length) :
+    (as ++ xs).zip gs = as.zip gs := by
+  induction as generalizing gs with
+  | nil => cases gs <;> simp_all
+  | cons a as ih =>
+      cases gs with
+      | nil => simp
+      | cons g gs => simpa using ih gs (by simpa using h)
 
 /-- The two sides place a unit alike. -/
 inductive SameImage (W : World) :
-    Option Image → Option CSemantics.Objects.Image → Prop where
+    Option Image → Option CSemantics.Objects.Linked → Prop where
   | none : SameImage W none none
   | some {I J} : W.names = J.names → W.env = I.env → Placed W I.symbol I.literal J.layout →
-      (∀ b, I.code b = Option.none ∧ J.code b = Option.none ∨
-        ∃ d f, I.code b = Option.some d ∧ J.code b = Option.some f ∧ TypedFunction W d f) →
-      I.mem = J.mem → SameImage W (some I) (some J)
+      (∀ b, SameCallee W (I.code b) (J.code b)) → I.mem = J.mem → SameImage W (some I) (some J)
 
 theorem names_atom {p N N'} (h : CSemantics.Objects.names p N = some N') : N'.atom = N.atom := by
   induction p generalizing N with
@@ -206,17 +260,27 @@ theorem names_atom {p N N'} (h : CSemantics.Objects.names p N = some N') : N'.at
       · cases h₁
       · cases h₁; rfl
 
-theorem image_same {src p N T} (h : TypedProgram src p N) (atom : N.atom = (layout (PTree.empty _)).atom)
-    (ht : table src = some T) : ∃ W os, CSemantics.Objects.objects p = some os ∧
-      TypedObjects W T.objects os ∧ SameImage W T.image (CSemantics.Objects.image p N) := by
-  obtain @⟨T', N', os, ht', hn, env, ho, symbols, stamps, literals, extents, typed⟩ := h
-  cases ht.symm.trans ht'
-  refine ⟨_, os, ho, typed, ?_⟩
+/-- The objects `os` of a unit in their places. -/
+def linked (N : Names) (os : List CSemantics.Objects.Object) : Option CSemantics.Objects.Linked :=
+  (CSemantics.Objects.place N os).map fun r =>
+    ⟨N, r.2.1, CSemantics.Objects.calleeAt (r.1.zip os), r.2.2⟩
+
+/-- The names of further objects may be known. -/
+theorem image_same {N : Names} {T : Table} {as xs bs ys}
+    (typed : TypedObjects ⟨N, N.env, unitLinks (as ++ xs) (bs ++ ys)⟩ as bs)
+    (len' : xs.length = ys.length) (env : ok (Ctypes.build_composite_env T.defs) = some N.env)
+    (atoms : N.toComposites = layout N.env) (symbols : ((as ++ xs).map Object.symbol).Nodup)
+    (stamps : ((bs ++ ys).map CSemantics.Objects.Object.stamp).Nodup)
+    (literals : as.flatMap (Object.literals N.env) = bs.flatMap CSemantics.Objects.objectLiterals)
+    (extents : bs.mapM (CSemantics.Objects.Object.extent N) = some (as.map (Object.extent N.env))) :
+    SameImage ⟨N, N.env, unitLinks (as ++ xs) (bs ++ ys)⟩ (T.image as) (linked N bs) := by
   have len := typed.length
-  rw [CSemantics.Objects.image, hn, ho]
-  simp only [bind, Option.bind_some]
-  rw [CSemantics.Objects.place, Table.image, env, extents, ← literals]
-  simp only [symbols, stamps, bind, pure, Option.bind_some, Option.bind_assoc, guard, if_true, ← len]
+  have symbols' : (as.map Object.symbol).Nodup := by
+    rw [List.map_append] at symbols; exact (List.nodup_append.mp symbols).1
+  have stamps' : (bs.map CSemantics.Objects.Object.stamp).Nodup := by
+    rw [List.map_append] at stamps; exact (List.nodup_append.mp stamps).1
+  rw [linked, CSemantics.Objects.place, Table.image, env, extents, ← literals]
+  simp only [symbols', stamps', bind, pure, Option.bind_some, guard, if_true, ← len]
   cases List.mapM bytes _ with
   | none => exact .none
   | some ts =>
@@ -229,27 +293,24 @@ theorem image_same {src p N T} (h : TypedProgram src p N) (atom : N.atom = (layo
   cases List.foldlM (m := Option) _ m _ with
   | none => exact .none
   | some m =>
-  have size : (gs.take T.objects.length).length = T.objects.length := by
+  have size : (gs.take as.length).length = as.length := by
     have := reserve_length placed
     simp only [List.length_append, List.length_map] at this
     rw [List.length_take]
     omega
-  have layout : N'.toComposites = layout N'.env := by
-    have := names_atom hn
-    rw [atom] at this
-    cases N' with
-    | mk K => cases K; cases this; rfl
-  have P : Placed ⟨N', N'.env, ⟨[], (T.objects.map Object.symbol).zip
-      (os.map CSemantics.Objects.Object.stamp)⟩⟩
-      (fun s => ((T.objects.map Object.symbol).zip (gs.take T.objects.length)).lookup s)
-      (fun c => ((T.objects.flatMap (Object.literals N'.env)).eraseDups.zip
-        (gs.drop T.objects.length)).lookup c)
-      ⟨fun i => ((os.map CSemantics.Objects.Object.stamp).zip (gs.take T.objects.length)).lookup i,
-        fun c => ((T.objects.flatMap (Object.literals N'.env)).eraseDups.zip
-          (gs.drop T.objects.length)).lookup c⟩ :=
-    ⟨layout, rfl, placed_symbol (by simp [len]) (by rw [size, List.length_map, len]) stamps⟩
-  have found : ∀ a ∈ T.objects, ∃ b, ((T.objects.map Object.symbol).zip
-      (gs.take T.objects.length)).lookup a.symbol = some b := fun a ha =>
+  have P : Placed ⟨N, N.env, unitLinks (as ++ xs) (bs ++ ys)⟩
+      (fun s => ((as.map Object.symbol).zip (gs.take as.length)).lookup s)
+      (fun c => ((as.flatMap (Object.literals N.env)).eraseDups.zip (gs.drop as.length)).lookup c)
+      ⟨fun i => ((bs.map CSemantics.Objects.Object.stamp).zip (gs.take as.length)).lookup i,
+        fun c => ((as.flatMap (Object.literals N.env)).eraseDups.zip
+          (gs.drop as.length)).lookup c⟩ := by
+    refine ⟨atoms, rfl, fun {s k} h => ?_⟩
+    have := placed_symbol (gs.take as.length) (by simp [len, len']) stamps h
+    rw [List.map_append, List.map_append, zip_append _ _ _ (by rw [size, List.length_map, len]; exact Nat.le_refl _),
+      zip_append _ _ _ (by simp [size])] at this
+    exact this
+  have found : ∀ a ∈ as, ∃ b, ((as.map Object.symbol).zip
+      (gs.take as.length)).lookup a.symbol = some b := fun a ha =>
     lookup_of_mem (by simp [size]) (List.mem_map_of_mem ha)
   simp only [Option.bind_some, typed.setUp P rfl found]
   cases Objects.setUp _ _ m with
@@ -262,16 +323,57 @@ theorem image_same {src p N T} (h : TypedProgram src p N) (atom : N.atom = (layo
 
 /-! ## Units -/
 
-theorem TypedProgram.sound {src p N} (h : TypedProgram src p N)
-    (atom : N.atom = (layout (PTree.empty _)).atom) (n : Nat) :
-    evalProgram n src = CSemantics.Objects.runProgram n p N := by
-  obtain ⟨T, ht⟩ : ∃ T, table src = some T := by obtain ⟨ht, _⟩ := h; exact ⟨_, ht⟩
-  obtain ⟨W, os, ho, typed, same⟩ := image_same h atom ht
-  rw [evalProgram, ht, CSemantics.Objects.runProgram]
-  simp only [bind, Option.bind_some, CSemantics.Objects.mains, functions_objects ho]
-  generalize T.image = x at same ⊢
-  generalize CSemantics.Objects.image p N = y at same ⊢
-  cases same with
+/-- The run of the unique main. -/
+def started (X : CSemantics.Objects.Model) (n : Nat) (p : C.program)
+    (I : Option CSemantics.Objects.Linked) : Option (Out Val) := do
+  let I ← I
+  let [f] := CSemantics.Objects.mains p | none
+  CSemantics.Objects.runFun I.names I.layout
+    (CSemantics.Objects.callWith X I.names I.layout I.code n) n f [] I.mem
+
+theorem runProgram_started {p N N' os} (hn : CSemantics.Objects.names p N = some N')
+    (ho : CSemantics.Objects.objects p = some os) (n : Nat) :
+    CSemantics.Objects.runProgram n p N = (do
+      let (.Vint r, _) ← started .none n p (linked N' os) | none
+      return r) := by
+  rw [CSemantics.Objects.runProgram, CSemantics.Objects.image, hn, ho, linked, started]
+  simp only [bind, Option.bind_some]
+  cases CSemantics.Objects.place N' os with
+  | none => rfl
+  | some r =>
+      simp only [Option.bind_some, Option.map_some, pure]
+      cases CSemantics.Objects.mains p with
+      | nil => rfl
+      | cons f fs =>
+          cases fs with
+          | nil =>
+              simp only [calleeAt_defined ho, CSemantics.Objects.callWith_defined]
+              rfl
+          | cons => rfl
+
+theorem runLinked_started {p N N' os} (hn : CSemantics.Objects.names p N = some N')
+    (ho : CSemantics.Objects.objects p = some os) (X : CSemantics.Objects.Model) (n : Nat) :
+    CSemantics.Objects.runLinked X n p N = (do
+      let (.Vint r, _, L) ←
+        started X n p (linked N' (os ++ CSemantics.Objects.externals p os)) | none
+      return (r, CSemantics.Objects.events L)) := by
+  rw [CSemantics.Objects.runLinked, CSemantics.Objects.link, hn, ho, linked, started]
+  simp only [bind, Option.bind_some]
+  cases CSemantics.Objects.place N' _ with
+  | none => rfl
+  | some r =>
+      simp only [Option.bind_some, Option.map_some, pure]
+      cases CSemantics.Objects.mains p with
+      | nil => rfl
+      | cons f fs => cases fs <;> rfl
+
+theorem image_start {W : World} {T : Table} {as p os I} (h : SameImage W (T.image as) I)
+    (ho : CSemantics.Objects.objects p = some os) (typed : TypedObjects W T.objects os)
+    (X : CSemantics.Objects.Model) (n : Nat) : T.start X n as = started X n p I := by
+  rw [Table.start, started]
+  simp only [bind, CSemantics.Objects.mains, functions_objects ho]
+  generalize T.image as = x at h ⊢
+  cases h with
   | none => rfl
   | @some I J names env P code mem =>
       simp only [Option.bind_some]
@@ -279,9 +381,59 @@ theorem TypedProgram.sound {src p N} (h : TypedProgram src p N)
       · rw [h₁, h₂]
       · rw [h₁, h₂]
         dsimp only
-        rw [CSemantics.Objects.runMain, ← names, ← mem, call_eq P code, h.run P, env]
-        rfl
+        rw [← names, ← mem, call_eq X P code, h.run P, env]
       · rw [h₁, h₂]
+
+theorem TypedObjects.linkedParts {as bs} (h : TypedObjects W as bs)
+    (external : ∀ a ∈ as, ∃ x t, a = .external x t) :
+    as.flatMap (Object.literals W.env) = bs.flatMap CSemantics.Objects.objectLiterals ∧
+    bs.mapM (CSemantics.Objects.Object.extent W.names) = some (as.map (Object.extent W.env)) := by
+  induction h with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons h _ ih =>
+      obtain ⟨h₁, h₂⟩ := ih fun a ha => external a (List.mem_cons_of_mem _ ha)
+      obtain ⟨x, t, rfl⟩ := external _ List.mem_cons_self
+      cases h
+      constructor
+      · simpa [Object.literals, CSemantics.Objects.objectLiterals] using h₁
+      · rw [List.mapM_cons, h₂]; rfl
+
+theorem table_externals {src T} (h : table src = some T) :
+    ∀ a ∈ T.externals, ∃ x t, a = .external x t := by
+  simp only [table, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+  obtain ⟨T, _, rfl⟩ := h
+  intro a ha
+  simp only [Table.prune, List.mem_filterMap] at ha
+  obtain ⟨⟨x, t⟩, _, h⟩ := ha
+  split at h
+  · cases h; exact ⟨x, t, rfl⟩
+  · cases h
+
+theorem TypedProgram.sound {src p N} (h : TypedProgram src p N)
+    (atom : N.atom = (layout (PTree.empty _)).atom) (n : Nat) :
+    evalProgram n src = CSemantics.Objects.runProgram n p N ∧
+      ∀ X, behave X n src = CSemantics.Objects.runLinked X n p N := by
+  obtain @⟨T, N', os, ht, hn, env, ho, symbols, stamps, literals, extents, typed, typed'⟩ := h
+  have atoms : N'.toComposites = layout N'.env := by
+    have := names_atom hn
+    rw [atom] at this
+    cases N' with
+    | mk K => cases K; cases this; rfl
+  constructor
+  · have same := image_same (T := T) typed typed'.length env atoms symbols stamps literals extents
+    rw [evalProgram, ht, runProgram_started hn ho, ← image_start same ho typed]
+    rfl
+  · intro X
+    obtain ⟨literals', extents'⟩ := typed'.linkedParts (table_externals ht)
+    have same := image_same (T := T) (xs := []) (ys := [])
+      (as := T.objects ++ T.externals) (bs := os ++ CSemantics.Objects.externals p os)
+      (by simpa only [List.append_nil] using typed.append typed') rfl env atoms
+      (by simpa only [List.append_nil] using symbols) (by simpa only [List.append_nil] using stamps)
+      (by rw [List.flatMap_append, List.flatMap_append, literals, literals'])
+      (by rw [List.mapM_append, extents, extents', List.map_append]; rfl)
+    simp only [List.append_nil] at same
+    rw [behave, ht, runLinked_started hn ho, ← image_start same ho typed]
+    rfl
 
 theorem lookup_mem {α β} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
     (h : l.lookup a = some b) : (a, b) ∈ l := by
@@ -361,15 +513,26 @@ theorem numbered_distinct (src : List definition) (p : C.program) :
           exact congrArg Prod.fst (nodup_snd nodup (lookup_mem hi) (lookup_mem hj) rfl)
   · exact .default
 
+theorem numbered_atom (src : List definition) (p : C.program) :
+    (numbered src p).atom = (layout (PTree.empty _)).atom := by
+  unfold numbered; dsimp only; split <;> rfl
+
 /-- Soundness of the validator. A unit that it accepts has the same exit
     value on both sides, at every budget. -/
 theorem validate_sound {src : List definition} {p : C.program} (h : validate src p = true) :
     TypedProgram src p (numbered src p) ∧
       ∀ n, evalProgram n src = CSemantics.Objects.runProgram n p :=
-  ⟨validate_typed h, fun n => by
-    have atom : (numbered src p).atom = (layout (PTree.empty _)).atom := by
-      unfold numbered; dsimp only; split <;> rfl
-    rw [(validate_typed h).sound atom n]
-    exact CSemantics.Objects.runProgram_atoms (numbered_distinct src p) .default n p⟩
+  ⟨validate_typed h, fun n =>
+    ((validate_typed h).sound (numbered_atom src p) n).1.trans
+      (CSemantics.Objects.runProgram_atoms (numbered_distinct src p) .default n p)⟩
+
+/-- Soundness for units that call external functions. If these behave like
+    `X`, whatever that is, a unit that the validator accepts has the same
+    exit value and the same events on both sides, at every budget. -/
+theorem validate_behave {src : List definition} {p : C.program} (h : validate src p = true)
+    (X : CSemantics.Objects.Model) (n : Nat) :
+    behave X n src = CSemantics.Objects.runLinked X n p :=
+  (((validate_typed h).sound (numbered_atom src p) n).2 X).trans
+    (CSemantics.Objects.runLinked_atoms (numbered_distinct src p) .default X n p)
 
 end LCC.Cparser.ElabProof.Objects

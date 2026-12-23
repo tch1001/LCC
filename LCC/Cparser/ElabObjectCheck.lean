@@ -660,6 +660,8 @@ inductive TypedObject : Object → CSemantics.Objects.Object → Prop where
   | variable {s t c i ρ id ty i'} : W.links.Refers (.symbol s) id.stamp →
       TypedInit W ρ false t i id ty i' →
       TypedObject (.variable s t c i ρ) (.variable id ty (some i'))
+  | external {x t id ty} : id.name = x → W.names.type ty = some t →
+      TypedObject (.external x t) (.external id ty)
 
 inductive TypedObjects : List Object → List CSemantics.Objects.Object → Prop where
   | nil : TypedObjects [] []
@@ -672,6 +674,9 @@ def checkObject (a : Object) (b : CSemantics.Objects.Object) : Checked (TypedObj
   | .variable s t _ i ρ, .variable id ty (some i') =>
       verify (P := W.links.Refers (.symbol s) id.stamp) >>= fun hr =>
       checkInit W ρ false t i id ty i' >>= fun h => some ⟨.variable hr.down h.down⟩
+  | .external x t, .external id ty =>
+      verify (P := id.name = x) >>= fun hx =>
+      verify (P := W.names.type ty = some t) >>= fun ht => some ⟨.external hx.down ht.down⟩
   | _, _ => none
 
 def checkObjects : (as : List Object) → (bs : List CSemantics.Objects.Object) →
@@ -683,35 +688,45 @@ def checkObjects : (as : List Object) → (bs : List CSemantics.Objects.Object) 
 
 deriving instance DecidableEq for Ctypes.composite
 
+/-- The objects of a unit with their stamps. -/
+def unitLinks (as : List Object) (bs : List CSemantics.Objects.Object) : Links :=
+  ⟨[], (as.map Object.symbol).zip (bs.map CSemantics.Objects.Object.stamp)⟩
+
 /-- The definitions of the unit are those of the source, in the same order
-    and with the same structures. Declarations without a definition make no
-    difference. The names `N` contain a choice of atoms. -/
+    and with the same structures, and so are the functions that it uses
+    without a definition. The names `N` contain a choice of atoms. -/
 inductive TypedProgram (src : List definition) (p : C.program) (N : Names) : Prop where
   | mk {T N' os} : table src = some T → CSemantics.Objects.names p N = some N' →
       ok (Ctypes.build_composite_env T.defs) = some N'.env →
       CSemantics.Objects.objects p = some os →
-      (T.objects.map Object.symbol).Nodup → (os.map CSemantics.Objects.Object.stamp).Nodup →
+      ((T.objects ++ T.externals).map Object.symbol).Nodup →
+      ((os ++ CSemantics.Objects.externals p os).map CSemantics.Objects.Object.stamp).Nodup →
       T.objects.flatMap (Object.literals N'.env) =
         os.flatMap CSemantics.Objects.objectLiterals →
       os.mapM (CSemantics.Objects.Object.extent N') = some (T.objects.map (Object.extent N'.env)) →
-      TypedObjects ⟨N', N'.env, ⟨[], (T.objects.map Object.symbol).zip
-        (os.map CSemantics.Objects.Object.stamp)⟩⟩ T.objects os →
+      TypedObjects ⟨N', N'.env, unitLinks (T.objects ++ T.externals)
+        (os ++ CSemantics.Objects.externals p os)⟩ T.objects os →
+      TypedObjects ⟨N', N'.env, unitLinks (T.objects ++ T.externals)
+        (os ++ CSemantics.Objects.externals p os)⟩ T.externals (CSemantics.Objects.externals p os) →
       TypedProgram src p N
 
 def checkProgram (src : List definition) (p : C.program) (N : Names) :
     Checked (TypedProgram src p N) :=
   match ht : table src, hn : CSemantics.Objects.names p N, ho : CSemantics.Objects.objects p with
   | some T, some N', some os =>
+      let W : World := ⟨N', N'.env, unitLinks (T.objects ++ T.externals)
+        (os ++ CSemantics.Objects.externals p os)⟩
       verify (P := ok (Ctypes.build_composite_env T.defs) = some N'.env) >>= fun env =>
-      verify (P := (T.objects.map Object.symbol).Nodup) >>= fun symbols =>
-      verify (P := (os.map CSemantics.Objects.Object.stamp).Nodup) >>= fun stamps =>
+      verify (P := ((T.objects ++ T.externals).map Object.symbol).Nodup) >>= fun symbols =>
+      verify (P := ((os ++ CSemantics.Objects.externals p os).map
+        CSemantics.Objects.Object.stamp).Nodup) >>= fun stamps =>
       verify (P := T.objects.flatMap (Object.literals N'.env) =
         os.flatMap CSemantics.Objects.objectLiterals) >>= fun literals =>
       verify (P := os.mapM (CSemantics.Objects.Object.extent N') =
         some (T.objects.map (Object.extent N'.env))) >>= fun extents =>
-      checkObjects ⟨N', N'.env, ⟨[], (T.objects.map Object.symbol).zip
-        (os.map CSemantics.Objects.Object.stamp)⟩⟩ T.objects os >>= fun h =>
-      some ⟨.mk ht hn env.down ho symbols.down stamps.down literals.down extents.down h.down⟩
+      checkObjects W T.objects os >>= fun h =>
+      checkObjects W T.externals (CSemantics.Objects.externals p os) >>= fun h' =>
+      some ⟨.mk ht hn env.down ho symbols.down stamps.down literals.down extents.down h.down h'.down⟩
   | _, _, _ => none
 
 /-- The atoms that the source gives to the tags of a unit, by stamp. The

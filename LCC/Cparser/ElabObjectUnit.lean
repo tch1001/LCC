@@ -12,28 +12,34 @@ import LCC.Cparser.ObjectProgram
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out reserve protect bytes)
+open CSemantics.Objects (Out Model reserve protect bytes events)
 
 /-! ## Declarations at file scope -/
 
-/-- A definition of the unit. The scope is that of the initializer. -/
+/-- A definition of the unit, or a function that it uses without a
+    definition. The scope is that of the initializer. -/
 inductive Object where
   | function (d : Function)
   | variable (s : Symbol) (t : Ty) (const : Bool) (init : init_expression) (ρ : Scope)
+  | external (x : String) (t : Ty)
 
 def Object.symbol : Object → Symbol
   | .function d => .file d.name
   | .variable s _ _ _ _ => s
+  | .external x _ => .file x
 
 /-- What the text of a unit has defined so far. `defs` has the structures
-    and unions, also those of blocks, and `hidden` the names with internal
-    linkage. -/
+    and unions, also those of blocks, `hidden` the names with internal
+    linkage, and `prototypes` the declarations of functions. Those that are used
+    without a definition are the `externals`. -/
 structure Table where
   scope : Scope := {}
   defs : Defs := []
   objects : List Object := []
   functions : Nat := 0
   hidden : List String := []
+  prototypes : List (String × Ty) := []
+  externals : List Object := []
 
 def declaresFunction : decl_type → Bool
   | .PROTO .JUSTBASE _ | .PROTO_OLD .JUSTBASE _ => true
@@ -63,7 +69,8 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
           let ρ ← T.scope.declare x (.object t (.symbol (.file x)))
           if isFunction t || s.storage = .extern then
             guard (isBare i)
-            return { T with scope := ρ, hidden }
+            let prototypes := if isFunction t then T.prototypes ++ [(x, t)] else T.prototypes
+            return { T with scope := ρ, hidden, prototypes }
           else return { T with
             scope := ρ, hidden, objects := T.objects ++ [.variable (.file x) t c i ρ] }
 
@@ -144,6 +151,11 @@ def Local.definition (l : Local) : Option Ctypes.composite_definition :=
   | .tag d => some d
   | _ => none
 
+def Local.imported (l : Local) : Option (String × Ty) :=
+  match l.life with
+  | .imported x => some (x, l.type)
+  | _ => none
+
 /-- The static objects of a function are defined before it. An inline
     function must have internal linkage. -/
 def Table.item (T : Table) : definition → Option Table
@@ -170,7 +182,8 @@ def Table.item (T : Table) : definition → Option Table
         defs := T.defs ++ ds ++ ls.filterMap Local.definition
         objects := T.objects ++ ls.filterMap (Local.object f) ++ [.function ⟨f, r, ts, σ, body⟩]
         functions := T.functions + 1
-        hidden }
+        hidden
+        prototypes := T.prototypes ++ ls.filterMap Local.imported }
   | .STATIC_ASSERT e .. => do guard (asserted T.scope e); return T
   | _ => none
 
@@ -277,6 +290,7 @@ end
 def Object.uses : Object → List Use
   | .function d => typeUses d.type ++ stmtUses d.scope d.body
   | .variable _ t _ i ρ => typeUses t ++ initUses ρ i
+  | .external _ t => typeUses t
 
 def definitionId : Ctypes.composite_definition → Ident
   | .Composite i _ _ _ => i
@@ -300,10 +314,20 @@ def Table.used (T : Table) : List Use :=
     | _ => none
   reach (fun u => (edges.lookup u).getD []) (edges.length + 1) roots
 
+/-- The first declaration of each name. -/
+def firsts (seen : List String) : List (String × Ty) → List (String × Ty)
+  | [] => []
+  | (x, t) :: ds => if seen.contains x then firsts seen ds else (x, t) :: firsts (x :: seen) ds
+
 def Table.prune (T : Table) : Table :=
   let us := T.used
+  let defined := T.objects.filterMap fun o => match o.symbol with
+    | .file x => some x
+    | _ => none
   { T with
     objects := T.objects.filter fun o => us.contains (.object o.symbol)
+    externals := (firsts defined T.prototypes).filterMap fun (x, t) =>
+      if us.contains (.object (.file x)) then some (.external x t) else none
     defs := T.defs.filter fun d => us.contains (.tag (definitionId d)) }
 
 /-! ## String literals -/
@@ -379,12 +403,13 @@ end
 def Object.literals (ce : Ctypes.composite_env) : Object → List C.constant
   | .function d => stmtLiterals ce d.scope d.body
   | .variable _ t _ i ρ => initLiterals ρ ce false t i
+  | .external .. => []
 
 /-! ## The initial memory -/
 
 /-- The size of a definition and its permission during the execution. -/
 def Object.extent (ce : Ctypes.composite_env) : Object → Int × Permission
-  | .function _ => (1, .Nonempty)
+  | .function _ | .external .. => (1, .Nonempty)
   | .variable _ t c _ _ => (Ctypes.sizeof ce t, if c then .Readable else .Writable)
 
 /-- Run the initializers. No function can be called here. -/
@@ -395,23 +420,24 @@ def setUp (Γ : Ctx) : List Object → Mem → Option Mem
       let b ← Γ.symbol s
       let (_, m, _) ← assignAll Γ ρ b (← plan ρ Γ.env false t POfs.zero i) m
       setUp Γ os m
-  | .function _ :: os, m => setUp Γ os m
+  | .function _ :: os, m | .external .. :: os, m => setUp Γ os m
 
 structure Image where
   env : Ctypes.composite_env
   symbol : Symbol → Option Block
   literal : C.constant → Option Block
-  code : Block → Option Function
+  code : Block → Option Callee
   mem : Mem
 
-def functionAt (bs : List (Block × Object)) (b : Block) : Option Function :=
+def calleeAt (bs : List (Block × Object)) (b : Block) : Option Callee :=
   match bs.lookup b with
-  | some (.function d) => some d
+  | some (.function d) => some (.defined d)
+  | some (.external x t) => some (.external x t)
   | _ => none
 
-def Table.image (T : Table) : Option Image := do
+/-- The objects `os` get their blocks in this order. -/
+def Table.image (T : Table) (os : List Object) : Option Image := do
   let ce ← ok (Ctypes.build_composite_env T.defs)
-  let os := T.objects
   guard (os.map Object.symbol).Nodup
   let cs := (os.flatMap (Object.literals ce)).eraseDups
   let ts ← cs.mapM bytes
@@ -424,7 +450,7 @@ def Table.image (T : Table) : Option Image := do
   let literal := fun c => (cs.zip ls).lookup c
   let m ← setUp ⟨ce, symbol, literal, fun _ _ _ _ => none, []⟩ os m
   let m ← protect (gs.zip ps ++ ls.zip (ts.map fun t => ((t.length : Int), .Readable))) m
-  return ⟨ce, symbol, literal, functionAt (gs.zip os), m⟩
+  return ⟨ce, symbol, literal, calleeAt (gs.zip os), m⟩
 
 /-! ## Units -/
 
@@ -435,14 +461,24 @@ def functions (os : List Object) : List Function := os.filterMap fun
 def table (src : List definition) : Option Table := do
   return (← src.foldlM Table.item {}).prune
 
-/-- The exit value of a unit. The unique main is entered without arguments
-    and returns an int. -/
+/-- The unique main is entered without arguments. -/
+def Table.start (X : Model) (n : Nat) (T : Table) (os : List Object) : Option (Out Val) := do
+  let I ← T.image os
+  let [d] := (Objects.functions T.objects).filter (·.name == "main") | none
+  runFunction I.env I.symbol I.literal (call X I.env I.symbol I.literal I.code n) n d [] I.mem
+
+/-- The exit value of a unit on its own. A call of an external function has
+    no value. -/
 def evalProgram (n : Nat) (src : List definition) : Option Int32 := do
   let T ← table src
-  let I ← T.image
-  let [d] := (functions T.objects).filter (·.name == "main") | none
-  let (.Vint r, _) ← runFunction I.env I.symbol I.literal
-    (call I.env I.symbol I.literal I.code n) n d [] I.mem | none
+  let (.Vint r, _) ← T.start .none n T.objects | none
   return r
+
+/-- The exit value of a unit and its events, if external functions behave
+    like `X`. They have blocks after the definitions. -/
+def behave (X : Model) (n : Nat) (src : List definition) : Option (Int32 × Trace) := do
+  let T ← table src
+  let (.Vint r, _, L) ← T.start X n (T.objects ++ T.externals) | none
+  return (r, events L)
 
 end LCC.Cparser.ElabProof.Objects

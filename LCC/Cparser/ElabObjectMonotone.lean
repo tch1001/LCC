@@ -9,7 +9,7 @@ import LCC.Cparser.ElabScalarMonotone
 namespace LCC.Cparser.ElabProof.Objects
 
 open Scalars (Le)
-open CSemantics.Objects (Out Item Flow Oracle Composites rvalue converted evalUnary evalSecond
+open CSemantics.Objects (Model Out Item Flow Oracle Composites rvalue converted evalUnary evalSecond
   evalBinary evalConditional evalCall evalMore after andThen again switched loop)
 open CSemantics.Scalars (Target)
 
@@ -318,25 +318,35 @@ theorem runFunction_le (h : OracleLe φ ψ) {n k : Nat} (le : n ≤ k) {ce sy li
   exact (run_le (Γ := Γ) h le _ _ _ _).bind fun _ =>
     (finish_le (fun _ _ => resume_le (Γ := Γ) h le _ _ _ _ _) _ le _).bind fun _ => .refl _
 
-theorem call_le {ce sy li} (code : Block → Option Function) {n k : Nat} (le : n ≤ k) :
-    OracleLe (call ce sy li code n) (call ce sy li code k) := by
+theorem call_le (X : Model) {ce sy li} (code : Block → Option Callee) {n k : Nat} (le : n ≤ k) :
+    OracleLe (call X ce sy li code n) (call X ce sy li code k) := by
   induction n generalizing k with
   | zero => exact fun _ _ _ _ => .none _
   | succ n ih =>
       obtain _ | k := k
       · omega
-      exact fun _ _ _ _ => Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ =>
-        runFunction_le (ih (by omega)) (by omega) _ _ _
+      refine fun _ _ _ _ => Le.bind (.refl _) fun f => ?_
+      cases f with
+      | defined f =>
+          exact Le.bind (.refl _) fun _ => runFunction_le (ih (by omega)) (by omega) _ _ _
+      | external => exact .refl _
+
+theorem tableStart_le (X : Model) {n k : Nat} (le : n ≤ k) (T : Table) (os : List Object) :
+    Le (T.start X n os) (T.start X k os) := by
+  refine Le.bind (.refl _) fun I => ?_
+  split
+  · exact runFunction_le (call_le X I.code le) le _ _ _
+  · exact .refl _
 
 theorem evalProgram_mono {n k : Nat} {src : List definition} {v : Int32}
-    (h : evalProgram n src = some v) (le : n ≤ k) : evalProgram k src = some v := by
-  have : Le (evalProgram n src) (evalProgram k src) := by
-    unfold evalProgram
-    refine Le.bind (.refl _) fun T => Le.bind (.refl _) fun I => ?_
-    split
-    · exact (runFunction_le (call_le I.code le) le _ _ _).bind fun _ => .refl _
-    · exact .refl _
-  exact this v h
+    (h : evalProgram n src = some v) (le : n ≤ k) : evalProgram k src = some v :=
+  (Le.bind (.refl (table src)) fun T => (tableStart_le .none le T _).bind fun _ => .refl _ :
+    Le (evalProgram n src) (evalProgram k src)) v h
+
+theorem behave_mono {X : Model} {n k : Nat} {src : List definition} {o : Int32 × Trace}
+    (h : behave X n src = some o) (le : n ≤ k) : behave X k src = some o :=
+  (Le.bind (.refl (table src)) fun T => (tableStart_le X le T _).bind fun _ => .refl _ :
+    Le (behave X n src) (behave X k src)) o h
 
 /-- The unit terminates with this exit value. -/
 def Returns (src : List definition) (v : Int32) : Prop := ∃ n, evalProgram n src = some v
@@ -352,5 +362,23 @@ theorem Returns.unique {src : List definition} {v w : Int32} (h : Returns src v)
 theorem returns_iff {src : List definition} {v : Int32} :
     Returns src v ↔ ∃ n, ∀ m, n ≤ m → evalProgram m src = some v :=
   ⟨fun ⟨n, h⟩ => ⟨n, fun _ le => evalProgram_mono h le⟩, fun ⟨n, h⟩ => ⟨n, h n (Nat.le_refl _)⟩⟩
+
+/-- With external functions that behave like `X`, the unit makes the events
+    `t` and terminates with the exit value `v`. -/
+def Behaves (X : Model) (src : List definition) (t : Trace) (v : Int32) : Prop :=
+  ∃ n, behave X n src = some (v, t)
+
+theorem Behaves.unique {X : Model} {src : List definition} {t u : Trace} {v w : Int32}
+    (h : Behaves X src t v) (k : Behaves X src u w) : v = w ∧ t = u := by
+  obtain ⟨n, hn⟩ := h
+  obtain ⟨m, hm⟩ := k
+  have a := behave_mono hn (Nat.le_max_left n m)
+  have b := behave_mono hm (Nat.le_max_right n m)
+  cases a.symm.trans b
+  exact ⟨rfl, rfl⟩
+
+theorem behaves_iff {X : Model} {src : List definition} {t : Trace} {v : Int32} :
+    Behaves X src t v ↔ ∃ n, ∀ m, n ≤ m → behave X m src = some (v, t) :=
+  ⟨fun ⟨n, h⟩ => ⟨n, fun _ le => behave_mono h le⟩, fun ⟨n, h⟩ => ⟨n, h n (Nat.le_refl _)⟩⟩
 
 end LCC.Cparser.ElabProof.Objects

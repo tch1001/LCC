@@ -48,6 +48,28 @@ theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp =
       rw [typeOf, hs, ht]
       exact hy.trans hr.symm
 
+theorem TypedArgs.promoted {as ts} (h : TypedArgs W ρ as ts) (L : Linked W Γ Γ') (n : Nat) :
+    ((ts.drop n).mapM fun e => (Γ'.type e).map Ctypes.default_argument_conversion) =
+      (as.drop n).mapM fun a => (typeOf Γ.env ρ a).map Ctypes.default_argument_conversion := by
+  induction as generalizing ts n with
+  | nil => cases h; simp only [List.drop_nil]; rfl
+  | cons a as ih =>
+      obtain _ | ⟨h, hs⟩ := h
+      cases n with
+      | zero =>
+          have ih := ih hs 0
+          simp only [List.drop_zero] at ih ⊢
+          rw [List.mapM_cons, List.mapM_cons, ih, CSemantics.Objects.Ctx.type, L.names, h.type, L.env]
+      | succ n => exact ih hs n
+
+/-- The further arguments of a call have the same types on both sides. -/
+theorem TypedArgs.further {as ts} (h : TypedArgs W ρ as ts) (L : Linked W Γ Γ') (t : Ty) :
+    Γ'.further t ts = Objects.further Γ.env ρ t as := by
+  rw [CSemantics.Objects.Ctx.further, Objects.further]
+  cases Cop.classify_fun t with
+  | fun_default => rfl
+  | fun_case_f ps => simp only [h.promoted L]
+
 theorem null_type (N : Names) : N.type CSemantics.Objects.null.etyp = some pointerToVoid := rfl
 
 theorem TypedOperand.type {n e t s} (h : TypedOperand W ρ n e t)
@@ -133,7 +155,7 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
   | call hf hs =>
       rw [Objects.eval, CSemantics.Objects.eval, CSemantics.Objects.Ctx.type, L.names, hf.type,
         hf.eval L, L.env, L.layout, L.call]
-      simp only [hs.eval L]
+      simp only [hs.further L, hs.eval L]
 termination_by (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 

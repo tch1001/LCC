@@ -10,10 +10,11 @@
   depth, not nesting.
 -/
 import LCC.Cparser.ElabObjectSemantics
+import LCC.Cparser.ObjectLink
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Oracle Flow after andThen again switched loop settle before enter join
+open CSemantics.Objects (Out Oracle Model Flow after andThen again switched loop settle before enter join
   exit assign allocate selector)
 open CSemantics.Scalars (Target)
 
@@ -25,10 +26,11 @@ inductive Lifetime where
   | automatic
   | static
   | tag (d : Ctypes.composite_definition)
+  | imported (x : String)
 
 /-- A variable declared in a function. `scope` is that of its initializer,
     where the variable itself is already known. The definition of a structure
-    is a variable without a name here. -/
+    and the declaration of a function `x` are also listed. -/
 structure Local where
   index : Nat
   type : Ty
@@ -52,7 +54,10 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
       if s.storage = .typedef || s.storage = .extern || isFunction t then
         guard (isBare i && s.storage != .static)
         let a := if s.storage = .typedef then .alias t c else .object t (.symbol (.file x))
-        introduceNames s ((ρ.enter x a).past 1) ns
+        let σ := (ρ.enter x a).past 1
+        let (τ, ls) ← introduceNames s σ ns
+        let known := s.storage != .typedef && isFunction t
+        return (τ, if known then ⟨ρ.next, t, c, .imported x, .NO_INIT, ρ⟩ :: ls else ls)
       else
         guard (Ctypes.complete_type ρ.env t)
         let static := s.storage = .static
@@ -364,14 +369,25 @@ def runFunction (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
     ((E.take d.params.length).map fun s => (s.2.1, 0, s.2.2))
   return (v, m₄, settle (before m.nextblock X))
 
+/-- A function of the unit, or one that it only declares. -/
+inductive Callee where
+  | defined (d : Function)
+  | external (x : String) (t : Ty)
+
 /-- One unit of budget is spent on entering a function. The type that the
-    caller uses must be that of the definition. -/
-def call (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
-    (literal : C.constant → Option Block) (code : Block → Option Function) : Nat → Oracle
+    caller uses must be that of the definition. `X` says what external
+    functions do. -/
+def call (X : Model) (ce : Ctypes.composite_env) (symbol : Symbol → Option Block)
+    (literal : C.constant → Option Block) (code : Block → Option Callee) : Nat → Oracle
   | 0, _, _, _, _ => none
   | n+1, b, t, vs, m => do
-      let d ← code b
-      guard (d.type = t)
-      runFunction ce symbol literal (call ce symbol literal code n) n d vs m
+      match ← code b with
+      | .defined d =>
+          guard (d.type = t)
+          runFunction ce symbol literal (call X ce symbol literal code n) n d vs m
+      | .external x u =>
+          guard (u = t)
+          let .Tfunction ts r cc := t | none
+          X x (Ctypes.signature_of_type ts r cc) vs m
 
 end LCC.Cparser.ElabProof.Objects

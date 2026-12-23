@@ -235,6 +235,7 @@ theorem TypedObject.checked {a b} (h : TypedObject W a b) : checkObject W a b = 
   | function h => simp [checkObject, h.checked]
   | zero => rfl
   | «variable» hr h => simp [checkObject, verified hr, h.checked]
+  | external hx ht => simp [checkObject, verified hx, verified ht]
 
 theorem TypedObjects.checked {as bs} (h : TypedObjects W as bs) :
     checkObjects W as bs = some ⟨h⟩ := by
@@ -244,7 +245,7 @@ theorem TypedObjects.checked {as bs} (h : TypedObjects W as bs) :
 
 theorem TypedProgram.checked {src p N} (h : TypedProgram src p N) :
     checkProgram src p N = some ⟨h⟩ := by
-  obtain ⟨ht, hn, env, ho, symbols, stamps, literals, extents, typed⟩ := id h
+  obtain ⟨ht, hn, env, ho, symbols, stamps, literals, extents, typed, typed'⟩ := id h
   unfold checkProgram
   split
   · rename_i eq eq' eq''
@@ -252,7 +253,7 @@ theorem TypedProgram.checked {src p N} (h : TypedProgram src p N) :
     cases hn.symm.trans eq'
     cases ho.symm.trans eq''
     simp only [verified env, verified symbols, verified stamps, verified literals,
-      verified extents, typed.checked, bind, Option.bind_some]
+      verified extents, typed.checked, typed'.checked, bind, Option.bind_some]
   · rename_i no; exact absurd ho (no _ _ _ ht hn)
 
 /-! ## Units -/
@@ -267,5 +268,12 @@ theorem validate_iff {src : List definition} {p : C.program} :
 theorem validate_returns_iff {src : List definition} {p : C.program} (h : validate src p = true)
     {r : Int32} : Returns src r ↔ CSemantics.Objects.Returns p r := by
   simp only [Returns, CSemantics.Objects.Returns, (validate_sound h).2]
+
+/-- The same for units that call external functions, for every behaviour of
+    these functions. -/
+theorem validate_behaves_iff {src : List definition} {p : C.program} (h : validate src p = true)
+    {X : CSemantics.Objects.Model} {t : Trace} {r : Int32} :
+    Behaves X src t r ↔ CSemantics.Objects.Behaves X p t r := by
+  simp only [Behaves, CSemantics.Objects.Behaves, validate_behave h]
 
 end LCC.Cparser.ElabProof.Objects
