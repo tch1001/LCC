@@ -107,12 +107,38 @@ returned true, the unit from Elab has a defined result. Refused are `-g`
 output, switches that `-funstructured-switch` turns into gotos, globals,
 pointers, aggregates, floats, void functions and qualified types.
 
-`tests/ScalarSemantics.lean`: 58 programs with the values that gcc's
-executables print, 17 undefined ones, 7 outside the fragment.
-`tests/ScalarDriverProof.lean`: 11 preserved, 4 checked with an undefined source, 5
-refused, 14 refused mutants, 19 axiom reports with the standard three at
+`tests/ScalarSemantics.lean`: 62 programs with the values that gcc's
+executables print, 17 undefined ones, 9 outside the fragment.
+`tests/ScalarDriverProof.lean`: 13 preserved, 4 checked with an undefined source, 5
+refused, 14 refused mutants, 20 axiom reports with the standard three at
 most. In both, unchanged 01-08, 16, 17, 32 and 34 are accepted with 42,
 30, 83, 100, 83, 85, 82, 85, 34, 84, 71 and 72, as with gcc.
 
-Next: results of `Calls` carry over to `Scalars`, finite derivations for
-`Scalars`, and well-typed values for lane c2c.
+## 2026-12-24 · Prototypes and type soundness
+
+`shape` now admits prototypes, so functions may be mutually recursive and
+defined in any order. Every function is checked against the types of all
+functions of the unit. A prototype must have the type of the definition,
+or declare a function that the unit neither defines nor calls. Names and
+stamps of functions differ from those of parameters and locals. The
+rules for `runProgram` only changed in `mains`, which skips prototypes
+(`mains_of_findMain`: nothing accepted before is lost).
+
+`lowered p`: no function has a block or a declaration.
+`transformWithDebug_scalars_lowered` gives it for the unit after the passes.
+
+* `ScalarValues`: `Num v t`, an integer value in the range of its type.
+  `cast_num`: a cast between integer types succeeds, in every memory.
+  `binary_sound`, `unary_sound`: an operator on such values does not depend
+  on memory or composites, and its result has the type from `Ctyping`.
+* `ScalarTyping`: for trees without blocks that pass the check, values of
+  expressions have the type of the node and stores keep the types of the
+  variables (`expressions_typed`, `run_typed`, `resume_typed`,
+  `runFun_typed`). `shape_typed`: if `shape p` and `lowered p`, every call
+  that returns gives a value of the result type. This is type soundness,
+  not progress: undefined operations and conflicts still have no value.
+
+`tests/ScalarTyping.lean`: premises on driver output, 10 axiom reports.
+
+Next: results of `Calls` carry over to `Scalars`, and finite derivations
+for `Scalars`.

@@ -9,6 +9,7 @@
   trees after Unblock. Both hold at equal budgets.
 -/
 import LCC.Cparser.ScalarMono
+import LCC.Cparser.ScalarShape
 
 namespace LCC.Cparser.CSemantics.Scalars
 
@@ -209,14 +210,6 @@ theorem runList_label (ρ : Store) (l : C.slabel) (ss : List C.stmt) :
   rfl
 
 /-! ## Trees without blocks -/
-
-/-- Neither a block nor a declaration occurs. -/
-def plain : C.stmt → Bool
-  | .mk (.Sseq a b) _ | .mk (.Sif _ a b) _ => plain a && plain b
-  | .mk (.Slabeled _ s) _ | .mk (.Swhile _ s) _ | .mk (.Sdowhile s _) _
-  | .mk (.Sfor _ _ _ s) _ | .mk (.Sswitch _ s) _ => plain s
-  | .mk (.Sblock _) _ | .mk (.Sdecl _) _ => false
-  | _ => true
 
 mutual
 theorem flat_run : ∀ s, plain s → ∀ ρ, runList φ R n ρ (flat s) = run φ R n ρ s

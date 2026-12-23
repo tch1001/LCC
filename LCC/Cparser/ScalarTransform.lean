@@ -28,7 +28,7 @@ def validateFuns : Funs → Funs → Bool
 /-- Both units have the same functions in the same order. -/
 def validate (p q : C.program) : Bool :=
   validateFuns (functions p) (functions q) &&
-    match findMain p, findMain q with
+    match mains p, mains q with
     | some [f], some [g] => validateFun f g
     | _, _ => false
 
@@ -93,6 +93,37 @@ theorem call_sim {E E' : Funs} (hc : validateFuns E E') (n : Nat) :
     obtain ⟨f, hf, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨g, hg, hx⟩ := lookup_sim hc hf
     exact Option.bind_eq_some_iff.mpr ⟨g, hg, function_sim ih (Nat.le_refl n) hx h⟩
+
+theorem validateFuns_plain {E E' : Funs} (hc : validateFuns E E') : ∀ x ∈ E', plain x.2.fd_body := by
+  fun_induction validateFuns E E' with
+  | case1 => simp
+  | case2 i f E j g E' ih =>
+    simp only [Bool.and_eq_true, validateFun] at hc
+    simpa using ⟨hc.1.2.1.2, by simpa using ih hc.2⟩
+  | case3 => contradiction
+
+/-- The unit after the passes has no blocks. -/
+theorem validate_lowered {p q : C.program} (hc : validate p q) : lowered q := by
+  simp only [validate, Bool.and_eq_true] at hc
+  have h := validateFuns_plain hc.1
+  clear hc
+  simp only [lowered, List.all_eq_true]
+  intro g hg
+  split
+  · rename_i f hf
+    refine h (f.fd_name.stamp, f) ?_
+    clear h
+    induction q with
+    | nil => contradiction
+    | cons a q ih =>
+      rcases List.mem_cons.mp hg with rfl | hg
+      · rcases g with ⟨d, l⟩
+        cases hf
+        simp [functions]
+      · have := ih hg
+        rcases a with ⟨d, l⟩
+        cases d <;> simp [functions, this]
+  · rfl
 
 theorem validate_run {p q : C.program} (hc : validate p q) {n : Nat} {r : Int32}
     (h : runProgram n p = some r) : runProgram n q = some r := by

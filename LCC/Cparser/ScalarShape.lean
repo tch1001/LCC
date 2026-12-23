@@ -148,8 +148,13 @@ def frame (f : C.fundef) : List (C.ident × C.typ) :=
 /-- A local declared by the function header has no initializer. -/
 def slotOk (d : C.decl) : Bool := d.sto == .Storage_auto && d.init.isNone
 
+/-- The identifier shares no name and no stamp with a function. -/
+def fresh (Γ : Sigs) (id : C.ident) : Bool :=
+  Γ.all fun p => p.1.name != id.name && p.1.stamp != id.stamp
+
 def funOk (Γ : Sigs) (f : C.fundef) : Bool :=
   header f && f.fd_locals.all slotOk && (labels f.fd_body).Nodup &&
+    (frame f).all (fun p => fresh Γ p.1) &&
     decide ((frame f).map (·.1.name)).Nodup && decide ((frame f).map (·.1.stamp)).Nodup &&
     match (frame f).mapM fun p => (kind p.2).map (p.1, ·) with
     | some ids => stmtOk Γ (labels f.fd_body) ids f.fd_body
@@ -158,24 +163,51 @@ def funOk (Γ : Sigs) (f : C.fundef) : Bool :=
 def signature (f : C.fundef) : Option (C.ikind × List C.ikind) := do
   return (← kind f.fd_ret, ← f.fd_params.mapM fun p => kind p.2)
 
-def fresh (Γ : Sigs) (id : C.ident) : Bool :=
-  Γ.all fun p => p.1.name != id.name && p.1.stamp != id.stamp
+/-- The functions that the unit defines, in order. All of them may call
+    each other. The source declares a function before use, and the tree
+    refers to it by its stamp. -/
+def sigs : C.program → Option Sigs
+  | [] => some []
+  | ⟨.Gfundef f, _⟩ :: gs => do return (f.fd_name, ← signature f) :: (← sigs gs)
+  | _ :: gs => sigs gs
 
-/-- A function may call itself and the functions defined before it. The
-    declaration of a builtin added by Unblock is not callable. -/
-def unitOk (Γ : Sigs) : C.program → Bool
-  | [] => Γ.any fun p => p.1.name == "main" && p.2 == (.IInt, [])
-  | ⟨.Gfundef f, _⟩ :: gs =>
-      match signature f with
-      | some s =>
-          let Γ' := (f.fd_name, s) :: Γ
-          fresh Γ f.fd_name && funOk Γ' f && unitOk Γ' gs
-      | none => false
-  | ⟨.Gdecl (.mk .Storage_extern id _ none), _⟩ :: gs =>
-      fresh Γ id && id.name != "main" && unitOk Γ gs
+/-- A prototype has the type of the definition, if the unit has one. Else
+    the function is not callable, as the builtin that Unblock declares. -/
+def prototype (Γ : Sigs) (id : C.ident) : C.typ → Bool
+  | .TFun r ps va attrs =>
+      fresh Γ id && id.name != "main" ||
+        match kind r, ps.bind (·.mapM fun p => kind p.2) with
+        | some k, some ks => !va && attrs.isEmpty && Γ.lookup id == some (k, ks)
+        | _, _ => false
   | _ => false
 
-/-- The supported units, with functions defined before use and one main. -/
-def shape (p : C.program) : Bool := unitOk [] p
+def globalOk (Γ : Sigs) : C.globdecl → Bool
+  | ⟨.Gfundef f, _⟩ => funOk Γ f
+  | ⟨.Gdecl (.mk sto id ty none), _⟩ =>
+      (sto == .Storage_default || sto == .Storage_extern) && prototype Γ id ty
+  | _ => false
+
+/-- The supported units. Functions have distinct names, one of them is
+    `int main(void)`, and mutual recursion through prototypes is allowed. -/
+def shape (p : C.program) : Bool :=
+  match sigs p with
+  | some Γ =>
+      decide (Γ.map (·.1.name)).Nodup && decide (Γ.map (·.1.stamp)).Nodup &&
+        (Γ.any fun s => s.1.name == "main" && s.2 == (.IInt, [])) && p.all (globalOk Γ)
+  | none => false
+
+/-- Neither a block nor a declaration occurs. -/
+def plain : C.stmt → Bool
+  | .mk (.Sseq a b) _ | .mk (.Sif _ a b) _ => plain a && plain b
+  | .mk (.Slabeled _ s) _ | .mk (.Swhile _ s) _ | .mk (.Sdowhile s _) _
+  | .mk (.Sfor _ _ _ s) _ | .mk (.Sswitch _ s) _ => plain s
+  | .mk (.Sblock _) _ | .mk (.Sdecl _) _ => false
+  | _ => true
+
+/-- Every body is free of blocks and declarations, as after Unblock. -/
+def lowered (p : C.program) : Bool :=
+  p.all fun g => match g.gdesc with
+    | .Gfundef f => plain f.fd_body
+    | _ => true
 
 end LCC.Cparser.CSemantics.Scalars

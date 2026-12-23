@@ -51,6 +51,9 @@ def refused (src : String) (flags : LCC.Clflags := {}) : Bool :=
 -- Declarations between the cases, and labels on several levels.
 #guard preserved (body "int x=2; switch(x){int y; case 1: y=1; x=y; break; case 2: default: y=5; {case 9: x=y+1;}} return x;")
 #guard preserved (body "int x=2; switch(x){int y; case 1: y=1; x=y; break; case 2: default: y=5; x=y+1;} return x;")
+#guard preserved "int odd(int n); int even(int n){return n==0?1:odd(n-1);} int odd(int n){return n==0?0:even(n-1);} int main(void){return even(10)*10+odd(7);}"
+-- Rename separates the names of functions and locals.
+#guard preserved "int f(int x){return x+1;} int g(int f){return f;} int main(void){int f=2; {int x=f; f=x*2;} return f;}"
 #guard preserved (body "_Bool b=7; unsigned long long u=-1; return (int)(u%1000)+b;")
   { option_fpacked_structs := true, option_fstruct_passing := true }
 
@@ -140,6 +143,7 @@ private def rewrite (h : C.stmt → C.stmt) (f : C.fundef) : C.fundef :=
 #print axioms transformWithDebug_scalars
 #print axioms transformWithDebug_scalars_shape
 #print axioms transformWithDebug_scalars_stages
+#print axioms transformWithDebug_scalars_lowered
 
 end LCC.Cparser.CSemantics.Scalars.DriverTests
 

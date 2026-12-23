@@ -488,9 +488,49 @@ def call (E : Funs) : Nat → Oracle
   | 0, _, _ => none
   | n+1, i, vs => do runFun (call E n) n (← E.lookup i) vs
 
+/-- A unit may declare functions besides defining them. -/
+def isFunction : C.typ → Bool
+  | .TFun .. => true
+  | _ => false
+
+/-- The functions called main. Objects with static storage are not
+    covered. An extern declaration on its own has no effect. -/
+def mains : C.program → Option (List C.fundef)
+  | [] => some []
+  | ⟨.Gfundef f, _⟩ :: gs => do
+      let fs ← mains gs
+      return if f.fd_name.name == "main" then f :: fs else fs
+  | ⟨.Gdecl (.mk sto _ ty none), _⟩ :: gs =>
+      if sto == .Storage_extern || (sto == .Storage_default && isFunction ty) then mains gs
+      else none
+  | _ => none
+
+theorem mains_of_findMain {p : C.program} {fs : List C.fundef} (h : findMain p = some fs) :
+    mains p = some fs := by
+  induction p generalizing fs with
+  | nil => exact h
+  | cons g gs ih =>
+    rcases g with ⟨d, l⟩
+    cases d with
+    | Gfundef f =>
+      obtain ⟨r, hr, h⟩ := Option.bind_eq_some_iff.mp h
+      rw [mains, ih hr]
+      exact h
+    | Gdecl d =>
+      rcases d with ⟨sto, id, ty, _ | e⟩
+      · cases sto with
+        | Storage_extern =>
+          change (if id.name == "main" then none else findMain gs) = some fs at h
+          split at h
+          · contradiction
+          · exact ih h
+        | _ => contradiction
+      · cases sto <;> contradiction
+    | _ => contradiction
+
 /-- The unique main is entered without arguments and returns an int. -/
 def runProgram (n : Nat) (p : C.program) : Option Int32 := do
-  let [f] ← findMain p | none
+  let [f] ← mains p | none
   let .Vint v ← runFun (call (functions p) n) n f [] | none
   return v
 
