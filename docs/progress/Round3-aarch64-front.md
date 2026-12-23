@@ -50,8 +50,9 @@ Premises that remain:
 * `Asm.Relocation`: how the linker splits a symbol address in high and low part,
   as in `Asm.v`;
 * `syms`, the symbol placement (`SelectOp.symbol_is_relocatable` and alignment);
-* `Cstrategy.StrategyDecisions`: excluded middle for two predicates of
-  Cstrategy.v, as for x86-64. `Classical` gives the instance;
+* `Cstrategy.StrategyDecisions` in `Compiler` and `ExpandedCompiler`: excluded
+  middle for two predicates of Cstrategy.v, as for x86-64. `Complements` takes
+  it from Lean's library instead;
 * all units use the same ABI.
 
 The theorems use the axioms `propext`, `Classical.choice` and `Quot.sound`.

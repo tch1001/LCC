@@ -10,7 +10,8 @@
 # Default: tests/c, tests/aarch64-upstream/c and, with COMPCERT_ROOT, the
 # programs of CompCert's own test directory. Needs the compilers of
 # tests/aarch64-upstream/build.sh (UPSTREAM is their directory) and
-# lake build lcc-aarch64. KEEP=<dir> keeps the outputs, FLAGS adds options.
+# lake build lcc-aarch64. KEEP=<dir> keeps the outputs, FLAGS adds options,
+# TIMEOUT is the limit for one compilation in seconds (default 300).
 set -u
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 system="${1:?linux or macos}"; shift
@@ -22,7 +23,7 @@ LCC="${LCC:-$repo/.lake/build/bin/lcc-aarch64}"
 work="${KEEP:-$(mktemp -d)}"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/upstream" "$work/lean"
-export CC LCC work FLAGS="${FLAGS:-}" conf="$UP/conf/$system.ini"
+export CC LCC work TIMEOUT="${TIMEOUT:-300}" FLAGS="${FLAGS:-}" conf="$UP/conf/$system.ini"
 
 # The options of CompCert's makefiles and of our own corpora.
 options() {
@@ -44,7 +45,7 @@ one() {
     ${flags[@]+"${flags[@]}"} -S "$file" -o "$n.s"
   (cd "$work/upstream" && "$CC/ccomp" "$@") > "$work/upstream/$n.log" 2>&1
   local expected=$?
-  (cd "$work/lean" && "$LCC" "$@") > "$work/lean/$n.log" 2>&1
+  (cd "$work/lean" && timeout "$TIMEOUT" "$LCC" "$@") > "$work/lean/$n.log" 2>&1
   local actual=$?
   if [ "$expected" -ne "$actual" ]; then
     echo "STATUS $n: $actual instead of $expected: $(tail -n 2 "$work/lean/$n.log" | cut -c-300 | tr '\n' ' ')"

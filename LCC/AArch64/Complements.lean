@@ -1,11 +1,19 @@
 /- driver/Complements.v for AArch64: what the simulations of Compiler and
    ExpandedCompiler say about whole-program behaviors. The statements are
    proved for every target semantics, then used for both assembly languages
-   and for separately compiled units. -/
+   and for separately compiled units. Excluded middle for the predicates of
+   Cstrategy.v is taken from Lean's library, so it is no premise here. -/
 import LCC.AArch64.ExpandedLink
 
 namespace LCC.AArch64.Complements
 open Smallstep Target
+
+/-- The two uses of excluded middle in Cstrategy.v. -/
+noncomputable def strategyDecisions [ExternalCalls] (ge : Csem.genv) :
+    Cstrategy.StrategyDecisions ge :=
+  ⟨fun _ _ _ _ => Classical.propDecidable _, fun _ _ _ _ _ _ => Classical.propDecidable _⟩
+
+attribute [local instance] strategyDecisions
 
 /-- A set of observable behaviors. -/
 abbrev Specification := ProgramBehavior → Prop
@@ -60,7 +68,7 @@ section Strategy
 variable [ExternalCalls] {p : Csyntax.program} {code : Semantics}
 
 /-- `transf_cstrategy_program_preservation`. -/
-theorem cstrategy_preservation [Cstrategy.StrategyDecisions (Csem.globalenv p)] (target : Determinate code)
+theorem cstrategy_preservation (target : Determinate code)
     (sim : ForwardSimulation (Cstrategy.semantics p) code) :
     (∀ beh, ProgramBehaves (Cstrategy.semantics p) beh →
       ∃ beh', ProgramBehaves code beh' ∧ behavior_improves beh beh') ∧
@@ -111,7 +119,7 @@ variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
   [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle] [ExternalCalls]
   {syms : Asmgen.Symbols} {N : Int} (rel : Asm.Relocation)
-  (p : Csyntax.program) [Cstrategy.StrategyDecisions (Csem.globalenv p)]
+  (p : Csyntax.program)
 
 /-- C to unexpanded assembly. -/
 theorem transf_c_program (tp : Asm.Program) (h : Compiler.transf_c_program syms p = .ok tp) :
