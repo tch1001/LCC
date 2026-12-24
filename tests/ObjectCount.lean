@@ -14,7 +14,14 @@ open Driver.FrontendHook
 
 #print axioms value_counts
 #print axioms counts_log
-#print axioms discard_local
+#print axioms count_local
+#print axioms drop_local
+#print axioms After.updated
+#print axioms After.near
+#print axioms apart_free
+#print axioms apart_writes
+#print axioms runFun_local
+#print axioms callWith_local
 #print axioms Temp.discard_simT
 #print axioms Temp.validate_runLinked
 #print axioms transformWithDebug_results_exact

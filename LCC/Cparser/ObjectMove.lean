@@ -106,7 +106,7 @@ theorem After.moved {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → O
     (hs : Sim w r (c w.left) (c' w.right)) :
     ∃ a' X' u, w ≤ u ∧ c' w.right = some (a', u.right, X') ∧ Agree (Uses X) m₁ u.left ∧
       LogRel u X X' ∧ r u a a' := by
-  obtain ⟨m₂, h₂, ha⟩ := (hc m a m₁ X h).2.2.2.2.2 _ _ hw fun _ _ h => h
+  obtain ⟨m₂, h₂, ha⟩ := (hc m a m₁ X h).2.2.2.2.2.1 _ _ hw fun _ _ h => h
   obtain ⟨⟨a', m', X'⟩, h', u, hu, h₃, h₄, hX, hr⟩ := hs _ h₂
   dsimp only at h₃ h₄
   subst h₃ h₄

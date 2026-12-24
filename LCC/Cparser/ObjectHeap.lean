@@ -241,6 +241,9 @@ variable {calm : Calm}
 
 /-- `malloc` changes nothing but the new block, which is not dead. -/
 theorem Heap.malloc_local (n : Ptrofs) (hc : calm.dead = false) : Local (Heap.malloc n) calm := by
+  refine After.of_plain ?_ fun m v m₂ L h => by
+    obtain ⟨_, _, _, _, _, rfl⟩ := Heap.malloc_iff.mp h
+    rfl
   intro m v m₂ L h
   obtain ⟨m₁, b, ha, hst, rfl, rfl⟩ := Heap.malloc_iff.mp h
   have hput := Mem.store_put hst
@@ -278,6 +281,9 @@ theorem free_writes {b c : Block} {n o : Int} :
 
 /-- `free` changes only the permissions of its block. -/
 theorem Heap.free_local (b : Block) (hc : calm.same = false) : Local (Heap.free b) calm := by
+  refine After.of_plain ?_ fun m v m₁ L h => by
+    obtain ⟨_, _, _, _, rfl⟩ := Heap.free_iff.mp h
+    rfl
   intro m v m₁ L h
   obtain ⟨n, hl, hf, rfl, rfl⟩ := Heap.free_iff.mp h
   have hn := (I64.unsigned_range_2 n).1
@@ -335,7 +341,7 @@ theorem heap_local (hX : X.Local calm) : (heap X).Local ⟨false, false⟩ := by
           · exact Heap.free_local _ rfl
           · exact .none
         · split
-          · exact .done (fun _ _ h => h) fun _ _ => .rfl
+          · exact .pure
           · exact .none
         · exact .none
       · exact .none

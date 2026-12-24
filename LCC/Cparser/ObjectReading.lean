@@ -306,7 +306,7 @@ theorem eval_later {Γ : Ctx} {calm : Calm} (hφ : LocalOracle Γ.call calm) {a 
   obtain ⟨rfl, -, hX, s⟩ := eval_looks a ha m i m₁ X h
   have h₁ := s (Reads X) (m₁.padded m₂.nextblock hr.next) ⟨fun _ => rfl, fun _ _ _ _ => rfl⟩ fun _ _ _ h => h
   have hw : ∀ b o, Reads X b o → ¬ Writes Y b o := fun b o h => (apart_bytes hXY).2 h
-  obtain ⟨-, wX, -, -, -, l⟩ := eval_local hφ a _ _ _ _ h₁
+  obtain ⟨-, wX, -, -, -, l, -⟩ := eval_local hφ a _ _ _ _ h₁
   have nw : ∀ b o, ¬ Writes X b o := by
     rintro b o ⟨k, lo, hi, hk, h, -⟩
     have := List.all_eq_true.mp (hX rfl) _ h
