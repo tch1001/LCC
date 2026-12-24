@@ -201,9 +201,11 @@ def convert_builtin_arg (tyenv : RTLtyping.regenv) :
   | .BA_loadglobal chunk id ofs => return .BA_loadglobal chunk id ofs
   | .BA_addrglobal id ofs => return .BA_addrglobal id ofs
   | .BA_splitlong hi lo => do
-      return .BA_splitlong (← convert_builtin_arg tyenv hi) (← convert_builtin_arg tyenv lo)
+      let lo ← convert_builtin_arg tyenv lo
+      return .BA_splitlong (← convert_builtin_arg tyenv hi) lo
   | .BA_addptr a1 a2 => do
-      return .BA_addptr (← convert_builtin_arg tyenv a1) (← convert_builtin_arg tyenv a2)
+      let a2 ← convert_builtin_arg tyenv a2
+      return .BA_addptr (← convert_builtin_arg tyenv a1) a2
 
 /-- `Regalloc.convert_builtin_res`.  `BR_splitlong` is `assert false` in
     the OCaml (RTL never produces it); it is converted structurally. -/
@@ -267,8 +269,8 @@ def block_of_RTL_instr (funsig : Signature) (tyenv : RTLtyping.regenv) :
   | .Inop s => return [.Xbranch s]
   | .Iop .Omove [arg] res s => do
       if Archi.splitlong && tyenv arg = Tlong then
-        let targ ← twin_reg arg
         let tres ← twin_reg res
+        let targ ← twin_reg arg
         return [.Xmove (.V arg Tint) (.V res Tint),
                 .Xmove (.V targ Tint) (.V tres Tint),
                 .Xbranch s]

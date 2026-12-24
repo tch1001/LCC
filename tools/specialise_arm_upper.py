@@ -362,7 +362,16 @@ abbrev program := LCC.ARM.LTL.Program
                 ("/-! ## Tests", "end Regalloc\n")],
         "edits": [("import LCC.Backend.PrintXTL\nimport LCC.Backend.PrintLTL\n", ""),
                   ("namespace Regalloc\n",
-                   "namespace Regalloc\n\nderiving instance Inhabited for Loc\n")],
+                   "namespace Regalloc\n\nderiving instance Inhabited for Loc\n"),
+                  # OCaml evaluates the arguments of a constructor from right to left.
+                  ("        let targ ← twin_reg arg\n        let tres ← twin_reg res\n",
+                   "        let tres ← twin_reg res\n        let targ ← twin_reg arg\n"),
+                  ("      return .BA_splitlong (← convert_builtin_arg tyenv hi) (← convert_builtin_arg tyenv lo)",
+                   "      let lo ← convert_builtin_arg tyenv lo\n"
+                   "      return .BA_splitlong (← convert_builtin_arg tyenv hi) lo"),
+                  ("      return .BA_addptr (← convert_builtin_arg tyenv a1) (← convert_builtin_arg tyenv a2)",
+                   "      let a2 ← convert_builtin_arg tyenv a2\n"
+                   "      return .BA_addptr (← convert_builtin_arg tyenv a1) a2")],
     },
     "Renumber": {},
     "Renumberproof": {},
@@ -808,6 +817,21 @@ MODULES["Cparser/ExtendedAsm"]["edits"] = [("x86_hooks", "arm_hooks", None),
                                            ("  | c :: rest =>\n      if is_identifier_start c then",
                                             "  | '[' :: c :: rest =>\n      if is_identifier_start c then"),
                                            ("        none\n  | [] => none", "        none\n  | _ => none")]
+# The names of upstream continue after those of the program. In the source they
+# start at 1, so that a new `_res` could be taken for a global variable `_res`.
+MODULES["Cparser/StructPassing"]["edits"] = [("""def program (p : program) : program :=
+  programWithConfig {} p
+""", """/-- The largest number of a variable, for new names that differ from all. -/
+def lastStamp (p : program) : Nat :=
+  (p.flatMap fun d => match d.gdesc with
+    | .Gdecl (.mk _ x _ _) => [x]
+    | .Gfundef f => f.fd_name :: f.fd_params.map (·.1) ++ f.fd_locals.map fun (.mk _ x _ _) => x
+    | .Genumdef _ _ items => items.map (·.1)
+    | _ => []).foldl (fun n x => max n x.stamp) 0
+
+def program (p : program) : program :=
+  programWithConfig { initialGensym := { next := lastStamp p } } p
+""")]
 MODULES["Cparser/Elab"]["edits"] = [
     ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
      "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]

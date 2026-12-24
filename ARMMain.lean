@@ -2,14 +2,19 @@
   Entry point of `lcc-arm`, which compiles one preprocessed C file to GNU
   assembly for 32-bit ARM:
 
-    lcc-arm [-target MODEL-ABI] [-marm|-mthumb] [-stack BYTES] [option ...] FILE.i [-o FILE.s]
+    lcc-arm [-target MODEL-ABI] [-marm|-mthumb] [-stack BYTES] [-fallback] [option ...]
+            FILE.i [-o FILE.s]
 
   MODEL is one of armv6, armv6t2, armv7a, armv7r, armv7m and their big-endian
   forms armebv6, ...; ABI is eabi or eabihf. The default is armv7a-eabihf.
   With -stack the program must be complete and without recursion, and is
   accepted only if BYTES of stack are enough (`ExpandedC.build_backward`);
   otherwise the theorem is `ExpandedC.compile_backward`, whose premise
-  `Runnable` is not checked. The other options are the -f options of ccomp.
+  `Runnable` is not checked. A file outside of the verified expansion, such as
+  one that defines a variadic function, is refused. With -fallback it is
+  compiled with a warning: `AsmC.compile_backward` holds, which ends before
+  the expansion of pseudo-instructions, as the theorem of CompCert does.
+  The other options are the -f options of ccomp.
   The front end, the printer and this driver are not verified.
 -/
 import LCC.ARM.Pipeline
@@ -36,6 +41,7 @@ structure Arguments where
   target : String := "armv7a-eabihf"
   thumb : Option Bool := none
   stack : Option Int := none
+  fallback : Bool := false
   input : Option String := none
   output : Option String := none
   flags : Clflags := Clflags.defaultFlags
@@ -68,6 +74,7 @@ def arguments (a : Arguments) : List String → Except String Arguments
   | "-stack" :: n :: rest => match n.toNat? with
     | some n => arguments { a with stack := some n } rest
     | none => .error "-stack needs a number of bytes"
+  | "-fallback" :: rest => arguments { a with fallback := true } rest
   | "-o" :: file :: rest => arguments { a with output := some file } rest
   | arg :: rest =>
     if arg.startsWith "-" then match flag a.flags arg with
@@ -93,15 +100,14 @@ def main (argv : List String) : IO UInt32 := do
     return 2
   | .ok (unit, warnings) =>
     warnings.forM IO.eprintln
-    let program := match a.stack with
-      | some size => Pipeline.build o size unit
-      | none => Pipeline.compile o unit
-    match program.bind (Pipeline.print o unit) with
+    match Pipeline.run o a.stack a.fallback unit with
     | .error e => fail s!"{input}: {e}"
-    | .ok text =>
+    | .ok out =>
+      if let some e := out.unverified then
+        IO.eprintln s!"lcc-arm: warning: {input}: the expansion is not verified: {e}"
       match a.output with
-      | some file => IO.FS.writeFile file text
-      | none => IO.print text
+      | some file => IO.FS.writeFile file out.text
+      | none => IO.print out.text
       return 0
 
 end LCC.ARM.Main

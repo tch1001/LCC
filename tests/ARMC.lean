@@ -131,7 +131,70 @@ extern int printf(const char *, ...);
 double f(double x) { return x * 2; }
 int main(void) { double t = f(1.0); printf(\"%f %f\", t, 2.0); return 0; }").isOk
 
+/-! ## Printing -/
+
+def output (cfg : Config) (text : String) (fallback : Bool := false) : Except String Pipeline.Output := do
+  let o : Pipeline.Options := { cfg }
+  match Pipeline.parse o "test.i" text with
+  | .error lines => .error ("\n".intercalate lines)
+  | .ok (unit,_) => Pipeline.run o none fallback unit
+
+def count (s part : String) : Nat := (s.splitOn part).length - 1
+
+/- Variadic definitions are outside of the verified expansion, so that they
+   need the option -fallback, and the result says so. -/
+def variadic := "int f(int n, ...) { return n; } int main(void) { return f(1, 2); }"
+#guard configs.all fun cfg => !(output cfg variadic).isOk
+#guard configs.all fun cfg => match output cfg variadic true with
+  | .ok o => o.unverified.isSome
+  | _ => false
+/- The option changes nothing for a program that the verified compiler accepts. -/
+#guard configs.all fun cfg => match output cfg tree, output cfg tree true with
+  | .ok a, .ok b => a.text == b.text && b.unverified.isNone
+  | _, _ => false
+
+/- Equal constants of a function are in its pool once, and the pool of a
+   small function is behind it, where no jump around it is necessary. -/
+def constants := "double f(double x) { return (x + 0.1) * (x - 0.1) * 0.3; }"
+#guard match output ⟨.armv7a, false, .hardfloat, false, by decide⟩ constants with
+  | .ok o => count o.text ".word" == 2 && count ((o.text.splitOn "\tbx\tlr\n").getD 1 "") ".word" == 2
+  | _ => false
+/- A long function has a pool inside, and each load reaches its constant. -/
+def long := "double f(double x) {" ++ String.join ((List.range 400).map fun i =>
+  s!" x = x * {i}.3;") ++ " return x; }"
+#guard configs.all fun cfg => (output cfg long).isOk
+
+/- A dollar in a name must not look like an immediate operand. The names of
+   the mapping symbols are refused. -/
+#guard configs.all fun cfg => match output cfg "int $f(void) { return 1; } int g(void) { return $f() + 1; }" with
+  | .ok o => count o.text "bl\t($f)" == 1
+  | _ => false
+#guard configs.all fun cfg => !(output cfg "int $a(void) { return 1; }").isOk
+
+/-! ## New names of the front end -/
+
+/- A temporary of -fstruct-passing is not the global variable of the same
+   name. The counter used to start at 1. -/
+#guard configs.all fun cfg => match (show Except String (Option Int32) from do
+    let o : Pipeline.Options := { cfg, flags := { Clflags.defaultFlags with option_fstruct_passing := true } }
+    match Pipeline.parse o "test.i" ("struct t { int x, y, z; }; struct t _res = { 1, 2, 3 };
+      struct t make(int i) { struct t r; r.x = i; r.y = 2*i; r.z = 3*i; return r; }
+      int main(void) { struct t a; int s = 0;" ++ String.join (List.replicate 40 " a = make(s); s += a.x + 1;") ++
+      " return _res.x + _res.y + _res.z + (s & 0); }") with
+    | .error lines => .error ("\n".intercalate lines)
+    | .ok (unit,_) => return Expanded.run cfg 65536 100000 (← Pipeline.compile o unit)) with
+  | .ok r => r == some 6
+  | _ => false
+
 /-! ## Axioms -/
+
+#print axioms Constants.check_placed
+#print axioms Constants.Placed.load
+#print axioms Constants.expandProgram_placed
+#print axioms AsmC.compile_backward
+#print axioms AsmC.compile_improves
+#print axioms AsmC.separate_correct
+#print axioms Upper.Middle.optimize_sound
 
 #print axioms Kinds.program_correct
 #print axioms Upper.SimplExprproof.transl_program_correct

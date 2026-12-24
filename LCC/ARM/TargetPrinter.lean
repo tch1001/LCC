@@ -9,17 +9,25 @@ open Asm Asmexpand
 
 abbrev Names := Ident → String
 
+/-- C identifiers, with dollars as in CompCert except for the mapping symbols
+    of the ELF format, which tell code from data. -/
 def symbol (names : Names) (id : Ident) : Res String :=
   let name := names id
   match name.toList with
   | c :: cs =>
-    if (c.isAlpha || c == '_') && cs.all (fun a => a.isAlphanum || a == '_')
+    if (c.isAlpha || c == '_' || c == '$') && cs.all (fun a => a.isAlphanum || a == '_' || a == '$')
+        && !["$a","$d","$t"].contains name
     then .ok name else .error (msg "unsupported ARM assembly symbol")
   | [] => .error (msg "empty ARM assembly symbol")
 
-def symbolOffset (names : Names) (id : Ident) (ofs : Ptrofs) : Res String := do
+/-- In an operand a dollar would start an immediate. -/
+def symbolParen (names : Names) (id : Ident) : Res String := do
   let name ← symbol names id
-  return if ofs = 0 then name else "(" ++ name ++ " + " ++ toString (I32.signed ofs) ++ ")"
+  return if name.startsWith "$" then "(" ++ name ++ ")" else name
+
+def symbolOffset (names : Names) (id : Ident) (ofs : Ptrofs) : Res String := do
+  if ofs = 0 then symbolParen names id
+  else return "(" ++ (← symbol names id) ++ " + " ++ toString (I32.signed ofs) ++ ")"
 
 def label (fn : Ident) (l : Pos) := ".L" ++ toString fn.toNat ++ "_" ++ toString l.toNat
 
@@ -147,9 +155,9 @@ def instruction (cfg : Config) (names : Names) (fn : Ident) (i : Instruction) : 
   | .Pb l => .ok (line "b" [label fn l])
   | .Pbc c l => .ok (line ("b" ++ cc c) [label fn l])
   | .Pbne l => .ok (line "bne" [label fn l])
-  | .Pbsymb id _ => do return line "b" [← symbol names id]
+  | .Pbsymb id _ => do return line "b" [← symbolParen names id]
   | .Pbreg r _ => .ok (line "bx" [ireg r])
-  | .Pblsymb id _ => do return line "bl" [← symbol names id]
+  | .Pblsymb id _ => do return line "bl" [← symbolParen names id]
   | .Pblreg r _ => .ok (line "blx" [ireg r])
   | .Pbic d a s => .ok (op3 ("bic" ++ suffix) d a s)
   | .Pclz d a => .ok (line "clz" [ireg d,ireg a])
