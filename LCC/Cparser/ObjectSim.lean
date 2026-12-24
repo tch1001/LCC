@@ -152,6 +152,43 @@ theorem LogRel.settle {w : World} {X X' : Log} (h : LogRel w X X') :
     | @bytes k b b' lo hi hb => cases k <;> exact .bytes hb
     | event => exact .event
 
+theorem LogRel.reverse {w : World} {X X' : Log} (h : LogRel w X X') : LogRel w X.reverse X'.reverse := by
+  induction h with
+  | nil => exact .nil
+  | cons ha _ ih => rw [List.reverse_cons, List.reverse_cons]; exact ih.append (.cons ha .nil)
+
+/-- The same update on both sides. -/
+theorem LogRel.fuse {w : World} {X X' : Log} (h : LogRel w X X') : LogRel w (fuse X) (fuse X') := by
+  have hr := h.reverse
+  unfold Objects.fuse
+  revert hr
+  generalize X.reverse = R
+  generalize X'.reverse = R'
+  intro hr
+  cases hr with
+  | nil => exact h
+  | cons ha hr =>
+    cases ha with
+    | event => exact h
+    | @bytes k b b' lo hi hbb =>
+      cases hr with
+      | nil => cases k <;> exact h
+      | cons hb hr =>
+        cases hb with
+        | event => cases k <;> exact h
+        | @bytes k₂ c c' lo₂ hi₂ hcc =>
+          cases k <;> cases k₂ <;> try exact h
+          dsimp only
+          by_cases he : b = c ∧ lo = lo₂ ∧ hi = hi₂
+          · obtain ⟨rfl, rfl, rfl⟩ := he
+            have hc : b' = c' := by have := hbb.symm.trans hcc; cases this; rfl
+            subst hc
+            rw [if_pos ⟨rfl, rfl, rfl⟩, if_pos ⟨rfl, rfl, rfl⟩]
+            exact LogRel.reverse (.cons (.bytes hbb) hr)
+          · have he' : ¬ (b' = c' ∧ lo = lo₂ ∧ hi = hi₂) := fun he' => he ⟨w.maps_inj hbb (he'.1 ▸ hcc), he'.2⟩
+            rw [if_neg he, if_neg he']
+            exact h
+
 /-- A filter that answers alike for related accesses. -/
 theorem LogRel.filter {w : World} {p q : Access → Bool} (hp : ∀ a b, AccessRel w a b → q b = p a)
     {X X' : Log} (h : LogRel w X X') : LogRel w (X.filter p) (X'.filter q) := by
@@ -834,6 +871,16 @@ theorem value_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w World.rel (value Γ w.left e) (value Γ' w.right e) := by
   simp only [value, h.names, h.type]
   exact Fits.step fun _ _ => load_sim (eval_sim e w Γ Γ' h)
+
+theorem discard_sim (h : CtxRel w Γ Γ') (e : C.exp) :
+    Sim w World.rel (discard Γ w.left e) (discard Γ' w.right e) := by
+  simp only [discard, ← h.names]
+  refine (value_sim h e).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  refine Sim.done hu ?_ hv
+  split
+  · exact hX.fuse
+  · exact hX
 
 theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
     Sim w World.rel (valueAt Γ t w.left e) (valueAt Γ' t w.right e) := by

@@ -390,11 +390,11 @@ theorem cross_run {b : Bool} {xs ys : List C.exp} {a : C.exp} (h : cross b xs a 
   · exact .inr (.inr ⟨h.1, hq h.2⟩)
 
 theorem perform_moves : ∀ {xs : List C.exp}, xs.all still → Moves (perform Γ xs)
-  | [], _ => .done (fun _ _ => id) (fun _ _ => .rfl) rfl
+  | [], _ => .done (fun _ _ => id) (fun _ _ => .rfl) rfl id
   | x :: xs, h => by
       simp only [List.all_cons, Bool.and_eq_true] at h
       exact MovesAfter.bind (value_moves h.1) fun _ X =>
-        (after_moves (perform_moves h.2) X).mono (by simp) (by simp) (by simp)
+        (after_moves (perform_moves h.2) X).mono (by simp) (by simp) (by simp) (by simp)
 
 theorem Moves.quiet {c : Mem → Option (Out α)} (h : Moves c) {m m' : Mem} {a : α} {X : Log}
     (e : c m = some (a, m', X)) : events X = [] := (h _ _ _ _ e).2.2.1
@@ -652,7 +652,7 @@ theorem rest_less (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) 
       obtain ⟨⟨old, R⟩, hR, h⟩ := Option.bind_eq_some_iff.mp h
       have hR' : events R = [] := by
         have := (load_moves (K := K) (t := s) (r := fun m => some (i, m, []))
-          (.done (fun _ _ => id) (fun _ _ => .rfl) rfl)) m old m R (by
+          (.done (fun _ _ => id) (fun _ _ => .rfl) rfl id)) m old m R (by
             simp only [load, Option.bind_eq_bind, Option.bind_some, hR]; rfl)
         exact this.2.2.1
       have hXR : Less (X ++ R) (settle L₁ ++ (X' ++ R)) := less_left hX (.refl R)

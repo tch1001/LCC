@@ -173,9 +173,9 @@ theorem parting (h : Into S X w u) (hS : ∀ b, S b → valid_block w.right b) (
     rcases hZ.cover c hc with ⟨a, ha, hr⟩ | h
     · cases hr with
       | event => exact .inl ⟨_, ha, .event⟩
-      | bytes hb hk h₁ h₂ =>
+      | bytes hb hk h₁ h₂ h₅ =>
         rcases key hb with ⟨hb, _⟩ | hs
-        · exact .inl ⟨_, ha, .bytes hb hk h₁ h₂⟩
+        · exact .inl ⟨_, ha, .bytes hb hk h₁ h₂ h₅⟩
         · exact .inr ⟨_, _, _, _, rfl, hE _ hs⟩
     · exact .inr h
   · exact fun b b' hb hu => part_some.mpr ⟨fun hd => hb (hD b hd), hu⟩

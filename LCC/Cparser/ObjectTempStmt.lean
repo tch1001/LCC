@@ -388,21 +388,34 @@ theorem action_simT (h : CtxT w Γ Γ') : ∀ {j : C.stmt}, Ready w Γ' base k (
         exact after_simT hu (fun _ h => h) (T := no) no_sub hX (SimT.done .refl .nil rfl)
       | _ => simp only [action]; exact .none
 
+/-- The passes leave a counting expression as it is. -/
+theorem passDo_counts {N : Names} {e : C.exp} (hc : counts N e = true) (base : Plan) (k : Nat) :
+    full N (effect N e (pass N base k e)) = e := by
+  obtain ⟨op, x, t, ty, d, first, τ, rfl, hop, -⟩ := Objects.counts_iff.mp hc
+  have he : pass N base k (.mk (.EUnop op (.mk (.EVar x) t)) ty) = .mk (.EUnop op (.mk (.EVar x) t)) ty := by
+    simp only [pass]
+  rw [he, effect_same (by simp [ends, isResult])]
+  cases op <;> simp [Scalars.unary] at hop <;> simp [full, out, settled, precede]
+
 /-- The assignments of an initializer as statements. -/
 theorem runList_steps (hN : N = Γ.names) : ∀ {es : List C.exp} {m m' : Mem}, Objects.perform Γ es m = some ((), m', X) →
-    ∃ Y, Objects.runList Γ R n m (es.map fun e => here (.Sdo (step N e))) = some (.normal, m', Y) ∧ Less X Y := by
+    ∃ Y, Objects.runList Γ R n m (es.map fun e => here (.Sdo (step N e))) = some (.normal, m', Y) ∧ Fewer X Y := by
   intro es
   induction es generalizing X with
-  | nil => intro m m' h; cases h; exact ⟨[], rfl, .refl _⟩
+  | nil => intro m m' h; cases h; exact ⟨[], rfl, .of_less (.refl _)⟩
   | cons e es ih =>
     intro m m' h
     obtain ⟨v, m₁, A, B, h₁, h₂, rfl⟩ := perform_cons.mp h
     obtain ⟨A', h₁, hA⟩ := step_ref hN e m v m₁ A h₁
     obtain ⟨B', h₂, hB⟩ := ih h₂
-    refine ⟨A' ++ B', ?_, hA.append hB⟩
-    simp only [List.map_cons, here, Objects.runList, Objects.run, h₁, Option.bind_eq_bind, Option.bind_some,
-      Option.pure_def, andThen, after] at h₂ ⊢
-    rw [h₂]; rfl
+    refine ⟨(if counts Γ.names (step N e) then fuse A' else A') ++ B', ?_, ?_⟩
+    · simp only [List.map_cons, here, Objects.runList, Objects.run, Objects.discard_run h₁, Option.bind_eq_bind,
+        Option.bind_some, Option.pure_def, andThen, after] at h₂ ⊢
+      rw [h₂]; rfl
+    · refine Fewer.append ?_ hB
+      split
+      · exact .fused hA
+      · exact .of_less hA
 
 /-- Full expressions in a row. The object `x` may be initialized directly. -/
 theorem passDos_sim (x : Nat) : ∀ (es : List C.exp) (w : World), CtxT w Γ Γ' →
@@ -435,13 +448,18 @@ theorem passDos_sim (x : Nat) : ∀ (es : List C.exp) (w : World), CtxT w Γ Γ'
           obtain ⟨_, X', hr, u, hu, _, rfl, rfl, hX⟩ := scatter_world h (fun i c hi hc hx => hi (h.solo i x c hc hx))
             (fun l c hc => h.strings l x c hc) hs hv
           obtain ⟨X'', hr, hl⟩ := runList_steps (R := R) (n := n') h.names hr
-          exact ⟨u, X'', .of hu, rfl, hr, hX.less hl⟩
+          exact ⟨u, X'', .of hu, rfl, hr, hX.fewer hl⟩
         | none =>
           simp only [hs, Option.isSome_none, Bool.false_eq_true, if_false] at hR ⊢
           obtain ⟨⟨v', _, X'⟩, hv', u, hu, rfl, rfl, hX, _⟩ :=
             (passStep_value h hR.snd).ref (step_ref h.names _ _) _ hv
-          refine ⟨u, X', hu, rfl, ?_, hX⟩
-          simp only [runList_single, here, Objects.run, hv', Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+          refine ⟨u, (if counts Γ'.names (step Γ.names (passStep Γ.names base
+            (k + (stepsTemps Γ.names x es).length) e)) then fuse X' else X'), hu, rfl, ?_, ?_⟩
+          · simp only [runList_single, here, Objects.run, Objects.discard_run hv', Option.bind_eq_bind,
+              Option.bind_some, Option.pure_def]
+          · split
+            · exact hX.fused
+            · exact hX
       -- the others
       obtain ⟨⟨o', _, Y'⟩, hp', u₂, hu₂, h₁, rfl, hY, ho'⟩ := passDos_sim x es u (h.mono hu.toExt)
         (hR.fst.later h hu (Sites.apart h (.inr (Nat.le_refl _)))) (.normal, _, Y) (by rw [hq]; rfl)
@@ -483,9 +501,19 @@ theorem passDecl_sim (h : CtxT w Γ Γ') {d : C.decl} {l : C.location}
         simp only [stmtTemps, hs] at hR ⊢
         have key := passDos_sim (R := R) (n' := n') id.stamp es w h hR
         simp only [Option.bind_eq_bind, Option.bind_some]
-        cases hp : perform Γ es w.left with
-        | none => exact .none
-        | some r => rw [hp] at key; exact key
+        by_cases hes : (es.all fun e => !counts Γ.names e) = true
+        · have g' : ∀ {α : Type} (k : PUnit → Option α),
+              (guard ((es.all fun e => !counts Γ.names e) = true) : Option PUnit).bind k = k ⟨⟩ := by
+            intro α k; unfold guard; rw [if_pos hes]; rfl
+          simp only [g']
+          cases hp : perform Γ es w.left with
+          | none => exact .none
+          | some r => rw [hp] at key; exact key
+        · have g' : ∀ {α : Type} (k : PUnit → Option α),
+              (guard ((es.all fun e => !counts Γ.names e) = true) : Option PUnit).bind k = none := by
+            intro α k; unfold guard; rw [if_neg hes]; rfl
+          simp only [g', Option.bind_none]
+          exact .none
   · have g : ∀ {α : Type} (k : PUnit → Option α), (guard (automatic s = true) >>= k) = none := by
       intro α k; unfold guard; rw [if_neg ha]; rfl
     cases i <;> simp only [g] <;> exact .none
@@ -544,7 +572,8 @@ theorem run_pass (hn : n ≤ n') : ∀ s k, ∀ w : World, CtxT w Γ Γ' →
   | .mk (.Sdo e) _, k, w, h, hR, hE => by
       simp only [stmtTemps] at hR ⊢
       simp only [run, passStmt, passDo, runList_single, here, Objects.run]
-      refine ((effect_value h hR).ref (full_value h.names _ _)).bind ?_
+      refine (discard_simT h.names.symm (fun hc => passDo_counts hc base k)
+        ((effect_value h hR).ref (full_value h.names _ _))).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, _⟩
       exact SimT.done hu (hX.mono no_sub fun h => h) .normal
   | .mk (.Sdecl d) _, k, w, h, hR, _ => by

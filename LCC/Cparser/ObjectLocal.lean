@@ -522,24 +522,109 @@ theorem Writes.of_read {b c : Block} {o : Ptrofs} {n i : Int} : ¬ Writes (Objec
 theorem Reads.of_pending {b c : Block} {o : Ptrofs} {n i : Int} : ¬ Reads (Objects.span .pending b o n) c i := by
   simp [Reads, Objects.span]
 
-/-- Logs without a conflict: neither side writes what the other one touches. -/
+/-! ## Updates -/
+
+theorem plain_append (X Y : Log) : plain (X ++ Y) = (plain X && plain Y) := List.all_append
+
+@[simp] theorem plain_nil : plain [] = true := rfl
+
+theorem plain_span {k : Touch} (b : Block) (o : Ptrofs) (n : Int) (hk : k ≠ .update) : plain (span k b o n) = true := by
+  cases k <;> first | rfl | exact absurd rfl hk
+
+theorem plain_mem {X : Log} (h : plain X) {k : Touch} {b : Block} {lo hi : Int} (ha : .bytes k b lo hi ∈ X) :
+    k ≠ .update := by
+  rintro rfl
+  exact absurd (List.all_eq_true.mp h _ ha) (by simp)
+
+theorem plain_settle (X : Log) : plain (settle X) = plain X := by
+  simp only [plain, Objects.settle, List.all_map]
+  congr 1; funext a
+  cases a with
+  | event => rfl
+  | bytes k => cases k <;> rfl
+
+theorem plain_before (n : Block) {X : Log} (h : plain X) : plain (before n X) = true :=
+  List.all_eq_true.mpr fun a ha => List.all_eq_true.mp h a (List.mem_filter.mp ha).1
+
+/-- What `fuse` does to a log. -/
+theorem fuse_cases (X : Log) : fuse X = X ∨ ∃ Y b lo hi,
+    X = Y ++ [.bytes .read b lo hi, .bytes .pending b lo hi] ∧ fuse X = Y ++ [.bytes .update b lo hi] := by
+  unfold fuse
+  split
+  · rename_i b lo hi b' lo' hi' Y h
+    split
+    · rename_i he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      refine .inr ⟨Y.reverse, b, lo, hi, ?_, by simp⟩
+      have := congrArg List.reverse h
+      simpa using this
+    · exact .inl rfl
+  · exact .inl rfl
+
+theorem Writes.fuse {X : Log} {b : Block} {o : Int} : Writes (fuse X) b o ↔ Writes X b o := by
+  rcases fuse_cases X with h | ⟨Y, c, lo, hi, hX, h⟩
+  · rw [h]
+  · rw [h, hX]
+    simp only [Writes.append]
+    refine or_congr .rfl ⟨?_, ?_⟩
+    · rintro ⟨k, lo', hi', hk, hm, hr⟩
+      simp only [List.mem_singleton, Access.bytes.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hm
+      exact ⟨.pending, lo', hi', by decide, by simp, hr⟩
+    · rintro ⟨k, lo', hi', hk, hm, hr⟩
+      simp only [List.mem_cons, Access.bytes.injEq, List.not_mem_nil, or_false] at hm
+      rcases hm with ⟨rfl, _⟩ | ⟨rfl, rfl, rfl, rfl⟩
+      · exact absurd rfl hk
+      · exact ⟨.update, lo', hi', by decide, by simp, hr⟩
+
+/-- The read of an update is in its write. -/
+theorem Reads.fuse {X : Log} {b : Block} {o : Int} :
+    (Reads (fuse X) b o → Reads X b o) ∧ (Reads X b o → Reads (fuse X) b o ∨ Writes (fuse X) b o) := by
+  rcases fuse_cases X with h | ⟨Y, c, lo, hi, hX, h⟩
+  · rw [h]; exact ⟨id, .inl⟩
+  · rw [h, hX]
+    simp only [Reads.append, Writes.append]
+    constructor
+    · rintro (h | ⟨lo', hi', hm, _⟩)
+      · exact .inl h
+      · simp at hm
+    · rintro (h | ⟨lo', hi', hm, hr⟩)
+      · exact .inl (.inl h)
+      · simp only [List.mem_cons, Access.bytes.injEq, List.not_mem_nil, or_false] at hm
+        rcases hm with ⟨_, rfl, rfl, rfl⟩ | ⟨h, _⟩
+        · exact .inr (.inr ⟨.update, lo', hi', by decide, by simp, hr⟩)
+        · cases h
+
+theorem events_fuse (X : Log) : events (fuse X) = events X := by
+  rcases fuse_cases X with h | ⟨Y, c, lo, hi, hX, h⟩
+  · rw [h]
+  · rw [h, hX]; simp [Objects.events, List.filterMap_append]
+
+/-- Logs without a conflict: neither side writes what the other one touches.
+    Both may update the same integer, which a log without updates does not do. -/
 theorem apart_bytes {X Y : Log} (h : apart X Y) {b : Block} {o : Int} :
-    (Writes X b o → ¬ Reads Y b o ∧ ¬ Writes Y b o) ∧ (Reads X b o → ¬ Writes Y b o) := by
+    (Writes X b o → ¬ Reads Y b o ∧ (plain X ∨ plain Y → ¬ Writes Y b o)) ∧ (Reads X b o → ¬ Writes Y b o) := by
   have key : ∀ {k k' lo hi lo' hi'}, .bytes k b lo hi ∈ X → .bytes k' b lo' hi' ∈ Y →
-      lo ≤ o ∧ o < hi → lo' ≤ o ∧ o < hi' → k = .read ∧ k' = .read := by
+      lo ≤ o ∧ o < hi → lo' ≤ o ∧ o < hi' → (k = .read ∧ k' = .read) ∨ (k = .update ∧ k' = .update) := by
     intro k k' lo hi lo' hi' hx hy h₁ h₂
     have := List.all_eq_true.mp (List.all_eq_true.mp h _ hx) _ hy
-    simp only [Access.clash, beq_self_eq_true, Bool.true_and, Bool.not_eq_true',
-      Bool.and_eq_false_iff, decide_eq_false_iff_not, Bool.or_eq_false_iff, bne_eq_false_iff_eq] at this
-    rcases this with (h | h) | h
-    · omega
-    · omega
-    · exact h
+    have h₃ : decide (lo < hi') = true := decide_eq_true (by omega)
+    have h₄ : decide (lo' < hi) = true := decide_eq_true (by omega)
+    simp only [Access.clash, beq_self_eq_true, Bool.true_and, h₃, h₄] at this
+    cases k <;> cases k' <;> first | exact .inl ⟨rfl, rfl⟩ | exact .inr ⟨rfl, rfl⟩ | (simp at this)
   constructor
   · rintro ⟨k, lo, hi, hk, hx, hr⟩
-    exact ⟨fun ⟨_, _, hy, hs⟩ => hk (key hx hy hr hs).1, fun ⟨_, _, _, _, hy, hs⟩ => hk (key hx hy hr hs).1⟩
+    refine ⟨fun ⟨_, _, hy, hs⟩ => ?_, fun hp ⟨k', _, _, hk', hy, hs⟩ => ?_⟩
+    · rcases key hx hy hr hs with h | h
+      · exact hk h.1
+      · cases h.2
+    · rcases key hx hy hr hs with h | h
+      · exact hk h.1
+      · exact hp.elim (fun hp => plain_mem hp hx h.1) fun hp => plain_mem hp hy h.2
   · rintro ⟨lo, hi, hx, hr⟩ ⟨k, _, _, hk, hy, hs⟩
-    exact hk (key hx hy hr hs).2
+    rcases key hx hy hr hs with h | h
+    · exact hk h.2
+    · cases h.1
 
 /-! ## Local computations -/
 
@@ -734,6 +819,10 @@ theorem Writes.of_look {t : Ctypes.type} {v : Val} {Z : Log} (h : look t v = som
   rintro ⟨k, _, _, hk, ha, _⟩
   obtain ⟨_, _, h⟩ := look_reads h _ ha
   cases h; exact hk rfl
+
+theorem plain_look {t : Ctypes.type} {v : Val} {Z : Log} (h : look t v = some Z) : plain Z = true :=
+  List.all_eq_true.mpr fun a ha => by
+    obtain ⟨_, _, rfl⟩ := look_reads h a ha; rfl
 
 theorem use_bind (t : Ctypes.type) (v : Val) (X : Log) (m : Mem) :
     use t (v, m, X) = (look t v).bind fun Z => some (v, m, X ++ Z) := Option.map_eq_bind ..
@@ -1371,6 +1460,27 @@ theorem loop_local {head : Mem → Option (Out Bool)} {body : Mem → Option (Ou
         refine (after_local ?_ X).mono (by simp) (by simp)
         refine again_local b (After.bind k fun _ Y => ?_)
         exact (after_local (loop_local h b k n) Y).mono (by simp) (by simp)
+
+/-- The log with an update in place of a read and a write. -/
+theorem After.fused {α : Type} {c : Mem → Option (Out α)} (hc : Local c calm) (f : Bool) :
+    Local (fun m => (c m).bind fun r => some (r.1, r.2.1, if f then fuse r.2.2 else r.2.2)) calm := by
+  cases f with
+  | false => exact After.bind hc fun _ _ => by logs
+  | true =>
+    intro m a m₁ L h
+    obtain ⟨⟨a', m₁', X⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
+    simp only [if_true, Option.some.injEq, Prod.mk.injEq] at h₂
+    obtain ⟨rfl, rfl, rfl⟩ := h₂
+    obtain ⟨-, -, f, p, d, s⟩ := hc m _ _ X h₁
+    refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil,
+      fun n hn => (f n hn).mono fun _ _ _ => Writes.fuse.mpr, p, d, fun F m' hs hF => ?_⟩
+    obtain ⟨m₂, e, hs₁⟩ := s F m' hs fun b o h =>
+      h.elim (fun h => hF b o (Reads.fuse.2 h)) fun h => hF b o (.inr (Writes.fuse.mpr h))
+    exact ⟨m₂, by simp only [e, Option.bind_some, if_true], hs₁⟩
+
+theorem discard_local (hφ : LocalOracle Γ.call calm) (e : C.exp) : Local (discard Γ · e) calm :=
+  (After.fused (value_local hφ e) (counts Γ.names e)).congr (by
+    funext m; simp only [discard, Option.bind_eq_bind, Option.pure_def])
 
 theorem perform_local (hφ : LocalOracle Γ.call calm) : ∀ es, Local (perform Γ es) calm
   | [] => .done (fun _ _ => id) fun _ _ => .rfl

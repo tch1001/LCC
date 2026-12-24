@@ -690,19 +690,19 @@ theorem perform_sim : ∀ (es : List C.exp) (w : World), CtxRel w Γ Γ' →
       exact (after_sim hX (perform_sim es u (h.mono hu))).trans hu
 
 /-- Expression statements in a row. -/
-theorem runList_perform (es : List C.exp) (m : Mem) :
+theorem runList_perform (es : List C.exp) (hes : ∀ e ∈ es, counts Γ.names e = false) (m : Mem) :
     runList Γ R n m (es.map fun e => here (.Sdo e)) =
       (perform Γ es m).map fun r => (.normal, r.2) := by
   induction es generalizing m with
   | nil => rfl
   | cons e es ih =>
-    simp only [List.map_cons, runList, here, run, perform]
+    simp only [List.map_cons, runList, here, run, perform, discard_value (hes e (.head _))]
     cases value Γ m e with
     | none => rfl
     | some r =>
       rcases r with ⟨v, m₁, X⟩
       change after X (runList Γ R n m₁ (es.map fun e => here (.Sdo e))) = _
-      rw [ih]
+      rw [ih fun e he => hes e (.tail _ he)]
       simp only [Option.bind_eq_bind, Option.bind_some]
       cases perform Γ es m₁ <;> rfl
 
@@ -740,12 +740,24 @@ theorem flatDecl_sim (h : CtxRel w Γ Γ') (d : C.decl) :
       | none => exact .none
       | some es =>
         simp only []
-        rw [runList_perform]
-        intro o ho
-        obtain ⟨⟨_, m, X⟩, hp, ho⟩ := Option.bind_eq_some_iff.mp ho
-        cases ho
-        obtain ⟨⟨_, m', X'⟩, hp', u, hu, h₁, h₂, hX, _⟩ := perform_sim es w h _ hp
-        exact ⟨_, by rw [hp']; rfl, u, hu, h₁, h₂, hX, .normal⟩
+        by_cases hes : (es.all fun e => !counts Γ.names e) = true
+        · have g' : ∀ {α : Type} (k : PUnit → Option α),
+              (guard ((es.all fun e => !counts Γ.names e) = true) : Option PUnit).bind k = k ⟨⟩ := by
+            intro α k; unfold guard; rw [if_pos hes]; rfl
+          simp only [Option.bind_eq_bind, Option.bind_some, g']
+          rw [runList_perform _ (fun e he => by
+            have := List.all_eq_true.mp hes e he
+            rw [← h.names]; simpa using this)]
+          intro o ho
+          obtain ⟨⟨_, m, X⟩, hp, ho⟩ := Option.bind_eq_some_iff.mp ho
+          cases ho
+          obtain ⟨⟨_, m', X'⟩, hp', u, hu, h₁, h₂, hX, _⟩ := perform_sim es w h _ hp
+          exact ⟨_, by rw [hp']; rfl, u, hu, h₁, h₂, hX, .normal⟩
+        · have g' : ∀ {α : Type} (k : PUnit → Option α),
+              (guard ((es.all fun e => !counts Γ.names e) = true) : Option PUnit).bind k = none := by
+            intro α k; unfold guard; rw [if_neg hes]; rfl
+          simp only [Option.bind_eq_bind, Option.bind_some, g', Option.bind_none]
+          exact .none
   · have g : ∀ {α : Type} (k : PUnit → Option α), (guard (automatic s = true) >>= k) = none := by
       intro α k; unfold guard; rw [if_neg ha]; rfl
     cases i <;> simp only [g] <;> exact .none
@@ -766,7 +778,7 @@ theorem run_simple (h : CtxRel w Γ Γ') (d : C.stmt_desc) (l l' : C.location)
   split at hd
   · simp only [run]; exact Sim.done w.le_refl .nil .normal
   · simp only [run]
-    refine (value_sim h _).bind ?_
+    refine (discard_sim h _).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, _⟩
     exact Sim.done hu hX .normal
   · rename_i e

@@ -152,6 +152,11 @@ end
 def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
   load Γ.names.toComposites (← Γ.type e) (eval Γ m e)
 
+/-- An expression statement, as `Objects.discard`. -/
+def discard (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
+  let (v, m, X) ← value Γ m e
+  return (v, m, if counts Γ.names e then fuse X else X)
+
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
   converted Γ.names.toComposites (← Γ.type e) t (eval Γ m e)
@@ -177,7 +182,9 @@ def declare (Γ : Ctx) (m : Mem) : C.decl → Option (Out Unit)
       return ((), Mem.renew m b n, [])
   | .mk s id ty (some i) => do
       guard (automatic s)
-      perform Γ (← steps Γ.names true (.mk (.EVar id) ty) i) m
+      let es ← steps Γ.names true (.mk (.EVar id) ty) i
+      guard (es.all fun e => !counts Γ.names e)
+      perform Γ es m
 
 def action (Γ : Ctx) (m : Mem) : C.stmt → Option (Out Unit)
   | .mk .Sskip _ => some ((), m, [])
@@ -189,7 +196,7 @@ mutual
 def run (Γ : Ctx) (R : Ctypes.type) (n : Nat) (m : Mem) : C.stmt → Option (Out Flow)
   | .mk .Sskip _ => some (.normal, m, [])
   | .mk (.Sdo e) _ => do
-      let (_, m, X) ← value Γ m e
+      let (_, m, X) ← discard Γ m e
       return (.normal, m, X)
   | .mk (.Sdecl d) _ => do
       let (_, m, X) ← declare Γ m d

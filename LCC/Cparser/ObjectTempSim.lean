@@ -9,6 +9,7 @@
   left one. In a statement it may also have more accesses, to blocks in `E`.
 -/
 import LCC.Cparser.ObjectPass
+import LCC.Cparser.ObjectCount
 
 namespace LCC.Cparser.CSemantics.Objects.Temp
 open Mem (Renaming perm valid_block)
@@ -132,28 +133,31 @@ theorem Into.then (h : Into S X w u) (k : Into T Y u v) (hS : ∀ b, S b → U b
 
 /-! ## Logs -/
 
-/-- A write that may already count as complete. -/
+/-- A write that may already count as complete, or that is an update on the right. -/
 inductive Under : Touch → Touch → Prop
   | same (k : Touch) : Under k k
   | done : Under .pending .write
+  | fused : Under .pending .update
+  | added : Under .write .update
 
 /-- The same access. The right side may already count a write as complete,
-    and it may have only a part of the access. -/
+    and it may have only a part of the access. An update stays whole, since
+    two updates only go together on the same bytes. -/
 inductive AccessSub (w : World) : Access → Access → Prop
   | event {e} : AccessSub w (.event e) (.event e)
   | bytes {k k' b b' lo hi lo' hi'} : w.maps b b' → Under k k' → lo ≤ lo' → hi' ≤ hi →
-      AccessSub w (.bytes k b lo hi) (.bytes k' b' lo' hi')
+      (k = .update → lo' = lo ∧ hi' = hi) → AccessSub w (.bytes k b lo hi) (.bytes k' b' lo' hi')
 
 theorem AccessSub.same {a a' : Access} (h : AccessRel w a a') : AccessSub w a a' := by
   cases h with
   | event => exact .event
-  | bytes hb => exact .bytes hb (.same _) (Int.le_refl _) (Int.le_refl _)
+  | bytes hb => exact .bytes hb (.same _) (Int.le_refl _) (Int.le_refl _) fun _ => ⟨rfl, rfl⟩
 
 theorem AccessSub.mono (h : ∀ {b b'}, w.maps b b' → u.maps b b') {a a' : Access}
     (k : AccessSub w a a') : AccessSub u a a' := by
   cases k with
   | event => exact .event
-  | bytes hb hk h₁ h₂ => exact .bytes (h hb) hk h₁ h₂
+  | bytes hb hk h₁ h₂ h₅ => exact .bytes (h hb) hk h₁ h₂ h₅
 
 theorem AccessSub.clash {a a' b b' : Access} (h : AccessSub w a a') (k : AccessSub w b b')
     (hc : a'.clash b') : a.clash b := by
@@ -161,13 +165,22 @@ theorem AccessSub.clash {a a' b b' : Access} (h : AccessSub w a a') (k : AccessS
   | event => cases k with
     | event => rfl
     | bytes => exact hc
-  | bytes h hk h₁ h₂ => cases k with
+  | @bytes k₁ k₁' c c' lo hi lo' hi' h hk h₁ h₂ h₅ => cases k with
     | event => exact hc
-    | bytes k hk' h₃ h₄ =>
+    | @bytes k₂ k₂' d d' lo₂ hi₂ lo₂' hi₂' k hk' h₃ h₄ h₆ =>
       simp only [Access.clash, World.maps_beq h k, Bool.and_eq_true, decide_eq_true_eq] at hc ⊢
-      obtain ⟨⟨⟨hb, h₅⟩, h₆⟩, hr⟩ := hc
-      refine ⟨⟨⟨hb, by omega⟩, by omega⟩, ?_⟩
-      cases hk <;> cases hk' <;> first | exact hr | rfl
+      obtain ⟨⟨⟨⟨hb, h₇⟩, h₈⟩, hr⟩, hu⟩ := hc
+      refine ⟨⟨⟨⟨hb, by omega⟩, by omega⟩, ?_⟩, ?_⟩
+      · cases hk <;> cases hk' <;> first | exact hr | rfl
+      · by_cases hk₁ : k₁ = .update
+        · by_cases hk₂ : k₂ = .update
+          · subst hk₁ hk₂
+            obtain ⟨rfl, rfl⟩ := h₅ rfl
+            obtain ⟨rfl, rfl⟩ := h₆ rfl
+            cases hk; cases hk'
+            exact hu
+          · cases k₂ <;> first | exact absurd rfl hk₂ | (cases k₁ <;> rfl)
+        · cases k₁ <;> first | exact absurd rfl hk₁ | rfl
 
 /-- Every access on the right is one of the left side or goes to a block in
     `E`. The order of the accesses does not matter, that of the events does. -/
@@ -273,9 +286,11 @@ theorem settle (h : LogSub E w X X') : LogSub E w (settle X) (settle X') where
     · refine .inl ⟨_, List.mem_map.mpr ⟨a, ha, rfl⟩, ?_⟩
       cases hr with
       | event => exact .event
-      | @bytes k k' b b' lo hi lo' hi' hb hk h₁ h₂ => cases hk with
-        | done => exact .bytes hb (.same _) h₁ h₂
-        | same => cases k <;> exact .bytes hb (.same _) h₁ h₂
+      | @bytes k k' b b' lo hi lo' hi' hb hk h₁ h₂ h₅ => cases hk with
+        | done => exact .bytes hb (.same _) h₁ h₂ fun h => nomatch h
+        | fused => exact .bytes hb .added h₁ h₂ fun h => nomatch h
+        | added => exact .bytes hb .added h₁ h₂ fun h => nomatch h
+        | same => cases k <;> exact .bytes hb (.same _) h₁ h₂ (by first | exact h₅ | exact fun h => nomatch h)
     · refine .inr ?_
       cases k <;> exact ⟨_, _, _, _, rfl, hb⟩
   events := by rw [events_settle, events_settle, h.events]
@@ -288,13 +303,16 @@ theorem complete (h : LogSub E w X X') : LogSub E w X (Objects.settle X') where
     · refine .inl ⟨a, ha, ?_⟩
       cases hr with
       | event => exact .event
-      | @bytes k k' b b' lo hi lo' hi' hb hk h₁ h₂ => cases hk with
-        | done => exact .bytes hb .done h₁ h₂
+      | @bytes k k' b b' lo hi lo' hi' hb hk h₁ h₂ h₅ => cases hk with
+        | done => exact .bytes hb .done h₁ h₂ h₅
+        | fused => exact .bytes hb .fused h₁ h₂ h₅
+        | added => exact .bytes hb .added h₁ h₂ h₅
         | same =>
           cases k
-          · exact .bytes hb (.same _) h₁ h₂
-          · exact .bytes hb (.same _) h₁ h₂
-          · exact .bytes hb .done h₁ h₂
+          · exact .bytes hb (.same _) h₁ h₂ h₅
+          · exact .bytes hb (.same _) h₁ h₂ h₅
+          · exact .bytes hb .done h₁ h₂ h₅
+          · exact .bytes hb (.same _) h₁ h₂ h₅
     · refine .inr ?_
       cases k <;> exact ⟨_, _, _, _, rfl, hb⟩
   events := by rw [events_settle, h.events]
@@ -308,6 +326,8 @@ theorem effects (h : LogSub E w X X') : LogSub E w (effects X) (effects X') wher
       | event => cases hp
       | @bytes k _ _ _ _ _ _ _ _ hk => cases hk with
         | done => cases hp
+        | fused => cases hp
+        | added => cases hp
         | same => cases k <;> first | exact hp | cases hp
     · exact .inr h
   events := by rw [events_effects, events_effects]
@@ -398,9 +418,135 @@ theorem LogSub.less {X' X'' : Log} (h : LogSub E w X X') (k : Less X' X'') : Log
     · exact h.cover c hc
     · refine (h.cover _ hp).imp (fun ⟨a, ha, hr⟩ => ⟨a, ha, ?_⟩) fun ⟨_, _, _, _, e, he⟩ => ⟨_, _, _, _, rfl, ?_⟩
       · cases hr with
-        | bytes hb _ h₁ h₂ => rename_i k _ hk; cases hk; exact .bytes hb .done h₁ h₂
+        | bytes hb _ h₁ h₂ h₅ => rename_i k _ hk; cases hk; exact .bytes hb .done h₁ h₂ h₅
       · cases e; exact he
   events := k.events.trans h.events
+
+/-- The right side may have an update for a read and a write. -/
+theorem LogSub.fused {X' : Log} (h : LogSub E w X X') : LogSub E w X (fuse X') := by
+  rcases fuse_cases X' with e | ⟨Y, b, lo, hi, hX, e⟩
+  · rw [e]; exact h
+  · rw [e]
+    refine ⟨fun c hc => ?_, by rw [← e, events_fuse]; exact h.events⟩
+    rcases List.mem_append.mp hc with hc | hc
+    · exact h.cover c (by rw [hX]; exact List.mem_append_left _ hc)
+    · cases List.mem_singleton.mp hc
+      refine (h.cover (.bytes .pending b lo hi) (by rw [hX]; simp)).imp (fun ⟨a, ha, hr⟩ => ⟨a, ha, ?_⟩)
+        fun ⟨_, _, _, _, e, he⟩ => ⟨_, _, _, _, rfl, ?_⟩
+      · cases hr with
+        | bytes hb _ h₁ h₂ h₅ => rename_i k _ hk; cases hk; exact .bytes hb .fused h₁ h₂ h₅
+      · cases e; exact he
+
+/-- `Less`, and the second log may have an update for a write in progress. -/
+structure Fewer (X X' : Log) : Prop where
+  cover : ∀ a ∈ X', a ∈ X ∨ Finished X a ∨
+    ∃ b lo hi, a = .bytes .update b lo hi ∧ .bytes .pending b lo hi ∈ X
+  events : Objects.events X' = Objects.events X
+
+theorem Fewer.of_less {X' : Log} (h : Less X X') : Fewer X X' :=
+  ⟨fun a ha => (h.cover a ha).imp id .inl, h.events⟩
+
+theorem Fewer.append {X' Y' : Log} (h : Fewer X X') (k : Fewer Y Y') : Fewer (X ++ Y) (X' ++ Y') where
+  cover a ha := (List.mem_append.mp ha).elim
+    (fun ha => (h.cover a ha).imp (List.mem_append_left _) fun h => h.imp .inl
+      fun ⟨b, lo, hi, e, hm⟩ => ⟨b, lo, hi, e, List.mem_append_left _ hm⟩)
+    (fun ha => (k.cover a ha).imp (List.mem_append_right _) fun h => h.imp .inr
+      fun ⟨b, lo, hi, e, hm⟩ => ⟨b, lo, hi, e, List.mem_append_right _ hm⟩)
+  events := by rw [events_append, events_append, h.events, k.events]
+
+/-- The second log with an update for its last read and write. -/
+theorem Fewer.fused {X' : Log} (h : Less X X') : Fewer X (fuse X') := by
+  rcases fuse_cases X' with e | ⟨Y, b, lo, hi, hX, e⟩
+  · rw [e]; exact .of_less h
+  · rw [e]
+    refine ⟨fun c hc => ?_, by rw [← e, events_fuse]; exact h.events⟩
+    rcases List.mem_append.mp hc with hc | hc
+    · exact (h.cover c (by rw [hX]; exact List.mem_append_left _ hc)).imp id .inl
+    · cases List.mem_singleton.mp hc
+      rcases h.cover (.bytes .pending b lo hi) (by rw [hX]; simp) with hp | ⟨_, _, _, hp, _⟩
+      · exact .inr (.inr ⟨b, lo, hi, rfl, hp⟩)
+      · cases hp
+
+theorem LogSub.fewer {X' X'' : Log} (h : LogSub E w X X') (k : Fewer X' X'') : LogSub E w X X'' where
+  cover c hc := by
+    rcases k.cover c hc with hc | ⟨b, lo, hi, rfl, hp⟩ | ⟨b, lo, hi, rfl, hp⟩
+    · exact h.cover c hc
+    · refine (h.cover _ hp).imp (fun ⟨a, ha, hr⟩ => ⟨a, ha, ?_⟩) fun ⟨_, _, _, _, e, he⟩ => ⟨_, _, _, _, rfl, ?_⟩
+      · cases hr with
+        | bytes hb _ h₁ h₂ h₅ => rename_i k _ hk; cases hk; exact .bytes hb .done h₁ h₂ h₅
+      · cases e; exact he
+    · refine (h.cover _ hp).imp (fun ⟨a, ha, hr⟩ => ⟨a, ha, ?_⟩) fun ⟨_, _, _, _, e, he⟩ => ⟨_, _, _, _, rfl, ?_⟩
+      · cases hr with
+        | bytes hb _ h₁ h₂ h₅ => rename_i k _ hk; cases hk; exact .bytes hb .fused h₁ h₂ h₅
+      · cases e; exact he
+  events := k.events.trans h.events
+
+/-- The marks stay. -/
+theorem Marks.fuse (X : Log) : Marks X (fuse X) := fun b hb => by
+  rcases fuse_cases X with e | ⟨Y, c, lo, hi, hX, e⟩
+  · rw [e]; exact hb
+  · have := mem_made.mp hb
+    rw [hX] at this
+    rw [e]
+    refine mem_made.mpr ?_
+    rcases List.mem_append.mp this with h | h
+    · exact List.mem_append_left _ h
+    · simp [mark] at h
+
+/-- A counting expression is the same in both semantics. -/
+theorem value_counts_eq {Γ : Ctx} {e : C.exp} (hc : counts Γ.names e = true) (m : Mem) :
+    value Γ m e = Objects.value Γ m e := by
+  obtain ⟨op, x, t, ty, d, first, τ, rfl, -⟩ := counts_iff.mp hc
+  simp only [value, eval, Objects.value, Objects.eval]
+
+theorem discard_iff {Γ : Ctx} {e : C.exp} {m m₁ : Mem} {v : Val} {L : Log} :
+    discard Γ m e = some (v, m₁, L) ↔
+      ∃ X, value Γ m e = some (v, m₁, X) ∧ L = if counts Γ.names e then fuse X else X := by
+  constructor
+  · intro h
+    obtain ⟨⟨v', m', X⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
+    cases h₂
+    exact ⟨X, h₁, rfl⟩
+  · rintro ⟨X, h, rfl⟩
+    simp only [discard, h, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+
+/-- An expression statement, when the expression is related to the one on the
+    right. A counting expression must be the same there. -/
+theorem discard_simT {Γ Γ' : Ctx} {P : World → Val → Val → Prop} (hN : Γ'.names = Γ.names) {e e' : C.exp}
+    (hc : counts Γ.names e = true → e' = e)
+    (hV : SimT E S w P (value Γ w.left e) (Objects.value Γ' w.right e')) :
+    SimT E S w P (discard Γ w.left e) (Objects.discard Γ' w.right e') := by
+  rintro ⟨v, m₁, L⟩ ho
+  obtain ⟨X, hv, rfl⟩ := discard_iff.mp ho
+  obtain ⟨⟨v', m', X'⟩, hv', u, hu, h₁, h₂, hX, hp⟩ := hV _ hv
+  dsimp only at h₁ h₂ hX hp hu
+  subst h₁ h₂
+  by_cases hce : counts Γ.names e = true
+  · cases hc hce
+    have hce' : counts Γ'.names e = true := by rw [hN]; exact hce
+    obtain ⟨b, rfl⟩ := Objects.counts_log (Γ := Γ) hce (by rw [← value_counts_eq hce]; exact hv)
+    obtain ⟨b', rfl⟩ := Objects.counts_log hce' hv'
+    have hw : Objects.width Γ'.names e = Objects.width Γ.names e := by rw [hN]
+    rw [hw] at hX
+    refine ⟨_, Objects.discard_run hv', u, hu.weaken (fun _ h => h) (by rw [if_pos hce]; exact Marks.fuse _),
+      rfl, rfl, ?_, hp⟩
+    simp only [hce, hce', if_true, Objects.fuse_spans, hw]
+    rcases hX.cover (.bytes .pending b' (POfs.unsigned POfs.zero)
+        (POfs.unsigned POfs.zero + Objects.width Γ.names e)) (by simp [Objects.span]) with
+      ⟨a, ha, hr⟩ | ⟨_, _, _, _, e, he⟩
+    · have hb : u.maps b b' := by
+        simp only [Objects.span, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+        rcases ha with rfl | rfl <;> cases hr <;> assumption
+      exact .both (.bytes hb (.same _) (Int.le_refl _) (Int.le_refl _) fun _ => ⟨rfl, rfl⟩) .nil
+    · cases e
+      exact .right he (.left .nil)
+  · refine ⟨_, Objects.discard_run hv', u, hu.weaken (fun _ h => h) (by rw [if_neg hce]; exact .refl _),
+      rfl, rfl, ?_, hp⟩
+    rw [if_neg hce]
+    dsimp only
+    split
+    · exact hX.fused
+    · exact hX
 
 theorem SimT.ref {x : Option (Out α)} {y z : Option (Out β)} (h : SimT E S w P x y) (k : Ref y z) :
     SimT E S w P x z := by

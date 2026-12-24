@@ -747,7 +747,7 @@ theorem literal_world (T : Named w Γ Γ' x a₀ a g) {p e : C.exp} {es : List C
         (List.mem_map.mpr ⟨l, hl, ?_⟩))), hs.mono fun hb => by simpa only [World.maps, hmap] using hb⟩
       obtain ⟨_, _, _, rfl⟩ := isRead_iff.mp hlr; rfl
     · refine ⟨.bytes .pending a₀ (POfs.unsigned o) (POfs.unsigned o + Γ.names.size s), ?_,
-        .bytes (by simpa only [World.maps, hmap] using hmaps) (.same _) h₁ h₂⟩
+        .bytes (by simpa only [World.maps, hmap] using hmaps) (.same _) h₁ h₂ fun h => nomatch h⟩
       exact List.mem_append_right _ (List.mem_append_right _ (.head _))
   · rw [hspill.quiet]
     symm
