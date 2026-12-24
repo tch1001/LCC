@@ -23,6 +23,7 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   rip : s.rip = E.at f pos
   regs : RegRel E.w rs s.regs
   flags : FlagRel rs s.flags
+  floats : FloatRel E.w rs s.xmm
   mem : MemRel E.w m s.mem
   bounded : Bounded m E.w.stk
   data : Data E.w m s.mem
@@ -45,7 +46,7 @@ theorem Facts.arrive {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs)
   obtain ⟨l,B,hl,hB,rfl,hab⟩ := hr
   have hab' := hab
   obtain ⟨hf,_,hk,hlink,_,hp,hc,_⟩ := hab
-  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,h.flags,h.mem,h.bounded,h.data,h.outside,
+  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,h.flags,h.floats,h.mem,h.bounded,h.data,h.outside,
     h.stack,h.low,h.frame.mono hab',h.kept.sub hk,fun hl => h.link (hlink hl),
     fun r hr => h.plain r (hp _ hr),fun r hr => h.clean r (hc _ hr)⟩
   rw [hf]
@@ -56,6 +57,7 @@ structure Done (E : Env) (rs : regset) (m : LCC.Mem) (s : State) : Prop where
   pc : rs .PC = Vnullptr
   sp : rs (.IR .RSP) = .Vptr E.w.stk (POfs.repr stackSize)
   regs : RegRel E.w rs s.regs
+  floats : FloatRel E.w rs s.xmm
   rip : s.rip = BitVec.ofNat 64 (read E.entry.mem E.w.top 8)
   stop : E.Stop s
   mem : MemRel E.w m s.mem
@@ -69,6 +71,7 @@ structure Entered (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (e : Nat) (c
   sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (e : Int))
   regs : RegRel E.w rs s.regs
   flags : FlagRel rs s.flags
+  floats : FloatRel E.w rs s.xmm
   mem : MemRel E.w m s.mem
   bounded : Bounded m E.w.stk
   data : Data E.w m s.mem

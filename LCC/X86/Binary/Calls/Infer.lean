@@ -33,7 +33,13 @@ def area (code : Asm.code) (frame : Nat) : Nat × Nat :=
 def needs (facts : Option Abs) (i : Asm.Instruction) : Bool :=
   match facts, access i with
   | none, _ => false
-  | some A, none => (indirect i).isSome || (scalars i).any fun r => decide (num r ∉ A.plain)
+  | some A, none => (indirect i).isSome || (scalars i).any (fun r => decide (num r ∉ A.plain)) ||
+    match accessV i with
+    | some (load,_,ch,.Addrmode _ _ (.inr _)) => !load && !small ch
+    | some (load,_,ch,.Addrmode b x (.inl o)) =>
+      !(decide (b = some .RSP ∧ x = none ∧ 0 ≤ o) || decide (b = some .RAX ∧ x = none ∧ A.link = true ∧ load = true) ||
+        (load || small ch) && (parts (.Addrmode b x (.inl o))).all fun r => decide (num r ∈ A.clean))
+    | none => false
   | some _, some (_,.Addrmode _ _ (.inr _)) => false
   | some A, some (x,.Addrmode b none (.inl o)) =>
     !(decide (b = some .RSP ∧ 0 ≤ o) || decide (b = some .RAX ∧ A.link = true) || direct A x b.toList)
@@ -85,9 +91,13 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
       match i with
       | .Pleaq d (.Addrmode none none (.inr _)) | .Pmov_rs d _ => next (A.fetched .Mint64 d)
       | _ =>
-        match lower i with
-        | some ops => next (A.after i ops)
-        | none => []
+        match accessV i with
+        | some (false,_,ch,.Addrmode (some .RSP) none (.inl o)) => next (A.spilled ch o.toNat)
+        | some _ => next A
+        | none =>
+          match lower i with
+          | some ops => next (A.after i ops)
+          | none => if (pooled i).isSome then next A else []
 
 abbrev FactTable := Array (Option Abs)
 
@@ -152,9 +162,14 @@ def fixpoint (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → L
 
 /-- Bytes of stack arguments read through the back link. -/
 def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
+  let read (i : Asm.Instruction) : Option (MemoryChunk × Addrmode) :=
+    match access i with
+    | some (.load _ ch,a) => some (ch,a)
+    | some _ => none
+    | none => (accessV i).bind fun x => if x.1 then some x.2.2 else none
   (code.zip facts).foldl (fun n i =>
-    match access i.1, i.2 with
-    | some (.load _ ch,.Addrmode (some .RAX) none (.inl o)), some A =>
+    match read i.1, i.2 with
+    | some (ch,.Addrmode (some .RAX) none (.inl o)), some A =>
       if A.link then max n (o.toNat + width ch) else n
     | _, _ => n) 0
 

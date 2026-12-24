@@ -30,13 +30,17 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
     v.shared = true ∧ v'.shared = true ∧ v.meets v' = true
   frozen : ∀ v ∈ V, v.shared = true → ∀ g, Genv.find_var_info (Genv.globalenv p) v.block = some g → g.gvar_readonly = true
   names : (V.map Var.block).Nodup
-  constant : ∀ f ∈ T, ∀ v ∈ V, Separate f.addr f.body.length v.addr v.size
+  constant : ∀ f ∈ T, ∀ x ∈ f.texts, ∀ v ∈ V, Separate x.1 x.2.length v.addr v.size
+  /-- Two pooled constants are the same or have no common address, and none
+      meets a function. -/
+  pooled : ∀ f ∈ T, ∀ x ∈ f.pool, (∀ g ∈ T, Separate x.1 x.2.length g.addr g.body.length) ∧
+    ∀ g ∈ T, ∀ y ∈ g.pool, x = y ∨ Separate x.1 x.2.length y.1 y.2.length
   sound : ∀ f ∈ T, f.Sound T V
   lengths : ∀ f ∈ T, f.lines.length < 2^64
   /-- Registers hold no pointer at the start except RSP. -/
   main : ∃ f ∈ T, f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given
   /-- Link-time addresses leave room for a stack above them. -/
-  bounded : ∀ f ∈ T, f.addr + f.body.length ≤ 2^45
+  bounded : ∀ f ∈ T, ∀ x ∈ f.texts, x.1 + x.2.length ≤ 2^45
   extent : ∀ v ∈ V, v.addr + v.size ≤ 2^45
   /-- No variable is at the null address. -/
   positive : ∀ v ∈ V, 0 < v.addr
@@ -54,16 +58,16 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
     below the return slot are ordinary writable stack. -/
 structure Entry (p : Asm.program) (T : List Fn) (V : List Var) (bias depth : Nat) (s : State) : Prop where
   rip : ∀ f ∈ T, f.id = p.prog_main → s.rip = BitVec.ofNat 64 (bias + f.addr)
-  code : ∀ f ∈ T, Machine.Holds s.mem (bias + f.addr) f.body
+  code : ∀ f ∈ T, ∀ x ∈ f.texts, Machine.Holds s.mem (bias + x.1) x.2
   data : ∀ v ∈ V, Machine.Holds s.mem (bias + v.addr) (v.load bias)
   /-- Code which contains link-time addresses is where it was linked. -/
   still : ∀ f ∈ T, f.fixed = true → bias = 0
-  range : ∀ f ∈ T, bias + f.addr + f.body.length ≤ 2^64
+  range : ∀ f ∈ T, ∀ x ∈ f.texts, bias + x.1 + x.2.length ≤ 2^64
   extent : ∀ v ∈ V, bias + v.addr + v.size < 2^64
   /-- The stack region neither wraps nor meets the code or the data. -/
   room : depth < (s.regs rsp).toNat
   high : (s.regs rsp).toNat + 8 < 2^64
-  apart : ∀ f ∈ T, Separate ((s.regs rsp).toNat - depth) depth (bias + f.addr) f.body.length
+  apart : ∀ f ∈ T, ∀ x ∈ f.texts, Separate ((s.regs rsp).toNat - depth) depth (bias + x.1) x.2.length
   clear : ∀ v ∈ V, Separate ((s.regs rsp).toNat - depth) (depth + 8) (bias + v.addr) v.size
 
 /-- The variables at their loaded addresses. -/
@@ -268,15 +272,15 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
   · exact fun _ => rfl
   · exact entry.code
   · exact entry.range
-  · intro f hf
-    have := entry.apart f hf
+  · intro f hf x hx
+    have := entry.apart f hf x hx
     have := entry.room
-    change bias + f.addr + f.body.length ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ bias + f.addr
+    change bias + x.1 + x.2.length ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ bias + x.1
     omega
-  · intro f hf b' a n hp
+  · intro f hf x hx b' a n hp
     obtain ⟨v,hv,rfl,rfl,rfl⟩ := placed_inv hp
-    have := h.constant f hf v hv
-    change bias + f.addr + f.body.length ≤ _ ∨ _ ≤ bias + f.addr
+    have := h.constant f hf x hx v hv
+    change bias + x.1 + x.2.length ≤ _ ∨ _ ≤ bias + x.1
     omega
   · exact h.imports
 
@@ -404,6 +408,9 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       trivial
   · intro c n hc
     exact nomatch hc
+  · intro r
+    rw [show entryRegs p (.Vptr b (ofs 0)) .Vundef (.FR r) = .Vundef by simp [entryRegs, Pregmap.set, Pregmap.init]]
+    trivial
   · constructor
     · intro b' o q hq
       unfold World.addr at hq
