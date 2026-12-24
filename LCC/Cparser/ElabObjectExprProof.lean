@@ -10,7 +10,7 @@ import LCC.Cparser.ObjectTempLiteral
 namespace LCC.Cparser.ElabProof.Objects
 
 open Scalars (number)
-open CSemantics.Objects (Names Out Item Composites after apart effects evalBinary evalUnary rvalue
+open CSemantics.Objects (Names Out Item Composites after apart effects evalBinary evalUnary load rvalue
   converted store member)
 open CSemantics.Objects.Temp (origin only_find)
 open CSemantics.Objects.Temp.Literal (Part setAll parts_initial)
@@ -94,7 +94,7 @@ theorem locate_eval (hN : Γ'.names = N) {p k o b} (h : locate N p = some (k, o)
 /-- The value and the effect of an assignment to a known place. -/
 theorem assign_item {K : Composites} {s t : Ty} {u i m} {r : Mem → Option (Out Item)} :
     evalBinary K .Oassign t s u (some (i, m, [])) r = do
-      let (v, m, X) ← converted K s (i.type t) (r m)
+      let (v, m, X) ← assigned K s (i.type t) (r m)
       let (w, m, Y) ← store K t i v m
       guard (apart (effects X) Y)
       return (.value w, m, X ++ Y) := by
@@ -104,7 +104,7 @@ theorem assign_item {K : Composites} {s t : Ty} {u i m} {r : Mem → Option (Out
       let (w, m, Z) ← store K t i w m
       guard (apart (effects Y) Z)
       return (Item.value w, m, Y ++ Z)) = _
-  simp only [converted, bind, pure, Option.bind_assoc, Option.bind_some]
+  simp only [assigned, bind, pure, Option.bind_assoc, Option.bind_some]
 
 /-- A step converts to the same type and stores in the same way as an
     assignment to the path that it aims at. -/
@@ -124,21 +124,25 @@ theorem eval_null (hN : Γ'.names.toComposites = layout Γ.env) (m : Mem) :
     CSemantics.Objects.number, CSemantics.Mode.eval_const]
   rfl
 
+/-- The right side `e` of an assignment to an object of type `t`. -/
+def assignedAt (τ : Bool) (Γ : CSemantics.Objects.Ctx) (t : Ty) (m : Mem) (e : C.exp) : Option (Out Val) := do
+  assigned Γ.names.toComposites (← Γ.type e) t (CSemantics.Mode.eval τ Γ m e)
+
 theorem TypedConstant.valueAt {s e} (h : TypedConstant s e) (hN : Γ'.names = N)
     (hK : N.toComposites = layout Γ.env) (t : Ty) (m : Mem) :
-    CSemantics.Mode.valueAt τ Γ' t m e = s.constantAt (layout Γ.env) t m := by
+    assignedAt τ Γ' t m e = s.constantAt (layout Γ.env) t m := by
   subst hN
   cases h with
   | number h =>
-      rw [CSemantics.Mode.valueAt, Source.constantAt, hK, ← h,
+      rw [assignedAt, Source.constantAt, hK, ← h,
         CSemantics.Objects.number, CSemantics.Mode.eval_const]
       rfl
   | real =>
-      rw [CSemantics.Mode.valueAt, Source.constantAt, hK, CSemantics.Objects.zeroReal,
+      rw [assignedAt, Source.constantAt, hK, CSemantics.Objects.zeroReal,
         CSemantics.Mode.eval_const, CSemantics.Objects.eval]
       cases CSemantics.Objects.real _ _ <;> rfl
   | null =>
-      rw [CSemantics.Mode.valueAt, Source.constantAt, hK, eval_null hK]
+      rw [assignedAt, Source.constantAt, hK, eval_null hK]
       rfl
 
 theorem TypedConstant.source {s e} (h : TypedConstant s e) (t : Ty) (m : Mem) :
@@ -149,7 +153,7 @@ theorem TypedConstant.source {s e} (h : TypedConstant s e) (t : Ty) (m : Mem) :
 theorem Aims.value {k b s p} (h : Aims N k s p) (hN : Γ'.names = N) (hb : Γ'.find k = some b)
     {ty} (hy : (N.type ty).isSome) (e : C.exp) (u : C.typ) (m : Mem) :
     CSemantics.Mode.value τ Γ' m (.mk (.EBinop .Oassign p e u) ty) = do
-      let (v, m, X) ← CSemantics.Mode.valueAt τ Γ' s.goal m e
+      let (v, m, X) ← assignedAt τ Γ' s.goal m e
       let (w, m, Y) ← store N.toComposites s.type (s.spot.item b) v m
       guard (apart (effects X) Y)
       return (w, m, X ++ Y) := by
@@ -159,11 +163,11 @@ theorem Aims.value {k b s p} (h : Aims N k s p) (hN : Γ'.names = N) (hb : Γ'.f
   obtain ⟨t, ht, hg, hs⟩ := h.goal b
   rw [CSemantics.Mode.value, CSemantics.Mode.eval_binop, locate_eval rfl h.place hb]
   simp only [CSemantics.Objects.Ctx.type, ht, hy, bind, Option.bind_some,
-    CSemantics.Mode.valueAt]
+    assignedAt]
   cases Γ'.names.type e.etyp with
   | none => rfl
   | some =>
-      simp only [Option.bind_some, assign_item, hg, hs, bind, pure, rvalue, Option.bind_assoc,
+      simp only [Option.bind_some, assign_item, hg, hs, bind, pure, load, Option.bind_assoc,
         CSemantics.Objects.fetch, List.append_nil]
 end
 
@@ -392,15 +396,15 @@ theorem TypedParts.setAll {ss ps b} {Γ₀ : CSemantics.Objects.Ctx} (h : TypedP
       change ∀ m, CSemantics.Objects.Temp.eval Γ' m _ = _ at he'
       obtain ⟨u, hu, hg, hst⟩ := ha.goal b
       rw [setAll, assignAll, Part.set,
-        Source.valueAt, Objects.valueAt, CSemantics.Objects.Ctx.type, CSemantics.Objects.Ctx.type,
+        Source.valueAt, CSemantics.Objects.Ctx.type, CSemantics.Objects.Ctx.type,
         hN, L.names, hu, he.type, L.env, eval₀ ha, L.layout]
       simp only [bind, pure, Option.bind_assoc, Option.bind_some, assign_item, hg, hst, he', ih]
   | s :: ss, .give p e :: ps, .constant ha hc hs, within =>
       have ih := hs.setAll L hτ hN hb (i := i) (fun s hs => within s (List.mem_cons_of_mem _ hs))
       obtain ⟨u, hu, hg, hst⟩ := ha.goal b
       have hv := hc.valueAt (τ := true) L.names L.layout s.goal
-      simp only [CSemantics.Mode.valueAt, CSemantics.Objects.Ctx.type, L.names, L.layout] at hv
-      change ∀ m, (W.names.type e.etyp).bind (fun t => converted _ t s.goal (CSemantics.Objects.Temp.eval Γ' m e)) = _ at hv
+      simp only [assignedAt, CSemantics.Objects.Ctx.type, L.names, L.layout] at hv
+      change ∀ m, (W.names.type e.etyp).bind (fun t => assigned _ t s.goal (CSemantics.Objects.Temp.eval Γ' m e)) = _ at hv
       rw [CSemantics.Objects.Temp.Literal.setAll, assignAll, Part.set, CSemantics.Objects.Ctx.type, CSemantics.Objects.Ctx.type,
         hN, L.names, hu, eval₀ ha, L.layout, hc.source, ← hv]
       simp only [bind, pure, Option.bind_assoc, Option.bind_some, assign_item, hg, hst, ih]
@@ -432,6 +436,6 @@ theorem TypedExpr.valueAt {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (
 theorem TypedExpr.test {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m : Mem) :
     CSemantics.Mode.test Γ.temps Γ' m t = test Γ ρ m (some e) := by
   rw [CSemantics.Mode.test, Objects.test, CSemantics.Objects.Ctx.type, L.names, h.type,
-    h.value L, L.env]
+    h.eval L, L.env, L.layout]
 
 end LCC.Cparser.ElabProof.Objects

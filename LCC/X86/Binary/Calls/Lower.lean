@@ -71,7 +71,7 @@ def Op.writes : Op → List Reg
   | .constant k d _ => if k = some .cmp ∨ k = some .test then [] else [d]
   | .mulPair .. | .divPair .. => [0,2]
   | .extend _ => [2]
-  | .store .. | .jmp .. | .jmpReg _ => []
+  | .store .. | .jmp .. | .jmpReg _ | .constantV .. => []
   | .call _ | .callReg _ | .ret => [rsp]
   | .movs .. => [1,6,7]
 
@@ -89,6 +89,27 @@ theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k
     cases double <;> cases wide <;> exact set_other fun e => hr (by simp [Vector.writes, e])
   | arith double | compare double | ofInt double => cases double <;> rfl
   | _ => rfl
+
+/-- The instruction for an operation at an address. Plain moves of 32 and 64
+    bits have their own form. -/
+def Move.at (m : Move) (x : Address) : Op :=
+  match m with
+  | .load .b4 false d => .load false d x
+  | .load .b8 false d => .load true d x
+  | .store .b4 r => .store false x r
+  | .store .b8 r => .store true x r
+  | m => .move m x
+
+theorem Move.at_exec {m : Move} {x next choice s} :
+    (m.at x).exec next choice s = some (m.exec (x.eval s.regs) { s with rip := next }) := by
+  unfold Move.at
+  split <;> rfl
+
+/-- A load of n bytes which are not taken for a value. -/
+def Move.take (n : Size) (d : Reg) : Move :=
+  match n with
+  | .b4 | .b8 => .load n false d
+  | _ => .merge n d
 
 /-- The operation with this value as an immediate operand. -/
 def Op.fill : Op → Word → Op
@@ -110,6 +131,7 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     cases h
     exact Move.exec_writes hr
   | vector => cases h; exact Vector.exec_writes hr
+  | constantV k => cases k <;> cases h <;> rfl
   | literal | lea32 | lea64 | setcc | movzb | movslq | widen | narrow | shld =>
     cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
   | load wide =>

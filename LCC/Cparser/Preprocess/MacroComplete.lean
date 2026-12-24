@@ -5,77 +5,80 @@ namespace LCC.Cparser.Preprocess
 /-- The property holds at every budget from some threshold onward. -/
 def Sufficient (P : Nat → Prop) : Prop := ∃ n, ∀ fuel ≥ n, P fuel
 
-theorem Arguments.complete (h : Arguments n cur done input args tail) :
-    arguments n cur.reverse done.reverse input = some (args, tail) := by
-  induction h with
-  | finish => rw [arguments.eq_def]; simp
-  | push _ ih => rw [arguments.eq_def]; simpa using ih
-  | pop _ ih => rw [arguments.eq_def]; simpa using ih
-  | separator _ ih => rw [arguments.eq_def]; simpa using ih
-  | other notOpen notClose comma _ ih =>
-    rw [arguments.eq_def]
-    simpa [notOpen, notClose, show ¬(_ = "," ∧ _ = 0) from fun h => comma h.1 h.2] using ih
-
-theorem Substitutes.complete (h : Substitutes bindings input out) :
-    input.flatMap (fun tok => (bindings.lookup tok).getD [tok]) = out := by
-  induction h with
-  | nil => rfl
-  | keep missing _ ih => simp [missing, ih]
-  | replace entry _ ih => simp [entry, ih]
-
-theorem Expands.complete (h : Expands defs off input out) :
-    Sufficient (fun fuel => expand defs off fuel input = some out) := by
-  induction h using Expands.rec
-    (motive_2 := fun off input out _ =>
-      Sufficient (fun fuel => expandArgs defs off fuel input = some out))
-  · exact ⟨0, fun _ _ => by simp [expand]⟩
-  · rename_i t off ts rest ok enabled missing _ ih
+theorem Rescans.complete (h : Rescans defs input out) :
+    Sufficient (fun fuel => rescan defs fuel input = some out) := by
+  induction h using Rescans.rec
+    (motive_2 := fun used input out _ =>
+      Sufficient (fun fuel => prescan defs fuel used input = some out))
+  · exact ⟨0, fun _ _ => by simp [rescan]⟩
+  · rename_i ok missing _ ih
     obtain ⟨n, next⟩ := ih
     refine ⟨n + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · have tail := next fuel (by omega)
-      simp [expand, guard, ok, enabled, missing, tail]
-  · rename_i t off body repl ts rest ok enabled found _ _ ih₁ ih₂
-    obtain ⟨n, bodyOK⟩ := ih₁
-    obtain ⟨m, tailOK⟩ := ih₂
+    · simp [rescan, guard, ok, missing, next fuel (by omega)]
+  · rename_i ok found sure _ ih
+    obtain ⟨n, next⟩ := ih
+    refine ⟨n + 1, ?_⟩
+    rintro (_ | fuel) bound
+    · omega
+    · simp [rescan, guard, ok, found, sure, next fuel (by omega)]
+  · rename_i params body ts rest off ok sure found no _ ih
+    obtain ⟨n, next⟩ := ih
+    refine ⟨n + 1, ?_⟩
+    rintro (_ | fuel) bound
+    · omega
+    · rw [rescan]
+      simp only [guard, ok, if_true, found, List.contains_iff_mem, sure, if_false, next fuel (by omega)]
+      cases h : Marked.trimLeft ts with
+      | nil => rfl
+      | cons t rest =>
+        obtain ⟨t, off⟩ := t
+        have : t ≠ "(" := by rintro rfl; exact no _ _ h
+        simp [this]
+  · rename_i ok sure fresh found grammar new _ ih
+    obtain ⟨n, next⟩ := ih
+    refine ⟨n + 1, ?_⟩
+    rintro (_ | fuel) bound
+    · omega
+    · simp [rescan, guard, ok, sure, fresh, found, grammar, replace_iff.mpr new, next fuel (by omega)]
+  · rename_i ok sure fresh found openParen parse arity grammar _ new _ ih₁ ih₂
+    obtain ⟨n, argsOK⟩ := ih₁
+    obtain ⟨m, next⟩ := ih₂
     refine ⟨max n m + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · have replacement := bodyOK fuel (by omega)
-      have tail := tailOK fuel (by omega)
-      simp [expand, guard, ok, enabled, found, replacement, tail]
-  · rename_i t off params body afterName ts raw tail pending template values subst repl rest
-      ok enabled found openParen parse arity prepared _ substitution _ _ ih₁ ih₂ ih₃
-    obtain ⟨n, argsOK⟩ := ih₁
-    obtain ⟨m, bodyOK⟩ := ih₂
-    obtain ⟨k, tailOK⟩ := ih₃
-    refine ⟨max n (max m k) + 1, ?_⟩
-    rintro (_ | fuel) bound
-    · omega
-    · have args := argsOK fuel (by omega)
-      have replacement := bodyOK fuel (by omega)
-      have suffix := tailOK fuel (by omega)
-      have parsed : arguments 0 [] [] ts = some (raw, tail) := parse.complete
-      have inserted : substitute params values template = subst := substitution.complete
-      simp [expand, guard, ok, enabled, found, openParen, parsed, arity, prepared.complete, args,
-        inserted, replacement, suffix]
-  · exact ⟨0, fun _ _ => by simp [expandArgs]⟩
-  · rename_i ordinary _ _ ih₁ ih₂
+    · have parsed := parse.complete
+      simp only [List.reverse_nil] at parsed
+      simp [rescan, guard, ok, sure, fresh, found, openParen, parsed, arity, grammar, argsOK fuel (by omega),
+        replace_iff.mpr new, next fuel (by omega)]
+  · exact ⟨0, fun _ _ => by simp [prescan]⟩
+  · rename_i use _ _ ih₁ ih₂
     obtain ⟨n, argOK⟩ := ih₁
     obtain ⟨m, tailOK⟩ := ih₂
     refine ⟨max n m + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · have arg := argOK fuel (by omega)
-      have tail := tailOK fuel (by omega)
-      simp [expandArgs, ordinary, arg, tail]
-  · rename_i pass _ ih
+    · simp [prescan, use, argOK fuel (by omega), tailOK fuel (by omega)]
+  · rename_i use _ ih
     obtain ⟨n, tailOK⟩ := ih
     refine ⟨n + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · have tail := tailOK fuel (by omega)
-      simp [expandArgs, pass, tail]
+    · simp [prescan, use, tailOK fuel (by omega)]
+
+theorem Rescans.unique (a : Rescans defs input out) (b : Rescans defs input out') : out = out' := by
+  obtain ⟨n, ha⟩ := a.complete
+  obtain ⟨m, hb⟩ := b.complete
+  exact Option.some.inj ((ha _ (Nat.le_max_left n m)).symm.trans (hb _ (Nat.le_max_right n m)))
+
+theorem Expands.complete (h : Expands defs off input out) :
+    Sufficient (fun fuel => expand defs off fuel input = some out) := by
+  obtain ⟨v, hv, none, rfl⟩ := h
+  obtain ⟨n, ok⟩ := hv.complete
+  refine ⟨n, fun fuel bound => ?_⟩
+  have : v.all (fun t => (defs.lookup t.1).isNone) = true :=
+    List.all_eq_true.mpr fun t ht => Option.isNone_iff_eq_none.mpr (none t ht)
+  simp only [expand, ok fuel bound, Option.bind_some, this, if_true]
 
 end LCC.Cparser.Preprocess

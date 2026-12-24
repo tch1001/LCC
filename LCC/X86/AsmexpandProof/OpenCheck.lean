@@ -194,27 +194,26 @@ def openCheck (F : Meaning) (fuel : Nat) (p tp : Asm.program) : Bool :=
   match sourceStart p, start tp with
   | some s, some t =>
     match openRun (sourceTick F (Genv.globalenv p)) result fuel [] s,
-        openRun (tick F (Genv.globalenv tp)) exitResult fuel [] t with
+        openRun (tick F (Genv.globalenv tp)) (exitAt (Genv.globalenv tp).genv_next) fuel [] t with
     | some r, some r' => decide (r = r')
     | _, _ => false
   | _, _ => false
 
-theorem exit_stops {F : Meaning} {ge : genv} {s : Asm.State} {r : Int32}
-    (h : exitResult s = some r) : tick F ge s = none := by
-  have closed := AsmexpandProof.exit_stops (ge := ge) h
+theorem exit_stops {F : Meaning} {ge : genv} {stk : Block} {s : Asm.State} {r : Int32}
+    (h : exitAt stk s = some r) : tick F ge s = none := by
   cases s with
   | State rs m =>
-    have hp : rs .PC = Vnullptr := by
-      simp only [exitResult] at h
-      split at h <;> try contradiction
-      split at h <;> try contradiction
-      cases result_sound h with
-      | final_state_intro _ _ _ hpc _ => exact hpc
+    have hp := (exitAt_iff.mp h).1
+    have closed : AsmexpandProof.tick exec ge (.State rs m) = none := by
+      simp only [AsmexpandProof.tick, hp, Vnullptr, Archi.ptr64, if_true]
     have : arrived ge rs = none := by
       unfold arrived
       rw [hp]
       simp [Vnullptr,Archi.ptr64]
-    simp only [tick, entered, assisted, this, Option.bind_none, closed, Option.map_none]
+    have h1 : entered ge rs = none := by rw [entered, this]; rfl
+    have h2 : assisted ge rs = none := by rw [assisted, this]; rfl
+    have h3 : managed ge rs = none := by rw [managed, this]; rfl
+    simp only [tick, h1, h2, h3, closed, Option.map_none]
 
 theorem deterministic (F : Meaning) (tp : Asm.program) : SemDeterministic (semantics F tp) := by
   constructor
@@ -225,7 +224,7 @@ theorem deterministic (F : Meaning) (tp : Asm.program) : SemDeterministic (seman
   · intro _ _ h h'
     exact Option.some.inj ((show start tp = some _ from h).symm.trans h')
   · intro s _ _ h h'
-    exact Option.some.inj ((show exitResult s = some _ from h).symm.trans h')
+    exact Option.some.inj ((show exitAt _ s = some _ from h).symm.trans h')
   · intro _ _ h _ _ hn
     have := (exit_stops h).symm.trans (show tick F _ _ = some _ from hn)
     contradiction

@@ -96,8 +96,7 @@ theorem setUp_sized {N : Names} {Λ : Layout} : ∀ (os : List Object) {m m' : M
       obtain ⟨⟨_, m₁, X⟩, he, h⟩ := Option.bind_eq_some_iff.mp h
       refine setUp_sized os h ?_
       have hφ : LocalOracle (Ctx.mk N Λ (fun _ _ _ _ => none) []).call := fun _ _ _ => .none
-      obtain ⟨_, _, hf, _⟩ := perform_local hφ es _ _ _ _ he
-      have hf := hf _ (Pos.le_refl _)
+      have hf := (perform_local hφ es).frame he (Pos.le_refl _)
       exact ⟨Pos.lt_le_trans hs.valid hf.next, (hf.access b hs.valid).trans hs.access⟩
 
 theorem foldlM_sized : ∀ (xs : List (Block × List Memval)) {m m' : Mem},
@@ -150,7 +149,7 @@ def objectExtents (N : Names) (os : List Object) : Option (List (Nat × (Int × 
   os.mapM fun o => do return (o.stamp, ← o.extent N)
 
 def literalExtents (os : List Object) : Option (List (C.constant × (Int × Permission))) :=
-  (os.flatMap objectLiterals).eraseDups.mapM fun c => do return (c, ((← bytes c).length, .Readable))
+  (distinct (os.flatMap objectLiterals)).mapM fun c => do return (c, ((← bytes c).length, .Readable))
 
 theorem mapM_pair {α β γ} {g : α → γ} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
     xs.mapM f = some ys → xs.mapM (fun x => do return (g x, ← f x)) = some ((xs.map g).zip ys)
@@ -287,8 +286,8 @@ theorem place_sized {N : Names} {os : List Object} {gs : List Block} {Λ : Layou
   cases h
   have hu : (os.map Object.stamp).Nodup := by
     simpa [guard, Option.guard] using hu
-  have hc : ((os.flatMap objectLiterals).eraseDups).Nodup := nodup_eraseDups _ _ (Nat.le_refl _)
-  generalize hcs : (os.flatMap objectLiterals).eraseDups = cs at *
+  have hc : (distinct (os.flatMap objectLiterals)).Nodup := (List.mergeSort_perm _ _).nodup_iff.mpr (nodup_eraseDups _ _ (Nat.le_refl _))
+  generalize hcs : distinct (os.flatMap objectLiterals) = cs at *
   have lt := mapM_len hts
   have lp := mapM_len hps
   obtain ⟨lb, hd, _, _, hz⟩ := reserve_sized _ hr

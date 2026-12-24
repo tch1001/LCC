@@ -7,7 +7,7 @@
 
   Run it from the project root.
 
-  The flags are -DNAME=VALUE, -funstructured-switch, -fpacked-structs and
+  The flags are -DNAME, -DNAME=VALUE, -funstructured-switch, -fpacked-structs and
   -I DIR; -fstruct-passing and -std=c11 are on. All C files and headers of a
   DIR can be included.
 
@@ -194,9 +194,45 @@ def because [ABI] (T : AArch64.Cfrontend.C2CProof.Objects.Table) (f : C.fundef) 
   | _, _ => "the type of a variable"
 end
 
+section
+open AArch64.Cparser.CSemantics (Objects.names Objects.objects Objects.externals Objects.functions Objects.distinct
+  Objects.validateObject Objects.objectLiterals)
+open AArch64.Cparser.CSemantics.Objects.Temp
+open FrontendHook LCC.Cparser.Diagnostics
+
+/-- Where the driver's passes and the normal form of `Objects.Temp` differ. -/
+def unlike [ABI] (opts : FrontendHook.Options) (name : String) (c : Capture) : List String := Id.run do
+  let .ok (_, d) := Diag.run ((AArch64.Cparser.Elab.elab_file c.parsed).run (elabInput opts.flags name))
+    (DiagState.reset { opts.diagnostics with messages := #[] }) | return ["Elab"]
+  let .ok (t, _) := traceTransforms opts.flags initialEnvironment.1 c.tr.elabState c.typed d | return ["the passes"]
+  let some N := Objects.names c.typed {} | return ["types"]
+  let p := hide N c.typed
+  let some N := Objects.names p {} | return ["types"]
+  let some os := Objects.objects p | return ["definitions"]
+  let base : Plan := ⟨top p, true⟩
+  let all := os ++ Objects.externals p os
+  let mut out := []
+  for f in Objects.functions p do
+    unless placed N base f do out := s!"the objects of {f.fd_name.name}" :: out
+  unless Objects.distinct ((all.map (lowerObject N base)).flatMap Objects.objectLiterals) ==
+      Objects.distinct (all.flatMap Objects.objectLiterals) do out := "literals" :: out
+  if out != [] then return out.reverse
+  unless fits N base p os do return ["functions that are called"]
+  let r := lowerProgram N base p
+  match Objects.names r {}, Objects.names t.result.program {}, Objects.objects r, Objects.objects t.result.program with
+  | some N, some N', some as, some bs =>
+    for (a, b) in as.zip bs do
+      unless Objects.validateObject N N' a b do out := (match a with
+        | .function f => f.fd_name.name
+        | .variable x .. | .external x _ => x.name) :: out
+    return out.reverse
+  | _, _, _, _ => return ["types"]
+end
+
 /-- What `linkedPasses` does not accept. -/
 def rejected [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
-  if !unitPasses temps opts name c then "C-to-C passes" else
+  if !unitPasses temps opts name c then
+    "C-to-C passes" ++ (if temps then ": " ++ ", ".intercalate (unlike opts name c) else "") else
   let T := Cfrontend.C2CProof.Objects.tableOf c.tr.c2cState c.tr.cAst
     (Cfrontend.C2CProof.Objects.interned c.tr.c2cState.atoms c.tr.cAst)
   let functions := match Cparser.CSemantics.Objects.names c.tr.cAst T.names with
@@ -347,20 +383,27 @@ def flag (env : Preprocess.Env) (flags : Clflags) (f : String) :
   | "-funstructured-switch" => return (env, { flags with option_funstructured_switch := true })
   | "-fpacked-structs" => return (env, { flags with option_fpacked_structs := true })
   | f =>
-    let [name, value] := (f.drop 2).toString.splitOn "=" | throw (.userError s!"unknown flag {f}")
+    let (name, value) ← match (f.drop 2).toString.splitOn "=" with
+      | [name] => pure (name, "1")
+      | [name, value] => pure (name, value)
+      | _ => throw (.userError s!"unknown flag {f}")
     unless f.startsWith "-D" do throw (.userError s!"unknown flag {f}")
     let env := match value.toNat? with
       | some n => { env with predefined := env.predefined ++ [(name, n)] }
       | none => { env with aliases := env.aliases ++ [(name, value)] }
     return (env, { flags with prepro_options := f :: flags.prepro_options })
 
-/-- The files of a directory, under the names with which they are included. -/
+/-- The files of a directory, under the names with which they are included, and
+    the headers of the directory above. -/
 def included (dir : String) : IO Preprocess.Headers := do
   let mut headers := []
+  for entry in ← System.FilePath.readDir (dir ++ "/..") do
+    if entry.fileName.endsWith ".h" then
+      headers := (s!"\"../{entry.fileName}\"", ← IO.FS.readFile entry.path) :: headers
   for entry in ← System.FilePath.readDir dir do
     if entry.fileName.endsWith ".c" || entry.fileName.endsWith ".h" then
       let text ← IO.FS.readFile entry.path
-      headers := (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
+      headers := (s!"\"{entry.path}\"", text) :: (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
   return headers
 
 /-- Options with an argument: directories, and the executable file. -/
@@ -387,11 +430,12 @@ def main (args : List String) : IO UInt32 := do
     return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
   let env : Preprocess.Env :=
     { headers := (← dirs.mapM included).flatten ++ standard
-      predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1)]
+      predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1),
+        ("__aarch64__", 1)]
       aliases := [("__COMPCERT_WCHAR_TYPE__", wchar)] }
   let flags : Clflags :=
     { use_standard_headers := false, option_std := "c11", option_fstruct_passing := true
-      prepro_options := ("-nostdinc" :: (dirs ++ [fixtures, runtime]).map ("-I" ++ ·)).reverse }
+      prepro_options := ("-D__aarch64__=1" :: "-nostdinc" :: (dirs ++ [fixtures, runtime]).map ("-I" ++ ·)).reverse }
   let (env, flags) ← rest.foldlM (fun (env, flags) f => flag env flags f) (env, flags)
   let command := (LCC.Frontend.preprocess_command LCC.Configuration.defaultConfig flags path).map fun a =>
     if a.startsWith "-D__COMPCERT_WCHAR_TYPE__=" then "-D__COMPCERT_WCHAR_TYPE__=" ++ wchar else a

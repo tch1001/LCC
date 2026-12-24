@@ -596,16 +596,16 @@ theorem World.change (w : World) {m : Mem} (h : Mem.inject w.map m w.right)
 
 /-- The right side owns the object that starts on the left. -/
 def Room (w : World) (s : Block × Int) : Prop :=
-  ∃ b', w.maps s.1 b' ∧ ∀ o, 0 ≤ o → o < s.2 → perm w.right b' o .Cur .Freeable
+  ∃ b', w.maps s.1 b' ∧ Mem.Owns w.right b' s.2
 
 theorem Room.mono {w u : World} (h : w ≤ u) {s : Block × Int} (k : Room w s) : Room u s :=
   let ⟨b', hb, hp⟩ := k
-  ⟨b', hb.mono h, fun o h₁ h₂ => h.keeps (Mem.valid_block_inject_2 hb w.inj) (hp o h₁ h₂)⟩
+  ⟨b', hb.mono h, h.keeps (Mem.valid_block_inject_2 hb w.inj) hp⟩
 
 theorem renew_sim {s : Block × Int} (h : Room w s) :
     ∃ u, w ≤ u ∧ Mem.renew w.left s.1 s.2 = u.left ∧ w.right = u.right :=
   let ⟨_, hb, hp⟩ := h
-  w.change (Mem.renew_inject w.ren w.inj hb hp) (Mem.nextblock_renew ..)
+  w.change (Mem.renew_inject w.ren w.inj hb hp.own) (Mem.nextblock_renew ..)
 
 theorem starts_sim {f : Mem → Block × Int → Mem} (hf : ∀ (w : World) s, Room w s →
       ∃ u, w ≤ u ∧ f w.left s = u.left ∧ w.right = u.right) :

@@ -251,18 +251,23 @@ theorem switched_inv {r : Option (Out Flow)} (h : (switched <$> r) = some (o, m,
   obtain ⟨⟨o', m', Y⟩, hr, h⟩ := Option.map_eq_some_iff.mp h
   cases o' <;> cases h <;> exact ⟨_, hr, rfl⟩
 
-theorem switch_exits (ok : A.Ok) (hx : tr A.K a = some x) (hb : Arms A (wideType (typeof x.value)) b bl)
+theorem switch_exits (ok : A.Ok) (hx : full A.K a = some x) (hb : Arms A (wideType (typeof x.value)) b bl)
     (loc : C.location) : RunOk A (.mk (.Sswitch a b) loc) (.Sswitch x.value bl) := by
   intro n k u o m X O hu he ha
   simp only [run] at he
   replace he := Option.bind_eq_some_iff.mp he
   obtain ⟨⟨v, m₁, Y⟩, hv, he⟩ := he
   replace he := Option.bind_eq_some_iff.mp he
-  obtain ⟨t, ht, he⟩ := he
+  obtain ⟨s, hs, he⟩ := he
   replace he := Option.bind_eq_some_iff.mp he
   obtain ⟨⟨w, z⟩, hz, he⟩ := he
   obtain ⟨z', hz, hw⟩ := Option.bind_eq_some_iff.mp hz
   cases hw
+  obtain ⟨t, ht, hv, ho⟩ := value_plain hv hs
+  rw [← ok.names] at hv ht
+  rw [← ho.switch] at he
+  have hsw : sem_switch_arg v t = some z := by
+    unfold sem_switch_arg at hz ⊢; rw [ho.switch]; exact hz
   have htx := tr_ctype ok hx ht
   rw [show wideType (typeof x.value) = wideType t by rw [← htx, wideType, wideType, calm_switch]] at hb
   refine Runs.of_statement (.step_switch ..) (by only) ?_
@@ -274,7 +279,7 @@ theorem switch_exits (ok : A.Ok) (hx : tr A.K a = some x) (hb : Arms A (wideType
       intro n h
       unfold sem_switch_arg at h ⊢
       cases hv' <;> first | exact h | (split at h <;> simp_all)
-    exact this hz
+    exact this hsw
   refine Runs.value (.step_expr_switch _ _ _ _ _ _ _ _ hsel) (by only) ?_
   unfold select_switch
   replace he : (match select (wideType t) z b with
@@ -356,7 +361,7 @@ theorem if_jumps {q : expr} (hs : Sound A s s') (ht : Sound A t t') (loc : C.loc
     simp only [holds, Bool.or_eq_false_iff] at h
     simp only [find_label, hs.jumps.missing l i _ hi h.1, ht.jumps.missing l i k hi h.2]
 
-theorem while_jumps (ok : A.Ok) (hx : tr A.K a = some x) (hs : Sound A s s') (loc : C.location) :
+theorem while_jumps (ok : A.Ok) (hx : full A.K a = some x) (hs : Sound A s s') (loc : C.location) :
     Jumps A (.mk (.Swhile a s) loc) (.Swhile x.value s') := by
   constructor
   · intro l i k hi h
@@ -373,7 +378,7 @@ theorem while_jumps (ok : A.Ok) (hx : tr A.K a = some x) (hs : Sound A s s') (lo
     simp only [holds] at h
     simp only [find_label, hs.jumps.missing l i _ hi h]
 
-theorem dowhile_jumps (ok : A.Ok) (hx : tr A.K a = some x) (hs : Sound A s s') (loc : C.location) :
+theorem dowhile_jumps (ok : A.Ok) (hx : full A.K a = some x) (hs : Sound A s s') (loc : C.location) :
     Jumps A (.mk (.Sdowhile s a) loc) (.Sdowhile x.value s') := by
   constructor
   · intro l i k hi h
@@ -399,7 +404,7 @@ theorem clause_missing {K : Scope} (hi : trClause K i = some i') (l : label) (k 
   · obtain ⟨_, _, hi⟩ := Option.bind_eq_some_iff.mp hi; cases hi; simp only [find_label]
   · contradiction
 
-theorem for_jumps (ok : A.Ok) (hi : trClause A.K i = some i') (hx : tr A.K a = some x)
+theorem for_jumps (ok : A.Ok) (hi : trClause A.K i = some i') (hx : full A.K a = some x)
     (hj : trClause A.K j = some j') (hs : Sound A s s') (loc : C.location) :
     Jumps A (.mk (.Sfor i a j s) loc) (.Sfor i' x.value j' s') := by
   constructor

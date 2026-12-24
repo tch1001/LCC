@@ -1,7 +1,7 @@
 /-
   Every evaluation order of an expression reaches the value and the cells
   given by the rules in C2CObjectExpr, up to the numbers of the blocks that
-  the calls have created and freed.
+  the calls have created.
 -/
 import LCC.Cfrontend.C2CObjectMemory
 import LCC.Cfrontend.C2CCallEffect
@@ -16,7 +16,6 @@ open Calls (Redex)
     counted in its footprint. -/
 structure Arena [ExternalCalls] (S : Site) (w : World) (ge : genv) (e : env)
     (r : Int32 × Trace) : Prop where
-  base : S.base = w.left
   env : S.env = ge.genv_cenv
   local_ : Local S
   still : Realizes.Still ge
@@ -26,14 +25,14 @@ structure Arena [ExternalCalls] (S : Site) (w : World) (ge : genv) (e : env)
   call : ∀ {j σ m b t vs v σ' X W T b' vs'}, Realizes w j σ m → S.call b t vs σ v σ' X W T →
     j b = some (b', 0) → Val.inject_list j vs vs' →
     ∃ fd, Genv.find_funct ge.genv_genv (.Vptr b' POfs.zero) = some fd ∧ type_of_fundef fd = t ∧
-      ((∀ b o, W b o → ¬ valid_block w.left b → j b = none) → ∀ k O, call_cont k = k →
-        (∀ j' v' m', inject_incr j j' → (∀ b x, j b = none → j' b = some x → ∀ o, W b o) →
+      ((∀ b, W b S.mark → j b = none) → ∀ k O, call_cont k = k →
+        (∀ j' v' m', inject_incr j j' → (∀ b x, j b = none → j' b = some x → W b S.mark) →
           Val.inject j' v v' → Realizes w j' σ' m' → Runs ge r (O ++ T) (.Returnstate v' k m')) →
         Runs ge r O (.Callstate fd vs' k m))
 
 /-- The blocks that are still to be created have no number yet. -/
-def Room (w : World) (j : Val.Meminj) (W : Foot) : Prop :=
-  ∀ b o, W b o → ¬ valid_block w.left b → j b = none
+def Room (S : Site) (j : Val.Meminj) (W : Foot) : Prop :=
+  ∀ b, W b S.mark → j b = none
 
 variable [ExternalCalls] {S : Site} {w : World} {ge : genv} {e : env} {r : Int32 × Trace}
   {j : Val.Meminj} {σ σ' : Cells} {m : Mem} {X W : Foot} {T O : Trace}
@@ -98,7 +97,6 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     cases ht
     cases ha with
     | loc hj =>
-      rw [A.base] at hf
       obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
       exact here (.right (.red_rvalof _ _ _ _ _ _ _ hd))
   | .addrof ha =>
@@ -111,24 +109,21 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      obtain ⟨u, hu, _⟩ := hm.unary hv hs
+      obtain ⟨u, hu, _⟩ := hs (hm.knows _) hv
       exact here (.right (.red_unop _ _ _ _ _ _ hu))
   | .cast ha hs =>
     refine .inr (under (.ctx_cast _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      obtain ⟨u, hu, _⟩ := hm.cast hv hs
+      obtain ⟨u, hu, _⟩ := hs (hm.knows _) hv
       exact here (.right (.red_cast _ _ _ _ _ hu))
   | .paren ha hs =>
     refine .inr (under (.ctx_paren _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      obtain ⟨u, hu, _⟩ := hm.cast hv hs
+      obtain ⟨u, hu, _⟩ := hs (hm.knows _) hv
       exact here (.right (.red_paren _ _ _ _ _ _ hu))
   | .binop ha hb _ hs =>
     refine .inr (under (.ctx_binop_left _ _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
@@ -139,8 +134,8 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     | value hv =>
       cases hb with
       | value hv' =>
-        rw [A.base] at hs
-        obtain ⟨u, hu, _⟩ := hm.binary hv hv' hs
+        rw [merge_no] at hs
+        obtain ⟨u, hu, _⟩ := hs (hm.knows _) hv hv'
         rw [A.env] at hu
         exact here (.right (.red_binop _ _ _ _ _ _ _ _ hu))
   | .andTrue ha hs _ _ _ =>
@@ -148,36 +143,31 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      exact here (.right (.red_seqand_true _ _ _ _ _ (hm.truth hv hs)))
+      exact here (.right (.red_seqand_true _ _ _ _ _ (hs (hm.knows _) hv)))
   | .andFalse ha hs =>
     refine .inr (under (.ctx_seqand _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      exact here (.right (.red_seqand_false _ _ _ _ _ (hm.truth hv hs)))
+      exact here (.right (.red_seqand_false _ _ _ _ _ (hs (hm.knows _) hv)))
   | .orTrue ha hs =>
     refine .inr (under (.ctx_seqor _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      exact here (.right (.red_seqor_true _ _ _ _ _ (hm.truth hv hs)))
+      exact here (.right (.red_seqor_true _ _ _ _ _ (hs (hm.knows _) hv)))
   | .orFalse ha hs _ _ _ =>
     refine .inr (under (.ctx_seqor _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      exact here (.right (.red_seqor_false _ _ _ _ _ (hm.truth hv hs)))
+      exact here (.right (.red_seqor_false _ _ _ _ _ (hs (hm.knows _) hv)))
   | .cond ha hs _ _ _ =>
     refine .inr (under (.ctx_condition _ _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
     cases ha with
     | value hv =>
-      rw [A.base] at hs
-      exact here (.right (.red_condition _ _ _ _ _ _ _ (hm.truth hv hs)))
+      exact here (.right (.red_condition _ _ _ _ _ _ _ (hs (hm.knows _) hv)))
   | .comma ha hty _ _ =>
     refine .inr (under (.ctx_comma _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
@@ -192,10 +182,9 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     | loc hj =>
       cases hb with
       | value hv =>
-        rw [merge_no] at hw
-        rw [A.base] at hs hw
+        rw [merge_no] at hw hs
         rw [A.env] at hw
-        obtain ⟨u, hu, hi⟩ := hm.cast hv hs
+        obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv
         obtain ⟨m', _, ha, _⟩ := hm.store A.still hw hj hi
         exact here (.right (.red_assign _ _ _ _ _ _ _ _ _ _ _ hu ha))
   | .update ha hty hb _ hf _ _ _ =>
@@ -208,7 +197,7 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     | loc hj =>
       cases hb with
       | value hv =>
-        rw [merge_no, A.base] at hf
+        rw [merge_no] at hf
         obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
         exact here (.right (.red_assignop _ _ _ _ _ _ _ _ _ _ _ hd))
   | .step ha hty hf _ _ _ =>
@@ -217,7 +206,6 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : ex
     cases hty
     cases ha with
     | loc hj =>
-      rw [A.base] at hf
       obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
       exact here (.right (.red_postincr _ _ _ _ _ _ _ _ _ hd rfl))
   | .call ha hc hs _ hd _ =>
@@ -244,8 +232,8 @@ theorem DenArgs.reducible (A : Arena S w ge e r) {σ σ' : Cells} {el : exprlist
     · rcases hs.reducible A hm with ⟨vs', ht, hvs, rfl⟩ | ⟨K', C, a', hC, rfl, hr⟩
       · cases ha with
         | value hv =>
-          rw [A.base] at hc
-          obtain ⟨u, hu, hi⟩ := hm.cast hv hc
+          rw [merge_no] at hc
+          obtain ⟨u, hu, hi⟩ := hc (hm.knows _) hv
           exact .inl ⟨u :: vs', .cast_args_cons _ _ _ _ _ _ _ hu ht, .inject_list_cons hi hvs,
             merge_no _ _⟩
       · exact .inr ⟨K', _, a', .ctx_list_tail _ _ _ hC, rfl, hr⟩
@@ -332,7 +320,6 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     | fetch hl _ hf =>
       cases hl with
       | loc hj =>
-        rw [A.base] at hf
         obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
         obtain ⟨rfl, rfl⟩ := hu _ _ hd
         exact ⟨rfl, σ, _, _, hm, .still (.value hi) nil nil rfl (by simp [rank])⟩
@@ -347,8 +334,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     | unop ha hs =>
       cases ha with
       | value hv =>
-        rw [A.base] at hs
-        obtain ⟨u, hu, hi⟩ := hm.unary hv hs
+        obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv
         cases hu.symm.trans hs'
         exact ⟨rfl, σ, _, _, hm, .still (.value hi) nil nil rfl (by simp [rank])⟩
   | red_binop _ _ _ _ _ _ _ _ hs' =>
@@ -358,8 +344,8 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       | value hv =>
         cases hb with
         | value hv' =>
-          rw [A.base, A.env] at hs
-          obtain ⟨u, hu, hi⟩ := hm.binary hv hv' hs
+          rw [A.env, merge_no] at hs
+          obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv hv'
           cases hu.symm.trans hs'
           exact ⟨rfl, σ, _, _, hm, .still (by rw [merge_no]; exact .value hi) nil nil rfl
             (by simp [rank])⟩
@@ -368,8 +354,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     | cast ha hs =>
       cases ha with
       | value hv =>
-        rw [A.base] at hs
-        obtain ⟨u, hu, hi⟩ := hm.cast hv hs
+        obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv
         cases hu.symm.trans hs'
         exact ⟨rfl, σ, _, _, hm, .still (.value hi) nil nil rfl (by simp [rank])⟩
   | red_paren _ _ _ _ _ _ hs' =>
@@ -377,23 +362,22 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     | paren ha hs =>
       cases ha with
       | value hv =>
-        rw [A.base] at hs
-        obtain ⟨u, hu, hi⟩ := hm.cast hv hs
+        obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv
         cases hu.symm.trans hs'
         exact ⟨rfl, σ, _, _, hm, .still (.value hi) nil nil rfl (by simp [rank])⟩
   | red_seqand_true _ _ _ _ _ hs' =>
     cases h with
     | andTrue ha _ hb _ hs =>
       cases ha
-      exact ⟨rfl, σ, _, _, hm, .still (.paren hb hs) inr inr rfl (by simp [rank])⟩
+      exact ⟨rfl, σ, _, _, hm, .still (.paren hb hs) (fun _ _ => Or.imp_left .inr) inr rfl (by simp [rank])⟩
     | andFalse ha hs =>
       cases ha with
-      | value hv => rw [A.base] at hs; cases (hm.truth hv hs).symm.trans hs'
+      | value hv => cases (hs (hm.knows _) hv).symm.trans hs'
   | red_seqand_false _ _ _ _ _ hs' =>
     cases h with
     | andTrue ha hs =>
       cases ha with
-      | value hv => rw [A.base] at hs; cases (hm.truth hv hs).symm.trans hs'
+      | value hv => cases (hs (hm.knows _) hv).symm.trans hs'
     | andFalse ha hs =>
       cases ha
       exact ⟨rfl, σ, _, _, hm, .still (.value (.inject_int _)) nil nil rfl (by simp [rank])⟩
@@ -401,7 +385,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     cases h with
     | orFalse ha hs =>
       cases ha with
-      | value hv => rw [A.base] at hs; cases (hm.truth hv hs).symm.trans hs'
+      | value hv => cases (hs (hm.knows _) hv).symm.trans hs'
     | orTrue ha hs =>
       cases ha
       exact ⟨rfl, σ, _, _, hm, .still (.value (.inject_int _)) nil nil rfl (by simp [rank])⟩
@@ -409,18 +393,17 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     cases h with
     | orFalse ha _ hb _ hs =>
       cases ha
-      exact ⟨rfl, σ, _, _, hm, .still (.paren hb hs) inr inr rfl (by simp [rank])⟩
+      exact ⟨rfl, σ, _, _, hm, .still (.paren hb hs) (fun _ _ => Or.imp_left .inr) inr rfl (by simp [rank])⟩
     | orTrue ha hs =>
       cases ha with
-      | value hv => rw [A.base] at hs; cases (hm.truth hv hs).symm.trans hs'
+      | value hv => cases (hs (hm.knows _) hv).symm.trans hs'
   | red_condition _ _ _ _ _ b _ hs' =>
     cases h with
     | cond ha hv hb _ hs =>
       cases ha with
       | value hi =>
-        rw [A.base] at hv
-        cases (hm.truth hi hv).symm.trans hs'
-        refine ⟨rfl, σ, _, _, hm, .still (.paren hb hs) inr inr rfl ?_⟩
+        cases (hv (hm.knows _) hi).symm.trans hs'
+        refine ⟨rfl, σ, _, _, hm, .still (.paren hb hs) (fun _ _ => Or.imp_left .inr) inr rfl ?_⟩
         cases b <;> simp only [rank, if_true, if_false, Bool.false_eq_true] <;> omega
   | red_comma _ _ _ _ _ hty =>
     cases h with
@@ -442,11 +425,10 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       | loc hj =>
         cases ha with
         | value hv =>
-          rw [merge_no] at hst
+          rw [merge_no] at hst hs
           have hf := hst.frame
-          rw [A.base] at hs hst
           rw [A.env] at hst
-          obtain ⟨u, hu, hi⟩ := hm.cast hv hs
+          obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv
           cases hu.symm.trans hs'
           obtain ⟨m₁, x', _, hx, hm₁, huniq⟩ := hm.store A.still hst hj hi
           obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ hstore
@@ -459,18 +441,20 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       | loc hj =>
         cases ha with
         | value hv =>
-          rw [merge_no] at hst hf
-          rw [A.base] at hf
+          rw [merge_no] at hst hf hs hs'
           obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
           obtain ⟨rfl, rfl⟩ := hu _ _ hd
           refine ⟨rfl, σ, _, _, hm, .still (.assign (.loc hj) rfl
-            (.binop (.value hi) (.value hv) ⟨nofun, nofun, .inl rfl⟩ hs) ⟨nofun, nofun, .inl rfl⟩ hs'
+            (.binop (.value hi) (.value hv) ⟨nofun, nofun, .inl rfl⟩ (by rw [merge_no]; exact hs)) ⟨nofun, nofun, .inl rfl⟩
+            (by rw [merge_no, merge_no]; exact hs')
             (by rw [merge_no, merge_no]; exact hst)) ?_ ?_ rfl (by simp [rank])⟩
-          · rintro b o ((h | h | h) | h)
+          · rintro b o (((h | (h | h) | h) | h) | h)
             · exact h.elim
             · exact h.elim
             · exact h.elim
-            · exact .inr (.inr h)
+            · exact .inr h
+            · exact .inl (.inr (.inr h))
+            · exact .inr h
           · rintro b o ((h | h | h) | h)
             · exact h.elim
             · exact h.elim
@@ -481,19 +465,21 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
     | step hl hty hf hs hs' hst =>
       cases hl with
       | loc hj =>
-        rw [A.base] at hf
         obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
         obtain ⟨rfl, rfl⟩ := hu _ _ hd
         subst hop
         refine ⟨rfl, σ, _, _, hm, .still (.comma (.assign (.loc hj) rfl
-            (.binop (.value hi) (.value (.inject_int _)) ⟨nofun, nofun, .inl rfl⟩ hs) ⟨nofun, nofun, .inl rfl⟩ hs'
-            (by rw [merge_no, merge_no]; exact hst)) rfl (.value hi) (fun _ _ _ h => h.elim))
+            (.binop (.value hi) (.value (.inject_int _)) ⟨nofun, nofun, .inl rfl⟩ (by rw [merge_no]; exact hs)) ⟨nofun, nofun, .inl rfl⟩
+            (by rw [merge_no, merge_no]; exact hs')
+            (by rw [merge_no, merge_no]; exact hst)) rfl (.value hi) (fun _ _ h => h.elim))
             ?_ ?_ rfl (by simp [rank])⟩
-        · rintro b o (((h | h | h) | h) | h)
+        · rintro b o ((((h | (h | h) | h) | h) | h) | h)
           · exact h.elim
           · exact h.elim
           · exact h.elim
-          · exact .inr (.inr h)
+          · exact .inr h
+          · exact .inl (.inr (.inr h))
+          · exact .inr h
           · exact h.elim
         · rintro b o (((h | h | h) | h) | h)
           · exact h.elim
@@ -503,7 +489,8 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
           · exact h.elim
   | _ => cases h
 
-theorem DenArgs.cast_eq (A : Arena S w ge e r) {el : exprlist} {ts : List Ctypes.type}
+omit [ExternalCalls] in
+theorem DenArgs.cast_eq {el : exprlist} {ts : List Ctypes.type}
     {vs ws : List Val} (h : DenArgs S j σ el ts vs σ' X W T) (hm : Realizes w j σ m)
     (hc : cast_arguments m el ts ws) : Val.inject_list j vs ws ∧ σ' = σ ∧ T = [] := by
   induction hc generalizing vs σ' X W T with
@@ -513,10 +500,10 @@ theorem DenArgs.cast_eq (A : Arena S w ge e r) {el : exprlist} {ts : List Ctypes
     | cons ha hs hr _ =>
       cases ha with
       | value hv =>
-        rw [A.base] at hs
-        obtain ⟨u, hu, hi⟩ := hm.cast hv hs
-        cases hu.symm.trans hw
         obtain ⟨hl, rfl, rfl⟩ := ih hr
+        rw [merge_no] at hs
+        obtain ⟨u, hu, hi⟩ := hs (hm.knows _) hv
+        cases hu.symm.trans hw
         exact ⟨.inject_list_cons hi hl, merge_no _ _, rfl⟩
 
 /-- A call redex enters the function of the rules with their arguments, in
@@ -524,10 +511,10 @@ theorem DenArgs.cast_eq (A : Arena S w ge e r) {el : exprlist} {ts : List Ctypes
     the cells of the rules, whatever the numbers of its blocks. -/
 theorem Den.callred (A : Arena S w ge e r) {a : expr} {v : Val} {fd : fundef} {vs : List Val}
     {ty : Ctypes.type} (h : Den S j σ .RV a v σ' X W T) (hm : Realizes w j σ m)
-    (hroom : Room w j W) (hr : callred ge a m fd vs ty) :
+    (hroom : Room S j W) (hr : callred ge a m fd vs ty) :
     typeof a = ty ∧ 0 < rank a ∧ ∃ U : Foot, (∀ b o, U b o → W b o) ∧
       ∀ k O, call_cont k = k →
-        (∀ j' v' m', inject_incr j j' → (∀ b x, j b = none → j' b = some x → ∀ o, U b o) →
+        (∀ j' v' m', inject_incr j j' → (∀ b x, j b = none → j' b = some x → U b S.mark) →
           Val.inject j' v v' → Realizes w j' σ' m' → Runs ge r (O ++ T) (.Returnstate v' k m')) →
         Runs ge r O (.Callstate fd vs k m) := by
   cases hr with
@@ -538,12 +525,12 @@ theorem Den.callred (A : Arena S w ge e r) {a : expr} {v : Val} {fd : fundef} {v
       | value hv =>
         obtain ⟨b', rfl, hj⟩ := hm.pointer hv
         cases hc'.symm.trans hc
-        obtain ⟨hl, rfl, rfl⟩ := hs.cast_eq A hm hargs
+        obtain ⟨hl, rfl, rfl⟩ := hs.cast_eq hm hargs
         rw [merge_no] at hR
         obtain ⟨fd', hf', _, next⟩ := A.call hm hR hj hl
         cases hf'.symm.trans hf
         exact ⟨rfl, by simp [rank], _, fun _ _ h => .inr h,
-          next fun b o h => hroom b o (.inr h)⟩
+          next fun b h => hroom b (.inr h)⟩
 
 variable {f : function} {k : cont}
 
@@ -551,14 +538,14 @@ variable {f : function} {k : cont}
     same value and the same final cells, and fewer reductions to perform. -/
 def After (S : Site) (w : World) (j : Val.Meminj) (W : Foot) (T : Trace) (a : expr) (v : Val) (σ' : Cells)
     (z : expr) (j' : Val.Meminj) (m' : Mem) (t : Trace) : Prop :=
-  (∀ b x, j b = none → j' b = some x → ∀ o, W b o) ∧
-  ∃ σ₁ X₁ W₁ T₁, (∀ b o, W₁ b o → W b o) ∧ Realizes w j' σ₁ m' ∧ Room w j' W₁ ∧
+  (∀ b x, j b = none → j' b = some x → W b S.mark) ∧
+  ∃ σ₁ X₁ W₁ T₁, (∀ b o, W₁ b o → W b o) ∧ Realizes w j' σ₁ m' ∧ Room S j' W₁ ∧
     Den S j' σ₁ .RV z v σ' X₁ W₁ T₁ ∧ typeof z = typeof a ∧ rank z < rank a ∧ T = t ++ T₁
 
 /-- One step of an expression that has a value. Either a reduction inside
     this activation, or entry to a call whose return fills the hole. -/
 theorem Den.estep (A : Arena S w ge e r) {a : expr} {v : Val} {t : Trace} {s : state}
-    (h : Den S j σ .RV a v σ' X W T) (hm : Realizes w j σ m) (hroom : Room w j W)
+    (h : Den S j σ .RV a v σ' X W T) (hm : Realizes w j σ m) (hroom : Room S j W)
     (hs : estep ge (.ExprState f a k e m) t s) :
     t = E0 ∧ ((∃ z m', s = .ExprState f z k e m' ∧ After S w j W T a v σ' z j m' []) ∨
       ∃ fd vs C ty u, s = .Callstate fd vs (.Kcall f e C ty k) m ∧
@@ -571,7 +558,7 @@ theorem Den.estep (A : Arena S w ge e r) {a : expr} {v : Val} {t : Trace} {s : s
     obtain ⟨rfl, _, _, q⟩ := hb.lred A hm hr
     obtain ⟨X₁, W₁, T₁, q'⟩ := rep _ _ _ _ _ _ _ _ (fun _ _ _ h => h) q
     exact ⟨rfl, .inl ⟨C y, _, rfl, fun b x h k => by rw [h] at k; contradiction, σ, _, _, _, q'.writes, hm,
-      fun b o h => hroom b o (q'.writes b o h),
+      fun b h => hroom b (q'.writes b _ h),
       q'.den, q'.type, q'.less, q'.trace⟩⟩
   | step_rred C _ x _ _ _ _ y m' hr hc =>
     obtain ⟨M, _, τ, Y, V, E, hM, _, hw, rep⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
@@ -579,26 +566,26 @@ theorem Den.estep (A : Arena S w ge e r) {a : expr} {v : Val} {t : Trace} {s : s
     obtain ⟨rfl, σ₁, Y₁, V₁, hm', q⟩ := hw.rred A hm hr
     obtain ⟨X₁, W₁, T₁, q'⟩ := rep _ _ _ _ _ _ _ _ (fun _ _ _ h => h) q
     exact ⟨rfl, .inl ⟨C y, _, rfl, fun b x h k => by rw [h] at k; contradiction, σ₁, _, _, _, q'.writes, hm',
-      fun b o h => hroom b o (q'.writes b o h),
+      fun b h => hroom b (q'.writes b _ h),
       q'.den, q'.type, q'.less, q'.trace⟩⟩
   | step_call C _ x _ _ _ fd vs ty hr hc =>
     obtain ⟨M, u, τ, Y, V, E, hM, hV, hw, rep⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
     cases M <;> cases hM
-    obtain ⟨ht, hpos, U, hU, next⟩ := hw.callred A hm (fun b o h => hroom b o (hV b o h)) hr
+    obtain ⟨ht, hpos, U, hU, next⟩ := hw.callred A hm (fun b h => hroom b (hV b _ h)) hr
     refine ⟨rfl, .inr ⟨fd, vs, C, ty, E, rfl, fun O H => next _ O rfl fun j' v' m' hj hnew hv hm' => ?_⟩⟩
     refine H j' v' m' hj ?_
     obtain ⟨X₁, W₁, T₁, q⟩ := rep j' (.Eval v' ty) τ no no
-      (fun b o => U b o ∧ ¬ valid_block S.base b) [] E hj
+      (fun b o => o = S.mark ∧ U b o) [] E hj
       ⟨⟨(hw.facts A.local_).2, fun _ _ h => h.elim, fun _ _ h => h.elim,
-        fun b o h => ⟨hU b o h.1, fun h => h.elim, h.2⟩⟩, .value hv, ht.symm,
+        fun b o h => ⟨h.1, hU b o h.2, fun h => h.elim⟩⟩, .value hv, ht.symm,
         by simpa [rank] using hpos, (List.append_nil _).symm⟩
-    refine ⟨fun b x h k o => hV b o (hU b o (hnew b x h k o)), τ, X₁, W₁, T₁, q.writes, hm', fun b o hb hn => ?_,
+    refine ⟨fun b x h k => hV b _ (hU b _ (hnew b x h k)), τ, X₁, W₁, T₁, q.writes, hm', fun b hb => ?_,
       q.den, q.type, q.less, q.trace⟩
-    have h₀ := hroom b o (q.writes b o hb) hn
+    have h₀ := hroom b (q.writes b _ hb)
     cases hj' : j' b with
     | none => rfl
     | some x =>
-      exact absurd hb (q.gone b o ⟨hnew b x h₀ hj' o, by rwa [A.base]⟩).2.1
+      exact absurd hb (q.gone b _ ⟨rfl, hnew b x h₀ hj'⟩).2.2
   | step_stuck C _ x _ _ _ K hc hn =>
     obtain ⟨M, u, τ, Y, V, E, rfl, _, hw, _⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
     exact (hn (hw.safe A hm)).elim
@@ -625,8 +612,8 @@ theorem Den.of_val {a : expr} {v u : Val} {ty : Ctypes.type}
     same events. -/
 theorem Den.runs (A : Arena S w ge e r) {j : Val.Meminj} {m : Mem} {σ σ' : Cells} {a : expr}
     {v : Val} {X W : Foot} {T O : Trace} (h : Den S j σ .RV a v σ' X W T) (hm : Realizes w j σ m)
-    (hroom : Room w j W)
-    (next : ∀ j' v' m', inject_incr j j' → (∀ b x, j b = none → j' b = some x → ∀ o, W b o) →
+    (hroom : Room S j W)
+    (next : ∀ j' v' m', inject_incr j j' → (∀ b x, j b = none → j' b = some x → W b S.mark) →
       Val.inject j' v v' → Realizes w j' σ' m' →
         Runs ge r (O ++ T) (.ExprState f (.Eval v' (typeof a)) k e m')) :
     Runs ge r O (.ExprState f a k e m) := by
@@ -651,15 +638,15 @@ theorem Den.runs (A : Arena S w ge e r) {j : Val.Meminj} {m : Mem} {σ σ' : Cel
   rcases hq with
     ⟨z, m', rfl, _, σ₁, X₁, W₁, T₁, hW, hm', hr', hd, ht, hl, rfl⟩ | ⟨fd, vs, C, ty, u, rfl, H⟩
   · exact Den.runs A hd hm' hr' (by
-      rw [ht]; exact fun j₂ v₂ m₂ h₂ hn => next j₂ v₂ m₂ h₂ fun b x h k o => hW b o (hn b x h k o))
+      rw [ht]; exact fun j₂ v₂ m₂ h₂ hn => next j₂ v₂ m₂ h₂ fun b x h k => hW b _ (hn b x h k))
   · refine H O fun j' v' m' hj q => Runs.returned ?_
     obtain ⟨hnew, σ₁, X₁, W₁, T₁, hW, hm', hr', hd, ht, hl, rfl⟩ := q
     refine Den.runs A hd hm' hr' ?_
     rw [ht, List.append_assoc]
-    refine fun j₂ v₂ m₂ h₂ hn => next j₂ v₂ m₂ (trans hj h₂) fun b x h k o => ?_
+    refine fun j₂ v₂ m₂ h₂ hn => next j₂ v₂ m₂ (trans hj h₂) fun b x h k => ?_
     cases hb : j' b with
-    | none => exact hW b o (hn b x hb k o)
-    | some y => exact hnew b y h hb o
+    | none => exact hW b _ (hn b x hb k)
+    | some y => exact hnew b y h hb
 termination_by rank a
 
 end LCC.Cfrontend.C2CProof.Objects

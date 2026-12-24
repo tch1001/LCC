@@ -11,13 +11,16 @@
 # are compiled with `Source.translateExecutable`, without a run of the source,
 # so that nobody knows their output before. STATIC=1 does this for all.
 #
-# With LIBRARY=1 the default is tests/c, and the text also includes the C
-# library of tests/aarch64-elf/include/start.h, such as printf and malloc. Its
-# macros are beyond the preprocessor of the theorem, so gcc -E runs first and
-# the C text of the theorem is the output of gcc -E. No run of the source.
-# tests/aarch64-executable.txt lists the programs that are accepted.
+# With LIBRARY=1 the default is tests/c, and the text includes the C library of
+# tests/aarch64-elf/include/start.h, such as printf and malloc, and then the
+# program. No run of the source. tests/aarch64-executable.txt lists the
+# programs that are accepted. Two of them convert numbers that are too large to
+# int. C leaves this undefined and the processors differ, so nothing is
+# compared.
 #
-#   JOBS=<n>   compilations in parallel (default 4)
+#   JOBS=<n>         compilations in parallel (default 4)
+#   INCLUDES=<dirs>  more directories for #include
+#   HEAP=<bytes>     memory for malloc, a decimal number (default 2 megabytes)
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export run=${RUN:-$repo/.lake/build/bin/aarch64-source}
@@ -36,30 +39,28 @@ cd "$repo" || exit 2
 mkdir -p "$work"
 
 compile() {
-  local file=$1 name dir source static= flags options=() status verdict
+  local file=$1 text name dir static= flags options=() status verdict
   name=$(basename "$file" .c)
   dir=$work/$name
   rm -rf "$dir" "$work/$name".*
   mkdir -p "$dir"
   cp "$file" "$dir/program.c"
+  [ ! -f "${file%.c}.in" ] || cp "${file%.c}.in" "$work/$name.in"
   flags=$(sed -n '1s|^// FLAGS: *||p' "$file")
   if [ "$LIBRARY" = 1 ]; then
-    printf '#include "start.h"\n#include "program.c"\n' > "$dir/wrapper.c"
-    # shellcheck disable=SC2086
-    gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ \
-      -I "$dir" -I "$include" -I "$RUNTIME/include" ${flags//-f*/} -o "$dir/start.c" "$dir/wrapper.c" ||
-      { echo "$name: preprocessor"; return; }
-    source=$dir/start.c
-    flags=${flags//-D*/}
+    text=$dir/start.c
+    printf '#include "start.h"\n#include "program.c"\n' > "$text"
+    options=(-I "$include" -I "$dir")
+    for d in ${INCLUDES:-}; do options+=(-I "$d"); done
     static=--static
   else
-    source=$dir/program.c
+    text=$dir/program.c
     options=(-I "$dir")
     case $STATIC$file in 0*/long/*|1*) static=--static ;; esac
   fi
   # shellcheck disable=SC2086
-  timeout "$TIMEOUT" "$run" linux "$source" --elf "$work/$name.elf" $static "${options[@]}" \
-    $flags > "$work/$name.out" 2> "$dir/verdict"
+  timeout "$TIMEOUT" "$run" linux "$text" --elf "$work/$name.elf" $static "${options[@]}" \
+    ${HEAP:+-DHEAP=$HEAP} $flags > "$work/$name.out" 2> "$dir/verdict"
   status=$?
   verdict=$(tail -n 1 "$dir/verdict")
   case $verdict in
@@ -85,7 +86,14 @@ if [ "$all" = 1 ]; then
   diff "$repo/tests/aarch64-executable.txt" <(printf '%s\n' "${programs[@]%%=*}") ||
     { echo "tests/aarch64-executable.txt has other programs"; bad=1; }
 fi
-python3 "$repo/tests/aarch64-elf.py" "$work" "${programs[@]}" || bad=1
+defined=()
+for item in "${programs[@]}"; do
+  case $LIBRARY${item%%=*} in
+    147_spectralnorm|157_floatconv) echo "${item%%=*}: undefined conversion, not compared" ;;
+    *) defined+=("$item") ;;
+  esac
+done
+python3 "$repo/tests/aarch64-elf.py" "$work" "${defined[@]}" || bad=1
 # Programs for any stack, with little of it.
 free=()
 for item in "${programs[@]}"; do

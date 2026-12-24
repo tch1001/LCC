@@ -84,30 +84,33 @@ theorem only_find (Γ : Ctx) (b : Block) (n : Int) : (Ctx.only Γ b n).find orig
   simp [Ctx.only, Ctx.find]
 
 theorem alone_rel {N : Names} {b b' : Block} {n : Int} (hb : w.maps b b')
-    (hp : ∀ o, 0 ≤ o → o < n → perm w.right b' o .Cur .Freeable) :
+    (hp : Mem.Owns w.right b' n) :
     CtxRel w (alone N b n) (alone N b' n) where
   names := rfl
   layout := ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h)⟩
   call := fun _ _ _ _ _ _ _ _ _ => .none
   slots := .cons ⟨rfl, hb, rfl, hp⟩ .nil
 
-/-- What the function knows about the object. -/
-structure Known (w : World) (Γ' : Ctx) (σ : C.ident) (b b' : Block) (n : Int) : Prop where
+/-- What the function knows about the object. No name and no string stands for it. -/
+structure Known (w : World) (Γ Γ' : Ctx) (σ : C.ident) (b b' : Block) (n : Int) : Prop where
   maps : w.maps b b'
   slot : Γ'.slots.lookup σ.stamp = some (b', n)
+  others : ∀ i, Γ.find i ≠ some b
+  strings : ∀ l, Γ.layout.literal l ≠ some b
 
-theorem Known.mono (h : Known w Γ' σ b b' n) (hu : Ext w u) : Known u Γ' σ b b' n := ⟨hu.maps h.maps, h.slot⟩
+theorem Known.mono (h : Known w Γ Γ' σ b b' n) (hu : Ext w u) : Known u Γ Γ' σ b b' n :=
+  ⟨hu.maps h.maps, h.slot, h.others, h.strings⟩
 
-theorem Known.find (h : Known w Γ' σ b b' n) : Γ'.find σ.stamp = some b' := by
+theorem Known.find (h : Known w Γ Γ' σ b b' n) : Γ'.find σ.stamp = some b' := by
   simp only [Ctx.find, h.slot]
 
 variable {b b' : Block} {n : Int}
 
-theorem Known.rel (h : Known w Γ' σ b b' n) (hΓ : CtxT w Γ Γ') : CtxRel w (alone Γ.names b n) (alone Γ.names b' n) :=
+theorem Known.rel (h : Known w Γ Γ' σ b b' n) (hΓ : CtxT w Γ Γ') : CtxRel w (alone Γ.names b n) (alone Γ.names b' n) :=
   alone_rel h.maps (hΓ.own _ _ h.slot)
 
 /-- A part of the object, on both sides. -/
-theorem part_sim (hΓ : CtxT w Γ Γ') (h : Known w Γ' σ b b' n) {e : C.exp} (he : parts e) :
+theorem part_sim (hΓ : CtxT w Γ Γ') (h : Known w Γ Γ' σ b b' n) {e : C.exp} (he : parts e) :
     Sim w ItemRel (Objects.eval (Ctx.only Γ b n) w.left e) (Objects.eval Γ' w.right (into σ e)) := by
   rw [← into_eval (Γ₁ := Ctx.only Γ b n) (Γ₂ := alone Γ.names b n) (σ := origin) rfl
       (by rw [alone_find, only_find]) e he,
@@ -115,7 +118,7 @@ theorem part_sim (hΓ : CtxT w Γ Γ') (h : Known w Γ' σ b b' n) {e : C.exp} (
     ← into_eval (Γ₁ := alone Γ.names b' n) (Γ₂ := alone Γ.names b' n) (σ := origin) rfl rfl e he]
   exact eval_sim _ w _ _ (h.rel hΓ)
 
-theorem zeros_sim (hΓ : CtxT w Γ Γ') (h : Known w Γ' σ b b' n) {es : List C.exp} (he : es.all parts) :
+theorem zeros_sim (hΓ : CtxT w Γ Γ') (h : Known w Γ Γ' σ b b' n) {es : List C.exp} (he : es.all parts) :
     Sim w Same (Objects.perform (Ctx.only Γ b n) es w.left) (Objects.perform Γ' (es.map (into σ)) w.right) := by
   rw [← into_perform (Γ₁ := Ctx.only Γ b n) (Γ₂ := alone Γ.names b n) (σ := origin) rfl
       (by rw [alone_find, only_find]) es he,
@@ -124,7 +127,7 @@ theorem zeros_sim (hΓ : CtxT w Γ Γ') (h : Known w Γ' σ b b' n) {es : List C
   exact perform_sim _ w (h.rel hΓ)
 
 /-- A fixed part has the same place in every memory. -/
-theorem part_fits (hN : Γ.names = Γ'.names) (h : Known w Γ' σ b b' n) : ∀ {e : C.exp}, parts e → fixed e →
+theorem part_fits (hN : Γ.names = Γ'.names) (h : Known w Γ Γ' σ b b' n) : ∀ {e : C.exp}, parts e → fixed e →
     ∃ r r' : Option Item, (∀ m, Objects.eval (Ctx.only Γ b n) m e = r.map fun i => (i, m, [])) ∧
       (∀ m, Objects.eval Γ' m (into σ e) = r'.map fun i => (i, m, [])) ∧ Fits (ItemRel w) r r'
   | .mk (.EVar id) _, he, _ => by
@@ -211,11 +214,11 @@ theorem perform_one {e : C.exp} {t : Ctypes.type} {v : Val} {m m' : Mem} (ht : �
     (h : Objects.eval Γ m e = some (.value v, m', X)) : Objects.perform Γ [e] m = some ((), m', X) :=
   perform_cons.mpr ⟨v, m', X ++ [], [], by rw [value_iff ht, h, rvalue_value], rfl, by simp⟩
 
-/-- Assignments in a row. -/
+/-- Assignments in a row. The objects of the later ones come first. -/
 theorem perform_then {xs ys : List C.typ} {r : Option (Out Unit)} {q : Mem → Option (Out Unit)}
     {es es' : List C.exp} (_ : CtxT w Γ Γ')
-    (h₁ : SimT no (Sites Γ' base k xs.length) w Same r (Objects.perform Γ' es w.right))
-    (h₂ : NextT no (Sites Γ' base k xs.length) (Sites Γ' base (k + xs.length) ys.length) w Same q
+    (h₁ : SimT no (Sites Γ' base (k + xs.length) ys.length) w Same r (Objects.perform Γ' es w.right))
+    (h₂ : NextT no (Sites Γ' base (k + xs.length) ys.length) (Sites Γ' base k xs.length) w Same q
       (Objects.perform Γ' es')) :
     SimT no (Sites Γ' base k (xs ++ ys).length) w Same (r >>= fun o => after o.2.2 (q o.2.1))
       (Objects.perform Γ' (es ++ es') w.right) := by
@@ -225,7 +228,7 @@ theorem perform_then {xs ys : List C.typ} {r : Option (Out Unit)} {q : Mem → O
   cases ho
   obtain ⟨⟨_, _, X'⟩, h₃, u, hu, rfl, rfl, hX, _⟩ := h₁ _ hr
   obtain ⟨⟨_, _, Y'⟩, h₄, u₂, hu₂, h₅, rfl, hY, _⟩ := h₂ u X hu _ hq
-  exact ⟨_, perform_append.mpr ⟨_, _, _, h₃, h₄, rfl⟩, u₂, hu.then hu₂ fst_sites snd_sites (by marks) (by marks),
+  exact ⟨_, perform_append.mpr ⟨_, _, _, h₃, h₄, rfl⟩, u₂, hu.then hu₂ snd_sites fst_sites (by marks) (by marks),
     h₅, rfl, (hX.ext hu₂.toExt).append hY, rfl⟩
 
 end LCC.AArch64.Cparser.CSemantics.Objects.Temp

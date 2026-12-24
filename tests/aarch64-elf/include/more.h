@@ -208,6 +208,7 @@ static double cos(double x)
   return k == 1 || k == 2 ? -a : a;
 }
 
+static float fabsf(float x) { return x < 0 ? -x : x; }
 static float sinf(float x) { return sin(x); }
 static float cosf(float x) { return cos(x); }
 

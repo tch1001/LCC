@@ -7,6 +7,9 @@
 # Each program gets the library tests/aarch64-elf/include/more.h in front, and
 # a `main` without parameters, which calls the program's with one argument: a
 # `main` with parameters has no meaning in CompCert's semantics.
+#
+# With SOURCE=1 the raw texts go through tests/aarch64-executable.sh: the
+# theorems speak of the C semantics of the text, not of a unit after Elab.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 root=${COMPCERT_ROOT:?the directory with the sources of CompCert}
@@ -37,4 +40,8 @@ for file in "$@"; do
   files+=("$work/c/$name.c")
 done
 export REFERENCE=CompCert
+if [ "${SOURCE:-0}" = 1 ]; then
+  INCLUDES="$(realpath "$root/test/c") $(realpath "$root/test/regression")" LIBRARY=1 WORK=$work \
+    exec "$repo/tests/aarch64-executable.sh" "${files[@]}"
+fi
 cd "$work" && HEAP=${HEAP:-0x1000000} WORK=$work "$repo/tests/aarch64-elf.sh" "${files[@]}"

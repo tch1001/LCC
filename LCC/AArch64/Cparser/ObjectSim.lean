@@ -31,14 +31,15 @@ structure World where
   inj : Mem.inject map left right
 
 /-- A later world has more blocks. The right side has no blocks with inner
-    lifetimes, so it keeps its permissions on old blocks. -/
+    lifetimes, so old objects of functions keep their permissions. Only
+    blocks from `malloc` lose them. -/
 structure World.Le (w u : World) : Prop where
   incr : ∀ {b b' d}, w.map b = some (b', d) → u.map b = some (b', d)
   fresh : ∀ {b b' d}, w.map b = none → u.map b = some (b', d) →
     ¬ valid_block w.left b ∧ ¬ valid_block w.right b'
   left : ∀ {b}, valid_block w.left b → valid_block u.left b
   right : ∀ {b}, valid_block w.right b → valid_block u.right b
-  keeps : ∀ {b ofs k p}, valid_block w.right b → perm w.right b ofs k p → perm u.right b ofs k p
+  keeps : ∀ {b n}, valid_block w.right b → Mem.Owns w.right b n → Mem.Owns u.right b n
 
 instance : LE World := ⟨World.Le⟩
 
@@ -303,11 +304,11 @@ theorem separate_rel {b b' c c' : Block} (hb : w.maps b b') (hc : w.maps c c') (
 /-- The world after a change of the contents of both memories. -/
 theorem World.write (w : World) {m m' : Mem} (h : Mem.inject w.map m m')
     (hl : m.nextblock = w.left.nextblock) (hr : m'.nextblock = w.right.nextblock)
-    (hp : ∀ b ofs k p, perm w.right b ofs k p → perm m' b ofs k p) :
+    (hp : ∀ b ofs k p, perm m' b ofs k p ↔ perm w.right b ofs k p) :
     ∃ u : World, w ≤ u ∧ u.map = w.map ∧ m = u.left ∧ m' = u.right :=
   ⟨⟨w.map, m, m', w.ren, h⟩, ⟨fun h => h, fun h k => by rw [h] at k; contradiction,
     fun h => by simpa [valid_block, hl] using h, fun h => by simpa [valid_block, hr] using h,
-    fun _ h => hp _ _ _ _ h⟩, rfl, rfl, rfl⟩
+    fun _ h => h.of_iff fun _ _ _ => hp _ _ _ _⟩, rfl, rfl, rfl⟩
 
 theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (hv : w.rel v v') :
     Sim w Same (assign K t b o v w.left) (assign K t b' o v' w.right) := by
@@ -321,7 +322,8 @@ theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (
       refine ⟨m', hm', w.write hi ?_ ?_ ?_⟩
       · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm)
       · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
-      · exact Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
+      · exact fun b o k p => ⟨Mem.perm_store_2 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p,
+            Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p⟩
     · rintro m m' ⟨u, hu, _, rfl, rfl⟩
       exact Sim.done hu (.span (hb.mono hu) ..) rfl
   · cases hv with
@@ -339,7 +341,7 @@ theorem assign_sim {b b' : Block} (hb : w.maps b b') (o : Ptrofs) {v v' : Val} (
         refine ⟨m', hm', w.write hi ?_ ?_ ?_⟩
         · exact Mem.nextblock_storebytes _ _ _ _ _ hm
         · exact Mem.nextblock_storebytes _ _ _ _ _ hm'
-        · exact Mem.perm_storebytes_1 _ _ _ _ _ hm'
+        · exact fun b o k p => ⟨Mem.perm_storebytes_2 _ _ _ _ _ hm' b o k p, Mem.perm_storebytes_1 _ _ _ _ _ hm' b o k p⟩
       · rintro m m' ⟨u, hu, _, rfl, rfl⟩
         exact Sim.done hu (.append (.span (hc.mono hu) ..) (.span (hb.mono hu) ..)) rfl
     | _ => exact .none
@@ -368,7 +370,8 @@ theorem store_sim {i i' : Item} (hi : ItemRel w i i') {v v' : Val} (hv : w.rel v
         refine ⟨m', hm', w.write hi ?_ ?_ ?_⟩
         · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm)
         · exact Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
-        · exact Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm')
+        · exact fun b o k p => ⟨Mem.perm_store_2 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p,
+            Mem.perm_store_1 _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hm') b o k p⟩
       · rintro m m' ⟨u, hu, _, rfl, rfl⟩
         exact Sim.done hu (.append (.span (hb.mono hu) ..) (.span (hb.mono hu) ..)) (.inject_int _)
     | _ => exact .none
@@ -659,12 +662,11 @@ theorem LayoutRel.mono {w u : World} (h : w ≤ u) {Λ Λ' : Layout} (k : Layout
 /-- Local objects with their sizes. The right side owns them all. -/
 def SlotRel (w : World) (s s' : Nat × Block × Int) : Prop :=
   s.1 = s'.1 ∧ w.maps s.2.1 s'.2.1 ∧ s.2.2 = s'.2.2 ∧
-    ∀ o, 0 ≤ o → o < s.2.2 → perm w.right s'.2.1 o .Cur .Freeable
+    Mem.Owns w.right s'.2.1 s.2.2
 
 theorem SlotRel.mono {w u : World} (h : w ≤ u) {s s' : Nat × Block × Int} (k : SlotRel w s s') :
     SlotRel u s s' :=
-  ⟨k.1, k.2.1.mono h, k.2.2.1, fun o h₁ h₂ =>
-    h.keeps (Mem.valid_block_inject_2 k.2.1 w.inj) (k.2.2.2 o h₁ h₂)⟩
+  ⟨k.1, k.2.1.mono h, k.2.2.1, h.keeps (Mem.valid_block_inject_2 k.2.1 w.inj) k.2.2.2⟩
 
 def SlotsRel (w : World) : List (Nat × Block × Int) → List (Nat × Block × Int) → Prop :=
   ListForall2 (SlotRel w)

@@ -5,6 +5,7 @@
   every call its result and its events, from every memory and in every
   evaluation order.
 -/
+import LCC.Cparser.ObjectHeap
 import LCC.Cfrontend.C2CObjectFrame
 import LCC.Cfrontend.C2CObjectQuiet
 
@@ -196,14 +197,17 @@ theorem Linked.flat (L : Linked T ge Λ' code') : Flat code' := fun _ _ hf => by
 /-- What is asked of the meaning of external functions. It respects related
     memories, it touches only what its log says, and where it has a value the
     external calls of the program have exactly this effect. -/
-structure Agrees [ExternalCalls] (X : Model) : Prop where
+structure AgreesAs [ExternalCalls] (X : Model) (calm : Calm) : Prop where
   natural : X.Natural
-  local_ : X.Local
+  local_ : X.Local calm
   calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
     X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
       external_call (extern name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
 
-theorem Agrees.absolute [ExternalCalls] {X : Model} (h : Agrees X) (ge : Senv.T) : Absolute X := by
+/-- The same for functions that leave no memory allocated. -/
+abbrev Agrees [ExternalCalls] (X : Model) : Prop := AgreesAs X {}
+
+theorem AgreesAs.absolute [ExternalCalls] {X : Model} {calm : Calm} (h : AgreesAs X calm) (ge : Senv.T) : Absolute X := by
   intro vs m v m₁ Z hX
   have := (h.calls hX ge _ _ _).mpr ⟨rfl, rfl, rfl⟩
   have hs : extern "__builtin_fabs" (signature_of_type [.Tfloat .F64 noattr] (.Tfloat .F64 noattr) cc_default) =
@@ -216,9 +220,10 @@ theorem Agrees.absolute [ExternalCalls] {X : Model} (h : Agrees X) (ge : Senv.T)
   cases this with
   | intro _ _ hw =>
     refine ⟨?_, rfl, rfl⟩
-    rintro x rfl
-    cases hw
-    rfl
+    rcases vs with _ | ⟨x, _ | ⟨_, _⟩⟩
+    · cases hw
+    · cases x <;> cases hw <;> first | exact .inl rfl | exact .inr ⟨_, rfl, rfl⟩
+    · cases hw
 
 /-- The imports of a table for calls with arguments beyond the parameters
     ask for a model that does not look at declared types. -/
@@ -231,13 +236,26 @@ theorem Suits.plain {T : Table} {X : Model} (h : Suits T X) {i : Nat} {us : List
 theorem Agrees.none [ExternalCalls] : Agrees Model.none :=
   ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), fun h => (by cases h)⟩
 
-/-- Where a library gives a value to a function that CompCert evaluates by
-    itself, it is the value that CompCert has. -/
-def Honest (L : Library) : Prop := ∀ (name : String) (sg : Signature) (f : builtin_function),
-  lookup_builtin_function name sg = some f → ∀ (vs : List Val) (m m' : Mem) (v : Val) (Z : Log),
-    L.model name sg vs m = some (v, m', Z) → builtin_function_sem f vs = some v ∧ m' = m ∧ Z = []
+theorem AgreesAs.none [ExternalCalls] : AgreesAs Model.none {} := Agrees.none
 
-theorem Honest.builtins (L : Library) : Honest L.builtins := fun _ _ _ hf _ _ _ _ _ h => Library.builtins_known hf h
+/-- Where a library gives a value to a function that CompCert evaluates by
+    itself, it is the value that CompCert has. A library does not change the
+    memory, so it has nothing for `malloc` and `free`. -/
+structure Honest (L : Library) : Prop where
+  known : ∀ (name : String) (sg : Signature) (f : builtin_function),
+    lookup_builtin_function name sg = some f → ∀ (vs : List Val) (m m' : Mem) (v : Val) (Z : Log),
+      L.model name sg vs m = some (v, m', Z) → builtin_function_sem f vs = some v ∧ m' = m ∧ Z = []
+  memory : ∀ (name : String) (sg : Signature) (as : List Arg), allocating name → L name sg as = .fail
+
+theorem allocating_iff {name : String} : allocating name ↔ name = "malloc" ∨ name = "free" := by
+  simp [allocating]
+
+theorem Honest.builtins (L : Library) (h : ∀ name sg as, allocating name → L name sg as = .fail := by
+    intro name sg as h; rcases LCC.Cfrontend.C2CProof.Objects.allocating_iff.mp h with rfl | rfl <;> rfl) : Honest L.builtins where
+  known _ _ _ hf _ _ _ _ _ h := Library.builtins_known hf h
+  memory name sg as hn := by
+    have := h name sg as hn
+    rcases allocating_iff.mp hn with rfl | rfl <;> exact this
 
 /-- The names of builtin functions. -/
 theorem special_of_known {name : String} {sg : Signature} {f : builtin_function}
@@ -267,7 +285,7 @@ theorem special_of_known {name : String} {sg : Signature} {f : builtin_function}
 
 /-- A library that leaves these functions alone. -/
 theorem Honest.of_fail {L : Library} (h : ∀ name sg as, special name → L name sg as = .fail) : Honest L := by
-  intro name sg f hf vs m m' v Z hm
+  refine ⟨fun name sg f hf vs m m' v Z hm => ?_, fun name sg as hn => h name sg as (by simp [special, hn])⟩
   obtain ⟨as, a, Y, _, hr, _⟩ := Library.model_iff.mp hm
   rw [h name sg as (special_of_known hf)] at hr
   cases hr
@@ -276,11 +294,17 @@ theorem Honest.of_fail {L : Library} (h : ∀ name sg as, special name → L nam
 theorem Agrees.library (L : Library) (hL : Honest L) : @Agrees L.calls L.model := by
   letI := L.calls
   refine ⟨L.natural, L.local, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  have other : ¬ allocating name := fun hn => by
+    obtain ⟨as, a, Y, _, hr, _⟩ := Library.model_iff.mp h
+    rw [hL.memory _ _ _ hn] at hr
+    cases hr
+  rw [allocating_iff, not_or] at other
   unfold extern
+  rw [if_neg (by simpa using other.1), if_neg (by simpa using other.2)]
   split
   · cases hf : lookup_builtin_function name sg with
     | some f =>
-      obtain ⟨hv, rfl, rfl⟩ := hL _ _ _ hf _ _ _ _ _ h
+      obtain ⟨hv, rfl, rfl⟩ := hL.known _ _ _ hf _ _ _ _ _ h
       simp only [external_call, builtin_or_external_sem, hf]
       constructor
       · intro hs
@@ -303,9 +327,59 @@ where
     · rintro ⟨rfl, rfl, rfl⟩
       exact ⟨_, h, rfl⟩
 
+theorem AgreesAs.library (L : Library) (hL : Honest L) : @AgreesAs L.calls L.model {} := Agrees.library L hL
+
 /-- The same with all builtin functions. -/
-theorem Agrees.builtins (L : Library) : @Agrees L.builtins.calls L.builtins.model :=
-  .library _ (.builtins L)
+theorem Agrees.builtins (L : Library) (h : ∀ name sg as, allocating name → L name sg as = .fail := by
+    intro name sg as h; rcases LCC.Cfrontend.C2CProof.Objects.allocating_iff.mp h with rfl | rfl <;> rfl) :
+    @Agrees L.builtins.calls L.builtins.model :=
+  .library _ (.builtins L h)
+
+theorem heap_free_events {X : Model} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log}
+    (h : heap X "free" sg vs m = some (v, m', Z)) : events Z = [] := by
+  simp only [heap, show ("free" == "malloc") = false from rfl, beq_self_eq_true, Bool.false_eq_true, if_true,
+    if_false] at h
+  split at h <;> try contradiction
+  split at h
+  · split at h <;> try contradiction
+    obtain ⟨_, _, _, _, rfl⟩ := Heap.free_iff.mp h; rfl
+  · split at h <;> cases h; rfl
+  · cases h
+
+/-- `malloc` and `free` are the functions of CompCert. -/
+theorem heap_calls [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) {name : String} {sg : Signature}
+    {vs : List Val} {m m' : Mem} {v : Val} {Z : Log} (h : heap X name sg vs m = some (v, m', Z)) (ge : Senv.T)
+    (t : Trace) (v₁ : Val) (m₁ : Mem) :
+    external_call (extern name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m' := by
+  by_cases h₁ : name = "malloc"
+  · subst h₁
+    obtain ⟨_, rfl, hs⟩ := heap_malloc h
+    constructor
+    · intro hs'
+      have : t = E0 := by cases hs'; rfl
+      subst this
+      exact ⟨rfl, external_call_deterministic hs' (hs ge)⟩
+    · rintro ⟨rfl, rfl, rfl⟩; exact hs ge
+  · by_cases h₂ : name = "free"
+    · subst h₂
+      obtain ⟨_, hs⟩ := heap_free h
+      constructor
+      · intro hs'
+        have : t = E0 := by cases hs' <;> rfl
+        subst this
+        exact ⟨(heap_free_events h).symm, external_call_deterministic hs' (hs ge)⟩
+      · rintro ⟨rfl, rfl, rfl⟩; rw [heap_free_events h]; exact hs ge
+    · exact hX.calls ((heap_other h₁ h₂).symm.trans h) ge t v₁ m₁
+
+/-- `X` with `malloc`. Blocks from it stay when the function returns that asked for them. -/
+theorem AgreesAs.allocator [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) (hc : calm.same = true) :
+    AgreesAs (allocator X) ⟨true, false⟩ :=
+  ⟨allocator_natural hX.natural, allocator_local hX.local_ hc, fun h => heap_calls hX (allocator_heap h)⟩
+
+/-- `X` with `malloc` and `free`. -/
+theorem AgreesAs.heap [ExternalCalls] {X : Model} {calm : Calm} (hX : AgreesAs X calm) :
+    AgreesAs (heap X) ⟨false, false⟩ :=
+  ⟨heap_natural hX.natural, heap_local hX.local_, heap_calls hX⟩
 
 theorem visible_inv {vs : Vars} {a b : Ident} (h : visible vs a = some b) :
     a = b ∧ a ∉ vs.map (·.2.1) := by
@@ -323,7 +397,7 @@ theorem entry_refl {xs : Vars} {N : Names} : ListForall2 EntryRel
 variable [ExternalCalls] {X : Model} {r : Int32 × Trace} {n : Nat} {w : World} {f : C.fundef} {f' : function}
 
 /-- An activation whose calls have their typed results. -/
-theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') (hcalls : Calls ge r X T.names Λ' code' n)
+theorem activation {calm : Calm} (hX : AgreesAs X calm) (hP : Suits T X) (L : Linked T ge Λ' code') (hcalls : Calls ge r X T.names Λ' code' n)
     (hg : Global Λ' code' w Λ code) (hf : trFun T f = some f') {vs vs' : List Val}
     (hvs : ListRel w vs vs') {v : Val} {m₁ : Mem} {Z : Log}
     (hr : runFun T.names Λ (callWith X T.names Λ code n) n f vs w.left = some (v, m₁, Z)) {k : cont}
@@ -379,7 +453,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
     ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_.weaken (by simp) (by simp), ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
       (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha
@@ -443,7 +517,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
               (.inl fun he => hd.1 (List.mem_map.mpr ⟨t, ht, he⟩)) (hp t (by simp [ht]) o h₁ h₂)
         refine free E' z.right hfresh.2.1 fun s hs o h₁ h₂ => ?_
         obtain ⟨t, ht, hr⟩ := forall2_right hz' s hs
-        exact hr.2.2.2 o h₁ (by rw [hr.2.2.1]; exact h₂)
+        exact hr.2.2.2.own o h₁ (by rw [hr.2.2.1]; exact h₂)
       exact ⟨m, free_perm hblocks hblocks' hm⟩
   -- the end
   have leaves : Leaves A k v₁ m₄ (O ++ events Y) := by
@@ -485,7 +559,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
       exact ⟨rfl, rfl⟩
 
 /-- Calls of any depth have their typed results. -/
-theorem Linked.calls (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') : ∀ n, Calls ge r X T.names Λ' code' n
+theorem Linked.calls {calm : Calm} (hX : AgreesAs X calm) (hP : Suits T X) (L : Linked T ge Λ' code') : ∀ n, Calls ge r X T.names Λ' code' n
   | 0 => fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => by simp only [callWith] at h; contradiction
   | n+1 => by
       intro w Λ code b b' t vs vs' v m₁ Z hg hb hvs h

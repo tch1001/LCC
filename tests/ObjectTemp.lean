@@ -136,6 +136,14 @@ def printsLate (src : String) (r : Int) (s : String := "") : Bool :=
 #guard refused (P ++ "int main(void){int n=0; l:; struct P p=(struct P){n,n?p.x:5}; if(!n++) goto l; return sum(p);}")
 #guard refused (P ++ "int main(void){struct P *q; struct P p=(struct P){(q=&p,1),q->x}; return sum(p);}")
 
+-- The parts of a literal in the initializer of a literal are written into the
+-- outer object. The other elements may be calls.
+#guard prints (P ++ "struct Q{struct P a; int v[2];}; int main(void){int k=3; struct Q *q=&(struct Q){(struct P){k,k+1},{5,6}}; struct P *v=(struct P[]){mk(1,2),(struct P){k,9},mk(5,(struct P){7,1}.x),{.y=k}}; return sum(q->a)+q->v[1]+sum(v[0])+sum(v[1])+v[2].y+v[3].x+sum(v[3]);}") 101
+#guard prints (P ++ "struct R{struct Q{struct P a; int n;} q; struct P b;}; int main(void){struct P z={7,8}; struct R r; r=(struct R){(struct Q){(struct P){1,2},3},z}; return sum(r.q.a)+r.q.n+sum(r.b);}") 93
+-- With a call or a pointer in the inner literal the order would matter.
+#guard refused (P ++ "struct Q{struct P a; int n;}; int main(void){return (&(struct Q){(struct P){sum(mk(1,2)),1},3})->n;}")
+#guard refused (P ++ "struct Q{struct P a; int n;}; int main(void){int x=1,*p=&x; return (&(struct Q){(struct P){*p,1},3})->n;}")
+
 /-! ## Other units are not the normal form -/
 
 /-- The output for `t` is not accepted for `s`. -/
@@ -154,7 +162,13 @@ def differ (s t : String) : Bool :=
 #guard differ "int main(void){int x=1; return x&&(&(struct P){1,2})->x;}" "int main(void){int x=1; return (&(struct P){1,2})->x&&x;}"
 #guard differ "int main(void){struct P p=(struct P){1,2}; return p.x;}" "int main(void){struct P p=(struct P){2,1}; return p.x;}"
 #guard differ "int main(void){struct P p=(struct P){1}; return p.x;}" "int main(void){struct P p=(struct P){1,1}; return p.x;}"
+#guard differ "int main(void){struct P *v=(struct P[]){(struct P){1,2},(struct P){3,4}}; return v->x;}" "int main(void){struct P *v=(struct P[]){(struct P){1,2},(struct P){4,3}}; return v->x;}"
 #guard differ "struct P f(void){return mk(1,2);} int main(void){return 0;}" "struct P f(void){mk(1,2);} int main(void){return 0;}"
+
+-- A comma whose last operand is a call, without a use of the result.
+#guard prints (P ++ "int main(void){int x=0; ((x=1, mk(1,2)), x++); return x;}") 2
+#guard prints (P ++ "int main(void){int x=0; x=1, (x+=2, mk(x,x)); int y=((x++, (x++, mk(x,2))), 1u); return x+y;}") 6
+#guard differ "int main(void){int x=0; return ((x=1, mk(1,2)), x);}" "int main(void){int x=0; return ((x=1, mk(1,3)), x);}"
 
 /-- Change the variables of the functions in the output of the driver. -/
 partial def rename (i j : Nat) : C.exp → C.exp

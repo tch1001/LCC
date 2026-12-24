@@ -144,9 +144,10 @@ theorem Translates.no_splices (h : Translates env source text) :
 theorem Step.emit_ordinary (h : Step s d next (.emit out)) :
     ∀ t ∈ out, ordinaryToken t = true := by
   cases h <;> try simp
-  rename_i expansion
+  rename_i expansion _
   intro t mem
-  exact (expansion.normal t (List.mem_filter.mp mem).1).1
+  obtain ⟨u, hu, rfl⟩ := List.mem_map.mp (List.mem_filter.mp mem).1
+  exact expansion.ordinary u hu
 
 theorem Processes.ordinary (h : Processes headers s ds final ts) :
     ∀ t ∈ ts, ordinaryToken t = true := by

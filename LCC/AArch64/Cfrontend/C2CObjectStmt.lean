@@ -66,12 +66,17 @@ theorem tr_ctype (ok : A.Ok) (hx : tr A.K a = some x) {t : Ctypes.type} (ht : A.
   Option.some.inj ((tr_calm hx).symm.trans (by
     rw [ok.setting.names, ← ok.active.rel.names]; exact ht))
 
-theorem test_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u) {b : Bool}
+theorem Act.Ok.names (ok : A.Ok) : A.K.names = A.Γ.names := by
+  rw [ok.setting.names, ← ok.active.rel.names]
+
+theorem test_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u) {b : Bool}
     (hv : test A.Γ u.left a = some (b, m₁, Z))
     (next : ∀ (z : World) (v : Val), A.start ≤ z → z.left = m₁ →
       bool_val v (typeof x.value) z.right = some b →
       Computes A (.Eval v (typeof x.value)) k z.right (O ++ events Z)) :
     Computes A x.value k u.right O := by
+  replace hv := test_plain hv
+  rw [← ok.names] at hv
   obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨c, hc, hv⟩ := Option.bind_eq_some_iff.mp hv
@@ -111,16 +116,21 @@ abbrev RunOk (A : Act) (s : C.stmt) (t : statement) : Prop :=
 /-- One deterministic step of a statement. -/
 macro "only" : tactic => `(tactic| (intro t z hz; cases hz <;> simp_all [is_call_cont]))
 
-theorem do_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u)
+theorem do_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
     (hv : value A.Γ u.left a = some (v, m₁, Z)) (next : Ending A k .normal m₁ (O ++ events Z)) :
     Goes A (.Sdo x.value) k u.right O := by
   refine Runs.of_statement (.step_do_1 ..) (by only) ?_
+  obtain ⟨s, hs, _⟩ := Option.bind_eq_some_iff.mp hv
+  obtain ⟨_, _, hv, _⟩ := value_plain hv hs
+  rw [← ok.names] at hv
   exact value_exits ok hx hu hv fun z v' hz hl _ =>
     Runs.value (.step_do_2 ..) (by only) (next z hz hl)
 
-theorem return_exits (ok : A.Ok) (hx : tr A.K a = some x) (hu : A.start ≤ u)
+theorem return_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
     (hv : valueAt A.Γ A.R u.left a = some (v, m₁, Z)) (next : Leaves A k v m₁ (O ++ events Z)) :
     Goes A (.Sreturn (some x.value)) k u.right O := by
+  replace hv := valueAt_plain hv
+  rw [← ok.names] at hv
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨⟨w, m₂, Y⟩, hw, hv⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨w', hc, hv⟩ := Option.bind_eq_some_iff.mp hv
@@ -193,7 +203,7 @@ theorem seq_exits (hs : RunOk A s s') (ht : RunOk A t t') (loc : C.location) :
   exact Runs.of_statement (.step_seq ..) (by only)
     (hs n _ u o' m₁ Y O hu ho' (after_seq he (ht n k) ha))
 
-theorem if_exits (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') (ht : RunOk A t t')
+theorem if_exits (ok : A.Ok) (hx : full A.K a = some x) (hs : RunOk A s s') (ht : RunOk A t t')
     (loc : C.location) : RunOk A (.mk (.Sif a s t) loc) (.Sifthenelse x.value s' t') := by
   intro n k u o m X O hu he ha
   simp only [run] at he
@@ -271,7 +281,7 @@ theorem quiet_next {next : Mem → Option (Out Flow)} {m₀ : Mem}
   obtain ⟨_, h, rfl⟩ := after_inv h
   exact h
 
-theorem while_loop (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') :
+theorem while_loop (ok : A.Ok) (hx : full A.K a = some x) (hs : RunOk A s s') :
     ∀ N, Leads A k
       (loop (test A.Γ · a) (fun m => run A.Γ A.R n m s) (fun m => some ((), m, [])) N)
       fun m => .State A.f (.Swhile x.value s') k A.e m := by
@@ -293,7 +303,7 @@ theorem while_loop (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') :
       have he := quiet_next he
       exact ih w o m _ _ hw he ha
 
-theorem while_exits (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') (loc : C.location) :
+theorem while_exits (ok : A.Ok) (hx : full A.K a = some x) (hs : RunOk A s s') (loc : C.location) :
     RunOk A (.mk (.Swhile a s) loc) (.Swhile x.value s') := by
   intro n k u o m X O hu he ha
   simp only [run] at he
@@ -328,7 +338,7 @@ theorem do_after {q : expr} {z : statement} {next : Mem → Option (Out Flow)}
   | returned v => cases he; exact ha.returned rfl
   | jumped l => cases he; exact ha.jumped rfl
 
-theorem do_loop (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') :
+theorem do_loop (ok : A.Ok) (hx : full A.K a = some x) (hs : RunOk A s s') :
     ∀ N, Leads A k
       (loop (test A.Γ · a) (fun m => run A.Γ A.R n m s) (fun m => some ((), m, [])) N)
       fun m => .ExprState A.f x.value (.Kdowhile2 x.value s' k) A.e m := by
@@ -350,7 +360,7 @@ theorem do_loop (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') :
       have he := quiet_next he
       exact ih w o m _ _ hw he ha
 
-theorem dowhile_exits (ok : A.Ok) (hx : tr A.K a = some x) (hs : RunOk A s s') (loc : C.location) :
+theorem dowhile_exits (ok : A.Ok) (hx : full A.K a = some x) (hs : RunOk A s s') (loc : C.location) :
     RunOk A (.mk (.Sdowhile s a) loc) (.Sdowhile x.value s') := by
   intro n k u o m X O hu he ha
   simp only [run] at he
@@ -423,7 +433,7 @@ theorem for_after {q : expr} {z : statement} {next : Mem → Option (Out Flow)} 
   | returned v => cases he; exact ha.returned rfl
   | jumped l => cases he; exact ha.jumped rfl
 
-theorem for_loop (ok : A.Ok) (hx : tr A.K a = some x) (hj : trClause A.K j = some j')
+theorem for_loop (ok : A.Ok) (hx : full A.K a = some x) (hj : trClause A.K j = some j')
     (hs : RunOk A s s') :
     ∀ N, Leads A k (loop (test A.Γ · a) (fun m => run A.Γ A.R n m s) (action A.Γ · j) N)
       fun m => .State A.f (.Sfor .Sskip x.value j' s') k A.e m := by
@@ -446,7 +456,7 @@ theorem for_start {y z w : statement} {q : expr} (h : y ≠ .Sskip)
     (hy : Goes A y (.Kseq (.Sfor .Sskip q z w) k) m O) : Goes A (.Sfor y q z w) k m O :=
   Runs.of_statement (.step_for_start _ _ _ _ _ _ _ _ h) (by only) hy
 
-theorem for_exits (ok : A.Ok) (hi : trClause A.K i = some i') (hx : tr A.K a = some x)
+theorem for_exits (ok : A.Ok) (hi : trClause A.K i = some i') (hx : full A.K a = some x)
     (hj : trClause A.K j = some j') (hs : RunOk A s s') (loc : C.location) :
     RunOk A (.mk (.Sfor i a j s) loc) (.Sfor i' x.value j' s') := by
   intro n k u o m X O hu he ha

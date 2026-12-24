@@ -188,8 +188,8 @@ theorem lower_externals (h : ∀ i ∈ declarations p,
 
 /-! ## The start -/
 
-theorem place_lower (h : ((os.map (lowerObject N base)).flatMap objectLiterals).eraseDups =
-      (os.flatMap objectLiterals).eraseDups) :
+theorem place_lower (h : distinct ((os.map (lowerObject N base)).flatMap objectLiterals) =
+      distinct (os.flatMap objectLiterals)) :
     place N (os.map (lowerObject N base)) = place N os := by
   have hs : (os.map (lowerObject N base)).map Object.stamp = os.map Object.stamp := by
     rw [List.map_map]

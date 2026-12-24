@@ -156,7 +156,7 @@ def objectExtents (N : Names) (os : List Object) : Option (List (Nat × (Int × 
   os.mapM fun o => do return (o.stamp, ← o.extent N)
 
 def literalExtents (os : List Object) : Option (List (C.constant × (Int × Permission))) :=
-  (os.flatMap objectLiterals).eraseDups.mapM fun c => do return (c, ((← bytes c).length, .Readable))
+  (distinct (os.flatMap objectLiterals)).mapM fun c => do return (c, ((← bytes c).length, .Readable))
 
 theorem mapM_pair {α β γ} {g : α → γ} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
     xs.mapM f = some ys → xs.mapM (fun x => do return (g x, ← f x)) = some ((xs.map g).zip ys)
@@ -293,8 +293,8 @@ theorem place_sized {N : Names} {os : List Object} {gs : List Block} {Λ : Layou
   cases h
   have hu : (os.map Object.stamp).Nodup := by
     simpa [guard, Option.guard] using hu
-  have hc : ((os.flatMap objectLiterals).eraseDups).Nodup := nodup_eraseDups _ _ (Nat.le_refl _)
-  generalize hcs : (os.flatMap objectLiterals).eraseDups = cs at *
+  have hc : (distinct (os.flatMap objectLiterals)).Nodup := (List.mergeSort_perm _ _).nodup_iff.mpr (nodup_eraseDups _ _ (Nat.le_refl _))
+  generalize hcs : distinct (os.flatMap objectLiterals) = cs at *
   have lt := mapM_len hts
   have lp := mapM_len hps
   obtain ⟨lb, hd, _, _, hz⟩ := reserve_sized _ hr

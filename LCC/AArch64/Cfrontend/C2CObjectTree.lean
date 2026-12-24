@@ -6,7 +6,7 @@
   functions and literals come from a table, since the converter makes them
   while it runs.
 -/
-import LCC.AArch64.Cparser.ObjectRun
+import LCC.AArch64.Cfrontend.C2CObjectPlus
 import LCC.AArch64.Cfrontend.C2CScalarTree
 import LCC.AArch64.Cfrontend.C2CObjectCalm
 
@@ -182,10 +182,13 @@ end
 
 /-! ## Statements -/
 
+/-- The conversion of a full expression. -/
+def full (K : Scope) (e : C.exp) : Option Side := tr K (plain K.names e)
+
 /-- A clause of a for loop. -/
 def trClause (K : Scope) : C.stmt → Option statement
   | .mk .Sskip _ => some .Sskip
-  | .mk (.Sdo e) _ => do return .Sdo (← tr K e).value
+  | .mk (.Sdo e) _ => do return .Sdo (← full K e).value
   | _ => none
 
 /-- The selector of a switch has 64 bits. -/
@@ -201,22 +204,22 @@ mutual
     switch is a list of arms. -/
 def trS (K : Scope) : C.stmt → Option statement
   | .mk .Sskip _ => some .Sskip
-  | .mk (.Sdo e) _ => do return .Sdo (← tr K e).value
+  | .mk (.Sdo e) _ => do return .Sdo (← full K e).value
   | .mk (.Sseq a b) _ => do return .Ssequence (← trS K a) (← trS K b)
-  | .mk (.Sif e a b) _ => do return .Sifthenelse (← tr K e).value (← trS K a) (← trS K b)
-  | .mk (.Swhile e b) _ => do return .Swhile (← tr K e).value (← trS K b)
-  | .mk (.Sdowhile b e) _ => do return .Sdowhile (← tr K e).value (← trS K b)
+  | .mk (.Sif e a b) _ => do return .Sifthenelse (← full K e).value (← trS K a) (← trS K b)
+  | .mk (.Swhile e b) _ => do return .Swhile (← full K e).value (← trS K b)
+  | .mk (.Sdowhile b e) _ => do return .Sdowhile (← full K e).value (← trS K b)
   | .mk (.Sfor i e j b) _ => do
-      return .Sfor (← trClause K i) (← tr K e).value (← trClause K j) (← trS K b)
+      return .Sfor (← trClause K i) (← full K e).value (← trClause K j) (← trS K b)
   | .mk .Sbreak _ => some .Sbreak
   | .mk .Scontinue _ => some .Scontinue
   | .mk (.Sswitch e b) _ => do
-      let x ← tr K e
+      let x ← full K e
       return .Sswitch x.value (← trC K (wideType (typeof x.value)) b)
   | .mk (.Slabeled (.Slabel l) s) _ => do return .Slabel (← K.label l) (← trS K s)
   | .mk (.Sgoto l) _ => do return .Sgoto (← K.label l)
   | .mk (.Sreturn none) _ => some (.Sreturn none)
-  | .mk (.Sreturn (some e)) _ => do return .Sreturn (some (← tr K e).value)
+  | .mk (.Sreturn (some e)) _ => do return .Sreturn (some (← full K e).value)
   | _ => none
 
 def trC (K : Scope) (wide : Bool) : C.stmt → Option labeled_statements

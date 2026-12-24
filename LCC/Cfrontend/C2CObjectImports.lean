@@ -231,7 +231,7 @@ theorem fits_flat {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp 
     exact (trFun_inv hf).1
 
 theorem checkWide_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {os : List Object}
-    {xs : List Variant} {tp : Csyntax.program} (h : checkWide st p os xs tp) {X : Model} (hX : Agrees X)
+    {xs : List Variant} {tp : Csyntax.program} (h : checkWide st p os xs tp) {X : Model} {calm : Calm} (hX : AgreesAs X calm)
     (hP : xs = [] ∨ Plain X) {f : C.fundef} (hf : mains p = [f]) {I : Start}
     (hI : startOf p os (interned st.atoms p) = some I) {n : Nat} {r : Int32 × Trace}
     (run : runLinkedMain X n I f = some r) :
@@ -265,7 +265,7 @@ def wideUnit (st : C2C.State) (p : C.program) (xs : List Variant) (tp : Csyntax.
     Every execution, in any evaluation order, makes the events of the typed
     run and returns its result. -/
 theorem wideUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {xs : List Variant}
-    {tp : Csyntax.program} (h : wideUnit st p xs tp) {X : Model} (hX : Agrees X)
+    {tp : Csyntax.program} (h : wideUnit st p xs tp) {X : Model} {calm : Calm} (hX : AgreesAs X calm)
     (hP : xs = [] ∨ Plain X) {t : Trace} {r : Int32} (run : Behaves X p t r) :
     ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates t r := by
   obtain ⟨n, run⟩ := (Behaves.atoms .default (interned_distinct st.atoms p)).mp run

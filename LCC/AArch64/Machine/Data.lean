@@ -36,6 +36,20 @@ theorem look_put (t : Table) (a : Address) (n : Nat) (v : BitVec 64) : look (put
   | zero => rfl
   | succ n ih => rw [put, writeBytes, ih, look_insert]
 
+/-- Write a zero. Most bytes are zero already, and need no entry. -/
+def clear (t : Table) (a : Address) : Table := if t.getD a 0 = 0 then t else t.insert a 0
+
+theorem look_clear (t : Table) (a : Address) : look (clear t a) = writeBytes (look t) a 1 0 := by
+  unfold clear
+  split
+  · rename_i h
+    funext x
+    simp only [writeBytes, upd, look]
+    split
+    · rename_i e; subst e; exact h
+    · rfl
+  · exact look_insert t a 0
+
 /-! ## Addresses -/
 
 abbrev Def := Ident × Globdef Asm.Fundef Unit
@@ -154,7 +168,7 @@ def storeItems (A : Place) (ge : Genv) (t : Table) (a : Address) : List InitData
 
 def storeZeros (t : Table) (a : Address) : Nat → Table
   | 0 => t
-  | n + 1 => storeZeros (put t a 1 0) (a + 1) n
+  | n + 1 => storeZeros (clear t a) (a + 1) n
 
 def storeData (A : Place) (ge : Genv) (t : Table) (c : Cursor) : List Def → Option Table
   | [] => some t
@@ -243,7 +257,7 @@ theorem storeZeros_ok {n : Nat} (rel : MemRel A m (look t)) (lay : Layout A zone
     have h : (Mem.store .Mint8unsigned m b p Vzero).bind (fun m' => LCC.Genv.store_zeros m' b (p + 1) n) = some m' := h
     obtain ⟨m₁, h₁, h⟩ := Option.bind_eq_some_iff.mp h
     have st := rel.write lay h₁ ha (w := 0) (show Rep A (.Vint 0) 0 from rfl) from_
-    rw [show size_chunk_nat .Mint8unsigned = 1 from rfl, ← look_put] at st
+    rw [show size_chunk_nat .Mint8unsigned = 1 from rfl, ← look_clear] at st
     have := st.trans (ih st.rel st.layout (by omega) h)
     rwa [BitVec.ofInt_add, ← BitVec.add_assoc] at this
 

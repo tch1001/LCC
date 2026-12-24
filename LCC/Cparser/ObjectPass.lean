@@ -48,6 +48,14 @@ def into (σ : C.ident) : C.exp → C.exp
   | .mk (.EBinop op a b u) t => .mk (.EBinop op (into σ a) (into σ b) u) t
   | e => e
 
+/-- An assignment of `scatter` with another place. -/
+def redirect (g : C.exp → C.exp) : C.exp → C.exp
+  | .mk (.EBinop op p e u) t => .mk (.EBinop op (g p) e u) t
+  | e => e
+
+/-- A literal in the initializer of a literal: the driver makes no object for it. -/
+def inner (path e : C.exp) : Option (List C.exp) := scatter N origin.stamp (gets path e)
+
 /-- The elements from `j` on become zero. -/
 def zeros (path : C.exp) (t : C.typ) (n j : Nat) : List C.exp :=
   match (List.range (n - j)).mapM fun i => N.zero t (index path (j + i) t) with
@@ -70,7 +78,7 @@ def tempsList : List C.exp → List C.typ
   | e :: es => tempsList es ++ temps e
 
 def initTemps (path : C.exp) : C.init → List C.typ
-  | .Init_single e => temps e
+  | .Init_single e => if (inner N path e).isSome then [] else temps e
   | .Init_array is =>
       match N.unroll path.etyp with
       | .TArray t (some n) _ => elementsTemps path t n.toNat 0 is
@@ -80,11 +88,11 @@ def initTemps (path : C.exp) : C.init → List C.typ
 
 def elementsTemps (path : C.exp) (t : C.typ) (n j : Nat) : List C.init → List C.typ
   | [] => if (zeros N path t n j).all parts then [] else [unsized]
-  | i :: is => initTemps (index path j t) i ++ elementsTemps path t n (j + 1) is
+  | i :: is => elementsTemps path t n (j + 1) is ++ initTemps (index path j t) i
 
 def fieldsTemps (path : C.exp) : List (C.field × C.init) → List C.typ
   | [] => []
-  | (f, i) :: fs => initTemps (dot path f) i ++ fieldsTemps path fs
+  | (f, i) :: fs => fieldsTemps path fs ++ initTemps (dot path f) i
 end
 
 /-- The steps of an initializer of `x`. The driver initializes `x` directly
@@ -125,13 +133,46 @@ def site (k : Nat) : C.ident := ⟨"_res", base + k⟩
 def withResult (k : Nat) (t : C.typ) (f : C.exp) (as : List C.exp) : C.exp :=
   .mk (.ECall f (.mk (.EUnop .Oaddrof (.mk (.EVar (site base k)) t)) (.TPtr t []) :: as)) (.TVoid [])
 
+/-- The last operand of the commas is a call with a structure result. -/
+def ends : C.exp → Bool
+  | .mk (.EBinop .Ocomma _ b _) _ => ends b
+  | e => isResult N e
+
 /-- Without the value of the result. -/
-def effect (e e' : C.exp) : C.exp :=
-  if isResult N e then
-    match e' with
-    | .mk (.EBinop .Ocomma c _ _) _ => c
-    | e' => e'
-  else e'
+def effect : C.exp → C.exp → C.exp
+  | .mk (.EBinop .Ocomma _ b _) _, e' =>
+      if ends N b then
+        match e' with
+        | .mk (.EBinop .Ocomma a' b' _) _ =>
+            .mk (.EBinop .Ocomma a' (effect b b') (.TVoid [])) (.TVoid [])
+        | e' => e'
+      else e'
+  | e, e' =>
+      if isResult N e then
+        match e' with
+        | .mk (.EBinop .Ocomma c _ _) _ => c
+        | e' => e'
+      else e'
+
+/-- An expression that `effect` does not change. -/
+theorem effect_same {N : Names} {e : C.exp} (h : ends N e = false) (e' : C.exp) : effect N e e' = e' := by
+  unfold effect
+  split
+  · simp only [ends] at h; simp only [h, Bool.false_eq_true, if_false]
+  · rename_i hn
+    have : isResult N e = false := by
+      unfold ends at h
+      split at h
+      · exact absurd rfl (hn _ _ _ _)
+      · exact h
+    simp only [this, Bool.false_eq_true, if_false]
+
+theorem effect_result {N : Names} {e : C.exp} (h : isResult N e) (c x : C.exp) (u t : C.typ) :
+    effect N e (.mk (.EBinop .Ocomma c x u) t) = c := by
+  unfold effect
+  split
+  · cases h
+  · simp only [h, if_true]
 
 /-- The stamp of the first new object. If `late` holds, the pass uses that calls
     are local: they change memory only where their log says so. -/
@@ -222,7 +263,9 @@ def passList (k : Nat) : List C.exp → List C.exp
 
 /-- The assignments of an initializer to the object `σ`. -/
 def passInit (k : Nat) (σ : C.ident) (path : C.exp) : C.init → List C.exp
-  | .Init_single e => [setting N base.late path e (into σ path) (pass k e) path.etyp path.etyp]
+  | .Init_single e => match inner N path e with
+      | some es => es.map (redirect (into σ))
+      | none => [setting N base.late path e (into σ path) (pass k e) path.etyp path.etyp]
   | .Init_array is =>
       match N.unroll path.etyp with
       | .TArray t (some n) _ => passElements k σ path t n.toNat 0 is
@@ -232,13 +275,12 @@ def passInit (k : Nat) (σ : C.ident) (path : C.exp) : C.init → List C.exp
 
 def passElements (k : Nat) (σ : C.ident) (path : C.exp) (t : C.typ) (n j : Nat) : List C.init → List C.exp
   | [] => (zeros N path t n j).map (into σ)
-  | i :: is => passInit k σ (index path j t) i ++
-      passElements (k + (initTemps N (index path j t) i).length) σ path t n (j + 1) is
+  | i :: is => passInit (k + (elementsTemps N path t n (j + 1) is).length) σ (index path j t) i ++
+      passElements k σ path t n (j + 1) is
 
 def passFields (k : Nat) (σ : C.ident) (path : C.exp) : List (C.field × C.init) → List C.exp
   | [] => []
-  | (f, i) :: fs => passInit k σ (dot path f) i ++
-      passFields (k + (initTemps N (dot path f) i).length) σ path fs
+  | (f, i) :: fs => passInit (k + (fieldsTemps N path fs).length) σ (dot path f) i ++ passFields k σ path fs
 end
 
 /-! ## Full expressions -/
@@ -342,7 +384,7 @@ def listSites (k : Nat) : List C.exp → List C.decl
   | e :: es => listSites k es ++ literalSites (k + (tempsList N es).length) e
 
 def initSites (k : Nat) (path : C.exp) : C.init → List C.decl
-  | .Init_single e => literalSites k e
+  | .Init_single e => if (inner N path e).isSome then [] else literalSites k e
   | .Init_array is =>
       match N.unroll path.etyp with
       | .TArray t (some n) _ => elementsSites k path t n.toNat 0 is
@@ -352,13 +394,12 @@ def initSites (k : Nat) (path : C.exp) : C.init → List C.decl
 
 def elementsSites (k : Nat) (path : C.exp) (t : C.typ) (n j : Nat) : List C.init → List C.decl
   | [] => []
-  | i :: is => elementsSites (k + (initTemps N (index path j t) i).length) path t n (j + 1) is ++
-      initSites k (index path j t) i
+  | i :: is => elementsSites k path t n (j + 1) is ++
+      initSites (k + (elementsTemps N path t n (j + 1) is).length) (index path j t) i
 
 def fieldsSites (k : Nat) (path : C.exp) : List (C.field × C.init) → List C.decl
   | [] => []
-  | (f, i) :: fs => fieldsSites (k + (initTemps N (dot path f) i).length) path fs ++
-      initSites k (dot path f) i
+  | (f, i) :: fs => fieldsSites k path fs ++ initSites (k + (fieldsTemps N path fs).length) (dot path f) i
 end
 
 def stepsSites (x k : Nat) : List C.exp → List C.decl
@@ -511,8 +552,8 @@ def fits (p : C.program) (os : List Object) : Bool :=
   let used := os.flatMap Object.mentions
   let used' := (os.map (lowerObject N base)).flatMap Object.mentions
   all.all (fun o => decide (o.stamp < base)) && (functions p).all (placed N base) &&
-    ((all.map (lowerObject N base)).flatMap objectLiterals).eraseDups ==
-      (all.flatMap objectLiterals).eraseDups &&
+    distinct ((all.map (lowerObject N base)).flatMap objectLiterals) ==
+      distinct (all.flatMap objectLiterals) &&
     ((declarations p).all fun i =>
       (used'.map (·.1.stamp)).contains i == (used.map (·.1.stamp)).contains i) &&
     let seen := (os ++ imported (used.map (·.1.stamp)) (os.map Object.stamp) p).map Object.stamp

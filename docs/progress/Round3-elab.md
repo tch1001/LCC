@@ -36,27 +36,32 @@ runs a program, and the behaviour of external functions is not an input.
 - **`translateRaw_correct`**, `translateCodeRaw_correct`: the same for units with copies of small structures, which
   the first four refuse. CompCert copies with loads and stores through a register. Its semantics has no value
   for the register if some bytes are undefined or not aligned. c2c's `Raw.semantics` takes the marked pairs of
-  load and store, which `Static.marks` computes from the code, as one copy of bytes. `ObjectPipeline.lean`,
-  `ObjectImage.lean` and the image theorems here do not have the marks yet (lane machine).
+  load and store, which `Static.marks` computes from the code, as one copy of bytes.
+- **`translateImageRaw_correct`**, `translateCodeImageRaw_correct`: the same for images, with machine's `checkImageRaw`.
+- **`translateImageWith_correct`**: machine's check cannot see without a run that an access such as `a[i]` stays in
+  the frame. `translateImageWith L … fuel` runs the Asm once with the library `L`, and the theorem is about this `L`.
 - `ObjectPipeline.lean` (`compileText_correct`) and `ObjectImage.lean` (`compileImage_correct`) are the
   earlier route, which runs source and target once for a given library. It also accepts images whose code
   needs a run (`checkImageWith`).
 
 Results on the 84 files of `tests/c` with `tests/integration/TextCorpus.lean`, compiled with
-`tests/lean-native.sh` (15 seconds for all):
+`tests/lean-native.sh` (15 seconds for all without the runs):
 
-- Asm accepted without a run (`translateRaw`): 01-07 09-18 20 21 23-27 29-36 38-48 52 53 55-57 59 62 69-71 73 77 79
-  83 84, and 08 28 60 without a bound on the stack (`translateCodeRaw`). 61 of 84.
-- Images of `lcc` accepted without a run, PIE and no-PIE: 01-08 13-18 20 23-26 28 32-35 38 40-43 47 48 56 59 60 69 83 84.
-  37 of 84. The others have lines that machine's certificate accepts only with a run, or marked copies.
-- `tests/integration/TextStages.lean` names the stage that refuses a file. Transformations: 58 78. Conversion: 37 49 67.
-  Code of main: 74 81. Typing: 19 22 50 51 54 61 63 64 65 68 72 75 76 80 82. 66: the candidate of the preprocessor. (Without
-  the headers of the system, so 50 has no declaration of `qsort`. 19 and 54 pass now, see below.)
+- Asm accepted without a run (`translateRaw`): 01-07 09-21 23-27 29-36 38-48 52-57 59 62 69-71 73 74 77 79 81 83 84,
+  and 08 28 60 without a bound on the stack (`translateCodeRaw`). 65 of 84.
+- Images of `lcc` accepted without a run, PIE and no-PIE: 01-08 13-20 23-26 28 29 32-35 38 40-43 47 48 56 59 60 69 83 84.
+  39 of 84. With one run (`translateImageWith`) also 09-12 21 27 30 31 36 39 52-54 62 70 71 81, together 56.
+  44-46 are too long for the budget of the test, 55 57 73 74 77 79 are refused.
+- `tests/integration/TextStages.lean` names the stage that refuses a file. Transformations: 58 78. Conversion: 37 49
+  (`malloc`). Expansion: 67. Typing: 22 50 51 61 63 64 65 68 72 75 76 80 82. 66: the candidate of the preprocessor. (Without
+  the headers of the system, so 50 has no declaration of `qsort`.)
 - The values of accepted texts were compared with gcc (`TextCorpus` with a directory, evaluation of the source): no
-  value differs. 57 60 have none (undefined behaviour), and 62 uses `%p`, which the model of printf does not have.
-  39 44-46 are too slow for the evaluator.
-- c-testsuite (220 programs of other authors, preprocessed, not in this repository): 193 pass all static checks from
-  text to Asm.
+  value differs. 57 has none (undefined: a floating value outside the range of `int`). 60 and 69 have none, because two
+  calls in one expression change the same object. C leaves the order open, and the source semantics gives a value only
+  if the order does not matter. 62 uses `%p`, which the model of printf does not have. 39 44-46 are too slow for the evaluator.
+- Programs of other authors, preprocessed, not in this repository, all static checks from text to Asm: c-testsuite 194
+  of 220; programs of Csmith 188 of 260 (the others have a unary plus on a type narrower than `int`, which the check of the
+  conversion refuses); `test/c` of CompCert with `main(void)` for `main(argc, argv)` 14 of 24 (9 others use `malloc`).
 
 **A defect of the compiler, found by a refusal.** `FrontendHook.transformWithDebug` runs the pass for
 `-fstruct-passing` with a new counter for identifiers, so that its fresh variables get the stamps 1, 2, …
@@ -151,7 +156,8 @@ driver below): `linked X temps`, and `objects` for the exit value alone.
   4500 plain units and 3400 with `temps` were run. They found one mistake in the source semantics, a
   designator that selects a character of a string.
 - `tests/elab-csmith.sh FIRST LAST`: programs of Csmith, whose printed text must be that of gcc's code. 340 seeds,
-  no unit refused and no text different. Without bit-fields, 2 of about 230 programs that end have no value.
+  no unit refused and no text different. Without bit-fields, 2 of about 230 programs that end have no value: they
+  assign the result of an assignment of structures, `*p = (x = x)`.
   With them 25 of 80 have none, because of the rule for fresh structures.
 - Suites that are not in this repository: `validateTemps` accepts 98 of the 132 files of CompCert (`test/c`, all of it,
   and `test/regression`) and 202 of the 220 programs of c-testsuite. 187 of these have the expected output, none

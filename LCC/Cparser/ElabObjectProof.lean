@@ -9,7 +9,7 @@ import LCC.Cparser.ObjectTempAtoms
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Names Layout Oracle reserve protect bytes)
+open CSemantics.Objects (Out Names Layout Oracle reserve protect bytes distinct)
 
 variable {W : World}
 
@@ -305,9 +305,9 @@ theorem image_same {N : Names} {T : Table} {as xs bs ys} {τ : Bool}
     omega
   have P : Placed ⟨N, N.env, unitLinks (as ++ xs) (bs ++ ys), τ⟩
       (fun s => ((as.map Object.symbol).zip (gs.take as.length)).lookup s)
-      (fun c => ((as.flatMap (Object.literals N.env)).eraseDups.zip (gs.drop as.length)).lookup c)
+      (fun c => ((distinct (as.flatMap (Object.literals N.env))).zip (gs.drop as.length)).lookup c)
       ⟨fun i => ((bs.map CSemantics.Objects.Object.stamp).zip (gs.take as.length)).lookup i,
-        fun c => ((as.flatMap (Object.literals N.env)).eraseDups.zip
+        fun c => ((distinct (as.flatMap (Object.literals N.env))).zip
           (gs.drop as.length)).lookup c⟩ := by
     refine ⟨atoms, rfl, fun {s k} h => ?_⟩
     have := placed_symbol (gs.take as.length) (by simp [len, len']) stamps h

@@ -80,14 +80,14 @@ theorem forall2_append {α β} {P : α → β → Prop} {xs ys : List α} {xs' y
   | nil => exact k
   | cons ha _ ih => exact .cons ha ih
 
-theorem valid_alloc {m m' : Mem} {n : Int} {b c : Block} (h : Mem.alloc m 0 n = (m', b)) :
+theorem valid_alloc {m m' : Mem} {lo n : Int} {b c : Block} (h : Mem.alloc m lo n = (m', b)) :
     valid_block m' c ↔ c = b ∨ valid_block m c := by
   constructor
   · intro hc
-    exact (Mem.valid_block_alloc_inv m 0 n m' b h c hc)
+    exact (Mem.valid_block_alloc_inv m lo n m' b h c hc)
   · rintro (rfl | hc)
-    · exact Mem.valid_new_block m 0 n m' _ h
-    · exact Mem.valid_block_alloc m 0 n m' b h c hc
+    · exact Mem.valid_new_block m lo n m' _ h
+    · exact Mem.valid_block_alloc m lo n m' b h c hc
 
 /-- New blocks differ from each other and from the old ones. -/
 theorem allocate_fresh : ∀ (ds : List (Nat × Int × Bool)) (m : Mem),
@@ -109,15 +109,15 @@ theorem allocate_fresh : ∀ (ds : List (Nat × Int × Bool)) (m : Mem),
         obtain ⟨s, hs, he⟩ := List.mem_map.mp hb
         exact h₁ s hs (he ▸ (valid_alloc ha).mpr (.inl rfl))
 
-theorem alloc_sim (w : World) {n k : Int} (h : n ≤ k) :
-    ∃ u, w ≤ u ∧ (Mem.alloc w.left 0 n).1 = u.left ∧ (Mem.alloc w.right 0 k).1 = u.right ∧
-      u.maps (Mem.alloc w.left 0 n).2 (Mem.alloc w.right 0 k).2 := by
-  cases hl : Mem.alloc w.left 0 n with
+theorem alloc_sim (w : World) (lo : Int) {n k : Int} (h : n ≤ k) :
+    ∃ u, w ≤ u ∧ (Mem.alloc w.left lo n).1 = u.left ∧ (Mem.alloc w.right lo k).1 = u.right ∧
+      u.maps (Mem.alloc w.left lo n).2 (Mem.alloc w.right lo k).2 := by
+  cases hl : Mem.alloc w.left lo n with
   | mk m b =>
-  cases hr : Mem.alloc w.right 0 k with
+  cases hr : Mem.alloc w.right lo k with
   | mk m' b' =>
   obtain ⟨j, m₂, b₂, hr₂, hi, hj, hb, ho⟩ :=
-    Mem.alloc_parallel_inject w.inj hl (Int.le_refl 0) h
+    Mem.alloc_parallel_inject w.inj hl (Int.le_refl lo) h
   rw [hr] at hr₂
   cases hr₂
   have hf : ¬ valid_block w.left b := Mem.fresh_block_alloc _ _ _ _ _ hl
@@ -137,7 +137,7 @@ theorem alloc_sim (w : World) {n k : Int} (h : n ≤ k) :
       · subst e₂; rw [hb] at h₂; cases h₂; exact absurd (hv e₁ h₁) hf'
       · rw [ho c₁ e₁] at h₁; rw [ho c₂ e₂] at h₂; exact w.ren.inj h₁ h₂
   refine ⟨⟨j, m, m', hren, hi⟩, ⟨fun h => hj _ _ _ h, ?_, fun h => (valid_alloc hl).mpr (.inr h),
-    fun h => (valid_alloc hr).mpr (.inr h), fun _ h => Mem.perm_alloc_1 _ _ _ _ _ hr _ _ _ _ h⟩,
+    fun h => (valid_alloc hr).mpr (.inr h), fun hv h => h.alloc hv hr⟩,
     rfl, rfl, hb⟩
   intro c c' d h₁ h₂
   by_cases he : c = b
@@ -159,15 +159,15 @@ theorem allocate_sim (hs : ∀ d : Nat × Int × Bool, d ∈ ds → 0 ≤ d.2.1)
     rcases d' with ⟨_, _, _⟩
     obtain ⟨rfl, rfl, rfl⟩ := hd
     have hn : 0 ≤ n := hs (i, n, live) (by simp)
-    obtain ⟨u, hu, hl, hr, hb⟩ := alloc_sim w (n := if live then n else 0) (k := n)
+    obtain ⟨u, hu, hl, hr, hb⟩ := alloc_sim w 0 (n := if live then n else 0) (k := n)
       (by split <;> omega)
     obtain ⟨v, hv, hl', hr', hE⟩ := ih (fun d hd => hs d (by simp [hd])) u
     simp only [allocate, hl, hr, if_true]
     have hs : SlotRel u (i, (Mem.alloc w.left 0 (if live then n else 0)).2, n)
         (i, (Mem.alloc w.right 0 n).2, n) := by
-      refine ⟨rfl, hb, rfl, fun o h₁ h₂ => ?_⟩
+      refine ⟨rfl, hb, rfl, ?_⟩
       rw [← hr]
-      exact Mem.perm_alloc_2 _ _ _ _ _ rfl _ _ ⟨h₁, h₂⟩
+      exact Mem.owns_alloc rfl
     exact ⟨v, w.le_trans hu hv, hl', hr', .cons (hs.mono hv) hE⟩
 
 theorem bindParams_sim : ∀ (ps : List (C.ident × C.typ)) {E E' : List (Nat × Block × Int)}
@@ -296,20 +296,21 @@ theorem free_both {j : Val.Meminj} : ∀ {E E' : List (Nat × Block × Int)},
 /-- Freeing objects that are gone on the left. -/
 theorem free_right {j : Val.Meminj} : ∀ {E' : List (Nat × Block × Int)} {m m' : Mem},
     Mem.inject j m m' → (E'.map (·.2.1)).Nodup →
-    (∀ s ∈ E', ∀ o, 0 ≤ o → o < s.2.2 → perm m' s.2.1 o .Cur .Freeable) →
+    (∀ s ∈ E', Mem.Owns m' s.2.1 s.2.2) →
     (∀ s ∈ E', ∀ b d o k p, j b = some (s.2.1, d) → ¬ perm m b o k p) →
       ∃ m₁', Mem.free_list m' (E'.map whole) = some m₁' ∧ Mem.inject j m m₁'
   | [], m, m', hi, _, _, _ => ⟨m', rfl, hi⟩
   | s :: E', m, m', hi, hd, hp, hn => by
       simp only [List.map_cons, List.nodup_cons] at hd
       obtain ⟨m₂, hf⟩ := Mem.range_perm_free m' s.2.1 0 s.2.2 fun o ho =>
-        hp s (by simp) o ho.1 ho.2
+        (hp s (by simp)).own o ho.1 ho.2
       have hi' := Mem.free_right_inject hi hf fun b d o k p hj hp _ _ =>
         hn s (by simp) b d o k p hj hp
       simp only [List.map_cons, whole, Mem.free_list, hf]
-      refine free_right hi' hd.2 (fun t ht o h₁ h₂ => ?_) fun t ht => hn t (by simp [ht])
+      refine free_right hi' hd.2 (fun t ht => ⟨fun o ho h => ?_, fun o h₁ h₂ => ?_⟩) fun t ht => hn t (by simp [ht])
+      · exact (hp t (by simp [ht])).start o ho (Mem.perm_free_3 _ _ _ _ _ hf _ _ _ _ h)
       refine Mem.perm_free_1 _ _ _ _ _ hf _ _ _ _ (.inl fun he => hd.1 ?_)
-        (hp t (by simp [ht]) o h₁ h₂)
+        ((hp t (by simp [ht])).own o h₁ h₂)
       exact List.mem_map.mpr ⟨t, ht, he⟩
 
 theorem exit_perm : ∀ (bs : List Block) {m : Mem} {b : Block} {o : Int} {k : PermKind}
@@ -379,9 +380,10 @@ theorem leave_function {w u : World} (hw : w ≤ u) {E E' : List (Nat × Block �
     intro xs; simp [whole]
   obtain ⟨m₂, hf₂, hi₂⟩ := free_right hi₁
     (E' := E'.drop n) (List.Nodup.sublist ((List.drop_sublist n E').map _) hn)
-    (fun s hs o h₁ h₂ => by
+    (fun s hs => by
       obtain ⟨t, ht, hr⟩ := forall2_right hsplit.2 s hs
-      refine facts₁.2.2 _ _ _ _ (by rw [hw₁]; exact hdis s hs) (hr.2.2.2 o h₁ ?_)
+      refine ⟨fun o ho h => hr.2.2.2.start o ho (facts₁.2.1 _ _ _ _ h), fun o h₁ h₂ => ?_⟩
+      refine facts₁.2.2 _ _ _ _ (by rw [hw₁]; exact hdis s hs) (hr.2.2.2.own o h₁ ?_)
       rw [hr.2.2.1]; exact h₂)
     (fun s hs b d o k p hj hp => by
       obtain ⟨t, ht, hr⟩ := forall2_right hsplit.2 s hs
@@ -405,7 +407,7 @@ theorem leave_function {w u : World} (hw : w ≤ u) {E E' : List (Nat × Block �
     fun hv hp => ?_⟩, rfl, rfl, hall⟩
   · simpa [valid_block, hnl] using hw.left hv
   · simpa [valid_block, factsAll.1] using hw.right hv
-  · refine factsAll.2.2 _ _ _ _ (fun hb => ?_) (hw.keeps hv hp)
+  · refine (hw.keeps hv hp).of_iff fun o k p => ⟨factsAll.2.1 _ _ _ _, factsAll.2.2 _ _ _ _ fun hb => ?_⟩
     rw [hw₁] at hb
     obtain ⟨s, hs, he⟩ := List.mem_map.mp hb
     exact hf s hs (he ▸ hv)

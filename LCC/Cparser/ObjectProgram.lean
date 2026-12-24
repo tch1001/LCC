@@ -133,11 +133,16 @@ def functionAt (bs : List (Block × Object)) (b : Block) : Option C.fundef :=
   | some (.function f) => some f
   | _ => none
 
+/-- The literals of a unit in a fixed order, which does not depend on the order
+    in the text. -/
+def distinct (cs : List C.constant) : List C.constant :=
+  cs.eraseDups.mergeSort fun a b => (compare a b).isLE
+
 /-- Blocks for the definitions and the string literals, and the memory
     after all initializers. -/
 def place (N : Names) (os : List Object) : Option (List Block × Layout × Mem) := do
   guard (os.map Object.stamp).Nodup
-  let cs := (os.flatMap objectLiterals).eraseDups
+  let cs := distinct (os.flatMap objectLiterals)
   let ts ← cs.mapM bytes
   let ps ← os.mapM (Object.extent N)
   let (bs, m) ← reserve (ps.map (·.1) ++ ts.map fun t => (t.length : Int)) Mem.empty

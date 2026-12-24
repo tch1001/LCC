@@ -16,16 +16,28 @@ structure Env where
     ("__STDC_HOSTED__", 0)]
   /-- Single-identifier object macros, such as an ABI type spelling. -/
   aliases : List (String × String) := []
+  /-- Initial definitions of any form, such as those of a host compiler. -/
+  macros : Macros := []
   /-- Maximum height, not a bound on total work. -/
   fuel : Nat := 4096
   deriving Repr
 
 def initialDefs (env : Env) : Macros :=
   (env.predefined.map fun (k, n) => (k, .object [toString n])) ++
-  (env.aliases.map fun (k, v) => (k, .object [v]))
+  (env.aliases.map fun (k, v) => (k, .object [v])) ++ env.macros
 
 def readSource (source : String) : Option (List Directive) :=
   (tokens source).bind lines
+
+/-- The macros that a text of nothing but `#define` lines defines, such as
+    the output of `gcc -dM -E`. -/
+def definitions (text : String) : Option Macros := do
+  let ds ← readSource text
+  let defs ← (ds.filter fun | .text ts => !ts.all (·.isEmpty) | _ => true).mapM fun
+    | .define name value => some (name, value)
+    | _ => none
+  guard ((defs.map (·.1)).Nodup)
+  return defs
 
 /-- The conditional stack belongs to one file, while the definition
     table passes into and back out of every included source. -/
