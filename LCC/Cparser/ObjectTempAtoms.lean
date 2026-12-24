@@ -34,7 +34,7 @@ theorem recolor_fill {φ ψ : Oracle} (hφ : OracleEq σ φ ψ) (t s : Ctypes.ty
     fill K' ψ (recolor σ t) (recolor σ s) f y = fill K φ t s f x := by
   have hψ : ∀ b ts r cc vs m, ψ b (.Tfunction (recolorList σ ts) (recolor σ r) cc) vs m =
       φ b (.Tfunction ts r cc) vs m := fun b ts r cc => hφ b (.Tfunction ts r cc)
-  simp only [fill, recolor_rvalue hr hK, recolor_fun, recolor_size hK]
+  simp only [fill, recolor_load hr hK, recolor_fun, recolor_size hK]
   cases Cop.classify_fun t with
   | fun_default => rfl
   | fun_case_f ts r cc =>
@@ -179,7 +179,7 @@ end
 
 theorem recolor_value (m : Mem) (e : C.exp) : value Γ' m e = value Γ m e := by
   simp only [value, hΓ.type, recolor_eval hr hΓ]
-  cases Γ.type e <;> simp [recolor_rvalue hr hΓ.names.comps]
+  cases Γ.type e <;> simp [recolor_load hr hΓ.names.comps]
 
 theorem recolor_valueAt (t : Ctypes.type) (m : Mem) (e : C.exp) :
     valueAt Γ' (recolor σ t) m e = valueAt Γ t m e := by

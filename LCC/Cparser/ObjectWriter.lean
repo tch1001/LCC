@@ -562,8 +562,8 @@ theorem Writer.local (W : Writer) : W.model.Local := by
   have silent := (Reader.run_agree (F := fun _ _ => True) (m' := m) ⟨rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩ _ hr
     fun _ _ _ => trivial).2
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil,
-    fun n _ => (k.frame n).mono fun b o _ h => Writes.append.mpr (.inl (Writes.append.mpr (.inr h))),
-    .of_access k.access, fun F m' hs hF _ => ?_⟩
+    fun n _ => (k.frame n).rest.mono fun b o _ h => Writes.append.mpr (.inl (Writes.append.mpr (.inr h))),
+    fun _ => .of_access k.access, fun _ => .of_access k.access, fun F m' hs hF _ => ?_⟩
   obtain ⟨hr', -⟩ := Reader.run_agree hs _ hr fun b j h =>
     hF b j (Reads.append.mpr (.inl (Reads.append.mpr (.inl h))))
   obtain ⟨m₁', hd', hs'⟩ := s F m' hs fun b j h => hF b j (Reads.append.mpr (.inl (Reads.append.mpr (.inr h))))

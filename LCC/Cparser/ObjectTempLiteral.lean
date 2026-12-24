@@ -178,8 +178,8 @@ theorem chain_eval {t : C.typ} {ct : Ctypes.type} (ht : Γ.names.type t = some c
       have hp : Γ.type (chain σ t es) = some (.Tpointer ct Ctypes.noattr) := by
         simp only [Ctx.type, chain_etyp, Names.type, ht]; rfl
       simp only [chain, Objects.eval, hte, hp, Option.bind_eq_bind, Option.bind_some]
-      refine (comma_iff.mpr ⟨v, m₁, A, _, _, h₁, by rw [chain_eval ht hσ h₂]; exact rvalue_value .., rfl, ?_⟩)
-      rw [List.append_nil, settle_append]
+      refine (comma_iff.mpr ⟨v, m₁, A, _, _, h₁, by rw [chain_eval ht hσ h₂]; exact load_value .., rfl, ?_⟩)
+      rw [settle_append]
 
 /-- The normal form of a literal denotes the object `σ`. -/
 theorem literal_eval {t ty : C.typ} {ct : Ctypes.type} (ht : Γ.names.type t = some ct)
@@ -188,8 +188,7 @@ theorem literal_eval {t ty : C.typ} {ct : Ctypes.type} (ht : Γ.names.type t = s
     Objects.eval Γ m (.mk (.EUnop .Oderef (chain σ t es)) ty) = some (.place b POfs.zero, m', settle L) := by
   have hp : Γ.type (chain σ t es) = some (.Tpointer ct Ctypes.noattr) := by
     simp only [Ctx.type, chain_etyp, Names.type, ht]; rfl
-  simp only [Objects.eval, hp, chain_eval ht hσ h, evalUnary, Option.bind_eq_bind, Option.bind_some, rvalue_value,
-    List.append_nil]
+  simp only [Objects.eval, hp, chain_eval ht hσ h, evalUnary, Option.bind_eq_bind, Option.bind_some, load_value]
   rfl
 
 theorem assign_value {K : Composites} {s t : Ctypes.type} {q : Option Ctypes.type} {l : Option (Out Item)}
@@ -206,7 +205,7 @@ theorem assign_value {K : Composites} {s t : Ctypes.type} {q : Option Ctypes.typ
 
 theorem perform_one {e : C.exp} {t : Ctypes.type} {v : Val} {m m' : Mem} (ht : Γ.type e = some t)
     (h : Objects.eval Γ m e = some (.value v, m', X)) : Objects.perform Γ [e] m = some ((), m', X) :=
-  perform_cons.mpr ⟨v, m', X ++ [], [], by rw [value_iff ht, h, rvalue_value], rfl, by simp⟩
+  perform_cons.mpr ⟨v, m', X, [], by rw [value_iff ht, h, load_value], rfl, by simp⟩
 
 /-- Assignments in a row. The objects of the later ones come first. -/
 theorem perform_then {xs ys : List C.typ} {r : Option (Out Unit)} {q : Mem → Option (Out Unit)}

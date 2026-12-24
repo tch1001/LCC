@@ -136,8 +136,8 @@ variable {N} {Γ : Ctx} {K : Composites} {α β : Type}
 /-- What a comma does. -/
 theorem comma_iff {s t : Ctypes.type} {q : Option Ctypes.type} {l : Option (Out Item)}
     {r : Mem → Option (Out Item)} {i : Item} {m : Mem} {X : Log} :
-    evalBinary K .Ocomma s t q l r = some (i, m, X) ↔ ∃ v m₁ A w B, rvalue K s l = some (v, m₁, A) ∧
-      rvalue K t (r m₁) = some (w, m, B) ∧ i = .value w ∧ X = settle A ++ B := by
+    evalBinary K .Ocomma s t q l r = some (i, m, X) ↔ ∃ v m₁ A w B, load K s l = some (v, m₁, A) ∧
+      load K t (r m₁) = some (w, m, B) ∧ i = .value w ∧ X = settle A ++ B := by
   simp only [evalBinary, Scalars.binary]
   constructor
   · intro h
@@ -146,9 +146,6 @@ theorem comma_iff {s t : Ctypes.type} {q : Option Ctypes.type} {l : Option (Out 
     cases h; exact ⟨v, m₁, A, w, B, h₁, h₂, rfl, rfl⟩
   · rintro ⟨v, m₁, A, w, B, h₁, h₂, rfl, rfl⟩
     rw [h₁]; simp only [Option.bind_eq_bind, Option.bind_some, h₂]; rfl
-
-theorem rvalue_value (t : Ctypes.type) (v : Val) (m : Mem) (X : Log) :
-    rvalue K t (some (.value v, m, X)) = some (v, m, X ++ []) := rfl
 
 /-- The grouping of commas does not matter. -/
 theorem commas_eval : ∀ (b a : C.exp) {ta tb : Ctypes.type} {q : Option Ctypes.type} {m m' : Mem} {i : Item}
@@ -187,7 +184,7 @@ theorem commas_eval : ∀ (b a : C.exp) {ta tb : Ctypes.type} {q : Option Ctypes
       | _ => exact plain _ hb h
 
 theorem value_iff {e : C.exp} {t : Ctypes.type} (ht : Γ.type e = some t) (m : Mem) :
-    value Γ m e = rvalue Γ.names.toComposites t (eval Γ m e) := by
+    value Γ m e = load Γ.names.toComposites t (eval Γ m e) := by
   simp only [value, ht, Option.bind_eq_bind, Option.bind_some]
 
 theorem value_type {e : C.exp} {m : Mem} {o : Out Val} (h : value Γ m e = some o) :
@@ -232,7 +229,7 @@ theorem value_commas {a b : C.exp} {m m₁ m₂ : Mem} {v w : Val} {A B : Log}
   rw [value_iff hb] at h₂
   obtain ⟨⟨t, ht⟩, X, h, hX⟩ := commas_eval b a (q := none) ha hb
     (comma_iff.mpr ⟨v, m₁, A, w, B, h₁, h₂, rfl, rfl⟩)
-  exact ⟨X, by rw [value_iff ht, h, rvalue_value, List.append_nil], h, hX⟩
+  exact ⟨X, by rw [value_iff ht, h, load_value], h, hX⟩
 
 theorem value_fold : ∀ (xs : List C.exp) (x : C.exp) {m m₁ m₂ : Mem} {v : Val} {A L : Log},
     value Γ m x = some (v, m₁, A) → perform Γ xs m₁ = some ((), m₂, L) →
@@ -250,8 +247,8 @@ theorem value_fold : ∀ (xs : List C.exp) (x : C.exp) {m m₁ m₂ : Mem} {v : 
 /-- The assignments go before the expression. -/
 theorem precede_eval {xs : List C.exp} {e : C.exp} {t : Ctypes.type} (ht : Γ.type e = some t) {m m₁ m₂ : Mem}
     {L X : Log} {w : Val} (h₁ : perform Γ xs m = some ((), m₁, L))
-    (h₂ : rvalue Γ.names.toComposites t (eval Γ m₁ e) = some (w, m₂, X)) :
-    ∃ X', rvalue Γ.names.toComposites t (eval Γ m (precede xs e)) = some (w, m₂, X') ∧
+    (h₂ : load Γ.names.toComposites t (eval Γ m₁ e) = some (w, m₂, X)) :
+    ∃ X', load Γ.names.toComposites t (eval Γ m (precede xs e)) = some (w, m₂, X') ∧
       Less (settle L ++ X) X' := by
   cases xs with
   | nil => cases h₁; exact ⟨X, h₂, .refl X⟩
@@ -259,7 +256,7 @@ theorem precede_eval {xs : List C.exp} {e : C.exp} {t : Ctypes.type} (ht : Γ.ty
     obtain ⟨v, m₃, A, B, h₃, h₄, rfl⟩ := perform_cons.mp h₁
     obtain ⟨u, Y, h₅, hY⟩ := value_fold xs x h₃ h₄
     obtain ⟨Z, _, h₆, hZ⟩ := value_commas h₅ (by rw [value_iff ht]; exact h₂)
-    refine ⟨Z, by simp only [precede]; rw [h₆, rvalue_value, List.append_nil], Less.trans ?_ hZ⟩
+    refine ⟨Z, by simp only [precede]; rw [h₆, load_value], Less.trans ?_ hZ⟩
     exact hY.settle.append (.refl X)
 
 /-! ## Assignments that are done first -/
@@ -294,8 +291,8 @@ theorem settled_ref {e : C.exp} {r : List C.exp × C.exp} {t : Ctypes.type} (ht 
   unfold settled
   split
   · intro w m₂ X hw
-    obtain ⟨m₀, L, X', h₁, h₂, hX⟩ := h.op (f := rvalue Γ.names.toComposites t)
-      (fun _ _ _ h => rvalue_ref h) rfl m w m₂ X hw
+    obtain ⟨m₀, L, X', h₁, h₂, hX⟩ := h.op (f := load Γ.names.toComposites t)
+      (fun _ _ _ h => load_ref h) rfl m w m₂ X hw
     obtain ⟨Z, h₃, hZ⟩ := precede_eval (hr.trans ht) h₁ h₂
     exact ⟨Z, h₃, hX.trans hZ⟩
   · exact .refl _
@@ -335,15 +332,15 @@ theorem fixed_quiet : ∀ {a : C.exp}, fixed a → Quiet (eval Γ · a)
             cases member Γ.names.toComposites f t b o <;> rfl
 
 theorem quiet_quiet {a : C.exp} (h : quiet Γ.names a) {t : Ctypes.type} (ht : Γ.type a = some t) :
-    Quiet (fun m => rvalue Γ.names.toComposites t (eval Γ m a)) := by
+    Quiet (fun m => load Γ.names.toComposites t (eval Γ m a)) := by
   have value : ∀ {v : Option Val}, (∀ m, eval Γ m a = v.map fun v => (.value v, m, [])) →
-      Quiet (fun m => rvalue Γ.names.toComposites t (eval Γ m a)) := by
+      Quiet (fun m => load Γ.names.toComposites t (eval Γ m a)) := by
     intro v hv
     refine ⟨v, fun m => ?_⟩
     dsimp only; rw [hv]; cases v <;> rfl
   have place : ∀ {b : Option Block}, byReference Γ.names a.etyp →
       (∀ m, eval Γ m a = b.map fun b => (.place b POfs.zero, m, [])) →
-      Quiet (fun m => rvalue Γ.names.toComposites t (eval Γ m a)) := by
+      Quiet (fun m => load Γ.names.toComposites t (eval Γ m a)) := by
     intro b hr hb
     refine ⟨b.map (.Vptr · POfs.zero), fun m => ?_⟩
     have : Ctypes.access_mode t = .By_reference := by
@@ -355,7 +352,7 @@ theorem quiet_quiet {a : C.exp} (h : quiet Γ.names a) {t : Ctypes.type} (ht : �
     dsimp only; rw [hb]
     cases b with
     | none => rfl
-    | some b => simp only [Option.map_some, rvalue, fetch, this, Option.bind_eq_bind, Option.bind_some]; rfl
+    | some b => simp only [Option.map_some, load, fetch, this, Option.bind_eq_bind, Option.bind_some]; rfl
   rcases a with ⟨d, ty⟩
   cases d with
   | EConst c =>
@@ -392,7 +389,7 @@ theorem cross_run {b : Bool} {xs ys : List C.exp} {a : C.exp} (h : cross b xs a 
   · exact .inr (.inr ⟨h.1, hq h.2⟩)
 
 theorem perform_moves : ∀ {xs : List C.exp}, xs.all still → Moves (perform Γ xs)
-  | [], _ => .done (fun _ _ => .rfl) (fun _ _ => .rfl) rfl
+  | [], _ => .done (fun _ _ => id) (fun _ _ => .rfl) rfl
   | x :: xs, h => by
       simp only [List.all_cons, Bool.and_eq_true] at h
       exact MovesAfter.bind (value_moves h.1) fun _ X =>
@@ -434,7 +431,7 @@ theorem Cross.run {xs ys : List C.exp} {c : Mem → Option (Out α)} (h : Cross 
 /-- The left operand, as the operator uses it. -/
 def left (K : Composites) (op : C.binary_operator) (s : Ctypes.type) (r : Option (Out Item)) :
     Option (Out Item) :=
-  if stores op then r else (rvalue K s r).bind fun o => some (.value o.1, o.2)
+  if stores op then r else (load K s r).bind fun o => some (.value o.1, o.2)
 
 /-- What the operator does with its operands. -/
 def rest (K : Composites) (op : C.binary_operator) (s t : Ctypes.type) (u : Option Ctypes.type)
@@ -448,7 +445,7 @@ theorem left_ref {L : Log} {r r' : Option (Out Item)} (h : RefAt L r r') :
   unfold left
   split
   · exact h
-  · exact (rvalue_ref h).bind fun _ _ _ _ hX => .done hX
+  · exact (load_ref h).bind fun _ _ _ _ hX => .done hX
 
 theorem left_value {r : Option (Out Item)} {i : Item} {m : Mem} {X : Log}
     (h : left K op s r = some (i, m, X)) : stores op ∨ ∃ v, i = .value v := by
@@ -462,30 +459,26 @@ theorem left_value {r : Option (Out Item)} {i : Item} {m : Mem} {X : Log}
 /-- The operands are evaluated one after the other, then the operator is applied. -/
 theorem binary_rest (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) (r : Option (Out Item))
     (q : Mem → Option (Out Item)) :
-    evalBinary K op s t u r q = (left K op s r).bind fun a => (rvalue K t (q a.2.1)).bind fun b =>
+    evalBinary K op s t u r q = (left K op s r).bind fun a => (load K t (q a.2.1)).bind fun b =>
       rest K op s t u a.1 a.2.2 b := by
   obtain ⟨h₁, h₂, h₃⟩ := hop
-  have valueRest : ∀ (v : Val) (m : Mem) (X : Log), rvalue K s (some (.value v, m, X)) = some (v, m, X) :=
-    fun v m X => by rw [rvalue_value, List.append_nil]
-  have valueRest' : ∀ (v : Val) (m : Mem) (X : Log), rvalue K t (some (.value v, m, X)) = some (v, m, X) :=
-    fun v m X => by rw [rvalue_value, List.append_nil]
   cases op <;> first | contradiction | skip
   all_goals
     simp only [left, stores, Scalars.binary, Bool.false_eq_true, if_false, if_true, rest, evalBinary,
-      Option.bind_eq_bind]
-  all_goals first
-    | (rcases rvalue K s r with _ | ⟨_, _, _⟩
-       · rfl
-       · simp only [Option.bind_some, valueRest]
-         rcases rvalue K t (q _) with _ | ⟨_, _, _⟩
-         · rfl
-         · simp only [Option.bind_some, valueRest']; done)
-    | (rcases r with _ | ⟨_, _, _⟩
-       · rfl
-       · simp only [Option.bind_some]
-         rcases rvalue K t (q _) with _ | ⟨_, _, _⟩
-         · rfl
-         · simp only [Option.bind_some, valueRest'])
+      Option.bind_eq_bind, rvalue, Option.bind_some]
+  case Oassign | Oadd_assign | Osub_assign | Omul_assign | Odiv_assign | Omod_assign | Oand_assign | Oor_assign | Oxor_assign | Oshl_assign | Oshr_assign =>
+    cases r with
+    | none => rfl
+    | some x =>
+      obtain ⟨v, m, X⟩ := x
+      rcases h : load K t (q m) with _ | ⟨w, m', Y⟩ <;> simp only [Option.bind_some, h, load_value] <;> rfl
+  all_goals
+    cases load K s r with
+    | none => rfl
+    | some x =>
+      obtain ⟨v, m, X⟩ := x
+      rcases h : load K t (q m) with _ | ⟨w, m', Y⟩ <;> cases h' : look s v <;>
+        simp only [Option.bind_some, Option.map_some, Option.map_none, Option.bind_none, h, h', load_value, use]
 
 theorem less_pair {X X' Y Y' L₁ L₂ : Log} (hX : Less X (settle L₁ ++ X')) (hY : Less Y (settle L₂ ++ Y'))
     (he : events L₂ = [] ∨ events L₁ ++ events X' = []) :
@@ -533,6 +526,36 @@ theorem binary_ops (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor)
   obtain ⟨h₁, h₂, h₃⟩ := hop
   cases op <;> first | contradiction | exact ⟨nofun, nofun, nofun⟩
 
+theorem use_iff {t : Ctypes.type} {v : Val} {m : Mem} {Y : Log} {o : Out Val} :
+    use t (v, m, Y) = some o ↔ ∃ Z, look t v = some Z ∧ o = (v, m, Y ++ Z) := by
+  rw [use_bind, Option.bind_eq_some_iff]
+  exact ⟨fun ⟨Z, h, e⟩ => ⟨Z, h, (Option.some.inj e).symm⟩, fun ⟨Z, h, e⟩ => ⟨Z, h, by rw [e]⟩⟩
+
+/-- What an operator with two values does with them. -/
+theorem use_two {γ : Type} {s t : Ctypes.type} {v w : Val} {m m' : Mem} {X Y : Log} {k : Out Val → Out Val → Option γ}
+    {c : γ} (h : ((use s (w, m, X)).bind fun a => (use t (v, m', Y)).bind (k a)) = some c) :
+    ∃ Z Z', look s w = some Z ∧ look t v = some Z' ∧ k (w, m, X ++ Z) (v, m', Y ++ Z') = some c := by
+  obtain ⟨_, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨Z, hz, rfl⟩ := use_iff.mp h₁
+  obtain ⟨_, h₃, h₄⟩ := Option.bind_eq_some_iff.mp h₂
+  obtain ⟨Z', hz', rfl⟩ := use_iff.mp h₃
+  exact ⟨Z, Z', hz, hz', h₄⟩
+
+theorem use_one {γ : Type} {t : Ctypes.type} {v : Val} {m : Mem} {Y : Log} {k : Out Val → Option γ}
+    {c : γ} (h : (use t (v, m, Y)).bind k = some c) : ∃ Z, look t v = some Z ∧ k (v, m, Y ++ Z) = some c := by
+  obtain ⟨_, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨Z, hz, rfl⟩ := use_iff.mp h₁
+  exact ⟨Z, hz, h₂⟩
+
+theorem use_some {t : Ctypes.type} {v : Val} {Z : Log} (h : look t v = some Z) (m : Mem) (X : Log) :
+    use t (v, m, X) = some (v, m, X ++ Z) := by rw [use_bind, h]; rfl
+
+theorem rvalue_use (t : Ctypes.type) (v : Val) (m : Mem) (X : Log) :
+    rvalue K t (some (.value v, m, X)) = use t (v, m, X) := by rw [rvalue, load_value, Option.bind_some]
+
+theorem apart_left {X Y Z Z' : Log} (h : apart (X ++ Z) (Y ++ Z')) : apart X Y :=
+  apart_less (fun _ h => .inl (List.mem_append_left _ h)) (fun _ h => .inl (List.mem_append_left _ h)) h
+
 theorem rest_apart (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) {i : Item}
     (hi : stores op ∨ ∃ v, i = .value v) {v : Val} {m : Mem} {X Y : Log} {o : Out Item}
     (h : rest K op s t u i X (v, m, Y) = some o) : apart X Y := by
@@ -542,27 +565,29 @@ theorem rest_apart (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor)
   · obtain hi | ⟨w, rfl⟩ := hi
     · cases hi
     intro h
-    simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
-    exact (of_guard id h).2
+    simp only [load_value, rvalue_use, Option.bind_eq_bind, Option.bind_some] at h
+    obtain ⟨Z, _, h⟩ := use_one h
+    exact apart_left (Z := []) (by rw [List.append_nil]; exact (of_guard id h).2)
   · split
     · rename_i o hb
       obtain hi | ⟨w, rfl⟩ := hi
       · simp only [stores, hb, Bool.false_eq_true] at hi
       intro h
-      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
-      exact (of_guard id h).2
+      simp only [rvalue_use, Option.bind_eq_bind] at h
+      obtain ⟨Z, Z', _, _, h⟩ := use_two h
+      exact apart_left (of_guard id h).2
     · rename_i hb; exact absurd hb (binary_ops hop).1
     · rename_i hb; exact absurd hb (binary_ops hop).2.1
     · rename_i hb; exact absurd hb (binary_ops hop).2.2
     · intro h
-      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
-      exact (of_guard id h).2
+      simp only [rvalue_use, Option.bind_eq_bind, Option.bind_some] at h
+      obtain ⟨Z, _, h⟩ := use_one h
+      exact apart_left (Z := []) (by rw [List.append_nil]; exact (of_guard id h).2)
     · intro h
-      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h
+      simp only [rvalue_use, Option.bind_eq_bind, Option.bind_some] at h
+      obtain ⟨Z, _, h⟩ := use_one h
       obtain ⟨⟨old, R⟩, hR, h⟩ := Option.bind_eq_some_iff.mp h
-      have := (of_guard id h).2
-      rw [apart_iff] at this ⊢
-      exact fun a ha => this a (List.mem_append_left _ ha)
+      exact apart_left (of_guard id h).2
     · intro h; cases h
 
 /-- The rest of an operator with smaller logs. -/
@@ -573,50 +598,61 @@ theorem rest_less (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) 
     (h : rest K op s t u i X (v, m, Y) = some (j, m', Z)) :
     ∃ Z', rest K op s t u i X' (v, m, Y') = some (j, m', Z') ∧ Less Z (settle (L₂ ++ L₁) ++ Z') := by
   have tru : ∀ {q : Prop} [Decidable q], q → (guard q : Option Unit) = some () := fun h => if_pos h
-  have hXY := less_pair hX hY he
-  have hap := apart_less hX.drop hY.drop
   revert h
   unfold rest evalBinary
   split
   · obtain hi | ⟨w, rfl⟩ := hi
     · cases hi
     intro h
-    simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
-    obtain ⟨h, hp⟩ := of_guard hap h
+    simp only [load_value, rvalue_use, Option.bind_eq_bind, Option.bind_some] at h ⊢
+    obtain ⟨Z₂, hz₂, h⟩ := use_one h
+    have hY := less_left hY (.refl Z₂)
+    obtain ⟨h, hp⟩ := of_guard (apart_less hX.drop hY.drop) h
     obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
-    exact ⟨_, by simp only [tru hp, Option.bind_some, ha, hb]; rfl, hXY⟩
+    exact ⟨_, by simp only [use_some hz₂, tru hp, Option.bind_some, ha, hb]; rfl, less_pair hX hY he⟩
   · split
     · rename_i o hb
       obtain hi | ⟨w, rfl⟩ := hi
       · simp only [stores, hb, Bool.false_eq_true] at hi
       intro h
-      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
-      obtain ⟨h, hp⟩ := of_guard hap h
+      simp only [rvalue_use, Option.bind_eq_bind] at h ⊢
+      obtain ⟨Z₁, Z₂, hz₁, hz₂, h⟩ := use_two h
+      have hX := less_left hX (.refl Z₁)
+      have hY := less_left hY (.refl Z₂)
+      have he : events L₂ = [] ∨ events L₁ ++ events (X' ++ Z₁) = [] := he.imp id fun h => by
+        rw [events_append, events_look hz₁, List.append_nil]; exact h
+      obtain ⟨h, hp⟩ := of_guard (apart_less hX.drop hY.drop) h
       obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
       cases h
-      exact ⟨_, by simp only [tru hp, Option.bind_some, ha]; rfl, hXY⟩
+      exact ⟨_, by simp only [use_some hz₁, use_some hz₂, tru hp, Option.bind_some, ha]; rfl, less_pair hX hY he⟩
     · rename_i hb; exact absurd hb (binary_ops hop).1
     · rename_i hb; exact absurd hb (binary_ops hop).2.1
     · rename_i hb; exact absurd hb (binary_ops hop).2.2
     · intro h
-      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
-      obtain ⟨h, hp⟩ := of_guard hap h
+      simp only [rvalue_use, Option.bind_eq_bind, Option.bind_some] at h ⊢
+      obtain ⟨Z₂, hz₂, h⟩ := use_one h
+      have hY := less_left hY (.refl Z₂)
+      have hXY := less_pair hX hY he
+      obtain ⟨h, hp⟩ := of_guard (apart_less hX.drop hY.drop) h
       obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨⟨_, m₂, W⟩, hb, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨h, hq⟩ := of_guard (apart_less (less_pair_effects hX hY) fun _ h => .inl h) h
       cases h
-      refine ⟨X' ++ Y' ++ W, by simp only [tru hp, Option.bind_some, ha, hb, tru hq]; rfl, ?_⟩
-      rw [← List.append_assoc]
-      exact hXY.append (.refl W)
+      refine ⟨X' ++ (Y' ++ Z₂) ++ W, by
+        simp only [use_some hz₂, tru hp, Option.bind_some, ha, hb, tru hq]; rfl, ?_⟩
+      have := hXY.append (.refl W)
+      simpa only [List.append_assoc] using this
     · intro h
-      simp only [rvalue_value, List.append_nil, Option.bind_eq_bind, Option.bind_some] at h ⊢
+      simp only [rvalue_use, Option.bind_eq_bind, Option.bind_some] at h ⊢
+      obtain ⟨Z₂, hz₂, h⟩ := use_one h
+      have hY := less_left hY (.refl Z₂)
       obtain ⟨⟨old, R⟩, hR, h⟩ := Option.bind_eq_some_iff.mp h
       have hR' : events R = [] := by
-        have := (rvalue_moves (K := K) (t := s) (r := fun m => some (i, m, []))
-          (.done (fun _ _ => .rfl) (fun _ _ => .rfl) rfl)) m old m R (by
-            simp only [rvalue, Option.bind_eq_bind, Option.bind_some, hR]; rfl)
+        have := (load_moves (K := K) (t := s) (r := fun m => some (i, m, []))
+          (.done (fun _ _ => id) (fun _ _ => .rfl) rfl)) m old m R (by
+            simp only [load, Option.bind_eq_bind, Option.bind_some, hR]; rfl)
         exact this.2.2.1
       have hXR : Less (X ++ R) (settle L₁ ++ (X' ++ R)) := less_left hX (.refl R)
       obtain ⟨h, hp⟩ := of_guard (apart_less hXR.drop hY.drop) h
@@ -626,11 +662,11 @@ theorem rest_less (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) 
       obtain ⟨⟨_, m₂, W⟩, hc, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨h, hq⟩ := of_guard (apart_less (less_pair_effects hX hY) fun _ h => .inl h) h
       cases h
-      refine ⟨X' ++ R ++ Y' ++ W, by
-        simp only [hR, tru hp, Option.bind_some, ha, hu, hb, hc, tru hq]; rfl, ?_⟩
-      rw [← List.append_assoc]
-      exact (less_pair hXR hY (he.imp id fun h => by rw [events_append, hR', List.append_nil]; exact h)).append
+      refine ⟨X' ++ R ++ (Y' ++ Z₂) ++ W, by
+        simp only [use_some hz₂, hR, tru hp, Option.bind_some, ha, hu, hb, hc, tru hq]; rfl, ?_⟩
+      have := (less_pair hXR hY (he.imp id fun h => by rw [events_append, hR', List.append_nil]; exact h)).append
         (.refl W)
+      simpa only [List.append_assoc] using this
     · intro h; cases h
 
 /-- Accesses in progress conflict like complete ones. -/
@@ -647,7 +683,7 @@ theorem apart_settled {X Y : Log} (h : apart X (settle Y)) : apart X Y := by
 
 theorem binary_hoisted (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor) {xs ys : List C.exp}
     {l l' r r' : Mem → Option (Out Item)} (hl : Hoisted Γ xs l l')
-    (hr : Hoisted Γ ys (fun m => rvalue K t (r m)) (fun m => rvalue K t (r' m)))
+    (hr : Hoisted Γ ys (fun m => load K t (r m)) (fun m => load K t (r' m)))
     (hc : Cross xs (fun m => left K op s (l' m)) ys) :
     Hoisted Γ (ys ++ xs) (fun m => evalBinary K op s t u (l m) r) (fun m => evalBinary K op s t u (l' m) r') := by
   intro m j m' Z h
@@ -701,12 +737,12 @@ theorem more_hoisted {xs ys : List C.exp} {q q' : Mem → Option (Out Val)}
 
 theorem call_hoisted {φ : Oracle} {t : Ctypes.type} {xs ys : List C.exp} {f f' : Mem → Option (Out Item)}
     {as as' : Mem → List Ctypes.type → Option (Out (List Val))} (hf : Hoisted Γ xs f f')
-    (ha : ∀ ts, Hoisted Γ ys (as · ts) (as' · ts)) (hc : Cross [] (fun m => rvalue K t (f' m)) ys) :
+    (ha : ∀ ts, Hoisted Γ ys (as · ts) (as' · ts)) (hc : Cross [] (fun m => load K t (f' m)) ys) :
     Hoisted Γ (xs ++ ys) (fun m => evalCall K φ t (f m) as) (fun m => evalCall K φ t (f' m) as') := by
   intro m i m₂ Z h
   obtain ⟨⟨v, m₁, X⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
-  have hf' : Hoisted Γ xs (fun m => rvalue K t (f m)) (fun m => rvalue K t (f' m)) :=
-    hf.op (f := rvalue K t) (fun _ _ _ h => rvalue_ref h) rfl
+  have hf' : Hoisted Γ xs (fun m => load K t (f m)) (fun m => load K t (f' m)) :=
+    hf.op (f := load K t) (fun _ _ _ h => load_ref h) rfl
   obtain ⟨m₀, L₁, X', p₁, h₃, hX⟩ := hf' m _ _ _ h₁
   cases v with
   | Vptr b o =>
@@ -754,7 +790,7 @@ theorem moves_left {op : C.binary_operator} {s : Ctypes.type} {c : Mem → Optio
   unfold left
   split
   · exact h
-  · exact MovesAfter.bind (X := []) (k := fun o => some (Item.value o.1, o.2)) (rvalue_moves h) fun a Y =>
+  · exact MovesAfter.bind (X := []) (k := fun o => some (Item.value o.1, o.2)) (load_moves h) fun a Y =>
       show MovesAfter ([] ++ Y) (fun m => some (Item.value a, m, Y)) by logs_moves
 
 theorem Quiet.map {γ : Type} {c : Mem → Option (Out α)} (h : Quiet c) (f : α → Mem → Option (Out γ))
@@ -794,15 +830,31 @@ theorem number_converted {a : C.exp} (h : number a) (s t : Ctypes.type) :
       (∀ m, eval Γ m a = v.map fun v => (.value v, m, [])) →
       Quiet (fun m => converted Γ.names.toComposites s t (eval Γ m a)) := by
     intro v hv he
-    refine ⟨v.bind fun x => Cop.sem_cast x s t Mem.empty, fun m => ?_⟩
+    refine ⟨v.bind fun x => (if isBool t then look s x else some []).bind fun _ => Cop.sem_cast x s t Mem.empty, fun m => ?_⟩
     dsimp only
     rw [he]
     cases v with
-    | none => rfl
+    | none => exact converted_none ..
     | some x =>
-      simp only [Option.map_some, converted, rvalue_value, Option.bind_eq_bind, Option.bind_some,
-        number_cast (hv x rfl) s t m Mem.empty]
-      cases Cop.sem_cast x s t Mem.empty <;> rfl
+      have key : operand Γ.names.toComposites s t (some (.value x, m, [])) =
+          (if isBool t then look s x else some []).bind fun _ => some (x, m, []) := by
+        unfold operand
+        split
+        · rw [rvalue_value]
+          cases hz : look s x with
+          | none => rfl
+          | some Z =>
+            have : Z = [] := List.eq_nil_iff_forall_not_mem.mpr fun a ha =>
+              let ⟨_, h, _⟩ := look_reads hz a ha
+              hv x rfl _ _ h
+            subst this; rfl
+        · exact load_value ..
+      simp only [Option.map_some, converted, key, Option.bind_eq_bind, Option.bind_some]
+      cases (if isBool t then look s x else some []) with
+      | none => rfl
+      | some Z =>
+        simp only [Option.bind_some, number_cast (hv x rfl) s t m Mem.empty]
+        cases Cop.sem_cast x s t Mem.empty <;> rfl
   rcases a with ⟨d, ty⟩
   cases d with
   | EConst c =>
@@ -879,7 +931,7 @@ theorem out_spec : ∀ e : C.exp, Γ.type (out Γ.names e).2 = Γ.type e ∧
       simp only [eval, ht]
       exact .step fun s _ => .step fun t _ => h.op
         (f := fun r => (converted Γ.names.toComposites s t r).bind fun o => some (Item.value o.1, o.2.1, o.2.2))
-        (fun _ _ _ h => (converted_ref h).bind fun _ _ _ _ hX => .done hX) rfl
+        (fun _ _ _ h => (converted_ref h).bind fun _ _ _ _ hX => .done hX) (by rw [converted_none]; rfl)
   | .mk (.EConditional c a b) t => by
       obtain ⟨hc, h⟩ := out_spec c
       obtain ⟨ha, h₁⟩ := out_spec a
@@ -925,7 +977,7 @@ theorem out_spec : ∀ e : C.exp, Γ.type (out Γ.names e).2 = Γ.type e ∧
           refine ⟨rfl, ?_⟩
           simp only [eval, ha, hb]
           refine .step fun s hs => .step fun t' _ => binary_hoisted hop h₁
-            (h₂.op (f := rvalue _ t') (fun _ _ _ h => rvalue_ref h) rfl)
+            (h₂.op (f := load _ t') (fun _ _ _ h => load_ref h) rfl)
             (cross_run hc (fun h => moves_left (eval_moves _ h)) fun h => quiet_left (ha.trans hs) h)
         · rw [if_neg hc]; exact ⟨rfl, .none _⟩
   | .mk (.ECall f as) t => by
@@ -937,7 +989,7 @@ theorem out_spec : ∀ e : C.exp, Γ.type (out Γ.names e).2 = Γ.type e ∧
         refine ⟨rfl, ?_⟩
         simp only [eval, hf, further_map, ha]
         refine .step fun tf ht => .step fun us _ => call_hoisted h₁ (fun ts => h₂ _)
-          (cross_run hc (fun h => rvalue_moves (eval_moves _ h)) fun h => quiet_quiet h (hf.trans ht))
+          (cross_run hc (fun h => load_moves (eval_moves _ h)) fun h => quiet_quiet h (hf.trans ht))
       · exact ⟨rfl, .none _⟩
 
 theorem outList_spec : ∀ as : List C.exp, (outList Γ.names as).2.map (fun e => Γ.names.type e.etyp) =
@@ -956,12 +1008,12 @@ theorem outList_spec : ∀ as : List C.exp, (outList Γ.names as).2.map (fun e =
         | cons t ts =>
           simp only [evalArgs, ha]
           refine .step fun s hs => more_hoisted
-            (h₁.op (f := converted _ s t) (fun _ _ _ h => converted_ref h) rfl) (h₂ ts)
+            (h₁.op (f := converted _ s t) (fun _ _ _ h => converted_ref h) (converted_none ..)) (h₂ ts)
             (cross_run hc (fun h => converted_moves (eval_moves _ h)) fun h => number_converted h s t)
       · exact ⟨rfl, fun _ => .none _⟩
 
 theorem outLiteral_spec : ∀ (e : C.exp) (xs : List C.exp) (id : C.ident),
-    outLiteral Γ.names e = some (xs, id) → ∀ t, Hoisted Γ xs (fun m => rvalue Γ.names.toComposites t (eval Γ m e))
+    outLiteral Γ.names e = some (xs, id) → ∀ t, Hoisted Γ xs (fun m => load Γ.names.toComposites t (eval Γ m e))
       (fun m => (Γ.find id.stamp).map fun b => (.Vptr b POfs.zero, m, []))
   | .mk (.EConst _) _ | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ | .mk (.EVar _) _
   | .mk (.ECompound _ _) _ | .mk (.ECast _ _) _ | .mk (.EConditional _ _ _) _ | .mk (.ECall _ _) _ => by
@@ -973,11 +1025,11 @@ theorem outLiteral_spec : ∀ (e : C.exp) (xs : List C.exp) (id : C.ident),
       · cases h
         intro m v m₂ X hv
         simp only [eval, evalUnary] at hv
-        obtain ⟨⟨i, m₁, Y⟩, h₁, hv⟩ := Option.bind_eq_some_iff.mp hv
+        obtain ⟨i, Y, _, h₁, k₂, rfl⟩ := load_iff.mp hv
         obtain ⟨s, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨⟨j, m₃, Z⟩, h₂, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨b, hb, h₂⟩ := Option.bind_eq_some_iff.mp h₂
-        cases h₂; cases h₁; cases hv
+        cases h₂; cases h₁; cases k₂
         exact ⟨m, [], [], rfl, by rw [hb]; rfl, .refl _⟩
       · contradiction
   | .mk (.EBinop op a r u) t' => by
@@ -990,12 +1042,12 @@ theorem outLiteral_spec : ∀ (e : C.exp) (xs : List C.exp) (id : C.ident),
         obtain ⟨⟨ys, id'⟩, hr, h⟩ := Option.map_eq_some_iff.mp h
         cases h
         intro m v m₂ X hv
-        obtain ⟨⟨i, m₁, Y⟩, h₁, hv⟩ := Option.bind_eq_some_iff.mp hv
+        obtain ⟨i, Y, _, h₁, k₂, rfl⟩ := load_iff.mp hv
         simp only [eval] at h₁
         obtain ⟨ta, hta, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨tr, htr, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨x, m₃, A, w, B, h₂, h₃, rfl, rfl⟩ := comma_iff.mp h₁
-        cases hv
+        cases k₂
         obtain ⟨m₀, L, X', p, h₄, hX⟩ := outLiteral_spec r ys id' hr tr m₃ _ _ _ h₃
         obtain ⟨A', h₅, hA⟩ := edge_spec a m x m₃ A (by rw [value_iff hta]; exact h₂)
         refine ⟨m₀, A' ++ L, X', perform_cons.mpr ⟨x, m₃, A', L, h₅, p, rfl⟩, h₄, ?_⟩
@@ -1012,7 +1064,7 @@ theorem edge_spec : ∀ (e : C.exp) (m : Mem), Ref (value Γ m e) (value Γ m (e
       simp only [edge]
       split
       · simp only [value, eval, settled_type]
-        refine RefAt.step fun t' => rvalue_ref ?_
+        refine RefAt.step fun t' => load_ref ?_
         refine RefAt.step fun s => RefAt.step' fun t ht => ?_
         exact evalBinary_ref (.refl _) (settled_ref ht hb h₂)
       · exact .refl _
@@ -1034,7 +1086,7 @@ theorem full_ref (e : C.exp) (m : Mem) : Ref (value Γ m e) (value Γ m (full Γ
 theorem full_valueAt (e : C.exp) (t : Ctypes.type) (m : Mem) :
     Ref (valueAt Γ t m e) (valueAt Γ t m (full Γ.names e)) := by
   simp only [valueAt, full_type]
-  exact RefAt.step' fun s hs => (full_next hs m).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
+  exact RefAt.step' fun s hs => converted_next (full_next hs m)
 
 theorem full_test (e : C.exp) (m : Mem) : Ref (test Γ m e) (test Γ m (full Γ.names e)) := by
   simp only [test, full_type]

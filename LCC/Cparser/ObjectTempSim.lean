@@ -428,13 +428,21 @@ theorem SimT.trans {x : Option (Out α)} {y : Option (Out β)} (h : Into S X w u
   obtain ⟨o', h', v, hv, h₁, h₂, hl, hp⟩ := k o ho
   exact ⟨o', h', v, h.then hv hS hT (hX o ho) (.refl _), h₁, h₂, hl, hp⟩
 
-theorem rvalue_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
-    SimT E S w World.rel (rvalue K t r) (rvalue K t r') := by
+theorem load_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (load K t r) (load K t r') := by
   refine h.bind ?_
   rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
   refine (fetch_fits hi).bind ?_
   rintro ⟨v, Y⟩ ⟨v', Y'⟩ ⟨hv, hY⟩
   exact SimT.finish hu (fun _ h => h) (by marks) (hX.append (.of hY)) hv
+
+theorem rvalue_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (rvalue K t r) (rvalue K t r') := by
+  refine (load_simT h).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  unfold use
+  rw [Option.map_eq_bind, Option.map_eq_bind]
+  exact (look_fits hv).bind fun Z Z' hZ => SimT.finish hu (fun _ h => h) (by marks) (hX.append (.of hZ)) hv
 
 theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
     (h : SimT no S w ItemRel r r') :
@@ -442,7 +450,7 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
   have id : ∀ b, S b → S b := fun _ h => h
   unfold evalUnary
   split
-  · refine (rvalue_simT h).bind ?_
+  · refine (load_simT h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     exact (pointer_fits hv).bind fun _ _ hi => SimT.done hu hX hi
   · refine h.bind ?_
@@ -455,7 +463,7 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
     cases hi with
     | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
     | bits | value => exact .none
-  · refine (rvalue_simT h).bind ?_
+  · refine (load_simT h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with
     | Vptr b o =>
@@ -500,9 +508,16 @@ theorem evalSecond_simT {X' : Log} (hu : Into S X w u) (hS : ∀ b, S b → U b)
   refine SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY) (.value ?_)
   cases b <;> constructor
 
+theorem operand_simT {s t : Ctypes.type} {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (operand K s t r) (operand K s t r') := by
+  unfold operand
+  split
+  · exact rvalue_simT h
+  · exact load_simT h
+
 theorem converted_simT {s t : Ctypes.type} {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
     SimT E S w World.rel (converted K s t r) (converted K s t r') := by
-  refine (rvalue_simT h).bind ?_
+  refine (operand_simT h).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   exact (cast_fits hv _ _).bind fun _ _ hr => SimT.done hu hX hr
 
@@ -512,7 +527,7 @@ theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option
     SimT no U w ItemRel (evalBinary K op s t q l r) (evalBinary K op s t q l' r') := by
   unfold evalBinary
   split
-  · refine (rvalue_simT hl).bind ?_
+  · refine (load_simT hl).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     refine (rvalue_simT (hr u _ hu)).bind ?_
     rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
@@ -528,9 +543,9 @@ theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option
       refine guard_fits (fun h => (hX.ext hu₂.toExt).apart hY h) fun _ => ?_
       exact (binary_fits (hu₂.toExt.rel hv) hx _ _ _ _).bind fun _ _ hr =>
         SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).append hY) (.value hr)
-    · refine (rvalue_simT hl).bind ?_
+    · refine (load_simT hl).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-      refine (rvalue_simT (hr u _ hu)).bind ?_
+      refine (load_simT (hr u _ hu)).bind ?_
       rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
       exact SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY)
         (.value hx)
@@ -621,7 +636,7 @@ theorem evalCall_simT {φ ψ : Oracle} (hφ : OracleT w φ ψ) {t : Ctypes.type}
     (hf : SimT no S w ItemRel f f') (ha : ∀ ts, NextT no S T w ListRel (as · ts) (as' · ts))
     (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b) :
     SimT no U w ItemRel (evalCall K φ t f as) (evalCall K ψ t f' as') := by
-  refine (rvalue_simT hf).bind ?_
+  refine (load_simT hf).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   cases v with
   | Vptr b o =>

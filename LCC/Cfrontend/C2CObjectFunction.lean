@@ -443,7 +443,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
               (.inl fun he => hd.1 (List.mem_map.mpr ⟨t, ht, he⟩)) (hp t (by simp [ht]) o h₁ h₂)
         refine free E' z.right hfresh.2.1 fun s hs o h₁ h₂ => ?_
         obtain ⟨t, ht, hr⟩ := forall2_right hz' s hs
-        exact hr.2.2.2 o h₁ (by rw [hr.2.2.1]; exact h₂)
+        exact hr.2.2.2.own o h₁ (by rw [hr.2.2.1]; exact h₂)
       exact ⟨m, free_perm hblocks hblocks' hm⟩
   -- the end
   have leaves : Leaves A k v₁ m₄ (O ++ events Y) := by

@@ -138,8 +138,8 @@ theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false)
   refine ⟨fun id => ?_, senv_trans (Asmgenproof.senv_preserved p tp mg) (Genv.senv_match R Eq tp tp xp mx), ?_, ?_,
     fun m h => Genv.init_mem_match R Eq tp mx (Genv.init_mem_match (fun _ f tf => Asmgen.transf_fundef f = .ok tf) Eq p mg h),
     fun m h => narrow_memory cover (Genv.init_mem_match (fun _ f tf => Asmgen.transf_fundef f = .ok tf) Eq p mg h),
-    mx.2.1.trans (match_program_main mg),
-    (Genv.globalenvs_match _ _ _ _ _ mx).mge_next.trans (Genv.globalenvs_match _ _ _ _ _ mg).mge_next⟩
+    mx.2.1.trans (match_program_main mg), (Genv.globalenvs_match _ _ _ _ _ mx).mge_next.trans
+      (Genv.globalenvs_match _ _ _ _ _ mg).mge_next⟩
   · exact ((Genv.senv_match R Eq tp tp xp mx).1 id).trans (Asmgenproof.symbols_preserved p tp mg id)
   · intro b f h
     obtain ⟨tf', ht, e⟩ := Asmgenproof.functions_translated p tp mg h
@@ -276,7 +276,8 @@ structure Frame (stk : Block) (j : Meminj) (m tm : Mem) (f : Mach.Function) (b :
   aligned : δ % 16 = 0
   low : 0 ≤ δ
   layout : frameOk f.fn_stacksize f.fn_retaddr_ofs f.fn_link_ofs = true
-  own : ∀ x, 0 ≤ x → x < f.fn_stacksize → Mem.perm m b x .Cur .Freeable
+  alone : ∀ b₁ d x, j b₁ = some (stk, d) → δ ≤ x + d → x + d < δ + f.fn_stacksize → Mem.perm m b₁ x .Max .Nonempty →
+    b₁ = b
   gap : f.fn_stacksize % 16 ≠ 0 → (∀ x, top - 8 ≤ x → x < top → Spare j m tm stk x) ∧ Holds tm stk (top - 8) ra
 
 section
@@ -310,7 +311,9 @@ theorem Frame.keep {f : Mach.Function} {b : Block} {δ top : Int} {ra : Val} (h 
     (keep : Kept stk lo j j' m m' tm tm') (le : lo ≤ δ) : Frame stk j' m' tm' f b δ top ra := by
   have := h.size
   refine ⟨keep.incr _ _ _ h.map, h.extent, h.aligned, h.low, h.layout,
-    fun x h₁ h₂ => keep.own _ _ _ h.map le (h.own x h₁ h₂), fun odd => ?_⟩
+    fun b₁ d x hj h₁ h₂ hp =>
+      have r := keep.less b₁ d x hj (by omega) hp
+      h.alone b₁ d x r.1 h₁ h₂ r.2, fun odd => ?_⟩
   obtain ⟨spare, holds⟩ := h.gap odd
   exact ⟨fun x h₁ h₂ => (keep.spare x (by omega) (spare x h₁ h₂)).1,
     holds.keep fun i h₁ h₂ => (keep.spare i (by omega) (spare i h₁ (by omega))).2⟩

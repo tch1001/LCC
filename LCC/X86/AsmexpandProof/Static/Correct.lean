@@ -13,6 +13,22 @@ open Asm Asmgen Asmgenproof Smallstep Ireg
 
 attribute [local instance] origin
 
+variable [Mode]
+
+/-- The semantics of the expanded program: `Heap.semantics` or `Raw.semantics`. -/
+def Mode.semantics (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) : Semantics :=
+  Semantics.ofGenv (Mode.Step F H) (fun s => start p = some s) (fun s r => exitAt (Genv.globalenv p).genv_next s = some r) (Genv.globalenv p)
+
+theorem Mode.semantics_heap (h : Mode.heap = true) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
+    Mode.semantics F H p = Heap.semantics F H p := by
+  unfold Mode.semantics Heap.semantics Mode.Step
+  simp only [h, if_true]
+
+theorem Mode.semantics_raw (h : Mode.heap = false) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
+    Mode.semantics F H p = Raw.semantics F H p := by
+  unfold Mode.semantics Raw.semantics Mode.Step
+  simp only [h, Bool.false_eq_true, if_false]
+
 section
 variable [ExternalCalls] (p : Mach.program)
 
@@ -81,9 +97,8 @@ theorem matches_initial (link : Linked p H xp) (main : InternalMain p) {s : Mach
       have hb : Pos.lt fb m.nextblock := next ▸ (Genv.globalenv p).genv_symb_range hs
       exact .inject_ptr _ _ _ _ _ (sh.globals _ hb) (I64.add_zero _).symm
 
-theorem matches_final {s : Mach.State} {t : Asm.State} {r : Int32}
-    (link : Linked p H xp) (h : Matches p H xp s t) (final : Mach.FinalState s r) :
-    exitAt (Genv.globalenv xp).genv_next t = some r := by
+theorem matches_final (link : Linked p H xp) {s : Mach.State} {t : Asm.State} {r : Int32}
+    (h : Matches p H xp s t) (final : Mach.FinalState s r) : exitAt (Genv.globalenv xp).genv_next t = some r := by
   cases final with
   | final_state_intro ms m d r loc res =>
     cases h with
@@ -95,19 +110,18 @@ theorem matches_final {s : Mach.State} {t : Asm.State} {r : Int32}
         generalize rs (.IR .RAX) = w at h ⊢
         cases h
         rfl
-      have last := world.shared.stack
       cases world.stack
-      exact exitAt_iff.mpr ⟨pc, ax, by rw [sp, last, link.next]⟩
+      exact exitAt_iff.mpr ⟨pc, ax, sp.trans (by rw [world.shared.stack, link.next])⟩
 
 theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
-    (main : InternalMain p) (kind : ¬ Frees p) : ForwardSimulation (limited p) (Raw.semantics F H xp) :=
+    (main : InternalMain p) : ForwardSimulation (limited p) (Mode.semantics F H xp) :=
   forward_simulation_star (fun id => link.senv.2.1 id) (Matches p H xp)
     (fun _ h => matches_initial link main h) (fun _ _ _ m h => matches_final link m h) waits
-    fun _ _ _ h _ m => (step_run allowed link h.1 m h.2.1 h.2.2).imp_right fun h => h.resolve_right fun h => kind h.1
+    fun _ _ _ h _ m => step_mode allowed link h.1 m h.2.1 h.2.2
 
 /-- **The expansion is correct** for programs whose executions fit in the stack. -/
 theorem expand_forward [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
-    (main : InternalMain p) (kind : ¬ Frees p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Raw.semantics F H xp) :=
-  compose_forward_simulations (limited_forward fits proper) (expand_limited allowed link main kind)
+    (main : InternalMain p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Mode.semantics F H xp) :=
+  compose_forward_simulations (limited_forward fits proper) (expand_limited allowed link main)
 
 end LCC.AsmexpandProof.Static

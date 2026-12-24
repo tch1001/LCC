@@ -53,7 +53,13 @@ def okExternal (ef : ExternalFunction) : Bool :=
   | some (_, sg) => (Open.places sg).isSome
   | none => match Open.helper ef with
     | some (f, sg) => (Open.places sg).isSome && numerical f
-    | none => (Open.manager ef).isSome
+    | none => false
+
+/-- The same with `malloc` and `free`, if they are in the machine. -/
+def callable (heap : Bool) (ef : ExternalFunction) : Bool := okExternal ef || heap && Heap.allocator ef
+
+theorem okExternal_allocator {ef : ExternalFunction} (h : Heap.allocator ef = true) : okExternal ef = false := by
+  cases ef <;> first | contradiction | rfl
 
 /-- `F` gives external functions the meaning that they have in the source. -/
 structure Allowed [ExternalCalls] (F : Open.Meaning) : Prop where
@@ -97,7 +103,7 @@ theorem Stack.outer (h : Stack p H xp stk N j m tm s q) : (s = [] ∧ q = N) ∨
 
 /-- What the source of an external call may lose so that the target can lose
     everything that is hidden. -/
-theorem hidden_source {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
+theorem hidden_source [Mode] {bound : Block} (stack : Stack p H xp stk stackSize j m tm s q)
     (shared : Shared bound stk stackSize j m tm) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
     ∃ b lost, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m (forget b lost m) ∧
       Mem.inject j (forget b lost m) (forget stk (Open.hidden (q - 8)) tm) := by
@@ -129,18 +135,12 @@ theorem hidden_source {bound : Block} (stack : Stack p H xp stk stackSize j m tm
         have := hide h
         omega
       by_cases odd : f.fn_stacksize % 16 = 0
-      · have own := fr.own (x + d - δ) (by omega) (by omega)
-        by_cases e : b₁ = b
-        · subst e
-          cases fr.map.symm.trans hj
-          exact ⟨rfl, decide_eq_true (by omega)⟩
-        · rcases shared.inj.mi_no_overlap b₁ stk d b stk δ x (x + d - δ) e hj fr.map hp
-            (Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ own (by constructor))) with h | h
-          · exact absurd rfl h
-          · omega
+      · cases fr.alone b₁ d x hj (by omega) (by omega) hp
+        cases fr.map.symm.trans hj
+        exact ⟨rfl, decide_eq_true (by omega)⟩
       · exact absurd (by rwa [Int.add_sub_cancel]) (((fr.gap odd).1 (x + d) top r.2).2 b₁ d hj)
 
-theorem Shared.symbols {bound : Block} (h : Shared bound stk N j m tm) {F V : Type} {ge : Genv.T F V}
+theorem Shared.symbols [Mode] {bound : Block} (h : Shared bound stk N j m tm) {F V : Type} {ge : Genv.T F V}
     (low : Pos.le ge.genv_next bound) : meminj_preserves_globals ge j := by
   have below : ∀ {b g}, Genv.find_def ge b = some g → Pos.lt b bound := by
     intro b g hg
@@ -167,7 +167,7 @@ theorem number_inject {j' : Meminj} {v w : Val} (n : Open.number v = true) (h : 
 
 /-- Arguments on the stack are in the frame of the caller, below its return
     address. -/
-theorem external_args {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Signature} {ps : List Open.Place}
+theorem external_args [Mode] {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Signature} {ps : List Open.Place}
     {vs : List Val} (pass : Passed j ms rs) (stack : Stack p H xp stk stackSize j m tm s q)
     (shared : Shared bound stk stackSize j m tm) (room : 8 ≤ q)
     (below : Mach.args_below (Genv.globalenv p) sg s) (pl : Open.places sg = some ps)
@@ -256,7 +256,7 @@ structure Answers [ExternalCalls] (F : Open.Meaning) (ge : Senv.T) (ef : Externa
     Open.respond declared sem (ef_sig ef) rs tm = some (s, t) → Open.Step F ge (.State rs tm) t s
 
 theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {ef : ExternalFunction}
-    (ok : okExternal ef = true) (other : Open.manager ef = none) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
+    (ok : okExternal ef = true) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
       ∃ declared sem, Answers F ge ef declared sem := by
   unfold okExternal at ok
   split at ok
@@ -274,8 +274,7 @@ theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed
       simp only [Open.tick, enter]
       exact run
   · next none =>
-    split at ok
-    case h_2 => rw [other] at ok; contradiction
+    split at ok <;> try contradiction
     next f sg h =>
     have sig := Open.helper_sig h
     subst sig
@@ -303,14 +302,13 @@ theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed
       exact run
 
 /-- The step of an external function, from its entry to the return address. -/
-theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {ef : ExternalFunction}
+theorem external_step [Mode] [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {ef : ExternalFunction}
     {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
     (shared : Shared (Genv.globalenv p).genv_next stk stackSize j m tm)
     (stack : Stack p H xp stk stackSize j m tm s q) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x)
     (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (pc : rs .PC = .Vptr fb POfs.zero)
     (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External ef)) (ok : okExternal ef = true)
-    (other : Open.manager ef = none)
     (pass : Passed j ms rs)
     (vec : (ef_sig ef).sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))
     (args : Mach.extcall_arguments ms m (Mach.parent_sp s) (ef_sig ef) vs)
@@ -323,7 +321,7 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
       Related j (Mach.set_pair (loc_result (ef_sig ef)) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) ∧
       Shared (Genv.globalenv p).genv_next stk stackSize j m tm' ∧ Kept stk q j j m m tm tm' ∧
       ∀ x, Spare j m tm stk x → Spare j m tm' stk x := by
-  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok other (Genv.to_senv (Genv.globalenv p))
+  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok (Genv.to_senv (Genv.globalenv p))
   have big : stackSize ≤ POfs.max_unsigned := by decide
   obtain ⟨q16, _, qN⟩ := stack.bounds (by decide) (by decide)
   obtain ⟨ptr, _, tyra⟩ := stack.parent_ra shared.globals
