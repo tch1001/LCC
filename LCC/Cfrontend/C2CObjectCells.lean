@@ -6,6 +6,7 @@
 import LCC.Cparser.ObjectCall
 import LCC.Cfrontend.C2CTrace
 import LCC.Cfrontend.Csem
+import LCC.Cfrontend.C2CObjectCalm
 
 namespace LCC.Cfrontend.C2CProof.Objects
 open Ctypes
@@ -122,7 +123,7 @@ structure Site where
 
 /-- The value of an object of type `ty`, and the bytes read. -/
 inductive Fetch (m : Mem) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrofs) : Val → Foot → Prop
-  | value (chunk) : access_mode ty = .By_value chunk → type_is_volatile ty = false →
+  | value (chunk) : access_mode ty = .By_value chunk →
       POfs.unsigned o + size_chunk chunk ≤ I64.modulus →
       Mem.valid_access m chunk b (POfs.unsigned o) .Readable →
       Fetch m ty σ b o (decode_val chunk (bytes (size_chunk_nat chunk) (POfs.unsigned o) (σ b)))
@@ -134,7 +135,7 @@ inductive Fetch (m : Mem) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrof
     is the address of the source. -/
 inductive Store (m : Mem) (ce : composite_env) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrofs) :
     Val → Cells → Foot → Foot → Prop
-  | value (chunk v) : access_mode ty = .By_value chunk → type_is_volatile ty = false →
+  | value (chunk v) : access_mode ty = .By_value chunk →
       POfs.unsigned o + size_chunk chunk ≤ I64.modulus →
       Mem.valid_access m chunk b (POfs.unsigned o) .Writable →
       Store m ce ty σ b o v (put σ b (POfs.unsigned o) (encode_val chunk v))
@@ -154,12 +155,27 @@ inductive Store (m : Mem) (ce : composite_env) (ty : Ctypes.type) (σ : Cells) (
 variable {m : Mem} {ce : composite_env} {ty : Ctypes.type} {σ σ' τ : Cells} {b : Block} {o : Ptrofs}
   {v : Val} {X W : Foot}
 
+/-- The qualifier does not matter for an access. -/
+theorem Fetch.still (h : Fetch m (calm ty) σ b o v X) : Fetch m ty σ b o v X := by
+  cases h with
+  | value chunk h₁ h₂ h₃ => exact .value chunk (by rwa [calm_mode] at h₁) h₂ h₃
+  | reference h => exact .reference (by rwa [calm_mode] at h)
+  | copy h => exact .copy (by rwa [calm_mode] at h)
+
+theorem Store.still (h : Store m ce (calm ty) σ b o v σ' X W) : Store m ce ty σ b o v σ' X W := by
+  cases h with
+  | value chunk _ h₁ h₂ h₃ => exact .value chunk v (by rwa [calm_mode] at h₁) h₂ h₃
+  | copy c q h₁ h₂ h₃ h₄ h₅ h₆ =>
+    rw [calm_mode] at h₁
+    simp only [calm_blockcopy, calm_sizeof] at h₂ h₃ h₄ h₅ h₆ ⊢
+    exact .copy c q h₁ h₂ h₃ h₄ h₅ h₆
+
 theorem Fetch.cong (h : Fetch m ty σ b o v X) (ht : ∀ c i, X c i → τ c i = σ c i) :
     Fetch m ty τ b o v X := by
   cases h with
-  | value chunk h₁ h₂ h₃ h₄ =>
+  | value chunk h₁ h₃ h₄ =>
     rw [bytes_congr (c := σ b) (d := τ b)]
-    · exact .value chunk h₁ h₂ h₃ h₄
+    · exact .value chunk h₁ h₃ h₄
     · exact fun i h₁ h₂ => (ht b i ⟨rfl, h₁, by rwa [size_chunk_conv]⟩).symm
   | reference h => exact .reference h
   | copy h => exact .copy h
@@ -184,7 +200,7 @@ theorem Store.frame (h : Store m ce ty σ b o v σ' X W) : ∀ c i, ¬ W c i →
 /-- Only objects of the start are written. -/
 theorem Store.old (h : Store m ce ty σ b o v σ' X W) : ∀ c i, W c i → Mem.valid_block m c := by
   cases h with
-  | value chunk _ _ _ _ ha =>
+  | value chunk _ _ _ ha =>
     rintro c i ⟨rfl, h₁, h₂⟩
     exact Mem.perm_valid_block _ _ _ _ _ (ha.1 i ⟨h₁, h₂⟩)
   | copy c q _ _ _ _ _ hw =>
@@ -194,7 +210,7 @@ theorem Store.old (h : Store m ce ty σ b o v σ' X W) : ∀ c i, W c i → Mem.
 theorem Store.cong (h : Store m ce ty σ b o v σ' X W) (ht : ∀ c i, X c i → τ c i = σ c i) :
     Store m ce ty τ b o v (merge W σ' τ) X W := by
   cases h with
-  | value chunk _ h₁ h₂ h₃ h₄ =>
+  | value chunk _ h₁ h₃ h₄ =>
     have he : merge (range b (POfs.unsigned o) (size_chunk chunk))
         (put σ b (POfs.unsigned o) (encode_val chunk v)) τ =
           put τ b (POfs.unsigned o) (encode_val chunk v) := by
@@ -202,7 +218,7 @@ theorem Store.cong (h : Store m ce ty σ b o v σ' X W) (ht : ∀ c i, X c i →
       simp only [merge, put, encode_val_length, ← size_chunk_conv]
       split <;> rfl
     rw [he]
-    exact .value chunk v h₁ h₂ h₃ h₄
+    exact .value chunk v h₁ h₃ h₄
   | copy c q h₁ h₂ h₃ h₄ h₅ h₆ =>
     have hp := sizeof_pos ce ty
     have hs : bytes (sizeof ce ty).toNat (POfs.unsigned q) (σ c) =

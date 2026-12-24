@@ -17,7 +17,7 @@ open Mem (valid_block perm)
 /-! ## Declarations -/
 
 theorem vars_types {T : Table} : ∀ {ps : List (C.ident × C.typ)} {xs : Vars},
-    T.vars ps = some xs → ps.mapM (fun p => T.names.type p.2) = some (xs.map (·.2.2)) ∧
+    T.vars ps = some xs → ps.mapM (fun p => T.names.type p.2) = some (xs.map fun x => calm x.2.2) ∧
       ∀ live, sizes T.names live ps = some (xs.map fun x => (x.1, T.names.size x.2.2, live))
   | [], _, h => by cases h; exact ⟨rfl, fun _ => rfl⟩
   | p :: ps, _, h => by
@@ -28,10 +28,12 @@ theorem vars_types {T : Table} : ∀ {ps : List (C.ident × C.typ)} {xs : Vars},
       obtain ⟨t, ht, hx⟩ := Option.bind_eq_some_iff.mp hx
       cases h; cases hx
       obtain ⟨h₁, h₂⟩ := vars_types (T := T) (ps := ps) hxs
+      have ht := Names.ctype_iff ht
       refine ⟨by rw [List.mapM_cons, h₁, ht]; rfl, fun live => ?_⟩
       have h₂ := h₂ live
       simp only [sizes] at h₂ ⊢
-      rw [List.mapM_cons, h₂, ht]; rfl
+      rw [List.mapM_cons, h₂, ht]
+      simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, List.map_cons, Composites.size, calm_sizeof]
 
 theorem params_types {N : Names} : ∀ {ps : List (C.ident × C.typ)} {ts : List Ctypes.type},
     ps.mapM (fun p => N.type p.2) = some ts → N.params ps = some ts
@@ -43,9 +45,14 @@ theorem params_types {N : Names} : ∀ {ps : List (C.ident × C.typ)} {ts : List
       cases h
       simp only [Names.params, params_types hts, ht]; rfl
 
+/-- The same for the parameters of a function. -/
+theorem params_calm {T : Table} {ps : List (C.ident × C.typ)} {xs : Vars} (h : T.vars ps = some xs)
+    (hc : ∀ x ∈ xs, calm x.2.2 = x.2.2) : ps.mapM (fun p => T.names.type p.2) = some (xs.map (·.2.2)) := by
+  rw [(vars_types h).1, List.map_congr_left hc]
+
 /-- The parts of a converted function. -/
 theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
-    nested f.fd_body = [] ∧ ∃ xs ys, T.vars f.fd_params = some xs ∧
+    nested f.fd_body = [] ∧ ∃ xs ys, (T.vars f.fd_params = some xs ∧ ∀ x ∈ xs, calm x.2.2 = x.2.2) ∧
       T.vars (f.fd_locals.map fun d => (d.id, d.ty)) = some ys ∧
       ((xs ++ ys).map (·.2.1)).Nodup ∧ T.names.type f.fd_ret = some f'.fn_return ∧
       trS (T.scope (xs ++ ys)) f.fd_body = some f'.fn_body ∧
@@ -53,17 +60,21 @@ theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = so
   unfold trFun at h
   obtain ⟨_, h₁, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨xs, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, hc, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨ys, h₃, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨_, h₄, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨r, h₅, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨s, h₆, h⟩ := Option.bind_eq_some_iff.mp h
   cases h
-  exact ⟨by simpa [guard] using h₁, xs, ys, h₂, h₃, by simpa [guard] using h₄, h₅, h₆, rfl, rfl, rfl⟩
+  have hc : xs.all (fun x => calm x.2.2 = x.2.2) = true := by
+    by_contra hn
+    rw [guard, if_neg hn] at hc; cases hc
+  exact ⟨by simpa [guard] using h₁, xs, ys, ⟨h₂, fun x hx => of_decide_eq_true (List.all_eq_true.mp hc x hx)⟩, h₃, by simpa [guard] using h₄, h₅, h₆, rfl, rfl, rfl⟩
 
 theorem trFun_type {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
     funType T.names f = some (type_of_fundef (.Internal f')) := by
   obtain ⟨_, xs, ys, hx, _, _, hr, _, hcc, hp, _⟩ := trFun_inv h
-  rw [funType_eq, params_types (vars_types hx).1, hr]
+  rw [funType_eq, params_types (params_calm hx.1 hx.2), hr]
   change some (Ctypes.type.Tfunction _ _ _) = some (Ctypes.type.Tfunction _ _ _)
   rw [hcc, hp]
   congr 2
@@ -164,6 +175,7 @@ inductive Found (T : Table) (ge : genv) (b : Block) : Callee → Prop where
     same blocks. -/
 structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Option Callee) : Prop where
   env : ge.genv_cenv = T.names.env
+  still : Realizes.Still ge
   atom : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b
   symbol : ∀ {i a b}, T.global i = some a → Λ'.symbol i = some b →
     Genv.find_symbol ge.genv_genv a = some b
@@ -303,7 +315,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   obtain ⟨hnest, xs, ys, hx, hy, hnames, hret, hbody, _, hps, hvars⟩ := trFun_inv hf
   have hframe : sizes T.names true (frame f) =
       some ((xs ++ ys).map fun x => (x.1, T.names.size x.2.2, true)) := by
-    rw [frame, sizes_append, (vars_types hx).2, (vars_types hy).2]; simp
+    rw [frame, sizes_append, (vars_types hx.1).2, (vars_types hy).2]; simp
   -- the typed activation
   unfold runFun at hr
   obtain ⟨_, _, hr⟩ := Option.bind_eq_some_iff.mp hr
@@ -340,7 +352,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   have hw₂ := w.le_trans hu hu₂
   have hE₂ := SlotsRel.mono hu₂ hE
   -- the parameters in Csem
-  have hbind := bind_vars (e := e) L.env f.fd_params xs ys E' vs' u.right u₂.right (vars_types hx).1 hhold hb'
+  have hbind := bind_vars (e := e) L.env f.fd_params xs ys E' vs' u.right u₂.right (params_calm hx.1 hx.2) hhold hb'
   have hblocks := env_blocks L.env hhold hnames
     (fun a ha => (hout a ha).trans (PTree.gempty ..))
   have hblocks' : ((E'.map whole).map (·.1)).Nodup := by
@@ -348,7 +360,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
     ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
       (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha

@@ -249,7 +249,7 @@ theorem fetch_place (hk : Keeps S.base m) (h : fetch K t m (.place b o) = some (
     have hb : valid_block S.base b :=
       Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha' (by constructor))
     refine ⟨σ, range b (POfs.unsigned o) (size_chunk chunk), no, ⟨rfl, rfl, rfl, ?_⟩, hσ, ?_, fun _ _ h => h.elim⟩
-    · have := Fetch.value (σ := σ) chunk hmode (by simpa [guard] using hv) hle ha'
+    · have := Fetch.value (σ := σ) chunk hmode hle ha'
       rw [bytes_congr (d := contents m b) fun i _ _ => hσ b i hb] at this
       rwa [getN_bytes]
     · rintro c i ⟨rfl, hc⟩
@@ -280,7 +280,7 @@ theorem assign_place (hk : Keeps S.base m) (he : S.env = K.env)
     have ha := hk.valid_access.mp (Mem.store_valid_access_3 _ _ _ _ _ _ hs)
     have hb : valid_block S.base b :=
       Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha (by constructor))
-    refine ⟨_, _, _, ⟨.value chunk v hmode (by simpa [guard] using hv) hle ha, rfl⟩, ?_, ?_, ?_⟩
+    refine ⟨_, _, _, ⟨.value chunk v hmode hle ha, rfl⟩, ?_, ?_, ?_⟩
     · intro c i hc
       rw [store_contents hs]
       simp only [put]

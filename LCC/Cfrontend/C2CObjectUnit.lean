@@ -120,6 +120,24 @@ abbrev Start := Cparser.CSemantics.Objects.Linked
 
 def blocksOf (rs : List Placed) : Links := rs.map fun r => (r.1, r.2.1)
 
+/-- The program has no volatile global variable. -/
+def quietProgram (tp : Csyntax.program) : Bool :=
+  tp.prog_defs.all fun
+    | (_, .Gvar v) => !v.gvar_volatile
+    | _ => true
+
+theorem quietProgram_still {tp : Csyntax.program} (h : quietProgram tp) : Realizes.Still (globalenv tp) := by
+  intro b
+  cases hb : Genv.block_is_volatile (globalenv tp).genv_genv b with
+  | false => rfl
+  | true =>
+    unfold Genv.block_is_volatile at hb
+    split at hb <;> try contradiction
+    next v hv =>
+    obtain ⟨id, hm⟩ := Genv.find_def_inversion _ (Genv.find_var_info_iff.mp hv)
+    have := List.all_eq_true.mp h _ hm
+    simp only [hb, Bool.not_true, Bool.false_eq_true] at this
+
 /-- The data of a unit with the objects `os` and the main function `f` fits. -/
 structure Fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax.program)
     (xs : List (Nat × (Int × Permission))) (ys : List (C.constant × (Int × Permission)))
@@ -134,6 +152,7 @@ structure Fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : C
     (r.2.2.2 = .Nonempty ∨ bytesFit (blocksOf rs) I.mem m₀ r.1 r.2.1 r.2.2.1) ∧
     ∀ c, I.code r.1 = some c → Found T (globalenv tp) r.2.1 c
   env : tp.prog_comp_env = I.names.env
+  still : quietProgram tp
   main : ∃ f' b, trFun T f = some f' ∧
     Genv.find_symbol (globalenv tp).genv_genv tp.prog_main = some b ∧
     Genv.find_funct_ptr (globalenv tp).genv_genv b = some (.Internal f') ∧
@@ -153,7 +172,7 @@ def fits (T : Table) (os : List Object) (f : C.fundef) (I : Start) (tp : Csyntax
         match I.code r.1 with
         | some c => hasCode ge T c r.2.1
         | none => true) &&
-      PTree.beq sameComposite tp.prog_comp_env I.names.env &&
+      PTree.beq sameComposite tp.prog_comp_env I.names.env && quietProgram tp &&
       T.variants.all (variantFits T I.layout I.code) &&
       match trFun T f, Genv.find_symbol ge.genv_genv tp.prog_main with
       | some f', some b => hasCode ge T (.defined f) b &&
@@ -171,14 +190,14 @@ theorem fits_sound {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp
   split at h <;> try contradiction
   rename_i rs hrs
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₆⟩, h₅⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₇⟩, h₆⟩, h₅⟩ := h
   split at h₅ <;> try contradiction
   rename_i f' b hf' hb
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h₅
   cases hasCode_found h₅.1 with
   | defined hg hg' =>
   rw [hf'] at hg; cases hg
-  refine ⟨xs, ys, m₀, rs, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄, ⟨f', b, hf', hb, hg', h₅.2⟩,
+  refine ⟨xs, ys, m₀, rs, hxs, hys, hm, hrs, h₁, h₂, fun r hr => ?_, sameEnv h₄, h₇, ⟨f', b, hf', hb, hg', h₅.2⟩,
     List.all_eq_true.mp h₆⟩
   have := List.all_eq_true.mp h₃ r hr
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
@@ -317,7 +336,7 @@ theorem Fits.linked (h : Fits T os f I tp xs ys m₀ rs)
     rw [hb] at hc; cases hc
     exact ⟨b', hlook hr, hswap (hof hr), fun a' ha' => by rw [ha] at ha'; cases ha'; exact hb'⟩
   constructor
-  · refine ⟨h.env.trans (congrArg (·.env) hN.symm), hT, ?_, ?_, ?_, ?_⟩
+  · refine ⟨h.env.trans (congrArg (·.env) hN.symm), quietProgram_still h.still, hT, ?_, ?_, ?_, ?_⟩
     · intro i a b ha hb
       obtain ⟨c, hc, hb⟩ := Option.bind_eq_some_iff.mp hb
       obtain ⟨e, he⟩ := hs' i c hc

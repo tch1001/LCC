@@ -586,6 +586,7 @@ import LCC.Cfrontend.C2CScalarFundef
 import LCC.Cfrontend.C2CScalarUnit
 import LCC.Cfrontend.C2CScalarProgram
 import LCC.Cfrontend.C2CTrace
+import LCC.Cfrontend.C2CObjectCalm
 import LCC.Cfrontend.C2CObjectCells
 import LCC.Cfrontend.C2CObjectExpr
 import LCC.Cfrontend.C2CObjectContext

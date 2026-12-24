@@ -61,6 +61,7 @@ structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' 
     (code' : Block → Option Callee) (n : Nat) (Γ' : Ctx) (e : env) : Prop where
   names : K.names = Γ'.names
   env : K.names.env = ge.genv_cenv
+  still : Realizes.Still ge
   flat : Flat code'
   natural : X.Natural
   local_ : X.Local
@@ -193,6 +194,7 @@ theorem site_arena (A : Active X K Λ' code' n Γ' w Γ) : Arena (site ge e w Γ
   base := rfl
   env := by rw [← T.env, T.names, ← A.rel.names]; rfl
   local_ := site_local
+  still := T.still
   find h := h
   call := by
     rintro j σ m b t vs v σ' X W T' b' vs' hm ⟨u, vs₀, L₁, Z, hu, hk, hvs, hc, hσ, rfl, rfl, rfl, rfl⟩ hb hv
@@ -215,8 +217,9 @@ theorem expr_runs (A : Active X K Λ' code' n Γ' w Γ) {a : C.exp} {x : Side} {
     Runs ge r O (.ExprState f x.value k e w.right) := by
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
   have hs := site_serves T A
-  have hreach := Fine.value (j := w.map) (tr_fine hs a x hx w.left (.refl _) ⟨w, w.le_refl, rfl⟩)
-    (Option.some.inj ((tr_type hx).symm.trans (by rw [T.names, ← A.rel.names]; exact ht))) hv
+  have ht : K.names.type a.etyp = some t := by rw [T.names, ← A.rel.names]; exact ht
+  cases (tr_calm hx).symm.trans ht
+  have hreach := Fine.value (j := w.map) (tr_fine hs a x hx w.left (.refl _) ⟨w, w.le_refl, rfl⟩) rfl hv
   obtain ⟨σ', X, W, hd, hl, _, hW⟩ := hreach.effect (contents w.left) fun _ _ _ => rfl
   have hk : Keeps w.left m₁ := hreach.keeps
   refine hd.runs (site_arena T A) (start w fun _ _ _ => rfl) ?_ ?_
