@@ -81,6 +81,15 @@ private def body (s : String) : String :=
 /-! A defined function that takes variable arguments has no meaning. -/
 #guard unsupported "int f(int n, ...){ return n; } int main(void){ return f(1, 2); }"
 
+/-! Volatile objects that are not globals. The types of functions and the
+    members of structures must be the same with and without `volatile`. -/
+#guard expanded (body "volatile int v = 3; v++; printf(\"%d\", v); return v;") == some (4, "4")
+#guard undefined "int main(void){ volatile int v; return v; }"
+#guard unsupported "volatile int g; int main(void){ return g; }"
+#guard unsupported "int f(volatile int x){ return x; } int main(void){ return f(2); }"
+#guard unsupported "int f(volatile int *p){ return *p; } int main(void){ int x = 2; return f(&x); }"
+#guard unsupported "struct s { volatile int a; }; int main(void){ struct s x; x.a = 5; return x.a; }"
+
 /-- The theorem for one file, as a source proof would use it. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}
     {fuel : Nat} (h : Execution opts name text c)

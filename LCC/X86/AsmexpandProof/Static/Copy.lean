@@ -535,6 +535,53 @@ theorem swap_run {r a : ireg} {i : Instruction} {f : Val → Val}
       fun q hq hr => ((nextinstr_other _ _ hq).trans (Pregmap.gso _ _ _ _ hr)).trans
         ((nextinstr_other _ _ hq).trans (Pregmap.gso _ _ _ _ hr))⟩
 
+/-! ## Accesses to volatile objects -/
+
+private theorem loadv_bool (m : Mem) (a : Val) :
+    Mem.loadv .Mbool m a = (Mem.loadv .Mint8unsigned m a).map Val.norm_bool := by
+  cases a with
+  | Vptr b o =>
+    simp only [Mem.loadv, show size_chunk .Mbool = size_chunk .Mint8unsigned from rfl]
+    split
+    · exact Mem.load_bool_int8_unsigned ..
+    · rfl
+  | _ => rfl
+
+private theorem storev_same {ch ch' : MemoryChunk} (hs : size_chunk ch = size_chunk ch') (m : Mem) (a v : Val)
+    (h : ∀ b o, Mem.store ch m b o v = Mem.store ch' m b o v) : Mem.storev ch m a v = Mem.storev ch' m a v := by
+  cases a with
+  | Vptr b o => simp only [Mem.storev, hs, h]
+  | _ => rfl
+
+theorem load_run {ch : MemoryChunk} {r : preg} {a : addrmode} {i : Instruction} (h : loadOf ch r a = some i)
+    {b : Block} (ha : eval_addrmode ge a rs = .Vptr b o) {v : Val} (load : Mem.loadv ch m (.Vptr b o) = some v) :
+    ∃ v', exec ge xf i rs m = .Next (nextinstr_nf (Pregmap.set r v' rs)) m ∧ Val.lessdef v v' ∧ data_preg r = true := by
+  unfold loadOf at h
+  split at h <;> cases h
+  · rw [loadv_bool] at load
+    obtain ⟨w, load', rfl⟩ := Option.map_eq_some_iff.mp load
+    refine ⟨w, ?_, ?_, rfl⟩
+    · change exec_load ge .Mint8unsigned m _ rs _ = _
+      rw [exec_load, ha, load']
+    · cases w <;> simp only [Val.norm_bool] <;> first | exact .lessdef_refl _ | (split <;> first | exact .lessdef_refl _ | exact .lessdef_undef _) | exact .lessdef_undef _
+  all_goals
+    refine ⟨v, ?_, .lessdef_refl _, rfl⟩
+    change exec_load ge _ m _ rs _ = _
+    rw [exec_load, ha, load]
+
+theorem store_run {ch : MemoryChunk} {r : preg} {a : addrmode} {i : Instruction} (h : storeOf ch r a = some i)
+    {b : Block} (ha : eval_addrmode ge a rs = .Vptr b o) (store : Mem.storev ch m (.Vptr b o) (rs r) = some m') :
+    exec ge xf i rs m = .Next (nextinstr_nf rs) m' := by
+  unfold storeOf at h
+  split at h <;> cases h
+  all_goals
+    change exec_store ge _ m _ rs _ [] = _
+    rw [exec_store, ha]
+  case h_1 => rw [← storev_same (ch := .Mbool) (ch' := .Mint8unsigned) rfl _ _ _ fun _ _ => Mem.store_bool_unsigned_8 .., store]; rfl
+  case h_2 => rw [← storev_same (ch := .Mint8signed) (ch' := .Mint8unsigned) rfl _ _ _ fun _ _ => Mem.store_signed_unsigned_8 .., store]; rfl
+  case h_4 => rw [← storev_same (ch := .Mint16signed) (ch' := .Mint16unsigned) rfl _ _ _ fun _ _ => Mem.store_signed_unsigned_16 .., store]; rfl
+  all_goals rw [store]; rfl
+
 /-! ## All builtins -/
 
 section
@@ -554,6 +601,13 @@ theorem mapped_single {A : Type} {f : mreg → A} {l : List (BuiltinArg mreg)} {
     exact ⟨r, rfl, hr⟩
   · cases (List.cons.inj h).2
 
+theorem mapped_two {A : Type} {f : mreg → A} {l : List (BuiltinArg mreg)} {a : BuiltinArg A} {x : A}
+    (h : l.map (map_builtin_arg f) = [a, .BA x]) : ∃ b r, l = [b, .BA r] ∧ a = map_builtin_arg f b ∧ x = f r := by
+  rcases l with _ | ⟨b, l⟩
+  · cases h
+  · obtain ⟨r, rfl, hr⟩ := mapped_single (List.cons.inj h).2
+    exact ⟨b, r, rfl, (List.cons.inj h).1.symm, hr.symm⟩
+
 theorem mapped_result {A : Type} {f : mreg → A} {a : BuiltinRes mreg} {x : A} (h : map_builtin_res f a = .BR x) :
     ∃ r, a = .BR r ∧ f r = x := by
   cases a <;> cases h
@@ -572,7 +626,7 @@ theorem known_call [ExternalCalls] {name : String} {sg : Signature} {f : builtin
 /-- **The code of a builtin does what the builtin does.** -/
 theorem At.builtin [ExternalCalls] (link : Linked p H xp) {ef : ExternalFunction} {args : List (BuiltinArg mreg)}
     {res : BuiltinRes mreg} {vs : List Val} {t : Trace} {v : Val}
-    (cov : covered (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)) = true)
+    (cov : Within p (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)))
     (loc : At H (Genv.globalenv xp) xf fb rs
       (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res) :: k))
     (sh : Shared (Genv.globalenv p).genv_next stk size j m tm) (regs : Related j mrs (rs ∘ preg_of))
@@ -584,7 +638,7 @@ theorem At.builtin [ExternalCalls] (link : Linked p H xp) {ef : ExternalFunction
       (∀ lo, Kept stk lo j j m m' tm tm') ∧
       Related j (Mach.set_res res v (Mach.undef_regs (destroyed_by_builtin ef) mrs)) (rs' ∘ preg_of) ∧
       rs' (.IR RSP) = rs (.IR RSP) := by
-  obtain ⟨c, e⟩ := Option.isSome_iff_exists.mp cov
+  obtain ⟨c, e⟩ := Option.isSome_iff_exists.mp cov.1
   obtain ⟨fn, len, o, pc, loc⟩ := loc
   have code : Static.group (.Pbuiltin ef (args.map (map_builtin_arg preg_of)) (map_builtin_res preg_of res)) = c := by
     show (inline _ _ _).getD _ = c
@@ -753,6 +807,74 @@ theorem At.builtin [ExternalCalls] (link : Linked p H xp) {ef : ExternalFunction
       cases e
       obtain ⟨ht, hm, sem⟩ := known_call look call
       exact done rfl (fun _ _ => rfl) (swap64_inject hv sem) ht hm
+  · next ch a' r' ea er =>
+    -- a volatile load
+    obtain ⟨a, rfl, rfl⟩ : ∃ a, args = [a] ∧ a' = map_builtin_arg preg_of a := by
+      match args, ea with
+      | [a], ea => cases ea; exact ⟨a, rfl, rfl⟩
+    obtain ⟨r, rfl, rfl⟩ := mapped_result er
+    split at e <;> try contradiction
+    next am ha =>
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp e
+    have ms : marksOf (.Pbuiltin (.EF_vload ch) ([a].map (map_builtin_arg preg_of)) (map_builtin_res preg_of (.BR r))) = [false] := by
+      unfold marksOf
+      dsimp only
+      rw [if_neg (by simp [small]), code]
+      rfl
+    rw [ms] at loc
+    have call : VolatileLoadSem ch _ vs m t v m' := call
+    cases call with
+    | intro b o _ _ _ h =>
+    cases hargs with
+    | cons ev hargs =>
+    cases hargs
+    obtain ⟨b', d, hj, pt⟩ := address_points link ha ev regs sp frame sh.globals
+    cases h with
+    | volatile_load_vol _ _ _ vol => exact absurd ((cov.2 rfl b).symm.trans vol) (by decide)
+    | volatile_load_nonvol _ _ load =>
+    obtain ⟨w, load', hw⟩ := Mem.loadv_inject sh.inj load (.inject_ptr _ _ _ _ _ hj rfl)
+    obtain ⟨w', run, less, data⟩ := load_run (xf := xf) hi pt.here load'
+    have pc' : nextinstr_nf (Pregmap.set (preg_of r) w' rs) .PC = Val.offset_ptr (rs .PC) POfs.one :=
+      congrArg (Val.offset_ptr · POfs.one) (Pregmap.gso _ _ _ _ fun e => by rw [← e] at data; cases data)
+    obtain ⟨step, here⟩ := loc.run (F := F) len pc fn run pc'
+    have other : ∀ q, data_preg q = true → q ≠ preg_of r → nextinstr_nf (Pregmap.set (preg_of r) w' rs) q = rs q :=
+      fun q hq hn => (nextinstr_nf_inv1 hq).trans (Pregmap.gso _ _ _ _ hn)
+    refine ⟨_, tm, rfl, plus_one _ step, ⟨fn, len, here⟩, sh, fun _ => .refl, ?_, ?_⟩
+    · refine regs.result hw ?_ fun q hq hn _ => other q hq hn
+      rw [nextinstr_nf_inv1 data, show Pregmap.set (preg_of r) w' rs (preg_of r) = w' from Pregmap.gss ..]
+      exact less
+    · exact other _ rfl (preg_of_not_SP r).symm
+  · next ch a' s' ea er =>
+    -- a volatile store
+    obtain ⟨a, s, rfl, rfl, rfl⟩ := mapped_two ea
+    have er : res = .BR_none := by cases res <;> first | rfl | cases er
+    subst er
+    split at e <;> try contradiction
+    next am ha =>
+    obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp e
+    have ms : marksOf (.Pbuiltin (.EF_vstore ch) ([a, .BA s].map (map_builtin_arg preg_of)) (map_builtin_res preg_of .BR_none)) = [false] := by
+      unfold marksOf
+      dsimp only
+      rw [if_neg (by simp [small]), code]
+      rfl
+    rw [ms] at loc
+    have call : VolatileStoreSem ch _ vs m t v m' := call
+    cases call with
+    | intro b o _ _ _ _ h =>
+    cases hargs with
+    | cons ev hargs =>
+    cases hargs with
+    | cons es hargs =>
+    cases hargs
+    cases es
+    obtain ⟨b', d, hj, pt⟩ := address_points link ha ev regs sp frame sh.globals
+    cases h with
+    | volatile_store_vol _ _ _ vol => exact absurd ((cov.2 rfl b).symm.trans vol) (by decide)
+    | volatile_store_nonvol _ _ _ store =>
+    obtain ⟨tm', store', sh', kept⟩ := sh.store store (.inject_ptr _ _ _ _ _ hj rfl) (regs s)
+    obtain ⟨step, here⟩ := loc.run (F := F) len pc fn (store_run (xf := xf) hi pt.here store') rfl
+    exact ⟨_, tm', rfl, plus_one _ step, ⟨fn, len, here⟩, sh', kept, regs.undef fun q hq _ => nextinstr_nf_inv1 hq,
+      nextinstr_nf_inv1 rfl⟩
   · contradiction
 end
 

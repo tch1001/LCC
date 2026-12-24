@@ -162,17 +162,17 @@ theorem Scene.moves {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
     {rs : regset} {A e cs args result n} (formed : A.Formed)
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e + A.frame : Nat) : Int))) (low : e ≤ E.w.depth)
     (deep : ((e + A.frame : Nat) : Int) ≤ outer → e + A.frame ≤ E.w.depth) (pos : 0 < n) {count : Nat} :
-    ∀ {m m' mm u v u' v'} {x y : Word}, Scene E m mm A e cs args result → Rel E.w u x → Rel E.w v y →
+    ∀ {m m' s u v u' v'} {x y : Word}, Scene E m s.mem A e cs args result → Rel E.w u x → Rel E.w v y →
       Copied E.table E.vars rs A n count u v m → AsmexpandProof.moves n count u v m = some (u',v',m') →
-      Scene E m' (transfer n count x y mm) A e cs args result ∧
+      Scene E m' (transfer n count x y s).mem A e cs args result ∧
         Rel E.w u' (x + BitVec.ofNat 64 (n*count)) ∧ Rel E.w v' (y + BitVec.ofNat 64 (n*count)) := by
   induction count with
   | zero =>
-    intro m m' mm u v u' v' x y h hu hv _ hm
+    intro m m' s u v u' v' x y h hu hv _ hm
     have hz : ∀ z : Word, z + BitVec.ofNat 64 (n*0) = z := fun z => BitVec.add_zero z
     cases u <;> cases v <;> cases hm <;> exact ⟨h,(hz x).symm ▸ hu,(hz y).symm ▸ hv⟩
   | succ count ih =>
-    intro m m' mm u v u' v' x y h hu hv fair hm
+    intro m m' s u v u' v' x y h hu hv fair hm
     cases u with
     | Vptr sb so =>
       cases v with
@@ -182,7 +182,7 @@ theorem Scene.moves {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
         simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
         obtain ⟨cells,hl,m1,hs,hm⟩ := hm
         obtain ⟨f1,f2⟩ := fair cells m1 hl hs
-        have := ih (h.move good len formed sp low deep pos f1 hu hv hl hs) (hu.advance n) (hv.advance n) f2 hm
+        have := ih (s := { s with mem := write s.mem y.toNat (Machine.fetch s.mem x.toNat n) }) (h.move good len formed sp low deep pos f1 hu hv hl hs) (hu.advance n) (hv.advance n) f2 hm
         rw [BitVec.add_assoc, BitVec.add_assoc, ← BitVec.ofNat_add, show n + n*count = n*(count+1) by rw [Nat.mul_succ]; omega] at this
         exact this
       | _ => exact nomatch hm

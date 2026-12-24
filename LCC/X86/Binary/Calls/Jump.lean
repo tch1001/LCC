@@ -22,7 +22,7 @@ theorem nth_get {α : Type} {l : List α} {n : Int} {x : α} (h : list_nth_z l n
 
 /-- One word of a table in memory. -/
 theorem table_word {m : Machine.Mem} {a i : Nat} {ys : Bytes} (hold : Machine.Holds m a ys)
-    (h : 4*i + 4 ≤ ys.length) : read m (a + 4*i) 4 = unsigned ((ys.drop (4*i)).take 4) := by
+    (h : 4*i + 4 ≤ ys.length) : read m (a + 4*i) 4 = unsigned (((ys.drop (4*i)).take 4).map (· % 256)) := by
   unfold Machine.Holds at hold
   obtain ⟨n,hn⟩ : ∃ n, ys.length = 4*i + (4 + n) := ⟨ys.length - (4*i+4),by omega⟩
   rw [hn, Machine.fetch_add, Machine.fetch_add] at hold
@@ -124,7 +124,7 @@ theorem Facts.table_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
       BitVec.toNat_ofNat, BitVec.toNat_ofNat]
     omega
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
-  let w := BitVec.ofNat 32 (unsigned ((ys.drop (4*i)).take 4))
+  let w := BitVec.ofNat 32 (unsigned (((ys.drop (4*i)).take 4).map (· % 256)))
   let u1 : State := { s with rip := E.at f ((pc+n1 : Nat) : Int), regs := set s.regs t1 (BitVec.ofNat 64 (E.bias + a)) }
   let u2 : State := { u1 with rip := E.at f ((pc+n1+n2 : Nat) : Int), regs := set u1.regs t2 (w.signExtend 64) }
   have go1 := run_one (t := u1) (choices := choices) good h.table hsmall lea h.outside h.rip h.rsp_eq (by
