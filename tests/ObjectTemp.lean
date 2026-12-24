@@ -165,6 +165,11 @@ def differ (s t : String) : Bool :=
 #guard differ "int main(void){struct P *v=(struct P[]){(struct P){1,2},(struct P){3,4}}; return v->x;}" "int main(void){struct P *v=(struct P[]){(struct P){1,2},(struct P){4,3}}; return v->x;}"
 #guard differ "struct P f(void){return mk(1,2);} int main(void){return 0;}" "struct P f(void){mk(1,2);} int main(void){return 0;}"
 
+-- A comma whose last operand is a call, without a use of the result.
+#guard prints (P ++ "int main(void){int x=0; ((x=1, mk(1,2)), x++); return x;}") 2
+#guard prints (P ++ "int main(void){int x=0; x=1, (x+=2, mk(x,x)); int y=((x++, (x++, mk(x,2))), 1u); return x+y;}") 6
+#guard differ "int main(void){int x=0; return ((x=1, mk(1,2)), x);}" "int main(void){int x=0; return ((x=1, mk(1,3)), x);}"
+
 /-- Change the variables of the functions in the output of the driver. -/
 partial def rename (i j : Nat) : C.exp → C.exp
   | .mk (.EVar x) t => .mk (.EVar (if x.stamp == i then { x with stamp := j } else x)) t
