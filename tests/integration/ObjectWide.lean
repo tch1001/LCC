@@ -1,4 +1,4 @@
-import LCC.Driver.Integration.ObjectWide
+import LCC.Driver.Integration.ObjectStatic
 
 /-!
   Units with calls like `printf("%d", x)`. The checks are those of the
@@ -143,12 +143,12 @@ private def body (s : String) : String :=
     return (int)(l % 251); }" == some (92, "")
 
 /-! Members of structure values: results of calls, assignments, commas and
-    conditionals. -/
-private def passed (text : String) (steps := 512) (budget := 8192) : Option Int := do
+    conditionals. Functions that return structures need `temps`. -/
+private def passed (text : String) (steps := 512) : Option Int := do
   let opts : Pipeline.Options := {flags := {Clflags.defaultFlags with option_fstruct_passing := true}}
   let c ← capture opts "wide.c" text
-  let _ ← compileWideExpanded console opts "wide.c" c budget
-  return I32.signed (← runLinked console.model steps c.typed).1
+  let _ ← compileStaticRaw opts "wide.c" c (temps := true)
+  return I32.signed (← unitRun true console.model steps c.typed).1
 #guard passed "struct P{int x,y;}; struct P mk(int x,int y){struct P p={x,y}; return p;} struct P add(struct P a,struct P b){return mk(a.x+b.x,a.y+b.y);} int main(void){struct P a=mk(1,2),b=mk(3,4),c; int r=mk(1,2).x*10+add(mk(mk(1,2).y,3),mk(4,mk(5,6).x)).y;
   r+=(c=b).x*100; r+=(a.x?a:b).y*10; r+=(a.x=5,a).x; return (r+c.y)&255;}" == some 91
 #guard passed "struct A{int v[3]; char c;}; struct A mk(int n){struct A a={{n,n+1,n+2},7}; return a;}
@@ -156,7 +156,7 @@ private def passed (text : String) (steps := 512) (budget := 8192) : Option Int 
   struct Q{struct {int x; union {int i; unsigned u;} w;} s; int *p;}; int g=5; struct Q q(void){static struct Q q={{1,{-2}}}; q.p=&g; return q;}
   int main(void){int i=1; int r=mk(4).v[i]*10+mk(2).v[2]+mk(0).c; r+=un(1.5f).f*4+(un(1).i>>29); r+=q().s.w.u; *q().p=9; q().p[0]++; return r+g+*q().p;}" == some 86
 #guard passed "struct B{unsigned a:3; int b:5; unsigned char c;}; struct B f(int n){static struct B s; s.a=n; s.b=-n; s.c=250+n; return s;}
-  int main(void){struct B x; x=f(3); int r=f(5).a*20; r+=f(2).b; r+=+f(4).c; r+=(x=f(1)).b; return r-(x.c-250);}" == some 94
+  int main(void){struct B x; x=f(3); int r=f(5).a*20; r+=f(2).b; r+=+f(4).c; r+=(x=f(1)).b; return r-(x.c-250);}" == some 350
 
 /-! Functions without a prototype, calls without arguments. A call with
     arguments has no behavior in CompCert C, and a function of the unit has
