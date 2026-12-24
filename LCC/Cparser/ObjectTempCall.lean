@@ -4,6 +4,7 @@
 -/
 import LCC.Cparser.ObjectTempFrame
 import LCC.Cparser.ObjectModel
+import LCC.Cparser.ObjectPlaces
 
 namespace LCC.Cparser.CSemantics.Objects.Temp
 open Mem (Renaming perm valid_block)
@@ -78,7 +79,7 @@ variable {φ ψ : Oracle} {Λ Λ' : Layout} {n n' : Nat}
 
 /-- A function and its normal form, in related worlds. -/
 theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → LocalOracle ψ) (hΛ : LayoutRel w Λ Λ')
-    (hs : ∀ i b, Λ.symbol i = some b → i < base) (hf : placed N base f) (hn : n ≤ n')
+    (hs : ∀ i b, Λ.symbol i = some b → i < base) (hsep : Λ.Distinct) (hf : placed N base f) (hn : n ≤ n')
     {vs vs' : List Val} (hvs : ListRel w vs vs') :
     SimT no no w World.rel (runFun N Λ φ n f vs w.left)
       (Objects.runFun N Λ' ψ n' (lower N base f) vs' w.right) := by
@@ -106,6 +107,7 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → LocalOra
     rw [show (frame (lower N base f)).filter (fun q => early base q.1.stamp) = _ from hsame, sizes_append,
       hds, his'] at this
     exact (Option.some.inj this).symm
+  have hold := allocate_fresh (ds ++ is) w.left
   -- the objects of the function, and the others only on the right
   obtain ⟨u, hu, hl, hr', hE, howned, hvacant⟩ := allocate_merge (p := early base) fs w
     (by rw [hlow]; exact forall2_append hd hi) hlive hpos
@@ -117,7 +119,7 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → LocalOra
   generalize ha' : allocate fs w.right = p' at *
   rcases p with ⟨E, m⟩
   rcases p' with ⟨E', m'⟩
-  dsimp only at hl hr' hE hfresh hstampsE hsited howned hvacant
+  dsimp only at hl hr' hE hfresh hstampsE hsited howned hvacant hold
   subst hl hr'
   dsimp only
   intro hr
@@ -162,7 +164,37 @@ theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → LocalOra
     once := by
       intro i j s t h₁ h₂ he
       have := nodup_same hfresh.2.1 (mem_of_lookup h₁) (mem_of_lookup h₂) he
-      exact congrArg (·.1) this }
+      exact congrArg (·.1) this
+    solo := by
+      intro i j b hi hj
+      have old : ∀ k c, Λ.symbol k = some c → ∀ s ∈ E, s.2.1 ≠ c := fun k c hk s hs he => by
+        obtain ⟨c', _, hc⟩ := hΛ.symbol k c hk
+        exact hold.1 s hs (he ▸ Mem.valid_block_inject_1 hc w.inj)
+      simp only [Ctx.find] at hi hj
+      cases h₁ : E.lookup i with
+      | none =>
+        cases h₂ : E.lookup j with
+        | none => rw [h₁] at hi; rw [h₂] at hj; exact hsep.symbols i j b hi hj
+        | some t =>
+          rw [h₁] at hi; rw [h₂] at hj; cases hj
+          exact absurd rfl (old i _ hi _ (mem_of_lookup h₂))
+      | some s =>
+        cases h₂ : E.lookup j with
+        | none =>
+          rw [h₁] at hi; rw [h₂] at hj; cases hi
+          exact absurd rfl (old j _ hj _ (mem_of_lookup h₁))
+        | some t =>
+          rw [h₁] at hi; rw [h₂] at hj; cases hi
+          exact congrArg (·.1) (nodup_same hold.2.1 (mem_of_lookup h₁) (mem_of_lookup h₂) (Option.some.inj hj).symm)
+    strings := by
+      intro c i b hc hi
+      simp only [Ctx.find] at hi
+      cases h₁ : E.lookup i with
+      | none => rw [h₁] at hi; exact hsep.strings c i b hc hi
+      | some s =>
+        rw [h₁] at hi; cases hi
+        obtain ⟨c', _, hc⟩ := hΛ.literal c _ hc
+        exact hold.1 _ (mem_of_lookup h₁) (Mem.valid_block_inject_1 hc w.inj) }
   let S := Sites ⟨N, Λ', ψ, E'⟩ base 0 (stmtTemps N f.fd_body).length
   have hS : ∀ b, S b → ∃ s ∈ E', early base s.1 = false ∧ s.2.1 = b := by
     rintro b ⟨i, s, _, _, h, rfl⟩
@@ -244,7 +276,7 @@ theorem lower_type : funType N (lower N base f) = funType N f := rfl
 
 theorem callWith_pass {X : Model} (hX : X.Natural) (hl : base.late = true → X.Local) {code code' : Block → Option Callee}
     (hc : CodeT N base w code code') (hΛ : LayoutRel w Λ Λ')
-    (hs : ∀ i b, Λ.symbol i = some b → i < base)
+    (hs : ∀ i b, Λ.symbol i = some b → i < base) (hsep : Λ.Distinct)
     (hflat : ∀ b f, code' b = some (.defined f) → nested f.fd_body = []) : ∀ {n n' : Nat}, n ≤ n' →
       OracleT w (callWith X N Λ code n) (Objects.callWith X N Λ' code' n')
   | 0, _, _ => fun _ _ _ _ _ _ _ _ _ => .none
@@ -265,7 +297,7 @@ theorem callWith_pass {X : Model} (hX : X.Natural) (hl : base.late = true → X.
       cases c with
       | defined f =>
         exact guard_fits (fun h => h) (fun _ => runFun_pass
-          ((callWith_pass hX hl hc hΛ hs hflat hn).mono hu) (fun h => callWith_local (hl h) hflat _) hΛ' hs (hp f rfl) hn hvs) r hr
+          ((callWith_pass hX hl hc hΛ hs hsep hflat hn).mono hu) (fun h => callWith_local (hl h) hflat _) hΛ' hs hsep (hp f rfl) hn hvs) r hr
       | external name v =>
         refine guard_fits (fun h => h) (fun _ => ?_) r hr
         cases t <;> first | exact .none | exact SimT.of (hX _ _ _ _ _ hvs)

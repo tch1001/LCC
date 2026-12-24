@@ -15,7 +15,7 @@ variable {w : World} {Γ Γ' : Ctx} {x : Nat} {a a₀ b c : Block} {d n q : Int}
 /-! ## Values that do not depend on the object -/
 
 /-- The object `x` is `a₀` on the left and `a` on the right, and no other name is it. -/
-structure Target (w : World) (Γ Γ' : Ctx) (x : Nat) (a₀ a : Block) : Prop where
+structure Named (w : World) (Γ Γ' : Ctx) (x : Nat) (a₀ a : Block) : Prop where
   ctx : CtxT w Γ Γ'
   maps : w.maps a₀ a
   left : Γ.find x = some a₀
@@ -44,7 +44,7 @@ theorem isRead_iff {r : Access} : isRead r ↔ ∃ b lo hi, r = .bytes .read b l
   | bytes k => cases k <;> simp [isRead]
 
 /-- The value of a clear expression, in the new left memory and in the changed right one. -/
-theorem clear_value (T : Target w Γ Γ' x a₀ a) (hm : Mem.inject w.map m w.right)
+theorem clear_value (T : Named w Γ Γ' x a₀ a) (hm : Mem.inject w.map m w.right)
     (ho : ∀ c, valid_block w.left c → valid_block m c) {e : C.exp}
     (he : clear Γ.names x e) {t : Ctypes.type} (ht : Γ.type e = some t) {v : Val}
     (hv : rvalue Γ.names.toComposites t (Objects.eval Γ m e) = some (v, m₁, X)) :
@@ -147,7 +147,7 @@ theorem Spill.quiet (h : Spill w a d n X X') : events X' = [] := by
 def Open (w : World) (a : Block) (d n : Int) : Prop := ∀ i, d ≤ i → i < d + n → perm w.right a i .Cur .Writable
 
 /-- The same value is assigned to a part of both. -/
-theorem assign_twin (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {s : Ctypes.type} {q o : Ptrofs}
+theorem assign_twin (T : Named w Γ Γ' x a₀ a) (new : New w b n m) {s : Ctypes.type} {q o : Ptrofs}
     (ho : POfs.unsigned o = POfs.unsigned q + d) (hal : aligned Γ.names s o)
     {v v' : Val} (hv : w.rel v v')
     (hs : access_mode s = .By_copy → ∀ c oc, v = .Vptr c oc → c ≠ a₀)
@@ -319,7 +319,7 @@ theorem isRecord_iff {N : Names} {t : C.typ} {s : Ctypes.type} (hs : N.type t = 
   unfold isRecord; rw [hs]; dsimp only [Option.map_some]; split <;> simp_all
 
 /-- One assignment of a clear value. -/
-theorem leaf_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p e e' : C.exp} {o₀ : Ptrofs}
+theorem leaf_copies (T : Named w Γ Γ' x a₀ a) (new : New w b n m) {r p e e' : C.exp} {o₀ : Ptrofs}
     (hr : spot Γ.names x r = some o₀) (hd : POfs.unsigned o₀ = d)
     (hl : leaf Γ.names x r p e = some e')
     {s t : Ctypes.type} {u : Option Ctypes.type} (hs : Γ.names.type p.etyp = some s) (ht : Γ.type e = some t) {i : Item}
@@ -396,7 +396,7 @@ theorem Spill.widen {d' n' : Int} (h : Spill w a d n X X') (h₁ : d' ≤ d) (h�
   fun r hr => (h r hr).imp_right fun ⟨lo, hi, e, h₃, h₄⟩ => ⟨lo, hi, e, by omega, by omega⟩
 
 /-- An assignment of `initial`. -/
-theorem single_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p e e' : C.exp} {o₀ : Ptrofs}
+theorem single_copies (T : Named w Γ Γ' x a₀ a) (new : New w b n m) {r p e e' : C.exp} {o₀ : Ptrofs}
     (hr : spot Γ.names x r = some o₀) (hd : POfs.unsigned o₀ = d)
     (hl : leaf Γ.names x r p e = some e')
     (h : initial Γ (Ctx.only Γ b n) m p (.Init_single e) = some ((), m₁, X)) :
@@ -412,7 +412,7 @@ theorem single_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p e 
   rw [spot_eval (Γ := Ctx.only Γ b n) (only_find Γ b n) hq m] at h₁
   exact leaf_copies T new hr hd hl hs ht ⟨q, hq, h₁⟩
 
-theorem plain_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p e : C.exp} {es : List C.exp} {o₀ : Ptrofs}
+theorem plain_copies (T : Named w Γ Γ' x a₀ a) (new : New w b n m) {r p e : C.exp} {es : List C.exp} {o₀ : Ptrofs}
     (hr : spot Γ.names x r = some o₀) (hd : POfs.unsigned o₀ = d)
     (hs : (leaf Γ.names x r p e).map ([·]) = some es)
     (h : initial Γ (Ctx.only Γ b n) m p (.Init_single e) = some ((), m₁, X)) : Copies w Γ' a b d n es m m₁ X := by
@@ -420,7 +420,7 @@ theorem plain_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p e :
   exact single_copies T new hr hd he h
 
 /-- A literal in a literal. The copy of the inner one has no counterpart. -/
-theorem nested_copies (T : Target w Γ Γ' x a₀ a) (new : New w b n m) {r p : C.exp} {t tu : C.typ}
+theorem nested_copies (T : Named w Γ Γ' x a₀ a) (new : New w b n m) {r p : C.exp} {t tu : C.typ}
     {i : C.init} {es : List C.exp} {o₀ : Ptrofs} (hr : spot Γ.names x r = some o₀) (hd : POfs.unsigned o₀ = d)
     (hplace : placedAt Γ.names x r p) (hty : Γ.names.type t = Γ.names.type p.etyp) (hrec : isRecord Γ.names t)
     (ih : ∀ {c d' k m₂ m₃ Z o}, New w c k m₂ → spot Γ.names x (graft r p) = some o →
@@ -505,7 +505,7 @@ theorem constant_eval {Γ₀ : Ctx} (hN : Γ₀.names = Γ.names) (hl : Γ₀.la
   | .mk (.ECompound _ _) _, h, _ => by simp [constant] at h
 
 /-- The zeros of an array. -/
-theorem zeros_copies (T : Target w Γ Γ' x a₀ a) {r : C.exp} {o₀ : Ptrofs}
+theorem zeros_copies (T : Named w Γ Γ' x a₀ a) {r : C.exp} {o₀ : Ptrofs}
     (hr : spot Γ.names x r = some o₀) (hd : POfs.unsigned o₀ = d) : ∀ {zs es : List C.exp} {m m₁ : Mem} {X : Log},
     New w b n m → zs.mapM (zeroLeaf Γ.names x r) = some es →
       Objects.perform (Ctx.only Γ b n) zs m = some ((), m₁, X) → Copies w Γ' a b d n es m m₁ X
@@ -542,7 +542,7 @@ theorem zeros_copies (T : Target w Γ Γ' x a₀ a) {r : C.exp} {o₀ : Ptrofs}
       exact key.then (zeros_copies T hr hd (new.kept key.kept) hes hs)
 
 mutual
-theorem spread_copies (T : Target w Γ Γ' x a₀ a) : ∀ (i : C.init) {r p : C.exp} {es : List C.exp} {o₀ : Ptrofs}
+theorem spread_copies (T : Named w Γ Γ' x a₀ a) : ∀ (i : C.init) {r p : C.exp} {es : List C.exp} {o₀ : Ptrofs}
     {b : Block} {d n : Int} {m m₁ : Mem} {X : Log}, spot Γ.names x r = some o₀ → POfs.unsigned o₀ = d → New w b n m →
       spread Γ.names x r p i = some es → initial Γ (Ctx.only Γ b n) m p i = some ((), m₁, X) →
       Copies w Γ' a b d n es m m₁ X
@@ -582,7 +582,7 @@ theorem spread_copies (T : Target w Γ Γ' x a₀ a) : ∀ (i : C.init) {r p : C
       exact spread_copies T i hr hd new hs h
 termination_by structural i => i
 
-theorem elements_copies (T : Target w Γ Γ' x a₀ a) : ∀ (is : List C.init) {r p : C.exp} {t : C.typ} {l k : Nat}
+theorem elements_copies (T : Named w Γ Γ' x a₀ a) : ∀ (is : List C.init) {r p : C.exp} {t : C.typ} {l k : Nat}
     {es : List C.exp} {o₀ : Ptrofs} {b : Block} {d n : Int} {m m₁ : Mem} {X : Log},
       spot Γ.names x r = some o₀ → POfs.unsigned o₀ = d → New w b n m →
       spreadElements Γ.names x r p t l k is = some es →
@@ -608,7 +608,7 @@ theorem elements_copies (T : Target w Γ Γ' x a₀ a) : ∀ (is : List C.init) 
       · cases hs
 termination_by structural is => is
 
-theorem fields_copies (T : Target w Γ Γ' x a₀ a) : ∀ (fs : List (C.field × C.init)) {r p : C.exp}
+theorem fields_copies (T : Named w Γ Γ' x a₀ a) : ∀ (fs : List (C.field × C.init)) {r p : C.exp}
     {es : List C.exp} {o₀ : Ptrofs} {b : Block} {d n : Int} {m m₁ : Mem} {X : Log},
       spot Γ.names x r = some o₀ → POfs.unsigned o₀ = d → New w b n m →
       spreadFields Γ.names x r p fs = some es →
@@ -765,7 +765,7 @@ theorem scatter_world (h : CtxT w Γ Γ') (hv : ∀ i c, i ≠ x → Γ.find i =
   cases hassign
   -- the right side
   obtain ⟨a, hx', hmaps⟩ := h.find x a₀ hx
-  have T : Target w Γ Γ' x a₀ a :=
+  have T : Named w Γ Γ' x a₀ a :=
     ⟨h, hmaps, hx, hx', fun i c hi hc e => hv i c hi hc (e ▸ hx), fun l c hc e => hl l c hc (e ▸ hx)⟩
   have new := New.make w.inj (fun _ h => h) ha
   have key := spread_copies T i ho rfl new hs hi

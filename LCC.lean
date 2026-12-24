@@ -394,11 +394,15 @@ import LCC.Cparser.ObjectMoves
 import LCC.Cparser.ObjectOrder
 import LCC.Cparser.ObjectHoist
 import LCC.Cparser.ObjectReading
+import LCC.Cparser.ObjectScatter
 import LCC.Cparser.ObjectPass
 import LCC.Cparser.ObjectTempSim
 import LCC.Cparser.ObjectTempMemory
 import LCC.Cparser.ObjectTempExpr
 import LCC.Cparser.ObjectTempLiteral
+import LCC.Cparser.ObjectTwin
+import LCC.Cparser.ObjectTempScatter
+import LCC.Cparser.ObjectPlaces
 import LCC.Cparser.ObjectTempPass
 import LCC.Cparser.ObjectTempStmt
 import LCC.Cparser.ObjectTempFrame
