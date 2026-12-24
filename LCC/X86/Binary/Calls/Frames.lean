@@ -91,8 +91,8 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
   range : ∀ f ∈ E.table, ∀ x ∈ f.texts, E.bias + x.1 + x.2.length ≤ 2^64
   apart : ∀ f ∈ E.table, ∀ x ∈ f.texts, E.bias + x.1 + x.2.length ≤ E.w.top - E.w.depth ∨
     E.w.top ≤ E.bias + x.1
-  constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ b a n, E.w.place b = some (a,n) →
-    E.bias + x.1 + x.2.length ≤ a ∨ a + n ≤ E.bias + x.1
+  constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ i < x.2.length, ∀ b a n, E.w.place b = some (a,n) →
+    E.bias + x.1 + i < a ∨ a + n ≤ E.bias + x.1 + i
   imports : ∀ f ∈ E.table, ∀ x ∈ f.imports, Genv.find_symbol ge x.id = some x.block ∧
     Genv.find_funct_ptr ge x.block = some (.External x.ef)
 
@@ -120,8 +120,7 @@ theorem Env.Good.remains {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf :
   · have := good.apart f hf x hx
     omega
   · intro b y n hp
-    have := good.constant f hf x hx b y n hp
-    omega
+    exact good.constant f hf x hx a (List.mem_range.mp ha) b y n hp
 
 theorem Env.at_disp (E : Env) (f : Fn) (pc d : Int) :
     E.at f pc + BitVec.ofInt 64 d = E.at f (pc + d) := by

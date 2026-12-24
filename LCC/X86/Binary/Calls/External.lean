@@ -2,7 +2,7 @@
    expanded Asm runs, with the same events. Between two calls this is the
    correspondence of the closed program. A call starts it anew, with the
    memory outside of the program as the external function left it. -/
-import LCC.X86.Binary.Calls.Helper
+import LCC.X86.Binary.Calls.Heap
 
 namespace LCC.Binary.Calls.External
 
@@ -280,276 +280,751 @@ theorem Remote.of_fits {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T 
   have : ¬ (bias + v.addr ≤ x ∧ x < bias + v.addr + v.size) := fun h => hd ⟨v,hv,h⟩
   omega
 
-/-- One call. -/
-theorem Waits.advance {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V) {F : Meaning} {D : Domain}
-    {b bias depth s₀} (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8) {mem : Machine.Mem}
-    (good : ((env T V b bias depth s₀ true).renew mem).Good (Genv.globalenv p))
-    (remote : Remote D (env T V b bias depth s₀ true)) (ready : D.ready mem)
-    {rs m s x st tr} (hw : Waits ((env T V b bias depth s₀ true).renew mem) rs m s x) (outside : x.helper = none)
-    (one : Open.answer F x.name x.sig rs m = some (st,tr)) {call : State → State × Trace}
-    (obeys : Obeys F L D bias depth s₀ call) :
-    ¬ (env T V b bias depth s₀ true).Stop s ∧ (call s).2 = tr ∧ D.ready (call s).1.mem ∧
-    ((env T V b bias depth s₀ true).renew (call s).1.mem).Good (Genv.globalenv p) ∧
-    Arrives ((env T V b bias depth s₀ true).renew (call s).1.mem) st (call s).1 ∧
-    ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a → (placed V bias |> fun q =>
-      ∀ b' x n, q b' = some (x,n) → a < x ∨ x + n ≤ a) → ¬ D.owns a → (call s).1.mem a = mem a := by
-  obtain ⟨f,hf,hx⟩ := hw.member
-  obtain ⟨e,cs,h⟩ := hw.entered
-  obtain ⟨b',sp,regs,vs,v,ra,hs,hp,hvs,⟨align,vec⟩,hn,ht,hF,top,rfl⟩ := Open.answer_inv one
-  rw [h.sp] at hs
-  cases hs
+/-- A region of the domain is a place for a block. -/
+theorem Remote.room {D : Domain} {E : Env} (h : Remote D E) {heap : Places} (room : E.Room heap) {b a n}
+    (new : Pos.lt E.w.stk b) (range : 0 < a ∧ a + n < 2^64) (own : D.owns a ∧ ∀ x, a ≤ x → x < a + n → D.owns x) :
+    E.Room (put heap b (a,n)) := by
+  refine room.put new range ?_ fun f hf x hx i hi => ?_
+  · rcases h.stack a own.1 with h1 | h1
+    · left
+      by_cases h2 : a + n ≤ E.w.top - E.w.depth
+      · exact h2
+      · have := h.stack _ (own.2 (E.w.top - E.w.depth) (by omega) (by omega))
+        omega
+    · exact .inr h1
+  · by_cases h1 : a ≤ E.bias + x.1 + i ∧ E.bias + x.1 + i < a + n
+    · have := h.code _ (own.2 _ h1.1 h1.2) f hf x hx
+      omega
+    · omega
+
+/-! ## Both executions at one moment -/
+
+def memory : Asm.State → LCC.Mem
+  | .State _ m => m
+
+/-- `heap` has the blocks from `malloc` which there have been so far and H are
+    those in use. Later blocks may be anywhere: the correspondence does not
+    speak about them, whatever their places will be. `mem` is the memory as the
+    last external function has left it. -/
+structure Runs (p : Asm.program) (T : List Fn) (V : List Var) (D : Domain) (b : LCC.Block) (bias depth : Nat) (s₀ : State)
+    (heap : Places) (H : List (Nat × Nat)) (mem : Machine.Mem) (st : Asm.State) (s : State) : Prop where
+  good : ∀ h, (env T V b bias depth s₀ true).Room h →
+    (((env T V b bias depth s₀ true).with h).renew mem).Good (Genv.globalenv p)
+  ready : D.ready H mem
+  room : (env T V b bias depth s₀ true).Room heap
+  blocks : Heap D.owns heap H b (memory st)
+  arrives : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+    Arrives (((env T V b bias depth s₀ true).with h).renew mem) st s
+
+theorem Extends.refl (h : Places) : Extends h h := fun _ _ h => h
+
+theorem Steps.unique {stop choices s ws t t'} (a : Steps stop choices s ws t) (b : Steps stop choices s ws t') : t = t' := by
+  induction a with
+  | nil => cases b; rfl
+  | cons go one _ ih =>
+    cases b with
+    | cons _ one' rest =>
+      cases Option.some.inj (one.symm.trans one')
+      exact ih rest
+
+/-- The machine does the same for all places of later blocks. -/
+theorem together {R : Places → Prop} {P : Places → State → Prop} {heap : Places} {stop choices s ws} (room : R heap)
+    (all : ∀ h, Extends heap h → R h → ∃ t, Steps stop choices s ws t ∧ P h t) :
+    ∃ t, Steps stop choices s ws t ∧ ∀ h, Extends heap h → R h → P h t := by
+  obtain ⟨t,ht,_⟩ := all heap (Extends.refl _) room
+  refine ⟨t,ht,fun h he hr => ?_⟩
+  obtain ⟨t',ht',hp⟩ := all h he hr
+  rw [Steps.unique ht ht']
+  exact hp
+
+section Calls
+variable {p : Asm.program} {T : List Fn} {V : List Var} {L : Parts} {F : Meaning} {D : Domain} {b : LCC.Block}
+  {bias depth : Nat} {s₀ : State} {heap : Places} {H : List (Nat × Nat)} {mem : Machine.Mem} {rs : regset} {m : LCC.Mem}
+  {s : State}
+
+/-- Memory outside of the stack region, the variables and the blocks in use
+    is as it was after the last call. -/
+theorem Runs.fresh (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) {e cs n y}
+    (h : Entered (((env T V b bias depth s₀ true).with heap).renew mem) rs m s e cs n y) {a : Nat}
+    (ha : a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a) (free : (env T V b bias depth s₀ true).w.Free a)
+    (hn : ¬ Held H a) : s.mem a = mem a := by
+  refine h.outside a ha fun b' a' n' hp => ?_
+  rcases or_inv hp with hp | ⟨_,hp⟩
+  · exact free _ _ _ hp
+  · have : ¬ (a' ≤ a ∧ a < a' + n') := fun h => hn (r.blocks.held hp h.1 h.2)
+    omega
+
+/-- Code is where it was, if the last call has kept it. -/
+theorem Runs.keeps (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) {e cs n y}
+    (h : Entered (((env T V b bias depth s₀ true).with heap).renew mem) rs m s e cs n y)
+    (remote : Remote D (env T V b bias depth s₀ true)) {H' : List (Nat × Nat)} {t : State} (low : e ≤ depth)
+    (back : Back D depth s₀ H' s t) : ∀ h, (env T V b bias depth s₀ true).Room h →
+      (((env T V b bias depth s₀ true).with h).renew t.mem).Good (Genv.globalenv p) := by
+  intro h' room
+  have good := r.good heap r.room
+  refine (r.good h' room).renew (mm := t.mem) fun a h1 ⟨f,hf,x,hx,h2,h3⟩ => ?_
+  have own : ¬ D.owns a := fun ho => by
+    have := remote.code a ho f hf x hx
+    change bias + x.1 ≤ a at h2
+    change a < bias + x.1 + x.2.length at h3
+    change a < bias + x.1 ∨ bias + x.1 + x.2.length ≤ a at this
+    omega
+  have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := (h.rsp_eq good).2
+  change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a at h1
+  refine (back.memory a (by omega) (.inl own)).trans (h.outside a h1 fun b' a' n' hp => ?_)
+  have := good.constant f hf x hx (a - (bias + x.1)) (by
+    change bias + x.1 ≤ a at h2
+    change a < bias + x.1 + x.2.length at h3
+    omega) b' a' n' hp
+  change bias + x.1 + (a - (bias + x.1)) < a' ∨ a' + n' ≤ bias + x.1 + (a - (bias + x.1)) at this
+  change bias + x.1 ≤ a at h2
+  omega
+
+theorem Runs.region {e : Nat} (remote : Remote D (env T V b bias depth s₀ true)) {t : State} (low : e ≤ depth)
+    (hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e) (back : Back D depth s₀ H s t) :
+    ∀ a, (s₀.regs rsp).toNat - e ≤ a → a < (s₀.regs rsp).toNat + 8 → t.mem a = s.mem a := by
+  intro a h1 h2
+  refine back.memory a (by omega) (.inl fun ho => ?_)
+  have := remote.stack a ho
+  change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
+  omega
+
+/-- The bytes of all blocks in use are kept. -/
+theorem Runs.data {e : Nat} (remote : Remote D (env T V b bias depth s₀ true)) {t : State} (low : e ≤ depth)
+    (hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e) (back : Back D depth s₀ H s t) {m' : LCC.Mem}
+    (blocks : Heap D.owns heap H b m') {h : Places} (ext : Extends heap h) (room : (env T V b bias depth s₀ true).Room h)
+    (fits : ((env T V b bias depth s₀ true).with h).w.Fits)
+    (bounded : ∀ b' a n, ((env T V b bias depth s₀ true).with h).w.place b' = some (a,n) → ∀ o k q, Mem.perm m' b' o k q → o < n) :
+    ∀ b' a n (i : Nat), ((env T V b bias depth s₀ true).with h).w.place b' = some (a,n) →
+      Mem.perm m' b' i .Cur .Nonempty → t.mem (a+i) = s.mem (a+i) := by
+  intro b' a n i hp live
+  have hi := bounded _ _ _ hp _ _ _ live
+  have := fits.apart _ _ _ hp
+  change a + n ≤ (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
+  refine back.memory _ (by omega) ?_
+  rcases or_inv hp with hv | ⟨_,hh⟩
+  · refine .inl fun ho => ?_
+    have := remote.data _ ho _ _ _ hv
+    omega
+  · obtain ⟨x,hx⟩ := Option.isSome_iff_exists.mp (blocks.known _ _ _ _ (room.new _ _ hh) live)
+    cases (ext _ _ hx).symm.trans hh
+    exact .inr ⟨_,blocks.live _ _ _ _ _ hx live,Nat.le_add_right _ _,by dsimp only; omega⟩
+
+theorem Runs.granted (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) {x e cs n y}
+    (remote : Remote D (env T V b bias depth s₀ true)) (rip : s.rip = BitVec.ofNat 64 (bias + x))
+    (h : Entered (((env T V b bias depth s₀ true).with heap).renew mem) rs m s e cs n y)
+    (aligned : (s₀.regs rsp).toNat % 16 = 8) (align : POfs.unsigned (ofs (e : Int)) % 16 = 8) {sg : Signature}
+    (vec : sg.sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR .RAX) = .Vint (I32.repr n)) :
+    Granted D bias depth s₀ H s x sg := by
+  have good := r.good heap r.room
   have room : depth < (s₀.regs rsp).toNat := good.fits.room
   have limit : (depth : Int) ≤ outer := good.fits.limit
   have low : e ≤ depth := h.low
   have h0 := outer_eq
-  obtain ⟨hreg,hnat⟩ := h.rsp_eq good
-  have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := hnat
-  have fresh : ∀ a, D.owns a → s.mem a = mem a := by
-    intro a ha
-    refine h.outside a ?_ (remote.data a ha)
+  have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := (h.rsp_eq good).2
+  refine ⟨rip,by omega,by omega,?_,fun hv => ?_,D.only _ _ _ (fun a ha hn => ?_) r.ready⟩
+  · rw [ofs_unsigned (by omega) (by omega)] at align
+    omega
+  · obtain ⟨n,hn⟩ := vec hv
+    have hr := h.regs .RAX
+    rw [hn] at hr
+    have hr : Calls.low (s.regs 0) = I32.repr n := hr
+    rw [hr]
+    have := n.isLt
+    change (BitVec.ofInt 32 ((n : Nat) : Int)).toNat ≤ 8
+    rw [BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    omega
+  · refine r.fresh h ?_ (remote.data a ha) hn
     have := remote.stack a ha
-    change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a
     change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
     omega
-  have granted : Granted D bias depth s₀ s x.addr x.sig := by
-    refine ⟨hw.rip,by omega,by omega,?_,fun hv => ?_,D.only _ _ fresh ready⟩
-    · rw [ofs_unsigned (by omega) (by omega)] at align
-      omega
-    · obtain ⟨n,hn⟩ := vec hv
-      have hr := h.regs .RAX
-      rw [hn] at hr
-      have hr : Calls.low (s.regs 0) = I32.repr n := hr
-      rw [hr]
-      have := n.isLt
-      change (BitVec.ofInt 32 ((n : Nat) : Int)).toNat ≤ 8
-      rw [BitVec.ofInt_natCast, BitVec.toNat_ofNat]
-      omega
-  have seen := h.seen good rfl hvs (places_plain hp) (visible := Visible L bias s₀ s) fun a ha => by
+
+theorem Runs.go (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) {e cs n y}
+    (h : Entered (((env T V b bias depth s₀ true).with heap).renew mem) rs m s e cs n y) :
+    ¬ (env T V b bias depth s₀ true).Stop s := by
+  have good := r.good heap r.room
+  have limit : (depth : Int) ≤ outer := good.fits.limit
+  have low : e ≤ depth := h.low
+  have h0 := outer_eq
+  exact not_stop (E := ((env T V b bias depth s₀ true).with heap).renew mem) good.fits (j := e) (by omega) (h.rsp_eq good).1
+
+/-- Memory which the program and the external functions do not have is kept. -/
+theorem Runs.others (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) {e cs n y}
+    (h : Entered (((env T V b bias depth s₀ true).with heap).renew mem) rs m s e cs n y) {H' : List (Nat × Nat)} {t : State}
+    (back : Back D depth s₀ H' s t) : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+      (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → t.mem a = mem a := by
+  intro a ha free ho
+  have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := (h.rsp_eq (r.good heap r.room)).2
+  refine (back.memory a (by omega) (.inl ho)).trans (h.outside a ha fun b' a' n' hp => ?_)
+  rcases or_inv hp with hp | ⟨_,hp⟩
+  · exact free _ _ _ hp
+  · have : ¬ (a' ≤ a ∧ a < a' + n') := fun h => ho ((r.blocks.owned _ _ hp).2 a h.1 h.2)
+    omega
+
+/-- A call of a function with a meaning. -/
+theorem Runs.called (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) (lists : L.Lists p T V)
+    (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8) (remote : Remote D (env T V b bias depth s₀ true))
+    {x : Import} (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x)
+    (outside : x.helper = none) (plain : managing x.name = false) {st tr}
+    (one : Open.answer F x.name x.sig rs m = some (st,tr)) {call : State → State × Trace}
+    (obeys : Obeys F L D bias depth s₀ call) :
+    ¬ (env T V b bias depth s₀ true).Stop s ∧ (call s).2 = tr ∧
+    Runs p T V D b bias depth s₀ heap H (call s).1.mem st (call s).1 ∧
+    ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+      (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → (call s).1.mem a = mem a := by
+  have good := r.good heap r.room
+  have hw₀ := hw heap (Extends.refl _) r.room
+  obtain ⟨f,hf,hx⟩ := hw₀.member
+  obtain ⟨e,cs,h⟩ := hw₀.entered
+  obtain ⟨b',sp,regs,vs,v,ra,hs,hp,hvs,⟨align,vec⟩,hn,ht,hF,top,rfl⟩ := Open.answer_inv one
+  rw [h.sp] at hs
+  cases hs
+  have low : e ≤ depth := h.low
+  have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := (h.rsp_eq good).2
+  have granted : Granted D bias depth s₀ H s x.addr x.sig := r.granted remote hw₀.rip h aligned align vec
+  have seen := h.seen good rfl hvs (places_plain hp) (visible := Visible L bias s₀ H s) fun a ha => by
     rcases ha with ha | ⟨b',a',n,hp,h1,h2⟩
     · left
       change (s₀.regs rsp).toNat - e + 8 ≤ a ∧ a < (s₀.regs rsp).toNat at ha
       omega
     · right
-      obtain ⟨y,hy,_,rfl,rfl⟩ := placed_inv hp
-      rw [← lists.owned still]
-      exact ⟨y,hy,h1,h2⟩
-  obtain ⟨ans,events⟩ := obeys _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,outside,rfl,rfl,rfl⟩) hp s granted _ _ v tr ht seen hF
-  have keep : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat - e ≤ a → ¬ D.owns a →
-      (call s).1.mem a = s.mem a := fun a ha hd => ans.memory a (by omega) hd
-  obtain ⟨good',arr⟩ := h.answered good top ans.value hn ans.rip ans.sp ans.kept
-    (fun a h1 h2 => keep a (.inr h1) fun ho => by
-      have := remote.stack a ho
-      change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
-      change (s₀.regs rsp).toNat - e ≤ a at h1
-      change a < (s₀.regs rsp).toNat + 8 at h2
-      omega)
-    (fun b' a n y hp h1 h2 => by
-      have := good.fits.apart _ _ _ hp
-      change a + n ≤ (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
-      refine keep y (by omega) fun ho => ?_
-      have := remote.data y ho _ _ _ hp
-      omega)
-    (fun a h1 ⟨g,hg,y,hy,h2,h3⟩ => by
-      change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a at h1
-      refine keep a (by omega) fun ho => ?_
-      have := remote.code a ho g hg y hy
-      change bias + y.1 ≤ a at h2
-      change a < bias + y.1 + y.2.length at h3
-      change a < bias + y.1 ∨ bias + y.1 + y.2.length ≤ a at this
-      omega)
-  refine ⟨not_stop (E := env T V b bias depth s₀ true) good.fits (j := e) (by omega) hreg,events,ans.ready,good',arr,?_⟩
-  intro a ha hfree ho
-  exact (keep a (by omega) ho).trans (h.outside a ha hfree)
+      rcases or_inv hp with hp | ⟨_,hp⟩
+      · left
+        obtain ⟨y,hy,_,rfl,rfl⟩ := placed_inv hp
+        rw [← lists.owned still]
+        exact ⟨y,hy,h1,h2⟩
+      · exact .inr (r.blocks.held hp h1 h2)
+  obtain ⟨ans,events⟩ := obeys.answers _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,outside,rfl,rfl,rfl⟩) plain hp H s
+    granted _ _ v tr ht seen hF
+  have good' := r.keeps h remote low ans.back
+  refine ⟨r.go h,events,⟨good',ans.ready,r.room,r.blocks.same rfl,fun h' ext room => ?_⟩,r.others h ans.back⟩
+  obtain ⟨e',cs',hen⟩ := (hw h' ext room).entered
+  have hs := hen.sp
+  rw [h.sp] at hs
+  have hgood := r.good h' room
+  have low' : e' ≤ depth := hen.low
+  have hnat' : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e' := (hen.rsp_eq hgood).2
+  have same : ofs (e : Int) = ofs (e' : Int) := by injection hs
+  rw [same] at top ⊢
+  exact hen.answered hgood top ans.value hn ans.back.rip ans.back.sp ans.back.kept
+    (Runs.region remote low' hnat' ans.back)
+    (Runs.data remote low' hnat' ans.back r.blocks ext room hgood.fits hen.data.bounded) (good' h' room)
+
+theorem newer (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b) {b' : LCC.Block} (h : Pos.lt b b') :
+    placed V bias b' = none ∧ entries T bias b' = none ∧ joined V b' = false := by
+  refine ⟨?_,?_,?_⟩
+  · cases hp : placed V bias b' with
+    | none => rfl
+    | some x =>
+      obtain ⟨v,hm,rfl,_⟩ := placed_inv (a := x.1) (n := x.2) hp
+      exact (Pos.lt_irrefl _ (Pos.lt_trans h (oldV v hm))).elim
+  · cases hp : entries T bias b' with
+    | none => rfl
+    | some x =>
+      obtain ⟨f,hm,rfl,_⟩ := entries_inv hp
+      exact (Pos.lt_irrefl _ (Pos.lt_trans h (oldT f hm))).elim
+  · refine List.any_eq_false.mpr fun v hm => ?_
+    show ¬ (decide (v.block = b') && v.shared) = true
+    have : v.block ≠ b' := fun e => Pos.lt_irrefl _ (Pos.lt_trans h (e ▸ oldV v hm))
+    rw [decide_eq_false this]
+    exact Bool.false_ne_true
+
+/-- A call of `malloc` which gives a block. -/
+theorem Runs.made (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s)
+    (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
+    (remote : Remote D (env T V b bias depth s₀ true))
+    {x : Import} (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x)
+    {st tr} (one : Open.manage (ef_sig .EF_malloc) Open.allocate rs m = some (st,tr)) {t : State}
+    (back : Back D depth s₀ H s t) (region : Region D H (t.regs 0).toNat (s.regs 7).toNat)
+    (ready : D.ready (((t.regs 0).toNat,(s.regs 7).toNat) :: H) t.mem) :
+    Runs p T V D b bias depth s₀ (put heap m.nextblock ((t.regs 0).toNat,(s.regs 7).toNat))
+      (((t.regs 0).toNat,(s.regs 7).toNat) :: H) t.mem st t := by
+  have good := r.good heap r.room
+  obtain ⟨e,cs,h⟩ := (hw heap (Extends.refl _) r.room).entered
+  obtain ⟨b',sp,v,m',ra,hs,align,hf,top,rfl,_⟩ := Open.manage_inv one
+  rw [h.sp] at hs
+  cases hs
+  have stk : Pos.lt b m.nextblock := r.blocks.stack
+  have good' := r.keeps h remote h.low back
+  have own : D.owns (t.regs 0).toNat ∧ ∀ x, (t.regs 0).toNat ≤ x → x < (t.regs 0).toNat + (s.regs 7).toNat → D.owns x :=
+    ⟨region.start,fun x h1 h2 => (region.inside x h1 h2).1⟩
+  obtain ⟨n,hn,_,add⟩ := allocate_inv hf
+  have hr := h.regs .RDI
+  rw [(List.cons.inj hn).1] at hr
+  have hr : s.regs 7 = n := hr
+  refine ⟨good',ready,remote.room r.room stk ⟨region.positive,region.high⟩ own,?_,fun h' ext room => ?_⟩
+  · rw [← hr] at add
+    exact (r.blocks.added add region.new own).same rfl
+  have place : h' m.nextblock = some ((t.regs 0).toNat,(s.regs 7).toNat) := ext _ _ put_self
+  have ext' : Extends heap h' := fun b' x hx => ext _ _ ((put_other fun e => by
+    have := r.blocks.old _ _ hx
+    rw [e] at this
+    exact Pos.lt_irrefl _ this).trans hx)
+  obtain ⟨e',cs',hen⟩ := (hw h' ext' room).entered
+  have hs := hen.sp
+  rw [h.sp] at hs
+  have hgood := r.good h' room
+  have low' : e' ≤ depth := hen.low
+  have hnat' : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e' := (hen.rsp_eq hgood).2
+  have same : ofs (e : Int) = ofs (e' : Int) := by injection hs
+  rw [same] at top ⊢
+  obtain ⟨n1,n2,n3⟩ := newer (bias := bias) oldT oldV stk
+  have apart : b ≠ m.nextblock := by
+    intro e
+    rw [← e] at stk
+    exact Pos.lt_irrefl _ stk
+  refine hen.provided hgood hf top (a := (t.regs 0).toNat) ?_ apart n2 n3 ?_
+    ((BitVec.ofNat_toNat ..).trans (BitVec.setWidth_eq _)).symm back.rip back.sp back.kept
+    (Runs.region remote low' hnat' back)
+    (Runs.data remote low' hnat' back r.blocks ext' room hgood.fits hen.data.bounded) (good' h' room)
+  · change (placed V bias _).or (h' _) = _
+    rw [n1, place]
+    rfl
+  · intro b' a' n' o hne hp live
+    have ho := hen.data.bounded _ _ _ hp _ _ _ live
+    have out : ¬ ((t.regs 0).toNat ≤ a' + o ∧ a' + o < (t.regs 0).toNat + (s.regs 7).toNat) := by
+      rintro ⟨h1,h2⟩
+      have hin := region.inside _ h1 h2
+      rcases or_inv hp with hp | ⟨_,hp⟩
+      · have := remote.data _ hin.1 _ _ _ hp
+        omega
+      · obtain ⟨x,hx⟩ := Option.isSome_iff_exists.mp (r.blocks.known _ _ _ _ (room.new _ _ hp) live)
+        cases (ext' _ _ hx).symm.trans hp
+        exact hin.2 ⟨_,r.blocks.live _ _ _ _ _ hx live,Nat.le_add_right _ _,by dsimp only; omega⟩
+    omega
+
+/-- A call of `free`. -/
+theorem Runs.freed (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s)
+    (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
+    (remote : Remote D (env T V b bias depth s₀ true))
+    {x : Import} (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x)
+    {st tr} (one : Open.manage (ef_sig .EF_free) Open.release rs m = some (st,tr)) {t : State}
+    {Q : Prop} (null : s.regs 7 = 0 → Released D depth s₀ H s t ∧ Q)
+    (block : ∀ x ∈ H, (s.regs 7).toNat = x.1 → Released D depth s₀ (H.filter (·.1 ≠ x.1)) s t ∧ Q) :
+    Q ∧ ∃ heap' H', Runs p T V D b bias depth s₀ heap' H' t.mem st t ∧ Back D depth s₀ H' s t := by
+  have good := r.good heap r.room
+  obtain ⟨e,cs,h⟩ := (hw heap (Extends.refl _) r.room).entered
+  obtain ⟨b',sp,v,m',ra,hs,align,hf,top,rfl,_⟩ := Open.manage_inv one
+  rw [h.sp] at hs
+  cases hs
+  have hr := h.regs .RDI
+  -- What there is to show, for one block that ends or for none.
+  have finish : ∀ {heap' : Places} {H' : List (Nat × Nat)} {b₁ n₁}, Dropped m m' b₁ n₁ → b ≠ b₁ → Heap D.owns heap' H' b m' →
+      (env T V b bias depth s₀ true).Room heap' → Released D depth s₀ H' s t →
+      (∀ h', Extends heap' h' → (env T V b bias depth s₀ true).Room h' → ∃ h'', Extends heap h'' ∧
+        (env T V b bias depth s₀ true).Room h'' ∧
+        Shrunk ((env T V b bias depth s₀ true).with h'').w m' ((env T V b bias depth s₀ true).with h').w.place) →
+      v = .Vundef → Runs p T V D b bias depth s₀ heap' H' t.mem (Open.resumed (Open.outcome (ef_sig .EF_free)) v ra b (ofs (e : Int)) rs m') t := by
+    intro heap' H' b₁ n₁ drop hne blocks room' rel worlds hv
+    subst hv
+    have good' := r.keeps h remote h.low rel.back
+    refine ⟨good',rel.ready,room',blocks.same rfl,fun h' ext room => ?_⟩
+    obtain ⟨h'',ext',room'',shrunk⟩ := worlds h' ext room
+    obtain ⟨e',cs',hen⟩ := (hw h'' ext' room'').entered
+    have hs := hen.sp
+    rw [h.sp] at hs
+    have hgood := r.good h'' room''
+    have low' : e' ≤ depth := hen.low
+    have hnat' : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e' := (hen.rsp_eq hgood).2
+    have same : ofs (e : Int) = ofs (e' : Int) := by injection hs
+    rw [same] at top ⊢
+    exact hen.released hgood drop hne shrunk top rel.back.rip rel.back.sp rel.back.kept
+      (Runs.region remote low' hnat' rel.back)
+      (Runs.data remote low' hnat' rel.back blocks ext room (good' h' room).fits
+        (shrunk.data (hen.data.dropped drop)).bounded) (good' h' room)
+  obtain ⟨hv,⟨hn,rfl⟩ | ⟨b₁,n,hn,hl,live,drop⟩⟩ := release_inv hf
+  · rw [(List.cons.inj hn).1] at hr
+    obtain ⟨rel,q⟩ := null hr
+    refine ⟨q,heap,H,finish (.refl m') (fun e => Pos.lt_irrefl _ (e ▸ r.blocks.stack)) r.blocks r.room rel
+      (fun h' ext room => ⟨h',ext,room,.refl _ _⟩) hv,rel.back⟩
+  · have hn := (List.cons.inj hn).1
+    rw [hn] at hr
+    have new := r.blocks.low _ _ _ _ (by decide) live
+    obtain ⟨⟨a,k⟩,hx⟩ := Option.isSome_iff_exists.mp (r.blocks.known _ _ _ _ new live)
+    obtain ⟨n1,_,_⟩ := newer (bias := bias) oldT oldV new
+    have place : ∀ {h' : Places} {y}, h' b₁ = some y → ((env T V b bias depth s₀ true).with h').w.place b₁ = some y := by
+      intro h' y hy
+      change (placed V bias _).or (h' _) = _
+      rw [n1, hy]
+      rfl
+    have range := r.room.range _ _ _ hx
+    have size : n.toNat = k := header_load (by omega) (fun o lo hq => h.data.header _ _ _ (place hx) o lo hq) hl
+    subst size
+    have hr : s.regs 7 = BitVec.ofNat 64 a := by
+      refine (hr (BitVec.ofNat 64 a) ?_).trans (BitVec.add_zero _)
+      unfold World.origin
+      change (if b₁ = b then _ else (((env T V b bias depth s₀ true).with heap).w.place b₁).map _) = _
+      rw [if_neg fun e : b₁ = b => Pos.lt_irrefl _ (e ▸ new), place hx]
+      rfl
+    have hr : (s.regs 7).toNat = a := by
+      rw [hr, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by omega)
+    obtain ⟨rel,q⟩ := block _ (r.blocks.live _ _ _ _ _ hx live) hr
+    have ended := r.blocks.finished drop hx
+    refine ⟨q,_,_,finish drop (fun e => Pos.lt_irrefl _ (e ▸ new)) (r.blocks.dropped drop hx ⟨_,_,_,live⟩)
+      (remote.room r.room new ⟨range.1,by omega⟩ ⟨(r.blocks.owned _ _ hx).1,fun _ _ _ => by omega⟩) rel ?_ hv,rel.back⟩
+    intro h' ext room
+    refine ⟨put h' b₁ (a,n.toNat),fun b' y hy => ?_,remote.room room new range (r.blocks.owned _ _ hx),fun b' => ?_⟩
+    · by_cases e : b' = b₁
+      · subst e
+        rw [put_self, ← hx, hy]
+      · rw [put_other e]
+        exact ext _ _ ((put_other e).trans hy)
+    · by_cases e : b' = b₁
+      · subst e
+        exact .inr ⟨a,n.toNat,place put_self,place (ext _ _ put_self),fun o k q hq => (ended _ _ _ hq).elim⟩
+      · left
+        change (placed V bias _).or (h' _) = (placed V bias _).or (put h' b₁ _ _)
+        rw [put_other e]
+
+end Calls
 
 /-! ## The whole execution -/
 
-theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lists : L.Lists p T V) {F : Meaning} {D : Domain}
-    {b bias depth s₀} (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8)
+theorem copy_footprint {ge : genv} {r a b' w rs m st} (h : Raw.copy ge r a b' w rs m = some st) :
+    footprint (memory st) = footprint m := by
+  obtain ⟨_,_,_,_,_,m',_,_,_,hs,rfl⟩ := Raw.copy_inv h
+  exact Prod.ext (Mem.nextblock_storebytes _ _ _ _ _ hs) (Mem.storebytes_access _ _ _ _ _ hs)
+
+section Follow
+variable {p : Asm.program} {T : List Fn} {V : List Var} {L : Parts} {F : Meaning} {D : Domain} {b : LCC.Block}
+  {bias depth : Nat} {s₀ : State}
+
+/-- All correspondences are at the entry of the same function. -/
+theorem Runs.waits {heap H mem rs m s} (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) (hl : Linked p T V)
+    {b' ef} (hpc : rs .PC = .Vptr b' POfs.zero) (hfn : Genv.find_funct_ptr (Genv.globalenv p) b' = some (.External ef)) :
+    ∃ x, (∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x) ∧ x.block = b' ∧ ef = x.ef := by
+  have each : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      ∃ x, Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x := by
+    intro h ext room
+    have good := r.good h room
+    rcases r.arrives h ext room with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,hw⟩
+    · exfalso
+      rw [h.pc] at hpc
+      injection hpc with hb
+      subst hb
+      obtain ⟨_,_,hf,_⟩ := good.found f h.table
+      rw [hf] at hfn
+      exact nomatch hfn
+    · exfalso
+      cases he
+      rw [h.pc] at hpc
+      exact nomatch hpc
+    · cases he
+      exact ⟨x,hw⟩
+  obtain ⟨x,hw⟩ := each heap (Extends.refl _) r.room
+  have hpc' := hw.pc
+  rw [hpc] at hpc'
+  cases hpc'
+  obtain ⟨f,hf,hx⟩ := hw.member
+  refine ⟨x,fun h ext room => ?_,rfl,?_⟩
+  · obtain ⟨y,hy⟩ := each h ext room
+    obtain ⟨g,hg,hm⟩ := hy.member
+    have e := hy.pc
+    rw [hpc] at e
+    cases (hl.gates f hf x hx).2.2 g hg y hm (by injection e)
+    exact hy
+  · have := ((r.good heap r.room).imports f hf x hx).2
+    rw [hfn] at this
+    cases this
+    rfl
+
+/-- Steps of the program itself, with the same machine steps for all places
+    of later blocks. -/
+theorem Runs.steps {heap H mem st s st'} (r : Runs p T V D b bias depth s₀ heap H mem st s) (hl : Linked p T V)
+    (lists : L.Lists p T V) (hm : Match (((env T V b bias depth s₀ true).with heap).renew mem) st s)
+    (foot : footprint (memory st') = footprint (memory st)) {choices : Nat → Choice}
+    (all : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h → ∃ t,
+      Steps (env T V b bias depth s₀ true).Stop (fun i => (choices i).flags) s (loaded bias (addresses T st)) t ∧
+        Arrives (((env T V b bias depth s₀ true).with h).renew mem) st' t) :
+    ∃ t, Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s (loaded bias (visited T st)) E0 t ∧
+      Runs p T V D b bias depth s₀ heap H mem st' t := by
+  obtain ⟨t,ht,ha⟩ := together (R := (env T V b bias depth s₀ true).Room) r.room all
+  refine ⟨t,?_,⟨r.good,r.ready,r.room,r.blocks.same foot,ha⟩⟩
+  unfold visited
+  rw [show gates T st = [] from gates_matched (r.good heap r.room) hm, List.append_nil]
+  exact .of_steps ht (not_gate hl lists)
+
+theorem Back.same (D : Domain) (depth : Nat) (s₀ : State) (H : List (Nat × Nat)) (s : State) {mm : Machine.Mem}
+    (h : mm = s.mem) : ∃ t : State, t.mem = mm ∧ Back D depth s₀ H s t := by
+  generalize hr : BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8) = ra
+  refine ⟨⟨ra,fun q => if q = rsp then s.regs rsp + 8 else s.regs q,s.flags,mm,s.xmm⟩,rfl,hr.symm,?_,?_,?_⟩
+  · exact if_pos (c := rsp = rsp) (e := s.regs rsp) rfl
+  · exact fun q hq => if_neg (by rintro rfl; exact absurd hq (by decide))
+  · exact fun a _ _ => congrFun h a
+
+/-- The kinds of functions that a call may reach. -/
+def Reaches (F : Meaning) (x : Import) (rs : regset) (m : LCC.Mem) (st' : Asm.State) (t : Trace) : Prop :=
+  (∃ name sg, Open.foreign x.ef = some (name,sg) ∧ Open.answer F name sg rs m = some (st',t)) ∨
+  (∃ bf sg, Open.helper x.ef = some (bf,sg) ∧ Open.assist bf sg rs m = some (st',t)) ∨
+  ∃ sg f, Open.manager x.ef = some (sg,f) ∧ Open.manage sg f rs m = some (st',t)
+
+/-- A step of the whole execution. -/
+def Goes (L : Parts) (p : Asm.program) (T : List Fn) (V : List Var) (D : Domain) (b : LCC.Block) (bias depth : Nat) (s₀ : State)
+    (mem : Machine.Mem) (choices : Nat → Choice) (s : State) (ws : List Word) (t : Trace) (st' : Asm.State) : Prop :=
+  ∃ heap' H' mem' t', Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s ws t t' ∧
+    Runs p T V D b bias depth s₀ heap' H' mem' st' t' ∧
+    ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+      (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → mem' a = mem a
+
+theorem Runs.helped {heap H mem rs m s st' t} (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) (hl : Linked p T V)
+    (lists : L.Lists p T V) (remote : Remote D (env T V b bias depth s₀ true)) {x : Import}
+    (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x) {k} (hk : x.helper = some k)
+    (ready : ∀ k, x.helper = some k → k.path rs ≠ []) (hcall : Reaches F x rs m st' t) {choices : Nat → Choice} :
+    Goes L p T V D b bias depth s₀ mem choices s (loaded bias (entrance x rs)) t st' := by
+  have hw₀ := hw heap (Extends.refl _) r.room
+  obtain ⟨f,hf,hx⟩ := hw₀.member
+  -- The code of the function is in the image.
+  have sound : ∀ f ∈ T, x ∈ f.imports → k.Sound f x := fun f hf hx => by
+    have := hl.helpers f hf x hx
+    rw [hk] at this
+    exact this
+  have lookup : lookup_builtin_function x.name x.sig = some k.builtin := by
+    obtain ⟨h1,h2,_⟩ := sound f hf hx
+    rw [h1, h2, k.lookup]
+  have ef : x.ef = .EF_runtime x.name x.sig := by
+    unfold Import.ef
+    rw [hk]
+    rfl
+  rcases hcall with ⟨name,sg,h₁,_⟩ | ⟨bf,sg,h₁,ans⟩ | ⟨_,_,h₁,_⟩
+  · rw [ef] at h₁
+    simp only [Open.foreign, lookup] at h₁
+    cases h₁
+  rotate_left
+  · rw [ef] at h₁
+    cases h₁
+  obtain ⟨t',ht,hP⟩ := together (R := (env T V b bias depth s₀ true).Room) (heap := heap) r.room
+    (stop := (env T V b bias depth s₀ true).Stop) (choices := fun i => (choices i).flags) (s := s)
+    (ws := (k.path rs).map fun n => BitVec.ofNat 64 (bias + (x.addr + n)))
+    (P := fun h t' => t = E0 ∧ t'.mem = s.mem ∧
+      Arrives (((env T V b bias depth s₀ true).with h).renew t'.mem) st' t') fun h ext room => by
+        obtain ⟨t',e,ht,hm,_,ha⟩ := (hw h ext room).assisted (r.good h room) hk sound (ready k hk) h₁ ans
+          fun i => (choices i).flags
+        exact ⟨t',ht,e,hm,ha⟩
+  obtain ⟨rfl,hmem,_⟩ := hP heap (Extends.refl _) r.room
+  obtain ⟨e,cs,hen⟩ := hw₀.entered
+  obtain ⟨_,_,_,_,_,_,hs',_,_,_,_,_,_,_,rfl⟩ := Open.respond_inv ans
+  obtain ⟨t'',hm,back⟩ := Back.same D depth s₀ H s hmem
+  have keeps := r.keeps hen remote hen.low back
+  have others := r.others hen back
+  rw [hm] at keeps others
+  refine ⟨heap,H,t'.mem,t',.of_steps ?_ (helper_not_gate hl lists hf hx hk),
+    ⟨keeps,?_,r.room,r.blocks.same rfl,fun h ext room => (hP h ext room).2.2⟩,others⟩
+  · unfold entrance loaded
+    rw [hk]
+    dsimp only
+    rw [List.map_map]
+    exact ht
+  · refine D.only _ _ _ (fun a ha hn => ?_) r.ready
+    have := remote.stack a ha
+    change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
+    exact (congrFun hmem a).trans (r.fresh hen (by omega) (remote.data a ha) hn)
+
+theorem Runs.entered {heap H mem rs m s st' t} (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s)
+    (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
+    (lists : L.Lists p T V) (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8)
+    (remote : Remote D (env T V b bias depth s₀ true)) {x : Import}
+    (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x) (hk : x.helper = none)
+    (hcall : Reaches F x rs m st' t) {choices : Nat → Choice} (obeys : Obeys F L D bias depth s₀ (choices 0).call) :
+    Goes L p T V D b bias depth s₀ mem choices s (loaded bias (entrance x rs)) t st' ∨
+      Starved L bias (env T V b bias depth s₀ true).Stop choices s (loaded bias (entrance x rs)) t := by
+  have hw₀ := hw heap (Extends.refl _) r.room
+  obtain ⟨f,hf,hx⟩ := hw₀.member
+  have hent : entrance x rs = [x.addr] := by
+    unfold entrance
+    rw [hk]
+  rw [hent]
+  have gate := (lists.gate _ _ _).mpr ⟨f,hf,x,hx,hk,rfl,rfl,rfl⟩
+  have hg : L.Gate bias s.rip := ⟨x.addr,_,_,gate,hw₀.rip⟩
+  obtain ⟨e,cs,hen⟩ := hw₀.entered
+  have go := r.go hen
+  have moves : ∀ {t}, ((choices 0).call s).2 = t →
+      Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s (loaded bias [x.addr]) t ((choices 0).call s).1 := by
+    rintro _ rfl
+    have := Moves.call (stop := (env T V b bias depth s₀ true).Stop) go hg (Moves.nil (choices := fun i => choices (i+1)))
+    rw [E0_right, hw₀.rip] at this
+    exact this
+  have granted : ∀ {sg g}, Open.manage sg g rs m = some (st',t) → sg.sig_cc.cc_vararg = none →
+      Granted D bias depth s₀ H s x.addr sg := by
+    intro sg g ans hsg
+    obtain ⟨_,_,_,_,_,hs,align,_⟩ := Open.manage_inv ans
+    rw [hen.sp] at hs
+    cases hs
+    exact r.granted remote hw₀.rip hen aligned align fun h => by rw [hsg] at h; exact nomatch h
+  by_cases h1 : x.name = "malloc"
+  · have ef : x.ef = .EF_malloc := by
+      unfold Import.ef
+      rw [hk, h1]
+      rfl
+    unfold Reaches at hcall
+    rw [ef] at hcall
+    rcases hcall with ⟨_,_,h₁,_⟩ | ⟨_,_,h₁,_⟩ | ⟨_,_,h₁,ans⟩
+    · cases h₁
+    · cases h₁
+    cases h₁
+    rw [h1] at gate
+    obtain ⟨prov,events⟩ := obeys.malloc _ _ gate H s (granted ans rfl)
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,rfl⟩ := Open.manage_inv ans
+    rcases prov.block with ⟨hz,_⟩ | ⟨region,ready⟩
+    · exact .inr ⟨[],_,E0,E0,s,rfl,rfl,.nil,go,⟨_,_,gate,hw₀.rip⟩,hz⟩
+    · exact .inl ⟨_,_,_,_,moves events,r.made oldT oldV remote hw ans prov.back region ready,r.others hen prov.back⟩
+  by_cases h2 : x.name = "free"
+  · have ef : x.ef = .EF_free := by
+      unfold Import.ef
+      rw [hk, h2]
+      rfl
+    unfold Reaches at hcall
+    rw [ef] at hcall
+    rcases hcall with ⟨_,_,h₁,_⟩ | ⟨_,_,h₁,_⟩ | ⟨_,_,h₁,ans⟩
+    · cases h₁
+    · cases h₁
+    cases h₁
+    rw [h2] at gate
+    obtain ⟨null,block⟩ := obeys.free _ _ gate H s (granted ans rfl)
+    obtain ⟨events,heap',H',hr,back⟩ := r.freed oldT oldV remote hw ans null block
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,rfl⟩ := Open.manage_inv ans
+    exact .inl ⟨_,_,_,_,moves events,hr,r.others hen back⟩
+  · have ef : x.ef = .EF_external x.name x.sig := by
+      unfold Import.ef
+      rw [hk]
+      simp only [Option.isSome_none, Bool.false_eq_true, if_false, h1, h2]
+    unfold Reaches at hcall
+    rw [ef] at hcall
+    rcases hcall with ⟨_,_,h₁,ans⟩ | ⟨_,_,h₁,_⟩ | ⟨_,_,h₁,_⟩
+    rotate_left
+    · cases h₁
+    · cases h₁
+    cases h₁
+    obtain ⟨_,events,hr,others⟩ := r.called lists still aligned remote hw hk (by simp [managing, h1, h2]) ans obeys
+    exact .inl ⟨_,_,_,_,moves events,hr,others⟩
+
+theorem Runs.step {heap H mem st s st' t} (r : Runs p T V D b bias depth s₀ heap H mem st s) (hl : Linked p T V)
+    (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
+    (lists : L.Lists p T V) (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8)
+    (remote : Remote D (env T V b bias depth s₀ true)) {M : Raw.Marks} (marks : Marked T M)
+    (one : Raw.tick F M (Genv.globalenv p) st = some (st',t))
+    (deep : (env T V b bias depth s₀ true).Deep st) (next : (env T V b bias depth s₀ true).Deep st')
+    (guard : Guard T V (Genv.globalenv p) st true ∧ Prepared T st) {choices : Nat → Choice}
+    (obeys : Obeys F L D bias depth s₀ (choices 0).call) :
+    Goes L p T V D b bias depth s₀ mem choices s (loaded bias (visited T st)) t st' ∨
+    Starved L bias (env T V b bias depth s₀ true).Stop choices s (loaded bias (visited T st)) t := by
+  have good := r.good heap r.room
+  have arr := r.arrives heap (Extends.refl _) r.room
+  cases st with
+  | State rs m =>
+  cases hcopy : Raw.copyAt M (Genv.globalenv p) rs with
+  | some c =>
+    obtain ⟨x,a,b',w⟩ := c
+    obtain ⟨y,hx,he⟩ := Option.map_eq_some_iff.mp (show (Raw.copy _ x a b' w rs m).map (·,E0) = _ by
+      rw [← one, Raw.tick, hcopy])
+    cases he
+    obtain ⟨_,_,_,_,_,hpc,_,hfn,_⟩ := Raw.copyAt_some hcopy
+    obtain ⟨t',ht,ha⟩ := r.steps hl lists (choices := choices) (arr.internal good hpc hfn) (copy_footprint hx)
+      fun h ext room => ((r.arrives h ext room).internal (r.good h room) hpc hfn).copied (r.good h room) hl.lengths marks
+        hcopy hx deep guard.1 _
+    exact .inl ⟨heap,H,mem,t',ht,ha,fun _ _ _ _ => rfl⟩
+  | none =>
+  rw [Raw.tick_open hcopy] at one
+  rcases Open.tick_inv one with ⟨closed,rfl⟩ | hcall
+  · have unmarked : Unmarked T (.State rs m) := by
+      obtain ⟨f,k,l,A,e,cs,hline,hA,h⟩ := arr.matched good closed
+      intro f' k' l' A' hs' hl' hA'
+      have hk := (List.getElem?_eq_some_iff.mp hline).1
+      have hlen := hl.lengths f h.table
+      rw [show site T (.State rs m) = _ from h.site good (by omega)] at hs'
+      cases hs'
+      cases hline.symm.trans hl'
+      cases hk : l.mark with
+      | false => rfl
+      | true =>
+        obtain ⟨_,_,cert,he⟩ := (Match.copyAt good hl.lengths marks h hline hA).2 hk
+        obtain ⟨_,form⟩ := cert.pair
+        exact nomatch (hcopy.symm.trans he).trans form
+    have foot : footprint (memory st') = footprint m := by
+      cases st'
+      exact step_footprint (t := E0) ⟨rfl,closed⟩
+    obtain ⟨t',ht,ha⟩ := r.steps hl lists (choices := choices) (arr.matched good closed) foot
+      fun h ext room => ((r.arrives h ext room).matched (r.good h room) closed).advance (r.good h room) hl.lengths closed
+        deep next guard.1 unmarked _
+    exact .inl ⟨heap,H,mem,t',ht,ha,fun _ _ _ _ => rfl⟩
+  obtain ⟨b',ef,hpc,hfn⟩ : ∃ b' ef, rs .PC = .Vptr b' POfs.zero ∧
+      Genv.find_funct_ptr (Genv.globalenv p) b' = some (.External ef) := by
+    rcases hcall with ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
+    · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.entered_iff.mp hen
+      exact ⟨b',ef,hpc,hfn⟩
+    · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.assisted_iff.mp hen
+      exact ⟨b',ef,hpc,hfn⟩
+    · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.managed_iff.mp hen
+      exact ⟨b',ef,hpc,hfn⟩
+  obtain ⟨x,hw,rfl,rfl⟩ := r.waits hl hpc hfn
+  have hw₀ := hw heap (Extends.refl _) r.room
+  obtain ⟨f,hf,hx⟩ := hw₀.member
+  rw [waits_visited hl rfl good hw₀]
+  -- Which function it is.
+  have hcall : Reaches F x rs m st' t := by
+    refine hcall.imp ?_ (Or.imp ?_ ?_)
+    · rintro ⟨name,sg,hen,ans⟩
+      obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
+      cases hpc.symm.trans hpc₁
+      cases hfn.symm.trans hfn₁
+      exact ⟨name,sg,h₁,ans⟩
+    · rintro ⟨name,sg,hen,ans⟩
+      obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
+      cases hpc.symm.trans hpc₁
+      cases hfn.symm.trans hfn₁
+      exact ⟨name,sg,h₁,ans⟩
+    · rintro ⟨name,sg,hen,ans⟩
+      obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.managed_iff.mp hen
+      cases hpc.symm.trans hpc₁
+      cases hfn.symm.trans hfn₁
+      exact ⟨name,sg,h₁,ans⟩
+  cases hk : x.helper with
+  | some k => exact .inl (r.helped hl lists remote hw hk (guard.2 f hf x hx hpc) hcall)
+  | none => exact r.entered oldT oldV lists still aligned remote hw hk hcall obeys
+
+theorem Path.follow (hl : Linked p T V) (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
+    (lists : L.Lists p T V) (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8)
     (remote : Remote D (env T V b bias depth s₀ true)) {st sts tr u}
-    {H : Raw.Marks} (marks : Marked T H) (path : Path F H (Genv.globalenv p) st sts tr u) :
-    ∀ {mem s}, ((env T V b bias depth s₀ true).renew mem).Good (Genv.globalenv p) → D.ready mem →
-      Arrives ((env T V b bias depth s₀ true).renew mem) st s →
+    {M : Raw.Marks} (marks : Marked T M) (path : Path F M (Genv.globalenv p) st sts tr u) :
+    ∀ {heap H mem s}, Runs p T V D b bias depth s₀ heap H mem st s →
       (∀ x ∈ sts, (env T V b bias depth s₀ true).Deep x) → (env T V b bias depth s₀ true).Deep u →
       (∀ x ∈ sts, Guard T V (Genv.globalenv p) x true ∧ Prepared T x) →
-      ∀ choices : Nat → Choice, (∀ i, Obeys F L D bias depth s₀ (choices i).call) → ∃ mem' t,
-        Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s (loaded bias (trace T sts)) tr t ∧
-        Arrives ((env T V b bias depth s₀ true).renew mem') u t ∧
-        ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
-          (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → mem' a = mem a := by
+      ∀ choices : Nat → Choice, (∀ i, Obeys F L D bias depth s₀ (choices i).call) →
+        (∃ heap' H' mem' t,
+          Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s (loaded bias (trace T sts)) tr t ∧
+          Runs p T V D b bias depth s₀ heap' H' mem' u t ∧
+          ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+            (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → mem' a = mem a) ∨
+        Starved L bias (env T V b bias depth s₀ true).Stop choices s (loaded bias (trace T sts)) tr := by
   induction path with
-  | nil => exact fun _ _ h _ _ _ _ _ => ⟨_,_,.nil,h,fun _ _ _ _ => rfl⟩
+  | nil => exact fun r _ _ _ _ _ => .inl ⟨_,_,_,_,.nil,r,fun _ _ _ _ => rfl⟩
   | @cons st st' sts t tr u one rest ih =>
-    intro mem s good ready h deep last guard choices obeys
+    intro heap H mem s r deep last guard choices obeys
     have next : (env T V b bias depth s₀ true).Deep st' := by
       cases rest with
       | nil => exact last
       | cons => exact deep _ (.tail _ (.head _))
-    obtain ⟨mem',t',hm,hready,good',harr,hmem⟩ : ∃ mem' t', Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s
-        (loaded bias (visited T st)) t t' ∧ D.ready mem' ∧
-        ((env T V b bias depth s₀ true).renew mem').Good (Genv.globalenv p) ∧
-        Arrives ((env T V b bias depth s₀ true).renew mem') st' t' ∧
-        ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
-          (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → mem' a = mem a := by
-      cases st with
-      | State rs m =>
-      cases hcopy : Raw.copyAt H (Genv.globalenv p) rs with
-      | some c =>
-        obtain ⟨r,a,b',w⟩ := c
-        obtain ⟨x,hx,he⟩ := Option.map_eq_some_iff.mp (show (Raw.copy _ r a b' w rs m).map (·,E0) = _ by
-          rw [← one, Raw.tick, hcopy])
-        cases he
-        obtain ⟨_,_,_,_,_,hpc,_,hfn,_⟩ := Raw.copyAt_some hcopy
-        have hm := h.internal good hpc hfn
-        obtain ⟨t',ht,ha⟩ := hm.copied good hl.lengths marks hcopy hx (deep _ (.head _)) (guard _ (.head _)).1
-          fun i => (choices i).flags
-        have hg := gates_matched good hm
-        refine ⟨mem,t',?_,ready,good,ha,fun _ _ _ _ => rfl⟩
-        unfold visited
-        rw [show gates T (.State rs m) = [] from hg, List.append_nil]
-        exact .of_steps ht (not_gate hl lists)
-      | none =>
-      rw [Raw.tick_open hcopy] at one
-      rcases Open.tick_inv one with ⟨closed,rfl⟩ | hcall
-      · have hm := h.matched good closed
-        have unmarked : Unmarked T (.State rs m) := by
-          obtain ⟨f,k,l,A,e,cs,hline,hA,h⟩ := hm
-          intro f' k' l' A' hs' hl' hA'
-          have hk := (List.getElem?_eq_some_iff.mp hline).1
-          have hlen := hl.lengths f h.table
-          rw [show site T (.State rs m) = _ from h.site good (by omega)] at hs'
-          cases hs'
-          cases hline.symm.trans hl'
-          cases hk : l.mark with
-          | false => rfl
-          | true =>
-            obtain ⟨_,_,cert,he⟩ := (Match.copyAt good hl.lengths marks h hline hA).2 hk
-            obtain ⟨_,form⟩ := cert.pair
-            exact nomatch (hcopy.symm.trans he).trans form
-        obtain ⟨t',ht,ha⟩ := hm.advance good hl.lengths closed (deep _ (.head _)) next (guard _ (.head _)).1 unmarked
-          fun i => (choices i).flags
-        have hg := gates_matched good hm
-        refine ⟨mem,t',?_,ready,good,ha,fun _ _ _ _ => rfl⟩
-        unfold visited
-        rw [show gates T (.State rs m) = [] from hg, List.append_nil]
-        exact .of_steps ht (not_gate hl lists)
-      · obtain ⟨b',ef,hpc,hfn⟩ : ∃ b' ef, rs .PC = .Vptr b' POfs.zero ∧
-            Genv.find_funct_ptr (Genv.globalenv p) b' = some (.External ef) := by
-          rcases hcall with ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
-          · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.entered_iff.mp hen
-            exact ⟨b',ef,hpc,hfn⟩
-          · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.assisted_iff.mp hen
-            exact ⟨b',ef,hpc,hfn⟩
-          · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.managed_iff.mp hen
-            exact ⟨b',ef,hpc,hfn⟩
-        rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,hw⟩
-        · exfalso
-          rw [h.pc] at hpc
-          injection hpc with hb
-          subst hb
-          obtain ⟨_,_,hf,_⟩ := good.found f h.table
-          rw [hf] at hfn
-          exact nomatch hfn
-        · exfalso
-          cases he
-          rw [h.pc] at hpc
-          exact nomatch hpc
-        · cases he
-          have hpc' := hw.pc
-          rw [hpc] at hpc'
-          cases hpc'
-          obtain ⟨f,hf,hx⟩ := hw.member
-          have hxf := (good.imports f hf x hx).2
-          rw [hfn] at hxf
-          cases hxf
-          rw [waits_visited hl rfl good hw]
-          cases hk : x.helper with
-          | some k =>
-            -- The code of the function is in the image.
-            have sound : ∀ f ∈ T, x ∈ f.imports → k.Sound f x := fun f hf hx => by
-              have := hl.helpers f hf x hx
-              rw [hk] at this
-              exact this
-            have lookup : lookup_builtin_function x.name x.sig = some k.builtin := by
-              obtain ⟨h1,h2,_⟩ := sound f hf hx
-              rw [h1, h2, k.lookup]
-            have ef : x.ef = .EF_runtime x.name x.sig := by
-              unfold Import.ef
-              rw [hk]
-              rfl
-            rcases hcall with ⟨name,sg,hen,_⟩ | ⟨bf,sg,hen,ans⟩ | ⟨_,_,hen,_⟩
-            · exfalso
-              obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
-              cases hpc.symm.trans hpc₁
-              cases hfn.symm.trans hfn₁
-              rw [ef] at h₁
-              simp only [Open.foreign, lookup] at h₁
-              cases h₁
-            rotate_left
-            · exfalso
-              obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.managed_iff.mp hen
-              cases hpc.symm.trans hpc₁
-              cases hfn.symm.trans hfn₁
-              rw [ef] at h₁
-              cases h₁
-            obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
-            cases hpc.symm.trans hpc₁
-            cases hfn.symm.trans hfn₁
-            obtain ⟨t',rfl,ht,hmem,good',harr⟩ := hw.assisted good hk sound
-              ((guard _ (.head _)).2 f hf x hx hpc k hk) h₁ ans fun i => (choices i).flags
-            obtain ⟨e,cs,hen⟩ := hw.entered
-            have same : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
-                (env T V b bias depth s₀ true).w.Free a → t'.mem a = mem a := fun a h1 h2 => by
-              rw [hmem]
-              exact hen.outside a h1 h2
-            refine ⟨t'.mem,t',.of_steps ?_ (helper_not_gate hl lists hf hx hk),?_,good',harr,fun a h1 h2 _ => same a h1 h2⟩
-            · unfold entrance loaded
-              rw [hk]
-              dsimp only
-              rw [List.map_map]
-              exact ht
-            · refine D.only _ _ (fun a ha => same a ?_ (remote.data a ha)) ready
-              have := remote.stack a ha
-              change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
-              omega
-          | none =>
-          have ef : x.ef = .EF_external x.name x.sig := by
-            unfold Import.ef
-            rw [hk]
-            rfl
-          rcases hcall with ⟨name,sg,hen,ans⟩ | ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
-          case inr.inr =>
-            obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.managed_iff.mp hen
-            cases hpc.symm.trans hpc₁
-            cases hfn.symm.trans hfn₁
-            rw [ef] at h₁
-            cases h₁
-          case inr.inl =>
-            obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
-            cases hpc.symm.trans hpc₁
-            cases hfn.symm.trans hfn₁
-            rw [ef] at h₁
-            cases h₁
-          obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
-          cases hpc.symm.trans hpc₁
-          cases hfn.symm.trans hfn₁
-          rw [ef] at h₁
-          cases h₁
-          obtain ⟨go,rfl,hready,good',harr,hmem⟩ := Waits.advance lists still aligned good remote ready hw hk ans (obeys 0)
-          refine ⟨_,_,?_,hready,good',harr,hmem⟩
-          have hent : entrance x rs = [x.addr] := by
-            unfold entrance
-            rw [hk]
-          rw [hent]
-          have hg : L.Gate bias s.rip := ⟨x.addr,_,_,(lists.gate _ _ _).mpr ⟨f,hf,x,hx,hk,rfl,rfl,rfl⟩,hw.rip⟩
-          have := Moves.call (stop := (env T V b bias depth s₀ true).Stop) go hg
-            (Moves.nil (choices := fun i => choices (i+1)))
-          rw [E0_right, hw.rip] at this
-          exact this
-    obtain ⟨mem'',v,hv,hu,hmem'⟩ := ih good' hready harr (fun x hx => deep x (.tail _ hx)) last
-      (fun x hx => guard x (.tail _ hx)) (fun i => choices (i + (loaded bias (visited T st)).length)) fun i => obeys _
-    refine ⟨mem'',v,?_,hu,fun a h1 h2 h3 => (hmem' a h1 h2 h3).trans (hmem a h1 h2 h3)⟩
-    have := hm.append hv
-    rwa [← loaded_append] at this
+    have split : loaded bias (trace T (st :: sts)) = loaded bias (visited T st) ++ loaded bias (trace T sts) := by
+      rw [← loaded_append]
+      rfl
+    rw [split]
+    rcases r.step hl oldT oldV lists still aligned remote marks one (deep _ (.head _)) next (guard _ (.head _)) (obeys 0) with
+      ⟨heap',H',mem',t',hm,hr,hmem⟩ | none
+    · rcases ih hr (fun x hx => deep x (.tail _ hx)) last (fun x hx => guard x (.tail _ hx))
+        (fun i => choices (i + (loaded bias (visited T st)).length)) (fun i => obeys _) with
+        ⟨heap'',H'',mem'',v,hv,hu,hmem'⟩ | none
+      · exact .inl ⟨heap'',H'',mem'',v,hm.append hv,hu,fun a h1 h2 h3 => (hmem' a h1 h2 h3).trans (hmem a h1 h2 h3)⟩
+      · exact .inr (Starved.append hm none)
+    · obtain ⟨xs,ys,t₁,t₂,s',e,rfl,h1,h2,h3,h4⟩ := none
+      exact .inr ⟨xs,ys ++ loaded bias (trace T sts),t₁,t₂ ** tr,s',by rw [e, List.append_assoc],Eapp_assoc ..,h1,h2,h3,h4⟩
+
+end Follow
 
 /-- A complete Asm path fixes the outcome of every caller and all external
     functions which have the meaning. -/
@@ -559,13 +1034,44 @@ theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V)
     (safe : Safe F p T V H) : Answers F L depth (trace T sts) tr n := by
   intro bias s caller D fits choices obeys
   have entry := (lists.caller.mp caller).2
-  obtain ⟨b,good,hm⟩ := hl.begins entry hd.limit hs (full := true) fun _ => whole
+  obtain ⟨b,⟨m,rfl,hnext,positive⟩,hb,hv,begin⟩ := hl.begins_with entry hd.limit hs (full := true) fun _ => whole
   have remote : Remote D (env T V b bias depth s true) := .of_fits lists caller fits
-  obtain ⟨mem',t,ht,ha,hmem⟩ := path.follow hl lists caller.still fits.aligned remote marks (mem := s.mem) good fits.ready
-    (.inl hm) (hd.deep hs path rfl) (exit_deep exit) (fun x hx => safe x (path.reached hs x hx)) choices obeys
-  have hr : Returned (Variable V bias) n depth { s with mem := mem' } t :=
-    Arrives.returned (T := T) (V := V) (b := b) (s := { s with mem := mem' }) (full := true) ha exit
-  rw [env_stop] at ht
+  have none : (env T V b bias depth s true).Room fun _ => none := .none _
+  have blocks : Heap D.owns (fun _ => Option.none) [] b m := by
+    refine ⟨?_,nofun,fun b' o k q hb' hq => ?_,fun b' o k q lo hq => ?_,fun b' o k q hq => ?_,nofun,nofun,nofun,nofun,nofun⟩
+    · rw [← hnext]
+      exact Pos.lt_succ _
+    · have h2 : Pos.lt b' m.nextblock := Mem.perm_valid_block _ _ _ _ _ hq
+      rw [← hnext] at h2
+      rcases Pos.lt_succ_inv h2 with h2 | h2
+      · exact (Pos.lt_irrefl _ (Pos.lt_trans hb' h2)).elim
+      · exact (Pos.lt_irrefl _ (h2 ▸ hb')).elim
+    · have := positive _ _ _ _ hq
+      omega
+    · have := positive _ _ _ _ hq
+      omega
+  have r : Runs p T V D b bias depth s (fun _ => Option.none) [] s.mem
+      (.State (entryRegs p (.Vptr b (ofs 0)) .Vundef) m) s :=
+    ⟨fun h room => (begin h room).1,fits.ready,none,blocks,fun h _ room => .inl (begin h room).2⟩
+  rw [← env_stop (T := T) (V := V) (b := b) (bias := bias) (depth := depth) (full := true)]
+  refine (path.follow hl hb hv lists caller.still fits.aligned remote marks r (hd.deep hs path rfl) (exit_deep exit)
+    (fun x hx => safe x (path.reached hs x hx)) choices obeys).imp_left ?_
+  rintro ⟨heap,H',mem',t,ht,r',hmem⟩
+  have good := r'.good heap r'.room
+  have done : ∃ rs' m', sf = .State rs' m' ∧ Done (((env T V b bias depth s true).with heap).renew mem') rs' m' t ∧
+      rs' (.IR .RAX) = .Vint n := by
+    cases sf with
+    | State rs' m' =>
+    obtain ⟨hpc,hax,_⟩ := exitAt_iff.mp exit
+    rcases r'.arrives heap (Extends.refl _) r'.room with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs₁,m₁,he,h⟩ | ⟨rs₁,m₁,x,he,h⟩
+    · rw [h.pc] at hpc
+      exact nomatch hpc
+    · cases he
+      exact ⟨_,_,rfl,h,hax⟩
+    · cases he
+      rw [h.pc] at hpc
+      exact nomatch hpc
+  obtain ⟨rs',m',rfl,h,hax⟩ := done
   have own := lists.owned (bias := bias) caller.still
   have free : ∀ a, ¬ L.Owned bias a → (env T V b bias depth s true).w.Free a := by
     intro a ha b' x n hp
@@ -573,20 +1079,28 @@ theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V)
     obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
     have : ¬ (bias + v.addr ≤ a ∧ a < bias + v.addr + v.size) := fun h => ha ⟨v,hv,h⟩
     omega
-  refine ⟨t,ht.finish hr.sp,hr.value,?_,hr.sp,hr.kept,fun a h1 h2 => ?_⟩
-  · refine hr.rip.trans (congrArg _ (read_congr fun i hi => ?_))
+  have sp : Popped s t := by
+    have := h.stop
+    change (env T V b bias depth s true).Stop t at this
+    rwa [env_stop] at this
+  have hv := h.regs .RAX
+  rw [hax] at hv
+  refine ⟨t,ht.finish h.stop,hv,?_,sp,h.kept,fun a h1 h2 => ?_⟩
+  · refine h.rip.trans (congrArg _ (read_congr fun i hi => ?_))
     change mem' ((s.regs rsp).toNat + i) = s.mem ((s.regs rsp).toNat + i)
     refine hmem _ (.inr (Nat.le_add_right _ _)) (fun b' x n hp => ?_) fun ho => ?_
-    · have := good.fits.apart _ _ _ hp
-      change x + n ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ x at this
+    · have := entry.clear
+      obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
+      have := entry.clear v hv
       omega
     · have := fits.stack _ ho
       omega
   · rw [not_or] at h2
-    rw [← own] at h2
-    refine (hr.memory a h1 h2.1).trans (hmem a h1 (free a ?_) h2.2)
-    rw [← own]
-    exact h2.1
+    refine (h.outside a h1 fun b' x n hp => ?_).trans (hmem a h1 (free a h2.1) h2.2)
+    rcases or_inv hp with hp | ⟨_,hp⟩
+    · exact free a h2.1 _ _ _ hp
+    · have : ¬ (x ≤ a ∧ a < x + n) := fun h => h2.2 ((r'.blocks.owned _ _ hp).2 a h.1 h.2)
+      omega
 
 theorem terminates_path {F : Meaning} {H : Raw.Marks} {p : Asm.program} {tr : Trace} {n : Int32}
     (h : ProgramBehaves (Raw.semantics F H p) (.Terminates tr n)) :

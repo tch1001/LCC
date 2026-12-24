@@ -7,7 +7,7 @@
   tree of the elaborator), transformations (the driver's C passes), conversion
   (to Csyntax), compiler, and the static checks of the Asm.
 -/
-import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Integration.HeapText
 import LCC.Driver.PreprocessEnv
 
 open LCC LCC.Integration
@@ -18,19 +18,19 @@ def say (s : String) : IO Unit := do
   out.putStrLn s
   out.flush
 
-/-- The first stage that refuses. -/
+/-- The first stage that refuses. Units that call `malloc` have other checks (`heap`). -/
 def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source candidate : String)
-    (temps : Bool) : String := Id.run do
+    (temps heap : Bool) : String := Id.run do
   let L := Source.linked Cparser.CSemantics.Objects.Model.none temps
   let some text := Cparser.Preprocess.validate env source candidate | return "preprocessor"
   let .ok _ := Cparser.Parse.parse_string path text | return "parser"
   let some c := capture opts path candidate | return "driver"
   let some _ := Source.scan L opts env path source candidate | return "typing"
-  unless unitPasses temps opts path c do return "transformations"
+  unless unitPasses temps opts path c (!heap) do return "transformations"
   let xs := importsOf c.tr
   let tr := withImports c.tr xs
   unless Cfrontend.C2CProof.Objects.wideUnit c.tr.c2cState c.tr.cAst xs tr.csyntax do return "conversion"
-  let some (p, _) := compileWide opts path c temps | return "compiler"
+  let some (p, _) := compileWide opts path c temps (!heap) | return "compiler"
   unless internalMain p do return "main"
   unless coveredProgram p do
     let bad := p.prog_defs.filterMap fun
@@ -38,10 +38,11 @@ def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source 
           if coveredFunction f then none else some (Binary.names tr.c2cState.atoms i)
       | _ => none
     return "code of " ++ String.intercalate " " bad
-  unless properProgram p do return "calls"
-  let some _ := compileCodeRaw opts path c temps | return "expansion"
-  unless boundedStack p stackLimit do return "accepted without a bound on the stack"
-  return "accepted"
+  unless properProgram p heap do return "calls"
+  let accepted := if heap then "accepted with malloc" else "accepted"
+  let some _ := (if heap then compileCodeHeap opts path c temps else compileCodeRaw opts path c temps) | return "expansion"
+  unless boundedStack p stackLimit do return accepted ++ " without a bound on the stack"
+  return accepted
 
 def main (args : List String) : IO Unit := do
   let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
@@ -75,4 +76,7 @@ def main (args : List String) : IO Unit := do
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
-    say s!"{name} {stage { flags } env path source candidate temps}"
+    let plain := stage { flags } env path source candidate temps false
+    if plain.startsWith "accepted" then say s!"{name} {plain}" else
+      let heap := stage { flags } env path source candidate temps true
+      say s!"{name} {if heap.startsWith "accepted" || heap == plain then heap else s!"{plain}, with malloc {heap}"}"

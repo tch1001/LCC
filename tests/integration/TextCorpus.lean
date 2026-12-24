@@ -5,17 +5,20 @@
   those for programs without a static bound on the stack, such as recursive
   ones. They run neither the text nor the target. With a budget an image that
   they refuse is given to `translateImageWith`, which runs the Asm once with
-  the console functions.
+  the console functions. Units that call `malloc` are given to `translateHeapCode`
+  and `translateHeapImage`, or to `translateHeapImageWith` if they call `free`.
   `observe` then evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
-  to `DIR/NAME.c.out`, if DIR is not `-`. The headers for stdio and stdlib
+  to `DIR/NAME.c.out`, if DIR is not `-`. For units with `malloc` it uses the
+  functions of string.h too (`translateHeap_writer`). The headers for stdio and stdlib
   are small test files, as in tests/PreprocessCorpus.lean. Best compiled with
   tests/lean-native.sh.
   With SYSTEM_HEADERS=1 the headers and predefined macros are those of the
   installed system instead.
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
-import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Integration.ObjectWriter
+import LCC.Driver.Integration.HeapImage
 import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
@@ -28,6 +31,11 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateImageRaw_correct
 #print axioms LCC.Integration.Source.translateCodeImageRaw_correct
 #print axioms LCC.Integration.Source.translateImageWith_correct
+#print axioms LCC.Integration.Source.translateHeap_writer
+#print axioms LCC.Integration.Source.translateHeapCode_writer
+#print axioms LCC.Integration.Source.translateHeapImage_correct
+#print axioms LCC.Integration.Source.translateHeapImageStatic_correct
+#print axioms LCC.Integration.Source.translateHeapImageWith_correct
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -82,8 +90,35 @@ def main (args : List String) : IO Unit := do
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
     -- Without a static bound on the stack the theorem has a second case.
     let bounded := (Source.translateRaw { flags } env path source candidate temps).isSome
+    let report (out : LCC.Int32 × Trace) : IO Unit := do
+      IO.FS.writeBinFile s!"{dir}/{name}.out" (result out.1 out.2)
+      say s!"{name} has a value"
+    let value (X : Cparser.CSemantics.Objects.Model) := Source.observe (Source.linked X temps) env path source budget.toNat!
+    let writer := Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Strings.console.model
     if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
-      say s!"{name} refused"
+      if (Source.translateHeap { flags } env path source candidate temps).isSome then
+        say s!"{name} accepted with malloc"
+      else if (Source.translateHeapCode { flags } env path source candidate temps).isSome then
+        say s!"{name} accepted with malloc without a bound on the stack"
+      else
+        say s!"{name} refused"
+        continue
+      for image in images do
+        let exe ← IO.FS.readBinFile image
+        let budget := budget.toNat!
+        match Source.translateHeapImage { flags } env path source candidate exe temps with
+        | some (i, _) =>
+            if Source.freeless i.program then say s!"{name} {image} accepted"
+            else say s!"{name} {image} accepted if `free` gets the start of a block"
+        | none => say s!"{name} {image} not accepted without a run"
+        if budget != 0 then
+          match Source.translateHeapImageWith console { flags } env path source candidate exe budget temps with
+          | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
+          | none => say s!"{name} {image} refused, with a run too"
+      if dir != "-" then
+        match value writer with
+        | some r => report r
+        | none => say s!"{name} has no value within the budget"
     else
       say s!"{name} {if bounded then "accepted" else "accepted without a bound on the stack"}"
       for image in images do
@@ -97,8 +132,10 @@ def main (args : List String) : IO Unit := do
           | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
           | none => say s!"{name} {image} refused, with a run too"
       if dir != "-" then
-        match Source.observe (Source.linked console.model temps) env path source budget.toNat! with
-        | none => say s!"{name} has no value within the budget"
-        | some (r, t) =>
-            IO.FS.writeBinFile s!"{dir}/{name}.out" (result r t)
-            say s!"{name} has a value"
+        match value console.model with
+        | some r => report r
+        | none =>
+            let other := if (Source.translateHeapCode { flags } env path source candidate temps).isSome then value writer else none
+            match other with
+            | some r => report r
+            | none => say s!"{name} has no value within the budget"

@@ -72,6 +72,7 @@ structure Put (m : Mem) (b : LCC.Block) (o : Int) (cs : List Memval) (m' : Mem) 
   old : ∀ b' o', b' ≠ b ∨ o' < o ∨ o + cs.length ≤ o' → cell m' b' o' = cell m b' o'
   access : m'.mem_access = m.mem_access
   allowed : ∀ x, o ≤ x → x < o + cs.length → Mem.perm m b x .Cur .Writable
+  next : m'.nextblock = m.nextblock
 
 theorem encode_length {ch v} : ((encode_val ch v).length : Int) = size_chunk ch := by
   have := encode_val_length ch v
@@ -81,11 +82,13 @@ theorem encode_length {ch v} : ((encode_val ch v).length : Int) = size_chunk ch 
 theorem storev_put {ch m b o v m'} (h : Mem.storev ch m (.Vptr b o) v = some m') :
     Put m b (POfs.unsigned o) (encode_val ch v) m' := by
   obtain ⟨ha,new,old,hacc⟩ := storev_inv h
-  exact ⟨new,by rw [encode_length]; exact old,hacc,by rw [encode_length]; exact fun x lo hi => ha.1 x ⟨lo,hi⟩⟩
+  exact ⟨new,by rw [encode_length]; exact old,hacc,by rw [encode_length]; exact fun x lo hi => ha.1 x ⟨lo,hi⟩,
+    Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ h)⟩
 
 theorem storebytes_put {m b o cs m'} (h : Mem.storebytes m b o cs = some m') : Put m b o cs m' := by
   have hc := Mem.storebytes_mem_contents _ _ _ _ _ h
-  refine ⟨?_,?_,Mem.storebytes_access _ _ _ _ _ h,fun x lo hi => Mem.storebytes_range_perm _ _ _ _ _ h x ⟨lo,hi⟩⟩
+  refine ⟨?_,?_,Mem.storebytes_access _ _ _ _ _ h,fun x lo hi => Mem.storebytes_range_perm _ _ _ _ _ h x ⟨lo,hi⟩,
+    Mem.nextblock_storebytes _ _ _ _ _ h⟩
   · intro k c hk
     obtain ⟨hl,he⟩ := List.getElem?_eq_some_iff.mp hk
     unfold cell
@@ -225,6 +228,11 @@ structure World.Fits (w : World) : Prop where
   /-- Data is apart from the stack and from the caller's return slot. -/
   apart : ∀ b a n, w.place b = some (a,n) → a + n ≤ w.top - w.depth ∨ w.top + 8 ≤ a
   solid : w.joined w.stk = false
+  /-- Functions are at different addresses, which are not null, and not in
+      data. -/
+  ground : ∀ b a, w.code b = some a → 0 < a ∧ a + 2 ≤ 2^64
+  different : ∀ b b' a a', w.code b = some a → w.code b' = some a' → b ≠ b' → a ≠ a'
+  clear : ∀ b a b' a' n, w.code b = some a → w.place b' = some (a',n) → a < a' ∨ a' + n ≤ a
 
 /-- A byte in use. A data block has an address before its lifetime and keeps
     it afterwards, but nothing is known about the contents then. -/
@@ -434,16 +442,23 @@ theorem MemRel.stack_store {w m mm} (h : MemRel w m mm) (hw : w.Fits) (single : 
 
 /-! ## Data blocks -/
 
+/-- A cell of the header with the size of a block. -/
+def HeaderCell (n : Nat) (o : Int) (c : Memval) : Prop :=
+  -8 ≤ o ∧ (encode_val Mptr (.Vlong (BitVec.ofNat 64 n)))[(o+8).toNat]? = some c
+
 /-- Accesses to data blocks stay inside them, and no cell in use there holds the
     address of the stack or a return address. Code is not data. A block may have a
-    header at negative offsets, which no instruction reaches. -/
+    header at negative offsets, which no instruction reaches: it has the size. -/
 structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
   bounded : ∀ b a n, w.place b = some (a,n) → ∀ o k p, Mem.perm m b o k p → o < n
   clean : ∀ b a n, w.place b = some (a,n) → ∀ i : Nat, Mem.perm m b i .Cur .Nonempty → CleanCell w (cell m b i) (mm (a+i))
   single : Single w m
-  inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
+  inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → o = 0 ∧ p = .Nonempty
   rest : w.full = true → ∀ b, w.place b = none → b ≠ w.stk → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   frozen : ∀ b, w.joined b = true → ∀ o k, ¬ Mem.perm m b o k .Writable
+  header : ∀ b a n, w.place b = some (a,n) → ∀ o, o < 0 → Mem.perm m b o .Cur .Nonempty → HeaderCell n o (cell m b o)
+  /-- Blocks made after that of the stack are data. -/
+  made : ∀ b, Pos.lt w.stk b → Pos.lt b m.nextblock → (w.place b).isSome = true
 
 /-- Constants are never written. -/
 theorem Data.alone {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access m ch b o .Writable) :
@@ -457,7 +472,7 @@ theorem Data.readable {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access
     (w.code b).isSome ≠ true := by
   intro hb
   have := size_chunk_pos ch
-  exact nomatch h.inert b hb _ _ _ (ha.1 o (by omega))
+  exact nomatch (h.inert b hb _ _ _ (ha.1 o (by omega))).2
 
 /-- Where permitted bytes of a data block are in machine memory. -/
 theorem Data.span {w m mm} (h : Data w m mm) (hw : w.Fits) {b o x p} {l : Nat} (pos : 0 < l)
@@ -543,7 +558,24 @@ theorem Data.put {w m mm} (h : Data w m mm) (hw : w.Fits) {b o cs m'} (hj : w.jo
     fun b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 h7 h8 =>
       h.single b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 (hst.perm.mp h7) (hst.perm.mp h8),
     fun b hb o k q hq => h.inert b hb o k q (hst.perm.mp hq),fun hf b hp hb o k q hq => h.rest hf b hp hb o k q (hst.perm.mp hq),
-    fun b hb o k hq => h.frozen b hb o k (hst.perm.mp hq)⟩
+    fun b hb o k hq => h.frozen b hb o k (hst.perm.mp hq),fun b' a n hp' o' lo hq => ?_,
+    fun b hb hn => h.made b hb (hst.next ▸ hn)⟩
+  rotate_left
+  · rw [hst.old]
+    · exact h.header _ _ _ hp' o' lo (hst.perm.mp hq)
+    · by_cases hb : b' = b
+      · subst hb
+        right
+        rcases cs with _ | ⟨c,cs⟩
+        · simp only [List.length_nil]
+          omega
+        · left
+          have := hp 0 (Nat.zero_lt_succ _)
+          unfold World.addr at this
+          rw [if_neg fun e => by rw [e, hw.own] at hp'; exact nomatch hp'] at this
+          obtain ⟨_,_,_,h0,_⟩ := World.data_some this
+          omega
+      · exact .inl hb
   intro b' a n hp' i live
   have live := hst.perm.mp live
   have hi : i < n := by have := h.bounded _ _ _ hp' _ _ _ live; omega
@@ -679,6 +711,97 @@ theorem Spot.apart {w m mm b o b' o'} (hw : w.Fits) (hd : Data w m mm) (h : Spot
   · have := hd.bounded _ _ _ hp' _ _ _ hv'
     have := hw.apart _ _ _ hp'
     have : 0 ≤ POfs.unsigned o' := Int.natCast_nonneg _
+    omega
+
+/-- What the comparison of two values needs to know about the addresses in
+    them: x is the machine word of v, seen from the start of each block. -/
+structure Addressed (base : LCC.Block → Int) (m : Mem) (v : Val) (x : Word) : Prop where
+  word : ∀ b o, v = .Vptr b o → x = BitVec.ofInt 64 (base b + POfs.unsigned o)
+  inside : ∀ b o, v = .Vptr b o → Mem.weak_valid_pointer m b (POfs.unsigned o) = true →
+    0 < base b + POfs.unsigned o ∧ base b + POfs.unsigned o < 2^64
+
+theorem Spot.addressed {w m mm v x} (hw : w.Fits) (hd : Data w m mm) (h : Spot w v) (hr : Rel w v x) : Addressed w.base m v x :=
+  ⟨fun _ _ e => by subst e; exact h.word hw hr,fun _ _ e hv => by subst e; exact h.inside hw hd hv⟩
+
+/-- Machine address of the start of a variable or function. -/
+def World.start (w : World) (b : LCC.Block) : Int :=
+  match w.wide.place b with
+  | some (a,_) => a
+  | none => 0
+
+theorem Known.cases {w b o} (h : Known w (.Vptr b o)) :
+    (∃ a n, w.place b = some (a,n) ∧ w.start b = a) ∨ ∃ a, w.place b = none ∧ w.code b = some a ∧ w.start b = a := by
+  unfold World.start
+  cases hp : w.place b with
+  | some x => exact .inl ⟨x.1,x.2,rfl,by rw [show w.wide.place b = (w.place b).or _ from rfl, hp]; rfl⟩
+  | none =>
+    rcases h with h | h
+    · rw [hp] at h; exact nomatch h
+    · obtain ⟨a,ha⟩ := Option.isSome_iff_exists.mp h
+      exact .inr ⟨a,rfl,ha,by rw [show w.wide.place b = (w.place b).or ((w.code b).map _) from rfl, hp, ha]; rfl⟩
+
+theorem Known.data {w b o} (hw : w.Fits) (h : Known w (.Vptr b o)) : b ≠ w.stk := by
+  rintro rfl
+  rcases h with h | h
+  · rw [hw.own] at h; exact nomatch h
+  · rw [hw.foreign] at h; exact nomatch h
+
+/-- A clean address is that of a variable, a block or a function. -/
+theorem Clean.addressed {w m mm v x} (hw : w.Fits) (hd : Data w m mm) (h : Clean w v x) : Addressed w.start m v x := by
+  refine ⟨fun b o e => ?_,fun b o e hv => ?_⟩ <;> subst e
+  · have hb := Known.data hw h.1
+    have hu : BitVec.ofInt 64 (POfs.unsigned o) = o := by
+      change BitVec.ofInt 64 ((o.toNat : Nat) : Int) = o
+      rw [BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+    rw [BitVec.ofInt_add, hu]
+    have origin : w.wide.origin b = some (BitVec.ofInt 64 (w.start b)) := by
+      unfold World.origin World.start
+      rw [if_neg (show ¬ b = w.wide.stk from hb)]
+      rcases Known.cases h.1 with ⟨a,n,hp,_⟩ | ⟨a,hp,hc,_⟩
+      · rw [show w.wide.place b = (w.place b).or _ from rfl, hp]
+        exact congrArg some (BitVec.ofInt_natCast ..).symm
+      · rw [show w.wide.place b = (w.place b).or ((w.code b).map _) from rfl, hp, hc]
+        exact congrArg some (BitVec.ofInt_natCast ..).symm
+    exact h.2 _ origin
+  · rcases Known.cases h.1 with ⟨a,n,hp,he⟩ | ⟨a,_,hc,he⟩
+    · have hb := Known.data hw h.1
+      have := Spot.inside (o := o) hw hd (.inl (by rw [hp]; rfl)) hv
+      rwa [show w.base b = a from by rw [World.base, if_neg hb, hp], ← he] at this
+    · have := hw.ground _ _ hc
+      have := hd.inert b (by rw [hc]; rfl)
+      have : 0 ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ 1 := by
+        refine ⟨Int.natCast_nonneg _,?_⟩
+        rcases (Mem.weak_valid_pointer_spec _ _ _).mp hv with h | h
+        · have := (this _ _ _ ((Mem.valid_pointer_nonempty_perm _ _ _).mp h)).1
+          omega
+        · have := (this _ _ _ ((Mem.valid_pointer_nonempty_perm _ _ _).mp h)).1
+          omega
+      rw [he]
+      omega
+
+theorem Known.apart {w m mm b o b' o'} (hw : w.Fits) (hd : Data w m mm) (h : Known w (.Vptr b o))
+    (h' : Known w (.Vptr b' o')) (hb : b ≠ b') (hj : w.joined b = false ∨ w.joined b' = false)
+    (hv : Mem.valid_pointer m b (POfs.unsigned o) = true) (hv' : Mem.valid_pointer m b' (POfs.unsigned o') = true) :
+    w.start b + POfs.unsigned o ≠ w.start b' + POfs.unsigned o' := by
+  have hv := (Mem.valid_pointer_nonempty_perm _ _ _).mp hv
+  have hv' := (Mem.valid_pointer_nonempty_perm _ _ _).mp hv'
+  have lo : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
+  have lo' : 0 ≤ POfs.unsigned o' := Int.natCast_nonneg _
+  have code : ∀ {b a o}, w.code b = some a → Mem.perm m b o .Cur .Nonempty → o = 0 := fun hc hp =>
+    (hd.inert _ (by rw [hc]; rfl) _ _ _ hp).1
+  rcases h.cases with ⟨a,n,hp,he⟩ | ⟨a,_,hc,he⟩ <;> rcases h'.cases with ⟨a',n',hp',he'⟩ | ⟨a',_,hc',he'⟩ <;> rw [he, he']
+  · exact hd.single _ _ _ _ _ _ _ _ hp hp' hb hj lo lo' hv hv'
+  · have := hd.bounded _ _ _ hp _ _ _ hv
+    have := hw.clear _ _ _ _ _ hc' hp
+    have := code hc' hv'
+    omega
+  · have := hd.bounded _ _ _ hp' _ _ _ hv'
+    have := hw.clear _ _ _ _ _ hc hp'
+    have := code hc hv
+    omega
+  · have := hw.different _ _ _ _ hc hc' hb
+    have := code hc hv
+    have := code hc' hv'
     omega
 
 end LCC.Binary.Calls
