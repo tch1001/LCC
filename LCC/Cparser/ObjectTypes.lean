@@ -15,14 +15,17 @@ def aligning : C.attribute' → Bool
   | .Attr s [.AInt _] => s == "aligned" || s == "__aligned__"
   | _ => false
 
+/-- Permission for accesses with other types. CompCert C allows them all. -/
+def aliasing : C.attribute' → Bool
+  | .Attr s [] => s == "may_alias" || s == "__may_alias__"
+  | _ => false
+
 /-- `const` and `restrict` do not change the meaning of an access that is
     allowed. The same holds for `volatile`, unless the object is a volatile
-    global (see `Names.add`). An alignment is part of the type (see `aligned`).
-    CompCert C allows every access that `may_alias` allows. -/
+    global (see `Names.add`). An alignment is part of the type (see `aligned`). -/
 def plainAttr (a : C.attributes) : Bool := a.all fun
   | .AConst | .ARestrict | .AVolatile => true
-  | .Attr s [] => s == "may_alias" || s == "__may_alias__"
-  | a => aligning a
+  | a => aligning a || aliasing a
 
 /-- The alignment in a list of attributes, as a power of two. -/
 def alignment (a : C.attributes) : Option Nat :=
@@ -223,7 +226,7 @@ def Names.add (N : Names) (g : C.globdecl) : Option Names :=
         types := (id.stamp, ⟨N.unroll t, ← N.type t, N.const t, N.zero t⟩) :: N.types
         volatiles := if N.volatile t then id.stamp :: N.volatiles else N.volatiles }
   | .Gcompositedef su id a fs => do
-      guard (a.all aligning)
+      guard (a.all fun a => aligning a || aliasing a)
       let ms ← members N fs
       let d := .Composite (N.tag id.stamp)
         (match su with | .Struct => .Struct | .Union => .Union) ms { Ctypes.noattr with attr_alignas := alignment a }

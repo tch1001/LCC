@@ -183,6 +183,8 @@ has neither, so its behaviour is `Objects.Behaves`.
   `late`, if also `X.Local calm` for some `calm`. With `late` the check
   accepts `a[i] = f()` and `*p = f()` for structures. The driver finds the
   place after the call.
+* `transformWithDebug_results_exact`: under the same premises the unit after
+  the driver has this one behaviour and no other.
 * `ObjectDriverProof.lean` has the same for units without structure results
   and literals (`transformWithDebug_objects_*`), with all five
   intermediate units (`…_stages`, `…_linked_stages`).
@@ -228,12 +230,13 @@ depends on) are proved for all models in the tree:
   `stderr`, the first store into a bit-field of a fresh local structure.
 * Stricter than C: two calls in one expression that both write the same
   global (`calls++` in both) count as a conflict. All bit-fields of one
-  carrier count as the same bytes. A literal in a controlling expression
-  lives only until the test is over.
+  carrier count as the same bytes. A literal lives only until the next
+  jump, and in a controlling expression until the test is over.
 * Not modelled: `volatile` globals (their values come from the world),
   wide strings, `long double`.
 * Refused by the check: units with such globals or with variadic
-  definitions, `packed`, pragmas, compound literals in initializers of
+  definitions, `packed`, pragmas, an alignment on a typedef name
+  (`_Alignas(16) t x;`), compound literals in initializers of
   static objects, `struct S s = (struct S){…}` whose values read through
   pointers, `-g` output, and what `-funstructured-switch` turns into jumps.
 
@@ -264,6 +267,7 @@ executables (Csmith: the checksum). They prove nothing about other programs.
 | Programs | Check accepts | Same value | No value | Stopped |
 |---|---|---|---|---|
 | `tests/c` (83, with glibc headers) | 73 | 55 | 21 | 7 |
+| CompCert's `test/regression`, `test/c` (92 that link) | 81 | 42 | 47 | 3 |
 | Csmith, no bit-fields (286) | 286 (11 only with `late`) | 284 | 0 | 2 |
 | Csmith, bit-fields (53) | 53 | 38 | 14 | 1 |
 | random units with structures (400) | 400 | 140 of 140 run | 0 | 0 |

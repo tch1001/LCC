@@ -13,6 +13,7 @@ open Driver.FrontendHook
 #print axioms transformWithDebug_results_behaves
 #print axioms transformWithDebug_results_local
 #print axioms transformWithDebug_results_local_behaves
+#print axioms transformWithDebug_results_exact
 #print axioms Temp.validate_runLinked
 #print axioms Temp.validateLate_runLinked
 #print axioms eval_later
