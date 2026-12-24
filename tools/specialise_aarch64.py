@@ -610,14 +610,19 @@ MODULES["Integration/Capture"] = source_proof("Driver/Integration/Capture", edit
      "  { flags := opts.flags, diagnostics := opts.diagnostics }\n\n", ""),
     ("(frontend opts)", "opts", None), ("Pipeline.Options", "Options", None)])
 IMPORTS["LCC.Driver.Integration.Capture"] = "import LCC.AArch64.Integration.Capture"
+IMPORTS["LCC.Driver.Integration.ObjectTyped"] = "import LCC.AArch64.Integration.ObjectTyped"
+IMPORTS["LCC.Driver.Integration.ObjectResults"] = "import LCC.AArch64.Integration.ObjectResults"
+MODULES["Integration/ObjectResults"] = source_proof("Driver/Integration/ObjectResults", edits=[
+    ("import LCC.AArch64.Integration.ObjectTyped\n",
+     "import LCC.Driver.Integration.SourceLanguage\nimport LCC.AArch64.Integration.ObjectTyped\n"),
+    ("open Cparser FrontendHook Diagnostics\n", "open Cparser FrontendHook LCC.Cparser.Diagnostics\n"),
+    ("Pipeline.Options", "FrontendHook.Options", None)])
 MODULES["Integration/ObjectLanguage"] = source_proof("Driver/Integration/ObjectLanguage")
 MODULES["Integration/SourceInput"] = source_proof("Driver/Integration/SourceInput", edits=[
     ("Pipeline.Options", "FrontendHook.Options", None)])
 # The imports for calls like `printf("%d", x)`. The compiler with them is in
 # Integration/ObjectCalls.lean.
 MODULES["Integration/ObjectWide"] = source_proof("Driver/Integration/ObjectWide", edits=[
-    ("import LCC.Driver.Integration.ObjectTyped\n",
-     "import LCC.Driver.Integration.SourceLanguage\nimport LCC.AArch64.Integration.ObjectTyped\n"),
     ("import LCC.X86.AsmexpandProof.OpenCheck\n", ""),
     ("    exact hn.1.1\n", "    exact hn.1\n"),
     ("deriving instance DecidableEq for Asm.Function\n", ""),

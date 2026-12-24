@@ -8,8 +8,7 @@
   program. The result differs from the compiler's code for the unit itself
   only in the names at these calls, which `compileWide` checks.
 -/
-import LCC.Driver.Integration.SourceLanguage
-import LCC.AArch64.Integration.ObjectTyped
+import LCC.AArch64.Integration.ObjectResults
 import LCC.AArch64.Cfrontend.C2CObjectImports
 import LCC.AArch64.Cparser.ObjectConsole
 

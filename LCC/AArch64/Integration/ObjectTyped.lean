@@ -102,46 +102,24 @@ theorem Execution.object_linked (h : Execution opts name text c)
   simp only [objectPasses, helab] at passes
   exact transformWithDebug_objects_behaves transform passes hX run
 
-/-- The compiler for `N` bytes of stack with a check of the C2C output. -/
-def compileChecked (opts : Options) (argv : List String) (name : String) (c : Capture)
-    (conversion : Bool) (N : Int) : Option Asm.Program :=
-  if objectPasses opts name c && conversion then
-    (Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N).toOption
-  else none
+/-- The compiler for `N` bytes of stack, for a unit that passed the checks. -/
+def compileChecked (opts : Options) (argv : List String) (c : Capture) (ok : Bool) (N : Int) :
+    Option Asm.Program :=
+  if ok then (Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N).toOption else none
 
-theorem compileChecked_iff {conversion : Bool} :
-    compileChecked opts argv name c conversion N = some q ↔
-      objectPasses opts name c ∧ conversion ∧
-      Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N = .ok q := by
+theorem compileChecked_iff {ok : Bool} :
+    compileChecked opts argv c ok N = some q ↔
+      ok ∧ Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N = .ok q := by
   unfold compileChecked
   cases Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N <;>
-    simp [Except.toOption, and_assoc]
-
-/-- The compiler up to the assembly before expansion, with the same checks. -/
-def compileAsm (opts : Options) (argv : List String) (name : String) (c : Capture) :
-    Option Asm.Program :=
-  if objectPasses opts name c && linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax then
-    (Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr)).toOption
-  else none
-
-theorem compileAsm_iff :
-    compileAsm opts argv name c = some q ↔
-      objectPasses opts name c ∧ linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax ∧
-      Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr) = .ok q := by
-  unfold compileAsm
-  cases Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr) <;>
-    simp [Except.toOption, and_assoc]
+    simp [Except.toOption]
 
 /-- The compiler with all static checks from Elab to the printed program.
     They evaluate the initializers of the unit, but no function. -/
 def compileObjects (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int) :
     Option Asm.Program :=
-  compileChecked opts argv name c (objectUnit c.tr.c2cState c.tr.cAst c.tr.csyntax) N
-
-/-- The same for a unit that imports functions. -/
-def compileLinked (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int) :
-    Option Asm.Program :=
-  compileChecked opts argv name c (linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax) N
+  compileChecked opts argv c
+    (objectPasses opts name c && objectUnit c.tr.c2cState c.tr.cAst c.tr.csyntax) N
 
 variable [ExternalCalls]
 
@@ -151,23 +129,8 @@ variable [ExternalCalls]
 theorem compileObjects_levels (h : Execution opts name text c) (run : Objects.Returns c.typed r)
     (compiled : compileObjects opts argv name c N = some q) :
     Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates E0 r) q := by
-  obtain ⟨passes, conversion, compiled⟩ := compileChecked_iff.mp compiled
+  obtain ⟨ok, compiled⟩ := compileChecked_iff.mp compiled
+  obtain ⟨passes, conversion⟩ := Bool.and_eq_true_iff.mp ok
   exact levels trivial (objectUnit_behaviors conversion (h.object_transformed passes run)) compiled
-
-/-- The same with external functions. The external calls of the later
-    languages must have the meaning `X` where it is defined (`Agrees`). -/
-theorem compileLinked_levels (h : Execution opts name text c) {X : Objects.Model} (hX : Agrees X)
-    (run : Objects.Behaves X c.typed t r) (compiled : compileLinked opts argv name c N = some q) :
-    Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates t r) q := by
-  obtain ⟨passes, conversion, compiled⟩ := compileChecked_iff.mp compiled
-  exact levels trivial
-    (linkedUnit_behaviors conversion hX (h.object_linked passes hX.natural run)) compiled
-
-theorem compileAsm_levels (h : Execution opts name text c) {X : Objects.Model} (hX : Agrees X)
-    (run : Objects.Behaves X c.typed t r) (compiled : compileAsm opts argv name c = some q) :
-    AsmLevels (pipeline opts argv) (Pipeline.source c.tr) (.Terminates t r) q := by
-  obtain ⟨passes, conversion, compiled⟩ := compileAsm_iff.mp compiled
-  exact asmLevels trivial
-    (linkedUnit_behaviors conversion hX (h.object_linked passes hX.natural run)) compiled
 
 end LCC.AArch64.Integration

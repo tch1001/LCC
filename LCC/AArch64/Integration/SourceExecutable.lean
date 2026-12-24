@@ -63,9 +63,8 @@ namespace LCC.AArch64.Integration.Source
 open LCC.Integration.Source (Returns)
 open LCC.Cparser Cparser.CSemantics
 open Machine
-open Cfrontend.C2CProof.Objects (linkedUnit linkedUnit_behaviors)
 
-variable [abi : ABI] {opts : FrontendHook.Options} {argv : List String} {fuel N : Nat} {check : Bool}
+variable [abi : ABI] {opts : FrontendHook.Options} {argv : List String} {fuel N : Nat} {check temps : Bool}
   {env : Preprocess.Env} {name source candidate : String} {c : Capture} {f : ByteArray}
   {q : Asm.Program} {t : Trace} {r status : Int32} {bytes : List Int32}
 
@@ -92,16 +91,17 @@ def link (N : Nat) (q : Asm.Program) : Option ByteArray := do
   return f
 
 /-- All stages after the front end, with their checks. -/
-def build (opts : FrontendHook.Options) (argv : List String) (name : String) (N : Nat) (check : Bool)
+def build (opts : FrontendHook.Options) (argv : List String) (name : String) (N : Nat) (check temps : Bool)
     (c : Capture) : Option ByteArray := do
-  guard (objectPasses opts name c && linkedUnit c.tr.c2cState c.tr.cAst (whole c.tr).program)
+  guard (linkedPasses opts name c temps (whole c.tr).program)
   link N (← expand (pipeline opts argv) (whole c.tr) N check)
 
 /-- The compiler for `N` bytes of stack. The last results are the bytes that
     the program writes, and its exit status. -/
 def compileExecutable (opts : FrontendHook.Options) (argv : List String) (fuel N : Nat) (check : Bool)
-    (env : Preprocess.Env) (name source candidate : String) : Option (Capture × ByteArray × List Int32 × Int32) := do
-  let (c, f, _, t) ← through (linked device.model) (build opts argv name N check) opts fuel env name source candidate
+    (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
+    Option (Capture × ByteArray × List Int32 × Int32) := do
+  let (c, f, _, t) ← through (linked device.model temps) (build opts argv name N check temps) opts fuel env name source candidate
   let out ← outcome t
   return (c, f, out)
 
@@ -147,9 +147,9 @@ theorem expand_exact [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source
     and does nothing else. If the static bound of the stack was not asked for,
     the premise is that executions of the program fit. -/
 theorem compileExecutable_correct
-    (h : compileExecutable opts argv fuel N check env name source candidate = some (c, f, bytes, status))
+    (h : compileExecutable opts argv fuel N check env name source candidate temps = some (c, f, bytes, status))
     (fits : letI := device.calls; check = false → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N) :
-    (∃ r t, Returns (linked device.model) env name source (r, t) ∧ outcome t = some (bytes, status)) ∧
+    (∃ r t, Returns (linked device.model temps) env name source (r, t) ∧ outcome t = some (bytes, status)) ∧
       (∃ s, Elf.Started f N s) ∧
       ∀ s, Elf.Started f N s → ∀ symbols b,
         ProgramBehaves (running symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
@@ -161,10 +161,8 @@ theorem compileExecutable_correct
   have input := read_sound h
   obtain ⟨_, ok, built⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
-  have ok := Bool.and_eq_true_iff.mp (guarded ok)
   obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
-  have csem := linkedUnit_behaviors ok.2 agrees_device
-    (input.execution.object_linked ok.1 agrees_device.natural ⟨fuel, input.typed⟩)
+  have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
   exact ⟨⟨r, t, input.sourceReturn, out⟩, Elf.started_exists start, fun s started symbols b =>
     process_exact (expand_exact expanded fits csem) out services loads stubs (Elf.started_launch written started) symbols b⟩
 
