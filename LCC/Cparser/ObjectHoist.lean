@@ -50,6 +50,12 @@ def quiet : C.exp → Bool
   | .mk (.EVar _) t => byReference N t
   | _ => false
 
+/-- A number. -/
+def number : C.exp → Bool
+  | .mk (.EConst (.CInt ..)) _ | .mk (.EConst (.CFloat ..)) _ | .mk (.EConst (.CEnum ..)) _
+  | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ => true
+  | _ => false
+
 /-- The operator stores in the left operand. -/
 def stores (op : C.binary_operator) : Bool :=
   match Scalars.binary op with
@@ -99,7 +105,7 @@ def out : C.exp → List C.exp × C.exp
 def outList : List C.exp → List C.exp × List C.exp
   | [] => ([], [])
   | a :: as =>
-      if cross (quiet N (out a).2) (out a).1 (out a).2 (outList as).1 then
+      if cross (number (out a).2) (out a).1 (out a).2 (outList as).1 then
         ((outList as).1 ++ (out a).1, (out a).2 :: (outList as).2)
       else ([], a :: as)
 
@@ -267,10 +273,9 @@ theorem Hoisted.none (c : Mem → Option (Out α)) : Hoisted Γ [] c c :=
   fun m _ _ X h => ⟨m, [], X, rfl, h, .refl X⟩
 
 /-- An operator with one operand. -/
-theorem Hoisted.op {xs : List C.exp} {c c' : Mem → Option (Out α)} {f : Option (Out α) → Option (Out β)}
-    (hf : ∀ L r r', RefAt L r r' → RefAt L (f r) (f r')) (hn : f Option.none = Option.none)
-    (h : Hoisted Γ xs c c') :
-    Hoisted Γ xs (fun m => f (c m)) (fun m => f (c' m)) := by
+theorem Hoisted.op {xs : List C.exp} {c c' : Mem → Option (Out α)} {f f' : Option (Out α) → Option (Out β)}
+    (h : Hoisted Γ xs c c') (hf : ∀ L r r', RefAt L r r' → RefAt L (f r) (f' r')) (hn : f Option.none = Option.none) :
+    Hoisted Γ xs (fun m => f (c m)) (fun m => f' (c' m)) := by
   intro m b m₂ Z e
   dsimp only at e ⊢
   cases hc : c m with
@@ -289,8 +294,8 @@ theorem settled_ref {e : C.exp} {r : List C.exp × C.exp} {t : Ctypes.type} (ht 
   unfold settled
   split
   · intro w m₂ X hw
-    obtain ⟨m₀, L, X', h₁, h₂, hX⟩ := Hoisted.op (f := rvalue Γ.names.toComposites t)
-      (fun _ _ _ h => rvalue_ref h) rfl h m w m₂ X hw
+    obtain ⟨m₀, L, X', h₁, h₂, hX⟩ := h.op (f := rvalue Γ.names.toComposites t)
+      (fun _ _ _ h => rvalue_ref h) rfl m w m₂ X hw
     obtain ⟨Z, h₃, hZ⟩ := precede_eval (hr.trans ht) h₁ h₂
     exact ⟨Z, h₃, hX.trans hZ⟩
   · exact .refl _
@@ -666,7 +671,7 @@ theorem binary_hoisted (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Olo
   obtain ⟨⟨v, m₂, Y⟩, h₂, h⟩ := Option.bind_eq_some_iff.mp h
   dsimp only at h₂ h
   have hl' : Hoisted Γ xs (fun m => left K op s (l m)) (fun m => left K op s (l' m)) :=
-    Hoisted.op (f := left K op s) (fun _ _ _ h => left_ref h) (by unfold left; split <;> rfl) hl
+    hl.op (f := left K op s) (fun _ _ _ h => left_ref h) (by unfold left; split <;> rfl)
   obtain ⟨m₀, L₁, X', p₁, h₃, hX⟩ := hl' m _ _ _ h₁
   obtain ⟨m₃, L₂, Y', p₂, h₄, hY⟩ := hr m₁ _ _ _ h₂
   -- the operands do not conflict
@@ -683,5 +688,370 @@ theorem binary_hoisted (hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Olo
   refine ⟨m₅, L₂ ++ L₁', Z', perform_append.mpr ⟨m₄, L₂, L₁', q₁, q₂, rfl⟩, ?_, hZ⟩
   rw [binary_rest hop]
   exact Option.bind_eq_some_iff.mpr ⟨_, h₅, Option.bind_eq_some_iff.mpr ⟨_, h₄, h₆⟩⟩
+
+theorem more_hoisted {xs ys : List C.exp} {q q' : Mem → Option (Out Val)}
+    {rs rs' : Mem → Option (Out (List Val))} (hq : Hoisted Γ xs q q') (hr : Hoisted Γ ys rs rs')
+    (hc : Cross xs q' ys) :
+    Hoisted Γ (ys ++ xs) (fun m => evalMore (q m) rs) (fun m => evalMore (q' m) rs') := by
+  intro m vs m₂ Z h
+  obtain ⟨⟨v, m₁, X⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨⟨ws, _, Y⟩, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨h, ha⟩ := of_guard id h
+  cases h
+  obtain ⟨m₀, L₁, X', p₁, h₃, hX⟩ := hq m _ _ _ h₁
+  obtain ⟨m₃, L₂, Y', p₂, h₄, hY⟩ := hr m₁ _ _ _ h₂
+  have ha' : apart (settle L₁ ++ X') L₂ := apart_settled
+    (apart_less hX.cover (fun a h => hY.cover a (List.mem_append_left _ h)) ha)
+  obtain ⟨m₄, m₅, L₁', X'', q₁, q₂, h₅, hlog, he⟩ := hc.run p₁ h₃ p₂ ha'
+  have hX' : Less X (settle L₁' ++ X'') := hlog ▸ hX
+  have he' : events L₂ = [] ∨ events L₁' ++ events X'' = [] := he.imp id fun h => by
+    have := congrArg events hlog
+    simp only [events_append, events_settle] at this
+    rw [this]; exact h
+  refine ⟨m₅, L₂ ++ L₁', X'' ++ Y', perform_append.mpr ⟨m₄, L₂, L₁', q₁, q₂, rfl⟩, ?_,
+    less_pair hX' hY he'⟩
+  have hg : apart X'' Y' := apart_less hX'.drop hY.drop ha
+  simp only [evalMore, h₅, Option.bind_eq_bind, Option.bind_some, h₄, _root_.guard, if_pos hg]; rfl
+
+theorem call_hoisted {φ : Oracle} {t : Ctypes.type} {xs ys : List C.exp} {f f' : Mem → Option (Out Item)}
+    {as as' : Mem → List Ctypes.type → Option (Out (List Val))} (hf : Hoisted Γ xs f f')
+    (ha : ∀ ts, Hoisted Γ ys (as · ts) (as' · ts)) (hc : Cross [] (fun m => rvalue K t (f' m)) ys) :
+    Hoisted Γ (xs ++ ys) (fun m => evalCall K φ t (f m) as) (fun m => evalCall K φ t (f' m) as') := by
+  intro m i m₂ Z h
+  obtain ⟨⟨v, m₁, X⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
+  have hf' : Hoisted Γ xs (fun m => rvalue K t (f m)) (fun m => rvalue K t (f' m)) :=
+    hf.op (f := rvalue K t) (fun _ _ _ h => rvalue_ref h) rfl
+  obtain ⟨m₀, L₁, X', p₁, h₃, hX⟩ := hf' m _ _ _ h₁
+  cases v with
+  | Vptr b o =>
+    obtain ⟨h, ho⟩ := of_guard id h
+    split at h
+    · rename_i ts r cc hcl
+      obtain ⟨⟨vs, _, Y⟩, h₂, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨h, hap⟩ := of_guard id h
+      obtain ⟨⟨w, _, W⟩, h₆, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      obtain ⟨m₃, L₂, Y', p₂, h₄, hY⟩ := ha ts m₁ _ _ _ h₂
+      have ha' : apart (settle [] ++ X') L₂ := apart_settled
+        (apart_less hX.drop (fun a h => hY.cover a (List.mem_append_left _ h)) hap)
+      obtain ⟨m₄, m₅, L, X'', q₁, q₂, h₅, hlog, he⟩ := hc.run (m := m₀) rfl h₃ p₂ ha'
+      cases q₂
+      have hlog : X'' = X' := hlog
+      subst hlog
+      refine ⟨m₄, L₁ ++ L₂, settle (X'' ++ Y') ++ W, perform_append.mpr ⟨m₀, L₁, L₂, p₁, q₁, rfl⟩, ?_, ?_⟩
+      · have hg : apart X'' Y' := apart_less hX.drop hY.drop hap
+        simp only [evalCall, h₅, Option.bind_eq_bind, Option.bind_some, _root_.guard, if_pos ho, hcl, h₄,
+          if_pos hg, h₆]
+        rfl
+      · have h₇ : Less (X ++ Y) (settle (L₁ ++ L₂) ++ (X'' ++ Y')) := by
+          have h₈ := hX.append hY
+          refine ⟨fun a ha => h₈.cover a ?_, ?_⟩
+          · simp only [settle_append, List.mem_append] at ha ⊢
+            rcases ha with (h | h) | (h | h) <;> simp [h]
+          · rw [← h₈.events]
+            simp only [events_append, events_settle, List.append_assoc]
+            congr 1
+            rcases he with h | h
+            · simp [h]
+            · have : events X'' = [] := h
+              simp [this]
+        have := h₇.settle
+        rw [settle_append (settle _), settle_settle] at this
+        exact less_left this (.refl W)
+    · cases h
+  | _ => cases h
+
+/-! ## Expressions -/
+
+theorem moves_left {op : C.binary_operator} {s : Ctypes.type} {c : Mem → Option (Out Item)} (h : Moves c) :
+    Moves (fun m => left K op s (c m)) := by
+  unfold left
+  split
+  · exact h
+  · exact MovesAfter.bind (X := []) (k := fun o => some (Item.value o.1, o.2)) (rvalue_moves h) fun a Y =>
+      show MovesAfter ([] ++ Y) (fun m => some (Item.value a, m, Y)) by logs_moves
+
+theorem Quiet.map {γ : Type} {c : Mem → Option (Out α)} (h : Quiet c) (f : α → Mem → Option (Out γ))
+    (g : α → Option γ) (hf : ∀ a m, f a m = (g a).map fun b => (b, m, [])) :
+    Quiet fun m => (c m).bind fun o => f o.1 o.2.1 := by
+  obtain ⟨r, hr⟩ := h
+  refine ⟨r.bind g, fun m => ?_⟩
+  dsimp only
+  rw [hr m]
+  cases r with
+  | none => rfl
+  | some a => exact hf a m
+
+theorem quiet_left {op : C.binary_operator} {s : Ctypes.type} {a : C.exp} (hs : Γ.type a = some s)
+    (h : (if stores op then fixed a else quiet Γ.names a) = true) :
+    Quiet (fun m => left Γ.names.toComposites op s (eval Γ m a)) := by
+  unfold left
+  split at h
+  · rename_i h'; simp only [h', if_true]; exact fixed_quiet h
+  · rename_i h'
+    simp only [h', Bool.false_eq_true, if_false]
+    obtain ⟨r, hr⟩ := quiet_quiet h hs
+    refine ⟨r.map .value, fun m => ?_⟩
+    have := hr m
+    dsimp only at this ⊢
+    rw [this]; cases r <;> rfl
+
+theorem number_cast {v : Val} (hv : ∀ b o, v ≠ .Vptr b o) (s t : Ctypes.type) (m m' : Mem) :
+    Cop.sem_cast v s t m = Cop.sem_cast v s t m' := by
+  cases v with
+  | Vptr b o => exact absurd rfl (hv b o)
+  | _ => simp only [Cop.sem_cast]
+
+theorem number_converted {a : C.exp} (h : number a) (s t : Ctypes.type) :
+    Quiet (fun m => converted Γ.names.toComposites s t (eval Γ m a)) := by
+  have key : ∀ v : Option Val, (∀ x ∈ v, ∀ b o, x ≠ .Vptr b o) →
+      (∀ m, eval Γ m a = v.map fun v => (.value v, m, [])) →
+      Quiet (fun m => converted Γ.names.toComposites s t (eval Γ m a)) := by
+    intro v hv he
+    refine ⟨v.bind fun x => Cop.sem_cast x s t Mem.empty, fun m => ?_⟩
+    dsimp only
+    rw [he]
+    cases v with
+    | none => rfl
+    | some x =>
+      simp only [Option.map_some, converted, rvalue_value, Option.bind_eq_bind, Option.bind_some,
+        number_cast (hv x rfl) s t m Mem.empty]
+      cases Cop.sem_cast x s t Mem.empty <;> rfl
+  rcases a with ⟨d, ty⟩
+  cases d with
+  | EConst c =>
+    cases c with
+    | CInt n k _ =>
+      refine key (some _) ?_ fun m => by simp only [eval]; rfl
+      rintro _ ⟨⟩ b o; unfold Scalars.literal; split <;> exact nofun
+    | CEnum _ n =>
+      refine key (some _) ?_ fun m => by simp only [eval]; rfl
+      rintro _ ⟨⟩ b o; unfold Scalars.literal; split <;> exact nofun
+    | CFloat f k =>
+      refine key (real f k) ?_ fun m => by simp only [eval]; cases real f k <;> rfl
+      intro x hx b o e
+      subst e
+      simp only [real, Option.mem_def] at hx
+      cases k with
+      | FLongDouble | FFloat16 => cases hx
+      | _ =>
+        obtain ⟨_, _, hx⟩ := Option.bind_eq_some_iff.mp hx
+        cases hx
+    | _ => simp [number] at h
+  | ESizeof u =>
+    refine key ((Γ.names.type u).map fun t => Vptrofs (POfs.repr (Γ.names.size t))) ?_ fun m => by
+      simp only [eval]; cases Γ.names.type u <;> rfl
+    intro x hx b o e
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hx
+    revert e; unfold Vptrofs; split <;> exact nofun
+  | EAlignof u =>
+    refine key ((Γ.names.type u).map fun t => Vptrofs (POfs.repr (Ctypes.alignof Γ.names.env t))) ?_ fun m => by
+      simp only [eval]; cases Γ.names.type u <;> rfl
+    intro x hx b o e
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hx
+    revert e; unfold Vptrofs; split <;> exact nofun
+  | _ => simp [number] at h
+
+/-- A part that does not depend on the memory. -/
+theorem Hoisted.step {γ : Type} {x : Option γ} {xs : List C.exp} {c c' : γ → Mem → Option (Out α)}
+    (h : ∀ a, x = some a → Hoisted Γ xs (c a) (c' a)) :
+    Hoisted Γ xs (fun m => x.bind fun a => c a m) (fun m => x.bind fun a => c' a m) := by
+  intro m a m₂ X e
+  obtain ⟨y, rfl, e⟩ := Option.bind_eq_some_iff.mp e
+  exact h y rfl m a m₂ X e
+
+mutual
+theorem out_spec : ∀ e : C.exp, Γ.type (out Γ.names e).2 = Γ.type e ∧
+    Hoisted Γ (out Γ.names e).1 (eval Γ · e) (eval Γ · (out Γ.names e).2)
+  | .mk (.EConst _) _ | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ | .mk (.EVar _) _
+  | .mk (.ECompound _ _) _ => by simp only [out]; exact ⟨by trivial, .none _⟩
+  | .mk (.EUnop op e) t => by
+      obtain ⟨ht, h⟩ := out_spec e
+      simp only [out]
+      split
+      · rename_i xs id hl
+        refine ⟨rfl, ?_⟩
+        simp only [eval]
+        intro m i m₂ X hi
+        obtain ⟨te, hte, hi⟩ := Option.bind_eq_some_iff.mp hi
+        simp only [evalUnary] at hi
+        obtain ⟨⟨v, m₁, Y⟩, h₁, hi⟩ := Option.bind_eq_some_iff.mp hi
+        obtain ⟨m₀, L, X', p, h₃, hX⟩ := outLiteral_spec e xs id hl te m _ _ _ h₁
+        obtain ⟨b, hb, h₃⟩ := Option.map_eq_some_iff.mp h₃
+        simp only [Prod.mk.injEq] at h₃
+        obtain ⟨rfl, rfl, rfl⟩ := h₃
+        cases hi
+        exact ⟨m₀, L, [], p, by rw [hb]; rfl, hX⟩
+      · refine ⟨rfl, ?_⟩
+        simp only [eval, ht]
+        exact .step fun t _ => h.op (f := evalUnary _ _ t) (fun _ _ _ h => evalUnary_ref h) (by
+          unfold evalUnary; split <;> first | rfl | (split <;> rfl))
+  | .mk (.ECast u e) t => by
+      obtain ⟨ht, h⟩ := out_spec e
+      simp only [out]
+      refine ⟨rfl, ?_⟩
+      simp only [eval, ht]
+      exact .step fun s _ => .step fun t _ => h.op
+        (f := fun r => (converted Γ.names.toComposites s t r).bind fun o => some (Item.value o.1, o.2.1, o.2.2))
+        (fun _ _ _ h => (converted_ref h).bind fun _ _ _ _ hX => .done hX) rfl
+  | .mk (.EConditional c a b) t => by
+      obtain ⟨hc, h⟩ := out_spec c
+      obtain ⟨ha, h₁⟩ := out_spec a
+      obtain ⟨hb, h₂⟩ := out_spec b
+      simp only [out]
+      refine ⟨rfl, ?_⟩
+      simp only [eval, hc, settled_type]
+      refine .step fun q _ => .step fun s hs => .step fun t ht => .step fun u _ =>
+        h.op (f := fun r => evalConditional _ q s t u r _ _)
+          (f' := fun r => evalConditional _ q s t u r _ _)
+          (fun _ _ _ h => evalConditional_ref h (settled_ref hs ha h₁) (settled_ref ht hb h₂)) rfl
+  | .mk (.EBinop op a b u) t => by
+      obtain ⟨ha, h₁⟩ := out_spec a
+      obtain ⟨hb, h₂⟩ := out_spec b
+      have hseq : ∀ op, Hoisted Γ (out Γ.names a).1 (eval Γ · (.mk (.EBinop op a b u) t))
+          (eval Γ · (.mk (.EBinop op (out Γ.names a).2 (settled Γ.names b (out Γ.names b)) u) t)) := by
+        intro op
+        simp only [eval, ha, settled_type]
+        exact .step fun s _ => .step fun t' ht => h₁.op (f := fun r => evalBinary _ op s t' _ r _)
+          (f' := fun r => evalBinary _ op s t' _ r _)
+          (fun _ _ _ h => evalBinary_ref h (settled_ref ht hb h₂)) (by
+            unfold evalBinary; split <;> first | rfl | (split <;> rfl))
+      simp only [out]
+      split
+      · split
+        · rename_i hty
+          refine ⟨beq_iff_eq.mp hty, ?_⟩
+          intro m i m₂ X hi
+          obtain ⟨m₀, L, X', p, h₃, hX⟩ := hseq _ m i m₂ X hi
+          simp only [eval] at h₃
+          obtain ⟨ta, hta, h₃⟩ := Option.bind_eq_some_iff.mp h₃
+          obtain ⟨tb, htb, h₃⟩ := Option.bind_eq_some_iff.mp h₃
+          obtain ⟨_, Z, h₄, hZ⟩ := commas_eval _ _ hta htb h₃
+          exact ⟨m₀, L, Z, p, h₄, hX.trans ((Less.refl _).append hZ)⟩
+        · exact ⟨rfl, .none _⟩
+      · exact ⟨rfl, hseq _⟩
+      · exact ⟨rfl, hseq _⟩
+      · rename_i n₁ n₂ n₃
+        have hop : op ≠ .Ocomma ∧ op ≠ .Ologand ∧ op ≠ .Ologor := ⟨n₁, n₂, n₃⟩
+        by_cases hc : cross (if stores op then fixed (out Γ.names a).2 else quiet Γ.names (out Γ.names a).2)
+          (out Γ.names a).1 (out Γ.names a).2 (out Γ.names b).1
+        · rw [if_pos hc]
+          refine ⟨rfl, ?_⟩
+          simp only [eval, ha, hb]
+          refine .step fun s hs => .step fun t' _ => binary_hoisted hop h₁
+            (h₂.op (f := rvalue _ t') (fun _ _ _ h => rvalue_ref h) rfl)
+            (cross_run hc (fun h => moves_left (eval_moves _ h)) fun h => quiet_left (ha.trans hs) h)
+        · rw [if_neg hc]; exact ⟨rfl, .none _⟩
+  | .mk (.ECall f as) t => by
+      obtain ⟨hf, h₁⟩ := out_spec f
+      obtain ⟨ha, h₂⟩ := outList_spec as
+      simp only [out]
+      split
+      · rename_i hc
+        refine ⟨rfl, ?_⟩
+        simp only [eval, hf, further_map, ha]
+        refine .step fun tf ht => .step fun us _ => call_hoisted h₁ (fun ts => h₂ _)
+          (cross_run hc (fun h => rvalue_moves (eval_moves _ h)) fun h => quiet_quiet h (hf.trans ht))
+      · exact ⟨rfl, .none _⟩
+
+theorem outList_spec : ∀ as : List C.exp, (outList Γ.names as).2.map (fun e => Γ.names.type e.etyp) =
+      as.map (fun e => Γ.names.type e.etyp) ∧
+    ∀ ts, Hoisted Γ (outList Γ.names as).1 (evalArgs Γ · as ts) (evalArgs Γ · (outList Γ.names as).2 ts)
+  | [] => by simp only [outList]; exact ⟨by trivial, fun _ => .none _⟩
+  | a :: as => by
+      obtain ⟨ha, h₁⟩ := out_spec a
+      obtain ⟨hs, h₂⟩ := outList_spec as
+      simp only [outList]
+      split
+      · rename_i hc
+        refine ⟨by simp only [List.map_cons, hs]; congr 1, fun ts => ?_⟩
+        cases ts with
+        | nil => simp only [evalArgs]; exact fun _ _ _ _ h => nomatch h
+        | cons t ts =>
+          simp only [evalArgs, ha]
+          refine .step fun s hs => more_hoisted
+            (h₁.op (f := converted _ s t) (fun _ _ _ h => converted_ref h) rfl) (h₂ ts)
+            (cross_run hc (fun h => converted_moves (eval_moves _ h)) fun h => number_converted h s t)
+      · exact ⟨rfl, fun _ => .none _⟩
+
+theorem outLiteral_spec : ∀ (e : C.exp) (xs : List C.exp) (id : C.ident),
+    outLiteral Γ.names e = some (xs, id) → ∀ t, Hoisted Γ xs (fun m => rvalue Γ.names.toComposites t (eval Γ m e))
+      (fun m => (Γ.find id.stamp).map fun b => (.Vptr b POfs.zero, m, []))
+  | .mk (.EConst _) _ | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ | .mk (.EVar _) _
+  | .mk (.ECompound _ _) _ | .mk (.ECast _ _) _ | .mk (.EConditional _ _ _) _ | .mk (.ECall _ _) _ => by
+      intro xs id h; simp [outLiteral] at h
+  | .mk (.EUnop op e) t' => by
+      intro xs id h t
+      simp only [outLiteral] at h
+      split at h
+      · cases h
+        intro m v m₂ X hv
+        simp only [eval, evalUnary] at hv
+        obtain ⟨⟨i, m₁, Y⟩, h₁, hv⟩ := Option.bind_eq_some_iff.mp hv
+        obtain ⟨s, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+        obtain ⟨⟨j, m₃, Z⟩, h₂, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+        obtain ⟨b, hb, h₂⟩ := Option.bind_eq_some_iff.mp h₂
+        cases h₂; cases h₁; cases hv
+        exact ⟨m, [], [], rfl, by rw [hb]; rfl, .refl _⟩
+      · contradiction
+  | .mk (.EBinop op a r u) t' => by
+      intro xs id h t
+      simp only [outLiteral] at h
+      split at h
+      · rename_i hop
+        simp only [Bool.and_eq_true, beq_iff_eq] at hop
+        obtain ⟨rfl, -⟩ := hop
+        obtain ⟨⟨ys, id'⟩, hr, h⟩ := Option.map_eq_some_iff.mp h
+        cases h
+        intro m v m₂ X hv
+        obtain ⟨⟨i, m₁, Y⟩, h₁, hv⟩ := Option.bind_eq_some_iff.mp hv
+        simp only [eval] at h₁
+        obtain ⟨ta, hta, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+        obtain ⟨tr, htr, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+        obtain ⟨x, m₃, A, w, B, h₂, h₃, rfl, rfl⟩ := comma_iff.mp h₁
+        cases hv
+        obtain ⟨m₀, L, X', p, h₄, hX⟩ := outLiteral_spec r ys id' hr tr m₃ _ _ _ h₃
+        obtain ⟨A', h₅, hA⟩ := edge_spec a m x m₃ A (by rw [value_iff hta]; exact h₂)
+        refine ⟨m₀, A' ++ L, X', perform_cons.mpr ⟨x, m₃, A', L, h₅, p, rfl⟩, h₄, ?_⟩
+        rw [List.append_nil, settle_append, List.append_assoc]
+        exact hA.settle.append hX
+      · contradiction
+
+theorem edge_spec : ∀ (e : C.exp) (m : Mem), Ref (value Γ m e) (value Γ m (edge Γ.names e))
+  | .mk (.EConst _) _, _ | .mk (.ESizeof _) _, _ | .mk (.EAlignof _) _, _ | .mk (.EVar _) _, _
+  | .mk (.ECompound _ _) _, _ | .mk (.ECast _ _) _, _ | .mk (.EConditional _ _ _) _, _ | .mk (.ECall _ _) _, _
+  | .mk (.EUnop _ _) _, _ => by simp only [edge]; exact .refl _
+  | .mk (.EBinop op a b u) t, m => by
+      obtain ⟨hb, h₂⟩ := out_spec b
+      simp only [edge]
+      split
+      · simp only [value, eval, settled_type]
+        refine RefAt.step fun t' => rvalue_ref ?_
+        refine RefAt.step fun s => RefAt.step' fun t ht => ?_
+        exact evalBinary_ref (.refl _) (settled_ref ht hb h₂)
+      · exact .refl _
+end
+
+/-! ## Full expressions -/
+
+theorem full_type (e : C.exp) : Γ.type (full Γ.names e) = Γ.type e := settled_type ..
+
+theorem full_next {e : C.exp} {t : Ctypes.type} (ht : Γ.type e = some t) :
+    RefNext Γ.names.toComposites t (eval Γ · e) (eval Γ · (full Γ.names e)) :=
+  settled_ref ht (out_spec e).1 (out_spec e).2
+
+/-- Where `e` has a value, `full e` has the same one. -/
+theorem full_ref (e : C.exp) (m : Mem) : Ref (value Γ m e) (value Γ m (full Γ.names e)) := by
+  simp only [value, full_type]
+  exact RefAt.step' fun t ht => full_next ht m
+
+theorem full_valueAt (e : C.exp) (t : Ctypes.type) (m : Mem) :
+    Ref (valueAt Γ t m e) (valueAt Γ t m (full Γ.names e)) := by
+  simp only [valueAt, full_type]
+  exact RefAt.step' fun s hs => (full_next hs m).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
+
+theorem full_test (e : C.exp) (m : Mem) : Ref (test Γ m e) (test Γ m (full Γ.names e)) := by
+  simp only [test, full_type]
+  exact (full_ref e m).bind fun _ _ _ _ hX => RefAt.step fun _ => RefAt.step fun _ => .done hX
 
 end LCC.Cparser.CSemantics.Objects.Temp

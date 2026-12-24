@@ -180,6 +180,12 @@ theorem RefAt.step {x : Option γ} {k k' : γ → Option (Out β)} (hk : ∀ a, 
   | none => exact .none
   | some a => exact hk a
 
+theorem RefAt.step' {x : Option γ} {k k' : γ → Option (Out β)} (hk : ∀ a, x = some a → RefAt L (k a) (k' a)) :
+    RefAt L (x.bind k) (x.bind k') := by
+  cases x with
+  | none => exact .none
+  | some a => exact hk a rfl
+
 theorem RefAt.guard {p q : Prop} [Decidable p] [Decidable q] (h : p → q) {k k' : Unit → Option (Out β)}
     (hk : RefAt L (k ()) (k' ())) : RefAt L ((guard p : Option Unit).bind k) ((guard q : Option Unit).bind k') := by
   by_cases hp : p
