@@ -114,7 +114,7 @@ def tabular (t : Reg) : Option Instruction → Bool
 def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List Nat → List (Nat × Nat)
   | 0, _, _ => []
   | fuel+1, pc, tables =>
-    let fetch := Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],false,[],false,[],[]⟩
+    let fetch := Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],{},[],false,[],[],[]⟩
     match fetch pc with
     | none => []
     | some i =>
@@ -215,10 +215,10 @@ def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}
         ps.find? fun p => decide (p.id = id) with
     | some (.Internal fn), some ⟨(s,g),hl⟩, some p =>
       let bytes := g.bytes u.exe s.addr s.size
-      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],false,[],false,[],cs.val⟩ 0 fn.fn_code p.facts
+      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ 0 fn.fn_code p.facts
       if h : (Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
           ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8 then
-        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val⟩,rfl,s,g,
+        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief⟩,rfl,s,g,
           hl,h.1.1,rfl,rfl,⟨fn,hs,hf,h.1.2⟩,rfl,h.2,xs.property,cs.property⟩
       else none
     | _, _, _ => none

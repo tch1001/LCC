@@ -92,7 +92,7 @@ structure Done (E : Env) (rs : regset) (m : LCC.Mem) (s : State) : Prop where
 /-- At the first instruction of a function in which nothing has happened yet.
     `e` is the position of its return address. -/
 structure Entered (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (e : Nat) (cs : Bank) (args : Nat)
-    (result : Bool) : Prop where
+    (result : Yield) : Prop where
   sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (e : Int))
   regs : RegRel E.w rs s.regs
   floats : FloatRel E.w rs s.xmm
@@ -109,7 +109,7 @@ structure Waits (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (x : Import) :
   pc : rs .PC = .Vptr x.block POfs.zero
   rip : s.rip = BitVec.ofNat 64 (E.bias + x.addr)
   member : ∃ f ∈ E.table, x ∈ f.imports
-  entered : ∃ e cs, Entered E rs m s e cs 0 true
+  entered : ∃ e cs, Entered E rs m s e cs 0 .outside
 
 def Arrives (E : Env) (st : Asm.State) (s : State) : Prop :=
   Match E st s ∨ (∃ rs m, st = .State rs m ∧ Done E rs m s) ∨ ∃ rs m x, st = .State rs m ∧ Waits E rs m s x

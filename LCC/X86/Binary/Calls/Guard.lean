@@ -62,7 +62,7 @@ def Parted (V : List Var) : Val → Val → Prop
 
 /-- The first instruction of a function whose requirements are met. -/
 def Callable (T : List Fn) (args : Nat) (A : Abs) (v : Val) : Prop :=
-  ∃ g ∈ T, v = .Vptr g.block POfs.zero ∧ g.args ≤ args ∧ ∀ r ∈ g.given, r ∈ A.clean
+  ∃ g ∈ T, v = .Vptr g.block POfs.zero ∧ g.args ≤ args ∧ Meets g A
 
 /-- The condition of one guarded line. -/
 def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i : Asm.Instruction) : Prop :=
@@ -263,7 +263,7 @@ theorem parted_sound {V v u} (h : parted V v u = true) : Parted V v u := by
 def callable (T : List Fn) (args : Nat) (A : Abs) : Val → Bool
   | .Vptr b o =>
     match T.find? fun g => decide (g.block = b) with
-    | some g => decide (o = POfs.zero ∧ g.args ≤ args ∧ ∀ r ∈ g.given, r ∈ A.clean)
+    | some g => decide (o = POfs.zero ∧ g.args ≤ args ∧ Meets g A)
     | none => false
   | _ => false
 

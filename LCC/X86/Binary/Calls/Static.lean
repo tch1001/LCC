@@ -41,7 +41,7 @@ structure Abs where
   stale : Bool := true
   deriving DecidableEq, Repr
 
-def Abs.entry (given : List Reg) : Abs := ⟨0,[],callee,false,none,[],given,[],(0,0),[],true⟩
+def Abs.entry (given : List Reg) (brief : List Reg := []) : Abs := ⟨0,[],callee,false,none,[],given,[],(0,0),brief,true⟩
 
 /-- Everything B claims is among the claims of A. -/
 def Abs.Entails (A B : Abs) : Prop :=
@@ -93,6 +93,31 @@ structure Import where
   sig : Signature
   deriving DecidableEq
 
+/-- What a function guarantees about RAX on return. -/
+structure Yield where
+  /-- It holds no address of the stack and no return address. -/
+  clean : Bool := false
+  /-- Its upper half is zero. -/
+  short : Bool := false
+  deriving DecidableEq, Repr
+
+/-- The second guarantee includes the first. -/
+def Yield.Within (x y : Yield) : Prop := (x.clean = true → y.clean = true) ∧ (x.short = true → y.short = true)
+
+instance (x y : Yield) : Decidable (x.Within y) := by unfold Yield.Within; infer_instance
+
+theorem Yield.Within.refl (x : Yield) : x.Within x := ⟨id,id⟩
+
+/-- External functions return numbers, and the ABI leaves the upper half of
+    32-bit results open. -/
+def Yield.outside : Yield := ⟨true,false⟩
+
+/-- The facts at a return support the guarantee. -/
+def Yield.Kept (y : Yield) (A : Abs) : Prop :=
+  (y.clean = true → (0 : Reg) ∈ A.clean) ∧ (y.short = true → (0 : Reg) ∈ A.short)
+
+instance (y : Yield) (A : Abs) : Decidable (y.Kept A) := by unfold Yield.Kept; infer_instance
+
 structure Fn where
   id : Ident
   block : LCC.Block
@@ -103,8 +128,7 @@ structure Fn where
   args : Nat
   /-- Registers promised clean by every caller. -/
   given : List Reg
-  /-- Whether RAX is clean on return. -/
-  result : Bool
+  result : Yield
   lines : List Line
   /-- Some instruction contains the link-time address of a symbol. -/
   fixed : Bool := false
@@ -112,6 +136,8 @@ structure Fn where
   imports : List Import := []
   /-- Read-only constants which belong to no variable, by link-time address. -/
   pool : List (Nat × Bytes) := []
+  /-- Registers whose upper halves are zero at every call. -/
+  brief : List Reg := []
 
 /-- Bytes which never change. -/
 def Fn.texts (f : Fn) : List (Nat × Bytes) := (f.addr,f.body) :: f.pool
@@ -321,12 +347,12 @@ def Abs.fresh (A : Abs) : Abs := { A with stale := false }
 
 /-- After a call only the registers of the caller are known, and RAX if the
     callee promises it. -/
-def Abs.called (A : Abs) (result : Bool) : Abs :=
+def Abs.called (A : Abs) (result : Yield) : Abs :=
   { A with
     link := false
     plain := A.plain.filter (· ∈ callee)
-    clean := (if result then [0] else []) ++ A.clean.filter (· ∈ callee)
-    short := []
+    clean := (if result.clean = true then [0] else []) ++ A.clean.filter (· ∈ callee)
+    short := (if result.short = true then [0] else []) ++ A.short.filter (· ∈ callee)
     stale := true }
 
 /-- After the frame is given back. -/
@@ -404,9 +430,14 @@ def storeOp (ch : MemoryChunk) (x : Address) (r : Reg) : Op :=
   | .Mint64 | .Many64 => .store true x r
   | _ => .move (.store (piece ch).1 r) x
 
+/-- The facts at a call support what the function assumes about registers. -/
+def Meets (g : Fn) (A : Abs) : Prop := (∀ r ∈ g.given, r ∈ A.clean) ∧ ∀ r ∈ g.brief, r ∈ A.short
+
+instance (g : Fn) (A : Abs) : Decidable (Meets g A) := by unfold Meets; infer_instance
+
 /-- A direct transfer from the end `pc` of an instruction to a function. -/
 def Target (f g : Fn) (pc : Nat) (disp : Int) (args : Nat) (A : Abs) : Prop :=
-  (f.addr : Int) + pc + disp = g.addr ∧ g.args ≤ args ∧ ∀ r ∈ g.given, r ∈ A.clean
+  (f.addr : Int) + pc + disp = g.addr ∧ g.args ≤ args ∧ Meets g A
 
 instance (f g : Fn) (pc : Nat) (disp : Int) (args : Nat) (A : Abs) : Decidable (Target f g pc disp args A) := by
   unfold Target; infer_instance
@@ -482,7 +513,7 @@ instance (f : Fn) (next : Nat) (disp : Int) (n : Nat) (x : Word) : Decidable (Ho
   unfold Holds; infer_instance
 
 /-- Whether every function returns a clean RAX. -/
-def allClean (T : List Fn) : Bool := T.all Fn.result
+def common (T : List Fn) : Yield := ⟨T.all (·.result.clean),T.all (·.result.short)⟩
 
 /-- Restored registers and frame, as required to leave a function. -/
 def Abs.Restored (A : Abs) : Prop := A.frame = 0 ∧ ∀ r ∈ callee, r ∈ A.kept
@@ -590,19 +621,19 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
       (goal : Target f g (pc+size) disp A.frame A)
       (next : f.Reaches (k+1) (A.called g.result) (pc+size)) : Certified T V f k A pc guard [pc] (.Pcall_s g.id sg)
   | tail {g sg size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (member : g ∈ T)
-      (goal : Target f g (pc+size) disp f.args A) (result : f.result = true → g.result = true)
+      (goal : Target f g (pc+size) disp f.args A) (result : f.result.Within g.result)
       (restored : A.Restored) : Certified T V f k A pc guard [pc] (.Pjmp_s g.id sg)
   | callOut {x : Import} {sg size disp} (code : f.fetch pc = some ⟨size,.call disp⟩) (member : x ∈ f.imports)
-      (goal : Leaves f x (pc+size) disp) (next : f.Reaches (k+1) (A.called true) (pc+size)) :
+      (goal : Leaves f x (pc+size) disp) (next : f.Reaches (k+1) (A.called .outside) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pcall_s x.id sg)
   | tailOut {x : Import} {sg size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (member : x ∈ f.imports)
-      (goal : Leaves f x (pc+size) disp) (restored : A.Restored) :
+      (goal : Leaves f x (pc+size) disp) (result : f.result.Within .outside) (restored : A.Restored) :
       Certified T V f k A pc guard [pc] (.Pjmp_s x.id sg)
   | callAny {r sg size} (checked : guard = true) (code : f.fetch pc = some ⟨size,.callReg (num r)⟩)
-      (clean : num r ∈ A.clean) (next : f.Reaches (k+1) (A.called (allClean T)) (pc+size)) :
+      (clean : num r ∈ A.clean) (next : f.Reaches (k+1) (A.called (common T)) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pcall_r r sg)
   | tailAny {r sg size} (checked : guard = true) (code : f.fetch pc = some ⟨size,.jmpReg (num r)⟩)
-      (clean : num r ∈ A.clean) (result : f.result = true → allClean T = true)
+      (clean : num r ∈ A.clean) (result : f.result.Within (common T))
       (restored : A.Restored) : Certified T V f k A pc guard [pc] (.Pjmp_r r sg)
   | table {r : Ireg} {tbl t1 t2 disp n1 n2 n3 n4} {c : Nat × Bytes} (lea : f.fetch pc = some ⟨n1,.rip (.lea t1) disp⟩)
       (load : f.fetch (pc+n1) = some ⟨n2,.widen t2 ⟨some t1,some (num r,4),0⟩⟩)
@@ -614,7 +645,7 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
         f.Reaches t A.tabled (c.1 + entryOf c.2 i - f.addr)) :
       Certified T V f k A pc guard [pc,pc+n1,pc+n1+n2,pc+n1+n2+n3] (.Pjmptbl r tbl)
   | ret {size} (code : f.fetch pc = some ⟨size,.ret⟩) (restored : A.Restored)
-      (result : f.result = true → (0 : Reg) ∈ A.clean) : Certified T V f k A pc guard [pc] .Pret
+      (result : f.result.Kept A) : Certified T V f k A pc guard [pc] .Pret
 
 /-! ## Checking -/
 
@@ -834,23 +865,23 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
         f.reaches (k+1) (A.called g.result) (pc+size)
     | .call disp, none =>
       match f.imports.find? fun x => decide (x.id = id) with
-      | some x => decide (Leaves f x (pc+size) disp) && f.reaches (k+1) (A.called true) (pc+size)
+      | some x => decide (Leaves f x (pc+size) disp) && f.reaches (k+1) (A.called .outside) (pc+size)
       | none => false
     | _, _ => false
   | .tail id _ =>
     match op, T.find? fun g => decide (g.id = id) with
     | .jmp none disp, some g => decide (Target f g (pc+size) disp f.args A ∧
-        (f.result = true → g.result = true) ∧ A.Restored)
+        f.result.Within g.result ∧ A.Restored)
     | .jmp none disp, none =>
       match f.imports.find? fun x => decide (x.id = id) with
-      | some x => decide (Leaves f x (pc+size) disp ∧ A.Restored)
+      | some x => decide (Leaves f x (pc+size) disp ∧ f.result.Within .outside ∧ A.Restored)
       | none => false
     | _, _ => false
   | .callAny r _ => decide (op = .callReg (num r) ∧ guard = true ∧ num r ∈ A.clean) &&
-      f.reaches (k+1) (A.called (allClean T)) (pc+size)
+      f.reaches (k+1) (A.called (common T)) (pc+size)
   | .tailAny r _ => decide (op = .jmpReg (num r) ∧ guard = true ∧ num r ∈ A.clean ∧
-      (f.result = true → allClean T = true) ∧ A.Restored)
-  | .ret => decide (op = .ret ∧ A.Restored ∧ (f.result = true → (0 : Reg) ∈ A.clean))
+      f.result.Within (common T) ∧ A.Restored)
+  | .ret => decide (op = .ret ∧ A.Restored ∧ f.result.Kept A)
 
 def certify (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (l : Line) : Bool :=
   certifyTable f A l.pc l.emits l.instr ||
@@ -1101,7 +1132,7 @@ theorem certifyControl_sound {T V f k A pc guard size op c} (hf : f.fetch pc = s
       simp only [decide_eq_true_eq] at h
       have hid := List.find?_some (p := fun x : Import => decide (x.id = _)) hx
       rw [← of_decide_eq_true hid]
-      exact .tailOut hf (List.mem_of_find?_eq_some hx) h.1 h.2
+      exact .tailOut hf (List.mem_of_find?_eq_some hx) h.1 h.2.1 h.2.2
   case callAny =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨rfl,hg,hc⟩,hn⟩ := h
@@ -1145,12 +1176,12 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
 
 /-- All lines of one function, and the facts at its first instruction. -/
 structure Fn.Sound (T : List Fn) (V : List Var) (f : Fn) : Prop where
-  entry : f.Reaches 0 (.entry f.given) 0
+  entry : f.Reaches 0 (.entry f.given f.brief) 0
   line : ∀ (k : Nat) l A, f.lines[k]? = some l → l.abs = some A →
     A.Formed ∧ Certified T V f k A l.pc l.guard l.emits l.instr
 
 def Fn.sound (T : List Fn) (V : List Var) (f : Fn) : Bool :=
-  f.reaches 0 (.entry f.given) 0 && f.lines.zipIdx.all fun l =>
+  f.reaches 0 (.entry f.given f.brief) 0 && f.lines.zipIdx.all fun l =>
     match l.1.abs with
     | some A => decide A.Formed && certify T V f l.2 A l.1
     | none => true

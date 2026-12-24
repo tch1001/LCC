@@ -78,7 +78,9 @@ theorem is a forward simulation from the expanded Asm semantics.
    Two facts of the machine differ from Asm here, and the certificate follows both:
    the index is used with all its 64 bits, while Asm knows only 32 (`Abs.short`: the
    upper half is zero), and ADD changes the flags, which Asm keeps (`Abs.stale`:
-   nothing is known about the flags, so no instruction may read them).
+   nothing is known about the flags, so no instruction may read them). Functions of the
+   program promise each other zero upper halves of parameters (`Fn.brief`) and of
+   results (`Yield.short`), and callee-saved registers keep theirs across calls.
 12. Constants which the linker merges (`Var.shared`): equal strings and equal ends of
    strings have common addresses. Both blocks are read-only and the bytes agree
    where they overlap (`Var.meets`). Addresses in two different merged constants
@@ -198,7 +200,9 @@ of RAX, as clang -O2 does for `return (int)x`. The Asm semantics is right, the
 defect is in the printer, outside of CompCert's proof. A repair would print
 `movl r, r` first. The production compiler is unchanged. `checkImage` refuses such images
 (`tests/binary/jump_upper.c`), and accepts jumps with an index of which
-the upper half is provably zero (48, `tests/binary/jump_table.c`).
+the upper half is provably zero (48, 58, `tests/binary/jump_table.c`, `jump_calls.c`).
+A dense switch on a parameter is accepted if every call in the program provides a zero
+upper half. The function alone would not be right for callers from other compilers.
 
 ## Tests
 
@@ -214,14 +218,14 @@ program is tested as PIE and as ET_EXEC. The columns say which checker accepts i
 | Checker | Programs of `tests/c` |
 |---|---|
 | `check` (object and image) and `checkImage` | 01-08 16 17 20 24 26 29 32 34, `pc32.c` |
-| `checkImage` | 13 18 23 25 28 33 35, `jump_table.c` |
+| `checkImage` | 13 18 23 25 28 33 35, `jump_table.c`, `jump_calls.c` |
 | `checkImage`, output of `printf` and others by `checkImage_answers` | 14 15 48 56 59 64 69 73 83 84 |
 | `checkImage`, long run not made | 38 40 41 42 43 47 60 |
-| `checkRun`, `checkImageRun` | 10 12, 09 11 21 31 |
-| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 53 70 71 74 81 |
+| `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31 |
+| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 53 58 70 71 74 81 |
 
 39 (depth 136, 25 s), 45 (depth 744, 185 s) and 46 (depth 760, 581 s) ran once by hand and
-are not in the script, neither are 11, 21, 53 and 84.
+are not in the script.
 The replay on the machine model with other registers, flags, stack contents, bias and
 return address follows the predicted trace, prints what the native program prints and ends with the
 variables of the Asm memory. One changed bit at every byte of code, data, constants and jump tables is rejected,
@@ -229,7 +233,7 @@ except redundant encodings, which run to the same result, and so is every change
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
 
-Not accepted: 58 (a dense switch on a parameter), 77 (`rep movsl`), 55 and 79
+Not accepted: 77 (`rep movsl`), 55 and 79
 (functions of libcompcert.a), 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
 (instructions without Asm semantics). Without behavior in the semantics, so
 that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `malloc` or `qsort` (37, 49, 50).
@@ -258,3 +262,4 @@ that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `
 * 2026-12-24 10:05 · 64-bit immediates in memory (`Fn.means`), native test program, long programs
   without a run. `tests/binary-calls.sh` in full for 5116d78: status 0.
 * 2026-12-24 10:35 · Jump tables (48), and the defect of dense switches above.
+* 2026-12-24 11:00 · Upper halves of parameters and results (58), test options from the source (11, 21, 53).

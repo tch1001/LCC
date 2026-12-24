@@ -121,7 +121,8 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   | tail code member goal result restored =>
     exact lift (h.tail_step good formed code member goal result restored hx choices)
   | callOut code member goal next => exact h.callOut_step good formed deep' code member goal next hx choices
-  | tailOut code member goal restored => exact h.tailOut_step good formed code member goal restored hx choices
+  | tailOut code member goal result restored =>
+    exact h.tailOut_step good formed code member goal result restored hx choices
   | ret code restored result => exact h.ret_step good formed code restored result hx choices
 
 theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)

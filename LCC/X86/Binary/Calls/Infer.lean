@@ -57,13 +57,17 @@ where
 structure Promise where
   id : Ident
   given : List Reg
-  result : Bool
+  brief : List Reg
+  result : Yield
   deriving DecidableEq
 
-def promised (P : List Promise) (id : Ident) : Bool :=
+def promised (P : List Promise) (id : Ident) : Yield :=
   match P.find? fun p => decide (p.id = id) with
   | some p => p.result
-  | none => false
+  | none => .outside
+
+/-- What every function guarantees. -/
+def shared (P : List Promise) : Yield := ⟨P.all (·.result.clean),P.all (·.result.short)⟩
 
 /-- Facts passed to each successor, by instruction index. -/
 def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
@@ -79,7 +83,7 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
   | some (.jump l) => goto l
   | some (.branch _ l) => goto l ++ next A
   | some (.call id _) => next (A.called (promised P id))
-  | some (.callAny _ _) => next (A.called (P.all Promise.result))
+  | some (.callAny _ _) => next (A.called (shared P))
   | some _ => []
   | none =>
     match access i with
@@ -126,9 +130,9 @@ def settleFacts (P : List Promise) (code : Asm.code) : Nat → FactTable → Fac
     | (facts,true) => settleFacts P code fuel facts
     | (facts,false) => facts
 
-def infer (P : List Promise) (given : List Reg) (code : Asm.code) : List (Option Abs) :=
+def infer (P : List Promise) (given brief : List Reg) (code : Asm.code) : List (Option Abs) :=
   (settleFacts P code (code.length + 32)
-    ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given)))).toList
+    ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given brief)))).toList
 
 inductive Goal where
   | function (id : Ident) | any | caller
@@ -146,24 +150,29 @@ def leaves (code : Asm.code) (facts : List (Option Abs)) : List (Goal × Bool ×
 
 /-- Remove what some call or return does not support. An indirect call may
     reach every function in `taken`. -/
-def weaken (taken : List Ident) (P : List Promise) (all : List (Ident × List (Goal × Bool × Abs))) : List Promise :=
+def weaken (main : Ident) (taken : List Ident) (P : List Promise) (all : List (Ident × List (Goal × Bool × Abs))) : List Promise :=
   P.map fun p => {
     id := p.id
     given := p.given.filter fun r => all.all fun g => g.2.all fun x =>
       !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.clean
-    result := p.result && all.all fun g => g.1 ≠ p.id || g.2.all fun x => !x.2.1 ||
-      match x.1 with
-      | .function id => promised P id
-      | .any => P.all Promise.result
-      | .caller => (0 : Reg) ∈ x.2.2.clean }
+    brief := if p.id = main then [] else p.brief.filter fun r => all.all fun g => g.2.all fun x =>
+      !(decide (x.1 = .function p.id) || decide (x.1 = .any ∧ p.id ∈ taken)) || r ∈ x.2.2.short
+    result :=
+      let holds (kind : Yield → Bool) (facts : Abs → List Reg) := kind p.result && all.all fun g =>
+        g.1 ≠ p.id || g.2.all fun x => !x.2.1 ||
+          match x.1 with
+          | .function id => kind (promised P id)
+          | .any => kind (shared P)
+          | .caller => (0 : Reg) ∈ facts x.2.2
+      ⟨holds Yield.clean Abs.clean,holds Yield.short Abs.short⟩ }
 
-def fixpoint (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
+def fixpoint (main : Ident) (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
   | 0, P => P
   | fuel+1, P =>
-    let P' := weaken taken P (codes.map fun c =>
-      let given := match P.find? fun p => decide (p.id = c.1) with | some p => p.given | none => []
-      (c.1,leaves c.2 (infer P given c.2)))
-    if P' = P then P else fixpoint taken codes fuel P'
+    let P' := weaken main taken P (codes.map fun c =>
+      let (given,brief) := match P.find? fun p => decide (p.id = c.1) with | some p => (p.given,p.brief) | none => ([],[])
+      (c.1,leaves c.2 (infer P given brief c.2)))
+    if P' = P then P else fixpoint main taken codes fuel P'
 
 /-- Bytes of stack arguments read through the back link. -/
 def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
@@ -182,7 +191,8 @@ def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
 structure Proposal where
   id : Ident
   given : List Reg
-  result : Bool
+  brief : List Reg
+  result : Yield
   facts : List (Option Abs)
 
 /-- The code of all internal functions. -/
@@ -209,10 +219,10 @@ def taken (p : Asm.program) : List Ident :=
 def proposals (p : Asm.program) : List Proposal :=
   let codes := codes p
   let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
-  let P := fixpoint (taken p) codes (17 * codes.length + 1) (codes.map fun c => ⟨c.1,all,true⟩)
-  P.map fun p => ⟨p.id,p.given,p.result,
+  let P := fixpoint p.prog_main (taken p) codes (34 * codes.length + 1) (codes.map fun c => ⟨c.1,all,all,⟨true,true⟩⟩)
+  P.map fun p => ⟨p.id,p.given,p.brief,p.result,
     match codes.find? fun c => decide (c.1 = p.id) with
-    | some c => infer P p.given c.2
+    | some c => infer P p.given p.brief c.2
     | none => []⟩
 
 end LCC.Binary.Calls

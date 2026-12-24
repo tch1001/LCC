@@ -353,12 +353,22 @@ private def checkStatic (nm : Ident → String) (p : Asm.program) (exe : ByteArr
         mutations := mutations+1
   return s!"{T.length} functions, {V.length} variables, {(constants T).length} constants, image: {mutations} mutations rejected"
 
+/-- The options in the source, as for the driver in the script. -/
+private def options (text : String) : Pipeline.Options :=
+  let line := ((text.splitOn "\n").find? fun l => (l.splitOn "// FLAGS:").length > 1).getD ""
+  let has (o : String) : Bool := (line.splitOn o).length > 1
+  { flags := { Clflags.defaultFlags with
+      option_fstruct_passing := has "-fstruct-passing"
+      option_fpacked_structs := has "-fpacked-structs"
+      option_funstructured_switch := has "-funstructured-switch" } }
+
 private def checkFiles (mode source preprocessed object image status output : String) : IO Unit := do
-  let some c := capture {} source (← IO.FS.readFile preprocessed) | fail s!"frontend failed on {source}"
+  let options := options (← IO.FS.readFile source)
+  let some c := capture options source (← IO.FS.readFile preprocessed) | fail s!"frontend failed on {source}"
   let tr := withImports c.tr (importsOf c.tr)
   let atoms := tr.c2cState.atoms
-  let .ok p := traceResult {} tr | fail s!"backend failed on {source}"
-  let .ok p := expand {} tr p | fail s!"expansion failed on {source}"
+  let .ok p := traceResult options tr | fail s!"backend failed on {source}"
+  let .ok p := expand options tr p | fail s!"expansion failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
   if mode = "refused" then
