@@ -622,11 +622,11 @@ def semanticExternalRunner (external : CapturingExternalRunner) :
     let result ← (external id sg ge w args m).result
     some (result.world, result.trace, result.value, result.memory)
 
-/-- C `printf` returns the number of bytes emitted.  Lean strings are UTF-8,
-    so scalar-counting `String.toList.length` would disagree with OCaml's
-    `String.length` on non-ASCII output. -/
+/-- C `printf` returns the number of bytes emitted.  Each character of the
+    formatted output stands for one byte (its code is below 256), as in
+    OCaml's strings, so the number of bytes is the number of characters. -/
 private def printfReturnValue (output : String) : Int32 :=
-  I32.repr (output.toUTF8.size : Int)
+  I32.repr (output.length : Int)
 
 /-- Output-preserving implementation of `Interp.ml`'s callback, including
     the source ordering where formatted bytes precede event conversion. -/
@@ -2227,7 +2227,7 @@ def render_presentation_event (traceLevel : Nat) (context : RenderContext)
 def presentation_column_after (column : Nat) (event : PresentationEvent)
     (rendered : String) : Nat :=
   match event with
-  | .callback _ output => column + output.utf8ByteSize
+  | .callback _ output => column + output.length
   | _ => if rendered.isEmpty then column else 0
 
 /-- Render a complete recorded execution without rerunning callbacks or
@@ -3114,7 +3114,12 @@ def execute_all_fuel_ocaml_early (fuel : Nat) (callbacks : ExecutionCallbacks)
 #guard do_printf 8 Mem.empty "%+05d %#x %% %c"
     [.Vint (I32.repr 7), .Vint (I32.repr 42), .Vint (I32.repr 65)] ==
       "+0007 0x2a % A"
-#guard printfReturnValue (do_printf 8 Mem.empty "é" []) == I32.repr 2
+-- A character of the output is one byte: U+00E9 stands for the byte 0xE9,
+-- and the two bytes of "é" in UTF-8 are two characters. (This guard once
+-- expected 2 for the single character, which made `printf` count and print
+-- every byte from 128 on twice; `ccomp -interp` does not.)
+#guard printfReturnValue (do_printf 8 Mem.empty "é" []) == I32.repr 1
+#guard printfReturnValue (do_printf 8 Mem.empty "\u00c3\u00a9" []) == I32.repr 2
 #guard do_printf 8 Mem.empty "%08X" [.Vint (I32.repr 42)] == "0000002A"
 #guard do_printf 8 Mem.empty "%d:%d" [.Vint (I32.repr 1)] ==
   "1:<missing argument>"

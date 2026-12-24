@@ -83,7 +83,10 @@ private def printPresentation (traceLevel : Nat) (context : Interp.RenderContext
           if showStuck then Interp.render_presentation_event_at column traceLevel context event
           else ""
       | _ => Interp.render_presentation_event_at column traceLevel context event
-    unless output.isEmpty do IO.print output
+    match event with
+    | .callback _ bytes =>
+      (← IO.getStdout).write ⟨(bytes.toList.map fun c => c.toNat.toUInt8).toArray⟩
+    | _ => unless output.isEmpty do IO.print output
     column := Interp.presentation_column_after column event output
 
 private inductive CStringReadStatus : Type where

@@ -161,29 +161,39 @@ private def stmtFuel : Nat → (location → Env.t → context → exp → TempM
       match s with
       | ⟨.Sskip, loc⟩ => return ⟨.Sskip, loc⟩
       | ⟨.Sdo e, loc⟩ => return ⟨.Sdo (← expr loc env .Effects e), loc⟩
-      | ⟨.Sseq a b, loc⟩ =>
-          return ⟨.Sseq (← stmtFuel fuel expr declTransform env a)
-            (← stmtFuel fuel expr declTransform env b), loc⟩
-      | ⟨.Sif e a b, loc⟩ =>
-          return ⟨.Sif (← expr loc env .Val e)
-            (← stmtFuel fuel expr declTransform env a)
-            (← stmtFuel fuel expr declTransform env b), loc⟩
-      | ⟨.Swhile e body, loc⟩ =>
-          return ⟨.Swhile (← expr loc env .Val e)
-            (← stmtFuel fuel expr declTransform env body), loc⟩
-      | ⟨.Sdowhile body e, loc⟩ =>
-          return ⟨.Sdowhile (← stmtFuel fuel expr declTransform env body)
-            (← expr loc env .Val e), loc⟩
-      | ⟨.Sfor init e next body, loc⟩ =>
-          return ⟨.Sfor (← stmtFuel fuel expr declTransform env init)
-            (← expr loc env .Val e)
-            (← stmtFuel fuel expr declTransform env next)
-            (← stmtFuel fuel expr declTransform env body), loc⟩
+      -- OCaml evaluates the arguments of a constructor from right to left,
+      -- so the last part of a statement is transformed first. The order
+      -- decides the numbers of the temporaries (`List.map`, for blocks and
+      -- the operands of `asm`, goes from left to right).
+      | ⟨.Sseq a b, loc⟩ => do
+          let b ← stmtFuel fuel expr declTransform env b
+          let a ← stmtFuel fuel expr declTransform env a
+          return ⟨.Sseq a b, loc⟩
+      | ⟨.Sif e a b, loc⟩ => do
+          let b ← stmtFuel fuel expr declTransform env b
+          let a ← stmtFuel fuel expr declTransform env a
+          let e ← expr loc env .Val e
+          return ⟨.Sif e a b, loc⟩
+      | ⟨.Swhile e body, loc⟩ => do
+          let body ← stmtFuel fuel expr declTransform env body
+          let e ← expr loc env .Val e
+          return ⟨.Swhile e body, loc⟩
+      | ⟨.Sdowhile body e, loc⟩ => do
+          let e ← expr loc env .Val e
+          let body ← stmtFuel fuel expr declTransform env body
+          return ⟨.Sdowhile body e, loc⟩
+      | ⟨.Sfor init e next body, loc⟩ => do
+          let body ← stmtFuel fuel expr declTransform env body
+          let next ← stmtFuel fuel expr declTransform env next
+          let e ← expr loc env .Val e
+          let init ← stmtFuel fuel expr declTransform env init
+          return ⟨.Sfor init e next body, loc⟩
       | ⟨.Sbreak, loc⟩ => return ⟨.Sbreak, loc⟩
       | ⟨.Scontinue, loc⟩ => return ⟨.Scontinue, loc⟩
-      | ⟨.Sswitch e body, loc⟩ =>
-          return ⟨.Sswitch (← expr loc env .Val e)
-            (← stmtFuel fuel expr declTransform env body), loc⟩
+      | ⟨.Sswitch e body, loc⟩ => do
+          let body ← stmtFuel fuel expr declTransform env body
+          let e ← expr loc env .Val e
+          return ⟨.Sswitch e body, loc⟩
       | ⟨.Slabeled label body, loc⟩ =>
           return ⟨.Slabeled label (← stmtFuel fuel expr declTransform env body), loc⟩
       | ⟨.Sgoto label, loc⟩ => return ⟨.Sgoto label, loc⟩
@@ -194,11 +204,12 @@ private def stmtFuel : Nat → (location → Env.t → context → exp → TempM
           return ⟨.Sblock (← statements.mapM (stmtFuel fuel expr declTransform env)), loc⟩
       | ⟨.Sdecl d, loc⟩ =>
           return ⟨.Sdecl (← declTransform env d), loc⟩
-      | ⟨.Sasm attrs template outputs inputs clobbers, loc⟩ =>
+      | ⟨.Sasm attrs template outputs inputs clobbers, loc⟩ => do
           let transformOperand (operand : asm_operand) : TempM asm_operand := do
             return (operand.1, operand.2.1, ← expr loc env .Val operand.2.2)
-          return ⟨.Sasm attrs template
-            (← outputs.mapM transformOperand) (← inputs.mapM transformOperand) clobbers, loc⟩
+          let inputs ← inputs.mapM transformOperand
+          let outputs ← outputs.mapM transformOperand
+          return ⟨.Sasm attrs template outputs inputs clobbers, loc⟩
 
 def stmt (expr : location → Env.t → context → exp → TempM exp)
     (declTransform : Env.t → decl → TempM decl)

@@ -60,8 +60,8 @@ structure TransformResult : Type where
   program : LCC.C.program
   unblockEvents : List Cparser.Unblock.DebugEvent
 
-private def runTotalPass (pass : LCC.C.program → LCC.C.program)
-    (program : LCC.C.program) : Cparser.Diagnostics.Diag LCC.C.program := do
+private def runTotalPass {α : Type} (pass : LCC.C.program → α)
+    (program : LCC.C.program) : Cparser.Diagnostics.Diag α := do
   let transformed := pass program
   Cparser.Diagnostics.check_errors
   pure transformed
@@ -75,22 +75,29 @@ private def runSwitchPass (supportUnstructured : Bool)
 /-- Debug-preserving counterpart of the exact `Parse.transform_program`
     configuration selected by `Frontend.parse_c_file`: Unblock is mandatory,
     followed by switch normalization, optional packed-structure and
-    structure-passing emulations, and final alpha-renaming. -/
+    structure-passing emulations, and final alpha-renaming.
+
+    OCaml numbers the fresh identifiers of all these passes with one global
+    counter (`Env.fresh_ident`). So the counter which Unblock leaves is given
+    to the packed-structure pass, and the one which that pass leaves to the
+    structure-passing pass. Switch normalization and renaming create no
+    identifiers. If each pass started again from zero, a temporary such as
+    `_res` could get the name and number of a variable of the program. -/
 def transformWithDebug (flags : Clflags) (initial : Cparser.Env.Initial)
     (elabState : Cparser.Elab.ElabState) (program : LCC.C.program) :
     Cparser.Diagnostics.Diag TransformResult := do
-  let (program, unblockEvents) := Cparser.Unblock.programWithDebug
+  let ((program, unblockEvents), gensym) := Cparser.Unblock.programWithGensym
     { initial := Cparser.Env.initial initial
       initialGensym := elabState.gensym
       option_g := flags.option_g }
     program
   Cparser.Diagnostics.check_errors
   let program ← runSwitchPass flags.option_funstructured_switch program
-  let program ← if flags.option_fpacked_structs then
-      runTotalPass Cparser.PackedStructs.program program
-    else pure program
+  let (program, gensym) ← if flags.option_fpacked_structs then
+      runTotalPass (Cparser.PackedStructs.programWithGensym {} gensym) program
+    else pure (program, gensym)
   let program ← if flags.option_fstruct_passing then
-      runTotalPass Cparser.StructPassing.program program
+      runTotalPass (Cparser.StructPassing.programWithConfig { initialGensym := gensym }) program
     else pure program
   let program ← runTotalPass Cparser.Rename.program program
   pure { program, unblockEvents }

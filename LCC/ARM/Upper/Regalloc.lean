@@ -201,6 +201,7 @@ def convert_builtin_arg (tyenv : RTLtyping.regenv) :
   | .BA_loadglobal chunk id ofs => return .BA_loadglobal chunk id ofs
   | .BA_addrglobal id ofs => return .BA_addrglobal id ofs
   | .BA_splitlong hi lo => do
+      -- Right to left, as in OCaml.
       let lo ← convert_builtin_arg tyenv lo
       return .BA_splitlong (← convert_builtin_arg tyenv hi) lo
   | .BA_addptr a1 a2 => do
@@ -269,6 +270,8 @@ def block_of_RTL_instr (funsig : Signature) (tyenv : RTLtyping.regenv) :
   | .Inop s => return [.Xbranch s]
   | .Iop .Omove [arg] res s => do
       if Archi.splitlong && tyenv arg = Tlong then
+        -- OCaml evaluates the arguments of a constructor from right to
+        -- left: the twin of `res` is numbered before the twin of `arg`.
         let tres ← twin_reg res
         let targ ← twin_reg arg
         return [.Xmove (.V arg Tint) (.V res Tint),

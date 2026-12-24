@@ -37,7 +37,7 @@ theorem TransformTrace.check_sound {t : TransformTrace} {p : C.program}
   exact ⟨TransformProof.validate_eq hu, TransformProof.validate_eq hs,
     TransformProof.validate_eq hp, TransformProof.validate_eq ha, TransformProof.validate_eq hr⟩
 
-private def checked (pass : C.program → C.program) (p : C.program) : Diag C.program := do
+private def checked {α : Type} (pass : C.program → α) (p : C.program) : Diag α := do
   let q := pass p
   check_errors
   pure q
@@ -48,16 +48,21 @@ private def normalize (mode : Bool) (p : C.program) : Diag C.program := do
   pure q
 
 /-- Trace the same actions in the same order as the driver. In particular
-    the Unblock configuration uses the actual post-Elab gensym. -/
+    the Unblock configuration uses the actual post-Elab gensym, and the two
+    optional passes go on from the counter of the pass before them. -/
 def traceTransforms (flags : Clflags) (initial : Cparser.Env.Initial)
     (es : Elab.ElabState) (p : C.program) : Diag TransformTrace := do
-  let (u, events) := Unblock.programWithDebug
+  let ((u, events), g) := Unblock.programWithGensym
     { initial := Cparser.Env.initial initial, initialGensym := es.gensym,
       option_g := flags.option_g } p
   check_errors
   let sw ← normalize flags.option_funstructured_switch u
-  let pk ← if flags.option_fpacked_structs then checked PackedStructs.program sw else pure sw
-  let sp ← if flags.option_fstruct_passing then checked StructPassing.program pk else pure pk
+  let (pk, g) ← if flags.option_fpacked_structs then
+      checked (PackedStructs.programWithGensym {} g) sw
+    else pure (sw, g)
+  let sp ← if flags.option_fstruct_passing then
+      checked (StructPassing.programWithConfig { initialGensym := g }) pk
+    else pure pk
   let renamed ← checked Rename.program sp
   pure ⟨u, sw, pk, sp, ⟨renamed, events⟩⟩
 

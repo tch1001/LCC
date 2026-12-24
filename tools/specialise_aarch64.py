@@ -457,19 +457,8 @@ def FP32.of_double : Float → Float32' := AArch64.Archi.arch.to_single
                    edits=[("open LCC.Debug\n", "open LCC.Debug LCC.AArch64.Debug\n"),
                           ('Configuration.system != "macos" && Configuration.system != "cygwin"',
                            "abi.kind == .AAPCS64")]),
-    # Defect of the source: the characters of the output stand for bytes, but
-    # were counted and printed in UTF-8.
-    "Interp": cparser("Interp", "LCC/Driver/Interp.lean",
-                      edits=[("(output.toUTF8.size : Int)", "(output.length : Int)"),
-                             ("column + output.utf8ByteSize", "column + output.length")]),
-    "InterpRuntime": cparser(
-        "InterpRuntime", "LCC/Driver/InterpRuntime.lean",
-        edits=[("    unless output.isEmpty do IO.print output\n",
-                """    match event with
-    | .callback _ bytes =>
-      (← IO.getStdout).write ⟨(bytes.toList.map fun c => c.toNat.toUInt8).toArray⟩
-    | _ => unless output.isEmpty do IO.print output
-""")]),
+    "Interp": cparser("Interp", "LCC/Driver/Interp.lean"),
+    "InterpRuntime": cparser("InterpRuntime", "LCC/Driver/InterpRuntime.lean"),
     # In the source, the passes come with the parser.
     "FrontendHook": cparser("FrontendHook", "LCC/Driver/FrontendHook.lean",
                             namespace="LCC.Driver.FrontendHook",
@@ -490,33 +479,12 @@ export LCC.Cparser (string char_code loc floatInfo encoding structOrUnion typeSp
 end Cparser
 """
 MODULES["Cparser/ExtendedAsm"]["edits"] = [("x86_hooks", "aarch64_hooks", None),
-                                           ('s!"0({argument})"', 's!"[{argument}]"'),
-                                           # Defect of the source: %[name] was not recognised.
-                                           ("  | c :: rest =>\n      if is_identifier_start c then",
-                                            "  | '[' :: c :: rest =>\n      if is_identifier_start c then"),
-                                           ("        none\n  | [] => none", "        none\n  | _ => none")]
-# Defect of the source: `return` left the whole function, so that a call of an
-# undeclared function was replaced by the function's name.
-MODULES["Cparser/Elab"]["edits"] = [
-    ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
-     "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
-
-# Defect of the source: the pass counted its new names from 1 instead of going on
-# from the earlier passes, so that a new `_res` could be a global variable
-# `_res` of the program.
-MODULES["Cparser/StructPassing"]["edits"] = [("""def program (p : program) : program :=
-  programWithConfig {} p
-""", """/-- The largest number of a variable, for new names that differ from all. -/
-def lastStamp (p : program) : Nat :=
-  (p.flatMap fun d => match d.gdesc with
-    | .Gdecl (.mk _ x _ _) => [x]
-    | .Gfundef f => f.fd_name :: f.fd_params.map (·.1) ++ f.fd_locals.map fun (.mk _ x _ _) => x
-    | .Genumdef _ _ items => items.map (·.1)
-    | _ => []).foldl (fun n x => max n x.stamp) 0
-
-def program (p : program) : program :=
-  programWithConfig { initialGensym := { next := lastStamp p } } p
-""")]
+                                           ('s!"0({argument})"', 's!"[{argument}]"')]
+# Four defects of the sources were corrected here as edits at first: `%[name]`
+# in ExtendedAsm, the call of an undeclared function in Elab, the bytes of the
+# interpreter's output, and the numbers of the new variables of StructPassing.
+# They are corrected in the sources now (the last one in FrontendHook, which
+# hands the counter of fresh identifiers from pass to pass as OCaml does).
 
 # From the source text to CompCert C: the semantics of Cabs and of the program
 # that Elab produces, the validator between them, preservation by the C-to-C

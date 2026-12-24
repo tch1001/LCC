@@ -156,10 +156,14 @@ int at(struct P *p){return p->x*10+p->y;} int printf(const char *, ...); "
   if (behave model 256 src).isSome || (CSemantics.Objects.runLinked model 256 p.unit).isSome then
     throw (IO.userError "has a value")
 
-/-- The driver gives the objects for results stamps from 1 on, so one of them
-    can have the stamp and the name of a variable of the text. Then Rename and
-    C2C take the two for one variable, and the compiled program returns 11. The
-    source has the value 1, and the check of the driver's output refuses. -/
+/-- The driver once gave the objects for results stamps from 1 on, so that one
+    of them had the stamp and the name of a variable of the text. Then Rename
+    and C2C took the two for one variable, and the compiled program returned
+    11, where the source has the value 1; the check of the driver's output
+    refused it. The driver now goes on from the counter of the earlier passes,
+    as OCaml does (`FrontendHook.transformWithDebug`), and the output is
+    accepted. `tests/fresh-identifiers.sh` compares the compiled program with
+    ccomp. -/
 def clash : String := "struct v { int x, y, z; }; int d0; int d1; struct v _res = { 1, 2, 3 };
 struct v f(int i) { struct v r = { i, i, i }; return r; } int main(void) { struct v a; " ++
   String.join ((List.range 32).map fun i => s!"a = f({i + 10}); ") ++ "return _res.x; }"
@@ -169,6 +173,6 @@ struct v f(int i) { struct v r = { i, i, i }; return r; } int main(void) { struc
   let p ← elaborate src
   unless validateTemps src p.unit do throw (IO.userError "rejected")
   unless (behave model 256 src true).map shown == some (1, "") do throw (IO.userError "wrong value")
-  if p.passes then throw (IO.userError "the driver's output is accepted")
+  unless p.passes do throw (IO.userError "the driver's output is refused")
 
 end LCC.Cparser.ElabProof.Objects.Results

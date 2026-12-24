@@ -255,26 +255,29 @@ mutual
                   env ctx op e1' e2' opTy
                 pure (result.getD ⟨.EBinop op e1' e2' opTy, e.etyp⟩)
               else pure ⟨.EBinop op e1' e2' opTy, e.etyp⟩
+            -- From here on the subexpressions are arguments of one
+            -- constructor in OCaml, which evaluates them from right to
+            -- left. The order decides the numbers of the temporaries.
             else if op == .Ocomma then do
-              let e1' ← texpFuel fuel set cfg loc env .Effects e1
               let e2' ← texpFuel fuel set cfg loc env .Val e2
+              let e1' ← texpFuel fuel set cfg loc env .Effects e1
               pure ⟨.EBinop .Ocomma e1' e2' opTy, e.etyp⟩
             else do
-              let e1' ← texpFuel fuel set cfg loc env .Val e1
               let e2' ← texpFuel fuel set cfg loc env .Val e2
+              let e1' ← texpFuel fuel set cfg loc env .Val e1
               pure ⟨.EBinop op e1' e2' opTy, e.etyp⟩
         | .EConditional c e1 e2 => do
-            let c' ← texpFuel fuel set cfg loc env .Val c
-            let e1' ← texpFuel fuel set cfg loc env ctx e1
             let e2' ← texpFuel fuel set cfg loc env ctx e2
+            let e1' ← texpFuel fuel set cfg loc env ctx e1
+            let c' ← texpFuel fuel set cfg loc env .Val c
             pure ⟨.EConditional c' e1' e2', e.etyp⟩
         | .ECast ty e1 => do
             let e1' ← texpFuel fuel set cfg loc env .Val e1
             pure ⟨.ECast ty e1', e.etyp⟩
         | .ECompound _ _ => pure e
         | .ECall fn args => do
-            let fn' ← texpFuel fuel set cfg loc env .Val fn
             let args' ← args.mapM (texpFuel fuel set cfg loc env .Val)
+            let fn' ← texpFuel fuel set cfg loc env .Val fn
             pure ⟨.ECall fn' args', e.etyp⟩
   termination_by fuel => fuel
 
@@ -288,9 +291,13 @@ private def transfStmt (set : SwapSet) (cfg : Config) (env : Env.t) (s : stmt) :
   Transform.stmt (fun loc env ctx e => transfExpr set cfg loc env ctx e)
     (fun _ d => pure d) env s
 
+/-- The counter of fresh identifiers goes through all functions, as OCaml's
+    global one does (`Transform.new_temp` calls `Env.fresh_ident`). -/
 private def transfFundef (set : SwapSet) (cfg : Config) (env : Env.t)
-    (f : fundef) : fundef :=
-  (Transform.fundef (fun env s => transfStmt set cfg env s) env f) Transform.initialState |>.1
+    (f : fundef) (gensym : Env.Gensym) : fundef × Env.Gensym :=
+  let (f', st) := (Transform.fundef (fun env s => transfStmt set cfg env s) env f)
+    { gensym := gensym }
+  (f', st.gensym)
 
 /-! ## Constant initializer byte swapping -/
 
@@ -345,42 +352,49 @@ def transfDecl (set : SwapSet) (loc : location) (env : Env.t) (d : decl) : decl 
 
 /-! ## Program traversal -/
 
-private def transfGlobFuel : Nat → Config → Env.t → SwapSet → List globdecl →
-    List globdecl → List globdecl × SwapSet
-  | 0, _, _, set, _, acc => (acc.reverse, set)
-  | _fuel + 1, _, _, set, [], acc => (acc.reverse, set)
-  | fuel + 1, cfg, env, set, g :: rest, acc =>
+private def transfGlobFuel : Nat → Config → Env.t → SwapSet → Env.Gensym → List globdecl →
+    List globdecl → List globdecl × SwapSet × Env.Gensym
+  | 0, _, _, set, gensym, _, acc => (acc.reverse, set, gensym)
+  | _fuel + 1, _, _, set, gensym, [], acc => (acc.reverse, set, gensym)
+  | fuel + 1, cfg, env, set, gensym, g :: rest, acc =>
       match g.gdesc with
       | .Gdecl d =>
           let d' := transfDecl set g.gloc env d
-          transfGlobFuel fuel cfg (Env.add_ident env d.id d.sto d.ty) set rest
+          transfGlobFuel fuel cfg (Env.add_ident env d.id d.sto d.ty) set gensym rest
             ({ g with gdesc := .Gdecl d' } :: acc)
       | .Gfundef f =>
-          let f' := transfFundef set cfg env f
+          let (f', gensym) := transfFundef set cfg env f gensym
           transfGlobFuel fuel cfg
-            (Env.add_ident env f.fd_name f.fd_storage (fundef_typ f)) set rest
+            (Env.add_ident env f.fd_name f.fd_storage (fundef_typ f)) set gensym rest
             ({ g with gdesc := .Gfundef f' } :: acc)
       | .Gcompositedecl su id attrs =>
           let attrs' := match su with
             | .Union => attrs
             | .Struct => remove_custom_attributes ["packed", "__packed__"] attrs
           transfGlobFuel fuel cfg
-            (Env.add_composite env id (composite_info_decl su attrs')) set rest
+            (Env.add_composite env id (composite_info_decl su attrs')) set gensym rest
             ({ g with gdesc := .Gcompositedecl su id attrs' } :: acc)
       | .Gcompositedef su id attrs fields =>
           let (attrs', fields', set') := transfComposite env su id attrs fields set
           transfGlobFuel fuel cfg
-            (Env.add_composite env id (composite_info_def env su attrs' fields')) set' rest
+            (Env.add_composite env id (composite_info_def env su attrs' fields')) set' gensym rest
             ({ g with gdesc := .Gcompositedef su id attrs' fields' } :: acc)
       | .Gtypedef id ty =>
-          transfGlobFuel fuel cfg (Env.add_typedef env id ty) set rest (g :: acc)
+          transfGlobFuel fuel cfg (Env.add_typedef env id ty) set gensym rest (g :: acc)
       | .Genumdef id attrs items =>
           transfGlobFuel fuel cfg
-            (Env.add_enum env id { ei_members := items, ei_attr := attrs }) set rest (g :: acc)
-      | .Gpragma _ => transfGlobFuel fuel cfg env set rest (g :: acc)
+            (Env.add_enum env id { ei_members := items, ei_attr := attrs }) set gensym rest (g :: acc)
+      | .Gpragma _ => transfGlobFuel fuel cfg env set gensym rest (g :: acc)
+
+/-- The pass, from a given counter of fresh identifiers, with the counter
+    after it. -/
+def programWithGensym (cfg : Config) (gensym : Env.Gensym) (p : program) :
+    program × Env.Gensym :=
+  let (p', _, gensym') := transfGlobFuel (p.length + 1) cfg cfg.initial [] gensym p []
+  (p', gensym')
 
 def programWithConfig (cfg : Config) (p : program) : program :=
-  (transfGlobFuel (p.length + 1) cfg cfg.initial [] p []).1
+  (programWithGensym cfg {} p).1
 
 def program (p : program) : program :=
   programWithConfig {} p

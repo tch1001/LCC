@@ -541,14 +541,23 @@ private def initialState (cfg : Config) : PassState :=
 
 /-! ## Public entry points -/
 
-/-- Run the pass and expose the debug bookkeeping for clients that need it. -/
-def programWithDebug (cfg : Config) (p : program) : program × List DebugEvent :=
+/-- Run the pass. The last component is the counter of fresh identifiers
+    after it. OCaml has one counter for all passes (`Env.fresh_ident`), so
+    the passes which follow in `Parse.transform_program` have to go on from
+    this one: otherwise a new temporary can get the identifier of a variable
+    of the program. -/
+def programWithGensym (cfg : Config) (p : program) :
+    (program × List DebugEvent) × Env.Gensym :=
   let st0 := initialState cfg
   let (rest, st) := (unblockGlobFuel (p.length + 1) cfg.initial [] p) st0
   let debugDecl : globdecl :=
     { gloc := no_loc,
       gdesc := .Gdecl (.mk .Storage_extern st.debugId st.debugType none) }
-  (debugDecl :: rest, st.debugEvents.reverse)
+  ((debugDecl :: rest, st.debugEvents.reverse), st.gensym)
+
+/-- Run the pass and expose the debug bookkeeping for clients that need it. -/
+def programWithDebug (cfg : Config) (p : program) : program × List DebugEvent :=
+  (programWithGensym cfg p).1
 
 /-- CompCert's `Unblock.program`, with explicit configuration. -/
 def programWithConfig (cfg : Config) (p : program) : program :=

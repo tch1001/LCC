@@ -627,9 +627,9 @@ def semanticExternalRunner (external : CapturingExternalRunner) :
     let result ← (external id sg ge w args m).result
     some (result.world, result.trace, result.value, result.memory)
 
-/-- C `printf` returns the number of bytes emitted.  Lean strings are UTF-8,
-    so scalar-counting `String.toList.length` would disagree with OCaml's
-    `String.length` on non-ASCII output. -/
+/-- C `printf` returns the number of bytes emitted.  Each character of the
+    formatted output stands for one byte (its code is below 256), as in
+    OCaml's strings, so the number of bytes is the number of characters. -/
 private def printfReturnValue (output : String) : Int32 :=
   I32.repr (output.length : Int)
 
