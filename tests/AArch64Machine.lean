@@ -87,7 +87,7 @@ namespace LCC.AArch64
 #print axioms Executable.pages_rights
 #print axioms Executable.linux_run
 #print axioms Executable.linux_heap_run
-#print axioms Elf.maps_one
+#print axioms Machine.Elf.maps_one
 #print axioms Executable.linux_units_heap
 
 namespace Machine
