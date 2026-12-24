@@ -16,9 +16,9 @@ namespace LCC.Integration.Source
 open Cparser
 open CSemantics.Objects (Library Model)
 open Cfrontend.C2CProof.Objects (Honest Plain)
-open AsmexpandProof (Raw.Step Raw.Marks)
+open AsmexpandProof (Raw.Step Raw.Marks start)
 open AsmexpandProof.Open (meaning)
-open AsmexpandProof.Heap (Misused Overflows terminates_raw served served_iff)
+open AsmexpandProof.Heap (Misused Overflows terminates_raw star_raw served served_iff)
 open AsmexpandProof.Static (marks)
 open Binary.Calls (Image Image.parts Answers checkImageRaw checkImageRaw_answers checkImageRawWith
   checkImageRawWith_terminates)
@@ -52,6 +52,26 @@ theorem misused_iff {ge : Asm.genv} {s : Asm.State} : misused ge s = true ↔ Mi
   split
   · next h => simp [h]
   · next h => exact ⟨nofun, fun e => absurd e.1 h⟩
+
+/-- A function starts for which the stack does not suffice. -/
+def exhausted (q : Asm.program) : Asm.State → Bool
+  | .State rs _ => match rs .PC with
+    | .Vptr fb o => o == POfs.zero && match Genv.find_funct_ptr (Genv.globalenv q) fb with
+      | some (.Internal f) => match f.fn_code, rs (.IR .RSP) with
+        | .Psubq_ri .RSP n :: _, .Vptr _ o => decide (POfs.unsigned o < I64.unsigned n + 16)
+        | _, _ => false
+      | _ => false
+    | _ => false
+
+theorem exhausted_of {q : Asm.program} {s : Asm.State} (h : AsmexpandProof.Open.Exhausted q s) :
+    exhausted q s = true := by
+  cases s with
+  | State rs m =>
+  obtain ⟨fb, f, n, k, stk, o, pc, fn, code, sp, full⟩ := h
+  simp [exhausted, pc, fn, code, sp, full]
+
+/-- States that one run of the expanded Asm must not reach. -/
+def lost (q : Asm.program) (s : Asm.State) : Bool := misused (Genv.globalenv q) s || exhausted q s
 
 /-- As `translateCodeImageRaw`, for units that call `malloc`. The second part
     of the result is the program before the expansion. -/
@@ -110,34 +130,37 @@ theorem translateHeapImageStatic_correct
 
 /-- As `translateImageWith`, for units that call `malloc` and `free`. One run
     with the library `L` shows that accesses through pointers stay in the
-    data of their function and that `free` gets the start of a block. -/
+    data of their function, that `free` gets the start of a block and that
+    the stack suffices. -/
 def translateHeapImageWith (L : Library) (opts : Pipeline.Options) (env : Preprocess.Env)
     (name source candidate : String) (exe : ByteArray) (fuel : Nat) (temps : Bool := false) :
     Option (Image × Nat) := do
   let (c, p', q, _) ← translateHeapCode opts env name source candidate temps
   let names := Binary.names (withImports c.tr (importsOf c.tr)).c2cState.atoms
   let depth ← checkImageRawWith (meaning L) (marks p') names q exe fuel
-  let _ ← survey (fun s => !misused (Genv.globalenv q) s) (meaning L) q fuel (marks p')
+  let _ ← survey (fun s => !lost q s) (meaning L) q fuel (marks p')
   return (⟨names, q, exe⟩, depth)
 
-/-- **One run:** the machine code has the events and the result of the text,
-    or the execution runs out of stack. `h` speaks about the library `L` only. -/
+/-- **One run:** the machine code has the events and the result of the text.
+    `h` speaks about the library `L` only. -/
 theorem translateHeapImageWith_correct {fuel depth : Nat}
     (h : translateHeapImageWith L opts env name source candidate exe fuel temps = some (i, depth))
     (hL : Honest L) (hP : Plain L.model)
     (run : Returns (linked (Cparser.CSemantics.Objects.heap L.model) temps) env name source (r, t)) :
-    i.exe = exe ∧ ((∃ pcs, Answers (meaning L) i.parts depth pcs t r) ∨
-      ∃ p' t₁ t₂, t = t₁ ++ t₂ ∧ Overflows (meaning L) (marks p') i.program t₁) := by
+    i.exe = exe ∧ ∃ pcs, Answers (meaning L) i.parts depth pcs t r := by
   simp only [translateHeapImageWith, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
   obtain ⟨c, p', q', q, h, d, checked, d', good, eq⟩ := h
   cases eq
   refine ⟨rfl, ?_⟩
-  rcases (translateHeapCode_correct h hL hP run).1 with only | over
+  have never : ∀ {s t' u}, start q' = some s →
+      Smallstep.Star (Raw.Step (meaning L) (marks p')) (Genv.globalenv q') s t' u → lost q' u = false :=
+    fun start star => by simpa using (survey_sound good).2 _ ⟨_, _, start, star⟩
+  rcases (translateHeapCode_correct h hL hP run).1 with only | ⟨t₁, t₂, _, s, u, start, star, full⟩
   · rcases terminates_raw ((only _).mpr rfl) with runs | ⟨s, t', u, start, star, bad⟩
-    · exact .inl (checkImageRawWith_terminates checked runs)
-    · have := (survey_sound good).2 u ⟨s, t', start, star⟩
-      rw [misused_iff.mpr bad] at this
-      cases this
-  · exact .inr ⟨p', over⟩
+    · exact checkImageRawWith_terminates checked runs
+    · simpa [lost, misused_iff.mpr bad] using never start star
+  · rcases star_raw star with star | ⟨t', v, star, bad⟩
+    · simpa [lost, exhausted_of full] using never start star
+    · simpa [lost, misused_iff.mpr bad] using never start star
 
 end LCC.Integration.Source

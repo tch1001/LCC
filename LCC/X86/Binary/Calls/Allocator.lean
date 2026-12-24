@@ -118,12 +118,15 @@ theorem Arena.fits {L bias depth A N s} (h : Arena L bias depth A N s) (aligned 
     have := hx.2
     omega
 
-/-- With `malloc` and `free` of the arena among coherent functions. -/
-theorem Coherent.manages {F L A N bias depth s₀} (h : Coherent F L (arena A N) bias depth s₀)
+/-- Without `malloc` and `free`. -/
+def Parts.plain (L : Parts) : Parts := { L with gate := fun a name sg => L.gate a name sg ∧ managing name = false }
+
+/-- With `malloc` and `free` of the arena among functions that obey the
+    contract. -/
+theorem Obeys.manages {F : Service} {L A N bias depth s₀ other} (ho : Obeys F L.plain (arena A N) bias depth s₀ other)
     (gates : ∀ a name sg, L.gate a name sg → a < 2^64) (one : ∀ a name sg name' sg', L.gate a name sg → L.gate a name' sg' → name = name')
     (hb : A + N < 2^64) (hp : 0 < A) : ∃ call, Obeys F L (arena A N) bias depth s₀ call := by
   classical
-  obtain ⟨other,ho⟩ := h.answering
   let arrived (name : String) (s : State) : Prop := ∃ a sg, L.gate a name sg ∧ s.rip = BitVec.ofNat 64 (bias + a)
   have same {s : State} {a name sg name'} (hg : L.gate a name sg) (hr : s.rip = BitVec.ofNat 64 (bias + a))
       (h : arrived name' s) : name = name' := by
@@ -135,13 +138,17 @@ theorem Coherent.manages {F L A N bias depth s₀} (h : Coherent F L (arena A N)
     obtain rfl : a = a' := by omega
     exact one _ _ _ _ _ hg hg'
   refine ⟨fun s => if arrived "malloc" s then (provide A N s,E0) else if arrived "free" s then (answered .Vundef s,E0) else other s,
-    ?_,fun _ e => (nomatch e),?_,?_⟩
+    ?_,?_,?_,?_⟩
   · intro f e a name sg ps hg plain hps H s granted
-    cases e
     have h1 : ¬ arrived "malloc" s := fun h => by cases same hg granted.rip h; exact nomatch plain
     have h2 : ¬ arrived "free" s := fun h => by cases same hg granted.rip h; exact nomatch plain
     rw [if_neg h1, if_neg h2]
-    exact ho a name sg ps hg hps H s granted
+    exact ho.answers f e a name sg ps ⟨hg,plain⟩ plain hps H s granted
+  · intro W e a name sg ps hg plain hps H s granted
+    have h1 : ¬ arrived "malloc" s := fun h => by cases same hg granted.rip h; exact nomatch plain
+    have h2 : ¬ arrived "free" s := fun h => by cases same hg granted.rip h; exact nomatch plain
+    rw [if_neg h1, if_neg h2]
+    exact ho.changes W e a name sg ps ⟨hg,plain⟩ plain hps H s granted
   · intro a sg hg H s granted
     rw [if_pos ⟨a,sg,hg,granted.rip⟩]
     exact ⟨provide_provided hb hp granted.ready,rfl⟩
@@ -153,6 +160,16 @@ theorem Coherent.manages {F L A N bias depth s₀} (h : Coherent F L (arena A N)
       exact ⟨this.back,this.ready⟩
     rw [if_neg h1, if_pos ⟨a,sg,hg,granted.rip⟩]
     exact ⟨fun _ => ⟨kept H fun _ h => h,rfl⟩,fun x _ _ => ⟨kept _ fun y hy => (List.mem_filter.mp hy).1,rfl⟩⟩
+
+theorem Coherent.manages {F L A N bias depth s₀} (h : Coherent F L (arena A N) bias depth s₀)
+    (gates : ∀ a name sg, L.gate a name sg → a < 2^64) (one : ∀ a name sg name' sg', L.gate a name sg → L.gate a name' sg' → name = name')
+    (hb : A + N < 2^64) (hp : 0 < A) : ∃ call, Obeys F L (arena A N) bias depth s₀ call := by
+  have plain : Coherent F L.plain (arena A N) bias depth s₀ := fun s name sg v tr name' sg' v' tr' h1 h2 => by
+    obtain ⟨H,a,ps,vs,m,hg,h1⟩ := h1
+    obtain ⟨H',a',ps',vs',m',hg',h2⟩ := h2
+    exact h _ _ _ _ _ _ _ _ _ ⟨H,a,ps,vs,m,hg.1,h1⟩ ⟨H',a',ps',vs',m',hg'.1,h2⟩
+  obtain ⟨_,ho⟩ := plain.obeys fun _ _ _ hg => hg.2
+  exact ho.manages gates one hb hp
 
 /-- Imports share an entry only if they are the same function. `malloc` and
     `free` may be among them. -/
