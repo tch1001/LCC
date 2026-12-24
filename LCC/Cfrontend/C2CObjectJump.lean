@@ -257,7 +257,7 @@ theorem switch_exits (ok : A.Ok) (hx : full A.K a = some x) (hb : Arms A (wideTy
   obtain ⟨⟨w, z⟩, hz, he⟩ := he
   obtain ⟨z', hz, hw⟩ := Option.bind_eq_some_iff.mp hz
   cases hw
-  obtain ⟨t, ht, hv, ho⟩ := value_plain hv hs
+  obtain ⟨t, ht, hv, ho⟩ := value_plain ok.ranged hv hs
   rw [← ok.names] at hv ht
   rw [← ho.switch] at he
   have hsw : sem_switch_arg v t = some z := by

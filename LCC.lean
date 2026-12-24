@@ -600,6 +600,8 @@ import LCC.Cfrontend.C2CObjectContext
 import LCC.Cfrontend.C2CObjectMemory
 import LCC.Cfrontend.C2CObjectOrder
 import LCC.Cfrontend.C2CObjectPrune
+import LCC.Cfrontend.C2CObjectDrop
+import LCC.Cfrontend.C2CObjectResult
 import LCC.Cfrontend.C2CObjectReach
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectMove

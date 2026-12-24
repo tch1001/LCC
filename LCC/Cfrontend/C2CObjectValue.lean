@@ -6,6 +6,7 @@
 -/
 import LCC.Cfrontend.C2CObjectMove
 import LCC.Cfrontend.C2CObjectDen
+import LCC.Cfrontend.C2CObjectResult
 import LCC.Cparser.ObjectBuiltin
 
 namespace LCC.Cfrontend.C2CProof.Objects
@@ -78,6 +79,7 @@ structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' 
   flat : Flat code'
   natural : X.Natural
   local_ : X.Local ⟨false, false⟩
+  sound : ResultsTyped X
   name : ∀ {id : C.ident} {t a b}, K.name id t = some a → Γ'.find id.stamp = some b → Finds ge e a t b
   literal : ∀ {c t a b}, K.literal c = some a → Γ'.layout.literal c = some b → Finds ge e a t b
   calls : Calls ge r X K.names Λ' code' n
