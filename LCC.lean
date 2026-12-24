@@ -595,6 +595,7 @@ import LCC.Driver.Integration.ScalarTyped
 import LCC.X86.AsmexpandProof.Fast
 import LCC.Driver.Integration.ObjectTyped
 import LCC.Driver.Integration.ObjectPipeline
+import LCC.Driver.Integration.ObjectImage
 import LCC.Driver.Integration.ObjectWide
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
