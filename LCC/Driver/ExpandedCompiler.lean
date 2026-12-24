@@ -7,14 +7,17 @@
   addresses and one stack block of fixed size as the hardware does, and
   every behavior of it is one that the C semantics allows. The external
   functions are those of a library.
+
+  For programs without a static bound of the stack, `codeCheck` replaces
+  `staticCheck`, and the result can also run out of stack.
 -/
 import LCC.Driver.Compiler
-import LCC.X86.AsmexpandProof.Static.Bound
+import LCC.X86.AsmexpandProof.Static.Overflow
 import LCC.X86.AsmexpandProof.Static.Typed
 
 namespace LCC.ExpandedCompiler
 open Smallstep AsmexpandProof
-open AsmexpandProof.Static (guarded staticCheck)
+open AsmexpandProof.Static (guarded staticCheck codeCheck)
 open Cparser.CSemantics.Objects (Library events)
 
 theorem open_determinate (L : Library) (q : Asm.program) :
@@ -52,10 +55,10 @@ variable [CompilerOptions] [SelectOp.SymbolRelocationOracle] [Selection.IfConver
   [Allocation.RegallocOracle] [Asmexpandaux.InternStringOracle]
   {p : Csyntax.program} {tp xp : Asm.program} {hooks : Asmexpandaux.DebugHooks}
 
-/-- All passes, from the evaluation strategy to the expanded code. -/
-theorem strategy_forward (L : Library) (quiet : debug () = false) (chain : Compiler.match_prog p tp)
-    (check : staticCheck tp = true) (exp : Asmexpand.expand_program hooks tp = .ok xp) :
-    ForwardSimulation (@Cstrategy.semantics L.calls p) (Open.semantics (Open.meaning L) xp) := by
+/-- All passes from the evaluation strategy to Mach with the return addresses
+    of the expanded code. -/
+theorem mach_forward (L : Library) (chain : Compiler.match_prog p tp) : ∃ mp, Asmgenproof.match_prog mp tp ∧
+    ForwardSimulation (@Cstrategy.semantics L.calls p) (@Static.mach (guarded L).calls mp) := by
   obtain ⟨p₁, h₁, p₂, h₂, p₃, h₃, p₄, h₄, p₅, h₅, p₆, h₆, r₁, k₁, r₂, k₂, r₃, k₃, r₄, k₄, r₅, k₅, r₆, k₆,
     r₇, k₇, r₈, k₈, r₉, k₉, r₁₀, k₁₀, r₁₁, k₁₁, r₁₂, k₁₂, r₁₃, k₁₃, r₁₄, k₁₄, r₁₅, k₁₅, rfl⟩ := chain
   have front : ForwardSimulation (@Cstrategy.semantics L.calls p) (@RTL.semantics L.calls r₈) := by
@@ -79,7 +82,7 @@ theorem strategy_forward (L : Library) (quiet : debug () = false) (chain : Compi
     refine compose_forward_simulations (Compiler.match_if_simulation RTL.semantics optim_redundancy
       Deadcodeproof.match_prog _ _ k₇ (fun p tp h => Deadcodeproof.transf_program_correct p tp h)) ?_
     exact Unusedglobproof.transf_program_correct k₈
-  have back : ForwardSimulation (@RTL.semantics (guarded L).calls r₈) (Open.semantics (Open.meaning L) xp) := by
+  have back : ForwardSimulation (@RTL.semantics (guarded L).calls r₈) (@Static.mach (guarded L).calls r₁₄) := by
     letI := (guarded L).calls
     refine compose_forward_simulations (Allocproof.transf_program_correct _ _ k₉) ?_
     refine compose_forward_simulations (Tunnelingproof.transf_program_correct _ _ k₁₀) ?_
@@ -87,17 +90,21 @@ theorem strategy_forward (L : Library) (quiet : debug () = false) (chain : Compi
     refine compose_forward_simulations (CleanupLabelsproof.transf_program_correct _ _ k₁₂) ?_
     refine compose_forward_simulations (Compiler.match_if_simulation Linear.semantics debug
       Debugvarproof.match_prog _ _ k₁₃ (fun p tp h => Debugvarproof.transf_program_correct p tp h)) ?_
-    refine compose_forward_simulations (letI := Static.origin; Stackingproof.transf_program_correct _ _ k₁₄
-      Static.returns (fun _ _ _ _ h => Static.returns_exists h)) ?_
-    exact Static.static_forward (Static.allowed_meaning L) quiet k₁₅ check exp
-  exact compose_forward_simulations front
-    (compose_forward_simulations (Static.rtl_typed L (Allocproof.wt_prog _ _ k₉)) back)
+    exact letI := Static.origin; Stackingproof.transf_program_correct _ _ k₁₄
+      Static.returns (fun _ _ _ _ h => Static.returns_exists h)
+  exact ⟨r₁₄, k₁₅, compose_forward_simulations front
+    (compose_forward_simulations (Static.rtl_typed L (Allocproof.wt_prog _ _ k₉)) back)⟩
 
-/-- **The compiler is correct up to the expanded assembly**, for every
-    evaluation order that C allows. -/
-theorem backward (L : Library) (quiet : debug () = false)
-    (chain : Compiler.match_prog p tp) (check : staticCheck tp = true)
-    (exp : Asmexpand.expand_program hooks tp = .ok xp) :
+/-- All passes, from the evaluation strategy to the expanded code. -/
+theorem strategy_forward (L : Library) (quiet : debug () = false) (chain : Compiler.match_prog p tp)
+    (check : staticCheck tp = true) (exp : Asmexpand.expand_program hooks tp = .ok xp) :
+    ForwardSimulation (@Cstrategy.semantics L.calls p) (Open.semantics (Open.meaning L) xp) := by
+  obtain ⟨_, gen, sim⟩ := mach_forward L chain
+  letI := (guarded L).calls
+  exact compose_forward_simulations sim (Static.static_forward (Static.allowed_meaning L) quiet gen check exp)
+
+theorem backward_of_forward (L : Library)
+    (forward : ForwardSimulation (@Cstrategy.semantics L.calls p) (Open.semantics (Open.meaning L) xp)) :
     BackwardSimulation (@Csem.semantics L.calls p) (Open.semantics (Open.meaning L) xp) := by
   letI := L.calls
   letI : Cstrategy.StrategyDecisions (Csem.globalenv p) :=
@@ -109,8 +116,54 @@ theorem backward (L : Library) (quiet : debug () = false)
   exact compose_backward_simulation target.sd_traces
     (factor_backward_simulation (Cstrategy.strategy_simulation p)
       (Csem.semantics_single_events p) source.ssr_well_behaved)
-    (forward_to_backward_simulation _ _
-      (factor_forward_simulation (strategy_forward L quiet chain check exp) target.sd_traces)
+    (forward_to_backward_simulation _ _ (factor_forward_simulation forward target.sd_traces)
       (atomic_receptive source) target)
+
+/-- **The compiler is correct up to the expanded assembly**, for every
+    evaluation order that C allows. -/
+theorem backward (L : Library) (quiet : debug () = false)
+    (chain : Compiler.match_prog p tp) (check : staticCheck tp = true)
+    (exp : Asmexpand.expand_program hooks tp = .ok xp) :
+    BackwardSimulation (@Csem.semantics L.calls p) (Open.semantics (Open.meaning L) xp) :=
+  backward_of_forward L (strategy_forward L quiet chain check exp)
+
+/-- **Without a bound on the stack:** the compiler is correct up to the
+    expanded assembly, or the execution runs out of stack. -/
+theorem backward_or_overflows (L : Library) (quiet : debug () = false)
+    (chain : Compiler.match_prog p tp) (check : codeCheck tp = true)
+    (exp : Asmexpand.expand_program hooks tp = .ok xp) :
+    BackwardSimulation (@Csem.semantics L.calls p) (Open.semantics (Open.meaning L) xp) ∨
+      ∃ t, Open.Overflows (Open.meaning L) xp t := by
+  obtain ⟨_, gen, sim⟩ := mach_forward L chain
+  letI := (guarded L).calls
+  exact (Static.code_forward (Static.allowed_meaning L) quiet gen check exp).imp_left fun forward =>
+    backward_of_forward L (compose_forward_simulations sim forward)
+
+/-- A program with one behaviour, which terminates: the expanded program has
+    exactly this behaviour, or it runs out of stack after a part of the
+    events. -/
+theorem terminates_or_overflows (L : Library) (quiet : debug () = false)
+    (chain : Compiler.match_prog p tp) (check : codeCheck tp = true)
+    (exp : Asmexpand.expand_program hooks tp = .ok xp) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls p) b → b = .Terminates t r) :
+    (∀ b, ProgramBehaves (Open.semantics (Open.meaning L) xp) b ↔ b = .Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Open.Overflows (Open.meaning L) xp t₁ := by
+  have strategy : ProgramBehaves (@Cstrategy.semantics L.calls p) (.Terminates t r) := by
+    letI := L.calls
+    letI : Cstrategy.StrategyDecisions (Csem.globalenv p) :=
+      ⟨fun _ _ _ _ => Classical.propDecidable _, fun _ _ _ _ _ _ => Classical.propDecidable _⟩
+    obtain ⟨b, hb⟩ := program_behaves_exists (Cstrategy.semantics p)
+    rw [← csem b (backward_simulation_same_safe_behavior (Cstrategy.strategy_simulation p)
+      (fun b hb => by rw [csem b hb]; trivial) hb)]
+    exact hb
+  obtain ⟨_, gen, sim⟩ := mach_forward L chain
+  have low := forward_simulation_same_safe_behavior sim strategy trivial
+  letI := (guarded L).calls
+  refine (Static.code_terminates (Static.allowed_meaning L) quiet gen check exp low).imp_left fun high b =>
+    ⟨fun hb => ?_, fun e => e ▸ high⟩
+  have same := program_behaves_deterministic (Open.deterministic (Open.meaning L) xp) high hb
+  cases b with
+  | Terminates t' r' => rw [same.1, same.2]
+  | _ => cases same
 
 end LCC.ExpandedCompiler

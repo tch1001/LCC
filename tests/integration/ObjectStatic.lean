@@ -65,6 +65,45 @@ private def loop (result : String) :=
 #guard accepted "int main(void){ int a[2000000]; a[0] = 1; return a[0]; }"
 #guard refused "int f(void){ int a[1100000]; a[0] = 1; return a[0]; } int main(void){ int a[1100000]; a[1] = 2; return a[1] + f(); }"
 
+/-! Without the bound, the theorem has a second case: out of stack. -/
+
+/-- How the expanded program ends: with a result, or at the start of a
+    function without room for its frame. -/
+private def follow (q : Asm.program) : Nat → Asm.State → Trace → Option (Option Int × String)
+  | 0, _, _ => none
+  | n+1, s@(.State rs _), t =>
+    let ge := Genv.globalenv q
+    let full : Bool := match rs .PC, rs (.IR .RSP) with
+      | .Vptr b o, .Vptr _ sp => match Genv.find_funct_ptr ge b with
+        | some (.Internal f) => match f.fn_code with
+          | .Psubq_ri .RSP k :: _ => o = POfs.zero ∧ POfs.unsigned sp < I64.unsigned k + 16
+          | _ => false
+        | _ => false
+      | _, _ => false
+    let text (t : Trace) := String.ofList ((printed t).map Char.ofNat)
+    if full then some (none, text t) else
+    match AsmexpandProof.exitResult s with
+    | some r => some (some (I32.signed r), text t)
+    | none =>
+      match AsmexpandProof.Open.tick (AsmexpandProof.Open.meaning console) ge s with
+      | some (s', u) => follow q n s' (t ++ u)
+      | none => none
+
+private def ending (text : String) (steps := 100000) : Option (Option Int × String) := do
+  let c ← capture {} "static.c" text
+  let (q, _) ← compileCode {} "static.c" c
+  follow q steps (← AsmexpandProof.start q) []
+
+private def deep (n : Nat) :=
+  "int puts(const char *); int f(int n){ int a[50000]; a[n%1000] = n; return n ? f(n-1) + a[n%1000] % 2 : 0; } " ++
+  s!"int main(void)\{ puts(\"start\"); int r = f({n}); puts(\"end\"); return r; }"
+
+#guard ending "int f(int n){ return n < 2 ? n : f(n-1) + f(n-2); } int main(void){ return f(9); }" == some (some 34, "")
+#guard refused (deep 5)
+#guard ending (deep 30) == some (some 15, "start\nend\n")
+#guard ending (deep 50) == some (none, "start\n")
+#guard ending (loop "q(x-1) + 1") == some (some 10, "")
+
 /-! Copies of structures are not in the static proof. -/
 #guard refused "struct s { int a[9]; }; struct s g; int main(void){ struct s x; x.a[8] = 5; g = x; return g.a[8]; }"
 
@@ -85,5 +124,9 @@ example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace}
 #print axioms ExpandedCompiler.backward
 #print axioms expanded_behaviors
 #print axioms compileStatic_behaviors
+#print axioms AsmexpandProof.Static.star_run
+#print axioms ExpandedCompiler.backward_or_overflows
+#print axioms expanded_or_overflows
+#print axioms compileCode_behaviors
 
 end LCC.Integration.ObjectStaticTests
