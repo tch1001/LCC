@@ -6,6 +6,7 @@ import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
 import LCC.X86.Binary.Calls.Functions
 import LCC.X86.Binary.Calls.Allocator
+import LCC.X86.Binary.Calls.Strings
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
 #print axioms decode_append
@@ -88,6 +89,9 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Entered.covered
 #print axioms checkImageServed_terminates
 #print axioms checkImageWrites_terminates
+#print axioms Seen.strings_same
+#print axioms Wanted.obeys
+#print axioms Answers.strings
 
 /-! ## External functions which exist -/
 
@@ -102,6 +106,15 @@ private def imported (a : Nat) (name : String) (args : List Xtype) (res : Xtype 
 private def heap := [imported 4096 "malloc" [.Xlong] .Xptr,imported 4112 "free" [.Xptr] .Xvoid,imported 4128 "puts" [.Xptr]]
 #guard shareable heap && !consistent heap
 #guard !shareable (imported 4128 "malloc" [.Xlong] .Xptr :: heap)
+#guard composable (imported 4144 "sprintf" [.Xptr,.Xptr,.Xint] :: imported 4144 "sprintf" [.Xptr,.Xptr] ::
+  imported 4160 "memcpy" [.Xptr,.Xptr,.Xlong] .Xptr :: heap)
+#guard composable [imported 4096 "snprintf" [.Xptr,.Xlong,.Xptr],imported 4096 "snprintf" [.Xptr,.Xlong,.Xptr,.Xfloat]]
+#guard !composable [imported 4096 "snprintf" [.Xptr,.Xlong,.Xptr],imported 4096 "snprintf" [.Xptr,.Xint,.Xptr]]
+#guard !composable [imported 4096 "memset" [.Xptr,.Xint,.Xlong] .Xptr,imported 4096 "memset" [.Xptr,.Xint,.Xint] .Xptr]
+#guard !composable [imported 4096 "memcpy" [.Xptr,.Xptr,.Xlong] .Xptr,imported 4096 "memmove" [.Xptr,.Xptr,.Xlong] .Xptr]
+-- Pieces are written one after the other, from the words of the arguments.
+#guard (let mm := pour [16,32] [(0,2,.bytes [7,8]),(1,-1,.copy 0 2 2)] fun a => a
+  (List.range 6).map (mm <| 15 + ·) == [15,16,17,7,8,20] && (List.range 4).map (mm <| 30 + ·) == [30,7,8,33])
 
 /-! ## Decoder -/
 
