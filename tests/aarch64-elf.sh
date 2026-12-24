@@ -9,7 +9,9 @@
 # to some numbers of bytes, all programs run with stacks of these sizes too, and
 # have to do the same or fault (tests/aarch64-overflow.py).
 #
-# HEAP is the number of bytes for malloc (2 MB by default).
+# HEAP is the number of bytes for malloc (2 MB by default). With MALLOC=1 the
+# memory comes from the `malloc` and `free` of the compiler instead, whose
+# correctness is part of `Executable.executable_heap`.
 #
 # The default is tests/c, tests/aarch64-elf and its directory units. The small
 # library of tests/aarch64-elf/include/start.h is compiled as part of each program,
@@ -28,7 +30,7 @@ preprocess() {
   local out=$1
   shift
   # shellcheck disable=SC2086
-  gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ ${HEAP:+-DHEAP=$HEAP} "$@" -I "$include" ${RUNTIME:+-I "$RUNTIME/include"} ${flags//-f*/} \
+  gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ ${HEAP:+-DHEAP=$HEAP} ${MALLOC:+-DNATIVE_HEAP} "$@" -I "$include" ${RUNTIME:+-I "$RUNTIME/include"} ${flags//-f*/} \
     -o "$out" "$work/$name.c"
 }
 for file in "$@"; do
@@ -56,6 +58,7 @@ for file in "$@"; do
   if message=$("$run" ${flags//-D*/} "${units[@]}" "$work/$name.elf" 2>&1); then
     sed 's/.*for \([0-9]*\) bytes of stack.*/\1/' <<< "$message" > "$work/$name.stack"
     sed 's/.*margin \([0-9]*\).*/\1/' <<< "$message" > "$work/$name.margin"
+    case $message in *"with malloc"*) touch "$work/$name.heap" ;; esac
     programs+=("$name=$file")
     case $message in *"no static bound"*) unbounded=$((unbounded + 1)) ;; esac
   else

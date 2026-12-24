@@ -2,11 +2,13 @@
   Test driver for `Executable.transf_c_executable`: compiles a preprocessed C
   file to a static ELF file for Linux on AArch64, without assembler or linker.
   Several files are compiled one by one to expanded assembly and then linked,
-  with `Executable.transf_c_units`.
+  with `Executable.transf_c_units`. A program that declares `malloc` or `free`
+  is compiled with `Executable.transf_c_heap` or `transf_c_units_heap`.
 
   Usage: aarch64-elf [OPTION...] FILE.i ... OUT
 -/
 import LCC.AArch64.ExecutableUnits
+import LCC.AArch64.ExecutableHeap
 import LCC.AArch64.Pipeline
 
 namespace LCC.AArch64.ElfFile
@@ -36,27 +38,30 @@ def stack (o : Pipeline.Options) (s : Pipeline.Source) : Except String (Option N
   let size := ((need + 15) / 16 * 16 + Expanded.libraryStack).toNat
   return if ExpandedBackend.bounded o.abi size lowered then some size else none
 
-/-- Library functions that the program needs and `Machine.stub` lacks. -/
-def undefined (o : Pipeline.Options) (s : Pipeline.Source) (need : Nat) : Except String (List String) := do
+/-- Library functions that the program needs and `Machine.heapStub` lacks, and
+    whether it needs one that `Machine.stub` lacks. -/
+def undefined (o : Pipeline.Options) (s : Pipeline.Source) (need : Nat) : Except String (List String × Bool) := do
   let (p, _) ← Pipeline.withOracles o s fun syms => MachineCompiler.transf_c_program syms need Machine.Elf.codeStart (check := false)
-  return (Machine.externals (LCC.Genv.globalenv p)).filterMap fun (_, ef) =>
-    if Machine.stub ef != [] then none else some <| match ef with
+  let used := Machine.externals (LCC.Genv.globalenv p)
+  let names := used.filterMap fun (_, ef) =>
+    if Machine.heapStub ef != [] then none else some <| match ef with
       | .EF_external name _ | .EF_builtin name _ | .EF_runtime name _ => name
       | _ => "a compiler builtin"
+  return (names, used.any fun (_, ef) => Machine.stub ef == [])
 
 def one (o : Pipeline.Options) (file text : String) : Except String (String × ByteArray) := do
   let (source, _) ← (Pipeline.parse o file text).mapError "\n".intercalate
   let source := { source with program := Executable.hosted (withoutBuiltins source.program) }
   let bound ← stack o source
   let need := bound.getD 0x100000
-  let names ← undefined o source need
+  let (names, heap) ← undefined o source need
   if !names.isEmpty then throw s!"undefined: {", ".intercalate names}"
   let f ← Pipeline.withOracles o source fun syms p =>
-    Executable.transf_c_executable syms need p bound.isSome
+    if heap then Executable.transf_c_heap syms need p bound.isSome else Executable.transf_c_executable syms need p bound.isSome
   let margin ← Pipeline.withOracles o source fun syms p => match Executable.margin syms p with
     | some n => .ok n
     | none => .error (msg "no margin")
-  return (s!"for {need} bytes of stack{if bound.isSome then "" else ", no static bound"}, margin {margin}", f)
+  return (s!"for {need} bytes of stack{if bound.isSome then "" else ", no static bound"}{if heap then ", with malloc" else ""}, margin {margin}", f)
 
 /-! ## Several units
 
@@ -126,12 +131,16 @@ def several (o : Pipeline.Options) (files : List (String × String)) : Except St
   let linked ← Pipeline.withOracles o source fun syms _ =>
     (Target.compileUnits (ExpandedCompiler.compile syms) ps).bind ExpandedCompiler.link
   let names := linked.prog_defs.filterMap fun
-    | (id, .Gfun (.External ef)) => if Machine.stub ef != [] then none else some (Atoms.extern_atom atoms id)
+    | (id, .Gfun (.External ef)) => if Machine.heapStub ef != [] then none else some (Atoms.extern_atom atoms id)
     | _ => none
   if !names.isEmpty then throw s!"undefined: {", ".intercalate names}"
-  let f ← Pipeline.withOracles o source fun syms _ => Executable.transf_c_units syms need ps bounded
+  let heap := linked.prog_defs.any fun
+    | (_, .Gfun (.External ef)) => Machine.stub ef == []
+    | _ => false
+  let f ← Pipeline.withOracles o source fun syms _ =>
+    if heap then Executable.transf_c_units_heap syms need ps bounded else Executable.transf_c_units syms need ps bounded
   let some margin := Executable.linearMargin o.abi q | throw "no margin"
-  return (s!"{files.length} units, for {need} bytes of stack{if bounded then "" else ", no static bound"}, margin {margin}", f)
+  return (s!"{files.length} units, for {need} bytes of stack{if bounded then "" else ", no static bound"}{if heap then ", with malloc" else ""}, margin {margin}", f)
 
 def main (args : List String) : IO UInt32 := do
   let (options, files) := args.partition (·.startsWith "-")

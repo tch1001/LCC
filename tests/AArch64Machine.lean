@@ -6,6 +6,7 @@
 import LCC.AArch64.Overflow
 import LCC.AArch64.SafeEnding
 import LCC.AArch64.ExecutableUnits
+import LCC.AArch64.ExecutableHeap
 import LCC.AArch64.Machine.CopyStep
 import LCC.AArch64.Machine.VolatileStep
 
@@ -63,6 +64,14 @@ namespace LCC.AArch64
 #print axioms Executable.overflow_defined
 #print axioms Machine.exec_writes
 #print axioms Machine.exec_reads
+#print axioms Machine.malloc_memory
+#print axioms Machine.malloc_done
+#print axioms Machine.heap_simulation
+#print axioms Machine.heap_full
+#print axioms Machine.heap_forward
+#print axioms Executable.executable_heap
+#print axioms Executable.heap_defined
+#print axioms Executable.units_heap
 
 namespace Machine
 open Asm
@@ -109,6 +118,33 @@ def words (i : Instruction) : Option (List Word) := (lower nowhere 0x1000 i).map
 /-- Every encoding is decoded again (`decode_encode`); other words are refused. -/
 def refused : List Word := [0x00000000#32, 0xffffffff#32, 0x4e208400#32, 0xd4000001#32, 0xb8bfc000#32]
 #guard refused.all fun w => (decode w).isNone
+
+/-! ## `malloc` -/
+
+-- mov x1, #1<<36; ldr x2, [x1]; add x3, x0, #31; orr x3, xzr, x3, lsr #4; add x3, x2, x3, lsl #4;
+-- orr x4, x0, x3; orr x4, xzr, x4, lsr #30; cmp x4, #0; csel x4, x1, xzr, eq; str x3, [x4];
+-- add x0, x1, x2; add x0, x0, #16; ret
+#guard mallocCode == [0xd2c00201#32, 0xf9400022#32, 0x91007c03#32, 0xaa4313e3#32, 0x8b031043#32, 0xaa030004#32, 0xaa447be4#32,
+  0xf100009f#32, 0x9a9f0024#32, 0xf9000083#32, 0x8b020020#32, 0x91004000#32, 0xd65f03c0#32]
+
+/-- `malloc` with argument `n`, when `used` bytes are in use: the result and
+    the new number of bytes. -/
+def mallocs (used n : Nat) : Option (Nat × Nat) :=
+  let code := look (storeWords ∅ 0x1000 mallocCode)
+  let s : MState := { x := fun r => if r = 0 then BitVec.ofNat 64 n else if r = 30 then 0x2000 else 0, sp := 0, pc := 0x1000, d := fun _ => 0
+                      flags := ⟨false, false, false, false⟩, mem := writeBytes code arena 8 (BitVec.ofNat 64 used) }
+  ((List.range 13).foldlM (fun s _ => if fetch s = mallocStore.encode ∧ s.x 4 = 0 then none else advance s) s).map fun s =>
+    ((s.x 0).toNat - heapBase, (cellOf s.mem).toNat)
+
+#guard mallocs 0 0 == some (16, 16)
+#guard mallocs 0 1 == some (16, 32)
+#guard mallocs 64 48 == some (80, 128)
+#guard mallocs 64 49 == some (80, 144)
+#guard mallocs 0 (2 ^ 30 - 32) == some (16, 2 ^ 30 - 16)
+#guard mallocs 0 (2 ^ 30 - 31) == none
+#guard mallocs (2 ^ 30 - 48) 16 == some (2 ^ 30 - 32, 2 ^ 30 - 16)
+#guard mallocs (2 ^ 30 - 48) 17 == none
+#guard mallocs 0 (2 ^ 64 - 1) == none
 
 /-! ## A loaded program -/
 

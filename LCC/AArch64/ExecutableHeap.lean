@@ -15,6 +15,7 @@
   the executions fit.
 -/
 import LCC.AArch64.SafeEnding
+import LCC.AArch64.ExecutableUnits
 import LCC.AArch64.Machine.HeapSemantics
 
 namespace LCC.AArch64.Executable
@@ -39,14 +40,20 @@ def transf_c_heap (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) (check
 
 omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
   [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
-theorem ofLinearHeap_ok {syms : Asmgen.Symbols} {N : Nat} {q : Linear.program} {check : Bool} {f : ByteArray}
-    (h : ofLinearHeap syms N q check = .ok f) : ∃ xp r, MachineBackend.compile abi.kind syms N Elf.codeStart q heapStub check = .ok (xp, r) ∧
+theorem ofLinearHeap_ok {syms : Asmgen.Symbols} {N : Nat} {q : Linear.program} {check : Bool} {f : ByteArray} :
+    ofLinearHeap syms N q check = .ok f ↔ ∃ xp r, MachineBackend.compile abi.kind syms N Elf.codeStart q heapStub check = .ok (xp, r) ∧
       onlyHeap xp = true ∧ Elf.write r true = some f := by
-  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
-  dsimp only at h
-  split at h <;> try contradiction
-  split at h <;> cases h
-  exact ⟨xp, r, compiled, by assumption, by assumption⟩
+  constructor
+  · intro h
+    obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
+    dsimp only at h
+    split at h <;> try contradiction
+    split at h <;> cases h
+    exact ⟨xp, r, compiled, by assumption, by assumption⟩
+  · rintro ⟨xp, r, compiled, only, written⟩
+    refine bind_ok.mpr ⟨(xp, r), compiled, ?_⟩
+    dsimp only
+    rw [if_pos only, written]
 
 attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions Elf.caller
 
@@ -75,7 +82,7 @@ theorem linear_heap (source : ForwardSimulation (Cstrategy.semantics p) (Linear.
     (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
     ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ UntilFull (Elf.zones f N s.sp) symbols s b b' := by
-  obtain ⟨xp, r, compiled, only, written⟩ := ofLinearHeap_ok h
+  obtain ⟨xp, r, compiled, only, written⟩ := ofLinearHeap_ok.mp h
   obtain ⟨translated, loads⟩ := MachineBackend.compile_inv compiled fits
   obtain ⟨s', first, sp, ne, ne', launch⟩ := Elf.started_launch written started
   obtain ⟨-, zero, null, mid, limit, data, stack, own⟩ := Elf.written_heap written started
@@ -158,5 +165,59 @@ theorem heap_defined (h : transf_c_heap syms N p check = .ok f)
   · exact .inl source
   · exact (csem_safe safe _ source).elim
   · exact .inr ⟨b', t, u, source, begins, e, run, full⟩
+
+/-! ## Several units -/
+
+/-- `write` with an arena. -/
+def writeHeap (align : Ident → Nat) (N : Nat) (xp : Asm.Program) : Res ByteArray :=
+  if (N : Int) % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned then
+    match load xp align Elf.codeStart N heapStub with
+    | some r =>
+      if onlyHeap xp then
+        match Elf.write r true with
+        | some f => .ok f
+        | none => .error (msg "AArch64: the program has no executable file")
+      else .error (msg "AArch64: undefined functions")
+    | none => .error (msg "AArch64: the program cannot be loaded")
+  else .error (msg "AArch64: size of the stack")
+
+/-- `transf_c_units` for units that may call `malloc` and `free`. -/
+def transf_c_units_heap (syms : Asmgen.Symbols) (N : Nat) (ps : NList Csyntax.program) (check : Bool := true) : Res ByteArray :=
+  (compileUnits (ExpandedCompiler.compile syms) ps).bind fun ts =>
+    if check = true → unitsBounded syms N ps = true then (ExpandedCompiler.link ts).bind (writeHeap syms.alignment N)
+    else .error (msg "AArch64: no static bound for the stack of this program")
+
+variable {ps : NList Csyntax.program}
+
+/-- **The same for units that are compiled one by one.** -/
+theorem units_heap (h : transf_c_units_heap syms N ps check = .ok f) (linked : link_list ps = some p)
+    (fits : check = false → UnitsFit syms N ps) (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
+    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ UntilFull (Elf.zones f N s.sp) symbols s b b' := by
+  obtain ⟨ts, units, h⟩ := bind_ok.mp h
+  split at h
+  case isFalse => cases h
+  rename_i bounded
+  obtain ⟨xp, linked', h⟩ := bind_ok.mp h
+  obtain ⟨q, xp', lowered, lt, compiled, sim⟩ := ExpandedCompiler.units_link p units linked
+  cases (ExpandedCompiler.link_ok.mp linked').symm.trans lt
+  simp only [unitsBounded, lowered] at bounded
+  unfold writeHeap at h
+  split at h
+  case isFalse => cases h
+  rename_i size
+  split at h
+  case h_2 => cases h
+  rename_i r loads
+  split at h
+  case isFalse => cases h
+  rename_i only
+  split at h <;> cases h
+  rename_i written
+  have h : ofLinearHeap syms N q check = .ok f := by
+    refine ofLinearHeap_ok.mpr ⟨xp, r, ?_, only, written⟩
+    rw [MachineBackend.compile, if_pos size, if_pos bounded, compiled]
+    simp only [Res.bind, loads]
+  exact linear_heap sim h (fun e => fits e q lowered) started symbols hb
 
 end LCC.AArch64.Executable
