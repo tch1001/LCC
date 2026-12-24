@@ -342,7 +342,7 @@ def integral : Asm.Instruction → List Ireg
   | .Psall_ri d _ | .Pshrl_ri d _ | .Psarl_ri d _ | .Prorl_ri d _ | .Prorq_ri d _
   | .Pandl_ri d _ | .Pandl_rr d _ | .Porl_ri d _ | .Porl_rr d _ | .Pxorl_ri d _ | .Pxorl_rr d _
   | .Pandq_ri d _ | .Pandq_rr d _ | .Porq_ri d _ | .Porq_rr d _ | .Pxorq_ri d _ | .Pxorq_rr d _
-  | .Pnegq d | .Pnotq d | .Psetcc _ d | .Pshld_ri d _ _
+  | .Pbswap32 d | .Pbswap64 d | .Pnegq d | .Pnotq d | .Psetcc _ d | .Pshld_ri d _ _
   | .Pcvttsd2si_rf d _ | .Pcvttsd2sl_rf d _ | .Pcvttss2si_rf d _ | .Pcvttss2sl_rf d _ => [d]
   | .Pcltd | .Pcqto => [.RDX]
   | .Pimull_r _ | .Pimulq_r _ | .Pmull_r _ | .Pmulq_r _
@@ -744,6 +744,11 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
       (undefined : ∀ v ∈ V, v.id ≠ id) (sp : d ≠ .RSP)
       (next : f.Reaches (k+1) (A.loaded .Mint64 d none) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pmov_rs d id)
+  /-- Truncation has no machine instruction. The run shows that the upper half
+      is zero already, as a jump table needs it. -/
+  | narrow {d} (checked : guard = true) (sp : d ≠ .RSP)
+      (next : f.Reaches (k+1) (({ A with short := num d :: A.short } : Abs).after (.Pmovls_rr d) []) pc) :
+      Certified T V f k A pc guard [] (.Pmovls_rr d)
   | readAny {i d ch a x size} (checked : guard = true) (form : access i = some (.load d ch,a))
       (place : address a = some x) (code : f.fetch pc = some ⟨size,loadOp ch (num d) x⟩) (sp : d ≠ .RSP)
       (next : f.Reaches (k+1) (A.loaded ch d none) (pc+size)) : Certified T V f k A pc guard [pc] i
@@ -927,6 +932,20 @@ theorem certifyString_sound {T V f k A pc i} (h : certifyString f k A pc i = tru
   obtain ⟨⟨rfl,hc⟩,hn⟩ := h
   exact .string rfl hi hf hc (Fn.reaches_sound hn)
 
+def certifyNarrow (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (emits : List Nat) (i : Asm.Instruction) : Bool :=
+  match i with
+  | .Pmovls_rr d => decide (emits = [] ∧ d ≠ .RSP) &&
+      f.reaches (k+1) (({ A with short := num d :: A.short } : Abs).after (.Pmovls_rr d) []) pc
+  | _ => false
+
+theorem certifyNarrow_sound {T V f k A pc emits i} (h : certifyNarrow f k A pc emits i = true) :
+    Certified T V f k A pc true emits i := by
+  unfold certifyNarrow at h
+  split at h <;> try contradiction
+  obtain ⟨h,hn⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨rfl,sp⟩ := of_decide_eq_true h
+  exact .narrow rfl sp (Fn.reaches_sound hn)
+
 /-- Accesses through any register, for guarded lines. -/
 def certifyAny (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) : Bool :=
   match access i, f.fetch pc with
@@ -1067,6 +1086,7 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
 def certify (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (l : Line) : Bool :=
   certifyTable f A l.pc l.emits l.instr ||
   certifyPlain f k A l.pc l.emits l.instr ||
+    l.guard && certifyNarrow f k A l.pc l.emits l.instr ||
     (l.guard || settled V A l.instr) && certifyCompare f k A l.pc l.emits l.instr ||
     decide (l.emits = [l.pc]) &&
       (certifyStack f k A l.pc l.instr || certifyData T V f k A l.pc l.instr ||
@@ -1340,8 +1360,12 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
   rcases Bool.or_eq_true_iff.mp h with h | h
   · rcases Bool.or_eq_true_iff.mp h with h | h
     · rcases Bool.or_eq_true_iff.mp h with h | h
-      · exact certifyTable_sound h
-      · exact certifyPlain_sound h
+      · rcases Bool.or_eq_true_iff.mp h with h | h
+        · exact certifyTable_sound h
+        · exact certifyPlain_sound h
+      · obtain ⟨hg,h⟩ := Bool.and_eq_true_iff.mp h
+        rw [hg]
+        exact certifyNarrow_sound h
     · obtain ⟨hg,h⟩ := Bool.and_eq_true_iff.mp h
       exact certifyCompare_sound (Bool.or_eq_true_iff.mp hg) h
   obtain ⟨he,h⟩ := Bool.and_eq_true_iff.mp h

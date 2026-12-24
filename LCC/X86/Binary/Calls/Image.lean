@@ -279,7 +279,7 @@ def decodeLines (f : Calls.Fn) (joins : Bool) (marks : Nat → Bool) : Nat → N
     match marks k, code with
     | true, i' :: _ => ⟨i,facts.headD none,pc,[pc,next],needsPair (facts.headD none) i i',true⟩ ::
         decodeLines f joins marks (k+1) next code facts.tail
-    | mark, _ => ⟨i,facts.headD none,pc,emits,needs joins (facts.headD none) i,mark⟩ ::
+    | mark, _ => ⟨i,facts.headD none,pc,emits,needs joins (facts.headD none) i || narrows (facts.headD none) i code.head?,mark⟩ ::
         decodeLines f joins marks (k+1) next code facts.tail
   | _, _, [], _ => []
 

@@ -36,7 +36,7 @@ def retains : Asm.Instruction → Bool
   | .Pcvtsd2ss_ff .. | .Pcvtss2sd_ff .. | .Pcvttsd2si_rf .. | .Pcvtsi2sd_fr .. | .Pcvttss2si_rf ..
   | .Pcvtsi2ss_fr .. | .Pcvttsd2sl_rf .. | .Pcvtsl2sd_fr .. | .Pcvttss2sl_rf .. | .Pcvtsl2ss_fr ..
   | .Paddd_ff .. | .Psubd_ff .. | .Pmuld_ff .. | .Pdivd_ff .. | .Padds_ff .. | .Psubs_ff ..
-  | .Pmuls_ff .. | .Pdivs_ff .. | .Psqrtsd .. => true
+  | .Pmuls_ff .. | .Pdivs_ff .. | .Psqrtsd .. | .Pbswap32 _ | .Pbswap64 _ => true
   | _ => false
 
 private theorem floats_alike {x y : Val} {rs rs' : regset} (h : Alike rs rs') :

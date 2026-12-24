@@ -244,6 +244,9 @@ def transfer (w : Nat) : Nat → Word → Word → State → State
   | n+1, src, dst, s => transfer w n (src + BitVec.ofNat 64 w) (dst + BitVec.ofNat 64 w)
       { s with mem := write s.mem dst.toNat (Machine.fetch s.mem src.toNat w) }
 
+/-- The bytes in the opposite order. -/
+def reversed {w : Nat} (x : BitVec w) : BitVec w := BitVec.ofNat w (unsigned (digits (w/8) x.toNat).reverse)
+
 /-- One instruction, given the address of its successor. -/
 def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State :=
   let r := s.regs
@@ -269,6 +272,8 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
       some { t with regs := (v.map (set32 r d)).getD r, flags := settle f choice }
   | .unary wide .not d =>
     some { t with regs := if wide then set r d (~~~ r d) else set32 r d (~~~ low (r d)) }
+  | .unary wide .swap d =>
+    some { t with regs := if wide then set r d (reversed (r d)) else set32 r d (reversed (low (r d))) }
   | .unary wide .neg d =>
     if wide then some { t with regs := set r d (-(r d)), flags := settle (subFlags 0 (r d)) choice }
     else some { t with regs := set32 r d (-(low (r d))), flags := settle (subFlags 0 (low (r d))) choice }

@@ -510,6 +510,8 @@ def lower : Asm.Instruction → Option (List Op)
   | .Pnegq d => some [.unary true .neg (num d)]
   | .Pnotl d => some [.unary false .not (num d)]
   | .Pnotq d => some [.unary true .not (num d)]
+  | .Pbswap32 d => some [.unary false .swap (num d)]
+  | .Pbswap64 d => some [.unary true .swap (num d)]
   | .Paddl_ri d n => some [.alu false .add (num d) (.imm (I32.signed n))]
   | .Paddq_ri d n => some [.alu true .add (num d) (.imm (I64.signed n))]
   | .Psubl_rr d s => some [.alu false .sub (num d) (.reg (num s))]
@@ -1014,6 +1016,12 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
   case Pnotq d =>
     cases hl; cases hx
     exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.notl rfl (hr _)⟩
+  case Pbswap32 d =>
+    cases hl; cases hx
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.swap32 (low_wide _) (hr _)⟩
+  case Pbswap64 d =>
+    cases hl; cases hx
+    exact one_keep hr hv hf rfl fun _ _ => ⟨_,rfl,.swap64 rfl (hr _)⟩
   case Pxorl_r d =>
     cases hl; cases hx
     exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,(low_wide _).trans BitVec.xor_self⟩
