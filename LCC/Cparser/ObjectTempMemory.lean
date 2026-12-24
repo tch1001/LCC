@@ -162,28 +162,27 @@ theorem parting (h : Into S X w u) (hS : ∀ b, S b → valid_block w.right b) (
     refine ⟨(h.fresh hb hu).1, fun hv => hd ⟨hb, b', d, hu, ((h.fresh hb hu).2 hv).1⟩⟩
   · intro b hb
     simpa [valid_block, exit_nextblock] using h.left hb
-  · intro Z Z' hZ
-    induction hZ with
-    | nil => exact .nil
-    | left _ ih => exact .left ih
-    | right hb _ ih => exact .right hb ih
-    | both ha _ ih =>
-      have key : ∀ {b b'}, u.maps b b' → (∃ hb : part D u.map b = some (b', 0), True) ∨ S b' := by
-        intro b b' hb
-        by_cases hd : D b
-        · obtain ⟨_, c, d, hc, hs⟩ := hd
-          have := hb.symm.trans hc; cases this
-          exact .inr hs
-        · exact .inl ⟨part_some.mpr ⟨hd, hb⟩, trivial⟩
-      cases ha with
-      | done hb => rcases key hb with ⟨hb, _⟩ | hs
-                   · exact .both (.done hb) ih
-                   · exact .left (.right (hE _ hs) ih)
-      | same ha => cases ha with
-        | event => exact .both (.same .event) ih
-        | bytes hb => rcases key hb with ⟨hb, _⟩ | hs
-                      · exact .both (.same (.bytes hb)) ih
-                      · exact .left (.right (hE _ hs) ih)
+  · refine fun hZ => ⟨fun c hc => ?_, hZ.events⟩
+    have key : ∀ {b b'}, u.maps b b' → (∃ hb : part D u.map b = some (b', 0), True) ∨ S b' := by
+      intro b b' hb
+      by_cases hd : D b
+      · obtain ⟨_, c, d, hc, hs⟩ := hd
+        have := hb.symm.trans hc; cases this
+        exact .inr hs
+      · exact .inl ⟨part_some.mpr ⟨hd, hb⟩, trivial⟩
+    rcases hZ.cover c hc with ⟨a, ha, hr⟩ | h
+    · cases hr with
+      | done hb =>
+        rcases key hb with ⟨hb, _⟩ | hs
+        · exact .inl ⟨_, ha, .done hb⟩
+        · exact .inr ⟨_, _, _, _, rfl, hE _ hs⟩
+      | same hr => cases hr with
+        | event => exact .inl ⟨_, ha, .same .event⟩
+        | bytes hb =>
+          rcases key hb with ⟨hb, _⟩ | hs
+          · exact .inl ⟨_, ha, .same (.bytes hb)⟩
+          · exact .inr ⟨_, _, _, _, rfl, hE _ hs⟩
+    · exact .inr h
   · exact fun b b' hb hu => part_some.mpr ⟨fun hd => hb (hD b hd), hu⟩
 
 /-! ## The end of a part of the program -/
