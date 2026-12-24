@@ -232,7 +232,7 @@ def routine (nr file : BitVec 8) (buffer : Address) : List Item :=
   asking nr file ++ .data svc :: answered ++ [ret, .data buffer]
 
 /-- The state after an instruction that sets a register. -/
-def put (d : Reg) (v : BitVec 32) (s : MState) : MState := (s.setR d v).next
+def assign (d : Reg) (v : BitVec 32) (s : MState) : MState := (s.setR d v).next
 
 /-- The state after `strb d, [n]`. -/
 def store (n d : Reg) (s : MState) : MState := ({ s with mem := upd s.mem (s.x n) ((s.x d).setWidth 8) } : MState).next
@@ -240,22 +240,22 @@ def store (n d : Reg) (s : MState) : MState := ({ s with mem := upd s.mem (s.x n
 /-- The state in which the routine asks the kernel: R1 is the address of the
     byte, R3 its old value, and R12 the old R7. -/
 def ask (nr file : BitVec 8) (buffer : Address) (s : MState) : MState :=
-  let s₁ := put 1 buffer s
-  let s₂ := put 3 ((s₁.mem (s₁.x 1)).setWidth 32) s₁
+  let s₁ := assign 1 buffer s
+  let s₂ := assign 3 ((s₁.mem (s₁.x 1)).setWidth 32) s₁
   let s₃ := store 1 0 s₂
-  let s₄ := put 12 (s₃.x 7) s₃
-  let s₅ := put 7 (nr.setWidth 32) s₄
-  let s₆ := put 0 (file.setWidth 32) s₅
-  put 2 ((1 : BitVec 8).setWidth 32) s₆
+  let s₄ := assign 12 (s₃.x 7) s₃
+  let s₅ := assign 7 (nr.setWidth 32) s₄
+  let s₆ := assign 0 (file.setWidth 32) s₅
+  assign 2 ((1 : BitVec 8).setWidth 32) s₆
 
 /-- The state before the routine returns, from the one that the kernel left:
     the result is the byte if the answer was 1, and -1 otherwise. -/
 def settled (q : MState) : MState :=
   let q₁ : MState := ({ q with flags := (addWithCarry (q.x 0) (~~~((1 : BitVec 8).setWidth 32)) true).2 } : MState).next
-  let q₂ := put 0 (if holds 0 q₁.flags then (q₁.mem (q₁.x 1)).setWidth 32 else q₁.x 0) q₁
-  let q₃ := put 0 (if holds 1 q₂.flags then -1 else q₂.x 0) q₂
+  let q₂ := assign 0 (if holds 0 q₁.flags then (q₁.mem (q₁.x 1)).setWidth 32 else q₁.x 0) q₁
+  let q₃ := assign 0 (if holds 1 q₂.flags then -1 else q₂.x 0) q₂
   let q₄ := store 1 3 q₃
-  put 7 (q₄.x 12) q₄
+  assign 7 (q₄.x 12) q₄
 
 /-- The state in which the routine has returned. -/
 def back (q : MState) : MState := { settled q with pc := (settled q).x 14 }
@@ -348,7 +348,7 @@ theorem back_x (q : MState) (r : Reg) : (back q).x r = (settled q).x r := rfl
 
 /-- The result: the byte in memory, if the kernel left 1 in R0. -/
 theorem settled_value (q : MState) : (settled q).x 0 = if q.x 0 = 1 then (q.mem (q.x 1)).setWidth 32 else -1 := by
-  simp only [settled, put, store, MState.setR, MState.next, upd_at, BitVec.reduceEq, reduceIte]
+  simp only [settled, assign, store, MState.setR, MState.next, upd_at, BitVec.reduceEq, reduceIte]
   have ne : ∀ f, holds (1 : BitVec 4) f = !f.z := holds_ne
   have eq : ∀ f, holds (0 : BitVec 4) f = f.z := holds_eq
   rw [ne, eq, compare_one]

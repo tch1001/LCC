@@ -50,6 +50,19 @@ def provided (soft : Bool) (buffer : Address) (ef : ExternalFunction) : Option (
   | some st => some st.code
   | none => routineOf buffer ef
 
+/-- Which functions have code does not depend on the address of the byte. -/
+theorem provided_some {ef : ExternalFunction} (b b' : Address) (h : provided soft b ef ≠ none) : provided soft b' ef ≠ none := by
+  unfold provided at h ⊢
+  cases hst : stub soft ef with
+  | some st => simp
+  | none =>
+    rw [hst] at h
+    cases ef with
+    | EF_external name sg =>
+      simp only [routineOf, ne_eq, Option.map_eq_none_iff] at h ⊢
+      exact h
+    | _ => exact absurd rfl h
+
 /-- The library of a process: the functions of `Stubs.lean` run as machine
     code, and `putchar` and `getchar` do what their code does, with the answer
     of the kernel in the middle. `ok` says which answers there are. -/
