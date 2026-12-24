@@ -93,11 +93,9 @@ int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(
 #eval accept "struct S{long v[4];}; struct S up(struct S s){s.v[3]++; return s;} int main(void){struct S s={{1,2,3,4}}; s=up(up(s)); return s.v[3];}" 6
 #eval accept "int main(void){return 3;}" 3
 
--- Two calls without an order that print, a result without a value, and a
--- member of a result, whose object is gone in C.
+-- Two calls without an order that print, and a result without a value.
 #eval undefined (P ++ "int main(void){return sum(add(say(1),say(2)));}")
 #eval undefined (P ++ "struct P none(void){} int main(void){return sum(none());}")
-#eval undefined (P ++ "int main(void){return mk(1,2).x;}")
 
 /-! Compound literals -/
 
@@ -142,6 +140,13 @@ int at(struct P *p){return p->x*10+p->y;} int printf(const char *, ...); "
   "struct P{int x,y;}; struct P f(void){struct P p={1,2},q={3,4}; return q;} int main(void){struct P p=f(); return p.x;}"
 #eval altered "struct P{int x;}; struct Q{char x;}; struct P f(void){struct P p={1}; return p;} int main(void){f(); return 0;}"
   "struct P{int x;}; struct Q{char x;}; struct Q f(void){struct Q p={1}; return p;} int main(void){f(); return 0;}"
+
+-- Members of structure values.
+#eval accept (P ++ "int main(void){return mk(1,2).x*10+mk(3,4).y;}") 14
+#eval accept (P ++ "int main(void){struct P a=mk(1,2),b=mk(3,4),c; int r=(c=b).x*100; r+=(a.x?a:b).y*10; r+=(a.x=5,a).x; return r+c.y;}") 329
+#eval accept "struct A{int v[3]; char c;}; struct A mk(int n){struct A a={{n,n+1,n+2},7}; return a;} int main(void){int i=1; return mk(4).v[i]*10+mk(2).v[2]+mk(0).c;}" 61
+#eval undefined "struct P{int x,y;}; struct P mk(int x){struct P p; p.x=x; return p;} int main(void){return mk(1).y;}"
+#eval altered (P ++ "int main(void){return mk(1,2).x;}") (P ++ "int main(void){return mk(1,2).y;}")
 
 -- Without the option such calls have no value, in the source as in the unit.
 #eval do
