@@ -386,11 +386,11 @@ All of them compile C or RTL programs and run or compare the results.
 * `tests/aarch64-select.py DIR FIRST LAST` writes C files for instruction
   selection, constant propagation and the addressing modes: 40 functions a
   file over random expressions with the constants, shifts, masks, casts,
-  comparisons and array accesses for which `SelectOp.vp`, `SelectLong.vp`,
-  `SelectDiv.vp`, `ConstpropOp.vp` and `CombineOp.v` have special cases; a
-  fifth of them call an inline function with constant arguments. They go
-  through the two comparisons, of the assembly and of the intermediate
-  programs.
+  comparisons, array accesses and builtin functions for which `SelectOp.vp`,
+  `SelectLong.vp`, `SelectDiv.vp`, `ConstpropOp.vp`, `CombineOp.v` and
+  `Builtins0.v` have special cases; a fifth of them call an inline function
+  with constant arguments. They go through the two comparisons, of the
+  assembly and of the intermediate programs.
 * `tests/aarch64-dumps.sh linux|macos`: the intermediate programs against
   upstream on the same files: the 15 files that `-dparse -dc -dclight
   -dcminor -drtl -dltl -dmach` write for a program.
@@ -440,7 +440,7 @@ The other rows are the first agent's:
 | comparison with upstream, 301 C files | 296 identical, 1 corrected prologue, 4 rejected by both | 294 identical, 3 corrected prologues, 4 rejected by both |
 | the same with `-O0`, `-Os` and 6 other sets of options | no other difference | no other difference |
 | calling conventions, 300 generated files (2400 functions, 7200 calls) | all identical | all identical |
-| instruction selection, 300 generated files (12000 functions) | assembly identical; all 15 files of the intermediate programs identical | the same |
+| instruction selection, 300 generated files (12000 functions, 3500 calls of the 25 builtin functions with a semantics) | assembly identical, also with `-O0`, `-Os`, `-Obranchless` and 4 other sets of options; all 15 files of the intermediate programs identical | assembly and intermediate programs identical |
 | intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |

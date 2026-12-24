@@ -9,7 +9,7 @@ writes DIR/selN.c for the seeds FIRST to LAST. Each file has 40 functions.
 Most return a random expression over their parameters: integer and
 floating-point arithmetic of every width, shifts by constants and by
 variables, masks, extensions by casts, comparisons, conditional expressions,
-and accesses to global arrays with computed indices. The constants are the
+the builtin functions, and accesses to global arrays with computed indices. The constants are the
 ones for which the selection has special cases (powers of two, masks, bit
 patterns of logical immediates, values near the ends of the ranges). Some
 functions test such an expression in an `if`, and some call an inline
@@ -31,6 +31,11 @@ CONSTANTS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 15, 16, 17, 24, 31, 32, 33, 48, 
              0x123456, 0x12345678]
 LONGS = [0x100000000, 0xffffffff00000000, 0x7fffffffffffffff, 0x8000000000000000, 0xff00ff00ff00ff00,
          0x0000ffffffff0000, 0x123456789abcdef, 0x5555555555555555, 0xfffffffffffff000]
+BUILTINS = [("clz", False), ("clzl", True), ("clzll", True), ("ctz", False), ("ctzl", True), ("ctzll", True),
+            ("bswap", False), ("bswap32", False), ("bswap16", False), ("bswap64", True), ("cls", False),
+            ("clsl", True), ("clsll", True), ("sel", False), ("expect", True)]
+FLOAT_BUILTINS = [("fabs", 1), ("fabsf", 1), ("fsqrt", 1), ("sqrt", 1), ("fmadd", 3), ("fmsub", 3),
+                  ("fnmadd", 3), ("fnmsub", 3), ("fmax", 2), ("fmin", 2), ("sel", 2)]
 ARRAYS = {"gc": "signed char", "guc": "unsigned char", "gs": "short", "gus": "unsigned short", "gi": "int",
           "gu": "unsigned", "gl": "long", "gul": "unsigned long"}
 
@@ -91,8 +96,15 @@ class Gen:
             return f"({self.any(depth - 1)} {op} {self.any(depth - 1)})"
         if k < 0.85:
             return f"({self.condition(depth - 1)} ? {a()} : {a()})"
-        if k < 0.93:
+        if k < 0.91:
             return self.memory(depth - 1, wide)
+        if k < 0.95:
+            name, wide_argument = r.choice(BUILTINS)
+            if name == "sel":
+                return f"__builtin_sel({self.condition(depth - 1)}, {a()}, {a()})"
+            if name == "expect":
+                return f"__builtin_expect({self.integer(depth - 1, True)}, {self.constant(True)})"
+            return f"__builtin_{name}({self.integer(depth - 1, wide_argument)})"
         if k < 0.97:
             return f"({'long' if wide else 'int'}){self.floating(depth - 1)}"
         return f"(({'unsigned long' if wide else 'unsigned'}){a()} {r.choice(['>>', '/', '%'])} " \
@@ -112,8 +124,13 @@ class Gen:
             return f"({r.choice(FLOATS)}){self.integer(depth - 1, r.random() < 0.5)}"
         if k < 0.85:
             return f"({r.choice(FLOATS)}){a()}"
-        if k < 0.93:
+        if k < 0.90:
             return f"({self.condition(depth - 1)} ? {a()} : {a()})"
+        if k < 0.96:
+            name, arity = r.choice(FLOAT_BUILTINS)
+            if name == "sel":
+                return f"__builtin_sel({self.condition(depth - 1)}, (double){a()}, (double){a()})"
+            return f"__builtin_{name}({', '.join(a() for _ in range(arity))})"
         return r.choice(["gd", "gf"]) + f"[{self.integer(depth - 1, False)} & 15]"
 
     def any(self, depth):
