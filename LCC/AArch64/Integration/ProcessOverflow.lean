@@ -5,7 +5,7 @@
   Here nothing is known about the stack that the program needs. The process
   writes the bytes that the program writes and ends with its status, or it
   writes the first ones of them and then needs memory just below its stack
-  (`process_any`).
+  (`linear_any`, `process_any`).
 
   The proof goes through Mach, whose steps are the same for the two meanings
   of external functions (`mach_services`).
@@ -233,38 +233,34 @@ open Executable Target
 /-- An executable file of a program that needs nothing but `putchar` and
     `exit`, for a stack of `N` bytes, whether they are enough or not. The number is
     `margin`, the bytes that have to be free below the stack. -/
-def anyStack (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) : Res (ByteArray × Nat) :=
-  (Compiler.lower syms p).bind fun q =>
+def anyLinear (syms : Asmgen.Symbols) (N : Nat) (q : Linear.program) : Res (ByteArray × Nat) :=
   (Stacking.transf_program (abi := ⟨abi.kind⟩) q).bind fun mp =>
-  (MachineBackend.compile abi.kind syms N Elf.codeStart q Machine.stub false).bind fun (xp, r) =>
-    if machServices mp ∧ onlyStubs xp then
-      match largestFrame abi.kind mp, Elf.write r with
-      | some F, some f => .ok (f, (2 * F + 15) / 16 * 16 + 65536)
-      | _, _ => .error (msg "AArch64: the program has no executable file")
+  (ofLinear syms N q false).bind fun f =>
+    if machServices mp then
+      match linearMargin abi.kind q with
+      | some G => .ok (f, G)
+      | none => .error (msg "AArch64: frames")
     else .error (msg "AArch64: undefined functions")
 
-variable {syms : Asmgen.Symbols} {N G : Nat} {p : Csyntax.program} {f : ByteArray} {s : MState}
+def anyStack (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) : Res (ByteArray × Nat) :=
+  (Compiler.lower syms p).bind (anyLinear syms N)
+
+variable {syms : Asmgen.Symbols} {N G : Nat} {p : Csyntax.program} {q : Linear.program} {f : ByteArray} {s : MState}
   {t : Trace} {r status : Int32} {bytes : List Int32} {b : ProgramBehavior}
 
-theorem anyStack_inv (h : anyStack syms N p = .ok (f, G)) :
-    transf_c_executable syms N p false = .ok f ∧ margin syms p = some G ∧
-      ∀ q mp, Compiler.lower syms p = .ok q → Stacking.transf_program (abi := ⟨abi.kind⟩) q = .ok mp → machServices mp := by
-  obtain ⟨q, lowered, h⟩ := bind_ok.mp h
+omit [CompilerOptions] [SimplExpr.FreshIdentOracle] [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle]
+  [Inlining.InliningOracle] [Linearize.EnumerationOracle] [Allocation.RegallocOracle] in
+theorem anyLinear_inv (h : anyLinear syms N q = .ok (f, G)) :
+    ofLinear syms N q false = .ok f ∧ linearMargin abi.kind q = some G ∧
+      ∀ mp, Stacking.transf_program (abi := ⟨abi.kind⟩) q = .ok mp → machServices mp := by
   obtain ⟨mp, stacked, h⟩ := bind_ok.mp h
-  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
-  dsimp only at h
+  obtain ⟨f', written, h⟩ := bind_ok.mp h
   split at h <;> try contradiction
-  rename_i ok
+  rename_i services
   split at h <;> try contradiction
-  rename_i F f' frame written
+  rename_i free
   cases h
-  refine ⟨bind_ok.mpr ⟨(xp, r), bind_ok.mpr ⟨q, lowered, compiled⟩, ?_⟩, ?_, ?_⟩
-  · simp only [ok.2, if_true, written]
-  · simp only [margin, lowered, stacked, frame, Option.map_some]
-  · intro q' mp' h₁ h₂
-    cases lowered.symm.trans h₁
-    cases stacked.symm.trans h₂
-    exact ok.1
+  exact ⟨written, free, fun mp' h' => by cases stacked.symm.trans h'; exact services⟩
 
 omit abi in
 theorem possible_improves {b b' : ProgramBehavior} {w : World} (h : behavior_improves b' b) (possible : possible_behavior w b) :
@@ -280,24 +276,24 @@ attribute [local instance] Elf.caller undefinedOrigin Complements.strategyDecisi
     below that belong to nobody. With a kernel that writes every byte, the
     process does the same as the program, or it writes the first bytes only
     and ends where it needs more stack. -/
-theorem process_any (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
+theorem linear_any (front : ForwardSimulation (@Cstrategy.semantics device.calls p) (@Linear.semantics ⟨abi.kind⟩ device.calls q))
+    (h : anyLinear syms N q = .ok (f, G)) (al : N % 16 = 0)
     (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
     (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (symbols : Senv.T)
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
     b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
       (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u := by
-  obtain ⟨compiled, free, services⟩ := anyStack_inv h
-  obtain ⟨q, mp, lowered, stacked, all⟩ := overflow_mach (executable_resize compiled (by have := margin_aligned free; omega) started) free
+  obtain ⟨compiled, free, services⟩ := anyLinear_inv h
+  obtain ⟨mp, stacked, all⟩ := overflow_mach (linear_resize compiled (by have := linearMargin_aligned free; omega) started) free
     (Nat.le_refl _) started symbols
   have source : ProgramBehaves (@mach _ device.calls abi.kind syms mp) (.Terminates t r) := by
     letI := device.calls
     have sim : BackwardSimulation (Csem.semantics p) (mach abi.kind syms mp) :=
-      Compiler.c_backward p mach_determinate
-        (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered) (ExpandedBackend.stacking_correct syms stacked))
+      Compiler.c_backward p mach_determinate (compose_forward_simulations front (ExpandedBackend.stacking_correct syms stacked))
     exact ((Complements.Refines.of_backward sim).exact (beh := .Terminates t r) trivial csem _).mpr rfl
   letI := SystemCalls.externalCalls
   have D := ending_determinate (mach_determinate (abi := abi.kind) (syms := syms) (p := mp))
-  have source := ending_outcome mach_determinate.sd_traces (mach_services (services q mp lowered stacked) source) out
+  have source := ending_outcome mach_determinate.sd_traces (mach_services (services mp stacked) source) out
   obtain ⟨w, writes⟩ := writes_possible bytes writing rfl
   obtain ⟨b', hb', improves | ⟨t', u, rfl, begins, run, over⟩⟩ := all b hb
   · cases terminates_only D source writes hb' (possible_improves improves possible)
@@ -317,6 +313,16 @@ theorem process_any (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
             exact LCC.Star.begins D run final writes h begins possible
     obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
     exact .inr ⟨first, rest, u, rfl, rfl, run, over⟩
+
+theorem process_any (h : anyStack syms N p = .ok (f, G)) (al : N % 16 = 0)
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics device.calls p) b ↔ b = .Terminates t r)
+    (out : outcome r t = some (bytes, status)) (started : Elf.Started f (N + G) s) (symbols : Senv.T)
+    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
+    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
+      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ Overflows f N (N + G) s.sp u :=
+  let ⟨_, lowered, h⟩ := bind_ok.mp h
+  letI := device.calls
+  linear_any ((Compiler.lower_sound syms).forward lowered) h al csem out started symbols hb possible
 end
 
 end LCC.AArch64.Integration

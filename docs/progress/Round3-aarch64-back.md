@@ -133,6 +133,10 @@ with CompCert's passes from C:
   In the proof, the program runs with a stack that includes the `G` bytes. If it needs still more, some frame's back link
   goes there (`Expand.touches_run`, `ExpandOverflow.lean`). Up to the first use of them, the two processes are the same
   (`Follow.lean`, `Machine/Restrict.lean`).
+- `ExecutableUnits.lean`: `Executable.transf_c_units` compiles several C units one by one to expanded assembly, links them and writes
+  the ELF file. `units_correct` and `units_overflow` are the theorems above for the C program that is the link of the units in the
+  sense of CompCert (`link_list`), without another premise. No assembly text or object file is in between. CompCert's notion of linking is narrower than
+  a linker's: `extern T a[];` and `T a[3]` have different types and do not link, nor do structures with the same tag and other members.
 - `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
   `compileExecutable_correct` gives the bytes that the process writes and its status. `Integration/SourceOverflow.lean`:
   `translateAny_correct` is the same for any stack and any program that ends, recursive or not, without a premise about the
@@ -169,6 +173,7 @@ single encodings with LLVM's.
 |---|---|
 | `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 90 programs: 86 compiled (13 of them without a static stack bound), 78 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
 | the same with `STACKS="4096 16384 65536"` (`tests/aarch64-overflow.py`): each file with these stacks | 248 runs give the same result, 10 the beginning of the output and then a fault at most `margin` bytes below the stack, 0 anything else |
+| the same script for `tests/aarch64-elf/units`: directories whose C files are compiled one by one and linked by `transf_c_units`, with private names that occur in several units, data and recursion across units | 2 programs, both agree with gcc, also with small stacks |
 | `tests/aarch64-executable.sh`: the same from raw text with a proved output | 9 programs accepted (lane `aarch64-front` added 3), all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |

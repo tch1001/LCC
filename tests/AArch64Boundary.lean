@@ -90,7 +90,7 @@ private def headlines : List Name :=
    `LCC.AArch64.CminorBackend.separate_correct, `LCC.AArch64.SelBackend.compile_forward,
    `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct,
    `LCC.AArch64.MachineCompiler.transf_c_program_correct, `LCC.AArch64.Executable.executable_correct,
-   `LCC.AArch64.Executable.executable_overflow]
+   `LCC.AArch64.Executable.executable_overflow, `LCC.AArch64.Executable.units_correct]
 
 /-- The theorems from the raw C text. -/
 private def sources : List Name :=

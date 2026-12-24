@@ -258,40 +258,51 @@ variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
   [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
-/-- How many bytes without segments the program needs below its stack. -/
-def margin (syms : Asmgen.Symbols) (p : Csyntax.program) : Option Nat :=
-  match Compiler.lower syms p with
-  | .ok q => match Stacking.transf_program (abi := ⟨abi.kind⟩) q with
-    | .ok mp => (largestFrame abi.kind mp).map fun F => (2 * F + 15) / 16 * 16 + 65536
-    | .error _ => none
+/-- How many bytes without segments a Linear program needs below its stack. -/
+def linearMargin (a : Archi.AbiKind) (q : Linear.program) : Option Nat :=
+  match Stacking.transf_program (abi := ⟨a⟩) q with
+  | .ok mp => (largestFrame a mp).map fun F => (2 * F + 15) / 16 * 16 + 65536
   | .error _ => none
 
-theorem margin_frames {syms : Asmgen.Symbols} {p : Csyntax.program} {G : Nat} (h : margin syms p = some G) {q : Linear.program}
-    {mp : Mach.program} (lowered : Compiler.lower syms p = .ok q) (stacked : Stacking.transf_program (abi := ⟨abi.kind⟩) q = .ok mp) :
-    ∃ F : Nat, Frames abi.kind mp F ∧ 2 * F + 65536 ≤ G ∧ G % 16 = 0 := by
-  simp only [margin, lowered, stacked] at h
+/-- The same for a C program. -/
+def margin (syms : Asmgen.Symbols) (p : Csyntax.program) : Option Nat :=
+  match Compiler.lower syms p with
+  | .ok q => linearMargin abi.kind q
+  | .error _ => none
+
+theorem margin_ok {syms : Asmgen.Symbols} {p : Csyntax.program} {G : Nat} (h : margin syms p = some G) {q : Linear.program}
+    (lowered : Compiler.lower syms p = .ok q) : linearMargin abi.kind q = some G := by
+  simpa only [margin, lowered] using h
+
+theorem linearMargin_frames {a : Archi.AbiKind} {q : Linear.program} {G : Nat} (h : linearMargin a q = some G) {mp : Mach.program}
+    (stacked : Stacking.transf_program (abi := ⟨a⟩) q = .ok mp) : ∃ F : Nat, Frames a mp F ∧ 2 * F + 65536 ≤ G := by
+  simp only [linearMargin, stacked] at h
   obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp h
-  exact ⟨F, largestFrame_frames hF, by omega, by omega⟩
+  exact ⟨F, largestFrame_frames hF, by omega⟩
+
+theorem linearMargin_aligned {a : Archi.AbiKind} {q : Linear.program} {G : Nat} (h : linearMargin a q = some G) : G % 16 = 0 := by
+  unfold linearMargin at h
+  split at h <;> try contradiction
+  obtain ⟨F, -, rfl⟩ := Option.map_eq_some_iff.mp h
+  omega
 
 attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions Elf.caller undefinedOrigin
 
-variable {syms : Asmgen.Symbols} {N size G : Nat} {p : Csyntax.program} {f : ByteArray} {check : Bool} {s : MState}
+variable {syms : Asmgen.Symbols} {N size G : Nat} {p : Csyntax.program} {q : Linear.program} {f : ByteArray}
+  {check : Bool} {s : MState}
 
 /-- The file is the same for each size of the stack. -/
-theorem executable_resize (h : transf_c_executable syms size p check = .ok f) (al : N % 16 = 0) (started : Elf.Started f N s) :
-    transf_c_executable syms N p false = .ok f := by
-  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
-  dsimp only at h
-  split at h <;> try contradiction
-  rename_i only
-  split at h <;> cases h
-  rename_i written
-  obtain ⟨q, lowered, h⟩ := bind_ok.mp compiled
+theorem linear_resize (h : ofLinear syms size q check = .ok f) (al : N % 16 = 0) (started : Elf.Started f N s) :
+    ofLinear syms N q false = .ok f := by
+  obtain ⟨xp, r, compiled, only, written⟩ := ofLinear_ok.mp h
   obtain ⟨s', -, -, -, -, launch⟩ := Elf.started_launch written started
   have := launch.room
-  refine bind_ok.mpr ⟨(xp, r.resize N), bind_ok.mpr ⟨q, lowered, MachineBackend.compile_resize h al (by omega)⟩, ?_⟩
-  dsimp only
-  rw [if_pos only, show Elf.write (r.resize N) = Elf.write r from rfl, written]
+  exact ofLinear_ok.mpr ⟨xp, r.resize N, MachineBackend.compile_resize compiled al (by omega), only, written⟩
+
+theorem executable_resize (h : transf_c_executable syms size p check = .ok f) (al : N % 16 = 0) (started : Elf.Started f N s) :
+    transf_c_executable syms N p false = .ok f :=
+  let ⟨q, lowered, h⟩ := bind_ok.mp h
+  bind_ok.mpr ⟨q, lowered, linear_resize h al started⟩
 
 /-- The behaviors of a process do not depend on the addresses of symbols,
     which are only for the reader of its events. -/
@@ -324,24 +335,18 @@ theorem Until.improves {symbols : Senv.T} {b b' b'' : ProgramBehavior} (h : Unti
     · exact .inl (.inr ⟨t', wrong, .GoesWrong u', by rw [e]; rfl⟩)
 
 /-- The process and the Mach program. -/
-theorem overflow_mach (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
+theorem overflow_mach (h : ofLinear syms size q check = .ok f) (free : linearMargin abi.kind q = some G)
     (room : N + G ≤ size) (started : Elf.Started f size s) (symbols : Senv.T) :
-    ∃ q mp, Compiler.lower syms p = .ok q ∧ Stacking.transf_program (abi := ⟨abi.kind⟩) q = .ok mp ∧
+    ∃ mp, Stacking.transf_program (abi := ⟨abi.kind⟩) q = .ok mp ∧
       ∀ b, ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b →
         ∃ b', ProgramBehaves (ending (mach abi.kind syms mp)) b' ∧ Until f N size symbols s b b' := by
   -- the parts of the compiler
-  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
-  dsimp only at h
-  split at h <;> try contradiction
-  rename_i only
-  split at h <;> cases h
-  rename_i written
-  obtain ⟨q, lowered, h⟩ := bind_ok.mp compiled
+  obtain ⟨xp, r, h, only, written⟩ := ofLinear_ok.mp h
   obtain ⟨code, al, small, -, loads⟩ := MachineBackend.compile_parts h
   obtain ⟨mp, tp, stacked, generated, cover, expanded⟩ := ExpandedBackend.compile_inv code
   have link := linked generated expanded
   have cover := ExpandedBackend.covered_functions generated cover
-  obtain ⟨F, frames, enough, -⟩ := margin_frames free lowered stacked
+  obtain ⟨F, frames, enough⟩ := linearMargin_frames free stacked
   have bytes := show Expanded.libraryStack = 65536 from rfl
   obtain ⟨s', first, sp, ne, ne', launch⟩ := Elf.started_launch written started
   -- the simulations
@@ -359,7 +364,7 @@ theorem overflow_mach (h : transf_c_executable syms size p check = .ok f) (free 
       limited_receptive (process_determinate _ _ _ _)
   rw [launch.link] at target
   have target := running_backward target fun _ _ => Elf.returned written started
-  refine ⟨q, mp, lowered, stacked, fun b hb => ?_⟩
+  refine ⟨mp, stacked, fun b hb => ?_⟩
   -- the process with all of the room
   have le : (Elf.zones f N s.sp).Le (Elf.zones f size s.sp) := by
     refine ⟨fun x h => h.imp_right fun ⟨h, h'⟩ => ⟨by omega, h'⟩, fun x h => h.imp_right fun ⟨h, h'⟩ => ⟨by omega, h'⟩, fun x h => h⟩
@@ -431,12 +436,20 @@ theorem overflow_mach (h : transf_c_executable syms size p check = .ok f) (free 
     exact halted t₁ v _ run₁ bad (beginning_kept improves ⟨.GoesWrong t₂, rfl⟩)
       (.program_runs (L := ending (mach abi.kind syms mp)) s₀ _ init long) ⟨_, behavior_app_assoc _ _ _⟩
 
-theorem margin_aligned (h : margin syms p = some G) : G % 16 = 0 := by
-  unfold margin at h
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  obtain ⟨F, -, rfl⟩ := Option.map_eq_some_iff.mp h
-  omega
+/-- The same for the C program, where the passes in front of Stacking are given
+    by their simulation. -/
+theorem linear_overflow (source : ForwardSimulation (Cstrategy.semantics p) (Linear.semantics (abi := ⟨abi.kind⟩) q))
+    (h : ofLinear syms size q check = .ok f) (free : linearMargin abi.kind q = some G)
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (symbols : Senv.T) {b : ProgramBehavior}
+    (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ Until f N (N + G) symbols s b b' := by
+  obtain ⟨mp, stacked, all⟩ := overflow_mach (linear_resize h (by have := linearMargin_aligned free; omega) started) free
+    (Nat.le_refl _) started symbols
+  have sim : BackwardSimulation (Csem.semantics p) (mach abi.kind syms mp) :=
+    Compiler.c_backward p mach_determinate (compose_forward_simulations source (ExpandedBackend.stacking_correct syms stacked))
+  obtain ⟨b₁, h₁, same⟩ := all b hb
+  obtain ⟨b₂, h₂, improves⟩ := backward_simulation_behavior_improves (ending_backward sim mach_exits) h₁
+  exact ⟨b₂, h₂, same.improves improves⟩
 
 /-- **Executables with any stack.** The process has `N` bytes of stack, and
     there are `G` bytes below without segments of the file. Nothing is assumed
@@ -448,14 +461,8 @@ theorem executable_overflow (h : transf_c_executable syms size p check = .ok f) 
     (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (symbols : Senv.T) {b : ProgramBehavior}
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) :
     ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧ Until f N (N + G) symbols s b b' := by
-  obtain ⟨q, mp, lowered, stacked, all⟩ := overflow_mach (executable_resize h (by have := margin_aligned free; omega) started) free
-    (Nat.le_refl _) started symbols
-  have source : BackwardSimulation (Csem.semantics p) (mach abi.kind syms mp) :=
-    Compiler.c_backward p mach_determinate
-      (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered) (ExpandedBackend.stacking_correct syms stacked))
-  obtain ⟨b₁, h₁, same⟩ := all b hb
-  obtain ⟨b₂, h₂, improves⟩ := backward_simulation_behavior_improves (ending_backward source mach_exits) h₁
-  exact ⟨b₂, h₂, same.improves improves⟩
+  obtain ⟨q, lowered, h⟩ := bind_ok.mp h
+  exact linear_overflow ((Compiler.lower_sound syms).forward lowered) h (margin_ok free lowered) al started symbols hb
 
 /-- If the program has no undefined behavior, the process does what the
     program does, or the beginning of it until it needs more stack. -/
