@@ -75,11 +75,15 @@ def quietCode (c : Mach.code) : Bool := c.all fun
   | .Mbuiltin ef _ _ => quiet ef
   | _ => true
 
-/-- `onlyServices` for a Mach program. -/
-def machServices (p : Mach.program) : Bool := p.prog_defs.all fun
+/-- `onlyServices` for a Mach program, with the external functions `ok`. -/
+def machServices (p : Mach.program) (ok : ExternalFunction → Bool := isService) : Bool := p.prog_defs.all fun
   | (_, .Gfun (.Internal f)) => quietCode f.fn_code
-  | (_, .Gfun (.External ef)) => isService ef
+  | (_, .Gfun (.External ef)) => ok ef
   | _ => true
+
+/-- The functions `ok` do the same as system calls. -/
+abbrev AsCalls [ABI] (ok : ExternalFunction → Bool) : Prop := ∀ {ef : ExternalFunction} {ge : Senv.T} {vs : List Val} {m m' : Mem} {t : Trace} {v : Val},
+  ok ef → @external_call device.calls ef ge vs m t v m' → @external_call SystemCalls.externalCalls ef ge vs m (t.map asCall) v m'
 
 theorem quietCode_tail {i : Mach.Instruction} {c : Mach.code} (q : quietCode (i :: c)) : quietCode c := by
   rw [quietCode, List.all_cons, Bool.and_eq_true] at q
@@ -99,11 +103,12 @@ def Quiet : Mach.State → Prop
 
 section
 variable [abi : ABI] [Caller] {a : Archi.AbiKind} {syms : Asmgen.Symbols} {p : Mach.program} {s s' : Mach.State} {t : Trace} {r : Int32}
+  {ok : ExternalFunction → Bool}
 
 attribute [local instance] undefinedOrigin
 
 /-- The same step with system calls as its events. -/
-theorem mach_service_step (only : machServices p) (q : Quiet s) (h : (@mach _ device.calls a syms p).Step s t s') :
+theorem mach_service_step (calls : AsCalls ok) (only : machServices p ok) (q : Quiet s) (h : (@mach _ device.calls a syms p).Step s t s') :
     (@mach _ SystemCalls.externalCalls a syms p).Step s (t.map asCall) s' ∧ Quiet s' := by
   have code : ∀ {fb f}, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f) → quietCode f.fn_code := by
     intro fb f h
@@ -132,19 +137,19 @@ theorem mach_service_step (only : machServices p) (q : Quiet s) (h : (@mach _ de
   | exec_function_internal _ _ _ _ _ _ _ _ _ _ h₁ h₂ h₃ h₄ h₅ => exact ⟨.exec_function_internal _ _ _ _ _ _ _ _ _ _ h₁ h₂ h₃ h₄ h₅, code h₁, q⟩
   | exec_function_external _ _ _ _ _ _ ef _ _ _ h₁ h₂ h₃ h₄ =>
     obtain ⟨id, mem⟩ := LCC.Genv.find_funct_ptr_inversion p h₁
-    exact ⟨.exec_function_external _ _ _ _ _ _ _ _ _ _ h₁ h₂ (service_call (List.all_eq_true.mp only _ mem) h₃) h₄, q⟩
+    exact ⟨.exec_function_external _ _ _ _ _ _ _ _ _ _ h₁ h₂ (calls (List.all_eq_true.mp only _ mem) h₃) h₄, q⟩
   | exec_return => exact ⟨.exec_return _ _ _ _ _ _ _, q _ _ _ _ List.mem_cons_self, fun _ _ _ _ h => q _ _ _ _ (List.mem_cons_of_mem _ h)⟩
 
-theorem mach_service_star (only : machServices p) (q : Quiet s) (h : (@mach _ device.calls a syms p).Star s t s') :
+theorem mach_service_star (calls : AsCalls ok) (only : machServices p ok) (q : Quiet s) (h : (@mach _ device.calls a syms p).Star s t s') :
     (@mach _ SystemCalls.externalCalls a syms p).Star s (t.map asCall) s' := by
   induction h with
   | refl => exact .refl _
   | step h _ e ih =>
     subst e
-    obtain ⟨h, q⟩ := mach_service_step only q h
+    obtain ⟨h, q⟩ := mach_service_step calls only q h
     exact .step h (ih q) List.map_append
 
-theorem mach_services (only : machServices p) (h : ProgramBehaves (@mach _ device.calls a syms p) (.Terminates t r)) :
+theorem mach_services (calls : AsCalls ok) (only : machServices p ok) (h : ProgramBehaves (@mach _ device.calls a syms p) (.Terminates t r)) :
     ProgramBehaves (@mach _ SystemCalls.externalCalls a syms p) (.Terminates (t.map asCall) r) := by
   cases h with
   | program_runs s _ init run =>
@@ -152,7 +157,7 @@ theorem mach_services (only : machServices p) (h : ProgramBehaves (@mach _ devic
     | state_terminates _ s' _ run final =>
       have q : Quiet s := by cases init; exact fun _ _ _ _ h => by cases h
       exact .program_runs (L := @mach _ SystemCalls.externalCalls a syms p) _ _ init
-        (.state_terminates (L := @mach _ SystemCalls.externalCalls a syms p) _ _ _ (mach_service_star only q run) final)
+        (.state_terminates (L := @mach _ SystemCalls.externalCalls a syms p) _ _ _ (mach_service_star calls only q run) final)
 end
 
 /-! ## Up to `exit` -/
@@ -294,7 +299,7 @@ theorem linear_any (front : ForwardSimulation (@Cstrategy.semantics device.calls
     exact ((Complements.Refines.of_backward sim).exact (beh := .Terminates t r) trivial csem _).mpr rfl
   letI := SystemCalls.externalCalls
   have D := ending_determinate (mach_determinate (abi := abi.kind) (syms := syms) (p := mp))
-  have source := ending_outcome mach_determinate.sd_traces (mach_services (services mp stacked) source) out
+  have source := ending_outcome mach_determinate.sd_traces (mach_services (fun h c => service_call h c) (services mp stacked) source) out
   obtain ⟨w, writes⟩ := writes_possible bytes writing rfl
   obtain ⟨b', hb', improves | ⟨t', u, rfl, begins, run, over⟩⟩ := all b hb
   · cases terminates_only D source writes hb' (possible_improves improves possible)
