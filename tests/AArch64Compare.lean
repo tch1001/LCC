@@ -3,12 +3,14 @@
    usage: lean --run tests/AArch64Compare.lean linux|macos DUMP OUT [DUMP OUT ...]
           lean --run tests/AArch64Compare.lean coverage linux|macos DUMP ...
           lean --run tests/AArch64Compare.lean load linux|macos DUMP ...
+          lean --run tests/AArch64Compare.lean image linux|macos DUMP OUT [...]
           lean --run tests/AArch64Compare.lean words linux|macos DUMP ADDRESSES OUT [...]
 
    The second form tells which programs the expansion proof covers, the third
    which of them the verified loader accepts; those are then run from memory
-   by the machine model up to the first call of a library function. The last
-   writes the machine words of every function, given a file with the lines
+   by the machine model up to the first call of a library function. The fourth
+   writes the first state for tests/aarch64-image.py, with the memory in
+   OUT.bin. The last writes the machine words of every function, given a file with the lines
    `symbol NAME ADDRESS` and `double|single BITS ADDRESS` (decimal numbers).
 
    tests/aarch64-compare.sh compares the results with upstream's own output. -/
@@ -635,6 +637,12 @@ def storeAddress (i : Machine.Inst) (s : Machine.MState) : Option Machine.Addres
     if a.isLoad then none else some (s.rsp n + Machine.extendReg ext (if scaled then a.scale else 0) (s.r m))
   | _ => none
 
+def externalName : ExternalFunction → String
+  | .EF_external name _ | .EF_builtin name _ | .EF_runtime name _ => name
+  | .EF_malloc => "malloc"
+  | .EF_free => "free"
+  | _ => "?"
+
 /-- Exit status after at most `fuel` steps. The steps are those of
     `Machine.advance`; the memory after a store is tabulated, as reading
     through a closure for each store of a run would be slow. -/
@@ -646,10 +654,7 @@ def runWords (fuel : Nat) (r : Machine.Loading) : String := Id.run do
   for n in List.range fuel do
     if s.pc = 0 then return s!"returns {((s.x 0).setWidth 32).toInt} after {n} steps"
     if let some ef := entries.get? s.pc then
-      let name := match ef with
-        | .EF_external name _ | .EF_builtin name _ | .EF_runtime name _ => name
-        | _ => "a library function"
-      return s!"calls {name} after {n} steps"
+      return s!"calls {externalName ef} after {n} steps"
     let store := (Machine.decode (Machine.fetch s)).bind (storeAddress · s)
     match Machine.advance s with
     | some s' =>
@@ -663,20 +668,21 @@ def runWords (fuel : Nat) (r : Machine.Loading) : String := Id.run do
     | none => return s!"stuck at {s.pc} after {n} steps"
   return s!"still running after {fuel} steps"
 
-/-- Does the verified loader accept a program, and what does it then do? -/
-def loadWords (abi : Archi.AbiKind) (text : String) : Except String String := do
+/-- Load the words of a program with the verified loader. The stack has
+    `reserve` bytes more than the program itself needs, for the library. -/
+def loadProgram (abi : Archi.AbiKind) (reserve : Int) (text : String) : Except String (Except String (String × Machine.Loading)) := do
   let u ← load text
   let .ok mp := Stacking.transf_program (abi := ⟨abi⟩) u.prog | throw "Stacking failed"
   let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16
-  let mut size := need
+  let mut size := need + reserve
   let mut bound := ""
-  let p ← match ExpandedBackend.compileBounded abi (symbols u) need u.prog with
+  let p ← match ExpandedBackend.compileBounded abi (symbols u) size u.prog with
     | .ok p => pure p
     | .error _ =>
       size := 1 <<< 20
       bound := ", no static stack bound"
       match ExpandedBackend.compile abi (symbols u) u.prog with
-      | .error _ => return "the expansion is not covered"
+      | .error _ => return .error "the expansion is not covered"
       | .ok p => pure p
   let ge := LCC.Genv.globalenv p
   match Machine.load p 0x400000 size.toNat with
@@ -689,9 +695,32 @@ def loadWords (abi : Archi.AbiKind) (text : String) : Except String String := do
       for i in c do
         if let .Pbuiltin ef .. := i then
           if !(ef matches .EF_debug ..) then why := "annotation or inline assembly" :: why
-    return s!"not loaded: {", ".intercalate why.eraseDups}{bound}"
-  | some r =>
-    return s!"loaded{bound}; {runWords 20000 r}"
+    return .error s!"not loaded: {", ".intercalate why.eraseDups}{bound}"
+  | some r => return .ok (s!"loaded{bound}", r)
+
+/-- Does the verified loader accept a program, and what does it then do? -/
+def loadWords (abi : Archi.AbiKind) (text : String) : Except String String := do
+  match ← loadProgram abi 0 text with
+  | .error e => return e
+  | .ok (how, r) => return s!"{how}; {runWords 20000 r}"
+
+/-- The memory that the loader leaves, from its first address to the stack,
+    and a description of the first state. -/
+def image (abi : Archi.AbiKind) (text : String) : Except String (Except String (String × ByteArray)) := do
+  match ← loadProgram abi 65536 text with
+  | .error e => return .error e
+  | .ok (_, r) =>
+    let top := r.start.sp.toNat
+    let calls := r.entries.map fun (a, ef) => s!"call {a.toNat} {externalName ef}\n"
+    let mut bytes := ByteArray.empty
+    let mut zeros := 0
+    for k in List.range (top - r.lo) do
+      let v := (r.start.mem (BitVec.ofNat 64 (r.lo + k))).toNat.toUInt8
+      if v = 0 then zeros := zeros + 1 else
+        for _ in List.range zeros do bytes := bytes.push 0
+        zeros := 0
+        bytes := bytes.push v
+    return .ok (s!"at {r.lo}\npc {r.start.pc.toNat}\nsp {top}\n{String.join calls}", bytes)
 
 def compile (abi : Archi.AbiKind) (text : String) : Except String String := do
   let u ← load text
@@ -759,6 +788,17 @@ partial def writeWords (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (b
     | .error e => IO.eprintln s!"{dump}: {e}"; writeWords abi rest 1
   | _ => return bad
 
+partial def writeImages (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (bad : UInt32) : IO UInt32 := do
+  match args with
+  | dump :: out :: rest =>
+    let name := (System.FilePath.mk dump).fileStem.getD dump
+    match LCC.AArch64.Dump.image abi (← IO.FS.readFile dump) with
+    | .ok (.ok (state, bytes)) =>
+      IO.FS.writeBinFile (out ++ ".bin") bytes; IO.FS.writeFile out state; writeImages abi rest bad
+    | .ok (.error e) => IO.println s!"{name}: {e}"; writeImages abi rest bad
+    | .error e => IO.eprintln s!"{name}: {e}"; writeImages abi rest 1
+  | _ => return bad
+
 partial def run (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (bad : UInt32) : IO UInt32 := do
   match args with
   | dump :: out :: rest =>
@@ -781,8 +821,10 @@ def main : List String → IO UInt32
   | "coverage" :: "macos" :: args => report LCC.AArch64.Dump.coverage .Apple args
   | "load" :: "linux" :: args => report LCC.AArch64.Dump.loadWords .AAPCS64 args
   | "load" :: "macos" :: args => report LCC.AArch64.Dump.loadWords .Apple args
+  | "image" :: "linux" :: args => writeImages .AAPCS64 args 0
+  | "image" :: "macos" :: args => writeImages .Apple args 0
   | "words" :: "linux" :: args => writeWords .AAPCS64 args 0
   | "words" :: "macos" :: args => writeWords .Apple args 0
   | "linux" :: args => run .AAPCS64 args 0
   | "macos" :: args => run .Apple args 0
-  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ..., coverage|load linux|macos DUMP ... or words linux|macos DUMP ADDRESSES OUT ..."; return 2
+  | _ => do IO.eprintln "usage: [image] linux|macos DUMP OUT ..., coverage|load linux|macos DUMP ... or words linux|macos DUMP ADDRESSES OUT ..."; return 2
