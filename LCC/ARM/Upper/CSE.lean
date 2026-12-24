@@ -258,7 +258,7 @@ def shift_memcpy_eq (src sz delta : Int) : equation → Option equation
           decide (i + size_chunk chunk ≤ src + sz) &&
           decide (delta % align_chunk chunk = 0) &&
           decide (0 ≤ j) &&
-          decide (j + size_chunk chunk ≤ I64.modulus) then
+          decide (j + size_chunk chunk ≤ I32.modulus) then
         some (.Eq lhs strict (.Load chunk (.Ainstack (POfs.repr j)) []
           (.Stk (POfs.repr j))))
       else none

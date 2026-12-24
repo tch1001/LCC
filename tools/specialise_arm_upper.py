@@ -515,19 +515,28 @@ private theorem of_single_to_longu (f : Float32') (n : Int64)
     },
     "ValueAnalysis": {},
     "Constprop": {},
-    "Constpropproof": {},
+    "Constpropproof": {"regexes": [(r"\bI64\.(unsigned_range_2|eq_true|eq_false)", r"I32.\1")]},
     "NeedDomain": {"patch": "tools/arm_upper/NeedDomain.lean",
                    "edits": [("I64.unsigned_range_2 ofs", "I32.unsigned_range_2 ofs")]},
     "Deadcode": {},
-    "Deadcodeproof": {},
+    "Deadcodeproof": {"regexes": OFFSETS},
     "CSEdomain": {"edits": [("""        simp [Val.cmplu_bool, Archi.ptr64] at hcmp
         obtain ⟨_, hcmp⟩ := hcmp
         cases c <;>
           simp_all [POfs.cmpu, I64.cmpu, I64.eq, I64.ltu,
             BitVec.ult_eq_decide]
 """, "        simp [Val.cmplu_bool, Archi.ptr64] at hcmp\n")]},
-    "CSE": {},
-    "CSEproof": {},
+    "CSE": {"regexes": OFFSETS},
+    "CSEproof": {
+        "regexes": [*OFFSETS, (r"\bLCC\.((?:set_reg|regs|set_res)_lessdef)", r"LCC.ARM.Upper.\1")],
+        "edits": [("namespace CSEproof\n", """
+private theorem eval_addressing_Ainstack {F V : Type} (ge : Genv.T F V) (sp : Val) (ofs : Ptrofs) :
+    eval_addressing ge sp (.Ainstack ofs) [] = some (Val.offset_ptr sp ofs) := rfl
+
+namespace CSEproof
+"""),
+                  ("eval_addressing_Ainstack_inv ge\n", "eval_addressing_Ainstack_inv\n", 2)],
+    },
     # The C front end.
     "Ctypes": {
         "source": "LCC/Cfrontend/Ctypes.lean",

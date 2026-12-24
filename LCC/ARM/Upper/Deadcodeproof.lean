@@ -175,7 +175,7 @@ theorem magree_loadv {m₁ m₂ : Mem} {P : locset}
       i < POfs.unsigned ofs + size_chunk chunk → P b i) :
     ∃ v', Mem.loadv chunk m₂ (.Vptr b ofs) = some v' ∧
       Val.lessdef v v' := by
-  have hbound : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus := by
+  have hbound : POfs.unsigned ofs + size_chunk chunk ≤ I32.modulus := by
     simp only [Mem.loadv] at hload
     split at hload
     · assumption
@@ -315,7 +315,7 @@ theorem magree_storev_parallel {m₁ m₂ : Mem} {P Q : locset}
         POfs.unsigned ofs + size_chunk chunk ≤ i → P b' i) :
     ∃ m₂', Mem.storev chunk m₂ (.Vptr b ofs) v₂ = some m₂' ∧
       magree m₁' m₂' Q := by
-  have hbound : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus := by
+  have hbound : POfs.unsigned ofs + size_chunk chunk ≤ I32.modulus := by
     simp only [Mem.storev] at hstore₁
     split at hstore₁
     · assumption
@@ -1069,7 +1069,7 @@ theorem can_eval_builtin_arg
     intro chunk addr value hs
     cases addr with
     | Vptr b ofs =>
-        have hbound : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus := by
+        have hbound : POfs.unsigned ofs + size_chunk chunk ≤ I32.modulus := by
           simp only [Mem.loadv] at hs
           split at hs
           · assumption

@@ -52,7 +52,7 @@ private theorem id_no_overflow {m : Mem} :
   rw [hz]
   have hu : POfs.unsigned POfs.zero = 0 := rfl
   rw [hu]
-  simpa [POfs.unsigned, POfs.max_unsigned] using I64.unsigned_range_2 ofs
+  simpa [POfs.unsigned, POfs.max_unsigned] using I32.unsigned_range_2 ofs
 
 private theorem id_different_pointers {m : Mem} :
     ∀ b₁ ofs₁ b₂ ofs₂ b₁' delta₁ b₂' delta₂,
@@ -279,13 +279,13 @@ theorem transf_ros_correct (bc : block_classification) (rs : regset)
                   function_ptr_translated prog tprog TRANSL hptr
                 refine ⟨cunit, ?_, hlink⟩
                 have heqzero : POfs.eq POfs.zero POfs.zero = true :=
-                  I64.eq_true POfs.zero
+                  I32.eq_true POfs.zero
                 simp only [Constprop.transf_ros, ha, heqzero,
                   if_true, RTL.find_function,
                   symbols_preserved prog tprog TRANSL id, hs]
                 exact hptr'
           · have heq : POfs.eq ofs POfs.zero = false :=
-              I64.eq_false ofs POfs.zero hofs
+              I32.eq_false ofs POfs.zero hofs
             simpa [Constprop.transf_ros, ha, heq] using hdefault
 
 /-- `Constpropproof.const_for_result_correct`. -/

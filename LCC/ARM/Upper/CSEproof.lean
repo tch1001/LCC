@@ -11,6 +11,10 @@ namespace LCC.ARM.Upper
 
 variable [Conf]
 set_option linter.unusedSectionVars false
+
+private theorem eval_addressing_Ainstack {F V : Type} (ge : Genv.T F V) (sp : Val) (ofs : Ptrofs) :
+    eval_addressing ge sp (.Ainstack ofs) [] = some (Val.offset_ptr sp ofs) := rfl
+
 namespace CSEproof
 
 open RTL ValueDomain ValueAnalysis CSEdomain CSE
@@ -1095,7 +1099,7 @@ theorem kill_loads_after_store_holds [CompilerOptions]
           | Vsingle f => simp [Mem.storev] at hstore
           | Vptr bstore ofsstore =>
               by_cases hstoreRange :
-                  POfs.unsigned ofsstore + size_chunk chunk ≤ I64.modulus
+                  POfs.unsigned ofsstore + size_chunk chunk ≤ I32.modulus
               · have hstoreCore : Mem.store chunk m bstore
                     (POfs.unsigned ofsstore) v = some m' := by
                   simpa [Mem.storev, hstoreRange] using hstore
@@ -1116,7 +1120,7 @@ theorem kill_loads_after_store_holds [CompilerOptions]
                 have hsep := pdisjoint_sound_strong hdisjoint hmatch'
                   hstoreMatch hgenv' hstack' hgenv hstack
                 by_cases hloadRange :
-                    POfs.unsigned ofs' + size_chunk chunk' ≤ I64.modulus
+                    POfs.unsigned ofs' + size_chunk chunk' ≤ I32.modulus
                 · have hloadCore : Mem.load chunk' m b'
                       (POfs.unsigned ofs') = some result := by
                     simpa [Mem.loadv, hloadRange] using hload
@@ -1243,7 +1247,7 @@ theorem add_store_result_hold [CompilerOptions]
                         | Vsingle f => simp [Mem.storev] at hstore
                         | Vptr b ofs =>
                             by_cases hrange :
-                                POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+                                POfs.unsigned ofs + size_chunk chunk ≤ I32.modulus
                             · have hstoreCore : Mem.store chunk m b
                                   (POfs.unsigned ofs) (rs # src) = some m' := by
                                 simpa [Mem.storev, hrange] using hstore
@@ -1320,7 +1324,7 @@ theorem kill_loads_after_storebytes_holds
               POfs.unsigned ofs + bytes.length ≤ POfs.unsigned ofs' := by
             simpa only [hlen] using hsep
           by_cases hloadRange :
-              POfs.unsigned ofs' + size_chunk chunk ≤ I64.modulus
+              POfs.unsigned ofs' + size_chunk chunk ≤ I32.modulus
           · have hloadCore : Mem.load chunk m b' (POfs.unsigned ofs') =
                 some result := by
               simpa [Mem.loadv, hloadRange] using hload
@@ -1454,20 +1458,20 @@ theorem shift_memcpy_eq_holds {src dst sz : Int} {e e' : equation}
           rename_i ofs
           let j : Int := POfs.unsigned ofs + (dst - src)
           have hjlo' : 0 ≤ j := by simpa only [j] using hjlo
-          have hjhi' : j + size_chunk chunk ≤ I64.modulus := by
+          have hjhi' : j + size_chunk chunk ≤ I32.modulus := by
             simpa only [j] using hjhi
           have hjmax : j ≤ POfs.max_unsigned := by
             have hsize := size_chunk_pos chunk
-            simp only [POfs.max_unsigned, I64.max_unsigned, I64.modulus] at hjhi' ⊢
+            simp only [POfs.max_unsigned, I32.max_unsigned, I32.modulus] at hjhi' ⊢
             omega
           have hrepr : POfs.unsigned (POfs.repr j) = j := by
-            exact I64.unsigned_repr j hjlo' hjmax
+            exact I32.unsigned_repr j hjlo' hjmax
           have hloadShift : ∀ x,
               Mem.loadv chunk m (.Vptr stack ofs) = some x →
               Mem.loadv chunk m' (.Vptr stack (POfs.repr j)) = some x := by
             intro x hx
             by_cases horig :
-                POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+                POfs.unsigned ofs + size_chunk chunk ≤ I32.modulus
             · have hloadCore : Mem.load chunk m stack (POfs.unsigned ofs) =
                   some x := by simpa [Mem.loadv, horig] using hx
               have halign : align_chunk chunk ∣ dst - src :=
@@ -1482,20 +1486,20 @@ theorem shift_memcpy_eq_holds {src dst sz : Int} {e e' : equation}
               eval_addressing ge (.Vptr stack POfs.zero)
                 (.Ainstack (POfs.repr j)) [] =
                 some (.Vptr stack (POfs.repr j)) := by
-            simpa [Val.offset_ptr, POfs.add, POfs.zero, I64.add_zero_l] using
+            simpa [Val.offset_ptr, POfs.add, POfs.zero, I32.add_zero_l] using
               (eval_addressing_Ainstack ge (.Vptr stack POfs.zero)
                 (POfs.repr j))
           cases hholds with
           | eq_holds_strict _ _ heval hvalid =>
               cases heval with
               | load_eval_to _ _ _ loadAddr _ _ haddr hload =>
-                  have hinv := eval_addressing_Ainstack_inv ge
+                  have hinv := eval_addressing_Ainstack_inv
                     (.Vptr stack POfs.zero) ofs (vl.map valu) loadAddr haddr
                   have haddrEq : loadAddr = .Vptr stack ofs := by
                     calc
                       loadAddr = Val.offset_ptr (.Vptr stack POfs.zero) ofs := hinv.2
                       _ = .Vptr stack ofs := by
-                        simp [Val.offset_ptr, POfs.add, POfs.zero, I64.add_zero_l]
+                        simp [Val.offset_ptr, POfs.add, POfs.zero, I32.add_zero_l]
                   subst loadAddr
                   cases hvalid with
                   | load_valid _ _ _ _ _ _ _ bc hvalidAddr hmatch hgenv hstack =>
@@ -1510,13 +1514,13 @@ theorem shift_memcpy_eq_holds {src dst sz : Int} {e e' : equation}
           | eq_holds_lessdef _ _ result heval hless hvalid =>
               cases heval with
               | load_eval_to _ _ _ loadAddr _ _ haddr hload =>
-                  have hinv := eval_addressing_Ainstack_inv ge
+                  have hinv := eval_addressing_Ainstack_inv
                     (.Vptr stack POfs.zero) ofs (vl.map valu) loadAddr haddr
                   have haddrEq : loadAddr = .Vptr stack ofs := by
                     calc
                       loadAddr = Val.offset_ptr (.Vptr stack POfs.zero) ofs := hinv.2
                       _ = .Vptr stack ofs := by
-                        simp [Val.offset_ptr, POfs.add, POfs.zero, I64.add_zero_l]
+                        simp [Val.offset_ptr, POfs.add, POfs.zero, I32.add_zero_l]
                   subst loadAddr
                   cases hvalid with
                   | load_valid _ _ _ _ _ _ _ bc hvalidAddr hmatch hgenv hstack =>
@@ -2035,21 +2039,21 @@ def transf_function' (f : RTL.Function) (cu : RTL.program)
   fn_entrypoint := f.fn_entrypoint
 
 /-- `CSEproof.regs_lessdef`. -/
-abbrev regs_lessdef := LCC.regs_lessdef
+abbrev regs_lessdef := LCC.ARM.Upper.regs_lessdef
 
 omit TRANSF [CompilerOptions] in
 /-- `CSEproof.regs_lessdef_regs`. -/
 theorem regs_lessdef_regs (rs₁ rs₂ : regset)
     (hregs : regs_lessdef rs₁ rs₂) (regs : List reg) :
     Val.lessdef_list (rs₁ ## regs) (rs₂ ## regs) := by
-  exact LCC.regs_lessdef_regs rs₁ rs₂ hregs regs
+  exact LCC.ARM.Upper.regs_lessdef_regs rs₁ rs₂ hregs regs
 
 omit TRANSF [CompilerOptions] in
 /-- `CSEproof.set_reg_lessdef`. -/
 theorem set_reg_lessdef (r : reg) (v₁ v₂ : Val) (rs₁ rs₂ : regset)
     (hval : Val.lessdef v₁ v₂) (hregs : regs_lessdef rs₁ rs₂) :
     regs_lessdef (rs₁ # r <- v₁) (rs₂ # r <- v₂) := by
-  exact LCC.set_reg_lessdef r v₁ v₂ rs₁ rs₂ hval hregs
+  exact LCC.ARM.Upper.set_reg_lessdef r v₁ v₂ rs₁ rs₂ hval hregs
 
 omit TRANSF [CompilerOptions] in
 /-- `CSEproof.init_regs_lessdef`. -/
@@ -2245,7 +2249,7 @@ private theorem id_no_overflow {m : Mem} :
   rw [hz]
   have hu : POfs.unsigned POfs.zero = 0 := rfl
   rw [hu]
-  simpa [POfs.unsigned, POfs.max_unsigned] using I64.unsigned_range_2 ofs
+  simpa [POfs.unsigned, POfs.max_unsigned] using I32.unsigned_range_2 ofs
 
 private theorem id_different_pointers {m : Mem} :
     ∀ b₁ ofs₁ b₂ ofs₂ b₁' delta₁ b₂' delta₂,
