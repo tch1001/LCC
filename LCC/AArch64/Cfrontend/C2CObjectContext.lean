@@ -46,7 +46,7 @@ structure Step (S : Site) (σ σ₁ : Cells) (X W X₁ W₁ Q : Foot) : Prop whe
 
 /-- `z` may replace `a`: it has the same value and the same final cells.
     Of the events `T` of `a`, the step has emitted `t`, and `T₁` are left. -/
-structure Rest (S : Site) (j : Val.Meminj) (K : kind) (a z : expr) (y : Val) (σ σ₁ τ : Cells)
+structure Rest (S : Site) (j : Val.Meminj) (K : Mode) (a z : expr) (y : Val) (σ σ₁ τ : Cells)
     (Y V Y₁ V₁ Q : Foot) (T T₁ t : Trace) : Prop extends Step S σ σ₁ Y V Y₁ V₁ Q where
   den : Den S j σ₁ K z y τ Y₁ V₁ T₁
   type : typeof z = typeof a
@@ -126,7 +126,7 @@ theorem Step.first {P : Cells → Cells → Prop} (h : Step S σ σ₁ Y V Y₁ 
 private theorem id' (X : Foot) : ∀ b o, X b o → X b o := fun _ _ h => h
 
 /-- A step in the first operand of two that have no order. -/
-theorem Step.both_left {K : kind} {z : expr} {y : Val} {R : Cells → Cells → Prop} (hS : Local S)
+theorem Step.both_left {K : Mode} {z : expr} {y : Val} {R : Cells → Cells → Prop} (hS : Local S)
     (hs : ∀ b o, W b o → X b o)
     (h : Step S σ σ₁ X W X₁ W₁ Q) (hz : Den S j σ₁ K z y σa X₁ W₁ T₁) (hb : Moves R σ σb Y V)
     (hf : ∀ b o, ¬ V b o → σb b o = σ b o) (hap : Apart X W Y V T U) (ht : T = t ++ T₁) :
@@ -144,32 +144,32 @@ theorem Step.both_right {R : Cells → Cells → Prop}
   ⟨h.first hap ha, hap.mono (id' _) (id' _) h.reads h.writes
       (Or.imp_right fun h => (List.append_eq_nil_iff.mp (hu.symm.trans h)).2), merge_twice _ _ _ _, h.right hs hap⟩
 
-theorem Store.split {ty : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val}
-    (h : Store S.base S.env ty σ b o v σ' X V) (W : Foot) : Split S W V := fun c i _ hv => h.old c i hv
+theorem Store.split {ty : Ctypes.type} {b : Block} {o : Ptrofs} {f : bitfield} {v w : Val}
+    (h : Store S.base S.env ty σ b o f v w σ' X V) (W : Foot) : Split S W V := fun c i _ hv => h.old c i hv
 
 theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : context K K' C)
-    (a : expr) : ∀ σ x σ' X W T, Den S j σ K' (C a) x σ' X W T →
-    ∃ y τ Y V E, (∀ b o, V b o → W b o) ∧ Den S j σ K a y τ Y V E ∧
-      ∀ j₁ z σ₁ Y₁ V₁ Q E₁ t, inject_incr j j₁ → Rest S j₁ K a z y σ σ₁ τ Y V Y₁ V₁ Q E E₁ t →
-        ∃ X₁ W₁ T₁, Rest S j₁ K' (C a) (C z) x σ σ₁ σ' X W X₁ W₁ Q T T₁ t := by
+    (a : expr) : ∀ M', M'.kind = K' → ∀ σ x σ' X W T, Den S j σ M' (C a) x σ' X W T →
+    ∃ M y τ Y V E, M.kind = K ∧ (∀ b o, V b o → W b o) ∧ Den S j σ M a y τ Y V E ∧
+      ∀ j₁ z σ₁ Y₁ V₁ Q E₁ t, inject_incr j j₁ → Rest S j₁ M a z y σ σ₁ τ Y V Y₁ V₁ Q E E₁ t →
+        ∃ X₁ W₁ T₁, Rest S j₁ M' (C a) (C z) x σ σ₁ σ' X W X₁ W₁ Q T T₁ t := by
   have inl : ∀ {W V : Foot} {A : Foot}, (∀ b o, A b o → W b o) → ∀ b o, A b o → join W V b o :=
     fun h b o hb => .inl (h b o hb)
   have inr : ∀ {W V : Foot} {A : Foot}, (∀ b o, A b o → V b o) → ∀ b o, A b o → join W V b o :=
     fun h b o hb => .inr (h b o hb)
   induction hc using context.rec (motive_2 := fun C _ => ∀ σ ts vs σ' X W T,
     DenArgs S j σ (C a) ts vs σ' X W T →
-    ∃ y τ Y V E, (∀ b o, V b o → W b o) ∧ Den S j σ K a y τ Y V E ∧
-      ∀ j₁ z σ₁ Y₁ V₁ Q E₁ t, inject_incr j j₁ → Rest S j₁ K a z y σ σ₁ τ Y V Y₁ V₁ Q E E₁ t →
+    ∃ M y τ Y V E, M.kind = K ∧ (∀ b o, V b o → W b o) ∧ Den S j σ M a y τ Y V E ∧
+      ∀ j₁ z σ₁ Y₁ V₁ Q E₁ t, inject_incr j j₁ → Rest S j₁ M a z y σ σ₁ τ Y V Y₁ V₁ Q E E₁ t →
         ∃ X₁ W₁ T₁, Step S σ σ₁ X W X₁ W₁ Q ∧ DenArgs S j₁ σ₁ (C z) ts vs σ' X₁ W₁ T₁ ∧
           rankArgs (C z) < rankArgs (C a) ∧ T = t ++ T₁)
   case ctx_top =>
-    intro σ x σ' X W T h
-    exact ⟨x, σ', X, W, T, fun _ _ h => h, h, fun _ _ _ _ _ _ _ _ _ r => ⟨_, _, _, r⟩⟩
+    intro M hM σ x σ' X W T h
+    exact ⟨M, x, σ', X, W, T, hM, fun _ _ h => h, h, fun _ _ _ _ _ _ _ _ _ r => ⟨_, _, _, r⟩⟩
   case ctx_list_head ih σ ts vs σ' X W T h =>
     cases h with
     | cons ha hcast hs hap =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_left hS (ha.facts hS).1 q.den (hs.cong hS) (hs.facts hS).2 hap q.trace
       refine ⟨_, _, _, h₄, ?_, by have := q.less; simp only [rankArgs]; omega, first q.trace _⟩
@@ -178,34 +178,34 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_list_tail ih σ ts vs σ' X W T h =>
     cases h with
     | cons ha hcast hs hap =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ _ hs
-      refine ⟨y, τ, Y, V, E, inr hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ _ _ _ _ _ _ hs
+      refine ⟨M, y, τ, Y, V, E, hM, inr hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q, hd, hr, ht⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_right (hs.facts hS).1 (ha.cong hS) hap ht
       refine ⟨_, _, _, h₄, ?_, by simp only [rankArgs]; omega, hap.second ht⟩
       rw [← h₃]
       exact .cons (h₁.mono hj) hcast hd h₂
-  all_goals intro σ x σ' X W T h
+  all_goals intro M' hM' σ x σ' X W T h
   case ctx_deref ih =>
     cases h with
     | deref ha =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .deref q.den, rfl, by have := q.less; simp only [rank]; omega,
         q.trace⟩
   case ctx_field ih =>
     cases h with
     | struct ha h₁ h₂ h₃ =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .struct q.den (q.type.trans h₁) h₂ h₃, rfl,
         by have := q.less; simp only [rank]; omega,
         q.trace⟩
     | union ha h₁ h₂ h₃ =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .union q.den (q.type.trans h₁) h₂ h₃, rfl,
         by have := q.less; simp only [rank]; omega,
@@ -213,8 +213,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_rvalof ih =>
     cases h with
     | fetch ha h₁ h₂ =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨_, _, _, ⟨q.same, fun b o h => h.imp (q.reads b o) id, q.writes, q.gone⟩,
         .fetch q.den (q.type.trans h₁) h₂, rfl, by have := q.less; simp only [rank]; omega,
@@ -222,16 +222,16 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_addrof ih =>
     cases h with
     | addrof ha =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .addrof q.den, rfl, by have := q.less; simp only [rank]; omega,
         q.trace⟩
   case ctx_unop ih =>
     cases h with
     | unop ha hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .unop q.den (by rw [q.type]; exact hs), rfl,
         by have := q.less; simp only [rank]; omega,
@@ -239,8 +239,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_cast ih =>
     cases h with
     | cast ha hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .cast q.den (by rw [q.type]; exact hs), rfl,
         by have := q.less; simp only [rank]; omega,
@@ -248,8 +248,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_paren ih =>
     cases h with
     | paren ha hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .paren q.den (by rw [q.type]; exact hs), rfl,
         by have := q.less; simp only [rank]; omega,
@@ -257,15 +257,15 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_seqand ih =>
     cases h with
     | andTrue ha hs hb hd hs' =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨_, _, _, q.toStep.later hd _, .andTrue q.den (by rw [q.type]; exact hs) (hb.mono hj)
         (hd.mono q.writes (id' _)) hs', rfl, by have := q.less; simp only [rank]; omega,
         first q.trace _⟩
     | andFalse ha hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .andFalse q.den (by rw [q.type]; exact hs), rfl,
         by have := q.less; simp only [rank]; omega,
@@ -273,15 +273,15 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_seqor ih =>
     cases h with
     | orFalse ha hs hb hd hs' =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨_, _, _, q.toStep.later hd _, .orFalse q.den (by rw [q.type]; exact hs) (hb.mono hj)
         (hd.mono q.writes (id' _)) hs', rfl, by have := q.less; simp only [rank]; omega,
         first q.trace _⟩
     | orTrue ha hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨X₁, W₁, T₁, q.toStep, .orTrue q.den (by rw [q.type]; exact hs), rfl,
         by have := q.less; simp only [rank]; omega,
@@ -289,8 +289,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_condition ih =>
     cases h with
     | cond ha hs hb hd hs' =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨_, _, _, q.toStep.later hd _, .cond q.den (by rw [q.type]; exact hs) (hb.mono hj)
         (hd.mono q.writes (id' _)) hs', rfl, by have := q.less; simp only [rank]; omega,
@@ -298,8 +298,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_comma ih =>
     cases h with
     | comma ha hty hb hd =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨_, _, _, q.toStep.later hd _, .comma q.den hty (hb.mono hj)
         (hd.mono q.writes (id' _)), rfl, by have := q.less; simp only [rank]; omega,
@@ -307,8 +307,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_binop_left ih =>
     cases h with
     | binop ha hb hap hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_left hS (ha.facts hS).1 q.den (hb.cong hS) (hb.facts hS).2 hap q.trace
       refine ⟨_, _, _, h₄, ?_, rfl, by have := q.less; simp only [rank]; omega,
@@ -318,8 +318,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_binop_right ih =>
     cases h with
     | binop ha hb hap hs =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ hb
-      refine ⟨y, τ, Y, V, E, inr hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ hb
+      refine ⟨M, y, τ, Y, V, E, hM, inr hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_right (hb.facts hS).1 (ha.cong hS) hap q.trace
       refine ⟨_, _, _, h₄, ?_, rfl, by have := q.less; simp only [rank]; omega,
@@ -329,8 +329,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_assign_left ih =>
     cases h with
     | assign ha hty hb hap hs hw =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl (inl hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl (inl hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_left hS (ha.facts hS).1 q.den (hb.cong hS) (hb.facts hS).2 hap q.trace
       exact ⟨_, _, _, h₄.later (hw.split _) _, .assign q.den (q.type.trans hty) (h₁.mono hj) h₂ hs
@@ -339,8 +339,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_assign_right ih =>
     cases h with
     | assign ha hty hb hap hs hw =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ hb
-      refine ⟨y, τ, Y, V, E, inl (inr hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ hb
+      refine ⟨M, y, τ, Y, V, E, hM, inl (inr hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_right (hb.facts hS).1 (ha.cong hS) hap q.trace
       exact ⟨_, _, _, h₄.later (hw.split _) _, .assign (h₁.mono hj) hty q.den h₂ (by rw [q.type]; exact hs)
@@ -349,8 +349,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_assignop_left ih =>
     cases h with
     | update ha hty hb hap hf hs hs' hw =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl (inl hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl (inl hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_left hS (ha.facts hS).1 q.den (hb.cong hS) (hb.facts hS).2 hap q.trace
       exact ⟨_, _, _, h₄.later (hw.split _) _, .update q.den (q.type.trans hty) (h₁.mono hj) h₂
@@ -360,8 +360,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_assignop_right ih =>
     cases h with
     | update ha hty hb hap hf hs hs' hw =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ hb
-      refine ⟨y, τ, Y, V, E, inl (inr hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ hb
+      refine ⟨M, y, τ, Y, V, E, hM, inl (inr hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_right (hb.facts hS).1 (ha.cong hS) hap q.trace
       exact ⟨_, _, _, h₄.later (hw.split _) _, .update (h₁.mono hj) hty q.den h₂
@@ -371,8 +371,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_postincr ih =>
     cases h with
     | step ha hty hf hs hs' hw =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl hV, hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       exact ⟨_, _, _, q.toStep.later (hw.split _) _, .step q.den (q.type.trans hty) hf hs hs' hw, rfl,
         by have := q.less; simp only [rank]; omega,
@@ -380,8 +380,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_call_left ih =>
     cases h with
     | call ha hc hs hap hr hd =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ ha
-      refine ⟨y, τ, Y, V, E, inl (inl hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ rfl _ _ _ _ _ _ ha
+      refine ⟨M, y, τ, Y, V, E, hM, inl (inl hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_left hS (ha.facts hS).1 q.den (hs.cong hS) (hs.facts hS).2 hap q.trace
       exact ⟨_, _, _, h₄.later hd _, .call q.den (by rw [q.type]; exact hc) (h₁.mono hj) h₂
@@ -391,8 +391,8 @@ theorem Den.context (hS : Local S) {K K' : kind} {C : expr → expr} (hc : conte
   case ctx_call_right ih =>
     cases h with
     | call ha hc hs hap hr hd =>
-      obtain ⟨y, τ, Y, V, E, hV, hy, rep⟩ := ih _ _ _ _ _ _ _ hs
-      refine ⟨y, τ, Y, V, E, inl (inr hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
+      obtain ⟨M, y, τ, Y, V, E, hM, hV, hy, rep⟩ := ih _ _ _ _ _ _ _ hs
+      refine ⟨M, y, τ, Y, V, E, hM, inl (inr hV), hy, fun j₁ z σ₁ Y₁ V₁ Q E₁ t hj r => ?_⟩
       obtain ⟨X₁, W₁, T₁, q, hz, hr', ht⟩ := rep j₁ z σ₁ Y₁ V₁ Q E₁ t hj r
       obtain ⟨h₁, h₂, h₃, h₄⟩ := q.both_right (hs.facts hS).1 (ha.cong hS) hap ht
       exact ⟨_, _, _, h₄.later hd _, .call (h₁.mono hj) hc hz h₂

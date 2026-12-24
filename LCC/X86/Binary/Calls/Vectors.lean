@@ -178,7 +178,7 @@ theorem Facts.anyV_step {E : Env} {ge : genv} (good : E.Good ge)
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   unfold Fair at fair
   rw [accessV_access form] at fair
-  have fair := fair.2.2.2 _ _ _ _ form
+  have fair := fair.2.2.2.2 _ _ _ _ form
   have ha := address_eval ge place h.regs
   cases load with
   | true =>
@@ -219,7 +219,7 @@ theorem low_read {m : Machine.Mem} {p : Nat} : low (BitVec.ofNat 64 (read m p 8)
   have : read m p 8 = read m p 4 + 256^4 * read m (p+4) 4 := by
     unfold read
     rw [show Machine.fetch m p 8 = Machine.fetch m p 4 ++ Machine.fetch m (p+4) 4 from Machine.fetch_add m p 4 4,
-      unsigned_append, Machine.fetch_length]
+      List.map_append, unsigned_append, List.length_map, Machine.fetch_length]
   rw [this]
   apply BitVec.eq_of_toNat_eq
   simp only [low, BitVec.toNat_setWidth, BitVec.toNat_ofNat]

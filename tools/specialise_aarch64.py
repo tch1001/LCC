@@ -531,6 +531,7 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectConsole ObjectBuiltin
     ObjectTempFrame ObjectTempLiteral ObjectTempPass ObjectMoves ObjectOrder ObjectHoist ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
     ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode ObjectParts
+    ObjectReading ObjectScatter ObjectPlaces ObjectTempScatter ObjectTwin
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
     ElabObjectTypes ElabObjectPlan ElabObjectSemantics ElabObjectRun ElabObjectUnit ElabObjectCheck
@@ -546,15 +547,15 @@ C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2C
     C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
     C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
     C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace
-    C2CObjectWiden C2CObjectImports""".split()
+    C2CObjectWiden C2CObjectImports C2CObjectCalm""".split()
 IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in TYPED}
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.Cfrontend.{m}" for m in C2C_PROOFS}
 IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof"
 IMPORTS["LCC.Driver.FrontendHook"] = "import LCC.AArch64.FrontendHook"
 
 
-# Lemmas about memory in ObjectLocal and ObjectMoves, copied with the modules.
-COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask", "put", "puts", "Hit"}
+# Lemmas about memory in ObjectLocal, ObjectMoves, ObjectReading and ObjectTwin, copied with the modules.
+COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask", "put", "puts", "Hit", "Held", "Beside", "Kept", "Wrote"}
 
 
 def open_mem(m):
@@ -655,7 +656,7 @@ MODULES["Integration/ObjectWide"] = source_proof("Driver/Integration/ObjectWide"
 MODULES["Cfrontend/C2CStmt"]["edits"] = [
     (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
     for name in ("default", "case", "sequence", "switch")]
-for module in ("ObjectLocal", "ObjectMoves", "ObjectTempFrame"):
+for module in ("ObjectLocal", "ObjectMoves", "ObjectReading", "ObjectTempFrame", "ObjectTwin"):
     MODULES[f"Cparser/{module}"]["edits"] = [
         ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
 MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]
@@ -663,6 +664,7 @@ MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem
 MODULES["Cfrontend/C2CObjectValue"]["edits"] = [
     (" ||\n    (platform_builtin_table.map (·.1)).contains name", "")]
 MODULES["Cfrontend/C2CObjectFunction"]["edits"] = [
+    ("some (.BI_standard .BI_fabs)", "some .BI_fabs"),
     ("""  split at h
   · rename_i b hb
     simp only [look _ _ _ hb, Bool.or_true, Bool.true_or]

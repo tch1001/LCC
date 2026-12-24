@@ -14,19 +14,19 @@ open Cparser Cparser.Diagnostics Cparser.CSemantics
 
 /-- `N` has the atoms of tags and fields. -/
 def checkResultTransforms (flags : Clflags) (initial : Cparser.Env.Initial)
-    (es : Elab.ElabState) (p : C.program) (ds : DiagState) (N : Objects.Names := {}) : Bool :=
+    (es : Elab.ElabState) (p : C.program) (ds : DiagState) (N : Objects.Names := {}) (late : Bool := false) : Bool :=
   match traceTransforms flags initial es p ds with
-  | .ok (t, _) => Objects.Temp.validate p t.result.program N
+  | .ok (t, _) => Objects.Temp.validate p t.result.program N late
   | .error _ => false
 
 variable {flags : Clflags} {initial : Cparser.Env.Initial} {es : Elab.ElabState}
-  {p : C.program} {ds ds' : DiagState} {out : TransformResult} {N : Objects.Names}
+  {p : C.program} {ds ds' : DiagState} {out : TransformResult} {N : Objects.Names} {late : Bool}
 
 /-- The check speaks about the unit of the very run that gave `out`. -/
 theorem checkResultTransforms_validate
     (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
-    (hc : checkResultTransforms flags initial es p ds N) :
-    Objects.Temp.validate p out.program N := by
+    (hc : checkResultTransforms flags initial es p ds N late) :
+    Objects.Temp.validate p out.program N late := by
   rw [← traceTransforms_erase] at hr
   unfold checkResultTransforms at hc
   split at hc
@@ -57,5 +57,22 @@ theorem transformWithDebug_results_behaves
     {t : Trace} {r : Int32} (h : Objects.Temp.Behaves X p t r N) :
     Objects.Behaves X out.program t r N :=
   Objects.Temp.validate_behaves hX (checkResultTransforms_validate hr hc) h
+
+/-- With `late`, the check covers `a[i] = f()` and `*p = f()` for structures.
+    The driver finds the place after the call. The external functions have to
+    be local: their logs show what they read and write. -/
+theorem transformWithDebug_results_local
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkResultTransforms flags initial es p ds N late) {X : Objects.Model} (hX : X.Natural)
+    (hl : X.Local) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace}
+    (h : Objects.Temp.runLinked X n p N = some r) : Objects.runLinked X n' out.program N = some r :=
+  Objects.Temp.validateLate_runLinked hX (fun _ => hl) (checkResultTransforms_validate hr hc) hn h
+
+theorem transformWithDebug_results_local_behaves
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkResultTransforms flags initial es p ds N late) {X : Objects.Model} (hX : X.Natural)
+    (hl : X.Local) {t : Trace} {r : Int32} (h : Objects.Temp.Behaves X p t r N) :
+    Objects.Behaves X out.program t r N :=
+  Objects.Temp.validateLate_behaves hX (fun _ => hl) (checkResultTransforms_validate hr hc) h
 
 end LCC.Driver.FrontendHook

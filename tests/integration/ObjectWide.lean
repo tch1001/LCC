@@ -68,6 +68,11 @@ private def body (s : String) : String :=
   == some (3, "1.414\n")
 #guard expanded (body "return (int)__builtin_fsqrt(81.0);") == some (9, "")
 #guard undefined (body "return __builtin_clz(0u);")
+-- C2C replaces calls of `__builtin_fabs` by an operator.
+#guard prints (body "return (int)__builtin_fabs(-12.5) + (int)(2 * __builtin_fabs(1));") == some (14, "")
+#guard expanded (body "double x = -2.5; x = __builtin_fabs(x - 1) + __builtin_fabs(x); return (int)x;") == some (6, "")
+#guard undefined (body "double x; return (int)__builtin_fabs(x);")
+#guard prints ((include_str "../c/67_builtin_ops.c").replace "#include <stdio.h>" "int printf(const char *, ...);") == some (0, "swap 3412 67452301 efcdab8967452301\ncounts 39 63 63\nfloat 12.5 3.5 9.0\n")
 
 /-! The order of two lines is open, also when one call has more arguments. -/
 
@@ -80,6 +85,15 @@ private def body (s : String) : String :=
 
 /-! A defined function that takes variable arguments has no meaning. -/
 #guard unsupported "int f(int n, ...){ return n; } int main(void){ return f(1, 2); }"
+
+/-! Volatile objects that are not globals. The types of functions and the
+    members of structures must be the same with and without `volatile`. -/
+#guard expanded (body "volatile int v = 3; v++; printf(\"%d\", v); return v;") == some (4, "4")
+#guard undefined "int main(void){ volatile int v; return v; }"
+#guard unsupported "volatile int g; int main(void){ return g; }"
+#guard unsupported "int f(volatile int x){ return x; } int main(void){ return f(2); }"
+#guard unsupported "int f(volatile int *p){ return *p; } int main(void){ int x = 2; return f(&x); }"
+#guard unsupported "struct s { volatile int a; }; int main(void){ struct s x; x.a = 5; return x.a; }"
 
 /-- The theorem for one file, as a source proof would use it. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}

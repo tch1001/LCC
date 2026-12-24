@@ -267,6 +267,9 @@ theorem MovesAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
     · unfold Objects.fetch at h₁
       split at h₁
       · cases h₁; first | exact Writes.nil | rfl
+      · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+        obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+        cases h₁; first | exact Writes.of_read | rfl
       · split at h₁
         · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
           obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -290,6 +293,10 @@ theorem MovesAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
   unfold Objects.fetch at h₁ ⊢
   split at h₁
   · rfl
+  · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    cases h₁
+    rw [carrier_same hs fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
   · split at h₁
     · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -356,13 +363,50 @@ theorem assign_moves {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
     · contradiction
   · contradiction
 
-/-! ## Operators -/
-
 /-- The log of a finished computation, up to its order and settled effects. -/
 macro "logs_moves" : tactic => `(tactic| exact .done
   (by intro b o; constructor <;> first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
   (by intro b o; constructor <;> first | exact id | (simp only [Writes.append, Writes.settle, List.nil_append]; grind))
   (by simp only [events_append, events_settle, List.nil_append, List.append_assoc]))
+
+theorem store_moves {t : Ctypes.type} {i : Item} {v : Val} : Moves (store K t i v) := by
+  cases i with
+  | value => exact .none
+  | place b o => exact MovesAfter.bind assign_moves fun _ _ => by logs_moves
+  | bits b o sz sg pos width =>
+    cases v with
+    | Vint x =>
+      intro m a m₁ L h
+      refine ⟨fun c i h => absurd h Reads.nil, fun c i h => absurd h Writes.nil, ?_⟩
+      obtain ⟨_, hf, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨n, hn, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, hm, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      have hle : POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) ≤ I64.modulus := by
+        unfold Mem.storev at hm
+        dsimp only at hm
+        split at hm
+        · assumption
+        · contradiction
+      have hm := Mem.storev_store _ _ _ _ _ _ hm
+      generalize hc : Val.Vint (insertBits (Cop.first_bit sz pos width) width n x) = c at hm
+      have hl : ((encode_val (Cop.chunk_for_carrier sz) c).length : Int) =
+          size_chunk (Cop.chunk_for_carrier sz) := by
+        rw [encode_val_length, size_chunk_conv]
+      refine ⟨rfl, [(b, POfs.unsigned o, encode_val (Cop.chunk_for_carrier sz) c)],
+        (Mem.store_put hm).eq, fun d i => ?_, fun F m' hs hr _ => ?_⟩
+      · rw [Writes.append, carrierSpan, carrierSpan, Writes.span, hit_one hl]
+        simp only [Writes.nil, Writes.of_read, false_or]
+      · obtain ⟨m₁', hm'⟩ := hs.store hm
+        refine Option.bind_eq_some_iff.mpr ⟨_, hf, Option.bind_eq_some_iff.mpr ⟨n, ?_,
+          Option.bind_eq_some_iff.mpr ⟨m₁', ?_, by rw [(Mem.store_put hm').eq]; rfl⟩⟩⟩
+        · rw [carrier_same hs fun i h₁ h₂ =>
+            hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
+          exact hn
+        · simp only [hc, Mem.storev, if_pos hle, hm']
+    | _ => exact .none
+
+/-! ## Operators -/
 
 theorem evalUnary_moves {op : C.unary_operator} {t : Ctypes.type} {r : Mem → Option (Out Item)}
     (h : Moves r) : Moves (fun m => evalUnary K op t (r m)) := by
@@ -370,13 +414,13 @@ theorem evalUnary_moves {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
   split
   · exact MovesAfter.bind (rvalue_moves h) fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
   · refine MovesAfter.bind h fun i _ => ?_
-    cases i
-    · logs_moves
-    · exact .none
+    cases i with
+    | place => logs_moves
+    | _ => exact .none
   · refine MovesAfter.bind h fun i _ => ?_
-    cases i
-    · exact MovesAfter.fixed fun _ _ => by logs_moves
-    · exact .none
+    cases i with
+    | place => exact MovesAfter.fixed fun _ _ => by logs_moves
+    | _ => exact .none
   · refine MovesAfter.bind (rvalue_moves h) fun v _ => ?_
     cases v with
     | Vptr b o =>
@@ -389,10 +433,8 @@ theorem evalUnary_moves {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     · exact MovesAfter.bind (rvalue_moves h) fun _ _ => MovesAfter.step (fun _ _ => (unary_same · ..)) fun _ => by logs_moves
     · exact MovesAfter.bind (rvalue_moves h) fun _ _ => by logs_moves
     · refine MovesAfter.bind h fun i _ => ?_
-      cases i
-      · refine MovesAfter.fetch fun _ _ _ => MovesAfter.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
-        exact MovesAfter.bind assign_moves fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
-      · exact .none
+      refine MovesAfter.fetch fun _ _ _ => MovesAfter.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
+      exact MovesAfter.bind store_moves fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
     · exact .none
 
 theorem evalSecond_moves {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Moves r) :
@@ -422,22 +464,18 @@ theorem evalBinary_moves {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
       · exact evalSecond_moves k
       · logs_moves
     · refine MovesAfter.bind h fun i _ => ?_
-      cases i
-      · refine MovesAfter.bind (rvalue_moves k) fun _ _ => MovesAfter.fixed fun _ _ => ?_
-        refine MovesAfter.step (fun _ _ => (cast_same · ..)) fun _ => ?_
-        exact MovesAfter.bind assign_moves fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
-      · exact .none
+      refine MovesAfter.bind (rvalue_moves k) fun _ _ => MovesAfter.fixed fun _ _ => ?_
+      refine MovesAfter.step (fun _ _ => (cast_same · ..)) fun _ => ?_
+      exact MovesAfter.bind store_moves fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
     · refine MovesAfter.bind h fun i _ => ?_
-      cases i
-      · refine MovesAfter.bind (rvalue_moves k) fun _ Y => MovesAfter.fetch fun _ R hR => MovesAfter.fixed fun _ _ => ?_
-        refine MovesAfter.step (fun _ _ => (binary_same · ..)) fun _ => MovesAfter.fixed fun _ _ => ?_
-        refine MovesAfter.step (fun _ _ => (cast_same · ..)) fun _ => ?_
-        exact MovesAfter.bind assign_moves fun _ _ => MovesAfter.fixed fun _ _ => by
-          exact .done
-            (by intro b o; simp only [Reads.append, List.nil_append]; grind)
-            (by intro b o; simp only [Writes.append, List.nil_append]; grind)
-            (by simp only [events_append, List.nil_append, List.append_assoc, hR])
-      · exact .none
+      refine MovesAfter.bind (rvalue_moves k) fun _ Y => MovesAfter.fetch fun _ R hR => MovesAfter.fixed fun _ _ => ?_
+      refine MovesAfter.step (fun _ _ => (binary_same · ..)) fun _ => MovesAfter.fixed fun _ _ => ?_
+      refine MovesAfter.step (fun _ _ => (cast_same · ..)) fun _ => ?_
+      exact MovesAfter.bind store_moves fun _ _ => MovesAfter.fixed fun _ _ => by
+        exact .done
+          (by intro b o; simp only [Reads.append, List.nil_append]; grind)
+          (by intro b o; simp only [Writes.append, List.nil_append]; grind)
+          (by simp only [events_append, List.nil_append, List.append_assoc, hR])
     · exact .none
 
 theorem converted_moves {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Moves r) :

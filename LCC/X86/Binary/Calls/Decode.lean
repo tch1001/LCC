@@ -52,6 +52,8 @@ inductive Size where
     XOR or AND. -/
 inductive Move where
   | load (n : Size) (sign : Bool) (dst : Reg)
+  /-- Into the low bytes of a register, which keeps the others. -/
+  | merge (n : Size) (dst : Reg)
   | store (n : Size) (src : Reg)
   | lea (dst : Reg)
   | loadV (n : Size) (dst : Reg)
@@ -108,6 +110,8 @@ inductive Op where
       at a fixed distance. Immediates which need more than 32 bits are there. -/
   | constant (kind : Option Alu) (dst : Reg) (disp : Int)
   | vector (k : Vector)
+  /-- MOVSB, MOVSW and MOVSL, also with REP. -/
+  | movs (rep : Bool) (n : Size)
   | jmp (cc : Option Nat) (disp : Int)
   | call (disp : Int)
   | callReg (src : Reg)
@@ -346,10 +350,11 @@ def decodeModrm (op j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
       let (r,a,n) ← operand j rex
       return ⟨j+n,.widen r a⟩
     else
-      need (op = 0x88 ∧ wide = false)
+      need ((op = 0x88 ∨ op = 0x8a) ∧ wide = false)
       -- Without REX, registers four to seven are AH to BH.
       need (hasRex = true ∨ mr / 8 % 8 < 4)
-      memory j rex (.store .b1) fun r => .move (.store .b1 r)
+      let m := if op = 0x88 then Move.store .b1 else .merge .b1
+      memory j rex m fun r => .move (m r)
   else
   let rm := register (mr % 8 + (rex % 2) * 8)
   let r := register (mr / 8 % 8 + (rex / 4 % 2) * 8)
@@ -404,15 +409,19 @@ def decode : Parse Instruction := do
     return ⟨j+1+n,.lea32 r a⟩
   if b = 0x66 ∨ b = 0xf2 ∨ b = 0xf3 then
     let r ← octet 1
-    let hasRex := 0x40 ≤ r ∧ r < 0x50
+    let hasRex := decide (0x40 ≤ r ∧ r < 0x50)
     let j := if hasRex then 2 else 1
     let rex := if hasRex then r % 16 else 0
     let op ← octet j
     if op = 0x0f then decodeVector b (j+1) rex
+    else if op = 0xa5 ∨ op = 0xa4 then
+      need (hasRex = false ∧ (b = 0xf3 ∨ (b = 0x66 ∧ op = 0xa5)))
+      return ⟨2,.movs (decide (b = 0xf3)) (if b = 0x66 then .b2 else if op = 0xa5 then .b4 else .b1)⟩
     else
-      -- Among the others only a 16-bit store has an operand-size override.
-      need (b = 0x66 ∧ op = 0x89 ∧ rex < 8)
-      memory (j+1) rex (.store .b2) fun r => .move (.store .b2 r)
+      -- Among the others only 16-bit moves have an operand-size override.
+      need (b = 0x66 ∧ (op = 0x89 ∨ op = 0x8b) ∧ rex < 8)
+      let m := if op = 0x89 then Move.store .b2 else .merge .b2
+      memory (j+1) rex m fun r => .move (m r)
   else
   let hasRex := decide (0x40 ≤ b ∧ b < 0x50)
   let rex := if hasRex then b % 16 else 0
@@ -429,6 +438,9 @@ def decode : Parse Instruction := do
   if op = 0xc3 then
     need (hasRex = false)
     return ⟨1,.ret⟩
+  if op = 0xa4 then
+    need (hasRex = false)
+    return ⟨1,.movs false .b1⟩
   if op = 0x99 then return ⟨i+1,.extend wide⟩
   if 0xb8 ≤ op ∧ op < 0xc0 then
     let w := if wide then 8 else 4

@@ -181,24 +181,49 @@ theorem binary (h : Realizes w j σ m) {v v' x x' u : Val} {ce : composite_env}
 
 /-! ## Access -/
 
-variable {ge : genv} {ty : Ctypes.type} {o : Ptrofs} {v v' : Val} {X W : Foot} {t : Trace}
+variable {ge : genv} {ty : Ctypes.type} {o : Ptrofs} {f : bitfield} {v v' x : Val} {X W : Foot} {t : Trace}
 
-theorem fetch (h : Realizes w j σ m) (hf : Fetch w.left ty σ b o v X) (hj : j b = some (b', 0)) :
-    ∃ v', deref_loc ge ty m b' o .Full E0 v' ∧ Val.inject j v v' ∧
-      ∀ t u, deref_loc ge ty m b' o .Full t u → t = E0 ∧ u = v' := by
+/-- No object of the program is a volatile global. An access through a
+    volatile type is an ordinary one then. -/
+def Still (ge : genv) : Prop := ∀ b, Genv.block_is_volatile ge.genv_genv b = false
+
+/-- The carrier of a bit-field has the same number on both sides. -/
+theorem carrier (h : Realizes w j σ m) (hj : j b = some (b', 0)) {sz : intsize} {c : Int32}
+    (h₁ : POfs.unsigned o + size_chunk (chunk_for_carrier sz) ≤ I64.modulus)
+    (h₂ : Mem.valid_access w.left (chunk_for_carrier sz) b (POfs.unsigned o) .Readable) (h₃ : Carries σ b o sz c) :
+    Mem.loadv (chunk_for_carrier sz) m (.Vptr b' o) = some (.Vint c) := by
+  have ha := h.access hj h₂
+  simp only [Mem.loadv, if_pos h₁, Mem.load, if_pos ha, Option.some.injEq]
+  have hi := decode_val_inject j _ _ (chunk_for_carrier sz)
+    (h.bytes hj (n := size_chunk_nat (chunk_for_carrier sz)) (by rw [← size_chunk_conv]; exact h₂.1))
+  rw [h₃] at hi
+  generalize decode_val _ _ = x at hi ⊢
+  cases hi
+  rfl
+
+theorem fetch (h : Realizes w j σ m) (hq : Still ge) (hf : Fetch w.left ty σ b o f v X) (hj : j b = some (b', 0)) :
+    ∃ v', deref_loc ge ty m b' o f E0 v' ∧ Val.inject j v v' ∧
+      ∀ t u, deref_loc ge ty m b' o f t u → t = E0 ∧ u = v' := by
   cases hf with
-  | value chunk h₁ h₂ h₃ h₄ =>
+  | value chunk h₁ h₃ h₄ =>
     have ha := h.access hj h₄
     have hl : Mem.loadv chunk m (.Vptr b' o) = some (decode_val chunk
         (Mem.getN (size_chunk_nat chunk) (POfs.unsigned o) (PMap.get b' m.mem_contents))) := by
       simp only [Mem.loadv, if_pos h₃, Mem.load, if_pos ha]
-    refine ⟨_, .deref_loc_value _ _ h₁ h₂ hl, decode_val_inject _ _ _ _ (h.bytes hj ?_), ?_⟩
+    refine ⟨_, ?_, decode_val_inject _ _ _ _ (h.bytes hj ?_), ?_⟩
+    · cases h₂ : type_is_volatile ty with
+      | false => exact .deref_loc_value _ _ h₁ h₂ hl
+      | true => exact .deref_loc_volatile _ _ _ h₁ h₂ (.volatile_load_nonvol _ _ _ _ _ (hq b') hl)
     · rw [← size_chunk_conv]; exact h₄.1
     · intro t u hu
       cases hu with
       | deref_loc_value _ _ hm _ hl' =>
         cases h₁.symm.trans hm; cases hl.symm.trans hl'; exact ⟨rfl, rfl⟩
-      | deref_loc_volatile _ _ _ _ hv => rw [h₂] at hv; contradiction
+      | deref_loc_volatile _ _ _ hm _ hl' =>
+        cases h₁.symm.trans hm
+        cases hl' with
+        | volatile_load_vol _ _ _ hv => exact nomatch (hq b').symm.trans hv
+        | volatile_load_nonvol _ _ hl' => cases hl.symm.trans hl'; exact ⟨rfl, rfl⟩
       | deref_loc_reference hm => rw [h₁] at hm; contradiction
       | deref_loc_copy hm => rw [h₁] at hm; contradiction
   | reference h₁ =>
@@ -213,18 +238,30 @@ theorem fetch (h : Realizes w j σ m) (hf : Fetch w.left ty σ b o v X) (hj : j 
     | deref_loc_value _ _ hm => rw [h₁] at hm; contradiction
     | deref_loc_volatile _ _ _ hm => rw [h₁] at hm; contradiction
     | deref_loc_reference | deref_loc_copy => exact ⟨rfl, rfl⟩
+  | bits h₁ h₂ h₃ h₄ =>
+    obtain ⟨⟨a, rfl⟩, hp, hw, hs⟩ := h₁
+    have hl := h.carrier hj h₂ h₃ h₄
+    refine ⟨_, .deref_loc_bitfield _ _ _ _ _ (.load_bitfield_intro _ _ _ _ _ _ _ _ _ hp hw hs rfl hl),
+      .inject_int _, fun t u hu => ?_⟩
+    cases hu with
+    | deref_loc_bitfield _ _ _ _ _ hu =>
+      cases hu with
+      | load_bitfield_intro _ _ _ _ _ _ _ _ _ _ _ _ _ hl' => cases hl.symm.trans hl'; exact ⟨rfl, rfl⟩
 
-theorem store (h : Realizes w j σ m) (hs : Store w.left ge.genv_cenv ty σ b o v σ' X W)
+theorem store (h : Realizes w j σ m) (hq : Still ge) (hs : Store w.left ge.genv_cenv ty σ b o f v x σ' X W)
     (hj : j b = some (b', 0)) (hv : Val.inject j v v') :
-    ∃ m', assign_loc ge ty m b' o .Full v' E0 m' v' ∧ Realizes w j σ' m' ∧
-      ∀ t m₁ u, assign_loc ge ty m b' o .Full v' t m₁ u → t = E0 ∧ m₁ = m' ∧ u = v' := by
+    ∃ m' x', assign_loc ge ty m b' o f v' E0 m' x' ∧ Val.inject j x x' ∧ Realizes w j σ' m' ∧
+      ∀ t m₁ u, assign_loc ge ty m b' o f v' t m₁ u → t = E0 ∧ m₁ = m' ∧ u = x' := by
   cases hs with
-  | value chunk _ h₁ h₂ h₃ h₄ =>
+  | value chunk _ h₁ h₃ h₄ =>
     have ha := h.access hj h₄
     obtain ⟨m', hm⟩ := Mem.valid_access_store m chunk b' (POfs.unsigned o) v' ha
     have hs : Mem.storev chunk m (.Vptr b' o) v' = some m' := by
       simp only [Mem.storev, if_pos h₃, hm]
-    refine ⟨m', .assign_loc_value _ _ _ h₁ h₂ hs, ?_, ?_⟩
+    refine ⟨m', v', ?_, hv, ?_, ?_⟩
+    · cases h₂ : type_is_volatile ty with
+      | false => exact .assign_loc_value _ _ _ h₁ h₂ hs
+      | true => exact .assign_loc_volatile _ _ _ _ h₁ h₂ (.volatile_store_nonvol _ _ _ _ _ _ (hq b') hs)
     · refine h.put hj (encode_val_inject _ _ _ _ hv) (store_contents hm) ?_
         (Mem.nextblock_store _ _ _ _ _ _ hm)
       unfold Mem.store at hm; rw [if_pos ha] at hm; cases hm; rfl
@@ -232,7 +269,11 @@ theorem store (h : Realizes w j σ m) (hs : Store w.left ge.genv_cenv ty σ b o 
       cases hu with
       | assign_loc_value _ _ _ hm' _ hs' =>
         cases h₁.symm.trans hm'; cases hs.symm.trans hs'; exact ⟨rfl, rfl, rfl⟩
-      | assign_loc_volatile _ _ _ _ _ hv _ => rw [h₂] at hv; contradiction
+      | assign_loc_volatile _ _ _ _ hm' _ hs' =>
+        cases h₁.symm.trans hm'
+        cases hs' with
+        | volatile_store_vol _ _ _ hv => exact nomatch (hq b').symm.trans hv
+        | volatile_store_nonvol _ _ _ hs' => cases hs.symm.trans hs'; exact ⟨rfl, rfl, rfl⟩
       | assign_loc_copy _ _ _ _ hm' => rw [h₁] at hm'; contradiction
   | copy c q h₁ h₂ h₃ h₄ h₅ h₆ =>
     obtain ⟨c', rfl, hc⟩ := h.pointer hv
@@ -248,7 +289,7 @@ theorem store (h : Realizes w j σ m) (hs : Store w.left ge.genv_cenv ty σ b o 
       unfold Mem.storebytes
       rw [if_pos (by rw [Mem.getN_length, Int.toNat_of_nonneg hp]; exact hw)]
       exact ⟨_, rfl⟩
-    refine ⟨m', .assign_loc_copy _ _ _ _ h₁ h₂ h₃ ?_ hl hm, ?_, ?_⟩
+    refine ⟨m', _, .assign_loc_copy _ _ _ _ h₁ h₂ h₃ ?_ hl hm, hv, ?_, ?_⟩
     · refine h₄.imp (fun hne he => hne ?_) id
       subst he; exact h.ren.inj hc hj
     · refine h.put hj (h.bytes hc (by rw [Int.toNat_of_nonneg hp]; exact h₅)) (storebytes_contents hm) ?_
@@ -262,6 +303,29 @@ theorem store (h : Realizes w j σ m) (hs : Store w.left ge.genv_cenv ty σ b o 
       | assign_loc_volatile _ _ _ _ hm' => rw [h₁] at hm'; contradiction
       | assign_loc_copy _ _ _ _ _ _ _ _ hl' hm' =>
         cases hl.symm.trans hl'; cases hm.symm.trans hm'; exact ⟨rfl, rfl, rfl⟩
+  | @bits sz sg pos width c n h₁ h₂ h₃ h₄ =>
+    obtain ⟨⟨a, rfl⟩, hp, hw, hz⟩ := h₁
+    cases hv
+    have hl := h.carrier hj h₂ (Mem.valid_access_implies _ _ _ _ _ _ h₃ (by constructor)) h₄
+    have ha := h.access hj h₃
+    obtain ⟨m', hm⟩ := Mem.valid_access_store m _ b' (POfs.unsigned o)
+      (.Vint (Cparser.CSemantics.Objects.insertBits (first_bit sz pos width) width c n)) ha
+    have hs : Mem.storev (chunk_for_carrier sz) m (.Vptr b' o)
+        (.Vint (Cparser.CSemantics.Objects.insertBits (first_bit sz pos width) width c n)) = some m' := by
+      simp only [Mem.storev, if_pos h₂, hm]
+    refine ⟨m', _, .assign_loc_bitfield _ _ _ _ _ _ _
+      (.store_bitfield_intro _ _ _ _ _ _ _ _ _ _ _ hp hw hz rfl hl hs), .inject_int _, ?_, ?_⟩
+    · refine h.put hj (encode_val_inject _ _ _ _ (.inject_int _)) (store_contents hm) ?_
+        (Mem.nextblock_store _ _ _ _ _ _ hm)
+      unfold Mem.store at hm; rw [if_pos ha] at hm; cases hm; rfl
+    · intro t m₁ u hu
+      cases hu with
+      | assign_loc_bitfield _ _ _ _ _ _ _ hu =>
+        cases hu with
+        | store_bitfield_intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl' hs' =>
+          cases hl.symm.trans hl'
+          cases hs.symm.trans hs'
+          exact ⟨rfl, rfl, rfl⟩
 
 end Realizes
 end LCC.Cfrontend.C2CProof.Objects

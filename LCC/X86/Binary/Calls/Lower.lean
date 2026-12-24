@@ -54,7 +54,7 @@ theorem FloatRel.set {w rs xmm} (h : FloatRel w rs xmm) {d v x} (hv : Rel w v x)
 /-! ## Machine effects outside the destination -/
 
 def Move.writes : Move → List Reg
-  | .load _ _ d | .lea d => [d]
+  | .load _ _ d | .merge _ d | .lea d => [d]
   | .store .. | .loadV .. | .storeV .. | .mask .. => []
 
 def Vector.writes : Vector → List Reg
@@ -73,13 +73,14 @@ def Op.writes : Op → List Reg
   | .extend _ => [2]
   | .store .. | .jmp .. | .jmpReg _ => []
   | .call _ | .callReg _ | .ret => [rsp]
+  | .movs .. => [1,6,7]
 
 theorem set_other {regs : Reg → Word} {d r x} (h : r ≠ d) : set regs d x r = regs r := if_neg h
 
 theorem Move.exec_writes {m : Move} {p s} {r : Reg} (hr : r ∉ m.writes) :
     (m.exec p s).regs r = s.regs r := by
   cases m with
-  | load | lea => exact set_other fun e => hr (by simp [Move.writes, e])
+  | load | merge | lea => exact set_other fun e => hr (by simp [Move.writes, e])
   | store | loadV | storeV | mask => rfl
 
 theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k.exec s).regs r = s.regs r := by
@@ -137,6 +138,11 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     · exact set_other fun e => hr (by simp [Op.writes, e])
     · rfl
   | store wide => simp only [Op.exec] at h; injection h with h; subst h; rfl
+  | movs rep =>
+    simp only [Op.writes, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr
+    cases rep <;> cases h
+    · exact (set_other hr.2.2).trans (set_other hr.2.1)
+    · exact (set_other hr.1).trans ((set_other hr.2.2).trans (set_other hr.2.1))
   | jmp | jmpReg => cases h; rfl
   | extend wide =>
     cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>

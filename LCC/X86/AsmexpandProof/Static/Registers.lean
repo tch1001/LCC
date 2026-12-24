@@ -100,9 +100,9 @@ theorem Passed.returned (h : Passed j ms rs) {v w : Val} {d : mreg} (hv : Val.in
 
 /-! ## Symbols, operations and conditions -/
 
-variable {p : Mach.program} {xp : Asm.program}
+variable {p : Mach.program} {H : Raw.Marks} {xp : Asm.program}
 
-theorem Linked.symbol (link : Linked p xp)
+theorem Linked.symbol (link : Linked p H xp)
     (g : ∀ b, Pos.lt b (Genv.globalenv p).genv_next → j b = some (b, 0)) (id : Ident) (o : Ptrofs) :
     Val.inject j (Genv.symbol_address (Genv.globalenv p) id o) (Genv.symbol_address (Genv.globalenv xp) id o) := by
   unfold Genv.symbol_address
@@ -112,7 +112,7 @@ theorem Linked.symbol (link : Linked p xp)
     exact .inject_ptr _ _ _ _ _ (g _ ((Genv.globalenv p).genv_symb_range hb)) (I64.add_zero _).symm
   · exact .val_inject_undef _
 
-theorem Linked.operation (link : Linked p xp)
+theorem Linked.operation (link : Linked p H xp)
     (g : ∀ b, Pos.lt b (Genv.globalenv p).genv_next → j b = some (b, 0)) (hm : Mem.inject j m tm)
     {op : Operation} {sp sp' v : Val} {vl vl' : List Val} (hs : Val.inject j sp sp') (hv : Val.inject_list j vl vl')
     (h : eval_operation (Genv.globalenv p) sp op vl m = some v) :
@@ -124,7 +124,7 @@ theorem Linked.operation (link : Linked p xp)
     (fun _ _ _ _ _ _ _ _ ne h₁ h₂ f₁ f₂ => Mem.different_pointers_inject hm ne h₁ h₂ f₁ f₂)
     (fun id o _ => link.symbol g id o) hs hv h
 
-theorem Linked.addressing (link : Linked p xp)
+theorem Linked.addressing (link : Linked p H xp)
     (g : ∀ b, Pos.lt b (Genv.globalenv p).genv_next → j b = some (b, 0))
     {a : Addressing} {sp sp' v : Val} {vl vl' : List Val} (hs : Val.inject j sp sp') (hv : Val.inject_list j vl vl')
     (h : eval_addressing (Genv.globalenv p) sp a vl = some v) :
@@ -142,7 +142,7 @@ theorem condition_inject (hm : Mem.inject j m tm) {c : Condition} {vl vl' : List
 /-! ## Callees -/
 
 /-- The address in an indirect or direct call is that of the callee. -/
-theorem Linked.callee (link : Linked p xp)
+theorem Linked.callee (link : Linked p H xp)
     (g : ∀ b, Pos.lt b (Genv.globalenv p).genv_next → j b = some (b, 0)) (h : Related j ms (rs ∘ preg_of))
     {ros : Sum mreg Ident} {fb : Block} (find : Mach.find_function_ptr (Genv.globalenv p) ros ms = some fb) :
     match ros with

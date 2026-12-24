@@ -11,12 +11,18 @@ open Mem (perm valid_block)
 open Ctypes (access_mode)
 open Scalars (Fits)
 
-variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base k : Nat} {σ : C.ident}
+variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base : Plan} {k : Nat} {σ : C.ident}
 
 /-! ## The object -/
 
 @[simp] theorem into_etyp : ∀ e : C.exp, (into σ e).etyp = e.etyp
   | .mk d t => by cases d <;> rfl
+
+theorem into_reading {σ : C.ident} : ∀ {e : C.exp}, reading (into σ e) = reading e
+  | .mk (.EVar _) _ | .mk (.EConst _) _ | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ | .mk (.ECall _ _) _
+  | .mk (.ECompound _ _) _ | .mk (.EConditional _ _ _) _ => by simp only [into, reading]
+  | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => by simp only [into, reading, into_reading]
+  | .mk (.EBinop _ a b _) _ => by simp only [into, reading, into_reading]
 
 theorem fixed_into : ∀ {e : C.exp}, fixed (into σ e) = fixed e
   | .mk (.EUnop op e) t => by
@@ -132,7 +138,7 @@ theorem part_fits (hN : Γ.names = Γ'.names) (h : Known w Γ' σ b b' n) : ∀ 
         | some t => cases r with
           | none => rfl
           | some i => cases i with
-            | value => rfl
+            | value | bits => rfl
             | place b o =>
               simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
               cases Objects.member Γ.names.toComposites f t b o <;> rfl
@@ -142,14 +148,14 @@ theorem part_fits (hN : Γ.names = Γ'.names) (h : Known w Γ' σ b b' n) : ∀ 
         | some t => cases r' with
           | none => rfl
           | some i => cases i with
-            | value => rfl
+            | value | bits => rfl
             | place b o =>
               simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Item.member]
               cases Objects.member Γ.names.toComposites f t b o <;> rfl
       · refine Fits.step fun t _ => hf.bind fun _ _ hi => ?_
         cases hi with
         | place hb => exact member_fits hb _ _ _
-        | value => exact .none
+        | bits | value => exact .none
 
 /-! ## The address -/
 
@@ -188,15 +194,12 @@ theorem assign_value {K : Composites} {s t : Ctypes.type} {q : Option Ctypes.typ
     ∃ v, i = .value v := by
   simp only [evalBinary, Scalars.binary] at h
   obtain ⟨⟨j, _, _⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
-  cases j with
-  | value => cases h
-  | place =>
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
-    cases h; exact ⟨_, rfl⟩
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h; exact ⟨_, rfl⟩
 
 theorem perform_one {e : C.exp} {t : Ctypes.type} {v : Val} {m m' : Mem} (ht : Γ.type e = some t)
     (h : Objects.eval Γ m e = some (.value v, m', X)) : Objects.perform Γ [e] m = some ((), m', X) :=

@@ -48,36 +48,35 @@ theorem fetch_get {m : Machine.Mem} {p n k : Nat} (h : k < n) :
 theorem read_bytes {m : Machine.Mem} {p n x : Nat} (h : ∀ k < n, m (p+k) = byteOf x k) :
     read m p n = x % 256^n := by
   unfold read
-  have := unsigned_bytes (xs := Machine.fetch m p n) (x := x) (by
+  have := unsigned_bytes (xs := (Machine.fetch m p n).map (· % 256)) (x := x) (by
     intro k hk
-    rw [Machine.fetch_length] at hk
-    rw [fetch_get hk, h k hk])
-  rwa [Machine.fetch_length] at this
+    rw [List.length_map, Machine.fetch_length] at hk
+    rw [List.getElem?_map, fetch_get hk, h k hk]
+    exact congrArg some (Nat.mod_mod _ _))
+  rwa [List.length_map, Machine.fetch_length] at this
 
 /-- Byte k of a word read back from memory. -/
-theorem read_get {m : Machine.Mem} {p n k : Nat} (hb : ∀ i < n, m (p+i) < 256) (h : k < n) :
-    byteOf (read m p n) k = m (p+k) := by
+theorem read_byte {m : Machine.Mem} {p n k : Nat} (h : k < n) : byteOf (read m p n) k = m (p+k) % 256 := by
   unfold read
   induction n generalizing p k with
   | zero => omega
   | succ n ih =>
-    rw [Machine.fetch_succ, unsigned]
-    have h0 : m p < 256 := by simpa using hb 0 (by omega)
+    rw [Machine.fetch_succ, List.map_cons, unsigned]
     cases k with
     | zero =>
       simp only [byteOf, Nat.pow_zero, Nat.div_one, Nat.add_zero]
       omega
     | succ k =>
-      have := ih (p := p+1) (k := k) (by
-        intro i hi
-        have := hb (i+1) (by omega)
-        rwa [show p + 1 + i = p + (i+1) by omega]) (by omega)
+      have := ih (p := p+1) (k := k) (by omega)
       rw [show p + 1 + k = p + (k+1) by omega] at this
       rw [← this]
       unfold byteOf
       rw [Nat.pow_succ, Nat.mul_comm (256^k) 256, ← Nat.div_div_eq_div_mul]
       congr 2
       omega
+
+theorem read_get {m : Machine.Mem} {p n k : Nat} (hb : ∀ i < n, m (p+i) < 256) (h : k < n) :
+    byteOf (read m p n) k = m (p+k) := (read_byte h).trans (Nat.mod_eq_of_lt (hb k h))
 
 theorem write_get {m : Machine.Mem} {p : Nat} {xs : Bytes} {k : Nat} (h : k < xs.length) :
     write m p xs (p+k) = xs[k] := by
@@ -277,13 +276,15 @@ theorem Cells.tail {w c cs m p} (h : Cells w (c :: cs) m p) : Cells w cs m (p+1)
   rwa [show p + (k+1) = p + 1 + k by omega] at this
 
 theorem Cells.bytes {w m p} {bl : List LCC.Byte} (h : Cells w (inj_bytes bl) m p) :
-    Machine.fetch m p bl.length = bl.map BitVec.toNat := by
+    (Machine.fetch m p bl.length).map (· % 256) = bl.map BitVec.toNat := by
   induction bl generalizing p with
   | nil => rfl
   | cons b bl ih =>
-    rw [List.length_cons, Machine.fetch_succ, List.map_cons]
+    rw [List.length_cons, Machine.fetch_succ, List.map_cons, List.map_cons]
     congr 1
-    · exact h 0 (.Byte b) rfl
+    · have : m p = b.toNat := h 0 (.Byte b) rfl
+      rw [this]
+      exact Nat.mod_eq_of_lt b.isLt
     · exact ih h.tail
 
 theorem load32 {w m p} {cs : List Memval} (len : cs.length = 4) (h : Cells w cs m p) :

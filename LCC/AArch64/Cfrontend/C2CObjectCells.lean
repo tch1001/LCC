@@ -8,6 +8,7 @@
 import LCC.AArch64.Cparser.ObjectCall
 import LCC.AArch64.Cfrontend.C2CTrace
 import LCC.AArch64.Csem
+import LCC.AArch64.Cfrontend.C2CObjectCalm
 
 open LCC
 variable [abi : LCC.AArch64.ABI]
@@ -126,24 +127,43 @@ structure Site where
   find : Ident → Ctypes.type → Block → Prop
   call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Trace → Prop
 
-/-- The value of an object of type `ty`, and the bytes read. -/
-inductive Fetch (m : Mem) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrofs) : Val → Foot → Prop
-  | value (chunk) : access_mode ty = .By_value chunk → type_is_volatile ty = false →
+/-- The type of a bit-field, with any attributes. -/
+def Bits (ty : Ctypes.type) (sz : intsize) (sg : signedness) (pos width : Int) : Prop :=
+  (∃ a, ty = .Tint sz (if width < bitsize_intsize sz then .Signed else sg) a) ∧
+    0 ≤ pos ∧ (0 < width ∧ width ≤ bitsize_intsize sz) ∧ pos + width ≤ Cop.bitsize_carrier sz
+
+/-- The number in the carrier of a bit-field. -/
+def Carries (σ : Cells) (b : Block) (o : Ptrofs) (sz : intsize) (c : Int32) : Prop :=
+  decode_val (Cop.chunk_for_carrier sz)
+    (bytes (size_chunk_nat (Cop.chunk_for_carrier sz)) (POfs.unsigned o) (σ b)) = .Vint c
+
+/-- The value of an object or bit-field of type `ty`, and the bytes read. -/
+inductive Fetch (m : Mem) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrofs) :
+    bitfield → Val → Foot → Prop
+  | value (chunk) : access_mode ty = .By_value chunk →
       POfs.unsigned o + size_chunk chunk ≤ I64.modulus →
       Mem.valid_access m chunk b (POfs.unsigned o) .Readable →
-      Fetch m ty σ b o (decode_val chunk (bytes (size_chunk_nat chunk) (POfs.unsigned o) (σ b)))
+      Fetch m ty σ b o .Full (decode_val chunk (bytes (size_chunk_nat chunk) (POfs.unsigned o) (σ b)))
         (range b (POfs.unsigned o) (size_chunk chunk))
-  | reference : access_mode ty = .By_reference → Fetch m ty σ b o (.Vptr b o) no
-  | copy : access_mode ty = .By_copy → Fetch m ty σ b o (.Vptr b o) no
+  | reference : access_mode ty = .By_reference → Fetch m ty σ b o .Full (.Vptr b o) no
+  | copy : access_mode ty = .By_copy → Fetch m ty σ b o .Full (.Vptr b o) no
+  | bits {sz sg pos width c} : Bits ty sz sg pos width →
+      POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) ≤ I64.modulus →
+      Mem.valid_access m (Cop.chunk_for_carrier sz) b (POfs.unsigned o) .Readable → Carries σ b o sz c →
+      Fetch m ty σ b o (.Bits sz sg pos width) (.Vint (Cop.bitfield_extract sz sg pos width c))
+        (range b (POfs.unsigned o) (size_chunk (Cop.chunk_for_carrier sz)))
+
+open Cparser.CSemantics.Objects (insertBits)
 
 /-- The value `v` is stored in an object of type `ty`. For structures it
-    is the address of the source. -/
+    is the address of the source. The second value is the one that the
+    assignment has, which differs for bit-fields. -/
 inductive Store (m : Mem) (ce : composite_env) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrofs) :
-    Val → Cells → Foot → Foot → Prop
-  | value (chunk v) : access_mode ty = .By_value chunk → type_is_volatile ty = false →
+    bitfield → Val → Val → Cells → Foot → Foot → Prop
+  | value (chunk v) : access_mode ty = .By_value chunk →
       POfs.unsigned o + size_chunk chunk ≤ I64.modulus →
       Mem.valid_access m chunk b (POfs.unsigned o) .Writable →
-      Store m ce ty σ b o v (put σ b (POfs.unsigned o) (encode_val chunk v))
+      Store m ce ty σ b o .Full v v (put σ b (POfs.unsigned o) (encode_val chunk v))
         (range b (POfs.unsigned o) (size_chunk chunk)) (range b (POfs.unsigned o) (size_chunk chunk))
   | copy (c q) : access_mode ty = .By_copy →
       alignof_blockcopy ce ty ∣ POfs.unsigned q → alignof_blockcopy ce ty ∣ POfs.unsigned o →
@@ -152,32 +172,72 @@ inductive Store (m : Mem) (ce : composite_env) (ty : Ctypes.type) (σ : Cells) (
         POfs.unsigned o + sizeof ce ty ≤ POfs.unsigned q) →
       Mem.range_perm m c (POfs.unsigned q) (POfs.unsigned q + sizeof ce ty) .Cur .Readable →
       Mem.range_perm m b (POfs.unsigned o) (POfs.unsigned o + sizeof ce ty) .Cur .Writable →
-      Store m ce ty σ b o (.Vptr c q)
+      Store m ce ty σ b o .Full (.Vptr c q) (.Vptr c q)
         (put σ b (POfs.unsigned o) (bytes (sizeof ce ty).toNat (POfs.unsigned q) (σ c)))
         (join (range c (POfs.unsigned q) (sizeof ce ty)) (range b (POfs.unsigned o) (sizeof ce ty)))
         (range b (POfs.unsigned o) (sizeof ce ty))
+  | bits {sz sg pos width c n} : Bits ty sz sg pos width →
+      POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) ≤ I64.modulus →
+      Mem.valid_access m (Cop.chunk_for_carrier sz) b (POfs.unsigned o) .Writable → Carries σ b o sz c →
+      Store m ce ty σ b o (.Bits sz sg pos width) (.Vint n) (.Vint (Cop.bitfield_normalize sz sg width n))
+        (put σ b (POfs.unsigned o) (encode_val (Cop.chunk_for_carrier sz)
+          (.Vint (insertBits (Cop.first_bit sz pos width) width c n))))
+        (range b (POfs.unsigned o) (size_chunk (Cop.chunk_for_carrier sz)))
+        (range b (POfs.unsigned o) (size_chunk (Cop.chunk_for_carrier sz)))
 
 variable {m : Mem} {ce : composite_env} {ty : Ctypes.type} {σ σ' τ : Cells} {b : Block} {o : Ptrofs}
-  {v : Val} {X W : Foot}
+  {f : bitfield} {v w : Val} {X W : Foot}
 
-theorem Fetch.cong (h : Fetch m ty σ b o v X) (ht : ∀ c i, X c i → τ c i = σ c i) :
-    Fetch m ty τ b o v X := by
+theorem Bits.still {sz : intsize} {sg : signedness} {pos width : Int} (h : Bits (calm ty) sz sg pos width) :
+    Bits ty sz sg pos width := by
+  obtain ⟨⟨a, h⟩, hf⟩ := h
+  refine ⟨?_, hf⟩
+  cases ty <;> cases h
+  exact ⟨_, rfl⟩
+
+theorem Carries.cong {sz : intsize} {c : Int32} (h : Carries σ b o sz c)
+    (ht : ∀ i, POfs.unsigned o ≤ i → i < POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) → τ b i = σ b i) :
+    Carries τ b o sz c := by
+  unfold Carries
+  rw [bytes_congr (c := τ b) (d := σ b) fun i h₁ h₂ => ht i h₁ (by rwa [size_chunk_conv])]
+  exact h
+
+/-- The qualifier does not matter for an access. -/
+theorem Fetch.still (h : Fetch m (calm ty) σ b o f v X) : Fetch m ty σ b o f v X := by
   cases h with
-  | value chunk h₁ h₂ h₃ h₄ =>
+  | value chunk h₁ h₂ h₃ => exact .value chunk (by rwa [calm_mode] at h₁) h₂ h₃
+  | reference h => exact .reference (by rwa [calm_mode] at h)
+  | copy h => exact .copy (by rwa [calm_mode] at h)
+  | bits h₁ h₂ h₃ h₄ => exact .bits h₁.still h₂ h₃ h₄
+
+theorem Store.still (h : Store m ce (calm ty) σ b o f v w σ' X W) : Store m ce ty σ b o f v w σ' X W := by
+  cases h with
+  | value chunk _ h₁ h₂ h₃ => exact .value chunk v (by rwa [calm_mode] at h₁) h₂ h₃
+  | copy c q h₁ h₂ h₃ h₄ h₅ h₆ =>
+    rw [calm_mode] at h₁
+    simp only [calm_blockcopy, calm_sizeof] at h₂ h₃ h₄ h₅ h₆ ⊢
+    exact .copy c q h₁ h₂ h₃ h₄ h₅ h₆
+  | bits h₁ h₂ h₃ h₄ => exact .bits h₁.still h₂ h₃ h₄
+
+theorem Fetch.cong (h : Fetch m ty σ b o f v X) (ht : ∀ c i, X c i → τ c i = σ c i) :
+    Fetch m ty τ b o f v X := by
+  cases h with
+  | value chunk h₁ h₃ h₄ =>
     rw [bytes_congr (c := σ b) (d := τ b)]
-    · exact .value chunk h₁ h₂ h₃ h₄
+    · exact .value chunk h₁ h₃ h₄
     · exact fun i h₁ h₂ => (ht b i ⟨rfl, h₁, by rwa [size_chunk_conv]⟩).symm
   | reference h => exact .reference h
   | copy h => exact .copy h
+  | bits h₁ h₂ h₃ h₄ => exact .bits h₁ h₂ h₃ (h₄.cong fun i h₁ h₂ => ht b i ⟨rfl, h₁, h₂⟩)
 
-theorem Store.sub (h : Store m ce ty σ b o v σ' X W) : ∀ c i, W c i → X c i := by
+theorem Store.sub (h : Store m ce ty σ b o f v w σ' X W) : ∀ c i, W c i → X c i := by
   cases h with
-  | value => exact fun _ _ h => h
+  | value | bits => exact fun _ _ h => h
   | copy => exact fun _ _ h => .inr h
 
-theorem Store.frame (h : Store m ce ty σ b o v σ' X W) : ∀ c i, ¬ W c i → σ' c i = σ c i := by
+theorem Store.frame (h : Store m ce ty σ b o f v w σ' X W) : ∀ c i, ¬ W c i → σ' c i = σ c i := by
   cases h with
-  | value chunk =>
+  | value | bits =>
     intro c i hn
     simp only [put, encode_val_length]
     rw [if_neg (by rw [← size_chunk_conv]; exact hn)]
@@ -188,27 +248,31 @@ theorem Store.frame (h : Store m ce ty σ b o v σ' X W) : ∀ c i, ¬ W c i →
     rw [if_neg (by rw [Int.toNat_of_nonneg this]; exact hn)]
 
 /-- Only objects of the start are written. -/
-theorem Store.old (h : Store m ce ty σ b o v σ' X W) : ∀ c i, W c i → Mem.valid_block m c := by
+theorem Store.old (h : Store m ce ty σ b o f v w σ' X W) : ∀ c i, W c i → Mem.valid_block m c := by
   cases h with
-  | value chunk _ _ _ _ ha =>
+  | value _ _ _ _ ha | bits _ _ ha =>
     rintro c i ⟨rfl, h₁, h₂⟩
     exact Mem.perm_valid_block _ _ _ _ _ (ha.1 i ⟨h₁, h₂⟩)
   | copy c q _ _ _ _ _ hw =>
     rintro c i ⟨rfl, h₁, h₂⟩
     exact Mem.perm_valid_block _ _ _ _ _ (hw i ⟨h₁, h₂⟩)
 
-theorem Store.cong (h : Store m ce ty σ b o v σ' X W) (ht : ∀ c i, X c i → τ c i = σ c i) :
-    Store m ce ty τ b o v (merge W σ' τ) X W := by
+theorem Store.cong (h : Store m ce ty σ b o f v w σ' X W) (ht : ∀ c i, X c i → τ c i = σ c i) :
+    Store m ce ty τ b o f v w (merge W σ' τ) X W := by
+  have he : ∀ {chunk : MemoryChunk} {v}, merge (range b (POfs.unsigned o) (size_chunk chunk))
+      (put σ b (POfs.unsigned o) (encode_val chunk v)) τ =
+        put τ b (POfs.unsigned o) (encode_val chunk v) := by
+    intro chunk v
+    funext c i
+    simp only [merge, put, encode_val_length, ← size_chunk_conv]
+    split <;> rfl
   cases h with
-  | value chunk _ h₁ h₂ h₃ h₄ =>
-    have he : merge (range b (POfs.unsigned o) (size_chunk chunk))
-        (put σ b (POfs.unsigned o) (encode_val chunk v)) τ =
-          put τ b (POfs.unsigned o) (encode_val chunk v) := by
-      funext c i
-      simp only [merge, put, encode_val_length, ← size_chunk_conv]
-      split <;> rfl
+  | value chunk _ h₁ h₃ h₄ =>
     rw [he]
-    exact .value chunk v h₁ h₂ h₃ h₄
+    exact .value chunk v h₁ h₃ h₄
+  | bits h₁ h₂ h₃ h₄ =>
+    rw [he]
+    exact .bits h₁ h₂ h₃ (h₄.cong fun i h₁ h₂ => ht b i ⟨rfl, h₁, h₂⟩)
   | copy c q h₁ h₂ h₃ h₄ h₅ h₆ =>
     have hp := sizeof_pos ce ty
     have hs : bytes (sizeof ce ty).toNat (POfs.unsigned q) (σ c) =

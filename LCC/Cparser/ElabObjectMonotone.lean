@@ -39,6 +39,11 @@ theorem evalUnary_le {op} {t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
   split <;> try split
   all_goals first | exact .refl _ | exact h.bind fun _ => .refl _ | exact (rvalue_le h).bind fun _ => .refl _
 
+theorem evalAccesses_le {t : Ty} {r r' : Option (Out Item)} (h : Le r r') :
+    ∀ ops, Le (evalAccesses K t r ops) (evalAccesses K t r' ops)
+  | [] => h
+  | _ :: ops => Le.bind (.refl _) fun _ => evalUnary_le (evalAccesses_le h ops)
+
 theorem evalSecond_le {t : Ty} {X} {r r' : Option (Out Item)} (h : Le r r') :
     Le (evalSecond K t X r) (evalSecond K t X r') := (rvalue_le h).bind fun _ => .refl _
 
@@ -138,6 +143,7 @@ theorem eval_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
     | exact h _ _ _ _
     | exact orNull_le (eval_le h _ _ _)
     | exact evalUnary_le (eval_le h _ _ _)
+    | exact evalAccesses_le (eval_le h _ _ _) _
     | exact evalBinary_le (orNull_le (eval_le h _ _ _)) fun _ => orNull_le (eval_le h _ _ _)
     | exact evalBinary_le (eval_le h _ _ _) fun _ => eval_le h _ _ _
     | exact evalConditional_le (eval_le h _ _ _) (fun _ => orNull_le (eval_le h _ _ _))

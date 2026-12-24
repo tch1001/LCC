@@ -15,7 +15,7 @@ open LCC.Mem (perm valid_block)
 open LCC.Ctypes (access_mode)
 open Scalars (Fits)
 
-variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base k : Nat}
+variable {E S T U : Block → Prop} {X Y : Log} {w u : World} {Γ Γ' : Ctx} {base : Plan} {k : Nat}
 
 /-! ## The simulation of expressions -/
 
@@ -144,10 +144,25 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
           refine Fits.step' fun s hs => Fits.step' fun tb htb => ?_
           rw [hp, hta, List.append_nil]
           exact assignment_simT h hr.2 (fixed_fits h hr.2) rfl ((pass_sim b k w Γ Γ' h hb ⟨tb, htb⟩).2 hr.1) hr.1 hs ht' htb
-        · have : assignment Γ.names a b (pass Γ.names base (k + (temps Γ.names b).length) a)
+        by_cases hq : (isResult Γ.names b && (base.late && computed a)) = true
+        · simp only [Bool.and_eq_true] at hq
+          obtain ⟨hp, hta⟩ := reading_pass (N := Γ.names) (base := base) (k + (temps Γ.names b).length) (computed.reads hq.2.2)
+          simp only [eval]
+          refine Fits.step' fun s hs => Fits.step' fun tb htb => ?_
+          have sa := (pass_sim a (k + (temps Γ.names b).length) w Γ Γ' h ha ⟨s, hs⟩).1
+          rw [hp, hta] at sa
+          rw [hp, hta, List.append_nil]
+          exact late_simT h (hR.near hq.2.1) (l := fun m => eval Γ m a)
+            (sa.weaken (fun _ h => h) fun b ⟨_, _, h₁, h₂, _⟩ => absurd h₂ (by simp; omega)) (computed.reads hq.2.2) rfl
+            (fun w' X hw => (pass_sim b k w' Γ Γ' (h.mono hw.toExt) (hb.later h hw fun _ h => h.elim) ⟨tb, htb⟩).2 hq.1)
+            hq.1 (.inr hq.2) hs ht' htb
+        · have : assignment Γ.names base.late a b (pass Γ.names base (k + (temps Γ.names b).length) a)
               (pass Γ.names base k b) u t = .mk (.EBinop .Oassign
                 (pass Γ.names base (k + (temps Γ.names b).length) a) (pass Γ.names base k b) u) t := by
-            simp only [assignment, hr]
+            have : (isResult Γ.names b && (fixed a || (base.late && computed a))) = false := by
+              revert hr hq
+              cases isResult Γ.names b <;> cases fixed a <;> cases base.late <;> cases computed a <;> simp
+            simp only [assignment, this]
           rw [this]
           exact plain _
       · simp only [eval]
@@ -251,7 +266,7 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
       have key : SimT no (Sites Γ' base k (temps Γ.names e).length) w ItemRel
           (evalBinary Γ.names.toComposites .Oassign s tb ((Ctx.only Γ b n).type path)
             (Objects.eval (Ctx.only Γ b n) w.left path) fun m => eval Γ m e)
-          (Objects.eval Γ' w.right (setting Γ.names path e (into σ path) (pass Γ.names base k e)
+          (Objects.eval Γ' w.right (setting Γ.names base.late path e (into σ path) (pass Γ.names base k e)
             path.etyp path.etyp)) := by
         have plain : SimT no (Sites Γ' base k (temps Γ.names e).length) w ItemRel
             (evalBinary Γ.names.toComposites .Oassign s tb ((Ctx.only Γ b n).type path)
@@ -260,7 +275,8 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
               path.etyp)) := by
           simp only [Objects.eval, Ctx.type, into_etyp, pass_etyp, ← h.names, hs,
             show Γ.names.type e.etyp = some tb from htb, Option.bind_eq_bind, Option.bind_some]
-          exact evalBinary_simT .Oassign (S := no) (.of (part_sim h hk hp))
+          exact evalBinary_simT .Oassign (S := no) (r := fun m => eval Γ m e)
+            (r' := fun m => Objects.eval Γ' m (pass Γ.names base k e)) (.of (part_sim h hk hp))
             (fun u X hu => (pass_sim e k u Γ Γ' (h.mono hu.toExt)
               (hR.later h hu fun _ h => h.elim) ⟨tb, htb⟩).1) (fun _ h => h.elim) (fun _ h => h)
         unfold setting
@@ -270,9 +286,18 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
         · simp only [Bool.and_eq_true] at hr
           exact assignment_simT (l := fun m => Objects.eval (Ctx.only Γ b n) m path) h hr.2
             (part_fits h.names hk hp hr.2) (into_etyp _) ((pass_sim e k w Γ Γ' h hR ⟨tb, htb⟩).2 hr.1) hr.1 hs hs htb
-        · have : assignment Γ.names path e (into σ path) (pass Γ.names base k e) path.etyp path.etyp =
+        by_cases hq : (isResult Γ.names e && (base.late && computed path)) = true
+        · simp only [Bool.and_eq_true] at hq
+          exact late_simT (l := fun m => Objects.eval (Ctx.only Γ b n) m path) h (hR.near hq.2.1)
+            (.of (part_sim h hk hp)) (by rw [into_reading]; exact (computed.reads hq.2.2)) (into_etyp _)
+            (fun w' X hw => (pass_sim e k w' Γ Γ' (h.mono hw.toExt) (hR.later h hw fun _ h => h.elim) ⟨tb, htb⟩).2 hq.1)
+            hq.1 (.inr hq.2) hs hs htb
+        · have : assignment Γ.names base.late path e (into σ path) (pass Γ.names base k e) path.etyp path.etyp =
               .mk (.EBinop .Oassign (into σ path) (pass Γ.names base k e) path.etyp) path.etyp := by
-            simp only [assignment, hr]
+            have : (isResult Γ.names e && (fixed path || (base.late && computed path))) = false := by
+              revert hr hq
+              cases isResult Γ.names e <;> cases fixed path <;> cases base.late <;> cases computed path <;> simp
+            simp only [assignment, this]
           rw [this]
           exact plain
       intro o ho

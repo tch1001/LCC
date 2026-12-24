@@ -9,24 +9,24 @@ open Asm Asmgen Asmgenproof Smallstep Ireg
 
 attribute [local instance] origin
 
-variable {F : Open.Meaning} {ge : genv} {xf : Asm.Function} {fb : Block} {rs : regset} {k c c' : code}
+variable {F : Open.Meaning} {H : Raw.Marks} {ge : genv} {xf : Asm.Function} {fb : Block} {rs : regset} {k c c' : code}
     {m : Mem} {l : label}
 
 theorem nextinstr_other (rs : regset) (r : preg) (hr : data_preg r = true) : nextinstr rs r = rs r := nextinstr_inv1 hr
 
 /-- One jump instruction. -/
-theorem At.jump {i : Instruction} (loc : At ge xf fb rs (i :: k)) (one : Static.group i = [i])
-    (code : xf.fn_code = expandCode c) (find : find_label l c = some c')
+theorem At.jump {i : Instruction} (loc : At H ge xf fb rs (i :: k)) (one : Static.group i = [i])
+    (code : Image H fb xf c) (find : find_label l c = some c')
     (fire : exec ge xf i rs m = goto_label xf l rs m) :
-    ∃ t, Plus (Open.Step F) ge (.State rs m) E0 (.State t m) ∧ At ge xf fb t c' ∧ ∀ r, data_preg r = true → t r = rs r := by
+    ∃ t, Plus (Raw.Step F H) ge (.State rs m) E0 (.State t m) ∧ At H ge xf fb t c' ∧ ∀ r, data_preg r = true → t r = rs r := by
   obtain ⟨t, go, next, other⟩ := loc.goto (m := m) code find
   exact ⟨t, plus_one _ (loc.step one (fire.trans go)), next, fun r hr => other r (data_diff hr rfl)⟩
 
 /-- One jump instruction that does not jump. -/
-theorem At.skip {i : Instruction} (loc : At ge xf fb rs (i :: k)) (one : Static.group i = [i])
+theorem At.skip {i : Instruction} (loc : At H ge xf fb rs (i :: k)) (one : Static.group i = [i])
     (fire : exec ge xf i rs m = .Next (nextinstr rs) m) :
-    Plus (Open.Step F) ge (.State rs m) E0 (.State (nextinstr rs) m) ∧ At ge xf fb (nextinstr rs) k :=
-  loc.group (by rw [one]; exact .one fire rfl)
+    Plus (Raw.Step F H) ge (.State rs m) E0 (.State (nextinstr rs) m) ∧ At H ge xf fb (nextinstr rs) k :=
+  loc.group (by rw [one]; exact .one fire rfl) (by rw [marks_one one, one]; rfl)
 
 theorem exec_jcc (cc : testcond) (rs : regset) : exec ge xf (.Pjcc cc l) rs m =
     match eval_testcond cc rs with
@@ -41,9 +41,9 @@ theorem exec_jcc2 (c₁ c₂ : testcond) (rs : regset) : exec ge xf (.Pjcc2 c₁
     | _, _ => .Stuck := rfl
 
 /-- The condition holds. -/
-theorem At.branch {xc : extcond} (loc : At ge xf fb rs (mk_jcc xc l k)) (h : eval_extcond xc rs = some true)
-    (code : xf.fn_code = expandCode c) (find : find_label l c = some c') :
-    ∃ t, Plus (Open.Step F) ge (.State rs m) E0 (.State t m) ∧ At ge xf fb t c' ∧ ∀ r, data_preg r = true → t r = rs r := by
+theorem At.branch {xc : extcond} (loc : At H ge xf fb rs (mk_jcc xc l k)) (h : eval_extcond xc rs = some true)
+    (code : Image H fb xf c) (find : find_label l c = some c') :
+    ∃ t, Plus (Raw.Step F H) ge (.State rs m) E0 (.State t m) ∧ At H ge xf fb t c' ∧ ∀ r, data_preg r = true → t r = rs r := by
   cases xc with
   | Cond_base cc => exact loc.jump rfl code find (by rw [exec_jcc, show eval_testcond cc rs = some true from h])
   | Cond_and c₁ c₂ =>
@@ -69,8 +69,8 @@ theorem At.branch {xc : extcond} (loc : At ge xf fb rs (mk_jcc xc l k)) (h : eva
           exact ⟨t, plus_trans _ s₁ s₂ rfl, loc₂, fun r hr => (other r hr).trans (nextinstr_other _ _ hr)⟩
 
 /-- The condition does not hold. -/
-theorem At.pass {xc : extcond} (loc : At ge xf fb rs (mk_jcc xc l k)) (h : eval_extcond xc rs = some false) :
-    ∃ t, Plus (Open.Step F) ge (.State rs m) E0 (.State t m) ∧ At ge xf fb t k ∧ ∀ r, data_preg r = true → t r = rs r := by
+theorem At.pass {xc : extcond} (loc : At H ge xf fb rs (mk_jcc xc l k)) (h : eval_extcond xc rs = some false) :
+    ∃ t, Plus (Raw.Step F H) ge (.State rs m) E0 (.State t m) ∧ At H ge xf fb t k ∧ ∀ r, data_preg r = true → t r = rs r := by
   cases xc with
   | Cond_base cc =>
     obtain ⟨s, loc'⟩ := loc.skip (F := F) (m := m) rfl (by rw [exec_jcc, show eval_testcond cc rs = some false from h])
@@ -96,13 +96,13 @@ theorem At.pass {xc : extcond} (loc : At ge xf fb rs (mk_jcc xc l k)) (h : eval_
           fun r hr => (nextinstr_other _ _ hr).trans (nextinstr_other _ _ hr)⟩
 
 /-- A jump through a table. -/
-theorem At.table {r : ireg} {tbl : List label} {n : Int32} (loc : At ge xf fb rs (.Pjmptbl r tbl :: k))
+theorem At.table {r : ireg} {tbl : List label} {n : Int32} (loc : At H ge xf fb rs (.Pjmptbl r tbl :: k))
     (hr : rs (.IR r) = .Vint n) (nth : list_nth_z tbl (I32.unsigned n) = some l)
-    (code : xf.fn_code = expandCode c) (find : find_label l c = some c') :
-    ∃ t, Plus (Open.Step F) ge (.State rs m) E0 (.State t m) ∧ At ge xf fb t c' ∧
+    (code : Image H fb xf c) (find : find_label l c = some c') :
+    ∃ t, Plus (Raw.Step F H) ge (.State rs m) E0 (.State t m) ∧ At H ge xf fb t c' ∧
       ∀ r, data_preg r = true → r ≠ .IR RAX → r ≠ .IR RDX → t r = rs r := by
   let u := Pregmap.set (.IR RDX) .Vundef (Pregmap.set (.IR RAX) .Vundef rs)
-  have loc' : At ge xf fb u (.Pjmptbl r tbl :: k) := loc.congr rfl
+  have loc' : At H ge xf fb u (.Pjmptbl r tbl :: k) := loc.congr rfl
   obtain ⟨t, go, next, other⟩ := loc'.goto (m := m) code find
   refine ⟨t, plus_one _ (loc.step rfl ?_), next, fun q hq ha hd => ?_⟩
   · change (match rs (.IR r) with
