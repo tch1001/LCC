@@ -507,7 +507,7 @@ theorem Stack.eight {E : Env} {m mm e cs args result} (h : Stack E m mm e cs arg
 theorem Env.Good.renew {E : Env} {ge : genv} (good : E.Good ge) {mm : Machine.Mem}
     (h : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, ∃ x ∈ f.texts, E.bias + x.1 ≤ a ∧
       a < E.bias + x.1 + x.2.length) → mm a = E.entry.mem a) : (E.renew mm).Good ge := by
-  refine ⟨good.fits,good.sound,good.found,good.distinct,good.foreign,good.entry,good.still,good.known,good.joined,
+  refine ⟨good.fits,good.sound,good.found,good.distinct,good.foreign,good.entry,good.still,good.known,good.absent,good.joined,
     fun f hf x hx => ?_,good.range,good.apart,good.constant,good.imports⟩
   have hl := good.loaded f hf x hx
   unfold Machine.Holds at hl ⊢

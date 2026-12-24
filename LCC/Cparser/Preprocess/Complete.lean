@@ -64,7 +64,7 @@ theorem Step.complete (h : Step s d next act) :
     exact ⟨0, fun _ _ => by simp [step, active, fresh]⟩
   | again active found same =>
     exact ⟨0, fun _ _ => by simp [step, active, found, same, guard]⟩
-  | undef active | includeFile active | null active => exact ⟨0, fun _ _ => by simp [step, active]⟩
+  | undef active | includeFile active | null active | line active => exact ⟨0, fun _ _ => by simp [step, active]⟩
   | start choice | elif choice =>
     obtain ⟨n, ok⟩ := choice.complete
     exact ⟨n, fun fuel bound => by simp [step, ok fuel bound]⟩

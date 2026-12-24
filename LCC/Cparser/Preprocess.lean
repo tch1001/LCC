@@ -59,15 +59,15 @@ def process (headers paths : Headers) (budget : Nat) :
     | .includeFile name =>
       let source ← headers.lookup name
       let included ← readSource (paths.lookup name) source
-      let (defs, ts) ← process headers paths budget fuel ⟨s'.defs, []⟩ included
-      let (final, rest) ← process headers paths budget fuel ⟨defs, s'.stack⟩ ds
+      let (defs, ts) ← process headers paths budget fuel ⟨s'.defs, [], none⟩ included
+      let (final, rest) ← process headers paths budget fuel ⟨defs, s'.stack, s'.origin⟩ ds
       return (final, ts ++ rest)
 
 def preprocess (env : Env) (source : String) : Option Tokens := do
   guard (env.predefined.all (fun (name, _) => macroName name) &&
     env.aliases.all (fun (name, value) => macroName name && macroName value))
   let ds ← readSource env.file source
-  let (_, out) ← process env.headers env.paths env.fuel env.fuel ⟨initialDefs env, []⟩ ds
+  let (_, out) ← process env.headers env.paths env.fuel env.fuel ⟨initialDefs env, [], none⟩ ds
   return out
 
 /-- Always separate adjacent token spellings and terminate the file. -/

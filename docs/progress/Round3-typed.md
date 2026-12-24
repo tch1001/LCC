@@ -147,48 +147,152 @@ for `Scalars`.
 
 `LCC.Cparser.CSemantics.Objects` is a third typed semantics. Its state is
 CompCert's `Mem`, so pointers, arrays, structures, unions, globals, string
-literals, function pointers, static objects, `float` and `double` have the
-representation that the compiler gives them. Operators are those of `Cop`,
-layouts those of `Ctypes`.
+literals, function pointers, static objects, bit-fields, `float` and
+`double` have the representation that the compiler gives them. Operators
+are those of `Cop`, layouts those of `Ctypes`.
 
-* An expression gives an item (a value or a place), a memory and a log of
-  the bytes it read and wrote. Operands whose logs conflict have no value.
-  A log keeps only accesses to objects that existed before the operand.
+* An expression gives an item (a value, a place or a bit-field), a memory
+  and a log of the bytes it read and wrote and of the events. Operands
+  whose logs conflict have no value. A pointer that is compared, tested or
+  used in arithmetic leaves a read of the header of its block in the log.
 * Every local object has its block from the entry of the function. An
   object of an inner block has no permissions outside the lifetime of its
   block. A jump within a block keeps its objects.
 * `image` lays out the definitions and string literals and runs the
-  initializers as assignments. `runProgram n p N` runs the unique main.
+  initializers as assignments. Of several definitions of one global the
+  one stays that `cleanupGlobals` keeps.
+* External functions are a parameter, `X : Model`. A run gives the result
+  and the trace of events: `runLinked X n p N : Option (Int32 × Trace)`,
+  `Behaves X p t r N := ∃ n, runLinked X n p N = some (r, t)`.
   `N : Names` has the atoms of tags and fields.
 
-Not covered: external calls (`printf`), volatile, `_Alignas`, bit-fields,
-compound literals, `long double`, variadic definitions, and structures as
-results of calls. The last ones have no value in CompCert C either.
+`Objects.Temp` is the semantics for units as Elab gives them. A call with a
+structure result and a compound literal make an object without a name.
+`Temp.Behaves` is the behaviour of such a unit. The unit after the driver
+has neither, so its behaviour is `Objects.Behaves`.
 
-Proved:
+### Preservation through the driver
 
-* `ObjectDriverProof`: `transformWithDebug_objects_run` (same budget),
-  `transformWithDebug_objects` (`Returns p r → Returns out.program r`),
-  `transformWithDebug_objects_stages`. Checked translation validation with
-  a proved checker. Premises: `transformWithDebug` succeeded,
-  `checkObjectTransforms` returned true, the unit from Elab has a defined
-  result. The direction is forward only.
-* `ObjectLocal`, `ObjectLocalRun`: a computation changes only what its log
-  says, blocks made by it are dead at its end, and it does the same in
-  each memory that agrees on the bytes it read (`eval_local`, `run_local`,
-  `call_local`). For bodies without nested declarations, as after the
-  passes. `ObjectMove`: a masked memory and the memory injection for it.
-* `ObjectAtoms`, `ObjectAtomsRun`: `runProgram_atoms`: two choices of names
-  that are injective on tags and on fields give the same result, at each
-  budget and for each unit. `Distinct.default` is the injectivity of the
-  default. No premise about the program.
+`ObjectTempDriver.lean`, for a run of `transformWithDebug` with the result
+`out`, if `checkResultTransforms flags initial es p ds N late` is true:
 
-Tests: `tests/ObjectSemantics.lean` runs the definition on 41 programs with
-the values from gcc's executables (one of them, a register array, gcc cannot
-compile) and on undefined ones. `tests/ObjectDriverProof.lean` has preserved,
-refused and mutated units. `tests/ObjectLocal.lean` and
-`tests/ObjectAtoms.lean` print axioms, the standard three at most. The
-driver check accepts all stages of 70 of 83 preprocessed programs in
-`tests/c`. It refuses 19, 21, 22, 51, 54, 62, 63, 65, 66, 72, 75, 76 and 80.
-At budget 256 the check passes and the result is the same before and after
-the passes for 01-10, 12, 13, 16-18, 20, 23-26, 29 and 31-35.
+* `transformWithDebug_results_linked`, `transformWithDebug_results_behaves`:
+  `Temp.Behaves X p t r N → Objects.Behaves X out.program t r N`, for
+  `late = false` and `X.Natural`.
+* `transformWithDebug_results_local`, `…_local_behaves`: the same for any
+  `late`, if also `X.Local calm` for some `calm`. With `late` the check
+  accepts `a[i] = f()` and `*p = f()` for structures. The driver finds the
+  place after the call.
+* `ObjectDriverProof.lean` has the same for units without structure results
+  and literals (`transformWithDebug_objects_*`), with all five
+  intermediate units (`…_stages`, `…_linked_stages`).
+
+This is checked translation validation with a proved checker, not a proof
+that every input passes. Premises: the driver succeeded, the check returned
+true, the source has a defined result (a run that ends). The direction is
+forward. `Behaves.unique` gives at most one behaviour per unit and model.
+Nothing is said about runs that do not end.
+
+`Model.Natural` (related memories give related results, as CompCert's
+`external_call_mem_inject`) and `Model.Local` (the log has all that a call
+depends on) are proved for all models in the tree:
+
+* `Library.natural`, `Library.local`: any library of functions that read
+  memory and answer with a value and an event (`Console`: `printf`,
+  `puts`, `putchar`, …).
+* `Library.math`: `fabs`, `fabsf`, `sqrt`, `sqrtf`, which are exact.
+  `sqrt` of a negative number has no value. `exact_builtin` identifies them
+  with the builtins of CompCert.
+* `heap X`: `malloc` and `free` with the steps of `EF_malloc`, `EF_free`
+  (`heap_malloc`, `heap_free`, `heap_natural`, `heap_local`). `allocator X`
+  has only `malloc`.
+
+### Locality and names
+
+* `run_local`, `runFun_local`, `callWith_local`: a computation changes only
+  what its log says, and it does the same in each memory that agrees on the
+  bytes in its log. `Calm` says whether old blocks keep their permissions
+  and new ones are dead, which `free` and `malloc` do not respect. For
+  bodies without nested declarations, as after the passes.
+* `eval_later`: an expression that only reads has the same value after a
+  call without a conflict, also if the call allocates and frees.
+* `runLinked_atoms`, `Behaves.atoms`, `Temp.runLinked_atoms`,
+  `Temp.Behaves.atoms`: two injective choices of names give the same
+  result, at each budget and for each unit. No premise about the program.
+
+### What has no value or is refused
+
+* As in CompCert C: `va_arg`, calls with more arguments than the definition
+  has parameters, a function without prototype whose call does not match,
+  `exit` (an external call has to return), `main` with parameters, reads of
+  `stderr`, the first store into a bit-field of a fresh local structure.
+* Stricter than C: two calls in one expression that both write the same
+  global (`calls++` in both) count as a conflict. All bit-fields of one
+  carrier count as the same bytes. A literal in a controlling expression
+  lives only until the test is over.
+* Not modelled: `volatile` globals (their values come from the world),
+  wide strings, `long double`.
+* Refused by the check: units with such globals or with variadic
+  definitions, `packed`, pragmas, compound literals in initializers of
+  static objects, `struct S s = (struct S){…}` whose values read through
+  pointers, `-g` output, and what `-funstructured-switch` turns into jumps.
+
+The refusal of such an initializer is not only for the proof. In
+
+```c
+struct S { int a, b; };
+int main(void)
+{
+  struct S *p = 0; int n = 0;
+back:;
+  struct S s = (struct S){ .a = n + 1, .b = p ? p->a : 0 };
+  p = &s;
+  if (n++ == 0) goto back;
+  return s.b * 10 + s.a;
+}
+```
+
+the literal is an object of its own, so in `Temp.Behaves` (and as I read
+the C standard) the second `.b` reads the old `s.a` and the result is 12.
+gcc, clang and CompCert write into `s` directly and return 22.
+
+### Tests
+
+All of these compare with the exit status and the output of gcc's
+executables (Csmith: the checksum). They prove nothing about other programs.
+
+| Programs | Check accepts | Same value | No value | Stopped |
+|---|---|---|---|---|
+| `tests/c` (83, with glibc headers) | 73 | 55 | 21 | 7 |
+| Csmith, no bit-fields (286) | 286 (11 only with `late`) | 284 | 0 | 2 |
+| Csmith, bit-fields (53) | 53 | 38 | 14 | 1 |
+| random units with structures (400) | 400 | 140 of 140 run | 0 | 0 |
+| GCC torture tests (896) | not counted | 660 | 232 | 3 |
+| the same with `__builtin_abort` … as functions (333) | not counted | 213 | 115 | 5 |
+
+No program has a wrong value. For the torture tests `exit(0)` returned, in
+this experiment only. One of the 896 is not UTF-8. The programs without a
+value have one of the reasons above, use other library functions, or read
+an uninitialized object. The Csmith programs and torture tests are not in
+the repository.
+
+Files: `tests/Object*.lean` print axioms (the standard three at most) and
+have guards for preserved, refused, mutated and undefined units.
+`tests/ObjectHeap.lean` has `results_late_behaves`, the driver theorem for
+`heap Console.model`. `tests/object-programs.sh` runs the comparison with the
+executables of CompCert for `tests/c` or for the given files (`JOBS` at a
+time, each `LIMIT` seconds; the table has 400). It fails if a value differs.
+
+Commands: `lake build LCC` (2498 jobs, passed), `lake env lean tests/X.lean`
+for `ObjectSemantics`, `ObjectDriverProof`, `ObjectLink`, `ObjectLocal`,
+`ObjectAtoms`, `ObjectTemp`, `ObjectBits`, `ObjectBuiltin`, `ObjectHeap`.
+
+### Next
+
+1. Two calls that only add to the same counter (corpus 37, 60, 69). The log
+   needs an access that commutes with itself, and lane c2c needs the same in
+   its proof about evaluation orders.
+2. `volatile` globals: the model has to give the value of each load. The
+   semantics of Asm has the same events, so all lanes are affected.
+3. Runs that do not end: `none` is now both a stuck run and a budget that is
+   too small.

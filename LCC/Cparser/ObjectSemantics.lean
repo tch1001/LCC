@@ -386,7 +386,8 @@ def evalMore (r : Option (Out Val)) (rs : Mem → Option (Out (List Val))) :
 def digits (base : Nat) (s : String) : Nat :=
   s.toList.foldl (fun n c => n * base + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
 
-/-- A floating-point constant, rounded to nearest. An overflow has no value.
+/-- A floating-point constant, rounded to nearest. An overflow is infinite,
+    as the constant `1e10000` for `HUGE_VAL` in glibc's headers.
     The exponent of a hexadecimal constant is a power of 2. -/
 def real (f : C.float_cst) (k : C.fkind) : Option Val :=
   let base := if f.hex then 16 else 10
@@ -400,11 +401,9 @@ def real (f : C.float_cst) (k : C.fkind) : Option Val :=
   match k with
   | .FFloat => do
       let x := if m = 0 then Float.to_single Float.zero else Float32'.from_parsed b (Pos.ofNat2 m) e
-      guard (Flocq.BinaryFloat.is_finite x)
       return .Vsingle x
   | .FDouble => do
       let x := if m = 0 then Float.zero else Float.from_parsed b (Pos.ofNat2 m) e
-      guard (Flocq.BinaryFloat.is_finite x)
       return .Vfloat x
   | _ => none
 
