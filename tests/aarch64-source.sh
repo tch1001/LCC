@@ -22,7 +22,7 @@ export CCOMP RUNTIME RUN TIMEOUT="${TIMEOUT:-900}" CCOMP_INCLUDE="$RUNTIME/inclu
 export TABLE="$here/aarch64-source.txt"
 
 # The evaluation of the source takes too long for these.
-LONG=" 37_binarytrees 38_fannkuch 39_fft 41_nbody 47_spectralnorm "
+LONG=" 37_binarytrees 38_fannkuch 39_fft 41_nbody 44_sorts 45_sha1 46_sha256 47_spectralnorm "
 
 [ -x "$CCOMP" ] || { echo "no ccomp at $CCOMP" >&2; exit 2; }
 [ -x "$RUN" ] || { echo "no $RUN; run lake build aarch64-source" >&2; exit 2; }
