@@ -116,7 +116,7 @@ theorem lessdef_split {v lo hi : Val} (l : Lessdef (Val.loword v) lo) (h : Lessd
 
 /-! ## Instructions -/
 
-variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
+variable [Offsets] [Caller] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
   {m m' : Mem} {c k x : Code} {i : Instruction} {n j : Nat}
 
 /-- An instruction that only expansion introduces. -/

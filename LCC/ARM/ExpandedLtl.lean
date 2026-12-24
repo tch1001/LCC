@@ -7,7 +7,7 @@ import LCC.ARM.ExpandCheck
 namespace LCC.ARM.ExpandedLtl
 open LCC.Smallstep
 
-variable [Expanded.Offsets] {cfg : Config} {ext : ExternalCall} {size : Int} {oracle : Linearize.Oracle}
+variable [Expanded.Offsets] [Caller] {cfg : Config} {ext : ExternalCall} {size : Int} {oracle : Linearize.Oracle}
   {p : LTL.Program} {lp : Linear.Program} {tp : Asm.Program}
 
 /-- `oracle` orders the blocks. Linearize checks its answers. -/

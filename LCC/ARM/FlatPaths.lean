@@ -5,7 +5,7 @@ import LCC.ARM.FlatPlain
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
 
-variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] [Caller] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {fb : Block} {sp : Val} {ms : Mach.regset} {r r' : Regs} {m m' tm : Mem} {i : Asm.Instruction}
   {c k code : Asm.Code} {n q : Nat} {f : Mach.Function} {tf xf : Asm.Function} {s : Stack}
   {rs' out : Regset}
@@ -182,7 +182,7 @@ theorem at_site (H : Here cfg te xe fb tf xf) (rs : Regset) (le : n ≤ tf.fn_co
 
 theorem Stacks.ra_defined (h : Stacks cfg ge te xe s) : s.ra ≠ Vundef := by
   cases h with
-  | base => simp [Stack.ra,Vnullptr,Vzero]
+  | base => simp [Stack.ra]
   | frame _ _ _ _ ret => rw [Stack.ra,ret]; simp
 
 /-- The saved registers are loaded and the frame is released. -/

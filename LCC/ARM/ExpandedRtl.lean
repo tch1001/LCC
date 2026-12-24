@@ -12,7 +12,7 @@ open Upper (Conf)
 open Upper.Bridge (Agree)
 open Upper.Allocation (RegallocOracle)
 
-variable [Conf] [Expanded.Offsets]
+variable [Conf] [Expanded.Offsets] [Caller]
 
 abbrev Program := Upper.RTL.program
 

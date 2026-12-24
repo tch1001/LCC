@@ -6,7 +6,7 @@ import LCC.ARM.ExpandFrameProof
 namespace LCC.ARM.Expanded
 open Asm Asmexpand Preg Ireg Asmgen Instruction ShiftOp
 
-variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' r s : Regset}
+variable [Offsets] [Caller] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' r s : Regset}
   {m m' m₂ : Mem} {c k x : Code} {i : Instruction} {n j : Nat}
 
 /-- A position in the expanded function and the code that follows. -/

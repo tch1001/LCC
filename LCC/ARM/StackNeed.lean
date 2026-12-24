@@ -68,7 +68,7 @@ def bound (p : Mach.Program) : Option Int :=
 
 /-! ## Correctness -/
 
-variable {cfg : Config} {ext : ExternalCall} {ra : Function → Code → Ptrofs → Prop} {p : Mach.Program}
+variable [Caller] {cfg : Config} {ext : ExternalCall} {ra : Function → Code → Ptrofs → Prop} {p : Mach.Program}
   {ge : genv} {need : Needs} {size : Int}
 
 theorem mem_functions {b : Block} {fd : Mach.Fundef} (h : Genv.find_funct_ptr ge b = some fd) :

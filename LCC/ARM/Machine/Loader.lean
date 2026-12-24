@@ -63,22 +63,22 @@ def holdsCode (mem : Memory) : Address → List Item → Bool
   | _, [] => true
   | pc, x :: l => BitVec.ofNat 32 (readBytes mem pc 4) == x.word && holdsCode mem (pc + 4) l
 
-def checkFunction (r : Loading) (f : Function) (base : Address) : Bool :=
+def checkFunction [Caller] (r : Loading) (f : Function) (base : Address) : Bool :=
   let size := 4 * codeWords f.fn_code
   base.toNat % 4 == 0 && small f.fn_code && decide (r.lo ≤ base.toNat) && decide (base.toNat + size ≤ r.mid) &&
     (match lowerFunction r.address base f with
       | some out => holdsCode r.start.mem base out
       | none => false) &&
-    r.entries.all fun (a, _) => !(decide (base.toNat ≤ a.toNat) && decide (a.toNat < base.toNat + size))
+    (Caller.address :: r.entries.map (·.1)).all fun a => !(decide (base.toNat ≤ a.toNat) && decide (a.toNat < base.toNat + size))
 
-def checkWorld (r : Loading) (ge : Genv Asm.Fundef) (A : Place) : Bool :=
+def checkWorld [Caller] (r : Loading) (ge : Genv Asm.Fundef) (A : Place) : Bool :=
   (functions ge).all (fun (b, f) => (A b).any (checkFunction r f)) &&
-  (externals ge).all (fun (b, ef) => (A b).any fun a => decide (r.entry a = some ef) && a != 0)
+  (externals ge).all (fun (b, ef) => (A b).any fun a => decide (r.entry a = some ef) && a != Caller.address)
 
 /-! ## Loading -/
 
 /-- The program with its code already in `t₀`. -/
-def build (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : Option Loading :=
+def build [Caller] (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : Option Loading :=
   let ge := Genv.globalenv p
   let c := plan p lo data
   let A := placeOf c
@@ -87,7 +87,7 @@ def build (p : Asm.Program) (lo mid data size : Nat) (t₀ : Table) : Option Loa
   (storeData A ge.symbols t₀ ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs).bind fun t =>
     let r : Loading :=
       { address, entries := (externals ge).filterMap fun (b, ef) => (A b).map (·, ef), lo, mid, data, limit := c.data
-        start := { x := upd (fun _ => 0) 13 (BitVec.ofNat 32 (c.data + size)), pc := main, d := fun _ => 0
+        start := { x := upd (upd (fun _ => 0) 14 Caller.address) 13 (BitVec.ofNat 32 (c.data + size)), pc := main, d := fun _ => 0
                    flags := ⟨false, false, false, false⟩, fflags := ⟨false, false, false, false⟩, mem := look t } }
     if 0 < lo ∧ lo % 16 = 0 ∧ lo ≤ mid ∧ mid ≤ data ∧ data % 16 = 0 ∧ c.code ≤ mid ∧ c.data + size < 2 ^ 32 ∧ size % 8 = 0 ∧
         checkWorld r ge A = true then some r
@@ -102,7 +102,7 @@ def storeCode (t : Table) (pc : Address) : List Item → Table
 def gap : Nat := 0x10000
 
 /-- Load `p` from address `lo` on, with `size` bytes of stack. -/
-def load (p : Asm.Program) (lo size : Nat) : Option Loading :=
+def load [Caller] (p : Asm.Program) (lo size : Nat) : Option Loading :=
   let ge := Genv.globalenv p
   let mid := after (plan p lo 0).code 0
   let A := placeOf (plan p lo (mid + gap))
@@ -112,7 +112,7 @@ def load (p : Asm.Program) (lo size : Nat) : Option Loading :=
 
 /-! ## Correctness -/
 
-variable {cfg : Config} {p : Asm.Program} {lo mid data size : Nat} {t₀ : Table} {r : Loading} {ge : Genv Asm.Fundef} {A : Place}
+variable [Caller] {cfg : Config} {p : Asm.Program} {lo mid data size : Nat} {t₀ : Table} {r : Loading} {ge : Genv Asm.Fundef} {A : Place}
   {lib : Library} {f : Function} {base : Address} {b : Block}
 
 theorem holdsCode_ok {mem : Memory} {l : List Item} {pc : Address} (h : holdsCode mem pc l = true) : Holds mem pc l := by
@@ -146,12 +146,13 @@ theorem checkFunction_ok (h : checkFunction r f base = true) (pos : 0 < r.lo) (s
     unfold Loading.entry
     rw [Option.map_eq_none_iff, List.find?_eq_none]
     intro x hx eq
-    have := List.all_eq_true.mp own x hx
+    have := List.all_eq_true.mp own x.1 (List.mem_cons_of_mem _ (List.mem_map_of_mem hx))
     rw [eq_of_beq eq, e] at this
     simp at this
     omega
-  · have := add_toNat upper hk small
-    rw [e] at this
+  · have at_ := add_toNat upper hk small
+    have := List.all_eq_true.mp own _ List.mem_cons_self
+    rw [← e, at_] at this
     simp at this
     omega
 
@@ -218,12 +219,12 @@ theorem storeData_congr {A' : Place} {syms : Symbols} (same : ∀ id b, syms id 
     · simp only [storeData, storeItems_congr same, ih]
 
 /-- States in which the loaded program may start: control at `main`, the
-    address 0 to return to, an aligned stack with room for `size` bytes above
+    address to return to, an aligned stack with room for `size` bytes above
     the program, and code and variables in memory. Everything else may be
     different from `r.start`. -/
-structure Launch (r : Loading) (size : Nat) (s : MState) : Prop where
+structure Launch [Caller] (r : Loading) (size : Nat) (s : MState) : Prop where
   pc : s.pc = r.start.pc
-  link : s.x 14 = 0
+  link : s.x 14 = Caller.address
   aligned : (s.x 13).toNat % 8 = 0
   room : r.limit + size ≤ (s.x 13).toNat
   code : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → s.mem x = r.start.mem x
@@ -363,7 +364,7 @@ theorem load_start (h : load p lo size = some r) : Launch r size r.start := by
     obtain ⟨pos, loal, le, le', dal, code, room, al, world⟩ := ok
     have e : ∀ n : Nat, n < 2 ^ 32 → (BitVec.ofNat 32 n).toNat = n := fun n h => by
       rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt h
-    have sp : (upd (fun _ : Reg => (0 : BitVec 32)) 13 (BitVec.ofNat 32 ((plan p lo (after (plan p lo 0).code 0 + gap)).data + size)) 13).toNat =
+    have sp : (upd (upd (fun _ : Reg => (0 : BitVec 32)) 14 Caller.address) 13 (BitVec.ofNat 32 ((plan p lo (after (plan p lo 0).code 0 + gap)).data + size)) 13).toNat =
         (plan p lo (after (plan p lo 0).code 0 + gap)).data + size := by
       rw [upd, if_pos rfl, e _ room]
     refine ⟨rfl, rfl, ?_, Nat.le_of_eq sp.symm, fun _ _ _ => rfl, fun _ _ _ => rfl⟩

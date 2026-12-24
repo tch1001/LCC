@@ -9,7 +9,7 @@ import LCC.ARM.Separation
 namespace LCC.ARM.OneStack
 open Mach Separation
 
-variable {cfg : Config} {ext : ExternalCall}
+variable [Caller] {cfg : Config} {ext : ExternalCall}
 
 /-! ## Registers -/
 
@@ -267,8 +267,9 @@ theorem sp (h : Stk cfg ge e stk size j m cs s low sg) (p : Mach.Program) (he : 
   | nil map direct => exact ⟨e,by rw [← he]; rfl,rfl,map⟩
   | cons _ _ map => exact ⟨_,rfl,rfl,map⟩
 
-theorem ra (h : Stk cfg ge e stk size j m cs s low sg) (r : Room ge stk size j m tm low') :
-    s.ra = parent_ra cs ∧ Val.inject j (parent_ra cs) (parent_ra cs) ∧ parent_ra cs ≠ .Vundef := by
+theorem ra (h : Stk cfg ge e stk size j m cs s low sg) (r : Room ge stk size j m tm low') (p : Mach.Program) :
+    s.ra = @parent_ra (host cfg p) cs ∧ Val.inject j (@parent_ra (host cfg p) cs) (@parent_ra (host cfg p) cs) ∧
+      @parent_ra (host cfg p) cs ≠ .Vundef := by
   cases h with
   | nil => exact ⟨rfl,.int _,nofun⟩
   | cons find =>
@@ -332,9 +333,9 @@ theorem link {e : Block} (he : endBlock cfg p = e) {j : Meminj} {m m' : Mem} {cs
 theorem back {e : Block} {j : Meminj} {m m' : Mem} {cs : List Stackframe}
     {s : Flat.Stack} {low low' : Int} {sg : Signature} {b : Block} {o : Ptrofs} (stack : Stk cfg ge e stk size j m cs s low sg)
     (room : Room ge stk size j m m' low') (map : j b = some (stk,low'))
-    (h : load_stack cfg m (.Vptr b I32.zero) Tptr o = some (parent_ra cs)) :
+    (h : load_stack cfg m (.Vptr b I32.zero) Tptr o = some (@parent_ra (host cfg p) cs)) :
     load_stack cfg m' (.Vptr stk (I32.repr low')) Tptr o = some s.ra := by
-  obtain ⟨e₁,i,n⟩ := stack.ra room
+  obtain ⟨e₁,i,n⟩ := stack.ra room p
   have isp : Val.inject j (.Vptr b I32.zero) (.Vptr stk (I32.repr low')) := .ptr _ _ _ _ _ map (I32.add_zero_l _).symm
   obtain ⟨v,ld,iv⟩ := room.inj.loadv h (isp.offset o)
   rw [iv.unique i n] at ld
@@ -534,7 +535,7 @@ theorem step {e : Block} (he : endBlock cfg p = e) (E : ExternalInjects ext) (sm
       refine stack.mono up (fun _ _ _ map => (room.inj.valid map).1) fun x o k p val hp => ⟨k,?_⟩
       exact Mem.perm_alloc_4 _ _ _ _ _ al x o k p hp (Mem.valid_not_valid_diff m x b val (Mem.fresh_block_alloc _ _ _ _ _ al))
     obtain ⟨b',e₁,e₂,map'⟩ := stack₁.sp p he
-    obtain ⟨r₁,ir,_⟩ := stack₁.ra room₁
+    obtain ⟨r₁,ir,_⟩ := stack₁.ra room₁ p
     have isp : Val.inject j' (.Vptr b I32.zero) (.Vptr stk (I32.repr (low - f.fn_stacksize))) :=
       .ptr _ _ _ _ _ map (I32.add_zero_l _).symm
     have ip : Val.inject j' (@parent_sp (host cfg p) cs) s.sp := by

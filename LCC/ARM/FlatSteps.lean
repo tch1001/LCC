@@ -30,7 +30,7 @@ def returns [Offsets] (cfg : Config) (f : Mach.Function) (c : Mach.Code) (ofs : 
     | .ok xf => Offsets.saved xf.fn_code (returnPlace cfg f c)
     | .error _ => 0
 
-variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] [Caller] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {fb : Block} {sp : Val} {rs : Mach.regset} {r : Regs} {m m' tm : Mem}
   {c : Mach.Code} {k : Asm.Code} {n : Nat} {f : Mach.Function} {tf xf : Asm.Function} {s : Stack}
   {sg : Signature} {ros : Sum Mreg Ident} {f' : Block} {ofs : Ptrofs}

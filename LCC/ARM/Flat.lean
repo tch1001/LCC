@@ -58,8 +58,8 @@ def Stack.sp : Stack → Val
   | .base sp => sp
   | .frame _ sp .. => sp
 
-def Stack.ra : Stack → Val
-  | .base _ => Vnullptr
+def Stack.ra [Caller] : Stack → Val
+  | .base _ => .Vint Caller.address
   | .frame _ _ ra .. => ra
 
 inductive State where
@@ -78,7 +78,7 @@ def clear (sg : Signature) (cfg : Config) : Sum Mreg Ident → Prop
   | .inl r => ∀ a ∈ argumentCopies cfg sg, a.touches r = false
   | .inr _ => True
 
-inductive Step (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
+inductive Step [Caller] (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
     (ge : genv) : State → Trace → State → Prop where
   | plain {s f sp i c rs m c' rs' m'} (hp : plain i = true)
       (h : ∀ below, parent_sp below = s.sp →
@@ -143,11 +143,11 @@ inductive Final (cfg : Config) : State → Int32 → Prop where
   | intro {sp sg rs m n} (direct : resultCopies cfg sg = []) (res : rs .R0 = .Vint n) :
       Final cfg (.Return (.base sp) sg rs m) n
 
-def common_step (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
+def common_step [Caller] (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
     (ge : genv) (s : State) (t : LCC.Trace) (s' : State) : Prop :=
   ∃ tr, Step cfg ext ra ge s tr s' ∧ Adapter.trace tr = t
 
-def semantics (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
+def semantics [Caller] (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
     (size : Int) (p : Mach.Program) : Smallstep.Semantics :=
   ⟨State, genv, common_step cfg ext ra, Initial cfg size p, Final cfg, Genv.globalenv p,
     Adapter.symbols p⟩

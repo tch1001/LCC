@@ -262,7 +262,7 @@ instance (priority := low) positions : Offsets where
   found_zero _ := rfl
   found_saved _ _ _ := rfl
 
-variable [Offsets]
+variable [Offsets] [Caller]
 
 /-- The program counter after a jump to an address. -/
 def arrive (ge : Genv Asm.Fundef) : Val → Val
@@ -312,24 +312,28 @@ inductive Step (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) :
             PC (arrive ge (r.rs (IR IR14))))), m'⟩
 
 /-- `size` bytes of stack, with the stack pointer at its upper end. -/
-def start (cfg : Config) (size : Int) (p : Asm.Program) : Option State := do
+def start [Caller] (cfg : Config) (size : Int) (p : Asm.Program) : Option State := do
   let m ← Genv.init_mem cfg p
   let (m, stk) := Mem.alloc m 0 size
   let rs : Regset := set (fun _ => .Vundef) PC (symbol_address (Genv.globalenv p).symbols p.prog_main 0)
-  return ⟨.of (set (set rs (IR IR14) Vzero) (IR IR13) (.Vptr stk (I32.repr size))), m⟩
+  return ⟨.of (set (set rs (IR IR14) (.Vint Caller.address)) (IR IR13) (.Vptr stk (I32.repr size))), m⟩
 
-def result (s : State) : Option Int32 := final_state ⟨s.regs.rs, s.m⟩
+/-- `main` has returned, with an integer in R0. -/
+def result [Caller] (s : State) : Option Int32 :=
+  match s.regs.rs PC, s.regs.rs (IR IR0) with
+  | .Vint n, .Vint r => if n = Caller.address then some r else none
+  | _, _ => none
 
 def common_step (cfg : Config) (ext : ExternalCall) (ge : Genv Asm.Fundef)
     (s : State) (t : LCC.Trace) (s' : State) : Prop :=
   ∃ tr, Step cfg ge ext s tr s' ∧ Adapter.trace tr = t
 
-def semantics (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) :
+def semantics [Caller] (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) :
     Smallstep.Semantics :=
   ⟨State, Genv Asm.Fundef, common_step cfg ext, fun s => start cfg size p = some s,
     fun s n => result s = some n, Genv.globalenv p, Adapter.symbols p⟩
 
-def machine (cfg : Config) (size : Int) (p : Asm.Program) : Machine State :=
+def machine [Caller] (cfg : Config) (size : Int) (p : Asm.Program) : Machine State :=
   ⟨start cfg size p, result, advance cfg (Genv.globalenv p)⟩
 
 end LCC.ARM.Expanded

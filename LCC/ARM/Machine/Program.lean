@@ -2,7 +2,7 @@
 
    The machine runs the words in its memory. Two things lie outside: the
    start-up code, which leaves a state with the program in memory and to
-   whose address 0 `main` returns, and the library, which runs when control
+   which `main` returns, and the library, which runs when control
    reaches one of its entry points. `Faithful` says what the proof needs of
    the library, and `Loaded` what it needs of the first state. -/
 import LCC.ARM.Machine.Jumps
@@ -30,12 +30,12 @@ def common_step (t : Target) (lib : Library) (s : MState) (tr : LCC.Trace) (s' :
   ∃ e, Step t lib s e s' ∧ Adapter.trace e = tr
 
 /-- It ends when `main` returns to the start-up code. -/
-def semantics (t : Target) (lib : Library) (symbols : Senv.T) (start : MState) : Semantics where
+def semantics [Caller] (t : Target) (lib : Library) (symbols : Senv.T) (start : MState) : Semantics where
   State := MState
   Genv := Library
-  step := fun lib s tr s' => common_step t lib s tr s' ∧ s.pc ≠ 0
+  step := fun lib s tr s' => common_step t lib s tr s' ∧ s.pc ≠ Caller.address
   initial_state := (· = start)
-  final_state := fun s n => s.pc = 0 ∧ n = s.x 0
+  final_state := fun s n => s.pc = Caller.address ∧ n = s.x 0
   globalenv := lib
   symbolenv := symbols
 
@@ -46,7 +46,7 @@ variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {r r' : Regs} 
 /-! ## What is assumed of the surroundings -/
 
 /-- States of the expanded program in some execution. -/
-def Reachable (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (st : Expanded.State) : Prop :=
+def Reachable [Caller] (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (st : Expanded.State) : Prop :=
   ∃ st₀ t, (Expanded.semantics cfg ext size p).initial_state st₀ ∧ (Expanded.semantics cfg ext size p).Star st₀ t st
 
 /-- The registers that the caller of an external function finds, but for the
@@ -59,7 +59,7 @@ def returned (cfg : Config) (sg : Signature) (v : Val) (r : Regs) : Regs :=
     places of the calling convention. It returns to the address in R14, keeps
     the registers and the memory that the convention protects, and may choose
     addresses for new blocks. -/
-structure Faithful (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (fixed : Address → Prop)
+structure Faithful [Caller] (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (fixed : Address → Prop)
     (address : Ident → Option Address) (lib : Library) : Prop where
   simulates : ∀ {A : Place} {r r' : Regs} {m m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val} {v : Val} {tr : ARM.Trace},
     Reachable cfg ext size p ⟨r,m⟩ → Start A fixed r m s → World A fixed address lib.entry (Genv.globalenv p) s.mem →
@@ -74,13 +74,15 @@ structure Faithful (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Pro
 
 /-- The start-up code has loaded the program with `size` bytes of stack and
     calls `main`. -/
-structure Loaded (cfg : Config) (size : Int) (p : Asm.Program) (fixed : Address → Prop) (address : Ident → Option Address) (lib : Library)
+structure Loaded [Caller] (cfg : Config) (size : Int) (p : Asm.Program) (fixed : Address → Prop) (address : Ident → Option Address) (lib : Library)
     (s : MState) : Prop where
   main : address p.prog_main = some s.pc
-  link : s.x 14 = 0
+  link : s.x 14 = Caller.address
   memory : ∀ m₀ m stk, Genv.init_mem cfg p = some m₀ → Mem.alloc m₀ 0 size = (m, stk) → ∃ A : Place,
     A stk = some (s.x 13 - I32.repr size) ∧ World A fixed address lib.entry (Genv.globalenv p) s.mem ∧
     MemRel A m s.mem ∧ Layout A fixed m
+
+variable [Caller]
 
 /-! ## The machine is determinate -/
 
@@ -119,7 +121,7 @@ theorem semantics_single (h : Faithful cfg ext size p fixed address lib) (symbol
 
 /-- The bytes of the instruction at the program counter belong to the function. -/
 theorem Here.own (h : Here A fixed address lib.entry ge f b o base i rs s) {k : Nat} (lt : k < 4 * words i) :
-    (lib.entry (s.pc + BitVec.ofNat 32 k) = none ∧ s.pc + BitVec.ofNat 32 k ≠ 0) ∧ fixed (s.pc + BitVec.ofNat 32 k) := by
+    (lib.entry (s.pc + BitVec.ofNat 32 k) = none ∧ s.pc + BitVec.ofNat 32 k ≠ Caller.address) ∧ fixed (s.pc + BitVec.ofNat 32 k) := by
   have lt' : byteOffset f.fn_code o.toNat + k < 4 * codeWords f.fn_code := by
     have := byteOffset_succ h.instr
     have := byteOffset_le f.fn_code (o.toNat + 1)
@@ -132,7 +134,7 @@ theorem Here.own (h : Here A fixed address lib.entry ge f b o base i rs s) {k : 
 theorem Here.advance (h : Here A fixed address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
     (size : l.length = words i) {k : Nat} {c : BitVec 4} {x : Inst} (hm : ∀ a, fixed a → s₁.mem a = s.mem a)
     (hpc : s₁.pc = s.pc + BitVec.ofNat 32 (4 * k)) (hi : l[k]? = some (.inst c x)) (hc : c ≠ 15) (he : perform t c x s₁ = some s₂) :
-    common_step t lib s₁ E0 s₂ ∧ s₁.pc ≠ 0 := by
+    common_step t lib s₁ E0 s₂ ∧ s₁.pc ≠ Caller.address := by
   have lt := (List.getElem?_eq_some_iff.mp hi).1
   have own := h.own (k := 4 * k) (by omega)
   have word : fetch s₁ = x.encode c := by
@@ -289,14 +291,8 @@ theorem machine_forward (little : cfg.big_endian = false) (lib_ok : Faithful cfg
   · rintro st s n ⟨-, h⟩ final
     cases h with
     | @intro A r m _ st₀ world pc =>
-      have final : final_state ⟨r.rs, m⟩ = some n := final
-      have hpc := final_pc final
-      refine ⟨pc.outside 0 hpc, ?_⟩
-      have value : r.rs (.IR .IR0) = .Vint n := by
-        unfold final_state at final
-        split at final <;> try contradiction
-        split at final <;> cases final
-        assumption
+      obtain ⟨hpc, value⟩ := Expanded.result_some final
+      refine ⟨pc.outside _ hpc, ?_⟩
       exact (show Rep A (.Vint n) (s.x 0) from value ▸ st₀.regs.core.x .IR0).symm
   · rintro st t st' ⟨tr, step, rfl⟩ s ⟨⟨st₀, t₀, init, run⟩, h⟩
     have reach : Reachable cfg ext size p st' := ⟨st₀, t₀ ** Adapter.trace tr, init, star_right _ run ⟨tr, step, rfl⟩ rfl⟩

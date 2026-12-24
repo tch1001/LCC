@@ -16,10 +16,11 @@ def endBlock (cfg : Config) (p : Mach.Program) : Block :=
   | some m => m.nextblock
   | none => .xH
 
-def host (cfg : Config) (p : Mach.Program) : Host where
+def host [Caller] (cfg : Config) (p : Mach.Program) : Host where
   passage := some (physical cfg)
   sp := .Vptr (endBlock cfg p) I32.zero
   sp_type := trivial
+  ra := Caller.address
   block := true
   strict := true
 
@@ -70,13 +71,13 @@ def depth (ge : genv) : State → Int
   | .State cs fb _ _ _ _ => frameSize ge fb + used ge cs
   | .Callstate cs _ _ _ | .Returnstate cs _ _ => used ge cs
 
-def semantics (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
+def semantics [Caller] (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
     (p : Mach.Program) : Smallstep.Semantics :=
   letI := host cfg p
   Mach.semantics_of cfg ext ra p
 
 /-- No run needs more than `size` bytes of stack. -/
-def Fits (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
+def Fits [Caller] (cfg : Config) (ext : ExternalCall) (ra : Function → Code → Ptrofs → Prop)
     (p : Mach.Program) (size : Int) : Prop :=
   ∀ s t s', (semantics cfg ext ra p).initial_state s → (semantics cfg ext ra p).Star s t s' →
     depth (Genv.globalenv p) s' ≤ size

@@ -185,6 +185,13 @@ inductive State : Type where
   | Callstate (stack : List Stackframe) (f : Block) (rs : regset) (m : Mem)
   | Returnstate (stack : List Stackframe) (rs : regset) (m : Mem)
 
+/-- The number to which `main` returns, in machine code the address behind the
+    call of `main`. In CompCert it is 0. -/
+class _root_.LCC.ARM.Caller where
+  address : Int32
+
+instance (priority := low) _root_.LCC.ARM.Caller.null : Caller := ⟨0⟩
+
 /-- Parameters of the entry point and of calls. The default instance is
     CompCert's semantics. A machine whose frames share one stack block has a
     real stack pointer at the entry of the program. It may ask for an empty
@@ -193,12 +200,13 @@ inductive State : Type where
 class Host extends Passing where
   sp : Val
   sp_type : sp.has_type Tptr
+  ra : Int32
   block : Bool
   strict : Bool
 
 attribute [-instance] Host.toPassing
 
-instance (priority := low) Host.default : Host := ⟨Vnullptr,trivial,false,false⟩
+instance (priority := low) Host.default : Host := ⟨Vnullptr,trivial,0,false,false⟩
 
 /-- The memory at entry, given the initial data. -/
 def Host.boot [Host] (m : Mem) : Mem := if Host.block then (Mem.alloc m 0 0).1 else m
@@ -212,8 +220,8 @@ def parent_sp [Host] : List Stackframe → Val
   | .Stackframe _ sp _ _ :: _ => sp
 
 /-- `Mach.parent_ra`. -/
-def parent_ra : List Stackframe → Val
-  | [] => Vnullptr
+def parent_ra [Host] : List Stackframe → Val
+  | [] => .Vint Host.ra
   | .Stackframe _ _ ra _ :: _ => ra
 
 /-! ## Small-step semantics -/

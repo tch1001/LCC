@@ -5,7 +5,7 @@ import LCC.ARM.ExpandedInline
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
 
-variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] [Caller] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {fb : Block} {sp : Val} {rs : Mach.regset} {r : Regs} {m m' tm : Mem}
   {c : Mach.Code} {k : Asm.Code} {n : Nat} {f : Mach.Function} {tf xf : Asm.Function} {s : Stack}
   {sg sg' : Signature} {ofs : Ptrofs} {ra v : Val} {vs : List Val} {tr : Trace} {ef : ExternalFunction}

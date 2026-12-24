@@ -7,7 +7,7 @@ open Expanded (Regs)
 
 attribute [local instance] byteOffsets
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ : MState} {l : List Item}
+variable [Caller] {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ : MState} {l : List Item}
   {ge : Genv Asm.Fundef} {cfg : Config} {f : Function} {i : Instruction} {v : Val} {w : BitVec 32} {b : Block} {o : Int32} {base : Address}
   {address : Ident → Option Address} {library : Address → Option ExternalFunction} {lbl : Pos} {t : Target} {st' : Expanded.State}
 

@@ -68,7 +68,7 @@ theorem expandProgram_eq {cfg : Config} {p xp : Asm.Program} (h : expandProgram 
       simp only [Res.mmap,one _ _ hx,ih hxs,Res.bind_def,Res.bind]; rfl
   simp only [expand_program,all hg,Res.bind_def,Res.bind]; rfl
 
-variable [Offsets] {cfg : Config} {ext : ExternalCall} {size : Int} {p : Mach.Program} {tp xp : Asm.Program}
+variable [Offsets] [Caller] {cfg : Config} {ext : ExternalCall} {size : Int} {p : Mach.Program} {tp xp : Asm.Program}
 
 theorem program_env (h : transf_program cfg p = .ok tp) (hx : expandProgram cfg tp = .ok xp) :
     Env cfg (Genv.globalenv p) (Genv.globalenv tp) (Genv.globalenv xp) := by
@@ -118,8 +118,8 @@ theorem final_match {ge : Mach.genv} {te xe : Genv Asm.Fundef} {s : Flat.State} 
   change Lessdef (rs .R0) _ at l
   rw [res] at l
   have r0 : r.rs (IR .IR0) = Vint n := (l.resolve_left (by simp)).symm
-  have pc : r.rs PC = Vint 0 := pc.trans rfl
-  simp only [Expanded.result,final_state,pc,r0,↓reduceIte]
+  have pc : r.rs PC = Vint Caller.address := pc.trans rfl
+  simp only [Expanded.result,pc,r0,↓reduceIte]
 
 theorem runs_star {ge : Genv Asm.Fundef} {j : Nat} {s t : Expanded.State} (h : Runs cfg ge j s t) :
     Star (Expanded.common_step cfg ext) ge s E0 t := by

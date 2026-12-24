@@ -11,7 +11,7 @@ open Upper.Bridge (Agree lift)
 open Upper.Allocation (RegallocOracle)
 open LCC (NList)
 
-variable [Conf] [Expanded.Offsets] [CompilerOptions] [Upper.Selection.IfConversionHeuristic]
+variable [Conf] [Expanded.Offsets] [Caller] [CompilerOptions] [Upper.Selection.IfConversionHeuristic]
   [Upper.RTLgen.BranchPredictionOracle] [Upper.Inlining.InliningOracle] [RegallocOracle]
 
 abbrev Program := Upper.Cminor.program

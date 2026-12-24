@@ -6,7 +6,7 @@ import LCC.ARM.ExpandedCopies
 namespace LCC.ARM.Expanded
 open Asm Asmexpand Preg Asmgen
 
-variable [Offsets]
+variable [Offsets] [Caller]
 
 /-- Silent steps, counted. -/
 inductive Runs (cfg : Config) (ge : Genv Asm.Fundef) : Nat → State → State → Prop where

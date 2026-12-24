@@ -6,7 +6,7 @@ import LCC.ARM.ForwardSimulation
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
 
-variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] [Caller] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {below : List Mach.Stackframe} {fb : Block} {sp : Val} {i : Mach.Instruction} {c c' : Mach.Code}
   {ms ms' : Mach.regset} {rs : Regset} {m m' tm : Mem}
 

@@ -6,7 +6,7 @@ import LCC.ARM.LinearCorrect
 namespace LCC.ARM.Expanded
 open Asm Preg LCC.Smallstep
 
-variable [Offsets] {cfg : Config} {ge : Genv Asm.Fundef} {ext : ExternalCall} {size : Int}
+variable [Offsets] [Caller] {cfg : Config} {ge : Genv Asm.Fundef} {ext : ExternalCall} {size : Int}
 
 theorem exec_builtin {ge : Symbols} {f ef args res} {s : State} :
     exec cfg ge f (.Pbuiltin ef args res) s = none := rfl
@@ -50,9 +50,19 @@ theorem step_determinate (E : ExternalOk ext) {s s₁ s₂ : State} {t₁ t₂ :
       obtain ⟨hm,eq⟩ := E.determinate he he'
       exact ⟨hm,fun e => by obtain ⟨rfl,rfl⟩ := eq e; rfl⟩
 
+theorem result_some {s : State} {n : Int32} (h : result s = some n) :
+    s.regs.rs PC = .Vint Caller.address ∧ s.regs.rs (.IR .IR0) = .Vint n := by
+  unfold result at h
+  split at h
+  · rename_i a b hpc hr
+    split at h <;> cases h
+    rename_i e
+    exact ⟨by rw [hpc,e],hr⟩
+  · contradiction
+
 theorem final_nostep {s s' : State} {n : Int32} {t : Trace} (h : result s = some n) :
     ¬ Step cfg ge ext s t s' := by
-  have pc : s.regs.rs PC = .Vint 0 := final_pc h
+  have pc := (result_some h).1
   have none : fetch ge s.regs.rs = none := by simp [fetch,pc]
   clear h
   intro st

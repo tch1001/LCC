@@ -12,7 +12,7 @@ open Upper.Allocation (RegallocOracle)
 open Upper.Pass (SoundTranslation)
 open LCC (NList)
 
-variable [Conf] [Expanded.Offsets] [RegallocOracle] {S : Type} [Upper.Linker S] {sem : S → Upper.Smallstep.Semantics}
+variable [Conf] [Expanded.Offsets] [Caller] [RegallocOracle] {S : Type} [Upper.Linker S] {sem : S → Upper.Smallstep.Semantics}
   [Upper.ExternalCalls] {calls : Calls} {f : S → Res ExpandedRtl.Program} {oracle : Linearize.Oracle}
   {size : Int} {p : S} {q : ExpandedRtl.Program} {tp : Asm.Program}
 

@@ -9,7 +9,7 @@ open Upper.Bridge (Agree)
 open Upper.Allocation (RegallocOracle)
 open LCC (NList)
 
-variable [Conf] [CompilerOptions] [Upper.SimplExpr.FreshIdentOracle] [Upper.Selection.IfConversionHeuristic]
+variable [Conf] [Caller] [CompilerOptions] [Upper.SimplExpr.FreshIdentOracle] [Upper.Selection.IfConversionHeuristic]
   [Upper.RTLgen.BranchPredictionOracle] [Upper.Inlining.InliningOracle] [RegallocOracle] [Upper.ExternalCalls]
   {calls : Calls} {oracle : Linearize.Oracle} {size : Int} {p : ExpandedC.Program} {tp : Asm.Program}
   {fixed : Address → Prop} {address : Ident → Option Address} {lib : Library} {start : MState}

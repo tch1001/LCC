@@ -7,27 +7,27 @@ open Expanded (Regs)
 
 attribute [local instance] byteOffsets
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m' : Mem} {s s' : MState} {l : List Item} {ge : Genv Asm.Fundef}
+variable [Caller] {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m' : Mem} {s s' : MState} {l : List Item} {ge : Genv Asm.Fundef}
   {f : Function} {i : Instruction} {v : Val} {w : BitVec 32} {b : Block} {o : Int32} {base : Address}
   {address : Ident → Option Address} {library : Address → Option ExternalFunction} {mem mem' : Memory}
 
 /-- The words of `f` are in memory from `base` on, and are not changed. Entry
-    points of the library and the address 0, to which `main` returns, are
+    points of the library and the address to which `main` returns are
     elsewhere. -/
-structure Placed (fixed : Address → Prop) (address : Ident → Option Address) (library : Address → Option ExternalFunction)
+structure Placed [Caller] (fixed : Address → Prop) (address : Ident → Option Address) (library : Address → Option ExternalFunction)
     (mem : Memory) (f : Function) (base : Address) : Prop where
   aligned : base.toNat % 4 = 0
   small : small f.fn_code = true
   code : ∃ out, lowerFunction address base f = some out ∧ Holds mem base out
   fixed : ∀ k, k < 4 * codeWords f.fn_code → fixed (base + BitVec.ofNat 32 k)
-  outside : ∀ k, k < 4 * codeWords f.fn_code → library (base + BitVec.ofNat 32 k) = none ∧ base + BitVec.ofNat 32 k ≠ 0
+  outside : ∀ k, k < 4 * codeWords f.fn_code → library (base + BitVec.ofNat 32 k) = none ∧ base + BitVec.ofNat 32 k ≠ Caller.address
 
 /-- The program is loaded at the places given by `A`. -/
-structure World (A : Place) (fixed : Address → Prop) (address : Ident → Option Address) (library : Address → Option ExternalFunction)
+structure World [Caller] (A : Place) (fixed : Address → Prop) (address : Ident → Option Address) (library : Address → Option ExternalFunction)
     (ge : Genv Asm.Fundef) (mem : Memory) : Prop where
   symbol : Linked A ge.symbols ⟨fun _ => none, address⟩
   internal : ∀ b f, ge.find_funct_ptr b = some (.Internal f) → ∃ base, A b = some base ∧ Placed fixed address library mem f base
-  external : ∀ b ef, ge.find_funct_ptr b = some (.External ef) → ∃ a, A b = some a ∧ library a = some ef ∧ a ≠ 0
+  external : ∀ b ef, ge.find_funct_ptr b = some (.External ef) → ∃ a, A b = some a ∧ library a = some ef ∧ a ≠ Caller.address
 
 theorem Placed.congr (h : Placed fixed address library mem f base) (hm : ∀ x, fixed x → mem' x = mem x) :
     Placed fixed address library mem' f base := by
@@ -64,7 +64,7 @@ structure PcRel (A : Place) (ge : Genv Asm.Fundef) (rs : Regset) (s : MState) : 
   outside : ∀ n, rs .PC = .Vint n → s.pc = n
 
 /-- Control at instruction `i` of the function `f` in block `b`. -/
-structure Here (A : Place) (fixed : Address → Prop) (address : Ident → Option Address) (library : Address → Option ExternalFunction)
+structure Here [Caller] (A : Place) (fixed : Address → Prop) (address : Ident → Option Address) (library : Address → Option ExternalFunction)
     (ge : Genv Asm.Fundef) (f : Function) (b : Block) (o : Int32) (base : Address) (i : Instruction) (rs : Regset) (s : MState) : Prop where
   world : World A fixed address library ge s.mem
   pc : rs .PC = .Vptr b o

@@ -17,7 +17,7 @@ def Alike (m m' : Mem) : Prop := ∀ a, Extends a m → Extends a m'
 
 theorem Alike.refl (m : Mem) : Alike m m := fun _ h => h
 
-variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
+variable [Offsets] [Caller] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
   {m m' m₁ : Mem} {c k x : Code} {i : Instruction} {n j w : Nat} {bs bd : Block} {os od : Int}
 
 theorem store_nothing (h : Mem.storebytes m bd od [] = some m') : Alike m' m := by
