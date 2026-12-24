@@ -609,6 +609,8 @@ import LCC.Driver.Integration.ObjectResults
 import LCC.Driver.Integration.ObjectPipeline
 import LCC.Driver.Integration.ObjectImage
 import LCC.Driver.Integration.ObjectWide
+import LCC.Driver.Integration.ObjectStatic
+import LCC.Driver.Integration.ObjectText
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
 import LCC.X86.Binary.Calls.ImageExternal
