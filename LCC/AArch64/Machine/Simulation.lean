@@ -90,10 +90,12 @@ theorem builtin_simulation {ef : ExternalFunction} {args : List (BuiltinArg Preg
       omega
     · exact .inl ⟨s', plus, m⟩
 
-theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t : Trace}
-    (step : Expanded.Step abi img.relocation ge st t st') (h : Matches fixed img lib ge st s) :
-    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib ge st' s') ∨
-      (distance st' < distance st ∧ t = E0 ∧ Matches fixed img lib ge st' s) := by
+theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi fixed img lib size p) {st st' : State} {t : Trace}
+    (reach : Reachable abi img.relocation size p st)
+    (step : Expanded.Step abi img.relocation (LCC.Genv.globalenv p) st t st')
+    (h : Matches fixed img lib (LCC.Genv.globalenv p) st s) :
+    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib (LCC.Genv.globalenv p) st' s') ∨
+      (distance st' < distance st ∧ t = E0 ∧ Matches fixed img lib (LCC.Genv.globalenv p) st' s) := by
   cases step with
   | internal b ofs f i rs m rs' m' hpc hfun hinstr haligned hexec =>
     rcases internal_simulation h hpc hfun hinstr haligned hexec with r | ⟨d, r⟩
@@ -101,14 +103,14 @@ theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t 
     · exact .inr ⟨d, rfl, r⟩
   | builtin b ofs f ef args res rs m vargs t vres rs' m' lbl body hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs =>
     exact builtin_simulation h hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs
-  | external b ef args result rs m t rs' m' hpc hfun haligned hargs hext hrs =>
+  | external b ef args result rs m m₁ t rs' m' hpc hfun haligned hargs hstack hext hrs =>
     cases h with
     | @intro A _ _ _ st world pc stack =>
       have here := pc.external b ef hpc hfun
       obtain ⟨a, ha, nz, entry⟩ := world.external b ef hfun
       cases here.symm.trans ha
       obtain ⟨A', s', sub, run, next, same, st'⟩ :=
-        lib_ok.simulates st world (stack_aligned st stack haligned) hpc hfun ha hargs hext
+        lib_ok.simulates reach st world (stack_aligned st stack haligned) hpc hfun ha hargs hstack hext
       have world' := (world.mono sub).congr same
       refine .inl ⟨s', plus_one Step (.library nz entry run), .intro ⟨?_, st'.mem, st'.layout⟩ world' ?_ ?_⟩
       · rw [hrs]; exact st'.regs.setPC _
@@ -124,11 +126,11 @@ theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t 
 /-- The machine runs the loaded program as the semantics of expanded assembly
     says. -/
 theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
-    (lib_ok : Faithful abi fixed img lib (LCC.Genv.globalenv p)) (loaded : Loaded fixed img lib size p start) :
+    (lib_ok : Faithful abi fixed img lib size p) (loaded : Loaded fixed img lib size p start) :
     ForwardSimulation (Expanded.semantics abi img.relocation size p)
       (semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start) := by
-  refine forward_simulation_star (fun _ => rfl) (Matches fixed img lib (LCC.Genv.globalenv p)) ?_ ?_ distance
-    fun st t st' step s h => simulation lib_ok step h
+  refine forward_simulation_star (fun _ => rfl)
+    (fun st s => Reachable abi img.relocation size p st ∧ Matches fixed img lib (LCC.Genv.globalenv p) st s) ?_ ?_ distance ?_
   · intro st init
     cases init with
     | intro m₀ m stk hmem hstack =>
@@ -136,7 +138,8 @@ theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
       have main := (world.linked ⟨⟨[], .Xvoid, cc_default⟩, []⟩ 0).symbol p.prog_main 0 start.pc (by
         simp only [Image.env, Env.symbolAt, loaded.main, Option.map_some]
         exact congrArg some (BitVec.add_zero _))
-      refine ⟨start, rfl, .intro ⟨⟨?_, ?_, ?_, ?_⟩, mem, layout⟩ world (world.enter main ?_ rfl) ?_⟩
+      refine ⟨start, rfl, ⟨_, E0, .intro m₀ m stk hmem hstack, .refl _⟩,
+        .intro ⟨⟨?_, ?_, ?_, ?_⟩, mem, layout⟩ world (world.enter main ?_ rfl) ?_⟩
       · intro r
         cases r <;> simp only [Asm.set, reduceCtorEq, Preg.IR.injEq, if_false, if_true] <;> try trivial
         exact loaded.link
@@ -157,7 +160,7 @@ theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
         obtain ⟨h₁, h₂⟩ := loaded.aligned
         simp only [POfs.repr, I64.repr, BitVec.toNat_sub, BitVec.toNat_ofInt]
         omega
-  · intro st s r h final
+  · rintro st s r ⟨-, h⟩ final
     cases h with
     | intro st world pc stack =>
       cases final with
@@ -165,5 +168,10 @@ theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
         have : (s.x 0).setWidth 32 = r := (show Rep _ (.Vint r) _ from hresult ▸ st.regs.x .X0)
         rw [← this]
         exact .intro s (pc.null hpc)
+  · rintro st t st' step s ⟨⟨st₀, t₀, init, run⟩, h⟩
+    have reach : Reachable abi img.relocation size p st' := ⟨st₀, t₀ ** t, init, star_right _ run step rfl⟩
+    rcases simulation lib_ok ⟨st₀, t₀, init, run⟩ step h with ⟨s', plus, h'⟩ | ⟨less, e, h'⟩
+    · exact .inl ⟨s', plus, reach, h'⟩
+    · exact .inr ⟨less, e, reach, h'⟩
 
 end LCC.AArch64.Machine

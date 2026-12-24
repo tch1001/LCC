@@ -78,7 +78,7 @@ theorem expand_limited (rel : Relocation) (link : Linked syms abi p xp)
     (cover : ∀ fb f tf, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f) →
       transf_function syms f = .ok tf → ∀ i ∈ tf.fn_code, covered i = true)
     (al : N % 16 = 0) (pos : 0 ≤ N) (small : N ≤ POfs.max_unsigned) :
-    ForwardSimulation (limited abi syms N p) (Expanded.semantics abi rel N xp) :=
+    ForwardSimulation (limited abi syms (N - Expanded.libraryStack) p) (Expanded.semantics abi rel N xp) :=
   forward_simulation_star (fun id => link.senv.2.1 id) (Matches syms abi p xp N)
     (fun _ h => matches_initial link h) (fun _ _ _ m h => matches_final m h) waits
     fun _ _ _ h _ m => step_run rel link cover al pos small h.1 m h.2

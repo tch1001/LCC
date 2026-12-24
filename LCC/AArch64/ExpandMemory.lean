@@ -104,6 +104,25 @@ theorem Shared.fills {lo hi : Int} (h : Shared bound stk size j m tm) (f : Fills
     obtain ⟨last, rest⟩ := ih one (fun x h₁ h₂ => keep x (spare x h₁ h₂))
     exact ⟨last, fun x hx => rest x (keep x hx)⟩
 
+/-- A library function gets the spare bytes below the stack pointer. -/
+theorem Shared.yield {q : Int} (h : Shared bound stk size j m tm) (low : Expanded.libraryStack ≤ q) (high : q ≤ POfs.max_unsigned)
+    (spare : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
+    ∃ tm₁, Expanded.yield (.Vptr stk (POfs.repr q)) tm = some tm₁ ∧ Shared bound stk size j m tm₁ ∧ Spares stk j j m m tm tm₁ := by
+  have pos : 0 ≤ q := Int.le_trans (by decide) low
+  have e : POfs.unsigned (POfs.repr q) = q := I64.unsigned_repr _ pos high
+  obtain ⟨tm₁, s⟩ := Mem.range_perm_storebytes tm stk 0 (List.replicate q.toNat .Undef) fun x hx => by
+    simp only [List.length_replicate] at hx
+    exact Mem.perm_implies _ _ _ _ _ _ (spare x hx.1 (by omega)).1 (by constructor)
+  refine ⟨tm₁, by simp only [Expanded.yield, e, if_pos low]; exact s, ⟨?_, h.globals, h.apart, h.next, h.stack,
+    Mem.storebytes_valid_block_1 _ _ _ _ _ s _ h.valid,
+    fun x k p hp => h.range x k p (Mem.perm_storebytes_2 _ _ _ _ _ s _ _ _ _ hp)⟩,
+    .of_perm (fun _ _ _ _ hp => hp) (fun _ _ _ => Mem.perm_storebytes_1 _ _ _ _ _ s _ _ _ _)⟩
+  refine Mem.storebytes_outside_inject h.inj s fun b d x hj hp h₁ h₂ => ?_
+  simp only [List.length_replicate] at h₂
+  refine (spare (x + d) h₁ (by omega)).2 b d hj ?_
+  rw [Int.add_sub_cancel]
+  exact Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))
+
 /-- A frame of the source takes spare bytes. -/
 theorem Shared.alloc {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm)
     (a : Mem.alloc m 0 sz = (m', b)) (lo : 0 ≤ δ) (al : δ % 16 = 0) (small : size ≤ POfs.max_unsigned)

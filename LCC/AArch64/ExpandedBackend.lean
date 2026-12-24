@@ -24,10 +24,11 @@ def expand (a : Archi.AbiKind) (p : Asm.Program) : Res Asm.Program :=
 def compile (a : Archi.AbiKind) (syms : Asmgen.Symbols) (p : Linear.program) : Res Asm.Program := do
   expand a (← LinearBackend.compile a syms p)
 
-/-- `N` bytes of stack are enough for the program that Stacking makes from `p`. -/
+/-- `N` bytes of stack are enough for the program that Stacking makes from `p`
+    and a library function that it calls. -/
 def bounded (a : Archi.AbiKind) (N : Int) (p : Linear.program) : Bool :=
   match Stacking.transf_program (abi := ⟨a⟩) p with
-  | .ok mp => boundedStack a mp N
+  | .ok mp => boundedStack a mp (N - Expanded.libraryStack)
   | .error _ => false
 
 def compileBounded (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Linear.program) :
@@ -73,10 +74,10 @@ theorem stacking_correct (syms : Asmgen.Symbols) {mp : Mach.program}
   exact Stackingproof.transf_program_correct p mp (Stackingproof.transf_program_match stacked)
     (return_address syms a) (fun _ _ _ _ h => return_address_exists' syms a h)
 
-/-- The compiled program needs no more than `N` bytes of stack in any
-    execution of its Mach form. -/
+/-- In any execution of its Mach form the compiled program leaves
+    `Expanded.libraryStack` of `N` bytes of stack to library functions. -/
 def FitsStack (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Linear.program) : Prop :=
-  ∀ mp, Stacking.transf_program (abi := ⟨a⟩) p = .ok mp → Fits a syms N mp
+  ∀ mp, Stacking.transf_program (abi := ⟨a⟩) p = .ok mp → Fits a syms (N - Expanded.libraryStack) mp
 
 theorem compile_forward (rel : Asm.Relocation) (translated : compile a syms p = .ok xp)
     (al : N % 16 = 0) (pos : 0 ≤ N) (small : N ≤ POfs.max_unsigned) (fits : FitsStack a syms N p) :
@@ -103,7 +104,9 @@ theorem compileBounded_inv (h : compileBounded a syms N p = .ok xp) :
     unfold bounded at b
     split at b
     · rename_i mp stacked
-      refine ⟨h, al, boundedStack_nonneg b, small, fun mp' stacked' => ?_⟩
+      have := boundedStack_nonneg b
+      have := show 0 ≤ Expanded.libraryStack by decide
+      refine ⟨h, al, by omega, small, fun mp' stacked' => ?_⟩
       cases stacked.symm.trans stacked'
       exact boundedStack_fits b
     · contradiction

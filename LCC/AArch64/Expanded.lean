@@ -231,6 +231,19 @@ def kept : ExternalFunction → Bool
 def pass (n : Nat) (rs : Regset) : Regset :=
   set rs .PC (Val.offset_ptr (rs .PC) (POfs.repr (n + 1)))
 
+/-- Bytes of stack that every library function may use. -/
+def libraryStack : Int := 65536
+
+/-- Memory when a library function starts. The stack below the stack pointer
+    is its own: what earlier calls left there is no longer defined. -/
+def yield (sp : Val) (m : Mem) : Option Mem :=
+  match sp with
+  | .Vptr b ofs =>
+    if libraryStack ≤ POfs.unsigned ofs then
+      Mem.storebytes m b 0 (List.replicate (POfs.unsigned ofs).toNat .Undef)
+    else none
+  | _ => none
+
 theorem pass_zero (rs : Regset) : pass 0 rs = nextinstr rs := rfl
 
 inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Genv) :
@@ -259,12 +272,13 @@ inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Ge
         (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs))) :
       Step abi rel ge (.State rs m) t (.State rs' m')
   | external (b : Block) (ef : ExternalFunction) (args : List Val) (result : Val)
-      (rs : Regset) (m : Mem) (t : Trace) (rs' : Regset) (m' : Mem)
+      (rs : Regset) (m m₁ : Mem) (t : Trace) (rs' : Regset) (m' : Mem)
       (hpc : rs .PC = .Vptr b POfs.zero)
       (hfun : LCC.Genv.find_funct_ptr ge b = some (.External ef))
       (haligned : Aligned (rs .SP))
       (hargs : extcall_arguments abi rs m (ef_sig ef) args)
-      (hext : external_call ef (LCC.Genv.to_senv ge) args m t result m')
+      (hstack : yield (rs .SP) m = some m₁)
+      (hext : external_call ef (LCC.Genv.to_senv ge) args m₁ t result m')
       (hrs : rs' = set (set_pair (loc_external_result (ef_sig ef)) result
         (undef_caller_save_regs rs)) .PC (enter ge (rs (.IR .X30)))) :
       Step abi rel ge (.State rs m) t (.State rs' m')
@@ -376,7 +390,7 @@ private theorem step_determ [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocat
       cases h
       cases ins.symm.trans ins'
       cases ex
-    | external _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ =>
+    | external _ _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ _ =>
       cases (same_code pc pc' fn fn').2
   | builtin b ofs f ef args res rs m vargs t v rs' m' lbl body pc fn ins _ hb _ _ ha hc hr =>
     cases h₂ with
@@ -394,15 +408,16 @@ private theorem step_determ [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocat
       refine ⟨tm, fun ht => ?_⟩
       obtain ⟨rfl, rfl⟩ := eq ht
       rw [hr, hr', Expand.builtinBody_length hb hb']
-    | external _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ =>
+    | external _ _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ _ =>
       cases (same_code pc pc' fn fn').2
-  | external b ef args v rs m t rs' m' pc fn _ ha hc hr =>
+  | external b ef args v rs m m₁ t rs' m' pc fn _ ha hy hc hr =>
     cases h₂ with
     | internal _ _ _ _ _ _ _ _ pc' fn' _ _ _ => cases (same_code pc pc' fn fn').2
     | builtin _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pc' fn' _ _ _ _ _ _ _ _ => cases (same_code pc pc' fn fn').2
-    | external _ _ _ _ _ _ _ _ _ pc' fn' _ ha' hc' hr' =>
+    | external _ _ _ _ _ _ _ _ _ _ pc' fn' _ ha' hy' hc' hr' =>
       obtain ⟨_, h⟩ := same_code pc pc' fn fn'
       cases h
+      cases hy.symm.trans hy'
       cases extcall_arguments_determ abi rs m _ _ _ ha ha'
       obtain ⟨tm, eq⟩ := (external_call_spec ef).ec_determ _ _ _ _ _ _ _ _ _ hc hc'
       refine ⟨tm, fun ht => ?_⟩
@@ -418,7 +433,7 @@ theorem semantics_determinate [ExternalCalls] (abi : Archi.AbiKind) (rel : Reloc
     | internal => simp [E0]
     | builtin _ _ _ ef _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc _ =>
       exact (external_call_spec ef).ec_trace_length _ _ _ _ _ _ hc
-    | external _ ef _ _ _ _ _ _ _ _ _ _ _ hc _ =>
+    | external _ ef _ _ _ _ _ _ _ _ _ _ _ _ _ hc _ =>
       exact (external_call_spec ef).ec_trace_length _ _ _ _ _ _ hc
   · intro s₁ s₂ h₁ h₂
     cases h₁ with

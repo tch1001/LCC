@@ -6,6 +6,7 @@
 -/
 import LCC.AArch64.Complements
 import LCC.AArch64.MachineBackend
+import LCC.AArch64.Machine.Calls
 
 namespace LCC.AArch64.MachineCompiler
 open Smallstep Target Machine
@@ -14,28 +15,44 @@ variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
   [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
   [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
 
+section Program
+
 /-- Compile for a stack of `N` bytes, and load at address `lo`. -/
 def transf_c_program (syms : Asmgen.Symbols) (N lo : Nat) (p : Csyntax.program) : Res (Asm.Program × Loading) :=
   (Compiler.lower syms p).bind (MachineBackend.compile abi.kind syms N lo)
+
+theorem compiled_loads {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    (h : transf_c_program syms N lo p = .ok (xp, r)) : load xp lo N = some r := by
+  obtain ⟨_, _, h⟩ := bind_ok.mp h
+  letI := SystemCalls.externalCalls
+  exact (MachineBackend.compile_inv h).2
 
 variable [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {lib : Library} {r : Loading}
   (p : Csyntax.program) (xp : Asm.Program) [Cstrategy.StrategyDecisions (Csem.globalenv p)]
 
 /-- Every behavior of the words in memory is one that the C semantics allows,
-    up to undefined behavior of the source. What is assumed is that library
-    functions do what the semantics of external functions says. -/
-theorem transf_c_program_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
-    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib (LCC.Genv.globalenv xp)) :
+    up to undefined behavior of the source, from every state in which the
+    program may be launched. What is assumed is that library functions do what
+    the semantics of external functions says. -/
+theorem launch_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
+    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) {s : MState} (launch : Launch r N s) :
     BackwardSimulation (Csem.semantics p)
-      (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) := by
+      (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
   obtain ⟨q, lowered, h⟩ := bind_ok.mp h
   obtain ⟨translated, loads⟩ := MachineBackend.compile_inv h
-  exact Compiler.c_backward p (Machine.semantics_determinate library r.start)
+  exact Compiler.c_backward p (Machine.semantics_determinate library s)
     (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered)
-      (MachineBackend.machine_forward translated library (load_loaded loads entries)))
+      (MachineBackend.machine_forward translated library (load_launch loads entries launch)))
+
+/-- The same for the state that the loader computes. -/
+theorem transf_c_program_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
+    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) :
+    BackwardSimulation (Csem.semantics p)
+      (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
+  launch_correct p xp h entries library (load_start (compiled_loads h))
 
 theorem behavior_improves (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
-    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib (LCC.Genv.globalenv xp)) {b : ProgramBehavior}
+    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) {b : ProgramBehavior}
     (target : ProgramBehaves (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
     ∃ b', ProgramBehaves (Csem.semantics p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (transf_c_program_correct p xp h entries library) target
@@ -44,7 +61,7 @@ theorem behavior_improves (h : transf_c_program syms N lo p = .ok (xp, r)) (entr
 theorem closed_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
-  transf_c_program_correct p xp h rfl (closed_faithful abi.kind _ _ none)
+  transf_c_program_correct p xp h rfl (closed_faithful abi.kind _ _ _ none)
 
 /-! ## Separate compilation -/
 
@@ -71,7 +88,7 @@ private theorem units_forward (rel : Asm.Relocation) {N : Int} {ps : NList Csynt
 
 theorem transf_c_units_correct {ps : NList Csyntax.program} (h : transf_c_units syms N lo ps = .ok (xp, r))
     (linked : link_list ps = some p) (entries : lib.entry = r.entry)
-    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib (LCC.Genv.globalenv xp)) :
+    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) := by
   obtain ⟨xp', compiled, h⟩ := bind_ok.mp h
@@ -90,7 +107,7 @@ attribute [local instance] Complements.strategyDecisions
 omit [Cstrategy.StrategyDecisions (Csem.globalenv p)] in
 /-- The statements of driver/Complements.v for the words in memory. -/
 theorem refines (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
-    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib (LCC.Genv.globalenv xp)) :
+    (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) :
     Complements.Refines (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
   .of_backward (transf_c_program_correct p xp h entries library)
@@ -100,5 +117,19 @@ theorem closed_refines (h : transf_c_program syms N lo p = .ok (xp, r)) (none : 
     Complements.Refines (Csem.semantics p)
       (Machine.semantics (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
   .of_backward (closed_correct p xp h none)
+
+end Program
+
+/-! ## System calls -/
+
+attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions
+
+/-- A program whose external functions are system calls in the sense of
+    `SystemCalls`: nothing is assumed. -/
+theorem calls_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    (h : transf_c_program syms N lo p = .ok (xp, r)) (only : onlyCalls xp = true) {s : MState} (launch : Launch r N s) :
+    Complements.Refines (Csem.semantics p)
+      (Machine.semantics (systemCalls r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) :=
+  .of_backward (launch_correct p xp h rfl (systemCalls_faithful r abi.kind _ _ _ only) launch)
 
 end LCC.AArch64.MachineCompiler

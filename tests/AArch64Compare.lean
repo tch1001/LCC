@@ -619,7 +619,7 @@ def coverage (abi : Archi.AbiKind) (text : String) : Except String String := do
         | _ => none
       | _ => []
     if !missing.isEmpty then return s!"not covered: {", ".intercalate missing.eraseDups}"
-    let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16
+    let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16 + Expanded.libraryStack
     match ExpandedBackend.compile abi (symbols u) u.prog,
       ExpandedBackend.compileBounded abi (symbols u) need u.prog with
     | .error e, _ => throw (showError e)
@@ -668,13 +668,13 @@ def runWords (fuel : Nat) (r : Machine.Loading) : String := Id.run do
     | none => return s!"stuck at {s.pc} after {n} steps"
   return s!"still running after {fuel} steps"
 
-/-- Load the words of a program with the verified loader. The stack has
-    `reserve` bytes more than the program itself needs, for the library. -/
-def loadProgram (abi : Archi.AbiKind) (reserve : Int) (text : String) : Except String (Except String (String × Machine.Loading)) := do
+/-- Load the words of a program with the verified loader. Without a
+    static bound it gets one megabyte of stack. -/
+def loadProgram (abi : Archi.AbiKind) (text : String) : Except String (Except String (String × Machine.Loading)) := do
   let u ← load text
   let .ok mp := Stacking.transf_program (abi := ⟨abi⟩) u.prog | throw "Stacking failed"
-  let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16
-  let mut size := need + reserve
+  let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16 + Expanded.libraryStack
+  let mut size := need
   let mut bound := ""
   let p ← match ExpandedBackend.compileBounded abi (symbols u) size u.prog with
     | .ok p => pure p
@@ -700,14 +700,14 @@ def loadProgram (abi : Archi.AbiKind) (reserve : Int) (text : String) : Except S
 
 /-- Does the verified loader accept a program, and what does it then do? -/
 def loadWords (abi : Archi.AbiKind) (text : String) : Except String String := do
-  match ← loadProgram abi 0 text with
+  match ← loadProgram abi text with
   | .error e => return e
   | .ok (how, r) => return s!"{how}; {runWords 20000 r}"
 
 /-- The memory that the loader leaves, from its first address to the stack,
     and a description of the first state. -/
 def image (abi : Archi.AbiKind) (text : String) : Except String (Except String (String × ByteArray)) := do
-  match ← loadProgram abi 65536 text with
+  match ← loadProgram abi text with
   | .error e => return .error e
   | .ok (_, r) =>
     let top := r.start.sp.toNat

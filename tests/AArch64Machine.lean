@@ -24,6 +24,9 @@ namespace LCC.AArch64
 #print axioms MachineCompiler.closed_correct
 #print axioms MachineCompiler.refines
 #print axioms MachineCompiler.closed_refines
+#print axioms MachineCompiler.launch_correct
+#print axioms MachineCompiler.calls_refines
+#print axioms Machine.systemCalls_faithful
 
 namespace Machine
 open Asm

@@ -38,21 +38,29 @@ def semantics (lib : Library) (symbols : Senv.T) (start : MState) : Semantics wh
 
 /-! ## What is assumed of the surroundings -/
 
-/-- A library function does what the semantics of its external function says,
-    with the arguments and the result in the places of the calling convention.
+/-- States of the expanded program in some execution. -/
+def Reachable [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int) (p : Asm.Program) (st : State) : Prop :=
+  ∃ st₀ t, Expanded.InitialState size p st₀ ∧ Star (Expanded.Step abi rel) (LCC.Genv.globalenv p) st₀ t st
+
+/-- When the program calls it, a library function does what the semantics of
+    its external function says, with the arguments and the result in the places
+    of the calling convention.
     It returns to X30, keeps the registers and the memory that the convention
-    protects, and may choose addresses for new blocks. -/
-structure Faithful [ExternalCalls] (abi : Archi.AbiKind) (fixed : Address → Prop) (img : Image) (lib : Library) (ge : Genv) :
-    Prop where
-  simulates : ∀ {A : Place} {rs : Regset} {m m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val}
-    {res : Val} {t : Trace}, Start A fixed rs m s → World A fixed img lib.entry ge s.mem → s.sp.toNat % 16 = 0 →
-    rs .PC = .Vptr b POfs.zero → LCC.Genv.find_funct_ptr ge b = some (.External ef) → A b = some s.pc →
-    extcall_arguments abi rs m (ef_sig ef) args → external_call ef (LCC.Genv.to_senv ge) args m t res m' →
+    protects, and may choose addresses for new blocks. The stack below SP is
+    free for its use: `m₁` is the memory `m` without defined contents there. -/
+structure Faithful [ExternalCalls] (abi : Archi.AbiKind) (fixed : Address → Prop) (img : Image) (lib : Library)
+    (size : Int) (p : Asm.Program) : Prop where
+  simulates : ∀ {A : Place} {rs : Regset} {m m₁ m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val}
+    {res : Val} {t : Trace}, Reachable abi img.relocation size p (.State rs m) → Start A fixed rs m s →
+    World A fixed img lib.entry (LCC.Genv.globalenv p) s.mem → s.sp.toNat % 16 = 0 →
+    rs .PC = .Vptr b POfs.zero → LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) b = some (.External ef) → A b = some s.pc →
+    extcall_arguments abi rs m (ef_sig ef) args → Expanded.yield (rs .SP) m = some m₁ →
+    external_call ef (LCC.Genv.to_senv (LCC.Genv.globalenv p)) args m₁ t res m' →
     ∃ A' s', (∀ b a, A b = some a → A' b = some a) ∧ lib.run ef s t s' ∧ s'.pc = s.x 30 ∧
       (∀ x, fixed x → s'.mem x = s.mem x) ∧
       Start A' fixed (set_pair (loc_external_result (ef_sig ef)) res (undef_caller_save_regs rs)) m' s'
   determ : ∀ {ef : ExternalFunction} {s s₁ s₂ : MState} {t₁ t₂ : Trace}, lib.run ef s t₁ s₁ → lib.run ef s t₂ s₂ →
-    MatchTraces (LCC.Genv.to_senv ge) t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂)
+    MatchTraces (LCC.Genv.to_senv (LCC.Genv.globalenv p)) t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂)
   events : ∀ {ef : ExternalFunction} {s s' : MState} {t : Trace}, lib.run ef s t s' → t.length ≤ 1
 
 /-- The start-up code has loaded the program with `size` bytes of stack and
@@ -69,8 +77,8 @@ variable {A : Place} {fixed : Address → Prop} {img : Image} {lib : Library} {g
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
-theorem semantics_determinate [ExternalCalls] (h : Faithful abi fixed img lib ge) (start : MState) :
-    Determinate (semantics lib (LCC.Genv.to_senv ge) start) := by
+theorem semantics_determinate [ExternalCalls] {size : Int} {p : Asm.Program} (h : Faithful abi fixed img lib size p)
+    (start : MState) : Determinate (semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start) := by
   constructor
   · intro s t₁ s₁ t₂ s₂ h₁ h₂
     cases h₁ with
