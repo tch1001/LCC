@@ -64,7 +64,8 @@ theorem expanded_behaviors {L : CSemantics.Objects.Library} {tr : Translation} {
   exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
 
 /-- The programs of `compileWide` after the expansion, if the code passes
-    the static check. The second one is what the driver prints. -/
+    the static check. The second one is what the driver prints. With
+    `temps`, functions of the unit can return structures. -/
 def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
     Option (Asm.program × Asm.program) :=
   if opts.flags.option_g then none else
@@ -83,7 +84,7 @@ def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) (temps
     for each kind of call like `printf("%d", x)`. If the typed semantics
     gives the unit events and a result, these are the only behaviour of
     `q'`, on a stack of fixed size. -/
-theorem compileStatic_behaviors {q' q : Asm.program} {temps : Bool}
+theorem compileStatic_behaviors {temps : Bool} {q' q : Asm.program}
     (compiled : compileStatic opts name c temps = some (q', q))
     (h : Execution opts name text c) {L : CSemantics.Objects.Library} (hL : Honest L) (hP : Plain L.model)
     {t : Trace} {r : Int32} (run : UnitBehaves temps L.model c.typed t r) :

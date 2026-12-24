@@ -274,11 +274,13 @@ inductive State : Type where
     stored the return address outside the frame, and then the slot of the
     frame is unused.
 
-    With `strict`, two more facts are part of the semantics. A function that
+    With `strict`, more facts are part of the semantics. A function that
     returns finds the bytes in the slot for its return address which were
     stored on entry. A call of an external function is also defined in every
-    memory which differs only in these slots of the callers. The default
-    instance does not ask for this. -/
+    memory which differs only in these slots of the callers, and its arguments
+    on the stack are below the return address of the caller. The callee of a
+    call instruction exists and has the signature of the instruction. The
+    default instance does not ask for this. -/
 class Origin where
   sp : Val
   sp_type : Val.has_type sp Tptr
@@ -312,6 +314,18 @@ def return_slot (ge : genv) (s : List Stackframe) (b : Block) (x : Int) : Prop :
 def slot_intact [Origin] (f : Function) (s : List Stackframe) (m : Mem) (b : Block) : Prop :=
   Mem.loadbytes m b (POfs.unsigned f.fn_retaddr_ofs) (size_chunk Mptr) =
     some (encode_val Mptr (Origin.saved f.fn_stacksize (parent_ra s)))
+
+/-- Arguments on the stack for a function with this signature are below the
+    slot for the return address in the frame of the caller. -/
+def args_below (ge : genv) (sg : Signature) : List Stackframe → Prop
+  | [] => True
+  | .Stackframe fb _ _ _ :: _ => ∀ f ofs ty, Genv.find_funct_ptr ge fb = some (.Internal f) →
+      .S .Outgoing ofs ty ∈ regs_of_rpairs (loc_arguments sg) →
+      Stacklayout.fe_ofs_arg + 4 * ofs + size_chunk (chunk_of_type ty) ≤ POfs.unsigned f.fn_retaddr_ofs
+
+/-- The function at `b` has the signature `sg`. -/
+def has_signature (ge : genv) (b : Block) (sg : Signature) : Prop :=
+  ∃ fd, Genv.find_funct_ptr ge b = some fd ∧ funsig fd = sg
 
 /-! ## Small-step semantics -/
 
@@ -367,7 +381,8 @@ inductive Step [ExternalCalls] [Origin]
   | exec_Mcall (s fb sp sig ros c rs m f f' ra)
       (hfind : find_function_ptr ge ros rs = some f')
       (hfun : Genv.find_funct_ptr ge fb = some (.Internal f))
-      (hra : return_address_offset f c ra) :
+      (hra : return_address_offset f c ra)
+      (hsig : Origin.strict → has_signature ge f' sig) :
       Step return_address_offset ge
         (.State s fb sp (.Mcall sig ros :: c) rs m) E0
         (.Callstate (.Stackframe fb sp (.Vptr fb ra) c :: s) f' rs m)
@@ -379,7 +394,8 @@ inductive Step [ExternalCalls] [Origin]
       (hretaddr : load_stack m (.Vptr stackBlock stackOfs) Tptr
         f.fn_retaddr_ofs = some (Origin.saved f.fn_stacksize (parent_ra s)))
       (hslot : Origin.strict → slot_intact f s m stackBlock)
-      (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m') :
+      (hfree : Mem.free m stackBlock 0 f.fn_stacksize = some m')
+      (hsig : Origin.strict → has_signature ge f' sig) :
       Step return_address_offset ge
         (.State s fb (.Vptr stackBlock stackOfs)
           (.Mtailcall sig ros :: c) rs m) E0
@@ -446,6 +462,7 @@ inductive Step [ExternalCalls] [Origin]
       (hfun : Genv.find_funct_ptr ge fb = some (.External ef))
       (hargs : extcall_arguments rs m (parent_sp s) (ef_sig ef) args)
       (hext : external_call ef (Genv.to_senv ge) args m t result m')
+      (hbelow : Origin.strict → args_below ge (ef_sig ef) s)
       (hstrict : Origin.strict → ∀ m₀, Mem.unchanged_on (fun b x => ¬return_slot ge s b x) m m₀ →
         ∃ result₀ m₀', external_call ef (Genv.to_senv ge) args m₀ t result₀ m₀')
       (hrs : rs' = set_pair (loc_result (ef_sig ef)) result

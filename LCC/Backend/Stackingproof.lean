@@ -2297,6 +2297,26 @@ theorem return_slot_footprint {tge : Mach.genv} {j : Meminj} {cs : List Linear.S
           exact .inl (.inl (.inr (.inr (.inr (.inl ⟨rfl, lo, hi⟩)))))
       | tail _ hmem => exact .inr (ih hsep.2.1 hmem)
 
+/-- Arguments of the function which is called are below the return address. -/
+theorem args_below_retaddr {tge : Mach.genv} {j : Meminj} {cs : List Linear.Stackframe}
+    {cs' : List Mach.Stackframe} {sg : Signature} (h : match_stacks tge j cs cs' sg) {m : Mem}
+    (hsep : (stack_contents j cs cs').m_pred m) : Mach.args_below tge sg cs' := by
+  cases h with
+  | empty => trivial
+  | cons f₀ sp ls c₀ cs fb₀ sp' ra₀ c' cs' sg trf _ hfind htrans _ _ _ _ hargs _ =>
+      intro f ofs ty hf hmem
+      cases hf.symm.trans hfind
+      obtain ⟨pos, small, _⟩ := hsep.1.1.2.1.2.1.2.1.1.1
+      have bound : ofs + slot_typesize ty ≤ (Bounds.function_bounds f₀).bound_outgoing := hargs ofs ty hmem
+      have below := Stacklayout.outgoing_below (Bounds.function_bounds f₀)
+      have size : size_chunk (chunk_of_type ty) = 4 * slot_typesize ty := by cases ty <;> rfl
+      rw [unfold_transf_function htrans]
+      have whole : size_chunk Mptr = 8 := rfl
+      have top : I64.modulus = 18446744073709551616 := rfl
+      rw [show ∀ i, POfs.unsigned (POfs.repr i) = I64.unsigned (I64.repr i) from fun _ => rfl,
+        I64.unsigned_repr _ pos (by unfold I64.max_unsigned; omega)]
+      omega
+
 /-- Stack-frame assertions are monotone when the memory injection grows. -/
 theorem stack_contents_change_meminj {m : Mem} {j j' : Meminj}
     (hincr : inject_incr j j') :
@@ -4025,7 +4045,7 @@ private theorem simulate_Lcall [ExternalCalls]
       · exact Smallstep.plus_one (Mach.Step return_address_offset)
           (.exec_Mcall cs' fb (.Vptr sp' POfs.zero) sig ros
             (Stacking.transl_code fe c) rs m' tf targetFb ra
-            hros hfind hra)
+            hros hfind hra (fun _ => ⟨targetFd, htargetFind, (sig_preserved hfdTrans).trans hsig.symm⟩))
       · exact .call
           (.Stackframe f (.Vptr sp POfs.zero) ls c :: cs) fd ls m
           (.Stackframe fb (.Vptr sp' POfs.zero) (.Vptr fb ra)
@@ -4133,6 +4153,7 @@ private theorem simulate_Ltailcall [ExternalCalls]
           (Stacking.transl_code fe c) rs₁ m' tf targetFb m₁'
           hros hfind hlink (hra.trans (congrArg some (retaddr_eq htrans cs').symm))
           (fun _ => hslot.trans (congrArg (fun v => some (encode_val Mptr v)) (retaddr_eq htrans cs').symm)) hfree'
+          (fun _ => ⟨targetFd, htargetFind, (sig_preserved hfdTrans).trans hsig.symm⟩)
       have hplus : Smallstep.Plus (Mach.Step return_address_offset)
           (tge tprog)
           (.State cs' fb (.Vptr sp' POfs.zero)
@@ -4492,7 +4513,8 @@ private theorem simulate_function_external [ExternalCalls]
       refine ⟨.Returnstate cs' targetRs m₁', ?_, ?_⟩
       · exact Smallstep.plus_one (Mach.Step return_address_offset)
           (.exec_function_external cs' fb rs m' t targetRs ef targetArgs
-            targetResult m₁' hfind htargetArgs hextTarget (fun _ => hstrict) rfl)
+            targetResult m₁' hfind htargetArgs hextTarget
+            (fun _ => args_below_retaddr hstacks hsep.1) (fun _ => hstrict) rfl)
       · exact .return cs _ m₁ cs' targetRs m₁' j' (ef_sig ef)
           (match_stacks_change_meminj hincr hstacks) hagregs' hsepFinal
 

@@ -8360,11 +8360,11 @@ theorem step_simulation [ExternalCalls]
       hregs =>
       exact .inl (step_simulation_Mstore prog tprog TRANSF
         haddr hstore hregs hmatch)
-  | exec_Mcall s fb sp sig ros c rs m f ftarget ra hcallee hfun hra =>
+  | exec_Mcall s fb sp sig ros c rs m f ftarget ra hcallee hfun hra _ =>
       exact .inl (step_simulation_Mcall prog tprog TRANSF
         hcallee hfun hra hmatch)
   | exec_Mtailcall s fb stackBlock stackOfs sig ros c rs m f ftarget m₂
-      hcallee hfun hlink hret _ hfree =>
+      hcallee hfun hlink hret _ hfree _ =>
       let hp : TailcallPremises prog s fb stackBlock ftarget stackOfs f ros
           rs m m₂ := ⟨hcallee, hfun, hlink, hret, hfree⟩
       cases match_states_state_data hmatch with
@@ -8400,7 +8400,7 @@ theorem step_simulation [ExternalCalls]
       exact .inl (step_simulation_function_internal prog tprog TRANSF
         hfun halloc hlink hret hregs hmatch)
   | exec_function_external s fb rs m t rs₂ ef args result m₂ hfun hargs
-      hecall _ hregs =>
+      hecall _ _ hregs =>
       exact .inl (step_simulation_function_external prog tprog TRANSF
         hfun hargs hecall hregs hmatch)
   | exec_return s fb sp ra c ms m =>

@@ -27,7 +27,7 @@ theorem open_determinate (L : Library) (q : Asm.program) :
     | State rs m =>
     rcases Open.tick_inv h with ⟨_, rfl⟩ | ⟨name, sg, _, h⟩
     · exact .inl rfl
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, call, _, _⟩ := Open.answer_inv h
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, call, _, _⟩ := Open.answer_inv h
       obtain ⟨_, a, _, _, _, _, _, _, rfl⟩ := Library.sem_iff.mp
         (Open.meaning_iff (ge := Genv.to_senv (Genv.globalenv q)).mpr ⟨call, rfl⟩)
       unfold Cparser.CSemantics.Objects.Answer.log

@@ -103,6 +103,13 @@ def scan (L : Language α) (opts : Pipeline.Options) (env : Preprocess.Env)
   let c ← capture opts name candidate
   if opts.flags.main_function_name == "main" && shared L ast c then return c else none
 
+/-- The checks use only the validator of the fragment. -/
+theorem scan_congr {L' : Language α} (h : L.validate = L'.validate) :
+    scan L opts env name source candidate = scan L' opts env name source candidate := by
+  have h : shared L = shared L' := by funext ast c; simp only [shared, h]
+  unfold scan
+  rw [h]
+
 /-- After the checks, every result of the source text is one of the program
     from the elaborator. -/
 theorem scan_input (h : scan L opts env name source candidate = some c)

@@ -13,8 +13,7 @@ attribute [local instance] origin
 /-- `F` gives external functions the meaning that they have in the source. -/
 structure Allowed [ExternalCalls] (F : Open.Meaning) : Prop where
   known : ∀ {name sg ge vs m t v m'}, ExternalCalls.external_functions_sem name sg ge vs m t v m' →
-    F name sg vs m = some (v, t) ∧ m' = m ∧ Val.has_type_list vs (proj_sig_args sg) ∧
-      (Open.integral sg = true → Open.number v = true)
+    F name sg vs m = some (v, t) ∧ m' = m ∧ Val.has_type_list vs (proj_sig_args sg) ∧ Open.number v = true
   /-- The result does not depend on bytes without which there is a result. -/
   same : ∀ {name sg vs m b lost v t v' t'}, F name sg vs (forget b lost m) = some (v, t) →
     F name sg vs m = some (v', t') → v' = v
@@ -121,18 +120,99 @@ theorem number_inject {j' : Meminj} {v w : Val} (n : Open.number v = true) (h : 
   | inject_single => exact .inject_single _
   | val_inject_undef => exact .val_inject_undef _
 
+/-- Arguments on the stack are in the frame of the caller, below its return
+    address. -/
+theorem external_args {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Signature} {ps : List Open.Place}
+    {vs : List Val} (pass : Passed j ms rs) (stack : Stack p xp stk stackSize j m tm s q)
+    (shared : Shared bound stk stackSize j m tm) (room : 8 ≤ q)
+    (below : Mach.args_below (Genv.globalenv p) sg s) (pl : Open.places sg = some ps)
+    (args : Mach.extcall_arguments ms m (Mach.parent_sp s) sg vs) :
+    ∃ ws, ps.mapM (Open.Place.read rs tm stk (POfs.repr (q - 8))) = some ws ∧ Val.inject_list j vs ws := by
+  unfold Open.places at pl
+  unfold Mach.extcall_arguments at args
+  have param : ∀ r, .One (.R r) ∈ loc_arguments sg → r ≠ .AX := by
+    rintro r hr rfl
+    have : _ ∨ _ := loc_arguments_elf64_charact (proj_sig_args sg) 0 0 0 _ hr ⟨0, rfl⟩
+    revert this
+    decide
+  have mem : ∀ l, .One l ∈ loc_arguments sg → l ∈ regs_of_rpairs (loc_arguments sg) :=
+    fun l h => in_regs_of_rpairs (p := .One l) (.head _) h
+  have low : ∀ ofs ty, .S .Outgoing ofs ty ∈ regs_of_rpairs (loc_arguments sg) → 0 ≤ ofs :=
+    fun ofs ty h => (loc_arguments_acceptable_2 sg _ h).1
+  have slot : ∀ {ofs ty v}, .One (.S .Outgoing ofs ty) ∈ loc_arguments sg →
+      Mach.load_stack m (Mach.parent_sp s) ty (POfs.repr (Stacklayout.fe_ofs_arg + 4 * ofs)) = some v →
+      ∃ w, (Open.Place.stack (4 * ofs).toNat ty).read rs tm stk (POfs.repr (q - 8)) = some w ∧ Val.inject j v w := by
+    intro ofs ty v hm load
+    have pos := low _ _ (mem _ hm)
+    cases stack with
+    | nil => cases load
+    | push before fn _ frame _ _ =>
+      have fits := below _ ofs ty fn (mem _ hm)
+      obtain ⟨_, _, _, hra, _⟩ := frameOk_spec frame.layout
+      have size := frame.size
+      obtain ⟨_, _, hi⟩ := before.bounds (by decide) (by decide)
+      have lo := frame.low
+      have big : stackSize ≤ POfs.max_unsigned := by decide
+      have arg : Stacklayout.fe_ofs_arg = 0 := rfl
+      have := size_chunk_pos (chunk_of_type ty)
+      obtain ⟨w, load', hw⟩ := Mem.loadv_inject shared.inj load
+        (Val.offset_ptr_inject _ _ _ _ (inject_base frame.map))
+      refine ⟨w, ?_, hw⟩
+      unfold Open.Place.read
+      have nat : ((4 * ofs).toNat : Int) = 4 * ofs := Int.toNat_of_nonneg (by omega)
+      dsimp only
+      rw [nat, unsigned_small (by omega) (by omega), if_pos (by omega), repr_add, ← load']
+      change _ = Mem.loadv _ tm (.Vptr stk (POfs.add (POfs.repr q) (POfs.repr (Stacklayout.fe_ofs_arg + 4 * ofs))))
+      rw [repr_add]
+      exact congrArg (fun o => Mem.loadv _ tm (.Vptr stk (POfs.repr o))) (by omega)
+  clear mem low below
+  generalize loc_arguments sg = locs at pl args param slot
+  induction args generalizing ps with
+  | nil =>
+    cases pl
+    exact ⟨[], rfl, .inject_list_nil⟩
+  | @cons l v ls vs arg _ ih =>
+    rw [List.mapM_cons] at pl
+    obtain ⟨r, hr, pl⟩ := Option.bind_eq_some_iff.mp pl
+    obtain ⟨ps, hps, pl⟩ := Option.bind_eq_some_iff.mp pl
+    cases pl
+    obtain ⟨ws, read, inj⟩ := ih hps (fun r hr => param r (.tail _ hr)) fun h => slot (.tail _ h)
+    suffices ∃ w, r.read rs tm stk (POfs.repr (q - 8)) = some w ∧ Val.inject j v w by
+      obtain ⟨w, hw, hi⟩ := this
+      exact ⟨w :: ws, by simp only [List.mapM_cons, hw, read, Option.bind_eq_bind, Option.bind_some, Option.pure_def],
+        .inject_list_cons hi inj⟩
+    cases arg with
+    | extcall_arg_one l v a =>
+      cases a with
+      | extcall_arg_reg r' =>
+        have := pass r' (param r' (.head _))
+        dsimp only at hr
+        split at hr <;> try contradiction
+        all_goals
+          next e =>
+          cases hr
+          rw [e] at this
+          exact ⟨_, rfl, this⟩
+      | extcall_arg_stack ofs ty _ load =>
+        dsimp only at hr
+        split at hr <;> try contradiction
+        cases hr
+        exact slot (.head _) load
+    | extcall_arg_twolong => cases hr
+
 /-- The step of an external function, from its entry to the return address. -/
 theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {name : String} {sg : Signature}
-    {regs : List Ireg} {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
+    {ps : List Open.Place} {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
     (shared : Shared (Genv.globalenv p).genv_next stk stackSize j m tm)
     (stack : Stack p xp stk stackSize j m tm s q) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x)
     (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (pc : rs .PC = .Vptr fb POfs.zero)
     (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External (.EF_external name sg)))
-    (pl : Open.places sg = some regs) (intg : Open.integral sg = true)
+    (pl : Open.places sg = some ps)
     (pass : Passed j ms rs)
     (vec : sg.sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))
     (args : Mach.extcall_arguments ms m (Mach.parent_sp s) sg vs)
+    (below : Mach.args_below (Genv.globalenv p) sg s)
     (call : external_call (.EF_external name sg) (Genv.to_senv (Genv.globalenv p)) vs m t v m')
     (blind : ∀ m₀, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m m₀ →
       ∃ v₀ m₀', external_call (.EF_external name sg) (Genv.to_senv (Genv.globalenv p)) vs m₀ t v₀ m₀') :
@@ -147,14 +227,14 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
   -- the call in the target
   obtain ⟨b, lost, same, inj⟩ := hidden_source stack shared free
   obtain ⟨v₀, m₀', call₀⟩ := blind _ same
-  have avs := external_args pass pl args
+  obtain ⟨ws, read, avs⟩ := external_args pass stack shared room below pl args
   obtain ⟨j', w, m₂, call₂, hw, _⟩ := (external_call_spec (.EF_external name sg)).ec_mem_inject _ _ _ _ _ _ _ _ _ _
     (meminj_preserves_globals_symbols_inject (shared.symbols (Pos.le_refl _))) call₀ inj avs
   obtain ⟨k, rfl, _, num⟩ := allowed.known (show ExternalCalls.external_functions_sem name sg _ vs m t v m' from call)
   obtain ⟨k₀, _, _, _⟩ := allowed.known (show ExternalCalls.external_functions_sem name sg _ vs _ t v₀ m₀' from call₀)
   obtain ⟨k₂, _, ty, num₂⟩ := allowed.known (show ExternalCalls.external_functions_sem name sg _ _ _ t w m₂ from call₂)
   cases allowed.same k₀ k
-  have hw := number_inject (j' := j) (num intg) hw
+  have hw := number_inject (j' := j) num hw
   -- the return address
   have sp_val : POfs.unsigned (POfs.repr (q - 8)) = q - 8 := unsigned_small (by omega) (by omega)
   have load : Mem.loadv Mptr tm (.Vptr stk (POfs.repr (q - 8))) = some (Mach.parent_ra s) := by
@@ -163,14 +243,16 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
       (by constructor)) tyra
   obtain ⟨sh, kept, keep⟩ := shared.forget (q := q - 8) fun x h₁ h₂ => free x h₁ (by omega)
   refine ⟨Pregmap.set .PC (Mach.parent_ra s) (Pregmap.set (.IR .RSP) (.Vptr stk (POfs.add (POfs.repr (q - 8)) (POfs.repr 8)))
-    (Pregmap.set (.IR .RAX) w (Asm.undef_caller_save_regs rs))), _, ?_, rfl, rfl, congrArg (Val.Vptr stk) (caller_at q), ?_, sh, kept.weaken (by omega), keep⟩
-  · have run : Open.answer F name sg rs tm = some (Open.resumed w (Mach.parent_ra s) stk (POfs.repr (q - 8)) rs tm, t) := by
+    (Pregmap.set (Open.outcome sg) w (Asm.undef_caller_save_regs rs))), _, ?_, rfl, rfl, congrArg (Val.Vptr stk) (caller_at q), ?_, sh, kept.weaken (by omega), keep⟩
+  · have run : Open.answer F name sg rs tm = some (Open.resumed (Open.outcome sg) w (Mach.parent_ra s) stk (POfs.repr (q - 8)) rs tm, t) := by
       unfold Open.answer
       rw [sp, pl]
+      dsimp only [Option.bind_some]
+      rw [read]
       dsimp only
-      rw [if_pos ⟨⟨by omega, vec⟩, intg, Open.typed_iff.mpr ty⟩, sp_val, k₂, load]
+      rw [if_pos ⟨⟨by omega, vec⟩, Open.typed_iff.mpr ty⟩, sp_val, k₂, load]
       dsimp only
-      rw [if_pos (num₂ intg)]
+      rw [if_pos num₂]
     have enter : Open.entered (Genv.globalenv xp) rs = some (name, sg) := Open.entered_iff.mpr ⟨fb, pc, fn⟩
     change Open.tick F _ _ = _
     unfold Open.tick
@@ -180,14 +262,17 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
     rw [run]
     unfold Open.resumed
     rw [sp_val]
-  · have res : loc_result sg = .One .AX := by
-      revert intg
-      unfold Open.integral loc_external_result
-      cases loc_result sg with
-      | One r => cases r <;> first | exact fun _ => rfl | exact fun h => nomatch h
-      | Twolong => exact fun h => nomatch h
-    rw [res]
-    exact pass.returned hw rfl fun r hr ha hs =>
-      ((Pregmap.gso _ _ _ _ (data_diff hr rfl)).trans (Pregmap.gso _ _ _ _ hs)).trans (Pregmap.gso _ _ _ _ ha)
+  · obtain ⟨loc, reg⟩ := Open.outcome_cases sg
+    unfold loc_external_result at loc
+    cases res : loc_result sg with
+    | Twolong => rw [res] at loc; cases loc
+    | One d =>
+      rw [res] at loc
+      have loc : preg_of d = Open.outcome sg := by injection loc
+      refine pass.returned hw ?_ fun r hr ha hs => ?_
+      · rw [loc]
+        rcases reg with reg | reg <;> rw [reg] <;> rfl
+      · rw [loc] at ha
+        exact ((Pregmap.gso _ _ _ _ (data_diff hr rfl)).trans (Pregmap.gso _ _ _ _ hs)).trans (Pregmap.gso _ _ _ _ ha)
 
 end LCC.AsmexpandProof.Static

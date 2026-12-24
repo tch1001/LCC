@@ -41,7 +41,7 @@ theorem translateText_correct (h : translateText opts env name source candidate 
   simp only [translateText, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
   obtain ⟨c', h, p', p, compiled, eq⟩ := h
   cases eq
-  obtain ⟨n, input⟩ := scan_input (L := linked L.model temps) h run
+  obtain ⟨n, input⟩ := scan_input ((scan_congr (L := linked L.model temps) (L' := linked Model.none temps) rfl).trans h) run
   obtain ⟨p, trace, expansion, restored, asm⟩ :=
     compileStatic_behaviors compiled input.execution hL hP (unitBehaves_iff.mpr ⟨n, input.typed⟩)
   exact ⟨asm, p, trace, expansion, restored⟩
