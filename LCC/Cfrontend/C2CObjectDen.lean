@@ -233,27 +233,39 @@ theorem member_inv {N : Composites} {f : String} {t : Ctypes.type} {b : Block} {
     · contradiction
   · contradiction
 
-/-- A member of the object that `a` gives the address of. -/
+/-- A member of the structure that `a` gives the address of. -/
 theorem member_den {N : Composites} {f : String} {s t : Ctypes.type} {b : Block} {o : Ptrofs} {i : Item}
-    {l : expr} (he : S.env = N.env) (hm : CSemantics.Objects.member N f (calm s) b o = some i)
-    (hl : typeof l = s) (hc : memberTyped N.env s (N.atom f) t = true) :
+    {a : expr} (he : S.env = N.env) (hm : CSemantics.Objects.member N f (calm s) b o = some i)
+    (ha : typeof a = s) (hc : memberTyped N.env s (N.atom f) t = true) :
     ∃ o' g, spot i = some (b, o', g) ∧ Typed (calm t) g ∧ ∀ {σ σ' : Cells} {X W : Foot} {T : Trace},
-      Den S j σ (.LV .Full) l (.Vptr b o) σ' X W T →
-      Den S j σ (.LV g) (.Efield (.Evalof l s) (N.atom f) t) (.Vptr b o') σ' X W T := by
+      Den S j σ .RV a (.Vptr b o) σ' X W T →
+      Den S j σ (.LV g) (.Efield a (N.atom f) t) (.Vptr b o') σ' X W T := by
   obtain ⟨d, g, hi, ⟨id, a, co, hs, h₁, h₂⟩ | ⟨id, a, co, hs, h₁, h₂⟩⟩ := member_inv hm <;>
     cases s <;> cases hs
-  · refine ⟨_, g, hi, ?_, fun h => .struct (at' := _) ?_ rfl (by rw [he]; exact h₁) (by rw [he]; exact h₂)⟩
-    · cases g with
-      | Full => trivial
-      | Bits => simpa [memberTyped, h₁, h₂, Typed] using hc
-    · have := Den.fetch h hl (.copy rfl)
-      rwa [join_no] at this
-  · refine ⟨_, g, hi, ?_, fun h => .union (at' := _) ?_ rfl (by rw [he]; exact h₁) (by rw [he]; exact h₂)⟩
-    · cases g with
-      | Full => trivial
-      | Bits => simpa [memberTyped, h₁, h₂, Typed] using hc
-    · have := Den.fetch h hl (.copy rfl)
-      rwa [join_no] at this
+  · refine ⟨_, g, hi, ?_, fun h => .struct (at' := _) h ha (by rw [he]; exact h₁) (by rw [he]; exact h₂)⟩
+    cases g with
+    | Full => trivial
+    | Bits => simpa [memberTyped, h₁, h₂, Typed] using hc
+  · refine ⟨_, g, hi, ?_, fun h => .union (at' := _) h ha (by rw [he]; exact h₁) (by rw [he]; exact h₂)⟩
+    cases g with
+    | Full => trivial
+    | Bits => simpa [memberTyped, h₁, h₂, Typed] using hc
+
+/-- Only structures and unions have members. -/
+theorem member_copy {N : Composites} {f : String} {s : Ctypes.type} {b : Block} {o : Ptrofs} {i : Item}
+    (hm : CSemantics.Objects.member N f (calm s) b o = some i) :
+    access_mode s = .By_copy ∧ access_mode (calm s) = .By_copy := by
+  obtain ⟨d, g, hi, ⟨id, a, co, hs, h₁, h₂⟩ | ⟨id, a, co, hs, h₁, h₂⟩⟩ := member_inv hm <;>
+    cases s <;> cases hs <;> exact ⟨rfl, rfl⟩
+
+/-- The value of a structure is its address. -/
+theorem Den.copy {l : expr} {s : Ctypes.type} {v : Val} {σ σ' : Cells} {X W : Foot} {T : Trace}
+    (h : Den S j σ (.LV .Full) l v σ' X W T) (hl : typeof l = s) (hs : access_mode s = .By_copy) :
+    Den S j σ .RV (.Evalof l s) v σ' X W T := by
+  have hv : ∃ b o, v = .Vptr b o := by cases h <;> exact ⟨_, _, rfl⟩
+  obtain ⟨b, o, rfl⟩ := hv
+  have := Den.fetch h hl (.copy hs)
+  rwa [join_no] at this
 
 theorem Reach.assoc {P : Effect} {X Y Z : Log} (h : Reach S m P m₁ (X ++ (Y ++ Z))) :
     Reach S m P m₁ (X ++ Y ++ Z) := by rwa [List.append_assoc]
@@ -352,10 +364,10 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
       rw [join_no, join_no, join_no, List.append_nil] at this
       exact this
   have dot : ∀ {l : expr} {b : Block} {o : Ptrofs} {X : Log} {f : String} {s' : Ctypes.type} {m₂ i'},
-      Reach S m (fun σ σ' X W T => Den S j σ (.LV .Full) l (.Vptr b o) σ' X W T) m₂ X → typeof l = s' →
+      Reach S m (fun σ σ' X W T => Den S j σ .RV l (.Vptr b o) σ' X W T) m₂ X → typeof l = s' →
       memberTyped N.env s' (N.atom f) t = true →
       CSemantics.Objects.member N.toComposites f (calm s') b o = some i' →
-      Shows S j m (.left (.Efield (.Evalof l s') (N.atom f) t)) i' m₂ X := by
+      Shows S j m (.left (.Efield l (N.atom f) t)) i' m₂ X := by
     intro l b o X f s' m₂ i' hR hty hc hi
     obtain ⟨o', g, hs, ht, hd⟩ := member_den (S := S) (j := j) he hi hty hc
     cases i' with
@@ -378,16 +390,22 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
     | place b o => cases hr; exact ⟨_, rfl, (h.place hq hl).1.map fun _ _ _ _ _ hd => .addrof hd⟩
   | Odot f =>
     obtain ⟨hc, ht⟩ := guard_inv ht
-    obtain ⟨l, hl, ht⟩ := bind_inv ht
     cases ht
     obtain ⟨⟨q, m₂, X⟩, hq, hr⟩ := bind_inv hr
+    obtain ⟨⟨b, o⟩, hb, hr⟩ := bind_inv hr
+    obtain ⟨i', hi, hr⟩ := bind_inv hr
+    cases hr
+    refine dot ?_ hx hc hi
     cases q with
-    | value | bits => contradiction
-    | place b o =>
-      obtain ⟨i', hi, hr⟩ := bind_inv hr
-      cases hr
-      obtain ⟨hR, hty⟩ := h.place hq hl
-      exact dot hR (hty.symm.trans hx) hc hi
+    | bits => cases hb
+    | value v =>
+      cases v <;> cases hb
+      exact h.load (N := N.toComposites) hx (by simp [load, hq, fetch])
+    | place =>
+      cases hb
+      obtain ⟨l, _, _, _, rfl, hs, _, hR⟩ := h _ _ _ hq
+      cases hs
+      exact hR.map fun _ _ _ _ _ hd => hd.copy rfl (by rw [show typeof l = s from hx]; exact (member_copy hi).1)
   | Oarrow f =>
     obtain ⟨⟨v, m₂, X⟩, hv, hr⟩ := bind_inv hr
     cases v with
@@ -401,7 +419,7 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
       rw [calm_typeconv, hs] at hr
       obtain ⟨i', hi, hr⟩ := bind_inv hr
       cases hr
-      exact dot ((h.load hx hv).map fun _ _ _ _ _ hd => .deref (ty := u) hd) rfl hc hi
+      exact dot ((h.load hx hv).map fun _ _ _ _ _ hd => (Den.deref (ty := u) hd).copy rfl (member_copy hi).1) rfl hc hi
     | _ => contradiction
   | Oplus =>
     cases ht

@@ -405,3 +405,8 @@ without a typed result can be of three kinds:
   that the unit defines, since its type differs. Both are refused or have no typed result.
 - A pointer to a structure that is only declared (`struct _IO_FILE` has some) gets the atom that C2C
   gives to the tag (`tags`, `C2CObjectProgram.lean`).
+- A member of a structure value: `f().x`, `(a = b).x`, `(e, a).x`, `(c ? a : b).x` (typed's `Item.base`). C2C
+  puts the value under `Efield`, and `trUnary` takes it as it is. For a place it is `Evalof`, which has no
+  effect of its own (`Den.copy`, `C2CObjectDen.lean`): reading `a.x` reads the member and not the structure.
+
+Tests: `tests/integration/ObjectWide.lean`.
