@@ -105,6 +105,7 @@ def words : Instruction → Nat
   | .Ploadsymbol .. | .Pflis .. | .Pcopy_p .. => 3
   | .Pflid .. => 4
   | .Pbtbl _ tbl => 2 + tbl.length
+  | .Psdiv .. | .Pudiv .. => 7
   | _ => 1
 
 /-- What an instruction has to know of its surroundings. -/
@@ -136,6 +137,15 @@ def accessFloat (load double : Bool) (r : Freg) (b : Ireg) (n : Int32) : Option 
 /-- A branch at `pc` to `target`. -/
 def jumpTo (cond : BitVec 4) (link : Bool) (source : Address) (target : Option Address) : Option Item := do
   return .inst cond (.branch link (← distance source (← target)))
+
+/-- Division by way of D6 and D7, which hold every 32-bit number. The quotient
+    in double precision has the right integer part (`to_int_quotient`). -/
+def divideOp (signed : Bool) (r a b : Ireg) : List Item :=
+  let from' : Fp1 := if signed then .ofInt else .ofIntu
+  [always (.core false (snum (.FR6,false)) (num a)),always (.fp1 from' true 6 6),
+    always (.core false (snum (.FR7,false)) (num b)),always (.fp1 from' true 7 7),
+    always (.fp2 .div true 6 6 7),always (.fp1 (if signed then .toInt else .toIntu) true 6 6),
+    always (.core true (snum (.FR6,false)) (num r))]
 
 def tableTo (source : Address) : List Pos → Option (List Item)
   | [] => some []
@@ -177,6 +187,8 @@ def lower : Instruction → Option (List Item)
   | .Psbfx r a lsb sz =>
     if 0 < sz.toNat ∧ lsb.toNat + sz.toNat ≤ 32 then
       some [always (.sbfx (num r) (num a) (lsb.setWidth 5) ((sz - 1).setWidth 5))] else none
+  | .Psdiv r a b => some (divideOp true r a b)
+  | .Pudiv r a b => some (divideOp false r a b)
   | .Pmovite c r t f => do return [← moveOp (condition c) r t,← moveOp (opposite c) r f]
   -- Branches
   | .Pb l => do return [← jumpTo 14 false pc (e.label l)]

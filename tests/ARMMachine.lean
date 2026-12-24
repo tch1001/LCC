@@ -81,10 +81,24 @@ static const char text[] = \"abcdefg\";
 static int f(int c) { switch (c) { case 'a': return 1; case 'b': return 5; case 'c': return 2; case 'd': return 9;
                                    case 'e': return 7; case 'f': return 3; default: return 0; } }
 int main(void) { int i, s = 0; for (i = 0; text[i]; i++) s = ops[i & 1](s, f(text[i])) * 2; return s; }" (-228)
+/- Division by a variable, with every sign and the largest numbers. -/
+#guard everywhere "
+static int values[6] = { -2147483647 - 1, -7, -1, 2, 1000, 2147483647 };
+static unsigned f(unsigned a, unsigned b) { return a / b * 3 + a % b; }
+int main(void) {
+  int i, j; unsigned s = 0;
+  for (i = 0; i < 6; i++) for (j = 0; j < 6; j++) {
+    if (i > 0 || j != 2) s = s * 31 + values[i] / values[j] - values[i] % values[j];
+    s = s * 31 + f(values[i], values[j]);
+  }
+  return s & 0x7fffffff;
+}" 625127760
 /- Recursion needs the unchecked form. -/
 def fib := "int fib(int n) { return n < 2 ? n : fib(n-1) + fib(n-2); } int main(void) { return fib(6); }"
 #guard everywhere fib 8 false
 #guard refused fib
+/- Processors that divide in the integer unit have only Thumb code. -/
+#guard !(result ⟨.armv7m, false, .hardfloat, true, by decide⟩ "int main(void) { return 0; }").isOk
 /- Nothing outside of the program is there. -/
 #guard refused "extern int puts(const char *); int main(void) { return puts(\"x\"); }"
 #guard refused "int main(void) { volatile long long a = 7, b = 2; return a / b; }"
@@ -137,6 +151,10 @@ def accepts (change : ByteArray → ByteArray) : Bool := match written with
 
 /-! ## Axioms -/
 
+/-- info: 'LCC.ARM.A32.to_int_quotient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms to_int_quotient
+/-- info: 'LCC.ARM.A32.to_intu_quotient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms to_intu_quotient
 /-- info: 'LCC.ARM.A32.machine_forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms machine_forward
 /-- info: 'LCC.ARM.A32.machine_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -1,5 +1,6 @@
 /- Branches, calls and returns, and with them all instructions. -/
 import LCC.ARM.Machine.World
+import LCC.ARM.Machine.Division
 
 namespace LCC.ARM.A32
 open Asm Preg
@@ -286,7 +287,7 @@ theorem Ran.one {x : Inst} (hl : l = [always x]) {link : Bool} {a : Address}
   refine ⟨0, _, _, _, by simp, rfl, by decide, perform_always h, ⟨fun x _ => ?_, hr⟩, .done _⟩
   split <;> rfl
 
-theorem instruction_step (st : Start A Z r m s) (little : cfg.big_endian = false)
+theorem instruction_step (st : Start A Z r m s) (plain : Plain cfg)
     (here : Here A T address library ge f b o base i r.rs s) (sub : ∀ x, T x → Z.readable x) (hl : lower (env address f base) s.pc i = some l)
     (size : l.length = words i) (holds : Holds s.mem s.pc l) (h : Expanded.exec cfg ge.symbols f i ⟨r,m⟩ = some st') :
     Moves A Z cfg.target ge i l r.rs s (Expanded.linked ge f i ⟨r,m⟩ st') := by
@@ -303,9 +304,11 @@ theorem instruction_step (st : Start A Z r m s) (little : cfg.big_endian = false
         · exact floating_step st h₂ hl (by simpa using here.pc_mod 0) holds
             (fun k hk => sub _ (here.text (by omega))) linked h
         by_cases h₃ : memory i = true
-        · exact memory_step st little h₃ hl h
+        · exact memory_step st plain.little h₃ hl h
         by_cases h₄ : blocks i = true
         · exact block_step st h₄ hl h
+        by_cases h₆ : divides i = true
+        · exact division_step st plain.soft h₆ hl h
         by_cases h₅ : words i = 0 ∧ l = []
         · refine idle_step st h₅.1 h₅.2 ?_
           cases i <;> first
@@ -320,6 +323,7 @@ theorem instruction_step (st : Start A Z r m s) (little : cfg.big_endian = false
           | exact h₂ rfl
           | exact h₃ rfl
           | exact h₄ rfl
+          | exact h₆ rfl
           | cases hb; done
           | cases hm; done
           | cases hl; done

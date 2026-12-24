@@ -23,6 +23,7 @@ def base : Nat := 0x10000
 /-- Load a program that needs nothing from outside from address `lo` on. -/
 def place [Caller] (cfg : Config) (lo size : Nat) (p : Asm.Program) : Except String A32.Loading :=
   if cfg.big_endian then .error "images are little-endian"
+  else if cfg.hardware_idiv then .error "images have no instruction for division"
   else match A32.externals (Genv.globalenv p) with
     | (_,ef) :: _ => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
     | [] => match A32.load p lo size with
@@ -40,15 +41,17 @@ def image [Caller] (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) 
 
 variable [Caller] {o : Options} {s : Source o.cfg} {lo size : Nat} {p : Asm.Program} {r : A32.Loading} {Z : A32.Zones} {start : A32.MState}
 
-theorem place_ok {cfg : Config} (h : place cfg lo size p = .ok r) : cfg.big_endian = false ∧ A32.externals (Genv.globalenv p) = [] ∧
+theorem place_ok {cfg : Config} (h : place cfg lo size p = .ok r) : A32.Plain cfg ∧ A32.externals (Genv.globalenv p) = [] ∧
     A32.load p lo size = some r := by
   unfold place at h
   split at h <;> try contradiction
   next little =>
     split at h <;> try contradiction
-    next closed =>
-      split at h <;> cases h
-      exact ⟨by simpa using little,closed,by assumption⟩
+    next soft =>
+      split at h <;> try contradiction
+      next closed =>
+        split at h <;> cases h
+        exact ⟨⟨by simpa using little,by simpa using soft⟩,closed,by assumption⟩
 
 theorem image_ok {check : Bool} (h : image o size check s = .ok (p,r)) : code o size check s = .ok p ∧ place o.cfg base size p = .ok r := by
   unfold image at h
@@ -69,18 +72,18 @@ theorem place_surroundings {cfg : Config} (h : place cfg lo size p = .ok r) (lau
     letI : Conf := ⟨cfg⟩
     A32.Surroundings calls size p Z r.address (A32.closed r) start :=
   letI : Conf := ⟨cfg⟩
-  let ⟨little,closed,loads⟩ := place_ok h
-  ⟨A32.closed_faithful _ closed,A32.load_launch little loads rfl launch⟩
+  let ⟨plain,closed,loads⟩ := place_ok h
+  ⟨A32.closed_faithful _ closed,A32.load_launch plain.little loads rfl launch⟩
 
 /-- Code whose stack is checked, wherever it is placed. -/
 theorem code_correct (hp : code o size true s = .ok p) (hr : place o.cfg lo size p = .ok r) (launch : A32.Launch Z r size start) :
     letI := @Upper.syscalls ⟨o.cfg⟩
     BackwardSimulation (semantics s.whole) (machine o Z p r start) := by
   letI := @Upper.syscalls ⟨o.cfg⟩
-  have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
+  have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => A32.Plain Conf.cfg → Agree Events.syscalls →
       A32.Surroundings Events.syscalls size p Z r.address (A32.closed r) start → ExpandedC.buildWith oracle size t = .ok p →
       BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) Z start p))
-    fun _ _ little A around h => A32.build_backward little A Events.syscalls_ok h around
+    fun _ _ plain A around h => A32.build_backward plain A Events.syscalls_ok h around
   exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp))
 
 /-- Without the check, `size` bytes of stack are assumed to be enough. -/
@@ -89,11 +92,11 @@ theorem code_runnable (hp : code o size false s = .ok p) (hr : place o.cfg lo si
     letI := @Upper.syscalls ⟨o.cfg⟩
     BackwardSimulation (semantics s.whole) (machine o Z p r start) := by
   letI := @Upper.syscalls ⟨o.cfg⟩
-  have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
+  have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => A32.Plain Conf.cfg → Agree Events.syscalls →
       A32.Surroundings Events.syscalls size p Z r.address (A32.closed r) start → ExpandedC.compileWith oracle t = .ok p →
       (letI := A32.byteOffsets; ExpandedC.Runnable oracle (Events.external_call Conf.cfg Events.syscalls) t size) →
       BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) Z start p))
-    fun _ _ little A around h enough => A32.compile_backward little A Events.syscalls_ok h enough around
+    fun _ _ plain A around h enough => A32.compile_backward plain A Events.syscalls_ok h enough around
   exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp)) enough
 
 /-- For programs whose stack is checked: every behaviour of a machine that
