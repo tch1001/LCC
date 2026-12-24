@@ -7,9 +7,10 @@
   they refuse is given to `translateImageWith`, which runs the Asm once with
   the console functions. Units that call `malloc` are given to `translateHeapCode`
   and `translateHeapImage`, or to `translateHeapImageWith` if they call `free`.
-  An image that is still refused is given to `translateWriterImage` with the
-  functions of string.h, which write memory.
-  `observe` then evaluates the text with the console functions, and by the
+  If the text has a value only with the functions of string.h, which write
+  memory, this run is that of `translateWriterImage`. If it has none within the
+  budget, there is no run: its theorem would have no case.
+  `observe` evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. For units with `malloc` it uses the
   functions of string.h too (`translateHeap_writer`). The headers for stdio and stdlib
@@ -98,11 +99,20 @@ def main (args : List String) : IO Unit := do
       say s!"{name} has a value"
     let value (X : Cparser.CSemantics.Objects.Model) := Source.observe (Source.linked X temps) env path source budget.toNat!
     let writer := Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Strings.console.model
-    let writes (image : String) (exe : ByteArray) : IO Unit := do
-      match Source.translateWriterImage Cparser.CSemantics.Objects.Strings.console { flags } env path source candidate
-          exe budget.toNat! temps with
-      | some (_, depth) => say s!"{name} {image} accepted after a run with functions that write, {depth} bytes of stack"
-      | none => say s!"{name} {image} refused, with a run too"
+    let reads : Thunk _ := .mk fun _ => value (Cparser.CSemantics.Objects.heap console.model)
+    let writes : Thunk _ := .mk fun _ => value writer
+    /- One run of the Asm with functions under which the text has a value. -/
+    let runs (image : String) (exe : ByteArray)
+        (check : Unit → Option (LCC.Binary.Calls.Image × Nat)) : IO Unit := do
+      let (kind, found) := if reads.get.isSome then ("", check ()) else if writes.get.isSome then
+          (" with functions that write", Source.translateWriterImage Cparser.CSemantics.Objects.Strings.console
+            { flags } env path source candidate exe budget.toNat! temps)
+        else ("", none)
+      match found with
+      | some (_, depth) => say s!"{name} {image} accepted after a run{kind}, {depth} bytes of stack"
+      | none =>
+          if writes.get.isSome then say s!"{name} {image} refused, also after a run{kind}"
+          else say s!"{name} {image} refused, and a run says nothing, since the text has no value"
     if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
       if (Source.translateHeap { flags } env path source candidate temps).isSome then
         say s!"{name} accepted with malloc"
@@ -113,18 +123,15 @@ def main (args : List String) : IO Unit := do
         continue
       for image in images do
         let exe ← IO.FS.readBinFile image
-        let budget := budget.toNat!
         match Source.translateHeapImage { flags } env path source candidate exe temps with
         | some (i, _) =>
             if Source.freeless i.program then say s!"{name} {image} accepted"
             else say s!"{name} {image} accepted if `free` gets the start of a block"
         | none => say s!"{name} {image} not accepted without a run"
-        if budget != 0 then
-          match Source.translateHeapImageWith console { flags } env path source candidate exe budget temps with
-          | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
-          | none => writes image exe
+        if budget != "0" then runs image exe fun _ =>
+          Source.translateHeapImageWith console { flags } env path source candidate exe budget.toNat! temps
       if dir != "-" then
-        match value writer with
+        match writes.get with
         | some r => report r
         | none => say s!"{name} has no value within the budget"
     else
@@ -133,17 +140,15 @@ def main (args : List String) : IO Unit := do
         let exe ← IO.FS.readBinFile image
         let ok := if bounded then (Source.translateImageRaw { flags } env path source candidate exe temps).isSome
           else (Source.translateCodeImageRaw { flags } env path source candidate exe temps).isSome
-        let budget := budget.toNat!
         if ok then say s!"{name} {image} accepted"
-        else if budget == 0 then say s!"{name} {image} refused"
-        else match Source.translateImageWith console { flags } env path source candidate exe budget temps with
-          | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
-          | none => writes image exe
+        else if budget == "0" then say s!"{name} {image} refused"
+        else runs image exe fun _ =>
+          Source.translateImageWith console { flags } env path source candidate exe budget.toNat! temps
       if dir != "-" then
         match value console.model with
         | some r => report r
         | none =>
-            let other := if (Source.translateHeapCode { flags } env path source candidate temps).isSome then value writer else none
+            let other := if (Source.translateHeapCode { flags } env path source candidate temps).isSome then writes.get else none
             match other with
             | some r => report r
             | none => say s!"{name} has no value within the budget"
