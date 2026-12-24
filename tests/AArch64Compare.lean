@@ -2,16 +2,20 @@
 
    usage: lean --run tests/AArch64Compare.lean linux|macos DUMP OUT [DUMP OUT ...]
           lean --run tests/AArch64Compare.lean coverage linux|macos DUMP ...
+          lean --run tests/AArch64Compare.lean load linux|macos DUMP ...
           lean --run tests/AArch64Compare.lean words linux|macos DUMP ADDRESSES OUT [...]
 
-   The second form tells which programs the expansion proof covers. The third
+   The second form tells which programs the expansion proof covers, the third
+   which of them the verified loader accepts; those are then run from memory
+   by the machine model up to the first call of a library function. The last
    writes the machine words of every function, given a file with the lines
    `symbol NAME ADDRESS` and `double|single BITS ADDRESS` (decimal numbers).
 
    tests/aarch64-compare.sh compares the results with upstream's own output. -/
 import LCC.AArch64.ExpandedBackend
 import LCC.AArch64.PrintAsm
-import LCC.AArch64.Machine.Lower
+import LCC.AArch64.Machine.Loader
+import Lean.Data.PersistentHashMap
 
 namespace LCC.AArch64.Dump
 
@@ -621,6 +625,74 @@ def coverage (abi : Archi.AbiKind) (text : String) : Except String String := do
     | .ok _, .ok _ => return s!"covered, {need} bytes of stack"
   | .error e, _ | _, .error e => throw (showError e)
 
+/-- First address of the bytes that a store writes. -/
+def storeAddress (i : Machine.Inst) (s : Machine.MState) : Option Machine.Address :=
+  match i with
+  | .pair idx false imm _ n _ => some (Machine.indexed idx (s.rsp n) (imm.signExtend 64 <<< 3)).1
+  | .memImm a imm n _ => if a.isLoad then none else some (s.rsp n + imm.setWidth 64 <<< a.scale)
+  | .memIdx a idx imm n _ => if a.isLoad then none else some (Machine.indexed idx (s.rsp n) (imm.signExtend 64)).1
+  | .memReg a m ext scaled n _ =>
+    if a.isLoad then none else some (s.rsp n + Machine.extendReg ext (if scaled then a.scale else 0) (s.r m))
+  | _ => none
+
+/-- Exit status after at most `fuel` steps. The steps are those of
+    `Machine.advance`; the memory after a store is tabulated, as reading
+    through a closure for each store of a run would be slow. -/
+def runWords (fuel : Nat) (r : Machine.Loading) : String := Id.run do
+  let entries : Std.HashMap Machine.Address ExternalFunction := .ofList r.entries
+  let initial := r.start.mem
+  let mut written : Lean.PersistentHashMap Nat (BitVec 8) := {}
+  let mut s := r.start
+  for n in List.range fuel do
+    if s.pc = 0 then return s!"returns {((s.x 0).setWidth 32).toInt} after {n} steps"
+    if let some ef := entries.get? s.pc then
+      let name := match ef with
+        | .EF_external name _ | .EF_builtin name _ | .EF_runtime name _ => name
+        | _ => "a library function"
+      return s!"calls {name} after {n} steps"
+    let store := (Machine.decode (Machine.fetch s)).bind (storeAddress · s)
+    match Machine.advance s with
+    | some s' =>
+      if let some a := store then
+        for k in List.range 16 do
+          let x := a + BitVec.ofNat 64 k
+          written := written.insert x.toNat (s'.mem x)
+        let table := written
+        s := { s' with mem := fun x => (table.find? x.toNat).getD (initial x) }
+      else s := s'
+    | none => return s!"stuck at {s.pc} after {n} steps"
+  return s!"still running after {fuel} steps"
+
+/-- Does the verified loader accept a program, and what does it then do? -/
+def loadWords (abi : Archi.AbiKind) (text : String) : Except String String := do
+  let u ← load text
+  let .ok mp := Stacking.transf_program (abi := ⟨abi⟩) u.prog | throw "Stacking failed"
+  let need := ((PTree.get mp.prog_main (Expand.stackNeed abi mp)).getD 0 + 15) / 16 * 16
+  let mut size := need
+  let mut bound := ""
+  let p ← match ExpandedBackend.compileBounded abi (symbols u) need u.prog with
+    | .ok p => pure p
+    | .error _ =>
+      size := 1 <<< 20
+      bound := ", no static stack bound"
+      match ExpandedBackend.compile abi (symbols u) u.prog with
+      | .error _ => return "the expansion is not covered"
+      | .ok p => pure p
+  let ge := LCC.Genv.globalenv p
+  match Machine.load p 0x400000 size.toNat with
+  | none =>
+    let mut why := []
+    for (_, f) in Machine.functions ge do
+      let c := f.fn_code
+      if !Machine.carryOk c || Machine.needsCarry c then why := "carry flag" :: why
+      if !c.all Machine.keepsStack then why := "stack pointer" :: why
+      for i in c do
+        if let .Pbuiltin ef .. := i then
+          if !(ef matches .EF_debug ..) then why := "annotation or inline assembly" :: why
+    return s!"not loaded: {", ".intercalate why.eraseDups}{bound}"
+  | some r =>
+    return s!"loaded{bound}; {runWords 20000 r}"
+
 def compile (abi : Archi.AbiKind) (text : String) : Except String String := do
   let u ← load text
   match LinearBackend.compile abi (symbols u) u.prog with
@@ -695,19 +767,22 @@ partial def run (abi : LCC.AArch64.Archi.AbiKind) (args : List String) (bad : UI
     | .error e => IO.eprintln s!"{dump}: {e}"; run abi rest 1
   | _ => return bad
 
-def report (abi : LCC.AArch64.Archi.AbiKind) (dumps : List String) : IO UInt32 := do
+def report (what : LCC.AArch64.Archi.AbiKind → String → Except String String) (abi : LCC.AArch64.Archi.AbiKind) (dumps : List String) : IO UInt32 := do
   for dump in dumps do
     let text ← IO.FS.readFile dump
-    IO.println s!"{(System.FilePath.mk dump).fileStem.getD dump}: {match LCC.AArch64.Dump.coverage abi text with
+    IO.println s!"{(System.FilePath.mk dump).fileStem.getD dump}: {match what abi text with
       | .ok s => s
       | .error e => "error: " ++ e}"
+    (← IO.getStdout).flush
   return 0
 
 def main : List String → IO UInt32
-  | "coverage" :: "linux" :: args => report .AAPCS64 args
-  | "coverage" :: "macos" :: args => report .Apple args
+  | "coverage" :: "linux" :: args => report LCC.AArch64.Dump.coverage .AAPCS64 args
+  | "coverage" :: "macos" :: args => report LCC.AArch64.Dump.coverage .Apple args
+  | "load" :: "linux" :: args => report LCC.AArch64.Dump.loadWords .AAPCS64 args
+  | "load" :: "macos" :: args => report LCC.AArch64.Dump.loadWords .Apple args
   | "words" :: "linux" :: args => writeWords .AAPCS64 args 0
   | "words" :: "macos" :: args => writeWords .Apple args 0
   | "linux" :: args => run .AAPCS64 args 0
   | "macos" :: args => run .Apple args 0
-  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ..., coverage linux|macos DUMP ... or words linux|macos DUMP ADDRESSES OUT ..."; return 2
+  | _ => do IO.eprintln "usage: linux|macos DUMP OUT ..., coverage|load linux|macos DUMP ... or words linux|macos DUMP ADDRESSES OUT ..."; return 2
