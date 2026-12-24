@@ -444,27 +444,22 @@ private theorem flags_lost {rs : regset} (c : crbit) : undef_caller_save_regs rs
 private theorem floats_lost {rs : regset} (r : Freg) : undef_caller_save_regs rs (.FR r) = .Vundef := by
   cases r <;> rfl
 
-/-- The function has returned to an active function or to the caller. -/
-theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v ra t sg}
-    (h : Entered E rs m s e cs 0 .outside) (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
-    (value : Shows v (result sg t)) (number : Open.number v = true)
-    (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
-    (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
-    (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → t.mem a = s.mem a)
-    (data : ∀ b a n x, E.w.place b = some (a,n) → a ≤ x → x < a + n → t.mem x = s.mem x)
-    (code : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, ∃ x ∈ f.texts, E.bias + x.1 ≤ a ∧
-      a < E.bias + x.1 + x.2.length) → t.mem a = s.mem a) :
-    (E.renew t.mem).Good ge ∧ Arrives (E.renew t.mem) (Open.resumed (outcome sg) v ra E.w.stk (ofs (e : Int)) rs m) t := by
+/-- What is lost below the return address of a function at this position. -/
+def Lost (e : Nat) (i : Int) : Bool := decide (i < POfs.unsigned (ofs (e : Int)))
+
+/-- Memory after a call which changes no contents known to the program. -/
+theorem Entered.after {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} (h : Entered E rs m s e cs 0 .outside)
+    {mm : Machine.Mem} (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → mm a = s.mem a)
+    (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → mm (a+i) = s.mem (a+i)) :
+    MemRel E.w (forget E.w.stk (Lost e) m) mm ∧ Data E.w (forget E.w.stk (Lost e) m) mm ∧
+      Above E m (forget E.w.stk (Lost e) m) s.mem mm e := by
   have fits := good.fits
   have room := fits.room
   have limit := fits.limit
   have hlow := h.low
   have h0 := outer_eq
-  obtain ⟨hreg,hnat⟩ := h.rsp_eq good
   have hu : POfs.unsigned (ofs (e : Int)) = outer - e := ofs_unsigned (by omega) (by omega)
-  -- Contents known to the program are kept.
-  have cells : ∀ b o, b ≠ E.w.stk ∨ outer - e ≤ o →
-      cell (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) b o = cell m b o := by
+  have cells : ∀ b o, b ≠ E.w.stk ∨ outer - e ≤ o → cell (forget E.w.stk (Lost e) m) b o = cell m b o := by
     intro b o ho
     unfold cell
     rw [forget_get, if_neg]
@@ -473,63 +468,84 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     rcases ho with ho | ho
     · exact ho hb
     · omega
-  have above : Above E m (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) s.mem t.mem e := by
-    refine ⟨fun ch j v hj h8 hs hl => ?_,fun a h1 h2 => region a h1 (by omega),fun o h1 _ => cells _ o (.inr h1)⟩
-    refine forget_loadv hl fun i h1 _ _ => decide_eq_false ?_
-    rw [ofs_unsigned (by omega) (by omega)] at h1
-    omega
-  have hmem : MemRel E.w (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) t.mem := by
-    refine ⟨fun b o p hp live => ?_,fun o ho => ?_⟩
-    · have hc := h.mem.cells _ _ _ hp live
-      by_cases hb : b = E.w.stk
-      · subst hb
-        by_cases hl : o < outer - e
-        · have : cell (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) E.w.stk o = .Undef := by
-            unfold cell
-            rw [forget_get, if_pos ⟨rfl,decide_eq_true (by omega)⟩]
-          rw [this]
-          trivial
-        · rw [cells _ o (.inr (by omega))]
-          unfold World.addr at hp
-          rw [if_pos rfl] at hp
-          by_cases hin : outer - E.w.depth ≤ o ∧ o < outer
-          · rw [if_pos hin] at hp
-            cases hp
-            rw [region _ (by omega) (by omega)]
-            exact hc
-          · rw [if_neg hin] at hp
-            cases hp
-      · rw [cells _ o (.inl hb)]
+  refine ⟨⟨fun b o p hp live => ?_,fun o ho => ?_⟩,
+    ⟨h.data.bounded,fun b a n hpl i live => ?_,h.data.single,h.data.inert,h.data.rest,h.data.frozen,
+      fun b a n hpl o lo live => ?_⟩,
+    fun ch j v hj h8 hs hl => ?_,fun a h1 h2 => region a h1 (by omega),fun o h1 _ => cells _ o (.inr h1)⟩
+  · have hc := h.mem.cells _ _ _ hp live
+    by_cases hb : b = E.w.stk
+    · subst hb
+      by_cases hl : o < outer - e
+      · have : cell (forget E.w.stk (Lost e) m) E.w.stk o = .Undef := by
+          unfold cell
+          rw [forget_get, if_pos ⟨rfl,decide_eq_true (by omega)⟩]
+        rw [this]
+        trivial
+      · rw [cells _ o (.inr (by omega))]
         unfold World.addr at hp
-        rw [if_neg hb] at hp
-        obtain ⟨a,n,hpl,_,_,rfl⟩ := World.data_some hp
-        rw [data _ _ _ _ hpl (by omega) (by omega)]
-        exact hc
-    · unfold cell
-      rw [forget_get, if_pos ⟨rfl,decide_eq_true (by omega)⟩]
-  have hdata : Data E.w (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) t.mem := by
-    refine ⟨h.data.bounded,fun b a n hpl i live => ?_,h.data.single,h.data.inert,h.data.rest,h.data.frozen⟩
-    have hb : b ≠ E.w.stk := by
+        rw [if_pos rfl] at hp
+        by_cases hin : outer - E.w.depth ≤ o ∧ o < outer
+        · rw [if_pos hin] at hp
+          cases hp
+          rw [region _ (by omega) (by omega)]
+          exact hc
+        · rw [if_neg hin] at hp
+          cases hp
+    · rw [cells _ o (.inl hb)]
+      unfold World.addr at hp
+      rw [if_neg hb] at hp
+      obtain ⟨a,n,hpl,_,_,rfl⟩ := World.data_some hp
+      rw [data _ _ _ _ hpl (by rw [Int.toNat_of_nonneg (by assumption)]; exact live hb)]
+      exact hc
+  · unfold cell
+    rw [forget_get, if_pos ⟨rfl,decide_eq_true (by omega)⟩]
+  · have hb : b ≠ E.w.stk := by
       intro e
       rw [e, fits.own] at hpl
       exact nomatch hpl
-    have hi := h.data.bounded _ _ _ hpl _ _ _ live
-    rw [cells _ _ (.inl hb), data _ _ _ _ hpl (by omega) (by omega)]
+    rw [cells _ _ (.inl hb), data _ _ _ _ hpl live]
     exact h.data.clean _ _ _ hpl i live
-  have good' := good.renew (mm := t.mem) fun a h1 h2 => (code a h1 h2).trans (by
-    obtain ⟨f,hf,y,hy,_⟩ := h2
-    refine h.outside a h1 fun b x n hp => ?_
-    have := good.constant f hf y hy b x n hp
-    omega)
-  refine ⟨good',?_⟩
-  have stack := (h.stack.above good above hlow).renew t.mem
+  · have hb : b ≠ E.w.stk := by
+      intro e
+      rw [e, fits.own] at hpl
+      exact nomatch hpl
+    rw [cells _ _ (.inl hb)]
+    exact h.data.header _ _ _ hpl o lo live
+  · refine forget_loadv hl fun i h1 _ _ => decide_eq_false ?_
+    rw [ofs_unsigned (by omega) (by omega)] at h1
+    omega
+
+/-- A function has returned to an active function or to the caller, with any
+    known result. -/
+theorem Stack.returned {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e cs v ra t} {sg : Signature}
+    (stack : Stack E m s.mem e cs 0 .outside) (low : e ≤ E.w.depth)
+    (regs : RegRel E.w rs s.regs) (hsp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (e : Int)))
+    (known : Bank.Agree callee (bank rs s) cs)
+    (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
+    (above : Above E m m' s.mem t.mem e) (mem : MemRel E.w m' t.mem) (bounded : Bounded m' E.w.stk)
+    (data : Data E.w m' t.mem) (outside : E.Outside t.mem)
+    (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → t.mem a = s.mem a)
+    (value : Clean E.w v (result sg t))
+    (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
+    (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r) :
+    Arrives E (.State (Pregmap.set .PC ra (Pregmap.set (.IR .RSP) (.Vptr E.w.stk (POfs.add (ofs (e : Int)) (POfs.repr 8)))
+      (Pregmap.set (outcome sg) v (undef_caller_save_regs rs)))) m') t := by
+  have fits := good.fits
+  have room := fits.room
+  have limit := fits.limit
+  have h0 := outer_eq
+  have hreg : s.regs rsp = BitVec.ofInt 64 ((E.w.top : Int) - (e : Int)) := by
+    have := regs .RSP
+    rw [hsp, Rel.stack, slot_ofs] at this
+    exact this
+  have hnat : (s.regs rsp).toNat = E.w.top - e := by rw [hreg]; exact position_toNat fits low
+  have stack' := stack.above good above low
   have hw : s.regs rsp + 8 = BitVec.ofInt 64 ((E.w.top : Int) - ((e : Int) - 8)) := by
     rw [hreg]
     change BitVec.ofInt 64 _ + BitVec.ofInt 64 8 = _
     rw [← BitVec.ofInt_add]
     exact congrArg (BitVec.ofInt 64) (by omega)
   have hup : POfs.add (ofs (e : Int)) (POfs.repr 8) = ofs ((e : Int) - 8) := ofs_add _ _
-  unfold Open.resumed
   rw [hup]
   have keep : ∀ {r : Ireg}, num r ∈ callee → Pregmap.set .PC ra (Pregmap.set (.IR .RSP) (.Vptr E.w.stk (ofs ((e : Int) - 8)))
       (Pregmap.set (outcome sg) v (undef_caller_save_regs rs))) (.IR r) = rs (.IR r) := by
@@ -548,14 +564,14 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] at value ⊢
     · rw [if_neg nofun] at value
       simp only [Pregmap.set, if_true]
-      exact value.clean number
+      exact value
     · simp only [Pregmap.set, reduceCtorEq, if_false]
       rw [others_lost (r := .RAX) (by decide) nofun]
       exact ⟨trivial,trivial⟩
-  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ rfl hmem h.bounded hdata
-    (fun _ _ _ => rfl) hlow ⟨fun r hr => (kept r hr).trans (h.kept.1 r hr),fun r hr => (keep hr).trans (h.kept.2 r hr)⟩
+  refine stack'.resume good (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ rfl mem bounded data
+    outside low ⟨fun r hr => (kept r hr).trans (known.1 r hr),fun r hr => (keep hr).trans (known.2 r hr)⟩
     (fun _ => rax) nofun
-  · rcases h.stack.eight with h8 | rfl
+  · rcases stack.eight with h8 | rfl
     · exact above.asm _ _ _ (Nat.le_refl _) (.inl h8) (Int.le_of_eq mptr_size) top
     · exact above.asm _ _ _ (Nat.le_refl _) (.inr rfl) (Int.le_of_eq mptr_size) top
   · rw [rip, hnat]
@@ -563,7 +579,7 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
   · intro r
     by_cases hr : num r ∈ callee
     · rw [keep hr, kept _ hr]
-      exact h.regs r
+      exact regs r
     · by_cases h1 : r = .RSP
       · subst h1
         refine Rel.stack.mpr ?_
@@ -587,8 +603,33 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
       rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] at hr value
       · exact nomatch hr
       · cases hr
-        exact (value.clean number).rel
+        exact value.rel
     · rw [floats_lost]
       trivial
+
+/-- The function has returned to an active function or to the caller. -/
+theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v ra t sg}
+    (h : Entered E rs m s e cs 0 .outside) (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
+    (value : Shows v (result sg t)) (number : Open.number v = true)
+    (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
+    (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
+    (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → t.mem a = s.mem a)
+    (data : ∀ b a n (i : Nat), E.w.place b = some (a,n) → Mem.perm m b i .Cur .Nonempty → t.mem (a+i) = s.mem (a+i))
+    (good' : (E.renew t.mem).Good ge) :
+    Arrives (E.renew t.mem) (Open.resumed (outcome sg) v ra E.w.stk (ofs (e : Int)) rs m) t := by
+  obtain ⟨h1,h2,h3⟩ := h.after good region data
+  exact Stack.returned (E := E.renew t.mem) good' (m' := forget E.w.stk (Lost e) m) (h.stack.renew t.mem) h.low h.regs h.sp h.kept top
+    ⟨h3.asm,h3.bytes,h3.cells⟩ h1 h.bounded h2 (fun _ _ _ => rfl) region (value.clean number) rip sp kept
+
+/-- Code is still there after a call, if the call keeps it. -/
+theorem Entered.renews {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} {mm : Machine.Mem}
+    (h : Entered E rs m s e cs 0 .outside)
+    (code : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, ∃ x ∈ f.texts, E.bias + x.1 ≤ a ∧
+      a < E.bias + x.1 + x.2.length) → mm a = s.mem a) : (E.renew mm).Good ge := by
+  refine good.renew fun a h1 h2 => (code a h1 h2).trans ?_
+  obtain ⟨f,hf,y,hy,h3,h4⟩ := h2
+  refine h.outside a h1 fun b x n hp => ?_
+  have := good.constant f hf y hy (a - (E.bias + y.1)) (by omega) b x n hp
+  omega
 
 end LCC.Binary.Calls

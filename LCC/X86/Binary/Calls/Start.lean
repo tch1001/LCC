@@ -104,8 +104,8 @@ structure Env.Room (E : Env) (heap : LCC.Block → Option (Nat × Nat)) : Prop w
   new : ∀ b x, heap b = some x → Pos.lt E.w.stk b
   range : ∀ b a n, heap b = some (a,n) → 0 < a ∧ a + n < 2^64
   apart : ∀ b a n, heap b = some (a,n) → a + n ≤ E.w.top - E.w.depth ∨ E.w.top + 8 ≤ a
-  constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ b a n, heap b = some (a,n) →
-    E.bias + x.1 + x.2.length ≤ a ∨ a + n ≤ E.bias + x.1
+  constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ i < x.2.length, ∀ b a n, heap b = some (a,n) →
+    E.bias + x.1 + i < a ∨ a + n ≤ E.bias + x.1 + i
 
 theorem Env.Room.none (E : Env) : E.Room fun _ => none := ⟨nofun,nofun,nofun,nofun⟩
 
@@ -320,13 +320,13 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     have := entry.room
     change bias + x.1 + x.2.length ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat ≤ bias + x.1
     omega
-  · intro f hf x hx b' a n hp
+  · intro f hf x hx i hi b' a n hp
     rcases or_inv hp with hp | ⟨_,hp⟩
     rotate_left
-    · exact room.constant f hf x hx _ _ _ hp
+    · exact room.constant f hf x hx i hi _ _ _ hp
     obtain ⟨v,hv,rfl,rfl,rfl⟩ := placed_inv hp
     have := h.constant f hf x hx v hv
-    change bias + x.1 + x.2.length ≤ _ ∨ _ ≤ bias + x.1
+    change bias + x.1 + i < _ ∨ _ ≤ bias + x.1 + i
     omega
   · exact h.imports
 
@@ -377,7 +377,7 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
     (entry : Entry p T V bias depth s) (limit : (depth : Int) ≤ outer) {st}
     (hs : start p = some st) {full : Bool} (whole : full = true → Whole p V) :
     ∃ b, (∃ m, st = .State (entryRegs p (.Vptr b (ofs 0)) .Vundef) m ∧ b.succ = m.nextblock ∧
-        ∀ b' o k q, Mem.perm m b' o k q → 0 ≤ o) ∧
+        ∀ b' o k q, Mem.perm m b' o k q → 0 ≤ o) ∧ (∀ f ∈ T, Pos.lt f.block b) ∧ (∀ v ∈ V, Pos.lt v.block b) ∧
       ∀ heap, (env T V b bias depth s full).Room heap →
         ((env T V b bias depth s full).with heap).Good (Genv.globalenv p) ∧
           Match ((env T V b bias depth s full).with heap) st s := by
@@ -388,7 +388,7 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
   have new : ∀ v ∈ V, Pos.lt v.block b := fun v hv => by
     obtain ⟨g,hg,_⟩ := (h.variable v hv).info
     exact fresh_block hm ha (Genv.find_var_info_iff.mp hg)
-  refine ⟨b,⟨m,rfl,?_,?_⟩,fun heap room => ?_⟩
+  refine ⟨b,⟨m,rfl,?_,?_⟩,fresh,new,fun heap room => ?_⟩
   · rw [Mem.nextblock_store _ _ _ _ _ _ (Mem.storev_store _ _ _ _ _ _ hst), Mem.nextblock_alloc _ _ _ _ _ ha,
       Mem.alloc_result _ _ _ _ _ ha]
   · intro b' o k q hq
@@ -566,6 +566,11 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
       unfold Genv.perm_globvar at this
       rw [hvol, h.frozen v hv hs g hg] at this
       exact nomatch this
+    · intro b' a n hp o lo hq
+      rcases or_inv hp with hp | ⟨_,hp⟩
+      · have := ((filled b' a n hp).2.1 _ _ _ hq).1
+        omega
+      · exact (unused hp hq).elim
   · exact fun _ _ _ => rfl
   · rw [hargs]
     exact .base (sentinel_load hst)
@@ -585,7 +590,7 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
     (entry : Entry p T V bias depth s) (limit : (depth : Int) ≤ outer) {st}
     (hs : start p = some st) {full : Bool} (whole : full = true → Whole p V) :
     ∃ b, (env T V b bias depth s full).Good (Genv.globalenv p) ∧ Match (env T V b bias depth s full) st s := by
-  obtain ⟨b,_,h⟩ := h.begins_with entry limit hs whole
+  obtain ⟨b,_,_,_,h⟩ := h.begins_with entry limit hs whole
   have := h _ (.none _)
   rw [Env.with_none] at this
   exact ⟨b,this⟩
