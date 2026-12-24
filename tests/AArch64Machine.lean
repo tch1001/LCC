@@ -3,9 +3,9 @@
    Axioms of the theorems about the A64 machine, and encodings of single
    instructions against words that LLVM's assembler produces for the text in
    the comments. -/
-import LCC.AArch64.Executable
+import LCC.AArch64.Overflow
 import LCC.AArch64.Machine.CopyStep
-import LCC.AArch64.Machine.ExtraStep
+import LCC.AArch64.Machine.VolatileStep
 
 namespace LCC.AArch64
 
@@ -13,6 +13,8 @@ namespace LCC.AArch64
 #print axioms Machine.instruction_step
 #print axioms Machine.copy_step
 #print axioms Machine.extra_step
+#print axioms Machine.vload_step
+#print axioms Machine.vstore_step
 #print axioms Machine.machine_forward
 #print axioms Machine.load_loaded
 #print axioms MachineBackend.machine_backward
@@ -31,9 +33,24 @@ namespace LCC.AArch64
 #print axioms Machine.systemCalls_faithful
 #print axioms MachineCompiler.process_correct
 #print axioms Machine.stubs_faithful
+#print axioms Machine.running_backward
+#print axioms Machine.Elf.started_launch
+#print axioms Machine.Elf.returned
+#print axioms Executable.executable_main
+#print axioms Executable.hosted_correct
+#print axioms Executable.hosted_same
 #print axioms Executable.executable_correct
 #print axioms Executable.executable_run
 #print axioms Executable.executable_safe
+#print axioms Expand.touches_run
+#print axioms Expand.mach_determinate
+#print axioms Machine.ending_backward
+#print axioms Machine.less_rights
+#print axioms Machine.stuck_only
+#print axioms Executable.overflow_faults
+#print axioms Executable.executable_resize
+#print axioms Executable.executable_overflow
+#print axioms Executable.overflow_run
 #print axioms Machine.exec_writes
 #print axioms Machine.exec_reads
 
@@ -99,9 +116,12 @@ def program : Asm.Program where
 def runFor (fuel : Nat) (s : MState) : Option Int32 :=
   match fuel with
   | 0 => none
-  | fuel + 1 => if s.pc = 0 then some ((s.x 0).setWidth 32) else (advance s).bind (runFor fuel)
+  | fuel + 1 => if s.pc = Caller.address then some ((s.x 0).setWidth 32) else (advance s).bind (runFor fuel)
 
 #guard ((load program 0x400000 16).bind fun r => runFor 100 r.start) == some 55
+
+-- bl 0x400100; mov x8, #94; svc #0
+#guard Elf.startWords 0x4000e8 0x400100 == [0x94000006#32, 0xd2800bc8#32, 0xd4000001#32]
 
 end Machine
 end LCC.AArch64

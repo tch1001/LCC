@@ -25,6 +25,7 @@ structure Arena [ExternalCalls] (S : Site) (w : World) (ge : genv) (e : env)
   base : S.base = w.left
   env : S.env = ge.genv_cenv
   local_ : Local S
+  still : Realizes.Still ge
   find : ∀ {id ty b}, S.find id ty b → ∃ b', w.map b = some (b', 0) ∧
     (PTree.get id e = some (b', ty) ∨
       PTree.get id e = none ∧ Genv.find_symbol ge.genv_genv id = some b')
@@ -45,7 +46,7 @@ variable [ExternalCalls] {S : Site} {w : World} {ge : genv} {e : env} {r : Int32
 
 def Done : kind → expr → Prop
   | .RV, a => ∃ v ty, a = .Eval v ty
-  | .LV, a => ∃ b o ty, a = .Eloc b o .Full ty
+  | .LV, a => ∃ b o f ty, a = .Eloc b o f ty
 
 private theorem under {K₀ K : kind} {a : expr} {C : expr → expr} (hc : context K K₀ C)
     (h : Done K a ∨ ∃ K' D a', context K' K D ∧ a = D a' ∧ Redex ge e m K' a')
@@ -57,15 +58,15 @@ private theorem under {K₀ K : kind} {a : expr} {C : expr → expr} (hc : conte
 
 mutual
 /-- An expression with a value is a value or has a redex somewhere. -/
-theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : expr} {v : Val}
+theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : Mode} {a : expr} {v : Val}
     {X W : Foot} {T : Trace} (h : Den S j σ K a v σ' X W T) (hm : Realizes w j σ m) :
-    Done K a ∨ ∃ K' C a', context K' K C ∧ a = C a' ∧ Redex ge e m K' a' := by
+    Done K.kind a ∨ ∃ K' C a', context K' K.kind C ∧ a = C a' ∧ Redex ge e m K' a' := by
   have here : ∀ {K a}, Redex ge e m K a →
       ∃ K' C a', context K' K C ∧ a = C a' ∧ Redex ge e m K' a' :=
     fun hr => ⟨_, _, _, .ctx_top _, rfl, hr⟩
   match h with
   | .value _ => exact .inl ⟨_, _, rfl⟩
-  | .loc _ => exact .inl ⟨_, _, _, rfl⟩
+  | .loc _ => exact .inl ⟨_, _, _, _, rfl⟩
   | .name hf =>
     obtain ⟨b', _, h | ⟨h, h'⟩⟩ := A.find hf
     · exact .inr (here (.left (.red_var_local _ _ _ _ h)))
@@ -99,17 +100,18 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
       exact here (.left (.red_field_union _ _ _ _ _ _ _ _ _ _ h₂ h₃))
   | .fetch ha ht hf =>
     refine .inr (under (.ctx_rvalof _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
-    rintro ⟨b', o', ty', rfl⟩
+    rintro ⟨b', o', f', ty', rfl⟩
     cases ht
     cases ha with
     | loc hj =>
       rw [A.base] at hf
-      obtain ⟨u, hd, _⟩ := hm.fetch (ge := ge) hf hj
+      obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
       exact here (.right (.red_rvalof _ _ _ _ _ _ _ hd))
   | .addrof ha =>
     refine .inr (under (.ctx_addrof _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
-    rintro ⟨b', o', ty', rfl⟩
-    exact here (.right (.red_addrof _ _ _ _ _))
+    rintro ⟨b', o', f', ty', rfl⟩
+    cases ha with
+    | loc => exact here (.right (.red_addrof _ _ _ _ _))
   | .unop ha hs =>
     refine .inr (under (.ctx_unop _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
     rintro ⟨v, ty, rfl⟩
@@ -188,7 +190,7 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
     exact here (.right (.red_comma _ _ _ _ _ hty))
   | .assign ha hty hb hap hs hw =>
     refine .inr (under (.ctx_assign_left _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
-    rintro ⟨b', o', ty', rfl⟩
+    rintro ⟨b', o', f', ty', rfl⟩
     refine under (.ctx_assign_right _ _ _ _ (.ctx_top _)) (hb.reducible A hm) ?_
     rintro ⟨v', ty'', rfl⟩
     cases hty
@@ -200,11 +202,11 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
         rw [A.base] at hs hw
         rw [A.env] at hw
         obtain ⟨u, hu, hi⟩ := hm.cast hv hs
-        obtain ⟨m', ha, _⟩ := hm.store hw hj hi
+        obtain ⟨m', _, ha, _⟩ := hm.store A.still hw hj hi
         exact here (.right (.red_assign _ _ _ _ _ _ _ _ _ _ _ hu ha))
   | .update ha hty hb _ hf _ _ _ =>
     refine .inr (under (.ctx_assignop_left _ _ _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
-    rintro ⟨b', o', ty', rfl⟩
+    rintro ⟨b', o', f', ty', rfl⟩
     refine under (.ctx_assignop_right _ _ _ _ _ _ (.ctx_top _)) (hb.reducible A hm) ?_
     rintro ⟨v', ty'', rfl⟩
     cases hty
@@ -213,16 +215,16 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
       cases hb with
       | value hv =>
         rw [merge_no, A.base] at hf
-        obtain ⟨u, hd, _⟩ := hm.fetch (ge := ge) hf hj
+        obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
         exact here (.right (.red_assignop _ _ _ _ _ _ _ _ _ _ _ hd))
   | .step ha hty hf _ _ _ =>
     refine .inr (under (.ctx_postincr _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
-    rintro ⟨b', o', ty', rfl⟩
+    rintro ⟨b', o', f', ty', rfl⟩
     cases hty
     cases ha with
     | loc hj =>
       rw [A.base] at hf
-      obtain ⟨u, hd, _⟩ := hm.fetch (ge := ge) hf hj
+      obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
       exact here (.right (.red_postincr _ _ _ _ _ _ _ _ _ hd rfl))
   | .call ha hc hs _ hd _ =>
     refine .inr (under (.ctx_call_left _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
@@ -257,24 +259,24 @@ theorem DenArgs.reducible (A : Arena S w ge e r) {σ σ' : Cells} {el : exprlist
 end
 
 /-- No hole of an expression with a value is stuck. -/
-theorem Den.safe (A : Arena S w ge e r) {K : kind} {a : expr} {v : Val}
-    (h : Den S j σ K a v σ' X W T) (hm : Realizes w j σ m) : imm_safe ge e K a m := by
+theorem Den.safe (A : Arena S w ge e r) {K : Mode} {a : expr} {v : Val}
+    (h : Den S j σ K a v σ' X W T) (hm : Realizes w j σ m) : imm_safe ge e K.kind a m := by
   rcases h.reducible A hm with hd | ⟨K', C, a', hC, rfl, hr⟩
   · cases K with
-    | LV => obtain ⟨b, o, ty, rfl⟩ := hd; constructor
+    | LV => obtain ⟨b, o, f, ty, rfl⟩ := hd; constructor
     | RV => obtain ⟨v, ty, rfl⟩ := hd; constructor
   · exact hr.safe hC
 
 omit [ExternalCalls] in
-theorem Rest.still {K : kind} {a a' : expr} {v : Val} {X₁ W₁ : Foot}
+theorem Rest.still {K : Mode} {a a' : expr} {v : Val} {X₁ W₁ : Foot}
     (h : Den S j σ K a' v σ' X₁ W₁ T) (hx : ∀ b o, X₁ b o → X b o) (hw : ∀ b o, W₁ b o → W b o)
     (ht : typeof a' = typeof a) (hr : rank a' < rank a) :
     Rest S j K a a' v σ σ σ' X W X₁ W₁ no T T [] :=
   ⟨⟨fun _ _ _ => rfl, hx, hw, fun _ _ h => h.elim⟩, h, ht, hr, rfl⟩
 
-theorem Den.lred (A : Arena S w ge e r) {a a' : expr} {v : Val} {m' : Mem}
-    (h : Den S j σ .LV a v σ' X W T) (hm : Realizes w j σ m) (hr : lred ge e a m a' m') :
-    m' = m ∧ ∃ X₁ W₁, Rest S j .LV a a' v σ σ σ' X W X₁ W₁ no T T [] := by
+theorem Den.lred (A : Arena S w ge e r) {f : bitfield} {a a' : expr} {v : Val} {m' : Mem}
+    (h : Den S j σ (.LV f) a v σ' X W T) (hm : Realizes w j σ m) (hr : lred ge e a m a' m') :
+    m' = m ∧ ∃ X₁ W₁, Rest S j (.LV f) a a' v σ σ σ' X W X₁ W₁ no T T [] := by
   have nil : ∀ {X : Foot} b o, no b o → X b o := fun _ _ h => h.elim
   cases h with
   | loc => cases hr
@@ -337,7 +339,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       cases hl with
       | loc hj =>
         rw [A.base] at hf
-        obtain ⟨u, _, hi, hu⟩ := hm.fetch (ge := ge) hf hj
+        obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
         obtain ⟨rfl, rfl⟩ := hu _ _ hd
         exact ⟨rfl, σ, _, _, hm, .still (.value hi) nil nil rfl (by simp [rank])⟩
   | red_addrof =>
@@ -452,10 +454,10 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
           rw [A.env] at hst
           obtain ⟨u, hu, hi⟩ := hm.cast hv hs
           cases hu.symm.trans hs'
-          obtain ⟨m₁, _, hm₁, huniq⟩ := hm.store hst hj hi
+          obtain ⟨m₁, x', _, hx, hm₁, huniq⟩ := hm.store A.still hst hj hi
           obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ hstore
           exact ⟨rfl, _, _, _, hm₁, ⟨fun b o hn => hf b o fun h => hn (.inr h), nil, nil,
-            fun _ _ h => h.elim⟩, .value hi, rfl, by simp [rank], rfl⟩
+            fun _ _ h => h.elim⟩, .value hx, rfl, by simp [rank], rfl⟩
   | red_assignop op b ofs ty bf v₂ ty₂ res _ _ old hd =>
     cases h with
     | update hl hty ha _ hf hs hs' hst =>
@@ -465,7 +467,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
         | value hv =>
           rw [merge_no] at hst hf
           rw [A.base] at hf
-          obtain ⟨u, _, hi, hu⟩ := hm.fetch (ge := ge) hf hj
+          obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
           obtain ⟨rfl, rfl⟩ := hu _ _ hd
           refine ⟨rfl, σ, _, _, hm, .still (.assign (.loc hj) rfl
             (.binop (.value hi) (.value hv) ⟨nofun, nofun, .inl rfl⟩ hs) ⟨nofun, nofun, .inl rfl⟩ hs'
@@ -486,7 +488,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       cases hl with
       | loc hj =>
         rw [A.base] at hf
-        obtain ⟨u, _, hi, hu⟩ := hm.fetch (ge := ge) hf hj
+        obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
         obtain ⟨rfl, rfl⟩ := hu _ _ hd
         subst hop
         refine ⟨rfl, σ, _, _, hm, .still (.comma (.assign (.loc hj) rfl
@@ -570,21 +572,24 @@ theorem Den.estep (A : Arena S w ge e r) {a : expr} {v : Val} {t : Trace} {s : s
           Runs ge r (O ++ u) (.Returnstate v' (.Kcall f e C ty k) m')) → Runs ge r O s) := by
   cases hs with
   | step_lred C _ x _ _ _ y m' hr hc =>
-    obtain ⟨_, τ, Y, V, E, _, hb, rep⟩ := Den.context A.local_ hc x σ v _ _ _ _ h
+    obtain ⟨M, _, τ, Y, V, E, hM, _, hb, rep⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
+    cases M <;> cases hM
     obtain ⟨rfl, _, _, q⟩ := hb.lred A hm hr
     obtain ⟨X₁, W₁, T₁, q'⟩ := rep _ _ _ _ _ _ _ _ (fun _ _ _ h => h) q
     exact ⟨rfl, .inl ⟨C y, _, rfl, fun b x h k => by rw [h] at k; contradiction, σ, _, _, _, q'.writes, hm,
       fun b o h => hroom b o (q'.writes b o h),
       q'.den, q'.type, q'.less, q'.trace⟩⟩
   | step_rred C _ x _ _ _ _ y m' hr hc =>
-    obtain ⟨_, τ, Y, V, E, _, hw, rep⟩ := Den.context A.local_ hc x σ v _ _ _ _ h
+    obtain ⟨M, _, τ, Y, V, E, hM, _, hw, rep⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
+    cases M <;> cases hM
     obtain ⟨rfl, σ₁, Y₁, V₁, hm', q⟩ := hw.rred A hm hr
     obtain ⟨X₁, W₁, T₁, q'⟩ := rep _ _ _ _ _ _ _ _ (fun _ _ _ h => h) q
     exact ⟨rfl, .inl ⟨C y, _, rfl, fun b x h k => by rw [h] at k; contradiction, σ₁, _, _, _, q'.writes, hm',
       fun b o h => hroom b o (q'.writes b o h),
       q'.den, q'.type, q'.less, q'.trace⟩⟩
   | step_call C _ x _ _ _ fd vs ty hr hc =>
-    obtain ⟨u, τ, Y, V, E, hV, hw, rep⟩ := Den.context A.local_ hc x σ v _ _ _ _ h
+    obtain ⟨M, u, τ, Y, V, E, hM, hV, hw, rep⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
+    cases M <;> cases hM
     obtain ⟨ht, hpos, U, hU, next⟩ := hw.callred A hm (fun b o h => hroom b o (hV b o h)) hr
     refine ⟨rfl, .inr ⟨fd, vs, C, ty, E, rfl, fun O H => next _ O rfl fun j' v' m' hj hnew hv hm' => ?_⟩⟩
     refine H j' v' m' hj ?_
@@ -601,7 +606,7 @@ theorem Den.estep (A : Arena S w ge e r) {a : expr} {v : Val} {t : Trace} {s : s
     | some x =>
       exact absurd hb (q.gone b o ⟨hnew b x h₀ hj' o, by rwa [A.base]⟩).2.1
   | step_stuck C _ x _ _ _ K hc hn =>
-    obtain ⟨u, τ, Y, V, E, _, hw, _⟩ := Den.context A.local_ hc x σ v _ _ _ _ h
+    obtain ⟨M, u, τ, Y, V, E, rfl, _, hw, _⟩ := Den.context A.local_ hc x .RV rfl σ v _ _ _ _ h
     exact (hn (hw.safe A hm)).elim
 
 theorem Den.progress (A : Arena S w ge e r) {a : expr} {v : Val} (f : function) (k : cont)

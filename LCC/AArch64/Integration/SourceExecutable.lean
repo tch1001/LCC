@@ -51,7 +51,7 @@ theorem started_exists {f : ByteArray} {N : Nat} (h : startable f N) : ∃ s, St
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   let s : MState := ⟨fun _ => 0, BitVec.ofNat 64 (2 ^ 47), BitVec.ofNat 64 e.entry, fun _ => 0, ⟨false, false, false, false⟩,
     fun x => (e.segments.findSome? (·.byte f x.toNat)).getD 0⟩
-  refine ⟨s, ⟨e, he, rfl, fun g hg => ⟨h.2 g hg, fun x v hv => ?_⟩⟩, fun _ => rfl,
+  refine ⟨s, ⟨e, he, rfl, fun g hg => ⟨h.2 g hg, fun x v hv => ?_⟩⟩,
     show (BitVec.ofNat 64 (2 ^ 47)).toNat % 16 = 0 by decide⟩
   change (e.segments.findSome? (·.byte f x.toNat)).getD 0 = v
   rw [segment_unique h.1 hg hv]
@@ -64,6 +64,8 @@ namespace LCC.AArch64.Integration.Source
 open LCC.Integration.Source (Returns)
 open LCC.Cparser Cparser.CSemantics
 open Machine
+
+attribute [local instance] Elf.caller
 
 /-- How to find out whether `N` bytes of stack are enough. -/
 inductive Enough where
@@ -113,8 +115,8 @@ def build (opts : FrontendHook.Options) (argv : List String) (name : String) (N 
 def compileExecutable (opts : FrontendHook.Options) (argv : List String) (fuel N : Nat) (how : Enough)
     (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
     Option (Capture × ByteArray × List Int32 × Int32) := do
-  let (c, f, _, t) ← through (linked device.model temps) (build opts argv name N how temps) opts fuel env name source candidate
-  let out ← outcome t
+  let (c, f, r, t) ← through (linked device.model temps) (build opts argv name N how temps) opts fuel env name source candidate
+  let out ← outcome r t
   return (c, f, out)
 
 omit abi in
@@ -166,14 +168,14 @@ structure Runs (f : ByteArray) (N : Nat) (bytes : List Int32) (status : Int32) :
 theorem build_correct (built : build opts argv name N how temps c = some f)
     (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
     (input : Input (linked device.model temps) opts fuel env name source candidate c (r, t))
-    (out : outcome t = some (bytes, status)) : Runs f N bytes status := by
+    (out : outcome r t = some (bytes, status)) : Runs f N bytes status := by
   letI := device.calls
   obtain ⟨_, ok, built⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
   have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
   exact ⟨Elf.started_exists start, fun s started symbols b => process_exact (expand_exact rfl expanded fits csem) out
-    services loads stubs (Elf.started_launch written started) (Elf.written_zones written _) symbols b⟩
+    services loads stubs written started symbols b⟩
 
 /-- **From a raw C text to an executable file.** If all checks succeed, the
     text writes `bytes` and calls `exit` with `status`, and the file does the
@@ -182,7 +184,7 @@ theorem build_correct (built : build opts argv name N how temps c = some f)
 theorem compileExecutable_correct
     (h : compileExecutable opts argv fuel N how env name source candidate temps = some (c, f, bytes, status))
     (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N) :
-    (∃ r t, Returns (linked device.model temps) env name source (r, t) ∧ outcome t = some (bytes, status)) ∧
+    (∃ r t, Returns (linked device.model temps) env name source (r, t) ∧ outcome r t = some (bytes, status)) ∧
       Runs f N bytes status := by
   obtain ⟨⟨c', f', r, t⟩, h, out⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨_, out, eq⟩ := Option.bind_eq_some_iff.mp out
@@ -202,7 +204,7 @@ def translateExecutable (opts : FrontendHook.Options) (argv : List String) (N : 
 theorem translateExecutable_correct
     (h : translateExecutable opts argv N how env name source candidate temps = some (c, f))
     (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
-    (run : Returns (linked device.model temps) env name source (r, t)) (out : outcome t = some (bytes, status)) :
+    (run : Returns (linked device.model temps) env name source (r, t)) (out : outcome r t = some (bytes, status)) :
     Runs f N bytes status := by
   obtain ⟨_, scanned, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨_, built, eq⟩ := Option.bind_eq_some_iff.mp h

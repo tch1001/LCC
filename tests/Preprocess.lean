@@ -46,13 +46,13 @@ private def exampleEnv : Env :=
 #guard run {} "#define F(x,x) x\n" == none
 #guard run {} "#define F(x,...) x\nF(1)\n" == none
 #guard run {} "#define F(x) #x\nF(a + b)\n" == some "\"a + b\"\n"
-#guard run {} "#define F(a,b) a##b\nF(1,2)\n" == none
+#guard run {} "#define F(a,b) a##b\nF(1,2)\n" == some "12\n"
 #guard run {} "#if 1 + 2\nA\n#endif\n" == some "A\n"
 #guard run {} "#if 1\n#else\n#else\n#endif\n" == none
 #guard run {} "#if 1\n" == none
 #guard run {} "#pragma once\n" == none
 #guard run {} "int x = __LINE__;\n" == none
-#guard run {} "#define F(a) a\nF\n(1)\n" == none
+#guard run {} "#define F(a) a\nF\n(1)\n" == some "1\n"
 #guard run {} "x#y\n" == none
 #guard run {} "\"?\\\n?=\"\n" == none
 #guard run {predefined := [("1x", 2)]} "1x\n" == none
@@ -87,8 +87,8 @@ private def exampleEnv : Env :=
 #guard run {} "#define P(x,y) x %:%: y\n#define xy 42\nP(x,y)\n" == some "42\n"
 #guard run {} "#define Q(x) %: x\nQ(abc)\n" == some "\"abc\"\n"
 #guard run {} "#define P(x,y) x##y\nP(x,+)\n" == none
-#guard run {} "#define P(x,y) y##x\n" == none
-#guard run {} "#define P(x) #x + 1\n" == none
+#guard run {} "#define P(x,y) y##x\nP(a,b)\n" == some "ba\n"
+#guard run {} "#define P(x) #x + 1\nP(a)\n" == some "\"a\" + 1\n"
 #guard run {} "#define P(x) #x\nP(\"quoted\")\n" == some "\"\\\"quoted\\\"\"\n"
 
 #print axioms stringize_iff
@@ -98,3 +98,70 @@ private def exampleEnv : Env :=
 #guard run {} "#define S(x) #x\n#define T(x) S(x)\n#define F(x) ((x) + (x))\nT(F(2))\n" ==
   some "\"((2) + (2))\"\n"
 #guard run {} "#define S(x) #x\nS(\"a\\nb\")\n" == some "\"\\\"a\\\\nb\\\"\"\n"
+
+/-! ## Operators inside of a replacement list, and calls that go on after a replacement -/
+
+-- C11 6.10.3.3 p. 4, and the hash_hash of 6.10.3.5 example 4, without white space around tokens.
+#guard run {} "#define hash_hash # ## #\n" == none
+#guard run {} "#define t(x,y,z) x ## y ## z\nint j[] = { t(1,2,3), t(,4,5), t(6,,7), t(8,9,), t(10,,), t(,11,), t(,,12), t(,,) };\n" ==
+  some "int j [ ] = { 123 , 45 , 67 , 89 , 10 , 11 , 12 , } ;\n"
+-- C11 6.10.3.5 example 4.
+#guard run {}
+  "#define str(s) # s\n#define xstr(s) str(s)\n#define debug(s, t) printf(\"x\" # s \"= %d, x\" # t \"= %s\", \\\n x ## s, x ## t)\n#define INCFILE(n) vers ## n\n#define glue(a, b) a ## b\n#define xglue(a, b) glue(a, b)\n#define HIGHLOW \"hello\"\n#define LOW LOW2 \", world\"\n#define LOW2\ndebug(1, 2);\nfputs(str(strncmp(\"abc\\0d\", \"abc\", '\\4') // this goes away\n== 0) str(: @\\n), s);\n" ==
+  none -- `@` is no token of this scanner
+#guard run {}
+  "#define str(s) # s\n#define xstr(s) str(s)\n#define debug(s, t) printf(\"x\" # s \"= %d, x\" # t \"= %s\", \\\n x ## s, x ## t)\n#define INCFILE(n) vers ## n\n#define glue(a, b) a ## b\n#define xglue(a, b) glue(a, b)\n#define HIGHLOW \"hello\"\n#define LOWS \", world\"\ndebug(1, 2);\nfputs(str(strncmp(\"abc\\0d\", \"abc\", '\\4') // this goes away\n== 0) str(: \\n), s);\nxstr(INCFILE(2).h)\nglue(HIGH, LOW);\nxglue(HIGH, LOWS)\n" ==
+  none -- xglue would paste HIGH and a string
+#guard run {}
+  "#define str(s) # s\n#define xstr(s) str(s)\n#define debug(s, t) printf(\"x\" # s \"= %d, x\" # t \"= %s\", \\\n x ## s, x ## t)\n#define INCFILE(n) vers ## n\n#define glue(a, b) a ## b\n#define HIGHLOW \"hello\"\ndebug(1, 2);\nfputs(str(strncmp(\"abc\\0d\", \"abc\", '\\4') // this goes away\n== 0) \"x\", s);\nxstr(INCFILE(2).h)\nglue(HIGH, LOW);\n" ==
+  some "printf ( \"x\" \"1\" \"= %d, x\" \"2\" \"= %s\" , x1 , x2 ) ; fputs ( \"strncmp(\\\"abc\\\\0d\\\", \\\"abc\\\", '\\\\4') == 0\" \"x\" , s ) ; \"vers2.h\" \"hello\" ;\n"
+-- The operands of `##` are not expanded, and other uses of the same parameter are.
+#guard run {} "#define A 1\n#define P(x) x##_ x\nP(A)\n" == some "A_ 1\n"
+#guard run {} "#define X 2\n#define L 40L\n#define SUFFIX X ## L\nSUFFIX\n" == some "XL\n"
+#guard run {} "#define INT64_C(c) c ## LL\nINT64_C(7) INT64_C(0x7f)\n" == some "7LL 0x7fLL\n"
+-- A result of `##` that is not one token.
+#guard run {} "#define P(x,y) x##y\nP(.,x)\n" == none
+#guard run {} "#define P(x,y) x##y\nP(\"a\",\"b\")\n" == none
+#guard run {} "#define P(x,y) x##y\nP(/,/)\n" == none
+#guard run {} "#define P(x,y) x##y\nP(<<,=) P(a b,c d) P(-,>)\n" == some "<<= a bc d ->\n"
+-- Operators without an operand or parameter.
+#guard run {} "#define P(x) ##x\n" == none
+#guard run {} "#define P(x) x##\n" == none
+#guard run {} "#define P(x) x ## ## x\n" == none
+#guard run {} "#define P(x) #y\n" == none
+#guard run {} "#define P(x) x #\n" == none
+#guard run {} "#define P #x\n" == none
+-- The name comes from a replacement, and the call from the text after it.
+#guard run {} "#define F(a) (a)\n#define G F\nG(1)\n" == some "( 1 )\n"
+#guard run {} "#define ARGS_1(a) [a]\n#define ARGS_2(a,b) [a|b]\n#define N(a,b,n,...) n\n#define S_(n) ARGS_##n\n#define S(n) S_(n)\n#define ALL(...) S(N(__VA_ARGS__,2,1,0))(__VA_ARGS__)\nALL(x) ALL(x,y)\n" ==
+  some "[ x ] [ x | y ]\n"
+#guard run {} "#define F(a) (a)\n#define G F(\nG 1 )\n" == some "( 1 )\n"
+-- C leaves open whether the second f is replaced again (6.10.3.4 p. 4). It is refused.
+#guard run {} "#define f(a) a*g\n#define g(a) f(a)\nf(2)(9)\n" == none
+#guard run {} "#define f(a) a*g\n#define g f\nf(2)(9)\n" == none
+-- A call over several lines, but not over a directive.
+#guard run {} "#define F(a,b) a+b\nint x = F(1,\n  2\n) ;\ny\n" == some "int x = 1 + 2 ; y\n"
+#guard run {} "#define F(a,b) a+b\nF\n\n\n(1,2)\n" == some "1 + 2\n"
+#guard run {} "#define F(a,b) a+b\nF(1,\n#define X\n2)\n" == none
+#guard run {} "#define F(a) a\nF\n#\n(1)\n" == none
+#guard run {} "#define S(x) #x\nS(a\n   b)\n" == some "\"a b\"\n"
+#guard run {} "#if 0\nF(\n#endif\n1\n" == some "1\n"
+-- An argument that is not used, or only as an operand, may name anything.
+#guard run {} "#define F(a) a\n#define NONE(x) 0\n#define S(x) #x\nNONE(F) S(F) S(#)\n" == some "0 \"F\" \"#\"\n"
+
+/-! ## Headers of the system -/
+
+-- Only the use of an operator without a meaning here is refused.
+#guard run {} "#define W(x) _Pragma(#x)\n#define L __LINE__\n1\n" == some "1\n"
+#guard run {} "#define L __LINE__\nL\n" == none
+-- Skipped directives need no meaning, except for the conditional ones.
+#guard run {} "#if 0\n#pragma once\n#warning no\n#include X\n#define 1\n#frob\n#else\n1\n#endif\n" == some "1\n"
+#guard run {} "#if 0\n#if\n#endif\n#endif\n" == none
+#guard run {} "#warning no\n" == none
+#guard run {} "#include X\n" == none
+-- The same definition again, and another one.
+#guard run {} "#define A (  1 )\n#define A ( 1 )\nA\n" == some "( 1 )\n"
+#guard run {} "#define A (1)\n#define A ( 1 )\nA\n" == none
+#guard run {} "#define F(x) x\n#define F(y) y\n" == none
+#guard run {} "#define F(x) x\n#define F(x) x\nF(1)\n" == some "1\n"
+#guard run {} "#define F() 1\n#define F 1\n" == none

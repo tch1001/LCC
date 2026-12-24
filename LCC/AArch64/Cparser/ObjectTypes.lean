@@ -7,6 +7,7 @@
 -/
 import LCC.AArch64.Cparser.ScalarSemantics
 import LCC.Cfrontend.Ctypes
+import LCC.AArch64.Cparser.Cutil
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -50,6 +51,8 @@ structure Names extends Composites where
   zeros : List (Nat × Zeros) := []
   /-- The typedefs of volatile objects. -/
   volatiles : List Nat := []
+  /-- The values of the enumerations, which decide the signs of bit-fields. -/
+  enums : List (Nat × List Int) := []
 
 /-- StructPassing marks functions that get the address for their result as
     first argument. -/
@@ -152,20 +155,40 @@ def Names.zero (N : Names) : C.typ → Zeros
   | .TStruct id _, path | .TUnion id _, path => do (← N.zeros.lookup id.stamp) path
   | _, _ => none
 
-/-- A structure has all its fields, a union the first one. -/
+/-- A structure has all its fields, a union the first one. The bits without a
+    name are no field. -/
 def Names.zeroFields (N : Names) (su : C.struct_or_union) (fs : List C.field) : Zeros := fun path =>
+  let fs := fs.filter (·.fld_name != "")
   match su with
   | .Struct => do return (← fs.mapM fun f => N.zero f.fld_typ (dot path f)).flatten
   | .Union => do N.zero (← fs.head?).fld_typ (dot path (← fs.head?))
 
 /-! ## Global declarations -/
 
-/-- Fields without bit-fields. -/
+/-- The size and sign for a bit-field of a type and width. For an enumeration
+    C2C prefers an unsigned one, if it has all values. -/
+def Names.carrier (N : Names) (t : C.typ) (width : Int) : Option (Ctypes.intsize × Ctypes.signedness) :=
+  match N.unroll t with
+  | .TEnum id _ => do
+      let vs ← N.enums.lookup id.stamp
+      return (.I32, if vs.all (AArch64.Cparser.Cutil.int_representable · width.toNat false) then .Unsigned else .Signed)
+  | _ => match N.type t with
+      | some (.Tint sz sg _) => some (sz, sg)
+      | _ => none
+
+/-- A field or bit-field, as C2C converts it. -/
+def field (N : Names) (f : C.field) : Option Ctypes.member :=
+  match f.fld_bitfield with
+  | none => do
+      guard (f.fld_name != "")
+      return .Member_plain (N.atom f.fld_name) (← N.type f.fld_typ)
+  | some width => do
+      let (sz, sg) ← N.carrier f.fld_typ width
+      return .Member_bitfield (N.atom f.fld_name) sz sg Ctypes.noattr width (f.fld_name == "")
+
 def members (N : Names) : List C.field → Option Ctypes.members
   | [] => some []
-  | f :: fs => do
-      guard (f.fld_bitfield.isNone && f.fld_name != "")
-      return .Member_plain (N.atom f.fld_name) (← N.type f.fld_typ) :: (← members N fs)
+  | f :: fs => do return (← field N f) :: (← members N fs)
 
 /-- The names that a global declaration adds. An access to a volatile global
     is an event whose value the environment chooses, so a unit that defines
@@ -183,6 +206,7 @@ def Names.add (N : Names) (g : C.globdecl) : Option Names :=
       let .ok env := Ctypes.add_composite_definitions N.env [d] | none
       return { N with env, defs := N.defs ++ [d], zeros := (id.stamp, N.zeroFields su fs) :: N.zeros }
   | .Gcompositedef .. => none
+  | .Genumdef id _ es => some { N with enums := (id.stamp, es.map (·.2.1)) :: N.enums }
   | .Gdecl (.mk sto _ t _) => if sto != .Storage_extern && N.volatile t then none else some N
   | _ => some N
 

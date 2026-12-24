@@ -127,6 +127,31 @@ theorem return_address_exists' (syms : Symbols) (abi : Archi.AbiKind) {f : Mach.
     change _ ≤ POfs.max_unsigned
     omega
 
+/-- One return address for each call, so that Mach is deterministic. It is that
+    of `return_address` in functions that can be translated. -/
+def returnSite (syms : Symbols) (abi : Archi.AbiKind) (f : Mach.Function) (c : Mach.code) (ofs : Ptrofs) : Prop :=
+  ofs = Classical.epsilon (return_address syms abi f c)
+
+theorem returnSite_spec {syms : Symbols} {abi : Archi.AbiKind} {f : Mach.Function} {c : Mach.code} {ra : Ptrofs}
+    (some : ∃ ra, return_address syms abi f c ra) (h : returnSite syms abi f c ra) : return_address syms abi f c ra :=
+  h ▸ Classical.epsilon_spec some
+
+/-- The code after a call has a return address. -/
+theorem At.site {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.Function} {tf : Asm.Function} {b : Block}
+    {rs : Regset} {i : Instruction} {k : Code} {c : Mach.code} (loc : At abi ge tf b rs (i :: k))
+    (hf : transf_function syms f = .ok tf) (hc : transl_code syms f c false = .ok k) : ∃ ra, return_address syms abi f c ra := by
+  obtain ⟨xf, pre, suf, _, ex, gr, map, _⟩ := loc
+  obtain ⟨mid, suf, rfl, _, hs⟩ := divide (a := [i]) map
+  obtain ⟨gs, gr', code, _, _, bound⟩ := expand_function_inv ex
+  cases gr.symm.trans gr'
+  refine ⟨POfs.repr (bytes (flatten (pre ++ mid))), fun tf' xf' tc' h₁ h₂ h₃ => ?_⟩
+  cases hf.symm.trans h₁
+  cases hc.symm.trans h₃
+  refine ⟨pre ++ mid, suf, by rw [gr, List.append_assoc], hs, I64.unsigned_repr _ (Int.natCast_nonneg _) ?_⟩
+  rw [code, ← List.append_assoc, flatten_append, Expanded.bytes_append] at bound
+  change _ ≤ POfs.max_unsigned
+  omega
+
 /-- At a call the address of the next instruction is the return address of
     the source, and a jump to it leads to the code after the call. -/
 theorem At.returns {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.Function}
@@ -242,12 +267,16 @@ theorem Stack.bounds (h : Stack syms abi p xp stk N j m tm s q) (al : N % 16 = 0
     have := frame.le_top
     exact ⟨frame.aligned, frame.low, by omega⟩
 
-/-- The stack pointer of the caller, undefined for `main`. Not an instance
-    elsewhere, so that other files keep CompCert's null pointer. -/
-@[reducible] def undefinedOrigin : Mach.Origin := ⟨.Vundef, trivial⟩
+/-- The caller of `main`: its stack pointer is undefined, and `main` returns to
+    `Caller.address`. Not an instance elsewhere, so that other files keep
+    CompCert's null pointers. -/
+@[reducible] def undefinedOrigin [Caller] : Mach.Origin := ⟨.Vundef, trivial, .Vlong Caller.address, trivial⟩
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
+omit [Caller] in
 theorem inject_base {b : Block} {δ : Int} (h : j b = some (stk, δ)) :
     Val.inject j (.Vptr b POfs.zero) (.Vptr stk (POfs.repr δ)) :=
   .inject_ptr _ _ _ _ _ h (I64.add_zero_l _).symm
@@ -294,11 +323,13 @@ def usage (abi : Archi.AbiKind) (p : Mach.program) : Mach.State → Int
   | .State s fb _ _ _ _ => frameBytes abi p fb + stackBytes abi p s
   | .Callstate s _ _ _ | .Returnstate s _ _ => stackBytes abi p s
 
+omit [Caller] in
 theorem frameBytes_eq {fb : Block} {f : Mach.Function}
     (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f)) :
     frameBytes abi p fb = f.fn_stacksize + extra abi f.fn_sig := by
   simp only [frameBytes, fn]
 
+omit [Caller] in
 theorem Stack.usage (h : Stack syms abi p xp stk N j m tm s q) : q = N - stackBytes abi p s := by
   induction h with
   | nil => simp [stackBytes]

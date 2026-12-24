@@ -9,15 +9,12 @@
 #
 # The default is tests/aarch64-executable. The programs in its directory `long`
 # are compiled with `Source.translateExecutable`, without a run of the source,
-# so that nobody knows their output before. STATIC=1 does this for all. The text
-# that is compiled includes the file, and calls `exit` with the result of its
-# main function.
+# so that nobody knows their output before. STATIC=1 does this for all.
 #
-# With LIBRARY=1 the default is tests/c, and the text also includes the C
-# library of tests/aarch64-elf/include/start.h, such as printf and malloc. Its
-# macros are beyond the preprocessor of the theorem, so gcc -E runs first and
-# the C text of the theorem is the output of gcc -E. No run of the source.
-# tests/aarch64-executable.txt lists the programs that are accepted.
+# With LIBRARY=1 the default is tests/c, and the text includes the C library of
+# tests/aarch64-elf/include/start.h, such as printf and malloc, and then the
+# program. No run of the source. tests/aarch64-executable.txt lists the
+# programs that are accepted.
 #
 #   JOBS=<n>   compilations in parallel (default 4)
 set -uo pipefail
@@ -38,7 +35,7 @@ cd "$repo" || exit 2
 mkdir -p "$work"
 
 compile() {
-  local file=$1 name dir static= flags options=() status verdict
+  local file=$1 text name dir static= flags options=() status verdict
   name=$(basename "$file" .c)
   dir=$work/$name
   rm -rf "$dir" "$work/$name".*
@@ -46,35 +43,17 @@ compile() {
   cp "$file" "$dir/program.c"
   flags=$(sed -n '1s|^// FLAGS: *||p' "$file")
   if [ "$LIBRARY" = 1 ]; then
-    cat > "$dir/wrapper.c" <<'EOF'
-#include "start.h"
-#include "program.c"
-#undef main
-int main(void) { exit(user_main()); return 0; }
-EOF
-    # shellcheck disable=SC2086
-    gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ \
-      -I "$dir" -I "$include" -I "$RUNTIME/include" ${flags//-f*/} -o "$dir/start.c" "$dir/wrapper.c" ||
-      { echo "$name: preprocessor"; return; }
-    flags=${flags//-D*/}
+    text=$dir/start.c
+    printf '#include "start.h"\n#include "program.c"\n' > "$text"
+    options=(-I "$include" -I "$dir")
     static=--static
   else
-    cat > "$dir/start.c" <<'EOF'
-void exit(int status);
-#define main program
-#include "program.c"
-#undef main
-int main(void)
-{
-  exit(program());
-  return 0;
-}
-EOF
+    text=$dir/program.c
     options=(-I "$dir")
     case $STATIC$file in 0*/long/*|1*) static=--static ;; esac
   fi
   # shellcheck disable=SC2086
-  timeout "$TIMEOUT" "$run" linux "$dir/start.c" --elf "$work/$name.elf" $static "${options[@]}" \
+  timeout "$TIMEOUT" "$run" linux "$text" --elf "$work/$name.elf" $static "${options[@]}" \
     $flags > "$work/$name.out" 2> "$dir/verdict"
   status=$?
   verdict=$(tail -n 1 "$dir/verdict")

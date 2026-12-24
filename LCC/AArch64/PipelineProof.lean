@@ -20,7 +20,7 @@ def unbounded (o : Options) (s : Source) : Except String Asm.Program :=
 
 /-- No execution of the unit before Stacking uses more than `N` bytes of
     stack. -/
-def FitsStack [ExternalCalls] (o : Options) (s : Source) (N : Int) : Prop :=
+def FitsStack [Caller] [ExternalCalls] (o : Options) (s : Source) (N : Int) : Prop :=
   ∀ linear, withOracles o s Compiler.lower = .ok linear →
     ExpandedBackend.FitsStack o.abi (symbols o s) N linear
 
@@ -136,14 +136,14 @@ theorem compile_refines (h : compile o s = .ok p) :
   withOracles_inv h fun _ _ _ _ _ ok =>
     Complements.transf_c_program (abi := ⟨o.abi⟩) rel s.program p ok
 
-theorem expanded_refines (h : expanded o s N = .ok q) :
+theorem expanded_refines [Caller] (h : expanded o s N = .ok q) :
     Refines (Csem.semantics s.program) (Expanded.semantics o.abi rel N q) :=
   withOracles_inv h fun _ _ _ _ _ ok =>
     Complements.transf_c_program_expanded (abi := ⟨o.abi⟩) rel s.program q ok
 
 attribute [local instance] strategyDecisions in
 /-- For programs without a bound, such as recursive ones. -/
-theorem unbounded_refines (h : unbounded o s = .ok q) (al : N % 16 = 0) (pos : 0 ≤ N)
+theorem unbounded_refines [Caller] (h : unbounded o s = .ok q) (al : N % 16 = 0) (pos : 0 ≤ N)
     (small : N ≤ POfs.max_unsigned) (fits : FitsStack o s N) :
     Refines (Csem.semantics s.program) (Expanded.semantics o.abi rel N q) :=
   withOracles_both (stage' := Compiler.lower) h fun _ _ _ _ _ ok same =>

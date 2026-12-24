@@ -52,6 +52,9 @@ theorem fetch_quiet {t : Ctypes.type} {m : Mem} {i : Item} {v : Val} (h : fetch 
   unfold fetch at h
   split at h
   · cases h; rfl
+  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h; rfl
   · split at h
     · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
@@ -66,6 +69,15 @@ theorem assign_quiet {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} {m : M
   unfold assign
   split
   · exact .fixed fun _ _ => .fixed fun _ _ => .done rfl
+  · split
+    · exact .fixed fun _ _ => .fixed fun _ _ => .fixed fun _ _ => .done rfl
+    · exact .none
+  · exact .none
+
+theorem store_quiet {t : Ctypes.type} {i : Item} {v : Val} {m : Mem} : Quiet (store K t i v m) := by
+  unfold store
+  split
+  · exact .bind assign_quiet fun _ _ _ _ => by dsimp only; calm
   · split
     · exact .fixed fun _ _ => .fixed fun _ _ => .fixed fun _ _ => .done rfl
     · exact .none
@@ -87,6 +99,7 @@ theorem evalUnary_quiet {op : C.unary_operator} {t : Ctypes.type} {r : Option (O
     cases i
     · exact .fixed fun _ _ => by calm
     · exact .none
+    · exact .none
   · refine .bind (rvalue_quiet h) fun v _ _ _ => ?_
     cases v with
     | Vptr b o =>
@@ -98,12 +111,10 @@ theorem evalUnary_quiet {op : C.unary_operator} {t : Ctypes.type} {r : Option (O
   · split
     · exact .bind (rvalue_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
     · exact .bind (rvalue_quiet h) fun _ _ _ _ => by dsimp only; calm
-    · refine .bind h fun i _ _ _ => ?_
-      cases i
-      · refine .fixed fun _ hf => .fixed fun _ _ => .bind assign_quiet fun _ _ _ _ => .fixed fun _ _ => ?_
-        have := fetch_quiet hf
-        calm
-      · exact .none
+    · refine .bind h fun i _ _ _ =>
+        .fixed fun _ hf => .fixed fun _ _ => .bind store_quiet fun _ _ _ _ => .fixed fun _ _ => ?_
+      have := fetch_quiet hf
+      calm
     · exact .none
 
 theorem evalSecond_quiet {t : Ctypes.type} {r : Option (Out Item)} (hX : events X = []) (h : Quiet r) :
@@ -130,19 +141,13 @@ theorem evalBinary_quiet {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
       cases b
       · exact evalSecond_quiet hX (k _)
       · exact .done (by rw [events_settle, hX])
-    · refine .bind h fun i _ _ _ => ?_
-      cases i
-      · exact .bind (rvalue_quiet (k _)) fun _ _ _ _ => .fixed fun _ _ => .fixed fun _ _ =>
-          .bind assign_quiet fun _ _ _ _ => .fixed fun _ _ => by calm
-      · exact .none
-    · refine .bind h fun i _ _ _ => ?_
-      cases i
-      · refine .bind (rvalue_quiet (k _)) fun _ _ _ _ => .fixed fun _ hf => .fixed fun _ _ =>
-          .fixed fun _ _ => .fixed fun _ _ => .fixed fun _ _ =>
-          .bind assign_quiet fun _ _ _ _ => .fixed fun _ _ => ?_
-        have := fetch_quiet hf
-        calm
-      · exact .none
+    · exact .bind h fun _ _ _ _ => .bind (rvalue_quiet (k _)) fun _ _ _ _ => .fixed fun _ _ =>
+        .fixed fun _ _ => .bind store_quiet fun _ _ _ _ => .fixed fun _ _ => by calm
+    · refine .bind h fun _ _ _ _ => .bind (rvalue_quiet (k _)) fun _ _ _ _ => .fixed fun _ hf =>
+        .fixed fun _ _ => .fixed fun _ _ => .fixed fun _ _ => .fixed fun _ _ =>
+        .bind store_quiet fun _ _ _ _ => .fixed fun _ _ => ?_
+      have := fetch_quiet hf
+      calm
     · exact .none
 
 theorem converted_quiet {s t : Ctypes.type} {r : Option (Out Item)} (h : Quiet r) :

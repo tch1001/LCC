@@ -264,12 +264,12 @@ theorem switch_exits (ok : A.Ok) (hx : tr A.K a = some x) (hb : Arms A (wideType
   obtain ⟨z', hz, hw⟩ := Option.bind_eq_some_iff.mp hz
   cases hw
   have htx := tr_ctype ok hx ht
-  rw [htx] at hb
+  rw [show wideType (typeof x.value) = wideType t by rw [← htx, wideType, wideType, calm_switch]] at hb
   refine Runs.of_statement (.step_switch ..) (by only) ?_
   refine value_exits ok hx hu hv fun y v' hy hl hv' => ?_
   subst hl
   have hsel : sem_switch_arg v' (typeof x.value) = some z := by
-    rw [htx]
+    rw [← calm_switch_arg, htx]
     have : ∀ {n}, sem_switch_arg v t = some n → sem_switch_arg v' t = some n := by
       intro n h
       unfold sem_switch_arg at h ⊢

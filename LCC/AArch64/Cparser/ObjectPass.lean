@@ -13,6 +13,8 @@
 import LCC.AArch64.Cparser.ObjectHide
 import LCC.AArch64.Cparser.ObjectTransform
 import LCC.AArch64.Cparser.ObjectHoist
+import LCC.AArch64.Cparser.ObjectReading
+import LCC.AArch64.Cparser.ObjectScatter
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -91,12 +93,18 @@ def fieldsTemps (path : C.exp) : List (C.field × C.init) → List C.typ
   | (f, i) :: fs => initTemps (dot path f) i ++ fieldsTemps path fs
 end
 
+/-- The steps of an initializer of `x`. The driver initializes `x` directly
+    from a literal, without an object for it. -/
+def stepsTemps (x : Nat) : List C.exp → List C.typ
+  | [] => []
+  | e :: es => stepsTemps x es ++ if (scatter N x e).isSome then [] else temps N e
+
 mutual
 def stmtTemps : C.stmt → List C.typ
   | .mk (.Sdo e) _ | .mk (.Sreturn (some e)) _ => temps N e
   | .mk (.Sdecl (.mk _ id t (some i))) _ =>
       match steps N true (.mk (.EVar id) t) i with
-      | some es => tempsList N es
+      | some es => stepsTemps N id.stamp es
       | none => []
   | .mk (.Slabeled _ s) _ => stmtTemps s
   | .mk (.Sseq a b) _ => stmtTemps b ++ stmtTemps a
@@ -131,9 +139,29 @@ def effect (e e' : C.exp) : C.exp :=
     | e' => e'
   else e'
 
-/-- An assignment from a call reads the object after the call. -/
-def assignment (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
-  match isResult N b && fixed a, b' with
+/-- The stamp of the first new object. If `late` holds, the pass uses that calls
+    are local: they change memory only where their log says so. -/
+structure Plan where
+  base : Nat
+  late : Bool := false
+
+instance : Coe Plan Nat := ⟨Plan.base⟩
+
+/-- The place that `hide` makes for the result of a function. The driver puts
+    a returned call into the assignment to it. -/
+def returned : C.exp → Bool
+  | .mk (.EUnop .Oderef (.mk (.EVar r) _)) _ => r.name == "_res"
+  | _ => false
+
+/-- A place that the driver finds after a call on the right. -/
+def computed (a : C.exp) : Bool := reading a && !returned a
+
+theorem computed.reads {a : C.exp} (h : computed a) : reading a := (Bool.and_eq_true_iff.mp h).1
+
+/-- An assignment from a call reads the object after the call. The place is
+    also found after the call, as the driver does it. -/
+def assignment (late : Bool) (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
+  match isResult N b && (fixed a || (late && computed a)), b' with
   | true, .mk (.EBinop .Ocomma c x _) _ => .mk (.EBinop .Ocomma c (.mk (.EBinop .Oassign a' x u) t) t) t
   | _, b' => .mk (.EBinop .Oassign a' b' u) t
 
@@ -154,13 +182,15 @@ end
 
 /-- An assignment of an initializer. If the driver puts other assignments
     before the call, it does not see that the value is a call. -/
-def setting (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
-  if withLiteral b then .mk (.EBinop .Oassign a' b' u) t else assignment N a b a' b' u t
+def setting (late : Bool) (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
+  if withLiteral b then .mk (.EBinop .Oassign a' b' u) t else assignment N late a b a' b' u t
 
 /-- The address of the object `σ` after the assignments to it. -/
 def chain (σ : C.ident) (t : C.typ) : List C.exp → C.exp
   | [] => .mk (.EUnop .Oaddrof (.mk (.EVar σ) t)) (.TPtr t [])
   | e :: es => .mk (.EBinop .Ocomma e (chain σ t es) tag) (.TPtr t [])
+
+variable (base : Plan)
 
 mutual
 /-- `k` objects are in use after the expression. -/
@@ -171,7 +201,7 @@ def pass (k : Nat) : C.exp → C.exp
       let a' := pass (k + (temps N b).length) a
       let b' := pass k b
       match op with
-      | .Oassign => assignment N a b a' b' u t
+      | .Oassign => assignment N base.late a b a' b' u t
       | .Ocomma => .mk (.EBinop .Ocomma (effect N a a') b' u) t
       | op => .mk (.EBinop op a' b' u) t
   | .mk (.EConditional c a b) t =>
@@ -198,7 +228,7 @@ def passList (k : Nat) : List C.exp → List C.exp
 
 /-- The assignments of an initializer to the object `σ`. -/
 def passInit (k : Nat) (σ : C.ident) (path : C.exp) : C.init → List C.exp
-  | .Init_single e => [setting N path e (into σ path) (pass k e) path.etyp path.etyp]
+  | .Init_single e => [setting N base.late path e (into σ path) (pass k e) path.etyp path.etyp]
   | .Init_array is =>
       match N.unroll path.etyp with
       | .TArray t (some n) _ => passElements k σ path t n.toNat 0 is
@@ -226,7 +256,7 @@ def passFull (k : Nat) (e : C.exp) : C.exp := full N (pass N base k e)
 def passStep (k : Nat) (e : C.exp) : C.exp :=
   match e with
   | .mk (.EBinop .Oassign a b u) t =>
-      setting N a b (pass N base (k + (temps N b).length) a) (pass N base k b) u t
+      setting N base.late a b (pass N base (k + (temps N b).length) a) (pass N base k b) u t
   | e => effect N e (pass N base k e)
 
 /-- An assignment of an initializer. The right side is an expression of its own. -/
@@ -240,9 +270,11 @@ def step (e : C.exp) : C.exp :=
 /-- A full expression whose value is not used. -/
 def passDo (k : Nat) (e : C.exp) : C.stmt := here (.Sdo (full N (effect N e (pass N base k e))))
 
-def passDos (k : Nat) : List C.exp → List C.stmt
+def passDos (x k : Nat) : List C.exp → List C.stmt
   | [] => []
-  | e :: es => here (.Sdo (step N (passStep N base (k + (tempsList N es).length) e))) :: passDos k es
+  | e :: es => (match scatter N x e with
+      | some es' => es'.map fun e => here (.Sdo (step N e))
+      | none => [here (.Sdo (step N (passStep N base (k + (stepsTemps N x es).length) e)))]) ++ passDos x k es
 
 def passDecl (k : Nat) : C.decl → List C.stmt
   | .mk s id ty i =>
@@ -251,7 +283,7 @@ def passDecl (k : Nat) : C.decl → List C.stmt
       | none => []
       | some i =>
         match steps N true (.mk (.EVar id) ty) i with
-        | some es => passDos N base k es
+        | some es => passDos N base id.stamp k es
         | none => [noStep]
     else [noStep]
 
@@ -335,6 +367,11 @@ def fieldsSites (k : Nat) (path : C.exp) : List (C.field × C.init) → List C.d
       initSites k (dot path f) i
 end
 
+def stepsSites (x k : Nat) : List C.exp → List C.decl
+  | [] => []
+  | e :: es => stepsSites x k es ++
+      if (scatter N x e).isSome then [] else literalSites N base (k + (stepsTemps N x es).length) e
+
 mutual
 /-- The objects of blocks and literals in the order of the driver. -/
 def stmtSites (k : Nat) : C.stmt → List C.decl
@@ -343,7 +380,7 @@ def stmtSites (k : Nat) : C.stmt → List C.decl
       (match d with
         | .mk _ id t (some i) =>
             match steps N true (.mk (.EVar id) t) i with
-            | some es => listSites N base k es
+            | some es => stepsSites N base id.stamp k es
             | none => []
         | _ => []) ++ [declared (d.id, d.ty)]
   | .mk (.Slabeled _ s) _ => stmtSites k s
@@ -488,16 +525,16 @@ def fits (p : C.program) (os : List Object) : Bool :=
     equalUses (builtinUses used' seen) (builtinUses used seen)
 
 /-- The unit from Elab in normal form. -/
-def normal (p : C.program) (N₀ : Names := {}) : Option C.program := do
+def normal (p : C.program) (N₀ : Names := {}) (late : Bool := false) : Option C.program := do
   let q := hide (← names p N₀) p
   let N ← names q N₀
-  guard (fits N (top q) q (← objects q))
-  return lowerProgram N (top q) q
+  guard (fits N ⟨top q, late⟩ q (← objects q))
+  return lowerProgram N ⟨top q, late⟩ q
 
 /-- The driver's output is this normal form, up to the differences that
     `Objects.validate` allows. -/
-def validate (p q : C.program) (N₀ : Names := {}) : Bool :=
-  match normal p N₀ with
+def validate (p q : C.program) (N₀ : Names := {}) (late : Bool := false) : Bool :=
+  match normal p N₀ late with
   | some r => Objects.validate r q N₀
   | none => false
 

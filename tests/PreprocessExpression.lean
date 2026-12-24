@@ -29,7 +29,12 @@ private def branch (expr : String) : Option String :=
 #guard branch "9223372036854775807 + 1" == none
 #guard branch "9223372036854775807 * 2" == none
 #guard branch "1 - 2" == none
-#guard branch "1 << 1" == none
+#guard branch "1 << 1" == some "Y\n"
+#guard branch "(4 << 16) + 9 >= ((4) << 16) + (10)" == some "N\n"
+#guard branch "1 << 2 + 1 == 8 && 255 >> 4 == 15" == some "Y\n"
+#guard branch "1 << 62" == some "Y\n"
+#guard branch "1 << 63" == none
+#guard branch "1 >> 64" == none
 #guard branch "0 && 1 / 0" == none
 #guard branch "1 / 0" == none
 #guard branch "0x" == none
@@ -37,6 +42,15 @@ private def branch (expr : String) : Option String :=
 #guard branch "(1)(2)" == none
 #guard branch "defined(1)" == none
 #guard branch "defined(" == none
-#guard branch "1 ? 2 : 3" == none
+#guard branch "1 ? 2 : 3" == some "Y\n"
+#guard branch "0 ? 1 : 0 ? 1 : 2" == some "Y\n"
+#guard branch "1 ? 1 ? 0 : 1 : 1" == some "N\n"
+#guard branch "(1 || 0 ? 0 : 1) + (0 ? 1 : 0)" == some "N\n"
+#guard branch "1 ? 2" == none
+#guard branch "1 : 2" == none
+#guard branch "1 ? (2 : 3)" == none
+#guard branch "1 ? 1 : 1 / 0" == none
+#guard branch "201112L >= 199901L && 0x10UL == 16u && 3LLU == 3ull" == some "Y\n"
+#guard branch "1lL" == none
 #guard branch "1 >" == none
 #guard branch "((X)" == none

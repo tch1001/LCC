@@ -106,7 +106,7 @@ theorem Here.goto (here : Here A zones img library ge f b o base i rs s) {a : Ad
     · intro b' ef hpc' hf'
       obtain ⟨rfl, -⟩ := Val.Vptr.inj (Eq.trans (show Val.Vptr b _ = _ from rfl) hpc')
       cases here.func.symm.trans hf'
-    · intro hpc'
+    · intro n hpc'
       cases Eq.trans (show Val.Vptr b _ = _ from rfl) hpc'
   · contradiction
 

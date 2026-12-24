@@ -74,7 +74,7 @@ structure Proper (P : Effect) : Prop where
   frame : ∀ {σ σ' X W T}, P σ σ' X W T → ∀ b o, ¬ W b o → σ' b o = σ b o
   cong : ∀ {σ σ' X W T}, P σ σ' X W T → Moves (P · · X W T) σ σ' X W
 
-theorem Proper.den (hS : Local S) (K : kind) (a : expr) (v : Val) :
+theorem Proper.den (hS : Local S) (K : Mode) (a : expr) (v : Val) :
     Proper fun σ σ' X W T => Den S j σ K a v σ' X W T :=
   ⟨fun h => (h.facts hS).1, fun h => (h.facts hS).2, fun h => h.cong hS⟩
 
@@ -234,7 +234,7 @@ theorem Reach.both (hP : Proper P) (hQ : Proper Q) (hk : Keeps S.base m)
 variable {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val}
 
 theorem fetch_place (hk : Keeps S.base m) (h : fetch K t m (.place b o) = some (v, Y)) :
-    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch S.base t σ b o v X) m Y := by
+    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch S.base t σ b o .Full v X) m Y := by
   refine ⟨hk, Pos.le_refl _, fun σ hσ => ?_⟩
   unfold fetch at h
   dsimp only at h
@@ -255,7 +255,7 @@ theorem fetch_place (hk : Keeps S.base m) (h : fetch K t m (.place b o) = some (
     have hb : valid_block S.base b :=
       Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha' (by constructor))
     refine ⟨σ, range b (POfs.unsigned o) (size_chunk chunk), no, ⟨rfl, rfl, rfl, ?_⟩, hσ, ?_, fun _ _ h => h.elim⟩
-    · have := Fetch.value (σ := σ) chunk hmode (by simpa [guard] using hv) hle ha'
+    · have := Fetch.value (σ := σ) chunk hmode hle ha'
       rw [bytes_congr (d := contents m b) fun i _ _ => hσ b i hb] at this
       rwa [getN_bytes]
     · rintro c i ⟨rfl, hc⟩
@@ -270,7 +270,7 @@ theorem fetch_place (hk : Keeps S.base m) (h : fetch K t m (.place b o) = some (
 
 theorem assign_place (hk : Keeps S.base m) (he : S.env = K.env)
     (h : assign K t b o v m = some ((), m₁, Z)) :
-    Reach S m (fun σ σ' X W T => Store S.base S.env t σ b o v σ' X W ∧ T = []) m₁ Z := by
+    Reach S m (fun σ σ' X W T => Store S.base S.env t σ b o .Full v v σ' X W ∧ T = []) m₁ Z := by
   obtain ⟨hn, hacc⟩ := assign_keeps h
   refine ⟨hk.same hn hacc, by rw [hn]; exact Pos.le_refl _, fun σ hσ => ?_⟩
   unfold assign at h
@@ -286,7 +286,7 @@ theorem assign_place (hk : Keeps S.base m) (he : S.env = K.env)
     have ha := hk.valid_access.mp (Mem.store_valid_access_3 _ _ _ _ _ _ hs)
     have hb : valid_block S.base b :=
       Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha (by constructor))
-    refine ⟨_, _, _, ⟨.value chunk v hmode (by simpa [guard] using hv) hle ha, rfl⟩, ?_, ?_, ?_⟩
+    refine ⟨_, _, _, ⟨.value chunk v hmode hle ha, rfl⟩, ?_, ?_, ?_⟩
     · intro c i hc
       rw [store_contents hs]
       simp only [put]
@@ -346,5 +346,100 @@ theorem assign_place (hk : Keeps S.base m) (he : S.env = K.env)
           Writes.append.mpr (.inr (Writes.span.mpr ⟨rfl, h₁, h₂⟩))⟩
     · contradiction
   · contradiction
+
+/-- The address of an object or bit-field, and its bits. -/
+def spot : Item → Option (Block × Ptrofs × bitfield)
+  | .place b o => some (b, o, .Full)
+  | .bits b o sz sg pos width => some (b, o, .Bits sz sg pos width)
+  | .value _ => none
+
+/-- A bit-field has the type of its values. -/
+def Typed (t : Ctypes.type) : bitfield → Prop
+  | .Full => True
+  | .Bits sz sg _ width => t = memberType sz sg width
+
+theorem Typed.item {i : Item} {f : bitfield} (hi : spot i = some (b, o, f)) (ht : Typed t f) : i.type t = t := by
+  cases i <;> cases hi
+  · rfl
+  · exact ht.symm
+
+theorem Typed.bits {sz : intsize} {sg : signedness} {pos width : Int} (ht : Typed t (.Bits sz sg pos width))
+    (hf : fits sz pos width = true) : Bits t sz sg pos width := by
+  simp only [fits, Bool.and_eq_true, decide_eq_true_eq] at hf
+  obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hf
+  exact ⟨⟨_, ht⟩, h₁, ⟨h₂, h₃⟩, h₄⟩
+
+/-- The carrier of a bit-field in the cells. -/
+theorem carrier_reach (hk : Keeps S.base m) {sz : intsize} {c : Int32} (h : carrier m b o sz = some c) :
+    POfs.unsigned o + size_chunk (Cop.chunk_for_carrier sz) ≤ I64.modulus ∧
+      Mem.valid_access S.base (Cop.chunk_for_carrier sz) b (POfs.unsigned o) .Readable ∧
+      valid_block S.base b ∧ ∀ σ, Like S.base m σ → Carries σ b o sz c := by
+  unfold carrier at h
+  split at h <;> try contradiction
+  rename_i c' hl
+  cases h
+  simp only [Mem.loadv] at hl
+  split at hl <;> try contradiction
+  rename_i hle
+  unfold Mem.load at hl
+  split at hl <;> try contradiction
+  rename_i ha
+  have ha' := hk.valid_access.mp ha
+  have hb : valid_block S.base b :=
+    Mem.valid_access_valid_block _ _ _ _ (Mem.valid_access_implies _ _ _ _ _ _ ha' (by constructor))
+  refine ⟨hle, ha', hb, fun σ hσ => ?_⟩
+  unfold Carries
+  rw [bytes_congr (d := contents m b) fun i _ _ => hσ b i hb]
+  rw [getN_bytes] at hl
+  exact Option.some.inj hl
+
+theorem fetch_item {i : Item} {f : bitfield} (hi : spot i = some (b, o, f)) (hk : Keeps S.base m)
+    (h : fetch K t m i = some (v, Y)) :
+    Reach S m (fun σ σ' X W T => σ' = σ ∧ W = no ∧ T = [] ∧ Fetch S.base t σ b o f v X) m Y := by
+  cases i <;> cases hi
+  · exact fetch_place hk h
+  · rename_i sz sg pos width
+    unfold fetch at h
+    dsimp only at h
+    obtain ⟨_, hg, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    have hg : t = memberType sz sg width ∧ fits sz pos width = true := by simpa [guard] using hg
+    obtain ⟨h₁, h₂, hb, h₃⟩ := carrier_reach hk hc
+    refine ⟨hk, Pos.le_refl _, fun σ hσ => ⟨σ, _, no, ⟨rfl, rfl, rfl,
+      .bits (Typed.bits (pos := pos) hg.1 hg.2) h₁ h₂ (h₃ σ hσ)⟩, hσ, ?_, fun _ _ h => h.elim⟩⟩
+    rintro d i ⟨rfl, hd⟩
+    exact .inl ⟨hb, .inl (Reads.span.mpr ⟨rfl, hd⟩)⟩
+
+theorem store_item {i : Item} {f : bitfield} {w : Val} (hi : spot i = some (b, o, f)) (ht : Typed t f)
+    (hk : Keeps S.base m) (he : S.env = K.env) (h : store K t i v m = some (w, m₁, Z)) :
+    Reach S m (fun σ σ' X W T => Store S.base S.env t σ b o f v w σ' X W ∧ T = []) m₁ Z := by
+  cases i <;> cases hi
+  · obtain ⟨⟨⟨⟩, m₂, Z'⟩, hm, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    exact assign_place hk he hm
+  · rename_i sz sg pos width
+    obtain ⟨hn, hacc⟩ := store_keeps h
+    refine ⟨hk.same hn hacc, by rw [hn]; exact Pos.le_refl _, fun σ hσ => ?_⟩
+    unfold store at h
+    dsimp only at h
+    split at h <;> try contradiction
+    obtain ⟨_, hg, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨m', hs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    have hg : fits sz pos width = true := by simpa [guard] using hg
+    obtain ⟨h₁, _, hb, h₃⟩ := carrier_reach hk hc
+    simp only [Mem.storev, if_pos h₁] at hs
+    have ha := hk.valid_access.mp (Mem.store_valid_access_3 _ _ _ _ _ _ hs)
+    refine ⟨_, _, _, ⟨.bits (ht.bits hg) h₁ ha (h₃ σ hσ), rfl⟩, ?_, ?_, ?_⟩
+    · intro c i hc
+      rw [store_contents hs]
+      simp only [put]
+      split
+      · rfl
+      · exact hσ c i hc
+    · exact fun c i hc => .inl ⟨hc.1 ▸ hb, .inl (Reads.append.mpr (.inl (Reads.span.mpr ⟨hc.1.symm, hc.2⟩)))⟩
+    · exact fun c i hc => .inl ⟨hc.1 ▸ hb, Writes.append.mpr (.inr (Writes.span.mpr ⟨hc.1.symm, hc.2⟩))⟩
 
 end LCC.AArch64.Cfrontend.C2CProof.Objects

@@ -62,20 +62,25 @@ structure World where
 
 /-! ## Parts of objects -/
 
-/-- The object and the offset that an access path of an initializer
+/-- The place in the block. -/
+def spotOf : CSemantics.Objects.Item → Option Spot
+  | .place _ o => some ⟨o, .Full⟩
+  | .bits _ o sz sg pos width => some ⟨o, .Bits sz sg pos width⟩
+  | .value _ => none
+
+/-- The object and the place in it that an access path of an initializer
     denotes. -/
-def locate (N : Names) : C.exp → Option (Nat × Ptrofs)
-  | .mk (.EVar i) _ => some (i.stamp, POfs.zero)
+def locate (N : Names) : C.exp → Option (Nat × Spot)
+  | .mk (.EVar i) _ => some (i.stamp, {})
   | .mk (.EBinop .Oindex p (.mk (.EConst (.CInt n .IInt _)) (.TInt .IInt [])) _) _ => do
-      let (k, o) ← locate N p
+      let (k, ⟨o, .Full⟩) ← locate N p | none
       let .Tarray t _ _ ← N.type p.etyp | none
-      return (k, POfs.add o (I64.mul (POfs.repr (Ctypes.sizeof N.env t))
-        (Cop.ptrofs_of_int .Signed (I32.repr n))))
+      return (k, ⟨POfs.add o (I64.mul (POfs.repr (Ctypes.sizeof N.env t))
+        (Cop.ptrofs_of_int .Signed (I32.repr n))), .Full⟩)
   | .mk (.EUnop (.Odot f) p) _ => do
-      let (k, o) ← locate N p
-      match CSemantics.Objects.member N.toComposites f (← N.type p.etyp) .xH o with
-      | some (.place _ q) => some (k, q)
-      | _ => none
+      let (k, ⟨o, .Full⟩) ← locate N p | none
+      let i ← CSemantics.Objects.member N.toComposites f (← N.type p.etyp) .xH o
+      return (k, ← spotOf i)
   | _ => none
 
 /-- A constant for a part of an object, and the expression that Elab made of it. -/
@@ -86,10 +91,10 @@ inductive TypedConstant : Source → C.exp → Prop where
   | null : TypedConstant .null CSemantics.Objects.null
 
 /-- The access path `p` denotes the part of the object with the stamp `k`
-    that `s` initializes. -/
+    that `s` initializes. The declared type of a bit-field does not matter. -/
 structure Aims (N : Names) (k : Nat) (s : Step) (p : C.exp) : Prop where
-  place : locate N p = some (k, s.offset)
-  type : N.type p.etyp = some s.type
+  place : locate N p = some (k, s.spot)
+  type : if s.spot.bits = .Full then N.type p.etyp = some s.type else (N.type p.etyp).isSome
 
 variable (W : World)
 
@@ -107,10 +112,10 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       CSemantics.Scalars.literal k' n = number k m →
       typeOf W.env ρ (.CONSTANT (.CONST_INT s)) = W.names.type ty →
       TypedExpr ρ (.CONSTANT (.CONST_INT s)) (.mk (.EConst (.CInt n k' s')) ty)
-  | char {c s' m n k' ty} : Scalars.character c = some m →
-      CSemantics.Scalars.literal k' n = number .IInt m →
-      typeOf W.env ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) = W.names.type ty →
-      TypedExpr ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) (.mk (.EConst (.CInt n k' s')) ty)
+  | char {enc cs s' m n k k' ty} : charConstant enc cs = some (m, k) →
+      CSemantics.Scalars.literal k' n = number k m →
+      typeOf W.env ρ (.CONSTANT (.CONST_CHAR enc cs)) = W.names.type ty →
+      TypedExpr ρ (.CONSTANT (.CONST_CHAR enc cs)) (.mk (.EConst (.CInt n k' s')) ty)
   | real {f f' k t v ty} : floating f = some (t, v) → CSemantics.Objects.real f' k = some v →
       typeOf W.env ρ (.CONSTANT (.CONST_FLOAT f)) = W.names.type ty →
       TypedExpr ρ (.CONSTANT (.CONST_FLOAT f)) (.mk (.EConst (.CFloat f' k)) ty)
@@ -124,7 +129,7 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       CSemantics.Scalars.literal .IInt n' = number .IInt n →
       typeOf W.env ρ (.VARIABLE x) = W.names.type ty →
       TypedExpr ρ (.VARIABLE x) (.mk (.EConst (.CEnum i n')) ty)
-  | sizeofExpr {a u ty} : sized W.env (typeOf W.env ρ a) = W.names.type u →
+  | sizeofExpr {a u ty} : sized W.env (typeOf ρ.env ρ a) = W.names.type u →
       typeOf W.env ρ (.EXPR_SIZEOF a) = W.names.type ty →
       TypedExpr ρ (.EXPR_SIZEOF a) (.mk (.ESizeof u) ty)
   | sizeofType {n u ty} : sized W.env (typeName ρ n) = W.names.type u →
@@ -147,12 +152,14 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
   | index {a b a' b' u ty} : TypedExpr ρ a a' → TypedExpr ρ b b' →
       typeOf W.env ρ (.INDEX a b) = W.names.type ty →
       TypedExpr ρ (.INDEX a b) (.mk (.EBinop .Oindex a' b' u) ty)
-  | member {a a' f ty} : TypedExpr ρ a a' →
-      typeOf W.env ρ (.MEMBEROF a f) = W.names.type ty →
-      TypedExpr ρ (.MEMBEROF a f) (.mk (.EUnop (.Odot f) a') ty)
-  | arrow {a a' f ty} : TypedExpr ρ a a' →
-      typeOf W.env ρ (.MEMBEROFPTR a f) = W.names.type ty →
-      TypedExpr ρ (.MEMBEROFPTR a f) (.mk (.EUnop (.Oarrow f) a') ty)
+  | offsetof {n ws t v s' m k' ty} : constant ρ (.BUILTIN_OFFSETOF n ws) = some (t, v) →
+      CSemantics.Scalars.literal k' m = v →
+      typeOf W.env ρ (.BUILTIN_OFFSETOF n ws) = W.names.type ty →
+      TypedExpr ρ (.BUILTIN_OFFSETOF n ws) (.mk (.EConst (.CInt m k' s')) ty)
+  | member {a f t ops e} : typeOf W.env ρ a = some t → accesses W.env false t f = some ops →
+      TypedAccess ρ a t ops e → TypedExpr ρ (.MEMBEROF a f) e
+  | arrow {a f t ops e} : typeOf W.env ρ a = some t → accesses W.env true t f = some ops →
+      TypedAccess ρ a t ops e → TypedExpr ρ (.MEMBEROFPTR a f) e
   | cond {c a b c' a' b' s t r ty} : typeOf W.env ρ a = some s → typeOf W.env ρ b = some t →
       branchType s t a b = some r → W.names.type ty = some r →
       TypedExpr ρ c c' → TypedOperand ρ (isNull t a) a a' → TypedOperand ρ (isNull s b) b b' →
@@ -162,7 +169,7 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       TypedExpr ρ (.CAST n (.SINGLE_INIT a)) (.mk (.ECast u a') ty)
   | literal {n is t u i ty ss ps} : typeOf W.env ρ (.CAST n (.COMPOUND_INIT is)) = some t →
       W.names.type u = some t → W.names.type ty = some t →
-      plan ρ W.env true t POfs.zero (.COMPOUND_INIT is) = some ss →
+      plan ρ W.env true t {} (.COMPOUND_INIT is) = some ss →
       parts W.names (.mk (.EVar origin) u) i = some ps → TypedParts ρ ss ps →
       TypedExpr ρ (.CAST n (.COMPOUND_INIT is)) (.mk (.ECompound u i) ty)
   | call {f f' as as' ty} : TypedExpr ρ f f' → TypedArgs ρ as as' →
@@ -170,6 +177,13 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       TypedExpr ρ (.CALL f as) (.mk (.ECall f' as') ty)
   | generic {a as e e'} : selection W.env ρ a as = some e → TypedExpr ρ e e' →
       TypedExpr ρ (.GENERIC a as) e'
+
+/-- The accesses `ops` to an expression of type `t`, the last one first. -/
+inductive TypedAccess (ρ : Scope) : expression → Ty → List C.unary_operator → C.exp → Prop where
+  | nil {a t e} : TypedExpr ρ a e → TypedAccess ρ a t [] e
+  | cons {a t op ops e ty} : TypedAccess ρ a t ops e →
+      accessedType W.env t (op :: ops) = W.names.type ty →
+      TypedAccess ρ a t (op :: ops) (.mk (.EUnop op e) ty)
 
 /-- An operand, or the null pointer that Elab puts in its place. -/
 inductive TypedOperand (ρ : Scope) : Bool → expression → C.exp → Prop where
@@ -187,7 +201,7 @@ inductive TypedParts (ρ : Scope) : List Step → List Part → Prop where
       TypedParts ρ ss ps → TypedParts ρ (⟨o, t, .expr a⟩ :: ss) (.give p e :: ps)
   | constant {s p e ss ps} : Aims W.names origin.stamp s p → TypedConstant s.source e →
       TypedParts ρ ss ps → TypedParts ρ (s :: ss) (.give p e :: ps)
-  | zero {s p e u ty ss ps} : Aims W.names origin.stamp s p → W.names.type ty = some s.type →
+  | zero {s p e u ty ss ps} : Aims W.names origin.stamp s p → (W.names.type ty).isSome →
       TypedConstant s.source e → TypedParts ρ ss ps →
       TypedParts ρ (s :: ss) (.zero (.mk (.EBinop .Oassign p e u) ty) :: ps)
 end
@@ -222,8 +236,9 @@ def checkConstant (s : Source) (e : C.exp) : Checked (TypedConstant s e) :=
   | .null => checkNull e >>= fun h => some ⟨h.down ▸ .null⟩
 
 def checkAims (N : Names) (k : Nat) (s : Step) (p : C.exp) : Checked (Aims N k s p) :=
-  verify (P := locate N p = some (k, s.offset)) >>= fun hp =>
-  verify (P := N.type p.etyp = some s.type) >>= fun ht => some ⟨⟨hp.down, ht.down⟩⟩
+  verify (P := locate N p = some (k, s.spot)) >>= fun hp =>
+  verify (P := if s.spot.bits = .Full then N.type p.etyp = some s.type else (N.type p.etyp).isSome)
+    >>= fun ht => some ⟨⟨hp.down, ht.down⟩⟩
 
 variable (W)
 
@@ -237,12 +252,12 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
           verify (P := CSemantics.Scalars.literal k' n = number k m) >>= fun h =>
           verify (P := typeOf W.env ρ (.CONSTANT (.CONST_INT s)) = W.names.type ty) >>= fun hy =>
           some ⟨.const hl h.down hy.down⟩
-  | .CONSTANT (.CONST_CHAR .EncNone [c]), .mk (.EConst (.CInt n k' _)) ty =>
-      match hl : Scalars.character c with
+  | .CONSTANT (.CONST_CHAR enc cs), .mk (.EConst (.CInt n k' _)) ty =>
+      match hl : charConstant enc cs with
       | none => none
-      | some m =>
-          verify (P := CSemantics.Scalars.literal k' n = number .IInt m) >>= fun h =>
-          verify (P := typeOf W.env ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) = W.names.type ty)
+      | some (m, k) =>
+          verify (P := CSemantics.Scalars.literal k' n = number k m) >>= fun h =>
+          verify (P := typeOf W.env ρ (.CONSTANT (.CONST_CHAR enc cs)) = W.names.type ty)
             >>= fun hy =>
           some ⟨.char hl h.down hy.down⟩
   | .CONSTANT (.CONST_FLOAT f), .mk (.EConst (.CFloat f' k)) ty =>
@@ -272,7 +287,7 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
           some ⟨.enumerator hx h.down hy.down⟩
       | _ => none
   | .EXPR_SIZEOF a, .mk (.ESizeof u) ty =>
-      verify (P := sized W.env (typeOf W.env ρ a) = W.names.type u) >>= fun h =>
+      verify (P := sized W.env (typeOf ρ.env ρ a) = W.names.type u) >>= fun h =>
       verify (P := typeOf W.env ρ (.EXPR_SIZEOF a) = W.names.type ty) >>= fun hy =>
       some ⟨.sizeofExpr h.down hy.down⟩
   | .TYPE_SIZEOF n, .mk (.ESizeof u) ty =>
@@ -313,18 +328,27 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
       checkExpr ρ b b' >>= fun hb =>
       verify (P := typeOf W.env ρ (.INDEX a b) = W.names.type ty) >>= fun hy =>
       some ⟨.index ha.down hb.down hy.down⟩
-  | .MEMBEROF a f, .mk (.EUnop (.Odot g) a') ty =>
-      if hf : g = f then
-        checkExpr ρ a a' >>= fun ha =>
-        verify (P := typeOf W.env ρ (.MEMBEROF a f) = W.names.type ty) >>= fun hy =>
-        some ⟨by subst hf; exact .member ha.down hy.down⟩
-      else none
-  | .MEMBEROFPTR a f, .mk (.EUnop (.Oarrow g) a') ty =>
-      if hf : g = f then
-        checkExpr ρ a a' >>= fun ha =>
-        verify (P := typeOf W.env ρ (.MEMBEROFPTR a f) = W.names.type ty) >>= fun hy =>
-        some ⟨by subst hf; exact .arrow ha.down hy.down⟩
-      else none
+  | .BUILTIN_OFFSETOF n ws, .mk (.EConst (.CInt m k' _)) ty =>
+      match hl : constant ρ (.BUILTIN_OFFSETOF n ws) with
+      | none => none
+      | some (_, v) =>
+          verify (P := CSemantics.Scalars.literal k' m = v) >>= fun h =>
+          verify (P := typeOf W.env ρ (.BUILTIN_OFFSETOF n ws) = W.names.type ty) >>= fun hy =>
+          some ⟨.offsetof hl h.down hy.down⟩
+  | .MEMBEROF a f, e =>
+      match ht : typeOf W.env ρ a with
+      | none => none
+      | some t =>
+          match ho : accesses W.env false t f with
+          | none => none
+          | some ops => checkAccess ρ a t ops e >>= fun h => some ⟨.member ht ho h.down⟩
+  | .MEMBEROFPTR a f, e =>
+      match ht : typeOf W.env ρ a with
+      | none => none
+      | some t =>
+          match ho : accesses W.env true t f with
+          | none => none
+          | some ops => checkAccess ρ a t ops e >>= fun h => some ⟨.arrow ht ho h.down⟩
   | .QUESTION c a b, .mk (.EConditional c' a' b') ty =>
       match hs : typeOf W.env ρ a, ht : typeOf W.env ρ b with
       | some s, some t =>
@@ -348,7 +372,7 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
       | some t =>
           verify (P := W.names.type u = some t) >>= fun hu =>
           verify (P := W.names.type ty = some t) >>= fun hy =>
-          match hs : plan ρ W.env true t POfs.zero (.COMPOUND_INIT is),
+          match hs : plan ρ W.env true t {} (.COMPOUND_INIT is),
               hp : parts W.names (.mk (.EVar origin) u) i with
           | some ss, some ps =>
               checkParts ρ (.COMPOUND_INIT is) ss (plan_within hs) ps >>= fun h =>
@@ -366,6 +390,20 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
   | _, _ => none
 termination_by (sizeOf e, 0)
 decreasing_by all_goals (try have := selection_size hs); (simp_wf <;> omega)
+
+def checkAccess (ρ : Scope) (a : expression) (t : Ty) (ops : List C.unary_operator) (e : C.exp) :
+    Checked (TypedAccess W ρ a t ops e) :=
+  match ops, e with
+  | [], e => checkExpr ρ a e >>= fun h => some ⟨.nil h.down⟩
+  | op :: ops, .mk (.EUnop op' e) ty =>
+      if ho : op' = op then
+        checkAccess ρ a t ops e >>= fun h =>
+        verify (P := accessedType W.env t (op :: ops) = W.names.type ty) >>= fun hy =>
+        some ⟨by subst ho; exact .cons h.down hy.down⟩
+      else none
+  | _, _ => none
+termination_by (sizeOf a, ops.length + 1)
+decreasing_by all_goals (simp_wf <;> omega)
 
 def checkOperand (ρ : Scope) (null : Bool) (e : expression) (t : C.exp) :
     Checked (TypedOperand W ρ null e t) :=
@@ -401,7 +439,7 @@ def checkParts (ρ : Scope) (i : init_expression) (ss : List Step)
       some ⟨.constant ha.down h.down hs.down⟩
   | s :: ss, .zero (.mk (.EBinop .Oassign p e _) ty) :: ps =>
       checkAims W.names origin.stamp s p >>= fun ha =>
-      verify (P := W.names.type ty = some s.type) >>= fun hy =>
+      verify (P := (W.names.type ty).isSome) >>= fun hy =>
       checkConstant s.source e >>= fun h =>
       checkParts ρ i ss (fun s hs => within s (List.mem_cons_of_mem _ hs)) ps >>= fun hs =>
       some ⟨.zero ha.down hy.down h.down hs.down⟩
@@ -426,7 +464,7 @@ inductive TypedSource (ρ : Scope) : Source → C.exp → Prop where
 
 /-- An assignment to a part of the object with the stamp `k`. -/
 inductive TypedStep (ρ : Scope) (k : Nat) : Step → C.exp → Prop where
-  | mk {s p e u ty} : Aims W.names k s p → W.names.type ty = some s.type →
+  | mk {s p e u ty} : Aims W.names k s p → (W.names.type ty).isSome →
       TypedSource W ρ s.source e → TypedStep ρ k s (.mk (.EBinop .Oassign p e u) ty)
 
 inductive TypedSteps (ρ : Scope) (k : Nat) : List Step → List C.exp → Prop where
@@ -438,7 +476,7 @@ inductive TypedSteps (ρ : Scope) (k : Nat) : List Step → List C.exp → Prop 
     make the same assignments. -/
 inductive TypedInit (ρ : Scope) (fill : Bool) (t : Ty) (i : init_expression) (id : C.ident)
     (ty : C.typ) (i' : C.init) : Prop where
-  | mk {ss es} : plan ρ W.env fill t POfs.zero i = some ss →
+  | mk {ss es} : plan ρ W.env fill t {} i = some ss →
       CSemantics.Objects.steps W.names fill (.mk (.EVar id) ty) i' = some es →
       TypedSteps W ρ id.stamp ss es → TypedInit ρ fill t i id ty i'
 
@@ -451,7 +489,7 @@ def checkStep (ρ : Scope) (k : Nat) (s : Step) (e : C.exp) : Checked (TypedStep
   match e with
   | .mk (.EBinop .Oassign p e _) ty =>
       checkAims W.names k s p >>= fun ha =>
-      verify (P := W.names.type ty = some s.type) >>= fun hy =>
+      verify (P := (W.names.type ty).isSome) >>= fun hy =>
       checkSource W ρ s.source e >>= fun h => some ⟨.mk ha.down hy.down h.down⟩
   | _ => none
 
@@ -465,7 +503,7 @@ def checkSteps (ρ : Scope) (k : Nat) : (ss : List Step) → (es : List C.exp) �
 
 def checkInit (ρ : Scope) (fill : Bool) (t : Ty) (i : init_expression) (id : C.ident)
     (ty : C.typ) (i' : C.init) : Checked (TypedInit W ρ fill t i id ty i') :=
-  match hs : plan ρ W.env fill t POfs.zero i,
+  match hs : plan ρ W.env fill t {} i,
       he : CSemantics.Objects.steps W.names fill (.mk (.EVar id) ty) i' with
   | some ss, some es => checkSteps W ρ id.stamp ss es >>= fun h => some ⟨.mk hs he h.down⟩
   | _, _ => none

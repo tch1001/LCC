@@ -1,6 +1,49 @@
-import LCC.Cparser.Preprocess.Unique
+/-
+  Every text has at most one list of preprocessing tokens, and the scanner
+  finds it.
+-/
+import LCC.Cparser.Preprocess.TokensProof
 
 namespace LCC.Cparser.Preprocess
+
+theorem MaxPath.unique (a : MaxPath s input piece tail) (b : MaxPath s input piece' tail') :
+    piece = piece' ∧ tail = tail' := by
+  simpa using (a.consume_eq []).symm.trans (b.consume_eq [])
+
+theorem Longest.unique (a : Longest ps input sym tail) (b : Longest ps input sym' tail') :
+    sym = sym' ∧ tail = tail' := by
+  have size := Nat.le_antisymm (b.2.2 _ a.1 ⟨_, a.2.1.symm⟩) (a.2.2 _ b.1 ⟨_, b.2.1.symm⟩)
+  have eq := a.2.1.symm.trans b.2.1
+  have left := congrArg (List.take sym.toList.length) eq
+  have right := congrArg (List.drop sym.toList.length) eq
+  simp only [List.take_left] at left
+  simp only [List.drop_left] at right
+  rw [size, List.take_left] at left
+  rw [size, List.drop_left] at right
+  exact ⟨by simpa using congrArg String.ofList left, right⟩
+
+theorem One.unique (a : One input tok tail) (b : One input tok' tail') :
+    tok = tok' ∧ tail = tail' := by
+  cases a <;> cases b <;> grind [→ MaxPath.unique, → Longest.unique]
+
+theorem Scans.unique (a : Scans input ts) (b : Scans input ts') : ts = ts' := by
+  induction a generalizing ts' with
+  | nil =>
+    cases b with
+    | nil => rfl
+    | cons head _ => cases head
+  | cons head _ ih =>
+    cases b with
+    | nil => cases head
+    | cons other rest =>
+      obtain ⟨rfl, rfl⟩ := head.unique other
+      rw [ih rest]
+
+theorem Tokenizes.unique (a : Tokenizes source ts) (b : Tokenizes source ts') : ts = ts' := by
+  obtain ⟨_, h, scan⟩ := a
+  obtain ⟨_, h', scan'⟩ := b
+  cases Option.some.inj ((physical_iff.mpr h).symm.trans (physical_iff.mpr h'))
+  exact scan.unique scan'
 
 private theorem punct_exists {p : String} {ps : Tokens} (mem : p ∈ ps) (pre : p.toList <+: cs) :
     ∃ sym tail, punct cs ps = some (sym, tail) := by
@@ -97,14 +140,5 @@ theorem Tokenizes.complete (h : Tokenizes source ts) : tokens source = some ts :
   obtain ⟨cs, physical, scan⟩ := h
   exact Option.bind_eq_some_iff.mpr ⟨cs, physical_iff.mpr physical, by
     simpa using scan.complete cs.length [] (Nat.le_refl _)⟩
-
-theorem Parses.complete (h : Parses input ds) : input.mapM line = some ds := by
-  induction h with
-  | nil => rfl
-  | cons hd _ ih => simp [List.mapM_cons, hd, ih]
-
-theorem Reads.complete (h : Reads source ds) : readSource source = some ds := by
-  obtain ⟨ts, lexical, parse⟩ := h
-  exact Option.bind_eq_some_iff.mpr ⟨ts, lexical.complete, parse.complete⟩
 
 end LCC.Cparser.Preprocess

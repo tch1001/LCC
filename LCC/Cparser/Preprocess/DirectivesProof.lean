@@ -17,6 +17,34 @@ inductive Chooses (defs : Macros) : Bool → Condition → Bool → Prop
   | inactive : Chooses defs false test false
   | test : Truth defs test b → Chooses defs true (neg, test) (neg != b)
 
+theorem parts_flatten (depth : Nat) (ls : List Tokens) : (parts depth ls).flatten = joined ls := by
+  induction ls generalizing depth with
+  | nil => rfl
+  | cons l ls ih =>
+    have := ih (nesting depth l)
+    simp only [parts, joined]
+    split
+    · rename_i h; rw [h] at this; simp [← this]
+    · rename_i h; rw [h] at this
+      split <;> simp [← this]
+
+theorem expandLines_sound (h : expandLines fuel defs ls = some out) : Expands defs [] (joined ls) out := by
+  replace h := Option.or_eq_some_iff.mp h
+  rcases h with h | ⟨_, h⟩
+  · obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [← parts_flatten 0]
+    clear h
+    generalize parts 0 ls = ps at hv
+    induction ps generalizing vs with
+    | nil => simp at hv; subst hv; exact ⟨[], .nil, rfl⟩
+    | cons p ps ih =>
+      rw [List.mapM_cons] at hv
+      obtain ⟨v, first, after⟩ := Option.bind_eq_some_iff.mp hv
+      obtain ⟨vs, rest, eq⟩ := Option.bind_eq_some_iff.mp after
+      cases Option.some.inj eq
+      exact (expand_sound first).append (ih _ rest)
+  · exact expand_sound h
+
 theorem choose_sound (h : choose fuel defs enabled test = some b) :
     Chooses defs enabled test b := by
   rcases test with ⟨neg, test⟩
@@ -38,7 +66,8 @@ theorem choose_sound (h : choose fuel defs enabled test = some b) :
       exact .expression (resolveDefined_sound resolve) (expand_sound expansion) (Expression.eval_sound evaluated)
 
 inductive Skippable : Directive → Prop
-  | text : Skippable (.text ts)
+  | text : Skippable (.text ls)
+  | null : Skippable .null
   | define : Skippable (.define name value)
   | undef : Skippable (.undef name)
   | includeFile : Skippable (.includeFile name)
@@ -46,13 +75,16 @@ inductive Skippable : Directive → Prop
 
 /-- Local operational semantics. Entering and leaving included sources
     is handled by the file semantics. No rule accepts an active #error,
-    a stray branch, a second #else or an existing macro's redefinition. -/
+    a stray branch, a second #else or another definition of an existing macro. -/
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
-  | text : active s.stack = true → Expands s.defs [] ts out →
-      Step s (.text ts) s (.emit (compact out))
+  | text : active s.stack = true → Expands s.defs [] (joined ls) out →
+      Step s (.text ls) s (.emit (compact out))
+  | null : active s.stack = true → Step s .null s (.emit [])
   | define : active st = true → defs.lookup name = none →
       Step ⟨defs, st⟩ (.define name value) ⟨(name, value) :: defs, st⟩ (.emit [])
+  | again : active s.stack = true → s.defs.lookup name = some old → old.same value = true →
+      Step s (.define name value) s (.emit [])
   | undef : active st = true →
       Step ⟨defs, st⟩ (.undef name) ⟨defs.filter (·.1 != name), st⟩ (.emit [])
   | includeFile : active s.stack = true →
@@ -91,12 +123,16 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
     cases stack with
     | nil => contradiction
     | cons => cases Option.some.inj h; exact .finish
-  | text ts =>
+  | text ls =>
     cases a : active stack <;> simp [step, a] at h
     · obtain ⟨rfl, rfl⟩ := h; exact .skip a .text
     · obtain ⟨_, result, eq⟩ := Option.bind_eq_some_iff.mp h
       cases Option.some.inj eq
-      exact .text a (expand_sound result)
+      exact .text a (expandLines_sound result)
+  | null =>
+    cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
+    · exact .skip a .null
+    · exact .null a
   | define name value =>
     cases a : active stack <;> simp [step, a, guard] at h
     · obtain ⟨rfl, rfl⟩ := h; exact .skip a .define
@@ -105,7 +141,11 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
         simp [defn] at h
         obtain ⟨rfl, rfl⟩ := h
         exact .define a defn
-      | some => simp [defn] at h; contradiction
+      | some old =>
+        cases same : old.same value <;> simp [defn, same] at h
+        · contradiction
+        · obtain ⟨rfl, rfl⟩ := h
+          exact .again a defn same
   | undef name =>
     cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
     · exact .skip a .undef

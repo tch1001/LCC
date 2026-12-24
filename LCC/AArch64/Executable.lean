@@ -9,39 +9,14 @@
   (`Machine.exec`), of the kernel (`Machine.Kernel`, `Elf.Started`) and of the
   three functions `putchar`, `getchar` and `exit` (`SystemCalls`).
 
-  A program ends with `exit`; if `main` returns, control goes to address 0.
+  A program ends with `exit`, or with the return of `main` (`Machine.ending`).
 -/
 import LCC.AArch64.MachineCompiler
 import LCC.AArch64.Machine.Elf
+import LCC.AArch64.Machine.Behaviors
 
 namespace LCC.AArch64.Executable
 open Smallstep Target Machine
-
-/-! ## Beginnings of behaviors -/
-
-theorem app_cons {e e' : Event} {t t' : Trace} {b b' : ProgramBehavior}
-    (h : behavior_app (e :: t) b = behavior_app (e' :: t') b') : e = e' ∧ behavior_app t b = behavior_app t' b' := by
-  rw [show e :: t = [e] ** t from rfl, show e' :: t' = [e'] ** t' from rfl, behavior_app_assoc, behavior_app_assoc] at h
-  generalize behavior_app t b = c at h ⊢
-  generalize behavior_app t' b' = c' at h ⊢
-  cases c <;> cases c' <;> simp only [behavior_app, ProgramBehavior.Terminates.injEq, ProgramBehavior.Diverges.injEq,
-    ProgramBehavior.Reacts.injEq, ProgramBehavior.GoesWrong.injEq, reduceCtorEq] at h ⊢
-  case Reacts.Reacts T T' => exact ⟨congrFun h 0, funext fun n => congrFun h (n + 1)⟩
-  all_goals simpa [Eapp, and_assoc] using h
-
-/-- Two beginnings of the same behavior. -/
-theorem prefixes {t t' : Trace} {b b' : ProgramBehavior} (h : behavior_app t b = behavior_app t' b') :
-    (∃ u, t = t' ++ u) ∨ ∃ u, t' = t ++ u := by
-  induction t generalizing t' b b' with
-  | nil => exact .inr ⟨t', rfl⟩
-  | cons e t ih =>
-    cases t' with
-    | nil => exact .inl ⟨_, rfl⟩
-    | cons e' t' =>
-      obtain ⟨rfl, rest⟩ := app_cons h
-      rcases ih rest with ⟨u, rfl⟩ | ⟨u, rfl⟩
-      · exact .inl ⟨u, rfl⟩
-      · exact .inr ⟨u, rfl⟩
 
 /-! ## The compiler -/
 
@@ -59,43 +34,58 @@ def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) 
       | none => .error (msg "AArch64: the program has no executable file")
     else .error (msg "AArch64: undefined functions")
 
-attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions
+attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions Elf.caller
 
 variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {f : ByteArray} {check : Bool} {s s' : MState}
 
-/-- Behaviors of the process are behaviors of the C program, up to undefined
-    behavior of the program. If the stack of the program has no static bound,
-    the premise is that its executions fit. -/
-theorem executable_correct (h : transf_c_executable syms N p check = .ok f)
+/-- The process up to the return of `main`: its behaviors are behaviors of the
+    C program, up to undefined behavior of the program. If the stack of the
+    program has no static bound, the premise is that its executions fit. -/
+theorem executable_main (h : transf_c_executable syms N p check = .ok f)
     (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
-    ∃ symbols, BackwardSimulation (Csem.semantics p) (process (Elf.zones f N s.sp) symbols s) := by
+    ∃ symbols, BackwardSimulation (Csem.semantics p) (process (Elf.zones f N s.sp) symbols s Caller.address) := by
   obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
   dsimp only at h
   split at h <;> try contradiction
   split at h <;> cases h
   rename_i written
-  exact ⟨_, MachineCompiler.process_correct compiled fits (by assumption) (Elf.started_launch written started)
-    (Elf.written_zones written _)⟩
+  obtain ⟨s', step, sp, ne, ne', launch⟩ := Elf.started_launch written started
+  exact ⟨_, MachineCompiler.process_then compiled fits (by assumption) launch (sp ▸ Elf.written_zones written _)
+    (process_determinate _ _ s _) (process_before step ne ne' _)⟩
+
+/-- **The file and the C program.** The behaviors of the process that Linux
+    creates from the file are behaviors of the program, up to undefined
+    behavior of the program. The program ends when it calls `exit`, or when
+    `main` returns, and the status is one byte. -/
+theorem executable_correct (h : transf_c_executable syms N p check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
+    ∃ symbols, BackwardSimulation (ending (Csem.semantics p)) (running (Elf.zones f N s.sp) symbols s) := by
+  obtain ⟨symbols, sim⟩ := executable_main h fits started
+  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
+  dsimp only at h
+  split at h <;> try contradiction
+  split at h <;> cases h
+  rename_i written
+  exact ⟨symbols, running_backward sim fun _ _ => Elf.returned written started⟩
 
 theorem executable_refines (h : transf_c_executable syms N p check = .ok f)
     (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
-    ∃ symbols, Complements.Refines (Csem.semantics p) (process (Elf.zones f N s.sp) symbols s) :=
+    ∃ symbols, Complements.Refines (ending (Csem.semantics p)) (running (Elf.zones f N s.sp) symbols s) :=
   let ⟨symbols, sim⟩ := executable_correct h fits started
   ⟨symbols, .of_backward sim⟩
 
 /-- What a process has done so far is the beginning of an execution of the C
-    program, or that execution has gone wrong before. This is the statement
-    for a process that calls `exit`: its events up to the exit, with the
-    status, are events of the program. -/
+    program, or that execution has gone wrong before. -/
 theorem executable_run (h : transf_c_executable syms N p check = .ok f)
-    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) {t : Trace}
-    (run : Star (fun _ : Unit => ProcessStep (Elf.zones f N s.sp)) () s t s') :
-    ∃ beh, ProgramBehaves (Csem.semantics p) beh ∧
-      (behavior_prefix t beh ∨ ∃ t' u, beh = .GoesWrong t' ∧ t = t' ++ u) := by
+    (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s) :
+    ∃ symbols, ∀ t s', (running (Elf.zones f N s.sp) symbols s).Star s t s' →
+      ∃ beh, ProgramBehaves (ending (Csem.semantics p)) beh ∧
+        (behavior_prefix t beh ∨ ∃ t' u, beh = .GoesWrong t' ∧ t = t' ++ u) := by
   obtain ⟨symbols, refines⟩ := executable_refines h fits started
-  have run : (process (Elf.zones f N s.sp) symbols s).Star s t s' := run
-  obtain ⟨b, hb⟩ := state_behaves_exists (L := process (Elf.zones f N s.sp) symbols s) s'
-  obtain ⟨beh, source, improves⟩ := refines.preservation _ (.program_runs (L := process (Elf.zones f N s.sp) symbols s) s _ rfl (state_behaves_app (process (Elf.zones f N s.sp) symbols s) run hb))
+  refine ⟨symbols, fun t s' run => ?_⟩
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := running (Elf.zones f N s.sp) symbols s) s'
+  obtain ⟨beh, source, improves⟩ := refines.preservation _ (.program_runs (L := running (Elf.zones f N s.sp) symbols s) s _ rfl
+    (state_behaves_app (running (Elf.zones f N s.sp) symbols s) run hb))
   refine ⟨beh, source, ?_⟩
   rcases improves with rfl | ⟨t', wrong, b', same⟩
   · exact .inl ⟨b, rfl⟩
@@ -104,20 +94,53 @@ theorem executable_run (h : transf_c_executable syms N p check = .ok f)
     · exact .inl ⟨.GoesWrong u, by rw [wrong, e]; rfl⟩
 
 /-- The process of a program without undefined behavior never faults: until
-    `main` returns to address 0, there is always a next step, so every
-    instruction and every access is within the rights of the process. -/
+    it calls `exit_group`, there is always a next step, so every instruction
+    and every access is within the rights of the process. -/
 theorem executable_safe (h : transf_c_executable syms N p check = .ok f)
     (fits : check = false → MachineCompiler.FitsStack syms N p) (started : Elf.Started f N s)
-    (safe : Complements.Satisfies (Csem.semantics p) not_wrong) {t : Trace}
-    (run : Star (fun _ : Unit => ProcessStep (Elf.zones f N s.sp)) () s t s') :
-    s'.pc = 0 ∨ ∃ t' s'', ProcessStep (Elf.zones f N s.sp) s' t' s'' := by
+    (safe : Complements.Satisfies (ending (Csem.semantics p)) not_wrong) :
+    ∃ symbols, ∀ t s', (running (Elf.zones f N s.sp) symbols s).Star s t s' →
+      (∃ status, Ends (Elf.zones f N s.sp) s' status) ∨ ∃ t' s'', ProcessStep (Elf.zones f N s.sp) s' t' s'' := by
   obtain ⟨symbols, refines⟩ := executable_refines h fits started
-  by_cases stuck : s'.pc = 0 ∨ ∃ t' s'', ProcessStep (Elf.zones f N s.sp) s' t' s''
+  refine ⟨symbols, fun t s' run => ?_⟩
+  by_cases stuck : (∃ status, Ends (Elf.zones f N s.sp) s' status) ∨ ∃ t' s'', ProcessStep (Elf.zones f N s.sp) s' t' s''
   · exact stuck
   · simp only [not_or, not_exists] at stuck
-    have wrong : ProgramBehaves (process (Elf.zones f N s.sp) symbols s) (.GoesWrong t) :=
-      .program_runs (L := process (Elf.zones f N s.sp) symbols s) s _ rfl (.state_goes_wrong t s' run stuck.2 fun r final => by
-        cases final with | intro pc => exact stuck.1 pc)
+    have wrong : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) (.GoesWrong t) :=
+      .program_runs (L := running (Elf.zones f N s.sp) symbols s) s _ rfl
+        (.state_goes_wrong t s' run (fun t s step => stuck.2 t s step.1) stuck.1)
     exact (safe _ (refines.is_refinement safe _ wrong)).elim
+
+/-! ## Volatile variables -/
+
+def inMemory : Ident × Globdef Csyntax.fundef Ctypes.type → Ident × Globdef Csyntax.fundef Ctypes.type
+  | (id, .Gvar v) => (id, .Gvar { v with gvar_volatile := false })
+  | d => d
+
+/-- The program with its volatile variables in ordinary memory. For CompCert
+    they belong to a device: a load gives any value. In a process nothing else
+    has access to them, and a load gives the value of the last store, as in
+    CompCert's reference interpreter. The accesses stay volatile, so no pass
+    removes, adds or exchanges any. -/
+def hosted (p : Csyntax.program) : Csyntax.program :=
+  { p with prog_defs := p.prog_defs.map inMemory }
+
+/-- Without volatile variables, nothing changes. -/
+theorem hosted_same (h : ∀ id v, (id, .Gvar v) ∈ p.prog_defs → v.gvar_volatile = false) : hosted p = p := by
+  have : p.prog_defs.map inMemory = p.prog_defs := by
+    refine (List.map_congr_left fun d hd => ?_).trans (List.map_id _)
+    obtain ⟨id, _ | v⟩ := d
+    · rfl
+    · have := h id v hd
+      cases v
+      cases this
+      rfl
+  rw [hosted, this]
+
+/-- The process of a program whose volatile variables are memory. -/
+theorem hosted_correct (h : transf_c_executable syms N (hosted p) check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N (hosted p)) (started : Elf.Started f N s) :
+    ∃ symbols, BackwardSimulation (ending (Csem.semantics (hosted p))) (running (Elf.zones f N s.sp) symbols s) :=
+  executable_correct h fits started
 
 end LCC.AArch64.Executable

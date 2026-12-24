@@ -1,8 +1,9 @@
 /-
   Restricted C conditional expressions. Values and all intermediate results
   stay in the nonnegative range shared by intmax_t and uintmax_t on the
-  supported ABI. Reject overflow, negative results, shifts, division by
-  zero, short-circuit cases with uncheckable operands and unsupported forms.
+  supported ABI. Reject overflow, negative results, division by zero,
+  operands without a value even where C does not evaluate them, and
+  unsupported forms.
 -/
 import LCC.Cparser.Preprocess.Macros
 
@@ -29,14 +30,26 @@ def digits (base : Nat) (cs : Chars) : Option Nat := do
     guard (d < base)
     bounded (base * n + d)) 0
 
-/-- Decimal, octal and hexadecimal, with an optional unsigned suffix.
-    A remaining identifier after preprocessing denotes zero. -/
+/-- The suffixes of integer constants, the longest first. -/
+def suffixes : List Chars :=
+  let u := [['u'], ['U']]
+  let l := [['l', 'l'], ['L', 'L'], ['l'], ['L']]
+  let both := fun l => u.flatMap fun u => [u ++ l, l ++ u]
+  (l.take 2).flatMap both ++ (l.drop 2).flatMap both ++ l ++ u
+
+/-- A constant without its suffix. All values here are values of intmax_t and
+    of uintmax_t, so the suffix has no meaning. -/
+def unsuffixed (cs : Chars) : Chars :=
+  match suffixes.find? (·.isSuffixOf cs) with
+  | some s => cs.take (cs.length - s.length)
+  | none => cs
+
+/-- Decimal, octal and hexadecimal. A remaining identifier after
+    preprocessing denotes zero. -/
 def number (s : String) : Option Nat :=
   if macroName s then some 0
   else
-    let chars := match s.toList.reverse with
-      | 'u' :: rest | 'U' :: rest => rest.reverse
-      | _ => s.toList
+    let chars := unsuffixed s.toList
     match chars with
     | '0' :: 'x' :: cs | '0' :: 'X' :: cs => digits 16 cs
     | '0' :: _ => digits 8 chars
@@ -50,8 +63,9 @@ def rank : String → Option Nat
   | "&" => some 5
   | "==" | "!=" => some 6
   | "<" | ">" | "<=" | ">=" => some 7
-  | "+" | "-" => some 8
-  | "*" | "/" | "%" => some 9
+  | "<<" | ">>" => some 8
+  | "+" | "-" => some 9
+  | "*" | "/" | "%" => some 10
   | _ => none
 
 def applyOp (op : String) (x y : Nat) : Option Nat :=
@@ -67,6 +81,8 @@ def applyOp (op : String) (x y : Nat) : Option Nat :=
   | ">" => some (if x > y then 1 else 0)
   | "<=" => some (if x ≤ y then 1 else 0)
   | ">=" => some (if x ≥ y then 1 else 0)
+  | "<<" => if y < 64 then bounded (x * 2 ^ y) else none
+  | ">>" => if y < 64 then bounded (x / 2 ^ y) else none
   | "+" => bounded (x + y)
   | "-" => if y ≤ x then bounded (x - y) else none
   | "*" => bounded (x * y)
@@ -79,7 +95,19 @@ inductive View where
   | group (body : Tokens)
   | negate (body : Tokens)
   | binary (op : String) (left right : Tokens)
+  | choice (test yes no : Tokens)
   deriving Repr
+
+/-- Cut at the first `mark` outside of parentheses. For `:`, each `?`
+    before it needs its own. -/
+def cut (mark : String) (depth : Nat) (left : Tokens) : Tokens → Option (Tokens × Tokens)
+  | [] => none
+  | t :: ts =>
+    if depth == 0 && t == mark then some (left.reverse, ts)
+    else if t == "(" || (t == "?" && mark == ":") then cut mark (depth + 1) (t :: left) ts
+    else if t == ")" || t == ":" then
+      if depth == 0 then none else cut mark (depth - 1) (t :: left) ts
+    else cut mark depth (t :: left) ts
 
 /-- Record the rightmost operator at the lowest top-level precedence.
     Equal precedence therefore groups to the left. Fail on unbalanced
@@ -101,6 +129,9 @@ def select (depth : Nat) (left : Tokens) (best : Option (Nat × View)) :
       select depth (t :: left) next ts
 
 def view (ts : Tokens) : Option View := do
+  if let some (test, rest) := cut "?" 0 [] ts then
+    let (yes, no) ← cut ":" 0 [] rest
+    return .choice test yes no
   match ← select 0 [] none ts with
   | some (_, op) => return op
   | none =>
@@ -123,6 +154,11 @@ def eval : Nat → Tokens → Option Nat
       let x ← eval fuel left
       let y ← eval fuel right
       applyOp op x y
+    | .choice test yes no =>
+      let b ← eval fuel test
+      let x ← eval fuel yes
+      let y ← eval fuel no
+      return if b == 0 then y else x
 
 end Expression
 end LCC.Cparser.Preprocess
