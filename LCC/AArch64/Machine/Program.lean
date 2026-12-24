@@ -110,7 +110,7 @@ structure Loaded [Caller] (zones : Zones) (img : Image) (lib : Library) (size : 
     A stk = some (s.sp - POfs.repr size) ∧ World A zones img lib.entry (LCC.Genv.globalenv p) s.mem ∧
     MemRel A m s.mem ∧ Layout A zones m
 
-variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
+variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
@@ -208,10 +208,12 @@ theorem Here.plus (h : Here A zones img lib.entry ge f b o base i rs s) (hl : Ho
 
 /-! ## Corresponding states -/
 
-inductive Matches (zones : Zones) (img : Image) (lib : Library) (ge : Genv) : State → MState → Prop where
+/-- `K` has the addresses of blocks that existed at some earlier time. -/
+inductive Matches (K : Place) (zones : Zones) (img : Image) (lib : Library) (ge : Genv) : State → MState → Prop where
   | intro {A : Place} {rs : Regset} {m : Mem} {s : MState} (start : Start A zones rs m s)
       (world : World A zones img lib.entry ge s.mem) (pc : PcRel A ge rs s)
-      (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) : Matches zones img lib ge (.State rs m) s
+      (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0)
+      (kept : ∀ b a, K b = some a → A b = some a) : Matches K zones img lib ge (.State rs m) s
 
 theorem stack_aligned (st : Start A zones rs m s) (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0)
     (al : Expanded.Aligned (rs .SP)) : s.sp.toNat % 16 = 0 := by
@@ -248,30 +250,30 @@ theorem external_stack (sg : Signature) (v : Val) (rs : Regset) :
   unfold loc_external_result
   cases loc_result sg <;> simp only [map_rpair, set_pair, Asm.set, ne, if_false] <;> rfl
 
-theorem internal_step (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
+theorem internal_step (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
     (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i) :
     ∃ A base, Start A zones rs m s ∧ Here A zones img lib.entry ge f b o base i rs s ∧
-      (∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) := by
+      (∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) ∧ ∀ b a, K b = some a → A b = some a := by
   cases h with
-  | @intro A _ _ _ st world pc stack =>
+  | @intro A _ _ _ st world pc stack kept =>
     obtain ⟨base, hb, next, carry⟩ := pc.internal b o f hpc hfun
     obtain ⟨base', hb', placed⟩ := world.internal b f hfun
     cases hb.symm.trans hb'
-    exact ⟨A, base, st, ⟨world, hpc, hfun, hinstr, hb, placed, next, carry⟩, stack⟩
+    exact ⟨A, base, st, ⟨world, hpc, hfun, hinstr, hb, placed, next, carry⟩, stack, kept⟩
 
-theorem internal_simulation (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
+theorem internal_simulation (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
     (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
     (haligned : Expanded.usesSP i = true → Expanded.Aligned (rs .SP))
     (hexec : Expanded.exec img.relocation ge f i rs m = .Next rs' m') :
-    (∃ s', Plus (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State rs' m') s') ∨
-      (distance (.State rs' m') < distance (.State rs m) ∧ Matches zones img lib ge (.State rs' m') s) := by
-  obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
+    (∃ s', Plus (Step zones) lib s E0 s' ∧ Matches K zones img lib ge (.State rs' m') s') ∨
+      (distance (.State rs' m') < distance (.State rs m) ∧ Matches K zones img lib ge (.State rs' m') s) := by
+  obtain ⟨A, base, st, here, stack, kept⟩ := internal_step h hpc hfun hinstr
   obtain ⟨l, holds, size, moves⟩ := instruction_step st here fun hu => stack_aligned st stack (haligned hu)
   obtain ⟨s', ran, st', same, pc', stack'⟩ := moves rs' m' hexec
   obtain ⟨pre, suf, e, -⟩ := find_split hinstr
   have keeps := (checkCode_some here.placed.check).2.2.2 i (by rw [e]; simp)
-  have matched : Matches zones img lib ge (.State rs' m') s' := by
-    refine .intro st' (here.world.congr same) pc' fun b o a h ha => ?_
+  have matched : Matches K zones img lib ge (.State rs' m') s' := by
+    refine .intro st' (here.world.congr same) pc' (fun b o a h ha => ?_) kept
     obtain ⟨o', h'⟩ := stack' keeps b o h
     exact stack b o' a h' ha
   rcases ran with ran | ⟨-, rfl, next⟩

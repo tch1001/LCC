@@ -34,25 +34,26 @@ structure Waiting (stk : Block) (s : List Mach.Stackframe) (q : Int) (j : Meminj
   stack : Stack syms abi p xp stk N j m tm s q
   free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x
 
-inductive Matches : Mach.State → State → Prop where
-  | entry {stk s q j m tm fb ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
+/-- Corresponding states. The stack is the block `stk`. -/
+inductive Matches (stk : Block) : Mach.State → State → Prop where
+  | entry {s q j m tm fb ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr q))
       (pc : ∃ v, Val.inject j (.Vptr fb POfs.zero) v ∧
         rs .PC = Expanded.enter (LCC.Genv.globalenv xp) v)
       (ra : rs (.IR .X30) = Mach.parent_ra s) :
-      Matches (.Callstate s fb ms m) (.State rs tm)
-  | run {stk s f b δ top j m tm fb ms c before ac tf} {rs : Regset}
+      Matches stk (.Callstate s fb ms m) (.State rs tm)
+  | run {s f b δ top j m tm fb ms c before ac tf} {rs : Regset}
       (world : Running syms abi p xp N stk s f b δ top j m tm)
       (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function syms f = .ok tf) (tr : transl_code syms f c before = .ok ac)
       (loc : At abi (LCC.Genv.globalenv xp) tf fb rs ac)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr δ))
       (cached : before = true → Val.inject j (Mach.parent_sp s) (rs (.IR .X15))) :
-      Matches (.State s fb (.Vptr b POfs.zero) c ms m) (.State rs tm)
-  | done {stk s q j m tm ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
+      Matches stk (.State s fb (.Vptr b POfs.zero) c ms m) (.State rs tm)
+  | done {s q j m tm ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr q))
       (pc : rs .PC = Expanded.enter (LCC.Genv.globalenv xp) (Mach.parent_ra s)) :
-      Matches (.Returnstate s ms m) (.State rs tm)
+      Matches stk (.Returnstate s ms m) (.State rs tm)
 end
 
 variable {syms : Symbols} {abi : Archi.AbiKind} {p : Mach.program} {xp : Asm.Program} {N : Int}
@@ -215,15 +216,15 @@ include link cover al pos small
 /-- The simulation relation holds after one or more target steps, or the
     source has only returned from its `Returnstate`. -/
 def Simulated (syms : Symbols) (abi : Archi.AbiKind) (p : Mach.program) (xp : Asm.Program) (N : Int)
-    (rel : Relocation) (s s' : Mach.State) (tr : Trace) (t : State) : Prop :=
-  (∃ t', Plus (Expanded.Step abi rel) (LCC.Genv.globalenv xp) t tr t' ∧ Matches syms abi p xp N s' t') ∨
-    (waits s' < waits s ∧ tr = E0 ∧ Matches syms abi p xp N s' t)
+    (rel : Relocation) (stk : Block) (s s' : Mach.State) (tr : Trace) (t : State) : Prop :=
+  (∃ t', Plus (Expanded.Step abi rel) (LCC.Genv.globalenv xp) t tr t' ∧ Matches syms abi p xp N stk s' t') ∨
+    (waits s' < waits s ∧ tr = E0 ∧ Matches syms abi p xp N stk s' t)
 
 set_option maxHeartbeats 1000000 in
 theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
     (step : Mach.Step abi (returnSite syms abi) (LCC.Genv.globalenv p) s tr s')
-    (match_ : Matches syms abi p xp N s t) (fit : usage abi p s' ≤ N - Expanded.libraryStack) :
-    Simulated syms abi p xp N rel s s' tr t := by
+    (match_ : Matches syms abi p xp N stk s t) (fit : usage abi p s' ≤ N - Expanded.libraryStack) :
+    Simulated syms abi p xp N rel stk s s' tr t := by
   have sym := link.symbols
   cases step with
   | exec_Mlabel s fb sp lbl c ms m =>
@@ -471,7 +472,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
   | exec_function_external s fb ms m _ ms' ef args v m' hfun hargs call hrs =>
     subst hrs
     cases match_ with
-    | @entry _ _ _ _ _ _ _ _ rs world regs fl sp pc ra =>
+    | @entry _ _ _ _ _ _ _ rs world regs fl sp pc ra =>
       obtain ⟨q16, q0, qN⟩ := world.stack.bounds al pos
       obtain ⟨ws, hargs', hws⟩ := external_args_inject regs (sp ▸ world.stack.parent_sp) world.shared.inj hargs
       have room := world.stack.usage

@@ -11,7 +11,7 @@ import LCC.AArch64.Machine.ExtraStep
 namespace LCC.AArch64.Machine
 open Asm Asmgen Smallstep Expand
 
-variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
+variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
   {rs rs' t : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {c : Code}
   {ge' : Senv.T} {chunk : MemoryChunk} {a : BuiltinArg Preg} {v : Val}
 
@@ -166,7 +166,7 @@ theorem aligned_next (h : Expanded.Aligned (rs .SP)) (keep : Keeps [.IR .X16] (n
 
 /-- A whole volatile load of ordinary memory. -/
 theorem vload_step {res : BuiltinRes Preg} {blk : Block} {o' : Ptrofs} {i : Instruction} {body : Code}
-    (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
+    (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
     (hf : LCC.Genv.find_funct_ptr ge blk = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
     (size : Expand.byteSize i = 0) (plain : setsFlags i = false)
     (hbody : Expand.volatileAccess chunk a (vloadAt chunk · · res) = .ok body) (seg : Segment f (o.toNat + 1) body)
@@ -174,7 +174,7 @@ theorem vload_step {res : BuiltinRes Preg} {blk : Block} {o' : Ptrofs} {i : Inst
     (harg : EvalBuiltinArg ge' rs (rs .SP) m a (.Vptr b q)) (hl : Mem.loadv chunk m (.Vptr b q) = some v)
     (hrs : rs' = Expanded.pass body.length (set_res res v (undef_regs [.IR .X16, .IR .X30] rs)))
     (pc : rs' .PC = .Vptr blk o') (ho : o'.toNat = o.toNat + 1 + body.length) :
-    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State rs' m) s' := by
+    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches K zones img lib ge (.State rs' m) s' := by
   have sp : nextinstr rs .SP = rs .SP := by simp [nextinstr, Asm.set]
   obtain ⟨pre, base, ofs, j, t, rfl, hj, run, he, keep⟩ :=
     volatile_setup (rel := img.relocation) (ge := ge) hbody ok (sp ▸ accessible_next ok harg) rfl
@@ -208,7 +208,7 @@ theorem vload_step {res : BuiltinRes Preg} {blk : Block} {o' : Ptrofs} {i : Inst
 
 /-- A whole volatile store to ordinary memory. -/
 theorem vstore_step {src : BuiltinArg Preg} {blk : Block} {o' : Ptrofs} {i : Instruction} {body : Code}
-    (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
+    (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
     (hf : LCC.Genv.find_funct_ptr ge blk = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
     (size : Expand.byteSize i = 0) (plain : setsFlags i = false)
     (hbody : Expand.volatileAccess chunk a (vstoreAt chunk · · src) = .ok body) (seg : Segment f (o.toNat + 1) body)
@@ -217,7 +217,7 @@ theorem vstore_step {src : BuiltinArg Preg} {blk : Block} {o' : Ptrofs} {i : Ins
     (hs : Mem.storev chunk m (.Vptr b q) v = some m')
     (hrs : rs' = Expanded.pass body.length (undef_regs [.IR .X16, .IR .X30] rs))
     (pc : rs' .PC = .Vptr blk o') (ho : o'.toNat = o.toNat + 1 + body.length) :
-    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State rs' m') s' := by
+    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches K zones img lib ge (.State rs' m') s' := by
   have sp : nextinstr rs .SP = rs .SP := by simp [nextinstr, Asm.set]
   obtain ⟨pre, base, ofs, j, t, rfl, hj, run, he, keep⟩ :=
     volatile_setup (rel := img.relocation) (ge := ge) hbody ok (sp ▸ accessible_next ok harg) rfl

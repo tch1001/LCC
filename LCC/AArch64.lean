@@ -32,6 +32,7 @@ import LCC.AArch64.Compiler
 import LCC.AArch64.Selectionaux
 import LCC.AArch64.PrintAsm
 import LCC.AArch64.ExpandedBackend
+import LCC.AArch64.ExpandOverflow
 import LCC.AArch64.MachineCompiler
 import LCC.AArch64.Executable
 import LCC.AArch64.ExpandedLink

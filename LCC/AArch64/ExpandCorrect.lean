@@ -44,14 +44,14 @@ theorem limited_forward (fits : Fits abi syms N p) :
 
 omit [ExternalCalls] in
 theorem matches_initial (link : Linked syms abi p xp) {s : Mach.State} (init : Mach.InitialState p s) :
-    ∃ t, Expanded.InitialState N xp t ∧ Matches syms abi p xp N s t := by
+    ∃ rs m stk, Expanded.InitialState N xp (.State rs m) ∧ rs .SP = .Vptr stk (POfs.repr N) ∧ Matches syms abi p xp N stk s (.State rs m) := by
   cases init with
   | initial_state_intro fb m hm hs =>
     cases ha : Mem.alloc m 0 N with
     | mk tm stk =>
     obtain ⟨sh, free⟩ := Shared.initial ha (LCC.Genv.initmem_inject p hm)
     have next := LCC.Genv.init_mem_genv_next p hm
-    refine ⟨_, .intro m tm stk (link.initial m hm) ha, .entry (stk := stk) (q := N)
+    refine ⟨_, _, stk, .intro m tm stk (link.initial m hm) ha, rfl, .entry (q := N)
       ⟨next ▸ sh, .nil, free⟩ (fun r => ?_) (fun c => .inl ?_) rfl
       ⟨.Vptr fb POfs.zero, ?_, ?_⟩ rfl⟩
     · exact .val_inject_undef _
@@ -63,7 +63,7 @@ theorem matches_initial (link : Linked syms abi p xp) {s : Mach.State} (init : M
 
 omit [ExternalCalls] in
 theorem matches_final {s : Mach.State} {t : State} {r : Int32}
-    (h : Matches syms abi p xp N s t) (final : Mach.FinalState s r) : Expanded.FinalState t r := by
+    (h : Matches syms abi p xp N stk s t) (final : Mach.FinalState s r) : Expanded.FinalState t r := by
   cases final with
   | final_state_intro ms m d r loc res =>
     cases h with
@@ -81,9 +81,10 @@ theorem expand_limited (rel : Relocation) (link : Linked syms abi p xp)
       transf_function syms f = .ok tf → ∀ i ∈ tf.fn_code, covered i = true)
     (al : N % 16 = 0) (pos : 0 ≤ N) (small : N ≤ POfs.max_unsigned) :
     ForwardSimulation (limited abi syms (N - Expanded.libraryStack) p) (Expanded.semantics abi rel N xp) :=
-  forward_simulation_star (fun id => link.senv.2.1 id) (Matches syms abi p xp N)
-    (fun _ h => matches_initial link h) (fun _ _ _ m h => matches_final m h) waits
-    fun _ _ _ h _ m => step_run rel link cover al pos small h.1 m h.2
+  forward_simulation_star (fun id => link.senv.2.1 id) (fun s t => ∃ stk, Matches syms abi p xp N stk s t)
+    (fun _ h => let ⟨_, _, stk, init, _, m⟩ := matches_initial link h; ⟨_, init, stk, m⟩) (fun _ _ _ ⟨_, m⟩ h => matches_final m h) waits
+    fun _ _ _ h _ ⟨stk, m⟩ => (step_run rel link cover al pos small h.1 m h.2).imp
+      (fun ⟨t, run, m⟩ => ⟨t, run, stk, m⟩) (fun ⟨less, e, m⟩ => ⟨less, e, stk, m⟩)
 
 /-! ## Determinacy -/
 
