@@ -76,21 +76,30 @@ theorem answered_answers {D : Domain} {depth : Nat} {s₀ s : State} {H} (sg : S
     have : r ≠ rsp ∧ r ≠ 0 := by revert r; decide
     rw [regs, if_neg this.1, if_neg this.2]
 
-/-- A coherent meaning is the meaning of some machine functions, without
-    `malloc` and `free` among them. -/
-theorem Coherent.obeys {F L D bias depth s₀} (h : Coherent F L D bias depth s₀)
-    (plain : ∀ a name sg, L.gate a name sg → managing name = false) :
-    ∃ call, Obeys F L D bias depth s₀ call := by
+/-- A coherent meaning is the meaning of some machine functions. -/
+theorem Coherent.answering {F L D bias depth s₀} (h : Coherent F L D bias depth s₀) :
+    ∃ call : State → State × Trace, ∀ a name sg ps, L.gate a name sg → places sg = some ps →
+      ∀ H s, Granted D bias depth s₀ H s a sg →
+      ∀ vs m v tr, Val.has_type_list vs (proj_sig_args sg) → Seen (Visible L bias s₀ H s) s.mem vs (ps.map (·.word s)) m →
+        F name sg vs m = some (v,tr) → Answered D depth s₀ H s (call s).1 sg v ∧ (call s).2 = tr := by
   classical
   let some' (s : State) := ∃ x : String × Signature × Val × Trace, Asked F L D bias depth s₀ s x.1 x.2.1 x.2.2.1 x.2.2.2
   refine ⟨fun s => if h : some' s then (answered h.choose.2.2.1 s,h.choose.2.2.2) else (s,E0),?_⟩
-  refine ⟨?_,fun a sg hg => (nomatch plain _ _ _ hg),fun a sg hg => (nomatch plain _ _ _ hg)⟩
-  intro a name sg ps hg _ hp H s granted vs m v tr ht hs hF
+  intro a name sg ps hg hp H s granted vs m v tr ht hs hF
   have asked : Asked F L D bias depth s₀ s name sg v tr := ⟨H,a,ps,vs,m,hg,hp,granted,ht,hs,hF⟩
   have he : some' s := ⟨(name,sg,v,tr),asked⟩
   obtain ⟨hv,htr⟩ := h _ _ _ _ _ _ _ _ _ he.choose_spec asked
+  beta_reduce
   rw [dif_pos he, hv, htr]
   exact ⟨answered_answers sg v granted.ready,rfl⟩
+
+/-- The same without `malloc` and `free` among them. -/
+theorem Coherent.obeys {F L D bias depth s₀} (h : Coherent F L D bias depth s₀)
+    (plain : ∀ a name sg, L.gate a name sg → managing name = false) :
+    ∃ call, Obeys F L D bias depth s₀ call := by
+  obtain ⟨call,hc⟩ := h.answering
+  exact ⟨call,fun a name sg ps hg _ => hc a name sg ps hg,fun a sg hg => (nomatch plain _ _ _ hg),
+    fun a sg hg => (nomatch plain _ _ _ hg)⟩
 
 /-! ## Places of arguments -/
 

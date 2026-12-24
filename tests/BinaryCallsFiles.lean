@@ -16,6 +16,7 @@ import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.Binary.Calls.Functions
+import LCC.X86.Binary.Calls.Allocator
 import LCC.X86.AsmexpandProof.Library
 import LCC.Cparser.ObjectConsole
 import LCC.Driver.Integration.ObjectWide
@@ -486,7 +487,7 @@ private def checkFiles (mode source preprocessed object image status output : St
     if x.pair (names atoms) obj exe then fail s!"unexpected support by the pair check of {source}"
     -- Then functions exist that obey the contract, and the bytes do run.
     let imports := Image.imports ⟨names atoms,p,exe⟩
-    unless imports.any (fun y => managing y.name) || consistent imports do fail s!"inconsistent imports of {source}"
+    unless (if imports.any fun y => managing y.name then shareable imports else consistent imports) do fail s!"inconsistent imports of {source}"
     say report
 
 def main : List String → IO Unit

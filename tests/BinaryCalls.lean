@@ -5,6 +5,7 @@ import LCC.X86.Binary.Calls.Image
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
 import LCC.X86.Binary.Calls.Functions
+import LCC.X86.Binary.Calls.Allocator
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
 #print axioms decode_append
@@ -79,6 +80,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Entered.released
 #print axioms External.Path.answers
 #print axioms Answers.always
+#print axioms provide_provided
+#print axioms Coherent.manages
+#print axioms shareable_sound
+#print axioms Answers.allocator
 
 /-! ## External functions which exist -/
 
@@ -90,6 +95,9 @@ private def imported (a : Nat) (name : String) (args : List Xtype) (res : Xtype 
 #guard !consistent [imported 4096 "strlen" [.Xptr],imported 4096 "strlen" [.Xptr] .Xlong]
 #guard !consistent [imported 4096 "puts" [.Xptr],imported 4096 "strlen" [.Xptr]] -- one entry for two functions
 #guard !consistent [imported 4096 "printf" [.Xptr,.Xany64]]
+private def heap := [imported 4096 "malloc" [.Xlong] .Xptr,imported 4112 "free" [.Xptr] .Xvoid,imported 4128 "puts" [.Xptr]]
+#guard shareable heap && !consistent heap
+#guard !shareable (imported 4128 "malloc" [.Xlong] .Xptr :: heap)
 
 /-! ## Decoder -/
 
