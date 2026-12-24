@@ -324,6 +324,26 @@ theorem effect_value (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (t
   rw [ht', ← h.names]
   exact hs
 
+/-- A step of an initializer. The assignment may stay apart from a call. -/
+theorem passStep_value (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e)) :
+    SimT no (Sites Γ' base k (temps Γ.names e).length) w Any (value Γ w.left e)
+      (Objects.value Γ' w.right (passStep Γ.names base k e)) := by
+  have key := effect_value h hR
+  unfold passStep
+  split
+  · rename_i a b u t
+    unfold setting
+    split
+    · simp only [temps] at hR ⊢
+      simp only [value, Objects.value, Ctx.type, mk_etyp, ← h.names]
+      refine Fits.step fun t' _ => (rvalue_simT (plain_sim h hR
+        (fun ta hta => (pass_sim a _ w Γ Γ' h hR.snd ⟨ta, hta⟩).1)
+        fun tb htb w' hw hR' => (pass_sim b _ w' Γ Γ' (h.mono hw) hR' ⟨tb, htb⟩).1)).mono ?_
+      rintro _ _ ⟨u, hu, h₁, h₂, hX, _⟩
+      exact ⟨u, hu, h₁, h₂, hX, trivial⟩
+    · simpa only [effect, isResult, pass, Bool.false_eq_true, if_false] using key
+  · exact key
+
 theorem action_simT (h : CtxT w Γ Γ') : ∀ {j : C.stmt}, Ready w Γ' base k (stmtTemps Γ.names j) →
     SimT no (Sites Γ' base k (stmtTemps Γ.names j).length) w Same (action Γ w.left j)
       (Objects.action Γ' w.right (passAction Γ.names base k j))
@@ -357,7 +377,7 @@ theorem passDos_sim : ∀ (es : List C.exp) (w : World), CtxT w Γ Γ' →
       obtain ⟨⟨_, _, Y⟩, hq, ho⟩ := (Option.bind_eq_some_iff (x := perform Γ es m₁)).mp hp
       cases ho
       obtain ⟨⟨v', _, X'⟩, hv', u, hu, rfl, rfl, hX, _⟩ :=
-        (effect_value h hR.snd).ref (step_ref h.names _ _) _ hv
+        (passStep_value h hR.snd).ref (step_ref h.names _ _) _ hv
       obtain ⟨⟨o', _, Y'⟩, hp', u₂, hu₂, h₁, rfl, hY, ho'⟩ := passDos_sim es u (h.mono hu.toExt)
         (hR.fst.later h hu (Sites.apart h (.inr (Nat.le_refl _)))) (.normal, _, Y) (by rw [hq]; rfl)
       cases ho'
