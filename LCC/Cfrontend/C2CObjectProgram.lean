@@ -152,7 +152,7 @@ theorem checkUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {os
   obtain ⟨N, _, hI⟩ := Option.bind_eq_some_iff.mp hI
   obtain ⟨⟨gs, Λ, m⟩, hp, hI⟩ := Option.bind_eq_some_iff.mp hI
   cases hI
-  exact fits_behaviors hX h hp rfl rfl atomOf_injective run
+  exact fits_behaviors hX (.inl rfl) h hp rfl rfl atomOf_injective run
 
 /-- The check of a converted unit without its external functions. A call
     of such a function has no result in `Returns`. -/

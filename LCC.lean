@@ -588,8 +588,16 @@ import LCC.Cfrontend.C2CObjectImage
 import LCC.Cfrontend.C2CObjectWorld
 import LCC.Cfrontend.C2CObjectUnit
 import LCC.Cfrontend.C2CObjectProgram
+import LCC.Cfrontend.C2CObjectWiden
+import LCC.Cfrontend.C2CObjectImports
 import LCC.Driver.Integration.CallTyped
 import LCC.Driver.Integration.ScalarTyped
 import LCC.X86.AsmexpandProof.Fast
 import LCC.Driver.Integration.ObjectTyped
 import LCC.Driver.Integration.ObjectPipeline
+import LCC.Driver.Integration.ObjectWide
+import LCC.X86.Binary.Calls.Visit
+import LCC.X86.Binary.Calls.Image
+import LCC.X86.Binary.Calls.ImageExternal
+import LCC.X86.AsmexpandProof.Library
+import LCC.X86.AsmexpandProof.OpenCheck
