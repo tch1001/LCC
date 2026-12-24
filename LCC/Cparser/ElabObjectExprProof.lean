@@ -5,11 +5,15 @@
 -/
 import LCC.Cparser.ElabObjectCheck
 import LCC.Cparser.ObjectMode
+import LCC.Cparser.ObjectTempLiteral
 
 namespace LCC.Cparser.ElabProof.Objects
 
 open Scalars (number)
-open CSemantics.Objects (Names evalBinary evalUnary)
+open CSemantics.Objects (Names Out Item Composites after apart effects evalBinary evalUnary rvalue
+  converted assign member)
+open CSemantics.Objects.Temp (origin only_find)
+open CSemantics.Objects.Temp.Literal (Part setAll parts_initial)
 
 variable {W : World} {ρ : Scope} {Γ : Ctx} {Γ' : CSemantics.Objects.Ctx}
 
@@ -34,6 +38,112 @@ theorem Linked.names_env (L : Linked W Γ Γ') : Γ'.names.env = Γ.env := by
   rw [L.layout]
   rfl
 
+/-! ## Parts of objects -/
+
+section
+variable {N : Names} {τ : Bool}
+
+/-- The offset of a member does not depend on the block. -/
+theorem member_block {K : Composites} {f t b c o i} (h : member K f t b o = some i) :
+    ∃ q, i = .place b q ∧ member K f t c o = some (.place c q) := by
+  cases t <;> simp only [member] at h ⊢ <;> try contradiction
+  all_goals
+    simp only [bind, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨co, hc, h⟩ := h
+    split at h <;> cases h
+    rename_i d hd
+    exact ⟨_, rfl, co, hc, by rw [hd]⟩
+
+theorem locate_eval (hN : Γ'.names = N) {p k o b} (h : locate N p = some (k, o))
+    (hb : Γ'.find k = some b) (m : Mem) :
+    CSemantics.Mode.eval τ Γ' m p = some (.place b o, m, []) := by
+  induction p using locate.induct generalizing k o with
+  | case1 i ty =>
+      cases h
+      rw [CSemantics.Mode.eval_var, CSemantics.Objects.eval, hb]; rfl
+  | case2 p n s u ty ih =>
+      rw [locate] at h
+      simp only [bind, Option.bind_eq_some_iff] at h
+      obtain ⟨⟨k', o'⟩, hp, t, ht, h⟩ := h
+      split at h <;> cases h
+      rw [CSemantics.Mode.eval_binop, ih hp hb]
+      simp only [CSemantics.Objects.Ctx.type, hN, ht, CSemantics.Mode.eval_const]
+      rfl
+  | case3 f p ty ih =>
+      rw [locate] at h
+      simp only [bind, Option.bind_eq_some_iff] at h
+      obtain ⟨⟨k', o'⟩, hp, t, ht, h⟩ := h
+      split at h <;> cases h
+      rename_i hi
+      obtain ⟨q, eq, hq⟩ := member_block (c := b) hi
+      cases eq
+      rw [CSemantics.Mode.eval_unop, ih hp hb]
+      simp only [CSemantics.Objects.Ctx.type, hN, ht]
+      simp [CSemantics.Objects.evalUnary, hq]
+  | case4 => simp [locate] at h
+
+/-- The value and the effect of an assignment to a known place. -/
+theorem assign_place {K : Composites} {s t : Ty} {u b o m} {r : Mem → Option (Out Item)} :
+    evalBinary K .Oassign t s u (some (.place b o, m, [])) r = do
+      let (v, m, X) ← converted K s t (r m)
+      let (_, m, Y) ← assign K t b o v m
+      guard (apart (effects X) Y)
+      return (.value v, m, X ++ Y) := by
+  change (do
+      let (v, m, Y) ← rvalue K s (r m)
+      let w ← Cop.sem_cast v s t m
+      let (_, m, Z) ← assign K t b o w m
+      guard (apart (effects Y) Z)
+      return (Item.value w, m, Y ++ Z)) = _
+  simp only [converted, bind, pure, Option.bind_assoc, Option.bind_some]
+
+theorem eval_null (hN : Γ'.names.toComposites = layout Γ.env) (m : Mem) :
+    CSemantics.Mode.eval τ Γ' m CSemantics.Objects.null = nullItem (layout Γ.env) m := by
+  rw [← hN, CSemantics.Objects.null, CSemantics.Mode.eval_cast,
+    CSemantics.Objects.number, CSemantics.Mode.eval_const]
+  rfl
+
+theorem TypedConstant.valueAt {s e} (h : TypedConstant s e) (hN : Γ'.names = N)
+    (hK : N.toComposites = layout Γ.env) (t : Ty) (m : Mem) :
+    CSemantics.Mode.valueAt τ Γ' t m e = s.constantAt (layout Γ.env) t m := by
+  subst hN
+  cases h with
+  | number h =>
+      rw [CSemantics.Mode.valueAt, Source.constantAt, hK, ← h,
+        CSemantics.Objects.number, CSemantics.Mode.eval_const]
+      rfl
+  | real =>
+      rw [CSemantics.Mode.valueAt, Source.constantAt, hK, CSemantics.Objects.zeroReal,
+        CSemantics.Mode.eval_const, CSemantics.Objects.eval]
+      cases CSemantics.Objects.real _ _ <;> rfl
+  | null =>
+      rw [CSemantics.Mode.valueAt, Source.constantAt, hK, eval_null hK]
+      rfl
+
+theorem TypedConstant.source {s e} (h : TypedConstant s e) (t : Ty) (m : Mem) :
+    s.valueAt Γ ρ t m = s.constantAt (layout Γ.env) t m := by
+  cases h <;> rfl
+
+/-- An assignment to a part of the object `b`. -/
+theorem Aims.value {k b s p} (h : Aims N k s p) (hN : Γ'.names = N) (hb : Γ'.find k = some b)
+    {ty} (hy : N.type ty = some s.type) (e : C.exp) (u : C.typ) (m : Mem) :
+    CSemantics.Mode.value τ Γ' m (.mk (.EBinop .Oassign p e u) ty) = do
+      let (v, m, X) ← CSemantics.Mode.valueAt τ Γ' s.type m e
+      let (_, m, Y) ← assign N.toComposites s.type b s.offset v m
+      guard (apart (effects X) Y)
+      return (v, m, X ++ Y) := by
+  subst hN
+  have hy : Γ'.names.type (C.exp.mk (.EBinop .Oassign p e u) ty).etyp = some s.type := hy
+  rw [CSemantics.Mode.value, CSemantics.Mode.eval_binop, locate_eval rfl h.place hb]
+  simp only [CSemantics.Objects.Ctx.type, h.type, hy, bind, Option.bind_some,
+    CSemantics.Mode.valueAt]
+  cases Γ'.names.type e.etyp with
+  | none => rfl
+  | some =>
+      simp only [Option.bind_some, assign_place, bind, pure, rvalue, Option.bind_assoc,
+        CSemantics.Objects.fetch, List.append_nil]
+end
+
 /-! ## Types -/
 
 theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp = typeOf W.env ρ e
@@ -41,6 +151,7 @@ theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp =
   | _, _, .enumerator _ _ h | _, _, .sizeofExpr _ h | _, _, .sizeofType _ h | _, _, .alignof _ h
   | _, _, .unary _ _ _ h | _, _, .binary _ _ _ _ _ h | _, _, .index _ _ h | _, _, .member _ h
   | _, _, .arrow _ h | _, _, .cast _ _ h | _, _, .call _ _ h => h.symm
+  | _, _, .literal ht _ hy _ _ _ => hy.trans ht.symm
   | _, _, .function ht hf h => by
       obtain ⟨rfl, hd⟩ := isDeref_type hf
       rw [h.type, typeOf, ht]
@@ -86,12 +197,6 @@ theorem evalBinary_type {K : CSemantics.Objects.Composites} {op s t u v l r}
     (h : isUpdate op = true → u = v) :
     evalBinary K (binaryTo op) s t u l r = evalBinary K (binaryTo op) s t v l r := by
   cases op <;> first | rfl | rw [h rfl]
-
-theorem eval_null (L : Linked W Γ Γ') (m : Mem) :
-    CSemantics.Mode.eval Γ.temps Γ' m CSemantics.Objects.null = nullItem (layout Γ.env) m := by
-  rw [← L.layout, ← L.names, CSemantics.Objects.null, CSemantics.Mode.eval_cast,
-    CSemantics.Objects.number, CSemantics.Mode.eval_const]
-  rfl
 
 theorem TypedOperand.split {n e t} (h : TypedOperand W ρ n e t) :
     n = true ∧ t = CSemantics.Objects.null ∨ n = false ∧ TypedExpr W ρ e t := by
@@ -164,6 +269,17 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
   | cast hu ha =>
       rw [Objects.eval, CSemantics.Mode.eval_cast, CSemantics.Objects.Ctx.type, L.names, ha.type, hu,
         ha.eval L, L.env, L.layout]
+  | literal ht hu hy hs hp h =>
+      rw [eval_literal, CSemantics.Mode.eval_compound, L.names, hu, ← L.env, ht]
+      cases hτ : Γ.temps with
+      | false => rfl
+      | true =>
+          simp only [bind, Option.bind_some, L.size, L.env]
+          rw [parts_initial (Γ := Γ') (Γ₀ := CSemantics.Objects.Temp.Ctx.only Γ' _ _) rfl _ _
+              (by rw [L.names]; exact hp),
+            h.setAll (Γ₀ := CSemantics.Objects.Temp.Ctx.only Γ' _ _) L hτ L.names (only_find ..)
+              (plan_within hs), ← L.env, hs]
+          rfl
   | call hf hs hy =>
       rw [Objects.eval, CSemantics.Mode.eval_call, CSemantics.Objects.Ctx.type, L.names, hf.type,
         hf.eval L, L.env, L.layout, L.call]
@@ -183,7 +299,7 @@ decreasing_by all_goals (simp_wf <;> omega)
 theorem TypedOperand.eval {n e t} (h : TypedOperand W ρ n e t) (L : Linked W Γ Γ') (m : Mem) :
     CSemantics.Mode.eval Γ.temps Γ' m t = orNull W.names.toComposites n m (eval Γ ρ m e) := by
   rcases h.split with ⟨rfl, rfl⟩ | ⟨rfl, he⟩
-  · rw [eval_null L, L.layout]; rfl
+  · rw [eval_null (L.names ▸ L.layout), L.layout]; rfl
   · exact he.eval L m
 termination_by (sizeOf e, 1)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -202,6 +318,47 @@ theorem TypedArgs.eval {es ts} (h : TypedArgs W ρ es ts) (L : Linked W Γ Γ') 
           simp only [hs.eval L]
 termination_by (sizeOf es, 0)
 decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The parts of a new object `b`, which only `Γ₀` knows. -/
+theorem TypedParts.setAll {ss ps b} {Γ₀ : CSemantics.Objects.Ctx} (h : TypedParts W ρ ss ps)
+    (L : Linked W Γ Γ') (hτ : Γ.temps = true) (hN : Γ₀.names = W.names)
+    (hb : Γ₀.find origin.stamp = some b) {i : init_expression}
+    (within : ∀ s ∈ ss, s.Within (sizeOf i)) (m : Mem) :
+    setAll Γ' Γ₀ ps m = assignAll Γ ρ b ss m := by
+  have eval₀ : ∀ {s p}, Aims W.names origin.stamp s p → ∀ m,
+      CSemantics.Objects.eval Γ₀ m p = some (.place b s.offset, m, []) :=
+    fun h => locate_eval (τ := false) hN h.place hb
+  match ss, ps, h, within with
+  | _, _, .nil, _ => rfl
+  | _ :: ss, _ :: ps, .expr ha he hs, within =>
+      have ih := hs.setAll L hτ hN hb (i := i) (fun s hs => within s (List.mem_cons_of_mem _ hs))
+      have := within _ List.mem_cons_self _ rfl
+      have he' := he.eval L
+      rw [hτ] at he'
+      change ∀ m, CSemantics.Objects.Temp.eval Γ' m _ = _ at he'
+      rw [setAll, assignAll, Part.set,
+        Source.valueAt, Objects.valueAt, CSemantics.Objects.Ctx.type, CSemantics.Objects.Ctx.type,
+        hN, L.names, ha.type, he.type, L.env, eval₀ ha, L.layout]
+      simp only [bind, pure, Option.bind_assoc, Option.bind_some, assign_place, he', ih]
+  | s :: ss, .give p e :: ps, .constant ha hc hs, within =>
+      have ih := hs.setAll L hτ hN hb (i := i) (fun s hs => within s (List.mem_cons_of_mem _ hs))
+      have hv := hc.valueAt (τ := true) L.names L.layout s.type
+      simp only [CSemantics.Mode.valueAt, CSemantics.Objects.Ctx.type, L.names, L.layout] at hv
+      change ∀ m, (W.names.type e.etyp).bind (fun t => converted _ t s.type (CSemantics.Objects.Temp.eval Γ' m e)) = _ at hv
+      rw [CSemantics.Objects.Temp.Literal.setAll, assignAll, Part.set, CSemantics.Objects.Ctx.type, CSemantics.Objects.Ctx.type,
+        hN, L.names, ha.type, eval₀ ha, L.layout, hc.source, ← hv]
+      simp only [bind, pure, Option.bind_assoc, Option.bind_some, assign_place, ih]
+  | s :: ss, .zero (.mk (.EBinop .Oassign p e u) ty) :: ps, .zero ha hy hc hs, within =>
+      have ih := hs.setAll L hτ hN hb (i := i) (fun s hs => within s (List.mem_cons_of_mem _ hs))
+      have hv := ha.value (τ := false) hN hb hy e u
+      rw [CSemantics.Mode.value_false] at hv
+      rw [CSemantics.Objects.Temp.Literal.setAll, assignAll, Part.set, hv, hc.valueAt hN L.layout, hc.source, L.layout]
+      simp only [bind, pure, Option.bind_assoc, Option.bind_some, ih]
+termination_by (sizeOf i, ss.length)
+decreasing_by
+  all_goals first
+    | (simp_wf; omega)
+    | simp_wf
 end
 
 /-! ## Values, conversions and tests -/

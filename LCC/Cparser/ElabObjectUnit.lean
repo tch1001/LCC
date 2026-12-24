@@ -259,6 +259,8 @@ def uses (ρ : Scope) : expression → List Use
   | .EXPR_SIZEOF a => maybeUses (typeOf ρ.env ρ a)
   | .TYPE_SIZEOF n | .ALIGNOF n => maybeUses (typeName ρ n)
   | .CAST n (.SINGLE_INIT a) => maybeUses (typeName ρ n) ++ uses ρ a
+  | .CAST n (.COMPOUND_INIT is) =>
+      maybeUses (typeOf ρ.env ρ (.CAST n (.COMPOUND_INIT is))) ++ itemUses ρ is
   | .UNARY _ a | .MEMBEROF a _ | .MEMBEROFPTR a _ => uses ρ a
   | .BINARY _ a b | .INDEX a b => uses ρ a ++ uses ρ b
   | .QUESTION c a b => uses ρ c ++ uses ρ a ++ uses ρ b
@@ -272,9 +274,7 @@ def usesList (ρ : Scope) : List expression → List Use
   | e :: es => uses ρ e ++ usesList ρ es
 termination_by es => sizeOf es
 decreasing_by all_goals (simp_wf <;> omega)
-end
 
-mutual
 def initUses (ρ : Scope) : init_expression → List Use
   | .NO_INIT => []
   | .SINGLE_INIT e => uses ρ e
@@ -374,55 +374,73 @@ def Table.prune (T : Table) : Table :=
 mutual
 /-- The string literals of an expression that become objects. The operand
     of sizeof is not evaluated. -/
-def literals : expression → List C.constant
+def literals (ce : Ctypes.composite_env) (ρ : Scope) : expression → List C.constant
   | .CONSTANT (.CONST_STRING .EncNone cs) => [text cs]
-  | .UNARY _ a | .CAST _ (.SINGLE_INIT a) | .MEMBEROF a _ | .MEMBEROFPTR a _ => literals a
-  | .BINARY _ a b | .INDEX a b => literals a ++ literals b
-  | .QUESTION c a b => literals c ++ literals a ++ literals b
-  | .CALL f as => literals f ++ literalsList as
+  | .UNARY _ a | .CAST _ (.SINGLE_INIT a) | .MEMBEROF a _ | .MEMBEROFPTR a _ => literals ce ρ a
+  | .CAST n (.COMPOUND_INIT is) =>
+      match typeOf ce ρ (.CAST n (.COMPOUND_INIT is)) with
+      | some t => initLiterals ce ρ true t (.COMPOUND_INIT is)
+      | none => []
+  | .BINARY _ a b | .INDEX a b => literals ce ρ a ++ literals ce ρ b
+  | .QUESTION c a b => literals ce ρ c ++ literals ce ρ a ++ literals ce ρ b
+  | .CALL f as => literals ce ρ f ++ literalsList ce ρ as
   | _ => []
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
-def literalsList : List expression → List C.constant
+def literalsList (ce : Ctypes.composite_env) (ρ : Scope) : List expression → List C.constant
   | [] => []
-  | e :: es => literals e ++ literalsList es
-termination_by es => sizeOf es
+  | e :: es => literals ce ρ e ++ literalsList ce ρ es
+termination_by es => (sizeOf es, 0)
 decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Those of an initializer, in the order of the parts. A string that
+    initializes an array of characters is no object. -/
+def initLiterals (ce : Ctypes.composite_env) (ρ : Scope) (fill : Bool) (t : Ty)
+    (i : init_expression) : List C.constant :=
+  match h : plan ρ ce fill t POfs.zero i with
+  | some ss => stepLiterals ce ρ i ss (plan_within h)
+  | none => []
+termination_by (sizeOf i, ((plan ρ ce fill t POfs.zero i).getD []).length + 1)
+decreasing_by simp_wf; simp [h, Prod.lex_def]
+
+def stepLiterals (ce : Ctypes.composite_env) (ρ : Scope) (i : init_expression) (ss : List Step)
+    (within : ∀ s ∈ ss, s.Within (sizeOf i)) : List C.constant :=
+  match ss with
+  | [] => []
+  | s :: ss =>
+      (match _h : s.source with
+        | .expr e => literals ce ρ e
+        | _ => []) ++ stepLiterals ce ρ i ss (fun s hs => within s (List.mem_cons_of_mem _ hs))
+termination_by (sizeOf i, ss.length)
+decreasing_by
+  · have := within s List.mem_cons_self _ _h
+    simp_wf; omega
+  · simp_wf; omega
 end
 
-def Source.literals : Source → List C.constant
-  | .expr e => Objects.literals e
-  | _ => []
-
-/-- A string that initializes an array of characters is no object. -/
-def initLiterals (ρ : Scope) (ce : Ctypes.composite_env) (fill : Bool) (t : Ty)
-    (i : init_expression) : List C.constant :=
-  match i with
-  | .NO_INIT => []
-  | i => ((plan ρ ce fill t POfs.zero i).getD []).flatMap (·.source.literals)
-
 def localLiterals (ce : Ctypes.composite_env) (ls : List Local) : List C.constant :=
-  (automatic ls).flatMap fun l => initLiterals l.scope ce true l.type l.init
+  (automatic ls).flatMap fun l => initLiterals ce l.scope true l.type l.init
 
-def optLiterals (e : Option expression) : List C.constant := (e.map literals).getD []
+def optLiterals (ce : Ctypes.composite_env) (ρ : Scope) (e : Option expression) : List C.constant :=
+  (e.map (literals ce ρ)).getD []
 
 mutual
 def stmtLiterals (ce : Ctypes.composite_env) (ρ : Scope) : statement → List C.constant
-  | .COMPUTATION e _ | .RETURN (some e) _ => literals e
+  | .COMPUTATION e _ | .RETURN (some e) _ => literals ce ρ e
   | .LABEL _ s _ | .CASE _ s _ | .DEFAULT s _ => stmtLiterals ce ρ s
-  | .If e a none _ => literals e ++ stmtLiterals ce ρ a
+  | .If e a none _ => literals ce ρ e ++ stmtLiterals ce ρ a
   | .If e a (some b) _ =>
-      literals e ++ stmtLiterals ce ρ a ++ stmtLiterals ce (ρ.past (extent a)) b
-  | .WHILE e b _ | .DOWHILE e b _ | .SWITCH e b _ => literals e ++ stmtLiterals ce ρ b
+      literals ce ρ e ++ stmtLiterals ce ρ a ++ stmtLiterals ce (ρ.past (extent a)) b
+  | .WHILE e b _ | .DOWHILE e b _ | .SWITCH e b _ => literals ce ρ e ++ stmtLiterals ce ρ b
   | .FOR (some (.FC_DECL d)) a j b _ =>
       match introduce ρ d with
       | some (σ, ls) =>
-          localLiterals ce ls ++ optLiterals a ++ optLiterals j ++ stmtLiterals ce σ b
+          localLiterals ce ls ++ optLiterals ce σ a ++ optLiterals ce σ j ++ stmtLiterals ce σ b
       | none => []
   | .FOR (some (.FC_EXP i)) a j b _ =>
-      literals i ++ optLiterals a ++ optLiterals j ++ stmtLiterals ce ρ b
-  | .FOR none a j b _ => optLiterals a ++ optLiterals j ++ stmtLiterals ce ρ b
+      literals ce ρ i ++ optLiterals ce ρ a ++ optLiterals ce ρ j ++ stmtLiterals ce ρ b
+  | .FOR none a j b _ => optLiterals ce ρ a ++ optLiterals ce ρ j ++ stmtLiterals ce ρ b
   | .BLOCK ss _ => listLiterals ce ρ ss
   | _ => []
 termination_by s => sizeOf s
@@ -441,7 +459,7 @@ end
 
 def Object.literals (ce : Ctypes.composite_env) : Object → List C.constant
   | .function d => stmtLiterals ce d.scope d.body
-  | .variable _ t _ i ρ => initLiterals ρ ce false t i
+  | .variable _ t _ i ρ => initLiterals ce ρ false t i
   | .external .. => []
 
 /-! ## The initial memory -/

@@ -4,8 +4,8 @@ import LCC.Cparser.ObjectBuiltin
 import LCC.Cparser.ObjectTempDriver
 
 /-!
-  Units with functions that return structures: the source semantics and its
-  validator against `Objects.Temp`. The values and texts are those of gcc's
+  Units with functions that return structures and with compound literals: the
+  source semantics and its validator against `Objects.Temp`. The values and texts are those of gcc's
   code for the same units.
 -/
 
@@ -42,12 +42,14 @@ def shown (o : LCC.Int32 × Trace) : Int × String :=
   (o.1.toInt, String.ofList ((printed o.2).map Char.ofNat))
 
 /-- The unit is accepted, has this value and text, and both semantics agree
-    at every budget tried. -/
-def accept (text : String) (value : Int) (output : String := "") : IO Unit := do
+    at every budget tried. `passes` says whether the check of the driver's
+    output accepts it too. -/
+def accept (text : String) (value : Int) (output : String := "") (passes : Bool := true) :
+    IO Unit := do
   let src ← parse text
   let p ← elaborate src
   unless validateTemps src p.unit do throw (IO.userError s!"rejected: {text}")
-  unless p.passes do throw (IO.userError s!"the driver's output is rejected: {text}")
+  unless p.passes == passes do throw (IO.userError s!"the driver's output: {p.passes}: {text}")
   for n in [0, 1, 2, 3, 5, 256] do
     unless behave model n src true == Objects.Temp.runLinked model n p.unit do
       throw (IO.userError s!"disagreement at {n}: {text}")
@@ -96,6 +98,43 @@ int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(
 #eval undefined (P ++ "int main(void){return sum(add(say(1),say(2)));}")
 #eval undefined (P ++ "struct P none(void){} int main(void){return sum(none());}")
 #eval undefined (P ++ "int main(void){return mk(1,2).x;}")
+
+/-! Compound literals -/
+
+def Q : String := "struct P{int x,y;}; int sum(struct P a){return a.x*10+a.y;}
+int at(struct P *p){return p->x*10+p->y;} int printf(const char *, ...); "
+
+#eval accept (include_str "c/21_compound_literal.c") 7 (passes := false)
+#eval accept (Q ++ "int main(void){return (int){3}+*&(int){4};}") 7
+#eval accept (Q ++ "int main(void){int *v=(int[]){1,2,3}; v[1]=7; return v[0]*100+v[1]*10+v[2];}") 173
+#eval accept (Q ++ "int main(void){struct P *p=&(struct P){.y=4}; p->x+=p->y; return at(p)+at(&(struct P){1,2});}") 56 (passes := false)
+#eval accept (Q ++ "int main(void){return sizeof((int[]){1,2,3})+sizeof((char[]){\"abc\"})+sizeof((struct P){1});}") 24
+#eval accept (Q ++ "int main(void){char *s=(char[]){\"abc\"},*t=(char[]){'x',0}; s[1]='-'; printf(\"%s%s;\",s,t); return s[3];}") 0 "a-cx;"
+#eval accept (Q ++ "int main(void){int i=5; int *v=(int[4]){i++,i++}; return v[0]*100+v[1]*10+v[2]+v[3]+i;}") 567
+#eval accept (Q ++ "int main(void){int n=0; for(int i=0;i<4;i++){struct P *p=&(struct P){i}; p->y+=i; n+=at(p);} return n;}") 66
+#eval accept (Q ++ "int main(void){struct L{struct P p; struct L *n;} *l=&(struct L){{1,2},&(struct L){{3,4}}}; return at(&l->p)*100+at(&l->n->p)+(l->n->n==0);}") 1235
+#eval accept (Q ++ "int main(void){struct P p={8,9}; struct P *v=(struct P[]){p,{1,2},p}; return sum(v[2])+sum(v[1]);}") 101
+#eval accept (Q ++ "int main(void){union U{char c; int i;}; return (union U){.i=300}.i+(union U){5}.c;}") 305
+#eval accept (Q ++ "int main(void){(struct P){1,2}.x=5; (int){2}++; return ((struct P){1,2}).y;}") 2
+#eval accept (Q ++ "int dbl(int x){return 2*x;} int inc(int x){return x+1;} int main(void){int(**f)(int)=(int(*[])(int)){dbl,inc}; return f[0](f[1](4));}") 10
+#eval accept (Q ++ "int main(void){const char **s=(const char*[]){\"one\",\"two\"}; return printf(\"%s-%s;\",s[1],s[0]);}") 8 "two-one;"
+#eval accept (Q ++ "int main(void){double d=(double[]){1.5,2}[1]; float f=*(float[3]){0.25f}; return d*8+f*4+((double[2]){1})[1];}") 17
+#eval accept (Q ++ "int main(void){return sum(1?(struct P){1,2}:(struct P){3,4})+sum((0,(struct P){5,6}));}") 68
+#eval accept (Q ++ "int main(void){struct P p=(struct P){1,2}; p=(struct P){p.y,p.x}; return sum(p);}") 21 (passes := false)
+#eval accept (Q ++ "struct P f(int n){return (struct P){n,n+1};} int main(void){struct P *p=&(struct P){1,2}; *p=f(p->x); return sum(f(3))+at(p);}") 46 (passes := false)
+
+-- The part 3 of the array and the end of its lifetime with the iteration.
+#eval undefined (Q ++ "int main(void){return (int[]){1,2,3}[3];}")
+#eval undefined (Q ++ "int main(void){int *p; for(int i=0;i<2;i++) p=&(int){i}; return *p;}")
+#eval undefined (Q ++ "int main(void){int i=1; return (int[]){i++,2}[0]+i;}")
+-- Alive in C until the end of the block, but not here.
+#eval undefined (Q ++ "int main(void){int *p; do; while(p=&(int){0},*p); return *p;}")
+
+#eval altered (Q ++ "int main(void){return at(&(struct P){1,2});}") (Q ++ "int main(void){return at(&(struct P){2,1});}")
+#eval altered (Q ++ "int main(void){return at(&(struct P){1});}") (Q ++ "int main(void){return at(&(struct P){.y=1});}")
+#eval altered (Q ++ "int main(void){return (int[]){1,0}[1];}") (Q ++ "int main(void){return (int[3]){1}[1];}")
+#eval altered (Q ++ "int main(void){return (int[2]){1}[1];}") (Q ++ "int main(void){return (int[2]){1,1}[1];}")
+#eval altered (Q ++ "int main(void){return ((char[]){\"ab\"})[0];}") (Q ++ "int main(void){return ((char[]){\"ac\"})[0];}")
 
 #eval altered (P ++ "int main(void){return sum(mk(1,2));}") (P ++ "int main(void){return sum(mk(2,1));}")
 #eval altered (P ++ "int main(void){return sum(add(mk(1,2),mk(3,4)));}") (P ++ "int main(void){return sum(add(mk(3,4),mk(1,2)));}")

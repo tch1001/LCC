@@ -249,6 +249,16 @@ def integer : Ty × Val → Option Int
 /-- A constant of type `size_t`. -/
 def size (n : Int) : Ty × Val := (Ctyping.size_t, Vptrofs (POfs.repr n))
 
+/-- The type of the characters of an array, and their number. -/
+def charArray : Ty → Option (Ty × Nat)
+  | .Tarray (.Tint .I8 s a) n _ => some (.Tint .I8 s a, n.toNat)
+  | _ => none
+
+/-- A string literal for an array of characters. -/
+def stringFor (t : Ty) : expression → Option (List char_code)
+  | .CONSTANT (.CONST_STRING .EncNone cs) => do let _ ← charArray t; return cs
+  | _ => none
+
 /-- The operand of sizeof and _Alignof must have a complete object type. -/
 def sized (ce : Ctypes.composite_env) (t : Option Ty) : Option Ty :=
   t.filter (Ctypes.complete_type ce)
@@ -274,7 +284,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
       let ps ← parameters ρ ps
       declared ρ n (functionType ρ.temps (ps.map Prod.snd) t variadic) {} d
   | _ => none
-termination_by d => sizeOf d
+termination_by d => (sizeOf d, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The names and types of parameters. The names may be
@@ -285,7 +295,7 @@ def parameters (ρ : Scope) (ps : List parameter) : Option (List (Option String 
   | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => some []
   | [p] => do return [← param ρ p]
   | p :: ps => do return (← param ρ p) :: (← parameters ρ ps)
-termination_by sizeOf ps
+termination_by (sizeOf ps, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
@@ -295,7 +305,7 @@ def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
       let (t, _) ← declared ρ (some 0) t c d
       return (x, decay t)
   | _ => none
-termination_by sizeOf p
+termination_by (sizeOf p, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The type that a type name stands for. -/
@@ -304,7 +314,7 @@ def typeName (ρ : Scope) (n : List spec_elem × decl_type) : Option Ty :=
   | (ss, d) => do
       let (t, c) ← plainType ρ false ss
       return (← declared ρ none t c d).1
-termination_by sizeOf n
+termination_by (sizeOf n, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- A constant expression, with its type. -/
@@ -354,7 +364,7 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
       let (s, v) ← constant ρ a
       return (t, ← Cop.sem_cast v s t Mem.empty)
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The type of an expression, before an array or function becomes a
@@ -396,9 +406,41 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       memberType ce (← ok (Ctyping.type_deref (← typeOf ce ρ a))) f
   | .QUESTION _ a b => do branchType (← typeOf ce ρ a) (← typeOf ce ρ b) a b
   | .CAST n (.SINGLE_INIT _) => typeName ρ n
+  | .CAST (ss, d) (.COMPOUND_INIT is) => do
+      let (t, c) ← plainType ρ false ss
+      let (u, _) ← declared ρ (some 0) t c d
+      return (← declared ρ (elementCount ce ρ u is) t c d).1
   | .CALL f _ => do resultType (← typeOf ce ρ f)
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The number of elements that a compound literal gives to an array `t`
+    without a size. -/
+def elementCount (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty)
+    (is : List (List initwhat × init_expression)) : Option Int :=
+  match is with
+  | [([], .SINGLE_INIT e)] =>
+      match stringFor t e with
+      | some cs => some (cs.length + 1)
+      | none => elementsOf ce ρ t [([], .SINGLE_INIT e)]
+  | [] => none
+  | is => elementsOf ce ρ t is
+termination_by (sizeOf is, 1)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Each element must have an initializer of its own, without a designator. -/
+def elementsOf (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty)
+    (is : List (List initwhat × init_expression)) : Option Int :=
+  match is with
+  | [] => some 0
+  | ([], .COMPOUND_INIT _) :: is => do return (← elementsOf ce ρ t is) + 1
+  | ([], .SINGLE_INIT e) :: is => do
+      let .Tarray u _ _ := t | none
+      guard ((stringFor u e).isSome || !(isArray u || isStructure u) || typeOf ce ρ e == some u)
+      return (← elementsOf ce ρ t is) + 1
+  | _ => none
+termination_by (sizeOf is, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 end
 
