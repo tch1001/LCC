@@ -5,7 +5,7 @@ import LCC.AArch64.Machine.Floating
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs₀ rs' : Regset} {m m' : Mem} {s s' : MState} {e : Env}
+variable {A : Place} {zones : Zones} {rs rs₀ rs' : Regset} {m m' : Mem} {s s' : MState} {e : Env}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v : Val} {w : BitVec 64}
   {b : Block} {o : Ptrofs} {base : Address} {img : Image} {library : Address → Option ExternalFunction} {lbl : Label}
 
@@ -25,25 +25,22 @@ theorem r_other (s : MState) {r r' : Ireg} (h : r' ≠ r) (a : BitVec 64) : (s.s
 
 /-- Two instructions, one after the other. -/
 theorem Run.two {x y : Inst} {s₁ : MState} (h : exec x s = some s₁) (h' : exec y s₁ = some s') (pc : s₁.pc = s.pc + 4)
-    (hm : ∀ a, fixed a → s₁.mem a = s.mem a) (hm' : ∀ a, fixed a → s'.mem a = s₁.mem a) :
-    Run fixed [x, y] s.pc s s' :=
-  .step 0 (by simp) rfl h hm (.step 1 (by rw [pc]; rfl) rfl h' hm' (.done _))
+    (safe : Safe zones x s) (safe' : Safe zones y s₁) : Run zones [x, y] s.pc s s' :=
+  .step 0 (by simp) rfl h safe (.step 1 (by rw [pc]; rfl) rfl h' safe' (.done _))
 
 /-! ## Addresses of symbols -/
 
-theorem sim_loadsymbol {rd : Ireg} {id : Ident} (ok : Linked A rel ge e) (st : Start A fixed rs m s)
+theorem sim_loadsymbol {rd : Ireg} {id : Ident} (ok : Linked A rel ge e) (st : Start A zones rs m s)
     (h : lower e s.pc (.Ploadsymbol rd id) = some l) :
-    Sim A fixed (.Ploadsymbol rd id) l rs s (Expanded.exec rel ge f (.Ploadsymbol rd id) rs m) := by
+    Sim A zones (.Ploadsymbol rd id) l rs s (Expanded.exec rel ge f (.Ploadsymbol rd id) rs m) := by
   obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨hi, hx, rfl⟩ := Option.map_eq_some_iff.mp h
   obtain ⟨imm, rfl, hp⟩ := adrp_some hx
   intro rs' m' eq
   cases eq
-  refine ⟨(s.setR (xr rd) a).next.next, .two (exec_adrp hp) ?_ ?_ ?_ ?_, ⟨?_, ?_, st.layout⟩, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨(s.setR (xr rd) a).next.next, .two (exec_adrp hp) ?_ ?_ (.quiet rfl) (.quiet rfl), ⟨?_, ?_, st.layout⟩, ?_, ?_, ?_, ?_, ?_⟩
   · rw [exec_addLow, rsp_xr, ← r_xr, r_set, page_low, set_twice]
   · rw [setR_xr]; rfl
-  · intro _ _; rw [setR_xr]; rfl
-  · intro _ _; rw [setR_xr, setR_xr]; rfl
   · exact ((st.regs.setR rd (ok.symbol _ _ _ ha)).next).congr (fun _ _ _ => rfl) rfl rfl rfl rfl
   · rw [setR_xr]; exact st.mem
   · simp [write, nextinstr, Asm.set]
@@ -59,13 +56,14 @@ theorem sim_loadsymbol {rd : Ireg} {id : Ident} (ok : Linked A rel ge e) (st : S
 
 /-! ## Floating-point constants -/
 
-theorem Post.before (h : Post A fixed i rs₀ s rs' m' s') (pc : rs₀ .PC = rs .PC) (cc : rs₀ (.CR .CC) = rs (.CR .CC))
-    (sp : rs₀ .SP = rs .SP) : Post A fixed i rs s rs' m' s' :=
+theorem Post.before (h : Post A zones i rs₀ s rs' m' s') (pc : rs₀ .PC = rs .PC) (cc : rs₀ (.CR .CC) = rs (.CR .CC))
+    (sp : rs₀ .SP = rs .SP) : Post A zones i rs s rs' m' s' :=
   ⟨h.start, by rw [← pc]; exact h.pc, h.next, h.code, by rw [← cc]; exact h.carry, by rw [← sp]; exact h.stack⟩
 
 /-- Constants are where the environment says. -/
-def Literals (e : Env) (mem : Memory) : Prop :=
-  ∀ dbl bits a, e.literal dbl bits = some a → BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits
+def Literals (zones : Zones) (e : Env) (mem : Memory) : Prop :=
+  ∀ dbl bits a, e.literal dbl bits = some a → BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits ∧
+    ∀ k, k < (if dbl then 8 else 4) → zones.readable (a + BitVec.ofNat 64 k)
 
 theorem floatLiteral_some {pc : Address} {dbl : Bool} {bits : BitVec 64} {d : Reg} (h : floatLiteral e pc dbl bits d = some l) :
     ∃ a imm lo, e.literal dbl bits = some a ∧
@@ -84,12 +82,12 @@ theorem floatLiteral_some {pc : Address} {dbl : Bool} {bits : BitVec 64} {d : Re
   · rw [if_neg c] at h
     cases h
 
-theorem Sim.constant {bits : BitVec 64} {dbl : Bool} {rd : Freg} {near : Bool} (st : Start A fixed rs m s)
-    (lit : Literals e s.mem) (size : Expand.byteSize i = if near then 4 else 8)
+theorem Sim.constant {bits : BitVec 64} {dbl : Bool} {rd : Freg} {near : Bool} (st : Start A zones rs m s)
+    (lit : Literals zones e s.mem) (size : Expand.byteSize i = if near then 4 else 8)
     (hl : (if near then one (floatImmediate dbl bits (dr rd)) else floatLiteral e s.pc dbl bits (dr rd)) = some l)
     (hv : Rep A v bits) (hs : testsBits i = false → setsFlags i = false) :
-    Sim A fixed i l rs s (.Next (write (Asm.set rs (.IR .X16) .Vundef) (.FR rd) v) m) := by
-  have st' : Start A fixed (Asm.set rs (.IR .X16) .Vundef) m s := ⟨st.regs.forget .X16, st.mem, st.layout⟩
+    Sim A zones i l rs s (.Next (write (Asm.set rs (.IR .X16) .Vundef) (.FR rd) v) m) := by
+  have st' : Start A zones (Asm.set rs (.IR .X16) .Vundef) m s := ⟨st.regs.forget .X16, st.mem, st.layout⟩
   cases near with
   | true =>
     obtain ⟨x, hx, rfl⟩ := one_some hl
@@ -103,14 +101,14 @@ theorem Sim.constant {bits : BitVec 64} {dbl : Bool} {rd : Freg} {near : Bool} (
       subst eq
       intro rs' m' e
       obtain ⟨s', run, post⟩ := Sim.d (i := i) (x := .floatImm dbl imm (dr rd)) (w := expandImm dbl imm) st' rd rfl size hv rfl
-        hs rs' m' e
+        hs rfl rs' m' e
       exact ⟨s', run, post.before (by simp [Asm.set]) (by simp [Asm.set]) (by simp [Asm.set])⟩
     · rw [if_neg eq] at hx
       cases hx
   | false =>
     simp only [Bool.false_eq_true, if_false] at hl
     obtain ⟨a, imm, lo, ha, rfl, hp, eq⟩ := floatLiteral_some hl
-    · have value := lit _ _ _ ha
+    · obtain ⟨value, readable⟩ := lit _ _ _ ha
       intro rs' m' eq'
       cases eq'
       let s₁ := (s.setR (xr .X16) (page a)).next
@@ -123,13 +121,17 @@ theorem Sim.constant {bits : BitVec 64} {dbl : Bool} {rd : Freg} {near : Bool} (
         · change s₁.setD (dr rd) (BitVec.ofNat 64 (readBytes s₁.mem a 8)) = _
           rw [mem₁]
           exact congrArg _ value
-      refine ⟨((s.setR (xr .X16) (page a)).setD (dr rd) bits).next.next, .two (s₁ := s₁) (exec_adrp hp) ?_ ?_ ?_ ?_, ⟨?_, ?_, st.layout⟩, ?_, ?_, ?_, ?_, ?_⟩
+      refine ⟨((s.setR (xr .X16) (page a)).setD (dr rd) bits).next.next, .two (s₁ := s₁) (exec_adrp hp) ?_ ?_ (.quiet rfl) ?_, ⟨?_, ?_, st.layout⟩, ?_, ?_, ?_, ?_, ?_⟩
       · simp only [exec]
         rw [if_pos (by simp [baseOk]), show (16 : Reg) = xr .X16 from rfl, rsp_xr, ← r_xr, r_set, eq, page_low, value]
         rfl
       · simp only [s₁, setR_xr]; rfl
-      · intro _ _; rw [mem₁]
-      · intro _ _; rw [mem₁, setR_xr]; rfl
+      · have ht : touches (.memImm (if dbl then .ldrd else .ldrs) lo 16 (dr rd)) s₁ =
+            [Access.touch (if dbl then .ldrd else .ldrs) a] := by
+          simp only [touches]
+          rw [show (16 : Reg) = xr .X16 from rfl, rsp_xr, ← r_xr, r_set, eq, page_low]
+        refine .load ht (by cases dbl <;> rfl) fun k hk => readable k ?_
+        cases dbl <;> exact hk
       · have := (st.regs.setR .X16 (v := .Vundef) (w := page a) trivial).setD rd hv
         exact this.next.congr (fun _ _ _ => rfl) rfl rfl rfl rfl
       · rw [setR_xr]; exact st.mem
@@ -145,14 +147,14 @@ theorem Sim.constant {bits : BitVec 64} {dbl : Bool} {rd : Freg} {near : Bool} (
       · intro _ b o h
         exact ⟨o, by simpa [write, nextinstr, Asm.set] using h⟩
 
-theorem sim_fmovimmd {rd : Freg} {x : Float} (lit : Literals e s.mem) (st : Start A fixed rs m s)
+theorem sim_fmovimmd {rd : Freg} {x : Float} (lit : Literals zones e s.mem) (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfmovimmd rd x) = some l) :
-    Sim A fixed (.Pfmovimmd rd x) l rs s (Expanded.exec rel ge f (.Pfmovimmd rd x) rs m) :=
+    Sim A zones (.Pfmovimmd rd x) l rs s (Expanded.exec rel ge f (.Pfmovimmd rd x) rs m) :=
   .constant (near := Expand.fmovImmediate64 (Float.to_bits x)) (dbl := true) (bits := Float.to_bits x) st lit rfl h (show Rep A (.Vfloat x) _ from rfl) (fun _ => rfl)
 
-theorem sim_fmovimms {rd : Freg} {x : Float32'} (lit : Literals e s.mem) (st : Start A fixed rs m s)
+theorem sim_fmovimms {rd : Freg} {x : Float32'} (lit : Literals zones e s.mem) (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfmovimms rd x) = some l) :
-    Sim A fixed (.Pfmovimms rd x) l rs s (Expanded.exec rel ge f (.Pfmovimms rd x) rs m) :=
+    Sim A zones (.Pfmovimms rd x) l rs s (Expanded.exec rel ge f (.Pfmovimms rd x) rs m) :=
   .constant (near := Expand.fmovImmediate32 (Float32'.to_bits x)) (dbl := false)
     (bits := (Float32'.to_bits x).setWidth 64) st lit rfl h (show Rep A (.Vsingle x) _ from low_low _)
     (fun _ => rfl)
@@ -197,10 +199,10 @@ theorem nth_some {A : Type} {l : List A} {n : Int} {x : A} (h : list_nth_z l n =
       rw [show n.toNat = (n - 1).toNat + 1 by omega]
       simpa using this
 
-theorem sim_btbl {r : Ireg} {tbl : List Label} (st : Start A fixed rs m s)
-    (here : Here A fixed img library ge f b o base (.Pbtbl r tbl) rs s)
+theorem sim_btbl {r : Ireg} {tbl : List Label} (st : Start A zones rs m s)
+    (here : Here A zones img library ge f b o base (.Pbtbl r tbl) rs s)
     (h : lower (img.env f base) s.pc (.Pbtbl r tbl) = some l) :
-    Moves A fixed ge (.Pbtbl r tbl) l rs s (Expanded.exec rel ge f (.Pbtbl r tbl) rs m) := by
+    Moves A zones ge (.Pbtbl r tbl) l rs s (Expanded.exec rel ge f (.Pbtbl r tbl) rs m) := by
   obtain ⟨entries, ht, rfl⟩ := Option.map_eq_some_iff.mp h
   intro rs' m' eq
   change (match Asm.set rs (.IR .X16) .Vundef (.IR r) with
@@ -248,9 +250,9 @@ theorem sim_btbl {r : Ireg} {tbl : List Label} (st : Start A fixed rs m s)
   have mem₂ : s₂.mem = s.mem := by simp only [s₂, setR_xr]; rfl
   obtain ⟨rfl, ⟨v, rfl⟩, pc⟩ := here.goto (s' := s₄) ha (rs₀ := Asm.set rs (.IR .X16) .Vundef) (by simpa [Asm.set] using here.pc) rfl eq
   refine ⟨s₄, ?_, ⟨?_, ?_, st.layout⟩, fun _ _ => by rw [← mem₂], pc, ?_⟩
-  · refine .inl ⟨_, s₁, rfl, e₁, fun _ _ => by rw [mem₁], ?_⟩
-    refine .step 1 ?_ rfl e₂ (fun _ _ => by rw [mem₁, mem₂])
-      (.step 2 ?_ rfl e₃ (fun _ _ => rfl) (.step (3 + n.toNat) ?_ ?_ e₄ (fun _ _ => rfl) (.done _)))
+  · refine .inl ⟨_, s₁, rfl, e₁, .quiet rfl, ?_⟩
+    refine .step 1 ?_ rfl e₂ (.quiet rfl)
+      (.step 2 ?_ rfl e₃ (.quiet rfl) (.step (3 + n.toNat) ?_ ?_ e₄ (.quiet rfl) (.done _)))
     · simp only [s₁, setR_xr]; rfl
     · simp only [s₂, setR_xr]
       change s.pc + 4 + 4 = s.pc + 8#64

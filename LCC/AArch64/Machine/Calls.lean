@@ -33,7 +33,7 @@ def systemCalls (r : Loading) : Library := ⟨r.entry, runCall⟩
 
 /-! ## Arguments -/
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m₁ m' : Mem} {s s' : MState} {ge : Genv}
+variable {A : Place} {zones : Zones} {rs rs' : Regset} {m m₁ m' : Mem} {s s' : MState} {ge : Genv}
   {abi : Archi.AbiKind} {b : Block}
 
 theorem int_locations {l : List Xtype} {regs : List Mreg} (h : l.all (· == .Xint) = true) (len : l.length ≤ regs.length)
@@ -110,10 +110,10 @@ def Scratch (n : Nat) (s : MState) (mem : Memory) : Prop :=
   ∀ x, (∀ k, 0 < k → k ≤ n → x ≠ s.sp - BitVec.ofNat 64 k) → mem x = s.mem x
 
 /-- Bytes of which the program says nothing may hold anything. -/
-theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem) (lay : Layout A fixed m)
+theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem) (lay : Layout A zones m)
     (hsp : Rep A sp s.sp) (h : Expanded.yield sp m = some m₁) (hn : (n : Int) ≤ Expanded.libraryStack)
-    (scratch : Scratch n s mem) : MemRel A m₁ mem ∧ Layout A fixed m₁ ∧
-      ∀ k, 0 < k → k ≤ n → ¬ fixed (s.sp - BitVec.ofNat 64 k) := by
+    (scratch : Scratch n s mem) : MemRel A m₁ mem ∧ Layout A zones m₁ ∧
+      ∀ k, 0 < k → k ≤ n → zones.readable (s.sp - BitVec.ofNat 64 k) ∧ zones.writable (s.sp - BitVec.ofNat 64 k) := by
   unfold Expanded.yield at h
   split at h <;> try contradiction
   split at h <;> try contradiction
@@ -181,7 +181,8 @@ theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem
         · exact lay.apart _ _ _ _ _ _ hb p₁ p₂ ha' ha e
   · intro k pos le
     rw [(own k pos le).2]
-    exact lay.fixed _ _ _ (own k pos le).1 ha
+    exact ⟨lay.readable _ _ _ (Mem.perm_implies _ _ _ _ _ _ (own k pos le).1 (by constructor)) ha,
+      lay.writable _ _ _ (own k pos le).1 ha⟩
 
 /-! ## Results -/
 
@@ -238,8 +239,8 @@ def onlyCalls (p : Asm.Program) : Bool :=
   (externals (LCC.Genv.globalenv p)).all fun (_, ef) => ef matches .EF_external ..
 
 /-- The library does what the semantics of system calls says. -/
-theorem systemCalls_faithful {p : Asm.Program} (r : Loading) (abi : Archi.AbiKind) (fixed : Address → Prop) (img : Image)
-    (size : Int) (h : onlyCalls p = true) : Faithful abi fixed img (systemCalls r) size p := by
+theorem systemCalls_faithful {p : Asm.Program} (r : Loading) (abi : Archi.AbiKind) (zones : Zones) (img : Image)
+    (size : Int) (h : onlyCalls p = true) : Faithful abi zones img (systemCalls r) size p := by
   refine ⟨?_, ?_, ?_⟩
   · intro A rs m m₁ m' s b ef args res t _ st world al pc hf ha hargs hy hext
     have ok := List.all_eq_true.mp h _ (mem_externals hf)

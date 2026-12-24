@@ -7,7 +7,7 @@ import LCC.AArch64.Machine.Flags
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m' : Mem} {s s' : MState} {v : Val} {w : BitVec 64}
+variable {A : Place} {zones : Zones} {rs rs' : Regset} {m m' : Mem} {s s' : MState} {v : Val} {w : BitVec 64}
   {i : Instruction}
 
 /-! ## Registers -/
@@ -132,10 +132,10 @@ theorem Regs.mono {A' : Place} (sub : ∀ b a, A b = some a → A' b = some a) (
 /-! ## Instructions in sequence -/
 
 /-- Memory corresponds, apart from code and constants that no pointer reaches. -/
-structure Start (A : Place) (fixed : Address → Prop) (rs : Regset) (m : Mem) (s : MState) : Prop where
+structure Start (A : Place) (zones : Zones) (rs : Regset) (m : Mem) (s : MState) : Prop where
   regs : Regs A rs s
   mem : MemRel A m s.mem
-  layout : Layout A fixed m
+  layout : Layout A zones m
 
 /-- ANDS sets the carry flag differently from `Asm`, where it is a comparison
     with zero. -/
@@ -153,39 +153,38 @@ def keepsStack : Instruction → Bool
   | _ => true
 
 /-- Execution of `l` from address `base` on. -/
-inductive Run (fixed : Address → Prop) (l : List Inst) (base : Address) : MState → MState → Prop where
-  | done (s : MState) : Run fixed l base s s
+inductive Run (zones : Zones) (l : List Inst) (base : Address) : MState → MState → Prop where
+  | done (s : MState) : Run zones l base s s
   | step {s s₁ s₂ : MState} {i : Inst} (k : Nat) (hpc : s.pc = base + BitVec.ofNat 64 (4 * k)) (hi : l[k]? = some i)
-      (he : exec i s = some s₁) (hm : ∀ x, fixed x → s₁.mem x = s.mem x) (tail : Run fixed l base s₁ s₂) :
-      Run fixed l base s s₂
+      (he : exec i s = some s₁) (safe : Safe zones i s) (tail : Run zones l base s₁ s₂) :
+      Run zones l base s s₂
 
-theorem Run.one {x : Inst} (h : exec x s = some s') (hm : ∀ a, fixed a → s'.mem a = s.mem a) :
-    Run fixed [x] s.pc s s' :=
-  .step 0 (by simp) rfl h hm (.done _)
+theorem Run.one {x : Inst} (h : exec x s = some s') (safe : Safe zones x s) : Run zones [x] s.pc s s' :=
+  .step 0 (by simp) rfl h safe (.done _)
 
 /-- What is left after an instruction that is not a jump. -/
-structure Post (A : Place) (fixed : Address → Prop) (i : Instruction) (rs : Regset) (s : MState)
+structure Post (A : Place) (zones : Zones) (i : Instruction) (rs : Regset) (s : MState)
     (rs' : Regset) (m' : Mem) (s' : MState) : Prop where
-  start : Start A fixed rs' m' s'
+  start : Start A zones rs' m' s'
   pc : rs' .PC = Val.offset_ptr (rs .PC) POfs.one
   next : s'.pc = s.pc + BitVec.ofNat 64 (Expand.byteSize i)
-  code : ∀ x, fixed x → s'.mem x = s.mem x
+  code : ∀ x, zones.fixed x → s'.mem x = s.mem x
   carry : testsBits i = false → (setsFlags i = true ∨ Bit (rs (.CR .CC)) s.flags.c) → Bit (rs' (.CR .CC)) s'.flags.c
   stack : keepsStack i = true → ∀ b o, rs' .SP = .Vptr b o → ∃ o', rs .SP = .Vptr b o'
 
 /-- The machine instructions `l` do what the assembly instruction `i` does. -/
-def Sim (A : Place) (fixed : Address → Prop) (i : Instruction) (l : List Inst) (rs : Regset) (s : MState)
+def Sim (A : Place) (zones : Zones) (i : Instruction) (l : List Inst) (rs : Regset) (s : MState)
     (out : Outcome) : Prop :=
-  ∀ rs' m', out = .Next rs' m' → ∃ s', Run fixed l s.pc s s' ∧ Post A fixed i rs s rs' m' s'
+  ∀ rs' m', out = .Next rs' m' → ∃ s', Run zones l s.pc s s' ∧ Post A zones i rs s rs' m' s'
 
-theorem Sim.x {x : Inst} {l : List Inst} (st : Start A fixed rs m s) (rd : Ireg) (hl : l = [x]) (size : Expand.byteSize i = 4)
+theorem Sim.x {x : Inst} {l : List Inst} (st : Start A zones rs m s) (rd : Ireg) (hl : l = [x]) (size : Expand.byteSize i = 4)
     (hv : Rep A v w) (he : exec x s = some (s.setR (xr rd) w).next)
-    (hs : testsBits i = false → setsFlags i = false) :
-    Sim A fixed i l rs s (.Next (write rs (.IR rd) v) m) := by
+    (hs : testsBits i = false → setsFlags i = false) (quiet : touches x s = [] := by rfl) :
+    Sim A zones i l rs s (.Next (write rs (.IR rd) v) m) := by
   intro rs' m' e
   cases e
   subst hl
-  refine ⟨_, .one he fun a _ => by rw [setR_xr]; rfl, ⟨(st.regs.setR rd hv).next, ?_, st.layout⟩, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨_, .one he (.quiet quiet), ⟨(st.regs.setR rd hv).next, ?_, st.layout⟩, ?_, ?_, ?_, ?_, ?_⟩
   · rw [setR_xr]; exact st.mem
   · simp [write, nextinstr, Asm.set]
   · rw [setR_xr, size]; rfl
@@ -197,18 +196,19 @@ theorem Sim.x {x : Inst} {l : List Inst} (st : Start A fixed rs m s) (rd : Ireg)
   · intro _ b o h
     exact ⟨o, by simpa [write, nextinstr, Asm.set] using h⟩
 
-theorem Sim.xsp {x : Inst} {l : List Inst} (st : Start A fixed rs m s) (rd : Iregsp) (hl : l = [x]) (size : Expand.byteSize i = 4)
+theorem Sim.xsp {x : Inst} {l : List Inst} (st : Start A zones rs m s) (rd : Iregsp) (hl : l = [x]) (size : Expand.byteSize i = 4)
     (hv : Rep A v w) (he : exec x s = some (s.setRsp (sr rd) w).next)
     (hs : testsBits i = false → setsFlags i = false)
-    (hk : keepsStack i = true → rd = .XSP → ∀ b o, v = .Vptr b o → ∃ o', rs .SP = .Vptr b o') :
-    Sim A fixed i l rs s (.Next (write rs (preg_of_iregsp rd) v) m) := by
+    (hk : keepsStack i = true → rd = .XSP → ∀ b o, v = .Vptr b o → ∃ o', rs .SP = .Vptr b o')
+    (quiet : touches x s = [] := by rfl) :
+    Sim A zones i l rs s (.Next (write rs (preg_of_iregsp rd) v) m) := by
   cases rd with
-  | RR1 rd => exact .x st rd hl size hv (by rwa [sr, setRsp_xr] at he) hs
+  | RR1 rd => exact .x st rd hl size hv (by rwa [sr, setRsp_xr] at he) hs quiet
   | XSP =>
     intro rs' m' e
     cases e
     subst hl
-    refine ⟨_, .one he fun a _ => rfl, ⟨(st.regs.setSP hv).next, st.mem, st.layout⟩, ?_, ?_, fun a _ => rfl, ?_, ?_⟩
+    refine ⟨_, .one he (.quiet quiet), ⟨(st.regs.setSP hv).next, st.mem, st.layout⟩, ?_, ?_, fun a _ => rfl, ?_, ?_⟩
     · simp [write, nextinstr, Asm.set, preg_of_iregsp]
     · rw [size]; rfl
     · intro h h'
@@ -217,14 +217,14 @@ theorem Sim.xsp {x : Inst} {l : List Inst} (st : Start A fixed rs m s) (rd : Ire
     · intro h b o e
       exact hk h rfl b o (by simpa [write, nextinstr, Asm.set, preg_of_iregsp] using e)
 
-theorem Sim.d {x : Inst} {l : List Inst} (st : Start A fixed rs m s) (rd : Freg) (hl : l = [x]) (size : Expand.byteSize i = 4)
+theorem Sim.d {x : Inst} {l : List Inst} (st : Start A zones rs m s) (rd : Freg) (hl : l = [x]) (size : Expand.byteSize i = 4)
     (hv : Rep A v w) (he : exec x s = some (s.setD (dr rd) w).next)
-    (hs : testsBits i = false → setsFlags i = false) :
-    Sim A fixed i l rs s (.Next (write rs (.FR rd) v) m) := by
+    (hs : testsBits i = false → setsFlags i = false) (quiet : touches x s = [] := by rfl) :
+    Sim A zones i l rs s (.Next (write rs (.FR rd) v) m) := by
   intro rs' m' e
   cases e
   subst hl
-  refine ⟨_, .one he fun a _ => rfl, ⟨(st.regs.setD rd hv).next, st.mem, st.layout⟩, ?_, ?_, fun a _ => rfl, ?_, ?_⟩
+  refine ⟨_, .one he (.quiet quiet), ⟨(st.regs.setD rd hv).next, st.mem, st.layout⟩, ?_, ?_, fun a _ => rfl, ?_, ?_⟩
   · simp [write, nextinstr, Asm.set]
   · rw [size]; rfl
   · intro h h'

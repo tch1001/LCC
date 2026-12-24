@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Arith
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs : Regset} {m : Mem} {s : MState} {e : Env} {pc : Address}
+variable {A : Place} {zones : Zones} {rs : Regset} {m : Mem} {s : MState} {e : Env} {pc : Address}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function}
 
 /-! ## What lowering checks -/
@@ -79,9 +79,9 @@ theorem stack_sum {v : Val} {n : Int64} (r : Iregsp) (h : r = .XSP) {b : Block} 
   subst e
   cases hr : rs .SP <;> rw [hr] at hv <;> rcases hv with hv | hv <;> cases hv <;> exact ⟨_, rfl⟩
 
-theorem sim_addimm {sz : Isize} {rd r : Iregsp} {n : Int} (st : Start A fixed rs m s)
+theorem sim_addimm {sz : Isize} {rd r : Iregsp} {n : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Paddimm sz rd r n) = some l) :
-    Sim A fixed (.Paddimm sz rd r n) l rs s (Expanded.exec rel ge f (.Paddimm sz rd r n) rs m) := by
+    Sim A zones (.Paddimm sz rd r n) l rs s (Expanded.exec rel ge f (.Paddimm sz rd r n) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨shift, imm, rfl, hk⟩ := addImmediate_some hx
   cases sz
@@ -90,9 +90,9 @@ theorem sim_addimm {sz : Isize} {rd r : Iregsp} {n : Int} (st : Start A fixed rs
   · exact .xsp st rd rfl rfl (Rep.addSub_addl (st.regs.irsp r) (hk ▸ Rep.constant_long n)) rfl (fun _ => rfl)
       fun k h b o e => by subst h; exact stack_sum r (eq_of_beq k) e (.inl rfl)
 
-theorem sim_subimm {sz : Isize} {rd r : Iregsp} {n : Int} (st : Start A fixed rs m s)
+theorem sim_subimm {sz : Isize} {rd r : Iregsp} {n : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psubimm sz rd r n) = some l) :
-    Sim A fixed (.Psubimm sz rd r n) l rs s (Expanded.exec rel ge f (.Psubimm sz rd r n) rs m) := by
+    Sim A zones (.Psubimm sz rd r n) l rs s (Expanded.exec rel ge f (.Psubimm sz rd r n) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨shift, imm, rfl, hk⟩ := addImmediate_some hx
   cases sz
@@ -109,27 +109,27 @@ theorem exec_logicImm {sf : Bool} {op : Logic} {N : BitVec 1} {immr imms : BitVe
   simp only [exec, hk, hop, if_false, setRsp_xr]
   rfl
 
-theorem sim_andimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A fixed rs m s)
+theorem sim_andimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pandimm sz rd r n) = some l) :
-    Sim A fixed (.Pandimm sz rd r n) l rs s (Expanded.exec rel ge f (.Pandimm sz rd r n) rs m) := by
+    Sim A zones (.Pandimm sz rd r n) l rs s (Expanded.exec rel ge f (.Pandimm sz rd r n) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨N, immr, imms, rfl, hk⟩ := logicImmediate_some hx
   cases sz
   · refine .x st rd rfl rfl (.and (st.regs.ir0w r).low (Low.constant n)) (exec_logicImm hk (by decide)) (fun _ => rfl)
   · refine .x st rd rfl rfl ((st.regs.ir0x r).andl (Rep.constant_long n)) (exec_logicImm hk (by decide)) (fun _ => rfl)
 
-theorem sim_eorimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A fixed rs m s)
+theorem sim_eorimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Peorimm sz rd r n) = some l) :
-    Sim A fixed (.Peorimm sz rd r n) l rs s (Expanded.exec rel ge f (.Peorimm sz rd r n) rs m) := by
+    Sim A zones (.Peorimm sz rd r n) l rs s (Expanded.exec rel ge f (.Peorimm sz rd r n) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨N, immr, imms, rfl, hk⟩ := logicImmediate_some hx
   cases sz
   · refine .x st rd rfl rfl (.xor (st.regs.ir0w r).low (Low.constant n)) (exec_logicImm hk (by decide)) (fun _ => rfl)
   · refine .x st rd rfl rfl ((st.regs.ir0x r).xorl (Rep.constant_long n)) (exec_logicImm hk (by decide)) (fun _ => rfl)
 
-theorem sim_orrimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A fixed rs m s)
+theorem sim_orrimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Porrimm sz rd r n) = some l) :
-    Sim A fixed (.Porrimm sz rd r n) l rs s (Expanded.exec rel ge f (.Porrimm sz rd r n) rs m) := by
+    Sim A zones (.Porrimm sz rd r n) l rs s (Expanded.exec rel ge f (.Porrimm sz rd r n) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨N, immr, imms, rfl, hk⟩ := logicImmediate_some hx
   cases sz
@@ -138,10 +138,10 @@ theorem sim_orrimm {sz : Isize} {rd : Ireg} {r : Ireg0} {n : Int} (st : Start A 
 
 /-! ## Moves -/
 
-theorem sim_mov {rd r : Iregsp} (st : Start A fixed rs m s) (h : lower e s.pc (.Pmov rd r) = some l) :
-    Sim A fixed (.Pmov rd r) l rs s (Expanded.exec rel ge f (.Pmov rd r) rs m) := by
+theorem sim_mov {rd r : Iregsp} (st : Start A zones rs m s) (h : lower e s.pc (.Pmov rd r) = some l) :
+    Sim A zones (.Pmov rd r) l rs s (Expanded.exec rel ge f (.Pmov rd r) rs m) := by
   have immediate : l = [.addImm true false false false 0 (sr r) (sr rd)] →
-      Sim A fixed (.Pmov rd r) l rs s (Expanded.exec rel ge f (.Pmov rd r) rs m) := by
+      Sim A zones (.Pmov rd r) l rs s (Expanded.exec rel ge f (.Pmov rd r) rs m) := by
     intro hl
     refine .xsp st rd hl rfl (st.regs.irsp r) ?_ (fun _ => rfl) fun k h b o e => ?_
     · have : (addSub true false (s.rsp (sr r)) ((0 : BitVec 12).setWidth 64 <<< 0)).1 = s.rsp (sr r) := by
@@ -189,9 +189,9 @@ theorem exec_moveWide {sz : Isize} {op : Wide} {hw : BitVec 2} {imm : BitVec 16}
   · refine ⟨_, hv, ?_⟩
     simp only [exec, wide, if_true, r_xr]
 
-theorem sim_movz {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Start A fixed rs m s)
+theorem sim_movz {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pmovz sz rd n pos) = some l) :
-    Sim A fixed (.Pmovz sz rd n pos) l rs s (Expanded.exec rel ge f (.Pmovz sz rd n pos) rs m) := by
+    Sim A zones (.Pmovz sz rd n pos) l rs s (Expanded.exec rel ge f (.Pmovz sz rd n pos) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨hw, rfl, hp, lt⟩ := moveImmediate_some hx
   obtain ⟨w, hv, ex⟩ := exec_moveWide (A := A) (s := s) (op := .movz) (imm := n) (rd := rd)
@@ -201,9 +201,9 @@ theorem sim_movz {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Star
       · exact .long _)
   exact .x st rd rfl rfl hv ex (fun _ => rfl)
 
-theorem sim_movn {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Start A fixed rs m s)
+theorem sim_movn {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pmovn sz rd n pos) = some l) :
-    Sim A fixed (.Pmovn sz rd n pos) l rs s (Expanded.exec rel ge f (.Pmovn sz rd n pos) rs m) := by
+    Sim A zones (.Pmovn sz rd n pos) l rs s (Expanded.exec rel ge f (.Pmovn sz rd n pos) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨hw, rfl, hp, lt⟩ := moveImmediate_some hx
   obtain ⟨w, hv, ex⟩ := exec_moveWide (A := A) (s := s) (op := .movn) (imm := n) (rd := rd)
@@ -213,9 +213,9 @@ theorem sim_movn {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Star
       · exact .long _)
   exact .x st rd rfl rfl hv ex (fun _ => rfl)
 
-theorem sim_movk {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Start A fixed rs m s)
+theorem sim_movk {sz : Isize} {rd : Ireg} {n : BitVec 16} {pos : Nat} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pmovk sz rd n pos) = some l) :
-    Sim A fixed (.Pmovk sz rd n pos) l rs s (Expanded.exec rel ge f (.Pmovk sz rd n pos) rs m) := by
+    Sim A zones (.Pmovk sz rd n pos) l rs s (Expanded.exec rel ge f (.Pmovk sz rd n pos) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨hw, rfl, hp, lt⟩ := moveImmediate_some hx
   obtain ⟨w, hv, ex⟩ := exec_moveWide (A := A) (s := s) (op := .movk) (imm := n) (rd := rd)
@@ -270,17 +270,17 @@ theorem exec_addLow {a : Address} {n : Reg} {rd : Ireg} :
   simp only [exec, addLow, Bool.false_eq_true, if_false, setRsp_xr, addSub_value, sized, if_true, low12_field,
     BitVec.shiftLeft_zero]
 
-theorem sim_adrp {rd : Ireg} {id : Ident} {ofs : Ptrofs} (ok : Linked A rel ge e) (st : Start A fixed rs m s)
+theorem sim_adrp {rd : Ireg} {id : Ident} {ofs : Ptrofs} (ok : Linked A rel ge e) (st : Start A zones rs m s)
     (h : lower e s.pc (.Padrp rd id ofs) = some l) :
-    Sim A fixed (.Padrp rd id ofs) l rs s (Expanded.exec rel ge f (.Padrp rd id ofs) rs m) := by
+    Sim A zones (.Padrp rd id ofs) l rs s (Expanded.exec rel ge f (.Padrp rd id ofs) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨a, ha, hx⟩ := Option.bind_eq_some_iff.mp hx
   obtain ⟨imm, rfl, hi⟩ := adrp_some hx
   exact .x st rd rfl rfl (ok.high _ _ _ ha) (exec_adrp hi) (fun _ => rfl)
 
-theorem sim_addadr {rd r : Ireg} {id : Ident} {ofs : Ptrofs} (ok : Linked A rel ge e) (st : Start A fixed rs m s)
+theorem sim_addadr {rd r : Ireg} {id : Ident} {ofs : Ptrofs} (ok : Linked A rel ge e) (st : Start A zones rs m s)
     (h : lower e s.pc (.Paddadr rd r id ofs) = some l) :
-    Sim A fixed (.Paddadr rd r id ofs) l rs s (Expanded.exec rel ge f (.Paddadr rd r id ofs) rs m) := by
+    Sim A zones (.Paddadr rd r id ofs) l rs s (Expanded.exec rel ge f (.Paddadr rd r id ofs) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.mp hx
   refine .x st rd rfl rfl ((st.regs.x r).addl (ok.low _ _ _ ha)) ?_ (fun _ => rfl)
@@ -301,9 +301,9 @@ theorem unsigned_long {r : Int32} (h : r.toNat < 64) : I32.ltu r I64.iwordsize' 
   simp only [I32.ltu, BitVec.ult_eq_decide, decide_eq_true_eq]
   exact h
 
-theorem sim_sbfiz {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A fixed rs m s)
+theorem sim_sbfiz {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psbfiz sz rd r k z) = some l) :
-    Sim A fixed (.Psbfiz sz rd r k z) l rs s (Expanded.exec rel ge f (.Psbfiz sz rd r k z) rs m) := by
+    Sim A zones (.Psbfiz sz rd r k z) l rs s (Expanded.exec rel ge f (.Psbfiz sz rd r k z) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   have hr := st.regs.ir r
   cases sz
@@ -318,9 +318,9 @@ theorem sim_sbfiz {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A
     rw [show s.r (xr r) = _ from hr]
     simp only [Val.sign_ext_l, Val.shll, unsigned_long lt, if_true, Rep, I64.shl', I64.shl, BitVec.shiftLeft_eq', I64.sign_ext, small_count _ lt]; rfl
 
-theorem sim_sbfx {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A fixed rs m s)
+theorem sim_sbfx {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psbfx sz rd r k z) = some l) :
-    Sim A fixed (.Psbfx sz rd r k z) l rs s (Expanded.exec rel ge f (.Psbfx sz rd r k z) rs m) := by
+    Sim A zones (.Psbfx sz rd r k z) l rs s (Expanded.exec rel ge f (.Psbfx sz rd r k z) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   have hr := st.regs.ir r
   cases sz
@@ -335,9 +335,9 @@ theorem sim_sbfx {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A 
     rw [show s.r (xr r) = _ from hr]
     simp only [Val.sign_ext_l, Val.shrl, unsigned_long lt, if_true, Rep, I64.shr', I64.shr, BitVec.sshiftRight_eq', I64.sign_ext, small_count _ lt]; rfl
 
-theorem sim_ubfiz {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A fixed rs m s)
+theorem sim_ubfiz {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pubfiz sz rd r k z) = some l) :
-    Sim A fixed (.Pubfiz sz rd r k z) l rs s (Expanded.exec rel ge f (.Pubfiz sz rd r k z) rs m) := by
+    Sim A zones (.Pubfiz sz rd r k z) l rs s (Expanded.exec rel ge f (.Pubfiz sz rd r k z) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   have hr := st.regs.ir r
   cases sz
@@ -352,9 +352,9 @@ theorem sim_ubfiz {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A
     rw [show s.r (xr r) = _ from hr]
     simp only [Val.zero_ext_l, Val.shll, unsigned_long lt, if_true, Rep, I64.shl', I64.shl, BitVec.shiftLeft_eq', I64.zero_ext, small_count _ lt]; rfl
 
-theorem sim_ubfx {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A fixed rs m s)
+theorem sim_ubfx {sz : Isize} {rd r : Ireg} {k : Int32} {z : Int} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pubfx sz rd r k z) = some l) :
-    Sim A fixed (.Pubfx sz rd r k z) l rs s (Expanded.exec rel ge f (.Pubfx sz rd r k z) rs m) := by
+    Sim A zones (.Pubfx sz rd r k z) l rs s (Expanded.exec rel ge f (.Pubfx sz rd r k z) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   have hr := st.regs.ir r
   cases sz

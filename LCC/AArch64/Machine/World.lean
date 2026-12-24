@@ -6,7 +6,7 @@ import LCC.AArch64.Machine.Position
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m' : Mem} {s s' : MState}
+variable {A : Place} {zones : Zones} {rs rs' : Regset} {m m' : Mem} {s s' : MState}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v : Val} {w : BitVec 64}
   {b : Block} {o : Ptrofs} {base : Address}
 
@@ -82,47 +82,40 @@ def checkCode (c : Code) : Bool :=
   decide (Expand.bytes c < 2 ^ 64) && decide (c.length < 2 ^ 64) && carryOk c && !needsCarry c && c.all keepsStack &&
     copiesOk c 0 c
 
-structure Placed (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
+structure Placed (zones : Zones) (img : Image) (library : Address → Option ExternalFunction)
     (mem : Memory) (f : Function) (base : Address) : Prop where
   aligned : base.toNat % 4 = 0
   check : checkCode f.fn_code = true
   code : ∃ out, lowerCode (img.env f base) base f.fn_code = some out ∧ Holds mem base out
-  fixed : ∀ k, k < Expand.bytes f.fn_code → fixed (base + BitVec.ofNat 64 k)
+  fixed : ∀ k, k < Expand.bytes f.fn_code → zones.fixed (base + BitVec.ofNat 64 k)
+  runs : ∀ k, k < Expand.bytes f.fn_code → zones.executable (base + BitVec.ofNat 64 k)
   inside : ∀ k, k < Expand.bytes f.fn_code → base + BitVec.ofNat 64 k ≠ 0 ∧ library (base + BitVec.ofNat 64 k) = none
 
 /-- The words `l` are at address `a`. -/
-structure Stub (fixed : Address → Prop) (mem : Memory) (a : Address) (l : List Word) : Prop where
+structure Stub (zones : Zones) (mem : Memory) (a : Address) (l : List Word) : Prop where
   word : ∀ k x, l[k]? = some x → BitVec.ofNat 32 (readBytes mem (a + BitVec.ofNat 64 (4 * k)) 4) = x
   place : ∀ k, k < l.length → (a + BitVec.ofNat 64 (4 * k)).toNat % 4 = 0 ∧ a + BitVec.ofNat 64 (4 * k) ≠ 0
-  fixed : ∀ k, k < 4 * l.length → fixed (a + BitVec.ofNat 64 k)
+  fixed : ∀ k, k < 4 * l.length → zones.fixed (a + BitVec.ofNat 64 k)
+  runs : ∀ k, k < 4 * l.length → zones.executable (a + BitVec.ofNat 64 k)
 
 /-- The program is loaded at the places given by `A`. -/
-structure World (A : Place) (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
+structure World (A : Place) (zones : Zones) (img : Image) (library : Address → Option ExternalFunction)
     (ge : Genv) (mem : Memory) : Prop where
   symbol : ∀ id b a, LCC.Genv.find_symbol ge id = some b → img.address id = some a → A b = some a
   internal : ∀ b f, LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
-    ∃ base, A b = some base ∧ Placed fixed img library mem f base
+    ∃ base, A b = some base ∧ Placed zones img library mem f base
   external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) →
-    ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef ∧ Stub fixed mem a (img.stub ef)
+    ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef ∧ Stub zones mem a (img.stub ef)
   literal : ∀ dbl bits a, img.literal dbl bits = some a →
     BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits ∧
-      ∀ k, k < (if dbl then 8 else 4) → fixed (a + BitVec.ofNat 64 k)
-
-theorem readBytes_congr {mem mem' : Memory} {a : Address} {n : Nat}
-    (h : ∀ k, k < n → mem' (a + BitVec.ofNat 64 k) = mem (a + BitVec.ofNat 64 k)) : readBytes mem' a n = readBytes mem a n := by
-  induction n generalizing a with
-  | zero => rfl
-  | succ n ih =>
-    have h₀ := h 0 (by omega)
-    simp only [BitVec.add_zero] at h₀
-    rw [readBytes, readBytes, h₀, ih fun k hk => by rw [← add_succ]; exact h (k + 1) (by omega)]
+      ∀ k, k < (if dbl then 8 else 4) → zones.fixed (a + BitVec.ofNat 64 k) ∧ zones.readable (a + BitVec.ofNat 64 k)
 
 variable {img : Image} {library : Address → Option ExternalFunction} {mem mem' : Memory}
 
-theorem Placed.congr (h : Placed fixed img library mem f base) (hm : ∀ x, fixed x → mem' x = mem x) :
-    Placed fixed img library mem' f base := by
+theorem Placed.congr (h : Placed zones img library mem f base) (hm : ∀ x, zones.fixed x → mem' x = mem x) :
+    Placed zones img library mem' f base := by
   obtain ⟨out, hl, hh⟩ := h.code
-  refine ⟨h.aligned, h.check, ⟨out, hl, fun k x hx => ?_⟩, h.fixed, h.inside⟩
+  refine ⟨h.aligned, h.check, ⟨out, hl, fun k x hx => ?_⟩, h.fixed, h.runs, h.inside⟩
   rw [readBytes_congr, hh k x hx]
   intro j hj
   apply hm
@@ -132,26 +125,39 @@ theorem Placed.congr (h : Placed fixed img library mem f base) (hm : ∀ x, fixe
   have := lowerCode_length hl
   omega
 
-theorem Stub.congr {a : Address} {l : List Word} (h : Stub fixed mem a l) (hm : ∀ x, fixed x → mem' x = mem x) :
-    Stub fixed mem' a l := by
-  refine ⟨fun k x hx => ?_, h.place, h.fixed⟩
+theorem Stub.congr {a : Address} {l : List Word} (h : Stub zones mem a l) (hm : ∀ x, zones.fixed x → mem' x = mem x) :
+    Stub zones mem' a l := by
+  refine ⟨fun k x hx => ?_, h.place, h.fixed, h.runs⟩
   have := (List.getElem?_eq_some_iff.mp hx).1
   rw [readBytes_congr, h.word k x hx]
   intro j hj
   rw [BitVec.add_assoc, ← BitVec.ofNat_add]
   exact hm _ (h.fixed _ (by omega))
 
-theorem World.congr (h : World A fixed img library ge mem) (hm : ∀ x, fixed x → mem' x = mem x) :
-    World A fixed img library ge mem' := by
+theorem World.congr (h : World A zones img library ge mem) (hm : ∀ x, zones.fixed x → mem' x = mem x) :
+    World A zones img library ge mem' := by
   refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, hb, hp.congr hm⟩
   · obtain ⟨a, ha, nz, own, code⟩ := h.external b ef hf
     exact ⟨a, ha, nz, own, code.congr hm⟩
   · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
-    exact ⟨by rw [readBytes_congr fun k hk => hm _ (hx k hk)]; exact hr, hx⟩
+    exact ⟨by rw [readBytes_congr fun k hk => hm _ (hx k hk).1]; exact hr, hx⟩
 
-theorem World.linked (h : World A fixed img library ge mem) (f : Function) (base : Address) :
+/-- The same program under other rights. -/
+theorem World.rights {zones' : Zones} (h : World A zones img library ge mem) (fixed : ∀ x, zones.fixed x → zones'.fixed x)
+    (readable : ∀ x, zones.readable x → zones'.readable x) (executable : ∀ x, zones.executable x → zones'.executable x) :
+    World A zones' img library ge mem := by
+  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_⟩
+  · obtain ⟨base, hb, hp⟩ := h.internal b f hf
+    exact ⟨base, hb, hp.aligned, hp.check, hp.code, fun k hk => fixed _ (hp.fixed k hk),
+      fun k hk => executable _ (hp.runs k hk), hp.inside⟩
+  · obtain ⟨a, ha, nz, own, code⟩ := h.external b ef hf
+    exact ⟨a, ha, nz, own, code.word, code.place, fun k hk => fixed _ (code.fixed k hk), fun k hk => executable _ (code.runs k hk)⟩
+  · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
+    exact ⟨hr, fun k hk => ⟨fixed _ (hx k hk).1, readable _ (hx k hk).2⟩⟩
+
+theorem World.linked (h : World A zones img library ge mem) (f : Function) (base : Address) :
     Linked A img.relocation ge (img.env f base) := by
   have sym : ∀ id ofs a, (img.env f base).symbolAt id ofs = some a → ∃ x, img.address id = some x ∧ a = x + ofs := by
     intro id ofs a ha
@@ -175,8 +181,8 @@ theorem World.linked (h : World A fixed img library ge mem) (f : Function) (base
       bv_omega
     · trivial
 
-theorem World.mono {A' : Place} (h : World A fixed img library ge mem) (sub : ∀ b a, A b = some a → A' b = some a) :
-    World A' fixed img library ge mem := by
+theorem World.mono {A' : Place} (h : World A zones img library ge mem) (sub : ∀ b a, A b = some a → A' b = some a) :
+    World A' zones img library ge mem := by
   refine ⟨fun id b a hs ha => sub _ _ (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_, h.literal⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, sub _ _ hb, hp⟩
@@ -193,14 +199,14 @@ structure PcRel (A : Place) (ge : Genv) (rs : Regset) (s : MState) : Prop where
   null : rs .PC = Vnullptr → s.pc = 0
 
 /-- Control at instruction `i` of the function `f` in block `b`. -/
-structure Here (A : Place) (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
+structure Here (A : Place) (zones : Zones) (img : Image) (library : Address → Option ExternalFunction)
     (ge : Genv) (f : Function) (b : Block) (o : Ptrofs) (base : Address) (i : Instruction) (rs : Regset) (s : MState) : Prop where
-  world : World A fixed img library ge s.mem
+  world : World A zones img library ge s.mem
   pc : rs .PC = .Vptr b o
   func : LCC.Genv.find_funct_ptr ge b = some (.Internal f)
   instr : find_instr (POfs.unsigned o) f.fn_code = some i
   place : A b = some base
-  placed : Placed fixed img library s.mem f base
+  placed : Placed zones img library s.mem f base
   next : s.pc = base + BitVec.ofNat 64 (Expand.bytes (f.fn_code.take o.toNat))
   carry : needsCarry (f.fn_code.drop o.toNat) = true → Bit (rs (.CR .CC)) s.flags.c
 
@@ -232,14 +238,14 @@ theorem succ_toNat {c : Code} (hc : c.length < 2 ^ 64) (h : o.toNat < c.length) 
   rw [BitVec.toNat_add, BitVec.toNat_ofNat]
   omega
 
-theorem Here.lt (h : Here A fixed img library ge f b o base i rs s) : o.toNat < f.fn_code.length := by
+theorem Here.lt (h : Here A zones img library ge f b o base i rs s) : o.toNat < f.fn_code.length := by
   obtain ⟨pre, suf, e, hn, -⟩ := find_split h.instr
   rw [e, List.length_append, List.length_cons]
   have := unsigned_toNat o
   omega
 
 /-- Control passes to the next instruction. -/
-theorem Here.step (h : Here A fixed img library ge f b o base i rs s) (hpc : rs' .PC = Val.offset_ptr (rs .PC) POfs.one)
+theorem Here.step (h : Here A zones img library ge f b o base i rs s) (hpc : rs' .PC = Val.offset_ptr (rs .PC) POfs.one)
     (hs : s'.pc = s.pc + BitVec.ofNat 64 (Expand.byteSize i))
     (hc : testsBits i = false → (setsFlags i = true ∨ Bit (rs (.CR .CC)) s.flags.c) → Bit (rs' (.CR .CC)) s'.flags.c) :
     PcRel A ge rs' s' := by
@@ -277,7 +283,7 @@ theorem Here.step (h : Here A fixed img library ge f b o base i rs s) (hpc : rs'
   · intro hpc'
     cases hpc.symm.trans hpc'
 
-theorem Here.lower (h : Here A fixed img library ge f b o base i rs s) :
+theorem Here.lower (h : Here A zones img library ge f b o base i rs s) :
     ∃ l, lower (img.env f base) s.pc i = some l ∧ 4 * l.length = Expand.byteSize i ∧ Holds s.mem s.pc l := by
   obtain ⟨pre, suf, e, hn, h₁, -⟩ := find_split h.instr
   obtain ⟨out, hl, hh⟩ := h.placed.code
@@ -286,14 +292,14 @@ theorem Here.lower (h : Here A fixed img library ge f b o base i rs s) :
   rw [unsigned_toNat] at h₁
   rwa [← h₁, ← h.next] at this
 
-theorem Here.carryOk (h : Here A fixed img library ge f b o base i rs s) : CarryOk rs s i := by
+theorem Here.carryOk (h : Here A zones img library ge f b o base i rs s) : CarryOk rs s i := by
   intro hr
   obtain ⟨pre, suf, e, hn, h₁, h₂, -⟩ := find_split h.instr
   rw [unsigned_toNat] at h₂
   exact h.carry (by rw [h₂, needsCarry, hr]; rfl)
 
 /-- Entering a function, or returning to one. -/
-theorem World.enter (h : World A fixed img library ge mem) (hv : Rep A v w) (hpc : rs' .PC = Expanded.enter ge v)
+theorem World.enter (h : World A zones img library ge mem) (hv : Rep A v w) (hpc : rs' .PC = Expanded.enter ge v)
     (hs : s'.pc = w) : PcRel A ge rs' s' := by
   subst hs
   refine ⟨?_, ?_, ?_⟩

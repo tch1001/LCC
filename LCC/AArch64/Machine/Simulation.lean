@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.CopyStep
 namespace LCC.AArch64.Machine
 open Asm Smallstep
 
-variable {A : Place} {fixed : Address → Prop} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
+variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
@@ -14,7 +14,7 @@ variable [ExternalCalls]
     none either, and the code after it does what the mark says. -/
 theorem builtin_simulation {ef : ExternalFunction} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     {vargs : List Val} {t : Trace} {vres : Val} {lbl : Label} {body : Code}
-    (h : Matches fixed img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
+    (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
     (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f))
     (hinstr : find_instr (POfs.unsigned o) f.fn_code = some (.Pbuiltin ef args res)) (hkept : Expanded.kept ef = true)
     (hbody : Expand.builtinBody lbl ef args res = .ok body) (hcode : body <+: f.fn_code.drop ((POfs.unsigned o).toNat + 1))
@@ -23,8 +23,8 @@ theorem builtin_simulation {ef : ExternalFunction} {args : List (BuiltinArg Preg
     (hext : external_call ef (LCC.Genv.to_senv ge) vargs m t vres m')
     (hrs : rs' = Expanded.pass body.length (set_res res vres
       (undef_regs (.IR .X16 :: .IR .X30 :: (destroyed_by_builtin ef).map preg_of) rs))) :
-    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib ge (.State rs' m') s') ∨
-      (distance (.State rs' m') < distance (.State rs m) ∧ t = E0 ∧ Matches fixed img lib ge (.State rs' m') s) := by
+    (∃ s', Plus (Step zones) lib s t s' ∧ Matches zones img lib ge (.State rs' m') s') ∨
+      (distance (.State rs' m') < distance (.State rs m) ∧ t = E0 ∧ Matches zones img lib ge (.State rs' m') s) := by
   obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
   obtain ⟨l, hl, size, -⟩ := here.lower
   obtain ⟨len, -⟩ := checkCode_some here.placed.check
@@ -83,19 +83,19 @@ theorem builtin_simulation {ef : ExternalFunction} {args : List (BuiltinArg Preg
         have h17 := hi .X17 (by decide)
         have h30 := hi .X30 (by decide)
         simp [hrs, Expanded.pass, set_res, undef_regs, destroyed_by_builtin, preg_of, Asm.set, hr, h14, h15, h16, h17, h30])
-    rcases star_inv Step star with ⟨rfl, -⟩ | plus
+    rcases star_inv (Step zones) star with ⟨rfl, -⟩ | plus
     · refine .inr ⟨?_, rfl, m⟩
       simp only [distance, pc, hpc]
       have := here.lt
       omega
     · exact .inl ⟨s', plus, m⟩
 
-theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi fixed img lib size p) {st st' : State} {t : Trace}
+theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi zones img lib size p) {st st' : State} {t : Trace}
     (reach : Reachable abi img.relocation size p st)
     (step : Expanded.Step abi img.relocation (LCC.Genv.globalenv p) st t st')
-    (h : Matches fixed img lib (LCC.Genv.globalenv p) st s) :
-    (∃ s', Plus Step lib s t s' ∧ Matches fixed img lib (LCC.Genv.globalenv p) st' s') ∨
-      (distance st' < distance st ∧ t = E0 ∧ Matches fixed img lib (LCC.Genv.globalenv p) st' s) := by
+    (h : Matches zones img lib (LCC.Genv.globalenv p) st s) :
+    (∃ s', Plus (Step zones) lib s t s' ∧ Matches zones img lib (LCC.Genv.globalenv p) st' s') ∨
+      (distance st' < distance st ∧ t = E0 ∧ Matches zones img lib (LCC.Genv.globalenv p) st' s) := by
   cases step with
   | internal b ofs f i rs m rs' m' hpc hfun hinstr haligned hexec =>
     rcases internal_simulation h hpc hfun hinstr haligned hexec with r | ⟨d, r⟩
@@ -112,7 +112,7 @@ theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi fixed i
       obtain ⟨A', s', sub, run, next, same, st'⟩ :=
         lib_ok.simulates reach st world (stack_aligned st stack haligned) hpc hfun ha hargs hstack hext
       have world' := (world.mono sub).congr same
-      refine .inl ⟨s', plus_one Step (.library nz entry run), .intro ⟨?_, st'.mem, st'.layout⟩ world' ?_ ?_⟩
+      refine .inl ⟨s', plus_one (Step zones) (.library nz entry run), .intro ⟨?_, st'.mem, st'.layout⟩ world' ?_ ?_⟩
       · rw [hrs]; exact st'.regs.setPC _
       · exact world'.enter ((st.regs.x .X30).mono sub) (by rw [hrs]; simp [Asm.set]) next
       · intro b' o' a' h' ha'
@@ -126,11 +126,11 @@ theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi fixed i
 /-- The machine runs the loaded program as the semantics of expanded assembly
     says. -/
 theorem machine_forward {p : Asm.Program} {size : Int} {start : MState}
-    (lib_ok : Faithful abi fixed img lib size p) (loaded : Loaded fixed img lib size p start) :
+    (lib_ok : Faithful abi zones img lib size p) (loaded : Loaded zones img lib size p start) :
     ForwardSimulation (Expanded.semantics abi img.relocation size p)
-      (semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start) := by
+      (semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start) := by
   refine forward_simulation_star (fun _ => rfl)
-    (fun st s => Reachable abi img.relocation size p st ∧ Matches fixed img lib (LCC.Genv.globalenv p) st s) ?_ ?_ distance ?_
+    (fun st s => Reachable abi img.relocation size p st ∧ Matches zones img lib (LCC.Genv.globalenv p) st s) ?_ ?_ distance ?_
   · intro st init
     cases init with
     | intro m₀ m stk hmem hstack =>

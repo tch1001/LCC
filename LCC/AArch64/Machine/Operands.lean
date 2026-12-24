@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Integer
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs : Regset} {m : Mem} {s : MState} {e : Env} {pc : Address}
+variable {A : Place} {zones : Zones} {rs : Regset} {m : Mem} {s : MState} {e : Env} {pc : Address}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function}
 
 /-! ## Shifted operands -/
@@ -20,9 +20,9 @@ theorem exec_logicReg {sf invert : Bool} {op : Logic} {type : BitVec 2} {k : Bit
       some (s.setR d (sized sf (logic op) (s.r n) (if invert then ~~~w else w))).next := by
   simp only [exec, hop, if_false, h]; rfl
 
-theorem sim_add {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_add {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Padd sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Padd sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Padd sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Padd sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Padd sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, ht, rfl⟩ := shiftedSum_some hx
   cases sz
@@ -31,9 +31,9 @@ theorem sim_add {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl (.addSub_addl (st.regs.ir0x r₁) hv) (exec_addReg ht hw) (fun _ => rfl)
 
-theorem sim_sub {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_sub {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psub sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Psub sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Psub sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Psub sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Psub sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, ht, rfl⟩ := shiftedSum_some hx
   cases sz
@@ -42,9 +42,9 @@ theorem sim_sub {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl (.addSub_subl (st.regs.ir0x r₁) hv) (exec_addReg ht hw) (fun _ => rfl)
 
-theorem sim_and {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_and {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pand sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Pand sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Pand sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Pand sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Pand sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, rfl⟩ := shifted_some hx
   cases sz
@@ -53,9 +53,9 @@ theorem sim_and {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl ((st.regs.ir0x r₁).andl hv) (exec_logicReg (by decide) hw) (fun _ => rfl)
 
-theorem sim_eor {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_eor {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Peor sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Peor sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Peor sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Peor sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Peor sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, rfl⟩ := shifted_some hx
   cases sz
@@ -64,9 +64,9 @@ theorem sim_eor {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl ((st.regs.ir0x r₁).xorl hv) (exec_logicReg (by decide) hw) (fun _ => rfl)
 
-theorem sim_orr {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_orr {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Porr sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Porr sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Porr sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Porr sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Porr sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, rfl⟩ := shifted_some hx
   cases sz
@@ -75,9 +75,9 @@ theorem sim_orr {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl ((st.regs.ir0x r₁).orl hv) (exec_logicReg (by decide) hw) (fun _ => rfl)
 
-theorem sim_bic {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_bic {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pbic sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Pbic sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Pbic sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Pbic sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Pbic sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, rfl⟩ := shifted_some hx
   cases sz
@@ -86,9 +86,9 @@ theorem sim_bic {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl ((st.regs.ir0x r₁).andl hv.notl) (exec_logicReg (by decide) hw) (fun _ => rfl)
 
-theorem sim_eon {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_eon {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Peon sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Peon sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Peon sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Peon sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Peon sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, rfl⟩ := shifted_some hx
   cases sz
@@ -97,9 +97,9 @@ theorem sim_eon {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : Shif
   · obtain ⟨w, hw, hv⟩ := (st.regs.ir r₂).shift_long hs
     exact .x st rd rfl rfl ((st.regs.ir0x r₁).xorl hv.notl) (exec_logicReg (by decide) hw) (fun _ => rfl)
 
-theorem sim_orn {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A fixed rs m s)
+theorem sim_orn {sz : Isize} {rd : Ireg} {r₁ : Ireg0} {r₂ : Ireg} {sh : ShiftOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Porn sz rd r₁ r₂ sh) = some l) :
-    Sim A fixed (.Porn sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Porn sz rd r₁ r₂ sh) rs m) := by
+    Sim A zones (.Porn sz rd r₁ r₂ sh) l rs s (Expanded.exec rel ge f (.Porn sz rd r₁ r₂ sh) rs m) := by
   obtain ⟨x, hx, rfl⟩ := one_some h
   obtain ⟨type, k, hs, rfl⟩ := shifted_some hx
   cases sz
@@ -127,9 +127,9 @@ theorem extend_number (v : Val) (x : ExtendOp) :
     · exact .inl rfl
   cases x <;> exact shll _ _
 
-theorem sim_addext {rd r₁ : Iregsp} {r₂ : Ireg} {x : ExtendOp} (st : Start A fixed rs m s)
+theorem sim_addext {rd r₁ : Iregsp} {r₂ : Ireg} {x : ExtendOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Paddext rd r₁ r₂ x) = some l) :
-    Sim A fixed (.Paddext rd r₁ r₂ x) l rs s (Expanded.exec rel ge f (.Paddext rd r₁ r₂ x) rs m) := by
+    Sim A zones (.Paddext rd r₁ r₂ x) l rs s (Expanded.exec rel ge f (.Paddext rd r₁ r₂ x) rs m) := by
   obtain ⟨i, hx, rfl⟩ := one_some h
   obtain ⟨option, k, hs, rfl⟩ := extended_some hx
   obtain ⟨hk, hv⟩ := (st.regs.ir r₂).extend hs
@@ -139,9 +139,9 @@ theorem sim_addext {rd r₁ : Iregsp} {r₂ : Ireg} {x : ExtendOp} (st : Start A
   · cases hr : rs (preg_of_iregsp r₁) <;> rw [hr] at e <;> cases e
   · exact stack_sum r₁ (eq_of_beq k) e (.inl rfl)
 
-theorem sim_subext {rd r₁ : Iregsp} {r₂ : Ireg} {x : ExtendOp} (st : Start A fixed rs m s)
+theorem sim_subext {rd r₁ : Iregsp} {r₂ : Ireg} {x : ExtendOp} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psubext rd r₁ r₂ x) = some l) :
-    Sim A fixed (.Psubext rd r₁ r₂ x) l rs s (Expanded.exec rel ge f (.Psubext rd r₁ r₂ x) rs m) := by
+    Sim A zones (.Psubext rd r₁ r₂ x) l rs s (Expanded.exec rel ge f (.Psubext rd r₁ r₂ x) rs m) := by
   obtain ⟨i, hx, rfl⟩ := one_some h
   obtain ⟨option, k, hs, rfl⟩ := extended_some hx
   obtain ⟨hk, hv⟩ := (st.regs.ir r₂).extend hs
@@ -153,86 +153,86 @@ theorem sim_subext {rd r₁ : Iregsp} {r₂ : Ireg} {x : ExtendOp} (st : Start A
 
 /-! ## Shifts, division and multiplication -/
 
-theorem sim_asrv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_asrv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pasrv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pasrv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pasrv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pasrv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pasrv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl (.asrv_int (st.regs.ir r₁).low (st.regs.ir r₂).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).asrv (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_lslv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_lslv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Plslv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Plslv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Plslv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Plslv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Plslv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl (.lslv_int (st.regs.ir r₁).low (st.regs.ir r₂).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).lslv (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_lsrv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_lsrv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Plsrv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Plsrv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Plsrv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Plsrv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Plsrv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl (.lsrv_int (st.regs.ir r₁).low (st.regs.ir r₂).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).lsrv (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_rorv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_rorv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Prorv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Prorv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Prorv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Prorv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Prorv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl (.rorv_int (st.regs.ir r₁).low (st.regs.ir r₂).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).rorv (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_sdiv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_sdiv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psdiv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Psdiv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Psdiv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Psdiv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Psdiv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl (.sdiv_int (st.regs.ir r₁).low (st.regs.ir r₂).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).sdiv (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_udiv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_udiv {sz : Isize} {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pudiv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pudiv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pudiv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pudiv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pudiv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl (.udiv_int (st.regs.ir r₁).low (st.regs.ir r₂).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).udiv (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_madd {sz : Isize} {rd r₁ r₂ : Ireg} {r₃ : Ireg0} (st : Start A fixed rs m s)
+theorem sim_madd {sz : Isize} {rd r₁ r₂ : Ireg} {r₃ : Ireg0} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pmadd sz rd r₁ r₂ r₃) = some l) :
-    Sim A fixed (.Pmadd sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pmadd sz rd r₁ r₂ r₃) rs m) := by
+    Sim A zones (.Pmadd sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pmadd sz rd r₁ r₂ r₃) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl
       (.madd_int (st.regs.ir r₁).low (st.regs.ir r₂).low (st.regs.ir0w r₃).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).madd (st.regs.ir r₂) (st.regs.ir0x r₃)) rfl (fun _ => rfl)
 
-theorem sim_msub {sz : Isize} {rd r₁ r₂ : Ireg} {r₃ : Ireg0} (st : Start A fixed rs m s)
+theorem sim_msub {sz : Isize} {rd r₁ r₂ : Ireg} {r₃ : Ireg0} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pmsub sz rd r₁ r₂ r₃) = some l) :
-    Sim A fixed (.Pmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pmsub sz rd r₁ r₂ r₃) rs m) := by
+    Sim A zones (.Pmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pmsub sz rd r₁ r₂ r₃) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl
       (.msub_int (st.regs.ir r₁).low (st.regs.ir r₂).low (st.regs.ir0w r₃).low) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).msub (st.regs.ir r₂) (st.regs.ir0x r₃)) rfl (fun _ => rfl)
 
-theorem sim_smulh {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_smulh {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Psmulh rd r₁ r₂) = some l) :
-    Sim A fixed (.Psmulh rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Psmulh rd r₁ r₂) rs m) := by
+    Sim A zones (.Psmulh rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Psmulh rd r₁ r₂) rs m) := by
   exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).smulh (w₃ := s.r 31) (st.regs.ir r₂)) rfl (fun _ => rfl)
 
-theorem sim_umulh {rd r₁ r₂ : Ireg} (st : Start A fixed rs m s)
+theorem sim_umulh {rd r₁ r₂ : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pumulh rd r₁ r₂) = some l) :
-    Sim A fixed (.Pumulh rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pumulh rd r₁ r₂) rs m) := by
+    Sim A zones (.Pumulh rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pumulh rd r₁ r₂) rs m) := by
   exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r₁).umulh (w₃ := s.r 31) (st.regs.ir r₂)) rfl (fun _ => rfl)
 
 /-! ## Conversions -/
 
-theorem sim_cvtsw2x {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_cvtsw2x {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pcvtsw2x rd r) = some l) :
-    Sim A fixed (.Pcvtsw2x rd r) l rs s (Expanded.exec rel ge f (.Pcvtsw2x rd r) rs m) := by
+    Sim A zones (.Pcvtsw2x rd r) l rs s (Expanded.exec rel ge f (.Pcvtsw2x rd r) rs m) := by
   refine .x st rd (Option.some.inj h).symm rfl (st.regs.ir r).longofint (exec_bitfield ?_) (fun _ => rfl)
   simp only [bitfield, moveField]
   rfl
 
-theorem sim_cvtuw2x {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_cvtuw2x {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pcvtuw2x rd r) = some l) :
-    Sim A fixed (.Pcvtuw2x rd r) l rs s (Expanded.exec rel ge f (.Pcvtuw2x rd r) rs m) := by
+    Sim A zones (.Pcvtuw2x rd r) l rs s (Expanded.exec rel ge f (.Pcvtuw2x rd r) rs m) := by
   refine .x st rd (Option.some.inj h).symm rfl (st.regs.ir r).longofintu (exec_bitfield ?_) (fun _ => rfl)
   simp only [bitfield, moveField]
   rfl
@@ -351,37 +351,37 @@ theorem halfswap_word (x : BitVec 32) :
     · rw [BitVec.getLsbD_of_ge x (i - 8) (by omega)]
       simp [h]
 
-theorem sim_cls {sz : Isize} {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_cls {sz : Isize} {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pcls sz rd r) = some l) :
-    Sim A fixed (.Pcls sz rd r) l rs s (Expanded.exec rel ge f (.Pcls sz rd r) rs m) := by
+    Sim A zones (.Pcls sz rd r) l rs s (Expanded.exec rel ge f (.Pcls sz rd r) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .W) (rfl)) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .X) (rfl)) rfl (fun _ => rfl)
 
-theorem sim_clz {sz : Isize} {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_clz {sz : Isize} {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pclz sz rd r) = some l) :
-    Sim A fixed (.Pclz sz rd r) l rs s (Expanded.exec rel ge f (.Pclz sz rd r) rs m) := by
+    Sim A zones (.Pclz sz rd r) l rs s (Expanded.exec rel ge f (.Pclz sz rd r) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .W) (rfl)) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .X) (rfl)) rfl (fun _ => rfl)
 
-theorem sim_rbit {sz : Isize} {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_rbit {sz : Isize} {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Prbit sz rd r) = some l) :
-    Sim A fixed (.Prbit sz rd r) l rs s (Expanded.exec rel ge f (.Prbit sz rd r) rs m) := by
+    Sim A zones (.Prbit sz rd r) l rs s (Expanded.exec rel ge f (.Prbit sz rd r) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .W) (rfl)) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .X) (rfl)) rfl (fun _ => rfl)
 
-theorem sim_rev16 {sz : Isize} {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_rev16 {sz : Isize} {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Prev16 sz rd r) = some l) :
-    Sim A fixed (.Prev16 sz rd r) l rs s (Expanded.exec rel ge f (.Prev16 sz rd r) rs m) := by
+    Sim A zones (.Prev16 sz rd r) l rs s (Expanded.exec rel ge f (.Prev16 sz rd r) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .W) ((halfswap_word _).symm)) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .X) (rfl)) rfl (fun _ => rfl)
 
-theorem sim_rev {sz : Isize} {rd r : Ireg} (st : Start A fixed rs m s)
+theorem sim_rev {sz : Isize} {rd r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Prev sz rd r) = some l) :
-    Sim A fixed (.Prev sz rd r) l rs s (Expanded.exec rel ge f (.Prev sz rd r) rs m) := by
+    Sim A zones (.Prev sz rd r) l rs s (Expanded.exec rel ge f (.Prev sz rd r) rs m) := by
   cases sz
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .W) (rev_word _)) rfl (fun _ => rfl)
   · exact .x st rd (Option.some.inj h).symm rfl ((st.regs.ir r).onSize (sz := .X) ((byteswap_long _).symm)) rfl (fun _ => rfl)

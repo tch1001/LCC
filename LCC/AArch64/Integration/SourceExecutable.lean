@@ -175,7 +175,7 @@ theorem compileExecutable_correct
     (∃ r t, Returns (linked device.model temps) env name source (r, t) ∧ outcome t = some (bytes, status)) ∧
       (∃ s, Elf.Started f N s) ∧
       ∀ s, Elf.Started f N s → ∀ symbols b,
-        ProgramBehaves (running symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
+        ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
   letI := device.calls
   obtain ⟨⟨c', f', r, t⟩, h, out⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨_, out, eq⟩ := Option.bind_eq_some_iff.mp out
@@ -187,6 +187,6 @@ theorem compileExecutable_correct
   obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
   have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
   exact ⟨⟨r, t, input.sourceReturn, out⟩, Elf.started_exists start, fun s started symbols b =>
-    process_exact (expand_exact rfl expanded fits csem) out services loads stubs (Elf.started_launch written started) symbols b⟩
+    process_exact (expand_exact rfl expanded fits csem) out services loads stubs (Elf.started_launch written started) (Elf.written_zones written _) symbols b⟩
 
 end LCC.AArch64.Integration.Source

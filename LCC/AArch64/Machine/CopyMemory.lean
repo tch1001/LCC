@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.CopyRun
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {m m' : Mem} {mem : Memory}
+variable {A : Place} {zones : Zones} {m m' : Mem} {mem : Memory}
 
 theorem getN_get (c : ZMap.t Memval) (n : Nat) (p : Int) (k : Nat) (h : k < (Mem.getN n p c).length) :
     (Mem.getN n p c)[k] = ZMap.get (p + k) c := by
@@ -19,24 +19,25 @@ theorem getN_get (c : ZMap.t Memval) (n : Nat) (p : Int) (k : Nat) (h : k < (Mem
       congr 1
       omega
 
-theorem Layout.congr (lay : Layout A fixed m) (perm : ∀ b o p, Mem.perm m' b o .Cur p ↔ Mem.perm m b o .Cur p) :
-    Layout A fixed m' := by
+theorem Layout.congr (lay : Layout A zones m) (perm : ∀ b o p, Mem.perm m' b o .Cur p ↔ Mem.perm m b o .Cur p) :
+    Layout A zones m' := by
   constructor
   · intro b o hp; exact lay.placed b o ((perm _ _ _).mp hp)
   · intro b b' o o' a a' ne hp hp'; exact lay.apart b b' o o' a a' ne ((perm _ _ _).mp hp) ((perm _ _ _).mp hp')
-  · intro b o a hp; exact lay.fixed b o a ((perm _ _ _).mp hp)
+  · intro b o a hp; exact lay.readable b o a ((perm _ _ _).mp hp)
+  · intro b o a hp; exact lay.writable b o a ((perm _ _ _).mp hp)
 
 theorem offset_ofNat (a : Address) (o : Ptrofs) (k : Nat) :
     a + o + BitVec.ofNat 64 k = a + BitVec.ofInt 64 (POfs.unsigned o + k) := by
   rw [ofInt_add_ofNat, ofInt_unsigned, BitVec.add_assoc]
 
 /-- Copying `sz` bytes on the machine is `loadbytes` followed by `storebytes`. -/
-theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A fixed m) {bs bd : Block} {os od : Ptrofs} {sz : Int} {bytes : List Memval}
+theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A zones m) {bs bd : Block} {os od : Ptrofs} {sz : Int} {bytes : List Memval}
     {s d : Address} (sep : bs ≠ bd ∨ POfs.unsigned os = POfs.unsigned od ∨ POfs.unsigned os + sz ≤ POfs.unsigned od ∨
       POfs.unsigned od + sz ≤ POfs.unsigned os)
     (hl : Mem.loadbytes m bs (POfs.unsigned os) sz = some bytes) (hs : Mem.storebytes m bd (POfs.unsigned od) bytes = some m')
     (hsrc : A bs = some s) (hdst : A bd = some d) :
-    Ranges fixed (s + os) (d + od) sz.toNat ∧ MemRel A m' (copied mem (s + os) (d + od) sz.toNat) ∧ Layout A fixed m' := by
+    Ranges zones (s + os) (d + od) sz.toNat ∧ MemRel A m' (copied mem (s + os) (d + od) sz.toNat) ∧ Layout A zones m' := by
   have acc := Mem.storebytes_access _ _ _ _ _ hs
   have contents := Mem.storebytes_mem_contents _ _ _ _ _ hs
   have write := Mem.storebytes_range_perm _ _ _ _ _ hs
@@ -65,7 +66,7 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A fixed m) {bs bd : Blo
     · obtain ⟨a, -, h₁, h₂, h₃⟩ := lay.placed _ _ (some_read (reads (sz.toNat - 1) (by omega)))
       have : 0 ≤ POfs.unsigned os := Int.natCast_nonneg _
       omega
-  refine ⟨⟨?_, small, ?_⟩, ?_, lay.congr perm⟩
+  refine ⟨⟨?_, small, ?_, ?_⟩, ?_, lay.congr perm⟩
   · by_cases same : bs = bd ∧ POfs.unsigned os = POfs.unsigned od
     · obtain ⟨rfl, e⟩ := same
       cases hsrc.symm.trans hdst
@@ -82,7 +83,10 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A fixed m) {bs bd : Blo
       · omega
   · intro i hi
     rw [offset_ofNat]
-    exact lay.fixed _ _ _ (writes i hi) hdst
+    exact lay.readable _ _ _ (reads i hi) hsrc
+  · intro i hi
+    rw [offset_ofNat]
+    exact lay.writable _ _ _ (writes i hi) hdst
   · intro b o a ha hp
     rw [perm] at hp
     unfold cell

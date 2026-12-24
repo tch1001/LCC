@@ -200,24 +200,25 @@ end
 /-! ## The process -/
 
 /-- The process is about to end itself with this status. -/
-inductive Ends : MState → Int32 → Prop where
-  | intro {s : MState} (mapped : s.pc ≠ 0) (word : fetch s = svc) (number : s.x 8 = 94) :
-      Ends s (((s.x 0).setWidth 8).setWidth 32)
+inductive Ends (zones : Zones) : MState → Int32 → Prop where
+  | intro {s : MState} (mapped : s.pc ≠ 0) (allowed : Allowed zones s) (word : fetch s = svc) (number : s.x 8 = 94) :
+      Ends zones s (((s.x 0).setWidth 8).setWidth 32)
 
-/-- A process as Linux runs it. It terminates with `exit_group`. If `main`
-    returns, control goes to address 0, where nothing is mapped, and the
-    process goes wrong. -/
-def running (symbols : Senv.T) (start : MState) : Semantics where
+/-- A process as Linux runs it, with these rights to memory. It terminates
+    with `exit_group`. If it uses memory without the right to do so, it goes
+    wrong. If `main` returns, control goes to address 0, where nothing is
+    mapped, and it goes wrong too. -/
+def running (zones : Zones) (symbols : Senv.T) (start : MState) : Semantics where
   State := MState
   Genv := Unit
-  step := fun _ s t s' => ProcessStep s t s' ∧ ∀ r, ¬ Ends s r
+  step := fun _ s t s' => ProcessStep zones s t s' ∧ ∀ r, ¬ Ends zones s r
   initial_state := (· = start)
-  final_state := Ends
+  final_state := Ends zones
   globalenv := ()
   symbolenv := symbols
 
 omit abi in
-theorem running_determinate (symbols : Senv.T) (start : MState) : Determinate (running symbols start) where
+theorem running_determinate (zones : Zones) (symbols : Senv.T) (start : MState) : Determinate (running zones symbols start) where
   sd_determ _ _ _ _ _ h₁ h₂ := h₁.1.determ h₂.1
   sd_traces _ _ _ h := h.1.length
   sd_initial_determ _ _ h₁ h₂ := h₁.trans h₂.symm
@@ -226,23 +227,23 @@ theorem running_determinate (symbols : Senv.T) (start : MState) : Determinate (r
 
 omit abi in
 /-- A run of the process with a call of `exit`, up to this call. -/
-theorem run_until_exit {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => ProcessStep) () s t s')
+theorem run_until_exit {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => ProcessStep zones) () s t s')
     {bytes : List Int32} {status answer : Int32} {rest : Trace}
     (e : t = writes bytes ++ .Event_syscall "exit" [.EVint status] (.EVint answer) :: rest) (symbols : Senv.T) (start : MState) :
-    ∃ s₁, (running symbols start).Star s (writes bytes) s₁ ∧ Ends s₁ status := by
+    ∃ s₁, (running zones symbols start).Star s (writes bytes) s₁ ∧ Ends zones s₁ status := by
   induction h generalizing bytes with
   | refl => cases bytes <;> contradiction
   | step h _ eq ih =>
     subst eq
     cases h with
-    | instruction mapped h =>
+    | instruction mapped allowed h =>
       obtain ⟨s₁, run, final⟩ := ih e
-      refine ⟨s₁, .step ⟨.instruction mapped h, ?_⟩ run rfl, final⟩
-      rintro _ ⟨_, word, _⟩
+      refine ⟨s₁, .step ⟨.instruction mapped allowed h, ?_⟩ run rfl, final⟩
+      rintro _ ⟨_, _, word, _⟩
       rw [advance_svc word] at h
       contradiction
-    | service mapped word h =>
-      have step := ProcessStep.service mapped word h
+    | service mapped allowed word h =>
+      have step := ProcessStep.service mapped allowed word h
       cases h with
       | read => cases bytes <;> simp [writes, Eapp] at e
       | write r number =>
@@ -254,7 +255,7 @@ theorem run_until_exit {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => Pr
           obtain ⟨s₁, run, final⟩ := ih tail
           cases head
           refine ⟨s₁, .step ⟨step, ?_⟩ run rfl, final⟩
-          rintro _ ⟨_, _, exit⟩
+          rintro _ ⟨_, _, _, exit⟩
           exact absurd (number.symm.trans exit) (by decide)
       | exit r number =>
         cases bytes with
@@ -262,7 +263,7 @@ theorem run_until_exit {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => Pr
         | nil =>
           injection e with head
           cases head
-          exact ⟨_, .refl _, .intro mapped word number⟩
+          exact ⟨_, .refl _, .intro mapped allowed word number⟩
 
 /-- A kernel that writes every byte. -/
 def writing : World where
@@ -298,26 +299,27 @@ theorem process_exact {a : Archi.AbiKind} {N lo : Nat} {p : Asm.Program} {i : Lo
     (exact_ : ∀ rel, ProgramBehaves (@Expanded.semantics device.calls a rel N p) (.Terminates t r))
     {bytes : List Int32} {status : Int32} (out : outcome t = some (bytes, status))
     (only : onlyServices p) (loads : load p lo N Machine.stub = some i) (stubs : onlyStubs p)
-    {s : MState} (launch : Launch i N s) (symbols : Senv.T) (b : ProgramBehavior) :
-    ProgramBehaves (running symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
+    {s : MState} (launch : Launch i N s) {zones : Zones} (le : (i.zones N s.sp).Le zones) (symbols : Senv.T)
+    (b : ProgramBehavior) :
+    ProgramBehaves (running zones symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
   letI := SystemCalls.externalCalls
-  have library := stubs_faithful (load_stub loads) a (Reserved i.lo i.mid) N stubs
+  have library := stubs_faithful (load_stub loads) a (i.zones N s.sp) N stubs
   have sim := compose_forward_simulations (Machine.machine_forward library (load_launch loads rfl launch))
-    (process_forward i _ s)
+    (process_forward i _ s le)
   have run := forward_simulation_same_safe_behavior sim (service_terminates only (exact_ _)) trivial
   obtain ⟨rest, trace⟩ := outcome_calls out
-  have run : ProgramBehaves (running symbols s) (.Terminates (writes bytes) status) := by
+  have run : ProgramBehaves (running zones symbols s) (.Terminates (writes bytes) status) := by
     cases run with
     | program_runs _ _ init run =>
       cases init
       cases run with
       | state_terminates _ _ _ run _ =>
         obtain ⟨s₁, run, final⟩ := run_until_exit run trace symbols s
-        exact .program_runs (L := running symbols s) s _ rfl (.state_terminates _ _ _ run final)
+        exact .program_runs (L := running zones symbols s) s _ rfl (.state_terminates _ _ _ run final)
   obtain ⟨w', possible⟩ := writes_possible bytes writing rfl
   constructor
   · rintro ⟨h, allowed⟩
-    exact terminates_only (running_determinate _ s) run possible h allowed
+    exact terminates_only (running_determinate _ _ s) run possible h allowed
   · rintro rfl
     exact ⟨run, w', possible⟩
 

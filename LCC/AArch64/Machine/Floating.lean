@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Compare
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m : Mem} {s : MState} {e : Env}
+variable {A : Place} {zones : Zones} {rs rs' : Regset} {m : Mem} {s : MState} {e : Env}
   {l : List Inst} {rel : Relocation} {ge : Genv} {f : Function} {i : Instruction} {v v₁ v₂ v₃ : Val} {w w₁ w₂ w₃ : BitVec 64}
 
 /-! ## Values -/
@@ -18,13 +18,13 @@ theorem Rep.sgl {x : Float32'} (h : Rep A (.Vsingle x) w) : sgl w = x := by
 theorem Rep.ofDbl (x : Float) : Rep A (.Vfloat x) (ofDbl x) := rfl
 theorem Rep.ofSgl (x : Float32') : Rep A (.Vsingle x) (ofSgl x) := low_low _
 
-theorem sim_fmov {rd r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfmov rd r) = some l) :
-    Sim A fixed (.Pfmov rd r) l rs s (Expanded.exec rel ge f (.Pfmov rd r) rs m) :=
+theorem sim_fmov {rd r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfmov rd r) = some l) :
+    Sim A zones (.Pfmov rd r) l rs s (Expanded.exec rel ge f (.Pfmov rd r) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (st.regs.d r) rfl (fun _ => rfl)
 
-theorem sim_fmovi {sz : Fsize} {rd : Freg} {r : Ireg0} (st : Start A fixed rs m s)
+theorem sim_fmovi {sz : Fsize} {rd : Freg} {r : Ireg0} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfmovi sz rd r) = some l) :
-    Sim A fixed (.Pfmovi sz rd r) l rs s (Expanded.exec rel ge f (.Pfmovi sz rd r) rs m) := by
+    Sim A zones (.Pfmovi sz rd r) l rs s (Expanded.exec rel ge f (.Pfmovi sz rd r) rs m) := by
   cases sz
   · refine .d (w := ((s.r (zr r)).setWidth 32).setWidth 64) st rd (Option.some.inj h).symm rfl ?_ rfl (fun _ => rfl)
     have := st.regs.ir0w r
@@ -41,8 +41,8 @@ theorem sim_fmovi {sz : Fsize} {rd : Freg} {r : Ireg0} (st : Start A fixed rs m 
 
 /-! ## Operations on one, two and three numbers -/
 
-theorem sim_fabs {sz : Fsize} {rd r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfabs sz rd r) = some l) :
-    Sim A fixed (.Pfabs sz rd r) l rs s (Expanded.exec rel ge f (.Pfabs sz rd r) rs m) := by
+theorem sim_fabs {sz : Fsize} {rd r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfabs sz rd r) = some l) :
+    Sim A zones (.Pfabs sz rd r) l rs s (Expanded.exec rel ge f (.Pfabs sz rd r) rs m) := by
   have hr := st.regs.d r
   cases sz
   · refine .d st rd (Option.some.inj h).symm rfl ?_ rfl (fun _ => rfl)
@@ -54,8 +54,8 @@ theorem sim_fabs {sz : Fsize} {rd r : Freg} (st : Start A fixed rs m s) (h : low
     values
     exact (show Rep A (Val.absf _) _ from hr.dbl ▸ .ofDbl _)
 
-theorem sim_fneg {sz : Fsize} {rd r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfneg sz rd r) = some l) :
-    Sim A fixed (.Pfneg sz rd r) l rs s (Expanded.exec rel ge f (.Pfneg sz rd r) rs m) := by
+theorem sim_fneg {sz : Fsize} {rd r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfneg sz rd r) = some l) :
+    Sim A zones (.Pfneg sz rd r) l rs s (Expanded.exec rel ge f (.Pfneg sz rd r) rs m) := by
   have hr := st.regs.d r
   cases sz
   · refine .d st rd (Option.some.inj h).symm rfl ?_ rfl (fun _ => rfl)
@@ -67,8 +67,8 @@ theorem sim_fneg {sz : Fsize} {rd r : Freg} (st : Start A fixed rs m s) (h : low
     values
     exact (show Rep A (Val.negf _) _ from hr.dbl ▸ .ofDbl _)
 
-theorem sim_fsqrt {sz : Fsize} {rd r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfsqrt sz rd r) = some l) :
-    Sim A fixed (.Pfsqrt sz rd r) l rs s (Expanded.exec rel ge f (.Pfsqrt sz rd r) rs m) := by
+theorem sim_fsqrt {sz : Fsize} {rd r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfsqrt sz rd r) = some l) :
+    Sim A zones (.Pfsqrt sz rd r) l rs s (Expanded.exec rel ge f (.Pfsqrt sz rd r) rs m) := by
   have hr := st.regs.d r
   cases sz
   · refine .d st rd (Option.some.inj h).symm rfl ?_ rfl (fun _ => rfl)
@@ -80,16 +80,16 @@ theorem sim_fsqrt {sz : Fsize} {rd r : Freg} (st : Start A fixed rs m s) (h : lo
     values
     exact (show Rep A (Expanded.fsqrt .D _) _ from hr.dbl ▸ .ofDbl _)
 
-theorem sim_fcvtds {rd r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfcvtds rd r) = some l) :
-    Sim A fixed (.Pfcvtds rd r) l rs s (Expanded.exec rel ge f (.Pfcvtds rd r) rs m) := by
+theorem sim_fcvtds {rd r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfcvtds rd r) = some l) :
+    Sim A zones (.Pfcvtds rd r) l rs s (Expanded.exec rel ge f (.Pfcvtds rd r) rs m) := by
   have hr := st.regs.d r
   refine .d st rd (Option.some.inj h).symm rfl ?_ rfl (fun _ => rfl)
   generalize rs (.FR r) = v at hr
   values
   exact (show Rep A (floatofsingle _) _ from hr.sgl ▸ .ofDbl _)
 
-theorem sim_fcvtsd {rd r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfcvtsd rd r) = some l) :
-    Sim A fixed (.Pfcvtsd rd r) l rs s (Expanded.exec rel ge f (.Pfcvtsd rd r) rs m) := by
+theorem sim_fcvtsd {rd r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfcvtsd rd r) = some l) :
+    Sim A zones (.Pfcvtsd rd r) l rs s (Expanded.exec rel ge f (.Pfcvtsd rd r) rs m) := by
   have hr := st.regs.d r
   refine .d st rd (Option.some.inj h).symm rfl ?_ rfl (fun _ => rfl)
   generalize rs (.FR r) = v at hr
@@ -106,37 +106,37 @@ theorem Rep.lift32 {g : Float32' → Float32' → Float32'} (h₁ : Rep A v₁ w
   values
   rw [h₁.sgl, h₂.sgl]; exact .ofSgl _
 
-theorem sim_fadd {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A fixed rs m s)
+theorem sim_fadd {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfadd sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pfadd sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfadd sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pfadd sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfadd sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .d st rd (Option.some.inj h).symm rfl (.lift32 (g := FP32.add) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
   · exact .d st rd (Option.some.inj h).symm rfl (.lift64 (g := FP64.add) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
 
-theorem sim_fsub {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A fixed rs m s)
+theorem sim_fsub {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfsub sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pfsub sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfsub sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pfsub sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfsub sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .d st rd (Option.some.inj h).symm rfl (.lift32 (g := FP32.sub) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
   · exact .d st rd (Option.some.inj h).symm rfl (.lift64 (g := FP64.sub) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
 
-theorem sim_fmul {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A fixed rs m s)
+theorem sim_fmul {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfmul sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pfmul sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfmul sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pfmul sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfmul sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .d st rd (Option.some.inj h).symm rfl (.lift32 (g := FP32.mul) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
   · exact .d st rd (Option.some.inj h).symm rfl (.lift64 (g := FP64.mul) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
 
-theorem sim_fdiv {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A fixed rs m s)
+theorem sim_fdiv {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfdiv sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pfdiv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfdiv sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pfdiv sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfdiv sz rd r₁ r₂) rs m) := by
   cases sz
   · exact .d st rd (Option.some.inj h).symm rfl (.lift32 (g := FP32.div) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
   · exact .d st rd (Option.some.inj h).symm rfl (.lift64 (g := FP64.div) (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
 
-theorem sim_fnmul {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A fixed rs m s)
+theorem sim_fnmul {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfnmul sz rd r₁ r₂) = some l) :
-    Sim A fixed (.Pfnmul sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfnmul sz rd r₁ r₂) rs m) := by
+    Sim A zones (.Pfnmul sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfnmul sz rd r₁ r₂) rs m) := by
   have h₁ := st.regs.d r₁
   have h₂ := st.regs.d r₂
   cases sz
@@ -165,24 +165,24 @@ theorem Rep.fused {sz : Fsize} (negate sub : Bool) (h₁ : Rep A v₁ w₁) (h�
     simp only [float3, Machine.double, if_true, h₁.dbl, h₂.dbl, h₃.dbl]
     exact .ofDbl _
 
-theorem sim_fmadd {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A fixed rs m s)
+theorem sim_fmadd {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfmadd sz rd r₁ r₂ r₃) = some l) :
-    Sim A fixed (.Pfmadd sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfmadd sz rd r₁ r₂ r₃) rs m) :=
+    Sim A zones (.Pfmadd sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfmadd sz rd r₁ r₂ r₃) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (.fused false false (st.regs.d r₁) (st.regs.d r₂) (st.regs.d r₃)) rfl (fun _ => rfl)
 
-theorem sim_fmsub {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A fixed rs m s)
+theorem sim_fmsub {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfmsub sz rd r₁ r₂ r₃) = some l) :
-    Sim A fixed (.Pfmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfmsub sz rd r₁ r₂ r₃) rs m) :=
+    Sim A zones (.Pfmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfmsub sz rd r₁ r₂ r₃) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (.fused false true (st.regs.d r₁) (st.regs.d r₂) (st.regs.d r₃)) rfl (fun _ => rfl)
 
-theorem sim_fnmadd {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A fixed rs m s)
+theorem sim_fnmadd {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfnmadd sz rd r₁ r₂ r₃) = some l) :
-    Sim A fixed (.Pfnmadd sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfnmadd sz rd r₁ r₂ r₃) rs m) :=
+    Sim A zones (.Pfnmadd sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfnmadd sz rd r₁ r₂ r₃) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (.fused true false (st.regs.d r₁) (st.regs.d r₂) (st.regs.d r₃)) rfl (fun _ => rfl)
 
-theorem sim_fnmsub {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A fixed rs m s)
+theorem sim_fnmsub {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfnmsub sz rd r₁ r₂ r₃) = some l) :
-    Sim A fixed (.Pfnmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfnmsub sz rd r₁ r₂ r₃) rs m) :=
+    Sim A zones (.Pfnmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfnmsub sz rd r₁ r₂ r₃) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (.fused true true (st.regs.d r₁) (st.regs.d r₂) (st.regs.d r₃)) rfl (fun _ => rfl)
 
 /-! ## Conversions -/
@@ -198,9 +198,9 @@ theorem Rep.converted_long (o : Option Int64) (d : Int64) : Rep A (Val.maketotal
   · trivial
   · exact .long _
 
-theorem sim_fcvtzs {isz : Isize} {fsz : Fsize} {rd : Ireg} {r : Freg} (st : Start A fixed rs m s)
+theorem sim_fcvtzs {isz : Isize} {fsz : Fsize} {rd : Ireg} {r : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfcvtzs isz fsz rd r) = some l) :
-    Sim A fixed (.Pfcvtzs isz fsz rd r) l rs s (Expanded.exec rel ge f (.Pfcvtzs isz fsz rd r) rs m) := by
+    Sim A zones (.Pfcvtzs isz fsz rd r) l rs s (Expanded.exec rel ge f (.Pfcvtzs isz fsz rd r) rs m) := by
   have hr := st.regs.d r
   cases isz <;> cases fsz
   all_goals
@@ -211,9 +211,9 @@ theorem sim_fcvtzs {isz : Isize} {fsz : Fsize} {rd : Ireg} {r : Freg} (st : Star
     simp only [intOfFloat, wide, double, Bool.false_eq_true, if_false, if_true, hr]
     first | exact .converted_int _ _ | exact .converted_long _ _
 
-theorem sim_fcvtzu {isz : Isize} {fsz : Fsize} {rd : Ireg} {r : Freg} (st : Start A fixed rs m s)
+theorem sim_fcvtzu {isz : Isize} {fsz : Fsize} {rd : Ireg} {r : Freg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pfcvtzu isz fsz rd r) = some l) :
-    Sim A fixed (.Pfcvtzu isz fsz rd r) l rs s (Expanded.exec rel ge f (.Pfcvtzu isz fsz rd r) rs m) := by
+    Sim A zones (.Pfcvtzu isz fsz rd r) l rs s (Expanded.exec rel ge f (.Pfcvtzu isz fsz rd r) rs m) := by
   have hr := st.regs.d r
   cases isz <;> cases fsz
   all_goals
@@ -224,9 +224,9 @@ theorem sim_fcvtzu {isz : Isize} {fsz : Fsize} {rd : Ireg} {r : Freg} (st : Star
     simp only [intOfFloat, wide, double, Bool.false_eq_true, if_false, if_true, hr]
     first | exact .converted_int _ _ | exact .converted_long _ _
 
-theorem sim_scvtf {fsz : Fsize} {isz : Isize} {rd : Freg} {r : Ireg} (st : Start A fixed rs m s)
+theorem sim_scvtf {fsz : Fsize} {isz : Isize} {rd : Freg} {r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pscvtf fsz isz rd r) = some l) :
-    Sim A fixed (.Pscvtf fsz isz rd r) l rs s (Expanded.exec rel ge f (.Pscvtf fsz isz rd r) rs m) := by
+    Sim A zones (.Pscvtf fsz isz rd r) l rs s (Expanded.exec rel ge f (.Pscvtf fsz isz rd r) rs m) := by
   have hr := st.regs.ir r
   cases isz <;> cases fsz
   all_goals
@@ -237,9 +237,9 @@ theorem sim_scvtf {fsz : Fsize} {isz : Isize} {rd : Freg} {r : Ireg} (st : Start
     simp only [floatOfInt, wide, double, Bool.false_eq_true, if_false, if_true, hr]
     first | exact .ofDbl _ | exact .ofSgl _
 
-theorem sim_ucvtf {fsz : Fsize} {isz : Isize} {rd : Freg} {r : Ireg} (st : Start A fixed rs m s)
+theorem sim_ucvtf {fsz : Fsize} {isz : Isize} {rd : Freg} {r : Ireg} (st : Start A zones rs m s)
     (h : lower e s.pc (.Pucvtf fsz isz rd r) = some l) :
-    Sim A fixed (.Pucvtf fsz isz rd r) l rs s (Expanded.exec rel ge f (.Pucvtf fsz isz rd r) rs m) := by
+    Sim A zones (.Pucvtf fsz isz rd r) l rs s (Expanded.exec rel ge f (.Pucvtf fsz isz rd r) rs m) := by
   have hr := st.regs.ir r
   cases isz <;> cases fsz
   all_goals
@@ -293,25 +293,25 @@ theorem compare_single_keeps (rs : Regset) (v₁ v₂ : Val) (r : Preg) (h : ∀
   unfold compare_single
   split <;> cases r <;> first | rfl | exact absurd rfl (h _)
 
-theorem sim_fcmp {sz : Fsize} {r₁ r₂ : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfcmp sz r₁ r₂) = some l) :
-    Sim A fixed (.Pfcmp sz r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfcmp sz r₁ r₂) rs m) := by
+theorem sim_fcmp {sz : Fsize} {r₁ r₂ : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfcmp sz r₁ r₂) = some l) :
+    Sim A zones (.Pfcmp sz r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfcmp sz r₁ r₂) rs m) := by
   cases sz
   · have := compare_single_flags rs (st.regs.d r₁) (st.regs.d r₂)
     exact .flags st (Option.some.inj h).symm rfl rfl (compare_single_keeps _ _ _) this.1 fun _ => this.2
   · have := compare_float_flags rs (st.regs.d r₁) (st.regs.d r₂)
     exact .flags st (Option.some.inj h).symm rfl rfl (compare_float_keeps _ _ _) this.1 fun _ => this.2
 
-theorem sim_fcmp0 {sz : Fsize} {r : Freg} (st : Start A fixed rs m s) (h : lower e s.pc (.Pfcmp0 sz r) = some l) :
-    Sim A fixed (.Pfcmp0 sz r) l rs s (Expanded.exec rel ge f (.Pfcmp0 sz r) rs m) := by
+theorem sim_fcmp0 {sz : Fsize} {r : Freg} (st : Start A zones rs m s) (h : lower e s.pc (.Pfcmp0 sz r) = some l) :
+    Sim A zones (.Pfcmp0 sz r) l rs s (Expanded.exec rel ge f (.Pfcmp0 sz r) rs m) := by
   cases sz
   · have := compare_single_flags rs (st.regs.d r) (show Rep A (.Vsingle Float32'.zero) 0 from (by decide : (0 : BitVec 64).setWidth 32 = Float32'.to_bits Float32'.zero))
     exact .flags st (Option.some.inj h).symm rfl rfl (compare_single_keeps _ _ _) this.1 fun _ => this.2
   · have := compare_float_flags rs (st.regs.d r) (show Rep A (.Vfloat Float.zero) 0 from (by decide : (0 : BitVec 64) = Float.to_bits Float.zero))
     exact .flags st (Option.some.inj h).symm rfl rfl (compare_float_keeps _ _ _) this.1 fun _ => this.2
 
-theorem sim_fsel {rd r₁ r₂ : Freg} {c : Testcond} (st : Start A fixed rs m s) (hc : CarryOk rs s (.Pfsel rd r₁ r₂ c))
+theorem sim_fsel {rd r₁ r₂ : Freg} {c : Testcond} (st : Start A zones rs m s) (hc : CarryOk rs s (.Pfsel rd r₁ r₂ c))
     (h : lower e s.pc (.Pfsel rd r₁ r₂ c) = some l) :
-    Sim A fixed (.Pfsel rd r₁ r₂ c) l rs s (Expanded.exec rel ge f (.Pfsel rd r₁ r₂ c) rs m) :=
+    Sim A zones (.Pfsel rd r₁ r₂ c) l rs s (Expanded.exec rel ge f (.Pfsel rd r₁ r₂ c) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (.select st.regs hc (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
 
 end LCC.AArch64.Machine

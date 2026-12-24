@@ -14,7 +14,7 @@ namespace LCC.AArch64.MachineBackend
 open Smallstep Machine Target
 
 variable [ExternalCalls] {a : Archi.AbiKind} {syms : Asmgen.Symbols} {N : Int} {p : Linear.program} {xp : Asm.Program}
-  {fixed : Address → Prop} {img : Image} {lib : Library} {stub : ExternalFunction → List Word} {start : MState}
+  {zones : Zones} {img : Image} {lib : Library} {stub : ExternalFunction → List Word} {start : MState}
 
 /-- `xp` is the expanded code of `p`, and the executions of `p` fit in `N`
     bytes of stack. -/
@@ -30,34 +30,34 @@ theorem Compiled.of_bounded (h : ExpandedBackend.compileBounded a syms N p = .ok
   ⟨code, aligned, nonneg, small, fits⟩
 
 theorem machine_forward (translated : Compiled a syms N p xp)
-    (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start) :
+    (library : Faithful a zones img lib N xp) (loaded : Loaded zones img lib N xp start) :
     ForwardSimulation (Linear.semantics (abi := ⟨a⟩) p)
-      (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) :=
+      (Machine.semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) :=
   compose_forward_simulations
     (ExpandedBackend.compile_forward img.relocation translated.code translated.aligned translated.nonneg translated.small
       translated.fits)
     (Machine.machine_forward library loaded)
 
 theorem machine_backward (translated : Compiled a syms N p xp)
-    (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start) :
+    (library : Faithful a zones img lib N xp) (loaded : Loaded zones img lib N xp start) :
     BackwardSimulation (Linear.semantics (abi := ⟨a⟩) p)
-      (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) :=
+      (Machine.semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) :=
   forward_to_backward_simulation _ _ (machine_forward translated library loaded)
     (Linear.semantics_receptive (abi := ⟨a⟩) p) (Machine.semantics_determinate library start)
 
 /-- Every behavior of the words in memory improves a behavior of the Linear
     program. -/
 theorem behavior_improves (translated : Compiled a syms N p xp)
-    (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start)
-    {b : ProgramBehavior} (target : ProgramBehaves (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) b) :
+    (library : Faithful a zones img lib N xp) (loaded : Loaded zones img lib N xp start)
+    {b : ProgramBehavior} (target : ProgramBehaves (Machine.semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) b) :
     ∃ b', ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (machine_backward translated library loaded) target
 
 theorem same_behaviors (translated : Compiled a syms N p xp)
-    (library : Faithful a fixed img lib N xp) (loaded : Loaded fixed img lib N xp start)
+    (library : Faithful a zones img lib N xp) (loaded : Loaded zones img lib N xp start)
     (safe : ∀ b, ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b → not_wrong b) (b : ProgramBehavior) :
     ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b ↔
-      ProgramBehaves (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) b :=
+      ProgramBehaves (Machine.semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) start) b :=
   ⟨fun h => forward_simulation_same_safe_behavior (machine_forward translated library loaded) h (safe b h),
    backward_simulation_same_safe_behavior (machine_backward translated library loaded) safe⟩
 
@@ -94,22 +94,22 @@ theorem compile_inv {N lo : Nat} {r : Loading} {check : Bool} (h : compile a sym
 /-- The words that `compile` puts into memory behave as the Linear program,
     if the library does what the semantics of its functions says. -/
 theorem compile_correct {N lo : Nat} {r : Loading} (h : compile a syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
-    (library : Faithful a (Reserved r.lo r.mid) r.image lib N xp) :
+    (library : Faithful a (r.zones N r.start.sp) r.image lib N xp) :
     BackwardSimulation (Linear.semantics (abi := ⟨a⟩) p)
-      (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) := by
+      (Machine.semantics (r.zones N r.start.sp) lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) := by
   obtain ⟨translated, loads⟩ := compile_inv h fun e => by cases e
   exact machine_backward translated library (load_loaded loads entries)
 
 theorem compile_behavior {N lo : Nat} {r : Loading} (h : compile a syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
-    (library : Faithful a (Reserved r.lo r.mid) r.image lib N xp) {b : ProgramBehavior}
-    (target : ProgramBehaves (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
+    (library : Faithful a (r.zones N r.start.sp) r.image lib N xp) {b : ProgramBehavior}
+    (target : ProgramBehaves (Machine.semantics (r.zones N r.start.sp) lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
     ∃ b', ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (compile_correct h entries library) target
 
 /-- Without library functions nothing is assumed of the surroundings. -/
 theorem closed_behavior {N lo : Nat} {r : Loading} (h : compile a syms N lo p stub = .ok (xp, r))
     (none : externals (LCC.Genv.globalenv xp) = []) {b : ProgramBehavior}
-    (target : ProgramBehaves (Machine.semantics (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
+    (target : ProgramBehaves (Machine.semantics (r.zones N r.start.sp) (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
     ∃ b', ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b' ∧ LCC.behavior_improves b' b :=
   compile_behavior h rfl (closed_faithful a _ _ _ none) target
 

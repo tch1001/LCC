@@ -4,7 +4,7 @@ import LCC.AArch64.Machine.Access
 namespace LCC.AArch64.Machine
 open Asm
 
-variable {A : Place} {fixed : Address → Prop} {m : Mem} {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 64}
+variable {A : Place} {zones : Zones} {m : Mem} {v v₁ v₂ : Val} {w w₁ w₂ : BitVec 64}
 
 /-- A flag value that is known agrees with the machine flag. -/
 def Bit (v : Val) (b : Bool) : Prop := ∀ n, v = .Vint n → n = if b then 1 else 0
@@ -130,7 +130,7 @@ theorem overflow_long (x y : Int64) :
   cases x.ssubOverflow y <;> rfl
 
 /-- Weakly valid pointers point into the address space, not to zero. -/
-theorem Layout.weak (lay : Layout A fixed m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
+theorem Layout.weak (lay : Layout A zones m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
     (h : Val.weak_valid_ptr (Mem.valid_pointer m) b (POfs.unsigned o) = true) :
     0 < a.toNat ∧ a.toNat + o.toNat < 2 ^ 64 := by
   simp only [Val.weak_valid_ptr, Bool.or_eq_true, Mem.valid_pointer_nonempty_perm] at h
@@ -141,7 +141,7 @@ theorem Layout.weak (lay : Layout A fixed m) {b : Block} {o : Ptrofs} {a : Addre
     simp only [POfs.unsigned, I64.unsigned] at lo hi
     omega
 
-theorem Layout.nonzero (lay : Layout A fixed m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
+theorem Layout.nonzero (lay : Layout A zones m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
     (h : Val.weak_valid_ptr (Mem.valid_pointer m) b (POfs.unsigned o) = true) : a + o ≠ 0 := by
   obtain ⟨pos, hi⟩ := lay.weak ha h
   intro e
@@ -156,7 +156,7 @@ theorem different (c : Comparison) {x y : Int64} (h : x ≠ y) {b : Bool}
   cases c <;> cases hb <;> simp only [I64.cmpu, this] <;> rfl
 
 /-- A pointer comparison that is defined is a comparison of addresses. -/
-theorem Layout.unsigned (lay : Layout A fixed m) (c : Comparison)
+theorem Layout.unsigned (lay : Layout A zones m) (c : Comparison)
     (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) {b : Bool} (h : Val.cmplu_bool (Mem.valid_pointer m) c v₁ v₂ = some b) :
     b = I64.cmpu c w₁ w₂ := by
   cases v₁ <;> cases v₂ <;> try contradiction
@@ -210,7 +210,7 @@ theorem Layout.unsigned (lay : Layout A fixed m) (c : Comparison)
       refine (lay.same ha₁ ha₂ valid.1 valid.2 ?_).1
       rwa [ofInt_unsigned, ofInt_unsigned]
 
-theorem Rep.compare (rs : Regset) (lay : Layout A fixed m) (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) :
+theorem Rep.compare (rs : Regset) (lay : Layout A zones m) (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) :
     let rs' := compare_long rs v₁ v₂ m
     Match rs' (difference w₁ w₂) ∧ Bit (rs' (.CR .CC)) (difference w₁ w₂).c := by
   simp only [compare_long]

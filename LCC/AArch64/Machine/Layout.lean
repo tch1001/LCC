@@ -5,6 +5,7 @@
   again with a suitable chunk, so `RepByte` relates a fragment to a byte of
   some register contents that stands for the value.
 -/
+import LCC.AArch64.Machine.Rights
 import LCC.AArch64.Machine.Values
 import LCC.Common.Memory
 
@@ -29,19 +30,20 @@ def Bytes (A : Place) : List Memval → Memory → Address → Prop
 /-- The cell at an offset of a block. -/
 def cell (m : Mem) (b : Block) (o : Int) : Memval := ZMap.get o (PMap.get b m.mem_contents)
 
-structure Layout (A : Place) (fixed : Address → Prop) (m : Mem) : Prop where
+structure Layout (A : Place) (zones : Zones) (m : Mem) : Prop where
   /-- Accessible locations have addresses; so has the end of an object. -/
   placed : ∀ b o, Mem.perm m b o .Cur .Nonempty →
     ∃ a, A b = some a ∧ 0 < a.toNat ∧ 0 ≤ o ∧ a.toNat + o + 1 < 2 ^ 64
   apart : ∀ b b' o o' a a', b ≠ b' → Mem.perm m b o .Cur .Nonempty → Mem.perm m b' o' .Cur .Nonempty →
     A b = some a → A b' = some a' → (a.toNat : Int) + o ≠ a'.toNat + o'
-  /-- Code and constants are not writable. -/
-  fixed : ∀ b o a, Mem.perm m b o .Cur .Writable → A b = some a → ¬ fixed (a + BitVec.ofInt 64 o)
+  /-- Addresses have the rights that the memory of the program gives. -/
+  readable : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a → zones.readable (a + BitVec.ofInt 64 o)
+  writable : ∀ b o a, Mem.perm m b o .Cur .Writable → A b = some a → zones.writable (a + BitVec.ofInt 64 o)
 
 def MemRel (A : Place) (m : Mem) (mem : Memory) : Prop :=
   ∀ b o a, A b = some a → Mem.perm m b o .Cur .Readable → RepByte A (cell m b o) (mem (a + BitVec.ofInt 64 o))
 
-variable {A : Place} {fixed : Address → Prop} {m m' : Mem} {mem : Memory} {v : Val} {w : BitVec 64}
+variable {A : Place} {zones : Zones} {m m' : Mem} {mem : Memory} {v : Val} {w : BitVec 64}
 
 theorem RepByte.mono {A' : Place} (sub : ∀ b a, A b = some a → A' b = some a) {c : Memval} {b : BitVec 8}
     (h : RepByte A c b) : RepByte A' c b := by
