@@ -5,7 +5,7 @@
   expanded code is also run, with the same result as the theorem says.
   Run with a large thread stack.
 -/
-import LCC.Driver.Integration.ObjectWriter
+import LCC.Driver.Integration.WriterImage
 
 open LCC LCC.Integration Cparser.CSemantics.Objects
 
@@ -24,6 +24,8 @@ open LCC LCC.Integration Cparser.CSemantics.Objects
 #print axioms Source.translateHeapCode_correct
 #print axioms Source.translateHeap_writer
 #print axioms Source.translateHeapCode_writer
+#print axioms Source.translateWriterImage_correct
+#print axioms Source.translateWriterImage_strings
 
 private def expected : String := "hello, world!! 14
 1 1

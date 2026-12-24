@@ -101,6 +101,7 @@ inductive Skippable : Directive → Prop
   | define : Skippable (.define name value)
   | undef : Skippable (.undef name)
   | includeFile : Skippable (.includeFile name)
+  | line : Skippable (.line last n file)
   | error : Skippable .error
 
 /-- Local operational semantics. Entering and leaving included sources
@@ -108,28 +109,30 @@ inductive Skippable : Directive → Prop
     a stray branch, a second #else or another definition of an existing macro. -/
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
-  | text : active s.stack = true → Rescans s.defs (joined ls) out → pending s.defs out = false →
+  | text : active s.stack = true → Rescans s.defs (joined (shifted s.origin ls)) out → pending s.defs out = false →
       Step s (.text ls) s (.emit (compact (spell out)))
   | null : active s.stack = true → Step s .null s (.emit [])
   | define : active st = true → defs.lookup name = none →
-      Step ⟨defs, st⟩ (.define name value) ⟨(name, value) :: defs, st⟩ (.emit [])
+      Step ⟨defs, st, o⟩ (.define name value) ⟨(name, value) :: defs, st, o⟩ (.emit [])
   | again : active s.stack = true → s.defs.lookup name = some old → old.same value = true →
       Step s (.define name value) s (.emit [])
   | undef : active st = true →
-      Step ⟨defs, st⟩ (.undef name) ⟨defs.filter (·.1 != name), st⟩ (.emit [])
+      Step ⟨defs, st, o⟩ (.undef name) ⟨defs.filter (·.1 != name), st, o⟩ (.emit [])
   | includeFile : active s.stack = true →
       Step s (.includeFile name) s (.includeFile name)
+  | line : active s.stack = true →
+      Step s (.line last n file) ⟨s.defs, s.stack, some ⟨last, n, file.or (s.origin.bind (·.file))⟩⟩ (.emit [])
   | start : Chooses defs (active st) test b →
-      Step ⟨defs, st⟩ (.start test) ⟨defs, ⟨b, b, false⟩ :: st⟩ (.emit [])
+      Step ⟨defs, st, o⟩ (.start test) ⟨defs, ⟨b, b, false⟩ :: st, o⟩ (.emit [])
   | elif : Chooses defs (active st && !taken) test b →
-      Step ⟨defs, ⟨prev, taken, false⟩ :: st⟩ (.elif test)
-        ⟨defs, ⟨b, taken || b, false⟩ :: st⟩ (.emit [])
-  | otherwise : Step ⟨defs, ⟨prev, taken, false⟩ :: st⟩ .otherwise
-      ⟨defs, ⟨!taken, true, true⟩ :: st⟩ (.emit [])
-  | finish : Step ⟨defs, frame :: st⟩ .finish ⟨defs, st⟩ (.emit [])
+      Step ⟨defs, ⟨prev, taken, false⟩ :: st, o⟩ (.elif test)
+        ⟨defs, ⟨b, taken || b, false⟩ :: st, o⟩ (.emit [])
+  | otherwise : Step ⟨defs, ⟨prev, taken, false⟩ :: st, o⟩ .otherwise
+      ⟨defs, ⟨!taken, true, true⟩ :: st, o⟩ (.emit [])
+  | finish : Step ⟨defs, frame :: st, o⟩ .finish ⟨defs, st, o⟩ (.emit [])
 
 theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
-  rcases s with ⟨defs, stack⟩
+  rcases s with ⟨defs, stack, origin⟩
   cases d with
   | start test =>
     rw [step] at h
@@ -185,6 +188,10 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
     cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
     · exact .skip a .includeFile
     · exact .includeFile a
+  | line last n file =>
+    cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
+    · exact .skip a .line
+    · exact .line a
   | error =>
     cases a : active stack <;> simp [step, a] at h
     obtain ⟨rfl, rfl⟩ := h

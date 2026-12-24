@@ -93,6 +93,9 @@ inductive Directive where
   | elif (test : Condition)
   | otherwise
   | finish
+  /-- `#line`, with the line where it ends: the next line has this number,
+      and the file this name if there is one. -/
+  | line (last number : Nat) (file : Option String)
   /-- `#error`, and a directive without a meaning here. It has to be skipped. -/
   | error
   deriving Repr, DecidableEq
@@ -120,13 +123,37 @@ def control (keyword : String) (args : Tokens) : Option Directive := do
     | _, _ => none
   else return (simple keyword args).getD .error
 
-def line (ts : Marked) : Option Directive :=
-  match trimLeft (spell ts) with
+/-- A string literal without a prefix and without a backslash. -/
+def plainString (t : String) : Option String :=
+  match t.toList with
+  | '"' :: cs =>
+    if cs.getLast? == some '"' && !cs.contains '\\' then some (String.ofList cs.dropLast) else none
+  | _ => none
+
+/-- The operands of `#line`, a decimal number and perhaps a name. A directive
+    in the third form, whose operands come from macros, is refused. -/
+def relabel (last : Option Place) (args : Tokens) : Option Directive := do
+  let last ← last
+  let digits :: name := compact args | none
+  guard (digits.toList.all Char.isDigit)
+  let n ← digits.toNat?
+  guard (0 < n && n ≤ 2147483647)
+  match name with
+  | [] => return .line last.line n none
+  | [name] => return .line last.line n (some (← plainString name))
+  | _ => none
+
+/-- A line and the end of the line. -/
+abbrev Line := Marked × String × Marks
+
+def line (l : Line) : Option Directive :=
+  match trimLeft (spell l.1) with
   | "#" :: rest | "%:" :: rest =>
     match trimLeft rest with
     | [] => some .null
+    | "line" :: args => some ((relabel l.2.2.place args).getD .error)
     | key :: args => control key args
-  | _ => some (.text [Marked.trimmed ts])
+  | _ => some (.text [Marked.trimmed l.1])
 
 /-- Lines of text that follow each other are one text, since a macro call
     can go on in the next line. A directive ends the text. -/
@@ -140,8 +167,9 @@ def merge : List Directive → List Directive
 def placed (file : Option String) (ts : List (String × Nat)) : Marked :=
   ts.map fun t => (t.1, ⟨[], [], some ⟨file, t.2⟩⟩)
 
-/-- The lines of a source after phase 3. -/
-def split (ts : Marked) : List Marked := ts.splitOnP (·.1 == "\n")
+/-- The lines of a source after phase 3. Nothing ends the last one. -/
+def split (ts : Marked) : List Line :=
+  (ts.splitOnP (·.1 == "\n")).zip (ts.filter (·.1 == "\n") ++ [("", .none)])
 
 def lines (ts : Marked) : Option (List Directive) := ((split ts).mapM line).map merge
 
@@ -235,9 +263,27 @@ structure Arm where
   sawElse : Bool
   deriving Repr, DecidableEq
 
+/-- What the last `#line` of a file says about the lines after `last`. -/
+structure Origin where
+  last : Nat
+  number : Nat
+  file : Option String
+  deriving Repr, DecidableEq
+
+/-- The place that a token has after `#line`. -/
+def Origin.place (o : Origin) (p : Place) : Place :=
+  ⟨o.file.or p.file, o.number + (p.line - (o.last + 1))⟩
+
+/-- Lines of text with the places that `#line` gives them. -/
+def shifted : Option Origin → List Marked → List Marked
+  | none, ls => ls
+  | some o, ls => ls.map fun l => l.map fun t => (t.1, { t.2 with place := t.2.place.map o.place })
+
 structure State where
   defs : Macros := []
   stack : List Arm := []
+  /-- For the file that is read. -/
+  origin : Option Origin := none
   deriving Repr, DecidableEq
 
 def active (stack : List Arm) : Bool := stack.all (·.selected)
@@ -270,7 +316,7 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
   | _ =>
     if !active s.stack then return (s, .emit [])
     match d with
-    | .text ls => return (s, .emit (compact (← expandLines fuel s.defs ls)))
+    | .text ls => return (s, .emit (compact (← expandLines fuel s.defs (shifted s.origin ls))))
     | .null => return (s, .emit [])
     | .define name value =>
       match s.defs.lookup name with
@@ -279,6 +325,8 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
     | .undef name =>
       return ({s with defs := s.defs.filter (·.1 != name)}, .emit [])
     | .includeFile name => return (s, .includeFile name)
+    | .line last n file =>
+      return ({s with origin := some ⟨last, n, file.or (s.origin.bind (·.file))⟩}, .emit [])
     | _ => none
 
 end LCC.Cparser.Preprocess

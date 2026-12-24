@@ -179,7 +179,22 @@ private def exampleEnv : Env :=
 #guard run {} "#define __LINE__ 1\n" == none
 #guard run {} "#undef __LINE__\n" == none
 #guard run {} "#if __LINE__ == 1\n#endif\n" == none
-#guard run {} "#line 7\n" == none
+-- `#line` changes the places of the tokens after it. The values are those of
+-- gcc. A comment or a line that goes on can move the end of the directive, and
+-- a skipped `#line` has no effect. Each file has its own numbers.
+#guard run {file := some "a.c", paths := [("\"b.h\"", "b.h")], headers := [("\"b.h\"",
+    "__LINE__ __FILE__\n#line 50 \"q\"\n__LINE__ __FILE__\n")]}
+  ("#line 7\n__LINE__\n\n__LINE__\n#line 010 /* a\n b */ \"x.y\" \\\n\n__LINE__ __FILE__\n" ++
+   "#line 3\n__LINE__ __FILE__\n#if 0\n#line 90 \"no\"\n#line\n#endif\n__LINE__\n" ++
+   "#include \"b.h\"\n__LINE__ __FILE__\n") ==
+  some "7 9 10 \"x.y\" 3 \"x.y\" 8 1 \"b.h\" 50 \"q\" 10 \"x.y\"\n"
+#guard run {} "#line 2147483647\n__LINE__\n" == some "2147483647\n"
+#guard run {} "#line 7\n__FILE__\n" == none
+#guard ["0", "2147483648", "1 a", "x", "\"a\"", "", "1 \"a\" 2", "1 L\"a\"", "-1", "0x1"].all fun s =>
+  run {} s!"#line {s}\n" == none
+-- Operands from macros, and names with a backslash, are refused.
+#guard run {} "#define N 7\n#line N\n" == none
+#guard run {} "#line 7 \"a\\\\b\"\n" == none
 -- Skipped directives need no meaning, except for the conditional ones.
 #guard run {} "#if 0\n#pragma once\n#warning no\n#include X\n#define 1\n#frob\n#else\n1\n#endif\n" == some "1\n"
 #guard run {} "#if 0\n#if\n#endif\n#endif\n" == none
