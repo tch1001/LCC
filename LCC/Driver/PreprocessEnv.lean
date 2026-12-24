@@ -47,6 +47,13 @@ def rewrite (later : List System.FilePath) (text : String) : IO String := do
     return s!"#include <{path}>"
   return "\n".intercalate lines
 
+/-- The text of a source file. A file that is not UTF-8 is read as Latin-1.
+    This is only a matter of its comments, since characters outside of ASCII
+    are refused everywhere else. -/
+def readText (path : System.FilePath) : IO String := do
+  let bytes ← IO.FS.readBinFile path
+  return (String.fromUTF8? bytes).getD (String.ofList (bytes.toList.map fun b => Char.ofNat b.toNat))
+
 /-- Read headers until no included name is new. The work list has a name with
     the directory of the file that includes it. A header that does not exist
     is left out. The key of a header is the spelled name, so one name cannot
@@ -68,7 +75,7 @@ partial def collect (dirs : List System.FilePath) :
       -- A full path is found in the first directory, but its place is that of its directory.
       let later := if file.startsWith "/" then
         (dirs.dropWhile fun dir => !file.startsWith (dir.toString ++ "/")).drop 1 else later
-      let text ← rewrite later (← IO.FS.readFile path)
+      let text ← rewrite later (← readText path)
       let here := path.parent.getD "."
       collect dirs ((included text).map (·, here) ++ todo) ((name, path, text) :: seen)
 

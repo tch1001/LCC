@@ -70,7 +70,7 @@ def main (args : List String) : IO Unit := do
       fuel := 1000000 }
   for (path, images) in units files do
     let name := (path.splitOn "/").getLast!
-    let source ← IO.FS.readFile path
+    let source ← Driver.Preprocess.readText path
     let flags : Clflags := if system then
         { option_std := "c11", stdlib_path := ((System.FilePath.mk runtime).parent.getD ".").toString
           prepro_options := ["-DWAVE_LEVEL=4", "-DWAVE_NAME=sol"].reverse
