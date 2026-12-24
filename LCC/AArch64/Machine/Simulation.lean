@@ -19,13 +19,15 @@ theorem simulation (lib_ok : Faithful abi fixed img lib ge) {st st' : State} {t 
     rcases internal_simulation h hpc hfun hinstr haligned hexec with r | ⟨d, r⟩
     · exact .inl r
     · exact .inr ⟨d, rfl, r⟩
-  | builtin b ofs f ef args res rs m vargs t vres rs' m' hpc hfun hinstr hkept hargs hext hrs =>
+  | builtin b ofs f ef args res rs m vargs t vres rs' m' lbl body hpc hfun hinstr hkept hbody hcode haligned hargs hext hrs =>
     obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
     obtain ⟨l, hl, size, -⟩ := here.lower
     cases ef <;> try contradiction
     cases res <;> try contradiction
     have hext : ExtcallDebugSem _ vargs m t vres m' := hext
     cases hext
+    cases hbody
+    rw [List.length_nil, Expanded.pass_zero] at hrs
     subst hrs
     have regs : Regs A (undef_regs ([.X16, .X30].map .IR) rs) s := st.regs.undef _
     have next : nextinstr (undef_regs ([.X16, .X30].map .IR) rs) .PC = Val.offset_ptr (rs .PC) POfs.one := by

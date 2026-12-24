@@ -324,11 +324,17 @@ def annotVal (kind : Pos) (txt : String) (targ : Typ) (args : List (BuiltinArg P
     .ok (mark :: if dst = src then [] else [.Pfmov dst src])
   | _, _ => .error (msg "ill-formed __builtin_annot_val")
 
-/-- Expansion of a builtin. Only a large copy uses the label `lbl`. -/
-def expandBuiltin (e : Env) (lbl : Label) (ef : ExternalFunction)
-    (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) : Res Code :=
+/-- Block copies and volatile accesses. `Expanded` specifies these by the
+    semantics of external functions and does not execute their code. -/
+def specified : ExternalFunction → Bool
+  | .EF_vload _ | .EF_vstore _ | .EF_memcpy .. => true
+  | _ => false
+
+/-- The code that belongs to a builtin that stays as a mark in the expanded
+    code. Only a large copy uses the label `lbl`. -/
+def builtinBody (lbl : Label) (ef : ExternalFunction) (args : List (BuiltinArg Preg))
+    (res : BuiltinRes Preg) : Res Code :=
   match ef with
-  | .EF_builtin name _ => expandInline e name args res
   | .EF_vload chunk =>
     match args with
     | [a] => volatileAccess chunk a (vloadAt chunk · · res)
@@ -337,12 +343,21 @@ def expandBuiltin (e : Env) (lbl : Label) (ef : ExternalFunction)
     match args with
     | [a, src] => volatileAccess chunk a (vstoreAt chunk · · src)
     | _ => .error (msg "ill-formed volatile store")
-  | .EF_annot_val kind txt targ => annotVal kind txt targ args res
   | .EF_memcpy sz _ =>
     match args with
     | [dst, src] => if sz < 64 then memcpySmall sz src dst else memcpyBig sz src dst lbl
     | _ => .error (msg "ill-formed memcpy")
-  | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. => .ok [.Pbuiltin ef args res]
+  | _ => .ok []
+
+/-- Expansion of a builtin. The mark in front of a copy or volatile access
+    takes no space, and `erase` drops it. -/
+def expandBuiltin (e : Env) (lbl : Label) (ef : ExternalFunction)
+    (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) : Res Code :=
+  match ef with
+  | .EF_builtin name _ => expandInline e name args res
+  | .EF_annot_val kind txt targ => annotVal kind txt targ args res
+  | .EF_vload _ | .EF_vstore _ | .EF_memcpy .. | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. =>
+    (builtinBody lbl ef args res).bind fun body => .ok (.Pbuiltin ef args res :: body)
   | _ => .error (msg "unexpected external function in a builtin")
 
 /-! ## Functions -/
@@ -354,7 +369,7 @@ def lbl_follows : Code → Bool
 
 /-- The replacement of `i`, given the code after it. `Pcvtx2w` generates no
     machine instruction; it stays as a zero-byte note that the upper half of
-    the register is no longer meaningful, and `erase` drops it. -/
+    the register is no longer meaningful, and `erase` drops it too. -/
 def expandInstr (e : Env) (lbl : Label) (i : Instruction) (rest : Code) : Res Code :=
   match i with
   | .Pallocframe sz link ra =>
@@ -505,6 +520,7 @@ def expand_program (abi : Archi.AbiKind) (p : Asm.Program) : Res Asm.Program :=
 
 def emitsNothing : Instruction → Bool
   | .Pcvtx2w _ => true
+  | .Pbuiltin ef _ _ => specified ef
   | _ => false
 
 /-- The instruction list that upstream's `expand_function` returns. -/

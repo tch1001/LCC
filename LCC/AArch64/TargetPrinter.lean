@@ -490,6 +490,8 @@ def instruction : Instruction → P String
     if kind.toNat = 1 then fail "line numbers are not supported"
     else return debug_text t kind.toNat (t.cfg.atomTable txt) args
   | .Pbuiltin (.EF_inline_asm txt sg _) args res => inline_asm t txt sg args res
+  -- A mark in front of the code of the builtin.
+  | .Pbuiltin (.EF_memcpy ..) .. | .Pbuiltin (.EF_vload _) .. | .Pbuiltin (.EF_vstore _) .. => return ""
   | .Pbuiltin .. => fail "unexpanded builtin"
 
 end
