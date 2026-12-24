@@ -530,10 +530,10 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
     ObjectConsole ObjectBuiltin
     ObjectTempFrame ObjectTempLiteral ObjectTempPass ObjectMoves ObjectOrder ObjectHoist ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
-    ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode
+    ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode ObjectParts
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
-    ElabObjectTypes ElabObjectSemantics ElabObjectRun ElabObjectUnit ElabObjectCheck
+    ElabObjectTypes ElabObjectPlan ElabObjectSemantics ElabObjectRun ElabObjectUnit ElabObjectCheck
     ElabObjectExprProof ElabObjectInitProof ElabObjectStmtProof ElabObjectFunProof
     ElabObjectProof ElabObjectMonotone ElabObjectComplete""".split()
 C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2CDirect
