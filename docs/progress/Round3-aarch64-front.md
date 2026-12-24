@@ -83,6 +83,7 @@ previous section, with the options and heuristics of the driver
 | `SourceHeap.lean`, `translateHeap_correct`, `compileHeapRun_correct` | `translate` and `compileRun` for texts that declare `malloc` and `free` without a definition |
 | `SourceHeapExecutable.lean`, `translateHeapExecutable_correct`, `compileHeapExecutable_correct` | the ELF file has code for `malloc` and `free` and an arena of one gigabyte; the process does the same as the text, or the beginning of it up to a call of `malloc` that finds no room (`RunsHeap`) |
 | `SourceHeapOverflow.lean`, `translateHeapAny_correct` | the same without a bound for the stack (`RunsHeapAny`) |
+| `AnyStack.lean` (lane aarch64-back), `translateAny_every`, `translateAny_linux`, `translateHeapAny_linux` | the two rows without a bound for every size of the stack at once, and with the rights to memory that Linux gives page by page |
 
 So each accepted text has a theorem from its characters to the process. In the
 semantics of the text `malloc` always succeeds, as in CompCert. That it does
@@ -109,12 +110,12 @@ of texts, whose functions depend on their arguments and the memory only.
 The option `temps` allows functions that take or return structures, compound
 literals and the other constructs for which the C-to-C passes make new
 variables. Refused are texts outside of the fragments of the lanes typed, elab
-and c2c: definitions of variadic functions, volatile global variables, packed
-structures, inline assembly, some initializers, `_Generic` in some forms, and
-GNU extensions. The preprocessor refuses what C leaves undefined, characters
-beyond ASCII outside of comments, `__LINE__` and `__FILE__`, macro names left
-open at the end of a text, and unevaluated divisions by zero in conditions.
-A text must end in a newline.
+and c2c: definitions of variadic functions, volatile variables, packed
+structures, inline assembly, compound literals in static initializers,
+`_Generic` in some forms, and GNU extensions. The preprocessor refuses what C
+leaves undefined, characters beyond ASCII outside of comments, macro names
+left open at the end of a text, and unevaluated divisions by zero in
+conditions. A text must end in a newline.
 
 For Apple, arguments beyond the parameters go on the stack. An import for such
 a call records in its type how many parameters the function declares, so that
@@ -230,6 +231,8 @@ All of them compile C or RTL programs and run or compare the results.
   front, and with `MALLOC=1` its memory comes from the verified `malloc`.
   Programs without a static bound for the stack run with 4 and 64 KB too, and
   must do the beginning of their output and fault where the theorem says.
+* `tests/aarch64-csmith-source.sh FIRST LAST`: the same for the raw text of
+  programs that Csmith makes, with Csmith's headers.
 * `SOURCE=1 tests/aarch64-elf-upstream.sh`: the same for CompCert's own test
   programs, or others.
 * `tests/aarch64-interp.sh linux|macos`: `-interp` against upstream, output,

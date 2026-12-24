@@ -238,10 +238,7 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
     cases i with
     | place => exact .done hX
     | _ => exact .none
-  · refine h.bind fun i _ _ _ hX => ?_
-    cases i with
-    | place => exact RefAt.step fun _ => .done hX
-    | _ => exact .none
+  · exact h.bind fun _ _ _ _ hX => RefAt.step fun ⟨_, _⟩ => RefAt.step fun _ => .done hX
   · refine (load_ref h).bind fun v _ _ _ hX => ?_
     cases v with
     | Vptr b o =>

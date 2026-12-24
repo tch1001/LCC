@@ -660,6 +660,9 @@ for module in ("Cparser/ObjectLocal", "Cparser/ObjectMoves", "Cparser/ObjectRead
                "Cparser/ObjectTwin", "Cfrontend/C2CObjectPrune"):
     MODULES[module]["edits"] = [
         ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
+# A lemma's memory, defined in the namespace of the shared `Mem`.
+MODULES["Cparser/ObjectReading"]["edits"] += [
+    ("def _root_.LCC.Mem.padded ", "def padded "), ("m₁.padded m₂.nextblock", "padded m₁ m₂.nextblock")]
 MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]
 MODULES["Cfrontend/C2CObjectReach"]["edits"] = [("_root_.LCC.Mem.Rest.past", "_root_.LCC.AArch64.Mem.Rest.past")]
 # This target has no builtin functions of its own with a semantics.

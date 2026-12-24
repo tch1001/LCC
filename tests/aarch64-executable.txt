@@ -60,6 +60,7 @@
 69_side_effect_lvalues
 70_tailcalls
 71_pointer_qualifiers
+72_c11_alignas
 73_abi_mixed_args
 74_abi_scalar_returns
 77_struct_roundtrip

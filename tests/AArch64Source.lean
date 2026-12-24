@@ -292,7 +292,7 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
   | some (c, r, t) =>
     let N := ((Stack.need consoleHeap steps (pipeline opts []) (wideSource c.tr)).getD 0 + 15) / 16 * 16
     match h' : compileRun consoleHeap opts [] name c steps N temps (late := false) with
-    | some q => .heap N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | some q => .heap N c q r t (by unfold Source.compileHeapRun Source.compileRun; exact Source.through_iff.mpr ⟨h, h'⟩)
     | none => .refused (rejected opts temps name c)
   | none => .refused (reason (Source.linked console.model temps) temps opts env name source candidate)
 

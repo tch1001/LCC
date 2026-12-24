@@ -327,23 +327,6 @@ theorem assign_iff {K : Composites} {s t : Ctypes.type} {u : Option Ctypes.type}
       Option.bind_eq_some_iff.mpr ⟨_, h₂, Option.bind_eq_some_iff.mpr ⟨(v', m₂, Z),
         Option.bind_eq_some_iff.mpr ⟨_, h₃, rfl⟩, Option.bind_eq_some_iff.mpr ⟨(), to_guard h₄, rfl⟩⟩⟩⟩⟩⟩
 
-/-- A fixed expression is an object or a bit-field. -/
-theorem fixed_place : ∀ {e : C.exp}, fixed e → ∀ {i}, Objects.eval Γ m e = some (i, m₁, X) → i.block.isSome
-  | .mk (.EVar id) _, _, i, h => by
-      simp only [Objects.eval] at h
-      obtain ⟨c, _, h⟩ := Option.bind_eq_some_iff.mp h
-      cases h; rfl
-  | .mk (.EUnop (.Odot f) e) _, _, i, h => by
-      simp only [Objects.eval] at h
-      obtain ⟨t, _, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨⟨j, _, Y⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
-      cases j with
-      | value | bits => cases h
-      | place c q =>
-        obtain ⟨j, hj, h⟩ := Option.bind_eq_some_iff.mp h
-        cases h
-        rw [member_item hj]; rfl
-
 theorem isRecord_iff {N : Names} {t : C.typ} {s : Ctypes.type} (hs : N.type t = some s) :
     isRecord N t = true ↔ access_mode s = .By_copy := by
   unfold isRecord; rw [hs]; dsimp only [Option.map_some]; split <;> simp_all

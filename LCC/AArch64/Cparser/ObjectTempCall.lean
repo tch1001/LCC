@@ -84,7 +84,7 @@ theorem finish_simT {e e' : String → Mem → Option (Out Flow)} :
 variable {φ ψ : Oracle} {Λ Λ' : Layout} {n n' : Nat}
 
 /-- A function and its normal form, in related worlds. -/
-theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → LocalOracle ψ) (hΛ : LayoutRel w Λ Λ')
+theorem runFun_pass (hφ : OracleT w φ ψ) (hψ : base.late = true → ∃ calm, LocalOracle ψ calm) (hΛ : LayoutRel w Λ Λ')
     (hs : ∀ i b, Λ.symbol i = some b → i < base) (hsep : Λ.Distinct) (hf : placed N base f) (hn : n ≤ n')
     {vs vs' : List Val} (hvs : ListRel w vs vs') :
     SimT no no w World.rel (runFun N Λ φ n f vs w.left)
@@ -280,7 +280,7 @@ def CodeT (N : Names) (base : Plan) (w : World) (code code' : Block → Option C
 
 theorem lower_type : funType N (lower N base f) = funType N f := rfl
 
-theorem callWith_pass {X : Model} (hX : X.Natural) (hl : base.late = true → X.Local) {code code' : Block → Option Callee}
+theorem callWith_pass {X : Model} (hX : X.Natural) {calm : Calm} (hl : base.late = true → X.Local calm) {code code' : Block → Option Callee}
     (hc : CodeT N base w code code') (hΛ : LayoutRel w Λ Λ')
     (hs : ∀ i b, Λ.symbol i = some b → i < base) (hsep : Λ.Distinct)
     (hflat : ∀ b f, code' b = some (.defined f) → nested f.fd_body = []) : ∀ {n n' : Nat}, n ≤ n' →
@@ -303,7 +303,7 @@ theorem callWith_pass {X : Model} (hX : X.Natural) (hl : base.late = true → X.
       cases c with
       | defined f =>
         exact guard_fits (fun h => h) (fun _ => runFun_pass
-          ((callWith_pass hX hl hc hΛ hs hsep hflat hn).mono hu) (fun h => callWith_local (hl h) hflat _) hΛ' hs hsep (hp f rfl) hn hvs) r hr
+          ((callWith_pass hX hl hc hΛ hs hsep hflat hn).mono hu) (fun h => ⟨calm, callWith_local (hl h) hflat _⟩) hΛ' hs hsep (hp f rfl) hn hvs) r hr
       | external name v =>
         refine guard_fits (fun h => h) (fun _ => ?_) r hr
         cases t <;> first | exact .none | exact SimT.of (hX _ _ _ _ _ hvs)

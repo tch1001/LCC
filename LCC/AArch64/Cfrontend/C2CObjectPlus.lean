@@ -243,9 +243,26 @@ theorem fetch_bits {K : Composites} {m : Mem} {i : Item} {Y : Log} (h : fetch K 
 
 /-! ## Trees without the operator -/
 
-/-- An object that is no bit-field. -/
-def unpacked : C.exp → Bool
+/-- If the member `f` of `s` is a bit-field, then `t` is the type of its values. -/
+def settles (K : Composites) (f : String) (s t : Ctypes.type) : Bool :=
+  let ok (r : Res (Int × bitfield)) : Bool := match r with
+    | .ok (_, .Bits sz sg pos width) => decide (t = memberType sz sg width) && fits sz pos width
+    | _ => true
+  match s with
+  | .Tstruct i _ => (PTree.get i K.env).all fun co => ok (field_offset K.env (K.atom f) co.co_members)
+  | .Tunion i _ => (PTree.get i K.env).all fun co => ok (union_field_offset K.env (K.atom f) co.co_members)
+  | _ => true
+
+/-- The object that this expression denotes has values of the type of the
+    expression. For a bit-field they may be fewer. -/
+def direct (N : Names) : C.exp → Bool
   | .mk (.EVar _) _ | .mk (.EUnop .Oderef _) _ | .mk (.EBinop .Oindex _ _ _) _ => true
+  | .mk (.EUnop (.Odot f) a) t => match N.type a.etyp, N.type t with
+    | some s, some t => settles N.toComposites f s t
+    | _, _ => false
+  | .mk (.EUnop (.Oarrow f) a) t => match (N.type a.etyp).map typeconv, N.type t with
+    | some (.Tpointer s _), some t => settles N.toComposites f s t
+    | _, _ => false
   | _ => false
 
 /-- The value of this expression comes from an object, a conversion or a
@@ -259,7 +276,7 @@ def loaded (N : Names) : C.exp → Bool
   | .mk (.EBinop op a b _) t => match op with
     | .Oindex => true
     | .Ocomma => decide (N.type b.etyp = N.type t) && loaded N b
-    | .Oassign => unpacked a && decide (N.type a.etyp = N.type t)
+    | .Oassign => direct N a && decide (N.type a.etyp = N.type t)
     | op => match Cparser.CSemantics.Scalars.binary op with
       | .update _ => decide (N.type a.etyp = N.type t)
       | _ => false
@@ -448,11 +465,20 @@ theorem unary_alike {op : C.unary_operator} {y : Out Item} {m : Mem} (h : Alike 
     refine ⟨t, ht, ?_⟩
     simp only [evalUnary, hv', Option.bind_eq_bind, Option.bind_some]
     exact hy
-  | Oaddrof | Odot =>
+  | Oaddrof =>
     refine item ?_ (by rintro hn; rw [hn] at hy; cases hy)
     rintro ⟨i, m₁, X⟩ hx v rfl
     rw [hx] at hy
     cases hy
+  | Odot f =>
+    obtain ⟨x, hx, _⟩ := bind_some hy
+    rcases h with ⟨ht, he⟩ | ⟨t, ha, _⟩
+    · exact ⟨s, ht.trans hs, by rw [he m x hx, ← hx]; exact hy⟩
+    · cases ha.symm.trans hs
+      obtain ⟨_, _, hy⟩ := bind_some hy
+      obtain ⟨_, _, hy⟩ := bind_some hy
+      obtain ⟨_, hy, _⟩ := bind_some hy
+      cases hy
   | Oarrow f =>
     obtain ⟨⟨v, m₁, X⟩, hv, hy⟩ := bind_some hy
     obtain ⟨hv', ho⟩ := hg _ _ _ hv
@@ -678,26 +704,70 @@ theorem member_place {f : String} {b : Block} {o : Ptrofs} {i : Item} (h : Cpars
     obtain ⟨_, _, h⟩ := bind_some h
     split at h <;> cases h
 
-theorem unpacked_place {e : C.exp} {i : Item} {m m₁ : Mem} {X : Log} (hl : unpacked e = true)
-    (he : eval Γ m e = some (i, m₁, X)) : ∃ b o, i = .place b o := by
-  have key : ∀ {w : Val}, pointer w = some i → ∃ b o, i = .place b o := by
+theorem settles_bits {K : Composites} {f : String} {s : Ctypes.type} (h : settles K f s t = true) {b : Block} {o : Ptrofs}
+    {i : Item} (hi : Cparser.CSemantics.Objects.member K f s b o = some i) :
+    ∀ b o sz sg pos width, i = .bits b o sz sg pos width → t = memberType sz sg width ∧ fits sz pos width = true := by
+  unfold Cparser.CSemantics.Objects.member at hi
+  unfold settles at h
+  cases s with
+  | Tstruct s a =>
+    obtain ⟨co, hco, hi⟩ := bind_some hi
+    simp only [hco, Option.all_some] at h
+    rintro c q sz sg pos width rfl
+    generalize field_offset K.env (K.atom f) co.co_members = r at h hi
+    rcases r with ⟨d, _ | _⟩ | _ <;> cases hi
+    simpa using h
+  | Tunion s a =>
+    obtain ⟨co, hco, hi⟩ := bind_some hi
+    simp only [hco, Option.all_some] at h
+    rintro c q sz sg pos width rfl
+    generalize union_field_offset K.env (K.atom f) co.co_members = r at h hi
+    rcases r with ⟨d, _ | _⟩ | _ <;> cases hi
+    simpa using h
+  | _ => cases hi
+
+theorem direct_bits {e : C.exp} {i : Item} {m m₁ : Mem} {X : Log} (hl : direct Γ.names e = true)
+    (ht : Γ.type e = some t) (he : eval Γ m e = some (i, m₁, X)) :
+    ∀ b o sz sg pos width, i = .bits b o sz sg pos width → t = memberType sz sg width ∧ fits sz pos width = true := by
+  have key : ∀ {w : Val}, pointer w = some i → ∀ b o sz sg pos width, i ≠ .bits b o sz sg pos width := by
     intro w hw
     cases w <;> cases hw
-    exact ⟨_, _, rfl⟩
+    nofun
   obtain ⟨d, ty⟩ := e
+  have ht : Γ.names.type ty = some t := ht
   cases d with
   | EVar id =>
     rw [eval] at he
     obtain ⟨_, _, he⟩ := bind_some he
-    cases he; exact ⟨_, _, rfl⟩
+    cases he; intro _ _ _ _ _ _ h; cases h
   | EUnop op a =>
+    rw [eval] at he
+    obtain ⟨s, hs, he⟩ := bind_some he
+    have hs : Γ.names.type a.etyp = some s := hs
     cases op with
     | Oderef =>
-      rw [eval] at he
-      obtain ⟨_, _, he⟩ := bind_some he
       obtain ⟨_, _, he⟩ := bind_some he
       obtain ⟨_, hv, he⟩ := bind_some he
-      cases he; exact key hv
+      cases he; exact fun b o sz sg pos width h => absurd h (key hv _ _ _ _ _ _)
+    | Odot f =>
+      obtain ⟨⟨j, m₂, Y⟩, _, he⟩ := bind_some he
+      obtain ⟨⟨_, _⟩, _, he⟩ := bind_some he
+      obtain ⟨_, hv, he⟩ := bind_some he
+      cases he
+      have ht : Γ.names.type ty = some t := ht
+      simp only [direct, hs, ht] at hl
+      exact settles_bits hl hv
+    | Oarrow f =>
+      obtain ⟨⟨v, m₂, Y⟩, _, he⟩ := bind_some he
+      cases v <;> try contradiction
+      dsimp only at he
+      split at he <;> try contradiction
+      rename_i hc
+      obtain ⟨_, hv, he⟩ := bind_some he
+      cases he
+      have ht : Γ.names.type ty = some t := ht
+      simp only [direct, hs, ht, Option.map_some, hc] at hl
+      exact settles_bits hl hv
     | _ => cases hl
   | EBinop op a b u =>
     cases op with
@@ -710,7 +780,7 @@ theorem unpacked_place {e : C.exp} {i : Item} {m m₁ : Mem} {X : Log} (hl : unp
       obtain ⟨_, _, he⟩ := bind_some he
       obtain ⟨_, _, he⟩ := bind_some he
       obtain ⟨_, hv, he⟩ := bind_some he
-      cases he; exact key hv
+      cases he; exact fun b o sz sg pos width h => absurd h (key hv _ _ _ _ _ _)
     | _ => cases hl
   | _ => cases hl
 
@@ -757,7 +827,7 @@ theorem loaded_promotes (hφ : Ranged Γ.call) {e : C.exp} {i : Item} {m m₁ : 
       exact .inl nofun
     | Odot f =>
       obtain ⟨⟨j, m₂, Y⟩, _, he⟩ := bind_some he
-      cases j <;> try contradiction
+      obtain ⟨⟨_, _⟩, _, he⟩ := bind_some he
       obtain ⟨_, hv, he⟩ := bind_some he
       cases he
       exact .inl (member_place hv)
@@ -826,6 +896,7 @@ theorem loaded_promotes (hφ : Ranged Γ.call) {e : C.exp} {i : Item} {m m₁ : 
     | Oassign =>
       obtain ⟨ha, hty⟩ := (Bool.and_eq_true _ _).mp hl
       have hty : Γ.names.type a.etyp = Γ.names.type ty := of_decide_eq_true hty
+      have ht₀ : Γ.type a = some t := hty.trans ht
       cases (hs.symm.trans (hty.trans ht) : some s = some t)
       obtain ⟨⟨j, m₂, A⟩, hj, he⟩ := bind_some he
       obtain ⟨⟨v, m₃, B⟩, _, he⟩ := bind_some he
@@ -834,9 +905,14 @@ theorem loaded_promotes (hφ : Ranged Γ.call) {e : C.exp} {i : Item} {m m₁ : 
       obtain ⟨⟨w', m₄, C⟩, hst, he⟩ := bind_some he
       obtain ⟨_, _, he⟩ := bind_some he
       cases he
-      obtain ⟨c, o, rfl⟩ := unpacked_place ha hj
-      refine .inr ⟨_, rfl, store_promotes hn ?_ (cast_promotes hn hc) hst⟩
-      intro _ _ _ _ _ _ h; cases h
+      have hb := direct_bits ha ht₀ hj
+      refine .inr ⟨_, rfl, store_promotes hn hb ?_ hst⟩
+      have hj : Item.type t j = t := by
+        cases j with
+        | bits => exact (hb _ _ _ _ _ _ rfl).1.symm
+        | _ => rfl
+      rw [hj] at hc
+      exact cast_promotes hn hc
     | Oadd | Osub | Omul | Odiv | Omod | Oand | Oor | Oxor | Oshl | Oshr | Oeq | One | Olt | Ogt | Ole | Oge
     | Ologand | Ologor => cases hl
     | _ => exact .inr (update (of_decide_eq_true hl) he)

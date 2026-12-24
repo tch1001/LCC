@@ -485,7 +485,8 @@ private def checkFiles (mode source preprocessed object image status output : St
     let u : Calls.Image := ⟨names atoms,p,exe⟩
     for id in definedIds p do
       if (u.at 2 id).isNone then fail s!"no function {names atoms id} in {image}"
-    if checkImage (names atoms) p exe then fail s!"accepted {image}"
+    if checkImage (names atoms) p exe || (checkImageRun (names atoms) p exe 1000000).isSome then
+      fail s!"accepted {image}"
     say s!"{source} {image} refused"
     return
   -- The certificates are right, but the run writes outside of the data.

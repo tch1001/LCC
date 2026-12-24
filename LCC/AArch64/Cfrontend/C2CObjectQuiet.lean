@@ -109,11 +109,7 @@ theorem evalUnary_quiet {op : C.unary_operator} {t : Ctypes.type} {r : Option (O
   · exact .bind (load_quiet h) fun _ _ _ _ => .fixed fun _ _ => by calm
   · refine .bind h fun i _ _ _ => ?_
     cases i <;> dsimp only <;> calm
-  · refine .bind h fun i _ _ _ => ?_
-    cases i
-    · exact .fixed fun _ _ => by calm
-    · exact .none
-    · exact .none
+  · exact .bind h fun i _ _ _ => .fixed fun _ _ => .fixed fun _ _ => by calm
   · refine .bind (load_quiet h) fun v _ _ _ => ?_
     cases v with
     | Vptr b o =>

@@ -78,8 +78,8 @@
 43_nsievebits linux calls, expanded 65600
 48_vm apple calls, expanded 65616
 48_vm linux calls, expanded 65600
-49_hashtable apple refused: undefined, or a function without a model
-49_hashtable linux refused: undefined, or a function without a model
+49_hashtable apple malloc, run, expanded 65808
+49_hashtable linux malloc, run, expanded 65776
 50_qsort_callback apple refused: Elab: main
 50_qsort_callback linux refused: Elab: main
 51_miniprintf apple refused: Elab: vformat
@@ -124,8 +124,8 @@
 70_tailcalls linux run, expanded 65696
 71_pointer_qualifiers apple calls, expanded 65840
 71_pointer_qualifiers linux calls, expanded 65792
-72_c11_alignas apple refused: Elab: global_byte
-72_c11_alignas linux refused: Elab: global_byte
+72_c11_alignas apple refused: undefined, or a function without a model
+72_c11_alignas linux refused: undefined, or a function without a model
 73_abi_mixed_args apple calls, expanded 65600
 73_abi_mixed_args linux calls, expanded 65600
 74_abi_scalar_returns apple calls, expanded 65680

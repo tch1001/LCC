@@ -210,10 +210,7 @@ theorem evalUnary_looks {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     cases i with
     | place => looks
     | _ => exact .none
-  · refine LooksAfter.bind h fun i _ => ?_
-    cases i with
-    | place => exact LooksAfter.fixed fun _ _ => by looks
-    | _ => exact .none
+  · exact LooksAfter.bind h fun i _ => LooksAfter.fixed fun _ _ => LooksAfter.fixed fun _ _ => by looks
   · refine LooksAfter.bind (load_looks h) fun v _ => ?_
     cases v with
     | Vptr b o =>
@@ -304,12 +301,31 @@ theorem eval_looks {Γ : Ctx} : ∀ e, reading e → Looks (eval Γ · e)
       exact LooksAfter.fixed fun _ _ => LooksAfter.fixed fun _ _ =>
         LooksAfter.bind (converted_looks (eval_looks e h)) fun _ _ => by dsimp only; looks
 
+/-- The same memory with more blocks, which have no permissions. -/
+def padded (m : Mem) (n : Block) (h : Pos.le m.nextblock n) : Mem :=
+  { m with nextblock := n, nextblock_noaccess := fun b o k hb => m.nextblock_noaccess b o k fun hv => hb (Pos.lt_le_trans hv h) }
+
 /-- An expression that only reads has the same value after a computation without
-    a conflict. -/
-theorem eval_later {Γ : Ctx} {a : C.exp} (ha : reading a) {i : Item} {m m₁ m₂ : Mem} {X Y : Log}
-    (h : eval Γ m a = some (i, m₁, X)) (hf : Mem.Frame m.nextblock (Writes Y) m m₂) (hd : Mem.Dead m m₂)
+    a conflict, if it only looks at allocated blocks. The computation may allocate and free. -/
+theorem eval_later {Γ : Ctx} {calm : Calm} (hφ : LocalOracle Γ.call calm) {a : C.exp} (ha : reading a)
+    {i : Item} {m m₁ m₂ : Mem} {X Y : Log} (h : eval Γ m a = some (i, m₁, X))
+    (hr : Mem.Rest (-margin) m.nextblock (Writes Y) m m₂) (hv : ∀ b o, Reads X b o → Mem.valid_block m b)
     (hXY : apart X Y) : m₁ = m ∧ X.all isRead ∧ eval Γ m₂ a = some (i, m₂, X) := by
-  obtain ⟨rfl, -, hr, s⟩ := eval_looks a ha m i m₁ X h
-  exact ⟨rfl, hr rfl, s _ m₂ (.of_frame hf hd fun b o h => (apart_bytes hXY).2 h) fun _ _ _ h => h⟩
+  obtain ⟨rfl, -, hX, s⟩ := eval_looks a ha m i m₁ X h
+  have h₁ := s (Reads X) (padded m₁ m₂.nextblock hr.next) ⟨fun _ => rfl, fun _ _ _ _ => rfl⟩ fun _ _ _ h => h
+  have hw : ∀ b o, Reads X b o → ¬ Writes Y b o := fun b o h => (apart_bytes hXY).2 h
+  obtain ⟨-, wX, -, -, -, l⟩ := eval_local hφ a _ _ _ _ h₁
+  have nw : ∀ b o, ¬ Writes X b o := by
+    rintro b o ⟨k, lo, hi, hk, h, -⟩
+    have := List.all_eq_true.mp (hX rfl) _ h
+    cases k <;> first | exact hk rfl | cases this
+  obtain ⟨m₃, h₂, -⟩ := l (Reads X) m₂
+    { next := rfl
+      byte := fun b o h => hr.byte b o (hv b o h) (hw b o h)
+      block := fun b h => hr.block b (hv b _ h) (hw b _ h)
+      contents := fun b o _ h => hr.contents b o (hv b o h) (hw b o h) }
+    fun b o h => h.resolve_right (nw b o)
+  obtain ⟨rfl, -⟩ := eval_looks a ha _ _ _ _ h₂
+  exact ⟨rfl, hX rfl, h₂⟩
 
 end LCC.AArch64.Cparser.CSemantics.Objects

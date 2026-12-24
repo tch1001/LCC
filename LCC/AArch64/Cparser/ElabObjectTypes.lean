@@ -116,18 +116,32 @@ structure Specifier where
   quals : Quals := {}
   inline : Bool := false
   types : List typeSpecifier := []
+  /-- The alignments that are asked for the declared objects or members. -/
+  aligns : List expression := []
 
 def Specifier.store (s : Specifier) (c : Storage) : Option Specifier :=
   if s.storage = .plain then some { s with storage := c } else none
 
+/-- The alignments in an attribute, which has no other meaning for the program. -/
+def aligning : attribute' → Option (List expression)
+  | .GCC_ATTR as _ => do
+      return (← as.mapM fun
+        | .GCC_ATTR_NOARGS (.GCC_ATTR_IDENT w) =>
+            if CSemantics.Objects.hint (.Attr w []) then some [] else none
+        | .GCC_ATTR_ARGS (.GCC_ATTR_IDENT w) es =>
+            if w = "aligned" ∨ w = "__aligned__" then if es.length = 1 then some es else none
+            else if CSemantics.Objects.hint (.Attr w []) then some [] else none
+        | .GCC_ATTR_NOARGS .GCC_ATTR_CONST | .GCC_ATTR_EMPTY => some []
+        | _ => none).flatten
+  | .ALIGNAS_ATTR [e] _ => some [e]
+  | _ => none
+
+/-- The alignments in a list of attributes. -/
+def alignings (as : List attribute') : Option (List expression) := do
+  return (← as.mapM aligning).flatten
+
 /-- Attributes without a meaning for the program. -/
-def isHint : attribute' → Bool
-  | .GCC_ATTR as _ => as.all fun
-      | .GCC_ATTR_NOARGS (.GCC_ATTR_IDENT w) | .GCC_ATTR_ARGS (.GCC_ATTR_IDENT w) _ =>
-          CSemantics.Objects.hint (.Attr w [])
-      | .GCC_ATTR_NOARGS .GCC_ATTR_CONST | .GCC_ATTR_EMPTY => true
-      | _ => false
-  | _ => false
+def isHint (a : attribute') : Bool := match aligning a with | some [] => true | _ => false
 
 def Specifier.add (s : Specifier) : spec_elem → Option Specifier
   | .SpecStorage .AUTO => s.store .automatic
@@ -137,7 +151,7 @@ def Specifier.add (s : Specifier) : spec_elem → Option Specifier
   | .SpecStorage .TYPEDEF => s.store .typedef
   | .SpecCV .CV_CONST => some { s with quals := s.quals.or { const := true } }
   | .SpecCV .CV_VOLATILE => some { s with quals := s.quals.or { volatile := true } }
-  | .SpecCV (.CV_ATTR a) => if isHint a then some s else none
+  | .SpecCV (.CV_ATTR a) => do return { s with aligns := s.aligns ++ (← aligning a) }
   | .SpecFunction .INLINE => some { s with inline := true }
   | .SpecType t => some { s with types := s.types ++ [t] }
   | _ => none
@@ -185,7 +199,7 @@ def Specifier.type (s : Specifier) (ρ : Scope) : Option (Ty × Quals) := do
     type name give. -/
 def plainType (ρ : Scope) (register : Bool) (ss : List spec_elem) : Option (Ty × Quals) := do
   let s ← specifier ss
-  guard (!s.inline && (s.storage = .plain || register && s.storage = .register))
+  guard (!s.inline && s.aligns.isEmpty && (s.storage = .plain || register && s.storage = .register))
   s.type ρ
 
 /-! ## Operators on types -/
@@ -652,6 +666,19 @@ theorem typeOf_generic {ce ρ a as e} (h : selection ce ρ a as = some e) :
 /-- The condition of a static assertion holds. -/
 def asserted (ρ : Scope) (e : expression) : Bool := ((constant ρ e).bind integer).any (· ≠ 0)
 
+/-- The strictest of some alignments, as a power of two. Zero has no effect (6.7.5). -/
+def Scope.alignment (ρ : Scope) (es : List expression) : Option (Option Nat) := do
+  let ns ← es.mapM fun e => (constant ρ e).bind integer
+  guard (ns.all fun n => decide (0 ≤ n) && (n = 0 || 2 ^ Nat.log2 n.toNat == n.toNat))
+  let n := ns.foldl max 0
+  return if n = 0 then none else some (Nat.log2 n.toNat)
+
+/-- A type with the alignment that is asked for. -/
+def Scope.aligned (ρ : Scope) (es : List expression) (t : Ty) : Option Ty := do
+  match ← ρ.alignment es with
+  | none => some t
+  | some n => some (Ctypes.change_attributes ({ · with attr_alignas := some n }) t)
+
 /-! ## Definitions of tags and enumeration constants -/
 
 /-- An atom for a tag, from its place in the text of a part of the unit. -/
@@ -744,17 +771,20 @@ def bitField (ρ : Scope) (x : Option String) (t : Ty) (vs : Option (List Int)) 
 
 /-- The fields that a list of declarators declares. `vs` has the constants of
     the type if it is an enumerated one. An array can have no size (see
-    `laidOut`). -/
-def fieldNames (ρ : Scope) (t : Ty) (c : Quals) (vs : Option (List Int)) :
+    `laidOut`). `es` has the alignments of all of them. -/
+def fieldNames (ρ : Scope) (t : Ty) (c : Quals) (vs : Option (List Int)) (es : List expression) :
     List (Option name × Option expression) → Option Ctypes.members
   | [] => some []
-  | (some (.Name x d [] _), none) :: ns => do
+  | (some (.Name x d as _), none) :: ns => do
       let (u, _) ← declared ρ (some 0) t c d
-      return .Member_plain (field x) u :: (← fieldNames ρ t c vs ns)
+      let u ← ρ.aligned (es ++ (← alignings as)) u
+      return .Member_plain (field x) u :: (← fieldNames ρ t c vs es ns)
   | (some (.Name x .JUSTBASE [] _), some e) :: ns => do
-      return (← bitField ρ x t vs e) :: (← fieldNames ρ t c vs ns)
+      guard es.isEmpty
+      return (← bitField ρ x t vs e) :: (← fieldNames ρ t c vs es ns)
   | (none, some e) :: ns => do
-      return (← bitField ρ none t vs e) :: (← fieldNames ρ t c vs ns)
+      guard es.isEmpty
+      return (← bitField ρ none t vs e) :: (← fieldNames ρ t c vs es ns)
   | _ => none
 
 /-- Only the last member of a structure can be an array without a size, and
@@ -771,18 +801,20 @@ mutual
     identifier has. -/
 def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
   match s with
-  | .SpecType (.Tstruct_union su x fs []) => do
+  | .SpecType (.Tstruct_union su x fs as) => do
       let x := x.getD s!"#{ρ.next}"
       let s := .SpecType (.Tstruct_union su (some x) none [])
       match fs with
       | none =>
+          guard as.isEmpty
           if (ρ.tags.lookup x).isSome then return (ρ.past 1, [], s)
           return ((← ρ.tagFor (structKind su) x).1.past 1, [], s)
       | some gs => do
           let (σ, id) ← ρ.tagFor (structKind su) x
           let (σ, ds, ms) ← defineFields (σ.past 1) gs
           guard (laidOut (structKind su) ms)
-          let d := .Composite id (structKind su) (numberMembers 0 ms) Ctypes.noattr
+          let a ← σ.alignment (← alignings as)
+          let d := .Composite id (structKind su) (numberMembers 0 ms) { Ctypes.noattr with attr_alignas := a }
           return ({ σ with env := ← ok (Ctypes.add_composite_definitions σ.env [d]) }, ds ++ [d], s)
   | .SpecType (.Tenum x (some is) []) => do
       let (σ, vs) ← enumerators ρ 0 is
@@ -808,10 +840,12 @@ def defineFields (ρ : Scope) (gs : List field_group) : Option (Scope × Defs ×
   | [] => some (ρ, [], [])
   | .Field_group ss' ns _ :: gs => do
       let (ρ, ds, ss) ← defineAll ρ ss'
-      let (t, c) ← plainType ρ false ss
+      let s ← specifier ss
+      guard (!s.inline && s.storage = .plain)
+      let (t, c) ← s.type ρ
       let ms ← match ns with
-        | [(none, none)] => if isUntagged ss' then some [.Member_plain unnamed t] else none
-        | ns => fieldNames ρ t c (ρ.values (← specifier ss).types) ns
+        | [(none, none)] => if isUntagged ss' && s.aligns.isEmpty then some [.Member_plain unnamed t] else none
+        | ns => fieldNames ρ t c (ρ.values s.types) s.aligns ns
       let (ρ, es, ms') ← defineFields ρ gs
       return (ρ, ds ++ es, ms ++ ms')
   | _ => none

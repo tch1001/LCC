@@ -90,9 +90,9 @@ def Scope.named (ρ : Scope) (foreign : Bool) (x : String) (t : Ty) (c : Quals) 
 def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Scope × List Local)
   | [] => some (ρ, [])
   | .Init_name (.Name x d as _) i :: ns => do
-      guard (as.all isHint)
       let (t, c) ← s.type ρ
       let (t, c) ← ρ.named (s.storage = .extern) x t c d i
+      let t ← ρ.aligned (s.aligns ++ (← alignings as)) t
       if s.storage = .typedef || s.storage = .extern || isFunction t then
         guard (isBare i && s.storage != .static)
         let a := if s.storage = .typedef then .alias t c (ρ.values s.types) else .object t (.symbol (.file x))
