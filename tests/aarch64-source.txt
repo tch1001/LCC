@@ -34,12 +34,12 @@
 17_unsigned linux expanded 65552
 18_float apple expanded 65584
 18_float linux expanded 65584
-19_bitfields apple refused: Elab: a type B
-19_bitfields linux refused: Elab: a type B
+19_bitfields apple refused: undefined, or a function without a model
+19_bitfields linux refused: undefined, or a function without a model
 20_sizeof_casts apple expanded 65552
 20_sizeof_casts linux expanded 65552
-21_compound_literal apple refused: C-to-C passes
-21_compound_literal linux refused: C-to-C passes
+21_compound_literal apple results, expanded 65632
+21_compound_literal linux results, expanded 65632
 22_varargs apple refused: Elab: sum
 22_varargs linux refused: Elab: sum
 23_static_extern apple expanded 65552
@@ -88,8 +88,8 @@
 52_strlib linux calls, expanded 65648
 53_matrix apple results, calls, expanded 65744
 53_matrix linux results, calls, expanded 65696
-54_unions_bits apple refused: Elab: a type bits32
-54_unions_bits linux refused: Elab: a type bits32
+54_unions_bits apple refused: undefined, or a function without a model
+54_unions_bits linux refused: undefined, or a function without a model
 55_longlong apple calls, expanded 65648
 55_longlong linux calls, expanded 65600
 56_overflow apple calls, expanded 65616
@@ -106,16 +106,16 @@
 61_storage linux refused: Elab: ticks
 62_initializers apple refused: undefined, or a function without a model
 62_initializers linux refused: undefined, or a function without a model
-63_bool_inline apple refused: Elab: a type s7
-63_bool_inline linux refused: Elab: a type s7
+63_bool_inline apple refused: Elab: iabs
+63_bool_inline linux refused: Elab: iabs
 64_knr apple refused: Elab: knr_odd
 64_knr linux refused: Elab: knr_odd
 65_macros apple refused: Elab: count_args_impl
 65_macros linux refused: Elab: count_args_impl
-66_layout_bounds apple refused: Elab: a type bits
-66_layout_bounds linux refused: Elab: a type bits
-67_builtin_ops apple refused: C2C: the declarations
-67_builtin_ops linux refused: C2C: the declarations
+66_layout_bounds apple refused: Elab: a type packed_pair
+66_layout_bounds linux refused: Elab: a type packed_pair
+67_builtin_ops apple calls, expanded 65616
+67_builtin_ops linux calls, expanded 65600
 68_memcpy_aligned apple refused: Elab: main
 68_memcpy_aligned linux refused: Elab: main
 69_side_effect_lvalues apple refused: undefined, or a function without a model
@@ -128,8 +128,8 @@
 72_c11_alignas linux refused: Elab: global_byte
 73_abi_mixed_args apple calls, expanded 65600
 73_abi_mixed_args linux calls, expanded 65600
-74_abi_scalar_returns apple refused: C2C: the declarations
-74_abi_scalar_returns linux refused: C2C: the declarations
+74_abi_scalar_returns apple calls, expanded 65680
+74_abi_scalar_returns linux calls, expanded 65632
 75_varargs_promotions apple refused: Elab: check_promotions
 75_varargs_promotions linux refused: Elab: check_promotions
 76_varargs_register_spill apple refused: Elab: sum_pairs
@@ -142,8 +142,8 @@
 79_float_conversion_edges linux calls, expanded 65648
 80_volatile_accesses apple refused: Elab: trace
 80_volatile_accesses linux refused: Elab: trace
-81_indirect_mixed_calls apple refused: C2C: the declarations
-81_indirect_mixed_calls linux refused: C2C: the declarations
+81_indirect_mixed_calls apple calls, assembly
+81_indirect_mixed_calls linux calls, assembly
 82_builtin_boundaries apple refused: Elab: main
 82_builtin_boundaries linux refused: Elab: main
 83_preprocessor_rescan apple calls, expanded 65632
