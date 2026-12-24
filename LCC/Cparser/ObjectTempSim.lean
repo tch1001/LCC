@@ -1,0 +1,621 @@
+/-
+  The simulation between the two semantics. On the left a call makes a new
+  object for its structure result, on the right the same call always uses
+  the same local object. So a new block on the left may stand for an old
+  block on the right, and it stops to do so when it dies.
+
+  `Into S X w u`: from `w` to `u` only blocks in `S` got a new partner, and
+  the log `X` has their marks. The log on the right may miss accesses of the
+  left one. In a statement it may also have more accesses, to blocks in `E`.
+-/
+import LCC.Cparser.ObjectPass
+
+namespace LCC.Cparser.CSemantics.Objects.Temp
+open Mem (Renaming perm valid_block)
+open Ctypes (access_mode type_is_volatile)
+open Scalars (Fits)
+
+/-! ## Worlds -/
+
+/-- Everything of `w` is still there. -/
+structure Ext (w u : World) : Prop where
+  incr : ∀ {b b' d}, w.map b = some (b', d) → u.map b = some (b', d)
+  left : ∀ {b}, valid_block w.left b → valid_block u.left b
+  right : ∀ {b}, valid_block w.right b → valid_block u.right b
+  keeps : ∀ {b ofs k p}, valid_block w.right b → perm w.right b ofs k p → perm u.right b ofs k p
+
+theorem Ext.refl (w : World) : Ext w w := ⟨fun h => h, fun h => h, fun h => h, fun _ h => h⟩
+
+theorem Ext.trans {w u v : World} (h : Ext w u) (k : Ext u v) : Ext w v :=
+  ⟨fun e => k.incr (h.incr e), fun e => k.left (h.left e), fun e => k.right (h.right e),
+    fun hv hp => k.keeps (h.right hv) (h.keeps hv hp)⟩
+
+theorem Ext.of {w u : World} (h : w ≤ u) : Ext w u := ⟨h.incr, h.left, h.right, h.keeps⟩
+
+theorem Ext.maps {w u : World} (h : Ext w u) {b b' : Block} (k : w.maps b b') : u.maps b b' := h.incr k
+
+theorem Ext.rel {w u : World} (h : Ext w u) {v v' : Val} (hv : w.rel v v') : u.rel v v' := by
+  cases hv with
+  | inject_ptr b o b' o' d hj he => exact .inject_ptr b o b' o' d (h.incr hj) he
+  | _ => constructor
+
+theorem Ext.item {w u : World} (h : Ext w u) {i i' : Item} (hi : ItemRel w i i') : ItemRel u i i' := by
+  cases hi with
+  | place hb => exact .place (h.maps hb)
+  | value hv => exact .value (h.rel hv)
+
+theorem Ext.list {w u : World} (h : Ext w u) {vs vs' : List Val} (hv : ListRel w vs vs') :
+    ListRel u vs vs' := by
+  induction hv with
+  | nil => exact .nil
+  | cons hv _ ih => exact .cons (h.rel hv) ih
+
+/-! ## Marks -/
+
+theorem made_append (X Y : Log) : made (X ++ Y) = made X ++ made Y := List.filterMap_append
+
+theorem mem_made {X : Log} {b : Block} : b ∈ made X ↔ mark b ∈ X := by
+  simp only [made, List.mem_filterMap, mark]
+  constructor
+  · rintro ⟨a, ha, h⟩
+    split at h
+    · split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        cases h
+        obtain ⟨rfl, rfl⟩ := hc
+        exact ha
+      · contradiction
+    · contradiction
+  · exact fun h => ⟨_, h, by simp⟩
+
+/-- The marks of one log are in another one. -/
+def Marks (X Y : Log) : Prop := ∀ b, b ∈ made X → b ∈ made Y
+
+theorem Marks.refl (X : Log) : Marks X X := fun _ h => h
+theorem Marks.inl {X Y Z : Log} (h : Marks X Y) : Marks X (Y ++ Z) := fun b hb => by
+  rw [made_append]; exact List.mem_append_left _ (h b hb)
+theorem Marks.inr {X Y Z : Log} (h : Marks X Z) : Marks X (Y ++ Z) := fun b hb => by
+  rw [made_append]; exact List.mem_append_right _ (h b hb)
+theorem Marks.settle {X Y : Log} (h : Marks X Y) : Marks X (settle Y) := fun b hb => by
+  have := mem_made.mp (h b hb)
+  exact mem_made.mpr (List.mem_map.mpr ⟨_, this, rfl⟩)
+theorem Marks.cons {X Y : Log} {a : Access} (h : Marks X Y) : Marks X (a :: Y) := h.inr (Y := [a])
+
+/-- Find the part of a log with the marks. -/
+syntax "marks" : tactic
+macro_rules | `(tactic| marks) => `(tactic| first
+  | exact Marks.refl _
+  | (refine Marks.inl ?_; marks; done)
+  | (refine Marks.inr ?_; marks; done)
+  | (refine Marks.settle ?_; marks; done)
+  | (refine Marks.cons ?_; marks; done))
+
+/-! ## New partners -/
+
+structure Into (S : Block → Prop) (X : Log) (w u : World) : Prop extends Ext w u where
+  fresh : ∀ {b b' d}, w.map b = none → u.map b = some (b', d) →
+    ¬ valid_block w.left b ∧ (valid_block w.right b' → S b' ∧ b ∈ made X)
+
+/-- No block. -/
+def no (_ : Block) : Prop := False
+
+variable {E S T U : Block → Prop} {X Y Z : Log} {w u v : World}
+
+theorem Into.of (h : w ≤ u) : Into S X w u :=
+  { Ext.of h with fresh := fun e k => ⟨(h.fresh e k).1, fun hv => absurd hv (h.fresh e k).2⟩ }
+
+theorem Into.refl : Into S X w w := .of w.le_refl
+
+theorem Into.weaken (h : Into S X w u) (hS : ∀ b, S b → T b) (hX : Marks X Y) : Into T Y w u :=
+  { h with fresh := fun e k => ⟨(h.fresh e k).1, fun hv => ⟨hS _ ((h.fresh e k).2 hv).1,
+      hX _ ((h.fresh e k).2 hv).2⟩⟩ }
+
+theorem Into.trans (h : Into S X w u) (k : Into S X u v) : Into S X w v where
+  toExt := h.toExt.trans k.toExt
+  fresh {b b' d} e f := by
+      cases hu : u.map b with
+      | none =>
+        have := k.fresh hu f
+        exact ⟨fun hv => this.1 (h.left hv), fun hv => this.2 (h.right hv)⟩
+      | some x =>
+        obtain ⟨c, d'⟩ := x
+        have := k.incr hu
+        rw [f] at this
+        cases this
+        exact h.fresh e hu
+
+/-- One computation after another. -/
+theorem Into.then (h : Into S X w u) (k : Into T Y u v) (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b)
+    (hX : Marks X Z) (hY : Marks Y Z) : Into U Z w v := (h.weaken hS hX).trans (k.weaken hT hY)
+
+/-! ## Logs -/
+
+/-- The same access. The right side may already count a write as complete. -/
+inductive AccessSub (w : World) : Access → Access → Prop
+  | same {a a'} : AccessRel w a a' → AccessSub w a a'
+  | done {b b' lo hi} : w.maps b b' → AccessSub w (.bytes .pending b lo hi) (.bytes .write b' lo hi)
+
+theorem AccessSub.mono (h : ∀ {b b'}, w.maps b b' → u.maps b b') {a a' : Access}
+    (k : AccessSub w a a') : AccessSub u a a' := by
+  cases k with
+  | same ha => exact .same (ha.mono h)
+  | done hb => exact .done (h hb)
+
+theorem AccessSub.clash {a a' b b' : Access} (h : AccessSub w a a') (k : AccessSub w b b') :
+    a'.clash b' = a.clash b := by
+  cases h with
+  | same h => cases k with
+    | same k => exact h.clash k
+    | done k =>
+      cases h with
+      | event => rfl
+      | bytes h => simp only [Access.clash, World.maps_beq h k]; rfl
+  | done h => cases k with
+    | same k =>
+      cases k with
+      | event => rfl
+      | bytes k => simp only [Access.clash, World.maps_beq h k]; rfl
+    | done k => simp only [Access.clash, World.maps_beq h k]; rfl
+
+inductive LogSub (E : Block → Prop) (w : World) : Log → Log → Prop
+  | nil : LogSub E w [] []
+  | both {a a' X X'} : AccessSub w a a' → LogSub E w X X' → LogSub E w (a :: X) (a' :: X')
+  | left {k b lo hi X X'} : LogSub E w X X' → LogSub E w (.bytes k b lo hi :: X) X'
+  | right {k b lo hi X X'} : E b → LogSub E w X X' → LogSub E w X (.bytes k b lo hi :: X')
+
+namespace LogSub
+variable {X' Y' : Log}
+
+theorem of (h : LogRel w X X') : LogSub E w X X' := by
+  induction h with
+  | nil => exact .nil
+  | cons ha _ ih => exact .both (.same ha) ih
+
+theorem mono (h : LogSub E w X X') (hE : ∀ b, E b → S b) (hw : ∀ {b b'}, w.maps b b' → u.maps b b') :
+    LogSub S u X X' := by
+  induction h with
+  | nil => exact .nil
+  | both ha _ ih => exact .both (ha.mono hw) ih
+  | left _ ih => exact .left ih
+  | right hb _ ih => exact .right (hE _ hb) ih
+
+theorem ext (h : LogSub E w X X') (hw : Ext w u) : LogSub E u X X' := h.mono (fun _ h => h) hw.maps
+
+theorem append (h : LogSub E w X X') (k : LogSub E w Y Y') : LogSub E w (X ++ Y) (X' ++ Y') := by
+  induction h with
+  | nil => exact k
+  | both ha _ ih => exact .both ha ih
+  | left _ ih => exact .left ih
+  | right hb _ ih => exact .right hb ih
+
+/-- One more access on the left. -/
+theorem more (h : LogSub E w X X') (k : Touch) (b : Block) (o : Ptrofs) (n : Int) :
+    LogSub E w (X ++ span k b o n) X' := by
+  have := h.append (Y := span k b o n) (Y' := []) (.left .nil)
+  rwa [List.append_nil] at this
+
+theorem settle (h : LogSub E w X X') : LogSub E w (settle X) (settle X') := by
+  induction h with
+  | nil => exact .nil
+  | both ha _ ih =>
+    refine .both (.same ?_) ih
+    cases ha with
+    | done hb => exact .bytes hb
+    | same ha => cases ha with
+      | @bytes k b b' lo hi hb => cases k <;> exact .bytes hb
+      | event => exact .event
+  | @left k b lo hi X X' _ ih => cases k <;> exact .left ih
+  | @right k b lo hi X X' hb _ ih => cases k <;> exact .right hb ih
+
+/-- The right side passes a sequence point. -/
+theorem complete (h : LogSub E w X X') : LogSub E w X (Objects.settle X') := by
+  induction h with
+  | nil => exact .nil
+  | both ha _ ih =>
+    refine .both ?_ ih
+    cases ha with
+    | done hb => exact .done hb
+    | same ha => cases ha with
+      | @bytes k b b' lo hi hb =>
+        cases k
+        · exact .same (.bytes hb)
+        · exact .same (.bytes hb)
+        · exact .done hb
+      | event => exact .same .event
+  | left _ ih => exact .left ih
+  | @right k b lo hi X X' hb _ ih => cases k <;> exact .right hb ih
+
+theorem effects (h : LogSub E w X X') : LogSub E w (effects X) (effects X') := by
+  induction h with
+  | nil => exact .nil
+  | both ha _ ih =>
+    cases ha with
+    | done hb => exact .left ih
+    | same ha => cases ha with
+      | @bytes k b b' lo hi hb =>
+        cases k
+        · exact ih
+        · exact ih
+        · exact .both (.same (.bytes hb)) ih
+      | event => exact ih
+  | @left k b lo hi X X' _ ih =>
+    cases k
+    · exact ih
+    · exact ih
+    · exact .left ih
+  | @right k b lo hi X X' hb _ ih =>
+    cases k
+    · exact ih
+    · exact ih
+    · exact .right hb ih
+
+theorem events (h : LogSub E w X X') : events X' = events X := by
+  induction h with
+  | nil => rfl
+  | both ha _ ih =>
+    cases ha with
+    | done => simpa [Objects.events] using ih
+    | same ha => cases ha <;> simp_all [Objects.events]
+  | left _ ih => simpa [Objects.events] using ih
+  | right _ _ ih => simpa [Objects.events] using ih
+
+theorem span {b b' : Block} (h : w.maps b b') (k : Touch) (o : Ptrofs) (n : Int) :
+    LogSub E w (span k b o n) (span k b' o n) := .both (.same (.bytes h)) .nil
+
+end LogSub
+
+/-- Every access of the second log is one of the first. -/
+def Covers (w : World) (X X' : Log) : Prop := ∀ a' ∈ X', ∃ a ∈ X, AccessSub w a a'
+
+variable {X' Y' : Log}
+
+theorem LogSub.covers (h : LogSub no w X X') : Covers w X X' := by
+  induction h with
+  | nil => simp [Covers]
+  | both ha _ ih =>
+    intro a' h
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, by simp, ha⟩
+    · obtain ⟨a, h, hr⟩ := ih a' h; exact ⟨a, by simp [h], hr⟩
+  | left _ ih => intro a' h; obtain ⟨a, h, hr⟩ := ih a' h; exact ⟨a, by simp [h], hr⟩
+  | right hb => exact hb.elim
+
+theorem Covers.inr (h : Covers w X X') : Covers w (Y ++ X) X' := fun a' ha' =>
+  let ⟨a, ha, hr⟩ := h a' ha'
+  ⟨a, by simp [ha], hr⟩
+
+theorem Covers.apart (h : Covers w X X') (k : Covers w Y Y') (ha : apart X Y) : Objects.apart X' Y' := by
+  simp only [Objects.apart, List.all_eq_true, Bool.not_eq_true'] at ha ⊢
+  intro a' ha' b' hb'
+  obtain ⟨a, ha₁, hr⟩ := h a' ha'
+  obtain ⟨b, hb₁, hs⟩ := k b' hb'
+  rw [hr.clash hs]; exact ha a ha₁ b hb₁
+
+theorem LogSub.apart (h : LogSub no w X X') (k : LogSub no w Y Y') (ha : apart X Y) :
+    Objects.apart X' Y' := h.covers.apart k.covers ha
+
+/-- An access that the caller could know. -/
+def seen (n : Block) : Access → Bool
+  | .bytes _ b _ _ => decide (Pos.lt b n)
+  | .event _ => true
+
+theorem before_eq (n : Block) (X : Log) : before n X = X.filter (seen n) := by
+  unfold before; congr 1
+
+theorem seen_maps (hw : w ≤ u) {b b' : Block} (hb : u.maps b b') :
+    decide (Pos.lt b' w.right.nextblock) = decide (Pos.lt b w.left.nextblock) := by
+  cases hm : w.map b with
+  | none =>
+    have := hw.fresh hm hb
+    simp only [valid_block] at this
+    simp [this.1, this.2]
+  | some x =>
+    obtain ⟨c, d⟩ := x
+    have he := hw.incr hm
+    rw [hb] at he
+    cases he
+    have h₁ : Pos.lt b w.left.nextblock := Mem.valid_block_inject_1 hm w.inj
+    have h₂ : Pos.lt b' w.right.nextblock := Mem.valid_block_inject_2 hm w.inj
+    simp [h₁, h₂]
+
+/-- What the caller sees of a function. The function's own objects were not
+    there before. -/
+theorem LogSub.before (hw : w ≤ u) (hE : ∀ b, E b → ¬ valid_block w.right b) (h : LogSub E u X X') :
+    LogSub no u (before w.left.nextblock X) (before w.right.nextblock X') := by
+  rw [before_eq, before_eq]
+  induction h with
+  | nil => exact .nil
+  | @both a a' _ _ ha _ ih =>
+    have hs : seen w.right.nextblock a' = seen w.left.nextblock a := by
+      cases ha with
+      | done hb => exact seen_maps hw hb
+      | same ha => cases ha with
+        | event => rfl
+        | bytes hb => exact seen_maps hw hb
+    simp only [List.filter_cons, hs]
+    split
+    · exact .both ha ih
+    · exact ih
+  | left _ ih =>
+    rw [List.filter_cons]
+    split
+    · exact .left ih
+    · exact ih
+  | right hb _ ih =>
+    rw [List.filter_cons, if_neg (by simpa [seen, valid_block] using hE _ hb)]
+    exact ih
+
+/-! ## Related results -/
+
+def LaterT {α β} (E S : Block → Prop) (w : World) (P : World → α → β → Prop) (x : Out α)
+    (y : Out β) : Prop :=
+  ∃ u, Into S x.2.2 w u ∧ x.2.1 = u.left ∧ y.2.1 = u.right ∧ LogSub E u x.2.2 y.2.2 ∧ P u x.1 y.1
+
+abbrev SimT {α β} (E S : Block → Prop) (w : World) (P : World → α → β → Prop) (x : Option (Out α))
+    (y : Option (Out β)) : Prop := Fits (LaterT E S w P) x y
+
+variable {α β : Type} {P : World → α → β → Prop}
+
+theorem SimT.done {a : α} {b : β} {X' : Log} (h : Into S X w u) (hX : LogSub E u X X') (hp : P u a b) :
+    SimT E S w P (some (a, u.left, X)) (some (b, u.right, X')) := .some ⟨u, h, rfl, rfl, hX, hp⟩
+
+/-- Steps that are alike on both sides. -/
+theorem SimT.of {x : Option (Out α)} {y : Option (Out β)} (h : Sim w P x y) : SimT E S w P x y :=
+  h.mono fun _ _ ⟨u, hu, h₁, h₂, hX, hp⟩ => ⟨u, .of hu, h₁, h₂, .of hX, hp⟩
+
+theorem SimT.weaken {F : Block → Prop} {x : Option (Out α)} {y : Option (Out β)} (h : SimT E S w P x y)
+    (hE : ∀ b, E b → F b) (hS : ∀ b, S b → T b) : SimT F T w P x y :=
+  h.mono fun _ _ ⟨u, hu, h₁, h₂, hX, hp⟩ => ⟨u, hu.weaken hS (.refl _), h₁, h₂,
+    hX.mono hE fun h => h, hp⟩
+
+/-- An operand that is evaluated in a later world. -/
+abbrev NextT (E S T : Block → Prop) (w : World) (P : World → α → β → Prop) (r : Mem → Option (Out α))
+    (r' : Mem → Option (Out β)) : Prop := ∀ u X, Into S X w u → SimT E T u P (r u.left) (r' u.right)
+
+/-! ## Operators -/
+
+variable {K : Composites} {t : Ctypes.type}
+
+/-- The end of a computation whose log contains the marks. -/
+theorem SimT.finish {a : α} {b : β} {X' : Log} (h : Into S Y w u) (hS : ∀ b, S b → T b)
+    (hY : Marks Y X) (hX : LogSub E u X X') (hp : P u a b) :
+    SimT E T w P (some (a, u.left, X)) (some (b, u.right, X')) := SimT.done (h.weaken hS hY) hX hp
+
+theorem SimT.trans {x : Option (Out α)} {y : Option (Out β)} (h : Into S X w u) (hS : ∀ b, S b → U b)
+    (hT : ∀ b, T b → U b) (k : SimT E T u P x y) (hX : ∀ o, x = some o → Marks X o.2.2) :
+    SimT E U w P x y := fun o ho => by
+  obtain ⟨o', h', v, hv, h₁, h₂, hl, hp⟩ := k o ho
+  exact ⟨o', h', v, h.then hv hS hT (hX o ho) (.refl _), h₁, h₂, hl, hp⟩
+
+theorem rvalue_simT {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (rvalue K t r) (rvalue K t r') := by
+  refine h.bind ?_
+  rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
+  refine (fetch_fits hi).bind ?_
+  rintro ⟨v, Y⟩ ⟨v', Y'⟩ ⟨hv, hY⟩
+  exact SimT.finish hu (fun _ h => h) (by marks) (hX.append (.of hY)) hv
+
+theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
+    (h : SimT no S w ItemRel r r') :
+    SimT no S w ItemRel (evalUnary K op t r) (evalUnary K op t r') := by
+  have id : ∀ b, S b → S b := fun _ h => h
+  unfold evalUnary
+  split
+  · refine (rvalue_simT h).bind ?_
+    rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+    exact (pointer_fits hv).bind fun _ _ hi => SimT.done hu hX hi
+  · refine h.bind ?_
+    rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
+    cases hi with
+    | place hb => exact SimT.done hu hX (.value (u.rel_ptr hb _))
+    | value => exact .none
+  · refine h.bind ?_
+    rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
+    cases hi with
+    | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
+    | value => exact .none
+  · refine (rvalue_simT h).bind ?_
+    rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+    cases v with
+    | Vptr b o =>
+      obtain ⟨b', rfl, hb⟩ := u.ptr_rel hv
+      dsimp only
+      split
+      · exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
+      · exact .none
+    | _ => exact .none
+  · split
+    · refine (rvalue_simT h).bind ?_
+      rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+      refine keep_fits (r := u.rel)
+        (fun _ hr => Cop.sem_unary_operation_inject _ _ _ _ _ _ _ _ hr hv u.inj) ?_
+      exact fun _ _ hr => SimT.done hu hX (.value hr)
+    · refine (rvalue_simT h).bind ?_
+      rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+      exact SimT.done hu hX (.value hv)
+    · refine h.bind ?_
+      rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
+      cases hi with
+      | value => exact .none
+      | place hb =>
+        refine (fetch_fits (.place hb)).bind ?_
+        rintro ⟨old, Y⟩ ⟨old', Y'⟩ ⟨ho, hY⟩
+        refine (stepped_fits ho _ _).bind fun new new' hn => ?_
+        refine (assign_sim hb _ hn).bind ?_
+        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₂, hu₂, rfl, rfl, hZ, _⟩
+        have hu₃ := Ext.of hu₂
+        refine guard_fits (fun h => (hX.ext hu₃).effects.apart (.of hZ) h) fun _ => ?_
+        refine SimT.done (hu.then (.of hu₂) id id (by marks) (by marks))
+          (((hX.append (.of hY)).ext hu₃).append (.of hZ)) (.value ?_)
+        split
+        · exact u.rel_mono hu₂ hn
+        · exact u.rel_mono hu₂ ho
+    · exact .none
+
+theorem evalSecond_simT {X' : Log} (hu : Into S X w u) (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b)
+    (hX : LogSub no u X X') {r r' : Option (Out Item)} (h : SimT no T u ItemRel r r') :
+    SimT no U w ItemRel (evalSecond K t X r) (evalSecond K t X' r') := by
+  refine (rvalue_simT h).bind ?_
+  rintro ⟨v, _, Y⟩ ⟨v', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hv⟩
+  refine (truth_fits hv t).bind ?_
+  rintro b _ rfl
+  refine SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY) (.value ?_)
+  cases b <;> constructor
+
+theorem converted_simT {s t : Ctypes.type} {r r' : Option (Out Item)} (h : SimT E S w ItemRel r r') :
+    SimT E S w World.rel (converted K s t r) (converted K s t r') := by
+  refine (rvalue_simT h).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  exact (cast_fits hv _ _).bind fun _ _ hr => SimT.done hu hX hr
+
+theorem evalBinary_simT (op : C.binary_operator) {s t : Ctypes.type} {q : Option Ctypes.type}
+    {l l' : Option (Out Item)} {r r' : Mem → Option (Out Item)} (hl : SimT no S w ItemRel l l')
+    (hr : NextT no S T w ItemRel r r') (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b) :
+    SimT no U w ItemRel (evalBinary K op s t q l r) (evalBinary K op s t q l' r') := by
+  unfold evalBinary
+  split
+  · refine (rvalue_simT hl).bind ?_
+    rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+    refine (rvalue_simT (hr u _ hu)).bind ?_
+    rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+    refine guard_fits (fun h => (hX.ext hu₂.toExt).apart hY h) fun _ => ?_
+    refine (binary_fits (hu₂.toExt.rel hv) hx _ _ _ _).bind fun _ _ hr => ?_
+    exact (pointer_fits hr).bind fun _ _ hi =>
+      SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).append hY) hi
+  · split
+    · refine (rvalue_simT hl).bind ?_
+      rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+      refine (rvalue_simT (hr u _ hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      refine guard_fits (fun h => (hX.ext hu₂.toExt).apart hY h) fun _ => ?_
+      exact (binary_fits (hu₂.toExt.rel hv) hx _ _ _ _).bind fun _ _ hr =>
+        SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).append hY) (.value hr)
+    · refine (rvalue_simT hl).bind ?_
+      rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+      refine (rvalue_simT (hr u _ hu)).bind ?_
+      rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+      exact SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).settle.append hY)
+        (.value hx)
+    · refine (rvalue_simT hl).bind ?_
+      rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+      refine (truth_fits hv s).bind ?_
+      rintro b _ rfl
+      cases b
+      · exact SimT.finish hu hS (by marks) hX.settle (.value (.inject_int _))
+      · exact evalSecond_simT hu hS hT hX (hr u _ hu)
+    · refine (rvalue_simT hl).bind ?_
+      rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+      refine (truth_fits hv s).bind ?_
+      rintro b _ rfl
+      cases b
+      · exact evalSecond_simT hu hS hT hX (hr u _ hu)
+      · exact SimT.finish hu hS (by marks) hX.settle (.value (.inject_int _))
+    · refine hl.bind ?_
+      rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
+      cases hi with
+      | value => exact .none
+      | place hb =>
+        refine (rvalue_simT (hr u _ hu)).bind ?_
+        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+        have hX := hX.ext hu₂.toExt
+        refine guard_fits (fun h => hX.apart hY h) fun _ => ?_
+        refine (cast_fits hx _ _).bind fun z z' hz => ?_
+        refine (assign_sim (hu₂.toExt.maps hb) _ hz).bind ?_
+        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
+        have hXY := (hX.append hY).ext (.of hu₃)
+        refine guard_fits (fun h => hXY.effects.apart (.of hZ) h) fun _ => ?_
+        exact SimT.done ((hu.then hu₂ hS hT (by marks) (by marks)).then (.of hu₃) (fun _ h => h)
+          (T := U) (fun _ h => h) (Marks.refl _) (by marks)) (hXY.append (.of hZ))
+          (.value (u₂.rel_mono hu₃ hz))
+    · refine hl.bind ?_
+      rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
+      cases hi with
+      | value => exact .none
+      | place hb =>
+        refine (rvalue_simT (hr u _ hu)).bind ?_
+        rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hx⟩
+        have hX := hX.ext hu₂.toExt
+        have hb := hu₂.toExt.maps hb
+        refine (fetch_fits (.place hb)).bind ?_
+        rintro ⟨old, R⟩ ⟨old', R'⟩ ⟨ho, hR⟩
+        refine guard_fits (fun h => (hX.append (.of hR)).apart hY h) fun _ => ?_
+        refine (binary_fits ho hx _ _ _ _).bind fun a a' ha => ?_
+        refine Fits.step fun q _ => ?_
+        refine (cast_fits ha _ _).bind fun z z' hz => ?_
+        refine (assign_sim hb _ hz).bind ?_
+        rintro ⟨_, _, Z⟩ ⟨_, _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, _⟩
+        refine guard_fits (fun h => ((hX.append hY).ext (.of hu₃)).effects.apart (.of hZ) h) fun _ => ?_
+        exact SimT.done ((hu.then hu₂ hS hT (Z := X ++ R ++ Y) (by marks) (by marks)).then (.of hu₃)
+          (fun _ h => h) (T := U) (fun _ h => h) (by marks) (by marks))
+          ((((hX.append (.of hR)).append hY).ext (.of hu₃)).append (.of hZ))
+          (.value (u₂.rel_mono hu₃ hz))
+    · exact .none
+
+theorem evalConditional_simT {V : Block → Prop} {q s t u : Ctypes.type} {c c' : Option (Out Item)}
+    {a a' b b' : Mem → Option (Out Item)} (hc : SimT no S w ItemRel c c')
+    (ha : NextT no S T w ItemRel a a') (hb : NextT no S V w ItemRel b b')
+    (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b) (hV : ∀ b, V b → U b) :
+    SimT no U w ItemRel (evalConditional K q s t u c a b) (evalConditional K q s t u c' a' b') := by
+  refine (rvalue_simT hc).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨w₁, hw, rfl, rfl, hX, hv⟩
+  refine (truth_fits hv q).bind ?_
+  rintro z _ rfl
+  have hk : ∀ {T : Block → Prop} (_ : ∀ b, T b → U b) {r r' : Option (Out Val)},
+      SimT no T w₁ World.rel r r' →
+      SimT no U w ItemRel (do let (x, m, Y) ← r; return (.value x, m, settle X ++ Y))
+        (do let (x, m, Y) ← r'; return (.value x, m, settle X' ++ Y)) := by
+    intro T hT r r' h
+    refine h.bind ?_
+    rintro ⟨x, _, Y⟩ ⟨x', _, Y'⟩ ⟨w₂, hw₂, rfl, rfl, hY, hx⟩
+    exact SimT.done (hw.then hw₂ hS hT (by marks) (by marks)) ((hX.ext hw₂.toExt).settle.append hY)
+      (.value hx)
+  cases z
+  · exact hk hV (converted_simT (hb w₁ _ hw))
+  · exact hk hT (converted_simT (ha w₁ _ hw))
+
+/-! ## Calls -/
+
+/-- Corresponding functions give corresponding results from now on. -/
+def OracleT (w : World) (φ ψ : Oracle) : Prop := ∀ u, Ext w u → ∀ b b', u.maps b b' → ∀ t vs vs',
+  ListRel u vs vs' → SimT no no u World.rel (φ b t vs u.left) (ψ b' t vs' u.right)
+
+theorem OracleT.mono (h : Ext w u) {φ ψ : Oracle} (k : OracleT w φ ψ) : OracleT u φ ψ :=
+  fun v hv => k v (h.trans hv)
+
+theorem evalCall_simT {φ ψ : Oracle} (hφ : OracleT w φ ψ) {t : Ctypes.type}
+    {f f' : Option (Out Item)} {as as' : Mem → List Ctypes.type → Option (Out (List Val))}
+    (hf : SimT no S w ItemRel f f') (ha : ∀ ts, NextT no S T w ListRel (as · ts) (as' · ts))
+    (hS : ∀ b, S b → U b) (hT : ∀ b, T b → U b) :
+    SimT no U w ItemRel (evalCall K φ t f as) (evalCall K ψ t f' as') := by
+  refine (rvalue_simT hf).bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  cases v with
+  | Vptr b o =>
+    obtain ⟨b', rfl, hb⟩ := u.ptr_rel hv
+    refine guard_fits (fun h => h) fun _ => ?_
+    split
+    · refine (ha _ u _ hu).bind ?_
+      rintro ⟨vs, _, Y⟩ ⟨vs', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hvs⟩
+      have hX := hX.ext hu₂.toExt
+      refine guard_fits (fun h => hX.apart hY h) fun _ => ?_
+      refine (hφ u₂ (hu.toExt.trans hu₂.toExt) b b' (hu₂.toExt.maps hb) _ vs vs' hvs).bind ?_
+      rintro ⟨x, _, Z⟩ ⟨x', _, Z'⟩ ⟨u₃, hu₃, rfl, rfl, hZ, hx⟩
+      exact SimT.done ((hu.then hu₂ hS hT (Z := settle (X ++ Y)) (by marks) (by marks)).then hu₃
+        (fun _ h => h) (fun _ h => h.elim) (by marks) (by marks))
+        (((hX.append hY).ext hu₃.toExt).settle.append hZ) (.value hx)
+    · exact .none
+  | _ => exact .none
+
+theorem evalMore_simT {r r' : Option (Out Val)} {rs rs' : Mem → Option (Out (List Val))}
+    (h : SimT no S w World.rel r r') (hs : NextT no S T w ListRel rs rs') (hS : ∀ b, S b → U b)
+    (hT : ∀ b, T b → U b) : SimT no U w ListRel (evalMore r rs) (evalMore r' rs') := by
+  refine h.bind ?_
+  rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
+  refine (hs u _ hu).bind ?_
+  rintro ⟨vs, _, Y⟩ ⟨vs', _, Y'⟩ ⟨u₂, hu₂, rfl, rfl, hY, hvs⟩
+  refine guard_fits (fun h => (hX.ext hu₂.toExt).apart hY h) fun _ => ?_
+  exact SimT.done (hu.then hu₂ hS hT (by marks) (by marks)) ((hX.ext hu₂.toExt).append hY)
+    (.cons (hu₂.toExt.rel hv) hvs)
+
+end LCC.Cparser.CSemantics.Objects.Temp
