@@ -49,6 +49,7 @@ this file.
 * `Units.executable_correct`: the same for a program of several C files, each
   compiled by itself. If they link, the process behaves as the CompCert C
   program that they link to. `Units.executable` refuses files that do not link.
+  `Units.executable_safe` is the form for safe programs.
 
 Division by a variable has no instruction in ARM state on these processors.
 Seven words divide in double precision (`Division`), and `Quotient` proves that
@@ -109,7 +110,7 @@ The theorems about images and executables have no premise about these functions.
 
 `tests/ARMMachine.lean` compares encodings with LLVM's, runs images and
 executables in Lean on four targets, changes bytes of a finished file, which the
-check notices, links three files in all orders, and prints the axioms of 26
+check notices, links three files in all orders, and prints the axioms of 27
 theorems: `propext`,
 `Classical.choice`, `Quot.sound`.
 

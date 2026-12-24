@@ -250,6 +250,8 @@ def accepts (change : ByteArray → ByteArray) : Bool := match written with
 #guard_msgs in #print axioms Pipeline.executable_correct
 /-- info: 'LCC.ARM.Pipeline.Units.executable_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Pipeline.Units.executable_correct
+/-- info: 'LCC.ARM.Pipeline.Units.executable_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Pipeline.Units.executable_safe
 /-- info: 'LCC.ARM.Pipeline.executable_runnable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Pipeline.executable_runnable
 /-- info: 'LCC.ARM.Pipeline.executable_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -243,6 +243,22 @@ theorem executable_correct (h : executable o size s = .ok f) (started : A32.Elf.
   exact ⟨c,hc,A32.process_backward (place_alone hr launch (this c (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩)
     (place_surroundings hr launch _) hc hp)) (fun _ => rfl) wrapped⟩
 
+/-- If the linked program `c` never goes wrong, in no evaluation order, its own
+    behaviours are the only ones of the process. -/
+theorem executable_safe {c : @ExpandedC.Program ⟨o.cfg⟩} (h : executable o size s = .ok f) (started : A32.Elf.Started f size start)
+    (linked : s.linked = some c) {b : ProgramBehavior}
+    (safe : letI : Conf := ⟨o.cfg⟩; letI := Upper.syscalls; ∀ b, ProgramBehaves (A32.status (ExpandedC.semantics c)) b → not_wrong b)
+    (run : letI : Conf := ⟨o.cfg⟩; letI := Upper.syscalls
+      ProgramBehaves (A32.process o.cfg.target (A32.Elf.zones f size (start.x 13)) (ExpandedC.semantics c).symbolenv start) b) :
+    letI : Conf := ⟨o.cfg⟩
+    letI := Upper.syscalls
+    ProgramBehaves (A32.status (ExpandedC.semantics c)) b := by
+  letI : Conf := ⟨o.cfg⟩
+  letI := Upper.syscalls
+  obtain ⟨c',hc,sim⟩ := executable_correct h started
+  cases linked.symm.trans hc
+  exact backward_simulation_same_safe_behavior sim safe run
+
 end Units
 
 end LCC.ARM.Pipeline
