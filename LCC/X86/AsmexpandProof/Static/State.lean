@@ -181,7 +181,7 @@ inductive Stack : List Mach.Stackframe → Int → Prop where
   | push {s fb f tf b c ac ra δ q} (below : Stack s q)
       (fn : Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function f = .ok tf) (frame : Frame stk j m tm f b δ q (Mach.parent_ra s))
-      (tr : transl_code f c false = .ok ac)
+      (tr : transl_code f c false = .ok ac ∧ ∀ i ∈ ac, covered i = true)
       (resume : ∃ xf, ∀ t : regset, t .PC = .Vptr fb ra → At (Genv.globalenv xp) xf fb t ac ∧
         xf.fn_code = expandCode tf.fn_code) :
       Stack (.Stackframe fb (.Vptr b POfs.zero) (.Vptr fb ra) c :: s) δ
