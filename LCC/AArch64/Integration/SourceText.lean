@@ -5,8 +5,8 @@
   output of a preprocessor that the compiler reads; it is checked against
   the text.
 -/
-import LCC.AArch64.Integration.ObjectCalls
 import LCC.AArch64.Integration.ObjectLanguage
+import LCC.AArch64.Integration.ObjectStack
 import LCC.AArch64.Integration.SourceInput
 
 namespace LCC.AArch64.Integration.Source
@@ -59,6 +59,15 @@ def compileCalls (X : Objects.Model) (opts : FrontendHook.Options) (argv : List 
     (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
     Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
   through (linked X temps) (compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name · temps)
+    opts fuel env name source candidate
+
+/-- The same for programs without a static bound of the stack, such as
+    recursive ones. A run of the Mach form, with at most this number of
+    steps, must show that `N` bytes are enough. -/
+def compileRun (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
+    (fuel steps : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
+    Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
+  through (linked X temps) (Integration.compileRun X opts argv name · steps N temps)
     opts fuel env name source candidate
 
 /-- The compiler up to the assembly before expansion. It needs no bound for
@@ -136,6 +145,21 @@ theorem compileCalls_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
   obtain ⟨expanded, names, levels⟩ :=
     compileWide_levels input.execution hX hP (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) compiled
   exact ⟨input.sourceReturn, .of_expanded input.execution expanded, names, levels⟩
+
+/-- The same with a run that finds the stack. `q` is what the driver prints,
+    but the driver does not say that `N` bytes are enough. -/
+theorem compileRun_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X) {steps : Nat}
+    (h : compileRun X opts argv fuel steps N env name source candidate temps = some (c, (q', q), r, t)) :
+    Returns (linked X temps) env name source (r, t) ∧
+      (∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
+        .ok (Pipeline.source c.tr, warnings)) ∧
+      Pipeline.unbounded (pipeline opts argv) (Pipeline.source c.tr) = .ok q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      Levels (pipeline opts argv) (wideSource c.tr) N (.Terminates t r) q' := by
+  obtain ⟨h, compiled⟩ := through_iff.mp h
+  have input := read_sound h
+  exact ⟨input.sourceReturn, input.execution.parse,
+    compileRun_levels input.execution hX hP (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) compiled⟩
 
 /-- The same up to the assembly before expansion. For a program whose stack
     has no static bound, `AsmLevels.expanded` adds the expanded program, with

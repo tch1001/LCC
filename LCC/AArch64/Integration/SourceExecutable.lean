@@ -90,7 +90,7 @@ def expand (o : Pipeline.Options) (s : Pipeline.Source) (N : Nat) : Enough → O
   | .bound => (Pipeline.expanded o s N).toOption
   | how => do
     guard (N % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned)
-    if let .run steps := how then guard ((← Stack.need device steps o s) ≤ N)
+    if let .run steps := how then guard ((← Stack.need device.model steps o s) ≤ N)
     (Pipeline.unbounded o s).toOption
 
 /-- An executable file of the program, if it needs nothing but `putchar` and
@@ -116,13 +116,6 @@ def compileExecutable (opts : FrontendHook.Options) (argv : List String) (fuel N
   let (c, f, _, t) ← through (linked device.model temps) (build opts argv name N how temps) opts fuel env name source candidate
   let out ← outcome t
   return (c, f, out)
-
-omit abi in
-private theorem guarded {P : Prop} [Decidable P] {u : Unit} (h : (guard P : Option Unit) = some u) : P := by
-  unfold guard at h
-  split at h
-  · assumption
-  · contradiction
 
 omit abi in
 theorem link_inv (h : link N q = some f) : ∃ i, onlyServices q ∧ onlyStubs q ∧
@@ -156,9 +149,7 @@ theorem expand_exact {o : Pipeline.Options} {s : Pipeline.Source} (ho : o.abi = 
     obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_, le, h⟩ := Option.bind_eq_some_iff.mp h
-    have : abi = ⟨o.abi⟩ := by rw [ho]
-    subst this
-    exact free (Stack.need_fits hb (guarded le)) (guarded size) h
+    exact free (Stack.need_fits agrees_device ho hb (guarded le)).2 (guarded size) h
   | assumed =>
     obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
     exact free (fits rfl) (guarded size) h

@@ -92,10 +92,10 @@ private def headlines : List Name :=
 /-- The theorems from the raw C text. -/
 private def sources : List Name :=
   [`compile_correct, `compileWith_correct, `compileCalls_correct, `compileAsm_correct,
-   `compileCallsAsm_correct, `compileConsole_correct, `compile_behaviors,
+   `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
    `compileExecutable_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++
-  [`LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines]
+  [`LCC.AArch64.Expand.stackPeak_fits, `LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines]
 
 private def allowed (n : Name) : Bool :=
   dataModel.contains n || unused.contains n || syntaxOf.any (·.isPrefixOf n)

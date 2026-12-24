@@ -14,10 +14,13 @@
   Prints what the theorems say that the program prints, and returns its exit
   status. The verdict goes to stderr:
     expanded N   Source.compileWith accepts the text for N bytes of stack
-    assembly     only Source.compileAsm accepts it, as nothing bounds the stack
-                 or a builtin function has no expansion proof
-    calls, expanded N   Source.compileCalls, as calls have more arguments than
-    calls, assembly     the function has parameters; or Source.compileCallsAsm
+    calls, expanded N   the same for Source.compileCalls, as calls have more
+                 arguments than the function has parameters
+    run, expanded N     Source.compileRun, as the call graph gives no bound for
+                 the stack, and a run of the Mach program does
+    assembly     only Source.compileAsm accepts it, as a builtin function has no
+                 expansion proof
+    calls, assembly     the same for Source.compileCallsAsm
   "results, " in front of the verdict means that functions return structures.
   Status 125 with a reason means that the text is refused. The external
   functions are those of `console`.
@@ -40,6 +43,9 @@ open LCC.AArch64.Integration LCC.Cparser
 
 def budget : Nat := 1000000
 
+/-- For runs of the Mach program. -/
+def steps : Nat := 1000000000
+
 /-- An accepted text comes with the equation that the theorem needs. -/
 inductive Verdict [ABI] (opts : FrontendHook.Options) (temps : Bool)
     (env : Preprocess.Env) (name source candidate : String) where
@@ -50,6 +56,9 @@ inductive Verdict [ABI] (opts : FrontendHook.Options) (temps : Bool)
   /-- `Source.compileCalls_correct` applies. -/
   | calls (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
       (_ : Source.compileCalls console.model opts [] budget N env name source candidate temps = some (c, q, r, t))
+  /-- `Source.compileRun_correct` applies. -/
+  | run (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileRun console.model opts [] budget steps N env name source candidate temps = some (c, q, r, t))
   /-- `Source.compileAsm_correct` applies. -/
   | assembly (c : Capture) (q : Asm.Program) (r : Int32) (t : Trace)
       (_ : Source.compileAsm console.model opts [] budget env name source candidate temps = some (c, q, r, t))
@@ -73,7 +82,7 @@ def reason [ABI] (L : LCC.Integration.Source.Language (Int32 × Trace)) (opts : 
 def stackSize [ABI] (opts : FrontendHook.Options) (s : Pipeline.Source) : Int :=
   (Pipeline.stackSize (pipeline opts []) s).toOption.getD 0
 
-/-- The text is evaluated once for all four functions. -/
+/-- The text is evaluated once for all functions. -/
 def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
     (name source candidate : String) : Verdict opts temps env name source candidate :=
   match h : Source.read (Source.linked console.model temps) opts budget env name source candidate with
@@ -82,12 +91,16 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
     match h' : compileLinked opts [] name c N temps with
     | some q => .expanded N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
     | none =>
-    match h' : compileAsm opts [] name c temps with
-    | some q => .assembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
-    | none =>
     let N := stackSize opts (wideSource c.tr)
     match h' : compileWide (Pipeline.expanded (pipeline opts []) · N) opts name c temps with
     | some q => .calls N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    let N := ((Stack.need console.model steps (pipeline opts []) (wideSource c.tr)).getD 0 + 15) / 16 * 16
+    match h' : compileRun console.model opts [] name c steps N temps with
+    | some q => .run N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none =>
+    match h' : compileAsm opts [] name c temps with
+    | some q => .assembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
     | none =>
     match h' : compileWide (Pipeline.compile (pipeline opts [])) opts name c temps with
     | some q => .callsAssembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
@@ -120,7 +133,6 @@ def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
             have := (Source.through_iff (stage := Source.build opts [] name N how temps)).mpr ⟨h, h''⟩
             simp [Source.compileExecutable, this, h']⟩
         | none => none
-      let steps := 1000000000
       match file bound .bound <|> file (8 * megabyte) (.run steps) <|> file (8 * megabyte) .assumed with
       | some x => .ok x
       | none => .error <|
@@ -230,6 +242,7 @@ def main (args : List String) : IO UInt32 := do
       | .refused why => refuse why
       | .expanded N _ _ r t _ => accept s!"{results}expanded {N}" r (printed t)
       | .calls N _ _ r t _ => accept s!"{results}calls, expanded {N}" r (printed t)
+      | .run N _ _ r t _ => accept s!"{results}run, expanded {N}" r (printed t)
       | .assembly _ _ r t _ => accept s!"{results}assembly" r (printed t)
       | .callsAssembly _ _ r t _ => accept s!"{results}calls, assembly" r (printed t)
     match verdict { flags } false env path source candidate with
