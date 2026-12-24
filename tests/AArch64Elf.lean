@@ -49,7 +49,7 @@ def main (args : List String) : IO UInt32 := do
   let text ← IO.FS.readFile file
   let result : Except String (String × ByteArray) := do
     let (source, _) ← (Pipeline.parse o file text).mapError "\n".intercalate
-    let source := { source with program := withoutBuiltins source.program }
+    let source := { source with program := Executable.hosted (withoutBuiltins source.program) }
     let bound ← stack o source
     let need := bound.getD 0x100000
     let names ← undefined o source need

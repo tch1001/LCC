@@ -33,6 +33,8 @@ namespace LCC.AArch64
 #print axioms Machine.systemCalls_faithful
 #print axioms MachineCompiler.process_correct
 #print axioms Machine.stubs_faithful
+#print axioms Executable.hosted_correct
+#print axioms Executable.hosted_same
 #print axioms Executable.executable_correct
 #print axioms Executable.executable_run
 #print axioms Executable.executable_safe

@@ -120,4 +120,36 @@ theorem executable_safe (h : transf_c_executable syms N p check = .ok f)
         cases final with | intro pc => exact stuck.1 pc)
     exact (safe _ (refines.is_refinement safe _ wrong)).elim
 
+/-! ## Volatile variables -/
+
+def inMemory : Ident × Globdef Csyntax.fundef Ctypes.type → Ident × Globdef Csyntax.fundef Ctypes.type
+  | (id, .Gvar v) => (id, .Gvar { v with gvar_volatile := false })
+  | d => d
+
+/-- The program with its volatile variables in ordinary memory. For CompCert
+    they belong to a device: a load gives any value. In a process nothing else
+    has access to them, and a load gives the value of the last store, as in
+    CompCert's reference interpreter. The accesses stay volatile, so no pass
+    removes, adds or exchanges any. -/
+def hosted (p : Csyntax.program) : Csyntax.program :=
+  { p with prog_defs := p.prog_defs.map inMemory }
+
+/-- Without volatile variables, nothing changes. -/
+theorem hosted_same (h : ∀ id v, (id, .Gvar v) ∈ p.prog_defs → v.gvar_volatile = false) : hosted p = p := by
+  have : p.prog_defs.map inMemory = p.prog_defs := by
+    refine (List.map_congr_left fun d hd => ?_).trans (List.map_id _)
+    obtain ⟨id, _ | v⟩ := d
+    · rfl
+    · have := h id v hd
+      cases v
+      cases this
+      rfl
+  rw [hosted, this]
+
+/-- The process of a program whose volatile variables are memory. -/
+theorem hosted_correct (h : transf_c_executable syms N (hosted p) check = .ok f)
+    (fits : check = false → MachineCompiler.FitsStack syms N (hosted p)) (started : Elf.Started f N s) :
+    ∃ symbols, BackwardSimulation (Csem.semantics (hosted p)) (process (Elf.zones f N s.sp) symbols s) :=
+  executable_correct h fits started
+
 end LCC.AArch64.Executable

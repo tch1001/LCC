@@ -384,27 +384,25 @@ static void lib_swap_bytes(char *p, char *q, unsigned long size)
   while (size--) { char c = *p; *p++ = *q; *q++ = c; }
 }
 
-static void lib_sift(char *base, unsigned long k, unsigned long n, unsigned long size, int (*compare)(const void *, const void *))
-{
-  for (;;) {
-    unsigned long child = 2 * k + 1;
-    if (child >= n) return;
-    if (child + 1 < n && compare(base + child * size, base + (child + 1) * size) < 0) child++;
-    if (compare(base + k * size, base + child * size) >= 0) return;
-    lib_swap_bytes(base + k * size, base + child * size, size);
-    k = child;
-  }
-}
-
+/* Insertion, which keeps the order of equal elements like the sort of glibc. */
 static void qsort(void *data, unsigned long n, unsigned long size, int (*compare)(const void *, const void *))
 {
   char *base = data;
-  for (unsigned long k = n / 2; k-- > 0; ) lib_sift(base, k, n, size, compare);
-  while (n > 1) {
-    n--;
-    lib_swap_bytes(base, base + n * size, size);
-    lib_sift(base, 0, n, size, compare);
+  for (unsigned long k = 1; k < n; k++)
+    for (char *p = base + k * size; p > base && compare(p - size, p) > 0; p -= size) lib_swap_bytes(p - size, p, size);
+}
+
+static void *bsearch(const void *key, const void *data, unsigned long n, unsigned long size, int (*compare)(const void *, const void *))
+{
+  const char *base = data;
+  unsigned long low = 0, high = n;
+  while (low < high) {
+    unsigned long middle = low + (high - low) / 2;
+    int order = compare(key, base + middle * size);
+    if (order == 0) return (void *)(base + middle * size);
+    if (order < 0) high = middle; else low = middle + 1;
   }
+  return 0;
 }
 
 static double fabs(double x) { return x < 0 ? -x : x; }

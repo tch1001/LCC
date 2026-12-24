@@ -1,10 +1,12 @@
 # Round 3: AArch64 below unexpanded assembly
 
-Branch `round3/aarch64-back`. Everything is in `LCC/AArch64` and additive.
+Branch `round3/aarch64-back`. New modules in `LCC/AArch64`, on top of the lane `aarch64-front`.
 
-The verified AArch64 range now ends at machine words: Linear, Stacking, Asmgen, expansion of all
-pseudo-instructions, branch relaxation, encoding, and loading into the memory of an A64 machine.
-The first section covers expanded assembly, the second machine words.
+The verified AArch64 range now ends at a Linux process: C (or, with the front end of `aarch64-front`,
+the raw source text), CompCert's passes, expansion of all pseudo-instructions, branch relaxation,
+encoding, layout, and a static ELF file whose process makes its system calls itself. No assembler,
+linker, C library or start-up code takes part. The sections go from top to bottom: expanded assembly,
+machine words, processes and files.
 
 ## Expanded assembly
 
@@ -42,18 +44,23 @@ of an instruction, as in `Asm`. The semantics is determinate.
 
 ### Limits
 
-Not covered, and refused by `compile` (the unverified path still expands them): `memcpy`,
-volatile loads and stores, `__builtin_va_start`, `clz`, `ctz`, `cls`, `fmadd`, `fmsub`,
-`fnmadd`, `fnmsub`, `fmin`, `fmax`, `membar`, `nop`. Covered: frames, all code that Asmgen
-generates for Mach instructions, relaxed branches, annotations, debug and inline assembly
-(whose text is not interpreted), `__builtin_annot_intval`, `bswap*`, `fsqrt`, `sqrt`,
-`unreachable`. Of the 88 C files below, 66 are covered and 58 of those have a static stack
-bound, on both systems (`tests/AArch64Compare.lean coverage`).
+Not covered, and refused by `compile` (the unverified path still expands them): `__builtin_va_start`.
+Covered: frames, all code that Asmgen generates for Mach instructions, relaxed branches, annotations,
+debug and inline assembly (whose text is not interpreted), and all other builtins.
+
+Some builtins are specified by the semantics of external functions in the expanded program, and their
+instructions follow a mark that has no size (`Expand.specified`, `Expanded.Step.builtin`). The proof that
+the instructions do what the semantics says is in the next section, where memory consists of bytes:
 
 - Block copies move registers: a word with an undefined byte loads as an undefined value, so
   the copy would lose its other bytes in CompCert's memory model.
-- Volatile accesses are events in the source and ordinary loads and stores in expanded code.
-- `clz` and the other listed builtins are external functions without a known meaning in LCC.
+- Volatile accesses are events in the source and ordinary loads and stores in the code.
+- CompCert gives no meaning to `clz`, `ctz`, `cls`, `fmadd`, `fmsub`, `fnmadd`, `fnmsub`, `fmin`, `fmax`, `membar`
+  and `nop`.
+
+`va_start` stores the address of the stack arguments of the calling function. CompCert's semantics has no
+such notion: the builtin is an unknown external function that sees only its argument, so there is no
+statement to prove for programs that define variadic functions. Calls of variadic functions are covered.
 
 The printed text is not verified, nor are the assembler and linker that read it. The machine words of
 the next section do not pass through them.
@@ -76,53 +83,81 @@ theorems of `Asmgen` by replaying them on the target registers.
 ## Machine words
 
 `LCC/AArch64/Machine` has an encoder, a decoder and a machine that fetches words from memory and
-executes them. `LCC/AArch64/MachineBackend.lean` composes this with the previous section:
+executes them. `MachineBackend.lean` composes this with the previous section and `MachineCompiler.lean`
+with CompCert's passes from C:
 
-- `compile a syms N lo p` compiles a Linear program with `compileBounded`, encodes it, lays out code,
-  constants, data and stack from address `lo` on, and returns the first state of the machine. When it
-  succeeds, `compile_correct` is a backward simulation between the Linear program and the words in
-  memory, and `compile_behavior` says that each behavior of the machine improves one of the Linear
-  program. The premise is `Faithful`: library functions do what the semantics of external functions says.
-- `closed_behavior`: a program without external functions needs no premise.
-- `machine_forward`, `machine_backward`, `behavior_improves` and `same_behaviors` are the same for any
-  loader, with the premise `Loaded` about the first state.
+- `compile a syms N lo p stub check` compiles, encodes, and lays out code, constants, data and `N` bytes of
+  stack from address `lo` on. When it succeeds, `compile_correct` is a backward simulation between the Linear
+  program and the words in memory, and `transf_c_program_correct` the same from CompCert C.
+- `Faithful` is the premise about library functions: a called function does what the semantics of its external
+  function says. It is asked only for states that the program reaches (`Reachable`). `closed_correct` is
+  for programs without external functions, where nothing is left of it.
+- With `check := false` the compiler does not look for a static bound of the stack, and the premise is `FitsStack`.
 
 | module (in `Machine/`) | content |
 |---|---|
 | `Encoding.lean`, `RoundTrip.lean` | `Inst`, its words, the decoder; `decode_encode` for all of `Inst`: integer, branch, load/store, constants, floating point |
-| `Exec.lean` | execution of an instruction, `fetch`, `advance`; 2^64 bytes of memory that also hold the code |
+| `Exec.lean`, `Rights.lean` | execution of an instruction; the bytes it reads and writes (`touches`, proved complete), and the rights of a process (`Zones`): every fetch and access must be within them |
 | `Lower.lean` | assembly instructions to `Inst`, with immediate encodings, symbol addresses, literals and jump tables |
 | `Values.lean`, `Layout.lean`, `Access.lean`, `State.lean` | CompCert values and memory against registers and bytes |
 | `Arith.lean`, `Flags.lean`, `Integer.lean`, `Operands.lean`, `Compare.lean`, `LoadStore.lean`, `Transfer.lean`, `Floating.lean`, `Jumps.lean`, `Sequences.lean` | one simulation for each instruction; `Steps.lean` collects them in `instruction_step` |
+| `Copy*.lean`, `ExtraStep.lean`, `VolatileStep.lean` | the code behind the marks: `copy_step` for block copies from `ExtcallMemcpySem`, `extra_step` for the builtins of `ExtraBuiltins.lean`, `vload_step` and `vstore_step` for volatile accesses to ordinary memory |
 | `Position.lean`, `World.lean`, `Program.lean`, `Simulation.lean` | program counters, code in memory, whole programs |
 | `Data.lean`, `Loader.lean` | data as `Genv.init_mem` has them, the loader and its proof |
-| `Copy*.lean` | the copying sequences of `__builtin_memcpy_aligned`; `copy_step` proves them from `ExtcallMemcpySem` |
 
-`tests/AArch64Machine.lean` prints the axioms (`propext`, `Classical.choice`, `Quot.sound`) and compares
+## Processes and ELF files
+
+- `SystemCalls.lean` gives `putchar`, `getchar` and `exit` a meaning as system calls, with their results in the events.
+  `Machine/Stubs.lean` has their machine code around `svc #0` and its proof; `Machine/Process.lean` a process whose
+  only partner is the kernel (`Kernel`: `write` and `read` of one byte, `exit_group`).
+- `Machine/Elf.lean` writes a static ELF file for Linux. The writer is not trusted: `write` reads its result back and
+  compares it with the loaded program. `Elf.Started f N s` says what Linux does with a file: segments in memory with
+  their rights, zeros in other registers, `N` bytes of stack below a 16-aligned stack pointer.
+- `Executable.transf_c_executable` compiles CompCert C to such a file. `executable_correct` (backward simulation between
+  the C program and every process started from the file), `executable_refines`, `executable_run` (for programs that end
+  with `exit`) and `executable_safe` (the process of a program without undefined behavior never faults) have no
+  premise except the stack bound when the check is off.
+- `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
+  `compileExecutable_correct` gives the bytes that the process writes and its status.
+
+`tests/AArch64Machine.lean` prints the axioms of these theorems (`propext`, `Classical.choice`, `Quot.sound`) and compares
 single encodings with LLVM's.
 
 ### Limits
 
-- The compiler refuses what `ExpandedBackend.compile` refuses, and annotations, inline assembly, `CMN` with a
-  register and block sizes for which a branch or an address does not fit its field. All 66 programs that
-  pass the expansion are also encoded and loaded.
-- `copy_step` is not connected yet: `Expanded` has to give copies a meaning first (in progress with the
-  lane `aarch64-front`).
-- The machine is sequential. Accesses never fault, caches and the upper halves of vector registers are left out,
-  and floating-point results are those of LCC's IEEE-754 library with the AArch64 rules for NaN.
-- `Faithful` asks that a library function keeps the memory of the caller as the semantics says. The
-  semantics also remembers old contents below the stack pointer, so for now the premise only holds for a
-  library that runs on its own stack or leaves those bytes alone.
-- The start-up code and the library are outside: `Exit` is a return to address 0 with the status in `W0`.
+- **Global variables declared volatile.** For CompCert they belong to a device: an access is an event, and a load gives any
+  value. The machine has only memory, so a program with volatile accesses is loaded only if no global variable is
+  volatile (`World.devices`); volatile local variables and volatile pointers to other memory are covered. For a process,
+  `Executable.hosted p` puts the volatile variables of `p` into ordinary memory, as CompCert's interpreter does. The accesses
+  stay volatile in all passes, and `hosted_correct` relates the process to `Csem.semantics (hosted p)`. Not proved: that
+  each behavior of `hosted p` is one of `p` without the volatile events. This needs a condition on `p`, since CompCert does not
+  check the bounds of an access to a volatile variable: `(&v)[100]` is an event there and another variable on the machine.
+- **`main` must call `exit`.** A return leads to address 0, the end of the model; a real process faults there.
+- Annotations, inline assembly, `CMN` with a register and block sizes for which a branch or an address does not
+  fit its field are refused.
+- `Faithful` cannot hold for a library function whose events tell an address from the integer with the same bits,
+  nor for one that calls back into the program, which CompCert's semantics does not have.
+- The loader aligns variables to 16 bytes; `_Alignas(32)` is not honoured (`tests/c/72_c11_alignas.c` prints the address).
+- A static stack bound does not exist for recursion and calls through pointers.
+- The machine is sequential, with the general and the low halves of the vector registers. Floating-point results are those of
+  LCC's IEEE-754 library with the AArch64 rules for NaN. Conversions of values that do not fit are undefined in C;
+  the machine follows the hardware, so two programs print other values than on x86-64 (47, 57).
+- macOS ends at machine words: there is no Mach-O file and no process model for it.
 
-### Tests of the machine
+### Tests
 
 | check | result |
 |---|---|
+| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel | 90 programs: 85 compiled (12 of them without a static stack bound), 77 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
+| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 8 programs accepted (lane `aarch64-front` added 3), all agree |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
-| `tests/aarch64-exec.py`: single random instructions against QEMU's CPU in Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
+| `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
-| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | 66 of 88 load on each system; 25 finish with the exit status of clang, 34 reach a library function, 7 hit the limit of 20,000 steps, none is stuck or differs |
+| `tests/aarch64-image.sh`: machine words with the C library of LLVM's build around them, in Unicorn | Linux 73 agree, 1 differs (72, alignment), macOS 74 agree |
+| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | 66 of 88 loaded on each system before block copies were proved; none stuck, none differs |
+
+In the first row, "agree" compares output and status with a native build by gcc, or with CompCert for x86-64 where gcc's
+result depends on the target. The refused programs define variadic functions (22, 51, 75, 76). The three that differ are 47, 57 and 72.
 
 ## Printing
 
