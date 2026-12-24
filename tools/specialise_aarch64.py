@@ -719,3 +719,28 @@ MODULES["Cfrontend/C2CObjectUnit"]["edits"] = [
 MODULES["Cparser/ElabObjectTypes"]["edits"] = [
     ("theorem chosen_size", "omit abi in\ntheorem chosen_size")]
 MODULES["Cparser/ObjectConsole"]["edits"] = [("open LCC.Interp (", "open LCC.AArch64.Interp (")]
+
+# The printers behind -dclight, -drtl, -dltl and -dmach. They are not
+# verified. Cminor has the syntax of the source, whose printer serves as it
+# is. The names of the registers are beside the target's PrintOp.
+IMPORTS["LCC.X86.PrintOp"] = "import LCC.AArch64.PrintOp"
+IMPORTS["LCC.Backend.Mach"] = "import LCC.AArch64.Mach"
+NO_MACHINE = ("import LCC.AArch64.Cparser.Machine\n", "")
+MODULES |= {
+    "PrintClight": FRONT | {
+        "cut": [("/-! Focused guards for per-global literal classification. -/", "end PrintClight\n")]},
+    "PrintRTL": {
+        "prelude": "\n",
+        "cut": [("/-! Focused guards for the atom resolver threaded through RTL instructions. -/",
+                 "end PrintRTL\n")]},
+    "PrintLTL": {
+        "prelude": "\n",
+        "cut": [("/-! ## Executable parity guards -/", "end PrintLTL\n")],
+        "regexes": [(r"LCC\.(mreg|slot|loc)\b", r"\1")],
+        "edits": [NO_MACHINE]},
+    "PrintMach": {
+        "prelude": "\n",
+        "cut": [("/-! ## Executable parity guards -/", "end PrintMach\n")],
+        "regexes": [(r"\bmreg\b", "Mreg")],
+        "edits": [NO_MACHINE]},
+}

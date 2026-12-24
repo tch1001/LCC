@@ -68,7 +68,8 @@ the same cases with the same guards in the same order of priority.
 
 | LCC | CompCert | how | result |
 |---|---|---|---|
-| `Compiler.transf_c_program` with `CminorBackend`, `SelBackend`, `OptBackend`, `RtlBackend`, `LtlBackend`, `LinearBackend` | `driver/Compiler.v` | read | same passes in the same order: SimplExpr, SimplLocals, Cshmgen, Cminorgen, Selection, RTLgen, Tailcall if `optim_tailcalls`, Inlining, Renumber, Constprop and Renumber if `optim_constprop`, CSE if `optim_CSE`, Deadcode if `optim_redundancy`, Unusedglob, Allocation, Tunneling, Linearize, CleanupLabels, Debugvar if `debug`, Stacking, Asmgen. The `print_*` steps of upstream are the identity and absent |
+| `Compiler.transf_c_program` with `CminorBackend`, `SelBackend`, `OptBackend`, `RtlBackend`, `LtlBackend`, `LinearBackend` | `driver/Compiler.v` | read | same passes in the same order: SimplExpr, SimplLocals, Cshmgen, Cminorgen, Selection, RTLgen, Tailcall if `optim_tailcalls`, Inlining, Renumber, Constprop and Renumber if `optim_constprop`, CSE if `optim_CSE`, Deadcode if `optim_redundancy`, Unusedglob, Allocation, Tunneling, Linearize, CleanupLabels, Debugvar if `debug`, Stacking, Asmgen. The 13 `print_*` steps of upstream are the identity; `CompilerTrace.transf_c_program` has them at the same places and `transf_c_program_outcome` proves that its result is `Compiler.transf_c_program` |
+| the program after each of these 13 places: Clight, Cminor, RTL after RTLgen and after each of the eight RTL passes, LTL, Mach | the files of `ccomp -dclight -dcminor -drtl -dltl -dmach` of the reference build | `tests/aarch64-dumps.sh`, 301 C files, Linux and macOS | RTL, LTL and Mach: every file of the 297 accepted programs is the same byte for byte on both systems. Clight and Cminor: the same up to line breaks, and up to three known differences of the printers (see The compiler) |
 | `Driver/Compopts.lean`, `Clflags.compilerOptions` | `driver/Compopts.v`, `extraction/extraction.v` | read | the same ten queries from the same flags; `va_strict` is false |
 | `Op.lean`, `Eval.lean` | `aarch64/Op.v` | read; `type_of_condition` and `type_of_operation` compared by a script, 151 cases each | same constructors in the same order, same `eval_condition`, `eval_operation`, `eval_addressing`, shifts and extensions, types, `negate_condition`, `shift_stack_*`, `offset_addressing`, `is_trivial_op`, `op_depends_on_memory`, `globals_*`, `builtin_arg_ok` |
 | `Archi.lean`, `Floats.lean`, `Target/Float.lean` | `aarch64/Archi.v` | read | 64-bit pointers, little endian, alignments 8, no `splitlong`; default NaN positive with the top payload bit; `choose_nan`: the first signaling NaN, else the first NaN, else the default; `fma` operand order and `fma_invalid_mul_is_nan`; the two ABI kinds |
@@ -201,7 +202,8 @@ checks every proof again.
 
 Written by hand, from `aarch64/*.v` and `*.vp`: `SelectOp`, `SelectLong`,
 `SelectDiv`, `ValueAOp`, `NeedOp`, `ConstpropOp`, `CombineOp` with their
-proofs, `Conventions` and `OpCompat`, the builtins and `Cparser/Machine.lean`.
+proofs, `Conventions` and `OpCompat`, the builtins, `Cparser/Machine.lean`
+and, from `aarch64/PrintOp.ml`, `PrintOp`.
 
 What a third target reuses:
 
@@ -237,9 +239,37 @@ modules, and x86-64 NaNs in constant initializers (`double x = 0.0/0.0;`).
 code generation options, `-interp`, and a `compcert.ini` with `arch=aarch64`,
 for Linux or macOS. It does not run the checks of the C front end, which is a
 copy for the target's data model, builtins and structure passing. Not
-verified: the printer and the external tools. Not available: `-g`, the dump options. The interpreter executes `Cexec.do_step`,
+verified: the printer and the external tools. Not available: `-g` and
+`-dalloctrace`. The interpreter executes `Cexec.do_step`,
 which is proved sound and complete for `Csem` as in Cexec.v (copied with its
 proof); its external functions and output are not verified.
+
+The options `-dparse`, `-dc`, `-dclight`, `-dcminor`, `-drtl`, `-dltl` and
+`-dmach` write the files of CompCert's driver with the same names (since
+2026-12-24). `CompilerTrace.lean` runs the passes of `Compiler.lean` and
+records the program at the 13 places where `Compiler.v` calls a printer;
+`CompilerTrace.transf_c_program_outcome` proves that its result is that of
+`Compiler.transf_c_program`, and `Dumps.trace_outcome` that the run of the
+driver ends as `Pipeline.compile`. The assembly file is still made by
+`Pipeline.assembly`; with a dump option the unit is compiled a second time for
+the files. The printers are not verified: `PrintOp.lean` is written after
+`aarch64/PrintOp.ml`, those of Clight, RTL, LTL and Mach are generated copies,
+those of the C syntax and of Cminor are the shared ones. Compared with
+upstream by `tests/aarch64-dumps.sh`:
+
+* RTL (nine files), LTL and Mach agree byte for byte.
+* `.parsed.c`, `.compcert.c`, `.light.c` and `.cm` agree after all white space
+  is removed: upstream breaks lines with OCaml's `Format`, the shared printers
+  of LCC do not, on x86-64 as here.
+* Two defects of the shared front end show in these four files, on x86-64 as
+  here (reported on the board, not changed here): a structure or union
+  without a name is `_N` with an `N` that is 2 less than upstream's, and
+  `PrintCminor` writes the cases of a `switch` as unsigned numbers
+  (`case 18446744073709551609LL` for -7) where upstream writes them signed.
+* One defect is upstream's: see Upstream findings, single-precision
+  initializers.
+* If the front end fails, upstream has already written `.parsed.c`; LCC writes
+  the files of the front end only when it succeeds, as the x86-64 driver does.
 
 Four defects of the shared code were found on the way. The AArch64 copies
 have the fixes, as listed edits; the x86-64 sources still have the defects:
@@ -266,7 +296,7 @@ in the program, and for four programs checked on a copy without it.
 
 | limit | where it is | programs of tests/c |
 |---|---|---|
-| `-g` and the dump options in `lcc-aarch64` | driver, expansion and printer; unverified code | 0: no program asks for them, and all 84 compile |
+| `-g` and `-dalloctrace` in `lcc-aarch64` | driver, expansion and printer; unverified code. The other dump options are there since 2026-12-24 | 0: no program asks for them, and all 84 compile |
 | Debugvar | the pass is in `LtlBackend` with its proof and runs if `debug ()`; the driver never sets it without `-g` | 0 |
 | builtins without a semantics | `ExpandedCompiler`, from CompCert C to expanded assembly | 4, all `va_start`: 22, 51, 75, 76. They have `Compiler.transf_c_program_correct` with the premise `ExternalCalls`, as in CompCert, but no instance of this premise describes `va_start`, which reads the frame of its caller |
 | no static bound for the stack (recursion, calls through pointers) | the same | 10 have the theorem with the premise `FitsStack`; from the raw text the conclusion allows a fault below the stack instead |
@@ -322,6 +352,18 @@ from the prologue, which lane aarch64-back changed on purpose.
   reference build; not run on a processor that checks SP (Unicorn does not).
   In the comparison below it is the "corrected prologue": 1 of 301 files for
   Linux, 3 for macOS, among them `tests/c/66_layout_bounds.c` for macOS.
+* **The dumps print a single-precision initializer as a wrong number.**
+  Smallest program: `float x = 7.25f;` with `-dc`, `-dclight` or `-dcminor`.
+  CompCert 3.17 writes `float x = 7.51194799047765e-317;` (in `.cm`:
+  `float32 7.51194799047765e-317`), on every target. Right is `7.25`, which
+  is what LCC writes. Reason, read off the sources:
+  `cfrontend/PrintCsyntax.ml` line 473 and `backend/PrintCminor.ml` line 359
+  convert the `Init_float32` value with `camlfloat_of_coqfloat`, the
+  conversion for doubles, instead of `camlfloat_of_coqfloat32`; the 24-bit
+  mantissa is then read as a subnormal double. Only the dump files are
+  affected, not the code. Reproduced with the reference build on
+  `test/regression/initializers.c`, `initializers2.c` and
+  `builtins-common.c`.
 * `cparser/Machine.ml` marks the structure passing of the AArch64
   configuration with `(* Wrong *)` itself (`SP_ref_callee`, `SR_ref`): known
   upstream, CompCert's structures do not follow the AAPCS64. LCC has the same
@@ -336,6 +378,9 @@ All of them compile C or RTL programs and run or compare the results.
   the same command line from the C file, on tests/c, tests/aarch64-upstream/c
   and CompCert's own test directory (c, compression, raytracer, regression,
   spass).
+* `tests/aarch64-dumps.sh linux|macos`: the intermediate programs against
+  upstream on the same files: the 15 files that `-dparse -dc -dclight
+  -dcminor -drtl -dltl -dmach` write for a program.
 * `tests/aarch64-c.sh`: tests/c, compiled and executed in the semantics of
   `Asm.v` for both ABIs (`tests/AArch64C.lean`), against native binaries.
 * `tests/aarch64-csmith.sh linux|macos`: the same for programs that Csmith
@@ -372,13 +417,16 @@ built: the first row (same numbers), the emulator on tests/c (84 of 84 for
 both systems, with a limit of 600 seconds; `41_nbody` needs more than the 60
 of the default on a busy machine), tests/c from the raw text (same numbers),
 `tests/AArch64Boundary.lean`, `tools/specialise.py aarch64 --check`, and the
-builds (`lake build LCC`, 3051 jobs; with the four AArch64 executables, 3179).
+builds (`lake build LCC`, 3051 jobs; with the four AArch64 executables, 3179),
+and the execution in `Asm.v` (144 pass, 16 skipped for the two ABIs together,
+none fails). The row of the intermediate programs is new.
 The other rows are the first agent's:
 
 | test | Linux | macOS |
 |---|---|---|
 | comparison with upstream, 301 C files | 296 identical, 1 corrected prologue, 4 rejected by both | 294 identical, 3 corrected prologues, 4 rejected by both |
 | the same with `-O0`, `-Os` and 6 other sets of options | no other difference | no other difference |
+| intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
 | `-interp`, 187 programs | 146 agree, 41 undefined for both | the same |

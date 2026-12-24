@@ -7,8 +7,9 @@
   to assembly is the one of LCC.AArch64.Compiler; the front end, the printer
   and this driver are not verified.
 
-  Not available: -g and the options that dump intermediate code.
+  Not available: -g and -dalloctrace.
 -/
+import LCC.AArch64.Dumps
 import LCC.AArch64.InterpRuntime
 import LCC.AArch64.Pipeline
 import LCC.Driver.Pipeline
@@ -70,21 +71,31 @@ def preprocess (abi : Archi.AbiKind) (s : Pipeline.Session) (source output : Str
 def options (abi : Archi.AbiKind) (s : Pipeline.Session) : AArch64.Pipeline.Options :=
   { abi, flags := s.flags, diagnostics := s.state.common.diagnostics, argv := s.argv }
 
-/-- The C front end on a preprocessed file. -/
+def write (files : List (String × String)) : IO Unit :=
+  files.forM fun (file, text) => IO.FS.writeFile ⟨file⟩ text
+
+/-- The C front end on a preprocessed file, with the files of -dparse and
+    -dc. -/
 def parse (abi : Archi.AbiKind) (s : Pipeline.Session) (source input : String) :
     IO AArch64.Pipeline.Source := do
   let stderr ← IO.getStderr
-  match AArch64.Pipeline.parse (options abi s) source (← Pipeline.readPreprocessed input) with
+  let text ← Pipeline.readPreprocessed input
+  match AArch64.Pipeline.parse (options abi s) source text with
   | .error lines =>
     lines.forM stderr.putStrLn
     throw (.userError Pipeline.frontEndErrorMessage)
   | .ok (unit, warnings) =>
     warnings.forM stderr.putStrLn
+    write (AArch64.Dumps.frontEnd (options abi s) source text)
     return unit
 
+/-- The assembly file is that of `Pipeline.assembly`, with or without the
+    files of -dclight, -dcminor, -drtl, -dltl and -dmach. -/
 def compile (abi : Archi.AbiKind) (s : Pipeline.Session) (source input output : String) :
     IO Unit := do
-  match AArch64.Pipeline.assembly (options abi s) (← parse abi s source input) with
+  let unit ← parse abi s source input
+  write (AArch64.Dumps.backend (options abi s) source unit)
+  match AArch64.Pipeline.assembly (options abi s) unit with
   | .error e => throw (.userError s!"{source}: {e}")
   | .ok text => Pipeline.emitAssembly output text
 
@@ -120,11 +131,8 @@ def run (abi : Archi.AbiKind) (s : Pipeline.Session) : PlanAction → IO (Option
   | action => Pipeline.runAction s action
 
 def unavailable (f : Clflags) : List String :=
-  [("-g", f.option_g), ("-dparse", f.option_dparse), ("-dc", f.option_dcmedium),
-    ("-dclight", f.option_dclight), ("-dcminor", f.option_dcminor), ("-drtl", f.option_drtl),
-    ("-dltl", f.option_dltl), ("-dmach", f.option_dmach),
-    ("-dalloctrace", f.option_dalloctrace)].filterMap fun (name, used) =>
-      if used then some name else none
+  [("-g", f.option_g), ("-dalloctrace", f.option_dalloctrace)].filterMap fun (name, used) =>
+    if used then some name else none
 
 def fail (message : String) : IO UInt32 := do
   IO.eprintln s!"lcc-aarch64: error: {message}"
