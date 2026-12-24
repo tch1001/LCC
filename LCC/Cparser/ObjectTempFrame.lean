@@ -66,7 +66,7 @@ namespace LCC.Cparser.CSemantics.Objects.Temp
 open Mem (Renaming perm valid_block)
 open Scalars (Fits)
 
-variable {N : Names} {base : Nat} {w u : World}
+variable {N : Names} {base : Plan} {w u : World}
 
 /-! ## Entry -/
 
