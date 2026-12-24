@@ -1165,7 +1165,7 @@ theorem evalUnary_local {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     | _ => exact .none
   · split
     · exact After.operand h fun _ _ hv => After.step (fun _ _ hs => unary_looked (hv.right _) _ hs) fun _ => by logs
-    · exact After.bind (rvalue_local h) fun _ _ => by logs
+    · exact After.bind (load_local h) fun _ _ => by logs
     · refine After.bind h fun i _ => ?_
       refine After.fetch fun _ _ => After.step (fun _ _ _ => stepped_free ..) fun _ => ?_
       exact After.bind store_local fun _ _ => After.fixed fun _ _ => by logs

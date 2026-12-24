@@ -246,7 +246,7 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
     | _ => exact .none
   · split
     · exact (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
-    · exact (rvalue_ref h).bind fun _ _ _ _ hX => .done hX
+    · exact (load_ref h).bind fun _ _ _ _ hX => .done hX
     · refine h.bind fun i _ X X' hX => ?_
       refine RefAt.step fun ⟨_, _⟩ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
       refine RefAt.guard (fun h => apart_less ?_ (fun _ h => .inl h) h) ?_

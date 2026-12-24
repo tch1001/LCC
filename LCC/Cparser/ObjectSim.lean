@@ -480,7 +480,7 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
       refine keep_fits (r := u.rel)
         (fun _ hr => Cop.sem_unary_operation_inject _ _ _ _ _ _ _ _ hr hv u.inj) ?_
       exact fun _ _ hr => Sim.done hu hX (.value hr)
-    · refine (rvalue_sim h).bind ?_
+    · refine (load_sim h).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       exact Sim.done hu hX (.value hv)
     · refine h.bind ?_

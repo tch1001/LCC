@@ -489,7 +489,7 @@ theorem evalUnary_moves {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     | _ => exact .none
   · split
     · exact MovesAfter.bind (rvalue_moves h) fun _ _ => MovesAfter.step (fun _ _ => (unary_same · ..)) fun _ => by logs_moves
-    · exact MovesAfter.bind (rvalue_moves h) fun _ _ => by logs_moves
+    · exact MovesAfter.bind (load_moves h) fun _ _ => by logs_moves
     · refine MovesAfter.bind h fun i _ => ?_
       refine MovesAfter.fetch fun _ _ _ => MovesAfter.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
       exact MovesAfter.bind store_moves fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves

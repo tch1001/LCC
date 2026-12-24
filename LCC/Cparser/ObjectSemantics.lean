@@ -266,7 +266,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
           let (v, m, X) ← rvalue K t r
           return (.value (← Cop.sem_unary_operation u v t m), m, X)
       | .same => do
-          let (v, m, X) ← rvalue K t r
+          -- The operand has an arithmetic type. The value is not used here, as in a comma.
+          let (v, m, X) ← load K t r
           return (.value v, m, X)
       | .step d first => do
           let (i, m, X) ← r
