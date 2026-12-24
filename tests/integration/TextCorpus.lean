@@ -14,7 +14,7 @@ import LCC.Driver.Preprocess
 #print axioms LCC.Integration.Source.compileConsoleText_correct
 
 open LCC LCC.Integration
-open Cparser.CSemantics.Objects.Console (library printed)
+open Cparser.CSemantics.Objects.Console (printed)
 
 def result (r : LCC.Int32) (t : Trace) : ByteArray :=
   ⟨((printed t).map Nat.toUInt8).toArray⟩ ++ s!"exit {r.toInt}\n".toUTF8
@@ -45,7 +45,8 @@ def main (args : List String) : IO Unit := do
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
-    match Source.compileText library { flags } steps.toNat! budget.toNat! env path source candidate with
+    match Source.compileText console { flags } steps.toNat! budget.toNat! env path source candidate
+        flags.option_fstruct_passing with
     | none => say s!"{name} refused"
     | some (_, r, t, _, _) =>
         IO.FS.writeBinFile s!"{dir}/{name}.c.out" (result r t)

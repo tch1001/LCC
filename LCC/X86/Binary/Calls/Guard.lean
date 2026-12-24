@@ -71,7 +71,10 @@ def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
   | some (.store r ch,a) => Writable T V rs m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
   | none => (∀ r ∈ scalars i, Comparable V rs (rs (.IR r))) ∧
       (∀ x ∈ indirect i, Callable T (if x.2 then 0 else A.frame) A (rs (.IR x.1))) ∧
-      ∀ a b, i = .Pcmpq_rr a b → Parted V (rs (.IR a)) (rs (.IR b))
+      (∀ a b, i = .Pcmpq_rr a b → Parted V (rs (.IR a)) (rs (.IR b))) ∧
+      ∀ load r ch a, accessV i = some (load,r,ch,a) →
+        if load then Readable V rs (width ch) (eval_addrmode64 ge a rs)
+        else Writable T V rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
 
 /-- If the next line is guarded, its condition holds. -/
 def Guard (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Prop
@@ -284,22 +287,33 @@ def fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
       (match indirect i with
       | some (r,b) => callable T (if b then 0 else A.frame) A (rs (.IR r))
       | none => true) &&
-      match i with
+      (match i with
       | .Pcmpq_rr a b => parted V (rs (.IR a)) (rs (.IR b))
-      | _ => true
+      | _ => true) &&
+      match accessV i with
+      | some (true,_,ch,a) => readable V (rs (.IR .RSP)) (width ch) (eval_addrmode64 ge a rs)
+      | some (false,r,ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
+      | none => true
+
 theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T V ge rs m A i := by
   unfold fair at h
   unfold Fair
   split at h
   · exact readable_sound h
   · exact writable_sound h
-  · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+  · obtain ⟨h1,h4⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h1
     obtain ⟨h1,h3⟩ := Bool.and_eq_true_iff.mp h1
-    refine ⟨fun r hr => comparable_sound (List.all_eq_true.mp h1 r hr),fun x hx => ?_,fun a b e => ?_⟩
+    refine ⟨fun r hr => comparable_sound (List.all_eq_true.mp h1 r hr),fun x hx => ?_,fun a b e => ?_,
+      fun load r ch a e => ?_⟩
     · rw [Option.mem_def.mp hx] at h3
       exact callable_sound h3
     · subst e
       exact parted_sound h2
+    · rw [e] at h4
+      cases load
+      · exact writable_sound h4
+      · exact readable_sound h4
 
 /-- Decide the condition at one state. -/
 def guarded (T : List Fn) (V : List Var) (ge : genv) : Asm.State → Bool

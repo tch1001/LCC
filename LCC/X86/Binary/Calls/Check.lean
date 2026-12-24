@@ -48,7 +48,7 @@ theorem table_sound {u : Input} {T V} (h : table u = some (T,V)) : Table u T V :
   split at h <;> try contradiction
   next hc =>
   cases h
-  refine ⟨certified_sound hc (fun f hf => ?_) (fun v hv => (V'.property.2 v hv).1) fun f hf x hx => ?_,
+  refine ⟨certified_sound hc (fun f hf => ?_) (fun v hv => (V'.property.2 v hv).1) (fun f hf x hx => ?_),
     T'.property.1,T'.property.2,V'.property.1,fun v hv => (V'.property.2 v hv).2⟩
   · obtain ⟨_,fn,d⟩ := T'.property.2 f hf
     exact ⟨fn,d.symbol,d.code,d.lines⟩
@@ -105,9 +105,11 @@ theorem Table.lists {u T V} (h : Table u T V) : u.parts.Lists u.program T V := b
     constructor
     · rintro ⟨id,l,hl,rfl,rfl⟩
       obtain ⟨f,hf,_,ha,hb⟩ := h.lookup hl
-      exact ⟨f,hf,ha,hb⟩
-    · rintro ⟨f,hf,rfl,rfl⟩
+      exact ⟨f,hf,by rw [← ha, ← hb]; exact f.main_text⟩
+    · rintro ⟨f,hf,hx⟩
       obtain ⟨l,fn,d⟩ := h.described f hf
+      rw [Fn.texts, d.empty] at hx
+      cases List.mem_singleton.mp hx
       exact ⟨_,l,d.located,d.addr.symm,d.bytes.symm⟩
   · intro bias _ a xs
     have load : ∀ {v : Var} {l}, v.Names u l → v.load bias = l.exe.bytes u.exe := by

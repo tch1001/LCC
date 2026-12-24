@@ -11,7 +11,8 @@ open Asm AsmexpandProof
 /-- Link-time addresses and initial bytes of the parts of a program. -/
 structure Parts where
   main : Nat → Prop
-  /-- Every function. -/
+  /-- Every function, and every constant which the code reads and which is in
+      no variable. -/
   code : Nat → Bytes → Prop
   /-- Every variable, with its initial value for the given load bias. An
       initializer may contain addresses. -/
@@ -74,7 +75,7 @@ theorem Completes.iff_run {L depth pcs n} (h : Completes L depth pcs n) {bias s}
 /-- The table lists exactly the parts of the program. -/
 structure Parts.Lists (L : Parts) (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   main : ∀ a, L.main a ↔ ∃ f ∈ T, f.id = p.prog_main ∧ f.addr = a
-  code : ∀ a xs, L.code a xs ↔ ∃ f ∈ T, f.addr = a ∧ f.body = xs
+  code : ∀ a xs, L.code a xs ↔ ∃ f ∈ T, (a,xs) ∈ f.texts
   data : ∀ bias, (L.fixed → bias = 0) → ∀ a xs, L.data bias a xs ↔ ∃ v ∈ V, v.addr = a ∧ v.load bias = xs
   fixed : ∀ f ∈ T, f.fixed = true → L.fixed
   gate : ∀ a name sg, L.gate a name sg ↔ ∃ f ∈ T, ∃ x ∈ f.imports, x.addr = a ∧ x.name = name ∧ x.sig = sg
@@ -85,10 +86,10 @@ theorem Parts.Lists.caller {L : Parts} {p T V} (h : L.Lists p T V) {bias depth s
   · intro c
     have data := h.data bias c.still
     refine ⟨c.still,fun f hf hid => c.rip _ ((h.main _).mpr ⟨f,hf,hid,rfl⟩),
-      fun f hf => c.code _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),
+      fun f hf x hx => c.code _ _ ((h.code _ _).mpr ⟨f,hf,hx⟩),
       fun v hv => c.data _ _ ((data _ _).mpr ⟨v,hv,rfl,rfl⟩),fun f hf hx => c.still (h.fixed f hf hx),
-      fun f hf => c.range _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),fun v hv => ?_,c.room,c.high,
-      fun f hf => c.apart _ _ ((h.code _ _).mpr ⟨f,hf,rfl,rfl⟩),fun v hv => ?_⟩
+      fun f hf x hx => c.range _ _ ((h.code _ _).mpr ⟨f,hf,hx⟩),fun v hv => ?_,c.room,c.high,
+      fun f hf x hx => c.apart _ _ ((h.code _ _).mpr ⟨f,hf,hx⟩),fun v hv => ?_⟩
     · have := c.extent _ _ ((data _ _).mpr ⟨v,hv,rfl,rfl⟩)
       rwa [v.load_length] at this
     · have := c.clear _ _ ((data _ _).mpr ⟨v,hv,rfl,rfl⟩)
@@ -99,17 +100,17 @@ theorem Parts.Lists.caller {L : Parts} {p T V} (h : L.Lists p T V) {bias depth s
       e.room,e.high,fun a xs ha => ?_,fun a xs ha => ?_⟩
     · obtain ⟨f,hf,hid,rfl⟩ := (h.main a).mp ha
       exact e.rip f hf hid
-    · obtain ⟨f,hf,rfl,rfl⟩ := (h.code _ _).mp ha
-      exact e.code f hf
+    · obtain ⟨f,hf,hx⟩ := (h.code _ _).mp ha
+      exact e.code f hf _ hx
     · obtain ⟨v,hv,rfl,rfl⟩ := (data _ _).mp ha
       exact e.data v hv
-    · obtain ⟨f,hf,rfl,rfl⟩ := (h.code _ _).mp ha
-      exact e.range f hf
+    · obtain ⟨f,hf,hx⟩ := (h.code _ _).mp ha
+      exact e.range f hf _ hx
     · obtain ⟨v,hv,rfl,rfl⟩ := (data _ _).mp ha
       rw [v.load_length]
       exact e.extent v hv
-    · obtain ⟨f,hf,rfl,rfl⟩ := (h.code _ _).mp ha
-      exact e.apart f hf
+    · obtain ⟨f,hf,hx⟩ := (h.code _ _).mp ha
+      exact e.apart f hf _ hx
     · obtain ⟨v,hv,rfl,rfl⟩ := (data _ _).mp ha
       rw [v.load_length]
       exact e.clear v hv

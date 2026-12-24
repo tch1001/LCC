@@ -21,18 +21,19 @@ open Binary.Calls (Image Image.parts Answers checkImageWith)
 
 variable {L : Library} {opts : Pipeline.Options} {fuel asmFuel : Nat} {env : Preprocess.Env}
   {name source candidate : String} {exe : ByteArray} {i : Image} {depth : Nat} {t : Trace} {r : Int32}
-  {c : Capture} {q' q : Asm.program}
+  {c : Capture} {q' q : Asm.program} {temps : Bool}
 
 /-- The compiler with all checks, for units that call functions of the
     library `L`, also with arguments beyond the parameters as in
     `printf("%d", x)`. The result has the trace of the compiler run, the
     exit value, the events, and the expanded Asm twice: with an import for
-    each kind of such a call, and as the compiler prints it. -/
+    each kind of such a call, and as the compiler prints it. With `temps`,
+    functions of the text can return structures. -/
 def compileText (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (env : Preprocess.Env)
-    (name source candidate : String) :
+    (name source candidate : String) (temps : Bool := false) :
     Option (Capture × Int32 × Trace × Asm.program × Asm.program) := do
-  let (c, r, t) ← read (linked L.model) opts fuel env name source candidate
-  let (q', q) ← compileWideExpanded L opts name c asmFuel
+  let (c, r, t) ← read (linked L.model temps) opts fuel env name source candidate
+  let (q', q) ← compileWideExpanded L opts name c asmFuel temps
   return (c, r, t, q', q)
 
 /-- **From raw text to expanded Asm, with events.** If all checks succeed,
@@ -41,10 +42,10 @@ def compileText (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (en
     no other one. `q` is what the compiler prints for the text. It is the
     code of `q'` with the declared names of the functions that it calls. -/
 theorem compileText_correct (hL : Honest L) (hP : Plain L.model)
-    (h : compileText L opts fuel asmFuel env name source candidate = some (c, r, t, q', q)) :
-    (∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r) ∧
+    (h : compileText L opts fuel asmFuel env name source candidate temps = some (c, r, t, q', q)) :
+    (∀ b, LinkedBehavior L.model env name source b temps ↔ b = .Terminates t r) ∧
     (∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (meaning L) q') b ↔
-      LinkedBehavior L.model env name source b) ∧
+      LinkedBehavior L.model env name source b temps) ∧
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
       restore (Cfrontend.C2CProof.Objects.baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q := by
   simp only [compileText, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
@@ -52,21 +53,22 @@ theorem compileText_correct (hL : Honest L) (hP : Plain L.model)
   cases eq
   have input := read_sound h
   obtain ⟨p, trace, expansion, restored, asm⟩ :=
-    compileWideExpanded_behaviors input.execution hL hP ⟨fuel, input.typed⟩ compiled
-  have only : ∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r := by
+    compileWideExpanded_behaviors input.execution hL hP (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) compiled
+  have only : ∀ b, LinkedBehavior L.model env name source b temps ↔ b = .Terminates t r := by
     refine fun b => ⟨?_, fun eq => ⟨r, t, input.sourceReturn, eq⟩⟩
     rintro ⟨v, u, hv, rfl⟩
     cases hv.unique input.sourceReturn
     rfl
   exact ⟨only, fun b => (asm b).trans (only b).symm, p, trace, expansion, restored⟩
 
-/-- An instance without a premise, with the console functions. -/
+/-- An instance without a premise, with the console functions and the builtin
+    functions. -/
 theorem compileConsoleText_correct
-    (h : compileText CSemantics.Objects.Console.library opts fuel asmFuel env name source candidate =
+    (h : compileText console opts fuel asmFuel env name source candidate temps =
       some (c, r, t, q', q)) (b : ProgramBehavior) :
-    ProgramBehaves (AsmexpandProof.Open.semantics (meaning CSemantics.Objects.Console.library) q') b ↔
-      LinkedBehavior CSemantics.Objects.Console.model env name source b :=
-  (compileText_correct honest_console plain_console h).2.1 b
+    ProgramBehaves (AsmexpandProof.Open.semantics (meaning console) q') b ↔
+      LinkedBehavior console.model env name source b temps :=
+  (compileText_correct (.builtins _) plain_console_builtins h).2.1 b
 
 /-! ## Images -/
 
@@ -75,8 +77,9 @@ theorem compileConsoleText_correct
     has the image with its expanded Asm program and symbol names, the exit
     value, the events and the stack depth. -/
 def compileImage (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (env : Preprocess.Env)
-    (name source candidate : String) (exe : ByteArray) : Option (Image × Int32 × Trace × Nat) := do
-  let (c, r, t, q, _) ← compileText L opts fuel asmFuel env name source candidate
+    (name source candidate : String) (exe : ByteArray) (temps : Bool := false) :
+    Option (Image × Int32 × Trace × Nat) := do
+  let (c, r, t, q, _) ← compileText L opts fuel asmFuel env name source candidate temps
   let names := Binary.names (withImports c.tr (importsOf c.tr)).c2cState.atoms
   let depth ← checkImageWith (meaning L) names q exe asmFuel
   return (⟨names, q, exe⟩, r, t, depth)
@@ -89,8 +92,8 @@ def compileImage (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (e
     makes the events `t` and returns `r`. `Answers.unique` says that no
     other execution exists. -/
 theorem compileImage_correct (hL : Honest L) (hP : Plain L.model)
-    (h : compileImage L opts fuel asmFuel env name source candidate exe = some (i, r, t, depth)) :
-    i.exe = exe ∧ (∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r) ∧
+    (h : compileImage L opts fuel asmFuel env name source candidate exe temps = some (i, r, t, depth)) :
+    i.exe = exe ∧ (∀ b, LinkedBehavior L.model env name source b temps ↔ b = .Terminates t r) ∧
     ∃ pcs, Answers (meaning L) i.parts depth pcs t r := by
   simp only [compileImage, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
   obtain ⟨c, r', t', q', q, h, d, checked, eq⟩ := h
@@ -102,7 +105,7 @@ theorem compileImage_correct (hL : Honest L) (hP : Plain L.model)
 /-- Callers exist, for every load address below 2^45 unless the image has
     absolute addresses. -/
 theorem compileImage_inhabited
-    (h : compileImage L opts fuel asmFuel env name source candidate exe = some (i, r, t, depth))
+    (h : compileImage L opts fuel asmFuel env name source candidate exe temps = some (i, r, t, depth))
     {bias sp ra : Nat} (still : i.parts.fixed → bias = 0) (low : bias ≤ 2^45) (room : 2^46 + depth ≤ sp)
     (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : Binary.Calls.State) :
     ∃ s', Binary.Calls.Caller i.parts bias depth s' ∧ Binary.Calls.Framed sp ra s s' := by
@@ -111,13 +114,14 @@ theorem compileImage_inhabited
   cases eq
   exact Binary.Calls.checkImageWith_inhabited checked still low room high hra s
 
-/-- An instance without a premise, with the console functions. -/
+/-- An instance without a premise, with the console functions and the builtin
+    functions. -/
 theorem compileConsoleImage_correct
-    (h : compileImage CSemantics.Objects.Console.library opts fuel asmFuel env name source candidate exe =
+    (h : compileImage console opts fuel asmFuel env name source candidate exe temps =
       some (i, r, t, depth)) :
     i.exe = exe ∧
-    (∀ b, LinkedBehavior CSemantics.Objects.Console.model env name source b ↔ b = .Terminates t r) ∧
-    ∃ pcs, Answers (meaning CSemantics.Objects.Console.library) i.parts depth pcs t r :=
-  compileImage_correct honest_console plain_console h
+    (∀ b, LinkedBehavior console.model env name source b temps ↔ b = .Terminates t r) ∧
+    ∃ pcs, Answers (meaning console) i.parts depth pcs t r :=
+  compileImage_correct (.builtins _) plain_console_builtins h
 
 end LCC.Integration.Source

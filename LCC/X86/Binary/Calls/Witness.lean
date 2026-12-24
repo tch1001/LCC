@@ -7,9 +7,10 @@ namespace LCC.Binary.Calls
 
 open Asm AsmexpandProof Elf
 
-/-- Link-time addresses and loaded bytes of all functions and variables. -/
+/-- Link-time addresses and loaded bytes of all functions, constants and
+    variables. -/
 def pieces (T : List Fn) (V : List Var) (bias : Nat) : List (Nat × Bytes) :=
-  T.map (fun f => (f.addr,f.body)) ++ V.map fun v => (v.addr,v.load bias)
+  T.flatMap Fn.texts ++ V.map fun v => (v.addr,v.load bias)
 
 def covers (bias a : Nat) (x : Nat × Bytes) : Bool :=
   decide (bias + x.1 ≤ a ∧ a < bias + x.1 + x.2.length)
@@ -31,24 +32,45 @@ theorem callerState_rsp {P main bias sp ra s} :
     (callerState P main bias sp ra s).regs rsp = BitVec.ofNat 64 sp :=
   show set s.regs rsp (BitVec.ofNat 64 sp) rsp = _ from if_pos rfl
 
+theorem Linked.text_disjoint {p T V} (h : Linked p T V) {f g : Fn} (hf : f ∈ T) (hg : g ∈ T) {x y : Nat × Bytes}
+    (hx : x ∈ f.texts) (hy : y ∈ g.texts) : x = y ∨ Separate x.1 x.2.length y.1 y.2.length := by
+  rcases List.mem_cons.mp hx with rfl | hx <;> rcases List.mem_cons.mp hy with rfl | hy
+  · rcases h.packed f hf g hg with e | e
+    · exact .inl (by rw [nodup_map h.distinct f hf g hg e])
+    · exact .inr e
+  · exact .inr ((h.pooled g hg y hy).1 f hf).symm
+  · exact .inr ((h.pooled f hf x hx).1 g hg)
+  · exact (h.pooled f hf x hx).2 g hg y hy
+
 /-- Two pieces with a common address have the same byte there. -/
 theorem Linked.disjoint {p T V} (h : Linked p T V) {x y : Nat × Bytes} {bias : Nat} (hx : x ∈ pieces T V bias)
     (hy : y ∈ pieces T V bias) {a : Nat} (cx : covers bias a x = true) (cy : covers bias a y = true) :
     x.2[a - (bias + x.1)]? = y.2[a - (bias + y.1)]? := by
   have cx := of_decide_eq_true cx
   have cy := of_decide_eq_true cy
-  rcases List.mem_append.mp hx with hx | hx <;> rcases List.mem_append.mp hy with hy | hy <;>
-    obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx <;> obtain ⟨g,hg,rfl⟩ := List.mem_map.mp hy <;>
-    dsimp only at cx cy <;> try rw [Var.load_length] at cx
-  all_goals try rw [Var.load_length] at cy
-  · rcases h.packed f hf g hg with e | e
-    · rw [nodup_map h.distinct f hf g hg e]
+  rcases List.mem_append.mp hx with hx | hx <;> rcases List.mem_append.mp hy with hy | hy
+  · obtain ⟨f,hf,hx⟩ := List.mem_flatMap.mp hx
+    obtain ⟨g,hg,hy⟩ := List.mem_flatMap.mp hy
+    rcases h.text_disjoint hf hg hx hy with e | e
+    · rw [e]
     · omega
-  · have := h.constant f hf g hg
+  · obtain ⟨f,hf,hx⟩ := List.mem_flatMap.mp hx
+    obtain ⟨g,hg,rfl⟩ := List.mem_map.mp hy
+    dsimp only at cy
+    rw [Var.load_length] at cy
+    have := h.constant f hf x hx g hg
     omega
-  · have := h.constant g hg f hf
+  · obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx
+    obtain ⟨g,hg,hy⟩ := List.mem_flatMap.mp hy
+    dsimp only at cx
+    rw [Var.load_length] at cx
+    have := h.constant g hg y hy f hf
     omega
-  · rcases h.single f hf g hg with e | e | ⟨_,_,e⟩
+  · obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx
+    obtain ⟨g,hg,rfl⟩ := List.mem_map.mp hy
+    dsimp only at cx cy
+    rw [Var.load_length] at cx cy
+    rcases h.single f hf g hg with e | e | ⟨_,_,e⟩
     · rw [nodup_map h.names f hf g hg e]
     · omega
     · have := Var.meets_get e bias (a := a - bias) (by omega) (by omega) (by omega) (by omega)
@@ -76,14 +98,16 @@ theorem Linked.piece {p T V} (h : Linked p T V) {x : Nat × Bytes} {bias : Nat}
 
 theorem Linked.high {p T V} (h : Linked p T V) {x : Nat × Bytes} {bias : Nat} (hx : x ∈ pieces T V bias) :
     x.1 + x.2.length ≤ 2^45 := by
-  rcases List.mem_append.mp hx with hx | hx <;> obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx
-  · exact h.bounded f hf
-  · dsimp only
+  rcases List.mem_append.mp hx with hx | hx
+  · obtain ⟨f,hf,hx⟩ := List.mem_flatMap.mp hx
+    exact h.bounded f hf x hx
+  · obtain ⟨f,hf,rfl⟩ := List.mem_map.mp hx
+    dsimp only
     rw [Var.load_length]
     exact h.extent f hf
 
-theorem mem_function {T V bias} {f : Fn} (h : f ∈ T) : (f.addr,f.body) ∈ pieces T V bias :=
-  List.mem_append_left _ (List.mem_map.mpr ⟨f,h,rfl⟩)
+theorem mem_function {T V bias} {f : Fn} (h : f ∈ T) {x} (hx : x ∈ f.texts) : x ∈ pieces T V bias :=
+  List.mem_append_left _ (List.mem_flatMap.mpr ⟨f,h,hx⟩)
 
 theorem mem_variable {T V bias} {v : Var} (h : v ∈ V) : (v.addr,v.load bias) ∈ pieces T V bias :=
   List.mem_append_right _ (List.mem_map.mpr ⟨v,h,rfl⟩)
@@ -102,23 +126,23 @@ theorem Linked.caller {p T V} (h : Linked p T V) {bias depth sp ra : Nat} {s : S
     rw [hid, ← hid', h2] at h1
     rw [nodup_map h.distinct g hg f hf (Option.some.inj h1)]
     rfl
-  · intro g hg
-    have := h.bounded g hg
-    exact h.piece (mem_function hg) (by dsimp only; omega)
+  · intro g hg x hx
+    have := h.bounded g hg x hx
+    exact h.piece (mem_function hg hx) (by omega)
   · intro v hv
     have := h.extent v hv
     exact h.piece (mem_variable hv) (by dsimp only; rw [Var.load_length]; omega)
   · exact still
-  · intro g hg
-    have := h.bounded g hg
+  · intro g hg x hx
+    have := h.bounded g hg x hx
     omega
   · intro v hv
     have := h.extent v hv
     omega
   · rw [hsp]; omega
   · rw [hsp]; exact high
-  · intro g hg
-    have := h.bounded g hg
+  · intro g hg x hx
+    have := h.bounded g hg x hx
     rw [hsp]
     omega
   · intro v hv

@@ -1,4 +1,4 @@
-/- Concrete AMD64 execution of the decoded integer fragment, with one flat
+/- Concrete AMD64 execution of the decoded instructions, with one flat
    memory shared by code and stack. Every register, flag and byte has a
    value. Instructions are fetched from the current memory at RIP on every
    step, so nothing here assumes that code is immutable. Where the
@@ -13,11 +13,14 @@ namespace LCC.Binary.Calls
 abbrev Word := LCC.Int64
 abbrev Flags := Machine.Flags
 
+/-- Of the vector registers only the low 64 bits are present. No covered
+    instruction moves the upper half into the lower one. -/
 structure State where
   rip : Word
   regs : Reg → Word
   flags : Flags
   mem : Machine.Mem
+  xmm : Reg → Word
 
 /-- The stack pointer is register four. -/
 abbrev rsp : Reg := 4
@@ -71,6 +74,32 @@ theorem holds_cc (f : Flags) (c : Asm.Testcond) :
     holds f (cc c) = Machine.condition f (cc c) := by
   cases c <;> simp only [holds, cc, Machine.condition] <;>
     cases f .ZF <;> cases f .OF <;> cases f .SF <;> cases f .CF <;> rfl
+
+/-! ## Scalar floating point
+
+IEEE arithmetic is that of CompCert's `Float` and `Float32'`, with rounding
+to nearest and the NaN results of SSE2. So the state assumes the control
+word (MXCSR) of the ABI: exceptions masked, no flush to zero. -/
+
+def Calc.double : Calc → Float → Float → Float
+  | .add => Float.add | .mul => Float.mul | .sub => Float.sub | .div => Float.div
+
+def Calc.single : Calc → Float32' → Float32' → Float32'
+  | .add => Float32'.add | .mul => Float32'.mul | .sub => Float32'.sub | .div => Float32'.div
+
+/-- The low 64 bits of a register after an operation in single precision,
+    which leaves the other bits alone. -/
+def single (x : Word) (v : LCC.Int32) : Word := (x >>> 32) <<< 32 ||| v.setWidth 64
+
+/-- Comparison in both precisions. Unordered operands set all three flags. -/
+def orderFlags (equal atLeast ordered : Bool) : Flags
+  | .ZF => equal || !ordered
+  | .CF => !atLeast
+  | .PF => !ordered
+  | _ => false
+
+/-- Truncation, and the most negative number when the result does not fit. -/
+def fits {w : Nat} (x : Option (BitVec w)) : BitVec w := x.getD (BitVec.intMin w)
 
 section Arithmetic
 variable {w : Nat}
@@ -162,9 +191,46 @@ def Count.value (c : Count) (regs : Reg → Word) : Nat :=
 /-- An operation on a computed address. -/
 def Move.exec (m : Move) (p : Word) (s : State) : State :=
   match m with
+  | .loadV n d => { s with xmm := set s.xmm d (n.extend false (read s.mem p.toNat n.bytes)) }
+  | .storeV n x => { s with mem := write s.mem p.toNat (digits n.bytes (s.xmm x).toNat) }
+  | .mask xor d =>
+    let y := BitVec.ofNat 64 (read s.mem p.toNat 8)
+    { s with xmm := set s.xmm d (if xor then s.xmm d ^^^ y else s.xmm d &&& y) }
   | .load n sign d => { s with regs := set s.regs d (n.extend sign (read s.mem p.toNat n.bytes)) }
   | .store n x => { s with mem := write s.mem p.toNat (digits n.bytes (s.regs x).toNat) }
   | .lea d => { s with regs := set s.regs d p }
+
+/-- Scalar operations on vector registers. -/
+def Vector.exec (k : Vector) (s : State) : State :=
+  let x := s.xmm
+  let double (r : Reg) := Float.of_bits (x r)
+  let float (r : Reg) := Float32'.of_bits (low (x r))
+  match k with
+  | .copy d r => { s with xmm := set x d (x r) }
+  | .xor d r => { s with xmm := set x d (x d ^^^ x r) }
+  | .arith true k d r => { s with xmm := set x d (Float.to_bits (k.double (double d) (double r))) }
+  | .arith false k d r => { s with xmm := set x d (single (x d) (Float32'.to_bits (k.single (float d) (float r)))) }
+  | .sqrt d r => { s with xmm := set x d (Float.to_bits (Float.sqrt (double r))) }
+  | .compare true a b =>
+    let (a,b) := (double a,double b)
+    { s with flags := orderFlags (Float.cmp .Ceq a b) (Float.cmp .Cge a b) (Float.ordered a b) }
+  | .compare false a b =>
+    let (a,b) := (float a,float b)
+    { s with flags := orderFlags (Float32'.cmp .Ceq a b) (Float32'.cmp .Cge a b) (Float32'.ordered a b) }
+  | .toSingle d r => { s with xmm := set x d (single (x d) (Float32'.to_bits (Float.to_single (double r)))) }
+  | .toDouble d r => { s with xmm := set x d (Float.to_bits (Float.of_single (float r))) }
+  | .ofInt true wide d r =>
+    let v := if wide then Float.of_long (s.regs r) else Float.of_int (low (s.regs r))
+    { s with xmm := set x d (Float.to_bits v) }
+  | .ofInt false wide d r =>
+    let v := if wide then Float32'.of_long (s.regs r) else Float32'.of_int (low (s.regs r))
+    { s with xmm := set x d (single (x d) (Float32'.to_bits v)) }
+  | .toInt true wide d r =>
+    let v := double r
+    { s with regs := if wide then set s.regs d (fits (Float.to_long v)) else set32 s.regs d (fits (Float.to_int v)) }
+  | .toInt false wide d r =>
+    let v := float r
+    { s with regs := if wide then set s.regs d (fits (Float32'.to_long v)) else set32 s.regs d (fits (Float32'.to_int v)) }
 
 /-- One instruction, given the address of its successor. -/
 def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State :=
@@ -232,6 +298,13 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
   | .move m a => some (m.exec (a.eval r) t)
   | .rip m d => some (m.exec (next + BitVec.ofInt 64 d) t)
   | .movslq d x => some { t with regs := set r d ((low (r x)).signExtend 64) }
+  | .shld d x n =>
+    let n := n % 32
+    let v := low (r d) <<< n ||| low (r x) >>> (32 - n)
+    some { t with
+      regs := set32 r d (if n = 0 then low (r d) else v)
+      flags := if n = 0 then s.flags else settle (resultFlags v ((low (r d)).getLsbD (32-n)) none) choice }
+  | .vector k => some (k.exec t)
   | .jmp c disp =>
     let taken := (c.map (holds s.flags)).getD true
     some { s with rip := if taken then next + BitVec.ofInt 64 disp else next }

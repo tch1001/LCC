@@ -2,6 +2,7 @@
    are a function of the visited Asm states alone, so every compatible
    caller and every choice of undefined flags gives the same trace. -/
 import LCC.X86.Binary.Calls.Transfer
+import LCC.X86.Binary.Calls.Vectors
 
 namespace LCC.Binary.Calls
 
@@ -102,6 +103,13 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     exact lift (h.readAny_step good formed (fair checked) form place code sp next hx choices)
   | writeAny checked form place code next =>
     exact lift (h.writeAny_step good len formed deep (fair checked) form place code next hx choices)
+  | loadV form code place next => exact lift (h.loadV_step good formed form code place next hx choices)
+  | storeV form code place source next =>
+    exact lift (h.storeV_step good formed form code place source next hx choices)
+  | spillV form code clear next => exact lift (h.spillV_step good formed deep form code clear next hx choices)
+  | anyV checked form place code next =>
+    exact lift (h.anyV_step good len formed deep (fair checked) form place code next hx choices)
+  | constant form code place next => exact lift (h.constant_step good formed form code place next hx choices)
   | compare checked kind low code sp next =>
     exact lift (h.compare_step good formed deep (fair checked) kind low code sp next hx choices)
   | jump code label next => exact lift (h.jump_step good formed hc code label next hx choices)

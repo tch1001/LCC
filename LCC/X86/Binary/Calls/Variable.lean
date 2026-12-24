@@ -39,7 +39,7 @@ theorem Facts.write_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_store_inv hx
   exact h.data_store good formed hc code choices (storeOp_exec hc) (address_eval ge place h.regs)
-    (address_known place fun r hr => (h.clean r (clean r hr)).1) hst (source.imp_right (h.clean r)) next
+    (address_known place fun r hr => (h.clean r (clean r hr)).1) (h.regs r) hst (source.imp_right (h.clean r)) next
 
 /-- The value of a symbol and its loaded address. -/
 theorem named_clean {E : Env} {ge : genv} (good : E.Good ge) {id a} (h : Named E.table E.vars id a) (o : Ptrofs) :
@@ -106,7 +106,7 @@ theorem symbol_place {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {p
 /-- LEA leaves the flags alone, unlike the moves. -/
 theorem Facts.flagged {E : Env} {rs m s f k pc A e cs} (h : Facts E (nextinstr_nf rs) m s f k pc A e cs)
     (flags : FlagRel rs s.flags) : Facts E (nextinstr rs) m s f k pc A e cs :=
-  ⟨h.table,h.pc,h.sp,h.rip,fun r => h.regs r,flags,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,h.frame,
+  ⟨h.table,h.pc,h.sp,h.rip,fun r => h.regs r,flags,fun r => h.floats r,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,h.frame,
     ⟨h.kept.1,fun r hr => h.kept.2 r hr⟩,h.link,fun r hr => h.plain r hr,fun r hr => h.clean r hr⟩
 
 theorem Facts.readVar_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
@@ -135,7 +135,7 @@ theorem Facts.writeVar_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_store_inv hx
   have hcl := symbol_place good place rs
-  exact h.data_store good formed hc code choices rfl hcl.rel hcl.1 hst (source.imp_right (h.clean r)) next
+  exact h.data_store good formed hc code choices rfl hcl.rel hcl.1 (h.regs r) hst (source.imp_right (h.clean r)) next
 
 theorem Facts.variable_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {d id o disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)

@@ -9,12 +9,13 @@ work=$(mktemp -d .lake/checked-images.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 lcc=${LCC:-.lake/build/bin/lcc}
 runtime=${RUNTIME:-${COMPCERT_ROOT:-..}/runtime}
-if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 09 10 12 13 14 16 17 20 23 24 25 26 27 29 30 31 32 33 34 35; fi
+if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 09 10 11 12 13 14 16 17 20 23 24 25 26 27 29 30 31 32 33 34 35; fi
 pairs=()
 for number in "$@"; do
   src=$(ls tests/c/"$number"_*.c)
   for model in -pie -no-pie; do
-    "$lcc" -stdlib "$runtime" "$model" "$src" -o "$work/$number$model"
+    # shellcheck disable=SC2046
+    "$lcc" $(sed -n '1s|^// FLAGS: *||p' "$src") -stdlib "$runtime" "$model" "$src" -o "$work/$number$model"
     pairs+=("$src" "$work/$number$model")
   done
 done
