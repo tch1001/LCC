@@ -4,6 +4,9 @@
 
     lcc-arm [-target MODEL-ABI] [-marm|-mthumb] [-stack BYTES] [-fallback] [option ...]
             FILE.i [-o FILE.s]
+    lcc-arm -static [-target MODEL-ABI] [-stack BYTES] [option ...] FILE.i -o FILE
+
+  With -static the output is an executable for Linux.
 
   MODEL is one of armv6, armv6t2, armv7a, armv7r, armv7m and their big-endian
   forms armebv6, ...; ABI is eabi or eabihf. The default is armv7a-eabihf.
@@ -14,10 +17,15 @@
   one that defines a variadic function, is refused. With -fallback it is
   compiled with a warning: `AsmC.compile_backward` holds, which ends before
   the expansion of pseudo-instructions, as the theorem of CompCert does.
+  With -static the program must be complete, little-endian and in ARM state,
+  and use nothing from outside, not even CompCert's functions for 64-bit
+  division. No assembler or linker is used, and
+  `Pipeline.executable_correct` says that the process behaves as C allows.
+  Without -stack, 1 MiB is assumed to be enough (`executable_runnable`).
   The other options are the -f options of ccomp.
   The front end, the printer and this driver are not verified.
 -/
-import LCC.ARM.Pipeline
+import LCC.ARM.Machine.Executable
 
 namespace LCC.ARM.Main
 
@@ -42,6 +50,7 @@ structure Arguments where
   thumb : Option Bool := none
   stack : Option Int := none
   fallback : Bool := false
+  static : Bool := false
   input : Option String := none
   output : Option String := none
   flags : Clflags := Clflags.defaultFlags
@@ -74,6 +83,7 @@ def arguments (a : Arguments) : List String → Except String Arguments
   | "-stack" :: n :: rest => match n.toNat? with
     | some n => arguments { a with stack := some n } rest
     | none => .error "-stack needs a number of bytes"
+  | "-static" :: rest => arguments { a with static := true } rest
   | "-fallback" :: rest => arguments { a with fallback := true } rest
   | "-o" :: file :: rest => arguments { a with output := some file } rest
   | arg :: rest =>
@@ -86,6 +96,19 @@ def arguments (a : Arguments) : List String → Except String Arguments
 def fail (message : String) : IO UInt32 := do
   IO.eprintln s!"lcc-arm: error: {message}"
   return 2
+
+/-- Write an executable. -/
+def executable (a : Arguments) (o : Pipeline.Options) (input : String) (unit : Pipeline.Source o.cfg) : IO UInt32 := do
+  let some file := a.output | fail "-static needs an output file"
+  let size := (a.stack.getD 0x100000).toNat
+  match Pipeline.executable o size a.stack.isSome unit with
+  | .error e => fail s!"{input}: {e}"
+  | .ok contents =>
+    if a.stack.isNone then
+      IO.eprintln s!"lcc-arm: warning: {input}: {size} bytes of stack are assumed to be enough"
+    IO.FS.writeBinFile file contents
+    IO.setAccessRights file ⟨⟨true, true, true⟩, ⟨true, false, true⟩, ⟨true, false, true⟩⟩
+    return 0
 
 def main (argv : List String) : IO UInt32 := do
   let a ← match arguments {} argv with
@@ -100,6 +123,7 @@ def main (argv : List String) : IO UInt32 := do
     return 2
   | .ok (unit, warnings) =>
     warnings.forM IO.eprintln
+    if a.static then return ← executable a o input unit
     match Pipeline.run o a.stack a.fallback unit with
     | .error e => fail s!"{input}: {e}"
     | .ok out =>

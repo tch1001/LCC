@@ -506,6 +506,8 @@ import LCC.ARM.Machine.Data
 import LCC.ARM.Machine.Loader
 import LCC.ARM.Machine.Image
 import LCC.ARM.Machine.Process
+import LCC.ARM.Machine.Elf
+import LCC.ARM.Machine.Executable
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns

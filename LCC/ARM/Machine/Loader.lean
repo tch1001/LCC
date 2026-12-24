@@ -192,6 +192,7 @@ theorem World.move {A' : Place} {fixed : Address → Prop} {address : Ident → 
   · obtain ⟨a, ha, ho⟩ := h.external b ef hf
     exact ⟨a, same _ _ (wf.defs _ _ (Genv.funct_ptr_def hf)).1 ha, ho⟩
 
+omit [Caller] in
 theorem storeItems_congr {A' : Place} {syms : Symbols} (same : ∀ id b, syms id = some b → A b = A' b) (l : List InitData)
     (t : Table) (a : Address) : storeItems A syms t a l = storeItems A' syms t a l := by
   induction l generalizing t a with
@@ -206,6 +207,7 @@ theorem storeItems_congr {A' : Place} {syms : Symbols} (same : ∀ id b, syms id
       | some b => simp only [Option.bind_some, same id b h]
     simp only [storeItems, e, ih]
 
+omit [Caller] in
 theorem storeData_congr {A' : Place} {syms : Symbols} (same : ∀ id b, syms id = some b → A b = A' b) (l : List Def)
     (t : Table) (c : Cursor) : storeData A syms t c l = storeData A' syms t c l := by
   induction l generalizing t c with
@@ -240,6 +242,7 @@ structure Launch [Caller] (Z : Zones) (r : Loading) (size : Nat) (s : MState) : 
   data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
   rights : Suffices Z r size (s.x 13)
 
+omit [Caller] in
 theorem addAll_aligned (l : List Def) (c : Cursor) (code : c.code % 4 = 0) (data : c.data % 4 = 0)
     (h : ∀ b a, PTree.get b c.places = some a → a.toNat % 4 = 0) :
     ∀ b a, PTree.get b (c.addAll l).places = some a → a.toNat % 4 = 0 := by
@@ -256,6 +259,7 @@ theorem addAll_aligned (l : List Def) (c : Cursor) (code : c.code % 4 = 0) (data
       · rintro ⟨⟩; rw [BitVec.toNat_ofNat]; omega
       · exact h b a
 
+omit [Caller] in
 theorem addAll_mod (l : List Def) (c : Cursor) (data : c.data % 16 = 0) : (c.addAll l).data % 16 = 0 := by
   induction l generalizing c with
   | nil => exact data
