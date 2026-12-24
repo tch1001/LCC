@@ -1090,6 +1090,6 @@ theorem full_valueAt (e : C.exp) (t : Ctypes.type) (m : Mem) :
 
 theorem full_test (e : C.exp) (m : Mem) : Ref (test Γ m e) (test Γ m (full Γ.names e)) := by
   simp only [test, full_type]
-  exact (full_ref e m).bind fun _ _ _ _ hX => RefAt.step fun _ => RefAt.step fun _ => .done hX
+  exact RefAt.step' fun t ht => (used_ref (full_next ht m)).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
 
 end LCC.Cparser.CSemantics.Objects.Temp

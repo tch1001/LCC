@@ -474,8 +474,10 @@ def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
   converted Γ.names.toComposites (← Γ.type e) t (eval Γ m e)
 
+/-- The truth value of an expression. -/
 def test (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Bool) := do
-  let (v, m, X) ← value Γ m e
-  return (← Cop.bool_val v (← Γ.type e) m, m, X)
+  let t ← Γ.type e
+  let (v, m, X) ← rvalue Γ.names.toComposites t (eval Γ m e)
+  return (← Cop.bool_val v t m, m, X)
 
 end LCC.Cparser.CSemantics.Objects

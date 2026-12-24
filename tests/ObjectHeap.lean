@@ -29,7 +29,9 @@ theorem results_behaves {flags : Clflags} {initial : Env.Initial} {es : Elab.Ela
 
 #print axioms results_behaves
 
--- Two operands of a program with `malloc` can be exchanged without a look at permissions.
+-- `free` has a log with all that it depends on, so a call has the same result in every memory that
+-- agrees on that, whatever other calls have freed.
+example : (heap Console.model).Local ⟨false, false⟩ := heap_local Console.local
 example : (allocator Console.model).Local ⟨true, false⟩ := allocator_local Console.local rfl
 
 structure Run where
@@ -93,6 +95,8 @@ void down(struct cell *c){if(c){down(c->next); free(c);}} int main(void){struct 
 #guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return !p+f(p);}"
 #guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return (p?2:3)+f(p);}"
 #guard stuck "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return (_Bool)p+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int g(int *p){if(p) return 1; return 0;} int main(void){int *p=malloc(4); return g(p)+f(p);}"
+#guard stuck "int f(int *p){free(p); return 1;} int g(int *p){while(!p); return 0;} int main(void){int *p=malloc(4); return g(p)+f(p);}"
 -- A full expression ends before the next one, and other blocks do not matter.
 #guard prints "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4),*q=malloc(4); int r=p!=0; return r*10+f(p)+(q!=0);}" 12
 #guard prints "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return p && f(p);}" 1

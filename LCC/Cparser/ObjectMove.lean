@@ -69,7 +69,7 @@ theorem mask_get {b : Block} (hb : valid_block m b) (o : Int) :
   exact ZMap.get_mask (m.contents_default b) o
 
 theorem mask_agree (F : Block → Int → Prop) (m : Mem) : Agree F m (mask F m) :=
-  ⟨rfl, fun _ => rfl, fun b o hb hF => by rw [mask_get (perm_valid_block _ _ _ _ _ hb), if_pos hF]⟩
+  ⟨rfl, fun _ _ _ => rfl, fun _ _ => rfl, fun b o hb hF => by rw [mask_get (perm_valid_block _ _ _ _ _ hb), if_pos hF]⟩
 
 /-- The masked memory injects into every memory with the renamed bytes of `F`. The conditions are
     those of `Renaming.inject`, but contents only matter in `F`. -/
@@ -95,16 +95,18 @@ end LCC
 namespace LCC.Cparser.CSemantics.Objects
 open Mem (Agree)
 
+/-- The bytes in a log. -/
+def Uses (X : Log) (b : Block) (o : Int) : Prop := Reads X b o ∨ Writes X b o
+
 /-- A local computation with a counterpart in another memory. `w.left` only has to agree with `m`
-    on what the computation reads, for example `w.left = Mem.mask (Reads X) m`. -/
+    on what the computation reads and writes, for example `w.left = Mem.mask (Uses X) m`. -/
 theorem After.moved {α β : Type} {c : Mem → Option (Out α)} {c' : Mem → Option (Out β)}
     (hc : Local c) {r : World → α → β → Prop} {w : World} {m m₁ : Mem} {a : α} {X : Log}
-    (h : c m = some (a, m₁, X)) (hw : Agree (Reads X) m w.left)
+    (h : c m = some (a, m₁, X)) (hw : Agree (Uses X) m w.left)
     (hs : Sim w r (c w.left) (c' w.right)) :
-    ∃ a' X' u, w ≤ u ∧ c' w.right = some (a', u.right, X') ∧ Agree (grow (Reads X) X) m₁ u.left ∧
+    ∃ a' X' u, w ≤ u ∧ c' w.right = some (a', u.right, X') ∧ Agree (Uses X) m₁ u.left ∧
       LogRel u X X' ∧ r u a a' := by
-  obtain ⟨m₂, h₂, ha⟩ := (hc m a m₁ X h).2.2.2.2.2 _ _ hw (fun _ _ h => h)
-    (fun _ _ h => absurd h Writes.nil)
+  obtain ⟨m₂, h₂, ha⟩ := (hc m a m₁ X h).2.2.2.2.2 _ _ hw fun _ _ h => h
   obtain ⟨⟨a', m', X'⟩, h', u, hu, h₃, h₄, hX, hr⟩ := hs _ h₂
   dsimp only at h₃ h₄
   subst h₃ h₄

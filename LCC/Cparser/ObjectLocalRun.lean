@@ -182,11 +182,15 @@ def flatParams (N : Names) (f : C.fundef) : Bool :=
 theorem alloc_same {m m' : Mem} (h : Agree F m m') (lo hi : Int) :
     Agree F (Mem.alloc m lo hi).1 (Mem.alloc m' lo hi).1 ∧
       (Mem.alloc m' lo hi).2 = (Mem.alloc m lo hi).2 := by
-  refine ⟨⟨by simp only [Mem.alloc, h.next], fun b => ?_, fun b o hv hF => ?_⟩, h.next⟩
+  refine ⟨⟨by simp only [Mem.alloc, h.next], fun b o hF => ?_, fun b hF => ?_, fun b o hv hF => ?_⟩, h.next⟩
   · simp only [Mem.alloc, h.next, PMap.gsspec]
     split
     · rfl
-    · exact h.access b
+    · exact h.byte b o hF
+  · simp only [Mem.alloc, h.next, PMap.gsspec]
+    split
+    · rfl
+    · exact h.block b hF
   · simp only [Mem.alloc, h.next, PMap.gsspec]
     split
     · rfl
@@ -242,14 +246,22 @@ theorem allocate_perm : ∀ (ds : List (Nat × Int × Bool)) {m : Mem} {b : Bloc
         exact ⟨s, List.mem_cons_of_mem _ hs, h⟩
 
 theorem free_same {m m' m₁ : Mem} (h : Agree F m m') {b : Block} {lo hi : Int}
-    (hf : Mem.free m b lo hi = some m₁) : ∃ m₁', Mem.free m' b lo hi = some m₁' ∧ Agree F m₁ m₁' := by
+    (hf : Mem.free m b lo hi = some m₁) (hF : ∀ o, lo ≤ o → o < hi → F b o) :
+    ∃ m₁', Mem.free m' b lo hi = some m₁' ∧ Agree F m₁ m₁' := by
   have hf₀ := hf
   unfold Mem.free at hf
   split at hf
   · rename_i hr
     cases hf
-    refine ⟨_, if_pos (h.range_iff.mpr hr), h.next, fun c => ?_, fun c o hp => h.contents c o ?_⟩
-    · simp only [Mem.unchecked_free, PMap.gsspec, h.access]
+    refine ⟨_, if_pos ((h.range_iff hF).mpr hr), h.next, fun c o hc => ?_, fun c hc => ?_, fun c o hp => h.contents c o ?_⟩
+    · simp only [Mem.unchecked_free, PMap.gsspec]
+      split
+      · rename_i e; dsimp only; rw [h.byte b o (e ▸ hc)]
+      · exact h.byte c o hc
+    · simp only [Mem.unchecked_free, PMap.gsspec]
+      split
+      · rename_i e; rw [h.block b (e ▸ hc)]
+      · exact h.block c hc
     · exact Mem.perm_free_3 _ _ _ _ _ hf₀ _ _ _ _ hp
   · contradiction
 
@@ -264,16 +276,16 @@ theorem free_frame {m m₁ : Mem} {b n : Block} {lo hi : Int} (hb : ¬ Pos.lt b 
   · contradiction
 
 theorem free_list_same : ∀ {l : List (Block × Int × Int)} {m m' m₁ : Mem}, Agree F m m' →
-    Mem.free_list m l = some m₁ → ∃ m₁', Mem.free_list m' l = some m₁' ∧ Agree F m₁ m₁'
-  | [], _, _, _, h, hf => by cases hf; exact ⟨_, rfl, h⟩
-  | (b, lo, hi) :: l, m, m', m₁, h, hf => by
+    Mem.free_list m l = some m₁ → (∀ x ∈ l, ∀ o, F x.1 o) → ∃ m₁', Mem.free_list m' l = some m₁' ∧ Agree F m₁ m₁'
+  | [], _, _, _, h, hf, _ => by cases hf; exact ⟨_, rfl, h⟩
+  | (b, lo, hi) :: l, m, m', m₁, h, hf, hF => by
       simp only [Mem.free_list] at hf ⊢
       split at hf
       · contradiction
       · rename_i m₂ hm
-        obtain ⟨m₂', hm', h₂⟩ := free_same h hm
+        obtain ⟨m₂', hm', h₂⟩ := free_same h hm fun o _ _ => hF _ (.head _) o
         rw [hm']
-        exact free_list_same h₂ hf
+        exact free_list_same h₂ hf fun x hx => hF x (.tail _ hx)
 
 theorem free_list_frame : ∀ {l : List (Block × Int × Int)} {m m₁ : Mem} {n : Block},
     (∀ x ∈ l, ¬ Pos.lt x.1 n) → Mem.free_list m l = some m₁ → Frame n W m m₁
@@ -336,11 +348,11 @@ theorem assign_reads {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs}
 theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × Block × Int)}
     {vs : List Val} {m m₁ : Mem}, bindParams N ps E vs m = some m₁ →
     (∀ n, Pos.le n m.nextblock → (∀ s ∈ E, ¬ Pos.lt s.2.1 n) → Frame n W m m₁) ∧
-    ((∀ b o, Reads (paramReads N ps vs) b o → F b o) → ∀ m', Agree F m m' →
+    ((∀ b o, Reads (paramReads N ps vs) b o → F b o) → (∀ s ∈ E, ∀ o, F s.2.1 o) → ∀ m', Agree F m m' →
       ∃ m₁', bindParams N ps E vs m' = some m₁' ∧ Agree F m₁ m₁')
   | [], E, vs, m, m₁, h => by
       cases vs with
-      | nil => simp only [bindParams] at h ⊢; cases h; exact ⟨fun _ _ _ => .refl, fun _ m' hs => ⟨m', rfl, hs⟩⟩
+      | nil => simp only [bindParams] at h ⊢; cases h; exact ⟨fun _ _ _ => .refl, fun _ _ m' hs => ⟨m', rfl, hs⟩⟩
       | cons => simp [bindParams] at h
   | (i, t) :: ps, E, vs, m, m₁, h => by
       match E, vs, h with
@@ -359,11 +371,12 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
           rintro c i hc (h | h)
           · exact absurd (hw c i h ▸ hc) (hE _ (List.mem_cons_self ..))
           · exact h
-        · intro hp m' hs
+        · intro hp hE m' hs
           simp only [paramReads, ht] at hp
-          obtain ⟨m₂', e₁, hs₂⟩ := s₁ F m' hs (fun c i h => hp c i (Reads.append.mpr (.inl (assign_reads ha h))))
-            (fun _ _ h => absurd h Writes.nil)
-          obtain ⟨m₁', e₂, hs₁⟩ := s₂ (fun c i h => hp c i (Reads.append.mpr (.inr h))) m₂' (hs₂.mono fun _ _ _ h => .inl h)
+          obtain ⟨m₂', e₁, hs₂⟩ := s₁ F m' hs fun c i h => h.elim
+            (fun h => hp c i (Reads.append.mpr (.inl (assign_reads ha h)))) fun h => hw c i h ▸ hE _ (.head _) i
+          obtain ⟨m₁', e₂, hs₁⟩ := s₂ (fun c i h => hp c i (Reads.append.mpr (.inr h)))
+            (fun s hs => hE s (.tail _ hs)) m₂' hs₂
           exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨t, ht, Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩⟩, hs₁⟩
       | [], _, h => simp [bindParams] at h
       | _ :: _, [], h => simp [bindParams] at h
@@ -469,7 +482,7 @@ theorem runFun_local (hφ : LocalOracle φ calm) {f : C.fundef} (hn : nested f.f
   obtain ⟨hn₂, ha₂⟩ := bindParams_keeps _ hb
   have hle : Pos.le m.nextblock m₂.nextblock := by rw [hn₂]; exact (fr₁ _ (Pos.le_refl _)).next
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ?_,
-    fun hc b hv => ?_, fun hc b hv => ?_, fun F m' hs hr _ => ?_⟩
+    fun hc b hv => ?_, fun hc b hv => ?_, fun F m' hs hF => ?_⟩
   · have h₁ := fr₁ k hk
     have h₂ := (bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params hb).1 k
       (Pos.le_trans hk h₁.next) (hnew k hk)
@@ -508,29 +521,31 @@ theorem runFun_local (hφ : LocalOracle φ calm) {f : C.fundef} (hn : nested f.f
     | some p => exact absurd (by unfold Mem.perm; rw [h]; exact .perm_refl p) (none o k p)
   · let G : Block → Int → Prop := fun b o => F b o ∨ ¬ Pos.lt b m.nextblock
     have hG : Agree G m m' := hs.mono fun b o hv h => h.resolve_right fun h => h hv
+    have hE : ∀ s ∈ E, ∀ o, G s.2.1 o := fun s hs _ => .inr (hnew _ (Pos.le_refl _) s hs)
     obtain ⟨g₁, e₁⟩ := ag₁ G m' hG
     obtain ⟨m₂', e₂, g₂⟩ := (bindParams_local (W := fun _ _ => False) f.fd_params hb).2 (fun b o h => by
         by_cases hv : Pos.lt b m.nextblock
-        · exact .inl (hr b o (Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inl h), hv⟩)))
-        · exact .inr hv) _ g₁
+        · exact .inl (hF b o (.inl (Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inl h), hv⟩))))
+        · exact .inr hv) hE _ g₁
     obtain ⟨m₃', e₃, g₃⟩ := ag₃ G m₂' g₂ (fun b o h => by
         by_cases hv : Pos.lt b m.nextblock
-        · exact .inl (hr b o (Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inr h), hv⟩)))
-        · exact .inr hv) (fun _ _ h => absurd h Writes.nil)
+        · exact .inl (hF b o (h.imp (fun h => Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inr h), hv⟩))
+            fun h => Writes.settle.mpr (Writes.before.mpr ⟨Writes.append.mpr (.inr h), hv⟩)))
+        · exact .inr hv)
     obtain ⟨o', ho', hx'⟩ := Option.bind_eq_some_iff.mp e₃
-    obtain ⟨m₄', e₄, g₄⟩ := free_list_same g₃ hf
-    refine ⟨m₄', ?_, g₄.mono fun b o _ h => h.elim (fun h => .inl (.inl h)) fun h => ?_⟩
-    · unfold runFun
-      refine Option.bind_eq_some_iff.mpr ⟨_, hh, Option.bind_eq_some_iff.mpr ⟨_, hR,
-        Option.bind_eq_some_iff.mpr ⟨_, hds, Option.bind_eq_some_iff.mpr ⟨_, his, ?_⟩⟩⟩⟩
-      simp only [List.append_nil, e₁, hs.next]
-      refine Option.bind_eq_some_iff.mpr ⟨_, e₂, Option.bind_eq_some_iff.mpr ⟨_, ho',
-        Option.bind_eq_some_iff.mpr ⟨_, hx', ?_⟩⟩⟩
-      dsimp only
-      rw [hd]
-      exact Option.bind_eq_some_iff.mpr ⟨_, e₄, rfl⟩
-    · rcases Writes.before.mp (Writes.settle.mp h) with ⟨h, _⟩
-      exact .inr ((Writes.append.mp h).resolve_left (paramReads_writes _ _))
+    obtain ⟨m₄', e₄, g₄⟩ := free_list_same g₃ hf fun x hx o => by
+      obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
+      exact hE s (List.mem_of_mem_take hs) o
+    refine ⟨m₄', ?_, g₄.mono fun b o _ h => .inl h⟩
+    unfold runFun
+    refine Option.bind_eq_some_iff.mpr ⟨_, hh, Option.bind_eq_some_iff.mpr ⟨_, hR,
+      Option.bind_eq_some_iff.mpr ⟨_, hds, Option.bind_eq_some_iff.mpr ⟨_, his, ?_⟩⟩⟩⟩
+    simp only [List.append_nil, e₁, hs.next]
+    refine Option.bind_eq_some_iff.mpr ⟨_, e₂, Option.bind_eq_some_iff.mpr ⟨_, ho',
+      Option.bind_eq_some_iff.mpr ⟨_, hx', ?_⟩⟩⟩
+    dsimp only
+    rw [hd]
+    exact Option.bind_eq_some_iff.mpr ⟨_, e₄, rfl⟩
 
 /-- The functions that a unit has after the passes. -/
 def Plain (code : Block → Option C.fundef) : Prop :=
