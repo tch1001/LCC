@@ -991,7 +991,7 @@ theorem type_conditional_cast {t1 t2 t : Ctypes.type}
     all_goals simp [typeconv, remove_attributes, change_attributes]
   have hfallback (hc : type_combine (typeconv t1) (typeconv t2) = .ok t) :
       wt_cast t1 t /\ wt_cast t2 t := by
-    obtain ⟨h1, h2⟩ := @type_combine_cast (typeconv t1) (typeconv t2) t
+    obtain ⟨h1, h2⟩ := @type_combine_cast _ (typeconv t1) (typeconv t2) t
       hc (hshape t1) (hshape t2)
     exact ⟨typeconv_cast h1, typeconv_cast h2⟩
   cases tc1 : typeconv t1 <;> cases tc2 : typeconv t2 <;>
@@ -1061,8 +1061,8 @@ theorem econst_int_sound (n : Int32) (sg : signedness) :
 
 theorem econst_ptr_int_sound (n : Int32) (ty : Ctypes.type) :
     wt_expr ce e (econst_ptr_int n ty) := by
-  simp only [econst_ptr_int, Archi.ptr64, ↓reduceIte]
-  exact wt_rvalue.wt_Eval _ _ (.wt_val_long_pointer _ _ _ rfl)
+  simp only [econst_ptr_int, Archi.ptr64, Bool.false_eq_true, ↓reduceIte]
+  exact wt_rvalue.wt_Eval _ _ (.wt_val_int_pointer _ _ _ rfl)
 
 theorem econst_long_sound (n : Int64) (sg : signedness) :
     wt_expr ce e (econst_long n sg) := by
@@ -1070,8 +1070,8 @@ theorem econst_long_sound (n : Int64) (sg : signedness) :
 
 theorem econst_ptr_long_sound (n : Int64) (ty : Ctypes.type) :
     wt_expr ce e (econst_ptr_long n ty) := by
-  simp only [econst_ptr_long, Archi.ptr64, ↓reduceIte]
-  exact wt_rvalue.wt_Eval _ _ (.wt_val_long_pointer _ _ _ rfl)
+  simp only [econst_ptr_long, Archi.ptr64, Bool.false_eq_true, ↓reduceIte]
+  exact wt_rvalue.wt_Eval _ _ (.wt_val_int_pointer _ _ _ rfl)
 
 theorem econst_float_sound (n : Float) : wt_expr ce e (econst_float n) := by
   exact wt_rvalue.wt_Eval _ _ (.wt_val_float n noattr)
@@ -1954,21 +1954,19 @@ theorem pres_sem_cmp {ty1 ty2 : Ctypes.type} {message : String}
   | cmp_case_pi sg =>
       simp only [sem_cmp, hc] at hsem
       cases v2 <;> simp [Archi.ptr64] at hsem
-      · exact cmp_ptr_wt hsem
+      all_goals exact cmp_ptr_wt hsem
   | cmp_case_ip sg =>
       simp only [sem_cmp, hc] at hsem
       cases v1 <;> simp [Archi.ptr64] at hsem
-      · exact cmp_ptr_wt hsem
+      all_goals exact cmp_ptr_wt hsem
   | cmp_case_pl =>
       simp only [sem_cmp, hc] at hsem
       cases v2 <;> simp [Archi.ptr64] at hsem
-      · exact cmp_ptr_wt hsem
-      · exact cmp_ptr_wt hsem
+      all_goals exact cmp_ptr_wt hsem
   | cmp_case_lp =>
       simp only [sem_cmp, hc] at hsem
       cases v1 <;> simp [Archi.ptr64] at hsem
-      · exact cmp_ptr_wt hsem
-      · exact cmp_ptr_wt hsem
+      all_goals exact cmp_ptr_wt hsem
   | cmp_default =>
       simp only [sem_cmp, hc] at hsem
       exact sem_binarith_bool_wt
@@ -1988,7 +1986,7 @@ private theorem sem_add_ptr_int_wt {ce : composite_env} {ty : Ctypes.type}
   all_goals subst v
   all_goals first
     | exact .wt_val_pointer _ _ _ _
-    | exact .wt_val_long_pointer _ _ _ rfl
+    | exact .wt_val_int_pointer _ _ _ rfl
 
 private theorem sem_add_ptr_long_wt {ce : composite_env} {ty : Ctypes.type}
     {v1 v2 v : Val} (h : sem_add_ptr_long ce ty v1 v2 = some v) :
@@ -1998,14 +1996,14 @@ private theorem sem_add_ptr_long_wt {ce : composite_env} {ty : Ctypes.type}
   all_goals subst v
   all_goals first
     | exact .wt_val_pointer _ _ _ _
-    | exact .wt_val_long_pointer _ _ _ rfl
+    | exact .wt_val_int_pointer _ _ _ rfl
 
 private theorem sem_sub_ptr_int_wt {ce : composite_env} {ty : Ctypes.type}
     {sg : signedness} {v1 v2 v : Val}
     (h : (match v1, v2 with
       | .Vptr b ofs, .Vint n =>
           some (.Vptr b (POfs.sub ofs
-            (I64.mul (POfs.repr (sizeof ce ty)) (ptrofs_of_int sg n))))
+            (I32.mul (POfs.repr (sizeof ce ty)) (ptrofs_of_int sg n))))
       | .Vint n1, .Vint n2 =>
           if Archi.ptr64 then none else
             some (.Vint (I32.sub n1 (I32.mul (I32.repr (sizeof ce ty)) n2)))
@@ -2018,13 +2016,13 @@ private theorem sem_sub_ptr_int_wt {ce : composite_env} {ty : Ctypes.type}
   all_goals subst v
   all_goals first
     | exact .wt_val_pointer _ _ _ _
-    | exact .wt_val_long_pointer _ _ _ rfl
+    | exact .wt_val_int_pointer _ _ _ rfl
 
 private theorem sem_sub_ptr_long_wt {ce : composite_env} {ty : Ctypes.type}
     {v1 v2 v : Val}
     (h : (match v1, v2 with
       | .Vptr b ofs, .Vlong n => some (.Vptr b
-          (POfs.sub ofs (I64.mul (POfs.repr (sizeof ce ty)) (POfs.of_int64 n))))
+          (POfs.sub ofs (I32.mul (POfs.repr (sizeof ce ty)) (POfs.of_int64 n))))
       | .Vint n1, .Vlong n2 =>
           if Archi.ptr64 then none else some (.Vint
             (I32.sub n1 (I32.mul (I32.repr (sizeof ce ty))
@@ -2037,7 +2035,7 @@ private theorem sem_sub_ptr_long_wt {ce : composite_env} {ty : Ctypes.type}
   all_goals subst v
   all_goals first
     | exact .wt_val_pointer _ _ _ _
-    | exact .wt_val_long_pointer _ _ _ rfl
+    | exact .wt_val_int_pointer _ _ _ rfl
 
 private theorem if_none_vint_shape (p : Prop) [Decidable p] (n : Int32) :
     match if p then (none : Option Val) else some (Vint n) with
@@ -2115,7 +2113,7 @@ theorem pres_sem_binop {ce : composite_env} {op : binary_operation}
           cases v1 <;> cases v2 <;> simp at hsem
           next b1 ofs1 b2 ofs2 =>
             rcases hsem with ⟨rfl, _, rfl⟩
-            exact .wt_val_long _ .Signed noattr
+            exact .wt_val_int _ .I32 .Signed noattr trivial
       | sub_default =>
           simp only [hc] at hty
           simp only [sem_sub, hc] at hsem
@@ -2245,11 +2243,11 @@ theorem has_rettype_wt_val {v : Val} {ty : Ctypes.type}
     | exact .wt_val_undef _
     | exact .wt_val_void _
     | exact .wt_val_long _ _ _
-    | exact .wt_val_ptr_long _ _ _ _ rfl
+    | exact .wt_val_ptr_int _ _ _ _ rfl
     | exact .wt_val_float _ _
     | exact .wt_val_single _ _
     | exact .wt_val_pointer _ _ _ _
-    | exact .wt_val_long_pointer _ _ _ rfl
+    | exact .wt_val_int_pointer _ _ _ rfl
     | exact .wt_val_array _ _ _ _ _
     | exact .wt_val_function _ _ _ _ _
     | exact .wt_val_struct _ _ _ _
@@ -2273,11 +2271,11 @@ private theorem access_mode_has_rettype_wt {ty : Ctypes.type}
   all_goals first
     | exact .wt_val_undef _
     | exact .wt_val_long _ _ _
-    | exact .wt_val_ptr_long _ _ _ _ rfl
+    | exact .wt_val_ptr_int _ _ _ _ rfl
     | exact .wt_val_float _ _
     | exact .wt_val_single _ _
     | exact .wt_val_pointer _ _ _ _
-    | exact .wt_val_long_pointer _ _ _ rfl
+    | exact .wt_val_int_pointer _ _ _ rfl
     | skip
   all_goals
     apply wt_val.wt_val_int
@@ -2550,10 +2548,10 @@ theorem wt_rred [ExternalCalls] {ge : Csem.genv} {tenv : typenv}
               exact hv
   | red_sizeof ty1 ty m =>
       cases hw
-      exact .wt_Eval _ _ (.wt_val_long _ .Unsigned noattr)
+      exact .wt_Eval _ _ (.wt_val_int _ .I32 .Unsigned noattr trivial)
   | red_alignof ty1 ty m =>
       cases hw
-      exact .wt_Eval _ _ (.wt_val_long _ .Unsigned noattr)
+      exact .wt_Eval _ _ (.wt_val_int _ .I32 .Unsigned noattr trivial)
   | red_assign b ofs ty1 bf v2 ty2 m v t m' v' hcast hassign =>
       cases hw with
       | wt_Eassign l r hl hr hwcast =>
@@ -3686,17 +3684,17 @@ theorem sem_cast_already_typed {v : Val} {t1 t2 : Ctypes.type} {m : Mem}
       cases sz <;> cases t1
       all_goals try cases ‹floatsize›
       all_goals simp_all [sem_cast, classify_cast, Archi.ptr64]
-      exact cast_int_bool_of_wt n sg hn
+      all_goals exact cast_int_bool_of_wt n sg hn
   | wt_val_ptr_int b ofs sg a hptr =>
-      simp [Archi.ptr64] at hptr
+      cases t1
+      all_goals try cases ‹intsize›
+      all_goals try cases ‹floatsize›
+      all_goals simp [sem_cast, classify_cast, Archi.ptr64]
   | wt_val_long n sg a =>
       cases t1
       all_goals try cases ‹floatsize›
       all_goals simp [sem_cast, classify_cast, Archi.ptr64]
-  | wt_val_ptr_long b ofs sg a hptr =>
-      cases t1
-      all_goals try cases ‹floatsize›
-      all_goals simp [sem_cast, classify_cast, Archi.ptr64]
+  | wt_val_ptr_long b ofs sg a hptr => cases hptr
   | wt_val_float f a =>
       cases t1
       all_goals try cases ‹floatsize›
@@ -3708,9 +3706,11 @@ theorem sem_cast_already_typed {v : Val} {t1 t2 : Ctypes.type} {m : Mem}
   | wt_val_pointer b ofs ty a =>
       cases t1 <;> simp [sem_cast, classify_cast, Archi.ptr64]
   | wt_val_int_pointer n ty a hptr =>
-      simp [Archi.ptr64] at hptr
-  | wt_val_long_pointer n ty a hptr =>
-      cases t1 <;> simp [sem_cast, classify_cast, Archi.ptr64]
+      cases t1
+      all_goals try cases ‹intsize›
+      all_goals try cases ‹floatsize›
+      all_goals simp [sem_cast, classify_cast, Archi.ptr64]
+  | wt_val_long_pointer n ty a hptr => cases hptr
   | wt_val_array b ofs ty sz a =>
       cases t1 <;> simp [sem_cast, classify_cast]
   | wt_val_function b ofs tyargs tyres cc =>

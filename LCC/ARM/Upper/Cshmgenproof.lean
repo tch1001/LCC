@@ -330,23 +330,21 @@ theorem make_longconst_correct (n : Int64) (e : Csharpminor.env)
 theorem make_ptrofsconst_correct (n : Int) (e : Csharpminor.env)
     (le : Csharpminor.temp_env) (m : Mem) :
     Csharpminor.EvalExpr ge e le m (make_ptrofsconst n)
-      (Vptrofs (POfs.repr n)) := by
-  simpa [make_ptrofsconst, Vptrofs, Archi.ptr64, POfs.to_int64_eq,
-      POfs.repr]
-    using make_longconst_correct ge (I64.repr n) e le m
+      (Vptrofs (POfs.repr n)) :=
+  make_intconst_correct ge (I32.repr n) e le m
 
 theorem make_singleoffloat_correct {a : Csharpminor.Expr} {n : Float}
     {e : Csharpminor.env} {le : Csharpminor.temp_env} {m : Mem}
     (heval : Csharpminor.EvalExpr ge e le m a (.Vfloat n)) :
     Csharpminor.EvalExpr ge e le m (make_singleoffloat a)
-      (.Vsingle (Float.to_single n)) := by
+      (.Vsingle (Conf.cfg.target.to_single n)) := by
   exact .eval_Eunop heval rfl
 
 theorem make_floatofsingle_correct {a : Csharpminor.Expr} {n : Float32'}
     {e : Csharpminor.env} {le : Csharpminor.temp_env} {m : Mem}
     (heval : Csharpminor.EvalExpr ge e le m a (.Vsingle n)) :
     Csharpminor.EvalExpr ge e le m (make_floatofsingle a)
-      (.Vfloat (Float.of_single n)) := by
+      (.Vfloat (Conf.cfg.target.of_single n)) := by
   exact .eval_Eunop heval rfl
 
 theorem make_floatofint_correct {a : Csharpminor.Expr} {n : Int32}
@@ -449,14 +447,50 @@ theorem make_cmpu_ne_zero_correct {e : Csharpminor.env}
               hsame
   | _ => exact hdefault
 
+private theorem of_optbool_ne_ptr {ob : Option Bool} {b : Block} {i : Ptrofs} :
+    Val.of_optbool ob ≠ .Vptr b i := by
+  cases ob with
+  | none => intro h; cases h
+  | some x => cases x <;> intro h <;> cases h
+
+private theorem map_of_bool_ne_ptr {ob : Option Bool} {b : Block} {i : Ptrofs} :
+    ob.map Val.of_bool ≠ some (.Vptr b i) := by
+  cases ob with
+  | none => intro h; cases h
+  | some x => cases x <;> intro h <;> cases h
+
+/-- The comparison of a valid pointer with the null pointer. -/
+private theorem cmpu_null_ptr {m : Mem} {b : Block} {i : Ptrofs} (c : Comparison)
+    (hvalid : Val.weak_valid_ptr (Mem.valid_pointer m) b (POfs.unsigned i) = true) :
+    Val.cmpu_bool (Mem.valid_pointer m) c (.Vptr b i) (.Vint I32.zero) = Val.cmp_different_blocks c := by
+  simp [Val.cmpu_bool, Archi.ptr64, hvalid, I32.eq_true]
+
 theorem make_cmpu_ne_zero_correct_ptr {e : Csharpminor.env}
     {le : Csharpminor.temp_env} {m : Mem} {a : Csharpminor.Expr}
     {b : Block} {i : Ptrofs}
-    (_heval : Csharpminor.EvalExpr ge e le m a (.Vptr b i))
-    (hptr : Archi.ptr64 = false)
-    (_hvalid : Mem.weak_valid_pointer m b (POfs.unsigned i) = true) :
+    (heval : Csharpminor.EvalExpr ge e le m a (.Vptr b i))
+    (_hptr : Archi.ptr64 = false)
+    (hvalid : Mem.weak_valid_pointer m b (POfs.unsigned i) = true) :
     Csharpminor.EvalExpr ge e le m (make_cmpu_ne_zero a) Vone := by
-  simp [Archi.ptr64] at hptr
+  have hvalid' : Val.weak_valid_ptr (Mem.valid_pointer m) b (POfs.unsigned i) = true := by
+    simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hvalid
+  have hdefault : Csharpminor.EvalExpr ge e le m
+      (.Ebinop (.Ocmpu .Cne) a (make_intconst I32.zero)) Vone := by
+    apply Csharpminor.EvalExpr.eval_Ebinop heval
+      (make_intconst_correct ge I32.zero e le m)
+    show some (Val.cmpu _ _ _ _) = _
+    rw [Val.cmpu, cmpu_null_ptr _ hvalid']
+    rfl
+  cases a with
+  | Ebinop op left right =>
+      cases op <;> try exact hdefault
+      all_goals
+        cases heval with
+        | eval_Ebinop hleft hright hop =>
+            first
+              | exact absurd (Option.some.inj hop) of_optbool_ne_ptr
+              | exact absurd hop map_of_bool_ne_ptr
+  | _ => exact hdefault
 
 theorem make_cast_int_correct {e : Csharpminor.env}
     {le : Csharpminor.temp_env} {m : Mem} {a : Csharpminor.Expr}
@@ -622,8 +656,10 @@ theorem make_cast_correct {e : Csharpminor.env}
       simp only [make_cast, hcase] at hmake
       cases hmake
       cases v <;> simp [sem_cast, hcase, Archi.ptr64] at hcast
-      cases hcast
-      exact make_cmpu_ne_zero_correct ge heval
+      · cases hcast
+        exact make_cmpu_ne_zero_correct ge heval
+      · obtain ⟨hweak, rfl⟩ := hcast
+        exact make_cmpu_ne_zero_correct_ptr ge heval rfl hweak
   | cast_case_l2bool =>
       simp only [make_cast, hcase] at hmake
       cases hmake
@@ -642,16 +678,6 @@ theorem make_cast_correct {e : Csharpminor.env}
             Val.of_bool, Vtrue, Vfalse, hzero]
       | Vptr block ofs =>
         simp [sem_cast, hcase, Archi.ptr64] at hcast
-        rcases hcast with ⟨hweak, hv'⟩
-        cases hv'
-        have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
-            (POfs.unsigned ofs) = true := by
-          simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
-        apply Csharpminor.EvalExpr.eval_Ebinop heval
-          (make_longconst_correct ge I64.zero e le m)
-        simp [Cminor.eval_binop, Val.cmplu, Val.cmplu_bool, Archi.ptr64,
-          hweak', Val.cmp_different_blocks, Val.of_bool, I64.eq_true,
-          Vone, Vtrue]
   | cast_case_f2bool =>
       simp only [make_cast, hcase] at hmake
       cases hmake
@@ -724,7 +750,12 @@ theorem make_boolean_correct {e : Csharpminor.env}
               make_cmpu_ne_zero_correct ge heval
           · rw [← hb]
             exact normalized_bool_of_val (I32.eq n I32.zero)
-      | Vptr block ofs => simp [bool_val, hclass, Archi.ptr64] at hbool
+      | Vptr block ofs =>
+          simp [bool_val, hclass, Archi.ptr64] at hbool
+          rcases hbool with ⟨hweak, rfl⟩
+          refine ⟨Vone, ?_, ?_⟩
+          · simpa only [make_boolean, hclass] using make_cmpu_ne_zero_correct_ptr ge heval rfl hweak
+          · simpa [Vone] using normalized_bool_of_val false
       | _ => simp [bool_val, hclass] at hbool
   | bool_case_l =>
       cases v with
@@ -744,18 +775,6 @@ theorem make_boolean_correct {e : Csharpminor.env}
             exact normalized_bool_of_val (I64.eq n I64.zero)
       | Vptr block ofs =>
           simp [bool_val, hclass, Archi.ptr64] at hbool
-          rcases hbool with ⟨hweak, rfl⟩
-          refine ⟨Vone, ?_, ?_⟩
-          · simp only [make_boolean, hclass]
-            have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
-                (POfs.unsigned ofs) = true := by
-              simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
-            apply Csharpminor.EvalExpr.eval_Ebinop heval
-              (make_longconst_correct ge I64.zero e le m)
-            simp [Cminor.eval_binop, Val.cmplu, Val.cmplu_bool, Archi.ptr64,
-              hweak', Val.cmp_different_blocks, Val.of_bool, I64.eq_true,
-              Vone, Vtrue]
-          · simpa [Vone] using normalized_bool_of_val false
       | _ => simp [bool_val, hclass] at hbool
   | bool_case_f =>
       cases v with
@@ -881,6 +900,16 @@ theorem make_notbool_correct {a c : Csharpminor.Expr}
               Val.of_optbool, Val.of_bool, Vtrue, Vfalse, hzero]
       | Vptr block ofs =>
           simp [sem_notbool, bool_val, hclass, Archi.ptr64] at hsem
+          rcases hsem with ⟨hweak, hv⟩
+          have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
+              (POfs.unsigned ofs) = true := by
+            simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
+          cases hv
+          apply Csharpminor.EvalExpr.eval_Ebinop heval
+            (make_intconst_correct ge I32.zero e le m)
+          show some (Val.cmpu _ _ _ _) = _
+          rw [Val.cmpu, cmpu_null_ptr _ hweak']
+          rfl
       | _ => simp [sem_notbool, bool_val, hclass] at hsem
   | bool_case_l =>
       simp only [make_notbool, hclass] at hmake
@@ -898,16 +927,6 @@ theorem make_notbool_correct {a c : Csharpminor.Expr}
             Val.of_bool, Vtrue, Vfalse]
       | Vptr block ofs =>
           simp [sem_notbool, bool_val, hclass, Archi.ptr64] at hsem
-          rcases hsem with ⟨hweak, hv⟩
-          have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
-              (POfs.unsigned ofs) = true := by
-            simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
-          cases hv
-          apply Csharpminor.EvalExpr.eval_Ebinop heval
-            (make_longconst_correct ge I64.zero e le m)
-          simp [Cminor.eval_binop, Val.cmplu, Val.cmplu_bool, Archi.ptr64,
-            hweak', Val.cmp_different_blocks, Val.of_bool, I64.eq_true,
-            Vfalse]
       | _ => simp [sem_notbool, bool_val, hclass] at hsem
   | bool_case_f =>
       simp only [make_notbool, hclass] at hmake
@@ -1177,10 +1196,11 @@ theorem make_binarith_int_correct :
 
 end MakeBin
 
-private theorem ptrofs_of_int_eq_cast_int_long
-    (si : signedness) (n : Int32) :
-    ptrofs_of_int si n = cast_int_long si n := by
-  cases si <;> rfl
+private theorem ptrofs_of_int_eq (si : signedness) (n : Int32) :
+    ptrofs_of_int si n = n := by
+  cases si
+  · exact I32.repr_signed n
+  · exact I32.repr_unsigned n
 
 private theorem make_add_ptr_int_correct
     {ty : Ctypes.type} {si : signedness}
@@ -1194,28 +1214,19 @@ private theorem make_add_ptr_int_correct
     Csharpminor.EvalExpr ge e le m c v := by
   unfold make_add_ptr_int at hmake
   obtain ⟨sz, hsize, hfinal⟩ := Res.bind_inversion hmake
-  simp only [Archi.ptr64, if_true] at hfinal
+  simp only [Archi.ptr64, Bool.false_eq_true, if_false] at hfinal
   cases hfinal
   rw [transl_sizeof hlink hsize]
   cases va <;> cases vb <;>
-    simp only [sem_add_ptr_int, Archi.ptr64, if_true] at hsem
+    simp only [sem_add_ptr_int, Archi.ptr64, Bool.false_eq_true, if_false, ptrofs_of_int_eq] at hsem
   all_goals try contradiction
   all_goals cases hsem
   all_goals
-    have hevalMul : Csharpminor.EvalExpr ge e le m
-        (.Ebinop .Omull
-          (make_longconst (I64.repr (Ctypes.sizeof prog.prog_comp_env ty)))
-          (make_longofint b si))
-        (.Vlong (I64.mul (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-          (cast_int_long si _))) :=
-      Csharpminor.EvalExpr.eval_Ebinop
-        (make_longconst_correct ge (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-          e le m)
-        (make_longofint_correct ge si hevalB) rfl
-    apply Csharpminor.EvalExpr.eval_Ebinop hevalA hevalMul
-  all_goals
-    simp [Cminor.eval_binop, Val.addl, Archi.ptr64, POfs.of_int64_eq, POfs.repr,
-      ptrofs_of_int_eq_cast_int_long]
+    apply Csharpminor.EvalExpr.eval_Ebinop hevalA
+      (Csharpminor.EvalExpr.eval_Ebinop
+        (make_intconst_correct ge (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+          e le m) hevalB rfl)
+    rfl
 
 private theorem make_add_ptr_long_correct
     {ty : Ctypes.type} {a b c : Csharpminor.Expr}
@@ -1228,24 +1239,19 @@ private theorem make_add_ptr_long_correct
     Csharpminor.EvalExpr ge e le m c v := by
   unfold make_add_ptr_long at hmake
   obtain ⟨sz, hsize, hfinal⟩ := Res.bind_inversion hmake
-  simp only [Archi.ptr64, if_true] at hfinal
+  simp only [Archi.ptr64, Bool.false_eq_true, if_false] at hfinal
   cases hfinal
   rw [transl_sizeof hlink hsize]
   cases va <;> cases vb <;>
-    simp only [sem_add_ptr_long, Archi.ptr64, if_true] at hsem
+    simp only [sem_add_ptr_long, Archi.ptr64, Bool.false_eq_true, if_false] at hsem
   all_goals try contradiction
   all_goals cases hsem
   all_goals
-    have hevalMul : Csharpminor.EvalExpr ge e le m
-        (.Ebinop .Omull
-          (make_longconst (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))) b)
-        (.Vlong (I64.mul (I64.repr (Ctypes.sizeof prog.prog_comp_env ty)) _)) :=
-      Csharpminor.EvalExpr.eval_Ebinop
-        (make_longconst_correct ge (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-          e le m) hevalB rfl
-    apply Csharpminor.EvalExpr.eval_Ebinop hevalA hevalMul
-  all_goals
-    simp [Cminor.eval_binop, Val.addl, Archi.ptr64, POfs.of_int64_eq, POfs.repr]
+    apply Csharpminor.EvalExpr.eval_Ebinop hevalA
+      (Csharpminor.EvalExpr.eval_Ebinop
+        (make_intconst_correct ge (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+          e le m) (Csharpminor.EvalExpr.eval_Eunop hevalB rfl) rfl)
+    rfl
 
 theorem make_add_correct (LINK : linkorder cunit prog) :
     binary_constructor_correct ge (make_add cunit.prog_comp_env)
@@ -1271,8 +1277,8 @@ theorem make_add_correct (LINK : linkorder cunit prog) :
       exact make_binarith_correct ge
         (fun _ x y => some (.Vint (I32.add x y)))
         (fun _ x y => some (.Vlong (I64.add x y)))
-        (fun x y => some (.Vfloat (Float.add x y)))
-        (fun x y => some (.Vsingle (Float32'.add x y)))
+        (fun x y => some (.Vfloat (Target.fp64.add Conf.cfg.target x y)))
+        (fun x y => some (.Vsingle (Target.fp32.add Conf.cfg.target x y)))
         .Oadd .Oadd .Oaddf .Oaddfs .Oaddl .Oaddl
         (by intros; rfl) (by intros; rfl) (by intros; rfl)
         (by intros; rfl) (by intros; rfl) (by intros; rfl)
@@ -1295,7 +1301,7 @@ private theorem make_sub_ptr_int_correct
     (hsem : (match va, vb with
       | .Vptr b₁ ofs₁, .Vint n₂ =>
           some (.Vptr b₁ (POfs.sub ofs₁
-            (I64.mul (POfs.repr (Ctypes.sizeof prog.prog_comp_env ty))
+            (I32.mul (POfs.repr (Ctypes.sizeof prog.prog_comp_env ty))
               (ptrofs_of_int si n₂))))
       | .Vint n₁, .Vint n₂ =>
           if Archi.ptr64 then none else some (.Vint
@@ -1312,27 +1318,19 @@ private theorem make_sub_ptr_int_correct
     :
     Csharpminor.EvalExpr ge e le m c v := by
   obtain ⟨sz, hsize, hfinal⟩ := Res.bind_inversion hmake
-  simp only [Archi.ptr64, if_true] at hfinal
+  simp only [Archi.ptr64, Bool.false_eq_true, if_false] at hfinal
   cases hfinal
   rw [transl_sizeof hlink hsize]
-  cases va <;> cases vb <;> simp only [Archi.ptr64, if_true] at hsem
+  cases va <;> cases vb <;>
+    simp only [Archi.ptr64, Bool.false_eq_true, if_false, ptrofs_of_int_eq] at hsem
   all_goals try contradiction
   all_goals cases hsem
   all_goals
-    have hevalMul : Csharpminor.EvalExpr ge e le m
-        (.Ebinop .Omull
-          (make_longconst (I64.repr (Ctypes.sizeof prog.prog_comp_env ty)))
-          (make_longofint b si))
-        (.Vlong (I64.mul (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-          (cast_int_long si _))) :=
-      Csharpminor.EvalExpr.eval_Ebinop
-        (make_longconst_correct ge (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-          e le m)
-        (make_longofint_correct ge si hevalB) rfl
-    apply Csharpminor.EvalExpr.eval_Ebinop hevalA hevalMul
-  all_goals
-    simp [Cminor.eval_binop, Val.subl, Archi.ptr64, POfs.of_int64_eq, POfs.repr,
-      ptrofs_of_int_eq_cast_int_long]
+    apply Csharpminor.EvalExpr.eval_Ebinop hevalA
+      (Csharpminor.EvalExpr.eval_Ebinop
+        (make_intconst_correct ge (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+          e le m) hevalB rfl)
+    rfl
 
 private theorem make_sub_ptr_long_correct
     {ty : Ctypes.type} {a b c : Csharpminor.Expr}
@@ -1350,7 +1348,7 @@ private theorem make_sub_ptr_long_correct
     (hsem : (match va, vb with
       | .Vptr b₁ ofs₁, .Vlong n₂ =>
           some (.Vptr b₁ (POfs.sub ofs₁
-            (I64.mul (POfs.repr (Ctypes.sizeof prog.prog_comp_env ty))
+            (I32.mul (POfs.repr (Ctypes.sizeof prog.prog_comp_env ty))
               (POfs.of_int64 n₂))))
       | .Vint n₁, .Vlong n₂ =>
           if Archi.ptr64 then none else some (.Vint
@@ -1367,23 +1365,18 @@ private theorem make_sub_ptr_long_correct
     :
     Csharpminor.EvalExpr ge e le m c v := by
   obtain ⟨sz, hsize, hfinal⟩ := Res.bind_inversion hmake
-  simp only [Archi.ptr64, if_true] at hfinal
+  simp only [Archi.ptr64, Bool.false_eq_true, if_false] at hfinal
   cases hfinal
   rw [transl_sizeof hlink hsize]
-  cases va <;> cases vb <;> simp only [Archi.ptr64, if_true] at hsem
+  cases va <;> cases vb <;> simp only [Archi.ptr64, Bool.false_eq_true, if_false] at hsem
   all_goals try contradiction
   all_goals cases hsem
   all_goals
-    have hevalMul : Csharpminor.EvalExpr ge e le m
-        (.Ebinop .Omull
-          (make_longconst (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))) b)
-        (.Vlong (I64.mul (I64.repr (Ctypes.sizeof prog.prog_comp_env ty)) _)) :=
-      Csharpminor.EvalExpr.eval_Ebinop
-        (make_longconst_correct ge (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-          e le m) hevalB rfl
-    apply Csharpminor.EvalExpr.eval_Ebinop hevalA hevalMul
-  all_goals
-    simp [Cminor.eval_binop, Val.subl, Archi.ptr64, POfs.of_int64_eq, POfs.repr]
+    apply Csharpminor.EvalExpr.eval_Ebinop hevalA
+      (Csharpminor.EvalExpr.eval_Ebinop
+        (make_intconst_correct ge (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+          e le m) (Csharpminor.EvalExpr.eval_Eunop hevalB rfl) rfl)
+    rfl
 
 theorem make_sub_correct (LINK : linkorder cunit prog) :
     binary_constructor_correct ge (make_sub cunit.prog_comp_env)
@@ -1403,8 +1396,8 @@ theorem make_sub_correct (LINK : linkorder cunit prog) :
       exact make_binarith_correct ge
         (fun _ x y => some (.Vint (I32.sub x y)))
         (fun _ x y => some (.Vlong (I64.sub x y)))
-        (fun x y => some (.Vfloat (Float.sub x y)))
-        (fun x y => some (.Vsingle (Float32'.sub x y)))
+        (fun x y => some (.Vfloat (Target.fp64.sub Conf.cfg.target x y)))
+        (fun x y => some (.Vsingle (Target.fp32.sub Conf.cfg.target x y)))
         .Osub .Osub .Osubf .Osubfs .Osubl .Osubl
         (by intros; rfl) (by intros; rfl) (by intros; rfl)
         (by intros; rfl) (by intros; rfl) (by intros; rfl)
@@ -1412,7 +1405,7 @@ theorem make_sub_correct (LINK : linkorder cunit prog) :
   | sub_case_pp ty =>
       simp only [hclass] at hmake hsem
       obtain ⟨sz, hsize, hfinal⟩ := Res.bind_inversion hmake
-      simp only [Archi.ptr64, if_true] at hfinal
+      simp only [Archi.ptr64, Bool.false_eq_true, if_false] at hfinal
       cases hfinal
       rw [transl_sizeof LINK hsize]
       cases va with
@@ -1423,52 +1416,52 @@ theorem make_sub_correct (LINK : linkorder cunit prog) :
               · simp only [if_pos hblock] at hsem
                 by_cases hbounds :
                     0 < Ctypes.sizeof prog.prog_comp_env ty ∧
-                      Ctypes.sizeof prog.prog_comp_env ty ≤ I64.max_signed
+                      Ctypes.sizeof prog.prog_comp_env ty ≤ I32.max_signed
                 · simp only [if_pos hbounds] at hsem
-                  have hval : v = .Vlong
-                      (I64.divs (POfs.sub ofs₁ ofs₂)
+                  have hval : v = .Vint
+                      (I32.divs (POfs.sub ofs₁ ofs₂)
                         (POfs.repr (Ctypes.sizeof prog.prog_comp_env ty))) := by
                     simpa [Vptrofs, Archi.ptr64, POfs.to_int64_eq] using hsem.symm
                   subst v
-                  have hsigned : I64.signed
-                      (I64.repr (Ctypes.sizeof prog.prog_comp_env ty)) =
+                  have hsigned : I32.signed
+                      (I32.repr (Ctypes.sizeof prog.prog_comp_env ty)) =
                       Ctypes.sizeof prog.prog_comp_env ty := by
-                    apply I64.signed_repr
-                    · unfold I64.min_signed
+                    apply I32.signed_repr
+                    · unfold I32.min_signed
                       omega
                     · exact hbounds.2
-                  have hzero : I64.eq
-                      (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-                      I64.zero = false := by
-                    cases hz : I64.eq
-                        (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-                        I64.zero with
+                  have hzero : I32.eq
+                      (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+                      I32.zero = false := by
+                    cases hz : I32.eq
+                        (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+                        I32.zero with
                     | false => rfl
                     | true =>
-                        have heq := I64.same_if_eq _ _ hz
-                        rw [heq, I64.signed_zero] at hsigned
+                        have heq := I32.same_if_eq _ _ hz
+                        rw [heq, I32.signed_zero] at hsigned
                         omega
-                  have hmone : I64.eq
-                      (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-                      I64.mone = false := by
-                    cases hm : I64.eq
-                        (I64.repr (Ctypes.sizeof prog.prog_comp_env ty))
-                        I64.mone with
+                  have hmone : I32.eq
+                      (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+                      I32.mone = false := by
+                    cases hm : I32.eq
+                        (I32.repr (Ctypes.sizeof prog.prog_comp_env ty))
+                        I32.mone with
                     | false => rfl
                     | true =>
-                        have heq := I64.same_if_eq _ _ hm
-                        rw [heq, I64.signed_mone] at hsigned
+                        have heq := I32.same_if_eq _ _ hm
+                        rw [heq, I32.signed_mone] at hsigned
                         omega
                   have hevalSub : Csharpminor.EvalExpr ge e le m
-                      (.Ebinop .Osubl a b)
-                      (.Vlong (POfs.sub ofs₁ ofs₂)) := by
+                      (.Ebinop .Osub a b)
+                      (.Vint (POfs.sub ofs₁ ofs₂)) := by
                     apply Csharpminor.EvalExpr.eval_Ebinop hevalA hevalB
-                    simp [Cminor.eval_binop, Val.subl, Archi.ptr64,
+                    simp [Cminor.eval_binop, Val.sub, Archi.ptr64,
                       hblock, POfs.to_int64_eq]
                   apply Csharpminor.EvalExpr.eval_Ebinop hevalSub
-                    (make_longconst_correct ge
-                      (I64.repr (Ctypes.sizeof prog.prog_comp_env ty)) e le m)
-                  simp [Cminor.eval_binop, Val.divls, hzero, hmone, POfs.repr]
+                    (make_intconst_correct ge
+                      (I32.repr (Ctypes.sizeof prog.prog_comp_env ty)) e le m)
+                  simp [Cminor.eval_binop, Val.divs, hzero, hmone, POfs.repr]
                 · simp [hbounds] at hsem
               · simp [hblock] at hsem
           | _ => simp at hsem
@@ -1480,8 +1473,8 @@ theorem make_mul_correct :
   exact make_binarith_correct ge
     (fun _ x y => some (.Vint (I32.mul x y)))
     (fun _ x y => some (.Vlong (I64.mul x y)))
-    (fun x y => some (.Vfloat (Float.mul x y)))
-    (fun x y => some (.Vsingle (Float32'.mul x y)))
+    (fun x y => some (.Vfloat (Target.fp64.mul Conf.cfg.target x y)))
+    (fun x y => some (.Vsingle (Target.fp32.mul Conf.cfg.target x y)))
     .Omul .Omul .Omulf .Omulfs .Omull .Omull
     (by intros; rfl) (by intros; rfl) (by intros; rfl)
     (by intros; rfl) (by intros; rfl) (by intros; rfl)
@@ -1502,8 +1495,8 @@ theorem make_div_correct :
         then none else some (.Vlong (I64.divs x y))
       | .Unsigned => if I64.eq y I64.zero then none
         else some (.Vlong (I64.divu x y)))
-    (fun x y => some (.Vfloat (Float.div x y)))
-    (fun x y => some (.Vsingle (Float32'.div x y)))
+    (fun x y => some (.Vfloat (Target.fp64.div Conf.cfg.target x y)))
+    (fun x y => some (.Vsingle (Target.fp32.div Conf.cfg.target x y)))
     .Odiv .Odivu .Odivf .Odivfs .Odivl .Odivlu
     (by intros; rfl) (by intros; rfl) (by intros; rfl)
     (by intros; rfl) (by intros; rfl) (by intros; rfl)
@@ -1864,8 +1857,11 @@ theorem make_cmp_ptr_correct {cmp : Comparison}
     (hevalB : Csharpminor.EvalExpr ge e le m b vb) :
     Csharpminor.EvalExpr ge e le m (make_cmp_ptr cmp a b) v := by
   apply Csharpminor.EvalExpr.eval_Ebinop hevalA hevalB
-  simpa [make_cmp_ptr, cmp_ptr, Archi.ptr64, Cminor.eval_binop,
-    Val.cmplu] using hsem
+  simp only [cmp_ptr, Archi.ptr64, Bool.false_eq_true, if_false] at hsem ⊢
+  show some (Val.of_optbool _) = _
+  cases hb : Val.cmpu_bool (Mem.valid_pointer m) cmp va vb with
+  | none => simp [hb] at hsem
+  | some r => cases r <;> simpa [hb, Val.of_optbool, Val.of_bool] using hsem
 
 theorem make_ptrofs_of_int_correct {e : Csharpminor.env}
     {le : Csharpminor.temp_env} {m : Mem} {a : Csharpminor.Expr}
@@ -1874,18 +1870,16 @@ theorem make_ptrofs_of_int_correct {e : Csharpminor.env}
     Csharpminor.EvalExpr ge e le m
       (if Archi.ptr64 then make_longofint a si else a)
       (Vptrofs (ptrofs_of_int si i)) := by
-  simpa [Archi.ptr64, Vptrofs, POfs.to_int64_eq,
-    ptrofs_of_int_eq_cast_int_long] using
-    (make_longofint_correct ge si heval)
+  rw [ptrofs_of_int_eq]
+  exact heval
 
 theorem make_ptrofs_of_int64_correct {e : Csharpminor.env}
     {le : Csharpminor.temp_env} {m : Mem} {a : Csharpminor.Expr}
     {i : Int64} (heval : Csharpminor.EvalExpr ge e le m a (.Vlong i)) :
     Csharpminor.EvalExpr ge e le m
       (if Archi.ptr64 then a else .Eunop .Ointoflong a)
-      (Vptrofs (POfs.of_int64 i)) := by
-  simpa [Archi.ptr64, Vptrofs, POfs.to_int64_eq,
-    POfs.of_int64_eq] using heval
+      (Vptrofs (POfs.of_int64 i)) :=
+  Csharpminor.EvalExpr.eval_Eunop heval rfl
 
 theorem make_cmp_correct (cmp : Comparison) :
     binary_constructor_correct ge (make_cmp cmp) (sem_cmp cmp) := by
@@ -1898,40 +1892,38 @@ theorem make_cmp_correct (cmp : Comparison) :
       cases hmake
       exact make_cmp_ptr_correct ge hsem hevalA hevalB
   | cmp_case_pi si =>
-      simp only [hclass, Archi.ptr64, if_true] at hmake hsem
+      simp only [hclass, Archi.ptr64, Bool.false_eq_true, if_false] at hmake hsem
       cases hmake
       cases vb with
       | Vint n =>
           exact make_cmp_ptr_correct ge hsem hevalA
             (make_ptrofs_of_int_correct ge si hevalB)
+      | Vptr block ofs => exact make_cmp_ptr_correct ge hsem hevalA hevalB
       | _ => simp at hsem
   | cmp_case_ip si =>
-      simp only [hclass, Archi.ptr64, if_true] at hmake hsem
+      simp only [hclass, Archi.ptr64, Bool.false_eq_true, if_false] at hmake hsem
       cases hmake
       cases va with
       | Vint n =>
           exact make_cmp_ptr_correct ge hsem
             (make_ptrofs_of_int_correct ge si hevalA) hevalB
+      | Vptr block ofs => exact make_cmp_ptr_correct ge hsem hevalA hevalB
       | _ => simp at hsem
   | cmp_case_pl =>
-      simp only [hclass, Archi.ptr64, if_true] at hmake hsem
+      simp only [hclass, Archi.ptr64, Bool.false_eq_true, if_false] at hmake hsem
       cases hmake
       cases vb with
       | Vlong n =>
           exact make_cmp_ptr_correct ge hsem hevalA
             (make_ptrofs_of_int64_correct ge hevalB)
-      | Vptr block ofs =>
-          exact make_cmp_ptr_correct ge hsem hevalA hevalB
       | _ => simp at hsem
   | cmp_case_lp =>
-      simp only [hclass, Archi.ptr64, if_true] at hmake hsem
+      simp only [hclass, Archi.ptr64, Bool.false_eq_true, if_false] at hmake hsem
       cases hmake
       cases va with
       | Vlong n =>
           exact make_cmp_ptr_correct ge hsem
             (make_ptrofs_of_int64_correct ge hevalA) hevalB
-      | Vptr block ofs =>
-          exact make_cmp_ptr_correct ge hsem hevalA hevalB
       | _ => simp at hsem
   | cmp_default =>
       simp only [hclass] at hmake hsem
@@ -2198,7 +2190,8 @@ theorem make_load_correct {addr code : Csharpminor.Expr}
             hpos hwidth.1 hfit
           have hcarrier : bitsize_carrier sz ≤ 32 := by
             cases sz <;> decide
-          have hfit32 : pos + width ≤ 32 := by omega
+          have hfirst32 : first_bit sz pos width + width ≤ 32 := by
+            unfold first_bit; split <;> omega
           have hamount₂ :
               0 ≤ (I32.wordsize : Int) - width ∧
                 (I32.wordsize : Int) - width < (I32.wordsize : Int) := by
@@ -2226,7 +2219,7 @@ theorem make_load_correct {addr code : Csharpminor.Expr}
               simp only [Cminor.eval_binop, Val.shr,
                 int_ltu_true _ hamount₂, if_true]
               have hcore := signed_bitfield_extract_by_shifts
-                pos width carrier hpos hwidth.1 hfit32
+                (first_bit sz pos width) width carrier hrange.1.1 hwidth.1 hfirst32
               have hextract : I32.shr
                     (I32.shl carrier (I32.repr
                       ((I32.wordsize : Int) - first_bit sz pos width - width)))
@@ -2234,12 +2227,12 @@ theorem make_load_correct {addr code : Csharpminor.Expr}
                   bitfield_extract sz sg pos width carrier := by
                 have hnormalized : bitfield_extract sz sg pos width carrier =
                     I32.sign_ext width.toNat
-                      (I32.shru carrier (I32.repr pos)) := by
+                      (I32.shru carrier (I32.repr (first_bit sz pos width))) := by
                   unfold bitfield_extract
                   rw [hkind]
                   rfl
                 rw [hnormalized]
-                simpa [first_bit, Archi.big_endian] using hcore
+                exact hcore
               rw [hextract]
           | true =>
               simp only [if_true]
@@ -2248,7 +2241,7 @@ theorem make_load_correct {addr code : Csharpminor.Expr}
               simp only [Cminor.eval_binop, Val.shru,
                 int_ltu_true _ hamount₂, if_true]
               have hcore := unsigned_bitfield_extract_by_shifts
-                pos width carrier hpos hwidth.1 hfit32
+                (first_bit sz pos width) width carrier hrange.1.1 hwidth.1 hfirst32
               have hextract : I32.shru
                     (I32.shl carrier (I32.repr
                       ((I32.wordsize : Int) - first_bit sz pos width - width)))
@@ -2256,12 +2249,12 @@ theorem make_load_correct {addr code : Csharpminor.Expr}
                   bitfield_extract sz sg pos width carrier := by
                 have hnormalized : bitfield_extract sz sg pos width carrier =
                     I32.zero_ext width.toNat
-                      (I32.shru carrier (I32.repr pos)) := by
+                      (I32.shru carrier (I32.repr (first_bit sz pos width))) := by
                   unfold bitfield_extract
                   rw [hkind]
                   rfl
                 rw [hnormalized]
-                simpa [first_bit, Archi.big_endian] using hcore
+                exact hcore
               rw [hextract]
 
 private theorem bitfield_insert_masked (pos width : Int)
@@ -2942,9 +2935,8 @@ mutual
             apply Csharpminor.EvalExpr.eval_Ebinop
               (transl_expr_correct_aux prog tprog TRANSL cunit LINK e le m
                 te MENV harg targ htarg)
-              (make_longconst_correct (tge tprog) (I64.repr delta) te le m)
-            simp [Cminor.eval_binop, Val.addl, Archi.ptr64,
-              POfs.of_int64_eq, POfs.repr]
+              (make_intconst_correct (tge tprog) (I32.repr delta) te le m)
+            rfl
     | eval_Efield_union arg field ty loc ofs id co attr delta bf
         harg htype hcomp hoff =>
         simp only [transl_lvalue] at htrans
@@ -2974,9 +2966,8 @@ mutual
             apply Csharpminor.EvalExpr.eval_Ebinop
               (transl_expr_correct_aux prog tprog TRANSL cunit LINK e le m
                 te MENV harg targ htarg)
-              (make_longconst_correct (tge tprog) (I64.repr delta) te le m)
-            simp [Cminor.eval_binop, Val.addl, Archi.ptr64,
-              POfs.of_int64_eq, POfs.repr]
+              (make_intconst_correct (tge tprog) (I32.repr delta) te le m)
+            rfl
   termination_by (sizeOf a, 0)
   decreasing_by
     all_goals
@@ -4147,7 +4138,7 @@ private theorem link_match_fundef
             subst cc₂
             cases hlink
             refine ⟨.External ef₁, ?_, Or.inl ?_⟩
-            · simp [link, Linker.link, LCC.link_fundef]
+            · simp [link, Linker.link, LCC.ARM.Upper.link_fundef]
             · exact .match_fundef_external ef₁ args₁ res₁ cc₁ hsig₁
           · contradiction
 
@@ -4167,7 +4158,7 @@ instance TransfCshmgenLink : TransfLink match_prog where
         | inl linkedTypes =>
             simp only [htypes] at hlink
             cases hlink
-            apply LCC.link_match_program match_fundef match_varinfo
+            apply LCC.ARM.Upper.link_match_program match_fundef match_varinfo
               (by
                 intro ctx₁ ctx₂ f₁ tf₁ f₂ tf₂ f hfun hfun₁ hfun₂
                 exact link_match_fundef hfun hfun₁ hfun₂)

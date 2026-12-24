@@ -152,10 +152,10 @@ inductive assign_loc (ce : composite_env) (ty : Ctypes.type) (m : Mem)
       assign_loc ce ty m b ofs .Full v m'
   | assign_loc_copy (b' ofs' bytes m')
       (hmode : access_mode ty = .By_copy)
-      (hsrcAlign : sizeof ce ty > 0 →
-        alignof_blockcopy ce ty ∣ POfs.unsigned ofs')
-      (hdstAlign : sizeof ce ty > 0 →
-        alignof_blockcopy ce ty ∣ POfs.unsigned ofs)
+      (hsrcAlign : 0 < sizeof ce ty →
+        alignof_blockcopy ce ty ∣ POfs.unsigned ofs' ∧ POfs.unsigned ofs' + sizeof ce ty ≤ I32.modulus)
+      (hdstAlign : 0 < sizeof ce ty →
+        alignof_blockcopy ce ty ∣ POfs.unsigned ofs ∧ POfs.unsigned ofs + sizeof ce ty ≤ I32.modulus)
       (hseparated : b' ≠ b ∨ POfs.unsigned ofs' = POfs.unsigned ofs ∨
         POfs.unsigned ofs' + sizeof ce ty ≤ POfs.unsigned ofs ∨
         POfs.unsigned ofs + sizeof ce ty ≤ POfs.unsigned ofs')

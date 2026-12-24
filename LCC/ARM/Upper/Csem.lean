@@ -72,8 +72,10 @@ inductive assign_loc (ge : genv) (ty : Ctypes.type)
       assign_loc ge ty m b ofs .Full v t m' v
   | assign_loc_copy (b' ofs' bytes m')
       (hmode : access_mode ty = .By_copy)
-      (hsrcAlign : alignof_blockcopy ge ty ∣ POfs.unsigned ofs')
-      (hdstAlign : alignof_blockcopy ge ty ∣ POfs.unsigned ofs)
+      (hsrcAlign : alignof_blockcopy ge ty ∣ POfs.unsigned ofs' ∧
+        POfs.unsigned ofs' + sizeof ge ty ≤ I32.modulus)
+      (hdstAlign : alignof_blockcopy ge ty ∣ POfs.unsigned ofs ∧
+        POfs.unsigned ofs + sizeof ge ty ≤ I32.modulus)
       (hseparated : b' ≠ b ∨ POfs.unsigned ofs' = POfs.unsigned ofs ∨
         POfs.unsigned ofs' + sizeof ge ty ≤ POfs.unsigned ofs ∨
         POfs.unsigned ofs + sizeof ge ty ≤ POfs.unsigned ofs')

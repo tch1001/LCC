@@ -144,7 +144,7 @@ MEMCPY = [
      "      (hsrcAl : 0 < sz → al ∣ POfs.unsigned osrc ∧ POfs.unsigned osrc + sz ≤ I32.modulus)\n"
      "      (hdstAl : 0 < sz → al ∣ POfs.unsigned odst ∧ POfs.unsigned odst + sz ≤ I32.modulus)\n"),
     ("/-- `Events.extcall_memcpy_ok` memory-injection obligation. -/\n",
-     """private theorem area_top {f : Meminj} {m m' : Mem} (hinj : Mem.inject f m m') {b b' : Block} {delta sz : Int}
+     """theorem area_top {f : Meminj} {m m' : Mem} (hinj : Mem.inject f m m') {b b' : Block} {delta sz : Int}
     {ofs : Ptrofs} (hf : f b = some (b', delta)) (hpos : 0 < sz)
     (hr : Mem.range_perm m b (POfs.unsigned ofs) (POfs.unsigned ofs + sz) .Cur .Nonempty)
     (top : POfs.unsigned ofs + sz ≤ I32.modulus) :
@@ -500,18 +500,158 @@ private theorem of_single_to_longu (f : Float32') (n : Int64)
                    "  | val_casted_ptr_long b ofs si a hptr => simp [Archi.ptr64] at hptr\n")],
     },
     "Csyntax": {"source": "LCC/Cfrontend/Csyntax.lean"},
-    "Csem": {"source": "LCC/Cfrontend/Csem.lean"},
-    "Clight": {"source": "LCC/Cfrontend/Clight.lean"},
+    # A structure is copied with the memcpy of MEMCPY.
+    "Csem": {
+        "source": "LCC/Cfrontend/Csem.lean",
+        "regexes": [(r"\((hsrcAlign|hdstAlign) : (alignof_blockcopy ge ty ∣ (POfs\.unsigned ofs'?))\)",
+                     r"(\1 : \2 ∧\n        \3 + sizeof ge ty ≤ I32.modulus)")],
+    },
+    "Clight": {
+        "source": "LCC/Cfrontend/Clight.lean",
+        "regexes": [(r"\((hsrcAlign|hdstAlign) : sizeof ce ty > 0 →\n        (alignof_blockcopy ce ty ∣ (POfs\.unsigned ofs'?))\)",
+                     r"(\1 : 0 < sizeof ce ty →\n        \2 ∧ \3 + sizeof ce ty ≤ I32.modulus)")],
+    },
     "Csharpminor": {"source": "LCC/Cfrontend/Csharpminor.lean"},
     "Cminorgen": {"source": "LCC/Cfrontend/Cminorgen.lean"},
     "Cminorgenproof": {"source": "LCC/Cfrontend/Cminorgenproof.lean", "regexes": OFFSETS},
-    "Cstrategy": {"source": "LCC/Cfrontend/Cstrategy.lean"},
-    "Ctyping": {"source": "LCC/Cfrontend/Ctyping.lean"},
+    "Cstrategy": {"source": "LCC/Cfrontend/Cstrategy.lean",
+                  "edits": [("exact @imm_safe.rec _ ge e", "exact @imm_safe.rec _ _ ge e")]},
+    "Ctyping": {
+        "source": "LCC/Cfrontend/Ctyping.lean",
+        "regexes": [*CFLOATS,
+                    (r"\.wt_val_long_pointer _ _ _ rfl", ".wt_val_int_pointer _ _ _ rfl"),
+                    (r"\.wt_val_ptr_long _ _ _ _ rfl", ".wt_val_ptr_int _ _ _ _ rfl"),
+                    (r"(POfs\.sub ofs\s+\()I64\.mul", r"\1I32.mul"),
+                    (r"(econst_ptr_(?:int|long), Archi\.ptr64, )↓reduceIte", r"\1Bool.false_eq_true, ↓reduceIte")],
+        "edits": [("@type_combine_cast (typeconv t1)", "@type_combine_cast _ (typeconv t1)"),
+                  *[(f"      cases {v} <;> simp [Archi.ptr64] at hsem\n      · exact cmp_ptr_wt hsem\n",
+                     f"      cases {v} <;> simp [Archi.ptr64] at hsem\n      all_goals exact cmp_ptr_wt hsem\n", 2)
+                    for v in ("v2", "v1")],
+                  ("      all_goals exact cmp_ptr_wt hsem\n      · exact cmp_ptr_wt hsem\n",
+                   "      all_goals exact cmp_ptr_wt hsem\n", 2),
+                  ("            exact .wt_val_long _ .Signed noattr\n", "            exact .wt_val_int _ .I32 .Signed noattr trivial\n"),
+                  ("exact .wt_Eval _ _ (.wt_val_long _ .Unsigned noattr)",
+                   "exact .wt_Eval _ _ (.wt_val_int _ .I32 .Unsigned noattr trivial)", 2),
+                  ("      exact cast_int_bool_of_wt n sg hn\n", "      all_goals exact cast_int_bool_of_wt n sg hn\n"),
+                  *[(f"  | wt_val_{old} hptr =>\n      simp [Archi.ptr64] at hptr\n",
+                     f"  | wt_val_{old} hptr =>\n      cases t1\n      all_goals try cases ‹intsize›\n      all_goals try cases ‹floatsize›\n"
+                     "      all_goals simp [sem_cast, classify_cast, Archi.ptr64]\n")
+                    for old in ("ptr_int b ofs sg a", "int_pointer n ty a")],
+                  ("  | wt_val_ptr_long b ofs sg a hptr =>\n      cases t1\n      all_goals try cases ‹floatsize›\n"
+                   "      all_goals simp [sem_cast, classify_cast, Archi.ptr64]\n",
+                   "  | wt_val_ptr_long b ofs sg a hptr => cases hptr\n"),
+                  ("  | wt_val_long_pointer n ty a hptr =>\n      cases t1 <;> simp [sem_cast, classify_cast, Archi.ptr64]\n",
+                   "  | wt_val_long_pointer n ty a hptr => cases hptr\n")],
+    },
     "SimplExpr": {"source": "LCC/Cfrontend/SimplExpr.lean"},
     "SimplExprspec": {"source": "LCC/Cfrontend/SimplExprspec.lean"},
     "SimplExprproof": {"source": "LCC/Cfrontend/SimplExprproof.lean"},
     "SimplLocals": {"source": "LCC/Cfrontend/SimplLocals.lean"},
-    "SimplLocalsproof": {"source": "LCC/Cfrontend/SimplLocalsproof.lean"},
+    "SimplLocalsproof": {
+        "source": "LCC/Cfrontend/SimplLocalsproof.lean",
+        "regexes": OFFSETS,
+        "edits": [("  unfold Vptrofs\n  split\n  · exact .inject_long _\n  · exact .inject_int _\n", "  exact .inject_int _\n"),
+                  ("      simp [Mptr, hptr, Val.load_result]\n  | val_casted_ptr_long b ofs si a hptr =>\n"
+                   "      simp [access_mode] at hmode\n      subst chunk\n      simp [Val.load_result, hptr]\n",
+                   "      cases hptr\n  | val_casted_ptr_long b ofs si a hptr => cases hptr\n"),
+                  ("(hsrcAlign hpos) hfsrc", "(hsrcAlign hpos).1 hfsrc"),
+                  ("(hdstAlign hpos) hfdst", "(hdstAlign hpos).1 hfdst"),
+                  ("(fun _ => hsrcAlign') (fun _ => hdstAlign') hsep'",
+                   "(fun _ => ⟨hsrcAlign', by rw [hsrcAddr]; exact area_top hinj hfsrc hpos hrSrc (hsrcAlign hpos).2⟩)\n"
+                   "                (fun _ => ⟨hdstAlign', by rw [hdstAddr]; exact area_top hinj hfdst hpos hrDst (hdstAlign hpos).2⟩)\n"
+                   "                hsep'")],
+    },
     "Cshmgen": {"source": "LCC/Cfrontend/Cshmgen.lean"},
-    "Cshmgenproof": {"source": "LCC/Cfrontend/Cshmgenproof.lean"},
+    "Cshmgenproof": {
+        "source": "LCC/Cfrontend/Cshmgenproof.lean",
+        "drop": ["ptrofs_of_int_eq_cast_int_long"],
+        "patch": "tools/arm_upper/Cshmgenproof.lean",
+        "regexes": [*CFLOATS,
+                    (r"\bLCC\.link_(match_program|fundef)\b", r"LCC.ARM.Upper.link_\1"),
+                    # A bit field lies at first_bit, which depends on the byte order.
+                    (r"pos width carrier hpos hwidth\.1 hfit32",
+                     "(first_bit sz pos width) width carrier hrange.1.1 hwidth.1 hfirst32"),
+                    (r"\(I32\.shru carrier \(I32\.repr pos\)\) := by",
+                     "(I32.shru carrier (I32.repr (first_bit sz pos width))) := by"),
+                    (r"simpa \[first_bit, Archi\.big_endian\] using hcore", "exact hcore")],
+        "edits": [("          have hfit32 : pos + width ≤ 32 := by omega\n          have hamount₂",
+                   "          have hfirst32 : first_bit sz pos width + width ≤ 32 := by\n"
+                   "            unfold first_bit; split <;> omega\n          have hamount₂"),
+                  ("      cases v <;> simp [sem_cast, hcase, Archi.ptr64] at hcast\n      cases hcast\n"
+                   "      exact make_cmpu_ne_zero_correct ge heval\n",
+                   "      cases v <;> simp [sem_cast, hcase, Archi.ptr64] at hcast\n"
+                   "      · cases hcast\n        exact make_cmpu_ne_zero_correct ge heval\n"
+                   "      · obtain ⟨hweak, rfl⟩ := hcast\n        exact make_cmpu_ne_zero_correct_ptr ge heval rfl hweak\n"),
+                  # A pointer is compared with a 32-bit zero, and is never the value of a 64-bit integer.
+                  ("""        simp [sem_cast, hcase, Archi.ptr64] at hcast
+        rcases hcast with ⟨hweak, hv'⟩
+        cases hv'
+        have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
+            (POfs.unsigned ofs) = true := by
+          simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
+        apply Csharpminor.EvalExpr.eval_Ebinop heval
+          (make_longconst_correct ge I64.zero e le m)
+        simp [Cminor.eval_binop, Val.cmplu, Val.cmplu_bool, Archi.ptr64,
+          hweak', Val.cmp_different_blocks, Val.of_bool, I64.eq_true,
+          Vone, Vtrue]
+""", "        simp [sem_cast, hcase, Archi.ptr64] at hcast\n"),
+                  ("      | Vptr block ofs => simp [bool_val, hclass, Archi.ptr64] at hbool\n",
+                   """      | Vptr block ofs =>
+          simp [bool_val, hclass, Archi.ptr64] at hbool
+          rcases hbool with ⟨hweak, rfl⟩
+          refine ⟨Vone, ?_, ?_⟩
+          · simpa only [make_boolean, hclass] using make_cmpu_ne_zero_correct_ptr ge heval rfl hweak
+          · simpa [Vone] using normalized_bool_of_val false
+"""),
+                  ("""          simp [bool_val, hclass, Archi.ptr64] at hbool
+          rcases hbool with ⟨hweak, rfl⟩
+          refine ⟨Vone, ?_, ?_⟩
+          · simp only [make_boolean, hclass]
+            have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
+                (POfs.unsigned ofs) = true := by
+              simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
+            apply Csharpminor.EvalExpr.eval_Ebinop heval
+              (make_longconst_correct ge I64.zero e le m)
+            simp [Cminor.eval_binop, Val.cmplu, Val.cmplu_bool, Archi.ptr64,
+              hweak', Val.cmp_different_blocks, Val.of_bool, I64.eq_true,
+              Vone, Vtrue]
+          · simpa [Vone] using normalized_bool_of_val false
+""", "          simp [bool_val, hclass, Archi.ptr64] at hbool\n"),
+                  ("""          simp [sem_notbool, bool_val, hclass, Archi.ptr64] at hsem
+          rcases hsem with ⟨hweak, hv⟩
+          have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
+              (POfs.unsigned ofs) = true := by
+            simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
+          cases hv
+          apply Csharpminor.EvalExpr.eval_Ebinop heval
+            (make_longconst_correct ge I64.zero e le m)
+          simp [Cminor.eval_binop, Val.cmplu, Val.cmplu_bool, Archi.ptr64,
+            hweak', Val.cmp_different_blocks, Val.of_bool, I64.eq_true,
+            Vfalse]
+""", "          simp [sem_notbool, bool_val, hclass, Archi.ptr64] at hsem\n"),
+                  ("""              Val.of_optbool, Val.of_bool, Vtrue, Vfalse, hzero]
+      | Vptr block ofs =>
+          simp [sem_notbool, bool_val, hclass, Archi.ptr64] at hsem
+""", """              Val.of_optbool, Val.of_bool, Vtrue, Vfalse, hzero]
+      | Vptr block ofs =>
+          simp [sem_notbool, bool_val, hclass, Archi.ptr64] at hsem
+          rcases hsem with ⟨hweak, hv⟩
+          have hweak' : Val.weak_valid_ptr (Mem.valid_pointer m) block
+              (POfs.unsigned ofs) = true := by
+            simpa [Val.weak_valid_ptr, Mem.weak_valid_pointer] using hweak
+          cases hv
+          apply Csharpminor.EvalExpr.eval_Ebinop heval
+            (make_intconst_correct ge I32.zero e le m)
+          show some (Val.cmpu _ _ _ _) = _
+          rw [Val.cmpu, cmpu_null_ptr _ hweak']
+          rfl
+"""),
+                  ("""              (make_longconst_correct (tge tprog) (I64.repr delta) te le m)
+            simp [Cminor.eval_binop, Val.addl, Archi.ptr64,
+              POfs.of_int64_eq, POfs.repr]
+""", """              (make_intconst_correct (tge tprog) (I32.repr delta) te le m)
+            rfl
+""", 2),
+                  ],
+    },
 }

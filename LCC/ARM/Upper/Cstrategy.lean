@@ -886,7 +886,7 @@ theorem imm_safe_inv [ExternalCalls] (ge : Csem.genv) (e : env)
       | _ => invert_expr_prop ge e a m := by
   intro h
   change invert_expr_result ge e a m
-  exact @imm_safe.rec _ ge e
+  exact @imm_safe.rec _ _ ge e
     (fun _ a m _ => invert_expr_result ge e a m)
     (fun _ _ _ => True.intro)
     (fun _ _ _ _ _ => True.intro)

@@ -307,11 +307,8 @@ theorem val_casted_load_result {v : Val} {ty : Ctypes.type}
   | val_casted_long_ptr n ty a hptr =>
       simp [access_mode] at hmode
       subst chunk
-      simp [Mptr, hptr, Val.load_result]
-  | val_casted_ptr_long b ofs si a hptr =>
-      simp [access_mode] at hmode
-      subst chunk
-      simp [Val.load_result, hptr]
+      cases hptr
+  | val_casted_ptr_long b ofs si a hptr => cases hptr
   | val_casted_struct => simp [access_mode] at hmode
   | val_casted_union => simp [access_mode] at hmode
   | val_casted_void => simp [access_mode] at hmode
@@ -795,7 +792,7 @@ theorem match_envs_assign_lifted {f : Meminj} {cenv : compilenv}
           cases hmode
           have hstore : Mem.store chunk₀ m b 0 v = some m' := by
             have hs := Mem.storev_store chunk₀ b POfs.zero v m m' hstorev
-            simpa [POfs.unsigned, POfs.zero, I64.unsigned_zero] using hs
+            simpa [POfs.unsigned, POfs.zero, I32.unsigned_zero] using hs
           refine {
             me_vars := ?_
             me_temps := ?_
@@ -1864,14 +1861,14 @@ theorem assign_loc_inject {f : Meminj} {ty : Ctypes.type} {m : Mem}
               exact Mem.aligned_area_inject hinj
                 (alignof_blockcopy_1248 (ge prog).genv_cenv ty) hpos
                 (sizeof_alignof_blockcopy_compat (ge prog).genv_cenv ty)
-                hrSrc (hsrcAlign hpos) hfsrc
+                hrSrc (hsrcAlign hpos).1 hfsrc
             have hdstAlign' : alignof_blockcopy (ge prog).genv_cenv ty ∣
                 POfs.unsigned ofs' := by
               rw [hdstAddr]
               exact Mem.aligned_area_inject hinj
                 (alignof_blockcopy_1248 (ge prog).genv_cenv ty) hpos
                 (sizeof_alignof_blockcopy_compat (ge prog).genv_cenv ty)
-                hrDst (hdstAlign hpos) hfdst
+                hrDst (hdstAlign hpos).1 hfdst
             have hsep' : bsrc' ≠ loc' ∨
                 POfs.unsigned osrc' = POfs.unsigned ofs' ∨
                 POfs.unsigned osrc' + sizeof (ge prog).genv_cenv ty ≤
@@ -1889,7 +1886,9 @@ theorem assign_loc_inject {f : Meminj} {ty : Ctypes.type} {m : Mem}
             refine ⟨tm', ?_, hinj', ?_⟩
             · rw [hce]
               exact .assign_loc_copy bsrc' osrc' bytes' tm' hmode
-                (fun _ => hsrcAlign') (fun _ => hdstAlign') hsep'
+                (fun _ => ⟨hsrcAlign', by rw [hsrcAddr]; exact area_top hinj hfsrc hpos hrSrc (hsrcAlign hpos).2⟩)
+                (fun _ => ⟨hdstAlign', by rw [hdstAddr]; exact area_top hinj hfdst hpos hrDst (hdstAlign hpos).2⟩)
+                hsep'
                 htload htstore
             · intro b chunk value hunmapped hloadOld
               have hb : b ≠ loc := by
@@ -2339,7 +2338,7 @@ private theorem eval_lifted_variable {f : Meminj} {cenv : compilenv}
               rw [hmode] at hmode'
               cases hmode'
               have hload' := Mem.loadv_load chunk loc POfs.zero v m hloadv
-              simp only [POfs.unsigned, POfs.zero, I64.unsigned_zero] at hload'
+              simp only [POfs.unsigned, POfs.zero, I32.unsigned_zero] at hload'
               rw [hload] at hload'
               cases Option.some.inj hload'
               exact ⟨tv, by simpa [simpl_expr, hlifted] using
@@ -2372,10 +2371,7 @@ private theorem eval_lifted_variable {f : Meminj} {cenv : compilenv}
 omit [CompilerOptions] [ExternalCalls] TRANSF in
 private theorem vptrofs_inject_self (f : Meminj) (n : Ptrofs) :
     Val.inject f (Vptrofs n) (Vptrofs n) := by
-  unfold Vptrofs
-  split
-  · exact .inject_long _
-  · exact .inject_int _
+  exact .inject_int _
 
 private def not_lifted_expr (cenv : compilenv) : Clight.expr → Prop
   | .Evar id _ => VSet.mem id cenv = false

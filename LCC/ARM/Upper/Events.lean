@@ -1679,7 +1679,7 @@ theorem extcall_memcpy_extends {sz al ge args m t v m₂ m' args'}
                   exact ⟨hi₁, by simpa [hbytes.length_eq] using hi₂⟩
                 · exact .perm_any_N _
 
-private theorem area_top {f : Meminj} {m m' : Mem} (hinj : Mem.inject f m m') {b b' : Block} {delta sz : Int}
+theorem area_top {f : Meminj} {m m' : Mem} (hinj : Mem.inject f m m') {b b' : Block} {delta sz : Int}
     {ofs : Ptrofs} (hf : f b = some (b', delta)) (hpos : 0 < sz)
     (hr : Mem.range_perm m b (POfs.unsigned ofs) (POfs.unsigned ofs + sz) .Cur .Nonempty)
     (top : POfs.unsigned ofs + sz ≤ I32.modulus) :
