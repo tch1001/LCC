@@ -5,7 +5,8 @@ a source, its tokens are those of gcc -E.
 usage: preprocess-random.py [COUNT [SEED]]
 
 The macros use # and ## in every position, call each other with too few or too
-many arguments, and are called across replacements and lines. A text ends with
+many arguments, and are called across replacements and lines. `__LINE__` is in
+arguments and replacements, and `#line` between the lines. A text ends with
 `;`, since a macro name at the end of a file is refused. Fails if a text
 differs, or if gcc reports an error for an accepted source. Prints the refused
 sources that gcc accepts without `#` in its text, since these can only be the
@@ -20,7 +21,7 @@ import sys
 import tempfile
 
 NAMES = ["f", "g", "h", "A", "B", "C", "cat", "str", "sel"]
-OTHER = ["x", "y", "1", "2", "+", "-", '"s"', "A1", "f1"]
+OTHER = ["x", "y", "1", "2", "+", "-", '"s"', "A1", "f1", "__LINE__"]
 
 
 class Generator:
@@ -91,6 +92,9 @@ class Generator:
             lines.append(self.spell(t for t in self.tokens(r.randint(1, 5), [], arity) if t not in ("#", "##")))
             if r.random() < .1:
                 lines += [";", "#"]
+            if r.random() < .2:
+                end = r.choice(["", ' "a.c"', ' "b.c"\n__FILE__', " /*\n*/", " \\\n"])
+                lines += [";", f"#line {r.randint(1, 99)}{end}"]
             if r.random() < .3:
                 lines.append(r.choice(["(1)", "( x, y )", "", "  )"]))
         lines.append(";")

@@ -115,7 +115,8 @@ def aligning : attribute' → Option (List expression)
   | .GCC_ATTR as _ => do
       return (← as.mapM fun
         | .GCC_ATTR_NOARGS (.GCC_ATTR_IDENT w) =>
-            if CSemantics.Objects.hint (.Attr w []) then some [] else none
+            if CSemantics.Objects.hint (.Attr w []) || CSemantics.Objects.aliasing (.Attr w []) then some []
+            else none
         | .GCC_ATTR_ARGS (.GCC_ATTR_IDENT w) es =>
             if w = "aligned" ∨ w = "__aligned__" then if es.length = 1 then some es else none
             else if CSemantics.Objects.hint (.Attr w []) then some [] else none

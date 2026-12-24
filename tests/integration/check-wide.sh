@@ -20,9 +20,9 @@ budget=${BUDGET:-1000000}
 # (builtins that copy or select).
 outside=${OUTSIDE-"19 22 37 51 54 58 61 63 64 65 66 68 72 75 76 80 82"}
 # The evaluator needs too much time or memory for these: 38 takes nine minutes
-# and 12 GB with STEPS=1000000, 39 and 41 more than 15 minutes. They pass the
+# and 12 GB with STEPS=1000000, the others more than 15 minutes. They pass the
 # static checks. To run one, give its name.
-slow="38 39 41"
+slow="38 39 41 44 47"
 files=()
 for f in ${*:-tests/c/*.c}; do
   name=$(basename "$f")
