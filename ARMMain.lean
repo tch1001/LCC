@@ -53,6 +53,8 @@ def flag (f : Clflags) : String → Option Clflags
   | "-fno-if-conversion" => some { f with option_fifconversion := false }
   | "-Obranchless" => some { f with option_Obranchless := true }
   | "-fno-inline" => some { f with option_finline := false }
+  | "-fno-common" => some { f with option_fcommon := false }
+  | "-fcommon" => some { f with option_fcommon := true }
   | "-Os" => some { f with option_Osize := true }
   | "-fall" => some { f with option_fstruct_passing := true, option_fpacked_structs := true,
                              option_funstructured_switch := true, option_finline_asm := true }

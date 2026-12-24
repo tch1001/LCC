@@ -11,6 +11,8 @@ structure Placement where
   section_ : Option Sections.SectionName := none
   /-- An inline definition, for which another unit has the external one. -/
   skip : Bool := false
+  /-- Objects without an initial value are common symbols. -/
+  common : Bool := false
 
 def sectionName : Sections.SectionName → String
   | .Section_text | .Section_literal _ | .Section_jumptable => line ".text" []
@@ -54,12 +56,21 @@ def printFunction (cfg : Config) (names : Names) (pub : List Ident)
     line ".type" [s,"%function"] ++ (if cfg.thumb then line ".thumb_func" [] else "") ++
     s ++ ":\n" ++ line ".cfi_startproc" [] ++ String.join body ++ line ".cfi_endproc" [] ++ size s
 
+def uninitialized : Sections.SectionName → Bool
+  | .Section_data .Uninit | .Section_small_data .Uninit | .Section_const .Uninit | .Section_small_const .Uninit => true
+  | _ => false
+
 def printVariable (cfg : Config) (names : Names) (pub : List Ident)
     (place : Placement) (id : Ident) (v : Globvar Unit) : Res String := do
   if v.gvar_init.isEmpty then return ""
   let s ← symbol names id
   let body ← Res.mmap (initializer cfg names) v.gvar_init
   let sec := place.section_.getD (if v.gvar_readonly then .Section_const .Init else .Section_data .Init)
+  match place.common, uninitialized sec, v.gvar_init with
+  | true, true, [.Init_space n] =>
+    return (if id ∈ pub then "" else line ".local" [s]) ++
+      line ".comm" [s,toString n,toString (place.align.getD 8)]
+  | _, _, _ =>
   return sectionName sec ++ line ".balign" [toString (place.align.getD 8)] ++ visibility pub id s ++
     line ".type" [s,"%object"] ++ s ++ ":\n" ++ String.join body ++ size s
 

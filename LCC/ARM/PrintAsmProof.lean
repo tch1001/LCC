@@ -4,7 +4,7 @@ import LCC.ARM.PrintAsm
 import LCC.ARM.ForwardSimulation
 
 namespace LCC.ARM.TargetPrinter
-open Asm
+open Asm Preg
 
 /-- The pair of conditional instructions used for select has complementary
     predicates when the condition bits hold actual hardware flags. -/
@@ -12,6 +12,14 @@ theorem inverse_correct (c : Testcond) (rs : Regset) (n z k v : Bool) :
     let flags := set_flags rs (Val.of_bool n) (Val.of_bool z) (Val.of_bool k) (Val.of_bool v)
     eval_testcond (inverse c) flags = (eval_testcond c flags).map Bool.not := by
   cases c <;> cases n <;> cases z <;> cases k <;> cases v <;> rfl
+
+theorem setsFlags_undefined {cfg : Config} {ge : Symbols} {vp : ValidPtr} {i : Instruction} {rs rs' : Regset}
+    (h : setsFlags i = true) (e : exec_data cfg ge vp i rs = some rs') (b : Crbit) : rs' (CR b) = Vundef := by
+  cases i
+  all_goals first
+    | (cases h; done)
+    | (cases e; cases b <;> rfl)
+    | (rename_i a; cases a <;> first | (cases h; done) | (cases e; cases b <;> rfl))
 
 /-- The two arguments printed for a .word directive have exactly the
     same memory image as a single 64-bit target constant. This result

@@ -1,6 +1,7 @@
 /- The executable ARM compiler from preprocessed C: the verified translation
    of ExpandedC with the oracles of the driver for the unit, then printing.
    The front end up to CompCert C and the printer are not verified. -/
+import LCC.ARM.Constants
 import LCC.ARM.ExpandedC
 import LCC.ARM.Linearizeaux
 import LCC.ARM.PrintAsm
@@ -71,14 +72,18 @@ def compile (o : Options) (s : Source o.cfg) : Except String Asm.Program :=
 def build (o : Options) (size : Int) (s : Source o.cfg) : Except String Asm.Program :=
   withOracles o s fun oracle => ExpandedC.buildWith oracle size
 
-def placement (s : Source cfg) (id : Ident) : TargetPrinter.Placement where
+def placement (o : Options) (s : Source cfg) (id : Ident) : TargetPrinter.Placement where
   align := LCC.C2C.atom_alignof s.decls id
   section_ := (LCC.C2C.atom_sections s.decls id).head?
   skip := LCC.C2C.atom_is_iso_inline_definition s.decls id
+  common := o.flags.option_fcommon
 
-/-- The text of a program that `compile` or `build` made from `s`. -/
+/-- The text of a program that `compile` or `build` made from `s`. The
+    placement of constants is checked (`Constants.expandProgram_placed`). -/
 def print (o : Options) (s : Source o.cfg) (p : Asm.Program) : Except String String :=
-  match TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms) (Inline.renderProgram o.cfg p) (placement s) with
+  match (do
+    let p ← Constants.expandProgram o.cfg o.flags.option_Osize (Inline.renderProgram o.cfg p)
+    TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms) p (placement o s)) with
   | .ok text => .ok text
   | .error m => .error (message s.atoms m)
 

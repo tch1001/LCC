@@ -1,6 +1,6 @@
 /- GNU unified assembly for ARM/Thumb2, following arm/TargetPrinter.ml.
-   Each literal has its own local, branched-over pool. This bounds the
-   PC-relative displacement independently of the surrounding function. -/
+   A constant that `Constants` has not placed gets its own local, branched-over
+   pool, which bounds the displacement independently of the function. -/
 import LCC.ARM.Asmexpand
 import LCC.ARM.FixupExecution
 
@@ -85,6 +85,16 @@ def constant (cfg : Config) (names : Names) (fn : Ident) : CodeConstant → Res 
 def literal (opcode dst data : String) :=
   line opcode [dst,"1f"] ++ line "b" ["2f"] ++ line ".balign" ["4"] ++ "1:\n" ++ data ++ "2:\n"
 
+/-- The value of a `vmov` immediate: `n/16 * 2^e` with `16 ≤ n < 32` and
+    `-3 ≤ e ≤ 4` has at most seven decimals. -/
+def immediate (exponentBits mantissaBits bits : Nat) : String :=
+  let sign := if bits / 2 ^ (exponentBits + mantissaBits) % 2 = 1 then "-" else ""
+  let bias := 2 ^ (exponentBits - 1) - 1
+  let n := 16 + bits / 2 ^ (mantissaBits - 4) % 16
+  let v := n * 2 ^ (bits / 2 ^ mantissaBits % 2 ^ exponentBits + 3 - bias) * 10 ^ 7 / 128
+  let digits := toString (v % 10 ^ 7)
+  "#" ++ sign ++ toString (v / 10 ^ 7) ++ "." ++ String.ofList (List.replicate (7 - digits.length) '0') ++ digits
+
 def mem (op dst : String) (base : Ireg) (offset : ShiftOp) :=
   line op [dst,"[" ++ ireg base ++ ", " ++ memoryOffset offset ++ "]"]
 
@@ -116,13 +126,24 @@ def divide (cfg : Config) (signed : Bool) (d a b : Ireg) : Res String :=
     .ok (line "bl" [if signed then "__aeabi_idiv" else "__aeabi_uidiv"])
   else .error (msg "invalid ARM software division registers")
 
+/-- The instructions that Thumb code uses in the form that sets the flags,
+    which is shorter. The semantics leaves the flags undefined after them
+    (`setsFlags_undefined` in PrintAsmProof). -/
+def setsFlags : Instruction → Bool
+  | .Padd _ a _ | .Psub _ a _ => a ≠ .IR13
+  | .Pmov _ (.SOreg _) => false
+  | .Pand .. | .Pasr .. | .Pbic .. | .Peor .. | .Plsl .. | .Plsr .. | .Pmov .. | .Pmvn .. | .Porr .. | .Prsb .. => true
+  | _ => false
+
 set_option maxHeartbeats 1200000 in
-def instruction (cfg : Config) (names : Names) (fn : Ident) : Instruction → Res String
-  | .Padd d a s => .ok (op3 "add" d a s)
+def instruction (cfg : Config) (names : Names) (fn : Ident) (i : Instruction) : Res String :=
+  let suffix := if cfg.thumb && setsFlags i then "s" else ""
+  match i with
+  | .Padd d a s => .ok (op3 ("add" ++ suffix) d a s)
   | .Padds d a s => .ok (op3 "adds" d a s)
   | .Padc d a s => .ok (op3 "adc" d a s)
-  | .Pand d a s => .ok (op3 "and" d a s)
-  | .Pasr d a b => .ok (op3 "asr" d a (.SOreg b))
+  | .Pand d a s => .ok (op3 ("and" ++ suffix) d a s)
+  | .Pasr d a b => .ok (op3 ("asr" ++ suffix) d a (.SOreg b))
   | .Pb l => .ok (line "b" [label fn l])
   | .Pbc c l => .ok (line ("b" ++ cc c) [label fn l])
   | .Pbne l => .ok (line "bne" [label fn l])
@@ -130,29 +151,29 @@ def instruction (cfg : Config) (names : Names) (fn : Ident) : Instruction → Re
   | .Pbreg r _ => .ok (line "bx" [ireg r])
   | .Pblsymb id _ => do return line "bl" [← symbol names id]
   | .Pblreg r _ => .ok (line "blx" [ireg r])
-  | .Pbic d a s => .ok (op3 "bic" d a s)
+  | .Pbic d a s => .ok (op3 ("bic" ++ suffix) d a s)
   | .Pclz d a => .ok (line "clz" [ireg d,ireg a])
   | .Pcmp a s => .ok (line "cmp" [ireg a,shift s])
   | .Pcmn a s => .ok (line "cmn" [ireg a,shift s])
-  | .Peor d a s => .ok (op3 "eor" d a s)
+  | .Peor d a s => .ok (op3 ("eor" ++ suffix) d a s)
   | .Pldr d a s | .Pldr_a d a s => .ok (mem "ldr" (ireg d) a s)
   | .Pldrb d a s => .ok (mem "ldrb" (ireg d) a s)
   | .Pldrh d a s => .ok (mem "ldrh" (ireg d) a s)
   | .Pldrsb d a s => .ok (mem "ldrsb" (ireg d) a s)
   | .Pldrsh d a s => .ok (mem "ldrsh" (ireg d) a s)
-  | .Plsl d a b => .ok (op3 "lsl" d a (.SOreg b))
-  | .Plsr d a b => .ok (op3 "lsr" d a (.SOreg b))
+  | .Plsl d a b => .ok (op3 ("lsl" ++ suffix) d a (.SOreg b))
+  | .Plsr d a b => .ok (op3 ("lsr" ++ suffix) d a (.SOreg b))
   | .Pmla d a b c => .ok (op4 "mla" d a b c)
-  | .Pmov d s => .ok (line "mov" [ireg d,shift s])
+  | .Pmov d s => .ok (line ("mov" ++ suffix) [ireg d,shift s])
   | .Pmovw d n => .ok (line "movw" [ireg d,imm n])
   | .Pmovt d n => .ok (line "movt" [ireg d,imm n])
   | .Pmul d a b => .ok (op3 "mul" d a (.SOreg b))
-  | .Pmvn d s => .ok (line "mvn" [ireg d,shift s])
-  | .Porr d a s => .ok (op3 "orr" d a s)
+  | .Pmvn d s => .ok (line ("mvn" ++ suffix) [ireg d,shift s])
+  | .Porr d a s => .ok (op3 ("orr" ++ suffix) d a s)
   | .Ppush regs => .ok (line "push" ["{" ++ String.intercalate ", " (regs.map ireg) ++ "}"])
   | .Prev d a => .ok (line "rev" [ireg d,ireg a])
   | .Prev16 d a => .ok (line "rev16" [ireg d,ireg a])
-  | .Prsb d a s => .ok (op3 "rsb" d a s)
+  | .Prsb d a s => .ok (op3 ("rsb" ++ suffix) d a s)
   | .Prsbs d a s => .ok (op3 "rsbs" d a s)
   | .Prsc d a s => .ok (op3 "rsc" d a s)
   | .Psbc d a s => .ok (op3 "sbc" d a s)
@@ -162,7 +183,7 @@ def instruction (cfg : Config) (names : Names) (fn : Ident) : Instruction → Re
   | .Pstrh d a s => .ok (mem "strh" (ireg d) a s)
   | .Psdiv d a b => divide cfg true d a b
   | .Psmull d a b c => .ok (op4 "smull" d a b c)
-  | .Psub d a s => .ok (op3 "sub" d a s)
+  | .Psub d a s => .ok (op3 ("sub" ++ suffix) d a s)
   | .Psubs d a s => .ok (op3 "subs" d a s)
   | .Pudiv d a b => divide cfg false d a b
   | .Pumull d a b c => .ok (op4 "umull" d a b c)
@@ -222,9 +243,10 @@ def instruction (cfg : Config) (names : Names) (fn : Ident) : Instruction → Re
   | .Pcfi_rel_offset n => .ok (line ".cfi_rel_offset" ["lr",toString n.toNat])
   | .Ploadsymbol d id ofs => do
     return literal "ldr" (ireg d) (line ".word" [← symbolOffset names id ofs])
-  | .Pflid d x | .Pflid_imm d x => .ok (literal "vldr" (dreg d) (words64 cfg.big_endian x.to_bits))
-  | .Pflis d x | .Pflis_imm d x =>
-    .ok (literal "vldr" (sreg d) (line ".word" [toString x.to_bits.toNat]))
+  | .Pflid d x => .ok (literal "vldr" (dreg d) (words64 cfg.big_endian x.to_bits))
+  | .Pflis d x => .ok (literal "vldr" (sreg d) (line ".word" [toString x.to_bits.toNat]))
+  | .Pflid_imm d x => .ok (line "vmov.f64" [dreg d,immediate 11 52 x.to_bits.toNat])
+  | .Pflis_imm d x => .ok (line "vmov.f32" [sreg d,immediate 8 23 x.to_bits.toNat])
   | .Ploadsymbol_imm d id ofs => do
     let expr ← symbolOffset names id ofs
     return line "movw" [ireg d,"#:lower16:" ++ expr] ++ line "movt" [ireg d,"#:upper16:" ++ expr]
