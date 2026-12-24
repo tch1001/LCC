@@ -89,6 +89,10 @@ namespace LCC.AArch64
 #print axioms Executable.linux_heap_run
 #print axioms Machine.Elf.maps_one
 #print axioms Executable.linux_units_heap
+#print axioms Executable.linux_overflow_signal
+#print axioms Executable.linux_units_signal
+#print axioms Executable.linux_heap_signal
+#print axioms Executable.linux_units_heap_signal
 
 namespace Machine
 open Asm
