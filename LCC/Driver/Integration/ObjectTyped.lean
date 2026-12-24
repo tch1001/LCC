@@ -14,8 +14,8 @@ import LCC.Cfrontend.C2CObjectProgram
 namespace LCC.Integration
 
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
-open Cparser.CSemantics (Objects.Returns)
-open C2CProof.Objects (objectUnit objectUnit_behaviors)
+open Cparser.CSemantics (Objects.Returns Objects.Model Objects.Behaves)
+open C2CProof.Objects (Agrees objectUnit objectUnit_behaviors linkedUnit linkedUnit_behaviors)
 
 variable {opts : Pipeline.Options} {name text : String} {c : Capture}
   {fuel fuel' : Nat} {r : Int32} {q : Asm.program}
@@ -85,6 +85,61 @@ theorem compileObjects_behaviors [ExternalCalls] (h : Execution opts name text c
   refine ⟨p, trace, expansion, fun b => ?_⟩
   rw [objectBehavior_iff run]
   exact ⟨result.csem b, before b, result.expanded b⟩
+
+/-! ## External functions
+
+The meaning of the functions that a unit imports is a model `X`. The
+external calls of the later languages must have exactly this meaning where
+it is defined (`Agrees`), as they do for the instance that comes with a
+library of decision trees. -/
+
+/-- The check of the driver's C2C output with the functions it imports. -/
+def linkedConversion (c : Capture) : Bool := linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax
+
+/-- The events and the result of the elaborated unit are those of the unit
+    given to C2C. -/
+theorem Execution.object_linked (h : Execution opts name text c) (passes : objectPasses opts name c)
+    {X : Objects.Model} (hX : X.Natural) {t : Trace} (run : Objects.Behaves X c.typed t r) :
+    Objects.Behaves X c.tr.cAst t r := by
+  obtain ⟨_, _, _, _, _, _, helab, _, _, transform, _⟩ := h
+  simp only [objectPasses, helab] at passes
+  exact transformWithDebug_objects_behaves transform passes hX run
+
+/-- All static checks from Elab to the compiler's Asm before expansion. -/
+def compileLinked (opts : Pipeline.Options) (name : String) (c : Capture) : Option Asm.program :=
+  if objectPasses opts name c && linkedConversion c then
+    match traceResult opts c.tr with
+    | .ok p => some p
+    | .error _ => none
+  else none
+
+theorem compileLinked_iff {p : Asm.program} :
+    compileLinked opts name c = some p ↔ objectPasses opts name c ∧ linkedConversion c ∧
+      traceResult opts c.tr = .ok p := by
+  unfold compileLinked
+  cases h : traceResult opts c.tr <;> simp [and_assoc]
+
+/-- **A unit with external functions has one behaviour, with the typed
+    events and result, in Csem under every evaluation order and in the Asm
+    of the compiler.** -/
+theorem compileLinked_behaviors [ExternalCalls] (h : Execution opts name text c)
+    {X : Objects.Model} (hX : Agrees X) {t : Trace} (run : Objects.Behaves X c.typed t r)
+    {p : Asm.program} (compiled : compileLinked opts name c = some p) :
+    Objects.Behaves X c.tr.cAst t r ∧
+      (∀ b, ProgramBehaves (Csem.semantics c.tr.csyntax) b ↔ b = .Terminates t r) ∧
+      ∀ b, ProgramBehaves (Asm.semantics p) b ↔ b = .Terminates t r := by
+  obtain ⟨passes, conversion, trace⟩ := compileLinked_iff.mp compiled
+  have final := h.object_linked passes hX.natural run
+  have csem := linkedUnit_behaviors conversion hX final
+  refine ⟨final, csem, ?_⟩
+  letI : CompilerOptions := Clflags.compilerOptions opts.flags
+  have back := Pipeline.compile_csyntaxTrace_correct c.tr.csyntax c.tr.c2cState.atoms opts
+    c.tr.c2cState.decl_atom (allocator c.tr) trace
+  have only : ∀ b, ProgramBehaves (Asm.semantics p) b → b = .Terminates t r := fun b hb =>
+    (csem b).mp (backward_simulation_same_safe_behavior back
+      (fun b hb => by rw [(csem b).mp hb]; trivial) hb)
+  obtain ⟨b, hb⟩ := program_behaves_exists (Asm.semantics p)
+  exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
 
 /-- A larger budget keeps the code. -/
 theorem compileObjects_increase (h : compileObjects opts name c fuel = some q)

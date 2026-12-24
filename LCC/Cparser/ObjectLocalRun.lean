@@ -292,7 +292,7 @@ theorem assign_log {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {
   · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
-    exact ⟨fun c i hw => (Writes.span.mp hw).1.symm, fun _ c i => by simp [Reads, Objects.span]⟩
+    exact ⟨fun c i hw => (Writes.span.mp hw).1.symm, fun _ c i => Reads.of_pending⟩
   · rename_i ha
     refine ⟨fun c i => ?_, fun h => absurd ha h⟩
     split at h
@@ -301,8 +301,8 @@ theorem assign_log {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {
       obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
       cases h
       intro hw
-      rcases Writes.append.mp hw with ⟨_, h, ht, _⟩ | hw
-      · simp only [Objects.span, List.mem_singleton] at h; subst h; exact absurd rfl ht
+      rcases Writes.append.mp hw with hw | hw
+      · exact absurd hw Writes.of_read
       · exact (Writes.span.mp hw).1.symm
     · contradiction
   · contradiction
@@ -336,7 +336,7 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
         · intro hp m' hs
           simp only [List.all_cons, ht, Bool.and_eq_true, bne_iff_ne, ne_eq] at hp
           obtain ⟨m₂', e₁, hs₂⟩ := s₁ F m' hs (fun c i h => absurd h (hr hp.1 c i))
-            (by rintro _ _ ⟨_, h, _⟩; cases h)
+            (fun _ _ h => absurd h Writes.nil)
           obtain ⟨m₁', e₂, hs₁⟩ := s₂ hp.2 m₂' (hs₂.mono fun _ _ _ h => .inl h)
           exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨t, ht, Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩⟩, hs₁⟩
       | [], _, h => simp [bindParams] at h
@@ -397,7 +397,7 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
   rw [hd] at hf
   have hnew : ∀ k, Pos.le k m.nextblock → ∀ s ∈ E, ¬ Pos.lt s.2.1 k := fun k hk s hs h =>
     hfresh.1 s hs (Pos.lt_le_trans h hk)
-  refine ⟨(by rintro _ _ ⟨_, h, _⟩; cases h), (by rintro _ _ ⟨_, h, _⟩; cases h), fun k hk => ?_,
+  refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ?_,
     fun b hv => ?_, fun F m' hs hr _ => ?_⟩
   · have h₁ := fr₁ k hk
     have h₂ := (bindParams_local (F := fun _ _ => False) (W := fun _ _ => False) f.fd_params hb).1 k
@@ -435,7 +435,7 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
     obtain ⟨m₃', e₃, g₃⟩ := ag₃ G m₂' g₂ (fun b o h => by
         by_cases hv : Pos.lt b m.nextblock
         · exact .inl (hr b o (Reads.settle.mpr (Reads.before.mpr ⟨h, hv⟩)))
-        · exact .inr hv) (by rintro _ _ ⟨_, h, _⟩; cases h)
+        · exact .inr hv) (fun _ _ h => absurd h Writes.nil)
     obtain ⟨o', ho', hx'⟩ := Option.bind_eq_some_iff.mp e₃
     obtain ⟨m₄', e₄, g₄⟩ := free_list_same g₃ hf
     refine ⟨m₄', ?_, g₄.mono fun b o _ h => h.elim (fun h => .inl (.inl h)) fun h => ?_⟩

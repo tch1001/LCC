@@ -6,6 +6,7 @@
 -/
 import LCC.Cparser.ObjectSame
 import LCC.Cparser.ObjectStart
+import LCC.Cparser.ObjectLink
 
 namespace LCC.Cparser.CSemantics.Objects
 open Mem (Renaming perm valid_block)
@@ -35,6 +36,7 @@ def validateObject (N N' : Names) : Object → Object → Bool
   | .variable x t i, .variable y u j =>
       x.stamp == y.stamp && sameType N N' t u && N.const t == N'.const u &&
         sameInit N N' (.mk (.EVar x) t) (.mk (.EVar y) u) i j
+  | .external x t, .external y u => x.stamp == y.stamp && x.name == y.name && sameType N N' t u
   | _, _ => false
 
 def validateObjects (N N' : Names) : List Object → List Object → Bool
@@ -42,11 +44,13 @@ def validateObjects (N N' : Names) : List Object → List Object → Bool
   | a :: as, b :: bs => validateObject N N' a b && validateObjects N N' as bs
   | _, _ => false
 
-/-- Both units define the same objects in the same order. -/
+/-- Both units define the same objects in the same order, and call the same
+    external functions. -/
 def validate (p q : C.program) (N₀ : Names := {}) : Bool :=
   match names p N₀, names q N₀, objects p, objects q with
   | some N, some N', some as, some bs =>
       N.defs == N'.defs && validateObjects N N' as bs &&
+        validateObjects N N' (externals p as) (externals q bs) &&
         (as.flatMap objectLiterals).eraseDups == (bs.flatMap objectLiterals).eraseDups &&
         match mains p, mains q with
         | [f], [g] => validateFun N N' f g
@@ -83,6 +87,9 @@ theorem add_env {N N' : Names} {g : C.globdecl} (h : N.add g = some N') :
       exact ⟨rfl, _, rfl, he⟩
     · contradiction
   · contradiction
+  · split at h
+    · contradiction
+    · cases h; exact ⟨rfl, [], by simp, rfl⟩
   · cases h; exact ⟨rfl, [], by simp, rfl⟩
 
 theorem names_env : ∀ {p : C.program} {N N' : Names}, names p N = some N' →
@@ -194,6 +201,7 @@ theorem validateObjects_extents {as bs : List Object} (h : validateObjects N N' 
         simp only [validateObject, Bool.and_eq_true, Bool.false_eq_true, false_and] at h
       · rfl
       · simp only [Object.extent, sameType_eq h.1.1.1.2, ← beq_iff_eq.mp h.1.1.2, hK]
+      · rfl
     rw [this]
   | case3 => contradiction
 
@@ -223,6 +231,7 @@ theorem setUp_same (Λ : Layout) {as bs : List Object} (h : validateObjects N N'
           simp only [ih]
         · contradiction
       · contradiction
+    · simp only [setUp, ih]
   | case3 => contradiction
 
 /-- Corresponding blocks hold corresponding functions. -/
@@ -244,6 +253,7 @@ theorem functionAt_same {as bs : List Object} (h : validateObjects N N' as bs) (
       · cases x <;> cases y <;>
           simp only [validateObject, Bool.and_eq_true, Bool.false_eq_true, false_and] at h
         · exact .inr ⟨_, _, rfl, rfl, h.1.2⟩
+        · exact .inl ⟨rfl, rfl⟩
         · exact .inl ⟨rfl, rfl⟩
   | case3 => contradiction
 
@@ -300,7 +310,7 @@ theorem validate_run {p q : C.program} {N₀ : Names} (hc : validate p q N₀) {
   split at hc
   · rename_i N N' as bs hp hq ha hb
     simp only [Bool.and_eq_true, beq_iff_eq] at hc
-    obtain ⟨⟨⟨hd, ho⟩, hl⟩, hm⟩ := hc
+    obtain ⟨⟨⟨⟨hd, ho⟩, _⟩, hl⟩, hm⟩ := hc
     have hK := names_same hp hq hd
     obtain ⟨I, f, hI, hf, h⟩ := runProgram_iff.mp h
     obtain ⟨I', hI', hN, hN', hΛ, hM, hcall⟩ := image_same hp hq ha hb hK ho hl hI

@@ -1,14 +1,16 @@
 /-
   Calls of converted functions over objects. An activation runs like the
-  typed one when the calls that it makes do. Induction on the depth of the
-  typed evaluation gives every call its result, from every memory and in
-  every evaluation order.
+  typed one when the calls that it makes do. An external function does what
+  its model says. Induction on the depth of the typed evaluation gives
+  every call its result and its events, from every memory and in every
+  evaluation order.
 -/
 import LCC.Cfrontend.C2CObjectFrame
+import LCC.Cfrontend.C2CObjectQuiet
 
 namespace LCC.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax Cop
-open Cparser.CSemantics.Objects hiding Local World Room join After
+open Cparser.CSemantics.Objects hiding Local World Room join After events_append
 open Cparser.CSemantics.Scalars (holds Target)
 open Mem (valid_block perm)
 
@@ -102,12 +104,13 @@ theorem call_cont_is {k : cont} (h : call_cont k = k) : is_call_cont k :=
     top of the body, and so does Csem from any place in it. A void function
     may also fall off its end. -/
 theorem finish_exits (ok : A.Ok) (hs : Jumps A s t) (hbody : A.f.fn_body = t)
-    (hk : call_cont k = k) {v : Val} {m₃ : Mem} (leaves : Leaves A k v m₃) :
-    ∀ N o m X Y, finish A.R (fun l m => resume A.Γ A.R n (.label l) m s) N (o, m, X) =
-      some (v, m₃, Y) → Ending A k o m := by
-  have normal : ∀ {N m X Y}, finish A.R (fun l m => resume A.Γ A.R n (.label l) m s) N
-      (.normal, m, X) = some (v, m₃, Y) → Ending A k .normal m := by
-    intro N m X Y h u hu hl
+    (hk : call_cont k = k) {v : Val} {m₃ : Mem} :
+    ∀ N o m X Y O, finish A.R (fun l m => resume A.Γ A.R n (.label l) m s) N (o, m, X) =
+      some (v, m₃, Y) → Leaves A k v m₃ (O ++ events Y) → Ending A k o m (O ++ events X) := by
+  have normal : ∀ {N m X Y O}, finish A.R (fun l m => resume A.Γ A.R n (.label l) m s) N
+      (.normal, m, X) = some (v, m₃, Y) → Leaves A k v m₃ (O ++ events Y) →
+        Ending A k .normal m (O ++ events X) := by
+    intro N m X Y O h leaves u hu hl
     have h : (if A.R == .Tvoid then some (Val.Vundef, m, X) else none) = some (v, m₃, Y) := by
       cases N <;> exact h
     split at h
@@ -116,56 +119,90 @@ theorem finish_exits (ok : A.Ok) (hs : Jumps A s t) (hbody : A.f.fn_body = t)
       have hc : is_call_cont k := call_cont_is hk
       have := leaves u .Vundef m' hu hl (.val_inject_undef _) hm'
       rw [hk] at this
-      exact Exits.of_statement (.step_skip_call _ _ _ _ _ hc hm') (by
+      exact Runs.of_statement (.step_skip_call _ _ _ _ _ hc hm') (by
         intro t z hz; cases hz <;> simp_all [is_call_cont]) this
     · contradiction
   intro N
   induction N with
   | zero =>
-    intro o m X Y h
+    intro o m X Y O h leaves
     cases o with
-    | normal => exact normal h
+    | normal => exact normal h leaves
     | returned v => simp only [finish] at h; cases h; exact leaves
     | _ => simp only [finish] at h; contradiction
   | succ N ih =>
-    intro o m X Y h
+    intro o m X Y O h leaves
     cases o with
-    | normal => exact normal h
+    | normal => exact normal h leaves
     | returned v => simp only [finish] at h; cases h; exact leaves
     | jumped l =>
       simp only [finish] at h
       obtain ⟨⟨o', m₁, Z⟩, ho', h₁⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨V, h₂⟩ := after_inv h₁
+      obtain ⟨V, h₂, rfl⟩ := after_inv h₁
       intro u i k' hu hl hi hk'
       subst hl
       obtain ⟨q, k'', hf, _, go⟩ := hs.found l i k hi (resume_has ho')
       have hfind : find_label i A.f.fn_body (call_cont k') = some (q, k'') := by
         rw [hbody, hk', hk]; exact hf
-      exact Exits.of_statement (.step_goto _ _ _ _ _ _ _ hfind) (by only)
-        (go n u o' m₁ Z hu ho' (ih o' m₁ Z V h₂))
+      rw [events_append, ← List.append_assoc] at leaves
+      exact Runs.of_statement (.step_goto _ _ _ _ _ _ _ hfind) (by only)
+        (go n u o' m₁ Z _ hu ho' (ih o' m₁ Z V _ h₂ leaves))
     | _ => simp only [finish] at h; contradiction
 end
 
 /-! ## Activations -/
 
+/-- What the program has in block `b` for a function of the unit. -/
+inductive Found (T : Table) (ge : genv) (b : Block) : Callee → Prop where
+  | defined {f : C.fundef} {f' : function} (translated : trFun T f = some f')
+      (code : Genv.find_funct_ptr ge.genv_genv b = some (.Internal f')) : Found T ge b (.defined f)
+  | external {name : String} {u : C.typ} {ts : List Ctypes.type} {t : Ctypes.type}
+      {cc : CallingConvention} (type : T.names.type u = some (.Tfunction ts t cc))
+      (code : Genv.find_funct_ptr ge.genv_genv b =
+        some (.External (.EF_external name (signature_of_type ts t cc)) ts t cc)) :
+      Found T ge b (.external name u)
+
 /-- The converted unit in a global environment, with the typed one in the
     same blocks. -/
-structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Option C.fundef) : Prop where
+structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Option Callee) : Prop where
   env : ge.genv_cenv = T.names.env
   atom : ∀ {a b i}, T.atom a = some i → T.atom b = some i → a = b
   symbol : ∀ {i a b}, T.global i = some a → Λ'.symbol i = some b →
     Genv.find_symbol ge.genv_genv a = some b
   literal : ∀ {c a b}, T.literal c = some a → Λ'.literal c = some b →
     Genv.find_symbol ge.genv_genv a = some b
-  code : ∀ {b f}, code' b = some f → ∃ f', trFun T f = some f' ∧
-    Genv.find_funct_ptr ge.genv_genv b = some (.Internal f')
+  code : ∀ {b c}, code' b = some c → Found T ge b c
 
-variable {T : Table} {ge : genv} {Λ Λ' : Layout} {code code' : Block → Option C.fundef}
+variable {T : Table} {ge : genv} {Λ Λ' : Layout} {code code' : Block → Option Callee}
 
-theorem Linked.plain (L : Linked T ge Λ' code') : Plain T.names code' := fun _ _ hf =>
-  let ⟨_, h, _⟩ := L.code hf
-  let ⟨h₁, h₂, _⟩ := trFun_inv h
-  ⟨h₁, h₂⟩
+theorem Linked.flat (L : Linked T ge Λ' code') : Flat T.names code' := fun _ _ hf => by
+  cases L.code hf with
+  | defined h _ =>
+    obtain ⟨h₁, h₂, _⟩ := trFun_inv h
+    exact ⟨h₁, h₂⟩
+
+/-- What is asked of the meaning of external functions. It respects related
+    memories, it touches only what its log says, and where it has a value the
+    external calls of the program have exactly this effect. -/
+structure Agrees [ExternalCalls] (X : Model) : Prop where
+  natural : X.Natural
+  local_ : X.Local
+  calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
+    X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
+      external_call (.EF_external name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
+
+theorem Agrees.none [ExternalCalls] : Agrees Model.none :=
+  ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), fun h => (by cases h)⟩
+
+/-- The external calls that come with a library. -/
+theorem Agrees.library (L : Library) : @Agrees L.calls L.model := by
+  letI := L.calls
+  refine ⟨L.natural, L.local, fun h ge t v₁ m₁ => ⟨?_, ?_⟩⟩
+  · rintro ⟨Z', h', rfl⟩
+    rw [h] at h'; cases h'
+    exact ⟨rfl, rfl, rfl⟩
+  · rintro ⟨rfl, rfl, rfl⟩
+    exact ⟨_, h, rfl⟩
 
 theorem visible_inv {vs : Vars} {a b : Ident} (h : visible vs a = some b) :
     a = b ∧ a ∉ vs.map (·.2.1) := by
@@ -180,17 +217,17 @@ theorem entry_refl {xs : Vars} {N : Names} : ListForall2 EntryRel
   | nil => exact .nil
   | cons _ _ ih => exact .cons ⟨rfl, rfl, rfl⟩ ih
 
-variable [ExternalCalls] {r : Int32} {n : Nat} {w : World} {f : C.fundef} {f' : function}
+variable [ExternalCalls] {X : Model} {r : Int32 × Trace} {n : Nat} {w : World} {f : C.fundef} {f' : function}
 
 /-- An activation whose calls have their typed results. -/
-theorem activation (L : Linked T ge Λ' code') (hcalls : Calls ge r T.names Λ' code' n)
+theorem activation (hX : Agrees X) (L : Linked T ge Λ' code') (hcalls : Calls ge r X T.names Λ' code' n)
     (hg : Global Λ' code' w Λ code) (hf : trFun T f = some f') {vs vs' : List Val}
     (hvs : ListRel w vs vs') {v : Val} {m₁ : Mem} {Z : Log}
-    (hr : runFun T.names Λ (call T.names Λ code n) n f vs w.left = some (v, m₁, Z)) {k : cont}
-    (hk : call_cont k = k)
+    (hr : runFun T.names Λ (callWith X T.names Λ code n) n f vs w.left = some (v, m₁, Z)) {k : cont}
+    {O : Trace} (hk : call_cont k = k)
     (next : ∀ (u : World) (v' : Val), w ≤ u → u.left = m₁ → u.rel v v' →
-      Exits ge r (.Returnstate v' k u.right)) :
-    Exits ge r (.Callstate (.Internal f') vs' k w.right) := by
+      Runs ge r (O ++ events Z) (.Returnstate v' k u.right)) :
+    Runs ge r O (.Callstate (.Internal f') vs' k w.right) := by
   obtain ⟨hnest, hflat, xs, ys, hx, hy, hnames, hret, hbody, _, hps, hvars⟩ := trFun_inv hf
   have hframe : sizes T.names true (frame f) =
       some ((xs ++ ys).map fun x => (x.1, T.names.size x.2.2, true)) := by
@@ -223,10 +260,11 @@ theorem activation (L : Linked T ge Λ' code') (hcalls : Calls ge r T.names Λ' 
   intro hr
   obtain ⟨m₂, hb, hr⟩ := Option.bind_eq_some_iff.mp hr
   obtain ⟨m₂', hb', u₂, hu₂, rfl, rfl⟩ := bindParams_sim f.fd_params u hE (hvs.mono hu) _ hb
-  obtain ⟨⟨o, m₃, X⟩, ho, hr⟩ := Option.bind_eq_some_iff.mp hr
+  obtain ⟨⟨o, m₃, V⟩, ho, hr⟩ := Option.bind_eq_some_iff.mp hr
   obtain ⟨⟨v₁, m₄, Y⟩, hx', hr⟩ := Option.bind_eq_some_iff.mp hr
   obtain ⟨m₅, hfree, hr⟩ := Option.bind_eq_some_iff.mp hr
   cases hr
+  simp only [events_settle, events_before] at next
   have hw₂ := w.le_trans hu hu₂
   have hE₂ := SlotsRel.mono hu₂ hE
   -- the parameters in Csem
@@ -254,11 +292,11 @@ theorem activation (L : Linked T ge Λ' code') (hcalls : Calls ge r T.names Λ' 
     (fun a ha => (hout a ha).trans (PTree.gempty ..))
   have hblocks' : ((E'.map whole).map (·.1)).Nodup := by
     rw [List.map_map]; exact hfresh.2.1
-  let A : Act := ⟨T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, call T.names Λ code n, E⟩,
-    ⟨T.names, Λ', call T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
+  let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
+    ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.plain, ?_, ?_, hcalls⟩, ⟨⟨rfl, hg.layout.mono hw₂,
-      (call_rel L.plain hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
+    refine ⟨⟨rfl, L.env.symm, L.flat, hX.natural, hX.local_, ?_, ?_, hcalls⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+      (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha
       simp only [A, Ctx.find] at hb
@@ -301,7 +339,7 @@ theorem activation (L : Linked T ge Λ' code') (hcalls : Calls ge r T.names Λ' 
         exact hr.2.2.2 o h₁ (by rw [hr.2.2.1]; exact h₂)
       exact ⟨m, free_perm hblocks hblocks' hm⟩
   -- the end
-  have leaves : Leaves A k v₁ m₄ := by
+  have leaves : Leaves A k v₁ m₄ (O ++ events Y) := by
     intro z v' m' hz hl hv' hm'
     subst hl
     have hzw := w.le_trans hw₂ hz
@@ -316,11 +354,11 @@ theorem activation (L : Linked T ge Λ' code') (hcalls : Calls ge r T.names Λ' 
     rw [hk]
     exact next y v' hy hyl.symm (by change Val.inject y.map v₁ v'; rw [hmap]; exact hv')
   have hsound := sound ok f.fd_body f'.fn_body hbody
-  have hrun := hsound.run n k u₂ o m₃ X u₂.le_refl ho
-    (finish_exits ok hsound.jumps rfl hk leaves n o m₃ X Y hx')
+  have hrun := hsound.run n k u₂ o m₃ V O u₂.le_refl ho
+    (finish_exits ok hsound.jumps rfl hk n o m₃ V Y O hx' leaves)
   -- entry
   have hl : f'.fn_params ++ f'.fn_vars = (xs ++ ys).map (·.2) := by rw [hps, hvars, List.map_append]
-  refine Exits.unique_step (.inr (.step_internal_function f' _ k _ _ _ _ ?_
+  refine Runs.unique_step (.inr (.step_internal_function f' _ k _ _ _ _ ?_
     (by rw [hl]; exact halloc) (by rw [hps]; exact hbind))) (by intro x hx; cases hx) ?_ hrun
   · have : var_names f'.fn_params ++ var_names f'.fn_vars = (xs ++ ys).map (·.2.1) := by
       rw [hps, hvars]; simp only [var_names, List.map_map, List.map_append]; rfl
@@ -340,19 +378,41 @@ theorem activation (L : Linked T ge Λ' code') (hcalls : Calls ge r T.names Λ' 
       exact ⟨rfl, rfl⟩
 
 /-- Calls of any depth have their typed results. -/
-theorem Linked.calls (L : Linked T ge Λ' code') : ∀ n, Calls ge r T.names Λ' code' n
-  | 0 => fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => by simp only [call] at h; contradiction
+theorem Linked.calls (hX : Agrees X) (L : Linked T ge Λ' code') : ∀ n, Calls ge r X T.names Λ' code' n
+  | 0 => fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => by simp only [callWith] at h; contradiction
   | n+1 => by
       intro w Λ code b b' t vs vs' v m₁ Z hg hb hvs h
-      simp only [call] at h
-      obtain ⟨f, hf, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨_, ht, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨c, hc, hf'⟩ := hg.code b f hf
-      cases hb.symm.trans hc
-      obtain ⟨f', hf', hfd⟩ := L.code hf'
-      have ht : funType T.names f = some t := by simpa [guard] using ht
-      refine ⟨.Internal f', ?_, Option.some.inj ((trFun_type hf').symm.trans ht), fun k hk next =>
-        activation L (L.calls n) hg hf' hvs h hk next⟩
-      simpa [Genv.find_funct] using hfd
+      simp only [callWith] at h
+      obtain ⟨c, hf, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨d, hd, hf'⟩ := hg.code b c hf
+      cases hb.symm.trans hd
+      have hfd := L.code hf'
+      cases hfd with
+      | @defined f f' htr hfd =>
+        obtain ⟨_, ht, h⟩ := Option.bind_eq_some_iff.mp h
+        have ht : funType T.names f = some t := by simpa [guard] using ht
+        refine ⟨.Internal f', ?_, Option.some.inj ((trFun_type htr).symm.trans ht), fun k O hk next =>
+          activation hX L (L.calls hX n) hg htr hvs h hk next⟩
+        simpa [Genv.find_funct] using hfd
+      | external ht' hfd =>
+        rename_i name u ts t' cc
+        obtain ⟨_, ht, h⟩ := Option.bind_eq_some_iff.mp h
+        have ht : T.names.type u = some t := by simpa [guard] using ht
+        rw [ht'] at ht; cases ht
+        dsimp only at h
+        obtain ⟨⟨v', m', Z'⟩, h', y, hy, hl, hr, hZ, hv⟩ := hX.natural name _ w vs vs' hvs _ h
+        dsimp only at hl hr hZ hv
+        subst hl hr
+        refine ⟨.External _ ts t' cc, by simpa [Genv.find_funct] using hfd, rfl, fun k O hk next => ?_⟩
+        refine .next (by intro x hx; cases hx) ⟨_, _, .inr (.step_external_function _ _ _ _ _ _ _ _ _ _
+          ((hX.calls h' _ _ _ _).mpr ⟨rfl, rfl, rfl⟩))⟩ ?_
+        intro s z hz
+        rcases hz with hz | hz
+        · cases hz
+        cases hz with
+        | step_external_function _ _ _ _ _ _ _ _ _ _ hext =>
+          obtain ⟨rfl, rfl, rfl⟩ := (hX.calls h' _ _ _ _).mp hext
+          rw [hZ.events]
+          exact next y _ hy rfl hv
 
 end LCC.Cfrontend.C2CProof.Objects

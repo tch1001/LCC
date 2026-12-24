@@ -12,6 +12,21 @@ variable {σ : Ident → Ident} {a b : String → Ident}
 
 /-! ## Expressions -/
 
+theorem recolorList_map (ts : List Ctypes.type) : recolorList σ ts = ts.map (recolor σ) := by
+  induction ts with
+  | nil => rfl
+  | cons t ts ih => rw [recolorList, ih]; rfl
+
+theorem recolorList_append (ts us : List Ctypes.type) :
+    recolorList σ (ts ++ us) = recolorList σ ts ++ recolorList σ us := by
+  simp only [recolorList_map, List.map_append]
+
+theorem recolor_default (t : Ctypes.type) : Ctypes.default_argument_conversion (recolor σ t) =
+    recolor σ (Ctypes.default_argument_conversion t) := by
+  cases t with
+  | Tint s g x => cases s <;> rfl
+  | _ => rfl
+
 /-- The same activation with other atoms. -/
 structure CtxAtoms (σ : Ident → Ident) (a b : String → Ident) (Γ Γ' : Ctx) : Prop where
   names : NamesRel σ a b Γ.names Γ'.names
@@ -58,7 +73,32 @@ theorem recolor_eval : ∀ (e : C.exp) (m : Mem), eval Γ' m e = eval Γ m e
       cases Γ.type f with
       | none => rfl
       | some t =>
-        exact recolor_evalCall hr hΓ.names.comps hΓ.call t _ fun m ts => recolor_evalArgs args m ts
+        have hf : Γ'.further (recolor σ t) args = (Γ.further t args).map (recolorList σ) := by
+          simp only [Ctx.further, recolor_fun]
+          cases Cop.classify_fun t with
+          | fun_default => rfl
+          | fun_case_f ts r cc =>
+            dsimp only
+            split
+            · rw [recolorList_map, List.length_map]
+              have hΓt : ∀ e, Γ'.type e = (Γ.type e).map (recolor σ) := hΓ.type
+              generalize args.drop ts.length = as
+              induction as with
+              | nil => rfl
+              | cons a as ih =>
+                rw [List.mapM_cons, List.mapM_cons, ih, hΓt]
+                cases Γ.type a with
+                | none => rfl
+                | some u =>
+                  cases as.mapM fun e => (Γ.type e).map Ctypes.default_argument_conversion <;>
+                    simp [recolorList, recolor_default]
+            · rfl
+        simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, hf]
+        cases Γ.further t args with
+        | none => rfl
+        | some us =>
+          exact recolor_evalCall hr hΓ.names.comps hΓ.call t _ fun m ts => by
+            rw [← recolorList_append]; exact recolor_evalArgs args m (ts ++ us)
   | .mk (.ECompound ..) _, m => rfl
 
 theorem recolor_evalArgs : ∀ (as : List C.exp) (m : Mem) (ts : List Ctypes.type),
@@ -291,7 +331,7 @@ theorem NamesRel.call (Λ : Layout) (code : Block → Option C.fundef) :
 
 theorem NamesRel.setUp (Λ : Layout) : ∀ (os : List Object) (m : Mem), setUp N' Λ os m = setUp N Λ os m
   | [], _ => rfl
-  | .function _ :: os, m => by simp only [Objects.setUp, NamesRel.setUp Λ os]
+  | .function _ :: os, m | .external .. :: os, m => by simp only [Objects.setUp, NamesRel.setUp Λ os]
   | .variable _ _ none :: os, m => by simp only [Objects.setUp, NamesRel.setUp Λ os]
   | .variable id t (some i) :: os, m => by
       have hΓ : CtxAtoms σ a b ⟨N, Λ, fun _ _ _ _ => none, []⟩ ⟨N', Λ, fun _ _ _ _ => none, []⟩ :=
@@ -302,7 +342,7 @@ theorem NamesRel.place (os : List Object) : place N' os = place N os := by
   have : Object.extent N' = Object.extent N := by
     funext o
     cases o with
-    | function => rfl
+    | function | external => rfl
     | «variable» id t i =>
       simp only [Object.extent, hN.type, hN.const]
       cases N.type t <;> simp [hN.size]
@@ -334,6 +374,7 @@ structure Distinct (N : Names) : Prop where
   env : N.env = PTree.empty _
   types : N.types = []
   zeros : N.zeros = []
+  volatiles : N.volatiles = []
 
 theorem Distinct.rel {N N' : Names} (h : Distinct N) (h' : Distinct N') (ht : ∀ n, N'.tag n = σ (N.tag n)) :
     NamesRel σ N.atom N'.atom N N' where
@@ -341,9 +382,10 @@ theorem Distinct.rel {N N' : Names} (h : Distinct N) (h' : Distinct N') (ht : �
   tag := ht
   types n := by rw [h.types, h'.types]; rfl
   zeros n := by rw [h.zeros, h'.zeros]
+  volatiles := by rw [h.volatiles, h'.volatiles]
 
 theorem Distinct.numbered {N : Names} (h : Distinct N) : Distinct { atom := N.atom } := by
-  refine ⟨fun {i j} e => ?_, h.atom, rfl, rfl, rfl⟩
+  refine ⟨fun {i j} e => ?_, h.atom, rfl, rfl, rfl, rfl⟩
   have := congrArg Pos.toNat e
   rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at this
   omega
@@ -422,7 +464,7 @@ theorem Distinct.default : Distinct {} := by
           rw [ih k hr, Char.toNat_inj.mp hq]
     intro l k h
     exact this _ _ (by simpa only [List.reverse_reverse] using h)
-  refine ⟨fun {i j} e => ?_, fun {f g} e => ?_, rfl, rfl, rfl⟩
+  refine ⟨fun {i j} e => ?_, fun {f g} e => ?_, rfl, rfl, rfl, rfl⟩
   · have := congrArg Pos.toNat e
     rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at this
     omega

@@ -105,3 +105,95 @@ The unchanged files 01-08, 16, 17, 32 and 34 give 42, 30, 83, 100, 83, 85, 82, 8
 `unsigned long long`, narrow types with side effects). 08 needs `FULL=1` and about two minutes;
 32 needs a larger interpreter stack, which the script sets. Undefined and unsequenced programs
 are rejected. Theorems depend on `propext`, `Classical.choice` and `Quot.sound` only.
+
+## 2026-12-24 · Objects in memory: globals, pointers, arrays, structures, floats, function pointers
+
+The typed semantics is `CSemantics.Objects` of lane typed. Everything between Elab and expanded
+Asm is covered by `compileObjects_levels` and `compileObjects_behaviors`
+(`LCC/Driver/Integration/ObjectTyped.lean`): if the unit from Elab has the typed result r and
+`compileObjects` returns q, then the converted unit has exactly the behaviour
+`.Terminates E0 r` in Csem, in the Asm of the compiler and in the expanded Asm q.
+
+Semantic proof, for all programs and all evaluation orders of Csem:
+
+- `expr_runs` (`C2CObjectValue.lean`): every Csem reduction sequence of a translated expression
+  comes to the typed value and the typed memory, up to block numbers. `Den.runs`
+  (`C2CObjectOrder.lean`) does the interleaving. Operands may run in any order, calls may start
+  at any point that a context allows, and other operands may have run before, partly or not at
+  all.
+- `call_moved` (`C2CObjectMove.lean`): the effect of a call does not depend on the moment at which
+  it starts, as long as the bytes in its log have not changed.
+- `sound` (`C2CObjectJump.lean`): statements, with goto and switch into any place.
+- `activation`, `Linked.calls` (`C2CObjectFunction.lean`): whole calls, by induction on the depth.
+- `place_sized` (`C2CObjectImage.lean`): each definition and each literal has exactly its bytes and
+  rights in the typed start memory.
+
+**When is the result unique?** The typed evaluator keeps a log of the bytes that an operand reads
+and writes. Two operands without an order between them, the arguments of a call included, need logs
+without a conflict: no byte is written by one and read or written by the other. This is the
+condition `apart`. If it holds during the whole typed run, the proof shows that every evaluation
+order gives the same result. If it fails, the evaluator returns nothing, and no theorem applies.
+So `f() - f()` with `int f(void) { return ++g; }` is rejected. Csem gives it -1 and 1, and C
+allows both. The condition is sufficient and not necessary: `f() + f()` has one result and is
+rejected as well. Calls that only read common data are accepted.
+
+Checked validation, once for each unit (`objectUnit`, `C2CObjectProgram.lean`):
+
+- The converter's output is compared with the pure translation of each function (`trFun`), and the
+  composites with the typed ones.
+- `Genv.init_mem` of the converted unit is compared with the typed start memory: size and rights of
+  each object, and each byte, with pointers renamed (`fits`). For this the check evaluates the
+  initializers. It runs no function.
+- Atoms are taken from the converter's final table. Nothing is assumed about the table.
+  `Returns.atoms` of lane typed shows that the choice does not matter.
+
+So it is proved that an accepted output is right, and not that C2C always succeeds. The scalar and
+int fragments above keep their proofs of conversion without a check. The passes before C2C
+(`objectPasses`) and the expansion are checked as before.
+
+`fastCheck` (`LCC/X86/AsmexpandProof/Fast.lean`) equals `check` (`fastCheck_eq`), but keeps the
+registers in a table. `compileExpanded` now uses it. The old run got slower with each step: 26 took
+more than a minute and now takes 0.4 s.
+
+Tests (not proofs): `tests/integration/ObjectTyped.lean` has 61 checks of accepted and rejected units, among
+them the 22 unchanged corpus files, and the axiom checks. `tests/integration/check-objects.sh` compares
+01-07, 09, 10, 12, 13, 16-18, 20, 23-26, 29, 31-35 and two more units with native LCC and GCC runs;
+`FULL=1` adds 08 and 28, but the run of these two over objects has not been completed yet; 08 is
+proved and compared in the scalar fragment. 160 units of the random generator of lane elab passed `objectPasses` and
+`objectConversion`. For 60 of them the machine check ran as well: 58 were accepted, with the results
+of GCC, and 2 were rejected.
+
+Not covered:
+
+- Those two units copy a structure with padding. The expansion copies eight bytes at a time through
+  a register. If one of them is indeterminate, CompCert's loads make the whole word undefined, and
+  the machine check fails. The Csem part covers such units.
+- Bit-fields, volatile objects, compound literals and builtin functions. Structures as parameters
+  and results.
+
+## 2026-12-24 · Functions of the environment: events in every evaluation order
+
+Units that call functions without a definition are covered from Elab to the Asm of the compiler:
+`compileLinked_behaviors` (`LCC/Driver/Integration/ObjectTyped.lean`). If the elaborated unit has the
+typed behaviour (events t, result r) for a model X of the imported functions, and `compileLinked`
+returns p, then the converted unit in Csem and p in Asm have exactly the behaviour `.Terminates t r`.
+
+- All theorems about expressions, statements and calls now carry the events: `Runs ge r O s`
+  (`C2CTrace.lean`) says that every execution from s, after the events O, ends with the result and
+  the whole trace r. Reductions are silent. Only the external call emits something.
+- `Agrees X` (`C2CObjectFunction.lean`) is the premise about the environment: `external_call` of
+  `EF_external name sg` has exactly the effect of X where X is defined, and X respects renamed blocks
+  and unrelated memory (`Natural`, `Local` of lane typed). `Agrees.library` proves it for the
+  instance `Library.calls` of any library of decision trees, so nothing is assumed there.
+  `Agrees.none` needs no property of the instance and gives the earlier theorem.
+- Two unordered calls with events have no typed result, since each order prints another text:
+  `putchar('a') + putchar('b')` is rejected. Calls that only read (`strlen`) may stand in one
+  expression, also with one call that has events.
+- `runFun_quiet` (`C2CObjectQuiet.lean`): a run without external functions has no events.
+
+Tests: `tests/integration/ObjectLinked.lean`. The unchanged files 14, 27 and 30 have the results 0, 106
+and 20 and their texts.
+
+Csem casts exactly the declared parameters, as CompCert's rule `cast_arguments` does. A call
+`printf("%d", x)` with more arguments than parameters therefore has no behaviour in Csem, and
+`linkedConversion` refuses such units. Only variadic calls without further arguments are covered.

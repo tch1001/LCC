@@ -38,6 +38,18 @@ def sameArgs (N N' : Names) : List C.exp → List C.exp → Bool
   | _, _ => false
 end
 
+theorem further_map (Γ : Ctx) (t : Ctypes.type) (args : List C.exp) : Γ.further t args =
+    match Cop.classify_fun t with
+    | .fun_case_f ts _ cc =>
+        if cc.cc_vararg.isSome then ((args.map fun e => Γ.names.type e.etyp).drop ts.length).mapM
+          fun u => u.map Ctypes.default_argument_conversion
+        else some []
+    | .fun_default => some [] := by
+  unfold Ctx.further
+  cases Cop.classify_fun t with
+  | fun_default => rfl
+  | fun_case_f ts r cc => dsimp only; rw [← List.map_drop, List.mapM_map]; rfl
+
 /-- The other names in the same place. -/
 def Ctx.renamed (Γ : Ctx) (N : Names) : Ctx := { Γ with names := N }
 
@@ -47,6 +59,7 @@ structure Alike (N N' : Names) (a b : C.exp) : Prop where
   eval : ∀ Γ m, Γ.names = N → eval (Γ.renamed N') m b = eval Γ m a
 
 structure AlikeList (N N' : Names) (as bs : List C.exp) : Prop where
+  types : bs.map (fun e => N'.type e.etyp) = as.map (fun e => N.type e.etyp)
   eval : ∀ Γ m ts, Γ.names = N → evalArgs (Γ.renamed N') m bs ts = evalArgs Γ m as ts
 
 variable {N N' : Names}
@@ -135,20 +148,20 @@ theorem same_alike (hK : N'.toComposites = N.toComposites) :
     have hf := ihf hf
     have ha := iha ha
     refine ⟨sameType_eq ht, fun Γ m hΓ => ?_⟩
-    simp only [eval, hf.eval Γ _ hΓ, ha.eval Γ _ _ hΓ]
+    simp only [eval, hf.eval Γ _ hΓ, ha.eval Γ _ _ hΓ, further_map]
     subst hΓ
-    simp only [Ctx.type, Ctx.renamed, hf.type, hK]
+    simp only [Ctx.type, Ctx.renamed, hf.type, ha.types, hK]
   case case11 =>
     intro a b h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h
     rw [sameExp.eq_11 N N' a b h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀] at h
     contradiction
-  case case12 => intro _; exact ⟨fun _ _ ts _ => by cases ts <;> simp only [evalArgs]⟩
+  case case12 => intro _; exact ⟨rfl, fun _ _ ts _ => by cases ts <;> simp only [evalArgs]⟩
   case case13 =>
     intro a as b bs iha ihas h
     simp only [sameArgs, Bool.and_eq_true] at h
     have ha := iha h.1
     have hs := ihas h.2
-    refine ⟨fun Γ m ts hΓ => ?_⟩
+    refine ⟨by simp only [List.map_cons, ha.type, hs.types], fun Γ m ts hΓ => ?_⟩
     cases ts with
     | nil => simp only [evalArgs]
     | cons t ts =>
