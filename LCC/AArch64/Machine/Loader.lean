@@ -450,6 +450,27 @@ theorem load_start (h : load p lo size stub = some r) : Launch r size r.start :=
 theorem load_loaded (h : load p lo size stub = some r) (hl : lib.entry = r.entry) :
     Loaded (r.zones size r.start.sp) r.image lib size p r.start := load_launch h hl (load_start h)
 
+/-- The same program with another stack. -/
+def Loading.resize (r : Loading) (size : Nat) : Loading :=
+  { r with start := { r.start with sp := BitVec.ofNat 64 (r.limit + size) } }
+
+/-- The size of the stack has no effect on code and data. -/
+theorem load_resize {size' : Nat} (h : load p lo size stub = some r) (al : size' % 16 = 0) (room : r.limit + size' < 2 ^ 64) :
+    load p lo size' stub = some (r.resize size') := by
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t', ht', h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h
+  · rename_i ok
+    cases h
+    obtain ⟨h₁, h₂, h₃, h₄, -, h₅, -, world⟩ := ok
+    refine Option.bind_eq_some_iff.mpr ⟨t, ht, Option.bind_eq_some_iff.mpr ⟨main, hmain, Option.bind_eq_some_iff.mpr ⟨t', ht', ?_⟩⟩⟩
+    dsimp only
+    rw [if_pos ⟨h₁, h₂, h₃, h₄, room, h₅, al, world⟩]
+    rfl
+  · contradiction
+
 theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h

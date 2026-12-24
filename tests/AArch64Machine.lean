@@ -3,7 +3,7 @@
    Axioms of the theorems about the A64 machine, and encodings of single
    instructions against words that LLVM's assembler produces for the text in
    the comments. -/
-import LCC.AArch64.Executable
+import LCC.AArch64.Overflow
 import LCC.AArch64.Machine.CopyStep
 import LCC.AArch64.Machine.VolatileStep
 
@@ -42,6 +42,15 @@ namespace LCC.AArch64
 #print axioms Executable.executable_correct
 #print axioms Executable.executable_run
 #print axioms Executable.executable_safe
+#print axioms Expand.touches_run
+#print axioms Expand.mach_determinate
+#print axioms Machine.ending_backward
+#print axioms Machine.less_rights
+#print axioms Machine.stuck_only
+#print axioms Executable.overflow_faults
+#print axioms Executable.executable_resize
+#print axioms Executable.executable_overflow
+#print axioms Executable.overflow_run
 #print axioms Machine.exec_writes
 #print axioms Machine.exec_reads
 

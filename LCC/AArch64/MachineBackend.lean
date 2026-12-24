@@ -83,8 +83,9 @@ def compile (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N lo : Nat) (p : Linear
     else .error (msg "AArch64: no static bound for the stack of this program")
   else .error (msg "AArch64: size of the stack")
 
-theorem compile_inv [Caller] {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
-    (fits : check = false → ExpandedBackend.FitsStack a syms N p) : Compiled a syms N p xp ∧ load xp lo N stub = some r := by
+theorem compile_parts {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r)) :
+    ExpandedBackend.compile a syms p = .ok xp ∧ (N : Int) % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned ∧
+      (check = true → ExpandedBackend.bounded a N p = true) ∧ load xp lo N stub = some r := by
   unfold compile at h
   split at h <;> try contradiction
   rename_i ok
@@ -92,10 +93,23 @@ theorem compile_inv [Caller] {N lo : Nat} {r : Loading} {check : Bool} (h : comp
   rename_i bounded
   cases code : ExpandedBackend.compile a syms p <;> rw [code] at h <;> simp only [Res.bind] at h <;> try contradiction
   split at h <;> cases h
-  refine ⟨?_, by assumption⟩
+  exact ⟨rfl, ok.1, ok.2, bounded, by assumption⟩
+
+/-- Without the check of the stack, its size has no effect on code and data. -/
+theorem compile_resize {N N' lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
+    (al : N' % 16 = 0) (room : r.limit + N' < 2 ^ 64) : compile a syms N' lo p stub false = .ok (xp, r.resize N') := by
+  obtain ⟨code, -, -, -, loads⟩ := compile_parts h
+  have max : POfs.max_unsigned = 2 ^ 64 - 1 := by decide
+  rw [compile, if_pos ⟨by omega, by omega⟩, if_pos (fun h => by cases h), code]
+  simp only [Res.bind, load_resize loads al room]
+
+theorem compile_inv [Caller] {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
+    (fits : check = false → ExpandedBackend.FitsStack a syms N p) : Compiled a syms N p xp ∧ load xp lo N stub = some r := by
+  obtain ⟨code, al, small, bounded, loads⟩ := compile_parts h
+  refine ⟨?_, loads⟩
   cases check with
-  | false => exact ⟨code, ok.1, Int.natCast_nonneg _, ok.2, fits rfl⟩
-  | true => exact .of_bounded (by rw [ExpandedBackend.compileBounded, if_pos ⟨ok.1, ok.2, bounded rfl⟩]; exact code)
+  | false => exact ⟨code, al, Int.natCast_nonneg _, small, fits rfl⟩
+  | true => exact .of_bounded (by rw [ExpandedBackend.compileBounded, if_pos ⟨al, small, bounded rfl⟩]; exact code)
 
 /-- The words that `compile` puts into memory behave as the Linear program,
     if the library does what the semantics of its functions says. -/

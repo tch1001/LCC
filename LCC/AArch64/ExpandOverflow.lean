@@ -132,11 +132,11 @@ omit [Caller] in
 /-- Only the start of a function takes stack. -/
 theorem usage_step [Mach.Origin] {rao : Mach.Function → Mach.code → Ptrofs → Prop} {s s' : Mach.State} {t : Trace} (frames : Frames abi p F)
     (step : Mach.Step abi rao (LCC.Genv.globalenv p) s t s') :
-    usage abi p s' ≤ usage abi p s ∨ usage abi p s' ≤ usage abi p s + F ∧ ∃ fs fb ms m, s = .Callstate fs fb ms m := by
+    usage abi p s' ≤ usage abi p s ∨ usage abi p s' ≤ usage abi p s + F ∧ t = E0 ∧ ∃ fs fb ms m, s = .Callstate fs fb ms m := by
   cases step with
   | exec_function_internal s fb rs m =>
     have := frames fb
-    exact .inr ⟨by simp only [usage]; omega, _, _, _, _, rfl⟩
+    exact .inr ⟨by simp only [usage]; omega, rfl, _, _, _, _, rfl⟩
   | exec_Mtailcall s fb | exec_Mreturn s fb =>
     have := frames fb
     exact .inl (by simp only [usage]; omega)
@@ -167,7 +167,7 @@ theorem touches_run (rel : Relocation) (link : Linked syms abi p xp)
       rcases ih m₁ low' with ⟨low, u', rest, m'⟩ | ⟨t₃, t₄, u', x, e', rest, h⟩
       · exact .inl ⟨low, u', star_trans _ first rest e, m'⟩
       · exact .inr ⟨t₁ ** t₃, t₄, u', x, by rw [e, e', Eapp_assoc], star_trans _ first rest rfl, h⟩
-    · rcases usage_step frames step with same | ⟨most, fs, fb, ms, mem, rfl⟩
+    · rcases usage_step frames step with same | ⟨most, -, fs, fb, ms, mem, rfl⟩
       · omega
       · cases step with
         | exec_function_external => simp only [usage] at low low'; omega

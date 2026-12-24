@@ -4,7 +4,7 @@
 
   Usage: aarch64-elf [OPTION...] FILE.i OUT
 -/
-import LCC.AArch64.Executable
+import LCC.AArch64.Overflow
 import LCC.AArch64.Pipeline
 
 namespace LCC.AArch64.ElfFile
@@ -56,7 +56,10 @@ def main (args : List String) : IO UInt32 := do
     if !names.isEmpty then throw s!"undefined: {", ".intercalate names}"
     let f ← Pipeline.withOracles o source fun syms p =>
       Executable.transf_c_executable syms need p bound.isSome
-    return (s!"for {need} bytes of stack{if bound.isSome then "" else ", no static bound"}", f)
+    let margin ← Pipeline.withOracles o source fun syms p => match Executable.margin syms p with
+      | some n => .ok n
+      | none => .error (msg "no margin")
+    return (s!"for {need} bytes of stack{if bound.isSome then "" else ", no static bound"}, margin {margin}", f)
   match result with
   | .error e => do IO.eprintln e; return 1
   | .ok (how, f) =>

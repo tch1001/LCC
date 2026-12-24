@@ -13,35 +13,10 @@
 -/
 import LCC.AArch64.MachineCompiler
 import LCC.AArch64.Machine.Elf
+import LCC.AArch64.Machine.Behaviors
 
 namespace LCC.AArch64.Executable
 open Smallstep Target Machine
-
-/-! ## Beginnings of behaviors -/
-
-theorem app_cons {e e' : Event} {t t' : Trace} {b b' : ProgramBehavior}
-    (h : behavior_app (e :: t) b = behavior_app (e' :: t') b') : e = e' ∧ behavior_app t b = behavior_app t' b' := by
-  rw [show e :: t = [e] ** t from rfl, show e' :: t' = [e'] ** t' from rfl, behavior_app_assoc, behavior_app_assoc] at h
-  generalize behavior_app t b = c at h ⊢
-  generalize behavior_app t' b' = c' at h ⊢
-  cases c <;> cases c' <;> simp only [behavior_app, ProgramBehavior.Terminates.injEq, ProgramBehavior.Diverges.injEq,
-    ProgramBehavior.Reacts.injEq, ProgramBehavior.GoesWrong.injEq, reduceCtorEq] at h ⊢
-  case Reacts.Reacts T T' => exact ⟨congrFun h 0, funext fun n => congrFun h (n + 1)⟩
-  all_goals simpa [Eapp, and_assoc] using h
-
-/-- Two beginnings of the same behavior. -/
-theorem prefixes {t t' : Trace} {b b' : ProgramBehavior} (h : behavior_app t b = behavior_app t' b') :
-    (∃ u, t = t' ++ u) ∨ ∃ u, t' = t ++ u := by
-  induction t generalizing t' b b' with
-  | nil => exact .inr ⟨t', rfl⟩
-  | cons e t ih =>
-    cases t' with
-    | nil => exact .inl ⟨_, rfl⟩
-    | cons e' t' =>
-      obtain ⟨rfl, rest⟩ := app_cons h
-      rcases ih rest with ⟨u, rfl⟩ | ⟨u, rfl⟩
-      · exact .inl ⟨u, rfl⟩
-      · exact .inr ⟨u, rfl⟩
 
 /-! ## The compiler -/
 

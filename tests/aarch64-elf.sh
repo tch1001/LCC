@@ -5,7 +5,9 @@
 #
 #   lake build aarch64-elf && CCOMP=... RUNTIME=... tests/aarch64-elf.sh [FILE.c ...]
 #
-# Programs without a static bound for the stack get a megabyte.
+# Programs without a static bound for the stack get a megabyte. With STACKS set
+# to some numbers of bytes, all programs run with stacks of these sizes too, and
+# have to do the same or fault (tests/aarch64-overflow.py).
 #
 # The default is tests/c and tests/aarch64-elf. The small library of
 # tests/aarch64-elf/include/start.h is compiled as part of each program.
@@ -34,6 +36,7 @@ for file in "$@"; do
   # shellcheck disable=SC2086
   if message=$("$run" ${flags//-D*/} "$work/$name.i" "$work/$name.elf" 2>&1); then
     sed 's/.*for \([0-9]*\) bytes of stack.*/\1/' <<< "$message" > "$work/$name.stack"
+    sed 's/.*margin \([0-9]*\).*/\1/' <<< "$message" > "$work/$name.margin"
     programs+=("$name=$file")
     case $message in *"no static bound"*) unbounded=$((unbounded + 1)) ;; esac
   else
@@ -43,3 +46,6 @@ for file in "$@"; do
 done
 echo "${#programs[@]} programs compiled, $unbounded of them without a static bound for the stack, $refused refused"
 python3 "$repo/tests/aarch64-elf.py" "$work" "${programs[@]}"
+agree=$?
+[ -z "${STACKS:-}" ] || python3 "$repo/tests/aarch64-overflow.py" "$work" "$STACKS" "${programs[@]}" || agree=1
+exit $agree
