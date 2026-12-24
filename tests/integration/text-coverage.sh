@@ -30,6 +30,7 @@ export BUDGET=${BUDGET:-1000000} LIMIT=${LIMIT:-1800}
 
 one() {
   local src=$1 name images=() model
+  set -o pipefail
   name=$(basename "$src" .c)
   for model in -pie -no-pie; do
     # shellcheck disable=SC2046
@@ -75,6 +76,8 @@ for f in files:
             rows[name] = ('asm', why)
         else:
             kind = ['every run', 'every run, or `free` inside a block', 'after one run'][level]
+            if level == 2 and any('with an `exit` that returns' in l for l in lines):
+                kind += ', for a library whose `exit` returns'
             if 'without a bound' in stage and level < 2: kind += ', or the stack overflows'
             rows[name] = ('image', kind + ('' if library else ' (no C library by the imports)'))
 groups = {}

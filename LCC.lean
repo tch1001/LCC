@@ -390,6 +390,7 @@ import LCC.Cparser.ObjectConsole
 import LCC.Cparser.ObjectBuiltin
 import LCC.Cparser.ObjectWriter
 import LCC.Cparser.ObjectString
+import LCC.Cparser.ObjectExit
 import LCC.Cparser.ObjectTemp
 import LCC.Cparser.ObjectHide
 import LCC.Cparser.ObjectTempAtoms
@@ -636,6 +637,7 @@ import LCC.Driver.Integration.ObjectWriter
 import LCC.Driver.Integration.WriterImage
 import LCC.Driver.Integration.TextPerforms
 import LCC.Driver.Integration.TextBehaviors
+import LCC.Driver.Integration.TextExit
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
