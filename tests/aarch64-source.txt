@@ -18,8 +18,8 @@
 09_arrays linux expanded 65600
 10_pointers apple expanded 65600
 10_pointers linux expanded 65600
-11_struct_value apple refused: C2C
-11_struct_value linux refused: C2C
+11_struct_value apple results, expanded 65632
+11_struct_value linux results, expanded 65632
 12_struct_ptr apple expanded 65616
 12_struct_ptr linux expanded 65616
 13_globals_init apple expanded 65552
@@ -86,8 +86,8 @@
 51_miniprintf linux refused: Elab: outside of the fragment
 52_strlib apple calls, expanded 65664
 52_strlib linux calls, expanded 65648
-53_matrix apple refused: C2C
-53_matrix linux refused: C2C
+53_matrix apple results, calls, expanded 65744
+53_matrix linux results, calls, expanded 65696
 54_unions_bits apple refused: Elab: outside of the fragment
 54_unions_bits linux refused: Elab: outside of the fragment
 55_longlong apple calls, expanded 65648
@@ -134,10 +134,10 @@
 75_varargs_promotions linux refused: Elab: outside of the fragment
 76_varargs_register_spill apple refused: Elab: outside of the fragment
 76_varargs_register_spill linux refused: Elab: outside of the fragment
-77_struct_roundtrip apple refused: C2C
-77_struct_roundtrip linux refused: C2C
-78_struct_indirect_return apple refused: C2C
-78_struct_indirect_return linux refused: C2C
+77_struct_roundtrip apple results, calls, expanded 65872
+77_struct_roundtrip linux results, calls, expanded 65824
+78_struct_indirect_return apple results, run, expanded 65840
+78_struct_indirect_return linux results, run, expanded 65792
 79_float_conversion_edges apple calls, expanded 65696
 79_float_conversion_edges linux calls, expanded 65648
 80_volatile_accesses apple refused: Elab: outside of the fragment

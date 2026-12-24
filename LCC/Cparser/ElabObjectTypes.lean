@@ -249,9 +249,61 @@ def integer : Ty × Val → Option Int
 /-- A constant of type `size_t`. -/
 def size (n : Int) : Ty × Val := (Ctyping.size_t, Vptrofs (POfs.repr n))
 
+/-- The type of the characters of an array, and their number. -/
+def charArray : Ty → Option (Ty × Nat)
+  | .Tarray (.Tint .I8 s a) n _ => some (.Tint .I8 s a, n.toNat)
+  | _ => none
+
+/-- A string literal for an array of characters. -/
+def stringFor (t : Ty) : expression → Option (List char_code)
+  | .CONSTANT (.CONST_STRING .EncNone cs) => do let _ ← charArray t; return cs
+  | _ => none
+
 /-- The operand of sizeof and _Alignof must have a complete object type. -/
 def sized (ce : Ctypes.composite_env) (t : Option Ty) : Option Ty :=
   t.filter (Ctypes.complete_type ce)
+
+/-! ## Generic selections
+
+Different types of C can be the same type of CompCert C: char and signed
+char, long and long long, int and an enumerated type, or pointers to
+differently qualified types. A selection between them is not supported. -/
+
+def kinds : List Kind :=
+  [.IBool, .IChar, .ISChar, .IUChar, .IShort, .IUShort, .IInt, .IUInt, .ILong, .IULong,
+    .ILongLong, .IULongLong]
+
+/-- A type name with the words `ts` and the qualifiers `c`, whose type in
+    CompCert C is that of the value, `t`, is known to have this type in C. -/
+def sameType (ts : List typeSpecifier) (c : Quals) (t : Ty) : Bool :=
+  decide (c = {}) && match t with
+    | .Tint .. | .Tlong .. =>
+        (kinds.filter (machineType · = t)).length == 1 && (decide (t ≠ int) || (arithmetic ts).isSome)
+    | .Tfloat .. | .Tstruct .. | .Tunion .. => true
+    | _ => false
+
+/-- The association that a generic selection takes (6.5.1.1): the only one
+    whose type is that of the value, or else the default. `ms` says which types
+    are that of the value. -/
+def choice (ms : List (Option Bool)) : Option Nat :=
+  match ms.count (some true), ms.count none with
+  | 0, 1 => ms.idxOf? none
+  | 1, 0 | 1, 1 => ms.idxOf? (some true)
+  | _, _ => none
+
+/-- The expression of the association. -/
+def chosen {α} (ms : List (Option Bool)) (as : List (α × expression)) : Option expression := do
+  return (← as[← choice ms]?).2
+
+theorem chosen_size {α} [SizeOf α] {ms} {as : List (α × expression)} {e}
+    (h : chosen ms as = some e) : sizeOf e < sizeOf as := by
+  simp only [chosen, bind, Option.bind_eq_some_iff] at h
+  obtain ⟨i, _, ⟨x, e'⟩, hi, h⟩ := h
+  cases h
+  have := List.sizeOf_lt_of_mem (List.mem_of_getElem? hi)
+  change sizeOf e' < _
+  simp only [Prod.mk.sizeOf_spec] at this
+  omega
 
 /-! ## Declarators, constant expressions and types of expressions
 
@@ -274,7 +326,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
       let ps ← parameters ρ ps
       declared ρ n (functionType ρ.temps (ps.map Prod.snd) t variadic) {} d
   | _ => none
-termination_by d => sizeOf d
+termination_by d => (sizeOf d, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The names and types of parameters. The names may be
@@ -285,7 +337,7 @@ def parameters (ρ : Scope) (ps : List parameter) : Option (List (Option String 
   | [.PARAM [.SpecType .Tvoid] none .JUSTBASE [] _] => some []
   | [p] => do return [← param ρ p]
   | p :: ps => do return (← param ρ p) :: (← parameters ρ ps)
-termination_by sizeOf ps
+termination_by (sizeOf ps, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
@@ -295,7 +347,7 @@ def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
       let (t, _) ← declared ρ (some 0) t c d
       return (x, decay t)
   | _ => none
-termination_by sizeOf p
+termination_by (sizeOf p, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The type that a type name stands for. -/
@@ -304,7 +356,7 @@ def typeName (ρ : Scope) (n : List spec_elem × decl_type) : Option Ty :=
   | (ss, d) => do
       let (t, c) ← plainType ρ false ss
       return (← declared ρ none t c d).1
-termination_by sizeOf n
+termination_by (sizeOf n, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- A constant expression, with its type. -/
@@ -354,7 +406,7 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
       let (s, v) ← constant ρ a
       return (t, ← Cop.sem_cast v s t Mem.empty)
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- The type of an expression, before an array or function becomes a
@@ -396,11 +448,83 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       memberType ce (← ok (Ctyping.type_deref (← typeOf ce ρ a))) f
   | .QUESTION _ a b => do branchType (← typeOf ce ρ a) (← typeOf ce ρ b) a b
   | .CAST n (.SINGLE_INIT _) => typeName ρ n
+  | .CAST (ss, d) (.COMPOUND_INIT is) => do
+      let (t, c) ← plainType ρ false ss
+      let (u, _) ← declared ρ (some 0) t c d
+      return (← declared ρ (elementCount ce ρ u is) t c d).1
   | .CALL f _ => do resultType (← typeOf ce ρ f)
+  | .GENERIC a as => do
+      match _h : chosen (← associations ρ (decay (← typeOf ce ρ a)) as) as with
+      | some e => typeOf ce ρ e
+      | none => none
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
+decreasing_by all_goals (try have := chosen_size _h); (simp_wf <;> omega)
+
+/-- For each association of a generic selection, is its type that of the
+    value, `t`? The default has none. -/
+def associations (ρ : Scope) (t : Ty)
+    (as : List (Option (List spec_elem × decl_type) × expression)) : Option (List (Option Bool)) :=
+  match as with
+  | [] => some []
+  | (none, _) :: as => do return none :: (← associations ρ t as)
+  | (some (ss, d), _) :: as => do
+      let (u, c) ← plainType ρ false ss
+      let (u, c) ← declared ρ none u c d
+      guard (decide (u ≠ t) || sameType (← specifier ss).types c t)
+      return some (decide (u = t)) :: (← associations ρ t as)
+termination_by (sizeOf as, 0)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- The number of elements that a compound literal gives to an array `t`
+    without a size. -/
+def elementCount (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty)
+    (is : List (List initwhat × init_expression)) : Option Int :=
+  match is with
+  | [([], .SINGLE_INIT e)] =>
+      match stringFor t e with
+      | some cs => some (cs.length + 1)
+      | none => elementsOf ce ρ t [([], .SINGLE_INIT e)]
+  | [] => none
+  | is => elementsOf ce ρ t is
+termination_by (sizeOf is, 1)
+decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Each element must have an initializer of its own, without a designator. -/
+def elementsOf (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty)
+    (is : List (List initwhat × init_expression)) : Option Int :=
+  match is with
+  | [] => some 0
+  | ([], .COMPOUND_INIT _) :: is => do return (← elementsOf ce ρ t is) + 1
+  | ([], .SINGLE_INIT e) :: is => do
+      let .Tarray u _ _ := t | none
+      guard ((stringFor u e).isSome || !(isArray u || isStructure u) || typeOf ce ρ e == some u)
+      return (← elementsOf ce ρ t is) + 1
+  | _ => none
+termination_by (sizeOf is, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 end
+
+/-- The expression that a generic selection stands for. The first operand is
+    not evaluated. -/
+def selection (ce : Ctypes.composite_env) (ρ : Scope) (a : expression)
+    (as : List (Option (List spec_elem × decl_type) × expression)) : Option expression := do
+  chosen (← associations ρ (decay (← typeOf ce ρ a)) as) as
+
+theorem selection_size {ce ρ a as e} (h : selection ce ρ a as = some e) : sizeOf e < sizeOf as := by
+  simp only [selection, bind, Option.bind_eq_some_iff] at h
+  obtain ⟨_, _, _, _, h⟩ := h
+  exact chosen_size h
+
+theorem typeOf_generic {ce ρ a as e} (h : selection ce ρ a as = some e) :
+    typeOf ce ρ (.GENERIC a as) = typeOf ce ρ e := by
+  simp only [selection, bind, Option.bind_eq_some_iff] at h
+  obtain ⟨t, ht, ms, hm, h⟩ := h
+  rw [typeOf, ht]
+  simp only [bind, Option.bind_some, hm]
+  split
+  · rename_i h'; cases h.symm.trans h'; rfl
+  · rename_i h'; cases h.symm.trans h'
 
 /-- The condition of a static assertion holds. -/
 def asserted (ρ : Scope) (e : expression) : Bool := ((constant ρ e).bind integer).any (· ≠ 0)

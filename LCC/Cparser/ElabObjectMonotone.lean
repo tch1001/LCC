@@ -121,6 +121,9 @@ theorem enclose_le (Γ : Ctx) (φ ψ : Oracle) {r r' : Option (Out Flow)} (h : L
 
 variable {φ ψ : Oracle} {Γ : Ctx}
 
+theorem after_le {α} {X} {r r' : Option (Out α)} (h : Le r r') : Le (after X r) (after X r') :=
+  h.bind fun _ => .refl _
+
 mutual
 theorem eval_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
     Le (eval (Γ.with φ) ρ m e) (eval (Γ.with ψ) ρ m e) := by
@@ -141,9 +144,10 @@ theorem eval_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
         fun _ => orNull_le (eval_le h _ _ _)
     | exact converted_le (eval_le h _ _ _)
     | exact evalCall_le h (eval_le h _ _ _) fun _ _ => evalArgs_le h _ _ _ _
+    | exact evalParts_le h _ _ _ _ _ _
     | exact content_le (fill_le h (eval_le h _ _ _) fun _ _ => evalArgs_le h _ _ _ _)
-termination_by sizeOf e
-decreasing_by all_goals (subst_vars; simp_wf; omega)
+termination_by (sizeOf e, 0)
+decreasing_by all_goals (subst_vars; try have := selection_size ‹_›); (simp_wf <;> omega)
 
 theorem evalArgs_le (h : OracleLe φ ψ) (ρ : Scope) (es : List expression) (ts : List Ty) (m : Mem) :
     Le (evalArgs (Γ.with φ) ρ m es ts) (evalArgs (Γ.with ψ) ρ m es ts) := by
@@ -153,8 +157,25 @@ theorem evalArgs_le (h : OracleLe φ ψ) (ρ : Scope) (es : List expression) (ts
   · exact Le.bind (.refl _) fun _ => evalMore_le (converted_le (eval_le h _ _ _))
       fun _ => evalArgs_le h _ _ _ _
   · exact .refl _
-termination_by sizeOf es
-decreasing_by all_goals (subst_vars; simp_wf; omega)
+termination_by (sizeOf es, 0)
+decreasing_by all_goals (subst_vars; simp_wf <;> omega)
+
+theorem evalParts_le (h : OracleLe φ ψ) (ρ : Scope) (b : Block) (i : init_expression) (ss : List Step)
+    (within : ∀ s ∈ ss, s.Within (sizeOf i)) (m : Mem) :
+    Le (evalParts (Γ.with φ) ρ b i ss within m) (evalParts (Γ.with ψ) ρ b i ss within m) := by
+  match ss with
+  | [] => rw [evalParts, evalParts]; exact .refl _
+  | ⟨o, t, .expr e⟩ :: ss =>
+      have := within _ List.mem_cons_self _ rfl
+      rw [evalParts, evalParts]
+      exact Le.bind (.refl _) fun _ => Le.bind (converted_le (eval_le h _ _ _)) fun _ =>
+        Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ => after_le (evalParts_le h _ _ _ _ _ _)
+  | ⟨o, t, .number _⟩ :: ss | ⟨o, t, .real⟩ :: ss | ⟨o, t, .null⟩ :: ss =>
+      rw [evalParts, evalParts]
+      exact Le.bind (.refl _) fun _ =>
+        Le.bind (.refl _) fun _ => Le.bind (.refl _) fun _ => after_le (evalParts_le h _ _ _ _ _ _)
+termination_by (sizeOf i, ss.length)
+decreasing_by all_goals (simp_wf <;> omega)
 end
 
 theorem value_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
@@ -189,9 +210,6 @@ theorem action_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m :
   · exact (value_le h _ _ _).bind fun _ => .refl _
 
 /-! ## Declarations -/
-
-theorem after_le {α} {X} {r r' : Option (Out α)} (h : Le r r') : Le (after X r) (after X r') :=
-  h.bind fun _ => .refl _
 
 theorem source_le (h : OracleLe φ ψ) (ρ : Scope) (t : Ty) (m : Mem) (s : Source) :
     Le (s.valueAt (Γ.with φ) ρ t m) (s.valueAt (Γ.with ψ) ρ t m) := by

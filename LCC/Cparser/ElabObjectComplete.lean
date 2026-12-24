@@ -15,6 +15,19 @@ private theorem verified {P : Prop} [Decidable P] (h : P) : verify (P := P) = so
 
 theorem checkNull_null : checkNull CSemantics.Objects.null = some ⟨rfl⟩ := rfl
 
+theorem TypedConstant.checked {s e} (h : TypedConstant s e) : checkConstant s e = some ⟨h⟩ := by
+  cases h with
+  | number h => exact dif_pos ⟨rfl, h⟩
+  | real => rfl
+  | null => simp [checkConstant, checkNull_null]
+
+theorem Aims.checked {N : CSemantics.Objects.Names} {k s p} (h : Aims N k s p) :
+    checkAims N k s p = some ⟨h⟩ := by
+  unfold checkAims
+  simp only [verified h.place, bind, Option.bind_some]
+  rw [verified h.type]
+  rfl
+
 mutual
 theorem TypedExpr.checked {e t} (h : TypedExpr W ρ e t) : checkExpr W ρ e t = some ⟨h⟩ := by
   cases h with
@@ -82,7 +95,24 @@ theorem TypedExpr.checked {e t} (h : TypedExpr W ρ e t) : checkExpr W ρ e t = 
           simp [verified hy, hc.checked, ha.checked, hb.checked]
       · rename_i no; exact absurd ht (no _ _ hs)
   | cast hu ha hy => simp [checkExpr, verified hu, ha.checked, verified hy]
+  | literal ht hu hy hs hp h =>
+      unfold checkExpr
+      split
+      · rename_i eq; cases ht.symm.trans eq
+      · rename_i eq; cases ht.symm.trans eq
+        simp only [verified hu, verified hy, bind, Option.bind_some]
+        split
+        · rename_i eq eq'; cases hs.symm.trans eq; cases hp.symm.trans eq'
+          rw [h.checked]; rfl
+        · rename_i no; exact absurd hp (no _ _ hs)
   | call hf hs hy => simp [checkExpr, hf.checked, hs.checked, verified hy]
+  | generic hs h =>
+      have := selection_size hs
+      unfold checkExpr
+      split
+      · rename_i eq; cases hs.symm.trans eq
+      · rename_i eq; cases hs.symm.trans eq
+        simp [h.checked]
 termination_by (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
@@ -101,21 +131,38 @@ theorem TypedArgs.checked {es ts} (h : TypedArgs W ρ es ts) :
   | cons h hs => simp [checkArgs, h.checked, hs.checked]
 termination_by (sizeOf es, 0)
 decreasing_by all_goals (simp_wf <;> omega)
+
+theorem TypedParts.checked {i : init_expression} {ss ps} (h : TypedParts W ρ ss ps)
+    (within : ∀ s ∈ ss, s.Within (sizeOf i)) : checkParts W ρ i ss within ps = some ⟨h⟩ := by
+  match ss, ps, h, within with
+  | _, _, .nil, _ => rw [checkParts]
+  | _ :: ss, _ :: ps, .expr ha he hs, within =>
+      have := within _ List.mem_cons_self _ rfl
+      have ih := hs.checked (i := i) fun s h => within s (List.mem_cons_of_mem _ h)
+      simp [checkParts, ha.checked, he.checked, ih]
+  | ⟨o, t, .number _⟩ :: ss, .give p e :: ps, .constant ha hc hs, within
+  | ⟨o, t, .real⟩ :: ss, .give p e :: ps, .constant ha hc hs, within
+  | ⟨o, t, .null⟩ :: ss, .give p e :: ps, .constant ha hc hs, within =>
+      have ih := hs.checked (i := i) fun s h => within s (List.mem_cons_of_mem _ h)
+      simp [checkParts, ha.checked, hc.checked, ih]
+  | s :: ss, .zero (.mk (.EBinop .Oassign p e u) ty) :: ps, .zero ha hy hc hs, within =>
+      have ih := hs.checked (i := i) fun s h => within s (List.mem_cons_of_mem _ h)
+      simp [checkParts, ha.checked, verified hy, hc.checked, ih]
+termination_by (sizeOf i, ss.length)
+decreasing_by all_goals (simp_wf <;> omega)
 end
 
 theorem TypedSource.checked {s e} (h : TypedSource W ρ s e) : checkSource W ρ s e = some ⟨h⟩ := by
   cases h with
   | expr h => simp [checkSource, h.checked]
-  | number h => exact dif_pos ⟨rfl, h⟩
-  | real => rfl
-  | null => simp [checkSource, checkNull_null]
+  | constant h =>
+      cases s with
+      | expr => cases h
+      | number | real | null => simp [checkSource, h.checked]
 
 theorem TypedStep.checked {k s e} (h : TypedStep W ρ k s e) : checkStep W ρ k s e = some ⟨h⟩ := by
-  obtain ⟨hp, ht, hy, he⟩ := id h
-  unfold checkStep
-  simp only [verified hp, bind, Option.bind_some]
-  rw [verified ht]
-  simp only [verified hy, he.checked, Option.bind_some]
+  obtain ⟨ha, hy, he⟩ := id h
+  simp [checkStep, ha.checked, verified hy, he.checked]
 
 theorem TypedSteps.checked {k ss es} (h : TypedSteps W ρ k ss es) :
     checkSteps W ρ k ss es = some ⟨h⟩ := by

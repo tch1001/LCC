@@ -47,6 +47,9 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Env.Good.means
 #print axioms Facts.constant_step
 #print axioms Facts.anyV_step
+#print axioms Facts.table_step
+#print axioms wiped_exec
+#print axioms Certified.aware
 #print axioms compare_floats_rel
 #print axioms to_bits_neg
 #print axioms Entered.arguments
@@ -155,7 +158,7 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false,[],pool⟩
+  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [⟨f,given,[],{}⟩] given [] asm),false,[],pool,[]⟩
 /-- One variable of 16 bytes. -/
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0),false⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
@@ -284,6 +287,44 @@ private def mask : Bytes := [0,0,0,0,0,0,0,0x80,0,0,0,0,0,0,0,0]
 #guard accepted [enter,(.Pmovsd_mf (sp 0) .XMM1,[0xf2,0x0f,0x11,0x0c,0x24]),leave,ret]
 #guard !accepted [enter,(.Pmovsd_mf (sp 8) .XMM1,[0xf2,0x0f,0x11,0x4c,0x24,8]),leave,ret]  -- return address
 
+/-! ## Jump tables
+
+An index in RDI, set by one instruction, a jump through a table of two
+distances at 0x2000, and what follows the jump. The goals are given by
+their distance from the end of the jump. -/
+
+#guard dec [0x48,0x63,0x14,0xb8] == some ⟨4,.widen 2 ⟨some 0,some (7,4),0⟩⟩
+#guard (one [0x48,0x63,0x14,0xb8] [(0,0xffc),(7,1)]).map (·.regs 2) == some 0xffffffffb8146348
+private def jumped (index : Asm.Instruction × Bytes) (goals : Int × Int) (after : List (Asm.Instruction × Bytes))
+    (address : Bytes := [0x14,0xb8]) (size : Nat := 8) : Bool :=
+  let n := index.2.length
+  let entry (g : Int) := digits 4 (BitVec.ofInt 32 (0x1000 + n + 16 + g - 0x2000)).toNat
+  let g := make ([index,(.Pjmptbl .RDI [.xH,.xO .xH],
+    [0x48,0x8d,0x05] ++ digits 4 (0x1000 - n - 7) ++ [0x48,0x63] ++ address ++ [0x48,0x01,0xd0,0xff,0xe0])] ++ after)
+    0 [] [(0x2000,(entry goals.1 ++ entry goals.2).take size)]
+  let g := { g with lines := g.lines.map fun l => match l.instr with
+    | .Pjmptbl .. => { l with emits := [l.pc,l.pc+7,l.pc+11,l.pc+14] }
+    | _ => l }
+  closed [g] && g.sound [g] [v]
+private def one₁ : Asm.Instruction × Bytes := (.Pmovl_ri .RDI 1,[0xbf,1,0,0,0])
+private def rets : List (Asm.Instruction × Bytes) := [(.Plabel .xH,[]),ret,(.Plabel (.xO .xH),[]),ret]
+#guard jumped one₁ (0,1) rets
+#guard !jumped one₁ (0,0) rets                     -- the other label
+#guard !jumped one₁ (0x7000000,1) rets
+#guard !jumped one₁ (0,1) rets [0x14,0xb8] 7       -- too short
+#guard !jumped one₁ (0,1) rets [0x14,0xb0]         -- another index
+#guard !jumped one₁ (0,1) rets [0x14,0x78]         -- another scale
+-- The jump uses all 64 bits of the index, and only 32 are known in Asm.
+#guard !jumped (.Pmov_rr .RDI .RSI,[0x48,0x89,0xf7]) (0,1) rets
+#guard !jumped (.Pmovls_rr .RDI,[]) (0,1) rets
+#guard jumped (.Pmovzl_rr .RDI .RSI,[0x89,0xf7]) (0,1) rets
+#guard jumped (.Paddl_ri .RDI 1,[0x83,0xc7,1]) (0,1) rets
+-- The addition changes the flags, which Asm keeps.
+private def then_ (i : Asm.Instruction) (b : Nat) : List (Asm.Instruction × Bytes) :=
+  [(.Plabel .xH,[]),(i,[b,0]),(.Plabel (.xO .xH),[]),ret]
+#guard jumped one₁ (0,2) (then_ (.Pjmp_l (.xO .xH)) 0xeb)
+#guard !jumped one₁ (0,2) (then_ (.Pjcc .Cond_e (.xO .xH)) 0x74)
+
 /-! ## Merged constants
 
 "bc" and the end of "abc", at common addresses. -/
@@ -320,7 +361,7 @@ above: RSP at offset 96 with data in [104,112), called from a frame of 16
 bytes at offset 120 with data in [128,136). -/
 
 private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
-private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩],false,[],[]⟩
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],{},[⟨.Pret,some inner,0,[0],false⟩],false,[],[],[]⟩
 private def stackMemory : Option LCC.Mem := do
   let (m,b) := Mem.alloc Mem.empty 0 200
   Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)

@@ -405,7 +405,7 @@ theorem Stack.renew {E : Env} {m mm e cs args result} (h : Stack E m mm e cs arg
   induction h with
   | base hs => exact .base (E := E.renew mm') hs
   | call t l a b asm ret fr k room _ ih =>
-    exact .call (E := E.renew mm') t l a ⟨b.link,b.plain,b.clean⟩ asm ret (fr.renew mm') k room ih
+    exact .call (E := E.renew mm') t l a ⟨b.link,b.plain,b.clean,b.short,b.stale⟩ asm ret (fr.renew mm') k room ih
 
 theorem Stack.eight {E : Env} {m mm e cs args result} (h : Stack E m mm e cs args result) : 8 ≤ e ∨ e = 0 := by
   cases h with
@@ -444,7 +444,7 @@ private theorem floats_lost {rs : regset} (r : Freg) : undef_caller_save_regs rs
 
 /-- The function has returned to an active function or to the caller. -/
 theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v ra t sg}
-    (h : Entered E rs m s e cs 0 true) (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
+    (h : Entered E rs m s e cs 0 .outside) (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
     (value : Shows v (result sg t)) (number : Open.number v = true)
     (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
     (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
@@ -550,9 +550,9 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     · simp only [Pregmap.set, reduceCtorEq, if_false]
       rw [others_lost (r := .RAX) (by decide) nofun]
       exact ⟨trivial,trivial⟩
-  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ ?_ rfl hmem h.bounded hdata
+  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ rfl hmem h.bounded hdata
     (fun _ _ _ => rfl) hlow ⟨fun r hr => (kept r hr).trans (h.kept.1 r hr),fun r hr => (keep hr).trans (h.kept.2 r hr)⟩
-    fun _ => rax
+    (fun _ => rax) nofun
   · rcases h.stack.eight with h8 | rfl
     · exact above.asm _ _ _ (Nat.le_refl _) (.inl h8) (Int.le_of_eq mptr_size) top
     · exact above.asm _ _ _ (Nat.le_refl _) (.inr rfl) (Int.le_of_eq mptr_size) top
@@ -577,12 +577,6 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
           simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h3, if_false]
           rw [others_lost hr h1]
           trivial
-  · intro c n hc
-    have h3 : Preg.CR c ≠ outcome sg := by
-      rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] <;> exact nofun
-    simp only [Pregmap.set, reduceCtorEq, h3, if_false] at hc
-    rw [flags_lost] at hc
-    exact nomatch hc
   · intro r
     simp only [Pregmap.set, reduceCtorEq, if_false]
     split

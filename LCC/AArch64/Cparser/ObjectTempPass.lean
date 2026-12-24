@@ -26,6 +26,24 @@ theorem Fits.step' {α β γ : Type _} {r : β → γ → Prop} {x : Option α} 
   obtain ⟨a, ha, hc⟩ := Option.bind_eq_some_iff.mp hc
   exact k a ha c hc
 
+/-- An assignment that is not joined with a call. -/
+theorem plain_sim {op : C.binary_operator} {a b : C.exp} {u t : C.typ} (h : CtxT w Γ Γ')
+    (hR : Ready w Γ' base k (temps Γ.names b ++ temps Γ.names a))
+    (sa : ∀ ta, Γ.type a = some ta → SimT no
+      (Sites Γ' base (k + (temps Γ.names b).length) (temps Γ.names a).length) w ItemRel (eval Γ w.left a)
+      (Objects.eval Γ' w.right (pass Γ.names base (k + (temps Γ.names b).length) a)))
+    (sb : ∀ tb, Γ.type b = some tb → ∀ w', Ext w w' → Ready w' Γ' base k (temps Γ.names b) → SimT no
+      (Sites Γ' base k (temps Γ.names b).length) w' ItemRel (eval Γ w'.left b)
+      (Objects.eval Γ' w'.right (pass Γ.names base k b))) :
+    SimT no (Sites Γ' base k (temps Γ.names b ++ temps Γ.names a).length) w ItemRel
+      (eval Γ w.left (.mk (.EBinop op a b u) t))
+      (Objects.eval Γ' w.right (.mk (.EBinop op (pass Γ.names base (k + (temps Γ.names b).length) a)
+        (pass Γ.names base k b) u) t)) := by
+  simp only [eval, Objects.eval, ← h.names, Ctx.type, pass_etyp]
+  exact Fits.step fun ta hta => Fits.step fun tb htb => evalBinary_simT op (sa ta hta)
+    (fun w' X hw => sb tb htb w' hw.toExt (hR.fst.later h hw (Sites.apart h (.inr (Nat.le_refl _)))))
+    snd_sites fst_sites
+
 mutual
 /-- An expression and its normal form. -/
 theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w Γ Γ' →
@@ -114,14 +132,9 @@ theorem pass_sim : ∀ (e : C.exp) (k : Nat) (w : World) (Γ Γ' : Ctx), CtxT w 
             (fun m => Objects.eval Γ' m (pass Γ.names base k b)) := fun tb htb w' X hw =>
         (pass_sim b _ w' Γ Γ' (h.mono hw.toExt)
           (hb.later h hw (Sites.apart h (.inr (Nat.le_refl _)))) ⟨tb, htb⟩).1
-      have plain : ∀ op, SimT no (Sites Γ' base k (temps Γ.names b ++ temps Γ.names a).length) w ItemRel
-          (eval Γ w.left (.mk (.EBinop op a b u) t))
-          (Objects.eval Γ' w.right (.mk (.EBinop op (pass Γ.names base (k + (temps Γ.names b).length) a)
-            (pass Γ.names base k b) u) t)) := by
-        intro op
-        simp only [eval, Objects.eval, ← h.names, Ctx.type, pass_etyp]
-        exact Fits.step fun ta hta => Fits.step fun tb htb => evalBinary_simT op
-          (pass_sim a _ w Γ Γ' h ha ⟨ta, hta⟩).1 (next tb htb) snd_sites fst_sites
+      have plain := fun op => plain_sim (op := op) (u := u) (t := t) h hR
+        (fun ta hta => (pass_sim a _ w Γ Γ' h ha ⟨ta, hta⟩).1)
+        fun tb htb w' hw hR' => (pass_sim b _ w' Γ Γ' (h.mono hw) hR' ⟨tb, htb⟩).1
       simp only [pass]
       split
       · by_cases hr : (isResult Γ.names b && fixed a) = true
@@ -238,8 +251,21 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
       have key : SimT no (Sites Γ' base k (temps Γ.names e).length) w ItemRel
           (evalBinary Γ.names.toComposites .Oassign s tb ((Ctx.only Γ b n).type path)
             (Objects.eval (Ctx.only Γ b n) w.left path) fun m => eval Γ m e)
-          (Objects.eval Γ' w.right (assignment Γ.names path e (into σ path) (pass Γ.names base k e)
+          (Objects.eval Γ' w.right (setting Γ.names path e (into σ path) (pass Γ.names base k e)
             path.etyp path.etyp)) := by
+        have plain : SimT no (Sites Γ' base k (temps Γ.names e).length) w ItemRel
+            (evalBinary Γ.names.toComposites .Oassign s tb ((Ctx.only Γ b n).type path)
+              (Objects.eval (Ctx.only Γ b n) w.left path) fun m => eval Γ m e)
+            (Objects.eval Γ' w.right (.mk (.EBinop .Oassign (into σ path) (pass Γ.names base k e) path.etyp)
+              path.etyp)) := by
+          simp only [Objects.eval, Ctx.type, into_etyp, pass_etyp, ← h.names, hs,
+            show Γ.names.type e.etyp = some tb from htb, Option.bind_eq_bind, Option.bind_some]
+          exact evalBinary_simT .Oassign (S := no) (.of (part_sim h hk hp))
+            (fun u X hu => (pass_sim e k u Γ Γ' (h.mono hu.toExt)
+              (hR.later h hu fun _ h => h.elim) ⟨tb, htb⟩).1) (fun _ h => h.elim) (fun _ h => h)
+        unfold setting
+        split
+        · exact plain
         by_cases hr : (isResult Γ.names e && fixed path) = true
         · simp only [Bool.and_eq_true] at hr
           exact assignment_simT (l := fun m => Objects.eval (Ctx.only Γ b n) m path) h hr.2
@@ -248,11 +274,7 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
               .mk (.EBinop .Oassign (into σ path) (pass Γ.names base k e) path.etyp) path.etyp := by
             simp only [assignment, hr]
           rw [this]
-          simp only [Objects.eval, Ctx.type, into_etyp, pass_etyp, ← h.names, hs,
-            show Γ.names.type e.etyp = some tb from htb, Option.bind_eq_bind, Option.bind_some]
-          exact evalBinary_simT .Oassign (S := no) (.of (part_sim h hk hp))
-            (fun u X hu => (pass_sim e k u Γ Γ' (h.mono hu.toExt)
-              (hR.later h hu fun _ h => h.elim) ⟨tb, htb⟩).1) (fun _ h => h.elim) (fun _ h => h)
+          exact plain
       intro o ho
       obtain ⟨⟨i, _, X⟩, he, ho⟩ := Option.bind_eq_some_iff.mp ho
       cases ho
@@ -260,7 +282,7 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
       obtain ⟨v, rfl⟩ := assign_value he
       cases hi with
       | value hv =>
-        exact ⟨((), u.right, X'), perform_one (by simpa only [Ctx.type, assignment_etyp, ← h.names] using hs) he',
+        exact ⟨((), u.right, X'), perform_one (by simpa only [Ctx.type, setting_etyp, ← h.names] using hs) he',
           u, hu, rfl, rfl, hX, rfl⟩
   | .Init_union _ f i, path, k, w, Γ, Γ', σ, b, b', n, h, hk, hp, hR => by
       simp only [initTemps] at hR ⊢
