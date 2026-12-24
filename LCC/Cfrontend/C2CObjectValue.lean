@@ -111,23 +111,26 @@ def site (ge : genv) (e : env) (w : World) (Γ : Ctx) (k : Int) : Site where
   mark := k
   env := Γ.names.env
   find a t b := ∃ b', w.map b = some (b', 0) ∧ Finds ge e a t b'
-  call b t vs σ v σ' X W T := ∃ (u : World) (vs₀ : List Val) (L₁ : Mem) (Z : Log), w ≤ u ∧
+  call b t vs σ v σ' X W R T := ∃ (u : World) (vs₀ : List Val) (L₁ : Mem) (Z : Log), w ≤ u ∧
     ListRel u vs vs₀ ∧ Γ.call b t vs u.left = some (v, L₁, Z) ∧
     (∀ c i, valid_block u.left c → Touches Z c i → σ c i = view u.left c i) ∧
-    σ' = merge (Wr u.left L₁ Z) (view L₁) σ ∧ X = Rd u.left L₁ Z ∧ W = Wr u.left L₁ Z ∧ T = events Z
+    σ' = merge (Wr u.left L₁ Z) (view L₁) σ ∧ X = Rd u.left L₁ Z ∧ W = Wr u.left L₁ Z ∧ R = idle ∧
+    T = events Z
 
 variable {k : Int}
 
 omit [ExternalCalls] in
 theorem site_local (hk : k < 0) : Local (site ge e w Γ k) := by
   refine ⟨hk, ?_, ?_, ?_⟩
-  · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, _, _, _, _, _, rfl, rfl, rfl⟩ c i h
-    exact h.imp_left fun h => ⟨h.1, .inr h.2⟩
-  · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, _, _, _, _, rfl, rfl, rfl, rfl⟩ c i h
-    exact if_neg h
-  · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, h₁, h₄, h₅, h₆, rfl, rfl, rfl, rfl⟩ τ ht
-    refine ⟨u, vs₀, L₁, Z, h₁, h₄, h₅, fun c i hv hr => ?_, merge_twice .., rfl, rfl, rfl⟩
-    rw [ht c i (.inl ⟨hv, hr⟩)]
+  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, _, _, _, _, rfl, rfl, rfl, rfl, rfl⟩
+    exact Fact.plain (fun c i h => h.imp_left fun h => ⟨h.1, .inr h.2⟩) fun c i h => if_neg h
+  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, _, _, _, _, _, _, _, rfl, _⟩ c ⟨_, h, _⟩
+    exact h
+  · rintro b t vs σ v σ' X W R T ⟨u, vs₀, L₁, Z, h₁, h₄, h₅, h₆, rfl, rfl, rfl, rfl, rfl⟩ τ ht
+    refine ⟨_, ⟨u, vs₀, L₁, Z, h₁, h₄, h₅, fun c i hv hr => ?_, rfl, rfl, rfl, rfl, rfl⟩,
+      fun c i h => by simp only [merge, if_neg h], fun c i h _ => by simp only [merge, if_pos h],
+      fun _ _ h => h.elim⟩
+    rw [ht.same c i (.inl ⟨hv, hr⟩)]
     exact h₆ c i hv hr
 
 /-- Memories that the evaluation reaches. -/
@@ -178,8 +181,9 @@ theorem site_serves (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) :
   call := by
     rintro b t vs m v m₁ Z ⟨u, vs₀, hu, rfl, hvs⟩ hc
     have hp := local_past (A.oracle T.local_ T.flat b t vs) hc
-    refine ⟨hp.next, hp.same, fun _ σ hσ => ⟨_, _, _, ⟨u, vs₀, m₁, Z, hu, hvs, hc,
-      fun c i hv _ => hσ c i hv, rfl, rfl, rfl, rfl⟩, fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h⟩⟩
+    refine ⟨hp.next, hp.same, fun _ σ hσ => ⟨_, _, _, _, ⟨u, vs₀, m₁, Z, hu, hvs, hc,
+      fun c i hv _ => hσ c i hv, rfl, rfl, rfl, rfl, rfl⟩, fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h,
+      fun _ h => h.elim⟩⟩
     unfold merge
     split
     · rfl
@@ -241,7 +245,7 @@ theorem site_arena (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) : Arena (s
   still := T.still
   find h := h
   call := by
-    rintro j σ m b t vs v σ' X W T' b' vs' hm ⟨u, vs₀, L₁, Z, hu, hvs, hc, hσ, rfl, rfl, rfl, rfl⟩ hb hv
+    rintro j σ m b t vs v σ' X W R T' b' vs' hm ⟨u, vs₀, L₁, Z, hu, hvs, hc, hσ, rfl, rfl, rfl, rfl, rfl⟩ hb hv
     obtain ⟨code, hg, hcall⟩ := A.code
     rw [hcall] at hc
     obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, hZ, back⟩ := call_moved hm T.natural T.local_ T.flat hu hg hvs hv hb hc hσ
@@ -266,7 +270,7 @@ theorem expr_runs (A : Active X K Λ' code' n Γ' w Γ) {a : C.exp} {x : Side} {
   cases (tr_calm hx).symm.trans ht
   have hreach := Fine.load (j := w.map) (tr_fine hs a x hx w.left ⟨w, w.le_refl, rfl⟩) rfl hv
   have hk := hreach.past
-  obtain ⟨σ', X, W, hd, hl, _, hW⟩ := hreach.effect hlow (view w.left) fun _ _ _ => rfl
+  obtain ⟨σ', X, W, R, hd, hl, _, hW, _⟩ := hreach.effect hlow (view w.left) fun _ _ _ => rfl
   refine hd.runs (site_arena T hk₀ A) (start w fun _ _ _ => rfl) ?_ ?_
   · intro b hb
     exact w.inj.mi_freeblocks b (hlow.new (hW b _ hb)).1
