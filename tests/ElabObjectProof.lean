@@ -173,6 +173,16 @@ private def valid (path : String) : IO Unit := do
 #eval accept "zero-length.c" "struct s { int n; int tail[0]; }; struct t { struct s s; int more[2]; } v = {{2}, {5, 6}};
   int buf[3] = {1, 2, 3};
   int main(void) { struct s *p = (struct s *) buf; return (int) sizeof(struct s) + v.s.n + v.more[1] + p->tail[1] * 10; }" 42
+-- An alignment in GCC's notation after the closing brace of a structure or union
+-- is for the type, not for the declared name. The values are those of gcc and ccomp.
+#eval accept "brace-typedef.c" "typedef struct x { int a; int b; } __attribute__((aligned(32))) X; X y[2];
+  int main(void) { return sizeof(X) + ((char *)&y[1] - (char *)&y[0]); }" 64
+#eval accept "brace-object.c" "struct x { int a; int b; } __attribute__((aligned(16))) v; struct x y[2];
+  int main(void) { return sizeof(struct x) + ((char *)&y[1] - (char *)&y[0]) + sizeof v; }" 48
+#eval accept "brace-local.c" "int main(void) { struct x { int a; int b; } __attribute__((aligned(16))) v;
+  union u { char c; int i; } __attribute__((aligned(8))) w; return sizeof v + sizeof(struct x) + sizeof w + sizeof(union u); }" 48
+#eval accept "brace-twice.c" "struct x { char a; } __attribute__((aligned(4))) __attribute__((aligned(8))); struct y { char c; struct x x; } w;
+  int main(void) { return sizeof(struct x) + sizeof w + (int) ((char *) &w.x - (char *) &w); }" 32
 -- A hint after the `*` of a result type.
 #eval accept "hint-pointer.c" "char *__attribute__((noinline)) pick(char *p) { return p + 1; }
   static const char * __attribute__((noinline, noclone)) same(const char *p) { return p; }
@@ -272,7 +282,11 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "two-defaults.c" "int main(void) { return _Generic(1, default: 1, default: 3); }"
 #eval reject "no-association.c" "int main(void) { return _Generic(1, long: 1); }"
 -- The limits of the cases above: only hints after a `*`, no negative size, no
--- size of an array without elements, `inline` on functions only.
+-- size of an array without elements, `inline` on functions only;
+-- no alignment in GCC's notation elsewhere among the specifiers that define a
+-- structure (gcc gives 16 for both, ccomp 64).
+#eval reject "aligned-before.c" "__attribute__((aligned(32))) struct x { int a; int b; } v; int main(void) { return sizeof(struct x) + sizeof v; }"
+#eval reject "aligned-apart.c" "struct x { int a; int b; } const __attribute__((aligned(32))) v; int main(void) { return sizeof(struct x) + sizeof v; }"
 #eval reject "weak-pointer.c" "char *__attribute__((weak)) f(void) { return 0; } int main(void) { return f() != 0; }"
 #eval reject "mode-pointer.c" "char *__attribute__((mode(byte))) f(void) { return 0; } int main(void) { return f() != 0; }"
 #eval reject "negative-size.c" "int a[-1]; int main(void) { return 0; }"

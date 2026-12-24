@@ -204,11 +204,11 @@ def hiddenParam (t : Ty) (ps : List (Option String × Ty)) : Option Ty × List (
     unit knows nothing. CompCert C has only this definition. -/
 def Table.item (T : Table) : definition → Option Table
   | .DECDEF (ss, ns) _ => do
-      let (ρ, ds, ss) ← defineAll T.scope ss
+      let (ρ, ds, ss) ← defineSpecifiers T.scope ss
       ns.foldlM (Table.name (← specifier ss)) { T with scope := ρ, defs := T.defs ++ ds }
   | .FUNDEF ss (.Name f d as _) old body l => do
       guard (as.all isHint)
-      let (ρ, ds, ss) ← defineAll T.scope ss
+      let (ρ, ds, ss) ← defineSpecifiers T.scope ss
       let s ← specifier ss
       guard (s.aligns.isEmpty && s.storage ∈ [.plain, .static, .extern])
       let hidden := if s.storage = .static then f :: T.hidden else T.hidden

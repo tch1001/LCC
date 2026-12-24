@@ -844,6 +844,35 @@ termination_by sizeOf gs
 decreasing_by all_goals (simp_wf <;> omega)
 end
 
+/-- An attribute in GCC's notation among the specifiers. -/
+def gccAttribute : spec_elem → Option attribute'
+  | .SpecCV (.CV_ATTR (.GCC_ATTR l loc)) => some (.GCC_ATTR l loc)
+  | _ => none
+
+/-- The specifiers of a declaration that defines a structure or a union, with
+    the attributes in GCC's notation that follow the closing brace moved into
+    the definition: `struct s { … } __attribute__((aligned(16))) x;` asks the
+    alignment for the type and not for `x`. CompCert C gives every such
+    alignment of the specifiers to the type that they define
+    (`get_definition_attrs` in `cparser/Elab.ml`), GCC only those that follow
+    the brace. A text where the two differ, with such an alignment elsewhere
+    among the specifiers, has no meaning here. `_Alignas` stays with the
+    declared objects. -/
+def gather (ss : List spec_elem) : Option (List spec_elem) :=
+  let plain := fun s => match gccAttribute s with | some a => isHint a | none => true
+  match ss.span fun | .SpecType (.Tstruct_union _ _ (some _) _) => false | _ => true with
+  | (before, .SpecType (.Tstruct_union su x (some gs) as) :: after) =>
+      let rest := after.dropWhile fun s => (gccAttribute s).isSome
+      if (before ++ rest).all plain then
+        let follow := (after.takeWhile fun s => (gccAttribute s).isSome).filterMap gccAttribute
+        some (before ++ .SpecType (.Tstruct_union su x (some gs) (as ++ follow)) :: rest)
+      else none
+  | _ => some ss
+
+/-- The tags of the specifiers of a declaration (see `gather`). -/
+def defineSpecifiers (ρ : Scope) (ss : List spec_elem) : Option (Scope × Defs × List spec_elem) := do
+  defineAll ρ (← gather ss)
+
 /-! ## The size of a text
 
 Every declared name and every structure or union specifier counts. -/
