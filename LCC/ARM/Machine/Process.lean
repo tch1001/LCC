@@ -93,6 +93,11 @@ theorem Phase.wf {I : Type} {order : I → I → Prop} (h : WellFounded order) :
 /-- The state after `mov r7, #248`. -/
 def numbered (s : MState) : MState := (s.setR 7 248).next
 
+theorem advance_always {i : Inst} (al : aligned s.pc 4 = true) (word : fetch s = i.encode 14) : advance t s = exec t i s := by
+  rw [advance, if_pos al, word, decode_encode i (by decide)]
+  change (if holds 14 s.flags = true then exec t i s else some s.next) = _
+  rw [if_pos (always_holds _)]
+
 theorem exec_moveNumber (s : MState) : exec t moveNumber s = some (numbered s) := rfl
 
 /-- What the process does around the program: the first instruction leads to a
@@ -112,9 +117,7 @@ theorem Wrapped.moves [Caller] {s₀ s₁ : MState} (h : Wrapped t Z s₀ s₁) 
   have word : fetch s = moveNumber.encode 14 := by
     rw [fetch, pc, readBytes_congr (mem := s₀.mem), h.move]
     exact fun k hk => same _ (h.text k (by omega)).2
-  rw [advance, if_pos (by rw [pc]; exact h.aligned.1), word, decode_encode moveNumber (by decide)]
-  change (if holds 14 s.flags = true then exec t moveNumber s else some s.next) = _
-  rw [if_pos (always_holds _), exec_moveNumber]
+  rw [advance_always (by rw [pc]; exact h.aligned.1) word, exec_moveNumber]
 
 theorem Wrapped.may [Caller] {s₀ s₁ : MState} (h : Wrapped t Z s₀ s₁) (pc : s.pc = Caller.address) : Z.runs s := by
   intro k hk
@@ -148,19 +151,19 @@ def Around (L : Semantics) {I : Type} (m : I → L.State → MState → Prop) (Z
     the process. -/
 theorem process_backward [Caller] {L : Semantics} {lib : Library} {s₀ s₁ : MState}
     (sim : BackwardSimulation L (semantics t lib Z symbols s₁)) (closed : ∀ a, lib.entry a = none)
-    (w : Wrapped t Z s₀ s₁) : BackwardSimulation (status L) (process t Z symbols s₀) := by
+    (w : Wrapped t Z s₀ s₁) : BackwardSimulation (status L) (process t Z L.symbolenv s₀) := by
   obtain ⟨I, order, m, P⟩ := sim
-  have inner : ∀ {s tr s'}, (semantics t lib Z symbols s₁).Step s tr s' → (process t Z symbols s₀).Step s tr s' := by
+  have inner : ∀ {s tr s'}, (semantics t lib Z symbols s₁).Step s tr s' → (process t Z L.symbolenv s₀).Step s tr s' := by
     rintro s tr s' ⟨⟨e, h, rfl⟩, -⟩
     cases h with
     | instruction _ code h keep => exact ⟨rfl, h, keep, code⟩
     | library entry => cases (closed _).symm.trans entry
-  have outer : ∀ {s tr s'}, (process t Z symbols s₀).Step s tr s' → s.pc ≠ Caller.address →
+  have outer : ∀ {s tr s'}, (process t Z L.symbolenv s₀).Step s tr s' → s.pc ≠ Caller.address →
       (semantics t lib Z symbols s₁).Step s tr s' := by
     rintro s tr s' ⟨rfl, h, keep, code⟩ ne
     exact ⟨⟨[], .instruction (closed _) code h keep, rfl⟩, ne⟩
   have progress : ∀ p s q, Around L m Z s₀ s₁ p s q → safe (status L) s →
-      (∃ r, Ends Z q r) ∨ (∃ tr q', (process t Z symbols s₀).Step q tr q') := by
+      (∃ r, Ends Z q r) ∨ (∃ tr q', (process t Z L.symbolenv s₀).Step q tr q') := by
     intro p s q h hs
     rcases p with _ | i | _
     · obtain ⟨n, -, h⟩ := h
@@ -171,7 +174,7 @@ theorem process_backward [Caller] {L : Semantics} {lib : Library} {s₀ s₁ : M
       · exact .inr ⟨tr, q', inner h⟩
     · obtain ⟨rfl, -⟩ := h
       exact .inr ⟨E0, _, rfl, w.enter, fun _ _ => by rw [w.same], w.runs⟩
-  refine ⟨Phase I, Phase.lt order, Around L m Z s₀ s₁, Phase.wf P.bsim_order_wf, fun _ _ => ⟨s₀, rfl⟩, ?_, ?_, progress, ?_, P.bsim_public_preserved⟩
+  refine ⟨Phase I, Phase.lt order, Around L m Z s₀ s₁, Phase.wf P.bsim_order_wf, fun _ _ => ⟨s₀, rfl⟩, ?_, ?_, progress, ?_, fun _ => rfl⟩
   · intro s q init (e : q = s₀)
     obtain ⟨i, s', init', h⟩ := P.bsim_match_initial_states s s₁ init rfl
     exact ⟨.before, s', init', e, i, h⟩

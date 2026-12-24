@@ -20,12 +20,12 @@ def Source.whole {cfg : Config} (s : Source cfg) : Source cfg := { s with progra
 
 def base : Nat := 0x10000
 
-/-- Load a program that needs nothing from outside. -/
-def place [Caller] (cfg : Config) (size : Nat) (p : Asm.Program) : Except String A32.Loading :=
+/-- Load a program that needs nothing from outside from address `lo` on. -/
+def place [Caller] (cfg : Config) (lo size : Nat) (p : Asm.Program) : Except String A32.Loading :=
   if cfg.big_endian then .error "images are little-endian"
   else match A32.externals (Genv.globalenv p) with
     | (_,ef) :: _ => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
-    | [] => match A32.load p base size with
+    | [] => match A32.load p lo size with
       | some r => .ok r
       | none => .error "the program has instructions without machine code, or is too large"
 
@@ -36,12 +36,12 @@ def code (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except S
 
 /-- The code and the first state. -/
 def image [Caller] (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String (Asm.Program × A32.Loading) :=
-  (code o size check s).bind fun p => (place o.cfg size p).map (p,·)
+  (code o size check s).bind fun p => (place o.cfg base size p).map (p,·)
 
-variable [Caller] {o : Options} {s : Source o.cfg} {size : Nat} {p : Asm.Program} {r : A32.Loading} {Z : A32.Zones} {start : A32.MState}
+variable [Caller] {o : Options} {s : Source o.cfg} {lo size : Nat} {p : Asm.Program} {r : A32.Loading} {Z : A32.Zones} {start : A32.MState}
 
-theorem place_ok {cfg : Config} (h : place cfg size p = .ok r) : cfg.big_endian = false ∧ A32.externals (Genv.globalenv p) = [] ∧
-    A32.load p base size = some r := by
+theorem place_ok {cfg : Config} (h : place cfg lo size p = .ok r) : cfg.big_endian = false ∧ A32.externals (Genv.globalenv p) = [] ∧
+    A32.load p lo size = some r := by
   unfold place at h
   split at h <;> try contradiction
   next little =>
@@ -50,14 +50,14 @@ theorem place_ok {cfg : Config} (h : place cfg size p = .ok r) : cfg.big_endian 
       split at h <;> cases h
       exact ⟨by simpa using little,closed,by assumption⟩
 
-theorem image_ok {check : Bool} (h : image o size check s = .ok (p,r)) : code o size check s = .ok p ∧ place o.cfg size p = .ok r := by
+theorem image_ok {check : Bool} (h : image o size check s = .ok (p,r)) : code o size check s = .ok p ∧ place o.cfg base size p = .ok r := by
   unfold image at h
   cases hp : code o size check s with
   | error => rw [hp] at h; cases h
   | ok q =>
     rw [hp] at h
-    change (place o.cfg size q).map _ = _ at h
-    cases hr : place o.cfg size q with
+    change (place o.cfg base size q).map _ = _ at h
+    cases hr : place o.cfg base size q with
     | error => rw [hr] at h; cases h
     | ok => rw [hr] at h; cases h; exact ⟨rfl,hr⟩
 
@@ -65,21 +65,18 @@ theorem image_ok {check : Bool} (h : image o size check s = .ok (p,r)) : code o 
 def machine [Caller] (o : Options) (Z : A32.Zones) (p : Asm.Program) (r : A32.Loading) (start : A32.MState) : Semantics :=
   A32.semantics o.cfg.target (A32.closed r) Z (Adapter.symbols p) start
 
-theorem place_surroundings {cfg : Config} (h : place cfg size p = .ok r) (launch : A32.Launch Z r size start) (calls : Calls) :
+theorem place_surroundings {cfg : Config} (h : place cfg lo size p = .ok r) (launch : A32.Launch Z r size start) (calls : Calls) :
     letI : Conf := ⟨cfg⟩
     A32.Surroundings calls size p Z r.address (A32.closed r) start :=
   letI : Conf := ⟨cfg⟩
   let ⟨little,closed,loads⟩ := place_ok h
   ⟨A32.closed_faithful _ closed,A32.load_launch little loads rfl launch⟩
 
-/-- For programs whose stack is checked: every behaviour of a machine that
-    starts with the image in memory is one that C allows, or continues one in
-    which the C program goes wrong. -/
-theorem image_correct (h : image o size true s = .ok (p,r)) (launch : A32.Launch Z r size start) :
+/-- Code whose stack is checked, wherever it is placed. -/
+theorem code_correct (hp : code o size true s = .ok p) (hr : place o.cfg lo size p = .ok r) (launch : A32.Launch Z r size start) :
     letI := @Upper.syscalls ⟨o.cfg⟩
     BackwardSimulation (semantics s.whole) (machine o Z p r start) := by
   letI := @Upper.syscalls ⟨o.cfg⟩
-  obtain ⟨hp,hr⟩ := image_ok h
   have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
       A32.Surroundings Events.syscalls size p Z r.address (A32.closed r) start → ExpandedC.buildWith oracle size t = .ok p →
       BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) Z start p))
@@ -87,18 +84,31 @@ theorem image_correct (h : image o size true s = .ok (p,r)) (launch : A32.Launch
   exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp))
 
 /-- Without the check, `size` bytes of stack are assumed to be enough. -/
-theorem image_runnable (h : image o size false s = .ok (p,r)) (launch : A32.Launch Z r size start)
+theorem code_runnable (hp : code o size false s = .ok p) (hr : place o.cfg lo size p = .ok r) (launch : A32.Launch Z r size start)
     (enough : letI := A32.byteOffsets; Runnable o s.whole (Events.external_call o.cfg Events.syscalls) size) :
     letI := @Upper.syscalls ⟨o.cfg⟩
     BackwardSimulation (semantics s.whole) (machine o Z p r start) := by
   letI := @Upper.syscalls ⟨o.cfg⟩
-  obtain ⟨hp,hr⟩ := image_ok h
   have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
       A32.Surroundings Events.syscalls size p Z r.address (A32.closed r) start → ExpandedC.compileWith oracle t = .ok p →
       (letI := A32.byteOffsets; ExpandedC.Runnable oracle (Events.external_call Conf.cfg Events.syscalls) t size) →
       BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) Z start p))
     fun _ _ little A around h enough => A32.compile_backward little A Events.syscalls_ok h enough around
   exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp)) enough
+
+/-- For programs whose stack is checked: every behaviour of a machine that
+    starts with the image in memory is one that C allows, or continues one in
+    which the C program goes wrong. -/
+theorem image_correct (h : image o size true s = .ok (p,r)) (launch : A32.Launch Z r size start) :
+    letI := @Upper.syscalls ⟨o.cfg⟩
+    BackwardSimulation (semantics s.whole) (machine o Z p r start) :=
+  code_correct (image_ok h).1 (image_ok h).2 launch
+
+theorem image_runnable (h : image o size false s = .ok (p,r)) (launch : A32.Launch Z r size start)
+    (enough : letI := A32.byteOffsets; Runnable o s.whole (Events.external_call o.cfg Events.syscalls) size) :
+    letI := @Upper.syscalls ⟨o.cfg⟩
+    BackwardSimulation (semantics s.whole) (machine o Z p r start) :=
+  code_runnable (image_ok h).1 (image_ok h).2 launch enough
 
 /-- A C program that never goes wrong, in no evaluation order, has only its
     own behaviours on the machine. -/

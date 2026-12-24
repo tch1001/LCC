@@ -399,6 +399,15 @@ theorem load_loaded (little : cfg.big_endian = false) (h : load p lo size = some
 /-- A library without functions, for programs that declare none. -/
 def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
 
+theorem closed_entry (h : load p lo size = some r) (empty : externals (Genv.globalenv p) = []) (a : Address) :
+    (closed r).entry a = none := by
+  obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h <;> cases h
+  simp only [closed, Loading.entry, empty, List.filterMap_nil, List.find?_nil, Option.map_none]
+
 theorem closed_faithful {ext : ExternalCall} {address : Ident → Option Address} (size : Int)
     (h : externals (Genv.globalenv p) = []) : Faithful cfg ext size p Z address (closed r) := by
   refine ⟨?_, fun h => h.elim, fun h => h.elim⟩
