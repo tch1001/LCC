@@ -32,6 +32,7 @@ def clear (x : Nat) : C.exp → Bool
   | .mk (.EVar id) _ => id.stamp != x
   | .mk (.EUnop op e) _ => (match op with
       | .Oderef | .Oarrow _ => false
+      | .Odot _ => fixed e
       | op => match Scalars.unary op with
         | .step .. => false
         | _ => true) && clear x e
@@ -250,7 +251,7 @@ theorem spot_eval (hx : Γ.find x = some b) : ∀ {e : C.exp} {q : Ptrofs}, spot
             cases h
             obtain ⟨-, hm⟩ := member_block (c := b) hm
             simp only [Objects.eval, spot_eval hx ho m, evalUnary, Ctx.type, ht, Option.bind_eq_bind,
-              Option.bind_some, hm]
+              Option.bind_some, Item.base, hm]
             rfl
           · contradiction
         · contradiction
@@ -421,6 +422,21 @@ theorem Avoids.second {X : Log} (hX : ∀ o, 0 ≤ o → ¬ Reads X b o) (h : Av
   · exact hX o ho (Reads.settle.mp k)
   · exact h.rvalue _ _ _ h₁ o ho k
 
+/-- A fixed expression is an object or a bit-field. -/
+theorem fixed_place : ∀ {e : C.exp}, fixed e → ∀ {i}, Objects.eval Γ m e = some (i, m₁, X) → i.block.isSome
+  | .mk (.EVar id) _, _, i, h => by
+      simp only [Objects.eval] at h
+      obtain ⟨c, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h; rfl
+  | .mk (.EUnop (.Odot f) e) _, _, i, h => by
+      simp only [Objects.eval] at h
+      obtain ⟨t, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨⟨j, _, Y⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨⟨c, q⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨j, hj, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      rw [member_item hj]; rfl
+
 /-- A clear value does not depend on the object: its evaluation reads only
     other objects. -/
 theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
@@ -468,9 +484,13 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
           | place => cases e; exact ⟨(ih _ _ _ h₁).1, nofun⟩
         · intro i m' X e
           obtain ⟨⟨j, _, Y⟩, h₁, e⟩ := Option.bind_eq_some_iff.mp e
+          have hj := fixed_place (by simpa using h.1) h₁
+          obtain ⟨⟨c, q⟩, hb, e⟩ := Option.bind_eq_some_iff.mp e
           cases j with
-          | value | bits => cases e
+          | value => cases hj
+          | bits => cases hb
           | place c q =>
+            cases hb
             obtain ⟨j, hj, e⟩ := Option.bind_eq_some_iff.mp e
             cases e
             exact ⟨(ih _ _ _ h₁).1, fun e => (ih _ _ _ h₁).2 ((member_item hj).symm.trans e)⟩

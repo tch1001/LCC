@@ -238,6 +238,12 @@ def member (K : Composites) (f : String) (t : Ctypes.type) (b : Block) (o : Ptro
       at' (Ctypes.union_field_offset K.env (K.atom f) (← PTree.get s K.env).co_members)
   | _ => none
 
+/-- Where the structure is whose member is taken. The value of a structure, as in
+    `f().x`, is the address of its bytes. -/
+def Item.base : Item → Option (Block × Ptrofs)
+  | .place b o | .value (.Vptr b o) => some (b, o)
+  | _ => none
+
 /-- One more or one less, converted back to the type of the object. -/
 def stepped (K : Composites) (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m : Mem) :
     Option Val := do
@@ -254,7 +260,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
       let (.place b o, m, X) ← r | none
       return (.value (.Vptr b o), m, X)
   | .Odot f => do
-      let (.place b o, m, X) ← r | none
+      let (i, m, X) ← r
+      let (b, o) ← i.base
       return (← member K f t b o, m, X)
   | .Oarrow f => do
       let (.Vptr b o, m, X) ← load K t r | none

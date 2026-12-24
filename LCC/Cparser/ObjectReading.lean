@@ -202,10 +202,7 @@ theorem evalUnary_looks {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     cases i with
     | place => looks
     | _ => exact .none
-  · refine LooksAfter.bind h fun i _ => ?_
-    cases i with
-    | place => exact LooksAfter.fixed fun _ _ => by looks
-    | _ => exact .none
+  · exact LooksAfter.bind h fun i _ => LooksAfter.fixed fun _ _ => LooksAfter.fixed fun _ _ => by looks
   · refine LooksAfter.bind (load_looks h) fun v _ => ?_
     cases v with
     | Vptr b o =>
