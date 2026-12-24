@@ -95,6 +95,43 @@ theorem Input.parsed (i : Input L opts fuel env name source candidate c r) :
   simp only [shared, Bool.and_eq_true] at ok
   exact ⟨text, ast, hp, ha, fun n => (L.sound ok.2 n).trans (L.sound ok.1 n).symm⟩
 
+/-- The checks of `read` alone. The source is not evaluated. -/
+def scan (L : Language α) (opts : Pipeline.Options) (env : Preprocess.Env)
+    (name source candidate : String) : Option Capture := do
+  let text ← Preprocess.validate env source candidate
+  let ast ← (Parse.parse_string name text).toOption
+  let c ← capture opts name candidate
+  if opts.flags.main_function_name == "main" && shared L ast c then return c else none
+
+/-- After the checks, every result of the source text is one of the program
+    from the elaborator. -/
+theorem scan_input (h : scan L opts env name source candidate = some c)
+    (run : Returns L env name source r) : ∃ n, Input L opts n env name source candidate c r := by
+  obtain ⟨text, hp, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨ast, ha, h⟩ := Option.bind_eq_some_iff.mp h
+  have parsed : Parse.parse_string name text = .ok ast := by
+    cases hr : Parse.parse_string name text <;> simp [hr, Except.toOption] at ha
+    rw [ha]
+  obtain ⟨text', ast', n, hp', parsed', he⟩ := returns_iff.mp run
+  cases (Preprocess.validate_sound hp).translates.unique hp'
+  cases Except.ok.inj (parsed.symm.trans parsed')
+  obtain ⟨cap, hc, h⟩ := Option.bind_eq_some_iff.mp h
+  refine ⟨n, read_sound ?_⟩
+  split at h <;> cases h
+  rename_i ok
+  simp only [read, hp, ha, hc, ok, he, bind, Option.bind_some, if_true, pure]
+
+theorem read_scan (h : read L opts fuel env name source candidate = some (c, r)) :
+    scan L opts env name source candidate = some c := by
+  obtain ⟨text, hp, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨ast, ha, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨cap, hc, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h <;> try contradiction
+  rename_i ok
+  obtain ⟨n, he, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h
+  simp only [scan, hp, ha, hc, ok, bind, Option.bind_some, if_true, pure]
+
 /-- The transcript, the options and the budget do not affect the result. -/
 theorem read_unique {opts' : Pipeline.Options} {fuel' : Nat} {candidate' : String}
     {c' : Capture} {r' : α}

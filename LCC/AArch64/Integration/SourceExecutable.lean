@@ -154,30 +154,60 @@ theorem expand_exact {o : Pipeline.Options} {s : Pipeline.Source} (ho : o.abi = 
     obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
     exact free (fits rfl) (guarded size) h
 
+/-- An executable file that behaves like the text. Linux can start it. With a
+    kernel that writes every byte, each process that it starts from the file
+    writes `bytes`, one by one, ends with `status` and does nothing else. -/
+structure Runs (f : ByteArray) (N : Nat) (bytes : List Int32) (status : Int32) : Prop where
+  starts : ∃ s, Elf.Started f N s
+  only : ∀ s, Elf.Started f N s → ∀ symbols b,
+    ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b ∧ possible_behavior writing b ↔
+      b = .Terminates (writes bytes) status
+
+theorem build_correct (built : build opts argv name N how temps c = some f)
+    (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
+    (input : Input (linked device.model temps) opts fuel env name source candidate c (r, t))
+    (out : outcome t = some (bytes, status)) : Runs f N bytes status := by
+  letI := device.calls
+  obtain ⟨_, ok, built⟩ := Option.bind_eq_some_iff.mp built
+  obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
+  obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
+  have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
+  exact ⟨Elf.started_exists start, fun s started symbols b => process_exact (expand_exact rfl expanded fits csem) out
+    services loads stubs (Elf.started_launch written started) (Elf.written_zones written _) symbols b⟩
+
 /-- **From a raw C text to an executable file.** If all checks succeed, the
-    text writes `bytes` and calls `exit` with `status`. Linux can start the
-    file, and with a kernel that writes every byte, each process that it
-    starts from the file writes these bytes, one by one, ends with this status
-    and does nothing else. The premise about the stack is empty, unless the
-    compiler was told not to look for a bound. -/
+    text writes `bytes` and calls `exit` with `status`, and the file does the
+    same. The premise about the stack is empty, unless the compiler was told
+    not to look for a bound. -/
 theorem compileExecutable_correct
     (h : compileExecutable opts argv fuel N how env name source candidate temps = some (c, f, bytes, status))
     (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N) :
     (∃ r t, Returns (linked device.model temps) env name source (r, t) ∧ outcome t = some (bytes, status)) ∧
-      (∃ s, Elf.Started f N s) ∧
-      ∀ s, Elf.Started f N s → ∀ symbols b,
-        ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
-  letI := device.calls
+      Runs f N bytes status := by
   obtain ⟨⟨c', f', r, t⟩, h, out⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨_, out, eq⟩ := Option.bind_eq_some_iff.mp out
   cases eq
   obtain ⟨h, built⟩ := through_iff.mp h
   have input := read_sound h
-  obtain ⟨_, ok, built⟩ := Option.bind_eq_some_iff.mp built
-  obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
-  obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
-  have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
-  exact ⟨⟨r, t, input.sourceReturn, out⟩, Elf.started_exists start, fun s started symbols b =>
-    process_exact (expand_exact rfl expanded fits csem) out services loads stubs (Elf.started_launch written started) (Elf.written_zones written _) symbols b⟩
+  exact ⟨⟨r, t, input.sourceReturn, out⟩, build_correct built fits input out⟩
+
+/-- The compiler without a run of the text. -/
+def translateExecutable (opts : FrontendHook.Options) (argv : List String) (N : Nat) (how : Enough)
+    (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) : Option (Capture × ByteArray) := do
+  let c ← scan (linked .none temps) opts env name source candidate
+  return (c, ← build opts argv name N how temps c)
+
+/-- **The same without running the text.** Whatever the text writes before it
+    calls `exit`, the file writes the same and ends with the same status. -/
+theorem translateExecutable_correct
+    (h : translateExecutable opts argv N how env name source candidate temps = some (c, f))
+    (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N)
+    (run : Returns (linked device.model temps) env name source (r, t)) (out : outcome t = some (bytes, status)) :
+    Runs f N bytes status := by
+  obtain ⟨_, scanned, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, built, eq⟩ := Option.bind_eq_some_iff.mp h
+  cases eq
+  obtain ⟨_, input⟩ := scan_input ((scan_linked device.model .none).trans scanned) run
+  exact build_correct built fits input out
 
 end LCC.AArch64.Integration.Source

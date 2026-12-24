@@ -70,6 +70,19 @@ def compileRun (X : Objects.Model) (opts : FrontendHook.Options) (argv : List St
   through (linked X temps) (Integration.compileRun X opts argv name · steps N temps)
     opts fuel env name source candidate
 
+theorem scan_linked (X Y : Objects.Model) :
+    scan (linked X temps) opts env name source candidate = scan (linked Y temps) opts env name source candidate := by
+  have : (linked X temps).validate = (linked Y temps).validate := by cases temps <;> rfl
+  unfold scan shared
+  rw [this]
+
+/-- `compileCalls` without a run of the program. The checks do not depend on
+    the external functions. -/
+def translate (opts : FrontendHook.Options) (argv : List String) (N : Int) (env : Preprocess.Env)
+    (name source candidate : String) (temps : Bool := false) : Option (Capture × Asm.Program × Asm.Program) := do
+  let c ← scan (linked .none temps) opts env name source candidate
+  return (c, ← compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name c temps)
+
 /-- The compiler up to the assembly before expansion. It needs no bound for
     the stack and accepts every builtin function. -/
 def compileAsm (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
@@ -187,6 +200,24 @@ theorem compileCallsAsm_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain 
   have input := read_sound h
   exact ⟨input.sourceReturn, input.execution.parse,
     compileWideAsm_levels input.execution hX hP (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) compiled⟩
+
+/-- **From a raw text to expanded assembly, without running it.** The text may
+    call external functions with any meaning `X`. If it then ends with the
+    events `t` and the exit value `r`, so does the expanded program, and it
+    has no other behavior. -/
+theorem translate_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
+    (h : translate opts argv N env name source candidate temps = some (c, q', q))
+    (run : Returns (linked X temps) env name source (r, t)) :
+    Compiled opts argv name candidate c N q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      Levels (pipeline opts argv) (wideSource c.tr) N (.Terminates t r) q' := by
+  obtain ⟨_, scanned, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, compiled, eq⟩ := Option.bind_eq_some_iff.mp h
+  cases eq
+  obtain ⟨n, input⟩ := scan_input ((scan_linked X .none).trans scanned) run
+  obtain ⟨expanded, names, levels⟩ :=
+    compileWide_levels input.execution hX hP (unitBehaves_iff.mpr ⟨n, input.typed⟩) compiled
+  exact ⟨.of_expanded input.execution expanded, names, levels⟩
 
 /-! ## The premises can be met
 

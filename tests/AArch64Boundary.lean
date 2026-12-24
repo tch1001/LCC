@@ -93,7 +93,7 @@ private def headlines : List Name :=
 private def sources : List Name :=
   [`compile_correct, `compileWith_correct, `compileCalls_correct, `compileAsm_correct,
    `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
-   `compileExecutable_correct].map
+   `compileExecutable_correct, `translate_correct, `translateExecutable_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++
   [`LCC.AArch64.Expand.stackPeak_fits, `LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines]
 
