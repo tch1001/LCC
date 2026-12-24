@@ -27,11 +27,11 @@ theorem words64_image (cfg : Config) (x : Int64) :
     rw [bytes_of_int64,cfg.endian]
     cases cfg.big_endian <;> simp
 
-theorem printProgram_inv {cfg : Config} {names : Names} {p : Asm.Program} {text : String}
-    (h : printProgram cfg names p = .ok text) :
+theorem printProgram_inv {cfg : Config} {names : Names} {p : Asm.Program}
+    {place : Ident → Placement} {text : String} (h : printProgram cfg names p place = .ok text) :
     ∃ parts, text = prologue cfg ++ String.join parts ++
       line ".section" [".note.GNU-stack","\"\"","%progbits"] ∧
-      ListForall2 (fun g s => printDefinition cfg names p.prog_public g = .ok s)
+      ListForall2 (fun g s => printDefinition cfg names p.prog_public place g = .ok s)
         p.prog_defs parts := by
   unfold printProgram at h
   split at h
