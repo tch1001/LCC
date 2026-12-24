@@ -93,6 +93,12 @@ namespace LCC.AArch64
 #print axioms Executable.linux_units_signal
 #print axioms Executable.linux_heap_signal
 #print axioms Executable.linux_units_heap_signal
+#print axioms Executable.executable_pages
+#print axioms Executable.linux_rights
+#print axioms Executable.linux_process
+#print axioms Executable.linux_units_process
+#print axioms Executable.linux_heap_process
+#print axioms Executable.linux_units_heap_process
 
 namespace Machine
 open Asm
