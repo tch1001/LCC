@@ -98,10 +98,10 @@ theorem vacant_le (hu : w ≤ u) {b : Block} (hb : valid_block w.right b)
 /-- What the right side knows about its objects. -/
 structure Owned (u : World) (s : Nat × Block × Int) : Prop where
   valid : valid_block u.right s.2.1
-  own : ∀ o, 0 ≤ o → o < s.2.2 → perm u.right s.2.1 o .Cur .Freeable
+  own : Mem.Owns u.right s.2.1 s.2.2
 
 theorem Owned.mono {s : Nat × Block × Int} (h : Owned w s) (hu : w ≤ u) : Owned u s :=
-  ⟨hu.right h.valid, fun o h₁ h₂ => hu.keeps h.valid (h.own o h₁ h₂)⟩
+  ⟨hu.right h.valid, hu.keeps h.valid h.own⟩
 
 theorem allocate_merge {p : Nat → Bool} : ∀ (fs : List (Nat × Int × Bool)) {ds : List (Nat × Int × Bool)} (w : World),
     ListForall2 EntryRel ds (fs.filter fun d => p d.1) → (∀ d ∈ fs, d.2.2 = true) →
@@ -124,15 +124,15 @@ theorem allocate_merge {p : Nat → Bool} : ∀ (fs : List (Nat × Int × Bool))
         rcases d with ⟨i', n', live⟩
         obtain ⟨rfl, rfl, _⟩ := hd
         have hn : 0 ≤ n' := hpos (_, n', live) (List.mem_cons_self ..)
-        obtain ⟨u, hu, hl, hr, hb⟩ := alloc_sim w (n := if live then n' else 0) (k := n')
+        obtain ⟨u, hu, hl, hr, hb⟩ := alloc_sim w 0 (n := if live then n' else 0) (k := n')
           (by split <;> omega)
         obtain ⟨v, hv, hl', hr', hE, ho, hf⟩ := allocate_merge fs u h hlive'
           (fun d hd => hpos d (by simp [hd]))
         have hs : SlotRel u (i', (Mem.alloc w.left 0 (if live then n' else 0)).2, n')
             (i', (Mem.alloc w.right 0 n').2, n') := by
-          refine ⟨rfl, hb, rfl, fun o h₁ h₂ => ?_⟩
+          refine ⟨rfl, hb, rfl, ?_⟩
           rw [← hr]
-          exact Mem.perm_alloc_2 _ _ _ _ _ rfl _ _ ⟨h₁, h₂⟩
+          exact Mem.owns_alloc rfl
         simp only [allocate, hl, hr, if_true, List.filter_cons, hi]
         refine ⟨v, w.le_trans hu hv, hl', hr', .cons (hs.mono hv) hE, fun s hs' => ?_, fun s hs' hp => ?_⟩
         · rcases List.mem_cons.mp hs' with rfl | hs'
@@ -148,13 +148,13 @@ theorem allocate_merge {p : Nat → Bool} : ∀ (fs : List (Nat × Int × Bool))
         | mk m b =>
         let u : World := ⟨w.map, w.left, m, w.ren, Mem.alloc_right_inject w.inj ha⟩
         have hu : w ≤ u := ⟨fun h => h, fun h k => by rw [h] at k; contradiction, fun h => h,
-          fun h => (valid_alloc ha).mpr (.inr h), fun _ h => Mem.perm_alloc_1 _ _ _ _ _ ha _ _ _ _ h⟩
+          fun h => (valid_alloc ha).mpr (.inr h), fun hv h => h.alloc hv ha⟩
         obtain ⟨v, hv, hl', hr', hE, ho, hf⟩ := allocate_merge fs u h hlive' hpos
         have hb : valid_block u.right b := (valid_alloc ha).mpr (.inl rfl)
         simp only [List.filter_cons, hi, Bool.false_eq_true, if_false]
         refine ⟨v, w.le_trans hu hv, hl', hr', hE, fun s hs' => ?_, fun s hs' hp => ?_⟩
         · rcases List.mem_cons.mp hs' with rfl | hs'
-          · exact (show Owned u _ from ⟨hb, fun o h₁ h₂ => Mem.perm_alloc_2 _ _ _ _ _ ha _ _ ⟨h₁, h₂⟩⟩).mono hv
+          · exact (show Owned u _ from ⟨hb, Mem.owns_alloc ha⟩).mono hv
           · exact ho s hs'
         · rcases List.mem_cons.mp hs' with rfl | hs'
           · exact vacant_le hv hb fun c d hc =>
@@ -255,7 +255,7 @@ theorem bindParams_filter {p : Nat → Bool} : ∀ {ps : List (C.ident × C.typ)
 
 /-- The right side frees the objects of `F` too, for which nothing stands. -/
 theorem free_more {F : List (Nat × Block × Int)} (hw : w ≤ u) (hd : (F.map (·.2.1)).Nodup)
-    (hp : ∀ s ∈ F, ∀ o, 0 ≤ o → o < s.2.2 → perm u.right s.2.1 o .Cur .Freeable)
+    (hp : ∀ s ∈ F, Mem.Owns u.right s.2.1 s.2.2)
     (hv : ∀ s ∈ F, ∀ c d, u.map c ≠ some (s.2.1, d)) (hf : ∀ s ∈ F, ¬ valid_block w.right s.2.1) :
     ∃ v : World, w ≤ v ∧ v.map = u.map ∧ u.left = v.left ∧
       Mem.free_list u.right (F.map whole) = some v.right := by
@@ -264,7 +264,7 @@ theorem free_more {F : List (Nat × Block × Int)} (hw : w ≤ u) (hd : (F.map (
   refine ⟨⟨u.map, u.left, m, u.ren, hi⟩, ⟨hw.incr, hw.fresh, hw.left, fun h => ?_, fun h hp => ?_⟩,
     rfl, rfl, hm⟩
   · simpa [valid_block, facts.1] using hw.right h
-  · refine facts.2.2 _ _ _ _ (fun hb => ?_) (hw.keeps h hp)
+  · refine (hw.keeps h hp).of_iff fun o k p => ⟨facts.2.1 _ _ _ _, facts.2.2 _ _ _ _ fun hb => ?_⟩
     obtain ⟨x, hx, he⟩ := List.mem_map.mp hb
     obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
     exact hf s hs (he ▸ h)
@@ -286,8 +286,8 @@ theorem leave_merge {p : Nat → Bool} (hw : w ≤ u) {E E' : List (Nat × Block
   have hF : ∀ s ∈ E'.filter (fun s => !p s.1), s ∈ E' ∧ p s.1 = false := fun s hs => by
     simpa using List.mem_filter.mp hs
   obtain ⟨v, hv', hvmap, hvl, hfree'⟩ := free_more (F := E'.filter fun s => !p s.1) hz hd'.2.1
-    (fun s hs o h₁ h₂ => by
-      refine facts.2.2 _ _ _ _ (fun hb => ?_) ((ho s (hF s hs).1).own o h₁ h₂)
+    (fun s hs => by
+      refine (ho s (hF s hs).1).own.of_iff fun o k p => ⟨facts.2.1 _ _ _ _, facts.2.2 _ _ _ _ fun hb => ?_⟩
       obtain ⟨x, hx, he⟩ := List.mem_map.mp hb
       obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hx
       exact hd'.2.2 _ (List.mem_map.mpr ⟨t, ht, rfl⟩) _ (List.mem_map.mpr ⟨s, hs, rfl⟩) he)

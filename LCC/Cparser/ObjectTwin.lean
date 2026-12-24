@@ -154,7 +154,7 @@ theorem Twin.world (tw : Twin w a c d n m m') (hk : Kept c w.left m) {a₀ : Blo
   have hperm : ∀ {e e' d}, w.map e = some (e', d) → ∀ {o k p}, perm m₁ e o k p ↔ perm w.left e o k p := by
     intro e e' d h o k p; exact hl.beside.perm.trans (hk.perm (hv h))
   refine ⟨⟨w.map, m₁, m', w.ren, w.ren.inject ?_ ?_ ?_ ?_ ?_⟩, ⟨fun h => h, fun h h' => by rw [h] at h'; contradiction,
-    fun h => hl.beside.kept.blocks _ (hk.blocks _ h), fun h => tw.right.kept.blocks _ h, fun _ h => tw.right.perm.mpr h⟩,
+    fun h => hl.beside.kept.blocks _ (hk.blocks _ h), fun h => tw.right.kept.blocks _ h, fun _ h => h.of_iff fun _ _ _ => tw.right.perm⟩,
     rfl, rfl, rfl⟩
   · intro e e' o k p he hp
     exact tw.right.perm.mpr (by simpa using Mem.perm_inject he w.inj ((hperm he).mp hp))

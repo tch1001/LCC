@@ -23,7 +23,7 @@ theorem Into.le (h : Into no X w u) : w ≤ u :=
 def Vacant (w : World) (S : Block → Prop) : Prop := ∀ b, S b → ∀ c d, w.map c ≠ some (b, d)
 
 theorem partner {n : Int} {σ : Block} (hv : ∀ c d, w.map c ≠ some (σ, d))
-    (hs : valid_block w.right σ) (hp : ∀ o, 0 ≤ o → o < n → perm w.right σ o .Cur .Freeable)
+    (hs : valid_block w.right σ) (hp : Mem.Owns w.right σ n)
     (hS : S σ) :
     ∃ u : World, Into S (mark (Mem.alloc w.left 0 n).2 :: X) w u ∧ (Mem.alloc w.left 0 n).1 = u.left ∧
       w.right = u.right ∧ u.maps (Mem.alloc w.left 0 n).2 σ := by
@@ -35,8 +35,8 @@ theorem partner {n : Int} {σ : Block} (hv : ∀ c d, w.map c ≠ some (σ, d))
       rw [Int.add_zero]
       refine Mem.perm_implies _ _ _ _ _ _ ?_ (.perm_F_any p)
       cases k with
-      | Cur => exact hp o h₁ h₂
-      | Max => exact Mem.perm_cur_max _ _ _ _ (hp o h₁ h₂))
+      | Cur => exact hp.own o h₁ h₂
+      | Max => exact Mem.perm_cur_max _ _ _ _ (hp.own o h₁ h₂))
     (Int.dvd_zero _) (fun b d _ _ _ hb => absurd hb (hv b d))
   have hf : ¬ valid_block w.left c := Mem.fresh_block_alloc _ _ _ _ _ ha
   have hr : Renaming j := by

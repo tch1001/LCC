@@ -61,7 +61,7 @@ theorem Steady.drop (h : Steady bs m) {b : Block} (hb : b ∈ bs) {lo hi : Int} 
 theorem Steady.alloc (h : Steady bs m) (n : Int) :
     Steady ((Mem.alloc m 0 n).2 :: bs) (Mem.alloc m 0 n).1 := by
   obtain ⟨w, rfl, hr, hb⟩ := h
-  obtain ⟨u, hu, h₁, h₂, h₃⟩ := alloc_sim w (Int.le_refl n)
+  obtain ⟨u, hu, h₁, h₂, h₃⟩ := alloc_sim w 0 (Int.le_refl n)
   rw [hr] at h₂ h₃
   refine ⟨u, h₁.symm, h₂.symm, fun b hb' => ?_⟩
   rcases List.mem_cons.mp hb' with rfl | hb'

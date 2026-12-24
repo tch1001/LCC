@@ -110,6 +110,25 @@ theorem forget_inject {j : Val.Meminj} {b : Block} {v w : Memval} (h : memval_in
     · exact h
   · exact h
 
+/-- Block `b` is an object of a function: it has no bytes before its start, and its first `n` bytes can be
+    freed. A block from `malloc` has a header before its start. -/
+structure Owns (m : Mem) (b : Block) (n : Int) : Prop where
+  start : ∀ o, o < 0 → ¬ perm m b o .Max .Nonempty
+  own : ∀ o, 0 ≤ o → o < n → perm m b o .Cur .Freeable
+
+theorem Owns.of_iff {m m' : Mem} {b : Block} {n : Int} (h : Owns m b n)
+    (hp : ∀ o k p, perm m' b o k p ↔ perm m b o k p) : Owns m' b n :=
+  ⟨fun o ho h' => h.start o ho ((hp _ _ _).mp h'), fun o h₁ h₂ => (hp _ _ _).mpr (h.own o h₁ h₂)⟩
+
+theorem owns_alloc {m m' : Mem} {b : Block} {n : Int} (h : alloc m 0 n = (m', b)) : Owns m' b n :=
+  ⟨fun _ ho hp => by have := perm_alloc_3 _ _ _ _ _ h _ _ _ hp; omega,
+    fun _ h₁ h₂ => perm_alloc_2 _ _ _ _ _ h _ _ ⟨h₁, h₂⟩⟩
+
+theorem Owns.alloc {m m' : Mem} {b c : Block} {n lo hi : Int} (h : Owns m b n) (hv : valid_block m b)
+    (ha : Mem.alloc m lo hi = (m', c)) : Owns m' b n :=
+  h.of_iff fun _ _ _ => ⟨fun hp => perm_alloc_4 _ _ _ _ _ ha _ _ _ _ hp fun he =>
+    fresh_block_alloc _ _ _ _ _ ha (he ▸ hv), perm_alloc_1 _ _ _ _ _ ha _ _ _ _⟩
+
 /-- Every block keeps its offsets, and no two blocks become one. -/
 structure Renaming (j : Val.Meminj) : Prop where
   delta : ∀ {b b' d}, j b = some (b', d) → d = 0

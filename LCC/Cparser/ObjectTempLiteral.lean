@@ -78,7 +78,7 @@ theorem only_find (Γ : Ctx) (b : Block) (n : Int) : (Ctx.only Γ b n).find orig
   simp [Ctx.only, Ctx.find]
 
 theorem alone_rel {N : Names} {b b' : Block} {n : Int} (hb : w.maps b b')
-    (hp : ∀ o, 0 ≤ o → o < n → perm w.right b' o .Cur .Freeable) :
+    (hp : Mem.Owns w.right b' n) :
     CtxRel w (alone N b n) (alone N b' n) where
   names := rfl
   layout := ⟨(fun _ _ h => nomatch h), (fun _ _ h => nomatch h)⟩
