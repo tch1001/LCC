@@ -82,6 +82,9 @@ def refused (src : String) (flags : LCC.Clflags := {}) : Bool :=
 #guard checkedOnly "static int two(void){return 2;} int (*p)()=two; int main(void){return p();}"
 -- A structure with an array of no size at its end.
 #guard preserved "struct S{int n; char d[];}; struct S v={3}; int main(void){struct S w={4}; w.n+=v.n; return w.n*10+sizeof(struct S);}"
+-- Alignments, which change sizes and offsets.
+#guard preserved "struct B{_Alignas(16) int x; int y;}; int main(void){struct B b={1,2}; return b.x+b.y+sizeof(struct B);}"
+#guard preserved "struct B{int x; char y;} __attribute__((aligned(8))); struct C{char c; struct B b;}; _Alignas(32) char t[3]={1,2}; int main(void){short a[2] __attribute__((aligned(16)))={5,6}; struct C c={7,{8,9}}; return (int)((char *)&c.b.y-&c.c)*10+a[1]+t[1]+_Alignof(struct C);}"
 -- Hints for the compiler, and inline functions that are not static.
 #guard preserved "int f(int x) __attribute__((__noinline__,noclone)); int f(int x){return x+1;} __attribute__((pure,cold)) static int g(int x){return 2*x;} int main(void){return f(2)+g(3);}"
 #guard preserved "inline int f(int x){return x+1;} extern inline int g(int x){return x+2;} int main(void){return f(2)*10+g(3);}"
@@ -94,7 +97,7 @@ def refused (src : String) (flags : LCC.Clflags := {}) : Bool :=
 #guard preserved "struct B{int x:3; int y:5;} b={1,2}; int main(void){b.x=-2; return b.x+b.y;}"
 #guard checkedOnly "struct B{int x:3; int y:5;}; int main(void){struct B b={1,2}; return b.x+b.y;}"
 -- Outside of the check: alignments, compound literals, variable arguments, debug calls.
-#guard refused "struct B{_Alignas(16) int x; int y;}; int main(void){struct B b={1,2}; return b.x+b.y;}"
+#guard refused "struct B{char x; int y;} __attribute__((packed)); int main(void){struct B b={1,2}; return b.x+b.y;}"
 #guard refused "int f(int *p){return p[1];} int main(void){int x=1; {int y=2; x+=y;} return f((int[]){x,2});}"
 #guard refused "int f(int n,...){return n;} int main(void){return f(1,2);}"
 #guard refused "int f(int x){return x;} int main(void){return f(1);}" { option_g := true }
