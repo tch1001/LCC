@@ -460,9 +460,9 @@ theorem evalUnary_simT (op : C.unary_operator) {r r' : Option (Out Item)}
     | bits | value => exact .none
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-    cases hi with
-    | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
-    | bits | value => exact .none
+    refine (base_fits hi).bind ?_
+    rintro ⟨b, o⟩ ⟨b', _⟩ ⟨hb, rfl⟩
+    exact (member_fits hb _ _ _).bind fun _ _ hi => SimT.done hu hX hi
   · refine (load_simT h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with

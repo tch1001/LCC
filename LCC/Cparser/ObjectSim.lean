@@ -438,6 +438,19 @@ theorem member_fits {b b' : Block} (h : w.maps b b') (f : String) (t : Ctypes.ty
     · exact .none
   · exact .none
 
+/-- Related items are at related places. -/
+theorem base_fits {i i' : Item} (h : ItemRel w i i') :
+    Fits (fun p p' => w.maps p.1 p'.1 ∧ p'.2 = p.2) i.base i'.base := by
+  cases h with
+  | place hb => exact .some ⟨hb, rfl⟩
+  | bits => exact .none
+  | @value v v' hv =>
+    cases v with
+    | Vptr b o =>
+      obtain ⟨b', rfl, hb⟩ := w.ptr_rel hv
+      exact .some ⟨hb, rfl⟩
+    | _ => exact .none
+
 theorem stepped_fits {v v' : Val} (h : w.rel v v') (d : Cop.incr_or_decr) (t : Ctypes.type) :
     Fits w.rel (stepped K d v t w.left) (stepped K d v' t w.right) := by
   unfold stepped
@@ -461,9 +474,9 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
     | bits | value => exact .none
   · refine h.bind ?_
     rintro ⟨i, _, X⟩ ⟨i', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hi⟩
-    cases hi with
-    | place hb => exact (member_fits hb _ _ _).bind fun _ _ hi => Sim.done hu hX hi
-    | bits | value => exact .none
+    refine (base_fits hi).bind ?_
+    rintro ⟨b, o⟩ ⟨b', _⟩ ⟨hb, rfl⟩
+    exact (member_fits hb _ _ _).bind fun _ _ hi => Sim.done hu hX hi
   · refine (load_sim h).bind ?_
     rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
     cases v with

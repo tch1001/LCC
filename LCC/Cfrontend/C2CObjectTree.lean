@@ -71,7 +71,7 @@ def trUnary (N : Names) (op : C.unary_operator) (s t : Ctypes.type) (x : Side) :
   | .Oaddrof => do return .right (.Eaddrof (← x.place) t)
   | .Odot f => do
       guard (memberTyped N.env s (N.atom f) t)
-      return .left (.Efield (.Evalof (← x.place) s) (N.atom f) t)
+      return .left (.Efield x.value (N.atom f) t)
   | .Oarrow f => do
       let .Tpointer u _ := typeconv s | none
       guard (memberTyped N.env u (N.atom f) t)

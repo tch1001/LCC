@@ -87,7 +87,7 @@ theorem value_settled {Γ : Ctx} {m : Mem} {e : C.exp} {r : Out Val} (h : value 
       obtain ⟨_, h₀, hj⟩ := bind_some hj
       cases h₀
       obtain ⟨⟨c, m₃, B⟩, _, hj⟩ := bind_some hj
-      cases c <;> try contradiction
+      obtain ⟨⟨_, _⟩, _, hj⟩ := bind_some hj
       obtain ⟨_, hi, hj⟩ := bind_some hj
       cases hj
       exact memberKind_bits hk hi
