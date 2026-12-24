@@ -666,4 +666,44 @@ theorem resumeList_pass (hn : n ≤ n') : ∀ ss t k, holdsList t ss → ∀ w :
           fun b hb => hE b (fst_sites b hb)).weaken (fun _ h => h) fst_sites
 end
 
+mutual
+/-- A statement can only be entered at a target it has. -/
+theorem resume_none (t : Target) : ∀ s, holds t s = false → ∀ m, resume Γ R n t m s = none
+  | .mk .Sskip _, _, _ | .mk (.Sdo _) _, _, _ | .mk .Sbreak _, _, _
+  | .mk .Scontinue _, _, _ | .mk (.Sgoto _) _, _, _ | .mk (.Sreturn _) _, _, _
+  | .mk (.Sasm _ _ _ _ _) _, _, _ | .mk (.Sdecl _) _, _, _ => by simp only [resume]
+  | .mk (.Sif _ a b) _, h, m | .mk (.Sseq a b) _, h, m => by
+      simp only [holds, Bool.or_eq_false_iff] at h
+      simp only [resume, h.1]
+      exact resume_none t b h.2 m
+  | .mk (.Swhile _ b) _, h, m | .mk (.Sdowhile b _) _, h, m | .mk (.Sfor _ _ _ b) _, h, m => by
+      simp only [holds] at h
+      simp only [resume, resume_none t b h m]
+      rfl
+  | .mk (.Sswitch _ b) _, h, m => by
+      simp only [holds, Bool.and_eq_false_iff] at h
+      simp only [resume]
+      split
+      · rename_i ht
+        rw [resume_none t b (by simpa [ht] using h) m]
+        rfl
+      · rfl
+  | .mk (.Slabeled l s) _, h, m => by
+      simp only [holds, Bool.or_eq_false_iff] at h
+      simp only [resume, h.1]
+      exact resume_none t s h.2 m
+  | .mk (.Sblock ss) _, h, m => by
+      simp only [holds] at h
+      simp only [resume, resumeList_none t ss h]
+      cases (locals ss).mapM fun d => Γ.slots.lookup d.1.stamp <;> rfl
+
+theorem resumeList_none (t : Target) :
+    ∀ ss, holdsList t ss = false → ∀ m, resumeList Γ R n t m ss = none
+  | [], _, _ => by simp only [resumeList]
+  | s :: ss, h, m => by
+      simp only [holdsList, Bool.or_eq_false_iff] at h
+      simp only [resumeList, h.1]
+      exact resumeList_none t ss h.2 m
+end
+
 end LCC.Cparser.CSemantics.Objects.Temp
