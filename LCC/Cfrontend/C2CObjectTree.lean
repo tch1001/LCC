@@ -1,12 +1,12 @@
 /-
   C2C on units with objects as a pure translation of trees. The types are
-  the ones that the typed semantics computes. The atoms of objects,
+  the ones that the typed semantics computes, with `volatile`. The atoms of objects,
   functions and literals come from a table, since the converter makes them
   while it runs.
 -/
 import LCC.Cparser.ObjectRun
 import LCC.Cfrontend.C2CScalarTree
-import LCC.Cfrontend.Csyntax
+import LCC.Cfrontend.C2CObjectCalm
 
 namespace LCC.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax Cop
@@ -24,6 +24,9 @@ structure Scope where
   /-- The import of a function with variable arguments, for these types of all
       arguments, and its type. -/
   variant : C.ident → List Ctypes.type → Option (Ident × Ctypes.type) := fun _ _ => none
+
+/-- The type in the tree. It has the qualifier `volatile`. -/
+abbrev Scope.type (K : Scope) : C.typ → Option Ctypes.type := Names.ctype K.names
 
 /-- The converter distinguishes places from values. -/
 inductive Side where
@@ -105,31 +108,31 @@ mutual
 /-- The conversion of an expression. -/
 def tr (K : Scope) : C.exp → Option Side
   | .mk (.EConst c) ty => do
-      let t ← K.names.type ty
+      let t ← K.type ty
       match c with
       | .CInt n k _ => return .right (.Eval (literal k n) t)
       | .CEnum _ n => return .right (.Eval (literal .IInt n) t)
       | .CFloat f k => return .right (.Eval (← real f k) t)
       | c => return .left (.Evar (← K.literal c) t)
-  | .mk (.ESizeof u) ty => do return .right (.Esizeof (← K.names.type u) (← K.names.type ty))
-  | .mk (.EAlignof u) ty => do return .right (.Ealignof (← K.names.type u) (← K.names.type ty))
+  | .mk (.ESizeof u) ty => do return .right (.Esizeof (← K.type u) (← K.type ty))
+  | .mk (.EAlignof u) ty => do return .right (.Ealignof (← K.type u) (← K.type ty))
   | .mk (.EVar id) ty => do
-      let t ← K.names.type ty
+      let t ← K.type ty
       return .left (.Evar (← K.name id t) t)
   | .mk (.EUnop op a) ty => do
-      let t ← K.names.type ty
-      (← trUnary K.names op (← K.names.type a.etyp) t (← tr K a)).at t
+      let t ← K.type ty
+      (← trUnary K.names op (← K.type a.etyp) t (← tr K a)).at t
   | .mk (.EBinop op a b u) ty => do
-      let t ← K.names.type ty
-      (← trBinary op (← K.names.type a.etyp) (K.names.type u) t (← tr K a) (← tr K b)).at t
+      let t ← K.type ty
+      (← trBinary op (← K.type a.etyp) (K.type u) t (← tr K a) (← tr K b)).at t
   | .mk (.EConditional c a b) ty => do
       return .right (.Econdition (← tr K c).value (← tr K a).value (← tr K b).value
-        (← K.names.type ty))
+        (← K.type ty))
   | .mk (.ECast u a) ty => do
-      (Side.right (.Ecast (← tr K a).value (← K.names.type u))).at (← K.names.type ty)
+      (Side.right (.Ecast (← tr K a).value (← K.type u))).at (← K.type ty)
   | .mk (.ECall f args) ty => do
       let x ← tr K f
-      return .right (.Ecall (← trCallee K f x args) (← trArgs K args) (← K.names.type ty))
+      return .right (.Ecall (← trCallee K f x args) (← trArgs K args) (← K.type ty))
   | .mk (.ECompound ..) _ => none
 
 def trArgs (K : Scope) : List C.exp → Option exprlist
@@ -195,9 +198,9 @@ theorem Side.at_inv {x y : Side} {t : Ctypes.type} (h : x.at t = some y) :
 
 /-- The type of the converted tree. -/
 theorem tr_type {e : C.exp} {x : Side} (h : tr K e = some x) :
-    K.names.type e.etyp = some (typeof x.value) := by
+    K.type e.etyp = some (typeof x.value) := by
   obtain ⟨d, ty⟩ := e
-  change K.names.type ty = _
+  change K.type ty = _
   cases d with
   | EConst c =>
     rw [tr] at h
@@ -252,5 +255,9 @@ theorem tr_type {e : C.exp} {x : Side} (h : tr K e = some x) :
     obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
     cases h; exact ht
   | ECompound => rw [tr] at h; contradiction
+
+/-- The type of the typed semantics. -/
+theorem tr_calm {e : C.exp} {x : Side} (h : tr K e = some x) :
+    K.names.type e.etyp = some (calm (typeof x.value)) := Names.ctype_iff (tr_type h)
 
 end LCC.Cfrontend.C2CProof.Objects

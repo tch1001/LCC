@@ -41,7 +41,7 @@ def InternalMain (p : Mach.program) : Prop :=
   ∀ b ef, Genv.find_symbol (Genv.globalenv p) p.prog_main = some b →
     Genv.find_funct_ptr (Genv.globalenv p) b ≠ some (.External ef)
 
-variable {p : Mach.program} {xp : Asm.program}
+variable {p : Mach.program} {H : Raw.Marks} {xp : Asm.program}
 
 theorem limited_forward [ExternalCalls] (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (limited p) := by
   refine forward_simulation_step (fun _ => rfl)
@@ -50,16 +50,16 @@ theorem limited_forward [ExternalCalls] (fits : Fits p) (proper : ProperCalls p)
   rintro s t s' h _ ⟨rfl, s₀, t₀, init, run⟩
   exact ⟨s', ⟨h, fits _ _ _ _ _ init run h, proper _ _ _ _ _ init run h⟩, rfl, s₀, _, init, star_right _ run h rfl⟩
 
-theorem matches_initial (link : Linked p xp) (main : InternalMain p) {s : Mach.State} (init : Mach.InitialState p s) :
-    ∃ t, start xp = some t ∧ Matches p xp s t := by
+theorem matches_initial (link : Linked p H xp) (main : InternalMain p) {s : Mach.State} (init : Mach.InitialState p s) :
+    ∃ t, start xp = some t ∧ Matches p H xp s t := by
   cases init with
   | initial_state_intro fb m hm hs =>
     cases ha : Mem.alloc m 0 stackSize with
     | mk tm stk =>
-    obtain ⟨sh, free⟩ := Shared.initial ha (Genv.initmem_inject p hm)
+    obtain ⟨sh, free⟩ := Shared.initial ha (by decide) (link.narrow m hm) (Genv.initmem_inject p hm)
     have next := Genv.init_mem_genv_next p hm
     obtain ⟨tm', store, sh, _, spare, holds⟩ := sh.push (v := Vnullptr) free (by decide) (by decide)
-    have world : World p xp stk [] stackSize (Mem.flat_inj m.nextblock) m tm' :=
+    have world : World p H xp stk [] stackSize (Mem.flat_inj m.nextblock) m tm' :=
       ⟨next ▸ sh, .nil, fun x h₁ h₂ => spare x (free x h₁ h₂)⟩
     have sp : entryRegs xp (.Vptr stk (POfs.repr (stackSize - 8))) .Vundef (.IR .RSP) =
       .Vptr stk (POfs.repr (stackSize - 8)) := by
@@ -82,7 +82,7 @@ theorem matches_initial (link : Linked p xp) (main : InternalMain p) {s : Mach.S
       exact .inject_ptr _ _ _ _ _ (sh.globals _ hb) (I64.add_zero _).symm
 
 theorem matches_final {s : Mach.State} {t : Asm.State} {r : Int32}
-    (h : Matches p xp s t) (final : Mach.FinalState s r) : exitResult t = some r := by
+    (h : Matches p H xp s t) (final : Mach.FinalState s r) : exitResult t = some r := by
   cases final with
   | final_state_intro ms m d r loc res =>
     cases h with
@@ -98,15 +98,15 @@ theorem matches_final {s : Mach.State} {t : Asm.State} {r : Int32}
       simp only [exitResult, sp, result]
       rw [if_pos ⟨world.shared.last, trivial⟩, if_pos (show rs .PC = Vnullptr from pc), ax]
 
-theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)
-    (main : InternalMain p) : ForwardSimulation (limited p) (Open.semantics F xp) :=
-  forward_simulation_star (fun id => link.senv.2.1 id) (Matches p xp)
+theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
+    (main : InternalMain p) : ForwardSimulation (limited p) (Raw.semantics F H xp) :=
+  forward_simulation_star (fun id => link.senv.2.1 id) (Matches p H xp)
     (fun _ h => matches_initial link main h) (fun _ _ _ m h => matches_final m h) waits
     fun _ _ _ h _ m => step_run allowed link h.1 m h.2.1 h.2.2
 
 /-- **The expansion is correct** for programs whose executions fit in the stack. -/
-theorem expand_forward [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)
-    (main : InternalMain p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Open.semantics F xp) :=
+theorem expand_forward [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
+    (main : InternalMain p) (fits : Fits p) (proper : ProperCalls p) : ForwardSimulation (mach p) (Raw.semantics F H xp) :=
   compose_forward_simulations (limited_forward fits proper) (expand_limited allowed link main)
 
 end LCC.AsmexpandProof.Static

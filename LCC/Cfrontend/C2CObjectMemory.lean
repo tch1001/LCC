@@ -183,22 +183,33 @@ theorem binary (h : Realizes w j σ m) {v v' x x' u : Val} {ce : composite_env}
 
 variable {ge : genv} {ty : Ctypes.type} {o : Ptrofs} {v v' : Val} {X W : Foot} {t : Trace}
 
-theorem fetch (h : Realizes w j σ m) (hf : Fetch w.left ty σ b o v X) (hj : j b = some (b', 0)) :
+/-- No object of the program is a volatile global. An access through a
+    volatile type is an ordinary one then. -/
+def Still (ge : genv) : Prop := ∀ b, Genv.block_is_volatile ge.genv_genv b = false
+
+theorem fetch (h : Realizes w j σ m) (hq : Still ge) (hf : Fetch w.left ty σ b o v X) (hj : j b = some (b', 0)) :
     ∃ v', deref_loc ge ty m b' o .Full E0 v' ∧ Val.inject j v v' ∧
       ∀ t u, deref_loc ge ty m b' o .Full t u → t = E0 ∧ u = v' := by
   cases hf with
-  | value chunk h₁ h₂ h₃ h₄ =>
+  | value chunk h₁ h₃ h₄ =>
     have ha := h.access hj h₄
     have hl : Mem.loadv chunk m (.Vptr b' o) = some (decode_val chunk
         (Mem.getN (size_chunk_nat chunk) (POfs.unsigned o) (PMap.get b' m.mem_contents))) := by
       simp only [Mem.loadv, if_pos h₃, Mem.load, if_pos ha]
-    refine ⟨_, .deref_loc_value _ _ h₁ h₂ hl, decode_val_inject _ _ _ _ (h.bytes hj ?_), ?_⟩
+    refine ⟨_, ?_, decode_val_inject _ _ _ _ (h.bytes hj ?_), ?_⟩
+    · cases h₂ : type_is_volatile ty with
+      | false => exact .deref_loc_value _ _ h₁ h₂ hl
+      | true => exact .deref_loc_volatile _ _ _ h₁ h₂ (.volatile_load_nonvol _ _ _ _ _ (hq b') hl)
     · rw [← size_chunk_conv]; exact h₄.1
     · intro t u hu
       cases hu with
       | deref_loc_value _ _ hm _ hl' =>
         cases h₁.symm.trans hm; cases hl.symm.trans hl'; exact ⟨rfl, rfl⟩
-      | deref_loc_volatile _ _ _ _ hv => rw [h₂] at hv; contradiction
+      | deref_loc_volatile _ _ _ hm _ hl' =>
+        cases h₁.symm.trans hm
+        cases hl' with
+        | volatile_load_vol _ _ _ hv => exact nomatch (hq b').symm.trans hv
+        | volatile_load_nonvol _ _ hl' => cases hl.symm.trans hl'; exact ⟨rfl, rfl⟩
       | deref_loc_reference hm => rw [h₁] at hm; contradiction
       | deref_loc_copy hm => rw [h₁] at hm; contradiction
   | reference h₁ =>
@@ -214,17 +225,20 @@ theorem fetch (h : Realizes w j σ m) (hf : Fetch w.left ty σ b o v X) (hj : j 
     | deref_loc_volatile _ _ _ hm => rw [h₁] at hm; contradiction
     | deref_loc_reference | deref_loc_copy => exact ⟨rfl, rfl⟩
 
-theorem store (h : Realizes w j σ m) (hs : Store w.left ge.genv_cenv ty σ b o v σ' X W)
+theorem store (h : Realizes w j σ m) (hq : Still ge) (hs : Store w.left ge.genv_cenv ty σ b o v σ' X W)
     (hj : j b = some (b', 0)) (hv : Val.inject j v v') :
     ∃ m', assign_loc ge ty m b' o .Full v' E0 m' v' ∧ Realizes w j σ' m' ∧
       ∀ t m₁ u, assign_loc ge ty m b' o .Full v' t m₁ u → t = E0 ∧ m₁ = m' ∧ u = v' := by
   cases hs with
-  | value chunk _ h₁ h₂ h₃ h₄ =>
+  | value chunk _ h₁ h₃ h₄ =>
     have ha := h.access hj h₄
     obtain ⟨m', hm⟩ := Mem.valid_access_store m chunk b' (POfs.unsigned o) v' ha
     have hs : Mem.storev chunk m (.Vptr b' o) v' = some m' := by
       simp only [Mem.storev, if_pos h₃, hm]
-    refine ⟨m', .assign_loc_value _ _ _ h₁ h₂ hs, ?_, ?_⟩
+    refine ⟨m', ?_, ?_, ?_⟩
+    · cases h₂ : type_is_volatile ty with
+      | false => exact .assign_loc_value _ _ _ h₁ h₂ hs
+      | true => exact .assign_loc_volatile _ _ _ _ h₁ h₂ (.volatile_store_nonvol _ _ _ _ _ _ (hq b') hs)
     · refine h.put hj (encode_val_inject _ _ _ _ hv) (store_contents hm) ?_
         (Mem.nextblock_store _ _ _ _ _ _ hm)
       unfold Mem.store at hm; rw [if_pos ha] at hm; cases hm; rfl
@@ -232,7 +246,11 @@ theorem store (h : Realizes w j σ m) (hs : Store w.left ge.genv_cenv ty σ b o 
       cases hu with
       | assign_loc_value _ _ _ hm' _ hs' =>
         cases h₁.symm.trans hm'; cases hs.symm.trans hs'; exact ⟨rfl, rfl, rfl⟩
-      | assign_loc_volatile _ _ _ _ _ hv _ => rw [h₂] at hv; contradiction
+      | assign_loc_volatile _ _ _ _ hm' _ hs' =>
+        cases h₁.symm.trans hm'
+        cases hs' with
+        | volatile_store_vol _ _ _ hv => exact nomatch (hq b').symm.trans hv
+        | volatile_store_nonvol _ _ _ hs' => cases hs.symm.trans hs'; exact ⟨rfl, rfl, rfl⟩
       | assign_loc_copy _ _ _ _ hm' => rw [h₁] at hm'; contradiction
   | copy c q h₁ h₂ h₃ h₄ h₅ h₆ =>
     obtain ⟨c', rfl, hc⟩ := h.pointer hv

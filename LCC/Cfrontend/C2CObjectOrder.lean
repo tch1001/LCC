@@ -19,6 +19,7 @@ structure Arena [ExternalCalls] (S : Site) (w : World) (ge : genv) (e : env)
   base : S.base = w.left
   env : S.env = ge.genv_cenv
   local_ : Local S
+  still : Realizes.Still ge
   find : ∀ {id ty b}, S.find id ty b → ∃ b', w.map b = some (b', 0) ∧
     (PTree.get id e = some (b', ty) ∨
       PTree.get id e = none ∧ Genv.find_symbol ge.genv_genv id = some b')
@@ -98,7 +99,7 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
     cases ha with
     | loc hj =>
       rw [A.base] at hf
-      obtain ⟨u, hd, _⟩ := hm.fetch (ge := ge) hf hj
+      obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
       exact here (.right (.red_rvalof _ _ _ _ _ _ _ hd))
   | .addrof ha =>
     refine .inr (under (.ctx_addrof _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
@@ -194,7 +195,7 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
         rw [A.base] at hs hw
         rw [A.env] at hw
         obtain ⟨u, hu, hi⟩ := hm.cast hv hs
-        obtain ⟨m', ha, _⟩ := hm.store hw hj hi
+        obtain ⟨m', ha, _⟩ := hm.store A.still hw hj hi
         exact here (.right (.red_assign _ _ _ _ _ _ _ _ _ _ _ hu ha))
   | .update ha hty hb _ hf _ _ _ =>
     refine .inr (under (.ctx_assignop_left _ _ _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
@@ -207,7 +208,7 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
       cases hb with
       | value hv =>
         rw [merge_no, A.base] at hf
-        obtain ⟨u, hd, _⟩ := hm.fetch (ge := ge) hf hj
+        obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
         exact here (.right (.red_assignop _ _ _ _ _ _ _ _ _ _ _ hd))
   | .step ha hty hf _ _ _ =>
     refine .inr (under (.ctx_postincr _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
@@ -216,7 +217,7 @@ theorem Den.reducible (A : Arena S w ge e r) {σ σ' : Cells} {K : kind} {a : ex
     cases ha with
     | loc hj =>
       rw [A.base] at hf
-      obtain ⟨u, hd, _⟩ := hm.fetch (ge := ge) hf hj
+      obtain ⟨u, hd, _⟩ := hm.fetch A.still hf hj
       exact here (.right (.red_postincr _ _ _ _ _ _ _ _ _ hd rfl))
   | .call ha hc hs _ hd _ =>
     refine .inr (under (.ctx_call_left _ _ _ _ (.ctx_top _)) (ha.reducible A hm) ?_)
@@ -331,7 +332,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       cases hl with
       | loc hj =>
         rw [A.base] at hf
-        obtain ⟨u, _, hi, hu⟩ := hm.fetch (ge := ge) hf hj
+        obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
         obtain ⟨rfl, rfl⟩ := hu _ _ hd
         exact ⟨rfl, σ, _, _, hm, .still (.value hi) nil nil rfl (by simp [rank])⟩
   | red_addrof =>
@@ -446,7 +447,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
           rw [A.env] at hst
           obtain ⟨u, hu, hi⟩ := hm.cast hv hs
           cases hu.symm.trans hs'
-          obtain ⟨m₁, _, hm₁, huniq⟩ := hm.store hst hj hi
+          obtain ⟨m₁, _, hm₁, huniq⟩ := hm.store A.still hst hj hi
           obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ hstore
           exact ⟨rfl, _, _, _, hm₁, ⟨fun b o hn => hf b o fun h => hn (.inr h), nil, nil,
             fun _ _ h => h.elim⟩, .value hi, rfl, by simp [rank], rfl⟩
@@ -459,7 +460,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
         | value hv =>
           rw [merge_no] at hst hf
           rw [A.base] at hf
-          obtain ⟨u, _, hi, hu⟩ := hm.fetch (ge := ge) hf hj
+          obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
           obtain ⟨rfl, rfl⟩ := hu _ _ hd
           refine ⟨rfl, σ, _, _, hm, .still (.assign (.loc hj) rfl
             (.binop (.value hi) (.value hv) ⟨nofun, nofun, .inl rfl⟩ hs) ⟨nofun, nofun, .inl rfl⟩ hs'
@@ -480,7 +481,7 @@ theorem Den.rred (A : Arena S w ge e r) {a a' : expr} {v : Val} {t : Trace} {m' 
       cases hl with
       | loc hj =>
         rw [A.base] at hf
-        obtain ⟨u, _, hi, hu⟩ := hm.fetch (ge := ge) hf hj
+        obtain ⟨u, _, hi, hu⟩ := hm.fetch A.still hf hj
         obtain ⟨rfl, rfl⟩ := hu _ _ hd
         subst hop
         refine ⟨rfl, σ, _, _, hm, .still (.comma (.assign (.loc hj) rfl
