@@ -514,8 +514,40 @@ private theorem of_single_to_longu (f : Float32') (n : Int64)
                   ("I64.unsigned_range_2 ofs", "I32.unsigned_range_2 ofs")],
     },
     "ValueAnalysis": {},
-    "Constprop": {},
-    "Constpropproof": {"regexes": [(r"\bI64\.(unsigned_range_2|eq_true|eq_false)", r"I32.\1")]},
+    # x + x = x * 2 and commutativity, from the start of the x86-64 file, for the
+    # operations with the target's NaN results.
+    "FloatAlgebra": {
+        "source": "LCC/X86/ConstpropOpproof.lean",
+        "imports": ["LCC.ARM.Upper.Values", "LCC.Flocq.FloatConv"],
+        "cut": [("import LCC.X86.ConstpropOp\n", "\nnamespace LCC\n"),
+                ("namespace ConstpropOpproof\n", "end LCC\n")],
+        "prelude": """
+def FP64.add [Conf] (x y : Float) : Float := Target.fp64.add Conf.cfg.target x y
+def FP64.mul [Conf] (x y : Float) : Float := Target.fp64.mul Conf.cfg.target x y
+def FP32.add [Conf] (x y : Float32') : Float32' := Target.fp32.add Conf.cfg.target x y
+def FP32.mul [Conf] (x y : Float32') : Float32' := Target.fp32.mul Conf.cfg.target x y
+abbrev FP64.binop_nan [Conf] := Target.fp64.binop_nan Conf.cfg.target
+abbrev FP32.binop_nan [Conf] := Target.fp32.binop_nan Conf.cfg.target
+abbrev FP64.of_int := Float.of_int
+abbrev FP32.of_int := Float32'.of_int
+
+variable [Conf]
+set_option linter.unusedSectionVars false
+-- The proofs name the definitions of both formats.
+set_option linter.unusedSimpArgs false
+""",
+        "regexes": [(r"(?<![\w.])cons_pl\b", "Float.cons_pl, Float32'.cons_pl"),
+                    (r"simp only \[add, mul, ", "simp only [add, mul, Target.Format.add, Target.Format.mul, "),
+                    (r"  rw \[hnan\]", "  simp only [binop_nan] at hnan\n  rw [hnan]"),
+                    (r"(?<!only )\[((?:BinaryFloat\.is_nan, )?)(add, )?mul, ",
+                     r"[\1\2mul, Target.Format.add, Target.Format.mul, Target.fp64, Target.fp32, "),
+                    (r"binop_nan, (Float\.cons_pl)", r"Target.Format.binop_nan, \1"),
+                    (r"Archi\.choose_nan_(64|32)", "Target.choose_nan_idem")],
+        "edits": [("namespace Float\n", "namespace FP64\n"), ("end Float\n", "end FP64\n"),
+                  ("namespace Float32'\n", "namespace FP32\n"), ("end Float32'\n", "end FP32\n")],
+    },
+    "Constprop": {"regexes": ORACLE},
+    "Constpropproof": {"regexes": ORACLE + [(r"\bI64\.(unsigned_range_2|eq_true|eq_false)", r"I32.\1")]},
     "NeedDomain": {"patch": "tools/arm_upper/NeedDomain.lean",
                    "edits": [("I64.unsigned_range_2 ofs", "I32.unsigned_range_2 ofs")]},
     "Deadcode": {},

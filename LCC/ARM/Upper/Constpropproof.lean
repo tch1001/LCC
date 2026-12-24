@@ -114,15 +114,14 @@ private theorem lessdef_eq_of_ne_undef {v v' : Val} (hne : v ≠ .Vundef)
   | lessdef_undef => exact (hne rfl).elim
 
 /-- `Constpropproof.match_prog`. -/
-def match_prog [CompilerOptions] [SelectOp.SymbolRelocationOracle]
-    (prog tprog : RTL.program) : Prop :=
+def match_prog [CompilerOptions] (prog tprog : RTL.program) : Prop :=
   match_program
     (fun cu f tf => tf = Constprop.transf_fundef (romem_for cu) f)
     Eq prog tprog
 
 /-- `Constpropproof.transf_program_match`. -/
 theorem transf_program_match [CompilerOptions]
-    [SelectOp.SymbolRelocationOracle] (prog : RTL.program) :
+    (prog : RTL.program) :
     match_prog prog (Constprop.transf_program prog) := by
   unfold match_prog Constprop.transf_program
   exact match_transform_program_contextual
@@ -131,8 +130,7 @@ theorem transf_program_match [CompilerOptions]
 
 section Preservation
 
-variable [CompilerOptions] [SelectOp.SymbolRelocationOracle]
-variable (prog tprog : RTL.program)
+variable [CompilerOptions] variable (prog tprog : RTL.program)
 variable (TRANSL : match_prog prog tprog)
 include TRANSL
 
@@ -187,7 +185,7 @@ theorem sig_function_translated (rm : romem) (f : RTL.fundef) :
     RTL.funsig (Constprop.transf_fundef rm f) = RTL.funsig f := by
   cases f <;> rfl
 
-omit TRANSL [CompilerOptions] [SelectOp.SymbolRelocationOracle] in
+omit TRANSL [CompilerOptions] in
 /-- `Constpropproof.init_regs_lessdef`. -/
 theorem init_regs_lessdef (rl : List reg) {vl₁ vl₂ : List Val}
     (hvals : Val.lessdef_list vl₁ vl₂) :
@@ -206,7 +204,7 @@ theorem init_regs_lessdef (rl : List reg) {vl₁ vl₂ : List Val}
       | lessdef_list_cons hval htail =>
           exact set_reg_lessdef r _ _ _ _ hval (ih htail)
 
-omit TRANSL [CompilerOptions] [SelectOp.SymbolRelocationOracle] in
+omit TRANSL [CompilerOptions] in
 private theorem find_funct_lessdef_eq {F V : Type} {g : Genv.T F V}
     {v v' : Val} {f : F} (hfind : Genv.find_funct g v = some f)
     (hless : Val.lessdef v v') : v' = v := by
@@ -320,7 +318,7 @@ inductive match_pc (f : RTL.Function) (rs : regset) (m : Mem) :
         match_pc f rs m n (if b then s₁ else s₂) pcx) :
       match_pc f rs m (n + 1) pc pcx
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.match_successor_rec`. -/
 theorem match_successor_rec (f : RTL.Function) (rs : regset) (m : Mem)
     (bc : block_classification) (ae : aenv)
@@ -385,7 +383,7 @@ theorem match_successor_rec (f : RTL.Function) (rs : regset) (m : Mem)
           | Ireturn res =>
               exact .match_pc_base (n + 1) pc
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.match_successor`. -/
 theorem match_successor (f : RTL.Function) (rs : regset) (m : Mem)
     (bc : block_classification) (ae : aenv) (pc : node)
@@ -393,31 +391,31 @@ theorem match_successor (f : RTL.Function) (rs : regset) (m : Mem)
     match_pc f rs m Constprop.num_iter pc (Constprop.successor f ae pc) := by
   exact match_successor_rec f rs m bc ae henv Constprop.num_iter pc
 
-omit TRANSL [CompilerOptions] [SelectOp.SymbolRelocationOracle] in
+omit TRANSL [CompilerOptions] in
 private theorem vmatch_I_eq {bc : block_classification} {v : Val} {n : Int32}
     (h : vmatch bc v (.I n)) : v = .Vint n := by
   cases h
   rfl
 
-omit TRANSL [CompilerOptions] [SelectOp.SymbolRelocationOracle] in
+omit TRANSL [CompilerOptions] in
 private theorem vmatch_L_eq {bc : block_classification} {v : Val} {n : Int64}
     (h : vmatch bc v (.L n)) : v = .Vlong n := by
   cases h
   rfl
 
-omit TRANSL [CompilerOptions] [SelectOp.SymbolRelocationOracle] in
+omit TRANSL [CompilerOptions] in
 private theorem vmatch_F_eq {bc : block_classification} {v : Val} {n : Float}
     (h : vmatch bc v (.F n)) : v = .Vfloat n := by
   cases h
   rfl
 
-omit TRANSL [CompilerOptions] [SelectOp.SymbolRelocationOracle] in
+omit TRANSL [CompilerOptions] in
 private theorem vmatch_FS_eq {bc : block_classification} {v : Val}
     {n : Float32'} (h : vmatch bc v (.FS n)) : v = .Vsingle n := by
   cases h
   rfl
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.builtin_arg_reduction_correct`. -/
 theorem builtin_arg_reduction_correct (bc : block_classification)
     (sp : Block) (m : Mem) (rs : regset) (ae : aenv)
@@ -492,7 +490,7 @@ theorem builtin_arg_reduction_correct (bc : block_classification)
            exact .eval_BA_long (I64.ofwords nhi nlo))
         | exact .eval_BA_splitlong _ _ _ _ ihhi ihlo
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.builtin_arg_strength_reduction_correct`. -/
 theorem builtin_arg_strength_reduction_correct (bc : block_classification)
     (sp : Block) (m : Mem) (rs : regset) (ae : aenv)
@@ -510,7 +508,7 @@ theorem builtin_arg_strength_reduction_correct (bc : block_classification)
   · simp only [hok, if_true]
     exact builtin_arg_reduction_correct prog bc sp m rs ae henv heval
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.builtin_args_strength_reduction_correct`. -/
 theorem builtin_args_strength_reduction_correct (bc : block_classification)
     (sp : Block) (m : Mem) (rs : regset) (ae : aenv)
@@ -528,7 +526,7 @@ theorem builtin_args_strength_reduction_correct (bc : block_classification)
           _ _ (cl.headD .OK_default) henv ha)
         (ih cl.tail)
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.debug_strength_reduction_correct`. -/
 theorem debug_strength_reduction_correct (bc : block_classification)
     (sp : Block) (m : Mem) (rs : regset) (ae : aenv)
@@ -551,7 +549,7 @@ theorem debug_strength_reduction_correct (bc : block_classification)
         | exact ⟨v :: v :: vl', .cons hred (.cons ha ht')⟩
         | exact ⟨v :: vl', .cons ha ht'⟩
 
-omit TRANSL [SelectOp.SymbolRelocationOracle] in
+omit TRANSL in
 /-- `Constpropproof.builtin_strength_reduction_correct`. -/
 theorem builtin_strength_reduction_correct [ExternalCalls]
     (sp : Block) (bc : block_classification) (ae : aenv) (rs : regset)

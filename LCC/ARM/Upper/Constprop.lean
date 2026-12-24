@@ -112,8 +112,7 @@ def builtin_strength_reduction [CompilerOptions]
 /-! ## Instruction and program transformation -/
 
 /-- `Constprop.transf_instr`. -/
-def transf_instr [CompilerOptions] [SelectOp.SymbolRelocationOracle]
-    (f : RTL.Function) (an : PMap.t VA.t) (rm : romem)
+def transf_instr [CompilerOptions] (f : RTL.Function) (an : PMap.t VA.t) (rm : romem)
     (pc : node) (instr : Instruction) : Instruction :=
   match PMap.get pc an with
   | .Bot => instr
@@ -176,8 +175,7 @@ def transf_instr [CompilerOptions] [SelectOp.SymbolRelocationOracle]
       | _ => instr
 
 /-- `Constprop.transf_function`. -/
-def transf_function [CompilerOptions] [SelectOp.SymbolRelocationOracle]
-    (rm : romem) (f : RTL.Function) : RTL.Function :=
+def transf_function [CompilerOptions] (rm : romem) (f : RTL.Function) : RTL.Function :=
   let an := ValueAnalysis.analyze rm f
   { fn_sig := f.fn_sig
     fn_params := f.fn_params
@@ -186,13 +184,11 @@ def transf_function [CompilerOptions] [SelectOp.SymbolRelocationOracle]
     fn_entrypoint := f.fn_entrypoint }
 
 /-- `Constprop.transf_fundef`. -/
-def transf_fundef [CompilerOptions] [SelectOp.SymbolRelocationOracle]
-    (rm : romem) (fd : fundef) : fundef :=
+def transf_fundef [CompilerOptions] (rm : romem) (fd : fundef) : fundef :=
   LCC.transf_fundef (transf_function rm) fd
 
 /-- `Constprop.transf_program`. -/
-def transf_program [CompilerOptions] [SelectOp.SymbolRelocationOracle]
-    (p : program) : program :=
+def transf_program [CompilerOptions] (p : program) : program :=
   let rm := romem_for p
   transform_program (transf_fundef rm) p
 
