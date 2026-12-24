@@ -109,6 +109,9 @@ inductive Op where
   /-- A 64-bit operation, `none` for IMUL, whose second operand is in memory
       at a fixed distance. Immediates which need more than 32 bits are there. -/
   | constant (kind : Option Alu) (dst : Reg) (disp : Int)
+  /-- A scalar operation in double precision, `none` for UCOMISD, of the same
+      form. Only functions of the compiler's library use it. -/
+  | constantV (kind : Option Calc) (dst : Reg) (disp : Int)
   | vector (k : Vector)
   /-- MOVSB, MOVSW and MOVSL, also with REP. -/
   | movs (rep : Bool) (n : Size)
@@ -266,6 +269,8 @@ def decodeVector (p j rex : Nat) : Parse Instruction := do
   let n : Size := if double then .b8 else .b4
   if mr / 64 < 3 then
     need (rex < 8)
+    if (p = 0x66 ∧ op = 0x2e ∨ p = 0xf2 ∧ (calculation op).isSome) ∧ mr / 64 = 0 ∧ mr % 8 = 5 then
+      return ⟨j+6,.constantV (calculation op) (register (mr / 8 % 8 + (rex / 4 % 2) * 8)) (← immediate (j+2) 4)⟩
     if p = 0x66 then
       need (op = 0x57 ∨ op = 0x54)
       let xor := decide (op = 0x57)
@@ -281,7 +286,7 @@ def decodeVector (p j rex : Nat) : Parse Instruction := do
   if p = 0x66 then
     need (rex < 8)
     if op = 0x28 then return ⟨next,.vector (.copy r rm)⟩
-    if op = 0x57 then return ⟨next,.vector (.xor r rm)⟩
+    if op = 0x57 ∨ op = 0xef then return ⟨next,.vector (.xor r rm)⟩
     need (op = 0x2f)
     return ⟨next,.vector (.compare true r rm)⟩
   if op = 0x2a then return ⟨next,.vector (.ofInt double (decide (8 ≤ rex)) r rm)⟩

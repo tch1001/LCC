@@ -66,13 +66,208 @@ theorem stack_position {E : Env} {j : Nat} {o : Ptrofs} (hw : E.w.Fits) (hj : j 
   rw [he, Rel.stack, slot_ofs] at hx
   rw [hx, position_toNat hw (by omega)]
 
+/-- Positions below the return slot of the program are backed. -/
+def Env.Backed (E : Env) (j : Nat) : Prop := ∀ i ≤ j, (i : Int) ≤ outer → i ≤ E.w.depth
+
+theorem Facts.backing {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A e cs}
+    (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (deep : E.Deep (.State rs m)) : E.Backed (e + A.frame) := by
+  have := h.small good formed
+  intro i hi ho
+  rcases deep with hd | hd
+  · omega
+  · have := shallow_ofs (hd _ _ h.sp) (by omega)
+    omega
+
+/-- Where n bytes are read: in a variable, or in the frames above position j. -/
+def World.Reads (w : World) (j n : Nat) (b : LCC.Block) (o : Ptrofs) : Prop :=
+  (w.place b).isSome = true ∨ b = w.stk ∧ ∃ i : Nat, o = ofs (i : Int) ∧ i ≤ j ∧ n ≤ i
+
+theorem From.reads {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {j n : Nat} {b o} (h : From E.vars rs n (.Vptr b o))
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (deep : E.Backed j) (hj : j < 2^62) (pos : 0 < n) :
+    E.w.Reads j n b o := by
+  rcases h with hg | ⟨p,hp,h1,h2⟩
+  · exact .inl (good.global hg)
+  · rw [sp] at hp
+    injection hp with hb hp
+    subst hb hp
+    obtain ⟨i,ho,hi,_,_,hu,_⟩ := stack_position good.fits hj (deep j (Nat.le_refl _)) h1 (by omega)
+    exact .inr ⟨rfl,i,ho,hi,by omega⟩
+
+/-- Where n bytes are written, for the target of a copy. -/
+theorem Into.place {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m A} {j n : Nat} {cells sb so db d} {ys : Bytes}
+    (h : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hv : Matched (MRel E.w) cells ys)
+    (global : (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
+    (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
+      Active E.table m E.w.stk A (POfs.unsigned (ofs (j : Int))) lo hi ∧
+        lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi := by
+  rcases h with ⟨hg,tame⟩ | ⟨p,lo,hi,hp,active,h1,h2⟩
+  · refine .inl ⟨good.global hg,?_⟩
+    rcases tame with ⟨c,p,he,hg⟩ | ht
+    · injection he with he
+      subst he
+      exact global (good.global hg)
+    · exact ⟨hv.1,fun i c z hc hz => (ht c (List.mem_of_getElem? hc)).clean good (hv.2 i c z hc hz)⟩
+  · rw [sp] at hp
+    injection hp with hb hp
+    subst hb hp
+    exact .inr ⟨rfl,lo,hi,active,h1,h2⟩
+
+/-- The bytes read stand for the cells read. -/
+theorem Scene.source {E : Env} {ge : genv} (good : E.Good ge) {m : LCC.Mem} {mm : Machine.Mem} {A e cs args result j n cells sb so}
+    {x : Word} (h : Scene E m mm A e cs args result) (hj : j < 2^62) (deep : E.Backed j) (pos : 0 < n)
+    (place : E.w.Reads j n sb so) (hx : Rel E.w (.Vptr sb so) x) (hl : Mem.loadbytes m sb (POfs.unsigned so) n = some cells) :
+    Matched (MRel E.w) cells (Machine.fetch mm x.toNat n) ∧
+      ((E.w.place sb).isSome = true → Matched (CleanCell E.w) cells (Machine.fetch mm x.toNat n)) := by
+  have := outer_eq
+  have limit := good.fits.limit
+  obtain ⟨readable,length,contents⟩ := loadbytes_inv hl
+  have hu : 0 ≤ POfs.unsigned so := Int.natCast_nonneg _
+  have global : (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells (Machine.fetch mm x.toNat n) := by
+    intro hg
+    obtain ⟨a,k,hp,_,_,he,_,_⟩ := h.data.span good.fits pos hg hx readable
+    refine ⟨by rw [length, Machine.fetch_length],fun i c z hc hz => ?_⟩
+    obtain ⟨hi,rfl⟩ := fetch_inv hz
+    rw [contents i c hc]
+    have := h.data.clean _ _ _ hp ((POfs.unsigned so).toNat + i) (by
+      rw [show (((POfs.unsigned so).toNat + i : Nat) : Int) = POfs.unsigned so + i by omega]
+      exact Mem.perm_implies _ _ _ _ _ _ (readable i hi) (.perm_any_N _))
+    rw [show (((POfs.unsigned so).toNat + i : Nat) : Int) = POfs.unsigned so + i by omega,
+      ← Nat.add_assoc, ← he] at this
+    exact this
+  refine ⟨?_,global⟩
+  rcases place with hg | ⟨rfl,q,rfl,hq,hn⟩
+  · exact ⟨(global hg).1,fun i c z hc hz => ((global hg).2 i c z hc hz).cell⟩
+  · have hb := h.bounded _ _ _ (readable 0 pos)
+    have hmax : stackSize = 8388608 := rfl
+    have hin := ofs_inside (j := q) (by omega) (by omega)
+    have hd := deep q hq hin.1
+    rw [Rel.stack, slot_ofs] at hx
+    have hr : x.toNat = E.w.top - q := by rw [hx, position_toNat good.fits hd]
+    have := good.fits.room
+    refine ⟨by rw [length, Machine.fetch_length],fun i c z hc hz => ?_⟩
+    obtain ⟨hi,rfl⟩ := fetch_inv hz
+    rw [contents i c hc, hr]
+    refine h.mem.cells _ _ _ ?_ fun hb => (hb rfl).elim
+    unfold World.addr
+    rw [if_pos rfl, if_pos (by omega)]
+    congr 1
+    omega
+
+/-- Bytes written to a variable, or to the data of an active function. -/
+theorem Scene.target {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {m m' : LCC.Mem} {mm : Machine.Mem} {A e cs args result n cells db d} {ys : Bytes} {y : Word}
+    (h : Scene E m mm A e cs args result) (formed : A.Formed) (low : e ≤ E.w.depth)
+    (deep : E.Backed (e + A.frame)) (pos : 0 < n) (length : cells.length = n) (hy : Rel E.w (.Vptr db d) y)
+    (hv : Matched (MRel E.w) cells ys) (hst : Put m db (POfs.unsigned d) cells m')
+    (place : (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
+      Active E.table m E.w.stk A (POfs.unsigned (ofs ((e + A.frame : Nat) : Int))) lo hi ∧
+        lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi) :
+    Scene E m' (write mm y.toNat ys) A e cs args result := by
+  have := outer_eq
+  have small := formed.2.2.2.1
+  have limit := good.fits.limit
+  have room := good.fits.room
+  have hz : ys.length = n := hv.1 ▸ length
+  have writable : ∀ i : Nat, i < n → Mem.perm m db (POfs.unsigned d + i) .Cur .Writable :=
+    fun i hi => hst.allowed _ (by omega) (by omega)
+  rcases place with ⟨hg,clean⟩ | ⟨rfl,lo,hi,active,h1,h2⟩
+  · obtain ⟨a,k,hpl,l1,l2,_,hb,hw⟩ := h.data.span good.fits pos hg hy writable
+    have hj : E.w.joined db = false := by
+      cases hj : E.w.joined db with
+      | false => rfl
+      | true => exact (h.data.frozen db hj _ _ (writable 0 pos)).elim
+    rw [← length] at hw
+    obtain ⟨above,fr⟩ := Above.data (mm := mm) (xs := ys) good.fits hst hb hpl l1 l2 hz
+    refine ⟨h.mem.put good.fits h.data.single hj hst hv hw,h.bounded.put hst,h.data.put good.fits hj hst hv.1 hw (.inl clean),
+      ?_,h.stack.above good (above e low) low,fr formed h.frame⟩
+    intro z hz hf
+    have := hf _ _ _ hpl
+    exact (write_other (by omega)).trans (h.outside z hz hf)
+  · have hlow := active.low
+    have hblock := h.bounded _ _ _ (writable 0 pos)
+    have hmax : stackSize = 8388608 := rfl
+    have hin := ofs_inside (j := e + A.frame) (by omega) (by omega)
+    have high := active.high good len hin.2 formed h.stack
+    obtain ⟨j,rfl,_,hj,_,ho,_,hr⟩ := stack_position good.fits (by omega) (deep _ (Nat.le_refl _))
+      (by omega : _ ≤ POfs.unsigned d) (by omega)
+    rw [hr y hy]
+    obtain ⟨w1,w2,w3,w4,_⟩ := written_put good h.mem h.bounded h.data h.outside (by omega) hj hv hst
+    obtain ⟨fr,st⟩ := active.write good len (n := n) (xs := ys)
+      h.bounded hst length hz hj (by omega) (by omega) hin.2 formed low h.frame h.stack
+    exact ⟨w1,w2,w3,w4,st,fr⟩
+
+/-- Bytes written to the frame. -/
+theorem Scene.own {E : Env} {ge : genv} (good : E.Good ge) {m m' : LCC.Mem} {mm : Machine.Mem}
+    {A e cs args result n cells known} {o : Nat} {ys : Bytes} {y : Word}
+    (h : Scene E m mm A e cs args result) (formed : A.Formed) (low : e ≤ E.w.depth)
+    (deep : E.Backed (e + A.frame)) (pos : 0 < n) (length : cells.length = n) (clear : A.Clear o n)
+    (hy : Rel E.w (.Vptr E.w.stk (ofs ((e + A.frame - o : Nat) : Int))) y) (hv : Matched (MRel E.w) cells ys)
+    (clean : known = true → Matched (CleanCell E.w) cells ys)
+    (hst : Put m E.w.stk (POfs.unsigned (ofs ((e + A.frame - o : Nat) : Int))) cells m') :
+    Scene E m' (write mm y.toNat ys) (A.covered n (some o) known) e cs args result := by
+  have := outer_eq
+  have small := formed.2.2.2.1
+  have limit := good.fits.limit
+  have room := good.fits.room
+  have hz : ys.length = n := hv.1 ▸ length
+  obtain ⟨inside,csaved,cslot⟩ := clear
+  have hblock := h.bounded _ _ _ (hst.allowed (POfs.unsigned (ofs ((e + A.frame - o : Nat) : Int))) (by omega) (by omega))
+  have hmax : stackSize = 8388608 := rfl
+  have hin := ofs_inside (j := e + A.frame - o) (by omega) (by omega)
+  have hd := deep (e + A.frame - o) (by omega) hin.1
+  rw [Rel.stack, slot_ofs] at hy
+  rw [hy, position_toNat good.fits hd]
+  obtain ⟨w1,w2,w3,w4,w5⟩ := written_put good h.mem h.bounded h.data h.outside (by omega) hd hv hst
+  have away : ∀ p ∈ A.spill.filter (fun p => decide (o + n ≤ p ∨ p + 8 ≤ o)), p ∈ A.spill ∧ (o + n ≤ p ∨ p + 8 ≤ o) :=
+    fun p hp => ⟨(List.mem_filter.mp hp).1,of_decide_eq_true (List.mem_filter.mp hp).2⟩
+  have fr : Frame E m' (write mm (E.w.top - (e + A.frame - o)) ys)
+      { A with spill := A.spill.filter fun p => decide (o + n ≤ p ∨ p + 8 ≤ o) } e cs := by
+    refine Frame.other good.fits h.bounded (n := n)
+      ⟨h.frame.saved,h.frame.value,h.frame.slot,fun p hp => h.frame.spill p (away p hp).1⟩ ?_ hst length hz hd low ?_
+    · obtain ⟨f1,f2,f3,f4,f5,f6⟩ := formed
+      exact ⟨f1,f2,f3,f4,fun p hp => f5 p (away p hp).1,f6.1,f6.2.1,f6.2.2.1,fun p hp => f6.2.2.2 p (away p hp).1⟩
+    · intro p hp
+      dsimp only at hp ⊢
+      rcases hp with ⟨r,hp⟩ | hp | hp
+      · have := csaved _ hp
+        have := formed.1 _ hp
+        dsimp only at *
+        omega
+      · have := cslot _ hp
+        have := formed.2.1 _ hp
+        omega
+      · have := away _ hp
+        have := formed.2.2.2.2.1 _ this.1
+        omega
+  refine ⟨w1,w2,w3,w4,h.stack.above good (w5 e (by omega)) low,fr.saved,fr.value,fr.slot,fun p hp => ?_⟩
+  replace hp : p ∈ (if known = true ∧ n = 8 then [o] else []) ++
+    A.spill.filter fun p => decide (o + n ≤ p ∨ p + 8 ≤ o) := hp
+  rcases List.mem_append.mp hp with h1 | h1
+  · split at h1
+    · next hk =>
+      obtain ⟨hk,rfl⟩ := hk
+      obtain rfl := List.mem_singleton.mp h1
+      refine ⟨hd,fun i hi => ?_⟩
+      have hc := List.getElem?_eq_getElem (l := cells) (i := i) (by omega)
+      have hw := List.getElem?_eq_getElem (l := ys) (i := i) (by omega)
+      have := hst.new i _ hc
+      rw [hin.2] at this
+      have hg := write_get (m := mm) (p := E.w.top - (e + A.frame - p)) (xs := ys) (k := i) (by omega)
+      change CleanCell E.w (cell m' E.w.stk (outer - ((e + A.frame - p : Nat) : Int) + i))
+        (write mm (E.w.top - (e + A.frame - p)) ys (E.w.top - (e + A.frame - p) + i))
+      rw [this, hg]
+      exact (clean hk).2 i _ _ hc hw
+    · exact nomatch h1
+  · exact fr.spill p h1
+
 /-- One element. -/
 theorem Scene.move {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
     {rs : regset} {m m' : LCC.Mem} {mm : Machine.Mem} {A e cs args result n cells sb so db d} {x y : Word}
     (h : Scene E m mm A e cs args result) (formed : A.Formed)
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e + A.frame : Nat) : Int))) (low : e ≤ E.w.depth)
-    (deep : ((e + A.frame : Nat) : Int) ≤ outer → e + A.frame ≤ E.w.depth) (pos : 0 < n)
-    (fair : Movable E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
+    (deep : E.Backed (e + A.frame)) (pos : 0 < n)
+    (readable : From E.vars rs n (.Vptr sb so)) (writable : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
     (hx : Rel E.w (.Vptr sb so) x) (hy : Rel E.w (.Vptr db d) y)
     (hl : Mem.loadbytes m sb (POfs.unsigned so) n = some cells)
     (hs : Mem.storebytes m db (POfs.unsigned d) cells = some m') :
@@ -80,75 +275,8 @@ theorem Scene.move {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.t
   have := outer_eq
   have small := formed.2.2.2.1
   have limit := good.fits.limit
-  have room := good.fits.room
-  obtain ⟨readable,length,contents⟩ := loadbytes_inv hl
-  have hst := storebytes_put hs
-  have hu : 0 ≤ POfs.unsigned so := Int.natCast_nonneg _
-  -- The bytes read stand for the cells read.
-  have source : Matched (MRel E.w) cells (Machine.fetch mm x.toNat n) ∧
-      ((∃ x ∈ E.vars, x.block = sb) → Matched (CleanCell E.w) cells (Machine.fetch mm x.toNat n)) := by
-    have global : (∃ x ∈ E.vars, x.block = sb) → Matched (CleanCell E.w) cells (Machine.fetch mm x.toNat n) := by
-      intro hg
-      obtain ⟨a,k,hp,_,_,he,_,_⟩ := h.data.span good.fits pos (good.global hg) hx readable
-      refine ⟨by rw [length, Machine.fetch_length],fun i c z hc hz => ?_⟩
-      obtain ⟨hi,rfl⟩ := fetch_inv hz
-      rw [contents i c hc]
-      have := h.data.clean _ _ _ hp ((POfs.unsigned so).toNat + i) (by omega)
-      rw [show (((POfs.unsigned so).toNat + i : Nat) : Int) = POfs.unsigned so + i by omega,
-        ← Nat.add_assoc, ← he] at this
-      exact this
-    refine ⟨?_,global⟩
-    rcases fair.1 with hg | ⟨p,hp,h1,h2⟩
-    · exact ⟨(global hg).1,fun i c z hc hz => ((global hg).2 i c z hc hz).cell⟩
-    · rw [sp] at hp
-      injection hp with hb hp
-      subst hb hp
-      obtain ⟨j,_,_,hj,_,ho,_,hr⟩ := stack_position good.fits (by omega) deep h1 (by omega)
-      refine ⟨by rw [length, Machine.fetch_length],fun i c z hc hz => ?_⟩
-      obtain ⟨hi,rfl⟩ := fetch_inv hz
-      rw [contents i c hc, hr x hx]
-      refine h.mem.cells _ _ _ ?_
-      unfold World.addr
-      rw [if_pos rfl, if_pos (by omega)]
-      congr 1
-      omega
-  rcases fair.2 with ⟨hg,tame⟩ | ⟨p,lo,hi,hp,active,h1,h2⟩
-  · have writable : ∀ i : Nat, i < n → Mem.perm m db (POfs.unsigned d + i) .Cur .Writable :=
-      fun i hi => hst.allowed _ (by omega) (by omega)
-    obtain ⟨a,k,hpl,l1,l2,_,hb,hw⟩ := h.data.span good.fits pos (good.global hg) hy writable
-    have hj : E.w.joined db = false := by
-      cases hj : E.w.joined db with
-      | false => rfl
-      | true => exact (h.data.frozen db hj _ _ (writable 0 pos)).elim
-    have clean : Matched (CleanCell E.w) cells (Machine.fetch mm x.toNat n) := by
-      rcases tame with hg | ht
-      · exact source.2 hg
-      · exact ⟨source.1.1,fun i c z hc hz => (ht c (List.mem_of_getElem? hc)).clean good (source.1.2 i c z hc hz)⟩
-    rw [← length] at hw
-    obtain ⟨above,fr⟩ := Above.data (mm := mm) (xs := Machine.fetch mm x.toNat n) good.fits hst hb hpl l1 l2 (Machine.fetch_length ..)
-    refine ⟨h.mem.put good.fits hj hst source.1 hw,h.bounded.put hst,h.data.put good.fits hj hst source.1.1 hw (.inl clean),
-      ?_,h.stack.above good (above e low) low,fr formed h.frame⟩
-    intro z hz hf
-    have := hf _ _ _ hpl
-    refine (write_other ?_).trans (h.outside z hz hf)
-    rw [Machine.fetch_length]
-    omega
-  · rw [sp] at hp
-    injection hp with hb hp
-    subst hb hp
-    have writable : ∀ i : Nat, i < n → Mem.perm m E.w.stk (POfs.unsigned d + i) .Cur .Writable :=
-      fun i hi => hst.allowed _ (by omega) (by omega)
-    have hlow := active.low
-    have hblock := h.bounded _ _ _ (writable 0 pos)
-    have hmax : stackSize = 8388608 := rfl
-    have hin := ofs_inside (j := e + A.frame) (by omega) (by omega)
-    have high := active.high good len hin.2 formed h.stack
-    obtain ⟨j,rfl,_,hj,_,ho,_,hr⟩ := stack_position good.fits (by omega) deep (by omega : _ ≤ POfs.unsigned d) (by omega)
-    rw [hr y hy]
-    obtain ⟨w1,w2,w3,w4,_⟩ := written_put good h.mem h.bounded h.data h.outside (by omega) hj source.1 hst
-    obtain ⟨fr,st⟩ := active.write good len (n := n) (xs := Machine.fetch mm x.toNat n)
-      h.bounded hst length (Machine.fetch_length ..) hj (by omega) (by omega) hin.2 formed low h.frame h.stack
-    exact ⟨w1,w2,w3,w4,st,fr⟩
+  obtain ⟨hv,global⟩ := h.source good (by omega) deep pos (readable.reads good sp deep (by omega) pos) hx hl
+  exact h.target good len formed low deep pos (loadbytes_inv hl).2.1 hy hv (storebytes_put hs) (writable.place good sp hv global)
 
 theorem Rel.advance {w : World} {b o x} (h : Rel w (.Vptr b o) x) (n : Nat) :
     Rel w (.Vptr b (POfs.add o (POfs.repr n))) (x + BitVec.ofNat 64 n) := by
@@ -161,7 +289,7 @@ theorem Rel.advance {w : World} {b o x} (h : Rel w (.Vptr b o) x) (n : Nat) :
 theorem Scene.moves {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
     {rs : regset} {A e cs args result n} (formed : A.Formed)
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e + A.frame : Nat) : Int))) (low : e ≤ E.w.depth)
-    (deep : ((e + A.frame : Nat) : Int) ≤ outer → e + A.frame ≤ E.w.depth) (pos : 0 < n) {count : Nat} :
+    (deep : E.Backed (e + A.frame)) (pos : 0 < n) {count : Nat} :
     ∀ {m m' s u v u' v'} {x y : Word}, Scene E m s.mem A e cs args result → Rel E.w u x → Rel E.w v y →
       Copied E.table E.vars rs A n count u v m → AsmexpandProof.moves n count u v m = some (u',v',m') →
       Scene E m' (transfer n count x y s).mem A e cs args result ∧
@@ -181,8 +309,8 @@ theorem Scene.moves {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
         split at hm <;> try contradiction
         simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hm
         obtain ⟨cells,hl,m1,hs,hm⟩ := hm
-        obtain ⟨f1,f2⟩ := fair cells m1 hl hs
-        have := ih (s := { s with mem := write s.mem y.toNat (Machine.fetch s.mem x.toNat n) }) (h.move good len formed sp low deep pos f1 hu hv hl hs) (hu.advance n) (hv.advance n) f2 hm
+        obtain ⟨f0,f1,f2⟩ := fair cells m1 hl hs
+        have := ih (s := { s with mem := write s.mem y.toNat (Machine.fetch s.mem x.toNat n) }) (h.move good len formed sp low deep pos f0 f1 hu hv hl hs) (hu.advance n) (hv.advance n) f2 hm
         rw [BitVec.add_assoc, BitVec.add_assoc, ← BitVec.ofNat_add, show n + n*count = n*(count+1) by rw [Nat.mul_succ]; omega] at this
         exact this
       | _ => exact nomatch hm
@@ -257,10 +385,7 @@ theorem Facts.string_step {E : Env} {ge : genv} (good : E.Good ge)
       unfold Calls.low
       rw [BitVec.toNat_setWidth, Nat.mod_eq_of_lt hs]
   have hsmall := h.small good formed
-  have hdeep : ((e + A.frame : Nat) : Int) ≤ outer → e + A.frame ≤ E.w.depth := fun hj => by
-    rcases deep with hd | hd
-    · omega
-    · exact shallow_ofs (hd _ _ h.sp) (by omega)
+  have hdeep := h.backing good formed deep
   obtain ⟨body,hsrc,hdst⟩ := Scene.moves good len formed h.sp h.low hdeep (by cases n <;> decide)
     ⟨h.mem,h.bounded,h.data,h.outside,h.stack,h.frame⟩ (h.regs .RSI) (h.regs .RDI) fair hm
   have go := run_one (choices := choices) good h.table (show e + A.frame < 2^63 by omega) code h.outside h.rip
@@ -333,5 +458,218 @@ theorem Facts.string_step {E : Env} {ge : genv} (good : E.Good ge)
     · exact (by decide : (0 : Word).toNat < 2^32)
     · dsimp only
       rw [others _ h6 h7 (.inl h1)]; exact h.short r hr hn
+
+/-! ## Copies by a load and a store -/
+
+theorem MRel.mod {w : World} {c y} (h : MRel w c y) : MRel w c (y % 256) := by
+  cases c with
+  | Byte b =>
+    cases h
+    exact Nat.mod_eq_of_lt b.isLt
+  | Fragment v q k =>
+    cases q with
+    | Q64 =>
+      obtain ⟨hk,x,hx,rfl⟩ := h
+      exact ⟨hk,x,hx,Nat.mod_mod _ _⟩
+    | Q32 => exact h
+  | _ => exact h
+
+/-- The bytes which reach the target through a register. -/
+theorem Matched.digits {R : Memval → Nat → Prop} (mod : ∀ {c y}, R c y → R c (y % 256)) {cells : List Memval}
+    {mm : Machine.Mem} {p n y : Nat} (h : Matched R cells (Machine.fetch mm p n))
+    (hy : ∀ k < n, byteOf y k = mm (p+k) % 256) : Matched R cells (Binary.digits n y) := by
+  refine ⟨by rw [h.1, Machine.fetch_length, digits_length],fun i c z hc hz => ?_⟩
+  have hi := (List.getElem?_eq_some_iff.mp hz).1
+  rw [digits_length] at hi
+  rw [digits_get hi] at hz
+  cases hz
+  rw [hy i hi]
+  exact mod (h.2 i c _ hc (fetch_get hi))
+
+theorem read_lt {m : Machine.Mem} {p n : Nat} : read m p n < 256^n := by
+  induction n generalizing p with
+  | zero => exact Nat.one_pos
+  | succ n ih =>
+    have := ih (p := p+1)
+    unfold read at this ⊢
+    rw [Machine.fetch_succ, List.map_cons, unsigned, Nat.pow_succ]
+    omega
+
+/-- The word in the register after the load. -/
+theorem take_exec {n : Size} {d : Reg} {p : Word} {s : State} : ∃ y : Word,
+    (Move.take n d).exec p s = { s with regs := set s.regs d y } ∧
+      (∀ k < n.bytes, byteOf y.toNat k = s.mem (p.toNat+k) % 256) ∧
+      (n = .b4 → y.toNat < 2^32) ∧ (n ≠ .b8 → (s.regs d).toNat < 2^32 → y.toNat < 2^32) := by
+  have wide : ∀ x k, k < 8 → byteOf (BitVec.ofNat 64 x).toNat k = byteOf x k := fun x k hk => by
+    rw [BitVec.toNat_ofNat, show 2^64 = 256^8 by decide, byteOf_word 8 hk]
+  have part : ∀ m old, m = 1 ∨ m = 2 → ∀ x, x < 256^m → (∀ k < m,
+        byteOf (BitVec.ofNat 64 (x + 256^m * (old / 256^m))).toNat k = byteOf x k) ∧
+      (old < 2^32 → (BitVec.ofNat 64 (x + 256^m * (old / 256^m))).toNat < 2^32) := by
+    intro m old hm x hx
+    constructor
+    · intro k hk
+      rw [wide _ _ (by omega), ← byteOf_word m hk, Nat.add_mul_mod_self_left, byteOf_word m hk]
+    · intro ho
+      rw [BitVec.toNat_ofNat]
+      refine Nat.lt_of_le_of_lt (Nat.mod_le _ _) ?_
+      rcases hm with rfl | rfl <;> dsimp only [Nat.reducePow] at hx ⊢ <;> omega
+  cases n with
+  | b8 => exact ⟨_,rfl,fun k hk => (wide _ _ hk).trans (read_byte hk),nofun,fun h => absurd rfl h⟩
+  | b4 =>
+    refine ⟨_,rfl,fun k hk => ?_,fun _ => wide_short _,fun _ _ => wide_short _⟩
+    refine Eq.trans ?_ (read_byte (n := 4) hk)
+    rw [Size.extend, BitVec.toNat_setWidth, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (b := 2^64) (by omega),
+      show 2^32 = 256^4 by decide]
+    exact byteOf_word 4 hk
+  | b1 =>
+    obtain ⟨h1,h2⟩ := part 1 (s.regs d).toNat (.inl rfl) _ (read_lt (m := s.mem) (p := p.toNat))
+    exact ⟨_,rfl,fun k hk => (h1 k hk).trans (read_byte hk),nofun,fun _ => h2⟩
+  | b2 =>
+    obtain ⟨h1,h2⟩ := part 2 (s.regs d).toNat (.inr rfl) _ (read_lt (m := s.mem) (p := p.toNat))
+    exact ⟨_,rfl,fun k hk => (h1 k hk).trans (read_byte hk),nofun,fun _ => h2⟩
+
+theorem Operand.found {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs} {pc size : Nat} {mv a op}
+    (p : Operand E.table E.vars f (pc+size) mv a op) (h : Facts E rs m s f k pc A e cs) (choice : Flags) :
+    ∃ x : Word, op.exec (E.at f (pc+size)) choice s = some (mv.exec x { s with rip := E.at f (pc+size) }) ∧
+      Rel E.w (eval_addrmode64 ge a rs) x ∧ (A.Known a → Known E.w (eval_addrmode64 ge a rs)) := by
+  cases p with
+  | direct place =>
+    exact ⟨_,Move.at_exec,address_eval ge place h.regs,fun hc => address_known place fun r hr => (h.clean r (hc r hr)).1⟩
+  | symbol place =>
+    have hcl := symbol_place good place rs
+    exact ⟨_,rfl,hcl.rel,fun _ => hcl.1⟩
+
+theorem eval_congr {ge : genv} {a : Addrmode} {rs rs' : regset} (h : ∀ r : Ireg, rs (.IR r) = rs' (.IR r)) :
+    eval_addrmode64 ge a rs = eval_addrmode64 ge a rs' := by
+  obtain ⟨b,i,c⟩ := a
+  cases b <;> cases i <;> cases c <;> simp only [eval_addrmode64, h]
+
+/-- After the load. The register has no value in Asm. -/
+theorem Facts.passed {E : Env} {rs m s f k A e cs} {pc : Nat} {pc' : Int} {r : Ireg} {n : Size} {y : Word}
+    (h : Facts E rs m s f k pc A e cs) (sp : r ≠ .RSP) (four : n = .b4 → y.toNat < 2^32)
+    (less : n ≠ .b8 → (s.regs (num r)).toNat < 2^32 → y.toNat < 2^32) :
+    Facts E (nextinstr (Pregmap.set (.IR r) .Vundef rs)) m
+      { s with rip := E.at f pc', regs := set s.regs (num r) y } f (k+1) pc' (A.passed r n) e cs := by
+  have := h.assign (B := A.passed r n) (pc' := pc') (d := r) (v := .Vundef) (x := y) sp trivial ⟨rfl,rfl,rfl,rfl⟩
+    (fun q hq => .inl (other_mem hq))
+    (fun hl => .inl (let ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp hl; ⟨of_decide_eq_true h2,h1⟩))
+    (fun q hq => (List.mem_cons.mp hq).elim (fun he => .inr ⟨he,nofun⟩) fun hq => .inl (other_mem hq))
+    (fun q hq => (List.mem_cons.mp hq).elim (fun he => .inr ⟨he,trivial,trivial⟩) fun hq => .inl (other_mem hq))
+    (fun q hq => by
+      by_cases hn : q = num r
+      · refine .inr ⟨hn,?_⟩
+        subst hn
+        cases n with
+        | b8 => exact absurd rfl (other_mem hq).1
+        | b4 => exact four rfl
+        | _ => exact less nofun (h.short _ hq fun e => sp (num_inj (b := .RSP) e))
+      · refine .inl ⟨hn,?_⟩
+        cases n with
+        | b8 => exact (other_mem hq).2
+        | b4 => exact ((List.mem_cons.mp hq).resolve_left hn |> other_mem).2
+        | _ => exact hq)
+  exact this.flagged (b := A.stale) fun hs c b hb => h.flags hs c b (Eq.trans rfl hb)
+
+/-- After the store. -/
+theorem Facts.landed {E : Env} {rs m s f k A e cs} {pc : Int} (h : Facts E rs m s f k pc A e cs) {S m' mm'} (pc' : Int)
+    (scene : Scene E m' mm' { A with spill := S } e cs f.args f.result) :
+    Facts E (nextinstr rs) m' { s with rip := E.at f pc', mem := mm' } f (k+1) pc' { A with spill := S } e cs := by
+  refine ⟨h.table,?_,h.sp,rfl,?_,?_,?_,scene.mem,scene.bounded,scene.data,scene.outside,scene.stack,h.low,
+    scene.frame,⟨h.kept.1,h.kept.2⟩,h.link,h.plain,h.clean,h.short⟩
+  · change Val.offset_ptr (rs .PC) _ = _
+    rw [h.pc, next_index]
+  · exact h.regs
+  · exact fun hs c b hb => h.flags hs c b hb
+  · exact h.floats
+
+/-- A load and a store of bytes that need not be a value, in one step of
+    `Raw.semantics`. -/
+theorem Facts.pair_step {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs}
+    {pc m1 m2 : Nat} {i i' r a b op1 op2 st'} {n : Size} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (deep : E.Deep (.State rs m)) (fair : FairPair E.table E.vars ge rs m A i i')
+    (form : Raw.pair i i' = some (r,a,b,n.bytes)) (load : f.fetch pc = some ⟨m1,op1⟩)
+    (source : Operand E.table E.vars f (pc+m1) (.take n (num r)) a op1) (store : f.fetch (pc+m1) = some ⟨m2,op2⟩)
+    (target : Operand E.table E.vars f (pc+m1+m2) (.store n (num r)) b op2) (sp : r ≠ .RSP) (free : r ∉ parts b)
+    (next : f.Reaches (k+2) (A.through r n a b) (pc+m1+m2))
+    (hx : Raw.copy ge r a b n.bytes rs m = some st') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc,pc+m1].map fun p : Nat => E.at f p) t ∧ Match E st' t := by
+  obtain ⟨sb,so,db,d,cells,m',ha,hb,hl,hs,rfl⟩ := Raw.copy_inv hx
+  change eval_addrmode64 ge a rs = _ at ha
+  change eval_addrmode64 ge b _ = _ at hb
+  have pos : 0 < n.bytes := by cases n <;> decide
+  have hst := storebytes_put hs
+  have hsmall := h.small good formed
+  have deep := h.backing good formed deep
+  have length := (loadbytes_inv hl).2.1
+  obtain ⟨x,go1,hx,kx⟩ := source.found good h (choices 0)
+  obtain ⟨y,hy,bytes,four,less⟩ := take_exec (n := n) (d := num r) (p := x) (s := { s with rip := E.at f (pc+m1) })
+  rw [hy] at go1
+  have h1 := h.passed (pc := pc) (pc' := ((pc+m1 : Nat) : Int)) sp four less
+  obtain ⟨z,go2,hz,kz⟩ := target.found good h1 (choices 1)
+  rw [eval_congr (rs := nextinstr (Pregmap.set (.IR r) .Vundef rs)) (rs' := Pregmap.set (.IR r) .Vundef rs)
+    fun _ => rfl] at hz kz
+  have put : ∀ t : State, t.regs (num r) = y → (Move.store n (num r)).exec z t =
+      { t with mem := write t.mem z.toNat (Binary.digits n.bytes y.toNat) } := fun t ht => by rw [← ht]; rfl
+  rw [put _ (if_pos rfl)] at go2
+  have go1 := run_one (choices := choices) good h.table (show e + A.frame < 2^63 by omega) load h.outside h.rip
+    h.rsp_eq go1
+  have go2 := run_one (choices := fun i => choices (i+1)) good h.table (show e + (A.passed r n).frame < 2^63 from
+    (by omega : e + A.frame < 2^63)) store h1.outside h1.rip h1.rsp_eq go2
+  -- The bytes, and what is known of them.
+  have scene : Scene E m s.mem A e cs f.args f.result := ⟨h.mem,h.bounded,h.data,h.outside,h.stack,h.frame⟩
+  obtain ⟨fair1,fair2⟩ := fair r a b _ form
+  rw [ha] at fair1 fair2 hx kx
+  rw [hb] at fair2 hz kz
+  have var : ∀ {c o}, Known E.w (.Vptr c o) → (∀ i : Nat, i < n.bytes → Mem.perm m c (POfs.unsigned o + i) .Cur .Readable) →
+      (E.w.place c).isSome = true := by
+    intro c o hk hp
+    rcases hk with hk | hk
+    · exact hk
+    · exact nomatch h.data.inert c hk _ _ _ (hp 0 pos)
+  have reads : E.w.Reads (e + A.frame) n.bytes sb so := by
+    rcases fair1 with (⟨o,ho,hi⟩ | hf) | hf
+    · rw [own_inv ho, stack_address ge h.sp] at ha
+      injection ha with hb ho
+      subst hb ho
+      exact .inr ⟨rfl,e + A.frame - o,by congr 1; omega,by omega,by omega⟩
+    · exact .inl (var (kx hf) (loadbytes_inv hl).1)
+    · exact hf.reads good h.sp deep hsmall pos
+  obtain ⟨hv,clean⟩ := scene.source good hsmall deep pos reads hx hl
+  have hv := hv.digits MRel.mod bytes
+  have clean : A.Known a ∨ (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells (Binary.digits n.bytes y.toNat) :=
+    fun hk => (clean (hk.elim (fun hk => var (kx hk) (loadbytes_inv hl).1) id)).digits (fun h => ⟨h.1,h.2.mod⟩) bytes
+  have known : A.Known b → Known E.w (.Vptr db d) := fun hk => kz fun q hq =>
+    .tail _ (List.mem_filter.mpr ⟨hk q hq,decide_eq_true fun he => free (num_inj he ▸ hq)⟩)
+  have : ∃ S, A.through r n a b = { A.passed r n with spill := S } ∧
+      Scene E m' (write s.mem z.toNat (Binary.digits n.bytes y.toNat)) { A.passed r n with spill := S } e cs f.args f.result := by
+    unfold Abs.through
+    cases ht : A.target n.bytes b with
+    | some o =>
+      obtain ⟨ho,hc⟩ := Option.filter_eq_some_iff.mp ht
+      have hc : A.Clear o n.bytes := of_decide_eq_true hc
+      have hin := hc.1
+      rw [own_inv ho, stack_address ge ((show Pregmap.set (.IR r) .Vundef rs (.IR .RSP) = rs (.IR .RSP) from
+        if_neg fun he => sp (by cases he; rfl)).trans h.sp),
+        show ((e + A.frame : Nat) : Int) - (o : Int) = ((e + A.frame - o : Nat) : Int) by omega] at hb
+      injection hb with hb hd
+      subst hb hd
+      have := scene.own good (known := decide (A.Known a)) formed h.low deep pos length hc hz hv
+        (fun hk => clean (.inl (of_decide_eq_true hk))) hst
+      exact ⟨_,rfl,this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
+        this.frame.slot,this.frame.spill⟩
+    | none =>
+      have := scene.target good len formed h.low deep pos length hz hv hst (by
+        rcases fair2 with (hs | ⟨h1,h2⟩) | hi
+        · rw [ht] at hs
+          exact nomatch hs
+        · exact .inl ⟨var (known h2) fun i hi => Mem.perm_implies _ _ _ _ _ _ (hst.allowed _ (by omega) (by omega)) (by constructor),
+            clean (.inl h1)⟩
+        · exact (hi sb so cells rfl hl).place good h.sp hv fun hg => clean (.inr hg))
+      exact ⟨A.spill,rfl,this.mem,this.bounded,this.data,this.outside,this.stack,this.frame.saved,this.frame.value,
+        this.frame.slot,this.frame.spill⟩
+  obtain ⟨S,he,scene⟩ := this
+  rw [he] at next
+  exact ⟨_,go1.append go2,(h1.landed (((pc+m1 : Nat) : Int) + (m2 : Int)) scene).arrive next⟩
 
 end LCC.Binary.Calls

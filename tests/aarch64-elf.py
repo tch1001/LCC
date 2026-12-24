@@ -8,7 +8,8 @@ For each program WORK_DIR has NAME.elf, NAME.stack with the bytes of stack it
 was compiled for, perhaps NAME.in with its input, and perhaps NAME.out and
 NAME.status with the output and the exit status that are proved for the file.
 The process is set up as Linux does it: segments with their permissions,
-registers zero, the stack pointer below the arguments. Exactly the stated
+the stack pointer below the arguments. The other registers contain garbage,
+which a program may not notice. Exactly the stated
 amount of stack is there. The only system calls are write, read and
 exit_group.
 """
@@ -18,16 +19,18 @@ import struct
 import subprocess
 import sys
 
-from unicorn import (UC_ARCH_ARM64, UC_HOOK_INTR, UC_MODE_ARM, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, Uc, UcError)
+from unicorn import (UC_ARCH_ARM64, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_MODE_ARM, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, Uc, UcError)
 from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0,
-                                 UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X8)
+                                 UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X8, UC_ARM64_REG_X29, UC_ARM64_REG_X30)
 
 PAGE = 4096
 TOP = 0x7FF0000000
 
 
-def process(image, stack, data, limit):
-    """Output and exit status of the static executable `image`."""
+def process(image, stack, data, limit, faults=None):
+    """Output and exit status of the static executable `image`. If the process
+    uses memory without the right to do so, this is an error, or `faults` is a
+    list and gets the address, and the status is None."""
     ident, kind, machine, _, entry, phoff, _, _, _, size, count = struct.unpack_from("<16sHHIQQQIHHH", image)
     if ident[:7] != b"\x7fELF\x02\x01\x01" or kind != 2 or machine != 183 or size != 56:
         raise RuntimeError("not an executable for AArch64")
@@ -48,6 +51,8 @@ def process(image, stack, data, limit):
     uc.mem_map(TOP - stack, stack + PAGE, UC_PROT_READ | UC_PROT_WRITE)
     uc.mem_write(TOP, struct.pack("<QQQQQ", 1, TOP + 0x800, 0, 0, 0))
     uc.reg_write(UC_ARM64_REG_SP, TOP)
+    for k, r in enumerate([*range(UC_ARM64_REG_X0, UC_ARM64_REG_X0 + 29), UC_ARM64_REG_X29, UC_ARM64_REG_X30]):
+        uc.reg_write(r, 0x5ED5C0DE00000001 + 0x1111 * k)
     out, state = bytearray(), {"status": None, "read": 0, "error": None}
 
     def service(uc, number, _):
@@ -68,7 +73,14 @@ def process(image, stack, data, limit):
             uc.emu_stop()
 
     uc.hook_add(UC_HOOK_INTR, service)
-    uc.emu_start(entry, 0, timeout=limit * 1000000)
+    if faults is not None:
+        uc.hook_add(UC_HOOK_MEM_INVALID, lambda uc, kind, address, size, value, _: faults.append(address) or False)
+    try:
+        uc.emu_start(entry, 0, timeout=limit * 1000000)
+    except UcError:
+        if not faults:
+            raise
+        return bytes(out), None
     if state["error"]:
         raise RuntimeError(state["error"])
     if state["status"] is None:
@@ -78,14 +90,17 @@ def process(image, stack, data, limit):
 
 def reference(source, native, data, limit):
     """What the program does when a native compiler accepts it."""
-    first = Path(source).read_text().split("\n", 1)[0]
+    files = [source]
+    if Path(source).is_dir():
+        files = sorted(Path(source).glob("*.c"))
+    first = Path(files[0]).read_text().split("\n", 1)[0]
     flags = first[len("// FLAGS:"):].split() if first.startswith("// FLAGS:") else []
     runtime = Path(os.environ["RUNTIME"])
     for compiler, command in [
             ("gcc", ["gcc", "-w", "-O1", "-ffp-contract=off", "-funsigned-char", "-fno-builtin",
                      *(f for f in flags if not f.startswith("-f"))]),
             ("CompCert", [os.environ["CCOMP"], "-stdlib", runtime, "-I", runtime / "include", *flags])]:
-        r = subprocess.run([*command, "-o", native, source, "-lm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run([*command, "-o", native, *files, "-lm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if r.returncode == 0:
             r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
             return compiler, (r.stdout, r.returncode & 255)

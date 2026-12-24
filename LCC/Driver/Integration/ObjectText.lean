@@ -14,7 +14,8 @@ open Cparser
 open CSemantics.Objects (Library Model)
 open Cfrontend.C2CProof.Objects (Honest Plain)
 open AsmexpandProof.Open (meaning)
-open Binary.Calls (Image Image.parts Answers checkImage checkImage_answers)
+open Binary.Calls (Image Image.parts Answers checkImage checkImage_answers checkImageRaw checkImageRaw_answers
+  checkImageRawWith checkImageRawWith_terminates)
 
 variable {L : Library} {opts : Pipeline.Options} {env : Preprocess.Env}
   {name source candidate : String} {exe : ByteArray} {i : Image} {t : Trace} {r : Int32}
@@ -191,5 +192,76 @@ theorem translateCodeImage_correct
   rename_i ok
   refine ⟨rfl, (translateCode_correct h hL hP run).1.imp (fun only => ?_) id⟩
   exact checkImage_answers ok ((only _).mpr rfl) (Binary.Calls.External.Enough.full _ _)
+
+/-! The same three steps for units with small copies. `checkImageRaw` takes
+the marks of these copies. -/
+
+/-- As `translateImage`, for units with small copies too. -/
+def translateImageRaw (opts : Pipeline.Options) (env : Preprocess.Env) (name source candidate : String)
+    (exe : ByteArray) (temps : Bool := false) : Option Image := do
+  let (c, p', q, _) ← translateRaw opts env name source candidate temps
+  let names := Binary.names (withImports c.tr (importsOf c.tr)).c2cState.atoms
+  if checkImageRaw (AsmexpandProof.Static.marks p') names q exe then return ⟨names, q, exe⟩ else none
+
+/-- **From raw text to machine code, for every library.** As
+    `translateImage_correct`, for units with small copies too. -/
+theorem translateImageRaw_correct (h : translateImageRaw opts env name source candidate exe temps = some i)
+    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked L.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Answers (meaning L) i.parts stackDepth pcs t r := by
+  simp only [translateImageRaw, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, checked⟩ := h
+  split at checked <;> cases checked
+  rename_i ok
+  exact ⟨rfl, checkImageRaw_answers ok (((translateRaw_correct h hL hP run).1 _).mpr rfl)
+    (Binary.Calls.External.Enough.full _ _ _)⟩
+
+/-- As `translateImageRaw`, without a bound on the stack. The second part of
+    the result is the program before the expansion. -/
+def translateCodeImageRaw (opts : Pipeline.Options) (env : Preprocess.Env) (name source candidate : String)
+    (exe : ByteArray) (temps : Bool := false) : Option (Image × Asm.program) := do
+  let (c, p', q, _) ← translateCodeRaw opts env name source candidate temps
+  let names := Binary.names (withImports c.tr (importsOf c.tr)).c2cState.atoms
+  if checkImageRaw (AsmexpandProof.Static.marks p') names q exe then return (⟨names, q, exe⟩, p') else none
+
+/-- **The same for images:** the machine code has the events and the result of
+    the text, or the expanded Asm in it needs more stack than `stackDepth`. -/
+theorem translateCodeImageRaw_correct
+    (h : translateCodeImageRaw opts env name source candidate exe temps = some (i, p'))
+    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked L.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ((∃ pcs, Answers (meaning L) i.parts stackDepth pcs t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧
+        AsmexpandProof.Raw.Overflows (meaning L) (AsmexpandProof.Static.marks p') i.program t₁) := by
+  simp only [translateCodeImageRaw, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, checked⟩ := h
+  split at checked <;> cases checked
+  rename_i ok
+  refine ⟨rfl, (translateCodeRaw_correct h hL hP run).1.imp (fun only => ?_) id⟩
+  exact checkImageRaw_answers ok ((only _).mpr rfl) (Binary.Calls.External.Enough.full _ _ _)
+
+/-- As `translateCodeImageRaw`, with one run of the expanded Asm with the
+    library `L`. The run shows that the accesses through pointers which the
+    static check leaves open stay in the data of their function. It also
+    gives the depth of the stack, the second part of the result. -/
+def translateImageWith (L : Library) (opts : Pipeline.Options) (env : Preprocess.Env)
+    (name source candidate : String) (exe : ByteArray) (fuel : Nat) (temps : Bool := false) :
+    Option (Image × Nat) := do
+  let (c, p', q, _) ← translateCodeRaw opts env name source candidate temps
+  let names := Binary.names (withImports c.tr (importsOf c.tr)).c2cState.atoms
+  let depth ← checkImageRawWith (meaning L) (AsmexpandProof.Static.marks p') names q exe fuel
+  return (⟨names, q, exe⟩, depth)
+
+/-- **One run for the guarded lines:** as `translateCodeImageRaw_correct`,
+    with the measured depth. `h` speaks about the library `L` only. -/
+theorem translateImageWith_correct {fuel depth : Nat}
+    (h : translateImageWith L opts env name source candidate exe fuel temps = some (i, depth))
+    (hL : Honest L) (hP : Plain L.model) (run : Returns (linked L.model temps) env name source (r, t)) :
+    i.exe = exe ∧ ((∃ pcs, Answers (meaning L) i.parts depth pcs t r) ∨
+      ∃ p' t₁ t₂, t = t₁ ++ t₂ ∧
+        AsmexpandProof.Raw.Overflows (meaning L) (AsmexpandProof.Static.marks p') i.program t₁) := by
+  simp only [translateImageWith, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c, p', q', q, h, d, checked, eq⟩ := h
+  cases eq
+  refine ⟨rfl, (translateCodeRaw_correct h hL hP run).1.imp (fun only => ?_) fun over => ⟨p', over⟩⟩
+  exact checkImageRawWith_terminates checked ((only _).mpr rfl)
 
 end LCC.Integration.Source

@@ -126,9 +126,10 @@ theorem link_ok {A : Type} [Linker A] {ps : NList A} {p : A} :
 def linkLinear (syms : Asmgen.Symbols) (ps : NList Csyntax.program) : Res Linear.program :=
   (compileUnits (Compiler.lower syms) ps).bind link
 
-variable [ExternalCalls] (rel : Asm.Relocation) {ps : NList Csyntax.program}
+variable [Caller] [ExternalCalls] (rel : Asm.Relocation) {ps : NList Csyntax.program}
   {ts : NList Asm.Program} (p : Csyntax.program)
 
+omit [Caller] in
 theorem units_link (ok : compileUnits (compile syms) ps = .ok ts) (linked : link_list ps = some p) :
     ∃ q tp, linkLinear syms ps = .ok q ∧ link_list ts = some tp ∧
       ExpandedBackend.compile abi.kind syms q = .ok tp ∧

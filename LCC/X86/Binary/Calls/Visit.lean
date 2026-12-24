@@ -30,6 +30,7 @@ structure Visit (p : Asm.program) (T : List Fn) (bias : Nat) (w : World) (rs : r
       instructions which change them on the machine. -/
   flags : consults l.instr = true → FlagRel rs x.flags
   floats : FloatRel w rs x.xmm
+  /-- All bytes in the stack region and all of the variables. -/
   mem : MemRel w m x.mem
   sp : ∃ j : Nat, j ≤ w.depth + 2147483648 ∧ rs (.IR .RSP) = .Vptr w.stk (ofs j) ∧
     x.regs rsp = BitVec.ofInt 64 (w.top - (j : Int))
@@ -55,6 +56,10 @@ theorem Certified.aware {T V f k A pc guard emits i} (h : Certified T V f k A pc
     | exact none_some none₂ (by assumption)
     | exact none_some none₃ (by assumption)
     | exact none_some none₄ (by assumption)
+
+theorem Paired.blind {T V f k A pc guard emits i i'} (h : Paired T V f k A pc guard emits i i') : consults i = false := by
+  cases h with
+  | mk form => cases i <;> first | rfl | exact nomatch form
 
 theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
     (entry : Entry p T V bias depth s)
@@ -89,7 +94,13 @@ theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
       have := h.constant f hf _ f.main_text v hv
       dsimp only at this
       omega
-  · exact fun hi => hm.flags (((h.sound f hf).line k l A hl hA).2.aware hi)
+  · refine fun hi => hm.flags ?_
+    obtain ⟨_,one,two⟩ := (h.sound f hf).line k l A hl hA
+    cases hk : l.mark with
+    | false => exact (one hk).aware hi
+    | true =>
+      obtain ⟨_,_,cert⟩ := two hk
+      exact absurd (cert.blind.symm.trans hi) (by decide)
   · have formed := ((h.sound f hf).line k l A hl hA).1
     have hlow : e ≤ depth := hm.low
     exact ⟨e + A.frame,Nat.add_le_add hlow (Nat.le_of_lt formed.2.2.2.1),hm.sp,hm.rsp_eq⟩

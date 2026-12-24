@@ -6,7 +6,7 @@ describe the largest one and its connection from raw text to machine code.
 
 | Fragment | Unchanged corpus programs | Typed side |
 | --- | --- | --- |
-| Units with objects (`ElabObject*`) | 69 of 84, see its tests | `CSemantics.Objects` |
+| Units with objects (`ElabObject*`) | 71 of 84, see its tests | `CSemantics.Objects` |
 | Integer units (`ElabScalar*`) | 01-08, 16, 17, 32, 34 | `CSemantics.Scalars` |
 | Int functions with calls (`ElabFun*`) | 01-05, 07, 08 | `CSemantics.Calls` |
 
@@ -33,22 +33,35 @@ runs a program, and the behaviour of external functions is not an input.
   the library is `Honest` and `Plain`, and for images the environment of machine's `Answers`. The definitions
   that must be read to trust the statement are `Preprocess`'s translation relation, the parser
   (`Parse.parse_string`), the source semantics below, and the machine model.
+- **`translateRaw_correct`**, `translateCodeRaw_correct`: the same for units with copies of small structures, which
+  the first four refuse. CompCert copies with loads and stores through a register. Its semantics has no value
+  for the register if some bytes are undefined or not aligned. c2c's `Raw.semantics` takes the marked pairs of
+  load and store, which `Static.marks` computes from the code, as one copy of bytes.
+- **`translateImageRaw_correct`**, `translateCodeImageRaw_correct`: the same for images, with machine's `checkImageRaw`.
+- **`translateImageWith_correct`**: machine's check cannot see without a run that an access such as `a[i]` stays in
+  the frame. `translateImageWith L … fuel` runs the Asm once with the library `L`, and the theorem is about this `L`.
 - `ObjectPipeline.lean` (`compileText_correct`) and `ObjectImage.lean` (`compileImage_correct`) are the
   earlier route, which runs source and target once for a given library. It also accepts images whose code
   needs a run (`checkImageWith`).
 
 Results on the 84 files of `tests/c` with `tests/integration/TextCorpus.lean`, compiled with
-`tests/lean-native.sh` (15 seconds for all):
+`tests/lean-native.sh` (15 seconds for all without the runs):
 
-- Asm accepted without a run: 01-07 09 10 12-18 20 23-27 30-36 38-40 42-46 48 52 55-57 59 69-71 73 79 83 84, and
-  08 28 60 without a bound on the stack. 53 of 84.
-- Images of `lcc` accepted without a run, PIE and no-PIE: 01-08 13-18 20 23-26 28 32-35 38 40 42 43 48 56 59 60 69 83 84.
-  35 of 84. The others of the 53 have lines that machine's certificate accepts only with a run.
-- `tests/integration/TextStages.lean` names the stage that refuses a file. Transformations: 21 58 78.
-  Conversion: 37 49 67 74 81. Asm with builtin instructions: 11 29 41 47 53 62 77. Typing: 19 22 50 51 54 61 63 64 65 68 72 75
-  76 80 82. 66: the candidate of the preprocessor.
-- The values of accepted texts were compared with gcc (`TextCorpus` with a directory, evaluation of the
-  source): 01-10 12-18 20 23-36 38 40 42 43 48 52 56 59 70 71 73 83 84 are equal. 39 41 44-47 are too slow for the evaluator.
+- Asm accepted without a run (`translateRaw`): 01-07 09-21 23-27 29-36 38-48 52-57 59 62 69-71 73 74 77 79 81 83 84,
+  and 08 28 60 without a bound on the stack (`translateCodeRaw`). 65 of 84.
+- Images of `lcc` accepted without a run, PIE and no-PIE: 01-08 13-20 23-26 28 29 32-35 38 40-43 47 48 56 59 60 69 83 84.
+  39 of 84. With one run (`translateImageWith`) also 09-12 21 27 30 31 36 39 52-54 62 70 71 81, together 56.
+  44-46 are too long for the budget of the test, 55 57 73 74 77 79 are refused.
+- `tests/integration/TextStages.lean` names the stage that refuses a file. Transformations: 58 78. Conversion: 37 49
+  (`malloc`). Expansion: 67. Typing: 22 50 51 61 63 64 65 68 72 75 76 80 82. 66: the candidate of the preprocessor. (Without
+  the headers of the system, so 50 has no declaration of `qsort`.)
+- The values of accepted texts were compared with gcc (`TextCorpus` with a directory, evaluation of the source): no
+  value differs. 57 has none (undefined: a floating value outside the range of `int`). 60 and 69 have none, because two
+  calls in one expression change the same object. C leaves the order open, and the source semantics gives a value only
+  if the order does not matter. 62 uses `%p`, which the model of printf does not have. 39 44-46 are too slow for the evaluator.
+- Programs of other authors, preprocessed, not in this repository, all static checks from text to Asm: c-testsuite 194
+  of 220; programs of Csmith 188 of 260 (the others have a unary plus on a type narrower than `int`, which the check of the
+  conversion refuses); `test/c` of CompCert with `main(void)` for `main(argc, argv)` 14 of 24 (9 others use `malloc`).
 
 **A defect of the compiler, found by a refusal.** `FrontendHook.transformWithDebug` runs the pass for
 `-fstruct-passing` with a new counter for identifiers, so that its fresh variables get the stamps 1, 2, …
@@ -66,11 +79,12 @@ Namespace `LCC.Cparser.ElabProof.Objects`. Modules `LCC/Cparser/ElabObject*.lean
 
 A unit is a list of declarations and function definitions, as they come out of the preprocessor with
 the system headers. Types: integers, `float`, `double`, enumerations, pointers, arrays, structures and
-unions (nested, anonymous, declared before their definition), function pointers, `void`, `const`,
+unions (nested, anonymous members, bit-fields, declared before their definition), function pointers, `void`, `const`,
 `restrict`. Storage: global, static, `extern`, `register`, `auto`, `static inline`. Local objects can be
 `volatile`. Objects can have initializers with nested braces, designators, brace elision, strings,
 addresses and missing elements. Blocks can declare types, tags, functions and static objects. Constant
-expressions have casts, `sizeof`, `_Alignof`, `?:` and floating constants. Old-style definitions are read
+expressions have casts, `sizeof`, `_Alignof`, `offsetof`, `?:`, floating constants and character constants of all
+prefixes and up to four characters. `_Generic` is read if the types of CompCert C decide it. Old-style definitions are read
 as prototypes that take the promoted arguments. Static assertions are checked. All operators on these
 types are covered, also calls through pointers. Statements are those of the integer fragment.
 
@@ -78,9 +92,11 @@ Calls of external functions, also with variable arguments, have the value and th
 gives them (`behave X n src temps`). The builtin functions with a meaning in CompCert's tables are known.
 With the option `temps` functions can return structures, and there are compound literals.
 
-Not covered: volatile objects with static storage, bit-fields, unnamed fields, `long double`, `_Alignas`,
-definitions of functions with variable arguments (their prototypes are read), calls without a prototype,
-wide strings, block copies as builtin functions. A declaration in a header with such a type is read, but
+Not covered: volatile objects with static storage, `long double`, `_Alignas`, packed structures, wide strings,
+block copies as builtin functions, and repeated definitions `int x; int x = 3;`. Definitions of functions with
+variable arguments, calls without a prototype and `main` with parameters have no behaviour in CompCert C. A
+local structure with bit-fields has none either before its bytes are written as a whole: CompCert C reads the
+carrier before it stores into a field. A declaration in a header with such a type is read, but
 its name cannot be used.
 
 `Elab` drops static functions, static objects and structures that nothing uses, and so does
@@ -126,20 +142,27 @@ driver below): `linked X temps`, and `objects` for the exit value alone.
 
 ## Tests
 
-- `tests/ElabObjectProof.lean`: 24 unchanged corpus files and 17 files of `tests/elab` with their gcc
-  results at six budgets and a relocated copy, five more files that are checked without a value, 14 small
-  programs (values compared with gcc), 15 undefined programs without a value, 12 invalid units, 34 altered
-  programs in both directions, 10 changes made in the typed tree. 28 was run once on both sides: 92, as
-  with gcc, in about ten minutes each, so it is not part of the test.
+- `tests/ElabObjectProof.lean`: 25 unchanged corpus files and 23 files of `tests/elab` with their gcc
+  results at six budgets and a relocated copy, six more files that are checked without a value, 14 small
+  programs (values compared with gcc), 18 programs without a value (15 undefined, 3 because of bit-fields),
+  34 invalid or unsupported units, 53 altered programs in both directions, 10 changes made in the typed tree. 28 was
+  run once on both sides: 92, as with gcc, in about ten minutes each, so it is not part of the test.
 - `tests/ElabObjectResults.lean`: 34 units with structures as results or compound literals, with their
   gcc values and texts at six budgets, 7 undefined ones, 9 altered ones, and the defect above.
 - `tests/elab-objects.sh`: every program of `tests/c`, preprocessed with the system headers and the flags of
-  the compiler. `validateTemps` accepts 69 and refuses 19 22 51 54 61 63-66 68 72 75 76 80 82. The script then makes
+  the compiler. `validateTemps` accepts 71 and refuses 22 51 61 63-66 68 72 75 76 80 82. The script then makes
   random units with `tests/elab-random.py` (types, initializers, assignments through members and pointers,
   and with `temps` structures as values) and compares the values of both semantics with gcc. More than
   4500 plain units and 3400 with `temps` were run. They found one mistake in the source semantics, a
   designator that selects a character of a string.
-- The regression tests of CompCert (`test/c`, `test/regression`, not in this repository): 82 of 132 are accepted.
+- `tests/elab-csmith.sh FIRST LAST`: programs of Csmith, whose printed text must be that of gcc's code. 340 seeds,
+  no unit refused and no text different. Without bit-fields, 2 of about 230 programs that end have no value: they
+  assign the result of an assignment of structures, `*p = (x = x)`.
+  With them 25 of 80 have none, because of the rule for fresh structures.
+- Suites that are not in this repository: `validateTemps` accepts 98 of the 132 files of CompCert (`test/c`, all of it,
+  and `test/regression`) and 202 of the 220 programs of c-testsuite. 187 of these have the expected output, none
+  another one, and the rest no value (functions that the model of the library does not have, or undefined
+  behaviour).
 - `tests/integration/ObjectInput.lean`: 12 files as marked transcripts through `read`, two rejections.
 - `tests/integration/ObjectWide.lean`, `ObjectImage.lean` with `check-image.sh`: the earlier route.
 

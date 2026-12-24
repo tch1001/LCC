@@ -107,6 +107,7 @@ theorem add_env {N N' : Names} {g : C.globdecl} (h : N.add g = some N') :
       exact ⟨rfl, _, rfl, he⟩
     · contradiction
   · contradiction
+  · cases h; exact ⟨rfl, [], by simp, rfl⟩
   · split at h
     · contradiction
     · cases h; exact ⟨rfl, [], by simp, rfl⟩

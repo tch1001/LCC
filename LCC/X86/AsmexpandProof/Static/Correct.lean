@@ -15,22 +15,18 @@ attribute [local instance] origin
 
 variable [Mode]
 
-/-- The end of the expanded program. -/
-def Mode.exit (p : Asm.program) : Asm.State → Option Int32 :=
-  if Mode.heap then Heap.exitAt (Genv.globalenv p).genv_next else exitResult
-
 /-- The semantics of the expanded program: `Heap.semantics` or `Raw.semantics`. -/
 def Mode.semantics (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) : Semantics :=
-  Semantics.ofGenv (Mode.Step F H) (fun s => start p = some s) (fun s r => Mode.exit p s = some r) (Genv.globalenv p)
+  Semantics.ofGenv (Mode.Step F H) (fun s => start p = some s) (fun s r => exitAt (Genv.globalenv p).genv_next s = some r) (Genv.globalenv p)
 
 theorem Mode.semantics_heap (h : Mode.heap = true) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
     Mode.semantics F H p = Heap.semantics F H p := by
-  unfold Mode.semantics Heap.semantics Mode.Step Mode.exit
+  unfold Mode.semantics Heap.semantics Mode.Step
   simp only [h, if_true]
 
 theorem Mode.semantics_raw (h : Mode.heap = false) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
     Mode.semantics F H p = Raw.semantics F H p := by
-  unfold Mode.semantics Raw.semantics Mode.Step Mode.exit
+  unfold Mode.semantics Raw.semantics Mode.Step
   simp only [h, Bool.false_eq_true, if_false]
 
 section
@@ -102,7 +98,7 @@ theorem matches_initial (link : Linked p H xp) (main : InternalMain p) {s : Mach
       exact .inject_ptr _ _ _ _ _ (sh.globals _ hb) (I64.add_zero _).symm
 
 theorem matches_final (link : Linked p H xp) {s : Mach.State} {t : Asm.State} {r : Int32}
-    (h : Matches p H xp s t) (final : Mach.FinalState s r) : Mode.exit xp t = some r := by
+    (h : Matches p H xp s t) (final : Mach.FinalState s r) : exitAt (Genv.globalenv xp).genv_next t = some r := by
   cases final with
   | final_state_intro ms m d r loc res =>
     cases h with
@@ -115,13 +111,7 @@ theorem matches_final (link : Linked p H xp) {s : Mach.State} {t : Asm.State} {r
         cases h
         rfl
       cases world.stack
-      cases mode : Mode.heap with
-      | true =>
-        simp only [Mode.exit, mode, if_true, Heap.exitAt, sp, result]
-        rw [if_pos ⟨world.shared.stack.trans link.next.symm, trivial⟩, if_pos (show rs .PC = Vnullptr from pc), ax]
-      | false =>
-        simp only [Mode.exit, mode, Bool.false_eq_true, if_false, exitResult, sp, result]
-        rw [if_pos ⟨world.shared.last mode, trivial⟩, if_pos (show rs .PC = Vnullptr from pc), ax]
+      exact exitAt_iff.mpr ⟨pc, ax, sp.trans (by rw [world.shared.stack, link.next])⟩
 
 theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
     (main : InternalMain p) : ForwardSimulation (limited p) (Mode.semantics F H xp) :=

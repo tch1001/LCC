@@ -243,6 +243,13 @@ def tableEntries (e : Env) : Address → List Label → Option (List Inst)
   | pc, l :: tbl => (branchTo e pc l 26 (.branch false)).bind fun i =>
     (tableEntries e (pc + 4) tbl).map (i :: ·)
 
+/-- An argument of a volatile access that does not need X16, where expansion
+    computes the address if the offset is large. -/
+def accessible : BuiltinArg Preg → Bool
+  | .BA (.IR r) | .BA_addptr (.BA (.IR r)) (.BA_long _) => r != .X16
+  | .BA (.FR _) | .BA_addrstack _ => true
+  | _ => false
+
 /-- The machine instructions for `i` at address `pc`. -/
 def lower (e : Env) (pc : Address) (i : Instruction) : Option (List Inst) :=
   match i with
@@ -377,8 +384,9 @@ def lower (e : Env) (pc : Address) (i : Instruction) : Option (List Inst) :=
   | .Pbuiltin (.EF_builtin name sg) _ .BR_none | .Pbuiltin (.EF_builtin name sg) _ (.BR (.IR _))
   | .Pbuiltin (.EF_builtin name sg) _ (.BR (.FR _)) =>
     if (ExtraBuiltin.lookup name sg).isSome then some [] else none
-  -- CMN with a register, annotations, inline assembly, volatile accesses and what
-  -- expansion removes.
+  | .Pbuiltin (.EF_vload _) args (.BR (.IR _)) | .Pbuiltin (.EF_vload _) args (.BR (.FR _))
+  | .Pbuiltin (.EF_vstore _) args .BR_none => if args.all accessible then some [] else none
+  -- CMN with a register, annotations, inline assembly and what expansion removes.
   | .Pcmn .. | .Pcmnext .. | .Pbuiltin .. | .Pallocframe .. | .Pfreeframe .. => none
 
 /-- The instructions of a code sequence at `pc`, each of the size that

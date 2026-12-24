@@ -328,6 +328,13 @@ def Op.exec (op : Op) (next : Word) (choice : Flags) (s : State) : Option State 
     | none =>
       let (v,_,o) := multiply true (r d) x
       some { t with regs := set r d v, flags := settle (mulFlags o) choice }
+  | .constantV k d disp =>
+    let x := s.xmm
+    let a := Float.of_bits (x d)
+    let b := Float.of_bits (BitVec.ofNat 64 (read s.mem (next + BitVec.ofInt 64 disp).toNat 8))
+    match k with
+    | some k => some { t with xmm := set x d (Float.to_bits (k.double a b)) }
+    | none => some { t with flags := orderFlags (Float.cmp .Ceq a b) (Float.cmp .Cge a b) (Float.ordered a b) }
   | .vector k => some (k.exec t)
   | .movs rep n =>
     let count := if rep then (r 1).toNat else 1

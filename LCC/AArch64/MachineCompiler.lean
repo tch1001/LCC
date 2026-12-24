@@ -26,10 +26,10 @@ def transf_c_program (syms : Asmgen.Symbols) (N lo : Nat) (p : Csyntax.program)
 
 /-- No execution of the program needs more than `N` bytes of stack, of which
     `Expanded.libraryStack` are left to library functions. -/
-def FitsStack [ExternalCalls] (syms : Asmgen.Symbols) (N : Int) (p : Csyntax.program) : Prop :=
+def FitsStack [Caller] [ExternalCalls] (syms : Asmgen.Symbols) (N : Int) (p : Csyntax.program) : Prop :=
   ∀ q, Compiler.lower syms p = .ok q → ExpandedBackend.FitsStack abi.kind syms N q
 
-theorem compiled [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+theorem compiled [Caller] [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
     {stub : ExternalFunction → List Word} {check : Bool} (h : transf_c_program syms N lo p stub check = .ok (xp, r))
     (fits : check = false → FitsStack syms N p) :
     ∃ q, Compiler.lower syms p = .ok q ∧ MachineBackend.Compiled abi.kind syms N q xp ∧ load xp lo N stub = some r :=
@@ -44,7 +44,7 @@ variable [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {lib : Library} {r
     up to undefined behavior of the source, from every state in which the
     program may be launched. What is assumed is that library functions do what
     the semantics of external functions says. -/
-theorem launch_correct {s : MState} (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
+theorem launch_correct [Caller] {s : MState} (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
     (library : Faithful abi.kind (r.zones N s.sp) r.image lib N xp) (launch : Launch r N s) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics (r.zones N s.sp) lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
@@ -138,7 +138,7 @@ attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisio
 
 /-- A program whose external functions are system calls in the sense of
     `SystemCalls`: nothing is assumed. -/
-theorem calls_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub : ExternalFunction → List Word} {p : Csyntax.program} {xp : Asm.Program}
+theorem calls_refines [Caller] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub : ExternalFunction → List Word} {p : Csyntax.program} {xp : Asm.Program}
     (h : transf_c_program syms N lo p stub = .ok (xp, r)) (only : onlyCalls xp = true) {s : MState} (launch : Launch r N s) :
     Complements.Refines (Csem.semantics p)
       (Machine.semantics (r.zones N s.sp) (systemCalls r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) :=
@@ -147,17 +147,41 @@ theorem calls_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub :
 /-- With the code of `Machine.Stubs` the program is a complete process: every
     instruction that runs is a word in its memory, and what is trusted is the
     description of the kernel. Its accesses are within the rights that it needs
-    (`Loading.zones`), of which the process may have more. -/
-theorem process_correct {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    (`Loading.zones`), of which the process may have more. `P` is this process,
+    or one that comes to the start of the program. The passes in front of
+    Stacking are given by their simulation. -/
+theorem linear_then [Caller] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {q : Linear.program}
+    {xp : Asm.Program} {check : Bool} (source : ForwardSimulation (Cstrategy.semantics p) (Linear.semantics (abi := ⟨abi.kind⟩) q))
+    (h : MachineBackend.compile abi.kind syms N lo q Machine.stub check = .ok (xp, r))
+    (fits : check = false → ExpandedBackend.FitsStack abi.kind syms N q) (only : onlyStubs xp = true) {s : MState} (launch : Launch r N s)
+    {zones : Zones} (le : (r.zones N s.sp).Le zones) {P : Semantics} (det : Determinate P)
+    (start : ForwardSimulation (process zones (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s Caller.address) P) :
+    BackwardSimulation (Csem.semantics p) P := by
+  obtain ⟨translated, loads⟩ := MachineBackend.compile_inv h fits
+  have library := stubs_faithful (load_stub loads) abi.kind (r.zones N s.sp) N only
+  have forward := process_forward r (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s le launch.outside
+  rw [← launch.link] at start
+  exact Compiler.c_backward p det
+    (compose_forward_simulations source
+      (compose_forward_simulations (MachineBackend.machine_forward translated library (load_launch loads rfl launch))
+        (compose_forward_simulations forward start)))
+
+theorem process_then [Caller] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    {check : Bool} (h : transf_c_program syms N lo p Machine.stub check = .ok (xp, r))
+    (fits : check = false → FitsStack syms N p) (only : onlyStubs xp = true) {s : MState} (launch : Launch r N s)
+    {zones : Zones} (le : (r.zones N s.sp).Le zones) {P : Semantics} (det : Determinate P)
+    (start : ForwardSimulation (process zones (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s Caller.address) P) :
+    BackwardSimulation (Csem.semantics p) P :=
+  let ⟨q, lowered, h⟩ := bind_ok.mp h
+  linear_then ((Compiler.lower_sound syms).forward lowered) h (fun e => fits e q lowered) only launch le det start
+
+theorem process_correct [Caller] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
     {check : Bool} (h : transf_c_program syms N lo p Machine.stub check = .ok (xp, r))
     (fits : check = false → FitsStack syms N p) (only : onlyStubs xp = true) {s : MState} (launch : Launch r N s)
     {zones : Zones} (le : (r.zones N s.sp).Le zones) :
-    BackwardSimulation (Csem.semantics p) (process zones (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
-  obtain ⟨q, lowered, translated, loads⟩ := compiled h fits
-  have library := stubs_faithful (load_stub loads) abi.kind (r.zones N s.sp) N only
-  exact Compiler.c_backward p (process_determinate zones _ s)
-    (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered)
-      (compose_forward_simulations (MachineBackend.machine_forward translated library (load_launch loads rfl launch))
-        (process_forward r _ s le)))
+    BackwardSimulation (Csem.semantics p)
+      (process zones (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s Caller.address) :=
+  process_then h fits only launch le (process_determinate zones _ s _)
+    (forward_simulation_step (fun _ => rfl) (· = ·) (fun s h => ⟨s, h, rfl⟩) (fun _ _ _ e h => e ▸ h) fun _ _ s' h _ e => ⟨s', e ▸ h, rfl⟩)
 
 end LCC.AArch64.MachineCompiler

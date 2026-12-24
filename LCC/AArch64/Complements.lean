@@ -139,7 +139,7 @@ theorem transf_c_program (tp : Asm.Program) (h : Compiler.transf_c_program syms 
   .of_backward (Compiler.transf_c_program_correct rel p tp h)
 
 /-- C to expanded assembly in a stack of `N` bytes. -/
-theorem transf_c_program_expanded (tp : Asm.Program)
+theorem transf_c_program_expanded [Caller] (tp : Asm.Program)
     (h : ExpandedCompiler.transf_c_program syms N p = .ok tp) :
     Refines (Csem.semantics p) (Expanded.semantics abi.kind rel N tp) :=
   .of_backward (ExpandedCompiler.transf_c_program_correct rel p tp h)
@@ -156,7 +156,7 @@ theorem separate_transf_c_program {ps : NList Csyntax.program} {ts : NList Asm.P
 
 /-- The same for expanded assembly, with a check of the stack bound after
     linking. -/
-theorem transf_c_units {ps : NList Csyntax.program} (tp : Asm.Program)
+theorem transf_c_units [Caller] {ps : NList Csyntax.program} (tp : Asm.Program)
     (ok : ExpandedCompiler.transf_c_units syms N ps = .ok tp) (linked : link_list ps = some p) :
     Refines (Csem.semantics p) (Expanded.semantics abi.kind rel N tp) :=
   .of_backward (ExpandedCompiler.transf_c_units_correct rel p ok linked)

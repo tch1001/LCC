@@ -12,6 +12,8 @@ open Asm Asmgen Smallstep
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 /-! ## The check -/
 
 /-- The calls in `code` fit in `total` bytes, of which the frame takes `frame`. -/
@@ -81,10 +83,12 @@ end
 
 variable {abi : Archi.AbiKind} {p : Mach.program} {need : Ident → Int} {N : Int}
 
+omit [Caller] in
 theorem check_main (h : checkStack abi p need N = true) : need p.prog_main ≤ N ∧ 0 ≤ N := by
   simp only [checkStack, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.1
 
+omit [Caller] in
 theorem check_function (h : checkStack abi p need N = true) {id : Ident} {b : Block}
     (sym : LCC.Genv.find_symbol (LCC.Genv.globalenv p) id = some b) :
     0 ≤ need id ∧ ∀ f, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) b = some (.Internal f) →
@@ -96,6 +100,7 @@ theorem check_function (h : checkStack abi p need N = true) {id : Ident} {b : Bl
   rw [frameBytes_eq fn]
   exact fits
 
+omit [Caller] in
 theorem Room.frame (check : checkStack abi p need N = true) {s : List Mach.Stackframe} {fb : Block}
     (h : Room abi p need N s fb) : frameBytes abi p fb + stackBytes abi p s ≤ N := by
   obtain ⟨id, sym, le⟩ := h
@@ -107,6 +112,7 @@ theorem Room.frame (check : checkStack abi p need N = true) {s : List Mach.Stack
     | Internal f => have := (fits f fn).1; omega
     | External ef => simp only [frameBytes, fn]; omega
 
+omit [Caller] in
 theorem Callers.fit (check : checkStack abi p need N = true) {s : List Mach.Stackframe}
     (h : Callers abi p need N s) : stackBytes abi p s ≤ N := by
   match s with
@@ -154,7 +160,7 @@ theorem Safe.step [ExternalCalls] {rao : Mach.Function → Mach.code → Ptrofs 
 theorem fits_of_check [ExternalCalls] {syms : Symbols} (check : checkStack abi p need N = true) :
     Fits abi syms N p := by
   intro s₀ t s init run
-  suffices ∀ {s t s'}, Star (Mach.Step abi (return_address syms abi)) (LCC.Genv.globalenv p) s t s' →
+  suffices ∀ {s t s'}, Star (Mach.Step abi (returnSite syms abi)) (LCC.Genv.globalenv p) s t s' →
       Mach.WfState (LCC.Genv.globalenv p) s → Safe abi p need N s → Safe abi p need N s' by
     refine (this run (Mach.wf_initial p init) ?_).fit check
     cases init with
@@ -169,6 +175,7 @@ theorem boundedStack_fits [ExternalCalls] {syms : Symbols} (h : boundedStack abi
     Fits abi syms N p :=
   fits_of_check (need := fun id => (PTree.get id (stackNeed abi p)).getD 0) h
 
+omit [Caller] in
 theorem boundedStack_nonneg (h : boundedStack abi p N = true) : 0 ≤ N :=
   (check_main (need := fun id => (PTree.get id (stackNeed abi p)).getD 0) h).2
 

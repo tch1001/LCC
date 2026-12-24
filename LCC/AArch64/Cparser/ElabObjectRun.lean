@@ -55,6 +55,33 @@ def Local.static (l : Local) : Bool := match l.life with | .automatic => false |
 
 def isBare : init_expression → Bool | .NO_INIT => true | _ => false
 
+/-- The type that the default argument promotions give to `t`, if it is
+    another one. -/
+def widened : Ty → Option typeSpecifier
+  | .Tint .I8 .. | .Tint .I16 .. | .Tint .IBool .. => some .Tint
+  | .Tfloat .F32 _ => some .Tdouble
+  | _ => none
+
+/-- The type of a function that is declared as `t x()`, without a prototype,
+    is that of the visible declaration. The default argument promotions must
+    not change the types of its parameters (6.2.7, 6.7.6.3). -/
+def Scope.composite (ρ : Scope) (x : String) (t : Ty) : decl_type → Option Ty
+  | .PROTO_OLD .JUSTBASE [] =>
+      match ρ.find x with
+      | some (.object u@(.Tfunction ts _ cc) (.symbol (.file y))) =>
+          if y = x ∧ resultType u = some t ∧ cc.cc_vararg = none ∧ ts.all (widened · |>.isNone) then
+            some u
+          else none
+      | _ => none
+  | _ => none
+
+/-- The type of a declared name. -/
+def Scope.named (ρ : Scope) (x : String) (t : Ty) (c : Quals) (d : decl_type)
+    (i : init_expression) : Option (Ty × Quals) :=
+  match ρ.composite x t d with
+  | some u => some (u, {})
+  | none => initialized ρ t c d i
+
 /-- The names of a group, which are in scope from their declarators on. A
     function or an extern object declared here is one of the unit. The value
     of a volatile object with static storage is up to the environment, so
@@ -64,10 +91,10 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
   | .Init_name (.Name x d as _) i :: ns => do
       guard (as.all isHint)
       let (t, c) ← s.type ρ
-      let (t, c) ← initialized ρ t c d i
+      let (t, c) ← ρ.named x t c d i
       if s.storage = .typedef || s.storage = .extern || isFunction t then
         guard (isBare i && s.storage != .static)
-        let a := if s.storage = .typedef then .alias t c else .object t (.symbol (.file x))
+        let a := if s.storage = .typedef then .alias t c (ρ.values s.types) else .object t (.symbol (.file x))
         let σ := (ρ.enter x a).past 1
         let (τ, ls) ← introduceNames s σ ns
         let known := s.storage != .typedef && isFunction t
@@ -143,7 +170,7 @@ def start (Γ : Ctx) : List Local → Mem → Option (Out Unit)
         match l.init with
         | .NO_INIT => start Γ ls (Mem.renew m b n)
         | i => do
-            let (_, m, X) ← assignAll Γ l.scope b (← plan l.scope Γ.env true l.type POfs.zero i) m
+            let (_, m, X) ← assignAll Γ l.scope b (← plan l.scope Γ.env true l.type {} i) m
             after X (start Γ ls m)
 
 /-! ## Labels -/

@@ -23,8 +23,9 @@ theorem is a forward simulation from the expanded Asm semantics.
    and CQO, shifts and ROR by a constant or CL, CMOVcc, SETcc. Scalar SSE: moves,
    loads and stores, arithmetic, comparison, conversion, square root, XORPS and
    ANDPS with a mask in memory, with sixteen registers of which the low 64 bits
-   are modelled. Undefined flags are chosen by the environment, separately at every
-   dynamic step.
+   are modelled. String moves with and without REP. MOV to a part of a register (8 and
+   16 bits), which keeps the other bits. A word is read from its bytes modulo 256. Undefined
+   flags are chosen by the environment, separately at every dynamic step.
 2. `Value`, `Memory`, `Arith`, `Lower`: relation of CompCert values and
    memory with words and bytes. `lower_sound` proves, for each instruction of
    the integer fragment of expanded Asm, that its machine operations have
@@ -85,6 +86,24 @@ theorem is a forward simulation from the expanded Asm semantics.
    strings have common addresses. Both blocks are read-only and the bytes agree
    where they overlap (`Var.meets`). Addresses in two different merged constants
    are not compared (`Parted`), since Asm and machine would differ.
+13. Structure copies. Large ones are `rep movsl` and single string moves (`Copy`,
+   `Scene.moves`): the certificate forgets RSI, RDI and RCX, the count has a zero upper
+   half, and the two addresses are guarded. Small ones go through RCX with MOV, also for bytes
+   without a value (padding, halves of pointers), for which `Asm.exec` has no step or loses the
+   bytes. c2c's `Raw.semantics F H` runs such a load and its store in one step at the marked
+   positions `H`. A marked line of a certificate emits both machine instructions
+   (`Static.Paired`), and `Facts.pair_step` proves the copy: the machine moves the same bytes. The
+   certificate knows some of the addresses (`Abs.Sourced`, `Abs.Targeted`): in the frame, away from saved
+   slots, or in a variable. The others are guarded (`FairPair`).
+14. Conversions between unsigned 64-bit integers and floating point call
+   `__compcert_i64_utod`, `utof` and `dtou`. The linker puts their code into the image. It is
+   executed (`Helper`): the bytes at the symbol have to decode to the known 8 or 13 instructions (`Helper.code`)
+   and the constants have to be 2^63 (`Helper.Sound`), and `Waits.assisted` proves that these
+   instructions give the value of CompCert's builtin function on both ways through the code, with
+   `LCC/Runtime/Conversions.lean`. No contract is needed for them. Asm gives a call of such a function a step for every
+   argument, also when it is no number, and then the way of the machine is not known. So these
+   programs need a run (`Prepared` is a condition of `Safe`).
+
 ## What is proved
 
 In namespace `LCC.Binary.Calls`:
@@ -127,8 +146,22 @@ In namespace `LCC.Binary.Calls`:
   along one fixed list of addresses, with the events `tr` in that order, and the same conclusion on
   registers and memory as above. `checkImage_answers` is the static form with
   `Enough`. `Answers.unique`: no other run exists.
+* `checkImageRaw_answers`, `checkImageRawWith_terminates` (ImageExternal.lean): the same for
+  `Raw.semantics F H p`, for any marks `H`, from `checkImageRaw H name p exe = true` (static, with
+  `Enough F p depth H`) or `checkImageRawWith F H name p exe fuel = some depth`. For `H = Raw.nowhere`
+  this is the statement above.
 * `Open.meaning_iff` (AsmexpandProof/Library.lean): the functions `F` of a library `X` are
   the interpretation used by lane c2c.
+* `Answers.console` (Functions.lean). The contract for external functions is not empty: with
+  `consistent u.imports = true` there is, for every caller with an aligned stack, a machine
+  function which obeys it with the meaning of `Console.library` (`write`, `strlen`, `puts`, `putchar`, `printf`), and so the
+  bytes do run, with the trace `tr` and the result `n`. The general step is `Coherent.obeys`: such a function exists
+  if one machine state never asks for two answers. `console_coherent` proves this for the
+  console functions, also for calls of `printf` with several signatures at one entry. `consistent` excludes
+  other functions with two signatures: `write(int, void *, int)` and `write(int, void *, long)` want two
+  different numbers of bytes from the same register.
+* `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
+  item 14, for every choice of undefined flags.
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -169,15 +202,22 @@ In namespace `LCC.Binary.Calls`:
   nothing. They do not write variables of the program, and may read them. They use the
   stack below the return address and change caller-saved registers and flags. Every
   call is one step of the machine at the PLT entry. The code of the library, the
-  dynamic loader, symbol versions and interposition are not modelled. That a
-  function which obeys the contract exists is not proved yet.
+  dynamic loader, symbol versions and interposition are not modelled. The function
+  whose existence is proved returns at once and owns no memory. That the C library's
+  functions obey the contract is an assumption.
 * Vector registers: only the low 64 bits exist in the model, and only scalar
   instructions, and bitwise ones whose upper halves do not matter, are used. MXCSR is assumed to be the default (round
   to nearest, exceptions masked, no flush to zero). The payload of a NaN is that of
   CompCert's x86 semantics.
 * Flags correspond where an instruction reads them (`Visit.flags`), not everywhere.
-* Not covered: volatile variables, functions of libcompcert.a (`__compcert_i64_utod`, ...),
-  `rep movs`, `bsr`.
+* The direction flag is assumed to be clear, as the ABI requires at the entry of a function and
+  no instruction of the program changes it.
+* A small structure copied from the stack to a variable needs a run of the Asm
+  (`checkImageRawWith`), because the certificate does not know whether the bytes are part of an
+  address in the stack.
+* Conversion functions of libcompcert.a are covered only for the exact instructions of
+  `runtime/x86_64`, in programs with a run.
+* Not covered: volatile variables, `va_arg` and its functions in libcompcert.a, `bsr`.
 * 19 is accepted by the checkers, but it has no defined result in CompCert's
   semantics: it writes a bit-field of an uninitialized local structure. So the
   theorem does not apply to it, and it is not in the tests any more.
@@ -221,8 +261,10 @@ program is tested as PIE and as ET_EXEC. The columns say which checker accepts i
 | `checkImage` | 13 18 23 25 28 33 35, `jump_table.c`, `jump_calls.c` |
 | `checkImage`, output of `printf` and others by `checkImage_answers` | 14 15 48 56 59 64 69 73 83 84 |
 | `checkImage`, long run not made | 38 40 41 42 43 47 60 |
-| `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31 |
-| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 53 58 70 71 74 81 |
+| `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31, `moves.c` |
+| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 55 58 70 71 74 79 81, `unsigned_long.c` |
+| `checkImageRaw` (copies of bytes) | 29 |
+| `checkImageRawWith` | 11 53 77 78 |
 
 39 (depth 136, 25 s), 45 (depth 744, 185 s) and 46 (depth 760, 581 s) ran once by hand and
 are not in the script.
@@ -233,8 +275,7 @@ except redundant encodings, which run to the same result, and so is every change
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
 
-Not accepted: 77 (`rep movsl`), 55 and 79
-(functions of libcompcert.a), 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
+Not accepted: 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
 (instructions without Asm semantics). Without behavior in the semantics, so
 that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `malloc` or `qsort` (37, 49, 50).
 
@@ -263,3 +304,10 @@ that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `
   without a run. `tests/binary-calls.sh` in full for 5116d78: status 0.
 * 2026-12-24 10:35 · Jump tables (48), and the defect of dense switches above.
 * 2026-12-24 11:00 · Upper halves of parameters and results (58), test options from the source (11, 21, 53).
+* 2026-12-24 11:35 · String moves (77, `moves.c`). Machine words are read from bytes modulo 256: a cell of the
+  model memory may hold any number, and copied cells need not be bytes.
+* 2026-12-24 12:00 · Copies of bytes without a value, over `Raw.semantics` (11, 29, 53, 77, 78).
+* 2026-12-24 12:20 · Functions which obey the contract exist (`Answers.console`). `tests/BinaryCalls.lean`
+  passes.
+* 2026-12-24 12:35 · Conversion functions of libcompcert.a are run as code of the image: 55, 79 and
+  `unsigned_long.c` pass as PIE and ET_EXEC with their mutations.

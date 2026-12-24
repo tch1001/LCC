@@ -222,11 +222,11 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
   · refine h.bind fun i _ _ _ hX => ?_
     cases i with
     | place => exact .done hX
-    | value => exact .none
+    | _ => exact .none
   · refine h.bind fun i _ _ _ hX => ?_
     cases i with
     | place => exact RefAt.step fun _ => .done hX
-    | value => exact .none
+    | _ => exact .none
   · refine (rvalue_ref h).bind fun v _ _ _ hX => ?_
     cases v with
     | Vptr b o =>
@@ -239,13 +239,10 @@ theorem evalUnary_ref {op : C.unary_operator} (h : RefAt L r r') :
     · exact (rvalue_ref h).bind fun _ _ _ _ hX => RefAt.step fun _ => .done hX
     · exact (rvalue_ref h).bind fun _ _ _ _ hX => .done hX
     · refine h.bind fun i _ X X' hX => ?_
-      cases i with
-      | value => exact .none
-      | place =>
-        refine RefAt.step fun ⟨_, _⟩ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
-        refine RefAt.guard (fun h => apart_less ?_ (fun _ h => .inl h) h) ?_
-        · exact (show Less _ (effects (settle L) ++ effects X') from effects_append .. ▸ hX.effects).drop
-        · exact .done (less_left (less_left hX (.refl _)) (.refl _))
+      refine RefAt.step fun ⟨_, _⟩ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
+      refine RefAt.guard (fun h => apart_less ?_ (fun _ h => .inl h) h) ?_
+      · exact (show Less _ (effects (settle L) ++ effects X') from effects_append .. ▸ hX.effects).drop
+      · exact .done (less_left (less_left hX (.refl _)) (.refl _))
     · exact .none
 
 theorem converted_ref {s : Ctypes.type} (h : RefAt L r r') : RefAt L (converted K s t r) (converted K s t r') :=
@@ -304,23 +301,17 @@ theorem evalBinary_ref {op : C.binary_operator} {s : Ctypes.type} {u : Option Ct
       · exact evalSecond_ref hX k _
       · have := less_settle hX (.refl []); simp only [List.append_nil] at this; exact .done this
     · refine h.bind fun i _ _ _ hX => ?_
-      cases i with
-      | value => exact .none
-      | place =>
-        refine RefAt.next (k _) fun _ _ _ _ hY => ?_
-        refine RefAt.guard (apart_less hX.drop hY.cover) ?_
-        refine RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
-        exact RefAt.guard (apart_less (less_effects hX hY) fun _ h => .inl h)
-          (.done (less_left (less_left hX hY) (.refl _)))
+      refine RefAt.next (k _) fun _ _ _ _ hY => ?_
+      refine RefAt.guard (apart_less hX.drop hY.cover) ?_
+      refine RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
+      exact RefAt.guard (apart_less (less_effects hX hY) fun _ h => .inl h)
+        (.done (less_left (less_left hX hY) (.refl _)))
     · refine h.bind fun i _ _ _ hX => ?_
-      cases i with
-      | value => exact .none
-      | place =>
-        refine RefAt.next (k _) fun _ _ _ _ hY => RefAt.step fun ⟨_, R⟩ => ?_
-        refine RefAt.guard (apart_less (less_left hX (.refl R)).drop hY.cover) ?_
-        refine RefAt.step fun _ => RefAt.step fun _ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
-        exact RefAt.guard (apart_less (less_effects hX hY) fun _ h => .inl h)
-          (.done (less_left (less_left (less_left hX (.refl _)) hY) (.refl _)))
+      refine RefAt.next (k _) fun _ _ _ _ hY => RefAt.step fun ⟨_, R⟩ => ?_
+      refine RefAt.guard (apart_less (less_left hX (.refl R)).drop hY.cover) ?_
+      refine RefAt.step fun _ => RefAt.step fun _ => RefAt.step fun _ => RefAt.step fun ⟨_, _, _⟩ => ?_
+      exact RefAt.guard (apart_less (less_effects hX hY) fun _ h => .inl h)
+        (.done (less_left (less_left (less_left hX (.refl _)) hY) (.refl _)))
     · exact .none
 
 theorem evalConditional_ref {q s t' u : Ctypes.type} {a a' b b' : Mem → Option (Out Item)}

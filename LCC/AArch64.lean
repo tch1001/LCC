@@ -32,8 +32,12 @@ import LCC.AArch64.Compiler
 import LCC.AArch64.Selectionaux
 import LCC.AArch64.PrintAsm
 import LCC.AArch64.ExpandedBackend
+import LCC.AArch64.ExpandOverflow
 import LCC.AArch64.MachineCompiler
 import LCC.AArch64.Executable
+import LCC.AArch64.Overflow
+import LCC.AArch64.SafeEnding
+import LCC.AArch64.ExecutableUnits
 import LCC.AArch64.ExpandedLink
 import LCC.AArch64.Complements
 import LCC.AArch64.Pipeline
@@ -41,4 +45,5 @@ import LCC.AArch64.PipelineProof
 import LCC.AArch64.Initializersproof
 import LCC.AArch64.InterpRuntime
 import LCC.AArch64.Integration.SourceExecutable
+import LCC.AArch64.Integration.SourceOverflow
 import LCC.AArch64.Integration.SourceText

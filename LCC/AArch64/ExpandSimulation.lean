@@ -14,6 +14,8 @@ open Asm Asmgen Smallstep
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 section
 variable (syms : Symbols) (abi : Archi.AbiKind) (p : Mach.program) (xp : Asm.Program) (N : Int)
 
@@ -32,37 +34,40 @@ structure Waiting (stk : Block) (s : List Mach.Stackframe) (q : Int) (j : Meminj
   stack : Stack syms abi p xp stk N j m tm s q
   free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x
 
-inductive Matches : Mach.State → State → Prop where
-  | entry {stk s q j m tm fb ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
+/-- Corresponding states. The stack is the block `stk`. -/
+inductive Matches (stk : Block) : Mach.State → State → Prop where
+  | entry {s q j m tm fb ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr q))
       (pc : ∃ v, Val.inject j (.Vptr fb POfs.zero) v ∧
         rs .PC = Expanded.enter (LCC.Genv.globalenv xp) v)
       (ra : rs (.IR .X30) = Mach.parent_ra s) :
-      Matches (.Callstate s fb ms m) (.State rs tm)
-  | run {stk s f b δ top j m tm fb ms c before ac tf} {rs : Regset}
+      Matches stk (.Callstate s fb ms m) (.State rs tm)
+  | run {s f b δ top j m tm fb ms c before ac tf} {rs : Regset}
       (world : Running syms abi p xp N stk s f b δ top j m tm)
       (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function syms f = .ok tf) (tr : transl_code syms f c before = .ok ac)
       (loc : At abi (LCC.Genv.globalenv xp) tf fb rs ac)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr δ))
       (cached : before = true → Val.inject j (Mach.parent_sp s) (rs (.IR .X15))) :
-      Matches (.State s fb (.Vptr b POfs.zero) c ms m) (.State rs tm)
-  | done {stk s q j m tm ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
+      Matches stk (.State s fb (.Vptr b POfs.zero) c ms m) (.State rs tm)
+  | done {s q j m tm ms} {rs : Regset} (world : Waiting syms abi p xp N stk s q j m tm)
       (regs : Related j ms (rs ∘ preg_of)) (fl : Flags rs) (sp : rs .SP = .Vptr stk (POfs.repr q))
       (pc : rs .PC = Expanded.enter (LCC.Genv.globalenv xp) (Mach.parent_ra s)) :
-      Matches (.Returnstate s ms m) (.State rs tm)
+      Matches stk (.Returnstate s ms m) (.State rs tm)
 end
 
 variable {syms : Symbols} {abi : Archi.AbiKind} {p : Mach.program} {xp : Asm.Program} {N : Int}
     {stk : Block} {s : List Mach.Stackframe} {f : Mach.Function} {b : Block} {δ top q : Int}
     {j j' : Meminj} {m m' tm tm' : Mem}
 
+omit [Caller] in
 theorem Running.update (h : Running syms abi p xp N stk s f b δ top j m tm)
     (sh : Shared (LCC.Genv.globalenv p).genv_next stk N j' m' tm') (incr : inject_incr j j')
     (sp : Spares stk j j' m m' tm tm') : Running syms abi p xp N stk s f b δ top j' m' tm' :=
   ⟨sh, h.stack.keep incr fun x _ => sp x, h.frame.keep incr fun x _ => sp x,
     fun x h₁ h₂ => sp x (h.free x h₁ h₂)⟩
 
+omit [Caller] in
 theorem Running.aligned (h : Running syms abi p xp N stk s f b δ top j m tm)
     (al : N % 16 = 0) (pos : 0 ≤ N) (small : N ≤ POfs.max_unsigned) :
     Expanded.Aligned (.Vptr stk (POfs.repr δ)) := by
@@ -70,6 +75,7 @@ theorem Running.aligned (h : Running syms abi p xp N stk s f b δ top j m tm)
   have := (h.stack.bounds al pos).2.2
   exact aligned_ptr h.frame.aligned h.frame.low (by omega)
 
+omit [Caller] in
 theorem storev_perm {chunk : MemoryChunk} {a v : Val} (s : Mem.storev chunk m a v = some m')
     {b x k p} (h : Mem.perm m b x k p) : Mem.perm m' b x k p := by
   cases a <;> simp only [Mem.storev] at s <;> try contradiction
@@ -77,6 +83,7 @@ theorem storev_perm {chunk : MemoryChunk} {a v : Val} (s : Mem.storev chunk m a 
   · exact Mem.perm_store_1 _ _ _ _ _ _ s _ _ _ _ h
   · contradiction
 
+omit [Caller] in
 /-- A store of the source and the store that Asmgen's code performs. -/
 theorem Running.stored (h : Running syms abi p xp N stk s f b δ top j m tm) {chunk : MemoryChunk}
     {a a' v v' : Val} (st : Mem.storev chunk m a v = some m') (ha : Val.inject j a a')
@@ -89,6 +96,7 @@ theorem Running.stored (h : Running syms abi p xp N stk s f b δ top j m tm) {ch
   obtain ⟨sh', sp'⟩ := sh.extended ext fun _ _ _ _ hp => storev_perm st' (less _ _ _ _ hp)
   exact h.update sh' (inject_incr_refl _) fun x hx => sp' x (sp x hx)
 
+omit [Caller] in
 /-- The code at a label. -/
 theorem at_label {tf : Asm.Function} {lbl : Label} {c : Mach.code}
     (trf : transf_function syms f = .ok tf) (find : Mach.find_label lbl f.fn_code = some c) :
@@ -98,6 +106,7 @@ theorem at_label {tf : Asm.Function} {lbl : Label} {c : Mach.code}
   obtain ⟨_, ac, ht, pre, full, label⟩ := resolve_function (.of_translation tr) trf find
   exact ⟨ac, pre, ht, full, by simpa using label 0⟩
 
+omit [Caller] in
 theorem At.jump [ExternalCalls] {rel : Relocation} {ge : Genv} {tf : Asm.Function} {fb : Block}
     {rs temp : Regset} {i : Instruction} {k ac pre : Code} {lbl : Label} {m : Mem}
     (loc : At abi ge tf fb rs (i :: k)) (one : Expand.single i = true) (al : Expanded.usesSP i = false)
@@ -123,12 +132,14 @@ theorem At.jump [ExternalCalls] {rel : Relocation} {ge : Genv} {tf : Asm.Functio
     exact ⟨o, pc.trans h⟩
   · rw [Asm.set, if_neg hr, keep r hr hx]
 
+omit [Caller] in
 theorem At.mem {ge : Genv} {tf : Asm.Function} {fb : Block} {rs : Regset} {i : Instruction} {k : Code}
     (loc : At abi ge tf fb rs (i :: k)) : i ∈ tf.fn_code := by
   obtain ⟨_, pre, suf, _, _, gr, map, _⟩ := loc
   rw [← (groups_shape gr).2, List.map_append, map]
   simp
 
+omit [Caller] in
 /-- A value that is used as a pointer has one image. -/
 theorem pointer_unique {sp v x y : Val} {ty : Typ} {o : Ptrofs} (load : Mach.load_stack m sp ty o = some v)
     (hx : Val.inject j sp x) (hy : Val.inject j sp y) : x = y := by
@@ -140,6 +151,7 @@ theorem pointer_unique {sp v x y : Val} {ty : Typ} {o : Ptrofs} (load : Mach.loa
       cases h₁.symm.trans h₂
       rw [e₁, e₂]
 
+omit [Caller] in
 /-- The source releases its frame; the target memory does not change. -/
 theorem Running.release (h : Running syms abi p xp N stk s f b δ top j m tm)
     (fr : Mem.free m b 0 f.fn_stacksize = some m') : Waiting syms abi p xp N stk s top j m' tm := by
@@ -160,6 +172,7 @@ theorem Running.saved (h : Running syms abi p xp N stk s f b δ top j m tm) {o :
   rw [(h.stack.parent_ra h.shared.globals).2 w hw] at load'
   exact load'
 
+omit [Caller] in
 theorem code_pointer {ge : Genv} {fb : Block} {fd : Mach.fundef} {v : Val} {bound size : _}
     (sh : Shared (LCC.Genv.globalenv p).genv_next bound size j m tm)
     (fn : LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some fd)
@@ -172,6 +185,7 @@ theorem code_pointer {ge : Genv} {fb : Block} {fd : Mach.fundef} {v : Val} {boun
     rw [e, show POfs.add POfs.zero (POfs.repr 0) = POfs.zero from I64.add_zero _]
     exact Expanded.enter_function ge fb
 
+omit [Caller] in
 /-- The first instruction of a function. -/
 theorem at_start {tf xf : Asm.Function} {fb : Block} {rs : Regset} {ge : Genv}
     (fn : LCC.Genv.find_funct_ptr ge fb = some (.Internal xf)) (ex : expand_function abi tf = .ok xf)
@@ -179,6 +193,7 @@ theorem at_start {tf xf : Asm.Function} {fb : Block} {rs : Regset} {ge : Genv}
   obtain ⟨gs, gr, _, _, _, _⟩ := expand_function_inv ex
   exact ⟨xf, [], gs, fn, ex, gr, (groups_shape gr).2, pc⟩
 
+omit [Caller] in
 theorem agree_pc {ms : Mach.regset} {rs : Regset} {v w : Val} (h : Agree ms (Asm.set rs .PC v)) :
     Agree ms (Asm.set rs .PC w) := by
   intro r
@@ -201,15 +216,15 @@ include link cover al pos small
 /-- The simulation relation holds after one or more target steps, or the
     source has only returned from its `Returnstate`. -/
 def Simulated (syms : Symbols) (abi : Archi.AbiKind) (p : Mach.program) (xp : Asm.Program) (N : Int)
-    (rel : Relocation) (s s' : Mach.State) (tr : Trace) (t : State) : Prop :=
-  (∃ t', Plus (Expanded.Step abi rel) (LCC.Genv.globalenv xp) t tr t' ∧ Matches syms abi p xp N s' t') ∨
-    (waits s' < waits s ∧ tr = E0 ∧ Matches syms abi p xp N s' t)
+    (rel : Relocation) (stk : Block) (s s' : Mach.State) (tr : Trace) (t : State) : Prop :=
+  (∃ t', Plus (Expanded.Step abi rel) (LCC.Genv.globalenv xp) t tr t' ∧ Matches syms abi p xp N stk s' t') ∨
+    (waits s' < waits s ∧ tr = E0 ∧ Matches syms abi p xp N stk s' t)
 
 set_option maxHeartbeats 1000000 in
 theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
-    (step : Mach.Step abi (return_address syms abi) (LCC.Genv.globalenv p) s tr s')
-    (match_ : Matches syms abi p xp N s t) (fit : usage abi p s' ≤ N - Expanded.libraryStack) :
-    Simulated syms abi p xp N rel s s' tr t := by
+    (step : Mach.Step abi (returnSite syms abi) (LCC.Genv.globalenv p) s tr s')
+    (match_ : Matches syms abi p xp N stk s t) (fit : usage abi p s' ≤ N - Expanded.libraryStack) :
+    Simulated syms abi p xp N rel stk s s' tr t := by
   have sym := link.symbols
   cases step with
   | exec_Mlabel s fb sp lbl c ms m =>
@@ -362,7 +377,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       obtain ⟨i, rfl, one, nosp, real, shape⟩ := call_shape hi rel (LCC.Genv.globalenv xp)
       obtain ⟨pc, hpc, exec⟩ := shape _ _ _ _ _ sym world.shared.globals regs find
-      obtain ⟨back, resume⟩ := loc.returns one real trf hk hra
+      obtain ⟨back, resume⟩ := loc.returns one real trf hk (returnSite_spec (loc.site trf hk) hra)
       have res := preg_not_reserved
       refine .inl ⟨_, plus_one _ (loc.step_in one nosp (fun xf fx => (exec xf _).trans (by rw [back xf fx]))),
         .entry ⟨world.shared, .push world.stack fn trf world.frame hk resume, world.free⟩
@@ -457,7 +472,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
   | exec_function_external s fb ms m _ ms' ef args v m' hfun hargs call hrs =>
     subst hrs
     cases match_ with
-    | @entry _ _ _ _ _ _ _ _ rs world regs fl sp pc ra =>
+    | @entry _ _ _ _ _ _ _ rs world regs fl sp pc ra =>
       obtain ⟨q16, q0, qN⟩ := world.stack.bounds al pos
       obtain ⟨ws, hargs', hws⟩ := external_args_inject regs (sp ▸ world.stack.parent_sp) world.shared.inj hargs
       have room := world.stack.usage

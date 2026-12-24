@@ -8,7 +8,7 @@ import LCC.AArch64.AsmCoverage
 
 namespace LCC.AArch64
 
-theorem Mach.semantics_receptive [ExternalCalls] (abi : Archi.AbiKind)
+theorem Mach.semantics_receptive [ExternalCalls] [Mach.Origin] (abi : Archi.AbiKind)
     (ret : Mach.Function → Mach.code → Ptrofs → Prop) (p : Mach.program) :
     Smallstep.Receptive (Mach.semantics abi ret p) := by
   constructor
@@ -144,7 +144,7 @@ inductive StackMatch (calls : Bool) (syms : Symbols) (p : Mach.program) (tp : As
 
 theorem StackMatch.defined {calls syms p tp stack} (valid : StackMatch calls syms p tp stack) :
     Mach.parent_sp stack ≠ .Vundef ∧ Mach.parent_ra stack ≠ .Vundef := by
-  cases valid <;> simp [Mach.parent_sp, Mach.parent_ra, Mach.Origin.sp, Vnullptr, LCC.Archi.ptr64]
+  cases valid <;> simp [Mach.parent_sp, Mach.parent_ra, Mach.Origin.sp, Mach.Origin.ra, Vnullptr, LCC.Archi.ptr64]
 
 def Eligible (calls : Bool) (p : Mach.program) (fb : Block) : Prop :=
   ∀ f, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) fb = some (.Internal f) →

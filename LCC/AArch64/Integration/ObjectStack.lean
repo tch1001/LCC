@@ -112,13 +112,13 @@ theorem answer_only [ExternalCalls] {X : Objects.Model} (hX : Agrees X) {ef : Ex
 
 /-- The stack that the unit needs if external functions have the meaning `X`,
     with the part for library functions, if it ends in so many steps. -/
-def need (X : Objects.Model) (steps : Nat) (o : Pipeline.Options) (s : Pipeline.Source) : Option Int := do
+def need [Caller] (X : Objects.Model) (steps : Nat) (o : Pipeline.Options) (s : Pipeline.Source) : Option Int := do
   let linear ← (Pipeline.withOracles o s Compiler.lower).toOption
   match Stacking.transf_program (abi := ⟨o.abi⟩) linear with
   | .ok mach => return (← Expand.stackPeak o.abi (Pipeline.symbols o s) (answer X) steps mach) + Expanded.libraryStack
   | .error _ => none
 
-theorem need_fits [ExternalCalls] {X : Objects.Model} (hX : Agrees X) {steps : Nat} {o : Pipeline.Options}
+theorem need_fits [Caller] [ExternalCalls] {X : Objects.Model} (hX : Agrees X) {steps : Nat} {o : Pipeline.Options}
     {s : Pipeline.Source} {N b : Int} (ho : o.abi = abi.kind) (h : need X steps o s = some b) (le : b ≤ N) :
     0 ≤ N ∧ Pipeline.FitsStack o s N := by
   have : abi = ⟨o.abi⟩ := by rw [ho]

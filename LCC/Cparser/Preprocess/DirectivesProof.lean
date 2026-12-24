@@ -11,11 +11,80 @@ inductive Truth (defs : Macros) : Test → Bool → Prop
       Truth defs (.anyDefined terms) b
   | expression : Resolves defs ts resolved →
       Expands defs [] resolved out → Expression.Evaluates (compact out) n →
-      Truth defs (.expression ts) (n != 0)
+      Truth defs (.expression ts) (n.value != 0)
 
 inductive Chooses (defs : Macros) : Bool → Condition → Bool → Prop
   | inactive : Chooses defs false test false
   | test : Truth defs test b → Chooses defs true (neg, test) (neg != b)
+
+theorem parts_flatten (depth : Nat) (ls : List Tokens) : (parts depth ls).flatten = joined ls := by
+  induction ls generalizing depth with
+  | nil => rfl
+  | cons l ls ih =>
+    have := ih (nesting depth l)
+    simp only [parts, joined]
+    split
+    · rename_i h; rw [h] at this; simp [← this]
+    · rename_i h; rw [h] at this
+      split <;> simp [← this]
+
+theorem opens_sound {ps : List Tokens} (h : opens ps = false) : Uncalled (mark [] ps.flatten) := by
+  intro off rest e
+  have key : ∀ (ts : Tokens), Marked.trimLeft (mark [] ts) = mark [] (trimLeft ts) := by
+    intro ts
+    induction ts with
+    | nil => rfl
+    | cons t ts ih =>
+      unfold Marked.trimLeft trimLeft mark at ih ⊢
+      rw [List.map_cons, List.dropWhile_cons, List.dropWhile_cons]
+      by_cases hs : t = " "
+      · simpa [hs] using ih
+      · simp [hs]
+  rw [key] at e
+  clear key
+  induction ps with
+  | nil => contradiction
+  | cons p ps ih =>
+    have split (q : Tokens) : trimLeft (p ++ q) = if trimLeft p = [] then trimLeft q else trimLeft p ++ q := by
+      unfold trimLeft
+      rw [List.dropWhile_append]
+      simp only [List.isEmpty_iff]
+    rw [List.flatten_cons, split] at e
+    rw [opens] at h
+    split at h
+    · rename_i hp
+      rw [if_pos hp] at e
+      exact ih h e
+    · rename_i t ts hp
+      rw [hp, if_neg nofun] at e
+      cases e
+      contradiction
+
+theorem expandParts_sound {ps : List Tokens} {out : Marked} (h : expandParts fuel defs ps = some out) :
+    Rescans defs (mark [] ps.flatten) out := by
+  induction ps generalizing out with
+  | nil => cases h; exact .nil
+  | cons p ps ih =>
+    rw [expandParts] at h
+    split at h
+    · contradiction
+    · rename_i no
+      obtain ⟨v, first, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨w, rest, rfl⟩ := Option.map_eq_some_iff.mp h
+      have := ((rescan_sound defs fuel).1 _ _ first).append (ih rest) (opens_sound (by simpa using no))
+      simpa [mark] using this
+
+theorem expandLines_sound (h : expandLines fuel defs ls = some out) :
+    ∃ v, Rescans defs (mark [] (joined ls)) v ∧ pending defs v = false ∧ out = spell v := by
+  obtain ⟨v, some, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · contradiction
+  rename_i done
+  cases h
+  refine ⟨v, ?_, by simpa using done, rfl⟩
+  rcases Option.or_eq_some_iff.mp some with h | ⟨_, h⟩
+  · rw [← parts_flatten 0]; exact expandParts_sound h
+  · exact (rescan_sound defs fuel).1 _ _ h
 
 theorem choose_sound (h : choose fuel defs enabled test = some b) :
     Chooses defs enabled test b := by
@@ -38,7 +107,8 @@ theorem choose_sound (h : choose fuel defs enabled test = some b) :
       exact .expression (resolveDefined_sound resolve) (expand_sound expansion) (Expression.eval_sound evaluated)
 
 inductive Skippable : Directive → Prop
-  | text : Skippable (.text ts)
+  | text : Skippable (.text ls)
+  | null : Skippable .null
   | define : Skippable (.define name value)
   | undef : Skippable (.undef name)
   | includeFile : Skippable (.includeFile name)
@@ -46,13 +116,16 @@ inductive Skippable : Directive → Prop
 
 /-- Local operational semantics. Entering and leaving included sources
     is handled by the file semantics. No rule accepts an active #error,
-    a stray branch, a second #else or an existing macro's redefinition. -/
+    a stray branch, a second #else or another definition of an existing macro. -/
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
-  | text : active s.stack = true → Expands s.defs [] ts out →
-      Step s (.text ts) s (.emit (compact out))
+  | text : active s.stack = true → Rescans s.defs (mark [] (joined ls)) out → pending s.defs out = false →
+      Step s (.text ls) s (.emit (compact (spell out)))
+  | null : active s.stack = true → Step s .null s (.emit [])
   | define : active st = true → defs.lookup name = none →
       Step ⟨defs, st⟩ (.define name value) ⟨(name, value) :: defs, st⟩ (.emit [])
+  | again : active s.stack = true → s.defs.lookup name = some old → old.same value = true →
+      Step s (.define name value) s (.emit [])
   | undef : active st = true →
       Step ⟨defs, st⟩ (.undef name) ⟨defs.filter (·.1 != name), st⟩ (.emit [])
   | includeFile : active s.stack = true →
@@ -91,12 +164,17 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
     cases stack with
     | nil => contradiction
     | cons => cases Option.some.inj h; exact .finish
-  | text ts =>
+  | text ls =>
     cases a : active stack <;> simp [step, a] at h
     · obtain ⟨rfl, rfl⟩ := h; exact .skip a .text
     · obtain ⟨_, result, eq⟩ := Option.bind_eq_some_iff.mp h
       cases Option.some.inj eq
-      exact .text a (expand_sound result)
+      obtain ⟨_, expansion, done, rfl⟩ := expandLines_sound result
+      exact .text a expansion done
+  | null =>
+    cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
+    · exact .skip a .null
+    · exact .null a
   | define name value =>
     cases a : active stack <;> simp [step, a, guard] at h
     · obtain ⟨rfl, rfl⟩ := h; exact .skip a .define
@@ -105,7 +183,11 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
         simp [defn] at h
         obtain ⟨rfl, rfl⟩ := h
         exact .define a defn
-      | some => simp [defn] at h; contradiction
+      | some old =>
+        cases same : old.same value <;> simp [defn, same] at h
+        · contradiction
+        · obtain ⟨rfl, rfl⟩ := h
+          exact .again a defn same
   | undef name =>
     cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
     · exact .skip a .undef

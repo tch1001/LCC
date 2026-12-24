@@ -7,6 +7,7 @@
    reach the stack. Other accesses through registers are accepted on lines
    marked as guarded, where the run of the Asm has to satisfy a condition. -/
 import LCC.X86.Binary.Calls.Stale
+import LCC.X86.AsmexpandProof.Raw
 
 namespace LCC.Binary.Calls
 
@@ -83,6 +84,17 @@ structure Line where
   emits : List Nat
   /-- The run has to satisfy a condition before this line. -/
   guard : Bool := false
+  /-- Line and the next one copy bytes: one step of `Raw.semantics`, with the
+      machine instructions of both. Control does not reach the next line. -/
+  mark : Bool := false
+
+/-- Conversions between floating-point and unsigned 64-bit numbers. Their
+    code is a part of the image and comes from the compiler's library, which
+    is written in assembly language. The numbers are distances to constants. -/
+inductive Helper where
+  | utod | utof
+  | dtou (compare sub add : Int)
+  deriving DecidableEq, Repr
 
 /-- An external function, and the link-time address where calls to it go. -/
 structure Import where
@@ -91,7 +103,12 @@ structure Import where
   addr : Nat
   name : String
   sig : Signature
+  /-- The function is this one, and its code is at the address. -/
+  helper : Option Helper := none
   deriving DecidableEq
+
+def Import.ef (x : Import) : ExternalFunction :=
+  if x.helper.isSome then .EF_runtime x.name x.sig else .EF_external x.name x.sig
 
 /-- What a function guarantees about RAX on return. -/
 structure Yield where
@@ -223,6 +240,48 @@ def Fn.code (f : Fn) : Asm.code := f.lines.map Line.instr
 /-- Decode from the bytes of the linked image. -/
 def Fn.fetch (f : Fn) (pc : Nat) : Option Instruction := decode.run ((f.body.drop pc).take 15)
 
+/-- Instructions and their positions. -/
+def Helper.code : Helper → List (Nat × Instruction)
+  | .dtou a b c =>
+    [(0,⟨8,.constantV none 0 a⟩),(8,⟨2,.jmp (some 3) 6⟩),
+      (10,⟨5,.vector (.toInt true true 0 0)⟩),(15,⟨1,.ret⟩),
+      (16,⟨8,.constantV (some .sub) 0 b⟩),(24,⟨5,.vector (.toInt true true 0 0)⟩),
+      (29,⟨7,.constant (some .add) 0 c⟩),(36,⟨1,.ret⟩)]
+  | k =>
+    let double := decide (k = .utod)
+    [(0,⟨3,.alu true .test 7 (.reg 7)⟩),(3,⟨2,.jmp (some 8) 10⟩),
+      (5,⟨4,.vector (.xor 0 0)⟩),(9,⟨5,.vector (.ofInt double true 0 7)⟩),(14,⟨1,.ret⟩),
+      (15,⟨3,.mov true 0 7⟩),(18,⟨3,.shift true .shr 0 (.imm 1)⟩),(21,⟨4,.alu true .and 7 (.imm 1)⟩),
+      (25,⟨3,.alu true .or 0 (.reg 7)⟩),(28,⟨4,.vector (.xor 0 0)⟩),(32,⟨5,.vector (.ofInt double true 0 0)⟩),
+      (37,⟨4,.vector (.arith double .add 0 0)⟩),(41,⟨1,.ret⟩)]
+
+/-- Addresses and contents of the constants. -/
+def Helper.words (addr : Nat) : Helper → List (Int × Nat)
+  | .dtou a b c => [(addr+8+a,0x43e0000000000000),(addr+24+b,0x43e0000000000000),(addr+36+c,0x8000000000000000)]
+  | _ => []
+
+def Helper.name : Helper → String
+  | .utod => "__compcert_i64_utod"
+  | .utof => "__compcert_i64_utof"
+  | .dtou .. => "__compcert_i64_dtou"
+
+def Helper.sig : Helper → Signature
+  | .utod => ⟨[.Xlong],.Xfloat,cc_default⟩
+  | .utof => ⟨[.Xlong],.Xsingle,cc_default⟩
+  | .dtou .. => ⟨[.Xfloat],.Xlong,cc_default⟩
+
+/-- A text at the address of an external function, as a function. -/
+def Fn.leaf (f : Fn) (x : Import) (body : Bytes) : Fn := { f with addr := x.addr, body := body }
+
+/-- The text of the image at the address is the code of this function, with
+    its constants. -/
+def Helper.Sound (k : Helper) (f : Fn) (x : Import) : Prop :=
+  x.name = k.name ∧ x.sig = k.sig ∧
+    (∃ c ∈ f.pool, c.1 = x.addr ∧ ∀ l ∈ k.code, (f.leaf x c.2).fetch l.1 = some l.2) ∧
+    ∀ w ∈ k.words x.addr, ∃ c ∈ f.pool, (c.1 : Int) = w.1 ∧ c.2 = digits 8 w.2
+
+instance (k : Helper) (f : Fn) (x : Import) : Decidable (k.Sound f x) := by unfold Helper.Sound; infer_instance
+
 /-- An instruction is the wanted operation. A 64-bit immediate may be in the
     pool, and `next` is the position after the instruction. -/
 def Fn.means (f : Fn) (next : Nat) (op want : Op) : Bool :=
@@ -245,7 +304,7 @@ def Fn.Reaches (f : Fn) (k : Nat) (A : Abs) (pc : Int) : Prop :=
 
 def Fn.reaches (f : Fn) (k : Nat) (A : Abs) (pc : Int) : Bool :=
   match f.lines[k]? with
-  | some ⟨_,some B,p,_,_⟩ => decide ((p : Int) = pc ∧ A.Entails B)
+  | some ⟨_,some B,p,_,_,_⟩ => decide ((p : Int) = pc ∧ A.Entails B)
   | _ => false
 
 theorem Fn.reaches_sound {f : Fn} {k A pc} (h : f.reaches k A pc = true) : f.Reaches k A pc := by
@@ -375,6 +434,59 @@ def Abs.moved (A : Abs) (rep : Bool) : Abs :=
     plain := other A.plain
     clean := other A.clean
     short := other A.short }
+
+/-- The offset of an operand of the form `o(%rsp)`. -/
+def own : Addrmode → Option Nat
+  | .Addrmode (some .RSP) none (.inl (.ofNat o)) => some o
+  | _ => none
+
+theorem own_inv {a o} (h : own a = some o) : a = .Addrmode (some .RSP) none (.inl (o : Int)) := by
+  unfold own at h
+  split at h
+  · cases h; rfl
+  · contradiction
+
+/-- An address in a variable. -/
+def Abs.Known (A : Abs) (a : Addrmode) : Prop := ∀ r ∈ parts a, num r ∈ A.clean
+
+instance (A : Abs) (a : Addrmode) : Decidable (A.Known a) := by unfold Abs.Known; infer_instance
+
+/-- The frame has the n bytes at an operand, or a variable has them. -/
+def Abs.Sourced (A : Abs) (n : Nat) (a : Addrmode) : Prop := (∃ o ∈ own a, o + n ≤ A.frame) ∨ A.Known a
+
+/-- A range of the frame which may be overwritten. -/
+def Abs.target (A : Abs) (n : Nat) (b : Addrmode) : Option Nat := (own b).filter fun o => decide (A.Clear o n)
+
+/-- The n bytes at b may be overwritten with those at a. Variables get those
+    of variables only. -/
+def Abs.Targeted (A : Abs) (n : Nat) (a b : Addrmode) : Prop :=
+  (A.target n b).isSome = true ∨ A.Known a ∧ A.Known b
+
+instance (A : Abs) (n : Nat) (a : Addrmode) : Decidable (A.Sourced n a) := by unfold Abs.Sourced; infer_instance
+
+instance (A : Abs) (n : Nat) (a b : Addrmode) : Decidable (A.Targeted n a b) := by
+  unfold Abs.Targeted; infer_instance
+
+/-- After n bytes were loaded into a register. They need not be a value. -/
+def Abs.passed (A : Abs) (r : Ireg) (n : Size) : Abs :=
+  let other (rs : List Reg) := rs.filter (· ≠ num r)
+  { A with
+    kept := other A.kept
+    link := A.link && decide (r ≠ .RAX)
+    plain := num r :: other A.plain
+    clean := num r :: other A.clean
+    short := if n = .b8 then other A.short else if n = .b4 then num r :: other A.short else A.short }
+
+/-- After n bytes were overwritten. `known` ones are from a variable. -/
+def Abs.covered (A : Abs) (n : Nat) (target : Option Nat) (known : Bool) : Abs :=
+  match target with
+  | none => A
+  | some o => { A with
+      spill := (if known ∧ n = 8 then [o] else []) ++ A.spill.filter fun p => decide (o + n ≤ p ∨ p + 8 ≤ o) }
+
+/-- After a load of n bytes at a, and a store of them at b. -/
+def Abs.through (A : Abs) (r : Ireg) (n : Size) (a b : Addrmode) : Abs :=
+  (A.passed r n).covered n.bytes (A.target n.bytes b) (decide (A.Known a))
 
 /-- String moves, with REP or not, and the size of an element. -/
 def strings : Asm.Instruction → Option (Bool × Size)
@@ -510,6 +622,13 @@ inductive Global (T : List Fn) (V : List Var) (f : Fn) (A : Abs) (next : Nat) (m
       Global T V f A next m a (.move m x)
   | symbol {id o disp} (place : Refers T V f id o next disp) :
       Global T V f A next m (.Addrmode none none (.inr (id,o))) (.rip m disp)
+
+/-- An operation on the memory at an operand, by an instruction which ends at
+    `next`. -/
+inductive Operand (T : List Fn) (V : List Var) (f : Fn) (next : Nat) (m : Move) : Addrmode → Op → Prop
+  | direct {a x} (place : address a = some x) : Operand T V f next m a (m.at x)
+  | symbol {id o disp} (place : Refers T V f id o next disp) :
+      Operand T V f next m (.Addrmode none none (.inr (id,o))) (.rip m disp)
 
 /-- Evidence that n bytes at an operand can be read: in the frame, in the
     arguments of the function, or in a variable. -/
@@ -1208,16 +1327,81 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
     rw [control_sound hc]
     exact certifyControl_sound hf h
 
+/-- A line which copies n bytes through a register together with the next
+    one. The register is not used in the second address. -/
+inductive Paired (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) :
+    List Nat → Asm.Instruction → Asm.Instruction → Prop
+  | mk {i i' r a b m1 m2 op1 op2} {n : Size} (form : AsmexpandProof.Raw.pair i i' = some (r,a,b,n.bytes))
+      (load : f.fetch pc = some ⟨m1,op1⟩) (source : Operand T V f (pc+m1) (.take n (num r)) a op1)
+      (store : f.fetch (pc+m1) = some ⟨m2,op2⟩) (target : Operand T V f (pc+m1+m2) (.store n (num r)) b op2)
+      (sp : r ≠ .RSP) (free : r ∉ parts b) (evidence : guard = true ∨ A.Sourced n.bytes a ∧ A.Targeted n.bytes a b)
+      (next : f.Reaches (k+2) (A.through r n a b) (pc+m1+m2)) : Paired T V f k A pc guard [pc,pc+m1] i i'
+
+def Size.of : Nat → Option Size
+  | 1 => some .b1 | 2 => some .b2 | 4 => some .b4 | 8 => some .b8 | _ => none
+
+theorem Size.of_bytes {n k} (h : Size.of k = some n) : n.bytes = k := by
+  unfold Size.of at h
+  split at h <;> first | (cases h; rfl) | contradiction
+
+def certifyOperand (V : List Var) (f : Fn) (next : Nat) (m : Move) (a : Addrmode) (op : Op) : Bool :=
+  match address a with
+  | some x => decide (op = m.at x)
+  | none => match a, op with
+    | .Addrmode none none (.inr (id,o)), .rip m' disp => decide (m' = m) && refers [] V f id o next disp
+    | _, _ => false
+
+theorem certifyOperand_sound {T V f next m a op} (h : certifyOperand V f next m a op = true) : Operand T V f next m a op := by
+  unfold certifyOperand at h
+  split at h
+  · next hx =>
+    rw [of_decide_eq_true h]
+    exact .direct hx
+  · split at h <;> try contradiction
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+    rw [of_decide_eq_true h1]
+    exact .symbol (refers_sound h2).variable
+
+def certifyPair (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) (emits : List Nat)
+    (i i' : Asm.Instruction) : Bool :=
+  match AsmexpandProof.Raw.pair i i', f.fetch pc with
+  | some (r,a,b,w), some ⟨m1,op1⟩ =>
+    match Size.of w, f.fetch (pc+m1) with
+    | some n, some ⟨m2,op2⟩ =>
+      certifyOperand V f (pc+m1) (.take n (num r)) a op1 && certifyOperand V f (pc+m1+m2) (.store n (num r)) b op2 &&
+        decide (r ≠ .RSP ∧ r ∉ parts b ∧ emits = [pc,pc+m1] ∧
+          (guard = true ∨ A.Sourced n.bytes a ∧ A.Targeted n.bytes a b)) &&
+        f.reaches (k+2) (A.through r n a b) (pc+m1+m2)
+    | _, _ => false
+  | _, _ => false
+
+theorem certifyPair_sound {T V f k A pc guard emits i i'} (h : certifyPair V f k A pc guard emits i i' = true) :
+    Paired T V f k A pc guard emits i i' := by
+  unfold certifyPair at h
+  split at h <;> try contradiction
+  next hp hf =>
+  split at h <;> try contradiction
+  next hw hf' =>
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1,h2⟩,h3,h4,rfl,h5⟩,h6⟩ := h
+  rw [← Size.of_bytes hw] at hp
+  exact .mk hp hf (certifyOperand_sound h1) hf' (certifyOperand_sound h2) h3 h4 h5 (Fn.reaches_sound h6)
+
 /-- All lines of one function, and the facts at its first instruction. -/
 structure Fn.Sound (T : List Fn) (V : List Var) (f : Fn) : Prop where
   entry : f.Reaches 0 (.entry f.given f.brief) 0
-  line : ∀ (k : Nat) l A, f.lines[k]? = some l → l.abs = some A →
-    A.Formed ∧ Certified T V f k A l.pc l.guard l.emits l.instr
+  line : ∀ (k : Nat) l A, f.lines[k]? = some l → l.abs = some A → A.Formed ∧
+    (l.mark = false → Certified T V f k A l.pc l.guard l.emits l.instr) ∧
+    (l.mark = true → ∃ l', f.lines[k+1]? = some l' ∧ Paired T V f k A l.pc l.guard l.emits l.instr l'.instr)
 
 def Fn.sound (T : List Fn) (V : List Var) (f : Fn) : Bool :=
   f.reaches 0 (.entry f.given f.brief) 0 && f.lines.zipIdx.all fun l =>
     match l.1.abs with
-    | some A => decide A.Formed && certify T V f l.2 A l.1
+    | some A => decide A.Formed && if l.1.mark then
+          match f.lines[l.2+1]? with
+          | some l' => certifyPair V f l.2 A l.1.pc l.1.guard l.1.emits l.1.instr l'.instr
+          | none => false
+        else certify T V f l.2 A l.1
     | none => true
 
 theorem Fn.sound_sound {T : List Fn} {V : List Var} {f : Fn} (h : f.sound T V = true) : f.Sound T V := by
@@ -1227,6 +1411,12 @@ theorem Fn.sound_sound {T : List Fn} {V : List Var} {f : Fn} (h : f.sound T V = 
   intro k l A h hA
   have := List.all_eq_true.mp hl (l,k) (List.mem_zipIdx_iff_getElem?.mpr h)
   simp only [hA, Bool.and_eq_true, decide_eq_true_eq] at this
-  exact ⟨this.1,certify_sound this.2⟩
+  obtain ⟨formed,h⟩ := this
+  refine ⟨formed,fun hm => ?_,fun hm => ?_⟩
+  · rw [hm, if_neg (by decide)] at h
+    exact certify_sound h
+  · rw [hm, if_pos rfl] at h
+    split at h <;> try contradiction
+    next l' hl' => exact ⟨l',hl',certifyPair_sound h⟩
 
 end LCC.Binary.Calls

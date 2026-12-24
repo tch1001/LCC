@@ -60,10 +60,10 @@ theorem At.fetch (placed : Placed zones img lib.entry mem₀ f base) (h : At zon
     rw [Expanded.bytes_append, Expand.bytes, ← h₂]
     simp only [List.length_singleton]
     omega
-  obtain ⟨nz, entry⟩ := placed.inside _ small
-  rw [← h.pc] at nz entry
+  have entry := placed.inside _ small
+  rw [← h.pc] at entry
   have word : Machine.fetch s = x.encode := by have := h₃ 0 x rfl; simpa [Machine.fetch] using this
-  refine .instruction nz entry ⟨fun j hj => ?_, fun y hy => ?_⟩ ?_
+  refine .instruction entry ⟨fun j hj => ?_, fun y hy => ?_⟩ ?_
   · rw [h.pc, BitVec.add_assoc, ← BitVec.ofNat_add]
     refine placed.runs _ ?_
     conv => rhs; rw [e]

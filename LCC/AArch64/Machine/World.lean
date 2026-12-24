@@ -89,14 +89,18 @@ structure Placed (zones : Zones) (img : Image) (library : Address → Option Ext
   code : ∃ out, lowerCode (img.env f base) base f.fn_code = some out ∧ Holds mem base out
   fixed : ∀ k, k < Expand.bytes f.fn_code → zones.fixed (base + BitVec.ofNat 64 k)
   runs : ∀ k, k < Expand.bytes f.fn_code → zones.executable (base + BitVec.ofNat 64 k)
-  inside : ∀ k, k < Expand.bytes f.fn_code → base + BitVec.ofNat 64 k ≠ 0 ∧ library (base + BitVec.ofNat 64 k) = none
+  inside : ∀ k, k < Expand.bytes f.fn_code → library (base + BitVec.ofNat 64 k) = none
 
 /-- The words `l` are at address `a`. -/
 structure Stub (zones : Zones) (mem : Memory) (a : Address) (l : List Word) : Prop where
   word : ∀ k x, l[k]? = some x → BitVec.ofNat 32 (readBytes mem (a + BitVec.ofNat 64 (4 * k)) 4) = x
-  place : ∀ k, k < l.length → (a + BitVec.ofNat 64 (4 * k)).toNat % 4 = 0 ∧ a + BitVec.ofNat 64 (4 * k) ≠ 0
+  place : ∀ k, k < l.length → (a + BitVec.ofNat 64 (4 * k)).toNat % 4 = 0
   fixed : ∀ k, k < 4 * l.length → zones.fixed (a + BitVec.ofNat 64 k)
   runs : ∀ k, k < 4 * l.length → zones.executable (a + BitVec.ofNat 64 k)
+
+def volatileAccess : Instruction → Bool
+  | .Pbuiltin (.EF_vload _) _ _ | .Pbuiltin (.EF_vstore _) _ _ => true
+  | _ => false
 
 /-- The program is loaded at the places given by `A`. -/
 structure World (A : Place) (zones : Zones) (img : Image) (library : Address → Option ExternalFunction)
@@ -105,10 +109,15 @@ structure World (A : Place) (zones : Zones) (img : Image) (library : Address →
   internal : ∀ b f, LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
     ∃ base, A b = some base ∧ Placed zones img library mem f base
   external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) →
-    ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef ∧ Stub zones mem a (img.stub ef)
+    ∃ a, A b = some a ∧ library a = some ef ∧ Stub zones mem a (img.stub ef)
   literal : ∀ dbl bits a, img.literal dbl bits = some a →
     BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits ∧
       ∀ k, k < (if dbl then 8 else 4) → zones.fixed (a + BitVec.ofNat 64 k) ∧ zones.readable (a + BitVec.ofNat 64 k)
+  /-- CompCert takes an access to a volatile variable for an event, with a value
+      that the surroundings choose. The machine has only memory, so a program
+      with volatile accesses may not have such variables. -/
+  devices : ∀ b f, LCC.Genv.find_funct_ptr ge b = some (.Internal f) → f.fn_code.any volatileAccess = true →
+    ∀ b', LCC.Genv.block_is_volatile ge b' = false
 
 variable {img : Image} {library : Address → Option ExternalFunction} {mem mem' : Memory}
 
@@ -136,11 +145,11 @@ theorem Stub.congr {a : Address} {l : List Word} (h : Stub zones mem a l) (hm : 
 
 theorem World.congr (h : World A zones img library ge mem) (hm : ∀ x, zones.fixed x → mem' x = mem x) :
     World A zones img library ge mem' := by
-  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_⟩
+  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_, h.devices⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, hb, hp.congr hm⟩
-  · obtain ⟨a, ha, nz, own, code⟩ := h.external b ef hf
-    exact ⟨a, ha, nz, own, code.congr hm⟩
+  · obtain ⟨a, ha, own, code⟩ := h.external b ef hf
+    exact ⟨a, ha, own, code.congr hm⟩
   · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
     exact ⟨by rw [readBytes_congr fun k hk => hm _ (hx k hk).1]; exact hr, hx⟩
 
@@ -148,12 +157,12 @@ theorem World.congr (h : World A zones img library ge mem) (hm : ∀ x, zones.fi
 theorem World.rights {zones' : Zones} (h : World A zones img library ge mem) (fixed : ∀ x, zones.fixed x → zones'.fixed x)
     (readable : ∀ x, zones.readable x → zones'.readable x) (executable : ∀ x, zones.executable x → zones'.executable x) :
     World A zones' img library ge mem := by
-  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_⟩
+  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_, h.devices⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, hb, hp.aligned, hp.check, hp.code, fun k hk => fixed _ (hp.fixed k hk),
       fun k hk => executable _ (hp.runs k hk), hp.inside⟩
-  · obtain ⟨a, ha, nz, own, code⟩ := h.external b ef hf
-    exact ⟨a, ha, nz, own, code.word, code.place, fun k hk => fixed _ (code.fixed k hk), fun k hk => executable _ (code.runs k hk)⟩
+  · obtain ⟨a, ha, own, code⟩ := h.external b ef hf
+    exact ⟨a, ha, own, code.word, code.place, fun k hk => fixed _ (code.fixed k hk), fun k hk => executable _ (code.runs k hk)⟩
   · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
     exact ⟨hr, fun k hk => ⟨fixed _ (hx k hk).1, readable _ (hx k hk).2⟩⟩
 
@@ -183,7 +192,7 @@ theorem World.linked (h : World A zones img library ge mem) (f : Function) (base
 
 theorem World.mono {A' : Place} (h : World A zones img library ge mem) (sub : ∀ b a, A b = some a → A' b = some a) :
     World A' zones img library ge mem := by
-  refine ⟨fun id b a hs ha => sub _ _ (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_, h.literal⟩
+  refine ⟨fun id b a hs ha => sub _ _ (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_, h.literal, h.devices⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, sub _ _ hb, hp⟩
   · obtain ⟨a, ha, ho⟩ := h.external b ef hf
@@ -196,7 +205,8 @@ structure PcRel (A : Place) (ge : Genv) (rs : Regset) (s : MState) : Prop where
     s.pc = base + BitVec.ofNat 64 (Expand.bytes (f.fn_code.take o.toNat)) ∧
     (needsCarry (f.fn_code.drop o.toNat) = true → Bit (rs (.CR .CC)) s.flags.c)
   external : ∀ b ef, rs .PC = .Vptr b POfs.zero → LCC.Genv.find_funct_ptr ge b = some (.External ef) → A b = some s.pc
-  null : rs .PC = Vnullptr → s.pc = 0
+  /-- Outside the program, at an address that is a number for it. -/
+  outside : ∀ n, rs .PC = .Vlong n → s.pc = n
 
 /-- Control at instruction `i` of the function `f` in block `b`. -/
 structure Here (A : Place) (zones : Zones) (img : Image) (library : Address → Option ExternalFunction)
@@ -280,7 +290,7 @@ theorem Here.step (h : Here A zones img library ge f b o base i rs s) (hpc : rs'
   · intro b' ef hpc' hf'
     obtain ⟨rfl, -⟩ := Val.Vptr.inj (hpc.symm.trans hpc')
     cases h.func.symm.trans hf'
-  · intro hpc'
+  · intro n hpc'
     cases hpc.symm.trans hpc'
 
 theorem Here.lower (h : Here A zones img library ge f b o base i rs s) :
@@ -357,7 +367,7 @@ theorem World.enter (h : World A zones img library ge mem) (hv : Rep A v w) (hpc
     · cases hpc'
       rw [hs, ha]
       exact congrArg some (BitVec.add_zero a).symm
-  · intro hpc'
+  · intro n hpc'
     rw [hpc] at hpc'
     cases v <;> simp only [Expanded.enter] at hpc' <;> try contradiction
     · cases hpc'

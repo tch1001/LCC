@@ -224,15 +224,24 @@ structure World.Fits (w : World) : Prop where
   range : ∀ b a n, w.place b = some (a,n) → 0 < a ∧ a + n < 2^64
   /-- Data is apart from the stack and from the caller's return slot. -/
   apart : ∀ b a n, w.place b = some (a,n) → a + n ≤ w.top - w.depth ∨ w.top + 8 ≤ a
-  single : ∀ b b' a n a' n', w.place b = some (a,n) → w.place b' = some (a',n') → b ≠ b' →
-    w.joined b = false ∨ w.joined b' = false → a + n ≤ a' ∨ a' + n' ≤ a
   solid : w.joined w.stk = false
 
-theorem World.Fits.injective {w : World} (h : w.Fits) {b o b' o' p}
-    (h1 : w.addr b o = some p) (h2 : w.addr b' o' = some p) (hj : w.joined b' = false) : b = b' ∧ o = o' := by
+/-- A byte in use. A data block has an address before its lifetime and keeps
+    it afterwards, but nothing is known about the contents then. -/
+def Live (w : World) (m : Mem) (b : LCC.Block) (o : Int) : Prop := b ≠ w.stk → Mem.perm m b o .Cur .Nonempty
+
+/-- Bytes in use of different data blocks have different addresses. -/
+def Single (w : World) (m : Mem) : Prop :=
+  ∀ b b' a n a' n' o o', w.place b = some (a,n) → w.place b' = some (a',n') → b ≠ b' →
+    w.joined b = false ∨ w.joined b' = false → 0 ≤ o → 0 ≤ o' → Mem.perm m b o .Cur .Nonempty →
+    Mem.perm m b' o' .Cur .Nonempty → (a : Int) + o ≠ a' + o'
+
+theorem World.Fits.injective {w : World} (h : w.Fits) {m : Mem} (single : Single w m) {b o b' o' p}
+    (h1 : w.addr b o = some p) (h2 : w.addr b' o' = some p) (hj : w.joined b' = false) (live : Live w m b o)
+    (live' : Live w m b' o') : b = b' ∧ o = o' := by
   have hr := h.room
   unfold World.addr at h1 h2
-  split at h1 <;> split at h2
+  split at h1 <;> rename_i hs <;> split at h2 <;> rename_i hs'
   · split at h1 <;> try contradiction
     split at h2 <;> try contradiction
     injection h1 with h1; injection h2 with h2
@@ -254,18 +263,18 @@ theorem World.Fits.injective {w : World} (h : w.Fits) {b o b' o' p}
       rw [hp] at hp'
       cases hp'
       exact ⟨rfl,by omega⟩
-    · have := h.single _ _ _ _ _ _ hp hp' hb (.inr hj)
+    · have := single _ _ _ _ _ _ _ _ hp hp' hb (.inr hj) (by omega) (by omega) (live hs) (live' hs')
       omega
 
 structure MemRel (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
-  cells : ∀ b o p, w.addr b o = some p → MRel w (cell m b o) (mm p)
+  cells : ∀ b o p, w.addr b o = some p → Live w m b o → MRel w (cell m b o) (mm p)
   fresh : ∀ o, o < outer - w.depth → cell m w.stk o = .Undef
 
 /-- Any load whose bytes all have an address. -/
 theorem MemRel.load {w m mm} (h : MemRel w m mm) {ch b o v} {p : Nat}
     (hc : Chunk ch) (hl : Mem.loadv ch m (.Vptr b o) = some v)
     (hp : ∀ i < width ch, w.addr b (POfs.unsigned o + i) = some (p+i)) : Rel w v (got ch mm p) := by
-  obtain ⟨_,rfl⟩ := loadv_inv hl
+  obtain ⟨ha,rfl⟩ := loadv_inv hl
   rw [hc.size]
   refine load_value hc (Mem.getN_length ..) ?_
   intro k c hk
@@ -273,7 +282,8 @@ theorem MemRel.load {w m mm} (h : MemRel w m mm) {ch b o v} {p : Nat}
   rw [Mem.getN_length] at hl
   rw [getN_get hl] at hk
   cases hk
-  exact h.cells _ _ _ (hp k hl)
+  have := hc.chunk
+  exact h.cells _ _ _ (hp k hl) fun _ => Mem.perm_implies _ _ _ _ _ _ (ha.1 _ (by omega)) (.perm_any_N _)
 
 /-- The bytes ys stand for the cells cs. -/
 def Matched (R : Memval → Nat → Prop) (cs : List Memval) (ys : Bytes) : Prop :=
@@ -299,9 +309,10 @@ theorem clean_encoded {w ch v x} (hc : Chunk ch) (hr : Rel w v x) (h : small ch 
 
 /-- Each cell with an address was either stored now, with its byte, or it
     has not changed on either side. -/
-theorem Put.cases {w : World} {m mm} (hw : w.Fits) {b o cs m'} (hj : w.joined b = false) {p : Nat} {ys : Bytes}
+theorem Put.cases {w : World} {m mm} (hw : w.Fits) (single : Single w m) {b o cs m'} (hj : w.joined b = false) {p : Nat} {ys : Bytes}
     (h : Put m b o cs m') (len : cs.length = ys.length)
-    (hp : ∀ i < cs.length, w.addr b (o + i) = some (p+i)) {b' o' p'} (ha : w.addr b' o' = some p') :
+    (hp : ∀ i < cs.length, w.addr b (o + i) = some (p+i)) {b' o' p'} (ha : w.addr b' o' = some p')
+    (live : Live w m b' o') :
     (∃ k : Nat, cs[k]? = some (cell m' b' o') ∧ ys[k]? = some (write mm p ys p')) ∨
     (cell m' b' o' = cell m b' o' ∧ write mm p ys p' = mm p') := by
   by_cases hin : b' = b ∧ o ≤ o' ∧ o' < o + cs.length
@@ -330,19 +341,21 @@ theorem Put.cases {w : World} {m mm} (hw : w.Fits) {b o cs m'} (hj : w.joined b 
         have hk : p' - p < cs.length := by omega
         have := hp (p'-p) hk
         rw [show p + (p'-p) = p' by omega] at this
-        obtain ⟨rfl,rfl⟩ := hw.injective ha this hj
+        obtain ⟨rfl,rfl⟩ := hw.injective single ha this hj live fun _ =>
+          Mem.perm_implies _ _ _ _ _ _ (h.allowed _ (by omega) (by omega)) (.perm_any_N _)
         exact hin ⟨rfl,by omega,by omega⟩
 
 /-- Any store whose bytes all have an address. -/
-theorem MemRel.put {w m mm} (h : MemRel w m mm) (hw : w.Fits) {b o cs m'} (hj : w.joined b = false) {p : Nat} {ys : Bytes}
+theorem MemRel.put {w m mm} (h : MemRel w m mm) (hw : w.Fits) (single : Single w m) {b o cs m'} (hj : w.joined b = false) {p : Nat} {ys : Bytes}
     (hst : Put m b o cs m') (hv : Matched (MRel w) cs ys)
     (hp : ∀ i < cs.length, w.addr b (o + i) = some (p+i)) : MemRel w m' (write mm p ys) := by
   constructor
-  · intro b' o' p' ha
-    rcases hst.cases (mm := mm) hw hj hv.1 hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
+  · intro b' o' p' ha live
+    have live : Live w m b' o' := fun hb => hst.perm.mp (live hb)
+    rcases hst.cases (mm := mm) hw single hj hv.1 hp ha live with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
     · exact hv.2 k _ _ hk hy
     · rw [hk, hy]
-      exact h.cells _ _ _ ha
+      exact h.cells _ _ _ ha live
   · intro o' ho
     by_cases hin : w.stk = b ∧ o ≤ o' ∧ o' < o + cs.length
     · exfalso
@@ -364,11 +377,11 @@ theorem MemRel.put {w m mm} (h : MemRel w m mm) (hw : w.Fits) {b o cs m'} (hj : 
       rw [hst.old _ _ out]
       exact h.fresh o' ho
 
-theorem MemRel.store {w m mm} (h : MemRel w m mm) (hw : w.Fits) {ch b o v m'} (hj : w.joined b = false) {p : Nat} {x : Word}
+theorem MemRel.store {w m mm} (h : MemRel w m mm) (hw : w.Fits) (single : Single w m) {ch b o v m'} (hj : w.joined b = false) {p : Nat} {x : Word}
     (hc : Chunk ch) (hv : Rel w v x) (hst : Mem.storev ch m (.Vptr b o) v = some m')
     (hp : ∀ i < width ch, w.addr b (POfs.unsigned o + i) = some (p+i)) :
     MemRel w m' (write mm p (digits (width ch) x.toNat)) :=
-  h.put hw hj (storev_put hst) (encoded_cells hc hv) (by rw [encode_val_length, hc.size]; exact hp)
+  h.put hw single hj (storev_put hst) (encoded_cells hc hv) (by rw [encode_val_length, hc.size]; exact hp)
 
 /-! ## Stack accesses by coordinate -/
 
@@ -410,22 +423,24 @@ theorem MemRel.stack_load {w m mm} (h : MemRel w m mm) (hw : w.Fits) (hb : Bound
     subst hv
     trivial
 
-theorem MemRel.stack_store {w m mm} (h : MemRel w m mm) (hw : w.Fits)
+theorem MemRel.stack_store {w m mm} (h : MemRel w m mm) (hw : w.Fits) (single : Single w m)
     {ch v m'} {k : Int} {x : Word} (hc : Chunk ch) (hn : width ch ≤ k) (hd : k ≤ w.depth)
     (hv : Rel w v x) (hst : Mem.storev ch m (.Vptr w.stk (ofs k)) v = some m') :
     MemRel w m' (write mm (BitVec.ofInt 64 (w.top-k)).toNat (digits (width ch) x.toNat)) := by
   have := hw.high
   have := hw.room
   rw [word_toNat (by omega) (by omega)]
-  exact h.store hw hw.solid hc hv hst (stack_addr hw hd hn)
+  exact h.store hw single hw.solid hc hv hst (stack_addr hw hd hn)
 
 /-! ## Data blocks -/
 
-/-- Accesses to data blocks stay inside them, and no cell there holds the
-    address of the stack or a return address. Code is not data. -/
+/-- Accesses to data blocks stay inside them, and no cell in use there holds the
+    address of the stack or a return address. Code is not data. A block may have a
+    header at negative offsets, which no instruction reaches. -/
 structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
-  bounded : ∀ b a n, w.place b = some (a,n) → ∀ o k p, Mem.perm m b o k p → 0 ≤ o ∧ o < n
-  clean : ∀ b a n, w.place b = some (a,n) → ∀ i : Nat, i < n → CleanCell w (cell m b i) (mm (a+i))
+  bounded : ∀ b a n, w.place b = some (a,n) → ∀ o k p, Mem.perm m b o k p → o < n
+  clean : ∀ b a n, w.place b = some (a,n) → ∀ i : Nat, Mem.perm m b i .Cur .Nonempty → CleanCell w (cell m b i) (mm (a+i))
+  single : Single w m
   inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   rest : w.full = true → ∀ b, w.place b = none → b ≠ w.stk → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   frozen : ∀ b, w.joined b = true → ∀ o k, ¬ Mem.perm m b o k .Writable
@@ -512,8 +527,10 @@ theorem Data.load {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o x v}
   cases hk
   have hz := hc.chunk
   have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
-  have := h.bounded _ _ _ hp _ _ _ (ha.1 (POfs.unsigned o + k) (by omega))
-  have := h.clean _ _ _ hp ((POfs.unsigned o).toNat + k) (by omega)
+  have he : (((POfs.unsigned o).toNat + k : Nat) : Int) = POfs.unsigned o + k := by omega
+  have := h.clean _ _ _ hp ((POfs.unsigned o).toNat + k) (by
+    rw [he]
+    exact Mem.perm_implies _ _ _ _ _ _ (ha.1 _ (by omega)) (.perm_any_N _))
   rw [show (((POfs.unsigned o).toNat + k : Nat) : Int) = POfs.unsigned o + k by omega, ← Nat.add_assoc, ← hx] at this
   exact this
 
@@ -523,9 +540,13 @@ theorem Data.put {w m mm} (h : Data w m mm) (hw : w.Fits) {b o cs m'} (hj : w.jo
     (hp : ∀ i < cs.length, w.addr b (o + i) = some (p+i))
     (hv : Matched (CleanCell w) cs ys ∨ w.place b = none) : Data w m' (write mm p ys) := by
   refine ⟨fun b' a n hp' o' k q hq => h.bounded _ _ _ hp' o' k q (hst.perm.mp hq),?_,
+    fun b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 h7 h8 =>
+      h.single b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 (hst.perm.mp h7) (hst.perm.mp h8),
     fun b hb o k q hq => h.inert b hb o k q (hst.perm.mp hq),fun hf b hp hb o k q hq => h.rest hf b hp hb o k q (hst.perm.mp hq),
     fun b hb o k hq => h.frozen b hb o k (hst.perm.mp hq)⟩
-  intro b' a n hp' i hi
+  intro b' a n hp' i live
+  have live := hst.perm.mp live
+  have hi : i < n := by have := h.bounded _ _ _ hp' _ _ _ live; omega
   have hb : b' ≠ w.stk := by
     intro e
     rw [e, hw.own] at hp'
@@ -536,22 +557,23 @@ theorem Data.put {w m mm} (h : Data w m mm) (hw : w.Fits) {b o cs m'} (hj : w.jo
     dsimp only
     rw [if_pos (by omega), Int.toNat_natCast]
   rcases hv with hv | hv
-  · rcases hst.cases (mm := mm) hw hj len hp ha with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
+  · rcases hst.cases (mm := mm) hw h.single hj len hp ha fun _ => live with ⟨k,hk,hy⟩ | ⟨hk,hy⟩
     · exact hv.2 k _ _ hk hy
-    · rw [hk, hy]; exact h.clean _ _ _ hp' i hi
+    · rw [hk, hy]; exact h.clean _ _ _ hp' i live
   · have hne : b' ≠ b := by
       intro e
       rw [e, hv] at hp'
       exact nomatch hp'
     rw [hst.old _ _ (.inl hne), write_other]
-    · exact h.clean _ _ _ hp' i hi
+    · exact h.clean _ _ _ hp' i live
     · rw [← len]
       by_cases hq : a + i < p ∨ p + cs.length ≤ a + i
       · exact hq
       · exfalso
         have := hp (a+i-p) (by omega)
         rw [show p + (a+i-p) = a+i by omega] at this
-        exact hne (hw.injective ha this hj).1
+        exact hne (hw.injective h.single ha this hj (fun _ => live) fun _ =>
+          Mem.perm_implies _ _ _ _ _ _ (hst.allowed _ (by omega) (by omega)) (.perm_any_N _)).1
 
 theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} (hj : w.joined b = false) {p : Nat} {x : Word} (hc : Chunk ch)
     (hst : Mem.storev ch m (.Vptr b o) v = some m') (hr : Rel w v x)
@@ -570,7 +592,7 @@ theorem Data.write {w m mm} (h : Data w m mm) (hw : w.Fits) (hm : MemRel w m mm)
       ∃ a n, w.place b = some (a,n) ∧ a ≤ x.toNat ∧ x.toNat + width ch ≤ a + n := by
   obtain ⟨a,n,hp',h1,h2,_,hb,he⟩ := h.address hw hc hp hr (storev_inv hst).1
   have hj := h.alone (storev_inv hst).1
-  exact ⟨hm.store hw hj hc hv hst he,h.store hw hj hc hst hv he (hs.imp_right .inl),hb,a,n,hp',h1,h2⟩
+  exact ⟨hm.store hw h.single hj hc hv hst he,h.store hw hj hc hst hv he (hs.imp_right .inl),hb,a,n,hp',h1,h2⟩
 
 /-! ## Comparing addresses -/
 
@@ -649,15 +671,14 @@ theorem Spot.apart {w m mm b o b' o'} (hw : w.Fits) (hd : Data w m mm) (h : Spot
   have := hw.room
   rcases h.cases hw with ⟨_,a,n,hp,he⟩ | ⟨rfl,he,lo,hi⟩ <;>
     rcases h'.cases hw with ⟨_,a',n',hp',he'⟩ | ⟨e,he',lo',hi'⟩ <;> (try exact (hb e.symm).elim) <;> rw [he, he']
-  · have := hd.bounded _ _ _ hp _ _ _ hv
-    have := hd.bounded _ _ _ hp' _ _ _ hv'
-    have := hw.single _ _ _ _ _ _ hp hp' hb hj
-    omega
+  · exact hd.single _ _ _ _ _ _ _ _ hp hp' hb hj (Int.natCast_nonneg _) (Int.natCast_nonneg _) hv hv'
   · have := hd.bounded _ _ _ hp _ _ _ hv
     have := hw.apart _ _ _ hp
+    have : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
     omega
   · have := hd.bounded _ _ _ hp' _ _ _ hv'
     have := hw.apart _ _ _ hp'
+    have : 0 ≤ POfs.unsigned o' := Int.natCast_nonneg _
     omega
 
 end LCC.Binary.Calls

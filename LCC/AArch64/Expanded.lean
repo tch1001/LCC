@@ -289,15 +289,28 @@ inductive Step [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (ge : Ge
         (undef_caller_save_regs rs)) .PC (enter ge (rs (.IR .X30)))) :
       Step abi rel ge (.State rs m) t (.State rs' m')
 
+/-- The place in the start-up code from which `main` is called, and to which
+    it returns. It is an address outside the program, so for the program it is
+    a number. By default this is 0, CompCert's null pointer. -/
+class _root_.LCC.AArch64.Caller where
+  address : Int64
+
+instance (priority := low) _root_.LCC.AArch64.Caller.null : Caller := ⟨0⟩
+
 /-- `size` bytes of stack, with the stack pointer at its upper end. -/
-inductive InitialState (size : Int) (p : Asm.Program) : State → Prop where
+inductive InitialState [Caller] (size : Int) (p : Asm.Program) : State → Prop where
   | intro (m₀ m : Mem) (stk : Block)
       (hmem : LCC.Genv.init_mem p = some m₀) (hstack : Mem.alloc m₀ 0 size = (m, stk)) :
       InitialState size p (.State (set (set (set (fun _ => .Vundef) .PC
         (LCC.Genv.symbol_address (LCC.Genv.globalenv p) p.prog_main POfs.zero))
-        (.IR .X30) Vnullptr) .SP (.Vptr stk (POfs.repr size))) m)
+        (.IR .X30) (.Vlong Caller.address)) .SP (.Vptr stk (POfs.repr size))) m)
 
-def semantics [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
+/-- `main` has returned. -/
+inductive FinalState [Caller] : State → Int32 → Prop where
+  | intro (rs : Regset) (m : Mem) (r : Int32) (hpc : rs .PC = .Vlong Caller.address) (hresult : rs (.IR .X0) = .Vint r) :
+      FinalState (.State rs m) r
+
+def semantics [Caller] [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
     (p : Asm.Program) : Smallstep.Semantics :=
   Smallstep.Semantics.ofGenv (Step abi rel) (InitialState size p) FinalState (LCC.Genv.globalenv p)
 
@@ -430,7 +443,7 @@ private theorem step_determ [ExternalCalls] {abi : Archi.AbiKind} {rel : Relocat
       obtain ⟨rfl, rfl⟩ := eq ht
       rw [hr, hr']
 
-theorem semantics_determinate [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
+theorem semantics_determinate [Caller] [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int)
     (p : Asm.Program) : Smallstep.Determinate (semantics abi rel size p) := by
   constructor
   · exact fun _ _ _ _ _ h h' => step_determ h h'

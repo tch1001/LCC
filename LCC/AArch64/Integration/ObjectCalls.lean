@@ -43,7 +43,7 @@ theorem linked_csem [ExternalCalls] (h : Execution opts name text c) {X : Object
     (run : UnitBehaves temps X c.typed t r) {p : Csyntax.program} (ok : linkedPasses opts name c temps p) :
     ∀ b, ProgramBehaves (Csem.semantics p) b ↔ b = .Terminates t r :=
   let ⟨passes, unit⟩ := Bool.and_eq_true_iff.mp ok
-  linkedUnit_behaviors unit hX (h.unit_linked passes hX.natural run)
+  linkedUnit_behaviors unit hX (h.unit_linked passes hX.natural hX.local_ run)
 
 /-- As `compileObjects`, for a unit that imports functions. -/
 def compileLinked (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int)
@@ -123,7 +123,7 @@ theorem wide_csem (h : Execution opts name text c) (hX : Agrees X) (hP : Plain X
     (run : UnitBehaves temps X c.typed t r) (passes : unitPasses temps opts name c)
     (unit : wideUnit c.tr.c2cState c.tr.cAst (importsOf c.tr) (wideSource c.tr).program) :
     ∀ b, ProgramBehaves (Csem.semantics (wideSource c.tr).program) b ↔ b = .Terminates t r :=
-  wideUnit_behaviors unit hX (.inr hP) (h.unit_linked passes hX.natural run)
+  wideUnit_behaviors unit hX (.inr hP) (h.unit_linked passes hX.natural hX.local_ run)
 
 /-- **A unit with calls like `printf("%d", x)`, to expanded assembly.** `q` is
     the compiler's code for the unit, and `q'` the same code with an import
