@@ -131,6 +131,26 @@ def assignment (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
   | true, .mk (.EBinop .Ocomma c x _) _ => .mk (.EBinop .Ocomma c (.mk (.EBinop .Oassign a' x u) t) t) t
   | _, b' => .mk (.EBinop .Oassign a' b' u) t
 
+mutual
+/-- There is a compound literal in the expression. -/
+def withLiteral : C.exp → Bool
+  | .mk (.EUnop _ e) _ | .mk (.ECast _ e) _ => withLiteral e
+  | .mk (.EBinop _ a b _) _ => withLiteral a || withLiteral b
+  | .mk (.EConditional c a b) _ => withLiteral c || (withLiteral a || withLiteral b)
+  | .mk (.ECall f as) _ => withLiteral f || withLiterals as
+  | .mk (.ECompound _ _) _ => true
+  | _ => false
+
+def withLiterals : List C.exp → Bool
+  | [] => false
+  | e :: es => withLiteral e || withLiterals es
+end
+
+/-- An assignment of an initializer. If the driver puts other assignments
+    before the call, it does not see that the value is a call. -/
+def setting (a b a' b' : C.exp) (u t : C.typ) : C.exp :=
+  if withLiteral b then .mk (.EBinop .Oassign a' b' u) t else assignment N a b a' b' u t
+
 /-- The address of the object `σ` after the assignments to it. -/
 def chain (σ : C.ident) (t : C.typ) : List C.exp → C.exp
   | [] => .mk (.EUnop .Oaddrof (.mk (.EVar σ) t)) (.TPtr t [])
@@ -172,7 +192,7 @@ def passList (k : Nat) : List C.exp → List C.exp
 
 /-- The assignments of an initializer to the object `σ`. -/
 def passInit (k : Nat) (σ : C.ident) (path : C.exp) : C.init → List C.exp
-  | .Init_single e => [assignment N path e (into σ path) (pass k e) path.etyp path.etyp]
+  | .Init_single e => [setting N path e (into σ path) (pass k e) path.etyp path.etyp]
   | .Init_array is =>
       match N.unroll path.etyp with
       | .TArray t (some n) _ => passElements k σ path t n.toNat 0 is
@@ -196,6 +216,13 @@ end
 /-- An expression in the form of the driver. -/
 def passFull (k : Nat) (e : C.exp) : C.exp := full N (pass N base k e)
 
+/-- A step of an initializer. -/
+def passStep (k : Nat) (e : C.exp) : C.exp :=
+  match e with
+  | .mk (.EBinop .Oassign a b u) t =>
+      setting N a b (pass N base (k + (temps N b).length) a) (pass N base k b) u t
+  | e => effect N e (pass N base k e)
+
 /-- An assignment of an initializer. The right side is an expression of its own. -/
 def step (e : C.exp) : C.exp :=
   match e with
@@ -209,7 +236,7 @@ def passDo (k : Nat) (e : C.exp) : C.stmt := here (.Sdo (full N (effect N e (pas
 
 def passDos (k : Nat) : List C.exp → List C.stmt
   | [] => []
-  | e :: es => here (.Sdo (step N (effect N e (pass N base (k + (tempsList N es).length) e)))) :: passDos k es
+  | e :: es => here (.Sdo (step N (passStep N base (k + (tempsList N es).length) e))) :: passDos k es
 
 def passDecl (k : Nat) : C.decl → List C.stmt
   | .mk s id ty i =>
