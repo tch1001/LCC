@@ -119,7 +119,8 @@ def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List (Nat × Nat)
 
 /-- Constants of the code: floating-point numbers, masks, 64-bit integers. The
     compiler places them outside of all variables. They are in a segment
-    which is not writable, and no relocation applies to them. -/
+    which is not writable, and no relocation applies to them. The masks have
+    to be aligned, as their instructions require. -/
 def Image.pool (u : Image) : List (Nat × Bytes) :=
   let vs := (variableIds u.program).filterMap fun id => (u.at 1 id).map fun x => (x.val.1.addr,x.val.1.size)
   let xs := (definedIds u.program).flatMap fun id => match u.at 2 id with
@@ -129,7 +130,7 @@ def Image.pool (u : Image) : List (Nat × Bytes) :=
   let gs := segments u.exe
   xs.eraseDups.filterMap fun x =>
     if vs.all (fun v => decide (Separate x.1 x.2 v.1 v.2)) && rs.all fun r => decide (Separate x.1 x.2 r.addr 8) then
-      (gs.find? fun g => decide (g.Contains x.1 x.2 ∧ g.flags / 2 % 2 = 0)).map fun g => (x.1,g.bytes u.exe x.1 x.2)
+      (gs.find? fun g => decide (g.Contains x.1 x.2 ∧ g.flags / 2 % 2 = 0 ∧ (x.2 = 16 → x.1 % 16 = 0))).map fun g => (x.1,g.bytes u.exe x.1 x.2)
     else none
 
 /-- The parts of the program as symbols of the image, with the constants of
