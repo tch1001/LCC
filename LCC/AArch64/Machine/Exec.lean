@@ -229,6 +229,13 @@ def multiply (op : Mul) (m a n : BitVec 64) : BitVec 64 :=
   | .smulh => ((n.signExtend 128 * m.signExtend 128) >>> 64).setWidth 64
   | .umulh => ((n.setWidth 128 * m.setWidth 128) >>> 64).setWidth 64
 
+/-- SMULH and UMULH have no third operand, and its field is 31. Other values
+    are unpredictable. -/
+def Mul.accepts (op : Mul) (a : Reg) : Bool :=
+  match op with
+  | .smulh | .umulh => a == 31
+  | .madd _ | .msub _ => true
+
 /-! ## Loads and stores -/
 
 /-- Log2 of the number of bytes accessed. -/
@@ -475,7 +482,8 @@ def exec (i : Inst) (s : MState) : Option MState :=
     some (s.setR d (if sf then r else (r.setWidth 32).setWidth 64)).next
   | .alu2 sf op m n d => some (s.setR d (sized sf (alu2 op) (s.r n) (s.r m))).next
   | .alu1 sf op n d => some (s.setR d (alu1 sf op (s.r n))).next
-  | .mul op m a n d => some (s.setR d (multiply op (s.r m) (s.r a) (s.r n))).next
+  | .mul op m a n d =>
+    if op.accepts a then some (s.setR d (multiply op (s.r m) (s.r a) (s.r n))).next else none
   | .float1 op n d => some (s.setD d (float1 op (s.d n))).next
   | .float2 double op m n d => some (s.setD d (float2 double op (s.d n) (s.d m))).next
   | .float3 double negate sub m a n d =>

@@ -89,6 +89,10 @@ namespace LCC.AArch64
 #print axioms Executable.linux_heap_run
 #print axioms Machine.Elf.maps_one
 #print axioms Executable.linux_units_heap
+#print axioms Executable.linux_overflow_signal
+#print axioms Executable.linux_units_signal
+#print axioms Executable.linux_heap_signal
+#print axioms Executable.linux_units_heap_signal
 
 namespace Machine
 open Asm
@@ -185,6 +189,21 @@ def runFor (fuel : Nat) (s : MState) : Option Int32 :=
 
 -- bl 0x400100; mov x8, #94; svc #0
 #guard Elf.startWords 0x4000e8 0x400100 == [0x94000006#32, 0xd2800bc8#32, 0xd4000001#32]
+
+/-! ## Unpredictable words
+
+The field of the third operand of SMULH and UMULH is 31; with another value
+the manual leaves the result open, and so does the machine. The assemblers
+write 31 (`tests/aarch64-forms.py`), and so does the compiler. -/
+
+-- smulh x0, x1, x2 and the same word with 3 in the field
+#guard (decode 0x9b427c20#32).map (·.encode) == some 0x9b427c20#32
+#guard decode 0x9b427c20#32 == some (.mul .smulh 2 31 1 0)
+#guard decode 0x9b420c20#32 == some (.mul .smulh 2 3 1 0)
+example (s : MState) : (exec (.mul .smulh 2 31 1 0) s).isSome = true := rfl
+example (s : MState) : exec (.mul .smulh 2 3 1 0) s = none := rfl
+example (s : MState) : exec (.mul .umulh 2 0 1 0) s = none := rfl
+example (s : MState) : (exec (.mul (.madd true) 2 3 1 0) s).isSome = true := rfl
 
 end Machine
 end LCC.AArch64
