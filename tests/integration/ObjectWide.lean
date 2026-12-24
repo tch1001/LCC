@@ -118,8 +118,6 @@ private def body (s : String) : String :=
 -- The fields of one carrier count as the same bytes, so this has no order.
 #guard undefined "struct S{unsigned a:3; unsigned b:4;} g; int main(void){g.a=g.b=5; return g.a;}"
 #guard undefined "struct S{unsigned a:3; unsigned b:4;} g; int main(void){return g.a + g.b++;}"
--- The tree of an initializer has another type for the field than C2C.
-#guard unsupported "struct S{unsigned a:3; unsigned b:4;}; int main(void){struct S s={1,2}; return s.b;}"
 
 /-! Unary plus on narrow types, which C2C leaves out. -/
 #guard expanded "int printf(const char *, ...);
@@ -136,8 +134,32 @@ private def body (s : String) : String :=
   int main(void){ unsigned char c[2] = {200, 7}; int r = f(c, -3, 1); unsigned short u = 65535; long l = +u; l += +(unsigned char)(l + 5);
     printf(\"%ld\\n\", l); return +c[0] + r + (int)(l >> 12); }"
   == some (213, "200 -3 1 1418 7.0\n65539\n")
--- The range of an unsigned value matters. It is known for objects and casts.
-#guard unsupported "unsigned char f(void){ return 200; } int main(void){ return +f(); }"
+-- The range of an unsigned value matters. It is known for objects, casts, assignments and calls.
+#guard expanded "unsigned char f(void){ return 200; } int main(void){ return +f(); }" == some (200, "")
+#guard expanded "int g; unsigned short f(int x){ g = x; return x; }
+  int main(void){ unsigned char c = 250, *p = &c; static struct { unsigned char m : 3; unsigned short n; } s = {7, 9};
+    long l = +(c += 10); l += +c++; l += +(g, *p); l = l * 100 + +(*p = 255 + 4); l += (g++, +(g++, c)) << 1;
+    l += +f(65536 + 7) + +--*p + +(s.n = 65535) + +(s.m = 9); l += (g > 3 ? +c : 1L); l += +(g ? c : *p);
+    return (int)(l % 251); }" == some (92, "")
+
+/-! Functions without a prototype, calls without arguments. A call with
+    arguments has no behavior in CompCert C, and a function of the unit has
+    another type than such a declaration. -/
+#guard expanded "int getchar(); int f(); int main(void){ int (*p)() = 0; return p == 0; }" == some (1, "")
+#guard undefined "int h(); int main(void){ return h(); }"
+#guard unsupported "int h(); int main(void){ return h(1); }"
+
+/-! Initializers of bit-fields have the declared type, other assignments the
+    type of the values. -/
+#guard prints "struct x { unsigned a : 1; unsigned b : 2; int c : 3; unsigned char d : 4; int e; } g;
+  int f(int x, int y, int z){ static struct x s; struct x *c = &s; g.a = x; g.b = y; c->c = z; c->c += (g.b - g.a) * c->c; return c->c; }
+  int main(void){ g.d = 15; int r = f(1, 2, 1); return r + g.d + (int)sizeof(struct x); }" == some (25, "")
+-- The bytes around the first field of a new object have no value, as in CompCert C.
+#guard undefined "struct x { unsigned a : 1; unsigned b : 2; }; int main(void){ struct x s = {1, 2}; return s.b; }"
+
+/-! Several declarations of one global, and structures without a definition. -/
+#guard expanded "struct hidden; struct s { struct hidden *h; int n; } v; int x; int x = 3; int x; int y, y;
+  int main(void){ v.n = x + y; return v.h == 0 ? v.n : 9; }" == some (3, "")
 #guard expanded "char f(void){ return 100; } int main(void){ return +f(); }" == some (100, "")
 
 /-- The theorem for one file, as a source proof would use it. -/
