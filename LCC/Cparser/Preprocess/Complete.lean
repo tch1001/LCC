@@ -11,11 +11,11 @@ theorem Parses.complete (h : Parses input ds) : input.mapM line = some ds := by
   | nil => rfl
   | cons hd _ ih => simp [List.mapM_cons, hd, ih]
 
-theorem Reads.complete (h : Reads source ds) : readSource source = some ds := by
+theorem Reads.complete (h : Reads file source ds) : readSource file source = some ds := by
   obtain ⟨ts, ls, lexical, parse, rfl⟩ := h
-  exact Option.bind_eq_some_iff.mpr ⟨ts, lexical.complete, by simp [lines, parse.complete]⟩
+  exact Option.bind_eq_some_iff.mpr ⟨ts, numbered_iff.mpr lexical, by simp [lines, parse.complete]⟩
 
-theorem expandLines_complete (h : Rescans defs (mark [] (joined ls)) out) (done : pending defs out = false) :
+theorem expandLines_complete (h : Rescans defs (joined ls) out) (done : pending defs out = false) :
     Sufficient (fun fuel => expandLines fuel defs ls = some (spell out)) := by
   obtain ⟨n, ok⟩ := h.complete
   refine ⟨n, fun fuel bound => ?_⟩
@@ -72,9 +72,9 @@ theorem Step.complete (h : Step s d next act) :
 
 /-- Both directive depth and macro expansion depth may exceed the chosen
     threshold independently. They need not equal one another. -/
-theorem Processes.complete (h : Processes headers s ds final ts) :
+theorem Processes.complete (h : Processes headers paths s ds final ts) :
     ∃ n, ∀ budget fuel, n ≤ budget → n ≤ fuel →
-      process headers budget fuel s ds = some (final, ts) := by
+      process headers paths budget fuel s ds = some (final, ts) := by
   induction h with
   | nil => exact ⟨0, fun _ _ _ _ => by simp [process]⟩
   | emit hd _ ih =>

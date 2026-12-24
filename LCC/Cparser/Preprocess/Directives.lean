@@ -84,7 +84,7 @@ def condition (ts : Tokens) : Option Condition := do
 
 inductive Directive where
   /-- Lines without a directive between them. -/
-  | text (lines : List Tokens)
+  | text (lines : List Marked)
   | null
   | define (name : String) (value : Macro)
   | undef (name : String)
@@ -120,13 +120,13 @@ def control (keyword : String) (args : Tokens) : Option Directive := do
     | _, _ => none
   else return (simple keyword args).getD .error
 
-def line (ts : Tokens) : Option Directive :=
-  match trimLeft ts with
+def line (ts : Marked) : Option Directive :=
+  match trimLeft (spell ts) with
   | "#" :: rest | "%:" :: rest =>
     match trimLeft rest with
     | [] => some .null
     | key :: args => control key args
-  | _ => some (.text [trimmed ts])
+  | _ => some (.text [Marked.trimmed ts])
 
 /-- Lines of text that follow each other are one text, since a macro call
     can go on in the next line. A directive ends the text. -/
@@ -136,43 +136,50 @@ def merge : List Directive → List Directive
     | .text a, .text b :: ds => .text (a ++ b) :: ds
     | d, ds => d :: ds
 
-def lines (ts : Tokens) : Option (List Directive) :=
-  ((ts.splitOn "\n").mapM line).map merge
+/-- The tokens of a source with their places in the file with this name. -/
+def placed (file : Option String) (ts : List (String × Nat)) : Marked :=
+  ts.map fun t => (t.1, ⟨[], [], some ⟨file, t.2⟩⟩)
+
+/-- The lines of a source after phase 3. -/
+def split (ts : Marked) : List Marked := ts.splitOnP (·.1 == "\n")
+
+def lines (ts : Marked) : Option (List Directive) := ((split ts).mapM line).map merge
 
 /-- The tokens of some lines. The end of a line is white space. -/
-def joined : List Tokens → Tokens
+def joined : List Marked → Marked
   | [] => []
-  | l :: ls => l ++ " " :: joined ls
+  | l :: ls => l ++ (" ", .none) :: joined ls
 
 /-- The number of open parentheses after a line. -/
-def nesting (depth : Nat) (ts : Tokens) : Nat :=
-  ts.foldl (fun n t => if t == "(" then n + 1 else if t == ")" then n - 1 else n) depth
+def nesting (depth : Nat) (ts : Marked) : Nat :=
+  ts.foldl (fun n t => if t.1 == "(" then n + 1 else if t.1 == ")" then n - 1 else n) depth
 
 /-- Cut the lines where no parenthesis is open and the next line does not
     open one. Most calls are inside of such a part. -/
-def parts (depth : Nat) : List Tokens → List Tokens
+def parts (depth : Nat) : List Marked → List Marked
   | [] => []
   | l :: ls =>
     let depth := nesting depth l
     match parts depth ls with
-    | [] => [l ++ [" "]]
+    | [] => [l ++ [(" ", .none)]]
     | p :: ps =>
-      if depth != 0 || (ls.find? (· != [])).any (·.head? == some "(") then (l ++ " " :: p) :: ps
-      else (l ++ [" "]) :: p :: ps
+      if depth != 0 || (ls.find? (!·.isEmpty)).any (·.head?.any (·.1 == "(")) then
+        (l ++ (" ", .none) :: p) :: ps
+      else (l ++ [(" ", .none)]) :: p :: ps
 
 /-- Do the parts begin with a parenthesis? -/
-def opens : List Tokens → Bool
+def opens : List Marked → Bool
   | [] => false
-  | p :: ps => match trimLeft p with
+  | p :: ps => match Marked.trimLeft p with
     | [] => opens ps
-    | t :: _ => t == "("
+    | t :: _ => t.1 == "("
 
 /-- Expand each part on its own, if no call goes over its end. -/
-def expandParts (fuel : Nat) (defs : Macros) : List Tokens → Option Marked
+def expandParts (fuel : Nat) (defs : Macros) : List Marked → Option Marked
   | [] => some []
   | p :: ps =>
     if opens ps then none
-    else (rescan defs fuel (mark [] p)).bind fun v => (expandParts fuel defs ps).map (v ++ ·)
+    else (rescan defs fuel p).bind fun v => (expandParts fuel defs ps).map (v ++ ·)
 
 /-- Does the text end in the name of a function-like macro? The call could go
     on after the directive that ends the text. -/
@@ -184,8 +191,8 @@ def pending (defs : Macros) (out : Marked) : Bool :=
     | _ => false
 
 /-- Expand the lines of a text in parts, and all at once if this fails. -/
-def expandLines (fuel : Nat) (defs : Macros) (ls : List Tokens) : Option Tokens :=
-  ((expandParts fuel defs (parts 0 ls)).or (rescan defs fuel (mark [] (joined ls)))).bind fun v =>
+def expandLines (fuel : Nat) (defs : Macros) (ls : List Marked) : Option Tokens :=
+  ((expandParts fuel defs (parts 0 ls)).or (rescan defs fuel (joined ls))).bind fun v =>
     if pending defs v then none else some (spell v)
 
 def definedValue (defs : Macros) (name : String) : String :=

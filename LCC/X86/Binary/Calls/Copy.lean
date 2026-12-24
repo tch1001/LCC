@@ -95,24 +95,31 @@ theorem From.reads {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm}
     exact .inr ⟨rfl,i,ho,hi,by omega⟩
 
 /-- Where n bytes are written, for the target of a copy. -/
-theorem Into.place {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A} {j n : Nat} {cells sb so db d} {ys : Bytes}
-    (h : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
+theorem Into.goal {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A} {j n : Nat} {cells src db d} {ys : Bytes}
+    (h : Into E.table E.vars rs m A n cells src (.Vptr db d))
     (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hd : Data E.w m mm) (hv : Matched (MRel E.w) cells ys)
-    (global : (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
+    (global : ∀ sb so, src = .Vptr sb so → (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
     (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
       Active E.table m E.w.stk A (POfs.unsigned (ofs (j : Int))) lo hi ∧
         lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi := by
   rcases h with ⟨hg,tame⟩ | ⟨p,lo,hi,hp,active,h1,h2⟩
   · refine .inl ⟨hg.placed good sp hd,?_⟩
     rcases tame with ⟨c,p,he,hg⟩ | ht
-    · injection he with he
-      subst he
-      exact global (hg.placed good sp hd)
+    · exact global _ _ he (hg.placed good sp hd)
     · exact ⟨hv.1,fun i c z hc hz => (ht c (List.mem_of_getElem? hc)).clean good sp hd (hv.2 i c z hc hz)⟩
   · rw [sp] at hp
     injection hp with hb hp
     subst hb hp
     exact .inr ⟨rfl,lo,hi,active,h1,h2⟩
+
+theorem Into.place {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm A} {j n : Nat} {cells sb so db d} {ys : Bytes}
+    (h : Into E.table E.vars rs m A n cells (.Vptr sb so) (.Vptr db d))
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (j : Int))) (hd : Data E.w m mm) (hv : Matched (MRel E.w) cells ys)
+    (global : (E.w.place sb).isSome = true → Matched (CleanCell E.w) cells ys) :
+    (E.w.place db).isSome = true ∧ Matched (CleanCell E.w) cells ys ∨ db = E.w.stk ∧ ∃ lo hi,
+      Active E.table m E.w.stk A (POfs.unsigned (ofs (j : Int))) lo hi ∧
+        lo ≤ POfs.unsigned d ∧ POfs.unsigned d + n ≤ hi :=
+  h.goal good sp hd hv fun _ _ e => by cases e; exact global
 
 /-- The bytes read stand for the cells read. -/
 theorem Scene.source {E : Env} {ge : genv} (good : E.Good ge) {m : LCC.Mem} {mm : Machine.Mem} {A e cs args result j n cells sb so}

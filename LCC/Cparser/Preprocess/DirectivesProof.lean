@@ -17,7 +17,7 @@ inductive Chooses (defs : Macros) : Bool → Condition → Bool → Prop
   | inactive : Chooses defs false test false
   | test : Truth defs test b → Chooses defs true (neg, test) (neg != b)
 
-theorem parts_flatten (depth : Nat) (ls : List Tokens) : (parts depth ls).flatten = joined ls := by
+theorem parts_flatten (depth : Nat) (ls : List Marked) : (parts depth ls).flatten = joined ls := by
   induction ls generalizing depth with
   | nil => rfl
   | cons l ls ih =>
@@ -28,25 +28,14 @@ theorem parts_flatten (depth : Nat) (ls : List Tokens) : (parts depth ls).flatte
     · rename_i h; rw [h] at this
       split <;> simp [← this]
 
-theorem opens_sound {ps : List Tokens} (h : opens ps = false) : Uncalled (mark [] ps.flatten) := by
+theorem opens_sound {ps : List Marked} (h : opens ps = false) : Uncalled ps.flatten := by
   intro off rest e
-  have key : ∀ (ts : Tokens), Marked.trimLeft (mark [] ts) = mark [] (trimLeft ts) := by
-    intro ts
-    induction ts with
-    | nil => rfl
-    | cons t ts ih =>
-      unfold Marked.trimLeft trimLeft mark at ih ⊢
-      rw [List.map_cons, List.dropWhile_cons, List.dropWhile_cons]
-      by_cases hs : t = " "
-      · simpa [hs] using ih
-      · simp [hs]
-  rw [key] at e
-  clear key
   induction ps with
   | nil => contradiction
   | cons p ps ih =>
-    have split (q : Tokens) : trimLeft (p ++ q) = if trimLeft p = [] then trimLeft q else trimLeft p ++ q := by
-      unfold trimLeft
+    have split (q : Marked) : Marked.trimLeft (p ++ q) =
+        if Marked.trimLeft p = [] then Marked.trimLeft q else Marked.trimLeft p ++ q := by
+      unfold Marked.trimLeft
       rw [List.dropWhile_append]
       simp only [List.isEmpty_iff]
     rw [List.flatten_cons, split] at e
@@ -60,8 +49,8 @@ theorem opens_sound {ps : List Tokens} (h : opens ps = false) : Uncalled (mark [
       cases e
       contradiction
 
-theorem expandParts_sound {ps : List Tokens} {out : Marked} (h : expandParts fuel defs ps = some out) :
-    Rescans defs (mark [] ps.flatten) out := by
+theorem expandParts_sound {ps : List Marked} {out : Marked} (h : expandParts fuel defs ps = some out) :
+    Rescans defs ps.flatten out := by
   induction ps generalizing out with
   | nil => cases h; exact .nil
   | cons p ps ih =>
@@ -72,10 +61,10 @@ theorem expandParts_sound {ps : List Tokens} {out : Marked} (h : expandParts fue
       obtain ⟨v, first, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨w, rest, rfl⟩ := Option.map_eq_some_iff.mp h
       have := ((rescan_sound defs fuel).1 _ _ first).append (ih rest) (opens_sound (by simpa using no))
-      simpa [mark] using this
+      simpa using this
 
 theorem expandLines_sound (h : expandLines fuel defs ls = some out) :
-    ∃ v, Rescans defs (mark [] (joined ls)) v ∧ pending defs v = false ∧ out = spell v := by
+    ∃ v, Rescans defs (joined ls) v ∧ pending defs v = false ∧ out = spell v := by
   obtain ⟨v, some, h⟩ := Option.bind_eq_some_iff.mp h
   split at h
   · contradiction
@@ -119,7 +108,7 @@ inductive Skippable : Directive → Prop
     a stray branch, a second #else or another definition of an existing macro. -/
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
-  | text : active s.stack = true → Rescans s.defs (mark [] (joined ls)) out → pending s.defs out = false →
+  | text : active s.stack = true → Rescans s.defs (joined ls) out → pending s.defs out = false →
       Step s (.text ls) s (.emit (compact (spell out)))
   | null : active s.stack = true → Step s .null s (.emit [])
   | define : active st = true → defs.lookup name = none →

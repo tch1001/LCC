@@ -29,6 +29,16 @@ theorem results_behaves {flags : Clflags} {initial : Env.Initial} {es : Elab.Ela
 
 #print axioms results_behaves
 
+/-- So does the form with places that the driver finds after the call. The call may allocate and free. -/
+theorem results_late_behaves {flags : Clflags} {initial : Env.Initial} {es : Elab.ElabState} {p : C.program}
+    {out : TransformResult} {ds ds' : _} {N : Names} {late : Bool}
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkResultTransforms flags initial es p ds N late) {t : Trace} {r : Int32}
+    (h : Temp.Behaves model p t r N) : Behaves model out.program t r N :=
+  transformWithDebug_results_local_behaves hr hc (heap_natural Console.natural) (heap_local Console.local) h
+
+#print axioms results_late_behaves
+
 -- `free` has a log with all that it depends on, so a call has the same result in every memory that
 -- agrees on that, whatever other calls have freed.
 example : (heap Console.model).Local ⟨false, false⟩ := heap_local Console.local
@@ -38,6 +48,7 @@ structure Run where
   source : C.program
   out : C.program
   checked : Bool
+  late : Bool
 
 def frontend (src : String) : Option Run := do
   let .ok ast := Parse.parse_string "heap.c" src | none
@@ -46,7 +57,7 @@ def frontend (src : String) : Option Run := do
     (StateT.run (Elab.elab_file ast) {initial, gensym}) | none
   let flags : LCC.Clflags := { option_fstruct_passing := true }
   let .ok (q, _) := transformWithDebug flags initial es p ds | none
-  return ⟨p, q.program, checkResultTransforms flags initial es p ds⟩
+  return ⟨p, q.program, checkResultTransforms flags initial es p ds, checkResultTransforms flags initial es p ds {} true⟩
 
 def text (t : Trace) : String := String.ofList ((Console.printed t).map Char.ofNat)
 
@@ -100,4 +111,32 @@ void down(struct cell *c){if(c){down(c->next); free(c);}} int main(void){struct 
 -- A full expression ends before the next one, and other blocks do not matter.
 #guard prints "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4),*q=malloc(4); int r=p!=0; return r*10+f(p)+(q!=0);}" 12
 #guard prints "int f(int *p){free(p); return 1;} int main(void){int *p=malloc(4); return p && f(p);}" 1
+
+/-! The place on the left is found after the call: `late`. -/
+
+/-- Only the check with `late` accepts, and both units return `r`. -/
+def later (src : String) (r : Int) : Bool :=
+  match frontend (head ++ src) with
+  | some u => !u.checked && u.late &&
+      (Temp.runLinked model 256 u.source).map Prod.fst == some (I32.repr r) &&
+      (runLinked model 256 u.out).map Prod.fst == some (I32.repr r)
+  | none => false
+
+/-- The same for a source without a value. -/
+def lost (src : String) : Bool :=
+  match frontend (head ++ src) with
+  | some u => u.late && (Temp.runLinked model 256 u.source).isNone
+  | none => false
+
+def pair : String := "struct P{int x,y;}; struct P mk(int x){struct P *p=malloc(sizeof *p),r; p->x=x; p->y=x+1; r=*p; free(p); return r;} "
+
+#guard later (pair ++ "int main(void){struct P a[2]; int i=1; a[i]=mk(4); return a[1].x*10+a[1].y;}") 45
+#guard later (pair ++ "int main(void){struct P *p=malloc(2*sizeof *p); p[1]=mk(4); int r=p[1].x*10+p[1].y; free(p); return r;}") 45
+#guard later (pair ++ "struct P keep(struct cell *c){struct P r=mk(c->v); free(c); return r;}
+int main(void){struct cell *c=malloc(sizeof *c); struct P *p=malloc(sizeof *p); c->v=7; *p=keep(c); int r=p->x; free(p); return r;}") 7
+-- The call frees the block that the left side points to.
+#guard lost (pair ++ "struct P drop(struct P *p){struct P r=mk(1); free(p); return r;}
+int main(void){struct P *p=malloc(sizeof *p); *p=drop(p); return 0;}")
+#guard lost (pair ++ "struct P drop(struct P **p){struct P r=mk(1); free(p); return r;}
+int main(void){struct P a; struct P **p=malloc(sizeof *p); *p=&a; **p=drop(p); return 0;}")
 end LCC.Cparser.CSemantics.Objects.HeapTests

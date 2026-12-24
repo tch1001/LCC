@@ -230,6 +230,8 @@ mutual
       arguments are expanded before, each as if it were the whole text. -/
   inductive Rescans (defs : Macros) : Marked → Marked → Prop
     | nil : Rescans defs [] []
+    | place : off.here t = some s → ordinaryToken s = true → defs.lookup s = none → Rescans defs ts rest →
+        Rescans defs ((t, off) :: ts) ((s, off) :: rest)
     | copy : ordinaryToken t = true → defs.lookup t = none → Rescans defs ts rest →
         Rescans defs ((t, off) :: ts) ((t, off) :: rest)
     | inside : ordinaryToken t = true → defs.lookup t = some m → t ∈ off.sure → Rescans defs ts rest →
@@ -267,6 +269,15 @@ def Expands (defs : Macros) (off ts out : Tokens) : Prop :=
 private theorem guard_sound {b : Bool} (h : (guard b : Option Unit) = some u) : b = true := by
   cases b <;> simp_all [guard]
 
+theorem Marks.here_ordinary {off : Marks} (h : ordinaryToken t = true) : off.here t = .none := by
+  unfold here
+  cases off.place with
+  | none => rfl
+  | some p =>
+    have line : t ≠ "__LINE__" := by rintro rfl; contradiction
+    have file : t ≠ "__FILE__" := by rintro rfl; contradiction
+    simp [line, file]
+
 theorem rescan_sound (defs : Macros) (fuel : Nat) :
     (∀ ts out, rescan defs fuel ts = some out → Rescans defs ts out) ∧
     (∀ used args vs, prescan defs fuel used args = some vs → Prescans defs used args vs) := by
@@ -289,6 +300,14 @@ theorem rescan_sound (defs : Macros) (fuel : Nat) :
       | cons t ts =>
         obtain ⟨t, off⟩ := t
         rw [rescan] at h
+        split at h
+        · rename_i s here
+          obtain ⟨_, ok, h⟩ := Option.bind_eq_some_iff.mp h
+          obtain ⟨_, step, eq⟩ := Option.bind_eq_some_iff.mp h
+          cases Option.some.inj eq
+          have ok := guard_sound ok
+          simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at ok
+          exact .place here ok.1 ok.2 (ih.1 _ _ step)
         obtain ⟨_, ok, body⟩ := Option.bind_eq_some_iff.mp h
         have ok := guard_sound ok
         split at body
@@ -413,6 +432,7 @@ theorem Rescans.append (h : Rescans defs a x) (h' : Rescans defs b y) (hb : Unca
     Rescans defs (a ++ b) (x ++ y) := by
   induction h using Rescans.rec (motive_2 := fun _ _ _ _ => True) with
   | nil => exact h'
+  | place here ok missing _ ih => exact .place here ok missing ih
   | copy ok missing _ ih => exact .copy ok missing ih
   | inside ok found sure _ ih => exact .inside ok found sure ih
   | uncalled ok sure found no _ ih => exact .uncalled ok sure found (no.append hb) ih

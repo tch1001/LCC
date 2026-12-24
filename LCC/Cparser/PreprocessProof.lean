@@ -1,18 +1,19 @@
 import LCC.Cparser.Preprocess
-import LCC.Cparser.Preprocess.TokensProof
+import LCC.Cparser.Preprocess.ScanComplete
 import LCC.Cparser.Preprocess.DirectivesProof
 
 namespace LCC.Cparser.Preprocess
 
 /-- One directive per logical line, in source order. `line` is the shared
     grammar of the restricted directive language. -/
-inductive Parses : List Tokens → List Directive → Prop
+inductive Parses : List Marked → List Directive → Prop
   | nil : Parses [] []
   | cons : line ts = some d → Parses rest ds → Parses (ts :: rest) (d :: ds)
 
-/-- The directives of a source, and the text between them. -/
-def Reads (source : String) (ds : List Directive) : Prop :=
-  ∃ ts ls, Tokenizes source ts ∧ Parses (ts.splitOn "\n") ls ∧ ds = merge ls
+/-- The directives of a source, and the text between them. The tokens know
+    the name of the source, if there is one, and their lines. -/
+def Reads (file : Option String) (source : String) (ds : List Directive) : Prop :=
+  ∃ ts ls, Numbered source ts ∧ Parses (split (placed file ts)) ls ∧ ds = merge ls
 
 theorem parses_sound (h : input.mapM line = some ds) : Parses input ds := by
   induction input generalizing ds with
@@ -24,26 +25,26 @@ theorem parses_sound (h : input.mapM line = some ds) : Parses input ds := by
     cases Option.some.inj eq
     exact .cons parse (ih next)
 
-theorem readSource_sound (h : readSource source = some ds) : Reads source ds := by
+theorem readSource_sound (h : readSource file source = some ds) : Reads file source ds := by
   obtain ⟨ts, tokenize, parse⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨ls, each, rfl⟩ := Option.map_eq_some_iff.mp parse
-  exact ⟨ts, ls, tokens_sound tokenize, parses_sound each, rfl⟩
+  exact ⟨ts, ls, numbered_iff.mp tokenize, parses_sound each, rfl⟩
 
 /-- Big-step file semantics. Every included source needs its own complete
     derivation with an empty conditional stack on entry and exit. Macro
     changes within it are visible to the continuation. -/
-inductive Processes (headers : Headers) : State → List Directive → Macros → Tokens → Prop
-  | nil : Processes headers ⟨defs, []⟩ [] defs []
-  | emit : Step s d s' (.emit ts) → Processes headers s' ds final rest →
-      Processes headers s (d :: ds) final (ts ++ rest)
+inductive Processes (headers paths : Headers) : State → List Directive → Macros → Tokens → Prop
+  | nil : Processes headers paths ⟨defs, []⟩ [] defs []
+  | emit : Step s d s' (.emit ts) → Processes headers paths s' ds final rest →
+      Processes headers paths s (d :: ds) final (ts ++ rest)
   | includeFile : Step s d s' (.includeFile name) → headers.lookup name = some source →
-      Reads source included → Processes headers ⟨s'.defs, []⟩ included defs ts →
-      Processes headers ⟨defs, s'.stack⟩ ds final rest →
-      Processes headers s (d :: ds) final (ts ++ rest)
+      Reads (paths.lookup name) source included → Processes headers paths ⟨s'.defs, []⟩ included defs ts →
+      Processes headers paths ⟨defs, s'.stack⟩ ds final rest →
+      Processes headers paths s (d :: ds) final (ts ++ rest)
 
-theorem process_sound {headers budget fuel s ds final ts}
-    (h : process headers budget fuel s ds = some (final, ts)) :
-    Processes headers s ds final ts := by
+theorem process_sound {headers paths budget fuel s ds final ts}
+    (h : process headers paths budget fuel s ds = some (final, ts)) :
+    Processes headers paths s ds final ts := by
   induction fuel generalizing s ds final ts with
   | zero =>
     cases ds with
@@ -80,7 +81,7 @@ theorem process_sound {headers budget fuel s ds final ts}
 def Preprocesses (env : Env) (source : String) (ts : Tokens) : Prop :=
   ((∀ binding ∈ env.predefined, macroName binding.1 = true) ∧
    (∀ binding ∈ env.aliases, macroName binding.1 = true ∧ macroName binding.2 = true)) ∧
-  ∃ ds final, Reads source ds ∧ Processes env.headers ⟨initialDefs env, []⟩ ds final ts
+  ∃ ds final, Reads env.file source ds ∧ Processes env.headers env.paths ⟨initialDefs env, []⟩ ds final ts
 
 def Translates (env : Env) (source text : String) : Prop :=
   ∃ ts spelled, Preprocesses env source ts ∧ text = render ts ∧

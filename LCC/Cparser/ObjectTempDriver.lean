@@ -64,14 +64,14 @@ theorem transformWithDebug_results_behaves
 theorem transformWithDebug_results_local
     (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
     (hc : checkResultTransforms flags initial es p ds N late) {X : Objects.Model} (hX : X.Natural)
-    (hl : X.Local) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace}
+    {calm : Objects.Calm} (hl : X.Local calm) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace}
     (h : Objects.Temp.runLinked X n p N = some r) : Objects.runLinked X n' out.program N = some r :=
   Objects.Temp.validateLate_runLinked hX (fun _ => hl) (checkResultTransforms_validate hr hc) hn h
 
 theorem transformWithDebug_results_local_behaves
     (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
     (hc : checkResultTransforms flags initial es p ds N late) {X : Objects.Model} (hX : X.Natural)
-    (hl : X.Local) {t : Trace} {r : Int32} (h : Objects.Temp.Behaves X p t r N) :
+    {calm : Objects.Calm} (hl : X.Local calm) {t : Trace} {r : Int32} (h : Objects.Temp.Behaves X p t r N) :
     Objects.Behaves X out.program t r N :=
   Objects.Temp.validateLate_behaves hX (fun _ => hl) (checkResultTransforms_validate hr hc) h
 

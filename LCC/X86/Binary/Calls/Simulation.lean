@@ -109,7 +109,7 @@ structure Waits (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (x : Import) :
   pc : rs .PC = .Vptr x.block POfs.zero
   rip : s.rip = BitVec.ofNat 64 (E.bias + x.addr)
   member : ∃ f ∈ E.table, x ∈ f.imports
-  entered : ∃ e cs, Entered E rs m s e cs 0 .outside
+  entered : ∃ e cs, Entered E rs m s e cs 0 x.result
 
 def Arrives (E : Env) (st : Asm.State) (s : State) : Prop :=
   Match E st s ∨ (∃ rs m, st = .State rs m ∧ Done E rs m s) ∨ ∃ rs m x, st = .State rs m ∧ Waits E rs m s x

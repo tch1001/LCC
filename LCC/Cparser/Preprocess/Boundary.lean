@@ -149,7 +149,7 @@ theorem Step.emit_ordinary (h : Step s d next (.emit out)) :
   obtain ⟨u, hu, rfl⟩ := List.mem_map.mp (List.mem_filter.mp mem).1
   exact expansion.ordinary u hu
 
-theorem Processes.ordinary (h : Processes headers s ds final ts) :
+theorem Processes.ordinary (h : Processes headers paths s ds final ts) :
     ∀ t ∈ ts, ordinaryToken t = true := by
   induction h with
   | nil => simp

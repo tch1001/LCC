@@ -123,30 +123,50 @@ def plain (ps : List Piece) : Tokens :=
 
 /-! ## Tokens in the course of the expansion -/
 
+/-- The place of a token in a source. The name of the file can be unknown. -/
+structure Place where
+  file : Option String
+  line : Nat
+  deriving Repr, DecidableEq
+
 /-- The macros in whose replacement a token is: certainly, or in one of the
-    readings of C. The certain ones are in both lists. -/
+    readings of C. The certain ones are in both lists. A token of a source has
+    its own place, and one of a replacement list that of the name in the
+    source that was replaced. -/
 structure Marks where
   sure : Tokens
   maybe : Tokens
+  place : Option Place
   deriving Repr, DecidableEq
 
-def Marks.none : Marks := ⟨[], []⟩
+def Marks.none : Marks := ⟨[], [], .none⟩
 
 /-- For a token that comes into a replacement. -/
-def Marks.both (a b : Marks) : Marks := ⟨a.sure ++ b.sure, a.maybe ++ b.maybe⟩
+def Marks.both (a b : Marks) : Marks := ⟨a.sure ++ b.sure, a.maybe ++ b.maybe, a.place.or b.place⟩
 
 /-- For a call from the name to the closing parenthesis, and for a token
     made of two. -/
-def Marks.meet (a b : Marks) : Marks := ⟨a.sure.filter b.sure.contains, a.maybe ++ b.maybe⟩
+def Marks.meet (a b : Marks) : Marks :=
+  ⟨a.sure.filter b.sure.contains, a.maybe ++ b.maybe, a.place.or b.place⟩
 
 /-- For the replacement of `t`. -/
-def Marks.enter (t : String) (a : Marks) : Marks := ⟨t :: a.sure, t :: a.maybe⟩
+def Marks.enter (t : String) (a : Marks) : Marks := ⟨t :: a.sure, t :: a.maybe, a.place⟩
+
+/-- What `__LINE__` and `__FILE__` stand for. In a call that goes over
+    several lines, C leaves open which of them it is. This is the choice of
+    gcc: the line of the name of the macro, or of the token itself if it is in
+    an argument. -/
+def Marks.here (a : Marks) (t : String) : Option String :=
+  a.place.bind fun p =>
+    if t == "__LINE__" then some (toString p.line)
+    else if t == "__FILE__" then p.file.map fun f => quoted (String.ofList (escape f.toList))
+    else .none
 
 /-- The tokens of a text in the course of its expansion. -/
 abbrev Marked := List (String × Marks)
 abbrev Args := List Marked
 
-def mark (off : Tokens) (ts : Tokens) : Marked := ts.map (·, ⟨off, off⟩)
+def mark (off : Tokens) (ts : Tokens) : Marked := ts.map (·, ⟨off, off, .none⟩)
 def spell (ts : Marked) : Tokens := ts.map (·.1)
 
 namespace Marked
@@ -227,6 +247,9 @@ mutual
     | _, [] => some []
     | 0, _ :: _ => none
     | fuel + 1, (t, off) :: ts => do
+      if let some s := off.here t then
+        guard (ordinaryToken s && (defs.lookup s).isNone)
+        return (s, off) :: (← rescan defs fuel ts)
       guard (ordinaryToken t)
       match defs.lookup t with
       | none => return (t, off) :: (← rescan defs fuel ts)

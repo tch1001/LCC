@@ -141,4 +141,121 @@ theorem Tokenizes.complete (h : Tokenizes source ts) : tokens source = some ts :
   exact Option.bind_eq_some_iff.mpr ⟨cs, physical_iff.mpr physical, by
     simpa using scan.complete cs.length [] (Nat.le_refl _)⟩
 
+/-! ## The lines of the tokens -/
+
+private def Sized (n : Nat) : Opening → Prop
+  | .comment _ rest => rest.length + 2 = n
+  | .token _ start rest => start.length + rest.length = n
+  | _ => True
+
+private theorem literal_size (h : literalStart cs = some (start, d, tail)) :
+    start.length + tail.length = cs.length := by
+  rw [literalStart.eq_def] at h
+  split at h <;> grind
+
+private theorem opening_size (c : Char) (cs : Chars) : Sized (c :: cs).length (opening c cs) := by
+  unfold opening
+  split
+  · trivial
+  split
+  · trivial
+  split
+  · rename_i h; cases cs <;> simp_all [Sized]
+  split
+  · rename_i h; cases cs <;> simp_all [Sized]
+  split
+  · rename_i h; exact literal_size h
+  split
+  · simp [Sized]; omega
+  split
+  · simp [Sized]; omega
+  trivial
+
+theorem One.width_eq (h : One (c :: cs) tok tail) : width c cs = (c :: cs).length - tail.length := by
+  have size := opening_size c cs
+  cases h with
+  | space op | newline op => simp [width, op]
+  | comment op path =>
+    rw [op] at size
+    simp only [Sized, path.decompose, List.length_append] at size
+    simp only [width, op, path.consume_eq, Option.elim, List.reverse_nil, List.nil_append]
+    omega
+  | token op path ok =>
+    rw [op] at size
+    simp only [Sized, path.decompose, List.length_append] at size
+    simp only [width, op, path.consume_eq, Option.elim, List.reverse_reverse, List.length_append]
+    omega
+  | punct op longest =>
+    simp only [width, op, longest.complete, Option.elim]
+    rw [longest.2.1, List.length_append]
+    omega
+
+/-- Phase 3 with the number of the line in which each token starts. `ns` has
+    the lines of the characters. -/
+inductive ScansAt : Chars → List Nat → List (String × Nat) → Prop
+  | nil : ScansAt [] ns []
+  | cons : One input tok tail → ScansAt tail (ns.drop (input.length - tail.length)) ts →
+      ScansAt input ns ((tok, ns.headD 0) :: ts)
+
+/-- The tokens are those of `Scans`. -/
+theorem ScansAt.scans (h : ScansAt input ns ts) : Scans input (ts.map (·.1)) := by
+  induction h with
+  | nil => exact .nil
+  | cons one _ ih => exact .cons one ih
+
+theorem scanAt_sound {fuel : Nat} {input : Chars} {ns : List Nat} {acc result : List (String × Nat)}
+    (h : scanAt fuel input ns acc = some result) :
+    ∃ ts, ScansAt input ns ts ∧ result = acc.reverse ++ ts := by
+  induction fuel generalizing input ns acc with
+  | zero =>
+    cases input with
+    | nil => exact ⟨_, .nil, by simpa [scanAt] using (Option.some.inj h).symm⟩
+    | cons => contradiction
+  | succ fuel ih =>
+    cases input with
+    | nil => exact ⟨_, .nil, by simpa [scanAt] using (Option.some.inj h).symm⟩
+    | cons c cs =>
+      rw [scanAt] at h
+      split at h
+      · contradiction
+      · rename_i tok tail one
+        have one := scanOne_sound one
+        rw [one.width_eq] at h
+        obtain ⟨_, path, eq⟩ := ih h
+        exact ⟨_, .cons one path, by simpa using eq⟩
+
+theorem ScansAt.complete (h : ScansAt input ns ts) (fuel : Nat) (acc : List (String × Nat))
+    (bound : input.length ≤ fuel) : scanAt fuel input ns acc = some (acc.reverse ++ ts) := by
+  induction h generalizing fuel acc with
+  | nil => simp [scanAt]
+  | @cons input tok tail ts ns head _ ih =>
+    have shorter := head.progress
+    cases input with
+    | nil => cases head
+    | cons c cs =>
+      cases fuel with
+      | zero => omega
+      | succ fuel =>
+        rw [scanAt, head.complete]
+        simp only [head.width_eq]
+        simpa using ih fuel ((tok, ns.headD 0) :: acc) (by omega)
+
+/-- The tokens of a source and their lines. -/
+def Numbered (source : String) (ts : List (String × Nat)) : Prop :=
+  ∃ chars, Physical source chars ∧ ScansAt chars (numbers 1 (normalize source.toList)) ts
+
+theorem Numbered.tokenizes (h : Numbered source ts) : Tokenizes source (ts.map (·.1)) := by
+  obtain ⟨_, physical, scan⟩ := h
+  exact ⟨_, physical, scan.scans⟩
+
+theorem numbered_iff : numbered source = some ts ↔ Numbered source ts := by
+  constructor
+  · intro h
+    obtain ⟨cs, input, out⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨result, path, eq⟩ := scanAt_sound out
+    exact ⟨cs, physical_iff.mp input, by simpa [eq] using path⟩
+  · rintro ⟨cs, physical, scan⟩
+    exact Option.bind_eq_some_iff.mpr ⟨cs, physical_iff.mpr physical, by
+      simpa using scan.complete cs.length [] (Nat.le_refl _)⟩
+
 end LCC.Cparser.Preprocess
