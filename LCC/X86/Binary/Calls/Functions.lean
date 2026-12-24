@@ -107,7 +107,7 @@ def floating : Typ → Bool
   | .Tfloat | .Tsingle => true
   | _ => false
 
-private def placeOf : Rpair loc → Option Place
+def placeOf : Rpair loc → Option Place
   | .One (.R r) => match preg_of r with
     | .IR i => some (.int i)
     | .FR f => some (.float f)
@@ -116,7 +116,7 @@ private def placeOf : Rpair loc → Option Place
     if 0 ≤ ofs ∧ (ty = .Tint ∨ ty = .Tlong ∨ ty = .Tfloat ∨ ty = .Tsingle) then some (.stack (4*ofs).toNat ty) else none
   | _ => none
 
-private theorem places_eq (sg : Signature) : places sg = (loc_arguments_elf64 (proj_sig_args sg) 0 0 0).mapM placeOf := rfl
+theorem places_eq (sg : Signature) : places sg = (loc_arguments_elf64 (proj_sig_args sg) 0 0 0).mapM placeOf := rfl
 
 /-- The next place, up to the type of a stack slot, and where the search
     goes on: this depends on the class of the type alone. -/
@@ -185,7 +185,7 @@ theorem places_alike {i : Nat} : ∀ {tys tys' : List Typ} {ir fr ofs : Int} {ps
 /-- An argument is the same word in both calls. -/
 def Shared (ws ws' : List Word) (i : Nat) : Prop := ∃ w, ws[i]? = some w ∧ ws'[i]? = some w
 
-private theorem zip_mem {vs : List Val} {ws : List Word} : ∀ {i : Nat} {v w}, vs[i]? = some v → ws[i]? = some w →
+theorem zip_mem {vs : List Val} {ws : List Word} : ∀ {i : Nat} {v w}, vs[i]? = some v → ws[i]? = some w →
     (v,w) ∈ vs.zip ws := by
   induction vs generalizing ws with
   | nil => intro i v w h; exact absurd h (by simp)
@@ -254,7 +254,7 @@ theorem Seen.upTo_same {i : Nat} (hi : Shared ws ws' i) : ∀ {n : Nat} {o : Int
 
 end Views
 
-private theorem run_bind {α β : Type} {vs : List Val} {m : LCC.Mem} {f : α → Reader β} : ∀ {r : Reader α} {b : β} {X},
+theorem run_bind {α β : Type} {vs : List Val} {m : LCC.Mem} {f : α → Reader β} : ∀ {r : Reader α} {b : β} {X},
     (r.bind f).run vs m = some (b,X) → ∃ a Y Z, r.run vs m = some (a,Y) ∧ (f a).run vs m = some (b,Z)
   | .done a, b, X, h => ⟨a,[],X,rfl,h⟩
   | .fail, _, _, h => by cases h
@@ -278,7 +278,7 @@ private theorem arg_type {v : Val} {t : Typ} {a : Arg} (h : Arg.of v = some a) (
     argType a = t := by
   cases v <;> cases h <;> cases t <;> first | rfl | contradiction
 
-private theorem args_get : ∀ {vs : List Val} {as : List Arg}, vs.mapM Arg.of = some as → ∀ {i : Nat} {a}, as[i]? = some a →
+theorem args_get : ∀ {vs : List Val} {as : List Arg}, vs.mapM Arg.of = some as → ∀ {i : Nat} {a}, as[i]? = some a →
     ∃ v, vs[i]? = some v ∧ Arg.of v = some a
   | [], _, h, i, a, ha => by cases h; simp at ha
   | v :: vs, _, h, i, a, ha => by
@@ -290,7 +290,7 @@ private theorem args_get : ∀ {vs : List Val} {as : List Arg}, vs.mapM Arg.of =
     | zero => cases ha; exact ⟨v,rfl,hx⟩
     | succ i => exact args_get hxs ha
 
-private theorem args_types : ∀ {vs : List Val} {as : List Arg} {ts : List Typ}, vs.mapM Arg.of = some as →
+theorem args_types : ∀ {vs : List Val} {as : List Arg} {ts : List Typ}, vs.mapM Arg.of = some as →
     Val.has_type_list vs ts → ts.all classed = true → as.map argType = ts
   | [], _, ts, h, ht, _ => by
     cases h
@@ -610,6 +610,19 @@ end Same
 def Consistent (L : Parts) : Prop := ∀ a name sg name' sg', L.gate a name sg → L.gate a name' sg' →
   name = name' ∧ sg.sig_res = sg'.sig_res ∧ (name = "printf" ∨ sg = sg') ∧ (proj_sig_args sg).all classed = true
 
+/-- Arguments up to one that are passed in the same way are the same words. -/
+theorem places_shared {as as' : List Arg} {sg sg' : Signature} (types : as.map argType = proj_sig_args sg)
+    (types' : as'.map argType = proj_sig_args sg') {ps ps'} (hp : places sg = some ps) (hp' : places sg' = some ps')
+    (s : State) : ∀ i, (∀ j ≤ i, SameClass as as' j) → Shared (ps.map (·.word s)) (ps'.map (·.word s)) i := by
+  intro i hi
+  obtain ⟨p,p',hp1,hp2,hw⟩ := places_alike (i := i) (ir := 0) (fr := 0) (ofs := 0) (ps := ps) (ps' := ps')
+    (fun j hj => by
+      obtain ⟨b,b',hb,hb',hf⟩ := hi j hj
+      refine ⟨argType b,argType b',?_,?_,hf⟩
+      · rw [← types, List.getElem?_map, hb]; rfl
+      · rw [← types', List.getElem?_map, hb']; rfl) hp hp'
+  exact ⟨p.word s,by rw [List.getElem?_map, hp1]; rfl,by rw [List.getElem?_map, hp2, hw]; rfl⟩
+
 theorem console_coherent {L : Parts} (gates : ∀ a name sg, L.gate a name sg → a < 2^64) (hc : Consistent L) (D : Domain)
     (bias depth : Nat) (s₀ : State) : Coherent (Open.meaning Console.library) L D bias depth s₀ := by
   rintro s name sg v tr name' sg' v' tr' ⟨_,a,ps,vs,m,hg,hp,hr,ht,hs,hF⟩ ⟨_,a',ps',vs',m',hg',hp',hr',ht',hs',hF'⟩
@@ -630,15 +643,7 @@ theorem console_coherent {L : Parts} (gates : ∀ a name sg, L.gate a name sg �
   obtain ⟨as',r',Y',has',hrun',_,rfl,_,rfl⟩ := Library.model_iff.mp hm'
   have types := args_types has ht hcl
   have types' := args_types has' ht' hcl'
-  have share : ∀ i, (∀ j ≤ i, SameClass as as' j) → Shared (ps.map (·.word s)) (ps'.map (·.word s)) i := by
-    intro i hi
-    obtain ⟨p,p',hp1,hp2,hw⟩ := places_alike (i := i) (ir := 0) (fr := 0) (ofs := 0) (ps := ps) (ps' := ps')
-      (fun j hj => by
-        obtain ⟨b,b',hb,hb',hf⟩ := hi j hj
-        refine ⟨argType b,argType b',?_,?_,hf⟩
-        · rw [← types, List.getElem?_map, hb]; rfl
-        · rw [← types', List.getElem?_map, hb']; rfl) hp hp'
-    exact ⟨p.word s,by rw [List.getElem?_map, hp1]; rfl,by rw [List.getElem?_map, hp2, hw]; rfl⟩
+  have share := places_shared types types' hp hp' s
   have e := hs.console_same hs' has has' share hres
     (fun hne => by
       rcases hn with hn | rfl
