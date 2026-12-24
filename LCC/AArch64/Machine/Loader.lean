@@ -436,12 +436,23 @@ theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
   · cases h; rfl
   · contradiction
 
+/-- The program does not contain builtins that CompCert treats as unknown. -/
+def plainBuiltins (p : Asm.Program) : Bool :=
+  (functions (LCC.Genv.globalenv p)).all fun (_, f) => f.fn_code.all fun
+    | .Pbuiltin (.EF_builtin name sg) _ _ => (ExtraBuiltin.lookup name sg).isNone
+    | _ => true
+
+theorem plainBuiltins_ok [ExternalCalls] (h : plainBuiltins p = true) : KnowsExtra p := by
+  intro b f name sg args res x hf hi hx
+  have := List.all_eq_true.mp (List.all_eq_true.mp h _ (mem_functions hf)) _ hi
+  simp only [hx, Option.isNone_some, Bool.false_eq_true] at this
+
 /-- A library without functions, for programs that declare none. -/
 def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
 
 theorem closed_faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (size : Int)
-    (h : externals (LCC.Genv.globalenv p) = []) : Faithful abi zones img (closed r) size p := by
-  refine ⟨?_, fun h => h.elim, fun h => h.elim⟩
+    (h : externals (LCC.Genv.globalenv p) = []) (extra : KnowsExtra p) : Faithful abi zones img (closed r) size p := by
+  refine ⟨?_, fun h => h.elim, fun h => h.elim, extra⟩
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf
   have := mem_externals hf
   rw [h] at this

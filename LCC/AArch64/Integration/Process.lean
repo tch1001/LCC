@@ -15,6 +15,7 @@ import LCC.AArch64.MachineCompiler
 import LCC.AArch64.OneRun
 import LCC.AArch64.Cfrontend.C2CObjectWiden
 import LCC.AArch64.Cparser.ObjectBuiltin
+import LCC.AArch64.Integration.ExtraCall
 
 namespace LCC.AArch64.Integration
 open Smallstep Machine
@@ -71,18 +72,34 @@ theorem outcome_calls {t : Trace} {bytes : List Int32} {status : Int32} (h : out
 
 /-- Functions with a meaning of their own that makes no events. -/
 def quiet : ExternalFunction → Bool
-  | .EF_builtin name sg | .EF_runtime name sg => (lookup_builtin_function name sg).isSome
+  | .EF_builtin name sg | .EF_runtime name sg => (lookup_builtin_function name sg).isSome || (ExtraBuiltin.lookup name sg).isSome
   | .EF_malloc | .EF_free | .EF_memcpy .. | .EF_debug .. => true
   | _ => false
 
-theorem quiet_call {E E' : ExternalCalls} {ef : ExternalFunction} (h : quiet ef) {ge : Senv.T} {vs : List Val}
-    {m m' : Mem} {t : Trace} {v : Val} (call : @external_call E ef ge vs m t v m') :
-    t = E0 ∧ @external_call E' ef ge vs m t v m' := by
+theorem system_plain : Plain system := by
+  intro name h sg args
+  simp only [extraBuiltins, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem quiet_call [ABI] {ef : ExternalFunction} (h : quiet ef) {ge : Senv.T} {vs : List Val}
+    {m m' : Mem} {t : Trace} {v : Val} (call : @external_call device.calls ef ge vs m t v m') :
+    t = E0 ∧ @external_call SystemCalls.externalCalls ef ge vs m t v m' := by
   cases ef <;> try contradiction
   case EF_builtin name sg | EF_runtime name sg =>
-    obtain ⟨f, hf⟩ := Option.isSome_iff_exists.mp h
-    simp only [external_call, builtin_or_external_sem, hf] at call ⊢
-    exact ⟨by cases call; rfl, call⟩
+    simp only [external_call, builtin_or_external_sem] at call ⊢
+    cases hf : lookup_builtin standard_builtin_sig name sg standard_builtin_table with
+    | some f =>
+      rw [hf] at call
+      exact ⟨by cases call; rfl, call⟩
+    | none =>
+      rw [hf] at call
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (show (ExtraBuiltin.lookup name sg).isSome = true by simpa [quiet, hf] using h)
+      obtain ⟨Z, model, rfl⟩ := call
+      obtain ⟨rfl, rfl, value⟩ := extra_call system_plain hb model
+      refine ⟨rfl, ?_⟩
+      change SystemCalls.function name sg ge vs _ _ _ _
+      rw [SystemCalls.function_extra hb]
+      exact .intro _ _ _ value
   all_goals exact ⟨by cases call <;> rfl, call⟩
 
 /-- `putchar` and `exit` with their types. -/
@@ -173,7 +190,7 @@ theorem service_step (only : onlyServices p)
       obtain ⟨pre, suf, code, _⟩ := find_split h₃
       rw [code]
       simp)
-    obtain ⟨rfl, h₉⟩ := quiet_call (E' := SystemCalls.externalCalls) this h₉
+    obtain ⟨rfl, h₉⟩ := quiet_call this h₉
     exact .builtin b ofs f ef args res rs m vargs _ v rs' m' lbl body h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h
   | external b ef args v rs m m₁ t rs' m' h₁ h₂ h₃ h₄ h₅ h₆ h =>
     exact .external b ef args v rs m m₁ _ rs' m' h₁ h₂ h₃ h₄ h₅ (service_call (only.2 _ (mem_externals h₂)) h₆) h

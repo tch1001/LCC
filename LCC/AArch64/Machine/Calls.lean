@@ -236,17 +236,26 @@ attribute [local instance] externalCalls
 
 /-- The program declares no builtin function. -/
 def onlyCalls (p : Asm.Program) : Bool :=
-  (externals (LCC.Genv.globalenv p)).all fun (_, ef) => ef matches .EF_external ..
+  (externals (LCC.Genv.globalenv p)).all fun
+    | (_, .EF_external name sg) => (ExtraBuiltin.lookup name sg).isNone
+    | _ => false
+
+theorem extra_faithful (p : Asm.Program) : KnowsExtra p := by
+  intro _ _ name sg _ _ x _ _ h _ _ _ _ _ _ call
+  rwa [show externalCalls.external_functions_sem name sg = x.Sem from function_extra h] at call
 
 /-- The library does what the semantics of system calls says. -/
 theorem systemCalls_faithful {p : Asm.Program} (r : Loading) (abi : Archi.AbiKind) (zones : Zones) (img : Image)
     (size : Int) (h : onlyCalls p = true) : Faithful abi zones img (systemCalls r) size p := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, extra_faithful p⟩
   · intro A rs m m₁ m' s b ef args res t _ st world al pc hf ha hargs hy hext
     have ok := List.all_eq_true.mp h _ (mem_externals hf)
     cases ef <;> try contradiction
     rename_i name sg
-    cases (show Sem name sg _ _ _ _ _ _ from hext) with
+    have plain := Option.isNone_iff_eq_none.mp ok
+    have hext : function name sg _ _ _ _ _ _ := hext
+    rw [function_call plain] at hext
+    cases hext with
     | intro sv l r _ call len =>
       cases call_values (service_args call) st.regs hargs
       refine ⟨A, answer s (sv.value _ r), fun _ _ h => h, ⟨sv, r, call, rfl, rfl⟩, rfl, fun _ _ => rfl, ?_⟩

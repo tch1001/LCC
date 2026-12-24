@@ -12,6 +12,7 @@
   * `Ploadsymbol` counts as eight bytes for branch relaxation (upstream: 2).
 -/
 import LCC.AArch64.Asmgen
+import LCC.AArch64.ExtraBuiltins
 import LCC.Lib.Maps
 
 namespace LCC.AArch64.Expand
@@ -269,27 +270,16 @@ def volatileAccess (chunk : MemoryChunk) (arg : BuiltinArg Preg)
 
 /-- Builtins without arguments. -/
 def inlineNone : List (String × Code) :=
-  [("__builtin_membar", []), ("__builtin_unreachable", []), ("__builtin_nop", [.Pnop])]
+  [("__builtin_unreachable", [])]
 
 /-- Builtins from one integer register to another. -/
 def inlineInt (r a : Ireg) : List (String × Code) :=
   [("__builtin_bswap", [.Prev .W r a]), ("__builtin_bswap32", [.Prev .W r a]),
    ("__builtin_bswap64", [.Prev .X r a]),
-   ("__builtin_bswap16", [.Prev16 .W r a, .Pandimm .W r (.RR0 r) 0xffff]),
-   ("__builtin_clz", [.Pclz .W r a]), ("__builtin_clzl", [.Pclz .X r a]),
-   ("__builtin_clzll", [.Pclz .X r a]),
-   ("__builtin_cls", [.Pcls .W r a]), ("__builtin_clsl", [.Pcls .X r a]),
-   ("__builtin_clsll", [.Pcls .X r a]),
-   ("__builtin_ctz", [.Prbit .W r a, .Pclz .W r r]), ("__builtin_ctzl", [.Prbit .X r a, .Pclz .X r r]),
-   ("__builtin_ctzll", [.Prbit .X r a, .Pclz .X r r])]
+   ("__builtin_bswap16", [.Prev16 .W r a, .Pandimm .W r (.RR0 r) 0xffff])]
 
-def inlineFloat (r : Freg) : List Freg → List (String × Code)
-  | [a] => [("__builtin_fsqrt", [.Pfsqrt .D r a]), ("__builtin_sqrt", [.Pfsqrt .D r a])]
-  | [a, b] => [("__builtin_fmax", [.Pfmax .D r a b]), ("__builtin_fmin", [.Pfmin .D r a b])]
-  | [a, b, c] =>
-    [("__builtin_fmadd", [.Pfmadd .D r a b c]), ("__builtin_fmsub", [.Pfmsub .D r a b c]),
-     ("__builtin_fnmadd", [.Pfnmadd .D r a b c]), ("__builtin_fnmsub", [.Pfnmsub .D r a b c])]
-  | _ => []
+def inlineFloat (r a : Freg) : List (String × Code) :=
+  [("__builtin_fsqrt", [.Pfsqrt .D r a]), ("__builtin_sqrt", [.Pfsqrt .D r a])]
 
 def expandInline (e : Env) (name : String) (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) :
     Res Code :=
@@ -304,15 +294,26 @@ def expandInline (e : Env) (name : String) (args : List (BuiltinArg Preg)) (res 
       | .BR (.IR r) => find (inlineInt r a)
       | _ => find []
   | [.BA (.FR a)] => match res with
-    | .BR (.FR r) => find (inlineFloat r [a])
-    | _ => find []
-  | [.BA (.FR a), .BA (.FR b)] => match res with
-    | .BR (.FR r) => find (inlineFloat r [a, b])
-    | _ => find []
-  | [.BA (.FR a), .BA (.FR b), .BA (.FR c)] => match res with
-    | .BR (.FR r) => find (inlineFloat r [a, b, c])
+    | .BR (.FR r) => find (inlineFloat r a)
     | _ => find []
   | _ => find []
+
+/-- The code of the builtins that CompCert gives no meaning. -/
+def extraBody (b : ExtraBuiltin) (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) : Res Code :=
+  let size := fun (sz : Bool) => if sz then Isize.X else .W
+  match b, args, res with
+  | .clz sz, [.BA (.IR a)], .BR (.IR r) => .ok [.Pclz (size sz) r a]
+  | .cls sz, [.BA (.IR a)], .BR (.IR r) => .ok [.Pcls (size sz) r a]
+  | .ctz sz, [.BA (.IR a)], .BR (.IR r) => .ok [.Prbit (size sz) r a, .Pclz (size sz) r r]
+  | .fmadd, [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) => .ok [.Pfmadd .D r a b c]
+  | .fmsub, [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) => .ok [.Pfmsub .D r a b c]
+  | .fnmadd, [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) => .ok [.Pfnmadd .D r a b c]
+  | .fnmsub, [.BA (.FR a), .BA (.FR b), .BA (.FR c)], .BR (.FR r) => .ok [.Pfnmsub .D r a b c]
+  | .fmax, [.BA (.FR a), .BA (.FR b)], .BR (.FR r) => .ok [.Pfmax .D r a b]
+  | .fmin, [.BA (.FR a), .BA (.FR b)], .BR (.FR r) => .ok [.Pfmin .D r a b]
+  | .membar, [], _ => .ok []
+  | .nop, [], _ => .ok [.Pnop]
+  | _, _, _ => .error (msg "ill-formed builtin")
 
 def annotVal (kind : Pos) (txt : String) (targ : Typ) (args : List (BuiltinArg Preg))
     (res : BuiltinRes Preg) : Res Code :=
@@ -324,10 +325,12 @@ def annotVal (kind : Pos) (txt : String) (targ : Typ) (args : List (BuiltinArg P
     .ok (mark :: if dst = src then [] else [.Pfmov dst src])
   | _, _ => .error (msg "ill-formed __builtin_annot_val")
 
-/-- Block copies and volatile accesses. `Expanded` specifies these by the
-    semantics of external functions and does not execute their code. -/
+/-- Block copies, volatile accesses and the builtins without a meaning in
+    CompCert. `Expanded` specifies these by the semantics of external
+    functions and does not execute their code. -/
 def specified : ExternalFunction → Bool
   | .EF_vload _ | .EF_vstore _ | .EF_memcpy .. => true
+  | .EF_builtin name sg => (ExtraBuiltin.lookup name sg).isSome
   | _ => false
 
 /-- The code that belongs to a builtin that stays as a mark in the expanded
@@ -347,14 +350,20 @@ def builtinBody (lbl : Label) (ef : ExternalFunction) (args : List (BuiltinArg P
     match args with
     | [dst, src] => if sz < 64 then memcpySmall sz src dst else memcpyBig sz src dst lbl
     | _ => .error (msg "ill-formed memcpy")
+  | .EF_builtin name sg =>
+    match ExtraBuiltin.lookup name sg with
+    | some b => extraBody b args res
+    | none => .ok []
   | _ => .ok []
 
-/-- Expansion of a builtin. The mark in front of a copy or volatile access
-    takes no space, and `erase` drops it. -/
+/-- Expansion of a builtin. The mark in front of the code of a `specified`
+    builtin takes no space, and `erase` drops it. -/
 def expandBuiltin (e : Env) (lbl : Label) (ef : ExternalFunction)
     (args : List (BuiltinArg Preg)) (res : BuiltinRes Preg) : Res Code :=
   match ef with
-  | .EF_builtin name _ => expandInline e name args res
+  | .EF_builtin name sg =>
+    if specified ef then (builtinBody lbl ef args res).bind fun body => .ok (.Pbuiltin ef args res :: body)
+    else expandInline e name args res
   | .EF_annot_val kind txt targ => annotVal kind txt targ args res
   | .EF_vload _ | .EF_vstore _ | .EF_memcpy .. | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. =>
     (builtinBody lbl ef args res).bind fun body => .ok (.Pbuiltin ef args res :: body)

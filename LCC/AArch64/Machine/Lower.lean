@@ -371,9 +371,12 @@ def lower (e : Env) (pc : Address) (i : Instruction) : Option (List Inst) :=
   | .Pbtbl r tbl => (tableEntries e (pc + 12) tbl).map fun entries =>
     .adr false 12 16 :: .addExt true false false (xr r) 2 2 16 16 :: .jump .br 16 :: entries
   | .Plabel _ | .Pcfi_adjust _ | .Pcfi_rel_offset _ | .Pcvtx2w _ => some []
-  -- Notes for a debugger and the mark in front of a block copy have no code; a
-  -- result would be a register to set.
+  -- Notes for a debugger and the mark in front of the code of a builtin have no
+  -- code themselves.
   | .Pbuiltin (.EF_debug ..) _ .BR_none | .Pbuiltin (.EF_memcpy ..) _ .BR_none => some []
+  | .Pbuiltin (.EF_builtin name sg) _ .BR_none | .Pbuiltin (.EF_builtin name sg) _ (.BR (.IR _))
+  | .Pbuiltin (.EF_builtin name sg) _ (.BR (.FR _)) =>
+    if (ExtraBuiltin.lookup name sg).isSome then some [] else none
   -- CMN with a register, annotations, inline assembly, volatile accesses and what
   -- expansion removes.
   | .Pcmn .. | .Pcmnext .. | .Pbuiltin .. | .Pallocframe .. | .Pfreeframe .. => none

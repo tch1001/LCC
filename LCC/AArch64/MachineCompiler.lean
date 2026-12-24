@@ -66,11 +66,13 @@ theorem behavior_improves (h : transf_c_program syms N lo p stub = .ok (xp, r)) 
     ∃ b', ProgramBehaves (Csem.semantics p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (transf_c_program_correct p xp h entries library) target
 
-/-- A program without external functions: nothing is assumed. -/
-theorem closed_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
+/-- A program without external functions: nothing is assumed of a library.
+    See `plainBuiltins_ok` for `extra`. -/
+theorem closed_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = [])
+    (extra : KnowsExtra xp) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics (r.zones N r.start.sp) (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
-  transf_c_program_correct p xp h rfl (closed_faithful abi.kind _ _ _ none)
+  transf_c_program_correct p xp h rfl (closed_faithful abi.kind _ _ _ none extra)
 
 /-! ## Separate compilation -/
 
@@ -122,10 +124,11 @@ theorem refines (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries :
   .of_backward (transf_c_program_correct p xp h entries library)
 
 omit [Cstrategy.StrategyDecisions (Csem.globalenv p)] in
-theorem closed_refines (h : transf_c_program syms N lo p stub = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
+theorem closed_refines (h : transf_c_program syms N lo p stub = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = [])
+    (extra : KnowsExtra xp) :
     Complements.Refines (Csem.semantics p)
       (Machine.semantics (r.zones N r.start.sp) (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
-  .of_backward (closed_correct p xp h none)
+  .of_backward (closed_correct p xp h none extra)
 
 end Program
 

@@ -44,12 +44,21 @@ def semantics (zones : Zones) (lib : Library) (symbols : Senv.T) (start : MState
 def Reachable [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int) (p : Asm.Program) (st : State) : Prop :=
   ∃ st₀ t, Expanded.InitialState size p st₀ ∧ Star (Expanded.Step abi rel) (LCC.Genv.globalenv p) st₀ t st
 
+/-- The semantics of external functions gives the builtins in the code of `p`
+    that CompCert treats as unknown the meaning of `ExtraBuiltin.sem`. -/
+def KnowsExtra [calls : ExternalCalls] (p : Asm.Program) : Prop :=
+  ∀ {b : Block} {f : Function} {name : String} {sg : Signature} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {x : ExtraBuiltin},
+    LCC.Genv.find_funct_ptr (LCC.Genv.globalenv p) b = some (.Internal f) → .Pbuiltin (.EF_builtin name sg) args res ∈ f.fn_code →
+    ExtraBuiltin.lookup name sg = some x → ∀ {ge : Senv.T} {vs : List Val} {m m' : Mem} {t : Trace} {v : Val},
+      calls.external_functions_sem name sg ge vs m t v m' → x.Sem ge vs m t v m'
+
 /-- When the program calls it, a library function does what the semantics of
     its external function says, with the arguments and the result in the places
     of the calling convention.
     It returns to X30, keeps the registers and the memory that the convention
     protects, and may choose addresses for new blocks. The stack below SP is
-    free for its use: `m₁` is the memory `m` without defined contents there. -/
+    free for its use: `m₁` is the memory `m` without defined contents there.
+    `extra` is about builtins whose code is part of the program. -/
 structure Faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (lib : Library)
     (size : Int) (p : Asm.Program) : Prop where
   simulates : ∀ {A : Place} {rs : Regset} {m m₁ m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val}
@@ -64,6 +73,7 @@ structure Faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : 
   determ : ∀ {ef : ExternalFunction} {s s₁ s₂ : MState} {t₁ t₂ : Trace}, lib.run ef s t₁ s₁ → lib.run ef s t₂ s₂ →
     MatchTraces (LCC.Genv.to_senv (LCC.Genv.globalenv p)) t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂)
   events : ∀ {ef : ExternalFunction} {s s' : MState} {t : Trace}, lib.run ef s t s' → t.length ≤ 1
+  extra : KnowsExtra p
 
 /-- The start-up code has loaded the program with `size` bytes of stack and
     calls `main`. -/

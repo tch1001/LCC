@@ -428,14 +428,11 @@ theorem NoLabel.expandInline {e : Env} {name : String} {args : List (BuiltinArg 
   have ints : ∀ r a, ∀ p ∈ inlineInt r a, ∀ x, Instruction.Plabel x ∉ p.2 := by
     intro r a p hp x
     simp only [inlineInt, List.mem_cons, List.not_mem_nil, or_false] at hp
-    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
-  have floats : ∀ r l, ∀ p ∈ inlineFloat r l, ∀ x, Instruction.Plabel x ∉ p.2 := by
-    intro r l p hp x
-    unfold inlineFloat at hp
-    split at hp <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
-    · rcases hp with rfl | rfl <;> simp
-    · rcases hp with rfl | rfl <;> simp
-    · rcases hp with rfl | rfl | rfl | rfl <;> simp
+    rcases hp with rfl | rfl | rfl | rfl <;> simp
+  have floats : ∀ r a, ∀ p ∈ inlineFloat r a, ∀ x, Instruction.Plabel x ∉ p.2 := by
+    intro r a p hp x
+    simp only [inlineFloat, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl <;> simp
   unfold Expand.expandInline at h
   dsimp only at h
   split at h
@@ -449,13 +446,13 @@ theorem NoLabel.expandInline {e : Env} {name : String} {args : List (BuiltinArg 
   · split at h
     · exact find (floats _ _) h
     · contradiction
-  · split at h
-    · exact find (floats _ _) h
-    · contradiction
-  · split at h
-    · exact find (floats _ _) h
-    · contradiction
   · contradiction
+
+theorem NoLabel.extraBody {b : ExtraBuiltin} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {c : Code}
+    (h : extraBody b args res = .ok c) : NoLabel c := by
+  unfold Expand.extraBody at h
+  dsimp only at h
+  split at h <;> cases h <;> simp [NoLabel]
 
 theorem labels_body {l x : Label} {ef : ExternalFunction} {args : List (BuiltinArg Preg)}
     {res : BuiltinRes Preg} {c : Code} (h : builtinBody l ef args res = .ok c)
@@ -474,6 +471,10 @@ theorem labels_body {l x : Label} {ef : ExternalFunction} {args : List (BuiltinA
       · exact no (.memcpySmall h)
       · exact labels_memcpyBig h hx
     · contradiction
+  · split at h
+    · exact no (.extraBody h)
+    · cases h
+      simp at hx
   · cases h
     simp at hx
 
@@ -489,7 +490,12 @@ theorem labels_builtin {e : Env} {l x : Label} {ef : ExternalFunction} {args : L
   have no : NoLabel c → x = l := fun h => absurd hx (h x)
   unfold expandBuiltin at h
   split at h
-  · exact no (.expandInline h)
+  · split at h
+    · obtain ⟨body, hb, h⟩ := expandBuiltin_kept h
+      cases h
+      simp only [List.mem_cons, reduceCtorEq, false_or] at hx
+      exact labels_body hb hx
+    · exact no (.expandInline h)
   · exact no (.annotVal h)
   all_goals first
     | contradiction

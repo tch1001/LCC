@@ -341,7 +341,7 @@ theorem stub_cases {name : String} {sg : Signature} (h : stub (.EF_external name
 theorem stubs_faithful {p : Asm.Program} {r : Loading} (hr : r.image.stub = stub) (abi : Archi.AbiKind)
     (zones : Zones) (size : Int) (h : onlyStubs p = true) :
     Faithful abi zones r.image (stubLibrary zones r) size p := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, extra_faithful p⟩
   · intro A rs m m₁ m' s b ef args res t _ st world al pc hf ha hargs hy hext
     have ok := List.all_eq_true.mp h _ (mem_externals hf)
     simp only [bne_iff_ne, ne_eq] at ok
@@ -352,7 +352,11 @@ theorem stubs_faithful {p : Asm.Program} {r : Loading} (hr : r.image.stub = stub
     have own : zones.readable (slot s) ∧ zones.writable (slot s) := below 16 (by decide) (by decide)
     cases ef <;> try exact absurd rfl ok
     rename_i name sg
-    cases (show Sem name sg _ _ _ _ _ _ from hext) with
+    have plain : ExtraBuiltin.lookup name sg = none :=
+      ExtraBuiltin.lookup_none (by rcases stub_cases ok with rfl | rfl | rfl <;> decide) sg
+    have hext : function name sg _ _ _ _ _ _ := hext
+    rw [function_call plain] at hext
+    cases hext with
     | intro sv l n _ call len =>
       cases call_values (service_args call) st.regs hargs
       have finish : ∀ {rt : Routine} {s'}, stub (.EF_external name sg) = rt.words →

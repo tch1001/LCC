@@ -1,10 +1,9 @@
 /-
   Builtins in expanded assembly: annotations, debug marks and inline
   assembly, which stay, and the known builtins that turn into instructions.
-  Block copies and volatile accesses stay as a mark in front of their code.
-  `covered` lists what the proof handles. It does not cover variable-argument
-  lists and builtins whose only meaning is the uninterpreted semantics of
-  external functions.
+  Block copies, volatile accesses and builtins to which CompCert gives no
+  meaning stay as a mark in front of their code.
+  `covered` lists what the proof handles: everything except `va_start`.
 -/
 import LCC.AArch64.ExpandEntry
 import LCC.AArch64.AsmBuiltin
@@ -20,7 +19,7 @@ def coveredExternal : ExternalFunction → Bool
   | .EF_builtin name sg => match knownBuiltin name sg with
     | some .BI_fsqrt | some .BI_i16_bswap | some .BI_i32_bswap | some .BI_i64_bswap
     | some .BI_unreachable => true
-    | _ => false
+    | _ => specified (.EF_builtin name sg)
   | ef => specified ef
 
 def covered : Instruction → Bool
@@ -194,24 +193,10 @@ theorem marked_effects (n : Nat) (ef : ExternalFunction) (res : BuiltinRes Mreg)
 
 /-! ## Known builtins -/
 
-theorem lookup_builtin_mem {A : Type} {sig_of : A → Signature} {name : String} {sg : Signature} {b : A}
-    {l : List (String × A)} (h : lookup_builtin sig_of name sg l = some b) : (name, b) ∈ l := by
-  induction l with
-  | nil => cases h
-  | cons x l ih =>
-    obtain ⟨n, c⟩ := x
-    simp only [lookup_builtin] at h
-    split at h
-    · rename_i e
-      cases h
-      rw [e.1]
-      exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (ih h)
-
 theorem expand_int {e : Env} {name : String} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     {c : Code} {g : Ireg → Ireg → Code} (va : name ≠ "__builtin_va_start")
     (look : ∀ r a, (inlineInt r a).lookup name = some (g r a)) (none : inlineNone.lookup name = none)
-    (float : ∀ r l, (inlineFloat r l).lookup name = Option.none)
+    (float : ∀ r a, (inlineFloat r a).lookup name = Option.none)
     (h : expandInline e name args res = .ok c) :
     ∃ r a, args = [.BA (.IR a)] ∧ res = .BR (.IR r) ∧ c = g r a := by
   unfold expandInline at h
@@ -224,9 +209,10 @@ theorem expand_int {e : Env} {name : String} {args : List (BuiltinArg Preg)} {re
       cases h
       exact ⟨_, _, rfl, rfl, rfl⟩
     · cases h
-  all_goals first
-    | (cases h; done)
-    | (split at h <;> first | (rw [float] at h; cases h; done) | (cases h; done))
+  · split at h
+    · rw [float] at h; cases h
+    · cases h
+  · cases h
 
 theorem expand_sqrt {e : Env} {name : String} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg}
     {c : Code} (hn : name = "__builtin_fsqrt" ∨ name = "__builtin_sqrt")
@@ -243,9 +229,7 @@ theorem expand_sqrt {e : Env} {name : String} {args : List (BuiltinArg Preg)} {r
   · split at h
     · rcases hn with rfl | rfl <;> cases h <;> exact ⟨_, _, rfl, rfl, rfl⟩
     · cases h
-  all_goals first
-    | (cases h; done)
-    | (split at h <;> first | (rcases hn with rfl | rfl <;> cases h; done) | (cases h; done))
+  · cases h
 
 private theorem crbit_not_preg (d : Mreg) (c : Crbit) : Preg.CR c ≠ preg_of d := by
   cases d <;> simp [preg_of]
@@ -278,7 +262,7 @@ private theorem map_one_res {res : BuiltinRes Mreg} {r : Preg}
   cases res <;> cases h
   exact ⟨_, rfl, rfl⟩
 
-private theorem one_arg {ge : Senv.T} {rs : Regset} {sp : Val} {m : Mem} {r : Preg} {vs : List Val}
+theorem one_arg {ge : Senv.T} {rs : Regset} {sp : Val} {m : Mem} {r : Preg} {vs : List Val}
     (h : EvalBuiltinArgs ge rs sp m [.BA r] vs) : vs = [rs r] := by
   cases h with
   | cons h t =>
@@ -299,18 +283,20 @@ private theorem known_call [ExternalCalls] {name : String} {sg : Signature} {bf 
   | intro _ _ h => exact ⟨rfl, rfl, h⟩
 
 private theorem builtin_expansion {e : Env} {l : Label} {name : String} {sg : Signature}
-    {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {c : Code}
+    {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {c : Code} (plain : ExtraBuiltin.lookup name sg = none)
     (h : Expansion e l (.Pbuiltin (.EF_builtin name sg) args res) c) :
     expandInline e name args res = .ok c := by
   cases h with
   | long h => cases h
-  | direct h => exact h
+  | direct h =>
+    change expandBuiltin e l (.EF_builtin name sg) args res = .ok c at h
+    simpa only [expandBuiltin, specified, plain, Option.isSome_none, Bool.false_eq_true, if_false] using h
 
 section
 variable [ExternalCalls]
 
 /-- One instruction from one register to another. -/
-private theorem unary_step {name : String} {sg : Signature} {args : List (BuiltinArg Mreg)}
+private theorem unary_step {name : String} {sg : Signature} (plain : ExtraBuiltin.lookup name sg = none) {args : List (BuiltinArg Mreg)}
     {res : BuiltinRes Mreg} {m : Mem} {vs : List Val} {v : Val}
     {reg : Type} {inj : reg → Preg} {g : reg → reg → Code} {f : Val → Val}
     (loc : At abi ge tf fb rs (.Pbuiltin (.EF_builtin name sg) (args.map (map_builtin_arg preg_of))
@@ -327,18 +313,18 @@ private theorem unary_step {name : String} {sg : Signature} {args : List (Builti
   obtain ⟨t, m', _, plus, next, rfl, eff⟩ := loc.exec (rel := rel) (m := m)
     (Q := fun t m' => m = m' ∧ Effects (.EF_builtin name sg) res v rs t) (by
       intro l c hc
-      obtain ⟨rd, ra, ha, hr, rfl⟩ := shape (builtin_expansion hc)
+      obtain ⟨rd, ra, ha, hr, rfl⟩ := shape (builtin_expansion plain hc)
       obtain ⟨d, rfl, hd⟩ := map_one_res hr
       rw [ha] at arg
       have hv := value _ (one_arg arg)
       obtain ⟨t, run, val, keep⟩ := exec rd ra
       refine ⟨t, m, run, rfl, result_effects (keep.wider (by simp [hd])) (by rw [hd, val, hv]) rfl⟩)
   refine ⟨t, plus fun l c hc => ?_, next, eff⟩
-  obtain ⟨rd, ra, _, _, rfl⟩ := shape (builtin_expansion hc)
+  obtain ⟨rd, ra, _, _, rfl⟩ := shape (builtin_expansion plain hc)
   exact nonempty rd ra
 
 omit [ExternalCalls] in
-private theorem exec_write {i : Instruction} {r : Preg} {v : Val} {m : Mem} (hr : r ≠ .PC)
+theorem exec_write {i : Instruction} {r : Preg} {v : Val} {m : Mem} (hr : r ≠ .PC)
     (h : ∀ f, Expanded.exec rel ge f i rs m = .Next (write rs r v) m)
     (al : Expanded.usesSP i = false) :
     ∃ t, Exec rel ge [i] rs m t m ∧ t r = v ∧ Keeps [r] rs t := by
@@ -451,13 +437,23 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
     · cases h
   | EF_builtin name sg =>
     cases known : knownBuiltin name sg with
-    | none => simp only [coveredExternal, known] at cov; cases cov
+    | none =>
+      simp only [coveredExternal, known] at cov
+      refine stays cov fun l c hc => ?_
+      cases hc with
+      | long h => cases h
+      | direct h =>
+        change expandBuiltin _ l (.EF_builtin name sg) _ _ = .ok c at h
+        simp only [expandBuiltin, cov, if_true] at h
+        obtain ⟨body, hb, rfl⟩ := expandBuiltin_kept h
+        exact ⟨l, body, [], hb, by rw [List.append_nil], .inl rfl⟩
     | some bf =>
       obtain ⟨rfl, rfl, sem⟩ := known_call known call
       have mem := lookup_builtin_mem known
-      cases bf <;> simp only [coveredExternal, known, Bool.false_eq_true] at cov
+      have plain := ExtraBuiltin.known_ordinary known
+      cases bf <;> simp only [coveredExternal, known, specified, plain, Option.isSome_none, Bool.false_eq_true] at cov
       case BI_fsqrt =>
-        refine unary_step (inj := Preg.FR) (g := fun r a => [.Pfsqrt .D r a]) (f := Expanded.fsqrt .D)
+        refine unary_step plain (inj := Preg.FR) (g := fun r a => [.Pfsqrt .D r a]) (f := Expanded.fsqrt .D)
           loc arg (expand_sqrt ?_) (by simp)
           (fun rd ra => exec_write (by simp) (fun _ => rfl) rfl) ?_
         · simpa [standard_builtin_table] using mem
@@ -466,36 +462,31 @@ theorem At.builtin {ef : ExternalFunction} {args : List (BuiltinArg Mreg)}
       case BI_i32_bswap =>
         have hn : name = "__builtin_bswap" ∨ name = "__builtin_bswap32" := by
           simpa [standard_builtin_table] using mem
-        refine unary_step (inj := Preg.IR) (g := fun r a => [.Prev .W r a])
+        refine unary_step plain (inj := Preg.IR) (g := fun r a => [.Prev .W r a])
           (f := Expanded.onInt Expanded.byteswap32) loc arg
           (expand_int (by rcases hn with rfl | rfl <;> decide) ?_ ?_ ?_) (by simp)
           (fun rd ra => exec_write (by simp) (fun _ => rfl) rfl) ?_
         · intro r a; rcases hn with rfl | rfl <;> rfl
         · rcases hn with rfl | rfl <;> rfl
-        · intro r l
-          rcases hn with rfl | rfl <;> rcases l with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> rfl
+        · intro r a; rcases hn with rfl | rfl <;> rfl
         · rintro x rfl
           cases x <;> cases sem <;> rfl
       case BI_i64_bswap =>
         have hn : name = "__builtin_bswap64" := by simpa [standard_builtin_table] using mem
         subst hn
-        refine unary_step (inj := Preg.IR) (g := fun r a => [.Prev .X r a])
+        refine unary_step plain (inj := Preg.IR) (g := fun r a => [.Prev .X r a])
           (f := Expanded.onLong Expanded.byteswap64) loc arg
-          (expand_int (by decide) (fun _ _ => rfl) rfl ?_) (by simp)
+          (expand_int (by decide) (fun _ _ => rfl) rfl fun _ _ => rfl) (by simp)
           (fun rd ra => exec_write (by simp) (fun _ => rfl) rfl) ?_
-        · intro r l
-          rcases l with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> rfl
         · rintro x rfl
           cases x <;> cases sem <;> rfl
       case BI_i16_bswap =>
         have hn : name = "__builtin_bswap16" := by simpa [standard_builtin_table] using mem
         subst hn
-        refine unary_step (inj := Preg.IR) (g := fun r a => [.Prev16 .W r a, .Pandimm .W r (.RR0 r) 0xffff])
+        refine unary_step plain (inj := Preg.IR) (g := fun r a => [.Prev16 .W r a, .Pandimm .W r (.RR0 r) 0xffff])
           (f := fun x => Val.and (Expanded.onInt (Expanded.halfswap · 0x00ff00ff#32) x)
             (.Vint (I32.repr 0xffff))) loc arg
-          (expand_int (by decide) (fun _ _ => rfl) rfl ?_) (by simp) (fun rd ra => ?_) ?_
-        · intro r l
-          rcases l with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> rfl
+          (expand_int (by decide) (fun _ _ => rfl) rfl fun _ _ => rfl) (by simp) (fun rd ra => ?_) ?_
         · obtain ⟨t, run, val, keep⟩ := exec_write (rel := rel) (ge := ge) (m := m') (rs := rs)
             (i := .Prev16 .W rd ra) (r := .IR rd) (by simp) (fun _ => rfl) rfl
           obtain ⟨u, run', val', keep'⟩ := exec_write (rel := rel) (ge := ge) (m := m') (rs := t)
