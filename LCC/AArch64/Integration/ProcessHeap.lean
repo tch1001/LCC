@@ -15,11 +15,6 @@ open Smallstep Machine Executable
 
 /-! ## The external functions -/
 
-/-- `isService`, or one of the two functions for the heap. -/
-def isHeapService : ExternalFunction → Bool
-  | .EF_malloc | .EF_free => true
-  | ef => isService ef
-
 /-- `onlyServices` for programs that may call `malloc` and `free`. -/
 def onlyHeapServices (p : Asm.Program) : Bool :=
   (functions (LCC.Genv.globalenv p)).all (fun (_, f) => f.fn_code.all fun
@@ -28,15 +23,6 @@ def onlyHeapServices (p : Asm.Program) : Bool :=
   (externals (LCC.Genv.globalenv p)).all fun (_, ef) => isHeapService ef
 
 variable [abi : ABI]
-
-theorem heap_service_call {ef : ExternalFunction} (h : isHeapService ef) {ge : Senv.T} {vs : List Val} {m m' : Mem}
-    {t : Trace} {v : Val} (call : @external_call device.calls ef ge vs m t v m') :
-    @external_call SystemCalls.externalCalls ef ge vs m (t.map asCall) v m' := by
-  unfold isHeapService at h
-  split at h
-  · exact quiet_call rfl call
-  · exact quiet_call rfl call
-  · exact service_call h call
 
 section
 variable {a : Archi.AbiKind} {rel : Asm.Relocation} {N : Int} {p : Asm.Program} {s s' : Asm.State} {t : Trace}

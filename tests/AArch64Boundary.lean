@@ -92,7 +92,9 @@ private def headlines : List Name :=
    `LCC.AArch64.OptBackend.compile_backward, `LCC.AArch64.RtlBackend.separate_correct,
    `LCC.AArch64.MachineCompiler.transf_c_program_correct, `LCC.AArch64.Executable.executable_correct,
    `LCC.AArch64.Executable.executable_overflow, `LCC.AArch64.Executable.units_correct,
-   `LCC.AArch64.Executable.executable_heap, `LCC.AArch64.Executable.units_heap]
+   `LCC.AArch64.Executable.executable_heap, `LCC.AArch64.Executable.units_heap,
+   `LCC.AArch64.Executable.linux_correct, `LCC.AArch64.Executable.linux_overflow, `LCC.AArch64.Executable.linux_heap,
+   `LCC.AArch64.Integration.process_linux, `LCC.AArch64.Integration.process_linux_heap]
 
 /-- The theorems from the raw C text. -/
 private def sources : List Name :=
