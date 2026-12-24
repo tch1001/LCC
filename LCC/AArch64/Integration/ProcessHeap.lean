@@ -15,6 +15,11 @@ open Smallstep Machine Executable
 
 /-! ## The external functions -/
 
+/-- `isService`, or one of the two functions for the heap. -/
+def isHeapService : ExternalFunction → Bool
+  | .EF_malloc | .EF_free => true
+  | ef => isService ef
+
 /-- `onlyServices` for programs that may call `malloc` and `free`. -/
 def onlyHeapServices (p : Asm.Program) : Bool :=
   (functions (LCC.Genv.globalenv p)).all (fun (_, f) => f.fn_code.all fun
@@ -23,6 +28,15 @@ def onlyHeapServices (p : Asm.Program) : Bool :=
   (externals (LCC.Genv.globalenv p)).all fun (_, ef) => isHeapService ef
 
 variable [abi : ABI]
+
+theorem heap_service_call {ef : ExternalFunction} (h : isHeapService ef) {ge : Senv.T} {vs : List Val} {m m' : Mem}
+    {t : Trace} {v : Val} (call : @external_call device.calls ef ge vs m t v m') :
+    @external_call SystemCalls.externalCalls ef ge vs m (t.map asCall) v m' := by
+  unfold isHeapService at h
+  split at h
+  · exact quiet_call rfl call
+  · exact quiet_call rfl call
+  · exact service_call h call
 
 section
 variable {a : Archi.AbiKind} {rel : Asm.Relocation} {N : Int} {p : Asm.Program} {s s' : Asm.State} {t : Trace}
@@ -89,30 +103,12 @@ theorem process_heap {t : Trace} {n status : Int32} {bytes : List Int32}
     (loads : load p align Elf.codeStart N heapStub = some r) (only : onlyHeap p = true)
     (written : Elf.write r true = some f) (started : Elf.Started f N s) (symbols : Senv.T) {b : ProgramBehavior}
     (hb : ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b) (possible : possible_behavior writing b) :
-    b = .Terminates (writes bytes) status ∨ ∃ first rest u, bytes = first ++ rest ∧ b = .GoesWrong (writes first) ∧
-      (running (Elf.zones f N s.sp) symbols s).Star s (writes first) u ∧ HeapFull (Elf.zones f N s.sp) u := by
+    WritesUntil (Elf.zones f N s.sp) symbols s (HeapFull (Elf.zones f N s.sp)) bytes status b := by
   have D := ending_determinate (counted_determinate (abi := a) (rel := r.image.relocation) (size := N) (p := p) (room := fun _ => True))
   have source := forward_simulation_same_safe_behavior (expanded_counted (abi := a) (rel := r.image.relocation) (size := N))
     (heap_service_terminates services (exact_ _)) trivial
   have source := ending_outcome counted_determinate.sd_traces source out
-  obtain ⟨w, writes⟩ := writes_possible bytes writing rfl
-  obtain ⟨b', hb', improves | ⟨t', u, rfl, begins, run, full⟩⟩ := expanded_heap (a := a) loads only written started symbols hb
-  · cases terminates_only D source writes hb' (possible_improves improves possible)
-    rcases improves with rfl | ⟨_, no, _⟩
-    · exact .inl rfl
-    · cases no
-  · obtain ⟨w', possible⟩ := possible
-    obtain ⟨rest, e⟩ : ∃ rest, Integration.writes bytes = t' ++ rest := by
-      cases source with
-      | program_runs s₁ _ init run =>
-        cases run with
-        | state_terminates _ s₂ _ run final =>
-          cases hb' with
-          | program_goes_initially_wrong no => exact absurd init (no _)
-          | program_runs s₁' _ init' h =>
-            cases D.sd_initial_determ _ _ init init'
-            exact LCC.Star.begins D run final writes h begins possible
-    obtain ⟨first, rest, rfl, rfl, -⟩ := List.map_eq_append_iff.mp e
-    exact .inr ⟨first, rest, u, rfl, rfl, run, full⟩
+  obtain ⟨b', hb', cut⟩ := expanded_heap (a := a) loads only written started symbols hb
+  exact cut_outcome D source hb' cut possible
 
 end LCC.AArch64.Integration

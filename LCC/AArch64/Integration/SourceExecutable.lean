@@ -8,7 +8,7 @@
 -/
 import LCC.AArch64.Executable
 import LCC.AArch64.Integration.ObjectStack
-import LCC.AArch64.Integration.Process
+import LCC.AArch64.Integration.ProcessOverflow
 import LCC.AArch64.Integration.SourceText
 
 namespace LCC.AArch64.Machine.Elf
@@ -158,11 +158,13 @@ theorem expand_exact {o : Pipeline.Options} {s : Pipeline.Source} (ho : o.abi = 
 
 /-- An executable file that behaves like the text. Linux can start it. With a
     kernel that writes every byte, each process that it starts from the file
-    writes `bytes`, one by one, ends with `status` and does nothing else. -/
+    writes `bytes`, one by one, ends with `status` and does nothing else. The
+    process may have any rights `zones` to memory that include those of the
+    file and `N` bytes of stack: Linux gives rights to whole pages. -/
 structure Runs (f : ByteArray) (N : Nat) (bytes : List Int32) (status : Int32) : Prop where
   starts : ∃ s, Elf.Started f N s
-  only : ∀ s, Elf.Started f N s → ∀ symbols b,
-    ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b ∧ possible_behavior writing b ↔
+  only : ∀ s, Elf.Started f N s → ∀ zones, (Elf.zones f N s.sp).Le zones → ∀ symbols b,
+    ProgramBehaves (running zones symbols s) b ∧ possible_behavior writing b ↔
       b = .Terminates (writes bytes) status
 
 theorem build_correct (built : build opts argv name N how temps c = some f)
@@ -174,8 +176,8 @@ theorem build_correct (built : build opts argv name N how temps c = some f)
   obtain ⟨q, expanded, linked⟩ := Option.bind_eq_some_iff.mp built
   obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
   have csem := linked_csem input.execution (serves agrees_device) (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
-  exact ⟨Elf.started_exists start, fun s started symbols b => process_exact (expand_exact rfl expanded fits csem) out
-    services loads stubs written started symbols b⟩
+  exact ⟨Elf.started_exists start, fun s started zones le symbols => only_more_rights le
+    (process_exact (expand_exact rfl expanded fits csem) out services loads stubs written started symbols)⟩
 
 /-- **From a raw C text to an executable file.** If all checks succeed, the
     text writes `bytes` and calls `exit` with `status`, and the file does the

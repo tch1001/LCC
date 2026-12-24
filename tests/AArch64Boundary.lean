@@ -8,7 +8,7 @@
 import LCC.AArch64.Complements
 import LCC.AArch64.Pipeline
 import LCC.AArch64.Integration.SourceExecutable
-import LCC.AArch64.Integration.SourceHeapExecutable
+import LCC.AArch64.Integration.SourceHeapOverflow
 import LCC.AArch64.Integration.SourceOverflow
 import Lean.Elab.Command
 
@@ -93,8 +93,9 @@ private def headlines : List Name :=
    `LCC.AArch64.MachineCompiler.transf_c_program_correct, `LCC.AArch64.Executable.executable_correct,
    `LCC.AArch64.Executable.executable_overflow, `LCC.AArch64.Executable.units_correct,
    `LCC.AArch64.Executable.executable_heap, `LCC.AArch64.Executable.units_heap,
-   `LCC.AArch64.Executable.linux_correct, `LCC.AArch64.Executable.linux_overflow, `LCC.AArch64.Executable.linux_heap,
-   `LCC.AArch64.Integration.process_linux, `LCC.AArch64.Integration.process_linux_heap]
+   `LCC.AArch64.Executable.executable_heap_overflow, `LCC.AArch64.Executable.linux_correct,
+   `LCC.AArch64.Executable.linux_overflow, `LCC.AArch64.Executable.linux_units, `LCC.AArch64.Executable.linux_heap,
+   `LCC.AArch64.Executable.linux_units_heap, `LCC.AArch64.Integration.process_linux]
 
 /-- The theorems from the raw C text. -/
 private def sources : List Name :=
@@ -102,7 +103,7 @@ private def sources : List Name :=
    `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
    `compileExecutable_correct, `translate_correct, `translateExecutable_correct, `translateAny_correct,
    `translateHeap_correct, `translateHeap_library, `compileHeapRun_correct,
-   `translateHeapExecutable_correct, `compileHeapExecutable_correct].map
+   `translateHeapExecutable_correct, `compileHeapExecutable_correct, `translateHeapAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++
   [`LCC.AArch64.Expand.stackPeak_fits, `LCC.AArch64.Pipeline.unbounded_refines, `LCC.AArch64.Pipeline.expanded_refines]
 
