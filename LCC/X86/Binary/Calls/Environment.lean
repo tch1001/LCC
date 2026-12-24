@@ -8,7 +8,7 @@ import LCC.X86.AsmexpandProof.External
 namespace LCC.Binary.Calls
 
 open Asm AsmexpandProof
-open AsmexpandProof.Open (Meaning places)
+open AsmexpandProof.Open (Meaning Place places outcome)
 
 /-- What is left open in one dynamic step: undefined flags, and the state and
     events when an external function entered in a given state returns. -/
@@ -123,6 +123,17 @@ def Shows : Val → Word → Prop
   | .Vfloat f, x => x = Float.to_bits f
   | .Vsingle f, x => low x = Float32'.to_bits f
 
+/-- The word at the place of an argument. One on the stack takes eight bytes,
+    and the upper half does not count for 32-bit types. -/
+def _root_.LCC.AsmexpandProof.Open.Place.word (s : State) : Place → Word
+  | .int r => s.regs (num r)
+  | .float r => s.xmm (fnum r)
+  | .stack k _ => BitVec.ofNat 64 (read s.mem ((s.regs rsp).toNat + 8 + k) 8)
+
+/-- The result: XMM0 for floating-point types, else RAX. -/
+def result (sg : Signature) (t : State) : Word :=
+  if outcome sg = .FR .XMM0 then t.xmm 0 else t.regs 0
+
 /-- An abstract view of argument words and of visible memory: numbers agree,
     and every defined byte at a constant distance from a pointer argument is
     visible and agrees. -/
@@ -149,8 +160,8 @@ def Visible (L : Parts) (bias : Nat) (s₀ s : State) (a : Nat) : Prop :=
   (s.regs rsp).toNat + 8 ≤ a ∧ a < (s₀.regs rsp).toNat ∨ L.Owned bias a
 
 /-- What the program relies on after each call. The free stack may be used. -/
-structure Answered (D : Domain) (depth : Nat) (s₀ s t : State) (v : Val) : Prop where
-  value : Shows v (t.regs 0)
+structure Answered (D : Domain) (depth : Nat) (s₀ s t : State) (sg : Signature) (v : Val) : Prop where
+  value : Shows v (result sg t)
   rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8)
   sp : t.regs rsp = s.regs rsp + 8
   kept : ∀ r ∈ callee, t.regs r = s.regs r
@@ -161,9 +172,9 @@ structure Answered (D : Domain) (depth : Nat) (s₀ s t : State) (v : Val) : Pro
     meaning, from every state that the program may call them in. -/
 def Obeys (F : Meaning) (L : Parts) (D : Domain) (bias depth : Nat) (s₀ : State)
     (call : State → State × Trace) : Prop :=
-  ∀ a name sg rs, L.gate a name sg → places sg = some rs → ∀ s, Granted D bias depth s₀ s a sg →
-    ∀ vs m v tr, Val.has_type_list vs (proj_sig_args sg) → Seen (Visible L bias s₀ s) s.mem vs (rs.map fun r => s.regs (num r)) m →
-      F name sg vs m = some (v,tr) → Answered D depth s₀ s (call s).1 v ∧ (call s).2 = tr
+  ∀ a name sg ps, L.gate a name sg → places sg = some ps → ∀ s, Granted D bias depth s₀ s a sg →
+    ∀ vs m v tr, Val.has_type_list vs (proj_sig_args sg) → Seen (Visible L bias s₀ s) s.mem vs (ps.map (·.word s)) m →
+      F name sg vs m = some (v,tr) → Answered D depth s₀ s (call s).1 sg v ∧ (call s).2 = tr
 
 /-- Loaded addresses of the external functions. -/
 def Parts.Gate (L : Parts) (bias : Nat) (w : Word) : Prop :=
@@ -197,10 +208,8 @@ theorem Rel.shows {w : World} {v x} (h : Rel w v x) : Shows v x := by
 
 theorem Shows.clean {w : World} {v x} (h : Shows v x) (hn : Open.number v = true) : Clean w v x := by
   cases v with
-  | Vundef => exact ⟨trivial,trivial⟩
-  | Vint => exact ⟨trivial,h⟩
-  | Vlong => exact ⟨trivial,h⟩
-  | _ => exact nomatch hn
+  | Vptr => exact nomatch hn
+  | _ => exact ⟨trivial,h⟩
 
 section Call
 variable {E : Env} {ge : genv}
@@ -266,24 +275,6 @@ theorem Entered.byte (good : E.Good ge) (full : E.w.full = true) {rs m s e cs n 
       rw [← hu, hc, ← hn] at this
       exact this
 
-theorem Entered.seen (good : E.Good ge) (full : E.w.full = true) {rs m s e cs n result}
-    (h : Entered E rs m s e cs n result) (regs : List Ireg) {visible : Nat → Prop}
-    (hv : ∀ x, (E.w.top - e + 8 ≤ x ∧ x < E.w.top) ∨ (∃ b a n, E.w.place b = some (a,n) ∧ a ≤ x ∧ x < a + n) →
-      visible x) :
-    Seen visible s.mem (regs.map fun r => rs (.IR r)) (regs.map fun r => s.regs (num r))
-      (forget E.w.stk (Open.hidden (POfs.unsigned (ofs (e : Int)))) m) := by
-  refine ⟨by rw [List.length_map, List.length_map],fun x hx => ?_,fun b o w hx i c hb => ?_⟩
-  · rw [List.zip_map'] at hx
-    obtain ⟨r,_,rfl⟩ := List.mem_map.mp hx
-    exact (h.regs r).shows
-  · rw [List.zip_map'] at hx
-    obtain ⟨r,_,he⟩ := List.mem_map.mp hx
-    injection he with h1 h2
-    have hr := h.regs r
-    rw [h1, h2] at hr
-    obtain ⟨hs,hm⟩ := h.byte good full hr hb
-    exact ⟨hv _ (hs.imp_right fun ⟨a,n,h⟩ => ⟨b,a,n,h⟩),hm⟩
-
 theorem Entered.rsp_eq (good : E.Good ge) {rs m s e cs n result} (h : Entered E rs m s e cs n result) :
     s.regs rsp = BitVec.ofInt 64 ((E.w.top : Int) - (e : Int)) ∧ (s.regs rsp).toNat = E.w.top - e := by
   have hr : s.regs rsp = BitVec.ofInt 64 ((E.w.top : Int) - (e : Int)) := by
@@ -291,6 +282,115 @@ theorem Entered.rsp_eq (good : E.Good ge) {rs m s e cs n result} (h : Entered E 
     rw [h.sp, Rel.stack, slot_ofs] at this
     exact this
   exact ⟨hr,by rw [hr]; exact position_toNat good.fits h.low⟩
+
+theorem loadv_type {ch m b o v} (h : Mem.loadv ch m (.Vptr b o) = some v) : Val.has_type v (type_of_chunk ch) := by
+  rw [(loadv_inv h).2]
+  exact decode_val_type ..
+
+/-- Every argument is the word at its place. -/
+theorem Entered.place (good : E.Good ge) {rs m s e cs n result} (h : Entered E rs m s e cs n result)
+    {q : Place} {v : Val} (hv : q.read rs m E.w.stk (ofs (e : Int)) = some v)
+    (ht : ∀ k t, q = .stack k t → t = .Tint ∨ t = .Tlong ∨ t = .Tfloat ∨ t = .Tsingle) :
+    Rel E.w v (q.word s) := by
+  cases q with
+  | int r => cases hv; exact h.regs r
+  | float r => cases hv; exact h.floats r
+  | stack k t =>
+    change (if _ then Mem.loadv _ m _ else none) = some v at hv
+    split at hv
+    · next hle =>
+      have := good.fits.room
+      have := good.fits.limit
+      have := good.fits.high
+      have hlow := h.low
+      have h0 := outer_eq
+      have h1 : stackSize = 8388608 := rfl
+      have hnat := (h.rsp_eq good).2
+      have ht := ht k t rfl
+      have hc : Chunk (chunk_of_type t) := by
+        rcases ht with rfl | rfl | rfl | rfl <;> simp [Chunk, chunk_of_type]
+      have hw := hc.width
+      rw [hc.chunk, ofs_unsigned (by omega) (by omega)] at hle
+      rw [show POfs.add (ofs (e : Int)) (POfs.repr (8 + (k : Int))) = ofs ((e : Int) - (8 + (k : Int))) from
+        ofs_add _ _] at hv
+      have hr := h.mem.stack_load good.fits h.bounded hc (by omega) (by omega) hv
+      have hp : (BitVec.ofInt 64 (E.w.top - ((e : Int) - (8 + (k : Int))))).toNat = (s.regs rsp).toNat + 8 + k := by
+        rw [hnat, word_toNat (by omega) (by omega)]
+        omega
+      rw [hp] at hr
+      have small : ∀ {p : Nat}, Calls.low (BitVec.setWidth 64 (BitVec.ofNat 32 (read s.mem p 4))) =
+          Calls.low (BitVec.ofNat 64 (read s.mem p 8)) := by
+        intro p
+        rw [low_read]
+        exact BitVec.setWidth_setWidth_of_le _ (by decide)
+      have hty := loadv_type hv
+      change Rel E.w v (BitVec.ofNat 64 (read s.mem ((s.regs rsp).toNat + 8 + k) 8))
+      rcases ht with rfl | rfl | rfl | rfl
+      · cases v with
+        | Vundef => trivial
+        | Vint n => exact small.symm.trans hr
+        | Vptr => exact nomatch hty
+        | _ => exact hty.elim
+      · exact hr
+      · exact hr
+      · cases v with
+        | Vundef => trivial
+        | Vsingle n => exact small.symm.trans hr
+        | _ => exact hty.elim
+    · cases hv
+
+theorem places_plain {sg : Signature} {ps : List Place} (h : places sg = some ps) :
+    ∀ k t, Place.stack k t ∈ ps → t = .Tint ∨ t = .Tlong ∨ t = .Tfloat ∨ t = .Tsingle := by
+  unfold places at h
+  generalize loc_arguments sg = ls at h
+  induction ls generalizing ps with
+  | nil => cases h; exact fun _ _ h => nomatch h
+  | cons l ls ih =>
+    rw [List.mapM_cons] at h
+    obtain ⟨q,hq,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨qs,hqs,h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    intro k t hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · split at hq
+      · split at hq <;> cases hq
+      · split at hq
+        · next hp => cases hq; exact hp.2
+        · cases hq
+      · cases hq
+    · exact ih hqs k t hm
+
+/-- All arguments in order, each with its word. -/
+theorem Entered.arguments (good : E.Good ge) {rs m s e cs n result} (h : Entered E rs m s e cs n result)
+    {ps : List Place} {vs : List Val} (hv : ps.mapM (Place.read rs m E.w.stk (ofs (e : Int))) = some vs)
+    (plain : ∀ k t, Place.stack k t ∈ ps → t = .Tint ∨ t = .Tlong ∨ t = .Tfloat ∨ t = .Tsingle) :
+    vs.length = ps.length ∧ ∀ x ∈ vs.zip (ps.map (·.word s)), Rel E.w x.1 x.2 := by
+  induction ps generalizing vs with
+  | nil => cases hv; exact ⟨rfl,nofun⟩
+  | cons q ps ih =>
+    rw [List.mapM_cons] at hv
+    obtain ⟨v,hq,hv⟩ := Option.bind_eq_some_iff.mp hv
+    obtain ⟨vs',hvs,hv⟩ := Option.bind_eq_some_iff.mp hv
+    cases hv
+    obtain ⟨hl,hr⟩ := ih hvs fun k t hm => plain k t (.tail _ hm)
+    refine ⟨congrArg (· + 1) hl,fun x hx => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact h.place good hq fun k t he => plain k t (he ▸ .head _)
+    · exact hr x hx
+
+theorem Entered.seen (good : E.Good ge) (full : E.w.full = true) {rs m s e cs n result}
+    (h : Entered E rs m s e cs n result) {ps : List Place} {vs : List Val}
+    (hv : ps.mapM (Place.read rs m E.w.stk (ofs (e : Int))) = some vs)
+    (plain : ∀ k t, Place.stack k t ∈ ps → t = .Tint ∨ t = .Tlong ∨ t = .Tfloat ∨ t = .Tsingle)
+    {visible : Nat → Prop}
+    (seen : ∀ x, (E.w.top - e + 8 ≤ x ∧ x < E.w.top) ∨ (∃ b a n, E.w.place b = some (a,n) ∧ a ≤ x ∧ x < a + n) →
+      visible x) :
+    Seen visible s.mem vs (ps.map (·.word s))
+      (forget E.w.stk (Open.hidden (POfs.unsigned (ofs (e : Int)))) m) := by
+  obtain ⟨hl,hr⟩ := h.arguments good hv plain
+  refine ⟨by rw [hl, List.length_map],fun x hx => (hr x hx).shows,fun b o w hx i c hb => ?_⟩
+  obtain ⟨hs,hm⟩ := h.byte good full (hr _ hx) hb
+  exact ⟨seen _ (hs.imp_right fun ⟨a,n,h⟩ => ⟨b,a,n,h⟩),hm⟩
 
 end Call
 
@@ -343,16 +443,16 @@ private theorem floats_lost {rs : regset} (r : Freg) : undef_caller_save_regs rs
   cases r <;> rfl
 
 /-- The function has returned to an active function or to the caller. -/
-theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v ra t}
+theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v ra t sg}
     (h : Entered E rs m s e cs 0 true) (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
-    (value : Shows v (t.regs 0)) (number : Open.number v = true)
+    (value : Shows v (result sg t)) (number : Open.number v = true)
     (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
     (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
     (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → t.mem a = s.mem a)
     (data : ∀ b a n x, E.w.place b = some (a,n) → a ≤ x → x < a + n → t.mem x = s.mem x)
     (code : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, ∃ x ∈ f.texts, E.bias + x.1 ≤ a ∧
       a < E.bias + x.1 + x.2.length) → t.mem a = s.mem a) :
-    (E.renew t.mem).Good ge ∧ Arrives (E.renew t.mem) (Open.resumed v ra E.w.stk (ofs (e : Int)) rs m) t := by
+    (E.renew t.mem).Good ge ∧ Arrives (E.renew t.mem) (Open.resumed (outcome sg) v ra E.w.stk (ofs (e : Int)) rs m) t := by
   have fits := good.fits
   have room := fits.room
   have limit := fits.limit
@@ -430,15 +530,29 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
   unfold Open.resumed
   rw [hup]
   have keep : ∀ {r : Ireg}, num r ∈ callee → Pregmap.set .PC ra (Pregmap.set (.IR .RSP) (.Vptr E.w.stk (ofs ((e : Int) - 8)))
-      (Pregmap.set (.IR .RAX) v (undef_caller_save_regs rs))) (.IR r) = rs (.IR r) := by
+      (Pregmap.set (outcome sg) v (undef_caller_save_regs rs))) (.IR r) = rs (.IR r) := by
     intro r hr
     have h1 : r ≠ .RSP := fun e => callee_rsp hr (e ▸ rfl)
     have h2 : r ≠ .RAX := fun e => absurd (e ▸ hr) (by decide)
-    simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h2, if_false]
+    have h3 : Preg.IR r ≠ outcome sg := by
+      rcases (Open.outcome_cases sg).2 with e | e <;> rw [e]
+      · exact fun e => h2 (Preg.IR.inj e)
+      · exact nofun
+    simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h3, if_false]
     exact saved_same hr
+  -- RAX holds the result or is undefined.
+  have rax : Clean E.w (Pregmap.set (outcome sg) v (undef_caller_save_regs rs) (.IR .RAX)) (t.regs 0) := by
+    unfold result at value
+    rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] at value ⊢
+    · rw [if_neg nofun] at value
+      simp only [Pregmap.set, if_true]
+      exact value.clean number
+    · simp only [Pregmap.set, reduceCtorEq, if_false]
+      rw [others_lost (r := .RAX) (by decide) nofun]
+      exact ⟨trivial,trivial⟩
   refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ ?_ rfl hmem h.bounded hdata
     (fun _ _ _ => rfl) hlow ⟨fun r hr => (kept r hr).trans (h.kept.1 r hr),fun r hr => (keep hr).trans (h.kept.2 r hr)⟩
-    fun _ => value.clean number
+    fun _ => rax
   · rcases h.stack.eight with h8 | rfl
     · exact above.asm _ _ _ (Nat.le_refl _) (.inl h8) (Int.le_of_eq mptr_size) top
     · exact above.asm _ _ _ (Nat.le_refl _) (.inr rfl) (Int.le_of_eq mptr_size) top
@@ -455,17 +569,30 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
         exact sp.trans hw
       · by_cases h2 : r = .RAX
         · subst h2
-          exact (value.clean number).rel
-        · simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h2, if_false]
+          exact rax.rel
+        · have h3 : Preg.IR r ≠ outcome sg := by
+            rcases (Open.outcome_cases sg).2 with e | e <;> rw [e]
+            · exact fun e => h2 (Preg.IR.inj e)
+            · exact nofun
+          simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h3, if_false]
           rw [others_lost hr h1]
           trivial
   · intro c n hc
-    simp only [Pregmap.set, reduceCtorEq, if_false] at hc
+    have h3 : Preg.CR c ≠ outcome sg := by
+      rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] <;> exact nofun
+    simp only [Pregmap.set, reduceCtorEq, h3, if_false] at hc
     rw [flags_lost] at hc
     exact nomatch hc
   · intro r
     simp only [Pregmap.set, reduceCtorEq, if_false]
-    rw [floats_lost]
-    trivial
+    split
+    · next hr =>
+      unfold result at value
+      rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] at hr value
+      · exact nomatch hr
+      · cases hr
+        exact (value.clean number).rel
+    · rw [floats_lost]
+      trivial
 
 end LCC.Binary.Calls

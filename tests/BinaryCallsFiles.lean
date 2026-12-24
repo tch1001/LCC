@@ -4,15 +4,18 @@
    Local or zero-initialized variables are supported by the latter only.
    Programs which store through pointers to local variables are accepted
    with their run, and the static check has to refuse them. Calls to `write`,
-   `strlen` and `printf` are answered by a console which reads the memory of
-   the machine. The text has to be that of the native run. -/
+   `strlen`, `printf` and other functions are answered by a console which
+   reads the registers and the memory of the machine. The text has to be that
+   of the native run. The Asm is that of the program with an import for each
+   kind of call with extra arguments. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
 import LCC.Cparser.ObjectConsole
+import LCC.Driver.Integration.ObjectWide
 
-open LCC LCC.Binary LCC.Binary.Calls
+open LCC LCC.Binary LCC.Binary.Calls LCC.Integration
 
 private def fail (msg : String) : IO α := throw (IO.userError msg)
 
@@ -45,14 +48,15 @@ private def answer (g : Nat → Int → LCC.Byte) {α : Type} : Reader α → Op
 private def readings : List Typ → List LCC.Int64 → List (List Arg)
   | .Tint :: ts, w :: ws => (readings ts ws).map (.int (low w) :: ·)
   | .Tlong :: ts, w :: ws => (readings ts ws).flatMap fun as => [.pointer :: as,.long w :: as]
+  | .Tfloat :: ts, w :: ws => (readings ts ws).map (.float (Float.of_bits w) :: ·)
+  | .Tsingle :: ts, w :: ws => (readings ts ws).map (.single (Float32'.of_bits (low w)) :: ·)
   | [], [] => [[]]
   | _, _ => []
 
 /-- An external function on the machine. It leaves other contents in the free
     stack and in all registers of the caller. -/
 private def invoke (x : Import) (seed lo : Nat) (s : State) : Option (State × Trace) := do
-  let regs ← AsmexpandProof.Open.places x.sig
-  let ws := regs.map fun r => s.regs (num r)
+  let ws := (← AsmexpandProof.Open.places x.sig).map (·.word s)
   let g (i : Nat) (o : Int) : LCC.Byte := BitVec.ofNat 8 (s.mem (ws.getD i 0 + BitVec.ofInt 64 o).toNat)
   let a ← (readings (LCC.proj_sig_args x.sig) ws).findSome? fun as => answer g (library x.name x.sig as)
   let sp := (s.regs rsp).toNat
@@ -60,14 +64,17 @@ private def invoke (x : Import) (seed lo : Nat) (s : State) : Option (State × T
   let v ← match a.value with
     | .Vint n => some (BitVec.ofNat 64 (n.toNat + (seed % 7) * 2^32))
     | .Vlong n => some n
+    | .Vfloat f => some (Float.to_bits f)
+    | .Vsingle f => some (BitVec.ofNat 64 ((Float32'.to_bits f).toNat + (seed % 5) * 2^32))
     | _ => none
+  let vector := decide (AsmexpandProof.Open.outcome x.sig = .FR .XMM0)
   let free := (Array.range (sp-lo)).map fun i => (i*41 + seed) % 256
   let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
   let mem := s.mem
   return (⟨BitVec.ofNat 64 (LCC.Binary.Calls.read mem sp 8),
-    fun r => if r = rsp then BitVec.ofNat 64 (sp+8) else if r = 0 then v else if r ∈ callee then s.regs r else junk r.val,
+    fun r => if r = rsp then BitVec.ofNat 64 (sp+8) else if r = 0 && !vector then v else if r ∈ callee then s.regs r else junk r.val,
     flagPattern (seed*5+3),fun b => if lo ≤ b ∧ b < sp then free.getD (b-lo) 0 else mem b,
-    fun r => junk (r.val + 100)⟩,Cparser.CSemantics.Objects.events a.log)
+    fun r => if r = 0 && vector then v else junk (r.val + 100)⟩,Cparser.CSemantics.Objects.events a.log)
 
 /-- Memory outside the given regions of `old`, inside them from arrays. -/
 @[noinline] private def region (old : Machine.Mem) (parts : List (Nat × Array Nat)) (a : Nat) : Nat :=
@@ -305,10 +312,11 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
   return s!"{report}, image: {mutations} mutations rejected, {equivalent} redundant encodings"
 
 private def checkFiles (mode source preprocessed object image status output : String) : IO Unit := do
-  let .ok (t,_) := Driver.FrontendHook.run {} source (← IO.FS.readFile preprocessed)
-    | fail s!"frontend failed on {source}"
-  let atoms := t.c2cState.atoms
-  let .ok p := expanded (traceResult t) atoms {} | fail s!"backend failed on {source}"
+  let some c := capture {} source (← IO.FS.readFile preprocessed) | fail s!"frontend failed on {source}"
+  let tr := withImports c.tr (importsOf c.tr)
+  let atoms := tr.c2cState.atoms
+  let .ok p := traceResult {} tr | fail s!"backend failed on {source}"
+  let .ok p := expand {} tr p | fail s!"expansion failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
   let «open» := mode = "print" || mode = "run-print"

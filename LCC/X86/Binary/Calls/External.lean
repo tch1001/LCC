@@ -218,7 +218,7 @@ theorem Waits.advance {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V
       ∀ b' x n, q b' = some (x,n) → a < x ∨ x + n ≤ a) → ¬ D.owns a → (call s).1.mem a = mem a := by
   obtain ⟨f,hf,hx⟩ := hw.member
   obtain ⟨e,cs,h⟩ := hw.entered
-  obtain ⟨b',sp,regs,v,ra,hs,hp,⟨align,vec⟩,hn,ht,hF,top,rfl⟩ := Open.answer_inv one
+  obtain ⟨b',sp,regs,vs,v,ra,hs,hp,hvs,⟨align,vec⟩,hn,ht,hF,top,rfl⟩ := Open.answer_inv one
   rw [h.sp] at hs
   cases hs
   have room : depth < (s₀.regs rsp).toNat := good.fits.room
@@ -247,7 +247,7 @@ theorem Waits.advance {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V
       change (BitVec.ofInt 32 ((n : Nat) : Int)).toNat ≤ 8
       rw [BitVec.ofInt_natCast, BitVec.toNat_ofNat]
       omega
-  have seen := h.seen good rfl regs (visible := Visible L bias s₀ s) fun a ha => by
+  have seen := h.seen good rfl hvs (places_plain hp) (visible := Visible L bias s₀ s) fun a ha => by
     rcases ha with ha | ⟨b',a',n,hp,h1,h2⟩
     · left
       change (s₀.regs rsp).toNat - e + 8 ≤ a ∧ a < (s₀.regs rsp).toNat at ha
