@@ -501,6 +501,23 @@ MODULES["Cparser/Elab"]["edits"] = [
     ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
      "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
 
+# Defect of the source: the pass counted its new names from 1 instead of going on
+# from the earlier passes, so that a new `_res` could be a global variable
+# `_res` of the program.
+MODULES["Cparser/StructPassing"]["edits"] = [("""def program (p : program) : program :=
+  programWithConfig {} p
+""", """/-- The largest number of a variable, for new names that differ from all. -/
+def lastStamp (p : program) : Nat :=
+  (p.flatMap fun d => match d.gdesc with
+    | .Gdecl (.mk _ x _ _) => [x]
+    | .Gfundef f => f.fd_name :: f.fd_params.map (·.1) ++ f.fd_locals.map fun (.mk _ x _ _) => x
+    | .Genumdef _ _ items => items.map (·.1)
+    | _ => []).foldl (fun n x => max n x.stamp) 0
+
+def program (p : program) : program :=
+  programWithConfig { initialGensym := { next := lastStamp p } } p
+""")]
+
 # From the source text to CompCert C: the semantics of Cabs and of the program
 # that Elab produces, the validator between them, preservation by the C-to-C
 # passes, and the proofs about C2C. The copies differ from the source in the
