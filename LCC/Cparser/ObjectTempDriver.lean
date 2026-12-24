@@ -75,4 +75,14 @@ theorem transformWithDebug_results_local_behaves
     Objects.Behaves X out.program t r N :=
   Objects.Temp.validateLate_behaves hX (fun _ => hl) (checkResultTransforms_validate hr hc) h
 
+/-- If the unit from Elab has a behavior, the unit that the driver gives to C2C has
+    this one and no other. -/
+theorem transformWithDebug_results_exact
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkResultTransforms flags initial es p ds N late) {X : Objects.Model} (hX : X.Natural)
+    {calm : Objects.Calm} (hl : X.Local calm) {t t' : Trace} {r r' : Int32}
+    (h : Objects.Temp.Behaves X p t r N) : Objects.Behaves X out.program t' r' N ↔ t' = t ∧ r' = r := by
+  have h := transformWithDebug_results_local_behaves hr hc hX hl h
+  exact ⟨fun h' => h'.unique hX h, by rintro ⟨rfl, rfl⟩; exact h⟩
+
 end LCC.Driver.FrontendHook
