@@ -93,8 +93,13 @@ structure Answer where
 /-- External functions by name, signature and arguments. -/
 abbrev Library := String → Signature → List Arg → Reader Answer
 
-/-- The results of these functions are numbers. -/
+/-- The results of these functions are numbers in the range of their type. -/
 def numeric : Val → Xtype → Bool
+  | .Vint n, .Xbool => n == I32.zero || n == I32.one
+  | .Vint n, .Xint8signed => n == I32.sign_ext 8 n
+  | .Vint n, .Xint8unsigned => n == I32.zero_ext 8 n
+  | .Vint n, .Xint16signed => n == I32.sign_ext 16 n
+  | .Vint n, .Xint16unsigned => n == I32.zero_ext 16 n
   | .Vint _, .Xint | .Vlong _, .Xlong | .Vfloat _, .Xfloat | .Vsingle _, .Xsingle
   | .Vundef, .Xvoid => true
   | _, _ => false
@@ -132,7 +137,20 @@ theorem numeric_inject {f : Val.Meminj} {v : Val} {t : Xtype} (h : numeric v t =
 
 theorem numeric_type : ∀ {v : Val} {t : Xtype}, numeric v t = true → Val.has_rettype v t := by
   intro v t
-  cases v <;> cases t <;> intro h <;> first | contradiction | trivial
+  cases v with
+  | Vint n => cases t with
+    | Xbool =>
+      intro h
+      rcases (Bool.or_eq_true (n == I32.zero) (n == I32.one)).mp h with h | h
+      · exact .inl (eq_of_beq h)
+      · exact .inr (eq_of_beq h)
+    | Xint8signed => exact fun h => eq_of_beq (a := n) (b := I32.sign_ext 8 n) h
+    | Xint8unsigned => exact fun h => eq_of_beq (a := n) (b := I32.zero_ext 8 n) h
+    | Xint16signed => exact fun h => eq_of_beq (a := n) (b := I32.sign_ext 16 n) h
+    | Xint16unsigned => exact fun h => eq_of_beq (a := n) (b := I32.zero_ext 16 n) h
+    | Xint => exact fun _ => trivial
+    | _ => exact fun h => absurd h Bool.false_ne_true
+  | _ => cases t <;> intro h <;> first | contradiction | trivial
 
 /-! ## Related memories -/
 

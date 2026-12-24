@@ -138,9 +138,33 @@ theorem imported_defined (used : List Nat) (p : C.program) (seen : List Nat) (f 
   | case3 => assumption
   | case4 => assumption
 
+theorem builtins_uses {used used' : List (C.ident × C.typ)} {seen : List Nat}
+    (h : builtinUses used' seen = builtinUses used seen) : builtins used' seen = builtins used seen := by
+  unfold builtinUses at h
+  rw [List.map_inj_left] at h
+  unfold builtins
+  generalize builtinNames = xs at h ⊢
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.filterMap_cons, List.filterMap_cons, h x (.head _), ih fun y hy => h y (.tail _ hy)]
+
+theorem builtins_external (used : List (C.ident × C.typ)) (seen : List Nat) :
+    ∀ o ∈ builtins used seen, ∃ id t, o = .external id t := by
+  intro o ho
+  simp only [builtins, List.mem_filterMap, Option.map_eq_some_iff] at ho
+  obtain ⟨_, _, ⟨id, t⟩, _, rfl⟩ := ho
+  exact ⟨id, t, rfl⟩
+
 theorem lower_externals (h : ∀ i ∈ declarations p,
-      ((os.map (lowerObject N base)).flatMap Object.mentions).contains i =
-        (os.flatMap Object.mentions).contains i) :
+      (((os.map (lowerObject N base)).flatMap Object.mentions).map (·.1.stamp)).contains i =
+        ((os.flatMap Object.mentions).map (·.1.stamp)).contains i)
+    (hb : builtinUses ((os.map (lowerObject N base)).flatMap Object.mentions)
+        ((os ++ imported ((os.flatMap Object.mentions).map (·.1.stamp)) (os.map Object.stamp) p).map
+          Object.stamp) =
+      builtinUses (os.flatMap Object.mentions)
+        ((os ++ imported ((os.flatMap Object.mentions).map (·.1.stamp)) (os.map Object.stamp) p).map
+          Object.stamp)) :
     os.map (lowerObject N base) ++ externals (lowerProgram N base p) (os.map (lowerObject N base)) =
       (os ++ externals p os).map (lowerObject N base) := by
   have hs : (os.map (lowerObject N base)).map Object.stamp = os.map Object.stamp := by
@@ -148,9 +172,13 @@ theorem lower_externals (h : ∀ i ∈ declarations p,
     exact List.map_congr_left fun o _ => by cases o <;> rfl
   rw [List.map_append]
   congr 1
-  simp only [externals, hs]
-  rw [imported_lower p _ h]
-  exact ((List.map_congr_left (imported_external _ p _)).trans (List.map_id _)).symm
+  simp only [externals, hs, List.map_append] at hb ⊢
+  rw [imported_lower p _ h, builtins_uses hb]
+  congr 1
+  · exact ((List.map_congr_left (imported_external _ p _)).trans (List.map_id _)).symm
+  · refine ((List.map_congr_left fun o ho => ?_).trans (List.map_id _)).symm
+    obtain ⟨id, t, rfl⟩ := builtins_external _ _ o ho
+    rfl
 
 /-! ## The start -/
 
@@ -231,7 +259,7 @@ theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : obje
     (hf : fits N base p os) {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace}
     (h : runHidden X n p N₀ = some r) : Objects.runLinked X n' (lowerProgram N base p) N₀ = some r := by
   simp only [fits, Bool.and_eq_true, beq_iff_eq] at hf
-  obtain ⟨⟨⟨hstamp, hplaced⟩, hlit⟩, hused⟩ := hf
+  obtain ⟨⟨⟨⟨hstamp, hplaced⟩, hlit⟩, hused⟩, huses⟩ := hf
   have hused : ∀ i ∈ declarations p, _ := fun i hi => beq_iff_eq.mp (List.all_eq_true.mp hused i hi)
   obtain ⟨I, hI, h⟩ := Option.bind_eq_some_iff.mp h
   split at h
@@ -254,11 +282,14 @@ theorem lower_runLinked (hX : X.Natural) (hN : names p N₀ = some N) (ho : obje
     refine hfun f (objects_functions p ho f ?_)
     rcases List.mem_append.mp (callee_object hc) with h | h
     · exact h
-    · exact absurd h (imported_defined _ p _ f)
+    · rcases List.mem_append.mp h with h | h
+      · exact absurd h (imported_defined _ p _ f)
+      · obtain ⟨_, _, h⟩ := builtins_external _ _ _ h
+        cases h
   refine runLinked_iff.mpr ⟨⟨N, Λ, calleeAt (gs.zip ((os ++ externals p os).map (lowerObject N base))), m⟩,
     lower N base f, ?_, by rw [lower_mains, hmain]; rfl, ?_⟩
   · simp only [link, lower_names, hN, lower_objects p ho, Option.bind_eq_bind, Option.bind_some,
-      lower_externals hused, place_lower hlit, hpl]
+      lower_externals hused (equalUses_eq huses), place_lower hlit, hpl]
     rfl
   · obtain ⟨r, t⟩ := r
     obtain ⟨m', L, h₁, rfl⟩ := runLinkedMain_iff.mp h
