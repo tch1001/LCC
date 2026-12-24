@@ -173,7 +173,7 @@ theorem exec_expanded {rel ge f i rs m rs' m'} (h : exec_instr rel ge f i rs m =
     · exact load h
     · exact h
   case Pldp | Pstp | Pcls | Pclz | Prev | Prev16 | Prbit | Pfsqrt | Pfmadd | Pfmsub | Pfnmadd
-      | Pfnmsub | Pnop | Pcfi_adjust => cases h
+      | Pfnmsub | Pfmax | Pfmin | Pnop | Pcfi_adjust => cases h
   all_goals exact h
 
 /-! ## Extracting a run -/

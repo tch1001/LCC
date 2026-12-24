@@ -5,7 +5,8 @@
   from words in memory. The premises describe the surroundings: the start-up
   code has loaded the program (`Loaded`), and the library functions that it
   calls behave as their semantics says (`Faithful`). `compile` also links and
-  loads, which leaves the second premise only; `closed_behavior` needs none.
+  loads, which leaves the second premise only; `closed_behavior` needs no
+  library.
 -/
 import LCC.AArch64.Machine.Loader
 import LCC.AArch64.ExpandedBackend
@@ -106,11 +107,13 @@ theorem compile_behavior {N lo : Nat} {r : Loading} (h : compile a syms N lo p s
     ∃ b', ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (compile_correct h entries library) target
 
-/-- Without library functions nothing is assumed of the surroundings. -/
+/-- Without library functions nothing is assumed of the surroundings, and
+    `extra` holds by `plainBuiltins_ok` if the program contains no builtin that
+    CompCert treats as unknown. -/
 theorem closed_behavior {N lo : Nat} {r : Loading} (h : compile a syms N lo p stub = .ok (xp, r))
-    (none : externals (LCC.Genv.globalenv xp) = []) {b : ProgramBehavior}
+    (none : externals (LCC.Genv.globalenv xp) = []) (extra : KnowsExtra xp) {b : ProgramBehavior}
     (target : ProgramBehaves (Machine.semantics (r.zones N r.start.sp) (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
     ∃ b', ProgramBehaves (Linear.semantics (abi := ⟨a⟩) p) b' ∧ LCC.behavior_improves b' b :=
-  compile_behavior h rfl (closed_faithful a _ _ _ none) target
+  compile_behavior h rfl (closed_faithful a _ _ _ none extra) target
 
 end LCC.AArch64.MachineBackend

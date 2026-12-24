@@ -13,11 +13,12 @@
   `Asm`. Return addresses are different: they are values that a program can
   store and compute with, so they are byte offsets, as on hardware.
 
-  Three builtins are specified rather than executed: `__builtin_memcpy_aligned`
-  and volatile loads and stores. Expansion leaves the builtin as a mark in
-  front of its code; the mark has the effect that the semantics of external
-  functions gives to it, and control passes over the code. That this code
-  does what the mark says is a matter for the level below.
+  Some builtins are specified rather than executed: `__builtin_memcpy_aligned`,
+  volatile loads and stores, and those to which CompCert gives no meaning
+  (`extraBuiltins`). Expansion leaves the builtin as a mark in front of its
+  code; the mark has the effect that the semantics of external functions gives
+  to it, and control passes over the code. That this code does what the mark
+  says is a matter for the level below.
 
   Not modelled: the size limit of the stack is a parameter, condition flags
   set by nothing in the expansion, and hardware effects of `Pnop`.
@@ -36,9 +37,6 @@ def byteswap64 (n : Int64) : Int64 := I64.repr (decode_int (encode_int 8 (I64.un
 /-- Swap the two bytes of every halfword. -/
 def halfswap {w : Nat} (n : BitVec w) (mask : BitVec w) : BitVec w :=
   ((n >>> 8) &&& mask) ||| ((n &&& mask) <<< 8)
-
-def leadingSigns {w : Nat} (n : BitVec w) : BitVec w :=
-  (n ^^^ (n.sshiftRight 1)).clz - 1#w
 
 def onInt (f : Int32 → Int32) : Val → Val
   | .Vint n => .Vint (f n)
@@ -62,6 +60,12 @@ def fused (sz : Fsize) (negProduct negAddend : Bool) (x y z : Val) : Val :=
     .Vsingle (FP32.fma (if negProduct then Float32'.neg x else x) y
       (if negAddend then Float32'.neg z else z))
   | _, _, _, _ => .Vundef
+
+/-- FMAX and FMIN. Nothing uses them with single precision. -/
+def extreme (sz : Fsize) (max : Bool) (x y : Val) : Val :=
+  match sz with
+  | .D => FP64.lift (extreme64 max) x y
+  | .S => .Vundef
 
 def fsqrt : Fsize → Val → Val
   | .D, .Vfloat x => .Vfloat (FP64.sqrt x)
@@ -215,6 +219,8 @@ def exec (rel : Relocation) (ge : Genv) (f : Function) (i : Instruction)
     .Next (write rs (.FR rd) (fused sz true true (rs (.FR r₁)) (rs (.FR r₂)) (rs (.FR r₃)))) m
   | .Pfnmsub sz rd r₁ r₂ r₃ =>
     .Next (write rs (.FR rd) (fused sz false true (rs (.FR r₁)) (rs (.FR r₂)) (rs (.FR r₃)))) m
+  | .Pfmax sz rd r₁ r₂ => .Next (write rs (.FR rd) (extreme sz true (rs (.FR r₁)) (rs (.FR r₂)))) m
+  | .Pfmin sz rd r₁ r₂ => .Next (write rs (.FR rd) (extreme sz false (rs (.FR r₁)) (rs (.FR r₂)))) m
   | .Pnop | .Pcfi_adjust _ => .Next (nextinstr rs) m
   | i => exec_instr rel ge f i rs m
 
@@ -305,7 +311,7 @@ theorem _root_.LCC.AArch64.Expand.builtinBody_length {l l' : Label} {ef : Extern
       ∃ sz al dst src, ef = .EF_memcpy sz al ∧ args = [dst, src] ∧ ¬ sz < 64 := by
     unfold Expand.builtinBody
     split <;> try exact .inl rfl
-    split <;> try exact .inl rfl
+    all_goals split <;> try exact .inl rfl
     split
     · exact .inl rfl
     · exact .inr ⟨_, _, _, _, rfl, rfl, by assumption⟩

@@ -185,6 +185,32 @@ theorem sim_fnmsub {sz : Fsize} {rd r₁ r₂ r₃ : Freg} (st : Start A zones r
     Sim A zones (.Pfnmsub sz rd r₁ r₂ r₃) l rs s (Expanded.exec rel ge f (.Pfnmsub sz rd r₁ r₂ r₃) rs m) :=
   .d st rd (Option.some.inj h).symm rfl (.fused true true (st.regs.d r₁) (st.regs.d r₂) (st.regs.d r₃)) rfl (fun _ => rfl)
 
+theorem Rep.extreme {sz : Fsize} (max : Bool) (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) :
+    Rep A (Expanded.extreme sz max v₁ v₂) (float2 (double sz) (if max then .max else .min) w₁ w₂) := by
+  cases sz
+  · trivial
+  · values
+    rename_i x y
+    have h : float2 true (if max then .max else .min) w₁ w₂ = Machine.ofDbl (extreme64 max x y) := by
+      cases max <;> simp only [float2, if_true, if_false, Bool.false_eq_true, h₁.dbl, h₂.dbl, Machine.extreme, extreme64] <;>
+        rw [show w₁ = Machine.ofDbl x from h₁, show w₂ = Machine.ofDbl y from h₂] <;>
+        repeat' split
+      all_goals first
+        | rfl
+        | contradiction
+        | exact (Float.to_of_bits _).symm
+    exact h ▸ .ofDbl _
+
+theorem sim_fmax {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
+    (h : lower e s.pc (.Pfmax sz rd r₁ r₂) = some l) :
+    Sim A zones (.Pfmax sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfmax sz rd r₁ r₂) rs m) :=
+  .d st rd (Option.some.inj h).symm rfl (.extreme true (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
+
+theorem sim_fmin {sz : Fsize} {rd r₁ r₂ : Freg} (st : Start A zones rs m s)
+    (h : lower e s.pc (.Pfmin sz rd r₁ r₂) = some l) :
+    Sim A zones (.Pfmin sz rd r₁ r₂) l rs s (Expanded.exec rel ge f (.Pfmin sz rd r₁ r₂) rs m) :=
+  .d st rd (Option.some.inj h).symm rfl (.extreme false (st.regs.d r₁) (st.regs.d r₂)) rfl (fun _ => rfl)
+
 /-! ## Conversions -/
 
 theorem Rep.converted_int (o : Option Int32) (d : Int32) :

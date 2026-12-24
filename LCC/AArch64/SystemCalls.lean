@@ -14,10 +14,11 @@
   * `void exit(int status)` shows the low byte of the status. The semantics of
     external functions cannot say that `exit` does not return.
 
-  Every other function, and inline assembly, has no behavior, so that a call
-  of it is an error of the program.
+  The builtins to which CompCert gives no meaning have that of
+  `ExtraBuiltins`. Every other function, and inline assembly, has no behavior,
+  so that a call of it is an error of the program.
 -/
-import LCC.AArch64.Events
+import LCC.AArch64.ExtraBuiltins
 
 namespace LCC.AArch64.SystemCalls
 
@@ -174,11 +175,31 @@ def nothing : ExtcallSem := fun _ _ _ _ _ _ => False
 theorem nothing_ok (sg : Signature) : ExtcallProperties nothing sg := by
   constructor <;> intros <;> contradiction
 
+/-- System calls, and builtins that CompCert treats as unknown. -/
+def function (name : String) (sg : Signature) : ExtcallSem :=
+  match ExtraBuiltin.lookup name sg with
+  | some b => b.Sem
+  | none => Sem name sg
+
+theorem function_ok (name : String) (sg : Signature) : ExtcallProperties (function name sg) sg := by
+  unfold function
+  split
+  · rename_i h
+    exact lookup_builtin_sig ExtraBuiltin.sig _ _ _ _ h ▸ ExtraBuiltin.sem_ok _
+  · exact sem_ok name sg
+
+theorem function_call {name : String} {sg : Signature} (h : ExtraBuiltin.lookup name sg = none) : function name sg = Sem name sg := by
+  rw [function, h]
+
+theorem function_extra {name : String} {sg : Signature} {b : ExtraBuiltin} (h : ExtraBuiltin.lookup name sg = some b) :
+    function name sg = b.Sem := by
+  rw [function, h]
+
 /-- The semantics of external functions in which declared functions are
     system calls. -/
 @[reducible] def externalCalls : ExternalCalls where
-  external_functions_sem := Sem
-  external_functions_properties := sem_ok
+  external_functions_sem := function
+  external_functions_properties := function_ok
   inline_assembly_sem _ _ := nothing
   inline_assembly_properties _ := nothing_ok
 

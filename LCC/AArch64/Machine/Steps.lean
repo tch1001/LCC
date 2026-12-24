@@ -124,6 +124,8 @@ theorem instruction_step (st : Start A zones rs m s) (here : Here A zones img li
   | Pfmsub => exact (sim_fmsub st h).moves here size
   | Pfnmadd => exact (sim_fnmadd st h).moves here size
   | Pfnmsub => exact (sim_fnmsub st h).moves here size
+  | Pfmax => exact (sim_fmax st h).moves here size
+  | Pfmin => exact (sim_fmin st h).moves here size
   | Pfcmp => exact (sim_fcmp st h).moves here size
   | Pfcmp0 => exact (sim_fcmp0 st h).moves here size
   | Pfsel => exact (sim_fsel st hc h).moves here size
@@ -138,8 +140,6 @@ theorem instruction_step (st : Start A zones rs m s) (here : Here A zones img li
   | Pcfi_rel_offset => exact (sim_cfi_rel_offset st h).moves here size
   | Pcmn => intro _ _ eq; contradiction
   | Pcmnext => intro _ _ eq; contradiction
-  | Pfmax => intro _ _ eq; contradiction
-  | Pfmin => intro _ _ eq; contradiction
   | Pallocframe => intro _ _ eq; contradiction
   | Pfreeframe => intro _ _ eq; contradiction
   | Pbuiltin => intro _ _ eq; contradiction
