@@ -6,7 +6,7 @@
   functions and literals come from a table, since the converter makes them
   while it runs.
 -/
-import LCC.AArch64.Cfrontend.C2CObjectPlus
+import LCC.AArch64.Cfrontend.C2CObjectDrop
 import LCC.AArch64.Cfrontend.C2CScalarTree
 import LCC.AArch64.Cfrontend.C2CObjectCalm
 
@@ -185,10 +185,13 @@ end
 /-- The conversion of a full expression. -/
 def full (K : Scope) (e : C.exp) : Option Side := tr K (plain K.names e)
 
+/-- The conversion of an expression whose value is dropped. -/
+def dropped (K : Scope) (e : C.exp) : Option Side := full K (settled K.names e)
+
 /-- A clause of a for loop. -/
 def trClause (K : Scope) : C.stmt → Option statement
   | .mk .Sskip _ => some .Sskip
-  | .mk (.Sdo e) _ => do return .Sdo (← full K e).value
+  | .mk (.Sdo e) _ => do return .Sdo (← dropped K e).value
   | _ => none
 
 /-- The selector of a switch has 64 bits. -/
@@ -204,7 +207,7 @@ mutual
     switch is a list of arms. -/
 def trS (K : Scope) : C.stmt → Option statement
   | .mk .Sskip _ => some .Sskip
-  | .mk (.Sdo e) _ => do return .Sdo (← full K e).value
+  | .mk (.Sdo e) _ => do return .Sdo (← dropped K e).value
   | .mk (.Sseq a b) _ => do return .Ssequence (← trS K a) (← trS K b)
   | .mk (.Sif e a b) _ => do return .Sifthenelse (← full K e).value (← trS K a) (← trS K b)
   | .mk (.Swhile e b) _ => do return .Swhile (← full K e).value (← trS K b)

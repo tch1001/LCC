@@ -27,22 +27,22 @@ theorem lower_names (p : C.program) (N₀ : Names) :
   obtain ⟨d, l⟩ := g
   cases d <;> rfl
 
-theorem lower_objects (p : C.program) : ∀ {os}, objects p = some os →
-    objects (lowerProgram N base p) = some (os.map (lowerObject N base)) := by
-  fun_induction objects p with
+theorem lower_definitions (p : C.program) : ∀ {os}, definitions p = some os →
+    definitions (lowerProgram N base p) = some (os.map (lowerObject N base)) := by
+  fun_induction definitions p with
   | case1 => intro _ h; cases h; rfl
   | case2 f l gs ih =>
     intro _ h
     obtain ⟨os, hs, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     have ih := ih hs
-    simp only [lowerProgram, List.map_cons, objects] at ih ⊢
+    simp only [lowerProgram, List.map_cons, definitions] at ih ⊢
     rw [ih]; rfl
   | case4 id t l gs h ih =>
     intro _ hs
     have ih := ih hs
     simp only [lowerProgram, List.map_cons] at ih ⊢
-    rw [objects, ih]
+    rw [definitions, ih]
     exact h
   | case5 sto id t i l gs h₁ h₂ ih =>
     intro _ h
@@ -51,12 +51,37 @@ theorem lower_objects (p : C.program) : ∀ {os}, objects p = some os →
     cases h
     have ih := ih hs
     simp only [lowerProgram, List.map_cons] at ih ⊢
-    rw [objects, ih, hg]
+    rw [definitions, ih, hg]
     · rfl
     · exact h₁
     · exact h₂
   | case10 => intro _ h; cases h
   | _ => rename_i ih; exact ih
+
+theorem lower_unite (S : List Nat) : ∀ os : List Object,
+    unite S (os.map (lowerObject N base)) = (unite S os).map (lowerObject N base)
+  | [] => rfl
+  | o :: os => by
+      have hs : (lowerObject N base o).stamp = o.stamp := by cases o <;> rfl
+      have hg : (lowerObject N base o).strong = o.strong := by cases o <;> rfl
+      have hm : (os.map (lowerObject N base)).map Object.stamp = os.map Object.stamp := by
+        rw [List.map_map]
+        exact List.map_congr_left fun o _ => by cases o <;> rfl
+      simp only [List.map_cons, unite, hs, hg, hm, lower_unite S os]
+      split <;> rfl
+
+theorem lower_objects (p : C.program) {os} (h : objects p = some os) :
+    objects (lowerProgram N base p) = some (os.map (lowerObject N base)) := by
+  obtain ⟨ds, hd, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h
+  have hS : ((ds.map (lowerObject N base)).filter Object.strong).map Object.stamp =
+      (ds.filter Object.strong).map Object.stamp := by
+    rw [List.filter_map, List.map_map]
+    have : Object.strong ∘ lowerObject N base = Object.strong := by funext o; cases o <;> rfl
+    rw [this]
+    exact List.map_congr_left fun o _ => by cases o <;> rfl
+  simp only [objects, lower_definitions p hd, Option.bind_eq_bind, Option.bind_some, Option.pure_def, hS,
+    lower_unite]
 
 theorem lower_mains (p : C.program) : mains (lowerProgram N base p) = (mains p).map (lower N base) := by
   have : functions (lowerProgram N base p) = (functions p).map (lower N base) := by
@@ -69,9 +94,9 @@ theorem lower_mains (p : C.program) : mains (lowerProgram N base p) = (mains p).
   simp only [mains, this, List.filter_map]
   rfl
 
-theorem objects_functions (p : C.program) : ∀ {os}, objects p = some os →
+theorem definitions_functions (p : C.program) : ∀ {os}, definitions p = some os →
     ∀ f, .function f ∈ os → f ∈ functions p := by
-  fun_induction objects p with
+  fun_induction definitions p with
   | case1 => intro _ h; cases h; simp
   | case2 f l gs ih =>
     intro _ h g hg
@@ -92,6 +117,12 @@ theorem objects_functions (p : C.program) : ∀ {os}, objects p = some os →
     · exact ih hs g hg
   | case10 => intro _ h; cases h
   | _ => rename_i ih; exact ih
+
+theorem objects_functions (p : C.program) {os} (h : objects p = some os) (f : C.fundef)
+    (hf : .function f ∈ os) : f ∈ functions p := by
+  obtain ⟨_, hd, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h
+  exact definitions_functions p hd f (mem_unite hf)
 
 theorem imported_lower {used used' : List Nat} (p : C.program) (seen : List Nat) :
     (∀ i ∈ declarations p, used'.contains i = used.contains i) →

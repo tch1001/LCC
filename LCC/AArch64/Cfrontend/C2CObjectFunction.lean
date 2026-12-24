@@ -231,6 +231,17 @@ theorem AgreesAs.absolute [ExternalCalls] {X : Model} {calm : Calm} (h : AgreesA
     · cases x <;> cases hw <;> first | exact .inl rfl | exact .inr ⟨_, rfl, rfl⟩
     · cases hw
 
+/-- CompCert asks external functions for results of the type in the signature. -/
+theorem AgreesAs.sound [ExternalCalls] {X : Model} {calm : Calm} (h : AgreesAs X calm) (ge : Senv.T) : ResultsTyped X := by
+  intro name sg vs m m' n Z hX
+  have := external_call_well_typed_gen _ _ _ _ _ _ _ ((h.calls hX ge _ _ _).mpr ⟨rfl, rfl, rfl⟩)
+  unfold extern at this
+  split at this
+  · cases this
+  · split at this
+    · cases this
+    · split at this <;> exact this
+
 /-- The imports of a table for calls with arguments beyond the parameters
     ask for a model that does not look at declared types. -/
 def Suits (T : Table) (X : Model) : Prop := T.variants = [] ∨ Plain X
@@ -453,7 +464,8 @@ theorem activation {calm : Calm} (hX : AgreesAs X calm) (hP : Suits T X) (L : Li
   let A : Act := ⟨X, T.scope (xs ++ ys), Λ', code', n, ⟨T.names, Λ, callWith X T.names Λ code n, E⟩,
     ⟨T.names, Λ', callWith X T.names Λ' code' n, E'⟩, ge, e, f', f'.fn_return, r, u₂⟩
   have ok : A.Ok := by
-    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_.weaken (by simp) (by simp), ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
+    refine ⟨⟨rfl, L.env.symm, L.still, L.flat, hX.natural, hX.local_.weaken (by simp) (by simp),
+      hX.sound (Genv.to_senv ge.genv_genv), ?_, ?_, hcalls, ?_, ?_⟩, ⟨⟨rfl, hg.layout.mono hw₂,
       (call_rel hX.natural L.flat hg n).mono hw₂, hE₂⟩, code, hg.mono hw₂, rfl⟩, rfl, L.atom, ?_⟩
     · intro id t a b ha hb
       simp only [A, Table.scope] at ha

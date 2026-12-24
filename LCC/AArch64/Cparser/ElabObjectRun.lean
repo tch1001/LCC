@@ -75,12 +75,13 @@ def Scope.composite (ρ : Scope) (x : String) (t : Ty) : decl_type → Option Ty
       | _ => none
   | _ => none
 
-/-- The type of a declared name. -/
-def Scope.named (ρ : Scope) (x : String) (t : Ty) (c : Quals) (d : decl_type)
+/-- The type of a declared name. An array that another place defines
+    (`foreign`) can have no size. -/
+def Scope.named (ρ : Scope) (foreign : Bool) (x : String) (t : Ty) (c : Quals) (d : decl_type)
     (i : init_expression) : Option (Ty × Quals) :=
   match ρ.composite x t d with
   | some u => some (u, {})
-  | none => initialized ρ t c d i
+  | none => if foreign then declared ρ (some 0) t c d else initialized ρ t c d i
 
 /-- The names of a group, which are in scope from their declarators on. A
     function or an extern object declared here is one of the unit. The value
@@ -91,7 +92,7 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
   | .Init_name (.Name x d as _) i :: ns => do
       guard (as.all isHint)
       let (t, c) ← s.type ρ
-      let (t, c) ← ρ.named x t c d i
+      let (t, c) ← ρ.named (s.storage = .extern) x t c d i
       if s.storage = .typedef || s.storage = .extern || isFunction t then
         guard (isBare i && s.storage != .static)
         let a := if s.storage = .typedef then .alias t c (ρ.values s.types) else .object t (.symbol (.file x))

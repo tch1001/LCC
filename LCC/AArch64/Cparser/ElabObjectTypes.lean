@@ -123,7 +123,9 @@ def Specifier.store (s : Specifier) (c : Storage) : Option Specifier :=
 /-- Attributes without a meaning for the program. -/
 def isHint : attribute' → Bool
   | .GCC_ATTR as _ => as.all fun
-      | .GCC_ATTR_NOARGS (.GCC_ATTR_IDENT w) => ["noinline", "always_inline", "unused"].contains w
+      | .GCC_ATTR_NOARGS (.GCC_ATTR_IDENT w) | .GCC_ATTR_ARGS (.GCC_ATTR_IDENT w) _ =>
+          CSemantics.Objects.hint (.Attr w [])
+      | .GCC_ATTR_NOARGS .GCC_ATTR_CONST | .GCC_ATTR_EMPTY => true
       | _ => false
   | _ => false
 
@@ -210,6 +212,13 @@ def field (f : String) : Ident :=
 def isPointer (t : Ty) : Bool := match decay t with | .Tpointer .. => true | _ => false
 def isFunction : Ty → Bool | .Tfunction .. => true | _ => false
 def isArray : Ty → Bool | .Tarray .. => true | _ => false
+
+/-- An array without a size, `t x[]`. It has no elements for CompCert C. No
+    other array is empty. -/
+def isUnsized : Ty → Bool | .Tarray _ n _ => decide (n ≤ 0) | _ => false
+
+/-- A function declared without a prototype, as `t f()`. -/
+def unprototyped (t : Ty) : Ty := .Tfunction [] t { cc_default with cc_unproto := true }
 def isStructure : Ty → Bool | .Tstruct .. | .Tunion .. => true | _ => false
 
 /-- The type of a function with parameters of the types `ts` and the result
@@ -347,7 +356,7 @@ def stringFor (t : Ty) : expression → Option (List char_code)
 
 /-- The operand of sizeof and _Alignof must have a complete object type. -/
 def sized (ce : Ctypes.composite_env) (t : Option Ty) : Option Ty :=
-  t.filter (Ctypes.complete_type ce)
+  t.filter fun t => Ctypes.complete_type ce t && !isUnsized t
 
 /-! ## Generic selections
 
@@ -399,12 +408,15 @@ an expression can contain a type name. -/
 
 mutual
 /-- The type of a declarator around the type `t` with the qualifiers `c`. An
-    outermost array without a size gets the size `n`. -/
+    outermost array without a size gets the size `n`. A pointer can also point
+    to an array without a size. -/
 def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
     decl_type → Option (Ty × Quals)
   | .JUSTBASE => some (t, c)
   | .PTR cs d => do declared ρ n (.Tpointer t Ctypes.noattr) (← pointerQuals cs) d
   | .ARRAY .JUSTBASE [] false none => do return (.Tarray t (← n) Ctypes.noattr, c)
+  | .ARRAY (.PTR cs d) [] false none => do
+      declared ρ n (.Tpointer (.Tarray t 0 Ctypes.noattr) Ctypes.noattr) (← pointerQuals cs) d
   | .ARRAY d [] false (some e) => do
       let n' ← integer (← constant ρ e)
       guard (0 < n')
@@ -412,6 +424,9 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
   | .PROTO d (ps, variadic) => do
       let ps ← parameters ρ ps
       declared ρ n (functionType ρ.temps (ps.map Prod.snd) t variadic) {} d
+  | .PROTO_OLD d [] => do
+      guard (!isStructure t)
+      declared ρ n (unprototyped t) {} d
   | _ => none
 termination_by d => (sizeOf d, 0)
 decreasing_by all_goals (simp_wf <;> omega)
@@ -531,7 +546,7 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       let t ← typeOf ce ρ a
       match op with
       | .MEMOF => ok (Ctyping.type_deref t)
-      | .ADDROF => some (.Tpointer t Ctypes.noattr)
+      | .ADDROF => if isUnsized t then none else some (.Tpointer t Ctypes.noattr)
       | op =>
           match Scalars.unary op with
           | .value u => ok (Ctyping.type_unop u t)
@@ -643,13 +658,27 @@ def asserted (ρ : Scope) (e : expression) : Bool := ((constant ρ e).bind integ
 def tagAtom (part next : Nat) : Ident :=
   Pos.ofNat2 ((part + next) * (part + next + 1) / 2 + next + 1)
 
-/-- At file scope a repeated declaration of an object or function must have
-    the same type, and another repeated name is an error. In a block the new
+/-- The composite type of two declarations of one object or function
+    (6.2.7): the size of an array and the prototype of a function can come
+    from either of them. -/
+def composed (t u : Ty) : Option Ty :=
+  if t = u then some t else match t, u with
+  | .Tarray a m _, .Tarray b n _ =>
+      if a = b ∧ m ≤ 0 then some u else if a = b ∧ n ≤ 0 then some t else none
+  | .Tfunction _ r cc, .Tfunction _ s dd =>
+      if r ≠ s ∨ cc.cc_vararg.isSome ∨ dd.cc_vararg.isSome then none
+      else if cc.cc_unproto then some u else if dd.cc_unproto then some t else none
+  | _, _ => none
+
+/-- At file scope a repeated declaration of an object or function must have a
+    compatible type, and another repeated name is an error. In a block the new
     name hides the old one. -/
 def Scope.declare (ρ : Scope) (x : String) (a : Meaning) : Option Scope :=
   match ρ.part, ρ.find x, a with
   | 0, some .unknown, _ | 0, _, .unknown => some (ρ.enter x a)
-  | 0, some (.object t _), .object u _ => if t = u then some ρ else none
+  | 0, some (.object t _), .object u r => do
+      let v ← composed t u
+      return if v = t then ρ else ρ.enter x (.object v r)
   | 0, some _, _ => none
   | _, _, _ => some (ρ.enter x a)
 
@@ -714,18 +743,25 @@ def bitField (ρ : Scope) (x : Option String) (t : Ty) (vs : Option (List Int)) 
   return .Member_bitfield (field (x.getD "")) sz sg Ctypes.noattr w x.isNone
 
 /-- The fields that a list of declarators declares. `vs` has the constants of
-    the type if it is an enumerated one. -/
+    the type if it is an enumerated one. An array can have no size (see
+    `laidOut`). -/
 def fieldNames (ρ : Scope) (t : Ty) (c : Quals) (vs : Option (List Int)) :
     List (Option name × Option expression) → Option Ctypes.members
   | [] => some []
   | (some (.Name x d [] _), none) :: ns => do
-      let (u, _) ← declared ρ none t c d
+      let (u, _) ← declared ρ (some 0) t c d
       return .Member_plain (field x) u :: (← fieldNames ρ t c vs ns)
   | (some (.Name x .JUSTBASE [] _), some e) :: ns => do
       return (← bitField ρ x t vs e) :: (← fieldNames ρ t c vs ns)
   | (none, some e) :: ns => do
       return (← bitField ρ none t vs e) :: (← fieldNames ρ t c vs ns)
   | _ => none
+
+/-- Only the last member of a structure can be an array without a size, and
+    not the only one (6.7.2.1). -/
+def laidOut (su : Ctypes.struct_or_union) (ms : Ctypes.members) : Bool :=
+  let sized := fun m => !isUnsized (Ctypes.type_member m)
+  ms.dropLast.all sized && (ms.all sized || decide (su = .Struct) && 1 < ms.length)
 
 abbrev Defs := List Ctypes.composite_definition
 
@@ -745,6 +781,7 @@ def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
       | some gs => do
           let (σ, id) ← ρ.tagFor (structKind su) x
           let (σ, ds, ms) ← defineFields (σ.past 1) gs
+          guard (laidOut (structKind su) ms)
           let d := .Composite id (structKind su) (numberMembers 0 ms) Ctypes.noattr
           return ({ σ with env := ← ok (Ctypes.add_composite_definitions σ.env [d]) }, ds ++ [d], s)
   | .SpecType (.Tenum x (some is) []) => do

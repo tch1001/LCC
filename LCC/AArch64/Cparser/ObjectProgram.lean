@@ -76,18 +76,46 @@ def Object.stamp : Object → Nat
   | .function f => f.fd_name.stamp
   | .variable id _ _ | .external id _ => id.stamp
 
-/-- Declarations without a definition get no object. -/
-def objects : C.program → Option (List Object)
+/-- The definitions of a unit, with the tentative ones. Declarations without a
+    definition get no object. -/
+def definitions : C.program → Option (List Object)
   | [] => some []
-  | ⟨.Gfundef f, _⟩ :: gs => do return .function f :: (← objects gs)
+  | ⟨.Gfundef f, _⟩ :: gs => do return .function f :: (← definitions gs)
   | ⟨.Gdecl (.mk _ _ (.TFun ..) none), _⟩ :: gs | ⟨.Gdecl (.mk .Storage_extern _ _ none), _⟩ :: gs =>
-      objects gs
+      definitions gs
   | ⟨.Gdecl (.mk sto id t i), _⟩ :: gs => do
       guard (sto == .Storage_default || sto == .Storage_static)
-      return .variable id t i :: (← objects gs)
+      return .variable id t i :: (← definitions gs)
   | ⟨.Gtypedef .., _⟩ :: gs | ⟨.Gcompositedecl .., _⟩ :: gs | ⟨.Gcompositedef .., _⟩ :: gs
-  | ⟨.Genumdef .., _⟩ :: gs => objects gs
+  | ⟨.Genumdef .., _⟩ :: gs => definitions gs
   | _ => none
+
+/-- A definition that is not tentative. -/
+def Object.strong : Object → Bool
+  | .variable _ _ none => false
+  | _ => true
+
+/-- A tentative definition is one only without another in the unit. C2C keeps
+    the last one. -/
+def unite (strong : List Nat) : List Object → List Object
+  | [] => []
+  | o :: os =>
+      if !o.strong && (strong.contains o.stamp || (os.map Object.stamp).contains o.stamp) then unite strong os
+      else o :: unite strong os
+
+def objects (p : C.program) : Option (List Object) := do
+  let os ← definitions p
+  return unite ((os.filter Object.strong).map Object.stamp) os
+
+theorem mem_unite {strong : List Nat} {o : Object} : ∀ {os : List Object}, o ∈ unite strong os → o ∈ os
+  | [], h => h
+  | x :: os, h => by
+      unfold unite at h
+      split at h
+      · exact .tail _ (mem_unite h)
+      · rcases List.mem_cons.mp h with rfl | h
+        · exact .head _
+        · exact .tail _ (mem_unite h)
 
 def objectLiterals : Object → List C.constant
   | .function f => stmtLiterals f.fd_body

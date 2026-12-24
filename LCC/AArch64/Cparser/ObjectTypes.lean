@@ -15,12 +15,29 @@ set_option linter.unusedSectionVars false
 
 namespace LCC.AArch64.Cparser.CSemantics.Objects
 
+/-- A demand for an alignment, `_Alignas` or an attribute. -/
+def aligning : C.attribute' → Bool
+  | .AAlignas _ => true
+  | .Attr s [.AInt _] => s == "aligned" || s == "__aligned__"
+  | _ => false
+
 /-- `const` and `restrict` do not change the meaning of an access that is
     allowed. The same holds for `volatile`, unless the object is a volatile
-    global (see `Names.add`). Aligned types are not supported. -/
+    global (see `Names.add`). An alignment is part of the type (see `aligned`). -/
 def plainAttr (a : C.attributes) : Bool := a.all fun
   | .AConst | .ARestrict | .AVolatile => true
-  | _ => false
+  | a => aligning a
+
+/-- The alignment in a list of attributes, as a power of two. -/
+def alignment (a : C.attributes) : Option Nat :=
+  let n := AArch64.Cparser.Cutil.alignas_attribute a
+  if n > 0 then some (Nat.log2 n.toNat) else none
+
+/-- C2C's type `t` with the alignment of a list of attributes. -/
+def aligned (a : C.attributes) (t : Ctypes.type) : Ctypes.type :=
+  match alignment a with
+  | some n => Ctypes.change_attributes ({ · with attr_alignas := some n }) t
+  | none => t
 
 /-- Structures and unions as CompCert C has them, and the atoms of the
     names of their fields. -/
@@ -60,6 +77,12 @@ def structured : C.attribute' → Bool
   | .Attr s _ => s == "__structreturn"
   | _ => false
 
+/-- An attribute name without the underscores around it. -/
+def plainName (s : String) : String :=
+  match s.toList with
+  | '_' :: '_' :: cs => if cs.drop (cs.length - 2) == ['_', '_'] then String.ofList (cs.take (cs.length - 2)) else s
+  | _ => s
+
 /-- The name has a space, so that no source has this attribute. The imports
     of C2CObjectImports record in it how many parameters the function declares. -/
 def fixedMark : String := "fixed parameters"
@@ -69,35 +92,47 @@ def fixedParams (n : Nat) : C.attributes → Nat
   | _ :: a => fixedParams n a
   | [] => n
 
-/-- Hints for the compiler, which have no meaning, and the marks above. -/
+/-- Hints for the compiler, which have no meaning, and the marks above. Some are
+    promises about the function. They take no behavior from a program. -/
 def hint : C.attribute' → Bool
-  | .Attr s _ => ["noinline", "always_inline", "unused", "__structreturn", fixedMark].contains s
+  | .Attr s _ => s == "__structreturn" || s == fixedMark || ["noinline", "noclone", "noipa", "always_inline", "unused", "used",
+      "hot", "cold", "leaf", "nothrow", "pure", "const", "noreturn", "nonnull", "returns_nonnull",
+      "malloc", "warn_unused_result", "deprecated", "optimize"].contains (plainName s)
   | _ => false
 
 mutual
 /-- C2C's conversion of types, on the supported ones. -/
 def Names.type (N : Names) : C.typ → Option Ctypes.type
   | .TVoid _ => some .Tvoid
-  | .TInt k a => if plainAttr a then some (Scalars.kindType k) else none
-  | .TFloat .FFloat a => if plainAttr a then some (.Tfloat .F32 Ctypes.noattr) else none
-  | .TFloat .FDouble a => if plainAttr a then some (.Tfloat .F64 Ctypes.noattr) else none
+  | .TInt k a => if plainAttr a then some (aligned a (Scalars.kindType k)) else none
+  | .TFloat .FFloat a => if plainAttr a then some (aligned a (.Tfloat .F32 Ctypes.noattr)) else none
+  | .TFloat .FDouble a => if plainAttr a then some (aligned a (.Tfloat .F64 Ctypes.noattr)) else none
   | .TPtr t a => do
       guard (plainAttr a)
-      return .Tpointer (← N.type t) Ctypes.noattr
+      return aligned a (.Tpointer (← N.type t) Ctypes.noattr)
   | .TArray t (some n) a => do
       guard (plainAttr a)
-      return .Tarray (← N.type t) n Ctypes.noattr
+      return aligned a (.Tarray (← N.type t) n Ctypes.noattr)
+  -- C2C gives an incomplete array no elements. Its address is all that C allows to use.
+  | .TArray t none a => do
+      guard (plainAttr a)
+      return aligned a (.Tarray (← N.type t) 0 Ctypes.noattr)
   | .TFun r (some ps) variadic a => do
       guard (a.all hint)
       let cc := if variadic then { cc_default with cc_vararg := some (fixedParams ps.length a) } else cc_default
       let cc := if a.any structured then { cc with cc_structret := true } else cc
       return .Tfunction (← N.params ps) (← N.type r) cc
+  -- Without a prototype. No function has this type, so only its address is of use.
+  | .TFun r none _ a => do
+      guard (a.all hint)
+      let cc := { cc_default with cc_unproto := true }
+      return .Tfunction [] (← N.type r) (if a.any structured then { cc with cc_structret := true } else cc)
   | .TNamed id a => do
-      guard (plainAttr a)
+      guard (plainAttr a && (alignment a).isNone)
       return (← N.types.lookup id.stamp).type
-  | .TStruct id a => if plainAttr a then some (.Tstruct (N.tag id.stamp) Ctypes.noattr) else none
-  | .TUnion id a => if plainAttr a then some (.Tunion (N.tag id.stamp) Ctypes.noattr) else none
-  | .TEnum _ a => if plainAttr a then some (Scalars.kindType .IInt) else none
+  | .TStruct id a => if plainAttr a then some (aligned a (.Tstruct (N.tag id.stamp) Ctypes.noattr)) else none
+  | .TUnion id a => if plainAttr a then some (aligned a (.Tunion (N.tag id.stamp) Ctypes.noattr)) else none
+  | .TEnum _ a => if plainAttr a then some (aligned a (Scalars.kindType .IInt)) else none
   | _ => none
 
 def Names.params (N : Names) : List (C.ident × C.typ) → Option (List Ctypes.type)
@@ -151,6 +186,7 @@ def Names.zero (N : Names) : C.typ → Zeros
   | .TPtr _ _, path => some [gets path null]
   | .TArray t (some n) _, path => do
       return (← (List.range n.toNat).mapM fun i => N.zero t (index path i t)).flatten
+  | .TArray _ none _, _ => some []
   | .TNamed id _, path => do (← N.types.lookup id.stamp).zeros path
   | .TStruct id _, path | .TUnion id _, path => do (← N.zeros.lookup id.stamp) path
   | _, _ => none
@@ -199,13 +235,13 @@ def Names.add (N : Names) (g : C.globdecl) : Option Names :=
       return { N with
         types := (id.stamp, ⟨N.unroll t, ← N.type t, N.const t, N.zero t⟩) :: N.types
         volatiles := if N.volatile t then id.stamp :: N.volatiles else N.volatiles }
-  | .Gcompositedef su id [] fs => do
+  | .Gcompositedef su id a fs => do
+      guard (a.all aligning)
       let ms ← members N fs
       let d := .Composite (N.tag id.stamp)
-        (match su with | .Struct => .Struct | .Union => .Union) ms Ctypes.noattr
+        (match su with | .Struct => .Struct | .Union => .Union) ms { Ctypes.noattr with attr_alignas := alignment a }
       let .ok env := Ctypes.add_composite_definitions N.env [d] | none
       return { N with env, defs := N.defs ++ [d], zeros := (id.stamp, N.zeroFields su fs) :: N.zeros }
-  | .Gcompositedef .. => none
   | .Genumdef id _ es => some { N with enums := (id.stamp, es.map (·.2.1)) :: N.enums }
   | .Gdecl (.mk sto _ t _) => if sto != .Storage_extern && N.volatile t then none else some N
   | _ => some N

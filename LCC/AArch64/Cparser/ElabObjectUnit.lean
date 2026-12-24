@@ -94,7 +94,7 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
       match (do
         guard (as.all isHint)
         let (t, c) ← s.type T.scope
-        T.scope.named x t c d i) with
+        T.scope.named (decide (s.storage = Storage.extern)) x t c d i) with
       | none =>
           guard (isBare i && (s.storage = .typedef || s.storage = .extern || declaresFunction d))
           return { T with scope := ← T.scope.declare x .unknown, hidden }
@@ -105,6 +105,9 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
           return { T with scope := ← T.scope.declare x (.alias t c (T.scope.values s.types)) }
         else
           guard (s.storage ∈ [.plain, .static, .extern])
+          -- One name is not both an internal and an external object.
+          guard (isFunction t || s.storage = .extern ||
+            decide (s.storage = .static) == T.hidden.contains x || (T.scope.find x).isNone)
           let ρ ← T.scope.declare x (.object t (.symbol (.file x)))
           if isFunction t || s.storage = .extern then
             guard (isBare i)
@@ -227,6 +230,24 @@ def Table.item (T : Table) : definition → Option Table
         prototypes := T.prototypes ++ ls.filterMap Local.imported }
   | .STATIC_ASSERT e .. => do guard (asserted T.scope e); return T
   | _ => none
+
+/-! ## Tentative definitions -/
+
+/-- A definition that is not tentative (6.9.2). -/
+def Object.strong : Object → Bool
+  | .variable _ _ _ .NO_INIT _ => false
+  | _ => true
+
+/-- A tentative definition counts only if the unit has no other definition of
+    the object, and no later tentative one. -/
+def unite (strong : List Symbol) : List Object → List Object
+  | [] => []
+  | o :: os =>
+      if !o.strong && (strong.contains o.symbol || (os.map Object.symbol).contains o.symbol) then unite strong os
+      else o :: unite strong os
+
+def Table.unite (T : Table) : Table :=
+  { T with objects := Objects.unite ((T.objects.filter Object.strong).map Object.symbol) T.objects }
 
 /-! ## Unused definitions
 
@@ -530,7 +551,7 @@ def functions (os : List Object) : List Function := os.filterMap fun
 
 /-- With `temps`, functions can return structures. -/
 def table (src : List definition) (temps : Bool := false) : Option Table := do
-  return (← src.foldlM Table.item { scope := builtinScope temps }).prune
+  return (← src.foldlM Table.item { scope := builtinScope temps }).unite.prune
 
 /-- The unique main is entered without arguments. -/
 def Table.start (X : Model) (n : Nat) (T : Table) (os : List Object) : Option (Out Val) := do

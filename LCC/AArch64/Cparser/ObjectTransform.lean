@@ -99,14 +99,14 @@ theorem add_env {N N' : Names} {g : C.globdecl} (h : N.add g = some N') :
   · obtain ⟨t, _, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     exact ⟨rfl, [], by simp, rfl⟩
-  · obtain ⟨ms, _, h⟩ := Option.bind_eq_some_iff.mp h
+  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ms, _, h⟩ := Option.bind_eq_some_iff.mp h
     dsimp only at h
     split at h
     · rename_i env he
       cases h
       exact ⟨rfl, _, rfl, he⟩
     · contradiction
-  · contradiction
   · cases h; exact ⟨rfl, [], by simp, rfl⟩
   · split at h
     · contradiction

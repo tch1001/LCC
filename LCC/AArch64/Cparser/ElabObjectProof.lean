@@ -7,6 +7,7 @@
 -/
 import LCC.AArch64.Cparser.ElabObjectFunProof
 import LCC.AArch64.Cparser.ObjectLinkAtoms
+import LCC.AArch64.Cparser.ObjectLinkProof
 import LCC.AArch64.Cparser.ObjectTempAtoms
 
 namespace LCC.Cparser.ElabProof
@@ -104,24 +105,8 @@ theorem TypedObjects.append {as bs xs ys} (h : TypedObjects W as bs) (h' : Typed
 
 /-- The definitions of a unit contain no external function. -/
 theorem defined_objects {p os} (h : CSemantics.Objects.objects p = some os) :
-    ∀ id t, .external id t ∉ os := by
-  induction p generalizing os with
-  | nil => cases h; exact fun _ _ h => nomatch h
-  | cons g p ih =>
-      obtain ⟨g, l⟩ := g
-      unfold CSemantics.Objects.objects at h
-      split at h
-      all_goals rename_i eq
-      all_goals first
-        | contradiction
-        | (cases eq; exact ih h; done)
-        | (cases eq
-           simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-           first
-             | (obtain ⟨_, _, os', h, rfl⟩ := h
-                exact fun id t => by simpa using ih h id t)
-             | (obtain ⟨os', h, rfl⟩ := h
-                exact fun id t => by simpa using ih h id t))
+    ∀ id t, .external id t ∉ os :=
+  fun id t ho => CSemantics.Objects.objects_defined h _ ho id t rfl
 
 theorem calleeAt_defined {p os} (h : CSemantics.Objects.objects p = some os) (gs : List Block) :
     CSemantics.Objects.calleeAt (gs.zip os) =
@@ -141,7 +126,7 @@ def bodies (os : List CSemantics.Objects.Object) : List C.fundef := os.filterMap
   | .function f => some f
   | _ => none
 
-theorem functions_objects {p os} (h : CSemantics.Objects.objects p = some os) :
+theorem functions_definitions {p os} (h : CSemantics.Objects.definitions p = some os) :
     CSemantics.Objects.functions p = bodies os := by
   induction p generalizing os with
   | nil => cases h; rfl
@@ -149,7 +134,7 @@ theorem functions_objects {p os} (h : CSemantics.Objects.objects p = some os) :
       obtain ⟨g, l⟩ := g
       rw [CSemantics.Objects.functions, List.filterMap_cons]
       change _ = _ at h
-      unfold CSemantics.Objects.objects at h
+      unfold CSemantics.Objects.definitions at h
       split at h
       all_goals rename_i eq
       all_goals first
@@ -162,6 +147,23 @@ theorem functions_objects {p os} (h : CSemantics.Objects.objects p = some os) :
                 simpa [bodies, CSemantics.Objects.functions] using ih h)
              | (obtain ⟨os', h, rfl⟩ := h
                 exact congrArg (_ :: ·) (ih h)))
+
+/-- Only tentative definitions of variables are dropped. -/
+theorem bodies_unite (strong : List Nat) : ∀ os, bodies (CSemantics.Objects.unite strong os) = bodies os
+  | [] => rfl
+  | o :: os => by
+      have ih := bodies_unite strong os
+      unfold CSemantics.Objects.unite
+      cases o with
+      | function f => exact congrArg (f :: ·) ih
+      | external id t => exact ih
+      | «variable» id t i => split <;> exact ih
+
+theorem functions_objects {p os} (h : CSemantics.Objects.objects p = some os) :
+    CSemantics.Objects.functions p = bodies os := by
+  obtain ⟨xs, hd, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h
+  rw [functions_definitions hd, bodies_unite]
 
 theorem TypedObjects.mains {as bs} (h : TypedObjects W as bs) (x : String) :
     (functions as).filter (·.name == x) = [] ∧ (bodies bs).filter (·.fd_name.name == x) = [] ∨
@@ -268,10 +270,9 @@ theorem names_atom {p N N'} (h : CSemantics.Objects.names p N = some N') : N'.at
         obtain ⟨_, _, h₁⟩ := h₁
         cases h₁; rfl
       · simp only [bind, Option.bind_eq_some_iff] at h₁
-        obtain ⟨_, _, h₁⟩ := h₁
+        obtain ⟨_, _, _, _, h₁⟩ := h₁
         split at h₁ <;> cases h₁
         rfl
-      · cases h₁
       · cases h₁; rfl
       · split at h₁ <;> cases h₁
         rfl

@@ -547,7 +547,7 @@ C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2C
     C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
     C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
     C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace
-    C2CObjectWiden C2CObjectImports C2CObjectCalm C2CObjectPlus C2CObjectPrune""".split()
+    C2CObjectWiden C2CObjectImports C2CObjectCalm C2CObjectPlus C2CObjectPrune C2CObjectDrop C2CObjectResult""".split()
 IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in TYPED}
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.Cfrontend.{m}" for m in C2C_PROOFS}
 IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof"
@@ -687,7 +687,8 @@ MODULES["Cfrontend/C2CScalarMemory"]["edits"] = [
 # Apple passes the ones that the function does not declare on the stack, so
 # the convention of the import has the declared number.
 MODULES["Cparser/ObjectTypes"]["edits"] = [
-    ("""/-- Hints for the compiler, which have no meaning, and the mark above. -/
+    ("""/-- Hints for the compiler, which have no meaning, and the mark above. Some are
+    promises about the function. They take no behavior from a program. -/
 def hint : C.attribute' → Bool
 """, """/-- The name has a space, so that no source has this attribute. The imports
     of C2CObjectImports record in it how many parameters the function declares. -/
@@ -698,10 +699,11 @@ def fixedParams (n : Nat) : C.attributes → Nat
   | _ :: a => fixedParams n a
   | [] => n
 
-/-- Hints for the compiler, which have no meaning, and the marks above. -/
+/-- Hints for the compiler, which have no meaning, and the marks above. Some are
+    promises about the function. They take no behavior from a program. -/
 def hint : C.attribute' → Bool
 """),
-    ('"__structreturn"].contains s', '"__structreturn", fixedMark].contains s'),
+    ('s == "__structreturn" || [', 's == "__structreturn" || s == fixedMark || ['),
     ("cc_vararg := some ps.length", "cc_vararg := some (fixedParams ps.length a)")]
 MODULES["Cfrontend/C2CObjectImports"]["edits"] = [
     ("""  let t' : C.typ := .TFun r (some (ps ++ more.map ((⟨"", 0⟩, ·)))) true a
