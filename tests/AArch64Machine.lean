@@ -3,7 +3,7 @@
    Axioms of the theorems about the A64 machine, and encodings of single
    instructions against words that LLVM's assembler produces for the text in
    the comments. -/
-import LCC.AArch64.MachineCompiler
+import LCC.AArch64.Executable
 import LCC.AArch64.Machine.CopyStep
 
 namespace LCC.AArch64
@@ -29,6 +29,8 @@ namespace LCC.AArch64
 #print axioms Machine.systemCalls_faithful
 #print axioms MachineCompiler.process_correct
 #print axioms Machine.stubs_faithful
+#print axioms Executable.executable_correct
+#print axioms Executable.executable_run
 
 namespace Machine
 open Asm

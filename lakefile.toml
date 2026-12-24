@@ -41,3 +41,10 @@ root = "AArch64Main"
 name = "aarch64-run"
 srcDir = "tests"
 root = "AArch64C"
+
+# Test driver (tests/aarch64-elf.sh): compiles a C file to an executable file
+# for Linux on AArch64, without assembler and linker.
+[[lean_exe]]
+name = "aarch64-elf"
+srcDir = "tests"
+root = "AArch64Elf"

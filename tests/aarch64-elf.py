@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Run the executable files of `Executable.transf_c_executable` in Unicorn and
+compare output and exit status with a native build of the same source.
+
+usage: aarch64-elf.py WORK_DIR NAME=FILE.c ...
+
+For each program WORK_DIR has NAME.elf, NAME.stack with the bytes of stack it
+was compiled for, NAME.full.c (the program with tests/aarch64-elf/include) and
+perhaps NAME.in with its input. The process is set up as Linux does it:
+segments with their permissions, registers zero, the stack pointer below the
+arguments. Exactly the stated amount of stack is there. The only system calls
+are write, read and exit_group.
+"""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+from unicorn import (UC_ARCH_ARM64, UC_HOOK_INTR, UC_MODE_ARM, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, Uc, UcError)
+from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0,
+                                 UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X8)
+
+PAGE = 4096
+TOP = 0x7FF0000000
+
+
+def process(image, stack, data, limit):
+    """Output and exit status of the static executable `image`."""
+    ident, kind, machine, _, entry, phoff, _, _, _, size, count = struct.unpack_from("<16sHHIQQQIHHH", image)
+    if ident[:7] != b"\x7fELF\x02\x01\x01" or kind != 2 or machine != 183 or size != 56:
+        raise RuntimeError("not an executable for AArch64")
+    uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    uc.reg_write(UC_ARM64_REG_CPACR_EL1, 3 << 20)
+    for k in range(count):
+        kind, flags, offset, address, _, stored, total, _ = struct.unpack_from("<IIQQQQQQ", image, phoff + 56 * k)
+        if kind != 1:
+            continue
+        low, high = address & -PAGE, (address + total + PAGE - 1) & -PAGE
+        uc.mem_map(low, high - low, (UC_PROT_READ if flags & 4 else 0) | (UC_PROT_WRITE if flags & 2 else 0)
+                   | (UC_PROT_EXEC if flags & 1 else 0))
+        # Whole pages of the file are mapped; the rest of the last page is cleared.
+        start = offset - (address - low)
+        uc.mem_write(low, image[start:offset + stored])
+    if stack % PAGE:
+        stack += PAGE - stack % PAGE
+    uc.mem_map(TOP - stack, stack + PAGE, UC_PROT_READ | UC_PROT_WRITE)
+    uc.mem_write(TOP, struct.pack("<QQQQQ", 1, TOP + 0x800, 0, 0, 0))
+    uc.reg_write(UC_ARM64_REG_SP, TOP)
+    out, state = bytearray(), {"status": None, "read": 0, "error": None}
+
+    def service(uc, number, _):
+        call, fd, address, n = (uc.reg_read(r) for r in (UC_ARM64_REG_X8, UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2))
+        if number == 2 and call == 94:
+            state["status"] = fd & 255
+            uc.emu_stop()
+        elif number == 2 and call == 64 and fd == 1:
+            out.extend(uc.mem_read(address, n))
+            uc.reg_write(UC_ARM64_REG_X0, n)
+        elif number == 2 and call == 63 and fd == 0:
+            piece = data[state["read"]:state["read"] + n]
+            state["read"] += len(piece)
+            uc.mem_write(address, piece)
+            uc.reg_write(UC_ARM64_REG_X0, len(piece))
+        else:
+            state["error"] = f"exception {number}, system call {call}"
+            uc.emu_stop()
+
+    uc.hook_add(UC_HOOK_INTR, service)
+    uc.emu_start(entry, 0, timeout=limit * 1000000)
+    if state["error"]:
+        raise RuntimeError(state["error"])
+    if state["status"] is None:
+        raise RuntimeError(f"stopped at {uc.reg_read(UC_ARM64_REG_PC):#x}")
+    return bytes(out), state["status"]
+
+
+def main():
+    work = Path(sys.argv[1])
+    limit = int(os.environ.get("LIMIT", "300"))
+    agree = bad = 0
+    for item in sys.argv[2:]:
+        name, source = item.split("=", 1)
+        given = work / f"{name}.in"
+        data = given.read_bytes() if given.exists() else b""
+        try:
+            native = work / f"{name}.native"
+            subprocess.run(["gcc", "-w", "-O1", "-ffp-contract=off", "-funsigned-char", "-fno-builtin", "-o", native, source,
+                            "-lm"], check=True)
+            r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
+            expected = r.stdout, r.returncode & 255
+            actual = process((work / f"{name}.elf").read_bytes(), int((work / f"{name}.stack").read_text()), data, limit)
+            if actual != expected:
+                raise RuntimeError(f"expected {expected[1]}, {expected[0][-200:]!r}\n"
+                                   f"     got {actual[1]}, {actual[0][-200:]!r}")
+            agree += 1
+        except (RuntimeError, UcError, subprocess.SubprocessError) as e:
+            bad += 1
+            print(f"{name}: {e}")
+    print(f"{agree} executable files agree with the native programs, {bad} do not")
+    return bad != 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
