@@ -333,7 +333,8 @@ def configs : List (String × Config) :=
   [("armv6-eabi",⟨.armv6,false,.eabi,false,by decide⟩),("armebv6-eabi",⟨.armv6,true,.eabi,false,by decide⟩),
    ("armv7a-eabihf",⟨.armv7a,false,.hardfloat,false,by decide⟩),("armebv7a-eabihf",⟨.armv7a,true,.hardfloat,false,by decide⟩),
    ("armv7a-eabihf-thumb",⟨.armv7a,false,.hardfloat,true,by decide⟩),("armv7r-eabi",⟨.armv7r,false,.eabi,false,by decide⟩),
-   ("armv7m-eabihf",⟨.armv7m,false,.hardfloat,true,by decide⟩)]
+   ("armv7m-eabihf",⟨.armv7m,false,.hardfloat,true,by decide⟩),
+   ("armv7a-eabi",⟨.armv7a,false,.eabi,false,by decide⟩),("armv7r-eabihf",⟨.armv7r,false,.hardfloat,false,by decide⟩)]
 
 def main (args : List String) : IO UInt32 := do
   let [target,seed,count] := args | IO.eprintln "usage: TARGET SEED COUNT"; return 2

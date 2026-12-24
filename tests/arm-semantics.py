@@ -30,7 +30,7 @@ sys.modules["arm_run"] = arm_run
 spec.loader.exec_module(arm_run)
 
 TARGETS = ["armv6-eabi", "armebv6-eabi", "armv7a-eabihf", "armebv7a-eabihf", "armv7a-eabihf-thumb", "armv7r-eabi",
-           "armv7m-eabihf"]
+           "armv7m-eabihf", "armv7a-eabi", "armv7r-eabihf"]
 CODE, DATA = 0x10000, 0x20000000
 CORE = [arm.UC_ARM_REG_R0 + n for n in range(13)] + [arm.UC_ARM_REG_SP, arm.UC_ARM_REG_LR]
 NAMES = [f"r{n}" for n in range(13)] + ["sp", "lr"] + [f"s{n}" for n in range(32)]

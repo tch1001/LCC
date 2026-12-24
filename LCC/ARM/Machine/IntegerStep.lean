@@ -233,7 +233,7 @@ theorem arithmetic_step (st : Start A Z r m s) (hi : arithmetic i = true) (hl : 
     cases hx; cases hy; cases hl
     obtain ⟨w, hw, hr⟩ := operand_rep core ho
     obtain ⟨w', hw', hr'⟩ := operand_rep (core.congr (s' := s.next) (fun _ _ => rfl) rfl rfl rfl) ho'
-    obtain ⟨run, pc, mem⟩ := either (Z := Z) (i := .Pmovite c d t f) rfl rfl (exec_alu hw) (exec_alu hw') rfl rfl rfl rfl rfl
+    obtain ⟨run, pc, mem⟩ := either (Z := Z) (i := .Pmovite c d t f) rfl rfl (exec_alu hw fun _ => rfl) (exec_alu hw' fun _ => rfl) rfl rfl rfl rfl rfl
     refine ⟨_, run, ⟨?_, ?_, st.layout⟩, pc⟩
     · have := (core.setR d (hr.ite core.flags hr' c)).congr (rs' := nextinstr (set r.rs (.IR d)
         (ite_val (eval_testcond c r.rs) (eval_shift_op t r.rs) (eval_shift_op f r.rs)))) (s' := if holds (condition c) s.flags then
