@@ -25,7 +25,8 @@ for m in ("LCC.X86.Machregs", "LCC.X86.Conventions1", "LCC.Backend.Conventions")
 IMPORTS["LCC.Backend.Locations"] = "import LCC.ARM.Upper.LocationsOrder"
 IMPORTS |= {f"LCC.Backend.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """Registers RTL RTLtyping Liveness LTL Allocation XTL Splitting IRC
-                Regalloc""".split()}
+                Regalloc Renumber Tailcall Inlining Inliningspec Unusedglob Cminor CminorSel
+                Cminortyping RTLgen RTLgenspec""".split()}
 
 REGEXES = []
 
@@ -247,4 +248,32 @@ abbrev program := LCC.ARM.LTL.Program
                   ("namespace Regalloc\n",
                    "namespace Regalloc\n\nderiving instance Inhabited for Loc\n")],
     },
+    "Renumber": {},
+    "Renumberproof": {},
+    "Tailcall": {},
+    "Tailcallproof": {"drop_ranges": [("eval_condition_extends", "eval_operation_lessdef")]},
+    # A [csimp] theorem admits no further argument.
+    "Inlining": {"prelude": "\n"},
+    "Inliningaux": {},
+    "Inliningspec": {},
+    "Inliningproof": {},
+    "Unusedglob": {},
+    # The lemmas on the evaluation of x86-64 operators are not used.
+    "Unusedglobproof": {
+        "cut": [("/-! ### Injection compatibility of x86 evaluations", "end Soundness\n")],
+        "regexes": OFFSETS,
+    },
+    "Switch": {
+        "source": "LCC/Common/Switch.lean",
+        "imports": ["LCC.Common.Switch", "LCC.ARM.Upper.Values"],
+        "keep": ["switch_argument"],
+    },
+    "Cminor": {"imports": ["LCC.ARM.Upper.Switch"]},
+    "Cminortyping": {},
+    "CminorSel": {"edits": [("@[simp] private theorem length_lift_exprlist",
+                             "omit [Conf] in\n@[simp] private theorem length_lift_exprlist")]},
+    "RTLgen": {},
+    "RTLgenaux": {},
+    "RTLgenspec": {},
+    "RTLgenproof": {"regexes": [*OFFSETS, (r"\bLCC\.EvalBuiltinArg\b", "Upper.EvalBuiltinArg")]},
 }
