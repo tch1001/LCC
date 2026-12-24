@@ -59,22 +59,22 @@ theorem TypedLocals.blocks {ls ds} (h : TypedLocals W ls ds) (A : Active W Γ Γ
 
 theorem declare_init {sto : C.storage} (h : CSemantics.Objects.automatic sto = true) (m : Mem)
     (id : C.ident) (ty : C.typ) (i : C.init) :
-    CSemantics.Objects.declare Γ' m (.mk sto id ty (some i)) = (do
+    CSemantics.Mode.declare Γ.temps Γ' m (.mk sto id ty (some i)) = (do
       let es ← CSemantics.Objects.steps Γ'.names true (.mk (.EVar id) ty) i
-      CSemantics.Objects.perform Γ' es m) := by
-  rw [CSemantics.Objects.declare, h]
+      CSemantics.Mode.perform Γ.temps Γ' es m) := by
+  rw [CSemantics.Mode.declare, h]
   rfl
 
 theorem TypedLocal.start {l d} (h : TypedLocal W l d) (hs : l.static = false) (A : Active W Γ Γ')
     (ls : List Local) (m : Mem) : start Γ (l :: ls) m = (do
-      let (_, m, X) ← CSemantics.Objects.declare Γ' m d
+      let (_, m, X) ← CSemantics.Mode.declare Γ.temps Γ' m d
       after X (start Γ ls m)) := by
   obtain ⟨⟨b, n⟩, hp, hq⟩ := A.slot h.stamp
   rw [Objects.start, if_neg (by simp [hs]), hp]
   cases h with
   | plain sto _ hi =>
       simp only [C.decl.id] at hq
-      rw [CSemantics.Objects.declare, hq, hi, sto]
+      rw [CSemantics.Mode.declare, hq, hi, sto]
       exact (after_nil _).symm
   | init sto hr hi =>
       have found : Γ'.find _ = some b := (A.find (r := .slot l.index) hr).trans (by
@@ -88,17 +88,17 @@ theorem TypedLocal.start {l d} (h : TypedLocal W l d) (hs : l.static = false) (A
       simp only [bind, Option.bind_some, Option.bind_assoc]
 
 theorem TypedLocals.run {ls ds} (h : TypedLocals W ls ds) (A : Active W Γ Γ') (R : Ty) (n : Nat)
-    (ts : List C.stmt) (m : Mem) : CSemantics.Objects.runList Γ' R n m (ds ++ ts) = (do
+    (ts : List C.stmt) (m : Mem) : CSemantics.Mode.runList Γ.temps Γ' R n m (ds ++ ts) = (do
       let (_, m, X) ← start Γ ls m
-      after X (CSemantics.Objects.runList Γ' R n m ts)) := by
+      after X (CSemantics.Mode.runList Γ.temps Γ' R n m ts)) := by
   induction h generalizing m with
   | nil => exact (after_nil _).symm
   | static hs _ ih =>
       rw [ih, start, if_pos hs]
   | auto hs hl _ ih =>
-      rw [hl.start hs A, List.cons_append, CSemantics.Objects.runList, CSemantics.Objects.run]
+      rw [hl.start hs A, List.cons_append, CSemantics.Mode.runList_cons, CSemantics.Mode.run_decl]
       simp only [bind]
-      rcases CSemantics.Objects.declare Γ' m _ with _ | ⟨_, m, X⟩
+      rcases CSemantics.Mode.declare Γ.temps Γ' m _ with _ | ⟨_, m, X⟩
       · rfl
       · simp only [Option.bind_some, pure, andThen, ih]
         rcases start Γ _ m with _ | ⟨_, m, Y⟩
@@ -106,12 +106,12 @@ theorem TypedLocals.run {ls ds} (h : TypedLocals W ls ds) (A : Active W Γ Γ') 
         · exact after_after ..
 
 theorem TypedLocals.skip {ls ds} (h : TypedLocals W ls ds) (R : Ty) (n : Nat) (u : Target)
-    (ts : List C.stmt) (m : Mem) : CSemantics.Objects.resumeList Γ' R n u m (ds ++ ts) =
-      CSemantics.Objects.resumeList Γ' R n u m ts := by
+    (ts : List C.stmt) (m : Mem) : CSemantics.Mode.resumeList Γ.temps Γ' R n u m (ds ++ ts) =
+      CSemantics.Mode.resumeList Γ.temps Γ' R n u m ts := by
   induction h with
   | nil => rfl
   | static _ _ ih => exact ih
-  | auto _ _ _ ih => simp [CSemantics.Objects.resumeList, CSemantics.Scalars.holds, ih]
+  | auto _ _ _ ih => simp [CSemantics.Mode.resumeList_cons, CSemantics.Scalars.holds, ih]
 
 /-! ## Targets -/
 
@@ -138,7 +138,7 @@ mutual
 theorem TypedStmt.holds {sw ρ s t} (h : TypedStmt W sw ρ s t) {u} (fits : Fits sw u) :
     CSemantics.Scalars.holds u t = holds u ρ s := by
   cases h with
-  | skip | computation | ret | leave | stop | next | goto =>
+  | skip | computation | ret | give | leave | stop | next | goto =>
       simp [Objects.holds, CSemantics.Scalars.holds]
   | label h | default h => rw [Objects.holds, CSemantics.Scalars.holds, h.holds fits]
   | «case» v h => rw [Objects.holds, CSemantics.Scalars.holds, hits_case fits v, h.holds fits]
@@ -191,25 +191,59 @@ theorem selector_wide {v : Val} {t : Ty} {w z} (h : CSemantics.Objects.selector 
 /-! ## Clauses and blocks -/
 
 theorem TypedAction.run {ρ a t} (h : TypedAction W ρ a t) (L : Linked W Γ Γ') (m : Mem) :
-    CSemantics.Objects.action Γ' m t = action Γ ρ m a := by
+    CSemantics.Mode.action Γ.temps Γ' m t = action Γ ρ m a := by
   cases h with
   | skip => rfl
   | expr h =>
-      rw [CSemantics.Objects.action, action, CSemantics.Objects.perform, h.value L]
+      rw [CSemantics.Mode.action, action, CSemantics.Mode.perform, h.value L]
       rcases value Γ ρ m _ with _ | ⟨_, m, X⟩
       · rfl
       · exact congrArg (fun X => some ((), m, X)) (List.append_nil X)
 
 theorem TypedTest.run {ρ a t} (h : TypedTest W ρ a t) (L : Linked W Γ Γ') (m : Mem) :
-    CSemantics.Objects.test Γ' m t = test Γ ρ m a := by
+    CSemantics.Mode.test Γ.temps Γ' m t = test Γ ρ m a := by
   cases h with
-  | always => rfl
+  | always =>
+      rw [CSemantics.Mode.test, CSemantics.Mode.value, CSemantics.Objects.number,
+        CSemantics.Mode.eval_const]
+      rfl
   | expr h => exact h.test L m
 
 theorem leave_eq (bs : List Block) (ts : List C.stmt) (o : Out Flow) :
     CSemantics.Objects.leave bs ts o =
       leave bs (fun l => CSemantics.Scalars.holdsList (.label l) ts) o := by
   rcases o with ⟨_ | _ | _ | v | _, m, X⟩ <;> try rfl
+
+theorem mode_confine {α} (r : Option (Out α)) : CSemantics.Mode.confine Γ.temps r = Γ.confine r := rfl
+
+theorem mode_enclose (r : Option (Out Flow)) : CSemantics.Mode.enclose Γ.temps r = Γ.enclose r := by
+  unfold CSemantics.Mode.enclose Ctx.enclose
+  split
+  · rcases r with _ | o
+    · rfl
+    · exact (leave_eq _ [] o).trans (by simp [CSemantics.Scalars.holdsList])
+  · rfl
+
+/-- The loops of the two sides, whose parts are compared later. -/
+theorem cycle_eq (R : Ty) (n : Nat) {c b next} :
+    CSemantics.Mode.cycle Γ.temps Γ' R n c b next =
+      loop (fun m => Γ.confine (CSemantics.Mode.test Γ.temps Γ' m c))
+        (fun m => Γ.enclose (CSemantics.Mode.run Γ.temps Γ' R n m b)) next := by
+  unfold CSemantics.Mode.cycle
+  simp only [mode_confine, mode_enclose]
+
+/-- Storing the result of a function that returns a structure. -/
+theorem deliver_eq {s i r r' u v e t} (hi : W.links.Refers (.slot 0) i.stamp)
+    (hr : W.names.type r = some (.Tpointer s Ctypes.noattr)) (hr' : W.names.type r' = some s)
+    (hv : W.names.type v = some s) (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m : Mem) :
+    CSemantics.Mode.value Γ.temps Γ' m (.mk (.EBinop .Oassign
+      (.mk (.EUnop .Oderef (.mk (.EVar i) r)) r') t u) v) = deliver Γ ρ s m e := by
+  rw [CSemantics.Mode.value, CSemantics.Mode.eval_binop, CSemantics.Mode.eval_unop,
+    CSemantics.Mode.eval_var, CSemantics.Objects.eval, L.find hi, deliver]
+  have etyp : ∀ d t, (C.exp.mk d t).etyp = t := fun _ _ => rfl
+  simp only [CSemantics.Objects.Ctx.type, L.names, etyp, hr, hr', hv, h.type, h.eval L,
+    L.env, L.layout, bind, Option.bind_some]
+  cases typeOf Γ.env ρ e <;> rfl
 
 /-- The declarations directly in a block have the blocks of its variables. -/
 theorem TypedList.blocks {sw ρ ss ts} (h : TypedList W sw ρ ss ts) (A : Active W Γ Γ') :
@@ -236,31 +270,33 @@ theorem andThen_end (o : Out Flow) : andThen o (fun m => some (.normal, m, [])) 
   rcases o with ⟨_ | _ | _ | _ | _, m, X⟩ <;> simp [andThen, after]
 
 theorem run_loop (R : Ty) (n : Nat) (m : Mem) {c j b l l'} :
-    CSemantics.Objects.run Γ' R n m (.mk (.Sfor (.mk .Sskip l) c j b) l') =
-      loop (CSemantics.Objects.test Γ' · c) (fun m => CSemantics.Objects.run Γ' R n m b)
-        (CSemantics.Objects.action Γ' · j) n m := by
-  rw [CSemantics.Objects.run, CSemantics.Objects.action]
+    CSemantics.Mode.run Γ.temps Γ' R n m (.mk (.Sfor (.mk .Sskip l) c j b) l') =
+      loop (fun m => Γ.confine (CSemantics.Mode.test Γ.temps Γ' m c))
+        (fun m => Γ.enclose (CSemantics.Mode.run Γ.temps Γ' R n m b))
+        (fun m => Γ.confine (CSemantics.Mode.action Γ.temps Γ' m j)) n m := by
+  rw [CSemantics.Mode.run_for, CSemantics.Mode.action]
+  simp only [bind, Option.bind_some, cycle_eq]
   exact after_nil _
 
 theorem runList_single (R : Ty) (n : Nat) (m : Mem) (t : C.stmt) :
-    CSemantics.Objects.runList Γ' R n m [t] = CSemantics.Objects.run Γ' R n m t := by
-  rw [CSemantics.Objects.runList]
-  simp only [CSemantics.Objects.runList]
-  rcases CSemantics.Objects.run Γ' R n m t with _ | o
+    CSemantics.Mode.runList Γ.temps Γ' R n m [t] = CSemantics.Mode.run Γ.temps Γ' R n m t := by
+  rw [CSemantics.Mode.runList_cons]
+  simp only [CSemantics.Mode.runList_nil]
+  rcases CSemantics.Mode.run Γ.temps Γ' R n m t with _ | o
   · rfl
   · exact andThen_end o
 
 theorem resume_skip (R : Ty) (n : Nat) (u : Target) (m : Mem) (l : C.location) :
-    CSemantics.Objects.resume Γ' R n u m (.mk .Sskip l) = none := by
-  simp [CSemantics.Objects.resume]
+    CSemantics.Mode.resume Γ.temps Γ' R n u m (.mk .Sskip l) = none := by
+  exact CSemantics.Mode.resume_simple trivial
 
 theorem resumeList_single (R : Ty) (n : Nat) (u : Target) (m : Mem) (t : C.stmt) :
-    CSemantics.Objects.resumeList Γ' R n u m [t] =
-      if CSemantics.Scalars.holds u t then CSemantics.Objects.resume Γ' R n u m t else none := by
-  rw [CSemantics.Objects.resumeList]
-  simp only [CSemantics.Objects.runList, CSemantics.Objects.resumeList]
+    CSemantics.Mode.resumeList Γ.temps Γ' R n u m [t] =
+      if CSemantics.Scalars.holds u t then CSemantics.Mode.resume Γ.temps Γ' R n u m t else none := by
+  rw [CSemantics.Mode.resumeList_cons]
+  simp only [CSemantics.Mode.runList_nil, CSemantics.Mode.resumeList_nil]
   split
-  · rcases CSemantics.Objects.resume Γ' R n u m t with _ | o
+  · rcases CSemantics.Mode.resume Γ.temps Γ' R n u m t with _ | o
     · rfl
     · exact andThen_end o
   · rfl
@@ -288,44 +324,53 @@ theorem listBlock {sw ρ ss ts} (h : TypedList W sw ρ ss ts) (A : Active W Γ �
 
 mutual
 theorem TypedStmt.run {sw ρ s t} (h : TypedStmt W sw ρ s t) (A : Active W Γ Γ') (R : Ty) (n : Nat)
-    (m : Mem) : CSemantics.Objects.run Γ' R n m t = run Γ R n ρ m s := by
+    (m : Mem) : CSemantics.Mode.run Γ.temps Γ' R n m t = run Γ R n ρ m s := by
   have L := A.toLinked
   cases h with
-  | skip | stop | next | goto => rw [CSemantics.Objects.run, Objects.run]
-  | leave => 
-      rw [CSemantics.Objects.run, Objects.run]
+  | skip => rw [CSemantics.Mode.run_skip, Objects.run]
+  | stop => rw [CSemantics.Mode.run_break, Objects.run]
+  | next => rw [CSemantics.Mode.run_continue, Objects.run]
+  | goto => rw [CSemantics.Mode.run_goto, Objects.run]
+  | leave =>
+      rw [CSemantics.Mode.run_leave, Objects.run]
       simp
-  | computation h => rw [CSemantics.Objects.run, Objects.run, h.value L]
-  | ret h => rw [CSemantics.Objects.run, Objects.run, h.valueAt L]
-  | label h | «case» _ h | default h => rw [CSemantics.Objects.run, Objects.run, h.run A]
+  | computation h => rw [CSemantics.Mode.run_do, Objects.run, h.value L]
+  | ret ho h => rw [CSemantics.Mode.run_return, Objects.run, ho, h.valueAt L]
+  | give ho hi hr hr' hv h =>
+      rw [CSemantics.Mode.run_seq, CSemantics.Mode.run_do, Objects.run, ho]
+      simp only [deliver_eq hi hr hr' hv h L, CSemantics.Mode.run_leave, bind, Option.bind_assoc]
+      rcases deliver Γ ρ _ m _ with _ | ⟨_, m, X⟩
+      · rfl
+      · by_cases void : R = .Tvoid <;> simp [void, andThen, after, guard, failure]
+  | label h | «case» _ h | default h => rw [CSemantics.Mode.run_labeled, Objects.run, h.run A]
   | ifThen hc h =>
-      rw [CSemantics.Objects.run, Objects.run, hc.test L]
-      simp only [h.run A, CSemantics.Objects.run]
+      rw [CSemantics.Mode.run_if, Objects.run, hc.test L]
+      simp only [h.run A, CSemantics.Mode.run_skip]
   | ifElse hc ha hb =>
-      rw [CSemantics.Objects.run, Objects.run, hc.test L]
+      rw [CSemantics.Mode.run_if, Objects.run, hc.test L]
       simp only [ha.run A, hb.run A]
   | «while» hc h =>
-      rw [CSemantics.Objects.run, Objects.run]
-      simp only [hc.test L, h.run A, action]
+      rw [CSemantics.Mode.run_while, Objects.run]
+      simp only [hc.test L, h.run A, action, cycle_eq]
   | doWhile hc h =>
-      rw [CSemantics.Objects.run, Objects.run]
-      simp only [hc.test L, h.run A, action]
+      rw [CSemantics.Mode.run_doWhile, Objects.run]
+      simp only [hc.test L, h.run A, action, cycle_eq, mode_enclose]
   | @«for» _ _ i _ _ _ _ _ _ _ _ _ hi hc hj h =>
       cases i with
       | none =>
           cases hi
-          rw [CSemantics.Objects.run, Option.map, Objects.run, CSemantics.Objects.action]
-          simp only [hc.run L, hj.run L, h.run A, bind, Option.bind_some, after_nil]
+          rw [CSemantics.Mode.run_for, Option.map, Objects.run, CSemantics.Mode.action]
+          simp only [hc.run L, hj.run L, h.run A, bind, Option.bind_some, after_nil, cycle_eq, mode_confine]
       | some i =>
-          rw [CSemantics.Objects.run, Option.map, Objects.run]
-          simp only [hi.run L, hc.run L, hj.run L, h.run A]
+          rw [CSemantics.Mode.run_for, Option.map, Objects.run]
+          simp only [hi.run L, hc.run L, hj.run L, h.run A, cycle_eq, mode_confine]
   | forDecl hi hd hc hj h =>
       obtain ⟨bs, inside⟩ := forBlock hd A h
-      rw [CSemantics.Objects.run, Objects.run, bs, hi]
+      rw [CSemantics.Mode.run_block, Objects.run, bs, hi]
       simp only [bind, Option.bind_some, hd.run A, runList_single, run_loop, leave_eq, inside,
         hc.run L, hj.run L, h.run A, Option.bind_assoc]
   | switch he ht h =>
-      rw [CSemantics.Objects.run, Objects.run, he.value L, CSemantics.Objects.Ctx.type, L.names,
+      rw [CSemantics.Mode.run_switch, Objects.run, he.value L, CSemantics.Objects.Ctx.type, L.names,
         he.type, ← L.env, ht]
       simp only [bind, Option.bind_some]
       rcases value Γ ρ m _ with _ | ⟨v, m, X⟩
@@ -343,54 +388,59 @@ theorem TypedStmt.run {sw ρ s t} (h : TypedStmt W sw ρ s t) (A : Active W Γ �
           | some u => simp only [h.resume A R n (select_fits chosen)]
   | block h =>
       obtain ⟨bs, inside⟩ := listBlock h A
-      rw [CSemantics.Objects.run, Objects.run, bs]
+      rw [CSemantics.Mode.run_block, Objects.run, bs]
       simp only [h.run A, leave_eq, inside, bind, Option.bind_assoc]
 
 theorem TypedList.run {sw ρ ss ts} (h : TypedList W sw ρ ss ts) (A : Active W Γ Γ') (R : Ty)
-    (n : Nat) (m : Mem) : CSemantics.Objects.runList Γ' R n m ts = runList Γ R n ρ m ss := by
+    (n : Nat) (m : Mem) : CSemantics.Mode.runList Γ.temps Γ' R n m ts = runList Γ R n ρ m ss := by
   cases h with
-  | nil => rw [CSemantics.Objects.runList, runList]
+  | nil => rw [CSemantics.Mode.runList_nil, runList]
   | decl hi hd hs =>
       rw [hd.run A, runList, hi]
       simp only [hs.run A, bind, Option.bind_some]
   | cons h hs =>
-      rw [CSemantics.Objects.runList, runList, h.run A]
+      rw [CSemantics.Mode.runList_cons, runList, h.run A]
       · simp only [hs.run A]
       · rintro _ rfl
         cases h
 
 theorem TypedStmt.resume {sw ρ s t} (h : TypedStmt W sw ρ s t) (A : Active W Γ Γ') (R : Ty)
     (n : Nat) {u : Target} (fits : Fits sw u) (m : Mem) :
-    CSemantics.Objects.resume Γ' R n u m t = resume Γ R n u ρ m s := by
+    CSemantics.Mode.resume Γ.temps Γ' R n u m t = resume Γ R n u ρ m s := by
   have L := A.toLinked
   cases h with
   | skip | stop | next | goto | leave | computation | ret =>
-      simp [CSemantics.Objects.resume, Objects.resume]
-  | label h => rw [CSemantics.Objects.resume, Objects.resume, h.run A, h.resume A R n fits]
+      rw [CSemantics.Mode.resume_simple trivial]
+      simp [Objects.resume]
+  | give =>
+      rw [CSemantics.Mode.resume_seq, CSemantics.Mode.resume_simple trivial]
+      rw [CSemantics.Mode.resume_simple trivial]
+      simp [CSemantics.Scalars.holds, Objects.resume]
+  | label h => rw [CSemantics.Mode.resume_labeled, Objects.resume, h.run A, h.resume A R n fits]
   | «case» hv h =>
-      rw [CSemantics.Objects.resume, Objects.resume, h.run A, h.resume A R n fits, hits_case fits hv]
-  | default h => rw [CSemantics.Objects.resume, Objects.resume, h.run A, h.resume A R n fits]
+      rw [CSemantics.Mode.resume_labeled, Objects.resume, h.run A, h.resume A R n fits, hits_case fits hv]
+  | default h => rw [CSemantics.Mode.resume_labeled, Objects.resume, h.run A, h.resume A R n fits]
   | ifThen hc h =>
-      rw [CSemantics.Objects.resume, Objects.resume, h.holds fits, h.resume A R n fits, resume_skip]
+      rw [CSemantics.Mode.resume_if, Objects.resume, h.holds fits, h.resume A R n fits, resume_skip]
   | ifElse hc ha hb =>
-      rw [CSemantics.Objects.resume, Objects.resume, ha.holds fits, ha.resume A R n fits,
+      rw [CSemantics.Mode.resume_if, Objects.resume, ha.holds fits, ha.resume A R n fits,
         hb.resume A R n fits]
   | «while» hc h =>
-      rw [CSemantics.Objects.resume, Objects.resume, h.resume A R n fits]
-      simp only [hc.test L, h.run A, action]
+      rw [CSemantics.Mode.resume_while, Objects.resume, h.resume A R n fits]
+      simp only [hc.test L, h.run A, action, cycle_eq, mode_enclose]
   | doWhile hc h =>
-      rw [CSemantics.Objects.resume, Objects.resume, h.resume A R n fits]
-      simp only [hc.test L, h.run A, action]
+      rw [CSemantics.Mode.resume_doWhile, Objects.resume, h.resume A R n fits]
+      simp only [hc.test L, h.run A, action, cycle_eq, mode_enclose]
   | @«for» _ _ i _ _ _ _ _ _ _ _ _ hi hc hj h =>
-      rw [CSemantics.Objects.resume, h.resume A R n fits]
-      simp only [hc.run L, hj.run L, h.run A]
+      rw [CSemantics.Mode.resume_for, h.resume A R n fits]
+      simp only [hc.run L, hj.run L, h.run A, cycle_eq, mode_enclose, mode_confine]
       cases i <;> rw [Option.map, Objects.resume] <;> simp
   | forDecl hi hd hc hj h =>
       obtain ⟨bs, inside⟩ := forBlock hd A h
       have held : CSemantics.Scalars.holds u _ = _ := h.holds fits
-      rw [CSemantics.Objects.resume, Objects.resume, bs, hi]
+      rw [CSemantics.Mode.resume_block, Objects.resume, bs, hi]
       simp only [bind, Option.bind_some, hd.skip, resumeList_single, leave_eq, inside,
-        CSemantics.Scalars.holds, held, CSemantics.Objects.resume, h.resume A R n fits]
+        CSemantics.Scalars.holds, held, CSemantics.Mode.resume_for, cycle_eq, mode_enclose, mode_confine, h.resume A R n fits]
       cases blocks Γ _ with
       | none => rfl
       | some bs =>
@@ -398,25 +448,25 @@ theorem TypedStmt.resume {sw ρ s t} (h : TypedStmt W sw ρ s t) (A : Active W �
           | false => rfl
           | true => simp [guard, hc.run L, hj.run L, h.run A, Option.bind_assoc]
   | switch he ht h =>
-      rw [CSemantics.Objects.resume, Objects.resume]
+      rw [CSemantics.Mode.resume_switch, Objects.resume]
       cases d : u.deep
       · rfl
       · rw [h.resume A R n (fits.deep d)]
   | block h =>
       obtain ⟨bs, inside⟩ := listBlock h A
-      rw [CSemantics.Objects.resume, Objects.resume, bs]
+      rw [CSemantics.Mode.resume_block, Objects.resume, bs]
       simp only [h.resume A R n fits, leave_eq, inside, bind, Option.bind_assoc]
 
 theorem TypedList.resume {sw ρ ss ts} (h : TypedList W sw ρ ss ts) (A : Active W Γ Γ') (R : Ty)
     (n : Nat) {u : Target} (fits : Fits sw u) (m : Mem) :
-    CSemantics.Objects.resumeList Γ' R n u m ts = resumeList Γ R n u ρ m ss := by
+    CSemantics.Mode.resumeList Γ.temps Γ' R n u m ts = resumeList Γ R n u ρ m ss := by
   cases h with
-  | nil => rw [CSemantics.Objects.resumeList, resumeList]
+  | nil => rw [CSemantics.Mode.resumeList_nil, resumeList]
   | decl hi hd hs =>
       rw [hd.skip, resumeList, hi, hs.resume A R n fits]
       rfl
   | cons h hs =>
-      rw [CSemantics.Objects.resumeList, resumeList, h.holds fits, h.resume A R n fits,
+      rw [CSemantics.Mode.resumeList_cons, resumeList, h.holds fits, h.resume A R n fits,
         hs.resume A R n fits]
       · simp only [hs.run A]
       · rintro _ rfl
