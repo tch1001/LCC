@@ -252,6 +252,8 @@ structure Resumes (w : World) (A : Abs) (cs : Bank) (result : Bool) : Prop where
   link : A.link = false
   plain : ∀ r, num r ∈ A.plain → num r ∈ callee ∧ Scalar (cs.val r)
   clean : ∀ r, num r ∈ A.clean → (num r ∈ callee ∧ Clean w (cs.val r) (cs.word (num r))) ∨ (num r = 0 ∧ result = true)
+  short : A.short = []
+  stale : A.stale = true
 
 /-- Suspended callers. The outermost return slot belongs to the machine
     caller: Asm keeps a null sentinel there, the machine an address. The
@@ -277,7 +279,7 @@ theorem Stack.weaken {E m mm e cs args args' result result'} (h : Stack E m mm e
     obtain rfl := Nat.le_zero.mp le
     exact .base hs
   | call t l a b asm ret fr k room tail =>
-    exact .call t l a ⟨b.link,b.plain,fun r h => (b.clean r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr h'⟩⟩
+    exact .call t l a ⟨b.link,b.plain,fun r h => (b.clean r h).imp_right fun ⟨h,h'⟩ => ⟨h,hr h'⟩,b.short,b.stale⟩
       asm ret fr k (Nat.le_trans le room) tail
 
 /-- Stack arguments lie in the frame of the caller. -/

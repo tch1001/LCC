@@ -101,6 +101,8 @@ inductive Op where
   | move (m : Move) (a : Address)
   | rip (m : Move) (disp : Int)
   | movslq (dst src : Reg)
+  /-- MOVSXD from memory, as for the entries of a jump table. -/
+  | widen (dst : Reg) (a : Address)
   | shld (dst src : Reg) (n : Nat)
   /-- A 64-bit operation, `none` for IMUL, whose second operand is in memory
       at a fixed distance. Immediates which need more than 32 bits are there. -/
@@ -339,6 +341,10 @@ def decodeModrm (op j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
     else if let some k := fromMemory op then
       need (wide = true ∧ mr / 64 = 0 ∧ mr % 8 = 5)
       return ⟨j+5,.constant (some k) (register (mr / 8 % 8 + (rex / 4 % 2) * 8)) (← immediate (j+1) 4)⟩
+    else if op = 0x63 then
+      need (wide = true)
+      let (r,a,n) ← operand j rex
+      return ⟨j+n,.widen r a⟩
     else
       need (op = 0x88 ∧ wide = false)
       -- Without REX, registers four to seven are AH to BH.

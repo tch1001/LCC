@@ -7,7 +7,8 @@
    `strlen`, `printf` and other functions are answered by a console which
    reads the registers and the memory of the machine. The text has to be that
    of the native run. Programs with long runs are not run, only their
-   certificates are checked. The Asm is that of the program with an import for each
+   certificates are checked. Images which do not behave as their source have
+   to be refused. The Asm is that of the program with an import for each
    kind of call with extra arguments. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
@@ -360,6 +361,13 @@ private def checkFiles (mode source preprocessed object image status output : St
   let .ok p := expand {} tr p | fail s!"expansion failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
+  if mode = "refused" then
+    let u : Calls.Image := ⟨names atoms,p,exe⟩
+    for id in definedIds p do
+      if (u.at 2 id).isNone then fail s!"no function {names atoms id} in {image}"
+    if checkImage (names atoms) p exe then fail s!"accepted {image}"
+    say s!"{source} {image} refused"
+    return
   if mode = "static" then
     say s!"{source} {image} not run, {← checkStatic (names atoms) p exe}"
     return

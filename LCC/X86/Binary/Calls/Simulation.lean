@@ -22,7 +22,7 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e + A.frame : Nat) : Int))
   rip : s.rip = E.at f pos
   regs : RegRel E.w rs s.regs
-  flags : FlagRel rs s.flags
+  flags : A.stale = false → FlagRel rs s.flags
   floats : FloatRel E.w rs s.xmm
   mem : MemRel E.w m s.mem
   bounded : Bounded m E.w.stk
@@ -35,6 +35,7 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   link : A.link = true → rs (.IR .RAX) = .Vptr E.w.stk (ofs ((e : Int) - 8))
   plain : ∀ r, num r ∈ A.plain → Scalar (rs (.IR r))
   clean : ∀ r, num r ∈ A.clean → Clean E.w (rs (.IR r)) (s.regs (num r))
+  short : Short A.short s.regs
 
 /-- Correspondence of whole states at some line of the table. -/
 def Match (E : Env) : Asm.State → State → Prop
@@ -45,12 +46,36 @@ theorem Facts.arrive {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs)
     (hr : f.Reaches k A pc) : Match E (.State rs m) s := by
   obtain ⟨l,B,hl,hB,rfl,hab⟩ := hr
   have hab' := hab
-  obtain ⟨hf,_,hk,hlink,_,hp,hc,_⟩ := hab
-  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,h.flags,h.floats,h.mem,h.bounded,h.data,h.outside,
+  obtain ⟨hf,_,hk,hlink,_,hp,hc,_,_,hs,hstale⟩ := hab
+  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,
+    fun hB => h.flags (Bool.eq_false_iff.mpr fun hA => by rw [hstale hA] at hB; contradiction),h.floats,h.mem,h.bounded,h.data,h.outside,
     h.stack,h.low,h.frame.mono hab',h.kept.sub hk,fun hl => h.link (hlink hl),
-    fun r hr => h.plain r (hp _ hr),fun r hr => h.clean r (hc _ hr)⟩
+    fun r hr => h.plain r (hp _ hr),fun r hr => h.clean r (hc _ hr),
+    fun r hr => h.short r (hs r hr)⟩
   rw [hf]
   exact h.sp
+
+/-- The flags correspond after all. -/
+theorem Facts.fresh {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) (flags : FlagRel rs s.flags) :
+    Facts E rs m s f k pc A.fresh e cs :=
+  ⟨h.table,h.pc,h.sp,h.rip,h.regs,fun _ => flags,h.floats,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
+    ⟨h.frame.saved,h.frame.value,h.frame.slot,h.frame.spill⟩,h.kept,h.link,h.plain,h.clean,h.short⟩
+
+/-- Asm states which differ in the flags only. -/
+theorem Facts.alike {E rs rs' m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) (hr : Alike rs rs')
+    {b : Bool} (flags : b = false → FlagRel rs' s.flags) : Facts E rs' m s f k pc { A with stale := b } e cs := by
+  have ints : ∀ r : Ireg, rs' (.IR r) = rs (.IR r) := fun r => (hr (.IR r) nofun).symm
+  refine ⟨h.table,(hr .PC nofun).symm.trans h.pc,(ints _).trans h.sp,h.rip,fun r => ?_,flags,fun r => ?_,h.mem,
+    h.bounded,h.data,h.outside,h.stack,h.low,⟨h.frame.saved,h.frame.value,h.frame.slot,h.frame.spill⟩,
+    ⟨h.kept.1,fun r hk => (ints r).trans (h.kept.2 r hk)⟩,fun hl => (ints _).trans (h.link hl),
+    fun r hp => ?_,fun r hc => ?_,h.short⟩
+  · rw [ints]; exact h.regs r
+  · rw [← hr (.FR r) nofun]; exact h.floats r
+  · rw [ints]; exact h.plain r hp
+  · rw [ints]; exact h.clean r hc
+
+theorem Facts.wiped {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) :
+    Facts E (wipe rs) m s f k pc A.fresh e cs := h.alike (wipe_alike rs) fun _ => wipe_flags rs s.flags
 
 /-- The machine is back in the caller. -/
 structure Done (E : Env) (rs : regset) (m : LCC.Mem) (s : State) : Prop where
@@ -70,7 +95,6 @@ structure Entered (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (e : Nat) (c
     (result : Bool) : Prop where
   sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (e : Int))
   regs : RegRel E.w rs s.regs
-  flags : FlagRel rs s.flags
   floats : FloatRel E.w rs s.xmm
   mem : MemRel E.w m s.mem
   bounded : Bounded m E.w.stk

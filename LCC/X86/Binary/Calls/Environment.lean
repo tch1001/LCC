@@ -405,7 +405,7 @@ theorem Stack.renew {E : Env} {m mm e cs args result} (h : Stack E m mm e cs arg
   induction h with
   | base hs => exact .base (E := E.renew mm') hs
   | call t l a b asm ret fr k room _ ih =>
-    exact .call (E := E.renew mm') t l a ⟨b.link,b.plain,b.clean⟩ asm ret (fr.renew mm') k room ih
+    exact .call (E := E.renew mm') t l a ⟨b.link,b.plain,b.clean,b.short,b.stale⟩ asm ret (fr.renew mm') k room ih
 
 theorem Stack.eight {E : Env} {m mm e cs args result} (h : Stack E m mm e cs args result) : 8 ≤ e ∨ e = 0 := by
   cases h with
@@ -550,7 +550,7 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     · simp only [Pregmap.set, reduceCtorEq, if_false]
       rw [others_lost (r := .RAX) (by decide) nofun]
       exact ⟨trivial,trivial⟩
-  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ ?_ rfl hmem h.bounded hdata
+  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ rfl hmem h.bounded hdata
     (fun _ _ _ => rfl) hlow ⟨fun r hr => (kept r hr).trans (h.kept.1 r hr),fun r hr => (keep hr).trans (h.kept.2 r hr)⟩
     fun _ => rax
   · rcases h.stack.eight with h8 | rfl
@@ -577,12 +577,6 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
           simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h3, if_false]
           rw [others_lost hr h1]
           trivial
-  · intro c n hc
-    have h3 : Preg.CR c ≠ outcome sg := by
-      rcases (Open.outcome_cases sg).2 with e | e <;> rw [e] <;> exact nofun
-    simp only [Pregmap.set, reduceCtorEq, h3, if_false] at hc
-    rw [flags_lost] at hc
-    exact nomatch hc
   · intro r
     simp only [Pregmap.set, reduceCtorEq, if_false]
     split

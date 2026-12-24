@@ -17,6 +17,8 @@ def Abs.join (A B : Abs) : Abs where
   clean := A.clean.filter (· ∈ B.clean)
   spill := A.spill.filter (· ∈ B.spill)
   area := A.area
+  short := A.short.filter (· ∈ B.short)
+  stale := A.stale || B.stale
 
 /-- The data of a frame whose address may be taken: from the least offset of
     an address computed from RSP, other than the back link, to the end. -/
@@ -68,11 +70,12 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
   let next (B : Abs) := [(k+1,{ B with
     plain := B.plain.eraseDups
     clean := B.clean.eraseDups
+    short := B.short.eraseDups
     spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o) })]
   let goto (l : label) := ((label_pos l 0 code).map fun t => (t.toNat,A)).toList
   match control i with
-  | some (.enter n) => next { A with frame := n.toNat, area := area code n.toNat }
-  | some (.leave _) => next { A with frame := 0, saved := [], slot := none, spill := [], area := (0,0) }
+  | some (.enter n) => next { A with frame := n.toNat, area := area code n.toNat, stale := false }
+  | some (.leave _) => next A.released
   | some (.jump l) => goto l
   | some (.branch _ l) => goto l ++ next A
   | some (.call id _) => next (A.called (promised P id))
@@ -86,14 +89,16 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
       match a with
       | .Addrmode _ _ (.inr _) => next (A.fetched ch d)
       | a => next (if (parts a).all fun r => decide (num r ∈ A.clean) then A.fetched ch d else A.loaded ch d none)
-    | some (.store ..,_) => next A
+    | some (.store ..,_) => next A.fresh
     | none =>
       match i with
-      | .Pleaq d (.Addrmode none none (.inr _)) | .Pmov_rs d _ => next (A.fetched .Mint64 d)
+      | .Pleaq d (.Addrmode none none (.inr _)) => next (A.located d)
+      | .Pmov_rs d _ => next (A.fetched .Mint64 d)
+      | .Pjmptbl _ tbl => tbl.flatMap fun l => ((label_pos l 0 code).map fun t => (t.toNat,A.tabled)).toList
       | _ =>
         match accessV i with
         | some (false,_,ch,.Addrmode (some .RSP) none (.inl o)) => next (A.spilled ch o.toNat)
-        | some _ => next A
+        | some _ => next A.fresh
         | none =>
           match lower i with
           | some ops => next (A.after i ops)

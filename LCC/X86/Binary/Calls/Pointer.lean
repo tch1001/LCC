@@ -86,7 +86,7 @@ theorem Facts.readAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     | Vptr b o => exact small_scalar hc hs hl
     | _ => exact fair.elim
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (loadOp_exec hc),
-    (h.assign (B := A.loaded ch d none) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_).arrive next⟩
+    (h.assign (B := A.loaded ch d none) sp hv ⟨rfl,rfl,rfl,rfl⟩ ?_ ?_ ?_ ?_ fun r hr => loaded_short got_short hr).arrive next⟩
   · intro r hr
     change r ∈ (if _ then _ else _) at hr
     split at hr
@@ -118,7 +118,7 @@ theorem Facts.any_store {E : Env} {ge : genv} (good : E.Good ge)
       rip := E.at f (pc+size)
       mem := write s.mem x.toNat (digits (width ch) y.toNat) })
     (ha : Rel E.w u x) (hv : Rel E.w v y) (hst : Mem.storev ch m u v = some m')
-    (next : f.Reaches (k+1) A (pc+size)) :
+    (next : f.Reaches (k+1) A.fresh (pc+size)) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State (nextinstr_nf rs) m') t := by
   cases u with
@@ -150,9 +150,9 @@ theorem Facts.any_store {E : Env} {ge : genv} (good : E.Good ge)
       have go := run_one (choices := choices) good h.table (show e + A.frame < 2^63 by omega) code h.outside h.rip
         h.rsp_eq hop
       rw [hx] at go
-      refine ⟨_,go,Facts.arrive (e := e) (cs := cs) ?_ next⟩
-      refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,floats_nf h.floats,w1,w2,w3,w4,st,h.low,fr,h.kept,
-        h.link,h.plain,h.clean⟩
+      refine ⟨_,go,(Facts.fresh (A := A) (e := e) (cs := cs) ?_ clear_flags).arrive next⟩
+      refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,fun _ => clear_flags,floats_nf h.floats,w1,w2,w3,w4,st,h.low,fr,h.kept,
+        h.link,h.plain,h.clean,h.short⟩
       change Val.offset_ptr (rs .PC) _ = _
       rw [h.pc, next_index]
   | _ => exact fair.elim
@@ -162,7 +162,7 @@ theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
     {pc size : Nat} {i r ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
     (form : access i = some (.store r ch,a)) (place : address a = some x)
-    (code : f.fetch pc = some ⟨size,storeOp ch x (num r)⟩) (next : f.Reaches (k+1) A (pc+size))
+    (code : f.fetch pc = some ⟨size,storeOp ch x (num r)⟩) (next : f.Reaches (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := access_store form
@@ -177,13 +177,13 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
     (formed : A.Formed) (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
     (kind : scalars i ≠ []) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
-    (sp : rsp ∉ touched i ops) (next : f.Reaches (k+1) (A.after i ops) pc')
+    (sp : rsp ∉ touched i ops) (blind : A.stale = true → consults i = false) (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   unfold Fair at fair
   have : access i = none := by cases i <;> first | rfl | exact absurd rfl kind
   rw [this] at fair
-  refine h.lowered_step good formed low code sp (fun r hr => ?_) (fun a b e => ?_) next hx choices
+  refine h.lowered_step good formed low code sp blind (fun r hr => ?_) (fun a b e => ?_) next hx choices
   case refine_2 =>
     have := fair.2.2.1 a b e
     unfold Parted at this
@@ -224,7 +224,7 @@ theorem Facts.symbol_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
   have hcl := symbol_known good place
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,
-    (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl).arrive next⟩
+    (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl fun e => absurd rfl e).arrive next⟩
 
 /-- The same when the linker inserted the address itself. This is right at
     the address for which the image was linked. -/
@@ -240,6 +240,6 @@ theorem Facts.absolute_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
   rw [good.still f h.table fixed, Nat.zero_add, show BitVec.ofNat 64 a + POfs.zero = _ from BitVec.add_zero _] at hcl
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,
-    (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl).arrive next⟩
+    (h.fetched (ch := .Mint64) sp hcl.rel nofun hcl fun e => absurd rfl e).arrive next⟩
 
 end LCC.Binary.Calls

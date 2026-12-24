@@ -32,7 +32,7 @@ theorem Facts.write_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     {pc size : Nat} {i r ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : access i = some (.store r ch,a)) (place : address a = some x)
     (code : f.fetch pc = some ⟨size,storeOp ch x (num r)⟩) (clean : ∀ r ∈ parts a, num r ∈ A.clean)
-    (source : Calls.small ch = true ∨ num r ∈ A.clean) (next : f.Reaches (k+1) A (pc+size))
+    (source : Calls.small ch = true ∨ num r ∈ A.clean) (next : f.Reaches (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := access_store form
@@ -105,9 +105,9 @@ theorem symbol_place {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} {id o} {p
 
 /-- LEA leaves the flags alone, unlike the moves. -/
 theorem Facts.flagged {E : Env} {rs m s f k pc A e cs} (h : Facts E (nextinstr_nf rs) m s f k pc A e cs)
-    (flags : FlagRel rs s.flags) : Facts E (nextinstr rs) m s f k pc A e cs :=
-  ⟨h.table,h.pc,h.sp,h.rip,fun r => h.regs r,flags,fun r => h.floats r,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,h.frame,
-    ⟨h.kept.1,fun r hr => h.kept.2 r hr⟩,h.link,fun r hr => h.plain r hr,fun r hr => h.clean r hr⟩
+    {b : Bool} (flags : b = false → FlagRel (nextinstr rs) s.flags) :
+    Facts E (nextinstr rs) m s f k pc { A with stale := b } e cs :=
+  h.alike (fun r hr => by cases r <;> first | rfl | exact (hr _ rfl).elim) flags
 
 theorem Facts.readVar_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {i d ch id o disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
@@ -128,7 +128,7 @@ theorem Facts.writeVar_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
     (form : access i = some (.store r ch,.Addrmode none none (.inr (id,o))))
     (code : f.fetch pc = some ⟨size,.rip (.store (piece ch).1 (num r)) disp⟩)
     (place : Refers E.table E.vars f id o (pc+size) disp)
-    (source : Calls.small ch = true ∨ num r ∈ A.clean) (next : f.Reaches (k+1) A (pc+size))
+    (source : Calls.small ch = true ∨ num r ∈ A.clean) (next : f.Reaches (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := access_store form
@@ -141,7 +141,7 @@ theorem Facts.variable_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
     {pc size : Nat} {d id o disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.rip (.lea (num d)) disp⟩)
     (place : Refers E.table E.vars f id o (pc+size) disp) (sp : d ≠ .RSP)
-    (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size))
+    (next : f.Reaches (k+1) (A.located d) (pc+size))
     (hx : exec ge fn (.Pleaq d (.Addrmode none none (.inr (id,o)))) rs m = .Next rs' m')
     (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
@@ -149,6 +149,7 @@ theorem Facts.variable_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
   have hcl := symbol_place good place rs
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq rfl,?_⟩
-  exact ((h.fetched (ch := .Mint64) sp hcl.rel nofun hcl).flagged h.flags).arrive next
+  exact ((h.fetched (ch := .Mint64) sp hcl.rel nofun hcl fun e => absurd rfl e).flagged (b := A.stale)
+    fun hb c n hn => h.flags hb c n hn).arrive next
 
 end LCC.Binary.Calls

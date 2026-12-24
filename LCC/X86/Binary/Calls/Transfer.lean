@@ -12,7 +12,7 @@ theorem Facts.moved {E : Env} {rs m s f k pc A e cs} (h : Facts E rs m s f k pc 
     (pc' : Int) : Facts E (Pregmap.set .PC (.Vptr f.block (BitVec.ofNat 64 k')) rs) m
       { s with rip := E.at f pc' } f k' pc' A e cs :=
   ⟨h.table,if_pos rfl,h.sp,rfl,h.regs,h.flags,fun r => h.floats r,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,h.frame,
-    h.kept,h.link,h.plain,h.clean⟩
+    h.kept,h.link,h.plain,h.clean,h.short⟩
 
 theorem goto_inv {fn : Asm.Function} {f : Fn} (hc : fn.fn_code = f.code) {l : label} {t k : Nat}
     (ht : label_pos l 0 f.code = some (t : Nat)) {rs m rs' m'}
@@ -41,7 +41,7 @@ theorem Facts.branch_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
     {fn : Asm.Function} {pc size t : Nat} {c : Testcond} {l : label} {disp : Int} {rs' m'}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (hc : fn.fn_code = f.code)
     (code : f.fetch pc = some ⟨size,.jmp (some (cc c)) disp⟩)
-    (target : label_pos l 0 f.code = some (t : Nat))
+    (target : label_pos l 0 f.code = some (t : Nat)) (known : A.stale = false)
     (next : f.Reaches t A (pc+size+disp)) (other : f.Reaches (k+1) A (pc+size))
     (hx : exec ge fn (.Pjcc c l) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
@@ -55,12 +55,12 @@ theorem Facts.branch_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
   · next hb =>
     obtain ⟨rfl,rfl⟩ := goto_inv hc target h.pc hx
     refine ⟨_,go (t := { s with rip := E.at f (pc+size+disp) }) ?_,(h.moved t _).arrive next⟩
-    simp only [Op.exec, Option.map_some, Option.getD_some, h.flags.condition hb, if_true, E.at_disp]
+    simp only [Op.exec, Option.map_some, Option.getD_some, (h.flags known).condition hb, if_true, E.at_disp]
   · next hb =>
     injection hx with h1 h2
     subst h1; subst h2
     refine ⟨_,go (t := { s with rip := E.at f (pc+size) }) ?_,?_⟩
-    · simp only [Op.exec, Option.map_some, Option.getD_some, h.flags.condition hb, if_false, Bool.false_eq_true]
+    · simp only [Op.exec, Option.map_some, Option.getD_some, (h.flags known).condition hb, if_false, Bool.false_eq_true]
     · have := (h.moved (k+1) (pc+size)).arrive other
       rwa [← next_index, ← h.pc] at this
   · contradiction
@@ -87,8 +87,8 @@ theorem Entered.arrive {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} {g
     (h : Entered E rs m s e cs g.args g.result) (pc : rs .PC = .Vptr g.block (BitVec.ofNat 64 0))
     (rip : s.rip = E.at g 0) (given : ∀ r, num r ∈ g.given → Clean E.w (rs (.IR r)) (s.regs (num r))) :
     Match E (.State rs m) s :=
-  Facts.arrive (A := .entry g.given) (pc := 0) (e := e) (cs := cs) ⟨hg,pc,h.sp,rip,h.regs,h.flags,h.floats,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
-    ⟨nofun,nofun,nofun,nofun⟩,h.kept,nofun,nofun,given⟩ (good.sound g hg).entry
+  Facts.arrive (A := .entry g.given) (pc := 0) (e := e) (cs := cs) ⟨hg,pc,h.sp,rip,h.regs,nofun,h.floats,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
+    ⟨nofun,nofun,nofun,nofun⟩,h.kept,nofun,nofun,given,nofun⟩ (good.sound g hg).entry
 
 /-- Any jump to the start of a function which takes over the frame. -/
 theorem Facts.hand_over {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
@@ -105,7 +105,7 @@ theorem Facts.hand_over {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e
   injection hx with h1 h2
   subst h1; subst h2
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (hop _),rfl,if_pos rfl,
-    ⟨?_,h.regs,h.flags,fun r => h.floats r,h.mem,h.bounded,h.data,h.outside,h.stack.weaken hargs hresult,h.low,h.kept.sub restored.2⟩,
+    ⟨?_,h.regs,fun r => h.floats r,h.mem,h.bounded,h.data,h.outside,h.stack.weaken hargs hresult,h.low,h.kept.sub restored.2⟩,
     h.clean⟩
   have := h.sp
   rw [restored.1] at this
@@ -258,7 +258,7 @@ theorem Facts.push {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
   simp only [hw, position_toNat good.fits hd] at go
   obtain ⟨l,B,hl,hB,hpc,hab⟩ := next
   have hab' := hab
-  obtain ⟨hf,_,hk,hlink,_,hp,hc,_⟩ := hab
+  obtain ⟨hf,_,hk,hlink,_,hp,hc,_,_,hs,hstale⟩ := hab
   have hframe : B.frame = A.frame := hf
   have other : ∀ r ∈ callee, set s.regs rsp
       (BitVec.ofInt 64 ((E.w.top : Int) - ((e + A.frame + 8 : Nat) : Int))) r = s.regs r :=
@@ -295,7 +295,8 @@ theorem Facts.push {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
           refine .inl ⟨hc,?_⟩
           rw [val (callee_rsp hc), show cs'.word (num r) = s.regs (num r) from other _ hc]
           exact h.clean r hr
-        · exact .inr ⟨hr,result hs⟩⟩
+        · exact .inr ⟨hr,result hs⟩,
+      List.eq_nil_iff_forall_not_mem.mpr fun r hr => (nomatch hs r hr),hstale rfl⟩
     (by rw [hframe]; exact reload hst)
     (by rw [hframe, read_write, hpc])
     ((fr.above good.fits formed' hAbove).mono hab')
@@ -308,7 +309,7 @@ theorem Facts.push {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
     (by rw [hframe]; exact hargs)
     (h.stack.above good (hAbove.mono (Nat.le_add_right _ _)) h.low)
   rw [hframe] at key
-  refine ⟨_,go,rfl,if_pos rfl,⟨cs',rfl,?_,h.flags,fun r => h.floats r,w1,w2,w3,w4,key,hd,⟨fun _ _ => rfl,fun _ _ => rfl⟩⟩,fun r hr => ?_⟩
+  refine ⟨_,go,rfl,if_pos rfl,⟨cs',rfl,?_,fun r => h.floats r,w1,w2,w3,w4,key,hd,⟨fun _ _ => rfl,fun _ _ => rfl⟩⟩,fun r hr => ?_⟩
   · exact h.regs.set (Rel.stack.mpr (slot_ofs _ _).symm)
   · have hn : num r ≠ rsp := fun e => h.rsp_unclean good (by rw [e] at hr; exact hr)
     rw [same hn]
@@ -384,7 +385,7 @@ theorem Stack.resume {E : Env} {ge : genv} (good : E.Good ge) {m mm e cs n ra re
     (pc : rs .PC = ra) (sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs ((e : Int) - 8)))
     (rip : t.rip = BitVec.ofNat 64 (read mm (E.w.top - e) 8))
     (reg : t.regs rsp = BitVec.ofInt 64 ((E.w.top : Int) - ((e : Int) - 8)))
-    (regs : RegRel E.w rs t.regs) (flags : FlagRel rs t.flags) (floats : FloatRel E.w rs t.xmm)
+    (regs : RegRel E.w rs t.regs) (floats : FloatRel E.w rs t.xmm)
     (hmem : t.mem = mm) (mem : MemRel E.w m mm)
     (bounded : Bounded m E.w.stk) (data : Data E.w m mm) (outside : E.Outside mm) (low : e ≤ E.w.depth)
     (kept : Bank.Agree callee (bank rs t) cs) (clean : result = true → Clean E.w (rs (.IR .RAX)) (t.regs 0)) :
@@ -409,8 +410,10 @@ theorem Stack.resume {E : Env} {ge : genv} (good : E.Good ge) {m mm e cs n ra re
     rw [asm] at top
     injection top with top
     have formed'' := ((good.sound f' table).line k' l' A' hl' hab).1
-    refine ⟨f',k',l',A',e',cs',hl',hab,table,pc.trans top.symm,?_,rip.trans ret,regs,flags,floats,mem,bounded,data,
-      outside,tail,by omega,frame,(kept.sub formed''.2.2.1).trans kept' fun _ h => h,?_,?_,?_⟩
+    refine ⟨f',k',l',A',e',cs',hl',hab,table,pc.trans top.symm,?_,rip.trans ret,regs,
+      fun hb => (nomatch blank.stale.symm.trans hb),floats,mem,bounded,data,
+      outside,tail,by omega,frame,(kept.sub formed''.2.2.1).trans kept' fun _ h => h,?_,?_,?_,
+      fun r hr => by rw [blank.short] at hr; exact nomatch hr⟩
     · rw [sp]
       exact congrArg (fun j => Val.Vptr E.w.stk (ofs j)) (by omega)
     · intro hk; exact nomatch blank.1.symm.trans hk
@@ -462,7 +465,7 @@ theorem Facts.ret_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e 
   rw [hw] at go
   refine ⟨_,go,h.stack.resume good (rs := Pregmap.set .PC ra (Pregmap.set (.IR .RSP)
     (.Vptr E.w.stk (ofs ((e : Int) - 8))) rs)) hl (if_pos rfl) rfl ?_ (by dsimp only; exact set_same)
-    (h.regs.set (Rel.stack.mpr (slot_ofs _ _).symm)) h.flags (fun r => h.floats r) rfl h.mem h.bounded h.data h.outside low
+    (h.regs.set (Rel.stack.mpr (slot_ofs _ _).symm)) (fun r => h.floats r) rfl h.mem h.bounded h.data h.outside low
     ⟨?_,?_⟩ fun hr => h.clean .RAX (result hr)⟩
   · rw [hreg, position_toNat good.fits low]
   · exact fun r hr => (set_other (callee_rsp hr)).trans (h.kept.1 r (hkept r hr))

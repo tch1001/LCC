@@ -406,8 +406,7 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       exact (BitVec.ofNat_toNat .. |>.trans (BitVec.setWidth_eq _)).symm
     · rw [undef r hr]
       trivial
-  · intro c n hc
-    exact nomatch hc
+  · exact nofun
   · intro r
     rw [show entryRegs p (.Vptr b (ofs 0)) .Vundef (.FR r) = .Vundef by simp [entryRegs, Pregmap.set, Pregmap.init]]
     trivial
@@ -473,5 +472,6 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
   · intro r hr
     rw [undef r fun e => hgiven (by rw [e] at hr; exact hr)]
     trivial
+  · exact nofun
 
 end LCC.Binary.Calls
