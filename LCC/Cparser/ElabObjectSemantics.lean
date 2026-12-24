@@ -18,13 +18,15 @@ open CSemantics.Objects (Item Out Log Oracle Composites apart effects after rval
   assign evalUnary evalBinary evalConditional evalCall evalMore)
 
 /-- What an activation knows. `slots` has its local objects by position,
-    each with its block and its size. -/
+    each with its block and its size. `temps` says whether expressions can
+    make objects. -/
 structure Ctx where
   env : Ctypes.composite_env
   symbol : Symbol → Option Block
   literal : C.constant → Option Block
   call : Oracle
   slots : List (Nat × Block × Int)
+  temps : Bool
 
 /-- The layout of structures, for the shared rules. -/
 def layout (ce : Ctypes.composite_env) : Composites := { env := ce }
@@ -32,6 +34,9 @@ def layout (ce : Ctypes.composite_env) : Composites := { env := ce }
 def Ctx.object (Γ : Ctx) : Ref → Option Block
   | .slot i => (Γ.slots.lookup i).map (·.1)
   | .symbol s => Γ.symbol s
+
+/-- The type of the object that a call of a function of type `t` makes. -/
+def Ctx.result (Γ : Ctx) (t : Ty) : Option Ty := if Γ.temps then CSemantics.Objects.Temp.result t else none
 
 /-- The bytes of a string literal. -/
 def text (cs : List char_code) : C.constant :=
@@ -157,8 +162,14 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       return (.value v, m, X)
   | .CALL f as => do
       let t ← typeOf Γ.env ρ f
-      let us ← further Γ.env ρ t as
-      evalCall (layout Γ.env) Γ.call t (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as (ts ++ us)
+      match Γ.result t with
+      | some s =>
+          -- The value of the call is a new object, which the function fills.
+          CSemantics.Objects.Temp.content (layout Γ.env) s
+            (CSemantics.Objects.Temp.fill (layout Γ.env) Γ.call t s (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as ts)
+      | none =>
+          let us ← further Γ.env ρ t as
+          evalCall (layout Γ.env) Γ.call t (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as (ts ++ us)
   | _ => none
 termination_by e => sizeOf e
 decreasing_by all_goals (simp_wf <;> omega)
@@ -258,9 +269,7 @@ def stringFor (t : Ty) : expression → Option (List char_code)
   | .CONSTANT (.CONST_STRING .EncNone cs) => do let _ ← charArray t; return cs
   | _ => none
 
-def isArray : Ty → Bool | .Tarray .. => true | _ => false
 def isUnion : Ty → Bool | .Tunion .. => true | _ => false
-def isStructure : Ty → Bool | .Tstruct .. | .Tunion .. => true | _ => false
 
 /-- What the parts of an object are set to: nothing, a value, a character,
     the characters of a string, the first elements or fields, or one member

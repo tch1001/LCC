@@ -104,9 +104,9 @@ structure Placed (W : World) (symbol : Symbol → Option Block)
 
 /-- The objects of an activation, by position and by stamp. -/
 theorem Placed.active {symbol literal Λ} (h : Placed W symbol literal Λ) {φ : Oracle}
-    {E E' : List (Nat × Block × Int)} (same : E.map Prod.snd = E'.map Prod.snd)
+    {E E' : List (Nat × Block × Int)} {τ : Bool} (same : E.map Prod.snd = E'.map Prod.snd)
     (distinct : (E'.map Prod.fst).Nodup) :
-    Active (W.enter (E.map Prod.fst) (E'.map Prod.fst)) ⟨W.env, symbol, literal, φ, E⟩
+    Active (W.enter (E.map Prod.fst) (E'.map Prod.fst)) ⟨W.env, symbol, literal, φ, E, τ⟩
       ⟨W.names, Λ, φ, E'⟩ := by
   have len : E.length = E'.length := by simpa using congrArg List.length same
   have slot : ∀ {i k}, ((E.map Prod.fst).zip (E'.map Prod.fst)).lookup i = some k →
@@ -196,43 +196,64 @@ theorem finish_main {d : Function} (h : d.name = "main") {R} {enter enter' : Str
             cases zeroEnd o <;> rfl
       all_goals simp [zeroEnd, andThen, after, CSemantics.Objects.finish, finish, Function.atEnd, h]
 
+theorem enclose_none : Γ.enclose none = none := by unfold Ctx.enclose; split <;> rfl
+
+/-- The objects of a body have ended when `return 0` runs. -/
+theorem enclose_zeroEnd (r : Option (Out Flow)) :
+    Γ.enclose (r >>= zeroEnd) = Γ.enclose r >>= zeroEnd := by
+  unfold Ctx.enclose
+  split
+  · rcases r with _ | ⟨_ | _ | _ | v | _, m, X⟩ <;> try rfl
+    · simp [zeroEnd, andThen, after, leave]
+    · cases v <;> try rfl
+      simp only [bind, Option.bind_some, zeroEnd, andThen, leave]
+      split <;> rfl
+  · rfl
+
 /-- A body with the end that Elab adds to it. -/
 theorem TypedBody.finish {d : Function} {t b} (h : TypedBody d t b) {Γ' : CSemantics.Objects.Ctx}
     (n k : Nat) {enter : String → Mem → Option (Out Flow)} (m : Mem)
-    (same : ∀ l m, CSemantics.Objects.resume Γ' d.ret n (.label l) m t = enter l m) :
-    (CSemantics.Objects.run Γ' d.ret n m b >>= CSemantics.Objects.finish d.ret
-      (fun l m => CSemantics.Objects.resume Γ' d.ret n (.label l) m b) k) =
-    CSemantics.Objects.run Γ' d.ret n m t >>= Objects.finish enter d.atEnd k := by
+    (same : ∀ l m, CSemantics.Mode.resume Γ.temps Γ' d.ret n (.label l) m t = enter l m) :
+    (Γ.enclose (CSemantics.Mode.run Γ.temps Γ' d.ret n m b) >>= CSemantics.Objects.finish d.ret
+      (fun l m => Γ.enclose (CSemantics.Mode.resume Γ.temps Γ' d.ret n (.label l) m b)) k) =
+    Γ.enclose (CSemantics.Mode.run Γ.temps Γ' d.ret n m t) >>=
+      Objects.finish (fun l m => Γ.enclose (enter l m)) d.atEnd k := by
   cases h with
   | other h =>
       congr 1
-      exact funext fun o => finish_other h same k o
+      exact funext fun o => finish_other h (fun l m => congrArg Γ.enclose (same l m)) k o
   | main h hr =>
-      have zero : ∀ m l, CSemantics.Objects.run Γ' d.ret n m
+      have zero : ∀ m l, CSemantics.Mode.run Γ.temps Γ' d.ret n m
           (.mk (.Sreturn (some (CSemantics.Objects.number 0))) l) =
             some (.returned (.Vint I32.zero), m, []) := by
-        intro m l; rw [hr, CSemantics.Objects.run]; rfl
-      rw [CSemantics.Objects.run]
+        intro m l
+        rw [hr, CSemantics.Mode.run_return, CSemantics.Mode.valueAt, CSemantics.Objects.number,
+          CSemantics.Mode.eval_const]
+        rfl
+      rw [CSemantics.Mode.run_seq]
       simp only [zero]
-      rcases CSemantics.Objects.run Γ' d.ret n m t with _ | o
+      change Γ.enclose (_ >>= zeroEnd) >>= _ = _
+      rw [enclose_zeroEnd]
+      rcases Γ.enclose (CSemantics.Mode.run Γ.temps Γ' d.ret n m t) with _ | o
       · rfl
       · refine finish_main h (fun l m => ?_) k o
-        rw [CSemantics.Objects.resume, ← same]
+        rw [CSemantics.Mode.resume_seq, ← same, ← enclose_zeroEnd]
         simp only [zero]
+        congr 1
         split
         · rfl
         · rename_i absent
-          rw [CSemantics.Objects.resume_none _ t (by simpa using absent),
-            CSemantics.Objects.resume_none _ _ (by simp [CSemantics.Scalars.holds])]
+          rw [CSemantics.Mode.resume_none (s := t) (by simpa using absent),
+            CSemantics.Mode.resume_none (by simp [CSemantics.Scalars.holds])]
           rfl
 
 /-- A checked function has equal behaviour in equal placements. -/
 theorem TypedFunction.run {d f} (h : TypedFunction W d f) {symbol literal Λ}
     (P : Placed W symbol literal Λ) (φ : Oracle) (n : Nat) (vs : List Val) (m : Mem) :
-    CSemantics.Objects.runFun W.names Λ φ n f vs m =
+    CSemantics.Mode.runFun W.temps W.names Λ φ n f vs m =
       runFunction W.env symbol literal φ n d vs m := by
-  obtain @⟨t, ls, ps, is, header, _, ret, _, params, hl, hp, hi, len, sizes, distinct, hb, body⟩ := h
-  rw [CSemantics.Objects.runFun, runFunction, header, ret, hp, hi, hl]
+  obtain @⟨t, ls, ps, is, temps, header, _, ret, _, params, hl, hp, hi, len, sizes, distinct, hb, body⟩ := h
+  rw [CSemantics.Mode.runFun_eq, runFunction, temps, header, ret, hp, hi, hl]
   obtain ⟨same, mem⟩ := allocate_same sizes m
   have keys := allocate_keys (d.objects W.env ls) m
   have keys' := allocate_keys (ps ++ is) m
@@ -245,9 +266,10 @@ theorem TypedFunction.run {d f} (h : TypedFunction W d f) {symbol literal Λ}
   dsimp only at same keys keys' ⊢
   rw [← keys, ← keys'] at body
   rw [← keys'] at distinct
-  have A := P.active (φ := φ) same distinct
-  have ends := hb.finish n n (Γ' := ⟨W.names, Λ, φ, E'⟩)
-    (enter := fun l m => resume ⟨W.env, symbol, literal, φ, E⟩ d.ret n (.label l) d.scope m d.body)
+  have A := P.active (φ := φ) (τ := W.temps) same distinct
+  have ends := hb.finish n n (Γ := ⟨W.env, symbol, literal, φ, E, W.temps⟩)
+    (Γ' := ⟨W.names, Λ, φ, E'⟩)
+    (enter := fun l m => resume ⟨W.env, symbol, literal, φ, E, W.temps⟩ d.ret n (.label l) d.scope m d.body)
     (same := fun l m => body.resume A d.ret n Fits.label m)
   simp only [body.run A] at ends
   have drop : (E.drop d.params.length).map (·.2.1) = (E'.drop ps.length).map (·.2.1) := by
@@ -262,7 +284,8 @@ theorem TypedFunction.run {d f} (h : TypedFunction W d f) {symbol literal Λ}
   | none => rfl
   | some m₂ =>
       have ends := ends m₂
-      simp only [bind, Option.bind_some, drop, take] at ends ⊢
+      have enclose := mode_enclose (Γ := ⟨W.env, symbol, literal, φ, E, W.temps⟩)
+      simp only [bind, Option.bind_some, drop, take, enclose] at ends ⊢
       rw [← Option.bind_assoc, ← Option.bind_assoc, ends]
 
 /-- What a block holds on the two sides. -/
@@ -277,12 +300,12 @@ inductive SameCallee (W : World) : Option Callee → Option CSemantics.Objects.C
 theorem call_eq (X : CSemantics.Objects.Model) {symbol literal Λ} (P : Placed W symbol literal Λ)
     {code : Block → Option Callee} {code' : Block → Option CSemantics.Objects.Callee}
     (same : ∀ b, SameCallee W (code b) (code' b)) (n : Nat) :
-    CSemantics.Objects.callWith X W.names Λ code' n = call X W.env symbol literal code n := by
+    CSemantics.Mode.callWith W.temps X W.names Λ code' n = call X W.env symbol literal code n := by
   induction n with
-  | zero => rfl
+  | zero => exact CSemantics.Mode.callWith_zero
   | succ n ih =>
       funext b t vs m
-      rw [CSemantics.Objects.callWith, call, ih]
+      rw [CSemantics.Mode.callWith_succ, call, ih]
       have := same b
       generalize code b = c at this ⊢
       generalize code' b = c' at this ⊢
@@ -290,7 +313,7 @@ theorem call_eq (X : CSemantics.Objects.Model) {symbol literal Λ} (P : Placed W
       | none => rfl
       | @defined d f typed =>
           have type : CSemantics.Objects.funType W.names f = some d.type := by
-            obtain ⟨_, _, _, h, _⟩ := typed; exact h
+            obtain ⟨_, _, _, _, h, _⟩ := typed; exact h
           simp only [bind, Option.bind_some, typed.run P, type]
           by_cases eq : d.type = t <;> simp [eq, guard]
       | @external x u ty type =>
