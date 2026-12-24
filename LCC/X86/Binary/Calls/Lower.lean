@@ -220,6 +220,7 @@ def Op.narrows : Op → List Reg
   | .movzb d _ | .shld d _ _ | .vector (.toInt _ false d _) => [d]
   | .narrow n _ d _ | .move (.load n _ d) _ | .rip (.load n _ d) _ => if n = .b8 then [] else [d]
   | .alu false k d _ => if k = .cmp ∨ k = .test then [] else [d]
+  | .alu true .and d (.imm n) => if 0 ≤ n ∧ n < 2^32 then [d] else []
   | .literal d n => if n.toNat < 2^32 then [d] else []
   | .mulPair false .. | .divPair false .. => [0,2]
   | .extend false => [2]
@@ -327,9 +328,23 @@ theorem Op.exec_narrows {op : Op} {next choice s t} (h : op.exec next choice s =
     | false =>
       simp only [Op.exec, if_false, Bool.false_eq_true] at h
       injection h with h; subst h; exact at_ hr (wide_short _)
-  | alu wide k =>
+  | alu wide k d src =>
     cases wide with
-    | true => exact nomatch hr
+    | true =>
+      cases k with
+      | and =>
+        cases src with
+        | reg => exact nomatch hr
+        | imm n =>
+          cases h
+          replace hr : r ∈ (if _ then _ else _) := hr
+          by_cases hn : 0 ≤ n ∧ n < 2^32
+          · rw [if_pos hn] at hr
+            refine at_ hr (Nat.lt_of_le_of_lt (Nat.and_le_right (m := (BitVec.ofInt 64 n).toNat)) ?_)
+            rw [BitVec.toNat_ofInt]
+            omega
+          · rw [if_neg hn] at hr; exact nomatch hr
+      | _ => exact nomatch hr
     | false =>
       simp only [Op.exec, if_false, Bool.false_eq_true] at h
       injection h with h

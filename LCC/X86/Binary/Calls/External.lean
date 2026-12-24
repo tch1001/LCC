@@ -2,7 +2,7 @@
    expanded Asm runs, with the same events. Between two calls this is the
    correspondence of the closed program. A call starts it anew, with the
    memory outside of the program as the external function left it. -/
-import LCC.X86.Binary.Calls.Heap
+import LCC.X86.Binary.Calls.Change
 
 namespace LCC.Binary.Calls.External
 
@@ -39,26 +39,26 @@ def trace (T : List Fn) (sts : List Asm.State) : List Nat := sts.flatMap (visite
 The marked copies of bytes are one step each, as in `Raw.semantics`. Without
 marks this is `Open.semantics`. -/
 
-inductive Path (F : Meaning) (H : Raw.Marks) (ge : genv) : Asm.State → List Asm.State → Trace → Asm.State → Prop
+inductive Path (F : Service) (H : Raw.Marks) (ge : genv) : Asm.State → List Asm.State → Trace → Asm.State → Prop
   | nil {st} : Path F H ge st [] E0 st
-  | cons {st st' sts t tr u} (one : Raw.tick F H ge st = some (st',t)) (rest : Path F H ge st' sts tr u) :
+  | cons {st st' sts t tr u} (one : F.tick H ge st = some (st',t)) (rest : Path F H ge st' sts tr u) :
       Path F H ge st (st :: sts) (t ** tr) u
 
-theorem Path.of_star {F : Meaning} {H : Raw.Marks} {ge : genv} {st u : Asm.State} {t : Trace}
-    (h : Smallstep.Star (Raw.Step F H) ge st t u) : ∃ sts, Path F H ge st sts t u := by
+theorem Path.of_star {F : Service} {H : Raw.Marks} {ge : genv} {st u : Asm.State} {t : Trace}
+    (h : Smallstep.Star (F.Step H) ge st t u) : ∃ sts, Path F H ge st sts t u := by
   induction h with
   | refl => exact ⟨[],.nil⟩
   | step hs _ ht ih =>
     obtain ⟨sts,h⟩ := ih
     exact ⟨_,by rw [ht]; exact Path.cons hs h⟩
 
-theorem Path.star {F : Meaning} {H : Raw.Marks} {ge : genv} {st u sts t} (h : Path F H ge st sts t u) :
-    Smallstep.Star (Raw.Step F H) ge st t u := by
+theorem Path.star {F : Service} {H : Raw.Marks} {ge : genv} {st u sts t} (h : Path F H ge st sts t u) :
+    Smallstep.Star (F.Step H) ge st t u := by
   induction h with
   | nil => exact .refl _
   | cons one _ ih => exact .step one ih rfl
 
-theorem Path.split {F : Meaning} {H : Raw.Marks} {ge : genv} {xs ys st y tr u} (h : Path F H ge st (xs ++ y :: ys) tr u) :
+theorem Path.split {F : Service} {H : Raw.Marks} {ge : genv} {xs ys st y tr u} (h : Path F H ge st (xs ++ y :: ys) tr u) :
     ∃ t, Path F H ge st xs t y := by
   induction xs generalizing st tr with
   | nil =>
@@ -71,8 +71,8 @@ theorem Path.split {F : Meaning} {H : Raw.Marks} {ge : genv} {xs ys st y tr u} (
       exact ⟨_,.cons one h⟩
 
 /-- Reachable from the startup state. -/
-def Reached (F : Meaning) (p : Asm.program) (st : Asm.State) (H : Raw.Marks := Raw.nowhere) : Prop :=
-  ∃ st₀ t, start p = some st₀ ∧ Smallstep.Star (Raw.Step F H) (Genv.globalenv p) st₀ t st
+def Reached (F : Service) (p : Asm.program) (st : Asm.State) (H : Raw.Marks := Raw.nowhere) : Prop :=
+  ∃ st₀ t, start p = some st₀ ∧ Smallstep.Star (F.Step H) (Genv.globalenv p) st₀ t st
 
 theorem step_nowhere (F : Meaning) : Raw.Step F Raw.nowhere = Open.Step F := by
   funext ge s t s'
@@ -80,38 +80,41 @@ theorem step_nowhere (F : Meaning) : Raw.Step F Raw.nowhere = Open.Step F := by
 
 theorem reached_nowhere {F : Meaning} {p : Asm.program} {st : Asm.State} : Reached F p st ↔
     ∃ st₀ t, start p = some st₀ ∧ Smallstep.Star (Open.Step F) (Genv.globalenv p) st₀ t st := by
-  unfold Reached
-  rw [step_nowhere]
+  rw [← step_nowhere]
+  exact Iff.rfl
 
 /-- Bytes below the return slot that suffice for the program itself. -/
-def Enough (F : Meaning) (p : Asm.program) (depth : Nat) (H : Raw.Marks := Raw.nowhere) : Prop :=
+def Enough (F : Service) (p : Asm.program) (depth : Nat) (H : Raw.Marks := Raw.nowhere) : Prop :=
   (depth : Int) = outer ∨ (depth : Int) ≤ outer ∧ ∀ st, Reached F p st H → Shallow depth st
 
-/-- The execution meets the condition of every guarded line, and functions
-    with code in the image are applied to numbers. -/
-def Safe (F : Meaning) (p : Asm.program) (T : List Fn) (V : List Var) (H : Raw.Marks := Raw.nowhere) : Prop :=
-  ∀ st, Reached F p st H → Guard T V (Genv.globalenv p) st true ∧ Prepared T st
+/-- The execution meets the condition of every guarded line, functions with
+    code in the image are applied to numbers, and external functions write
+    where the program has data. -/
+def Safe (F : Service) (p : Asm.program) (T : List Fn) (V : List Var) (H : Raw.Marks := Raw.nowhere) : Prop :=
+  ∀ st, Reached F p st H → Guard T V (Genv.globalenv p) st true ∧ Prepared T st ∧ F.Sound T V (Genv.globalenv p) st
 
 theorem Safe.closed {F : Meaning} {p : Asm.program} {T V H} (h : Calls.closed T true = true) : Safe F p T V H :=
-  fun st _ => ⟨closed_guard h st,closed_prepared h st⟩
+  fun st _ => ⟨closed_guard h st,closed_prepared h st,by
+    cases st
+    exact fun _ e => nomatch e⟩
 
-theorem Enough.full (F : Meaning) (p : Asm.program) (H : Raw.Marks := Raw.nowhere) : Enough F p 8388600 H :=
+theorem Enough.full (F : Service) (p : Asm.program) (H : Raw.Marks := Raw.nowhere) : Enough F p 8388600 H :=
   .inl (by decide)
 
-theorem Enough.limit {F : Meaning} {p : Asm.program} {depth : Nat} {H : Raw.Marks} (h : Enough F p depth H) :
+theorem Enough.limit {F : Service} {p : Asm.program} {depth : Nat} {H : Raw.Marks} (h : Enough F p depth H) :
     (depth : Int) ≤ outer := by
   rcases h with h | h
   · exact Int.le_of_eq h
   · exact h.1
 
-theorem Path.reached {F : Meaning} {H : Raw.Marks} {p : Asm.program} {st sts tr sf} (hs : start p = some st)
+theorem Path.reached {F : Service} {H : Raw.Marks} {p : Asm.program} {st sts tr sf} (hs : start p = some st)
     (path : Path F H (Genv.globalenv p) st sts tr sf) : ∀ x ∈ sts, Reached F p x H := by
   intro x hx
   obtain ⟨xs,ys,rfl⟩ := List.append_of_mem hx
   obtain ⟨t,h⟩ := path.split
   exact ⟨st,t,hs,h.star⟩
 
-theorem Enough.deep {F : Meaning} {H : Raw.Marks} {p : Asm.program} {depth : Nat} (h : Enough F p depth H) {st sts tr sf}
+theorem Enough.deep {F : Service} {H : Raw.Marks} {p : Asm.program} {depth : Nat} (h : Enough F p depth H) {st sts tr sf}
     (hs : start p = some st) (path : Path F H (Genv.globalenv p) st sts tr sf) {E : Env} (hd : E.w.depth = depth) :
     ∀ x ∈ sts, E.Deep x := by
   intro x hx
@@ -461,6 +464,52 @@ theorem Runs.others (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m)
   · have : ¬ (a' ≤ a ∧ a < a' + n') := fun h => ho ((r.blocks.owned _ _ hp).2 a h.1 h.2)
     omega
 
+/-- After a call which has kept the memory of the program. -/
+theorem Runs.returns (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s)
+    (remote : Remote D (env T V b bias depth s₀ true)) {x : Import} (hw : ∀ h, Extends heap h →
+      (env T V b bias depth s₀ true).Room h → Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x)
+    {t : State} (back : Back D depth s₀ H s t) (ready : D.ready H t.mem) {e : Nat}
+    (hsp : rs (.IR .RSP) = .Vptr b (ofs (e : Int))) {v ra} {sg : Signature}
+    (top : Mem.loadv Mptr m (.Vptr b (ofs (e : Int))) = some ra)
+    (value : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Rel ((env T V b bias depth s₀ true).with h).w v (result sg t) ∧
+      (x.result.clean = true → Clean ((env T V b bias depth s₀ true).with h).w v (result sg t))) :
+    Runs p T V D b bias depth s₀ heap H t.mem (Open.resumed (Open.outcome sg) v ra b (ofs (e : Int)) rs m) t ∧
+    ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+      (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → t.mem a = mem a := by
+  obtain ⟨e₀,cs,h⟩ := (hw heap (Extends.refl _) r.room).entered
+  have good' := r.keeps h remote h.low back
+  refine ⟨⟨good',ready,r.room,r.blocks.same rfl,fun h' ext room => ?_⟩,r.others h back⟩
+  obtain ⟨e',cs',hen⟩ := (hw h' ext room).entered
+  have hs := hen.sp
+  rw [hsp] at hs
+  have hgood := r.good h' room
+  have low' : e' ≤ depth := hen.low
+  have hnat' : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e' := (hen.rsp_eq hgood).2
+  have same : ofs (e : Int) = ofs (e' : Int) := by injection hs
+  rw [same] at top ⊢
+  obtain ⟨v1,v2⟩ := value h' ext room
+  exact hen.answered hgood x.result_short top v1 v2 back.rip back.sp back.kept
+    (Runs.region remote low' hnat' back)
+    (Runs.data remote low' hnat' back r.blocks ext room hgood.fits hen.data.bounded) (good' h' room)
+
+/-- What an external function may see. -/
+theorem Runs.visible (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) (lists : L.Lists p T V)
+    (still : L.fixed → bias = 0) {e : Nat} (hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e) :
+    ∀ a, ((s₀.regs rsp).toNat - e + 8 ≤ a ∧ a < (s₀.regs rsp).toNat) ∨
+      (∃ b' a' n, ((env T V b bias depth s₀ true).with heap).w.place b' = some (a',n) ∧ a' ≤ a ∧ a < a' + n) →
+      Visible L bias s₀ H s a := fun a ha => by
+  rcases ha with ha | ⟨b',a',n,hp,h1,h2⟩
+  · left
+    omega
+  · right
+    rcases or_inv hp with hp | ⟨_,hp⟩
+    · left
+      obtain ⟨y,hy,_,rfl,rfl⟩ := placed_inv hp
+      rw [← lists.owned still]
+      exact ⟨y,hy,h1,h2⟩
+    · exact .inr (r.blocks.held hp h1 h2)
+
 /-- A call of a function with a meaning. -/
 theorem Runs.called (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) (lists : L.Lists p T V)
     (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8) (remote : Remote D (env T V b bias depth s₀ true))
@@ -469,8 +518,7 @@ theorem Runs.called (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m)
     (outside : x.helper = none) (plain : managing x.name = false) {st tr}
     (one : Open.answer F x.name x.sig rs m = some (st,tr)) {call : State → State × Trace}
     (obeys : Obeys F L D bias depth s₀ call) :
-    ¬ (env T V b bias depth s₀ true).Stop s ∧ (call s).2 = tr ∧
-    Runs p T V D b bias depth s₀ heap H (call s).1.mem st (call s).1 ∧
+    (call s).2 = tr ∧ Runs p T V D b bias depth s₀ heap H (call s).1.mem st (call s).1 ∧
     ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
       (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → (call s).1.mem a = mem a := by
   have good := r.good heap r.room
@@ -478,38 +526,90 @@ theorem Runs.called (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m)
   obtain ⟨f,hf,hx⟩ := hw₀.member
   obtain ⟨e,cs,h⟩ := hw₀.entered
   obtain ⟨b',sp,regs,vs,v,ra,hs,hp,hvs,⟨align,vec⟩,hn,ht,hF,top,rfl⟩ := Open.answer_inv one
-  rw [h.sp] at hs
-  cases hs
+  have hsp := h.sp
+  rw [hs] at hsp
+  cases hsp
   have low : e ≤ depth := h.low
   have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := (h.rsp_eq good).2
   have granted : Granted D bias depth s₀ H s x.addr x.sig := r.granted remote hw₀.rip h aligned align vec
-  have seen := h.seen good rfl hvs (places_plain hp) (visible := Visible L bias s₀ H s) fun a ha => by
-    rcases ha with ha | ⟨b',a',n,hp,h1,h2⟩
-    · left
-      change (s₀.regs rsp).toNat - e + 8 ≤ a ∧ a < (s₀.regs rsp).toNat at ha
-      omega
-    · right
-      rcases or_inv hp with hp | ⟨_,hp⟩
-      · left
-        obtain ⟨y,hy,_,rfl,rfl⟩ := placed_inv hp
-        rw [← lists.owned still]
-        exact ⟨y,hy,h1,h2⟩
-      · exact .inr (r.blocks.held hp h1 h2)
-  obtain ⟨ans,events⟩ := obeys.answers _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,outside,rfl,rfl,rfl⟩) plain hp H s
+  have seen := h.seen good rfl hvs (places_plain hp) (visible := Visible L bias s₀ H s) (r.visible lists still hnat)
+  obtain ⟨ans,events⟩ := obeys.answers _ rfl _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,outside,rfl,rfl,rfl⟩) plain hp H s
     granted _ _ v tr ht seen hF
-  have good' := r.keeps h remote low ans.back
-  refine ⟨r.go h,events,⟨good',ans.ready,r.room,r.blocks.same rfl,fun h' ext room => ?_⟩,r.others h ans.back⟩
-  obtain ⟨e',cs',hen⟩ := (hw h' ext room).entered
-  have hs := hen.sp
-  rw [h.sp] at hs
-  have hgood := r.good h' room
-  have low' : e' ≤ depth := hen.low
-  have hnat' : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e' := (hen.rsp_eq hgood).2
-  have same : ofs (e : Int) = ofs (e' : Int) := by injection hs
-  rw [same] at top ⊢
-  exact hen.answered hgood top ans.value hn ans.back.rip ans.back.sp ans.back.kept
-    (Runs.region remote low' hnat' ans.back)
-    (Runs.data remote low' hnat' ans.back r.blocks ext room hgood.fits hen.data.bounded) (good' h' room)
+  exact ⟨events,r.returns remote hw ans.back ans.ready hs top fun _ _ _ =>
+    ⟨(ans.value.clean hn).rel,fun _ => ans.value.clean hn⟩⟩
+
+/-- A call of a function which writes memory. The registers are those of the
+    moment before it. -/
+theorem Runs.wrote (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s) (hl : Linked p T V)
+    (lists : L.Lists p T V)
+    (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8) (remote : Remote D (env T V b bias depth s₀ true))
+    {x : Import} (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
+      Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x)
+    (outside : x.helper = none) (plain : managing x.name = false) {st tr} {W : LCC.Cparser.CSemantics.Objects.Writer}
+    (one : Write.serve (Open.change W) x.name x.sig rs m = some (st,tr))
+    (foreign : Open.entered (Genv.globalenv p) rs = some (x.name,x.sig))
+    (sound : (Service.writes W).Sound T V (Genv.globalenv p) (.State rs m)) {call : State → State × Trace}
+    (obeys : Obeys (.writes W) L D bias depth s₀ call) :
+    (call s).2 = tr ∧ Runs p T V D b bias depth s₀ heap H (call s).1.mem st (call s).1 ∧
+    ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+      (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → (call s).1.mem a = mem a := by
+  have good := r.good heap r.room
+  have hw₀ := hw heap (Extends.refl _) r.room
+  obtain ⟨f,hf,hx⟩ := hw₀.member
+  obtain ⟨e,cs,h⟩ := hw₀.entered
+  obtain ⟨b',sp,regs,vs,v,ps,m₀,m',ra,hs,hp,hvs,⟨align,vec⟩,ht,hG,hidden,hpatch,top,rfl⟩ := Write.serve_iff.mp one
+  have hsp := h.sp
+  rw [hs] at hsp
+  cases hsp
+  have h0 := outer_eq
+  have limit : (depth : Int) ≤ outer := good.fits.limit
+  have low : e ≤ depth := h.low
+  have hnat : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e := (h.rsp_eq good).2
+  have granted : Granted D bias depth s₀ H s x.addr x.sig := r.granted remote hw₀.rip h aligned align vec
+  have seen := (h.seen good rfl hvs (places_plain hp) (visible := Visible L bias s₀ H s)
+    (r.visible lists still hnat)).less fun _ _ _ => conceal_byte
+  obtain ⟨as,eff,X,has,hr,hv,hps,rfl⟩ := Open.change_iff.mp hG
+  have stand : ∀ h', Extends heap h' → (env T V b bias depth s₀ true).Room h' →
+      Stand ((env T V b bias depth s₀ true).with h').w vs (regs.map (·.word s)) := fun h' ext room => by
+    obtain ⟨e',cs',hen⟩ := (hw h' ext room).entered
+    have hs' := hen.sp
+    rw [hs] at hs'
+    have same : ofs (e : Int) = ofs (e' : Int) := by injection hs'
+    rw [same] at hvs
+    obtain ⟨h1,h2⟩ := hen.arguments (r.good h' room) hvs (places_plain hp)
+    exact .of_zip (by rw [h1, List.length_map]) h2
+  obtain ⟨ans,events⟩ := obeys.changes _ rfl _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,outside,rfl,rfl,rfl⟩) plain hp H s
+    granted _ _ as eff X v ht seen has hr hv
+    (h.covered good rfl (stand heap (Extends.refl _) r.room) hps (r.visible lists still hnat))
+  -- The condition of the run, in the whole memory.
+  obtain ⟨Z,hz⟩ := LCC.Cparser.CSemantics.Objects.Reader.run_of_byte (m' := m) (vs' := vs) (fun hb => by
+    obtain ⟨b',q,hv,hl,rfl⟩ := LCC.Cparser.CSemantics.Objects.Reader.byte_iff.mp hb
+    exact ⟨_,LCC.Cparser.CSemantics.Objects.Reader.byte_iff.mpr ⟨b',q,hv,conceal_loadbytes hl,rfl⟩⟩) _ hr
+  have fair := sound W rfl _ _ foreign _ _ _ _ _ _ _ hs hp hvs has hz
+  have hw₁ : ∀ h', Extends heap h' → (env T V b bias depth s₀ true).Room h' →
+      Waits (((env T V b bias depth s₀ true).with h').renew mem) rs m'
+        { s with mem := pour (regs.map (·.word s)) eff.writes s.mem } x := fun h' ext room => by
+    have w := hw h' ext room
+    obtain ⟨e',cs',hen⟩ := w.entered
+    have hs' := hen.sp
+    exact ⟨w.pc,w.rip,w.member,e',cs',hen.change
+      (hen.scene.pours (r.good h' room) hl.lengths hs' hen.low (stand h' ext room) fair (conceal_patches hps) hpatch)⟩
+  have r₁ : Runs p T V D b bias depth s₀ heap H mem (.State rs m')
+      { s with mem := pour (regs.map (·.word s)) eff.writes s.mem } :=
+    ⟨r.good,r.ready,r.room,r.blocks.same (patch_footprint hpatch),fun h' ext room => .inr (.inr ⟨_,_,_,rfl,hw₁ h' ext room⟩)⟩
+  have top' : Mem.loadv Mptr m' (.Vptr b (ofs (e : Int))) = some ra := by
+    refine patch_apart (fun y h1 h2 => ?_) hidden hpatch top
+    have := mptr_size
+    unfold Open.hidden
+    refine decide_eq_true ?_
+    omega
+  refine ⟨events,r₁.returns remote hw₁ ans.back ans.ready hs top' fun h' ext room => ?_⟩
+  obtain ⟨v1,v2⟩ := ans.value.rel (stand h' ext room) hv
+  refine ⟨v1,fun hc => v2 fun ht => ?_⟩
+  unfold Import.result at hc
+  unfold managing at plain
+  rw [if_pos ⟨ht,fun e => by rw [e] at plain; exact nomatch plain⟩] at hc
+  exact nomatch hc
 
 theorem newer (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b) {b' : LCC.Block} (h : Pos.lt b b') :
     placed V bias b' = none ∧ entries T bias b' = none ∧ joined V b' = false := by
@@ -575,7 +675,7 @@ theorem Runs.made (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) s
     intro e
     rw [← e] at stk
     exact Pos.lt_irrefl _ stk
-  refine hen.provided hgood hf top (a := (t.regs 0).toNat) ?_ apart n2 n3 ?_
+  refine hen.provided hgood x.result_short hf top (a := (t.regs 0).toNat) ?_ apart n2 n3 ?_
     ((BitVec.ofNat_toNat ..).trans (BitVec.setWidth_eq _)).symm back.rip back.sp back.kept
     (Runs.region remote low' hnat' back)
     (Runs.data remote low' hnat' back r.blocks ext' room hgood.fits hen.data.bounded) (good' h' room)
@@ -631,7 +731,7 @@ theorem Runs.freed (r : Runs p T V D b bias depth s₀ heap H mem (.State rs m) 
     have hnat' : (s.regs rsp).toNat = (s₀.regs rsp).toNat - e' := (hen.rsp_eq hgood).2
     have same : ofs (e : Int) = ofs (e' : Int) := by injection hs
     rw [same] at top ⊢
-    exact hen.released hgood drop hne shrunk top rel.back.rip rel.back.sp rel.back.kept
+    exact hen.released hgood x.result_short drop hne shrunk top rel.back.rip rel.back.sp rel.back.kept
       (Runs.region remote low' hnat' rel.back)
       (Runs.data remote low' hnat' rel.back blocks ext room (good' h' room).fits
         (shrunk.data (hen.data.dropped drop)).bounded) (good' h' room)
@@ -690,7 +790,7 @@ theorem copy_footprint {ge : genv} {r a b' w rs m st} (h : Raw.copy ge r a b' w 
   exact Prod.ext (Mem.nextblock_storebytes _ _ _ _ _ hs) (Mem.storebytes_access _ _ _ _ _ hs)
 
 section Follow
-variable {p : Asm.program} {T : List Fn} {V : List Var} {L : Parts} {F : Meaning} {D : Domain} {b : LCC.Block}
+variable {p : Asm.program} {T : List Fn} {V : List Var} {L : Parts} {F : Service} {D : Domain} {b : LCC.Block}
   {bias depth : Nat} {s₀ : State}
 
 /-- All correspondences are at the entry of the same function. -/
@@ -758,8 +858,8 @@ theorem Back.same (D : Domain) (depth : Nat) (s₀ : State) (H : List (Nat × Na
   · exact fun a _ _ => congrFun h a
 
 /-- The kinds of functions that a call may reach. -/
-def Reaches (F : Meaning) (x : Import) (rs : regset) (m : LCC.Mem) (st' : Asm.State) (t : Trace) : Prop :=
-  (∃ name sg, Open.foreign x.ef = some (name,sg) ∧ Open.answer F name sg rs m = some (st',t)) ∨
+def Reaches (F : Service) (x : Import) (rs : regset) (m : LCC.Mem) (st' : Asm.State) (t : Trace) : Prop :=
+  (∃ name sg, Open.foreign x.ef = some (name,sg) ∧ F.call name sg rs m = some (st',t)) ∨
   (∃ bf sg, Open.helper x.ef = some (bf,sg) ∧ Open.assist bf sg rs m = some (st',t)) ∨
   ∃ sg f, Open.manager x.ef = some (sg,f) ∧ Open.manage sg f rs m = some (st',t)
 
@@ -831,7 +931,8 @@ theorem Runs.entered {heap H mem rs m s st' t} (r : Runs p T V D b bias depth s�
     (remote : Remote D (env T V b bias depth s₀ true)) {x : Import}
     (hw : ∀ h, Extends heap h → (env T V b bias depth s₀ true).Room h →
       Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x) (hk : x.helper = none)
-    (hcall : Reaches F x rs m st' t) {choices : Nat → Choice} (obeys : Obeys F L D bias depth s₀ (choices 0).call) :
+    (hcall : Reaches F x rs m st' t) {choices : Nat → Choice} (obeys : Obeys F L D bias depth s₀ (choices 0).call)
+    (hl : Linked p T V) (sound : F.Sound T V (Genv.globalenv p) (.State rs m)) :
     Goes L p T V D b bias depth s₀ mem choices s (loaded bias (entrance x rs)) t st' ∨
       Starved L bias (env T V b bias depth s₀ true).Stop choices s (loaded bias (entrance x rs)) t := by
   have hw₀ := hw heap (Extends.refl _) r.room
@@ -901,16 +1002,26 @@ theorem Runs.entered {heap H mem rs m s st' t} (r : Runs p T V D b bias depth s�
     · cases h₁
     · cases h₁
     cases h₁
-    obtain ⟨_,events,hr,others⟩ := r.called lists still aligned remote hw hk (by simp [managing, h1, h2]) ans obeys
-    exact .inl ⟨_,_,_,_,moves events,hr,others⟩
+    have plain : managing x.name = false := by simp [managing, h1, h2]
+    cases F with
+    | reads F =>
+      obtain ⟨events,hr,others⟩ := r.called lists still aligned remote hw hk plain ans obeys
+      exact .inl ⟨_,_,_,_,moves events,hr,others⟩
+    | writes W =>
+      have foreign : Open.entered (Genv.globalenv p) rs = some (x.name,x.sig) := by
+        refine Open.entered_iff.mpr ⟨x.block,_,hw₀.pc,((r.good heap r.room).imports f hf x hx).2,?_⟩
+        rw [ef]
+        rfl
+      obtain ⟨events,hr,others⟩ := r.wrote hl lists still aligned remote hw hk plain ans foreign sound obeys
+      exact .inl ⟨_,_,_,_,moves events,hr,others⟩
 
 theorem Runs.step {heap H mem st s st' t} (r : Runs p T V D b bias depth s₀ heap H mem st s) (hl : Linked p T V)
     (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
     (lists : L.Lists p T V) (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8)
     (remote : Remote D (env T V b bias depth s₀ true)) {M : Raw.Marks} (marks : Marked T M)
-    (one : Raw.tick F M (Genv.globalenv p) st = some (st',t))
+    (one : F.tick M (Genv.globalenv p) st = some (st',t))
     (deep : (env T V b bias depth s₀ true).Deep st) (next : (env T V b bias depth s₀ true).Deep st')
-    (guard : Guard T V (Genv.globalenv p) st true ∧ Prepared T st) {choices : Nat → Choice}
+    (guard : Guard T V (Genv.globalenv p) st true ∧ Prepared T st ∧ F.Sound T V (Genv.globalenv p) st) {choices : Nat → Choice}
     (obeys : Obeys F L D bias depth s₀ (choices 0).call) :
     Goes L p T V D b bias depth s₀ mem choices s (loaded bias (visited T st)) t st' ∨
     Starved L bias (env T V b bias depth s₀ true).Stop choices s (loaded bias (visited T st)) t := by
@@ -918,41 +1029,54 @@ theorem Runs.step {heap H mem st s st' t} (r : Runs p T V D b bias depth s₀ he
   have arr := r.arrives heap (Extends.refl _) r.room
   cases st with
   | State rs m =>
-  cases hcopy : Raw.copyAt M (Genv.globalenv p) rs with
-  | some c =>
-    obtain ⟨x,a,b',w⟩ := c
-    obtain ⟨y,hx,he⟩ := Option.map_eq_some_iff.mp (show (Raw.copy _ x a b' w rs m).map (·,E0) = _ by
-      rw [← one, Raw.tick, hcopy])
-    cases he
-    obtain ⟨_,_,_,_,_,hpc,_,hfn,_⟩ := Raw.copyAt_some hcopy
-    obtain ⟨t',ht,ha⟩ := r.steps hl lists (choices := choices) (arr.internal good hpc hfn) (copy_footprint hx)
-      fun h ext room => ((r.arrives h ext room).internal (r.good h room) hpc hfn).copied (r.good h room) hl.lengths marks
-        hcopy hx deep guard.1 _
-    exact .inl ⟨heap,H,mem,t',ht,ha,fun _ _ _ _ => rfl⟩
-  | none =>
-  rw [Raw.tick_open hcopy] at one
-  rcases Open.tick_inv one with ⟨closed,rfl⟩ | hcall
-  · have unmarked : Unmarked T (.State rs m) := by
-      obtain ⟨f,k,l,A,e,cs,hline,hA,h⟩ := arr.matched good closed
-      intro f' k' l' A' hs' hl' hA'
-      have hk := (List.getElem?_eq_some_iff.mp hline).1
-      have hlen := hl.lengths f h.table
-      rw [show site T (.State rs m) = _ from h.site good (by omega)] at hs'
-      cases hs'
-      cases hline.symm.trans hl'
-      cases hk : l.mark with
-      | false => rfl
-      | true =>
-        obtain ⟨_,_,cert,he⟩ := (Match.copyAt good hl.lengths marks h hline hA).2 hk
-        obtain ⟨_,form⟩ := cert.pair
-        exact nomatch (hcopy.symm.trans he).trans form
-    have foot : footprint (memory st') = footprint m := by
-      cases st'
-      exact step_footprint (t := E0) ⟨rfl,closed⟩
-    obtain ⟨t',ht,ha⟩ := r.steps hl lists (choices := choices) (arr.matched good closed) foot
-      fun h ext room => ((r.arrives h ext room).matched (r.good h room) closed).advance (r.good h room) hl.lengths closed
-        deep next guard.1 unmarked _
-    exact .inl ⟨heap,H,mem,t',ht,ha,fun _ _ _ _ => rfl⟩
+  -- A step of the program itself, or a call.
+  have which : Goes L p T V D b bias depth s₀ mem choices s (loaded bias (visited T (.State rs m))) t st' ∨
+      ((∃ name sg, Open.entered (Genv.globalenv p) rs = some (name,sg) ∧ F.call name sg rs m = some (st',t)) ∨
+      (∃ f sg, Open.assisted (Genv.globalenv p) rs = some (f,sg) ∧ Open.assist f sg rs m = some (st',t)) ∨
+      ∃ sg f, Open.managed (Genv.globalenv p) rs = some (sg,f) ∧ Open.manage sg f rs m = some (st',t)) := by
+    rcases Service.tick_inv one with ⟨f,one,same⟩ | hcall
+    rotate_left
+    · exact .inr (.inl hcall)
+    cases hcopy : Raw.copyAt M (Genv.globalenv p) rs with
+    | some c =>
+      obtain ⟨x,a,b',w⟩ := c
+      obtain ⟨y,hx,he⟩ := Option.map_eq_some_iff.mp (show (Raw.copy _ x a b' w rs m).map (·,E0) = _ by
+        rw [← one, Raw.tick, hcopy])
+      cases he
+      obtain ⟨_,_,_,_,_,hpc,_,hfn,_⟩ := Raw.copyAt_some hcopy
+      obtain ⟨t',ht,ha⟩ := r.steps hl lists (choices := choices) (arr.internal good hpc hfn) (copy_footprint hx)
+        fun h ext room => ((r.arrives h ext room).internal (r.good h room) hpc hfn).copied (r.good h room) hl.lengths marks
+          hcopy hx deep guard.1 _
+      exact .inl ⟨heap,H,mem,t',ht,ha,fun _ _ _ _ => rfl⟩
+    | none =>
+    rw [Raw.tick_open hcopy] at one
+    rcases Open.tick_inv one with ⟨closed,rfl⟩ | hcall
+    · have unmarked : Unmarked T (.State rs m) := by
+        obtain ⟨f,k,l,A,e,cs,hline,hA,h⟩ := arr.matched good closed
+        intro f' k' l' A' hs' hl' hA'
+        have hk := (List.getElem?_eq_some_iff.mp hline).1
+        have hlen := hl.lengths f h.table
+        rw [show site T (.State rs m) = _ from h.site good (by omega)] at hs'
+        cases hs'
+        cases hline.symm.trans hl'
+        cases hk : l.mark with
+        | false => rfl
+        | true =>
+          obtain ⟨_,_,cert,he⟩ := (Match.copyAt good hl.lengths marks h hline hA).2 hk
+          obtain ⟨_,form⟩ := cert.pair
+          exact nomatch (hcopy.symm.trans he).trans form
+      have foot : footprint (memory st') = footprint m := by
+        cases st'
+        exact step_footprint (t := E0) ⟨rfl,closed⟩
+      obtain ⟨t',ht,ha⟩ := r.steps hl lists (choices := choices) (arr.matched good closed) foot
+        fun h ext room => ((r.arrives h ext room).matched (r.good h room) closed).advance (r.good h room) hl.lengths closed
+          deep next guard.1 unmarked _
+      exact .inl ⟨heap,H,mem,t',ht,ha,fun _ _ _ _ => rfl⟩
+    · refine .inr (hcall.imp_left ?_)
+      rintro ⟨name,sg,hen,ans⟩
+      exact ⟨name,sg,hen,by rw [same _ _ hen]; exact ans⟩
+  rcases which with go | hcall
+  · exact .inl go
   obtain ⟨b',ef,hpc,hfn⟩ : ∃ b' ef, rs .PC = .Vptr b' POfs.zero ∧
       Genv.find_funct_ptr (Genv.globalenv p) b' = some (.External ef) := by
     rcases hcall with ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
@@ -985,8 +1109,8 @@ theorem Runs.step {heap H mem st s st' t} (r : Runs p T V D b bias depth s₀ he
       cases hfn.symm.trans hfn₁
       exact ⟨name,sg,h₁,ans⟩
   cases hk : x.helper with
-  | some k => exact .inl (r.helped hl lists remote hw hk (guard.2 f hf x hx hpc) hcall)
-  | none => exact r.entered oldT oldV lists still aligned remote hw hk hcall obeys
+  | some k => exact .inl (r.helped hl lists remote hw hk (guard.2.1 f hf x hx hpc) hcall)
+  | none => exact r.entered oldT oldV lists still aligned remote hw hk hcall obeys hl guard.2.2
 
 theorem Path.follow (hl : Linked p T V) (oldT : ∀ f ∈ T, Pos.lt f.block b) (oldV : ∀ v ∈ V, Pos.lt v.block b)
     (lists : L.Lists p T V) (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8)
@@ -994,7 +1118,7 @@ theorem Path.follow (hl : Linked p T V) (oldT : ∀ f ∈ T, Pos.lt f.block b) (
     {M : Raw.Marks} (marks : Marked T M) (path : Path F M (Genv.globalenv p) st sts tr u) :
     ∀ {heap H mem s}, Runs p T V D b bias depth s₀ heap H mem st s →
       (∀ x ∈ sts, (env T V b bias depth s₀ true).Deep x) → (env T V b bias depth s₀ true).Deep u →
-      (∀ x ∈ sts, Guard T V (Genv.globalenv p) x true ∧ Prepared T x) →
+      (∀ x ∈ sts, Guard T V (Genv.globalenv p) x true ∧ Prepared T x ∧ F.Sound T V (Genv.globalenv p) x) →
       ∀ choices : Nat → Choice, (∀ i, Obeys F L D bias depth s₀ (choices i).call) →
         (∃ heap' H' mem' t,
           Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s (loaded bias (trace T sts)) tr t ∧
@@ -1029,7 +1153,7 @@ end Follow
 /-- A complete Asm path fixes the outcome of every caller and all external
     functions which have the meaning. -/
 theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V) (hl : Linked p T V) (whole : Whole p V)
-    {F : Meaning} {depth : Nat} {st sts tr sf n} (hs : start p = some st)
+    {F : Service} {depth : Nat} {st sts tr sf n} (hs : start p = some st)
     {H : Raw.Marks} (marks : Marked T H) (path : Path F H (Genv.globalenv p) st sts tr sf) {stk : LCC.Block} (exit : exitAt stk sf = some n) (hd : Enough F p depth H)
     (safe : Safe F p T V H) : Answers F L depth (trace T sts) tr n := by
   intro bias s caller D fits choices obeys
@@ -1102,22 +1226,26 @@ theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V)
     · have : ¬ (x ≤ a ∧ a < x + n) := fun h => h2.2 ((r'.blocks.owned _ _ hp).2 a h.1 h.2)
       omega
 
-theorem terminates_path {F : Meaning} {H : Raw.Marks} {p : Asm.program} {tr : Trace} {n : Int32}
-    (h : ProgramBehaves (Raw.semantics F H p) (.Terminates tr n)) :
+theorem terminates_path {F : Service} {H : Raw.Marks} {p : Asm.program} {tr : Trace} {n : Int32}
+    (h : ProgramBehaves (F.semantics H p) (.Terminates tr n)) :
     ∃ st sts sf, start p = some st ∧ Path F H (Genv.globalenv p) st sts tr sf ∧
       exitAt (Genv.globalenv p).genv_next sf = some n := by
-  cases h with
-  | program_runs st _ hi hb =>
-    cases hb with
-    | state_terminates _ sf _ hs hf =>
-      obtain ⟨sts,hp⟩ := Path.of_star hs
-      exact ⟨st,sts,sf,hi,hp,hf⟩
+  have key : ∃ st sf, start p = some st ∧ Smallstep.Star (F.Step H) (Genv.globalenv p) st tr sf ∧
+      exitAt (Genv.globalenv p).genv_next sf = some n := by
+    cases F <;>
+    · cases h with
+      | program_runs st _ hi hb =>
+        cases hb with
+        | state_terminates _ sf _ hs hf => exact ⟨st,sf,hi,hs,hf⟩
+  obtain ⟨st,sf,hi,hs,hf⟩ := key
+  obtain ⟨sts,hp⟩ := Path.of_star hs
+  exact ⟨st,sts,sf,hi,hp,hf⟩
 
 /-- The behavior of the expanded program may be established in any way, for
     instance by the compiler's correctness. -/
 theorem terminates {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V) (hl : Linked p T V) (whole : Whole p V)
-    {F : Meaning} {H : Raw.Marks} (marks : Marked T H) {tr : Trace} {n : Int32} {depth : Nat}
-    (hb : ProgramBehaves (Raw.semantics F H p) (.Terminates tr n)) (hd : Enough F p depth H)
+    {F : Service} {H : Raw.Marks} (marks : Marked T H) {tr : Trace} {n : Int32} {depth : Nat}
+    (hb : ProgramBehaves (F.semantics H p) (.Terminates tr n)) (hd : Enough F p depth H)
     (safe : Safe F p T V H) : ∃ pcs, Answers F L depth pcs tr n := by
   obtain ⟨st,sts,sf,hs,hp,hx⟩ := terminates_path hb
   exact ⟨_,hp.answers lists hl whole hs marks hx hd safe⟩
@@ -1126,21 +1254,18 @@ theorem terminates {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V) (
 
 /-- The largest distance of RSP during a complete execution whose states all
     pass a test. -/
-def measure (ok : Asm.State → Bool) (F : Meaning) (H : Raw.Marks) (ge : genv) : Nat → Asm.State → Nat → Option Nat
+def measure (ok : Asm.State → Bool) (F : Service) (H : Raw.Marks) (ge : genv) : Nat → Asm.State → Nat → Option Nat
   | 0, _, _ => none
   | fuel+1, st, d =>
     if ok st then
-      match Raw.tick F H ge st with
+      match F.tick H ge st with
       | none => some (max d (used st))
       | some (st',_) => measure ok F H ge fuel (tidy st') (max d (used st))
     else none
 
-theorem measure_congr {ok : Asm.State → Bool} {F : Meaning} {H K : Raw.Marks} {ge : genv}
+theorem measure_congr {ok : Asm.State → Bool} {F : Service} {H K : Raw.Marks} {ge : genv}
     (h : ∀ rs, Raw.copyAt H ge rs = Raw.copyAt K ge rs) : ∀ {fuel st d}, measure ok F H ge fuel st d = measure ok F K ge fuel st d := by
-  have : Raw.tick F H ge = Raw.tick F K ge := by
-    funext st
-    cases st with
-    | State rs m => unfold Raw.tick; dsimp only; rw [h]
+  have : F.tick H ge = F.tick K ge := Service.tick_congr h
   intro fuel
   induction fuel with
   | zero => exact fun {_ _} => rfl
@@ -1154,15 +1279,15 @@ theorem measure_congr {ok : Asm.State → Bool} {F : Meaning} {H K : Raw.Marks} 
       · exact ih
     · rfl
 
-def survey (ok : Asm.State → Bool) (F : Meaning) (p : Asm.program) (fuel : Nat) (H : Raw.Marks := Raw.nowhere) :
+def survey (ok : Asm.State → Bool) (F : Service) (p : Asm.program) (fuel : Nat) (H : Raw.Marks := Raw.nowhere) :
     Option Nat := do
   let st ← start p
   let d ← measure ok F H (Genv.globalenv p) fuel st 0
   if (d : Int) ≤ outer then some d else none
 
-private theorem measure_sound {ok : Asm.State → Bool} {F : Meaning} {H : Raw.Marks} {ge : genv} {fuel st c d}
+private theorem measure_sound {ok : Asm.State → Bool} {F : Service} {H : Raw.Marks} {ge : genv} {fuel st c d}
     (h : measure ok F H ge fuel st c = some d) :
-    c ≤ d ∧ ∀ {t : Trace} {u}, Smallstep.Star (Raw.Step F H) ge st t u → used u ≤ d ∧ ok u = true := by
+    c ≤ d ∧ ∀ {t : Trace} {u}, Smallstep.Star (F.Step H) ge st t u → used u ≤ d ∧ ok u = true := by
   induction fuel generalizing st c with
   | zero => exact nomatch h
   | succ fuel ih =>
@@ -1175,19 +1300,19 @@ private theorem measure_sound {ok : Asm.State → Bool} {F : Meaning} {H : Raw.M
       refine ⟨Nat.le_max_left _ _,fun hs => ?_⟩
       cases hs with
       | refl => exact ⟨Nat.le_max_right _ _,hok⟩
-      | step one => rw [Raw.Step, hn] at one; exact nomatch one
+      | step one => rw [Service.Step, hn] at one; exact nomatch one
     · next st' _ hn =>
       obtain ⟨hd,hr⟩ := ih h
       refine ⟨Nat.le_trans (Nat.le_max_left _ _) hd,fun hs => ?_⟩
       cases hs with
       | refl => exact ⟨Nat.le_trans (Nat.le_max_right _ _) hd,hok⟩
       | step one rest =>
-        rw [Raw.Step, hn] at one
+        rw [Service.Step, hn] at one
         cases one
         rw [tidy_eq] at hr
         exact hr rest
 
-theorem survey_sound {ok : Asm.State → Bool} {F : Meaning} {H : Raw.Marks} {p : Asm.program} {fuel d}
+theorem survey_sound {ok : Asm.State → Bool} {F : Service} {H : Raw.Marks} {p : Asm.program} {fuel d}
     (h : survey ok F p fuel H = some d) : Enough F p d H ∧ ∀ st, Reached F p st H → ok st = true := by
   simp only [survey, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨st,hs,d',hd,h⟩ := h
@@ -1201,12 +1326,14 @@ theorem survey_sound {ok : Asm.State → Bool} {F : Meaning} {H : Raw.Marks} {p 
   exact ⟨.inr ⟨hle,fun u hu => used_shallow (key u hu).1⟩,fun u hu => (key u hu).2⟩
 
 /-- The conditions of `Safe` at one state. -/
-def passes (T : List Fn) (V : List Var) (ge : genv) (st : Asm.State) : Bool := guarded T V ge st true && prepared T st
+def passes (F : Service) (T : List Fn) (V : List Var) (ge : genv) (st : Asm.State) : Bool :=
+  guarded T V ge st true && prepared T st && F.sound T V ge st
 
-theorem survey_safe {F : Meaning} {H : Raw.Marks} {p : Asm.program} {T V fuel d}
-    (h : survey (passes T V (Genv.globalenv p)) F p fuel H = some d) : Enough F p d H ∧ Safe F p T V H :=
+theorem survey_safe {F : Service} {H : Raw.Marks} {p : Asm.program} {T V fuel d}
+    (h : survey (passes F T V (Genv.globalenv p)) F p fuel H = some d) : Enough F p d H ∧ Safe F p T V H :=
   ⟨(survey_sound h).1,fun st hs => by
-    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp ((survey_sound h).2 st hs)
-    exact ⟨guarded_sound h1,prepared_sound h2⟩⟩
+    obtain ⟨h1,h3⟩ := Bool.and_eq_true_iff.mp ((survey_sound h).2 st hs)
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h1
+    exact ⟨guarded_sound h1,prepared_sound h2,Service.sound_sound h3⟩⟩
 
 end LCC.Binary.Calls.External
