@@ -6,7 +6,7 @@
   with the unit from Elab. It does not evaluate either unit.
 -/
 import LCC.AArch64.Cparser.CallDriverProof
-import LCC.AArch64.Cparser.ObjectTransform
+import LCC.AArch64.Cparser.ObjectLinkProof
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -26,6 +26,12 @@ theorem checkObjects_run {t : TransformTrace} {p : C.program} {N : Objects.Names
     (h : Objects.runProgram n p N = some r) :
     ∀ q ∈ t.callStages, Objects.runProgram n' q N = some r :=
   fun q hq => Objects.validate_run (List.all_eq_true.mp hc q hq) hn h
+
+theorem checkObjects_linked {t : TransformTrace} {p : C.program} {N : Objects.Names}
+    (hc : t.checkObjects p N) {X : Objects.Model} (hX : X.Natural) {n n' : Nat} (hn : n ≤ n')
+    {r : Int32 × Trace} (h : Objects.runLinked X n p N = some r) :
+    ∀ q ∈ t.callStages, Objects.runLinked X n' q N = some r :=
+  fun q hq => Objects.validate_runLinked hX (List.all_eq_true.mp hc q hq) hn h
 
 end TransformTrace
 
@@ -84,5 +90,34 @@ theorem transformWithDebug_objects_stages
       ∀ q ∈ t.callStages, Objects.runProgram n' q N = some r := by
   obtain ⟨t, ht, he, hc⟩ := checkObjectTransforms_trace hr hc
   exact ⟨t, ht, he, TransformTrace.checkObjects_run hc hn h⟩
+
+/-- With external functions: the unit that the driver gives to C2C returns the
+    same number after the same events. The functions of the model treat related
+    memories alike, as CompCert assumes of every external function. -/
+theorem transformWithDebug_objects_linked
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkObjectTransforms flags initial es p ds N) {X : Objects.Model} (hX : X.Natural)
+    {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : Objects.runLinked X n p N = some r) :
+    Objects.runLinked X n' out.program N = some r := by
+  obtain ⟨t, _, rfl, hc⟩ := checkObjectTransforms_trace hr hc
+  exact TransformTrace.checkObjects_linked hc hX hn h _ (by simp [TransformTrace.callStages])
+
+/-- The same statement without budgets. -/
+theorem transformWithDebug_objects_behaves
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkObjectTransforms flags initial es p ds N) {X : Objects.Model} (hX : X.Natural)
+    {t : Trace} {r : Int32} (h : Objects.Behaves X p t r N) : Objects.Behaves X out.program t r N := by
+  obtain ⟨n, h⟩ := h
+  exact ⟨n, transformWithDebug_objects_linked hr hc hX (Nat.le_refl n) h⟩
+
+/-- Every intermediate unit behaves so. -/
+theorem transformWithDebug_objects_linked_stages
+    (hr : transformWithDebug flags initial es p ds = .ok (out, ds'))
+    (hc : checkObjectTransforms flags initial es p ds N) {X : Objects.Model} (hX : X.Natural)
+    {n n' : Nat} (hn : n ≤ n') {r : Int32 × Trace} (h : Objects.runLinked X n p N = some r) :
+    ∃ t, traceTransforms flags initial es p ds = .ok (t, ds') ∧ t.result = out ∧
+      ∀ q ∈ t.callStages, Objects.runLinked X n' q N = some r := by
+  obtain ⟨t, ht, he, hc⟩ := checkObjectTransforms_trace hr hc
+  exact ⟨t, ht, he, TransformTrace.checkObjects_linked hc hX hn h⟩
 
 end LCC.AArch64.FrontendHook

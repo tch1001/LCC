@@ -15,51 +15,53 @@ set_option linter.unusedSectionVars false
 
 namespace LCC.AArch64.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax AArch64.Cop
-open Cparser.CSemantics.Objects hiding Local World Room join
+open Cparser.CSemantics.Objects hiding Local World Room join events_append
 open LCC.Mem (valid_block)
 
 variable [ExternalCalls]
 
 /-- Every call with a typed result, in any world, enters a function of the
-    program and returns the related result. `Λ'` and `code'` are the typed
-    program in the blocks of the running one. -/
-def Calls (ge : genv) (r : Int32) (N : Names) (Λ' : Layout) (code' : Block → Option C.fundef)
-    (n : Nat) : Prop :=
-  ∀ (w : World) (Λ : Layout) (code : Block → Option C.fundef) (b b' : Block) (t : Ctypes.type)
+    program and returns the related result, after the same events. `Λ'` and
+    `code'` are the typed program in the blocks of the running one. -/
+def Calls (ge : genv) (r : Int32 × Trace) (X : Model) (N : Names) (Λ' : Layout)
+    (code' : Block → Option Callee) (n : Nat) : Prop :=
+  ∀ (w : World) (Λ : Layout) (code : Block → Option Callee) (b b' : Block) (t : Ctypes.type)
     (vs vs' : List Val) (v : Val) (m₁ : Mem) (Z : Log),
     Global Λ' code' w Λ code → w.maps b b' → ListRel w vs vs' →
-    call N Λ code n b t vs w.left = some (v, m₁, Z) →
+    callWith X N Λ code n b t vs w.left = some (v, m₁, Z) →
     ∃ fd, Genv.find_funct ge.genv_genv (.Vptr b' POfs.zero) = some fd ∧ type_of_fundef fd = t ∧
-      ∀ k, call_cont k = k →
+      ∀ k O, call_cont k = k →
         (∀ (u : World) (v' : Val), w ≤ u → u.left = m₁ → u.rel v v' →
-          Exits ge r (.Returnstate v' k u.right)) →
-        Exits ge r (.Callstate fd vs' k w.right)
+          Runs ge r (O ++ events Z) (.Returnstate v' k u.right)) →
+        Runs ge r O (.Callstate fd vs' k w.right)
 
 /-- What the converted tree means by a name. -/
 def Finds (ge : genv) (e : env) (a : Ident) (t : Ctypes.type) (b : Block) : Prop :=
   PTree.get a e = some (b, t) ∨ PTree.get a e = none ∧ Genv.find_symbol ge.genv_genv a = some b
 
 /-- An activation of the program and its typed context in the same blocks. -/
-structure Setting (ge : genv) (r : Int32) (K : Scope) (Λ' : Layout)
-    (code' : Block → Option C.fundef) (n : Nat) (Γ' : Ctx) (e : env) : Prop where
+structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' : Layout)
+    (code' : Block → Option Callee) (n : Nat) (Γ' : Ctx) (e : env) : Prop where
   names : K.names = Γ'.names
   env : K.names.env = ge.genv_cenv
-  plain : Plain K.names code'
+  flat : Flat K.names code'
+  natural : X.Natural
+  local_ : X.Local
   name : ∀ {id : C.ident} {t a b}, K.name id t = some a → Γ'.find id.stamp = some b → Finds ge e a t b
   literal : ∀ {c t a b}, K.literal c = some a → Γ'.layout.literal c = some b → Finds ge e a t b
-  calls : Calls ge r K.names Λ' code' n
+  calls : Calls ge r X K.names Λ' code' n
 
 /-- The typed run, somewhere else in its own blocks. -/
-structure Active (K : Scope) (Λ' : Layout) (code' : Block → Option C.fundef) (n : Nat) (Γ' : Ctx)
+structure Active (X : Model) (K : Scope) (Λ' : Layout) (code' : Block → Option Callee) (n : Nat) (Γ' : Ctx)
     (w : World) (Γ : Ctx) : Prop where
   rel : CtxRel w Γ Γ'
-  code : ∃ code, Global Λ' code' w Γ.layout code ∧ Γ.call = call K.names Γ.layout code n
+  code : ∃ code, Global Λ' code' w Γ.layout code ∧ Γ.call = callWith X K.names Γ.layout code n
 
-variable {ge : genv} {r : Int32} {K : Scope} {Λ' : Layout} {code' : Block → Option C.fundef}
+variable {ge : genv} {r : Int32 × Trace} {X : Model} {K : Scope} {Λ' : Layout} {code' : Block → Option Callee}
   {n : Nat} {Γ Γ' : Ctx} {e : env} {w u : World} {m₁ : Mem} {Z : Log}
 
 omit [ExternalCalls] in
-theorem Active.mono (hw : w ≤ u) (h : Active K Λ' code' n Γ' w Γ) : Active K Λ' code' n Γ' u Γ :=
+theorem Active.mono (hw : w ≤ u) (h : Active X K Λ' code' n Γ' w Γ) : Active X K Λ' code' n Γ' u Γ :=
   ⟨h.rel.mono hw, let ⟨c, hg, hc⟩ := h.code; ⟨c, hg.mono hw, hc⟩⟩
 
 /-- The site of a full expression that starts in the world `w`. -/
@@ -67,21 +69,21 @@ def site (ge : genv) (e : env) (w : World) (Γ : Ctx) : Site where
   base := w.left
   env := Γ.names.env
   find a t b := ∃ b', w.map b = some (b', 0) ∧ Finds ge e a t b'
-  call b t vs σ v σ' X W := ∃ (u : World) (vs₀ : List Val) (L₁ : Mem) (Z : Log), w ≤ u ∧
+  call b t vs σ v σ' X W T := ∃ (u : World) (vs₀ : List Val) (L₁ : Mem) (Z : Log), w ≤ u ∧
     Keeps w.left u.left ∧ ListRel u vs vs₀ ∧ Γ.call b t vs u.left = some (v, L₁, Z) ∧
     (∀ c i, valid_block w.left c → Reads Z c i → σ c i = contents u.left c i) ∧
     σ' = merge (Wr w.left u.left L₁ Z) (contents L₁) σ ∧ X = Rd w.left u.left L₁ Z ∧
-    W = Wr w.left u.left L₁ Z
+    W = Wr w.left u.left L₁ Z ∧ T = events Z
 
 omit [ExternalCalls] in
 theorem site_local : Local (site ge e w Γ) := by
   refine ⟨?_, ?_, ?_⟩
-  · rintro b t vs σ v σ' X W ⟨u, vs₀, L₁, Z, _, _, _, _, _, _, rfl, rfl⟩ c i h
+  · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, _, _, _, _, _, _, rfl, rfl, rfl⟩ c i h
     exact h.imp_left fun h => ⟨h.1, .inr h.2⟩
-  · rintro b t vs σ v σ' X W ⟨u, vs₀, L₁, Z, _, _, _, _, _, rfl, rfl, rfl⟩ c i h
+  · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, _, _, _, _, _, rfl, rfl, rfl, rfl⟩ c i h
     exact if_neg h
-  · rintro b t vs σ v σ' X W ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, h₄, h₅, rfl, rfl, rfl⟩ τ ht
-    refine ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, h₄, fun c i hv hr => ?_, merge_twice .., rfl, rfl⟩
+  · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, h₄, h₅, rfl, rfl, rfl, rfl⟩ τ ht
+    refine ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, h₄, fun c i hv hr => ?_, merge_twice .., rfl, rfl, rfl⟩
     rw [ht c i (.inl ⟨hv, .inl hr⟩)]
     exact h₅ c i hv hr
 
@@ -105,10 +107,10 @@ theorem local_keeps {α : Type} {c : Mem → Option (Out α)} {a : α} {m₀ m :
   rw [hf.access c (Pos.lt_le_trans hc hk.next)]
   exact hk.access c hc
 
-variable (T : Setting ge r K Λ' code' n Γ' e)
+variable (T : Setting ge r X K Λ' code' n Γ' e)
 include T
 
-theorem site_serves (A : Active K Λ' code' n Γ' w Γ) :
+theorem site_serves (A : Active X K Λ' code' n Γ' w Γ) :
     Serves (site ge e w Γ) K Γ (Met w) (Closed w) where
   eval := by
     rintro m a i m₁ Z ⟨u, hu, rfl⟩ h
@@ -130,11 +132,11 @@ theorem site_serves (A : Active K Λ' code' n Γ' w Γ) :
   call := by
     rintro b t vs m v m₁ Z hk ⟨u, vs₀, hu, rfl, hvs⟩ hc
     obtain ⟨code, hg, hcall⟩ := A.code
-    have hloc := call_local (Λ := Γ.layout) (hg.plain T.plain) n b t vs
+    have hloc := callWith_local (Λ := Γ.layout) T.local_ (hg.flat T.flat) n b t vs
     rw [← hcall] at hloc
     obtain ⟨hk₁, hn, hsame⟩ := local_keeps hloc hk hc
     refine ⟨hk₁, hn, fun σ hσ => ⟨_, _, _, ⟨u, vs₀, m₁, Z, hu, hk, hvs, hc, fun c i hv _ => hσ c i hv,
-      rfl, rfl, rfl⟩, fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h⟩⟩
+      rfl, rfl, rfl, rfl⟩, fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h⟩⟩
     unfold merge
     split
     · rfl
@@ -142,36 +144,37 @@ theorem site_serves (A : Active K Λ' code' n Γ' w Γ) :
       rw [hσ c i hv]
       exact (hsame c i hv fun hw => h (.inl ⟨hv, hw⟩)).symm
 
-theorem site_arena (A : Active K Λ' code' n Γ' w Γ) : Arena (site ge e w Γ) w ge e r where
+theorem site_arena (A : Active X K Λ' code' n Γ' w Γ) : Arena (site ge e w Γ) w ge e r where
   base := rfl
   env := by rw [← T.env, T.names, ← A.rel.names]; rfl
   local_ := site_local
   find h := h
   call := by
-    rintro j σ m b t vs v σ' X W b' vs' hm ⟨u, vs₀, L₁, Z, hu, hk, hvs, hc, hσ, rfl, rfl, rfl⟩ hb hv
+    rintro j σ m b t vs v σ' X W T' b' vs' hm ⟨u, vs₀, L₁, Z, hu, hk, hvs, hc, hσ, rfl, rfl, rfl, rfl⟩ hb hv
     obtain ⟨code, hg, hcall⟩ := A.code
     rw [hcall] at hc
-    obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, back⟩ := call_moved hm T.plain hu hk hg hvs hv hb hc hσ
+    obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, hZ, back⟩ := call_moved hm T.natural T.local_ T.flat hu hk hg hvs hv hb hc hσ
     have hown := hg.own (m := m) fun h => hm.right h
     have hb' : (own m).maps b' b' := if_pos (hm.valid hb)
     obtain ⟨fd, h₁, h₂, h₃⟩ := T.calls (own m) Λ' code' b' b' t vs₂ vs' v₂ M₁ Z' hown hb' hvs₂ hM
-    refine ⟨fd, h₁, h₂, fun hroom k hk next => h₃ k hk fun z v₃ hz hzl hv₃ => ?_⟩
+    refine ⟨fd, h₁, h₂, fun hroom k O hk next => h₃ k O hk fun z v₃ hz hzl hv₃ => ?_⟩
     obtain ⟨j', hj, hnew, hv', hm'⟩ := back z v₃ hz hzl hv₃ hroom
+    rw [hZ]
     exact next j' v₃ z.right hj hnew hv' hm'
 
 /-- A full expression with a typed value, in any evaluation order. -/
-theorem expr_exits (A : Active K Λ' code' n Γ' w Γ) {a : C.exp} {x : Side} {v : Val}
-    {f : function} {k : cont} (hx : tr K a = some x) (hv : value Γ w.left a = some (v, m₁, Z))
+theorem expr_runs (A : Active X K Λ' code' n Γ' w Γ) {a : C.exp} {x : Side} {v : Val}
+    {f : function} {k : cont} {O : Trace} (hx : tr K a = some x) (hv : value Γ w.left a = some (v, m₁, Z))
     (next : ∀ (u : World) (v' : Val), w ≤ u → u.left = m₁ → u.rel v v' →
-      Exits ge r (.ExprState f (.Eval v' (typeof x.value)) k e u.right)) :
-    Exits ge r (.ExprState f x.value k e w.right) := by
+      Runs ge r (O ++ events Z) (.ExprState f (.Eval v' (typeof x.value)) k e u.right)) :
+    Runs ge r O (.ExprState f x.value k e w.right) := by
   obtain ⟨t, ht, hv⟩ := Option.bind_eq_some_iff.mp hv
   have hs := site_serves T A
   have hreach := Fine.value (j := w.map) (tr_fine hs a x hx w.left (.refl _) ⟨w, w.le_refl, rfl⟩)
     (Option.some.inj ((tr_type hx).symm.trans (by rw [T.names, ← A.rel.names]; exact ht))) hv
   obtain ⟨σ', X, W, hd, hl, _, hW⟩ := hreach.effect (contents w.left) fun _ _ _ => rfl
   have hk : Keeps w.left m₁ := hreach.keeps
-  refine hd.exits (site_arena T A) (start w fun _ _ _ => rfl) ?_ ?_
+  refine hd.runs (site_arena T A) (start w fun _ _ _ => rfl) ?_ ?_
   · intro b o _ hb
     cases h : w.map b with
     | none => rfl

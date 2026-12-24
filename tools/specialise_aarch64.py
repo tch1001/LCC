@@ -501,15 +501,21 @@ MODULES["Cparser/Elab"]["edits"] = [
     ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
      "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
 
-# From the C program that Elab produces to CompCert C: the typed semantics, its
-# preservation by the C-to-C passes, and the proofs about C2C. The copies
-# differ from the source in the signedness of char, the NaN results and the
-# builtins. Modules that do not mention these are shared.
+# From the source text to CompCert C: the semantics of Cabs and of the program
+# that Elab produces, the validator between them, preservation by the C-to-C
+# passes, and the proofs about C2C. The copies differ from the source in the
+# signedness of char, the NaN results and the builtins. Modules that do not
+# mention these are shared.
 TYPED = """TransformDriverProof CallDriverProof
     ScalarSemantics ScalarMono ScalarShape ScalarFlat ScalarSame ScalarValues ScalarTyping
     ObjectTypes ObjectSemantics ObjectSim ObjectRun ObjectFlat ObjectCall ObjectSame ObjectProgram
     ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
-    ObjectAtoms ObjectAtomsRun""".split()
+    ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
+    ObjectConsole
+    ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
+    ElabScalarMonotone ElabScalarProof
+    ElabObjectTypes ElabObjectSemantics ElabObjectRun ElabObjectUnit ElabObjectCheck
+    ElabObjectExprProof ElabObjectInitProof ElabObjectStmtProof ElabObjectFunProof""".split()
 C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2CDirect
     C2CDirectStmt C2CDirectProgram C2CLocalExpr C2CLocalStore C2CLocalUpdate C2CLocalCore
     C2CLocalArm C2CLocalSwitch C2CLocalStmt C2CLocalAlloc C2CLocalNames C2CPrototype
@@ -519,7 +525,7 @@ C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2C
     C2CObjectImage C2CObjectCells C2CObjectExpr C2CObjectContext C2CObjectMemory
     C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
     C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
-    C2CObjectFunction C2CObjectUnit C2CObjectProgram""".split()
+    C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace""".split()
 IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in TYPED}
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.Cfrontend.{m}" for m in C2C_PROOFS}
 IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof"
@@ -551,6 +557,7 @@ def source_proof(source, **more):
     if "Object" in source:
         spec["regexes"] = [*spec["regexes"], (r"(?m)^.*(?<![\w.])Target\b.*$", goto_target)]
     spec["regexes"] = [*SHARED_ARCHI, *spec["regexes"],
+                       (r"\b_root_\.LCC\.(?=Cparser|Cfrontend)", "_root_.LCC.AArch64."),
                        # The passes of x86-64 are in scope with the shared parser.
                        (rf"(?<![\w.])({'|'.join(CPARSER)})\.(?=[a-z_])", r"AArch64.Cparser.\1."),
                        (r"\bDriver\.FrontendHook\b", "FrontendHook"),
@@ -563,9 +570,25 @@ def source_proof(source, **more):
                        (r"\bfrom LCC\.Cparser\.", "from LCC.AArch64.Cparser.")]
     # With these, names and `open` also find the shared namespaces that the
     # source is in.
-    around = "LCC.Cparser LCC.Cparser.CSemantics" if source.startswith("Cparser") else ""
-    spec["prelude"] = f"""
-open {f"LCC {around}".rstrip()}
+    folder, module = source.rsplit("/", 1)
+    around, exists = "", ""
+    if folder == "Cparser":
+        around = " LCC.Cparser LCC.Cparser.CSemantics"
+    if module.startswith("Elab"):
+        around = " LCC.Cparser LCC.Cparser.ElabProof"
+        exists = """
+namespace LCC.Cparser.ElabProof
+end LCC.Cparser.ElabProof
+namespace LCC.AArch64.Cparser
+export LCC.Cparser (loc)
+end LCC.AArch64.Cparser
+"""
+    if folder == "Driver/Integration":  # Language is also a name of Mathlib
+        spec["regexes"] += [(r"(?<![\w.])Language\b", "LCC.Integration.Source.Language")]
+        if module != "Capture":
+            around = " LCC.Integration.Source"
+    spec["prelude"] = f"""{exists}
+open LCC{around}
 variable [abi : LCC.AArch64.ABI]
 set_option linter.unusedSectionVars false
 """
@@ -582,6 +605,9 @@ MODULES["Integration/Capture"] = source_proof("Driver/Integration/Capture", edit
     ("def frontend (opts : Pipeline.Options) : Options :=\n"
      "  { flags := opts.flags, diagnostics := opts.diagnostics }\n\n", ""),
     ("(frontend opts)", "opts", None), ("Pipeline.Options", "Options", None)])
+IMPORTS["LCC.Driver.Integration.Capture"] = "import LCC.AArch64.Integration.Capture"
+MODULES["Integration/SourceInput"] = source_proof("Driver/Integration/SourceInput", edits=[
+    ("Pipeline.Options", "FrontendHook.Options", None)])
 # The termination proofs apply these lemmas without the ABI.
 MODULES["Cfrontend/C2CStmt"]["edits"] = [
     (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
@@ -595,3 +621,4 @@ MODULES["Cfrontend/C2CScalarMemory"]["edits"] = [
      "  cases abi with\n  | mk a => cases a <;> cases k <;> exact ⟨_, rfl, rfl, fun _ => rfl⟩\n")]
 MODULES["Cfrontend/C2CObjectUnit"]["edits"] = [
     ("\nnamespace LCC.AArch64.Csyntax\n", "\nnamespace LCC.AArch64.Csyntax\nopen LCC.Csyntax\n")]
+MODULES["Cparser/ObjectConsole"]["edits"] = [("open LCC.Interp (", "open LCC.AArch64.Interp (")]

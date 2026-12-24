@@ -30,7 +30,7 @@ structure Serves (S : Site) (K : Scope) (Γ : Ctx) (good : Mem → Prop)
   name : ∀ {id : C.ident} {t a b}, K.name id t = some a → Γ.find id.stamp = some b → S.find a t b
   literal : ∀ {c t a b}, K.literal c = some a → Γ.layout.literal c = some b → S.find a t b
   call : ∀ {b t vs m v m₁ Z}, Keeps S.base m → closed m vs → Γ.call b t vs m = some (v, m₁, Z) →
-    Reach S m (fun σ σ' X W => S.call b t vs σ v σ' X W) m₁ Z
+    Reach S m (fun σ σ' X W T => S.call b t vs σ v σ' X W T) m₁ Z
 
 variable {S : Site} {good : Mem → Prop} {closed : Mem → List Val → Prop} {j : Val.Meminj} {K : Scope} {Γ : Ctx} {m m₁ : Mem} {Z : Log}
 
@@ -38,8 +38,8 @@ variable {S : Site} {good : Mem → Prop} {closed : Mem → List Val → Prop} {
 def Shows (S : Site) (j : Val.Meminj) (m : Mem) (x : Side) (i : Item) (m₁ : Mem) (Z : Log) : Prop :=
   match i with
   | .place b o => ∃ l, x = .left l ∧
-      Reach S m (fun σ σ' X W => Den S j σ .LV l (.Vptr b o) σ' X W) m₁ Z
-  | .value v => ∃ r, x = .right r ∧ Reach S m (fun σ σ' X W => Den S j σ .RV r v σ' X W) m₁ Z
+      Reach S m (fun σ σ' X W T => Den S j σ .LV l (.Vptr b o) σ' X W T) m₁ Z
+  | .value v => ∃ r, x = .right r ∧ Reach S m (fun σ σ' X W T => Den S j σ .RV r v σ' X W T) m₁ Z
 
 /-- A result of an evaluation, if there is one, belongs to the tree. -/
 def Fine (S : Site) (j : Val.Meminj) (m : Mem) (x : Side) (r : Option (Out Item)) : Prop :=
@@ -71,7 +71,7 @@ theorem guard_inv {β : Type} {p : Prop} [Decidable p] {k : Unit → Option β} 
 
 theorem Fine.value {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
     (h : Fine S j m x r) (ht : typeof x.value = t) (hr : rvalue N t r = some (v, m₁, Z)) :
-    Reach S m (fun σ σ' X W => Den S j σ .RV x.value v σ' X W) m₁ Z := by
+    Reach S m (fun σ σ' X W T => Den S j σ .RV x.value v σ' X W T) m₁ Z := by
   obtain ⟨⟨i, m₂, X⟩, hi, hr⟩ := bind_inv hr
   obtain ⟨⟨w, Y⟩, hf, hr⟩ := bind_inv hr
   cases hr
@@ -79,9 +79,9 @@ theorem Fine.value {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctyp
   cases i with
   | place b o =>
     obtain ⟨l, rfl, hl⟩ := hs
-    refine hl.seq (fetch_place hl.keeps hf) fun σ σ₁ σ₂ A B C D h₁ ⟨h₂, h₃, h₄⟩ _ => ?_
-    subst h₂ h₃
-    rw [join_no]
+    refine hl.seq (fetch_place hl.keeps hf) fun σ σ₁ σ₂ A B C D T U h₁ ⟨h₂, h₃, h₅, h₄⟩ _ => ?_
+    subst h₂ h₃ h₅
+    rw [join_no, List.append_nil]
     cases ht
     exact .fetch h₁ rfl h₄
   | value u =>
@@ -91,7 +91,7 @@ theorem Fine.value {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctyp
 
 theorem Fine.place {x : Side} {r : Option (Out Item)} {b : Block} {o : Ptrofs} {l : expr}
     (h : Fine S j m x r) (hr : r = some (.place b o, m₁, Z)) (hl : x.place = some l) :
-    Reach S m (fun σ σ' X W => Den S j σ .LV l (.Vptr b o) σ' X W) m₁ Z ∧ typeof x.value = typeof l := by
+    Reach S m (fun σ σ' X W T => Den S j σ .LV l (.Vptr b o) σ' X W T) m₁ Z ∧ typeof x.value = typeof l := by
   obtain ⟨l', rfl, hd⟩ := h _ _ _ hr
   cases hl
   exact ⟨hd, rfl⟩
@@ -118,10 +118,10 @@ theorem member_inv {N : Composites} {f : String} {t : Ctypes.type} {b : Block} {
 
 /-- A member of the object that `a` gives the address of. -/
 theorem member_den {N : Composites} {f : String} {s t : Ctypes.type} {b : Block} {o : Ptrofs} {i : Item}
-    {σ σ' : Cells} {X W : Foot} {l : expr} (he : S.env = N.env) (hm : CSemantics.Objects.member N f s b o = some i)
-    (hl : typeof l = s) (h : Den S j σ .LV l (.Vptr b o) σ' X W) :
+    {σ σ' : Cells} {X W : Foot} {T : Trace} {l : expr} (he : S.env = N.env) (hm : CSemantics.Objects.member N f s b o = some i)
+    (hl : typeof l = s) (h : Den S j σ .LV l (.Vptr b o) σ' X W T) :
     ∃ o', i = .place b o' ∧
-      Den S j σ .LV (.Efield (.Evalof l s) (N.atom f) t) (.Vptr b o') σ' X W := by
+      Den S j σ .LV (.Efield (.Evalof l s) (N.atom f) t) (.Vptr b o') σ' X W T := by
   obtain ⟨d, rfl, ⟨id, a, co, rfl, h₁, h₂⟩ | ⟨id, a, co, rfl, h₁, h₂⟩⟩ := member_inv hm
   · refine ⟨_, rfl, .struct (at' := a) ?_ rfl (by rw [he]; exact h₁) (by rw [he]; exact h₂)⟩
     have := Den.fetch h hl (.copy rfl)
@@ -130,10 +130,6 @@ theorem member_den {N : Composites} {f : String} {s t : Ctypes.type} {b : Block}
     have := Den.fetch h hl (.copy rfl)
     rwa [join_no] at this
 
-theorem mem_log {X Y : Log} (h : ∀ a, a ∈ X ↔ a ∈ Y) {b : Block} {o : Int} :
-    (Reads X b o → Reads Y b o) ∧ (Writes X b o → Writes Y b o) :=
-  ⟨fun ⟨a, ha, hr⟩ => ⟨a, (h a).mp ha, hr⟩, fun ⟨a, ha, hr⟩ => ⟨a, (h a).mp ha, hr⟩⟩
-
 theorem Reach.assoc {P : Effect} {X Y Z : Log} (h : Reach S m P m₁ (X ++ (Y ++ Z))) :
     Reach S m P m₁ (X ++ Y ++ Z) := by rwa [List.append_assoc]
 
@@ -141,16 +137,31 @@ theorem Reach.assoc {P : Effect} {X Y Z : Log} (h : Reach S m P m₁ (X ++ (Y ++
 theorem read_store {N : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {v w : Val} {m₂ : Mem}
     {Y : Log} (hk : Keeps S.base m) (he : S.env = N.env)
     (hf : fetch N t m (.place b o) = some (v, Y)) (hs : assign N t b o w m = some ((), m₂, Z)) :
-    Reach S m (fun σ σ' X W => ∃ A C, Fetch S.base t σ b o v A ∧
-      Store S.base S.env t σ b o w σ' C W ∧ X = join A C) m₂ (Y ++ Z) := by
+    Reach S m (fun σ σ' X W T => ∃ A C, Fetch S.base t σ b o v A ∧
+      Store S.base S.env t σ b o w σ' C W ∧ X = join A C ∧ T = []) m₂ (Y ++ Z) := by
   refine (fetch_place hk hf).seq (assign_place hk he hs) ?_
-  rintro σ _ σ₂ A _ C D ⟨rfl, rfl, h₃⟩ h₄ _
+  rintro σ _ σ₂ A _ C D _ _ ⟨rfl, rfl, rfl, h₃⟩ ⟨h₄, rfl⟩ _
   rw [no_join]
-  exact ⟨_, _, h₃, h₄, rfl⟩
+  exact ⟨_, _, h₃, h₄, rfl, rfl⟩
+
+/-- Loads are silent. -/
+theorem fetch_events {N : Composites} {t : Ctypes.type} {i : Item} {v : Val} {Y : Log}
+    (h : fetch N t m i = some (v, Y)) : events Y = [] := by
+  unfold fetch at h
+  split at h
+  · cases h; rfl
+  · split at h
+    · obtain ⟨_, _, h⟩ := bind_inv h
+      obtain ⟨_, _, h⟩ := bind_inv h
+      obtain ⟨_, _, h⟩ := bind_inv h
+      cases h; rfl
+    · cases h; rfl
+    · cases h; rfl
+    · contradiction
 
 /-- A step from cells that a first computation has reached. -/
-theorem merge_after {K' : kind} {a : expr} {v : Val} {σ σ₁ : Cells} {X W : Foot} (hS : Local S)
-    (h : Den S j σ K' a v σ₁ X W) : merge W σ₁ σ = σ₁ := by
+theorem merge_after {K' : kind} {a : expr} {v : Val} {σ σ₁ : Cells} {X W : Foot} {T : Trace} (hS : Local S)
+    (h : Den S j σ K' a v σ₁ X W T) : merge W σ₁ σ = σ₁ := by
   funext b o
   unfold merge
   split
@@ -174,7 +185,7 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
     cases hr
     have hR := h.value hx hv
     rw [unary_same hR.keeps.pointer] at hs
-    exact ⟨_, rfl, hR.map fun σ σ' X W hd => .unop hd (by rw [hx]; exact hs)⟩
+    exact ⟨_, rfl, hR.map fun σ σ' X W T hd => .unop hd (by rw [hx]; exact hs)⟩
   have step : ∀ {d} {first : Bool}, evalUnary N.toComposites op s r = (do
         let (.place b o, m, X) ← r | none
         let (old, Y) ← fetch N.toComposites s m (.place b o)
@@ -200,24 +211,25 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
       rw [stepped_same hR.keeps.pointer] at hn
       obtain ⟨u, hu, hc⟩ := bind_inv hn
       refine ⟨_, rfl, (hR.seq (read_store hR.keeps he hf ha) ?_).assoc⟩
-      rintro σ σ₁ σ₂ A B C D hd ⟨F, G, hF, hG, rfl⟩ _
+      rintro σ σ₁ σ₂ A B C D T U hd ⟨F, G, hF, hG, rfl, rfl⟩ _
+      rw [List.append_nil]
       have hm := merge_after hS hd
       cases first
       · refine .step hd hty hF ?_ hc hG
         rw [he]; cases d <;> exact hu
       · have := Den.update (a := one) (op := stepOp d) (res := incrdecr_type s) (R := F) (Z := G)
           (U := D) (σ₃ := σ₂) (old := old) (u := u) hd hty
-          (.value (.inject_int _)) ⟨fun _ _ _ h => h, fun _ _ h => h.elim⟩ (by rw [hm]; exact hF)
+          (.value (.inject_int _)) ⟨fun _ _ _ h => h, fun _ _ h => h.elim, .inr rfl⟩ (by rw [hm]; exact hF)
           (by rw [he]; cases d <;> exact hu) hc (by rw [hm]; exact hG)
-        rw [join_no, join_no] at this
+        rw [join_no, join_no, List.append_nil] at this
         exact this
   have dot : ∀ {l : expr} {b : Block} {o : Ptrofs} {X : Log} {f : String} {s' : Ctypes.type} {m₂ i'},
-      Reach S m (fun σ σ' X W => Den S j σ .LV l (.Vptr b o) σ' X W) m₂ X → typeof l = s' →
+      Reach S m (fun σ σ' X W T => Den S j σ .LV l (.Vptr b o) σ' X W T) m₂ X → typeof l = s' →
       CSemantics.Objects.member N.toComposites f s' b o = some i' →
       Shows S j m (.left (.Efield (.Evalof l s') (N.atom f) t)) i' m₂ X := by
     intro l b o X f s' m₂ i' hR hty hi
     obtain ⟨d, rfl, _⟩ := member_inv hi
-    refine ⟨_, rfl, hR.map fun σ σ' X W hd => ?_⟩
+    refine ⟨_, rfl, hR.map fun σ σ' X W T hd => ?_⟩
     obtain ⟨o', ho, hd⟩ := member_den (t := t) he hi hty hd
     cases ho
     exact hd
@@ -228,14 +240,14 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
     obtain ⟨i', hi, hr⟩ := bind_inv hr
     cases hr
     cases v <;> cases hi
-    exact ⟨_, rfl, (h.value hx hv).map fun _ _ _ _ hd => .deref hd⟩
+    exact ⟨_, rfl, (h.value hx hv).map fun _ _ _ _ _ hd => .deref hd⟩
   | Oaddrof =>
     obtain ⟨l, hl, ht⟩ := bind_inv ht
     cases ht
     obtain ⟨⟨q, m₂, X⟩, hq, hr⟩ := bind_inv hr
     cases q with
     | value => contradiction
-    | place b o => cases hr; exact ⟨_, rfl, (h.place hq hl).1.map fun _ _ _ _ hd => .addrof hd⟩
+    | place b o => cases hr; exact ⟨_, rfl, (h.place hq hl).1.map fun _ _ _ _ _ hd => .addrof hd⟩
   | Odot f =>
     obtain ⟨l, hl, ht⟩ := bind_inv ht
     cases ht
@@ -259,7 +271,7 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
       rw [hs] at hr
       obtain ⟨i', hi, hr⟩ := bind_inv hr
       cases hr
-      exact dot ((h.value hx hv).map fun _ _ _ _ hd => .deref (ty := u) hd) rfl hi
+      exact dot ((h.value hx hv).map fun _ _ _ _ _ hd => .deref (ty := u) hd) rfl hi
     | _ => contradiction
   | Oplus =>
     cases ht
@@ -293,16 +305,16 @@ variable {s t u : Ctypes.type} {x y : Side} {r : Mem → Option (Out Item)} {N :
 theorem second_fine {P : Effect} {f : expr} (hy : Later S good j y r)
     (ht : typeof y.value = t) (hP : Reach S m P m₁ X) (hg : good m₁)
     (h : evalSecond N.toComposites t X (r m₁) = some (i, m₂, Z))
-    (hf : ∀ σ σ₁ σ₂ A B C D w u, P σ σ₁ A B → Den S j σ₁ .RV y.value w σ₂ C D → Split S B D →
+    (hf : ∀ σ σ₁ σ₂ A B C D w u T U, P σ σ₁ A B T → Den S j σ₁ .RV y.value w σ₂ C D U → Split S B D →
       sem_cast w (typeof y.value) type_bool S.base = some u →
-      Den S j σ .RV f u σ₂ (join A C) (join B D)) : Shows S j m (.right f) i m₂ Z := by
+      Den S j σ .RV f u σ₂ (join A C) (join B D) (T ++ U)) : Shows S j m (.right f) i m₂ Z := by
   obtain ⟨⟨w, m₃, Y⟩, hw, h⟩ := bind_inv h
   obtain ⟨c, hc, h⟩ := bind_inv h
   cases h
   have hR := (hy m₁ hP.keeps hg).value ht hw
   rw [bool_same hR.keeps.pointer] at hc
-  refine ⟨_, rfl, (hP.seq hR fun σ σ₁ σ₂ A B C D h₁ h₂ hs => ?_).settle⟩
-  exact hf _ _ _ _ _ _ _ _ _ h₁ h₂ hs (by rw [ht]; exact cast_bool hc)
+  refine ⟨_, rfl, (hP.seq hR fun σ σ₁ σ₂ A B C D T U h₁ h₂ hs => ?_).settle⟩
+  exact hf _ _ _ _ _ _ _ _ _ _ _ h₁ h₂ hs (by rw [ht]; exact cast_bool hc)
 
 theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Side}
     {l : Option (Out Item)} (hS : Local S) (hk : Keeps S.base m) (h : Fine S j m x l) (hg : Ends good l)
@@ -329,7 +341,7 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
     have h₁ := h.value hx hv
     have h₂ := (hy m₁ h₁.keeps (hg.value hv)).value hty hw
     rw [binary_same h₂.keeps.pointer] at hc
-    exact ⟨_, rfl, h₁.pair (PX v) (PY w) hk h₂ hap fun σ σ₁ σ₂ A B C D ha hb hd =>
+    exact ⟨_, rfl, h₁.pair (PX v) (PY w) hk h₂ hap fun σ σ₁ σ₂ A B C D T U ha hb hd =>
       .binop ha hb hd (by rw [hx, hty, he]; exact hc)⟩
   have update : ∀ {q}, evalBinary N.toComposites op s t o l r = (do
         let (.place p b, m, X) ← l | none
@@ -367,13 +379,16 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
         rw [apart, List.all_append, Bool.and_eq_true] at hap
         exact hap.1
       refine ⟨_, rfl, Reach.log ((h₁.both (Proper.den hS .LV l' _) (PY v) hk h₂ hap).seq
-        (read_store h₂.keeps he hf ha) ?_) ?_ ?_⟩
-      · rintro σ _ σ₂ _ _ C D ⟨σa, σb, A, B, A', B', ha, hb, hd, rfl, rfl, rfl⟩ ⟨F, G, hF, hG, rfl⟩ _
+        (read_store h₂.keeps he hf ha) ?_) ?_ ?_ ?_⟩
+      · rintro σ _ σ₂ _ _ C D _ _ ⟨σa, σb, A, B, A', B', T, U, ha, hb, hd, rfl, rfl, rfl, rfl⟩
+          ⟨F, G, hF, hG, rfl, rfl⟩ _
+        rw [List.append_nil]
         exact .update ha hs hb hd hF (by rw [hty, he]; exact hc) hw hG
-      all_goals
+      iterate 2
         intro c i
         simp only [Reads.append, Writes.append]
         tauto
+      simp only [events_append, fetch_events hf, List.nil_append, List.append_assoc]
   cases op with
   | Oindex =>
     cases ht
@@ -387,7 +402,7 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
     have h₂ := (hy m₁ h₁.keeps (hg.value hv)).value hty hw
     rw [binary_same h₂.keeps.pointer] at hc
     cases c <;> cases hi
-    exact ⟨_, rfl, h₁.pair (PX v) (PY w) hk h₂ hap fun σ σ₁ σ₂ A B C D ha hb hd =>
+    exact ⟨_, rfl, h₁.pair (PX v) (PY w) hk h₂ hap fun σ σ₁ σ₂ A B C D T U ha hb hd =>
       .deref (.binop ha hb hd (by rw [hx, hty, he]; exact hc))⟩
   | Ocomma =>
     cases ht
@@ -396,7 +411,7 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
     cases hr
     have h₁ := h.value hx hv
     have h₂ := (hy m₁ h₁.keeps (hg.value hv)).value hty hw
-    exact ⟨_, rfl, (h₁.seq h₂ fun σ σ₁ σ₂ A B C D ha hb hd => .comma ha rfl hb hd).settle⟩
+    exact ⟨_, rfl, (h₁.seq h₂ fun σ σ₁ σ₂ A B C D T U ha hb hd => .comma ha rfl hb hd).settle⟩
   | Ologand =>
     cases ht
     obtain ⟨⟨v, m₁, X⟩, hv, hr⟩ := bind_inv hr
@@ -405,13 +420,12 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
     rw [bool_same h₁.keeps.pointer] at hc
     cases c with
     | true =>
-      exact second_fine hy hty h₁ (hg.value hv) hr fun σ σ₁ σ₂ A B C D w u ha hb hd hu =>
+      exact second_fine hy hty h₁ (hg.value hv) hr fun σ σ₁ σ₂ A B C D w u T U ha hb hd hu =>
         .andTrue ha (by rw [hx]; exact hc) hb hd hu
     | false =>
       cases hr
       refine ⟨_, rfl, ?_⟩
-      have := (h₁.map (Q := fun σ σ' X W => Den S j σ .RV (.Eseqand x.value y.value u) (Val.of_bool false)
-        σ' X W) fun σ σ' A B hd => .andFalse hd (by rw [hx]; exact hc))
+      have := (h₁.map (Q := fun σ σ' X W T => Den S j σ .RV (.Eseqand x.value y.value u) (Val.of_bool false) σ' X W T) fun σ σ' A B T hd => .andFalse hd (by rw [hx]; exact hc))
       rw [← List.append_nil X] at this
       simpa using this.settle
   | Ologor =>
@@ -422,13 +436,12 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
     rw [bool_same h₁.keeps.pointer] at hc
     cases c with
     | false =>
-      exact second_fine hy hty h₁ (hg.value hv) hr fun σ σ₁ σ₂ A B C D w u ha hb hd hu =>
+      exact second_fine hy hty h₁ (hg.value hv) hr fun σ σ₁ σ₂ A B C D w u T U ha hb hd hu =>
         .orFalse ha (by rw [hx]; exact hc) hb hd hu
     | true =>
       cases hr
       refine ⟨_, rfl, ?_⟩
-      have := (h₁.map (Q := fun σ σ' X W => Den S j σ .RV (.Eseqor x.value y.value u) (Val.of_bool true)
-        σ' X W) fun σ σ' A B hd => .orTrue hd (by rw [hx]; exact hc))
+      have := (h₁.map (Q := fun σ σ' X W T => Den S j σ .RV (.Eseqor x.value y.value u) (Val.of_bool true) σ' X W T) fun σ σ' A B T hd => .orTrue hd (by rw [hx]; exact hc))
       rw [← List.append_nil X] at this
       simpa using this.settle
   | Oassign =>
@@ -450,7 +463,8 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
       rw [cast_same h₂.keeps.pointer] at hw
       refine ⟨_, rfl, (h₁.both (Proper.den hS .LV l' _) (PY v) hk h₂ hap).seq
         (assign_place h₂.keeps he ha) ?_⟩
-      rintro σ _ σ₂ _ _ C D ⟨σa, σb, A, B, A', B', ha, hb, hd, rfl, rfl, rfl⟩ hG _
+      rintro σ _ σ₂ _ _ C D _ _ ⟨σa, σb, A, B, A', B', T, U, ha, hb, hd, rfl, rfl, rfl, rfl⟩ ⟨hG, rfl⟩ _
+      rw [List.append_nil]
       exact .assign ha hs hb hd (by rw [hty]; exact hw) hG
   | Oadd | Osub | Omul | Odiv | Omod | Oand | Oor | Oxor | Oshl | Oshr | Oeq | One | Olt | Ogt
   | Ole | Oge => cases ht; exact value rfl
@@ -464,14 +478,14 @@ theorem binary_fine {op : C.binary_operator} {o : Option Ctypes.type} {z z' : Si
 
 theorem converted_reach {e : Option (Out Item)} (h : Fine S j m x e)
     (hx : typeof x.value = s) (hc : converted N.toComposites s t e = some (v, m₁, X)) :
-    Reach S m (fun σ σ' A B => ∃ w, Den S j σ .RV x.value w σ' A B ∧
+    Reach S m (fun σ σ' A B T => ∃ w, Den S j σ .RV x.value w σ' A B T ∧
       sem_cast w s t S.base = some v) m₁ X := by
   obtain ⟨⟨w, m₂, Y⟩, hv, hc⟩ := bind_inv hc
   obtain ⟨u, hu, hc⟩ := bind_inv hc
   cases hc
   have h₁ := h.value hx hv
   rw [cast_same h₁.keeps.pointer] at hu
-  exact h₁.map fun _ _ _ _ hd => ⟨w, hd, hu⟩
+  exact h₁.map fun _ _ _ _ _ hd => ⟨w, hd, hu⟩
 
 theorem conditional_fine {q s t u : Ctypes.type} {x y z : Side} {c : Option (Out Item)}
     {a b : Mem → Option (Out Item)} (h : Fine S j m x c) (hg : Ends good c) (hy : Later S good j y a) (hz : Later S good j z b)
@@ -489,14 +503,14 @@ theorem conditional_fine {q s t u : Ctypes.type} {x y z : Side} {c : Option (Out
     obtain ⟨⟨w, m₂, Y⟩, hw, hr⟩ := bind_inv hr
     cases hr
     refine ⟨_, rfl, (h₁.seq (converted_reach (hy m₁ h₁.keeps (hg.value hv)) hs hw) ?_).settle⟩
-    rintro σ σ₁ σ₂ A B C D ha ⟨w', hb, hc⟩ hd
+    rintro σ σ₁ σ₂ A B C D T U ha ⟨w', hb, hc⟩ hd
     exact .cond (flag := true) ha (by rw [hx]; exact hf) hb hd (by rw [if_pos rfl, hs]; exact hc)
   | false =>
     simp only [Bool.false_eq_true, if_false] at hr
     obtain ⟨⟨w, m₂, Y⟩, hw, hr⟩ := bind_inv hr
     cases hr
     refine ⟨_, rfl, (h₁.seq (converted_reach (hz m₁ h₁.keeps (hg.value hv)) ht hw) ?_).settle⟩
-    rintro σ σ₁ σ₂ A B C D ha ⟨w', hb, hc⟩ hd
+    rintro σ σ₁ σ₂ A B C D T U ha ⟨w', hb, hc⟩ hd
     exact .cond (flag := false) ha (by rw [hx]; exact hf) hb hd
       (by simp only [Bool.false_eq_true, if_false, ht]; exact hc)
 
@@ -504,7 +518,7 @@ theorem conditional_fine {q s t u : Ctypes.type} {x y z : Side} {c : Option (Out
 def FineArgs (S : Site) (j : Val.Meminj) (m : Mem) (el : exprlist) (ts : List Ctypes.type)
     (r : Option (Out (List Val))) : Prop :=
   ∀ vs m₁ Z, r = some (vs, m₁, Z) →
-    Reach S m (fun σ σ' X W => DenArgs S j σ el ts vs σ' X W) m₁ Z
+    Reach S m (fun σ σ' X W T => DenArgs S j σ el ts vs σ' X W T) m₁ Z
 
 theorem more_fine (hS : Local S) (hk : Keeps S.base m) {e : Option (Out Item)}
     {el : exprlist} {ts : List Ctypes.type} {rs : Mem → Option (Out (List Val))}
@@ -523,11 +537,11 @@ theorem more_fine (hS : Local S) (hk : Keeps S.base m) {e : Option (Out Item)}
   rw [cast_same h₁.keeps.pointer] at hu
   exact h₁.pair (Proper.den hS .RV x.value v) (Proper.args hS el ts ws) hk
     (hs _ h₁.keeps (hg.value hv) _ _ _ hws) hap
-    fun σ σ₁ σ₂ A B C D ha hb hd => .cons ha (by rw [hx]; exact hu) hb hd
+    fun σ σ₁ σ₂ A B C D T U ha hb hd => .cons ha (by rw [hx]; exact hu) hb hd
 
 theorem call_fine {φ : Oracle} (hS : Local S) (hk : Keeps S.base m)
     (hφ : ∀ {b t vs m v m₁ Z}, Keeps S.base m → closed m vs → φ b t vs m = some (v, m₁, Z) →
-      Reach S m (fun σ σ' X W => S.call b t vs σ v σ' X W) m₁ Z)
+      Reach S m (fun σ σ' X W T => S.call b t vs σ v σ' X W T) m₁ Z)
     {f : Option (Out Item)} {el : exprlist} {args : Mem → List Ctypes.type → Option (Out (List Val))}
     (h : Fine S j m x f) (hx : typeof x.value = t)
     (hg : Ends good f)
@@ -552,9 +566,22 @@ theorem call_fine {φ : Oracle} (hS : Local S) (hk : Keeps S.base m)
     have h₂ := hs _ _ h₁.keeps (hg.value hv) _ _ _ hvs
     refine ⟨_, rfl, ((h₁.both (Proper.den hS .RV _ _) (Proper.args hS _ _ _) hk h₂ hap).seq
       (hφ h₂.keeps (ha (hg.value hv) hvs) hw) ?_).settle⟩
-    rintro σ _ σ₂ _ _ C D ⟨σa, σb, A, B, A', B', ha, hb, hd, rfl, rfl, rfl⟩ hG hd'
+    rintro σ _ σ₂ _ _ C D _ _ ⟨σa, σb, A, B, A', B', T, U, ha, hb, hd, rfl, rfl, rfl, rfl⟩ hG hd'
     exact .call ha (by rw [hx]; exact hc) hb hd hG hd'
   | _ => contradiction
+
+/-- An exact call has no promoted arguments. -/
+theorem further_none {t : Ctypes.type} {as : List C.exp} {us : List Ctypes.type}
+    (h : exact t as.length = true) (hu : Γ.further t as = some us) : us = [] := by
+  unfold exact at h
+  unfold Ctx.further at hu
+  split at h
+  · rename_i ts r cc hc
+    rw [hc] at hu
+    dsimp only at hu
+    rw [List.drop_eq_nil_of_le (Nat.le_of_eq (eq_of_beq h))] at hu
+    split at hu <;> cases hu <;> rfl
+  · contradiction
 
 /-! ## Expressions -/
 
@@ -704,11 +731,12 @@ theorem tr_fine (T : Serves S K Γ good closed) : ∀ (e : C.exp) (x : Side), tr
       rw [Ctx.type, ← hT] at hs
       have hs := Option.some.inj ((tr_type hy).symm.trans hs)
       refine ⟨_, rfl, (converted_reach (tr_fine T a y hy m hk hm) hs hv).map ?_⟩
-      rintro σ σ' A B ⟨w, hd, hc⟩
+      rintro σ σ' A B T ⟨w, hd, hc⟩
       exact .cast hd (by rw [hs]; exact hc)
     | ECall f args =>
       rw [tr] at hx
       obtain ⟨y, hy, hx⟩ := bind_inv hx
+      obtain ⟨hexact, hx⟩ := guard_inv hx
       obtain ⟨el, hel, hx⟩ := bind_inv hx
       obtain ⟨t, _, hx⟩ := bind_inv hx
       cases hx
@@ -716,7 +744,11 @@ theorem tr_fine (T : Serves S K Γ good closed) : ∀ (e : C.exp) (x : Side), tr
       beta_reduce at hr
       rw [eval] at hr
       obtain ⟨s, hs, hr⟩ := bind_inv hr
+      obtain ⟨us, hus, hr⟩ := bind_inv hr
       rw [Ctx.type, ← hT] at hs
+      rw [Option.some.inj ((tr_type hy).symm.trans hs)] at hexact
+      obtain rfl := further_none hexact hus
+      simp only [List.append_nil] at hr
       exact call_fine T.local_ hk T.call (tr_fine T f y hy m hk hm)
         (Option.some.inj ((tr_type hy).symm.trans hs)) (fun _ _ _ h => T.eval hm h)
         (fun hm h => (T.args hm h).2) (fun m ts hk hm => tr_args T args el hel m ts hk hm)

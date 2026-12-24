@@ -7,6 +7,7 @@
 -/
 import LCC.AArch64.Cfrontend.C2CObjectUnit
 import LCC.AArch64.C2C
+import LCC.AArch64.Cparser.ObjectLinkAtoms
 
 open LCC
 variable [abi : LCC.AArch64.ABI]
@@ -14,7 +15,7 @@ set_option linter.unusedSectionVars false
 
 namespace LCC.AArch64.Cfrontend.C2CProof.Objects
 open Cparser
-open Cparser.CSemantics.Objects hiding Local World Room join
+open Cparser.CSemantics.Objects hiding Local World Room join events_append
 
 /-! ## Atoms of the converter's table -/
 
@@ -117,6 +118,7 @@ theorem interned_distinct (t : Atoms.Table) (p : C.program) : Distinct (interned
   env := rfl
   types := rfl
   zeros := rfl
+  volatiles := rfl
 
 /-! ## The table of a unit -/
 
@@ -134,11 +136,41 @@ def tableOf (st : C2C.State) (p : C.program) (N : Names) : Table where
     | .CStr s => st.stringTable[s]?
     | _ => none
 
-/-- The check of a converted unit. It runs the initializers of the unit,
-    but no function. -/
+/-- A unit with the objects `os` at its start. -/
+def startOf (p : C.program) (os : List Object) (N : Names) : Option Start := do
+  let N ← names p N
+  let (gs, Λ, m) ← place N os
+  return ⟨N, Λ, calleeAt (gs.zip os), m⟩
+
+/-- The check of a converted unit with the objects `os`. It runs the
+    initializers of the unit, but no function. -/
+def checkUnit (st : C2C.State) (p : C.program) (os : List Object) (tp : Csyntax.program) : Bool :=
+  match mains p, startOf p os (interned st.atoms p) with
+  | [f], some I => fits (tableOf st p I.names) os f I tp
+  | _, _ => false
+
+theorem checkUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {os : List Object}
+    {tp : Csyntax.program} (h : checkUnit st p os tp) {X : Model} (hX : Agrees X) {f : C.fundef}
+    (hf : mains p = [f]) {I : Start} (hI : startOf p os (interned st.atoms p) = some I) {n : Nat}
+    {r : Int32 × Trace} (run : runLinkedMain X n I f = some r) :
+    ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates r.2 r.1 := by
+  simp only [checkUnit, hf, hI] at h
+  obtain ⟨N, _, hI⟩ := Option.bind_eq_some_iff.mp hI
+  obtain ⟨⟨gs, Λ, m⟩, hp, hI⟩ := Option.bind_eq_some_iff.mp hI
+  cases hI
+  exact fits_behaviors hX h hp rfl rfl atomOf_injective run
+
+/-- The check of a converted unit without its external functions. A call
+    of such a function has no result in `Returns`. -/
 def objectUnit (st : C2C.State) (p : C.program) (tp : Csyntax.program) : Bool :=
-  match image p (interned st.atoms p) with
-  | some I => fits (tableOf st p I.names) p I tp
+  match objects p with
+  | some os => checkUnit st p os tp
+  | none => false
+
+/-- The check of a converted unit with the external functions that it uses. -/
+def linkedUnit (st : C2C.State) (p : C.program) (tp : Csyntax.program) : Bool :=
+  match objects p with
+  | some os => checkUnit st p (os ++ externals p os) tp
   | none => false
 
 /-- **Exact Csem behaviours of a checked unit over objects.** All
@@ -148,11 +180,39 @@ def objectUnit (st : C2C.State) (p : C.program) (tp : Csyntax.program) : Bool :=
 theorem objectUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program}
     {tp : Csyntax.program} (h : objectUnit st p tp) {r : Int32} (run : Returns p r) :
     ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates E0 r := by
-  unfold objectUnit at h
-  split at h
-  · rename_i I hI
-    exact fits_behaviors h hI rfl atomOf_injective
-      ((Returns.atoms .default (interned_distinct _ _)).mp run)
-  · contradiction
+  obtain ⟨n, run⟩ := (Returns.atoms .default (interned_distinct st.atoms p)).mp run
+  obtain ⟨I, f, hI, hf, run⟩ := runProgram_iff.mp run
+  obtain ⟨N, hN, hI⟩ := Option.bind_eq_some_iff.mp hI
+  obtain ⟨os, hos, hI⟩ := Option.bind_eq_some_iff.mp hI
+  obtain ⟨⟨gs, Λ, m⟩, hp, hI⟩ := Option.bind_eq_some_iff.mp hI
+  cases hI
+  obtain ⟨m', Z, run⟩ := runMain_iff.mp run
+  dsimp only at run
+  simp only [objectUnit, hos] at h
+  rw [← callWith_defined .none, ← calleeAt_defined (objects_defined hos)] at run
+  have hZ : events Z = [] := runFun_quiet (callWith_quiet _ n) n f [] m _ _ _ run
+  refine checkUnit_behaviors (r := (r, E0)) h .none hf (I := ⟨N, Λ, calleeAt (gs.zip os), m⟩) ?_ (n := n) ?_
+  · simp only [startOf, hN, hp, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  · simp only [runLinkedMain, run, Option.bind_eq_bind, Option.bind_some, Option.pure_def, hZ]; rfl
+
+/-- **Exact Csem behaviours of a checked unit with external functions.** If
+    the typed semantics makes the events `t` and returns `r`, then so does
+    every execution in Csem, in any evaluation order. Two unordered calls
+    with events have no typed result, since C does not fix their order. -/
+theorem linkedUnit_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {tp : Csyntax.program}
+    (h : linkedUnit st p tp) {X : Model} (hX : Agrees X) {t : Trace} {r : Int32}
+    (run : Behaves X p t r) :
+    ∀ beh, ProgramBehaves (Csem.semantics tp) beh ↔ beh = .Terminates t r := by
+  obtain ⟨n, run⟩ := (Behaves.atoms .default (interned_distinct st.atoms p)).mp run
+  obtain ⟨I, hI, run⟩ := Option.bind_eq_some_iff.mp run
+  split at run <;> try contradiction
+  rename_i f hf
+  obtain ⟨N, hN, hI⟩ := Option.bind_eq_some_iff.mp hI
+  obtain ⟨os, hos, hI⟩ := Option.bind_eq_some_iff.mp hI
+  obtain ⟨⟨gs, Λ, m⟩, hp, hI⟩ := Option.bind_eq_some_iff.mp hI
+  cases hI
+  simp only [linkedUnit, hos] at h
+  refine checkUnit_behaviors h hX hf (I := ⟨N, Λ, _, m⟩) ?_ run
+  simp only [startOf, hN, hp, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
 
 end LCC.AArch64.Cfrontend.C2CProof.Objects

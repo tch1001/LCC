@@ -11,7 +11,7 @@
 import LCC.AArch64.Cfrontend.C2CObjectOrder
 import LCC.AArch64.Cfrontend.C2CObjectReach
 import LCC.AArch64.Cparser.ObjectMove
-import LCC.AArch64.Cparser.ObjectCall
+import LCC.AArch64.Cparser.ObjectModel
 
 open LCC
 variable [abi : LCC.AArch64.ABI]
@@ -19,7 +19,7 @@ set_option linter.unusedSectionVars false
 
 namespace LCC.AArch64.Cfrontend.C2CProof.Objects
 open Cparser
-open Cparser.CSemantics.Objects hiding Local World Room join
+open Cparser.CSemantics.Objects hiding Local World Room join events_append
 open LCC.Mem (valid_block perm Renaming)
 
 variable {w : World} {j : Val.Meminj} {σ : Cells} {m : Mem} {b b' : Block}
@@ -122,12 +122,16 @@ def own (m : Mem) : World where
 /-! ## The functions and names of a program -/
 
 section
-variable {N : Names} {Λ Λ' : Layout} {code code' : Block → Option C.fundef} {n : Nat}
+variable {X : Model} {N : Names} {Λ Λ' : Layout} {code code' : Block → Option Callee} {n : Nat}
+
+/-- The defined functions have no inner declarations. -/
+def Flat (N : Names) (code : Block → Option Callee) : Prop :=
+  ∀ b f, code b = some (.defined f) → nested f.fd_body = [] ∧ flatParams N f
 
 /-- The typed program next to its image `Λ'`, `code'` in the program's
     blocks, which exist on the right. -/
-structure Global (Λ' : Layout) (code' : Block → Option C.fundef) (w : World) (Λ : Layout)
-    (code : Block → Option C.fundef) : Prop where
+structure Global (Λ' : Layout) (code' : Block → Option Callee) (w : World) (Λ : Layout)
+    (code : Block → Option Callee) : Prop where
   layout : LayoutRel w Λ Λ'
   code : ∀ b f, code b = some f → ∃ b', w.maps b b' ∧ code' b' = some f
   symbols : ∀ i b, Λ'.symbol i = some b → valid_block w.right b
@@ -142,8 +146,8 @@ theorem Global.mono {u : World} (hw : w ≤ u) (h : Global Λ' code' w Λ code) 
   literals c b hb := hw.right (h.literals c b hb)
   codes b f hf := hw.right (h.codes b f hf)
 
-theorem Global.plain (h : Global Λ' code' w Λ code) (hp : Plain N code') : Plain N code :=
-  fun b f hf => let ⟨b', _, hf'⟩ := h.code b f hf; hp b' f hf'
+theorem Global.flat (h : Global Λ' code' w Λ code) (hp : Flat N code') : Flat N code :=
+  fun b f hf => let ⟨b', _, hf'⟩ := h.code b _ hf; hp b' f hf'
 
 /-- In its own blocks the program is its own image. -/
 theorem Global.own (h : Global Λ' code' w Λ code) (hm : ∀ {b}, valid_block w.right b → valid_block m b) :
@@ -156,23 +160,26 @@ theorem Global.own (h : Global Λ' code' w Λ code) (hm : ∀ {b}, valid_block w
   codes b f hf := hm (h.codes b f hf)
 
 /-- Functions without inner declarations stay as they are. -/
-theorem call_lower (hp : Plain N code) : ∀ n,
-    call N Λ (fun b => (code b).map (lower N)) n = call N Λ code n
+theorem call_lower (hp : Flat N code) : ∀ n,
+    callWith X N Λ (fun b => (code b).map (Callee.lower N)) n = callWith X N Λ code n
   | 0 => by funext b t vs m; rfl
   | n+1 => by
     funext b t vs m
-    simp only [call, call_lower hp n]
+    simp only [callWith, call_lower hp n]
     cases hc : code b with
     | none => rfl
-    | some f =>
-      simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, lower_type,
-        runFun_lower (hp b f hc).1]
-      rfl
+    | some c =>
+      cases c with
+      | external => rfl
+      | defined f =>
+        simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Callee.lower, lower_type,
+          runFun_lower (hp b f hc).1]
+        rfl
 
-theorem call_rel (hp : Plain N code') (h : Global Λ' code' w Λ code) (n : Nat) :
-    OracleRel w (call N Λ code n) (call N Λ' code' n) := by
+theorem call_rel (hX : X.Natural) (hp : Flat N code') (h : Global Λ' code' w Λ code) (n : Nat) :
+    OracleRel w (callWith X N Λ code n) (callWith X N Λ' code' n) := by
   rw [← call_lower hp]
-  refine call_sim (fun b f hf => ?_) h.layout (Nat.le_refl n)
+  refine callWith_sim hX (fun b f hf => ?_) h.layout (Nat.le_refl n)
   obtain ⟨b', hb, hf'⟩ := h.code b f hf
   exact ⟨b', hb, by simp [hf']⟩
 
@@ -290,13 +297,14 @@ theorem tidy_args (hr : Realizes w j σ m) (ha : ListRel u vs vs₀) (hv : Val.i
 
 /-- The call from the program's memory, and what its result says about the
     cells of the caller. -/
-theorem call_moved (hr : Realizes w j σ m) (hp : Plain N code') (hu : w ≤ u)
+theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
+    (hp : Flat N code') (hu : w ≤ u)
     (hk : Keeps w.left u.left) (hg : Global Λ' code' w Λ code) (ha : ListRel u vs vs₀)
     (hv : Val.inject_list j vs vs') (hb : j b = some (b', 0))
-    (hc : call N Λ code n b t vs u.left = some (v, L₁, Z))
+    (hc : callWith X N Λ code n b t vs u.left = some (v, L₁, Z))
     (hσ : ∀ c i, valid_block w.left c → Reads Z c i → σ c i = contents u.left c i) :
     ∃ vs₂ v₂ M₁ Z', ListRel (own m) vs₂ vs' ∧
-      call N Λ' code' n b' t vs₂ (own m).left = some (v₂, M₁, Z') ∧
+      callWith X N Λ' code' n b' t vs₂ (own m).left = some (v₂, M₁, Z') ∧ events Z' = events Z ∧
       ∀ (z : World) (v₃ : Val), own m ≤ z → z.left = M₁ → z.rel v₂ v₃ →
         (∀ c o, Wr w.left u.left L₁ Z c o → ¬ valid_block w.left c → j c = none) →
         ∃ j', inject_incr j j' ∧
@@ -305,8 +313,8 @@ theorem call_moved (hr : Realizes w j σ m) (hp : Plain N code') (hu : w ≤ u)
           Realizes w j' (merge (Wr w.left u.left L₁ Z) (contents L₁) σ) z.right := by
   obtain ⟨w₁, hw₁, hl₁, hr₁⟩ := call_world hr hu hk hσ
   obtain ⟨vs₂, hvs, hvs'⟩ := tidy_args hr ha hv
-  have hφ : LocalOracle (call N Λ code n) := call_local (hg.plain hp) n
-  have hψ : LocalOracle (call N Λ' code' n) := call_local hp n
+  have hφ : LocalOracle (callWith X N Λ code n) := callWith_local hX' (hg.flat hp) n
+  have hψ : LocalOracle (callWith X N Λ' code' n) := callWith_local hX' hp n
   -- names of the unit are known in the world of the call
   have hglobal : ∀ {c c'}, w.maps c c' → w₁.maps c c' := by
     intro c c' h
@@ -325,21 +333,21 @@ theorem call_moved (hr : Realizes w j σ m) (hp : Plain N code') (hu : w ≤ u)
   -- the function exists, so its block is known
   have hb₁ : w₁.maps b b' := by
     cases n with
-    | zero => simp [call] at hc
+    | zero => simp [callWith] at hc
     | succ n =>
-      simp only [call] at hc
+      simp only [callWith] at hc
       obtain ⟨f, hf, _⟩ := Option.bind_eq_some_iff.mp hc
       obtain ⟨c, hbc, _⟩ := hg.code b f hf
       have := (hr.incr _ _ _ hbc).symm.trans hb
       cases this
       exact hglobal hbc
   -- the typed run from the tidy copy
-  have hsim := call_rel hp hg₁ n w₁ w₁.le_refl b b' hb₁ t vs vs₂ (by
+  have hsim := call_rel hX hp hg₁ n w₁ w₁.le_refl b b' hb₁ t vs vs₂ (by
     unfold ListRel CSemantics.Objects.World.rel; rw [hw₁]; exact hvs)
   obtain ⟨v₂, Z', u₁, hle, hM, hagree, hlog, hrel⟩ := (hφ b t vs).moved hc
     (by rw [hl₁]; exact Mem.mask_agree _ _) hsim
   rw [hr₁] at hM
-  refine ⟨vs₂, v₂, u₁.right, Z', hvs', hM, fun z v₃ hz hzl hv₃ hroom => ?_⟩
+  refine ⟨vs₂, v₂, u₁.right, Z', hvs', hM, hlog.events, fun z v₃ hz hzl hv₃ hroom => ?_⟩
   -- the typed runs change only what they log
   obtain ⟨_, _, hframe, hdead, _⟩ := hφ b t vs _ _ _ _ hc
   obtain ⟨_, _, hframe', _, _⟩ := hψ b' t vs₂ _ _ _ _ hM
@@ -481,11 +489,12 @@ theorem call_moved (hr : Realizes w j σ m) (hp : Plain N code') (hu : w ≤ u)
       exact memval_trans link h₁ hz₂
     · rename_i hW
       have hZ : ¬ Writes Z' c' o := by
-        rintro ⟨a, ha, ht, hb, hlo, hhi⟩
-        obtain ⟨a₀, ha₀, h₁, h₂, h₃, h₄⟩ := forall2_right hlog a ha
-        refine hW (.inl ⟨hvc, a₀, ha₀, by rwa [h₁], ?_, by rwa [h₂], by rwa [h₃]⟩)
-        rw [hb] at h₄
-        exact u₁.ren.inj h₄ hmc
+        rintro ⟨k, lo, hi, hk, ha, hr⟩
+        obtain ⟨a₀, ha₀, h₁⟩ := forall2_right hlog _ ha
+        cases h₁ with
+        | bytes h₁ =>
+          cases u₁.ren.inj h₁ hmc
+          exact hW (.inl ⟨hvc, k, lo, hi, hk, ha₀, hr⟩)
       rw [hframe'.contents c' o hv hZ] at hz₂
       have hz₂ : memval_inject z.map (tidyByte m (contents m c' o)) (contents z.right c' o) := by
         rw [← clean_contents]; exact hz₂

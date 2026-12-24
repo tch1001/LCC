@@ -6,7 +6,7 @@
   with side effects on arbitrary objects are described without an order.
 -/
 import LCC.AArch64.Cparser.ObjectCall
-import LCC.AArch64.Cfrontend.C2CCallExpr
+import LCC.AArch64.Cfrontend.C2CTrace
 import LCC.AArch64.Csem
 
 open LCC
@@ -34,8 +34,10 @@ open Classical in
     modifies `W` and gives `σ`. -/
 noncomputable def merge (W : Foot) (σ τ : Cells) : Cells := fun b o => if W b o then σ b o else τ b o
 
-/-- Neither side modifies a byte that the other one touches. -/
-def Apart (X W Y V : Foot) : Prop := (∀ b o, W b o → ¬ Y b o) ∧ ∀ b o, V b o → ¬ X b o
+/-- Neither side modifies a byte that the other one touches, and not both
+    emit events. -/
+def Apart (X W Y V : Foot) (T U : Trace) : Prop :=
+  (∀ b o, W b o → ¬ Y b o) ∧ (∀ b o, V b o → ¬ X b o) ∧ (T = [] ∨ U = [])
 
 def bytes : Nat → Int → (Int → Memval) → List Memval
   | 0, _, _ => []
@@ -117,12 +119,12 @@ theorem storebytes_contents {m m' : Mem} {b : Block} {o : Int} {vs : List Memval
 
 /-- What stays fixed during a full expression. The typed memory at the
     start gives the blocks and permissions. `find` gives the blocks of
-    names and `call` the effects of functions. -/
+    names and `call` the effects of functions with their events. -/
 structure Site where
   base : Mem
   env : composite_env
   find : Ident → Ctypes.type → Block → Prop
-  call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Prop
+  call : Block → Ctypes.type → List Val → Cells → Val → Cells → Foot → Foot → Trace → Prop
 
 /-- The value of an object of type `ty`, and the bytes read. -/
 inductive Fetch (m : Mem) (ty : Ctypes.type) (σ : Cells) (b : Block) (o : Ptrofs) : Val → Foot → Prop

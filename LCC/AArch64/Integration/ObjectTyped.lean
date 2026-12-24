@@ -1,9 +1,11 @@
 /-
   Units with objects in memory, from the unit that Elab produced in a run of
-  lcc-aarch64 to Csem, assembly and expanded assembly. Counterpart of
-  LCC/Driver/Integration/ObjectTyped.lean for the Linux and Apple ABIs. The
-  passes before Csem are checked for each unit. Everything after it is proved
-  for all programs, so no code is executed here, not even at expansion.
+  lcc-aarch64 to Csem, assembly and expanded assembly, for the Linux and
+  Apple ABIs. Counterpart of LCC/Driver/Integration/ObjectTyped.lean.
+
+  The C-to-C passes and the output of C2C are checked for each unit. From
+  Csem on, the compiler is proved for all programs. So nothing here executes
+  the program, neither the source nor the assembly.
 -/
 import LCC.AArch64.Cparser.ObjectDriverProof
 import LCC.AArch64.Cfrontend.C2CObjectProgram
@@ -13,11 +15,11 @@ import LCC.AArch64.PipelineProof
 namespace LCC.AArch64.Integration
 
 open Cparser Cfrontend FrontendHook LCC.Cparser.Diagnostics
-open Cparser.CSemantics (Objects.Returns)
-open C2CProof.Objects (objectUnit objectUnit_behaviors)
+open Cparser.CSemantics (Objects.Returns Objects.Behaves Objects.Model)
+open C2CProof.Objects (Agrees objectUnit objectUnit_behaviors linkedUnit linkedUnit_behaviors)
 
 variable [abi : ABI] {opts : Options} {argv : List String} {name text : String} {c : Capture}
-  {N : Int} {r : Int32} {q : Asm.Program}
+  {N : Int} {t : Trace} {r : Int32} {beh : ProgramBehavior} {q : Asm.Program}
 
 /-- The options of the whole pipeline. The command line is only printed. -/
 def pipeline (opts : Options) (argv : List String) : Pipeline.Options :=
@@ -25,7 +27,8 @@ def pipeline (opts : Options) (argv : List String) : Pipeline.Options :=
 
 /-- The captured run is the one of the compiler. -/
 theorem Execution.parse (h : Execution opts name text c) :
-    ∃ warnings, Pipeline.parse (pipeline opts argv) name text = .ok (Pipeline.source c.tr, warnings) := by
+    ∃ warnings, Pipeline.parse (pipeline opts argv) name text =
+      .ok (Pipeline.source c.tr, warnings) := by
   have run := h.1
   unfold Pipeline.parse
   change ∃ w, (match FrontendHook.run opts name text with
@@ -36,22 +39,22 @@ theorem Execution.parse (h : Execution opts name text c) :
 
 /-! ## From Csem to expanded assembly -/
 
-/-- Exact behaviors at the three levels, all including existence. -/
-structure Levels [ExternalCalls] (o : Pipeline.Options) (s : Pipeline.Source) (N : Int) (r : Int32)
-    (q : Asm.Program) : Prop where
-  csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = .Terminates E0 r
+/-- `beh` is the one behavior of the program at the three levels. -/
+structure Levels [ExternalCalls] (o : Pipeline.Options) (s : Pipeline.Source) (N : Int)
+    (beh : ProgramBehavior) (q : Asm.Program) : Prop where
+  csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = beh
   asm : ∃ p, Pipeline.compile o s = .ok p ∧ Expand.expand_program o.abi p = .ok q ∧
-    ∀ rel b, ProgramBehaves (Asm.semantics o.abi rel p) b ↔ b = .Terminates E0 r
-  expanded : ∀ rel b, ProgramBehaves (Expanded.semantics o.abi rel N q) b ↔ b = .Terminates E0 r
+    ∀ rel b, ProgramBehaves (Asm.semantics o.abi rel p) b ↔ b = beh
+  expanded : ∀ rel b, ProgramBehaves (Expanded.semantics o.abi rel N q) b ↔ b = beh
 
+/-- A program with one behavior keeps it. -/
 theorem levels [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source}
-    (csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔
-      b = .Terminates E0 r)
-    (compiled : Pipeline.expanded o s N = .ok q) : Levels o s N r q := by
+    (defined : not_wrong beh) (csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = beh)
+    (compiled : Pipeline.expanded o s N = .ok q) : Levels o s N beh q := by
   obtain ⟨p, before, expansion⟩ := Pipeline.expanded_inv compiled
   exact ⟨csem, ⟨p, before, expansion, fun rel =>
-      (Pipeline.compile_refines rel before).exact trivial csem⟩,
-    fun rel => (Pipeline.expanded_refines rel compiled).exact trivial csem⟩
+      (Pipeline.compile_refines rel before).exact defined csem⟩,
+    fun rel => (Pipeline.expanded_refines rel compiled).exact defined csem⟩
 
 /-! ## From Elab to Csem -/
 
@@ -71,60 +74,59 @@ theorem Execution.object_transformed (h : Execution opts name text c)
   simp only [objectPasses, helab] at passes
   exact transformWithDebug_objects transform passes run
 
-/-- The check of the driver's C2C output against its input and tables. -/
-def objectConversion (c : Capture) : Bool := objectUnit c.tr.c2cState c.tr.cAst c.tr.csyntax
+/-- The same for the events and the result of a unit that calls functions
+    of other units with the meaning `X`. -/
+theorem Execution.object_linked (h : Execution opts name text c)
+    (passes : objectPasses opts name c) {X : Objects.Model} (hX : X.Natural)
+    (run : Objects.Behaves X c.typed t r) : Objects.Behaves X c.tr.cAst t r := by
+  obtain ⟨_, _, _, _, _, _, helab, _, _, transform, _⟩ := h
+  simp only [objectPasses, helab] at passes
+  exact transformWithDebug_objects_behaves transform passes hX run
 
-/-- The compiler for `N` bytes of stack with all static checks from Elab to
-    the printed program. The checks evaluate the initializers of the unit,
-    but no function. -/
-def compileObjects (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int) :
-    Option Asm.Program :=
-  if objectPasses opts name c && objectConversion c then
+/-- The compiler for `N` bytes of stack with a check of the C2C output. -/
+def compileChecked (opts : Options) (argv : List String) (name : String) (c : Capture)
+    (conversion : Bool) (N : Int) : Option Asm.Program :=
+  if objectPasses opts name c && conversion then
     (Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N).toOption
   else none
 
-theorem compileObjects_iff :
-    compileObjects opts argv name c N = some q ↔ objectPasses opts name c ∧ objectConversion c ∧
+theorem compileChecked_iff {conversion : Bool} :
+    compileChecked opts argv name c conversion N = some q ↔
+      objectPasses opts name c ∧ conversion ∧
       Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N = .ok q := by
-  unfold compileObjects
+  unfold compileChecked
   cases Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N <;>
     simp [Except.toOption, and_assoc]
+
+/-- The compiler with all static checks from Elab to the printed program.
+    They evaluate the initializers of the unit, but no function. -/
+def compileObjects (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int) :
+    Option Asm.Program :=
+  compileChecked opts argv name c (objectUnit c.tr.c2cState c.tr.cAst c.tr.csyntax) N
+
+/-- The same for a unit that imports functions. -/
+def compileLinked (opts : Options) (argv : List String) (name : String) (c : Capture) (N : Int) :
+    Option Asm.Program :=
+  compileChecked opts argv name c (linkedUnit c.tr.c2cState c.tr.cAst c.tr.csyntax) N
+
+variable [ExternalCalls]
 
 /-- The interface for a source proof. It supplies the execution and a result
     of the elaborated unit. Everything after Elab is covered, and the Csem
     part has every evaluation order. -/
-theorem compileObjects_levels [ExternalCalls] (h : Execution opts name text c)
-    (run : Objects.Returns c.typed r) (compiled : compileObjects opts argv name c N = some q) :
-    Objects.Returns c.tr.cAst r ∧ Levels (pipeline opts argv) (Pipeline.source c.tr) N r q := by
-  obtain ⟨passes, conversion, compiled⟩ := compileObjects_iff.mp compiled
-  have final := h.object_transformed passes run
-  exact ⟨final, levels (objectUnit_behaviors conversion final) compiled⟩
+theorem compileObjects_levels (h : Execution opts name text c) (run : Objects.Returns c.typed r)
+    (compiled : compileObjects opts argv name c N = some q) :
+    Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates E0 r) q := by
+  obtain ⟨passes, conversion, compiled⟩ := compileChecked_iff.mp compiled
+  exact levels trivial (objectUnit_behaviors conversion (h.object_transformed passes run)) compiled
 
-/-- The behaviors that the typed evaluation gives to a unit. -/
-def ObjectBehavior (p : C.program) (b : ProgramBehavior) : Prop :=
-  ∃ r, Objects.Returns p r ∧ b = .Terminates E0 r
-
-theorem objectBehavior_iff {p : C.program} (h : Objects.Returns p r) (b : ProgramBehavior) :
-    ObjectBehavior p b ↔ b = .Terminates E0 r := by
-  constructor
-  · rintro ⟨v, hv, rfl⟩
-    rw [hv.unique h]
-  · exact fun eq => ⟨r, h, eq⟩
-
-/-- One set of behaviors for the elaborated unit, Csem, the compiler's
-    assembly and the expanded assembly, whose text the compiler prints. -/
-theorem compileObjects_behaviors [ExternalCalls] (h : Execution opts name text c)
-    (run : Objects.Returns c.typed r) (compiled : compileObjects opts argv name c N = some q)
-    (rel : Asm.Relocation) :
-    ∃ p, Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr) = .ok p ∧
-      Expand.expand_program abi.kind p = .ok q ∧
-    ∀ b, (ProgramBehaves (Csem.semantics c.tr.csyntax) b ↔ ObjectBehavior c.typed b) ∧
-      (ProgramBehaves (Asm.semantics abi.kind rel p) b ↔ ObjectBehavior c.typed b) ∧
-      (ProgramBehaves (Expanded.semantics abi.kind rel N q) b ↔ ObjectBehavior c.typed b) := by
-  obtain ⟨_, result⟩ := compileObjects_levels h run compiled
-  obtain ⟨p, before, expansion, asm⟩ := result.asm
-  refine ⟨p, before, expansion, fun b => ?_⟩
-  rw [objectBehavior_iff run]
-  exact ⟨result.csem b, asm rel b, result.expanded rel b⟩
+/-- The same with external functions. The external calls of the later
+    languages must have the meaning `X` where it is defined (`Agrees`). -/
+theorem compileLinked_levels (h : Execution opts name text c) {X : Objects.Model} (hX : Agrees X)
+    (run : Objects.Behaves X c.typed t r) (compiled : compileLinked opts argv name c N = some q) :
+    Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates t r) q := by
+  obtain ⟨passes, conversion, compiled⟩ := compileChecked_iff.mp compiled
+  exact levels trivial
+    (linkedUnit_behaviors conversion hX (h.object_linked passes hX.natural run)) compiled
 
 end LCC.AArch64.Integration

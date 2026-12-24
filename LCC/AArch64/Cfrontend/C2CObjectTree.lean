@@ -79,6 +79,12 @@ def trBinary (op : C.binary_operator) (s : Ctypes.type) (u : Option Ctypes.type)
       | .update o => do return .right (.Eassignop o (← x.place) y.value (← u) s)
       | .none => none
 
+/-- A call without arguments beyond the parameters. Csem has no others. -/
+def exact (t : Ctypes.type) (n : Nat) : Bool :=
+  match classify_fun t with
+  | .fun_case_f ts _ _ => n == ts.length
+  | .fun_default => false
+
 mutual
 /-- The conversion of an expression. -/
 def tr (K : Scope) : C.exp → Option Side
@@ -106,7 +112,9 @@ def tr (K : Scope) : C.exp → Option Side
   | .mk (.ECast u a) ty => do
       (Side.right (.Ecast (← tr K a).value (← K.names.type u))).at (← K.names.type ty)
   | .mk (.ECall f args) ty => do
-      return .right (.Ecall (← tr K f).value (← trArgs K args) (← K.names.type ty))
+      let x ← tr K f
+      guard (exact (typeof x.value) args.length)
+      return .right (.Ecall x.value (← trArgs K args) (← K.names.type ty))
   | .mk (.ECompound ..) _ => none
 
 def trArgs (K : Scope) : List C.exp → Option exprlist
@@ -223,6 +231,7 @@ theorem tr_type {e : C.exp} {x : Side} (h : tr K e = some x) :
     rw [ht, (Side.at_inv h).2]
   | ECall =>
     rw [tr] at h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
