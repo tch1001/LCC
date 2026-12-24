@@ -884,9 +884,7 @@ theorem number_converted {a : C.exp} (h : number a) (s t : Ctypes.type) :
       simp only [real, Option.mem_def] at hx
       cases k with
       | FLongDouble | FFloat16 => cases hx
-      | _ =>
-        obtain ⟨_, _, hx⟩ := Option.bind_eq_some_iff.mp hx
-        cases hx
+      | _ => cases hx
     | _ => simp [number] at h
   | ESizeof u =>
     refine key ((Γ.names.type u).map fun t => Vptrofs (POfs.repr (Γ.names.size t))) ?_ fun m => by
