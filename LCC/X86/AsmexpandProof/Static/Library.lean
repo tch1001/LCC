@@ -4,11 +4,56 @@
   return address either.
 -/
 import LCC.X86.AsmexpandProof.Static.Entry
+import LCC.X86.AsmexpandProof.OpenCheck
 
 namespace LCC.AsmexpandProof.Static
 open Asm Asmgen Asmgenproof Smallstep Ireg
 
 attribute [local instance] origin
+
+/-! ## Functions of the compiler's library -/
+
+/-- Known functions with a number as their result. -/
+def numerical : builtin_function → Bool
+  | .BI_standard f => match f with
+    | .BI_select _ | .BI_negl | .BI_addl | .BI_subl | .BI_mull => false
+    | _ => true
+  | .BI_platform _ => true
+
+theorem numerical_number {f : builtin_function} (n : numerical f = true) {vs : List Val} {v : Val}
+    (h : builtin_function_sem f vs = some v) : Open.number v = true := by
+  cases v with
+  | Vptr b o =>
+    exfalso
+    have ty := (builtin_function_sem f).bs_well_typed vs
+    rw [show (builtin_function_sem f).bs_sem vs = _ from h] at ty
+    cases f with
+    | BI_platform f => cases f <;> exact ty
+    | BI_standard f =>
+      cases f <;> first | exact ty | exact Bool.noConfusion n | skip
+      all_goals
+        rcases vs with _ | ⟨x, _ | ⟨y, _ | ⟨z, vs⟩⟩⟩ <;> try (cases h; done)
+      all_goals
+        cases x <;> try (cases h; done)
+      all_goals
+        first
+        | obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp (show Option.map (inj_num .Xlong) _ = _ from h)
+          cases h
+        | cases y <;> first
+          | (cases h; done)
+          | (have h : (if _ then none else some (Val.Vlong _)) = _ := h
+             split at h <;> cases h)
+          | (have h : (if _ then Val.Vlong _ else Val.Vundef) = _ := Option.some.inj h
+             split at h <;> cases h)
+  | _ => rfl
+
+/-- External functions that the expanded program may call. -/
+def okExternal (ef : ExternalFunction) : Bool :=
+  match Open.foreign ef with
+  | some (_, sg) => (Open.places sg).isSome
+  | none => match Open.helper ef with
+    | some (f, sg) => (Open.places sg).isSome && numerical f
+    | none => false
 
 /-- `F` gives external functions the meaning that they have in the source. -/
 structure Allowed [ExternalCalls] (F : Open.Meaning) : Prop where
@@ -200,27 +245,83 @@ theorem external_args {bound : Block} {ms : Mach.regset} {rs : regset} {sg : Sig
         exact slot (.head _) load
     | extcall_arg_twolong => cases hr
 
+/-- What a function does to its arguments, and how the target runs it. -/
+structure Answers [ExternalCalls] (F : Open.Meaning) (ge : Senv.T) (ef : ExternalFunction) (declared : Bool)
+    (sem : List Val → Mem → Option (Val × Trace)) : Prop where
+  run : ∀ {vs m t v m'}, external_call ef ge vs m t v m' → sem vs m = some (v, t) ∧ m' = m ∧
+    (declared = true → Val.has_type_list vs (proj_sig_args (ef_sig ef))) ∧ Open.number v = true
+  same : ∀ {vs m b lost v t v' t'}, sem vs (forget b lost m) = some (v, t) → sem vs m = some (v', t') → v' = v
+  step : ∀ {ge : genv} {rs : regset} {tm : Mem} {s t fb}, rs .PC = .Vptr fb POfs.zero →
+    Genv.find_funct_ptr ge fb = some (.External ef) →
+    Open.respond declared sem (ef_sig ef) rs tm = some (s, t) → Open.Step F ge (.State rs tm) t s
+
+theorem okExternal_answers [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {ef : ExternalFunction}
+    (ok : okExternal ef = true) (ge : Senv.T) : (∃ ps, Open.places (ef_sig ef) = some ps) ∧
+      ∃ declared sem, Answers F ge ef declared sem := by
+  unfold okExternal at ok
+  split at ok
+  · next name sg h =>
+    have sig := Open.foreign_sig h
+    subst sig
+    refine ⟨Option.isSome_iff_exists.mp ok, true, F name (ef_sig ef), ?_, allowed.same, ?_⟩
+    · intro vs m t v m' call
+      rw [Open.foreign_call h] at call
+      obtain ⟨h₁, h₂, h₃, h₄⟩ := allowed.known call
+      exact ⟨h₁, h₂, fun _ => h₃, h₄⟩
+    · intro ge rs tm s t fb pc fn run
+      have enter := Open.entered_iff.mpr ⟨fb, ef, pc, fn, h⟩
+      change Open.tick F _ _ = _
+      simp only [Open.tick, enter]
+      exact run
+  · next none =>
+    split at ok <;> try contradiction
+    next f sg h =>
+    have sig := Open.helper_sig h
+    subst sig
+    simp only [Bool.and_eq_true] at ok
+    refine ⟨Option.isSome_iff_exists.mp ok.1, false, Open.known f, ?_, ?_, ?_⟩
+    · intro vs m t v m' call
+      have sem := Open.helper_sem h call
+      exact ⟨by simp only [Open.known, sem.1, Option.map_some, sem.2.1], sem.2.2, nofun, numerical_number ok.2 sem.1⟩
+    · intro vs m b lost v t v' t' h h'
+      cases h.symm.trans h'
+      rfl
+    · intro ge rs tm s t fb pc fn run
+      have enter := Open.assisted_iff.mpr ⟨fb, ef, pc, fn, h⟩
+      have no : Open.entered ge rs = .none := by
+        cases e : Open.entered ge rs with
+        | none => rfl
+        | some x =>
+          obtain ⟨_, _, pc', fn', h'⟩ := Open.entered_iff.mp e
+          cases pc.symm.trans pc'
+          cases fn.symm.trans fn'
+          rw [none] at h'
+          contradiction
+      change Open.tick F _ _ = _
+      simp only [Open.tick, no, enter]
+      exact run
+
 /-- The step of an external function, from its entry to the return address. -/
-theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {name : String} {sg : Signature}
-    {ps : List Open.Place} {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
+theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {fb : Block} {ef : ExternalFunction}
+    {rs : regset} {ms : Mach.regset} {m' : Mem} {vs : List Val} {t : Trace} {v : Val}
     (shared : Shared (Genv.globalenv p).genv_next stk stackSize j m tm)
     (stack : Stack p xp stk stackSize j m tm s q) (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x)
     (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
     (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8))) (pc : rs .PC = .Vptr fb POfs.zero)
-    (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External (.EF_external name sg)))
-    (pl : Open.places sg = some ps)
+    (fn : Genv.find_funct_ptr (Genv.globalenv xp) fb = some (.External ef)) (ok : okExternal ef = true)
     (pass : Passed j ms rs)
-    (vec : sg.sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))
-    (args : Mach.extcall_arguments ms m (Mach.parent_sp s) sg vs)
-    (below : Mach.args_below (Genv.globalenv p) sg s)
-    (call : external_call (.EF_external name sg) (Genv.to_senv (Genv.globalenv p)) vs m t v m')
+    (vec : (ef_sig ef).sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))
+    (args : Mach.extcall_arguments ms m (Mach.parent_sp s) (ef_sig ef) vs)
+    (below : Mach.args_below (Genv.globalenv p) (ef_sig ef) s)
+    (call : external_call ef (Genv.to_senv (Genv.globalenv p)) vs m t v m')
     (blind : ∀ m₀, Mem.unchanged_on (fun b x => ¬Mach.return_slot (Genv.globalenv p) s b x) m m₀ →
-      ∃ v₀ m₀', external_call (.EF_external name sg) (Genv.to_senv (Genv.globalenv p)) vs m₀ t v₀ m₀') :
+      ∃ v₀ m₀', external_call ef (Genv.to_senv (Genv.globalenv p)) vs m₀ t v₀ m₀') :
     ∃ rs' tm', Open.Step F (Genv.globalenv xp) (.State rs tm) t (.State rs' tm') ∧ m' = m ∧
       rs' .PC = Mach.parent_ra s ∧ rs' (.IR RSP) = .Vptr stk (POfs.repr q) ∧
-      Related j (Mach.set_pair (loc_result sg) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) ∧
+      Related j (Mach.set_pair (loc_result (ef_sig ef)) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) ∧
       Shared (Genv.globalenv p).genv_next stk stackSize j m tm' ∧ Kept stk q j j m m tm tm' ∧
       ∀ x, Spare j m tm stk x → Spare j m tm' stk x := by
+  obtain ⟨⟨ps, pl⟩, declared, sem, ans⟩ := okExternal_answers allowed ok (Genv.to_senv (Genv.globalenv p))
   have big : stackSize ≤ POfs.max_unsigned := by decide
   obtain ⟨q16, _, qN⟩ := stack.bounds (by decide) (by decide)
   obtain ⟨ptr, _, tyra⟩ := stack.parent_ra shared.globals
@@ -228,12 +329,12 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
   obtain ⟨b, lost, same, inj⟩ := hidden_source stack shared free
   obtain ⟨v₀, m₀', call₀⟩ := blind _ same
   obtain ⟨ws, read, avs⟩ := external_args pass stack shared room below pl args
-  obtain ⟨j', w, m₂, call₂, hw, _⟩ := (external_call_spec (.EF_external name sg)).ec_mem_inject _ _ _ _ _ _ _ _ _ _
+  obtain ⟨j', w, m₂, call₂, hw, _⟩ := (external_call_spec ef).ec_mem_inject _ _ _ _ _ _ _ _ _ _
     (meminj_preserves_globals_symbols_inject (shared.symbols (Pos.le_refl _))) call₀ inj avs
-  obtain ⟨k, rfl, _, num⟩ := allowed.known (show ExternalCalls.external_functions_sem name sg _ vs m t v m' from call)
-  obtain ⟨k₀, _, _, _⟩ := allowed.known (show ExternalCalls.external_functions_sem name sg _ vs _ t v₀ m₀' from call₀)
-  obtain ⟨k₂, _, ty, num₂⟩ := allowed.known (show ExternalCalls.external_functions_sem name sg _ _ _ t w m₂ from call₂)
-  cases allowed.same k₀ k
+  obtain ⟨k, rfl, _, num⟩ := ans.run call
+  obtain ⟨k₀, _, _, _⟩ := ans.run call₀
+  obtain ⟨k₂, _, ty, num₂⟩ := ans.run call₂
+  cases ans.same k₀ k
   have hw := number_inject (j' := j) num hw
   -- the return address
   have sp_val : POfs.unsigned (POfs.repr (q - 8)) = q - 8 := unsigned_small (by omega) (by omega)
@@ -243,32 +344,30 @@ theorem external_step [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) {
       (by constructor)) tyra
   obtain ⟨sh, kept, keep⟩ := shared.forget (q := q - 8) fun x h₁ h₂ => free x h₁ (by omega)
   refine ⟨Pregmap.set .PC (Mach.parent_ra s) (Pregmap.set (.IR .RSP) (.Vptr stk (POfs.add (POfs.repr (q - 8)) (POfs.repr 8)))
-    (Pregmap.set (Open.outcome sg) w (Asm.undef_caller_save_regs rs))), _, ?_, rfl, rfl, congrArg (Val.Vptr stk) (caller_at q), ?_, sh, kept.weaken (by omega), keep⟩
-  · have run : Open.answer F name sg rs tm = some (Open.resumed (Open.outcome sg) w (Mach.parent_ra s) stk (POfs.repr (q - 8)) rs tm, t) := by
-      unfold Open.answer
+    (Pregmap.set (Open.outcome (ef_sig ef)) w (Asm.undef_caller_save_regs rs))), _, ?_, rfl, rfl, congrArg (Val.Vptr stk) (caller_at q), ?_, sh, kept.weaken (by omega), keep⟩
+  · refine ans.step pc fn ?_
+    have run : Open.respond declared sem (ef_sig ef) rs tm = some (Open.resumed (Open.outcome (ef_sig ef)) w (Mach.parent_ra s) stk (POfs.repr (q - 8)) rs tm, t) := by
+      unfold Open.respond
       rw [sp, pl]
       dsimp only [Option.bind_some]
       rw [read]
       dsimp only
-      rw [if_pos ⟨⟨by omega, vec⟩, Open.typed_iff.mpr ty⟩, sp_val, k₂, load]
+      rw [if_pos ⟨⟨by omega, vec⟩, by
+        cases declared with
+        | false => rfl
+        | true => exact Open.typed_iff.mpr (ty rfl)⟩, sp_val, k₂, load]
       dsimp only
       rw [if_pos num₂]
-    have enter : Open.entered (Genv.globalenv xp) rs = some (name, sg) := Open.entered_iff.mpr ⟨fb, pc, fn⟩
-    change Open.tick F _ _ = _
-    unfold Open.tick
-    dsimp only
-    rw [enter]
-    dsimp only
     rw [run]
     unfold Open.resumed
     rw [sp_val]
-  · obtain ⟨loc, reg⟩ := Open.outcome_cases sg
+  · obtain ⟨loc, reg⟩ := Open.outcome_cases (ef_sig ef)
     unfold loc_external_result at loc
-    cases res : loc_result sg with
+    cases res : loc_result (ef_sig ef) with
     | Twolong => rw [res] at loc; cases loc
     | One d =>
       rw [res] at loc
-      have loc : preg_of d = Open.outcome sg := by injection loc
+      have loc : preg_of d = Open.outcome (ef_sig ef) := by injection loc
       refine pass.returned hw ?_ fun r hr ha hs => ?_
       · rw [loc]
         rcases reg with reg | reg <;> rw [reg] <;> rfl

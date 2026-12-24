@@ -1,5 +1,5 @@
 /-
-  Static stack bounds.
+  Static stack bounds, and the external functions that calls may reach.
 
   The check reads the Asm program before the expansion. `need` assigns to
   each function the stack bytes that it and its callees use. A call through
@@ -57,6 +57,36 @@ def checkStack (p : Asm.program) (need : Block → Nat) (N : Int) : Bool :=
       decide (frameOf f ≤ need b) && callsFit ge defs need (frameOf f) (need b) f.fn_code
     | _ => true
 
+/-! ### Calls -/
+
+/-- If the function at `b` is external, the expanded program may call it. -/
+def blockOk (ge : Asm.genv) (b : Block) : Bool :=
+  match Genv.find_funct_ptr ge b with
+  | some (.External ef) => okExternal ef
+  | _ => true
+
+def calleeOk (ge : Asm.genv) (id : Ident) : Bool :=
+  match Genv.find_symbol ge id with
+  | some b => blockOk ge b
+  | none => true
+
+def pointerOk (defs : Defs) (sg : Signature) : Bool :=
+  defs.all fun
+    | (_, .Gfun (.External ef)) => !decide (ef_sig ef = sg) || okExternal ef
+    | _ => true
+
+/-- The expanded program may call every external function that a call of
+    this program can reach. -/
+def properProgram (p : Asm.program) : Bool :=
+  let ge := Genv.globalenv p
+  let defs := PTree.elements ge.genv_defs
+  defs.all fun
+    | (_, .Gfun (.Internal f)) => f.fn_code.all fun
+      | .Pcall_s id _ | .Pjmp_s id _ => calleeOk ge id
+      | .Pcall_r _ sg | .Pjmp_r _ sg => pointerOk defs sg
+      | _ => true
+    | _ => true
+
 /-- `main` has code. -/
 def internalMain (p : Asm.program) : Bool :=
   match Genv.find_symbol (Genv.globalenv p) p.prog_main with
@@ -105,7 +135,7 @@ def boundedStack (p : Asm.program) (N : Int) : Bool :=
 
 /-- Everything that the general proof asks of a program before its expansion. -/
 def staticCheck (p : Asm.program) : Bool :=
-  coveredProgram p && internalMain p && boundedStack p stackLimit
+  coveredProgram p && internalMain p && properProgram p && boundedStack p stackLimit
 
 /-! ## Correctness -/
 
@@ -315,6 +345,67 @@ theorem bounded_of_check (gen : Asmgenproof.match_prog p tp) (h : checkStack tp 
     · exact Int.ofNat_le.mp (callFits_spec gen (calls _ (sub _ hc)) find)
     · exact Int.ofNat_le.mp (pointerFits_spec gen (calls _ (sub _ hc)) sig)
 
+/-! ## Proper calls -/
+
+theorem calleeOk_spec (gen : Asmgenproof.match_prog p tp) {id : Ident} {b : Block} {ef : ExternalFunction}
+    (h : calleeOk (Genv.globalenv tp) id = true) (sym : Genv.find_symbol (Genv.globalenv p) id = some b)
+    (fn : Genv.find_funct_ptr (Genv.globalenv p) b = some (.External ef)) : okExternal ef = true := by
+  simpa [calleeOk, blockOk, (Asmgenproof.symbols_preserved p tp gen id).trans sym, external_kept gen fn] using h
+
+theorem pointerOk_spec (gen : Asmgenproof.match_prog p tp) {sg : Signature} {b : Block} {ef : ExternalFunction}
+    (h : pointerOk (PTree.elements (Genv.globalenv tp).genv_defs) sg = true)
+    (sig : Mach.has_signature (Genv.globalenv p) b sg)
+    (fn : Genv.find_funct_ptr (Genv.globalenv p) b = some (.External ef)) : okExternal ef = true := by
+  simpa [sig.external fn] using List.all_eq_true.mp h _
+    (PTree.elements_correct _ _ _ (Genv.find_funct_ptr_iff.mp (external_kept gen fn)))
+
+theorem proper_step [ExternalCalls] (gen : Asmgenproof.match_prog p tp) (h : properProgram tp = true)
+    {rao : Mach.Function → Mach.code → Ptrofs → Prop} {s s' : Mach.State} {t : Trace}
+    (wf : Mach.WfState (Genv.globalenv p) s) (st : Mach.Step rao (Genv.globalenv p) s t s') : Proper p s' := by
+  have member : ∀ {i : Mach.Instruction} {k c : Mach.code}, i :: k <:+ c → i ∈ c :=
+    fun h => h.subset (.head _)
+  have code : ∀ {b f}, Genv.find_funct_ptr (Genv.globalenv p) b = some (.Internal f) →
+      ∃ tc, transl_code f f.fn_code true = .ok tc ∧ ∀ i ∈ tc, (match i with
+        | .Pcall_s id _ | .Pjmp_s id _ => calleeOk (Genv.globalenv tp) id
+        | .Pcall_r _ sg | .Pjmp_r _ sg => pointerOk (PTree.elements (Genv.globalenv tp).genv_defs) sg
+        | _ => true) = true := by
+    intro b f fn
+    obtain ⟨tf, trf, fn'⟩ := internal_kept gen fn
+    obtain ⟨tc, tr, _, code⟩ := transf_shape trf
+    have all := List.all_eq_true.mp h _ (PTree.elements_correct _ _ _ (Genv.find_funct_ptr_iff.mp fn'))
+    exact ⟨tc, tr, fun i hi => List.all_eq_true.mp all i (by rw [code]; exact .tail _ hi)⟩
+  cases st with
+  | exec_Mcall s fb sp sig ros c ms m f f' ra find fn hra sg =>
+    intro ef ext
+    cases wf with
+    | wf_normal_state _ _ _ _ _ _ _ stack code' tail =>
+      cases fn.symm.trans code'
+      obtain ⟨tc, tr, all⟩ := code fn
+      rcases (calls_kept tr).1 _ _ (member tail) with ⟨g, rfl, hc⟩ | ⟨r, hc⟩
+      · exact calleeOk_spec gen (all _ hc) find ext
+      · exact pointerOk_spec gen (all _ hc) (sg trivial) ext
+  | exec_Mtailcall s fb b o sig ros c ms m f f' m' find fn _ _ _ _ sg =>
+    intro ef ext
+    cases wf with
+    | wf_normal_state _ _ _ _ _ _ _ stack code' tail =>
+      cases fn.symm.trans code'
+      obtain ⟨tc, tr, all⟩ := code fn
+      rcases (calls_kept tr).2 _ _ (member tail) with ⟨g, rfl, hc⟩ | ⟨r, hc⟩
+      · exact calleeOk_spec gen (all _ hc) find ext
+      · exact pointerOk_spec gen (all _ hc) (sg trivial) ext
+  | _ => trivial
+
+theorem proper_calls [ExternalCalls] (gen : Asmgenproof.match_prog p tp) (h : properProgram tp = true) :
+    ProperCalls p := by
+  intro s₀ t s t' s' init run last
+  suffices ∀ {s t s'}, Star (Mach.Step returns) (Genv.globalenv p) s t s' →
+      Mach.WfState (Genv.globalenv p) s → Mach.WfState (Genv.globalenv p) s' by
+    exact proper_step gen h (this run (Mach.wf_initial p init)) last
+  intro s t s' run
+  induction run with
+  | refl => exact id
+  | step st _ _ ih => exact fun wf => ih (Mach.wf_step _ _ st wf)
+
 /-- **A static bound.** -/
 theorem boundedStack_fits [ExternalCalls] (gen : Asmgenproof.match_prog p tp)
     (h : boundedStack tp stackLimit = true) : Fits p :=
@@ -327,7 +418,7 @@ theorem static_forward [ExternalCalls] [CompilerOptions] [Asmexpandaux.InternStr
     (gen : Asmgenproof.match_prog p tp) (check : staticCheck tp = true)
     (exp : Asmexpand.expand_program hooks tp = .ok xp) : ForwardSimulation (mach p) (Open.semantics F xp) := by
   simp only [staticCheck, Bool.and_eq_true] at check
-  exact expand_forward allowed (linked quiet gen check.1.1 exp) (internalMain_spec gen check.1.2)
-    (boundedStack_fits gen check.2)
+  exact expand_forward allowed (linked quiet gen check.1.1.1 exp) (internalMain_spec gen check.1.1.2)
+    (boundedStack_fits gen check.2) (proper_calls gen check.1.2)
 
 end LCC.AsmexpandProof.Static

@@ -76,17 +76,16 @@ theorem Holds.lookup {vs : Vars} {E : List (Nat × Block × Int)} (h : ListForal
 theorem bind_vars (hN : ge.genv_cenv = N.env) : ∀ (ps : List (C.ident × C.typ)) (xs ys : Vars)
     (E : List (Nat × Block × Int)) (vs : List Val) (m m' : Mem),
     ps.mapM (fun p => N.type p.2) = some (xs.map (·.2.2)) →
-    (∀ x ∈ xs, access_mode x.2.2 ≠ .By_copy) →
     ListForall2 (Holds N e) (xs ++ ys) E → bindParams N ps E vs m = some m' →
     bind_parameters ge e m (xs.map (·.2)) vs m'
-  | [], xs, ys, E, vs, m, m', ht, _, _, h => by
+  | [], xs, ys, E, vs, m, m', ht, _, h => by
       cases xs with
       | cons => simp at ht
       | nil =>
         cases vs with
         | nil => simp only [bindParams] at h; cases h; exact .bind_parameters_nil m
         | cons => simp [bindParams] at h
-  | p :: ps, xs, ys, E, vs, m, m', ht, hf, hE, h => by
+  | p :: ps, xs, ys, E, vs, m, m', ht, hE, h => by
       rw [List.mapM_cons] at ht
       obtain ⟨t, htp, ht⟩ := Option.bind_eq_some_iff.mp ht
       obtain ⟨ts, hts, ht⟩ := Option.bind_eq_some_iff.mp ht
@@ -105,7 +104,7 @@ theorem bind_vars (hN : ge.genv_cenv = N.env) : ∀ (ps : List (C.ident × C.typ
           simp only [bindParams, htp, Option.bind_eq_bind, Option.bind_some] at h
           obtain ⟨⟨_, m₁, Z⟩, ha, h⟩ := Option.bind_eq_some_iff.mp h
           refine .bind_parameters_cons _ _ _ _ _ _ v _ _ _ hx.2.1 ?_
-            (bind_vars hN ps xs ys E vs m₁ m' hts (fun y hy => hf y (by simp [hy])) hE h)
+            (bind_vars hN ps xs ys E vs m₁ m' hts hE h)
           unfold assign at ha
           split at ha
           · rename_i chunk hm
@@ -113,7 +112,23 @@ theorem bind_vars (hN : ge.genv_cenv = N.env) : ∀ (ps : List (C.ident × C.typ
             obtain ⟨m₂, hs, ha⟩ := Option.bind_eq_some_iff.mp ha
             cases ha
             exact .assign_loc_value _ _ _ hm (by simpa [guard] using hv) hs
-          · rename_i hm; exact absurd hm (hf x (by simp))
+          · rename_i hm
+            split at ha
+            · rename_i c q
+              obtain ⟨hg, ha⟩ := guard_inv ha
+              obtain ⟨bytes, hl, ha⟩ := Option.bind_eq_some_iff.mp ha
+              obtain ⟨m₂, hs, ha⟩ := Option.bind_eq_some_iff.mp ha
+              cases ha
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+              have h₁ := hg.1.1
+              have h₂ := hg.1.2
+              have h₃ := hg.2
+              rw [← hN] at h₁ h₂
+              refine .assign_loc_copy _ _ _ _ hm h₁ h₂ ?_ (by rw [hN]; exact hl) hs
+              rw [hN]
+              simp only [separate, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, decide_eq_true_eq] at h₃
+              tauto
+            · contradiction
           · contradiction
 
 /-! ## The end of the activation -/

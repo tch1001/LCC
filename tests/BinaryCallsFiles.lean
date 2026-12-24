@@ -6,7 +6,8 @@
    with their run, and the static check has to refuse them. Calls to `write`,
    `strlen`, `printf` and other functions are answered by a console which
    reads the registers and the memory of the machine. The text has to be that
-   of the native run. The Asm is that of the program with an import for each
+   of the native run. Programs with long runs are not run, only their
+   certificates are checked. The Asm is that of the program with an import for each
    kind of call with extra arguments. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
@@ -18,6 +19,8 @@ import LCC.Driver.Integration.ObjectWide
 open LCC LCC.Binary LCC.Binary.Calls LCC.Integration
 
 private def fail (msg : String) : IO α := throw (IO.userError msg)
+
+private def say (msg : String) : IO Unit := do (← IO.getStdout).putStr (msg ++ "\n")
 
 private def flagPattern (mask : Nat) : Calls.Flags
   | .CF => mask.testBit 0
@@ -101,7 +104,7 @@ private def tabulated (s : Calls.State) : Calls.State :=
 /-- Replay from the caller used in the proof of inhabitation, with other
     registers, flags, stack contents, addresses and undefined flags. The
     result is the printed text. -/
-private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array Nat) (depth : Nat)
+private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array (Nat × Option Import)) (depth : Nat)
     (n : LCC.Int32) (tr : Trace) (seed : Nat) : IO Unit := do
   -- Absolute addresses in the image are right at one place only.
   let bias := if T.any Fn.fixed then 0 else seed * 0x10000000
@@ -118,11 +121,10 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
   let mut s := entry
   let mut count := 0
   let mut out : Array Event := #[]
-  let gates := main.imports
-  for pc in pcs do
+  for (pc,gate) in pcs do
     if s.regs rsp == entry.regs rsp + 8 then fail "returned too early"
     unless s.rip == BitVec.ofNat 64 (bias+pc) do fail s!"machine at {s.rip}, expected {bias+pc}"
-    let next : Option (State × Trace) := match gates.find? fun x => decide (x.addr = pc) with
+    let next : Option (State × Trace) := match gate with
       | some x => invoke x (seed*23+count) lo s
       | none => (Calls.step (flagPattern (seed*19+count*13)) s).map fun t => (t,[])
     let some (t,e) := next | fail s!"step failed at {pc}"
@@ -173,8 +175,15 @@ private structure Expected where
   /-- Whether external functions are called. -/
   «open» : Bool
 
-private def Expected.pcs (x : Expected) (T : List Fn) : Array Nat :=
-  x.states.flatMap fun st => (External.visited T st).toArray
+/-- Addresses of the instructions, and the external functions entered there.
+    Several of them may have one address: `printf` has one import for each
+    kind of its extra arguments. -/
+private def Expected.pcs (x : Expected) (T : List Fn) : Array (Nat × Option Import) :=
+  x.states.flatMap fun st => (External.visited T st).toArray.map fun a => (a,
+    match st with
+    | .State rs _ => match rs .PC with
+      | .Vptr b _ => T.head?.bind fun f => f.imports.find? fun y => decide (y.block = b)
+      | _ => none)
 
 private def Expected.long (x : Expected) : Bool := 20000 < x.states.size
 
@@ -183,13 +192,17 @@ private def Expected.run (x : Expected) (T : List Fn) (V : List Var) (seeds : Li
   let pcs := x.pcs T
   for seed in seeds do replay T V main x.last pcs x.depth x.result x.events seed
 
+private def Expected.measured (x : Expected) : Option Nat → Bool
+  | some d => d = x.depth
+  | none => false
+
 private def Expected.pair (x : Expected) (nm : Ident → String) (obj exe : ByteArray) : Bool :=
-  if x.guarded then checkRun nm x.p obj exe (x.states.size+1) == some x.depth else Calls.check nm x.p obj exe
+  if x.guarded then x.measured (checkRun nm x.p obj exe (x.states.size+1)) else Calls.check nm x.p obj exe
 
 private def Expected.image (x : Expected) (nm : Ident → String) (exe : ByteArray) : Bool :=
   if x.guarded then
-    (if x.open then checkImageWith console nm x.p exe (x.states.size+1) else checkImageRun nm x.p exe (x.states.size+1)) ==
-      some x.depth
+    x.measured <|
+      if x.open then checkImageWith console nm x.p exe (x.states.size+1) else checkImageRun nm x.p exe (x.states.size+1)
   else checkImage nm x.p exe
 
 private def expect (source : String) (p : Asm.program) (guarded «open» : Bool) : IO Expected := do
@@ -204,6 +217,9 @@ private def expect (source : String) (p : Asm.program) (guarded «open» : Bool)
   return x
 
 private def bit (i : Nat) : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
+
+private def constants (T : List Fn) : List (Nat × Bytes) :=
+  (T.flatMap Fn.pool).foldl (fun l x => if l.any fun y => decide (y = x) then l else l ++ [x]) []
 
 /-- One changed bit at every byte of code and data, in the object, the
     image or both. Changes of the image are also given to the certificates
@@ -271,6 +287,13 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
         x.run T' V' [5]
         equivalent := equivalent+1
       else mutations := mutations+1
+  -- Constants outside of the variables, as of floating point.
+  let pool := constants T
+  for (a,b) in pool do
+    let some g := (segments exe).find? fun g => decide (g.Contains a b.length) | fail "constant is not loaded"
+    for i in [0:b.length] do
+      if x.image nm (changed exe (g.off + (a - g.addr) + i) (bit i)) then fail s!"accepted modified constant {a}+{i}"
+      mutations := mutations+1
   -- Every bit of the relocation table which gives an address to a variable.
   if let (some a,some n) := (tag exe 7,tag exe 8) then
     if let some g := (segments exe).find? fun g => decide (g.Contains a n) then
@@ -309,7 +332,25 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
           if door e y.name = some y.addr || i % 8 = j && x.image nm e then
             fail s!"accepted modified import {y.name} at {a}+{i}, bit {j}"
           mutations := mutations+1
-  return s!"{report}, image: {mutations} mutations rejected, {equivalent} redundant encodings"
+  return s!"{report}, {pool.length} constants, image: {mutations} mutations rejected, {equivalent} redundant encodings"
+
+/-- The certificates alone, for programs with long runs: this theorem holds
+    for the depth of the whole stack. A sample of changed bits is refused. -/
+private def checkStatic (nm : Ident → String) (p : Asm.program) (exe : ByteArray) : IO String := do
+  let u : Calls.Image := ⟨nm,p,exe⟩
+  unless checkImage nm p exe do fail "rejected image"
+  let some (T,V) := u.table | fail "no table"
+  let mut mutations := 0
+  for f in T do
+    let some ⟨(s,g),_⟩ := u.at 2 f.id | fail "unlocated"
+    for k in [0:4] do
+      let i := (k*(f.body.length/4) + k) % f.body.length
+      let T' := damaged T f.id i (bit i).toNat
+      unless certified p T' V do
+        if checkImage nm p (changed exe (g.off + (s.addr - g.addr) + i) (bit i)) then
+          fail s!"accepted modified {nm f.id}+{i}"
+        mutations := mutations+1
+  return s!"{T.length} functions, {V.length} variables, {(constants T).length} constants, image: {mutations} mutations rejected"
 
 private def checkFiles (mode source preprocessed object image status output : String) : IO Unit := do
   let some c := capture {} source (← IO.FS.readFile preprocessed) | fail s!"frontend failed on {source}"
@@ -319,6 +360,9 @@ private def checkFiles (mode source preprocessed object image status output : St
   let .ok p := expand {} tr p | fail s!"expansion failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
+  if mode = "static" then
+    say s!"{source} {image} not run, {← checkStatic (names atoms) p exe}"
+    return
   let «open» := mode = "print" || mode = "run-print"
   let x ← expect source p (mode = "run" || mode = "run-image" || mode = "run-print") «open»
   unless printed x.events == (← IO.FS.readBinFile output).toList.map UInt8.toNat do fail s!"another output of {source}"
@@ -328,10 +372,10 @@ private def checkFiles (mode source preprocessed object image status output : St
   let report := s!"{source} {image}{shown} returned {x.result.toInt} in {← checkAlone (names atoms) x exe}"
   if mode = "pair" || mode = "run" then
     let (mutations,equivalent) ← checkPair (names atoms) x obj exe
-    IO.println s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
+    say s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
   else
     if x.pair (names atoms) obj exe then fail s!"unexpected support by the pair check of {source}"
-    IO.println report
+    say report
 
 def main : List String → IO Unit
   | [] => pure ()

@@ -119,8 +119,8 @@ section
 variable {X : Model} {N : Names} {Λ Λ' : Layout} {code code' : Block → Option Callee} {n : Nat}
 
 /-- The defined functions have no inner declarations. -/
-def Flat (N : Names) (code : Block → Option Callee) : Prop :=
-  ∀ b f, code b = some (.defined f) → nested f.fd_body = [] ∧ flatParams N f
+def Flat (code : Block → Option Callee) : Prop :=
+  ∀ b f, code b = some (.defined f) → nested f.fd_body = []
 
 /-- The typed program next to its image `Λ'`, `code'` in the program's
     blocks, which exist on the right. -/
@@ -144,7 +144,7 @@ theorem Global.mono {u : World} (hw : w ≤ u) (h : Global Λ' code' w Λ code) 
   codes b f hf := hw.right (h.codes b f hf)
   back i b' f hb hf := let ⟨b, hs, hm, hc⟩ := h.back i b' f hb hf; ⟨b, hs, hm.mono hw, hc⟩
 
-theorem Global.flat (h : Global Λ' code' w Λ code) (hp : Flat N code') : Flat N code :=
+theorem Global.flat (h : Global Λ' code' w Λ code) (hp : Flat code') : Flat code :=
   fun b f hf => let ⟨b', _, hf'⟩ := h.code b _ hf; hp b' f hf'
 
 /-- In its own blocks the program is its own image. -/
@@ -159,7 +159,7 @@ theorem Global.own (h : Global Λ' code' w Λ code) (hm : ∀ {b}, valid_block w
   back _ b' _ hb hf := ⟨b', hb, if_pos (hm (h.symbols _ b' hb)), hf⟩
 
 /-- Functions without inner declarations stay as they are. -/
-theorem call_lower (hp : Flat N code) : ∀ n,
+theorem call_lower (hp : Flat code) : ∀ n,
     callWith X N Λ (fun b => (code b).map (Callee.lower N)) n = callWith X N Λ code n
   | 0 => by funext b t vs m; rfl
   | n+1 => by
@@ -172,10 +172,10 @@ theorem call_lower (hp : Flat N code) : ∀ n,
       | external => rfl
       | defined f =>
         simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, Callee.lower, lower_type,
-          runFun_lower (hp b f hc).1]
+          runFun_lower (hp b f hc)]
         rfl
 
-theorem call_rel (hX : X.Natural) (hp : Flat N code') (h : Global Λ' code' w Λ code) (n : Nat) :
+theorem call_rel (hX : X.Natural) (hp : Flat code') (h : Global Λ' code' w Λ code) (n : Nat) :
     OracleRel w (callWith X N Λ code n) (callWith X N Λ' code' n) := by
   rw [← call_lower hp]
   refine callWith_sim hX (fun b f hf => ?_) h.layout (Nat.le_refl n)
@@ -297,7 +297,7 @@ theorem tidy_args (hr : Realizes w j σ m) (ha : ListRel u vs vs₀) (hv : Val.i
 /-- The call from the program's memory, and what its result says about the
     cells of the caller. -/
 theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
-    (hp : Flat N code') (hu : w ≤ u)
+    (hp : Flat code') (hu : w ≤ u)
     (hk : Keeps w.left u.left) (hg : Global Λ' code' w Λ code) (ha : ListRel u vs vs₀)
     (hv : Val.inject_list j vs vs') (hb : j b = some (b', 0))
     (hc : callWith X N Λ code n b t vs u.left = some (v, L₁, Z))
@@ -342,7 +342,7 @@ theorem call_moved (hr : Realizes w j σ m) (hX : X.Natural) (hX' : X.Local)
       cases this
       exact hglobal hbc
   -- the typed run from the tidy copy
-  have hsim := call_rel hX hp hg₁ n w₁ w₁.le_refl b b' hb₁ t vs vs₂ (by
+  have hsim := call_rel (N := N) hX hp hg₁ n w₁ w₁.le_refl b b' hb₁ t vs vs₂ (by
     unfold ListRel CSemantics.Objects.World.rel; rw [hw₁]; exact hvs)
   obtain ⟨v₂, Z', u₁, hle, hM, hagree, hlog, hrel⟩ := (hφ b t vs).moved hc
     (by rw [hl₁]; exact Mem.mask_agree _ _) hsim

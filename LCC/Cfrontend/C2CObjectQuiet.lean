@@ -412,6 +412,14 @@ theorem events_before (n : Block) (X : Log) : events (before n X) = events X := 
 
 variable {N : Names} {Λ : Layout}
 
+theorem events_paramReads : ∀ (ps : List (C.ident × C.typ)) (vs : List Val), events (paramReads N ps vs) = []
+  | [], _ | _ :: _, [] => rfl
+  | (_, t) :: ps, v :: vs => by
+      simp only [paramReads, events_append, events_paramReads ps vs, List.append_nil]
+      split
+      · unfold copied; split <;> rfl
+      · rfl
+
 theorem runFun_quiet (hφ : QuietOracle φ) (n : Nat) (f : C.fundef) (vs : List Val) (m : Mem) :
     Quiet (runFun N Λ φ n f vs m) := by
   unfold runFun
@@ -421,7 +429,7 @@ theorem runFun_quiet (hφ : QuietOracle φ) (n : Nat) (f : C.fundef) (vs : List 
   refine .fixed fun m₂ _ => .bind (run_quiet (Γ := ⟨N, Λ, φ, E⟩) hφ n _ _) fun o m X hX => ?_
   refine .bind (finish_quiet (fun l m => resume_quiet (Γ := ⟨N, Λ, φ, E⟩) hφ n _ _ m) n o m X hX)
     fun _ _ _ hY => .fixed fun _ _ => .done ?_
-  rw [events_settle, events_before, hY]
+  rw [events_settle, events_before, events_append, events_paramReads, hY]; rfl
 
 theorem callWith_quiet (code : Block → Option Callee) :
     ∀ n, QuietOracle (callWith Model.none N Λ code n)

@@ -44,6 +44,13 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms checkImageWith_inhabited
 #print axioms Answers.unique
 #print axioms AsmexpandProof.Open.meaning_iff
+#print axioms Env.Good.means
+#print axioms Facts.constant_step
+#print axioms Facts.anyV_step
+#print axioms compare_floats_rel
+#print axioms to_bits_neg
+#print axioms Entered.arguments
+#print axioms Entered.answered
 /-! ## Decoder -/
 
 private def dec (bs : Bytes) := decode.run bs
@@ -77,6 +84,21 @@ private def dec (bs : Bytes) := decode.run bs
 #guard dec [0x66,0x89,0x08] == some ⟨3,.move (.store .b2 1) ⟨some 0,none,0⟩⟩
 #guard (dec [0x8b,0x05,0,0,0]).isNone           -- truncated displacement
 
+-- Scalar floating point, and 64-bit operations with an operand in memory.
+#guard dec [0x66,0x0f,0x28,0xc1] == some ⟨4,.vector (.copy 0 1)⟩
+#guard dec [0xf2,0x0f,0x58,0xc1] == some ⟨4,.vector (.arith true .add 0 1)⟩
+#guard dec [0xf3,0x45,0x0f,0x5e,0xc1] == some ⟨5,.vector (.arith false .div 8 9)⟩
+#guard dec [0x66,0x0f,0x2f,0xc1] == some ⟨4,.vector (.compare true 0 1)⟩
+#guard dec [0xf2,0x48,0x0f,0x2c,0xc1] == some ⟨5,.vector (.toInt true true 0 1)⟩
+#guard dec [0xf3,0x0f,0x2a,0xc1] == some ⟨4,.vector (.ofInt false false 0 1)⟩
+#guard (dec [0xf2,0x48,0x0f,0x2d,0xc1]).isNone   -- conversion with rounding
+#guard (dec [0x66,0x0f,0x58,0xc1]).isNone        -- packed addition
+#guard (dec [0xf2,0xf3,0x0f,0x58,0xc1]).isNone   -- two prefixes
+#guard dec [0x48,0x03,0x05,0,1,0,0] == some ⟨7,.constant (some .add) 0 256⟩
+#guard dec [0x48,0x0f,0xaf,0x0d,0,1,0,0] == some ⟨8,.constant none 1 256⟩
+#guard (dec [0x03,0x05,0,1,0,0]).isNone          -- 32 bits
+#guard (dec [0x48,0x03,0x06]).isNone             -- through a register
+
 /-! ## Machine steps -/
 
 private def state (code : Bytes) (regs : List (Reg × Word) := []) : Calls.State :=
@@ -107,21 +129,40 @@ private def one (code : Bytes) (regs : List (Reg × Word) := []) := step (fun _ 
 #guard (one [0x48,0xf7,0xf1] [(0,7),(1,2)]).map (·.flags .ZF) == some true
 #guard (one [0x39,0xc1] [(0,7),(1,2)]).map (·.flags .ZF) == some false
 
+-- Floating point. 1 + 2 = 3, the comparison with a NaN sets ZF, PF and CF,
+-- and a conversion out of range gives the smallest integer.
+private def fp (code : Bytes) (a b : Word) :=
+  step (fun _ => true) { state code with xmm := fun r => if r = 0 then a else if r = 1 then b else 0 }
+private def nan : Word := 0x7ff8000000000000
+#guard (fp [0xf2,0x0f,0x58,0xc1] 0x3ff0000000000000 0x4000000000000000).map (·.xmm 0) == some 0x4008000000000000
+#guard (fp [0x66,0x0f,0x2f,0xc1] nan 0).map (fun s => (s.flags .ZF,s.flags .PF,s.flags .CF)) == some (true,true,true)
+#guard (fp [0x66,0x0f,0x2f,0xc1] 0 0x4000000000000000).map (fun s => (s.flags .ZF,s.flags .PF,s.flags .CF)) ==
+  some (false,false,true)
+#guard (fp [0xf2,0x0f,0x2c,0xc1] 0 0xc008000000000000).map (·.regs 0) == some 0xfffffffd
+#guard (fp [0xf2,0x0f,0x2c,0xc1] 0 nan).map (·.regs 0) == some 0x80000000
+#guard (fp [0xf2,0x48,0x0f,0x2c,0xc1] 0 0x7fefffffffffffff).map (·.regs 0) == some 0x8000000000000000
+-- The second operand of ADD is behind the instruction.
+#guard (one [0x48,0x03,0x05,0,0,0,0,5,0,0,0,0,0,0,1] [(0,2)]).map (·.regs 0) == some 0x100000000000007
+
 /-! ## Certificates
 
 Each function is given by its Asm code, the bytes of every instruction and
 the number of argument bytes, with certificates proposed by the inference. -/
 
 private def f : Ident := .xH
-private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Fn :=
+private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := [])
+    (pool : List (Nat × Bytes) := []) : Fn :=
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false,[],[]⟩
+  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false,[],pool⟩
 /-- One variable of 16 bytes. -/
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0),false⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
   let g := make code args given
+  closed [g] && g.sound [g] [v]
+private def with_ (pool : List (Nat × Bytes)) (code : List (Asm.Instruction × Bytes)) : Bool :=
+  let g := make code 0 [] pool
   closed [g] && g.sound [g] [v]
 /-- Accepted under conditions on the run, and not without. -/
 private def conditional (code : List (Asm.Instruction × Bytes)) : Bool :=
@@ -219,6 +260,29 @@ private def reload : Asm.Instruction × Bytes := (.Pmovq_rm .RCX (sp 0),[0x48,0x
 #guard accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,reload,put,leave,ret]
 #guard !accepted [enter,(address.1,[0x48,0x8d,0x0d,0xf5,0x0f,0,0]),spill,
   (.Pmovq_mr (sp 0) .RDX,[0x48,0x89,0x14,0x24]),reload,put,leave,ret]
+
+/-! ## Constants in memory -/
+
+private def one' : LCC.Float := Float.of_bits 0x3ff0000000000000
+private def bytes1 : Bytes := [0,0,0,0,0,0,0xf0,0x3f]
+private def fconst : Asm.Instruction × Bytes := (.Pmovsd_fi .XMM0 one',[0xf2,0x0f,0x10,0x05,0xf8,0x0f,0,0])
+#guard with_ [(0x2000,bytes1)] [fconst,ret]
+#guard !with_ [(0x2000,bytes1.set 0 1)] [fconst,ret]              -- another number
+#guard !with_ [(0x2001,bytes1)] [fconst,ret]                      -- another place
+#guard !with_ [] [fconst,ret]
+#guard !with_ [(0x2000,bytes1)] [(.Pmovss_fi .XMM0 (Float32'.of_bits 0),fconst.2),ret]
+private def big : Asm.Instruction × Bytes := (.Pandq_ri .RAX 0x3ff0000000000000,[0x48,0x23,0x05,0xf9,0x0f,0,0])
+#guard with_ [(0x2000,bytes1)] [big,ret]
+#guard !with_ [(0x2000,bytes1.set 6 0xe0)] [big,ret]
+#guard !with_ [(0x2000,bytes1)] [(big.1,big.2.set 1 0x0b),ret]    -- OR
+-- The sign is changed by a mask of 16 bytes, of which 8 matter.
+private def negate : Asm.Instruction × Bytes := (.Pnegd .XMM0,[0x66,0x0f,0x57,0x05,0xf8,0x0f,0,0])
+private def mask : Bytes := [0,0,0,0,0,0,0,0x80,0,0,0,0,0,0,0,0]
+#guard with_ [(0x2000,mask)] [negate,ret]
+#guard !with_ [(0x2000,mask.set 7 0x81)] [negate,ret]
+#guard !with_ [(0x2000,mask.take 7)] [negate,ret]
+#guard accepted [enter,(.Pmovsd_mf (sp 0) .XMM1,[0xf2,0x0f,0x11,0x0c,0x24]),leave,ret]
+#guard !accepted [enter,(.Pmovsd_mf (sp 8) .XMM1,[0xf2,0x0f,0x11,0x4c,0x24,8]),leave,ret]  -- return address
 
 /-! ## Merged constants
 
