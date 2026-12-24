@@ -54,7 +54,7 @@ theorem FloatRel.set {w rs xmm} (h : FloatRel w rs xmm) {d v x} (hv : Rel w v x)
 /-! ## Machine effects outside the destination -/
 
 def Move.writes : Move → List Reg
-  | .load _ _ d | .lea d => [d]
+  | .load _ _ d | .merge _ d | .lea d => [d]
   | .store .. | .loadV .. | .storeV .. | .mask .. => []
 
 def Vector.writes : Vector → List Reg
@@ -63,7 +63,7 @@ def Vector.writes : Vector → List Reg
 
 def Op.writes : Op → List Reg
   | .mov _ d _ | .literal d _ | .lea32 d _ | .lea64 d _ | .load _ d _ | .unary _ _ d
-  | .mul _ d _ _ | .shift _ _ d _ | .cmov _ d _ | .setcc _ d | .movzb d _ | .movslq d _
+  | .mul _ d _ _ | .shift _ _ d _ | .cmov _ d _ | .setcc _ d | .movzb d _ | .movslq d _ | .widen d _
   | .narrow _ _ d _ | .shld d _ _ => [d]
   | .vector k => k.writes
   | .move m _ | .rip m _ => m.writes
@@ -73,13 +73,14 @@ def Op.writes : Op → List Reg
   | .extend _ => [2]
   | .store .. | .jmp .. | .jmpReg _ => []
   | .call _ | .callReg _ | .ret => [rsp]
+  | .movs .. => [1,6,7]
 
 theorem set_other {regs : Reg → Word} {d r x} (h : r ≠ d) : set regs d x r = regs r := if_neg h
 
 theorem Move.exec_writes {m : Move} {p s} {r : Reg} (hr : r ∉ m.writes) :
     (m.exec p s).regs r = s.regs r := by
   cases m with
-  | load | lea => exact set_other fun e => hr (by simp [Move.writes, e])
+  | load | merge | lea => exact set_other fun e => hr (by simp [Move.writes, e])
   | store | loadV | storeV | mask => rfl
 
 theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k.exec s).regs r = s.regs r := by
@@ -109,7 +110,7 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     cases h
     exact Move.exec_writes hr
   | vector => cases h; exact Vector.exec_writes hr
-  | literal | lea32 | lea64 | setcc | movzb | movslq | narrow | shld =>
+  | literal | lea32 | lea64 | setcc | movzb | movslq | widen | narrow | shld =>
     cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
   | load wide =>
     cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
@@ -137,6 +138,11 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     · exact set_other fun e => hr (by simp [Op.writes, e])
     · rfl
   | store wide => simp only [Op.exec] at h; injection h with h; subst h; rfl
+  | movs rep =>
+    simp only [Op.writes, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr
+    cases rep <;> cases h
+    · exact (set_other hr.2.2).trans (set_other hr.2.1)
+    · exact (set_other hr.1).trans ((set_other hr.2.2).trans (set_other hr.2.1))
   | jmp | jmpReg => cases h; rfl
   | extend wide =>
     cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
@@ -180,6 +186,179 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
       cases wide <;> simp only [Op.exec, if_true, if_false, Bool.false_eq_true] at h <;>
         injection h with h <;> subst h <;>
         exact set_other fun e => hr (by simp [Op.writes, e])
+
+/-! ## Small results
+
+A register whose upper half is zero may be used as a 64-bit index where Asm
+only knows a 32-bit integer. -/
+
+/-- Written registers which get a value below 2^32. -/
+def Op.narrows : Op → List Reg
+  | .mov false d _ | .lea32 d _ | .load false d _ | .unary false _ d | .mul false d _ _ | .shift false _ d _
+  | .movzb d _ | .shld d _ _ | .vector (.toInt _ false d _) => [d]
+  | .narrow n _ d _ | .move (.load n _ d) _ | .rip (.load n _ d) _ => if n = .b8 then [] else [d]
+  | .alu false k d _ => if k = .cmp ∨ k = .test then [] else [d]
+  | .literal d n => if n.toNat < 2^32 then [d] else []
+  | .mulPair false .. | .divPair false .. => [0,2]
+  | .extend false => [2]
+  | _ => []
+
+/-- A copied register. -/
+def Op.copied (S : List Reg) : Op → List Reg
+  | .mov true d x => if x ∈ S ∧ x ≠ rsp then [d] else []
+  | _ => []
+
+/-- The registers below 2^32 after an operation. Nothing is said of RSP. -/
+def Op.short (S : List Reg) (op : Op) : List Reg :=
+  op.narrows ++ op.copied S ++ S.filter (· ∉ op.writes)
+
+def Short (S : List Reg) (regs : Reg → Word) : Prop := ∀ r ∈ S, r ≠ rsp → (regs r).toNat < 2^32
+
+theorem wide_short (v : LCC.Int32) : (v.setWidth 64).toNat < 2^32 := by
+  rw [BitVec.toNat_setWidth]
+  omega
+
+theorem set32_short {regs : Reg → Word} {d v} : (set32 regs d v d).toNat < 2^32 := by
+  rw [show set32 regs d v d = v.setWidth 64 from if_pos rfl]
+  exact wide_short v
+
+theorem extend_short {n : Size} {sign x} (h : n ≠ .b8) : (n.extend sign x).toNat < 2^32 := by
+  cases n with
+  | b8 => exact (h rfl).elim
+  | b4 => exact wide_short _
+  | _ => cases sign <;> simp only [Size.extend] <;> first | exact wide_short _ | (simp; omega)
+
+theorem Op.exec_narrows {op : Op} {next choice s t} (h : op.exec next choice s = some t)
+    {r : Reg} (hr : r ∈ op.narrows) : (t.regs r).toNat < 2^32 := by
+  have at_ : ∀ {regs : Reg → Word} {d : Reg} {v : Word}, r ∈ [d] → v.toNat < 2^32 → (set regs d v r).toNat < 2^32 := by
+    intro regs d v hm hv
+    rw [List.mem_singleton.mp hm, show set regs d v d = v from if_pos rfl]
+    exact hv
+  cases op with
+  | mov wide =>
+    cases wide with
+    | true => exact nomatch hr
+    | false => cases h; exact at_ hr (wide_short _)
+  | lea32 => cases h; exact at_ hr (wide_short _)
+  | literal d n =>
+    cases h
+    replace hr : r ∈ (if _ then _ else _) := hr
+    by_cases hn : n.toNat < 2^32
+    · rw [if_pos hn] at hr; exact at_ hr hn
+    · rw [if_neg hn] at hr; exact nomatch hr
+  | load wide =>
+    cases wide with
+    | true => exact nomatch hr
+    | false => cases h; exact at_ hr (wide_short _)
+  | movzb =>
+    cases h
+    exact at_ hr (by rw [BitVec.toNat_setWidth, BitVec.toNat_setWidth]; omega)
+  | narrow n sign d x =>
+    cases h
+    replace hr : r ∈ (if _ then _ else _) := hr
+    by_cases hn : n = .b8
+    · rw [if_pos hn] at hr; exact nomatch hr
+    · rw [if_neg hn] at hr; exact at_ hr (extend_short hn)
+  | shld d x n =>
+    simp only [Op.exec] at h
+    injection h with h; subst h
+    exact at_ hr (wide_short _)
+  | move m a | rip m a =>
+    cases m with
+    | load n =>
+      cases h
+      replace hr : r ∈ (if _ then _ else _) := hr
+      by_cases hn : n = .b8
+      · rw [if_pos hn] at hr; exact nomatch hr
+      · rw [if_neg hn] at hr; exact at_ hr (extend_short hn)
+    | _ => exact nomatch hr
+  | vector k =>
+    cases k with
+    | toInt double wide =>
+      cases wide with
+      | true => exact nomatch hr
+      | false => cases double <;> cases h <;> exact at_ hr (wide_short _)
+    | _ => exact nomatch hr
+  | unary wide kind =>
+    cases wide with
+    | true => exact nomatch hr
+    | false =>
+      cases kind <;> simp only [Op.exec, if_false, Bool.false_eq_true] at h <;>
+        injection h with h <;> subst h <;> exact at_ hr (wide_short _)
+  | mul wide =>
+    cases wide with
+    | true => exact nomatch hr
+    | false =>
+      simp only [Op.exec, if_false, Bool.false_eq_true] at h
+      generalize multiply true _ _ = p at h
+      injection h with h; subst h; exact at_ hr (wide_short _)
+  | shift wide =>
+    cases wide with
+    | true => exact nomatch hr
+    | false =>
+      simp only [Op.exec, if_false, Bool.false_eq_true] at h
+      generalize Shift.apply _ _ _ _ _ = p at h
+      injection h with h; subst h; exact at_ hr (wide_short _)
+  | extend wide =>
+    cases wide with
+    | true => exact nomatch hr
+    | false =>
+      simp only [Op.exec, if_false, Bool.false_eq_true] at h
+      injection h with h; subst h; exact at_ hr (wide_short _)
+  | alu wide k =>
+    cases wide with
+    | true => exact nomatch hr
+    | false =>
+      simp only [Op.exec, if_false, Bool.false_eq_true] at h
+      injection h with h
+      subst h
+      replace hr : r ∈ (if _ then _ else _) := hr
+      by_cases hn : k = .cmp ∨ k = .test
+      · rw [if_pos hn] at hr; exact nomatch hr
+      · rw [if_neg hn] at hr
+        cases k with
+        | cmp => exact (hn (.inl rfl)).elim
+        | test => exact (hn (.inr rfl)).elim
+        | _ => exact at_ hr (wide_short _)
+  | mulPair wide | divPair wide =>
+    cases wide with
+    | true => exact nomatch hr
+    | false =>
+      have two : ∀ {regs : Reg → Word} {v w : LCC.Int32}, (set32 (set32 regs 0 v) 2 w r).toNat < 2^32 := by
+        intro regs v w
+        rcases List.mem_cons.mp hr with rfl | hr
+        · exact at_ (regs := regs) (.head _) (wide_short _)
+        · exact at_ hr (wide_short _)
+      simp only [Op.exec, if_false, Bool.false_eq_true] at h
+      first
+        | (injection h with h; subst h; exact two)
+        | (obtain ⟨⟨q,m⟩,_,rfl⟩ := Option.map_eq_some_iff.mp h; exact two)
+  | _ => exact nomatch hr
+
+theorem Op.exec_short {op : Op} {next choice s t} (h : op.exec next choice s = some t) {S : List Reg}
+    (hs : Short S s.regs) : Short (op.short S) t.regs := by
+  intro r hr hn
+  rcases List.mem_append.mp hr with hr | hr
+  · rcases List.mem_append.mp hr with hr | hr
+    · exact Op.exec_narrows h hr
+    · cases op with
+      | mov wide d x =>
+        cases wide with
+        | false => exact nomatch hr
+        | true =>
+          change r ∈ (if _ then _ else _) at hr
+          split at hr
+          · next hx =>
+            obtain rfl := List.mem_singleton.mp hr
+            cases h
+            change (set s.regs r (s.regs x) r).toNat < _
+            rw [show set s.regs r (s.regs x) r = s.regs x from if_pos rfl]
+            exact hs x hx.1 hx.2
+          · exact nomatch hr
+      | _ => exact nomatch hr
+  · obtain ⟨hr,hw⟩ := List.mem_filter.mp hr
+    rw [Op.exec_writes h (of_decide_eq_true hw)]
+    exact hs r hr hn
 
 /-! ## Operands -/
 
@@ -418,6 +597,15 @@ theorem Runs.mono {P Q : State → Prop} {ops s} (h : Runs P ops s) (hpq : ∀ t
     intro next choice
     obtain ⟨t,ht,h1,h2,h3⟩ := h next choice
     exact ⟨t,ht,h1,h2,ih h3⟩
+
+theorem Runs.short {P : State → Prop} {ops s} {S : List Reg} (h : Runs P ops s) (hs : Short S s.regs) :
+    Runs (fun t => P t ∧ Short (ops.foldl Op.short S) t.regs) ops s := by
+  induction ops generalizing s S with
+  | nil => exact ⟨h,hs⟩
+  | cons op ops ih =>
+    intro next choice
+    obtain ⟨t,ht,h1,h2,h3⟩ := h next choice
+    exact ⟨t,ht,h1,h2,ih h3 (Op.exec_short ht hs)⟩
 
 /-- Registers whose Asm value may change. `Pmovls_rr` has no machine
     instruction and narrows the view of its register. -/

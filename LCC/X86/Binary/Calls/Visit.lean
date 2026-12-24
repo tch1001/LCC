@@ -26,11 +26,35 @@ structure Visit (p : Asm.program) (T : List Fn) (bias : Nat) (w : World) (rs : r
   /-- Integers agree, and pointers into the stack and to variables are their
       addresses. -/
   regs : RegRel w rs x.regs
-  flags : FlagRel rs x.flags
+  /-- Known where the instruction reads them. Asm keeps the flags in some
+      instructions which change them on the machine. -/
+  flags : consults l.instr = true → FlagRel rs x.flags
   floats : FloatRel w rs x.xmm
   mem : MemRel w m x.mem
   sp : ∃ j : Nat, j ≤ w.depth + 2147483648 ∧ rs (.IR .RSP) = .Vptr w.stk (ofs j) ∧
     x.regs rsp = BitVec.ofInt 64 (w.top - (j : Int))
+
+private theorem none_some {α : Type} {x : Option α} {y : α} (h : x = none) (h' : x = some y) : False := by
+  rw [h] at h'
+  exact nomatch h'
+
+/-- No line reads flags about which nothing is known. -/
+theorem Certified.aware {T V f k A pc guard emits i} (h : Certified T V f k A pc guard emits i)
+    (hi : consults i = true) : A.stale = false := by
+  refine Bool.eq_false_iff.mpr fun hA => ?_
+  have none₁ : access i = none := by cases i <;> first | rfl | (cases hi; done)
+  have none₂ : accessV i = none := by cases i <;> first | rfl | (cases hi; done)
+  have none₃ : pooled i = none := by cases i <;> first | rfl | (cases hi; done)
+  have none₄ : strings i = none := by cases i <;> first | rfl | (cases hi; done)
+  cases h <;> first
+    | (rename_i blind _ _; rw [blind hA] at hi; cases hi; done)
+    | (rename_i blind _; rw [blind hA] at hi; cases hi; done)
+    | (rename_i known _ _; rw [hA] at known; cases known; done)
+    | (cases hi; done)
+    | exact none_some none₁ (by assumption)
+    | exact none_some none₂ (by assumption)
+    | exact none_some none₃ (by assumption)
+    | exact none_some none₄ (by assumption)
 
 theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
     (entry : Entry p T V bias depth s)
@@ -44,7 +68,7 @@ theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
   have hu : POfs.unsigned (BitVec.ofNat 64 k) = k := by
     change ((BitVec.ofNat 64 k).toNat : Int) = _
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-  refine ⟨f,k,l,fn,hf,hl,hm.pc,?_,hfn,hc,?_,?_,hm.regs,hm.flags,hm.floats,hm.mem,?_⟩
+  refine ⟨f,k,l,fn,hf,hl,hm.pc,?_,hfn,hc,?_,?_,hm.regs,?_,hm.floats,hm.mem,?_⟩
   · rw [hm.rip]
     exact BitVec.ofInt_natCast 64 (bias + f.addr + l.pc)
   · rw [hu, find_instr_get, hc, Fn.code, List.getElem?_map, hl]
@@ -65,6 +89,7 @@ theorem Match.visit {p : Asm.program} {T V} (h : Linked p T V) {b bias depth s}
       have := h.constant f hf _ f.main_text v hv
       dsimp only at this
       omega
+  · exact fun hi => hm.flags (((h.sound f hf).line k l A hl hA).2.aware hi)
   · have formed := ((h.sound f hf).line k l A hl hA).1
     have hlow : e ≤ depth := hm.low
     exact ⟨e + A.frame,Nat.add_le_add hlow (Nat.le_of_lt formed.2.2.2.1),hm.sp,hm.rsp_eq⟩

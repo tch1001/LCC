@@ -44,12 +44,12 @@ theorem exec_storeV_inv {ge ch m a rs r rs' m'} (h : exec_store ge ch m a rs (.F
 theorem Facts.assignV {E : Env} {rs rs' m s f k A e cs} {pc : Nat} {pc' : Int} {d : Freg} {v : Val} {x : Word}
     (h : Facts E rs m s f k pc A e cs) (hv : Rel E.w v x) (hd : rs' (.FR d) = v)
     (other : ∀ r, r ≠ d → rs' (.FR r) = rs (.FR r)) (ints : ∀ r, rs' (.IR r) = rs (.IR r))
-    (hp : rs' .PC = Val.offset_ptr (rs .PC) POfs.one) (flags : FlagRel rs' s.flags) :
+    (hp : rs' .PC = Val.offset_ptr (rs .PC) POfs.one) (flags : A.stale = false → FlagRel rs' s.flags) :
     Facts E rs' m { s with rip := E.at f pc', xmm := set s.xmm (fnum d) x } f (k+1) pc' A e cs := by
   refine ⟨h.table,?_,by rw [ints]; exact h.sp,rfl,fun r => by rw [ints]; exact h.regs r,flags,?_,h.mem,h.bounded,
     h.data,h.outside,h.stack,h.low,h.frame,⟨h.kept.1,fun r hr => (ints r).trans (h.kept.2 r hr)⟩,
     fun hl => (ints _).trans (h.link hl),fun r hr => by rw [ints]; exact h.plain r hr,
-    fun r hr => by rw [ints]; exact h.clean r hr⟩
+    fun r hr => by rw [ints]; exact h.clean r hr,h.short⟩
   · rw [hp, h.pc, next_index]
   · intro r
     dsimp only
@@ -63,8 +63,9 @@ theorem Facts.assignV {E : Env} {rs rs' m s f k A e cs} {pc : Nat} {pc' : Int} {
 theorem Facts.loadedV {E : Env} {rs m s f k A e cs} {pc : Nat} {pc' : Int} {d : Freg} {v : Val} {x : Word}
     (h : Facts E rs m s f k pc A e cs) (hv : Rel E.w v x) :
     Facts E (nextinstr_nf (Pregmap.set (.FR d) v rs)) m { s with rip := E.at f pc', xmm := set s.xmm (fnum d) x }
-      f (k+1) pc' A e cs :=
-  h.assignV hv (if_pos rfl) (fun _ hr => if_neg fun e => hr (Preg.FR.inj e)) (fun _ => rfl) rfl clear_flags
+      f (k+1) pc' A.fresh e cs :=
+  (h.assignV (rs' := nextinstr_nf (Pregmap.set (.FR d) v rs)) hv (if_pos rfl) (fun _ hr => if_neg fun e => hr (Preg.FR.inj e)) (fun _ => rfl) rfl
+    fun _ => clear_flags).fresh clear_flags
 
 /-! ## Addresses -/
 
@@ -121,7 +122,7 @@ theorem Facts.loadV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     {pc size : Nat} {i d ch a op rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : accessV i = some (true,d,ch,a)) (code : f.fetch pc = some ⟨size,op⟩)
     (place : Local E.table E.vars f A (pc+size) (width ch) (moveV true ch d) a op)
-    (next : f.Reaches (k+1) A (pc+size))
+    (next : f.Reaches (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hs,hex⟩ := accessV_load form
@@ -137,7 +138,7 @@ theorem Facts.storeV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
     {pc size : Nat} {i r ch a op rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : accessV i = some (false,r,ch,a)) (code : f.fetch pc = some ⟨size,op⟩)
     (place : Global E.table E.vars f A (pc+size) (moveV false ch r) a op) (source : Calls.small ch = true)
-    (next : f.Reaches (k+1) A (pc+size))
+    (next : f.Reaches (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := accessV_store form
@@ -158,7 +159,7 @@ theorem Facts.spillV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_storeV_inv hx
   refine h.stack_store (B := A.spilled ch o) good formed deep hc code choices rfl (h.floats r) clear hst
-    ⟨rfl,rfl,rfl,rfl,rfl⟩ (fun _ _ h => .inl h) (fun _ h => .inl h) ?_ next
+    ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ (fun _ _ h => .inl h) (fun _ h => .inl h) ?_ next
   intro p hp
   change p ∈ (if _ then _ else _) at hp
   split at hp
@@ -172,12 +173,12 @@ theorem Facts.anyV_step {E : Env} {ge : genv} (good : E.Good ge)
     {pc size : Nat} {i load r ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
     (form : accessV i = some (load,r,ch,a)) (place : address a = some x)
-    (code : f.fetch pc = some ⟨size,.move (moveV load ch r) x⟩) (next : f.Reaches (k+1) A (pc+size))
+    (code : f.fetch pc = some ⟨size,.move (moveV load ch r) x⟩) (next : f.Reaches (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   unfold Fair at fair
   rw [accessV_access form] at fair
-  have fair := fair.2.2.2 _ _ _ _ form
+  have fair := fair.2.2.2.2 _ _ _ _ form
   have ha := address_eval ge place h.regs
   cases load with
   | true =>
@@ -218,7 +219,7 @@ theorem low_read {m : Machine.Mem} {p : Nat} : low (BitVec.ofNat 64 (read m p 8)
   have : read m p 8 = read m p 4 + 256^4 * read m (p+4) 4 := by
     unfold read
     rw [show Machine.fetch m p 8 = Machine.fetch m p 4 ++ Machine.fetch m (p+4) 4 from Machine.fetch_add m p 4 4,
-      unsigned_append, Machine.fetch_length]
+      List.map_append, unsigned_append, List.length_map, Machine.fetch_length]
   rw [this]
   apply BitVec.eq_of_toNat_eq
   simp only [low, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
@@ -320,6 +321,6 @@ theorem Facts.constant_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (congrArg some hop),?_⟩
   exact (h.assignV (rs' := nextinstr (Pregmap.set (.FR d) v rs)) hv (if_pos rfl) (fun _ hr => if_neg fun e => hr (Preg.FR.inj e)) (fun _ => rfl) rfl
-    fun c n h' => h.flags c n h').arrive next
+    fun hb c n h' => h.flags hb c n h').arrive next
 
 end LCC.Binary.Calls

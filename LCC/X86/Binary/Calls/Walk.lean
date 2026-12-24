@@ -1,8 +1,7 @@
 /- The whole execution. The instruction addresses visited by the machine
    are a function of the visited Asm states alone, so every compatible
    caller and every choice of undefined flags gives the same trace. -/
-import LCC.X86.Binary.Calls.Transfer
-import LCC.X86.Binary.Calls.Vectors
+import LCC.X86.Binary.Calls.Jump
 
 namespace LCC.Binary.Calls
 
@@ -77,7 +76,8 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   generalize l.instr = i at hx cert fair
   generalize l.emits = emits at cert lift ⊢
   cases cert with
-  | plain low code sp integers next => exact lift (h.plain_step good formed low code sp integers next hx choices)
+  | plain low code sp blind integers next =>
+    exact lift (h.plain_step good formed low code sp blind integers next hx choices)
   | enter code _ bare next => exact lift (h.enter_step good formed code bare next hx choices)
   | leave code _ whole next => exact lift (h.leave_step good formed code whole next hx choices)
   | own form code inside sp next => exact lift (h.own_step good formed form code inside sp next hx choices)
@@ -103,6 +103,8 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     exact lift (h.readAny_step good formed (fair checked) form place code sp next hx choices)
   | writeAny checked form place code next =>
     exact lift (h.writeAny_step good len formed deep (fair checked) form place code next hx choices)
+  | string checked form code count next =>
+    exact lift (h.string_step good len formed deep (fair checked) form code count next hx choices)
   | loadV form code place next => exact lift (h.loadV_step good formed form code place next hx choices)
   | storeV form code place source next =>
     exact lift (h.storeV_step good formed form code place source next hx choices)
@@ -110,15 +112,19 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   | anyV checked form place code next =>
     exact lift (h.anyV_step good len formed deep (fair checked) form place code next hx choices)
   | constant form code place next => exact lift (h.constant_step good formed form code place next hx choices)
-  | compare checked kind low code sp next =>
-    exact lift (h.compare_step good formed deep (fair checked) kind low code sp next hx choices)
+  | compare checked kind low code sp blind next =>
+    exact lift (h.compare_step good formed deep (fair checked) kind low code sp blind next hx choices)
+  | table lea load add jump temps small entry place whole goals =>
+    exact lift (h.table_step good formed hc lea load add jump temps small entry place whole goals hx choices)
   | jump code label next => exact lift (h.jump_step good formed hc code label next hx choices)
-  | branch code label next other => exact lift (h.branch_step good formed hc code label next other hx choices)
+  | branch code known label next other =>
+    exact lift (h.branch_step good formed hc code known label next other hx choices)
   | call code member goal next => exact lift (h.call_step good formed deep' code member goal next hx choices)
   | tail code member goal result restored =>
     exact lift (h.tail_step good formed code member goal result restored hx choices)
   | callOut code member goal next => exact h.callOut_step good formed deep' code member goal next hx choices
-  | tailOut code member goal restored => exact h.tailOut_step good formed code member goal restored hx choices
+  | tailOut code member goal result restored =>
+    exact h.tailOut_step good formed code member goal result restored hx choices
   | ret code restored result => exact h.ret_step good formed code restored result hx choices
 
 theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)

@@ -20,8 +20,11 @@ theorem is a forward simulation from the expanded Asm semantics.
    displacement or relative to RIP, MOV, MOVSX, MOVZX, MOVSXD, LEA (32 and
    64-bit addressing, RIP-relative), ADD, SUB, AND, OR, XOR, CMP, TEST, NEG,
    NOT, one, two and three operand multiplication, DIV and IDIV with #DE, CDQ
-   and CQO, shifts and ROR by a constant or CL, CMOVcc, SETcc. Undefined flags
-   are chosen by the environment, separately at every dynamic step.
+   and CQO, shifts and ROR by a constant or CL, CMOVcc, SETcc. Scalar SSE: moves,
+   loads and stores, arithmetic, comparison, conversion, square root, XORPS and
+   ANDPS with a mask in memory, with sixteen registers of which the low 64 bits
+   are modelled. Undefined flags are chosen by the environment, separately at every
+   dynamic step.
 2. `Value`, `Memory`, `Arith`, `Lower`: relation of CompCert values and
    memory with words and bytes. `lower_sound` proves, for each instruction of
    the integer fragment of expanded Asm, that its machine operations have
@@ -67,7 +70,18 @@ theorem is a forward simulation from the expanded Asm semantics.
    per call. `Segments` checks that the entry leads to the symbol of that name:
    the jump, the GOT slot, its relocation, the symbol and its name, and for a
    lazily bound slot also the path to the resolver (`Resolved`).
-10. Constants which the linker merges (`Var.shared`): equal strings and equal ends of
+10. Constants outside of variables (`Fn.pool`): floating-point numbers, masks, 64-bit
+   immediates and jump tables. Their addresses are found by linear decoding of the
+   functions in the image, and their bytes are read there. The segment must not be
+   writable, no relocation may apply, and masks have to be aligned.
+11. Jump tables (`Jump`, `Stale`). `Pjmptbl` is printed as LEA, MOVSXD, ADD and JMP.
+   Two facts of the machine differ from Asm here, and the certificate follows both:
+   the index is used with all its 64 bits, while Asm knows only 32 (`Abs.short`: the
+   upper half is zero), and ADD changes the flags, which Asm keeps (`Abs.stale`:
+   nothing is known about the flags, so no instruction may read them). Functions of the
+   program promise each other zero upper halves of parameters (`Fn.brief`) and of
+   results (`Yield.short`), and callee-saved registers keep theirs across calls.
+12. Constants which the linker merges (`Var.shared`): equal strings and equal ends of
    strings have common addresses. Both blocks are read-only and the bytes agree
    where they overlap (`Var.meets`). Addresses in two different merged constants
    are not compared (`Parted`), since Asm and machine would differ.
@@ -151,49 +165,78 @@ In namespace `LCC.Binary.Calls`:
 * A function pointer read from a guarded place (a local variable whose address
   is taken) is not known to be clean, so a call through it is refused.
   Comparisons of function pointers are refused as well.
-* External functions take their arguments in integer registers and return numbers or
+* External functions take their arguments in registers and on the stack and return numbers or
   nothing. They do not write variables of the program, and may read them. They use the
   stack below the return address and change caller-saved registers and flags. Every
   call is one step of the machine at the PLT entry. The code of the library, the
   dynamic loader, symbol versions and interposition are not modelled. That a
   function which obeys the contract exists is not proved yet.
-* Not covered: volatile variables, jump tables, floating point.
+* Vector registers: only the low 64 bits exist in the model, and only scalar
+  instructions, and bitwise ones whose upper halves do not matter, are used. MXCSR is assumed to be the default (round
+  to nearest, exceptions masked, no flush to zero). The payload of a NaN is that of
+  CompCert's x86 semantics.
+* Flags correspond where an instruction reads them (`Visit.flags`), not everywhere.
+* Not covered: volatile variables, functions of libcompcert.a (`__compcert_i64_utod`, ...),
+  `rep movs`, `bsr`.
 * 19 is accepted by the checkers, but it has no defined result in CompCert's
   semantics: it writes a bit-field of an uninitialized local structure. So the
   theorem does not apply to it, and it is not in the tests any more.
 
+## Dense switches: wrong code in CompCert 3.17 and here
+
+The printer of x86-64 `Pjmptbl` uses the index as a 64-bit register, but
+`Pmovls_rr` (truncation) prints nothing, and the ABI leaves the upper halves of
+32-bit arguments and results open. So this closed program with defined behavior
+stops with a segmentation fault, compiled by ccomp 3.17 (default and `-O0`) and by lcc:
+
+```c
+int pick(long x) { switch ((int)x) { case 0: return 10; /* ... */ case 9: return 14; default: return 1; } }
+int main(void) { return pick(0x500000002L); }      /* case 2 */
+```
+
+`ccomp -interp` and gcc give the value of case 2. The same happens with
+`switch (ext(...))` if a separately compiled `int ext(long)` leaves other bits in the upper half
+of RAX, as clang -O2 does for `return (int)x`. The Asm semantics is right, the
+defect is in the printer, outside of CompCert's proof. A repair would print
+`movl r, r` first. The production compiler is unchanged. `checkImage` refuses such images
+(`tests/binary/jump_upper.c`), and accepts jumps with an index of which
+the upper half is provably zero (48, 58, `tests/binary/jump_table.c`, `jump_calls.c`).
+A dense switch on a parameter is accepted if every call in the program provides a zero
+upper half. The function alone would not be right for callers from other compilers.
+
 ## Tests
 
 ```
-lake build LCC.X86.Binary.Calls.Visit LCC.X86.Binary.Calls.Image
-RUNTIME=... tests/binary-calls.sh
+lake build LCC.X86.Binary.Calls.Visit LCC.X86.Binary.Calls.ImageExternal \
+  LCC.X86.AsmexpandProof.Library LCC.Cparser.ObjectConsole
+RUNTIME=... tests/binary-calls.sh          # about 20 minutes
 ```
 
-`check` and `checkImage` accept 01-08, 16, 17, 19, 20, 24, 26, 29, 32, 34 and
-`tests/binary/pc32.c`, `checkImage` also 13, 23, 25, 28, 33 and 35, each as PIE and as
-ET_EXEC. `checkRun` accepts 10 and 12 as PIE and as ET_EXEC, `checkImageRun` also 09
-and 31. The static checkers refuse these. Results equal the native exit statuses. A replay on the machine model
-with other registers, flags, stack contents, bias and return address follows the
-predicted trace and ends with the variables of the Asm memory. One changed bit
-at every byte of code and data, in the object, the image or both, is rejected by
-`check`. `checkImage` and the certificates alone also reject every changed bit
-except redundant encodings (for instance the scale of a SIB byte without
-index), which run to the same result. In images with addresses in variables every changed
-bit of their relocations is rejected.
+The test program is compiled to native code (`tests/lean-native.sh`). Every
+program is tested as PIE and as ET_EXEC. The columns say which checker accepts it.
 
-14 (`checkImage`) and 27 and 30 (`checkImageWith`) print. The replay
-answers the calls with an executable console on the machine memory, which overwrites the free
-stack and caller-saved registers. Events and printed text equal the output of the native
-run. Every changed bit of PLT entry, GOT slot, relocation, symbol and name is rejected.
+| Checker | Programs of `tests/c` |
+|---|---|
+| `check` (object and image) and `checkImage` | 01-08 16 17 20 24 26 29 32 34, `pc32.c` |
+| `checkImage` | 13 18 23 25 28 33 35, `jump_table.c`, `jump_calls.c` |
+| `checkImage`, output of `printf` and others by `checkImage_answers` | 14 15 48 56 59 64 69 73 83 84 |
+| `checkImage`, long run not made | 38 40 41 42 43 47 60 |
+| `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31 |
+| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 53 58 70 71 74 81 |
 
-Programs that call `printf` with more arguments than it declares: the Asm of the
-declared signature gives the function its first argument only, so such a run stops
-at the call, and the premise on the behavior fails. The checkers accept
-36, 38, 43, 45, 52, 59, 60, 69, 71, 72 and 83 (PIE), but the theorem says nothing about
-them until the import has the signature of the call. Of the others 15, 18, 22, 39-41, 47, 50, 51,
-54, 57, 64, 65, 70, 73-76, 79 and 81 need floating point, 42 and 44 a compact
-form of large zero arrays, 48 jump tables, 61, 63 and 80 volatile variables, 37
-`exit`, 46, 67, 68 and 82 further integer instructions.
+39 (depth 136, 25 s), 45 (depth 744, 185 s) and 46 (depth 760, 581 s) ran once by hand and
+are not in the script.
+The replay on the machine model with other registers, flags, stack contents, bias and
+return address follows the predicted trace, prints what the native program prints and ends with the
+variables of the Asm memory. One changed bit at every byte of code, data, constants and jump tables is rejected,
+except redundant encodings, which run to the same result, and so is every changed bit of the
+relocations, symbols and stubs on which variables and imports depend. The library calls
+are answered by an executable console, which overwrites the free stack and all caller-saved registers.
+
+Not accepted: 77 (`rep movsl`), 55 and 79
+(functions of libcompcert.a), 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
+(instructions without Asm semantics). Without behavior in the semantics, so
+that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `malloc` or `qsort` (37, 49, 50).
 
 ## Log
 
@@ -214,3 +257,9 @@ form of large zero arrays, 48 jump tables, 61, 63 and 80 volatile variables, 37
 * 2026-12-24 08:20 · External functions (14, 27, 30), imports through the linkage table.
 * 2026-12-24 08:50 · Path of a lazily bound import to the resolver, string constants merged
   by the linker, tests with mutations of everything an import depends on.
+* 2026-12-24 09:35 · Floating point (18), constants outside of variables, stack and vector arguments
+  of external functions, programs with several imports per C function (`Image.Shape`): 15, 36, 52, ...
+* 2026-12-24 10:05 · 64-bit immediates in memory (`Fn.means`), native test program, long programs
+  without a run. `tests/binary-calls.sh` in full for 5116d78: status 0.
+* 2026-12-24 10:35 · Jump tables (48), and the defect of dense switches above.
+* 2026-12-24 11:00 · Upper halves of parameters and results (58), test options from the source (11, 21, 53).
