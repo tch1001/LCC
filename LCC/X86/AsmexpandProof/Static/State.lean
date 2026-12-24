@@ -29,9 +29,8 @@ private theorem senv_trans {a b c : Senv.T} (h : Senv.equiv a b) (h' : Senv.equi
 
 /-- **The compiler's output is linked to its Mach program.** -/
 theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false) {hooks : DebugHooks}
-    {p : Mach.program} {tp xp : Asm.program} (gen : transf_program p = .ok tp) (cover : coveredProgram tp = true)
+    {p : Mach.program} {tp xp : Asm.program} (mg : Asmgenproof.match_prog p tp) (cover : coveredProgram tp = true)
     (exp : Asmexpand.expand_program hooks tp = .ok xp) : Linked p xp := by
-  have mg := Asmgenproof.transf_program_match gen
   let R : Asm.program → Asm.fundef → Asm.fundef → Prop := fun _ f tf => ∃ id, Asmexpand.expand_fundef hooks id f = .ok tf
   have mx : match_program_gen R Eq tp tp xp :=
     match_transform_partial_program2 R Eq (Asmexpand.expand_fundef hooks) (fun _ v => .ok v) tp tp xp exp
