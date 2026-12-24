@@ -229,7 +229,7 @@ variable [ExternalCalls] {K : Runner} {syms : Symbols}
 
 /-- Every step of the program is that of `next`. -/
 theorem Runner.Valid.only (ok : K.Valid syms) {s s' r : Mach.State} {t : Trace}
-    (st : Mach.Step K.abi (return_address syms K.abi) K.ge s t s') (wf : WfState K.ge s) (h : K.next s = some r) : r = s' := by
+    (st : Mach.Step K.abi (returnSite syms K.abi) K.ge s t s') (wf : WfState K.ge s) (h : K.next s = some r) : r = s' := by
   have code : ∀ {fb f}, LCC.Genv.find_funct_ptr K.ge fb = some (.Internal f) → K.code fb = some f := by
     intro fb f h
     simp only [Runner.code, h]
@@ -242,7 +242,7 @@ theorem Runner.Valid.only (ok : K.Valid syms) {s s' r : Mach.State} {t : Trace}
       split at h <;> try contradiction
       rename_i ra' hb
       cases h
-      rw [ok.back (code fn) ((List.suffix_cons ..).trans tail) hra hb]
+      rw [ok.back (code fn) ((List.suffix_cons ..).trans tail) (returnSite_spec (return_address_exists' syms K.abi tail) hra) hb]
   | exec_Mbuiltin s f sp rs m ef args res c vargs t v rs' m' hargs hext hrs =>
     simp only [Runner.next, builtinArguments_complete hargs, bind, pure, Option.bind] at h
     split at h <;> try contradiction
@@ -414,7 +414,7 @@ theorem Runner.peak_most {n : Nat} {u most b : Int} {s : Mach.State} (h : K.peak
 
 /-- `peak` bounds the stack in all states that the program can reach. -/
 theorem Runner.Valid.peak (ok : K.Valid syms) (hK : K.ge = LCC.Genv.globalenv p) {s s' : Mach.State} {t : Trace}
-    (run : Star (Mach.Step K.abi (return_address syms K.abi)) K.ge s t s') :
+    (run : Star (Mach.Step K.abi (returnSite syms K.abi)) K.ge s t s') :
     ∀ {n : Nat} {u most b : Int}, K.peak n u most s = some b → u = stackBytes K.abi p (frames s) → WfState K.ge s →
       usage K.abi p s' ≤ b := by
   induction run with

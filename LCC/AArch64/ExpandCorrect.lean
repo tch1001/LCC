@@ -18,11 +18,11 @@ section
 variable [ExternalCalls] (abi : Archi.AbiKind) (syms : Symbols) (N : Int) (p : Mach.program)
 
 /-- Mach whose return addresses are those of expanded code. -/
-@[reducible] def mach : Semantics := Mach.semantics abi (return_address syms abi) p
+@[reducible] def mach : Semantics := Mach.semantics abi (returnSite syms abi) p
 
 /-- Mach with at most `N` bytes of stack. -/
 def limited : Semantics :=
-  Semantics.ofGenv (fun ge s t s' => Mach.Step abi (return_address syms abi) ge s t s' ∧ usage abi p s' ≤ N)
+  Semantics.ofGenv (fun ge s t s' => Mach.Step abi (returnSite syms abi) ge s t s' ∧ usage abi p s' ≤ N)
     (Mach.InitialState p) Mach.FinalState (LCC.Genv.globalenv p)
 
 /-- Every reachable state of `p` uses at most `N` bytes of stack. -/
@@ -84,5 +84,109 @@ theorem expand_limited (rel : Relocation) (link : Linked syms abi p xp)
   forward_simulation_star (fun id => link.senv.2.1 id) (Matches syms abi p xp N)
     (fun _ h => matches_initial link h) (fun _ _ _ m h => matches_final m h) waits
     fun _ _ _ h _ m => step_run rel link cover al pos small h.1 m h.2
+
+/-! ## Determinacy -/
+
+theorem mach_receptive : Receptive (mach abi syms p) := Mach.semantics_receptive abi _ p
+
+omit [Caller] [ExternalCalls] in
+private theorem extcall_arg_determ {rs : Mach.regset} {m : Mem} {sp : Val} {l : Loc} {v v' : Val}
+    (h : Mach.ExtcallArg rs m sp l v) (h' : Mach.ExtcallArg rs m sp l v') : v = v' := by
+  cases h with
+  | extcall_arg_reg => cases h'; rfl
+  | extcall_arg_stack _ _ _ l => cases h' with | extcall_arg_stack _ _ _ l' => exact Option.some.inj (l.symm.trans l')
+
+omit [Caller] [ExternalCalls] in
+private theorem extcall_args_determ {rs : Mach.regset} {m : Mem} {sp : Val} {l : List (Rpair Loc)} {vs vs' : List Val}
+    (h : ListForall2 (Mach.ExtcallArgPair rs m sp) l vs) (h' : ListForall2 (Mach.ExtcallArgPair rs m sp) l vs') : vs = vs' := by
+  induction h generalizing vs' with
+  | nil => cases h'; rfl
+  | cons a _ ih =>
+    cases h' with
+    | cons a' rest =>
+      rw [ih rest]
+      cases a with
+      | extcall_arg_one _ _ a => cases a' with | extcall_arg_one _ _ a' => rw [extcall_arg_determ a a']
+      | extcall_arg_twolong _ _ _ _ a b =>
+        cases a' with | extcall_arg_twolong _ _ _ _ a' b' => rw [extcall_arg_determ a a', extcall_arg_determ b b']
+
+theorem mach_step_determ {rao : Mach.Function → Mach.code → Ptrofs → Prop} (one : ∀ f c r r', rao f c r → rao f c r' → r = r')
+    {ge : Mach.genv} {s s₁ s₂ : Mach.State} {t₁ t₂ : Trace} (h₁ : Mach.Step abi rao ge s t₁ s₁) (h₂ : Mach.Step abi rao ge s t₂ s₂) :
+    MatchTraces (LCC.Genv.to_senv ge) t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂) := by
+  cases h₁ with
+  | exec_Mbuiltin _ _ _ _ _ ef _ _ _ _ _ _ _ _ ha hc hr =>
+    cases h₂ with
+    | exec_Mbuiltin _ _ _ _ _ _ _ _ _ _ _ _ _ _ ha' hc' hr' =>
+      cases eval_builtin_args_determ ha ha'
+      obtain ⟨tm, eq⟩ := (external_call_spec ef).ec_determ _ _ _ _ _ _ _ _ _ hc hc'
+      refine ⟨tm, fun ht => ?_⟩
+      obtain ⟨rfl, rfl⟩ := eq ht
+      rw [hr, hr']
+  | exec_function_external _ _ _ _ _ _ ef _ _ _ fn ha hc hr =>
+    cases h₂ with
+    | exec_function_internal _ _ _ _ _ _ _ _ _ _ fn' => cases fn.symm.trans fn'
+    | exec_function_external _ _ _ _ _ _ _ _ _ _ fn' ha' hc' hr' =>
+      cases fn.symm.trans fn'
+      cases extcall_args_determ ha ha'
+      obtain ⟨tm, eq⟩ := (external_call_spec ef).ec_determ _ _ _ _ _ _ _ _ _ hc hc'
+      refine ⟨tm, fun ht => ?_⟩
+      obtain ⟨rfl, rfl⟩ := eq ht
+      rw [hr, hr']
+  | exec_Mcall _ _ _ _ _ _ _ _ _ _ _ _ _ ra =>
+    cases h₂ with
+    | exec_Mcall _ _ _ _ _ _ _ _ _ _ _ _ _ ra' =>
+      simp_all only [Option.some.injEq, Fundef.Internal.injEq]
+      cases one _ _ _ _ ra ra'
+      exact ⟨.match_traces_E0, fun _ => rfl⟩
+  | exec_Mjumptable _ _ _ _ _ _ _ _ _ _ _ _ _ n l fn c r =>
+    cases h₂ with
+    | exec_Mjumptable _ _ _ _ _ _ _ _ _ _ _ _ _ n' l' fn' c' r' =>
+      cases n.symm.trans n'
+      cases l.symm.trans l'
+      cases fn.symm.trans fn'
+      cases c.symm.trans c'
+      exact ⟨.match_traces_E0, fun _ => by rw [r, r']⟩
+  | _ =>
+    cases h₂ <;> simp_all only [Option.some.injEq, Fundef.Internal.injEq, reduceCtorEq, Bool.true_eq_false, Bool.false_eq_true,
+      Prod.mk.injEq] <;> exact ⟨.match_traces_E0, fun _ => by trivial⟩
+
+/-- The answer of the environment has no effect on the stack. -/
+theorem usage_same {rao : Mach.Function → Mach.code → Ptrofs → Prop} (one : ∀ f c r r', rao f c r → rao f c r' → r = r')
+    {ge : Mach.genv} {s s₁ s₂ : Mach.State} {t₁ t₂ : Trace} (h₁ : Mach.Step abi rao ge s t₁ s₁) (h₂ : Mach.Step abi rao ge s t₂ s₂) :
+    usage abi p s₁ = usage abi p s₂ := by
+  obtain ⟨m, same⟩ := mach_step_determ one h₁ h₂
+  cases h₁ with
+  | exec_Mbuiltin => cases h₂; rfl
+  | exec_function_external _ _ _ _ _ _ _ _ _ _ fn =>
+    cases h₂ with
+    | exec_function_internal _ _ _ _ _ _ _ _ _ _ fn' => cases fn.symm.trans fn'
+    | exec_function_external => rfl
+  | _ => cases m; rw [same rfl]
+
+theorem limited_receptive : Receptive (limited abi syms N p) where
+  sr_receptive s t₁ s₁ t₂ h m :=
+    let ⟨s₂, h'⟩ := mach_receptive.sr_receptive s t₁ s₁ t₂ h.1 m
+    ⟨s₂, h', usage_same (p := p) (fun _ _ _ _ h h' => h.trans h'.symm) h.1 h' ▸ h.2⟩
+  sr_traces s t s' h := mach_receptive.sr_traces s t s' h.1
+
+theorem mach_determinate : Determinate (mach abi syms p) where
+  sd_determ _ _ _ _ _ h₁ h₂ := mach_step_determ (fun _ _ _ _ h h' => h.trans h'.symm) h₁ h₂
+  sd_traces := mach_receptive.sr_traces
+  sd_initial_determ s₁ s₂ h₁ h₂ := by
+    cases h₁ with
+    | initial_state_intro fb m hm hs =>
+      cases h₂ with
+      | initial_state_intro fb' m' hm' hs' =>
+        cases hm.symm.trans hm'
+        cases hs.symm.trans hs'
+        rfl
+  sd_final_nostep s r final t s' h := by cases final; cases h
+  sd_final_determ s r r' h h' := by
+    cases h with
+    | final_state_intro _ _ _ _ l v =>
+      cases h' with
+      | final_state_intro _ _ _ _ l' v' =>
+        cases l.symm.trans l'
+        exact Val.Vint.inj (v.symm.trans v')
 
 end LCC.AArch64.Expand

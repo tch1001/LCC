@@ -127,6 +127,31 @@ theorem return_address_exists' (syms : Symbols) (abi : Archi.AbiKind) {f : Mach.
     change _ ≤ POfs.max_unsigned
     omega
 
+/-- One return address for each call, so that Mach is deterministic. It is that
+    of `return_address` in functions that can be translated. -/
+def returnSite (syms : Symbols) (abi : Archi.AbiKind) (f : Mach.Function) (c : Mach.code) (ofs : Ptrofs) : Prop :=
+  ofs = Classical.epsilon (return_address syms abi f c)
+
+theorem returnSite_spec {syms : Symbols} {abi : Archi.AbiKind} {f : Mach.Function} {c : Mach.code} {ra : Ptrofs}
+    (some : ∃ ra, return_address syms abi f c ra) (h : returnSite syms abi f c ra) : return_address syms abi f c ra :=
+  h ▸ Classical.epsilon_spec some
+
+/-- The code after a call has a return address. -/
+theorem At.site {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.Function} {tf : Asm.Function} {b : Block}
+    {rs : Regset} {i : Instruction} {k : Code} {c : Mach.code} (loc : At abi ge tf b rs (i :: k))
+    (hf : transf_function syms f = .ok tf) (hc : transl_code syms f c false = .ok k) : ∃ ra, return_address syms abi f c ra := by
+  obtain ⟨xf, pre, suf, _, ex, gr, map, _⟩ := loc
+  obtain ⟨mid, suf, rfl, _, hs⟩ := divide (a := [i]) map
+  obtain ⟨gs, gr', code, _, _, bound⟩ := expand_function_inv ex
+  cases gr.symm.trans gr'
+  refine ⟨POfs.repr (bytes (flatten (pre ++ mid))), fun tf' xf' tc' h₁ h₂ h₃ => ?_⟩
+  cases hf.symm.trans h₁
+  cases hc.symm.trans h₃
+  refine ⟨pre ++ mid, suf, by rw [gr, List.append_assoc], hs, I64.unsigned_repr _ (Int.natCast_nonneg _) ?_⟩
+  rw [code, ← List.append_assoc, flatten_append, Expanded.bytes_append] at bound
+  change _ ≤ POfs.max_unsigned
+  omega
+
 /-- At a call the address of the next instruction is the return address of
     the source, and a jump to it leads to the code after the call. -/
 theorem At.returns {syms : Symbols} {abi : Archi.AbiKind} {ge : Genv} {f : Mach.Function}

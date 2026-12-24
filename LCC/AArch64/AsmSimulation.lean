@@ -8,7 +8,7 @@ import LCC.AArch64.AsmCoverage
 
 namespace LCC.AArch64
 
-theorem Mach.semantics_receptive [ExternalCalls] (abi : Archi.AbiKind)
+theorem Mach.semantics_receptive [ExternalCalls] [Mach.Origin] (abi : Archi.AbiKind)
     (ret : Mach.Function → Mach.code → Ptrofs → Prop) (p : Mach.program) :
     Smallstep.Receptive (Mach.semantics abi ret p) := by
   constructor

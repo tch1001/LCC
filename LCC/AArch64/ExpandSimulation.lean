@@ -221,7 +221,7 @@ def Simulated (syms : Symbols) (abi : Archi.AbiKind) (p : Mach.program) (xp : As
 
 set_option maxHeartbeats 1000000 in
 theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
-    (step : Mach.Step abi (return_address syms abi) (LCC.Genv.globalenv p) s tr s')
+    (step : Mach.Step abi (returnSite syms abi) (LCC.Genv.globalenv p) s tr s')
     (match_ : Matches syms abi p xp N s t) (fit : usage abi p s' ≤ N - Expanded.libraryStack) :
     Simulated syms abi p xp N rel s s' tr t := by
   have sym := link.symbols
@@ -376,7 +376,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : State}
       obtain ⟨k, hk, hi⟩ := transl_cons_inv tr
       obtain ⟨i, rfl, one, nosp, real, shape⟩ := call_shape hi rel (LCC.Genv.globalenv xp)
       obtain ⟨pc, hpc, exec⟩ := shape _ _ _ _ _ sym world.shared.globals regs find
-      obtain ⟨back, resume⟩ := loc.returns one real trf hk hra
+      obtain ⟨back, resume⟩ := loc.returns one real trf hk (returnSite_spec (loc.site trf hk) hra)
       have res := preg_not_reserved
       refine .inl ⟨_, plus_one _ (loc.step_in one nosp (fun xf fx => (exec xf _).trans (by rw [back xf fx]))),
         .entry ⟨world.shared, .push world.stack fn trf world.frame hk resume, world.free⟩

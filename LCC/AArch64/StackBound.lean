@@ -160,7 +160,7 @@ theorem Safe.step [ExternalCalls] {rao : Mach.Function → Mach.code → Ptrofs 
 theorem fits_of_check [ExternalCalls] {syms : Symbols} (check : checkStack abi p need N = true) :
     Fits abi syms N p := by
   intro s₀ t s init run
-  suffices ∀ {s t s'}, Star (Mach.Step abi (return_address syms abi)) (LCC.Genv.globalenv p) s t s' →
+  suffices ∀ {s t s'}, Star (Mach.Step abi (returnSite syms abi)) (LCC.Genv.globalenv p) s t s' →
       Mach.WfState (LCC.Genv.globalenv p) s → Safe abi p need N s → Safe abi p need N s' by
     refine (this run (Mach.wf_initial p init) ?_).fit check
     cases init with

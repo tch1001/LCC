@@ -27,7 +27,9 @@ structure Routine where
 def Routine.words (r : Routine) : List Word := r.before.map (·.encode) ++ svc :: r.after.map (·.encode)
 
 def putcharCode : Routine := ⟨[buffer, .memImm .strb 0 1 0, move 0 1, move 2 1, move 8 64], choose⟩
-def getcharCode : Routine := ⟨[buffer, move 0 0, move 2 1, move 8 63], choose⟩
+/-- The buffer is written first, so that a lack of stack is a fault here and
+    not an error code of the kernel. -/
+def getcharCode : Routine := ⟨[buffer, .memImm .strb 0 1 31, move 0 0, move 2 1, move 8 63], choose⟩
 def exitCode : Routine := ⟨[move 8 94], [.jump .ret 30]⟩
 
 /-- The code of a library function; nothing for functions that are not
@@ -214,14 +216,23 @@ theorem putchar_before (s : MState) (free : zones.writable (slot s)) : ∃ s', R
     simp only [BitVec.add_assoc]
     rfl
 
-theorem getchar_before (zones : Zones) (s : MState) : ∃ s', Runs zones getcharCode.before s s' ∧ Same s s' ∧
-    s'.pc = s.pc + 16 ∧ s'.mem = s.mem ∧ s'.x 0 = 0 ∧ s'.x 1 = slot s ∧ s'.x 2 = 1 ∧ s'.x 8 = 63 ∧ s'.x 30 = s.x 30 := by
-  refine ⟨_, .cons (buffer_exec s) (.quiet rfl) rfl (.cons rfl (.quiet rfl) rfl (.cons rfl (.quiet rfl) rfl
-    (.last rfl (.quiet rfl)))), ⟨?_, rfl, rfl⟩, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem getchar_before (s : MState) (free : zones.writable (slot s)) : ∃ s', Runs zones getcharCode.before s s' ∧ Same s s' ∧
+    s'.pc = s.pc + 20 ∧ s'.mem = upd s.mem (slot s) 0 ∧ s'.x 0 = 0 ∧ s'.x 1 = slot s ∧ s'.x 2 = 1 ∧ s'.x 8 = 63 ∧
+    s'.x 30 = s.x 30 := by
+  refine ⟨_, .cons (buffer_exec s) (.quiet rfl) rfl
+    (.cons (s₁ := { s with x := upd s.x 1 (slot s), pc := s.pc + 4 + 4, mem := upd s.mem (slot s) 0 })
+      ?_ (.store (addr := slot s + 0) rfl rfl fun k hk => ?_) rfl
+      (.cons rfl (.quiet rfl) rfl (.cons rfl (.quiet rfl) rfl (.last rfl (.quiet rfl))))),
+    ⟨?_, rfl, rfl⟩, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · change some { s with x := upd s.x 1 (slot s), pc := s.pc + 4 + 4, mem := upd s.mem (slot s + 0) 0 } = _
+    rw [show slot s + 0 = slot s from BitVec.add_zero _]
+  · have : k = 0 := by have : Access.strb.bytes = 1 := rfl; omega
+    subst this
+    rwa [show slot s + 0 + BitVec.ofNat 64 0 = slot s by simp]
   · intro r hr
     change upd (upd (upd (upd s.x 1 _) 0 _) 2 _) 8 _ r = _
     rw [upd_used hr rfl, upd_used hr rfl, upd_used hr rfl, upd_used hr rfl]
-  · change s.pc + 4 + 4 + 4 + 4 = _
+  · change s.pc + 4 + 4 + 4 + 4 + 4 = _
     simp only [BitVec.add_assoc]
     rfl
 
@@ -274,19 +285,22 @@ theorem putchar_served (st : Stub zones s.mem s.pc putcharCode.words) (own : zon
 
 theorem getchar_served (st : Stub zones s.mem s.pc getcharCode.words) (own : zones.readable (slot s) ∧ zones.writable (slot s)) (r : Int32) :
     ∃ s', Served zones getcharCode s [.Event_syscall "getchar" [] (.EVint r)] (.Vint (received r)) s' := by
-  obtain ⟨s₁, before, same₁, pc₁, mem₁, x₀, x₁, x₂, x₈, x₃₀⟩ := getchar_before zones s
+  obtain ⟨s₁, before, same₁, pc₁, mem₁, x₀, x₁, x₂, x₈, x₃₀⟩ := getchar_before s own.2
   obtain ⟨s₂, call, called⟩ : ∃ s₂, Kernel zones s₁ [.Event_syscall "getchar" [] (.EVint r)] s₂ ∧
-      Called s₁ s₂ (readResult r) (if r.toNat < 256 then upd s.mem (slot s) (r.setWidth 8) else s.mem) :=
-    ⟨_, Kernel.read r x₈ x₀ x₂ (x₁ ▸ own.2), rfl, ⟨rfl, rfl, rfl⟩, by rw [mem₁, x₁]⟩
+      Called s₁ s₂ (readResult r) (if r.toNat < 256 then upd s₁.mem (slot s) (r.setWidth 8) else s₁.mem) :=
+    ⟨_, Kernel.read r x₈ x₀ x₂ (x₁ ▸ own.2), rfl, ⟨rfl, rfl, rfl⟩, by rw [x₁]⟩
   have keep₂ : ∀ x, x ≠ slot s → s₂.mem x = s.mem x := by
     intro x hx
     rw [called.mem]
     split
-    · exact upd_other _ _ hx
-    · rfl
+    · rw [upd_other _ _ hx, mem₁, upd_other _ _ hx]
+    · rw [mem₁, upd_other _ _ hx]
   obtain ⟨s₃, after, same₃, pc₃, mem₃, value⟩ := choose_runs s₂ (by rw [called.x, upd_other _ _ (by decide), x₁]; exact own.1)
   obtain ⟨steps, keep⟩ := Routine.steps st before pc₁ call
-    (fun x hx => by rw [mem₁]; exact keep₂ x fun e => hx (e ▸ own.2)) called.rest.2.2 after
+    (fun x hx => by
+      have ne : x ≠ slot s := fun e => hx (e ▸ own.2)
+      rw [mem₁, upd_other _ _ ne]
+      exact keep₂ x ne) called.rest.2.2 after
   refine ⟨s₃, steps, keep, same₁.trans (called.same.trans same₃), ?_, fun x hx => ?_, fun n hn => ?_⟩
   · rw [pc₃, called.x, upd_other _ _ (by decide), x₃₀]
   · rw [mem₃]

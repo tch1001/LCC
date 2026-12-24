@@ -76,7 +76,7 @@ theorem stacking_correct (syms : Asmgen.Symbols) {mp : Mach.program}
     ForwardSimulation (Linear.semantics (abi := ⟨a⟩) p) (mach a syms mp) := by
   letI : ABI := ⟨a⟩
   exact Stackingproof.transf_program_correct p mp (Stackingproof.transf_program_match stacked)
-    (return_address syms a) (fun _ _ _ _ h => return_address_exists' syms a h)
+    (returnSite syms a) (fun _ _ _ _ _ => ⟨_, rfl⟩)
 
 /-- In any execution of its Mach form the compiled program leaves
     `Expanded.libraryStack` of `N` bytes of stack to library functions. -/
