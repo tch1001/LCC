@@ -48,10 +48,13 @@ theorem table_sound {u : Input} {T V} (h : table u = some (T,V)) : Table u T V :
   split at h <;> try contradiction
   next hc =>
   cases h
-  refine ⟨certified_sound hc (fun f hf => ?_) fun v hv => (V'.property.2 v hv).1,T'.property.1,T'.property.2,
-    V'.property.1,fun v hv => (V'.property.2 v hv).2⟩
-  obtain ⟨_,fn,d⟩ := T'.property.2 f hf
-  exact ⟨fn,d.symbol,d.code,d.lines⟩
+  refine ⟨certified_sound hc (fun f hf => ?_) (fun v hv => (V'.property.2 v hv).1) fun f hf x hx => ?_,
+    T'.property.1,T'.property.2,V'.property.1,fun v hv => (V'.property.2 v hv).2⟩
+  · obtain ⟨_,fn,d⟩ := T'.property.2 f hf
+    exact ⟨fn,d.symbol,d.code,d.lines⟩
+  · obtain ⟨_,fn,d⟩ := T'.property.2 f hf
+    rw [d.closed] at hx
+    exact nomatch hx
 
 /-- File contents, all function bodies and all certificates. -/
 theorem check_sound {name p obj exe} (h : check name p obj exe = true) :
@@ -89,7 +92,7 @@ theorem Table.lookup {u T V} (h : Table u T V) {id l} (hl : Located u id l) :
   exact ⟨f,hf,rfl,d.addr,d.bytes⟩
 
 theorem Table.lists {u T V} (h : Table u T V) : u.parts.Lists u.program T V := by
-  refine ⟨?_,?_,?_,?_⟩
+  refine ⟨?_,?_,?_,?_,?_⟩
   · intro a
     constructor
     · rintro ⟨l,hl,rfl⟩
@@ -123,6 +126,11 @@ theorem Table.lists {u T V} (h : Table u T V) : u.parts.Lists u.program T V := b
   · intro f hf hx
     obtain ⟨_,_,d⟩ := h.described f hf
     rw [d.free] at hx
+    exact nomatch hx
+  · refine fun a name sg => ⟨fun h => h.elim,?_⟩
+    rintro ⟨f,hf,x,hx,_⟩
+    obtain ⟨_,_,d⟩ := h.described f hf
+    rw [d.closed] at hx
     exact nomatch hx
 
 /-! ## Composition with the expanded semantics -/

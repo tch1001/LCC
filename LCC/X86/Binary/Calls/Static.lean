@@ -80,6 +80,15 @@ structure Line where
   /-- The run has to satisfy a condition before this line. -/
   guard : Bool := false
 
+/-- An external function, and the link-time address where calls to it go. -/
+structure Import where
+  id : Ident
+  block : LCC.Block
+  addr : Nat
+  name : String
+  sig : Signature
+  deriving DecidableEq
+
 structure Fn where
   id : Ident
   block : LCC.Block
@@ -95,6 +104,8 @@ structure Fn where
   lines : List Line
   /-- Some instruction contains the link-time address of a symbol. -/
   fixed : Bool := false
+  /-- External functions which it may call. -/
+  imports : List Import := []
 
 /-- Initial contents of a variable: one byte, or eight bytes which hold the
     loaded address of something at the given link-time address. -/
@@ -287,6 +298,12 @@ def Target (f g : Fn) (pc : Nat) (disp : Int) (args : Nat) (A : Abs) : Prop :=
 instance (f g : Fn) (pc : Nat) (disp : Int) (args : Nat) (A : Abs) : Decidable (Target f g pc disp args A) := by
   unfold Target; infer_instance
 
+/-- A direct transfer to an external function. -/
+def Leaves (f : Fn) (x : Import) (pc : Nat) (disp : Int) : Prop := (f.addr : Int) + pc + disp = x.addr
+
+instance (f : Fn) (x : Import) (pc : Nat) (disp : Int) : Decidable (Leaves f x pc disp) := by
+  unfold Leaves; infer_instance
+
 /-- The link-time address of a variable or function. -/
 def Named (T : List Fn) (V : List Var) (id : Ident) (a : Nat) : Prop :=
   (∃ v ∈ V, v.id = id ∧ v.addr = a) ∨ ∃ g ∈ T, g.id = id ∧ g.addr = a
@@ -414,6 +431,12 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
   | tail {g sg size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (member : g ∈ T)
       (goal : Target f g (pc+size) disp f.args A) (result : f.result = true → g.result = true)
       (restored : A.Restored) : Certified T V f k A pc guard [pc] (.Pjmp_s g.id sg)
+  | callOut {x : Import} {sg size disp} (code : f.fetch pc = some ⟨size,.call disp⟩) (member : x ∈ f.imports)
+      (goal : Leaves f x (pc+size) disp) (next : f.Reaches (k+1) (A.called true) (pc+size)) :
+      Certified T V f k A pc guard [pc] (.Pcall_s x.id sg)
+  | tailOut {x : Import} {sg size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (member : x ∈ f.imports)
+      (goal : Leaves f x (pc+size) disp) (restored : A.Restored) :
+      Certified T V f k A pc guard [pc] (.Pjmp_s x.id sg)
   | callAny {r sg size} (checked : guard = true) (code : f.fetch pc = some ⟨size,.callReg (num r)⟩)
       (clean : num r ∈ A.clean) (next : f.Reaches (k+1) (A.called (allClean T)) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pcall_r r sg)
@@ -571,11 +594,19 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
     match op, T.find? fun g => decide (g.id = id) with
     | .call disp, some g => decide (Target f g (pc+size) disp A.frame A) &&
         f.reaches (k+1) (A.called g.result) (pc+size)
+    | .call disp, none =>
+      match f.imports.find? fun x => decide (x.id = id) with
+      | some x => decide (Leaves f x (pc+size) disp) && f.reaches (k+1) (A.called true) (pc+size)
+      | none => false
     | _, _ => false
   | .tail id _ =>
     match op, T.find? fun g => decide (g.id = id) with
     | .jmp none disp, some g => decide (Target f g (pc+size) disp f.args A ∧
         (f.result = true → g.result = true) ∧ A.Restored)
+    | .jmp none disp, none =>
+      match f.imports.find? fun x => decide (x.id = id) with
+      | some x => decide (Leaves f x (pc+size) disp ∧ A.Restored)
+      | none => false
     | _, _ => false
   | .callAny r _ => decide (op = .callReg (num r) ∧ guard = true ∧ num r ∈ A.clean) &&
       f.reaches (k+1) (A.called (allClean T)) (pc+size)
@@ -719,18 +750,30 @@ theorem certifyControl_sound {T V f k A pc guard size op c} (hf : f.fetch pc = s
     exact .branch hf hl (Fn.reaches_sound hg) (Fn.reaches_sound ho)
   case call =>
     split at h <;> try contradiction
-    next g hg =>
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    have hid := List.find?_some (p := fun g : Fn => decide (g.id = _)) hg
-    rw [← of_decide_eq_true hid]
-    exact .call hf (List.mem_of_find?_eq_some hg) h.1 (Fn.reaches_sound h.2)
+    · next g hg =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have hid := List.find?_some (p := fun g : Fn => decide (g.id = _)) hg
+      rw [← of_decide_eq_true hid]
+      exact .call hf (List.mem_of_find?_eq_some hg) h.1 (Fn.reaches_sound h.2)
+    · split at h <;> try contradiction
+      next x hx =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have hid := List.find?_some (p := fun x : Import => decide (x.id = _)) hx
+      rw [← of_decide_eq_true hid]
+      exact .callOut hf (List.mem_of_find?_eq_some hx) h.1 (Fn.reaches_sound h.2)
   case tail =>
     split at h <;> try contradiction
-    next g hg =>
-    simp only [decide_eq_true_eq] at h
-    have hid := List.find?_some (p := fun g : Fn => decide (g.id = _)) hg
-    rw [← of_decide_eq_true hid]
-    exact .tail hf (List.mem_of_find?_eq_some hg) h.1 h.2.1 h.2.2
+    · next g hg =>
+      simp only [decide_eq_true_eq] at h
+      have hid := List.find?_some (p := fun g : Fn => decide (g.id = _)) hg
+      rw [← of_decide_eq_true hid]
+      exact .tail hf (List.mem_of_find?_eq_some hg) h.1 h.2.1 h.2.2
+    · split at h <;> try contradiction
+      next x hx =>
+      simp only [decide_eq_true_eq] at h
+      have hid := List.find?_some (p := fun x : Import => decide (x.id = _)) hx
+      rw [← of_decide_eq_true hid]
+      exact .tailOut hf (List.mem_of_find?_eq_some hx) h.1 h.2
   case callAny =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨rfl,hg,hc⟩,hn⟩ := h

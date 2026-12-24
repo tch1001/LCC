@@ -79,7 +79,7 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
           (loaded bias (addresses T (.State rs m))) y ∧
         Run (Popped s) (fun i => choices (i + (trace T (pre ++ [.State rs m])).length)) y
           (loaded bias (trace T post)) t ∧ Returned (Variable V bias) n depth s t := by
-  obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs
+  obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs (full := false) nofun
   refine ⟨b,?_⟩
   intro choices pre rs m post hsts
   subst hsts
@@ -90,7 +90,7 @@ theorem Linked.visits {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat} {
   | cons one rest =>
   obtain ⟨x,hx,ax⟩ := p1.follow good h.lengths (.inl hm) (fun y hy => deep y (List.mem_append_left _ hy))
     (deep _ (List.mem_append_right _ (.head _))) (fun y hy => guard y (List.mem_append_left _ hy)) choices
-  have mx := ax.matched one
+  have mx := ax.matched good one
   obtain ⟨y,hy,ay⟩ := (Path.cons one .nil).follow good h.lengths (.inl mx)
     (fun z hz => deep z (List.mem_append_right _ (by
       rw [List.mem_singleton.mp hz]; exact .head _)))

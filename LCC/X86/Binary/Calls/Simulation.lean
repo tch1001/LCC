@@ -62,8 +62,30 @@ structure Done (E : Env) (rs : regset) (m : LCC.Mem) (s : State) : Prop where
   outside : E.Outside s.mem
   kept : ∀ r ∈ callee, s.regs r = E.entry.regs r
 
+/-- At the first instruction of a function in which nothing has happened yet.
+    `e` is the position of its return address. -/
+structure Entered (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (e : Nat) (cs : Bank) (args : Nat)
+    (result : Bool) : Prop where
+  sp : rs (.IR .RSP) = .Vptr E.w.stk (ofs (e : Int))
+  regs : RegRel E.w rs s.regs
+  flags : FlagRel rs s.flags
+  mem : MemRel E.w m s.mem
+  bounded : Bounded m E.w.stk
+  data : Data E.w m s.mem
+  outside : E.Outside s.mem
+  stack : Stack E m s.mem e cs args result
+  low : e ≤ E.w.depth
+  kept : Bank.Agree callee (bank rs s) cs
+
+/-- At the entry of an external function. -/
+structure Waits (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (x : Import) : Prop where
+  pc : rs .PC = .Vptr x.block POfs.zero
+  rip : s.rip = BitVec.ofNat 64 (E.bias + x.addr)
+  member : ∃ f ∈ E.table, x ∈ f.imports
+  entered : ∃ e cs, Entered E rs m s e cs 0 true
+
 def Arrives (E : Env) (st : Asm.State) (s : State) : Prop :=
-  Match E st s ∨ ∃ rs m, st = .State rs m ∧ Done E rs m s
+  Match E st s ∨ (∃ rs m, st = .State rs m ∧ Done E rs m s) ∨ ∃ rs m x, st = .State rs m ∧ Waits E rs m s x
 
 /-- Stack stores never go below the backed depth. -/
 def Shallow (d : Nat) : Asm.State → Prop

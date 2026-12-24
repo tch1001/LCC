@@ -94,6 +94,8 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
     E.w.top ≤ E.bias + f.addr
   constant : ∀ f ∈ E.table, ∀ b a n, E.w.place b = some (a,n) →
     E.bias + f.addr + f.body.length ≤ a ∨ a + n ≤ E.bias + f.addr
+  imports : ∀ f ∈ E.table, ∀ x ∈ f.imports, Genv.find_symbol ge x.id = some x.block ∧
+    Genv.find_funct_ptr ge x.block = some (.External (.EF_external x.name x.sig))
 
 /-- No address of a variable. -/
 def World.Free (w : World) (x : Nat) : Prop :=

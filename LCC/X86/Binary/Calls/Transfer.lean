@@ -82,7 +82,35 @@ private theorem symbol_block {E : Env} {ge : genv} (good : E.Good ge) {g : Fn} (
   rw [hs]
   rfl
 
+/-- A function whose first instruction is reached. -/
+theorem Entered.arrive {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs} {g : Fn} (hg : g ∈ E.table)
+    (h : Entered E rs m s e cs g.args g.result) (pc : rs .PC = .Vptr g.block (BitVec.ofNat 64 0))
+    (rip : s.rip = E.at g 0) (given : ∀ r, num r ∈ g.given → Clean E.w (rs (.IR r)) (s.regs (num r))) :
+    Match E (.State rs m) s :=
+  Facts.arrive (A := .entry g.given) (pc := 0) (e := e) (cs := cs) ⟨hg,pc,h.sp,rip,h.regs,h.flags,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
+    ⟨nofun,nofun,nofun,nofun⟩,h.kept,nofun,nofun,given⟩ (good.sound g hg).entry
+
 /-- Any jump to the start of a function which takes over the frame. -/
+theorem Facts.hand_over {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
+    {pc size : Nat} {op : Op} {b : LCC.Block} {to : Word} {args : Nat} {result : Bool} {rs' m'}
+    (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (code : f.fetch pc = some ⟨size,op⟩)
+    (hop : ∀ choice, op.exec (E.at f (pc+size)) choice s = some { s with rip := to })
+    (hargs : args ≤ f.args) (hresult : f.result = true → result = true) (restored : A.Restored)
+    (hx : Outcome.Next (Pregmap.set .PC (.Vptr b (BitVec.ofNat 64 0)) rs) m = .Next rs' m')
+    (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ t.rip = to ∧
+      rs' .PC = .Vptr b (BitVec.ofNat 64 0) ∧ Entered E rs' m' t e cs args result ∧
+      ∀ r, num r ∈ A.clean → Clean E.w (rs' (.IR r)) (t.regs (num r)) := by
+  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
+  injection hx with h1 h2
+  subst h1; subst h2
+  refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (hop _),rfl,if_pos rfl,
+    ⟨?_,h.regs,h.flags,h.mem,h.bounded,h.data,h.outside,h.stack.weaken hargs hresult,h.low,h.kept.sub restored.2⟩,
+    h.clean⟩
+  have := h.sp
+  rw [restored.1] at this
+  exact this
+
 theorem Facts.take_over {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
     {pc size : Nat} {op : Op} {g : Fn} {rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,op⟩)
@@ -92,16 +120,37 @@ theorem Facts.take_over {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e
     (hx : Outcome.Next (Pregmap.set .PC (.Vptr g.block (BitVec.ofNat 64 0)) rs) m = .Next rs' m')
     (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
-  injection hx with h1 h2
-  subst h1; subst h2
-  refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (hop _),
-    Facts.arrive (e := e) (cs := cs) ?_ (good.sound g hg).entry⟩
-  refine ⟨hg,if_pos rfl,?_,rfl,h.regs,h.flags,h.mem,h.bounded,h.data,h.outside,h.stack.weaken args result,h.low,
-    ⟨nofun,nofun,nofun,nofun⟩,h.kept.sub restored.2,nofun,nofun,fun r hr => h.clean r (given _ hr)⟩
-  have := h.sp
-  rw [restored.1] at this
-  exact this
+  obtain ⟨t,ht,hrip,hpc,hen,hcl⟩ := h.hand_over good formed code hop args result restored hx choices
+  exact ⟨t,ht,hen.arrive good hg hpc hrip fun r hr => hcl r (given _ hr)⟩
+
+private theorem import_block {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table) {x : Import}
+    (hx : x ∈ f.imports) : Genv.symbol_address ge x.id POfs.zero = .Vptr x.block (BitVec.ofNat 64 0) := by
+  unfold Genv.symbol_address
+  rw [(good.imports f hf x hx).1]
+  rfl
+
+private theorem leaves_at {E : Env} {f : Fn} {x : Import} {pc size : Nat} {disp : Int}
+    (h : Leaves f x (pc+size) disp) : E.at f (pc+size+disp) = BitVec.ofNat 64 (E.bias + x.addr) := by
+  unfold Leaves at h
+  unfold Env.at
+  rw [← BitVec.ofInt_natCast]
+  congr 1
+  omega
+
+theorem Facts.tailOut_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
+    {fn : Asm.Function} {pc size : Nat} {x : Import} {sg : Signature} {disp : Int} {rs' m'}
+    (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (hm : x ∈ f.imports) (goal : Leaves f x (pc+size) disp)
+    (restored : A.Restored)
+    (hx : exec ge fn (.Pjmp_s x.id sg) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Arrives E (.State rs' m') t := by
+  have hx : Outcome.Next (Pregmap.set .PC (Genv.symbol_address ge x.id POfs.zero) rs) m = .Next rs' m' := hx
+  rw [import_block good h.table hm] at hx
+  obtain ⟨t,ht,hrip,hpc,hen,_⟩ := h.hand_over good formed code (to := BitVec.ofNat 64 (E.bias + x.addr))
+    (args := 0) (result := true)
+    (fun choice => by simp only [Op.exec, Option.map_none, Option.getD_none, if_true, E.at_disp, leaves_at goal])
+    (Nat.zero_le _) (fun _ => rfl) restored hx choices
+  exact ⟨t,ht,.inr (.inr ⟨rs',m',x,rfl,hpc,hrip,⟨f,h.table,hm⟩,e,cs,hen⟩)⟩
 
 theorem Facts.tail_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
     {fn : Asm.Function} {pc size : Nat} {g : Fn} {sg : Signature} {disp : Int} {rs' m'}
@@ -157,19 +206,22 @@ theorem Facts.tailAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     (fun hr => allClean_sound (result hr) hg) restored hx choices
   simp only [Op.exec, hrip]
 
-/-- Any instruction which pushes the return address and starts a function. -/
-theorem Facts.descend {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
-    {pc size : Nat} {op : Op} {g : Fn} {rs' m'} {clear : Bool}
+/-- Any instruction which pushes the return address and starts a function,
+    in the table or not. -/
+theorem Facts.push {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
+    {pc size : Nat} {op : Op} {b : LCC.Block} {to : Word} {args : Nat} {promise : Bool} {rs' m'} {clear : Bool}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (deep : E.Deep (.State rs' m'))
     (code : f.fetch pc = some ⟨size,op⟩)
     (hop : ∀ choice, op.exec (E.at f (pc+size)) choice s = some { s with
-      rip := E.at g 0
+      rip := to
       regs := set s.regs rsp (s.regs rsp - 8)
-      mem := write s.mem (s.regs rsp - 8).toNat (digits 8 (E.at f (pc+size)).toNat) }) (hg : g ∈ E.table)
-    (hargs : g.args ≤ A.frame) (hgiven : ∀ r ∈ g.given, r ∈ A.clean) (result : clear = true → g.result = true)
+      mem := write s.mem (s.regs rsp - 8).toNat (digits 8 (E.at f (pc+size)).toNat) })
+    (hargs : args ≤ A.frame) (result : clear = true → promise = true)
     (next : f.Reaches (k+1) (A.called clear) (pc+size))
-    (hx : pushReturn (.Vptr g.block (BitVec.ofNat 64 0)) rs m = .Next rs' m') (choices : Nat → Flags) :
-    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+    (hx : pushReturn (.Vptr b (BitVec.ofNat 64 0)) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ t.rip = to ∧
+      rs' .PC = .Vptr b (BitVec.ofNat 64 0) ∧ (∃ cs', Entered E rs' m' t (e + A.frame + 8) cs' args promise) ∧
+      ∀ r, num r ∈ A.clean → Clean E.w (rs' (.IR r)) (t.regs (num r)) := by
   have hsmall' := h.small good formed
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le hsmall' (by decide)
   have hsp : Val.subl (rs (.IR .RSP)) (.Vlong (I64.repr 8)) = .Vptr E.w.stk (ofs ((e + A.frame + 8 : Nat) : Int)) := by
@@ -219,13 +271,13 @@ theorem Facts.descend {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e c
   have fr : Frame E m s.mem (A.called clear) e cs := ⟨h.frame.saved,h.frame.value,h.frame.slot,h.frame.spill⟩
   have formed' : (A.called clear).Formed := formed
   let cs' : Bank := ⟨set s.regs rsp (BitVec.ofInt 64 ((E.w.top : Int) - ((e + A.frame + 8 : Nat) : Int))),
-    fun r => (Pregmap.set .PC (.Vptr g.block (BitVec.ofNat 64 0)) (Pregmap.set (.IR .RSP)
+    fun r => (Pregmap.set .PC (.Vptr b (BitVec.ofNat 64 0)) (Pregmap.set (.IR .RSP)
       (.Vptr E.w.stk (ofs ((e + A.frame + 8 : Nat) : Int))) rs)) (.IR r)⟩
   have val : ∀ {r : Ireg}, num r ≠ rsp → cs'.val r = rs (.IR r) :=
-    fun hr => same (v := .Vptr g.block (BitVec.ofNat 64 0)) hr
+    fun hr => same (v := .Vptr b (BitVec.ofNat 64 0)) hr
   have key := Stack.call (E := E) (m := m₁) (mm := write s.mem (E.w.top - (e + A.frame + 8))
       (digits 8 (E.at f (pc+size)).toNat)) (f := f) (k := k+1) (l := l) (A := B) (e := e) (cs := cs)
-      (args := g.args) (cs' := cs') (result := g.result)
+      (args := args) (cs' := cs') (result := promise)
     h.table hl hB
     ⟨by cases hb : B.link with
         | false => rfl
@@ -256,16 +308,42 @@ theorem Facts.descend {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e c
     (by rw [hframe]; exact hargs)
     (h.stack.above good (hAbove.mono (Nat.le_add_right _ _)) h.low)
   rw [hframe] at key
-  refine ⟨_,go,Facts.arrive (e := e + A.frame + 8) (cs := cs') ?_ (good.sound g hg).entry⟩
-  refine ⟨hg,if_pos rfl,rfl,rfl,?_,h.flags,w1,w2,w3,w4,key,hd,⟨nofun,nofun,nofun,nofun⟩,
-    ⟨fun _ _ => rfl,fun _ _ => rfl⟩,nofun,nofun,fun r hr => ?_⟩
+  refine ⟨_,go,rfl,if_pos rfl,⟨cs',rfl,?_,h.flags,w1,w2,w3,w4,key,hd,⟨fun _ _ => rfl,fun _ _ => rfl⟩⟩,fun r hr => ?_⟩
   · exact h.regs.set (Rel.stack.mpr (slot_ofs _ _).symm)
-  · have hr := hgiven _ hr
-    have hn : num r ≠ rsp := fun e => h.rsp_unclean good (by rw [e] at hr; exact hr)
+  · have hn : num r ≠ rsp := fun e => h.rsp_unclean good (by rw [e] at hr; exact hr)
     rw [same hn]
     dsimp only
     rw [set_other hn]
     exact h.clean r hr
+
+theorem Facts.descend {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
+    {pc size : Nat} {op : Op} {g : Fn} {rs' m'} {clear : Bool}
+    (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (deep : E.Deep (.State rs' m'))
+    (code : f.fetch pc = some ⟨size,op⟩)
+    (hop : ∀ choice, op.exec (E.at f (pc+size)) choice s = some { s with
+      rip := E.at g 0
+      regs := set s.regs rsp (s.regs rsp - 8)
+      mem := write s.mem (s.regs rsp - 8).toNat (digits 8 (E.at f (pc+size)).toNat) }) (hg : g ∈ E.table)
+    (hargs : g.args ≤ A.frame) (hgiven : ∀ r ∈ g.given, r ∈ A.clean) (result : clear = true → g.result = true)
+    (next : f.Reaches (k+1) (A.called clear) (pc+size))
+    (hx : pushReturn (.Vptr g.block (BitVec.ofNat 64 0)) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  obtain ⟨t,ht,hrip,hpc,⟨_,hen⟩,hcl⟩ := h.push good formed deep code hop hargs result next hx choices
+  exact ⟨t,ht,hen.arrive good hg hpc hrip fun r hr => hcl r (hgiven _ hr)⟩
+
+theorem Facts.callOut_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
+    {fn : Asm.Function} {pc size : Nat} {x : Import} {sg : Signature} {disp : Int} {rs' m'}
+    (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (deep : E.Deep (.State rs' m'))
+    (code : f.fetch pc = some ⟨size,.call disp⟩) (hm : x ∈ f.imports) (goal : Leaves f x (pc+size) disp)
+    (next : f.Reaches (k+1) (A.called true) (pc+size))
+    (hx : exec ge fn (.Pcall_s x.id sg) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Arrives E (.State rs' m') t := by
+  have hx : pushReturn (Genv.symbol_address ge x.id POfs.zero) rs m = .Next rs' m' := hx
+  rw [import_block good h.table hm] at hx
+  obtain ⟨t,ht,hrip,hpc,⟨cs',hen⟩,_⟩ := h.push good formed deep code (to := BitVec.ofNat 64 (E.bias + x.addr))
+    (args := 0) (promise := true) (clear := true)
+    (fun choice => by simp only [Op.exec, E.at_disp, leaves_at goal]) (Nat.zero_le _) id next hx choices
+  exact ⟨t,ht,.inr (.inr ⟨rs',m',x,rfl,hpc,hrip,⟨f,h.table,hm⟩,_,cs',hen⟩)⟩
 
 theorem Facts.call_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs}
     {fn : Asm.Function} {pc size : Nat} {g : Fn} {sg : Signature} {disp : Int} {rs' m'}
@@ -313,8 +391,7 @@ theorem Stack.resume {E : Env} {ge : genv} (good : E.Good ge) {m mm e cs n ra re
   subst hmem
   cases h with
   | base sentinel =>
-    right
-    refine ⟨rs,m,rfl,?_⟩
+    refine .inr (.inl ⟨rs,m,rfl,?_⟩)
     rw [Int.natCast_zero, sentinel] at top
     injection top with top
     refine ⟨pc.trans top.symm,sp,regs,?_,?_,mem,outside,kept.1⟩

@@ -28,7 +28,7 @@ structure Returned (data : Nat → Prop) (n : Int32) (depth : Nat) (s t : State)
 def Variable (V : List Var) (bias a : Nat) : Prop :=
   ∃ v ∈ V, bias + v.addr ≤ a ∧ a < bias + v.addr + v.size
 
-theorem env_stop {T V b bias depth s} : (env T V b bias depth s).Stop = Popped s := by
+theorem env_stop {T V b bias depth s full} : (env T V b bias depth s full).Stop = Popped s := by
   funext t
   unfold Env.Stop Popped
   change (t.regs rsp = BitVec.ofNat 64 ((s.regs rsp).toNat + 8)) = _
@@ -62,12 +62,12 @@ theorem exit_deep {E : Env} {u n} (h : exitResult u = some n) : E.Deep u := by
   rw [BitVec.sub_self]
   exact Nat.zero_le _
 
-theorem Arrives.returned {T V b bias depth s u t n} (h : Arrives (env T V b bias depth s) u t)
+theorem Arrives.returned {T V b bias depth s full u t n} (h : Arrives (env T V b bias depth s full) u t)
     (exit : exitResult u = some n) : Returned (Variable V bias) n depth s t := by
   cases u with
   | State rs m =>
   obtain ⟨hpc,hax,_⟩ := exit_inv exit
-  rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩
+  rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,h⟩
   · rw [h.pc] at hpc
     exact nomatch hpc
   · cases he
@@ -79,6 +79,9 @@ theorem Arrives.returned {T V b bias depth s u t n} (h : Arrives (env T V b bias
     · obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
       have : ¬ (bias + v.addr ≤ a ∧ a < bias + v.addr + v.size) := fun h => hd ⟨v,hv,h⟩
       omega
+  · cases he
+    rw [h.pc] at hpc
+    exact nomatch hpc
 
 theorem Enough.limit {p : Asm.program} {depth : Nat} (h : Enough p depth) : (depth : Int) ≤ outer := by
   rcases h with h | h
@@ -109,7 +112,7 @@ theorem Linked.completes {p : Asm.program} {T V} (h : Linked p T V) {depth : Nat
     (exit : exitResult sf = some n) (hd : Enough p depth) (safe : Safe p T V) {bias s} (entry : Entry p T V bias depth s)
     (choices : Nat → Flags) : ∃ t, Run (Popped s) choices s (loaded bias (trace T sts)) t ∧
       Returned (Variable V bias) n depth s t := by
-  obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs
+  obtain ⟨b,good,hm⟩ := h.begins entry hd.limit hs (full := false) nofun
   obtain ⟨t,ht,ha⟩ := path.follow good h.lengths (.inl hm) (hd.deep hs path) (exit_deep exit) (safe.path hs path) choices
   have hr := ha.returned exit
   rw [env_stop] at ht
@@ -133,6 +136,10 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
     T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ f.addr + f.body.length ≤ 2^45 ∧
       (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
       ∀ v ∈ V, Separate f.addr f.body.length v.addr v.size)) &&
+    T.all (fun f => f.imports.all fun x => decide (x.addr ≤ 2^45 ∧
+      (∀ g ∈ T, x.addr < g.addr ∨ g.addr + g.body.length ≤ x.addr) ∧
+      ∀ g ∈ T, ∀ y ∈ g.imports, x.block = y.block → x = y)) &&
+    T.all (fun f => let n := f.body.length; f.lines.all fun l => l.emits.all fun k => decide (k < n)) &&
     V.all (fun v => decide (contents (named T V) v.init = some v.pieces ∧ v.addr + v.size ≤ 2^45 ∧ 0 < v.addr ∧
       ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size)) &&
     T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
@@ -140,12 +147,14 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
 theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (functions : ∀ f ∈ T, ∃ fn, Genv.find_symbol (Genv.globalenv p) f.id = some f.block ∧
       Genv.find_funct_ptr (Genv.globalenv p) f.block = some (.Internal fn) ∧ fn.fn_code = f.code)
-    (variables : ∀ v ∈ V, v.Holds p) : Linked p T V := by
+    (variables : ∀ v ∈ V, v.Holds p)
+    (imports : ∀ f ∈ T, ∀ x ∈ f.imports, Genv.find_symbol (Genv.globalenv p) x.id = some x.block ∧
+      Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External (.EF_external x.name x.sig))) : Linked p T V := by
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
-  obtain ⟨⟨⟨⟨h1,h2⟩,hT⟩,hV⟩,hm⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hX⟩,hL⟩,hV⟩,hm⟩ := h
   exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,h2,
     fun f hf => (hT f hf).2.2.2.2,
     fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
-    fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1⟩
+    fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1,imports,hX,hL⟩
 
 end LCC.Binary.Calls

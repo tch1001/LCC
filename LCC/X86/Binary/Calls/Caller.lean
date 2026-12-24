@@ -18,6 +18,8 @@ structure Parts where
   data : Nat → Nat → Bytes → Prop
   /-- The program may only be loaded at its link-time addresses. -/
   fixed : Prop
+  /-- Where calls to external functions go, by name and signature. -/
+  gate : Nat → String → Signature → Prop := fun _ _ _ => False
 
 /-- What the machine provides at the first instruction of main. All other
     registers, all flags and all other memory are arbitrary. `depth` bytes
@@ -75,6 +77,7 @@ structure Parts.Lists (L : Parts) (p : Asm.program) (T : List Fn) (V : List Var)
   code : ∀ a xs, L.code a xs ↔ ∃ f ∈ T, f.addr = a ∧ f.body = xs
   data : ∀ bias, (L.fixed → bias = 0) → ∀ a xs, L.data bias a xs ↔ ∃ v ∈ V, v.addr = a ∧ v.load bias = xs
   fixed : ∀ f ∈ T, f.fixed = true → L.fixed
+  gate : ∀ a name sg, L.gate a name sg ↔ ∃ f ∈ T, ∃ x ∈ f.imports, x.addr = a ∧ x.name = name ∧ x.sig = sg
 
 theorem Parts.Lists.caller {L : Parts} {p T V} (h : L.Lists p T V) {bias depth s} :
     Caller L bias depth s ↔ (L.fixed → bias = 0) ∧ Entry p T V bias depth s := by

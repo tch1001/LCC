@@ -109,6 +109,8 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   | call code member goal next => exact lift (h.call_step good formed deep' code member goal next hx choices)
   | tail code member goal result restored =>
     exact lift (h.tail_step good formed code member goal result restored hx choices)
+  | callOut code member goal next => exact h.callOut_step good formed deep' code member goal next hx choices
+  | tailOut code member goal restored => exact h.tailOut_step good formed code member goal restored hx choices
   | ret code restored result => exact h.ret_step good formed code restored result hx choices
 
 theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)
@@ -117,11 +119,21 @@ theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)
   rw [h.pc] at hp
   exact nomatch hp
 
-theorem Arrives.matched {E : Env} {ge : genv} {st st' s} (h : Arrives E st s)
+theorem Waits.stuck {E : Env} {ge : genv} (good : E.Good ge) {rs m s x st'} (h : Waits E rs m s x)
+    (ht : tick exec ge (.State rs m) = some st') : False := by
+  obtain ⟨b,o,_,_,_,_,hp,hf,_⟩ := tick_internal ht
+  obtain ⟨f,hm,hx⟩ := h.member
+  rw [h.pc] at hp
+  cases hp
+  rw [(good.imports f hm x hx).2] at hf
+  exact nomatch hf
+
+theorem Arrives.matched {E : Env} {ge : genv} (good : E.Good ge) {st st' s} (h : Arrives E st s)
     (ht : tick exec ge st = some st') : Match E st s := by
-  rcases h with h | ⟨rs,m,rfl,h⟩
+  rcases h with h | ⟨rs,m,rfl,h⟩ | ⟨rs,m,x,rfl,h⟩
   · exact h
   · exact (h.stuck ht).elim
+  · exact (h.stuck good ht).elim
 
 /-- An Asm execution with all its states, except the last one. -/
 inductive Path (ge : genv) : Asm.State → List Asm.State → Asm.State → Prop
@@ -182,7 +194,7 @@ theorem Path.follow {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.
       cases rest with
       | nil => exact last
       | cons => exact deep _ (.tail _ (.head _))
-    obtain ⟨t,ht,hm⟩ := (h.matched one).advance good len one (deep _ (.head _)) next (guard _ (.head _)) choices
+    obtain ⟨t,ht,hm⟩ := (h.matched good one).advance good len one (deep _ (.head _)) next (guard _ (.head _)) choices
     obtain ⟨v,hv,hu⟩ := ih hm (fun x hx => deep x (.tail _ hx)) last (fun x hx => guard x (.tail _ hx))
       (fun i => choices (i + (loaded E.bias (addresses E.table st)).length))
     refine ⟨v,?_,hu⟩

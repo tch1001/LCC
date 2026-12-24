@@ -353,6 +353,7 @@ structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
   bounded : ∀ b a n, w.place b = some (a,n) → ∀ o k p, Mem.perm m b o k p → 0 ≤ o ∧ o < n
   clean : ∀ b a n, w.place b = some (a,n) → ∀ i : Nat, i < n → CleanCell w (cell m b i) (mm (a+i))
   inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
+  rest : w.full = true → ∀ b, w.place b = none → b ≠ w.stk → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
 
 theorem Data.readable {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access m ch b o .Readable) :
     (w.code b).isSome ≠ true := by
@@ -436,7 +437,7 @@ theorem Data.store {w m mm} (h : Data w m mm) (hw : w.Fits) {ch b o v m'} {p : N
     unfold Mem.perm at hp' ⊢
     rwa [hacc] at hp'
   refine ⟨fun b' a n hp' o' k q hq => h.bounded _ _ _ hp' o' k q (perm hq),?_,
-    fun b hb o k q hq => h.inert b hb o k q (perm hq)⟩
+    fun b hb o k q hq => h.inert b hb o k q (perm hq),fun hf b hp hb o k q hq => h.rest hf b hp hb o k q (perm hq)⟩
   intro b' a n hp' i hi
   have hb : b' ≠ w.stk := by
     intro e

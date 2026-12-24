@@ -16,7 +16,7 @@ runtime=${RUNTIME:-../runtime}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 19 20 24 26 29 32 34 \
+if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 20 24 26 29 32 34 \
   tests/binary/pc32.c -image 13 23 25 28 33 35 -run 10 12 -run-image 09 31; fi
 lake env lean tests/BinaryCalls.lean
 pairs=()

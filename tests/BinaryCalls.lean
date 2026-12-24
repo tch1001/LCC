@@ -110,7 +110,7 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false⟩
+  ⟨f,.xH,0x1000,bytes,args,given,false,makeLines bytes asm pcs (infer [⟨f,given,false⟩] given asm),false,[]⟩
 /-- One variable of 16 bytes. -/
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0)⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
@@ -235,7 +235,7 @@ above: RSP at offset 96 with data in [104,112), called from a frame of 16
 bytes at offset 120 with data in [128,136). -/
 
 private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
-private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩],false⟩
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],false,[⟨.Pret,some inner,0,[0],false⟩],false,[]⟩
 private def stackMemory : Option LCC.Mem := do
   let (m,b) := Mem.alloc Mem.empty 0 200
   Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)

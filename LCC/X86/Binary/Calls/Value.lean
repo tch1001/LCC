@@ -104,6 +104,8 @@ structure World where
   depth : Nat
   /-- Address of the first instruction of each function. -/
   code : LCC.Block → Option Nat
+  /-- No other block than these has contents. -/
+  full : Bool := false
 
 /-- Address of a data byte outside the stack. -/
 def World.data (w : World) (b : LCC.Block) (o : Int) : Option Nat :=
