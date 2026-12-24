@@ -6,6 +6,7 @@ import LCC.ARM.Upper.LTL
 namespace LCC.ARM.Upper.Bridge
 
 variable [Conf]
+set_option linter.unusedSectionVars false
 
 theorem builtin_arg_mem {se : Senv.T} {symbols : Symbols} (same : ∀ id, symbols id = se.find_symbol id)
     {A : Type} {e : A → Val} {sp : Val} {m : Mem} {a : BuiltinArg A} {v : Val}

@@ -8,6 +8,7 @@ import LCC.ARM.Backward
 namespace LCC.ARM.Upper.Bridge
 
 variable [Conf]
+set_option linter.unusedSectionVars false
 
 /-- `L` with embedded traces. `se` is its symbol environment in the common
     framework, where only the public symbols matter. -/

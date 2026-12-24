@@ -690,14 +690,33 @@ theorem builtin_ok (cfg : Config) (b : standard_builtin) : SemOk (builtin cfg b)
 
 /-! ## System calls -/
 
+/-- What a function with this result type returns: a small integer fits its
+    type, and a function without result returns no value. -/
+def returned : Xtype → Val → Val
+  | .Xbool,.Vint n => .Vint (if n = I32.zero then I32.zero else I32.one)
+  | .Xint8signed,.Vint n => .Vint (I32.sign_ext 8 n)
+  | .Xint8unsigned,.Vint n => .Vint (I32.zero_ext 8 n)
+  | .Xint16signed,.Vint n => .Vint (I32.sign_ext 16 n)
+  | .Xint16unsigned,.Vint n => .Vint (I32.zero_ext 16 n)
+  | .Xbool,_ | .Xint8signed,_ | .Xint8unsigned,_ | .Xint16signed,_ | .Xint16unsigned,_ | .Xvoid,_ => .Vundef
+  | _,v => v
+
+theorem returned_type {x : Xtype} {v : Val} (h : v.has_type (proj_xtype x)) :
+    (returned x v).has_type (proj_xtype x) := by
+  cases x <;> cases v <;> first | exact h | trivial
+
+theorem returned_inject {x : Xtype} {v v' : Val} (h : Val.inject j v v') :
+    Val.inject j (returned x v) (returned x v') := by
+  cases h <;> cases x <;> first | exact .undef _ | constructor <;> assumption | constructor
+
 /-- A function whose call is one event, which contains the arguments and a
     result chosen by the environment. -/
 inductive syscall (name : String) (sg : Signature) : Sem where
   | intro {se vs v m evs ev} (h : ShownList se evs (proj_sig_args sg) vs) (r : EventvalMatch se ev (proj_sig_res sg) v) :
-      syscall name sg se vs m [.Event_syscall name evs ev] v m
+      syscall name sg se vs m [.Event_syscall name evs ev] (returned sg.sig_res v) m
 
 theorem syscall_ok (name : String) (sg : Signature) : SemOk (syscall name sg) sg where
-  typed := by rintro _ _ _ _ _ _ ⟨_,r⟩; exact r.type
+  typed := by rintro _ _ _ _ _ _ ⟨_,r⟩; exact returned_type r.type
   single := by rintro _ _ _ _ _ _ ⟨⟩; simp
   max_perm := by rintro _ _ _ _ _ _ ⟨⟩ _ _ _ _ p; exact p
   extend := by
@@ -706,7 +725,7 @@ theorem syscall_ok (name : String) (sg : Signature) : SemOk (syscall name sg) sg
     exact ⟨_,_,.intro h r,.inr rfl,x⟩
   inject := by
     rintro se _ _ _ _ _ j tm targs s ⟨h,r⟩ i l
-    exact quiet_inject i (.intro (h.inject s l) r) (r.self_inject s)
+    exact quiet_inject i (.intro (h.inject s l) r) (returned_inject (r.self_inject s))
   receptive := by
     rintro _ _ _ _ _ _ _ ⟨h,r⟩ mt
     cases mt with
@@ -718,7 +737,7 @@ theorem syscall_ok (name : String) (sg : Signature) : SemOk (syscall name sg) sg
     cases h.unique g
     refine ⟨.syscall _ _ _ _ r.valid q.valid (r.eventval_type.trans q.eventval_type.symm),fun e => ?_⟩
     cases e
-    exact ⟨r.unique q,rfl⟩
+    exact ⟨congrArg _ (r.unique q),rfl⟩
 
 end Events
 

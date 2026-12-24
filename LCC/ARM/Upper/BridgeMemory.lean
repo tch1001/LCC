@@ -10,6 +10,7 @@ namespace LCC.ARM.Upper.Bridge
 open MemoryChunk
 
 variable [Conf]
+set_option linter.unusedSectionVars false
 
 /-! ## Values and bytes -/
 

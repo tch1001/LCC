@@ -8,6 +8,7 @@ import LCC.ARM.Upper.BridgeMemory
 namespace LCC.ARM.Upper.Bridge
 
 variable [Conf]
+set_option linter.unusedSectionVars false
 
 /-! ## Symbol environments -/
 
