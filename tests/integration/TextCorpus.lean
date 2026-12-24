@@ -1,9 +1,11 @@
 /-
   Unedited C files from their raw text to the expanded Asm and to linked
-  images. `translateRaw` and `translateImage` are the functions of the
-  theorems about all runs, `translateCodeRaw` and `translateCodeImage` those
-  for programs without a static bound on the stack, such as recursive ones.
-  They run neither the text nor the target.
+  images. `translateRaw` and `translateImageRaw` are the functions of the
+  theorems about all runs, `translateCodeRaw` and `translateCodeImageRaw`
+  those for programs without a static bound on the stack, such as recursive
+  ones. They run neither the text nor the target. With a budget an image that
+  they refuse is given to `translateImageWith`, which runs the Asm once with
+  the console functions.
   `observe` then evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. The headers for stdio and stdlib
@@ -21,6 +23,9 @@ import LCC.Driver.Preprocess
 #print axioms LCC.Integration.Source.translateCodeImage_correct
 #print axioms LCC.Integration.Source.translateRaw_correct
 #print axioms LCC.Integration.Source.translateCodeRaw_correct
+#print axioms LCC.Integration.Source.translateImageRaw_correct
+#print axioms LCC.Integration.Source.translateCodeImageRaw_correct
+#print axioms LCC.Integration.Source.translateImageWith_correct
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -73,9 +78,14 @@ def main (args : List String) : IO Unit := do
       say s!"{name} {if bounded then "accepted" else "accepted without a bound on the stack"}"
       for image in images do
         let exe ← IO.FS.readBinFile image
-        let ok := if bounded then (Source.translateImage { flags } env path source candidate exe temps).isSome
-          else (Source.translateCodeImage { flags } env path source candidate exe temps).isSome
-        say s!"{name} {image} {if ok then "accepted" else "refused"}"
+        let ok := if bounded then (Source.translateImageRaw { flags } env path source candidate exe temps).isSome
+          else (Source.translateCodeImageRaw { flags } env path source candidate exe temps).isSome
+        let budget := budget.toNat!
+        if ok then say s!"{name} {image} accepted"
+        else if budget == 0 then say s!"{name} {image} refused"
+        else match Source.translateImageWith console { flags } env path source candidate exe budget temps with
+          | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
+          | none => say s!"{name} {image} refused, with a run too"
       if dir != "-" then
         match Source.observe (Source.linked console.model temps) env path source budget.toNat! with
         | none => say s!"{name} has no value within the budget"
