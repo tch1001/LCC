@@ -26,20 +26,28 @@ structure Shared (bound stk : Block) (size : Int) (j : Meminj) (m tm : Mem) : Pr
 
 def byteAt (m : Mem) (b : Block) (x : Int) : Memval := ZMap.get x (PMap.get b m.mem_contents)
 
-/-- What is spare before is spare after. From `lo` on it keeps its contents. -/
-def Kept (stk : Block) (lo : Int) (j j' : Meminj) (m m' tm tm' : Mem) : Prop :=
-  ∀ x, Spare j m tm stk x → Spare j' m' tm' stk x ∧ (lo ≤ x → byteAt tm' stk x = byteAt tm stk x)
+/-- What is spare before is spare after, and frames from `lo` on keep their
+    memory. From there on spare bytes keep their contents. -/
+structure Kept (stk : Block) (lo : Int) (j j' : Meminj) (m m' tm tm' : Mem) : Prop where
+  incr : inject_incr j j'
+  spare : ∀ x, Spare j m tm stk x → Spare j' m' tm' stk x ∧ (lo ≤ x → byteAt tm' stk x = byteAt tm stk x)
+  own : ∀ b d x, j b = some (stk, d) → lo ≤ d → Mem.perm m b x .Cur .Freeable → Mem.perm m' b x .Cur .Freeable
 
 variable {bound stk : Block} {size lo : Int} {j j' j'' : Meminj} {m m' m'' tm tm' tm'' : Mem}
 
-theorem Kept.refl : Kept stk lo j j m m tm tm := fun _ h => ⟨h, fun _ => rfl⟩
+theorem Kept.refl : Kept stk lo j j m m tm tm :=
+  ⟨inject_incr_refl _, fun _ h => ⟨h, fun _ => rfl⟩, fun _ _ _ _ _ h => h⟩
 
 theorem Kept.trans {lo' : Int} (h : Kept stk lo j j' m m' tm tm') (h' : Kept stk lo' j' j'' m' m'' tm' tm'') {top : Int}
-    (a : lo ≤ top) (b : lo' ≤ top) : Kept stk top j j'' m m'' tm tm'' := fun x hx =>
-  ⟨(h' x (h x hx).1).1, fun le => ((h' x (h x hx).1).2 (by omega)).trans ((h x hx).2 (by omega))⟩
+    (a : lo ≤ top) (b : lo' ≤ top) : Kept stk top j j'' m m'' tm tm'' where
+  incr := fun x y d hj => h'.incr _ _ _ (h.incr _ _ _ hj)
+  spare := fun x hx => ⟨(h'.spare x (h.spare x hx).1).1,
+    fun le => ((h'.spare x (h.spare x hx).1).2 (by omega)).trans ((h.spare x hx).2 (by omega))⟩
+  own := fun x d y hj le hp => h'.own x d y (h.incr _ _ _ hj) (by omega) (h.own x d y hj (by omega) hp)
 
 theorem Kept.weaken {top : Int} (h : Kept stk lo j j' m m' tm tm') (le : lo ≤ top) : Kept stk top j j' m m' tm tm' :=
-  fun x hx => ⟨(h x hx).1, fun l => (h x hx).2 (by omega)⟩
+  ⟨h.incr, fun x hx => ⟨(h.spare x hx).1, fun l => (h.spare x hx).2 (by omega)⟩,
+    fun b d x hj l => h.own b d x hj (by omega)⟩
 
 theorem Shared.valid (h : Shared bound stk size j m tm) : Mem.valid_block tm stk := by
   unfold Mem.valid_block
@@ -124,7 +132,8 @@ theorem Shared.changes (h : Shared bound stk size j m tm) (next : tm'.nextblock 
     (free : ∀ x, x < q → loc_out_of_reach j m stk x) :
     Shared bound stk size j m tm' ∧ Kept stk q j j m m tm tm' := by
   refine ⟨⟨inject_exten h.inj next access fun b x => ?_, h.globals, h.apart, h.next, h.stack,
-    h.last.trans next.symm, ?_⟩, fun x hx => ⟨⟨?_, hx.2⟩, fun le => same _ _ (.inr le)⟩⟩
+    h.last.trans next.symm, ?_⟩, inject_incr_refl _, fun x hx => ⟨⟨?_, hx.2⟩, fun le => same _ _ (.inr le)⟩,
+    fun _ _ _ _ _ h => h⟩
   · by_cases out : b ≠ stk ∨ q ≤ x
     · exact .inl (same _ _ out)
     · obtain ⟨hb, hx⟩ := not_or.mp out
@@ -202,7 +211,8 @@ theorem Shared.store {chunk : MemoryChunk} {a a' v v' : Val} (h : Shared bound s
   have own := Mem.store_valid_access_3 _ _ _ _ _ _ s₀
   have pos := size_chunk_pos chunk
   rw [Mem.address_inject h.inj (own.1 _ ⟨Int.le_refl _, by omega⟩) hj] at s₁
-  refine ⟨tm', s', ⟨inj, h.globals, h.apart, ?_, h.stack, ?_, ?_⟩, fun lo x hx => ⟨⟨?_, ?_⟩, fun _ => ?_⟩⟩
+  refine ⟨tm', s', ⟨inj, h.globals, h.apart, ?_, h.stack, ?_, ?_⟩, fun lo => ⟨inject_incr_refl _,
+    fun x hx => ⟨⟨?_, ?_⟩, fun _ => ?_⟩, fun _ _ _ _ _ => Mem.perm_store_1 _ _ _ _ _ _ s₀ _ _ _ _⟩⟩
   · rw [Mem.nextblock_store _ _ _ _ _ _ s₀]
     exact h.next
   · rw [Mem.nextblock_store _ _ _ _ _ _ s₁]
@@ -250,7 +260,8 @@ theorem Shared.absorb {chunk : MemoryChunk} {b : Block} {o δ : Int} {v : Val} (
   refine ⟨⟨⟨⟨fun b₁ b₂ d x k p hj hp => h.inj.mi_inj.mi_perm b₁ b₂ d x k p hj (less _ _ _ _ hp),
     fun b₁ b₂ d x sz p hj hs hr => h.inj.mi_inj.mi_align b₁ b₂ d x sz p hj hs fun y hy => less _ _ _ _ (hr y hy),
     ?_⟩, ?_, h.inj.mi_mappedblocks, ?_, ?_, ?_⟩, h.globals, h.apart, next ▸ h.next, h.stack, h.last, h.range⟩,
-    fun lo x hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, fun _ => rfl⟩⟩
+    fun lo => ⟨inject_incr_refl _, fun x hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, fun _ => rfl⟩,
+      fun _ _ _ _ _ => more _ _ _ _⟩⟩
   · intro b₁ x b₂ d hj hp
     have old := fun y (hy : Mem.perm m b₁ y .Cur .Readable) => h.inj.mi_inj.mi_memval b₁ y b₂ d hj hy
     rw [Mem.store_mem_contents _ _ _ _ _ _ s, PMap.gsspec]
@@ -276,7 +287,8 @@ theorem Shared.alloc {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm
     (a : Mem.alloc m 0 sz = (m', b)) (lo : 0 ≤ δ) (al : δ % 16 = 0) (small : size ≤ POfs.max_unsigned)
     (spare : ∀ x, δ ≤ x → x < δ + sz → Spare j m tm stk x) (fit : δ + sz ≤ size) (pos : 0 ≤ sz) :
     ∃ j', Shared bound stk size j' m' tm ∧ inject_incr j j' ∧ j' b = some (stk, δ) ∧
-      ∀ x, (x < δ ∨ δ + sz ≤ x) → Spare j m tm stk x → Spare j' m' tm stk x := by
+      (∀ x, (x < δ ∨ δ + sz ≤ x) → Spare j m tm stk x → Spare j' m' tm stk x) ∧
+      ∀ b x k p, Mem.perm m b x k p → Mem.perm m' b x k p := by
   obtain ⟨j', inj, incr, at_b, other⟩ := Mem.alloc_left_mapped_inject h.inj a h.valid
     ⟨lo, by omega⟩ (fun x k p hp => .inr (by have := h.range x k p hp; omega))
     (fun x k p h₁ h₂ => by
@@ -295,7 +307,7 @@ theorem Shared.alloc {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm
       | Cur => exact Mem.perm_cur_max _ _ _ _ any
       | Max => exact any))
   have fresh : b = m.nextblock := Mem.alloc_result _ _ _ _ _ a
-  refine ⟨j', ⟨inj, ?_, ?_, ?_, h.stack, h.last, h.range⟩, incr, at_b, ?_⟩
+  refine ⟨j', ⟨inj, ?_, ?_, ?_, h.stack, h.last, h.range⟩, incr, at_b, ?_, fun _ _ _ _ => Mem.perm_alloc_1 _ _ _ _ _ a _ _ _ _⟩
   · exact fun b' hb => incr _ _ _ (h.globals b' hb)
   · intro b₁ b₂ d hj hb
     by_cases e : b₁ = b
@@ -321,12 +333,17 @@ theorem Shared.alloc {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm
 /-- A released frame becomes spare; the target memory does not change. -/
 theorem Shared.free {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm)
     (f : Mem.free m b 0 sz = some m') (at_b : j b = some (stk, δ)) :
-    Shared bound stk size j m' tm ∧ (∀ lo, Kept stk lo j j m m' tm tm) ∧
+    Shared bound stk size j m' tm ∧ (∀ lo, δ < lo → Kept stk lo j j m m' tm tm) ∧
       ∀ x, δ ≤ x → x < δ + sz → Spare j m' tm stk x := by
   have less : ∀ b x k p, Mem.perm m' b x k p → Mem.perm m b x k p :=
     fun b' x k p => Mem.perm_free_3 _ _ _ _ _ f b' x k p
   refine ⟨⟨Mem.free_left_inject h.inj f, h.globals, h.apart, ?_, h.stack, h.last, h.range⟩,
-    fun lo x hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, fun _ => rfl⟩, ?_⟩
+    fun lo above => ⟨inject_incr_refl _,
+      fun x hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, fun _ => rfl⟩,
+      fun b' d x hj le => Mem.perm_free_1 _ _ _ _ _ f b' x _ _ (.inl fun e => by
+        subst e
+        cases at_b.symm.trans hj
+        omega)⟩, ?_⟩
   · rw [Mem.nextblock_free _ _ _ _ _ f]
     exact h.next
   · intro x h₁ h₂

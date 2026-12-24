@@ -2226,6 +2226,27 @@ inductive match_stacks (tge : Mach.genv) (j : Meminj) :
         (.Stackframe f (.Vptr sp POfs.zero) ls c :: cs)
         (.Stackframe fb (.Vptr sp' POfs.zero) ra c' :: cs') sg
 
+/-- The assertion about the frames covers their return addresses. -/
+theorem return_slot_footprint {tge : Mach.genv} {j : Meminj} {cs : List Linear.Stackframe}
+    {cs' : List Mach.Stackframe} {sg : Signature} (h : match_stacks tge j cs cs' sg) {m : Mem}
+    (hsep : (stack_contents j cs cs').m_pred m) {b : Block} {x : Int}
+    (slot : Mach.return_slot tge cs' b x) : (stack_contents j cs cs').m_footprint b x := by
+  obtain ⟨fb, f, ra, c, hmem, hf, lo, hi⟩ := slot
+  induction h with
+  | empty => cases hmem
+  | cons f₀ sp ls c₀ cs fb₀ sp' ra₀ c' cs' sg trf _ hfind htrans _ _ _ _ _ _ ih =>
+      cases hmem with
+      | head =>
+          cases hf.symm.trans hfind
+          obtain ⟨pos, small, _⟩ := hsep.1.1.2.1.2.1.2.1.1
+          rw [unfold_transf_function htrans] at lo hi
+          have whole : size_chunk Mptr = 8 := rfl
+          have top : I64.modulus = 18446744073709551616 := rfl
+          rw [show ∀ i, POfs.unsigned (POfs.repr i) = I64.unsigned (I64.repr i) from fun _ => rfl,
+            I64.unsigned_repr _ pos (by unfold I64.max_unsigned; omega)] at lo hi
+          exact .inl (.inl (.inr (.inr (.inr (.inl ⟨rfl, lo, hi⟩)))))
+      | tail _ hmem => exact .inr (ih hsep.2.1 hmem)
+
 /-- Stack-frame assertions are monotone when the memory injection grows. -/
 theorem stack_contents_change_meminj {m : Mem} {j j' : Meminj}
     (hincr : inject_incr j j') :
@@ -4380,6 +4401,21 @@ private theorem simulate_function_external [ExternalCalls]
           targetArgs m' t targetResult m₁' :=
         external_call_symbols_preserved ef _ _ _ _ _ _ _
           (senv_preserved prog tprog TRANSF) hext'
+      have hblind : ∀ m₀, Mem.unchanged_on
+          (fun b x => ¬Mach.return_slot (tge tprog) cs' b x) m' m₀ →
+          ∃ result₀ m₀', external_call ef (Genv.to_senv (tge tprog))
+            targetArgs m₀ t result₀ m₀' := by
+        intro m₀ hsame
+        have hinj₀ : Mem.inject j m m₀ :=
+          (minjection j m).m_invar m' m₀ hsepCall.1
+            (Mem.unchanged_on_implies _ _ _ _ hsame fun b x hfp _ hslot =>
+              hsep.2.2 b x (return_slot_footprint hstacks hsep.1 hslot)
+                (.inl hfp))
+        obtain ⟨_, result₀, m₀', hext₀, _⟩ :=
+          (external_call_spec ef).ec_mem_inject _ _ _ _ _ _ _ _ _ _
+            (globalenv_inject_preserves_globals hsepCall.2.1.1) hext hinj₀ hinjargs
+        exact ⟨result₀, m₀', external_call_symbols_preserved ef _ _ _ _ _ _ _
+          (senv_preserved prog tprog TRANSF) hext₀⟩
       let targetRs := Mach.set_pair (loc_result (ef_sig ef)) targetResult
         (Mach.undef_caller_save_regs rs)
       have hagregs' : agree_regs j'
@@ -4404,7 +4440,7 @@ private theorem simulate_function_external [ExternalCalls]
       refine ⟨.Returnstate cs' targetRs m₁', ?_, ?_⟩
       · exact Smallstep.plus_one (Mach.Step return_address_offset)
           (.exec_function_external cs' fb rs m' t targetRs ef targetArgs
-            targetResult m₁' hfind htargetArgs hextTarget rfl)
+            targetResult m₁' hfind htargetArgs hextTarget (fun _ => hblind) rfl)
       · exact .return cs _ m₁ cs' targetRs m₁' j' (ef_sig ef)
           (match_stacks_change_meminj hincr hstacks) hagregs' hsepFinal
 
