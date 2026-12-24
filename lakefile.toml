@@ -29,3 +29,8 @@ root = "LCCMain"
 [[lean_exe]]
 name = "clightgen"
 root = "ClightgenMain"
+
+# The C compiler for 32-bit ARM: one preprocessed file to assembly.
+[[lean_exe]]
+name = "lcc-arm"
+root = "ARMMain"

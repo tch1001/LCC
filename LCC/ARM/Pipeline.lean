@@ -1,0 +1,80 @@
+/- The executable ARM compiler from preprocessed C: the verified translation
+   of ExpandedC with the oracles of the driver for the unit, then printing.
+   The front end up to CompCert C and the printer are not verified. -/
+import LCC.ARM.ExpandedC
+import LCC.ARM.Linearizeaux
+import LCC.ARM.PrintAsm
+import LCC.ARM.Upper.FrontendHook
+import LCC.ARM.Upper.Inliningaux
+import LCC.ARM.Upper.Regalloc
+import LCC.ARM.Upper.RTLgenaux
+import LCC.ARM.Upper.Selectionaux
+
+namespace LCC.ARM.Pipeline
+
+open Upper (Conf)
+
+structure Options where
+  cfg : Config
+  flags : Clflags := Clflags.defaultFlags
+  diagnostics : LCC.Cparser.Diagnostics.DiagState := {}
+
+/-- What the C2C translation of a file leaves for the later stages. -/
+structure Source (cfg : Config) where
+  program : @ExpandedC.Program ⟨cfg⟩
+  atoms : Atoms.Table
+  decls : LCC.C2C.AtomTable
+  /-- Registers reserved by a pragma, which the allocator must not use. -/
+  reserved : List Mreg
+
+def message (atoms : Atoms.Table) (m : Errmsg) : String :=
+  String.join (m.map fun
+    | .MSG s => s
+    | .CTX p | .POS p => Atoms.extern_atom atoms p)
+
+/-- The C front end with the data model and the builtins of the target. The
+    result comes with the warnings, a failure with all diagnostics. -/
+def parse (o : Options) (name text : String) : Except (List String) (Source o.cfg × List String) :=
+  letI : Conf := ⟨o.cfg⟩
+  match Upper.FrontendHook.run { flags := o.flags, diagnostics := o.diagnostics } name text with
+  | r@(.ok (t, _)) =>
+    .ok (⟨t.csyntax, t.c2cState.atoms, t.c2cState.decl_atom, t.c2cState.pragmaMetadata.reserved_registers⟩,
+      Upper.FrontendHook.diagnosticLines r)
+  | r => .error (Upper.FrontendHook.diagnosticLines r)
+
+/-- A stage of the verified compiler with the oracles for the unit. -/
+def withOracles {T : Type} (o : Options) (s : Source o.cfg)
+    (stage : [Conf] → [CompilerOptions] → [Upper.SimplExpr.FreshIdentOracle] →
+      [Upper.Selection.IfConversionHeuristic] → [Upper.RTLgen.BranchPredictionOracle] →
+      [Upper.Inlining.InliningOracle] → [Upper.Allocation.RegallocOracle] → Linearize.Oracle →
+      ExpandedC.Program → Res T) : Except String T :=
+  letI : Conf := ⟨o.cfg⟩
+  letI : CompilerOptions := { Clflags.compilerOptions o.flags with thumb := o.cfg.thumb }
+  letI : Upper.SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident s.atoms⟩
+  letI : Upper.Selection.IfConversionHeuristic := Upper.Selectionaux.mkIfConversionHeuristic
+    { option_fifconversion := o.flags.option_fifconversion
+      option_Obranchless := o.flags.option_Obranchless }
+  letI : Upper.Inlining.InliningOracle :=
+    Upper.Inliningaux.mkInliningOracle { flags := o.flags, atoms := s.decls }
+  letI : Upper.Allocation.RegallocOracle :=
+    ⟨Upper.Regalloc.regalloc_with_config { reserved_registers := s.reserved }⟩
+  match stage Linearizeaux.enumerate_aux s.program with
+  | .ok t => .ok t
+  | .error m => .error (message s.atoms m)
+
+/-- The program that `ExpandedC.compile_backward` is about. -/
+def compile (o : Options) (s : Source o.cfg) : Except String Asm.Program :=
+  withOracles o s ExpandedC.compileWith
+
+/-- The program that `ExpandedC.build_backward` is about: `size` bytes of
+    stack are enough for it. -/
+def build (o : Options) (size : Int) (s : Source o.cfg) : Except String Asm.Program :=
+  withOracles o s fun oracle => ExpandedC.buildWith oracle size
+
+/-- The text of a program that `compile` or `build` made from `s`. -/
+def print (o : Options) (s : Source o.cfg) (p : Asm.Program) : Except String String :=
+  match TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms) (Inline.renderProgram o.cfg p) with
+  | .ok text => .ok text
+  | .error m => .error (message s.atoms m)
+
+end LCC.ARM.Pipeline
