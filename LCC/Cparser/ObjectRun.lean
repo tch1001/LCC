@@ -19,6 +19,7 @@ def steps (N : Names) (fill : Bool) (path : C.exp) : C.init → Option (List C.e
   | .Init_array is =>
       match N.unroll path.etyp with
       | .TArray t (some n) _ => elements N fill path t n.toNat 0 is
+      | .TArray _ none _ => if is.isEmpty then some [] else none
       | _ => none
   | .Init_struct _ fs => fields N fill path fs
   | .Init_union _ f i => steps N fill (dot path f) i
@@ -241,12 +242,11 @@ end
 
 /-! ## Functions -/
 
-/-- A function without variable arguments. An inline function must be
-    static. -/
+/-- A function without variable arguments. A call of an inline function uses the
+    definition in the unit, as in CompCert, also if the function is not static. -/
 def header (f : C.fundef) : Bool :=
   (match f.fd_storage with
-    | .Storage_default | .Storage_extern => !f.fd_inline
-    | .Storage_static => true
+    | .Storage_default | .Storage_extern | .Storage_static => true
     | _ => false) && f.fd_attrib.all hint && !f.fd_vararg
 
 /-- The type of a function, as its callers see it. -/

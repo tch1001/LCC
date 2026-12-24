@@ -54,9 +54,18 @@ def structured : C.attribute' → Bool
   | .Attr s _ => s == "__structreturn"
   | _ => false
 
-/-- Hints for the compiler, which have no meaning, and the mark above. -/
+/-- An attribute name without the underscores around it. -/
+def plainName (s : String) : String :=
+  match s.toList with
+  | '_' :: '_' :: cs => if cs.drop (cs.length - 2) == ['_', '_'] then String.ofList (cs.take (cs.length - 2)) else s
+  | _ => s
+
+/-- Hints for the compiler, which have no meaning, and the mark above. Some are
+    promises about the function. They take no behavior from a program. -/
 def hint : C.attribute' → Bool
-  | .Attr s _ => ["noinline", "always_inline", "unused", "__structreturn"].contains s
+  | .Attr s _ => s == "__structreturn" || ["noinline", "noclone", "noipa", "always_inline", "unused", "used",
+      "hot", "cold", "leaf", "nothrow", "pure", "const", "noreturn", "nonnull", "returns_nonnull",
+      "malloc", "warn_unused_result", "deprecated"].contains (plainName s)
   | _ => false
 
 mutual
@@ -72,11 +81,20 @@ def Names.type (N : Names) : C.typ → Option Ctypes.type
   | .TArray t (some n) a => do
       guard (plainAttr a)
       return .Tarray (← N.type t) n Ctypes.noattr
+  -- C2C gives an incomplete array no elements. Its address is all that C allows to use.
+  | .TArray t none a => do
+      guard (plainAttr a)
+      return .Tarray (← N.type t) 0 Ctypes.noattr
   | .TFun r (some ps) variadic a => do
       guard (a.all hint)
       let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
       let cc := if a.any structured then { cc with cc_structret := true } else cc
       return .Tfunction (← N.params ps) (← N.type r) cc
+  -- Without a prototype. No function has this type, so only its address is of use.
+  | .TFun r none _ a => do
+      guard (a.all hint)
+      let cc := { cc_default with cc_unproto := true }
+      return .Tfunction [] (← N.type r) (if a.any structured then { cc with cc_structret := true } else cc)
   | .TNamed id a => do
       guard (plainAttr a)
       return (← N.types.lookup id.stamp).type
@@ -136,6 +154,7 @@ def Names.zero (N : Names) : C.typ → Zeros
   | .TPtr _ _, path => some [gets path null]
   | .TArray t (some n) _, path => do
       return (← (List.range n.toNat).mapM fun i => N.zero t (index path i t)).flatten
+  | .TArray _ none _, _ => some []
   | .TNamed id _, path => do (← N.types.lookup id.stamp).zeros path
   | .TStruct id _, path | .TUnion id _, path => do (← N.zeros.lookup id.stamp) path
   | _, _ => none
