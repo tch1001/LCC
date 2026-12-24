@@ -684,6 +684,8 @@ import LCC.Driver.Integration.HeapText
 import LCC.Driver.Integration.HeapImage
 import LCC.Driver.Integration.ObjectWriter
 import LCC.Driver.Integration.WriterImage
+import LCC.Driver.Integration.TextPerforms
+import LCC.Driver.Integration.TextBehaviors
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image

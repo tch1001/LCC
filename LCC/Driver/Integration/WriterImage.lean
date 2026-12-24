@@ -12,6 +12,7 @@
 -/
 import LCC.Driver.Integration.HeapImage
 import LCC.Driver.Integration.ObjectWriter
+import LCC.X86.Binary.Calls.Perform
 
 namespace LCC.Integration.Source
 
@@ -20,7 +21,7 @@ open CSemantics.Objects (Writer Strings.console)
 open Cfrontend.C2CProof.Objects (Plain)
 open AsmexpandProof (Strict.Step Strict.terminates_of_write Strict.star_of_write Open.change start)
 open AsmexpandProof.Static (marks)
-open Binary.Calls (Image Image.parts Answers checkImageWrites checkImageWrites_terminates)
+open Binary.Calls (Image Image.parts Image.imports Answers Performs composable checkImageWrites checkImageWrites_terminates)
 open Binary.Calls.External (survey survey_sound)
 
 variable {W : Writer} {opts : Pipeline.Options} {env : Preprocess.Env}
@@ -72,5 +73,19 @@ theorem translateWriterImage_strings {fuel depth : Nat}
     (run : Returns (linked (Cparser.CSemantics.Objects.heap Strings.console.model) temps) env name source (r, t)) :
     i.exe = exe ∧ ∃ pcs, Answers (.writes Strings.console) i.parts depth pcs t r :=
   translateWriterImage_correct h honest_strings plain_strings run
+
+/-- **Without an assumption about the C library.** If the file also imports
+    each function under one signature, then for every caller with an aligned
+    stack and every arena of free memory there are functions that obey the
+    contract, and with them the bytes return `r` with the events `t`, unless
+    the arena was too small for a call of `malloc` (`Performs`). -/
+theorem translateWriterImage_performs {fuel depth : Nat}
+    (h : translateWriterImage Strings.console opts env name source candidate exe fuel temps = some (i, depth))
+    (hi : composable i.imports = true)
+    (run : Returns (linked (Cparser.CSemantics.Objects.heap Strings.console.model) temps) env name source (r, t)) :
+    i.exe = exe ∧ ∃ pcs, Answers (.writes Strings.console) i.parts depth pcs t r ∧
+      Performs (.writes Strings.console) i.parts depth pcs t r := by
+  obtain ⟨same, pcs, all⟩ := translateWriterImage_strings h run
+  exact ⟨same, pcs, all, fun _ _ caller aligned _ _ new flags => all.strings hi caller aligned new flags⟩
 
 end LCC.Integration.Source

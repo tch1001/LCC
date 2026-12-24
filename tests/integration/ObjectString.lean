@@ -26,6 +26,7 @@ open LCC LCC.Integration Cparser.CSemantics.Objects
 #print axioms Source.translateHeapCode_writer
 #print axioms Source.translateWriterImage_correct
 #print axioms Source.translateWriterImage_strings
+#print axioms Source.translateWriterImage_performs
 
 private def expected : String := "hello, world!! 14
 1 1

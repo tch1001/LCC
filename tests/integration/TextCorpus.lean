@@ -10,6 +10,9 @@
   If the text has a value only with the functions of string.h, which write
   memory, this run is that of `translateWriterImage`. If it has none within the
   budget, there is no run: its theorem would have no case.
+  For an accepted image the test also asks whether its imports allow functions
+  that obey the contract of the library (`shareable`, `composable`), which is
+  the premise of the `_performs` theorems, and says so if they do not.
   `observe` evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. For units with `malloc` it uses the
@@ -20,7 +23,8 @@
   installed system instead.
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
-import LCC.Driver.Integration.WriterImage
+import LCC.Driver.Integration.TextPerforms
+import LCC.Driver.Integration.TextBehaviors
 import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
@@ -40,6 +44,13 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateHeapImageWith_correct
 #print axioms LCC.Integration.Source.translateWriterImage_correct
 #print axioms LCC.Integration.Source.translateWriterImage_strings
+#print axioms LCC.Integration.Source.translateWriterImage_performs
+#print axioms LCC.Integration.Source.translateImageRaw_performs
+#print axioms LCC.Integration.Source.translateHeapImageStatic_performs
+#print axioms LCC.Integration.Source.translateHeapImageWith_performs
+#print axioms LCC.Integration.Source.translateRaw_behaviors
+#print axioms LCC.Integration.Source.translateHeap_behaviors
+#print axioms LCC.Integration.Source.translateHeap_writer_behaviors
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -86,12 +97,19 @@ def main (args : List String) : IO Unit := do
           "-DWAVE_NAME=sol"].reverse
         option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
         option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
-    let temps := flags.option_fstruct_passing
     let env ← if system then Driver.Preprocess.environment Configuration.defaultConfig flags path source
       else pure small
     let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
+    /- The semantics with temporary objects is that of units compiled with
+       -fstruct-passing. Without the option it is taken if the other one
+       refuses the unit: it also has compound literals. -/
+    let temps := flags.option_fstruct_passing ||
+      (Source.translateCodeRaw { flags } env path source candidate false).isNone &&
+      (Source.translateHeapCode { flags } env path source candidate false).isNone &&
+      ((Source.translateCodeRaw { flags } env path source candidate true).isSome ||
+        (Source.translateHeapCode { flags } env path source candidate true).isSome)
     -- Without a static bound on the stack the theorem has a second case.
     let bounded := (Source.translateRaw { flags } env path source candidate temps).isSome
     let report (out : LCC.Int32 × Trace) : IO Unit := do
@@ -108,6 +126,9 @@ def main (args : List String) : IO Unit := do
           (" with functions that write", Source.translateWriterImage Cparser.CSemantics.Objects.Strings.console
             { flags } env path source candidate exe budget.toNat! temps)
         else ("", none)
+      if let some (i, _) := found then
+        unless if reads.get.isSome then LCC.Binary.Calls.shareable i.imports else LCC.Binary.Calls.composable i.imports do
+          say s!"{name} {image} may not have a C library, by its imports"
       match found with
       | some (_, depth) => say s!"{name} {image} accepted after a run{kind}, {depth} bytes of stack"
       | none =>
@@ -125,6 +146,8 @@ def main (args : List String) : IO Unit := do
         let exe ← IO.FS.readBinFile image
         match Source.translateHeapImage { flags } env path source candidate exe temps with
         | some (i, _) =>
+            unless LCC.Binary.Calls.shareable i.imports do
+              say s!"{name} {image} may not have a C library, by its imports"
             if Source.freeless i.program then say s!"{name} {image} accepted"
             else say s!"{name} {image} accepted if `free` gets the start of a block"
         | none => say s!"{name} {image} not accepted without a run"
@@ -138,9 +161,12 @@ def main (args : List String) : IO Unit := do
       say s!"{name} {if bounded then "accepted" else "accepted without a bound on the stack"}"
       for image in images do
         let exe ← IO.FS.readBinFile image
-        let ok := if bounded then (Source.translateImageRaw { flags } env path source candidate exe temps).isSome
-          else (Source.translateCodeImageRaw { flags } env path source candidate exe temps).isSome
-        if ok then say s!"{name} {image} accepted"
+        let found := if bounded then Source.translateImageRaw { flags } env path source candidate exe temps
+          else (Source.translateCodeImageRaw { flags } env path source candidate exe temps).map (·.1)
+        if let some i := found then
+          unless LCC.Binary.Calls.shareable i.imports do
+            say s!"{name} {image} may not have a C library, by its imports"
+          say s!"{name} {image} accepted"
         else
           say s!"{name} {image} not accepted without a run"
           if budget != "0" then runs image exe fun _ =>
