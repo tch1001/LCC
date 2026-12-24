@@ -29,9 +29,11 @@ open Scalars (Target select holds holdsList kindType literal)
 
 /-! ## Accesses -/
 
-/-- A pending write is a side effect that no sequence point has completed. -/
+/-- A pending write is a side effect that no sequence point has completed.
+    An update adds a number to the integer in its bytes, and nothing else
+    depends on what was there. -/
 inductive Touch where
-  | read | write | pending
+  | read | write | pending | update
   deriving DecidableEq, Repr
 
 /-- An access to the bytes from `lo` to `hi` of a block, or an event of an external function. -/
@@ -42,10 +44,12 @@ inductive Access where
 
 abbrev Log := List Access
 
-/-- C does not fix the order of two events either. -/
+/-- C does not fix the order of two events either. Two updates of the same
+    integer give the same sum in both orders. -/
 def Access.clash : Access → Access → Bool
   | .bytes k b lo hi, .bytes k' b' lo' hi' =>
-      b == b' && decide (lo < hi') && decide (lo' < hi) && (k != .read || k' != .read)
+      b == b' && decide (lo < hi') && decide (lo' < hi) && (k != .read || k' != .read) &&
+        !(k == .update && k' == .update && lo == lo' && hi == hi')
   | .event _, .event _ => true
   | _, _ => false
 
@@ -60,6 +64,19 @@ def settle (X : Log) : Log := X.map fun
 def effects (X : Log) : Log := X.filter fun
   | .bytes .pending _ _ _ => true
   | _ => false
+
+/-- The read of an object and the pending write to it at the end of a log
+    become one update. This is the log of `x++` when nothing uses its value. -/
+def fuse (X : Log) : Log :=
+  match X.reverse with
+  | .bytes .pending b lo hi :: .bytes .read b' lo' hi' :: Y =>
+      if b = b' ∧ lo = lo' ∧ hi = hi' then (.bytes .update b lo hi :: Y).reverse else X
+  | _ => X
+
+/-- A log without updates. -/
+def plain (X : Log) : Bool := X.all fun
+  | .bytes .update _ _ _ => false
+  | _ => true
 
 /-- The events, and the accesses to the first blocks of the memory. -/
 def before (n : Block) (X : Log) : Log := X.filter fun
@@ -476,6 +493,35 @@ end
 /-- The value of an expression. -/
 def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
   load Γ.names.toComposites (← Γ.type e) (eval Γ m e)
+
+/-- The types whose `++` and `--` add a number modulo the size of the object:
+    `int` and `long`, signed or not. -/
+def additive : Ctypes.type → Bool
+  | .Tint .I32 _ a | .Tlong _ a => !a.attr_volatile
+  | _ => false
+
+/-- An expression that only counts when its value is not used: `x++`, `x--`,
+    `++x` or `--x` on a variable of an additive type. -/
+def counts (N : Names) : C.exp → Bool
+  | .mk (.EUnop op (.mk (.EVar _) t)) _ =>
+      (match Scalars.unary op with
+        | .step _ _ => true
+        | _ => false) &&
+      (match N.type t with
+        | some t => additive t
+        | none => false)
+  | _ => false
+
+/-- An expression statement. Its value is not used, so a counting expression
+    leaves an update in the log. -/
+def discard (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
+  let (v, m, X) ← value Γ m e
+  return (v, m, if counts Γ.names e then fuse X else X)
+
+theorem discard_value {Γ : Ctx} {e : C.exp} (h : counts Γ.names e = false) (m : Mem) :
+    discard Γ m e = value Γ m e := by
+  simp only [discard, h, Bool.false_eq_true, if_false]
+  cases value Γ m e <;> rfl
 
 /-- The value of an expression converted to a type. -/
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do

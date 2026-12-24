@@ -33,7 +33,7 @@ theorem run_local (hφ : LocalOracle Γ.call calm) : ∀ s, nested s = [] → �
       | Sbreak => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
       | Scontinue => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
       | Sgoto l => simp only [run]; exact .done (fun _ _ => id) fun _ _ => .rfl
-      | Sdo e => simp only [run]; exact After.bind (value_local hφ e) fun _ _ => by logs
+      | Sdo e => simp only [run]; exact After.bind (discard_local hφ e) fun _ _ => by logs
       | Sdecl d => simp [nested] at h
       | Sreturn e =>
         cases e with

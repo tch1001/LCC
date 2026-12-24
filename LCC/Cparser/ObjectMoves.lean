@@ -243,7 +243,8 @@ variable {α β : Type} {X Y : Log}
 def MovesAfter {α : Type} (X : Log) (c : Mem → Option (Out α)) : Prop :=
   ∀ m a m₁ L, c m = some (a, m₁, L) →
     (∀ b o, Reads X b o → Reads L b o) ∧ (∀ b o, Writes X b o → Writes L b o) ∧
-    events L = events X ∧ ∃ ws, m₁ = puts ws m ∧ (∀ b o, Writes L b o ↔ Writes X b o ∨ Hit ws b o) ∧
+    events L = events X ∧ (plain X = true → plain L = true) ∧
+    ∃ ws, m₁ = puts ws m ∧ (∀ b o, Writes L b o ↔ Writes X b o ∨ Hit ws b o) ∧
     ∀ F m', Matches F m m' → (∀ b o, Reads L b o → F b o) → (∀ b o, Writes X b o → F b o) →
       c m' = some (a, puts ws m', L)
 
@@ -253,21 +254,23 @@ abbrev Moves {α : Type} (c : Mem → Option (Out α)) : Prop := MovesAfter [] c
 theorem MovesAfter.none : MovesAfter X (fun _ => (Option.none : Option (Out α))) := fun _ _ _ _ h => nomatch h
 
 theorem MovesAfter.done {a : α} {L : Log} (hr : ∀ b o, Reads X b o → Reads L b o)
-    (hw : ∀ b o, Writes L b o ↔ Writes X b o) (he : events L = events X) :
+    (hw : ∀ b o, Writes L b o ↔ Writes X b o) (he : events L = events X)
+    (hp : plain X = true → plain L = true) :
     MovesAfter X (fun m => some (a, m, L)) := by
   intro m a' m₁ L' h
   cases h
-  exact ⟨hr, fun b o => (hw b o).mpr, he, [], rfl,
+  exact ⟨hr, fun b o => (hw b o).mpr, he, hp, [], rfl,
     fun b o => (hw b o).trans ⟨.inl, fun h => h.elim id fun h => absurd h Hit.nil⟩, fun F m' _ _ _ => rfl⟩
 
 theorem MovesAfter.bind {c : Mem → Option (Out α)} (hc : Moves c) {k : Out α → Option (Out β)}
     (hk : ∀ a Y, MovesAfter (X ++ Y) (fun m => k (a, m, Y))) : MovesAfter X (fun m => (c m).bind k) := by
   intro m b m₂ L h
   obtain ⟨⟨a, m₁, Y⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨-, -, e₁, ws, rfl, w₁, s₁⟩ := hc m a m₁ Y h₁
-  obtain ⟨r₂, k₂, e₂, vs, rfl, w₂, s₂⟩ := hk a Y _ b m₂ L h₂
+  obtain ⟨-, -, e₁, p₁, ws, rfl, w₁, s₁⟩ := hc m a m₁ Y h₁
+  obtain ⟨r₂, k₂, e₂, p₂, vs, rfl, w₂, s₂⟩ := hk a Y _ b m₂ L h₂
   have hX : ∀ b o, Writes X b o → Writes L b o := fun b o h => k₂ b o (Writes.append.mpr (.inl h))
-  refine ⟨fun b o h => r₂ b o (Reads.append.mpr (.inl h)), hX, ?_, ws ++ vs, (Mem.puts_append ..).symm,
+  refine ⟨fun b o h => r₂ b o (Reads.append.mpr (.inl h)), hX, ?_,
+    fun h => p₂ (by rw [plain_append, h, p₁ rfl]; rfl), ws ++ vs, (Mem.puts_append ..).symm,
     fun b o => ?_, fun F m' hs hr hw => ?_⟩
   · rw [e₂, events_append, e₁]; simp [events]
   · rw [w₂, Writes.append, w₁, Hit.append]
@@ -285,8 +288,8 @@ theorem MovesAfter.step {f : Mem → Option α} (hf : ∀ m m', valid_pointer m'
     MovesAfter X (fun m => (f m).bind fun a => k a m) := by
   intro m b m₁ L h
   obtain ⟨a, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨r, w, he, ws, hm, hw, s⟩ := hk a m b m₁ L h₂
-  exact ⟨r, w, he, ws, hm, hw, fun F m' hs hr hw =>
+  obtain ⟨r, w, he, hp, ws, hm, hw, s⟩ := hk a m b m₁ L h₂
+  exact ⟨r, w, he, hp, ws, hm, hw, fun F m' hs hr hw =>
     Option.bind_eq_some_iff.mpr ⟨a, (hf m m' hs.pointer).trans h₁, s F m' hs hr hw⟩⟩
 
 theorem MovesAfter.fixed {r : Option α} {k : α → Mem → Option (Out β)}
@@ -297,10 +300,10 @@ theorem MovesAfter.fixed {r : Option α} {k : α → Mem → Option (Out β)}
 
 theorem MovesAfter.mono {c : Mem → Option (Out α)} (h : MovesAfter X c)
     (hr : ∀ b o, Reads Y b o → Reads X b o) (hw : ∀ b o, Writes Y b o ↔ Writes X b o)
-    (he : events X = events Y) : MovesAfter Y c := by
+    (he : events X = events Y) (hp : plain Y = true → plain X = true) : MovesAfter Y c := by
   intro m a m₁ L e
-  obtain ⟨r, w, he', ws, hm, hws, s⟩ := h m a m₁ L e
-  exact ⟨fun b o h => r b o (hr b o h), fun b o h => w b o ((hw b o).mp h), he'.trans he, ws, hm,
+  obtain ⟨r, w, he', hp', ws, hm, hws, s⟩ := h m a m₁ L e
+  exact ⟨fun b o h => r b o (hr b o h), fun b o h => w b o ((hw b o).mp h), he'.trans he, fun h => hp' (hp h), ws, hm,
     fun b o => (hws b o).trans (or_congr (hw b o).symm .rfl), fun F m' hs hL hY =>
       s F m' hs hL fun b o h => hY b o ((hw b o).mpr h)⟩
 
@@ -313,8 +316,8 @@ theorem MovesAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
     MovesAfter X (fun m => (fetch K t m i).bind fun r => k r m) := by
   intro m b m₁ L h
   obtain ⟨⟨v, Y⟩, h₁, h₂⟩ := Option.bind_eq_some_iff.mp h
-  have hY : (∀ b o, ¬ Writes Y b o) ∧ events Y = [] := by
-    refine ⟨fun b o => ?_, ?_⟩ <;>
+  have hY : (∀ b o, ¬ Writes Y b o) ∧ events Y = [] ∧ plain Y = true := by
+    refine ⟨fun b o => ?_, ?_, ?_⟩ <;>
     · unfold Objects.fetch at h₁
       split at h₁
       · cases h₁; first | exact Writes.nil | rfl
@@ -329,12 +332,13 @@ theorem MovesAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
         · cases h₁; first | exact Writes.nil | rfl
         · cases h₁; first | exact Writes.of_read | rfl
         · contradiction
-  obtain ⟨hYw, hYe⟩ := hY
-  obtain ⟨r, w, he, ws, hm, hws, s⟩ := hk v Y hYe m b m₁ L h₂
+  obtain ⟨hYw, hYe, hYp⟩ := hY
+  obtain ⟨r, w, he, hp, ws, hm, hws, s⟩ := hk v Y hYe m b m₁ L h₂
   have hY : ∀ b o, ¬ Writes Y b o ∧ (Reads Y b o → Reads L b o) := fun b o =>
     ⟨hYw b o, fun h => r b o (Reads.append.mpr (.inr h))⟩
   refine ⟨fun b o h => r b o (Reads.append.mpr (.inl h)), fun b o h =>
-    w b o (Writes.append.mpr (.inl h)), by rw [he, events_append, hYe, List.append_nil], ws, hm,
+    w b o (Writes.append.mpr (.inl h)), by rw [he, events_append, hYe, List.append_nil],
+    fun h => hp (by rw [plain_append, h, hYp]; rfl), ws, hm,
     fun b o => ?_, fun F m' hs hr hw => ?_⟩
   · rw [hws, Writes.append]; simp only [(hY b o).1, or_false]
   have h₃ := s F m' hs hr fun b o h => (Writes.append.mp h).elim (hw b o) fun h =>
@@ -361,7 +365,7 @@ theorem MovesAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
 theorem load_moves {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Moves r) :
     Moves (fun m => load K t (r m)) :=
   MovesAfter.bind h fun _ _ => MovesAfter.fetch fun _ _ _ =>
-    .done (by simp [Reads.append]) (by simp [Writes.append]) (by simp [events_append])
+    .done (by simp [Reads.append]) (by simp [Writes.append]) (by simp [events_append]) (by simp)
 
 theorem rvalue_moves {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Moves r) :
     Moves (fun m => rvalue K t (r m)) := by
@@ -369,6 +373,7 @@ theorem rvalue_moves {t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Move
   simp only [use_bind]
   exact MovesAfter.fixed fun Z hZ => .done (fun _ _ h => Reads.append.mpr (.inl h))
     (fun _ _ => by simp [Writes.append, Writes.of_look hZ]) (by simp [events_append, events_look hZ])
+    (by simp [plain_append, plain_look hZ])
 
 theorem hit_one {b c : Block} {o i : Int} {vs : List Memval} {n : Int} (h : (vs.length : Int) = n) :
     Hit [(b, o, vs)] c i ↔ b = c ∧ o ≤ i ∧ i < o + n := by
@@ -390,7 +395,7 @@ theorem assign_moves {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
     · rename_i hlt
       have hl : ((encode_val chunk v).length : Int) = size_chunk chunk := by
         rw [encode_val_length, size_chunk_conv]
-      refine ⟨rfl, [(b, POfs.unsigned o, encode_val chunk v)], (Mem.store_put hm).eq, fun c i => ?_,
+      refine ⟨rfl, fun _ => rfl, [(b, POfs.unsigned o, encode_val chunk v)], (Mem.store_put hm).eq, fun c i => ?_,
         fun F m' hs _ _ => ?_⟩
       · rw [Writes.span, hit_one hl]; simp only [Writes.nil, false_or]
       · obtain ⟨m₁', hm'⟩ := hs.store hm
@@ -405,7 +410,7 @@ theorem assign_moves {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
       obtain ⟨_, hm, h⟩ := Option.bind_eq_some_iff.mp h
       cases h
       have hl := Mem.loadbytes_length _ _ _ _ _ hb
-      refine ⟨rfl, [(b, POfs.unsigned o, vs)], (Mem.storebytes_put hm).eq, fun d i => ?_,
+      refine ⟨rfl, fun _ => rfl, [(b, POfs.unsigned o, vs)], (Mem.storebytes_put hm).eq, fun d i => ?_,
         fun F m' hs hr _ => ?_⟩
       · rw [Writes.append, Writes.span, Mem.Hit.cons]
         simp only [Writes.nil, Writes.of_read, Mem.Hit.nil, false_or, or_false]
@@ -425,7 +430,8 @@ theorem assign_moves {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
 macro "logs_moves" : tactic => `(tactic| exact .done
   (by intro b o; first | exact id | (simp only [Reads.append, Reads.settle, List.nil_append]; grind))
   (by intro b o; constructor <;> first | exact id | (simp only [Writes.append, Writes.settle, List.nil_append]; grind))
-  (by simp only [events_append, events_settle, List.nil_append, List.append_assoc]))
+  (by simp only [events_append, events_settle, List.nil_append, List.append_assoc])
+  (by first | exact id | (simp only [plain_append, plain_settle, plain_nil, List.nil_append, Bool.and_eq_true]; grind)))
 
 theorem store_moves {t : Ctypes.type} {i : Item} {v : Val} : Moves (store K t i v) := by
   cases i with
@@ -451,7 +457,7 @@ theorem store_moves {t : Ctypes.type} {i : Item} {v : Val} : Moves (store K t i 
       have hl : ((encode_val (Cop.chunk_for_carrier sz) c).length : Int) =
           size_chunk (Cop.chunk_for_carrier sz) := by
         rw [encode_val_length, size_chunk_conv]
-      refine ⟨rfl, [(b, POfs.unsigned o, encode_val (Cop.chunk_for_carrier sz) c)],
+      refine ⟨rfl, fun _ => rfl, [(b, POfs.unsigned o, encode_val (Cop.chunk_for_carrier sz) c)],
         (Mem.store_put hm).eq, fun d i => ?_, fun F m' hs hr _ => ?_⟩
       · rw [Writes.append, carrierSpan, carrierSpan, Writes.span, hit_one hl]
         simp only [Writes.nil, Writes.of_read, false_or]
@@ -531,6 +537,7 @@ theorem evalBinary_moves {op : C.binary_operator} {s t : Ctypes.type} {u : Optio
           (by intro b o; simp only [Reads.append, List.nil_append]; grind)
           (by intro b o; simp only [Writes.append, List.nil_append]; grind)
           (by simp only [events_append, List.nil_append, List.append_assoc, hR])
+          (by simp only [plain_append, List.nil_append, Bool.and_eq_true]; grind)
     · exact .none
 
 theorem operand_moves {s t : Ctypes.type} {r : Mem → Option (Out Item)} (h : Moves r) :
@@ -571,7 +578,7 @@ theorem eval_moves : ∀ e, still e → Moves (eval Γ · e)
       cases d with
       | EConst c =>
         cases c <;> simp only [eval] <;> first
-          | exact .done (fun _ _ => id) (fun _ _ => .rfl) rfl
+          | exact .done (fun _ _ => id) (fun _ _ => .rfl) rfl id
           | exact MovesAfter.fixed fun _ _ => by logs_moves
       | ESizeof t => simp only [eval]; exact MovesAfter.fixed fun _ _ => by logs_moves
       | EAlignof t => simp only [eval]; exact MovesAfter.fixed fun _ _ => by logs_moves
@@ -612,15 +619,15 @@ theorem after_moves {c : Mem → Option (Out α)} (h : Moves c) (X : Log) :
 theorem Moves.swap {c : Mem → Option (Out α)} {d : Mem → Option (Out β)} (hc : Moves c) (hd : Moves d)
     {m m₁ m₂ : Mem} {a : α} {b : β} (h₁ : c m = some (a, m₁, X)) (h₂ : d m₁ = some (b, m₂, Y))
     (ha : apart X Y) : ∃ m₃, d m = some (b, m₃, Y) ∧ c m₃ = some (a, m₂, X) := by
-  obtain ⟨-, -, -, ws, rfl, w₁, s₁⟩ := hc _ _ _ _ h₁
-  obtain ⟨-, -, -, vs, rfl, w₂, s₂⟩ := hd _ _ _ _ h₂
+  obtain ⟨-, -, -, p₁, ws, rfl, w₁, s₁⟩ := hc _ _ _ _ h₁
+  obtain ⟨-, -, -, -, vs, rfl, w₂, s₂⟩ := hd _ _ _ _ h₂
   simp only [Writes.nil, false_or] at w₁ w₂
   have key := fun b o => apart_bytes ha (b := b) (o := o)
   refine ⟨puts vs m, s₂ _ m (Mem.puts_matches ws m).symm (fun b o h k => ?_) (fun _ _ h => absurd h Writes.nil), ?_⟩
   · exact ((key b o).1 ((w₁ b o).mpr k)).1 h
   · rw [s₁ _ (puts vs m) (Mem.puts_matches vs m) (fun b o h k => ?_) (fun _ _ h => absurd h Writes.nil),
       Mem.puts_comm fun b o h k => ?_]
-    · exact ((key b o).1 ((w₁ b o).mpr h)).2 ((w₂ b o).mpr k)
+    · exact ((key b o).1 ((w₁ b o).mpr h)).2 (.inl (p₁ rfl)) ((w₂ b o).mpr k)
     · exact (key b o).2 h ((w₂ b o).mpr k)
 
 end LCC.Cparser.CSemantics.Objects
