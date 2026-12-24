@@ -315,7 +315,7 @@ theorem Stack.eight {E : Env} {m mm e cs args result} (h : Stack E m mm e cs arg
 theorem Env.Good.renew {E : Env} {ge : genv} (good : E.Good ge) {mm : Machine.Mem}
     (h : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, E.bias + f.addr ≤ a ∧
       a < E.bias + f.addr + f.body.length) → mm a = E.entry.mem a) : (E.renew mm).Good ge := by
-  refine ⟨good.fits,good.sound,good.found,good.distinct,good.foreign,good.entry,good.still,good.known,
+  refine ⟨good.fits,good.sound,good.found,good.distinct,good.foreign,good.entry,good.still,good.known,good.joined,
     fun f hf => ?_,good.range,good.apart,good.constant,good.imports⟩
   have hl := good.loaded f hf
   unfold Machine.Holds at hl ⊢
@@ -403,7 +403,7 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     · unfold cell
       rw [forget_get, if_pos ⟨rfl,decide_eq_true (by omega)⟩]
   have hdata : Data E.w (forget E.w.stk (fun i => decide (i < POfs.unsigned (ofs (e : Int)))) m) t.mem := by
-    refine ⟨h.data.bounded,fun b a n hpl i hi => ?_,h.data.inert,h.data.rest⟩
+    refine ⟨h.data.bounded,fun b a n hpl i hi => ?_,h.data.inert,h.data.rest,h.data.frozen⟩
     have hb : b ≠ E.w.stk := by
       intro e
       rw [e, fits.own] at hpl

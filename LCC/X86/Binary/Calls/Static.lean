@@ -129,7 +129,12 @@ structure Var where
   addr : Nat
   init : List InitData
   pieces : List Piece
+  /-- A constant which shares bytes with another one, as the linker merges
+      strings. Then two blocks of Asm memory have common addresses. -/
+  shared : Bool := false
 
+/-- Whether the block is such a constant. -/
+def joined (V : List Var) (b : LCC.Block) : Bool := V.any fun v => decide (v.block = b) && v.shared
 def Var.size (v : Var) : Nat := (v.pieces.map Piece.size).sum
 
 /-- The bytes at program start. -/
@@ -145,6 +150,36 @@ theorem Piece.load_length (p : Piece) (bias : Nat) : (p.load bias).length = p.si
   rw [List.length_flatMap]
   congr 1
   exact List.map_congr_left fun p _ => p.load_length bias
+
+/-- No part is an address, so that the bytes do not depend on the load bias. -/
+def Var.flat (v : Var) : Bool := v.pieces.all fun | .byte _ => true | .word _ => false
+
+/-- Two constants have the same bytes at common addresses. -/
+def Var.meets (v v' : Var) : Bool :=
+  v.flat && v'.flat && (List.range v.size).all fun i =>
+    decide (v.addr + i < v'.addr ∨ v'.addr + v'.size ≤ v.addr + i ∨
+      (v.load 0)[i]? = (v'.load 0)[v.addr + i - v'.addr]?)
+
+theorem Var.flat_load {v : Var} (h : v.flat = true) (bias : Nat) : v.load bias = v.load 0 := by
+  unfold Var.load
+  rw [List.flatMap_def, List.flatMap_def]
+  refine congrArg List.flatten (List.map_congr_left fun p hp => ?_)
+  have := List.all_eq_true.mp h p hp
+  cases p with
+  | byte => rfl
+  | word => exact nomatch this
+
+theorem Var.meets_get {v v' : Var} (h : v.meets v' = true) (bias : Nat) {a : Nat} (h1 : v.addr ≤ a)
+    (h2 : a < v.addr + v.size) (h1' : v'.addr ≤ a) (h2' : a < v'.addr + v'.size) :
+    (v.load bias)[a - v.addr]? = (v'.load bias)[a - v'.addr]? := by
+  obtain ⟨hf,h⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨hf,hf'⟩ := Bool.and_eq_true_iff.mp hf
+  have := of_decide_eq_true (List.all_eq_true.mp h (a - v.addr) (List.mem_range.mpr (by omega)))
+  rw [flat_load hf, flat_load hf']
+  rcases this with h | h | h
+  · omega
+  · omega
+  · rwa [show v.addr + (a - v.addr) = a by omega] at h
 
 def Fn.code (f : Fn) : Asm.code := f.lines.map Line.instr
 

@@ -141,7 +141,11 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
       ∀ g ∈ T, ∀ y ∈ g.imports, x.block = y.block → x = y)) &&
     T.all (fun f => let n := f.body.length; f.lines.all fun l => l.emits.all fun k => decide (k < n)) &&
     V.all (fun v => decide (contents (named T V) v.init = some v.pieces ∧ v.addr + v.size ≤ 2^45 ∧ 0 < v.addr ∧
-      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size)) &&
+      ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size ∨
+        v.shared = true ∧ v'.shared = true ∧ v.meets v' = true)) &&
+    V.all (fun v => !v.shared || match Genv.find_var_info (Genv.globalenv p) v.block with
+      | some g => g.gvar_readonly
+      | none => true) &&
     T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given)
 
 theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
@@ -151,8 +155,11 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (imports : ∀ f ∈ T, ∀ x ∈ f.imports, Genv.find_symbol (Genv.globalenv p) x.id = some x.block ∧
       Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External (.EF_external x.name x.sig))) : Linked p T V := by
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hX⟩,hL⟩,hV⟩,hm⟩ := h
-  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,h2,
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hX⟩,hL⟩,hV⟩,hR⟩,hm⟩ := h
+  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,
+    fun v hv hs g hg => by
+      have := hR v hv
+      rwa [hs, hg] at this,h2,
     fun f hf => (hT f hf).2.2.2.2,
     fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
     fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1,imports,hX,hL⟩

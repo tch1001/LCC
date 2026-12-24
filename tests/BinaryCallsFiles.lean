@@ -3,10 +3,14 @@
    is checked as a pair of object and image, and again as an image alone.
    Local or zero-initialized variables are supported by the latter only.
    Programs which store through pointers to local variables are accepted
-   with their run, and the static check has to refuse them. -/
+   with their run, and the static check has to refuse them. Calls to `write`,
+   `strlen` and `printf` are answered by a console which reads the memory of
+   the machine. The text has to be that of the native run. -/
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
-import LCC.X86.Binary.Calls.Image
+import LCC.X86.Binary.Calls.ImageExternal
+import LCC.X86.AsmexpandProof.Library
+import LCC.Cparser.ObjectConsole
 
 open LCC LCC.Binary LCC.Binary.Calls
 
@@ -19,12 +23,50 @@ private def flagPattern (mask : Nat) : Calls.Flags
   | .SF => mask.testBit 3
   | .PF => mask.testBit 4
 
-/-- All states of the expanded execution, the final one last. -/
-private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.State) :
-    Array Asm.State × Asm.State :=
-  match AsmexpandProof.tick AsmexpandProof.exec ge st with
-  | some st' => follow ge (tidy st') (seen.push st)
-  | none => (seen,st)
+open LCC.Cparser.CSemantics.Objects (Arg Reader)
+open LCC.Cparser.CSemantics.Objects.Console (library printed)
+
+private def console : AsmexpandProof.Open.Meaning := AsmexpandProof.Open.meaning library
+
+/-- All states of the expanded execution, the final one last, and the events. -/
+private partial def follow (ge : Asm.genv) (st : Asm.State) (seen : Array Asm.State) (tr : Array Event) :
+    Array Asm.State × Asm.State × Array Event :=
+  match AsmexpandProof.Open.tick console ge st with
+  | some (st',t) => follow ge (tidy st') (seen.push st) (tr ++ t)
+  | none => (seen,st,tr)
+
+/-- A console function on the words and bytes of the machine. -/
+private def answer (g : Nat → Int → LCC.Byte) {α : Type} : Reader α → Option α
+  | .done a => some a
+  | .fail => none
+  | .read i o k => answer g (k (g i o))
+
+/-- A long argument may be a number or a pointer. -/
+private def readings : List Typ → List LCC.Int64 → List (List Arg)
+  | .Tint :: ts, w :: ws => (readings ts ws).map (.int (low w) :: ·)
+  | .Tlong :: ts, w :: ws => (readings ts ws).flatMap fun as => [.pointer :: as,.long w :: as]
+  | [], [] => [[]]
+  | _, _ => []
+
+/-- An external function on the machine. It leaves other contents in the free
+    stack and in all registers of the caller. -/
+private def invoke (x : Import) (seed lo : Nat) (s : State) : Option (State × Trace) := do
+  let regs ← AsmexpandProof.Open.places x.sig
+  let ws := regs.map fun r => s.regs (num r)
+  let g (i : Nat) (o : Int) : LCC.Byte := BitVec.ofNat 8 (s.mem (ws.getD i 0 + BitVec.ofInt 64 o).toNat)
+  let a ← (readings (LCC.proj_sig_args x.sig) ws).findSome? fun as => answer g (library x.name x.sig as)
+  let sp := (s.regs rsp).toNat
+  guard (sp % 16 = 8 ∧ lo ≤ sp ∧ (x.sig.sig_cc.cc_vararg.isSome → (low (s.regs 0)).toNat ≤ 8))
+  let v ← match a.value with
+    | .Vint n => some (BitVec.ofNat 64 (n.toNat + (seed % 7) * 2^32))
+    | .Vlong n => some n
+    | _ => none
+  let free := (Array.range (sp-lo)).map fun i => (i*41 + seed) % 256
+  let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
+  let mem := s.mem
+  return (⟨BitVec.ofNat 64 (LCC.Binary.Calls.read mem sp 8),
+    fun r => if r = rsp then BitVec.ofNat 64 (sp+8) else if r = 0 then v else if r ∈ callee then s.regs r else junk r.val,
+    flagPattern (seed*5+3),fun b => if lo ≤ b ∧ b < sp then free.getD (b-lo) 0 else mem b⟩,Cparser.CSemantics.Objects.events a.log)
 
 /-- Memory outside the given regions of `old`, inside them from arrays. -/
 @[noinline] private def region (old : Machine.Mem) (parts : List (Nat × Array Nat)) (a : Nat) : Nat :=
@@ -47,12 +89,14 @@ private def tabulated (s : Calls.State) : Calls.State :=
                  | .SF => flags.getD 3 false | .OF => flags.getD 4 false }
 
 /-- Replay from the caller used in the proof of inhabitation, with other
-    registers, flags, stack contents, addresses and undefined flags. -/
+    registers, flags, stack contents, addresses and undefined flags. The
+    result is the printed text. -/
 private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pcs : Array Nat) (depth : Nat)
-    (n : LCC.Int32) (seed : Nat) : IO Unit := do
+    (n : LCC.Int32) (tr : Trace) (seed : Nat) : IO Unit := do
   -- Absolute addresses in the image are right at one place only.
   let bias := if T.any Fn.fixed then 0 else seed * 0x10000000
-  let sp := 0x7fffffffe008 - seed*24
+  -- Programs without external functions make no use of an aligned stack.
+  let sp := 0x7fffffffe008 - seed*(if main.imports.isEmpty then 24 else 48)
   let ra := 0x7fff00001234 + seed
   let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
   let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256⟩
@@ -62,10 +106,17 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
   let old := region entry.mem (tabulateMem entry.mem ((lo,sp + 64 - lo) :: data))
   let mut s := entry
   let mut count := 0
+  let mut out : Array Event := #[]
+  let gates := main.imports
   for pc in pcs do
     if s.regs rsp == entry.regs rsp + 8 then fail "returned too early"
     unless s.rip == BitVec.ofNat 64 (bias+pc) do fail s!"machine at {s.rip}, expected {bias+pc}"
-    let some t := (Calls.step (flagPattern (seed*19+count*13)) s).map tabulated | fail s!"step failed at {pc}"
+    let next : Option (State × Trace) := match gates.find? fun x => decide (x.addr = pc) with
+      | some x => invoke x (seed*23+count) lo s
+      | none => (Calls.step (flagPattern (seed*19+count*13)) s).map fun t => (t,[])
+    let some (t,e) := next | fail s!"step failed at {pc}"
+    let t := tabulated t
+    out := out ++ e
     count := count+1
     -- Writes outside this region are found by the check of the last state,
     -- which only then drops the chain of single writes.
@@ -76,6 +127,7 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
     else s := t
   unless s.regs rsp == entry.regs rsp + 8 && s.rip == BitVec.ofNat 64 ra && low (s.regs 0) == n do
     fail "concrete return value, address or stack pointer disagrees"
+  unless out.toList == tr do fail "other events on the machine"
   for r in callee do
     unless s.regs r == entry.regs r do fail s!"register {r.val} was not restored"
   for a in [lo-64:lo] do unless s.mem a == old a do fail "write below the measured depth"
@@ -103,34 +155,41 @@ private structure Expected where
   last : LCC.Mem
   states : Array Asm.State
   result : LCC.Int32
+  events : Trace
   depth : Nat
   /-- Whether conditions on the run are needed. -/
   guarded : Bool
+  /-- Whether external functions are called. -/
+  «open» : Bool
 
 private def Expected.pcs (x : Expected) (T : List Fn) : Array Nat :=
-  x.states.flatMap fun st => (addresses T st).toArray
+  x.states.flatMap fun st => (External.visited T st).toArray
 
 private def Expected.long (x : Expected) : Bool := 20000 < x.states.size
 
 private def Expected.run (x : Expected) (T : List Fn) (V : List Var) (seeds : List Nat) : IO Unit := do
   let some main := T.find? fun f => f.id = x.p.prog_main | fail "no main"
   let pcs := x.pcs T
-  for seed in seeds do replay T V main x.last pcs x.depth x.result seed
+  for seed in seeds do replay T V main x.last pcs x.depth x.result x.events seed
 
 private def Expected.pair (x : Expected) (nm : Ident → String) (obj exe : ByteArray) : Bool :=
   if x.guarded then checkRun nm x.p obj exe (x.states.size+1) == some x.depth else Calls.check nm x.p obj exe
 
 private def Expected.image (x : Expected) (nm : Ident → String) (exe : ByteArray) : Bool :=
-  if x.guarded then checkImageRun nm x.p exe (x.states.size+1) == some x.depth else checkImage nm x.p exe
+  if x.guarded then
+    (if x.open then checkImageWith console nm x.p exe (x.states.size+1) else checkImageRun nm x.p exe (x.states.size+1)) ==
+      some x.depth
+  else checkImage nm x.p exe
 
-private def expect (source : String) (p : Asm.program) (guarded : Bool) : IO Expected := do
+private def expect (source : String) (p : Asm.program) (guarded «open» : Bool) : IO Expected := do
   let some st := AsmexpandProof.start p | fail "no startup state"
-  let (sts,last) := follow (Genv.globalenv p) st #[]
+  let (sts,last,tr) := follow (Genv.globalenv p) st #[] #[]
   let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
-  let some depth := depthOf p (sts.size+1) | fail "no depth"
+  let measured fuel := if «open» then External.survey (fun _ => true) console p fuel else depthOf p fuel
+  let some depth := measured (sts.size+1) | fail "no depth"
   let .State _ memory := last
-  let x : Expected := ⟨p,memory,sts,n,depth,guarded⟩
-  unless x.long || (depthOf p sts.size).isNone do fail "depth accepted on exhaustion"
+  let x : Expected := ⟨p,memory,sts,n,tr.toList,depth,guarded,«open»⟩
+  unless x.long || (measured sts.size).isNone do fail "depth accepted on exhaustion"
   return x
 
 private def bit (i : Nat) : UInt8 := 1 <<< (UInt8.ofNat (i % 8))
@@ -177,7 +236,9 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
   unless x.image nm exe do fail "rejected image"
   if x.guarded then
     if checkImage nm p exe then fail "conditions are not needed"
-    if (checkImageRun nm p exe x.states.size).isSome then fail "accepted on exhaustion"
+    if x.open then
+      if (checkImageWith console nm p exe x.states.size).isSome then fail "accepted on exhaustion"
+    else if (checkImageRun nm p exe x.states.size).isSome then fail "accepted on exhaustion"
   let some (T,V) := u.table | fail "no table"
   let report := s!"{(x.pcs T).size} instructions of {T.length} functions, {V.length} variables, depth {x.depth}"
   if x.long then return report
@@ -209,19 +270,50 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
             if x.image nm (changed exe (g.off + (a - g.addr) + 24*k + i/8) (bit i)) then
               fail s!"accepted modified relocation {k}+{i}"
             mutations := mutations+1
+  -- Every bit by which an external function is found: the jump of its entry,
+  -- the relocation of the slot, the symbol and its name, and for slots which
+  -- the first call fills the way to the resolver. Functions may be weak.
+  for y in u.imports do
+    let some slot := slotOf exe y.addr | fail "no slot"
+    let first := tag exe 23 |>.getD 0
+    let some k := (List.range ((tag exe 2).getD 0 / 24)).find? fun k => decide (loadedWord exe (first + 24*k) = slot)
+      | fail "no relocation"
+    let r := first + 24*k
+    let some symbols := tag exe 6 | fail "no symbols"
+    let some strings := tag exe 5 | fail "no strings"
+    let symbol := symbols + 24*(loadedWord exe (r + 8) / 2^32)
+    let entry := landed exe y.addr + 6 - y.addr
+    let mut places := [(y.addr,entry),(r,24),(symbol,5),(symbol + 6,2),
+      (strings + loadedWord exe symbol % 2^32,y.name.utf8ByteSize + 1)]
+    unless eager exe do
+      let a := landed exe (loadedWord exe slot)
+      let some x := loadedBytes exe a 10 | fail "no way to the resolver"
+      places := (slot,8) :: (a,10) :: ((((a + 10 : Nat) : Int) + signed (x.drop 6)).toNat,12) :: places
+    for (a,n) in places do
+      let some g := (segments exe).find? fun g => decide (g.Contains a n) | fail "outside of all segments"
+      for i in [0:n] do for j in [0:8] do
+        unless (a+i,j) == (symbol + 4,1) do
+          -- The calls go to the same address as before, so it has to be known.
+          let e := changed exe (g.off + (a - g.addr) + i) (bit j)
+          if door e y.name = some y.addr || i % 8 = j && x.image nm e then
+            fail s!"accepted modified import {y.name} at {a}+{i}, bit {j}"
+          mutations := mutations+1
   return s!"{report}, image: {mutations} mutations rejected, {equivalent} redundant encodings"
 
-private def checkFiles (mode source preprocessed object image status : String) : IO Unit := do
+private def checkFiles (mode source preprocessed object image status output : String) : IO Unit := do
   let .ok (t,_) := Driver.FrontendHook.run {} source (← IO.FS.readFile preprocessed)
     | fail s!"frontend failed on {source}"
   let atoms := t.c2cState.atoms
   let .ok p := expanded (traceResult t) atoms {} | fail s!"backend failed on {source}"
   let obj ← IO.FS.readBinFile object
   let exe ← IO.FS.readBinFile image
-  let x ← expect source p (mode = "run" || mode = "run-image")
+  let «open» := mode = "print" || mode = "run-print"
+  let x ← expect source p (mode = "run" || mode = "run-image" || mode = "run-print") «open»
+  unless printed x.events == (← IO.FS.readBinFile output).toList.map UInt8.toNat do fail s!"another output of {source}"
   unless (x.result.toNat % 256) == (← IO.FS.readFile status).trimAscii.toString.toNat?.getD 256 do
     fail s!"machine and native status differ for {image}"
-  let report := s!"{source} {image} returned {x.result.toInt} in {← checkAlone (names atoms) x exe}"
+  let shown := if «open» then s!" printed {(printed x.events).length} bytes and" else ""
+  let report := s!"{source} {image}{shown} returned {x.result.toInt} in {← checkAlone (names atoms) x exe}"
   if mode = "pair" || mode = "run" then
     let (mutations,equivalent) ← checkPair (names atoms) x obj exe
     IO.println s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
@@ -231,8 +323,8 @@ private def checkFiles (mode source preprocessed object image status : String) :
 
 def main : List String → IO Unit
   | [] => pure ()
-  | mode::source::preprocessed::object::image::status::rest => do
-      checkFiles mode source preprocessed object image status
+  | mode::source::preprocessed::object::image::status::output::rest => do
+      checkFiles mode source preprocessed object image status output
       (← IO.getStdout).flush
       main rest
-  | _ => fail "expected groups of mode, source, preprocessed, object, image and status"
+  | _ => fail "expected groups of mode, source, preprocessed, object, image, status and output"

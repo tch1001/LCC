@@ -106,6 +106,8 @@ structure World where
   code : LCC.Block → Option Nat
   /-- No other block than these has contents. -/
   full : Bool := false
+  /-- Constants which may share their bytes with other constants. -/
+  joined : LCC.Block → Bool := fun _ => false
 
 /-- Address of a data byte outside the stack. -/
 def World.data (w : World) (b : LCC.Block) (o : Int) : Option Nat :=

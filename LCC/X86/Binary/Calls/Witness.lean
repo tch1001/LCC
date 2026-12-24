@@ -31,10 +31,10 @@ theorem callerState_rsp {P main bias sp ra s} :
     (callerState P main bias sp ra s).regs rsp = BitVec.ofNat 64 sp :=
   show set s.regs rsp (BitVec.ofNat 64 sp) rsp = _ from if_pos rfl
 
-/-- Two pieces with a common address are equal. -/
+/-- Two pieces with a common address have the same byte there. -/
 theorem Linked.disjoint {p T V} (h : Linked p T V) {x y : Nat × Bytes} {bias : Nat} (hx : x ∈ pieces T V bias)
     (hy : y ∈ pieces T V bias) {a : Nat} (cx : covers bias a x = true) (cy : covers bias a y = true) :
-    x = y := by
+    x.2[a - (bias + x.1)]? = y.2[a - (bias + y.1)]? := by
   have cx := of_decide_eq_true cx
   have cy := of_decide_eq_true cy
   rcases List.mem_append.mp hx with hx | hx <;> rcases List.mem_append.mp hy with hy | hy <;>
@@ -48,9 +48,12 @@ theorem Linked.disjoint {p T V} (h : Linked p T V) {x y : Nat × Bytes} {bias : 
     omega
   · have := h.constant g hg f hf
     omega
-  · rcases h.single f hf g hg with e | e
+  · rcases h.single f hf g hg with e | e | ⟨_,_,e⟩
     · rw [nodup_map h.names f hf g hg e]
     · omega
+    · have := Var.meets_get e bias (a := a - bias) (by omega) (by omega) (by omega) (by omega)
+      dsimp only
+      rwa [Nat.sub_sub, Nat.sub_sub] at this
 
 theorem Linked.piece {p T V} (h : Linked p T V) {x : Nat × Bytes} {bias : Nat}
     (hx : x ∈ pieces T V bias) {main sp ra : Nat} {s : State} (hs : bias + x.1 + x.2.length ≤ sp) :
@@ -67,8 +70,7 @@ theorem Linked.piece {p T V} (h : Linked p T V) {x : Nat × Bytes} {bias : Nat}
   split
   · next y hy =>
     have cy : covers bias (bias + x.1 + i) y = true := List.find?_some (p := covers bias (bias + x.1 + i)) hy
-    obtain rfl := h.disjoint (List.mem_of_find?_eq_some hy) hx cy cx
-    rw [Nat.add_sub_cancel_left, List.getElem?_eq_getElem hi]
+    rw [h.disjoint (List.mem_of_find?_eq_some hy) hx cy cx, Nat.add_sub_cancel_left, List.getElem?_eq_getElem hi]
     rfl
   · next hn => exact absurd cx (List.find?_eq_none.mp hn x hx)
 

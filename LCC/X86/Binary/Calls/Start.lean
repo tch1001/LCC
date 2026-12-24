@@ -26,7 +26,9 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   filled : ∀ v ∈ V, contents (named T V) v.init = some v.pieces
   distinct : (T.map Fn.block).Nodup
   packed : ∀ f ∈ T, ∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length
-  single : ∀ v ∈ V, ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size
+  single : ∀ v ∈ V, ∀ v' ∈ V, v.block = v'.block ∨ Separate v.addr v.size v'.addr v'.size ∨
+    v.shared = true ∧ v'.shared = true ∧ v.meets v' = true
+  frozen : ∀ v ∈ V, v.shared = true → ∀ g, Genv.find_var_info (Genv.globalenv p) v.block = some g → g.gvar_readonly = true
   names : (V.map Var.block).Nodup
   constant : ∀ f ∈ T, ∀ v ∈ V, Separate f.addr f.body.length v.addr v.size
   sound : ∀ f ∈ T, f.Sound T V
@@ -74,7 +76,7 @@ def entries (T : List Fn) (bias : Nat) (b : LCC.Block) : Option Nat :=
 
 /-- The interpretation of Asm memory for one caller. -/
 def world (T : List Fn) (V : List Var) (b : LCC.Block) (bias top depth : Nat) (full : Bool := false) : World :=
-  ⟨placed V bias,b,top,depth,entries T bias,full⟩
+  ⟨placed V bias,b,top,depth,entries T bias,full,joined V⟩
 
 def env (T : List Fn) (V : List Var) (b : LCC.Block) (bias depth : Nat) (s : State) (full : Bool := false) : Env :=
   ⟨world T V b bias (s.regs rsp).toNat depth full,T,V,bias,s⟩
@@ -178,6 +180,9 @@ theorem placed_eq {V : List Var} (h : (V.map Var.block).Nodup) {bias v} (hv : v 
     rw [nodup_map h g (List.mem_of_find?_eq_some hg) v hv (of_decide_eq_true hb)]
     rfl
 
+theorem joined_of {V : List Var} {v : Var} (hv : v ∈ V) (h : v.shared = true) : joined V v.block = true :=
+  List.any_eq_true.mpr ⟨v,hv,by rw [h, Bool.and_true]; exact decide_eq_true rfl⟩
+
 theorem entries_inv {T bias b a} (h : entries T bias b = some a) :
     ∃ f ∈ T, f.block = b ∧ a = bias + f.addr := by
   obtain ⟨f,hf,he⟩ := Option.map_eq_some_iff.mp h
@@ -216,7 +221,7 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       obtain ⟨v,hv,hb',_⟩ := placed_inv (a := x.1) (n := x.2) hp
       exact absurd hb' (hb v hv)
   constructor
-  · refine ⟨entry.room,limit,entry.high,none_of new,?_,?_,?_,?_⟩
+  · refine ⟨entry.room,limit,entry.high,none_of new,?_,?_,?_,?_,?_⟩
     · change entries T bias b = none
       cases he : entries T bias b with
       | none => rfl
@@ -232,12 +237,19 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
       have := entry.room
       change _ ≤ (s.regs rsp).toNat - depth ∨ (s.regs rsp).toNat + 8 ≤ _
       omega
-    · intro b1 b2 a n a' n' hp hp' hb
+    · intro b1 b2 a n a' n' hp hp' hb hj
       obtain ⟨v,hv,rfl,rfl,rfl⟩ := placed_inv hp
       obtain ⟨v',hv',rfl,rfl,rfl⟩ := placed_inv hp'
-      rcases h.single v hv v' hv' with e | e
+      rcases h.single v hv v' hv' with e | e | ⟨e,e',_⟩
       · exact absurd e hb
       · omega
+      · rcases hj with hj | hj
+        · exact absurd (joined_of hv e) (by rw [show joined V v.block = false from hj]; decide)
+        · exact absurd (joined_of hv' e') (by rw [show joined V v'.block = false from hj]; decide)
+    · refine List.any_eq_false.mpr fun v hv => ?_
+      show ¬ (decide (v.block = b) && v.shared) = true
+      rw [decide_eq_false (new v hv)]
+      exact Bool.false_ne_true
   · exact h.sound
   · exact h.function
   · exact nodup_map h.distinct
@@ -253,6 +265,7 @@ theorem Linked.good {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
   · exact fun f hf => entries_eq h.distinct hf
   · exact entry.still
   · exact fun v hv => ⟨(h.variable v hv).symbol,placed_eq h.names hv⟩
+  · exact fun _ => rfl
   · exact entry.code
   · exact entry.range
   · intro f hf
@@ -432,6 +445,16 @@ theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}
         have : placed V bias b' = none := hp
         rw [← hb', placed_eq h.names hv] at this
         exact nomatch this
+    · intro b' hj o k hq
+      obtain ⟨v,hv,hs⟩ := List.any_eq_true.mp hj
+      have hs := Bool.and_eq_true_iff.mp hs
+      obtain rfl := of_decide_eq_true hs.1
+      replace hs := hs.2
+      obtain ⟨g,hg,hvol,_⟩ := (h.variable v hv).info
+      have := ((Genv.init_mem_characterization p hg hm).2.1 o k _ (access _ o k _ (new v hv) hq)).2.2
+      unfold Genv.perm_globvar at this
+      rw [hvol, h.frozen v hv hs g hg] at this
+      exact nomatch this
   · exact fun _ _ _ => rfl
   · rw [hargs]
     exact .base (sentinel_load hst)
