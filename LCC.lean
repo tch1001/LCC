@@ -387,6 +387,8 @@ import LCC.Cparser.ObjectLinkAtoms
 import LCC.Cparser.ObjectModel
 import LCC.Cparser.ObjectConsole
 import LCC.Cparser.ObjectBuiltin
+import LCC.Cparser.ObjectWriter
+import LCC.Cparser.ObjectString
 import LCC.Cparser.ObjectTemp
 import LCC.Cparser.ObjectHide
 import LCC.Cparser.ObjectTempAtoms
@@ -623,6 +625,8 @@ import LCC.Driver.Integration.ObjectImage
 import LCC.Driver.Integration.ObjectWide
 import LCC.Driver.Integration.ObjectStatic
 import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Integration.ObjectWriter
+import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
 import LCC.X86.Binary.Calls.ImageExternal
