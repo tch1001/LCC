@@ -110,13 +110,6 @@ theorem Env.at_add (E : Env) (f : Fn) (pc : Int) (n : Nat) :
   congr 1
   omega
 
-theorem Env.at_disp (E : Env) (f : Fn) (pc d : Int) :
-    E.at f pc + BitVec.ofInt 64 d = E.at f (pc + d) := by
-  unfold Env.at
-  rw [← BitVec.ofInt_add]
-  congr 1
-  omega
-
 section Position
 variable {E : Env} {rs : regset} {m : LCC.Mem} {s : State} {f : Fn} {k : Nat} {pc : Int}
   {A : Abs} {e : Nat} {cs : Bank}
@@ -165,14 +158,13 @@ theorem run_ops {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.
     next hop =>
     obtain ⟨⟨es,p'⟩,hc',he⟩ := Option.map_eq_some_iff.mp hc
     cases he
-    subst hop
     obtain ⟨t,ht,hrip,hmem,hr⟩ := hr (E.at f ((pc + i.size : Nat) : Int)) (choices 0)
     rw [List.flatMap_cons, List.mem_append, not_or] at hw
     have hsp' : t.regs rsp = BitVec.ofInt 64 (E.w.top - (j : Int)) := by
       rw [Op.exec_writes ht hw.1, hsp]
     obtain ⟨u,hu,h1,h2,h3,h5⟩ := ih hc' hr (hmem ▸ ho) hrip hw.2 hsp' (fun n => choices (n+1))
     have one := good.step hf ho hi (choices 0) rfl hp
-    rw [show (pc : Int) + (i.size : Int) = ((pc + i.size : Nat) : Int) by omega, ht] at one
+    rw [show (pc : Int) + (i.size : Int) = ((pc + i.size : Nat) : Int) by omega, good.means hf ho hop, ht] at one
     refine ⟨u,?_,h1,h2.trans hmem,h3,?_⟩
     · have := Steps.cons (not_stop good.fits hj hsp) one hu
       rw [hp] at this
