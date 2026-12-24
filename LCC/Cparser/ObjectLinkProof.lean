@@ -259,4 +259,82 @@ theorem validate_behaves (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc :
   let ⟨n, h⟩ := h
   ⟨n, validate_runLinked hX hc (Nat.le_refl n) h⟩
 
+/-! ## Units without external functions -/
+
+theorem objects_defined : ∀ {p : C.program} {os : List Object}, objects p = some os →
+    ∀ o ∈ os, ∀ id t, o ≠ .external id t := by
+  intro p
+  fun_induction objects p with
+  | case1 => intro _ h; cases h; intro _ h; cases h
+  | case2 f _ gs ih =>
+    intro _ h
+    obtain ⟨os, hs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    intro o ho id t
+    rcases List.mem_cons.mp ho with rfl | ho
+    · intro h; cases h
+    · exact ih hs o ho id t
+  | case3 => assumption
+  | case4 => assumption
+  | case5 _ _ _ _ _ _ _ _ ih =>
+    intro _ h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨os, hs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    intro o ho id t
+    rcases List.mem_cons.mp ho with rfl | ho
+    · intro h; cases h
+    · exact ih hs o ho id t
+  | case10 => intro _ h; cases h
+  | _ => assumption
+
+theorem calleeAt_defined {gs : List Block} {os : List Object} (h : ∀ o ∈ os, ∀ id t, o ≠ .external id t) :
+    calleeAt (gs.zip os) = fun b => (functionAt (gs.zip os) b).map .defined := by
+  funext b
+  unfold calleeAt functionAt
+  cases hl : (gs.zip os).lookup b with
+  | none => rfl
+  | some o =>
+    cases o with
+    | function | «variable» => rfl
+    | external id t =>
+      have : (b, Object.external id t) ∈ gs.zip os := by
+        clear h
+        generalize gs.zip os = l at hl
+        induction l with
+        | nil => cases hl
+        | cons x l ih =>
+          obtain ⟨c, o⟩ := x
+          rw [List.lookup_cons] at hl
+          split at hl
+          · rename_i hb; cases hl; rw [beq_iff_eq] at hb; rw [hb]; exact .head _
+          · exact .tail _ (ih hl)
+      exact absurd rfl (h _ (List.of_mem_zip this).2 id t)
+
+/-- A unit that calls only its own functions gives the result of `runProgram`. -/
+theorem runLinked_defined (X : Model) (n : Nat) {p : C.program} (N : Names) {os : List Object}
+    (ho : objects p = some os) (he : externals p os = []) :
+    (runLinked X n p N).map (·.1) = runProgram n p N := by
+  simp only [runLinked, runProgram, link, image, ho, he, List.append_nil, Option.bind_eq_bind,
+    Option.bind_some, Option.bind_assoc]
+  cases names p N with
+  | none => rfl
+  | some N =>
+    simp only [Option.bind_some]
+    cases place N os with
+    | none => rfl
+    | some r =>
+      obtain ⟨gs, Λ, m⟩ := r
+      simp only [Option.bind_some, Option.pure_def, calleeAt_defined (objects_defined ho)]
+      cases mains p with
+      | nil => rfl
+      | cons f fs =>
+        cases fs with
+        | cons => rfl
+        | nil =>
+          simp only [runLinkedMain, runMain, callWith_defined]
+          cases runFun N Λ (call N Λ (functionAt (gs.zip os)) n) n f [] m with
+          | none => rfl
+          | some r => obtain ⟨v, m', L⟩ := r; cases v <;> rfl
+
 end LCC.Cparser.CSemantics.Objects
