@@ -115,21 +115,6 @@ theorem recolor_value (m : Mem) (e : C.exp) : value Γ' m e = value Γ m e := by
   simp only [value, hΓ.type, recolor_eval hr hΓ]
   cases Γ.type e <;> simp [recolor_load hr hΓ.names.comps]
 
-/-- The same expressions count: the types `int` and `long` have no names. -/
-theorem CtxAtoms.counts (e : C.exp) : counts Γ'.names e = counts Γ.names e := by
-  rcases e with ⟨d, ty⟩
-  cases d <;> try rfl
-  rename_i op x
-  rcases x with ⟨da, t⟩
-  cases da <;> try rfl
-  simp only [Objects.counts, hΓ.names.type]
-  cases Γ.names.type t with
-  | none => rfl
-  | some τ => cases τ <;> rfl
-
-theorem recolor_discard (m : Mem) (e : C.exp) : discard Γ' m e = discard Γ m e := by
-  simp only [discard, recolor_value hr hΓ, CtxAtoms.counts hr hΓ]
-
 theorem recolor_valueAt (t : Ctypes.type) (m : Mem) (e : C.exp) :
     valueAt Γ' (recolor σ t) m e = valueAt Γ t m e := by
   simp only [valueAt, hΓ.type, recolor_eval hr hΓ]
@@ -186,7 +171,7 @@ include hr hΓ
 
 theorem recolor_declare (m : Mem) (d : C.decl) : declare Γ' m d = declare Γ m d := by
   obtain ⟨s, id, t, i⟩ := d
-  cases i <;> simp only [declare, hΓ.slots, hΓ.names.steps, recolor_perform hr hΓ, CtxAtoms.counts hr hΓ]
+  cases i <;> simp only [declare, hΓ.slots, hΓ.names.steps, recolor_perform hr hΓ]
 
 omit hr hΓ in
 theorem recolor_selector (v : Val) (t : Ctypes.type) : selector v (recolor σ t) = selector v t := by
@@ -199,7 +184,7 @@ mutual
 theorem recolor_run : ∀ (s : C.stmt) (m : Mem), run Γ' (recolor σ R) n m s = run Γ R n m s
   | .mk .Sskip _, _ | .mk .Sbreak _, _ | .mk .Scontinue _, _ | .mk (.Sgoto _) _, _
   | .mk (.Sasm ..) _, _ => rfl
-  | .mk (.Sdo e) _, _ => by simp only [run, recolor_discard hr hΓ]
+  | .mk (.Sdo e) _, _ => by simp only [run, recolor_value hr hΓ]
   | .mk (.Sdecl d) _, _ => by simp only [run, recolor_declare hr hΓ]
   | .mk (.Sreturn (some e)) _, _ => by simp only [run, recolor_valueAt hr hΓ]
   | .mk (.Sreturn none) _, _ => by simp only [run, recolor_void hr]

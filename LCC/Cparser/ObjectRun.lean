@@ -141,8 +141,7 @@ def automatic (s : C.storage) : Bool :=
   s == .Storage_auto || s == .Storage_register || s == .Storage_default
 
 /-- Without an initializer the object becomes indeterminate each time the
-    declaration is reached. The assignments of an initializer are no counting
-    statements (`counts`), so they are the same as expression statements. -/
+    declaration is reached. -/
 def declare (Γ : Ctx) (m : Mem) : C.decl → Option (Out Unit)
   | .mk s id _ none => do
       guard (automatic s)
@@ -150,9 +149,7 @@ def declare (Γ : Ctx) (m : Mem) : C.decl → Option (Out Unit)
       return ((), Mem.renew m b n, [])
   | .mk s id ty (some i) => do
       guard (automatic s)
-      let es ← steps Γ.names true (.mk (.EVar id) ty) i
-      guard (es.all fun e => !counts Γ.names e)
-      perform Γ es m
+      perform Γ (← steps Γ.names true (.mk (.EVar id) ty) i) m
 
 /-- The clauses of a for loop are skips or expression statements. -/
 def action (Γ : Ctx) (m : Mem) : C.stmt → Option (Out Unit)
@@ -170,7 +167,7 @@ mutual
 def run (Γ : Ctx) (R : Ctypes.type) (n : Nat) (m : Mem) : C.stmt → Option (Out Flow)
   | .mk .Sskip _ => some (.normal, m, [])
   | .mk (.Sdo e) _ => do
-      let (_, m, X) ← discard Γ m e
+      let (_, m, X) ← value Γ m e
       return (.normal, m, X)
   | .mk (.Sdecl d) _ => do
       let (_, m, X) ← declare Γ m d

@@ -272,11 +272,6 @@ theorem value (m : Mem) : value (Γ.renamed N' ρ) m b = value Γ m a := by
   obtain ⟨hN, hs⟩ := hΓ; subst hN
   simp only [Ctx.type, Ctx.renamed, h.type, hK]
 
-theorem discard (hc : counts N' b = counts N a) (m : Mem) : discard (Γ.renamed N' ρ) m b = discard Γ m a := by
-  simp only [Objects.discard, h.value hK hΓ]
-  obtain ⟨hN, hs⟩ := hΓ; subst hN
-  simp only [Ctx.renamed, hc]
-
 theorem valueAt (t : Ctypes.type) (m : Mem) : valueAt (Γ.renamed N' ρ) t m b = valueAt Γ t m a := by
   simp only [Objects.valueAt, h.eval Γ _ hΓ]
   obtain ⟨hN, hs⟩ := hΓ; subst hN
@@ -292,19 +287,6 @@ theorem ctype : (Γ.renamed N' ρ).type b = Γ.type a := by
   obtain ⟨hN, hs⟩ := hΓ; subst hN; exact h.type
 
 end Alike
-
-/-- The same expressions count. -/
-theorem sameExp_counts {e e' : C.exp} (h : sameExp N N' ρ e e') : counts N' e' = counts N e := by
-  rcases e with ⟨d, t⟩
-  rcases e' with ⟨d', t'⟩
-  cases d <;> cases d' <;> try (first | rfl | (simp [sameExp] at h; done))
-  rename_i op a op' a'
-  rcases a with ⟨da, ta⟩
-  rcases a' with ⟨da', ta'⟩
-  cases da <;> cases da' <;> try (first | rfl | (simp [sameExp] at h; done))
-  simp only [sameExp, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨rfl, _, ht⟩, _⟩ := h
-  simp only [counts, sameType_eq ht]
 
 /-! ## Statements -/
 
@@ -387,7 +369,7 @@ theorem statements_alike (hK : N'.toComposites = N.toComposites) (hρ : (ρ.map 
     simp only [sameStmt] at h
     have he := sameExp_alike hK hρ h
     constructor
-    · intro Γ R n m hΓ; simp only [Objects.run, he.discard hK hΓ (sameExp_counts h)]
+    · intro Γ R n m hΓ; simp only [Objects.run, he.value hK hΓ]
     all_goals intros; simp only [Objects.resume, Scalars.holds, Objects.locals]
   case case3 =>
     intro _ _ _
