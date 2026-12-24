@@ -10,12 +10,27 @@ namespace LCC.Cfrontend.C2CProof.Objects
 open Cparser Csem Ctypes Csyntax Cop
 open Cparser.CSemantics.Objects
 
+/-- An import for the calls of the declared function `base` in which the
+    arguments have the types `args`. -/
+structure Variant where
+  base : Nat
+  args : List Ctypes.type
+  /-- The name has a new stamp, but it is the same string. -/
+  id : C.ident
+  type : C.typ
+  atom : Ident
+  fn : Ctypes.type
+
 /-- The atoms of a unit. Its objects and functions are known by stamp. -/
 structure Table where
   names : Names
   atom : String → Option Ident
   global : Nat → Option Ident
   literal : C.constant → Option Ident
+  variants : List Variant := []
+
+def Table.variant (T : Table) (i : Nat) (us : List Ctypes.type) : Option Variant :=
+  T.variants.find? fun x => x.base == i && x.args = us
 
 /-- Declared names with their stamps, atoms and types. -/
 abbrev Vars := List (Nat × Ident × Ctypes.type)
@@ -34,6 +49,11 @@ def Table.scope (T : Table) (vs : Vars) : Scope where
     | none => do visible vs (← T.global id.stamp)
   literal c := do visible vs (← T.literal c)
   label := T.atom
+  variant id us := match vs.lookup id.stamp with
+    | some _ => none
+    | none => do
+        let x ← T.variant id.stamp us
+        return (← visible vs x.atom, x.fn)
 
 /-- The conversion of a function without inner declarations and without
     structure parameters. -/
