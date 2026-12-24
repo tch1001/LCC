@@ -44,7 +44,14 @@ def why (src : List Cparser.definition) (p₀ : C.program) (temps : Bool) : Stri
         if (Cparser.ElabProof.Objects.checkObject W a b).isSome then none else some (symbol a)
       let count := if T.objects.length == os.length && T.externals.length == xs.length then ""
         else s!" {T.objects.length}+{T.externals.length} objects for {os.length}+{xs.length}"
-      return s!"check {String.intercalate " " (bad.take 4)}{count}"
+      let env := match Ctypes.build_composite_env T.defs with
+        | .ok e => if e == N'.env then "" else " layout of the structures"
+        | .error _ => " no layout of the structures"
+      let literals := if T.objects.flatMap (Cparser.ElabProof.Objects.Object.literals N'.env) ==
+          os.flatMap Cparser.CSemantics.Objects.objectLiterals then "" else " literals"
+      let extents := if os.mapM (Cparser.CSemantics.Objects.Object.extent N') ==
+          some (T.objects.map (Cparser.ElabProof.Objects.Object.extent N'.env)) then "" else " sizes"
+      return s!"check {String.intercalate " " (bad.take 4)}{count}{env}{literals}{extents}"
   | T, n, _ =>
       if T.isNone then
         let mut T' : Option Cparser.ElabProof.Objects.Table := some { scope := Cparser.ElabProof.Objects.builtinScope temps }
