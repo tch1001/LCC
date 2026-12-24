@@ -53,13 +53,19 @@ theorem marks_nowhere {p : Asm.program} (h : wholeValues p = true) : marks p = R
       | true => cases this
   · rfl
 
+/-- No global variable is volatile. -/
+def Still (p : Mach.program) : Prop := ∀ b, Genv.block_is_volatile (Genv.globalenv p) b = false
+
+/-- The proof covers the instruction in this program. -/
+def Within (p : Mach.program) (i : Instruction) : Prop := covered i = true ∧ (watched i = true → Still p)
+
 /-- `xp` is the expansion of the assembly generated for `p`, and `H` marks its small copies. -/
 structure Linked (p : Mach.program) (H : Raw.Marks) (xp : Asm.program) : Prop where
   symbols : ∀ id, Genv.find_symbol (Genv.globalenv xp) id = Genv.find_symbol (Genv.globalenv p) id
   senv : Senv.equiv (Genv.to_senv (Genv.globalenv p)) (Genv.to_senv (Genv.globalenv xp))
   internal : ∀ b f, Genv.find_funct_ptr (Genv.globalenv p) b = some (.Internal f) →
     ∃ tf xf, transf_function f = .ok tf ∧ coveredFunction tf = true ∧ Image H b xf tf.fn_code ∧
-      Genv.find_funct_ptr (Genv.globalenv xp) b = some (.Internal xf)
+      Genv.find_funct_ptr (Genv.globalenv xp) b = some (.Internal xf) ∧ ∀ i ∈ tf.fn_code, watched i = true → Still p
   external : ∀ b ef, Genv.find_funct_ptr (Genv.globalenv p) b = some (.External ef) →
     Genv.find_funct_ptr (Genv.globalenv xp) b = some (.External ef)
   initial : ∀ m, Genv.init_mem p = some m → Genv.init_mem xp = some m
@@ -104,8 +110,21 @@ theorem narrow_memory {p : Asm.program} (cover : coveredProgram p = true) {m : M
   | Gvar v =>
     have := ((Genv.init_mem_characterization p (Genv.find_var_info_iff.mpr hg) h).2.1 _ _ _ hp).2.1
     obtain ⟨id, mem⟩ := Genv.find_def_inversion p hg
-    have := of_decide_eq_true (List.all_eq_true.mp cover _ mem)
+    have := of_decide_eq_true (List.all_eq_true.mp (Bool.and_eq_true_iff.mp cover).1 _ mem)
     omega
+
+theorem still {p : Asm.program} (h : p.prog_defs.all (fun
+    | (_, .Gvar v) => !v.gvar_volatile
+    | _ => true) = true) (b : Block) : Genv.block_is_volatile (Genv.globalenv p) b = false := by
+  cases hb : Genv.block_is_volatile (Genv.globalenv p) b with
+  | false => rfl
+  | true =>
+    unfold Genv.block_is_volatile at hb
+    split at hb <;> try contradiction
+    next v hv =>
+    obtain ⟨id, hm⟩ := Genv.find_def_inversion _ (Genv.find_var_info_iff.mp hv)
+    have := List.all_eq_true.mp h _ hm
+    simp only [hb, Bool.not_true, Bool.false_eq_true] at this
 
 /-- **The compiler's output is linked to its Mach program.** -/
 theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false) {hooks : DebugHooks}
@@ -129,10 +148,16 @@ theorem linked [CompilerOptions] [InternStringOracle] (quiet : debug () = false)
       cases e
       obtain ⟨_, xf', hx, ⟨id, e'⟩, _⟩ := Genv.find_funct_ptr_match R Eq tp mx ht
       obtain ⟨i, mem⟩ := Genv.find_funct_ptr_inversion tp ht
-      have cov : coveredFunction tf = true := List.all_eq_true.mp cover _ mem
+      have cov : coveredFunction tf = true := List.all_eq_true.mp (Bool.and_eq_true_iff.mp cover).1 _ mem
+      have calm : ∀ i ∈ tf.fn_code, watched i = true → Still p := by
+        intro i hi hw b
+        rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp cover).2 with calm | calm
+        · exact ((Asmgenproof.senv_preserved p tp mg).2.2 b).symm.trans (still calm b)
+        · have := List.all_eq_true.mp (List.all_eq_true.mp calm _ mem) i hi
+          simp [hw] at this
       rw [Asmexpand.expand_fundef, expand_covered quiet cov] at e'
       cases e'
-      exact ⟨tf, _, rfl, cov, marks_image ht rfl, hx⟩
+      exact ⟨tf, _, rfl, cov, marks_image ht rfl, hx, calm⟩
   · intro b ef h
     obtain ⟨tf', ht, e⟩ := Asmgenproof.functions_translated p tp mg h
     cases e
@@ -261,7 +286,7 @@ inductive Stack : List Mach.Stackframe → Int → Prop where
   | push {s fb f tf b c ac ra δ q} (below : Stack s q)
       (fn : Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f))
       (trf : transf_function f = .ok tf) (frame : Frame stk j m tm f b δ q (Mach.parent_ra s))
-      (tr : transl_code f c false = .ok ac ∧ ∀ i ∈ ac, covered i = true)
+      (tr : transl_code f c false = .ok ac ∧ ∀ i ∈ ac, Within p i)
       (resume : ∃ xf, ∀ t : regset, t .PC = .Vptr fb ra → At H (Genv.globalenv xp) xf fb t ac ∧
         Image H fb xf tf.fn_code) :
       Stack (.Stackframe fb (.Vptr b POfs.zero) (.Vptr fb ra) c :: s) δ

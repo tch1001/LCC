@@ -80,7 +80,7 @@ theorem exhausted [ExternalCalls] (link : Linked p H xp) {s : List Mach.Stackfra
     (large : stackLimit < extent f.fn_stacksize + stackBytes p s) : Open.Exhausted xp t := by
   cases match_ with
   | @entry stk _ q j _ tm _ _ rs world room pass sp pc held known =>
-    obtain ⟨tf, xf, trf, c, code, fn'⟩ := link.internal _ _ fn
+    obtain ⟨tf, xf, trf, c, code, fn', _⟩ := link.internal _ _ fn
     obtain ⟨layout, _, _⟩ := covered_spec trf c
     obtain ⟨s8, al8, range, _, _⟩ := frameOk_spec layout
     have ext := extent_spec s8 al8

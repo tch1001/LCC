@@ -147,6 +147,19 @@ private def marked (n : Int) := some (n, [some (some n, ""), none])
 #guard copies "unsigned long long g = 0x0102030405060708ull; int main(void){ return __builtin_bswap64(g) == 0x0807060504030201ull; }"
   == both 1
 
+/-! Volatile objects that are not globals. Each access is one load or store. -/
+
+#guard copies "int main(void){ volatile int v = 3; v += 4; return v; }" == both 7
+#guard copies "int main(void){ volatile signed char a = -2; volatile unsigned char b = 250; volatile short c = -300; volatile unsigned short d = 65000; return a == -2 && b == 250 && c == -300 && d == 65000; }"
+  == both 1
+#guard copies "int main(void){ volatile _Bool a = 5; volatile long b = 1L << 40; volatile float f = 0.5f; volatile double d = 2.5; return a + (int)(b >> 38) + (int)(f + d); }"
+  == both 8
+-- Through a pointer to an object that is not volatile.
+#guard copies "int g = 5; int main(void){ int x = 3; volatile int *volatile q = &x; *q = 9; x += *q; q = &g; return x * 10 + *q; }"
+  == both 185
+-- Accesses to volatile globals are events, which the typed semantics does not have.
+#guard !accepted "volatile int g = 5; int main(void){ return g; }"
+
 /-- The theorem for one file, with any library. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}
     {L : CSemantics.Objects.Library} (hL : Cfrontend.C2CProof.Objects.Honest L)
