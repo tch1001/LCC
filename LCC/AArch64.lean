@@ -39,6 +39,7 @@ import LCC.AArch64.Overflow
 import LCC.AArch64.SafeEnding
 import LCC.AArch64.ExecutableHeap
 import LCC.AArch64.ExecutableHeapOverflow
+import LCC.AArch64.LinuxPages
 import LCC.AArch64.LinuxProcess
 import LCC.AArch64.ExecutableUnits
 import LCC.AArch64.ExpandedLink

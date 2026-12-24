@@ -128,7 +128,7 @@ def assemble (r : Loading) (heap : Bool := false) : ByteArray :=
   let stored := withoutZeros mem r.data (r.limit - r.data)
   let start := look (storeWords ∅ (BitVec.ofNat 64 entryPoint) (startWords (BitVec.ofNat 64 entryPoint) r.start.pc))
   let head := ident ++ bytes 8 0 ++ bytes 2 2 ++ bytes 2 183 ++ bytes 4 1 ++ bytes 8 entryPoint ++ bytes 8 64 ++
-    bytes 8 0 ++ bytes 4 0 ++ bytes 2 64 ++ bytes 2 56 ++ bytes 2 (if heap then 4 else 3) ++ bytes 2 64 ++ bytes 2 0 ++ bytes 2 0 ++
+    bytes 8 0 ++ bytes 4 0 ++ bytes 2 64 ++ bytes 2 56 ++ bytes 2 (if heap then 4 else 3) ++ bytes 2 0 ++ bytes 2 0 ++ bytes 2 0 ++
     programHeader 1 5 0 imageBase text text 0x10000 ++
     programHeader 1 6 text r.data stored (r.limit - r.data + 16) 0x10000 ++
     programHeader 0x6474e551 6 0 0 0 0 16 ++
@@ -177,10 +177,19 @@ def checkHeap (r : Loading) (f : ByteArray) : Bool :=
     decide (0 < r.data) && decide (r.mid ≤ heapBase) && decide (r.limit ≤ heapBase) && e.segments.all (fun g => decide (0 < g.address)) &&
       covers f e.segments (fun _ => 0) heapBase (heapBase + 8) && grants e.segments [1, 2] heapBase (heapBase + heapSize)
 
+/-- Linux maps whole pages, of at most 64 KiB. No page has bytes of two
+    segments, none is the one with address 0, and a page in memory is one of
+    the file. -/
+def checkPages (f : ByteArray) : Bool :=
+  (parse f).any fun e =>
+    !e.segments.isEmpty && e.segments.all (fun g => decide (0x10000 ≤ g.address) && decide (g.address % 0x10000 = g.offset % 0x10000)) &&
+      decide (e.segments.Pairwise fun a b =>
+        a.address + a.size ≤ b.address / 0x10000 * 0x10000 ∨ b.address + b.size ≤ a.address / 0x10000 * 0x10000)
+
 /-- The executable file of a loaded program, with an arena if it wants one. -/
 def write (r : Loading) (heap : Bool := false) : Option ByteArray :=
   let f := assemble r heap
-  if checkFile r f && (!heap || checkHeap r f) then some f else none
+  if checkFile r f && (!heap || checkHeap r f) && checkPages f then some f else none
 
 /-! ## Correctness -/
 
@@ -206,14 +215,21 @@ theorem write_ok (h : write r heap = some f) : checkFile r f = true := by
   dsimp only at h
   split at h <;> cases h
   rename_i ok
-  exact (Bool.and_eq_true _ _ ▸ ok).1
+  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1
 
 theorem write_heap (h : write r true = some f) : checkHeap r f = true := by
   unfold write at h
   dsimp only at h
   split at h <;> cases h
   rename_i ok
-  exact (Bool.and_eq_true _ _ ▸ ok).2
+  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+
+theorem write_pages (h : write r heap = some f) : checkPages f = true := by
+  unfold write at h
+  dsimp only at h
+  split at h <;> cases h
+  rename_i ok
+  exact (Bool.and_eq_true_iff.mp ok).2
 
 theorem bytes_covered {mem : Memory} {a : Address} {n : Nat} (small : a.toNat + n < 2 ^ 64)
     (h : ∀ x : Address, a.toNat ≤ x.toNat → x.toNat < a.toNat + n → s.mem x = mem x) {k size : Nat} (hk : k + size ≤ n) :

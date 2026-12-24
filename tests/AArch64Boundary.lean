@@ -96,14 +96,15 @@ private def headlines : List Name :=
    `LCC.AArch64.Executable.executable_heap, `LCC.AArch64.Executable.units_heap,
    `LCC.AArch64.Executable.executable_heap_overflow, `LCC.AArch64.Executable.linux_correct,
    `LCC.AArch64.Executable.linux_overflow, `LCC.AArch64.Executable.linux_units, `LCC.AArch64.Executable.linux_heap,
-   `LCC.AArch64.Executable.linux_units_heap, `LCC.AArch64.Integration.process_linux]
+   `LCC.AArch64.Executable.linux_units_heap, `LCC.AArch64.Integration.process_linux,
+   `LCC.AArch64.Executable.pages_rights]
 
 /-- The theorems from the raw C text. -/
 private def sources : List Name :=
   [`compile_correct, `compileWith_correct, `compileCalls_correct, `compileAsm_correct,
    `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
    `compileExecutable_correct, `translate_correct, `translateExecutable_correct, `translateAny_correct,
-   `translateAny_every, `translateHeapAny_every,
+   `translateAny_every, `translateHeapAny_every, `translateAny_linux, `translateHeapAny_linux,
    `translateHeap_correct, `translateHeap_library, `compileHeapRun_correct,
    `translateHeapExecutable_correct, `compileHeapExecutable_correct, `translateHeapAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++

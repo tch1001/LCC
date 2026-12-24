@@ -6,7 +6,7 @@
 import LCC.AArch64.Overflow
 import LCC.AArch64.SafeEnding
 import LCC.AArch64.ExecutableUnits
-import LCC.AArch64.LinuxProcess
+import LCC.AArch64.LinuxPages
 import LCC.AArch64.Machine.CopyStep
 import LCC.AArch64.Machine.VolatileStep
 
@@ -84,6 +84,8 @@ namespace LCC.AArch64
 #print axioms Executable.linux_overflow
 #print axioms Executable.linux_units
 #print axioms Executable.linux_heap
+#print axioms Executable.pages_rights
+#print axioms Elf.maps_one
 #print axioms Executable.linux_units_heap
 
 namespace Machine
