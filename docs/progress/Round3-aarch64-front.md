@@ -291,7 +291,7 @@ releases.
 
 ## Limits, by the programs of tests/c that each one blocks
 
-Counted by `tests/aarch64-coverage.sh`; the construct behind a refusal was read
+Counted by `tests/aarch64-front-coverage.sh`; the construct behind a refusal was read
 in the program, and for four programs checked on a copy without it.
 
 | limit | where it is | programs of tests/c |
@@ -481,11 +481,11 @@ Commands (Lean ones through `lean-job`):
     tests/aarch64-csmith-source.sh 200 259
     UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-c-compare.sh linux
     CCOMP=<x86-64 ccomp> RUNTIME=<its runtime> tests/aarch64-c.sh
-    UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-coverage.sh
+    UPSTREAM=<dir> COMPCERT_ROOT=<compcert> tests/aarch64-front-coverage.sh
 
 ## Coverage of tests/c
 
-Output of `tests/aarch64-coverage.sh` on 2026-12-24 (tip 1ab34b9 with the
+Output of `tests/aarch64-front-coverage.sh` on 2026-12-24 (tip 1ab34b9 with the
 script; about 8 minutes). The emulator is Unicorn as a Python module, with
 clang and lld as assembler and linker; nothing was installed for it.
 

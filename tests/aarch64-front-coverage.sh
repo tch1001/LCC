@@ -2,7 +2,7 @@
 # Counts what the AArch64 compiler does with the programs of tests/c, and
 # prints the coverage table of docs/progress/Round3-aarch64-front.md.
 #
-#   tests/aarch64-coverage.sh [FILE.c ...]          (default: tests/c/*.c)
+#   tests/aarch64-front-coverage.sh [FILE.c ...]          (default: tests/c/*.c)
 #
 # For each program, with the FLAGS of its first line:
 #
