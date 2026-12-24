@@ -433,7 +433,6 @@ import LCC.Export.Runtime
 import LCC.Cparser.CSemantics
 import LCC.ARM.Machregs
 import LCC.PowerPC
-import LCC.AArch64
 import LCC.X86.Binary.Elf
 import LCC.Runtime.Conversions
 import LCC.Cfrontend.C2CExpr
@@ -543,9 +542,15 @@ import LCC.Driver.Integration.LoopDerivation
 import LCC.Cparser.ElabLoopExec
 import LCC.Cparser.ElabLoopGroups
 import LCC.Driver.Integration.CheckedSource
+import LCC.Driver.Integration.UnitInput
+import LCC.Driver.Integration.SourceInput
+import LCC.Driver.Integration.ObjectLanguage
 import LCC.Cparser.ElabLoopAdequacy
 import LCC.Cparser.ElabLoopTermination
 import LCC.Cparser.ElabScopedComplete
+import LCC.Cparser.ElabFunComplete
+import LCC.Cparser.ElabFunConservative
+import LCC.Cparser.ElabScalarComplete
 import LCC.Cfrontend.C2CScalarExpr
 import LCC.Cfrontend.C2CScalarOrder
 import LCC.Cfrontend.C2CScalarTree
