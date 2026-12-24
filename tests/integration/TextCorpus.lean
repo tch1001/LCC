@@ -111,8 +111,8 @@ def main (args : List String) : IO Unit := do
       match found with
       | some (_, depth) => say s!"{name} {image} accepted after a run{kind}, {depth} bytes of stack"
       | none =>
-          if writes.get.isSome then say s!"{name} {image} refused, also after a run{kind}"
-          else say s!"{name} {image} refused, and a run says nothing, since the text has no value"
+          if writes.get.isSome then say s!"{name} {image} not accepted after a run{kind}"
+          else say s!"{name} {image}: a run says nothing, since the text has no value"
     if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
       if (Source.translateHeap { flags } env path source candidate temps).isSome then
         say s!"{name} accepted with malloc"
@@ -141,9 +141,10 @@ def main (args : List String) : IO Unit := do
         let ok := if bounded then (Source.translateImageRaw { flags } env path source candidate exe temps).isSome
           else (Source.translateCodeImageRaw { flags } env path source candidate exe temps).isSome
         if ok then say s!"{name} {image} accepted"
-        else if budget == "0" then say s!"{name} {image} refused"
-        else runs image exe fun _ =>
-          Source.translateImageWith console { flags } env path source candidate exe budget.toNat! temps
+        else
+          say s!"{name} {image} not accepted without a run"
+          if budget != "0" then runs image exe fun _ =>
+            Source.translateImageWith console { flags } env path source candidate exe budget.toNat! temps
       if dir != "-" then
         match value console.model with
         | some r => report r
