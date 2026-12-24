@@ -103,6 +103,15 @@ def further (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty) (as : List express
 
 /-! ## Expressions -/
 
+/-- The value of a constant for a part of the type `t`. -/
+def Source.constantAt (K : Composites) (t : Ty) (m : Mem) : Source → Option (Out Val)
+  | .expr _ => none
+  | .number n => converted K int t (some (.value (Scalars.number .IInt n), m, []))
+  | .real => do
+      let v ← CSemantics.Objects.real ⟨false, "0", "0", "0"⟩ .FDouble
+      converted K (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
+  | .null => converted K pointerToVoid t (nullItem K m)
+
 mutual
 /-- The object or value that an expression denotes, the memory after its
     side effects, and its accesses. The left operand goes first where C
@@ -160,6 +169,16 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
   | .CAST n (.SINGLE_INIT a) => do
       let (v, m, X) ← converted (layout Γ.env) (← typeOf Γ.env ρ a) (← typeName ρ n) (eval Γ ρ m a)
       return (.value v, m, X)
+  | .CAST n (.COMPOUND_INIT is) => do
+      -- A new object, unless expressions cannot make objects.
+      guard Γ.temps
+      let t ← typeOf Γ.env ρ (.CAST n (.COMPOUND_INIT is))
+      match h : plan ρ Γ.env true t POfs.zero (.COMPOUND_INIT is) with
+      | none => none
+      | some ss =>
+          let (m, b) := Mem.alloc m 0 (Ctypes.sizeof Γ.env t)
+          let (_, m, X) ← evalParts Γ ρ b (.COMPOUND_INIT is) ss (plan_within h) m
+          return (.place b POfs.zero, m, CSemantics.Objects.Temp.mark b :: CSemantics.Objects.settle X)
   | .CALL f as => do
       let t ← typeOf Γ.env ρ f
       match Γ.result t with
@@ -171,7 +190,7 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
           let us ← further Γ.env ρ t as
           evalCall (layout Γ.env) Γ.call t (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as (ts ++ us)
   | _ => none
-termination_by e => sizeOf e
+termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 
 /-- Arguments are converted to the types of the parameters. -/
@@ -182,8 +201,27 @@ def evalArgs (Γ : Ctx) (ρ : Scope) (m : Mem) :
       evalMore (converted (layout Γ.env) (← typeOf Γ.env ρ a) t (eval Γ ρ m a))
         fun m => evalArgs Γ ρ m as ts
   | _, _ => none
-termination_by es => sizeOf es
+termination_by es => (sizeOf es, 0)
 decreasing_by all_goals (simp_wf <;> omega)
+
+/-- Set the parts of the new object `b`, as `assignAll` does. The expressions
+    are parts of the initializer `i`. -/
+def evalParts (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (ss : List Step)
+    (within : ∀ s ∈ ss, s.Within (sizeOf i)) (m : Mem) : Option (Out Unit) :=
+  match ss with
+  | [] => some ((), m, [])
+  | s :: ss => do
+      let (v, m, X) ← match _h : s.source with
+        | .expr e => do converted (layout Γ.env) (← typeOf Γ.env ρ e) s.type (eval Γ ρ m e)
+        | c => c.constantAt (layout Γ.env) s.type m
+      let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
+      guard (apart (effects X) Y)
+      after (X ++ Y) (evalParts Γ ρ b i ss (fun s hs => within s (List.mem_cons_of_mem _ hs)) m)
+termination_by (sizeOf i, ss.length)
+decreasing_by
+  · simp_wf; omega
+  · have := within s List.mem_cons_self _ _h
+    simp_wf; omega
 end
 
 /-- The value of an expression. -/
@@ -206,13 +244,9 @@ def test (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out B
 /-- The value for a part of the type `t`. -/
 def Source.valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) : Source → Option (Out Val)
   | .expr e => Objects.valueAt Γ ρ t m e
-  | .number n => converted (layout Γ.env) int t (some (.value (Scalars.number .IInt n), m, []))
-  | .real => do
-      let v ← CSemantics.Objects.real ⟨false, "0", "0", "0"⟩ .FDouble
-      converted (layout Γ.env) (.Tfloat .F64 Ctypes.noattr) t (some (.value v, m, []))
-  | .null => converted (layout Γ.env) pointerToVoid t (nullItem (layout Γ.env) m)
+  | c => c.constantAt (layout Γ.env) t m
 
-/-- Each part is assigned by a full expression. -/
+/-- Each part is assigned in turn. -/
 def assignAll (Γ : Ctx) (ρ : Scope) (b : Block) : List Step → Mem → Option (Out Unit)
   | [], m => some ((), m, [])
   | s :: ss, m => do
@@ -220,5 +254,29 @@ def assignAll (Γ : Ctx) (ρ : Scope) (b : Block) : List Step → Mem → Option
       let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
       guard (apart (effects X) Y)
       after (X ++ Y) (assignAll Γ ρ b ss m)
+
+theorem evalParts_eq (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (ss : List Step)
+    (h : ∀ s ∈ ss, s.Within (sizeOf i)) (m : Mem) : evalParts Γ ρ b i ss h m = assignAll Γ ρ b ss m := by
+  induction ss generalizing m with
+  | nil => rw [evalParts]; rfl
+  | cons s ss ih =>
+      obtain ⟨o, t, _ | _ | _ | _⟩ := s <;>
+        simp only [evalParts, assignAll, Source.valueAt, Objects.valueAt, ih, bind, Option.bind_assoc]
+
+/-- A compound literal is a new object with the assignments of `plan`. -/
+theorem eval_literal (Γ : Ctx) (ρ : Scope) (m : Mem) (n) (is : Items) :
+    eval Γ ρ m (.CAST n (.COMPOUND_INIT is)) = (do
+      guard Γ.temps
+      let t ← typeOf Γ.env ρ (.CAST n (.COMPOUND_INIT is))
+      let ss ← plan ρ Γ.env true t POfs.zero (.COMPOUND_INIT is)
+      let (m, b) := Mem.alloc m 0 (Ctypes.sizeof Γ.env t)
+      let (_, m, X) ← assignAll Γ ρ b ss m
+      return (.place b POfs.zero, m, CSemantics.Objects.Temp.mark b :: CSemantics.Objects.settle X)) := by
+  rw [eval]
+  simp only [evalParts_eq, bind]
+  congr; funext _; congr; funext t
+  split
+  · rename_i h; rw [h]; rfl
+  · rename_i h; rw [h]; rfl
 
 end LCC.Cparser.ElabProof.Objects
