@@ -28,22 +28,63 @@ theorem parts_flatten (depth : Nat) (ls : List Tokens) : (parts depth ls).flatte
     · rename_i h; rw [h] at this
       split <;> simp [← this]
 
-theorem expandLines_sound (h : expandLines fuel defs ls = some out) : Expands defs [] (joined ls) out := by
-  replace h := Option.or_eq_some_iff.mp h
-  rcases h with h | ⟨_, h⟩
-  · obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-    rw [← parts_flatten 0]
-    clear h
-    generalize parts 0 ls = ps at hv
-    induction ps generalizing vs with
-    | nil => simp at hv; subst hv; exact ⟨[], .nil, rfl⟩
-    | cons p ps ih =>
-      rw [List.mapM_cons] at hv
-      obtain ⟨v, first, after⟩ := Option.bind_eq_some_iff.mp hv
-      obtain ⟨vs, rest, eq⟩ := Option.bind_eq_some_iff.mp after
-      cases Option.some.inj eq
-      exact (expand_sound first).append (ih _ rest)
-  · exact expand_sound h
+theorem opens_sound {ps : List Tokens} (h : opens ps = false) : Uncalled (mark [] ps.flatten) := by
+  intro off rest e
+  have key : ∀ (ts : Tokens), Marked.trimLeft (mark [] ts) = mark [] (trimLeft ts) := by
+    intro ts
+    induction ts with
+    | nil => rfl
+    | cons t ts ih =>
+      unfold Marked.trimLeft trimLeft mark at ih ⊢
+      rw [List.map_cons, List.dropWhile_cons, List.dropWhile_cons]
+      by_cases hs : t = " "
+      · simpa [hs] using ih
+      · simp [hs]
+  rw [key] at e
+  clear key
+  induction ps with
+  | nil => contradiction
+  | cons p ps ih =>
+    have split (q : Tokens) : trimLeft (p ++ q) = if trimLeft p = [] then trimLeft q else trimLeft p ++ q := by
+      unfold trimLeft
+      rw [List.dropWhile_append]
+      simp only [List.isEmpty_iff]
+    rw [List.flatten_cons, split] at e
+    rw [opens] at h
+    split at h
+    · rename_i hp
+      rw [if_pos hp] at e
+      exact ih h e
+    · rename_i t ts hp
+      rw [hp, if_neg nofun] at e
+      cases e
+      contradiction
+
+theorem expandParts_sound {ps : List Tokens} {out : Marked} (h : expandParts fuel defs ps = some out) :
+    Rescans defs (mark [] ps.flatten) out := by
+  induction ps generalizing out with
+  | nil => cases h; exact .nil
+  | cons p ps ih =>
+    rw [expandParts] at h
+    split at h
+    · contradiction
+    · rename_i no
+      obtain ⟨v, first, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨w, rest, rfl⟩ := Option.map_eq_some_iff.mp h
+      have := ((rescan_sound defs fuel).1 _ _ first).append (ih rest) (opens_sound (by simpa using no))
+      simpa [mark] using this
+
+theorem expandLines_sound (h : expandLines fuel defs ls = some out) :
+    ∃ v, Rescans defs (mark [] (joined ls)) v ∧ pending defs v = false ∧ out = spell v := by
+  obtain ⟨v, some, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · contradiction
+  rename_i done
+  cases h
+  refine ⟨v, ?_, by simpa using done, rfl⟩
+  rcases Option.or_eq_some_iff.mp some with h | ⟨_, h⟩
+  · rw [← parts_flatten 0]; exact expandParts_sound h
+  · exact (rescan_sound defs fuel).1 _ _ h
 
 theorem choose_sound (h : choose fuel defs enabled test = some b) :
     Chooses defs enabled test b := by
@@ -78,8 +119,8 @@ inductive Skippable : Directive → Prop
     a stray branch, a second #else or another definition of an existing macro. -/
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
-  | text : active s.stack = true → Expands s.defs [] (joined ls) out →
-      Step s (.text ls) s (.emit (compact out))
+  | text : active s.stack = true → Rescans s.defs (mark [] (joined ls)) out → pending s.defs out = false →
+      Step s (.text ls) s (.emit (compact (spell out)))
   | null : active s.stack = true → Step s .null s (.emit [])
   | define : active st = true → defs.lookup name = none →
       Step ⟨defs, st⟩ (.define name value) ⟨(name, value) :: defs, st⟩ (.emit [])
@@ -128,7 +169,8 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
     · obtain ⟨rfl, rfl⟩ := h; exact .skip a .text
     · obtain ⟨_, result, eq⟩ := Option.bind_eq_some_iff.mp h
       cases Option.some.inj eq
-      exact .text a (expandLines_sound result)
+      obtain ⟨_, expansion, done, rfl⟩ := expandLines_sound result
+      exact .text a expansion done
   | null =>
     cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
     · exact .skip a .null

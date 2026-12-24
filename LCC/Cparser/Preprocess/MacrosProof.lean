@@ -4,21 +4,21 @@ import LCC.Cparser.Preprocess.ScanComplete
 namespace LCC.Cparser.Preprocess
 
 /-- The argument reader as a left-to-right derivation with forward lists. -/
-inductive Arguments : Nat → Marked → Args → Marked → Args → Marked → Prop
-  | finish : Arguments 0 cur done ((")", off) :: ts) (done ++ [cur]) ts
-  | push : Arguments (n + 1) (cur ++ [("(", off)]) done ts args tail →
-      Arguments n cur done (("(", off) :: ts) args tail
-  | pop : Arguments n (cur ++ [(")", off)]) done ts args tail →
-      Arguments (n + 1) cur done ((")", off) :: ts) args tail
-  | separator : Arguments 0 [] (done ++ [cur]) ts args tail →
-      Arguments 0 cur done ((",", off) :: ts) args tail
+inductive Arguments : Nat → Marked → Args → Marked → Args → Marks → Marked → Prop
+  | finish : Arguments 0 cur done ((")", off) :: ts) (done ++ [cur]) off ts
+  | push : Arguments (n + 1) (cur ++ [("(", off)]) done ts args last tail →
+      Arguments n cur done (("(", off) :: ts) args last tail
+  | pop : Arguments n (cur ++ [(")", off)]) done ts args last tail →
+      Arguments (n + 1) cur done ((")", off) :: ts) args last tail
+  | separator : Arguments 0 [] (done ++ [cur]) ts args last tail →
+      Arguments 0 cur done ((",", off) :: ts) args last tail
   | other : t ≠ "(" → t ≠ ")" → (t = "," → n ≠ 0) →
-      Arguments n (cur ++ [(t, off)]) done ts args tail →
-      Arguments n cur done ((t, off) :: ts) args tail
+      Arguments n (cur ++ [(t, off)]) done ts args last tail →
+      Arguments n cur done ((t, off) :: ts) args last tail
 
-theorem arguments_sound {depth cur done input args tail}
-    (h : arguments depth cur done input = some (args, tail)) :
-    Arguments depth cur.reverse done.reverse input args tail := by
+theorem arguments_sound {depth cur done input args last tail}
+    (h : arguments depth cur done input = some (args, last, tail)) :
+    Arguments depth cur.reverse done.reverse input args last tail := by
   induction input generalizing depth cur done with
   | nil => contradiction
   | cons t ts ih =>
@@ -33,7 +33,7 @@ theorem arguments_sound {depth cur done input args tail}
       · subst t
         split at h
         · cases h
-          simpa using (Arguments.finish (cur := cur.reverse) (done := done.reverse) (ts := tail))
+          simpa using (Arguments.finish (cur := cur.reverse) (done := done.reverse) (off := last) (ts := tail))
         · apply Arguments.pop
           simpa using ih h
       · split at h
@@ -44,8 +44,8 @@ theorem arguments_sound {depth cur done input args tail}
         · apply Arguments.other (by assumption) (by assumption) (by grind)
           simpa using ih h
 
-theorem Arguments.complete (h : Arguments n cur done input args tail) :
-    arguments n cur.reverse done.reverse input = some (args, tail) := by
+theorem Arguments.complete (h : Arguments n cur done input args last tail) :
+    arguments n cur.reverse done.reverse input = some (args, last, tail) := by
   induction h with
   | finish => rw [arguments.eq_def]; simp
   | push _ ih => rw [arguments.eq_def]; simpa using ih
@@ -56,8 +56,8 @@ theorem Arguments.complete (h : Arguments n cur done input args tail) :
     simpa [notOpen, notClose, show ¬(_ = "," ∧ _ = 0) from fun h => comma h.1 h.2] using ih
 
 /-- The text after a call does not matter for its arguments. -/
-theorem Arguments.append (h : Arguments n cur done input args tail) (more : Marked) :
-    Arguments n cur done (input ++ more) args (tail ++ more) := by
+theorem Arguments.append (h : Arguments n cur done input args last tail) (more : Marked) :
+    Arguments n cur done (input ++ more) args last (tail ++ more) := by
   induction h with
   | finish => exact .finish
   | push _ ih => exact .push ih
@@ -69,9 +69,9 @@ theorem Arguments.append (h : Arguments n cur done input args tail) (more : Mark
 
 /-- What an operand of `##` stands for. The argument is not expanded. -/
 inductive Raw (args : Bindings) : Operand → Marked → Prop
-  | token : Raw args (.token t) [(t, [])]
+  | token : Raw args (.token t) [(t, .none)]
   | formal : args.lookup x = some v → Raw args (.formal x) v
-  | quote : args.lookup x = some v → Stringizes (spell v) s → Raw args (.quote x) [(s, [])]
+  | quote : args.lookup x = some v → Stringizes (spell v) s → Raw args (.quote x) [(s, .none)]
 
 theorem raw_iff {args : Bindings} {o : Operand} : o.raw args = some v ↔ Raw args o v := by
   constructor
@@ -94,7 +94,7 @@ inductive Joins : Marked → Marked → Marked → Prop
   | left : Joins [] r r
   | right : Joins l [] l
   | paste : Tokenizes (a ++ b ++ "\n") [a ++ b, "\n"] →
-      Joins (l ++ [(a, off)]) ((b, off') :: r) (l ++ (a ++ b, off ++ off') :: r)
+      Joins (l ++ [(a, off)]) ((b, off') :: r) (l ++ (a ++ b, off.meet off') :: r)
 
 theorem single_iff : single t = true ↔ Tokenizes (t ++ "\n") [t, "\n"] := by
   unfold single
@@ -172,7 +172,7 @@ theorem joinAll_iff {args : Bindings} {os : List Operand} {l v : Marked} :
     `##` stands for its expanded argument. -/
 inductive Replaces (args values : Bindings) : List Piece → Marked → Prop
   | nil : Replaces args values [] []
-  | space : Replaces args values ps out → Replaces args values (.space :: ps) ((" ", []) :: out)
+  | space : Replaces args values ps out → Replaces args values (.space :: ps) ((" ", .none) :: out)
   | value : values.lookup x = some v → Replaces args values ps out →
       Replaces args values (.chain (.formal x) [] :: ps) (v ++ out)
   | chain : (∀ x, o = .formal x → os ≠ []) → Raw args o l → JoinsAll args l os v →
@@ -220,6 +220,9 @@ theorem replace_iff {args values : Bindings} {ps : List Piece} {out : Marked} :
 
 /-! ## Expansion -/
 
+/-- No call: the next token is no parenthesis. -/
+def Uncalled (ts : Marked) : Prop := ∀ off rest, Marked.trimLeft ts ≠ ("(", off) :: rest
+
 mutual
   /-- Macro expansion with no reference to a fuel or execution order. The
       replacement is expanded along with the text after the call. Its tokens
@@ -229,33 +232,37 @@ mutual
     | nil : Rescans defs [] []
     | copy : ordinaryToken t = true → defs.lookup t = none → Rescans defs ts rest →
         Rescans defs ((t, off) :: ts) ((t, off) :: rest)
-    | object : ordinaryToken t = true → t ∉ off → defs.lookup t = some (.object body) →
+    | inside : ordinaryToken t = true → defs.lookup t = some m → t ∈ off.sure → Rescans defs ts rest →
+        Rescans defs ((t, off) :: ts) ((t, off) :: rest)
+    | uncalled : ordinaryToken t = true → t ∉ off.sure → defs.lookup t = some (.function params body) →
+        Uncalled ts → Rescans defs ts rest →
+        Rescans defs ((t, off) :: ts) ((t, off) :: rest)
+    | object : ordinaryToken t = true → t ∉ off.sure → t ∉ off.maybe →
+        defs.lookup t = some (.object body) →
         pieces [] body = some ps → Replaces [] [] ps new →
-        Rescans defs (Marked.add (t :: off) new ++ ts) out →
+        Rescans defs (Marked.add (off.enter t) new ++ ts) out →
         Rescans defs ((t, off) :: ts) out
-    | call : ordinaryToken t = true → t ∉ off →
+    | call : ordinaryToken t = true → t ∉ off.sure → t ∉ off.maybe →
         defs.lookup t = some (.function params body) →
-        Marked.trimLeft afterName = ("(", off') :: ts → Arguments 0 [] [] ts raw tail →
+        Marked.trimLeft afterName = ("(", off') :: ts → Arguments 0 [] [] ts raw last tail →
         (actuals params raw).length = params.length → pieces params body = some ps →
         Prescans defs (plain ps) (params.zip (actuals params raw)) values →
         Replaces (params.zip (actuals params raw)) values ps new →
-        Rescans defs (Marked.add (t :: off) new ++ tail) out →
+        Rescans defs (Marked.add ((off.meet last).enter t) new ++ tail) out →
         Rescans defs ((t, off) :: afterName) out
 
   /-- The expanded arguments of the parameters in `used`. -/
   inductive Prescans (defs : Macros) : Tokens → Bindings → Bindings → Prop
     | nil : Prescans defs used [] []
-    | cons : x ∈ used → forwarded defs arg = false → Rescans defs arg v →
+    | cons : x ∈ used → Rescans defs arg v →
         Prescans defs used args vs → Prescans defs used ((x, arg) :: args) ((x, v) :: vs)
-    | forward : x ∈ used → forwarded defs arg = true →
-        Prescans defs used args vs → Prescans defs used ((x, arg) :: args) ((x, arg) :: vs)
     | skip : x ∉ used → Prescans defs used args vs → Prescans defs used ((x, arg) :: args) vs
 end
 
-/-- The expansion of a text, none of which comes from the replacement of a
-    macro, except that those in `off` must not occur. -/
+/-- The expansion of a text that has no name of a macro in the end. The text
+    is in no replacement except of the macros in `off`. -/
 def Expands (defs : Macros) (off ts out : Tokens) : Prop :=
-  ∃ v, Rescans defs (mark off ts) v ∧ out = spell v
+  ∃ v, Rescans defs (mark off ts) v ∧ (∀ t ∈ v, defs.lookup t.1 = none) ∧ out = spell v
 
 private theorem guard_sound {b : Bool} (h : (guard b : Option Unit) = some u) : b = true := by
   cases b <;> simp_all [guard]
@@ -289,26 +296,36 @@ theorem rescan_sound (defs : Macros) (fuel : Nat) :
           obtain ⟨_, step, eq⟩ := Option.bind_eq_some_iff.mp body
           cases Option.some.inj eq
           exact .copy ok missing (ih.1 _ _ step)
-        · rename_i value found
-          obtain ⟨_, fresh, body⟩ := Option.bind_eq_some_iff.mp body
-          have fresh := guard_sound fresh
-          obtain ⟨_, grammar, body⟩ := Option.bind_eq_some_iff.mp body
-          obtain ⟨_, new, body⟩ := Option.bind_eq_some_iff.mp body
-          exact .object ok (by simpa using fresh) found grammar (replace_iff.mp new) (ih.1 _ _ body)
-        · rename_i params value found
-          obtain ⟨_, fresh, body⟩ := Option.bind_eq_some_iff.mp body
-          have fresh := guard_sound fresh
+        · rename_i m found
           split at body
-          · rename_i openParen
-            obtain ⟨⟨raw, tail⟩, parse, after⟩ := Option.bind_eq_some_iff.mp body
-            obtain ⟨_, valid, after⟩ := Option.bind_eq_some_iff.mp after
-            obtain ⟨_, grammar, after⟩ := Option.bind_eq_some_iff.mp after
-            obtain ⟨_, args, after⟩ := Option.bind_eq_some_iff.mp after
-            obtain ⟨_, new, after⟩ := Option.bind_eq_some_iff.mp after
-            exact .call ok (by simpa using fresh) found openParen (arguments_sound parse)
-              (beq_iff_eq.mp (guard_sound valid)) grammar (ih.2 _ _ _ args) (replace_iff.mp new)
-              (ih.1 _ _ after)
-          · contradiction
+          · rename_i sure
+            obtain ⟨_, step, eq⟩ := Option.bind_eq_some_iff.mp body
+            cases Option.some.inj eq
+            exact .inside ok found (by simpa using sure) (ih.1 _ _ step)
+          rename_i sure
+          have sure : t ∉ off.sure := by simpa using sure
+          split at body
+          · obtain ⟨_, fresh, body⟩ := Option.bind_eq_some_iff.mp body
+            have fresh := guard_sound fresh
+            obtain ⟨_, grammar, body⟩ := Option.bind_eq_some_iff.mp body
+            obtain ⟨_, new, body⟩ := Option.bind_eq_some_iff.mp body
+            exact .object ok sure (by simpa using fresh) found grammar (replace_iff.mp new) (ih.1 _ _ body)
+          · split at body
+            · rename_i openParen
+              obtain ⟨_, fresh, body⟩ := Option.bind_eq_some_iff.mp body
+              have fresh := guard_sound fresh
+              obtain ⟨⟨raw, last, tail⟩, parse, after⟩ := Option.bind_eq_some_iff.mp body
+              obtain ⟨_, valid, after⟩ := Option.bind_eq_some_iff.mp after
+              obtain ⟨_, grammar, after⟩ := Option.bind_eq_some_iff.mp after
+              obtain ⟨_, args, after⟩ := Option.bind_eq_some_iff.mp after
+              obtain ⟨_, new, after⟩ := Option.bind_eq_some_iff.mp after
+              exact .call ok sure (by simpa using fresh) found openParen (arguments_sound parse)
+                (beq_iff_eq.mp (guard_sound valid)) grammar (ih.2 _ _ _ args) (replace_iff.mp new)
+                (ih.1 _ _ after)
+            · rename_i no
+              obtain ⟨_, step, eq⟩ := Option.bind_eq_some_iff.mp body
+              cases Option.some.inj eq
+              exact .uncalled ok sure found (fun _ _ => no _ _) (ih.1 _ _ step)
     · intro used args vs h
       cases args with
       | nil => simp [prescan] at h; subst vs; exact .nil
@@ -321,33 +338,38 @@ theorem rescan_sound (defs : Macros) (fuel : Nat) :
           obtain ⟨_, val, after⟩ := Option.bind_eq_some_iff.mp h
           obtain ⟨_, rest, eq⟩ := Option.bind_eq_some_iff.mp after
           cases Option.some.inj eq
-          split at val
-          · rename_i pass
-            cases Option.some.inj val
-            exact .forward use pass (ih.2 _ _ _ rest)
-          · rename_i ordinary
-            exact .cons use (by simpa using ordinary) (ih.1 _ _ val) (ih.2 _ _ _ rest)
+          exact .cons use (ih.1 _ _ val) (ih.2 _ _ _ rest)
         · rename_i use
           exact .skip (by simpa using use) (ih.2 _ _ _ h)
 
 theorem expand_sound (h : expand defs off fuel ts = some out) : Expands defs off ts out := by
-  obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp h
-  exact ⟨v, (rescan_sound defs fuel).1 _ _ hv, rfl⟩
+  obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · rename_i none
+    cases h
+    exact ⟨v, (rescan_sound defs fuel).1 _ _ hv, by simpa using none, rfl⟩
+  · contradiction
 
+theorem Rescans.ordinary (h : Rescans defs ts out) : ∀ t ∈ out, ordinaryToken t.1 = true := by
+  induction h using Rescans.rec (motive_2 := fun _ _ _ _ => True) <;> grind
+
+/-- The name of a macro that is left is in a replacement of the macro, or the
+    macro is function-like and the token was not followed by a parenthesis. -/
 theorem Rescans.normal (h : Rescans defs ts out) :
-    ∀ t ∈ out, ordinaryToken t.1 = true ∧ defs.lookup t.1 = none := by
+    ∀ t ∈ out, defs.lookup t.1 = none ∨ t.1 ∈ t.2.sure ∨
+      ∃ params body, defs.lookup t.1 = some (.function params body) := by
   induction h using Rescans.rec (motive_2 := fun _ _ _ _ => True) <;> grind
 
 /-- No recognized macro survives in accepted output, even across the
     boundary between a replacement and the remainder of the input. -/
 theorem Expands.normal (h : Expands defs off ts out) :
     ∀ t ∈ out, ordinaryToken t = true ∧ defs.lookup t = none := by
-  obtain ⟨v, hv, rfl⟩ := h
+  obtain ⟨v, hv, none, rfl⟩ := h
   intro t ht
   obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ht
-  exact hv.normal u hu
+  exact ⟨hv.ordinary u hu, none u hu⟩
 
-theorem trimLeft_append {ts more : Marked} {off : Tokens} {rest : Marked}
+theorem trimLeft_append {ts more : Marked} {off : Marks} {rest : Marked}
     (h : Marked.trimLeft ts = ("(", off) :: rest) :
     Marked.trimLeft (ts ++ more) = ("(", off) :: rest ++ more := by
   induction ts with
@@ -360,23 +382,45 @@ theorem trimLeft_append {ts more : Marked} {off : Tokens} {rest : Marked}
     · rename_i hs; rw [if_pos hs]; exact ih h
     · rename_i hs; rw [if_neg hs, ← h]; rfl
 
-/-- Two texts that have an expansion have it also one after the other. -/
-theorem Rescans.append (h : Rescans defs a x) (h' : Rescans defs b y) :
+theorem Uncalled.append {ts more : Marked} (h : Uncalled ts) (h' : Uncalled more) : Uncalled (ts ++ more) := by
+  induction ts with
+  | nil => exact h'
+  | cons t ts ih =>
+    intro off rest
+    have h := h off
+    unfold Uncalled at ih
+    unfold Marked.trimLeft at h ih ⊢
+    rw [List.cons_append, List.dropWhile_cons]
+    rw [List.dropWhile_cons] at h
+    split at h
+    · rename_i hs
+      rw [if_pos hs]
+      refine ih (fun off' rest' => ?_) off rest
+      intro e
+      exact absurd e (by
+        have := ‹Uncalled (t :: ts)› off' rest'
+        unfold Marked.trimLeft at this
+        rwa [List.dropWhile_cons, if_pos hs] at this)
+    · rename_i hs
+      rw [if_neg hs]
+      intro e
+      cases e
+      exact h ts rfl
+
+/-- Two texts that have an expansion have it also one after the other,
+    unless the second begins with a parenthesis. -/
+theorem Rescans.append (h : Rescans defs a x) (h' : Rescans defs b y) (hb : Uncalled b) :
     Rescans defs (a ++ b) (x ++ y) := by
   induction h using Rescans.rec (motive_2 := fun _ _ _ _ => True) with
   | nil => exact h'
   | copy ok missing _ ih => exact .copy ok missing ih
-  | object ok fresh found grammar new _ ih =>
-    exact .object ok fresh found grammar new (by simpa using ih)
-  | call ok fresh found openParen parse arity grammar args new _ _ ih =>
-    exact .call ok fresh found (trimLeft_append openParen) (parse.append b) arity grammar args new
+  | inside ok found sure _ ih => exact .inside ok found sure ih
+  | uncalled ok sure found no _ ih => exact .uncalled ok sure found (no.append hb) ih
+  | object ok sure fresh found grammar new _ ih =>
+    exact .object ok sure fresh found grammar new (by simpa using ih)
+  | call ok sure fresh found openParen parse arity grammar args new _ _ ih =>
+    exact .call ok sure fresh found (trimLeft_append openParen) (parse.append b) arity grammar args new
       (by simpa using ih)
   | _ => intros; trivial
-
-theorem Expands.append (h : Expands defs off a x) (h' : Expands defs off b y) :
-    Expands defs off (a ++ b) (x ++ y) := by
-  obtain ⟨v, hv, rfl⟩ := h
-  obtain ⟨w, hw, rfl⟩ := h'
-  exact ⟨v ++ w, by simpa [mark] using hv.append hw, by simp [spell]⟩
 
 end LCC.Cparser.Preprocess

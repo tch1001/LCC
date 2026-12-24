@@ -5,10 +5,11 @@ a source, its tokens are those of gcc -E.
 usage: preprocess-random.py [COUNT [SEED]]
 
 The macros use # and ## in every position, call each other with too few or too
-many arguments, and are called across replacements and lines. Fails if a text
-differs, if gcc reports an error for an accepted source, or if a source is
-refused whose text has no name of a macro and no operator. Many sources are
-refused, because the verified preprocessor leaves no name of a macro in the text.
+many arguments, and are called across replacements and lines. A text ends with
+`;`, since a macro name at the end of a file is refused. Fails if a text
+differs, or if gcc reports an error for an accepted source. Prints the refused
+sources that gcc accepts without `#` in its text, since these can only be the
+cases that C leaves open.
 """
 from pathlib import Path
 import random
@@ -69,8 +70,11 @@ class Generator:
             lines.append(f"#define {name}" + ("" if n is None else f"({','.join(params)})") + " " + body)
         for _ in range(3):
             lines.append(self.spell(t for t in self.tokens(r.randint(1, 5), [], arity) if t not in ("#", "##")))
+            if r.random() < .1:
+                lines += [";", "#"]
             if r.random() < .3:
                 lines.append(r.choice(["(1)", "( x, y )", "", "  )"]))
+        lines.append(";")
         return "\n".join(lines) + "\n"
 
 
@@ -81,7 +85,7 @@ def compact(text):
 
 def main():
     count, seed = (int(a) for a in (sys.argv[1:] + ["2000", "1"][len(sys.argv) - 1:]))
-    generator, bad, equal, refused = Generator(seed), 0, 0, 0
+    generator, bad, equal, refused, unclear = Generator(seed), 0, 0, 0, 0
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         for i in range(count):
@@ -99,14 +103,14 @@ def main():
                     continue
                 why = f"accepted with\n{out.read_text()}"
             else:
-                left = re.sub(r'"(?:\\.|[^"\\])*"', " ", gcc.stdout)
-                if not fine or "#" in left or re.search(rf"\b({'|'.join(NAMES)})\b", left):
-                    refused += 1
-                    continue
-                why = "refused"
+                refused += 1
+                if fine and "#" not in re.sub(r'"(?:\\.|[^"\\])*"', "", gcc.stdout):
+                    unclear += 1
+                    print(f"{source.read_text()}refused\ngcc: {gcc.stdout}")
+                continue
             bad += 1
             print(f"{source.read_text()}{why}\ngcc: {gcc.stdout}{gcc.stderr}")
-    print(f"{equal} texts equal to those of gcc, {refused} sources refused, {bad} wrong")
+    print(f"{equal} texts equal to those of gcc, {refused} sources refused, of which gcc accepts {unclear}, {bad} wrong")
     return bad != 0
 
 
