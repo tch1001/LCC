@@ -1,14 +1,91 @@
-# ARM: verified compilation from C to assembly
+# ARM: verified compilation from C to assembly and machine words
 
 Continues [PostParity-arm.md](PostParity-arm.md). The verified ARM compiler
 starts at CompCert C and ends at expanded assembly, the instructions that are
-printed. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
+printed, and continues for complete programs to the words of an executable
+file. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
 both byte orders, and the soft-float and hard-float calling conventions.
 `lcc-arm` compiles preprocessed C files with it. Its object files are equal to
 those of CompCert 3.17, with one known difference (`__builtin_bswap16`).
 
 The sections are in reverse order: the newest is first, and each describes the
 layer below the one before it.
+
+## 2026-12-24: machine words and executables
+
+Below expanded assembly there is now a machine that runs words from memory
+(`LCC/ARM/Machine`, namespace `LCC.ARM.A32`), and a proof from the assembly to
+it. For complete programs `lcc-arm -static` writes a Linux executable without
+assembler, linker or C library, and the theorem is about the process that runs
+this file.
+
+* `Exec`, `Encoding`: 32 bits of memory are fetched, decoded and executed.
+  Registers and memory hold bits; nothing is undefined and there are no blocks.
+  `decode_encode` relates the encoder to the decoder.
+* `Lower`: each instruction becomes a fixed number of words. Constants follow
+  the instruction that loads them, behind a branch over them.
+* `Program.machine_forward`, `machine_backward`: a loaded program behaves as its
+  expanded assembly. `Loaded` says what must be in memory, `Faithful` what a
+  library function must do.
+* `Compiler.build_backward`, `compile_backward`, `buildUnits_backward`: composed
+  with the compiler from C.
+* `Data`, `Loader`: `load` places code and variables, and `load_launch` proves
+  `Loaded` for every state with the program in memory and an aligned stack.
+* `Image.image_correct`, `image_safe`: from the output of the front end to the
+  machine, for complete programs.
+* `Process`: a process in which every instruction comes from memory, also the
+  start-up code `bl main; mov r7, #248; svc #0`. It has rights for each
+  address: it stops at a load outside of the readable addresses, a store that
+  changes other than the writable ones, and an instruction fetched from
+  elsewhere than the text.
+* `Elf`: a parser and a writer of static ELF files. What the proof uses is read
+  back from the finished file by the parser, so the writer is not trusted.
+* `Executable.executable_correct`: if `executable o size true s = .ok f` and the
+  kernel starts `f` as `Elf.Started` says, then every behavior of the process
+  is one that C allows, with the low byte of the result as the exit status, or
+  continues one in which C goes wrong. `executable_safe` is the form for safe
+  programs, `executable_runnable` the one without the check of the stack.
+
+Division by a variable has no instruction in ARM state on these processors.
+Seven words divide in double precision (`Division`), and `Quotient` proves that
+truncation of the rounded quotient is exact for all 32-bit operands. So the
+code needs no `__aeabi_idiv`.
+
+### Limits
+
+* Little-endian, and A32 words only. Files for Thumb targets are refused, and so
+  are images for processors that divide with an instruction.
+* Refused instructions: every builtin that is left in the code (volatile
+  accesses, annotations, inline assembly) and barriers.
+* The program must be complete and use nothing from outside, so it has no
+  input or output beside the exit status, and no 64-bit division, shift by a
+  variable amount or conversion between floating point and 64 bits, for which
+  CompCert calls its runtime library.
+* The words are those of `lowerFunction`, not what an assembler makes of the
+  printed text. The two are related only by tests.
+* Memory is flat and sequential, without caches.
+* `Elf.Started` states what is assumed of the kernel: segments in memory with
+  their rights, an aligned stack pointer with room below it, entry in ARM state.
+* The front end up to CompCert C is not verified.
+
+### Checks
+
+    lake env lean tests/ARMMachine.lean          # passes
+    COMPCERT_ROOT=... tests/arm-static.py -target ... tests/c/*.c tests/arm/division.c
+
+`tests/ARMMachine.lean` compares encodings with LLVM's, runs images and
+executables in Lean on four targets, changes bytes of a finished file, which the
+check notices, and prints the axioms of 16 theorems: `propext`,
+`Classical.choice`, `Quot.sound`.
+
+`tests/arm-static.py` loads the files into an emulator as the kernel does, with
+garbage in the registers and the rights of the segments, and compares the exit
+status with that of clang -O0. Of 84 programs on each of four targets
+(armv7a-eabihf, armv7a-eabi, armv6-eabi, armv7r-eabihf) 28 pass, two of these
+with a stack that is assumed. None fails. The others are refused: 39 need
+`printf`, 12 other functions from outside, 5 define variadic functions.
+`tests/arm/division.c` compares division and remainder with long division for
+3000 random pairs and all pairs of eight extreme numbers.
 
 ## 2026-12-24: C and the compiler `lcc-arm`
 
