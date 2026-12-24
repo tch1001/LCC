@@ -40,6 +40,7 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateHeapImageWith_correct
 #print axioms LCC.Integration.Source.translateWriterImage_correct
 #print axioms LCC.Integration.Source.translateWriterImage_strings
+#print axioms LCC.Integration.Source.translateWriterImage_performs
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -108,6 +109,9 @@ def main (args : List String) : IO Unit := do
           (" with functions that write", Source.translateWriterImage Cparser.CSemantics.Objects.Strings.console
             { flags } env path source candidate exe budget.toNat! temps)
         else ("", none)
+      if let some (i, _) := found then
+        if !reads.get.isSome && !LCC.Binary.Calls.composable i.imports then
+          say s!"{name} {image} may not have a C library, by its imports"
       match found with
       | some (_, depth) => say s!"{name} {image} accepted after a run{kind}, {depth} bytes of stack"
       | none =>
