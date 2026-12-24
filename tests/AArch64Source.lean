@@ -24,8 +24,9 @@
 
   With --elf, Source.compileExecutable writes a file for Linux, and the verdict
   is "executable N". The external functions are `putchar` and `exit`. If the
-  stack has no static bound, the verdict is "executable N, if the stack is
-  enough", for eight megabytes.
+  call graph gives no bound for the stack, N is eight megabytes, and a run of
+  the Mach program must show that they are enough. If it does not, the verdict
+  is "executable N, if the stack is enough".
 
   The checked preprocessor gets the headers of tests/preprocess/include, of
   CCOMP_INCLUDE and of the directories given with -I; gcc provides the
@@ -93,15 +94,17 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
     | none => .refused (if unitPasses temps opts name c then "C2C" else "C-to-C passes")
   | none => .refused (reason (Source.linked console.model temps) opts env name source candidate)
 
+def megabyte : Nat := 1048576
+
 /-- A file to which `Source.compileExecutable_correct` applies. -/
 structure File [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
   stack : Nat
-  check : Bool
+  how : Source.Enough
   capture : Capture
   file : ByteArray
   output : List Int32
   status : Int32
-  equation : Source.compileExecutable opts [] budget stack check env name source candidate temps =
+  equation : Source.compileExecutable opts [] budget stack how env name source candidate temps =
     some (capture, file, output, status)
 
 def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
@@ -110,22 +113,30 @@ def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
   | some (c, r, t) =>
     match h' : outcome t with
     | some (output, status) =>
-      let need := (stackSize opts (Source.whole c.tr)).toNat
-      let check := need != 0
-      let N := if check then need else 8388608
-      match h'' : Source.build opts [] name N check temps c with
-      | some f => .ok ⟨N, check, c, f, output, status, by
-          have := (Source.through_iff (stage := Source.build opts [] name N check temps)).mpr ⟨h, h''⟩
-          simp [Source.compileExecutable, this, h']⟩
+      let bound := (stackSize opts (Source.whole c.tr)).toNat
+      let file (N : Nat) (how : Source.Enough) : Option (File opts temps env name source candidate) :=
+        match h'' : Source.build opts [] name N how temps c with
+        | some f => some ⟨N, how, c, f, output, status, by
+            have := (Source.through_iff (stage := Source.build opts [] name N how temps)).mpr ⟨h, h''⟩
+            simp [Source.compileExecutable, this, h']⟩
+        | none => none
+      let steps := 1000000000
+      match file bound .bound <|> file (8 * megabyte) (.run steps) <|> file (8 * megabyte) .assumed with
+      | some x => .ok x
       | none => .error <|
         if linkedPasses opts name c temps (Source.whole c.tr).program then
-          match Source.expand (pipeline opts []) (Source.whole c.tr) N check with
+          match Source.expand (pipeline opts []) (Source.whole c.tr) (8 * megabyte) .assumed with
           | none => "expansion"
           | some q =>
-            "functions without code: " ++ ", ".intercalate
-              ((Machine.externals (LCC.Genv.globalenv q)).filterMap fun
-                | (_, .EF_external name _) => if name == "putchar" || name == "exit" then none else some name
-                | _ => some "a builtin function")
+            let missing := (Machine.externals (LCC.Genv.globalenv q)).filterMap fun
+              | (_, .EF_external name _) => if name == "putchar" || name == "exit" then none else some name
+              | _ => some "a builtin function"
+            if missing != [] then "functions without code: " ++ ", ".intercalate missing
+            else match Machine.load q Machine.Elf.codeStart (8 * megabyte) Machine.stub with
+              | none => "loader"
+              | some i => match Machine.Elf.write i with
+                | none => "ELF writer"
+                | some f => if Machine.Elf.startable f (8 * megabyte) then "builtin functions" else "address space"
         else "C2C"
     | none => .error "no exit"
   | none => .error (reason (Source.linked device.model temps) opts env name source candidate)
@@ -201,7 +212,10 @@ def main (args : List String) : IO UInt32 := do
   if let some out := out then
     let write {temps} (x : File { flags } temps env path source candidate) : IO UInt32 := do
       IO.FS.writeBinFile out x.file
-      accept s!"executable {x.stack}{if x.check then "" else ", if the stack is enough"}" x.status
+      let premise := match x.how with
+        | .assumed => ", if the stack is enough"
+        | _ => ""
+      accept s!"executable {x.stack}{premise}" x.status
         (x.output.foldl (fun a n => a.push (.ofNat n.toNat)) .empty)
     match executable { flags } false env path source candidate with
     | .ok x => write x

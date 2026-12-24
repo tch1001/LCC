@@ -7,6 +7,7 @@
   described by `Machine.Kernel` and `Elf.Started`.
 -/
 import LCC.AArch64.Executable
+import LCC.AArch64.Integration.ObjectStack
 import LCC.AArch64.Integration.Process
 import LCC.AArch64.Integration.SourceText
 
@@ -64,7 +65,17 @@ open LCC.Integration.Source (Returns)
 open LCC.Cparser Cparser.CSemantics
 open Machine
 
-variable [abi : ABI] {opts : FrontendHook.Options} {argv : List String} {fuel N : Nat} {check temps : Bool}
+/-- How to find out whether `N` bytes of stack are enough. -/
+inductive Enough where
+  /-- By the static bound of the call graph. -/
+  | bound
+  /-- By a run of the program before Stacking, which must end in so many
+      steps. -/
+  | run (steps : Nat)
+  /-- Not at all. -/
+  | assumed
+
+variable [abi : ABI] {opts : FrontendHook.Options} {argv : List String} {fuel N : Nat} {how : Enough} {temps : Bool}
   {env : Preprocess.Env} {name source candidate : String} {c : Capture} {f : ByteArray}
   {q : Asm.Program} {t : Trace} {r status : Int32} {bytes : List Int32}
 
@@ -74,12 +85,13 @@ def whole (tr : FrontendHook.Translation) : Pipeline.Source :=
   let s := Pipeline.source tr
   { s with program := { s.program with prog_public := [] } }
 
-/-- Expanded code for `N` bytes of stack. `check` asks for a static bound of
-    the stack. -/
-def expand (o : Pipeline.Options) (s : Pipeline.Source) (N : Nat) (check : Bool) : Option Asm.Program :=
-  if check then (Pipeline.expanded o s N).toOption
-  else if N % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned then (Pipeline.unbounded o s).toOption
-  else none
+/-- Expanded code for `N` bytes of stack. -/
+def expand (o : Pipeline.Options) (s : Pipeline.Source) (N : Nat) : Enough → Option Asm.Program
+  | .bound => (Pipeline.expanded o s N).toOption
+  | how => do
+    guard (N % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned)
+    if let .run steps := how then guard ((← Stack.need device steps o s) ≤ N)
+    (Pipeline.unbounded o s).toOption
 
 /-- An executable file of the program, if it needs nothing but `putchar` and
     `exit`, whose code comes with the loader. -/
@@ -91,25 +103,26 @@ def link (N : Nat) (q : Asm.Program) : Option ByteArray := do
   return f
 
 /-- All stages after the front end, with their checks. -/
-def build (opts : FrontendHook.Options) (argv : List String) (name : String) (N : Nat) (check temps : Bool)
+def build (opts : FrontendHook.Options) (argv : List String) (name : String) (N : Nat) (how : Enough) (temps : Bool)
     (c : Capture) : Option ByteArray := do
   guard (linkedPasses opts name c temps (whole c.tr).program)
-  link N (← expand (pipeline opts argv) (whole c.tr) N check)
+  link N (← expand (pipeline opts argv) (whole c.tr) N how)
 
 /-- The compiler for `N` bytes of stack. The last results are the bytes that
     the program writes, and its exit status. -/
-def compileExecutable (opts : FrontendHook.Options) (argv : List String) (fuel N : Nat) (check : Bool)
+def compileExecutable (opts : FrontendHook.Options) (argv : List String) (fuel N : Nat) (how : Enough)
     (env : Preprocess.Env) (name source candidate : String) (temps : Bool := false) :
     Option (Capture × ByteArray × List Int32 × Int32) := do
-  let (c, f, _, t) ← through (linked device.model temps) (build opts argv name N check temps) opts fuel env name source candidate
+  let (c, f, _, t) ← through (linked device.model temps) (build opts argv name N how temps) opts fuel env name source candidate
   let out ← outcome t
   return (c, f, out)
 
 omit abi in
-private theorem guarded {b : Bool} {u : Unit} (h : (guard b : Option Unit) = some u) : b := by
-  cases b with
-  | false => cases h
-  | true => rfl
+private theorem guarded {P : Prop} [Decidable P] {u : Unit} (h : (guard P : Option Unit) = some u) : P := by
+  unfold guard at h
+  split at h
+  · assumption
+  · contradiction
 
 omit abi in
 theorem link_inv (h : link N q = some f) : ∃ i, onlyServices q ∧ onlyStubs q ∧
@@ -122,33 +135,43 @@ theorem link_inv (h : link N q = some f) : ∃ i, onlyServices q ∧ onlyStubs q
   have ok := Bool.and_eq_true_iff.mp (guarded ok)
   exact ⟨i, ok.1, ok.2, loads, written, guarded start⟩
 
-theorem expand_exact [ExternalCalls] {o : Pipeline.Options} {s : Pipeline.Source} (h : expand o s N check = some q)
-    (fits : check = false → Pipeline.FitsStack o s N)
-    (csem : ∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = .Terminates t r) (rel : Asm.Relocation) :
+theorem expand_exact {o : Pipeline.Options} {s : Pipeline.Source} (ho : o.abi = abi.kind) (h : expand o s N how = some q) :
+    letI := device.calls
+    (how = .assumed → Pipeline.FitsStack o s N) →
+    (∀ b, ProgramBehaves (Csem.semantics s.program) b ↔ b = .Terminates t r) → ∀ rel : Asm.Relocation,
     ProgramBehaves (Expanded.semantics o.abi rel N q) (.Terminates t r) := by
-  unfold expand at h
-  split at h
-  · have ok : Pipeline.expanded o s N = .ok q := by
-      cases e : Pipeline.expanded o s N <;> rw [e] at h <;> cases h
-      rfl
-    exact ((levels (beh := .Terminates t r) trivial csem ok).expanded rel _).mpr rfl
-  · split at h <;> try contradiction
-    rename_i unchecked size
-    have ok : Pipeline.unbounded o s = .ok q := by
-      cases e : Pipeline.unbounded o s <;> rw [e] at h <;> cases h
-      rfl
-    exact ((Pipeline.unbounded_refines rel ok (by omega) (Int.natCast_nonneg _) size.2
-      (fits (by simpa using unchecked))).exact (beh := .Terminates t r) trivial csem _).mpr rfl
+  letI := device.calls
+  intro fits csem rel
+  have result : ∀ {e : Except String Asm.Program}, e.toOption = some q → e = .ok q := by
+    intro e h
+    cases e <;> cases h
+    rfl
+  have free : Pipeline.FitsStack o s N → N % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned → (Pipeline.unbounded o s).toOption = some q →
+      ProgramBehaves (Expanded.semantics o.abi rel N q) (.Terminates t r) := fun fits size h =>
+    ((Pipeline.unbounded_refines rel (result h) (by omega) (Int.natCast_nonneg _) size.2 fits).exact
+      (beh := .Terminates t r) trivial csem _).mpr rfl
+  cases how with
+  | bound => exact ((levels (beh := .Terminates t r) trivial csem (result h)).expanded rel _).mpr rfl
+  | run steps =>
+    obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, le, h⟩ := Option.bind_eq_some_iff.mp h
+    have : abi = ⟨o.abi⟩ := by rw [ho]
+    subst this
+    exact free (Stack.need_fits hb (guarded le)) (guarded size) h
+  | assumed =>
+    obtain ⟨_, size, h⟩ := Option.bind_eq_some_iff.mp h
+    exact free (fits rfl) (guarded size) h
 
 /-- **From a raw C text to an executable file.** If all checks succeed, the
     text writes `bytes` and calls `exit` with `status`. Linux can start the
     file, and with a kernel that writes every byte, each process that it
     starts from the file writes these bytes, one by one, ends with this status
-    and does nothing else. If the static bound of the stack was not asked for,
-    the premise is that executions of the program fit. -/
+    and does nothing else. The premise about the stack is empty, unless the
+    compiler was told not to look for a bound. -/
 theorem compileExecutable_correct
-    (h : compileExecutable opts argv fuel N check env name source candidate temps = some (c, f, bytes, status))
-    (fits : letI := device.calls; check = false → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N) :
+    (h : compileExecutable opts argv fuel N how env name source candidate temps = some (c, f, bytes, status))
+    (fits : letI := device.calls; how = .assumed → Pipeline.FitsStack (pipeline opts argv) (whole c.tr) N) :
     (∃ r t, Returns (linked device.model temps) env name source (r, t) ∧ outcome t = some (bytes, status)) ∧
       (∃ s, Elf.Started f N s) ∧
       ∀ s, Elf.Started f N s → ∀ symbols b,
@@ -164,6 +187,6 @@ theorem compileExecutable_correct
   obtain ⟨i, services, stubs, loads, written, start⟩ := link_inv linked
   have csem := linked_csem input.execution agrees_device (unitBehaves_iff.mpr ⟨fuel, input.typed⟩) (guarded ok)
   exact ⟨⟨r, t, input.sourceReturn, out⟩, Elf.started_exists start, fun s started symbols b =>
-    process_exact (expand_exact expanded fits csem) out services loads stubs (Elf.started_launch written started) symbols b⟩
+    process_exact (expand_exact rfl expanded fits csem) out services loads stubs (Elf.started_launch written started) symbols b⟩
 
 end LCC.AArch64.Integration.Source
