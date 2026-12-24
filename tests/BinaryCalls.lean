@@ -4,6 +4,7 @@ import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
+import LCC.X86.Binary.Calls.Functions
 open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 
 #print axioms decode_append
@@ -64,6 +65,22 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms checkImageRawWith_inhabited
 #print axioms Entered.arguments
 #print axioms Entered.answered
+#print axioms Coherent.obeys
+#print axioms console_coherent
+#print axioms consistent_sound
+#print axioms Answers.console
+
+/-! ## External functions which exist -/
+
+private def imported (a : Nat) (name : String) (args : List Xtype) (res : Xtype := .Xint) : Calls.Import :=
+  ⟨.xH,.xH,a,name,⟨args,res,cc_default⟩⟩
+#guard consistent [imported 4096 "puts" [.Xptr],imported 4112 "write" [.Xint,.Xptr,.Xlong] .Xlong]
+#guard consistent [imported 4096 "printf" [.Xptr],imported 4096 "printf" [.Xptr,.Xfloat,.Xint]]
+#guard !consistent [imported 4096 "write" [.Xint,.Xptr,.Xlong],imported 4096 "write" [.Xint,.Xptr,.Xint]] -- 32 or 64 bits
+#guard !consistent [imported 4096 "strlen" [.Xptr],imported 4096 "strlen" [.Xptr] .Xlong]
+#guard !consistent [imported 4096 "puts" [.Xptr],imported 4096 "strlen" [.Xptr]] -- one entry for two functions
+#guard !consistent [imported 4096 "printf" [.Xptr,.Xany64]]
+
 /-! ## Decoder -/
 
 private def dec (bs : Bytes) := decode.run bs

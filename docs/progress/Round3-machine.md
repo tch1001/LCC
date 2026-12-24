@@ -143,6 +143,14 @@ In namespace `LCC.Binary.Calls`:
   this is the statement above.
 * `Open.meaning_iff` (AsmexpandProof/Library.lean): the functions `F` of a library `X` are
   the interpretation used by lane c2c.
+* `Answers.console` (Functions.lean). The contract for external functions is not empty: with
+  `consistent u.imports = true` there is, for every caller with an aligned stack, a machine
+  function which obeys it with the meaning of `Console.library` (`write`, `strlen`, `puts`, `putchar`, `printf`), and so the
+  bytes do run, with the trace `tr` and the result `n`. The general step is `Coherent.obeys`: such a function exists
+  if one machine state never asks for two answers. `console_coherent` proves this for the
+  console functions, also for calls of `printf` with several signatures at one entry. `consistent` excludes
+  other functions with two signatures: `write(int, void *, int)` and `write(int, void *, long)` want two
+  different numbers of bytes from the same register.
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -183,8 +191,9 @@ In namespace `LCC.Binary.Calls`:
   nothing. They do not write variables of the program, and may read them. They use the
   stack below the return address and change caller-saved registers and flags. Every
   call is one step of the machine at the PLT entry. The code of the library, the
-  dynamic loader, symbol versions and interposition are not modelled. That a
-  function which obeys the contract exists is not proved yet.
+  dynamic loader, symbol versions and interposition are not modelled. The function
+  whose existence is proved returns at once and owns no memory. That the C library's
+  functions obey the contract is an assumption.
 * Vector registers: only the low 64 bits exist in the model, and only scalar
   instructions, and bitwise ones whose upper halves do not matter, are used. MXCSR is assumed to be the default (round
   to nearest, exceptions masked, no flush to zero). The payload of a NaN is that of
@@ -286,3 +295,5 @@ that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `
 * 2026-12-24 11:35 · String moves (77, `moves.c`). Machine words are read from bytes modulo 256: a cell of the
   model memory may hold any number, and copied cells need not be bytes.
 * 2026-12-24 12:00 · Copies of bytes without a value, over `Raw.semantics` (11, 29, 53, 77, 78).
+* 2026-12-24 12:20 · Functions which obey the contract exist (`Answers.console`). `tests/BinaryCalls.lean`
+  passes.

@@ -14,6 +14,7 @@
 import LCC.X86.Binary.Check
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.ImageExternal
+import LCC.X86.Binary.Calls.Functions
 import LCC.X86.AsmexpandProof.Library
 import LCC.Cparser.ObjectConsole
 import LCC.Driver.Integration.ObjectWide
@@ -414,6 +415,8 @@ private def checkFiles (mode source preprocessed object image status output : St
     say s!"{report}, pair: {mutations} rejected, {equivalent} redundant"
   else
     if x.pair (names atoms) obj exe then fail s!"unexpected support by the pair check of {source}"
+    -- Then functions exist that obey the contract, and the bytes do run.
+    unless consistent (Image.imports ⟨names atoms,p,exe⟩) do fail s!"inconsistent imports of {source}"
     say report
 
 def main : List String → IO Unit
