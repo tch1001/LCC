@@ -599,6 +599,7 @@ import LCC.Cfrontend.C2CObjectExpr
 import LCC.Cfrontend.C2CObjectContext
 import LCC.Cfrontend.C2CObjectMemory
 import LCC.Cfrontend.C2CObjectOrder
+import LCC.Cfrontend.C2CObjectPrune
 import LCC.Cfrontend.C2CObjectReach
 import LCC.Cfrontend.C2CObjectDen
 import LCC.Cfrontend.C2CObjectMove
@@ -627,6 +628,8 @@ import LCC.Driver.Integration.ObjectWide
 import LCC.Driver.Integration.ObjectStatic
 import LCC.Driver.Integration.ObjectHeap
 import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Integration.HeapText
+import LCC.Driver.Integration.HeapImage
 import LCC.Driver.Integration.ObjectWriter
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
@@ -637,11 +640,10 @@ import LCC.X86.AsmexpandProof.Library
 import LCC.X86.AsmexpandProof.OpenCheck
 import LCC.X86.AsmexpandProof.Raw
 import LCC.X86.AsmexpandProof.Heap
+import LCC.X86.AsmexpandProof.Strict
 import LCC.X86.AsmexpandProof.Static.Builtin
 import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound
-import LCC.X86.AsmexpandProof.Static.Overflow
 import LCC.X86.AsmexpandProof.Static.Typed
+import LCC.X86.AsmexpandProof.Static.Writer
 import LCC.Driver.ExpandedCompiler
-import LCC.Driver.Integration.ObjectStatic
-import LCC.Driver.Integration.ObjectHeap

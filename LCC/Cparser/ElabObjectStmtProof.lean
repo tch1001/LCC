@@ -204,8 +204,7 @@ theorem TypedTest.run {ρ a t} (h : TypedTest W ρ a t) (L : Linked W Γ Γ') (m
     CSemantics.Mode.test Γ.temps Γ' m t = test Γ ρ m a := by
   cases h with
   | always =>
-      rw [CSemantics.Mode.test, CSemantics.Mode.value, CSemantics.Objects.number,
-        CSemantics.Mode.eval_const]
+      rw [CSemantics.Mode.test, CSemantics.Objects.number, CSemantics.Mode.eval_const]
       rfl
   | expr h => exact h.test L m
 

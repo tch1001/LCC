@@ -4,7 +4,7 @@
   prints goes to NAME.out, its result to the output, with the strongest
   theorem that applies.
 -/
-import LCC.Driver.Integration.ObjectStatic
+import LCC.Driver.Integration.ObjectHeap
 
 namespace LCC.Integration.WideNative
 open Cparser.CSemantics
@@ -24,8 +24,19 @@ structure Answer where
       `static`: the answer is its only behaviour, by static checks.
       `run`: the same, by a run of the machine before and after the expansion.
       `stack`: the answer, or it runs out of stack.
-      `asm`: nothing, the theorem ends before the expansion. -/
+      `asm`: nothing, the theorem ends before the expansion.
+      `heap`, `heap-stack`: like `static`, `stack` with `malloc` and `free`. -/
   kind : String
+
+def reply (r : Int32) (t : Trace) (kind : String) : Answer :=
+  ⟨r, ⟨((Objects.Console.printed t).map Nat.toUInt8).toArray⟩, kind⟩
+
+/-- The answer if `malloc` and `free` have the meaning that CompCert gives them. -/
+def heapAnswer (opts : Pipeline.Options) (path : String) (c : Capture) (temps : Bool) (steps : Nat) : Option Answer := do
+  let kind ← if (compileStaticHeap opts path c temps).isSome then some "heap"
+    else if (compileCodeHeap opts path c temps).isSome then some "heap-stack" else none
+  let (r, t) ← unitRun temps (Objects.heap console.model) steps c.typed
+  return reply r t kind
 
 /-- The answer, or the first step that rejects the unit. -/
 def answer (opts : Pipeline.Options) (path text : String) (steps budget : Nat) : Except String Answer := do
@@ -34,12 +45,15 @@ def answer (opts : Pipeline.Options) (path text : String) (steps budget : Nat) :
   unless unitPasses temps opts path c do .error "passes"
   let some _ := compileWide opts path c temps | .error "conversion"
   if steps = 0 then .error "static"
-  let some (r, t) := unitRun temps console.model steps c.typed | .error "value"
+  let some (r, t) := unitRun temps console.model steps c.typed |
+    match heapAnswer opts path c temps steps with
+    | some a => return a
+    | none => .error "value"
   let kind := if (compileStaticRaw opts path c temps).isSome then "static"
     else if budget != 0 && (compileWideExpanded console opts path c budget temps).isSome then "run"
     else if (compileCodeRaw opts path c temps).isSome then "stack"
     else "asm"
-  return ⟨r, ⟨((Objects.Console.printed t).map Nat.toUInt8).toArray⟩, kind⟩
+  return reply r t kind
 
 end LCC.Integration.WideNative
 

@@ -436,6 +436,6 @@ theorem TypedExpr.valueAt {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (
 theorem TypedExpr.test {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m : Mem) :
     CSemantics.Mode.test Γ.temps Γ' m t = test Γ ρ m (some e) := by
   rw [CSemantics.Mode.test, Objects.test, CSemantics.Objects.Ctx.type, L.names, h.type,
-    h.value L, L.env]
+    h.eval L, L.env, L.layout]
 
 end LCC.Cparser.ElabProof.Objects

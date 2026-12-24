@@ -24,9 +24,10 @@ namespace LCC.Integration
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
 open Cparser.CSemantics (Objects.Behaves)
 open C2CProof.Objects (Honest Plain baseAtom)
-open AsmexpandProof (Raw.semantics Raw.Overflows Heap.semantics Heap.Overflows)
+open AsmexpandProof (Raw.semantics Raw.Overflows Heap.semantics Heap.Overflows Write.semantics Write.Overflows Open.change)
 open AsmexpandProof.Static (marks wholeValues marks_nowhere Mode Mode.semantics Mode.semantics_raw Mode.semantics_heap
-  Mode.Overflows Mode.overflows_raw Mode.overflows_heap)
+  Mode.semantics_write Mode.Overflows Mode.overflows_raw Mode.overflows_heap Mode.overflows_write Restricts Allowed
+  restricts_guarded restricts_guardedWriter allowed_meaning allowed_change)
 
 variable {opts : Pipeline.Options} {name text : String} {c : Capture}
 
@@ -53,16 +54,17 @@ theorem traceResult_chain {tr : Translation} {p : Asm.program} (h : traceResult 
   exact Compiler.transf_c_program_match ((CompilerTrace.transf_c_program_outcome tr.csyntax).symm.trans h)
 
 section
-variable {L : CSemantics.Objects.Library} {tr : Translation} {p q : Asm.program}
+variable {L : CSemantics.Objects.Library} {W : CSemantics.Objects.Writer} {tr : Translation} {p q : Asm.program}
   (quiet : opts.flags.option_g = false) (compiled : traceResult opts tr = .ok p)
 include quiet compiled
 
-/-- The expanded program behaves like the source, in the semantics with or
-    without `malloc` and `free`. -/
-theorem mode_expanded_behaviors [Mode]
+/-- The expanded program behaves like the source, in each of its semantics:
+    without `malloc`, with it, and with external functions that write memory. -/
+theorem mode_expanded_behaviors [Mode] {C C' : ExternalCalls} {F : AsmexpandProof.Open.Meaning} (less : Restricts C C')
+    (allowed : @Allowed _ C' F) (target : Smallstep.Determinate (Mode.semantics F (marks p) q))
     (check : AsmexpandProof.Static.staticCheck p Mode.heap = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
-    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
-    ∀ b, ProgramBehaves (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r := by
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics C tr.csyntax) b ↔ b = .Terminates t r) :
+    ∀ b, ProgramBehaves (Mode.semantics F (marks p) q) b ↔ b = .Terminates t r := by
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
   letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
@@ -72,18 +74,19 @@ theorem mode_expanded_behaviors [Mode]
     Inliningaux.mkInliningOracle { flags := opts.flags, atoms := tr.c2cState.decl_atom }
   letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config (allocator tr)⟩
   letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle tr.c2cState.atoms
-  have back := ExpandedCompiler.mode_backward L (show debug () = false from quiet) (traceResult_chain compiled) check exp
-  have only : ∀ b, ProgramBehaves (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b →
+  have back := ExpandedCompiler.mode_backward less allowed target (show debug () = false from quiet) (traceResult_chain compiled) check exp
+  have only : ∀ b, ProgramBehaves (Mode.semantics F (marks p) q) b →
       b = .Terminates t r := fun b hb =>
     (csem b).mp (backward_simulation_same_safe_behavior back (fun b hb => by rw [(csem b).mp hb]; trivial) hb)
-  obtain ⟨b, hb⟩ := program_behaves_exists (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q)
+  obtain ⟨b, hb⟩ := program_behaves_exists (Mode.semantics F (marks p) q)
   exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
 
-theorem mode_expanded_or_overflows [Mode]
+theorem mode_expanded_or_overflows [Mode] {C C' : ExternalCalls} {F : AsmexpandProof.Open.Meaning} (less : Restricts C C')
+    (allowed : @Allowed _ C' F)
     (check : AsmexpandProof.Static.codeCheck p Mode.heap = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
-    (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
-    (∀ b, ProgramBehaves (Mode.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
-      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Mode.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ := by
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics C tr.csyntax) b ↔ b = .Terminates t r) :
+    (∀ b, ProgramBehaves (Mode.semantics F (marks p) q) b ↔ b = .Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Mode.Overflows F (marks p) q t₁ := by
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
   letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
@@ -93,7 +96,7 @@ theorem mode_expanded_or_overflows [Mode]
     Inliningaux.mkInliningOracle { flags := opts.flags, atoms := tr.c2cState.decl_atom }
   letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config (allocator tr)⟩
   letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle tr.c2cState.atoms
-  exact ExpandedCompiler.mode_terminates_or_overflows L (show debug () = false from quiet)
+  exact ExpandedCompiler.mode_terminates_or_overflows less allowed (show debug () = false from quiet)
     (traceResult_chain compiled) check exp fun b hb => (csem b).mp hb
 
 /-- **The expanded program behaves like the source**, for a Csyntax program
@@ -102,8 +105,9 @@ theorem expanded_behaviors
     (check : AsmexpandProof.Static.staticCheck p = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
     ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r :=
-  letI : Mode := ⟨false⟩
-  Mode.semantics_raw rfl _ _ q ▸ mode_expanded_behaviors quiet compiled check exp csem
+  letI : Mode := { heap := false }
+  Mode.semantics_raw rfl rfl _ _ q ▸ mode_expanded_behaviors quiet compiled (restricts_guarded L) (allowed_meaning rfl L)
+    (Mode.semantics_raw rfl rfl _ _ q ▸ ExpandedCompiler.raw_determinate L _ q) check exp csem
 
 /-- **Without a bound on the stack:** the expanded program behaves like the
     source, or it runs out of stack after a part of the events. -/
@@ -112,25 +116,46 @@ theorem expanded_or_overflows
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
     (∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
       ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ :=
-  letI : Mode := ⟨false⟩
-  Mode.overflows_raw rfl _ _ q ▸ Mode.semantics_raw rfl _ _ q ▸ mode_expanded_or_overflows quiet compiled check exp csem
+  letI : Mode := { heap := false }
+  Mode.overflows_raw rfl rfl _ _ q ▸ Mode.semantics_raw rfl rfl _ _ q ▸
+    mode_expanded_or_overflows quiet compiled (restricts_guarded L) (allowed_meaning rfl L) check exp csem
 
 /-- The same for programs with `malloc` and `free`. -/
 theorem heap_expanded_behaviors
     (check : AsmexpandProof.Static.staticCheck p true = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
     ∀ b, ProgramBehaves (Heap.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r :=
-  letI : Mode := ⟨true⟩
-  Mode.semantics_heap rfl _ _ q ▸ mode_expanded_behaviors quiet compiled check exp csem
+  letI : Mode := { heap := true }
+  Mode.semantics_heap rfl rfl _ _ q ▸ mode_expanded_behaviors quiet compiled (restricts_guarded L) (allowed_meaning rfl L)
+    (Mode.semantics_heap rfl rfl _ _ q ▸ ExpandedCompiler.heap_determinate L _ q) check exp csem
 
 theorem heap_expanded_or_overflows
     (check : AsmexpandProof.Static.codeCheck p true = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
     (∀ b, ProgramBehaves (Heap.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
       ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Heap.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ :=
-  letI : Mode := ⟨true⟩
-  Mode.overflows_heap rfl _ _ q ▸ Mode.semantics_heap rfl _ _ q ▸
-    mode_expanded_or_overflows quiet compiled check exp csem
+  letI : Mode := { heap := true }
+  Mode.overflows_heap rfl rfl _ _ q ▸ Mode.semantics_heap rfl rfl _ _ q ▸
+    mode_expanded_or_overflows quiet compiled (restricts_guarded L) (allowed_meaning rfl L) check exp csem
+
+/-- The same for external functions that write memory, and `malloc` and `free`. -/
+theorem write_expanded_behaviors
+    (check : AsmexpandProof.Static.staticCheck p true = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics W.calls tr.csyntax) b ↔ b = .Terminates t r) :
+    ∀ b, ProgramBehaves (Write.semantics (Open.change W) (marks p) q) b ↔ b = .Terminates t r :=
+  letI : Mode := { heap := true, writes := some (Open.change W) }
+  Mode.semantics_write rfl AsmexpandProof.Open.silent _ q ▸
+    mode_expanded_behaviors quiet compiled (restricts_guardedWriter W) (allowed_change rfl _)
+      (Mode.semantics_write rfl AsmexpandProof.Open.silent _ q ▸ ExpandedCompiler.write_determinate W _ q) check exp csem
+
+theorem write_expanded_or_overflows
+    (check : AsmexpandProof.Static.codeCheck p true = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
+    (csem : ∀ b, ProgramBehaves (@Csem.semantics W.calls tr.csyntax) b ↔ b = .Terminates t r) :
+    (∀ b, ProgramBehaves (Write.semantics (Open.change W) (marks p) q) b ↔ b = .Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Write.Overflows (Open.change W) (marks p) q t₁ :=
+  letI : Mode := { heap := true, writes := some (Open.change W) }
+  Mode.overflows_write rfl AsmexpandProof.Open.silent _ q ▸ Mode.semantics_write rfl AsmexpandProof.Open.silent _ q ▸
+    mode_expanded_or_overflows quiet compiled (restricts_guardedWriter W) (allowed_change rfl _) check exp csem
 
 end
 
