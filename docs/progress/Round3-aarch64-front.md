@@ -383,6 +383,14 @@ All of them compile C or RTL programs and run or compare the results.
   conventions: functions with up to 14 parameters of random scalar types and
   small structures, their calls, calls of external functions and of variadic
   functions with the same arguments. They go through the comparison above.
+* `tests/aarch64-select.py DIR FIRST LAST` writes C files for instruction
+  selection, constant propagation and the addressing modes: 40 functions a
+  file over random expressions with the constants, shifts, masks, casts,
+  comparisons and array accesses for which `SelectOp.vp`, `SelectLong.vp`,
+  `SelectDiv.vp`, `ConstpropOp.vp` and `CombineOp.v` have special cases; a
+  fifth of them call an inline function with constant arguments. They go
+  through the two comparisons, of the assembly and of the intermediate
+  programs.
 * `tests/aarch64-dumps.sh linux|macos`: the intermediate programs against
   upstream on the same files: the 15 files that `-dparse -dc -dclight
   -dcminor -drtl -dltl -dmach` write for a program.
@@ -432,14 +440,17 @@ The other rows are the first agent's:
 | comparison with upstream, 301 C files | 296 identical, 1 corrected prologue, 4 rejected by both | 294 identical, 3 corrected prologues, 4 rejected by both |
 | the same with `-O0`, `-Os` and 6 other sets of options | no other difference | no other difference |
 | calling conventions, 300 generated files (2400 functions, 7200 calls) | all identical | all identical |
+| instruction selection, 300 generated files (12000 functions) | assembly identical; all 15 files of the intermediate programs identical | the same |
 | intermediate programs, the same 301 files | RTL, LTL, Mach: all files of the 297 accepted programs identical. Front end: 209 programs agree up to line breaks, 85 also differ by the two known defects of the shared printers (81 names of structures, 7 cases of a `switch`), 3 by upstream's single-precision initializers, none otherwise | the same numbers |
 | Csmith, 440 programs for Linux, 400 for macOS | all identical | 93 identical, 307 with the corrected prologue |
 | emulator, 91 programs | all agree with a reference | all agree with a reference |
-| `-interp`, 187 programs | 146 agree, 41 undefined for both | the same |
+| `-interp`, 200 programs | 145 agree, 42 undefined for both, 13 left out | the same |
 | execution in `Asm.v`, 80 programs | 72 pass, 8 skipped | the same |
 
 The corrected prologue is lane aarch64-back's deliberate deviation. Left out:
-12 programs for which upstream's interpreter takes more than 5 seconds; 4 with
+13 programs for which upstream's interpreter takes more than 5 seconds
+(`37_binarytrees` to `47_spectralnorm`, `60_recursion` and `frames`; the row
+is the second agent's run, the first counted 146, 41 and 12 on 199 files); 4 with
 more than 150 million instructions in the semantics of `Asm.v`, which run in
 the emulator. Skipped there: 4 programs that use `va_start`, which has no
 semantics before expansion, and 4 whose behavior is undefined according to
@@ -491,9 +502,11 @@ Commands (Lean ones through `lean-job`):
 
 ## Coverage of tests/c
 
-Output of `tests/aarch64-front-coverage.sh` on 2026-12-24 (tip 1ab34b9 with the
-script; about 8 minutes). The emulator is Unicorn as a Python module, with
-clang and lld as assembler and linker; nothing was installed for it.
+Output of `tests/aarch64-front-coverage.sh` on 2026-12-24 (about 8 minutes;
+first on the tip 1ab34b9, and again with the same numbers on 6ac496a, after
+the merges of lanes aarch64-back 35744fa and elab 8bad480). The emulator is
+Unicorn as a Python module, with clang and lld as assembler and linker;
+nothing was installed for it.
 
 | 84 programs | Linux | macOS |
 |---|---|---|
