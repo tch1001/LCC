@@ -52,6 +52,7 @@ def symbols (o : Options) (s : Source) : Asmgen.Symbols where
     | .Apple => C2C.atom_is_external o.flags s.decls
     | .AAPCS64 => C2C.atom_needs_GOT_access o.flags s.decls
   aligned id size := C2C.atom_is_aligned s.decls id size.toNat
+  alignment id := (C2C.atom_alignof s.decls id).getD 8
 
 /-- A stage of the verified compiler with the oracles for the unit. -/
 def withOracles {T : Type} (o : Options) (s : Source)

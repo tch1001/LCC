@@ -18,7 +18,9 @@
 # int. C leaves this undefined and the processors differ, so nothing is
 # compared.
 #
-#   JOBS=<n>   compilations in parallel (default 4)
+#   JOBS=<n>         compilations in parallel (default 4)
+#   INCLUDES=<dirs>  more directories for #include
+#   HEAP=<bytes>     memory for malloc, a decimal number (default 2 megabytes)
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 export run=${RUN:-$repo/.lake/build/bin/aarch64-source}
@@ -43,11 +45,13 @@ compile() {
   rm -rf "$dir" "$work/$name".*
   mkdir -p "$dir"
   cp "$file" "$dir/program.c"
+  [ ! -f "${file%.c}.in" ] || cp "${file%.c}.in" "$work/$name.in"
   flags=$(sed -n '1s|^// FLAGS: *||p' "$file")
   if [ "$LIBRARY" = 1 ]; then
     text=$dir/start.c
     printf '#include "start.h"\n#include "program.c"\n' > "$text"
     options=(-I "$include" -I "$dir")
+    for d in ${INCLUDES:-}; do options+=(-I "$d"); done
     static=--static
   else
     text=$dir/program.c
@@ -56,7 +60,7 @@ compile() {
   fi
   # shellcheck disable=SC2086
   timeout "$TIMEOUT" "$run" linux "$text" --elf "$work/$name.elf" $static "${options[@]}" \
-    $flags > "$work/$name.out" 2> "$dir/verdict"
+    ${HEAP:+-DHEAP=$HEAP} $flags > "$work/$name.out" 2> "$dir/verdict"
   status=$?
   verdict=$(tail -n 1 "$dir/verdict")
   case $verdict in

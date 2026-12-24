@@ -36,6 +36,20 @@ theorem look_put (t : Table) (a : Address) (n : Nat) (v : BitVec 64) : look (put
   | zero => rfl
   | succ n ih => rw [put, writeBytes, ih, look_insert]
 
+/-- Write a zero. Most bytes are zero already, and need no entry. -/
+def clear (t : Table) (a : Address) : Table := if t.getD a 0 = 0 then t else t.insert a 0
+
+theorem look_clear (t : Table) (a : Address) : look (clear t a) = writeBytes (look t) a 1 0 := by
+  unfold clear
+  split
+  · rename_i h
+    funext x
+    simp only [writeBytes, upd, look]
+    split
+    · rename_i e; subst e; exact h
+    · rfl
+  · exact look_insert t a 0
+
 /-! ## Addresses -/
 
 abbrev Def := Ident × Globdef Asm.Fundef Unit
@@ -45,9 +59,23 @@ structure Cursor where
   next : Block
   code : Nat
   data : Nat
+  /-- The alignment of each variable. -/
+  align : Ident → Nat
 
 /-- The next multiple of 16 after `size` bytes and at least one more. -/
 def after (a size : Nat) : Nat := (a + size + 16) / 16 * 16
+
+/-- The next multiple of `k` from `a` on. -/
+def alignUp (a k : Nat) : Nat := (a + (k - 1)) / (k - 1 + 1) * (k - 1 + 1)
+
+theorem alignUp_le (a k : Nat) : a ≤ alignUp a k := by
+  have h := Nat.div_add_mod (a + (k - 1)) (k - 1 + 1)
+  have lt := Nat.mod_lt (a + (k - 1)) (Nat.succ_pos (k - 1))
+  rw [Nat.mul_comm] at h
+  rw [alignUp]
+  generalize (a + (k - 1)) / (k - 1 + 1) * (k - 1 + 1) = x at h ⊢
+  generalize (a + (k - 1)) % (k - 1 + 1) = y at h lt
+  omega
 
 /-- Library functions get room for sixteen instructions. -/
 def codeSize : Asm.Fundef → Nat
@@ -58,9 +86,16 @@ def dataSize (v : Globvar Unit) : Nat := (init_data_list_size v.gvar_init).toNat
 
 namespace Cursor
 
+def start (align : Ident → Nat) (code data : Nat) : Cursor := ⟨PTree.empty _, .xH, code, data, align⟩
+
+/-- The address of the variable `id` if it comes next. -/
+def here (c : Cursor) (id : Ident) : Nat := alignUp c.data (c.align id)
+
 def add (c : Cursor) : Def → Cursor
-  | (_, .Gfun f) => ⟨PTree.set c.next (BitVec.ofNat 64 c.code) c.places, c.next.succ, after c.code (codeSize f), c.data⟩
-  | (_, .Gvar v) => ⟨PTree.set c.next (BitVec.ofNat 64 c.data) c.places, c.next.succ, c.code, after c.data (dataSize v)⟩
+  | (_, .Gfun f) =>
+    { c with places := PTree.set c.next (BitVec.ofNat 64 c.code) c.places, next := c.next.succ, code := after c.code (codeSize f) }
+  | (id, .Gvar v) =>
+    { c with places := PTree.set c.next (BitVec.ofNat 64 (c.here id)) c.places, next := c.next.succ, data := c.here id + dataSize v }
 
 def addAll (c : Cursor) (l : List Def) : Cursor := l.foldl add c
 
@@ -83,7 +118,10 @@ theorem addAll_le (l : List Def) (c : Cursor) :
   | cons d l ih =>
     obtain ⟨h₁, h₂, h₃⟩ := ih (c.add d)
     have : c.code ≤ (c.add d).code ∧ c.data ≤ (c.add d).data := by
-      obtain ⟨_, _ | _⟩ := d <;> simp only [add, after] <;> omega
+      obtain ⟨id, _ | _⟩ := d
+      · simp only [add, after]; omega
+      · have := alignUp_le c.data (c.align id)
+        simp only [add, here]; omega
     rw [add_next] at h₃
     exact ⟨Nat.le_trans this.1 h₁, Nat.le_trans this.2 h₂, Pos.le_trans (Pos.le_succ _) h₃⟩
 
@@ -107,13 +145,13 @@ def storeItems (A : Place) (ge : Genv) (t : Table) (a : Address) : List InitData
 
 def storeZeros (t : Table) (a : Address) : Nat → Table
   | 0 => t
-  | n + 1 => storeZeros (put t a 1 0) (a + 1) n
+  | n + 1 => storeZeros (clear t a) (a + 1) n
 
 def storeData (A : Place) (ge : Genv) (t : Table) (c : Cursor) : List Def → Option Table
   | [] => some t
   | (id, .Gfun f) :: l => storeData A ge t (c.add (id, .Gfun f)) l
   | (id, .Gvar v) :: l =>
-    let a := BitVec.ofNat 64 c.data
+    let a := BitVec.ofNat 64 (c.here id)
     (storeItems A ge (storeZeros t a (dataSize v)) a v.gvar_init).bind fun t => storeData A ge t (c.add (id, .Gvar v)) l
 
 /-! ## Stores through addresses -/
@@ -132,14 +170,14 @@ theorem Stored.trans {mem' : Memory} (h : Stored A zones m m₁ mem) (h' : Store
   ⟨h'.rel, h'.layout, fun b o p hp => h.perm b o p (h'.perm b o p hp), h'.next.trans h.next⟩
 
 theorem MemRel.write (rel : MemRel A m mem) (lay : Layout A zones m) (h : Mem.store chunk m b o v = some m') (ha : A b = some a)
-    (hv : Rep A v w) : Stored A zones m m' (writeBytes mem (a + BitVec.ofInt 64 o) (size_chunk_nat chunk) w) := by
+    (hv : Rep A v w) (from_ : 0 ≤ o) : Stored A zones m m' (writeBytes mem (a + BitVec.ofInt 64 o) (size_chunk_nat chunk) w) := by
   have valid := (Mem.store_valid_access_3 _ _ _ _ _ _ h).1
   rw [size_chunk_conv] at valid
   have pos : 0 < size_chunk_nat chunk := by cases chunk <;> decide
   have nonempty : ∀ x, o ≤ x → x < o + size_chunk_nat chunk → Mem.perm m b x .Cur .Nonempty := fun x h₁ h₂ =>
     Mem.perm_implies _ _ _ _ _ _ (valid x ⟨h₁, h₂⟩) (by constructor)
-  obtain ⟨a₁, ha₁, -, lower, -⟩ := lay.placed b o (nonempty o (by omega) (by omega))
-  obtain ⟨a₂, ha₂, -, -, upper⟩ := lay.placed b (o + size_chunk_nat chunk - 1) (nonempty _ (by omega) (by omega))
+  have lower := from_
+  obtain ⟨a₂, ha₂, -, upper⟩ := lay.placed b (o + size_chunk_nat chunk - 1) (by omega) (nonempty _ (by omega) (by omega))
   have e : POfs.unsigned (POfs.repr o) = o := by
     simp only [POfs.unsigned, I64.unsigned, POfs.repr, I64.repr, BitVec.toNat_ofInt]
     omega
@@ -150,7 +188,7 @@ theorem MemRel.write (rel : MemRel A m mem) (lay : Layout A zones m) (h : Mem.st
   obtain ⟨h₁, h₂⟩ := rel.store lay h' (wa := a + BitVec.ofInt 64 o) ⟨a, ha, rfl⟩ hv
   exact ⟨h₁, h₂, fun b o p hp => Mem.perm_store_2 _ _ _ _ _ _ h b o _ p hp, Mem.nextblock_store _ _ _ _ _ _ h⟩
 
-theorem storeItem_ok (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : A b = some a) {i : InitData}
+theorem storeItem_ok (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : A b = some a) (from_ : 0 ≤ p) {i : InitData}
     (h : LCC.Genv.store_init_data ge m b p i = some m') (h' : storeItem A ge t (a + BitVec.ofInt 64 p) i = some t') :
     Stored A zones m m' (look t') := by
   cases i with
@@ -160,21 +198,21 @@ theorem storeItem_ok (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : 
     obtain ⟨b', hb, hx⟩ := Option.bind_eq_some_iff.mp hx
     simp only [LCC.Genv.store_init_data, hb, Option.bind_eq_bind, Option.bind_some] at h
     rw [look_put]
-    exact rel.write (chunk := .Mint64) (v := .Vptr b' ofs) lay h ha ⟨x, hx, rfl⟩
+    exact rel.write (chunk := .Mint64) (v := .Vptr b' ofs) lay h ha ⟨x, hx, rfl⟩ from_
   | Init_int8 n =>
-    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint8unsigned) (v := .Vint n) lay h ha (.int n)
+    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint8unsigned) (v := .Vint n) lay h ha (.int n) from_
   | Init_int16 n =>
-    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint16unsigned) (v := .Vint n) lay h ha (.int n)
+    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint16unsigned) (v := .Vint n) lay h ha (.int n) from_
   | Init_int32 n =>
-    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint32) (v := .Vint n) lay h ha (.int n)
+    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint32) (v := .Vint n) lay h ha (.int n) from_
   | Init_int64 n =>
-    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint64) (v := .Vlong n) lay h ha (.long n)
+    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mint64) (v := .Vlong n) lay h ha (.long n) from_
   | Init_float32 n =>
-    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mfloat32) (v := .Vsingle n) lay h ha (.ofSgl n)
+    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mfloat32) (v := .Vsingle n) lay h ha (.ofSgl n) from_
   | Init_float64 n =>
-    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mfloat64) (v := .Vfloat n) lay h ha (.ofDbl n)
+    rw [← Option.some.inj h', look_put]; exact rel.write (chunk := .Mfloat64) (v := .Vfloat n) lay h ha (.ofDbl n) from_
 
-theorem storeItems_ok {l : List InitData} (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : A b = some a)
+theorem storeItems_ok {l : List InitData} (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : A b = some a) (from_ : 0 ≤ p)
     (h : LCC.Genv.store_init_data_list ge b m p l = some m') (h' : storeItems A ge t (a + BitVec.ofInt 64 p) l = some t') :
     Stored A zones m m' (look t') := by
   induction l generalizing m p t with
@@ -182,12 +220,12 @@ theorem storeItems_ok {l : List InitData} (rel : MemRel A m (look t)) (lay : Lay
   | cons i l ih =>
     obtain ⟨m₁, h₁, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨t₁, h₁', h'⟩ := Option.bind_eq_some_iff.mp h'
-    have st := storeItem_ok rel lay ha h₁ h₁'
-    refine st.trans (ih st.rel st.layout h ?_)
+    have st := storeItem_ok rel lay ha from_ h₁ h₁'
+    refine st.trans (ih st.rel st.layout (Int.add_nonneg from_ (init_data_size_pos i)) h ?_)
     rw [BitVec.ofInt_add, ← BitVec.add_assoc]
     exact h'
 
-theorem storeZeros_ok {n : Nat} (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : A b = some a)
+theorem storeZeros_ok {n : Nat} (rel : MemRel A m (look t)) (lay : Layout A zones m) (ha : A b = some a) (from_ : 0 ≤ p)
     (h : LCC.Genv.store_zeros m b p n = some m') :
     Stored A zones m m' (look (storeZeros t (a + BitVec.ofInt 64 p) n)) := by
   induction n generalizing m p t with
@@ -195,9 +233,9 @@ theorem storeZeros_ok {n : Nat} (rel : MemRel A m (look t)) (lay : Layout A zone
   | succ n ih =>
     have h : (Mem.store .Mint8unsigned m b p Vzero).bind (fun m' => LCC.Genv.store_zeros m' b (p + 1) n) = some m' := h
     obtain ⟨m₁, h₁, h⟩ := Option.bind_eq_some_iff.mp h
-    have st := rel.write lay h₁ ha (w := 0) (show Rep A (.Vint 0) 0 from rfl)
-    rw [show size_chunk_nat .Mint8unsigned = 1 from rfl, ← look_put] at st
-    have := st.trans (ih st.rel st.layout h)
+    have st := rel.write lay h₁ ha (w := 0) (show Rep A (.Vint 0) 0 from rfl) from_
+    rw [show size_chunk_nat .Mint8unsigned = 1 from rfl, ← look_clear] at st
+    have := st.trans (ih st.rel st.layout (by omega) h)
     rwa [BitVec.ofInt_add, ← BitVec.add_assoc] at this
 
 /-! ## Allocation -/
@@ -222,11 +260,11 @@ def Zones.all : Zones := ⟨fun _ => True, fun _ => True, fun _ => True⟩
 theorem Below.layout (h : Below A lo mid m code data) (pos : 0 < lo) (pos' : 0 < mid) (le : code ≤ mid) (small : mid < 2 ^ 64)
     (small' : data < 2 ^ 64) (rights : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a →
       zones.readable (a + BitVec.ofInt 64 o) ∧ zones.writable (a + BitVec.ofInt 64 o)) : Layout A zones m := by
-  refine ⟨fun b o hp => ?_, h.apart, fun b o a hp ha => (rights b o a hp ha).1,
-    fun b o a hp ha => (rights b o a (Mem.perm_implies _ _ _ _ _ _ hp (by constructor)) ha).2⟩
+  refine ⟨fun b o _ hp => ?_, fun b b' o o' a a' ne _ _ => h.apart b b' o o' a a' ne, fun b o a _ hp ha => (rights b o a hp ha).1,
+    fun b o a _ hp ha => (rights b o a (Mem.perm_implies _ _ _ _ _ _ hp (by constructor)) ha).2⟩
   obtain ⟨a, ha, ⟨rfl, h₁, h₂, -⟩ | ⟨h₁, h₂, h₃⟩⟩ := h.inside b o hp
-  · exact ⟨a, ha, by omega, by omega, by omega⟩
-  · exact ⟨a, ha, by omega, by omega, by omega⟩
+  · exact ⟨a, ha, by omega, by omega⟩
+  · exact ⟨a, ha, by omega, by omega⟩
 
 /-- The addresses of readable locations. -/
 theorem Below.address (h : Below A lo mid m code data) (small : data < 2 ^ 64) {o : Int} (hp : Mem.perm m b o .Cur .Readable)
@@ -308,8 +346,8 @@ theorem Below.function {code' : Nat} (h : Below A lo mid m code data) (le : code
     · exact h.apart _ _ _ _ _ _ ne hp hp' hA hA'
 
 /-- New blocks have undefined contents, which any bytes represent. -/
-theorem MemRel.alloc {size : Int} (rel : MemRel A m mem) (ha : Mem.alloc m 0 size = (m', b)) : MemRel A m' mem := by
-  intro b' o a hA hp
+theorem MemRel.alloc {low size : Int} (rel : MemRel A m mem) (ha : Mem.alloc m low size = (m', b)) : MemRel A m' mem := by
+  intro b' o a from_ hA hp
   have inv := Mem.perm_alloc_inv _ _ _ _ _ ha b' o _ _ hp
   unfold cell
   rw [Mem.alloc_contents _ _ _ _ _ ha, ← Mem.alloc_result _ _ _ _ _ ha]
@@ -319,14 +357,14 @@ theorem MemRel.alloc {size : Int} (rel : MemRel A m mem) (ha : Mem.alloc m 0 siz
     trivial
   · rename_i ne
     rw [PMap.gso _ _ _ _ ne]
-    exact rel b' o a hA inv
+    exact rel b' o a from_ hA inv
 
 theorem MemRel.drop {hi : Int} {q : Permission} (rel : MemRel A m mem) (hd : Mem.drop_perm m b 0 hi q = some m') :
     MemRel A m' mem := by
-  intro b' o a hA hp
+  intro b' o a from_ hA hp
   unfold cell
   rw [Mem.drop_contents _ _ _ _ _ _ hd]
-  exact rel b' o a hA (Mem.perm_drop_4 _ _ _ _ _ _ hd _ _ _ _ hp)
+  exact rel b' o a from_ hA (Mem.perm_drop_4 _ _ _ _ _ _ hd _ _ _ _ hp)
 
 /-! ## All definitions -/
 
@@ -361,7 +399,8 @@ theorem storeData_ok (pos : 0 < lo) (pos' : 0 < mid) (small : mid < 2 ^ 64) {l :
       · rw [Cursor.add_next, Mem.nextblock_drop _ _ _ _ _ _ h₁, Mem.nextblock_alloc _ _ _ _ _ ha, next]
       · exact below.function code (Nat.le_trans mono₁ le) ge₁ small ha h₁ place'
     · -- a variable
-      have data : c.data + dataSize v ≤ (c.add (id, .Gvar v)).data := by simp only [Cursor.add, after]; omega
+      have data : c.here id + dataSize v ≤ (c.add (id, .Gvar v)).data := Nat.le_refl _
+      have up : c.data ≤ c.here id := alignUp_le _ _
       obtain ⟨t₁, h₁', h'⟩ := Option.bind_eq_some_iff.mp h'
       simp only [LCC.Genv.alloc_global] at h₁
       generalize ha : Mem.alloc m 0 (init_data_list_size v.gvar_init) = r at h₁
@@ -372,14 +411,14 @@ theorem storeData_ok (pos : 0 < lo) (pos' : 0 < mid) (small : mid < 2 ^ 64) {l :
       obtain ⟨m₃, h₂, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨m₄, h₃, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       have le₀ : c.code ≤ mid := Nat.le_trans mono₁ le
-      have eq : (BitVec.ofNat 64 c.data).toNat = c.data := by rw [BitVec.toNat_ofNat]; omega
-      have below' := below.alloc le₀ ge₂ ha place' (Nat.le_of_eq eq.symm) (by rw [eq]; exact data)
+      have eq : (BitVec.ofNat 64 (c.here id)).toNat = c.here id := by rw [BitVec.toNat_ofNat]; omega
+      have below' := below.alloc le₀ ge₂ ha place' (by rw [eq]; exact up) (by rw [eq]; exact data)
       have layout := below'.layout (zones := .all) pos pos' le₀ small (by omega) fun _ _ _ _ _ => ⟨trivial, trivial⟩
       have size : ((dataSize v : Nat) : Int) = init_data_list_size v.gvar_init :=
         Int.toNat_of_nonneg (init_data_list_size_pos _)
       rw [← size] at h₂
-      have zeros := storeZeros_ok (p := 0) (rel.alloc ha) layout place' h₂
-      have items := storeItems_ok (p := 0) (t' := t₁) (by simpa using zeros.rel) zeros.layout place' h₃ (by simpa using h₁')
+      have zeros := storeZeros_ok (p := 0) (rel.alloc ha) layout place' (Int.le_refl _) h₂
+      have items := storeItems_ok (p := 0) (t' := t₁) (by simpa using zeros.rel) zeros.layout place' (Int.le_refl _) h₃ (by simpa using h₁')
       have all := zeros.trans items
       refine ih h₀ h' ?_ ?_ (all.rel.drop h₁) place ge₁ (by omega) le le'
       · rw [Cursor.add_next, Mem.nextblock_drop _ _ _ _ _ _ h₁, all.next, Mem.nextblock_alloc _ _ _ _ _ ha, next]

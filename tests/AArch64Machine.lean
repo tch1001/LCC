@@ -128,7 +128,7 @@ def runFor (fuel : Nat) (s : MState) : Option Int32 :=
   | 0 => none
   | fuel + 1 => if s.pc = Caller.address then some ((s.x 0).setWidth 32) else (advance s).bind (runFor fuel)
 
-#guard ((load program 0x400000 16).bind fun r => runFor 100 r.start) == some 55
+#guard ((load program (fun _ => 8) 0x400000 16).bind fun r => runFor 100 r.start) == some 55
 
 -- bl 0x400100; mov x8, #94; svc #0
 #guard Elf.startWords 0x4000e8 0x400100 == [0x94000006#32, 0xd2800bc8#32, 0xd4000001#32]

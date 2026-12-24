@@ -7,7 +7,7 @@
 
   Run it from the project root.
 
-  The flags are -DNAME=VALUE, -funstructured-switch, -fpacked-structs and
+  The flags are -DNAME, -DNAME=VALUE, -funstructured-switch, -fpacked-structs and
   -I DIR; -fstruct-passing and -std=c11 are on. All C files and headers of a
   DIR can be included.
 
@@ -302,7 +302,7 @@ def missing [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (
         | (_, .EF_external name _) => if name == "putchar" || name == "exit" then none else some name
         | _ => some "a builtin function"
       if missing != [] then "functions without code: " ++ ", ".intercalate missing
-      else match Machine.load q Machine.Elf.codeStart (8 * megabyte) Machine.stub with
+      else match Machine.load q (Pipeline.symbols (pipeline opts []) (Source.whole c.tr)).alignment Machine.Elf.codeStart (8 * megabyte) Machine.stub with
         | none => "loader"
         | some i => match Machine.Elf.write i with
           | none => "ELF writer"
@@ -383,20 +383,27 @@ def flag (env : Preprocess.Env) (flags : Clflags) (f : String) :
   | "-funstructured-switch" => return (env, { flags with option_funstructured_switch := true })
   | "-fpacked-structs" => return (env, { flags with option_fpacked_structs := true })
   | f =>
-    let [name, value] := (f.drop 2).toString.splitOn "=" | throw (.userError s!"unknown flag {f}")
+    let (name, value) ← match (f.drop 2).toString.splitOn "=" with
+      | [name] => pure (name, "1")
+      | [name, value] => pure (name, value)
+      | _ => throw (.userError s!"unknown flag {f}")
     unless f.startsWith "-D" do throw (.userError s!"unknown flag {f}")
     let env := match value.toNat? with
       | some n => { env with predefined := env.predefined ++ [(name, n)] }
       | none => { env with aliases := env.aliases ++ [(name, value)] }
     return (env, { flags with prepro_options := f :: flags.prepro_options })
 
-/-- The files of a directory, under the names with which they are included. -/
+/-- The files of a directory, under the names with which they are included, and
+    the headers of the directory above. -/
 def included (dir : String) : IO Preprocess.Headers := do
   let mut headers := []
+  for entry in ← System.FilePath.readDir (dir ++ "/..") do
+    if entry.fileName.endsWith ".h" then
+      headers := (s!"\"../{entry.fileName}\"", ← IO.FS.readFile entry.path) :: headers
   for entry in ← System.FilePath.readDir dir do
     if entry.fileName.endsWith ".c" || entry.fileName.endsWith ".h" then
       let text ← IO.FS.readFile entry.path
-      headers := (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
+      headers := (s!"\"{entry.path}\"", text) :: (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
   return headers
 
 /-- Options with an argument: directories, and the executable file. -/
@@ -423,11 +430,12 @@ def main (args : List String) : IO UInt32 := do
     return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
   let env : Preprocess.Env :=
     { headers := (← dirs.mapM included).flatten ++ standard
-      predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1)]
+      predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1),
+        ("__aarch64__", 1)]
       aliases := [("__COMPCERT_WCHAR_TYPE__", wchar)] }
   let flags : Clflags :=
     { use_standard_headers := false, option_std := "c11", option_fstruct_passing := true
-      prepro_options := ("-nostdinc" :: (dirs ++ [fixtures, runtime]).map ("-I" ++ ·)).reverse }
+      prepro_options := ("-D__aarch64__=1" :: "-nostdinc" :: (dirs ++ [fixtures, runtime]).map ("-I" ++ ·)).reverse }
   let (env, flags) ← rest.foldlM (fun (env, flags) f => flag env flags f) (env, flags)
   let command := (LCC.Frontend.preprocess_command LCC.Configuration.defaultConfig flags path).map fun a =>
     if a.startsWith "-D__COMPCERT_WCHAR_TYPE__=" then "-D__COMPCERT_WCHAR_TYPE__=" ++ wchar else a

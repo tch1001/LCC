@@ -29,9 +29,9 @@ def unitsMargin (syms : Asmgen.Symbols) (ps : NList Csyntax.program) : Option Na
   | .error _ => none
 
 /-- Encode a linked program and write the executable file. -/
-def write (N : Nat) (xp : Asm.Program) : Res ByteArray :=
+def write (align : Ident → Nat) (N : Nat) (xp : Asm.Program) : Res ByteArray :=
   if (N : Int) % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned then
-    match load xp Elf.codeStart N Machine.stub with
+    match load xp align Elf.codeStart N Machine.stub with
     | some r =>
       if onlyStubs xp then
         match Elf.write r with
@@ -45,7 +45,7 @@ def write (N : Nat) (xp : Asm.Program) : Res ByteArray :=
     `N` bytes of stack. `check` asks for a static bound of the stack. -/
 def transf_c_units (syms : Asmgen.Symbols) (N : Nat) (ps : NList Csyntax.program) (check : Bool := true) : Res ByteArray :=
   (compileUnits (ExpandedCompiler.compile syms) ps).bind fun ts =>
-    if check = true → unitsBounded syms N ps = true then (ExpandedCompiler.link ts).bind (write N)
+    if check = true → unitsBounded syms N ps = true then (ExpandedCompiler.link ts).bind (write syms.alignment N)
     else .error (msg "AArch64: no static bound for the stack of this program")
 
 /-- No execution of the linked program needs more than `N` bytes of stack. -/

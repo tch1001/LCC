@@ -9,6 +9,8 @@
 # to some numbers of bytes, all programs run with stacks of these sizes too, and
 # have to do the same or fault (tests/aarch64-overflow.py).
 #
+# HEAP is the number of bytes for malloc (2 MB by default).
+#
 # The default is tests/c, tests/aarch64-elf and its directory units. The small
 # library of tests/aarch64-elf/include/start.h is compiled as part of each program,
 # except for a directory: its C files are compiled one by one, and then linked.
@@ -26,7 +28,7 @@ preprocess() {
   local out=$1
   shift
   # shellcheck disable=SC2086
-  gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ "$@" -I "$include" ${RUNTIME:+-I "$RUNTIME/include"} ${flags//-f*/} \
+  gcc -E -P -undef -nostdinc -D__COMPCERT__ -D__aarch64__ -D__linux__ -D__LP64__ -D__STDC_NO_ATOMICS__ ${HEAP:+-DHEAP=$HEAP} "$@" -I "$include" ${RUNTIME:+-I "$RUNTIME/include"} ${flags//-f*/} \
     -o "$out" "$work/$name.c"
 }
 for file in "$@"; do

@@ -133,9 +133,22 @@ def assemble (r : Loading) : ByteArray :=
     programHeader 0x6474e551 6 0 0 0 0 16
   dump mem r.data stored (dump mem codeStart (r.mid - codeStart) (dump start entryPoint (codeStart - entryPoint) ⟨head.toArray⟩))
 
+/-- `p` holds for all numbers below `n`. -/
+def below (p : Nat → Bool) : Nat → Bool
+  | 0 => true
+  | n + 1 => p n && below p n
+
+theorem below_iff {p : Nat → Bool} {n : Nat} : below p n = true ↔ ∀ k < n, p k = true := by
+  induction n with
+  | zero => simp [below]
+  | succ n ih =>
+    simp only [below, Bool.and_eq_true, ih]
+    exact ⟨fun h k hk => (Nat.lt_succ_iff_lt_or_eq.mp hk).elim (h.2 k) (· ▸ h.1),
+      fun h => ⟨h n (Nat.lt_succ_self n), fun k hk => h k (Nat.lt_succ_of_lt hk)⟩⟩
+
 /-- Every address from `a` to `b` gets its byte from some segment. -/
 def covers (f : ByteArray) (segments : List Segment) (mem : Memory) (a b : Nat) : Bool :=
-  (List.range (b - a)).all fun k => segments.any fun s => s.byte f (a + k) == some (mem (BitVec.ofNat 64 (a + k)))
+  (b - a) |> below fun k => segments.any fun s => s.byte f (a + k) == some (mem (BitVec.ofNat 64 (a + k)))
 
 /-- One segment has the addresses from `a` to `b`, with the rights `bits`. -/
 def grants (segments : List Segment) (bits : List Nat) (a b : Nat) : Bool :=
@@ -167,7 +180,7 @@ variable {f : ByteArray} {r : Loading} {size : Nat} {s : MState}
 theorem covers_ok {l : List Segment} {mem : Memory} {a b : Nat} (h : covers f l mem a b = true)
     (hs : ∀ g ∈ l, ∀ (x : Address) v, g.byte f x.toNat = some v → s.mem x = v) (x : Address) (lower : a ≤ x.toNat)
     (upper : x.toNat < b) : s.mem x = mem x := by
-  have := List.all_eq_true.mp h (x.toNat - a) (List.mem_range.mpr (by omega))
+  have := below_iff.mp h (x.toNat - a) (by omega)
   obtain ⟨g, hg, e⟩ := List.any_eq_true.mp this
   rw [show a + (x.toNat - a) = x.toNat by omega, beq_iff_eq, BitVec.ofNat_toNat, BitVec.setWidth_eq] at e
   exact hs g hg x _ e

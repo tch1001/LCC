@@ -17,14 +17,14 @@ theorem ofInt_add_ofNat (o : Int) (k : Nat) : BitVec.ofInt 64 (o + k) = BitVec.o
 
 /-! ## Loads -/
 
-theorem MemRel.bytes (rel : MemRel A m mem) {b : Block} {a : Address} (ha : A b = some a) (n : Nat) (o : Int)
+theorem MemRel.bytes (rel : MemRel A m mem) {b : Block} {a : Address} (ha : A b = some a) (n : Nat) (o : Int) (pos : 0 ≤ o)
     (hp : Mem.range_perm m b o (o + n) .Cur .Readable) :
     Bytes A (Mem.getN n o (PMap.get b m.mem_contents)) mem (a + BitVec.ofInt 64 o) := by
   induction n generalizing o with
   | zero => trivial
   | succ n ih =>
-    refine ⟨rel b o a ha (hp o (by omega)), ?_⟩
-    have := ih (o + 1) (fun x hx => hp x (by omega))
+    refine ⟨rel b o a pos ha (hp o (by omega)), ?_⟩
+    have := ih (o + 1) (by omega) (fun x hx => hp x (by omega))
     rwa [show BitVec.ofInt 64 (o + 1) = BitVec.ofInt 64 o + 1 from ofInt_add_ofNat o 1, ← BitVec.add_assoc] at this
 
 /-- Register contents after loading bytes that make the number `r`. -/
@@ -146,7 +146,7 @@ theorem MemRel.load (rel : MemRel A m mem) (h : Mem.loadv chunk m addr = some v)
   have e := Mem.load_result _ _ _ _ _ h
   subst e
   refine decode_bytes ?_ (Mem.getN_length ..)
-  have := rel.bytes ha (size_chunk_nat chunk) (POfs.unsigned o) (by
+  have := rel.bytes ha (size_chunk_nat chunk) (POfs.unsigned o) (Int.natCast_nonneg _) (by
     have := (Mem.load_valid_access _ _ _ _ _ h).1
     rwa [size_chunk_conv] at this)
   rwa [ofInt_unsigned] at this
@@ -244,11 +244,11 @@ theorem Rep.encode (h : Rep A v w) (k : Nat) (hk : k < (encode_val chunk v).leng
 
 /-- Locations with the same address are the same. -/
 theorem Layout.same (lay : Layout A zones m) {b b' : Block} {o o' : Int} {a a' : Address}
-    (ha : A b = some a) (ha' : A b' = some a')
+    (ha : A b = some a) (ha' : A b' = some a') (pos : 0 ≤ o) (pos' : 0 ≤ o')
     (h : Mem.perm m b o .Cur .Nonempty) (h' : Mem.perm m b' o' .Cur .Nonempty)
     (e : a + BitVec.ofInt 64 o = a' + BitVec.ofInt 64 o') : b = b' ∧ o = o' := by
-  obtain ⟨_, e₁, -, lo, hi⟩ := lay.placed _ _ h
-  obtain ⟨_, e₂, -, lo', hi'⟩ := lay.placed _ _ h'
+  obtain ⟨_, e₁, -, hi⟩ := lay.placed _ _ (by omega) h
+  obtain ⟨_, e₂, -, hi'⟩ := lay.placed _ _ (by omega) h'
   cases ha.symm.trans e₁
   cases ha'.symm.trans e₂
   have e := congrArg BitVec.toNat e
@@ -258,7 +258,7 @@ theorem Layout.same (lay : Layout A zones m) {b b' : Block} {o o' : Int} {a a' :
   · subst hb
     cases ha.symm.trans ha'
     exact ⟨rfl, by omega⟩
-  · exact absurd e (lay.apart _ _ _ _ _ _ hb h h' ha ha')
+  · exact absurd e (lay.apart _ _ _ _ _ _ hb pos pos' h h' ha ha')
 
 theorem setN_get (l : List Memval) (o : Int) (c : ZMap.t Memval) (k : Nat) (h : k < l.length) :
     ZMap.get (o + k) (Mem.setN l o c) = l[k] := by
@@ -305,7 +305,7 @@ theorem Layout.loadable (lay : Layout A zones m) (h : Mem.loadv chunk m addr = s
   have valid := (Mem.load_valid_access _ _ _ _ _ h).1
   rw [size_chunk_conv] at valid
   rw [BitVec.add_assoc, ← ofInt_unsigned o, ← ofInt_add_ofNat]
-  exact lay.readable _ _ _ (valid _ (by omega)) ha
+  exact lay.readable _ _ _ (Int.add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)) (valid _ (by omega)) ha
 
 /-- The bytes of a store are writable. -/
 theorem Layout.storable (lay : Layout A zones m) (h : Mem.storev chunk m addr v = some m') (ha : Rep A addr wa) (k : Nat)
@@ -320,7 +320,7 @@ theorem Layout.storable (lay : Layout A zones m) (h : Mem.storev chunk m addr v 
   have valid := (Mem.store_valid_access_3 _ _ _ _ _ _ h).1
   rw [size_chunk_conv] at valid
   rw [BitVec.add_assoc, ← ofInt_unsigned o, ← ofInt_add_ofNat]
-  exact lay.writable _ _ _ (valid _ (by omega)) ha
+  exact lay.writable _ _ _ (Int.add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)) (valid _ (by omega)) ha
 
 theorem MemRel.store (rel : MemRel A m mem) (lay : Layout A zones m) (h : Mem.storev chunk m addr v = some m')
     (ha : Rep A addr wa) (hv : Rep A v w) :
@@ -341,25 +341,25 @@ theorem MemRel.store (rel : MemRel A m mem) (lay : Layout A zones m) (h : Mem.st
   have at' : ∀ k : Nat, a + o + BitVec.ofNat 64 k = a + BitVec.ofInt 64 (POfs.unsigned o + k) := by
     intro k; rw [ofInt_add_ofNat, ofInt_unsigned, BitVec.add_assoc]
   refine ⟨?_, ?_⟩
-  · intro b' o' a' ha' hp
+  · intro b' o' a' pos' ha' hp
     rw [perm] at hp
     rcases cell_store h b' o' with ⟨k, hk, rfl, rfl, e⟩ | ⟨out, e⟩
     · cases ha.symm.trans ha'
       rw [e, ← at', writeBytes_get _ _ _ _ _ (by rwa [encode_val_length] at hk) small]
       exact hv.encode k hk
     · rw [e, writeBytes_other]
-      · exact rel _ _ _ ha' hp
+      · exact rel _ _ _ pos' ha' hp
       · intro k hk eq
         rw [at'] at eq
-        obtain ⟨rfl, rfl⟩ := lay.same ha' ha (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))
+        obtain ⟨rfl, rfl⟩ := lay.same ha' ha pos' (Int.add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)) (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))
           (Mem.perm_implies _ _ _ _ _ _ (valid (POfs.unsigned o + k) (by omega)) (by constructor)) eq
         rcases out with out | out
         · exact out rfl
         · exact out k (by rwa [encode_val_length]) rfl
   · constructor
-    · intro b o hp; exact lay.placed b o (by rwa [perm] at hp)
-    · intro b b' o o' a a' ne hp hp'; exact lay.apart b b' o o' a a' ne (by rwa [perm] at hp) (by rwa [perm] at hp')
-    · intro b o a hp; exact lay.readable b o a (by rwa [perm] at hp)
-    · intro b o a hp; exact lay.writable b o a (by rwa [perm] at hp)
+    · intro b o pos hp; exact lay.placed b o pos (by rwa [perm] at hp)
+    · intro b b' o o' a a' ne pos pos' hp hp'; exact lay.apart b b' o o' a a' ne pos pos' (by rwa [perm] at hp) (by rwa [perm] at hp')
+    · intro b o a pos hp; exact lay.readable b o a pos (by rwa [perm] at hp)
+    · intro b o a pos hp; exact lay.writable b o a pos (by rwa [perm] at hp)
 
 end LCC.AArch64.Machine

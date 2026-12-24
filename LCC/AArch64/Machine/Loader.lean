@@ -17,13 +17,16 @@ open Asm
 
 /-! ## Addresses -/
 
-def plan (p : Asm.Program) (lo data : Nat) : Cursor := Cursor.addAll ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs
+def plan (p : Asm.Program) (align : Ident → Nat) (lo data : Nat) : Cursor := (Cursor.start align lo data).addAll p.prog_defs
+
+/-- The end of the variables, which is where a stack may begin. -/
+def Cursor.top (c : Cursor) : Nat := alignUp c.data 16
 
 /-- The stack block is allocated after all definitions. Its address is `q`. -/
 def placeAt (c : Cursor) (q : Address) : Place := fun b => if b = c.next then some q else PTree.get b c.places
 
 /-- By default the stack is behind the data. -/
-def placeOf (c : Cursor) : Place := placeAt c (BitVec.ofNat 64 c.data)
+def placeOf (c : Cursor) : Place := placeAt c (BitVec.ofNat 64 c.top)
 
 /-- Constants with their addresses. -/
 abbrev Constants := List ((Bool × BitVec 64) × Address)
@@ -108,19 +111,19 @@ def checkWorld (r : Loading) (ge : Genv) (A : Place) (lits : Constants) : Bool :
 /-! ## Loading -/
 
 /-- The program with its code already in `t₀`. -/
-def build (p : Asm.Program) (lo mid data size : Nat) (lits : Constants) (stub : ExternalFunction → List Word)
+def build (p : Asm.Program) (align : Ident → Nat) (lo mid data size : Nat) (lits : Constants) (stub : ExternalFunction → List Word)
     (t₀ : Table) : Option Loading :=
   let ge := LCC.Genv.globalenv p
-  let c := plan p lo data
+  let c := plan p align lo data
   let A := placeOf c
   let img := imageOf ge A lits stub
   (img.address p.prog_main).bind fun main =>
-  (storeData A ge t₀ ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs).bind fun t =>
+  (storeData A ge t₀ (.start align lo data) p.prog_defs).bind fun t =>
     let r : Loading :=
-      { image := img, entries := (externals ge).filterMap fun (b, ef) => (A b).map (·, ef), lo, mid, data, limit := c.data
-        start := { x := fun _ => 0, sp := BitVec.ofNat 64 (c.data + size), pc := main, d := fun _ => 0
+      { image := img, entries := (externals ge).filterMap fun (b, ef) => (A b).map (·, ef), lo, mid, data, limit := c.top
+        start := { x := fun _ => 0, sp := BitVec.ofNat 64 (c.top + size), pc := main, d := fun _ => 0
                    flags := ⟨false, false, false, false⟩, mem := look t } }
-    if 0 < lo ∧ lo ≤ mid ∧ mid ≤ data ∧ c.code ≤ mid ∧ c.data + size < 2 ^ 64 ∧ c.data % 16 = 0 ∧ size % 16 = 0 ∧
+    if 0 < lo ∧ lo ≤ mid ∧ mid ≤ data ∧ c.code ≤ mid ∧ c.top + size < 2 ^ 64 ∧ c.top % 16 = 0 ∧ size % 16 = 0 ∧
         checkWorld r ge A lits = true then some r
     else none
 
@@ -146,25 +149,28 @@ def storeCode (t : Table) (pc : Address) : List Inst → Table
 def gap : Nat := 0x10000
 
 /-- Load `p` from address `lo` on, with `size` bytes of stack. Library functions
-    get the code `stub`, of at most sixteen words. -/
-def load (p : Asm.Program) (lo size : Nat) (stub : ExternalFunction → List Word := fun _ => []) : Option Loading :=
+    get the code `stub`, of at most sixteen words. The variable `id` gets an
+    address that is a multiple of `align id`. -/
+def load (p : Asm.Program) (align : Ident → Nat) (lo size : Nat) (stub : ExternalFunction → List Word := fun _ => []) :
+    Option Loading :=
   let ge := LCC.Genv.globalenv p
   let fns := functions ge
-  let codeEnd := (plan p lo 0).code
+  let codeEnd := (plan p align lo 0).code
   let constants := (fns.flatMap fun (_, f) => f.fn_code.filterMap constantOf).eraseDups
   let lits : Constants := constants.zipIdx.map fun (x, k) => (x, BitVec.ofNat 64 (codeEnd + 8 * k))
   let mid := after codeEnd (8 * lits.length)
-  let A := placeOf (plan p lo (mid + gap))
+  let A := placeOf (plan p align lo (mid + gap))
   let img := imageOf ge A lits stub
   let t₀ := lits.foldl (fun t ((dbl, bits), a) => put t a (if dbl then 8 else 4) bits) (∅ : Table)
   let t₀ := (externals ge).foldl (fun t (b, ef) => ((A b).map (storeWords t · (stub ef))).getD t) t₀
   (fns.foldlM (fun t (b, f) => (A b).bind fun base =>
       (lowerCode (img.env f base) base f.fn_code).map (storeCode t base)) t₀).bind
-    (build p lo mid (mid + gap) size lits stub)
+    (build p align lo mid (mid + gap) size lits stub)
 
 /-! ## Correctness -/
 
 variable {p : Asm.Program} {lo mid data size : Nat} {lits : Constants} {stub : ExternalFunction → List Word} {t₀ : Table} {r : Loading} {ge : Genv} {A : Place} {lib : Library}
+  {align : Ident → Nat}
 
 theorem holdsCode_ok {mem : Memory} {l : List Inst} {pc : Address} (h : holdsCode mem pc l = true) : Holds mem pc l := by
   induction l generalizing pc with
@@ -342,7 +348,7 @@ structure Launch [Caller] (r : Loading) (size : Nat) (s : MState) : Prop where
   code : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → s.mem x = r.start.mem x
   data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
 
-theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+theorem build_launch [Caller] (h : build p align lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
     Loaded (r.zones size s.sp) r.image lib size p s := by
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -353,8 +359,9 @@ theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = som
     generalize hr : Loading.mk _ _ _ _ _ _ _ = r' at h world
     cases h
     subst hr
-    generalize hc : plan p lo data = c at *
-    have dle : data ≤ c.data := by rw [← hc]; exact (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, data⟩).2.1
+    generalize hc : plan p align lo data = c at *
+    have dle : data ≤ c.data := by rw [← hc]; exact (Cursor.addAll_le p.prog_defs (.start align lo data)).2.1
+    have top : c.data ≤ c.top := alignUp_le _ _
     obtain ⟨pc, link, outside, aligned, above, codes, values⟩ := launch
     dsimp only at pc outside above codes values
     have high := s.sp.isLt
@@ -363,12 +370,12 @@ theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = som
       have place : ∀ q b a, Pos.lt b c.next → PTree.get b c.places = some a → placeAt c q b = some a := by
         intro q b a lt h
         rw [placeAt, if_neg (by rintro rfl; exact Pos.lt_irrefl _ lt), h]
-      have done : ∀ q, storeData (placeAt c q) (LCC.Genv.globalenv p) t₀ ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs = some t →
+      have done : ∀ q, storeData (placeAt c q) (LCC.Genv.globalenv p) t₀ (.start align lo data) p.prog_defs = some t →
           Below (placeAt c q) lo data m₀ c.code c.data ∧ MemRel (placeAt c q) m₀ (look t) ∧ c.next = m₀.nextblock := by
         intro q ht
-        have done := storeData_ok (lo := lo) (mid := data) (A := placeAt c q) (c := ⟨PTree.empty _, .xH, lo, data⟩) pos (by omega) (by omega) init ht rfl
+        have done := storeData_ok (lo := lo) (mid := data) (A := placeAt c q) (c := .start align lo data) pos (by omega) (by omega) init ht rfl
           ⟨fun _ _ h => absurd h (Mem.perm_empty _ _ _ _), fun _ _ _ _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _)⟩
-          (fun _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _))
+          (fun _ _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _))
           (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; exact place q) (Nat.le_refl _) (Nat.le_refl _)
           (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; omega)
           (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; omega)
@@ -390,8 +397,8 @@ theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = som
       have hs : stk = c.next := (Mem.alloc_result _ _ _ _ _ alloc).trans next'.symm
       have stack : placeAt c q stk = some q := by rw [placeAt, if_pos hs]
       have rel : MemRel (placeAt c q) m₀ s.mem := by
-        intro b o a ha hp
-        have value := rel b o a ha hp
+        intro b o a from_ ha hp
+        have value := rel b o a from_ ha hp
         obtain ⟨a', ha', h⟩ := below.inside b o (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))
         cases ha.symm.trans ha'
         have e : (a + BitVec.ofInt 64 o).toNat = a.toNat + o.toNat := by
@@ -414,7 +421,7 @@ theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = som
         rw [placeAt, if_neg ne, h]
       · refine (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
           (by omega) (by omega) (by omega) fun b o a hp ha => ?_
-        refine (fun h => ⟨Or.inr h, h⟩ : _ → _ ∧ (data ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < c.data ∨
+        refine (fun h => ⟨Or.inr h, h⟩ : _ → _ ∧ (data ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < c.top ∨
           s.sp.toNat ≤ (a + BitVec.ofInt 64 o).toNat + size ∧ (a + BitVec.ofInt 64 o).toNat < s.sp.toNat)) ?_
         have inv := Mem.perm_alloc_inv _ _ _ _ _ alloc b o _ _ hp
         split at inv
@@ -423,15 +430,15 @@ theorem build_launch [Caller] (h : build p lo mid data size lits stub t₀ = som
           have : (q + BitVec.ofInt 64 o).toNat = q.toNat + o.toNat := by
             rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
           omega
-        · exact .inl (below.address (by omega) inv ha)
+        · exact .inl ((below.address (by omega) inv ha).imp_right (Nat.lt_of_lt_of_le · top))
   · contradiction
 
-theorem load_launch [Caller] (h : load p lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+theorem load_launch [Caller] (h : load p align lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
     Loaded (r.zones size s.sp) r.image lib size p s := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   exact build_launch h hl launch
 
-theorem load_start (h : load p lo size stub = some r) : Launch r size r.start := by
+theorem load_start (h : load p align lo size stub = some r) : Launch r size r.start := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -447,7 +454,7 @@ theorem load_start (h : load p lo size stub = some r) : Launch r size r.start :=
     omega
   · contradiction
 
-theorem load_loaded (h : load p lo size stub = some r) (hl : lib.entry = r.entry) :
+theorem load_loaded (h : load p align lo size stub = some r) (hl : lib.entry = r.entry) :
     Loaded (r.zones size r.start.sp) r.image lib size p r.start := load_launch h hl (load_start h)
 
 /-- The same program with another stack. -/
@@ -455,8 +462,8 @@ def Loading.resize (r : Loading) (size : Nat) : Loading :=
   { r with start := { r.start with sp := BitVec.ofNat 64 (r.limit + size) } }
 
 /-- The size of the stack has no effect on code and data. -/
-theorem load_resize {size' : Nat} (h : load p lo size stub = some r) (al : size' % 16 = 0) (room : r.limit + size' < 2 ^ 64) :
-    load p lo size' stub = some (r.resize size') := by
+theorem load_resize {size' : Nat} (h : load p align lo size stub = some r) (al : size' % 16 = 0) (room : r.limit + size' < 2 ^ 64) :
+    load p align lo size' stub = some (r.resize size') := by
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t', ht', h⟩ := Option.bind_eq_some_iff.mp h
@@ -471,7 +478,7 @@ theorem load_resize {size' : Nat} (h : load p lo size stub = some r) (al : size'
     rfl
   · contradiction
 
-theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
+theorem load_stub (h : load p align lo size stub = some r) : r.image.stub = stub := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h

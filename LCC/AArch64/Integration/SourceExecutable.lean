@@ -97,9 +97,9 @@ def expand (o : Pipeline.Options) (s : Pipeline.Source) (N : Nat) : Enough → O
 
 /-- An executable file of the program, if it needs nothing but `putchar` and
     `exit`, whose code comes with the loader. -/
-def link (N : Nat) (q : Asm.Program) : Option ByteArray := do
+def link (align : Ident → Nat) (N : Nat) (q : Asm.Program) : Option ByteArray := do
   guard (onlyServices q && onlyStubs q)
-  let i ← load q Elf.codeStart N Machine.stub
+  let i ← load q align Elf.codeStart N Machine.stub
   let f ← Elf.write i
   guard (Elf.startable f N)
   return f
@@ -108,7 +108,7 @@ def link (N : Nat) (q : Asm.Program) : Option ByteArray := do
 def build (opts : FrontendHook.Options) (argv : List String) (name : String) (N : Nat) (how : Enough) (temps : Bool)
     (c : Capture) : Option ByteArray := do
   guard (linkedPasses opts name c temps (whole c.tr).program)
-  link N (← expand (pipeline opts argv) (whole c.tr) N how)
+  link (Pipeline.symbols (pipeline opts argv) (whole c.tr)).alignment N (← expand (pipeline opts argv) (whole c.tr) N how)
 
 /-- The compiler for `N` bytes of stack. The last results are the bytes that
     the program writes, and its exit status. -/
@@ -120,8 +120,8 @@ def compileExecutable (opts : FrontendHook.Options) (argv : List String) (fuel N
   return (c, f, out)
 
 omit abi in
-theorem link_inv (h : link N q = some f) : ∃ i, onlyServices q ∧ onlyStubs q ∧
-    load q Elf.codeStart N Machine.stub = some i ∧ Elf.write i = some f ∧ Elf.startable f N := by
+theorem link_inv {align : Ident → Nat} (h : link align N q = some f) : ∃ i, onlyServices q ∧ onlyStubs q ∧
+    load q align Elf.codeStart N Machine.stub = some i ∧ Elf.write i = some f ∧ Elf.startable f N := by
   obtain ⟨_, ok, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨i, loads, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨f', written, h⟩ := Option.bind_eq_some_iff.mp h
