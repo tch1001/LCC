@@ -87,6 +87,7 @@ private def file (path : String) (expected : Int) : IO Unit := do
 -- Types, initializers and definitions.
 #eval file "tests/elab/anonymous.c" 120
 #eval file "tests/elab/asserted.c" 18
+#eval file "tests/elab/bits.c" 124
 #eval file "tests/elab/blank.c" 11
 #eval file "tests/elab/blockdecl.c" 44
 #eval file "tests/elab/characters.c" 173
@@ -117,6 +118,7 @@ private def valid (path : String) : IO Unit := do
 
 #eval valid "tests/c/11_struct_value.c"
 #eval valid "tests/c/14_strings_write.c"
+#eval valid "tests/c/19_bitfields.c"
 #eval valid "tests/c/27_strreverse.c"
 #eval valid "tests/c/28_queens.c"
 #eval valid "tests/c/30_string_ops.c"
@@ -169,6 +171,11 @@ private def undefined (name text : String) : IO Unit := do
 #eval undefined "aliased-writes.c" "int main(void) { int x = 1, *p = &x; x = (*p = 2) + (x = 3); return x; }"
 #eval undefined "other-object.c" "int a[2], b[2]; int main(void) { return &a[0] < &b[0]; }"
 #eval undefined "external.c" "int f(int); int main(void) { return f(1); }"
+-- C defines the next three. CompCert C reads the carrier of a bit-field before
+-- it stores into it, and the log counts all bit-fields of a carrier as one.
+#eval undefined "fresh-carrier.c" "struct p { int x : 3; }; int main(void) { struct p a; a.x = 1; return a.x; }"
+#eval undefined "fresh-initializer.c" "struct p { int x : 3; }; int main(void) { struct p a = {1}; return a.x; }"
+#eval undefined "one-carrier.c" "struct p { int x : 3, y : 3; } a; int main(void) { return (a.x = 1) + (a.y = 2); }"
 
 /-- No accepted translation starts from this text. -/
 private def reject (name text : String) : IO Unit := do
@@ -195,6 +202,16 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "no-anonymous-field.c" "struct p { struct { int x; }; int y; }; int main(void) { struct p a = {1}; return a.z; }"
 #eval reject "narrow-prototype.c" "int f(char x) { return x; } int main(void) { int f(); return f(1); }"
 #eval reject "wide-escape.c" "int main(void) { return u'\\x10000'; }"
+
+-- Bit-fields.
+#eval reject "wide-field.c" "struct p { int x : 33; } a; int main(void) { return a.x; }"
+#eval reject "wide-char.c" "struct p { char x : 9; } a; int main(void) { return a.x; }"
+#eval reject "long-field.c" "struct p { long x : 3; } a; int main(void) { return a.x; }"
+#eval reject "empty-field.c" "struct p { int x : 0; } a; int main(void) { return a.x; }"
+#eval reject "negative-field.c" "struct p { int x : -1; } a; int main(void) { return a.x; }"
+#eval reject "field-address.c" "struct p { int x : 3; } a; int main(void) { return *&a.x; }"
+#eval reject "real-field.c" "struct p { float x : 3; } a; int main(void) { return a.x; }"
+#eval reject "unnamed-initializer.c" "struct p { int x : 3; int : 2; } a = {1, 2}; int main(void) { return a.x; }"
 
 -- The types of the semantics do not tell whether these associations fit.
 #eval reject "long-or-longer.c" "int main(void) { long x = 1; return _Generic(x, long: 1, long long: 2, default: 3); }"
@@ -275,6 +292,17 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "shadowed.c" "struct s { int a; } x; int main(void) { struct s { char a[9]; } y; return sizeof(struct s) + sizeof y; }"
   "struct s { int a; } x; int main(void) { struct s y; return sizeof(struct s) + sizeof y; }"
 #eval altered "void.c" "int g; void f(void) { g = 1; } int main(void) { f(); return g; }" "int g; void f(void) { g = 1; return; } int main(void) { f(); return g; }"
+
+-- Bit-fields: width, sign, place, room without a name, initializer and use.
+#eval altered "bit-width.c" "struct p { int x : 3; } a; int main(void) { return a.x; }" "struct p { int x : 4; } a; int main(void) { return a.x; }"
+#eval altered "bit-sign.c" "struct p { int x : 3; } a; int main(void) { return a.x; }" "struct p { unsigned x : 3; } a; int main(void) { return a.x; }"
+#eval altered "bit-carrier.c" "struct p { int x : 3; } a; int main(void) { return a.x; }" "struct p { signed char x : 3; } a; int main(void) { return a.x; }"
+#eval altered "bit-order.c" "struct p { int x : 3, y : 3; } a; int main(void) { return a.x; }" "struct p { int y : 3, x : 3; } a; int main(void) { return a.x; }"
+#eval altered "bit-room.c" "struct p { int x : 3; int : 0; int y : 3; } a; int main(void) { return a.y; }" "struct p { int x : 3; int : 1; int y : 3; } a; int main(void) { return a.y; }"
+#eval altered "bit-full.c" "struct p { int x : 32; } a; int main(void) { return a.x; }" "struct p { int x; } a; int main(void) { return a.x; }"
+#eval altered "bit-value.c" "struct p { int x : 3; int : 1; int y : 3; } a = {1, 2}; int main(void) { return a.y; }" "struct p { int x : 3; int : 1; int y : 3; } a = {1, 3}; int main(void) { return a.y; }"
+#eval altered "bit-enumeration.c" "enum e { A, B }; struct p { enum e x : 1; } a; int main(void) { return a.x; }" "enum e { A, B = -1 }; struct p { enum e x : 1; } a; int main(void) { return a.x; }"
+#eval altered "bit-member.c" "struct p { int x : 3, y : 3; } a; int main(void) { a.x = 1; return 0; }" "struct p { int x : 3, y : 3; } a; int main(void) { a.y = 1; return 0; }"
 
 -- Functions of other units.
 #eval altered "external.c" "int f(int), g(int); int main(void) { return f(1); }" "int f(int), g(int); int main(void) { return g(1); }"

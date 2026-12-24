@@ -82,7 +82,7 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
       let (t, c) ← ρ.named x t c d i
       if s.storage = .typedef || s.storage = .extern || isFunction t then
         guard (isBare i && s.storage != .static)
-        let a := if s.storage = .typedef then .alias t c else .object t (.symbol (.file x))
+        let a := if s.storage = .typedef then .alias t c (ρ.values s.types) else .object t (.symbol (.file x))
         let σ := (ρ.enter x a).past 1
         let (τ, ls) ← introduceNames s σ ns
         let known := s.storage != .typedef && isFunction t
@@ -158,7 +158,7 @@ def start (Γ : Ctx) : List Local → Mem → Option (Out Unit)
         match l.init with
         | .NO_INIT => start Γ ls (Mem.renew m b n)
         | i => do
-            let (_, m, X) ← assignAll Γ l.scope b (← plan l.scope Γ.env true l.type POfs.zero i) m
+            let (_, m, X) ← assignAll Γ l.scope b (← plan l.scope Γ.env true l.type {} i) m
             after X (start Γ ls m)
 
 /-! ## Labels -/

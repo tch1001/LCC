@@ -5,7 +5,7 @@ import LCC.Cparser.ElabObjectExprProof
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Log after apart effects assign)
+open CSemantics.Objects (Out Log after apart effects store)
 
 variable {W : World} {ρ : Scope} {Γ : Ctx} {Γ' : CSemantics.Objects.Ctx}
 
@@ -23,10 +23,10 @@ theorem TypedSource.valueAt {s e} (h : TypedSource W ρ s e) (L : Linked W Γ Γ
 
 theorem TypedStep.value {k b s e} (h : TypedStep W ρ k s e) (L : Linked W Γ Γ')
     (hb : Γ'.find k = some b) (m : Mem) : CSemantics.Mode.value Γ.temps Γ' m e = do
-      let (v, m, X) ← s.source.valueAt Γ ρ s.type m
-      let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
+      let (v, m, X) ← s.source.valueAt Γ ρ s.goal m
+      let (w, m, Y) ← store (layout Γ.env) s.type (s.spot.item b) v m
       guard (apart (effects X) Y)
-      return (v, m, X ++ Y) := by
+      return (w, m, X ++ Y) := by
   obtain ⟨ha, hy, he⟩ := h
   rw [ha.value L.names hb hy, L.layout]
   simp only [he.valueAt L]
@@ -38,12 +38,12 @@ theorem TypedSteps.perform {k b ss es} (h : TypedSteps W ρ k ss es) (L : Linked
   | @cons s _ _ _ h _ ih =>
       rw [CSemantics.Mode.perform, assignAll, h.value L hb]
       simp only [bind]
-      cases s.source.valueAt Γ ρ s.type m with
+      cases s.source.valueAt Γ ρ s.goal m with
       | none => rfl
       | some x =>
           obtain ⟨v, m, X⟩ := x
           simp only [Option.bind_some]
-          cases assign _ s.type b s.offset v m with
+          cases store _ s.type (s.spot.item b) v m with
           | none => rfl
           | some y =>
               simp only [Option.bind_some, guard, ih]
@@ -54,7 +54,7 @@ theorem TypedInit.perform {fill t i id ty i' b} (h : TypedInit W ρ fill t i id 
     (L : Linked W Γ Γ') (hb : Γ'.find id.stamp = some b) (m : Mem) : (do
       let es ← CSemantics.Objects.steps Γ'.names fill (.mk (.EVar id) ty) i'
       CSemantics.Mode.perform Γ.temps Γ' es m) = (do
-      let ss ← plan ρ Γ.env fill t POfs.zero i
+      let ss ← plan ρ Γ.env fill t {} i
       assignAll Γ ρ b ss m) := by
   obtain ⟨hs, he, h⟩ := h
   rw [L.names, he, ← L.env, hs]

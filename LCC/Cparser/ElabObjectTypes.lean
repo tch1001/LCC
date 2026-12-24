@@ -46,18 +46,20 @@ structure Quals where
 def Quals.or (c d : Quals) : Quals := ⟨c.const || d.const, c.volatile || d.volatile⟩
 
 /-- The name of a declaration outside the fragment is `unknown`. It cannot
-    be used. -/
+    be used. For a typedef of an enumerated type, `values` has the values of
+    its constants. -/
 inductive Meaning where
   | object (t : Ty) (r : Ref)
   | constant (n : Int)
-  | alias (t : Ty) (c : Quals)
+  | alias (t : Ty) (c : Quals) (values : Option (List Int) := none)
   | unknown
 
 /-- What a tag stands for. A structure or union may still be without a
-    definition. An enumerated type is compatible with int. -/
+    definition. An enumerated type is compatible with int. Its constants have
+    the values `vs`. -/
 inductive Tag where
   | composite (su : Ctypes.struct_or_union) (id : Ident)
-  | enumeration
+  | enumeration (vs : List Int)
 
 /-- The names in scope, latest first, and the layout of the structures that
     are complete. `part` is zero at file scope and the number of the function
@@ -136,7 +138,7 @@ def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Quals)
   | [.Tdouble] => some (.Tfloat .F64 Ctypes.noattr, {})
   | [.Tnamed x] =>
       match ρ.find x with
-      | some (.alias t c) => some (t, c)
+      | some (.alias t c _) => some (t, c)
       | _ => none
   | [.Tstruct_union su (some x) none []] =>
       match su, ρ.tags.lookup x with
@@ -145,9 +147,21 @@ def Scope.base (ρ : Scope) : List typeSpecifier → Option (Ty × Quals)
       | _, _ => none
   | [.Tenum (some x) none []] =>
       match ρ.tags.lookup x with
-      | some .enumeration => some (int, {})
+      | some (.enumeration _) => some (int, {})
       | _ => none
   | ts => do return (← arithmetic ts, {})
+
+/-- The values of the constants, if the words name an enumerated type. -/
+def Scope.values (ρ : Scope) : List typeSpecifier → Option (List Int)
+  | [.Tnamed x] =>
+      match ρ.find x with
+      | some (.alias _ _ vs) => vs
+      | _ => none
+  | [.Tenum (some x) none []] =>
+      match ρ.tags.lookup x with
+      | some (.enumeration vs) => some vs
+      | _ => none
+  | _ => none
 
 def Specifier.type (s : Specifier) (ρ : Scope) : Option (Ty × Quals) := do
   let (t, c) ← ρ.base s.types
@@ -227,6 +241,8 @@ def fields (ce : Ctypes.composite_env) : Ty → Option Ctypes.members
   | .Tstruct s _ | .Tunion s _ => Ctypes.composite.co_members <$> PTree.get s ce
   | _ => none
 
+/-- The type of a member. A bit-field has a signed type if this type has all
+    its values, so that the promotions make it an int (6.3.1.1). -/
 def memberType (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option Ty := do
   ok (Ctypes.field_type (field f) (← fields ce t))
 
@@ -248,7 +264,7 @@ def path (ce : Ctypes.composite_env) (f : String) : Nat → Ty → Option (List 
 def way (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option (List String) :=
   path ce f (Ctypes.rank_type ce t + 1) t
 
-/-- The offset of a member. -/
+/-- The offset of a member that is no bit-field. -/
 def memberOffset (ce : Ctypes.composite_env) (t : Ty) (f : String) : Option Int := do
   let ms ← fields ce t
   let r ← match t with
@@ -624,15 +640,16 @@ def Scope.declare (ρ : Scope) (x : String) (a : Meaning) : Option Scope :=
   | 0, some _, _ => none
   | _, _, _ => some (ρ.enter x a)
 
-/-- The constants of an enumeration, counted from `n`. -/
+/-- The constants of an enumeration, counted from `n`, and their values. -/
 def enumerators (ρ : Scope) (n : Int) :
-    List ((String × Option expression) × loc) → Option Scope
-  | [] => some ρ
+    List ((String × Option expression) × loc) → Option (Scope × List Int)
+  | [] => some (ρ, [])
   | ((x, e), _) :: is => do
       let n ← match e with
         | none => some n
         | some e => integer (← constant ρ e)
-      enumerators (← ρ.declare x (.constant n)) (n + 1) is
+      let (ρ, vs) ← enumerators (← ρ.declare x (.constant n)) (n + 1) is
+      return (ρ, n :: vs)
 
 def structKind : structOrUnion → Ctypes.struct_or_union
   | .STRUCT => .Struct
@@ -650,7 +667,7 @@ def Scope.tagFor (ρ : Scope) (su : Ctypes.struct_or_union) (x : String) : Optio
       if (PTree.get id' ρ.env).isNone then
         if ρ.part = 0 ∧ su = su' then some (ρ, id') else none
       else if ρ.part = 0 then none else some fresh
-  | some .enumeration => if ρ.part = 0 then none else some fresh
+  | some (.enumeration _) => if ρ.part = 0 then none else some fresh
 
 /-- A specifier that defines a structure or union without a tag. -/
 def isUntagged (ss : List spec_elem) : Bool := ss.any fun
@@ -668,22 +685,41 @@ def numberMembers (i : Nat) : Ctypes.members → Ctypes.members
       else .Member_plain x t :: numberMembers i ms
   | m :: ms => m :: numberMembers i ms
 
-/-- The fields that a list of declarators declares. Bit-fields are not
-    supported. -/
-def fieldNames (ρ : Scope) (t : Ty) (c : Quals) :
+/-- A bit-field with the width `e` and the declared type `t` (6.7.2.1). For
+    an enumerated type with the constants `vs` the sign is up to the
+    implementation: unsigned if this gives all of them. One without a name
+    only takes room. -/
+def bitField (ρ : Scope) (x : Option String) (t : Ty) (vs : Option (List Int)) (e : expression) :
+    Option Ctypes.member := do
+  let .Tint sz sg _ := t | none
+  let w ← integer (← constant ρ e)
+  guard (if x.isSome then 0 < w else 0 ≤ w)
+  guard (w ≤ Ctypes.bitsize_intsize sz)
+  let sg := match vs with
+    | some vs => if vs.all fun v => decide (0 ≤ v) && decide (v < 2 ^ w.toNat) then .Unsigned else .Signed
+    | none => sg
+  return .Member_bitfield (field (x.getD "")) sz sg Ctypes.noattr w x.isNone
+
+/-- The fields that a list of declarators declares. `vs` has the constants of
+    the type if it is an enumerated one. -/
+def fieldNames (ρ : Scope) (t : Ty) (c : Quals) (vs : Option (List Int)) :
     List (Option name × Option expression) → Option Ctypes.members
   | [] => some []
   | (some (.Name x d [] _), none) :: ns => do
       let (u, _) ← declared ρ none t c d
-      return .Member_plain (field x) u :: (← fieldNames ρ t c ns)
+      return .Member_plain (field x) u :: (← fieldNames ρ t c vs ns)
+  | (some (.Name x .JUSTBASE [] _), some e) :: ns => do
+      return (← bitField ρ x t vs e) :: (← fieldNames ρ t c vs ns)
+  | (none, some e) :: ns => do
+      return (← bitField ρ none t vs e) :: (← fieldNames ρ t c vs ns)
   | _ => none
 
 abbrev Defs := List Ctypes.composite_definition
 
 mutual
 /-- Enter the tags of a specifier into the scope. A specifier that defines a
-    tag is replaced by one that names it. An untagged structure gets a name
-    that no identifier has. -/
+    tag is replaced by one that names it. Without a tag it gets a name that no
+    identifier has. -/
 def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
   match s with
   | .SpecType (.Tstruct_union su x fs []) => do
@@ -699,12 +735,10 @@ def define (ρ : Scope) (s : spec_elem) : Option (Scope × Defs × spec_elem) :=
           let d := .Composite id (structKind su) (numberMembers 0 ms) Ctypes.noattr
           return ({ σ with env := ← ok (Ctypes.add_composite_definitions σ.env [d]) }, ds ++ [d], s)
   | .SpecType (.Tenum x (some is) []) => do
-      let σ ← enumerators ρ 0 is
-      match x with
-      | none => return (σ, [], .SpecType .Tint)
-      | some x =>
-          guard (ρ.part ≠ 0 ∨ (ρ.tags.lookup x).isNone)
-          return ({ σ with tags := (x, .enumeration) :: σ.tags }, [], .SpecType .Tint)
+      let (σ, vs) ← enumerators ρ 0 is
+      let x := x.getD s!"#enum{ρ.tags.length}"
+      guard (ρ.part ≠ 0 ∨ (ρ.tags.lookup x).isNone)
+      return ({ σ with tags := (x, .enumeration vs) :: σ.tags }, [], .SpecType (.Tenum (some x) none []))
   | s => some (ρ, [], s)
 termination_by sizeOf s
 decreasing_by all_goals (simp_wf <;> omega)
@@ -727,7 +761,7 @@ def defineFields (ρ : Scope) (gs : List field_group) : Option (Scope × Defs ×
       let (t, c) ← plainType ρ false ss
       let ms ← match ns with
         | [(none, none)] => if isUntagged ss' then some [.Member_plain unnamed t] else none
-        | ns => fieldNames ρ t c ns
+        | ns => fieldNames ρ t c (ρ.values (← specifier ss).types) ns
       let (ρ, es, ms') ← defineFields ρ gs
       return (ρ, ds ++ es, ms ++ ms')
   | _ => none

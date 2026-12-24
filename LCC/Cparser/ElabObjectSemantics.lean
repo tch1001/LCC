@@ -15,7 +15,7 @@ namespace LCC.Cparser.ElabProof.Objects
 
 open Scalars (machineType literal number)
 open CSemantics.Objects (Item Out Log Oracle Composites apart effects after rvalue converted
-  assign evalUnary evalBinary evalConditional evalCall evalMore)
+  store evalUnary evalBinary evalConditional evalCall evalMore)
 
 /-- What an activation knows. `slots` has its local objects by position,
     each with its block and its size. `temps` says whether expressions can
@@ -103,6 +103,16 @@ def further (ce : Ctypes.composite_env) (ρ : Scope) (t : Ty) (as : List express
 
 /-! ## Expressions -/
 
+/-- The part of the object `b` at a place. -/
+def Spot.item (o : Spot) (b : Block) : Item :=
+  match o.bits with
+  | .Full => .place b o.offset
+  | .Bits sz sg pos width => .bits b o.offset sz sg pos width
+
+/-- The type to which the value for a part is converted. For a bit-field it is
+    not the declared type. -/
+def Step.goal (s : Step) : Ty := (s.spot.item .xH).type s.type
+
 /-- The value of a constant for a part of the type `t`. -/
 def Source.constantAt (K : Composites) (t : Ty) (m : Mem) : Source → Option (Out Val)
   | .expr _ => none
@@ -184,7 +194,7 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       -- A new object, unless expressions cannot make objects.
       guard Γ.temps
       let t ← typeOf Γ.env ρ (.CAST n (.COMPOUND_INIT is))
-      match h : plan ρ Γ.env true t POfs.zero (.COMPOUND_INIT is) with
+      match h : plan ρ Γ.env true t {} (.COMPOUND_INIT is) with
       | none => none
       | some ss =>
           let (m, b) := Mem.alloc m 0 (Ctypes.sizeof Γ.env t)
@@ -227,9 +237,9 @@ def evalParts (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (ss : Li
   | [] => some ((), m, [])
   | s :: ss => do
       let (v, m, X) ← match _h : s.source with
-        | .expr e => do converted (layout Γ.env) (← typeOf Γ.env ρ e) s.type (eval Γ ρ m e)
-        | c => c.constantAt (layout Γ.env) s.type m
-      let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
+        | .expr e => do converted (layout Γ.env) (← typeOf Γ.env ρ e) s.goal (eval Γ ρ m e)
+        | c => c.constantAt (layout Γ.env) s.goal m
+      let (_, m, Y) ← store (layout Γ.env) s.type (s.spot.item b) v m
       guard (apart (effects X) Y)
       after (X ++ Y) (evalParts Γ ρ b i ss (fun s hs => within s (List.mem_cons_of_mem _ hs)) m)
 termination_by (sizeOf i, ss.length)
@@ -265,8 +275,8 @@ def Source.valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) : Source → Optio
 def assignAll (Γ : Ctx) (ρ : Scope) (b : Block) : List Step → Mem → Option (Out Unit)
   | [], m => some ((), m, [])
   | s :: ss, m => do
-      let (v, m, X) ← s.source.valueAt Γ ρ s.type m
-      let (_, m, Y) ← assign (layout Γ.env) s.type b s.offset v m
+      let (v, m, X) ← s.source.valueAt Γ ρ s.goal m
+      let (_, m, Y) ← store (layout Γ.env) s.type (s.spot.item b) v m
       guard (apart (effects X) Y)
       after (X ++ Y) (assignAll Γ ρ b ss m)
 
@@ -290,7 +300,7 @@ theorem eval_literal (Γ : Ctx) (ρ : Scope) (m : Mem) (n) (is : Items) :
     eval Γ ρ m (.CAST n (.COMPOUND_INIT is)) = (do
       guard Γ.temps
       let t ← typeOf Γ.env ρ (.CAST n (.COMPOUND_INIT is))
-      let ss ← plan ρ Γ.env true t POfs.zero (.COMPOUND_INIT is)
+      let ss ← plan ρ Γ.env true t {} (.COMPOUND_INIT is)
       let (m, b) := Mem.alloc m 0 (Ctypes.sizeof Γ.env t)
       let (_, m, X) ← assignAll Γ ρ b ss m
       return (.place b POfs.zero, m, CSemantics.Objects.Temp.mark b :: CSemantics.Objects.settle X)) := by

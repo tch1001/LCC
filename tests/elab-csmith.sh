@@ -7,8 +7,9 @@
 # CSMITH is the prefix of its installation, CSMITH_OPTS are more options of
 # the generator, SECONDS_EACH bounds the evaluation of a program (60).
 # Programs that differ or have no value are kept in $KEEP, if set. Fails if a
-# text differs or a unit is refused. Volatile objects, bit-fields and packed
-# structures are left out.
+# text differs or a unit is refused. Volatile objects and packed structures are
+# left out. Bit-fields in fresh local structures give no value, as in CompCert C,
+# so CSMITH_OPTS=--no-bitfields compares more programs.
 set -u
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 first="${1:?first seed}" last="${2:?last seed}"
@@ -27,7 +28,7 @@ declare -A count
 for ((seed = first; seed <= last; seed++)); do
   c="$work/$seed.c" i="$work/$seed.i.c"
   # shellcheck disable=SC2086
-  "$CSMITH/bin/csmith" --seed "$seed" --no-bitfields --no-volatiles --no-volatile-pointers \
+  "$CSMITH/bin/csmith" --seed "$seed" --no-volatiles --no-volatile-pointers \
     --no-packed-struct --no-argc --max-funcs 4 --max-block-depth 3 --max-expr-complexity 5 \
     ${CSMITH_OPTS:-} > "$c" || exit 2
   "$CCOMP" -conf "$COMPCERT_CONFIG" -E -I"$CSMITH/include/csmith" "$c" -o "$i" 2> /dev/null || exit 2

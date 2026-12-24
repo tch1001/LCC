@@ -90,7 +90,7 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
         guard (!s.inline || isFunction t)
         if s.storage = .typedef then
           guard (isBare i)
-          return { T with scope := ← T.scope.declare x (.alias t c) }
+          return { T with scope := ← T.scope.declare x (.alias t c (T.scope.values s.types)) }
         else
           guard (s.storage ∈ [.plain, .static, .extern])
           let ρ ← T.scope.declare x (.object t (.symbol (.file x)))
@@ -399,10 +399,10 @@ decreasing_by all_goals (simp_wf <;> omega)
     initializes an array of characters is no object. -/
 def initLiterals (ce : Ctypes.composite_env) (ρ : Scope) (fill : Bool) (t : Ty)
     (i : init_expression) : List C.constant :=
-  match h : plan ρ ce fill t POfs.zero i with
+  match h : plan ρ ce fill t {} i with
   | some ss => stepLiterals ce ρ i ss (plan_within h)
   | none => []
-termination_by (sizeOf i, ((plan ρ ce fill t POfs.zero i).getD []).length + 1)
+termination_by (sizeOf i, ((plan ρ ce fill t {} i).getD []).length + 1)
 decreasing_by simp_wf; simp [h, Prod.lex_def]
 
 def stepLiterals (ce : Ctypes.composite_env) (ρ : Scope) (i : init_expression) (ss : List Step)
@@ -476,7 +476,7 @@ def setUp (Γ : Ctx) : List Object → Mem → Option Mem
   | .variable _ _ _ .NO_INIT _ :: os, m => setUp Γ os m
   | .variable s t _ i ρ :: os, m => do
       let b ← Γ.symbol s
-      let (_, m, _) ← assignAll Γ ρ b (← plan ρ Γ.env false t POfs.zero i) m
+      let (_, m, _) ← assignAll Γ ρ b (← plan ρ Γ.env false t {} i) m
       setUp Γ os m
   | .function _ :: os, m | .external .. :: os, m => setUp Γ os m
 
