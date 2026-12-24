@@ -38,7 +38,7 @@ def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source 
       | _ => none
     return "code of " ++ String.intercalate " " bad
   unless properProgram p do return "calls"
-  let some _ := compileCode opts path c temps | return "expansion"
+  let some _ := compileCodeRaw opts path c temps | return "expansion"
   unless boundedStack p stackLimit do return "accepted without a bound on the stack"
   return "accepted"
 

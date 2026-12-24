@@ -1,9 +1,9 @@
 /-
   Unedited C files from their raw text to the expanded Asm and to linked
-  images. `translateText` and `translateImage` are the functions of the
-  theorems about all runs, `translateCode` and `translateCodeImage` those for
-  programs without a static bound on the stack, such as recursive ones. They
-  run neither the text nor the target.
+  images. `translateRaw` and `translateImage` are the functions of the
+  theorems about all runs, `translateCodeRaw` and `translateCodeImage` those
+  for programs without a static bound on the stack, such as recursive ones.
+  They run neither the text nor the target.
   `observe` then evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. The headers for stdio and stdlib
@@ -19,6 +19,8 @@ import LCC.Driver.Preprocess
 #print axioms LCC.Integration.Source.translateImage_correct
 #print axioms LCC.Integration.Source.translateCode_correct
 #print axioms LCC.Integration.Source.translateCodeImage_correct
+#print axioms LCC.Integration.Source.translateRaw_correct
+#print axioms LCC.Integration.Source.translateCodeRaw_correct
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -63,8 +65,8 @@ def main (args : List String) : IO Unit := do
       | throw (IO.userError "empty preprocessing command")
     let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
     -- Without a static bound on the stack the theorem has a second case.
-    let bounded := (Source.translateText { flags } env path source candidate temps).isSome
-    if !bounded && (Source.translateCode { flags } env path source candidate temps).isNone then
+    let bounded := (Source.translateRaw { flags } env path source candidate temps).isSome
+    if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
       say s!"{name} refused"
     else
       say s!"{name} {if bounded then "accepted" else "accepted without a bound on the stack"}"
