@@ -1,0 +1,94 @@
+/-
+  From CompCert C to an executable file for Linux on AArch64.
+
+  `transf_c_executable` compiles, expands, encodes, links and writes a static
+  ELF file. No assembler, linker or C library is involved. The theorem is
+  about the process that Linux creates from this file, whose instructions are
+  words in memory. What remains trusted is the description of the processor
+  (`Machine.exec`), of the kernel (`Machine.Kernel`, `Elf.Started`) and of the
+  three functions `putchar`, `getchar` and `exit` (`SystemCalls`).
+
+  A program ends with `exit`; if `main` returns, control goes to address 0.
+-/
+import LCC.AArch64.MachineCompiler
+import LCC.AArch64.Machine.Elf
+
+namespace LCC.AArch64.Executable
+open Smallstep Target Machine
+
+variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
+  [Selection.IfConversionHeuristic] [RTLgen.BranchPredictionOracle] [Inlining.InliningOracle]
+  [Linearize.EnumerationOracle] [Allocation.RegallocOracle]
+
+/-- An executable file, for `N` bytes of stack. -/
+def transf_c_executable (syms : Asmgen.Symbols) (N : Nat) (p : Csyntax.program) : Res ByteArray :=
+  (MachineCompiler.transf_c_program syms N Elf.codeStart p Machine.stub).bind fun (xp, r) =>
+    if onlyStubs xp then
+      match Elf.write r with
+      | some f => .ok f
+      | none => .error (msg "AArch64: the program has no executable file")
+    else .error (msg "AArch64: undefined functions")
+
+attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisions
+
+variable {syms : Asmgen.Symbols} {N : Nat} {p : Csyntax.program} {f : ByteArray} {s s' : MState}
+
+/-- Behaviors of the process are behaviors of the C program, up to undefined
+    behavior of the program. -/
+theorem executable_correct (h : transf_c_executable syms N p = .ok f) (started : Elf.Started f N s) :
+    ∃ symbols, BackwardSimulation (Csem.semantics p) (process symbols s) := by
+  obtain ⟨⟨xp, r⟩, compiled, h⟩ := bind_ok.mp h
+  dsimp only at h
+  split at h <;> try contradiction
+  split at h <;> cases h
+  exact ⟨_, MachineCompiler.process_correct compiled (by assumption) (Elf.started_launch (by assumption) started)⟩
+
+theorem executable_refines (h : transf_c_executable syms N p = .ok f) (started : Elf.Started f N s) :
+    ∃ symbols, Complements.Refines (Csem.semantics p) (process symbols s) :=
+  let ⟨symbols, sim⟩ := executable_correct h started
+  ⟨symbols, .of_backward sim⟩
+
+theorem app_cons {e e' : Event} {t t' : Trace} {b b' : ProgramBehavior}
+    (h : behavior_app (e :: t) b = behavior_app (e' :: t') b') : e = e' ∧ behavior_app t b = behavior_app t' b' := by
+  rw [show e :: t = [e] ** t from rfl, show e' :: t' = [e'] ** t' from rfl, behavior_app_assoc, behavior_app_assoc] at h
+  generalize behavior_app t b = c at h ⊢
+  generalize behavior_app t' b' = c' at h ⊢
+  cases c <;> cases c' <;> simp only [behavior_app, ProgramBehavior.Terminates.injEq, ProgramBehavior.Diverges.injEq,
+    ProgramBehavior.Reacts.injEq, ProgramBehavior.GoesWrong.injEq, reduceCtorEq] at h ⊢
+  case Reacts.Reacts T T' => exact ⟨congrFun h 0, funext fun n => congrFun h (n + 1)⟩
+  all_goals simpa [Eapp, and_assoc] using h
+
+/-- Two beginnings of the same behavior. -/
+theorem prefixes {t t' : Trace} {b b' : ProgramBehavior} (h : behavior_app t b = behavior_app t' b') :
+    (∃ u, t = t' ++ u) ∨ ∃ u, t' = t ++ u := by
+  induction t generalizing t' b b' with
+  | nil => exact .inr ⟨t', rfl⟩
+  | cons e t ih =>
+    cases t' with
+    | nil => exact .inl ⟨_, rfl⟩
+    | cons e' t' =>
+      obtain ⟨rfl, rest⟩ := app_cons h
+      rcases ih rest with ⟨u, rfl⟩ | ⟨u, rfl⟩
+      · exact .inl ⟨u, rfl⟩
+      · exact .inr ⟨u, rfl⟩
+
+/-- What a process has done so far is the beginning of an execution of the C
+    program, or that execution has gone wrong before. This is the statement
+    for a process that calls `exit`: its events up to the exit, with the
+    status, are events of the program. -/
+theorem executable_run (h : transf_c_executable syms N p = .ok f) (started : Elf.Started f N s) {t : Trace}
+    (run : Star (fun _ : Unit => ProcessStep) () s t s') :
+    ∃ beh, ProgramBehaves (Csem.semantics p) beh ∧
+      (behavior_prefix t beh ∨ ∃ t' u, beh = .GoesWrong t' ∧ t = t' ++ u) := by
+  obtain ⟨symbols, refines⟩ := executable_refines h started
+  have run : (process symbols s).Star s t s' := run
+  obtain ⟨b, hb⟩ := state_behaves_exists (L := process symbols s) s'
+  obtain ⟨beh, source, improves⟩ := refines.preservation _ (.program_runs (L := process symbols s) s _ rfl (state_behaves_app (process symbols s) run hb))
+  refine ⟨beh, source, ?_⟩
+  rcases improves with rfl | ⟨t', wrong, b', same⟩
+  · exact .inl ⟨b, rfl⟩
+  · rcases prefixes same with ⟨u, e⟩ | ⟨u, e⟩
+    · exact .inr ⟨t', u, wrong, e⟩
+    · exact .inl ⟨.GoesWrong u, by rw [wrong, e]; rfl⟩
+
+end LCC.AArch64.Executable

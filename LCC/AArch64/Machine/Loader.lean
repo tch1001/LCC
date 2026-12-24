@@ -125,9 +125,9 @@ def storeCode (t : Table) (pc : Address) : List Inst → Table
   | [] => t
   | x :: l => storeCode (put t pc 4 (x.encode.setWidth 64)) (pc + 4) l
 
-/-- Space between constants and variables: one page of 64 KiB, so that they
-    can have different permissions, and the rest for code of the library. -/
-def gap : Nat := 0x11000
+/-- Space between constants and variables: a page of 64 KiB, so that they can
+    have different permissions. -/
+def gap : Nat := 0x10000
 
 /-- Load `p` from address `lo` on, with `size` bytes of stack. Library functions
     get the code `stub`, of at most sixteen words. -/
