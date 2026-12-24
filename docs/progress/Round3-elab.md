@@ -44,24 +44,56 @@ runs a program, and the behaviour of external functions is not an input.
   earlier route, which runs source and target once for a given library. It also accepts images whose code
   needs a run (`checkImageWith`).
 
-Results on the 84 files of `tests/c` with `tests/integration/TextCorpus.lean`, compiled with
-`tests/lean-native.sh` (15 seconds for all without the runs):
+**With `malloc`** (`HeapText.lean`, `HeapImage.lean`, on top of c2c's `compileStaticHeap` and machine's `Answers`):
 
-- Asm accepted without a run (`translateRaw`): 01-07 09-21 23-27 29-36 38-48 52-57 59 62 69-71 73 74 77 79 81 83 84,
-  and 08 28 60 without a bound on the stack (`translateCodeRaw`). 65 of 84.
-- Images of `lcc` accepted without a run, PIE and no-PIE: 01-08 13-20 23-26 28 29 32-35 38 40-43 47 48 56 59 60 69 83 84.
-  39 of 84. With one run (`translateImageWith`) also 09-12 21 27 30 31 36 39 52-54 62 70 71 81, together 56.
-  44-46 are too long for the budget of the test, 55 57 73 74 77 79 are refused.
-- `tests/integration/TextStages.lean` names the stage that refuses a file. Transformations: 58 78. Conversion: 37 49
-  (`malloc`). Expansion: 67. Typing: 22 50 51 61 63 64 65 68 72 75 76 80 82. 66: the candidate of the preprocessor. (Without
-  the headers of the system, so 50 has no declaration of `qsort`.)
-- The values of accepted texts were compared with gcc (`TextCorpus` with a directory, evaluation of the source): no
-  value differs. 57 has none (undefined: a floating value outside the range of `int`). 60 and 69 have none, because two
+- `translateHeap_correct`, `translateHeapCode_correct`: from the text to the expanded Asm with and without a static bound
+  on the stack. The Asm runs in c2c's `Heap.semantics`, where `malloc` and `free` are the functions of CompCert. The source
+  uses typed's `allocator L.model`: `malloc` always gives a new block, and a run that calls `free` has no value yet.
+- `translateHeapImageStatic_correct`: to the image, for units that do not import `free`. Nothing runs. In the machine
+  `malloc` is a function of the environment that may return a null pointer. From there on nothing is claimed.
+- `translateHeapImage_correct`: also with `free`. CompCert's `free` accepts some addresses inside a block, a real one does not, and
+  the correctness of the compiler does not exclude such a call in the Asm. So the conclusion has the case that the
+  Asm reaches one (`AsmexpandProof.Heap.Misused`, `terminates_raw`). `translateHeapImageWith_correct` excludes it with one run for a library.
+
+**With external functions that write memory** (`ObjectWriter.lean`):
+
+- `LCC/Cparser/ObjectWriter.lean`: a `Writer` gives a function a result (a number, or a pointer at a distance from an argument),
+  a list of pieces to store (given bytes, or a copy from an argument) and a line of output, after reading bytes through its pointer
+  arguments. `Writer.natural`, `Writer.local` and `Writer.properties` are the laws that typed's semantics and CompCert ask for.
+  `LCC/Cparser/ObjectString.lean` has 24 functions of `string.h`, `stdio.h` and `stdlib.h` in this form (`Strings.console`).
+- `LCC/X86/AsmexpandProof/Write.lean`, `Writer.lean`, `Static/Writer.lean`: `Write.semantics (Open.change W)` is `Heap.semantics` with these
+  functions. Such a call must have a result, and its writes must be possible, without permissions for the free part of the
+  stack. `Open.change_sem`: the call is that of CompCert's semantics under `W.calls`. c2c's proof of the expansion covers it as a third machine.
+- **`translateHeap_writer`**, `translateHeapCode_writer`: from the text to the expanded Asm for every `Writer` that leaves the builtin
+  functions alone (`HonestModel`) and does not look at declared types (`Plain`). The check is the one for `malloc`. There is no
+  step to images yet: machine's contract for external functions has no writes.
+- `translateAsm_correct`: to CompCert's Asm before the expansion, for any instance of `ExternalCalls` that agrees with a `Model`.
+
+**Headers.** The preprocessor model reads files, macros and conditions itself. `LCC/Driver/PreprocessEnv.lean` collects the
+headers and predefined macros that the installed `gcc -E` uses, and the text must then translate to the candidate under
+`Preprocess.validate`. So the headers of the system are an input of the theorem, not a stub.
+
+Results with `tests/integration/TextStages.lean` (stage that refuses a file) and `TextCorpus.lean` (images, values), compiled with
+`tests/lean-native.sh`:
+
+- `tests/c` with the headers of the system: 69 of 84 to the expanded Asm. 08 28 37 60 without a bound on the stack, 37 and 49
+  with `malloc`. With the small headers of the tests 67 (50 has no declaration of `qsort`, and 78 meets the defect below).
+- Refused. Typing: 22 51 61 63-65 68 72 75 76 80 82. Transformations: 58. Expansion: 67 (`clz`, `bswap`, … have no
+  semantics in CompCert's Asm). Driver: 66 (packed structures need an option). 22 51 65 75 76 define functions with variable arguments, 61 63 80
+  have volatile objects with static storage, and 64 calls without a prototype: CompCert C gives these no behaviour, or not one.
+- Images of `lcc` accepted without a run, PIE and no-PIE: 40 of 84. With one run together 56 (57 with the headers of the system).
+  37 and 49 are refused, because the check of guarded lines does not know blocks from `malloc`.
+- Programs of other authors, not in this repository, from their raw text with the headers of the system: c-testsuite 190 of 220 to the
+  expanded Asm, and all 183 that have a value under the model of the library have the output of gcc. `test/c` of CompCert with `main(void)` for
+  `main(argc, argv)`: 20 of 24. Images of 10 of these are accepted without a run (fft fftsp fib integr nbody perlin qsort nsievebits, and nsieve
+  spectral up to `Misused`).
+- The values of accepted texts were compared with gcc (evaluation of the source): no value differs. 57 has none (undefined: a
+  floating value outside the range of `int`). 60 and 69 have none, because two
   calls in one expression change the same object. C leaves the order open, and the source semantics gives a value only
   if the order does not matter. 62 uses `%p`, which the model of printf does not have. 39 44-46 are too slow for the evaluator.
-- Programs of other authors, preprocessed, not in this repository, all static checks from text to Asm: c-testsuite 194
-  of 220; programs of Csmith 188 of 260 (the others have a unary plus on a type narrower than `int`, which the check of the
-  conversion refuses); `test/c` of CompCert with `main(void)` for `main(argc, argv)` 14 of 24 (9 others use `malloc`).
+- `tests/integration/ObjectString.lean`: `tests/elab/strings.c` uses these functions. Its raw text is accepted, and the source semantics,
+  a run of the expanded code in `Write.semantics` and gcc give the same text and result.
+- Preprocessed programs of Csmith: see below.
 
 **A defect of the compiler, found by a refusal.** `FrontendHook.transformWithDebug` runs the pass for
 `-fstruct-passing` with a new counter for identifiers, so that its fresh variables get the stamps 1, 2, …
