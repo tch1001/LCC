@@ -1,8 +1,8 @@
 /- Conditions on the run of the expanded Asm at guarded lines. A static
    certificate cannot know where a pointer to a local variable points. The
    run has to show, before each such line, that an access stays in the data
-   of an active function or in a global variable, and that compared
-   addresses are in such places. These are conditions on Asm states alone;
+   of an active function, in a global variable or in a block from `malloc`,
+   and that compared addresses are in such places. These are conditions on Asm states alone;
    the evaluator below decides them during one execution. -/
 import LCC.X86.Binary.Calls.Static
 import LCC.X86.AsmexpandProof.Machine
@@ -28,14 +28,18 @@ inductive Active (T : List Fn) (m : LCC.Mem) (b : LCC.Block) : Abs → Int → I
       (ret : Mem.loadv Mptr m (.Vptr b (BitVec.ofInt 64 (o + A.frame))) = some (.Vptr f.block (BitVec.ofNat 64 k)))
       (rest : Active T m b B (o + A.frame + 8) lo hi) : Active T m b A o lo hi
 
-/-- The value is no address, or one in a variable. -/
-def Tame (V : List Var) : Val → Prop
-  | .Vptr b _ => ∃ x ∈ V, x.block = b
+/-- A variable, or a block made after that of the stack. -/
+def InData (V : List Var) (rs : regset) (m : LCC.Mem) (b : LCC.Block) : Prop :=
+  (∃ x ∈ V, x.block = b) ∨ ∃ s p, rs (.IR .RSP) = .Vptr s p ∧ Pos.lt s b ∧ Pos.lt b m.nextblock
+
+/-- The value is no address, or one in a variable or in a later block. -/
+def Tame (V : List Var) (rs : regset) (m : LCC.Mem) : Val → Prop
+  | .Vptr b _ => InData V rs m b
   | _ => True
 
 /-- n bytes to load, in a variable or in the stack. -/
-def Readable (V : List Var) (rs : regset) (n : Nat) : Val → Prop
-  | .Vptr b o => (∃ x ∈ V, x.block = b) ∨
+def Readable (V : List Var) (rs : regset) (m : LCC.Mem) (n : Nat) : Val → Prop
+  | .Vptr b o => InData V rs m b ∨
       (∃ p, rs (.IR .RSP) = .Vptr b p) ∧ POfs.unsigned o + n ≤ outer
   | _ => False
 
@@ -43,15 +47,15 @@ def Readable (V : List Var) (rs : regset) (n : Nat) : Val → Prop
     function. Variables never hold an address in the stack. -/
 def Writable (T : List Fn) (V : List Var) (rs : regset) (m : LCC.Mem) (A : Abs) (ch : MemoryChunk) (v : Val) :
     Val → Prop
-  | .Vptr b o => ((∃ x ∈ V, x.block = b) ∧ (small ch = true ∨ Tame V v)) ∨
+  | .Vptr b o => (InData V rs m b ∧ (small ch = true ∨ Tame V rs m v)) ∨
       ∃ p lo hi, rs (.IR .RSP) = .Vptr b p ∧ Active T m b A (POfs.unsigned p) lo hi ∧
         lo ≤ POfs.unsigned o ∧ POfs.unsigned o + width ch ≤ hi
   | _ => False
 
 /-- An operand to compare: no address, or one in a variable or in an active
     part of the stack. -/
-def Comparable (V : List Var) (rs : regset) : Val → Prop
-  | .Vptr b o => (∃ x ∈ V, x.block = b) ∨
+def Comparable (V : List Var) (rs : regset) (m : LCC.Mem) : Val → Prop
+  | .Vptr b o => InData V rs m b ∨
       ∃ p, rs (.IR .RSP) = .Vptr b p ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ outer
   | _ => True
 
@@ -65,13 +69,13 @@ def Callable (T : List Fn) (args : Nat) (A : Abs) (v : Val) : Prop :=
   ∃ g ∈ T, v = .Vptr g.block POfs.zero ∧ g.args ≤ args ∧ Meets g A
 
 /-- No part of an address in the stack. -/
-def TameCell (V : List Var) : Memval → Prop
-  | .Fragment v _ _ => Tame V v
+def TameCell (V : List Var) (rs : regset) (m : LCC.Mem) : Memval → Prop
+  | .Fragment v _ _ => Tame V rs m v
   | _ => True
 
 /-- n bytes to copy, in a variable or in the active part of the stack. -/
-def From (V : List Var) (rs : regset) (n : Nat) : Val → Prop
-  | .Vptr b o => (∃ x ∈ V, x.block = b) ∨
+def From (V : List Var) (rs : regset) (m : LCC.Mem) (n : Nat) : Val → Prop
+  | .Vptr b o => InData V rs m b ∨
       ∃ p, rs (.IR .RSP) = .Vptr b p ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o + n ≤ outer
   | _ => False
 
@@ -80,7 +84,7 @@ def From (V : List Var) (rs : regset) (n : Nat) : Val → Prop
     the stack. -/
 def Into (T : List Fn) (V : List Var) (rs : regset) (m : LCC.Mem) (A : Abs) (n : Nat) (cells : List Memval) (src : Val) :
     Val → Prop
-  | .Vptr b o => ((∃ x ∈ V, x.block = b) ∧ ((∃ c p, src = .Vptr c p ∧ ∃ x ∈ V, x.block = c) ∨ ∀ c ∈ cells, TameCell V c)) ∨
+  | .Vptr b o => (InData V rs m b ∧ ((∃ c p, src = .Vptr c p ∧ InData V rs m c) ∨ ∀ c ∈ cells, TameCell V rs m c)) ∨
       ∃ p lo hi, rs (.IR .RSP) = .Vptr b p ∧ Active T m b A (POfs.unsigned p) lo hi ∧
         lo ≤ POfs.unsigned o ∧ POfs.unsigned o + n ≤ hi
   | _ => False
@@ -90,7 +94,7 @@ def Into (T : List Fn) (V : List Var) (rs : regset) (m : LCC.Mem) (A : Abs) (n :
 def Copied (T : List Fn) (V : List Var) (rs : regset) (A : Abs) (n : Nat) : Nat → Val → Val → LCC.Mem → Prop
   | count+1, .Vptr sb so, .Vptr db d, m => ∀ cells m', Mem.loadbytes m sb (POfs.unsigned so) n = some cells →
       Mem.storebytes m db (POfs.unsigned d) cells = some m' →
-      From V rs n (.Vptr sb so) ∧ Into T V rs m A n cells (.Vptr sb so) (.Vptr db d) ∧
+      From V rs m n (.Vptr sb so) ∧ Into T V rs m A n cells (.Vptr sb so) (.Vptr db d) ∧
         Copied T V rs A n count (.Vptr sb (POfs.add so (POfs.repr n))) (.Vptr db (POfs.add d (POfs.repr n))) m'
   | _, _, _, _ => True
 
@@ -104,15 +108,15 @@ def elements (rs : regset) (rep : Bool) : Nat :=
 /-- The condition of one guarded line. -/
 def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i : Asm.Instruction) : Prop :=
   match access i with
-  | some (.load _ ch,a) => Readable V rs (width ch) (eval_addrmode64 ge a rs)
+  | some (.load _ ch,a) => Readable V rs m (width ch) (eval_addrmode64 ge a rs)
   | some (.store r ch,a) => Writable T V rs m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
-  | none => (∀ r ∈ scalars i, Comparable V rs (rs (.IR r))) ∧
+  | none => (∀ r ∈ scalars i, Comparable V rs m (rs (.IR r))) ∧
       (∀ x ∈ indirect i, Callable T (if x.2 then 0 else A.frame) A (rs (.IR x.1))) ∧
       (∀ a b, i = .Pcmpq_rr a b → Parted V (rs (.IR a)) (rs (.IR b))) ∧
       (∀ rep n, strings i = some (rep,n) →
         Copied T V rs A n.bytes (elements rs rep) (rs (.IR .RSI)) (rs (.IR .RDI)) m) ∧
       ∀ load r ch a, accessV i = some (load,r,ch,a) →
-        if load then Readable V rs (width ch) (eval_addrmode64 ge a rs)
+        if load then Readable V rs m (width ch) (eval_addrmode64 ge a rs)
         else Writable T V rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
 
 /-- The condition of a guarded copy by two instructions, where the
@@ -121,7 +125,7 @@ def FairPair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem
   ∀ r a b n, AsmexpandProof.Raw.pair i i' = some (r,a,b,n) →
     let src := eval_addrmode64 ge a rs
     let dst := eval_addrmode64 ge b (Pregmap.set (.IR r) .Vundef rs)
-    (A.Sourced n a ∨ From V rs n src) ∧ (A.Targeted n a b ∨ ∀ sb so cells, src = .Vptr sb so →
+    (A.Sourced n a ∨ From V rs m n src) ∧ (A.Targeted n a b ∨ ∀ sb so cells, src = .Vptr sb so →
       Mem.loadbytes m sb (POfs.unsigned so) n = some cells → Into T V rs m A n cells src dst)
 
 /-- The condition of line k. -/
@@ -317,27 +321,38 @@ theorem global_sound {V b} (h : global V b = true) : ∃ x ∈ V, x.block = b :=
   obtain ⟨x,hx,h⟩ := List.any_eq_true.mp h
   exact ⟨x,hx,of_decide_eq_true h⟩
 
-def tame (V : List Var) : Val → Bool
-  | .Vptr b _ => global V b
+def inData (V : List Var) (sp : Val) (m : LCC.Mem) (b : LCC.Block) : Bool :=
+  global V b || match sp with
+    | .Vptr s _ => decide (Pos.lt s b ∧ Pos.lt b m.nextblock)
+    | _ => false
+
+theorem inData_sound {V} {rs : regset} {m b} (h : inData V (rs (.IR .RSP)) m b = true) : InData V rs m b := by
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · exact .inl (global_sound h)
+  · split at h <;> try contradiction
+    next hs => exact .inr ⟨_,_,hs,of_decide_eq_true h⟩
+
+def tame (V : List Var) (sp : Val) (m : LCC.Mem) : Val → Bool
+  | .Vptr b _ => inData V sp m b
   | _ => true
 
-theorem tame_sound {V v} (h : tame V v = true) : Tame V v := by
+theorem tame_sound {V} {rs : regset} {m v} (h : tame V (rs (.IR .RSP)) m v = true) : Tame V rs m v := by
   cases v with
-  | Vptr b o => exact global_sound h
+  | Vptr b o => exact inData_sound h
   | _ => trivial
 
-def readable (V : List Var) (sp : Val) (n : Nat) : Val → Bool
-  | .Vptr b o => global V b ||
+def readable (V : List Var) (sp : Val) (m : LCC.Mem) (n : Nat) : Val → Bool
+  | .Vptr b o => inData V sp m b ||
       match sp with
       | .Vptr b' _ => decide (b' = b ∧ POfs.unsigned o + n ≤ outer)
       | _ => false
   | _ => false
 
-theorem readable_sound {V} {rs : regset} {n v} (h : readable V (rs (.IR .RSP)) n v = true) : Readable V rs n v := by
+theorem readable_sound {V} {rs : regset} {m n v} (h : readable V (rs (.IR .RSP)) m n v = true) : Readable V rs m n v := by
   cases v with
   | Vptr b o =>
     rcases Bool.or_eq_true_iff.mp h with h | h
-    · exact .inl (global_sound h)
+    · exact .inl (inData_sound h)
     · split at h <;> try contradiction
       next hs =>
       obtain ⟨rfl,hx⟩ := of_decide_eq_true h
@@ -345,7 +360,7 @@ theorem readable_sound {V} {rs : regset} {n v} (h : readable V (rs (.IR .RSP)) n
   | _ => exact nomatch h
 
 def writable (T : List Fn) (V : List Var) (sp : Val) (m : LCC.Mem) (A : Abs) (ch : MemoryChunk) (v : Val) : Val → Bool
-  | .Vptr b o => (global V b && (small ch || tame V v)) ||
+  | .Vptr b o => (inData V sp m b && (small ch || tame V sp m v)) ||
       match sp with
       | .Vptr b' p => decide (b' = b) && walk T m b (POfs.unsigned o) (width ch) 1048576 A (POfs.unsigned p)
       | _ => false
@@ -357,7 +372,7 @@ theorem writable_sound {T V} {rs : regset} {m A ch v a} (h : writable T V (rs (.
   | Vptr b o =>
     rcases Bool.or_eq_true_iff.mp h with h | h
     · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-      exact .inl ⟨global_sound h1,(Bool.or_eq_true_iff.mp h2).imp_right tame_sound⟩
+      exact .inl ⟨inData_sound h1,(Bool.or_eq_true_iff.mp h2).imp_right tame_sound⟩
     · split at h <;> try contradiction
       next hs =>
       obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
@@ -366,18 +381,18 @@ theorem writable_sound {T V} {rs : regset} {m A ch v a} (h : writable T V (rs (.
       exact .inr ⟨_,lo,hi,hs,ha,hx⟩
   | _ => exact nomatch h
 
-def comparable (V : List Var) (sp : Val) : Val → Bool
-  | .Vptr b o => global V b ||
+def comparable (V : List Var) (sp : Val) (m : LCC.Mem) : Val → Bool
+  | .Vptr b o => inData V sp m b ||
       match sp with
       | .Vptr b' p => decide (b' = b ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o ≤ outer)
       | _ => false
   | _ => true
 
-theorem comparable_sound {V} {rs : regset} {v} (h : comparable V (rs (.IR .RSP)) v = true) : Comparable V rs v := by
+theorem comparable_sound {V} {rs : regset} {m v} (h : comparable V (rs (.IR .RSP)) m v = true) : Comparable V rs m v := by
   cases v with
   | Vptr b o =>
     rcases Bool.or_eq_true_iff.mp h with h | h
-    · exact .inl (global_sound h)
+    · exact .inl (inData_sound h)
     · split at h <;> try contradiction
       next hs =>
       obtain ⟨rfl,hx⟩ := of_decide_eq_true h
@@ -414,26 +429,26 @@ theorem callable_sound {T args A v} (h : callable T args A v = true) : Callable 
     exact ⟨g,List.mem_of_find?_eq_some hg,by rw [of_decide_eq_true hb, h1],h2⟩
   | _ => exact nomatch h
 
-def tameCell (V : List Var) : Memval → Bool
-  | .Fragment v _ _ => tame V v
+def tameCell (V : List Var) (sp : Val) (m : LCC.Mem) : Memval → Bool
+  | .Fragment v _ _ => tame V sp m v
   | _ => true
 
-theorem tameCell_sound {V c} (h : tameCell V c = true) : TameCell V c := by
+theorem tameCell_sound {V} {rs : regset} {m c} (h : tameCell V (rs (.IR .RSP)) m c = true) : TameCell V rs m c := by
   cases c with
   | Fragment v => exact tame_sound h
   | _ => trivial
 
-def takes (V : List Var) (sp : Val) (n : Nat) : Val → Bool
-  | .Vptr b o => global V b || match sp with
+def takes (V : List Var) (sp : Val) (m : LCC.Mem) (n : Nat) : Val → Bool
+  | .Vptr b o => inData V sp m b || match sp with
       | .Vptr b' p => decide (b' = b ∧ POfs.unsigned p ≤ POfs.unsigned o ∧ POfs.unsigned o + n ≤ outer)
       | _ => false
   | _ => false
 
-theorem takes_sound {V} {rs : regset} {n v} (h : takes V (rs (.IR .RSP)) n v = true) : From V rs n v := by
+theorem takes_sound {V} {rs : regset} {m n v} (h : takes V (rs (.IR .RSP)) m n v = true) : From V rs m n v := by
   cases v with
   | Vptr b o =>
     rcases Bool.or_eq_true_iff.mp h with h | h
-    · exact .inl (global_sound h)
+    · exact .inl (inData_sound h)
     · split at h <;> try contradiction
       next hs =>
       obtain ⟨rfl,h'⟩ := of_decide_eq_true h
@@ -442,7 +457,7 @@ theorem takes_sound {V} {rs : regset} {n v} (h : takes V (rs (.IR .RSP)) n v = t
 
 def puts (T : List Fn) (V : List Var) (sp : Val) (m : LCC.Mem) (A : Abs) (n : Nat) (cells : List Memval) (src : Val) :
     Val → Bool
-  | .Vptr b o => (global V b && ((match src with | .Vptr c _ => global V c | _ => false) || cells.all (tameCell V))) ||
+  | .Vptr b o => (inData V sp m b && ((match src with | .Vptr c _ => inData V sp m c | _ => false) || cells.all (tameCell V sp m))) ||
       match sp with
       | .Vptr b' p => decide (b' = b) && walk T m b (POfs.unsigned o) n 1048576 A (POfs.unsigned p)
       | _ => false
@@ -454,10 +469,10 @@ theorem puts_sound {T V} {rs : regset} {m A n cells u v} (h : puts T V (rs (.IR 
   | Vptr b o =>
     rcases Bool.or_eq_true_iff.mp h with h | h
     · obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-      refine .inl ⟨global_sound h1,(Bool.or_eq_true_iff.mp h2).imp (fun h => ?_)
+      refine .inl ⟨inData_sound h1,(Bool.or_eq_true_iff.mp h2).imp (fun h => ?_)
         fun h c hc => tameCell_sound (List.all_eq_true.mp h c hc)⟩
       split at h <;> try contradiction
-      exact ⟨_,_,rfl,global_sound h⟩
+      exact ⟨_,_,rfl,inData_sound h⟩
     · split at h <;> try contradiction
       next hs =>
       obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
@@ -471,7 +486,7 @@ def copied (T : List Fn) (V : List Var) (sp : Val) (A : Abs) (n : Nat) : Nat →
     match Mem.loadbytes m sb (POfs.unsigned so) n with
     | some cells =>
       match Mem.storebytes m db (POfs.unsigned d) cells with
-      | some m' => takes V sp n (.Vptr sb so) && puts T V sp m A n cells (.Vptr sb so) (.Vptr db d) &&
+      | some m' => takes V sp m n (.Vptr sb so) && puts T V sp m A n cells (.Vptr sb so) (.Vptr db d) &&
           copied T V sp A n count (.Vptr sb (POfs.add so (POfs.repr n))) (.Vptr db (POfs.add d (POfs.repr n))) m'
       | none => true
     | none => true
@@ -499,9 +514,9 @@ theorem copied_sound {T V} {rs : regset} {A n count u v m}
 
 def fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i : Asm.Instruction) : Bool :=
   match access i with
-  | some (.load _ ch,a) => readable V (rs (.IR .RSP)) (width ch) (eval_addrmode64 ge a rs)
+  | some (.load _ ch,a) => readable V (rs (.IR .RSP)) m (width ch) (eval_addrmode64 ge a rs)
   | some (.store r ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.IR r)) (eval_addrmode64 ge a rs)
-  | none => (scalars i).all (fun r => comparable V (rs (.IR .RSP)) (rs (.IR r))) &&
+  | none => (scalars i).all (fun r => comparable V (rs (.IR .RSP)) m (rs (.IR r))) &&
       (match indirect i with
       | some (r,b) => callable T (if b then 0 else A.frame) A (rs (.IR r))
       | none => true) &&
@@ -512,7 +527,7 @@ def fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
       | some (rep,n) => copied T V (rs (.IR .RSP)) A n.bytes (elements rs rep) (rs (.IR .RSI)) (rs (.IR .RDI)) m
       | none => true) &&
       match accessV i with
-      | some (true,_,ch,a) => readable V (rs (.IR .RSP)) (width ch) (eval_addrmode64 ge a rs)
+      | some (true,_,ch,a) => readable V (rs (.IR .RSP)) m (width ch) (eval_addrmode64 ge a rs)
       | some (false,r,ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
       | none => true
 
@@ -544,7 +559,7 @@ def fairPair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem
   | some (r,a,b,n) =>
     let src := eval_addrmode64 ge a rs
     let dst := eval_addrmode64 ge b (Pregmap.set (.IR r) .Vundef rs)
-    (decide (A.Sourced n a) || takes V (rs (.IR .RSP)) n src) && (decide (A.Targeted n a b) || match src with
+    (decide (A.Sourced n a) || takes V (rs (.IR .RSP)) m n src) && (decide (A.Targeted n a b) || match src with
       | .Vptr sb so => match Mem.loadbytes m sb (POfs.unsigned so) n with
         | some cells => puts T V (rs (.IR .RSP)) m A n cells src dst
         | none => true

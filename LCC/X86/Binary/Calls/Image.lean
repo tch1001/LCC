@@ -260,7 +260,7 @@ structure Image.Var (u : Image) (v : Calls.Var) (s : Symbol) (g : Segment) : Pro
 
 /-- Positions by decoding, one line after the other. The marks say where a
     copy of bytes by two lines starts. -/
-def decodeLines (f : Calls.Fn) (marks : Nat → Bool) : Nat → Nat → Asm.code → List (Option Abs) → List Line
+def decodeLines (f : Calls.Fn) (joins : Bool) (marks : Nat → Bool) : Nat → Nat → Asm.code → List (Option Abs) → List Line
   | k, pc, i :: code, facts =>
     let after (pc : Nat) := pc + ((f.fetch pc).map Instruction.size).getD 0
     let (emits,next) := match lower i, i with
@@ -273,9 +273,9 @@ def decodeLines (f : Calls.Fn) (marks : Nat → Bool) : Nat → Nat → Asm.code
       | none, _ => ([pc],after pc)
     match marks k, code with
     | true, i' :: _ => ⟨i,facts.headD none,pc,[pc,next],needsPair (facts.headD none) i i',true⟩ ::
-        decodeLines f marks (k+1) next code facts.tail
-    | mark, _ => ⟨i,facts.headD none,pc,emits,needs (facts.headD none) i,mark⟩ ::
-        decodeLines f marks (k+1) next code facts.tail
+        decodeLines f joins marks (k+1) next code facts.tail
+    | mark, _ => ⟨i,facts.headD none,pc,emits,needs joins (facts.headD none) i,mark⟩ ::
+        decodeLines f joins marks (k+1) next code facts.tail
   | _, _, [], _ => []
 
 /-- The marks of the lines, and the block of the function. -/
@@ -290,7 +290,7 @@ theorem follows_sound {H : Raw.Marks} {b ls} (h : follows H b ls = true) :
     ∀ (k : Nat) l, ls[k]? = some l → l.mark = H b k := fun k l hl =>
   beq_iff_eq.mp (List.all_eq_true.mp h (l,k) (List.mem_zipIdx_iff_getElem?.mpr hl))
 
-def Image.describe (u : Image) (H : Raw.Marks) (ps : List Proposal) (xs : {xs // xs = u.imports}) (cs : {cs // cs = u.pool}) (id : Ident) :
+def Image.describe (u : Image) (H : Raw.Marks) (joins : Bool) (ps : List Proposal) (xs : {xs // xs = u.imports}) (cs : {cs // cs = u.pool}) (id : Ident) :
     Option {f : Calls.Fn // f.id = id ∧ f.Marked H ∧ ∃ s g, u.Fn f s g} :=
   match hs : Genv.find_symbol (Genv.globalenv u.program) id with
   | none => none
@@ -299,7 +299,7 @@ def Image.describe (u : Image) (H : Raw.Marks) (ps : List Proposal) (xs : {xs //
         ps.find? fun p => decide (p.id = id) with
     | some (.Internal fn), some ⟨(s,g),hl⟩, some p =>
       let bytes := g.bytes u.exe s.addr s.size
-      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ (fun k => H b k) 0 0 fn.fn_code p.facts
+      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ joins (fun k => H b k) 0 0 fn.fn_code p.facts
       if h : ((Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
           ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8) ∧ follows H b ls = true then
         some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief⟩,rfl,
@@ -388,8 +388,9 @@ def marked (marks : List (Ident × Array Bool)) (id : Ident) (k : Nat) : Bool :=
 
 def Image.table (u : Image) (H : Raw.Marks := Raw.nowhere) : Option (List Calls.Fn × List Calls.Var) :=
   let marks := markTable u.program H
-  match collect (key := Fn.id) (u.describe H (proposals u.program (marked marks)) ⟨u.imports,rfl⟩ ⟨u.pool,rfl⟩) (definedIds u.program),
-      collect (key := Var.id) (u.allocate u.merged) (variableIds u.program) with
+  let merged := u.merged
+  match collect (key := Fn.id) (u.describe H (!merged.isEmpty) (proposals u.program (marked marks)) ⟨u.imports,rfl⟩ ⟨u.pool,rfl⟩) (definedIds u.program),
+      collect (key := Var.id) (u.allocate merged) (variableIds u.program) with
   | some T, some V => if certified u.program T.val V.val then some (T.val,V.val) else none
   | _, _ => none
 

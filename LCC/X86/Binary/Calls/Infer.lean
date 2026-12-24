@@ -31,11 +31,21 @@ def area (code : Asm.code) (frame : Nat) : Nat × Nat :=
   | [] => (0,0)
   | d :: ds => (ds.foldl min d,frame)
 
-/-- Whether a line is accepted only under a condition on the run. -/
-def needs (facts : Option Abs) (i : Asm.Instruction) : Bool :=
+/-- Whether the compared addresses are not known to be clean, or may be
+    constants which share bytes. -/
+def unsettled (joins : Bool) (A : Abs) (i : Asm.Instruction) : Bool :=
+  (sources i).any (fun r => decide (num r ∉ A.clean ∧ num r ∉ A.plain)) ||
+    match i with
+    | .Pcmpq_rr a b => joins && decide (num a ∉ A.plain ∧ num b ∉ A.plain)
+    | _ => false
+
+/-- Whether a line is accepted only under a condition on the run. `joins`
+    says that some constants share bytes. -/
+def needs (joins : Bool) (facts : Option Abs) (i : Asm.Instruction) : Bool :=
   match facts, access i with
   | none, _ => false
-  | some A, none => (indirect i).isSome || (strings i).isSome || (scalars i).any (fun r => decide (num r ∉ A.plain)) ||
+  | some A, none => (indirect i).isSome || (strings i).isSome || 
+      ((scalars i).any (fun r => decide (num r ∉ A.plain)) && unsettled joins A i) ||
     match accessV i with
     | some (load,_,ch,.Addrmode _ _ (.inr _)) => !load && !small ch
     | some (load,_,ch,.Addrmode b x (.inl o)) =>

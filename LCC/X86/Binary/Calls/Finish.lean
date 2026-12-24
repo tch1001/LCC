@@ -121,6 +121,7 @@ theorem terminates_path {p : Asm.program} {n : Int32}
 def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
   decide ((T.map Fn.block).Nodup ∧ (V.map Var.block).Nodup) &&
     T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ (∀ x ∈ f.texts, x.1 + x.2.length ≤ 2^45) ∧
+      (0 < f.addr ∧ 2 ≤ f.body.length) ∧
       (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
       ∀ x ∈ f.texts, ∀ v ∈ V, Separate x.1 x.2.length v.addr v.size)) &&
     (let P := (T.flatMap Fn.pool).eraseDups; P.all (fun x => decide (
@@ -151,11 +152,11 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hP,hH⟩,hX⟩,hL⟩,hV⟩,hR⟩,hm⟩ := h
   have mem : ∀ {g : Fn}, g ∈ T → ∀ {y}, y ∈ g.pool → y ∈ (T.flatMap Fn.pool).eraseDups := fun hg _ hy =>
     List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨_,hg,hy⟩)
-  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,
+  exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.2.1,fun v hv => (hV v hv).2.2.2,
     fun v hv hs g hg => by
       have := hR v hv
       rwa [hs, hg] at this,h2,
-    fun f hf => (hT f hf).2.2.2.2,
+    fun f hf => (hT f hf).2.2.2.2.2,
     fun f hf x hx => by
       have h := hP x (mem hf hx)
       exact ⟨h.1,fun g hg y hy => h.2 y (mem hg hy)⟩,
@@ -169,6 +170,6 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
         rw [hk] at h
         intro g hg c hc
         simp only [List.all_eq_true, decide_eq_true_eq] at h
-        exact h c (mem hg hc),hL⟩
+        exact h c (mem hg hc),hL,fun f hf => (hT f hf).2.2.2.1⟩
 
 end LCC.Binary.Calls
