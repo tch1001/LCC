@@ -582,6 +582,7 @@ def config (abi : Archi.AbiKind) (u : Unit) : PrintAsmaux.Config where
   argv := u.argv
 
 def symbols (u : Unit) : Asmgen.Symbols where
+  alignment id := ((PTree.get id u.atoms).bind (·.align)).getD 8
   relocatable id := (PTree.get id u.atoms).any (·.relocatable)
   aligned id sz := match PTree.get id u.atoms with
     | none => false
@@ -669,7 +670,7 @@ def runWords (fuel : Nat) (r : Machine.Loading) : String := Id.run do
   return s!"still running after {fuel} steps"
 
 /-- Load the words of a program with the verified loader. Without a
-    static bound it gets one megabyte of stack. -/
+    static bound it gets 64 megabytes of stack. -/
 def loadProgram (abi : Archi.AbiKind) (text : String) : Except String (Except String (String × Machine.Loading)) := do
   let u ← load text
   let .ok mp := Stacking.transf_program (abi := ⟨abi⟩) u.prog | throw "Stacking failed"
@@ -679,13 +680,13 @@ def loadProgram (abi : Archi.AbiKind) (text : String) : Except String (Except St
   let p ← match ExpandedBackend.compileBounded abi (symbols u) size u.prog with
     | .ok p => pure p
     | .error _ =>
-      size := 1 <<< 20
+      size := 1 <<< 26
       bound := ", no static stack bound"
       match ExpandedBackend.compile abi (symbols u) u.prog with
       | .error _ => return .error "the expansion is not covered"
       | .ok p => pure p
   let ge := LCC.Genv.globalenv p
-  match Machine.load p (fun _ => 16) 0x400000 size.toNat with
+  match Machine.load p (symbols u).alignment 0x400000 size.toNat with
   | none =>
     let mut why := []
     for (_, f) in Machine.functions ge do
@@ -704,8 +705,8 @@ def loadWords (abi : Archi.AbiKind) (text : String) : Except String String := do
   | .error e => return e
   | .ok (how, r) => return s!"{how}; {runWords 20000 r}"
 
-/-- The memory that the loader leaves, from its first address to the stack,
-    and a description of the first state. -/
+/-- The memory that the loader leaves, from its first address to the end of
+    the variables, and a description of the first state. The stack is empty. -/
 def image (abi : Archi.AbiKind) (text : String) : Except String (Except String (String × ByteArray)) := do
   match ← loadProgram abi text with
   | .error e => return .error e
@@ -714,7 +715,7 @@ def image (abi : Archi.AbiKind) (text : String) : Except String (Except String (
     let calls := r.entries.map fun (a, ef) => s!"call {a.toNat} {externalName ef}\n"
     let mut bytes := ByteArray.empty
     let mut zeros := 0
-    for k in List.range (top - r.lo) do
+    for k in List.range (r.limit - r.lo) do
       let v := (r.start.mem (BitVec.ofNat 64 (r.lo + k))).toNat.toUInt8
       if v = 0 then zeros := zeros + 1 else
         for _ in List.range zeros do bytes := bytes.push 0
