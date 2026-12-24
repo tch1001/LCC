@@ -111,8 +111,7 @@ The theorems about images and executables have no premise about these functions.
 `tests/ARMMachine.lean` compares encodings with LLVM's, runs images and
 executables in Lean on four targets, changes bytes of a finished file, which the
 check notices, links three files in all orders, and prints the axioms of 27
-theorems: `propext`,
-`Classical.choice`, `Quot.sound`.
+theorems: `propext`, `Classical.choice`, `Quot.sound`.
 
 `tests/arm-static.py` loads the files into an emulator as the kernel does, with
 garbage in the registers and the rights of the segments, and compares the exit
@@ -125,6 +124,26 @@ division and remainder with long division for 3000 random pairs and all pairs of
 eight extreme numbers. `longlong.c` and `conversions.c` do the like for the
 runtime functions, and `units` is a program of three files, linked in two
 orders.
+
+At the end of the round, all of the following were run again: the root build,
+the nine Lean tests of ARM, `arm-run.py` on ten targets (780 pass, 40 with
+`-fallback`, 20 undefined, none fails), `arm-upstream.py` (2850 pairs equal, 30
+equal but for `__builtin_bswap16`, 50 refused by both, none differs),
+`arm-semantics.py` on two Thumb targets (35965 instructions, none wrong),
+`arm-smoke.sh` (288 calls) and `specialise.py arm_upper --check`.
+
+### Next steps
+
+1. Input and output of executables: system calls `write` and `read` as external
+   functions with events in `Process`, as lane aarch64-back has them, and then a
+   `printf` in C as one more file. This would open the 44 refused programs that
+   need `printf`, as soon as step 2 is done.
+2. Definitions of variadic functions in the verified expansion: `va_start` and
+   the register save area. Now they have only the guarantee of `AsmC`.
+3. Thumb words: an encoder and `lowerFunction` for Thumb-2, for ARMv7-M.
+4. Volatile accesses and barriers in machine words.
+5. Front end: the theorem starts at CompCert C. The other lanes' work on the
+   elaborator and `C2C` is for 64-bit targets.
 
 ## 2026-12-24: C and the compiler `lcc-arm`
 
