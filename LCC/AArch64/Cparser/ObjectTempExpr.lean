@@ -214,6 +214,12 @@ theorem mk_etyp (d : C.exp_desc) (t : C.typ) : (C.exp.mk d t).etyp = t := rfl
     (assignment N a b a' b' u t).etyp = t := by
   unfold assignment; split <;> rfl
 
+@[simp] theorem setting_etyp (a b a' b' : C.exp) (u t : C.typ) :
+    (setting N a b a' b' u t).etyp = t := by
+  unfold setting; split
+  · rfl
+  · exact assignment_etyp ..
+
 @[simp] theorem pass_etyp (k : Nat) (e : C.exp) : (pass N base k e).etyp = e.etyp := by
   rcases e with ⟨d, t⟩
   cases d with
