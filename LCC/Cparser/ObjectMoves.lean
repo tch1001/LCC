@@ -138,24 +138,83 @@ theorem puts_access : ∀ (ws : List (Block × Int × List Memval)) (m : Mem),
   | [], _ => rfl
   | w :: ws, m => puts_access ws (put w m)
 
+/-- Two memories with the same blocks and permissions, and the same contents in `F`. -/
+structure Matches (F : Block → Int → Prop) (m m' : Mem) : Prop where
+  next : m'.nextblock = m.nextblock
+  access : ∀ b, PMap.get b m'.mem_access = PMap.get b m.mem_access
+  contents : ∀ b o, perm m b o .Max .Nonempty → F b o →
+    ZMap.get o (PMap.get b m'.mem_contents) = ZMap.get o (PMap.get b m.mem_contents)
+
+namespace Matches
+variable {F G : Block → Int → Prop} {m m' m₁ : Mem}
+
+theorem agree (h : Matches F m m') : Agree F m m' :=
+  ⟨h.next, fun b o _ => by rw [h.access], fun b _ => h.access b, h.contents⟩
+
+theorem mono (h : Matches F m m') (hs : ∀ b o, valid_block m b → G b o → F b o) : Matches G m m' :=
+  ⟨h.next, h.access, fun b o hv hg => h.contents b o hv (hs b o (perm_valid_block _ _ _ _ _ hv) hg)⟩
+
+theorem perm_iff (h : Matches F m m') (b : Block) (o : Int) (k : PermKind) (p : Permission) :
+    perm m' b o k p ↔ perm m b o k p := by unfold perm; rw [h.access]
+
+theorem symm (h : Matches F m m') : Matches F m' m :=
+  ⟨h.next.symm, fun b => (h.access b).symm, fun b o hv hf => (h.contents b o ((h.perm_iff ..).mp hv) hf).symm⟩
+
+theorem pointer (h : Matches F m m') : valid_pointer m' = valid_pointer m := by
+  funext b o; exact decide_eq_decide.mpr (h.perm_iff ..)
+
+theorem store (hs : Matches F m m') {c : MemoryChunk} {b : Block} {o : Int} {v : Val}
+    (h : Mem.store c m b o v = some m₁) : ∃ m₁', Mem.store c m' b o v = some m₁' := by
+  unfold Mem.store at h
+  split at h
+  · rename_i ha
+    exact ⟨_, if_pos ⟨fun i hi => (hs.perm_iff ..).mpr (ha.1 i hi), ha.2⟩⟩
+  · contradiction
+
+theorem storebytes (hs : Matches F m m') {b : Block} {o : Int} {vs : List Memval}
+    (h : Mem.storebytes m b o vs = some m₁) : ∃ m₁', Mem.storebytes m' b o vs = some m₁' := by
+  unfold Mem.storebytes at h
+  split at h
+  · rename_i ha
+    exact ⟨_, if_pos (fun i hi => (hs.perm_iff ..).mpr (ha i hi))⟩
+  · contradiction
+
 /-- Equal writes give equal bytes. -/
-theorem Agree.puts : ∀ (ws : List (Block × Int × List Memval)) {F : Block → Int → Prop} {m m' : Mem},
-    Agree F m m' → Agree (fun b o => F b o ∨ Hit ws b o) (puts ws m) (puts ws m')
+theorem put (w : Block × Int × List Memval) (h : Matches F m m') :
+    Matches (fun b o => F b o ∨ Hit [w] b o) (Mem.put w m) (Mem.put w m') where
+  next := h.next
+  access := h.access
+  contents c i hc hw := by
+    have hc : perm m c i .Max .Nonempty := hc
+    rw [(put_put w m).get, (put_put w m').get]
+    split
+    · rename_i he; subst he
+      by_cases hr : w.2.1 ≤ i ∧ i < w.2.1 + w.2.2.length
+      · exact Put.inside hr.1 hr.2
+      · have ho : i < w.2.1 ∨ i ≥ w.2.1 + w.2.2.length := by omega
+        rw [setN_outside w.2.2 _ w.2.1 i ho, setN_outside w.2.2 _ w.2.1 i ho]
+        exact h.contents _ i hc (hw.resolve_right fun k => hr (by simpa [Hit.cons, Hit.nil] using k))
+    · rename_i hne
+      exact h.contents c i hc (hw.resolve_right fun k => hne (by
+        have := (Hit.cons.mp k).resolve_right Hit.nil; exact this.1.symm))
+
+theorem puts : ∀ (ws : List (Block × Int × List Memval)) {F : Block → Int → Prop} {m m' : Mem},
+    Matches F m m' → Matches (fun b o => F b o ∨ Hit ws b o) (Mem.puts ws m) (Mem.puts ws m')
   | [], _, _, _, h => h.mono fun _ _ _ k => k.elim id fun k => absurd k Hit.nil
   | w :: ws, F, m, m', h => by
-      have h₁ := (put_put w m).same (put_put w m') h
-        (W := fun c i => F c i ∨ (c = w.1 ∧ w.2.1 ≤ i ∧ i < w.2.1 + w.2.2.length)) fun _ _ h => h
-      refine (Agree.puts ws h₁).mono fun b o _ k => ?_
+      refine (puts ws (h.put w)).mono fun b o _ k => ?_
       rcases k with k | k
       · exact .inl (.inl k)
-      · exact (Hit.cons.mp k).elim (fun ⟨h, k⟩ => .inl (.inr ⟨h.symm, k⟩)) .inr
+      · exact (Hit.cons.mp k).elim (fun k => .inl (.inr (Hit.cons.mpr (.inl k)))) .inr
+
+end Matches
 
 /-- Other bytes stay. -/
-theorem puts_agree : ∀ (ws : List (Block × Int × List Memval)) (m : Mem),
-    Agree (fun b o => ¬ Hit ws b o) m (puts ws m)
-  | [], m => .refl _ m
+theorem puts_matches : ∀ (ws : List (Block × Int × List Memval)) (m : Mem),
+    Matches (fun b o => ¬ Hit ws b o) m (puts ws m)
+  | [], m => ⟨rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩
   | w :: ws, m => by
-      have h₂ := puts_agree ws (put w m)
+      have h₂ := puts_matches ws (put w m)
       have h₁ := (put_put w m).frame (n := m.nextblock)
         (W := fun b o => Hit [w] b o) fun i h₁ h₂ => ⟨w, .head _, rfl, h₁, h₂⟩
       refine ⟨h₂.next, h₂.access, fun b o hv hn => ?_⟩
@@ -165,7 +224,7 @@ theorem puts_agree : ∀ (ws : List (Block × Int × List Memval)) (m : Mem),
 end LCC.Mem
 
 namespace LCC.Cparser.CSemantics.Objects
-open Mem (Agree puts Hit valid_pointer valid_block)
+open Mem (Matches puts Hit valid_pointer valid_block)
 
 theorem events_append (X Y : Log) : events (X ++ Y) = events X ++ events Y := List.filterMap_append
 
@@ -185,7 +244,7 @@ def MovesAfter {α : Type} (X : Log) (c : Mem → Option (Out α)) : Prop :=
   ∀ m a m₁ L, c m = some (a, m₁, L) →
     (∀ b o, Reads X b o → Reads L b o) ∧ (∀ b o, Writes X b o → Writes L b o) ∧
     events L = events X ∧ ∃ ws, m₁ = puts ws m ∧ (∀ b o, Writes L b o ↔ Writes X b o ∨ Hit ws b o) ∧
-    ∀ F m', Agree F m m' → (∀ b o, Reads L b o → F b o) → (∀ b o, Writes X b o → F b o) →
+    ∀ F m', Matches F m m' → (∀ b o, Reads L b o → F b o) → (∀ b o, Writes X b o → F b o) →
       c m' = some (a, puts ws m', L)
 
 /-- A computation of its own. -/
@@ -288,13 +347,13 @@ theorem MovesAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
   · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
     obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
     cases h₁
-    rw [carrier_same hs fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
+    rw [carrier_same hs.agree fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
   · split at h₁
     · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       cases h₁
-      rw [hs.loadv fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
+      rw [hs.agree.loadv fun i h₁ h₂ => hr _ i ((hY _ i).2 (Reads.span.mpr ⟨rfl, h₁, h₂⟩))]
     · rfl
     · rfl
     · contradiction
@@ -353,7 +412,7 @@ theorem assign_moves {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} :
         constructor <;> (rintro ⟨rfl, h₁, h₂⟩; exact ⟨rfl, h₁, by omega⟩)
       · obtain ⟨m₁', hm'⟩ := hs.storebytes hm
         have hb' : Mem.loadbytes m' c (POfs.unsigned q) (K.size t) = some vs := by
-          rw [hs.loadbytes fun i h₁ h₂ => hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
+          rw [hs.agree.loadbytes fun i h₁ h₂ => hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
           exact hb
         dsimp only
         rw [hv, hb']
@@ -399,7 +458,7 @@ theorem store_moves {t : Ctypes.type} {i : Item} {v : Val} : Moves (store K t i 
       · obtain ⟨m₁', hm'⟩ := hs.store hm
         refine Option.bind_eq_some_iff.mpr ⟨_, hf, Option.bind_eq_some_iff.mpr ⟨n, ?_,
           Option.bind_eq_some_iff.mpr ⟨m₁', ?_, by rw [(Mem.store_put hm').eq]; rfl⟩⟩⟩
-        · rw [carrier_same hs fun i h₁ h₂ =>
+        · rw [carrier_same hs.agree fun i h₁ h₂ =>
             hr _ i (Reads.append.mpr (.inl (Reads.span.mpr ⟨rfl, h₁, h₂⟩)))]
           exact hn
         · simp only [hc, Mem.storev, if_pos hle, hm']
@@ -430,7 +489,7 @@ theorem evalUnary_moves {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     | _ => exact .none
   · split
     · exact MovesAfter.bind (rvalue_moves h) fun _ _ => MovesAfter.step (fun _ _ => (unary_same · ..)) fun _ => by logs_moves
-    · exact MovesAfter.bind (rvalue_moves h) fun _ _ => by logs_moves
+    · exact MovesAfter.bind (load_moves h) fun _ _ => by logs_moves
     · refine MovesAfter.bind h fun i _ => ?_
       refine MovesAfter.fetch fun _ _ _ => MovesAfter.step (fun _ _ => (stepped_same · ..)) fun _ => ?_
       exact MovesAfter.bind store_moves fun _ _ => MovesAfter.fixed fun _ _ => by logs_moves
@@ -560,9 +619,9 @@ theorem Moves.swap {c : Mem → Option (Out α)} {d : Mem → Option (Out β)} (
   obtain ⟨-, -, -, vs, rfl, w₂, s₂⟩ := hd _ _ _ _ h₂
   simp only [Writes.nil, false_or] at w₁ w₂
   have key := fun b o => apart_bytes ha (b := b) (o := o)
-  refine ⟨puts vs m, s₂ _ m (Mem.puts_agree ws m).symm (fun b o h k => ?_) (fun _ _ h => absurd h Writes.nil), ?_⟩
+  refine ⟨puts vs m, s₂ _ m (Mem.puts_matches ws m).symm (fun b o h k => ?_) (fun _ _ h => absurd h Writes.nil), ?_⟩
   · exact ((key b o).1 ((w₁ b o).mpr k)).1 h
-  · rw [s₁ _ (puts vs m) (Mem.puts_agree vs m) (fun b o h k => ?_) (fun _ _ h => absurd h Writes.nil),
+  · rw [s₁ _ (puts vs m) (Mem.puts_matches vs m) (fun b o h k => ?_) (fun _ _ h => absurd h Writes.nil),
       Mem.puts_comm fun b o h k => ?_]
     · exact ((key b o).1 ((w₁ b o).mpr h)).2 ((w₂ b o).mpr k)
     · exact (key b o).2 h ((w₂ b o).mpr k)

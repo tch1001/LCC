@@ -266,7 +266,8 @@ def evalUnary (K : Composites) (op : C.unary_operator) (t : Ctypes.type) (r : Op
           let (v, m, X) ← rvalue K t r
           return (.value (← Cop.sem_unary_operation u v t m), m, X)
       | .same => do
-          let (v, m, X) ← rvalue K t r
+          -- The operand has an arithmetic type. The value is not used here, as in a comma.
+          let (v, m, X) ← load K t r
           return (.value v, m, X)
       | .step d first => do
           let (i, m, X) ← r
@@ -474,8 +475,10 @@ def value (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Val) := do
 def valueAt (Γ : Ctx) (t : Ctypes.type) (m : Mem) (e : C.exp) : Option (Out Val) := do
   converted Γ.names.toComposites (← Γ.type e) t (eval Γ m e)
 
+/-- The truth value of an expression. -/
 def test (Γ : Ctx) (m : Mem) (e : C.exp) : Option (Out Bool) := do
-  let (v, m, X) ← value Γ m e
-  return (← Cop.bool_val v (← Γ.type e) m, m, X)
+  let t ← Γ.type e
+  let (v, m, X) ← rvalue Γ.names.toComposites t (eval Γ m e)
+  return (← Cop.bool_val v t m, m, X)
 
 end LCC.Cparser.CSemantics.Objects

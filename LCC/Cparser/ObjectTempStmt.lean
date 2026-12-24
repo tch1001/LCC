@@ -300,6 +300,9 @@ theorem full_value (hN : N = Γ.names) (e : C.exp) (m : Mem) :
 theorem full_convert (hN : N = Γ.names) (e : C.exp) (t : Ctypes.type) (m : Mem) :
     Ref (Objects.valueAt Γ t m e) (Objects.valueAt Γ t m (full N e)) := by subst hN; exact full_valueAt e t m
 
+theorem full_check (hN : N = Γ.names) (e : C.exp) (m : Mem) :
+    Ref (Objects.test Γ m e) (Objects.test Γ m (full N e)) := by subst hN; exact full_test e m
+
 /-- A step of an initializer has the same value. -/
 theorem step_ref (hN : N = Γ.names) (e : C.exp) (m : Mem) :
     Ref (Objects.value Γ m e) (Objects.value Γ m (step N e)) := by
@@ -336,10 +339,11 @@ theorem passFull_same (e : C.exp) :
 theorem test_simT (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e)) :
     SimT no (Sites Γ' base k (temps Γ.names e).length) w Same (test Γ w.left e)
       (Objects.test Γ' w.right (passFull Γ.names base k e)) := by
-  simp only [test, Objects.test, Ctx.type, passFull_type h.names]
-  refine (value_simT h hR).bind ?_
+  refine SimT.ref ?_ (full_check h.names _ _)
+  simp only [test, Objects.test, Ctx.type, pass_etyp, ← h.names]
+  refine Fits.step fun t ht => (rvalue_simT (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩).1).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-  exact Fits.step fun _ _ => (truth_fits hv _).bind fun _ _ hb => SimT.done hu hX hb
+  exact (truth_fits hv _).bind fun _ _ hb => SimT.done hu hX hb
 
 theorem effect_value (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e)) :
     SimT no (Sites Γ' base k (temps Γ.names e).length) w Any (value Γ w.left e)

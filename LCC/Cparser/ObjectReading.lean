@@ -216,7 +216,7 @@ theorem evalUnary_looks {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
     | _ => exact .none
   · split
     · exact LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.step (fun _ _ => (unary_same · ..)) fun _ => by looks
-    · exact LooksAfter.bind (rvalue_looks h) fun _ _ => by looks
+    · exact LooksAfter.bind (load_looks h) fun _ _ => by looks
     · rename_i h; exact absurd h (hop _ _)
     · exact .none
 
