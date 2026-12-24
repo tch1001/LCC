@@ -69,10 +69,10 @@ theorem total_injective {α : Type} {n : Nat} {known : α → Option Ident} {res
       rw [Pos.toNat_ofNat2 _ (by omega), Pos.toNat_ofNat2 _ (by omega)] at h
       exact hr (by omega)
 
-/-- The tags of the structures and unions that a unit defines. -/
-def tags (p : C.program) : List (Nat × String) := p.filterMap fun g => match g.gdesc with
-  | .Gcompositedef _ id _ _ => some (id.stamp, id.name)
-  | _ => none
+/-- The tags of the structures and unions that a unit declares or defines. -/
+def tags (p : C.program) : List (Nat × String) := (p.filterMap fun g => match g.gdesc with
+  | .Gcompositedecl _ id _ | .Gcompositedef _ id _ _ => some (id.stamp, id.name)
+  | _ => none).eraseDups
 
 def tagOf (t : Atoms.Table) (p : C.program) (i : Nat) : Option Ident :=
   if ((tags p).map (·.2)).Nodup then ((tags p).lookup i).bind (atomOf t) else none
