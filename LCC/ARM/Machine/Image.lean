@@ -21,7 +21,7 @@ def Source.whole {cfg : Config} (s : Source cfg) : Source cfg := { s with progra
 def base : Nat := 0x10000
 
 /-- Load a program that needs nothing from outside. -/
-def place (cfg : Config) (size : Nat) (p : Asm.Program) : Except String A32.Loading :=
+def place [Caller] (cfg : Config) (size : Nat) (p : Asm.Program) : Except String A32.Loading :=
   if cfg.big_endian then .error "images are little-endian"
   else match A32.externals (Genv.globalenv p) with
     | (_,ef) :: _ => .error s!"the program needs {match ef with | .EF_external n _ | .EF_builtin n _ | .EF_runtime n _ => n | _ => "malloc or free"}"
@@ -35,10 +35,10 @@ def code (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except S
   if check then build o size s.whole else compile o s.whole
 
 /-- The code and the first state. -/
-def image (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String (Asm.Program × A32.Loading) :=
+def image [Caller] (o : Options) (size : Nat) (check : Bool) (s : Source o.cfg) : Except String (Asm.Program × A32.Loading) :=
   (code o size check s).bind fun p => (place o.cfg size p).map (p,·)
 
-variable {o : Options} {s : Source o.cfg} {size : Nat} {p : Asm.Program} {r : A32.Loading} {start : A32.MState}
+variable [Caller] {o : Options} {s : Source o.cfg} {size : Nat} {p : Asm.Program} {r : A32.Loading} {start : A32.MState}
 
 theorem place_ok {cfg : Config} (h : place cfg size p = .ok r) : cfg.big_endian = false ∧ A32.externals (Genv.globalenv p) = [] ∧
     A32.load p base size = some r := by
@@ -61,9 +61,9 @@ theorem image_ok {check : Bool} (h : image o size check s = .ok (p,r)) : code o 
     | error => rw [hr] at h; cases h
     | ok => rw [hr] at h; cases h; exact ⟨rfl,hr⟩
 
-/-- The machine that runs the image, which calls no library. -/
-def machine (o : Options) (p : Asm.Program) (r : A32.Loading) (start : A32.MState) : Semantics :=
-  A32.semantics o.cfg.target (A32.closed r) (Adapter.symbols p) start
+/-- The machine that runs the image, which calls no library. The code is read-only. -/
+def machine [Caller] (o : Options) (p : Asm.Program) (r : A32.Loading) (start : A32.MState) : Semantics :=
+  A32.semantics o.cfg.target (A32.closed r) r.fixed (Adapter.symbols p) start
 
 theorem place_surroundings {cfg : Config} (h : place cfg size p = .ok r) (launch : A32.Launch r size start) (calls : Calls) :
     letI : Conf := ⟨cfg⟩
@@ -82,7 +82,7 @@ theorem image_correct (h : image o size true s = .ok (p,r)) (launch : A32.Launch
   obtain ⟨hp,hr⟩ := image_ok h
   have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
       A32.Surroundings Events.syscalls size p r.fixed r.address (A32.closed r) start → ExpandedC.buildWith oracle size t = .ok p →
-      BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) start p))
+      BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) r.fixed start p))
     fun _ _ little A around h => A32.build_backward little A Events.syscalls_ok h around
   exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp))
 
@@ -96,7 +96,7 @@ theorem image_runnable (h : image o size false s = .ok (p,r)) (launch : A32.Laun
   have := oracles_all (o := o) (s := s.whole) (stage := fun oracle t => Conf.cfg.big_endian = false → Agree Events.syscalls →
       A32.Surroundings Events.syscalls size p r.fixed r.address (A32.closed r) start → ExpandedC.compileWith oracle t = .ok p →
       (letI := A32.byteOffsets; ExpandedC.Runnable oracle (Events.external_call Conf.cfg Events.syscalls) t size) →
-      BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) start p))
+      BackwardSimulation (ExpandedC.semantics t) (A32.running (A32.closed r) r.fixed start p))
     fun _ _ little A around h enough => A32.compile_backward little A Events.syscalls_ok h enough around
   exact this (place_ok hr).1 (@Upper.syscalls_agree ⟨o.cfg⟩) (place_surroundings hr launch _) (checked_ok (show checked _ _ = _ from hp)) enough
 

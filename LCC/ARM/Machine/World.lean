@@ -46,6 +46,11 @@ theorem World.congr (h : World A fixed address library ge mem) (hm : ∀ x, fixe
     World A fixed address library ge mem' :=
   ⟨h.symbol, fun b f hf => let ⟨base, hb, hp⟩ := h.internal b f hf; ⟨base, hb, hp.congr hm⟩, h.external⟩
 
+theorem World.widen {fixed' : Address → Prop} (h : World A fixed address library ge mem) (sub : ∀ x, fixed x → fixed' x) :
+    World A fixed' address library ge mem :=
+  ⟨h.symbol, fun b f hf => let ⟨base, hb, hp⟩ := h.internal b f hf
+    ⟨base, hb, hp.aligned, hp.small, hp.code, fun k hk => sub _ (hp.fixed k hk), hp.outside⟩, h.external⟩
+
 theorem World.mono {A' : Place} (h : World A fixed address library ge mem) (sub : ∀ b a, A b = some a → A' b = some a) :
     World A' fixed address library ge mem := by
   refine ⟨fun id b a hs ha => sub _ _ (h.symbol id b a hs ha), fun b f hf => ?_, fun b ef hf => ?_⟩

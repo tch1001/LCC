@@ -52,8 +52,8 @@ structure Loading where
   limit : Nat
   start : MState
 
-/-- The addresses of the code, which nothing writes. -/
-def Loading.fixed (r : Loading) : Address → Prop := Reserved r.lo r.mid
+/-- The addresses of the code and below, which nothing writes. -/
+def Loading.fixed (r : Loading) (x : Address) : Prop := x.toNat < r.mid
 
 def Loading.entry (r : Loading) (a : Address) : Option ExternalFunction := (r.entries.find? (·.1 == a)).map (·.2)
 
@@ -133,14 +133,14 @@ theorem add_toNat {a : Address} {k size mid : Nat} (h : a.toNat + size ≤ mid) 
   rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
 
 theorem checkFunction_ok (h : checkFunction r f base = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 32) :
-    Placed r.fixed r.address r.entry r.start.mem f base := by
+    Placed (Reserved r.lo r.mid) r.address r.entry r.start.mem f base := by
   simp only [checkFunction, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨al, check⟩, lower⟩, upper⟩, code⟩, own⟩ := h
   refine ⟨al, check, ?_, fun k hk => ?_, fun k hk => ⟨?_, fun e => ?_⟩⟩
   · split at code
     · exact ⟨_, by assumption, holdsCode_ok code⟩
     · contradiction
-  · rw [Loading.fixed, Reserved, add_toNat upper hk small]
+  · rw [Reserved, add_toNat upper hk small]
     omega
   · have e := add_toNat upper hk small
     unfold Loading.entry
@@ -163,7 +163,7 @@ theorem mem_externals {ef : ExternalFunction} (h : ge.find_funct_ptr b = some (.
   List.mem_filterMap.mpr ⟨_, PTree.elements_correct _ _ _ (Genv.funct_ptr_def h), rfl⟩
 
 theorem checkWorld_ok (h : checkWorld r ge A = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 32) (hi : r.address = addresses ge A) :
-    World A r.fixed r.address r.entry ge r.start.mem := by
+    World A (Reserved r.lo r.mid) r.address r.entry ge r.start.mem := by
   simp only [checkWorld, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨fns, exts⟩ := h
   refine ⟨?_, ?_, ?_⟩
@@ -329,14 +329,14 @@ theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data 
       · rw [values _ (by omega) (by omega)]; exact value
     refine ⟨placeAt c q, stack.trans (congrArg some hq), ?_, rel.alloc alloc, ?_⟩
     · rw [hl]
-      refine ((checkWorld_ok world pos (show mid < 2 ^ 32 by omega) rfl).congr fun x hx => codes x hx.1 hx.2).move fun b a lt h => ?_
+      refine (((checkWorld_ok world pos (show mid < 2 ^ 32 by omega) rfl).congr fun x hx => codes x hx.1 hx.2).widen fun _ h => h.2).move fun b a lt h => ?_
       have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ (next ▸ lt)
       rw [placeOf, placeAt, if_neg ne] at h
       rw [placeAt, if_neg ne, h]
     · refine (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
         (by omega) (by omega) (by omega) (alignedAt q qal) fun b o a hp ha => ?_
       intro hx
-      have hx : (a + BitVec.ofInt 32 o).toNat < mid := hx.2
+      have hx : (a + BitVec.ofInt 32 o).toNat < mid := hx
       have inv := Mem.perm_alloc_inv _ _ _ _ _ alloc b o _ _ hp
       split at inv
       · subst b
