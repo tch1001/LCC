@@ -74,7 +74,7 @@ end LCC.AArch64
 namespace LCC.AArch64
 open LinearBackend Smallstep
 
-private def symbols : Asmgen.Symbols := ⟨fun _ => false, fun _ _ => true⟩
+private def symbols : Asmgen.Symbols := { relocatable := fun _ => false, aligned := fun _ _ => true }
 
 private def mainOnly (code : Linear.code) (size : Int := 0) : Linear.program :=
   ⟨[(.xH, .Gfun (.Internal ⟨signature_main, size, code⟩))], [.xH], .xH⟩

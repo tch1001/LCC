@@ -142,7 +142,7 @@ private def b : Stacklayout.Bounds :=
 #guard (Stacklayout.make_env b).fe_stack_data == 72
 #guard (Stacklayout.make_env b).fe_size == 128
 
-private def symbols : Symbols := ⟨fun _ => false, fun _ _ => true⟩
+private def symbols : Symbols := { relocatable := fun _ => false, aligned := fun _ _ => true }
 private def fn : Mach.Function :=
   ⟨signature_main, [.Mgetparam 0 .Tint .R1, .Mop (.Ointconst 42) [] .R0,
     .Mcall signature_main (.inr .xH), .Mgetparam 4 .Tint .R2, .Mreturn], 16, 0, 8⟩

@@ -17,7 +17,7 @@ open LtlBackend Smallstep Target
   thumb := false
   debug := g
 
-private def symbols : Asmgen.Symbols := ⟨fun _ => false, fun _ _ => true⟩
+private def symbols : Asmgen.Symbols := { relocatable := fun _ => false, aligned := fun _ _ => true }
 
 private def relocation := Asm.Relocation.ofLow fun _ _ ofs => I64.zero_ext 12 ofs
 
