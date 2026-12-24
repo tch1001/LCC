@@ -145,6 +145,18 @@ theorem params_types : ∀ {ps qs : List (C.ident × C.typ)},
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
 include hK in
+theorem paramReads_types : ∀ {ps qs : List (C.ident × C.typ)},
+    (ps.map fun p => N.type p.2) = (qs.map fun p => N'.type p.2) →
+      ∀ vs, paramReads N' qs vs = paramReads N ps vs
+  | [], [], _, vs => by cases vs <;> rfl
+  | (_, t) :: ps, (_, u) :: qs, h, vs => by
+      simp only [List.map_cons, List.cons.injEq] at h
+      cases vs with
+      | nil => rfl
+      | cons v vs => simp only [paramReads, paramReads_types h.2, h.1, hK]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp at h
+
+include hK in
 theorem bindParams_types {ν : Nat → Nat} : ∀ {ps qs : List (C.ident × C.typ)},
     (ps.map fun p => N.type p.2) = (qs.map fun p => N'.type p.2) →
       ∀ E vs m, bindParams N' qs (E.map fun s => (ν s.1, s.2)) vs m = bindParams N ps E vs m
@@ -250,7 +262,7 @@ theorem validateFun_run (h : validateFun N N' f g) (vs : List Val) (m : Mem) :
         others (by rw [hl, k₁]; exact hd) hs fun p hp => by rw [hρ]; exact hp
       have hnil : ∀ N : Names, sizes N false [] = some [] := fun _ => rfl
       simp only [hnil, Option.bind_eq_bind, Option.bind_some, List.append_nil, he, allocate_others,
-        bindParams_types hK hp, List.length_map]
+        bindParams_types hK hp, paramReads_types hK hp, List.length_map]
       refine bind_congr fun m₂ => ?_
       have hΓ : Ctx.Fits ⟨N, Λ, φ, (allocate ds m).1⟩ N (paired f g) :=
         ⟨rfl, by rw [hl]; exact allocate_stamps ds m⟩
