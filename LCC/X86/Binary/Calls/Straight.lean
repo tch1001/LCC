@@ -222,6 +222,62 @@ theorem derived_known {w : World} {ge f i d ss rs m rs' m'} (hi : derived i = so
     · trivial
   all_goals exact nomatch hi
 
+theorem Scalar.addl {a b : Val} (ha : Scalar a) (hb : Scalar b) : Scalar (Val.addl a b) := by
+  cases a <;> cases b <;> first
+    | exact (ha _ _ rfl).elim
+    | exact (hb _ _ rfl).elim
+    | exact .undef
+    | exact .long
+
+theorem Scalar.subl {a b : Val} (ha : Scalar a) : Scalar (Val.subl a b) := by
+  cases a <;> cases b <;> first
+    | exact (ha _ _ rfl).elim
+    | exact .undef
+    | exact .long
+
+theorem parts_scalar {ge : genv} {rs : regset} {b : Option Ireg} {x : Option (Ireg × Int)} {n : Int}
+    (h : ∀ r ∈ parts (.Addrmode b x (.inl n)), Scalar (rs (.IR r))) :
+    Scalar (eval_addrmode64 ge (.Addrmode b x (.inl n)) rs) := by
+  refine Scalar.addl ?_ (Scalar.addl ?_ .long)
+  · cases b with
+    | none => exact .long
+    | some r => exact h r (List.mem_append_left _ (.head _))
+  · cases x with
+    | none => exact .long
+    | some p =>
+      obtain ⟨r,k⟩ := p
+      dsimp only
+      split
+      · exact h r (List.mem_append_right _ (.head _))
+      · exact s_mull
+
+/-- A result computed from numbers is a number. -/
+theorem derived_scalar {ge f i d ss rs m rs' m'} (hi : derived i = some (d,ss))
+    (hx : exec ge f i rs m = .Next rs' m') (h : ∀ r ∈ ss, Scalar (rs (.IR r))) :
+    Scalar (rs' (.IR d)) := by
+  have key : ∀ {d v}, Scalar v → Scalar (Pregmap.set (.IR d) v rs (.IR d)) := by
+    intro d v hv
+    simpa [Pregmap.set] using hv
+  cases i
+  case Pmov_rr => cases hi; cases hx; exact key (h _ (.head _))
+  case Paddq_ri => cases hi; cases hx; exact key (.addl (h _ (.head _)) .long)
+  case Psubq_ri => cases hi; cases hx; exact key (.subl (h _ (.head _)))
+  case Psubq_rr => cases hi; cases hx; exact key (.subl (h _ (.head _)))
+  case Pleaq d a =>
+    obtain ⟨b,x,c⟩ := a
+    cases c with
+    | inl n => cases hi; cases hx; exact key (parts_scalar h)
+    | inr => exact nomatch hi
+  case Pcmov c d s =>
+    cases hi; cases hx
+    refine key ?_
+    split
+    · split
+      · exact h _ (.tail _ (.head _))
+      · exact h _ (.head _)
+    · exact .undef
+  all_goals exact nomatch hi
+
 theorem Scalar.clean {w : World} {v : Val} {x : Word} (h : Scalar v) (hr : Rel w v x) : Clean w v x :=
   hr.clean fun b o e => (h b o e).elim
 
@@ -405,9 +461,14 @@ private theorem Facts.lowered_known {E : Env} {ge : genv} (good : E.Good ge) {rs
       exact h.link hl
   · intro r hr
     rcases List.mem_append.mp hr with hr | hr
-    · obtain ⟨d,hd,he⟩ := List.mem_map.mp hr
-      obtain rfl := num_inj he
-      exact integral_scalar hd hx
+    · rcases List.mem_append.mp hr with hr | hr
+      · obtain ⟨d,hd,he⟩ := List.mem_map.mp hr
+        obtain rfl := num_inj he
+        exact integral_scalar hd hx
+      · obtain ⟨⟨d,ss⟩,hd,he⟩ := List.mem_map.mp hr
+        obtain rfl := num_inj he
+        obtain ⟨hd,hs⟩ := Option.filter_eq_some_iff.mp (Option.mem_toList.mp hd)
+        exact derived_scalar hd hx fun r hr => h.plain r (of_decide_eq_true hs r hr)
     · obtain ⟨hr,hn⟩ := List.mem_filter.mp hr
       rw [L.same r (of_decide_eq_true hn)]
       exact h.plain r hr

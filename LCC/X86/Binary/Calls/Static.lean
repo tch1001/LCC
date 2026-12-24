@@ -367,7 +367,8 @@ def Abs.after (A : Abs) (i : Asm.Instruction) (ops : List Op) : Abs :=
   { A with
     kept := A.kept.filter (· ∉ t)
     link := A.links i || (A.link && decide ((0 : Reg) ∉ t))
-    plain := ints ++ A.plain.filter (· ∉ t)
+    plain := ints ++ ((derived i).filter fun x => decide (∀ r ∈ x.2, num r ∈ A.plain)).toList.map (num ·.1) ++
+      A.plain.filter (· ∉ t)
     clean := ints ++ ((derived i).filter fun x => decide (∀ r ∈ x.2, num r ∈ A.clean)).toList.map (num ·.1) ++
       A.clean.filter (· ∉ t)
     short := ops.foldl Op.short A.short

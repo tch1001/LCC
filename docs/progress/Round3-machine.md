@@ -342,6 +342,55 @@ Surveys by hand of other programs, PIE and ET_EXEC:
   are accepted with a run (31042, 24505, 233087 and 50433 steps, output as native). With the
   original loops, and for chomp, fftw and vmach, 10^6 steps are not enough.
 
+## Static acceptance: which check refuses what
+
+`tests/binary-survey.sh` compiles the 84 programs of `tests/c` with `lcc` as PIE and as ET_EXEC and asks
+`tests/BinaryCallsSurvey.lean` for the first check that fails. Nothing is executed, neither the Asm nor the image. A program
+counts as static only if both images are accepted by `checkImage` (or by `checkImageRaw` when it copies bytes without a
+value). "run" means: the certificates are accepted, but some lines are guarded, so `checkImageRun` and its relatives
+have to evaluate the Asm once. The table says nothing about whether the program has a behavior in the semantics (19 has
+none) and whether such a run ends within the fuel. Result at b823fd7 (2026-12-24, the takeover):
+
+```
+programs: 84, static: 44, with a run of the Asm at best: 29, refused: 11
+refused   5  not certified (va_arg, variadic definitions)    22 51 65 75 76
+refused   2  instruction without a machine form (bsr)        67 82
+refused   1  call through a register that is not clean       49
+refused   2  volatile variable                               61 80
+refused   1  function iabs (variadic)                        63
+run      15  load through a pointer with an index            09 27 30 36 44 45 46 54 57 58 62 66 68 71 77
+run      10  store through a pointer with an index           09 27 30 36 44 45 46 68 71 77
+run      10  comparison or difference of addresses           10 12 27 50 52 55 58 70 71 77
+run       8  load through a pointer                          10 12 27 36 45 46 50 71
+run       6  copy of bytes through an unknown address        11 21 53 62 77 78
+run       4  store through a pointer                         10 36 45 46
+run       4  call through a register                         31 70 78 81
+run       2  string move                                     68 77
+run       1  store of a float through a pointer              39
+run       3  code of __compcert_i64_dtou or _utod            55 57 79
+```
+
+A program appears in every class of which it has a line. With `-lines` the script prints each guarded line with the
+facts of its certificate.
+
+What each class would need:
+
+* *Pointers with an index, and pointers read from memory* (`a[i]`, `p->next`, `*p++` in a loop). The condition of the
+  guard is that the access stays in the data of an active frame, in a variable or in a block of `malloc`. It does not
+  follow from the behavior of the expanded Asm: there a store through `a + i` over a saved register, a back link or the
+  return address of `main` has a step, and the theorem's conclusion would be false for such a program. So the condition
+  is a consequence of the memory safety of the source program only, and it has to come through the compiler: the
+  invariant of `Stackingproof` (a Linear stack block is the data area `[fe_stack_data, ...)` of the Mach frame) would
+  have to be exported as a property of the Asm run. Those modules are frozen. The request is on the board. Without it
+  the checker would need bounds on indices (intervals and loop conditions), which was not attempted.
+* *Calls through a register*. The Asm value has to be the first instruction of a function. A clean code pointer is
+  related to the machine word `address + offset`, where the offset of Asm counts instructions and that of the machine
+  bytes, so offset 0 is needed and `Clean` does not give it: `leaq 1(%r8), %r8` keeps a register clean. The pointers of 31, 78 and 81 are read
+  from writable tables, so a fact about registers alone does not help; all variables would have to hold entries only,
+  and then `p + 1` could not be stored to a variable any more, which programs accepted today do.
+* *Conversion functions of libcompcert.a*. The path through their code depends on the argument, and Asm has a step
+  also for an argument without a value. The certificate has no fact "this register holds a number".
+
 ## Next steps
 
 1. Addresses of locals in variables and in blocks of `malloc`, and function pointers read from local
@@ -397,3 +446,6 @@ Surveys by hand of other programs, PIE and ET_EXEC:
   `tests/binary-check.sh`, `tests/binary-loop.sh`, `tests/loop-trace.sh` status 0. `tests/binary-calls.sh` in two halves: the first
   (82 images of 41 sources) status 0; the second is running. With `Perform.lean`: `lake build LCC` status 0,
   `tests/BinaryCalls.lean` passes (88 theorems).
+* 2026-12-24 16:20 · Takeover by another agent. Tip b823fd7, clean tree. `lake build LCC`: "Build completed
+  successfully (3026 jobs)". The result of the second half of `tests/binary-calls.sh` of the entry above was never
+  recorded. `tests/binary-survey.sh` and `tests/BinaryCallsSurvey.lean`: the table of refusals above.
