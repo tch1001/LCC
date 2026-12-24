@@ -5,6 +5,7 @@
 -/
 import LCC.Cparser.ElabObjectFunProof
 import LCC.Cparser.ObjectLinkAtoms
+import LCC.Cparser.ObjectTempAtoms
 
 namespace LCC.Cparser.ElabProof.Objects
 
@@ -564,11 +565,13 @@ theorem validate_behave {src : List definition} {p : C.program} (h : validate sr
   (((validate_typed h).sound (numbered_atom src p) n).2 X).trans
     (CSemantics.Objects.runLinked_atoms (numbered_distinct src p) .default X n p)
 
-/-- Soundness for units with functions that return structures. The typed
-    side has the atoms of the source for the tags of structures. -/
+/-- **Soundness for units with functions that return structures.** Such a
+    unit from Elab has the same exit value and the same events on both sides,
+    at every budget. -/
 theorem validateTemps_behave {src : List definition} {p : C.program}
     (h : validateTemps src p = true) (X : CSemantics.Objects.Model) (n : Nat) :
-    behave X n src true = CSemantics.Objects.Temp.runLinked X n p (numbered src p) := by
+    behave X n src true = CSemantics.Objects.Temp.runLinked X n p := by
+  rw [← CSemantics.Objects.Temp.runLinked_atoms (numbered_distinct src p) .default]
   obtain ⟨N, hn, typed⟩ := validateTemps_typed h
   rw [CSemantics.Objects.Temp.runLinked, hn]
   exact (typed.sound (numbered_atom src p) n).2 X

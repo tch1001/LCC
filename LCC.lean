@@ -387,6 +387,17 @@ import LCC.Cparser.ObjectLinkAtoms
 import LCC.Cparser.ObjectModel
 import LCC.Cparser.ObjectConsole
 import LCC.Cparser.ObjectBuiltin
+import LCC.Cparser.ObjectTemp
+import LCC.Cparser.ObjectHide
+import LCC.Cparser.ObjectTempAtoms
+import LCC.Cparser.ObjectPass
+import LCC.Cparser.ObjectTempSim
+import LCC.Cparser.ObjectTempMemory
+import LCC.Cparser.ObjectTempExpr
+import LCC.Cparser.ObjectTempStmt
+import LCC.Cparser.ObjectTempCall
+import LCC.Cparser.ObjectTempProof
+import LCC.Cparser.ObjectTempDriver
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter

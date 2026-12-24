@@ -291,7 +291,7 @@ theorem validate_behaves_iff {src : List definition} {p : C.program} (h : valida
 /-- The same for units with functions that return structures. -/
 theorem validateTemps_behaves_iff {src : List definition} {p : C.program}
     (h : validateTemps src p = true) {X : CSemantics.Objects.Model} {t : Trace} {r : Int32} :
-    Behaves X src t r true ↔ CSemantics.Objects.Temp.Behaves X p t r (numbered src p) := by
+    Behaves X src t r true ↔ CSemantics.Objects.Temp.Behaves X p t r := by
   simp only [Behaves, CSemantics.Objects.Temp.Behaves, validateTemps_behave h]
 
 end LCC.Cparser.ElabProof.Objects

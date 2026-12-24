@@ -14,12 +14,6 @@ variable {N : Names} {base : Nat} {f : C.fundef} {w u : World}
 
 /-! ## The normal form of a function -/
 
-/-- The objects of the function are below `base`, and those for the results
-    have a size. -/
-def placed (N : Names) (base : Nat) (f : C.fundef) : Bool :=
-  (frame f ++ nested f.fd_body).all (fun p => decide (p.1.stamp < base)) &&
-    (stmtTemps N f.fd_body).all fun t => (N.type t).isSome
-
 /-- The names and types of the objects for the results. -/
 def slotsFor (base k : Nat) : List C.typ → List (C.ident × C.typ)
   | [] => []
