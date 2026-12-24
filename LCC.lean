@@ -386,6 +386,7 @@ import LCC.Cparser.ObjectLinkProof
 import LCC.Cparser.ObjectLinkAtoms
 import LCC.Cparser.ObjectModel
 import LCC.Cparser.ObjectConsole
+import LCC.Cparser.ObjectBuiltin
 import LCC.Cparser.CleanupSemantics
 import LCC.Cparser.CleanupBufferProof
 import LCC.X86.TargetPrinter
@@ -591,3 +592,4 @@ import LCC.Driver.Integration.CallTyped
 import LCC.Driver.Integration.ScalarTyped
 import LCC.X86.AsmexpandProof.Fast
 import LCC.Driver.Integration.ObjectTyped
+import LCC.Driver.Integration.ObjectPipeline
