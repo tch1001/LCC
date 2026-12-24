@@ -9,6 +9,7 @@ int printf(const char *, ...);
 int fprintf(FILE *, const char *, ...);
 int puts(const char *);
 int putchar(int);
+int getchar(void);
 int putc(int, FILE *);
 int fputc(int, FILE *);
 #endif

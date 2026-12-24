@@ -9,10 +9,16 @@ linked by lcc-arm, in both orders.
 No assembler, linker or library is involved in the executable. The emulator
 does what the kernel does: it reads the program headers, maps the segments with
 their rights and a stack, fills the registers with garbage, starts at the entry
-point and knows one system call, exit_group. The exit status must agree with the
-same source compiled by clang -O0. Programs that need a library are refused by
-the compiler and counted apart, by what they need. If the stack of a program has
-no static bound, 1 MiB is assumed.
+point and knows three system calls: exit_group, and write and read of one byte
+on standard output and standard input. Output and exit status must agree with
+the same source compiled by clang -O0, or by upstream CompCert where clang
+refuses it, and linked with the library of tests/arm-run.py. The program under
+test gets its library from the headers of tests/arm-static/include: C code over
+putchar and getchar, compiled with it. A program that declares write or strlen
+itself gets tests/arm-static/libc.c as one more file. A file NAME.in next to
+NAME.c is the input. Programs that need more are refused by the compiler and
+counted apart, by what they need. If the stack of a program has no static
+bound, 1 MiB is assumed.
 Needs what tests/arm-run.py needs.
 """
 from concurrent.futures import ProcessPoolExecutor
@@ -34,11 +40,14 @@ run = importlib.util.module_from_spec(spec)
 sys.modules["arm_run"] = run  # for pickle
 spec.loader.exec_module(run)
 PAGE, TOP, SPACE = 4096, 0xBEFFF000, 1 << 23
+INCLUDE = ROOT / "tests/arm-static/include"
+LIBC = ROOT / "tests/arm-static/libc.c"
 
 
 class Process:
-    def __init__(self, target, image, seed=1):
+    def __init__(self, target, image, given=b"", seed=1):
         data, chance = image.read_bytes(), random.Random(seed)
+        self.out, self.given, self.writable = [], list(given), []
         header = struct.unpack_from("<16sHHIIIIIHHHHHH", data)
         ident, kind, machine, version, entry, phoff, _, flags, _, phentsize, phnum = header[:11]
         if ident[:7] != b"\x7fELF\1\1\1" or (kind, machine, version, phentsize) != (2, 40, 1, 32) or flags >> 24 != 5 or entry % 4:
@@ -54,6 +63,8 @@ class Process:
             lo, hi = addr // PAGE * PAGE, -(-(addr + memsz) // PAGE) * PAGE
             m.mem_map(lo, hi - lo, sum(u for bit, u in ((4, uc.UC_PROT_READ), (2, uc.UC_PROT_WRITE), (1, uc.UC_PROT_EXEC)) if rights & bit))
             m.mem_write(addr, data[off:off + filesz])
+            if rights & 2:
+                self.writable.append(range(addr, addr + memsz))
         m.mem_map(TOP - SPACE, SPACE, uc.UC_PROT_READ | uc.UC_PROT_WRITE)
         m.reg_write(arm.UC_ARM_REG_C1_C0_2, m.reg_read(arm.UC_ARM_REG_C1_C0_2) | (15 << 20))
         m.reg_write(arm.UC_ARM_REG_FPEXC, 1 << 30)
@@ -69,12 +80,25 @@ class Process:
         self.entry = entry
 
     def interrupt(self, m, number, _):
-        if number == 2 and m.reg_read(arm.UC_ARM_REG_R7) == 248:
-            self.status = m.reg_read(arm.UC_ARM_REG_R0) & 255
+        call = m.reg_read(arm.UC_ARM_REG_R7) if number == 2 else None
+        file, at, count = (m.reg_read(arm.UC_ARM_REG_R0 + n) for n in range(3))
+        if call == 248:
+            self.status = file & 255
             if m.reg_read(arm.UC_ARM_REG_SP) != self.sp:
                 self.error = "stack pointer not restored"
+        elif call == 4 and (file, count) == (1, 1):
+            self.out.append(bytes(m.mem_read(at, 1)))
+            m.reg_write(arm.UC_ARM_REG_R0, 1)
+            return
+        elif call == 3 and (file, count) == (0, 1) and any(at in r for r in self.writable):
+            if self.given:
+                m.mem_write(at, bytes([self.given.pop(0)]))
+                m.reg_write(arm.UC_ARM_REG_R0, 1)
+            else:
+                m.reg_write(arm.UC_ARM_REG_R0, 0)
+            return
         else:
-            self.error = f"exception {number}"
+            self.error = f"exception {number}" if call is None else f"system call {call}({file}, {at:#x}, {count})"
         m.emu_stop()
 
     def run(self, limit):
@@ -84,7 +108,7 @@ class Process:
             raise RuntimeError(f"{e} at {self.uc.reg_read(arm.UC_ARM_REG_PC):#x}")
         if self.error or self.status is None:
             raise RuntimeError(self.error or "time limit")
-        return self.status
+        return b"".join(self.out), self.status
 
 
 def one(source, target, libs, work, stack, limit=600):
@@ -93,8 +117,10 @@ def one(source, target, libs, work, stack, limit=600):
     flags = [] if source.is_dir() else run.flags_of(source)
     image = base.with_name(base.name + ".elf")
     inputs = [base.with_name(f"{base.name}-{s.stem}.i") for s in sources]
+    include = ["-nostdinc", "-I", INCLUDE, "-I", run.COMPCERT / "runtime/include", *(f for f in flags if f.startswith("-D"))]
     for s, i in zip(sources, inputs):
-        run.preprocess(s, target, flags, run.headers(flags), i)
+        run.preprocess(s, target, flags, include, i)
+    given = source.with_suffix(".in").read_bytes() if source.with_suffix(".in").is_file() else b""
     options = [f for f in flags if not f.startswith(("-D", "-std="))]
 
     def compile(*bound, order=1):
@@ -104,27 +130,48 @@ def one(source, target, libs, work, stack, limit=600):
 
     verdict = "pass"
     code, message = compile("-stack", stack)
+    needs = re.search(r"needs (\w+)", message) if code else None
+    if needs and needs.group(1) in ("write", "strlen") and len(inputs) == 1:
+        inputs.append(base.with_name(base.name + "-libc.i"))
+        run.preprocess(LIBC, target, flags, include, inputs[-1])
+        verdict = "pass, with libc.c"
+        code, message = compile("-stack", stack)
     if code and "stack" in message and len(inputs) == 1:
         verdict = "pass, stack not checked"
         code, message = compile()
     if code:
         needs = re.search(r"needs (\w+)", message)
         return ("refused: needs " + needs.group(1) if needs else "refused"), message.strip()
-    got = Process(target, image).run(limit)
+    got = Process(target, image, given).run(limit)
     if len(inputs) > 1:
         code, message = compile("-stack", stack, order=-1)
-        if code or Process(target, image).run(limit) != got:
+        if code or Process(target, image, given).run(limit) != got:
             return "FAIL", "in the other order: " + message.strip()
-    refs, ref_image = [i.with_suffix(".ref.o") for i in inputs], base.with_name(base.name + ".ref.elf")
+    refs, ref_image = [base.with_name(f"{base.name}-{s.stem}.ref.o") for s in sources], base.with_name(base.name + ".ref.elf")
     for s, ref in zip(sources, refs):
-        run.sh(*target.clang, "-w", "-O0", "-ffp-contract=off", "-fno-builtin", *run.headers([]),
-               "-isystem", run.sh("clang", "-print-resource-dir").decode().strip() + "/include",
-               *(f for f in flags if f.startswith(("-D", "-std="))), "-c", "-o", ref, s)
+        try:
+            run.sh(*target.clang, "-w", "-O0", "-ffp-contract=off", "-fno-builtin", "-nostdinc", "-I", run.HERE / "include",
+                   "-isystem", run.sh("clang", "-print-resource-dir").decode().strip() + "/include",
+                   *(f for f in flags if f.startswith(("-D", "-std="))), "-c", "-o", ref, s)
+        except RuntimeError as e:
+            # As in tests/arm-run.py: where clang refuses the source, the reference is upstream CompCert.
+            if not (run.UPSTREAM / "ccomp").exists():
+                return "no reference", str(e).splitlines()[0]
+            run.preprocess(s, target, flags, run.headers(flags), ref.with_suffix(".i"))
+            run.ccomp(target, options, ref.with_suffix(".i"), ref.with_suffix(".s"))
+            run.sh(*target.clang, "-c", "-o", ref, ref.with_suffix(".s"))
     run.link(target, [*refs, *libs], ref_image)
-    out, want = run.Machine(target, ref_image).run(limit)
-    if out:
-        return "FAIL", "the reference has output"
-    return (verdict, "") if got == want else ("FAIL", f"status {got} instead of {want}")
+    reference = run.Machine(target, ref_image)
+    reference.given = list(given)
+    want = reference.run(limit)
+    if source.stem in run.UNDEFINED and got[1] == want[1]:
+        return "undefined", run.UNDEFINED[source.stem]
+    if got[1] != want[1]:
+        return "FAIL", f"status {got[1]} instead of {want[1]}"
+    if got == want:
+        return verdict, ""
+    at = next((k for k, (a, b) in enumerate(zip(got[0], want[0])) if a != b), min(len(got[0]), len(want[0])))
+    return "FAIL", f"output at byte {at}: {got[0][max(at - 60, 0):at + 60]!r} instead of {want[0][max(at - 60, 0):at + 60]!r}"
 
 
 def job(args):
