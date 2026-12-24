@@ -11,7 +11,7 @@ inductive Truth (defs : Macros) : Test → Bool → Prop
       Truth defs (.anyDefined terms) b
   | expression : Resolves defs ts resolved →
       Expands defs [] resolved out → Expression.Evaluates (compact out) n →
-      Truth defs (.expression ts) (n != 0)
+      Truth defs (.expression ts) (n.value != 0)
 
 inductive Chooses (defs : Macros) : Bool → Condition → Bool → Prop
   | inactive : Chooses defs false test false

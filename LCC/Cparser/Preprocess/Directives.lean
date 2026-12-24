@@ -217,7 +217,7 @@ def evalTest (fuel : Nat) (defs : Macros) : Test → Option Bool
     let resolved ← resolveDefined defs ts
     let out ← expand defs [] fuel resolved
     let n ← Expression.eval fuel (compact out)
-    return n != 0
+    return n.value != 0
 
 def evaluate (fuel : Nat) (defs : Macros) (test : Condition) : Option Bool :=
   (evalTest fuel defs test.2).map (fun b => test.1 != b)
