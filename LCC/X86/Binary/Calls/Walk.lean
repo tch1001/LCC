@@ -226,7 +226,7 @@ theorem Waits.stuck {E : Env} {ge : genv} (good : E.Good ge) {rs m s x st'} (h :
   rw [h.pc] at hp
   cases hp
   rw [(good.imports f hm x hx).2] at hf
-  exact nomatch hf
+  cases hf
 
 theorem Arrives.matched {E : Env} {ge : genv} (good : E.Good ge) {st st' s} (h : Arrives E st s)
     (ht : tick exec ge st = some st') : Match E st s := by
@@ -248,7 +248,7 @@ theorem Arrives.internal {E : Env} {ge : genv} (good : E.Good ge) {rs m s b o fn
     rw [h.pc] at hp
     cases hp
     rw [(good.imports f hm x hx).2] at hf
-    exact nomatch hf
+    cases hf
 
 /-- An Asm execution with all its states, except the last one. -/
 inductive Path (ge : genv) : Asm.State → List Asm.State → Asm.State → Prop

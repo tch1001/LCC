@@ -78,7 +78,7 @@ structure Parts.Lists (L : Parts) (p : Asm.program) (T : List Fn) (V : List Var)
   code : ∀ a xs, L.code a xs ↔ ∃ f ∈ T, (a,xs) ∈ f.texts
   data : ∀ bias, (L.fixed → bias = 0) → ∀ a xs, L.data bias a xs ↔ ∃ v ∈ V, v.addr = a ∧ v.load bias = xs
   fixed : ∀ f ∈ T, f.fixed = true → L.fixed
-  gate : ∀ a name sg, L.gate a name sg ↔ ∃ f ∈ T, ∃ x ∈ f.imports, x.addr = a ∧ x.name = name ∧ x.sig = sg
+  gate : ∀ a name sg, L.gate a name sg ↔ ∃ f ∈ T, ∃ x ∈ f.imports, x.helper = none ∧ x.addr = a ∧ x.name = name ∧ x.sig = sg
 
 theorem Parts.Lists.caller {L : Parts} {p T V} (h : L.Lists p T V) {bias depth s} :
     Caller L bias depth s ↔ (L.fixed → bias = 0) ∧ Entry p T V bias depth s := by

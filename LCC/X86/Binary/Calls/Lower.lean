@@ -71,7 +71,7 @@ def Op.writes : Op → List Reg
   | .constant k d _ => if k = some .cmp ∨ k = some .test then [] else [d]
   | .mulPair .. | .divPair .. => [0,2]
   | .extend _ => [2]
-  | .store .. | .jmp .. | .jmpReg _ => []
+  | .store .. | .jmp .. | .jmpReg _ | .constantV .. => []
   | .call _ | .callReg _ | .ret => [rsp]
   | .movs .. => [1,6,7]
 
@@ -131,6 +131,7 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     cases h
     exact Move.exec_writes hr
   | vector => cases h; exact Vector.exec_writes hr
+  | constantV k => cases k <;> cases h <;> rfl
   | literal | lea32 | lea64 | setcc | movzb | movslq | widen | narrow | shld =>
     cases h <;> exact set_other fun e => hr (by simp [Op.writes, e])
   | load wide =>
