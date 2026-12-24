@@ -93,7 +93,8 @@ Results with `tests/integration/TextStages.lean` (stage that refuses a file) and
   if the order does not matter. 62 uses `%p`, which the model of printf does not have. 39 44-46 are too slow for the evaluator.
 - `tests/integration/ObjectString.lean`: `tests/elab/strings.c` uses these functions. Its raw text is accepted, and the source semantics,
   a run of the expanded code in `Write.semantics` and gcc give the same text and result.
-- Preprocessed programs of Csmith: see below.
+- Preprocessed programs of Csmith: 228 of 260 to the expanded Asm. 31 stop at the check of the conversion, all at `+e` where `e` is
+  a call, an assignment, a comma or `x++` of an unsigned type narrower than `int`. One takes too long.
 
 **A defect of the compiler, found by a refusal.** `FrontendHook.transformWithDebug` runs the pass for
 `-fstruct-passing` with a new counter for identifiers, so that its fresh variables get the stamps 1, 2, …
