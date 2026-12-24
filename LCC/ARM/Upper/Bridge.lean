@@ -63,6 +63,32 @@ theorem adapt_forward (F : Smallstep.ForwardSimulation L₁ L₂)
   obtain ⟨i', s₂', p, m'⟩ := F.fsim_simulation s₁ t s₁' h i s₂ m
   exact ⟨i', s₂', p.imp adapt_plus fun ⟨p, o⟩ => ⟨adapt_star p, o⟩, m'⟩
 
+theorem adapt_safe {s : L.State} (h : LCC.Smallstep.safe (adapt L se) s) : Smallstep.safe L s := by
+  intro s' r
+  rcases h s' (adapt_star r) with f | ⟨_, s'', t, st, _⟩
+  · exact .inl f
+  · exact .inr ⟨t, s'', st⟩
+
+theorem adapt_backward (B : Smallstep.BackwardSimulation L₁ L₂)
+    (pub : ∀ id, se₂.public_symbol id = se₁.public_symbol id) :
+    LCC.Smallstep.BackwardSimulation (adapt L₁ se₁) (adapt L₂ se₂) := by
+  obtain ⟨Index, order, ms, B⟩ := B
+  refine ⟨Index, order, ms, B.bsim_order_wf, B.bsim_initial_states_exist, B.bsim_match_initial_states, ?_, ?_, ?_, pub⟩
+  · intro i s₁ s₂ r m safe f
+    obtain ⟨s₁', st, f'⟩ := B.bsim_match_final_states i s₁ s₂ r m (adapt_safe safe) f
+    exact ⟨s₁', adapt_star st, f'⟩
+  · intro i s₁ s₂ m safe
+    rcases B.bsim_progress i s₁ s₂ m (adapt_safe safe) with f | ⟨t, s₂', st⟩
+    · exact .inl f
+    · exact .inr ⟨_, s₂', t, st, rfl⟩
+  · rintro s₂ _ s₂' ⟨t, h, rfl⟩ i s₁ m safe
+    obtain ⟨i', s₁', p, m'⟩ := B.bsim_simulation s₂ t s₂' h i s₁ m (adapt_safe safe)
+    exact ⟨i', s₁', p.imp adapt_plus fun ⟨p, o⟩ => ⟨adapt_star p, o⟩, m'⟩
+
+theorem lift_backward (B : Smallstep.BackwardSimulation L₁ L₂) :
+    LCC.Smallstep.BackwardSimulation (lift L₁) (lift L₂) :=
+  adapt_backward B (let ⟨_, _, _, B⟩ := B; B.bsim_public_preserved)
+
 theorem adapt_receptive (R : Smallstep.Receptive L) {se' : ARM.Senv} (same : SamePublic L.symbolenv se') :
     ARM.Backward.Receptive (Adapter.Match se') (adapt L se) := by
   constructor

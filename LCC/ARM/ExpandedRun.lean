@@ -75,6 +75,15 @@ theorem semantics_determinate (E : ExternalOk ext) (p : Asm.Program) :
     exact final_nostep h st
   sd_final_determ _ _ _ h₁ h₂ := Option.some.inj (h₁.symm.trans h₂)
 
+theorem semantics_single (E : ExternalOk ext) (p : Asm.Program) :
+    single_events (semantics cfg ext size p) := by
+  rintro s _ s' ⟨t,h,rfl⟩
+  simp only [Adapter.trace,List.length_map]
+  cases h with
+  | internal => exact Nat.zero_le 1
+  | builtin _ _ _ he => exact E.single he
+  | external _ _ _ _ he => exact E.single he
+
 /-- No assumption on external calls: an internal step has no alternative. -/
 theorem evaluates (p : Asm.Program) :
     Evaluates (semantics cfg ext size p) (machine cfg size p) where
