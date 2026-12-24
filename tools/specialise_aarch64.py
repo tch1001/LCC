@@ -526,7 +526,8 @@ C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2C
     C2CObjectImage C2CObjectCells C2CObjectExpr C2CObjectContext C2CObjectMemory
     C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
     C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
-    C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace""".split()
+    C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace
+    C2CObjectWiden C2CObjectImports""".split()
 IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.AArch64.Cparser.{m}" for m in TYPED}
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.AArch64.Cfrontend.{m}" for m in C2C_PROOFS}
 IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof"
@@ -610,6 +611,22 @@ IMPORTS["LCC.Driver.Integration.Capture"] = "import LCC.AArch64.Integration.Capt
 MODULES["Integration/ObjectLanguage"] = source_proof("Driver/Integration/ObjectLanguage")
 MODULES["Integration/SourceInput"] = source_proof("Driver/Integration/SourceInput", edits=[
     ("Pipeline.Options", "FrontendHook.Options", None)])
+# The imports for calls like `printf("%d", x)`. The compiler with them is in
+# Integration/ObjectCalls.lean.
+MODULES["Integration/ObjectWide"] = source_proof("Driver/Integration/ObjectWide", edits=[
+    ("import LCC.Driver.Integration.ObjectTyped\n",
+     "import LCC.Driver.Integration.SourceLanguage\nimport LCC.AArch64.Integration.ObjectTyped\n"),
+    ("import LCC.X86.AsmexpandProof.OpenCheck\n", ""),
+    ("    exact hn.1.1\n", "    exact hn.1\n"),
+    ("deriving instance DecidableEq for Asm.Function\n", ""),
+    ("deriving instance DecidableEq for Program\n", ""),
+    ("deriving instance DecidableEq for Fundef\n", ""),
+    ("deriving instance DecidableEq for Globvar\n", ""),
+    ("deriving instance DecidableEq for Globdef\n", ""),
+    ("Asm.instruction", "Asm.Instruction", None), ("Asm.program", "Asm.Program", None),
+    (".Pcall_s", ".Pbl", None), (".Pjmp_s", ".Pbs", None)],
+    cut=[("variable {opts : Pipeline.Options}", "/-! ## Models that do not look"),
+         ("/-! ## After the expansion -/", "end LCC.Integration")])
 # The termination proofs apply these lemmas without the ABI.
 MODULES["Cfrontend/C2CStmt"]["edits"] = [
     (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
@@ -617,6 +634,18 @@ MODULES["Cfrontend/C2CStmt"]["edits"] = [
 MODULES["Cparser/ObjectLocal"]["edits"] = [
     ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
 MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]
+# This target has no builtin functions of its own with a semantics.
+MODULES["Cfrontend/C2CObjectValue"]["edits"] = [
+    (" ||\n    (platform_builtin_table.map (·.1)).contains name", "")]
+MODULES["Cfrontend/C2CObjectFunction"]["edits"] = [
+    ("""  split at h
+  · rename_i b hb
+    simp only [look _ _ _ hb, Bool.or_true, Bool.true_or]
+  · split at h
+    · rename_i b hb
+      simp only [look _ _ _ hb, Bool.or_true]
+    · cases h
+""", "  simp only [look _ _ _ h, Bool.or_true]\n")]
 # The type of plain char depends on the ABI.
 MODULES["Cfrontend/C2CScalarMemory"]["edits"] = [
     ("  cases k <;> exact ⟨_, rfl, rfl, fun _ => rfl⟩\n",

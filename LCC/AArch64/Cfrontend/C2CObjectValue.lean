@@ -8,6 +8,7 @@
 -/
 import LCC.AArch64.Cfrontend.C2CObjectMove
 import LCC.AArch64.Cfrontend.C2CObjectDen
+import LCC.AArch64.Cparser.ObjectBuiltin
 
 open LCC
 variable [abi : LCC.AArch64.ABI]
@@ -39,15 +40,24 @@ def Calls (ge : genv) (r : Int32 × Trace) (X : Model) (N : Names) (Λ' : Layout
 def Finds (ge : genv) (e : env) (a : Ident) (t : Ctypes.type) (b : Block) : Prop :=
   PTree.get a e = some (b, t) ∨ PTree.get a e = none ∧ Genv.find_symbol ge.genv_genv a = some b
 
+/-- The functions that CompCert knows by name. -/
+def special (name : String) : Bool :=
+  builtinNames.contains name || (standard_builtin_table.map (·.1)).contains name
+
+/-- What C2C makes of the declaration of a function that is not defined. -/
+def extern (name : String) (sg : Signature) : ExternalFunction :=
+  if special name then .EF_builtin name sg else .EF_external name sg
+
 /-- The meaning of an external function depends on its arguments and not on
-    the types that its declaration gives them. -/
-def Plain (X : Model) : Prop := ∀ name sg sg' vs m, sg.sig_res = sg'.sig_res → X name sg vs m = X name sg' vs m
+    the types that its declaration gives them. Builtin functions may differ. -/
+def Plain (X : Model) : Prop := ∀ name sg sg' vs m, special name = false → sg.sig_res = sg'.sig_res →
+  X name sg vs m = X name sg' vs m
 
 /-- The atom `a` belongs to an import with one parameter of the types `us`
     for each argument. It has the name of the declared function `i`. -/
 def Imports (N : Names) (Λ' : Layout) (code' : Block → Option Callee) (P : Block → Prop) (i : Nat)
     (us : List Ctypes.type) (u : Ctypes.type) : Prop :=
-  ∀ b, Λ'.symbol i = some b → ∃ name t ts r cc cc' j t' b', code' b = some (.external name t) ∧
+  ∀ b, Λ'.symbol i = some b → ∃ name t ts r cc cc' j t' b', special name = false ∧ code' b = some (.external name t) ∧
     N.type t = some (.Tfunction ts r cc) ∧ Λ'.symbol j = some b' ∧ code' b' = some (.external name t') ∧
     N.type t' = some u ∧ u = .Tfunction us r cc' ∧ P b'
 
@@ -163,7 +173,7 @@ theorem site_serves (A : Active X K Λ' code' n Γ' w Γ) :
     obtain ⟨code, hg, hcall⟩ := A.code
     obtain ⟨hX, hglobal, himp⟩ := T.variant hk
     obtain ⟨b₁, hb₁, hm₁⟩ := A.rel.find _ _ hb
-    obtain ⟨name, t₀, ts, r, cc, cc', j, t', b', h₁, h₂, h₃, h₄, h₅, rfl, h₆⟩ := himp b₁ (hglobal hb₁)
+    obtain ⟨name, t₀, ts, r, cc, cc', j, t', b', hn, h₁, h₂, h₃, h₄, h₅, rfl, h₆⟩ := himp b₁ (hglobal hb₁)
     obtain ⟨b₂, hs₂, hm₂, hc₂⟩ := hg.back j b' _ h₃ h₄
     refine ⟨b₂, r, cc', ⟨b', hm₂, h₆⟩, rfl, ?_⟩
     rw [hcall] at hc ⊢
@@ -182,7 +192,7 @@ theorem site_serves (A : Active X K Λ' code' n Γ' w Γ) :
       simp only [hc₂, h₅, Option.bind_eq_bind, Option.bind_some, guard, beq_self_eq_true, if_true]
       dsimp only at hc
       rw [← hc]
-      exact hX _ _ _ _ _ rfl
+      exact hX _ _ _ _ _ hn rfl
 
 theorem site_arena (A : Active X K Λ' code' n Γ' w Γ) : Arena (site ge e w Γ) w ge e r where
   base := rfl

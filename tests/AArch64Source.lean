@@ -9,8 +9,10 @@
     expanded N   Source.compileWith accepts the text for N bytes of stack
     assembly     only Source.compileAsm accepts it, as nothing bounds the stack
                  or a builtin function has no expansion proof
+    calls, expanded N   Source.compileCalls, as calls have more arguments than
+    calls, assembly     the function has parameters; or Source.compileCallsAsm
   Status 125 with a reason means that the text is refused. The external
-  functions are those of `Source.console`. The checked preprocessor gets the
+  functions are those of `console`. The checked preprocessor gets the
   headers of tests/preprocess/include and of CCOMP_INCLUDE; gcc provides the
   transcript that it checks.
 -/
@@ -31,15 +33,21 @@ def verdict (abi : Archi.AbiKind) (flags : Clflags) (env : Preprocess.Env)
     (name source candidate : String) : Verdict :=
   letI : ABI := ⟨abi⟩
   let opts : FrontendHook.Options := { flags }
-  let X := Source.console.model
-  let attempt (N : Int) := Source.compileWith X opts [] budget N env name source candidate
+  let X := console.model
+  let size (s : Pipeline.Source) := (Pipeline.stackSize (pipeline opts []) s).toOption.getD 0
   match Source.compileAsm X opts [] budget env name source candidate with
   | some (c, _, r, t) =>
-    match Pipeline.stackSize (pipeline opts []) (Pipeline.source c.tr) with
-    | .error e => .refused e
-    | .ok N => match attempt N with
-      | some (_, _, r, t) => .accepted s!"expanded {N}" r t
-      | none => .accepted "assembly" r t
+    let N := size (Pipeline.source c.tr)
+    match Source.compileWith X opts [] budget N env name source candidate with
+    | some (_, _, r, t) => .accepted s!"expanded {N}" r t
+    | none => .accepted "assembly" r t
+  | none =>
+  match Source.compileCallsAsm X opts [] budget env name source candidate with
+  | some (c, _, r, t) =>
+    let N := size (wideSource c.tr)
+    match Source.compileCalls X opts [] budget N env name source candidate with
+    | some (_, _, r, t) => .accepted s!"calls, expanded {N}" r t
+    | none => .accepted "calls, assembly" r t
   | none => .refused <| match Preprocess.validate env source candidate with
     | none => "preprocessor"
     | some text => match Parse.parse_string name text with

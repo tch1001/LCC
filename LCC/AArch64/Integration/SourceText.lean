@@ -5,85 +5,76 @@
   output of a preprocessor that the compiler reads; it is checked against
   the text.
 -/
+import LCC.AArch64.Integration.ObjectCalls
 import LCC.AArch64.Integration.ObjectLanguage
-import LCC.AArch64.Integration.ObjectTyped
 import LCC.AArch64.Integration.SourceInput
-import LCC.AArch64.Cparser.ObjectBuiltin
-import LCC.AArch64.Cparser.ObjectConsole
 
 namespace LCC.AArch64.Integration.Source
 
 open LCC.Integration.Source (Returns)
 open LCC.Cparser Cparser.CSemantics
-open Cfrontend.C2CProof.Objects (Agrees)
+open Cfrontend.C2CProof.Objects (Agrees Plain baseAtom)
 
 variable [abi : ABI] {opts : FrontendHook.Options} {argv : List String} {fuel : Nat} {N : Int}
-  {env : Preprocess.Env} {name source candidate text : String} {c : Capture}
-  {q : Asm.Program} {t : Trace} {r : Int32}
+  {env : Preprocess.Env} {name source candidate : String} {c : Capture}
+  {q q' : Asm.Program} {t : Trace} {r : Int32} {α β : Type}
 
-/-- The compiler with all checks, for a unit that defines all functions that
-    it uses. The budget is for the evaluation of the source, which gives the
-    exit value. -/
-def compile (opts : FrontendHook.Options) (argv : List String) (fuel : Nat) (N : Int)
-    (env : Preprocess.Env) (name source candidate : String) :
-    Option (Capture × Asm.Program × Int32) := do
-  let (c, r) ← read objects opts fuel env name source candidate
-  let q ← compileObjects opts argv name c N
-  return (c, q, r)
-
-/-- The same for a unit that calls functions with the meaning `X`. The
-    result has the events of these calls. -/
-def compileWith (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
-    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) :
-    Option (Capture × Asm.Program × Int32 × Trace) := do
-  let (c, r) ← read (linked X) opts fuel env name source candidate
-  let q ← compileLinked opts argv name c N
-  return (c, q, r)
-
-/-- The compiler up to the assembly before expansion. It needs no bound for
-    the stack. -/
-def compileAsm (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
+/-- Read and check the text, then compile the captured unit. The budget is
+    for the evaluation of the source, which gives the result. -/
+def through (L : LCC.Integration.Source.Language α) (stage : Capture → Option β) (opts : FrontendHook.Options)
     (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) :
-    Option (Capture × Asm.Program × Int32 × Trace) := do
-  let (c, r) ← read (linked X) opts fuel env name source candidate
-  let p ← Integration.compileAsm opts argv name c
-  return (c, p, r)
+    Option (Capture × β × α) := do
+  let (c, r) ← read L opts fuel env name source candidate
+  let q ← stage c
+  return (c, q, r)
 
-theorem compile_iff :
-    compile opts argv fuel N env name source candidate = some (c, q, r) ↔
-      read objects opts fuel env name source candidate = some (c, r) ∧
-      compileObjects opts argv name c N = some q := by
-  simp only [compile, bind, pure, Option.bind_eq_some_iff, Prod.exists]
+theorem through_iff {L : LCC.Integration.Source.Language α} {stage : Capture → Option β} {p : β} {r : α} :
+    through L stage opts fuel env name source candidate = some (c, p, r) ↔
+      read L opts fuel env name source candidate = some (c, r) ∧ stage c = some p := by
+  simp only [through, bind, pure, Option.bind_eq_some_iff, Prod.exists]
   constructor
   · rintro ⟨_, _, h, _, h', eq⟩
     cases eq
     exact ⟨h, h'⟩
   · exact fun ⟨h, h'⟩ => ⟨_, _, h, _, h', rfl⟩
 
-theorem compileWith_iff {X : Objects.Model} :
-    compileWith X opts argv fuel N env name source candidate = some (c, q, r, t) ↔
-      read (linked X) opts fuel env name source candidate = some (c, r, t) ∧
-      compileLinked opts argv name c N = some q := by
-  simp only [compileWith, bind, pure, Option.bind_eq_some_iff, Prod.exists]
-  constructor
-  · rintro ⟨_, _, _, h, _, h', eq⟩
-    cases eq
-    exact ⟨h, h'⟩
-  · exact fun ⟨h, h'⟩ => ⟨_, _, _, h, _, h', rfl⟩
+/-- The compiler with all checks for `N` bytes of stack. The unit defines all
+    functions that it uses. -/
+def compile (opts : FrontendHook.Options) (argv : List String) (fuel : Nat) (N : Int)
+    (env : Preprocess.Env) (name source candidate : String) :
+    Option (Capture × Asm.Program × Int32) :=
+  through objects (compileObjects opts argv name · N) opts fuel env name source candidate
 
-theorem compileAsm_iff {X : Objects.Model} :
-    compileAsm X opts argv fuel env name source candidate = some (c, q, r, t) ↔
-      read (linked X) opts fuel env name source candidate = some (c, r, t) ∧
-      Integration.compileAsm opts argv name c = some q := by
-  simp only [compileAsm, bind, pure, Option.bind_eq_some_iff, Prod.exists]
-  constructor
-  · rintro ⟨_, _, _, h, _, h', eq⟩
-    cases eq
-    exact ⟨h, h'⟩
-  · exact fun ⟨h, h'⟩ => ⟨_, _, _, h, _, h', rfl⟩
+/-- The same for a unit that calls functions with the meaning `X`. The
+    result has the events of these calls. -/
+def compileWith (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
+    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) :
+    Option (Capture × Asm.Program × Int32 × Trace) :=
+  through (linked X) (compileLinked opts argv name · N) opts fuel env name source candidate
 
-/-- What the compiler does with an accepted text: it reads the transcript,
-    and the text that it prints is that of the program `q`. -/
+/-- The same for a unit with calls like `printf("%d", x)`. The result has the
+    code with an import for each kind of such a call, and the unit's code. -/
+def compileCalls (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
+    (fuel : Nat) (N : Int) (env : Preprocess.Env) (name source candidate : String) :
+    Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
+  through (linked X) (compileWide (Pipeline.expanded (pipeline opts argv) · N) opts name)
+    opts fuel env name source candidate
+
+/-- The compiler up to the assembly before expansion. It needs no bound for
+    the stack and accepts every builtin function. -/
+def compileAsm (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
+    (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) :
+    Option (Capture × Asm.Program × Int32 × Trace) :=
+  through (linked X) (Integration.compileAsm opts argv name) opts fuel env name source candidate
+
+def compileCallsAsm (X : Objects.Model) (opts : FrontendHook.Options) (argv : List String)
+    (fuel : Nat) (env : Preprocess.Env) (name source candidate : String) :
+    Option (Capture × (Asm.Program × Asm.Program) × Int32 × Trace) :=
+  through (linked X) (compileWide (Pipeline.compile (pipeline opts argv)) opts name)
+    opts fuel env name source candidate
+
+/-- What the driver does with an accepted text: it reads the transcript, and
+    the text that it prints is that of the program `q`. -/
 structure Compiled (opts : FrontendHook.Options) (argv : List String) (name candidate : String)
     (c : Capture) (N : Int) (q : Asm.Program) : Prop where
   parse : ∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
@@ -92,13 +83,17 @@ structure Compiled (opts : FrontendHook.Options) (argv : List String) (name cand
   assembly : ∀ out, Pipeline.assembly (pipeline opts argv) (Pipeline.source c.tr) = .ok out ↔
     PrintAsm.print_program (Pipeline.printer (pipeline opts argv) (Pipeline.source c.tr)) q = .ok out
 
-theorem Compiled.of_checked {conversion : Bool} (h : Execution opts name candidate c)
-    (compiled : compileChecked opts argv name c conversion N = some q) :
+theorem Compiled.of_expanded (h : Execution opts name candidate c)
+    (compiled : Pipeline.expanded (pipeline opts argv) (Pipeline.source c.tr) N = .ok q) :
     Compiled opts argv name candidate c N q := by
-  obtain ⟨_, _, compiled⟩ := compileChecked_iff.mp compiled
   refine ⟨h.parse, compiled, fun out => ?_⟩
   rw [Pipeline.expanded_assembly compiled]
   split <;> simp_all
+
+theorem Compiled.of_checked {conversion : Bool} (h : Execution opts name candidate c)
+    (compiled : compileChecked opts argv name c conversion N = some q) :
+    Compiled opts argv name candidate c N q :=
+  .of_expanded h (compileChecked_iff.mp compiled).2.2
 
 variable [ExternalCalls]
 
@@ -110,7 +105,7 @@ theorem compile_correct
     (h : compile opts argv fuel N env name source candidate = some (c, q, r)) :
     Returns objects env name source r ∧ Compiled opts argv name candidate c N q ∧
       Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates E0 r) q := by
-  obtain ⟨h, compiled⟩ := compile_iff.mp h
+  obtain ⟨h, compiled⟩ := through_iff.mp h
   have input := read_sound h
   exact ⟨input.sourceReturn, .of_checked input.execution compiled,
     compileObjects_levels input.execution ⟨fuel, input.typed⟩ compiled⟩
@@ -122,10 +117,24 @@ theorem compileWith_correct {X : Objects.Model} (hX : Agrees X)
     (h : compileWith X opts argv fuel N env name source candidate = some (c, q, r, t)) :
     Returns (linked X) env name source (r, t) ∧ Compiled opts argv name candidate c N q ∧
       Levels (pipeline opts argv) (Pipeline.source c.tr) N (.Terminates t r) q := by
-  obtain ⟨h, compiled⟩ := compileWith_iff.mp h
+  obtain ⟨h, compiled⟩ := through_iff.mp h
   have input := read_sound h
   exact ⟨input.sourceReturn, .of_checked input.execution compiled,
     compileLinked_levels input.execution hX ⟨fuel, input.typed⟩ compiled⟩
+
+/-- The same for calls like `printf("%d", x)`. The theorem on behaviors is
+    about `q'`, the code with an import for each kind of such a call; `q`, the
+    code that is printed, is `q'` with the declared names. -/
+theorem compileCalls_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
+    (h : compileCalls X opts argv fuel N env name source candidate = some (c, (q', q), r, t)) :
+    Returns (linked X) env name source (r, t) ∧ Compiled opts argv name candidate c N q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      Levels (pipeline opts argv) (wideSource c.tr) N (.Terminates t r) q' := by
+  obtain ⟨h, compiled⟩ := through_iff.mp h
+  have input := read_sound h
+  obtain ⟨expanded, names, levels⟩ :=
+    compileWide_levels input.execution hX hP ⟨fuel, input.typed⟩ compiled
+  exact ⟨input.sourceReturn, .of_expanded input.execution expanded, names, levels⟩
 
 /-- The same up to the assembly before expansion. For a program whose stack
     has no static bound, `AsmLevels.expanded` adds the expanded program, with
@@ -136,18 +145,40 @@ theorem compileAsm_correct {X : Objects.Model} (hX : Agrees X)
       (∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
         .ok (Pipeline.source c.tr, warnings)) ∧
       AsmLevels (pipeline opts argv) (Pipeline.source c.tr) (.Terminates t r) q := by
-  obtain ⟨h, compiled⟩ := compileAsm_iff.mp h
+  obtain ⟨h, compiled⟩ := through_iff.mp h
   have input := read_sound h
   exact ⟨input.sourceReturn, input.execution.parse,
     compileAsm_levels input.execution hX ⟨fuel, input.typed⟩ compiled⟩
 
-/-- The console functions of lane typed and the builtin functions as external
-    functions. This instance of the semantics leaves no premise. -/
-def console : Objects.Library := Objects.Library.builtins Objects.Console.library
+theorem compileCallsAsm_correct {X : Objects.Model} (hX : Agrees X) (hP : Plain X)
+    (h : compileCallsAsm X opts argv fuel env name source candidate = some (c, (q', q), r, t)) :
+    Returns (linked X) env name source (r, t) ∧
+      (∃ warnings, Pipeline.parse (pipeline opts argv) name candidate =
+        .ok (Pipeline.source c.tr, warnings)) ∧
+      Pipeline.compile (pipeline opts argv) (Pipeline.source c.tr) = .ok q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      AsmLevels (pipeline opts argv) (wideSource c.tr) (.Terminates t r) q' := by
+  obtain ⟨h, compiled⟩ := through_iff.mp h
+  have input := read_sound h
+  exact ⟨input.sourceReturn, input.execution.parse,
+    compileWideAsm_levels input.execution hX hP ⟨fuel, input.typed⟩ compiled⟩
 
-theorem console_agrees : @Agrees console.calls console.model :=
+/-! ## The premises can be met
+
+  With the console functions and the builtin functions of `console` as
+  external functions, no premise is left but the checks of the compiler. -/
+
+omit [ExternalCalls] in
+theorem compileConsole_correct
+    (h : compileCalls console.model opts argv fuel N env name source candidate = some (c, (q', q), r, t)) :
+    letI := console.calls
+    Returns (linked console.model) env name source (r, t) ∧ Compiled opts argv name candidate c N q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      Levels (pipeline opts argv) (wideSource c.tr) N (.Terminates t r) q' :=
   letI := console.calls
-  .library console
+  compileCalls_correct agrees_console plain_console_builtins h
+
+/-! ## Behaviors -/
 
 /-- The behaviors of a text. -/
 def Behavior (env : Preprocess.Env) (name source : String) (b : ProgramBehavior) : Prop :=

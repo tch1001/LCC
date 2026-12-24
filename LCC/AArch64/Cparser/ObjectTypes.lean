@@ -51,9 +51,15 @@ structure Names extends Composites where
   /-- The typedefs of volatile objects. -/
   volatiles : List Nat := []
 
-/-- Hints for the compiler, which have no meaning. -/
+/-- StructPassing marks functions that get the address for their result as
+    first argument. -/
+def structured : C.attribute' → Bool
+  | .Attr s _ => s == "__structreturn"
+  | _ => false
+
+/-- Hints for the compiler, which have no meaning, and the mark above. -/
 def hint : C.attribute' → Bool
-  | .Attr s _ => ["noinline", "always_inline", "unused"].contains s
+  | .Attr s _ => ["noinline", "always_inline", "unused", "__structreturn"].contains s
   | _ => false
 
 mutual
@@ -72,6 +78,7 @@ def Names.type (N : Names) : C.typ → Option Ctypes.type
   | .TFun r (some ps) variadic a => do
       guard (a.all hint)
       let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
+      let cc := if a.any structured then { cc with cc_structret := true } else cc
       return .Tfunction (← N.params ps) (← N.type r) cc
   | .TNamed id a => do
       guard (plainAttr a)

@@ -257,7 +257,7 @@ def header (f : C.fundef) : Bool :=
 
 /-- The type of a function, as its callers see it. -/
 def funType (N : Names) (f : C.fundef) : Option Ctypes.type :=
-  N.type (.TFun f.fd_ret (some f.fd_params) false [])
+  N.type (.TFun f.fd_ret (some f.fd_params) false (f.fd_attrib.filter structured))
 
 /-- Parameters and header locals live as long as the activation. -/
 def frame (f : C.fundef) : List (C.ident × C.typ) :=

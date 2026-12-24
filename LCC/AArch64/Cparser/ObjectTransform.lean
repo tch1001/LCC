@@ -40,7 +40,8 @@ def validateFun (N N' : Names) (f g : C.fundef) : Bool :=
     extents N (frame f ++ nested f.fd_body) == extents N' (frame g) &&
     decide ((frame f ++ nested f.fd_body).map (·.1.stamp)).Nodup &&
     decide ((frame g).map (·.1.stamp)).Nodup &&
-    sameList N N' ρ (flat N f.fd_body) (flat N' g.fd_body)
+    sameList N N' ρ (flat N f.fd_body) (flat N' g.fd_body) &&
+    f.fd_attrib.any structured == g.fd_attrib.any structured
 
 def sameInit (N N' : Names) (x y : C.exp) : Option C.init → Option C.init → Bool
   | none, none => true
@@ -221,7 +222,7 @@ include hK in
 theorem validateFun_run (h : validateFun N N' f g) (vs : List Val) (m : Mem) :
     runFun N' Λ φ n g vs m = runFun N Λ φ n (lower N f) vs m := by
   simp only [validateFun, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hf, hg⟩, hr⟩, hp⟩, hn⟩, hs⟩, hd⟩, hd'⟩, hb⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hf, hg⟩, hr⟩, hp⟩, hn⟩, hs⟩, hd⟩, hd'⟩, hb⟩, _⟩ := h
   rw [← runFun_lower hn]
   -- Both functions have the same number of objects.
   simp only [runFun, lower_header, lower_frame, lower_nested, hn, List.append_nil, hg, hf]
@@ -273,10 +274,27 @@ theorem validateFun_run (h : validateFun N N' f g) (vs : List Val) (m : Mem) :
       simp only [hrun, hres, ← List.map_drop, ← List.map_take, List.map_map]
       rfl
 
+theorem structured_hint (a : C.attributes) : (a.filter structured).all hint = true := by
+  refine List.all_eq_true.mpr fun x hx => ?_
+  have h := (List.mem_filter.mp hx).2
+  cases x <;> simp_all [structured, hint]
+
+theorem structured_any (a : C.attributes) : (a.filter structured).any structured = a.any structured := by
+  induction a with
+  | nil => rfl
+  | cons x a ih => cases h : structured x <;> simp [h, ih]
+
+/-- The type of a function depends on its attributes only by the mark. -/
+theorem funType_eq (N : Names) (f : C.fundef) : funType N f = (N.params f.fd_params).bind fun ts =>
+    (N.type f.fd_ret).map fun t => .Tfunction ts t
+      (if f.fd_attrib.any structured then { cc_default with cc_structret := true } else cc_default) := by
+  simp only [funType, Names.type, structured_hint, structured_any, Bool.false_eq_true, if_false]
+  cases N.params f.fd_params <;> cases N.type f.fd_ret <;> rfl
+
 theorem validateFun_type (h : validateFun N N' f g) : funType N' g = funType N f := by
   simp only [validateFun, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨_, hr⟩, hp⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
-  simp only [funType, Names.type, params_types hp, sameType_eq hr, Bool.false_eq_true, if_false]
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_, hr⟩, hp⟩, _⟩, _⟩, _⟩, _⟩, _⟩, hs⟩ := h
+  simp only [funType_eq, params_types hp, sameType_eq hr, hs]
 
 /-! ## Objects with static storage -/
 
