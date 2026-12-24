@@ -40,8 +40,9 @@ structure Layout (A : Place) (zones : Zones) (m : Mem) : Prop where
     ∃ a, A b = some a ∧ 0 < a.toNat ∧ a.toNat + o + 1 < 2 ^ 64
   apart : ∀ b b' o o' a a', b ≠ b' → 0 ≤ o → 0 ≤ o' → Mem.perm m b o .Cur .Nonempty → Mem.perm m b' o' .Cur .Nonempty →
     A b = some a → A b' = some a' → (a.toNat : Int) + o ≠ a'.toNat + o'
-  /-- Addresses have the rights that the memory of the program gives. -/
-  readable : ∀ b o a, 0 ≤ o → Mem.perm m b o .Cur .Readable → A b = some a → zones.readable (a + BitVec.ofInt 64 o)
+  /-- The process may read every location, and it may write where the program
+      may. -/
+  readable : ∀ b o a, 0 ≤ o → Mem.perm m b o .Cur .Nonempty → A b = some a → zones.readable (a + BitVec.ofInt 64 o)
   writable : ∀ b o a, 0 ≤ o → Mem.perm m b o .Cur .Writable → A b = some a → zones.writable (a + BitVec.ofInt 64 o)
 
 def MemRel (A : Place) (m : Mem) (mem : Memory) : Prop :=

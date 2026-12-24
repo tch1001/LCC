@@ -21,7 +21,7 @@ open Asm Smallstep SystemCalls
 
 /-- The next instruction writes two words at the address of offset `x`. -/
 theorem Matches.storing {K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {st : State} {s : MState}
-    {b : Block} {x : Int} {a : Address} (h : Matches K zones img lib ge st s) (store : Expand.Storing img.relocation ge b x st)
+    {b : Block} {x : Int} {a : Address} (h : Matches (Extends K) zones img lib ge st s) (store : Expand.Storing img.relocation ge b x st)
     (place : K b = some a) : (∀ k < 4, zones.executable (s.pc + BitVec.ofNat 64 k)) ∧ ∃ i, decode (fetch s) = some i ∧
       touches i s = [⟨true, a + POfs.repr x, 8⟩, ⟨true, a + POfs.repr x + 8, 8⟩] := by
   cases store with

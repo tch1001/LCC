@@ -88,6 +88,14 @@ def addAll (c : Cursor) (l : List Def) : Cursor := l.foldl add c
 theorem add_next (c : Cursor) (d : Def) : (c.add d).next = c.next.succ := by
   obtain ⟨_, _ | _⟩ := d <;> rfl
 
+theorem next_le (l : List Def) (c : Cursor) : Pos.le c.next (c.addAll l).next := by
+  induction l generalizing c with
+  | nil => exact Pos.le_refl _
+  | cons d l ih =>
+    have h := ih (c.add d)
+    rw [add_next] at h
+    exact Pos.le_trans (Pos.le_succ _) h
+
 theorem addAll_get (l : List Def) (c : Cursor) {b : Block} (h : Pos.lt b c.next) :
     PTree.get b (c.addAll l).places = PTree.get b c.places := by
   induction l generalizing c with
@@ -95,6 +103,21 @@ theorem addAll_get (l : List Def) (c : Cursor) {b : Block} (h : Pos.lt b c.next)
   | cons d l ih =>
     rw [addAll, List.foldl_cons, ← addAll, ih (c.add d) (by rw [add_next]; exact Pos.lt_trans_succ h)]
     have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ h
+    obtain ⟨_, _ | _⟩ := d <;> exact PTree.gso _ _ _ _ ne
+
+/-- Blocks that are not allocated have no address. -/
+theorem addAll_new (l : List Def) (c : Cursor) {b : Block} (h : Pos.le (c.addAll l).next b) :
+    PTree.get b (c.addAll l).places = PTree.get b c.places := by
+  induction l generalizing c with
+  | nil => rfl
+  | cons d l ih =>
+    rw [addAll, List.foldl_cons, ← addAll] at h ⊢
+    rw [ih (c.add d) h]
+    have lt : Pos.lt c.next b := by
+      refine Nat.lt_of_lt_of_le (Pos.lt_succ _) (Nat.le_trans ?_ h)
+      rw [← add_next c d]
+      exact next_le l _
+    have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ lt
     obtain ⟨_, _ | _⟩ := d <;> exact PTree.gso _ _ _ _ ne
 
 theorem addAll_le (l : List Def) (c : Cursor) :
@@ -244,21 +267,33 @@ theorem readable_nonempty (h : Mem.perm m b o .Cur .Readable) : Mem.perm m b o .
 def Zones.all : Zones := ⟨fun _ => True, fun _ => True, fun _ => True⟩
 
 theorem Below.layout (h : Below A lo mid m code data) (pos : 0 < lo) (pos' : 0 < mid) (le : code ≤ mid) (small : mid < 2 ^ 64)
-    (small' : data < 2 ^ 64) (rights : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a →
+    (small' : data < 2 ^ 64) (text : ∀ x : Address, lo ≤ x.toNat → x.toNat < code → zones.readable x)
+    (rights : ∀ b o a, Mem.perm m b o .Cur .Nonempty → A b = some a → a.toNat < code ∨
       zones.readable (a + BitVec.ofInt 64 o) ∧ zones.writable (a + BitVec.ofInt 64 o)) : Layout A zones m := by
-  refine ⟨fun b o _ hp => ?_, fun b b' o o' a a' ne _ _ => h.apart b b' o o' a a' ne, fun b o a _ hp ha => (rights b o a hp ha).1,
-    fun b o a _ hp ha => (rights b o a (Mem.perm_implies _ _ _ _ _ _ hp (by constructor)) ha).2⟩
-  obtain ⟨a, ha, ⟨rfl, h₁, h₂, -⟩ | ⟨h₁, h₂, h₃⟩⟩ := h.inside b o hp
-  · exact ⟨a, ha, by omega, by omega⟩
-  · exact ⟨a, ha, by omega, by omega⟩
+  refine ⟨fun b o _ hp => ?_, fun b b' o o' a a' ne _ _ => h.apart b b' o o' a a' ne, fun b o a _ hp ha => ?_, fun b o a _ hp ha => ?_⟩
+  · obtain ⟨a, ha, ⟨rfl, h₁, h₂, -⟩ | ⟨h₁, h₂, h₃⟩⟩ := h.inside b o hp
+    · exact ⟨a, ha, by omega, by omega⟩
+    · exact ⟨a, ha, by omega, by omega⟩
+  · rcases rights b o a hp ha with old | own
+    · obtain ⟨a', ha', ⟨rfl, h₁, -, -⟩ | ⟨h₁, h₂, -⟩⟩ := h.inside b o hp <;> cases ha.symm.trans ha'
+      · rw [show a + BitVec.ofInt 64 0 = a from BitVec.add_zero a]
+        exact text a h₁ old
+      · omega
+    · exact own.1
+  · have hp' := Mem.perm_implies _ _ _ _ _ .Nonempty hp (by constructor)
+    rcases rights b o a hp' ha with old | own
+    · obtain ⟨a', ha', ⟨-, -, -, no⟩ | ⟨-, h₂, -⟩⟩ := h.inside b o hp' <;> cases ha.symm.trans ha'
+      · exact absurd (Mem.perm_implies _ _ _ _ _ _ hp (by constructor)) no
+      · omega
+    · exact own.2
 
-/-- The addresses of readable locations. -/
-theorem Below.address (h : Below A lo mid m code data) (small : data < 2 ^ 64) {o : Int} (hp : Mem.perm m b o .Cur .Readable)
-    (ha : A b = some a) : mid ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < data := by
-  obtain ⟨a', ha', h⟩ := h.inside b o (readable_nonempty hp)
+/-- The addresses of locations. -/
+theorem Below.address (h : Below A lo mid m code data) (small : data < 2 ^ 64) {o : Int} (hp : Mem.perm m b o .Cur .Nonempty)
+    (ha : A b = some a) : a.toNat < code ∨ mid ≤ (a + BitVec.ofInt 64 o).toNat ∧ (a + BitVec.ofInt 64 o).toNat < data := by
+  obtain ⟨a', ha', h⟩ := h.inside b o hp
   cases ha.symm.trans ha'
-  rcases h with ⟨-, -, -, no⟩ | ⟨h₁, h₂, h₃⟩
-  · exact absurd hp no
+  rcases h with ⟨-, -, h, -⟩ | ⟨h₁, h₂, h₃⟩
+  · exact .inl h
   · have : (a + BitVec.ofInt 64 o).toNat = a.toNat + o.toNat := by
       rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
     omega
@@ -399,7 +434,7 @@ theorem storeData_ok (pos : 0 < lo) (pos' : 0 < mid) (small : mid < 2 ^ 64) {l :
       have le₀ : c.code ≤ mid := Nat.le_trans mono₁ le
       have eq : (BitVec.ofNat 64 (c.here id)).toNat = c.here id := by rw [BitVec.toNat_ofNat]; omega
       have below' := below.alloc le₀ ge₂ ha place' (by rw [eq]; exact up) (by rw [eq]; exact data)
-      have layout := below'.layout (zones := .all) pos pos' le₀ small (by omega) fun _ _ _ _ _ => ⟨trivial, trivial⟩
+      have layout := below'.layout (zones := .all) pos pos' le₀ small (by omega) (fun _ _ _ => trivial) fun _ _ _ _ _ => .inr ⟨trivial, trivial⟩
       have size : ((dataSize v : Nat) : Int) = init_data_list_size v.gvar_init :=
         Int.toNat_of_nonneg (init_data_list_size_pos _)
       rw [← size] at h₂

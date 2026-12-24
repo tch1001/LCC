@@ -47,3 +47,4 @@ import LCC.AArch64.InterpRuntime
 import LCC.AArch64.Integration.SourceExecutable
 import LCC.AArch64.Integration.SourceOverflow
 import LCC.AArch64.Integration.SourceText
+import LCC.AArch64.Machine.Heap

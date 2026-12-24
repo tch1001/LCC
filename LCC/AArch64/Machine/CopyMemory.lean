@@ -85,7 +85,7 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A zones m) {bs bd : Blo
       · omega
   · intro i hi
     rw [offset_ofNat]
-    exact lay.readable _ _ _ (from_ _ _) (reads i hi) hsrc
+    exact lay.readable _ _ _ (from_ _ _) (Mem.perm_implies _ _ _ _ _ _ (reads i hi) (by constructor)) hsrc
   · intro i hi
     rw [offset_ofNat]
     exact lay.writable _ _ _ (from_ _ _) (writes i hi) hdst

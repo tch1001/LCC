@@ -108,9 +108,9 @@ structure Loaded [Caller] (zones : Zones) (img : Image) (lib : Library) (size : 
   aligned : s.sp.toNat % 16 = 0 ∧ size % 16 = 0
   memory : ∀ m₀ m stk, LCC.Genv.init_mem p = some m₀ → Mem.alloc m₀ 0 size = (m, stk) → ∃ A : Place,
     A stk = some (s.sp - POfs.repr size) ∧ World A zones img lib.entry (LCC.Genv.globalenv p) s.mem ∧
-    MemRel A m s.mem ∧ Layout A zones m
+    MemRel A m s.mem ∧ Layout A zones m ∧ ∀ b a, A b = some a → Mem.valid_block m b
 
-variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
+variable {A : Place} {K : Place → Prop} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
@@ -208,12 +208,21 @@ theorem Here.plus (h : Here A zones img lib.entry ge f b o base i rs s) (hl : Ho
 
 /-! ## Corresponding states -/
 
-/-- `K` has the addresses of blocks that existed at some earlier time. -/
-inductive Matches (K : Place) (zones : Zones) (img : Image) (lib : Library) (ge : Genv) : State → MState → Prop where
+/-- `A` has the addresses that `K` has, of blocks that existed at some earlier
+    time. -/
+abbrev Extends (K A : Place) : Prop := ∀ b a, K b = some a → A b = some a
+
+/-- `K` says what is known of the places of the blocks. -/
+inductive Matches (K : Place → Prop) (zones : Zones) (img : Image) (lib : Library) (ge : Genv) : State → MState → Prop where
   | intro {A : Place} {rs : Regset} {m : Mem} {s : MState} (start : Start A zones rs m s)
       (world : World A zones img lib.entry ge s.mem) (pc : PcRel A ge rs s)
       (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0)
-      (kept : ∀ b a, K b = some a → A b = some a) : Matches K zones img lib ge (.State rs m) s
+      (kept : K A) : Matches K zones img lib ge (.State rs m) s
+
+theorem Matches.imp {K' : Place → Prop} {st : State} (h : Matches K zones img lib ge st s) (sub : ∀ A, K A → K' A) :
+    Matches K' zones img lib ge st s := by
+  cases h with
+  | intro st world pc stack kept => exact .intro st world pc stack (sub _ kept)
 
 theorem stack_aligned (st : Start A zones rs m s) (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0)
     (al : Expanded.Aligned (rs .SP)) : s.sp.toNat % 16 = 0 := by
@@ -253,7 +262,7 @@ theorem external_stack (sg : Signature) (v : Val) (rs : Regset) :
 theorem internal_step (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
     (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i) :
     ∃ A base, Start A zones rs m s ∧ Here A zones img lib.entry ge f b o base i rs s ∧
-      (∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) ∧ ∀ b a, K b = some a → A b = some a := by
+      (∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) ∧ K A := by
   cases h with
   | @intro A _ _ _ st world pc stack kept =>
     obtain ⟨base, hb, next, carry⟩ := pc.internal b o f hpc hfun

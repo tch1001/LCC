@@ -7,7 +7,7 @@ import LCC.AArch64.Machine.CopySetup
 namespace LCC.AArch64.Machine
 open Asm Asmgen Smallstep Expand
 
-variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
+variable {A : Place} {K : Place → Prop} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
   {rs rs' t : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {c : Code}
 
 /-! ## The carry flag -/
@@ -81,7 +81,7 @@ structure Ready (A : Place) (zones : Zones) (img : Image) (lib : Library) (ge : 
 
 theorem Matches.ready (h : Matches K zones img lib ge (.State t m) s) (pc : t .PC = .Vptr b o)
     (hf : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) : ∃ A base, Ready A zones img lib ge f b o base t m s ∧
-      ∀ b a, K b = some a → A b = some a := by
+      K A := by
   cases h with
   | @intro A _ _ _ st world rel stack kept =>
     obtain ⟨base, hb, next, -⟩ := rel.internal b o f pc hf
@@ -96,7 +96,7 @@ theorem Ready.finish {base : Address} (h : Ready A zones img lib ge f b o base t
     (temps : ∀ r ∈ copyTemps, rs' (.IR r) = .Vundef)
     (other : ∀ r, r ≠ .PC → (∀ i ∈ copyTemps, r ≠ .IR i) → rs' r = t r) {o' : Ptrofs}
     (pc : rs' .PC = .Vptr b o') (ho : o'.toNat = o.toNat + c.length)
-    (kept : ∀ b a, K b = some a → A b = some a) : Matches K zones img lib ge (.State rs' m') s' := by
+    (kept : K A) : Matches K zones img lib ge (.State rs' m') s' := by
   have same : ∀ x, zones.fixed x → s'.mem x = s.mem x := fun x hx => by rw [cp.mem]; exact ranges.keeps (Nat.le_refl _) _ x hx
   refine .intro ⟨cp.regs h.start.regs sub temps other, cp.mem ▸ mem, lay⟩ (h.world.congr same) ⟨?_, ?_, ?_⟩ ?_ kept
   · intro b₁ o₁ f₁ hp hf

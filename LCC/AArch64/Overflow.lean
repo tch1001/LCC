@@ -207,7 +207,7 @@ theorem overflow_faults (link : Linked syms a mp xp)
     (by omega) run j.mach (by omega) with ⟨low, -⟩ | ⟨t₁, t₂, u, x, rfl, run₁, storing, x0, xg⟩
   · omega
   · have halt : (∃ v', Star (fun _ : Unit => ProcessStep less) () v t₁ v' ∧
-        Machine.Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv xp) u v') ∨ Stops less zones v t₁ := by
+        Machine.Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv xp) u v') ∨ Stops less zones v t₁ := by
       rcases star_inv _ run₁ with ⟨rfl, rfl⟩ | plus
       · exact .inl ⟨v, .refl _, j.machine⟩
       · exact (plus_restrict set.stubs set.part set.library plus j.reach j.machine).imp_left fun ⟨v', goes, m⟩ => ⟨v', goes.star, m⟩

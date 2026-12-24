@@ -89,7 +89,7 @@ structure Joint (a : Archi.AbiKind) (syms : Asmgen.Symbols) (mp : Mach.program) 
     (K : Place) (stk : Block) (zones : Zones) (w : Mach.State) (st : Asm.State) (v : MState) : Prop where
   reach : Reachable a r.image.relocation size xp st
   mach : Expand.Matches syms a mp xp size stk w st
-  machine : Machine.Matches K zones r.image (stubLibrary zones r) (LCC.Genv.globalenv xp) st v
+  machine : Machine.Matches (Extends K) zones r.image (stubLibrary zones r) (LCC.Genv.globalenv xp) st v
 
 /-- The static facts about the program. -/
 structure Setting (a : Archi.AbiKind) (syms : Asmgen.Symbols) (mp : Mach.program) (xp : Asm.Program) (size : Int) (r : Loading)
