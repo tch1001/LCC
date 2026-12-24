@@ -7,7 +7,7 @@
   `Genv.init_mem` stores them, so that the two memories correspond at every
   step.
 -/
-import LCC.AArch64.Machine.Program
+import LCC.AArch64.Machine.Simulation
 import Std.Data.HashMap.Lemmas
 
 namespace LCC.AArch64.Machine
