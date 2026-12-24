@@ -15,7 +15,7 @@ namespace LCC.Integration.Source
 
 open Cparser
 open CSemantics.Objects (Library)
-open Cfrontend.C2CProof.Objects (Plain)
+open Cfrontend.C2CProof.Objects (Honest Plain)
 open AsmexpandProof.Open (meaning)
 open Binary.Calls (Image Image.parts Answers checkImageWith)
 
@@ -40,7 +40,7 @@ def compileText (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (en
     `t` and the exit value `r`. The program `q'` has the same behavior and
     no other one. `q` is what the compiler prints for the text. It is the
     code of `q'` with the declared names of the functions that it calls. -/
-theorem compileText_correct (hP : Plain L.model)
+theorem compileText_correct (hL : Honest L) (hP : Plain L.model)
     (h : compileText L opts fuel asmFuel env name source candidate = some (c, r, t, q', q)) :
     (∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r) ∧
     (∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (meaning L) q') b ↔
@@ -52,7 +52,7 @@ theorem compileText_correct (hP : Plain L.model)
   cases eq
   have input := read_sound h
   obtain ⟨p, trace, expansion, restored, asm⟩ :=
-    compileWideExpanded_behaviors input.execution hP ⟨fuel, input.typed⟩ compiled
+    compileWideExpanded_behaviors input.execution hL hP ⟨fuel, input.typed⟩ compiled
   have only : ∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r := by
     refine fun b => ⟨?_, fun eq => ⟨r, t, input.sourceReturn, eq⟩⟩
     rintro ⟨v, u, hv, rfl⟩
@@ -66,7 +66,7 @@ theorem compileConsoleText_correct
       some (c, r, t, q', q)) (b : ProgramBehavior) :
     ProgramBehaves (AsmexpandProof.Open.semantics (meaning CSemantics.Objects.Console.library) q') b ↔
       LinkedBehavior CSemantics.Objects.Console.model env name source b :=
-  (compileText_correct plain_console h).2.1 b
+  (compileText_correct honest_console plain_console h).2.1 b
 
 /-! ## Images -/
 
@@ -88,14 +88,14 @@ def compileImage (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (e
     other units that behave like `L`: it runs through fixed addresses,
     makes the events `t` and returns `r`. `Answers.unique` says that no
     other execution exists. -/
-theorem compileImage_correct (hP : Plain L.model)
+theorem compileImage_correct (hL : Honest L) (hP : Plain L.model)
     (h : compileImage L opts fuel asmFuel env name source candidate exe = some (i, r, t, depth)) :
     i.exe = exe ∧ (∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r) ∧
     ∃ pcs, Answers (meaning L) i.parts depth pcs t r := by
   simp only [compileImage, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
   obtain ⟨c, r', t', q', q, h, d, checked, eq⟩ := h
   cases eq
-  obtain ⟨only, asm, _⟩ := compileText_correct hP h
+  obtain ⟨only, asm, _⟩ := compileText_correct hL hP h
   exact ⟨rfl, only, Binary.Calls.checkImageWith_terminates checked
     ((asm _).mpr ((only _).mpr rfl))⟩
 
@@ -118,6 +118,6 @@ theorem compileConsoleImage_correct
     i.exe = exe ∧
     (∀ b, LinkedBehavior CSemantics.Objects.Console.model env name source b ↔ b = .Terminates t r) ∧
     ∃ pcs, Answers (meaning CSemantics.Objects.Console.library) i.parts depth pcs t r :=
-  compileImage_correct plain_console h
+  compileImage_correct honest_console plain_console h
 
 end LCC.Integration.Source
