@@ -112,6 +112,7 @@ theorem interned_distinct (t : Atoms.Table) (p : C.program) : Distinct (interned
   env := rfl
   types := rfl
   zeros := rfl
+  volatiles := rfl
 
 /-! ## The table of a unit -/
 
