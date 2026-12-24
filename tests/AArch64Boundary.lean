@@ -7,6 +7,7 @@
    Run with lake env lean tests/AArch64Boundary.lean -/
 import LCC.AArch64.Complements
 import LCC.AArch64.Pipeline
+import LCC.AArch64.Integration.AnyStack
 import LCC.AArch64.Integration.SourceExecutable
 import LCC.AArch64.Integration.SourceHeapOverflow
 import LCC.AArch64.Integration.SourceOverflow
@@ -102,6 +103,7 @@ private def sources : List Name :=
   [`compile_correct, `compileWith_correct, `compileCalls_correct, `compileAsm_correct,
    `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
    `compileExecutable_correct, `translate_correct, `translateExecutable_correct, `translateAny_correct,
+   `translateAny_every, `translateHeapAny_every,
    `translateHeap_correct, `translateHeap_library, `compileHeapRun_correct,
    `translateHeapExecutable_correct, `compileHeapExecutable_correct, `translateHeapAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++

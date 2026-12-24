@@ -52,6 +52,7 @@ import LCC.AArch64.Integration.ProcessHeap
 import LCC.AArch64.Integration.SourceHeap
 import LCC.AArch64.Integration.SourceHeapExecutable
 import LCC.AArch64.Integration.ProcessHeapOverflow
+import LCC.AArch64.Integration.AnyStack
 import LCC.AArch64.Integration.SourceHeapOverflow
 import LCC.AArch64.Integration.SourceOverflow
 import LCC.AArch64.Integration.SourceText
