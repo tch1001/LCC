@@ -1,6 +1,6 @@
 /-
-  Functions with structure results: the theorems, their check on real output
-  of the driver, and the values and texts of both units.
+  Functions with structure results and compound literals: the theorems, their
+  check on real output of the driver, and the values and texts of both units.
 -/
 import LCC.Cparser.ObjectTempDriver
 import LCC.Cparser.ObjectTempAtoms
@@ -71,13 +71,32 @@ struct P add(struct P a,struct P b){a.x+=b.x; a.y+=b.y; return a;} int sum(struc
 #guard stuck (P ++ "int printf(const char *, ...); struct P say(int n){printf(\"%d;\",n); return mk(n,n);} int main(void){return sum(add(say(1),say(2)));}")
 #guard stuck (P ++ "struct P none(void){} int main(void){return sum(none());}")
 #guard stuck (P ++ "int main(void){struct P p=mk(1,2); return sum(p)/0;}")
--- A field of a result has no meaning here. The normal form has no literals, no
--- assignment of a result to a place that has to be computed (the driver calls
--- the function first), and commas as they are in the source.
+-- A field of a result has no meaning here. The normal form has no assignment
+-- of a result to a place that has to be computed (the driver calls the
+-- function first).
 #guard stuck (P ++ "int main(void){return mk(1,2).x;}")
-#guard refused (P ++ "int main(void){return sum((struct P){1,2});}")
 #guard refused (P ++ "int main(void){struct P a[2]; int i=1; a[i]=mk(1,2); return sum(a[1]);}")
-#guard refused (P ++ "int main(void){struct P b=(mk(7,7),mk(3,4)); return sum(b);}")
+
+/-! ## Compound literals -/
+
+#guard prints (P ++ "int main(void){return sum((struct P){1,2});}") 12
+#guard prints (P ++ "int main(void){int *v=(int[]){10,20,30}; int s=sum(add((struct P){1,2},(struct P){.y=4})); return s+v[0]+v[2];}") 56
+#guard prints (P ++ "int main(void){int k=3; return (&(struct P){k,k+1})->y*10+((int[4]){k,7})[1]+(int){5};}") 52
+-- The parts without an initializer are zero in every iteration.
+#guard prints (P ++ "int main(void){int r=0; for(int i=0;i<3;i++){struct P *p=&(struct P){i}; r=r*10+p->x+p->y; p->y=7;} return r;}") 12
+-- In conditions, branches, right operands of && and ||, and switch.
+#guard prints (P ++ "int main(void){struct P p={0,0}; int r=0; while((&(struct P){p.x,3})->x<5) p.x+=(&(struct P){2,1})->x; r=p.x; p=r?(struct P){r,1}:(struct P){9,9}; if(p.x==6&&sum((struct P){0,p.y})==1) r+=10; switch(((int[]){4,5})[1]){case 5: r+=20;} return r+p.y;}") 37
+-- Literals in literals, with results and strings.
+#guard prints (P ++ "struct Q{struct P a; int z[3]; struct P *p; const char *s;}; int f(struct Q *q){return q->a.x+q->z[1]*2+q->p->y*3+(q->s[1]=='b');} int main(void){int k=1; return f(&(struct Q){{k,2},{5,6},&(struct P){7,sum((struct P){0,k+7})},\"ab\"});}") 38
+#guard prints (P ++ "int main(void){struct P p; int n=0; l: p=add((struct P){n,1},mk(n,1)); if(++n<3) goto l; return sum(p);}") 42
+#guard prints (P ++ "int printf(const char *, ...); int say(int n){printf(\"%d;\",n); return n;} int main(void){struct P *p=&(struct P){say(1),say(2)}; return say((int[]){3,4}[1])+p->y;}") 6 "1;2;4;"
+
+-- The initializers have an order in this semantics as in the output. An
+-- assignment does not move over a call.
+#guard refused (P ++ "int main(void){return sum(mk(1,2))+sum((struct P){3,4});}")
+#guard stuck (P ++ "int main(void){int x=1; return (x=2)+((int[]){x,x})[0];}")
+-- Unblock writes the parts of the literal into `p` directly.
+#guard refused (P ++ "int main(void){struct P p=(struct P){1,2}; return sum(p);}")
 
 /-! ## Other units are not the normal form -/
 
@@ -92,6 +111,9 @@ def differ (s t : String) : Bool :=
 #guard differ "int main(void){return sum(add(mk(1,2),mk(3,4)));}" "int main(void){return sum(add(mk(3,4),mk(1,2)));}"
 #guard differ "int main(void){struct P p,q; p=mk(1,2); q=p; return 0;}" "int main(void){struct P p,q; q=mk(1,2); q=p; return 0;}"
 #guard differ "int main(void){struct P p; p=mk(1,2); return 0;}" "int main(void){struct P p; mk(1,2); return 0;}"
+#guard differ "int main(void){return sum((struct P){1,2});}" "int main(void){return sum((struct P){1,3});}"
+#guard differ "int main(void){int x=1; return (&(struct P){1,x})->x;}" "int main(void){int x=1; return (&(struct P){x,1})->x;}"
+#guard differ "int main(void){int x=1; return x&&(&(struct P){1,2})->x;}" "int main(void){int x=1; return (&(struct P){1,2})->x&&x;}"
 #guard differ "struct P f(void){return mk(1,2);} int main(void){return 0;}" "struct P f(void){mk(1,2);} int main(void){return 0;}"
 
 /-- Change the variables of the functions in the output of the driver. -/
