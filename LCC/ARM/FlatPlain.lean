@@ -6,7 +6,7 @@ import LCC.ARM.ForwardSimulation
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
 
-variable {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {below : List Mach.Stackframe} {fb : Block} {sp : Val} {i : Mach.Instruction} {c c' : Mach.Code}
   {ms ms' : Mach.regset} {rs : Regset} {m m' tm : Mem}
 
@@ -102,7 +102,8 @@ inductive Stacks (cfg : Config) (ge : Mach.genv) (te xe : Genv Asm.Fundef) : Sta
   | base {b p} : Stacks cfg ge te xe (.base (Vptr b p))
   | frame {fb sp ra sg c s f tf xf n tc} {p : Nat} (rest : Stacks cfg ge te xe s)
       (built : Built cfg ge te xe fb f tf xf) (under : Below f s sp) (site : Site cfg f tf c false n tc)
-      (ret : ra = Vptr fb (I32.repr p)) (le : p ≤ xf.fn_code.length)
+      (ret : ra = Vptr fb (Offsets.saved xf.fn_code p))
+      (back : Offsets.found xf.fn_code (Offsets.saved xf.fn_code p) = I32.repr p) (le : p ≤ xf.fn_code.length)
       (code : xf.fn_code.drop p = fixup_result cfg .incoming sg ++ xf.fn_code.drop (place cfg tf n))
       (after : place cfg tf n = p + (fixup_result cfg .incoming sg).length) :
       Stacks cfg ge te xe (.frame fb sp ra sg c s)
@@ -123,7 +124,7 @@ inductive MatchX (cfg : Config) (ge : Mach.genv) (te xe : Genv Asm.Fundef) :
         Lands (fixup_arguments cfg .incoming (Mach.funsig fd))
           (cross (argumentCopies cfg (Mach.funsig fd)) rs) r)
       (mem : Extends m tm) : MatchX cfg ge te xe (.Call s fb rs m) ⟨r,tm⟩
-  | ret {s sg rs m r tm} (stack : Stacks cfg ge te xe s) (pc : r.rs PC = s.ra) (hsp : r.rs (IR SP) = s.sp)
+  | ret {s sg rs m r tm} (stack : Stacks cfg ge te xe s) (pc : r.rs PC = arrive xe s.ra) (hsp : r.rs (IR SP) = s.sp)
       (res : Lands (fixup_result cfg .incoming sg) (cross (resultCopies cfg sg) rs) r)
       (mem : Extends m tm) : MatchX cfg ge te xe (.Return s sg rs m) ⟨r,tm⟩
 

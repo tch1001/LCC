@@ -17,7 +17,7 @@ def Alike (m m' : Mem) : Prop := ∀ a, Extends a m → Extends a m'
 
 theorem Alike.refl (m : Mem) : Alike m m := fun _ h => h
 
-variable {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
+variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
   {m m' m₁ : Mem} {c k x : Code} {i : Instruction} {n j w : Nat} {bs bd : Block} {os od : Int}
 
 theorem store_nothing (h : Mem.storebytes m bd od [] = some m') : Alike m' m := by
@@ -301,7 +301,7 @@ theorem loop_run (H : Here cfg te xe fb f xf) {s d : Ireg} {l : Pos}
       change goto_label xf l r₁ m₁ = _
       simp only [goto_label,lab,at₁.pc]; rfl
     have s₂ : Seg cfg xe 1 r₁ m₁ (set r₁ PC (Vptr fb (I32.repr n))) m₁ :=
-      at₁.step H fun odd => ⟨fun _ => Vundef,exec_only (cfg := cfg) (xe := xe) (r := ⟨r₁,odd⟩) rfl rfl rfl jump⟩
+      at₁.step H rfl fun odd => ⟨fun _ => Vundef,exec_only (cfg := cfg) (xe := xe) (r := ⟨r₁,odd⟩) rfl rfl rfl jump⟩
     obtain ⟨j,r₂,m₂,s₃,at₂,same,k₂⟩ := ih (rs := set r₁ PC (Vptr fb (I32.repr n))) (by omega) job' cnt' pd' ps'
       (by obtain ⟨⟨x,hx⟩,⟨y,hy⟩⟩ := ad
           exact ⟨⟨x+1,by rw [hx,Int.mul_add,Int.mul_one]⟩,⟨y+1,by rw [hy,Int.mul_add,Int.mul_one]⟩⟩)

@@ -6,14 +6,14 @@ import LCC.ARM.LinearCorrect
 namespace LCC.ARM.Expanded
 open Asm Preg LCC.Smallstep
 
-variable {cfg : Config} {ge : Genv Asm.Fundef} {ext : ExternalCall} {size : Int}
+variable [Offsets] {cfg : Config} {ge : Genv Asm.Fundef} {ext : ExternalCall} {size : Int}
 
 theorem exec_builtin {ge : Symbols} {f ef args res} {s : State} :
     exec cfg ge f (.Pbuiltin ef args res) s = none := rfl
 
 theorem advance_builtin {s : State} {f ef args res}
     (h : fetch ge s.regs.rs = some (f,.Pbuiltin ef args res)) : advance cfg ge s = none := by
-  simp only [advance,h,Option.bind_eq_bind,Option.bind_some,exec_builtin]
+  simp only [advance,h,Option.bind_eq_bind,Option.bind_some,exec_builtin,Option.map_none]
 
 theorem advance_external {s : State} {b : Block} {ef : ExternalFunction}
     (hpc : s.regs.rs PC = .Vptr b 0) (hf : ge.find_funct_ptr b = some (.External ef)) :

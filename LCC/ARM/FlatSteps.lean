@@ -25,10 +25,12 @@ def returnPlace (cfg : Config) (f : Mach.Function) (c : Mach.Code) : Nat :=
       | _ => 0
   | _, _ => 0
 
-def returns (cfg : Config) (f : Mach.Function) (c : Mach.Code) (ofs : Ptrofs) : Prop :=
-  ofs = I32.repr (returnPlace cfg f c)
+def returns [Offsets] (cfg : Config) (f : Mach.Function) (c : Mach.Code) (ofs : Ptrofs) : Prop :=
+  ofs = match (transf_function cfg f).bind (lower_function cfg) with
+    | .ok xf => Offsets.saved xf.fn_code (returnPlace cfg f c)
+    | .error _ => 0
 
-variable {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {fb : Block} {sp : Val} {rs : Mach.regset} {r : Regs} {m m' tm : Mem}
   {c : Mach.Code} {k : Asm.Code} {n : Nat} {f : Mach.Function} {tf xf : Asm.Function} {s : Stack}
   {sg : Signature} {ros : Sum Mreg Ident} {f' : Block} {ofs : Ptrofs}
@@ -111,6 +113,21 @@ theorem call_step (env : Env cfg ge te xe)
     subst hv
     obtain ⟨run,le₂,code₂⟩ := out_jump H (xs := argumentCopies cfg sg) pc (H.layout.bound hd)
       code (by rcases hi with ⟨_,rfl⟩|⟨_,rfl⟩ <;> rfl) e
+    have yes : calls i = true := by rcases hi with ⟨_,rfl⟩|⟨_,rfl⟩ <;> rfl
+    have small := H.layout.small
+    have le₃ : place cfg tf n + (emitCopies .outgoing (argumentCopies cfg sg)).length + 1 ≤ xf.fn_code.length := le₂
+    rw [linked_call yes (by omega)] at run
+    have at_call : xf.fn_code[place cfg tf n + (emitCopies .outgoing (argumentCopies cfg sg)).length]? = some i := by
+      have := congrArg (fun l : Asm.Code => l[(emitCopies .outgoing (argumentCopies cfg sg)).length]?) code
+      simp only [List.getElem?_drop] at this
+      rw [this]
+      change (emitCopies .outgoing (argumentCopies cfg sg) ++ i :: _)[_]? = _
+      rw [List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]; rfl
+    have found := Offsets.found_saved at_call yes small
+    have back : ofs = Offsets.saved xf.fn_code (returnPlace cfg f c) := by
+      rw [returns,built.trans] at back
+      change ofs = match lower_function cfg tf with | .ok xf => _ | .error _ => _ at back
+      rwa [H.layout.expand] at back
     obtain ⟨lt,_,_,hd'⟩ := drop_get hd
     simp only [List.length_append,List.length_cons,List.length_nil] at next
     change _ + (fixup_arguments cfg .outgoing sg).length + 1 ≤ _ at le₂
@@ -119,10 +136,10 @@ theorem call_step (env : Env cfg ge te xe)
     have after : place cfg tf (n+1) = place cfg tf n + (fixup_arguments cfg .outgoing sg).length + 1 +
         (fixup_result cfg .incoming sg).length := by rw [next]; omega
     refine ⟨_,_,Nat.succ_pos _,run,.call (.frame (n := n+1) stack built under ⟨cont,lt,hd'⟩ (p := place cfg tf n +
-      (fixup_arguments cfg .outgoing sg).length + 1) ?_ le₂ code₂ after) (by dsimp only; exact set_same ..) ?_ ?_ ?_ mem⟩
+      (fixup_arguments cfg .outgoing sg).length + 1) ?_ found le₂ code₂ after) (by dsimp only; exact set_same ..) ?_ ?_ ?_ mem⟩
     · rw [back,place_eq]
     · dsimp only
-      rw [set_other _ _ _ _ (by nofun),set_same,Stack.ra,back,place_eq,next_place]
+      rw [set_other _ _ _ _ (by nofun),set_same,Stack.ra,back,place_eq]; rfl
     · dsimp only
       rw [set_other _ _ _ _ (by nofun),set_other _ _ _ _ (by decide),at_ir]
       exact (moves_ir (argument_ordered cfg sg) r (not_core (.inl rfl))).trans ag.stack
@@ -170,18 +187,19 @@ theorem tailcall_step (env : Env cfg ge te xe)
   have go : ∀ i, tf.fn_code.drop n = loadind_int cfg SP f.fn_retaddr_ofs RA
         (.Pfreeframe f.fn_stacksize f.fn_link_ofs :: i :: k) →
       (∀ l, lower cfg tf.fn_sig l i = .ok (fixup_arguments cfg .outgoing sg ++ [i])) →
-      leaves i = true →
+      leaves i = true → calls i = false →
       (∀ r₁ v, Agree rs s.sp r₁.rs →
         exec_instr cfg xe.symbols xf i (at_ (moves (fixup_arguments cfg .outgoing sg) r₁).rs v) tm =
         some ⟨set (at_ (moves (fixup_arguments cfg .outgoing sg) r₁).rs v) PC (Vptr f' 0),tm⟩) →
       ∃ j t, 0 < j ∧ Runs cfg xe j ⟨r,tm⟩ t ∧ MatchX cfg ge te xe (.Call s f' rs m) t := by
-    intro i hd ha hi e
+    intro i hd ha hi no e
     obtain ⟨j,r₁,n₁,run,le₁,hd₁,pc₁,ag₁,lr₁⟩ := leave stack built under pc le hd ag mem link saved
     obtain ⟨a,ha',code,_⟩ := H.layout.head hd₁
     rw [ha] at ha'; cases ha'
     simp only [List.append_assoc,List.cons_append,List.nil_append] at code
     obtain ⟨run',_,_⟩ := out_jump H (xs := argumentCopies cfg sg) pc₁ (H.layout.bound hd₁)
       code hi (e r₁ _ ag₁)
+    rw [linked_function no] at run'
     refine ⟨_,_,Nat.lt_of_lt_of_le (Nat.succ_pos _) (Nat.le_add_left _ j),run.trans run',
       .call stack (by dsimp only; exact set_same ..) ?_ ?_ ?_ mem⟩
     · dsimp only
@@ -204,12 +222,12 @@ theorem tailcall_step (env : Env cfg ge te xe)
     obtain ⟨i,hi,he⟩ := Res.bind_inversion e
     cases he
     have ne : i ≠ .IR14 := fun x => (preg_of_data q).2.2.1 (by rw [ireg_of_ok hi,x]; rfl)
-    refine go _ hc (fun _ => congrArg (fun x : Asm.Code => Res.ok (x ++ [_])) (if_neg ne)) rfl fun r₁ v ag₁ => ?_
+    refine go _ hc (fun _ => congrArg (fun x : Asm.Code => Res.ok (x ++ [_])) (if_neg ne)) rfl rfl fun r₁ v ag₁ => ?_
     rw [← (callee_address env ag₁ addr free v).2 q i rfl hi]; rfl
   | inr id =>
     simp only [transl_instr,Res.ok.injEq] at e
     subst e
-    refine go _ hc (fun _ => rfl) rfl fun r₁ v ag₁ => ?_
+    refine go _ hc (fun _ => rfl) rfl rfl fun r₁ v ag₁ => ?_
     rw [← (callee_address env ag₁ addr free v).1 id rfl]; rfl
 
 theorem return_step
@@ -234,11 +252,12 @@ theorem return_step
   simp only [↓reduceIte,List.append_assoc,List.cons_append,List.nil_append] at code
   obtain ⟨run',_,_⟩ := out_jump (m' := tm) H (xs := resultCopies cfg f.fn_sig) pc₁
     (H.layout.bound hd₁) code rfl rfl
+  rw [linked_return] at run'
   refine ⟨_,_,Nat.lt_of_lt_of_le (Nat.succ_pos _) (Nat.le_add_left _ j),run.trans run',
     .ret stack ?_ ?_ ?_ mem⟩
   · dsimp only
     rw [set_same,at_ir]
-    exact (moves_ir (result_ordered cfg f.fn_sig) r₁ (not_core (.inr rfl))).trans lr₁
+    exact congrArg (arrive xe) ((moves_ir (result_ordered cfg f.fn_sig) r₁ (not_core (.inr rfl))).trans lr₁)
   · dsimp only
     rw [set_other _ _ _ _ (by nofun),at_ir]
     exact (moves_ir (result_ordered cfg f.fn_sig) r₁ (not_core (.inl rfl))).trans ag₁.stack

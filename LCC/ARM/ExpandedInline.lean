@@ -5,7 +5,7 @@ import LCC.ARM.ExternalProof
 namespace LCC.ARM.Expanded
 open Asm Asmexpand Preg Ireg Asmgen Instruction ShiftOp
 
-variable {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
+variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
   {m m' tm : Mem} {c k x : Code} {i : Instruction} {n j : Nat} {ext : ExternalCall} {v v' w : Val}
   {vs ws : List Val} {tr : Trace} {ef : ExternalFunction} {args : List Arg} {res : Result}
 

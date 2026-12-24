@@ -116,7 +116,7 @@ theorem lessdef_split {v lo hi : Val} (l : Lessdef (Val.loword v) lo) (h : Lessd
 
 /-! ## Instructions -/
 
-variable {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
+variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' : Regset}
   {m m' : Mem} {c k x : Code} {i : Instruction} {n j : Nat}
 
 /-- An instruction that only expansion introduces. -/
@@ -124,7 +124,7 @@ theorem At.extra (H : Here cfg te xe fb f xf) (a : At xf fb n rs (i :: k))
     (mv : ∀ r : Regs, r.move i = none) (fr : frames i = false) (ju : jumps i = false) {out : Regset}
     (e : exec_expanded cfg xf i rs m = some ⟨nextinstr out,m'⟩) (pc : out PC = rs PC) :
     Seg cfg xe 1 rs m (nextinstr out) m' ∧ At xf fb (n+1) (nextinstr out) k := by
-  refine ⟨a.step H fun odd => ⟨fun _ => Vundef,?_⟩,a.next (by rw [nextinstr,set_same,pc])⟩
+  refine ⟨a.step H (by cases i <;> first | rfl | cases ju) fun odd => ⟨fun _ => Vundef,?_⟩,a.next (by rw [nextinstr,set_same,pc])⟩
   exact exec_only (cfg := cfg) (xe := xe) (r := ⟨rs,odd⟩) (mv _) fr ju e
 
 theorem next_set_ir {r q : Ireg} {v : Val} (h : q ≠ r) : nextinstr (Asm.set rs (IR r) v) (IR q) = rs (IR q) :=
@@ -183,42 +183,52 @@ theorem withLow_run (H : Here cfg te xe fb f xf) {t : Bool} {lo hi : Ireg} {emit
     rw [if_neg h]
     exact run lo (.inr ⟨rfl,by simpa using h⟩) _ a
 
+/-- Data registers and the program counter stay. -/
+def Calmly (g : Regset → Regset) : Prop := ∀ rs q, if_preg q = true ∨ q = PC → g rs q = rs q
+
+theorem calm_id : Calmly id := fun _ _ _ => rfl
+theorem calm_flags : Calmly undef_flags := by
+  rintro rs q (ok|rfl)
+  · cases q <;> first | rfl | cases ok
+  · rfl
+
 /-- Two instructions, the first for the low half. -/
 theorem halves_two (H : Here cfg te xe fb f xf) {i₁ i₂ : Instruction} {lo hi : Ireg} {vlo vhi : Val}
-    {o₁ : Regset} (ne : lo ≠ hi) (a : At xf fb n rs ([i₁,i₂] ++ k))
+    {o₁ : Regset} {g : Regset → Regset} (calm : Calmly g) (ne : lo ≠ hi) (a : At xf fb n rs ([i₁,i₂] ++ k))
     (mv₁ : ∀ r : Regs, r.move i₁ = none) (fr₁ : frames i₁ = false) (ju₁ : jumps i₁ = false)
     (mv₂ : ∀ r : Regs, r.move i₂ = none) (fr₂ : frames i₂ = false) (ju₂ : jumps i₂ = false)
     (e₁ : exec_expanded cfg xf i₁ rs m = some ⟨nextinstr (set o₁ (IR lo) vlo),m⟩)
     (e₂ : exec_expanded cfg xf i₂ (nextinstr (set o₁ (IR lo) vlo)) m =
-      some ⟨nextinstr (set (nextinstr (set o₁ (IR lo) vlo)) (IR hi) vhi),m⟩)
+      some ⟨nextinstr (g (set (nextinstr (set o₁ (IR lo) vlo)) (IR hi) vhi)),m⟩)
     (pc : o₁ PC = rs PC) (keep : ∀ q, if_preg q = true → o₁ q = rs q) :
     ∃ rs', Halves cfg xe xf fb n rs m [i₁,i₂] k lo hi vlo vhi rs' := by
   obtain ⟨s₁,a₁⟩ := a.extra H mv₁ fr₁ ju₁ e₁ (by simp [pc])
-  obtain ⟨s₂,a₂⟩ := a₁.extra H mv₂ fr₂ ju₂ e₂ (by simp)
+  obtain ⟨s₂,a₂⟩ := a₁.extra H mv₂ fr₂ ju₂ e₂ (by rw [calm _ _ (.inr rfl)]; simp)
   refine ⟨_,s₁.trans s₂,a₂,?_,?_,?_⟩
-  · rw [next_ir,set_other _ _ _ _ (by simpa using ne),next_ir,set_same]
-  · rw [next_ir,set_same]
+  · rw [next_ir,calm _ _ (.inl rfl),set_other _ _ _ _ (by simpa using ne),next_ir,set_same]
+  · rw [next_ir,calm _ _ (.inl rfl),set_same]
   · intro q ok l h _
     have e := keep q ok
+    have c : ∀ rs, g rs q = rs q := fun rs => calm rs q (.inl ok)
     cases q <;> first
       | (cases ok; done)
-      | (simp only [next_ir,next_fr]; rw [set_other _ _ _ _ h]; simp only [next_ir,next_fr]
+      | (simp only [next_ir,next_fr]; rw [c,set_other _ _ _ _ h]; simp only [next_ir,next_fr]
          rw [set_other _ _ _ _ l]; exact e)
 
 /-- What both instructions of a pair satisfy for every choice of the low
     register. -/
 structure Pair (cfg : Config) (xf : Function) (rs : Regset) (m : Mem) (t : Bool) (lo hi : Ireg)
-    (i₁ i₂ : Ireg → Instruction) (o₁ : Regset) (vlo vhi : Val) : Prop where
+    (i₁ i₂ : Ireg → Instruction) (o₁ : Regset) (vlo vhi : Val) (g : Regset → Regset := id) : Prop where
   shape₁ : ∀ r, (∀ s : Regs, s.move (i₁ r) = none) ∧ frames (i₁ r) = false ∧ jumps (i₁ r) = false
   shape₂ : ∀ r, (∀ s : Regs, s.move (i₂ r) = none) ∧ frames (i₂ r) = false ∧ jumps (i₂ r) = false
   first : ∀ r, exec_expanded cfg xf (i₁ r) rs m = some ⟨nextinstr (set o₁ (IR r) vlo),m⟩
   second : ∀ r, (r = IR14 ∨ r = lo ∧ t = false) → exec_expanded cfg xf (i₂ r) (nextinstr (set o₁ (IR r) vlo)) m =
-      some ⟨nextinstr (set (nextinstr (set o₁ (IR r) vlo)) (IR hi) vhi),m⟩
+      some ⟨nextinstr (g (set (nextinstr (set o₁ (IR r) vlo)) (IR hi) vhi)),m⟩
   pc : o₁ PC = rs PC
   keep : ∀ q, if_preg q = true → o₁ q = rs q
 
 theorem Pair.run (H : Here cfg te xe fb f xf) {t : Bool} {lo hi : Ireg} {i₁ i₂ : Ireg → Instruction}
-    {o₁ : Regset} {vlo vhi : Val} (p : Pair cfg xf rs m t lo hi i₁ i₂ o₁ vlo vhi)
+    {o₁ : Regset} {vlo vhi : Val} {g : Regset → Regset} (p : Pair cfg xf rs m t lo hi i₁ i₂ o₁ vlo vhi g) (calm : Calmly g)
     (hh : hi ≠ IR14) (ne : hi ≠ lo) (a : At xf fb n rs (withLow t lo (fun r => [i₁ r,i₂ r]) ++ k)) :
     ∃ rs', Halves cfg xe xf fb n rs m (withLow t lo fun r => [i₁ r,i₂ r]) k lo hi vlo vhi rs' := by
   refine withLow_run H hh ne a fun r hr k a => ?_
@@ -226,7 +236,7 @@ theorem Pair.run (H : Here cfg te xe fb f xf) {t : Bool} {lo hi : Ireg} {i₁ i�
     rcases hr with rfl|⟨rfl,_⟩
     · exact hh.symm
     · exact ne.symm
-  exact halves_two H r1 a (p.shape₁ r).1 (p.shape₁ r).2.1 (p.shape₁ r).2.2 (p.shape₂ r).1 (p.shape₂ r).2.1
+  exact halves_two H calm r1 a (p.shape₁ r).1 (p.shape₁ r).2.1 (p.shape₁ r).2.2 (p.shape₂ r).1 (p.shape₂ r).2.1
     (p.shape₂ r).2.2 (p.first r) (p.second r hr) p.pc p.keep
 
 /-! ## Builtins -/
@@ -293,7 +303,7 @@ private theorem addl_run (H : Here cfg te xe fb f xf) {hh hl kk kl ra rb : Ireg}
   cases fn
   have p := addl_pair (cfg := cfg) (xf := xf) (rs := rs) (m := m) (hl := hl) (ra := ra) (rb := rb) (kl := kl)
     (not_ra da.1.1) (not_ra da.2.1)
-  obtain ⟨rs',o⟩ := p.run H (not_ra dr.1) ne a
+  obtain ⟨rs',o⟩ := p.run H calm_id (not_ra dr.1) ne a
   refine ⟨rs',o.run,o.here,lessdef_split ?_ ?_ o.high o.low
     fun q ok n14 na nb => o.rest q ok nb na n14⟩
   · cases rs (IR hh) <;> cases rs (IR hl) <;> cases rs (IR kk) <;> cases rs (IR kl) <;> first
@@ -332,7 +342,7 @@ private theorem subl_run (H : Here cfg te xe fb f xf) {hh hl kk kl ra rb : Ireg}
   cases fn
   have p := subl_pair (cfg := cfg) (xf := xf) (rs := rs) (m := m) (hl := hl) (ra := ra) (rb := rb) (kl := kl)
     (not_ra da.1.1) (not_ra da.2.1)
-  obtain ⟨rs',o⟩ := p.run H (not_ra dr.1) ne a
+  obtain ⟨rs',o⟩ := p.run H calm_id (not_ra dr.1) ne a
   refine ⟨rs',o.run,o.here,lessdef_split ?_ ?_ o.high o.low
     fun q ok n14 na nb => o.rest q ok nb na n14⟩
   · cases rs (IR hh) <;> cases rs (IR hl) <;> cases rs (IR kk) <;> cases rs (IR kl) <;> first
@@ -348,7 +358,7 @@ private theorem subl_run (H : Here cfg te xe fb f xf) {hh hl kk kl ra rb : Ireg}
 private theorem negl_pair {hh hl ra rb : Ireg} (h₁ : hh ≠ IR14) :
     Pair cfg xf rs m (rb == hh) rb ra (fun r => Prsbs r hl (SOimm 0)) (fun r => Prsc ra hh (SOimm 0))
     (subFlags rs (Vint 0) (rs (IR hl))) (Val.sub (Vint 0) (rs (IR hl)))
-    (subCarry (Vint 0) (rs (IR hh)) (subFlags rs (Vint 0) (rs (IR hl)) (CR .CC))) := by
+    (subCarry (Vint 0) (rs (IR hh)) (subFlags rs (Vint 0) (rs (IR hl)) (CR .CC))) undef_flags := by
     refine ⟨fun _ => ⟨fun _ => rfl,rfl,rfl⟩,fun _ => ⟨fun _ => rfl,rfl,rfl⟩,fun _ => rfl,?_,
     rfl,by intro q ok; cases q <;> first | (cases ok; done) | rfl⟩
     intro r hr
@@ -357,7 +367,7 @@ private theorem negl_pair {hh hl ra rb : Ireg} (h₁ : hh ≠ IR14) :
       · exact h₁
       · simp only [beq_eq_false_iff_ne] at e
         exact Ne.symm e
-    refine congrArg (fun v => some (⟨nextinstr (Asm.set _ (IR ra) v),m⟩ : Asm.State)) ?_
+    refine congrArg (fun v => some (⟨nextinstr (undef_flags (Asm.set _ (IR ra) v)),m⟩ : Asm.State)) ?_
     change subCarry (Vint 0) (nextinstr (Asm.set _ (IR r) _) (IR hh)) (nextinstr (Asm.set _ (IR r) _) (CR .CC)) = _
     rw [next_set_ir r2,next_set_cr,sub_flags_ir]
 
@@ -372,7 +382,7 @@ private theorem negl_run (H : Here cfg te xe fb f xf) {hh hl ra rb : Ireg} (ne :
   cases long_arg e₁
   have p := negl_pair (cfg := cfg) (xf := xf) (rs := rs) (m := m) (hl := hl) (ra := ra) (rb := rb)
     (not_ra da.1)
-  obtain ⟨rs',o⟩ := p.run H (not_ra dr.1) ne a
+  obtain ⟨rs',o⟩ := p.run H calm_flags (not_ra dr.1) ne a
   have shape : v = .Vundef ∨
       ∃ p q, rs (IR hh) = Vint p ∧ rs (IR hl) = Vint q ∧ v = Vlong (I64.neg (I64.ofwords p q)) := by
     revert fn
@@ -532,7 +542,7 @@ private theorem bswap64_run (H : Here cfg te xe fb f xf) {hh hl ra rb : Ireg} (n
   cases long_arg e₁
   have p := bswap64_pair (cfg := cfg) (xf := xf) (rs := rs) (m := m) (hh := hh) (ra := ra) (rb := rb)
     (not_ra da.2)
-  obtain ⟨rs',o⟩ := p.run H (not_ra dr.1) ne a
+  obtain ⟨rs',o⟩ := p.run H calm_id (not_ra dr.1) ne a
   have shape : v = .Vundef ∨ ∃ p q, rs (IR hh) = Vint p ∧ rs (IR hl) = Vint q ∧
       v = Vlong (I64.repr (decode_int (encode_int 8 (I64.unsigned (I64.ofwords p q))).reverse)) := by
     revert fn

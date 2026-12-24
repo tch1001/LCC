@@ -484,6 +484,9 @@ import LCC.ARM.Upper.Inliningaux
 import LCC.ARM.Upper.Selectionaux
 import LCC.ARM.ExpandedC
 import LCC.ARM.PipelineProof
+import LCC.ARM.Machine.Encoding
+import LCC.ARM.Machine.Exec
+import LCC.ARM.Machine.Lower
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns

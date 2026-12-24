@@ -5,7 +5,7 @@ import LCC.ARM.ExpandedInline
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
 
-variable {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {fb : Block} {sp : Val} {rs : Mach.regset} {r : Regs} {m m' tm : Mem}
   {c : Mach.Code} {k : Asm.Code} {n : Nat} {f : Mach.Function} {tf xf : Asm.Function} {s : Stack}
   {sg sg' : Signature} {ofs : Ptrofs} {ra v : Val} {vs : List Val} {tr : Trace} {ef : ExternalFunction}
@@ -17,10 +17,12 @@ theorem resume_step (same : resultCopies cfg sg' = resultCopies cfg sg)
   cases hm with
   | ret stack pc hsp res mem =>
   cases stack with
-  | @frame _ _ _ _ _ _ f tf xf n _ p rest built under site ret le code after =>
+  | @frame _ _ _ _ _ _ f tf xf n _ p rest built under site ret back le code after =>
   have e : fixup_result cfg .incoming sg' = fixup_result cfg .incoming sg := by
     unfold fixup_result; rw [same]
   rw [e,same] at res
+  have ret : arrive xe (Stack.ra (.frame fb sp ra sg c s)) = Vptr fb (I32.repr p) := by
+    simp only [Stack.ra,ret,arrive,built.here.xfind,back]
   obtain ⟨run,_,_⟩ := run_copies built.here emit_copies r tm (pc.trans ret) le code
   change Runs _ _ _ _ ⟨Regs.at _ (Vptr fb (I32.repr ((p + (fixup_result cfg .incoming sg).length : Nat) : Int))),_⟩ at run
   rw [← after] at run
@@ -49,10 +51,10 @@ theorem external_step (env : Env cfg ge te xe) (compat : ExternalCompatible ext)
   obtain ⟨tv,tm',tc,result,mem'⟩ := compat _ _ _ _ _ _ _ _ _ call ld mem
   rw [← env.senv] at tc
   refine ⟨_,.external pc (env.external find) rfl ta tc,?_⟩
-  have ag' := (ag.caller.set_pair (loc_result cfg (ef_sig ef)) result).set_pc (r.rs (IR .IR14))
+  have ag' := (ag.caller.set_pair (loc_result cfg (ef_sig ef)) result).set_pc (arrive xe (r.rs (IR .IR14)))
   refine .ret stack ?_ ?_ (cross_moves (result_ordered cfg (ef_sig ef)) ag'.data) mem'
   · refine (moves_rest (result_ordered cfg (ef_sig ef)) .outgoing _ (by intro _ _ h; cases h) (by intro _ _ h; cases h)).trans ?_
-    simp only [Regs.of,set_same]; exact lr
+    simp only [Regs.of,set_same]; exact congrArg (arrive xe) lr
   · exact (ir _ (result_ordered _ _) (.inl rfl)).trans ag'.stack
 
 theorem builtin_step (env : Env cfg ge te xe) (known : Events.Known cfg ext) (compat : ExternalCompatible ext)

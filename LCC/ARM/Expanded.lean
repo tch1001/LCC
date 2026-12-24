@@ -194,7 +194,8 @@ def exec_expanded (cfg : Config) (f : Function) (i : Instruction) (rs : Regset) 
     some ⟨nextinstr (set (subFlags rs b (rs (IR a))) (IR r) (Val.sub b (rs (IR a)))), m⟩
   | .Padc r a s => wr r (Val.add (Val.add (rs (IR a)) (eval_shift_op s rs)) (rs (CR .CC)))
   | .Psbc r a s => wr r (subCarry (rs (IR a)) (eval_shift_op s rs) (rs (CR .CC)))
-  | .Prsc r a s => wr r (subCarry (eval_shift_op s rs) (rs (IR a)) (rs (CR .CC)))
+  -- Thumb-2 has two instructions instead, and the first sets flags.
+  | .Prsc r a s => some ⟨nextinstr_nf (set rs (IR r) (subCarry (eval_shift_op s rs) (rs (IR a)) (rs (CR .CC)))), m⟩
   | .Pclz r a => wr r (onInt (fun n => BitVec.clz n) (rs (IR a)))
   | .Prev r a => wr r (onInt byteswap (rs (IR a)))
   | .Prev16 r a => wr r (onInt halfswap (rs (IR a)))
@@ -239,9 +240,54 @@ def kept : ExternalFunction → Bool
   | .EF_builtin name _ => external name
   | _ => false
 
+def calls : Instruction → Bool
+  | .Pblsymb .. | .Pblreg .. => true
+  | _ => false
+
+/-- The program counter is the position of an instruction. Return addresses are
+    data, so a program can compute with them, and for a processor they are
+    addresses. An instance says which offset in the code of a function a call
+    saves, and which position such an offset has. The default is the position
+    itself, as in CompCert. -/
+class Offsets where
+  saved : Code → Nat → Int32
+  found : Code → Int32 → Int32
+  found_zero : ∀ c, found c 0 = 0
+  found_saved : ∀ {c : Code} {n : Nat} {i : Instruction}, c[n]? = some i → calls i = true →
+    (c.length : Int) ≤ I32.max_unsigned → found c (saved c (n+1)) = I32.repr ((n+1 : Nat) : Int)
+
+instance (priority := low) positions : Offsets where
+  saved _ n := I32.repr n
+  found _ o := o
+  found_zero _ := rfl
+  found_saved _ _ _ := rfl
+
+variable [Offsets]
+
+/-- The program counter after a jump to an address. -/
+def arrive (ge : Genv Asm.Fundef) : Val → Val
+  | .Vptr b o =>
+    match ge.find_funct_ptr b with
+    | some (.Internal f) => .Vptr b (Offsets.found f.fn_code o)
+    | _ => .Vptr b o
+  | v => v
+
+/-- The address that a call at `pc` saves. -/
+def linkAddress (f : Function) : Val → Val
+  | .Vptr b n => .Vptr b (Offsets.saved f.fn_code (n.toNat+1))
+  | _ => .Vundef
+
+/-- Jumps to addresses, and calls, with these offsets. -/
+def linked (ge : Genv Asm.Fundef) (f : Function) (i : Instruction) (s t : State) : State :=
+  let jump := fun rs : Regset => ({ t with regs := ⟨set rs PC (arrive ge (rs PC)), t.regs.odd⟩ } : State)
+  match i with
+  | .Pbreg .. => jump t.regs.rs
+  | .Pblsymb .. | .Pblreg .. => jump (set t.regs.rs (IR IR14) (linkAddress f (s.regs.rs PC)))
+  | _ => t
+
 def advance (cfg : Config) (ge : Genv Asm.Fundef) (s : State) : Option State := do
   let (f, i) ← fetch ge s.regs.rs
-  exec cfg ge.symbols f i s
+  (exec cfg ge.symbols f i s).map (linked ge f i s)
 
 inductive Step (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) :
     State → Trace → State → Prop where
@@ -263,7 +309,7 @@ inductive Step (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) :
       Step cfg ge ext ⟨r, m⟩ t
         ⟨moves (fixup_result cfg .outgoing (ef_sig ef))
           (.of (set (set_pair (loc_external_result cfg (ef_sig ef)) v (undef_caller_save_regs r'.rs))
-            PC (r.rs (IR IR14)))), m'⟩
+            PC (arrive ge (r.rs (IR IR14))))), m'⟩
 
 /-- `size` bytes of stack, with the stack pointer at its upper end. -/
 def start (cfg : Config) (size : Int) (p : Asm.Program) : Option State := do

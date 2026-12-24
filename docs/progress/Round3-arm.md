@@ -112,9 +112,9 @@ the semantics defines must agree: core registers, halves of D registers, flags
 and memory. Also tested are parts that the theorems trust: the text of block
 copies, volatile accesses and reversed subtraction (`Inline.render`), and
 CompCert's library for 64-bit integers against `EF_runtime`. Jumps, calls and
-the frame instructions are left to `arm-run.py`. After the
-correction below, 4000 cases for `armv7a-eabihf` and 36000 for `armv6-eabi`
-agree.
+the frame instructions are left to `arm-run.py`. After the corrections below,
+20000 cases for each of seven targets agree (little and big-endian, ARM and
+Thumb, v6, v7-A, v7-R and v7-M).
 
 ### A flag of `cmn` in CompCert 3.17
 
@@ -293,6 +293,12 @@ The proof has four steps.
 | Stacking, for any convention and any address of the first frame | StackingCorrect | `Stacking.correct_for` |
 | all frames in one block | OneStack, OneStackProof, StackNeed | `OneStack.program_correct` |
 | Asmgen and Asmexpand together | Flat, FlatPlain, FlatPaths, FlatSteps, FlatProof, ExpandedLayout, ExpandedFrame, ExpandedCopies, ExpandedReplay, ExpandedArith, ExpandedCopy, ExpandedInline, ExpandProgram | `Flat.expansion_correct` |
+
+The semantics has a parameter `Offsets`: which number a call saves as the offset
+of its return address, and which instruction such a number stands for. The
+default instance is the position of the instruction, as in CompCert's `Asm.v`.
+All theorems hold for every instance, so also for offsets in bytes, which the
+machine has. `PipelineProof` uses the default.
 
 The last step replays the Mach to Asm simulation for each instruction and
 adds the frame operations and copies, because one step of assembly before

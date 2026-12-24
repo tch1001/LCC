@@ -5,7 +5,7 @@ import LCC.ARM.FlatPlain
 namespace LCC.ARM.Flat
 open Asm Asmexpand Preg Asmgen Expanded
 
-variable {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
+variable [Offsets] {cfg : Config} {ge : Mach.genv} {te xe : Genv Asm.Fundef} {ext : ExternalCall}
   {fb : Block} {sp : Val} {ms : Mach.regset} {r r' : Regs} {m m' tm : Mem} {i : Asm.Instruction}
   {c k code : Asm.Code} {n q : Nat} {f : Mach.Function} {tf xf : Asm.Function} {s : Stack}
   {rs' out : Regset}
@@ -99,6 +99,42 @@ theorem exec_leave (hi : leaves i = true) (e : exec_instr cfg xe.symbols xf i r.
     | (cases hi; done)
     | (cases e; rfl)
 
+theorem arrive_function (b : Block) : arrive xe (Vptr b 0) = Vptr b 0 := by
+  simp only [arrive,Offsets.found_zero]
+  split <;> rfl
+
+/-- A jump to the first instruction of a function. -/
+theorem linked_function {t : Expanded.State} {o : Freg → Val} {b : Block} (no : calls i = false) :
+    linked xe xf i t ⟨⟨set out PC (Vptr b 0),o⟩,m⟩ = ⟨⟨set out PC (Vptr b 0),o⟩,m⟩ := by
+  have e : set (set out PC (Vptr b 0)) PC (Vptr b 0) = set out PC (Vptr b 0) := by
+    funext p; by_cases h : p = PC <;> simp [Asm.set,h]
+  cases i <;> first | rfl | (cases no; done) | skip
+  simp only [linked,set_same,arrive_function,e]
+
+/-- A jump back to the caller. -/
+theorem linked_return {t : Expanded.State} {o : Freg → Val} {v : Val} {a : Ireg} {sg : Signature} :
+    linked xe xf (.Pbreg a sg) t ⟨⟨set out PC v,o⟩,m⟩ = ⟨⟨set out PC (arrive xe v),o⟩,m⟩ := by
+  have e : ∀ w, set (set out PC v) PC w = set out PC w := by
+    intro w; funext p; by_cases h : p = PC <;> simp [Asm.set,h]
+  simp only [linked,set_same,e]
+
+theorem linked_call {o : Freg → Val} {b : Block} {v : Val} (yes : calls i = true) (small : (q : Int) ≤ I32.max_unsigned) :
+    linked xe xf i ⟨r.at (Vptr fb (I32.repr q)),m⟩ ⟨⟨set (set out (IR RA) v) PC (Vptr b 0),o⟩,m'⟩ =
+      ⟨⟨set (set out (IR RA) (Vptr fb (Offsets.saved xf.fn_code (q+1)))) PC (Vptr b 0),o⟩,m'⟩ := by
+  change linked xe xf i _ ⟨⟨set (set out (IR .IR14) v) PC (Vptr b 0),o⟩,m'⟩ =
+      ⟨⟨set (set out (IR .IR14) (Vptr fb (Offsets.saved xf.fn_code (q+1)))) PC (Vptr b 0),o⟩,m'⟩
+  have e : ∀ w w' : Val, set (set (set (set out (IR .IR14) v) PC w') (IR .IR14) w) PC w' =
+      set (set out (IR .IR14) w) PC w' := by
+    intro w w'; funext p
+    by_cases h : p = PC
+    · simp [Asm.set,h]
+    · by_cases h' : p = IR .IR14 <;> simp [Asm.set,h,h']
+  have l : linkAddress xf ((r.at (Vptr fb (I32.repr q))).rs PC) = Vptr fb (Offsets.saved xf.fn_code (q+1)) := by
+    rw [show (r.at (Vptr fb (I32.repr q))).rs PC = Vptr fb (I32.repr q) from at_pc (rs := r.rs),linkAddress,repr_toNat small]
+  cases i <;> first
+    | (cases yes; done)
+    | simp only [linked,l,set_other _ _ _ PC (show PC ≠ IR .IR14 by nofun),set_same,arrive_function,e]
+
 /-- Copies on the way out, then a jump. -/
 theorem out_jump (H : Here cfg te xe fb tf xf) {xs : List Copy} (hx : r.rs PC = Vptr fb (I32.repr q))
     (le : q ≤ xf.fn_code.length) (hc : xf.fn_code.drop q = emitCopies .outgoing xs ++ i :: k)
@@ -107,14 +143,16 @@ theorem out_jump (H : Here cfg te xe fb tf xf) {xs : List Copy} (hx : r.rs PC = 
       (at_ (moves (emitCopies .outgoing xs) r).rs
         (Vptr fb (I32.repr ((q + (emitCopies .outgoing xs).length : Nat) : Int)))) m = some ⟨rs',m'⟩) :
     Runs cfg xe ((emitCopies .outgoing xs).length + 1) ⟨r,m⟩
-      ⟨⟨rs',(moves (emitCopies .outgoing xs) r).odd⟩,m'⟩ ∧
+      (linked xe xf i ⟨(moves (emitCopies .outgoing xs) r).at
+          (Vptr fb (I32.repr ((q + (emitCopies .outgoing xs).length : Nat) : Int))),m⟩
+        ⟨⟨rs',(moves (emitCopies .outgoing xs) r).odd⟩,m'⟩) ∧
     q + (emitCopies .outgoing xs).length + 1 ≤ xf.fn_code.length ∧
     xf.fn_code.drop (q + (emitCopies .outgoing xs).length + 1) = k := by
   obtain ⟨run,le',code'⟩ := run_copies H emit_copies r m hx le hc
   have lt : q + (emitCopies .outgoing xs).length < xf.fn_code.length := by
     have := congrArg List.length code'
     simp at this; omega
-  refine ⟨run.trans (.one (advance_of (at_code H (at_pc (rs := (moves (emitCopies .outgoing xs) r).rs)) le' code') ?_)),lt,?_⟩
+  refine ⟨run.trans (.one (advance_linked (at_code H (at_pc (rs := (moves (emitCopies .outgoing xs) r).rs)) le' code') ?_)),lt,?_⟩
   · exact exec_leave (r := (moves (emitCopies .outgoing xs) r).at _) hi e
   · rw [← List.drop_drop,code']; rfl
 

@@ -55,7 +55,7 @@ theorem guarded_inv {F : Type} {ok : F → Bool} {p q : Program (LCC.Fundef F) U
 
 namespace ExpandedBackend
 
-variable {cfg : Config} {ext : ExternalCall} {size : Int}
+variable [Expanded.Offsets] {cfg : Config} {ext : ExternalCall} {size : Int}
 
 /-! ## Compiler -/
 

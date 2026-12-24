@@ -6,6 +6,8 @@ import LCC.ARM.ExpandedCopies
 namespace LCC.ARM.Expanded
 open Asm Asmexpand Preg Asmgen
 
+variable [Offsets]
+
 /-- Silent steps, counted. -/
 inductive Runs (cfg : Config) (ge : Genv Asm.Fundef) : Nat → State → State → Prop where
   | refl (s : State) : Runs cfg ge 0 s s
@@ -58,10 +60,24 @@ theorem at_code (H : Here cfg te xe fb f xf) (hx : xs PC = Vptr fb (I32.repr n))
   · exact hn
   · exact hc
 
-theorem advance_of {r : Regs} {s : State} (h : AtCode xe fb xf r.rs (i :: k))
+/-- Neither a call nor a jump to an address. -/
+def stays : Instruction → Bool
+  | .Pbreg .. | .Pblsymb .. | .Pblreg .. => false
+  | _ => true
+
+theorem linked_stays {s t : State} (hi : stays i = true) : linked xe xf i s t = t := by
+  cases i <;> first | rfl | cases hi
+
+theorem advance_linked {r : Regs} {s : State} (h : AtCode xe fb xf r.rs (i :: k))
+    (e : exec cfg xe.symbols xf i ⟨r,m⟩ = some s) : advance cfg xe ⟨r,m⟩ = some (linked xe xf i ⟨r,m⟩ s) := by
+  simp only [advance,h.fetch_head,Option.bind_eq_bind,Option.bind_some,e,Option.map_some]
+
+theorem advance_of {r : Regs} {s : State} (h : AtCode xe fb xf r.rs (i :: k)) (hi : stays i = true)
     (e : exec cfg xe.symbols xf i ⟨r,m⟩ = some s) : advance cfg xe ⟨r,m⟩ = some s := by
-  simp only [advance,h.fetch_head,Option.bind_eq_bind,Option.bind_some]
-  exact e
+  rw [advance_linked h e,linked_stays hi]
+
+theorem plain_stays (h : plain i = true) : stays i = true := by
+  cases i <;> first | rfl | cases h
 
 private theorem plain_expand (hp : plain i = true) (sg : Signature) (l : Pos) :
     lower cfg sg l i = .ok [i] := by
@@ -104,7 +120,7 @@ theorem replay_step (H : Here cfg te xe fb f xf) (hf : Follows cfg fb f xs rs) (
     intro r' e
     rw [← H.symbols] at e
     obtain ⟨odd',e⟩ := exec_plain (r := ⟨_,odd⟩) hp e
-    exact ⟨odd',advance_of atx e⟩
+    exact ⟨odd',advance_of atx (plain_stays hp) e⟩
   rcases plain_moves hp step with ⟨fall,all⟩|⟨l,b,pos,hl,pc',⟨o,old⟩,all⟩
   · obtain ⟨odd',e⟩ := run (all xf _)
     refine ⟨_,odd',e,n+1,lt,?_,?_⟩
@@ -201,7 +217,7 @@ theorem run_copies (H : Here cfg te xe fb f xf) {code : Code} (hc : ∀ i ∈ co
     have hd' : xf.fn_code.drop (n+1) = code ++ k := by
       rw [← List.drop_drop,hd]; rfl
     have step : advance cfg xe ⟨r,m⟩ = some ⟨⟨nextinstr r'.rs,r'.odd⟩,m⟩ :=
-      advance_of here (by simp only [exec,e])
+      advance_of here (by have := hc i (by simp); cases i <;> first | rfl | cases this) (by simp only [exec,e])
     have eq : (⟨nextinstr r'.rs,r'.odd⟩ : Regs) = r'.at (Vptr fb (I32.repr ((n+1 : Nat) : Int))) := by
       simp only [Regs.at,nextinstr,pc,hx,next_place,at_]
     rw [eq] at step

@@ -6,7 +6,7 @@ import LCC.ARM.ExpandFrameProof
 namespace LCC.ARM.Expanded
 open Asm Asmexpand Preg Ireg Asmgen Instruction ShiftOp
 
-variable {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' r s : Regset}
+variable [Offsets] {cfg : Config} {te xe : Genv Asm.Fundef} {fb : Block} {f xf : Function} {rs rs' r s : Regset}
   {m m' m₂ : Mem} {c k x : Code} {i : Instruction} {n j : Nat}
 
 /-- A position in the expanded function and the code that follows. -/
@@ -35,18 +35,18 @@ theorem At.next (a : At xf fb n rs (i :: k)) (pc : rs' PC = Val.offset_ptr (rs P
     simp at this; omega
   exact ⟨by rw [pc,a.pc,next_place],lt,by rw [← List.drop_drop,a.code]; rfl⟩
 
-theorem At.step (H : Here cfg te xe fb f xf) (a : At xf fb n rs (i :: k))
+theorem At.step (H : Here cfg te xe fb f xf) (a : At xf fb n rs (i :: k)) (hi : stays i = true)
     (e : ∀ odd, ∃ odd', exec cfg xe.symbols xf i ⟨⟨rs,odd⟩,m⟩ = some ⟨⟨rs',odd'⟩,m'⟩) :
     Seg cfg xe 1 rs m rs' m' := by
   intro odd
   obtain ⟨odd',e⟩ := e odd
-  exact ⟨odd',.one (advance_of (r := ⟨rs,odd⟩) (at_code H a.pc a.le a.code) e)⟩
+  exact ⟨odd',.one (advance_of (r := ⟨rs,odd⟩) (at_code H a.pc a.le a.code) hi e)⟩
 
 theorem At.plain (H : Here cfg te xe fb f xf) (a : At xf fb n rs (i :: k)) (hp : Asm.plain i = true)
     (e : exec_instr cfg xe.symbols xf i rs m = some ⟨rs',m'⟩)
     (pc : rs' PC = Val.offset_ptr (rs PC) 1) :
     Seg cfg xe 1 rs m rs' m' ∧ At xf fb (n+1) rs' k :=
-  ⟨a.step H fun odd => exec_plain (r := ⟨rs,odd⟩) hp e,a.next pc⟩
+  ⟨a.step H (plain_stays hp) fun odd => exec_plain (r := ⟨rs,odd⟩) hp e,a.next pc⟩
 
 theorem At.straight (H : Here cfg te xe fb f xf) (a : At xf fb n rs (x ++ k))
     (h : Straight cfg xe.symbols (Mem.valid_pointer m) x rs [] rs') :
@@ -95,7 +95,7 @@ theorem exec_only {i : Instruction} {r : Regs} {t : Asm.State} (a : r.move i = n
 
 theorem At.cfi (H : Here cfg te xe fb f xf) {z : Int32} (a : At xf fb n rs (Pcfi_adjust z :: k)) :
     Seg cfg xe 1 rs m (nextinstr rs) m ∧ At xf fb (n+1) (nextinstr rs) k :=
-  ⟨a.step H fun odd => ⟨odd,rfl⟩,a.next (set_same ..)⟩
+  ⟨a.step H rfl fun odd => ⟨odd,rfl⟩,a.next (set_same ..)⟩
 
 theorem At.push (H : Here cfg te xe fb f xf) {b : Block} {p : Int32} {src : Ireg}
     (a : At xf fb n rs (Ppush [src] :: k)) (hp : rs (IR IR13) = Vptr b p)
@@ -116,7 +116,7 @@ theorem At.push (H : Here cfg te xe fb f xf) {b : Block} {p : Int32} {src : Ireg
     rw [ad,w]
     rfl
   refine ⟨nextinstr (set rs (IR IR13) (Vptr b (p-4))),?_,?_,rfl,keeps_sp _ _⟩
-  · refine a.step H fun odd => ⟨fun _ => Vundef,?_⟩
+  · refine a.step H rfl fun odd => ⟨fun _ => Vundef,?_⟩
     have := exec_only (cfg := cfg) (xe := xe) (r := ⟨rs,odd⟩) rfl rfl rfl e
     exact this
   · exact a.next (by simp [nextinstr])
