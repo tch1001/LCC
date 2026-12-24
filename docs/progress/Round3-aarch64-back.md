@@ -207,8 +207,8 @@ single encodings with LLVM's.
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
-| `tests/aarch64-image.sh`: machine words with the C library of LLVM's build around them, in Unicorn | IMAGE_ROW |
-| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | LOAD_ROW |
+| `tests/aarch64-image.sh`: machine words with the C library of LLVM's build around them, in Unicorn | 82 of 92 programs loaded on each system, all 82 agree on Linux and macOS (72 and `frames` too, since the test takes alignments from the dump and gives 64 MB of stack to programs without a static bound). The other 10 define variadic functions, use annotations or inline assembly, or have volatile global variables |
+| `tests/aarch64-load.sh`: programs loaded and run by `Machine.advance` in Lean | 82 of 92 loaded on each system: 29 have the exit status of the reference, 44 stop at the first call of a library function, 9 at the limit of 20,000 steps; none stuck, none differs |
 
 In the first row, "agree" compares output and status with a native build by gcc, or with CompCert for x86-64 where gcc's
 result depends on the target. The refused programs define variadic functions (22, 51, 75, 76). 47 and 57 convert numbers that are too large to
@@ -231,18 +231,18 @@ byte (header line included).
 | inputs | Linux | macOS |
 |---|---|---|
 | `tests/c` (84) | 84 identical | 83 identical, 1 corrected prologue |
-| `tests/aarch64-upstream/c` (4) | 3 identical, 1 corrected prologue | 2 identical, 2 corrected prologues |
+| `tests/aarch64-upstream/c` (8) | 7 identical, 1 corrected prologue | 6 identical, 2 corrected prologues |
 | CompCert `test/{c,regression,raytracer,compression}` (158) | 153 identical, 5 rejected by upstream | the same |
 
 The rejected files are for other targets or use other targets' register names. The new C
 files cover frames from 16 bytes to 17 MB, stack arguments of all sizes, variadic calls and
 definitions, copies of 1 to 1000 bytes, volatile accesses, jump tables and relaxed branches.
 
-All 474 outputs assemble with clang without errors. `tests/aarch64-run.py` assembles and links
-the same output with clang and lld (ELF and Mach-O) and runs it in Unicorn 2.1.2: the 88
-programs of the first two rows give the result of a reference on both systems (77 references
+All outputs assemble with clang without errors. `tests/aarch64-run.py` assembles and links
+the same output with clang and lld (ELF and Mach-O) and runs it in Unicorn 2.1.2: the 92
+programs of the first two rows give the result of a reference on both systems (81 references
 from clang for AArch64, 11 from CompCert for x86-64). The programs of CompCert's own test
-directory were compared and assembled, not run.
+directory were compared and assembled, not run in this form; the ELF writer runs them (see above).
 
 ## Deviations from upstream
 
