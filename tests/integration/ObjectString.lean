@@ -62,7 +62,7 @@ private def shown (value : Option (LCC.Int32 × Trace)) : Option (Int × String)
 private def run (path : String) (n : Nat) : IO (Option (Int × String) × Option (Int × String)) := do
   let source ← IO.FS.readFile path
   let candidate := (← IO.Process.output { cmd := "gcc", args := #["-E", "-P", path] }).stdout
-  let value := Source.observe (Source.linked (Cparser.CSemantics.Objects.allocator Strings.console.model)) env path source n
+  let value := Source.observe (Source.linked (Cparser.CSemantics.Objects.heap Strings.console.model)) env path source n
   unless (Source.translateAsm {} env path source candidate).isSome do throw (IO.userError "no Asm")
   let some (_, p, q, _) := Source.translateHeap {} env path source candidate | throw (IO.userError "not accepted")
   let some s := AsmexpandProof.start q | throw (IO.userError "no start")
