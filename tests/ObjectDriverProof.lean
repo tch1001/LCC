@@ -89,6 +89,7 @@ def refused (src : String) (flags : LCC.Clflags := {}) : Bool :=
 #guard preserved "int f(int x) __attribute__((__noinline__,noclone)); int f(int x){return x+1;} __attribute__((pure,cold)) static int g(int x){return 2*x;} int main(void){return f(2)+g(3);}"
 #guard preserved "inline int f(int x){return x+1;} extern inline int g(int x){return x+2;} int main(void){return f(2)*10+g(3);}"
 #guard preserved "typedef int __attribute__((__may_alias__)) t; int main(void){float x=1; return *(t *)&x==0x3f800000;}"
+#guard preserved "struct __attribute__((__may_alias__)) S{short x;}; int main(void){int y=7; return ((struct S *)&y)->x;}"
 #guard checkedOnly "extern int g(int); int main(void){return g(1);}"
 -- A constant that overflows is infinite, as `HUGE_VAL` of glibc.
 #guard preserved "int main(void){double x=1e10000; float y=1e39f; return (x>1.7e308)*4+(x==x+1)*2+(y==x);}"
