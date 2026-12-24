@@ -124,6 +124,7 @@ static int fclose(FILE *f) { return 0; }
 static int fflush(FILE *f) { return 0; }
 static int putc(int c, FILE *f) { if (f == stdout) putchar(c); return c; }
 #define fputc putc
+static int fputs(const char *s, FILE *f) { while (*s) putc(*s++, f); return 0; }
 #define fprintf(f, ...) ((f) == stdout ? printf(__VA_ARGS__) : 0)
 static void perror(const char *s) { }
 static char *fgets(char *line, int n, FILE *f)

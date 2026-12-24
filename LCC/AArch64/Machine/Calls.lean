@@ -143,7 +143,7 @@ theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem
   have other : ∀ x, (∀ k : Nat, 0 < k → k ≤ n → x ≠ a + BitVec.ofInt 64 (POfs.unsigned ofs - k)) → mem x = s.mem x :=
     fun x hx => scratch x fun k pos le => by rw [(own k pos le).2]; exact hx k pos le
   refine ⟨?_, lay.congr perm, ?_⟩
-  · intro b' o a' ha' hp
+  · intro b' o a' nonneg ha' hp
     rw [perm] at hp
     unfold cell
     rw [contents]
@@ -153,7 +153,7 @@ theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem
       obtain ⟨k, rfl⟩ : ∃ k : Nat, o = 0 + (k : Int) := ⟨o.toNat, by omega⟩
       rw [setN_get _ _ _ _ (by rw [List.length_replicate]; omega), List.getElem_replicate]
       trivial
-    · have value := rel _ _ _ ha' hp
+    · have value := rel _ _ _ nonneg ha' hp
       rw [other]
       · by_cases hb : b' = b
         · subst hb
@@ -166,9 +166,12 @@ theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem
         have writable := (own k pos le).1
         have p₁ := Mem.perm_implies _ _ _ _ _ .Nonempty hp (by constructor)
         have p₂ := Mem.perm_implies _ _ _ _ _ .Nonempty writable (by constructor)
-        obtain ⟨_, h₁, -, low₁, high₁⟩ := lay.placed _ _ p₁
+        have low₂ : 0 ≤ POfs.unsigned ofs - (k : Int) := by
+          have limit : Expanded.libraryStack = 65536 := rfl
+          omega
+        obtain ⟨_, h₁, -, high₁⟩ := lay.placed _ _ (by omega) p₁
         cases h₁.symm.trans ha'
-        obtain ⟨_, h₂, -, low₂, high₂⟩ := lay.placed _ _ p₂
+        obtain ⟨_, h₂, -, high₂⟩ := lay.placed _ _ (by omega) p₂
         cases h₂.symm.trans ha
         have e := congrArg BitVec.toNat e
         rw [BitVec.toNat_add, BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofInt] at e
@@ -178,11 +181,14 @@ theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem
           cases ha.symm.trans ha'
           simp only [true_and] at inside
           omega
-        · exact lay.apart _ _ _ _ _ _ hb p₁ p₂ ha' ha e
+        · exact lay.apart _ _ _ _ _ _ hb nonneg low₂ p₁ p₂ ha' ha e
   · intro k pos le
+    have low : 0 ≤ POfs.unsigned ofs - (k : Int) := by
+      have limit : Expanded.libraryStack = 65536 := rfl
+      omega
     rw [(own k pos le).2]
-    exact ⟨lay.readable _ _ _ (Mem.perm_implies _ _ _ _ _ _ (own k pos le).1 (by constructor)) ha,
-      lay.writable _ _ _ (own k pos le).1 ha⟩
+    exact ⟨lay.readable _ _ _ low (Mem.perm_implies _ _ _ _ _ _ (own k pos le).1 (by constructor)) ha,
+      lay.writable _ _ _ low (own k pos le).1 ha⟩
 
 /-! ## Results -/
 

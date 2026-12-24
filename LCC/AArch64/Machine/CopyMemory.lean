@@ -22,10 +22,10 @@ theorem getN_get (c : ZMap.t Memval) (n : Nat) (p : Int) (k : Nat) (h : k < (Mem
 theorem Layout.congr (lay : Layout A zones m) (perm : ∀ b o p, Mem.perm m' b o .Cur p ↔ Mem.perm m b o .Cur p) :
     Layout A zones m' := by
   constructor
-  · intro b o hp; exact lay.placed b o ((perm _ _ _).mp hp)
-  · intro b b' o o' a a' ne hp hp'; exact lay.apart b b' o o' a a' ne ((perm _ _ _).mp hp) ((perm _ _ _).mp hp')
-  · intro b o a hp; exact lay.readable b o a ((perm _ _ _).mp hp)
-  · intro b o a hp; exact lay.writable b o a ((perm _ _ _).mp hp)
+  · intro b o pos hp; exact lay.placed b o pos ((perm _ _ _).mp hp)
+  · intro b b' o o' a a' ne pos pos' hp hp'; exact lay.apart b b' o o' a a' ne pos pos' ((perm _ _ _).mp hp) ((perm _ _ _).mp hp')
+  · intro b o a pos hp; exact lay.readable b o a pos ((perm _ _ _).mp hp)
+  · intro b o a pos hp; exact lay.writable b o a pos ((perm _ _ _).mp hp)
 
 theorem offset_ofNat (a : Address) (o : Ptrofs) (k : Nat) :
     a + o + BitVec.ofNat 64 k = a + BitVec.ofInt 64 (POfs.unsigned o + k) := by
@@ -60,11 +60,13 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A zones m) {bs bd : Blo
       · contradiction
     subst this
     exact getN_get _ _ _ _ _
+  have from_ : ∀ (o : Ptrofs) (k : Nat), 0 ≤ POfs.unsigned o + k := fun _ _ =>
+    Int.add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)
   have small : sz.toNat < 2 ^ 64 := by
     by_cases hz : sz.toNat = 0
     · omega
-    · obtain ⟨a, -, h₁, h₂, h₃⟩ := lay.placed _ _ (some_read (reads (sz.toNat - 1) (by omega)))
-      have : 0 ≤ POfs.unsigned os := Int.natCast_nonneg _
+    · have : 0 ≤ POfs.unsigned os := Int.natCast_nonneg _
+      obtain ⟨a, -, h₁, h₃⟩ := lay.placed _ _ (by omega) (some_read (reads (sz.toNat - 1) (by omega)))
       omega
   refine ⟨⟨?_, small, ?_, ?_⟩, ?_, lay.congr perm⟩
   · by_cases same : bs = bd ∧ POfs.unsigned os = POfs.unsigned od
@@ -75,7 +77,7 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A zones m) {bs bd : Blo
     · right
       intro i hi j hj e
       rw [offset_ofNat, offset_ofNat] at e
-      obtain ⟨h₁, h₂⟩ := lay.same hsrc hdst (some_read (reads i hi)) (some_write (writes j hj)) e
+      obtain ⟨h₁, h₂⟩ := lay.same hsrc hdst (from_ _ _) (from_ _ _) (some_read (reads i hi)) (some_write (writes j hj)) e
       rcases sep with sep | sep | sep | sep
       · exact sep h₁
       · exact same ⟨h₁, sep⟩
@@ -83,11 +85,11 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A zones m) {bs bd : Blo
       · omega
   · intro i hi
     rw [offset_ofNat]
-    exact lay.readable _ _ _ (reads i hi) hsrc
+    exact lay.readable _ _ _ (from_ _ _) (reads i hi) hsrc
   · intro i hi
     rw [offset_ofNat]
-    exact lay.writable _ _ _ (writes i hi) hdst
-  · intro b o a ha hp
+    exact lay.writable _ _ _ (from_ _ _) (writes i hi) hdst
+  · intro b o a pos ha hp
     rw [perm] at hp
     unfold cell
     rw [contents]
@@ -97,18 +99,18 @@ theorem MemRel.copy (rel : MemRel A m mem) (lay : Layout A zones m) {bs bd : Blo
       cases ha.symm.trans hdst
       have hk : k < sz.toNat := by omega
       rw [PMap.gss, setN_get _ _ _ _ (by omega), ← offset_ofNat, copied_get small hk, value, offset_ofNat]
-      exact rel _ _ _ hsrc (reads k hk)
+      exact rel _ _ _ (from_ _ _) hsrc (reads k hk)
     · rw [copied_other]
       · by_cases hb : b = bd
         · subst hb
           have : ¬ (POfs.unsigned od ≤ o ∧ o < POfs.unsigned od + sz.toNat) := fun h => inside ⟨rfl, h⟩
           rw [PMap.gss, Mem.setN_outside _ _ _ _ (by omega)]
-          exact rel _ _ _ ha hp
+          exact rel _ _ _ pos ha hp
         · rw [PMap.gso _ _ _ _ hb]
-          exact rel _ _ _ ha hp
+          exact rel _ _ _ pos ha hp
       · intro i hi e
         rw [offset_ofNat] at e
-        obtain ⟨h₁, h₂⟩ := lay.same ha hdst (some_read hp) (some_write (writes i hi)) e
+        obtain ⟨h₁, h₂⟩ := lay.same ha hdst pos (from_ _ _) (some_read hp) (some_write (writes i hi)) e
         exact inside ⟨h₁, by omega, by omega⟩
 
 end LCC.AArch64.Machine

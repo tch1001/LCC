@@ -30,18 +30,22 @@ def Bytes (A : Place) : List Memval → Memory → Address → Prop
 /-- The cell at an offset of a block. -/
 def cell (m : Mem) (b : Block) (o : Int) : Memval := ZMap.get o (PMap.get b m.mem_contents)
 
+/-- Addresses of the memory of a program. No pointer reaches a location with a
+    negative offset. Only the header of a block of `malloc` has such locations,
+    and nothing is said about it. -/
 structure Layout (A : Place) (zones : Zones) (m : Mem) : Prop where
-  /-- Accessible locations have addresses; so has the end of an object. -/
-  placed : ∀ b o, Mem.perm m b o .Cur .Nonempty →
-    ∃ a, A b = some a ∧ 0 < a.toNat ∧ 0 ≤ o ∧ a.toNat + o + 1 < 2 ^ 64
-  apart : ∀ b b' o o' a a', b ≠ b' → Mem.perm m b o .Cur .Nonempty → Mem.perm m b' o' .Cur .Nonempty →
+  /-- Accessible locations have addresses; so has the end of an object, also
+      if only the header is left of it. -/
+  placed : ∀ b o, -1 ≤ o → Mem.perm m b o .Cur .Nonempty →
+    ∃ a, A b = some a ∧ 0 < a.toNat ∧ a.toNat + o + 1 < 2 ^ 64
+  apart : ∀ b b' o o' a a', b ≠ b' → 0 ≤ o → 0 ≤ o' → Mem.perm m b o .Cur .Nonempty → Mem.perm m b' o' .Cur .Nonempty →
     A b = some a → A b' = some a' → (a.toNat : Int) + o ≠ a'.toNat + o'
   /-- Addresses have the rights that the memory of the program gives. -/
-  readable : ∀ b o a, Mem.perm m b o .Cur .Readable → A b = some a → zones.readable (a + BitVec.ofInt 64 o)
-  writable : ∀ b o a, Mem.perm m b o .Cur .Writable → A b = some a → zones.writable (a + BitVec.ofInt 64 o)
+  readable : ∀ b o a, 0 ≤ o → Mem.perm m b o .Cur .Readable → A b = some a → zones.readable (a + BitVec.ofInt 64 o)
+  writable : ∀ b o a, 0 ≤ o → Mem.perm m b o .Cur .Writable → A b = some a → zones.writable (a + BitVec.ofInt 64 o)
 
 def MemRel (A : Place) (m : Mem) (mem : Memory) : Prop :=
-  ∀ b o a, A b = some a → Mem.perm m b o .Cur .Readable → RepByte A (cell m b o) (mem (a + BitVec.ofInt 64 o))
+  ∀ b o a, 0 ≤ o → A b = some a → Mem.perm m b o .Cur .Readable → RepByte A (cell m b o) (mem (a + BitVec.ofInt 64 o))
 
 variable {A : Place} {zones : Zones} {m m' : Mem} {mem : Memory} {v : Val} {w : BitVec 64}
 

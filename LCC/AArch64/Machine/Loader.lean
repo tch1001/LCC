@@ -375,7 +375,7 @@ theorem build_launch [Caller] (h : build p align lo mid data size lits stub t₀
         intro q ht
         have done := storeData_ok (lo := lo) (mid := data) (A := placeAt c q) (c := .start align lo data) pos (by omega) (by omega) init ht rfl
           ⟨fun _ _ h => absurd h (Mem.perm_empty _ _ _ _), fun _ _ _ _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _)⟩
-          (fun _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _))
+          (fun _ _ _ _ _ h => absurd h (Mem.perm_empty _ _ _ _))
           (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; exact place q) (Nat.le_refl _) (Nat.le_refl _)
           (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; omega)
           (by rw [show Cursor.addAll _ p.prog_defs = c from hc]; omega)
@@ -397,8 +397,8 @@ theorem build_launch [Caller] (h : build p align lo mid data size lits stub t₀
       have hs : stk = c.next := (Mem.alloc_result _ _ _ _ _ alloc).trans next'.symm
       have stack : placeAt c q stk = some q := by rw [placeAt, if_pos hs]
       have rel : MemRel (placeAt c q) m₀ s.mem := by
-        intro b o a ha hp
-        have value := rel b o a ha hp
+        intro b o a from_ ha hp
+        have value := rel b o a from_ ha hp
         obtain ⟨a', ha', h⟩ := below.inside b o (Mem.perm_implies _ _ _ _ _ _ hp (by constructor))
         cases ha.symm.trans ha'
         have e : (a + BitVec.ofInt 64 o).toNat = a.toNat + o.toNat := by

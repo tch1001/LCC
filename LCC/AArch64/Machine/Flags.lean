@@ -136,9 +136,9 @@ theorem Layout.weak (lay : Layout A zones m) {b : Block} {o : Ptrofs} {a : Addre
   simp only [Val.weak_valid_ptr, Bool.or_eq_true, Mem.valid_pointer_nonempty_perm] at h
   rcases h with h | h
   all_goals
-    obtain ⟨a', ha', pos, lo, hi⟩ := lay.placed _ _ h
+    obtain ⟨a', ha', pos, hi⟩ := lay.placed _ _ (by simp only [POfs.unsigned, I64.unsigned]; omega) h
     cases ha.symm.trans ha'
-    simp only [POfs.unsigned, I64.unsigned] at lo hi
+    simp only [POfs.unsigned, I64.unsigned] at hi
     omega
 
 theorem Layout.nonzero (lay : Layout A zones m) {b : Block} {o : Ptrofs} {a : Address} (ha : A b = some a)
@@ -207,7 +207,7 @@ theorem Layout.unsigned (lay : Layout A zones m) (c : Comparison)
       rename_i valid
       simp only [Bool.and_eq_true, Mem.valid_pointer_nonempty_perm] at valid
       refine different c (fun e => ne ?_) h
-      refine (lay.same ha₁ ha₂ valid.1 valid.2 ?_).1
+      refine (lay.same ha₁ ha₂ (show 0 ≤ POfs.unsigned _ from Int.natCast_nonneg _) (show 0 ≤ POfs.unsigned _ from Int.natCast_nonneg _) valid.1 valid.2 ?_).1
       rwa [ofInt_unsigned, ofInt_unsigned]
 
 theorem Rep.compare (rs : Regset) (lay : Layout A zones m) (h₁ : Rep A v₁ w₁) (h₂ : Rep A v₂ w₂) :
