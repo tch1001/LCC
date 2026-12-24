@@ -543,7 +543,7 @@ C2C_PROOFS = """C2CExit C2CExpr C2CAssign C2CUpdate C2CPost C2CStmt C2CProof C2C
     C2CCallMemory C2CCallExpr C2CCallEffect C2CCallNames C2CCallConvert C2CCallAction
     C2CCallStmt C2CCallSwitch C2CCallLoop C2CCallFrame C2CScalarExpr C2CScalarOrder
     C2CScalarMemory C2CScalarTree C2CScalarConvert C2CScalarDen C2CScalarFrame
-    C2CObjectImage C2CObjectCells C2CObjectExpr C2CObjectContext C2CObjectMemory
+    C2CObjectImage C2CObjectCells C2CObjectSlot C2CObjectExpr C2CObjectContext C2CObjectMemory
     C2CObjectOrder C2CObjectTree C2CObjectReach C2CObjectMove C2CObjectWorld C2CObjectDen
     C2CObjectValue C2CObjectStmt C2CObjectJump C2CObjectUnitTree C2CObjectFrame
     C2CObjectFunction C2CObjectUnit C2CObjectProgram C2CObjectQuiet C2CTrace
