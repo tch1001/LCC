@@ -477,6 +477,8 @@ import LCC.ARM.LinearLink
 import LCC.ARM.ExpandCheck
 import LCC.ARM.ExpandedLtl
 import LCC.ARM.Events
+import LCC.ARM.RtlExec
+import LCC.ARM.Upper.Syscalls
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns
