@@ -233,8 +233,7 @@ then the expanded program has exactly this behaviour. `compileWideExpanded_behav
 everything: `q` is what the driver prints, `q'` the same code with the imports, and the only
 behaviour of `q'` is the typed one.
 
-Limits: `Open.semantics` accepts arguments in integer registers only. A call `printf("%f", x)` or with
-more than five integers after the format is covered up to the Asm before the expansion.
+Arguments may be in integer and vector registers and on the stack.
 
 ### Builtin functions
 
@@ -247,3 +246,39 @@ console functions alone (`honest_console`). `console` is both together.
   of them. `__builtin_memcpy_aligned` and `__builtin_sel` are refused as well.
 - The instructions for `clz`, `ctz` and `bswap` have no semantics in CompCert's Asm, so such units are
   covered up to the Asm before the expansion.
+
+## 2026-12-24 · The expansion proved for all programs with a static stack bound
+
+`compileStatic opts name c = some (q', q)` (`LCC/Driver/Integration/ObjectStatic.lean`) does what
+`compileWideExpanded` does, **without running the program** and without the library as an input.
+`compileStatic_behaviors`: for every library `L` (`Honest L`, `Plain L.model`) under which the typed
+unit has events `t` and result `r`, the only behaviour of the expanded program `q'` with the external
+functions of `L` is `.Terminates t r`, on one stack block of 8 MiB. `q` is what the driver prints.
+
+This is a semantic proof, no longer a validation by running. The parts:
+
+- `LCC/X86/AsmexpandProof/Static/`: a forward simulation from Mach, with one memory block for each
+  frame, to the expanded code, with all frames in one block (`step_run`, `expand_forward`).
+  `Asmexpand.expand_program` is the compiler's own function (`expand_covered`), not a copy.
+- Mach needed three more facts in its semantics, which CompCert's Mach does not have: the slot of the
+  return address is intact when a function returns, an external call does not read these slots, and the
+  callee of a call has the signature of the call (`Mach.Origin.strict` in `LCC/Backend/Mach.lean`).
+  `Stackingproof` proves them. The default instance does not ask for them, so the statements of the
+  existing theorems are the same.
+- `staticCheck` (`Bound.lean`) reads the Asm before the expansion: frames as laid out by Stacklayout, no
+  builtins inside of functions, `main` has code, the external functions that calls can reach have
+  arguments in known places, and a bound on the stack. A call through a pointer counts as a call of
+  every function with its signature. `boundedStack_fits` proves the bound for all executions.
+- `Static/Typed.lean`: RTL calls external functions with arguments of the declared types (`rtl_typed`).
+  The machine needs this, and the later languages do not say it.
+- `ExpandedCompiler.backward` (`LCC/Driver/ExpandedCompiler.lean`): the compiler from Csyntax to the
+  expanded Asm, as a backward simulation from `Csem`, for all evaluation orders.
+
+Accepted by the static check: 01-07 09 10 12-18 20 23-27 30-36 38-40 42-46 48 50 52 55 56 and more,
+with bounds from 16 to 768 bytes. Refused: 08 28 60 (recursion has no static bound), 29 (copies of
+structures are a builtin), 41 47 (`__builtin_sqrt`). `openCheck` still covers these by a run.
+
+The compiler's helper functions such as `__compcert_i64_utod` are calls in the expanded program. Their
+meaning is the one that CompCert gives them by name (`Open.assist` in `External.lean`).
+
+Tests: `tests/integration/ObjectStatic.lean`.
