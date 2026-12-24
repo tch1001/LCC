@@ -23,7 +23,7 @@ private def checked (r : Stop) (b : Bool) : Except Stop Unit :=
   if b then .ok () else .error r
 
 private def pre (env : Preprocess.Env) (source candidate : String) : Except Stop String := do
-  let _ ← demand .source (Preprocess.readSource source)
+  let _ ← demand .source (Preprocess.readSource env.file source)
   let expected ← demand .directives (Preprocess.preprocess env source)
   let actual ← demand .transcript (Preprocess.candidateSpelling candidate)
   checked .spelling (actual == expected)
@@ -71,7 +71,7 @@ private theorem pure_erase (a : α) : (pure a : Except Stop α).toOption = some 
 private theorem pre_erase (env : Preprocess.Env) (source candidate : String) :
     (pre env source candidate).toOption = Preprocess.validate env source candidate := by
   simp only [pre, bind_erase, demand_erase, checked_erase]
-  cases h : Preprocess.readSource source with
+  cases h : Preprocess.readSource env.file source with
   | none => simp [Preprocess.validate, Preprocess.preprocess, h]
   | some _ =>
     simp only [Option.bind_some, Preprocess.validate, Option.bind_eq_bind]
