@@ -1,0 +1,357 @@
+/-
+  Expressions with side effects on arbitrary objects, pointers and calls,
+  under every evaluation order of Csem.
+
+  Den S j σ K a v σ' X W says that a, evaluated in the cells σ, denotes v
+  and leaves the cells σ'. It touches only bytes in X and modifies only
+  those in W. Operands whose order C leaves open are both described from
+  the same cells, and neither may modify a byte of the other. So the rules
+  mention no order, and a reduction anywhere in the expression respects
+  them (Den.context). A further index is the list of events that the calls
+  of a emit. At most one of two such operands may emit events.
+
+  Blocks have different numbers in different orders, since calls allocate.
+  The rules use the numbers of the typed semantics, and `j` maps those that
+  exist already to the numbers of the running program, which occur in the
+  expression a. The blocks that a pending call will create count as bytes
+  that it writes.
+-/
+import LCC.Cfrontend.C2CObjectCells
+
+namespace LCC.Cfrontend.C2CProof.Objects
+open Csem Ctypes Csyntax Cop
+
+/-- The effect of a call depends only on the bytes it touches. -/
+structure Local (S : Site) : Prop where
+  sub : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ c i, W c i → X c i
+  frame : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ c i, ¬ W c i → σ' c i = σ c i
+  cong : ∀ {b t vs σ v σ' X W T}, S.call b t vs σ v σ' X W T → ∀ τ : Cells,
+    (∀ c i, X c i → τ c i = σ c i) → S.call b t vs τ v (merge W σ' τ) X W T
+
+/-- Two evaluations, one after the other, create different blocks. -/
+def Split (S : Site) (W V : Foot) : Prop := ∀ b o, W b o → V b o → Mem.valid_block S.base b
+
+mutual
+inductive Den (S : Site) (j : Val.Meminj) :
+    Cells → kind → expr → Val → Cells → Foot → Foot → Trace → Prop where
+  | value {σ v v' ty} : Val.inject j v v' → Den S j σ .RV (.Eval v' ty) v σ no no []
+  | loc {σ b b' o ty} : j b = some (b', 0) →
+      Den S j σ .LV (.Eloc b' o .Full ty) (.Vptr b o) σ no no []
+  | name {σ id ty b} : S.find id ty b →
+      Den S j σ .LV (.Evar id ty) (.Vptr b POfs.zero) σ no no []
+  | deref {σ a ty b o σ' X W T} : Den S j σ .RV a (.Vptr b o) σ' X W T →
+      Den S j σ .LV (.Ederef a ty) (.Vptr b o) σ' X W T
+  | struct {σ a f ty b o σ' X W id at' co d T} : Den S j σ .RV a (.Vptr b o) σ' X W T →
+      typeof a = .Tstruct id at' → PTree.get id S.env = some co →
+      field_offset S.env f co.co_members = .ok (d, .Full) →
+      Den S j σ .LV (.Efield a f ty) (.Vptr b (POfs.add o (POfs.repr d))) σ' X W T
+  | union {σ a f ty b o σ' X W id at' co d T} : Den S j σ .RV a (.Vptr b o) σ' X W T →
+      typeof a = .Tunion id at' → PTree.get id S.env = some co →
+      union_field_offset S.env f co.co_members = .ok (d, .Full) →
+      Den S j σ .LV (.Efield a f ty) (.Vptr b (POfs.add o (POfs.repr d))) σ' X W T
+  | fetch {σ l ty b o v σ' X W Y T} : Den S j σ .LV l (.Vptr b o) σ' X W T → typeof l = ty →
+      Fetch S.base ty σ' b o v Y → Den S j σ .RV (.Evalof l ty) v σ' (join X Y) W T
+  | addrof {σ l ty b o σ' X W T} : Den S j σ .LV l (.Vptr b o) σ' X W T →
+      Den S j σ .RV (.Eaddrof l ty) (.Vptr b o) σ' X W T
+  | sizeof {σ t ty} : Den S j σ .RV (.Esizeof t ty) (Vptrofs (POfs.repr (sizeof S.env t))) σ no no []
+  | alignof {σ t ty} : Den S j σ .RV (.Ealignof t ty) (Vptrofs (POfs.repr (alignof S.env t))) σ no no []
+  | unop {σ op a ty v w σ' X W T} : Den S j σ .RV a v σ' X W T →
+      sem_unary_operation op v (typeof a) S.base = some w →
+      Den S j σ .RV (.Eunop op a ty) w σ' X W T
+  | binop {σ op a b ty v w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      Den S j σ .RV b w σ₂ Y V U → Apart X W Y V T U →
+      sem_binary_operation S.env op v (typeof a) w (typeof b) S.base = some u →
+      Den S j σ .RV (.Ebinop op a b ty) u (merge W σ₁ σ₂) (join X Y) (join W V) (T ++ U)
+  | cast {σ a ty v w σ' X W T} : Den S j σ .RV a v σ' X W T →
+      sem_cast v (typeof a) ty S.base = some w → Den S j σ .RV (.Ecast a ty) w σ' X W T
+  | paren {σ a ty ty' v w σ' X W T} : Den S j σ .RV a v σ' X W T →
+      sem_cast v (typeof a) ty S.base = some w → Den S j σ .RV (.Eparen a ty ty') w σ' X W T
+  | andTrue {σ a b ty v w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some true → Den S j σ₁ .RV b w σ₂ Y V U → Split S W V →
+      sem_cast w (typeof b) type_bool S.base = some u →
+      Den S j σ .RV (.Eseqand a b ty) u σ₂ (join X Y) (join W V) (T ++ U)
+  | andFalse {σ a b ty v σ₁ X W T} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some false →
+      Den S j σ .RV (.Eseqand a b ty) (.Vint I32.zero) σ₁ X W T
+  | orTrue {σ a b ty v σ₁ X W T} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some true →
+      Den S j σ .RV (.Eseqor a b ty) (.Vint I32.one) σ₁ X W T
+  | orFalse {σ a b ty v w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some false → Den S j σ₁ .RV b w σ₂ Y V U → Split S W V →
+      sem_cast w (typeof b) type_bool S.base = some u →
+      Den S j σ .RV (.Eseqor a b ty) u σ₂ (join X Y) (join W V) (T ++ U)
+  | cond {σ a b c ty v flag w u σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      bool_val v (typeof a) S.base = some flag →
+      Den S j σ₁ .RV (if flag then b else c) w σ₂ Y V U → Split S W V →
+      sem_cast w (typeof (if flag then b else c)) ty S.base = some u →
+      Den S j σ .RV (.Econdition a b c ty) u σ₂ (join X Y) (join W V) (T ++ U)
+  | comma {σ a b ty v w σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T → typeof b = ty →
+      Den S j σ₁ .RV b w σ₂ Y V U → Split S W V →
+      Den S j σ .RV (.Ecomma a b ty) w σ₂ (join X Y) (join W V) (T ++ U)
+  | assign {σ l a ty b o v w σ₁ σ₂ σ₃ X W Y V Z U T T₂} : Den S j σ .LV l (.Vptr b o) σ₁ X W T →
+      typeof l = ty → Den S j σ .RV a v σ₂ Y V T₂ → Apart X W Y V T T₂ →
+      sem_cast v (typeof a) ty S.base = some w →
+      Store S.base S.env ty (merge W σ₁ σ₂) b o w σ₃ Z U →
+      Den S j σ .RV (.Eassign l a ty) w σ₃ (join (join X Y) Z) (join (join W V) U) (T ++ T₂)
+  | update {σ op l a res ty b o v old u w σ₁ σ₂ σ₃ X W Y V R Z U T T₂} :
+      Den S j σ .LV l (.Vptr b o) σ₁ X W T → typeof l = ty → Den S j σ .RV a v σ₂ Y V T₂ →
+      Apart X W Y V T T₂ → Fetch S.base ty (merge W σ₁ σ₂) b o old R →
+      sem_binary_operation S.env op old ty v (typeof a) S.base = some u →
+      sem_cast u res ty S.base = some w →
+      Store S.base S.env ty (merge W σ₁ σ₂) b o w σ₃ Z U →
+      Den S j σ .RV (.Eassignop op l a res ty) w σ₃ (join (join X Y) (join R Z))
+        (join (join W V) U) (T ++ T₂)
+  | step {σ d l ty b o old u w σ₁ σ₂ X W R Z U T} : Den S j σ .LV l (.Vptr b o) σ₁ X W T →
+      typeof l = ty → Fetch S.base ty σ₁ b o old R →
+      sem_binary_operation S.env (match d with | .Incr => .Oadd | .Decr => .Osub)
+        old ty (.Vint I32.one) type_int32s S.base = some u →
+      sem_cast u (incrdecr_type ty) ty S.base = some w →
+      Store S.base S.env ty σ₁ b o w σ₂ Z U →
+      Den S j σ .RV (.Epostincr d l ty) old σ₂ (join X (join R Z)) (join W U) T
+  | call {σ a args ty b targs tres cc vs v σ₁ σ₂ σ₃ X W Y V Z U T T₂ T₃} :
+      Den S j σ .RV a (.Vptr b POfs.zero) σ₁ X W T →
+      classify_fun (typeof a) = .fun_case_f targs tres cc →
+      DenArgs S j σ args targs vs σ₂ Y V T₂ → Apart X W Y V T T₂ →
+      S.call b (.Tfunction targs tres cc) vs (merge W σ₁ σ₂) v σ₃ Z U T₃ → Split S (join W V) U →
+      Den S j σ .RV (.Ecall a args ty) v σ₃ (join (join X Y) Z) (join (join W V) U)
+        (T ++ T₂ ++ T₃)
+
+/-- Arguments after conversion to the parameter types. -/
+inductive DenArgs (S : Site) (j : Val.Meminj) :
+    Cells → exprlist → List Ctypes.type → List Val → Cells → Foot → Foot → Trace → Prop where
+  | nil {σ} : DenArgs S j σ .Enil [] [] σ no no []
+  | cons {σ a el t ts v w vs σ₁ σ₂ X W Y V T U} : Den S j σ .RV a v σ₁ X W T →
+      sem_cast v (typeof a) t S.base = some w → DenArgs S j σ el ts vs σ₂ Y V U →
+      Apart X W Y V T U →
+      DenArgs S j σ (.Econs a el) (t :: ts) (w :: vs) (merge W σ₁ σ₂) (join X Y) (join W V) (T ++ U)
+end
+
+variable {S : Site} {j j₁ : Val.Meminj} {σ σ' σ₁ τ : Cells} {X W Y V X₁ W₁ Y₁ V₁ Q : Foot}
+
+/-! ## Reads and writes -/
+
+theorem merge_no (σ τ : Cells) : merge no σ τ = τ := by
+  funext b o; simp [merge]
+
+mutual
+/-- What is written is touched, and nothing else changes. -/
+theorem Den.facts (hS : Local S) {σ σ' K a v X W T} (h : Den S j σ K a v σ' X W T) :
+    (∀ b o, W b o → X b o) ∧ ∀ b o, ¬ W b o → σ' b o = σ b o := by
+  match h with
+  | .value _ | .loc _ | .name _ | .sizeof | .alignof =>
+    exact ⟨fun _ _ h => h, fun _ _ _ => rfl⟩
+  | .deref ha | .struct ha _ _ _ | .union ha _ _ _ | .addrof ha | .unop ha _ | .cast ha _
+  | .paren ha _ | .andFalse ha _ | .orTrue ha _ => exact ha.facts hS
+  | .fetch ha _ _ =>
+    have h₁ := ha.facts hS
+    exact ⟨fun b o h => .inl (h₁.1 b o h), h₁.2⟩
+  | .binop ha hb _ _ =>
+    have h₁ := ha.facts hS
+    have h₂ := hb.facts hS
+    exact ⟨by grind, by intro b o; grind [merge]⟩
+  | .andTrue ha _ hb _ _ | .orFalse ha _ hb _ _ | .cond ha _ hb _ _ | .comma ha _ hb _ =>
+    have h₁ := ha.facts hS
+    have h₂ := hb.facts hS
+    exact ⟨by grind, by grind⟩
+  | .assign ha _ hb _ _ hs | .update ha _ hb _ _ _ _ hs =>
+    have h₁ := ha.facts hS
+    have h₂ := hb.facts hS
+    have h₃ := hs.sub
+    have h₄ := hs.frame
+    exact ⟨by grind, by intro b o; grind [merge]⟩
+  | .step ha _ _ _ _ hs =>
+    have h₁ := ha.facts hS
+    have h₃ := hs.sub
+    have h₄ := hs.frame
+    exact ⟨by grind, by grind⟩
+  | .call ha _ hs _ hr _ =>
+    have h₁ := ha.facts hS
+    have h₂ := hs.facts hS
+    have h₃ := hS.sub hr
+    have h₄ := hS.frame hr
+    exact ⟨by grind, by intro b o; grind [merge]⟩
+
+theorem DenArgs.facts (hS : Local S) {σ σ' el ts vs X W T} (h : DenArgs S j σ el ts vs σ' X W T) :
+    (∀ b o, W b o → X b o) ∧ ∀ b o, ¬ W b o → σ' b o = σ b o := by
+  match h with
+  | .nil => exact ⟨fun _ _ h => h, fun _ _ _ => rfl⟩
+  | .cons ha _ hs _ =>
+    have h₁ := ha.facts hS
+    have h₂ := hs.facts hS
+    exact ⟨by grind, by intro b o; grind [merge]⟩
+end
+
+mutual
+/-- More blocks exist. -/
+theorem Den.mono (hj : inject_incr j j₁) {σ σ' K a v X W T} (h : Den S j σ K a v σ' X W T) :
+    Den S j₁ σ K a v σ' X W T := by
+  match h with
+  | .value h => exact .value (val_inject_incr _ _ _ _ hj h)
+  | .loc h => exact .loc (hj _ _ _ h)
+  | .name h => exact .name h
+  | .sizeof => exact .sizeof
+  | .alignof => exact .alignof
+  | .deref ha => exact .deref (ha.mono hj)
+  | .struct ha h₁ h₂ h₃ => exact .struct (ha.mono hj) h₁ h₂ h₃
+  | .union ha h₁ h₂ h₃ => exact .union (ha.mono hj) h₁ h₂ h₃
+  | .addrof ha => exact .addrof (ha.mono hj)
+  | .unop ha h₁ => exact .unop (ha.mono hj) h₁
+  | .cast ha h₁ => exact .cast (ha.mono hj) h₁
+  | .paren ha h₁ => exact .paren (ha.mono hj) h₁
+  | .andFalse ha h₁ => exact .andFalse (ha.mono hj) h₁
+  | .orTrue ha h₁ => exact .orTrue (ha.mono hj) h₁
+  | .fetch ha h₁ h₂ => exact .fetch (ha.mono hj) h₁ h₂
+  | .binop ha hb h₁ h₂ => exact .binop (ha.mono hj) (hb.mono hj) h₁ h₂
+  | .andTrue ha h₁ hb h₂ h₃ => exact .andTrue (ha.mono hj) h₁ (hb.mono hj) h₂ h₃
+  | .orFalse ha h₁ hb h₂ h₃ => exact .orFalse (ha.mono hj) h₁ (hb.mono hj) h₂ h₃
+  | .cond ha h₁ hb h₂ h₃ => exact .cond (ha.mono hj) h₁ (hb.mono hj) h₂ h₃
+  | .comma ha h₁ hb h₂ => exact .comma (ha.mono hj) h₁ (hb.mono hj) h₂
+  | .assign ha h₁ hb h₂ h₃ h₄ => exact .assign (ha.mono hj) h₁ (hb.mono hj) h₂ h₃ h₄
+  | .update ha h₁ hb h₂ h₃ h₄ h₅ h₆ =>
+    exact .update (ha.mono hj) h₁ (hb.mono hj) h₂ h₃ h₄ h₅ h₆
+  | .step ha h₁ h₂ h₃ h₄ h₅ => exact .step (ha.mono hj) h₁ h₂ h₃ h₄ h₅
+  | .call ha h₁ hs h₂ h₃ h₄ => exact .call (ha.mono hj) h₁ (hs.mono hj) h₂ h₃ h₄
+
+theorem DenArgs.mono (hj : inject_incr j j₁) {σ σ' el ts vs X W T}
+    (h : DenArgs S j σ el ts vs σ' X W T) : DenArgs S j₁ σ el ts vs σ' X W T := by
+  match h with
+  | .nil => exact .nil
+  | .cons ha h₁ hs h₂ => exact .cons (ha.mono hj) h₁ (hs.mono hj) h₂
+end
+
+/-! ## Change of irrelevant cells -/
+
+/-- A description that holds in all cells that agree on what it touches. -/
+def Moves (P : Cells → Cells → Prop) (σ σ' : Cells) (X W : Foot) : Prop :=
+  ∀ τ : Cells, (∀ b o, X b o → τ b o = σ b o) → P τ (merge W σ' τ)
+
+theorem merge_congr {σ' ρ : Cells} (h : ∀ b o, W b o → ρ b o = σ' b o) (τ : Cells) :
+    merge W ρ τ = merge W σ' τ := by
+  funext b o; grind [merge]
+
+/-- One evaluation after the other. -/
+private theorem seq {σ σ₁ σ₂ τ : Cells} {P Q : Cells → Cells → Prop}
+    (ha : Moves P σ σ₁ X W) (hb : Moves Q σ₁ σ₂ Y V)
+    (hf₁ : ∀ b o, ¬ W b o → σ₁ b o = σ b o) (hf₂ : ∀ b o, ¬ V b o → σ₂ b o = σ₁ b o)
+    (ht : ∀ b o, join X Y b o → τ b o = σ b o) :
+    P τ (merge W σ₁ τ) ∧ Q (merge W σ₁ τ) (merge (join W V) σ₂ τ) := by
+  have h₂ := hb (merge W σ₁ τ) (fun b o hb => by
+    have := ht b o (.inr hb); grind [merge])
+  have he : merge (join W V) σ₂ τ = merge V σ₂ (merge W σ₁ τ) := by
+    funext b o; grind [merge]
+  rw [he]
+  exact ⟨ha τ (fun b o hb => ht b o (.inl hb)), h₂⟩
+
+/-- Two evaluations from the same cells. -/
+private theorem both {σ σ₁ σ₂ τ : Cells} {P Q : Cells → Cells → Prop}
+    (ha : Moves P σ σ₁ X W) (hb : Moves Q σ σ₂ Y V) (ht : ∀ b o, join X Y b o → τ b o = σ b o) :
+    P τ (merge W σ₁ τ) ∧ Q τ (merge V σ₂ τ) ∧
+      merge (join W V) (merge W σ₁ σ₂) τ = merge W (merge W σ₁ τ) (merge V σ₂ τ) :=
+  ⟨ha τ fun b o h => ht b o (.inl h), hb τ fun b o h => ht b o (.inr h), by
+    funext b o; grind [merge]⟩
+
+theorem Fetch.moves {m ty b o v} (h : Fetch m ty σ b o v X) :
+    Moves (fun σ _ => Fetch m ty σ b o v X) σ σ X no := fun _ ht => h.cong ht
+
+theorem Store.moves {m ce ty b o v} (h : Store m ce ty σ b o v σ' X W) :
+    Moves (fun σ σ' => Store m ce ty σ b o v σ' X W) σ σ' X W := fun _ ht => h.cong ht
+
+theorem merge_join {σ' ρ : Cells} (h : ∀ b o, ¬ W b o → σ' b o = ρ b o) (V : Foot) (τ : Cells) :
+    merge W σ' (merge V ρ τ) = merge (join V W) σ' τ := by
+  funext b o; grind [merge]
+
+mutual
+/-- Only the bytes X matter. -/
+theorem Den.cong (hS : Local S) {σ σ' K a v X W T} (h : Den S j σ K a v σ' X W T) :
+    Moves (fun σ σ' => Den S j σ K a v σ' X W T) σ σ' X W := by
+  intro τ ht
+  match h with
+  | .value h => rw [merge_no]; exact .value h
+  | .loc h => rw [merge_no]; exact .loc h
+  | .name h => rw [merge_no]; exact .name h
+  | .sizeof => rw [merge_no]; exact .sizeof
+  | .alignof => rw [merge_no]; exact .alignof
+  | .deref ha => exact .deref (ha.cong hS τ ht)
+  | .struct ha h₁ h₂ h₃ => exact .struct (ha.cong hS τ ht) h₁ h₂ h₃
+  | .union ha h₁ h₂ h₃ => exact .union (ha.cong hS τ ht) h₁ h₂ h₃
+  | .addrof ha => exact .addrof (ha.cong hS τ ht)
+  | .unop ha h₁ => exact .unop (ha.cong hS τ ht) h₁
+  | .cast ha h₁ => exact .cast (ha.cong hS τ ht) h₁
+  | .paren ha h₁ => exact .paren (ha.cong hS τ ht) h₁
+  | .andFalse ha h₁ => exact .andFalse (ha.cong hS τ ht) h₁
+  | .orTrue ha h₁ => exact .orTrue (ha.cong hS τ ht) h₁
+  | .fetch ha h₁ h₂ =>
+    refine .fetch (ha.cong hS τ fun b o h => ht b o (.inl h)) h₁ (h₂.cong fun b o h => ?_)
+    have := ht b o (.inr h)
+    have := (ha.facts hS).2 b o
+    grind [merge]
+  | .binop ha hb hap hs =>
+    obtain ⟨h₁, h₂, he⟩ := both (ha.cong hS) (hb.cong hS) ht
+    rw [he]
+    exact .binop h₁ h₂ hap hs
+  | .andTrue ha hv hb hd hs =>
+    obtain ⟨h₁, h₂⟩ := seq (ha.cong hS) (hb.cong hS) (ha.facts hS).2 (hb.facts hS).2 ht
+    exact .andTrue h₁ hv h₂ hd hs
+  | .orFalse ha hv hb hd hs =>
+    obtain ⟨h₁, h₂⟩ := seq (ha.cong hS) (hb.cong hS) (ha.facts hS).2 (hb.facts hS).2 ht
+    exact .orFalse h₁ hv h₂ hd hs
+  | .cond ha hv hb hd hs =>
+    obtain ⟨h₁, h₂⟩ := seq (ha.cong hS) (hb.cong hS) (ha.facts hS).2 (hb.facts hS).2 ht
+    exact .cond h₁ hv h₂ hd hs
+  | .comma ha hv hb hd =>
+    obtain ⟨h₁, h₂⟩ := seq (ha.cong hS) (hb.cong hS) (ha.facts hS).2 (hb.facts hS).2 ht
+    exact .comma h₁ hv h₂ hd
+  | .assign (σ₁ := σ₁) (σ₂ := σ₂) (W := W') (V := V') ha h₁ hb hap h₂ hs =>
+    have f := (Den.assign ha h₁ hb hap h₂ hs).facts hS
+    have fa := ha.facts hS
+    have fb := hb.facts hS
+    obtain ⟨k₁, k₂, he⟩ := both (ha.cong hS) (hb.cong hS) fun b o h => ht b o (.inl h)
+    have k₃ := hs.cong (τ := merge (join W' V') (merge W' σ₁ σ₂) τ) fun b o h => by
+      have := ht b o (.inr h); grind [merge]
+    have hm : ∀ b o, _ := hs.frame
+    refine .assign k₁ h₁ k₂ hap h₂ ?_
+    rw [← he]
+    rw [merge_join hs.frame] at k₃; exact k₃
+  | .update (σ₁ := σ₁) (σ₂ := σ₂) (W := W') (V := V') ha h₁ hb hap h₂ h₃ h₄ hs =>
+    have fa := ha.facts hS
+    have fb := hb.facts hS
+    obtain ⟨k₁, k₂, he⟩ := both (ha.cong hS) (hb.cong hS) fun b o h => ht b o (.inl h)
+    have k₃ := hs.cong (τ := merge (join W' V') (merge W' σ₁ σ₂) τ) fun b o h => by
+      have := ht b o (.inr (.inr h)); grind [merge]
+    have hm : ∀ b o, _ := hs.frame
+    refine .update k₁ h₁ k₂ hap ?_ h₃ h₄ ?_
+    · rw [← he]
+      exact h₂.cong fun b o h => by have := ht b o (.inr (.inl h)); grind [merge]
+    · rw [← he]
+      rw [merge_join hs.frame] at k₃; exact k₃
+  | .step (σ₁ := σ₁) (W := W') ha h₁ h₂ h₃ h₄ hs =>
+    have fa := ha.facts hS
+    have hm : ∀ b o, _ := hs.frame
+    have k₃ := hs.cong (τ := merge W' σ₁ τ) fun b o h => by
+      have := ht b o (.inr (.inr h)); grind [merge]
+    refine .step (ha.cong hS τ fun b o h => ht b o (.inl h)) h₁ (h₂.cong fun b o h => ?_) h₃ h₄ ?_
+    · have := ht b o (.inr (.inl h)); grind [merge]
+    · rw [merge_join hs.frame] at k₃; exact k₃
+  | .call (σ₁ := σ₁) (σ₂ := σ₂) (W := W') (V := V') ha hc hs hap hr hd =>
+    have fa := ha.facts hS
+    have fb := hs.facts hS
+    obtain ⟨k₁, k₂, he⟩ := both (ha.cong hS) (hs.cong hS) fun b o h => ht b o (.inl h)
+    have k₃ := hS.cong hr (merge (join W' V') (merge W' σ₁ σ₂) τ) fun b o h => by
+      have := ht b o (.inr h); grind [merge]
+    have hm := hS.frame hr
+    refine .call k₁ hc k₂ hap ?_ hd
+    rw [← he]
+    rw [merge_join (hS.frame hr)] at k₃; exact k₃
+
+theorem DenArgs.cong (hS : Local S) {σ σ' el ts vs X W T} (h : DenArgs S j σ el ts vs σ' X W T) :
+    Moves (fun σ σ' => DenArgs S j σ el ts vs σ' X W T) σ σ' X W := by
+  intro τ ht
+  match h with
+  | .nil => rw [merge_no]; exact .nil
+  | .cons ha hc hs hap =>
+    obtain ⟨h₁, h₂, he⟩ := both (ha.cong hS) (hs.cong hS) ht
+    rw [he]
+    exact .cons h₁ hc h₂ hap
+end
+
+end LCC.Cfrontend.C2CProof.Objects
