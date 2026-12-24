@@ -5,11 +5,12 @@ compare output and exit status with a native build of the same source.
 usage: aarch64-elf.py WORK_DIR NAME=FILE.c ...
 
 For each program WORK_DIR has NAME.elf, NAME.stack with the bytes of stack it
-was compiled for, NAME.full.c (the program with tests/aarch64-elf/include) and
-perhaps NAME.in with its input. The process is set up as Linux does it:
-segments with their permissions, registers zero, the stack pointer below the
-arguments. Exactly the stated amount of stack is there. The only system calls
-are write, read and exit_group.
+was compiled for, perhaps NAME.in with its input, and perhaps NAME.out and
+NAME.status with the output and the exit status that are proved for the file.
+The process is set up as Linux does it: segments with their permissions,
+registers zero, the stack pointer below the arguments. Exactly the stated
+amount of stack is there. The only system calls are write, read and
+exit_group.
 """
 import os
 from pathlib import Path
@@ -106,6 +107,9 @@ def main():
                 n = next((k for k, (a, b) in enumerate(zip(*(x[0] for x in (expected, actual)))) if a != b), 0)
                 raise RuntimeError(f"expected {expected[1]}, {expected[0][max(n - 40, 0):n + 80]!r}\n"
                                    f"     got {actual[1]}, {actual[0][max(n - 40, 0):n + 80]!r}")
+            proved = work / f"{name}.status"
+            if proved.exists() and actual != ((work / f"{name}.out").read_bytes(), int(proved.read_text())):
+                raise RuntimeError("the theorem gives another result")
             agree[compiler] += 1
         except (RuntimeError, UcError, subprocess.SubprocessError) as e:
             bad += 1

@@ -40,4 +40,5 @@ import LCC.AArch64.Pipeline
 import LCC.AArch64.PipelineProof
 import LCC.AArch64.Initializersproof
 import LCC.AArch64.InterpRuntime
+import LCC.AArch64.Integration.SourceExecutable
 import LCC.AArch64.Integration.SourceText
