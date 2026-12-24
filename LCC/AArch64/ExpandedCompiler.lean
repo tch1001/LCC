@@ -21,7 +21,7 @@ def transf_c_program (syms : Asmgen.Symbols) (N : Int) (p : Csyntax.program) :
 def compile (syms : Asmgen.Symbols) (p : Csyntax.program) : Res Asm.Program :=
   (Compiler.lower syms p).bind (ExpandedBackend.compile abi.kind syms)
 
-variable [ExternalCalls] {syms : Asmgen.Symbols} {N : Int} (rel : Asm.Relocation)
+variable [Caller] [ExternalCalls] {syms : Asmgen.Symbols} {N : Int} (rel : Asm.Relocation)
   (p : Csyntax.program) (tp : Asm.Program) [Cstrategy.StrategyDecisions (Csem.globalenv p)]
 
 /-- Every behavior of the expanded code is a behavior that the C semantics

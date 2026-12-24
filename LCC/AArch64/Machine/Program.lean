@@ -3,8 +3,8 @@
 
   The machine runs the words in its memory, as long as its accesses are
   within the rights of the process. Two things lie outside: the
-  start-up code, which leaves a state with the program in memory and receives
-  control back at address 0, and the library, which runs when control reaches
+  start-up code, which leaves a state with the program in memory and an
+  address in X30 to which `main` returns, and the library, which runs when control reaches
   one of its entry points. `Faithful` says what the proof needs of the
   library and `Loaded` what it needs of the first state.
 -/
@@ -19,29 +19,53 @@ structure Library where
   run : ExternalFunction → MState → Trace → MState → Prop
 
 inductive Step (zones : Zones) (lib : Library) : MState → Trace → MState → Prop where
-  | instruction {s s' : MState} (running : s.pc ≠ 0) (own : lib.entry s.pc = none) (allowed : Allowed zones s)
+  | instruction {s s' : MState} (own : lib.entry s.pc = none) (allowed : Allowed zones s)
       (h : advance s = some s') : Step zones lib s E0 s'
-  | library {s s' : MState} {t : Trace} {ef : ExternalFunction} (running : s.pc ≠ 0) (entry : lib.entry s.pc = some ef)
+  | library {s s' : MState} {t : Trace} {ef : ExternalFunction} (entry : lib.entry s.pc = some ef)
       (h : lib.run ef s t s') : Step zones lib s t s'
 
-/-- The program has returned to the start-up code. -/
-inductive Exit : MState → Int32 → Prop where
-  | intro (s : MState) (h : s.pc = 0) : Exit s ((s.x 0).setWidth 32)
+/-- The program has returned to the start-up code, at address `ret`. -/
+inductive Exit (ret : Address) : MState → Int32 → Prop where
+  | intro (s : MState) (h : s.pc = ret) : Exit ret s ((s.x 0).setWidth 32)
 
-/-- An execution that would leave the rights `zones` goes wrong. -/
-def semantics (zones : Zones) (lib : Library) (symbols : Senv.T) (start : MState) : Semantics where
+theorem Exit.value {ret : Address} {s : MState} {r : Int32} (h : Exit ret s r) : r = (s.x 0).setWidth 32 := by cases h; rfl
+
+theorem Exit.pc {ret : Address} {s : MState} {r : Int32} (h : Exit ret s r) : s.pc = ret := by cases h; assumption
+
+/-- An execution that would leave the rights `zones` goes wrong. It ends when
+    control comes to the address `ret`. -/
+def semantics (zones : Zones) (lib : Library) (symbols : Senv.T) (start : MState) (ret : Address := start.x 30) : Semantics where
   State := MState
   Genv := Library
-  step := Step zones
+  step := fun lib s t s' => Step zones lib s t s' ∧ s.pc ≠ ret
   initial_state := (· = start)
-  final_state := Exit
+  final_state := Exit ret
   globalenv := lib
   symbolenv := symbols
+
+/-- A step with these rights is not at an address outside of them. -/
+theorem Step.ahead {zones : Zones} {lib : Library} {s s' : MState} {t : Trace} {ret : Address} (h : Step zones lib s t s')
+    (outside : ¬ zones.executable ret ∧ lib.entry ret = none) : s.pc ≠ ret := by
+  rintro rfl
+  cases h with
+  | instruction _ allowed _ => exact outside.1 (by simpa using allowed.1 0 (by decide))
+  | library entry _ => rw [outside.2] at entry; contradiction
+
+theorem _root_.LCC.Smallstep.Star.imp {G S : Type} {step step' : G → S → Trace → S → Prop} {g : G} {s s' : S} {t : Trace}
+    (h : Star step g s t s') (sub : ∀ s t s', step g s t s' → step' g s t s') : Star step' g s t s' := by
+  induction h with
+  | refl => exact .refl _
+  | step h _ e ih => exact .step (sub _ _ _ h) ih e
+
+theorem _root_.LCC.Smallstep.Plus.imp {G S : Type} {step step' : G → S → Trace → S → Prop} {g : G} {s s' : S} {t : Trace}
+    (h : Plus step g s t s') (sub : ∀ s t s', step g s t s' → step' g s t s') : Plus step' g s t s' := by
+  cases h with
+  | left h rest e => exact .left (sub _ _ _ h) (rest.imp sub) e
 
 /-! ## What is assumed of the surroundings -/
 
 /-- States of the expanded program in some execution. -/
-def Reachable [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int) (p : Asm.Program) (st : State) : Prop :=
+def Reachable [Caller] [ExternalCalls] (abi : Archi.AbiKind) (rel : Relocation) (size : Int) (p : Asm.Program) (st : State) : Prop :=
   ∃ st₀ t, Expanded.InitialState size p st₀ ∧ Star (Expanded.Step abi rel) (LCC.Genv.globalenv p) st₀ t st
 
 /-- The semantics of external functions gives the builtins in the code of `p`
@@ -59,7 +83,7 @@ def KnowsExtra [calls : ExternalCalls] (p : Asm.Program) : Prop :=
     protects, and may choose addresses for new blocks. The stack below SP is
     free for its use: `m₁` is the memory `m` without defined contents there.
     `extra` is about builtins whose code is part of the program. -/
-structure Faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (lib : Library)
+structure Faithful [Caller] [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : Image) (lib : Library)
     (size : Int) (p : Asm.Program) : Prop where
   simulates : ∀ {A : Place} {rs : Regset} {m m₁ m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val}
     {res : Val} {t : Trace}, Reachable abi img.relocation size p (.State rs m) → Start A zones rs m s →
@@ -76,43 +100,42 @@ structure Faithful [ExternalCalls] (abi : Archi.AbiKind) (zones : Zones) (img : 
   extra : KnowsExtra p
 
 /-- The start-up code has loaded the program with `size` bytes of stack and
-    calls `main`. -/
-structure Loaded (zones : Zones) (img : Image) (lib : Library) (size : Int) (p : Asm.Program) (s : MState) : Prop where
+    calls `main`. The code to which `main` returns is not part of the program. -/
+structure Loaded [Caller] (zones : Zones) (img : Image) (lib : Library) (size : Int) (p : Asm.Program) (s : MState) : Prop where
   main : img.address p.prog_main = some s.pc
-  link : s.x 30 = 0
+  link : s.x 30 = Caller.address
+  outside : ¬ zones.executable (s.x 30) ∧ lib.entry (s.x 30) = none
   aligned : s.sp.toNat % 16 = 0 ∧ size % 16 = 0
   memory : ∀ m₀ m stk, LCC.Genv.init_mem p = some m₀ → Mem.alloc m₀ 0 size = (m, stk) → ∃ A : Place,
     A stk = some (s.sp - POfs.repr size) ∧ World A zones img lib.entry (LCC.Genv.globalenv p) s.mem ∧
     MemRel A m s.mem ∧ Layout A zones m
 
-variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
+variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {abi : Archi.AbiKind}
   {rs rs' : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {base : Address} {i : Instruction}
   {l : List Inst}
 
-theorem semantics_determinate [ExternalCalls] {size : Int} {p : Asm.Program} (h : Faithful abi zones img lib size p)
+theorem semantics_determinate [Caller] [ExternalCalls] {size : Int} {p : Asm.Program} (h : Faithful abi zones img lib size p)
     (start : MState) : Determinate (semantics zones lib (LCC.Genv.to_senv (LCC.Genv.globalenv p)) start) := by
   constructor
-  · intro s t₁ s₁ t₂ s₂ h₁ h₂
+  · rintro s t₁ s₁ t₂ s₂ ⟨h₁, -⟩ ⟨h₂, -⟩
     cases h₁ with
-    | instruction _ own _ ex =>
+    | instruction own _ ex =>
       cases h₂ with
-      | instruction _ _ _ ex' => exact ⟨.match_traces_E0, fun _ => Option.some.inj (ex.symm.trans ex')⟩
-      | library _ entry _ => rw [own] at entry; contradiction
-    | library _ entry ex =>
+      | instruction _ _ ex' => exact ⟨.match_traces_E0, fun _ => Option.some.inj (ex.symm.trans ex')⟩
+      | library entry _ => rw [own] at entry; contradiction
+    | library entry ex =>
       cases h₂ with
-      | instruction _ own _ _ => rw [own] at entry; contradiction
-      | library _ entry' ex' =>
+      | instruction own _ _ => rw [own] at entry; contradiction
+      | library entry' ex' =>
         cases entry.symm.trans entry'
         exact h.determ ex ex'
-  · intro s t s' h'
+  · rintro s t s' ⟨h', -⟩
     cases h' with
     | instruction => exact Nat.zero_le _
-    | library _ _ ex => exact h.events ex
+    | library _ ex => exact h.events ex
   · intro s₁ s₂ h₁ h₂; exact h₁.trans h₂.symm
-  · intro s r final t s' h'
-    cases final with
-    | intro pc => cases h' <;> contradiction
-  · intro s r r' h₁ h₂; cases h₁; cases h₂; rfl
+  · exact fun s r final t s' h' => h'.2 final.pc
+  · exact fun s r r' h₁ h₂ => h₁.value.trans h₂.value.symm
 
 /-! ## Instructions of the program -/
 
@@ -127,7 +150,7 @@ theorem bytes_mod (c : Code) : Expand.bytes c % 4 = 0 := by
 
 /-- The bytes of the instruction at the program counter belong to the function. -/
 theorem Here.own (h : Here A zones img lib.entry ge f b o base i rs s) {k : Nat} (lt : k < Expand.byteSize i) :
-    s.pc + BitVec.ofNat 64 k ≠ 0 ∧ lib.entry (s.pc + BitVec.ofNat 64 k) = none ∧ zones.fixed (s.pc + BitVec.ofNat 64 k) ∧
+    lib.entry (s.pc + BitVec.ofNat 64 k) = none ∧ zones.fixed (s.pc + BitVec.ofNat 64 k) ∧
       zones.executable (s.pc + BitVec.ofNat 64 k) := by
   obtain ⟨pre, suf, e, hn, h₁, -⟩ := find_split h.instr
   rw [unsigned_toNat] at h₁
@@ -136,8 +159,7 @@ theorem Here.own (h : Here A zones img lib.entry ge f b o base i rs s) {k : Nat}
   have e' : s.pc + BitVec.ofNat 64 k = base + BitVec.ofNat 64 (Expand.bytes pre + k) := by
     rw [h.next, h₁, BitVec.ofNat_add, BitVec.add_assoc]
   rw [e']
-  obtain ⟨h₂, h₃⟩ := h.placed.inside _ lt'
-  exact ⟨h₂, h₃, h.placed.fixed _ lt', h.placed.runs _ lt'⟩
+  exact ⟨h.placed.inside _ lt', h.placed.fixed _ lt', h.placed.runs _ lt'⟩
 
 theorem Here.pc_mod (h : Here A zones img lib.entry ge f b o base i rs s) (k : Nat) :
     (s.pc + BitVec.ofNat 64 (4 * k)).toNat % 4 = 0 := by
@@ -152,18 +174,18 @@ theorem Here.advance (h : Here A zones img lib.entry ge f b o base i rs s) (hl :
     (hpc : s₁.pc = s.pc + BitVec.ofNat 64 (4 * k)) (hi : l[k]? = some x) (he : exec x s₁ = some s₂)
     (safe : Safe zones x s₁) : Step zones lib s₁ E0 s₂ := by
   have lt := (List.getElem?_eq_some_iff.mp hi).1
-  obtain ⟨h₁, h₂, -⟩ := h.own (k := 4 * k) (by omega)
+  have h₂ := (h.own (k := 4 * k) (by omega)).1
   have hl' : Holds s₁.mem s.pc l := by
     intro j y hj
     have lt := (List.getElem?_eq_some_iff.mp hj).1
     rw [readBytes_congr, hl j y hj]
     intro n hn
     rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-    exact hm _ (h.own (by omega)).2.2.1
+    exact hm _ (h.own (by omega)).2.1
   have word : fetch s₁ = x.encode := by rw [fetch, hpc]; exact hl' k x hi
-  refine .instruction (by rw [hpc]; exact h₁) (by rw [hpc]; exact h₂) ⟨fun j hj => ?_, fun y hy => ?_⟩ ?_
+  refine .instruction (by rw [hpc]; exact h₂) ⟨fun j hj => ?_, fun y hy => ?_⟩ ?_
   · rw [hpc, BitVec.add_assoc, ← BitVec.ofNat_add]
-    exact (h.own (by omega)).2.2.2
+    exact (h.own (by omega)).2.2
   · rw [word, decode_encode] at hy
     cases hy
     exact safe
@@ -186,10 +208,12 @@ theorem Here.plus (h : Here A zones img lib.entry ge f b o base i rs s) (hl : Ho
 
 /-! ## Corresponding states -/
 
-inductive Matches (zones : Zones) (img : Image) (lib : Library) (ge : Genv) : State → MState → Prop where
+/-- `K` has the addresses of blocks that existed at some earlier time. -/
+inductive Matches (K : Place) (zones : Zones) (img : Image) (lib : Library) (ge : Genv) : State → MState → Prop where
   | intro {A : Place} {rs : Regset} {m : Mem} {s : MState} (start : Start A zones rs m s)
       (world : World A zones img lib.entry ge s.mem) (pc : PcRel A ge rs s)
-      (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) : Matches zones img lib ge (.State rs m) s
+      (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0)
+      (kept : ∀ b a, K b = some a → A b = some a) : Matches K zones img lib ge (.State rs m) s
 
 theorem stack_aligned (st : Start A zones rs m s) (stack : ∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0)
     (al : Expanded.Aligned (rs .SP)) : s.sp.toNat % 16 = 0 := by
@@ -226,30 +250,30 @@ theorem external_stack (sg : Signature) (v : Val) (rs : Regset) :
   unfold loc_external_result
   cases loc_result sg <;> simp only [map_rpair, set_pair, Asm.set, ne, if_false] <;> rfl
 
-theorem internal_step (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
+theorem internal_step (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
     (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i) :
     ∃ A base, Start A zones rs m s ∧ Here A zones img lib.entry ge f b o base i rs s ∧
-      (∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) := by
+      (∀ b o a, rs .SP = .Vptr b o → A b = some a → a.toNat % 16 = 0) ∧ ∀ b a, K b = some a → A b = some a := by
   cases h with
-  | @intro A _ _ _ st world pc stack =>
+  | @intro A _ _ _ st world pc stack kept =>
     obtain ⟨base, hb, next, carry⟩ := pc.internal b o f hpc hfun
     obtain ⟨base', hb', placed⟩ := world.internal b f hfun
     cases hb.symm.trans hb'
-    exact ⟨A, base, st, ⟨world, hpc, hfun, hinstr, hb, placed, next, carry⟩, stack⟩
+    exact ⟨A, base, st, ⟨world, hpc, hfun, hinstr, hb, placed, next, carry⟩, stack, kept⟩
 
-theorem internal_simulation (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
+theorem internal_simulation (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr b o)
     (hfun : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
     (haligned : Expanded.usesSP i = true → Expanded.Aligned (rs .SP))
     (hexec : Expanded.exec img.relocation ge f i rs m = .Next rs' m') :
-    (∃ s', Plus (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State rs' m') s') ∨
-      (distance (.State rs' m') < distance (.State rs m) ∧ Matches zones img lib ge (.State rs' m') s) := by
-  obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hfun hinstr
+    (∃ s', Plus (Step zones) lib s E0 s' ∧ Matches K zones img lib ge (.State rs' m') s') ∨
+      (distance (.State rs' m') < distance (.State rs m) ∧ Matches K zones img lib ge (.State rs' m') s) := by
+  obtain ⟨A, base, st, here, stack, kept⟩ := internal_step h hpc hfun hinstr
   obtain ⟨l, holds, size, moves⟩ := instruction_step st here fun hu => stack_aligned st stack (haligned hu)
   obtain ⟨s', ran, st', same, pc', stack'⟩ := moves rs' m' hexec
   obtain ⟨pre, suf, e, -⟩ := find_split hinstr
   have keeps := (checkCode_some here.placed.check).2.2.2 i (by rw [e]; simp)
-  have matched : Matches zones img lib ge (.State rs' m') s' := by
-    refine .intro st' (here.world.congr same) pc' fun b o a h ha => ?_
+  have matched : Matches K zones img lib ge (.State rs' m') s' := by
+    refine .intro st' (here.world.congr same) pc' (fun b o a h ha => ?_) kept
     obtain ⟨o', h'⟩ := stack' keeps b o h
     exact stack b o' a h' ha
   rcases ran with ran | ⟨-, rfl, next⟩

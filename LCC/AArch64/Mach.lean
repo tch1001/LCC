@@ -270,12 +270,15 @@ inductive State : Type where
 /-- The stack pointer at program entry, which the first frame saves as its
     back link. CompCert fixes it to the null pointer, and so does the default
     instance. A machine whose frames all live in one stack block cannot, since
-    a real stack pointer is not null; it uses an undefined value instead. -/
+    a real stack pointer is not null; it uses an undefined value instead.
+    `ra` is the address to which `main` returns, also null in CompCert. -/
 class Origin where
   sp : Val
   sp_type : Val.has_type sp Tptr
+  ra : Val
+  ra_type : Val.has_type ra Tptr
 
-instance (priority := low) Origin.null : Origin := ⟨Vnullptr, Val.Vnullptr_has_type⟩
+instance (priority := low) Origin.null : Origin := ⟨Vnullptr, Val.Vnullptr_has_type, Vnullptr, Val.Vnullptr_has_type⟩
 
 /-- `Mach.parent_sp`. -/
 def parent_sp [Origin] : List Stackframe → Val
@@ -283,8 +286,8 @@ def parent_sp [Origin] : List Stackframe → Val
   | .Stackframe _ sp _ _ :: _ => sp
 
 /-- `Mach.parent_ra`. -/
-def parent_ra : List Stackframe → Val
-  | [] => Vnullptr
+def parent_ra [Origin] : List Stackframe → Val
+  | [] => Origin.ra
   | .Stackframe _ _ ra _ :: _ => ra
 
 /-! ## Small-step semantics -/

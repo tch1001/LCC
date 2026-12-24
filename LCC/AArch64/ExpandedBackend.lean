@@ -38,9 +38,12 @@ def compileBounded (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N : Int) (p : Li
 
 attribute [local instance] undefinedOrigin
 
+variable [Caller]
+
 variable {a : Archi.AbiKind} {syms : Asmgen.Symbols} {N : Int} {p : Linear.program}
     {xp : Asm.Program}
 
+omit [Caller] in
 theorem compile_inv (translated : compile a syms p = .ok xp) :
     ∃ mp tp, Stacking.transf_program (abi := ⟨a⟩) p = .ok mp ∧ Asmgen.transf_program syms mp = .ok tp ∧
       coveredProgram tp = true ∧ expand_program a tp = .ok xp := by
@@ -53,6 +56,7 @@ theorem compile_inv (translated : compile a syms p = .ok xp) :
     · contradiction
   · contradiction
 
+omit [Caller] in
 theorem covered_functions {mp : Mach.program} {tp : Asm.Program}
     (generated : Asmgen.transf_program syms mp = .ok tp) (cover : coveredProgram tp = true) :
     ∀ fb f tf, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv mp) fb = some (.Internal f) →
@@ -72,7 +76,7 @@ theorem stacking_correct (syms : Asmgen.Symbols) {mp : Mach.program}
     ForwardSimulation (Linear.semantics (abi := ⟨a⟩) p) (mach a syms mp) := by
   letI : ABI := ⟨a⟩
   exact Stackingproof.transf_program_correct p mp (Stackingproof.transf_program_match stacked)
-    (return_address syms a) (fun _ _ _ _ h => return_address_exists' syms a h)
+    (returnSite syms a) (fun _ _ _ _ _ => ⟨_, rfl⟩)
 
 /-- In any execution of its Mach form the compiled program leaves
     `Expanded.libraryStack` of `N` bytes of stack to library functions. -/

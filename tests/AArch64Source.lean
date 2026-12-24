@@ -273,7 +273,7 @@ def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
     (name source candidate : String) : Except String (File opts temps env name source candidate) :=
   match h : Source.read (Source.linked device.model temps) opts budget env name source candidate with
   | some (c, r, t) =>
-    match h' : outcome t with
+    match h' : outcome r t with
     | some (output, status) =>
       let file (N : Nat) (how : Source.Enough) : Option (File opts temps env name source candidate) :=
         match h'' : Source.build opts [] name N how temps c with
@@ -284,7 +284,7 @@ def executable [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
       match attempt opts c file with
       | some x => .ok x
       | none => .error (missing opts temps name c)
-    | none => .error "no exit"
+    | none => .error "events"
   | none => .error (reason (Source.linked device.model temps) temps opts env name source candidate)
 
 /-- A file to which `Source.translateExecutable_correct` applies. -/

@@ -8,7 +8,7 @@ import LCC.AArch64.ExpandBuiltin
 namespace LCC.AArch64.Machine
 open Asm Asmgen Smallstep Expand
 
-variable {A : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
+variable {A K : Place} {zones : Zones} {img : Image} {lib : Library} {ge : Genv} {rel : Relocation}
   {rs rs' t : Regset} {m m' : Mem} {s s' : MState} {f : Function} {b : Block} {o : Ptrofs} {c : Code}
 
 /-- A register for numbers. -/
@@ -18,18 +18,18 @@ def number : Preg → Bool
 
 /-- The machine still corresponds to a program that knows less about the
     contents of its registers. -/
-theorem Matches.weaken (h : Matches zones img lib ge (.State t m) s) (pc : rs' .PC = t .PC)
+theorem Matches.weaken (h : Matches K zones img lib ge (.State t m) s) (pc : rs' .PC = t .PC)
     (numbers : ∀ r, number r = true → ∀ A w, Rep A (t r) w → Rep A (rs' r) w)
-    (others : ∀ r, number r = false → r ≠ .PC → rs' r = .Vundef ∨ rs' r = t r) : Matches zones img lib ge (.State rs' m) s := by
+    (others : ∀ r, number r = false → r ≠ .PC → rs' r = .Vundef ∨ rs' r = t r) : Matches K zones img lib ge (.State rs' m) s := by
   cases h with
-  | intro st world rel stack =>
+  | intro st world rel stack kept =>
     have bit : ∀ {c : Crbit} {x : Bool}, Bit (t (.CR c)) x → Bit (rs' (.CR c)) x := by
       intro c x h
       rcases others (.CR c) rfl (by simp) with e | e <;> rw [e]
       · exact .undef _
       · exact h
     refine .intro ⟨⟨fun r => numbers _ rfl _ _ (st.regs.x r), fun r => numbers _ rfl _ _ (st.regs.d r), ?_,
-      ⟨bit st.regs.flags.n, bit st.regs.flags.z, bit st.regs.flags.v⟩⟩, st.mem, st.layout⟩ world ⟨?_, ?_, ?_⟩ ?_
+      ⟨bit st.regs.flags.n, bit st.regs.flags.z, bit st.regs.flags.v⟩⟩, st.mem, st.layout⟩ world ⟨?_, ?_, ?_⟩ ?_ kept
     · rcases others .SP rfl (by simp) with e | e <;> rw [e]
       · trivial
       · exact st.regs.sp
@@ -37,7 +37,7 @@ theorem Matches.weaken (h : Matches zones img lib ge (.State t m) s) (pc : rs' .
       obtain ⟨base, hb, next, carry⟩ := rel.internal b o f (pc.symm.trans hp) hf
       exact ⟨base, hb, next, fun h => bit (carry h)⟩
     · rw [pc]; exact rel.external
-    · rw [pc]; exact rel.null
+    · rw [pc]; exact rel.outside
     · intro b o a h ha
       rcases others .SP rfl (by simp) with e | e <;> rw [e] at h
       · cases h
@@ -154,43 +154,60 @@ theorem registers_next {args : List (BuiltinArg Preg)} {ge' : Senv.T} {sp : Val}
     exact this ▸ .eval_BA r
 
 /-- Control passes over an instruction without code. -/
-theorem Matches.skip {blk : Block} {i : Instruction} (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
+theorem Matches.skip {blk : Block} {i : Instruction} (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
     (hf : LCC.Genv.find_funct_ptr ge blk = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
     (size : Expand.byteSize i = 0) (plain : setsFlags i = false) :
-    Matches zones img lib ge (.State (nextinstr rs) m) s ∧ nextinstr rs .PC = .Vptr blk (o + 1) ∧ (o + 1).toNat = o.toNat + 1 := by
-  obtain ⟨A, base, st, here, stack⟩ := internal_step h hpc hf hinstr
+    Matches K zones img lib ge (.State (nextinstr rs) m) s ∧ nextinstr rs .PC = .Vptr blk (o + 1) ∧ (o + 1).toNat = o.toNat + 1 := by
+  obtain ⟨A, base, st, here, stack, kept⟩ := internal_step h hpc hf hinstr
   have next : nextinstr rs .PC = Val.offset_ptr (rs .PC) POfs.one := by simp [nextinstr, Asm.set]
   refine ⟨.intro ⟨st.regs.nextinstr, st.mem, st.layout⟩ here.world
-    (here.step next (by simp [size]) fun _ h => (by simpa [plain] using h : Bit (rs (.CR .CC)) s.flags.c)) stack, ?_,
+    (here.step next (by simp [size]) fun _ h => (by simpa [plain] using h : Bit (rs (.CR .CC)) s.flags.c)) stack kept, ?_,
     succ_toNat (checkCode_some here.placed.check).1 here.lt⟩
   rw [next, hpc]
   rfl
 
+/-- The code behind a mark runs. The program may know less than the machine
+    about the registers afterwards. -/
+theorem mark_step {blk : Block} {o' : Ptrofs} {i : Instruction} {body : Code}
+    (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
+    (hf : LCC.Genv.find_funct_ptr ge blk = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
+    (size : Expand.byteSize i = 0) (plain : setsFlags i = false) (seg : Segment f (o.toNat + 1) body)
+    (run : Exec img.relocation ge body (nextinstr rs) m t m')
+    (pc : rs' .PC = .Vptr blk o') (ho : o'.toNat = o.toNat + 1 + body.length)
+    (numbers : ∀ r, number r = true → ∀ A w, Rep A (t r) w → Rep A (rs' r) w)
+    (others : ∀ r, number r = false → r ≠ .PC → rs' r = .Vundef ∨ rs' r = t r) :
+    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches K zones img lib ge (.State rs' m') s' := by
+  obtain ⟨h₀, next, succ⟩ := h.skip hpc hf hinstr size plain
+  obtain ⟨s₁, o₁, star, h₁, pc₁, e₁⟩ := Exec.runs run h₀ next hf (succ ▸ seg)
+  refine ⟨s₁, star, h₁.weaken ?_ numbers others⟩
+  rw [pc, pc₁]
+  exact congrArg (Val.Vptr blk) (BitVec.eq_of_toNat_eq (by rw [ho, e₁, succ]))
+
+/-- Registers that a builtin may change. -/
+theorem scratch (rs : Regset) (r : Preg) :
+    undef_regs [.IR .X16, .IR .X30] rs r = .Vundef ∨ undef_regs [.IR .X16, .IR .X30] rs r = rs r := by
+  simp only [undef_regs, List.foldl, Asm.set]
+  split
+  · exact .inl rfl
+  · split
+    · exact .inl rfl
+    · exact .inr rfl
+
 /-- The whole builtin. -/
 theorem extra_step {b : ExtraBuiltin} {args : List (BuiltinArg Preg)} {res : BuiltinRes Preg} {ge' : Senv.T}
     {vargs : List Val} {v : Val} {body : Code} {blk : Block} {o' : Ptrofs} {i : Instruction}
-    (h : Matches zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
+    (h : Matches K zones img lib ge (.State rs m) s) (hpc : rs .PC = .Vptr blk o)
     (hf : LCC.Genv.find_funct_ptr ge blk = some (.Internal f)) (hinstr : find_instr (POfs.unsigned o) f.fn_code = some i)
     (size : Expand.byteSize i = 0) (plain : setsFlags i = false)
     (hbody : extraBody b args res = .ok body) (seg : Segment f (o.toNat + 1) body)
     (hargs : EvalBuiltinArgs ge' rs (rs .SP) m args vargs) (hv : b.sem.bs_sem vargs = some v)
     (hrs : rs' = Expanded.pass body.length (set_res res v (undef_regs [.IR .X16, .IR .X30] rs)))
     (pc : rs' .PC = .Vptr blk o') (ho : o'.toNat = o.toNat + 1 + body.length) :
-    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches zones img lib ge (.State rs' m) s' := by
-  obtain ⟨h₀, next, succ⟩ := h.skip hpc hf hinstr size plain
+    ∃ s', Star (Step zones) lib s E0 s' ∧ Matches K zones img lib ge (.State rs' m) s' := by
   obtain ⟨t, run, eff⟩ := extra_runs hbody (registers_next (extra_arguments hbody) hargs) hv img.relocation ge
-  obtain ⟨s₁, o₁, star, h₁, pc₁, e₁⟩ := Exec.runs run h₀ next hf (succ ▸ seg)
   have same : ∀ r, r ≠ .PC → nextinstr rs r = rs r := fun r hr => if_neg hr
   have before : ∀ r, r ≠ .PC → rs' r = set_res res v (undef_regs [.IR .X16, .IR .X30] rs) r := fun r hr => by
     rw [hrs]; exact if_neg hr
-  have scratch : ∀ r, undef_regs [.IR .X16, .IR .X30] rs r = .Vundef ∨ undef_regs [.IR .X16, .IR .X30] rs r = rs r := by
-    intro r
-    simp only [undef_regs, List.foldl, Asm.set]
-    split
-    · exact .inl rfl
-    · split
-      · exact .inl rfl
-      · exact .inr rfl
   -- Outside the register of the result, a register is lost or as before.
   have others : ∀ r, r ≠ .PC → number r = false ∨ res ≠ .BR r → rs' r = .Vundef ∨ rs' r = t r := by
     intro r hr hd
@@ -203,14 +220,12 @@ theorem extra_step {b : ExtraBuiltin} {args : List (BuiltinArg Preg)} {res : Bui
         · exact hd rfl
       have : set_res (.BR d) v (undef_regs [.IR .X16, .IR .X30] rs) r = undef_regs [.IR .X16, .IR .X30] rs r := if_neg ne
       rw [this, eff.other r hr ne, same r hr]
-      exact scratch r
+      exact scratch rs r
     · rw [eff r hr, same r hr]
       rcases set_res_undef res (undef_regs [.IR .X16, .IR .X30] rs) r with e | e <;> rw [e]
-      · exact scratch r
+      · exact scratch rs r
       · exact .inl rfl
-  refine ⟨s₁, star, h₁.weaken ?_ (fun r hn A w hw => ?_) fun r hn hr => others r hr (.inl hn)⟩
-  · rw [pc, pc₁]
-    exact congrArg (Val.Vptr blk) (BitVec.eq_of_toNat_eq (by rw [ho, e₁, succ]))
+  refine mark_step h hpc hf hinstr size plain seg run pc ho (fun r hn A w hw => ?_) fun r hn hr => others r hr (.inl hn)
   · have hr : r ≠ .PC := by rintro rfl; cases hn
     by_cases hd : res = .BR r
     · rcases eff with ⟨d, e, eff⟩ | ⟨rfl, eff⟩
