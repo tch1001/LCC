@@ -159,7 +159,7 @@ inductive Found (T : Table) (ge : genv) (b : Block) : Callee → Prop where
   | external {name : String} {u : C.typ} {ts : List Ctypes.type} {t : Ctypes.type}
       {cc : CallingConvention} (type : T.names.type u = some (.Tfunction ts t cc))
       (code : Genv.find_funct_ptr ge.genv_genv b =
-        some (.External (.EF_external name (signature_of_type ts t cc)) ts t cc)) :
+        some (.External (extern name (signature_of_type ts t cc)) ts t cc)) :
       Found T ge b (.external name u)
 
 /-- The converted unit in a global environment, with the typed one in the
@@ -191,7 +191,7 @@ structure Agrees [ExternalCalls] (X : Model) : Prop where
   local_ : X.Local
   calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
     X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
-      external_call (.EF_external name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
+      external_call (extern name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
 
 /-- The imports of a table for calls with arguments beyond the parameters
     ask for a model that does not look at declared types. -/
@@ -204,15 +204,81 @@ theorem Suits.plain {T : Table} {X : Model} (h : Suits T X) {i : Nat} {us : List
 theorem Agrees.none [ExternalCalls] : Agrees Model.none :=
   ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), fun h => (by cases h)⟩
 
+/-- Where a library gives a value to a function that CompCert evaluates by
+    itself, it is the value that CompCert has. -/
+def Honest (L : Library) : Prop := ∀ (name : String) (sg : Signature) (f : builtin_function),
+  lookup_builtin_function name sg = some f → ∀ (vs : List Val) (m m' : Mem) (v : Val) (Z : Log),
+    L.model name sg vs m = some (v, m', Z) → builtin_function_sem f vs = some v ∧ m' = m ∧ Z = []
+
+theorem Honest.builtins (L : Library) : Honest L.builtins := fun _ _ _ hf _ _ _ _ _ h => Library.builtins_known hf h
+
+/-- The names of builtin functions. -/
+theorem special_of_known {name : String} {sg : Signature} {f : builtin_function}
+    (h : lookup_builtin_function name sg = some f) : special name := by
+  have look : ∀ {A : Type} (s : A → Signature) (l : List (String × A)) (b : A),
+      lookup_builtin s name sg l = some b → (l.map (·.1)).contains name := by
+    intro A s l b
+    induction l with
+    | nil => intro h; cases h
+    | cons x l ih =>
+      obtain ⟨n, c⟩ := x
+      intro h
+      unfold lookup_builtin at h
+      split at h
+      · rename_i hn; simp [hn.1]
+      · have := ih h
+        simp only [List.map_cons, List.contains_cons, this, Bool.or_true]
+  unfold lookup_builtin_function at h
+  unfold special
+  split at h
+  · rename_i b hb
+    simp only [look _ _ _ hb, Bool.or_true, Bool.true_or]
+  · split at h
+    · rename_i b hb
+      simp only [look _ _ _ hb, Bool.or_true]
+    · cases h
+
+/-- A library that leaves these functions alone. -/
+theorem Honest.of_fail {L : Library} (h : ∀ name sg as, special name → L name sg as = .fail) : Honest L := by
+  intro name sg f hf vs m m' v Z hm
+  obtain ⟨as, a, Y, _, hr, _⟩ := Library.model_iff.mp hm
+  rw [h name sg as (special_of_known hf)] at hr
+  cases hr
+
 /-- The external calls that come with a library. -/
-theorem Agrees.library (L : Library) : @Agrees L.calls L.model := by
+theorem Agrees.library (L : Library) (hL : Honest L) : @Agrees L.calls L.model := by
   letI := L.calls
-  refine ⟨L.natural, L.local, fun h ge t v₁ m₁ => ⟨?_, ?_⟩⟩
-  · rintro ⟨Z', h', rfl⟩
-    rw [h] at h'; cases h'
-    exact ⟨rfl, rfl, rfl⟩
-  · rintro ⟨rfl, rfl, rfl⟩
-    exact ⟨_, h, rfl⟩
+  refine ⟨L.natural, L.local, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  unfold extern
+  split
+  · cases hf : lookup_builtin_function name sg with
+    | some f =>
+      obtain ⟨hv, rfl, rfl⟩ := hL _ _ _ hf _ _ _ _ _ h
+      simp only [external_call, builtin_or_external_sem, hf]
+      constructor
+      · intro hs
+        cases hs with
+        | intro _ _ hw => exact ⟨rfl, Option.some.inj (hw.symm.trans hv), rfl⟩
+      · rintro ⟨rfl, rfl, rfl⟩
+        exact .intro _ _ _ hv
+    | none =>
+      simp only [external_call, builtin_or_external_sem, hf]
+      exact known h (ge := ge)
+  · exact known h (ge := ge)
+where
+  known {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log}
+      (h : L.model name sg vs m = some (v, m', Z)) {ge : Senv.T} {t : Trace} {v₁ : Val} {m₁ : Mem} :
+      L.sem name sg ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m' := by
+    refine ⟨?_, ?_⟩
+    · rintro ⟨Z', h', rfl⟩
+      rw [h] at h'; cases h'
+      exact ⟨rfl, rfl, rfl⟩
+    · rintro ⟨rfl, rfl, rfl⟩
+      exact ⟨_, h, rfl⟩
+
+/-- The same with all builtin functions. -/
+theorem Agrees.builtins (L : Library) : @Agrees L.builtins.calls L.builtins.model :=
+  .library _ (.builtins L)
 
 theorem visible_inv {vs : Vars} {a b : Ident} (h : visible vs a = some b) :
     a = b ∧ a ∉ vs.map (·.2.1) := by
@@ -338,8 +404,8 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
         refine ⟨hP.plain hx, fun hb => ?_, fun b hb => ?_⟩
         · simp only [A, Ctx.find] at hb
           rwa [h₂] at hb
-        · obtain ⟨name, t, ts, r, cc, cc', j, t', b', h₃, h₄, h₅, h₆, h₇, h₈, h₉⟩ := L.variant hx b hb
-          exact ⟨name, t, ts, r, cc, cc', j, t', b', h₃, h₄, h₅, h₆, h₇, h₈,
+        · obtain ⟨name, t, ts, r, cc, cc', j, t', b', h₀, h₃, h₄, h₅, h₆, h₇, h₈, h₉⟩ := L.variant hx b hb
+          exact ⟨name, t, ts, r, cc, cc', j, t', b', h₀, h₃, h₄, h₅, h₆, h₇, h₈,
             .inr ⟨(hout _ hn).trans (PTree.gempty ..), h₉⟩⟩
       · rw [h₁] at ha
         contradiction

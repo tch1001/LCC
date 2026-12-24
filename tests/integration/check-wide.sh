@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# The programs of tests/c, unchanged, with their flags: the exit value and the
+# text that the theorems give to them, against native runs of the same files
+# compiled by LCC and by GCC. The proofs do not use the native runs.
+# The refused programs must be exactly those in `outside`.
+# LEAN_JOB: a command that runs the Lean tools, e.g. a queue.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+work=$(mktemp -d .lake/checked-wide.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+lcc=${LCC:-.lake/build/bin/lcc}
+runtime=${RUNTIME:-${COMPCERT_ROOT:-..}/runtime}
+steps=${STEPS:-100000}
+budget=${BUDGET:-0}
+# varargs definitions: 22 51 65 75 76, structures by value: 11 53 58 62 66 77 78 21,
+# volatile objects: 74 80 81, malloc: 37 49, others: see docs/progress/Round3-c2c.md
+outside=${OUTSIDE-"11 19 21 22 37 49 51 53 54 58 61 62 63 64 65 66 67 68 72 74 75 76 77 78 80 81 82"}
+files=()
+for f in ${*:-tests/c/*.c}; do
+  name=$(basename "$f")
+  flags=$(sed -n 's|^// FLAGS: *||p' "$f" | head -1)
+  # shellcheck disable=SC2086
+  "$lcc" $flags -E -I"$runtime/include" "$f" -o "$work/$name"
+  echo "$flags" > "$work/$name.flags"
+  files+=("$work/$name")
+done
+${LEAN_JOB:-} tests/lean-native.sh tests/integration/WideNative.lean "$work/prove"
+mkdir "$work/out"
+(ulimit -s unlimited; "$work/prove" "$steps" "$budget" "$work/out" "${files[@]}") | tee "$work/results"
+native() {
+  local status=0
+  "$1" > "$2" || status=$?
+  echo "$status"
+}
+while read -r name value kind; do
+  [ "$value" != rejected ] || continue
+  src=tests/c/$name
+  [ -f "$src" ] || src=$work/$name
+  read -r -a flags < "$work/$name.flags" || true
+  "$lcc" "${flags[@]}" -stdlib "$runtime" "$src" -lm -o "$work/$name.lcc"
+  refs=(lcc)
+  gflags=()
+  for w in "${flags[@]}"; do [[ $w = -f* ]] || gflags+=("$w"); done
+  if gcc -O0 -w "${gflags[@]}" "$src" -lm -o "$work/$name.gcc" 2> /dev/null; then refs+=(gcc); fi
+  for r in "${refs[@]}"; do
+    status=$(native "$work/$name.$r" "$work/$name.$r.txt")
+    test "$status" = "$value"
+    cmp "$work/$name.$r.txt" "$work/out/$name.out"
+  done
+  echo "$name agrees with ${refs[*]} ($kind)"
+done < "$work/results"
+refused=$(awk '$2 == "rejected" { print substr($1, 1, 2) }' "$work/results" | tr '\n' ' ')
+if [ $# = 0 ] && [ "${refused% }" != "$outside" ]; then
+  echo "refused: $refused" >&2
+  echo "expected: $outside" >&2
+  exit 1
+fi
