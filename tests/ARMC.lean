@@ -1,5 +1,5 @@
 /- Run with lake env lean tests/ARMC.lean -/
-import LCC.ARM.Pipeline
+import LCC.ARM.PipelineProof
 
 namespace LCC.ARM.CTests
 
@@ -198,6 +198,10 @@ def long := "double f(double x) {" ++ String.join ((List.range 400).map fun i =>
 
 /-! ## Axioms -/
 
+#print axioms Pipeline.run_stack_correct
+#print axioms Pipeline.run_stack_syscalls
+#print axioms Pipeline.run_correct
+#print axioms Pipeline.run_unverified
 #print axioms Constants.check_placed
 #print axioms Constants.Placed.load
 #print axioms Constants.expandProgram_placed

@@ -56,6 +56,14 @@ def compare_int (rs : Regset) (x y : Val) (vp : ValidPtr) :=
   set_flags rs (Val.negative (Val.sub x y)) (Val.cmpu vp .Ceq x y)
     (Val.cmpu vp .Cge x y) (Val.sub_overflow x y)
 
+/-- The flags of a sum. The carry is the unsigned overflow. -/
+def addFlags (rs : Regset) : Val → Val → Regset
+  | .Vint a, .Vint b =>
+    set_flags rs (Vint (I32.negative (I32.add a b)))
+      (Val.of_bool (I32.eq (I32.add a b) I32.zero)) (Vint (I32.add_carry a b I32.zero))
+      (Vint (I32.add_overflow a b I32.zero))
+  | _, _ => undef_flags rs
+
 def compare_order (rs : Regset) (ord : Option Ordering) : Regset :=
   let lt := cmpOfComparison .Clt ord
   let eq := cmpOfComparison .Ceq ord
@@ -119,7 +127,9 @@ def exec_data (cfg : Config) (ge : Symbols) (vp : ValidPtr)
   | .Pasr r a b => nf r (Val.shr (rs (IR a)) (rs (IR b)))
   | .Pbic r a so => nf r (Val.and (rs (IR a)) (Val.notint (eval_shift_op so rs)))
   | .Pcmp a so => some (nextinstr (compare_int rs (rs (IR a)) (eval_shift_op so rs) vp))
-  | .Pcmn a so => some (nextinstr (compare_int rs (rs (IR a)) (Val.neg (eval_shift_op so rs)) vp))
+  -- Upstream has the flags of a comparison with the negated operand. The
+  -- processor gives others for 0 and for the smallest integer.
+  | .Pcmn a so => some (nextinstr (addFlags rs (rs (IR a)) (eval_shift_op so rs)))
   | .Peor r a so => nf r (Val.xor (rs (IR a)) (eval_shift_op so rs))
   | .Plsl r a b => nf r (Val.shl (rs (IR a)) (rs (IR b)))
   | .Plsr r a b => nf r (Val.shru (rs (IR a)) (rs (IR b)))

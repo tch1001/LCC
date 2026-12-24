@@ -36,7 +36,8 @@ LLD = os.environ.get("ARM_LLD", "ld.lld-19")
 STACK, STACK_SIZE, STOP = 0x70000000, 1 << 26, 0x7F000000
 MATH = "sin cos tan asin acos atan atan2 pow sqrt floor ceil exp log fmod fabs".split()
 AEABI = ("idiv uidiv idivmod uidivmod ldivmod uldivmod l2d ul2d l2f ul2f d2lz d2ulz f2lz f2ulz").split()
-UNDEFINED = {"15_printf": "%ld with a constant of type long long"}  # where long has 32 bits
+# Where long has 32 bits.
+UNDEFINED = {n: "%ld with a constant of type long long" for n in ("15_printf", "51_miniprintf")}
 RUNTIME = ("dtos dtou sar sdiv shl shr smod smulh stod stof udivmod udiv umod umulh utod utof").split()
 
 

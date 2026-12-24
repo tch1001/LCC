@@ -113,14 +113,6 @@ def onInt (f : Int32 → Int32) : Val → Val
   | .Vint n => .Vint (f n)
   | _ => .Vundef
 
-/-- `adds`: the carry is the unsigned overflow. -/
-def addFlags (rs : Regset) : Val → Val → Regset
-  | .Vint a, .Vint b =>
-    set_flags rs (.Vint (I32.negative (I32.add a b)))
-      (Val.of_bool (I32.eq (I32.add a b) I32.zero)) (.Vint (I32.add_carry a b I32.zero))
-      (.Vint (I32.add_overflow a b I32.zero))
-  | _, _ => undef_flags rs
-
 /-- `subs`: the carry is the absence of a borrow. -/
 def subFlags (rs : Regset) (a b : Val) : Regset := compare_int rs a b (fun _ _ => false)
 

@@ -22,6 +22,15 @@ theorem Flags.integer {x y : Val}
   intro t _ ht
   cases t <;> first | contradiction | rfl
 
+theorem Flags.sum {x y : Val}
+    (e : exec_data cfg syms vp i rs = some (nextinstr (addFlags rs x y))) :
+    Flags cfg syms vp rs k (i :: k) := by
+  refine ⟨_, .one e ?_, ?_⟩
+  · cases x <;> cases y <;> rfl
+  · intro t _ ht
+    cases t <;> try contradiction
+    all_goals unfold addFlags; split <;> rfl
+
 theorem Flags.floating {x y : Val}
     (e : exec_data cfg syms vp i rs = some (nextinstr (compare_float rs x y))) :
     Flags cfg syms vp rs k (i :: k) := by
@@ -56,7 +65,7 @@ theorem transl_cond_total (tr : transl_cond cfg cond args k = .ok tc) :
     split
     · exact .integer rfl
     split
-    · exact .integer rfl
+    · exact .sum rfl
     · exact .scratch (fun _ => .integer rfl)
   case h_9 | h_10 | h_13 | h_14 =>
     cases h

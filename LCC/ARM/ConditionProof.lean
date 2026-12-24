@@ -38,6 +38,46 @@ theorem CondRun.integer {x y : Val}
   intro t _ ht
   cases t <;> first | contradiction | rfl
 
+/-- The flags of `cmn` with a negated operand are those of a comparison. -/
+theorem addFlags_neg (rs : Regset) (x : Val) {n : Int32} (h0 : n ≠ 0) (hm : n ≠ 0x80000000) :
+    addFlags rs x (Vint (I32.neg n)) = compare_int rs x (Vint n) vp := by
+  have n0 : n.toNat ≠ 0 := fun e => h0 (BitVec.eq_of_toNat_eq e)
+  have undefined : undef_flags rs = set_flags rs Vundef Vundef Vundef Vundef := by
+    funext p; cases p <;> first | rfl | (rename_i b; cases b <;> rfl)
+  cases x with
+  | Vint a =>
+    have e : I32.add a (I32.neg n) = I32.sub a n := (BitVec.sub_eq_add_neg a n).symm
+    have z : I32.eq (I32.sub a n) I32.zero = I32.eq a n := by
+      apply Bool.eq_iff_iff.mpr
+      simp only [I32.eq,I32.sub,beq_iff_eq]
+      constructor
+      · intro h
+        exact BitVec.sub_eq_iff_eq_add.mp h |>.trans (BitVec.zero_add n)
+      · rintro rfl; exact BitVec.sub_self a
+    have c : I32.add_carry a (I32.neg n) I32.zero = if I32.ltu a n then 0 else 1 := by
+      have l : (I32.neg n).toNat = 2^32 - n.toNat := by
+        change (-n).toNat = _
+        rw [BitVec.toNat_neg]; have := n.isLt; omega
+      unfold I32.add_carry I32.ltu
+      have : I32.unsigned a + I32.unsigned (I32.neg n) + I32.unsigned I32.zero < I32.modulus ↔ a.toNat < n.toNat := by
+        simp only [I32.unsigned,I32.modulus,l,show I32.zero.toNat = 0 from rfl]
+        have := n.isLt; omega
+      by_cases h : a.toNat < n.toNat
+      · rw [if_pos (this.mpr h),if_pos (by simpa [BitVec.ult] using h)]; rfl
+      · rw [if_neg (mt this.mp h),if_neg (by simpa [BitVec.ult] using h)]; rfl
+    have o : I32.add_overflow a (I32.neg n) I32.zero = I32.sub_overflow a n I32.zero := by
+      have l : I32.signed (I32.neg n) = - I32.signed n := by
+        change (-n).toInt = - n.toInt
+        rw [BitVec.toInt_neg_of_ne_intMin hm]
+      unfold I32.add_overflow I32.sub_overflow
+      rw [l,Int.sub_eq_add_neg (a := I32.signed a),show I32.signed I32.zero = 0 from rfl,Int.sub_zero,Int.add_zero]
+    simp only [addFlags,compare_int,Val.sub,Val.negative,Val.sub_overflow,Val.cmpu,Val.cmpu_bool,I32.cmpu,e,z,c,o]
+    cases I32.ltu a n <;> cases I32.eq a n <;> rfl
+  | _ =>
+    have k : I32.eq n I32.zero = false := beq_false_of_ne h0
+    exact undefined.trans (by
+      simp [compare_int,Val.sub,Val.negative,Val.sub_overflow,Val.cmpu,Val.cmpu_bool,Val.of_optbool,k])
+
 theorem CondRun.immediate {r : Ireg} {n : Int32}
     (nr : IR r ≠ IR RA)
     (ev : ∀ s, eval_testcond test (compare_int s (rs (IR r)) (Vint n) vp) = some b) :
@@ -48,9 +88,12 @@ theorem CondRun.immediate {r : Ireg} {n : Int32}
   split
   · exact .integer rfl (ev rs)
   split
-  · apply CondRun.integer _ (ev rs)
-    change some (nextinstr (compare_int rs (rs (IR r)) (Vint (I32.neg (I32.neg n))) vp)) = _
-    rw [I32.neg_involutive]
+  next h _ =>
+    apply CondRun.integer _ (ev rs)
+    change some (nextinstr (addFlags rs (rs (IR r)) (Vint (I32.neg n)))) = _
+    rw [addFlags_neg]
+    · rintro rfl; apply h; unfold is_immed_arith; split <;> decide
+    · rintro rfl; apply h; unfold is_immed_arith; split <;> decide
   obtain ⟨mid, steps, res, keep⟩ := loadimm_correct cfg syms vp rs (Pcmp r (SOreg IR14) :: k) IR14 n
   have cmp : exec_data cfg syms vp (Pcmp r (SOreg IR14)) mid =
       some (nextinstr (compare_int mid (rs (IR r)) (Vint n) vp)) := by

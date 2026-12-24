@@ -1,9 +1,130 @@
-# ARM: verified compilation from Cminor to assembly
+# ARM: verified compilation from C to assembly
 
 Continues [PostParity-arm.md](PostParity-arm.md). The verified ARM compiler
-starts at Cminor and ends at expanded assembly, the instructions that are
+starts at CompCert C and ends at expanded assembly, the instructions that are
 printed. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
 both byte orders, and the soft-float and hard-float calling conventions.
+`lcc-arm` compiles preprocessed C files with it. Its object files are equal to
+those of CompCert 3.17, with one known difference (`__builtin_bswap16`).
+
+The sections are in reverse order: the newest is first, and each describes the
+layer below the one before it.
+
+## 2026-12-24: C and the compiler `lcc-arm`
+
+`ExpandedC` (ExpandedC.lean) puts the passes from CompCert C to Cminor
+(SimplExpr, SimplLocals, Cshmgen, Cminorgen) in front:
+
+* `compile_backward`: every behavior of the expanded assembly is one that C
+  allows, for some evaluation order, or continues one in which C goes wrong.
+  Premises: `Agree calls` and `calls.Ok` about external functions, and `Runnable`
+  about complete programs (see "expanded assembly");
+* `build_backward`, `build_improves`, `build_safe`: the same without
+  `Runnable`, for complete programs without recursion and a given stack size;
+* `separate_correct`, `buildUnits_correct`: units compiled one by one.
+
+`AsmC` (AsmC.lean) is the theorem of CompCert itself, which ends at assembly
+before the expansion of frames, builtins and argument copies:
+`compile_backward`, `compile_improves` and `separate_correct` for every
+success of the compiler. No condition on functions, recursion or `main`
+remains, and definitions of variadic functions are included.
+
+### The driver
+
+    lcc-arm [-target MODEL-ABI] [-marm|-mthumb] [-stack BYTES] [-fallback]
+            [option ...] FILE.i [-o FILE.s]
+
+`Pipeline.run` is the whole compiler after the C front end, with its options and
+oracles. PipelineProof.lean states what holds for the text that it returns:
+
+* `run_stack_correct`: with `-stack N`, for complete programs without
+  recursion. `run_stack_syscalls` is the instance in which each call of an
+  external function is an event; it has no premise beside success;
+* `run_correct`: without `-stack`, with the premise `Runnable`;
+* `run_unverified`: a file outside of the verified expansion is refused.
+  With `-fallback` it is compiled as CompCert does it, with a warning, and
+  the theorem of `AsmC` holds for the program before expansion.
+
+Not verified are the front end up to CompCert C (parser, elaborator, the
+passes on C and `C2C`), `Inline.render` (the text of block copies and volatile
+accesses), the printer, the assembler and the linker.
+
+The printer places constants as CompCert does, in pools between functions and,
+in long functions, inside. `Constants.expandProgram_placed` (Constants.lean)
+proves for each success that only pools are added, labels are distinct, each
+load has its constant ahead and in range, and no execution runs into a pool.
+Thumb code uses the short forms of some instructions, which set the flags;
+`setsFlags_undefined` proves that the semantics leaves the flags undefined
+after them.
+
+### Optimizations
+
+`Middle.optimize_sound`: Tailcall, Inlining, Renumber, Constprop, CSE, Deadcode
+and Unusedglob, in the order of CompCert and with its switches. Constprop,
+CSE and Deadcode use ARM versions of value analysis, `ConstpropOp`, `CombineOp`
+and `NeedOp`, with their proofs.
+
+### Checks
+
+    lake build LCC                              # passes
+    lake env lean tests/ARMC.lean               # passes, 23 guards
+    python3 tools/specialise.py arm_upper --check
+    COMPCERT_ROOT=... tests/arm-run.py -target ... tests/c/*.c
+    COMPCERT_ROOT=... tests/arm-upstream.sh && COMPCERT_ROOT=... tests/arm-upstream.py
+    COMPCERT_ROOT=... tests/arm-semantics.py
+
+`tests/ARMC.lean` compiles C programs for four configurations, runs the
+expanded assembly in Lean and checks the results, the bound on the stack,
+the refused programs and the printed text.
+
+`tests/arm-run.py` compiles each program of `tests/c`, links it with
+CompCert's runtime and a small C library, runs it in the emulator Unicorn, and
+compares output and status with the same source compiled by clang, or by
+CompCert where clang refuses it. Results for ten targets (84 programs each):
+780 pass, 40 pass with `-fallback`, 20 are not judged and none fails. The 20
+are `15_printf` and `51_miniprintf`, which read a `long long` constant as a
+`long`; that is undefined with a 32-bit `long`.
+
+`tests/arm-upstream.py` compiles each program with `lcc-arm` and with CompCert
+3.17, and compares the assembled objects: code, data and relocations. For
+`tests/c` and CompCert's own tests (`regression`, `c`, `compression`,
+`raytracer`, `spass`), 293 programs and ten targets: 2850 pairs are equal,
+30 are equal except for `__builtin_bswap16`, 50 are refused by both compilers,
+and none differs. 110 of the equal ones need `-fallback`: they define variadic
+functions, or have a function that ends without `return`. CompCert's
+`rev16` for `__builtin_bswap16` is only right for arguments below 2^16, which
+the semantics does not say, so `lcc-arm` uses `rev` and a shift.
+
+This comparison found differences that no other test had shown. Two of
+them are in the shared sources and only matter on a 32-bit target or with
+an option: the register allocator numbered the halves of a 64-bit value in a
+different order from OCaml's (correct code, other registers), and
+`-fstruct-passing` numbered its new variables from 1, so that a new `_res`
+could be the global variable `_res` of the program (wrong code; lane
+aarch64-front found it first). The ARM copies are corrected by
+`tools/specialise_arm_upper.py`; the x86-64 sources are unchanged.
+
+`tests/arm-semantics.py` compares the semantics of the instructions, on which
+the theorems rest, with the emulator. `tests/arm/Semantics.lean` makes random
+instructions and states, and prints the assembly text and the state after
+`Expanded.exec`. The text runs in Unicorn from the same state. Everything that
+the semantics defines must agree: core registers, halves of D registers, flags
+and memory. Also tested are parts that the theorems trust: the text of block
+copies, volatile accesses and reversed subtraction (`Inline.render`), and
+CompCert's library for 64-bit integers against `EF_runtime`. Jumps, calls and
+the frame instructions are left to `arm-run.py`. After the
+correction below, 4000 cases for `armv7a-eabihf` and 36000 for `armv6-eabi`
+agree.
+
+### A flag of `cmn` in CompCert 3.17
+
+The test found one error. CompCert's `Asm.v` gives `cmn a, b` the flags of
+`cmp a, -b`. The processor sets others when `b` is 0 (carry) and when `b` is
+0x80000000 (overflow). CompCert never emits `cmn` with these two constants,
+because both are immediates of `cmp`, so its code is right, but the semantics
+is not. Here `Pcmn` has the flags of the addition (`addFlags`, AsmEval.lean), and
+the proof of the conditions needs the reason why the two cases do not occur
+(`addFlags_neg`, ConditionProof.lean).
 
 ## 2026-12-24: Cminor and RTL
 
@@ -59,13 +180,13 @@ connect the two: `Bridge.external_call_mem` (a call that has a meaning above has
 the same below), `Bridge.Ltl.forward` (LTL above and below), and
 `Bridge.link_eq` (linking).
 
-Not ported: Constprop, CSE and Deadcode, which only optimize.
+Debugvar, which runs with `-g`, is not ported.
 
 ### Checks
 
     lake build LCC                              # passes
-    lake env lean tests/ARMRtl.lean             # passes, 11 guards
-    lake env lean tests/ARMCminor.lean          # passes, 45 guards
+    lake env lean tests/ARMRtl.lean             # passes, 14 guards
+    lake env lean tests/ARMCminor.lean          # passes, 47 guards
     python3 tools/specialise.py arm_upper --check
     LEAN_JOB=../lean-job tests/arm-smoke.sh     # 288 emulated calls pass
 
@@ -187,13 +308,19 @@ or not proved:
   and a double that is passed as a single does not come back. In
   `tests/ARMExpanded.lean`, `leakDouble` returns 4 before expansion and gets
   stuck afterwards. `Kinds` rejects a function that reads such a register. The
-  kinds of the registers at labels come from an untrusted analysis. Code from
+  kinds of the registers at labels come from an untrusted analysis. The kind
+  of an argument or a result is that of its type in the signature, also under
+  the hard-float convention, where F0 is not copied. Code from
   a register allocator that respects the calling convention passes.
 * **Tail calls to a function that returns its result elsewhere.** This is a
   defect of CompCert 3.17 on hard-float targets, see below.
-* **Definitions of variadic functions** (calls of external ones are covered).
-* **Builtins without a theorem**: `__builtin_bswap16`, `clz` and `ctz`,
-  reversed accesses, barriers and `va_start`.
+* **Definitions of variadic functions** (calls of external ones are covered)
+  and `va_start`. In CompCert the arguments after the named ones do not exist
+  for the semantics: a call that passes them to a function of the program goes
+  wrong.
+
+A function that is not `void` but can end without `return` is refused by the
+first rule, since the caller would get a register that nothing has set.
 
 ### Builtins
 
@@ -202,14 +329,14 @@ that have a semantics. `Expanded.inline_run` (ExpandedInline.lean) proves for
 each of them that the code has the effect of the call:
 
 * 64-bit addition, subtraction, negation and multiplication of 32-bit words,
-  32-bit and 64-bit byte swaps, square roots, `__builtin_unreachable`;
+  byte swaps, square roots, `__builtin_unreachable`;
 * block copies of every size and alignment, small ones and the loop
   (`Expanded.memcpy_run`);
 * volatile loads and stores: the computation of the address, and an access
   that is an event;
 * annotations, annotated values and inline assembly.
 
-Three kinds of code have no meaning in the values of this model, so the
+Four kinds of code have no meaning in the values of this model, so the
 semantics has its own instructions and `Inline.render` gives their text.
 `expandFunction` accepts a function only if the rendered text is the output of
 `Asmexpand`. That the text keeps the meaning is an assumption, like the
@@ -221,12 +348,15 @@ printer:
   loads and stores.
 * Thumb-2 has no `rsc`. `Asmexpand` negates with `mvn` and `adc` and relies on
   `mvn` keeping the carry, which the model of `mvn` forgets.
+* `clz` and `ctz`, accesses in reversed byte order and barriers have no
+  semantics in CompCert. In the theorems they are calls of external functions,
+  which mean what `calls` says, and lose the flags like a call.
 
-`__builtin_bswap16` is refused because the simulation is false. CompCert's
-semantics takes the argument modulo 2^16, so `bswap16(0x10000)` is 0, but
-`rev16` swaps the bytes of both halfwords and gives 0x01000000. The C type of
-the parameter is `unsigned short`, so callers normally pass a smaller value,
-but nothing in Mach says so.
+`__builtin_bswap16` is `rev` and a shift. With `rev16`, as in CompCert, the
+simulation is false: the semantics takes the argument modulo 2^16, so
+`bswap16(0x10000)` is 0, but `rev16` swaps the bytes of both halfwords and gives
+0x01000000. The C type of the parameter is `unsigned short`, so callers
+normally pass a smaller value, but nothing in Mach says so.
 
 ### External calls
 
@@ -302,7 +432,7 @@ All commands go through `lean-job`.
     lake build LCC                              # passes
     lake env lean tests/ARMStacking.lean        # passes, 46 guards
     lake env lean tests/ARMLtl.lean             # passes, 24 guards
-    lake env lean tests/ARMExpanded.lean        # passes, 61 guards
+    lake env lean tests/ARMExpanded.lean        # passes, 64 guards
     lake env lean tests/ARM.lean                # passes, 148 guards
     LEAN_JOB=../lean-job tests/arm-smoke.sh     # 288 emulated calls pass
 

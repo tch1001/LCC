@@ -63,6 +63,9 @@ theorem at_self : at_ rs (rs PC) = rs := by
     compare_float32 (at_ rs v) x y = at_ (compare_float32 rs x y) v := by
   unfold compare_float32; split <;> simp [compare_order]
 
+@[simp] theorem addFlags_at {x y : Val} : addFlags (at_ rs v) x y = at_ (addFlags rs x y) v := by
+  unfold addFlags; split <;> simp
+
 theorem undef_regs_at {l : List Preg} (h : PC ∉ l) : undef_regs l (at_ rs v) = at_ (undef_regs l rs) v := by
   induction l generalizing rs with
   | nil => rfl

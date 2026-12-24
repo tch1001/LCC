@@ -44,12 +44,13 @@ def parse (o : Options) (name text : String) : Except (List String) (Source o.cf
       Upper.FrontendHook.diagnosticLines r)
   | r => .error (Upper.FrontendHook.diagnosticLines r)
 
-/-- A stage of the verified compiler with the oracles for the unit. -/
-def withOracles {T : Type} (o : Options) (s : Source o.cfg)
+/-- A stage of the verified compiler, or a property of one, with the oracles
+    for the unit. -/
+def oracles {α : Sort u} (o : Options) (s : Source o.cfg)
     (stage : [Conf] → [CompilerOptions] → [Upper.SimplExpr.FreshIdentOracle] →
       [Upper.Selection.IfConversionHeuristic] → [Upper.RTLgen.BranchPredictionOracle] →
       [Upper.Inlining.InliningOracle] → [Upper.Allocation.RegallocOracle] → Linearize.Oracle →
-      ExpandedC.Program → Res T) : Except String T :=
+      ExpandedC.Program → α) : α :=
   letI : Conf := ⟨o.cfg⟩
   letI : CompilerOptions := { Clflags.compilerOptions o.flags with thumb := o.cfg.thumb }
   letI : Upper.SimplExpr.FreshIdentOracle := ⟨fun _ => Atoms.first_unused_ident s.atoms⟩
@@ -60,23 +61,25 @@ def withOracles {T : Type} (o : Options) (s : Source o.cfg)
     Upper.Inliningaux.mkInliningOracle { flags := o.flags, atoms := s.decls }
   letI : Upper.Allocation.RegallocOracle :=
     ⟨Upper.Regalloc.regalloc_with_config { reserved_registers := s.reserved }⟩
-  match stage Linearizeaux.enumerate_aux s.program with
+  stage Linearizeaux.enumerate_aux s.program
+
+def checked (s : Source cfg) : Res T → Except String T
   | .ok t => .ok t
   | .error m => .error (message s.atoms m)
 
 /-- The program that `ExpandedC.compile_backward` is about. -/
 def compile (o : Options) (s : Source o.cfg) : Except String Asm.Program :=
-  withOracles o s ExpandedC.compileWith
+  checked s (oracles o s ExpandedC.compileWith)
 
 /-- The program that `ExpandedC.build_backward` is about: `size` bytes of
     stack are enough for it. -/
 def build (o : Options) (size : Int) (s : Source o.cfg) : Except String Asm.Program :=
-  withOracles o s fun oracle => ExpandedC.buildWith oracle size
+  checked s (oracles o s fun oracle => ExpandedC.buildWith oracle size)
 
-/-- The text of the program of `AsmC.compile_backward` after an expansion that
-    is not verified. This is the guarantee that CompCert gives. -/
+/-- The program that `AsmC.compile_backward` is about, before expansion. This
+    is the guarantee that CompCert gives. -/
 def compileUnexpanded (o : Options) (s : Source o.cfg) : Except String Asm.Program :=
-  withOracles o s fun oracle p => AsmC.compileWith oracle p >>= Asmexpand.expand_program o.cfg
+  checked s (oracles o s AsmC.compileWith)
 
 def placement (o : Options) (s : Source cfg) (id : Ident) : TargetPrinter.Placement where
   align := LCC.C2C.atom_alignof s.decls id
@@ -87,11 +90,9 @@ def placement (o : Options) (s : Source cfg) (id : Ident) : TargetPrinter.Placem
 /-- The text of a program for `s`. The placement of constants is checked
     (`Constants.expandProgram_placed`). -/
 def print (o : Options) (s : Source o.cfg) (p : Asm.Program) : Except String String :=
-  match (do
-    let p ← Constants.expandProgram o.cfg o.flags.option_Osize p
-    TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms) p (placement o s)) with
-  | .ok text => .ok text
-  | .error m => .error (message s.atoms m)
+  checked s do
+    TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms)
+      (← Constants.expandProgram o.cfg o.flags.option_Osize p) (placement o s)
 
 structure Output where
   text : String
@@ -105,6 +106,9 @@ def run (o : Options) (size : Option Int) (fallback : Bool) (s : Source o.cfg) :
   match (match size with | some n => build o n s | none => compile o s) with
   | .ok p => do return { text := ← print o s (Inline.renderProgram o.cfg p) }
   | .error e =>
-    if fallback then do return { text := ← print o s (← compileUnexpanded o s), unverified := some e } else .error e
+    if fallback then do
+      let p ← checked s (Asmexpand.expand_program o.cfg (← compileUnexpanded o s))
+      return { text := ← print o s p, unverified := some e }
+    else .error e
 
 end LCC.ARM.Pipeline
