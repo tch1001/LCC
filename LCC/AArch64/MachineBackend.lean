@@ -77,7 +77,7 @@ def compile (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N lo : Nat) (p : Linear
   if (N : Int) % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned then
     if check = true → ExpandedBackend.bounded a N p = true then
       (ExpandedBackend.compile a syms p).bind fun xp =>
-        match load xp lo N stub with
+        match load xp syms.alignment lo N stub with
         | some r => .ok (xp, r)
         | none => .error (msg "AArch64: the program cannot be loaded")
     else .error (msg "AArch64: no static bound for the stack of this program")
@@ -85,7 +85,7 @@ def compile (a : Archi.AbiKind) (syms : Asmgen.Symbols) (N lo : Nat) (p : Linear
 
 theorem compile_parts {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r)) :
     ExpandedBackend.compile a syms p = .ok xp ∧ (N : Int) % 16 = 0 ∧ (N : Int) ≤ POfs.max_unsigned ∧
-      (check = true → ExpandedBackend.bounded a N p = true) ∧ load xp lo N stub = some r := by
+      (check = true → ExpandedBackend.bounded a N p = true) ∧ load xp syms.alignment lo N stub = some r := by
   unfold compile at h
   split at h <;> try contradiction
   rename_i ok
@@ -104,7 +104,7 @@ theorem compile_resize {N N' lo : Nat} {r : Loading} {check : Bool} (h : compile
   simp only [Res.bind, load_resize loads al room]
 
 theorem compile_inv [Caller] {N lo : Nat} {r : Loading} {check : Bool} (h : compile a syms N lo p stub check = .ok (xp, r))
-    (fits : check = false → ExpandedBackend.FitsStack a syms N p) : Compiled a syms N p xp ∧ load xp lo N stub = some r := by
+    (fits : check = false → ExpandedBackend.FitsStack a syms N p) : Compiled a syms N p xp ∧ load xp syms.alignment lo N stub = some r := by
   obtain ⟨code, al, small, bounded, loads⟩ := compile_parts h
   refine ⟨?_, loads⟩
   cases check with

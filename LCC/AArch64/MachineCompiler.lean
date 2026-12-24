@@ -32,7 +32,7 @@ def FitsStack [Caller] [ExternalCalls] (syms : Asmgen.Symbols) (N : Int) (p : Cs
 theorem compiled [Caller] [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
     {stub : ExternalFunction → List Word} {check : Bool} (h : transf_c_program syms N lo p stub check = .ok (xp, r))
     (fits : check = false → FitsStack syms N p) :
-    ∃ q, Compiler.lower syms p = .ok q ∧ MachineBackend.Compiled abi.kind syms N q xp ∧ load xp lo N stub = some r :=
+    ∃ q, Compiler.lower syms p = .ok q ∧ MachineBackend.Compiled abi.kind syms N q xp ∧ load xp syms.alignment lo N stub = some r :=
   let ⟨q, lowered, h⟩ := bind_ok.mp h
   ⟨q, lowered, MachineBackend.compile_inv h fun e => fits e q lowered⟩
 
@@ -80,7 +80,7 @@ theorem closed_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (no
     load at address `lo`. -/
 def transf_c_units (syms : Asmgen.Symbols) (N lo : Nat) (ps : NList Csyntax.program) : Res (Asm.Program × Loading) :=
   (ExpandedCompiler.transf_c_units syms N ps).bind fun xp =>
-    match load xp lo N with
+    match load xp syms.alignment lo N with
     | some r => .ok (xp, r)
     | none => .error (msg "AArch64: the program cannot be loaded")
 

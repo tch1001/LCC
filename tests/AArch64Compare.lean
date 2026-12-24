@@ -685,7 +685,7 @@ def loadProgram (abi : Archi.AbiKind) (text : String) : Except String (Except St
       | .error _ => return .error "the expansion is not covered"
       | .ok p => pure p
   let ge := LCC.Genv.globalenv p
-  match Machine.load p 0x400000 size.toNat with
+  match Machine.load p (fun _ => 16) 0x400000 size.toNat with
   | none =>
     let mut why := []
     for (_, f) in Machine.functions ge do

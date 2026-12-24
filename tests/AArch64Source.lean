@@ -266,7 +266,7 @@ def missing [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (
         | (_, .EF_external name _) => if name == "putchar" || name == "exit" then none else some name
         | _ => some "a builtin function"
       if missing != [] then "functions without code: " ++ ", ".intercalate missing
-      else match Machine.load q Machine.Elf.codeStart (8 * megabyte) Machine.stub with
+      else match Machine.load q (Pipeline.symbols (pipeline opts []) (Source.whole c.tr)).alignment Machine.Elf.codeStart (8 * megabyte) Machine.stub with
         | none => "loader"
         | some i => match Machine.Elf.write i with
           | none => "ELF writer"

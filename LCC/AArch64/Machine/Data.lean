@@ -45,9 +45,23 @@ structure Cursor where
   next : Block
   code : Nat
   data : Nat
+  /-- The alignment of each variable. -/
+  align : Ident → Nat
 
 /-- The next multiple of 16 after `size` bytes and at least one more. -/
 def after (a size : Nat) : Nat := (a + size + 16) / 16 * 16
+
+/-- The next multiple of `k` from `a` on. -/
+def alignUp (a k : Nat) : Nat := (a + (k - 1)) / (k - 1 + 1) * (k - 1 + 1)
+
+theorem alignUp_le (a k : Nat) : a ≤ alignUp a k := by
+  have h := Nat.div_add_mod (a + (k - 1)) (k - 1 + 1)
+  have lt := Nat.mod_lt (a + (k - 1)) (Nat.succ_pos (k - 1))
+  rw [Nat.mul_comm] at h
+  rw [alignUp]
+  generalize (a + (k - 1)) / (k - 1 + 1) * (k - 1 + 1) = x at h ⊢
+  generalize (a + (k - 1)) % (k - 1 + 1) = y at h lt
+  omega
 
 /-- Library functions get room for sixteen instructions. -/
 def codeSize : Asm.Fundef → Nat
@@ -58,9 +72,16 @@ def dataSize (v : Globvar Unit) : Nat := (init_data_list_size v.gvar_init).toNat
 
 namespace Cursor
 
+def start (align : Ident → Nat) (code data : Nat) : Cursor := ⟨PTree.empty _, .xH, code, data, align⟩
+
+/-- The address of the variable `id` if it comes next. -/
+def here (c : Cursor) (id : Ident) : Nat := alignUp c.data (c.align id)
+
 def add (c : Cursor) : Def → Cursor
-  | (_, .Gfun f) => ⟨PTree.set c.next (BitVec.ofNat 64 c.code) c.places, c.next.succ, after c.code (codeSize f), c.data⟩
-  | (_, .Gvar v) => ⟨PTree.set c.next (BitVec.ofNat 64 c.data) c.places, c.next.succ, c.code, after c.data (dataSize v)⟩
+  | (_, .Gfun f) =>
+    { c with places := PTree.set c.next (BitVec.ofNat 64 c.code) c.places, next := c.next.succ, code := after c.code (codeSize f) }
+  | (id, .Gvar v) =>
+    { c with places := PTree.set c.next (BitVec.ofNat 64 (c.here id)) c.places, next := c.next.succ, data := c.here id + dataSize v }
 
 def addAll (c : Cursor) (l : List Def) : Cursor := l.foldl add c
 
@@ -83,7 +104,10 @@ theorem addAll_le (l : List Def) (c : Cursor) :
   | cons d l ih =>
     obtain ⟨h₁, h₂, h₃⟩ := ih (c.add d)
     have : c.code ≤ (c.add d).code ∧ c.data ≤ (c.add d).data := by
-      obtain ⟨_, _ | _⟩ := d <;> simp only [add, after] <;> omega
+      obtain ⟨id, _ | _⟩ := d
+      · simp only [add, after]; omega
+      · have := alignUp_le c.data (c.align id)
+        simp only [add, here]; omega
     rw [add_next] at h₃
     exact ⟨Nat.le_trans this.1 h₁, Nat.le_trans this.2 h₂, Pos.le_trans (Pos.le_succ _) h₃⟩
 
@@ -113,7 +137,7 @@ def storeData (A : Place) (ge : Genv) (t : Table) (c : Cursor) : List Def → Op
   | [] => some t
   | (id, .Gfun f) :: l => storeData A ge t (c.add (id, .Gfun f)) l
   | (id, .Gvar v) :: l =>
-    let a := BitVec.ofNat 64 c.data
+    let a := BitVec.ofNat 64 (c.here id)
     (storeItems A ge (storeZeros t a (dataSize v)) a v.gvar_init).bind fun t => storeData A ge t (c.add (id, .Gvar v)) l
 
 /-! ## Stores through addresses -/
@@ -361,7 +385,8 @@ theorem storeData_ok (pos : 0 < lo) (pos' : 0 < mid) (small : mid < 2 ^ 64) {l :
       · rw [Cursor.add_next, Mem.nextblock_drop _ _ _ _ _ _ h₁, Mem.nextblock_alloc _ _ _ _ _ ha, next]
       · exact below.function code (Nat.le_trans mono₁ le) ge₁ small ha h₁ place'
     · -- a variable
-      have data : c.data + dataSize v ≤ (c.add (id, .Gvar v)).data := by simp only [Cursor.add, after]; omega
+      have data : c.here id + dataSize v ≤ (c.add (id, .Gvar v)).data := Nat.le_refl _
+      have up : c.data ≤ c.here id := alignUp_le _ _
       obtain ⟨t₁, h₁', h'⟩ := Option.bind_eq_some_iff.mp h'
       simp only [LCC.Genv.alloc_global] at h₁
       generalize ha : Mem.alloc m 0 (init_data_list_size v.gvar_init) = r at h₁
@@ -372,8 +397,8 @@ theorem storeData_ok (pos : 0 < lo) (pos' : 0 < mid) (small : mid < 2 ^ 64) {l :
       obtain ⟨m₃, h₂, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨m₄, h₃, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       have le₀ : c.code ≤ mid := Nat.le_trans mono₁ le
-      have eq : (BitVec.ofNat 64 c.data).toNat = c.data := by rw [BitVec.toNat_ofNat]; omega
-      have below' := below.alloc le₀ ge₂ ha place' (Nat.le_of_eq eq.symm) (by rw [eq]; exact data)
+      have eq : (BitVec.ofNat 64 (c.here id)).toNat = c.here id := by rw [BitVec.toNat_ofNat]; omega
+      have below' := below.alloc le₀ ge₂ ha place' (by rw [eq]; exact up) (by rw [eq]; exact data)
       have layout := below'.layout (zones := .all) pos pos' le₀ small (by omega) fun _ _ _ _ _ => ⟨trivial, trivial⟩
       have size : ((dataSize v : Nat) : Int) = init_data_list_size v.gvar_init :=
         Int.toNat_of_nonneg (init_data_list_size_pos _)

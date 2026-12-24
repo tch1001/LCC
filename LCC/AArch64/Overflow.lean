@@ -168,7 +168,7 @@ theorem started_joint (link : Linked syms a mp xp)
     (cover : ∀ fb f tf, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv mp) fb = some (.Internal f) →
       Asmgen.transf_function syms f = .ok tf → ∀ i ∈ tf.fn_code, covered i = true)
     (al : (size : Int) % 16 = 0) (small : (size : Int) ≤ POfs.max_unsigned) (le : N ≤ size)
-    (loads : load xp Elf.codeStart size Machine.stub = some r) (only : onlyStubs xp = true) (written : Elf.write r = some f)
+    {align : Ident → Nat} (loads : load xp align Elf.codeStart size Machine.stub = some r) (only : onlyStubs xp = true) (written : Elf.write r = some f)
     (started : Elf.Started f size s) {s₀ : Mach.State} (init : Mach.InitialState mp s₀) :
     ∃ zones less, zones.Le (Elf.zones f size s.sp) ∧ Meet less zones (Elf.zones f N s.sp) ∧ Setting a syms mp xp size r less zones ∧
       ∃ K stk st v, Joint a syms mp xp size r K stk zones s₀ st v ∧ K stk = some (s.sp - POfs.repr size) ∧
@@ -194,7 +194,7 @@ theorem overflow_faults (link : Linked syms a mp xp)
     (cover : ∀ fb f tf, LCC.Genv.find_funct_ptr (LCC.Genv.globalenv mp) fb = some (.Internal f) →
       Asmgen.transf_function syms f = .ok tf → ∀ i ∈ tf.fn_code, covered i = true)
     (al : (size : Int) % 16 = 0) (small : (size : Int) ≤ POfs.max_unsigned) (frames : Frames a mp F)
-    (room : N + 2 * F + Expanded.libraryStack ≤ size) (loads : load xp Elf.codeStart size Machine.stub = some r)
+    (room : N + 2 * F + Expanded.libraryStack ≤ size) {align : Ident → Nat} (loads : load xp align Elf.codeStart size Machine.stub = some r)
     (only : onlyStubs xp = true) (written : Elf.write r = some f) (started : Elf.Started f size s)
     {s₀ w : Mach.State} {t : Trace} (init : Mach.InitialState mp s₀) (run : (mach a syms mp).Star s₀ t w)
     (over : N + F < usage a mp w) (no : ∀ e ∈ t, isExit e = false) :

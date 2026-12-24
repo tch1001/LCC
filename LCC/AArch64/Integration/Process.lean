@@ -328,7 +328,7 @@ attribute [local instance] Elf.caller in
 theorem process_exact {a : Archi.AbiKind} {N lo : Nat} {p : Asm.Program} {i : Loading} {f : ByteArray} {t : Trace} {r : Int32}
     (exact_ : ∀ rel, ProgramBehaves (@Expanded.semantics _ device.calls a rel N p) (.Terminates t r))
     {bytes : List Int32} {status : Int32} (out : outcome r t = some (bytes, status))
-    (only : onlyServices p) (loads : load p lo N Machine.stub = some i) (stubs : onlyStubs p) (written : Elf.write i = some f)
+    (only : onlyServices p) {align : Ident → Nat} (loads : load p align lo N Machine.stub = some i) (stubs : onlyStubs p) (written : Elf.write i = some f)
     {s : MState} (started : Elf.Started f N s) (symbols : Senv.T) (b : ProgramBehavior) :
     ProgramBehaves (running (Elf.zones f N s.sp) symbols s) b ∧ possible_behavior writing b ↔
       b = .Terminates (writes bytes) status := by

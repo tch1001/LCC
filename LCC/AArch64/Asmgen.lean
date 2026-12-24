@@ -9,6 +9,8 @@ open Asm Asm.Instruction
 structure Symbols where
   relocatable : Ident → Bool
   aligned : Ident → Int → Bool
+  /-- The alignment of a variable, for the linker of `Machine/Loader.lean`. -/
+  alignment : Ident → Nat := fun _ => 16
 
 def transl_cond_branch_default (c : Condition) (args : List Mreg) (lbl : Label) (k : Code) :=
   transl_cond c args (Pbc (cond_for_cond c) lbl :: k)
