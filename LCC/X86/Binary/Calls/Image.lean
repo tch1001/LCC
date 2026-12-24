@@ -60,12 +60,32 @@ def absolute (p : Asm.program) : Bool :=
 
 def Image.rigid (u : Image) : Bool := decide (word u.exe 16 2 = 2) && absolute u.program
 
-/-- An external function which the program declares and the image imports. -/
+def Helper.size (k : Helper) : Nat := (k.code.map Prod.fst).foldl max 0 + 1
+
+/-- Distances of the constants from the instructions which read them. -/
+def displacements (body : Bytes) : List Int :=
+  [0,16,29].map fun pc => match Calls.Fn.fetch ⟨.xH,.xH,0,body,0,[],{},[],false,[],[],[]⟩ pc with
+    | some ⟨_,.constantV _ _ disp⟩ | some ⟨_,.constant _ _ disp⟩ => disp
+    | _ => 0
+
+/-- A function of the compiler's library whose code is in the image, under
+    the only symbol of this name. Its code is not compared here. -/
+def Image.helper (u : Image) (name : String) (sg : Signature) : Option (Nat × Helper) :=
+  (lookupWith u.exe (Object u.exe 2 true) name).bind fun s =>
+  ((segments u.exe).find? fun g => decide (g.Contains s.addr s.size ∧ Executable g s)).bind fun g =>
+    let d := displacements (g.bytes u.exe s.addr s.size)
+    ([.utod,.utof,.dtou (d.getD 0 0) (d.getD 1 0) (d.getD 2 0)].find? fun k =>
+      decide (k.name = name ∧ k.sig = sg ∧ k.size = s.size)).map fun k => (s.addr,k)
+
+/-- An external function which the program declares and the image imports, or
+    whose code is in the image. -/
 structure Image.Import (u : Image) (x : Calls.Import) : Prop where
   symbol : Genv.find_symbol (Genv.globalenv u.program) x.id = some x.block
-  function : Genv.find_funct_ptr (Genv.globalenv u.program) x.block = some (.External (.EF_external x.name x.sig))
+  function : Genv.find_funct_ptr (Genv.globalenv u.program) x.block = some (.External x.ef)
   name : u.name x.id = x.name
-  door : door u.exe x.name = some x.addr
+  door : match x.helper with
+    | none => door u.exe x.name = some x.addr
+    | some k => u.helper x.name x.sig = some (x.addr,k)
 
 def Image.import (u : Image) (id : Ident) : Option Calls.Import :=
   match Genv.find_symbol (Genv.globalenv u.program) id with
@@ -73,7 +93,9 @@ def Image.import (u : Image) (id : Ident) : Option Calls.Import :=
   | some b =>
     match Genv.find_funct_ptr (Genv.globalenv u.program) b with
     | some (.External (.EF_external name sg)) =>
-      if u.name id = name then (door u.exe name).map fun a => ⟨id,b,a,name,sg⟩ else none
+      if u.name id = name then (door u.exe name).map fun a => ⟨id,b,a,name,sg,none⟩ else none
+    | some (.External (.EF_runtime name sg)) =>
+      if u.name id = name then (u.helper name sg).map fun h => ⟨id,b,h.1,name,sg,some h.2⟩ else none
     | _ => none
 
 def Image.imports (u : Image) : List Calls.Import := (u.program.prog_defs.map Prod.fst).filterMap u.import
@@ -86,21 +108,26 @@ theorem Image.mem_imports {u : Image} {x : Calls.Import} : x ∈ u.imports ↔ u
     split at h <;> try contradiction
     next b hb =>
     split at h <;> try contradiction
-    next name sg hf =>
-    split at h <;> try contradiction
-    next hn =>
-    obtain ⟨a,ha,rfl⟩ := Option.map_eq_some_iff.mp h
-    exact ⟨hb,hf,hn,ha⟩
+    all_goals
+      next name sg hf =>
+      split at h <;> try contradiction
+      next hn =>
+      obtain ⟨a,ha,rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨hb,hf,hn,ha⟩
   · intro h
     refine List.mem_filterMap.mpr ⟨x.id,?_,?_⟩
     · exact Genv.find_symbol_inversion u.program h.symbol
-    · unfold Image.import
-      rw [h.symbol]
+    · obtain ⟨h1,h2,h3,h4⟩ := h
+      obtain ⟨id,b,a,name,sg,k⟩ := x
+      unfold Image.import
+      rw [h1]
       dsimp only
-      rw [h.function]
-      dsimp only
-      rw [if_pos h.name, h.door]
-      rfl
+      rw [h2]
+      cases k with
+      | none | some k =>
+        simp only [Import.ef, Option.isSome, if_true, if_false, Bool.false_eq_true] at h3 h4 ⊢
+        rw [h4, h3]
+        simp
 
 /-- Whether an instruction loads a word of the table at the address in `t`. -/
 def tabular (t : Reg) : Option Instruction → Bool
@@ -138,7 +165,7 @@ def tables (p : Asm.program) (id : Ident) : List Nat :=
   | _ => []
 
 /-- Constants of the code: floating-point numbers, masks, 64-bit integers and
-    jump tables. The
+    jump tables; and functions of the compiler's library with theirs. The
     compiler places them outside of all variables. They are in a segment
     which is not writable, and no relocation applies to them. The masks have
     to be aligned, as their instructions require. -/
@@ -147,9 +174,14 @@ def Image.pool (u : Image) : List (Nat × Bytes) :=
   let xs := (definedIds u.program).flatMap fun id => match u.at 2 id with
     | some x => operands x.val.1.addr (x.val.2.bytes u.exe x.val.1.addr x.val.1.size) x.val.1.size 0 (tables u.program id)
     | none => []
+  let hs := (u.program.prog_defs.map Prod.snd).flatMap fun
+    | .Gfun (.External (.EF_runtime name sg)) => match u.helper name sg with
+      | some (a,k) => (a,k.size) :: (k.words a).map fun w => (w.1.toNat,8)
+      | none => []
+    | _ => []
   let rs := relocations u.exe
   let gs := segments u.exe
-  xs.eraseDups.filterMap fun x =>
+  (xs ++ hs).eraseDups.filterMap fun x =>
     if vs.all (fun v => decide (Separate x.1 x.2 v.1 v.2)) && rs.all fun r => decide (Separate x.1 x.2 r.addr 8) then
       (gs.find? fun g => decide (g.Contains x.1 x.2 ∧ g.flags / 2 % 2 = 0 ∧ (x.2 = 16 → x.1 % 16 = 0))).map fun g => (x.1,g.bytes u.exe x.1 x.2)
     else none
@@ -163,7 +195,7 @@ def Image.parts (u : Image) : Parts where
   data bias a xs := ∃ id s g, id ∈ variableIds u.program ∧ u.At 1 id s g ∧ s.addr = a ∧
     relocated (relative u.exe) bias s.addr (g.bytes u.exe s.addr s.size) = xs
   fixed := u.rigid = true
-  gate a name sg := ∃ x, u.Import x ∧ x.addr = a ∧ x.name = name ∧ x.sig = sg
+  gate a name sg := ∃ x, u.Import x ∧ x.helper = none ∧ x.addr = a ∧ x.name = name ∧ x.sig = sg
 
 /-! ## The table -/
 
@@ -471,13 +503,13 @@ theorem Image.Table.lists {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) 
     exact d.fixed.symm.trans hx
   · intro a name sg
     constructor
-    · rintro ⟨x,hx,rfl,rfl,rfl⟩
+    · rintro ⟨x,hx,hn,rfl,rfl,rfl⟩
       obtain ⟨f,hf,_⟩ := h.main
       obtain ⟨_,_,d⟩ := h.described f hf
-      exact ⟨f,hf,x,d.imports ▸ Image.mem_imports.mpr hx,rfl,rfl,rfl⟩
-    · rintro ⟨f,hf,x,hx,rfl,rfl,rfl⟩
+      exact ⟨f,hf,x,d.imports ▸ Image.mem_imports.mpr hx,hn,rfl,rfl,rfl⟩
+    · rintro ⟨f,hf,x,hx,hn,rfl,rfl,rfl⟩
       obtain ⟨_,_,d⟩ := h.described f hf
-      exact ⟨x,Image.mem_imports.mp (d.imports ▸ hx),rfl,rfl,rfl⟩
+      exact ⟨x,Image.mem_imports.mp (d.imports ▸ hx),hn,rfl,rfl,rfl⟩
 
 /-- Statement for integration, from the linked image alone. -/
 theorem checkImage_terminates {name p exe} {n : Int32} {depth : Nat}

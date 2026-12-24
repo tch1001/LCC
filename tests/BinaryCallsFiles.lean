@@ -185,12 +185,12 @@ private def Expected.at (x : Expected) : AsmexpandProof.Raw.Marks := x.marks.get
 
 /-- Addresses of the instructions, and the external functions entered there.
     Several of them may have one address: `printf` has one import for each
-    kind of its extra arguments. -/
+    kind of its extra arguments. Functions with code in the image are run. -/
 private def Expected.pcs (x : Expected) (T : List Fn) : Array (Nat × Option Import) :=
   x.states.flatMap fun st => (External.visited T st).toArray.map fun a => (a,
     match st with
     | .State rs _ => match rs .PC with
-      | .Vptr b _ => T.head?.bind fun f => f.imports.find? fun y => decide (y.block = b)
+      | .Vptr b _ => T.head?.bind fun f => f.imports.find? fun y => decide (y.block = b) && y.helper.isNone
       | _ => none)
 
 private def Expected.long (x : Expected) : Bool := 20000 < x.states.size
@@ -306,9 +306,15 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
   let pool := constants T
   for (a,b) in pool do
     let some g := (segments exe).find? fun g => decide (g.Contains a b.length) | fail "constant is not loaded"
+    let code := u.imports.any fun y => y.helper.isSome && y.addr = a
     for i in [0:b.length] do
-      if x.image nm (changed exe (g.off + (a - g.addr) + i) (bit i)) then fail s!"accepted modified constant {a}+{i}"
-      mutations := mutations+1
+      let e := changed exe (g.off + (a - g.addr) + i) (bit i)
+      if x.image nm e then
+        unless code do fail s!"accepted modified constant {a}+{i}"
+        let some (T',V') := Image.table ⟨nm,p,e⟩ x.at | fail "no table"
+        x.run T' V' [5]
+        equivalent := equivalent+1
+      else mutations := mutations+1
   -- Every bit of the relocation table which gives an address to a variable.
   if let (some a,some n) := (tag exe 7,tag exe 8) then
     if let some g := (segments exe).find? fun g => decide (g.Contains a n) then
@@ -322,7 +328,7 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
   -- Every bit by which an external function is found: the jump of its entry,
   -- the relocation of the slot, the symbol and its name, and for slots which
   -- the first call fills the way to the resolver. Functions may be weak.
-  for y in u.imports do
+  for y in u.imports do if y.helper.isNone then
     let some slot := slotOf exe y.addr | fail "no slot"
     let first := tag exe 23 |>.getD 0
     let some k := (List.range ((tag exe 2).getD 0 / 24)).find? fun k => decide (loadedWord exe (first + 24*k) = slot)
@@ -347,6 +353,8 @@ private def checkAlone (nm : Ident → String) (x : Expected) (exe : ByteArray) 
           if door e y.name = some y.addr || i % 8 = j && x.image nm e then
             fail s!"accepted modified import {y.name} at {a}+{i}, bit {j}"
           mutations := mutations+1
+  let helpers := u.imports.filterMap fun y => y.helper.map fun _ => y.name
+  let report := if helpers.isEmpty then report else s!"{report}, runs {", ".intercalate helpers}"
   return s!"{report}, {pool.length} constants, image: {mutations} mutations rejected, {equivalent} redundant encodings"
 
 /-- The certificates alone, for programs with long runs: this theorem holds

@@ -95,6 +95,15 @@ theorem is a forward simulation from the expanded Asm semantics.
    (`Static.Paired`), and `Facts.pair_step` proves the copy: the machine moves the same bytes. The
    certificate knows some of the addresses (`Abs.Sourced`, `Abs.Targeted`): in the frame, away from saved
    slots, or in a variable. The others are guarded (`FairPair`).
+14. Conversions between unsigned 64-bit integers and floating point call
+   `__compcert_i64_utod`, `utof` and `dtou`. The linker puts their code into the image. It is
+   executed (`Helper`): the bytes at the symbol have to decode to the known 8 or 13 instructions (`Helper.code`)
+   and the constants have to be 2^63 (`Helper.Sound`), and `Waits.assisted` proves that these
+   instructions give the value of CompCert's builtin function on both ways through the code, with
+   `LCC/Runtime/Conversions.lean`. No contract is needed for them. Asm gives a call of such a function a step for every
+   argument, also when it is no number, and then the way of the machine is not known. So these
+   programs need a run (`Prepared` is a condition of `Safe`).
+
 ## What is proved
 
 In namespace `LCC.Binary.Calls`:
@@ -151,6 +160,8 @@ In namespace `LCC.Binary.Calls`:
   console functions, also for calls of `printf` with several signatures at one entry. `consistent` excludes
   other functions with two signatures: `write(int, void *, int)` and `write(int, void *, long)` want two
   different numbers of bytes from the same register.
+* `Waits.assisted` (Helper.lean): the code of the three conversion functions of libcompcert.a, as said in
+  item 14, for every choice of undefined flags.
 
 `#print axioms` reports subsets of `propext`, `Classical.choice`, `Quot.sound`.
 
@@ -204,7 +215,9 @@ In namespace `LCC.Binary.Calls`:
 * A small structure copied from the stack to a variable needs a run of the Asm
   (`checkImageRawWith`), because the certificate does not know whether the bytes are part of an
   address in the stack.
-* Not covered: volatile variables, functions of libcompcert.a (`__compcert_i64_utod`, ...), `bsr`.
+* Conversion functions of libcompcert.a are covered only for the exact instructions of
+  `runtime/x86_64`, in programs with a run.
+* Not covered: volatile variables, `va_arg` and its functions in libcompcert.a, `bsr`.
 * 19 is accepted by the checkers, but it has no defined result in CompCert's
   semantics: it writes a bit-field of an uninitialized local structure. So the
   theorem does not apply to it, and it is not in the tests any more.
@@ -249,7 +262,7 @@ program is tested as PIE and as ET_EXEC. The columns say which checker accepts i
 | `checkImage`, output of `printf` and others by `checkImage_answers` | 14 15 48 56 59 64 69 73 83 84 |
 | `checkImage`, long run not made | 38 40 41 42 43 47 60 |
 | `checkRun` (first four) and `checkImageRun` | 10 11 12 21, 09 31, `moves.c` |
-| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 58 70 71 74 81 |
+| `checkImageWith` (with a run of the Asm) | 27 30 36 39 45 46 52 55 58 70 71 74 79 81, `unsigned_long.c` |
 | `checkImageRaw` (copies of bytes) | 29 |
 | `checkImageRawWith` | 11 53 77 78 |
 
@@ -262,8 +275,7 @@ except redundant encodings, which run to the same result, and so is every change
 relocations, symbols and stubs on which variables and imports depend. The library calls
 are answered by an executable console, which overwrites the free stack and all caller-saved registers.
 
-Not accepted: 55 and 79
-(functions of libcompcert.a), 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
+Not accepted: 75 and 76 (`va_arg`), 61, 63, 65, 80 (volatile, variadic definitions), 67, 68 and 82
 (instructions without Asm semantics). Without behavior in the semantics, so
 that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `malloc` or `qsort` (37, 49, 50).
 
@@ -297,3 +309,5 @@ that no theorem applies: 19, 22, 51, 57, 62, 66 and the ones that call `exit`, `
 * 2026-12-24 12:00 · Copies of bytes without a value, over `Raw.semantics` (11, 29, 53, 77, 78).
 * 2026-12-24 12:20 · Functions which obey the contract exist (`Answers.console`). `tests/BinaryCalls.lean`
   passes.
+* 2026-12-24 12:35 · Conversion functions of libcompcert.a are run as code of the image: 55, 79 and
+  `unsigned_long.c` pass as PIE and ET_EXEC with their mutations.

@@ -136,9 +136,12 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
     T.all (fun f => f.sound T V && decide (f.lines.length < 2^64 ∧ (∀ x ∈ f.texts, x.1 + x.2.length ≤ 2^45) ∧
       (∀ f' ∈ T, f.block = f'.block ∨ Separate f.addr f.body.length f'.addr f'.body.length) ∧
       ∀ x ∈ f.texts, ∀ v ∈ V, Separate x.1 x.2.length v.addr v.size)) &&
-    (let P := (T.flatMap Fn.pool).eraseDups; P.all fun x => decide (
+    (let P := (T.flatMap Fn.pool).eraseDups; P.all (fun x => decide (
       (∀ g ∈ T, Separate x.1 x.2.length g.addr g.body.length) ∧
       ∀ y ∈ P, x = y ∨ Separate x.1 x.2.length y.1 y.2.length)) &&
+      T.all fun f => f.imports.all fun x => match x.helper with
+        | some k => decide (k.Sound f x)
+        | none => P.all fun c => decide (x.addr < c.1 ∨ c.1 + c.2.length ≤ x.addr)) &&
     T.all (fun f => f.imports.all fun x => decide (x.addr ≤ 2^45 ∧
       (∀ g ∈ T, x.addr < g.addr ∨ g.addr + g.body.length ≤ x.addr) ∧
       ∀ g ∈ T, ∀ y ∈ g.imports, x.block = y.block → x = y)) &&
@@ -156,20 +159,29 @@ theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
       Genv.find_funct_ptr (Genv.globalenv p) f.block = some (.Internal fn) ∧ fn.fn_code = f.code)
     (variables : ∀ v ∈ V, v.Holds p)
     (imports : ∀ f ∈ T, ∀ x ∈ f.imports, Genv.find_symbol (Genv.globalenv p) x.id = some x.block ∧
-      Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External (.EF_external x.name x.sig))) : Linked p T V := by
+      Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External x.ef)) : Linked p T V := by
   simp only [certified, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.any_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hP⟩,hX⟩,hL⟩,hV⟩,hR⟩,hm⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1,h2⟩,hT⟩,hP,hH⟩,hX⟩,hL⟩,hV⟩,hR⟩,hm⟩ := h
+  have mem : ∀ {g : Fn}, g ∈ T → ∀ {y}, y ∈ g.pool → y ∈ (T.flatMap Fn.pool).eraseDups := fun hg _ hy =>
+    List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨_,hg,hy⟩)
   exact ⟨functions,variables,fun v hv => (hV v hv).1,h1,fun f hf => (hT f hf).2.2.2.1,fun v hv => (hV v hv).2.2.2,
     fun v hv hs g hg => by
       have := hR v hv
       rwa [hs, hg] at this,h2,
     fun f hf => (hT f hf).2.2.2.2,
     fun f hf x hx => by
-      have mem : ∀ {g : Fn}, g ∈ T → ∀ {y}, y ∈ g.pool → y ∈ (T.flatMap Fn.pool).eraseDups := fun hg _ hy =>
-        List.mem_eraseDups.mpr (List.mem_flatMap.mpr ⟨_,hg,hy⟩)
       have h := hP x (mem hf hx)
       exact ⟨h.1,fun g hg y hy => h.2 y (mem hg hy)⟩,
     fun f hf => Fn.sound_sound (hT f hf).1,fun f hf => (hT f hf).2.1,hm,fun f hf => (hT f hf).2.2.1,
-    fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1,imports,hX,hL⟩
+    fun v hv => (hV v hv).2.1,fun v hv => (hV v hv).2.2.1,imports,hX,
+    fun f hf x hx => by
+      have h := hH f hf x hx
+      cases hk : x.helper with
+      | some k => rw [hk] at h; exact of_decide_eq_true h
+      | none =>
+        rw [hk] at h
+        intro g hg c hc
+        simp only [List.all_eq_true, decide_eq_true_eq] at h
+        exact h c (mem hg hc),hL⟩
 
 end LCC.Binary.Calls

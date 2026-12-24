@@ -152,9 +152,60 @@ theorem Guard.raise {T V ge st} (h : Guard T V ge st) : Guard T V ge st true := 
 def Marked (T : List Fn) (H : AsmexpandProof.Raw.Marks) : Prop :=
   ∀ f ∈ T, ∀ (k : Nat) l, f.lines[k]? = some l → l.mark = H f.block k
 
-/-- A table without guarded lines. -/
+/-- Positions of the instructions which run. The argument decides. -/
+def Helper.path (k : Helper) (rs : regset) : List Nat :=
+  match k with
+  | .dtou .. => match rs (.FR .XMM0) with
+    | .Vfloat x => if Float.cmp .Cge x (Float.of_bits (I64.repr 0x43e0000000000000)) then [0,8,16,24,29,36] else [0,8,10,15]
+    | _ => []
+  | _ => match rs (.IR .RDI) with
+    | .Vlong x => if x.msb then [0,3,15,18,21,25,28,32,37,41] else [0,3,5,9,14]
+    | _ => []
+
+/-- At the entry of a function with code in the image, its argument is a
+    number. CompCert gives an undefined result to other arguments, and then
+    the path is not known. -/
+def Prepared (T : List Fn) (st : Asm.State) : Prop :=
+  match st with
+  | .State rs _ => ∀ f ∈ T, ∀ x ∈ f.imports, rs .PC = .Vptr x.block POfs.zero →
+      ∀ k, x.helper = some k → k.path rs ≠ []
+
+def prepared (T : List Fn) (st : Asm.State) : Bool :=
+  match st with
+  | .State rs _ =>
+    match rs .PC with
+    | .Vptr b o => !decide (o = POfs.zero) || T.all fun f => f.imports.all fun x => !decide (x.block = b) ||
+        match x.helper with
+        | some k => !(k.path rs).isEmpty
+        | none => true
+    | _ => true
+
+theorem prepared_sound {T st} (h : prepared T st = true) : Prepared T st := by
+  cases st with
+  | State rs m =>
+  intro f hf x hx hp k hk
+  unfold prepared at h
+  dsimp only at h
+  rw [hp] at h
+  simp only [decide_true, Bool.not_true, Bool.false_or] at h
+  have := List.all_eq_true.mp (List.all_eq_true.mp h f hf) x hx
+  simp only [decide_true, Bool.not_true, Bool.false_or, hk] at this
+  intro he
+  rw [he] at this
+  exact nomatch this
+
+/-- A table without guarded lines, and without functions whose code is in
+    the image. -/
 def closed (T : List Fn) (raw : Bool := false) : Bool :=
-  T.all fun f => f.lines.all fun l => !l.guard && (raw || !l.mark)
+  T.all fun f => (f.lines.all fun l => !l.guard && (raw || !l.mark)) && f.imports.all fun x => x.helper.isNone
+
+theorem closed_prepared {T raw} (h : closed T raw = true) (st : Asm.State) : Prepared T st := by
+  cases st with
+  | State rs m =>
+  intro f hf x hx _ k hk
+  have := List.all_eq_true.mp (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h f hf)).2 x hx
+  rw [hk] at this
+  exact nomatch this
 
 theorem closed_guard {T V ge raw} (h : closed T raw = true) (st : Asm.State) : Guard T V ge st raw := by
   cases st with
@@ -165,7 +216,7 @@ theorem closed_guard {T V ge raw} (h : closed T raw = true) (st : Asm.State) : G
   split at hs <;> try contradiction
   obtain ⟨g,hg',he⟩ := Option.map_eq_some_iff.mp hs
   cases he
-  have := List.all_eq_true.mp (List.all_eq_true.mp h f (List.mem_of_find?_eq_some hg')) l
+  have := List.all_eq_true.mp (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h f (List.mem_of_find?_eq_some hg'))).1 l
     (List.mem_of_getElem? hl)
   obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp this
   refine ⟨fun hr => ?_,fun hg => ?_⟩
@@ -175,8 +226,10 @@ theorem closed_guard {T V ge raw} (h : closed T raw = true) (st : Asm.State) : G
     exact nomatch h1
 
 theorem closed_raise {T} (h : closed T = true) : closed T true = true :=
-  List.all_eq_true.mpr fun f hf => List.all_eq_true.mpr fun l hl => by
-    have := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp (List.all_eq_true.mp h f hf) l hl)).1
+  List.all_eq_true.mpr fun f hf => by
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp (List.all_eq_true.mp h f hf)
+    refine Bool.and_eq_true_iff.mpr ⟨List.all_eq_true.mpr fun l hl => ?_,h2⟩
+    have := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h1 l hl)).1
     rw [this]
     rfl
 

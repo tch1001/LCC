@@ -27,7 +27,7 @@ theorem Image.Table.entire {u : Image} {H T V} (h : u.Table T V H) (names : (pro
 def checkImageWith (F : Meaning) (name : Ident → String) (p : Asm.program) (exe : ByteArray) (fuel : Nat) :
     Option Nat :=
   if Header exe true ∧ Loadable exe ∧ Image.Shape name p then
-    (Image.table ⟨name,p,exe⟩).bind fun t => External.survey (guarded t.1 t.2 (Genv.globalenv p) · true) F p fuel
+    (Image.table ⟨name,p,exe⟩).bind fun t => External.survey (External.passes t.1 t.2 (Genv.globalenv p)) F p fuel
   else none
 
 theorem checkImageWith_sound {F name p exe fuel depth} (h : checkImageWith F name p exe fuel = some depth) :
@@ -92,7 +92,7 @@ def checkImageRawWith (F : Meaning) (H : Raw.Marks) (name : Ident → String) (p
     (fuel : Nat) : Option Nat :=
   if Header exe true ∧ Loadable exe ∧ Image.Shape name p then
     (Image.table ⟨name,p,exe⟩ H).bind fun t =>
-      External.survey (guarded t.1 t.2 (Genv.globalenv p) · true) F p fuel (tableMarks t.1)
+      External.survey (External.passes t.1 t.2 (Genv.globalenv p)) F p fuel (tableMarks t.1)
   else none
 
 theorem checkImageRawWith_sound {F H name p exe fuel depth} (h : checkImageRawWith F H name p exe fuel = some depth) :

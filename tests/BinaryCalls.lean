@@ -69,11 +69,14 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms console_coherent
 #print axioms consistent_sound
 #print axioms Answers.console
+#print axioms unsigned_run
+#print axioms truncation_run
+#print axioms Waits.assisted
 
 /-! ## External functions which exist -/
 
 private def imported (a : Nat) (name : String) (args : List Xtype) (res : Xtype := .Xint) : Calls.Import :=
-  ⟨.xH,.xH,a,name,⟨args,res,cc_default⟩⟩
+  ⟨.xH,.xH,a,name,⟨args,res,cc_default⟩,none⟩
 #guard consistent [imported 4096 "puts" [.Xptr],imported 4112 "write" [.Xint,.Xptr,.Xlong] .Xlong]
 #guard consistent [imported 4096 "printf" [.Xptr],imported 4096 "printf" [.Xptr,.Xfloat,.Xint]]
 #guard !consistent [imported 4096 "write" [.Xint,.Xptr,.Xlong],imported 4096 "write" [.Xint,.Xptr,.Xint]] -- 32 or 64 bits
@@ -126,6 +129,13 @@ private def dec (bs : Bytes) := decode.run bs
 #guard (dec [0xf2,0xf3,0x0f,0x58,0xc1]).isNone   -- two prefixes
 #guard dec [0x48,0x03,0x05,0,1,0,0] == some ⟨7,.constant (some .add) 0 256⟩
 #guard dec [0x48,0x0f,0xaf,0x0d,0,1,0,0] == some ⟨8,.constant none 1 256⟩
+#guard dec [0x66,0x0f,0x2e,0x05,0,1,0,0] == some ⟨8,.constantV none 0 256⟩
+#guard dec [0xf2,0x0f,0x5c,0x05,0,1,0,0] == some ⟨8,.constantV (some .sub) 0 256⟩
+#guard dec [0x66,0x0f,0xef,0xc0] == some ⟨4,.vector (.xor 0 0)⟩
+-- 32-bit operands and other prefixes are refused.
+#guard dec [0x0f,0x2e,0x05,0,1,0,0] == none
+#guard dec [0xf3,0x0f,0x5c,0x05,0,1,0,0] == none
+#guard dec [0x0f,0xef,0xc0] == none
 #guard (dec [0x03,0x05,0,1,0,0]).isNone          -- 32 bits
 #guard (dec [0x48,0x03,0x06]).isNone             -- through a register
 
@@ -270,10 +280,10 @@ private def arg : Asm.Instruction × Bytes := (.Pmovl_rm .RCX (ax 0),[0x8b,8])
 #guard !accepted [enter,(.Pleaq .RAX (sp 8),[0x48,0x8d,0x44,0x24,8]),arg,leave,ret] 4
 #guard !accepted [enter,again,link,arg,leave,ret] 16           -- own frame too small as caller
 -- Comparisons of registers that may hold addresses have no counterpart.
-private def cmp : Asm.Instruction × Bytes := (.Pcmpq_rr .RCX .RDX,[0x48,0x39,0xd1])
+private def compared : Asm.Instruction × Bytes := (.Pcmpq_rr .RCX .RDX,[0x48,0x39,0xd1])
 private def zero (r : Ireg) (b : Nat) : Asm.Instruction × Bytes := (.Pxorl_r r,[0x31,b])
-#guard !accepted [cmp,ret]
-#guard accepted [zero .RCX 0xc9,zero .RDX 0xd2,cmp,ret]
+#guard !accepted [compared,ret]
+#guard accepted [zero .RCX 0xc9,zero .RDX 0xd2,compared,ret]
 -- The decoded operation decides, not the claimed instruction.
 #guard !accepted [enter,save,clobber,(restore.1,[0x48,0x8b,0x0c,0x24]),leave,ret]
 #guard !accepted [(.Pxorl_r .RAX,[0x31,0xc9]),ret]
@@ -398,7 +408,7 @@ private def local_ : Asm.Instruction × Bytes := (.Pleaq .RCX (sp 0),[0x48,0x8d,
 -- Through a pointer to a local variable, and through an unknown one.
 #guard conditional [enter,local_,put,leave,ret]
 #guard conditional [put,ret]
-#guard conditional [cmp,ret]
+#guard conditional [compared,ret]
 #guard conditional [address,keep,ret]
 -- Never where a certificate keeps the register of a caller.
 #guard !conditional [enter,save,clobber,local_,put,restore,leave,ret]

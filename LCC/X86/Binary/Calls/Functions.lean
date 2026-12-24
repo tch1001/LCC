@@ -646,9 +646,9 @@ theorem consistent_sound {u : Image} (h : consistent u.imports = true) :
   have one {x} (hx : u.Import x) := List.all_eq_true.mp h x (Image.mem_imports.mpr hx)
   simp only [Bool.and_eq_true, decide_eq_true_eq] at one
   constructor
-  · rintro _ _ _ ⟨x,hx,rfl,rfl,rfl⟩
+  · rintro _ _ _ ⟨x,hx,_,rfl,rfl,rfl⟩
     exact (one hx).1.1
-  · rintro _ _ _ _ _ ⟨x,hx,rfl,rfl,rfl⟩ ⟨y,hy,ha,rfl,rfl⟩
+  · rintro _ _ _ _ _ ⟨x,hx,_,rfl,rfl,rfl⟩ ⟨y,hy,_,ha,rfl,rfl⟩
     have := List.all_eq_true.mp (one hx).2 y (Image.mem_imports.mpr hy)
     simp only [ha, decide_true, Bool.not_true, Bool.false_or, decide_eq_true_eq] at this
     exact ⟨this.1,this.2.1,this.2.2,(one hx).1.2⟩

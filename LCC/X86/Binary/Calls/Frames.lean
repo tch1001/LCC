@@ -94,7 +94,7 @@ structure Env.Good (E : Env) (ge : genv) : Prop where
   constant : ∀ f ∈ E.table, ∀ x ∈ f.texts, ∀ b a n, E.w.place b = some (a,n) →
     E.bias + x.1 + x.2.length ≤ a ∨ a + n ≤ E.bias + x.1
   imports : ∀ f ∈ E.table, ∀ x ∈ f.imports, Genv.find_symbol ge x.id = some x.block ∧
-    Genv.find_funct_ptr ge x.block = some (.External (.EF_external x.name x.sig))
+    Genv.find_funct_ptr ge x.block = some (.External x.ef)
 
 /-- No address of a variable. -/
 def World.Free (w : World) (x : Nat) : Prop :=
@@ -159,9 +159,9 @@ theorem Env.Good.means {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f
       rw [hp, read, ← hold, List.take_left' (Machine.fetch_length ..)]
     rw [Op.fill_exec, hx, hw]
 
-/-- Bytes fetched at a checked position, whatever the state of the stack. -/
-theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table)
-    {mm : Machine.Mem} (ho : E.Outside mm) {pc : Nat} {i : Instruction} (hi : f.fetch pc = some i)
+/-- Bytes fetched at a position of a text in memory. -/
+theorem Env.fetched {E : Env} {f : Fn} {mm : Machine.Mem} (hold : Machine.Holds mm (E.bias + f.addr) f.body)
+    (hrange : E.bias + f.addr + f.body.length ≤ 2^64) {pc : Nat} {i : Instruction} (hi : f.fetch pc = some i)
     (choice : Flags) {s : State} (hm : s.mem = mm) (hr : s.rip = E.at f pc) :
     Calls.step choice s = i.op.exec (E.at f (pc + i.size)) choice s := by
   have hlt : pc < f.body.length := by
@@ -169,15 +169,12 @@ theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f 
     · exact h
     · rw [Fn.fetch, List.drop_eq_nil_of_le h] at hi
       exact absurd (hi.symm.trans decode_nil) (by simp)
-  have hrange := good.range f hf _ (.head _)
-  dsimp only at hrange
   have hz : s.rip = BitVec.ofNat 64 (E.bias + f.addr + pc) := by
     rw [hr, Env.at]
     exact BitVec.ofInt_natCast 64 (E.bias + f.addr + pc)
   have hn : s.rip.toNat = E.bias + f.addr + pc := by
     rw [hz, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (by omega)
-  have hold : Machine.Holds mm (E.bias + f.addr) f.body := good.remains hf ho (.head _)
   have hb : f.body = f.body.take pc ++ ((f.body.drop pc).take 15 ++ (f.body.drop pc).drop 15) := by
     rw [List.take_append_drop, List.take_append_drop]
   rw [hb] at hold
@@ -195,6 +192,13 @@ theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f 
   rw [Env.at, ← BitVec.ofNat_add, ← BitVec.ofInt_natCast]
   congr 1
   omega
+
+/-- Bytes fetched at a checked position, whatever the state of the stack. -/
+theorem Env.Good.step {E : Env} {ge : genv} (good : E.Good ge) {f : Fn} (hf : f ∈ E.table)
+    {mm : Machine.Mem} (ho : E.Outside mm) {pc : Nat} {i : Instruction} (hi : f.fetch pc = some i)
+    (choice : Flags) {s : State} (hm : s.mem = mm) (hr : s.rip = E.at f pc) :
+    Calls.step choice s = i.op.exec (E.at f (pc + i.size)) choice s :=
+  Env.fetched (good.remains hf ho (.head _)) (good.range f hf _ (.head _)) hi choice hm hr
 
 /-! ## Frames -/
 

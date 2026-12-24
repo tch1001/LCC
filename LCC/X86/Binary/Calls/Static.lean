@@ -88,6 +88,14 @@ structure Line where
       machine instructions of both. Control does not reach the next line. -/
   mark : Bool := false
 
+/-- Conversions between floating-point and unsigned 64-bit numbers. Their
+    code is a part of the image and comes from the compiler's library, which
+    is written in assembly language. The numbers are distances to constants. -/
+inductive Helper where
+  | utod | utof
+  | dtou (compare sub add : Int)
+  deriving DecidableEq, Repr
+
 /-- An external function, and the link-time address where calls to it go. -/
 structure Import where
   id : Ident
@@ -95,7 +103,12 @@ structure Import where
   addr : Nat
   name : String
   sig : Signature
+  /-- The function is this one, and its code is at the address. -/
+  helper : Option Helper := none
   deriving DecidableEq
+
+def Import.ef (x : Import) : ExternalFunction :=
+  if x.helper.isSome then .EF_runtime x.name x.sig else .EF_external x.name x.sig
 
 /-- What a function guarantees about RAX on return. -/
 structure Yield where
@@ -226,6 +239,48 @@ def Fn.code (f : Fn) : Asm.code := f.lines.map Line.instr
 
 /-- Decode from the bytes of the linked image. -/
 def Fn.fetch (f : Fn) (pc : Nat) : Option Instruction := decode.run ((f.body.drop pc).take 15)
+
+/-- Instructions and their positions. -/
+def Helper.code : Helper → List (Nat × Instruction)
+  | .dtou a b c =>
+    [(0,⟨8,.constantV none 0 a⟩),(8,⟨2,.jmp (some 3) 6⟩),
+      (10,⟨5,.vector (.toInt true true 0 0)⟩),(15,⟨1,.ret⟩),
+      (16,⟨8,.constantV (some .sub) 0 b⟩),(24,⟨5,.vector (.toInt true true 0 0)⟩),
+      (29,⟨7,.constant (some .add) 0 c⟩),(36,⟨1,.ret⟩)]
+  | k =>
+    let double := decide (k = .utod)
+    [(0,⟨3,.alu true .test 7 (.reg 7)⟩),(3,⟨2,.jmp (some 8) 10⟩),
+      (5,⟨4,.vector (.xor 0 0)⟩),(9,⟨5,.vector (.ofInt double true 0 7)⟩),(14,⟨1,.ret⟩),
+      (15,⟨3,.mov true 0 7⟩),(18,⟨3,.shift true .shr 0 (.imm 1)⟩),(21,⟨4,.alu true .and 7 (.imm 1)⟩),
+      (25,⟨3,.alu true .or 0 (.reg 7)⟩),(28,⟨4,.vector (.xor 0 0)⟩),(32,⟨5,.vector (.ofInt double true 0 0)⟩),
+      (37,⟨4,.vector (.arith double .add 0 0)⟩),(41,⟨1,.ret⟩)]
+
+/-- Addresses and contents of the constants. -/
+def Helper.words (addr : Nat) : Helper → List (Int × Nat)
+  | .dtou a b c => [(addr+8+a,0x43e0000000000000),(addr+24+b,0x43e0000000000000),(addr+36+c,0x8000000000000000)]
+  | _ => []
+
+def Helper.name : Helper → String
+  | .utod => "__compcert_i64_utod"
+  | .utof => "__compcert_i64_utof"
+  | .dtou .. => "__compcert_i64_dtou"
+
+def Helper.sig : Helper → Signature
+  | .utod => ⟨[.Xlong],.Xfloat,cc_default⟩
+  | .utof => ⟨[.Xlong],.Xsingle,cc_default⟩
+  | .dtou .. => ⟨[.Xfloat],.Xlong,cc_default⟩
+
+/-- A text at the address of an external function, as a function. -/
+def Fn.leaf (f : Fn) (x : Import) (body : Bytes) : Fn := { f with addr := x.addr, body := body }
+
+/-- The text of the image at the address is the code of this function, with
+    its constants. -/
+def Helper.Sound (k : Helper) (f : Fn) (x : Import) : Prop :=
+  x.name = k.name ∧ x.sig = k.sig ∧
+    (∃ c ∈ f.pool, c.1 = x.addr ∧ ∀ l ∈ k.code, (f.leaf x c.2).fetch l.1 = some l.2) ∧
+    ∀ w ∈ k.words x.addr, ∃ c ∈ f.pool, (c.1 : Int) = w.1 ∧ c.2 = digits 8 w.2
+
+instance (k : Helper) (f : Fn) (x : Import) : Decidable (k.Sound f x) := by unfold Helper.Sound; infer_instance
 
 /-- An instruction is the wanted operation. A 64-bit immediate may be in the
     pool, and `next` is the position after the instruction. -/

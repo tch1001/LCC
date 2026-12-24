@@ -2,20 +2,29 @@
    expanded Asm runs, with the same events. Between two calls this is the
    correspondence of the closed program. A call starts it anew, with the
    memory outside of the program as the external function left it. -/
-import LCC.X86.Binary.Calls.Environment
+import LCC.X86.Binary.Calls.Helper
 
 namespace LCC.Binary.Calls.External
 
 open Asm AsmexpandProof
 open AsmexpandProof.Open (Meaning places)
 
-/-- Link-time address of the external function whose entry is reached. -/
+/-- Link-time addresses at the entry of an external function: this address,
+    or those of the instructions of a function whose code is in the image. -/
+def entrance (x : Import) (rs : regset) : List Nat :=
+  match x.helper with
+  | some k => (k.path rs).map (x.addr + ·)
+  | none => [x.addr]
+
+/-- Link-time addresses when an external function is reached. -/
 def gates (T : List Fn) : Asm.State → List Nat
   | .State rs _ =>
     match rs .PC with
     | .Vptr b o =>
       if o = POfs.zero then
-        (((T.flatMap Fn.imports).find? fun x => decide (x.block = b)).map Import.addr).toList
+        match (T.flatMap Fn.imports).find? fun x => decide (x.block = b) with
+        | some x => entrance x rs
+        | none => []
       else []
     | _ => []
 
@@ -78,12 +87,13 @@ theorem reached_nowhere {F : Meaning} {p : Asm.program} {st : Asm.State} : Reach
 def Enough (F : Meaning) (p : Asm.program) (depth : Nat) (H : Raw.Marks := Raw.nowhere) : Prop :=
   (depth : Int) = outer ∨ (depth : Int) ≤ outer ∧ ∀ st, Reached F p st H → Shallow depth st
 
-/-- The execution meets the condition of every guarded line. -/
+/-- The execution meets the condition of every guarded line, and functions
+    with code in the image are applied to numbers. -/
 def Safe (F : Meaning) (p : Asm.program) (T : List Fn) (V : List Var) (H : Raw.Marks := Raw.nowhere) : Prop :=
-  ∀ st, Reached F p st H → Guard T V (Genv.globalenv p) st true
+  ∀ st, Reached F p st H → Guard T V (Genv.globalenv p) st true ∧ Prepared T st
 
 theorem Safe.closed {F : Meaning} {p : Asm.program} {T V H} (h : Calls.closed T true = true) : Safe F p T V H :=
-  fun st _ => closed_guard h st
+  fun st _ => ⟨closed_guard h st,closed_prepared h st⟩
 
 theorem Enough.full (F : Meaning) (p : Asm.program) (H : Raw.Marks := Raw.nowhere) : Enough F p 8388600 H :=
   .inl (by decide)
@@ -129,11 +139,10 @@ theorem gates_matched {E : Env} {ge : genv} (good : E.Good ge) {st s} (h : Match
       rw [of_decide_eq_true hb, hf] at this
       exact nomatch this
     rw [this]
-    rfl
   · rfl
 
 theorem waits_visited {p : Asm.program} {T V} (h : Linked p T V) {E : Env} (ht : E.table = T)
-    (good : E.Good (Genv.globalenv p)) {rs m s x} (hw : Waits E rs m s x) : visited T (.State rs m) = [x.addr] := by
+    (good : E.Good (Genv.globalenv p)) {rs m s x} (hw : Waits E rs m s x) : visited T (.State rs m) = entrance x rs := by
   subst ht
   obtain ⟨f,hf,hx⟩ := hw.member
   have none : addresses E.table (.State rs m) = [] := by
@@ -173,7 +182,7 @@ theorem not_gate {p : Asm.program} {T V} {L : Parts} (h : Linked p T V) (lists :
     ∀ w ∈ loaded bias (addresses T st), ¬ L.Gate bias w := by
   rintro w hw ⟨a,name,sg,hg,he⟩
   obtain ⟨q,hq,rfl⟩ := List.mem_map.mp hw
-  obtain ⟨f,hf,x,hx,rfl,_⟩ := (lists.gate _ _ _).mp hg
+  obtain ⟨f,hf,x,hx,_,rfl,_⟩ := (lists.gate _ _ _).mp hg
   unfold addresses at hq
   split at hq
   · next g k hs =>
@@ -200,6 +209,60 @@ theorem not_gate {p : Asm.program} {T V} {L : Parts} (h : Linked p T V) (lists :
       omega
   · exact nomatch hq
 
+theorem path_code {k : Helper} {rs : regset} : ∀ n ∈ k.path rs, ∃ i, (n,i) ∈ k.code := by
+  intro n hn
+  have inside : ∀ {ps : List Nat}, (∀ m ∈ ps, m ∈ k.code.map Prod.fst) → n ∈ ps → ∃ i, (n,i) ∈ k.code := by
+    intro ps h hn
+    obtain ⟨⟨_,i⟩,hi,rfl⟩ := List.mem_map.mp (h n hn)
+    exact ⟨i,hi⟩
+  unfold Helper.path at hn
+  split at hn
+  · split at hn
+    · split at hn
+      · exact inside (by simp [Helper.code]) hn
+      · exact inside (by simp [Helper.code]) hn
+    · exact nomatch hn
+  · next hk =>
+    split at hn
+    · cases k with
+      | dtou => exact (hk _ _ _ rfl).elim
+      | utod | utof =>
+        split at hn
+        · exact inside (by decide) hn
+        · exact inside (by decide) hn
+    · exact nomatch hn
+
+/-- Nor is an instruction of a function of the compiler's library. -/
+theorem helper_not_gate {p : Asm.program} {T V} {L : Parts} (h : Linked p T V) (lists : L.Lists p T V) {bias : Nat}
+    {f x k rs} (hf : f ∈ T) (hx : x ∈ f.imports) (hk : x.helper = some k) :
+    ∀ w ∈ loaded bias (entrance x rs), ¬ L.Gate bias w := by
+  rintro w hw ⟨a,name,sg,gate,he⟩
+  obtain ⟨q,hq,rfl⟩ := List.mem_map.mp hw
+  obtain ⟨g,hg,y,hy,hn,rfl,_⟩ := (lists.gate _ _ _).mp gate
+  unfold entrance at hq
+  rw [hk] at hq
+  obtain ⟨n,hn',rfl⟩ := List.mem_map.mp hq
+  obtain ⟨i,hi⟩ := path_code n hn'
+  have sound := h.helpers f hf x hx
+  rw [hk] at sound
+  obtain ⟨_,_,⟨c,hc,ha,code⟩,_⟩ := sound
+  have apart := h.helpers g hg y hy
+  rw [hn] at apart
+  have hin : n < c.2.length := by
+    rcases Nat.lt_or_ge n c.2.length with h | h
+    · exact h
+    · have := code _ hi
+      unfold Fn.fetch Fn.leaf at this
+      dsimp only at this
+      rw [List.drop_eq_nil_of_le h] at this
+      exact absurd (this.symm.trans decode_nil) (by simp)
+  have := apart f hf c hc
+  have := (h.gates g hg y hy).1
+  have := h.bounded f hf c (.tail _ hc)
+  have := congrArg BitVec.toNat he
+  rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at this
+  omega
+
 /-! ## The domain of the external functions -/
 
 /-- The domain is apart from a table with its caller. -/
@@ -222,7 +285,7 @@ theorem Waits.advance {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V
     {b bias depth s₀} (still : L.fixed → bias = 0) (aligned : (s₀.regs rsp).toNat % 16 = 8) {mem : Machine.Mem}
     (good : ((env T V b bias depth s₀ true).renew mem).Good (Genv.globalenv p))
     (remote : Remote D (env T V b bias depth s₀ true)) (ready : D.ready mem)
-    {rs m s x st tr} (hw : Waits ((env T V b bias depth s₀ true).renew mem) rs m s x)
+    {rs m s x st tr} (hw : Waits ((env T V b bias depth s₀ true).renew mem) rs m s x) (outside : x.helper = none)
     (one : Open.answer F x.name x.sig rs m = some (st,tr)) {call : State → State × Trace}
     (obeys : Obeys F L D bias depth s₀ call) :
     ¬ (env T V b bias depth s₀ true).Stop s ∧ (call s).2 = tr ∧ D.ready (call s).1.mem ∧
@@ -270,7 +333,7 @@ theorem Waits.advance {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V
       obtain ⟨y,hy,_,rfl,rfl⟩ := placed_inv hp
       rw [← lists.owned still]
       exact ⟨y,hy,h1,h2⟩
-  obtain ⟨ans,events⟩ := obeys _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,rfl,rfl,rfl⟩) hp s granted _ _ v tr ht seen hF
+  obtain ⟨ans,events⟩ := obeys _ _ _ regs ((lists.gate _ _ _).mpr ⟨f,hf,x,hx,outside,rfl,rfl,rfl⟩) hp s granted _ _ v tr ht seen hF
   have keep : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat - e ≤ a → ¬ D.owns a →
       (call s).1.mem a = s.mem a := fun a ha hd => ans.memory a (by omega) hd
   obtain ⟨good',arr⟩ := h.answered good top ans.value hn ans.rip ans.sp ans.kept
@@ -307,7 +370,7 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
     ∀ {mem s}, ((env T V b bias depth s₀ true).renew mem).Good (Genv.globalenv p) → D.ready mem →
       Arrives ((env T V b bias depth s₀ true).renew mem) st s →
       (∀ x ∈ sts, (env T V b bias depth s₀ true).Deep x) → (env T V b bias depth s₀ true).Deep u →
-      (∀ x ∈ sts, Guard T V (Genv.globalenv p) x true) →
+      (∀ x ∈ sts, Guard T V (Genv.globalenv p) x true ∧ Prepared T x) →
       ∀ choices : Nat → Choice, (∀ i, Obeys F L D bias depth s₀ (choices i).call) → ∃ mem' t,
         Moves (L.Gate bias) (env T V b bias depth s₀ true).Stop choices s (loaded bias (trace T sts)) tr t ∧
         Arrives ((env T V b bias depth s₀ true).renew mem') u t ∧
@@ -337,7 +400,7 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
         cases he
         obtain ⟨_,_,_,_,_,hpc,_,hfn,_⟩ := Raw.copyAt_some hcopy
         have hm := h.internal good hpc hfn
-        obtain ⟨t',ht,ha⟩ := hm.copied good hl.lengths marks hcopy hx (deep _ (.head _)) (guard _ (.head _))
+        obtain ⟨t',ht,ha⟩ := hm.copied good hl.lengths marks hcopy hx (deep _ (.head _)) (guard _ (.head _)).1
           fun i => (choices i).flags
         have hg := gates_matched good hm
         refine ⟨mem,t',?_,ready,good,ha,fun _ _ _ _ => rfl⟩
@@ -362,7 +425,7 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
             obtain ⟨_,_,cert,he⟩ := (Match.copyAt good hl.lengths marks h hline hA).2 hk
             obtain ⟨_,form⟩ := cert.pair
             exact nomatch (hcopy.symm.trans he).trans form
-        obtain ⟨t',ht,ha⟩ := hm.advance good hl.lengths closed (deep _ (.head _)) next (guard _ (.head _)) unmarked
+        obtain ⟨t',ht,ha⟩ := hm.advance good hl.lengths closed (deep _ (.head _)) next (guard _ (.head _)).1 unmarked
           fun i => (choices i).flags
         have hg := gates_matched good hm
         refine ⟨mem,t',?_,ready,good,ha,fun _ _ _ _ => rfl⟩
@@ -396,20 +459,73 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
           have hxf := (good.imports f hf x hx).2
           rw [hfn] at hxf
           cases hxf
+          rw [waits_visited hl rfl good hw]
+          cases hk : x.helper with
+          | some k =>
+            -- The code of the function is in the image.
+            have sound : ∀ f ∈ T, x ∈ f.imports → k.Sound f x := fun f hf hx => by
+              have := hl.helpers f hf x hx
+              rw [hk] at this
+              exact this
+            have lookup : lookup_builtin_function x.name x.sig = some k.builtin := by
+              obtain ⟨h1,h2,_⟩ := sound f hf hx
+              rw [h1, h2, k.lookup]
+            have ef : x.ef = .EF_runtime x.name x.sig := by
+              unfold Import.ef
+              rw [hk]
+              rfl
+            rcases hcall with ⟨name,sg,hen,_⟩ | ⟨bf,sg,hen,ans⟩
+            · exfalso
+              obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
+              cases hpc.symm.trans hpc₁
+              cases hfn.symm.trans hfn₁
+              rw [ef] at h₁
+              simp only [Open.foreign, lookup] at h₁
+              cases h₁
+            obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
+            cases hpc.symm.trans hpc₁
+            cases hfn.symm.trans hfn₁
+            obtain ⟨t',rfl,ht,hmem,good',harr⟩ := hw.assisted good hk sound
+              ((guard _ (.head _)).2 f hf x hx hpc k hk) h₁ ans fun i => (choices i).flags
+            obtain ⟨e,cs,hen⟩ := hw.entered
+            have same : ∀ a, a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a →
+                (env T V b bias depth s₀ true).w.Free a → t'.mem a = mem a := fun a h1 h2 => by
+              rw [hmem]
+              exact hen.outside a h1 h2
+            refine ⟨t'.mem,t',.of_steps ?_ (helper_not_gate hl lists hf hx hk),?_,good',harr,fun a h1 h2 _ => same a h1 h2⟩
+            · unfold entrance loaded
+              rw [hk]
+              dsimp only
+              rw [List.map_map]
+              exact ht
+            · refine D.only _ _ (fun a ha => same a ?_ (remote.data a ha)) ready
+              have := remote.stack a ha
+              change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat + 8 ≤ a at this
+              omega
+          | none =>
+          have ef : x.ef = .EF_external x.name x.sig := by
+            unfold Import.ef
+            rw [hk]
+            rfl
           rcases hcall with ⟨name,sg,hen,ans⟩ | ⟨_,_,hen,_⟩
           case inr =>
             obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
             cases hpc.symm.trans hpc₁
             cases hfn.symm.trans hfn₁
+            rw [ef] at h₁
             cases h₁
           obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
           cases hpc.symm.trans hpc₁
           cases hfn.symm.trans hfn₁
+          rw [ef] at h₁
           cases h₁
-          obtain ⟨go,rfl,hready,good',harr,hmem⟩ := Waits.advance lists still aligned good remote ready hw ans (obeys 0)
+          obtain ⟨go,rfl,hready,good',harr,hmem⟩ := Waits.advance lists still aligned good remote ready hw hk ans (obeys 0)
           refine ⟨_,_,?_,hready,good',harr,hmem⟩
-          rw [waits_visited hl rfl good hw]
-          have hg : L.Gate bias s.rip := ⟨x.addr,_,_,(lists.gate _ _ _).mpr ⟨f,hf,x,hx,rfl,rfl,rfl⟩,hw.rip⟩
+          have hent : entrance x rs = [x.addr] := by
+            unfold entrance
+            rw [hk]
+          rw [hent]
+          have hg : L.Gate bias s.rip := ⟨x.addr,_,_,(lists.gate _ _ _).mpr ⟨f,hf,x,hx,hk,rfl,rfl,rfl⟩,hw.rip⟩
           have := Moves.call (stop := (env T V b bias depth s₀ true).Stop) go hg
             (Moves.nil (choices := fun i => choices (i+1)))
           rw [E0_right, hw.rip] at this
@@ -554,8 +670,13 @@ theorem survey_sound {ok : Asm.State → Bool} {F : Meaning} {H : Raw.Marks} {p 
     exact (measure_sound hd).2 hstar
   exact ⟨.inr ⟨hle,fun u hu => used_shallow (key u hu).1⟩,fun u hu => (key u hu).2⟩
 
+/-- The conditions of `Safe` at one state. -/
+def passes (T : List Fn) (V : List Var) (ge : genv) (st : Asm.State) : Bool := guarded T V ge st true && prepared T st
+
 theorem survey_safe {F : Meaning} {H : Raw.Marks} {p : Asm.program} {T V fuel d}
-    (h : survey (guarded T V (Genv.globalenv p) · true) F p fuel H = some d) : Enough F p d H ∧ Safe F p T V H :=
-  ⟨(survey_sound h).1,fun st hs => guarded_sound ((survey_sound h).2 st hs)⟩
+    (h : survey (passes T V (Genv.globalenv p)) F p fuel H = some d) : Enough F p d H ∧ Safe F p T V H :=
+  ⟨(survey_sound h).1,fun st hs => by
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp ((survey_sound h).2 st hs)
+    exact ⟨guarded_sound h1,prepared_sound h2⟩⟩
 
 end LCC.Binary.Calls.External

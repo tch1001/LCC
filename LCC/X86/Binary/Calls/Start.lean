@@ -45,11 +45,16 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   /-- No variable is at the null address. -/
   positive : ∀ v ∈ V, 0 < v.addr
   imports : ∀ f ∈ T, ∀ x ∈ f.imports, Genv.find_symbol (Genv.globalenv p) x.id = some x.block ∧
-    Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External (.EF_external x.name x.sig))
+    Genv.find_funct_ptr (Genv.globalenv p) x.block = some (.External x.ef)
   /-- One address for each external function, outside of the program's code. -/
   gates : ∀ f ∈ T, ∀ x ∈ f.imports, x.addr ≤ 2^45 ∧
     (∀ g ∈ T, x.addr < g.addr ∨ g.addr + g.body.length ≤ x.addr) ∧
     ∀ g ∈ T, ∀ y ∈ g.imports, x.block = y.block → x = y
+  /-- Functions with code in the image have the right one, away from the
+      entries of the others. -/
+  helpers : ∀ f ∈ T, ∀ x ∈ f.imports, match x.helper with
+    | some k => k.Sound f x
+    | none => ∀ g ∈ T, ∀ c ∈ g.pool, x.addr < c.1 ∨ c.1 + c.2.length ≤ x.addr
   /-- Machine instructions of a function are in its body. -/
   inside : ∀ f ∈ T, ∀ l ∈ f.lines, ∀ n ∈ l.emits, n < f.body.length
 

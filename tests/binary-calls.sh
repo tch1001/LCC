@@ -12,7 +12,8 @@
 # covers calls, recursion, switch, jump tables, 64-bit arithmetic, floating point, global
 # variables with addresses in their initializers, arrays and structures on
 # the stack, pointers into them, tables of functions, calls of printf and the
-# earlier single functions, and copies of structures. The test is compiled, see tests/lean-native.sh.
+# earlier single functions, copies of structures, and conversions of unsigned
+# 64-bit integers by functions of the compiler's library. The test is compiled, see tests/lean-native.sh.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 lcc=${LCC:-.lake/build/bin/lcc}
@@ -25,7 +26,8 @@ if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 20 24 26 29 32 34 \
   tests/binary/jump_calls.c -run 10 11 12 21 -run-image 09 31 tests/binary/moves.c \
   tests/binary/padding.c \
   -print 14 15 48 56 59 64 69 73 83 84 \
-  -run-print 27 30 36 52 53 58 70 71 74 77 78 81 -static 38 40 41 42 43 47 60 \
+  -run-print 27 30 36 52 53 55 58 70 71 74 77 78 79 81 \
+  tests/binary/unsigned_long.c -static 38 40 41 42 43 47 60 \
   -refused tests/binary/jump_upper.c; fi
 lake env lean tests/BinaryCalls.lean
 tests/lean-native.sh tests/BinaryCallsFiles.lean "$work/check"
