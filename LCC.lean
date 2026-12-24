@@ -640,5 +640,6 @@ import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound
 import LCC.X86.AsmexpandProof.Static.Overflow
 import LCC.X86.AsmexpandProof.Static.Typed
+import LCC.X86.AsmexpandProof.Static.Writer
 import LCC.Driver.ExpandedCompiler
 import LCC.Driver.Integration.ObjectStatic

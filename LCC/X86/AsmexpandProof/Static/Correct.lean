@@ -15,19 +15,24 @@ attribute [local instance] origin
 
 variable [Mode]
 
-/-- The semantics of the expanded program: `Heap.semantics` or `Raw.semantics`. -/
+/-- The semantics of the expanded program: `Write.semantics`, `Heap.semantics` or `Raw.semantics`. -/
 def Mode.semantics (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) : Semantics :=
   Semantics.ofGenv (Mode.Step F H) (fun s => start p = some s) (fun s r => exitAt (Genv.globalenv p).genv_next s = some r) (Genv.globalenv p)
 
-theorem Mode.semantics_heap (h : Mode.heap = true) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
+theorem Mode.semantics_heap (h : Mode.heap = true) (plain : Mode.writes = none) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
     Mode.semantics F H p = Heap.semantics F H p := by
   unfold Mode.semantics Heap.semantics Mode.Step
-  simp only [h, if_true]
+  simp only [plain, h, if_true]
 
-theorem Mode.semantics_raw (h : Mode.heap = false) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
+theorem Mode.semantics_write {G : Open.Change} (h : Mode.writes = some G) (F : Open.Meaning) (H : Raw.Marks)
+    (p : Asm.program) : Mode.semantics F H p = Write.semantics G H p := by
+  unfold Mode.semantics Write.semantics Mode.Step
+  simp only [h]
+
+theorem Mode.semantics_raw (h : Mode.heap = false) (plain : Mode.writes = none) (F : Open.Meaning) (H : Raw.Marks) (p : Asm.program) :
     Mode.semantics F H p = Raw.semantics F H p := by
   unfold Mode.semantics Raw.semantics Mode.Step
-  simp only [h, Bool.false_eq_true, if_false]
+  simp only [plain, h, Bool.false_eq_true, if_false]
 
 section
 variable [ExternalCalls] (p : Mach.program)

@@ -75,9 +75,10 @@ theorem remembered {b b' : Block} {lost : Int → Bool} {o : Int} {c : Byte}
   exact congrArg (fun x => some [x]) val
 
 /-- The meaning of a library, for the calls that the source makes. -/
-theorem allowed_meaning (L : Library) : @Allowed (guarded L).calls (Open.meaning L) := by
+theorem allowed_meaning [Mode] (plain : Mode.writes = none) (L : Library) : @Allowed _ (guarded L).calls (Open.meaning L) := by
   letI := (guarded L).calls
-  refine ⟨fun {name sg ge vs m t v m'} h => ?_, fun {name sg vs m b lost v t v' t'} h h' => ?_⟩
+  refine ⟨fun _ {name sg ge vs m t v m'} h => ?_, fun _ {name sg vs m b lost v t v' t'} h h' => ?_,
+    fun h => absurd (h.symm.trans plain) nofun⟩
   · obtain ⟨h, typed⟩ := guarded_iff.mp h
     obtain ⟨run, same⟩ := Open.meaning_iff.mp h
     obtain ⟨_, _, _, _, _, num, rfl, _, _⟩ := Library.sem_iff.mp h
@@ -123,14 +124,27 @@ theorem builtin_args_typed {env : regenv} {rs : regset} (wt : wt_regset env rs) 
   | nil => trivial
   | cons h _ ih => exact ⟨builtin_arg_typed wt h, ih⟩
 
+/-- `C'` has the calls of `C` whose arguments have the declared types. -/
+def Restricts (C C' : ExternalCalls) : Prop :=
+  (∀ {name sg ge vs m t v m'}, C.external_functions_sem name sg ge vs m t v m' →
+    Val.has_type_list vs (proj_sig_args sg) → C'.external_functions_sem name sg ge vs m t v m') ∧
+  ∀ {text sg ge vs m t v m'}, C.inline_assembly_sem text sg ge vs m t v m' → C'.inline_assembly_sem text sg ge vs m t v m'
+
+theorem restricts_guarded (L : Library) : Restricts L.calls (guarded L).calls :=
+  ⟨fun h typed => guarded_iff.mpr ⟨h, typed⟩, id⟩
+
+variable {C C' : ExternalCalls} (less : Restricts C C')
+include less
+
 /-- An external call with typed arguments. -/
 theorem external_guarded {ef : ExternalFunction}
     (typed : match ef with
       | .EF_annot _ _ _ | .EF_debug _ _ _ => True
-      | _ => Val.has_type_list vs (proj_sig_args (ef_sig ef))) (h : @external_call L.calls ef ge vs m t v m') :
-    @external_call (guarded L).calls ef ge vs m t v m' := by
+      | _ => Val.has_type_list vs (proj_sig_args (ef_sig ef))) (h : @external_call C ef ge vs m t v m') :
+    @external_call C' ef ge vs m t v m' := by
   cases ef with
-  | EF_external name sg => exact (guarded_iff (ge := ge)).mpr ⟨h, typed⟩
+  | EF_external name sg => exact less.1 h typed
+  | EF_inline_asm => exact less.2 h
   | EF_builtin name sg | EF_runtime name sg =>
     simp only [external_call, builtin_or_external_sem] at h ⊢
     cases hb : lookup_builtin_function name sg with
@@ -139,27 +153,27 @@ theorem external_guarded {ef : ExternalFunction}
       exact h
     | none =>
       rw [hb] at h
-      exact (guarded_iff (ge := ge)).mpr ⟨h, typed⟩
+      exact less.1 h typed
   | _ => exact h
 
-theorem rtl_typed (L : Library) {p : RTL.program} (wt : wt_program p) :
-    ForwardSimulation (@RTL.semantics L.calls p) (@RTL.semantics (guarded L).calls p) := by
-  refine forward_simulation_step (L₁ := @RTL.semantics L.calls p) (L₂ := @RTL.semantics (guarded L).calls p)
+theorem rtl_typed {p : RTL.program} (wt : wt_program p) :
+    ForwardSimulation (@RTL.semantics C p) (@RTL.semantics C' p) := by
+  refine forward_simulation_step (L₁ := @RTL.semantics C p) (L₂ := @RTL.semantics C' p)
     (fun _ => rfl) (fun s s' => s = s' ∧ wt_state s) (fun s h => ⟨s, h, rfl, wt_initial_state p wt h⟩)
     (fun _ _ _ m h => m.1 ▸ h) ?_
   rintro s t s' h _ ⟨rfl, ws⟩
-  refine ⟨s', ?_, rfl, letI := L.calls; subject_reduction p wt h ws⟩
-  letI := (guarded L).calls
+  refine ⟨s', ?_, rfl, letI := C; subject_reduction p wt h ws⟩
+  letI := C'
   cases h with
   | exec_Ibuiltin s f sp pc rs m ef args res pc' vargs t vres m' code args call =>
-    refine .exec_Ibuiltin s f sp pc rs m ef _ res pc' vargs t vres m' code args (external_guarded ?_ call)
+    refine .exec_Ibuiltin s f sp pc rs m ef _ res pc' vargs t vres m' code args (external_guarded less ?_ call)
     obtain ⟨env, wi, wr⟩ := wt_instr_inv ws code
     cases wi with
     | wt_Ibuiltin _ _ _ _ types =>
       have typed := builtin_args_typed wr args
       cases ef <;> first | trivial | exact types ▸ typed
   | exec_function_external s ef args res t m m' call =>
-    refine .exec_function_external s ef args res t m m' (external_guarded ?_ call)
+    refine .exec_function_external s ef args res t m m' (external_guarded less ?_ call)
     cases ws with
     | wt_state_call _ _ _ _ _ _ typed => cases ef <;> first | trivial | exact typed
   | exec_Inop _ _ _ _ _ _ _ h => exact .exec_Inop (hcode := h) ..
