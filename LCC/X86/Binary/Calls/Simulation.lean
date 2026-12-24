@@ -37,23 +37,105 @@ structure Facts (E : Env) (rs : regset) (m : LCC.Mem) (s : State) (f : Fn) (k : 
   clean : ∀ r, num r ∈ A.clean → Clean E.w (rs (.IR r)) (s.regs (num r))
   short : Short A.short s.regs
 
+/-- The registers of `A.wide` hold addresses in the data of active frames:
+    of the function at return position `e`, or of a suspended caller. The
+    callers are found through the return addresses in Asm memory, as for the
+    condition of a guarded line. The address is at position `j` below the
+    return slot of the program, which need not be inside the block of the
+    stack before something is accessed there. -/
+def Wide (E : Env) (rs : regset) (m : LCC.Mem) (A : Abs) (e : Nat) : Prop :=
+  ∀ x ∈ A.wide, 0 < x.2 ∧ ∃ r : Ireg, num r = x.1 ∧ ∃ j lo hi : Int, rs (.IR r) = .Vptr E.w.stk (ofs j) ∧
+    Active E.table m E.w.stk A (outer - ((e + A.frame : Nat) : Int)) lo hi ∧
+    lo ≤ outer - j ∧ outer - j + (x.2 : Int) ≤ hi
+
+theorem Wide.none {E rs m A e} (h : A.wide = []) : Wide E rs m A e := by
+  intro x hx
+  rw [h] at hx
+  exact nomatch hx
+
+/-- Other facts about the same frame and the same integer registers. -/
+theorem Wide.move {E rs rs' m A B e} (h : Wide E rs m A e) (hf : B.frame = A.frame) (ha : B.area = A.area)
+    (hw : ∀ x ∈ B.wide, x ∈ A.wide ∧ ∀ r : Ireg, num r = x.1 → rs' (.IR r) = rs (.IR r)) : Wide E rs' m B e := by
+  intro x hx
+  obtain ⟨hx,same⟩ := hw x hx
+  obtain ⟨pos,r,hr,q,lo,hi,hq,act,l1,l2⟩ := h x hx
+  refine ⟨pos,r,hr,q,lo,hi,(same r hr).trans hq,?_,l1,l2⟩
+  rw [hf]
+  exact act.congr hf ha
+
+/-- The same after a change of memory below the return slot of the function,
+    or in a variable. -/
+theorem Wide.above {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {rs rs' m m' mm mm' A B e cs args result} (h : Wide E rs m A e) (st : Stack E m mm e cs args result)
+    (above : Above E m m' mm mm' e) (hf : B.frame = A.frame) (ha : B.area = A.area)
+    (hw : ∀ x ∈ B.wide, x ∈ A.wide ∧ ∀ r : Ireg, num r = x.1 → rs' (.IR r) = rs (.IR r)) : Wide E rs' m' B e := by
+  intro x hx
+  obtain ⟨hx,same⟩ := hw x hx
+  obtain ⟨pos,r,hr,q,lo,hi,hq,act,l1,l2⟩ := h x hx
+  refine ⟨pos,r,hr,q,lo,hi,(same r hr).trans hq,?_,l1,l2⟩
+  rw [hf]
+  exact (act.above good len rfl st above).congr hf ha
+
+/-- The same after a store to the data of an active function. -/
+theorem Wide.stays {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E.table, f.lines.length < 2^64)
+    {rs rs' m m' mm A B e cs args result lo hi} (h : Wide E rs m A e)
+    (active : Active E.table m E.w.stk A (outer - ((e + A.frame : Nat) : Int)) lo hi)
+    {cells : List Memval} {j n : Nat} (hs : Put m E.w.stk (POfs.unsigned (ofs (j : Int))) cells m')
+    (hn : cells.length = n) (hj : j ≤ E.w.depth) (h1 : lo ≤ outer - j) (h2 : outer - j + n ≤ hi)
+    (formed : A.Formed) (low : e ≤ E.w.depth) (st : Stack E m mm e cs args result)
+    (hf : B.frame = A.frame) (ha : B.area = A.area)
+    (hw : ∀ x ∈ B.wide, x ∈ A.wide ∧ ∀ r : Ireg, num r = x.1 → rs' (.IR r) = rs (.IR r)) : Wide E rs' m' B e := by
+  intro x hx
+  obtain ⟨hx,same⟩ := hw x hx
+  obtain ⟨pos,r,hr,q,lo',hi',hq,act,l1,l2⟩ := h x hx
+  refine ⟨pos,r,hr,q,lo',hi',(same r hr).trans hq,?_,l1,l2⟩
+  rw [hf]
+  exact (active.stays good len hs hn hj h1 h2 rfl formed low st act).congr hf ha
+
 /-- Correspondence of whole states at some line of the table. -/
 def Match (E : Env) : Asm.State → State → Prop
   | .State rs m, s => ∃ f k l A e cs, f.lines[k]? = some l ∧ l.abs = some A ∧
-      Facts E rs m s f k l.pc A e cs
+      Facts E rs m s f k l.pc A e cs ∧ Wide E rs m A e
 
-theorem Facts.arrive {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs)
-    (hr : f.Reaches k A pc) : Match E (.State rs m) s := by
-  obtain ⟨l,B,hl,hB,rfl,hab⟩ := hr
+theorem Facts.entail {E rs m s f k pc A B e cs} (h : Facts E rs m s f k pc A e cs)
+    (hab : A.Entails B) : Facts E rs m s f k pc B e cs := by
   have hab' := hab
   obtain ⟨hf,_,hk,hlink,_,hp,hc,_,_,hs,hstale⟩ := hab
-  refine ⟨f,k,l,B,e,cs,hl,hB,h.table,h.pc,?_,h.rip,h.regs,
+  refine ⟨h.table,h.pc,?_,h.rip,h.regs,
     fun hB => h.flags (Bool.eq_false_iff.mpr fun hA => by rw [hstale hA] at hB; contradiction),h.floats,h.mem,h.bounded,h.data,h.outside,
     h.stack,h.low,h.frame.mono hab',h.kept.sub hk,fun hl => h.link (hlink hl),
     fun r hr => h.plain r (hp _ hr),fun r hr => h.clean r (hc _ hr),
     fun r hr => h.short r (hs r hr)⟩
   rw [hf]
   exact h.sp
+
+theorem Facts.arrive {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs)
+    (hr : f.Reaches k A pc) : Match E (.State rs m) s := by
+  obtain ⟨l,B,hl,hB,rfl,hab,hw⟩ := hr
+  exact ⟨f,k,l,B,e,cs,hl,hB,h.entail hab,.none hw⟩
+
+/-- The same for a line which keeps ranges of data. -/
+theorem Facts.flow {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) (wide : Wide E rs m A e)
+    (hr : f.Flows k A pc) : Match E (.State rs m) s := by
+  obtain ⟨l,B,hl,hB,rfl,hab,hc⟩ := hr
+  refine ⟨f,k,l,B,e,cs,hl,hB,h.entail hab,fun x hx => ?_⟩
+  obtain ⟨pos,y,hy,h1,h2⟩ := hc x hx
+  obtain ⟨_,r,hr,q,lo,hi,hq,act,l1,l2⟩ := wide y hy
+  have hf : B.frame = A.frame := hab.1
+  have ha : B.area = A.area := hab.2.2.2.2.2.2.2.2.1
+  refine ⟨pos,r,hr.trans h1,q,lo,hi,hq,?_,l1,by omega⟩
+  rw [hf]
+  exact act.congr hf ha
+
+/-- The ranges are no part of the other facts. -/
+theorem Facts.rewide {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) (W : List (Reg × Nat)) :
+    Facts E rs m s f k pc { A with wide := W } e cs :=
+  ⟨h.table,h.pc,h.sp,h.rip,h.regs,h.flags,h.floats,h.mem,h.bounded,h.data,h.outside,h.stack,h.low,
+    ⟨h.frame.saved,h.frame.value,h.frame.slot,h.frame.spill⟩,h.kept,h.link,h.plain,h.clean,h.short⟩
+
+theorem Fn.Reaches.flows {f : Fn} {k A pc} (h : f.Reaches k A pc) : f.Flows k A pc := by
+  obtain ⟨l,B,hl,hB,hpc,hab,hw⟩ := h
+  exact ⟨l,B,hl,hB,hpc,hab,fun x hx => by rw [hw] at hx; exact nomatch hx⟩
 
 /-- The flags correspond after all. -/
 theorem Facts.fresh {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) (flags : FlagRel rs s.flags) :
@@ -73,6 +155,12 @@ theorem Facts.alike {E rs rs' m s f k pc A e cs} (h : Facts E rs m s f k pc A e 
   · rw [← hr (.FR r) nofun]; exact h.floats r
   · rw [ints]; exact h.plain r hp
   · rw [ints]; exact h.clean r hc
+
+theorem Wide.alike {E rs rs' m A e} (h : Wide E rs m A e) (hr : Alike rs rs') (b : Bool) :
+    Wide E rs' m { A with stale := b } e :=
+  h.move rfl rfl fun _ hx => ⟨hx,fun r _ => (hr (.IR r) nofun).symm⟩
+
+theorem Wide.wiped {E rs m A e} (h : Wide E rs m A e) : Wide E (wipe rs) m A.fresh e := h.alike (wipe_alike rs) false
 
 theorem Facts.wiped {E rs m s f k pc A e cs} (h : Facts E rs m s f k pc A e cs) :
     Facts E (wipe rs) m s f k pc A.fresh e cs := h.alike (wipe_alike rs) fun _ => wipe_flags rs s.flags

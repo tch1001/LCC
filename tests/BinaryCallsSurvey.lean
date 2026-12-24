@@ -65,7 +65,7 @@ private def guardClass (A : Abs) (l : Line) (next : Option Asm.Instruction) : St
 
 /-- The first line of a function which its certificate does not support. -/
 private def firstBad (T : List Fn) (V : List Var) (f : Fn) : Option String :=
-  if !f.reaches 0 (.entry f.given f.brief) 0 then some "entry facts" else
+  if !f.flows 0 (.entry f.given f.brief f.wide) 0 then some "entry facts" else
   f.lines.zipIdx.findSome? fun l =>
     match l.1.abs with
     | none => none
@@ -102,7 +102,7 @@ private def whyUncertified (nm : Ident → String) (p : Asm.program) (T : List F
   | some s => s
   | none =>
     if !(V.all fun v => decide (contents (named T V) v.init = some v.pieces)) then "initializer of a variable" else
-    if !(T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = [])) then "main takes arguments" else
+    if !(T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = [] ∧ f.wide = [])) then "main takes arguments" else
     "layout of functions, constants or variables"
 
 private def count (xs : List String) : List (String × Nat) :=
@@ -146,7 +146,7 @@ private def survey (nm : Ident → String) (p : Asm.program) (marks : Option Asm
     match l.1.abs with
     | some A => if l.1.guard || (l.1.mark && marks.isNone) then
         some (guardClass A l.1 (f.lines[l.2+1]?.map Line.instr),
-          s!"{nm f.id}+{l.2}: {short l.1.instr} [clean {A.clean} plain {A.plain} frame {A.frame} area {A.area.1}-{A.area.2} given {f.given}]") else none
+          s!"{nm f.id}+{l.2}: {short l.1.instr} [clean {A.clean} plain {A.plain} frame {A.frame} area {A.area.1}-{A.area.2} ranges {A.wide} given {f.given}]") else none
     | none => none
   let classes := (count (lines.map Prod.fst)).map fun x => s!"{x.2} {x.1}"
   let classes := if helpers.isEmpty then classes else classes ++ [s!"code of {", ".intercalate helpers}"]

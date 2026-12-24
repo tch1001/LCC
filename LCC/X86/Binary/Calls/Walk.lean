@@ -56,7 +56,7 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
     ∃ t, Steps E.Stop choices s (loaded E.bias (addresses E.table st)) t ∧ Arrives E st' t := by
   cases st with
   | State rs m =>
-  obtain ⟨f,k,l,A,e,cs,hl,hA,h⟩ := h
+  obtain ⟨f,k,l,A,e,cs,hl,hA,h,hw⟩ := h
   have hlen := len f h.table
   have hk : k < 2^64 := Nat.lt_trans (List.getElem?_eq_some_iff.mp hl).1 hlen
   obtain ⟨fn,rs',m',hc,hx,rfl⟩ := h.instr good hl hlen ht
@@ -81,54 +81,54 @@ theorem Match.advance {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ 
   generalize l.emits = emits at cert lift ⊢
   cases cert with
   | plain low code sp blind integers next =>
-    exact lift (h.plain_step good formed low code sp blind integers next hx choices)
-  | enter code _ bare next => exact lift (h.enter_step good formed code bare next hx choices)
+    exact lift (h.plain_step good formed hw low code sp blind integers next hx choices)
+  | enter code _ bare next => exact lift (h.enter_step good formed code bare hw next hx choices)
   | leave code _ whole next => exact lift (h.leave_step good formed code whole next hx choices)
-  | own form code inside sp next => exact lift (h.own_step good formed form code inside sp next hx choices)
+  | own form code inside sp next => exact lift (h.own_step good formed form code inside sp hw next hx choices)
   | argument form code linked inside sp next =>
-    exact lift (h.argument_step good formed form code linked inside sp next hx choices)
-  | store form code clear next => exact lift (h.store_step good formed deep form code clear next hx choices)
+    exact lift (h.argument_step good formed form code linked inside sp hw next hx choices)
+  | store form code clear next => exact lift (h.store_step good len formed deep form code clear hw next hx choices)
   | read form place code clean sp next =>
-    exact lift (h.read_step good formed form place code clean sp next hx choices)
+    exact lift (h.read_step good formed form place code clean sp hw next hx choices)
   | write form place code clean source next =>
-    exact lift (h.write_step good formed form place code clean source next hx choices)
-  | readVar form code place sp next => exact lift (h.readVar_step good formed form code place sp next hx choices)
+    exact lift (h.write_step good len formed form place code clean source hw next hx choices)
+  | readVar form code place sp next => exact lift (h.readVar_step good formed form code place sp hw next hx choices)
   | writeVar form code place source next =>
-    exact lift (h.writeVar_step good formed form code place source next hx choices)
-  | «variable» code place sp next => exact lift (h.variable_step good formed code place sp next hx choices)
-  | symbol code place sp next => exact lift (h.symbol_step good formed code place sp next hx choices)
-  | outside code undefined sp next => exact lift (h.outside_step good formed code undefined sp next hx choices)
+    exact lift (h.writeVar_step good len formed form code place source hw next hx choices)
+  | «variable» code place sp next => exact lift (h.variable_step good formed code place sp hw next hx choices)
+  | symbol code place sp next => exact lift (h.symbol_step good formed code place sp hw next hx choices)
+  | outside code undefined sp next => exact lift (h.outside_step good formed code undefined sp hw next hx choices)
   | absolute code place fixed sp next =>
-    exact lift (h.absolute_step good formed code place fixed sp next hx choices)
+    exact lift (h.absolute_step good formed code place fixed sp hw next hx choices)
   | callAny checked code clean next =>
-    exact lift (h.callAny_step good formed deep' (fair checked) code clean next hx choices)
+    exact lift (h.callAny_step good len formed hw deep' (fair checked) code clean next hx choices)
   | tailAny checked code clean result restored =>
-    exact lift (h.tailAny_step good formed (fair checked) code clean result restored hx choices)
-  | narrow checked sp next => exact lift (h.narrow_step good formed (fair checked) sp next hx choices)
+    exact lift (h.tailAny_step good formed (fair checked) code clean result restored hw hx choices)
+  | narrow checked sp next => exact lift (h.narrow_step good formed (fair checked) sp hw next hx choices)
   | readAny checked form place code sp next =>
-    exact lift (h.readAny_step good formed (fair checked) form place code sp next hx choices)
+    exact lift (h.readAny_step good len formed (checked.imp_left fair) form place code sp hw next hx choices)
   | writeAny checked form place code next =>
-    exact lift (h.writeAny_step good len formed deep (fair checked) form place code next hx choices)
+    exact lift (h.writeAny_step good len formed deep (checked.imp_left fair) form place code hw next hx choices)
   | string checked form code count next =>
     exact lift (h.string_step good len formed deep (fair checked) form code count next hx choices)
-  | loadV form code place next => exact lift (h.loadV_step good formed form code place next hx choices)
+  | loadV form code place next => exact lift (h.loadV_step good formed form code place hw next hx choices)
   | storeV form code place source next =>
-    exact lift (h.storeV_step good formed form code place source next hx choices)
-  | spillV form code clear next => exact lift (h.spillV_step good formed deep form code clear next hx choices)
+    exact lift (h.storeV_step good len formed form code place source hw next hx choices)
+  | spillV form code clear next => exact lift (h.spillV_step good len formed deep form code clear hw next hx choices)
   | anyV checked form place code next =>
-    exact lift (h.anyV_step good len formed deep (fair checked) form place code next hx choices)
-  | constant form code place next => exact lift (h.constant_step good formed form code place next hx choices)
+    exact lift (h.anyV_step good len formed deep (checked.imp_left fair) form place code hw next hx choices)
+  | constant form code place next => exact lift (h.constant_step good formed form code place hw next hx choices)
   | compare checked kind low code sp blind next =>
-    exact lift (h.compare_step good formed deep (checked.imp_left fair) kind low code sp blind next hx choices)
+    exact lift (h.compare_step good formed deep (checked.imp_left fair) kind low code sp blind hw next hx choices)
   | table lea load add jump temps small entry place whole goals =>
     exact lift (h.table_step good formed hc lea load add jump temps small entry place whole goals hx choices)
-  | jump code label next => exact lift (h.jump_step good formed hc code label next hx choices)
+  | jump code label next => exact lift (h.jump_step good formed hc code label hw next hx choices)
   | branch code known label next other =>
-    exact lift (h.branch_step good formed hc code known label next other hx choices)
-  | call code member goal next => exact lift (h.call_step good formed deep' code member goal next hx choices)
+    exact lift (h.branch_step good formed hc code known label hw next other hx choices)
+  | call code member goal next => exact lift (h.call_step good len formed hw deep' code member goal next hx choices)
   | tail code member goal result restored =>
-    exact lift (h.tail_step good formed code member goal result restored hx choices)
-  | callOut code member goal next => exact h.callOut_step good formed deep' code member goal next hx choices
+    exact lift (h.tail_step good formed code member goal result restored hw hx choices)
+  | callOut code member goal next => exact h.callOut_step good len formed deep' code member goal next hx choices
   | tailOut code member goal result restored =>
     exact h.tailOut_step good formed code member goal result restored hx choices
   | ret code restored result => exact h.ret_step good formed code restored result hx choices
@@ -178,7 +178,7 @@ theorem Match.copied {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
     (hc : Raw.copyAt H ge rs = some (r,a,b,w)) (hx : Raw.copy ge r a b w rs m = some st')
     (deep : E.Deep (.State rs m)) (guard : Guard E.table E.vars ge (.State rs m) true) (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (loaded E.bias (addresses E.table (.State rs m))) t ∧ Arrives E st' t := by
-  obtain ⟨f,k,l,A,e,cs,hl,hA,h⟩ := h
+  obtain ⟨f,k,l,A,e,cs,hl,hA,h,hw⟩ := h
   obtain ⟨no,yes⟩ := Match.copyAt good len marks h hl hA
   have mark : l.mark = true := by
     cases hm : l.mark with
@@ -212,7 +212,7 @@ theorem Match.copied {E : Env} {ge : genv} (good : E.Good ge) (len : ∀ f ∈ E
       · intro r' a' b' n' hp
         cases form.symm.trans hp
         exact ⟨.inl h1,.inl h2⟩
-    obtain ⟨t,ht,hm⟩ := h.pair_step good len formed deep fair form load source store target sp free next hx choices
+    obtain ⟨t,ht,hm⟩ := h.pair_step good len formed deep fair form load source store target sp free hw next hx choices
     exact ⟨t,ht,.inl hm⟩
 
 theorem Done.stuck {E : Env} {ge : genv} {rs m s st'} (h : Done E rs m s)

@@ -357,7 +357,7 @@ theorem Stack.move {E : Env} {m m' mm e cs args result p} (h : Stack E m mm e cs
   induction h with
   | base hs => exact .base (E := E.move p) hs
   | call t l a b asm ret fr k room _ ih =>
-    refine .call (E := E.move p) t l a ⟨b.link,b.plain,?_,b.short,b.stale⟩ asm ret (fr.move hp) k room ih
+    refine .call (E := E.move p) t l a ⟨b.link,b.plain,?_,b.short,b.stale,b.wide⟩ asm ret (fr.move hp) k room ih
     change ∀ r, _ → _ ∧ Clean (E.w.move p) _ _ ∨ _
     rw [hp.clean]
     exact b.clean

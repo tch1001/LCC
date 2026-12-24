@@ -38,7 +38,7 @@ structure Linked (p : Asm.program) (T : List Fn) (V : List Var) : Prop where
   sound : ∀ f ∈ T, f.Sound T V
   lengths : ∀ f ∈ T, f.lines.length < 2^64
   /-- Registers hold no pointer at the start except RSP. -/
-  main : ∃ f ∈ T, f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = []
+  main : ∃ f ∈ T, f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = [] ∧ f.wide = []
   /-- Link-time addresses leave room for a stack above them. -/
   bounded : ∀ f ∈ T, ∀ x ∈ f.texts, x.1 + x.2.length ≤ 2^45
   extent : ∀ v ∈ V, v.addr + v.size ≤ 2^45
@@ -447,7 +447,7 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
     exact (Genv.globalenv p).genv_symb_range hs
   have good := h.good entry limit fresh new old room
   refine ⟨good,?_⟩
-  obtain ⟨f,hf,hid,hargs,hgiven,hbrief⟩ := h.main
+  obtain ⟨f,hf,hid,hargs,hgiven,hbrief,hwide⟩ := h.main
   obtain ⟨fn,hsym,_,_⟩ := h.function f hf
   rw [hid] at hsym
   obtain ⟨_,_,old,hacc⟩ := storev_inv hst
@@ -500,8 +500,8 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
     have := entry.data v hv
     unfold Machine.Holds at this
     rwa [this] at hget
-  refine Facts.arrive (f := f) (k := 0) (pc := 0) (A := .entry f.given f.brief) (e := 0)
-    (cs := bank (entryRegs p (.Vptr b (ofs 0)) .Vundef) s) ?_ (h.sound f hf).entry
+  refine Facts.flow (f := f) (k := 0) (pc := 0) (A := .entry f.given f.brief f.wide) (e := 0)
+    (cs := bank (entryRegs p (.Vptr b (ofs 0)) .Vundef) s) ?_ (.none hwide) (h.sound f hf).entry
   have undef : ∀ r, r ≠ .RSP → entryRegs p (.Vptr b (ofs 0)) .Vundef (.IR r) = .Vundef := by
     intro r hr
     simp [entryRegs, Pregmap.set, Pregmap.init, hr]
@@ -634,7 +634,7 @@ theorem Linked.begins_with {p : Asm.program} {T V} (h : Linked p T V) {bias dept
     rw [undef r fun e => hgiven (by rw [e] at hr; exact hr)]
     trivial
   · intro r hr
-    rw [show (Abs.entry f.given f.brief).short = f.brief from rfl, hbrief] at hr
+    rw [show (Abs.entry f.given f.brief f.wide).short = f.brief from rfl, hbrief] at hr
     exact nomatch hr
 
 theorem Linked.begins {p : Asm.program} {T V} (h : Linked p T V) {bias depth s}

@@ -496,7 +496,7 @@ theorem Stack.renew {E : Env} {m mm e cs args result} (h : Stack E m mm e cs arg
   induction h with
   | base hs => exact .base (E := E.renew mm') hs
   | call t l a b asm ret fr k room _ ih =>
-    exact .call (E := E.renew mm') t l a ⟨b.link,b.plain,b.clean,b.short,b.stale⟩ asm ret (fr.renew mm') k room ih
+    exact .call (E := E.renew mm') t l a ⟨b.link,b.plain,b.clean,b.short,b.stale,b.wide⟩ asm ret (fr.renew mm') k room ih
 
 theorem Stack.eight {E : Env} {m mm e cs args result} (h : Stack E m mm e cs args result) : 8 ≤ e ∨ e = 0 := by
   cases h with

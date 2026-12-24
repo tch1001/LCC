@@ -128,7 +128,7 @@ theorem Enough.deep {F : Service} {H : Raw.Marks} {p : Asm.program} {depth : Nat
 theorem gates_matched {E : Env} {ge : genv} (good : E.Good ge) {st s} (h : Match E st s) : gates E.table st = [] := by
   cases st with
   | State rs m =>
-  obtain ⟨f,k,l,A,e,cs,_,_,h⟩ := h
+  obtain ⟨f,k,l,A,e,cs,_,_,h,_⟩ := h
   unfold gates
   dsimp only
   rw [h.pc]
@@ -802,7 +802,7 @@ theorem Runs.waits {heap H mem rs m s} (r : Runs p T V D b bias depth s₀ heap 
       ∃ x, Waits (((env T V b bias depth s₀ true).with h).renew mem) rs m s x := by
     intro h ext room
     have good := r.good h room
-    rcases r.arrives h ext room with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,hw⟩
+    rcases r.arrives h ext room with ⟨f,k,l,A,e,cs,_,_,h,_⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,hw⟩
     · exfalso
       rw [h.pc] at hpc
       injection hpc with hb
@@ -1052,7 +1052,7 @@ theorem Runs.step {heap H mem st s st' t} (r : Runs p T V D b bias depth s₀ he
     rw [Raw.tick_open hcopy] at one
     rcases Open.tick_inv one with ⟨closed,rfl⟩ | hcall
     · have unmarked : Unmarked T (.State rs m) := by
-        obtain ⟨f,k,l,A,e,cs,hline,hA,h⟩ := arr.matched good closed
+        obtain ⟨f,k,l,A,e,cs,hline,hA,h,_⟩ := arr.matched good closed
         intro f' k' l' A' hs' hl' hA'
         have hk := (List.getElem?_eq_some_iff.mp hline).1
         have hlen := hl.lengths f h.table
@@ -1187,7 +1187,7 @@ theorem Path.answers {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V)
     cases sf with
     | State rs' m' =>
     obtain ⟨hpc,hax,_⟩ := exitAt_iff.mp exit
-    rcases r'.arrives heap (Extends.refl _) r'.room with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs₁,m₁,he,h⟩ | ⟨rs₁,m₁,x,he,h⟩
+    rcases r'.arrives heap (Extends.refl _) r'.room with ⟨f,k,l,A,e,cs,_,_,h,_⟩ | ⟨rs₁,m₁,he,h⟩ | ⟨rs₁,m₁,x,he,h⟩
     · rw [h.pc] at hpc
       exact nomatch hpc
     · cases he

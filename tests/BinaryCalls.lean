@@ -34,6 +34,11 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms compare_longs_rel
 #print axioms compare_clean_rel
 #print axioms Active.write
+-- Ranges of data of active frames in registers: kept by a store into such data, and what an access through one finds.
+#print axioms Active.stays
+#print axioms Wide.aimed
+#print axioms Wide.take
+#print axioms Facts.pair_step
 #print axioms guarded_sound
 #print axioms survey_safe
 #print axioms checkRun_sound
@@ -60,7 +65,6 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Scene.moves
 #print axioms Facts.string_step
 #print axioms copied_sound
-#print axioms Facts.pair_step
 #print axioms fairPair_sound
 #print axioms Image.Table.recalls
 #print axioms checkImageRaw_answers
@@ -263,7 +267,7 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [{ id := f, given, brief := [], result := {} }] (fun _ => false) given [] asm),false,[],pool,[]⟩
+  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [{ id := f, given, brief := [], result := {} }] (fun _ => false) given [] asm),false,[],pool,[],[]⟩
 /-- One variable of 16 bytes. -/
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0),false⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
@@ -350,7 +354,17 @@ private def put : Asm.Instruction × Bytes := (.Pmovl_mr (through 4) .RDX,[0x89,
 #guard !accepted [put,ret]
 #guard accepted [put,ret] 0 [1]                                -- if all callers promise it
 #guard !accepted [enter,again,leave,put,ret] 0 [1]             -- not after a call
-#guard !accepted [enter,(.Pmovl_ri .RCX 0,[0xb9,0,0,0,0]),(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),put,leave,ret]
+-- The data of the frame through its address: inside of the data, not past
+-- its end, not below it, and not once the register was changed.
+private def past : Asm.Instruction × Bytes := (.Pmovl_mr (through 8) .RDX,[0x89,0x51,8])
+#guard accepted [enter,(.Pmovl_ri .RCX 0,[0xb9,0,0,0,0]),(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),put,leave,ret]
+#guard !accepted [enter,(.Pmovl_ri .RCX 0,[0xb9,0,0,0,0]),(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),past,leave,ret]
+#guard !accepted [enter,(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),(.Pmovq_mr (through 4) .RDX,[0x48,0x89,0x51,4]),
+  leave,ret]
+#guard !accepted [enter,(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),(.Pmovl_mr (through (-4)) .RDX,[0x89,0x51,0xfc]),
+  leave,ret]
+#guard !accepted [enter,(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),(.Paddq_ri .RCX 4,[0x48,0x83,0xc1,4]),put,leave,ret]
+#guard !accepted [enter,(.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24]),leave,put,ret]   -- frame given back
 #guard accepted [address,(.Paddq_ri .RCX 4,[0x48,0x83,0xc1,4]),put,ret]
 -- An index is an integer, but an unknown one might be a stack address.
 private def index (r : Ireg) (b : Nat) : Asm.Instruction × Bytes :=
@@ -447,19 +461,25 @@ private def bc := text 2 0x2001 [98,99,0]
 
 /-! ## Conditions on the run -/
 private def local_ : Asm.Instruction × Bytes := (.Pleaq .RCX (sp 0),[0x48,0x8d,0x0c,0x24])
--- Through a pointer to a local variable, and through an unknown one.
-#guard conditional [enter,local_,put,leave,ret]
+-- Through a pointer to a local variable past the end of the data, and
+-- through an unknown one. Inside of the data no condition is needed.
+#guard accepted [enter,local_,put,leave,ret]
+#guard conditional [enter,local_,past,leave,ret]
 #guard conditional [put,ret]
 #guard conditional [compared,ret]
 #guard conditional [address,keep,ret]
 -- Never where a certificate keeps the register of a caller.
 #guard !conditional [enter,save,clobber,local_,put,restore,leave,ret]
 private def wide (n : Nat) (i : Asm.Instruction) : Asm.Instruction × Bytes := (i,[0x48,0x83,n,16])
-#guard conditional [wide 0xec (.Psubq_ri .RSP 16),save,clobber,(.Pleaq .RCX (sp 8),[0x48,0x8d,0x4c,0x24,8]),put,
+#guard accepted [wide 0xec (.Psubq_ri .RSP 16),save,clobber,(.Pleaq .RCX (sp 8),[0x48,0x8d,0x4c,0x24,8]),put,
+  restore,wide 0xc4 (.Paddq_ri .RSP 16),ret]
+#guard conditional [wide 0xec (.Psubq_ri .RSP 16),save,clobber,(.Pleaq .RCX (sp 8),[0x48,0x8d,0x4c,0x24,8]),past,
   restore,wide 0xc4 (.Paddq_ri .RSP 16),ret]
 -- A changed instruction is refused in spite of the condition.
-#guard !conditional [enter,local_,(put.1,[0x89,0x51,5]),leave,ret]
-#guard !conditional [enter,local_,(put.1,[0x89,0x59,4]),leave,ret]
+#guard !conditional [enter,local_,(past.1,[0x89,0x51,9]),leave,ret]
+#guard !conditional [enter,local_,(past.1,[0x89,0x59,8]),leave,ret]
+#guard !accepted [enter,local_,(put.1,[0x89,0x51,5]),leave,ret]
+#guard !accepted [enter,local_,(put.1,[0x89,0x59,4]),leave,ret]
 
 -- A string move counts with 64 bits, and only 32 are known in Asm. It loses
 -- all three registers.
@@ -533,7 +553,7 @@ above: RSP at offset 96 with data in [104,112), called from a frame of 16
 bytes at offset 120 with data in [128,136). -/
 
 private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
-private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],{},[⟨.Pret,some inner,0,[0],false,false⟩],false,[],[],[]⟩
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],{},[⟨.Pret,some inner,0,[0],false,false⟩],false,[],[],[],[]⟩
 private def stackMemory : Option LCC.Mem := do
   let (m,b) := Mem.alloc Mem.empty 0 200
   Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)

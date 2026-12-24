@@ -53,7 +53,7 @@ theorem Arrives.returned {T V b bias depth s full u t stk n} (h : Arrives (env T
   cases u with
   | State rs m =>
   obtain ⟨hpc,hax,_⟩ := exitAt_iff.mp exit
-  rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,h⟩
+  rcases h with ⟨f,k,l,A,e,cs,_,_,h,_⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,h⟩
   · rw [h.pc] at hpc
     exact nomatch hpc
   · cases he
@@ -140,7 +140,7 @@ def certified (p : Asm.program) (T : List Fn) (V : List Var) : Bool :=
     V.all (fun v => !v.shared || match Genv.find_var_info (Genv.globalenv p) v.block with
       | some g => g.gvar_readonly
       | none => true) &&
-    T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = [])
+    T.any fun f => decide (f.id = p.prog_main ∧ f.args = 0 ∧ rsp ∉ f.given ∧ f.brief = [] ∧ f.wide = [])
 
 theorem certified_sound {p : Asm.program} {T V} (h : certified p T V = true)
     (functions : ∀ f ∈ T, ∃ fn, Genv.find_symbol (Genv.globalenv p) f.id = some f.block ∧

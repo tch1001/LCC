@@ -373,6 +373,76 @@ run       3  code of __compcert_i64_dtou or _utod            55 57 79
 A program appears in every class of which it has a line. With `-lines` the script prints each guarded line with the
 facts of its certificate.
 
+After two steps of this lane (numbers in registers at 8db9b85, ranges of frame data in registers after it), counted by
+the same script on 2026-12-24:
+
+```
+programs: 84, static: 48, with a run of the Asm at best: 25, refused: 11
+refused   5  not certified (va_arg, variadic definitions)    22 51 65 75 76
+refused   2  instruction without a machine form (bsr)        67 82
+refused   1  call through a register that is not clean       49
+refused   2  volatile variable                               61 80
+refused   1  function iabs (variadic)                        63
+run      15  load through a pointer with an index            09 27 30 36 44 45 46 54 57 58 62 66 68 71 77
+run      10  store through a pointer with an index           09 27 30 36 44 45 46 68 71 77
+run       9  comparison or difference of addresses           10 12 27 50 55 58 70 71 77
+run       8  load through a pointer                          10 12 27 36 45 46 50 71
+run       4  call through a register                         31 70 78 81
+run       4  copy of bytes through an unknown address        53 62 77 78
+run       3  store through a pointer                         36 45 46
+run       2  string move                                     68 77
+run       3  code of __compcert_i64_dtou or _utod            55 57 79
+```
+
+52 became static with the first step, 11, 21 and 39 with the second. No image went the other way: the two outputs
+were compared line by line (168 images). In the programs that still need a run the guarded lines became fewer
+(10: 6 to 2, 78: 19 to 5, 53: 6 to 3, 45: 52 to 44).
+
+### Numbers in registers (8db9b85)
+
+`Abs.after` now knows that MOV, LEA, ADD, SUB and CMOV give a number when all their operands are numbers
+(`derived`, `Scalar.addl`, `Scalar.subl`). Before, only the results of 32-bit instructions and of loads of small
+chunks were numbers, so that `cmpq` on a pointer difference kept in a 64-bit register was guarded.
+
+### Ranges of frame data in registers (`Abs.wide`)
+
+A certificate may now say of a register that it holds the address of N bytes of data of an active frame
+(`Abs.wide : List (Reg × Nat)`), and a function may require this of its callers (`Fn.wide`, checked by `Meets` at
+every direct call and tail call, and by the guard of an indirect one). A range starts at `leaq c(%rsp), r` when `c`
+lies in the data area of the frame (`Abs.aims`: N is the distance to the end of the area), it is copied by
+`mov r, r'`, and it ends when the register is written, at a call (caller-saved or not), at `leave`, at a string
+move, and at a jump table. A load, a store, a vector move and either side of a copy of bytes through
+`c(r)` with `c + size ≤ N` need no guard any more (`Abs.Aimed`; rules `readAny`, `writeAny`, `anyV`, `Paired`).
+
+What is proved: the invariant `Wide E rs m A e` (Simulation.lean) is a conjunct of `Match`. It says that every
+register of `A.wide` holds a stack address at a position `j` for which `Active` (the same predicate the guards use:
+the data area of the function or of a caller found through the return addresses in Asm memory) gives bounds
+`lo ≤ outer - j` and `outer - j + N ≤ hi`. It is kept by every rule (`Fn.Flows` instead of `Fn.Reaches`; the six rules
+which end all ranges still use `Reaches`, whose next line may claim none). The two lemmas that carry the weight are
+`Active.stays` (Frames.lean: a store into the data of an active frame keeps the data areas of all active frames,
+because the return addresses which lead to them are elsewhere) and `Wide.aimed` (Pointer.lean: an access through a
+range is inside `Active` bounds, which is what `Readable`, `Writable`, `From` and `Into` ask of a guarded line). At a
+call the callee sees the range one frame up (`Active.enter` in `Facts.push`), at a tail call the frame is empty
+and the range belongs to a caller (`Wide.take`, `Active.lifted`).
+
+Limits, each with the reason:
+
+* Nothing with an index (`(r, i, 4)`), and nothing after `add` or `lea` on the register: there is no bound for the
+  index, and `p + 4` may be past the end. The classes "with an index" above are all of this kind.
+* A range does not survive a call. For a register which the callee saves this could be proved (the frames above do not
+  change), but `Resumes` would have to carry it; not done.
+* After a copy of bytes into a range all ranges are forgotten (`Abs.through`), except when the target is in the own
+  frame through RSP. `Wide.stays` would allow to keep them.
+* A range is not put into memory: a spilled pointer to a local is an unknown value after the reload.
+* The inference (untrusted, `Infer.lean`) gives a function the least range over all its call sites, and gives a range
+  up when it shrinks a second time, so that the number of rounds stays bounded (64 per function instead of 34).
+
+Tests: three `#guard`s of `tests/BinaryCalls.lean` said that a store through the address of a local is refused without
+a run, which was the old limit. They now say that it is accepted inside the data, and six new ones say that it is
+refused past the end, before the start, with a wider chunk, after `add`, after `leave`, and that those lines are still
+accepted under the condition on the run. `tests/binary-calls.sh` has 11 and 21 in its first list (no run needed) and
+52 and 74 under `-print`; see the log for the failure this repairs.
+
 What each class would need:
 
 * *Pointers with an index, and pointers read from memory* (`a[i]`, `p->next`, `*p++` in a loop). The condition of the
@@ -382,7 +452,8 @@ What each class would need:
   is a consequence of the memory safety of the source program only, and it has to come through the compiler: the
   invariant of `Stackingproof` (a Linear stack block is the data area `[fe_stack_data, ...)` of the Mach frame) would
   have to be exported as a property of the Asm run. Those modules are frozen. The request is on the board. Without it
-  the checker would need bounds on indices (intervals and loop conditions), which was not attempted.
+  the checker needs bounds on indices (intervals and loop conditions). For loops with a constant bound over an array
+  of the own frame the pieces are there since the ranges above: 09, 54 and 66 have one or two such lines and nothing else.
 * *Calls through a register*. The Asm value has to be the first instruction of a function. A clean code pointer is
   related to the machine word `address + offset`, where the offset of Asm counts instructions and that of the machine
   bytes, so offset 0 is needed and `Clean` does not give it: `leaq 1(%r8), %r8` keeps a register clean. The pointers of 31, 78 and 81 are read
@@ -449,3 +520,12 @@ What each class would need:
 * 2026-12-24 16:20 · Takeover by another agent. Tip b823fd7, clean tree. `lake build LCC`: "Build completed
   successfully (3026 jobs)". The result of the second half of `tests/binary-calls.sh` of the entry above was never
   recorded. `tests/binary-survey.sh` and `tests/BinaryCallsSurvey.lean`: the table of refusals above.
+* 2026-12-24 16:55 · 0a317b4 survey, 8db9b85 numbers by MOV, LEA, ADD, SUB, CMOV: 45 static. The full
+  `tests/binary-calls.sh` at 8db9b85 FAILED after 26 minutes with status 1, "uncaught exception: conditions are not
+  needed", at 52_strlib: the default list had 52 under `-run-print`, and the test refuses a program listed as
+  needing a run when the static check accepts it. Everything before it in the list passed. 74 was in the same list
+  and static already at b823fd7, so the second half of the run mentioned at 16:05 cannot have passed either.
+* 2026-12-24 18:20 · Ranges of frame data in registers: 48 static (11, 21, 39). `lake build LCC`: "Build completed
+  successfully (3026 jobs)". `tests/BinaryCalls.lean` passes with the changed and new guards.
+  `tests/binary-calls.sh -pair 11 21 -print 52 74`: status 0 (8 images, all mutations rejected). The default
+  lists are repaired.

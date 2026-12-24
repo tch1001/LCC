@@ -67,6 +67,12 @@ theorem Facts.loadedV {E : Env} {rs m s f k A e cs} {pc : Nat} {pc' : Int} {d : 
   (h.assignV (rs' := nextinstr_nf (Pregmap.set (.FR d) v rs)) hv (if_pos rfl) (fun _ hr => if_neg fun e => hr (Preg.FR.inj e)) (fun _ => rfl) rfl
     fun _ => clear_flags).fresh clear_flags
 
+/-- An assignment to a vector register leaves the ranges. -/
+theorem Wide.setV {E : Env} {rs rs' : regset} {m A B e} {d : Freg} {v : Val} (h : Wide E rs m A e)
+    (hr : ∀ r : Ireg, rs' (.IR r) = Pregmap.set (.FR d) v rs (.IR r)) (hf : B.frame = A.frame)
+    (ha : B.area = A.area) (hw : B.wide = A.wide) : Wide E rs' m B e :=
+  h.move hf ha fun _ hx => ⟨hw ▸ hx,fun r _ => (hr r).trans (if_neg nofun)⟩
+
 /-! ## Addresses -/
 
 /-- The machine address of an operand in a variable. -/
@@ -122,7 +128,7 @@ theorem Facts.loadV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     {pc size : Nat} {i d ch a op rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : accessV i = some (true,d,ch,a)) (code : f.fetch pc = some ⟨size,op⟩)
     (place : Local E.table E.vars f A (pc+size) (width ch) (moveV true ch d) a op)
-    (next : f.Reaches (k+1) A.fresh (pc+size))
+    (wide : Wide E rs m A e) (next : f.Flows (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hs,hex⟩ := accessV_load form
@@ -132,34 +138,36 @@ theorem Facts.loadV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
   rw [moveV_load hs] at hop
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
-    (h.loadedV hv).arrive next⟩
+    (h.loadedV hv).flow (wide.setV (d := d) (v := v) (fun _ => rfl) rfl rfl rfl) next⟩
 
-theorem Facts.storeV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+theorem Facts.storeV_step {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs fn}
     {pc size : Nat} {i r ch a op rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : accessV i = some (false,r,ch,a)) (code : f.fetch pc = some ⟨size,op⟩)
     (place : Global E.table E.vars f A (pc+size) (moveV false ch r) a op) (source : Calls.small ch = true)
-    (next : f.Reaches (k+1) A.fresh (pc+size))
+    (wide : Wide E rs m A e) (next : f.Flows (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := accessV_store form
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_storeV_inv hx
   obtain ⟨x,hop,ha,hk⟩ := place.found good h (choices 0)
-  exact h.data_store good formed hc code choices hop ha hk (h.floats r) hst (.inl source) next
+  exact h.data_store good len formed hc code choices hop ha hk (h.floats r) hst (.inl source) wide next
 
-theorem Facts.spillV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+theorem Facts.spillV_step {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs fn}
     {pc size : Nat} {i r ch rs' m'} {o : Nat} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (deep : E.Deep (.State rs m))
     (form : accessV i = some (false,r,ch,.Addrmode (some .RSP) none (.inl (o : Nat))))
     (code : f.fetch pc = some ⟨size,.move (moveV false ch r) ⟨some rsp,none,(o : Nat)⟩⟩)
-    (clear : A.Clear o (width ch)) (next : f.Reaches (k+1) (A.spilled ch o) (pc+size))
+    (clear : A.Clear o (width ch)) (wide : Wide E rs m A e) (next : f.Flows (k+1) (A.spilled ch o) (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨hc,hex⟩ := accessV_store form
   rw [hex] at hx
   obtain ⟨hst,rfl⟩ := exec_storeV_inv hx
-  refine h.stack_store (B := A.spilled ch o) good formed deep hc code choices rfl (h.floats r) clear hst
-    ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ (fun _ _ h => .inl h) (fun _ h => .inl h) ?_ next
+  refine h.stack_store (B := A.spilled ch o) good len formed deep hc code choices rfl (h.floats r) clear hst
+    ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ (fun _ _ h => .inl h) (fun _ h => .inl h) ?_ wide ⟨rfl,fun _ hx => hx⟩ next
   intro p hp
   change p ∈ (if _ then _ else _) at hp
   split at hp
@@ -171,32 +179,40 @@ theorem Facts.spillV_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A
 theorem Facts.anyV_step {E : Env} {ge : genv} (good : E.Good ge)
     (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs fn}
     {pc size : Nat} {i load r ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
-    (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
+    (deep : E.Deep (.State rs m)) (fair' : Fair E.table E.vars ge rs m A i ∨ A.Aimed (width ch) a)
     (form : accessV i = some (load,r,ch,a)) (place : address a = some x)
-    (code : f.fetch pc = some ⟨size,.move (moveV load ch r) x⟩) (next : f.Reaches (k+1) A.fresh (pc+size))
+    (code : f.fetch pc = some ⟨size,.move (moveV load ch r) x⟩) (wide : Wide E rs m A e)
+    (next : f.Flows (k+1) A.fresh (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  unfold Fair at fair
-  rw [accessV_access form] at fair
-  have fair := fair.2.2.2.2.1 _ _ _ _ form
+  have fair : Fair E.table E.vars ge rs m A i → if load then Readable E.vars rs m (width ch) (eval_addrmode64 ge a rs)
+      else Writable E.table E.vars rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs) := fun fair => by
+    unfold Fair at fair
+    rw [accessV_access form] at fair
+    exact fair.2.2.2.2.1 _ _ _ _ form
   have ha := address_eval ge place h.regs
   cases load with
   | true =>
     obtain ⟨hc,hs,hex⟩ := accessV_load form
     rw [hex] at hx
     obtain ⟨v,hl,rfl,rfl⟩ := exec_loadV_inv hx
+    have fair := fair'.elim fair fun aim => h.aimed_readable good len formed wide hc aim hl
     have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
     have hv := h.readable_value good hc fair ha hl
     have hop : Op.exec (.move (moveV true ch r) x) (E.at f (pc+size)) (choices 0) s = some { s with
       rip := E.at f (pc+size), xmm := set s.xmm (fnum r) (got ch s.mem (x.eval s.regs).toNat) } :=
         congrArg some (moveV_load hs)
     exact ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq hop,
-      (h.loadedV hv).arrive next⟩
+      (h.loadedV hv).flow (wide.setV (d := r) (v := v) (fun _ => rfl) rfl rfl rfl) next⟩
   | false =>
     obtain ⟨hc,hex⟩ := accessV_store form
     rw [hex] at hx
     obtain ⟨hst,rfl⟩ := exec_storeV_inv hx
-    exact h.any_store good len formed deep hc fair code choices rfl ha (h.floats r) hst next
+    refine h.any_store good len formed deep hc ?_ code choices rfl ha (h.floats r) hst wide next
+    rcases fair' with fair' | aim
+    · exact .inl (fair fair')
+    · obtain ⟨i,lo,hi,he,act,l1,l2,_,_⟩ := h.aimed good len formed wide hc.width.1 aim
+      exact .inr ⟨i,lo,hi,he,act,l1,l2⟩
 
 /-! ## Constants -/
 
@@ -289,7 +305,7 @@ theorem pooled_exec {i mv n} {x : Word} (form : pooled i = some (mv,n,x)) {ge f 
 theorem Facts.constant_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {i mv n x disp rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (form : pooled i = some (mv,n,x)) (code : f.fetch pc = some ⟨size,.rip mv disp⟩)
-    (place : Calls.Holds f (pc+size) disp n.bytes x) (next : f.Reaches (k+1) A (pc+size))
+    (place : Calls.Holds f (pc+size) disp n.bytes x) (wide : Wide E rs m A e) (next : f.Flows (k+1) A (pc+size))
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
   obtain ⟨⟨a,ys⟩,hm,ha,hy⟩ := place
@@ -321,6 +337,6 @@ theorem Facts.constant_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   refine ⟨_,run_one (choices := choices) good h.table hsmall code h.outside h.rip h.rsp_eq (congrArg some hop),?_⟩
   exact (h.assignV (rs' := nextinstr (Pregmap.set (.FR d) v rs)) hv (if_pos rfl) (fun _ hr => if_neg fun e => hr (Preg.FR.inj e)) (fun _ => rfl) rfl
-    fun hb c n h' => h.flags hb c n h').arrive next
+    fun hb c n h' => h.flags hb c n h').flow (wide.setV (d := d) (v := v) (fun _ => rfl) rfl rfl rfl) next
 
 end LCC.Binary.Calls

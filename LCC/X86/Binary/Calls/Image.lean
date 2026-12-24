@@ -69,7 +69,7 @@ def Helper.size (k : Helper) : Nat := (k.code.map Prod.fst).foldl max 0 + 1
 
 /-- Distances of the constants from the instructions which read them. -/
 def displacements (body : Bytes) : List Int :=
-  [0,16,29].map fun pc => match Calls.Fn.fetch ⟨.xH,.xH,0,body,0,[],{},[],false,[],[],[]⟩ pc with
+  [0,16,29].map fun pc => match Calls.Fn.fetch ⟨.xH,.xH,0,body,0,[],{},[],false,[],[],[],[]⟩ pc with
     | some ⟨_,.constantV _ _ disp⟩ | some ⟨_,.constant _ _ disp⟩ => disp
     | _ => 0
 
@@ -181,7 +181,7 @@ def tabular (t : Reg) : Option Instruction → Bool
 def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List Nat → List (Nat × Nat)
   | 0, _, _ => []
   | fuel+1, pc, tables =>
-    let fetch := Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],{},[],false,[],[],[]⟩
+    let fetch := Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],{},[],false,[],[],[],[]⟩
     match fetch pc with
     | none => []
     | some i =>
@@ -304,10 +304,10 @@ def Image.describe (u : Image) (H : Raw.Marks) (joins : Bool) (ps : List Proposa
         ps.find? fun p => decide (p.id = id) with
     | some (.Internal fn), some ⟨(s,g),hl⟩, some p =>
       let bytes := g.bytes u.exe s.addr s.size
-      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ joins (fun k => H b k) 0 0 fn.fn_code p.facts
+      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[],[]⟩ joins (fun k => H b k) 0 0 fn.fn_code p.facts
       if h : ((Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
           ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8) ∧ follows H b ls = true then
-        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief⟩,rfl,
+        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief,p.wide⟩,rfl,
           follows_sound h.2,s,g,hl,h.1.1.1,rfl,rfl,⟨fn,hs,hf,h.1.1.2⟩,rfl,h.1.2,xs.property,cs.property⟩
       else none
     | _, _, _ => none
