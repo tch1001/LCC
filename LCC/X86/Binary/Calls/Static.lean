@@ -738,6 +738,12 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
       (place : Named T V id a) (fixed : f.fixed = true) (sp : d ≠ .RSP)
       (next : f.Reaches (k+1) (A.fetched .Mint64 d) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pmov_rs d id)
+  /-- The address of a symbol which the image does not define, from the global
+      offset table. Nothing is known about it. -/
+  | outside {d id disp size} (code : f.fetch pc = some ⟨size,.rip (.load .b8 false (num d)) disp⟩)
+      (undefined : ∀ v ∈ V, v.id ≠ id) (sp : d ≠ .RSP)
+      (next : f.Reaches (k+1) (A.loaded .Mint64 d none) (pc+size)) :
+      Certified T V f k A pc guard [pc] (.Pmov_rs d id)
   | readAny {i d ch a x size} (checked : guard = true) (form : access i = some (.load d ch,a))
       (place : address a = some x) (code : f.fetch pc = some ⟨size,loadOp ch (num d) x⟩) (sp : d ≠ .RSP)
       (next : f.Reaches (k+1) (A.loaded ch d none) (pc+size)) : Certified T V f k A pc guard [pc] i
@@ -894,7 +900,10 @@ def certifyData (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : 
       match i, op with
       | .Pleaq d (.Addrmode none none (.inr (id,o))), .rip m disp => decide (m = .lea (num d) ∧ d ≠ .RSP) &&
           refers T V f id o (pc+size) disp && f.reaches (k+1) (A.located d) (pc+size)
-      | .Pmov_rs d id, .rip m disp => decide (m = .lea (num d) ∧ d ≠ .RSP) &&
+      | .Pmov_rs d id, .rip m disp =>
+        if m = .load .b8 false (num d) then
+          decide (d ≠ .RSP ∧ ∀ v ∈ V, v.id ≠ id) && f.reaches (k+1) (A.loaded .Mint64 d none) (pc+size)
+        else decide (m = .lea (num d) ∧ d ≠ .RSP) &&
           refers T V f id POfs.zero (pc+size) disp && f.reaches (k+1) (A.fetched .Mint64 d) (pc+size)
       | .Pmov_rs d id, .literal r n =>
         match named T V id with
@@ -1186,9 +1195,14 @@ theorem certifyData_sound {T V f k A pc guard i} (h : certifyData T V f k A pc i
     · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
       exact .variable hf (refers_sound hr) sp (Fn.reaches_sound hn)
-    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
-      exact .symbol hf (refers_sound hr) sp (Fn.reaches_sound hn)
+    · split at h
+      · next hm =>
+        subst hm
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .outside hf h.1.2 h.1.1 (Fn.reaches_sound h.2)
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨⟨rfl,sp⟩,hr⟩,hn⟩ := h
+        exact .symbol hf (refers_sound hr) sp (Fn.reaches_sound hn)
     · split at h <;> try contradiction
       next a ha =>
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
