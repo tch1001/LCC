@@ -124,8 +124,20 @@ with CompCert's passes from C:
   `ending (Csem.semantics p)` and `running` for every process started from the file; `executable_refines` says the same of
   behaviors, `executable_run` of an unfinished execution, and by `executable_safe` the process of a program without undefined
   behavior never faults. There is no premise except the stack bound when the check is off.
+- `Executable.executable_overflow` (`Overflow.lean`) needs no stack bound at all. The process has `N` bytes of stack, for any `N`,
+  and `G` bytes below them belong to no segment of the file (`margin` computes `G`: twice the largest frame, and 64 KB). Then each
+  behavior of the process is one of the C program, up to undefined behavior, or its beginning up to a point where the next
+  instruction uses an address in these `G` bytes, which ends the process with a signal. So a process with too little stack
+  never does anything wrong before it stops. `overflow_safe` is the case without undefined behavior, `overflow_run` is about
+  unfinished executions. The file is the same for each size of the stack (`executable_resize`).
+  In the proof, the program runs with a stack that includes the `G` bytes. If it needs still more, some frame's back link
+  goes there (`Expand.touches_run`, `ExpandOverflow.lean`). Up to the first use of them, the two processes are the same
+  (`Follow.lean`, `Machine/Restrict.lean`).
 - `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
-  `compileExecutable_correct` gives the bytes that the process writes and its status.
+  `compileExecutable_correct` gives the bytes that the process writes and its status. `Integration/SourceOverflow.lean`:
+  `translateAny_correct` is the same for any stack and any program that ends, recursive or not, without a premise about the
+  stack and without a run of the text: the process writes these bytes and ends with this status, or it writes the first of them and faults
+  just below its stack.
 
 `tests/AArch64Machine.lean` prints the axioms of these theorems (`propext`, `Classical.choice`, `Quot.sound`) and compares
 single encodings with LLVM's.
@@ -144,7 +156,8 @@ single encodings with LLVM's.
 - `Faithful` cannot hold for a library function whose events tell an address from the integer with the same bits,
   nor for one that calls back into the program, which CompCert's semantics does not have.
 - The loader aligns variables to 16 bytes; `_Alignas(32)` is not honoured (`tests/c/72_c11_alignas.c` prints the address).
-- A static stack bound does not exist for recursion and calls through pointers.
+- A static stack bound does not exist for recursion and calls through pointers. For such programs `executable_overflow` applies, and it
+  cannot exclude the fault.
 - The machine is sequential, with the general and the low halves of the vector registers. Floating-point results are those of
   LCC's IEEE-754 library with the AArch64 rules for NaN. Conversions of values that do not fit are undefined in C;
   the machine follows the hardware, so two programs print other values than on x86-64 (47, 57).
@@ -154,8 +167,9 @@ single encodings with LLVM's.
 
 | check | result |
 |---|---|
-| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 89 programs: 85 compiled (12 of them without a static stack bound), 77 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
-| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 8 programs accepted (lane `aarch64-front` added 3), all agree |
+| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel and garbage in all registers but SP; `main` returns or calls `exit` | 90 programs: 86 compiled (13 of them without a static stack bound), 78 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
+| the same with `STACKS="4096 16384 65536"` (`tests/aarch64-overflow.py`): each file with these stacks | 248 runs give the same result, 10 the beginning of the output and then a fault at most `margin` bytes below the stack, 0 anything else |
+| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 9 programs accepted (lane `aarch64-front` added 3), all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
