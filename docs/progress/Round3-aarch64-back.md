@@ -2,6 +2,10 @@
 
 Branch `round3/aarch64-back`. New modules in `LCC/AArch64`, on top of the lane `aarch64-front`.
 
+A second agent took the lane over on 24 December 2026. `lake build LCC` at the takeover: 3050 jobs, no error; the same number now.
+Its work is in the sections `The model against other tools`, `What the theorems assume of Linux`, `Premises of the process
+theorems`, `Upstream findings`, three rows of the test table, and the table at the end.
+
 The verified AArch64 range now ends at a Linux process: C (or, with the front end of `aarch64-front`,
 the raw source text), CompCert's passes, expansion of all pseudo-instructions, branch relaxation,
 encoding, layout, and a static ELF file whose process makes its system calls itself, from the entry point
@@ -152,6 +156,10 @@ with CompCert's passes from C:
   gives rights to whole pages and maps more. `linux_correct` and `linux_defined` hold for any rights that include those of the file;
   `linux_overflow`, `linux_units`, `linux_heap` and `linux_units_heap` want in addition that nothing is mapped in the `G` bytes below the stack,
   and that address 0 may not be written (`Rights`). `Integration/ProcessOverflow.lean`: `process_linux`, for `translateAny_correct`.
+  In these four theorems the early end is `Faults`, which has two cases: an access without the right, or a system call with a buffer that
+  the process may not use. Linux answers the second with an error code and goes on, which the model does not describe.
+  `linux_overflow_signal`, `linux_units_signal`, `linux_heap_signal` and `linux_units_heap_signal` exclude it: the early end is always
+  an access of an instruction without the right (`Rights.overflows_access`, `Rights.exhausted_access`), which ends the process with a signal.
 - `LinuxPages.lean`: the rights that Linux gives, `Elf.pages`: each page of 4, 16 or 64 KiB that meets a segment has the rights of the segment
   (never two, `maps_one`; `Elf.checkPages` is part of the writer), and the stack goes from `N` bytes below the first stack pointer up to
   any address above it. `pages_rights`: these are `Rights`, if one more page is free below the stack. `Rights.union`: other mappings do no harm,
@@ -183,6 +191,13 @@ single encodings with LLVM's.
   check the bounds of an access to a volatile variable: `(&v)[100]` is an event there and another variable on the machine.
 - Annotations, inline assembly, `CMN` with a register and block sizes for which a branch or an address does not
   fit its field are refused.
+- **Variadic functions and `printf`.** A function that is defined with `...` and reads its arguments needs `va_start`. CompCert's
+  semantics gives this builtin no meaning, and upstream expands it outside the proved part, so 22, 51, 75 and 76 of `tests/c` get no
+  file. `printf` does not need it. `tests/aarch64-elf/include/start.h` has `printf`, `puts` and the like as about 300 lines of C over
+  `putchar`: `printf(...)` is a macro that packs its arguments into an array of pairs (an integer and a double, chosen with `_Generic`)
+  and calls the ordinary function `lib_print_formatted`. The verified compiler compiles this text together with each program, from
+  the raw text for 71 of the 84 programs, so the theorems cover the formatting down to each `write` system call. Nothing about
+  `printf` is assumed. Not covered: a `printf` with the signature of the C standard, as a function.
 - `Faithful` cannot hold for a library function whose events tell an address from the integer with the same bits,
   nor for one that calls back into the program, which CompCert's semantics does not have.
 - `free` gives no memory back, so a program may take 1 GB in all of its calls of `malloc` together. `calloc` and `realloc` are C code on top
@@ -203,7 +218,10 @@ single encodings with LLVM's.
 | `MALLOC=1 tests/aarch64-elf-upstream.sh`: CompCert's `test/c` and `test/regression` with the verified `malloc` | 95 compiled, 10 refused, 91 agree with CompCert for x86-64, 4 differ for known reasons (`attribs1`: alignment by addresses; `NaNs`: the sign of a new NaN; two builtin tests of other targets) |
 | GCC's torture tests (`gcc.c-torture/execute`, 1702 files), each with the small C library in front and `MALLOC=1` | 825 compiled (19 without a static bound), 862 refused, mostly by the front end (GNU syntax, unknown `__builtin_*`); 803 agree with gcc. Of the other 22, 20 do what CompCert for x86-64 does (they need options of gcc or its vector types), `980709-1` wants a `pow` with fractional exponents, which the test library has not, and no native compiler takes `bcp-1` |
 | 160 programs of Csmith, seeds 90001 to 90160, without parameters of `main`, with the small C library in front | all compiled, with a static stack bound; 138 agree with gcc, 22 run for ever or longer than the limit natively, so there is nothing to compare |
-| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 10 programs accepted, all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output. With `LIBRARY=1 MALLOC=1` (`tests/c` with the small C library in the text): 70 of 84 accepted, 68 agree, 2 are 47 and 57 |
+| `tests/aarch64-executable.sh`: the same from raw text with a proved output | 10 programs accepted, all agree; `long/descent.c` also with 4 KB and 64 KB of stack, where it faults after the beginning of its output. With `LIBRARY=1 MALLOC=1` (`tests/c` with the small C library in the text): 71 of 84 accepted, 67 agree with gcc and 2 with CompCert for x86-64, 2 are 47 and 57 (run again on 24 December) |
+| `tests/aarch64-forms.py WORK 300 7 3`: each form of `Machine.Inst` against GNU as and ld, LLVM mc and lld, three disassemblers and Unicorn (see `The model against other tools`) | 226,200 instructions of 754 forms: 165,338 words equal those of both assemblers, 0 differ; 450,737 executions equal Unicorn's, 0 differ; 0 problems |
+| `STACKS=16384 tests/aarch64-linux.py .lake/aarch64-elf NAME=...`: the 91 files of the first row on Linux 5.15, 6.8 and 6.17 (pages of 4 KiB) and 6.8 with pages of 64 KiB, in `qemu-system-aarch64`, each with three stack limits | 1,092 runs: 1,066 with the output and status of the first row, 25 with the beginning of the output and SIGSEGV (16 KiB of stack, or `heapfull`), 1 that the kernel cannot start (16 KiB of stack and pages of 64 KiB), 0 with a problem; the first state and the system calls are as assumed in all 1,091 processes |
+| `tests/aarch64-coverage.sh`: classes of the 84 programs of `tests/c` (table at the end) | 71 from the raw text, 9 more from CompCert C, 4 refused |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
 | the same with 20,000 conversions, `FMAX` and `FMIN` | 11,444 agree, none differ, 8,556 are not instructions of the subset |
@@ -213,6 +231,155 @@ single encodings with LLVM's.
 In the first row, "agree" compares output and status with a native build by gcc, or with CompCert for x86-64 where gcc's
 result depends on the target. The refused programs define variadic functions (22, 51, 75, 76). 47 and 57 convert numbers that are too large to
 `int`, which is undefined in C.
+
+## The model against other tools
+
+Every theorem of this lane is relative to the lane's own model: the encoder, `Machine.exec`, the ELF loader and the system calls.
+This section compares the model with tools that were written by others. None of them is hardware: Unicorn and QEMU share the same
+emulator of the processor (TCG), and the kernels run inside QEMU. The tools come without an installation: `tests/aarch64-tools.sh`
+unpacks GNU binutils 2.38 for AArch64, `qemu-system-aarch64` 6.2 and four kernels of Ubuntu into `.lake/tools`; LLVM 20.1.8, lld,
+Unicorn 2.1.2 and Capstone 6.0.0 were on the machine.
+
+### Encoder, decoder and instruction semantics
+
+`tests/aarch64-forms.py` with `tests/AArch64Forms.lean`. A form is a constructor of `Machine.Inst` with one choice of its operations,
+sizes and flags: 754 forms for the 33 constructors. For each form Lean makes 300 instructions with random and extreme operands and
+encodes them. The script writes each instruction as assembly text from the Arm manual, not from the Lean encoder, and says whether the
+manual calls the word an instruction, reserved, or unpredictable.
+
+| compared | result |
+|---|---|
+| instructions | 226,200 of 754 forms, 208,982 different words. 610 forms are instructions; 144 exist in the type only (for example a shift that the manual reserves) |
+| words of the Lean encoder against GNU as and ld 2.38 | 165,338 equal, 0 differ, 0 texts refused |
+| the same against LLVM mc 20.1.8 and lld | 165,338 equal, 0 differ, 0 texts refused |
+| instructions without a text | 60,862: 59,200 reserved, 1,167 unpredictable, 495 that an assembler writes with other bits (a logical immediate with a rotation above its element) |
+| is the word an instruction? GNU objdump, llvm-objdump, Capstone | each says yes for 167,000 words and no for the 59,200 reserved ones, as expected; 0 against the expectation |
+| `Machine.exec` against Unicorn 2.1.2, three random states for each instruction (all registers, flags, memory around the addresses) | 678,600 executions: 450,737 give the same state and the same memory, 0 differ, 177,600 are undefined in both (all reserved words), 8,937 are undefined only in the model, 41,326 use memory outside the test window and are not compared |
+| forms with a confirmed word, with a confirmed execution | 610 of 610, 608 of 610 (the other two are BFM) |
+| floating point alone (10 constructors, 90 forms: arithmetic, square root, fused multiply-add, comparisons, conversions in both directions and between the two sizes, selections, moves to and from the general registers, constants), with infinities, NaNs of both kinds, subnormal numbers and the limits of the integer types among the operands | 27,000 words equal those of both assemblers, 81,000 executions equal Unicorn's, 0 differ |
+
+The 8,937 executions that only the model leaves undefined: 4,836 loads or stores through a stack pointer that is not a multiple of 16
+(next paragraph), 606 BFM (the model has no meaning for it; the compiler does not emit it), 1,929 loads and stores that the manual
+calls unpredictable (the base register is also transferred and updated, or a pair loads one register twice), and 1,566 SMULH or
+UMULH with another value than 31 in the field of the third operand.
+
+**The one mismatch.** In the first run, 519 words of that last kind had a result in the model, although the manual calls them
+unpredictable. The compiler always writes 31 there, so no program was affected. `Machine.exec` now gives no result for them
+(`Mul.accepts`, `Machine/Exec.lean`), and the run above has 0 problems. No other encoding and no other execution differed.
+
+What Unicorn and QEMU do not model, so that these tests say nothing about it:
+
+- The alignment check of SP. Hardware under Linux raises a fault when memory is addressed through a stack pointer that is not a
+  multiple of 16. Both emulators perform the access. The model is the stricter one: `baseOk` leaves such an access undefined,
+  and the proofs show that compiled code never does it.
+- Unpredictable words. The emulators execute them in some way; the model leaves them undefined.
+- Anything that needs hardware: caches, speculation, timing. The model is sequential.
+- The earlier test `tests/aarch64-exec.py` counts every error of Unicorn as a fault and compares nothing then. So a taken branch
+  to an address without memory was not compared there, nor a word that the model executes and Unicorn refuses. The new test compares
+  both. `tests/aarch64-exec.py` ran again after the change of `exec`: no difference.
+
+The decoder needs no test of its own: `decode_encode` and `encode_decode` (`Machine/RoundTrip.lean`) prove that it accepts exactly the
+words of the encoder.
+
+### Instruction classes of the encoder
+
+Nothing is missing for the code that the compiler emits. `Machine.lower` (`Machine/Lower.lean`) maps every instruction of expanded
+assembly to a word, all floating-point instructions included. It refuses only: `Pcmn` and `Pcmnext`, which Asmgen never emits;
+`Pcmnimm` with the constant 0, which Asmgen never emits either; annotations and inline assembly; and a branch or an address that does
+not fit its field after relaxation.
+
+### The loader and the system calls, on Linux itself
+
+`tests/aarch64-linux.py` with `tests/aarch64-linux/init.c`. Each kernel boots in `qemu-system-aarch64` with a file system that holds
+only the 91 executable files of `tests/aarch64-elf.sh` and one first process, which needs no C library. It starts every file under
+ptrace, prints the state of the new process before its first instruction, then lets it run from one system call to the next and
+compares the registers before and after each call. Three stack limits for each file: the usual 8 MiB, the number of bytes that the
+compiler computed plus 64 KiB, and 16 KiB.
+
+| kernel | pages | runs | output and status as in the model of the tests | beginning of the output, then SIGSEGV | not started | problems |
+|---|---|---|---|---|---|---|
+| 5.15.0-217-generic | 4 KiB | 273 | 267 | 6 | 0 | 0 |
+| 6.8.0-163-generic | 4 KiB | 273 | 267 | 6 | 0 | 0 |
+| 6.17.0-41-generic | 4 KiB | 273 | 267 | 6 | 0 | 0 |
+| 6.8.0-163-generic-64k | 64 KiB | 273 | 265 | 7 | 1 | 0 |
+
+The early ends are the recursive programs with 16 KiB of stack and `heapfull`, which fills its arena on purpose. With the computed
+number of bytes of stack no program ends early. The run that was not started: with a limit of 16 KiB and pages of 64 KiB the kernel
+cannot build the first stack and kills the process inside `execve`.
+
+Seen in all 1,091 processes: the program counter is the entry point; SP is a multiple of 16; FPCR is 0; the process is in user mode,
+64 bits, little-endian; the memory of each segment has the bytes of the file and zeros after them; every page that has a byte of a
+segment has exactly the rights of that segment; nothing is mapped at address 0; the only other mappings are `[vdso]` and `[vvar]`, far
+from the stack; below the lowest address that the stack may reach, at least 70 MB are free in every run (the largest margin of a
+program is 385,600 bytes). Seen in all 229,084 system calls: the number is that of `write`, `read` or `exit_group`; after the call SP,
+the flags N, Z, C and V and the registers X1 to X30 are as before it, and the program counter is at the instruction after `svc`. A
+tracer cannot see X7 at a system call, so X7 was not compared. One bit of PSTATE outside the flags changes (bit 12, a setting against
+speculation); the model does not have it and no instruction of the subset reads it.
+
+## What the theorems assume of Linux
+
+`Elf.Started`, `Elf.pages`, `Rights`, `Kernel` and `running` are a model of the kernel and the processor. They are assumptions; the
+last section tested them, it did not prove them. In plain words:
+
+1. **Loading.** The kernel copies each loadable segment of the file to the address in its header and fills the rest of the segment
+   with zeros. The first instruction is the one at the entry point of the header. Nothing is assumed about memory outside the
+   segments, nor about any register except SP.
+2. **The stack.** SP is a multiple of 16 at the start. Below SP the process has `N` bytes that it may read and write, for some `N`
+   (the theorems for any stack hold for every such `N`; the others need the `N` that the compiler computed). All segments lie
+   below that.
+3. **Rights.** Each page of 4, 16 or 64 KiB that contains a byte of a segment has the rights of that segment: read and execute
+   for code, read for constants, read and write for data. The process may have more memory (the kernel's own pages, its arguments
+   above SP), with two exceptions: nothing may be readable or writable in the `G` bytes below the stack, where `G` is the margin of
+   the program (twice its largest frame, and 64 KiB), and address 0 may not be written. Linux keeps a gap of 256 pages below a
+   stack and refuses to grow the stack into it, so with pages of 4 KiB the kernel itself guarantees this for margins up to 1 MiB,
+   that is for frames up to about 490 KB. For larger frames it holds only because the usual layout has nothing near the stack.
+4. **Faults.** An instruction that uses memory without the right, or a word that is no instruction, ends the process at once.
+   Nothing is written after it. This needs that no signal handler is installed, and the programs cannot install one.
+5. **System calls.** `svc #0` with 64 in X8, 1 in X0 and 1 in X2 writes the byte at the address in X1 to the standard output, if
+   the process may read that byte. With 63 in X8, 0 in X0 and 1 in X2 it reads one byte into the address in X1, if the process may
+   write there. With 94 in X8 it ends the process with the low byte of X0 as status. The kernel puts its answer into X0, changes no
+   other register and no other memory, and continues at the next instruction. Any answer is allowed, also an error, and it is part
+   of the trace. The theorems `linux_*` say what the process does given the answers; `Runs` and `Linux` of the lane
+   `aarch64-front` add the premise that the kernel writes every byte. For any other system call, and for a buffer without the right,
+   the model has no step: the theorems show that a compiled program without undefined behavior never gets there.
+6. **Nobody else.** No signal arrives, no other thread or process changes the memory or the registers (no ptrace, no shared
+   memory), and the kernel maps nothing new. A closed pipe as standard output breaks this: the kernel sends SIGPIPE.
+7. **The processor.** User mode of AArch64 with 64 bits and little-endian data. Floating point is on and FPCR is 0: rounding to
+   nearest, no traps, no flush to zero, no default NaN. Each instruction does what the Arm manual says, for the general registers,
+   SP, the four flags and the low 64 bits of the vector registers. Code is never changed, since no page is both writable and
+   executable. The model is stricter than the processor under Linux in two places: an access through an unaligned SP is
+   undefined in the model, and an address with a tag in its top byte has no rights in the model, while Linux ignores the tag.
+8. **Memory is there.** The kernel can provide the pages of the stack down to `N` bytes, and those of the arena of 1 GB for
+   programs with `malloc`, when the process first touches them. If the machine has no memory left, the kernel kills the process,
+   which the model does not describe.
+9. **`main` has no parameters.** The start code is `bl main; mov x8, #94; svc #0`. It passes nothing, and the theorems are about
+   programs whose `main` takes nothing. Arguments and environment are in memory above SP and are not used.
+
+## Premises of the process theorems
+
+Each theorem below is a semantic proof down to the model of the last section, without a run and without translation validation of
+the result, except the checks that are part of the compiler (register allocation and the other validated passes of CompCert, the
+stack bound, the comparison of the written file with the loaded program). The heuristics of the compiler are instance arguments and
+are not trusted.
+
+| theorem | from | says | premises besides the model of Linux |
+|---|---|---|---|
+| `Executable.linux_correct`, `linux_defined` (`LinuxProcess.lean`) | CompCert C | every behavior of the process is one of the C program, up to undefined behavior; with a program without undefined behavior, exactly one of its behaviors | the process has the `N` bytes of stack that the compiler computed. Without a static bound (recursion, calls through pointers) the premise `FitsStack` would remain, and the next row is used instead |
+| `Executable.linux_overflow_signal`, `linux_units_signal` | CompCert C, one or several units | the same, or the beginning of such a behavior up to an instruction that uses one of the `G` bytes below the stack, which ends the process | none: `N` is whatever the process has |
+| `Executable.linux_heap_signal`, `linux_units_heap_signal` | CompCert C with `malloc` and `free` | the same, or the early end is the store at address 0 in `malloc` when the arena is full | none |
+| `Executable.linux_run`, `linux_heap_run` (`LinuxPages.lean`) | CompCert C | at any time, what the process has written is the beginning of a behavior of the program, also for programs that never end | the C program has no undefined behavior |
+| `Executable.pages_rights`, `Rights.union` (`LinuxPages.lean`) | | the rights that Linux gives page by page are those that the theorems above want | one more page is free below the stack |
+| `Source.translateExecutable_correct`, `translateAny_linux`, `translateHeapAny_linux` (lane `aarch64-front`, `Integration/`) | the raw text | the process writes the bytes of the text and ends with its status; for any stack: or the first of these bytes and then the early end above | the text has an execution that writes these bytes and ends, and the kernel writes every byte |
+
+Removed or absent: there is no premise about external functions. A file exists only if every external function of the program is
+`putchar`, `getchar`, `exit`, `malloc` or `free`, whose code is part of the file and of the proof; other programs are refused with
+the names of the functions. The premise about the stack is gone for all programs (`linux_overflow_signal`). The outcome "or the
+stack overflows" is now exact about how the process ends: with a signal at the instruction that needs the memory, never inside a
+system call.
+
+Still not proved, as before: volatile global variables are ordinary memory in the process, and the theorem then speaks of
+`Executable.hosted p`, not of `p` (3 of the 84 programs); definitions of variadic functions; `free` gives nothing back; annotations
+and inline assembly; macOS ends at machine words; the printed assembly text.
 
 ## Printing
 
@@ -246,12 +413,9 @@ directory were compared and assembled, not run in this form; the ELF writer runs
 
 ## Deviations from upstream
 
-- **Upstream bug, corrected.** For a frame with `size - link > 512` and an odd number of
-  8-byte stack argument slots, upstream prints `sub sp, sp, #824; stp x15, x30, [sp, #0];
-  sub sp, sp, #8`. The STP addresses memory through a stack pointer that is 8 modulo 16,
-  which faults when SP alignment checking is enabled (the usual setting on Linux and
-  macOS). `allocate` emits `sub sp, sp, #832; stp x15, x30, [sp, #8]` in that case only.
-  Unicorn does not model the check, so the fault itself was not reproduced here.
+- **Prologue of large frames with an odd number of stack slots.** `allocate` emits
+  `sub sp, sp, #832; stp x15, x30, [sp, #8]` where upstream stores through a stack pointer
+  that is 8 modulo 16. See the first entry of `Upstream findings`. The deviation stays.
 - `Ploadsymbol` counts as 8 bytes for relaxation; upstream counts 2 although it prints two
   instructions.
 - Frames that Asmgen cannot produce, unknown builtins and `va_start` outside a variadic
@@ -266,11 +430,76 @@ move after `__builtin_annot_intval` are the only related cases, and both are por
 `Branch_relaxation.relaxation_fuel` inverted compared with upstream. It is not used here
 and was left alone.
 
+## Upstream findings
+
+Suspected defects of CompCert 3.17 for AArch64. Nothing was reported, and neither was pursued further.
+
+1. **A store through a misaligned stack pointer in the prologue.** Smallest program:
+
+   ```c
+   long f(long, long, long, long, long, long, long, long, long);
+   long g(void) { long a[100]; a[0] = 1; return f(1, 2, 3, 4, 5, 6, 7, 8, 9) + a[0]; }
+   ```
+
+   What CompCert does: the frame of `g` has 832 bytes, and the ninth argument takes one slot of 8 bytes at its bottom. `ccomp -S`
+   prints `mov x15, sp; sub sp, sp, #824; stp x15, x30, [sp, #0]; sub sp, sp, #8` (`aarch64/Asmexpand.ml`, `Pallocframe`, the case
+   `sz1 > 512`). The STP addresses memory through an SP that is 8 modulo 16. What is right: with the alignment check of SP on, which
+   is the setting of Linux and macOS for user code, this access raises a fault, so the store has to go through an aligned SP, for
+   example `sub sp, sp, #832; stp x15, x30, [sp, #8]`. It happens when the frame minus the slots for stack arguments exceeds 512
+   bytes and the number of these 8-byte slots is odd. Reproduced: the printed code, with the AArch64 build of upstream in
+   `.lake/upstream` (24 December). Not reproduced: the fault, since neither Unicorn nor QEMU checks the alignment of SP and no
+   hardware was at hand. LCC deviates here (`Expand.allocate`), found by the first agent of this lane.
+2. **The flags of `CMN` in the semantics of assembly.** Read off the sources, not reproduced, and without effect on compiled
+   code. `aarch64/Asm.v` gives `Pcmn`, `Pcmnext` and `Pcmnimm` the flags of a comparison of the first operand with the negated
+   second one (`compare_int rs r1 (Val.neg ...)`). The instruction adds the operands. The two agree except when the second operand
+   is 0, where the processor clears the carry flag and the semantics sets it, and when it is the smallest integer, where the
+   overflow flag differs. `aarch64/Asmgen.v` never emits `Pcmn` or `Pcmnext`, and `Pcmnimm` only with a constant that is neither,
+   so no program is miscompiled. `Machine.lower` refuses the three cases instead of giving them a meaning.
+
 ## Next steps
 
 - `free` could give memory back. This needs an invariant about the free blocks, and `free` must stay correct for a pointer into a block that has a
   number before it which looks like a header: CompCert's `free` is defined for it.
 - Volatile global variables: a condition on the C program under which `Executable.hosted` loses nothing (see the limits above).
+- The alignment check of SP on hardware: one run of the two-line program of `Upstream findings` and of a few executable files on an
+  AArch64 machine would test what no emulator here does.
+- `Integration/AnyStack.lean` (lane `aarch64-front`) can state the early end of `translateAny_linux` with `Rights.overflows_access` in the
+  same way as `linux_overflow_signal`.
 - macOS: a Mach-O writer with the same check as the ELF writer, and a process model with its system calls.
 - Printing: a proof that the printed text has the words of the encoder as its meaning would need a semantics of assembly text. The verified ELF
   writer makes this less important.
+
+## Coverage of `tests/c`
+
+Counted by `tests/aarch64-coverage.sh` on 24 December: each of the 84 programs, with the C library of the tests in front, goes to the
+functions of the theorems, strongest first, and the first that accepts it counts. Nothing is run. "Accepted" means that all checks
+succeed, so that the theorem speaks about the executable file. The strongest end-to-end theorems cover 71 of the 84 programs, none of
+them needs a run, 9 more are covered from CompCert C on, and 4 get no file.
+
+The 71 files ran in Unicorn (`LIBRARY=1 MALLOC=1 tests/aarch64-executable.sh`: 67 agree with gcc, 2 with CompCert for x86-64, 2 convert
+numbers that do not fit and are not compared), and the 80 files from CompCert C ran on four Linux kernels (`tests/aarch64-linux.py`).
+
+Why 13 programs are not accepted from the raw text. The checked front end of lane `aarch64-front` refuses them; the script prints
+the pass and the function, and the construct was read in the program:
+
+| reason | programs | from CompCert C |
+|---|---|---|
+| a function defined with `...` that reads its arguments (`va_start`) | 22, 51, 75, 76 | refused too: `a builtin function has no expansion proof` |
+| volatile global variables | 61, 80 | accepted, with the variables as memory |
+| an inline function that a later `extern` declaration makes external | 63 | accepted, with its volatile global variable as memory |
+| builtin functions of the compiler (`__builtin_memcpy_aligned`, `__builtin_clz`, `__builtin_membar`) | 68, 82 | accepted |
+| a function defined with `...` that does not read the arguments | 65 | accepted, for any stack |
+| packed structures | 66 | accepted |
+| a `switch` with cases inside a loop (Duff's device) | 58 | accepted |
+| a call of a function without a prototype | 64 | accepted |
+
+The 84 programs by the first theorem that accepts them:
+
+| class | theorem | programs |
+|---|---|---|
+| from the raw text to a process on Linux, with a static bound for the stack | `Source.translateExecutable_correct`: if the text writes some bytes and ends, each process from the file writes them and ends with the same status | 61 |
+| from the raw text to a process on Linux, for any stack | `Source.translateAny_linux`, `translateHeapAny_linux`: the same, or the process writes the first of the bytes and ends where it needs more stack, or where `malloc` has no memory | 10 (2 with `malloc`) |
+| from the raw text, but only with a run of the text | `Source.compileExecutable_correct` | 0 |
+| from the CompCert C program that gcc -E, the parser and the elaborator make of the text (these three are outside the theorem), with a static bound for the stack | `Executable.linux_correct`, `linux_defined` | 8 (3 with volatile global variables, where the theorem speaks of the program in which they are ordinary memory) |
+| from the CompCert C program, for any stack | `Executable.linux_overflow_signal` | 1 |
+| refused: a function defined with `...` that reads its arguments | | 4 |
