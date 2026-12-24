@@ -6,7 +6,7 @@
   of CompCert C, and arithmetic on them is that of `Ctyping`.
 -/
 import LCC.Cparser.ElabScalarSemantics
-import LCC.Cparser.ObjectSemantics
+import LCC.Cparser.ObjectTemp
 import LCC.Cfrontend.Ctyping
 
 namespace LCC.Cparser.ElabProof.Objects
@@ -62,7 +62,12 @@ inductive Tag where
 /-- The names in scope, latest first, and the layout of the structures that
     are complete. `part` is zero at file scope and the number of the function
     otherwise, whose name is `owner`. `next` counts the names and tags in the
-    text of the part so far. -/
+    text of the part so far.
+
+    With `temps`, functions can return structures: they get the address of a
+    new object for the result as first argument. In the body of such a
+    function `out` is the type of its result, and the first object has this
+    address. -/
 structure Scope where
   names : List (String × Meaning) := []
   tags : List (String × Tag) := []
@@ -70,6 +75,8 @@ structure Scope where
   owner : String := ""
   part : Nat := 0
   next : Nat := 0
+  temps : Bool := false
+  out : Option Ty := none
 
 def Scope.find (ρ : Scope) (x : String) : Option Meaning := ρ.names.lookup x
 
@@ -176,6 +183,24 @@ def field (f : String) : Ident :=
 
 def isPointer (t : Ty) : Bool := match decay t with | .Tpointer .. => true | _ => false
 def isFunction : Ty → Bool | .Tfunction .. => true | _ => false
+def isArray : Ty → Bool | .Tarray .. => true | _ => false
+def isStructure : Ty → Bool | .Tstruct .. | .Tunion .. => true | _ => false
+
+/-- The type of a function with parameters of the types `ts` and the result
+    type `t`. With `temps`, one that returns a structure gets the address of
+    the object for it as first argument. -/
+def functionType (temps : Bool) (ts : List Ty) (t : Ty) (variadic : Bool) : Ty :=
+  let hidden := temps && isStructure t
+  let ts := if hidden then .Tpointer t Ctypes.noattr :: ts else ts
+  let cc := if variadic then { cc_default with cc_vararg := some ts.length } else cc_default
+  .Tfunction ts (if hidden then .Tvoid else t) { cc with cc_structret := hidden }
+
+/-- The type of a call of a function of type `t`. -/
+def resultType (t : Ty) : Option Ty :=
+  match CSemantics.Objects.Temp.result t, Cop.classify_fun t with
+  | some s, _ => some s
+  | none, .fun_case_f _ r _ => some r
+  | none, _ => none
 
 /-- A constant zero, which next to a pointer stands for the null pointer. -/
 def isZero : expression → Bool
@@ -247,8 +272,7 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
       declared ρ n (.Tarray t n' Ctypes.noattr) c d
   | .PROTO d (ps, variadic) => do
       let ps ← parameters ρ ps
-      let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
-      declared ρ n (.Tfunction (ps.map Prod.snd) t cc) {} d
+      declared ρ n (functionType ρ.temps (ps.map Prod.snd) t variadic) {} d
   | _ => none
 termination_by d => sizeOf d
 decreasing_by all_goals (simp_wf <;> omega)
@@ -372,10 +396,7 @@ def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
       memberType ce (← ok (Ctyping.type_deref (← typeOf ce ρ a))) f
   | .QUESTION _ a b => do branchType (← typeOf ce ρ a) (← typeOf ce ρ b) a b
   | .CAST n (.SINGLE_INIT _) => typeName ρ n
-  | .CALL f _ => do
-      match Cop.classify_fun (← typeOf ce ρ f) with
-      | .fun_case_f _ t _ => some t
-      | _ => none
+  | .CALL f _ => do resultType (← typeOf ce ρ f)
   | _ => none
 termination_by e => sizeOf e
 decreasing_by all_goals (simp_wf <;> omega)

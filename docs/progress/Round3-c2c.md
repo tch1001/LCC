@@ -196,4 +196,106 @@ and 20 and their texts.
 
 Csem casts exactly the declared parameters, as CompCert's rule `cast_arguments` does. A call
 `printf("%d", x)` with more arguments than parameters therefore has no behaviour in Csem, and
-`linkedConversion` refuses such units. Only variadic calls without further arguments are covered.
+`linkedConversion` refuses such units.
+
+## 2026-12-24 · Calls with variable arguments: `printf("%d", x)` from Elab to the printed Asm
+
+No language of CompCert gives a meaning to such a call. The theorems do not add one. They use that
+each call in a program text has fixed argument types:
+
+- The unit gets one import for each combination of argument types (`Variant`, `variantsOf`,
+  `LCC/Cfrontend/C2CObjectImports.lean`). An import has the name of the declared function, such as
+  `printf`, and one parameter for each promoted argument. The calls go to these imports (`widened`).
+- `wideUnit_behaviors`: if the checked unit has the typed behaviour (t, r), then this program has
+  exactly the behaviour `.Terminates t r` in Csem, in every evaluation order. The typed semantics is
+  unchanged, and it gives the model all arguments. `widens_run` (`C2CObjectWiden.lean`) shows that
+  further imports do not change a typed run.
+- `compileWide opts name c = some (p', p)` (`LCC/Driver/Integration/ObjectWide.lean`): `p` is the Asm
+  of the compiler for the unit itself and `p'` its Asm for the program with the imports. The check
+  `restore .. p' = p` says that they are the same code, apart from the names at calls and the number
+  of fixed parameters recorded there. `compileWide_behaviors` gives `p'` the typed behaviour.
+
+What this means for `p`: it is the same text. A call instruction of `p` goes to `printf`, and the
+one of `p'` to an import with the same string `printf` and the full signature. So the argument
+registers and stack places which the environment reads are described in `p'`. `Asm.semantics p` itself has
+no behaviour for such calls, as in CompCert.
+
+The premise on the model is `Plain X`: it does not look at the declared parameter types. The console
+functions of lane typed satisfy it (`plain_console_builtins`). A unit whose calls all fit the
+prototypes needs no import and has no such premise.
+
+### Expansion with external functions
+
+`openCheck` (`LCC/X86/AsmexpandProof/OpenCheck.lean`) runs the program before the expansion in
+`Asm.semantics` and the expanded one in `Open.semantics` of lane machine, where an external call
+is one step with the meaning of the library, and compares results and events. `openCheck_behaviors`:
+then the expanded program has exactly this behaviour. `compileWideExpanded_behaviors` composes
+everything: `q` is what the driver prints, `q'` the same code with the imports, and the only
+behaviour of `q'` is the typed one.
+
+Arguments may be in integer and vector registers and on the stack.
+
+### Builtin functions
+
+C2C declares `__builtin_bswap32` and the like as `EF_builtin` (`extern`). `Agrees` speaks about these
+too. `Agrees.library` needs `Honest L`: where CompCert has a value for a builtin, the library has the
+same. It holds for every library with the builtins of lane elab (`Honest.builtins`) and for the
+console functions alone (`honest_console`). `console` is both together.
+
+- `__builtin_fabs` and `__builtin_expect` are refused, as C2C makes an operator or a plain operand out
+  of them. `__builtin_memcpy_aligned` and `__builtin_sel` are refused as well.
+- The instructions for `clz`, `ctz` and `bswap` have no semantics in CompCert's Asm, so such units are
+  covered up to the Asm before the expansion.
+
+## 2026-12-24 · The expansion proved for all programs with a static stack bound
+
+`compileStatic opts name c = some (q', q)` (`LCC/Driver/Integration/ObjectStatic.lean`) does what
+`compileWideExpanded` does, **without running the program** and without the library as an input.
+`compileStatic_behaviors`: for every library `L` (`Honest L`, `Plain L.model`) under which the typed
+unit has events `t` and result `r`, the only behaviour of the expanded program `q'` with the external
+functions of `L` is `.Terminates t r`, on one stack block of 8 MiB. `q` is what the driver prints.
+
+This is a semantic proof, no longer a validation by running. The parts:
+
+- `LCC/X86/AsmexpandProof/Static/`: a forward simulation from Mach, with one memory block for each
+  frame, to the expanded code, with all frames in one block (`step_run`, `expand_forward`).
+  `Asmexpand.expand_program` is the compiler's own function (`expand_covered`), not a copy.
+- Mach needed three more facts in its semantics, which CompCert's Mach does not have: the slot of the
+  return address is intact when a function returns, an external call does not read these slots, and the
+  callee of a call has the signature of the call (`Mach.Origin.strict` in `LCC/Backend/Mach.lean`).
+  `Stackingproof` proves them. The default instance does not ask for them, so the statements of the
+  existing theorems are the same.
+- `staticCheck` (`Bound.lean`) reads the Asm before the expansion: frames as laid out by Stacklayout, no
+  builtins inside of functions, `main` has code, the external functions that calls can reach have
+  arguments in known places, and a bound on the stack. A call through a pointer counts as a call of
+  every function with its signature. `boundedStack_fits` proves the bound for all executions.
+- `Static/Typed.lean`: RTL calls external functions with arguments of the declared types (`rtl_typed`).
+  The machine needs this, and the later languages do not say it.
+- `ExpandedCompiler.backward` (`LCC/Driver/ExpandedCompiler.lean`): the compiler from Csyntax to the
+  expanded Asm, as a backward simulation from `Csem`, for all evaluation orders.
+
+Accepted by the static check: 01-07 09 10 12-18 20 23-27 30-36 38-40 42-46 48 50 52 55 56 and more,
+with bounds from 16 to 768 bytes. Refused: 08 28 60 (recursion has no static bound), 29 (copies of
+structures are a builtin), 41 47 (`__builtin_sqrt`). `openCheck` still covers these by a run.
+
+The compiler's helper functions such as `__compcert_i64_utod` are calls in the expanded program. Their
+meaning is the one that CompCert gives them by name (`Open.assist` in `External.lean`).
+
+### Recursion: correct, or out of stack
+
+`compileCode` is `compileStatic` without the bound on the stack (`codeCheck` instead of `staticCheck`), so it
+accepts recursive programs (08, 28, 60). `compileCode_behaviors`: either the only behaviour of the expanded
+program is `.Terminates t r`, or `t = t₁ ++ t₂` and `Open.Overflows … q' t₁`: after the events `t₁` the
+program starts a function whose frame does not leave 16 bytes of the 8 MiB. Which case holds is not decided
+statically. `openCheck` decides it by a run. For programs with any behaviour in `Csem`:
+`ExpandedCompiler.backward_or_overflows`. The proof is `star_run` in `Static/Overflow.lean`: the simulation
+goes on until a step needs more stack, and only the start of a function does (`usage_step`).
+
+### Structure parameters
+
+Csem copies a structure argument when the function starts, like the typed semantics (`bind_vars` in
+`C2CObjectFrame.lean`). The typed log of a call shows the bytes of the argument, so conflicts with other
+operands are refused. 11, 53, 77 and 78 pass `compileWide` and the run of `compileWideExpanded` now. Their
+expansion has copies of structures, which `staticCheck` and `codeCheck` refuse.
+
+Tests: `tests/integration/ObjectStatic.lean`.

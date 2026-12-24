@@ -45,11 +45,11 @@ theorem params_types {N : Names} : ∀ {ps : List (C.ident × C.typ)} {ts : List
 
 /-- The parts of a converted function. -/
 theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
-    nested f.fd_body = [] ∧ flatParams T.names f = true ∧ ∃ xs ys, T.vars f.fd_params = some xs ∧
+    nested f.fd_body = [] ∧ ∃ xs ys, T.vars f.fd_params = some xs ∧
       T.vars (f.fd_locals.map fun d => (d.id, d.ty)) = some ys ∧
       ((xs ++ ys).map (·.2.1)).Nodup ∧ T.names.type f.fd_ret = some f'.fn_return ∧
       trS (T.scope (xs ++ ys)) f.fd_body = some f'.fn_body ∧
-      f'.fn_callconv = cc_default ∧ f'.fn_params = xs.map (·.2) ∧ f'.fn_vars = ys.map (·.2) := by
+      f'.fn_callconv = convention f ∧ f'.fn_params = xs.map (·.2) ∧ f'.fn_vars = ys.map (·.2) := by
   unfold trFun at h
   obtain ⟨_, h₁, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨xs, h₂, h⟩ := Option.bind_eq_some_iff.mp h
@@ -58,14 +58,12 @@ theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = so
   obtain ⟨r, h₅, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨s, h₆, h⟩ := Option.bind_eq_some_iff.mp h
   cases h
-  have h₁ : nested f.fd_body = [] ∧ flatParams T.names f = true := by simpa [guard] using h₁
-  exact ⟨h₁.1, h₁.2, xs, ys, h₂, h₃, by simpa [guard] using h₄, h₅, h₆, rfl, rfl, rfl⟩
+  exact ⟨by simpa [guard] using h₁, xs, ys, h₂, h₃, by simpa [guard] using h₄, h₅, h₆, rfl, rfl, rfl⟩
 
 theorem trFun_type {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
     funType T.names f = some (type_of_fundef (.Internal f')) := by
-  obtain ⟨_, _, xs, ys, hx, _, _, hr, _, hcc, hp, _⟩ := trFun_inv h
-  unfold funType
-  simp only [Names.type, params_types (vars_types hx).1, hr]
+  obtain ⟨_, xs, ys, hx, _, _, hr, _, hcc, hp, _⟩ := trFun_inv h
+  rw [funType_eq, params_types (vars_types hx).1, hr]
   change some (Ctypes.type.Tfunction _ _ _) = some (Ctypes.type.Tfunction _ _ _)
   rw [hcc, hp]
   congr 2
@@ -159,7 +157,7 @@ inductive Found (T : Table) (ge : genv) (b : Block) : Callee → Prop where
   | external {name : String} {u : C.typ} {ts : List Ctypes.type} {t : Ctypes.type}
       {cc : CallingConvention} (type : T.names.type u = some (.Tfunction ts t cc))
       (code : Genv.find_funct_ptr ge.genv_genv b =
-        some (.External (.EF_external name (signature_of_type ts t cc)) ts t cc)) :
+        some (.External (extern name (signature_of_type ts t cc)) ts t cc)) :
       Found T ge b (.external name u)
 
 /-- The converted unit in a global environment, with the typed one in the
@@ -177,11 +175,9 @@ structure Linked (T : Table) (ge : genv) (Λ' : Layout) (code' : Block → Optio
 
 variable {T : Table} {ge : genv} {Λ Λ' : Layout} {code code' : Block → Option Callee}
 
-theorem Linked.flat (L : Linked T ge Λ' code') : Flat T.names code' := fun _ _ hf => by
+theorem Linked.flat (L : Linked T ge Λ' code') : Flat code' := fun _ _ hf => by
   cases L.code hf with
-  | defined h _ =>
-    obtain ⟨h₁, h₂, _⟩ := trFun_inv h
-    exact ⟨h₁, h₂⟩
+  | defined h _ => exact (trFun_inv h).1
 
 /-- What is asked of the meaning of external functions. It respects related
     memories, it touches only what its log says, and where it has a value the
@@ -191,7 +187,7 @@ structure Agrees [ExternalCalls] (X : Model) : Prop where
   local_ : X.Local
   calls : ∀ {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log},
     X name sg vs m = some (v, m', Z) → ∀ (ge : Senv.T) (t : Trace) (v₁ : Val) (m₁ : Mem),
-      external_call (.EF_external name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
+      external_call (extern name sg) ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m'
 
 /-- The imports of a table for calls with arguments beyond the parameters
     ask for a model that does not look at declared types. -/
@@ -204,15 +200,81 @@ theorem Suits.plain {T : Table} {X : Model} (h : Suits T X) {i : Nat} {us : List
 theorem Agrees.none [ExternalCalls] : Agrees Model.none :=
   ⟨.none, fun _ _ _ _ _ _ _ h => (by cases h), fun h => (by cases h)⟩
 
+/-- Where a library gives a value to a function that CompCert evaluates by
+    itself, it is the value that CompCert has. -/
+def Honest (L : Library) : Prop := ∀ (name : String) (sg : Signature) (f : builtin_function),
+  lookup_builtin_function name sg = some f → ∀ (vs : List Val) (m m' : Mem) (v : Val) (Z : Log),
+    L.model name sg vs m = some (v, m', Z) → builtin_function_sem f vs = some v ∧ m' = m ∧ Z = []
+
+theorem Honest.builtins (L : Library) : Honest L.builtins := fun _ _ _ hf _ _ _ _ _ h => Library.builtins_known hf h
+
+/-- The names of builtin functions. -/
+theorem special_of_known {name : String} {sg : Signature} {f : builtin_function}
+    (h : lookup_builtin_function name sg = some f) : special name := by
+  have look : ∀ {A : Type} (s : A → Signature) (l : List (String × A)) (b : A),
+      lookup_builtin s name sg l = some b → (l.map (·.1)).contains name := by
+    intro A s l b
+    induction l with
+    | nil => intro h; cases h
+    | cons x l ih =>
+      obtain ⟨n, c⟩ := x
+      intro h
+      unfold lookup_builtin at h
+      split at h
+      · rename_i hn; simp [hn.1]
+      · have := ih h
+        simp only [List.map_cons, List.contains_cons, this, Bool.or_true]
+  unfold lookup_builtin_function at h
+  unfold special
+  split at h
+  · rename_i b hb
+    simp only [look _ _ _ hb, Bool.or_true, Bool.true_or]
+  · split at h
+    · rename_i b hb
+      simp only [look _ _ _ hb, Bool.or_true]
+    · cases h
+
+/-- A library that leaves these functions alone. -/
+theorem Honest.of_fail {L : Library} (h : ∀ name sg as, special name → L name sg as = .fail) : Honest L := by
+  intro name sg f hf vs m m' v Z hm
+  obtain ⟨as, a, Y, _, hr, _⟩ := Library.model_iff.mp hm
+  rw [h name sg as (special_of_known hf)] at hr
+  cases hr
+
 /-- The external calls that come with a library. -/
-theorem Agrees.library (L : Library) : @Agrees L.calls L.model := by
+theorem Agrees.library (L : Library) (hL : Honest L) : @Agrees L.calls L.model := by
   letI := L.calls
-  refine ⟨L.natural, L.local, fun h ge t v₁ m₁ => ⟨?_, ?_⟩⟩
-  · rintro ⟨Z', h', rfl⟩
-    rw [h] at h'; cases h'
-    exact ⟨rfl, rfl, rfl⟩
-  · rintro ⟨rfl, rfl, rfl⟩
-    exact ⟨_, h, rfl⟩
+  refine ⟨L.natural, L.local, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  unfold extern
+  split
+  · cases hf : lookup_builtin_function name sg with
+    | some f =>
+      obtain ⟨hv, rfl, rfl⟩ := hL _ _ _ hf _ _ _ _ _ h
+      simp only [external_call, builtin_or_external_sem, hf]
+      constructor
+      · intro hs
+        cases hs with
+        | intro _ _ hw => exact ⟨rfl, Option.some.inj (hw.symm.trans hv), rfl⟩
+      · rintro ⟨rfl, rfl, rfl⟩
+        exact .intro _ _ _ hv
+    | none =>
+      simp only [external_call, builtin_or_external_sem, hf]
+      exact known h (ge := ge)
+  · exact known h (ge := ge)
+where
+  known {name : String} {sg : Signature} {vs : List Val} {m m' : Mem} {v : Val} {Z : Log}
+      (h : L.model name sg vs m = some (v, m', Z)) {ge : Senv.T} {t : Trace} {v₁ : Val} {m₁ : Mem} :
+      L.sem name sg ge vs m t v₁ m₁ ↔ t = events Z ∧ v₁ = v ∧ m₁ = m' := by
+    refine ⟨?_, ?_⟩
+    · rintro ⟨Z', h', rfl⟩
+      rw [h] at h'; cases h'
+      exact ⟨rfl, rfl, rfl⟩
+    · rintro ⟨rfl, rfl, rfl⟩
+      exact ⟨_, h, rfl⟩
+
+/-- The same with all builtin functions. -/
+theorem Agrees.builtins (L : Library) : @Agrees L.builtins.calls L.builtins.model :=
+  .library _ (.builtins L)
 
 theorem visible_inv {vs : Vars} {a b : Ident} (h : visible vs a = some b) :
     a = b ∧ a ∉ vs.map (·.2.1) := by
@@ -238,7 +300,7 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
     (next : ∀ (u : World) (v' : Val), w ≤ u → u.left = m₁ → u.rel v v' →
       Runs ge r (O ++ events Z) (.Returnstate v' k u.right)) :
     Runs ge r O (.Callstate (.Internal f') vs' k w.right) := by
-  obtain ⟨hnest, hflat, xs, ys, hx, hy, hnames, hret, hbody, _, hps, hvars⟩ := trFun_inv hf
+  obtain ⟨hnest, xs, ys, hx, hy, hnames, hret, hbody, _, hps, hvars⟩ := trFun_inv hf
   have hframe : sizes T.names true (frame f) =
       some ((xs ++ ys).map fun x => (x.1, T.names.size x.2.2, true)) := by
     rw [frame, sizes_append, (vars_types hx).2, (vars_types hy).2]; simp
@@ -274,30 +336,11 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
   obtain ⟨⟨v₁, m₄, Y⟩, hx', hr⟩ := Option.bind_eq_some_iff.mp hr
   obtain ⟨m₅, hfree, hr⟩ := Option.bind_eq_some_iff.mp hr
   cases hr
-  simp only [events_settle, events_before] at next
+  simp only [events_settle, events_before, events_append, events_paramReads, List.nil_append] at next
   have hw₂ := w.le_trans hu hu₂
   have hE₂ := SlotsRel.mono hu₂ hE
   -- the parameters in Csem
-  have hbind := bind_vars (e := e) L.env f.fd_params xs ys E' vs' u.right u₂.right (vars_types hx).1 (by
-    intro x hx'
-    have hall : ∀ (ps : List (C.ident × C.typ)) (ts : List Ctypes.type),
-        ps.mapM (fun p => T.names.type p.2) = some ts → (∀ p ∈ ps, (match T.names.type p.2 with
-          | some t => Ctypes.access_mode t != .By_copy | none => true) = true) →
-        ∀ t ∈ ts, access_mode t ≠ .By_copy := by
-      intro ps
-      induction ps with
-      | nil => intro ts h _ t ht; cases h; cases ht
-      | cons p ps ih =>
-        intro ts h hp t ht
-        rw [List.mapM_cons] at h
-        obtain ⟨t', ht', h⟩ := Option.bind_eq_some_iff.mp h
-        obtain ⟨ts', hts, h⟩ := Option.bind_eq_some_iff.mp h
-        cases h
-        rcases List.mem_cons.mp ht with rfl | ht
-        · have := hp p (by simp); rw [ht'] at this; simpa using this
-        · exact ih ts' hts (fun p h => hp p (by simp [h])) t ht
-    exact hall _ _ (vars_types hx).1 (List.all_eq_true.mp hflat) _
-      (List.mem_map.mpr ⟨x, hx', rfl⟩)) hhold hb'
+  have hbind := bind_vars (e := e) L.env f.fd_params xs ys E' vs' u.right u₂.right (vars_types hx).1 hhold hb'
   have hblocks := env_blocks L.env hhold hnames
     (fun a ha => (hout a ha).trans (PTree.gempty ..))
   have hblocks' : ((E'.map whole).map (·.1)).Nodup := by
@@ -338,8 +381,8 @@ theorem activation (hX : Agrees X) (hP : Suits T X) (L : Linked T ge Λ' code') 
         refine ⟨hP.plain hx, fun hb => ?_, fun b hb => ?_⟩
         · simp only [A, Ctx.find] at hb
           rwa [h₂] at hb
-        · obtain ⟨name, t, ts, r, cc, cc', j, t', b', h₃, h₄, h₅, h₆, h₇, h₈, h₉⟩ := L.variant hx b hb
-          exact ⟨name, t, ts, r, cc, cc', j, t', b', h₃, h₄, h₅, h₆, h₇, h₈,
+        · obtain ⟨name, t, ts, r, cc, cc', j, t', b', h₀, h₃, h₄, h₅, h₆, h₇, h₈, h₉⟩ := L.variant hx b hb
+          exact ⟨name, t, ts, r, cc, cc', j, t', b', h₀, h₃, h₄, h₅, h₆, h₇, h₈,
             .inr ⟨(hout _ hn).trans (PTree.gempty ..), h₉⟩⟩
       · rw [h₁] at ha
         contradiction

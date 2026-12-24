@@ -315,7 +315,7 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
           (env T V b bias depth s₀ true).w.Free a → ¬ D.owns a → mem' a = mem a := by
       cases st with
       | State rs m =>
-      rcases Open.tick_inv one with ⟨closed,rfl⟩ | ⟨name,sg,hen,ans⟩
+      rcases Open.tick_inv one with ⟨closed,rfl⟩ | hcall
       · have hm := h.matched good closed
         obtain ⟨t',ht,ha⟩ := hm.advance good hl.lengths closed (deep _ (.head _)) next (guard _ (.head _))
           fun i => (choices i).flags
@@ -324,7 +324,13 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
         unfold visited
         rw [show gates T (.State rs m) = [] from hg, List.append_nil]
         exact .of_steps ht (not_gate hl lists)
-      · obtain ⟨b',hpc,hfn⟩ := Open.entered_iff.mp hen
+      · obtain ⟨b',ef,hpc,hfn⟩ : ∃ b' ef, rs .PC = .Vptr b' POfs.zero ∧
+            Genv.find_funct_ptr (Genv.globalenv p) b' = some (.External ef) := by
+          rcases hcall with ⟨_,_,hen,_⟩ | ⟨_,_,hen,_⟩
+          · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.entered_iff.mp hen
+            exact ⟨b',ef,hpc,hfn⟩
+          · obtain ⟨b',ef,hpc,hfn,_⟩ := Open.assisted_iff.mp hen
+            exact ⟨b',ef,hpc,hfn⟩
         rcases h with ⟨f,k,l,A,e,cs,_,_,h⟩ | ⟨rs',m',he,h⟩ | ⟨rs',m',x,he,hw⟩
         · exfalso
           rw [h.pc] at hpc
@@ -345,6 +351,16 @@ theorem Path.follow {p : Asm.program} {T V} {L : Parts} (hl : Linked p T V) (lis
           have hxf := (good.imports f hf x hx).2
           rw [hfn] at hxf
           cases hxf
+          rcases hcall with ⟨name,sg,hen,ans⟩ | ⟨_,_,hen,_⟩
+          case inr =>
+            obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.assisted_iff.mp hen
+            cases hpc.symm.trans hpc₁
+            cases hfn.symm.trans hfn₁
+            cases h₁
+          obtain ⟨b₁,ef₁,hpc₁,hfn₁,h₁⟩ := Open.entered_iff.mp hen
+          cases hpc.symm.trans hpc₁
+          cases hfn.symm.trans hfn₁
+          cases h₁
           obtain ⟨go,rfl,hready,good',harr,hmem⟩ := Waits.advance lists still aligned good remote ready hw ans (obeys 0)
           refine ⟨_,_,?_,hready,good',harr,hmem⟩
           rw [waits_visited hl rfl good hw]

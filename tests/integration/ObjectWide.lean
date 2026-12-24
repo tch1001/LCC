@@ -1,5 +1,4 @@
 import LCC.Driver.Integration.ObjectWide
-import LCC.Cparser.ObjectConsole
 
 /-!
   Units with calls like `printf("%d", x)`. The checks are those of the
@@ -11,27 +10,27 @@ namespace LCC.Integration.ObjectWideTests
 
 open Cparser
 open CSemantics.Objects (runLinked)
-open CSemantics.Objects.Console (library model printed)
+open CSemantics.Objects.Console (printed)
 
 /-- The result and the text that the theorems give to a unit. -/
 private def prints (text : String) (steps := 512) : Option (Int × String) := do
   let c ← capture {} "wide.c" text
   let _ ← compileWide {} "wide.c" c
-  let (r, t) ← runLinked model steps c.typed
+  let (r, t) ← runLinked console.model steps c.typed
   return (I32.signed r, String.ofList ((printed t).map Char.ofNat))
 
 /-- As above, for the program after the expansion. -/
 private def expanded (text : String) (steps := 512) (budget := 8192) : Option (Int × String) := do
   let c ← capture {} "wide.c" text
-  let _ ← compileWideExpanded library {} "wide.c" c budget
-  let (r, t) ← runLinked model steps c.typed
+  let _ ← compileWideExpanded console {} "wide.c" c budget
+  let (r, t) ← runLinked console.model steps c.typed
   return (I32.signed r, String.ofList ((printed t).map Char.ofNat))
 
 /-- The unit passes every static check, but it has no typed result. -/
 private def undefined (text : String) (steps := 256) : Bool := Option.isSome do
   let c ← capture {} "wide.c" text
   let _ ← compileWide {} "wide.c" c
-  guard (runLinked model steps c.typed).isNone
+  guard (runLinked console.model steps c.typed).isNone
 
 private def unsupported (text : String) : Bool := Option.isSome do
   let c ← capture {} "wide.c" text
@@ -60,6 +59,16 @@ private def body (s : String) : String :=
 #guard expanded (include_str "../c/27_strreverse.c") == some (106, "jihgfedcba\n")
 #guard expanded (include_str "../c/30_string_ops.c") == some (20, "-12345 0 2147483647\n")
 
+/-! Builtin functions. CompCert's Asm has no semantics for counting zeros, so
+    that such units stop before the expansion. -/
+
+#guard prints (body "return __builtin_clz(1u) + __builtin_ctz(0x100u) + (__builtin_bswap32(1u) >> 24);")
+  == some (40, "")
+#guard prints (body "printf(\"%.3f\\n\", __builtin_fsqrt(2.0)); return (int)__builtin_fabsf(-3.5f);")
+  == some (3, "1.414\n")
+#guard expanded (body "return (int)__builtin_fsqrt(81.0);") == some (9, "")
+#guard undefined (body "return __builtin_clz(0u);")
+
 /-! The order of two lines is open, also when one call has more arguments. -/
 
 #guard undefined (body "return printf(\"%d\", 1) + printf(\"a\");")
@@ -75,14 +84,16 @@ private def body (s : String) : String :=
 /-- The theorem for one file, as a source proof would use it. -/
 example {opts : Pipeline.Options} {name text : String} {c : Capture} {t : Trace} {q' q : Asm.program}
     {fuel : Nat} (h : Execution opts name text c)
-    (run : CSemantics.Objects.Behaves model c.typed t (I32.repr 0))
-    (compiled : compileWideExpanded library opts name c fuel = some (q', q)) :
-    ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning library) q') b ↔
+    (run : CSemantics.Objects.Behaves console.model c.typed t (I32.repr 0))
+    (compiled : compileWideExpanded console opts name c fuel = some (q', q)) :
+    ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning console) q') b ↔
       b = .Terminates t (I32.repr 0) :=
-  let ⟨_, _, _, _, hq⟩ := compileWideExpanded_behaviors h plain_console run compiled
+  let ⟨_, _, _, _, hq⟩ := compileWideExpanded_behaviors (temps := false) h (.builtins _) plain_console_builtins run compiled
   hq
 
-#print axioms plain_console
+#print axioms agrees_console
+#print axioms honest_console
+#print axioms plain_console_builtins
 #print axioms Cfrontend.C2CProof.Objects.widens_run
 #print axioms Cfrontend.C2CProof.Objects.wideUnit_behaviors
 #print axioms compileWide_behaviors

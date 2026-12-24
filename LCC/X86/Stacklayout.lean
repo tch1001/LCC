@@ -100,6 +100,26 @@ private theorem range_split_gap_imp {b : Block} {lo mid hi al : Int}
         Int.lt_of_lt_of_le hleft.2.2 (Int.le_trans hmid hm.2)⟩
     · exact ⟨hright.1, Int.le_trans hm.1 hright.2.1, hright.2.2⟩
 
+/-- Arguments of calls are below the return address. -/
+theorem outgoing_below (b : bounds) : fe_ofs_arg + 4 * b.bound_outgoing ≤ (make_env b).fe_ofs_retaddr := by
+  let w : Int := if Archi.ptr64 then 8 else 4
+  let olink := align (fe_ofs_arg + 4 * b.bound_outgoing) w
+  let osave := size_callee_save_area b (olink + w)
+  let ol := align osave 8
+  let ostkdata := align (ol + 4 * b.bound_local) 8
+  change fe_ofs_arg + 4 * b.bound_outgoing ≤ align (ostkdata + b.bound_stack_data) w
+  have hw : 0 < w := by
+    unfold w
+    cases Archi.ptr64 <;> omega
+  have h₁ : fe_ofs_arg + 4 * b.bound_outgoing ≤ olink := align_le _ _ hw
+  have h₂ : olink + w ≤ osave := size_callee_save_area_incr b (olink + w)
+  have h₃ : osave ≤ ol := align_le _ 8 (by omega)
+  have h₄ : ol + 4 * b.bound_local ≤ ostkdata := align_le _ 8 (by omega)
+  have h₅ : ostkdata + b.bound_stack_data ≤ align (ostkdata + b.bound_stack_data) w := align_le _ _ hw
+  have := b.bound_local_pos
+  have := b.bound_stack_data_pos
+  omega
+
 /-! ## Separation of activation-record regions -/
 
 theorem frame_env_separated (b : bounds) (sp : Block) (m : Mem)

@@ -70,6 +70,7 @@ def promoted (N : Names) (t : C.typ) : Option C.typ := do
 def variantOf (st : C2C.State) (N : Names) (n s : Nat) (c : C.ident × C.typ × List C.exp) :
     Option Variant := do
   let (id, t, as) := c
+  guard !special id.name
   let ft ← N.type t
   guard !(exact ft as.length)
   let us ← argTypes N ft as
@@ -168,8 +169,9 @@ def baseAtom (st : C2C.State) (p : C.program) (x : Variant) : Option Ident :=
 /-- The program with the imports `xs`, in which the calls go to them. -/
 def widened (st : C2C.State) (p : C.program) (xs : List Variant) (tp : Csyntax.program) :
     Csyntax.program :=
+  let ys := xs.map fun x => (x, baseAtom st p x)
   let R : Redirect := fun a us =>
-    (xs.find? fun x => baseAtom st p x = some a && x.args = us).map fun x => (x.atom, x.fn)
+    (ys.find? fun (x, b) => b = some a && x.args = us).map fun (x, _) => (x.atom, x.fn)
   { tp with
     prog_defs := tp.prog_defs.map (fun d => match d with
       | (i, .Gfun (.Internal f)) => (i, .Gfun (.Internal { f with fn_body := redirectS R f.fn_body }))
@@ -204,9 +206,9 @@ theorem imports_defined {xs : List Variant} : ∀ o ∈ imports xs, ∀ f, o ≠
 
 /-- All functions of an accepted unit are in the fragment, and so is main. -/
 theorem fits_flat {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp : Csyntax.program}
-    {gs : List Block} (h : fits T os f I tp) (hN : T.names = I.names)
+    {gs : List Block} (h : fits T os f I tp)
     (hp : place I.names os = some (gs, I.layout, I.mem)) (hC : I.code = calleeAt (gs.zip os)) :
-    Flat I.names I.code ∧ nested f.fd_body = [] := by
+    Flat I.code ∧ nested f.fd_body = [] := by
   obtain ⟨xs, ys, m₀, rs, h⟩ := fits_sound h
   refine ⟨fun b g hg => ?_, ?_⟩
   · have hob : ∃ o, (gs.zip os).lookup b = some o := by
@@ -224,9 +226,7 @@ theorem fits_flat {T : Table} {os : List Object} {f : C.fundef} {I : Start} {tp 
     rw [hb] at hc; cases hc
     cases (h.data _ hr).2.2 _ hg with
     | defined ht _ =>
-      obtain ⟨h₁, h₂, _⟩ := trFun_inv ht
-      rw [hN] at h₂
-      exact ⟨h₁, h₂⟩
+      exact (trFun_inv ht).1
   · obtain ⟨f', _, hf, _⟩ := h.main
     exact (trFun_inv hf).1
 
@@ -249,7 +249,7 @@ theorem checkWide_behaviors [ExternalCalls] {st : C2C.State} {p : C.program} {os
   rw [hN] at hN'; cases hN'
   obtain ⟨⟨gs', Λ', m'⟩, hp', hI'⟩ := Option.bind_eq_some_iff.mp hI'
   cases hI'
-  obtain ⟨hflat, hnest⟩ := fits_flat h rfl hp' rfl
+  obtain ⟨hflat, hnest⟩ := fits_flat h hp' rfl
   exact fits_behaviors (T := wideTable st p N xs) hX hP h hp' rfl rfl atomOf_injective
     (widens_run hX.natural hw hp hp' hflat hnest run)
 

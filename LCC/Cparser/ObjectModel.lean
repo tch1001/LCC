@@ -6,6 +6,7 @@
 -/
 import LCC.Cparser.ObjectLinkProof
 import LCC.Cparser.ObjectLocalRun
+import LCC.Cparser.ObjectMoves
 
 namespace LCC.Cparser.CSemantics.Objects
 open Mem (Agree)
@@ -93,8 +94,13 @@ structure Answer where
 /-- External functions by name, signature and arguments. -/
 abbrev Library := String → Signature → List Arg → Reader Answer
 
-/-- The results of these functions are numbers. -/
+/-- The results of these functions are numbers in the range of their type. -/
 def numeric : Val → Xtype → Bool
+  | .Vint n, .Xbool => n == I32.zero || n == I32.one
+  | .Vint n, .Xint8signed => n == I32.sign_ext 8 n
+  | .Vint n, .Xint8unsigned => n == I32.zero_ext 8 n
+  | .Vint n, .Xint16signed => n == I32.sign_ext 16 n
+  | .Vint n, .Xint16unsigned => n == I32.zero_ext 16 n
   | .Vint _, .Xint | .Vlong _, .Xlong | .Vfloat _, .Xfloat | .Vsingle _, .Xsingle
   | .Vundef, .Xvoid => true
   | _, _ => false
@@ -132,7 +138,20 @@ theorem numeric_inject {f : Val.Meminj} {v : Val} {t : Xtype} (h : numeric v t =
 
 theorem numeric_type : ∀ {v : Val} {t : Xtype}, numeric v t = true → Val.has_rettype v t := by
   intro v t
-  cases v <;> cases t <;> intro h <;> first | contradiction | trivial
+  cases v with
+  | Vint n => cases t with
+    | Xbool =>
+      intro h
+      rcases (Bool.or_eq_true (n == I32.zero) (n == I32.one)).mp h with h | h
+      · exact .inl (eq_of_beq h)
+      · exact .inr (eq_of_beq h)
+    | Xint8signed => exact fun h => eq_of_beq (a := n) (b := I32.sign_ext 8 n) h
+    | Xint8unsigned => exact fun h => eq_of_beq (a := n) (b := I32.zero_ext 8 n) h
+    | Xint16signed => exact fun h => eq_of_beq (a := n) (b := I32.sign_ext 16 n) h
+    | Xint16unsigned => exact fun h => eq_of_beq (a := n) (b := I32.zero_ext 16 n) h
+    | Xint => exact fun _ => trivial
+    | _ => exact fun h => absurd h Bool.false_ne_true
+  | _ => cases t <;> intro h <;> first | contradiction | trivial
 
 /-! ## Related memories -/
 
@@ -270,7 +289,7 @@ theorem Library.local (L : Library) : L.model.Local := by
 
 /-- Every call is local, with external functions too. -/
 theorem callWith_local {X : Model} (hX : X.Local) {N : Names} {Λ : Layout} {code : Block → Option Callee}
-    (hc : ∀ b f, code b = some (.defined f) → nested f.fd_body = [] ∧ flatParams N f) :
+    (hc : ∀ b f, code b = some (.defined f) → nested f.fd_body = []) :
     ∀ n, LocalOracle (callWith X N Λ code n)
   | 0 => fun _ _ _ => .none
   | n+1 => fun b t vs => by
@@ -279,7 +298,7 @@ theorem callWith_local {X : Model} (hX : X.Local) {N : Names} {Λ : Layout} {cod
       cases c with
       | defined f =>
         exact After.fixed fun _ _ =>
-          runFun_local (callWith_local hX hc n) (hc b f hb).1 (hc b f hb).2 n vs
+          runFun_local (callWith_local hX hc n) (hc b f hb) n vs
       | external name u =>
         refine After.fixed fun _ _ => ?_
         cases t <;> first | exact .none | exact hX _ _ _
@@ -292,8 +311,6 @@ open LCC.Val (Meminj)
 /-- The relation that CompCert expects of an external function. -/
 def Library.sem (L : Library) (name : String) (sg : Signature) : ExtcallSem :=
   fun _ vs m t v m' => ∃ X, L.model name sg vs m = some (v, m', X) ∧ t = events X
-
-theorem events_append (X Y : Log) : events (X ++ Y) = events X ++ events Y := List.filterMap_append ..
 
 theorem Reader.run_iff {α : Type} {vs : List Val} {m : Mem} {i : Nat} {o : Int} {k : Byte → Reader α}
     {a : α} {X : Log} : (Reader.read i o k).run vs m = some (a, X) ↔

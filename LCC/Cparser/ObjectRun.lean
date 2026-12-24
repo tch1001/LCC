@@ -251,7 +251,7 @@ def header (f : C.fundef) : Bool :=
 
 /-- The type of a function, as its callers see it. -/
 def funType (N : Names) (f : C.fundef) : Option Ctypes.type :=
-  N.type (.TFun f.fd_ret (some f.fd_params) false [])
+  N.type (.TFun f.fd_ret (some f.fd_params) false (f.fd_attrib.filter structured))
 
 /-- Parameters and header locals live as long as the activation. -/
 def frame (f : C.fundef) : List (C.ident × C.typ) :=
@@ -279,6 +279,20 @@ def bindParams (N : Names) : List (C.ident × C.typ) → List (Nat × Block × I
       bindParams N ps E vs m
   | _, _, _, _ => none
 
+/-- The bytes that a structure parameter is copied from. -/
+def copied (K : Composites) (t : Ctypes.type) (v : Val) : Log :=
+  match Ctypes.access_mode t, v with
+  | .By_copy, .Vptr b o => span .read b o (K.size t)
+  | _, _ => []
+
+/-- What the caller sees of the initialization of the parameters. -/
+def paramReads (N : Names) : List (C.ident × C.typ) → List Val → Log
+  | (_, t) :: ps, v :: vs =>
+      (match N.type t with
+        | some t => copied N.toComposites t v
+        | none => []) ++ paramReads N ps vs
+  | _, _ => []
+
 /-- Follow the jumps of an activation. A void function may fall off its
     end. For main, Elab has already appended `return 0`. -/
 def finish (R : Ctypes.type) (enter : String → Mem → Option (Out Flow)) :
@@ -304,7 +318,7 @@ def runFun (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (vs 
     (← run Γ R n m₂ f.fd_body)
   let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2.1)) m₃)
     ((E.take ds.length).map fun s => (s.2.1, 0, s.2.2))
-  return (v, m₄, settle (before m.nextblock X))
+  return (v, m₄, settle (before m.nextblock (paramReads N f.fd_params vs ++ X)))
 
 /-- One unit of budget is spent on entering a function. The caller's type
     must be that of the definition. -/

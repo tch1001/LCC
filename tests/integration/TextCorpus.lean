@@ -1,0 +1,73 @@
+/-
+  Unedited C files from their raw text to the expanded Asm and to linked
+  images. `translateText` and `translateImage` are the functions of the
+  theorems about all runs. They run neither the text nor the target.
+  `observe` then evaluates the text with the console functions, and by the
+  theorems the Asm and the image have the same events and exit value. They go
+  to `DIR/NAME.c.out`, if DIR is not `-`. The headers for stdio and stdlib
+  are small test files, as in tests/PreprocessCorpus.lean. Best compiled with
+  tests/lean-native.sh.
+  usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
+-/
+import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Preprocess
+
+#print axioms LCC.Integration.Source.translateText_correct
+#print axioms LCC.Integration.Source.translateText_behaviors
+#print axioms LCC.Integration.Source.translateImage_correct
+
+open LCC LCC.Integration
+open Cparser.CSemantics.Objects.Console (printed)
+
+def result (r : LCC.Int32) (t : Trace) : ByteArray :=
+  ⟨((printed t).map Nat.toUInt8).toArray⟩ ++ s!"exit {r.toInt}\n".toUTF8
+
+def say (s : String) : IO Unit := do
+  let out ← IO.getStdout
+  out.putStrLn s
+  out.flush
+
+/-- Each file with the images after it. -/
+def units : List String → List (String × List String)
+  | [] => []
+  | a :: rest =>
+    if a.endsWith ".c" then (a, rest.takeWhile (!·.endsWith ".c")) :: units rest else units rest
+
+def main (args : List String) : IO Unit := do
+  let budget :: dir :: files := args
+    | throw (IO.userError "usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...")
+  let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
+  let fixtures := "tests/preprocess/include"
+  let headers ← [("stdarg.h", runtime), ("stddef.h", runtime), ("stdio.h", fixtures),
+      ("stdlib.h", fixtures)].mapM fun (name, dir) => do
+    return ("<" ++ name ++ ">", ← IO.FS.readFile (dir ++ "/" ++ name))
+  let env : Cparser.Preprocess.Env :=
+    { headers, predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1),
+        ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1), ("WAVE_LEVEL", 4)]
+      aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")] }
+  for (path, images) in units files do
+    let name := (path.splitOn "/").getLast!
+    let source ← IO.FS.readFile path
+    let flags : Clflags :=
+      { use_standard_headers := false, option_std := "c11"
+        prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime, "-DWAVE_LEVEL=4",
+          "-DWAVE_NAME=sol"].reverse
+        option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+        option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
+    let temps := flags.option_fstruct_passing
+    let cmd :: gcc := Frontend.preprocess_command Configuration.defaultConfig flags path
+      | throw (IO.userError "empty preprocessing command")
+    let candidate := (← IO.Process.output {cmd, args := gcc.toArray}).stdout
+    match Source.translateText { flags } env path source candidate temps with
+    | none => say s!"{name} refused"
+    | some _ =>
+      say s!"{name} accepted"
+      for image in images do
+        let ok := (Source.translateImage { flags } env path source candidate (← IO.FS.readBinFile image) temps).isSome
+        say s!"{name} {image} {if ok then "accepted" else "refused"}"
+      if dir != "-" then
+        match Source.observe (Source.linked console.model temps) env path source budget.toNat! with
+        | none => say s!"{name} has no value within the budget"
+        | some (r, t) =>
+            IO.FS.writeBinFile s!"{dir}/{name}.out" (result r t)
+            say s!"{name} has a value"
