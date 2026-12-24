@@ -205,8 +205,8 @@ theorem Frame.keep {f : Mach.Function} {b : Block} {δ top : Int} {ra : Val} (h 
   refine ⟨keep.incr _ _ _ h.map, h.extent, h.aligned, h.low, h.layout,
     fun x h₁ h₂ => keep.own _ _ _ h.map le (h.own x h₁ h₂), fun odd => ?_⟩
   obtain ⟨spare, holds⟩ := h.gap odd
-  exact ⟨fun x h₁ h₂ => (keep.spare x (spare x h₁ h₂)).1,
-    holds.keep fun i h₁ h₂ => (keep.spare i (spare i h₁ (by omega))).2 (by omega)⟩
+  exact ⟨fun x h₁ h₂ => (keep.spare x (by omega) (spare x h₁ h₂)).1,
+    holds.keep fun i h₁ h₂ => (keep.spare i (by omega) (spare i h₁ (by omega))).2⟩
 
 theorem Stack.keep (h : Stack p xp stk N j m tm s q) (keep : Kept stk lo j j' m m' tm tm') (le : lo ≤ q) :
     Stack p xp stk N j' m' tm' s q := by

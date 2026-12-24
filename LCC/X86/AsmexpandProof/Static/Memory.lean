@@ -26,28 +26,33 @@ structure Shared (bound stk : Block) (size : Int) (j : Meminj) (m tm : Mem) : Pr
 
 def byteAt (m : Mem) (b : Block) (x : Int) : Memval := ZMap.get x (PMap.get b m.mem_contents)
 
-/-- What is spare before is spare after, and frames from `lo` on keep their
-    memory. From there on spare bytes keep their contents. -/
+/-- From `lo` on, what is spare before is spare after and keeps its contents,
+    and frames keep their memory. -/
 structure Kept (stk : Block) (lo : Int) (j j' : Meminj) (m m' tm tm' : Mem) : Prop where
   incr : inject_incr j j'
-  spare : ∀ x, Spare j m tm stk x → Spare j' m' tm' stk x ∧ (lo ≤ x → byteAt tm' stk x = byteAt tm stk x)
+  spare : ∀ x, lo ≤ x → Spare j m tm stk x → Spare j' m' tm' stk x ∧ byteAt tm' stk x = byteAt tm stk x
   own : ∀ b d x, j b = some (stk, d) → lo ≤ d → Mem.perm m b x .Cur .Freeable → Mem.perm m' b x .Cur .Freeable
 
 variable {bound stk : Block} {size lo : Int} {j j' j'' : Meminj} {m m' m'' tm tm' tm'' : Mem}
 
 theorem Kept.refl : Kept stk lo j j m m tm tm :=
-  ⟨inject_incr_refl _, fun _ h => ⟨h, fun _ => rfl⟩, fun _ _ _ _ _ h => h⟩
+  ⟨inject_incr_refl _, fun _ _ h => ⟨h, rfl⟩, fun _ _ _ _ _ h => h⟩
 
 theorem Kept.trans {lo' : Int} (h : Kept stk lo j j' m m' tm tm') (h' : Kept stk lo' j' j'' m' m'' tm' tm'') {top : Int}
     (a : lo ≤ top) (b : lo' ≤ top) : Kept stk top j j'' m m'' tm tm'' where
   incr := fun x y d hj => h'.incr _ _ _ (h.incr _ _ _ hj)
-  spare := fun x hx => ⟨(h'.spare x (h.spare x hx).1).1,
-    fun le => ((h'.spare x (h.spare x hx).1).2 (by omega)).trans ((h.spare x hx).2 (by omega))⟩
+  spare := fun x le hx =>
+    have h₁ := h.spare x (by omega) hx
+    have h₂ := h'.spare x (by omega) h₁.1
+    ⟨h₂.1, h₂.2.trans h₁.2⟩
   own := fun x d y hj le hp => h'.own x d y (h.incr _ _ _ hj) (by omega) (h.own x d y hj (by omega) hp)
 
 theorem Kept.weaken {top : Int} (h : Kept stk lo j j' m m' tm tm') (le : lo ≤ top) : Kept stk top j j' m m' tm tm' :=
-  ⟨h.incr, fun x hx => ⟨(h.spare x hx).1, fun l => (h.spare x hx).2 (by omega)⟩,
-    fun b d x hj l => h.own b d x hj (by omega)⟩
+  ⟨h.incr, fun x l => h.spare x (by omega), fun b d x hj l => h.own b d x hj (by omega)⟩
+
+/-- Everything spare stays spare. -/
+theorem Kept.all (h : ∀ lo, Kept stk lo j j' m m' tm tm') (x : Int) (hx : Spare j m tm stk x) :
+    Spare j' m' tm' stk x := ((h x).spare x (Int.le_refl _) hx).1
 
 theorem Shared.valid (h : Shared bound stk size j m tm) : Mem.valid_block tm stk := by
   unfold Mem.valid_block
@@ -130,10 +135,16 @@ theorem Shared.changes (h : Shared bound stk size j m tm) (next : tm'.nextblock 
     (access : tm'.mem_access = tm.mem_access) (q : Int)
     (same : ∀ b x, b ≠ stk ∨ q ≤ x → byteAt tm' b x = byteAt tm b x)
     (free : ∀ x, x < q → loc_out_of_reach j m stk x) :
-    Shared bound stk size j m tm' ∧ Kept stk q j j m m tm tm' := by
+    Shared bound stk size j m tm' ∧ Kept stk q j j m m tm tm' ∧
+      ∀ x, Spare j m tm stk x → Spare j m tm' stk x := by
+  have keep : ∀ x, Spare j m tm stk x → Spare j m tm' stk x := by
+    refine fun x hx => ⟨?_, hx.2⟩
+    have := hx.1
+    unfold Mem.perm at this ⊢
+    rwa [access]
   refine ⟨⟨inject_exten h.inj next access fun b x => ?_, h.globals, h.apart, h.next, h.stack,
-    h.last.trans next.symm, ?_⟩, inject_incr_refl _, fun x hx => ⟨⟨?_, hx.2⟩, fun le => same _ _ (.inr le)⟩,
-    fun _ _ _ _ _ h => h⟩
+    h.last.trans next.symm, ?_⟩, ⟨inject_incr_refl _, fun x le hx => ⟨keep x hx, same _ _ (.inr le)⟩,
+    fun _ _ _ _ _ h => h⟩, keep⟩
   · by_cases out : b ≠ stk ∨ q ≤ x
     · exact .inl (same _ _ out)
     · obtain ⟨hb, hx⟩ := not_or.mp out
@@ -143,9 +154,6 @@ theorem Shared.changes (h : Shared bound stk size j m tm) (next : tm'.nextblock 
     refine h.range x k p ?_
     unfold Mem.perm at hp ⊢
     rwa [access] at hp
-  · have := hx.1
-    unfold Mem.perm at this ⊢
-    rwa [access]
 
 /-- Free bytes are out of reach, also where there is no stack. -/
 theorem Shared.below (h : Shared bound stk size j m tm) {q : Int}
@@ -160,7 +168,7 @@ theorem Shared.below (h : Shared bound stk size j m tm) {q : Int}
 theorem Shared.push (h : Shared bound stk size j m tm) {q : Int} {v : Val}
     (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) (al : q % 8 = 0) (room : 8 ≤ q) :
     ∃ tm', Mem.store Mptr tm stk (q - 8) v = some tm' ∧ Shared bound stk size j m tm' ∧
-      Kept stk q j j m m tm tm' ∧ Holds tm' stk (q - 8) v := by
+      Kept stk q j j m m tm tm' ∧ (∀ x, Spare j m tm stk x → Spare j m tm' stk x) ∧ Holds tm' stk (q - 8) v := by
   have access : Mem.valid_access tm Mptr stk (q - 8) .Writable :=
     ⟨fun i hi => Mem.perm_implies _ _ _ _ _ _ (free i (by omega)
       (by have : size_chunk Mptr = 8 := rfl; omega)).1 (by constructor),
@@ -177,13 +185,14 @@ theorem Shared.push (h : Shared bound stk size j m tm) {q : Int} {v : Val}
         · omega
       · exact byteAt_store s (.inl fun h => e h.symm))
     (h.below free)
-  exact ⟨tm', s, sh, k, .of_store s⟩
+  exact ⟨tm', s, sh, k.1, k.2, .of_store s⟩
 
 /-- An external function loses the bytes below the stack pointer. -/
 theorem Shared.forget (h : Shared bound stk size j m tm) {q : Int}
     (free : ∀ x, 0 ≤ x → x < q → Spare j m tm stk x) :
     Shared bound stk size j m (forget stk (fun i => decide (i < q)) tm) ∧
-      Kept stk q j j m m tm (forget stk (fun i => decide (i < q)) tm) := by
+      Kept stk q j j m m tm (forget stk (fun i => decide (i < q)) tm) ∧
+      ∀ x, Spare j m tm stk x → Spare j m (forget stk (fun i => decide (i < q)) tm) stk x := by
   refine h.changes (tm' := AsmexpandProof.forget stk (fun i => decide (i < q)) tm) rfl rfl q (fun b x out => ?_) (h.below free)
   unfold byteAt
   rw [forget_get, if_neg]
@@ -212,7 +221,7 @@ theorem Shared.store {chunk : MemoryChunk} {a a' v v' : Val} (h : Shared bound s
   have pos := size_chunk_pos chunk
   rw [Mem.address_inject h.inj (own.1 _ ⟨Int.le_refl _, by omega⟩) hj] at s₁
   refine ⟨tm', s', ⟨inj, h.globals, h.apart, ?_, h.stack, ?_, ?_⟩, fun lo => ⟨inject_incr_refl _,
-    fun x hx => ⟨⟨?_, ?_⟩, fun _ => ?_⟩, fun _ _ _ _ _ => Mem.perm_store_1 _ _ _ _ _ _ s₀ _ _ _ _⟩⟩
+    fun x _ hx => ⟨⟨?_, ?_⟩, ?_⟩, fun _ _ _ _ _ => Mem.perm_store_1 _ _ _ _ _ _ s₀ _ _ _ _⟩⟩
   · rw [Mem.nextblock_store _ _ _ _ _ _ s₀]
     exact h.next
   · rw [Mem.nextblock_store _ _ _ _ _ _ s₁]
@@ -260,7 +269,7 @@ theorem Shared.absorb {chunk : MemoryChunk} {b : Block} {o δ : Int} {v : Val} (
   refine ⟨⟨⟨⟨fun b₁ b₂ d x k p hj hp => h.inj.mi_inj.mi_perm b₁ b₂ d x k p hj (less _ _ _ _ hp),
     fun b₁ b₂ d x sz p hj hs hr => h.inj.mi_inj.mi_align b₁ b₂ d x sz p hj hs fun y hy => less _ _ _ _ (hr y hy),
     ?_⟩, ?_, h.inj.mi_mappedblocks, ?_, ?_, ?_⟩, h.globals, h.apart, next ▸ h.next, h.stack, h.last, h.range⟩,
-    fun lo => ⟨inject_incr_refl _, fun x hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, fun _ => rfl⟩,
+    fun lo => ⟨inject_incr_refl _, fun x _ hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, rfl⟩,
       fun _ _ _ _ _ => more _ _ _ _⟩⟩
   · intro b₁ x b₂ d hj hp
     have old := fun y (hy : Mem.perm m b₁ y .Cur .Readable) => h.inj.mi_inj.mi_memval b₁ y b₂ d hj hy
@@ -339,7 +348,7 @@ theorem Shared.free {sz δ : Int} {b : Block} (h : Shared bound stk size j m tm)
     fun b' x k p => Mem.perm_free_3 _ _ _ _ _ f b' x k p
   refine ⟨⟨Mem.free_left_inject h.inj f, h.globals, h.apart, ?_, h.stack, h.last, h.range⟩,
     fun lo above => ⟨inject_incr_refl _,
-      fun x hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, fun _ => rfl⟩,
+      fun x _ hx => ⟨⟨hx.1, fun b d hj hp => hx.2 b d hj (less _ _ _ _ hp)⟩, rfl⟩,
       fun b' d x hj le => Mem.perm_free_1 _ _ _ _ _ f b' x _ _ (.inl fun e => by
         subst e
         cases at_b.symm.trans hj
