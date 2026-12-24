@@ -84,6 +84,10 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Coherent.manages
 #print axioms shareable_sound
 #print axioms Answers.allocator
+#print axioms Scene.pours
+#print axioms Entered.covered
+#print axioms checkImageServed_terminates
+#print axioms checkImageWrites_terminates
 
 /-! ## External functions which exist -/
 
@@ -236,7 +240,7 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [⟨f,given,[],{}⟩] (fun _ => false) given [] asm),false,[],pool,[]⟩
+  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [{ id := f, given, brief := [], result := {} }] (fun _ => false) given [] asm),false,[],pool,[]⟩
 /-- One variable of 16 bytes. -/
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0),false⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
@@ -452,7 +456,7 @@ private def copying (marks : List Nat) (code : List (Asm.Instruction × Bytes)) 
   let marks k := decide (k ∈ marks)
   let g := make code
   let asm := code.map Prod.fst
-  { g with lines := decodeLines g false marks 0 0 asm (infer [⟨f,[],[],{}⟩] marks [] [] asm) }
+  { g with lines := decodeLines g false marks 0 0 asm (infer [{ id := f, given := [], brief := [], result := {} }] marks [] [] asm) }
 private def copies (marks : List Nat) (code : List (Asm.Instruction × Bytes)) : Bool :=
   let g := copying marks code
   closed [g] true && !closed [g] && g.sound [g] [v]

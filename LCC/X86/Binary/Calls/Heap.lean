@@ -385,8 +385,8 @@ theorem Above.same {E : Env} {m m₁ m₂ : LCC.Mem} {mm mm' e} (h : Above E m m
     fun o h1 h2 => (cells o).trans (h.cells o h1 h2)⟩
 
 /-- `malloc` returns the address of a new region. -/
-theorem Entered.provided {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e cs v ra t a}
-    (h : Entered E rs m s e cs 0 .outside) (one : Open.allocate [rs (.IR .RDI)] m = some (v,m'))
+theorem Entered.provided {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e cs v ra t a y}
+    (h : Entered E rs m s e cs 0 y) (wide : y.short = false) (one : Open.allocate [rs (.IR .RDI)] m = some (v,m'))
     (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
     (place : E.w.place m.nextblock = some (a,(s.regs 7).toNat)) (hs : E.w.stk ≠ m.nextblock)
     (hc : E.w.code m.nextblock = none) (hj : E.w.joined m.nextblock = false)
@@ -407,14 +407,9 @@ theorem Entered.provided {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e c
   have hr : s.regs 7 = n := hr
   rw [hr] at place apart
   have add := add.forget (lost := Lost e) hs
-  refine Stack.returned (E := E.renew t.mem) good' (m' := forget E.w.stk (Lost e) m') (h.stack.renew t.mem) h.low
-    h.regs h.sp h.kept top (Above.same (E := E.renew t.mem) ⟨h3.asm,h3.bytes,h3.cells⟩ (fun x => add.cells _ _ hs)
-      fun x k p hp => (add.perms _ _ _ _ hs).mpr hp) (h1.added add hs) (fun o k p hp => ?_)
-    (h2.added add place hc hj apart) (fun _ _ _ => rfl) region ?_ rip sp kept
-  · exact h.bounded o k p ((add.perms _ _ _ _ hs).mp hp)
-  · refine ⟨.inl ?_,?_⟩
-    · change (E.w.place _).isSome = true
-      rw [place]; rfl
+  have clean : Clean E.w (.Vptr m.nextblock POfs.zero) (result (ef_sig .EF_malloc) t) := by
+    refine ⟨.inl ?_,?_⟩
+    · rw [place]; rfl
     · intro x hx
       unfold World.origin at hx
       change (if m.nextblock = E.w.stk then _ else ((E.w.place _).or _).map _) = _ at hx
@@ -422,11 +417,16 @@ theorem Entered.provided {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e c
       cases hx
       rw [show result (ef_sig .EF_malloc) t = t.regs 0 from rfl, res]
       exact (BitVec.add_zero _).symm
+  refine Stack.returned (E := E.renew t.mem) good' (m' := forget E.w.stk (Lost e) m') (h.stack.renew t.mem) wide h.low
+    h.regs h.sp h.kept top (Above.same (E := E.renew t.mem) ⟨h3.asm,h3.bytes,h3.cells⟩ (fun x => add.cells _ _ hs)
+      fun x k p hp => (add.perms _ _ _ _ hs).mpr hp) (h1.added add hs) (fun o k p hp => ?_)
+    (h2.added add place hc hj apart) (fun _ _ _ => rfl) region clean.rel (fun _ => clean) rip sp kept
+  · exact h.bounded o k p ((add.perms _ _ _ _ hs).mp hp)
 
 /-- `free` returns. The rest of memory is as before in the world where the
     block has no size. -/
-theorem Entered.released {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e cs ra t b n p}
-    (h : Entered E rs m s e cs 0 .outside) (drop : Dropped m m' b n) (hs : E.w.stk ≠ b) (shrunk : Shrunk E.w m' p)
+theorem Entered.released {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e cs ra t b n p y}
+    (h : Entered E rs m s e cs 0 y) (wide : y.short = false) (drop : Dropped m m' b n) (hs : E.w.stk ≠ b) (shrunk : Shrunk E.w m' p)
     (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
     (rip : t.rip = BitVec.ofNat 64 (read s.mem (s.regs rsp).toNat 8))
     (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
@@ -436,7 +436,7 @@ theorem Entered.released {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e c
     Arrives ((E.move p).renew t.mem) (Open.resumed (outcome (ef_sig .EF_free)) .Vundef ra E.w.stk (ofs (e : Int)) rs m') t := by
   have same : ∀ {ch o v}, Mem.loadv ch m (.Vptr E.w.stk o) = some v → Mem.loadv ch m' (.Vptr E.w.stk o) = some v :=
     fun hv => loadv_same (fun x => drop.cells _ _) (fun x k q hp => (drop.perms _ _ _ _ hs).mpr hp) hv
-  have stack : Stack E m' s.mem e cs 0 .outside :=
+  have stack : Stack E m' s.mem e cs 0 y :=
     h.stack.above good ⟨fun _ _ _ _ _ _ hv => same hv,fun _ _ _ => rfl,fun _ _ _ => drop.cells _ _⟩ h.low
   have bounded : Bounded m' E.w.stk := fun o k q hp => h.bounded o k q ((drop.perms _ _ _ _ hs).mp hp)
   obtain ⟨h1,h2,h3⟩ := call_memory (E := E.move p) good'.fits h.low (shrunk.mem (h.mem.dropped drop))
@@ -446,8 +446,8 @@ theorem Entered.released {E : Env} {ge : genv} (good : E.Good ge) {rs m m' s e c
     rw [shrunk.rel]
     exact h.regs
   exact Stack.returned (E := (E.move p).renew t.mem) good' (m := m') (m' := forget E.w.stk (Lost e) m')
-    ((stack.move shrunk).renew t.mem) h.low regs h.sp h.kept (same top) ⟨h3.asm,h3.bytes,h3.cells⟩ h1 bounded h2
-    (fun _ _ _ => rfl) region ⟨trivial,trivial⟩ rip sp kept
+    ((stack.move shrunk).renew t.mem) wide h.low regs h.sp h.kept (same top) ⟨h3.asm,h3.bytes,h3.cells⟩ h1 bounded h2
+    (fun _ _ _ => rfl) region trivial (fun _ => ⟨trivial,trivial⟩) rip sp kept
 
 /-- Nothing ends when `free` is called with a null pointer. -/
 theorem Dropped.refl (m : LCC.Mem) : Dropped m m m.nextblock 0 := by

@@ -135,8 +135,9 @@ theorem Coherent.manages {F L A N bias depth s₀} (h : Coherent F L (arena A N)
     obtain rfl : a = a' := by omega
     exact one _ _ _ _ _ hg hg'
   refine ⟨fun s => if arrived "malloc" s then (provide A N s,E0) else if arrived "free" s then (answered .Vundef s,E0) else other s,
-    ?_,?_,?_⟩
-  · intro a name sg ps hg plain hps H s granted
+    ?_,fun _ e => (nomatch e),?_,?_⟩
+  · intro f e a name sg ps hg plain hps H s granted
+    cases e
     have h1 : ¬ arrived "malloc" s := fun h => by cases same hg granted.rip h; exact nomatch plain
     have h2 : ¬ arrived "free" s := fun h => by cases same hg granted.rip h; exact nomatch plain
     rw [if_neg h1, if_neg h2]

@@ -327,7 +327,7 @@ theorem Waits.assisted {E : Env} {ge : genv} (good : E.Good ge) {rs m s x k} (hw
     obtain ⟨t,ht,hl,hr⟩ := this
     have hm (a) : t.mem a = s.mem a := congrFun hl.mem a
     have good' := h.renews good (mm := t.mem) fun a _ _ => hm a
-    have ha := h.answered good top hr hn hl.rip hl.sp hl.kept
+    have ha := h.answered good x.result_short top (hr.clean hn).rel (fun _ => hr.clean hn) hl.rip hl.sp hl.kept
       (fun a _ _ => hm a) (fun _ _ _ i _ _ => hm _) good'
     simp only [at_] at ht
     exact ⟨t,rfl,ht,hl.mem,good',ha⟩

@@ -131,6 +131,15 @@ theorem Yield.Within.refl (x : Yield) : x.Within x := ⟨id,id⟩
     32-bit results open. -/
 def Yield.outside : Yield := ⟨true,false⟩
 
+/-- What is known about the result of an external function. `malloc` returns
+    a new block, but another function may return an address in the stack that
+    it got as an argument. -/
+def Import.result (x : Import) : Yield := if x.sig.sig_res = .Xptr ∧ x.name ≠ "malloc" then {} else .outside
+
+theorem Import.result_short (x : Import) : x.result.short = false := by
+  unfold Import.result
+  split <;> rfl
+
 /-- The facts at a return support the guarantee. -/
 def Yield.Kept (y : Yield) (A : Abs) : Prop :=
   (y.clean = true → (0 : Reg) ∈ A.clean) ∧ (y.short = true → (0 : Reg) ∈ A.short)
@@ -771,10 +780,10 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
       (goal : Target f g (pc+size) disp f.args A) (result : f.result.Within g.result)
       (restored : A.Restored) : Certified T V f k A pc guard [pc] (.Pjmp_s g.id sg)
   | callOut {x : Import} {sg size disp} (code : f.fetch pc = some ⟨size,.call disp⟩) (member : x ∈ f.imports)
-      (goal : Leaves f x (pc+size) disp) (next : f.Reaches (k+1) (A.called .outside) (pc+size)) :
+      (goal : Leaves f x (pc+size) disp) (next : f.Reaches (k+1) (A.called x.result) (pc+size)) :
       Certified T V f k A pc guard [pc] (.Pcall_s x.id sg)
   | tailOut {x : Import} {sg size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (member : x ∈ f.imports)
-      (goal : Leaves f x (pc+size) disp) (result : f.result.Within .outside) (restored : A.Restored) :
+      (goal : Leaves f x (pc+size) disp) (result : f.result.Within x.result) (restored : A.Restored) :
       Certified T V f k A pc guard [pc] (.Pjmp_s x.id sg)
   | callAny {r sg size} (checked : guard = true) (code : f.fetch pc = some ⟨size,.callReg (num r)⟩)
       (clean : num r ∈ A.clean) (next : f.Reaches (k+1) (A.called (common T)) (pc+size)) :
@@ -1028,7 +1037,7 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
         f.reaches (k+1) (A.called g.result) (pc+size)
     | .call disp, none =>
       match f.imports.find? fun x => decide (x.id = id) with
-      | some x => decide (Leaves f x (pc+size) disp) && f.reaches (k+1) (A.called .outside) (pc+size)
+      | some x => decide (Leaves f x (pc+size) disp) && f.reaches (k+1) (A.called x.result) (pc+size)
       | none => false
     | _, _ => false
   | .tail id _ =>
@@ -1037,7 +1046,7 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
         f.result.Within g.result ∧ A.Restored)
     | .jmp none disp, none =>
       match f.imports.find? fun x => decide (x.id = id) with
-      | some x => decide (Leaves f x (pc+size) disp ∧ f.result.Within .outside ∧ A.Restored)
+      | some x => decide (Leaves f x (pc+size) disp ∧ f.result.Within x.result ∧ A.Restored)
       | none => false
     | _, _ => false
   | .callAny r _ => decide (op = .callReg (num r) ∧ guard = true ∧ num r ∈ A.clean) &&

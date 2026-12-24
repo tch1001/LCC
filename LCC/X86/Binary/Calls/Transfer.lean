@@ -142,13 +142,13 @@ theorem Facts.tailOut_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     {fn : Asm.Function} {pc size : Nat} {x : Import} {sg : Signature} {disp : Int} {rs' m'}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (code : f.fetch pc = some ⟨size,.jmp none disp⟩) (hm : x ∈ f.imports) (goal : Leaves f x (pc+size) disp)
-    (result : f.result.Within .outside) (restored : A.Restored)
+    (result : f.result.Within x.result) (restored : A.Restored)
     (hx : exec ge fn (.Pjmp_s x.id sg) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Arrives E (.State rs' m') t := by
   have hx : Outcome.Next (Pregmap.set .PC (Genv.symbol_address ge x.id POfs.zero) rs) m = .Next rs' m' := hx
   rw [import_block good h.table hm] at hx
   obtain ⟨t,ht,hrip,hpc,hen,_⟩ := h.hand_over good formed code (to := BitVec.ofNat 64 (E.bias + x.addr))
-    (args := 0) (result := .outside)
+    (args := 0) (result := x.result)
     (fun choice => by simp only [Op.exec, Option.map_none, Option.getD_none, if_true, E.at_disp, leaves_at goal])
     (Nat.zero_le _) result restored hx choices
   exact ⟨t,ht,.inr (.inr ⟨rs',m',x,rfl,hpc,hrip,⟨f,h.table,hm⟩,e,cs,hen⟩)⟩
@@ -348,13 +348,13 @@ theorem Facts.callOut_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     {fn : Asm.Function} {pc size : Nat} {x : Import} {sg : Signature} {disp : Int} {rs' m'}
     (h : Facts E rs m s f k pc A e cs) (formed : A.Formed) (deep : E.Deep (.State rs' m'))
     (code : f.fetch pc = some ⟨size,.call disp⟩) (hm : x ∈ f.imports) (goal : Leaves f x (pc+size) disp)
-    (next : f.Reaches (k+1) (A.called .outside) (pc+size))
+    (next : f.Reaches (k+1) (A.called x.result) (pc+size))
     (hx : exec ge fn (.Pcall_s x.id sg) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Arrives E (.State rs' m') t := by
   have hx : pushReturn (Genv.symbol_address ge x.id POfs.zero) rs m = .Next rs' m' := hx
   rw [import_block good h.table hm] at hx
   obtain ⟨t,ht,hrip,hpc,⟨cs',hen⟩,_⟩ := h.push good formed deep code (to := BitVec.ofNat 64 (E.bias + x.addr))
-    (args := 0) (promise := .outside) (clear := .outside)
+    (args := 0) (promise := x.result) (clear := x.result)
     (fun choice => by simp only [Op.exec, E.at_disp, leaves_at goal]) (Nat.zero_le _) (.refl _) next hx choices
   exact ⟨t,ht,.inr (.inr ⟨rs',m',x,rfl,hpc,hrip,⟨f,h.table,hm⟩,_,cs',hen⟩)⟩
 

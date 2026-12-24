@@ -98,7 +98,7 @@ theorem Coherent.obeys {F L D bias depth s₀} (h : Coherent F L D bias depth s�
     (plain : ∀ a name sg, L.gate a name sg → managing name = false) :
     ∃ call, Obeys F L D bias depth s₀ call := by
   obtain ⟨call,hc⟩ := h.answering
-  exact ⟨call,fun a name sg ps hg _ => hc a name sg ps hg,fun a sg hg => (nomatch plain _ _ _ hg),
+  exact ⟨call,fun _ e a name sg ps hg _ => by cases e; exact hc a name sg ps hg,fun _ e => (nomatch e),fun a sg hg => (nomatch plain _ _ _ hg),
     fun a sg hg => (nomatch plain _ _ _ hg)⟩
 
 /-! ## Places of arguments -/
