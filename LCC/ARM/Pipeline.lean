@@ -71,9 +71,14 @@ def compile (o : Options) (s : Source o.cfg) : Except String Asm.Program :=
 def build (o : Options) (size : Int) (s : Source o.cfg) : Except String Asm.Program :=
   withOracles o s fun oracle => ExpandedC.buildWith oracle size
 
+def placement (s : Source cfg) (id : Ident) : TargetPrinter.Placement where
+  align := LCC.C2C.atom_alignof s.decls id
+  section_ := (LCC.C2C.atom_sections s.decls id).head?
+  skip := LCC.C2C.atom_is_iso_inline_definition s.decls id
+
 /-- The text of a program that `compile` or `build` made from `s`. -/
 def print (o : Options) (s : Source o.cfg) (p : Asm.Program) : Except String String :=
-  match TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms) (Inline.renderProgram o.cfg p) with
+  match TargetPrinter.printProgram o.cfg (Atoms.extern_atom s.atoms) (Inline.renderProgram o.cfg p) (placement s) with
   | .ok text => .ok text
   | .error m => .error (message s.atoms m)
 

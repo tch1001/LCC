@@ -32,6 +32,7 @@ LLD = os.environ.get("ARM_LLD", "ld.lld-19")
 STACK, STACK_SIZE, STOP = 0x70000000, 1 << 26, 0x7F000000
 MATH = "sin cos tan asin acos atan atan2 pow sqrt floor ceil exp log fmod fabs".split()
 AEABI = ("idiv uidiv idivmod uidivmod ldivmod uldivmod l2d ul2d l2f ul2f d2lz d2ulz f2lz f2ulz").split()
+UNDEFINED = {"15_printf": "%ld with a constant of type long long"}  # where long has 32 bits
 RUNTIME = ("dtos dtou sar sdiv shl shr smod smulh stod stof udivmod udiv umod umulh utod utof").split()
 
 
@@ -321,16 +322,19 @@ def headers(flags):
 
 
 def one(source, target, libs, work, stack, limit=600):
+    if source.stem in UNDEFINED:
+        return "undefined", UNDEFINED[source.stem]
     base = work / f"{source.stem}-{target.name}"
     flags = flags_of(source)
     source_i, text, obj, image = (base.with_name(base.name + e) for e in (".i", ".s", ".o", ".elf"))
-    sh(*target.clang, "-E", "-std=c99", "-U__GNUC__", "-U__clang__", "-U__SIZEOF_INT128__", "-D__COMPCERT__",
+    standard = next((f for f in flags if f.startswith("-std=")), "-std=c99")
+    sh(*target.clang, "-E", standard, "-U__GNUC__", "-U__clang__", "-U__SIZEOF_INT128__", "-D__COMPCERT__",
        "-D__COMPCERT_WCHAR_TYPE__=unsigned int", "-U__STDC_IEC_559_COMPLEX__", "-D__STDC_NO_ATOMICS__",
        "-D__STDC_NO_COMPLEX__", "-D__STDC_NO_THREADS__", "-D__STDC_NO_VLA__", *headers(flags), "-w",
        "-o", source_i, source)
     try:
         sh(LCC, *target.options, *(["-stack", stack] if stack else []),
-           *(f for f in flags if not f.startswith("-D")), source_i, "-o", text)
+           *(f for f in flags if not f.startswith(("-D", "-std="))), source_i, "-o", text)
     except RuntimeError as e:
         return "rejected", str(e).strip()
     sh(*target.clang, "-c", "-o", obj, text)
@@ -340,7 +344,7 @@ def one(source, target, libs, work, stack, limit=600):
         ref, ref_image = base.with_name(base.name + ".ref.o"), base.with_name(base.name + ".ref.elf")
         sh(*target.clang, "-w", "-O0", "-ffp-contract=off", "-fno-builtin", "-nostdinc", "-I", HERE / "include",
            "-isystem", sh("clang", "-print-resource-dir").decode().strip() + "/include",
-           *(f for f in flags if f.startswith("-D")), "-c", "-o", ref, source)
+           *(f for f in flags if f.startswith(("-D", "-std="))), "-c", "-o", ref, source)
         link(target, [ref, *libs], ref_image)
     except RuntimeError as e:
         return "no reference", str(e).splitlines()[0]

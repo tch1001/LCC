@@ -45,19 +45,31 @@ int strcmp(const char *a, const char *b) {
   return (unsigned char)*a - (unsigned char)*b;
 }
 char *strcpy(char *d, const char *s) { memcpy(d, s, strlen(s) + 1); return d; }
+static void *freed[256];  /* blocks of n * 16 bytes */
 void *malloc(size_t n) {
   size_t at = used + 16;
-  n = (n + 15) & ~(size_t)15;
+  n = n ? (n + 15) & ~(size_t)15 : 16;
+  if (n / 16 < 256 && freed[n / 16]) {
+    void **p = freed[n / 16];
+    freed[n / 16] = *p;
+    return p;
+  }
   if (n > sizeof heap - at) return 0;
   *(size_t *)(heap + used) = n;
   used = at + n;
   return heap + at;
 }
-void free(void *p) { (void)p; }
-void *calloc(size_t n, size_t k) { return malloc(n * k); }
+void free(void *p) {
+  size_t n = p ? *(size_t *)((char *)p - 16) / 16 : 256;
+  if (n < 256) *(void **)p = freed[n], freed[n] = p;
+}
+void *calloc(size_t n, size_t k) {
+  void *p = malloc(n * k);
+  return p ? memset(p, 0, n * k) : p;
+}
 void *realloc(void *p, size_t n) {
   void *q = malloc(n);
-  if (p && q) { size_t m = *(size_t *)((char *)p - 16); memcpy(q, p, m < n ? m : n); }
+  if (p && q) { size_t m = *(size_t *)((char *)p - 16); memcpy(q, p, m < n ? m : n); free(p); }
   return q;
 }
 int abs(int n) { return n < 0 ? -n : n; }

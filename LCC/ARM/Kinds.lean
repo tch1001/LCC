@@ -33,6 +33,17 @@ def ofTyp : Typ → Kind
   | .Tfloat => .double
   | _ => .any
 
+/-- What the signature tells about a register that the convention keeps. -/
+def refine : Kind → Kind → Kind
+  | .any, .single => .single
+  | .any, .double => .double
+  | k, _ => k
+
+theorem refine_le (k k' : Kind) : (k.refine k').le k = true := by cases k <;> cases k' <;> rfl
+
+theorem refine_lost {k k' : Kind} (h : k.refine k' ≠ .lost) : k ≠ .lost := by
+  rintro rfl; exact h rfl
+
 theorem filter_ofTyp {v : Val} {t : Typ} (h : v.has_type t) : (ofTyp t).filter v = v := by
   cases t <;> cases v <;> first | rfl | exact h.elim
 
@@ -98,16 +109,30 @@ end Abs
 
 /-! ## Kinds at calls -/
 
+/-- The kind of the argument that the signature puts into a register. -/
+def argKind (cfg : Config) (sg : Signature) (r : Mreg) : Kind :=
+  match ((loc_arguments cfg sg).zip (proj_sig_args sg)).find? fun x => x.1 = .One (.R r) with
+  | some x => .ofTyp x.2
+  | none => .any
+
+/-- The kind of a result in one register. -/
+def resKind (cfg : Config) (sg : Signature) : Kind :=
+  match loc_result cfg sg with
+  | .One _ => .ofTyp (proj_sig_res sg)
+  | .Twolong .. => .any
+
 /-- What a function finds in registers when it starts. -/
 def expect (cfg : Config) (sg : Signature) (r : Mreg) : Kind :=
   if is_callee_save r then .any
-  else if .R r ∈ regs_of_rpairs (loc_arguments cfg sg) then (physical cfg).args sg r
+  else if .R r ∈ regs_of_rpairs (loc_arguments cfg sg) then
+    ((physical cfg).args sg r).refine (argKind cfg sg r)
   else .lost
 
 /-- What a function leaves in the registers that it need not save. -/
 def given (cfg : Config) (sg : Signature) (r : Mreg) : Kind :=
   if is_callee_save r then .lost
-  else if r ∈ regs_of_rpair (loc_result cfg sg) then (physical cfg).results sg r
+  else if r ∈ regs_of_rpair (loc_result cfg sg) then
+    ((physical cfg).results sg r).refine (resKind cfg sg)
   else .lost
 
 /-- After a call the saved registers hold what they held before. -/
@@ -116,7 +141,7 @@ def after (cfg : Config) (sg : Signature) (a : Mreg → Kind) (r : Mreg) : Kind 
 
 /-- Results are passed in the same way. -/
 def sameResults (cfg : Config) (sg sg' : Signature) : Bool :=
-  loc_result cfg sg = loc_result cfg sg' ∧
+  loc_result cfg sg = loc_result cfg sg' ∧ resKind cfg sg = resKind cfg sg' ∧
     Asmexpand.resultCopies cfg sg = Asmexpand.resultCopies cfg sg'
 
 /-! ## Instructions -/

@@ -123,14 +123,14 @@ end Agree
 /-! ## Calls -/
 
 theorem sameResults_iff {sg sg' : Signature} : sameResults cfg sg sg' = true ↔
-    loc_result cfg sg = loc_result cfg sg' ∧
+    loc_result cfg sg = loc_result cfg sg' ∧ resKind cfg sg = resKind cfg sg' ∧
       Asmexpand.resultCopies cfg sg = Asmexpand.resultCopies cfg sg' := by
   simp [sameResults]
 
 theorem given_same {sg sg' : Signature} (h : sameResults cfg sg sg' = true) : given cfg sg = given cfg sg' := by
-  obtain ⟨a,b⟩ := sameResults_iff.mp h
+  obtain ⟨a,b,c⟩ := sameResults_iff.mp h
   funext r
-  simp only [given,physical,a,b]
+  simp only [given,physical,a,b,c]
 
 theorem return_regs {a : Mreg → Kind} {rs rs' p p' : Locmap.t} (h : Agree a rs rs')
     (g : ∀ r, is_callee_save r = true → p' (.R r) = p (.R r)) (gs : ∀ sl ofs ty, p' (.S sl ofs ty) = p (.S sl ofs ty)) :
@@ -159,13 +159,13 @@ theorem expect_args (sg : Signature) {rs rs' : Locmap.t} (h : Agree (expect cfg 
     split
     · next e => right; rw [(physical cfg).args_saved sg r e]; rfl
     · split
-      · right; cases (physical cfg).args sg r <;> rfl
+      · right; exact Kind.refine_le ..
       · left; rfl
   · unfold expect
     split
     · next e => rw [(physical cfg).args_saved sg r e]; exact id
     · split
-      · exact id
+      · exact Kind.refine_lost
       · exact fun x => (x rfl).elim
 
 theorem given_results (sg : Signature) {rs rs' : Locmap.t} (h : Agree (given cfg sg) rs rs') :
@@ -175,13 +175,13 @@ theorem given_results (sg : Signature) {rs rs' : Locmap.t} (h : Agree (given cfg
     split
     · left; rfl
     · split
-      · right; cases (physical cfg).results sg r <;> rfl
+      · right; exact Kind.refine_le ..
       · left; rfl
   · unfold given
     split
     · exact fun x => (x rfl).elim
     · split
-      · exact id
+      · exact Kind.refine_lost
       · exact fun x => (x rfl).elim
 
 theorem call_regs {a : Mreg → Kind} {rs rs' : Locmap.t} (h : Agree a rs rs') :
@@ -208,7 +208,7 @@ inductive Frames (cfg : Config) : List Stackframe → List Stackframe → Signat
 theorem Frames.trans {s s' : List Stackframe} {sg sg' : Signature} (h : Frames cfg s s' sg')
     (e : sameResults cfg sg sg' = true) : Frames cfg s s' sg := by
   have tr : ∀ {x}, sameResults cfg sg' x = true → sameResults cfg sg x = true := fun k => by
-    rw [sameResults_iff] at *; exact ⟨e.1.trans k.1,e.2.trans k.2⟩
+    rw [sameResults_iff] at *; exact ⟨e.1.trans k.1,e.2.1.trans k.2.1,e.2.2.trans k.2.2⟩
   cases h with
   | nil same => exact .nil (tr same)
   | cons same rest saved agree ok here => exact .cons (tr same) rest saved agree ok here
@@ -428,7 +428,7 @@ theorem step (typed : ExternalTyped ext) {ge : Linear.genv}
     have le : ∀ r, (_ : Kind).le _ = true := fun q => List.all_eq_true.mp r.2 q (all_mregs_complete q)
     refine ⟨_,.exec_Lcall _ _ _ _ _ _ _ _ fd (by rw [ag.fn r.1]; exact hf) hsig,?_⟩
     subst hsig
-    refine .call (.cons (sg₀ := funsig fd) (sameResults_iff.mpr ⟨rfl,rfl⟩) stk ?_ ag ok (n rfl)) (find_checked F hf)
+    refine .call (.cons (sg₀ := funsig fd) (sameResults_iff.mpr ⟨rfl,rfl,rfl⟩) stk ?_ ag ok (n rfl)) (find_checked F hf)
       (ag.weaken le)
     intro q e
     refine Kind.le_lost (le q) ?_
@@ -568,7 +568,7 @@ theorem program_correct {p : Linear.Program} (wp : wt_program cfg p) (ok : check
     cases init with | initial_state_intro b f m₀ hm hs hf hsig =>
     refine ⟨_,.initial_state_intro b f m₀ hm hs hf hsig,.call (.nil ?_) (F b f hf) .refl_init,w,w⟩
     rw [hsig]
-    exact sameResults_iff.mpr ⟨rfl,rfl⟩
+    exact sameResults_iff.mpr ⟨rfl,rfl,rfl⟩
   · rintro s q n ⟨m,_,_⟩ fin
     cases fin with | final_state_intro rs m n res =>
     cases m with | ret stk ag =>
