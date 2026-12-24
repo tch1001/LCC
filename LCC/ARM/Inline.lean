@@ -1,7 +1,7 @@
 /- Expansion of ARM builtins into instructions with a semantics.
 
    `Asmexpand` turns builtins into the instructions that CompCert prints.
-   Three kinds of them have no meaning in terms of the values of this model:
+   Four kinds of them have no meaning in terms of the values of this model:
 
    * A block copy loads and stores words that may be partly undefined.
      `Pcopy` and `Pcopy_p` are a load and a store that move bytes.
@@ -9,6 +9,8 @@
      register.
    * Thumb-2 has no `rsc`. CompCert uses `mvn` and `adc`, and relies on
      `mvn` to preserve the carry. The model of `mvn` forgets the flags.
+   * Counting zeros, accesses in reversed byte order and barriers have no
+     semantics in CompCert. They stay calls of external functions.
 
    The expansion here uses the instructions with a semantics. `render`
    replaces them by the text, and expansion is accepted only if the result
@@ -22,8 +24,7 @@ open Asm Asmexpand Instruction Ireg ShiftOp Preg
 
 /-! ## Builtins with a known meaning -/
 
-/-- The two registers of a 64-bit result are different. `rev16` is right
-    only for arguments below 2^16, so `__builtin_bswap16` is not here. -/
+/-- The two registers of a 64-bit result are different. -/
 def arith : standard_builtin → List Arg → Result → Option Code
   | .BI_addl, [.BA_splitlong (.BA (.IR h)) (.BA (.IR l)),.BA_splitlong (.BA (.IR k)) (.BA (.IR m))],
       .BR_splitlong (.BR (.IR a)) (.BR (.IR b)) =>
@@ -39,6 +40,7 @@ def arith : standard_builtin → List Arg → Result → Option Code
       some (withLow (b == h) b fun r => [Prsbs r l (SOimm 0),Prsc a h (SOimm 0)])
   | .BI_mull, [.BA (.IR x),.BA (.IR y)], .BR_splitlong (.BR (.IR a)) (.BR (.IR b)) =>
     if a = b then none else some [Pumull b a x y]
+  | .BI_i16_bswap, [.BA (.IR x)], .BR (.IR y) => some [Prev y x,Pmov y (SOlsr y 16)]
   | .BI_i32_bswap, [.BA (.IR x)], .BR (.IR y) => some [Prev y x]
   | .BI_i64_bswap, [.BA_splitlong (.BA (.IR h)) (.BA (.IR l))],
       .BR_splitlong (.BR (.IR a)) (.BR (.IR b)) =>
@@ -46,6 +48,13 @@ def arith : standard_builtin → List Arg → Result → Option Code
   | .BI_fsqrt, [.BA (.FR x)], .BR (.FR y) => some [Pfsqrt y x]
   | .BI_unreachable, [], _ => some []
   | _, _, _ => none
+
+/-! ## Builtins without a meaning in CompCert -/
+
+/-- `Asmexpand` has code for the builtin. The label is one that it can use. -/
+def externalCode (cfg : Config) (lbl : Pos) (name : String) (args : List Arg) (res : Result) : Res Code :=
+  if external name then inlineBuiltin cfg signature_main 0 lbl name args res
+  else .error (msg ("ARM builtin outside of the verified expansion: " ++ name))
 
 /-! ## Block copies -/
 
@@ -93,8 +102,10 @@ def inline (cfg : Config) (lbl : Pos) (ef : ExternalFunction) (args : List Arg) 
     | some b =>
       match arith b args res with
       | some c => .ok c
-      | none => .error (msg "ARM builtin outside of the verified expansion")
-    | none => .error (msg "ARM builtin outside of the verified expansion")
+      | none => .error (msg "malformed ARM builtin")
+    | none => do
+      let _ ← externalCode cfg lbl name args res
+      return [Pbuiltin ef args res,Plabel lbl]
   | .EF_vload c, [addr] => do
     let (init,base,ofs) ← memAddress cfg c addr
     return init ++ [Pbuiltin (.EF_vload c) [access base ofs] res]
@@ -158,8 +169,13 @@ def render (cfg : Config) : Instruction → Code
   | .Pbuiltin (.EF_vstore c) [.BA_addptr (.BA (.IR b)) (.BA_int o),src] _ => found (vstore cfg c b o src)
   | i => [i]
 
-def renderFunction (cfg : Config) (f : Asm.Function) : Asm.Function :=
-  ⟨f.fn_sig,f.fn_code.flatMap (render cfg)⟩
+def renderCode (cfg : Config) : Code → Code
+  | .Pbuiltin (.EF_builtin name _) args res :: .Plabel lbl :: k =>
+    found (externalCode cfg lbl name args res) ++ renderCode cfg k
+  | i :: k => render cfg i ++ renderCode cfg k
+  | [] => []
+
+def renderFunction (cfg : Config) (f : Asm.Function) : Asm.Function := ⟨f.fn_sig,renderCode cfg f.fn_code⟩
 
 def renderDef (cfg : Config) : Ident × Globdef Asm.Fundef Unit → Ident × Globdef Asm.Fundef Unit
   | (id,.Gfun (.Internal f)) => (id,.Gfun (.Internal (renderFunction cfg f)))

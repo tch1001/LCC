@@ -450,14 +450,34 @@ def annotated (a b : Mreg) (ty : Typ) : Linear.Program :=
   | .ok xp, .ok xp' => decide (words (Inline.renderProgram cfg xp) = words xp')
   | _, _ => false
 
-/-! Builtins without a theorem are refused, also where `Asmexpand` has code
-    for them. `rev16` does not implement `__builtin_bswap16` for arguments
-    of more than 16 bits. -/
-def one (name : String) (args : List Xtype) (res : Xtype) : Linear.Program :=
-  mainOnly [.Lbuiltin (.EF_builtin name ⟨args,res,cc_default⟩) (args.map fun _ => .BA (.R .R1)) (.BR .R0),.Lreturn]
-#guard configs.all fun cfg => ["__builtin_bswap16","__builtin_clz","__builtin_ctz"].all fun name =>
-  !compiles cfg (one name [.Xint] .Xint) && (lower cfg (one name [.Xint] .Xint) matches .ok _)
+/-! `__builtin_bswap16` takes its argument modulo 2^16, which `rev16` does not. -/
+def half (n : Int32) : Linear.Program :=
+  mainOnly [.Lop (.Ointconst n) [] .R1,
+    .Lbuiltin (.EF_builtin "__builtin_bswap16" ⟨[.Xint16unsigned],.Xint16unsigned,cc_default⟩) [.BA (.R .R1)] (.BR .R0),.Lreturn]
+#guard configs.all fun cfg => [((0x1234 : Int32),(0x3412 : Int32)),(0x10000,0),(0xabcd0080,0x8000)].all fun (n,r) =>
+  match ExpandedBackend.build cfg 64 (half n) with
+  | .ok xp => Expanded.run cfg 64 64 xp == some r
+  | _ => false
 #guard Builtins.function v7a .BI_i16_bswap [.Vint 0x10000] == some (.Vint 0)
+
+/-! Builtins without a meaning in CompCert are calls of external functions
+    for the semantics. Their text is that of `Asmexpand`. -/
+def one (name : String) (args : List (BuiltinArg Loc)) (res : BuiltinRes Mreg) : Linear.Program :=
+  mainOnly [.Lop (.Ointconst 1) [] .R1,.Lop (.Ointconst 2) [] .R2,.Lbuiltin (.EF_builtin name ⟨args.map (fun | .BA _ => .Xint | _ => .Xlong),
+    match res with | .BR_none => .Xvoid | _ => .Xint,cc_default⟩) args res,.Lop (.Ointconst 0) [] .R0,.Lreturn]
+def externals : List (String × List (BuiltinArg Loc) × BuiltinRes Mreg) :=
+  (["clz","clzl","ctz","ctzl","read16_reversed","read32_reversed"].map fun n => (n,[.BA (.R .R1)],.BR .R0)) ++
+  (["clzll","ctzll"].map fun n => (n,[.BA_splitlong (.BA (.R .R1)) (.BA (.R .R2))],.BR .R3)) ++
+  (["write16_reversed","write32_reversed"].map fun n => (n,[.BA (.R .R1),.BA (.R .R2)],.BR_none)) ++
+  (["membar","dmb","dsb","isb","nop"].map fun n => (n,[],.BR_none))
+#guard configs.all fun cfg => externals.all fun (n,args,res) =>
+  let p := one ("__builtin_" ++ n) args res
+  match ExpandedBackend.build cfg 64 p, lower cfg p with
+  | .ok xp, .ok xp' => decide (words (Inline.renderProgram cfg xp) = words xp')
+  | _, _ => false
+/-! `va_start` and unknown builtins are refused. -/
+#guard configs.all fun cfg => ["va_start","frobnicate"].all fun n =>
+  !compiles cfg (one ("__builtin_" ++ n) [.BA (.R .R1)] .BR_none)
 
 /-! ## Theorems -/
 

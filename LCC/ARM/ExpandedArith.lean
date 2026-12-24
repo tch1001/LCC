@@ -436,6 +436,76 @@ private theorem bswap_run (H : Here cfg te xe fb f xf) {rx ry : Ireg} :
   subst ev
   exact .of_eq fun q ok _ => by cases q <;> first | (cases ok; done) | rfl
 
+/-- The low half of a word in reversed order is the high half of the reversed word. -/
+theorem byteswap_half (n : Int32) :
+    I32.shru (byteswap n) 16 = I32.repr (decode_int (encode_int 2 (I32.unsigned n)).reverse) := by
+  have rev : ∀ l : List Byte, rev_if_be l = l := fun _ => rfl
+  have pos : 0 ≤ I32.unsigned n % 65536 ∧ I32.unsigned n % 65536 < 2 ^ (2 * 8) := by
+    have e : (2:Int)^(2*8) = 65536 := by decide
+    omega
+  have low : bytes_of_int 2 (I32.unsigned n) = bytes_of_int 2 (I32.unsigned n % 65536) := by
+    have h := bytes_of_int_append 0 (I32.unsigned n / 65536) 2 (I32.unsigned n % 65536) pos
+    have e : (2:Int)^(2*8) = 65536 := by decide
+    rw [e] at h
+    simpa only [bytes_of_int,List.append_nil,show I32.unsigned n % 65536 + I32.unsigned n / 65536 * 65536 =
+      I32.unsigned n by omega] using h
+  have split : bytes_of_int 4 (I32.unsigned n) =
+      bytes_of_int 2 (I32.unsigned n % 65536) ++ bytes_of_int 2 (I32.unsigned n / 65536) := by
+    have h := bytes_of_int_append 2 (I32.unsigned n / 65536) 2 (I32.unsigned n % 65536) pos
+    have e : (2:Int)^(2*8) = 65536 := by decide
+    rw [e] at h
+    rw [← h]
+    congr 1
+    omega
+  have a := int_of_bytes_range (bytes_of_int 2 (I32.unsigned n / 65536)).reverse
+  have b := int_of_bytes_range (bytes_of_int 2 (I32.unsigned n % 65536)).reverse
+  simp only [List.length_reverse,length_bytes_of_int] at a b
+  have e : (2:Int)^(2*8) = 65536 := by decide
+  rw [e] at a b
+  simp only [byteswap,decode_int,encode_int,rev]
+  rw [low,split,List.reverse_append,int_of_bytes_append,List.length_reverse,length_bytes_of_int,e]
+  generalize int_of_bytes (bytes_of_int 2 (I32.unsigned n / 65536)).reverse = x at a ⊢
+  generalize int_of_bytes (bytes_of_int 2 (I32.unsigned n % 65536)).reverse = y at b ⊢
+  rw [I32.shru_div_two_p,I32.unsigned_repr _ (by omega) (by
+    have : I32.max_unsigned = 4294967295 := by decide
+    omega)]
+  congr 1
+  rw [show ((2 ^ (16 : Int32).toNat : Nat) : Int) = 65536 by decide]
+  omega
+
+private theorem set_again {r : Ireg} {v w : Val} {q : Preg} (ok : if_preg q = true) :
+    nextinstr_nf (set (nextinstr (set rs (IR r) v)) (IR r) w) q = set rs (IR r) w q := by
+  cases q with
+  | IR a => by_cases e : a = r <;> simp [nextinstr_nf,nextinstr,undef_flags,Asm.set,e]
+  | FR a => rfl
+  | CR _ | PC => cases ok
+
+private theorem bswap16_run (H : Here cfg te xe fb f xf) {rx ry : Ireg} :
+    Computes cfg xe xf fb n rs m k ([Prev ry rx,Pmov ry (SOlsr ry 16)])
+      .BI_i16_bswap [.BA (IR rx)]
+      (.BR (IR ry)) := by
+  intro g sp vs v da dr ev fn a
+  obtain ⟨v₁,e₁,rfl⟩ := mapM_one ev
+  cases e₁
+  have ra : ry ≠ IR14 := not_ra dr
+  obtain ⟨s,b⟩ := a.extra H (m := m) (m' := m) (out := set rs (IR ry) (onInt byteswap (rs (IR rx))))
+    (fun _ => rfl) rfl rfl rfl (by simp)
+  have e' : exec_instr cfg xe.symbols xf (Pmov ry (SOlsr ry 16)) (nextinstr (set rs (IR ry) (onInt byteswap (rs (IR rx))))) m =
+      some ⟨nextinstr_nf (set (nextinstr (set rs (IR ry) (onInt byteswap (rs (IR rx))))) (IR ry)
+        (Val.shru (onInt byteswap (rs (IR rx))) (Vint 16))),m⟩ := by
+    refine congrArg (fun v => some (⟨nextinstr_nf (Asm.set _ (IR ry) (Val.shru v (Vint 16))),m⟩ : Asm.State)) ?_
+    rw [next_ir,set_same]
+  obtain ⟨s',b'⟩ := b.plain H rfl e' rfl
+  refine ⟨_,s.trans s',b',?_⟩
+  have ev : v = Val.shru (onInt byteswap (rs (IR rx))) (Vint 16) := by
+    revert fn; cases rs (IR rx) <;> intro fn <;> cases fn <;> first
+      | rfl
+      | (simp only [onInt,Val.shru]
+         rw [if_pos (by decide),byteswap_half]
+         exact congrArg (fun x => Vint (I32.repr x)) (reversed cfg ..))
+  subst ev
+  exact .of_eq fun q ok _ => set_again ok
+
 private theorem bswap64_pair {hh hl ra rb : Ireg} (h₁ : hl ≠ IR14) :
     Pair cfg xf rs m (rb == hl) rb ra (fun r => Prev r hh) (fun r => Prev ra hl)
     (rs) (onInt byteswap (rs (IR hh)))
@@ -512,6 +582,7 @@ theorem arith_run (H : Here cfg te xe fb f xf) {b : standard_builtin} {args : Li
     next ne => exact negl_run H ne
   · split at h <;> cases h
     next ne => exact mull_run H ne
+  · cases h; exact bswap16_run H
   · cases h; exact bswap_run H
   · split at h <;> cases h
     next ne => exact bswap64_run H ne

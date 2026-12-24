@@ -301,9 +301,11 @@ private theorem inline_label {ef : ExternalFunction} {args : List Arg} {res : Re
   · cases h; simp at m
   · cases h; simp at m
   · cases h; simp at m
-  · split at h <;> try contradiction
-    split at h <;> try contradiction
-    next ha => cases h; exact (arith_nolabel ha m).elim
+  · split at h
+    · split at h <;> try contradiction
+      next ha => cases h; exact (arith_nolabel ha m).elim
+    · obtain ⟨_,_,h⟩ := Res.bind_inversion h
+      cases h; simpa using m
   · obtain ⟨⟨p,_,_⟩,hp,h⟩ := Res.bind_inversion h
     cases h; simp [address_nolabel hp] at m
   · obtain ⟨⟨p,_,_⟩,hp,h⟩ := Res.bind_inversion h

@@ -241,9 +241,10 @@ def exec (cfg : Config) (ge : Symbols) (f : Function) (i : Instruction) (s : Sta
 /-- Builtins that expansion leaves in the code. They stand for text that the
     printer emits, and their events come from the external semantics. A
     volatile access has the address in a register and stands for the loads
-    or stores of `Inline.render`. -/
+    or stores of `Inline.render`. The flags are lost. -/
 def kept : ExternalFunction → Bool
   | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. | .EF_vload _ | .EF_vstore _ => true
+  | .EF_builtin name _ => external name
   | _ => false
 
 def advance (cfg : Config) (ge : Genv Asm.Fundef) (s : State) : Option State := do
@@ -258,7 +259,7 @@ inductive Step (cfg : Config) (ge : Genv Asm.Fundef) (ext : ExternalCall) :
       (ha : args.mapM (eval_builtin_arg cfg ge.symbols r.rs (r.rs (IR IR13)) m) = some vs)
       (he : ext ef ge.toSenv vs m t v m') :
       Step cfg ge ext ⟨r, m⟩ t
-        ⟨.of (nextinstr (set_res res v
+        ⟨.of (nextinstr_nf (set_res res v
           (undef_regs (IR IR14 :: (destroyed_by_builtin ef).map preg_of) r.rs))), m'⟩
   /-- An external function follows the physical convention: it finds single
       and double arguments where the caller moved them. -/

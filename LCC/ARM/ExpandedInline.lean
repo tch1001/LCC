@@ -100,10 +100,10 @@ theorem Acts.before {s mid t : State} (h : Acts cfg xe ext tr s mid) (run : Runs
 theorem At.kept (H : Here cfg te xe fb f xf) (a : At xf fb n rs (Pbuiltin ef args res :: k))
     (hk : kept ef = true) (ev : args.mapM (eval_builtin_arg cfg xe.symbols rs (rs (IR IR13)) m) = some vs)
     (call : ext ef xe.toSenv vs m tr v m') (dr : DataRes res) :
-    (∀ odd, Expanded.Step cfg xe ext ⟨⟨rs,odd⟩,m⟩ tr ⟨.of (nextinstr (after ef res v rs)),m'⟩) ∧
-      At xf fb (n+1) (nextinstr (after ef res v rs)) k :=
+    (∀ odd, Expanded.Step cfg xe ext ⟨⟨rs,odd⟩,m⟩ tr ⟨.of (nextinstr_nf (after ef res v rs)),m'⟩) ∧
+      At xf fb (n+1) (nextinstr_nf (after ef res v rs)) k :=
   ⟨fun odd => .builtin (r := ⟨rs,odd⟩) (at_code H a.pc a.le a.code).fetch_head hk ev call,
-    a.next (by rw [nextinstr,set_same,after_pc dr])⟩
+    a.next (by rw [nextinstr_nf,nextinstr,set_same]; exact congrArg (Val.offset_ptr · 1) (after_pc dr))⟩
 
 /-! ## Addresses of volatile accesses -/
 
@@ -180,7 +180,7 @@ def Effect (cfg : Config) (xe : Genv Asm.Fundef) (ext : ExternalCall) (xf : Func
   ∃ v rs' tm', Lessdef w v ∧ Extends m' tm' ∧ Meets (after ef res v rs) rs' ∧ At xf fb (n+len) rs' k ∧
     ∀ odd, ∃ odd', Acts cfg xe ext tr ⟨⟨rs,odd⟩,tm⟩ ⟨⟨rs',odd'⟩,tm'⟩
 
-private theorem next_meets : Meets rs (nextinstr rs) :=
+private theorem next_meets : Meets rs (nextinstr_nf rs) :=
   .of_eq fun q ok _ => by cases q <;> first | (cases ok; done) | rfl
 
 private theorem after_only (h : Only IR14 rs rs') : Meets (after ef res v rs) (after ef res v rs') := by
@@ -221,7 +221,7 @@ private theorem annot_effect (H : Here cfg te xe fb f xf) (known : Events.Known 
   have call' : ext (.EF_annot kind text [ty]) xe.toSenv [rs p] m' [.Event_annot text [shownEv]] Vundef m' := by
     rw [known.annot]; exact .intro (.cons shown .nil)
   obtain ⟨st,b⟩ := a.kept H rfl (vs := [rs p]) rfl call' trivial
-  generalize hr : nextinstr (after (.EF_annot kind text [ty]) .BR_none Vundef rs) = r₁ at st b
+  generalize hr : nextinstr_nf (after (.EF_annot kind text [ty]) .BR_none Vundef rs) = r₁ at st b
   have same : ∀ s, if_preg s = true → s ≠ IR IR14 → r₁ s = rs s := by
     intro s ok ne
     subst hr
@@ -267,17 +267,32 @@ theorem inline_run (H : Here cfg te xe fb f xf) (known : Events.Known cfg ext) (
   · cases h; exact kept_effect H compat a rfl dr ev call ld mem
   · cases h; exact kept_effect H compat a rfl dr ev call ld mem
   · cases h; exact kept_effect H compat a rfl dr ev call ld mem
-  · split at h <;> try contradiction
-    next b hb =>
-    split at h <;> try contradiction
-    next ha =>
-    cases h
-    obtain ⟨v,tm',tc,lv,mem'⟩ := compat _ _ _ _ _ _ _ _ _ call ld mem
-    rw [known.builtin hb] at tc
-    cases tc with
-    | intro fn =>
-    obtain ⟨rs',s,b,meets⟩ := arith_run H ha _ _ _ _ da dr ev fn a
-    exact ⟨v,rs',tm,lv,mem',(after_plain rfl).trans meets,b,fun odd => s.acts odd⟩
+  · split at h
+    · next b hb =>
+      split at h <;> try contradiction
+      next ha =>
+      cases h
+      obtain ⟨v,tm',tc,lv,mem'⟩ := compat _ _ _ _ _ _ _ _ _ call ld mem
+      rw [known.builtin hb] at tc
+      cases tc with
+      | intro fn =>
+      obtain ⟨rs',s,b,meets⟩ := arith_run H ha _ _ _ _ da dr ev fn a
+      exact ⟨v,rs',tm,lv,mem',(after_plain rfl).trans meets,b,fun odd => s.acts odd⟩
+    · next name sg _ _ =>
+      obtain ⟨_,hc,h⟩ := Res.bind_inversion h
+      cases h
+      have named : external name = true := by
+        unfold Inline.externalCode at hc
+        split at hc
+        · assumption
+        · cases hc
+      obtain ⟨v,rs₁,tm',lv,mem',meets,b,acts⟩ := kept_effect H compat a named dr ev call ld mem
+      obtain ⟨s,c⟩ := b.plain H rfl (m' := tm') (rs' := nextinstr rs₁) rfl rfl
+      refine ⟨v,_,tm',lv,mem',meets.trans (.of_eq fun q ok _ => by cases q <;> first | (cases ok; done) | rfl),c,
+        fun odd => ?_⟩
+      obtain ⟨odd₁,acts⟩ := acts odd
+      obtain ⟨odd₂,s⟩ := s odd₁
+      exact ⟨odd₂,acts.before s⟩
   · next addr =>
     obtain ⟨⟨p,base,o⟩,hp,h⟩ := Res.bind_inversion h
     cases h

@@ -32,7 +32,9 @@ def inlineBuiltin (cfg : Config) (sg : Signature) (stack : Int32) (lbl : Pos)
     .ok (withLow (b == l) b fun r => [Prev r h, Prev a l])
   | "__builtin_bswap", [.BA (.IR x)], .BR (.IR y)
   | "__builtin_bswap32", [.BA (.IR x)], .BR (.IR y) => .ok [Prev y x]
-  | "__builtin_bswap16", [.BA (.IR x)], .BR (.IR y) => .ok [Prev16 y x]
+  -- CompCert prints `rev16`. That is wrong for arguments of 2^16 and more, which
+  -- its semantics takes modulo 2^16; nothing in Mach excludes them.
+  | "__builtin_bswap16", [.BA (.IR x)], .BR (.IR y) => .ok [Prev y x, Pmov y (SOlsr y 16)]
   | "__builtin_clz", [.BA (.IR x)], .BR (.IR y)
   | "__builtin_clzl", [.BA (.IR x)], .BR (.IR y) => .ok [Pclz y x]
   | "__builtin_clzll", [.BA_splitlong (.BA (.IR h)) (.BA (.IR l))], .BR (.IR y) =>
@@ -75,6 +77,15 @@ def inlineBuiltin (cfg : Config) (sg : Signature) (stack : Int32) (lbl : Pos)
   | "__builtin_va_start", [.BA (.IR r)], _ => vaStart cfg sg stack r
   | "__builtin_nop", [], _ => .ok [Pnop]
   | _, _, _ => .error (msg ("unrecognized or malformed ARM builtin " ++ name))
+
+/-- Builtins without a meaning in CompCert, which are external functions for
+    the semantics. `va_start` is not here: it depends on the frame of its
+    function. -/
+def external (name : String) : Bool :=
+  ["__builtin_clz","__builtin_clzl","__builtin_clzll","__builtin_ctz","__builtin_ctzl","__builtin_ctzll",
+   "__builtin_read16_reversed","__builtin_read32_reversed","__builtin_write16_reversed",
+   "__builtin_write32_reversed","__builtin_membar","__builtin_dmb","__builtin_dsb","__builtin_isb",
+   "__builtin_nop"].contains name
 
 def expandBuiltin (cfg : Config) (sg : Signature) (stack : Int32) (lbl : Pos)
     (ef : ExternalFunction) (args : List Arg) (res : Result) : Res Code :=
