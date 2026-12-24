@@ -487,6 +487,15 @@ import LCC.ARM.PipelineProof
 import LCC.ARM.Machine.Encoding
 import LCC.ARM.Machine.Exec
 import LCC.ARM.Machine.Lower
+import LCC.ARM.Machine.Values
+import LCC.ARM.Machine.Layout
+import LCC.ARM.Machine.Flags
+import LCC.ARM.Machine.State
+import LCC.ARM.Machine.Integer
+import LCC.ARM.Machine.IntegerStep
+import LCC.ARM.Machine.Copies
+import LCC.ARM.Machine.Floating
+import LCC.ARM.Machine.LoadStore
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns
