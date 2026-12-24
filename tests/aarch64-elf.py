@@ -90,14 +90,17 @@ def process(image, stack, data, limit, faults=None):
 
 def reference(source, native, data, limit):
     """What the program does when a native compiler accepts it."""
-    first = Path(source).read_text().split("\n", 1)[0]
+    files = [source]
+    if Path(source).is_dir():
+        files = sorted(Path(source).glob("*.c"))
+    first = Path(files[0]).read_text().split("\n", 1)[0]
     flags = first[len("// FLAGS:"):].split() if first.startswith("// FLAGS:") else []
     runtime = Path(os.environ["RUNTIME"])
     for compiler, command in [
             ("gcc", ["gcc", "-w", "-O1", "-ffp-contract=off", "-funsigned-char", "-fno-builtin",
                      *(f for f in flags if not f.startswith("-f"))]),
             ("CompCert", [os.environ["CCOMP"], "-stdlib", runtime, "-I", runtime / "include", *flags])]:
-        r = subprocess.run([*command, "-o", native, source, "-lm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run([*command, "-o", native, *files, "-lm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if r.returncode == 0:
             r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
             return compiler, (r.stdout, r.returncode & 255)
