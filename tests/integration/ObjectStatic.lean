@@ -111,10 +111,10 @@ private def deep (n : Nat) :=
 /-- The static result, and the endings of the code with and without marks. -/
 private def copies (text : String) (steps := 100000) : Option (Int × List (Option (Option Int × String))) := do
   let c ← capture {} "static.c" text
-  let (H, q, _) ← compileStaticRaw {} "static.c" c
+  let (p, q, _) ← compileStaticRaw {} "static.c" c
   let (r, _) ← runLinked console.model steps c.typed
   let s ← AsmexpandProof.start q
-  return (I32.signed r, [follow H q steps s [], follow AsmexpandProof.Raw.nowhere q steps s []])
+  return (I32.signed r, [follow (AsmexpandProof.Static.marks p) q steps s [], follow AsmexpandProof.Raw.nowhere q steps s []])
 
 private def both (n : Int) := some (n, [some (some n, ""), some (some n, "")])
 private def marked (n : Int) := some (n, [some (some n, ""), none])

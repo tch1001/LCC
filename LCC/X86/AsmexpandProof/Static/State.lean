@@ -25,6 +25,11 @@ theorem marks_image {p : Asm.program} {b : Block} {f xf : Asm.Function}
   rw [h]
   rfl
 
+/-- The marks of a function, for programs that compute with them. -/
+theorem marks_code {p : Asm.program} {b : Block} {f : Asm.function} (h : Genv.find_funct_ptr (Genv.globalenv p) b = some (.Internal f))
+    (o : Int) : marks p b o = (expandMarks f.fn_code).getD o.toNat false := by
+  simp only [marks, h]
+
 /-- The program has no small copy of a structure. -/
 def wholeValues (p : Asm.program) : Bool :=
   p.prog_defs.all fun
