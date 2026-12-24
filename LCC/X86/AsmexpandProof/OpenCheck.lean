@@ -214,7 +214,10 @@ theorem exit_stops {F : Meaning} {ge : genv} {s : Asm.State} {r : Int32}
       unfold arrived
       rw [hp]
       simp [Vnullptr,Archi.ptr64]
-    simp only [tick, entered, assisted, this, Option.bind_none, closed, Option.map_none]
+    have h1 : entered ge rs = none := by rw [entered, this]; rfl
+    have h2 : assisted ge rs = none := by rw [assisted, this]; rfl
+    have h3 : managed ge rs = none := by rw [managed, this]; rfl
+    simp only [tick, h1, h2, h3, closed, Option.map_none]
 
 theorem deterministic (F : Meaning) (tp : Asm.program) : SemDeterministic (semantics F tp) := by
   constructor
