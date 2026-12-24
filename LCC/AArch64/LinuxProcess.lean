@@ -28,9 +28,13 @@ structure Rights (f : ByteArray) (N G : Nat) (sp : Address) (zones : Zones) : Pr
 
 variable {f : ByteArray} {N G : Nat} {s u : MState} {zones : Zones} {symbols : Senv.T} {b b' : ProgramBehavior}
 
-/-- A process that needs more stack faults, whatever its other rights are. -/
-theorem Rights.overflows (rights : Rights f N G s.sp zones) (h : Overflows f N (N + G) s.sp u) : Faults zones u := by
-  refine .access fun allowed => h.2 ⟨h.1.code, fun i hi t ht k hk => ?_⟩
+/-- A process that needs more stack faults, whatever its other rights are.
+    The fault is an access of an instruction, for which Linux ends the process
+    with a signal. It is not a system call with a buffer that the process may
+    not use: there the kernel returns an error, which the model does not
+    describe. -/
+theorem Rights.overflows_access (rights : Rights f N G s.sp zones) (h : Overflows f N (N + G) s.sp u) : ¬ Allowed zones u := by
+  refine fun allowed => h.2 ⟨h.1.code, fun i hi t ht k hk => ?_⟩
   have big := h.1.safe i hi t ht k hk
   have own := allowed.safe i hi t ht k hk
   split at big
@@ -43,13 +47,21 @@ theorem Rights.overflows (rights : Rights f N G s.sp zones) (h : Overflows f N (
     refine big.imp_right fun ⟨low, high⟩ => ⟨Nat.not_lt.mp fun below => ?_, high⟩
     exact (rights.room _ low below).1 own
 
-theorem Rights.exhausted (rights : Rights f N G s.sp zones) (h : Exhausted f N (N + G) s.sp u) : Faults zones u := by
+theorem Rights.overflows (rights : Rights f N G s.sp zones) (h : Overflows f N (N + G) s.sp u) : Faults zones u :=
+  .access (rights.overflows_access h)
+
+/-- The same when `malloc` has no memory left: its store at address 0 is the
+    access. -/
+theorem Rights.exhausted_access (rights : Rights f N G s.sp zones) (h : Exhausted f N (N + G) s.sp u) : ¬ Allowed zones u := by
   rcases h with h | h
-  · exact rights.overflows h
-  · refine .access fun allowed => rights.null ?_
+  · exact rights.overflows_access h
+  · refine fun allowed => rights.null ?_
     have := allowed.safe _ h.next ⟨true, u.x 4 + 0, 8⟩ List.mem_cons_self 0 (show 0 < 8 by decide)
     rw [h.null] at this
     exact this
+
+theorem Rights.exhausted (rights : Rights f N G s.sp zones) (h : Exhausted f N (N + G) s.sp u) : Faults zones u :=
+  .access (rights.exhausted_access h)
 
 /-- What is true of the process with the rights of the file is true of one
     with more rights, if this one faults too where the other does. -/
@@ -138,5 +150,43 @@ theorem linux_units_heap (h : transf_c_units_heap syms size ps check = .ok f) (l
   obtain ⟨b₁, h₁, -, lift⟩ := Cut.more_rights rights.le (fun _ => rights.exhausted) hb
   obtain ⟨b', source, cut⟩ := units_heap_overflow h linked free al started symbols h₁
   exact ⟨b', source, lift cut⟩
+
+/-! ## The signal
+
+In the theorems above, `Faults` leaves open how the process stops early: by an
+access without the right, or by a system call with a buffer that it may not
+use. It is always the first. So a process with too little memory is ended by
+a signal at the instruction that needs the memory, and the kernel never has
+to answer a call in a way that the model does not describe. -/
+
+theorem linux_overflow_signal (h : transf_c_executable syms size p check = .ok f) (free : margin syms p = some G)
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones) (hb : ProgramBehaves (running zones symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut zones symbols s (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed zones u) b b' := by
+  obtain ⟨b', source, cut⟩ := linux_overflow h free al started rights hb
+  exact ⟨b', source, cut.imp fun _ bad => ⟨bad.1, rights.overflows_access bad.1⟩⟩
+
+theorem linux_units_signal (h : transf_c_units syms size ps check = .ok f) (linked : link_list ps = some p)
+    (free : unitsMargin syms ps = some G) (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones)
+    (hb : ProgramBehaves (running zones symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut zones symbols s (fun u => Overflows f N (N + G) s.sp u ∧ ¬ Allowed zones u) b b' := by
+  obtain ⟨b', source, cut⟩ := linux_units h linked free al started rights hb
+  exact ⟨b', source, cut.imp fun _ bad => ⟨bad.1, rights.overflows_access bad.1⟩⟩
+
+theorem linux_heap_signal (h : transf_c_heap syms size p check = .ok f) (free : margin syms p = some G)
+    (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones) (hb : ProgramBehaves (running zones symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut zones symbols s (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed zones u) b b' := by
+  obtain ⟨b', source, cut⟩ := linux_heap h free al started rights hb
+  exact ⟨b', source, cut.imp fun _ bad => ⟨bad.1, rights.exhausted_access bad.1⟩⟩
+
+theorem linux_units_heap_signal (h : transf_c_units_heap syms size ps check = .ok f) (linked : link_list ps = some p)
+    (free : unitsMargin syms ps = some G) (al : N % 16 = 0) (started : Elf.Started f (N + G) s) (rights : Rights f N G s.sp zones)
+    (hb : ProgramBehaves (running zones symbols s) b) :
+    ∃ b', ProgramBehaves (ending (Csem.semantics p)) b' ∧
+      Cut zones symbols s (fun u => Exhausted f N (N + G) s.sp u ∧ ¬ Allowed zones u) b b' := by
+  obtain ⟨b', source, cut⟩ := linux_units_heap h linked free al started rights hb
+  exact ⟨b', source, cut.imp fun _ bad => ⟨bad.1, rights.exhausted_access bad.1⟩⟩
 
 end LCC.AArch64.Executable

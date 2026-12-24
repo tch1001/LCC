@@ -30,6 +30,14 @@ def withoutBuiltins (p : Csyntax.program) : Csyntax.program :=
     | _ => none
   { p with prog_public := p.prog_public.filter fun id => !builtin.contains id }
 
+/-- Does `Executable.hosted` change the program? Then the theorem speaks of
+    the program whose volatile global variables are ordinary memory. -/
+def volatile (p : Csyntax.program) : Bool := p.prog_defs.any fun
+  | (_, .Gvar v) => v.gvar_volatile
+  | _ => false
+
+def note (changed : Bool) : String := if changed then ", volatile global variables as memory" else ""
+
 /-- The stack that the program needs, with the part for library functions. -/
 def stack (o : Pipeline.Options) (s : Pipeline.Source) : Except String (Option Nat) := do
   let lowered ← Pipeline.withOracles o s Compiler.lower
@@ -51,6 +59,7 @@ def undefined (o : Pipeline.Options) (s : Pipeline.Source) (need : Nat) : Except
 
 def one (o : Pipeline.Options) (file text : String) : Except String (String × ByteArray) := do
   let (source, _) ← (Pipeline.parse o file text).mapError "\n".intercalate
+  let changed := volatile source.program
   let source := { source with program := Executable.hosted (withoutBuiltins source.program) }
   let bound ← stack o source
   let need := bound.getD 0x100000
@@ -61,7 +70,7 @@ def one (o : Pipeline.Options) (file text : String) : Except String (String × B
   let margin ← Pipeline.withOracles o source fun syms p => match Executable.margin syms p with
     | some n => .ok n
     | none => .error (msg "no margin")
-  return (s!"for {need} bytes of stack{if bound.isSome then "" else ", no static bound"}{if heap then ", with malloc" else ""}, margin {margin}", f)
+  return (s!"for {need} bytes of stack{if bound.isSome then "" else ", no static bound"}{if heap then ", with malloc" else ""}, margin {margin}{note changed}", f)
 
 /-! ## Several units
 
@@ -111,8 +120,10 @@ def several (o : Pipeline.Options) (files : List (String × String)) : Except St
   let mut units := []
   let mut atoms := Atoms.empty
   let mut decls := LCC.C2C.emptyAtoms
+  let mut changed := false
   for (file, text) in files do
     let u ← convert o atoms file text
+    changed := changed || volatile u.program
     units := Executable.hosted u.program :: units
     atoms := u.atoms
     decls := PTree.combine (fun
@@ -140,7 +151,7 @@ def several (o : Pipeline.Options) (files : List (String × String)) : Except St
   let f ← Pipeline.withOracles o source fun syms _ =>
     if heap then Executable.transf_c_units_heap syms need ps bounded else Executable.transf_c_units syms need ps bounded
   let some margin := Executable.linearMargin o.abi q | throw "no margin"
-  return (s!"{files.length} units, for {need} bytes of stack{if bounded then "" else ", no static bound"}{if heap then ", with malloc" else ""}, margin {margin}", f)
+  return (s!"{files.length} units, for {need} bytes of stack{if bounded then "" else ", no static bound"}{if heap then ", with malloc" else ""}, margin {margin}{note changed}", f)
 
 def main (args : List String) : IO UInt32 := do
   let (options, files) := args.partition (·.startsWith "-")
