@@ -46,10 +46,13 @@ theorem World.congr (h : World A fixed address library ge mem) (hm : ∀ x, fixe
     World A fixed address library ge mem' :=
   ⟨h.symbol, fun b f hf => let ⟨base, hb, hp⟩ := h.internal b f hf; ⟨base, hb, hp.congr hm⟩, h.external⟩
 
+theorem Placed.widen {fixed' : Address → Prop} (h : Placed fixed address library mem f base) (sub : ∀ x, fixed x → fixed' x) :
+    Placed fixed' address library mem f base :=
+  ⟨h.aligned, h.small, h.code, fun k hk => sub _ (h.fixed k hk), h.outside⟩
+
 theorem World.widen {fixed' : Address → Prop} (h : World A fixed address library ge mem) (sub : ∀ x, fixed x → fixed' x) :
     World A fixed' address library ge mem :=
-  ⟨h.symbol, fun b f hf => let ⟨base, hb, hp⟩ := h.internal b f hf
-    ⟨base, hb, hp.aligned, hp.small, hp.code, fun k hk => sub _ (hp.fixed k hk), hp.outside⟩, h.external⟩
+  ⟨h.symbol, fun b f hf => let ⟨base, hb, hp⟩ := h.internal b f hf; ⟨base, hb, hp.widen sub⟩, h.external⟩
 
 theorem World.mono {A' : Place} (h : World A fixed address library ge mem) (sub : ∀ b a, A b = some a → A' b = some a) :
     World A' fixed address library ge mem := by
@@ -97,6 +100,10 @@ theorem Here.succ (h : Here A fixed address library ge f b o base i rs s) : (o +
 /-- The environment of the instructions of a function. -/
 def env (address : Ident → Option Address) (f : Function) (base : Address) : Env :=
   ⟨fun l => (labelWords l f.fn_code).map (wordAt base), address⟩
+
+theorem Here.widen {fixed' : Address → Prop} (h : Here A fixed address library ge f b o base i rs s) (sub : ∀ x, fixed x → fixed' x) :
+    Here A fixed' address library ge f b o base i rs s :=
+  ⟨h.world.widen sub, h.pc, h.func, h.instr, h.place, h.placed.widen sub, h.next⟩
 
 theorem Here.lower (h : Here A fixed address library ge f b o base i rs s) :
     ∃ l, lower (env address f base) s.pc i = some l ∧ l.length = words i ∧ Holds s.mem s.pc l := by

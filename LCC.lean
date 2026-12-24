@@ -502,6 +502,10 @@ import LCC.ARM.Machine.World
 import LCC.ARM.Machine.Jumps
 import LCC.ARM.Machine.Program
 import LCC.ARM.Machine.Compiler
+import LCC.ARM.Machine.Data
+import LCC.ARM.Machine.Loader
+import LCC.ARM.Machine.Image
+import LCC.ARM.Machine.Process
 import LCC.Driver.Integration.CandidateAudit
 import LCC.Cparser.ElabLoopCheck
 import LCC.Driver.Integration.LoopRuns

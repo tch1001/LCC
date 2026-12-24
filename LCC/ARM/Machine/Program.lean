@@ -21,28 +21,36 @@ structure Library where
   entry : Address → Option ExternalFunction
   run : ExternalFunction → MState → ARM.Trace → MState → Prop
 
-/-- Memory at the addresses `fixed` is read-only: there is no step that changes
-    it. -/
-inductive Step (t : Target) (lib : Library) (fixed : Address → Prop) : MState → ARM.Trace → MState → Prop where
-  | instruction {s s' : MState} (own : lib.entry s.pc = none) (h : advance t s = some s')
-      (keep : ∀ x, fixed x → s'.mem x = s.mem x) : Step t lib fixed s [] s'
-  | library {s s' : MState} {tr : ARM.Trace} {ef : ExternalFunction} (entry : lib.entry s.pc = some ef) (h : lib.run ef s tr s')
-      (keep : ∀ x, fixed x → s'.mem x = s.mem x) : Step t lib fixed s tr s'
+/-- The rights of a program: no step changes memory at an address in `fixed`,
+    and instructions of the program are executed only from addresses in
+    `code`. -/
+structure Zones where
+  fixed : Address → Prop
+  code : Address → Prop
 
-def common_step (t : Target) (lib : Library) (fixed : Address → Prop) (s : MState) (tr : LCC.Trace) (s' : MState) : Prop :=
-  ∃ e, Step t lib fixed s e s' ∧ Adapter.trace e = tr
+/-- Where the code of the program lies. -/
+def Zones.text (Z : Zones) (x : Address) : Prop := Z.code x ∧ Z.fixed x
+
+inductive Step (t : Target) (lib : Library) (Z : Zones) : MState → ARM.Trace → MState → Prop where
+  | instruction {s s' : MState} (own : lib.entry s.pc = none) (code : ∀ k < 4, Z.code (s.pc + BitVec.ofNat 32 k)) (h : advance t s = some s')
+      (keep : ∀ x, Z.fixed x → s'.mem x = s.mem x) : Step t lib Z s [] s'
+  | library {s s' : MState} {tr : ARM.Trace} {ef : ExternalFunction} (entry : lib.entry s.pc = some ef) (h : lib.run ef s tr s')
+      (keep : ∀ x, Z.fixed x → s'.mem x = s.mem x) : Step t lib Z s tr s'
+
+def common_step (t : Target) (lib : Library) (Z : Zones) (s : MState) (tr : LCC.Trace) (s' : MState) : Prop :=
+  ∃ e, Step t lib Z s e s' ∧ Adapter.trace e = tr
 
 /-- It ends when `main` returns to the start-up code. -/
-def semantics [Caller] (t : Target) (lib : Library) (fixed : Address → Prop) (symbols : Senv.T) (start : MState) : Semantics where
+def semantics [Caller] (t : Target) (lib : Library) (Z : Zones) (symbols : Senv.T) (start : MState) : Semantics where
   State := MState
   Genv := Library
-  step := fun lib s tr s' => common_step t lib fixed s tr s' ∧ s.pc ≠ Caller.address
+  step := fun lib s tr s' => common_step t lib Z s tr s' ∧ s.pc ≠ Caller.address
   initial_state := (· = start)
   final_state := fun s n => s.pc = Caller.address ∧ n = s.x 0
   globalenv := lib
   symbolenv := symbols
 
-variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState} {l : List Item}
+variable {A : Place} {Z : Zones} {rs rs' : Regset} {r r' : Regs} {m m' : Mem} {s s' s₁ s₂ : MState} {l : List Item}
   {ge : Genv Asm.Fundef} {cfg : Config} {f : Function} {i : Instruction} {b : Block} {o : Int32} {base : Address}
   {address : Ident → Option Address} {lib : Library} {t : Target} {ext : ExternalCall} {size : Int} {p : Asm.Program}
 
@@ -62,46 +70,46 @@ def returned (cfg : Config) (sg : Signature) (v : Val) (r : Regs) : Regs :=
     places of the calling convention. It returns to the address in R14, keeps
     the registers and the memory that the convention protects, and may choose
     addresses for new blocks. -/
-structure Faithful [Caller] (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (fixed : Address → Prop)
+structure Faithful [Caller] (cfg : Config) (ext : ExternalCall) (size : Int) (p : Asm.Program) (Z : Zones)
     (address : Ident → Option Address) (lib : Library) : Prop where
   simulates : ∀ {A : Place} {r r' : Regs} {m m' : Mem} {s : MState} {b : Block} {ef : ExternalFunction} {args : List Val} {v : Val} {tr : ARM.Trace},
-    Reachable cfg ext size p ⟨r,m⟩ → Start A fixed r m s → World A fixed address lib.entry (Genv.globalenv p) s.mem →
+    Reachable cfg ext size p ⟨r,m⟩ → Start A Z.fixed r m s → World A Z.text address lib.entry (Genv.globalenv p) s.mem →
     r.rs PC = .Vptr b 0 → (Genv.globalenv p).find_funct_ptr b = some (.External ef) → A b = some s.pc →
     r' = Expanded.moves (fixup_arguments cfg .incoming (ef_sig ef)) r → extcall_arguments cfg r'.rs m (ef_sig ef) = some args →
     ext ef (Genv.globalenv p).toSenv args m tr v m' →
-    ∃ A' s', (∀ b a, A b = some a → A' b = some a) ∧ lib.run ef s tr s' ∧ s'.pc = s.x 14 ∧ (∀ x, fixed x → s'.mem x = s.mem x) ∧
-      Start A' fixed (returned cfg (ef_sig ef) v r') m' s'
+    ∃ A' s', (∀ b a, A b = some a → A' b = some a) ∧ lib.run ef s tr s' ∧ s'.pc = s.x 14 ∧ (∀ x, Z.fixed x → s'.mem x = s.mem x) ∧
+      Start A' Z.fixed (returned cfg (ef_sig ef) v r') m' s'
   determ : ∀ {ef : ExternalFunction} {s s₁ s₂ : MState} {t₁ t₂ : ARM.Trace}, lib.run ef s t₁ s₁ → lib.run ef s t₂ s₂ →
     ARM.MatchTraces (Genv.globalenv p).toSenv t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂)
   events : ∀ {ef : ExternalFunction} {s s' : MState} {tr : ARM.Trace}, lib.run ef s tr s' → tr.length ≤ 1
 
 /-- The start-up code has loaded the program with `size` bytes of stack and
     calls `main`. -/
-structure Loaded [Caller] (cfg : Config) (size : Int) (p : Asm.Program) (fixed : Address → Prop) (address : Ident → Option Address) (lib : Library)
+structure Loaded [Caller] (cfg : Config) (size : Int) (p : Asm.Program) (Z : Zones) (address : Ident → Option Address) (lib : Library)
     (s : MState) : Prop where
   main : address p.prog_main = some s.pc
   link : s.x 14 = Caller.address
   memory : ∀ m₀ m stk, Genv.init_mem cfg p = some m₀ → Mem.alloc m₀ 0 size = (m, stk) → ∃ A : Place,
-    A stk = some (s.x 13 - I32.repr size) ∧ World A fixed address lib.entry (Genv.globalenv p) s.mem ∧
-    MemRel A m s.mem ∧ Layout A fixed m
+    A stk = some (s.x 13 - I32.repr size) ∧ World A Z.text address lib.entry (Genv.globalenv p) s.mem ∧
+    MemRel A m s.mem ∧ Layout A Z.fixed m
 
 variable [Caller]
 
 /-! ## The machine is determinate -/
 
-theorem semantics_determinate (h : Faithful cfg ext size p fixed address lib) (start : MState) :
-    Backward.Determinate (Adapter.Match (Genv.globalenv p).toSenv) (semantics t lib fixed (Adapter.symbols p) start) where
+theorem semantics_determinate (h : Faithful cfg ext size p Z address lib) (start : MState) :
+    Backward.Determinate (Adapter.Match (Genv.globalenv p).toSenv) (semantics t lib Z (Adapter.symbols p) start) where
   sd_determ := by
     rintro s _ s₁ _ s₂ ⟨⟨t₁, h₁, rfl⟩, -⟩ ⟨⟨t₂, h₂, rfl⟩, -⟩
     have : ARM.MatchTraces (Genv.globalenv p).toSenv t₁ t₂ ∧ (t₁ = t₂ → s₁ = s₂) := by
       cases h₁ with
-      | instruction own ex _ =>
+      | instruction own _ ex _ =>
         cases h₂ with
-        | instruction _ ex' _ => exact ⟨.silent, fun _ => Option.some.inj (ex.symm.trans ex')⟩
+        | instruction _ _ ex' _ => exact ⟨.silent, fun _ => Option.some.inj (ex.symm.trans ex')⟩
         | library entry _ _ => cases own.symm.trans entry
       | library entry ex _ =>
         cases h₂ with
-        | instruction own _ _ => cases own.symm.trans entry
+        | instruction own _ _ _ => cases own.symm.trans entry
         | library entry' ex' _ =>
           cases entry.symm.trans entry'
           exact h.determ ex ex'
@@ -112,8 +120,8 @@ theorem semantics_determinate (h : Faithful cfg ext size p fixed address lib) (s
   sd_final_nostep := fun s _ h _ _ h' => h'.2 h.1
   sd_final_determ _ _ _ h₁ h₂ := h₁.2.trans h₂.2.symm
 
-theorem semantics_single (h : Faithful cfg ext size p fixed address lib) (symbols : Senv.T) (start : MState) :
-    single_events (semantics t lib fixed symbols start) := by
+theorem semantics_single (h : Faithful cfg ext size p Z address lib) (symbols : Senv.T) (start : MState) :
+    single_events (semantics t lib Z symbols start) := by
   rintro s _ s' ⟨⟨tr, h', rfl⟩, -⟩
   simp only [Adapter.trace, List.length_map]
   cases h' with
@@ -123,8 +131,8 @@ theorem semantics_single (h : Faithful cfg ext size p fixed address lib) (symbol
 /-! ## Instructions of the program -/
 
 /-- The bytes of the instruction at the program counter belong to the function. -/
-theorem Here.own (h : Here A fixed address lib.entry ge f b o base i rs s) {k : Nat} (lt : k < 4 * words i) :
-    (lib.entry (s.pc + BitVec.ofNat 32 k) = none ∧ s.pc + BitVec.ofNat 32 k ≠ Caller.address) ∧ fixed (s.pc + BitVec.ofNat 32 k) := by
+theorem Here.own (h : Here A Z.text address lib.entry ge f b o base i rs s) {k : Nat} (lt : k < 4 * words i) :
+    (lib.entry (s.pc + BitVec.ofNat 32 k) = none ∧ s.pc + BitVec.ofNat 32 k ≠ Caller.address) ∧ Z.text (s.pc + BitVec.ofNat 32 k) := by
   have lt' : byteOffset f.fn_code o.toNat + k < 4 * codeWords f.fn_code := by
     have := byteOffset_succ h.instr
     have := byteOffset_le f.fn_code (o.toNat + 1)
@@ -134,11 +142,11 @@ theorem Here.own (h : Here A fixed address lib.entry ge f b o base i rs s) {k : 
   rw [e]
   exact ⟨h.placed.outside _ lt', h.placed.fixed _ lt'⟩
 
-theorem Here.advance (h : Here A fixed address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
-    (size : l.length = words i) {k : Nat} {c : BitVec 4} {x : Inst} (hm : ∀ a, fixed a → s₁.mem a = s.mem a)
+theorem Here.advance (h : Here A Z.text address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
+    (size : l.length = words i) {k : Nat} {c : BitVec 4} {x : Inst} (hm : ∀ a, Z.fixed a → s₁.mem a = s.mem a)
     (hpc : s₁.pc = s.pc + BitVec.ofNat 32 (4 * k)) (hi : l[k]? = some (.inst c x)) (hc : c ≠ 15) (he : perform t c x s₁ = some s₂)
-    (keep : ∀ a, fixed a → s₂.mem a = s₁.mem a) :
-    common_step t lib fixed s₁ E0 s₂ ∧ s₁.pc ≠ Caller.address := by
+    (keep : ∀ a, Z.fixed a → s₂.mem a = s₁.mem a) :
+    common_step t lib Z s₁ E0 s₂ ∧ s₁.pc ≠ Caller.address := by
   have lt := (List.getElem?_eq_some_iff.mp hi).1
   have own := h.own (k := 4 * k) (by omega)
   have word : fetch s₁ = x.encode c := by
@@ -146,16 +154,18 @@ theorem Here.advance (h : Here A fixed address lib.entry ge f b o base i rs s) (
     · exact hl k _ hi
     · intro n hn
       rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-      exact hm _ (h.own (by omega)).2
+      exact hm _ (h.own (by omega)).2.2
   have al : aligned s₁.pc 4 = true := by
     rw [hpc]; simpa only [aligned, beq_iff_eq] using h.pc_mod k
-  refine ⟨⟨[], .instruction (by rw [hpc]; exact own.1.1) ?_ keep, rfl⟩, by rw [hpc]; exact own.1.2⟩
+  refine ⟨⟨[], .instruction (by rw [hpc]; exact own.1.1) (fun n hn => ?_) ?_ keep, rfl⟩, by rw [hpc]; exact own.1.2⟩
+  · rw [hpc, BitVec.add_assoc, ← BitVec.ofNat_add]
+    exact (h.own (by omega)).2.1
   simp only [A32.advance, al, if_true, word, decode_encode x hc, Option.bind_some]
   exact he
 
-theorem Here.star (h : Here A fixed address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
-    (size : l.length = words i) (hm : ∀ a, fixed a → s₁.mem a = s.mem a) {symbols : Senv.T} {start : MState}
-    (run : Run t fixed l s.pc s₁ s₂) : (semantics t lib fixed symbols start).Star s₁ E0 s₂ := by
+theorem Here.star (h : Here A Z.text address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
+    (size : l.length = words i) (hm : ∀ a, Z.fixed a → s₁.mem a = s.mem a) {symbols : Senv.T} {start : MState}
+    (run : Run t Z.fixed l s.pc s₁ s₂) : (semantics t lib Z symbols start).Star s₁ E0 s₂ := by
   generalize hb : s.pc = base' at run
   induction run with
   | done => exact .refl _
@@ -163,17 +173,17 @@ theorem Here.star (h : Here A fixed address lib.entry ge f b o base i rs s) (hl 
     subst hb
     exact .step (h.advance hl size hm hpc hi hc he keep) (ih fun a ha => (keep a ha).trans (hm a ha)) rfl
 
-theorem Here.plus (h : Here A fixed address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
-    (size : l.length = words i) {symbols : Senv.T} {start : MState} (ran : Ran t fixed l s.pc s s') :
-    (semantics t lib fixed symbols start).Plus s E0 s' := by
+theorem Here.plus (h : Here A Z.text address lib.entry ge f b o base i rs s) (hl : Holds s.mem s.pc l)
+    (size : l.length = words i) {symbols : Senv.T} {start : MState} (ran : Ran t Z.fixed l s.pc s s') :
+    (semantics t lib Z symbols start).Plus s E0 s' := by
   obtain ⟨k, c, x, s₁, hpc, hi, hc, he, keep, run⟩ := ran
   exact .left (h.advance hl size (fun _ _ => rfl) hpc hi hc he keep) (h.star hl size keep run) rfl
 
 /-! ## Corresponding states -/
 
-inductive Matches (fixed : Address → Prop) (address : Ident → Option Address) (lib : Library) (ge : Genv Asm.Fundef) : Expanded.State → MState → Prop where
-  | intro {A : Place} {r : Regs} {m : Mem} {s : MState} (start : Start A fixed r m s)
-      (world : World A fixed address lib.entry ge s.mem) (pc : PcRel A ge r.rs s) : Matches fixed address lib ge ⟨r,m⟩ s
+inductive Matches (Z : Zones) (address : Ident → Option Address) (lib : Library) (ge : Genv Asm.Fundef) : Expanded.State → MState → Prop where
+  | intro {A : Place} {r : Regs} {m : Mem} {s : MState} (start : Start A Z.fixed r m s)
+      (world : World A Z.text address lib.entry ge s.mem) (pc : PcRel A ge r.rs s) : Matches Z address lib ge ⟨r,m⟩ s
 
 /-- Marks have no machine code and make no step, but control moves on. -/
 def remaining (st : Expanded.State) : Nat :=
@@ -192,15 +202,15 @@ theorem fetch_some (h : Asm.fetch ge rs = some (f, i)) :
   cases h
   exact ⟨b, o, hpc, hf, hi⟩
 
-theorem Run.kept {c : Address} (run : Run t fixed l c s₁ s₂) : ∀ a, fixed a → s₂.mem a = s₁.mem a := by
+theorem Run.kept {c : Address} (run : Run t Z.fixed l c s₁ s₂) : ∀ a, Z.fixed a → s₂.mem a = s₁.mem a := by
   induction run with
   | done => exact fun _ _ => rfl
   | step _ _ _ _ _ keep _ ih => exact fun a ha => (ih a ha).trans (keep a ha)
 
 theorem internal_simulation (little : cfg.big_endian = false) {st st' : Expanded.State} {symbols : Senv.T} {start : MState}
-    (h : Matches fixed address lib ge st s) (step : Expanded.advance cfg ge st = some st') :
-    (∃ s', (semantics cfg.target lib fixed symbols start).Plus s E0 s' ∧ Matches fixed address lib ge st' s') ∨
-      (remaining st' < remaining st ∧ Matches fixed address lib ge st' s) := by
+    (h : Matches Z address lib ge st s) (step : Expanded.advance cfg ge st = some st') :
+    (∃ s', (semantics cfg.target lib Z symbols start).Plus s E0 s' ∧ Matches Z address lib ge st' s') ∨
+      (remaining st' < remaining st ∧ Matches Z address lib ge st' s) := by
   cases h with
   | @intro A r m _ st₀ world pc =>
     obtain ⟨⟨f, i⟩, hf, step⟩ := Option.bind_eq_some_iff.mp step
@@ -209,13 +219,13 @@ theorem internal_simulation (little : cfg.big_endian = false) {st st' : Expanded
     obtain ⟨base, hb, next⟩ := pc.internal b o f hpc func (List.getElem?_eq_some_iff.mp instr).1
     obtain ⟨base', hb', placed⟩ := world.internal b f func
     cases hb.symm.trans hb'
-    have here : Here A fixed address lib.entry ge f b o base i r.rs s := ⟨world, hpc, func, instr, hb, placed, next⟩
+    have here : Here A Z.text address lib.entry ge f b o base i r.rs s := ⟨world, hpc, func, instr, hb, placed, next⟩
     obtain ⟨l, hl, size, holds⟩ := here.lower
-    obtain ⟨s', ran, start', pc'⟩ := instruction_step st₀ little here hl holds exec
+    obtain ⟨s', ran, start', pc'⟩ := instruction_step st₀ little (here.widen fun _ h => h.2) hl holds exec
     rcases ran with ran | ⟨rfl, -, mark⟩
     · refine .inl ⟨s', here.plus holds size ran, ?_⟩
       obtain ⟨_, _, _, _, -, -, -, -, keep, run⟩ := ran
-      exact .intro start' (world.congr fun a ha => (run.kept a ha).trans (keep a ha)) pc'
+      exact .intro start' (world.congr fun a ha => (run.kept a ha.2).trans (keep a ha.2)) pc'
     · refine .inr ⟨?_, .intro start' world pc'⟩
       have := here.succ
       have : o.toNat < 2 ^ 32 := o.isLt
@@ -235,11 +245,11 @@ theorem returned_at (cfg : Config) (sg : Signature) (v x : Val) (r : Regs) :
       ⟨set (returned cfg sg v r).rs PC x, (returned cfg sg v r).odd⟩ :=
   (Expanded.moves_at (Expanded.emit_copies) (.of (set_pair (loc_external_result cfg sg) v (undef_caller_save_regs r.rs))) x).1
 
-theorem simulation (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext size p fixed address lib)
+theorem simulation (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext size p Z address lib)
     {st st' : Expanded.State} {tr : ARM.Trace} {symbols : Senv.T} {start : MState} (reach : Reachable cfg ext size p st)
-    (h : Matches fixed address lib (Genv.globalenv p) st s) (step : Expanded.Step cfg (Genv.globalenv p) ext st tr st') :
-    (∃ s', (semantics cfg.target lib fixed symbols start).Plus s (Adapter.trace tr) s' ∧ Matches fixed address lib (Genv.globalenv p) st' s') ∨
-      (remaining st' < remaining st ∧ tr = [] ∧ Matches fixed address lib (Genv.globalenv p) st' s) := by
+    (h : Matches Z address lib (Genv.globalenv p) st s) (step : Expanded.Step cfg (Genv.globalenv p) ext st tr st') :
+    (∃ s', (semantics cfg.target lib Z symbols start).Plus s (Adapter.trace tr) s' ∧ Matches Z address lib (Genv.globalenv p) st' s') ∨
+      (remaining st' < remaining st ∧ tr = [] ∧ Matches Z address lib (Genv.globalenv p) st' s) := by
   cases step with
   | internal step =>
     rcases internal_simulation little h step with r | ⟨d, r⟩
@@ -252,7 +262,7 @@ theorem simulation (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext 
       obtain ⟨base, hb, next⟩ := pc.internal b o _ hpc func (List.getElem?_eq_some_iff.mp instr).1
       obtain ⟨base', hb', placed⟩ := world.internal b _ func
       cases hb.symm.trans hb'
-      obtain ⟨l, hl, -⟩ := (⟨world, hpc, func, instr, hb, placed, next⟩ : Here A fixed address lib.entry _ _ b o base _ r.rs s).lower
+      obtain ⟨l, hl, -⟩ := (⟨world, hpc, func, instr, hb, placed, next⟩ : Here A Z.text address lib.entry _ _ b o base _ r.rs s).lower
       cases hl
   | external hpc func hr ha he =>
     rename_i r r' m b ef args v m'
@@ -262,15 +272,15 @@ theorem simulation (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext 
       obtain ⟨a, ha', entry, nonzero⟩ := world.external b ef func
       cases here.symm.trans ha'
       obtain ⟨A', s', sub, run, next, same, st'⟩ := lib_ok.simulates reach st₀ world hpc func ha' hr ha he
-      have world' := (world.mono sub).congr same
+      have world' := (world.mono sub).congr fun x hx => same x hx.2
       refine .inl ⟨s', plus_one _ ⟨⟨_, .library entry run same, rfl⟩, nonzero⟩, ?_⟩
       rw [returned_at]
       refine .intro (st'.goto (r := returned cfg (ef_sig ef) v r') _ s'.pc) world' ?_
       exact world'.enter ((st₀.regs.core.x .IR14).mono sub) (by simp [Asm.set]) next
 
 /-- The first states correspond. -/
-theorem matches_initial {start : MState} {st : Expanded.State} (loaded : Loaded cfg size p fixed address lib start)
-    (init : Expanded.start cfg size p = some st) : Matches fixed address lib (Genv.globalenv p) st start := by
+theorem matches_initial {start : MState} {st : Expanded.State} (loaded : Loaded cfg size p Z address lib start)
+    (init : Expanded.start cfg size p = some st) : Matches Z address lib (Genv.globalenv p) st start := by
   obtain ⟨m₀, hm₀, init⟩ := Option.bind_eq_some_iff.mp init
   generalize alloc : Mem.alloc m₀ 0 size = a at init
   obtain ⟨m, stk⟩ := a
@@ -285,11 +295,11 @@ theorem matches_initial {start : MState} {st : Expanded.State} (loaded : Loaded 
 
 /-- The machine runs the loaded program as the semantics of expanded assembly
     says. -/
-theorem machine_forward (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext size p fixed address lib) {start : MState}
-    (loaded : Loaded cfg size p fixed address lib start) :
-    ForwardSimulation (Expanded.semantics cfg ext size p) (semantics cfg.target lib fixed (Adapter.symbols p) start) := by
+theorem machine_forward (little : cfg.big_endian = false) (lib_ok : Faithful cfg ext size p Z address lib) {start : MState}
+    (loaded : Loaded cfg size p Z address lib start) :
+    ForwardSimulation (Expanded.semantics cfg ext size p) (semantics cfg.target lib Z (Adapter.symbols p) start) := by
   refine forward_simulation_star (fun _ => rfl)
-    (fun st s => Reachable cfg ext size p st ∧ Matches fixed address lib (Genv.globalenv p) st s) ?_ ?_ remaining ?_
+    (fun st s => Reachable cfg ext size p st ∧ Matches Z address lib (Genv.globalenv p) st s) ?_ ?_ remaining ?_
   · intro st init
     exact ⟨start, rfl, ⟨_, E0, init, .refl _⟩, matches_initial loaded init⟩
   · rintro st s n ⟨-, h⟩ final
@@ -330,9 +340,9 @@ theorem expanded_receptive [Expanded.Offsets] (E : ExternalOk ext) (p : Asm.Prog
 
 /-- Every behaviour of the machine is one of the expanded assembly, or
     continues a behaviour in which that goes wrong. -/
-theorem machine_backward (little : cfg.big_endian = false) (E : ExternalOk ext) (lib_ok : Faithful cfg ext size p fixed address lib)
-    {start : MState} (loaded : Loaded cfg size p fixed address lib start) :
-    BackwardSimulation (Expanded.semantics cfg ext size p) (semantics cfg.target lib fixed (Adapter.symbols p) start) :=
+theorem machine_backward (little : cfg.big_endian = false) (E : ExternalOk ext) (lib_ok : Faithful cfg ext size p Z address lib)
+    {start : MState} (loaded : Loaded cfg size p Z address lib start) :
+    BackwardSimulation (Expanded.semantics cfg ext size p) (semantics cfg.target lib Z (Adapter.symbols p) start) :=
   Backward.forward_to_backward_simulation _ _ (machine_forward little lib_ok loaded) (expanded_receptive E p) (semantics_determinate lib_ok start)
 
 end LCC.ARM.A32

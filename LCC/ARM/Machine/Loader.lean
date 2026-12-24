@@ -52,9 +52,6 @@ structure Loading where
   limit : Nat
   start : MState
 
-/-- The addresses of the code and below, which nothing writes. -/
-def Loading.fixed (r : Loading) (x : Address) : Prop := x.toNat < r.mid
-
 def Loading.entry (r : Loading) (a : Address) : Option ExternalFunction := (r.entries.find? (·.1 == a)).map (·.2)
 
 /-! ## Checks on the finished memory -/
@@ -113,7 +110,7 @@ def load [Caller] (p : Asm.Program) (lo size : Nat) : Option Loading :=
 /-! ## Correctness -/
 
 variable [Caller] {cfg : Config} {p : Asm.Program} {lo mid data size : Nat} {t₀ : Table} {r : Loading} {ge : Genv Asm.Fundef} {A : Place}
-  {lib : Library} {f : Function} {base : Address} {b : Block}
+  {lib : Library} {Z : Zones} {f : Function} {base : Address} {b : Block}
 
 theorem holdsCode_ok {mem : Memory} {l : List Item} {pc : Address} (h : holdsCode mem pc l = true) : Holds mem pc l := by
   induction l generalizing pc with
@@ -218,17 +215,30 @@ theorem storeData_congr {A' : Place} {syms : Symbols} (same : ∀ id b, syms id 
     · simp only [storeData, ih]
     · simp only [storeData, storeItems_congr same, ih]
 
+/-- With these rights the program can run: its code may be executed and cannot
+    change, its variables and `size` bytes below `sp` can be changed. -/
+structure Suffices (Z : Zones) (r : Loading) (size : Nat) (sp : Address) : Prop where
+  text : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → Z.text x
+  data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → ¬ Z.fixed x
+  stack : ∀ x : Address, sp.toNat ≤ x.toNat + size → x.toNat < sp.toNat → ¬ Z.fixed x
+
+/-- The least rights that suffice. -/
+def Loading.zones (r : Loading) (size : Nat) (sp : Address) : Zones where
+  fixed x := ¬ (r.data ≤ x.toNat ∧ x.toNat < r.limit) ∧ ¬ (sp.toNat ≤ x.toNat + size ∧ x.toNat < sp.toNat)
+  code x := r.lo ≤ x.toNat ∧ x.toNat < r.mid
+
 /-- States in which the loaded program may start: control at `main`, the
     address to return to, an aligned stack with room for `size` bytes above
     the program, and code and variables in memory. Everything else may be
     different from `r.start`. -/
-structure Launch [Caller] (r : Loading) (size : Nat) (s : MState) : Prop where
+structure Launch [Caller] (Z : Zones) (r : Loading) (size : Nat) (s : MState) : Prop where
   pc : s.pc = r.start.pc
   link : s.x 14 = Caller.address
   aligned : (s.x 13).toNat % 8 = 0
   room : r.limit + size ≤ (s.x 13).toNat
   code : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → s.mem x = r.start.mem x
   data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
+  rights : Suffices Z r size (s.x 13)
 
 theorem addAll_aligned (l : List Def) (c : Cursor) (code : c.code % 4 = 0) (data : c.data % 4 = 0)
     (h : ∀ b a, PTree.get b c.places = some a → a.toNat % 4 = 0) :
@@ -254,7 +264,7 @@ theorem addAll_mod (l : List Def) (c : Cursor) (data : c.data % 16 = 0) : (c.add
     obtain ⟨_, _ | _⟩ := d <;> simp only [Cursor.add, after] <;> omega
 
 theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data size t₀ = some r) (hl : lib.entry = r.entry) {s : MState}
-    (launch : Launch r size s) : Loaded cfg size p r.fixed r.address lib s := by
+    (launch : Launch Z r size s) : Loaded cfg size p Z r.address lib s := by
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
   dsimp only at h
@@ -266,8 +276,8 @@ theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data 
     subst hr
     generalize hc : plan p lo data = c at *
     have dle : data ≤ c.data := by rw [← hc]; exact (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, data⟩).2.1
-    obtain ⟨pc, link, aligned, above, codes, values⟩ := launch
-    dsimp only at pc above codes values
+    obtain ⟨pc, link, aligned, above, codes, values, text, writes, frames⟩ := launch
+    dsimp only at pc above codes values text writes
     have high := (s.x 13).isLt
     refine ⟨by rw [pc]; exact hmain, link, ?_⟩
     intro m₀ m stk init alloc
@@ -329,31 +339,29 @@ theorem build_launch (little : cfg.big_endian = false) (h : build p lo mid data 
       · rw [values _ (by omega) (by omega)]; exact value
     refine ⟨placeAt c q, stack.trans (congrArg some hq), ?_, rel.alloc alloc, ?_⟩
     · rw [hl]
-      refine (((checkWorld_ok world pos (show mid < 2 ^ 32 by omega) rfl).congr fun x hx => codes x hx.1 hx.2).widen fun _ h => h.2).move fun b a lt h => ?_
+      refine (((checkWorld_ok world pos (show mid < 2 ^ 32 by omega) rfl).congr fun x hx => codes x hx.1 hx.2).widen fun x hx => text x hx.1 hx.2).move fun b a lt h => ?_
       have ne : b ≠ c.next := by rintro rfl; exact Pos.lt_irrefl _ (next ▸ lt)
       rw [placeOf, placeAt, if_neg ne] at h
       rw [placeAt, if_neg ne, h]
     · refine (below.alloc (data' := q.toNat + size) (by omega) dle alloc stack (by omega) (by omega)).layout pos (by omega)
         (by omega) (by omega) (by omega) (alignedAt q qal) fun b o a hp ha => ?_
-      intro hx
-      have hx : (a + BitVec.ofInt 32 o).toNat < mid := hx
       have inv := Mem.perm_alloc_inv _ _ _ _ _ alloc b o _ _ hp
       split at inv
       · subst b
         cases stack.symm.trans ha
         have : (q + BitVec.ofInt 32 o).toNat = q.toNat + o.toNat := by
           rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
-        omega
-      · have := (below.address (by omega) inv ha).1
-        omega
+        exact frames _ (by omega) (by omega)
+      · have := below.address (by omega) inv ha
+        exact writes _ this.1 this.2
   · contradiction
 
 theorem load_launch (little : cfg.big_endian = false) (h : load p lo size = some r) (hl : lib.entry = r.entry) {s : MState}
-    (launch : Launch r size s) : Loaded cfg size p r.fixed r.address lib s := by
+    (launch : Launch Z r size s) : Loaded cfg size p Z r.address lib s := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   exact build_launch little h hl launch
 
-theorem load_start (h : load p lo size = some r) : Launch r size r.start := by
+theorem load_start (h : load p lo size = some r) : Launch (r.zones size (r.start.x 13)) r size r.start := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -367,22 +375,32 @@ theorem load_start (h : load p lo size = some r) : Launch r size r.start := by
     have sp : (upd (upd (fun _ : Reg => (0 : BitVec 32)) 14 Caller.address) 13 (BitVec.ofNat 32 ((plan p lo (after (plan p lo 0).code 0 + gap)).data + size)) 13).toNat =
         (plan p lo (after (plan p lo 0).code 0 + gap)).data + size := by
       rw [upd, if_pos rfl, e _ room]
-    refine ⟨rfl, rfl, ?_, Nat.le_of_eq sp.symm, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+    refine ⟨rfl, rfl, ?_, Nat.le_of_eq sp.symm, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_⟩
     have := addAll_mod p.prog_defs ⟨PTree.empty _, .xH, lo, after (plan p lo 0).code 0 + gap⟩ dal
     change (plan p lo (after (plan p lo 0).code 0 + gap)).data % 16 = 0 at this
-    dsimp only
-    rw [sp]
-    omega
+    · dsimp only
+      rw [sp]
+      omega
+    · refine ⟨fun x h₁ h₂ => ⟨⟨h₁, h₂⟩, fun h => ?_, fun h => ?_⟩, fun x h₁ h₂ h => h.1 ⟨h₁, h₂⟩, fun x h₁ h₂ h => h.2 ⟨h₁, h₂⟩⟩
+      · have := h.1
+        dsimp only at h₂ this
+        omega
+      · have := (Cursor.addAll_le p.prog_defs ⟨PTree.empty _, .xH, lo, after (plan p lo 0).code 0 + gap⟩).2.1
+        change after (plan p lo 0).code 0 + gap ≤ (plan p lo (after (plan p lo 0).code 0 + gap)).data at this
+        have := h.1
+        dsimp only at h₂ this
+        rw [sp] at this
+        omega
   · contradiction
 
 theorem load_loaded (little : cfg.big_endian = false) (h : load p lo size = some r) (hl : lib.entry = r.entry) :
-    Loaded cfg size p r.fixed r.address lib r.start := load_launch little h hl (load_start h)
+    Loaded cfg size p (r.zones size (r.start.x 13)) r.address lib r.start := load_launch little h hl (load_start h)
 
 /-- A library without functions, for programs that declare none. -/
 def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩
 
-theorem closed_faithful {ext : ExternalCall} {fixed : Address → Prop} {address : Ident → Option Address} (size : Int)
-    (h : externals (Genv.globalenv p) = []) : Faithful cfg ext size p fixed address (closed r) := by
+theorem closed_faithful {ext : ExternalCall} {address : Ident → Option Address} (size : Int)
+    (h : externals (Genv.globalenv p) = []) : Faithful cfg ext size p Z address (closed r) := by
   refine ⟨?_, fun h => h.elim, fun h => h.elim⟩
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf
   have := mem_externals hf
