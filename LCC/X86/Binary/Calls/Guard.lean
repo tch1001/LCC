@@ -105,6 +105,13 @@ def elements (rs : regset) (rep : Bool) : Nat :=
     | _ => 0
   else 1
 
+/-- A number which truncation to 32 bits does not change. -/
+def Narrow : Val → Prop
+  | .Vlong n => n.toNat < 2^32
+  | _ => False
+
+instance (v : Val) : Decidable (Narrow v) := by unfold Narrow; split <;> infer_instance
+
 /-- The condition of one guarded line. -/
 def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A : Abs) (i : Asm.Instruction) : Prop :=
   match access i with
@@ -115,9 +122,10 @@ def Fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
       (∀ a b, i = .Pcmpq_rr a b → Parted V (rs (.IR a)) (rs (.IR b))) ∧
       (∀ rep n, strings i = some (rep,n) →
         Copied T V rs A n.bytes (elements rs rep) (rs (.IR .RSI)) (rs (.IR .RDI)) m) ∧
-      ∀ load r ch a, accessV i = some (load,r,ch,a) →
+      (∀ load r ch a, accessV i = some (load,r,ch,a) →
         if load then Readable V rs m (width ch) (eval_addrmode64 ge a rs)
-        else Writable T V rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
+        else Writable T V rs m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)) ∧
+      ∀ d, i = .Pmovls_rr d → Narrow (rs (.IR d))
 
 /-- The condition of a guarded copy by two instructions, where the
     certificate does not know enough about one of the addresses. -/
@@ -526,10 +534,13 @@ def fair (T : List Fn) (V : List Var) (ge : genv) (rs : regset) (m : LCC.Mem) (A
       (match strings i with
       | some (rep,n) => copied T V (rs (.IR .RSP)) A n.bytes (elements rs rep) (rs (.IR .RSI)) (rs (.IR .RDI)) m
       | none => true) &&
-      match accessV i with
+      (match accessV i with
       | some (true,_,ch,a) => readable V (rs (.IR .RSP)) m (width ch) (eval_addrmode64 ge a rs)
       | some (false,r,ch,a) => writable T V (rs (.IR .RSP)) m A ch (rs (.FR r)) (eval_addrmode64 ge a rs)
-      | none => true
+      | none => true) &&
+      match i with
+      | .Pmovls_rr d => decide (Narrow (rs (.IR d)))
+      | _ => true
 
 theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T V ge rs m A i := by
   unfold fair at h
@@ -537,12 +548,13 @@ theorem fair_sound {T V ge rs m A i} (h : fair T V ge rs m A i = true) : Fair T 
   split at h
   · exact readable_sound h
   · exact writable_sound h
-  · obtain ⟨h1,h4⟩ := Bool.and_eq_true_iff.mp h
+  · obtain ⟨h1,h6⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨h1,h4⟩ := Bool.and_eq_true_iff.mp h1
     obtain ⟨h1,h5⟩ := Bool.and_eq_true_iff.mp h1
     obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h1
     obtain ⟨h1,h3⟩ := Bool.and_eq_true_iff.mp h1
     refine ⟨fun r hr => comparable_sound (List.all_eq_true.mp h1 r hr),fun x hx => ?_,fun a b e => ?_,
-      fun rep n e => ?_,fun load r ch a e => ?_⟩
+      fun rep n e => ?_,fun load r ch a e => ?_,fun d e => by subst e; exact of_decide_eq_true h6⟩
     · rw [Option.mem_def.mp hx] at h3
       exact callable_sound h3
     · subst e

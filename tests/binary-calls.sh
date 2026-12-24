@@ -28,7 +28,7 @@ trap 'rm -rf "$work"' EXIT
 
 if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 20 24 26 29 32 34 \
   tests/binary/pc32.c -image 13 18 23 25 28 33 35 tests/binary/jump_table.c \
-  tests/binary/jump_calls.c -run 10 11 12 21 -run-image 09 31 tests/binary/moves.c \
+  tests/binary/jump_calls.c tests/binary/swap.c -run 10 11 12 21 -run-image 09 31 tests/binary/moves.c tests/binary/long_switch.c \
   tests/binary/padding.c \
   -print 14 15 48 56 59 64 69 73 83 84 tests/binary/heap.c \
   -run-print 27 30 36 52 53 55 58 68 70 71 74 77 78 79 81 \

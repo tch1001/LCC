@@ -20,6 +20,8 @@ private theorem s_negl {a : Val} : Scalar (Val.negl a) := by unary
 private theorem s_notl {a : Val} : Scalar (Val.notl a) := by unary
 private theorem s_neg {a : Val} : Scalar (Val.neg a) := by unary
 private theorem s_not {a : Val} : Scalar (Val.notint a) := by unary
+private theorem s_swap32 {a : Val} : Scalar (AsmexpandProof.swap32 a) := by unary
+private theorem s_swap64 {a : Val} : Scalar (AsmexpandProof.swap64 a) := by unary
 private theorem s_longofint {a : Val} : Scalar (Val.longofint a) := by unary
 private theorem s_longofintu {a : Val} : Scalar (Val.longofintu a) := by unary
 private theorem s_loword {a : Val} : Scalar (Val.loword a) := by unary
@@ -118,6 +120,8 @@ theorem integral_scalar {ge f i d rs m rs' m'} (hi : d ∈ integral i)
   case Psubl_rr => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_sub
   case Pnegl => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_neg
   case Pnotl => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_not
+  case Pbswap32 => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_swap32
+  case Pbswap64 => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_swap64
   case Pimull_rr => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_mul
   case Pimulq_rr => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_mull
   case Pimull_ri => obtain rfl := List.mem_singleton.mp hi; cases hx; exact key s_mul

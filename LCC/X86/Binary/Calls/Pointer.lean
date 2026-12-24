@@ -246,6 +246,29 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
         omega
   | _ => trivial
 
+/-- Truncation of a number whose upper half is zero. -/
+theorem Facts.narrow_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
+    {pc : Nat} {d rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (fair : Fair E.table E.vars ge rs m A (.Pmovls_rr d)) (sp : d ≠ .RSP)
+    (next : f.Reaches (k+1) (({ A with short := num d :: A.short } : Abs).after (.Pmovls_rr d) []) pc)
+    (hx : exec ge fn (.Pmovls_rr d) rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  have small : (s.regs (num d)).toNat < 2^32 := by
+    have h1 : Narrow (rs (.IR d)) := fair.2.2.2.2.2 d rfl
+    have h2 := h.regs d
+    unfold Narrow at h1
+    split at h1
+    · next n hn => rw [hn] at h2; rw [show s.regs (num d) = n from h2]; exact h1
+    · exact h1.elim
+  have h' : Facts E rs m s f k pc { A with short := num d :: A.short } e cs := { h with
+    frame := ⟨h.frame.saved,h.frame.value,h.frame.slot,h.frame.spill⟩
+    short := fun r hr hs => by
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact small
+      · exact h.short r hr hs }
+  exact h'.plain_step good formed (ops := []) (emits := []) rfl rfl
+    (fun hr => sp (num_inj (List.mem_singleton.mp hr).symm)) (fun _ => rfl) (fun _ hr => absurd hr List.not_mem_nil) next hx choices
+
 /-- The address of a symbol taken from the global offset table, which the
     linker turned into an address relative to RIP. -/
 theorem Facts.symbol_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
