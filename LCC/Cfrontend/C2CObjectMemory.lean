@@ -21,7 +21,7 @@ structure Realizes (M : Mem) (w : World) (j : Val.Meminj) (σ : Cells) (m : Mem)
     ¬ valid_block w.left b ∧ ¬ valid_block w.right b'
   valid : ∀ {b b' d}, j b = some (b', d) → valid_block m b'
   right : ∀ {b}, valid_block w.right b → valid_block m b
-  keeps : ∀ {b o k p}, valid_block w.right b → perm w.right b o k p → perm m b o k p
+  keeps : ∀ {b n}, valid_block w.right b → Mem.Owns w.right b n → Mem.Owns m b n
   perm : ∀ {b b' o k p}, j b = some (b', 0) → Mem.perm M b o k p → Mem.perm m b' o k p
   inv : ∀ {b b' o k p}, j b = some (b', 0) → Mem.perm m b' o k p →
     Mem.perm M b o k p ∨ ¬ Mem.perm M b o .Max .Nonempty
@@ -115,7 +115,7 @@ theorem put (h : Realizes M w j σ m) (hj : j b = some (b', 0)) {o : Int} {xs ys
   have hv : ∀ {c}, valid_block m' c ↔ valid_block m c := by
     intro c; unfold valid_block; rw [hn]
   refine ⟨h.ren, h.incr, h.fresh, fun k => hv.mpr (h.valid k), fun k => hv.mpr (h.right k),
-    fun k k' => hp.mpr (h.keeps k k'), fun k k' => hp.mpr (h.perm k k'), fun k k' => h.inv k (hp.mp k'),
+    fun k k' => (h.keeps k k').of_iff fun _ _ _ => hp, fun k k' => hp.mpr (h.perm k k'), fun k k' => h.inv k (hp.mp k'),
     fun {c c' i} k k' => ?_⟩
   rw [hc]
   simp only [Objects.put, forall2_length hx]
