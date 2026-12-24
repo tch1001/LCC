@@ -422,6 +422,98 @@ theorem Restored.after (h : Keep D s t) (hb : b.valid) (safe : ∀ i, i < b.widt
     · have := safe 1 (by omega)
       rwa [internal_lane] at this
 
+/-! ## The order of copies from core registers -/
+
+/-- `T` changes nothing but the D register `f`, whose new contents depend on
+    the core registers and its old contents. -/
+private structure Local (f : Freg) (T : Regs → Regs) : Prop where
+  rest : ∀ r p, p ≠ FR f → (T r).rs p = r.rs p
+  odd : ∀ r g, g ≠ f → (T r).odd g = r.odd g
+  here : ∀ r s : Regs, (∀ i, r.rs (IR i) = s.rs (IR i)) → r.rs (FR f) = s.rs (FR f) → r.odd f = s.odd f →
+    (T r).rs (FR f) = (T s).rs (FR f) ∧ (T r).odd f = (T s).odd f
+
+private theorem Local.comm {f g : Freg} {T U : Regs → Regs} (h : Local f T) (k : Local g U) (ne : f ≠ g)
+    (r : Regs) : T (U r) = U (T r) := by
+  have a := h.here (U r) r (fun i => k.rest _ _ (by simp)) (k.rest _ _ (by simpa using ne)) (k.odd _ _ ne)
+  have b := k.here (T r) r (fun i => h.rest _ _ (by simp)) (h.rest _ _ (by simpa using ne.symm)) (h.odd _ _ ne.symm)
+  have e₁ : (T (U r)).rs = (U (T r)).rs := by
+    funext p
+    by_cases hf : p = FR f
+    · subst hf; rw [a.1,k.rest _ _ (by simpa using ne)]
+    by_cases hg : p = FR g
+    · subst hg; rw [b.1,h.rest _ _ hf]
+    rw [h.rest _ _ hf,k.rest _ _ hg,k.rest _ _ hg,h.rest _ _ hf]
+  have e₂ : (T (U r)).odd = (U (T r)).odd := by
+    funext p
+    by_cases hf : p = f
+    · subst hf; rw [a.2,k.odd _ _ ne]
+    by_cases hg : p = g
+    · subst hg; rw [b.2,h.odd _ _ hf]
+    rw [h.odd _ _ hf,k.odd _ _ hg,k.odd _ _ hg,h.odd _ _ hf]
+  cases hx : T (U r); cases hy : U (T r)
+  rw [hx,hy] at e₁ e₂
+  cases e₁; cases e₂; rfl
+
+private theorem core_local {a : Copy} (h : a.core = true) :
+    Local (fpReg (slot a)) (moves (a.emit .incoming)) := by
+  cases a with
+  | single | double => cases h
+  | coreSingle i =>
+    have e : ∀ r, moves ((Copy.coreSingle i).emit .incoming) r =
+      r.set (fpReg i,false) (vfp (r.rs (IR (coreReg i)))) := fun r => moves_one rfl
+    refine ⟨fun r p n => ?_,fun r g n => ?_,fun r s c o d => ?_⟩
+    · rw [e]; exact r.set_rest _ _ _ n
+    · rw [e]; exact r.set_odd _ _ _ n
+    · change r.rs (FR (fpReg i)) = _ at o
+      change r.odd (fpReg i) = _ at d
+      rw [e,e]; simp [Regs.set,Regs.setOdd,Regs.get,slot,c,o,d]
+  | coreDouble big i =>
+    have e : ∀ r, moves ((Copy.coreDouble big i).emit .incoming) r =
+      ⟨Asm.set r.rs (FR (fpReg i)) (pair (r.rs (IR (coreReg (if big then i+1 else i))))
+        (r.rs (IR (coreReg (if big then i else i+1))))),
+        (r.setOdd (fpReg i) (vfp (r.rs (IR (coreReg (if big then i else i+1)))))).odd⟩ := fun r => moves_one rfl
+    refine ⟨fun r p n => ?_,fun r g n => ?_,fun r s c o d => ?_⟩
+    · rw [e]; exact set_other _ _ _ _ n
+    · rw [e]; exact if_neg n
+    · rw [e,e]; simp [Regs.setOdd,slot,c]
+
+private theorem core_past {a : Copy} {xs : List Copy} (va : a.valid) (ca : a.core = true)
+    (h : ∀ b ∈ xs, Before a b ∧ b.valid ∧ b.core = true) (r : Regs) :
+    moves (xs.flatMap (Copy.emit .incoming)) (moves (a.emit .incoming) r) =
+      moves (a.emit .incoming) (moves (xs.flatMap (Copy.emit .incoming)) r) := by
+  induction xs generalizing r with
+  | nil => rfl
+  | cons b xs ih =>
+    simp only [List.flatMap_cons,moves_append]
+    obtain ⟨hs,vb,cb⟩ := h b (by simp)
+    have ne : fpReg (slot b) ≠ fpReg (slot a) := by
+      intro e
+      have e := fpReg_injective (slot_small vb) (slot_small va) e
+      have := (hs 0 (by cases a <;> simp [Copy.width]) 0 (by cases b <;> simp [Copy.width])).1
+      rw [internal_lane,internal_lane] at this
+      omega
+    rw [(core_local cb).comm (core_local ca) ne]
+    exact ih (fun c h' => h c (List.mem_cons_of_mem _ h')) _
+
+private theorem core_reverse {xs : List Copy} (ho : Ordered xs) (hc : xs.all Copy.core = true) (r : Regs) :
+    moves (xs.flatMap (Copy.emit .incoming)) r = moves (xs.reverse.flatMap (Copy.emit .incoming)) r := by
+  induction ho generalizing r with
+  | nil => rfl
+  | @cons a xs ha hs tail ih =>
+    simp only [List.all_cons,Bool.and_eq_true] at hc
+    simp only [List.flatMap_cons,List.reverse_cons,List.flatMap_append,List.flatMap_nil,List.append_nil,moves_append]
+    rw [← ih hc.2]
+    exact core_past ha hc.1 (fun b h => ⟨hs b h,tail.all_valid b h,List.all_eq_true.mp hc.2 b h⟩) r
+
+/-- On entry the order of the copies is that of a stack, up to exchanges
+    without effect. -/
+theorem moves_incoming {xs : List Copy} (ho : Ordered xs) (r : Regs) :
+    moves (emitCopies .incoming xs) r = moves (xs.reverse.flatMap (Copy.emit .incoming)) r := by
+  unfold emitCopies
+  split
+  · rfl
+  next h => exact core_reverse ho (by simpa using h) r
+
 def Written (xs : List Copy) (k : Nat) : Prop :=
   ∃ a ∈ xs, Writes a .outgoing k ∨ Writes a .incoming k
 
@@ -431,20 +523,15 @@ theorem round_trip {xs : List Copy} (ho : Ordered xs) (r : Regs) :
     Keep (Written xs) r z ∧ ∀ a ∈ xs, Restored a r z := by
   induction ho generalizing r with
   | nil => exact ⟨.refl r, by simp⟩
-  | @cons a xs ha hs hx ih =>
-    have valid : ∀ b ∈ xs, b.valid := by
-      clear ih hs
-      intro b hb
-      induction hx with
-      | nil => cases hb
-      | cons hv _ _ ih =>
-        rcases List.mem_cons.mp hb with rfl | hb
-        · exact hv
-        · exact ih hb
+  | @cons a xs ha hs tail ih =>
+    have valid := tail.all_valid
     have eo : emitCopies .outgoing (a :: xs) = a.emit .outgoing ++ emitCopies .outgoing xs := by
       simp [emitCopies]
-    have ei : emitCopies .incoming (a :: xs) = emitCopies .incoming xs ++ a.emit .incoming := by
-      simp [emitCopies]
+    have ei : ∀ r, moves (emitCopies .incoming (a :: xs)) r =
+        moves (a.emit .incoming) (moves (emitCopies .incoming xs) r) := by
+      intro r
+      rw [moves_incoming tail,moves_incoming (.cons ha hs tail)]
+      simp [moves_append]
     simp only [eo,ei,moves_append]
     generalize hr : moves (a.emit .outgoing) r = r₁
     obtain ⟨keep,back⟩ := ih r₁
@@ -550,15 +637,6 @@ private theorem registers (m : Mreg) :
   · rw [coreReg_param h] at e; exact preg_of_injective e
   · rw [fpReg_param h] at e; exact preg_of_injective e
 
-private theorem Ordered.all {xs : List Copy} (h : Ordered xs) : ∀ a ∈ xs, a.valid := by
-  induction h with
-  | nil => intro a h; cases h
-  | cons hv _ _ ih =>
-    intro b hb
-    rcases List.mem_cons.mp hb with rfl | hb
-    · exact hv
-    · exact ih b hb
-
 /-- The filter on registers describes what the physical convention keeps. -/
 theorem cross_moves {xs : List Copy} (ho : Ordered xs) {rs : Mach.regset} {r : Regs}
     (h : ∀ m, Asmgen.Lessdef (rs m) (r.rs (preg_of m))) (m : Mreg) :
@@ -576,7 +654,7 @@ theorem cross_moves {xs : List Copy} (ho : Ordered xs) {rs : Mach.regset} {r : R
       have em : a.mreg = m := by simpa using List.find?_some e
       have back := back a ha
       have old := h m
-      rw [← em, mreg_slot (Ordered.all ho a ha)] at old ⊢
+      rw [← em, mreg_slot (ho.all_valid a ha)] at old ⊢
       unfold Restored at back
       dsimp only
       split
@@ -597,7 +675,7 @@ theorem cross_moves {xs : List Copy} (ho : Ordered xs) {rs : Mach.regset} {r : R
              · cases old
              · exact .inr (back _ old.symm).symm)
   next n =>
-    have n := unwritten (Ordered.all ho) (by simpa using n)
+    have n := unwritten (ho.all_valid) (by simpa using n)
     have eq : z.rs (preg_of m) = r.rs (preg_of m) := by
       rcases registers m with ⟨i,hi,e⟩|⟨f,hf,e⟩|⟨hi,hf⟩
       · rw [e,← coreReg_param hi]; exact keep.core i hi (n.1 i hi e)
@@ -621,7 +699,7 @@ theorem moves_rest {xs : List Copy} (hv : Ordered xs) (dir : Direction) (r : Reg
   unfold emitCopies
   apply aux
   intro a ha
-  refine Ordered.all hv a ?_
+  refine hv.all_valid a ?_
   revert ha; split <;> simp
 
 /-- A register that the copies on the way out do not overwrite. -/
@@ -660,6 +738,6 @@ theorem moves_clear {xs : List Copy} (ho : Ordered xs) (r : Regs) {m : Mreg}
           (by decide : ∀ f : Fin 8, is_float_reg (freg_param (f.val : Nat)) = true) ⟨f,hf⟩] at int
         cases int
       · exact keep.rest _ hi hf
-  exact aux xs (fun a ha => ⟨Ordered.all ho a ha,h a ha⟩) r
+  exact aux xs (fun a ha => ⟨ho.all_valid a ha,h a ha⟩) r
 
 end LCC.ARM.Expanded

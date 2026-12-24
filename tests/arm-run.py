@@ -8,7 +8,10 @@ preprocessed by clang with the headers of tests/arm/include and of CompCert,
 compiled by lcc-arm, assembled and linked by clang and lld with CompCert's
 runtime for 64-bit integers and a small library (tests/arm/libc.c). Standard
 output and the exit status must agree with the same source compiled by clang -O0
-for the same target and run in the same emulator. Unicorn checks no alignment.
+for the same target and run in the same emulator. If clang refuses the source,
+the reference is upstream CompCert, if tests/arm-upstream.sh has built it. Unicorn
+checks no alignment. A program outside of lcc-arm's verified expansion is compiled
+with -fallback and counted apart.
 Needs COMPCERT_ROOT, clang and lld 14 or later, and Unicorn 2.
 """
 import math
@@ -28,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HERE = ROOT / "tests/arm"
 COMPCERT = Path(os.environ.get("COMPCERT_ROOT", ROOT.parent))
 LCC = ROOT / ".lake/build/bin/lcc-arm"
+UPSTREAM = ROOT / ".lake/upstream/ccomp-armv7a-eabihf"
 LLD = os.environ.get("ARM_LLD", "ld.lld-19")
 STACK, STACK_SIZE, STOP = 0x70000000, 1 << 26, 0x7F000000
 MATH = "sin cos tan asin acos atan atan2 pow sqrt floor ceil exp log fmod fabs".split()
@@ -321,36 +325,64 @@ def headers(flags):
             *(f for f in flags if f.startswith("-D"))]
 
 
+def preprocess(source, target, flags, include, out):
+    standard = next((f for f in flags if f.startswith("-std=")), "-std=c99")
+    sh(*target.clang, "-E", standard, "-U__GNUC__", "-U__clang__", "-U__SIZEOF_INT128__", "-D__COMPCERT__",
+       "-D__COMPCERT_WCHAR_TYPE__=unsigned int", "-U__STDC_IEC_559_COMPLEX__", "-D__STDC_NO_ATOMICS__",
+       "-D__STDC_NO_COMPLEX__", "-D__STDC_NO_THREADS__", "-D__STDC_NO_VLA__", *include, "-w", "-o", out, source)
+
+
+def lcc(target, options, source, out):
+    """Compile with lcc-arm. The result tells whether the expansion is verified."""
+    r = subprocess.run([str(a) for a in [LCC, *target.options, "-fallback", *options, source, "-o", out]],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("lcc-arm: " + r.stderr)
+    return "expansion is not verified" not in r.stderr
+
+
+def ccomp(target, options, source, out):
+    """Compile with upstream CompCert, whose configuration file names the target."""
+    text = (UPSTREAM / "compcert.ini").read_text()
+    for key, value in dict(model=target.model, abi="hardfloat" if target.hard else "eabi",
+                           endianness="big" if target.big else "little").items():
+        text, n = re.subn(rf"^{key}=.*$", f"{key}={value}", text, flags=re.M)
+        assert n == 1, key
+    ini = out.with_suffix(".ini")
+    ini.write_text(text)
+    mode = [] if target.model == "armv6" else ["-mthumb" if target.thumb else "-marm"]
+    sh(UPSTREAM / "ccomp", "-conf", ini, *mode, *options, "-S", source, "-o", out)
+
+
 def one(source, target, libs, work, stack, limit=600):
     if source.stem in UNDEFINED:
         return "undefined", UNDEFINED[source.stem]
     base = work / f"{source.stem}-{target.name}"
     flags = flags_of(source)
     source_i, text, obj, image = (base.with_name(base.name + e) for e in (".i", ".s", ".o", ".elf"))
-    standard = next((f for f in flags if f.startswith("-std=")), "-std=c99")
-    sh(*target.clang, "-E", standard, "-U__GNUC__", "-U__clang__", "-U__SIZEOF_INT128__", "-D__COMPCERT__",
-       "-D__COMPCERT_WCHAR_TYPE__=unsigned int", "-U__STDC_IEC_559_COMPLEX__", "-D__STDC_NO_ATOMICS__",
-       "-D__STDC_NO_COMPLEX__", "-D__STDC_NO_THREADS__", "-D__STDC_NO_VLA__", *headers(flags), "-w",
-       "-o", source_i, source)
+    preprocess(source, target, flags, headers(flags), source_i)
+    options = [f for f in flags if not f.startswith(("-D", "-std="))]
     try:
-        sh(LCC, *target.options, *(["-stack", stack] if stack else []),
-           *(f for f in flags if not f.startswith(("-D", "-std="))), source_i, "-o", text)
+        verified = lcc(target, [*(["-stack", stack] if stack else []), *options], source_i, text)
     except RuntimeError as e:
         return "rejected", str(e).strip()
     sh(*target.clang, "-c", "-o", obj, text)
     link(target, [obj, *libs], image)
     got = Machine(target, image).run(limit)
+    ref, ref_image = base.with_name(base.name + ".ref.o"), base.with_name(base.name + ".ref.elf")
     try:
-        ref, ref_image = base.with_name(base.name + ".ref.o"), base.with_name(base.name + ".ref.elf")
         sh(*target.clang, "-w", "-O0", "-ffp-contract=off", "-fno-builtin", "-nostdinc", "-I", HERE / "include",
            "-isystem", sh("clang", "-print-resource-dir").decode().strip() + "/include",
            *(f for f in flags if f.startswith(("-D", "-std="))), "-c", "-o", ref, source)
-        link(target, [ref, *libs], ref_image)
     except RuntimeError as e:
-        return "no reference", str(e).splitlines()[0]
+        if not (UPSTREAM / "ccomp").exists():
+            return "no reference", str(e).splitlines()[0]
+        ccomp(target, options, source_i, base.with_name(base.name + ".ref.s"))
+        sh(*target.clang, "-c", "-o", ref, base.with_name(base.name + ".ref.s"))
+    link(target, [ref, *libs], ref_image)
     want = Machine(target, ref_image).run(limit)
     if got == want:
-        return "pass", ""
+        return "pass" if verified else "pass, not verified", ""
     return "FAIL", f"status {got[1]} instead of {want[1]}; output {got[0][-200:]!r} instead of {want[0][-200:]!r}"
 
 
@@ -383,7 +415,7 @@ def main(argv):
         with ProcessPoolExecutor(jobs) as pool:
             for name, target, result, detail in pool.map(job, tasks):
                 counts[result] = counts.get(result, 0) + 1
-                if result != "pass":
+                if not result.startswith("pass"):
                     print(f"{result}: {name} {target}: {' | '.join(detail.splitlines())[:600]}", flush=True)
     print(", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
     return 1 if counts.get("FAIL") else 0

@@ -3,6 +3,7 @@
    pool, which bounds the displacement independently of the function. -/
 import LCC.ARM.Asmexpand
 import LCC.ARM.FixupExecution
+import LCC.Backend.PrintAsmaux
 
 namespace LCC.ARM.TargetPrinter
 open Asm Asmexpand
@@ -78,6 +79,64 @@ def prologue (cfg : Config) : String :=
   line ".syntax" ["unified"] ++ line ".arch" [architecture cfg.model] ++
     line ".fpu" [fpu] ++ line ".eabi_attribute" ["28", if cfg.abi = .hardfloat then "1" else "0"] ++
     line (if cfg.thumb then ".thumb" else ".arm") []
+
+/-! ## Annotations and inline assembly -/
+
+def annotArg (names : Names) : BuiltinArg Preg → String
+  | .BA (.IR r) => ireg r
+  | .BA (.FR r) => dreg r
+  | .BA _ => "?"
+  | .BA_int n => PrintAsmaux.coqint n
+  | .BA_long n => PrintAsmaux.coqint64 n
+  | .BA_float n => PrintAsmaux.float_g18 n
+  | .BA_single n => PrintAsmaux.single_g18 n
+  | .BA_loadstack chunk ofs => s!"mem(sp + {I32.signed ofs}, {size_chunk chunk})"
+  | .BA_addrstack ofs => s!"(sp + {I32.signed ofs})"
+  | .BA_loadglobal chunk id ofs => s!"mem(\"{names id}\" + {I32.signed ofs}, {size_chunk chunk})"
+  | .BA_addrglobal id ofs => s!"(\"{names id}\" + {I32.signed ofs})"
+  | .BA_splitlong hi lo => s!"({annotArg names hi} * 0x100000000 + {annotArg names lo})"
+  | .BA_addptr a b => s!"({annotArg names a} + {annotArg names b})"
+
+def annotText (names : Names) (text : String) (args : List (BuiltinArg Preg)) : String :=
+  String.join ((PrintAsmaux.split_annot_params text).map fun
+    | .inl s => s
+    | .inr "%%" => "%"
+    | .inr s => match args[(s.drop 1).toNat?.getD 0 - 1]? with
+      | some a => annotArg names a
+      | none => s!"<bad parameter {s}>")
+
+/-- An operand of inline assembly. Q and R select a half of a long. -/
+def asmOperand (modifier : String) (ty : Typ) : BuiltinArg Preg → Res String
+  | .BA r => reg ty r
+  | .BA_splitlong (.BA hi) (.BA lo) =>
+    if modifier = "R" then reg .Tint hi
+    else if modifier = "Q" then reg .Tint lo
+    else return (← reg .Tint hi) ++ ":" ++ (← reg .Tint lo)
+  | _ => .error (msg "unsupported operand of inline assembly")
+where
+  reg (ty : Typ) : Preg → Res String
+    | .IR r => .ok (ireg r)
+    | .FR r => .ok (if ty = .Tsingle then sreg r else dreg r)
+    | _ => .error (msg "unsupported operand of inline assembly")
+
+def inlineAsm (text : String) (sg : Signature) (args : List (BuiltinArg Preg))
+    (res : BuiltinRes Preg) : Res String := do
+  let result ← match sg.sig_res, res with
+    | .Xvoid, _ => .ok []
+    | t, .BR r => .ok [(proj_xtype t,BuiltinArg.BA r)]
+    | t, .BR_splitlong (.BR hi) (.BR lo) => .ok [(proj_xtype t,.BA_splitlong (.BA hi) (.BA lo))]
+    | _, _ => .error (msg "unsupported result of inline assembly")
+  let operands := result ++ (proj_sig_args sg).zip args
+  let parts ← Res.mmap (fun
+    | .inl s => .ok s
+    | .inr "%%" => .ok "%"
+    | .inr s => do
+      let body := (s.drop 1).toString
+      let modifier := if body.startsWith "Q" || body.startsWith "R" then (body.take 1).toString else ""
+      match operands[(body.drop modifier.length).toNat?.getD 0]? with
+      | some (ty,a) => asmOperand modifier ty a
+      | none => .error (msg s!"inline assembly without operand {s}")) (PrintAsmaux.split_asm_params text)
+  return "@ begin inline assembly\n\t" ++ String.join parts ++ "\n@ end inline assembly\n"
 
 def words64 (big : Bool) (x : Int64) : String :=
   let hi := toString (I64.hiword x).toNat
@@ -263,9 +322,12 @@ def instruction (cfg : Config) (names : Names) (fn : Ident) (i : Instruction) : 
   | .Ploadsymbol_lbl d l _ _ => .ok (line "ldr" [ireg d,label fn l])
   | .Pconstants consts => do
     return line ".balign" ["4"] ++ String.join (← Res.mmap (constant cfg names fn) consts)
-  | .Pbuiltin (.EF_annot ..) _ _ => .ok "\t@ annotation\n"
+  | .Pbuiltin (.EF_annot kind text _) args _ =>
+    if kind = .xH then .ok s!"@ annotation: {PrintAsmaux.quote_string (annotText names text args)}\n"
+    else .error (msg "AIS annotations are not supported for ARM")
+  | .Pbuiltin (.EF_inline_asm text sg _) args res => inlineAsm text sg args res
   | .Pbuiltin (.EF_debug ..) _ _ => .ok ""
-  | .Pbuiltin .. => .error (msg "unexpanded ARM builtin or unsupported inline assembly")
+  | .Pbuiltin .. => .error (msg "unexpanded ARM builtin")
   | .Pallocframe .. | .Pfreeframe .. => .error (msg "unexpanded ARM frame operation")
   | .Pcopy .. | .Pcopy_p .. => .error (msg "ARM copy that was not rendered")
 

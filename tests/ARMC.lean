@@ -134,7 +134,7 @@ int main(void) { double t = f(1.0); printf(\"%f %f\", t, 2.0); return 0; }").isO
 /-! ## Printing -/
 
 def output (cfg : Config) (text : String) (fallback : Bool := false) : Except String Pipeline.Output := do
-  let o : Pipeline.Options := { cfg }
+  let o : Pipeline.Options := { cfg, flags := { Clflags.defaultFlags with option_finline_asm := true } }
   match Pipeline.parse o "test.i" text with
   | .error lines => .error ("\n".intercalate lines)
   | .ok (unit,_) => Pipeline.run o none fallback unit
@@ -170,6 +170,16 @@ def long := "double f(double x) {" ++ String.join ((List.range 400).map fun i =>
   | .ok o => count o.text "bl\t($f)" == 1
   | _ => false
 #guard configs.all fun cfg => !(output cfg "int $a(void) { return 1; }").isOk
+
+/- Annotations and inline assembly name the registers of their operands. -/
+#guard configs.all fun cfg => match output cfg
+    "int f(int x, double d) { __builtin_annot(\"%% x=%1 seven=%2 none=%3\", x, 7); return x; }" with
+  | .ok o => count o.text "@ annotation: \"% x=r0 seven=7 none=<bad parameter %3>\"\n" == 1 && o.unverified.isNone
+  | _ => false
+#guard configs.all fun cfg => match output cfg
+    "int f(int x) { int y; __asm__(\"add %0, %1, #1\" : \"=r\"(y) : \"r\"(x)); return y; }" with
+  | .ok o => count o.text "@ begin inline assembly\n\tadd r0, r0, #1\n@ end inline assembly\n" == 1
+  | _ => false
 
 /-! ## New names of the front end -/
 

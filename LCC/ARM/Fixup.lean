@@ -53,8 +53,15 @@ def Copy.emit (dir : Direction) : Copy → Code
     | .outgoing => [.Pfcpy_iif lo hi (fpReg i)]
     | .incoming => [.Pfcpy_fii (fpReg i) lo hi]
 
+/-- A copy between core registers and a D register. -/
+def Copy.core : Copy → Bool
+  | .coreSingle _ | .coreDouble .. => true
+  | _ => false
+
+/-- On entry, copies between D registers start with the last one, so that they
+    overwrite no source. Copies from core registers have no such conflict. -/
 def emitCopies (dir : Direction) (xs : List Copy) : Code :=
-  let order := if dir = .incoming then xs.reverse else xs
+  let order := if dir = .incoming ∧ xs.all Copy.core = false then xs.reverse else xs
   order.flatMap (Copy.emit dir)
 
 /-- At most one odd-numbered single can be free below the first unused
