@@ -411,7 +411,7 @@ theorem runFun_eq {N Λ φ f vs} : runFun τ N Λ φ n f vs m = (do
       (← enclose τ (run τ Γ R n m₂ f.fd_body))
     let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2.1)) m₃)
       ((E.take ds.length).map fun s => (s.2.1, 0, s.2.2))
-    return (v, m₄, settle (before m.nextblock X))) := by
+    return (v, m₄, settle (before m.nextblock (paramReads N f.fd_params vs ++ X)))) := by
   cases τ <;> rfl
 
 def callWith : Bool → Model → Names → Layout → (Block → Option Callee) → Nat → Oracle
