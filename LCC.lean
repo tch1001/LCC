@@ -627,6 +627,7 @@ import LCC.Driver.Integration.ObjectWide
 import LCC.Driver.Integration.ObjectStatic
 import LCC.Driver.Integration.ObjectHeap
 import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Integration.HeapText
 import LCC.Driver.Integration.ObjectWriter
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
@@ -640,6 +641,6 @@ import LCC.X86.AsmexpandProof.Static.Builtin
 import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound
 import LCC.X86.AsmexpandProof.Static.Typed
+import LCC.X86.AsmexpandProof.Static.Writer
 import LCC.Driver.ExpandedCompiler
 import LCC.Driver.Integration.ObjectStatic
-import LCC.Driver.Integration.ObjectHeap

@@ -18,7 +18,9 @@ variable [Mode]
 
 /-- The steps of the expanded program. -/
 def Mode.Step (F : Open.Meaning) (H : Raw.Marks) : genv → Asm.State → Trace → Asm.State → Prop :=
-  if Mode.heap then Heap.Step F H else Raw.Step F H
+  match Mode.writes with
+  | some G => Write.Step G H
+  | none => if Mode.heap then Heap.Step F H else Raw.Step F H
 
 /-- Bytes that frames may use. The rest is for the return address of the next call. -/
 def stackLimit : Int := stackSize - 16
@@ -327,6 +329,8 @@ set_option maxHeartbeats 1000000 in
 theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
     (other : ∀ st fb ms m ef, s = .Callstate st fb ms m → Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
       Heap.allocator ef = false)
+    (plain : ∀ st fb ms m ef, s = .Callstate st fb ms m → Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
+      Mode.writes = none ∨ Open.foreign ef = none)
     (step : Mach.Step returns (Genv.globalenv p) s tr s') (match_ : Matches p H xp s t)
     (fit : usage p s' ≤ stackLimit) (proper : Proper p s') : Simulated F p H xp s s' tr t := by
   cases step with
@@ -610,7 +614,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
       have ok : okExternal ef = true := by
         simpa only [callable, other _ _ _ _ _ rfl hfun, Bool.and_false, Bool.or_false] using ok
       obtain ⟨rs', tm', step, rfl, pc', sp', regs', sh, kept, spare⟩ := external_step allowed world.shared world.stack
-        world.free room held sp (code_pointer world.shared hfun pc) (link.external _ _ hfun) ok pass vec hargs
+        world.free room held sp (code_pointer world.shared hfun pc) (link.external _ _ hfun) ok (plain _ _ _ _ _ rfl hfun) pass vec hargs
         (below trivial) call (blind trivial)
       exact .inl ⟨_, plus_one _ step, .done ⟨sh, world.stack.keep kept (Int.le_refl _),
         fun x h₁ h₂ => spare x (world.free x h₁ h₂)⟩ regs' sp' pc'⟩
@@ -692,17 +696,114 @@ theorem step_allocator (heap : Mode.heap = true) {st : List Mach.Stackframe} {fb
           · rw [loc] at ha
             exact ((Pregmap.gso _ _ _ _ (data_diff hr rfl)).trans (Pregmap.gso _ _ _ _ hs)).trans (Pregmap.gso _ _ _ _ ha)
 
-/-- One step of the source in either machine. -/
-theorem step_mode {s s' : Mach.State} {tr : Trace} {t : Asm.State}
+omit allowed link in
+/-- What remains of a call after the function has done its work in the target:
+    the free stack is forgotten, and control goes back to the caller. -/
+theorem return_external {st : List Mach.Stackframe} {ms : Mach.regset} {rs : regset} {v w : Val} {sg : Signature}
+    (world : World p H xp stk st q j m tm) (room : 8 ≤ q) (held : Holds tm stk (q - 8) (Mach.parent_ra st))
+    (pass : Passed j ms rs) (hw : Val.inject j' v w)
+    (sh : Shared (Genv.globalenv p).genv_next stk stackSize j' m' tm') (kept : ∀ lo, Kept stk lo j j' m m' tm tm') :
+    Mem.loadv Mptr tm (.Vptr stk (POfs.repr (q - 8))) = some (Mach.parent_ra st) ∧
+    Matches p H xp (.Returnstate st (Mach.set_pair (loc_result sg) v (Mach.undef_caller_save_regs ms)) m')
+      (Open.resumed (Open.outcome sg) w (Mach.parent_ra st) stk (POfs.repr (q - 8)) rs tm') := by
+  have big : stackSize ≤ POfs.max_unsigned := by decide
+  obtain ⟨q16, _, qN⟩ := world.stack.bounds (by decide) (by decide)
+  have stack := world.stack.keep (kept 0) (world.stack.bounds (by decide) (by decide)).2.1
+  have free := fun x h₁ h₂ => Kept.all kept x (world.free x h₁ h₂)
+  obtain ⟨ptr, _, tyra⟩ := world.stack.parent_ra world.shared.globals
+  have sp_val : POfs.unsigned (POfs.repr (q - 8)) = q - 8 := unsigned_small (by omega) (by omega)
+  refine ⟨?_, ?_⟩
+  · rw [loadv_at _ _ _ (by omega) (by rw [pointer_size]; omega)]
+    exact held.load (by omega) (fun i h₁ h₂ => Mem.perm_implies _ _ _ _ _ _ (world.free i (by omega) (by omega)).1
+      (by constructor)) tyra
+  obtain ⟨sh', kept', keep⟩ := sh.forget (q := q - 8) fun x h₁ h₂ => free x h₁ (by omega)
+  unfold Open.resumed
+  rw [sp_val]
+  refine .done ⟨sh', stack.keep kept' (by omega), fun x h₁ h₂ => keep x (free x h₁ h₂)⟩ ?_ (congrArg (Val.Vptr stk) (caller_at q)) rfl
+  obtain ⟨loc, reg⟩ := Open.outcome_cases sg
+  unfold loc_external_result at loc
+  cases res : loc_result sg with
+  | Twolong => rw [res] at loc; cases loc
+  | One d =>
+    rw [res] at loc
+    have loc : preg_of d = Open.outcome sg := by injection loc
+    have pass' : Passed j' ms rs := fun r hr => val_inject_incr _ _ _ _ (kept 0).incr (pass r hr)
+    refine pass'.returned hw ?_ fun r hr ha hs => ?_
+    · rw [loc]
+      rcases reg with reg | reg <;> rw [reg] <;> rfl
+    · rw [loc] at ha
+      exact ((Pregmap.gso _ _ _ _ (data_diff hr rfl)).trans (Pregmap.gso _ _ _ _ hs)).trans (Pregmap.gso _ _ _ _ ha)
+
+/-- A foreign function writes the same in the target, and returns to the caller. -/
+theorem step_writer {G : Open.Change} (writes : Mode.writes = some G) {st : List Mach.Stackframe} {fb : Block}
+    {ms : Mach.regset} {m : Mem} {s' : Mach.State} {tr : Trace} {t : Asm.State} {ef : ExternalFunction} {name : String}
+    {sg : Signature} (fn : Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef))
+    (foreign : Open.foreign ef = some (name, sg))
+    (step : Mach.Step returns (Genv.globalenv p) (.Callstate st fb ms m) tr s')
+    (match_ : Matches p H xp (.Callstate st fb ms m) t) :
+    ∃ t', Write.Step G H (Genv.globalenv xp) t tr t' ∧ Matches p H xp s' t' := by
+  have changes := allowed.changes writes
+  have sig := Open.foreign_sig foreign
+  subst sig
+  cases step with
+  | exec_function_internal _ _ _ _ _ _ _ _ _ _ hfun =>
+    cases fn.symm.trans hfun
+  | exec_function_external _ _ _ _ _ _ ef' args v m' hfun hargs call below blind hrs =>
+    cases fn.symm.trans hfun
+    subst hrs
+    cases match_ with
+    | @entry stk _ q j _ tm _ _ rs world room pass sp pc held known =>
+      obtain ⟨ok, vec⟩ := known ef hfun
+      obtain ⟨ps, pl⟩ : ∃ ps, Open.places (ef_sig ef) = some ps := by
+        have no : Heap.allocator ef = false := by cases ef <;> first | rfl | cases foreign
+        rw [callable, no, Bool.and_false, Bool.or_false, okExternal, foreign] at ok
+        exact Option.isSome_iff_exists.mp ok
+      have big : stackSize ≤ POfs.max_unsigned := by decide
+      obtain ⟨q16, _, qN⟩ := world.stack.bounds (by decide) (by decide)
+      -- The function in the source, without the hidden bytes.
+      obtain ⟨b, lost, same, inj⟩ := concealed_source world.stack world.shared world.free
+      obtain ⟨v₀, m₀', call₀⟩ := blind trivial _ same
+      rw [Open.foreign_call foreign] at call call₀
+      obtain ⟨ws, run, writes', _⟩ := changes.known call
+      obtain ⟨ws₀, run₀, writes₀, _⟩ := changes.known call₀
+      cases run.symm.trans (changes.same run₀)
+      -- The function in the target.
+      obtain ⟨us, read, avs⟩ := external_args pass world.stack world.shared room (below trivial) pl hargs
+      obtain ⟨w, us', run', hw, r⟩ := changes.inject inj avs run₀ writes₀
+      obtain ⟨m₁, seen₁⟩ := patch_inject r inj writes₀
+      obtain ⟨_, _, _, call₁, _⟩ := (ExternalCalls.external_functions_properties name (ef_sig ef)).ec_mem_inject _ _ _ _ _ _ _ _ _ _
+        (meminj_preserves_globals_symbols_inject (world.shared.symbols (Pos.le_refl _))) call₀ inj avs
+      obtain ⟨_, _, _, typed⟩ := changes.known call₁
+      obtain ⟨tm', writes₁, sh, kept⟩ := world.shared.patch r writes'
+      obtain ⟨load, done⟩ := return_external (sg := ef_sig ef) world room held pass hw sh kept
+      refine ⟨_, ?_, done⟩
+      have pc := code_pointer world.shared hfun pc
+      have enter : Open.entered (Genv.globalenv xp) rs = some (name, ef_sig ef) :=
+        Open.entered_iff.mpr ⟨fb, ef, pc, link.external _ _ hfun, foreign⟩
+      have sp_val : POfs.unsigned (POfs.repr (q - 8)) = q - 8 := unsigned_small (by omega) (by omega)
+      have seen : Write.seen stk (POfs.repr (q - 8)) tm = conceal stk (Open.hidden (q - 8)) tm := by
+        unfold Write.seen
+        rw [sp_val]
+      change Write.tick G H _ _ = _
+      simp only [Write.tick, enter]
+      refine Write.serve_iff.mpr ⟨stk, _, ps, us, w, us', m₁, tm', _, sp, pl, read, ⟨by omega, vec⟩, typed, ?_, ?_, writes₁, load, rfl⟩
+      · rw [seen]
+        exact run'
+      · rw [seen]
+        exact seen₁
+
+/-- One step of the source that is not a call of a function that writes. -/
+theorem step_plain {s s' : Mach.State} {tr : Trace} {t : Asm.State}
+    (plain : ∀ st fb ms m ef, s = .Callstate st fb ms m → Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
+      Mode.writes = none ∨ Open.foreign ef = none)
     (step : Mach.Step returns (Genv.globalenv p) s tr s') (match_ : Matches p H xp s t)
     (fit : usage p s' ≤ stackLimit) (proper : Proper p s') :
-    (∃ t', Plus (Mode.Step F H) (Genv.globalenv xp) t tr t' ∧ Matches p H xp s' t') ∨
+    (∃ t', Plus (if Mode.heap then Heap.Step F H else Raw.Step F H) (Genv.globalenv xp) t tr t' ∧ Matches p H xp s' t') ∨
       (waits s' < waits s ∧ tr = E0 ∧ Matches p H xp s' t) := by
   by_cases other : ∀ st fb ms m ef, s = .Callstate st fb ms m → Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
       Heap.allocator ef = false
-  · rcases step_run (F := F) allowed link other step match_ fit proper with ⟨t', run, m⟩ | h
+  · rcases step_run (F := F) allowed link other plain step match_ fit proper with ⟨t', run, m⟩ | h
     · refine .inl ⟨t', ?_, m⟩
-      unfold Mode.Step
       split
       · exact Heap.plus_of_raw run
       · exact run
@@ -718,9 +819,44 @@ theorem step_mode {s s' : Mach.State} {tr : Trace} {t : Asm.State}
         exact this.1
     obtain ⟨t', run, m⟩ := step_allocator (F := F) link heap fn alloc step match_
     refine .inl ⟨t', plus_one _ ?_, m⟩
-    unfold Mode.Step
     rw [if_pos heap]
     exact run
+
+/-- One step of the source in any of the machines. -/
+theorem step_mode {s s' : Mach.State} {tr : Trace} {t : Asm.State}
+    (step : Mach.Step returns (Genv.globalenv p) s tr s') (match_ : Matches p H xp s t)
+    (fit : usage p s' ≤ stackLimit) (proper : Proper p s') :
+    (∃ t', Plus (Mode.Step F H) (Genv.globalenv xp) t tr t' ∧ Matches p H xp s' t') ∨
+      (waits s' < waits s ∧ tr = E0 ∧ Matches p H xp s' t) := by
+  cases writes : Mode.writes with
+  | none =>
+    have : Mode.Step F H = if Mode.heap then Heap.Step F H else Raw.Step F H := by
+      unfold Mode.Step
+      rw [writes]
+    rw [this]
+    exact step_plain allowed link (fun _ _ _ _ _ _ _ => .inl writes) step match_ fit proper
+  | some G =>
+    have : Mode.Step F H = Write.Step G H := by
+      unfold Mode.Step
+      rw [writes]
+    rw [this]
+    by_cases plain : ∀ st fb ms m ef, s = .Callstate st fb ms m → Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
+        Mode.writes = none ∨ Open.foreign ef = none
+    · have some_ : Mode.writes ≠ none := by rw [writes]; exact nofun
+      have allowed : Allowed Open.silent := ⟨fun no => absurd no some_, fun no => absurd no some_, allowed.changes⟩
+      refine (step_plain allowed link plain step match_ fit proper).imp_left ?_
+      rintro ⟨t', run, m⟩
+      refine ⟨t', Write.plus_of_heap ?_, m⟩
+      split at run
+      · exact run
+      · exact Heap.plus_of_raw run
+    · simp only [Classical.not_forall] at plain
+      obtain ⟨st, fb, ms, m, ef, rfl, fn, foreign⟩ := plain
+      cases known : Open.foreign ef with
+      | none => exact absurd (.inr known) foreign
+      | some x =>
+        obtain ⟨t', run, m⟩ := step_writer allowed link writes fn known step match_
+        exact .inl ⟨t', plus_one _ run, m⟩
 
 end Step
 

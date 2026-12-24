@@ -82,7 +82,7 @@ private def follow (H : AsmexpandProof.Raw.Marks) (q : Asm.program) : Nat → As
       | _, _ => false
     let text (t : Trace) := String.ofList ((printed t).map Char.ofNat)
     if full then some (none, text t) else
-    match AsmexpandProof.exitResult s with
+    match AsmexpandProof.exitAt ge.genv_next s with
     | some r => some (some (I32.signed r), text t)
     | none =>
       match AsmexpandProof.Raw.tick (AsmexpandProof.Open.meaning console) H ge s with

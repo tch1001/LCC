@@ -1,7 +1,8 @@
 /-
   Functions that write memory: the text `tests/elab/strings.c` with the
-  functions of `string.h`, from its raw text to the Asm of the compiler, and
-  its value in the source semantics, which is that of gcc.
+  functions of `string.h`, from its raw text to the expanded Asm of the
+  compiler, and its value in the source semantics, which is that of gcc. The
+  expanded code is also run, with the same result as the theorem says.
   Run with a large thread stack.
 -/
 import LCC.Driver.Integration.ObjectWriter
@@ -16,6 +17,13 @@ open LCC LCC.Integration Cparser.CSemantics.Objects
 #print axioms agrees_strings
 #print axioms Source.translateAsm_correct
 #print axioms Source.translateAsm_writer
+#print axioms AsmexpandProof.Open.change_sem
+#print axioms ExpandedCompiler.write_backward
+#print axioms ExpandedCompiler.write_terminates_or_overflows
+#print axioms Source.translateHeap_correct
+#print axioms Source.translateHeapCode_correct
+#print axioms Source.translateHeap_writer
+#print axioms Source.translateHeapCode_writer
 
 private def expected : String := "hello, world!! 14
 1 1
@@ -38,19 +46,33 @@ truncat 14
 
 private def env : Cparser.Preprocess.Env := { fuel := 100000 }
 
-/-- The value of a text, and whether the checks up to the Asm accept it. -/
-private def run (path : String) (n : Nat) : IO (Option (Int × String) × Bool) := do
+open AsmexpandProof in
+private partial def follow (H : Raw.Marks) (q : Asm.program) (s : Asm.State) (t : Trace) : Option (LCC.Int32 × Trace) :=
+  let ge := Genv.globalenv q
+  match exitAt ge.genv_next s with
+  | some r => some (r, t)
+  | none => do
+    let (s, u) ← Write.tick (Open.change Strings.console) H ge s
+    follow H q s (t ++ u)
+
+private def shown (value : Option (LCC.Int32 × Trace)) : Option (Int × String) :=
+  value.map fun (r, t) => (r.toInt, String.ofList ((Console.printed t).map Char.ofNat))
+
+/-- The value of a text, and that of its expanded code if the checks accept it. -/
+private def run (path : String) (n : Nat) : IO (Option (Int × String) × Option (Int × String)) := do
   let source ← IO.FS.readFile path
   let candidate := (← IO.Process.output { cmd := "gcc", args := #["-E", "-P", path] }).stdout
-  let value := Source.observe (Source.linked Strings.console.model) env path source n
-  let accepted := (Source.translateAsm {} env path source candidate).isSome
-  return (value.map fun (r, t) => (r.toInt, String.ofList ((Console.printed t).map Char.ofNat)), accepted)
+  let value := Source.observe (Source.linked (Cparser.CSemantics.Objects.allocator Strings.console.model)) env path source n
+  unless (Source.translateAsm {} env path source candidate).isSome do throw (IO.userError "no Asm")
+  let some (_, p, q, _) := Source.translateHeap {} env path source candidate | throw (IO.userError "not accepted")
+  let some s := AsmexpandProof.start q | throw (IO.userError "no start")
+  return (shown value, shown (follow (AsmexpandProof.Static.marks p) q s []))
 
 #eval show IO Unit from do
-  let (value, accepted) ← run "tests/elab/strings.c" 400
+  let (value, code) ← run "tests/elab/strings.c" 400
   unless value == some (35, expected) do throw (IO.userError s!"another value: {repr value}")
-  unless accepted do throw (IO.userError "not accepted")
-  IO.println "tests/elab/strings.c: 35 and its text, and accepted up to Asm"
+  unless code == value do throw (IO.userError s!"the code has another value: {repr code}")
+  IO.println "tests/elab/strings.c: 35 and its text, in the source and in the expanded code"
 
 /-! What has no value. -/
 

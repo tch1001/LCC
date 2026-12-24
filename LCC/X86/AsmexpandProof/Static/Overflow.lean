@@ -40,6 +40,10 @@ theorem Raw.overflows_nowhere {F : Open.Meaning} {q : Asm.program} {t : Trace} :
 def Heap.Overflows (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) (t : Trace) : Prop :=
   ∃ s₀ s, start q = some s₀ ∧ Star (Heap.Step F H) (Genv.globalenv q) s₀ t s ∧ Open.Exhausted q s
 
+/-- The same with functions that write memory. -/
+def Write.Overflows (G : Open.Change) (H : Raw.Marks) (q : Asm.program) (t : Trace) : Prop :=
+  ∃ s₀ s, start q = some s₀ ∧ Star (Write.Step G H) (Genv.globalenv q) s₀ t s ∧ Open.Exhausted q s
+
 namespace Static
 open Asmgen Asmgenproof
 
@@ -49,15 +53,20 @@ attribute [local instance] origin
 def Mode.Overflows [Mode] (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) (t : Trace) : Prop :=
   ∃ s₀ s, start q = some s₀ ∧ Star (Mode.Step F H) (Genv.globalenv q) s₀ t s ∧ Open.Exhausted q s
 
-theorem Mode.overflows_heap [Mode] (h : Mode.heap = true) (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) :
+theorem Mode.overflows_heap [Mode] (h : Mode.heap = true) (plain : Mode.writes = none) (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) :
     Mode.Overflows F H q = Heap.Overflows F H q := by
   unfold Mode.Overflows Heap.Overflows Mode.Step
-  simp only [h, if_true]
+  simp only [plain, h, if_true]
 
-theorem Mode.overflows_raw [Mode] (h : Mode.heap = false) (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) :
+theorem Mode.overflows_write [Mode] {G : Open.Change} (h : Mode.writes = some G) (F : Open.Meaning) (H : Raw.Marks)
+    (q : Asm.program) : Mode.Overflows F H q = Write.Overflows G H q := by
+  unfold Mode.Overflows Write.Overflows Mode.Step
+  simp only [h]
+
+theorem Mode.overflows_raw [Mode] (h : Mode.heap = false) (plain : Mode.writes = none) (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) :
     Mode.Overflows F H q = Raw.Overflows F H q := by
   unfold Mode.Overflows Raw.Overflows Mode.Step
-  simp only [h, Bool.false_eq_true, if_false]
+  simp only [plain, h, Bool.false_eq_true, if_false]
 
 variable {p : Mach.program} {H : Raw.Marks} {tp xp : Asm.program}
 

@@ -4,15 +4,17 @@
   block. The bytes of the stack block that no live frame covers are spare:
   the target can write them, and the source can neither reach nor change them.
 -/
-import LCC.X86.AsmexpandProof.Heap
+import LCC.X86.AsmexpandProof.Write
 
 namespace LCC.AsmexpandProof.Static
 open Asm
 
-/-- The proof covers two machines: that of `Raw.semantics`, and that of
-    `Heap.semantics`, in which `malloc` and `free` change the memory. -/
+/-- The proof covers three machines: that of `Raw.semantics`, that of
+    `Heap.semantics`, in which `malloc` and `free` change the memory, and that
+    of `Write.semantics`, in which other external functions write memory too. -/
 class Mode where
   heap : Bool
+  writes : Option Open.Change := none
 
 variable [Mode]
 
@@ -343,6 +345,47 @@ theorem Shared.storebytes {b b' : Block} {o d : Int} {l l' : List Memval} (h : S
       refine Mem.setN_outside _ _ _ _ (Classical.byContradiction fun inside => hx.2 b d hj ?_)
       exact Mem.perm_cur_max _ _ _ _ (Mem.perm_implies _ _ _ _ _ _ (own (x - d) (by omega)) (by constructor))
     · rfl
+
+omit [Mode] in
+/-- The same writes at related addresses, with related bytes. -/
+abbrev Patched (j : Meminj) : List Patch → List Patch → Prop :=
+  ListForall2 fun x y => ∃ d, j x.1 = some (y.1, d) ∧ y.2.1 = x.2.1 + d ∧ ListForall2 (memval_inject j) x.2.2 y.2.2
+
+omit [Mode] in
+theorem patch_inject {ws us : List Patch} (r : Patched j ws us) : ∀ {m m' tm : Mem}, Mem.inject j m tm →
+    patch ws m = some m' → ∃ tm', patch us tm = some tm' := by
+  induction r with
+  | nil => exact fun _ _ => ⟨_, rfl⟩
+  | @cons x y ws us h _ ih =>
+    intro m m' tm inj run
+    obtain ⟨b, o, ys⟩ := x
+    obtain ⟨b', o', ys'⟩ := y
+    obtain ⟨d, hj, e, hl⟩ := h
+    cases e
+    obtain ⟨m₁, h₁, h₂⟩ := patch_cons.mp run
+    obtain ⟨tm₁, h₁', inj₁⟩ := Mem.storebytes_mapped_inject inj h₁ hj hl
+    obtain ⟨tm', h₂'⟩ := ih inj₁ h₂
+    exact ⟨tm', patch_cons.mpr ⟨tm₁, h₁', h₂'⟩⟩
+
+/-- Parallel writes at related addresses. -/
+theorem Shared.patch {ws us : List Patch} (r : Patched j ws us) : ∀ {m m' tm : Mem}, Shared bound stk size j m tm →
+    AsmexpandProof.patch ws m = some m' → ∃ tm', AsmexpandProof.patch us tm = some tm' ∧ Shared bound stk size j m' tm' ∧
+      ∀ lo, Kept stk lo j j m m' tm tm' := by
+  induction r with
+  | nil =>
+    intro m m' tm h run
+    cases run
+    exact ⟨tm, rfl, h, fun _ => .refl⟩
+  | @cons x y ws us r _ ih =>
+    intro m m' tm h run
+    obtain ⟨b, o, ys⟩ := x
+    obtain ⟨b', o', ys'⟩ := y
+    obtain ⟨d, hj, e, hl⟩ := r
+    cases e
+    obtain ⟨m₁, h₁, h₂⟩ := patch_cons.mp run
+    obtain ⟨tm₁, h₁', sh₁, k₁⟩ := h.storebytes h₁ hj hl
+    obtain ⟨tm', h₂', sh, k₂⟩ := ih sh₁ h₂
+    exact ⟨tm', patch_cons.mpr ⟨tm₁, h₁', h₂'⟩, sh, fun lo => (k₁ lo).trans (k₂ lo) (Int.le_refl _) (Int.le_refl _)⟩
 
 /-! ## `malloc` and `free` -/
 
