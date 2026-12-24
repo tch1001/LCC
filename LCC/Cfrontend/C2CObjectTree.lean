@@ -49,14 +49,32 @@ def Side.place : Side → Option expr
 def Side.at (x : Side) (t : Ctypes.type) : Option Side :=
   if typeof x.value = t then some x else none
 
+/-- If the member is a bit-field, `t` is the type of its values. C2C gives it
+    this type whatever the tree has. -/
+def memberTyped (e : composite_env) (s : Ctypes.type) (f : Ident) (t : Ctypes.type) : Bool :=
+  let ok (r : Res (Int × bitfield)) : Bool := match r with
+    | .ok (_, .Bits sz sg _ width) => calm t = memberType sz sg width
+    | _ => true
+  match s with
+  | .Tstruct i _ => match PTree.get i e with
+    | some co => ok (field_offset e f co.co_members)
+    | none => true
+  | .Tunion i _ => match PTree.get i e with
+    | some co => ok (union_field_offset e f co.co_members)
+    | none => true
+  | _ => true
+
 /-- An operator applied to an operand of type `s`, with a result of type `t`. -/
 def trUnary (N : Names) (op : C.unary_operator) (s t : Ctypes.type) (x : Side) : Option Side :=
   match op with
   | .Oderef => some (.left (.Ederef x.value t))
   | .Oaddrof => do return .right (.Eaddrof (← x.place) t)
-  | .Odot f => do return .left (.Efield (.Evalof (← x.place) s) (N.atom f) t)
+  | .Odot f => do
+      guard (memberTyped N.env s (N.atom f) t)
+      return .left (.Efield (.Evalof (← x.place) s) (N.atom f) t)
   | .Oarrow f => do
       let .Tpointer u _ := typeconv s | none
+      guard (memberTyped N.env u (N.atom f) t)
       return .left (.Efield (.Evalof (.Ederef x.value u) u) (N.atom f) t)
   | op =>
       match Cparser.CSemantics.Scalars.unary op with
