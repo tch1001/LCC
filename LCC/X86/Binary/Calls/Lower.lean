@@ -90,6 +90,27 @@ theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k
   | arith double | compare double | ofInt double => cases double <;> rfl
   | _ => rfl
 
+/-- The instruction for an operation at an address. Plain moves of 32 and 64
+    bits have their own form. -/
+def Move.at (m : Move) (x : Address) : Op :=
+  match m with
+  | .load .b4 false d => .load false d x
+  | .load .b8 false d => .load true d x
+  | .store .b4 r => .store false x r
+  | .store .b8 r => .store true x r
+  | m => .move m x
+
+theorem Move.at_exec {m : Move} {x next choice s} :
+    (m.at x).exec next choice s = some (m.exec (x.eval s.regs) { s with rip := next }) := by
+  unfold Move.at
+  split <;> rfl
+
+/-- A load of n bytes which are not taken for a value. -/
+def Move.take (n : Size) (d : Reg) : Move :=
+  match n with
+  | .b4 | .b8 => .load n false d
+  | _ => .merge n d
+
 /-- The operation with this value as an immediate operand. -/
 def Op.fill : Op → Word → Op
   | .constant (some k) d _, x => .alu true k d (.imm x.toInt)

@@ -53,6 +53,12 @@ where
       | .load .. => true
       | .store r ch => small ch || decide (num r ∈ A.clean)
 
+/-- The same for a copy of bytes by two lines. -/
+def needsPair (facts : Option Abs) (i i' : Asm.Instruction) : Bool :=
+  match facts, AsmexpandProof.Raw.pair i i' with
+  | some A, some (_,a,b,n) => !decide (A.Sourced n a ∧ A.Targeted n a b)
+  | _, _ => false
+
 /-- What callers guarantee to a function, and what it guarantees to them. -/
 structure Promise where
   id : Ident
@@ -70,12 +76,18 @@ def promised (P : List Promise) (id : Ident) : Yield :=
 def shared (P : List Promise) : Yield := ⟨P.all (·.result.clean),P.all (·.result.short)⟩
 
 /-- Facts passed to each successor, by instruction index. -/
-def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
-  let next (B : Abs) := [(k+1,{ B with
+def flow (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instruction) : List (Nat × Abs) :=
+  let tidy (B : Abs) := { B with
     plain := B.plain.eraseDups
     clean := B.clean.eraseDups
     short := B.short.eraseDups
-    spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o) })]
+    spill := B.spill.filter fun o => decide (o + 8 ≤ B.area.1 ∨ B.area.2 ≤ o) }
+  let next (B : Abs) := [(k+1,tidy B)]
+  if marks k then
+    match (code[k+1]?).bind (AsmexpandProof.Raw.pair i) with
+    | some (r,a,b,w) => ((Size.of w).map fun n => (k+2,tidy (A.through r n a b))).toList
+    | none => []
+  else
   let goto (l : label) := ((label_pos l 0 code).map fun t => (t.toNat,A)).toList
   match control i with
   | some (.enter n) => next { A with frame := n.toNat, area := area code n.toNat, stale := false }
@@ -113,10 +125,10 @@ def flow (P : List Promise) (code : Asm.code) (k : Nat) (A : Abs) (i : Asm.Instr
 abbrev FactTable := Array (Option Abs)
 
 /-- One pass over the code. The flag records a change. -/
-def sweep (P : List Promise) (code : Asm.code) (facts : FactTable) : FactTable × Bool :=
+def sweep (P : List Promise) (marks : Nat → Bool) (code : Asm.code) (facts : FactTable) : FactTable × Bool :=
   code.zipIdx.foldl (fun (st : FactTable × Bool) ik =>
     match st.1[ik.2]? with
-    | some (some A) => (flow P code ik.2 A ik.1).foldl (fun st kB =>
+    | some (some A) => (flow P marks code ik.2 A ik.1).foldl (fun st kB =>
         match st.1[kB.1]? with
         | some none => (st.1.setIfInBounds kB.1 (some kB.2),true)
         | some (some B) =>
@@ -125,15 +137,15 @@ def sweep (P : List Promise) (code : Asm.code) (facts : FactTable) : FactTable �
         | none => st) st
     | _ => st) (facts,false)
 
-def settleFacts (P : List Promise) (code : Asm.code) : Nat → FactTable → FactTable
+def settleFacts (P : List Promise) (marks : Nat → Bool) (code : Asm.code) : Nat → FactTable → FactTable
   | 0, facts => facts
   | fuel+1, facts =>
-    match sweep P code facts with
-    | (facts,true) => settleFacts P code fuel facts
+    match sweep P marks code facts with
+    | (facts,true) => settleFacts P marks code fuel facts
     | (facts,false) => facts
 
-def infer (P : List Promise) (given brief : List Reg) (code : Asm.code) : List (Option Abs) :=
-  (settleFacts P code (code.length + 32)
+def infer (P : List Promise) (marks : Nat → Bool) (given brief : List Reg) (code : Asm.code) : List (Option Abs) :=
+  (settleFacts P marks code (code.length + 32)
     ((Array.replicate code.length none).setIfInBounds 0 (some (.entry given brief)))).toList
 
 inductive Goal where
@@ -168,13 +180,13 @@ def weaken (main : Ident) (taken : List Ident) (P : List Promise) (all : List (I
           | .caller => (0 : Reg) ∈ facts x.2.2
       ⟨holds Yield.clean Abs.clean,holds Yield.short Abs.short⟩ }
 
-def fixpoint (main : Ident) (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
+def fixpoint (marks : Ident → Nat → Bool) (main : Ident) (taken : List Ident) (codes : List (Ident × Asm.code)) : Nat → List Promise → List Promise
   | 0, P => P
   | fuel+1, P =>
     let P' := weaken main taken P (codes.map fun c =>
       let (given,brief) := match P.find? fun p => decide (p.id = c.1) with | some p => (p.given,p.brief) | none => ([],[])
-      (c.1,leaves c.2 (infer P given brief c.2)))
-    if P' = P then P else fixpoint main taken codes fuel P'
+      (c.1,leaves c.2 (infer P (marks c.1) given brief c.2)))
+    if P' = P then P else fixpoint marks main taken codes fuel P'
 
 /-- Bytes of stack arguments read through the back link. -/
 def argumentBytes (code : Asm.code) (facts : List (Option Abs)) : Nat :=
@@ -218,13 +230,13 @@ def taken (p : Asm.program) : List Ident :=
     | .Pleaq _ (.Addrmode _ _ (.inr (id,_))) => some id
     | _ => none
 
-def proposals (p : Asm.program) : List Proposal :=
+def proposals (p : Asm.program) (marks : Ident → Nat → Bool := fun _ _ => false) : List Proposal :=
   let codes := codes p
   let all : List Reg := (List.finRange 16).filter (· ≠ rsp)
-  let P := fixpoint p.prog_main (taken p) codes (34 * codes.length + 1) (codes.map fun c => ⟨c.1,all,all,⟨true,true⟩⟩)
+  let P := fixpoint marks p.prog_main (taken p) codes (34 * codes.length + 1) (codes.map fun c => ⟨c.1,all,all,⟨true,true⟩⟩)
   P.map fun p => ⟨p.id,p.given,p.brief,p.result,
     match codes.find? fun c => decide (c.1 = p.id) with
-    | some c => infer P p.given p.brief c.2
+    | some c => infer P (marks p.id) p.given p.brief c.2
     | none => []⟩
 
 end LCC.Binary.Calls

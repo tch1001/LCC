@@ -191,9 +191,10 @@ structure Image.Var (u : Image) (v : Calls.Var) (s : Symbol) (g : Segment) : Pro
   /-- No relocation to an external symbol applies to a variable. -/
   internal : ∀ r ∈ relocations u.exe, r.kind ≠ 8 → Separate s.addr s.size r.addr 8
 
-/-- Positions by decoding, one line after the other. -/
-def decodeLines (f : Calls.Fn) : Nat → Asm.code → List (Option Abs) → List Line
-  | pc, i :: code, facts =>
+/-- Positions by decoding, one line after the other. The marks say where a
+    copy of bytes by two lines starts. -/
+def decodeLines (f : Calls.Fn) (marks : Nat → Bool) : Nat → Nat → Asm.code → List (Option Abs) → List Line
+  | k, pc, i :: code, facts =>
     let after (pc : Nat) := pc + ((f.fetch pc).map Instruction.size).getD 0
     let (emits,next) := match lower i, i with
       | some ops, _ => (f.follows ops pc).getD ([pc],pc)
@@ -203,11 +204,27 @@ def decodeLines (f : Calls.Fn) : Nat → Asm.code → List (Option Abs) → List
         let p3 := after p2
         ([pc,p1,p2,p3],after p3)
       | none, _ => ([pc],after pc)
-    ⟨i,facts.headD none,pc,emits,needs (facts.headD none) i⟩ :: decodeLines f next code facts.tail
-  | _, [], _ => []
+    match marks k, code with
+    | true, i' :: _ => ⟨i,facts.headD none,pc,[pc,next],needsPair (facts.headD none) i i',true⟩ ::
+        decodeLines f marks (k+1) next code facts.tail
+    | mark, _ => ⟨i,facts.headD none,pc,emits,needs (facts.headD none) i,mark⟩ ::
+        decodeLines f marks (k+1) next code facts.tail
+  | _, _, [], _ => []
 
-def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}) (cs : {cs // cs = u.pool}) (id : Ident) :
-    Option {f : Calls.Fn // f.id = id ∧ ∃ s g, u.Fn f s g} :=
+/-- The marks of the lines, and the block of the function. -/
+def Fn.Marked (f : Calls.Fn) (H : Raw.Marks) : Prop :=
+  ∀ (k : Nat) l, f.lines[k]? = some l → l.mark = H f.block k
+
+/-- Decide it by the numbers of the lines. -/
+def follows (H : Raw.Marks) (b : LCC.Block) (ls : List Line) : Bool :=
+  ls.zipIdx.all fun l => l.1.mark == H b l.2
+
+theorem follows_sound {H : Raw.Marks} {b ls} (h : follows H b ls = true) :
+    ∀ (k : Nat) l, ls[k]? = some l → l.mark = H b k := fun k l hl =>
+  beq_iff_eq.mp (List.all_eq_true.mp h (l,k) (List.mem_zipIdx_iff_getElem?.mpr hl))
+
+def Image.describe (u : Image) (H : Raw.Marks) (ps : List Proposal) (xs : {xs // xs = u.imports}) (cs : {cs // cs = u.pool}) (id : Ident) :
+    Option {f : Calls.Fn // f.id = id ∧ f.Marked H ∧ ∃ s g, u.Fn f s g} :=
   match hs : Genv.find_symbol (Genv.globalenv u.program) id with
   | none => none
   | some b =>
@@ -215,11 +232,11 @@ def Image.describe (u : Image) (ps : List Proposal) (xs : {xs // xs = u.imports}
         ps.find? fun p => decide (p.id = id) with
     | some (.Internal fn), some ⟨(s,g),hl⟩, some p =>
       let bytes := g.bytes u.exe s.addr s.size
-      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ 0 fn.fn_code p.facts
-      if h : (Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
-          ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8 then
-        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief⟩,rfl,s,g,
-          hl,h.1.1,rfl,rfl,⟨fn,hs,hf,h.1.2⟩,rfl,h.2,xs.property,cs.property⟩
+      let ls := decodeLines ⟨id,b,s.addr,bytes,0,[],{},[],false,[],cs.val,[]⟩ (fun k => H b k) 0 0 fn.fn_code p.facts
+      if h : ((Executable g s ∧ fn.fn_code = ls.map Line.instr) ∧
+          ∀ r ∈ relocations u.exe, Separate s.addr s.size r.addr 8) ∧ follows H b ls = true then
+        some ⟨⟨id,b,s.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,u.rigid,xs.val,cs.val,p.brief⟩,rfl,
+          follows_sound h.2,s,g,hl,h.1.1.1,rfl,rfl,⟨fn,hs,hf,h.1.1.2⟩,rfl,h.1.2,xs.property,cs.property⟩
       else none
     | _, _, _ => none
 
@@ -283,34 +300,92 @@ def collect {α : Type} {key : α → Ident} {P : α → Prop} (get : (id : Iden
     | _, _ => none
 
 /-- A certified table of all functions and variables, located in the image. -/
-structure Image.Table (u : Image) (T : List Calls.Fn) (V : List Calls.Var) : Prop extends
+structure Image.Table (u : Image) (T : List Calls.Fn) (V : List Calls.Var) (H : Raw.Marks := Raw.nowhere) : Prop extends
     Linked u.program T V where
+  marked : Marked T H
   complete : T.map Fn.id = definedIds u.program
   described : ∀ f ∈ T, ∃ s g, u.Fn f s g
   whole : V.map Var.id = variableIds u.program
   named : ∀ v ∈ V, ∃ s g, u.Var v s g
 
-def Image.table (u : Image) : Option (List Calls.Fn × List Calls.Var) :=
-  match collect (key := Fn.id) (u.describe (proposals u.program) ⟨u.imports,rfl⟩ ⟨u.pool,rfl⟩) (definedIds u.program),
+/-- The marks of all lines, for proposals only. -/
+def markTable (p : Asm.program) (H : Raw.Marks) : List (Ident × Array Bool) :=
+  let ge := Genv.globalenv p
+  (codes p).filterMap fun c => (Genv.find_symbol ge c.1).map fun b =>
+    (c.1,((List.range c.2.length).map fun k : Nat => H b k).toArray)
+
+def marked (marks : List (Ident × Array Bool)) (id : Ident) (k : Nat) : Bool :=
+  match marks.find? fun x => decide (x.1 = id) with
+  | some x => x.2.getD k false
+  | none => false
+
+def Image.table (u : Image) (H : Raw.Marks := Raw.nowhere) : Option (List Calls.Fn × List Calls.Var) :=
+  let marks := markTable u.program H
+  match collect (key := Fn.id) (u.describe H (proposals u.program (marked marks)) ⟨u.imports,rfl⟩ ⟨u.pool,rfl⟩) (definedIds u.program),
       collect (key := Var.id) (u.allocate u.merged) (variableIds u.program) with
   | some T, some V => if certified u.program T.val V.val then some (T.val,V.val) else none
   | _, _ => none
 
-theorem Image.table_sound {u : Image} {T V} (h : u.table = some (T,V)) : u.Table T V := by
+theorem Image.table_sound {u : Image} {H : Raw.Marks} {T V} (h : u.table H = some (T,V)) : u.Table T V H := by
   unfold Image.table at h
+  dsimp only at h
   split at h <;> try contradiction
   next T' V' _ _ =>
   split at h <;> try contradiction
   next hc =>
   cases h
   refine ⟨certified_sound hc (fun f hf => ?_) (fun v hv => (V'.property.2 v hv).1) (fun f hf x hx => ?_),
-    T'.property.1,T'.property.2,V'.property.1,fun v hv => (V'.property.2 v hv).2⟩
-  · obtain ⟨_,_,d⟩ := T'.property.2 f hf
+    fun f hf => (T'.property.2 f hf).1,T'.property.1,fun f hf => (T'.property.2 f hf).2,V'.property.1,
+    fun v hv => (V'.property.2 v hv).2⟩
+  · obtain ⟨_,_,_,d⟩ := T'.property.2 f hf
     exact d.function
-  · obtain ⟨_,_,d⟩ := T'.property.2 f hf
+  · obtain ⟨_,_,_,d⟩ := T'.property.2 f hf
     rw [d.imports] at hx
     have hx := Image.mem_imports.mp hx
     exact ⟨hx.symbol,hx.function⟩
+
+/-- The marks found in the table. A run asks for them at every step. -/
+def tableMarks (T : List Calls.Fn) : Raw.Marks := fun b o =>
+  match T.find? fun f => decide (f.block = b) with
+  | some f => ((f.lines[o.toNat]?).map Line.mark).getD false
+  | none => false
+
+theorem Image.Table.recalls {u : Image} {T V H} (h : u.Table T V H) (names : (prog_defs_names u.program).Nodup)
+    {rs : regset} : Raw.copyAt (tableMarks T) (Genv.globalenv u.program) rs = Raw.copyAt H (Genv.globalenv u.program) rs := by
+  unfold Raw.copyAt
+  split <;> try rfl
+  next b o hp =>
+  cases hf : Genv.find_funct_ptr (Genv.globalenv u.program) b with
+  | none => dsimp only; split <;> split <;> rfl
+  | some fd =>
+    cases fd with
+    | External => dsimp only; split <;> split <;> rfl
+    | Internal fn =>
+      dsimp only
+      obtain ⟨id,hm,hs⟩ := symbol_of names (Genv.find_funct_ptr_iff.mp hf)
+      have : id ∈ definedIds u.program := List.mem_map.mpr ⟨(id,.Gfun (.Internal fn)),List.mem_filter.mpr ⟨hm,rfl⟩,rfl⟩
+      rw [← h.complete] at this
+      obtain ⟨f,hft,rfl⟩ := List.mem_map.mp this
+      obtain ⟨fn',hs',hf',hc⟩ := h.function f hft
+      cases hs.symm.trans hs'
+      cases hf.symm.trans hf'
+      cases hg : T.find? fun g => decide (g.block = f.block) with
+      | none => exact absurd (decide_eq_true rfl) (List.find?_eq_none.mp hg f hft)
+      | some g =>
+        have hb := of_decide_eq_true (List.find?_some (p := fun g : Calls.Fn => decide (g.block = f.block)) hg)
+        obtain rfl := nodup_map h.distinct g (List.mem_of_find?_eq_some hg) f hft hb
+        have ho : POfs.unsigned o = ((o.toNat : Nat) : Int) := rfl
+        rw [ho, find_instr_get, hc, Fn.code, List.getElem?_map]
+        cases hl : g.lines[o.toNat]? with
+        | none => dsimp only [Option.map_none]; split <;> split <;> rfl
+        | some l =>
+          have : tableMarks T g.block ((o.toNat : Nat) : Int) = H g.block ((o.toNat : Nat) : Int) := by
+            unfold tableMarks
+            rw [hg]
+            dsimp only
+            rw [Int.toNat_natCast, hl]
+            exact h.marked g hft _ l hl
+          rw [this]
 
 /-- Conditions on the program and its names. Several external functions may
     have the same name and different signatures, as calls of a variadic
@@ -349,7 +424,7 @@ theorem checkImageRun_sound {name p exe fuel depth} (h : checkImageRun name p ex
   obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp h
   exact ⟨hv.1,hv.2.1,hv.2.2,t.1,t.2,hs,Image.table_sound hs,survey_safe h⟩
 
-theorem Image.Table.lists {u : Image} {T V} (h : u.Table T V) : u.parts.Lists u.program T V := by
+theorem Image.Table.lists {u : Image} {H : Raw.Marks} {T V} (h : u.Table T V H) : u.parts.Lists u.program T V := by
   refine ⟨?_,?_,?_,?_,?_⟩
   · intro a
     constructor

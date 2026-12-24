@@ -7,6 +7,7 @@
    reach the stack. Other accesses through registers are accepted on lines
    marked as guarded, where the run of the Asm has to satisfy a condition. -/
 import LCC.X86.Binary.Calls.Stale
+import LCC.X86.AsmexpandProof.Raw
 
 namespace LCC.Binary.Calls
 
@@ -83,6 +84,9 @@ structure Line where
   emits : List Nat
   /-- The run has to satisfy a condition before this line. -/
   guard : Bool := false
+  /-- Line and the next one copy bytes: one step of `Raw.semantics`, with the
+      machine instructions of both. Control does not reach the next line. -/
+  mark : Bool := false
 
 /-- An external function, and the link-time address where calls to it go. -/
 structure Import where
@@ -245,7 +249,7 @@ def Fn.Reaches (f : Fn) (k : Nat) (A : Abs) (pc : Int) : Prop :=
 
 def Fn.reaches (f : Fn) (k : Nat) (A : Abs) (pc : Int) : Bool :=
   match f.lines[k]? with
-  | some ⟨_,some B,p,_,_⟩ => decide ((p : Int) = pc ∧ A.Entails B)
+  | some ⟨_,some B,p,_,_,_⟩ => decide ((p : Int) = pc ∧ A.Entails B)
   | _ => false
 
 theorem Fn.reaches_sound {f : Fn} {k A pc} (h : f.reaches k A pc = true) : f.Reaches k A pc := by
@@ -375,6 +379,59 @@ def Abs.moved (A : Abs) (rep : Bool) : Abs :=
     plain := other A.plain
     clean := other A.clean
     short := other A.short }
+
+/-- The offset of an operand of the form `o(%rsp)`. -/
+def own : Addrmode → Option Nat
+  | .Addrmode (some .RSP) none (.inl (.ofNat o)) => some o
+  | _ => none
+
+theorem own_inv {a o} (h : own a = some o) : a = .Addrmode (some .RSP) none (.inl (o : Int)) := by
+  unfold own at h
+  split at h
+  · cases h; rfl
+  · contradiction
+
+/-- An address in a variable. -/
+def Abs.Known (A : Abs) (a : Addrmode) : Prop := ∀ r ∈ parts a, num r ∈ A.clean
+
+instance (A : Abs) (a : Addrmode) : Decidable (A.Known a) := by unfold Abs.Known; infer_instance
+
+/-- The frame has the n bytes at an operand, or a variable has them. -/
+def Abs.Sourced (A : Abs) (n : Nat) (a : Addrmode) : Prop := (∃ o ∈ own a, o + n ≤ A.frame) ∨ A.Known a
+
+/-- A range of the frame which may be overwritten. -/
+def Abs.target (A : Abs) (n : Nat) (b : Addrmode) : Option Nat := (own b).filter fun o => decide (A.Clear o n)
+
+/-- The n bytes at b may be overwritten with those at a. Variables get those
+    of variables only. -/
+def Abs.Targeted (A : Abs) (n : Nat) (a b : Addrmode) : Prop :=
+  (A.target n b).isSome = true ∨ A.Known a ∧ A.Known b
+
+instance (A : Abs) (n : Nat) (a : Addrmode) : Decidable (A.Sourced n a) := by unfold Abs.Sourced; infer_instance
+
+instance (A : Abs) (n : Nat) (a b : Addrmode) : Decidable (A.Targeted n a b) := by
+  unfold Abs.Targeted; infer_instance
+
+/-- After n bytes were loaded into a register. They need not be a value. -/
+def Abs.passed (A : Abs) (r : Ireg) (n : Size) : Abs :=
+  let other (rs : List Reg) := rs.filter (· ≠ num r)
+  { A with
+    kept := other A.kept
+    link := A.link && decide (r ≠ .RAX)
+    plain := num r :: other A.plain
+    clean := num r :: other A.clean
+    short := if n = .b8 then other A.short else if n = .b4 then num r :: other A.short else A.short }
+
+/-- After n bytes were overwritten. `known` ones are from a variable. -/
+def Abs.covered (A : Abs) (n : Nat) (target : Option Nat) (known : Bool) : Abs :=
+  match target with
+  | none => A
+  | some o => { A with
+      spill := (if known ∧ n = 8 then [o] else []) ++ A.spill.filter fun p => decide (o + n ≤ p ∨ p + 8 ≤ o) }
+
+/-- After a load of n bytes at a, and a store of them at b. -/
+def Abs.through (A : Abs) (r : Ireg) (n : Size) (a b : Addrmode) : Abs :=
+  (A.passed r n).covered n.bytes (A.target n.bytes b) (decide (A.Known a))
 
 /-- String moves, with REP or not, and the size of an element. -/
 def strings : Asm.Instruction → Option (Bool × Size)
@@ -510,6 +567,13 @@ inductive Global (T : List Fn) (V : List Var) (f : Fn) (A : Abs) (next : Nat) (m
       Global T V f A next m a (.move m x)
   | symbol {id o disp} (place : Refers T V f id o next disp) :
       Global T V f A next m (.Addrmode none none (.inr (id,o))) (.rip m disp)
+
+/-- An operation on the memory at an operand, by an instruction which ends at
+    `next`. -/
+inductive Operand (T : List Fn) (V : List Var) (f : Fn) (next : Nat) (m : Move) : Addrmode → Op → Prop
+  | direct {a x} (place : address a = some x) : Operand T V f next m a (m.at x)
+  | symbol {id o disp} (place : Refers T V f id o next disp) :
+      Operand T V f next m (.Addrmode none none (.inr (id,o))) (.rip m disp)
 
 /-- Evidence that n bytes at an operand can be read: in the frame, in the
     arguments of the function, or in a variable. -/
@@ -1208,16 +1272,81 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
     rw [control_sound hc]
     exact certifyControl_sound hf h
 
+/-- A line which copies n bytes through a register together with the next
+    one. The register is not used in the second address. -/
+inductive Paired (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) :
+    List Nat → Asm.Instruction → Asm.Instruction → Prop
+  | mk {i i' r a b m1 m2 op1 op2} {n : Size} (form : AsmexpandProof.Raw.pair i i' = some (r,a,b,n.bytes))
+      (load : f.fetch pc = some ⟨m1,op1⟩) (source : Operand T V f (pc+m1) (.take n (num r)) a op1)
+      (store : f.fetch (pc+m1) = some ⟨m2,op2⟩) (target : Operand T V f (pc+m1+m2) (.store n (num r)) b op2)
+      (sp : r ≠ .RSP) (free : r ∉ parts b) (evidence : guard = true ∨ A.Sourced n.bytes a ∧ A.Targeted n.bytes a b)
+      (next : f.Reaches (k+2) (A.through r n a b) (pc+m1+m2)) : Paired T V f k A pc guard [pc,pc+m1] i i'
+
+def Size.of : Nat → Option Size
+  | 1 => some .b1 | 2 => some .b2 | 4 => some .b4 | 8 => some .b8 | _ => none
+
+theorem Size.of_bytes {n k} (h : Size.of k = some n) : n.bytes = k := by
+  unfold Size.of at h
+  split at h <;> first | (cases h; rfl) | contradiction
+
+def certifyOperand (V : List Var) (f : Fn) (next : Nat) (m : Move) (a : Addrmode) (op : Op) : Bool :=
+  match address a with
+  | some x => decide (op = m.at x)
+  | none => match a, op with
+    | .Addrmode none none (.inr (id,o)), .rip m' disp => decide (m' = m) && refers [] V f id o next disp
+    | _, _ => false
+
+theorem certifyOperand_sound {T V f next m a op} (h : certifyOperand V f next m a op = true) : Operand T V f next m a op := by
+  unfold certifyOperand at h
+  split at h
+  · next hx =>
+    rw [of_decide_eq_true h]
+    exact .direct hx
+  · split at h <;> try contradiction
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+    rw [of_decide_eq_true h1]
+    exact .symbol (refers_sound h2).variable
+
+def certifyPair (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) (emits : List Nat)
+    (i i' : Asm.Instruction) : Bool :=
+  match AsmexpandProof.Raw.pair i i', f.fetch pc with
+  | some (r,a,b,w), some ⟨m1,op1⟩ =>
+    match Size.of w, f.fetch (pc+m1) with
+    | some n, some ⟨m2,op2⟩ =>
+      certifyOperand V f (pc+m1) (.take n (num r)) a op1 && certifyOperand V f (pc+m1+m2) (.store n (num r)) b op2 &&
+        decide (r ≠ .RSP ∧ r ∉ parts b ∧ emits = [pc,pc+m1] ∧
+          (guard = true ∨ A.Sourced n.bytes a ∧ A.Targeted n.bytes a b)) &&
+        f.reaches (k+2) (A.through r n a b) (pc+m1+m2)
+    | _, _ => false
+  | _, _ => false
+
+theorem certifyPair_sound {T V f k A pc guard emits i i'} (h : certifyPair V f k A pc guard emits i i' = true) :
+    Paired T V f k A pc guard emits i i' := by
+  unfold certifyPair at h
+  split at h <;> try contradiction
+  next hp hf =>
+  split at h <;> try contradiction
+  next hw hf' =>
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1,h2⟩,h3,h4,rfl,h5⟩,h6⟩ := h
+  rw [← Size.of_bytes hw] at hp
+  exact .mk hp hf (certifyOperand_sound h1) hf' (certifyOperand_sound h2) h3 h4 h5 (Fn.reaches_sound h6)
+
 /-- All lines of one function, and the facts at its first instruction. -/
 structure Fn.Sound (T : List Fn) (V : List Var) (f : Fn) : Prop where
   entry : f.Reaches 0 (.entry f.given f.brief) 0
-  line : ∀ (k : Nat) l A, f.lines[k]? = some l → l.abs = some A →
-    A.Formed ∧ Certified T V f k A l.pc l.guard l.emits l.instr
+  line : ∀ (k : Nat) l A, f.lines[k]? = some l → l.abs = some A → A.Formed ∧
+    (l.mark = false → Certified T V f k A l.pc l.guard l.emits l.instr) ∧
+    (l.mark = true → ∃ l', f.lines[k+1]? = some l' ∧ Paired T V f k A l.pc l.guard l.emits l.instr l'.instr)
 
 def Fn.sound (T : List Fn) (V : List Var) (f : Fn) : Bool :=
   f.reaches 0 (.entry f.given f.brief) 0 && f.lines.zipIdx.all fun l =>
     match l.1.abs with
-    | some A => decide A.Formed && certify T V f l.2 A l.1
+    | some A => decide A.Formed && if l.1.mark then
+          match f.lines[l.2+1]? with
+          | some l' => certifyPair V f l.2 A l.1.pc l.1.guard l.1.emits l.1.instr l'.instr
+          | none => false
+        else certify T V f l.2 A l.1
     | none => true
 
 theorem Fn.sound_sound {T : List Fn} {V : List Var} {f : Fn} (h : f.sound T V = true) : f.Sound T V := by
@@ -1227,6 +1356,12 @@ theorem Fn.sound_sound {T : List Fn} {V : List Var} {f : Fn} (h : f.sound T V = 
   intro k l A h hA
   have := List.all_eq_true.mp hl (l,k) (List.mem_zipIdx_iff_getElem?.mpr h)
   simp only [hA, Bool.and_eq_true, decide_eq_true_eq] at this
-  exact ⟨this.1,certify_sound this.2⟩
+  obtain ⟨formed,h⟩ := this
+  refine ⟨formed,fun hm => ?_,fun hm => ?_⟩
+  · rw [hm, if_neg (by decide)] at h
+    exact certify_sound h
+  · rw [hm, if_pos rfl] at h
+    split at h <;> try contradiction
+    next l' hl' => exact ⟨l',hl',certifyPair_sound h⟩
 
 end LCC.Binary.Calls

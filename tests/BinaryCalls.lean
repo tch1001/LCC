@@ -55,6 +55,13 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms Scene.moves
 #print axioms Facts.string_step
 #print axioms copied_sound
+#print axioms Facts.pair_step
+#print axioms fairPair_sound
+#print axioms Image.Table.recalls
+#print axioms checkImageRaw_answers
+#print axioms checkImageRawWith_terminates
+#print axioms checkImageRaw_inhabited
+#print axioms checkImageRawWith_inhabited
 #print axioms Entered.arguments
 #print axioms Entered.answered
 /-! ## Decoder -/
@@ -106,6 +113,10 @@ private def dec (bs : Bytes) := decode.run bs
 #guard (dec [0x48,0x03,0x06]).isNone             -- through a register
 
 -- String moves.
+#guard dec [0x66,0x8b,0x4a,8] == some ⟨4,.move (.merge .b2 1) ⟨some 2,none,8⟩⟩
+#guard dec [0x8a,0x0a] == some ⟨2,.move (.merge .b1 1) ⟨some 2,none,0⟩⟩
+#guard dec [0x8a,0x22] == none                                 -- AH
+#guard dec [0x40,0x8a,0x22] == some ⟨3,.move (.merge .b1 4) ⟨some 2,none,0⟩⟩
 #guard dec [0xf3,0xa5] == some ⟨2,.movs true .b4⟩
 #guard dec [0x66,0xa5] == some ⟨2,.movs false .b2⟩
 #guard dec [0xa4] == some ⟨1,.movs false .b1⟩
@@ -183,7 +194,7 @@ private def make (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (giv
   let bytes := code.flatMap Prod.snd
   let pcs := (code.foldl (fun (st : Nat × List Nat) x => (st.1 + x.2.length, st.1 :: st.2)) (0,[])).2.reverse
   let asm := code.map Prod.fst
-  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [⟨f,given,[],{}⟩] given [] asm),false,[],pool,[]⟩
+  ⟨f,.xH,0x1000,bytes,args,given,{},makeLines bytes asm pcs (infer [⟨f,given,[],{}⟩] (fun _ => false) given [] asm),false,[],pool,[]⟩
 /-- One variable of 16 bytes. -/
 private def v : Var := ⟨.xO .xH,.xO .xH,0x2000,[.Init_space 16],plain (List.replicate 16 0),false⟩
 private def accepted (code : List (Asm.Instruction × Bytes)) (args : Nat := 0) (given : List Reg := []) : Bool :=
@@ -393,12 +404,67 @@ private def repeated : Asm.Instruction × Bytes := (.Prep_movsl,[0xf3,0xa5])
 #guard !accepted [(.Pmovsb,[0xa4]),ret]
 #guard (make [address,put,(.Pmovsb,[0xa4]),put,ret]).lines.map (·.guard) == [false,false,true,true,false]
 
+-- Copies of bytes which need not be a value, by a load and a store. The marks
+-- are the numbers of the loads.
+private def copying (marks : List Nat) (code : List (Asm.Instruction × Bytes)) : Fn :=
+  let marks k := decide (k ∈ marks)
+  let g := make code
+  let asm := code.map Prod.fst
+  { g with lines := decodeLines g marks 0 0 asm (infer [⟨f,[],[],{}⟩] marks [] [] asm) }
+private def copies (marks : List Nat) (code : List (Asm.Instruction × Bytes)) : Bool :=
+  let g := copying marks code
+  closed [g] true && !closed [g] && g.sound [g] [v]
+private def copiesIf (marks : List Nat) (code : List (Asm.Instruction × Bytes)) : Bool :=
+  let g := copying marks code
+  !closed [g] true && g.sound [g] [v]
+private def dx (o : Int) : Addrmode := .Addrmode (some .RDX) none (.inl o)
+private def goal : Asm.Instruction × Bytes := (.Pleaq .RDX (rel 0),[0x48,0x8d,0x15,0xf9,0x0f,0,0])
+private def goal' : Asm.Instruction × Bytes := (goal.1,[0x48,0x8d,0x15,0xf5,0x0f,0,0])
+private def frame : Asm.Instruction × Bytes := (.Psubq_ri .RSP 24,[0x48,0x83,0xec,24])
+private def unframe : Asm.Instruction × Bytes := (.Paddq_ri .RSP 24,[0x48,0x83,0xc4,24])
+private def load8 : Asm.Instruction × Bytes := (.Pmovq_rm .RCX (dx 0),[0x48,0x8b,0x0a])
+private def store8 : Asm.Instruction × Bytes := (.Pmovq_mr (dx 8) .RCX,[0x48,0x89,0x4a,8])
+private def load2 : Asm.Instruction × Bytes := (.Pmovw_rm .RCX (dx 0),[0x66,0x8b,0x0a])
+private def store2 : Asm.Instruction × Bytes := (.Pmovw_mr (dx 8) .RCX,[0x66,0x89,0x4a,8])
+private def load1 : Asm.Instruction × Bytes := (.Pmovb_rm .RCX (dx 0),[0x8a,0x0a])
+private def store1 : Asm.Instruction × Bytes := (.Pmovb_mr (dx 8) .RCX,[0x88,0x4a,8])
+private def slot8 (o : Nat) : Asm.Instruction × Bytes := (.Pmovq_mr (sp o) .RCX,[0x48,0x89,0x4c,0x24,o])
+private def from8 (o : Nat) : Asm.Instruction × Bytes := (.Pmovq_rm .RCX (sp o),[0x48,0x8b,0x4c,0x24,o])
+-- In a variable, from it to the frame, and in the frame.
+#guard copies [1] [goal,load8,store8,ret]
+#guard copies [1,3,5] [goal,load8,store8,load2,store2,load1,store1,ret]
+#guard copies [2] [frame,goal',load8,slot8 8,unframe,ret]
+#guard copies [1] [frame,from8 0,slot8 8,unframe,ret]
+-- Without the mark a load of 1 or 2 bytes has no value.
+#guard copies [1] [goal,load1,store1,ret] && !accepted [goal,load1,store1,ret]
+-- The frame may hold addresses in the stack, so a variable gets its bytes
+-- under a condition only. The same holds for unknown addresses.
+#guard copiesIf [2] [frame,goal',from8 0,store8,unframe,ret]
+#guard copiesIf [0] [load8,store8,ret]
+-- What was copied from a variable can be stored in one after a reload.
+#guard copies [2] [frame,goal',load8,slot8 8,from8 8,store8,unframe,ret]
+#guard !copies [2] [frame,goal',load8,slot8 8,load2,store2,unframe,ret]
+-- Not over the slot of a saved register, the return address or another frame.
+#guard (copying [2] [frame,save,from8 8,slot8 0,restore,unframe,ret]).lines.map (·.guard) ==
+  [false,false,true,false,false,false,false]
+#guard !copies [2] [frame,save,from8 8,slot8 0,restore,unframe,ret]
+#guard !copies [1] [frame,from8 0,slot8 24,unframe,ret]
+#guard !copies [1] [frame,from8 24,slot8 0,unframe,ret]
+-- Other bytes, another register, and an address which the load changes.
+#guard !copies [1] [goal,(load8.1,[0x48,0x8b,0x4a]),store8,ret]
+#guard !copies [1] [goal,(load2.1,[0x0f,0xb7,0x0a]),store2,ret]
+#guard !copies [1] [goal,load8,(store8.1,[0x48,0x89,0x42,8]),ret]
+#guard !copies [1] [goal,load8,store2,ret]
+#guard !copies [1] [goal,(.Pmovq_rm .RDX (dx 0),[0x48,0x8b,0x12]),(.Pmovq_mr (dx 8) .RDX,[0x48,0x89,0x52,8]),ret]
+-- A mark elsewhere is refused.
+#guard !copies [2] [goal,load8,store8,ret] && !copies [0,1] [goal,load8,store8,ret]
+
 /-! The condition itself, for the state before the store in the function
 above: RSP at offset 96 with data in [104,112), called from a frame of 16
 bytes at offset 120 with data in [128,136). -/
 
 private def inner : Abs := { Abs.entry [] with frame := 16, area := (8,16) }
-private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],{},[⟨.Pret,some inner,0,[0],false⟩],false,[],[],[]⟩
+private def caller' : Fn := ⟨f,.xH,0x1000,[],0,[],{},[⟨.Pret,some inner,0,[0],false,false⟩],false,[],[],[]⟩
 private def stackMemory : Option LCC.Mem := do
   let (m,b) := Mem.alloc Mem.empty 0 200
   Mem.storev .Mint64 m (.Vptr b (BitVec.ofNat 64 112)) (.Vptr caller'.block 0)

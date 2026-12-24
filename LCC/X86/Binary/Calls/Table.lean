@@ -130,7 +130,7 @@ def makeLines (bytes : Bytes) (code : Asm.code) (pcs : List Nat) (facts : List (
     List Line :=
   match code, pcs, facts with
   | i::code, pc::pcs, a::facts =>
-    ⟨i,a,pc,emitted bytes pc (pcs.headD bytes.length) i,needs a i⟩ :: makeLines bytes code pcs facts
+    ⟨i,a,pc,emitted bytes pc (pcs.headD bytes.length) i,needs a i,false⟩ :: makeLines bytes code pcs facts
   | _, _, _ => []
 
 def describe (u : Input) (ps : List Proposal) (id : Ident) :
