@@ -277,9 +277,13 @@ def uses (ρ : Scope) : expression → List Use
   | .BINARY _ a b | .INDEX a b => uses ρ a ++ uses ρ b
   | .QUESTION c a b => uses ρ c ++ uses ρ a ++ uses ρ b
   | .CALL f as => uses ρ f ++ usesList ρ as
+  | .GENERIC a as =>
+      match _h : selection ρ.env ρ a as with
+      | some e => uses ρ e
+      | none => []
   | _ => []
 termination_by e => sizeOf e
-decreasing_by all_goals (simp_wf <;> omega)
+decreasing_by all_goals (try have := selection_size _h); (simp_wf <;> omega)
 
 def usesList (ρ : Scope) : List expression → List Use
   | [] => []
@@ -396,9 +400,13 @@ def literals (ce : Ctypes.composite_env) (ρ : Scope) : expression → List C.co
   | .BINARY _ a b | .INDEX a b => literals ce ρ a ++ literals ce ρ b
   | .QUESTION c a b => literals ce ρ c ++ literals ce ρ a ++ literals ce ρ b
   | .CALL f as => literals ce ρ f ++ literalsList ce ρ as
+  | .GENERIC a as =>
+      match _h : selection ce ρ a as with
+      | some e => literals ce ρ e
+      | none => []
   | _ => []
 termination_by e => (sizeOf e, 0)
-decreasing_by all_goals (simp_wf <;> omega)
+decreasing_by all_goals (try have := selection_size _h); (simp_wf <;> omega)
 
 def literalsList (ce : Ctypes.composite_env) (ρ : Scope) : List expression → List C.constant
   | [] => []

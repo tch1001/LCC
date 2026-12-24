@@ -159,7 +159,7 @@ theorem eval_le (h : OracleLe φ ψ) (ρ : Scope) (e : expression) (m : Mem) :
     | exact evalParts_le h _ _ _ _ _ _
     | exact content_le (fill_le h (eval_le h _ _ _) fun _ _ => evalArgs_le h _ _ _ _)
 termination_by (sizeOf e, 0)
-decreasing_by all_goals (subst_vars; simp_wf <;> omega)
+decreasing_by all_goals (subst_vars; try have := selection_size ‹_›); (simp_wf <;> omega)
 
 theorem evalArgs_le (h : OracleLe φ ψ) (ρ : Scope) (es : List expression) (ts : List Ty) (m : Mem) :
     Le (evalArgs (Γ.with φ) ρ m es ts) (evalArgs (Γ.with ψ) ρ m es ts) := by

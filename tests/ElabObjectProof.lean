@@ -93,6 +93,7 @@ private def file (path : String) (expected : Int) : IO Unit := do
 #eval file "tests/elab/float.c" 88
 #eval file "tests/elab/floatconv.c" 210
 #eval file "tests/elab/forward.c" 43
+#eval file "tests/elab/generic.c" 157
 #eval file "tests/elab/hint.c" 2
 #eval file "tests/elab/nested.c" 41
 #eval file "tests/elab/oldstyle.c" 3
@@ -186,6 +187,19 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "incomplete.c" "struct p; int main(void) { return sizeof(struct p); }"
 #eval reject "void-value.c" "void f(void) { } int main(void) { return f(); }"
 
+-- The types of the semantics do not tell whether these associations fit.
+#eval reject "long-or-longer.c" "int main(void) { long x = 1; return _Generic(x, long: 1, long long: 2, default: 3); }"
+#eval reject "longer.c" "int main(void) { long long x = 1; return _Generic(x, long: 1, default: 3); }"
+#eval reject "signed-char.c" "int main(void) { char x = 1; return _Generic(x, signed char: 1, default: 3); }"
+#eval reject "pointer-to-const.c" "int main(void) { const char *x = 0; return _Generic(x, char *: 1, default: 3); }"
+#eval reject "other-enumeration.c" "enum a { A }; enum b { B }; int main(void) { enum a x = A; return _Generic(x, enum b: 1, default: 3); }"
+#eval reject "alias-of-enumeration.c" "enum a { A }; typedef enum b { B } b; int main(void) { enum a x = A; return _Generic(x, b: 1, default: 3); }"
+#eval reject "qualified-association.c" "int main(void) { int x = 1; return _Generic(x, const int: 1, default: 3); }"
+-- These violate a constraint.
+#eval reject "two-associations.c" "int main(void) { return _Generic(1, int: 1, signed: 3); }"
+#eval reject "two-defaults.c" "int main(void) { return _Generic(1, default: 1, default: 3); }"
+#eval reject "no-association.c" "int main(void) { return _Generic(1, long: 1); }"
+
 -- Elab reports the violated constraint. The source semantics does not look at
 -- `const` in an assignment to a local object and has a value here.
 #eval show IO Unit from do
@@ -240,6 +254,7 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "double.c" "double x = 1.5; int main(void) { return x; }" "double x = 1.25; int main(void) { return x; }"
 #eval altered "single.c" "int main(void) { return 0.1f == 0.1; }" "int main(void) { return 0.1 == 0.1; }"
 #eval altered "sizeof.c" "struct s { int a; char b; } x; int main(void) { return sizeof x; }" "struct s { int a; char b; } x; int main(void) { return sizeof x.a; }"
+#eval altered "association.c" "int main(void) { return _Generic(1.0f, float: 1, default: 2); }" "int main(void) { return _Generic(1.0, float: 1, default: 2); }"
 #eval altered "old-style.c" "int f(a, b) int a, b; { return a; } int main(void) { return f(1, 2); }" "int f(b, a) int a, b; { return a; } int main(void) { return f(1, 2); }"
 #eval altered "old-width.c" "int f(a) char a; { return a; } int main(void) { return f(300); }" "int f(a) short a; { return a; } int main(void) { return f(300); }"
 #eval altered "hidden.c" "static int a = 1; int b = 2; int main(void) { return b; }" "int a = 1; int b = 2; int main(void) { return b; }"

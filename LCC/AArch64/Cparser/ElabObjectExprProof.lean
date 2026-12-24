@@ -164,6 +164,7 @@ theorem TypedExpr.type : ∀ {e t}, TypedExpr W ρ e t → W.names.type t.etyp =
   | _, _, .unary _ _ _ h | _, _, .binary _ _ _ _ _ h | _, _, .index _ _ h | _, _, .member _ h
   | _, _, .arrow _ h | _, _, .cast _ _ h | _, _, .call _ _ h => h.symm
   | _, _, .literal ht _ hy _ _ _ => hy.trans ht.symm
+  | _, _, .generic hs h => h.type.trans (typeOf_generic hs).symm
   | _, _, .function ht hf h => by
       obtain ⟨rfl, hd⟩ := isDeref_type hf
       rw [h.type, typeOf, ht]
@@ -305,6 +306,9 @@ theorem TypedExpr.eval {e t} (h : TypedExpr W ρ e t) (L : Linked W Γ Γ') (m :
           cases hr : Γ.result t with
           | none => rfl
           | some s => simp [← hy, resultType_some hr, guard]
+  | generic hs h =>
+      have := selection_size hs
+      rw [h.eval L, eval_generic (L.env ▸ hs)]
 termination_by (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 

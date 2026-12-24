@@ -118,6 +118,13 @@ theorem TypedExpr.checked {e t} (h : TypedExpr W ρ e t) : checkExpr W ρ e t = 
           rw [h.checked]; rfl
         · rename_i no; exact absurd hp (no _ _ hs)
   | call hf hs hy => simp [checkExpr, hf.checked, hs.checked, verified hy]
+  | generic hs h =>
+      have := selection_size hs
+      unfold checkExpr
+      split
+      · rename_i eq; cases hs.symm.trans eq
+      · rename_i eq; cases hs.symm.trans eq
+        simp [h.checked]
 termination_by (sizeOf e, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 

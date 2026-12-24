@@ -702,4 +702,7 @@ MODULES["Cfrontend/C2CObjectImports"]["edits"] = [
 """)]
 MODULES["Cfrontend/C2CObjectUnit"]["edits"] = [
     ("\nnamespace LCC.AArch64.Csyntax\n", "\nnamespace LCC.AArch64.Csyntax\nopen LCC.Csyntax\n")]
+# A termination proof uses this lemma without the ABI.
+MODULES["Cparser/ElabObjectTypes"]["edits"] = [
+    ("theorem chosen_size", "omit abi in\ntheorem chosen_size")]
 MODULES["Cparser/ObjectConsole"]["edits"] = [("open LCC.Interp (", "open LCC.AArch64.Interp (")]
