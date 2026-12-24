@@ -38,6 +38,13 @@ def splice : List Char → List Char
   | '\\' :: '\n' :: cs => splice cs
   | c :: cs => c :: splice cs
 
+/-- The number of the line of each character that is left after `splice`,
+    from `n` on: the new-lines that were read before it (C11 6.10.4). -/
+def numbers (n : Nat) : List Char → List Nat
+  | [] => []
+  | '\\' :: '\n' :: cs => numbers (n + 1) cs
+  | c :: cs => n :: numbers (if c == '\n' then n + 1 else n) cs
+
 /-- Empty files are valid. A nonempty file must end in a newline which
     cannot be removed by phase 2. -/
 def endsLine (cs : List Char) : Bool :=

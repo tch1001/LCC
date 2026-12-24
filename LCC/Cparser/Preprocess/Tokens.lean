@@ -126,9 +126,32 @@ def scan : Nat → Chars → Tokens → Option Tokens
     | none => none
     | some (tok, tail) => scan fuel tail (tok :: acc)
 
+/-- The number of characters that `scanOne` takes. -/
+def width (c : Char) (cs : Chars) : Nat :=
+  match opening c cs with
+  | .space | .newline => 1
+  | .comment s rest => (consume s [] rest).elim 0 (·.1.length + 2)
+  | .token s start rest => (consume s start.reverse rest).elim 0 (·.1.length)
+  | .punct => (punct (c :: cs) punctuation).elim 0 (·.1.toList.length)
+
+/-- The same tokens, each with the number of the line in which it starts.
+    `ns` has the lines of the characters. -/
+def scanAt : Nat → Chars → List Nat → List (String × Nat) → Option (List (String × Nat))
+  | _, [], _, acc => some acc.reverse
+  | 0, _ :: _, _, _ => none
+  | fuel + 1, c :: cs, ns, acc =>
+    match scanOne c cs with
+    | none => none
+    | some (tok, tail) => scanAt fuel tail (ns.drop (width c cs)) ((tok, ns.headD 0) :: acc)
+
 /-- Fail on unrecognized characters or unterminated literals/comments. -/
 def tokens (source : String) : Option Tokens := do
   let cs ← physical source
   scan cs.length cs []
+
+/-- The tokens of a source and their lines. -/
+def numbered (source : String) : Option (List (String × Nat)) := do
+  let cs ← physical source
+  scanAt cs.length cs (numbers 1 (normalize source.toList)) []
 
 end LCC.Cparser.Preprocess

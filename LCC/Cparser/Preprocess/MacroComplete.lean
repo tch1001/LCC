@@ -11,25 +11,31 @@ theorem Rescans.complete (h : Rescans defs input out) :
     (motive_2 := fun used input out _ =>
       Sufficient (fun fuel => prescan defs fuel used input = some out))
   · exact ⟨0, fun _ _ => by simp [rescan]⟩
+  · rename_i here ok missing _ ih
+    obtain ⟨n, next⟩ := ih
+    refine ⟨n + 1, ?_⟩
+    rintro (_ | fuel) bound
+    · omega
+    · simp [rescan, guard, here, ok, missing, next fuel (by omega)]
   · rename_i ok missing _ ih
     obtain ⟨n, next⟩ := ih
     refine ⟨n + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · simp [rescan, guard, ok, missing, next fuel (by omega)]
+    · simp [rescan, Marks.here_ordinary ok, guard, ok, missing, next fuel (by omega)]
   · rename_i ok found sure _ ih
     obtain ⟨n, next⟩ := ih
     refine ⟨n + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · simp [rescan, guard, ok, found, sure, next fuel (by omega)]
+    · simp [rescan, Marks.here_ordinary ok, guard, ok, found, sure, next fuel (by omega)]
   · rename_i params body ts rest off ok sure found no _ ih
     obtain ⟨n, next⟩ := ih
     refine ⟨n + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
     · rw [rescan]
-      simp only [guard, ok, if_true, found, List.contains_iff_mem, sure, if_false, next fuel (by omega)]
+      simp only [Marks.here_ordinary ok, guard, ok, if_true, found, List.contains_iff_mem, sure, if_false, next fuel (by omega)]
       cases h : Marked.trimLeft ts with
       | nil => rfl
       | cons t rest =>
@@ -41,7 +47,7 @@ theorem Rescans.complete (h : Rescans defs input out) :
     refine ⟨n + 1, ?_⟩
     rintro (_ | fuel) bound
     · omega
-    · simp [rescan, guard, ok, sure, fresh, found, grammar, replace_iff.mpr new, next fuel (by omega)]
+    · simp [rescan, Marks.here_ordinary ok, guard, ok, sure, fresh, found, grammar, replace_iff.mpr new, next fuel (by omega)]
   · rename_i ok sure fresh found openParen parse arity grammar _ new _ ih₁ ih₂
     obtain ⟨n, argsOK⟩ := ih₁
     obtain ⟨m, next⟩ := ih₂
@@ -50,7 +56,7 @@ theorem Rescans.complete (h : Rescans defs input out) :
     · omega
     · have parsed := parse.complete
       simp only [List.reverse_nil] at parsed
-      simp [rescan, guard, ok, sure, fresh, found, openParen, parsed, arity, grammar, argsOK fuel (by omega),
+      simp [rescan, Marks.here_ordinary ok, guard, ok, sure, fresh, found, openParen, parsed, arity, grammar, argsOK fuel (by omega),
         replace_iff.mpr new, next fuel (by omega)]
   · exact ⟨0, fun _ _ => by simp [prescan]⟩
   · rename_i use _ _ ih₁ ih₂
