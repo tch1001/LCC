@@ -26,6 +26,9 @@ def fixed : C.exp → Bool
 
 /-! ## The new objects -/
 
+/-- A type without a size, for an object that this pass does not make. -/
+def unsized : C.typ := .TFun (.TVoid []) none false []
+
 mutual
 /-- The types of the objects for the results of calls. -/
 def temps : C.exp → List C.typ
@@ -34,6 +37,7 @@ def temps : C.exp → List C.typ
   | .mk (.EConditional c a b) _ => temps b ++ (temps a ++ temps c)
   | .mk (.ECall f as) t =>
       temps f ++ (tempsList as ++ if isResult N (.mk (.ECall f as) t) then [t] else [])
+  | .mk (.ECompound ..) _ => [unsized]
   | _ => []
 
 def tempsList : List C.exp → List C.typ

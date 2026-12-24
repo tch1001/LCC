@@ -51,10 +51,9 @@ def result (t : Ctypes.type) : Option Ctypes.type :=
       if cc.cc_structret then some (.Tunion s a) else none
   | _ => none
 
-/-- A call with a result of the structure type `s`. The value of a structure is
-    its address, and the read of its bytes is part of the call. -/
-def evalResult (K : Composites) (φ : Oracle) (t s : Ctypes.type) (f : Option (Out Item))
-    (args : Mem → List Ctypes.type → Option (Out (List Val))) : Option (Out Item) := do
+/-- A call that stores its result, of the structure type `s`, in a new object. -/
+def fill (K : Composites) (φ : Oracle) (t s : Ctypes.type) (f : Option (Out Item))
+    (args : Mem → List Ctypes.type → Option (Out (List Val))) : Option (Out Block) := do
   let (.Vptr b o, m, X) ← rvalue K t f | none
   guard (o == POfs.zero)
   let .fun_case_f (p :: ts) r cc := Cop.classify_fun t | none
@@ -62,8 +61,13 @@ def evalResult (K : Composites) (φ : Oracle) (t s : Ctypes.type) (f : Option (O
   guard (apart X Y)
   let (m, c) := Mem.alloc m 0 (K.size s)
   let (_, m, Z) ← φ b (.Tfunction (p :: ts) r cc) (.Vptr c POfs.zero :: vs) m
-  return (.value (.Vptr c POfs.zero), m,
-    settle (X ++ Y) ++ (mark c :: Z) ++ span .read c POfs.zero (K.size s))
+  return (c, m, settle (X ++ Y) ++ mark c :: Z)
+
+/-- The value of a structure is its address. The bytes are read here, not where
+    the value is used. -/
+def content (K : Composites) (s : Ctypes.type) (r : Option (Out Block)) : Option (Out Item) := do
+  let (c, m, X) ← r
+  return (.value (.Vptr c POfs.zero), m, X ++ span .read c POfs.zero (K.size s))
 
 /-! ## Expressions -/
 
@@ -91,7 +95,8 @@ def eval (Γ : Ctx) (m : Mem) : C.exp → Option (Out Item)
       match result t with
       | some s =>
           guard (Γ.names.type u == some s)
-          evalResult Γ.names.toComposites Γ.call t s (eval Γ m f) fun m ts => evalArgs Γ m args ts
+          content Γ.names.toComposites s
+            (fill Γ.names.toComposites Γ.call t s (eval Γ m f) fun m ts => evalArgs Γ m args ts)
       | none =>
           let us ← Γ.further t args
           evalCall Γ.names.toComposites Γ.call t (eval Γ m f) fun m ts => evalArgs Γ m args (ts ++ us)
