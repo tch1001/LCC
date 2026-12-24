@@ -41,4 +41,18 @@ xargs -P "${JOBS:-2}" -I{} bash -c 'compile "$1" "$2"' _ {} "$objects" < "$objec
 
 lake env lean -c "$output.c" "$test"
 sed "s|^|$objects/|; s|$|.o|" "$objects/modules" > "$objects/list"
-lake env leanc -o "$output" "$output.c" "@$objects/list"
+
+# Proofs import modules of Mathlib, whose code is not linked. Their
+# initializers do nothing here. A use of their code is an error of the linker.
+python3 -I - "$output.c" "$objects/modules" > "$output.stubs.c" <<'PY'
+import re, sys
+files = [sys.argv[1]] + ['.lake/build/ir/' + m.strip().replace('.', '/') + '.c' for m in open(sys.argv[2])]
+names = set()
+for f in files:
+    names.update(re.findall(r'^lean_object\* (initialize_\w+)\(uint8_t builtin\);', open(f).read(), re.M))
+print('#include <lean/lean.h>\nlean_object* initialize_Std(uint8_t builtin);')
+for n in sorted(names):
+    if not re.match(r'initialize_(LCC_|Init|Std|Lean)', n):
+        print('LEAN_EXPORT lean_object* %s(uint8_t builtin) { return initialize_Std(builtin); }' % n)
+PY
+lake env leanc -o "$output" "$output.c" "$output.stubs.c" "@$objects/list"

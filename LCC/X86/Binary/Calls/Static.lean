@@ -193,12 +193,20 @@ def Fn.code (f : Fn) : Asm.code := f.lines.map Line.instr
 /-- Decode from the bytes of the linked image. -/
 def Fn.fetch (f : Fn) (pc : Nat) : Option Instruction := decode.run ((f.body.drop pc).take 15)
 
+/-- An instruction is the wanted operation. A 64-bit immediate may be in the
+    pool, and `next` is the position after the instruction. -/
+def Fn.means (f : Fn) (next : Nat) (op want : Op) : Bool :=
+  decide (op = want) || match op with
+    | .constant _ _ disp => f.pool.any fun c => decide ((f.addr : Int) + next + disp = c.1 ∧ 8 ≤ c.2.length ∧
+        op.fill (BitVec.ofNat 64 (unsigned (c.2.take 8))) = want)
+    | _ => false
+
 /-- The given operations are found one after the other. -/
 def Fn.follows (f : Fn) : List Op → Nat → Option (List Nat × Nat)
   | [], pc => some ([],pc)
   | op :: ops, pc =>
     match f.fetch pc with
-    | some i => if i.op = op then (f.follows ops (pc+i.size)).map fun p => (pc :: p.1,p.2) else none
+    | some i => if f.means (pc+i.size) i.op op then (f.follows ops (pc+i.size)).map fun p => (pc :: p.1,p.2) else none
     | none => none
 
 /-- Control may reach line k with these facts and this address. -/
