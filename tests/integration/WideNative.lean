@@ -40,8 +40,9 @@ open LCC.Integration.WideNative in
 def main : List String → IO UInt32
   | steps :: budget :: dir :: paths => do
     for path in paths do
-      let words := if ← System.FilePath.pathExists (path ++ ".flags")
-        then ((← IO.FS.readFile (path ++ ".flags")).splitOn " ").map fun s => s.trimAscii.toString else []
+      let mut words : List String := []
+      if ← System.FilePath.pathExists (path ++ ".flags") then
+        words := ((← IO.FS.readFile (path ++ ".flags")).splitOn " ").map (·.trimAscii.toString)
       let name := (path.splitOn "/").getLast!
       match answer { flags := flagsOf words } path (← IO.FS.readFile path) (steps.toNat?.getD 0)
           (budget.toNat?.getD 0) with

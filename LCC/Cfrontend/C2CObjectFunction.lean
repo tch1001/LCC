@@ -49,7 +49,7 @@ theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = so
       T.vars (f.fd_locals.map fun d => (d.id, d.ty)) = some ys ∧
       ((xs ++ ys).map (·.2.1)).Nodup ∧ T.names.type f.fd_ret = some f'.fn_return ∧
       trS (T.scope (xs ++ ys)) f.fd_body = some f'.fn_body ∧
-      f'.fn_callconv = cc_default ∧ f'.fn_params = xs.map (·.2) ∧ f'.fn_vars = ys.map (·.2) := by
+      f'.fn_callconv = convention f ∧ f'.fn_params = xs.map (·.2) ∧ f'.fn_vars = ys.map (·.2) := by
   unfold trFun at h
   obtain ⟨_, h₁, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨xs, h₂, h⟩ := Option.bind_eq_some_iff.mp h
@@ -64,8 +64,7 @@ theorem trFun_inv {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = so
 theorem trFun_type {T : Table} {f : C.fundef} {f' : function} (h : trFun T f = some f') :
     funType T.names f = some (type_of_fundef (.Internal f')) := by
   obtain ⟨_, _, xs, ys, hx, _, _, hr, _, hcc, hp, _⟩ := trFun_inv h
-  unfold funType
-  simp only [Names.type, params_types (vars_types hx).1, hr]
+  rw [funType_eq, params_types (vars_types hx).1, hr]
   change some (Ctypes.type.Tfunction _ _ _) = some (Ctypes.type.Tfunction _ _ _)
   rw [hcc, hp]
   congr 2
