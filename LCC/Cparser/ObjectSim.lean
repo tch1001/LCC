@@ -756,8 +756,8 @@ theorem real_rel {f : C.float_cst} {k : C.fkind} {v : Val} (h : real f k = some 
   unfold real at h
   dsimp only at h
   split at h
-  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h; constructor
-  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h; constructor
+  · cases h; constructor
+  · cases h; constructor
   · contradiction
 
 mutual
