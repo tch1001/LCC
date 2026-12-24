@@ -3,7 +3,9 @@
 # `Executable.transf_c_executable`, without assembler, linker or C library, run
 # them in Unicorn and compare with a native build by gcc.
 #
-#   lake build aarch64-elf && tests/aarch64-elf.sh [FILE.c ...]
+#   lake build aarch64-elf && CCOMP=... RUNTIME=... tests/aarch64-elf.sh [FILE.c ...]
+#
+# Programs without a static bound for the stack get a megabyte.
 #
 # The default is tests/c and tests/aarch64-elf. The small library of
 # tests/aarch64-elf/include/start.h is compiled as part of each program.
@@ -16,7 +18,7 @@ include=$repo/tests/aarch64-elf/include
 mkdir -p "$work"
 [ $# -gt 0 ] || set -- "$repo"/tests/c/*.c "$repo"/tests/aarch64-elf/*.c
 ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
-programs=() refused=0
+programs=() refused=0 unbounded=0
 for file in "$@"; do
   name=$(basename "$file" .c)
   flags=$(sed -n '1s|^// FLAGS: *||p' "$file")
@@ -35,10 +37,11 @@ for file in "$@"; do
   if message=$("$run" ${flags//-D*/} "$work/$name.i" "$work/$name.elf" 2>&1); then
     sed 's/.*for \([0-9]*\) bytes of stack.*/\1/' <<< "$message" > "$work/$name.stack"
     programs+=("$name=$file")
+    case $message in *"no static bound"*) unbounded=$((unbounded + 1)) ;; esac
   else
     refused=$((refused + 1))
     echo "$name: refused: ${message:0:300}"
   fi
 done
-echo "${#programs[@]} programs compiled, $refused refused"
+echo "${#programs[@]} programs compiled, $unbounded of them without a static bound for the stack, $refused refused"
 python3 "$repo/tests/aarch64-elf.py" "$work" "${programs[@]}"
