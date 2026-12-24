@@ -35,6 +35,31 @@ IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """Ctypes Cop Csyntax Csem Cstrategy Clight SimplExpr SimplExprspec
                 SimplLocals Csharpminor Cshmgen Cminorgen Ctyping Initializers""".split()}
 
+# The unverified front end from preprocessed text to CompCert C, with the data
+# model and the builtins of the target in place of those of x86-64. Tests and
+# lemmas about the x86-64 configuration are left out. The parser is shared.
+CPARSER = """Cutil Ceval Checks Cleanup Cprint Elab ExtendedAsm PackedStructs Rename
+    StructPassing SwitchNorm Transform Unblock""".split()
+IMPORTS |= {f"LCC.Cparser.{m}": f"import LCC.ARM.Upper.Cparser.{m}" for m in CPARSER}
+IMPORTS |= {"LCC.Cparser.Machine": "import LCC.ARM.Upper.Cparser.Machine",
+            "LCC.X86.Machregsaux": "import LCC.ARM.Upper.Cparser.Machine",
+            "LCC.Cfrontend.C2C": "import LCC.ARM.Upper.C2C",
+            "LCC.Cfrontend.CPragmas": "import LCC.ARM.Upper.CPragmas",
+            "LCC.Backend.AisAnnot": "import LCC.ARM.Upper.AisAnnot",
+            "LCC.Debug.DebugInformation": "import LCC.ARM.Upper.DebugInformation"}
+
+
+def cparser(name, source=None, **more):
+    copied = f"Cparser\\.(?:{'|'.join(CPARSER)})\\b|(?:Cfrontend\\.C2C|Cfrontend\\.CPragmas|Debug\\.DebugInformation)\\b"
+    # Several names in a line are replaced one at a time.
+    qualified = [(rf"(?m)^(?!import)(.*)(?<!Upper\.)\bLCC\.({copied})", r"\1LCC.ARM.Upper.\2")] * 4
+    return {"source": source or f"LCC/Cparser/{name}.lean", "untested": True,
+            "regexes": [*qualified, (r"(?<![\w.])Machine\.config\b", "Upper.Cparser.Machine.config"),
+                        (r"(?m)^open LCC\.Cparser$", "open LCC.Cparser LCC.ARM.Upper.Cparser"),
+                        (r"LCC\.Machregsaux\.", "Upper.Machregsaux.")],
+            **more}
+
+
 REGEXES = []
 
 # Operations on values with the same definition in the ARM backend.
@@ -654,4 +679,49 @@ private theorem of_single_to_longu (f : Float32') (n : Int64)
 """, 2),
                   ],
     },
-}
+    "Initializers": {"source": "LCC/Cfrontend/Initializers.lean"},
+    "AisAnnot": cparser("AisAnnot", "LCC/Backend/AisAnnot.lean"),
+    "DebugInformation": cparser("DebugInformation", "LCC/Debug/DebugInformation.lean",
+                                edits=[("open Cparser\nopen Cparser.Cutil\nopen DebugTypes\n",
+                                        "open LCC.Cparser LCC.ARM.Upper.Cparser\nopen LCC.ARM.Upper.Cparser.Cutil\n"
+                                        "open LCC.Debug LCC.Debug.DebugTypes\n"),
+                                       ("Int × BuiltinArg Int", "Int × LCC.BuiltinArg Int", None)]),
+    "CPragmas": cparser("CPragmas", "LCC/Cfrontend/CPragmas.lean",
+                        **{"namespace": "LCC.Cfrontend.CPragmas", "as": "Cfrontend.CPragmas"}),
+    # The builtins of the target are in Cparser/Machine.lean.
+    "C2C": cparser("C2C", "LCC/Cfrontend/C2C.lean", drop=["pragmaScopeCheck"],
+                   cut=[("/-! ## Processor-dependent builtins (`x86/CBuiltins.ml`) -/\n",
+                         "/-! ## The builtin environment -/")],
+                   edits=[("open LCC.Debug\n", "open LCC.Debug LCC.ARM.Upper.Debug\n"),
+                          ("open LCC.Ctypes LCC.Csyntax LCC.Cop\n",
+                           "open LCC.ARM.Upper.Ctypes LCC.ARM.Upper.Csyntax LCC.ARM.Upper.Cop\n")]),
+    # In the source, the passes come with the parser.
+    "FrontendHook": cparser("FrontendHook", "LCC/Driver/FrontendHook.lean",
+                            namespace="LCC.Driver.FrontendHook",
+                            imports=[f"LCC.ARM.Upper.Cparser.{m}" for m in
+                                     ("Unblock", "SwitchNorm", "PackedStructs", "StructPassing", "Rename")]),
+} | {f"Cparser/{m}": cparser(m, **{"namespace": f"LCC.Cparser.{m}", "as": f"Cparser.{m}"})
+     for m in CPARSER}
+# In the source the names of Cabs.lean take precedence over those of C.lean,
+# because they are in the enclosing namespace.
+MODULES["Cparser/Elab"]["prelude"] = PRELUDE + """
+namespace Cparser
+export LCC.Cparser (string char_code loc floatInfo encoding structOrUnion typeSpecifier storage
+  cvspec funspec spec_elem decl_type parameter field_group name init_name binary_operator
+  unary_operator expression constant init_expression initwhat attribute' gcc_attribute
+  gcc_attribute_word init_name_group name_group type_name generic_assoc asm_operand asm_flag
+  definition statement for_clause isStatic isExtern isInline isTypedef get_definitionloc
+  get_statementloc string_of_loc format_loc)
+end Cparser
+"""
+# The AArch64 copy corrects the same two defects of the source: %[name] was
+# not recognised, and `return` left the whole function, so that a call of an
+# undeclared function was replaced by the function's name.
+MODULES["Cparser/ExtendedAsm"]["edits"] = [("x86_hooks", "arm_hooks", None),
+                                           ('s!"0({argument})"', 's!"[{argument}, #0]"'),
+                                           ("  | c :: rest =>\n      if is_identifier_start c then",
+                                            "  | '[' :: c :: rest =>\n      if is_identifier_start c then"),
+                                           ("        none\n  | [] => none", "        none\n  | _ => none")]
+MODULES["Cparser/Elab"]["edits"] = [
+    ("return (⟨.EVar id, ty⟩, env)\n            else elabExprFuel",
+     "pure (⟨.EVar id, ty⟩, env)\n            else elabExprFuel")]
