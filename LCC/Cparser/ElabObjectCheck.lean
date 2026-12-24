@@ -95,10 +95,10 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       CSemantics.Scalars.literal k' n = number k m →
       typeOf W.env ρ (.CONSTANT (.CONST_INT s)) = W.names.type ty →
       TypedExpr ρ (.CONSTANT (.CONST_INT s)) (.mk (.EConst (.CInt n k' s')) ty)
-  | char {c s' m n k' ty} : Scalars.character c = some m →
-      CSemantics.Scalars.literal k' n = number .IInt m →
-      typeOf W.env ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) = W.names.type ty →
-      TypedExpr ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) (.mk (.EConst (.CInt n k' s')) ty)
+  | char {enc cs s' m n k k' ty} : charConstant enc cs = some (m, k) →
+      CSemantics.Scalars.literal k' n = number k m →
+      typeOf W.env ρ (.CONSTANT (.CONST_CHAR enc cs)) = W.names.type ty →
+      TypedExpr ρ (.CONSTANT (.CONST_CHAR enc cs)) (.mk (.EConst (.CInt n k' s')) ty)
   | real {f f' k t v ty} : floating f = some (t, v) → CSemantics.Objects.real f' k = some v →
       typeOf W.env ρ (.CONSTANT (.CONST_FLOAT f)) = W.names.type ty →
       TypedExpr ρ (.CONSTANT (.CONST_FLOAT f)) (.mk (.EConst (.CFloat f' k)) ty)
@@ -112,7 +112,7 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
       CSemantics.Scalars.literal .IInt n' = number .IInt n →
       typeOf W.env ρ (.VARIABLE x) = W.names.type ty →
       TypedExpr ρ (.VARIABLE x) (.mk (.EConst (.CEnum i n')) ty)
-  | sizeofExpr {a u ty} : sized W.env (typeOf W.env ρ a) = W.names.type u →
+  | sizeofExpr {a u ty} : sized W.env (typeOf ρ.env ρ a) = W.names.type u →
       typeOf W.env ρ (.EXPR_SIZEOF a) = W.names.type ty →
       TypedExpr ρ (.EXPR_SIZEOF a) (.mk (.ESizeof u) ty)
   | sizeofType {n u ty} : sized W.env (typeName ρ n) = W.names.type u →
@@ -225,12 +225,12 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
           verify (P := CSemantics.Scalars.literal k' n = number k m) >>= fun h =>
           verify (P := typeOf W.env ρ (.CONSTANT (.CONST_INT s)) = W.names.type ty) >>= fun hy =>
           some ⟨.const hl h.down hy.down⟩
-  | .CONSTANT (.CONST_CHAR .EncNone [c]), .mk (.EConst (.CInt n k' _)) ty =>
-      match hl : Scalars.character c with
+  | .CONSTANT (.CONST_CHAR enc cs), .mk (.EConst (.CInt n k' _)) ty =>
+      match hl : charConstant enc cs with
       | none => none
-      | some m =>
-          verify (P := CSemantics.Scalars.literal k' n = number .IInt m) >>= fun h =>
-          verify (P := typeOf W.env ρ (.CONSTANT (.CONST_CHAR .EncNone [c])) = W.names.type ty)
+      | some (m, k) =>
+          verify (P := CSemantics.Scalars.literal k' n = number k m) >>= fun h =>
+          verify (P := typeOf W.env ρ (.CONSTANT (.CONST_CHAR enc cs)) = W.names.type ty)
             >>= fun hy =>
           some ⟨.char hl h.down hy.down⟩
   | .CONSTANT (.CONST_FLOAT f), .mk (.EConst (.CFloat f' k)) ty =>
@@ -260,7 +260,7 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
           some ⟨.enumerator hx h.down hy.down⟩
       | _ => none
   | .EXPR_SIZEOF a, .mk (.ESizeof u) ty =>
-      verify (P := sized W.env (typeOf W.env ρ a) = W.names.type u) >>= fun h =>
+      verify (P := sized W.env (typeOf ρ.env ρ a) = W.names.type u) >>= fun h =>
       verify (P := typeOf W.env ρ (.EXPR_SIZEOF a) = W.names.type ty) >>= fun hy =>
       some ⟨.sizeofExpr h.down hy.down⟩
   | .TYPE_SIZEOF n, .mk (.ESizeof u) ty =>

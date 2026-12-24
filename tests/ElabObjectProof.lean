@@ -88,6 +88,8 @@ private def file (path : String) (expected : Int) : IO Unit := do
 #eval file "tests/elab/asserted.c" 18
 #eval file "tests/elab/blank.c" 11
 #eval file "tests/elab/blockdecl.c" 44
+#eval file "tests/elab/characters.c" 173
+#eval file "tests/elab/composite.c" 159
 #eval file "tests/elab/designated.c" 78
 #eval file "tests/elab/elision.c" 73
 #eval file "tests/elab/float.c" 88
@@ -187,6 +189,9 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "incomplete.c" "struct p; int main(void) { return sizeof(struct p); }"
 #eval reject "void-value.c" "void f(void) { } int main(void) { return f(); }"
 
+#eval reject "narrow-prototype.c" "int f(char x) { return x; } int main(void) { int f(); return f(1); }"
+#eval reject "wide-escape.c" "int main(void) { return u'\\x10000'; }"
+
 -- The types of the semantics do not tell whether these associations fit.
 #eval reject "long-or-longer.c" "int main(void) { long x = 1; return _Generic(x, long: 1, long long: 2, default: 3); }"
 #eval reject "longer.c" "int main(void) { long long x = 1; return _Generic(x, long: 1, default: 3); }"
@@ -257,6 +262,8 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "association.c" "int main(void) { return _Generic(1.0f, float: 1, default: 2); }" "int main(void) { return _Generic(1.0, float: 1, default: 2); }"
 #eval altered "old-style.c" "int f(a, b) int a, b; { return a; } int main(void) { return f(1, 2); }" "int f(b, a) int a, b; { return a; } int main(void) { return f(1, 2); }"
 #eval altered "old-width.c" "int f(a) char a; { return a; } int main(void) { return f(300); }" "int f(a) short a; { return a; } int main(void) { return f(300); }"
+#eval altered "prefix.c" "int main(void) { return -1 < u'a'; }" "int main(void) { return -1 < U'a'; }"
+#eval altered "characters.c" "int main(void) { return 'ab'; }" "int main(void) { return 'ba'; }"
 #eval altered "hidden.c" "static int a = 1; int b = 2; int main(void) { return b; }" "int a = 1; int b = 2; int main(void) { return b; }"
 #eval altered "used.c" "static int a = 1, b = 2; int main(void) { return a; }" "static int a = 1, b = 2; int main(void) { return b; }"
 #eval altered "shadowed.c" "struct s { int a; } x; int main(void) { struct s { char a[9]; } y; return sizeof(struct s) + sizeof y; }"

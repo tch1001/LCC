@@ -82,7 +82,7 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
       match (do
         guard (as.all isHint)
         let (t, c) ← s.type T.scope
-        initialized T.scope t c d i) with
+        T.scope.named x t c d i) with
       | none =>
           guard (isBare i && (s.storage = .typedef || s.storage = .extern || declaresFunction d))
           return { T with scope := ← T.scope.declare x .unknown, hidden }
@@ -122,13 +122,6 @@ def oldParam (x : String) : List definition → Option (List spec_elem × decl_t
           | _ => none with
       | some d => some (ss, d)
       | none => oldParam x ds
-  | _ => none
-
-/-- The type that the default argument promotions give to `t`, if it is
-    another one. -/
-def widened : Ty → Option typeSpecifier
-  | .Tint .I8 .. | .Tint .I16 .. | .Tint .IBool .. => some .Tint
-  | .Tfloat .F32 _ => some .Tdouble
   | _ => none
 
 /-- The new parameters, and the declarations of the old ones. -/

@@ -202,10 +202,22 @@ def resultType (t : Ty) : Option Ty :=
   | none, .fun_case_f _ r _ => some r
   | none, _ => none
 
+/-- The value and type of a character constant (6.4.4.4). Several characters
+    without a prefix are the digits of a number in base 256. -/
+def charConstant : encoding → List char_code → Option (Int × Kind)
+  | .EncNone, [c] => do return (← character c, .IInt)
+  | .EncNone, cs => do
+      guard (2 ≤ cs.length && cs.length ≤ 4 && cs.all (· < 256))
+      return (Int.ofNat (cs.foldl (· * 256 + ·) 0), .IInt)
+  | .EncWide, [c] => do guard (c < 2 ^ 32); return (Int.ofNat c, Machine.config.wchar_ikind)
+  | .EncU16, [c] => do guard (c < 2 ^ 16); return (Int.ofNat c, .IUShort)
+  | .EncU32, [c] => do guard (c < 2 ^ 32); return (Int.ofNat c, .IUInt)
+  | _, _ => none
+
 /-- A constant zero, which next to a pointer stands for the null pointer. -/
 def isZero : expression → Bool
   | .CONSTANT (.CONST_INT s) => (literal s).any (·.1 == 0)
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => c == 0
+  | .CONSTANT (.CONST_CHAR enc cs) => (charConstant enc cs).any (·.1 == 0)
   | _ => false
 
 def pointerToVoid : Ty := .Tpointer .Tvoid Ctypes.noattr
@@ -364,7 +376,9 @@ def constant (ρ : Scope) : expression → Option (Ty × Val)
   | .CONSTANT (.CONST_INT s) => do
       let (n, k) ← literal s
       return (machineType k, number k n)
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => do return (int, number .IInt (← character c))
+  | .CONSTANT (.CONST_CHAR enc cs) => do
+      let (n, k) ← charConstant enc cs
+      return (machineType k, number k n)
   | .CONSTANT (.CONST_FLOAT f) => floating f
   | .VARIABLE x =>
       match ρ.find x with
@@ -413,7 +427,7 @@ decreasing_by all_goals (simp_wf <;> omega)
     pointer. C fixes it without evaluation. -/
 def typeOf (ce : Ctypes.composite_env) (ρ : Scope) : expression → Option Ty
   | .CONSTANT (.CONST_INT s) => do return machineType (← literal s).2
-  | .CONSTANT (.CONST_CHAR .EncNone [_]) => some int
+  | .CONSTANT (.CONST_CHAR enc cs) => do return machineType (← charConstant enc cs).2
   | .CONSTANT (.CONST_FLOAT f) => do return (← floating f).1
   | .CONSTANT (.CONST_STRING .EncNone cs) => some (stringType cs)
   | .VARIABLE x =>

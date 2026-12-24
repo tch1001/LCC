@@ -13,7 +13,7 @@ import LCC.Cparser.ObjectRun
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open Scalars (machineType literal number character)
+open Scalars (machineType literal number)
 open CSemantics.Objects (Item Out Log Oracle Composites apart effects after rvalue converted
   assign evalUnary evalBinary evalConditional evalCall evalMore)
 
@@ -120,8 +120,9 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
   | .CONSTANT (.CONST_INT s) => do
       let (n, k) ← literal s
       return (.value (number k n), m, [])
-  | .CONSTANT (.CONST_CHAR .EncNone [c]) => do
-      return (.value (number .IInt (← character c)), m, [])
+  | .CONSTANT (.CONST_CHAR enc cs) => do
+      let (n, k) ← charConstant enc cs
+      return (.value (number k n), m, [])
   | .CONSTANT (.CONST_FLOAT f) => do return (.value (← floating f).2, m, [])
   | .CONSTANT (.CONST_STRING .EncNone cs) => do
       return (.place (← Γ.literal (text cs)) POfs.zero, m, [])
@@ -131,7 +132,7 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       | some (.constant n) => some (.value (number .IInt n), m, [])
       | _ => none
   | .EXPR_SIZEOF a => do
-      let t ← sized Γ.env (typeOf Γ.env ρ a)
+      let t ← sized Γ.env (typeOf ρ.env ρ a)
       return (.value (Vptrofs (POfs.repr (Ctypes.sizeof Γ.env t))), m, [])
   | .TYPE_SIZEOF n => do
       let t ← sized Γ.env (typeName ρ n)
