@@ -1,0 +1,152 @@
+01_return42 apple expanded 65552
+01_return42 linux expanded 65552
+02_arith apple expanded 65552
+02_arith linux expanded 65552
+03_if_while apple expanded 65552
+03_if_while linux expanded 65552
+04_for_break_continue apple expanded 65552
+04_for_break_continue linux expanded 65552
+05_switch apple expanded 65584
+05_switch linux expanded 65584
+06_goto apple expanded 65552
+06_goto linux expanded 65552
+07_args apple expanded 65584
+07_args linux expanded 65584
+08_recursion apple run, expanded 66208
+08_recursion linux run, expanded 66208
+09_arrays apple expanded 65600
+09_arrays linux expanded 65600
+10_pointers apple expanded 65600
+10_pointers linux expanded 65600
+11_struct_value apple results, expanded 65632
+11_struct_value linux results, expanded 65632
+12_struct_ptr apple expanded 65616
+12_struct_ptr linux expanded 65616
+13_globals_init apple expanded 65552
+13_globals_init linux expanded 65552
+14_strings_write apple expanded 65568
+14_strings_write linux expanded 65568
+15_printf apple calls, expanded 65584
+15_printf linux calls, expanded 65552
+16_longlong apple expanded 65552
+16_longlong linux expanded 65552
+17_unsigned apple expanded 65552
+17_unsigned linux expanded 65552
+18_float apple expanded 65584
+18_float linux expanded 65584
+19_bitfields apple refused: Elab: outside of the fragment
+19_bitfields linux refused: Elab: outside of the fragment
+20_sizeof_casts apple expanded 65552
+20_sizeof_casts linux expanded 65552
+21_compound_literal apple refused: Elab: outside of the fragment
+21_compound_literal linux refused: Elab: outside of the fragment
+22_varargs apple refused: Elab: outside of the fragment
+22_varargs linux refused: Elab: outside of the fragment
+23_static_extern apple expanded 65552
+23_static_extern linux expanded 65552
+24_const_typedef_enum apple expanded 65584
+24_const_typedef_enum linux expanded 65584
+25_sieve apple expanded 65552
+25_sieve linux expanded 65552
+26_bubblesort apple expanded 65552
+26_bubblesort linux expanded 65552
+27_strreverse apple expanded 65616
+27_strreverse linux expanded 65616
+28_queens apple run, expanded 65840
+28_queens linux run, expanded 65840
+29_nested_struct_union apple expanded 65600
+29_nested_struct_union linux expanded 65600
+30_string_ops apple expanded 65600
+30_string_ops linux expanded 65600
+31_func_ptr_table apple run, expanded 65584
+31_func_ptr_table linux run, expanded 65584
+32_shift_promote apple expanded 65552
+32_shift_promote linux expanded 65552
+33_array2d apple expanded 65552
+33_array2d linux expanded 65552
+34_ternary_comma apple expanded 65552
+34_ternary_comma linux expanded 65552
+35_logic_shortcircuit apple expanded 65584
+35_logic_shortcircuit linux expanded 65584
+36_aes apple calls, expanded 65728
+36_aes linux calls, expanded 65712
+40_mandelbrot apple calls, expanded 65616
+40_mandelbrot linux calls, expanded 65600
+42_nsieve apple calls, expanded 65616
+42_nsieve linux calls, expanded 65600
+43_nsievebits apple calls, expanded 65616
+43_nsievebits linux calls, expanded 65600
+48_vm apple calls, expanded 65616
+48_vm linux calls, expanded 65600
+49_hashtable apple refused: undefined, or a function without a model
+49_hashtable linux refused: undefined, or a function without a model
+50_qsort_callback apple refused: Elab: outside of the fragment
+50_qsort_callback linux refused: Elab: outside of the fragment
+51_miniprintf apple refused: Elab: outside of the fragment
+51_miniprintf linux refused: Elab: outside of the fragment
+52_strlib apple calls, expanded 65664
+52_strlib linux calls, expanded 65648
+53_matrix apple results, calls, expanded 65744
+53_matrix linux results, calls, expanded 65696
+54_unions_bits apple refused: Elab: outside of the fragment
+54_unions_bits linux refused: Elab: outside of the fragment
+55_longlong apple calls, expanded 65648
+55_longlong linux calls, expanded 65600
+56_overflow apple calls, expanded 65616
+56_overflow linux calls, expanded 65584
+57_floatconv apple refused: undefined, or a function without a model
+57_floatconv linux refused: undefined, or a function without a model
+58_switch apple refused: C-to-C passes
+58_switch linux refused: C-to-C passes
+59_statemachine apple calls, expanded 65632
+59_statemachine linux calls, expanded 65600
+60_recursion apple refused: undefined, or a function without a model
+60_recursion linux refused: undefined, or a function without a model
+61_storage apple refused: Elab: outside of the fragment
+61_storage linux refused: Elab: outside of the fragment
+62_initializers apple refused: Elab: outside of the fragment
+62_initializers linux refused: Elab: outside of the fragment
+63_bool_inline apple refused: Elab: outside of the fragment
+63_bool_inline linux refused: Elab: outside of the fragment
+64_knr apple refused: Elab: outside of the fragment
+64_knr linux refused: Elab: outside of the fragment
+65_macros apple refused: Elab: outside of the fragment
+65_macros linux refused: Elab: outside of the fragment
+66_layout_bounds apple refused: Elab: outside of the fragment
+66_layout_bounds linux refused: Elab: outside of the fragment
+67_builtin_ops apple refused: C2C
+67_builtin_ops linux refused: C2C
+68_memcpy_aligned apple refused: Elab: outside of the fragment
+68_memcpy_aligned linux refused: Elab: outside of the fragment
+69_side_effect_lvalues apple refused: undefined, or a function without a model
+69_side_effect_lvalues linux refused: undefined, or a function without a model
+70_tailcalls apple run, expanded 65712
+70_tailcalls linux run, expanded 65696
+71_pointer_qualifiers apple calls, expanded 65840
+71_pointer_qualifiers linux calls, expanded 65792
+72_c11_alignas apple refused: Elab: outside of the fragment
+72_c11_alignas linux refused: Elab: outside of the fragment
+73_abi_mixed_args apple calls, expanded 65600
+73_abi_mixed_args linux calls, expanded 65600
+74_abi_scalar_returns apple refused: C2C
+74_abi_scalar_returns linux refused: C2C
+75_varargs_promotions apple refused: Elab: outside of the fragment
+75_varargs_promotions linux refused: Elab: outside of the fragment
+76_varargs_register_spill apple refused: Elab: outside of the fragment
+76_varargs_register_spill linux refused: Elab: outside of the fragment
+77_struct_roundtrip apple results, calls, expanded 65872
+77_struct_roundtrip linux results, calls, expanded 65824
+78_struct_indirect_return apple results, run, expanded 65840
+78_struct_indirect_return linux results, run, expanded 65792
+79_float_conversion_edges apple calls, expanded 65696
+79_float_conversion_edges linux calls, expanded 65648
+80_volatile_accesses apple refused: Elab: outside of the fragment
+80_volatile_accesses linux refused: Elab: outside of the fragment
+81_indirect_mixed_calls apple refused: C2C
+81_indirect_mixed_calls linux refused: C2C
+82_builtin_boundaries apple refused: Elab: outside of the fragment
+82_builtin_boundaries linux refused: Elab: outside of the fragment
+83_preprocessor_rescan apple calls, expanded 65632
+83_preprocessor_rescan linux calls, expanded 65568
+84_preprocessor_conditionals apple calls, expanded 65600
+84_preprocessor_conditionals linux calls, expanded 65552

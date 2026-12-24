@@ -8,7 +8,7 @@ import LCC.AArch64.EvalProof
 namespace LCC.AArch64.Stackingproof
 open Bounds Separation
 
-variable [abi : ABI]
+variable [abi : ABI] [Mach.Origin]
 
 section Preservation
 
@@ -19,16 +19,19 @@ include TRANSF
 private abbrev ge := Genv.globalenv prog
 private abbrev tge := Genv.globalenv tprog
 
+omit [Mach.Origin] in
 /-- Global symbols are unchanged by stacking. -/
 theorem symbols_preserved (id : Ident) :
     Genv.find_symbol (tge tprog) id = Genv.find_symbol (ge prog) id :=
   Genv.find_symbol_transf_partial Stacking.transf_fundef TRANSF id
 
+omit [Mach.Origin] in
 /-- The source and target symbol environments are equivalent. -/
 theorem senv_preserved :
     Senv.equiv (Genv.to_senv (ge prog)) (Genv.to_senv (tge tprog)) :=
   Genv.senv_transf_partial Stacking.transf_fundef TRANSF
 
+omit [Mach.Origin] in
 /-- Lookup by value returns a translated function. -/
 theorem functions_translated {v : Val} {f : Linear.fundef}
     (hfind : Genv.find_funct (ge prog) v = some f) :
@@ -36,6 +39,7 @@ theorem functions_translated {v : Val} {f : Linear.fundef}
       Stacking.transf_fundef f = .ok tf :=
   Genv.find_funct_transf_partial Stacking.transf_fundef TRANSF hfind
 
+omit [Mach.Origin] in
 /-- Lookup by code pointer returns a translated function. -/
 theorem function_ptr_translated {b : Block} {f : Linear.fundef}
     (hfind : Genv.find_funct_ptr (ge prog) b = some f) :
@@ -43,6 +47,7 @@ theorem function_ptr_translated {b : Block} {f : Linear.fundef}
       Stacking.transf_fundef f = .ok tf :=
   Genv.find_funct_ptr_transf_partial Stacking.transf_fundef TRANSF hfind
 
+omit [Mach.Origin] in
 omit TRANSF in
 /-- Function signatures are preserved by the partial fundef translation. -/
 theorem sig_preserved {f : Linear.fundef} {tf : Mach.fundef}
@@ -64,6 +69,7 @@ theorem sig_preserved {f : Linear.fundef} {tf : Mach.fundef}
       subst tf
       rfl
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 /-- A global environment assertion fixes every symbol address under its
 memory injection. -/
@@ -87,6 +93,7 @@ theorem symbol_address_inject_self {j : Meminj} {m : Mem}
             have hz : POfs.repr (0 : Int) = POfs.zero := rfl
             rw [hz, POfs.add_zero])
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem inject_ptr_source_inv {j : Meminj} {b : Block}
     {ofs : Ptrofs} {v : Val} (h : Val.inject j (.Vptr b ofs) v) :
@@ -97,6 +104,7 @@ private theorem inject_ptr_source_inv {j : Meminj} {b : Block}
   | inject_ptr _ _ b' ofs' delta hmap hoff =>
       exact ⟨b', ofs', delta, rfl, hmap, hoff⟩
 
+omit [Mach.Origin] in
 /-- Function designators evaluated through injected registers or preserved
 symbols resolve to translated target functions. -/
 theorem find_function_translated {j : Meminj} {ls : Locmap.t}
@@ -269,6 +277,7 @@ theorem transl_external_arguments {j : Meminj}
 
 /-! ### Preservation of builtin arguments -/
 
+omit [Mach.Origin] in
 omit TRANSF in
 /-- Evaluation of one builtin argument is preserved by frame translation
 and memory injection. -/
@@ -412,6 +421,7 @@ theorem transl_builtin_arg_correct {f : Linear.Function}
         EvalBuiltinArg.eval_BA_addptr _ _ _ _ heval₁ heval₂,
         Val.addl_inject j _ _ _ _ hinj₁ hinj₂⟩
 
+omit [Mach.Origin] in
 omit TRANSF in
 /-- Evaluation of a list of builtin arguments is preserved. -/
 theorem transl_builtin_args_correct {f : Linear.Function}
@@ -512,12 +522,14 @@ inductive match_states : Linear.State → Mach.State → Prop where
           (globalenv_inject (ge prog) j))).m_pred m') :
       match_states (.Returnstate cs ls m) (.Returnstate cs' rs m')
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem inject_int_source_inv {j : Meminj} {n : Int32} {v : Val}
     (h : Val.inject j (.Vint n) v) : v = .Vint n := by
   cases h
   rfl
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem suffix_tail {A : Type u} {x : A} {xs ys : List A}
     (h : x :: xs <:+ ys) : xs <:+ ys := by
@@ -525,12 +537,14 @@ private theorem suffix_tail {A : Type u} {x : A} {xs ys : List A}
   refine ⟨pre ++ [x], ?_⟩
   simpa [List.append_assoc] using hp
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem suffix_head_mem {A : Type u} {x : A} {xs ys : List A}
     (h : x :: xs <:+ ys) : x ∈ ys := by
   rcases h with ⟨pre, rfl⟩
   exact List.mem_append.mpr (.inr (List.mem_cons_self))
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem genv_symbol_address_inject_self {j : Meminj} {m : Mem}
     (hglobal : (globalenv_inject (ge prog) j).m_pred m)
@@ -551,6 +565,7 @@ private theorem genv_symbol_address_inject_self {j : Meminj} {m : Mem}
             have hz : POfs.repr (0 : Int) = POfs.zero := rfl
             rw [hz, POfs.add_zero])
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem eval_operation_inject_mem {j : Meminj} {m m' : Mem}
     {sp₁ sp₂ : Val} {op : Operation} {vl₁ vl₂ : List Val} {v : Val}
@@ -563,6 +578,7 @@ private theorem eval_operation_inject_mem {j : Meminj} {m m' : Mem}
   exact eval_operation_inject (genv_symbol_address_inject_self prog hglobal)
     hmem hsp hvals heval
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem eval_addressing_inject_mem {j : Meminj} {m' : Mem}
     {sp₁ sp₂ : Val} {addr : Addressing} {vl₁ vl₂ : List Val} {v : Val}
@@ -575,6 +591,7 @@ private theorem eval_addressing_inject_mem {j : Meminj} {m' : Mem}
   exact eval_addressing_inject (genv_symbol_address_inject_self prog hglobal)
     hsp hvals heval
 
+omit [Mach.Origin] in
 omit TRANSF abi in
 private theorem inject_lessdef_right {j : Meminj} {v v₁ v₂ : Val}
     (hinj : Val.inject j v v₁) (hless : Val.lessdef v₁ v₂) :
@@ -1958,6 +1975,7 @@ theorem transf_final_states {st₁ : Linear.State} {st₂ : Mach.State}
               exact .final_state_intro rs m' .R0 result hloc
                 (inject_int_source_inv hinj)
 
+omit [Mach.Origin] in
 /-- Every source fundef in a successfully matched program passes the Linear
 type checker. -/
 theorem wt_prog : Lineartyping.wt_program prog := by

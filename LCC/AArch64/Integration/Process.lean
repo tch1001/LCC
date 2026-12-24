@@ -1,0 +1,343 @@
+/-
+  Programs that use `putchar` and `exit`, as processes of the A64 machine.
+
+  The proofs about the C text use the semantics of external functions in which
+  `putchar` succeeds and shows its byte. The process calls the kernel, which
+  may give other answers. A program with this semantics takes the same steps
+  with the one of `SystemCalls`, for a kernel that writes every byte.
+
+  In all languages before the machine `exit` returns, as the semantics of
+  external functions cannot say otherwise. `running` describes the process as
+  Linux runs it: it ends with the system call, and what the program would do
+  afterwards does not matter.
+-/
+import LCC.AArch64.MachineCompiler
+import LCC.AArch64.OneRun
+import LCC.AArch64.Cfrontend.C2CObjectWiden
+import LCC.AArch64.Cparser.ObjectBuiltin
+import LCC.AArch64.Integration.ExtraCall
+
+namespace LCC.AArch64.Integration
+open Smallstep Machine
+open Cparser.CSemantics (Objects.Library)
+
+/-! ## The library -/
+
+/-- `putchar` with success, and `exit`. -/
+def system : Objects.Library := fun name _ args =>
+  match name, args with
+  | "putchar", [.int n] => .done ⟨.Vint (SystemCalls.lowByte n), some (name, [.EVint (SystemCalls.lowByte n)])⟩
+  | "exit", [.int n] => .done ⟨.Vundef, some (name, [.EVint (SystemCalls.lowByte n)])⟩
+  | _, _ => .fail
+
+/-- The same with all builtin functions. -/
+def device : Objects.Library := system.builtins
+
+theorem agrees_device [ABI] : @Cfrontend.C2CProof.Objects.Agrees device.calls device.model := .builtins _
+
+/-- What a program does up to its first `exit`: the bytes that it writes, and
+    the status. -/
+def outcome : Trace → Option (List Int32 × Int32)
+  | .Event_annot "putchar" [.EVint n] :: t => (outcome t).map fun (l, r) => (n :: l, r)
+  | .Event_annot "exit" [.EVint n] :: _ => some ([], n)
+  | _ => none
+
+/-! ## Two meanings of external functions -/
+
+/-- The event of a function of the library as a system call that succeeds. -/
+def asCall : Event → Event
+  | .Event_annot name args => .Event_syscall name args (.EVint 1)
+  | e => e
+
+/-- The system calls that write these bytes, one by one. -/
+def writes (bytes : List Int32) : Trace := bytes.map fun n => .Event_syscall "putchar" [.EVint n] (.EVint 1)
+
+theorem outcome_calls {t : Trace} {bytes : List Int32} {status : Int32} (h : outcome t = some (bytes, status)) :
+    ∃ rest, t.map asCall = writes bytes ++ .Event_syscall "exit" [.EVint status] (.EVint 1) :: rest := by
+  induction t generalizing bytes with
+  | nil => contradiction
+  | cons e t ih =>
+    unfold outcome at h
+    split at h <;> try contradiction
+    · rename_i eq
+      cases eq
+      obtain ⟨⟨l, r⟩, h, eq⟩ := Option.map_eq_some_iff.mp h
+      cases eq
+      obtain ⟨rest, e⟩ := ih h
+      exact ⟨rest, by rw [List.map_cons, e]; rfl⟩
+    · rename_i eq
+      cases eq
+      cases h
+      exact ⟨_, rfl⟩
+
+/-- Functions with a meaning of their own that makes no events. -/
+def quiet : ExternalFunction → Bool
+  | .EF_builtin name sg | .EF_runtime name sg => (lookup_builtin_function name sg).isSome || (ExtraBuiltin.lookup name sg).isSome
+  | .EF_malloc | .EF_free | .EF_memcpy .. | .EF_debug .. => true
+  | _ => false
+
+theorem system_plain : Plain system := by
+  intro name h sg args
+  simp only [extraBuiltins, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem quiet_call [ABI] {ef : ExternalFunction} (h : quiet ef) {ge : Senv.T} {vs : List Val}
+    {m m' : Mem} {t : Trace} {v : Val} (call : @external_call device.calls ef ge vs m t v m') :
+    t = E0 ∧ @external_call SystemCalls.externalCalls ef ge vs m t v m' := by
+  cases ef <;> try contradiction
+  case EF_builtin name sg | EF_runtime name sg =>
+    simp only [external_call, builtin_or_external_sem] at call ⊢
+    cases hf : lookup_builtin standard_builtin_sig name sg standard_builtin_table with
+    | some f =>
+      rw [hf] at call
+      exact ⟨by cases call; rfl, call⟩
+    | none =>
+      rw [hf] at call
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (show (ExtraBuiltin.lookup name sg).isSome = true by simpa [quiet, hf] using h)
+      obtain ⟨Z, model, rfl⟩ := call
+      obtain ⟨rfl, rfl, value⟩ := extra_call system_plain hb model
+      refine ⟨rfl, ?_⟩
+      change SystemCalls.function name sg ge vs _ _ _ _
+      rw [SystemCalls.function_extra hb]
+      exact .intro _ _ _ value
+  all_goals exact ⟨by cases call <;> rfl, call⟩
+
+/-- `putchar` and `exit` with their types. -/
+def isService : ExternalFunction → Bool
+  | .EF_external name sg => (name == "putchar" || name == "exit") && (SystemCalls.service name sg).isSome
+  | _ => false
+
+/-- All that the program calls has a meaning in `SystemCalls`. -/
+def onlyServices (p : Asm.Program) : Bool :=
+  (functions (LCC.Genv.globalenv p)).all (fun (_, f) => f.fn_code.all fun
+    | .Pbuiltin ef _ _ => quiet ef
+    | _ => true) &&
+  (externals (LCC.Genv.globalenv p)).all fun (_, ef) => isService ef
+
+variable [abi : ABI]
+
+theorem service_call {ef : ExternalFunction} (h : isService ef) {ge : Senv.T} {vs : List Val} {m m' : Mem}
+    {t : Trace} {v : Val} (call : @external_call device.calls ef ge vs m t v m') :
+    @external_call SystemCalls.externalCalls ef ge vs m (t.map asCall) v m' := by
+  cases ef <;> try contradiction
+  rename_i name sg
+  simp only [isService, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  obtain ⟨names, h⟩ := h
+  obtain ⟨sv, service⟩ := Option.isSome_iff_exists.mp h
+  obtain ⟨len, -, -⟩ := SystemCalls.service_args service
+  obtain ⟨Z, model, rfl⟩ := call
+  obtain ⟨as, answer, Y, has, run, -, rfl, rfl, rfl⟩ := Cparser.CSemantics.Objects.Library.model_iff.mp model
+  have unknown : lookup_builtin_function name sg = none := by
+    cases known : lookup_builtin_function name sg with
+    | none => rfl
+    | some f =>
+      have := Cfrontend.C2CProof.Objects.special_of_known known
+      rcases names with rfl | rfl <;> exact absurd this (by decide)
+  have other : Cparser.CSemantics.Objects.builtinNames.contains name = false := by
+    rcases names with rfl | rfl <;> decide
+  simp only [device, Cparser.CSemantics.Objects.Library.builtins, unknown, other] at run
+  have one : ∃ n, vs = [.Vint n] ∧ as = [.int n] := by
+    cases as with
+    | nil => rcases names with rfl | rfl <;> cases run
+    | cons a as =>
+      cases as with
+      | cons => rcases names with rfl | rfl <;> cases a <;> cases run
+      | nil =>
+        cases a with
+        | int n =>
+          cases vs with
+          | nil => cases has
+          | cons v vs =>
+            rw [List.mapM_cons] at has
+            obtain ⟨a, ha, has⟩ := Option.bind_eq_some_iff.mp has
+            obtain ⟨as, more, has⟩ := Option.bind_eq_some_iff.mp has
+            cases has
+            cases vs with
+            | cons w vs =>
+              rw [List.mapM_cons] at more
+              obtain ⟨_, _, more⟩ := Option.bind_eq_some_iff.mp more
+              obtain ⟨_, _, more⟩ := Option.bind_eq_some_iff.mp more
+              cases more
+            | nil => cases v <;> cases ha; exact ⟨n, rfl, rfl⟩
+        | _ => rcases names with rfl | rfl <;> cases run
+  obtain ⟨n, rfl, rfl⟩ := one
+  rcases names with rfl | rfl
+  · cases run
+    simp only [SystemCalls.service, if_true] at service
+    split at service <;> cases service
+    rename_i ty
+    exact .intro SystemCalls.putchar [n] 1 m' (by simp [SystemCalls.service, ty]) (by rw [(SystemCalls.takes_ok ty).1]; rfl)
+  · cases run
+    have ty : SystemCalls.takes sg [.Xint] .Xvoid = true := by
+      by_contra no
+      simp [SystemCalls.service, no] at service
+    exact .intro SystemCalls.exit [n] 1 m' (by simp [SystemCalls.service, ty]) (by rw [(SystemCalls.takes_ok ty).1]; rfl)
+
+/-! ## Executions -/
+
+section
+variable {a : Archi.AbiKind} {rel : Asm.Relocation} {N : Int} {p : Asm.Program} {s s' : Asm.State} {t : Trace}
+
+theorem service_step (only : onlyServices p)
+    (h : @Expanded.Step device.calls a rel (LCC.Genv.globalenv p) s t s') :
+    @Expanded.Step SystemCalls.externalCalls a rel (LCC.Genv.globalenv p) s (t.map asCall) s' := by
+  simp only [onlyServices, Bool.and_eq_true, List.all_eq_true] at only
+  letI := SystemCalls.externalCalls
+  cases h with
+  | internal b ofs f i rs m rs' m' h₁ h₂ h₃ h₄ h₅ => exact .internal b ofs f i rs m rs' m' h₁ h₂ h₃ h₄ h₅
+  | builtin b ofs f ef args res rs m vargs t v rs' m' lbl body h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h =>
+    have := only.1 _ (mem_functions h₂) (.Pbuiltin ef args res) (by
+      obtain ⟨pre, suf, code, _⟩ := find_split h₃
+      rw [code]
+      simp)
+    obtain ⟨rfl, h₉⟩ := quiet_call this h₉
+    exact .builtin b ofs f ef args res rs m vargs _ v rs' m' lbl body h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h
+  | external b ef args v rs m m₁ t rs' m' h₁ h₂ h₃ h₄ h₅ h₆ h =>
+    exact .external b ef args v rs m m₁ _ rs' m' h₁ h₂ h₃ h₄ h₅ (service_call (only.2 _ (mem_externals h₂)) h₆) h
+
+theorem service_star (only : onlyServices p) (h : Star (@Expanded.Step device.calls a rel) (LCC.Genv.globalenv p) s t s') :
+    Star (@Expanded.Step SystemCalls.externalCalls a rel) (LCC.Genv.globalenv p) s (t.map asCall) s' := by
+  induction h with
+  | refl => exact .refl _
+  | step h _ e ih =>
+    subst e
+    exact .step (service_step only h) ih List.map_append
+
+/-- The program terminates with system calls as its events. -/
+theorem service_terminates (only : onlyServices p) {r : Int32}
+    (h : ProgramBehaves (@Expanded.semantics device.calls a rel N p) (.Terminates t r)) :
+    ProgramBehaves (@Expanded.semantics SystemCalls.externalCalls a rel N p) (.Terminates (t.map asCall) r) := by
+  cases h with
+  | program_runs s _ init run =>
+    cases run with
+    | state_terminates _ _ _ run final =>
+      exact .program_runs _ _ init (.state_terminates _ _ _ (service_star only run) final)
+end
+
+/-! ## The process -/
+
+/-- The process is about to end itself with this status. -/
+inductive Ends (zones : Zones) : MState → Int32 → Prop where
+  | intro {s : MState} (mapped : s.pc ≠ 0) (allowed : Allowed zones s) (word : fetch s = svc) (number : s.x 8 = 94) :
+      Ends zones s (((s.x 0).setWidth 8).setWidth 32)
+
+/-- A process as Linux runs it, with these rights to memory. It terminates
+    with `exit_group`. If it uses memory without the right to do so, it goes
+    wrong. If `main` returns, control goes to address 0, where nothing is
+    mapped, and it goes wrong too. -/
+def running (zones : Zones) (symbols : Senv.T) (start : MState) : Semantics where
+  State := MState
+  Genv := Unit
+  step := fun _ s t s' => ProcessStep zones s t s' ∧ ∀ r, ¬ Ends zones s r
+  initial_state := (· = start)
+  final_state := Ends zones
+  globalenv := ()
+  symbolenv := symbols
+
+omit abi in
+theorem running_determinate (zones : Zones) (symbols : Senv.T) (start : MState) : Determinate (running zones symbols start) where
+  sd_determ _ _ _ _ _ h₁ h₂ := h₁.1.determ h₂.1
+  sd_traces _ _ _ h := h.1.length
+  sd_initial_determ _ _ h₁ h₂ := h₁.trans h₂.symm
+  sd_final_nostep _ r h _ _ h' := h'.2 r h
+  sd_final_determ _ _ _ h₁ h₂ := by cases h₁; cases h₂; rfl
+
+omit abi in
+/-- A run of the process with a call of `exit`, up to this call. -/
+theorem run_until_exit {zones : Zones} {s s' : MState} {t : Trace} (h : Star (fun _ : Unit => ProcessStep zones) () s t s')
+    {bytes : List Int32} {status answer : Int32} {rest : Trace}
+    (e : t = writes bytes ++ .Event_syscall "exit" [.EVint status] (.EVint answer) :: rest) (symbols : Senv.T) (start : MState) :
+    ∃ s₁, (running zones symbols start).Star s (writes bytes) s₁ ∧ Ends zones s₁ status := by
+  induction h generalizing bytes with
+  | refl => cases bytes <;> contradiction
+  | step h _ eq ih =>
+    subst eq
+    cases h with
+    | instruction mapped allowed h =>
+      obtain ⟨s₁, run, final⟩ := ih e
+      refine ⟨s₁, .step ⟨.instruction mapped allowed h, ?_⟩ run rfl, final⟩
+      rintro _ ⟨_, _, word, _⟩
+      rw [advance_svc word] at h
+      contradiction
+    | service mapped allowed word h =>
+      have step := ProcessStep.service mapped allowed word h
+      cases h with
+      | read => cases bytes <;> simp [writes, Eapp] at e
+      | write r number =>
+        cases bytes with
+        | nil => simp [writes, Eapp] at e
+        | cons n bytes =>
+          rw [show ∀ (e : Event) (t : Trace), [e] ** t = e :: t from fun _ _ => rfl] at e
+          injection e with head tail
+          obtain ⟨s₁, run, final⟩ := ih tail
+          cases head
+          refine ⟨s₁, .step ⟨step, ?_⟩ run rfl, final⟩
+          rintro _ ⟨_, _, _, exit⟩
+          exact absurd (number.symm.trans exit) (by decide)
+      | exit r number =>
+        cases bytes with
+        | cons => simp [writes, Eapp] at e
+        | nil =>
+          injection e with head
+          cases head
+          exact ⟨_, .refl _, .intro mapped allowed word number⟩
+
+/-- A kernel that writes every byte. -/
+def writing : World where
+  io _ name _ := if name = "putchar" then some (.EVint 1) else none
+  vload _ _ _ _ := none
+  vstore _ _ _ _ _ := none
+  history := []
+
+omit abi in
+theorem writes_possible (bytes : List Int32) : ∀ w : World, w.io = writing.io → ∃ w', PossibleTrace w (writes bytes) w' := by
+  induction bytes with
+  | nil => exact fun w _ => ⟨w, .possible_trace_nil w⟩
+  | cons b bytes ih =>
+    intro w hw
+    cases h : nextworld_io w "putchar" [.EVint b] with
+    | none => simp [nextworld_io, hw, writing] at h
+    | some x =>
+      obtain ⟨v, w₁⟩ := x
+      have hv : v = .EVint 1 ∧ w₁.io = writing.io := by
+        unfold nextworld_io at h
+        rw [hw] at h
+        cases h
+        exact ⟨rfl, hw⟩
+      obtain ⟨rfl, hw₁⟩ := hv
+      obtain ⟨w', h'⟩ := ih w₁ hw₁
+      exact ⟨w', .possible_trace_cons (.possible_event_syscall _ _ _ _ _ h) h'⟩
+
+/-- **The words in memory as a process.** With a kernel that writes every
+    byte, the process has exactly one behavior: it writes the bytes that the
+    program gives to `putchar`, one by one, and ends with the status that the
+    program gives to `exit`. -/
+theorem process_exact {a : Archi.AbiKind} {N lo : Nat} {p : Asm.Program} {i : Loading} {t : Trace} {r : Int32}
+    (exact_ : ∀ rel, ProgramBehaves (@Expanded.semantics device.calls a rel N p) (.Terminates t r))
+    {bytes : List Int32} {status : Int32} (out : outcome t = some (bytes, status))
+    (only : onlyServices p) (loads : load p lo N Machine.stub = some i) (stubs : onlyStubs p)
+    {s : MState} (launch : Launch i N s) {zones : Zones} (le : (i.zones N s.sp).Le zones) (symbols : Senv.T)
+    (b : ProgramBehavior) :
+    ProgramBehaves (running zones symbols s) b ∧ possible_behavior writing b ↔ b = .Terminates (writes bytes) status := by
+  letI := SystemCalls.externalCalls
+  have library := stubs_faithful (load_stub loads) a (i.zones N s.sp) N stubs
+  have sim := compose_forward_simulations (Machine.machine_forward library (load_launch loads rfl launch))
+    (process_forward i _ s le)
+  have run := forward_simulation_same_safe_behavior sim (service_terminates only (exact_ _)) trivial
+  obtain ⟨rest, trace⟩ := outcome_calls out
+  have run : ProgramBehaves (running zones symbols s) (.Terminates (writes bytes) status) := by
+    cases run with
+    | program_runs _ _ init run =>
+      cases init
+      cases run with
+      | state_terminates _ _ _ run _ =>
+        obtain ⟨s₁, run, final⟩ := run_until_exit run trace symbols s
+        exact .program_runs (L := running zones symbols s) s _ rfl (.state_terminates _ _ _ run final)
+  obtain ⟨w', possible⟩ := writes_possible bytes writing rfl
+  constructor
+  · rintro ⟨h, allowed⟩
+    exact terminates_only (running_determinate _ _ s) run possible h allowed
+  · rintro rfl
+    exact ⟨run, w', possible⟩
+
+end LCC.AArch64.Integration

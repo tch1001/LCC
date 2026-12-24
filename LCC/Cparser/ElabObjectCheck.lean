@@ -156,6 +156,8 @@ inductive TypedExpr (ρ : Scope) : expression → C.exp → Prop where
   | call {f f' as as' ty} : TypedExpr ρ f f' → TypedArgs ρ as as' →
       typeOf W.env ρ (.CALL f as) = W.names.type ty →
       TypedExpr ρ (.CALL f as) (.mk (.ECall f' as') ty)
+  | generic {a as e e'} : selection W.env ρ a as = some e → TypedExpr ρ e e' →
+      TypedExpr ρ (.GENERIC a as) e'
 
 /-- An operand, or the null pointer that Elab puts in its place. -/
 inductive TypedOperand (ρ : Scope) : Bool → expression → C.exp → Prop where
@@ -345,9 +347,13 @@ def checkExpr (ρ : Scope) (e : expression) (t : C.exp) : Checked (TypedExpr W �
       checkArgs ρ as as' >>= fun hs =>
       verify (P := typeOf W.env ρ (.CALL f as) = W.names.type ty) >>= fun hy =>
       some ⟨.call hf.down hs.down hy.down⟩
+  | .GENERIC a as, t =>
+      match hs : selection W.env ρ a as with
+      | none => none
+      | some e => checkExpr ρ e t >>= fun h => some ⟨.generic hs h.down⟩
   | _, _ => none
 termination_by (sizeOf e, 0)
-decreasing_by all_goals (simp_wf <;> omega)
+decreasing_by all_goals (try have := selection_size hs); (simp_wf <;> omega)
 
 def checkOperand (ρ : Scope) (null : Bool) (e : expression) (t : C.exp) :
     Checked (TypedOperand W ρ null e t) :=

@@ -189,9 +189,13 @@ def eval (Γ : Ctx) (ρ : Scope) (m : Mem) : expression → Option (Out Item)
       | none =>
           let us ← further Γ.env ρ t as
           evalCall (layout Γ.env) Γ.call t (eval Γ ρ m f) fun m ts => evalArgs Γ ρ m as (ts ++ us)
+  | .GENERIC a as =>
+      match _h : selection Γ.env ρ a as with
+      | some e => eval Γ ρ m e
+      | none => none
   | _ => none
 termination_by e => (sizeOf e, 0)
-decreasing_by all_goals (simp_wf <;> omega)
+decreasing_by all_goals (try have := selection_size _h); (simp_wf <;> omega)
 
 /-- Arguments are converted to the types of the parameters. -/
 def evalArgs (Γ : Ctx) (ρ : Scope) (m : Mem) :
@@ -262,6 +266,13 @@ theorem evalParts_eq (Γ : Ctx) (ρ : Scope) (b : Block) (i : init_expression) (
   | cons s ss ih =>
       obtain ⟨o, t, _ | _ | _ | _⟩ := s <;>
         simp only [evalParts, assignAll, Source.valueAt, Objects.valueAt, ih, bind, Option.bind_assoc]
+
+theorem eval_generic {Γ : Ctx} {ρ : Scope} {a as e} (h : selection Γ.env ρ a as = some e) (m : Mem) :
+    eval Γ ρ m (.GENERIC a as) = eval Γ ρ m e := by
+  rw [eval]
+  split
+  · rename_i h'; cases h.symm.trans h'; rfl
+  · rename_i h'; cases h.symm.trans h'
 
 /-- A compound literal is a new object with the assignments of `plan`. -/
 theorem eval_literal (Γ : Ctx) (ρ : Scope) (m : Mem) (n) (is : Items) :

@@ -29,3 +29,29 @@ root = "LCCMain"
 [[lean_exe]]
 name = "clightgen"
 root = "ClightgenMain"
+
+# The C compiler for AArch64 Linux and macOS.
+[[lean_exe]]
+name = "lcc-aarch64"
+root = "AArch64Main"
+
+# Test driver (tests/aarch64-c.sh): compiles a C file with the AArch64
+# pipeline and runs the assembly code in the semantics of Asm.v.
+[[lean_exe]]
+name = "aarch64-run"
+srcDir = "tests"
+root = "AArch64C"
+
+# Test driver (tests/aarch64-source.sh): the functions of the theorems from
+# the raw C text to expanded AArch64 assembly.
+[[lean_exe]]
+name = "aarch64-source"
+srcDir = "tests"
+root = "AArch64Source"
+
+# Test driver (tests/aarch64-elf.sh): compiles a C file to an executable file
+# for Linux on AArch64, without assembler and linker.
+[[lean_exe]]
+name = "aarch64-elf"
+srcDir = "tests"
+root = "AArch64Elf"
