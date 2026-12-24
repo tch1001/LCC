@@ -84,6 +84,10 @@ theorem recolor_typeconv (t : Ctypes.type) :
   | Tint s g x => cases s <;> rfl
   | _ => rfl
 
+theorem recolor_member_type {t : Ctypes.type} {sz : Ctypes.intsize} {sg : Ctypes.signedness} {n : Int} :
+    recolor σ t = memberType sz sg n ↔ t = memberType sz sg n := by
+  cases t <;> simp [recolor, memberType]
+
 theorem recolor_void (h : Recoloring σ a b) (t : Ctypes.type) :
     (recolor σ t == .Tvoid) = (t == .Tvoid) := recolor_beq h t .Tvoid
 
@@ -92,6 +96,8 @@ theorem recolor_void (h : Recoloring σ a b) (t : Ctypes.type) :
 inductive MemberRel (σ : Ident → Ident) (a b : String → Ident) : Ctypes.member → Ctypes.member → Prop where
   | plain (f : String) (t : Ctypes.type) :
       MemberRel σ a b (.Member_plain (a f) t) (.Member_plain (b f) (recolor σ t))
+  | bits (f : String) (sz : Ctypes.intsize) (sg : Ctypes.signedness) (x : Ctypes.attr) (n : Int) (p : Bool) :
+      MemberRel σ a b (.Member_bitfield (a f) sz sg x n p) (.Member_bitfield (b f) sz sg x n p)
 
 /-- The same structure with other atoms. -/
 structure CompositeRel (σ : Ident → Ident) (a b : String → Ident) (c d : composite) : Prop where
@@ -156,13 +162,11 @@ theorem recolor_blockcopy (h : EnvRel σ a b e e') :
 
 theorem recolor_next (h : EnvRel σ a b e e') {m n : Ctypes.member} (hm : MemberRel σ a b m n) (p : Int) :
     Ctypes.next_field e' p n = Ctypes.next_field e p m := by
-  cases hm
-  simp only [Ctypes.next_field, Ctypes.bitalignof, Ctypes.bitsizeof, recolor_alignof h, recolor_sizeof h]
+  cases hm <;> simp only [Ctypes.next_field, Ctypes.bitalignof, Ctypes.bitsizeof, recolor_alignof h, recolor_sizeof h]
 
 theorem recolor_layout (h : EnvRel σ a b e e') {m n : Ctypes.member} (hm : MemberRel σ a b m n) (p : Int) :
     Ctypes.layout_field e' p n = Ctypes.layout_field e p m := by
-  cases hm
-  simp only [Ctypes.layout_field, Ctypes.bitalignof, recolor_alignof h]
+  cases hm <;> simp only [Ctypes.layout_field, Ctypes.bitalignof, recolor_alignof h]
 
 /-- Results that agree up to the text of errors. -/
 def Oks {α : Type} (x y : Res α) : Prop := ∀ r, x = .ok r ↔ y = .ok r
@@ -175,7 +179,7 @@ theorem Oks.errors {α : Type} {x y : Errmsg} : Oks (.error x : Res α) (.error 
 theorem member_name (hr : Recoloring σ a b) {m n : Ctypes.member} (hm : MemberRel σ a b m n) (f : String) :
     b f = Ctypes.name_member n ↔ a f = Ctypes.name_member m := by
   cases hm with
-  | plain g t => exact ⟨fun h => congrArg a (hr.right h), fun h => congrArg b (hr.left h)⟩
+  | plain g | bits g => exact ⟨fun h => congrArg a (hr.right h), fun h => congrArg b (hr.left h)⟩
 
 theorem recolor_offset (hr : Recoloring σ a b) (h : EnvRel σ a b e e') (f : String)
     {ms ns : List Ctypes.member} (hm : ListForall2 (MemberRel σ a b) ms ns) : ∀ p,
@@ -327,12 +331,21 @@ include hr hK
 theorem recolor_fetch (t : Ctypes.type) (m : Mem) (i : Item) :
     fetch K' (recolor σ t) m i = fetch K t m i := by
   unfold fetch
-  simp only [recolor_mode, recolor_volatile, recolor_size hK]
+  simp only [recolor_member_type, recolor_mode, recolor_volatile, recolor_size hK]
 
 theorem recolor_assign (t : Ctypes.type) (c : Block) (o : Ptrofs) (v : Val) (m : Mem) :
     assign K' (recolor σ t) c o v m = assign K t c o v m := by
   unfold assign
   simp only [recolor_mode, recolor_volatile, recolor_size hK, recolor_blockcopy hK.env]
+
+theorem recolor_store (t : Ctypes.type) (i : Item) (v : Val) (m : Mem) :
+    store K' (recolor σ t) i v m = store K t i v m := by
+  unfold store
+  simp only [recolor_assign hr hK]
+
+omit hr hK in
+theorem recolor_item (t : Ctypes.type) (i : Item) : i.type (recolor σ t) = recolor σ (i.type t) := by
+  cases i <;> rfl
 
 theorem recolor_rvalue (t : Ctypes.type) (r : Option (Out Item)) :
     rvalue K' (recolor σ t) r = rvalue K t r := by
@@ -345,8 +358,14 @@ theorem recolor_stepped (d : Cop.incr_or_decr) (v : Val) (t : Ctypes.type) (m : 
 theorem recolor_member (f : String) (t : Ctypes.type) (c : Block) (o : Ptrofs) :
     member K' f (recolor σ t) c o = member K f t c o := by
   have key : ∀ {x y : Res (Int × Ctypes.bitfield)}, Oks x y →
-      (match y with | .ok (d, .Full) => some (Item.place c (POfs.add o (POfs.repr d))) | _ => none) =
-      (match x with | .ok (d, .Full) => some (Item.place c (POfs.add o (POfs.repr d))) | _ => none) := by
+      (match y with
+        | .ok (d, .Full) => some (Item.place c (POfs.add o (POfs.repr d)))
+        | .ok (d, .Bits sz sg pos width) => some (.bits c (POfs.add o (POfs.repr d)) sz sg pos width)
+        | _ => none) =
+      (match x with
+        | .ok (d, .Full) => some (Item.place c (POfs.add o (POfs.repr d)))
+        | .ok (d, .Bits sz sg pos width) => some (.bits c (POfs.add o (POfs.repr d)) sz sg pos width)
+        | _ => none) := by
     intro x y h
     cases x with
     | ok r => rw [(h r).mp rfl]
@@ -379,7 +398,7 @@ theorem recolor_evalUnary (op : C.unary_operator) (t : Ctypes.type) (r : Option 
   · simp only [recolor_rvalue hr hK, recolor_typeconv]
     cases Ctypes.typeconv t <;> simp only [recolor, recolor_member hr hK]
   · simp only [recolor_rvalue hr hK, recolor_unary, recolor_fetch hr hK, recolor_stepped hr hK,
-      recolor_assign hr hK]
+      recolor_store hr hK]
 
 theorem recolor_evalSecond (t : Ctypes.type) (X : Log) (r : Option (Out Item)) :
     evalSecond K' (recolor σ t) X r = evalSecond K t X r := by
@@ -397,7 +416,7 @@ theorem recolor_evalBinary (op : C.binary_operator) (s t : Ctypes.type) (u : Opt
     simp only [this]
   · cases Scalars.binary op <;> cases u <;>
       simp only [recolor_rvalue hr hK, hb, recolor_evalSecond hr hK, recolor_bool, recolor_fetch hr hK,
-        recolor_cast _ _ _ _ hr, recolor_assign hr hK, Option.map_none, Option.map_some,
+        recolor_item, recolor_cast _ _ _ _ hr, recolor_store hr hK, Option.map_none, Option.map_some,
         Option.bind_eq_bind, Option.bind_none, Option.bind_some]
 
 theorem recolor_converted (s t : Ctypes.type) (r : Option (Out Item)) :
@@ -446,6 +465,7 @@ structure NamesRel (σ : Ident → Ident) (a b : String → Ident) (N N' : Names
   types : ∀ n, N'.types.lookup n = (N.types.lookup n).map (Alias.recolor σ)
   zeros : ∀ n, N'.zeros.lookup n = N.zeros.lookup n
   volatiles : N'.volatiles = N.volatiles
+  enums : N'.enums = N.enums
 
 section
 variable {N N' : Names} (hr : Recoloring σ a b) (hN : NamesRel σ a b N N')
@@ -525,26 +545,44 @@ theorem NamesRel.zeroFields (su : C.struct_or_union) (fs : List C.field) :
   funext path
   simp only [Names.zeroFields, hN.zero]
 
+theorem NamesRel.carrier (t : C.typ) (n : Int) : N'.carrier t n = N.carrier t n := by
+  simp only [Names.carrier, hN.unroll, hN.enums, hN.type]
+  split
+  · rfl
+  · cases N.type t with
+    | none => rfl
+    | some u => cases u <;> rfl
+
+theorem NamesRel.field (f : C.field) : OptRel (MemberRel σ a b) (field N f) (field N' f) := by
+  simp only [Objects.field, hN.type, hN.carrier, hN.comps.left, hN.comps.right]
+  split
+  · cases (guard ((f.fld_name != "") = true) : Option Unit) with
+    | none => exact .none
+    | some _ =>
+      cases N.type f.fld_typ with
+      | none => exact .none
+      | some t => exact .some (.plain _ _)
+  · cases N.carrier f.fld_typ _ with
+    | none => exact .none
+    | some x => exact .some (.bits ..)
+
 theorem NamesRel.members : ∀ fs,
     OptRel (ListForall2 (MemberRel σ a b)) (members N fs) (members N' fs)
   | [] => .some .nil
   | f :: fs => by
-      simp only [Objects.members, hN.type]
-      have := NamesRel.members fs
-      cases (guard ((f.fld_bitfield.isNone && f.fld_name != "") = true) : Option Unit) with
-      | none => exact .none
-      | some _ =>
-        cases N.type f.fld_typ with
-        | none => exact .none
-        | some t =>
-          revert this
-          generalize Objects.members N fs = x
-          generalize Objects.members N' fs = y
-          rintro (_ | h)
-          · exact .none
-          · refine .some (.cons ?_ h)
-            rw [hN.comps.left, hN.comps.right]
-            exact .plain _ _
+      simp only [Objects.members]
+      have h₁ := hN.field f
+      have h₂ := NamesRel.members fs
+      revert h₁ h₂
+      generalize Objects.field N f = x
+      generalize Objects.field N' f = x'
+      generalize Objects.members N fs = y
+      generalize Objects.members N' fs = y'
+      rintro (_ | h₁) (_ | h₂)
+      · exact .none
+      · exact .none
+      · exact .none
+      · exact .some (.cons h₁ h₂)
 
 end
 
@@ -566,23 +604,31 @@ theorem recolor_complete_members : Ctypes.complete_members e' ns = Ctypes.comple
   induction hm with
   | nil => rfl
   | cons hd _ ih =>
-    cases hd
-    simp only [Ctypes.complete_members, Ctypes.type_member, recolor_complete h, ih]
+    cases hd <;> simp only [Ctypes.complete_members, Ctypes.type_member, recolor_complete h, ih,
+      Ctypes.complete_type]
 
 theorem recolor_alignof_composite : Ctypes.alignof_composite e' ns = Ctypes.alignof_composite e ms := by
   induction hm with
   | nil => rfl
   | cons hd _ ih =>
-    cases hd
-    simp only [Ctypes.alignof_composite, Ctypes.member_is_padding, Ctypes.type_member,
-      recolor_alignof h, ih]
+    cases hd with
+    | plain => simp only [Ctypes.alignof_composite, Ctypes.member_is_padding, Ctypes.type_member,
+        recolor_alignof h, ih]
+    | bits _ sz sg x n p =>
+      have := recolor_alignof h (.Tint sz (if n < Ctypes.bitsize_intsize sz then .Signed else sg) x)
+      simp only [recolor] at this
+      simp only [Ctypes.alignof_composite, Ctypes.member_is_padding, Ctypes.type_member, this, ih]
 
 theorem recolor_sizeof_union : Ctypes.sizeof_union e' ns = Ctypes.sizeof_union e ms := by
   induction hm with
   | nil => rfl
   | cons hd _ ih =>
-    cases hd
-    simp only [Ctypes.sizeof_union, Ctypes.type_member, recolor_sizeof h, ih]
+    cases hd with
+    | plain => simp only [Ctypes.sizeof_union, Ctypes.type_member, recolor_sizeof h, ih]
+    | bits _ sz sg x n p =>
+      have := recolor_sizeof h (.Tint sz (if n < Ctypes.bitsize_intsize sz then .Signed else sg) x)
+      simp only [recolor] at this
+      simp only [Ctypes.sizeof_union, Ctypes.type_member, this, ih]
 
 theorem recolor_bitsizeof_struct : ∀ p,
     Ctypes.bitsizeof_struct e' p ns = Ctypes.bitsizeof_struct e p ms := by
@@ -637,7 +683,7 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
       | none => exact .none
       | some u =>
         refine .some ⟨hN.comps, hN.tag, fun n => ?_, hN.zeros, by
-          simp only [hN.volatile, hN.volatiles]⟩
+          simp only [hN.volatile, hN.volatiles], hN.enums⟩
         simp only [List.lookup_cons, hN.unroll, hN.const, hN.zero]
         split
         · rfl
@@ -662,7 +708,8 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
             · rw [h₁, h₂]
               exact .none
             · rw [h₁, h₂]
-              refine .some ⟨⟨h, hN.comps.left, hN.comps.right⟩, hN.tag, hN.types, fun n => ?_, hN.volatiles⟩
+              refine .some ⟨⟨h, hN.comps.left, hN.comps.right⟩, hN.tag, hN.types, fun n => ?_, hN.volatiles,
+                hN.enums⟩
               simp only [List.lookup_cons, hN.zeroFields, hN.zeros]
   | Gdecl d =>
       obtain ⟨sto, id, t, i⟩ := d
@@ -670,7 +717,8 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
       split
       · exact .none
       · exact .some hN
-  | Gfundef | Gcompositedecl | Genumdef | Gpragma => exact .some hN
+  | Genumdef => exact .some ⟨hN.comps, hN.tag, hN.types, hN.zeros, hN.volatiles, by simp only [hN.enums]⟩
+  | Gfundef | Gcompositedecl | Gpragma => exact .some hN
 
 include hr in
 theorem NamesRel.names : ∀ (p : C.program) {N N' : Names}, NamesRel σ a b N N' →

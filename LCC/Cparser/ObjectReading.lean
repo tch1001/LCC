@@ -124,6 +124,9 @@ theorem LooksAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
     unfold Objects.fetch at h₁
     split at h₁
     · cases h₁; rfl
+    · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+      obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+      cases h₁; rfl
     · split at h₁
       · obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
         obtain ⟨_, _, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -138,6 +141,11 @@ theorem LooksAfter.fetch {t : Ctypes.type} {i : Item} {k : Val × Log → Mem �
   unfold Objects.fetch at h₁ ⊢
   split at h₁
   · rfl
+  · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
+    cases h₁
+    unfold carrier
+    rw [hs.loadv fun i h₁ h₂ => hr _ i (r _ i (Reads.append.mpr (.inr (Reads.span.mpr ⟨rfl, h₁, h₂⟩))))]
   · split at h₁
     · obtain ⟨_, hv, h₁⟩ := Option.bind_eq_some_iff.mp h₁
       obtain ⟨x, hx, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -180,13 +188,13 @@ theorem evalUnary_looks {op : C.unary_operator} {t : Ctypes.type} {r : Mem → O
   split
   · exact LooksAfter.bind (rvalue_looks h) fun _ _ => LooksAfter.fixed fun _ _ => by looks
   · refine LooksAfter.bind h fun i _ => ?_
-    cases i
-    · looks
-    · exact .none
+    cases i with
+    | place => looks
+    | _ => exact .none
   · refine LooksAfter.bind h fun i _ => ?_
-    cases i
-    · exact LooksAfter.fixed fun _ _ => by looks
-    · exact .none
+    cases i with
+    | place => exact LooksAfter.fixed fun _ _ => by looks
+    | _ => exact .none
   · refine LooksAfter.bind (rvalue_looks h) fun v _ => ?_
     cases v with
     | Vptr b o =>

@@ -269,7 +269,8 @@ theorem initial_sim : ∀ (i : C.init) (path : C.exp) (k : Nat) (w : World) (Γ 
               path.etyp)) := by
           simp only [Objects.eval, Ctx.type, into_etyp, pass_etyp, ← h.names, hs,
             show Γ.names.type e.etyp = some tb from htb, Option.bind_eq_bind, Option.bind_some]
-          exact evalBinary_simT .Oassign (S := no) (.of (part_sim h hk hp))
+          exact evalBinary_simT .Oassign (S := no) (r := fun m => eval Γ m e)
+            (r' := fun m => Objects.eval Γ' m (pass Γ.names base k e)) (.of (part_sim h hk hp))
             (fun u X hu => (pass_sim e k u Γ Γ' (h.mono hu.toExt)
               (hR.later h hu fun _ h => h.elim) ⟨tb, htb⟩).1) (fun _ h => h.elim) (fun _ h => h)
         unfold setting
