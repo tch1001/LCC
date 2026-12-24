@@ -131,9 +131,36 @@ theorem Into.then (h : Into S X w u) (k : Into T Y u v) (hS : ∀ b, S b → U b
 
 /-! ## Logs -/
 
+/-- The same access. The right side may already count a write as complete. -/
+inductive AccessSub (w : World) : Access → Access → Prop
+  | same {a a'} : AccessRel w a a' → AccessSub w a a'
+  | done {b b' lo hi} : w.maps b b' → AccessSub w (.bytes .pending b lo hi) (.bytes .write b' lo hi)
+
+theorem AccessSub.mono (h : ∀ {b b'}, w.maps b b' → u.maps b b') {a a' : Access}
+    (k : AccessSub w a a') : AccessSub u a a' := by
+  cases k with
+  | same ha => exact .same (ha.mono h)
+  | done hb => exact .done (h hb)
+
+theorem AccessSub.clash {a a' b b' : Access} (h : AccessSub w a a') (k : AccessSub w b b') :
+    a'.clash b' = a.clash b := by
+  cases h with
+  | same h => cases k with
+    | same k => exact h.clash k
+    | done k =>
+      cases h with
+      | event => rfl
+      | bytes h => simp only [Access.clash, World.maps_beq h k]; rfl
+  | done h => cases k with
+    | same k =>
+      cases k with
+      | event => rfl
+      | bytes k => simp only [Access.clash, World.maps_beq h k]; rfl
+    | done k => simp only [Access.clash, World.maps_beq h k]; rfl
+
 inductive LogSub (E : Block → Prop) (w : World) : Log → Log → Prop
   | nil : LogSub E w [] []
-  | both {a a' X X'} : AccessRel w a a' → LogSub E w X X' → LogSub E w (a :: X) (a' :: X')
+  | both {a a' X X'} : AccessSub w a a' → LogSub E w X X' → LogSub E w (a :: X) (a' :: X')
   | left {k b lo hi X X'} : LogSub E w X X' → LogSub E w (.bytes k b lo hi :: X) X'
   | right {k b lo hi X X'} : E b → LogSub E w X X' → LogSub E w X (.bytes k b lo hi :: X')
 
@@ -143,7 +170,7 @@ variable {X' Y' : Log}
 theorem of (h : LogRel w X X') : LogSub E w X X' := by
   induction h with
   | nil => exact .nil
-  | cons ha _ ih => exact .both ha ih
+  | cons ha _ ih => exact .both (.same ha) ih
 
 theorem mono (h : LogSub E w X X') (hE : ∀ b, E b → S b) (hw : ∀ {b b'}, w.maps b b' → u.maps b b') :
     LogSub S u X X' := by
@@ -162,46 +189,90 @@ theorem append (h : LogSub E w X X') (k : LogSub E w Y Y') : LogSub E w (X ++ Y)
   | left _ ih => exact .left ih
   | right hb _ ih => exact .right hb ih
 
+/-- One more access on the left. -/
+theorem more (h : LogSub E w X X') (k : Touch) (b : Block) (o : Ptrofs) (n : Int) :
+    LogSub E w (X ++ span k b o n) X' := by
+  have := h.append (Y := span k b o n) (Y' := []) (.left .nil)
+  rwa [List.append_nil] at this
+
 theorem settle (h : LogSub E w X X') : LogSub E w (settle X) (settle X') := by
+  induction h with
+  | nil => exact .nil
+  | both ha _ ih =>
+    refine .both (.same ?_) ih
+    cases ha with
+    | done hb => exact .bytes hb
+    | same ha => cases ha with
+      | @bytes k b b' lo hi hb => cases k <;> exact .bytes hb
+      | event => exact .event
+  | @left k b lo hi X X' _ ih => cases k <;> exact .left ih
+  | @right k b lo hi X X' hb _ ih => cases k <;> exact .right hb ih
+
+/-- The right side passes a sequence point. -/
+theorem complete (h : LogSub E w X X') : LogSub E w X (Objects.settle X') := by
   induction h with
   | nil => exact .nil
   | both ha _ ih =>
     refine .both ?_ ih
     cases ha with
-    | @bytes k b b' lo hi hb => cases k <;> exact .bytes hb
-    | event => exact .event
-  | @left k b lo hi X X' _ ih => cases k <;> exact .left ih
+    | done hb => exact .done hb
+    | same ha => cases ha with
+      | @bytes k b b' lo hi hb =>
+        cases k
+        · exact .same (.bytes hb)
+        · exact .same (.bytes hb)
+        · exact .done hb
+      | event => exact .same .event
+  | left _ ih => exact .left ih
   | @right k b lo hi X X' hb _ ih => cases k <;> exact .right hb ih
 
-theorem filter {p q : Access → Bool} (hp : ∀ a b, AccessRel w a b → q b = p a)
-    (h : LogSub E w X X') : LogSub E w (X.filter p) (X'.filter q) := by
+theorem effects (h : LogSub E w X X') : LogSub E w (effects X) (effects X') := by
   induction h with
   | nil => exact .nil
   | both ha _ ih =>
-    simp only [List.filter_cons, hp _ _ ha]
-    split
-    · exact .both ha ih
+    cases ha with
+    | done hb => exact .left ih
+    | same ha => cases ha with
+      | @bytes k b b' lo hi hb =>
+        cases k
+        · exact ih
+        · exact ih
+        · exact .both (.same (.bytes hb)) ih
+      | event => exact ih
+  | @left k b lo hi X X' _ ih =>
+    cases k
     · exact ih
-  | left _ ih =>
-    simp only [List.filter_cons]
-    split
+    · exact ih
     · exact .left ih
+  | @right k b lo hi X X' hb _ ih =>
+    cases k
     · exact ih
-  | right hb _ ih =>
-    simp only [List.filter_cons]
-    split
+    · exact ih
     · exact .right hb ih
-    · exact ih
 
-theorem effects (h : LogSub E w X X') : LogSub E w (effects X) (effects X') :=
-  h.filter fun a b hab => by
-    cases hab with
-    | @bytes k => cases k <;> rfl
-    | event => rfl
-
-theorem mem (h : LogSub no w X X') : ∀ a' ∈ X', ∃ a ∈ X, AccessRel w a a' := by
+theorem events (h : LogSub E w X X') : events X' = events X := by
   induction h with
-  | nil => simp
+  | nil => rfl
+  | both ha _ ih =>
+    cases ha with
+    | done => simpa [Objects.events] using ih
+    | same ha => cases ha <;> simp_all [Objects.events]
+  | left _ ih => simpa [Objects.events] using ih
+  | right _ _ ih => simpa [Objects.events] using ih
+
+theorem span {b b' : Block} (h : w.maps b b') (k : Touch) (o : Ptrofs) (n : Int) :
+    LogSub E w (span k b o n) (span k b' o n) := .both (.same (.bytes h)) .nil
+
+end LogSub
+
+/-- Every access of the second log is one of the first. -/
+def Covers (w : World) (X X' : Log) : Prop := ∀ a' ∈ X', ∃ a ∈ X, AccessSub w a a'
+
+variable {X' Y' : Log}
+
+theorem LogSub.covers (h : LogSub no w X X') : Covers w X X' := by
+  induction h with
+  | nil => simp [Covers]
   | both ha _ ih =>
     intro a' h
     rcases List.mem_cons.mp h with rfl | h
@@ -210,24 +281,19 @@ theorem mem (h : LogSub no w X X') : ∀ a' ∈ X', ∃ a ∈ X, AccessRel w a a
   | left _ ih => intro a' h; obtain ⟨a, h, hr⟩ := ih a' h; exact ⟨a, by simp [h], hr⟩
   | right hb => exact hb.elim
 
-theorem apart (h : LogSub no w X X') (k : LogSub no w Y Y') (ha : apart X Y) : Objects.apart X' Y' := by
+theorem Covers.inr (h : Covers w X X') : Covers w (Y ++ X) X' := fun a' ha' =>
+  let ⟨a, ha, hr⟩ := h a' ha'
+  ⟨a, by simp [ha], hr⟩
+
+theorem Covers.apart (h : Covers w X X') (k : Covers w Y Y') (ha : apart X Y) : Objects.apart X' Y' := by
   simp only [Objects.apart, List.all_eq_true, Bool.not_eq_true'] at ha ⊢
   intro a' ha' b' hb'
-  obtain ⟨a, ha₁, hr⟩ := h.mem a' ha'
-  obtain ⟨b, hb₁, hs⟩ := k.mem b' hb'
+  obtain ⟨a, ha₁, hr⟩ := h a' ha'
+  obtain ⟨b, hb₁, hs⟩ := k b' hb'
   rw [hr.clash hs]; exact ha a ha₁ b hb₁
 
-theorem events (h : LogSub E w X X') : events X' = events X := by
-  induction h with
-  | nil => rfl
-  | both ha _ ih => cases ha <;> simp_all [Objects.events]
-  | left _ ih => simpa [Objects.events] using ih
-  | right _ _ ih => simpa [Objects.events] using ih
-
-theorem span {b b' : Block} (h : w.maps b b') (k : Touch) (o : Ptrofs) (n : Int) :
-    LogSub E w (span k b o n) (span k b' o n) := .both (.bytes h) .nil
-
-end LogSub
+theorem LogSub.apart (h : LogSub no w X X') (k : LogSub no w Y Y') (ha : apart X Y) :
+    Objects.apart X' Y' := h.covers.apart k.covers ha
 
 /-- An access that the caller could know. -/
 def seen (n : Block) : Access → Bool
@@ -237,37 +303,37 @@ def seen (n : Block) : Access → Bool
 theorem before_eq (n : Block) (X : Log) : before n X = X.filter (seen n) := by
   unfold before; congr 1
 
-theorem seen_rel (hw : Into S Y w u) (hS : ∀ b, S b → ¬ valid_block w.right b) {a a' : Access}
-    (ha : AccessRel u a a') : seen w.right.nextblock a' = seen w.left.nextblock a := by
-  cases ha with
-  | event => rfl
-  | @bytes _ b b' _ _ hb =>
-    simp only [seen]
-    cases hm : w.map b with
-    | none =>
-      have := hw.fresh hm hb
-      have h₁ : ¬ Pos.lt b w.left.nextblock := this.1
-      have h₂ : ¬ Pos.lt b' w.right.nextblock := fun hv => hS _ (this.2 hv).1 hv
-      simp [h₁, h₂]
-    | some x =>
-      obtain ⟨c, d⟩ := x
-      have he := hw.incr hm
-      rw [hb] at he
-      cases he
-      have h₁ : Pos.lt b w.left.nextblock := Mem.valid_block_inject_1 hm w.inj
-      have h₂ : Pos.lt b' w.right.nextblock := Mem.valid_block_inject_2 hm w.inj
-      simp [h₁, h₂]
+theorem seen_maps (hw : w ≤ u) {b b' : Block} (hb : u.maps b b') :
+    decide (Pos.lt b' w.right.nextblock) = decide (Pos.lt b w.left.nextblock) := by
+  cases hm : w.map b with
+  | none =>
+    have := hw.fresh hm hb
+    simp only [valid_block] at this
+    simp [this.1, this.2]
+  | some x =>
+    obtain ⟨c, d⟩ := x
+    have he := hw.incr hm
+    rw [hb] at he
+    cases he
+    have h₁ : Pos.lt b w.left.nextblock := Mem.valid_block_inject_1 hm w.inj
+    have h₂ : Pos.lt b' w.right.nextblock := Mem.valid_block_inject_2 hm w.inj
+    simp [h₁, h₂]
 
 /-- What the caller sees of a function. The function's own objects were not
     there before. -/
-theorem LogSub.before (hw : Into S Y w u) (hS : ∀ b, S b → ¬ valid_block w.right b)
-    (hE : ∀ b, E b → ¬ valid_block w.right b) {X X' : Log} (h : LogSub E u X X') :
+theorem LogSub.before (hw : w ≤ u) (hE : ∀ b, E b → ¬ valid_block w.right b) (h : LogSub E u X X') :
     LogSub no u (before w.left.nextblock X) (before w.right.nextblock X') := by
   rw [before_eq, before_eq]
   induction h with
   | nil => exact .nil
-  | both ha _ ih =>
-    simp only [List.filter_cons, seen_rel hw hS ha]
+  | @both a a' _ _ ha _ ih =>
+    have hs : seen w.right.nextblock a' = seen w.left.nextblock a := by
+      cases ha with
+      | done hb => exact seen_maps hw hb
+      | same ha => cases ha with
+        | event => rfl
+        | bytes hb => exact seen_maps hw hb
+    simp only [List.filter_cons, hs]
     split
     · exact .both ha ih
     · exact ih

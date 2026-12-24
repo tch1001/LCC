@@ -21,6 +21,54 @@ open Binary.Calls (Image Image.parts Answers checkImageWith)
 
 variable {L : Library} {opts : Pipeline.Options} {fuel asmFuel : Nat} {env : Preprocess.Env}
   {name source candidate : String} {exe : ByteArray} {i : Image} {depth : Nat} {t : Trace} {r : Int32}
+  {c : Capture} {q' q : Asm.program}
+
+/-- The compiler with all checks, for units that call functions of the
+    library `L`, also with arguments beyond the parameters as in
+    `printf("%d", x)`. The result has the trace of the compiler run, the
+    exit value, the events, and the expanded Asm twice: with an import for
+    each kind of such a call, and as the compiler prints it. -/
+def compileText (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (env : Preprocess.Env)
+    (name source candidate : String) :
+    Option (Capture × Int32 × Trace × Asm.program × Asm.program) := do
+  let (c, r, t) ← read (linked L.model) opts fuel env name source candidate
+  let (q', q) ← compileWideExpanded L opts name c asmFuel
+  return (c, r, t, q', q)
+
+/-- **From raw text to expanded Asm, with events.** If all checks succeed,
+    the source text has exactly one behavior: it terminates with the events
+    `t` and the exit value `r`. The program `q'` has the same behavior and
+    no other one. `q` is what the compiler prints for the text. It is the
+    code of `q'` with the declared names of the functions that it calls. -/
+theorem compileText_correct (hP : Plain L.model)
+    (h : compileText L opts fuel asmFuel env name source candidate = some (c, r, t, q', q)) :
+    (∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r) ∧
+    (∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (meaning L) q') b ↔
+      LinkedBehavior L.model env name source b) ∧
+    ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
+      restore (Cfrontend.C2CProof.Objects.baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q := by
+  simp only [compileText, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
+  obtain ⟨c', r', t', h, p', p, compiled, eq⟩ := h
+  cases eq
+  have input := read_sound h
+  obtain ⟨p, trace, expansion, restored, asm⟩ :=
+    compileWideExpanded_behaviors input.execution hP ⟨fuel, input.typed⟩ compiled
+  have only : ∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r := by
+    refine fun b => ⟨?_, fun eq => ⟨r, t, input.sourceReturn, eq⟩⟩
+    rintro ⟨v, u, hv, rfl⟩
+    cases hv.unique input.sourceReturn
+    rfl
+  exact ⟨only, fun b => (asm b).trans (only b).symm, p, trace, expansion, restored⟩
+
+/-- An instance without a premise, with the console functions. -/
+theorem compileConsoleText_correct
+    (h : compileText CSemantics.Objects.Console.library opts fuel asmFuel env name source candidate =
+      some (c, r, t, q', q)) (b : ProgramBehavior) :
+    ProgramBehaves (AsmexpandProof.Open.semantics (meaning CSemantics.Objects.Console.library) q') b ↔
+      LinkedBehavior CSemantics.Objects.Console.model env name source b :=
+  (compileText_correct plain_console h).2.1 b
+
+/-! ## Images -/
 
 /-- The compiler with all checks, and the check of an image. `candidate` is
     the transcript of the preprocessor that the compiler reads. The result
@@ -28,8 +76,7 @@ variable {L : Library} {opts : Pipeline.Options} {fuel asmFuel : Nat} {env : Pre
     value, the events and the stack depth. -/
 def compileImage (L : Library) (opts : Pipeline.Options) (fuel asmFuel : Nat) (env : Preprocess.Env)
     (name source candidate : String) (exe : ByteArray) : Option (Image × Int32 × Trace × Nat) := do
-  let (c, r, t) ← read (linked L.model) opts fuel env name source candidate
-  let (q, _) ← compileWideExpanded L opts name c asmFuel
+  let (c, r, t, q, _) ← compileText L opts fuel asmFuel env name source candidate
   let names := Binary.names (withImports c.tr (importsOf c.tr)).c2cState.atoms
   let depth ← checkImageWith (meaning L) names q exe asmFuel
   return (⟨names, q, exe⟩, r, t, depth)
@@ -46,16 +93,11 @@ theorem compileImage_correct (hP : Plain L.model)
     i.exe = exe ∧ (∀ b, LinkedBehavior L.model env name source b ↔ b = .Terminates t r) ∧
     ∃ pcs, Answers (meaning L) i.parts depth pcs t r := by
   simp only [compileImage, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
-  obtain ⟨c, r', t', h, q', q, compiled, d, checked, eq⟩ := h
+  obtain ⟨c, r', t', q', q, h, d, checked, eq⟩ := h
   cases eq
-  have input := read_sound h
-  obtain ⟨_, _, _, _, asm⟩ :=
-    compileWideExpanded_behaviors input.execution hP ⟨fuel, input.typed⟩ compiled
-  refine ⟨rfl, fun b => ⟨?_, fun eq => ⟨r, t, input.sourceReturn, eq⟩⟩,
-    Binary.Calls.checkImageWith_terminates checked ((asm _).mpr rfl)⟩
-  rintro ⟨v, u, hv, rfl⟩
-  cases hv.unique input.sourceReturn
-  rfl
+  obtain ⟨only, asm, _⟩ := compileText_correct hP h
+  exact ⟨rfl, only, Binary.Calls.checkImageWith_terminates checked
+    ((asm _).mpr ((only _).mpr rfl))⟩
 
 /-- Callers exist, for every load address below 2^45 unless the image has
     absolute addresses. -/
@@ -65,7 +107,7 @@ theorem compileImage_inhabited
     (high : sp + 8 < 2^64) (hra : ra < 2^64) (s : Binary.Calls.State) :
     ∃ s', Binary.Calls.Caller i.parts bias depth s' ∧ Binary.Calls.Framed sp ra s s' := by
   simp only [compileImage, bind, pure, Option.bind_eq_some_iff, Prod.exists] at h
-  obtain ⟨_, _, _, _, _, _, _, _, checked, eq⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, checked, eq⟩ := h
   cases eq
   exact Binary.Calls.checkImageWith_inhabited checked still low room high hra s
 
