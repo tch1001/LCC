@@ -151,6 +151,8 @@ private def valid (path : String) : IO Unit := do
 #eval accept "unsized-pointer.c" "int (*p)[]; int a[3] = {1, 2, 3}; int main(void) { p = &a; return (*p)[1]; }" 2
 #eval accept "flexible.c" "struct b { int n; char d[]; } *q; union { int a[4]; struct b b; } u; int main(void) { q = &u.b; q->n = 2; q->d[1] = 5; return ((char *) &u)[5] * 10 + sizeof(struct b); }" 54
 #eval accept "no-prototype.c" "int f(); int f(void) { return 7; } int (*g)() = 0; int main(void) { g = f; return (g == f) + f(); }" 8
+#eval accept "function-name.c" "int f1(int a) { static int n = 2; return sizeof __func__ * 10 + (__func__[a] == '1') + n; } int main(void) { return f1(1); }" 33
+#eval accept "function-name-hidden.c" "int main(void) { int s = __func__[0] == 'm'; { static const char __func__[] = \"ab\"; s += __func__[0] == 'a'; } return s; }" 2
 #eval accept "alignments.c" "_Alignas(32) char t[3] = {1, 2}; struct B { char c; _Alignas(16) int x; } b; int main(void) { short a[2] __attribute__((aligned(16))) = {5, 6}; return sizeof b + _Alignof(struct B) + t[1] + a[1]; }" 56
 #eval accept "aligned-structure.c" "struct __attribute__((aligned(8))) B { int x; char y; }; struct C { char c; struct B b; } v; int main(void) { return sizeof(struct C) * 10 + _Alignof(struct B); }" 168
 #eval accept "aligned-type.c" "typedef int T __attribute__((aligned(16))); struct B { char c; T x; } b; int main(void) { return sizeof b; }" 32
@@ -329,6 +331,7 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "bit-enumeration.c" "enum e { A, B }; struct p { enum e x : 1; } a; int main(void) { return a.x; }" "enum e { A, B = -1 }; struct p { enum e x : 1; } a; int main(void) { return a.x; }"
 #eval altered "bit-member.c" "struct p { int x : 3, y : 3; } a; int main(void) { a.x = 1; return 0; }" "struct p { int x : 3, y : 3; } a; int main(void) { a.y = 1; return 0; }"
 
+#eval altered "function-name.c" "static int f1(void) { return __func__[1]; } int main(void) { return f1(); }" "static int f2(void) { return __func__[1]; } int main(void) { return f2(); }"
 #eval altered "alignment.c" "_Alignas(32) int x; int main(void) { return x; }" "_Alignas(16) int x; int main(void) { return x; }"
 #eval altered "aligned-member.c" "struct B { char c; _Alignas(16) int x; } b; int main(void) { return b.x; }" "struct B { _Alignas(16) char c; int x; } b; int main(void) { return b.x; }"
 #eval altered "aligned-tag.c" "struct __attribute__((aligned(16))) B { int x; } b; int main(void) { return b.x; }" "struct B { int x; } b; int main(void) { return b.x; }"
