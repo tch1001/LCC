@@ -54,9 +54,12 @@ def structured : C.attribute' → Bool
   | .Attr s _ => s == "__structreturn"
   | _ => false
 
-/-- Hints for the compiler, which have no meaning, and the mark above. -/
+/-- Hints for the compiler, which have no meaning, and the mark above. A
+    function with `noreturn` that returns is left to the programmer. -/
 def hint : C.attribute' → Bool
-  | .Attr s _ => ["noinline", "always_inline", "unused", "__structreturn"].contains s
+  | .Attr s _ => ["noinline", "always_inline", "unused", "__structreturn", "noreturn", "pure", "const", "leaf",
+      "nothrow", "malloc", "warn_unused_result", "__noinline__", "__always_inline__", "__unused__", "__noreturn__",
+      "__pure__", "__const__", "__leaf__", "__nothrow__", "__malloc__", "__warn_unused_result__"].contains s
   | _ => false
 
 mutual
@@ -77,6 +80,10 @@ def Names.type (N : Names) : C.typ → Option Ctypes.type
       let cc := if variadic then { cc_default with cc_vararg := some ps.length } else cc_default
       let cc := if a.any structured then { cc with cc_structret := true } else cc
       return .Tfunction (← N.params ps) (← N.type r) cc
+  | .TFun r none _ a => do
+      guard (a.all hint)
+      let cc := { cc_default with cc_unproto := true }
+      return .Tfunction [] (← N.type r) (if a.any structured then { cc with cc_structret := true } else cc)
   | .TNamed id a => do
       guard (plainAttr a)
       return (← N.types.lookup id.stamp).type

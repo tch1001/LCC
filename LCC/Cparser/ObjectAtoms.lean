@@ -514,7 +514,9 @@ theorem NamesRel.type : ∀ t : C.typ, N'.type t = (N.type t).map (recolor σ)
   | .TFun r (some ps) v x => by
       simp only [Names.type, NamesRel.type r, NamesRel.params ps]
       cases (guard (x.all hint = true) : Option Unit) <;> cases N.params ps <;> cases N.type r <;> simp [recolor]
-  | .TFun r none _ x => rfl
+  | .TFun r none _ x => by
+      simp only [Names.type, NamesRel.type r]
+      cases (guard (x.all hint = true) : Option Unit) <;> cases N.type r <;> simp [recolor, recolorList]
   | .TNamed id x => by
       simp only [Names.type, hN.types]
       cases (guard (plainAttr x = true) : Option Unit) <;> cases N.types.lookup id.stamp <;> simp [Alias.recolor]

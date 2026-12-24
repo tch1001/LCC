@@ -27,7 +27,7 @@ def isResult : C.exp → Bool
 /-! ## The new objects -/
 
 /-- A type without a size, for an object that this pass does not make. -/
-def unsized : C.typ := .TFun (.TVoid []) none false []
+def unsized : C.typ := .TArray (.TVoid []) none []
 
 /-- The name of a new object in the assignments to it, before it has a stamp. -/
 def isOrigin (id : C.ident) : Bool := id.stamp == origin.stamp
