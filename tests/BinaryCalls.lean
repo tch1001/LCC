@@ -72,6 +72,12 @@ open LCC LCC.Binary LCC.Binary.Calls LCC.Asm
 #print axioms unsigned_run
 #print axioms truncation_run
 #print axioms Waits.assisted
+#print axioms AsmexpandProof.Open.allocate_iff
+#print axioms AsmexpandProof.Open.release_sem
+#print axioms Entered.provided
+#print axioms Entered.released
+#print axioms Path.answers
+#print axioms Answers.always
 
 /-! ## External functions which exist -/
 

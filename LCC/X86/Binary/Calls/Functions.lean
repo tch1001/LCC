@@ -18,8 +18,8 @@ open LCC.Cparser.CSemantics.Objects
 /-- An answer which the contract asks for in a machine state. -/
 def Asked (F : Meaning) (L : Parts) (D : Domain) (bias depth : Nat) (s₀ s : State) (name : String) (sg : Signature)
     (v : Val) (tr : Trace) : Prop :=
-  ∃ a ps vs m, L.gate a name sg ∧ places sg = some ps ∧ Granted D bias depth s₀ s a sg ∧
-    Val.has_type_list vs (proj_sig_args sg) ∧ Seen (Visible L bias s₀ s) s.mem vs (ps.map (·.word s)) m ∧
+  ∃ H a ps vs m, L.gate a name sg ∧ places sg = some ps ∧ Granted D bias depth s₀ H s a sg ∧
+    Val.has_type_list vs (proj_sig_args sg) ∧ Seen (Visible L bias s₀ H s) s.mem vs (ps.map (·.word s)) m ∧
     F name sg vs m = some (v,tr)
 
 /-- No machine state asks for two different answers. -/
@@ -57,12 +57,13 @@ theorem answered_rip (v : Val) (s : State) :
 
 theorem answered_mem (v : Val) (s : State) : (answered v s).mem = s.mem := by simp only [answered]
 
-theorem answered_answers {D : Domain} {depth : Nat} {s₀ s : State} (sg : Signature) (v : Val) (h : D.ready s.mem) :
-    Answered D depth s₀ s (answered v s) sg v := by
+theorem answered_answers {D : Domain} {depth : Nat} {s₀ s : State} {H} (sg : Signature) (v : Val) (h : D.ready H s.mem) :
+    Answered D depth s₀ H s (answered v s) sg v := by
   have regs (r : Reg) : (answered v s).regs r = if r = rsp then s.regs rsp + 8 else if r = 0 then shown v else s.regs r := rfl
   have xmm (r : Reg) : (answered v s).xmm r = if r = 0 then shown v else s.xmm r := rfl
   have h0 : ¬ (0 : Reg) = rsp := by decide
-  refine ⟨?_,answered_rip v s,?_,?_,fun a _ _ => by rw [answered_mem],by rw [answered_mem]; exact h⟩
+  refine ⟨⟨answered_rip v s,?_,?_,fun a _ _ => by rw [answered_mem]⟩,?_,by rw [answered_mem]; exact h⟩
+  rotate_right
   · have : result sg (answered v s) = shown v := by
       unfold result
       split
@@ -75,17 +76,19 @@ theorem answered_answers {D : Domain} {depth : Nat} {s₀ s : State} (sg : Signa
     have : r ≠ rsp ∧ r ≠ 0 := by revert r; decide
     rw [regs, if_neg this.1, if_neg this.2]
 
-/-- A coherent meaning is the meaning of some machine functions. -/
-theorem Coherent.obeys {F L D bias depth s₀} (h : Coherent F L D bias depth s₀) :
+/-- A coherent meaning is the meaning of some machine functions, without
+    `malloc` and `free` among them. -/
+theorem Coherent.obeys {F L D bias depth s₀} (h : Coherent F L D bias depth s₀)
+    (plain : ∀ a name sg, L.gate a name sg → managing name = false) :
     ∃ call, Obeys F L D bias depth s₀ call := by
   classical
   let some' (s : State) := ∃ x : String × Signature × Val × Trace, Asked F L D bias depth s₀ s x.1 x.2.1 x.2.2.1 x.2.2.2
   refine ⟨fun s => if h : some' s then (answered h.choose.2.2.1 s,h.choose.2.2.2) else (s,E0),?_⟩
-  intro a name sg ps hg hp s granted vs m v tr ht hs hF
-  have asked : Asked F L D bias depth s₀ s name sg v tr := ⟨a,ps,vs,m,hg,hp,granted,ht,hs,hF⟩
+  refine ⟨?_,fun a sg hg => (nomatch plain _ _ _ hg),fun a sg hg => (nomatch plain _ _ _ hg)⟩
+  intro a name sg ps hg _ hp H s granted vs m v tr ht hs hF
+  have asked : Asked F L D bias depth s₀ s name sg v tr := ⟨H,a,ps,vs,m,hg,hp,granted,ht,hs,hF⟩
   have he : some' s := ⟨(name,sg,v,tr),asked⟩
   obtain ⟨hv,htr⟩ := h _ _ _ _ _ _ _ _ _ he.choose_spec asked
-  dsimp only
   rw [dif_pos he, hv, htr]
   exact ⟨answered_answers sg v granted.ready,rfl⟩
 
@@ -600,7 +603,7 @@ def Consistent (L : Parts) : Prop := ∀ a name sg name' sg', L.gate a name sg �
 
 theorem console_coherent {L : Parts} (gates : ∀ a name sg, L.gate a name sg → a < 2^64) (hc : Consistent L) (D : Domain)
     (bias depth : Nat) (s₀ : State) : Coherent (Open.meaning Console.library) L D bias depth s₀ := by
-  rintro s name sg v tr name' sg' v' tr' ⟨a,ps,vs,m,hg,hp,hr,ht,hs,hF⟩ ⟨a',ps',vs',m',hg',hp',hr',ht',hs',hF'⟩
+  rintro s name sg v tr name' sg' v' tr' ⟨_,a,ps,vs,m,hg,hp,hr,ht,hs,hF⟩ ⟨_,a',ps',vs',m',hg',hp',hr',ht',hs',hF'⟩
   have : a = a' := by
     have e := hr.rip.symm.trans hr'.rip
     have h1 := gates _ _ _ hg
@@ -638,23 +641,26 @@ theorem console_coherent {L : Parts} (gates : ∀ a name sg, L.gate a name sg �
 
 /-- Decide consistency from the imports of an image. -/
 def consistent (xs : List Calls.Import) : Bool := xs.all fun x =>
-  decide (x.addr < 2^64) && (proj_sig_args x.sig).all classed && xs.all fun y => !decide (x.addr = y.addr) ||
+  !managing x.name && decide (x.addr < 2^64) && (proj_sig_args x.sig).all classed && xs.all fun y => !decide (x.addr = y.addr) ||
     decide (x.name = y.name ∧ x.sig.sig_res = y.sig.sig_res ∧ (x.name = "printf" ∨ x.sig = y.sig))
 
 theorem consistent_sound {u : Image} (h : consistent u.imports = true) :
-    (∀ a name sg, u.parts.gate a name sg → a < 2^64) ∧ Consistent u.parts := by
+    (∀ a name sg, u.parts.gate a name sg → managing name = false) ∧
+      (∀ a name sg, u.parts.gate a name sg → a < 2^64) ∧ Consistent u.parts := by
   have one {x} (hx : u.Import x) := List.all_eq_true.mp h x (Image.mem_imports.mpr hx)
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at one
-  constructor
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at one
+  refine ⟨?_,?_,?_⟩
   · rintro _ _ _ ⟨x,hx,_,rfl,rfl,rfl⟩
-    exact (one hx).1.1
+    exact (one hx).1.1.1
+  · rintro _ _ _ ⟨x,hx,_,rfl,rfl,rfl⟩
+    exact (one hx).1.1.2
   · rintro _ _ _ _ _ ⟨x,hx,_,rfl,rfl,rfl⟩ ⟨y,hy,_,ha,rfl,rfl⟩
     have := List.all_eq_true.mp (one hx).2 y (Image.mem_imports.mpr hy)
     simp only [ha, decide_true, Bool.not_true, Bool.false_or, decide_eq_true_eq] at this
     exact ⟨this.1,this.2.1,this.2.2,(one hx).1.2⟩
 
 /-- Functions which own no memory. -/
-def Domain.none : Domain := ⟨fun _ => False,fun _ => True,fun _ _ _ h => h⟩
+def Domain.none : Domain := ⟨fun _ => False,fun _ _ => True,fun _ _ _ _ h => h⟩
 
 theorem Domain.none_fits {L : Parts} {bias depth : Nat} {s : State} (h : (s.regs rsp).toNat % 16 = 8) :
     Domain.none.Fits L bias depth s :=
@@ -668,9 +674,10 @@ theorem Answers.console {u : Image} {depth pcs tr n} (h : Answers (Open.meaning 
     ∃ call, Obeys (Open.meaning Console.library) u.parts Domain.none bias depth s call ∧ ∃ t,
       Exec (u.parts.Gate bias) (Popped s) (fun i => ⟨flags i,call⟩) s (loaded bias pcs) tr t ∧
         Returned (u.parts.Owned bias) n depth s t := by
-  obtain ⟨gates,hc⟩ := consistent_sound hi
-  obtain ⟨call,hcall⟩ := (console_coherent gates hc Domain.none bias depth s).obeys
-  obtain ⟨t,ht,hr⟩ := h bias s caller Domain.none (Domain.none_fits aligned) (fun i => ⟨flags i,call⟩) fun _ => hcall
+  obtain ⟨plain,gates,hc⟩ := consistent_sound hi
+  obtain ⟨call,hcall⟩ := (console_coherent gates hc Domain.none bias depth s).obeys plain
+  obtain ⟨t,ht,hr⟩ := h.always (fun a sg hg => nomatch plain _ _ _ hg) caller (Domain.none_fits aligned)
+    (choices := fun i => ⟨flags i,call⟩) fun _ => hcall
   refine ⟨call,hcall,t,ht,?_⟩
   have : (fun a => u.parts.Owned bias a ∨ Domain.none.owns a) = u.parts.Owned bias :=
     funext fun a => propext ⟨fun h => h.elim id False.elim,.inl⟩

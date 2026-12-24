@@ -434,9 +434,13 @@ theorem MemRel.stack_store {w m mm} (h : MemRel w m mm) (hw : w.Fits) (single : 
 
 /-! ## Data blocks -/
 
+/-- A cell of the header with the size of a block. -/
+def HeaderCell (n : Nat) (o : Int) (c : Memval) : Prop :=
+  -8 ≤ o ∧ (encode_val Mptr (.Vlong (BitVec.ofNat 64 n)))[(o+8).toNat]? = some c
+
 /-- Accesses to data blocks stay inside them, and no cell in use there holds the
     address of the stack or a return address. Code is not data. A block may have a
-    header at negative offsets, which no instruction reaches. -/
+    header at negative offsets, which no instruction reaches: it has the size. -/
 structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
   bounded : ∀ b a n, w.place b = some (a,n) → ∀ o k p, Mem.perm m b o k p → o < n
   clean : ∀ b a n, w.place b = some (a,n) → ∀ i : Nat, Mem.perm m b i .Cur .Nonempty → CleanCell w (cell m b i) (mm (a+i))
@@ -444,6 +448,7 @@ structure Data (w : World) (m : Mem) (mm : Machine.Mem) : Prop where
   inert : ∀ b, (w.code b).isSome = true → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   rest : w.full = true → ∀ b, w.place b = none → b ≠ w.stk → ∀ o k p, Mem.perm m b o k p → p = .Nonempty
   frozen : ∀ b, w.joined b = true → ∀ o k, ¬ Mem.perm m b o k .Writable
+  header : ∀ b a n, w.place b = some (a,n) → ∀ o, o < 0 → Mem.perm m b o .Cur .Nonempty → HeaderCell n o (cell m b o)
 
 /-- Constants are never written. -/
 theorem Data.alone {w m mm} (h : Data w m mm) {ch b o} (ha : Mem.valid_access m ch b o .Writable) :
@@ -543,7 +548,23 @@ theorem Data.put {w m mm} (h : Data w m mm) (hw : w.Fits) {b o cs m'} (hj : w.jo
     fun b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 h7 h8 =>
       h.single b b' a n a' n' o o' h1 h2 h3 h4 h5 h6 (hst.perm.mp h7) (hst.perm.mp h8),
     fun b hb o k q hq => h.inert b hb o k q (hst.perm.mp hq),fun hf b hp hb o k q hq => h.rest hf b hp hb o k q (hst.perm.mp hq),
-    fun b hb o k hq => h.frozen b hb o k (hst.perm.mp hq)⟩
+    fun b hb o k hq => h.frozen b hb o k (hst.perm.mp hq),fun b' a n hp' o' lo hq => ?_⟩
+  rotate_left
+  · rw [hst.old]
+    · exact h.header _ _ _ hp' o' lo (hst.perm.mp hq)
+    · by_cases hb : b' = b
+      · subst hb
+        right
+        rcases cs with _ | ⟨c,cs⟩
+        · simp only [List.length_nil]
+          omega
+        · left
+          have := hp 0 (Nat.zero_lt_succ _)
+          unfold World.addr at this
+          rw [if_neg fun e => by rw [e, hw.own] at hp'; exact nomatch hp'] at this
+          obtain ⟨_,_,_,h0,_⟩ := World.data_some this
+          omega
+      · exact .inl hb
   intro b' a n hp' i live
   have live := hst.perm.mp live
   have hi : i < n := by have := h.bounded _ _ _ hp' _ _ _ live; omega

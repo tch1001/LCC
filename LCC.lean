@@ -628,6 +628,7 @@ import LCC.Driver.Integration.ObjectStatic
 import LCC.Driver.Integration.ObjectHeap
 import LCC.Driver.Integration.ObjectText
 import LCC.Driver.Integration.HeapText
+import LCC.Driver.Integration.HeapImage
 import LCC.Driver.Integration.ObjectWriter
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit

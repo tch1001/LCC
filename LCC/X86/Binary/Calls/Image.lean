@@ -86,6 +86,7 @@ structure Image.Import (u : Image) (x : Calls.Import) : Prop where
   door : match x.helper with
     | none => door u.exe x.name = some x.addr
     | some k => u.helper x.name x.sig = some (x.addr,k)
+  sig : x.helper = none → (x.name = "malloc" → x.sig = ef_sig .EF_malloc) ∧ (x.name = "free" → x.sig = ef_sig .EF_free)
 
 def Image.import (u : Image) (id : Ident) : Option Calls.Import :=
   match Genv.find_symbol (Genv.globalenv u.program) id with
@@ -93,7 +94,11 @@ def Image.import (u : Image) (id : Ident) : Option Calls.Import :=
   | some b =>
     match Genv.find_funct_ptr (Genv.globalenv u.program) b with
     | some (.External (.EF_external name sg)) =>
-      if u.name id = name then (door u.exe name).map fun a => ⟨id,b,a,name,sg,none⟩ else none
+      if u.name id = name ∧ name ≠ "malloc" ∧ name ≠ "free" then (door u.exe name).map fun a => ⟨id,b,a,name,sg,none⟩ else none
+    | some (.External .EF_malloc) =>
+      if u.name id = "malloc" then (door u.exe "malloc").map fun a => ⟨id,b,a,"malloc",ef_sig .EF_malloc,none⟩ else none
+    | some (.External .EF_free) =>
+      if u.name id = "free" then (door u.exe "free").map fun a => ⟨id,b,a,"free",ef_sig .EF_free,none⟩ else none
     | some (.External (.EF_runtime name sg)) =>
       if u.name id = name then (u.helper name sg).map fun h => ⟨id,b,h.1,name,sg,some h.2⟩ else none
     | _ => none
@@ -101,6 +106,7 @@ def Image.import (u : Image) (id : Ident) : Option Calls.Import :=
 def Image.imports (u : Image) : List Calls.Import := (u.program.prog_defs.map Prod.fst).filterMap u.import
 
 theorem Image.mem_imports {u : Image} {x : Calls.Import} : x ∈ u.imports ↔ u.Import x := by
+  have special : ("free" : String) ≠ "malloc" := by decide
   constructor
   · intro h
     obtain ⟨id,_,h⟩ := List.mem_filterMap.mp h
@@ -108,26 +114,55 @@ theorem Image.mem_imports {u : Image} {x : Calls.Import} : x ∈ u.imports ↔ u
     split at h <;> try contradiction
     next b hb =>
     split at h <;> try contradiction
-    all_goals
-      next name sg hf =>
+    · next name sg hf =>
       split at h <;> try contradiction
       next hn =>
       obtain ⟨a,ha,rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨hb,hf,hn,ha⟩
+      refine ⟨hb,?_,hn.1,ha,fun _ => ⟨fun h => (hn.2.1 h).elim,fun h => (hn.2.2 h).elim⟩⟩
+      simp only [Import.ef, Option.isSome, Bool.false_eq_true, if_false, hn.2.1, hn.2.2]
+      exact hf
+    · next hf =>
+      split at h <;> try contradiction
+      next hn =>
+      obtain ⟨a,ha,rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨hb,hf,hn,ha,fun _ => ⟨fun _ => rfl,fun h => (special h.symm).elim⟩⟩
+    · next hf =>
+      split at h <;> try contradiction
+      next hn =>
+      obtain ⟨a,ha,rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨hb,hf,hn,ha,fun _ => ⟨fun h => (special h).elim,fun _ => rfl⟩⟩
+    · next name sg hf =>
+      split at h <;> try contradiction
+      next hn =>
+      obtain ⟨a,ha,rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨hb,hf,hn,ha,fun h => nomatch h⟩
   · intro h
     refine List.mem_filterMap.mpr ⟨x.id,?_,?_⟩
     · exact Genv.find_symbol_inversion u.program h.symbol
-    · obtain ⟨h1,h2,h3,h4⟩ := h
+    · obtain ⟨h1,h2,h3,h4,h5⟩ := h
       obtain ⟨id,b,a,name,sg,k⟩ := x
       unfold Image.import
       rw [h1]
       dsimp only
       rw [h2]
       cases k with
-      | none | some k =>
-        simp only [Import.ef, Option.isSome, if_true, if_false, Bool.false_eq_true] at h3 h4 ⊢
+      | some k =>
+        simp only [Import.ef, Option.isSome, if_true] at h3 h4 ⊢
         rw [h4, h3]
         simp
+      | none =>
+        dsimp only at h3 h4
+        obtain ⟨m,f⟩ := h5 rfl
+        by_cases e : name = "malloc"
+        · subst e
+          obtain rfl := m rfl
+          simp only [Import.ef, Option.isSome, Bool.false_eq_true, if_false, if_true, h3, h4, Option.map_some]
+        by_cases e' : name = "free"
+        · subst e'
+          obtain rfl := f rfl
+          simp only [Import.ef, Option.isSome, Bool.false_eq_true, if_false, if_true, e, h3, h4, Option.map_some]
+        · simp only [Import.ef, Option.isSome, Bool.false_eq_true, if_false, e, e', h3, h4, Option.map_some,
+            ne_eq, not_false_eq_true, and_self, if_true]
 
 /-- Whether an instruction loads a word of the table at the address in `t`. -/
 def tabular (t : Reg) : Option Instruction → Bool

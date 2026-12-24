@@ -107,8 +107,10 @@ structure Import where
   helper : Option Helper := none
   deriving DecidableEq
 
+/-- Among functions without code in the image, `malloc` and `free` are special. -/
 def Import.ef (x : Import) : ExternalFunction :=
-  if x.helper.isSome then .EF_runtime x.name x.sig else .EF_external x.name x.sig
+  if x.helper.isSome then .EF_runtime x.name x.sig else
+    if x.name = "malloc" then .EF_malloc else if x.name = "free" then .EF_free else .EF_external x.name x.sig
 
 /-- What a function guarantees about RAX on return. -/
 structure Yield where

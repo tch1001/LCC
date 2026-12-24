@@ -5,8 +5,8 @@
   those for programs without a static bound on the stack, such as recursive
   ones. They run neither the text nor the target. With a budget an image that
   they refuse is given to `translateImageWith`, which runs the Asm once with
-  the console functions. Units that call `malloc` are given to `translateHeap`
-  and `translateHeapCode`, which have no images yet.
+  the console functions. Units that call `malloc` are given to `translateHeapCode`
+  and `translateHeapImage`, or to `translateHeapImageWith` if they call `free`.
   `observe` then evaluates the text with the console functions, and by the
   theorems the Asm and the image have the same events and exit value. They go
   to `DIR/NAME.c.out`, if DIR is not `-`. For units with `malloc` it uses the
@@ -18,6 +18,7 @@
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
 import LCC.Driver.Integration.ObjectWriter
+import LCC.Driver.Integration.HeapImage
 import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
@@ -32,6 +33,9 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateImageWith_correct
 #print axioms LCC.Integration.Source.translateHeap_writer
 #print axioms LCC.Integration.Source.translateHeapCode_writer
+#print axioms LCC.Integration.Source.translateHeapImage_correct
+#print axioms LCC.Integration.Source.translateHeapImageStatic_correct
+#print axioms LCC.Integration.Source.translateHeapImageWith_correct
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -99,6 +103,18 @@ def main (args : List String) : IO Unit := do
       else
         say s!"{name} refused"
         continue
+      for image in images do
+        let exe ← IO.FS.readBinFile image
+        let budget := budget.toNat!
+        match Source.translateHeapImage { flags } env path source candidate exe temps with
+        | some (i, _) =>
+            if Source.freeless i.program then say s!"{name} {image} accepted"
+            else say s!"{name} {image} accepted if `free` gets the start of a block"
+        | none => say s!"{name} {image} not accepted without a run"
+        if budget != 0 then
+          match Source.translateHeapImageWith console { flags } env path source candidate exe budget temps with
+          | some (_, depth) => say s!"{name} {image} accepted after a run, {depth} bytes of stack"
+          | none => say s!"{name} {image} refused, with a run too"
       if dir != "-" then
         match value writer with
         | some r => report r
