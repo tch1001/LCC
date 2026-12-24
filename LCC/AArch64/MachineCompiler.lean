@@ -6,7 +6,7 @@
 -/
 import LCC.AArch64.Complements
 import LCC.AArch64.MachineBackend
-import LCC.AArch64.Machine.Calls
+import LCC.AArch64.Machine.Stubs
 
 namespace LCC.AArch64.MachineCompiler
 open Smallstep Target Machine
@@ -17,24 +17,27 @@ variable [abi : ABI] [CompilerOptions] [SimplExpr.FreshIdentOracle]
 
 section Program
 
-/-- Compile for a stack of `N` bytes, and load at address `lo`. -/
-def transf_c_program (syms : Asmgen.Symbols) (N lo : Nat) (p : Csyntax.program) : Res (Asm.Program × Loading) :=
-  (Compiler.lower syms p).bind (MachineBackend.compile abi.kind syms N lo)
+/-- Compile for a stack of `N` bytes, and load at address `lo`, with the code
+    `stub` for library functions. -/
+def transf_c_program (syms : Asmgen.Symbols) (N lo : Nat) (p : Csyntax.program)
+    (stub : ExternalFunction → List Word := fun _ => []) : Res (Asm.Program × Loading) :=
+  (Compiler.lower syms p).bind (MachineBackend.compile abi.kind syms N lo · stub)
 
-theorem compiled_loads {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
-    (h : transf_c_program syms N lo p = .ok (xp, r)) : load xp lo N = some r := by
+theorem compiled_loads {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub : ExternalFunction → List Word} {p : Csyntax.program} {xp : Asm.Program}
+    (h : transf_c_program syms N lo p stub = .ok (xp, r)) : load xp lo N stub = some r := by
   obtain ⟨_, _, h⟩ := bind_ok.mp h
   letI := SystemCalls.externalCalls
   exact (MachineBackend.compile_inv h).2
 
 variable [ExternalCalls] {syms : Asmgen.Symbols} {N lo : Nat} {lib : Library} {r : Loading}
+  {stub : ExternalFunction → List Word}
   (p : Csyntax.program) (xp : Asm.Program) [Cstrategy.StrategyDecisions (Csem.globalenv p)]
 
 /-- Every behavior of the words in memory is one that the C semantics allows,
     up to undefined behavior of the source, from every state in which the
     program may be launched. What is assumed is that library functions do what
     the semantics of external functions says. -/
-theorem launch_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
+theorem launch_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) {s : MState} (launch : Launch r N s) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
@@ -45,20 +48,20 @@ theorem launch_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (entries
       (MachineBackend.machine_forward translated library (load_launch loads entries launch)))
 
 /-- The same for the state that the loader computes. -/
-theorem transf_c_program_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
+theorem transf_c_program_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
   launch_correct p xp h entries library (load_start (compiled_loads h))
 
-theorem behavior_improves (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
+theorem behavior_improves (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) {b : ProgramBehavior}
     (target : ProgramBehaves (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) b) :
     ∃ b', ProgramBehaves (Csem.semantics p) b' ∧ LCC.behavior_improves b' b :=
   backward_simulation_behavior_improves (transf_c_program_correct p xp h entries library) target
 
 /-- A program without external functions: nothing is assumed. -/
-theorem closed_correct (h : transf_c_program syms N lo p = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
+theorem closed_correct (h : transf_c_program syms N lo p stub = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
     BackwardSimulation (Csem.semantics p)
       (Machine.semantics (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
   transf_c_program_correct p xp h rfl (closed_faithful abi.kind _ _ _ none)
@@ -106,14 +109,14 @@ attribute [local instance] Complements.strategyDecisions
 
 omit [Cstrategy.StrategyDecisions (Csem.globalenv p)] in
 /-- The statements of driver/Complements.v for the words in memory. -/
-theorem refines (h : transf_c_program syms N lo p = .ok (xp, r)) (entries : lib.entry = r.entry)
+theorem refines (h : transf_c_program syms N lo p stub = .ok (xp, r)) (entries : lib.entry = r.entry)
     (library : Faithful abi.kind (Reserved r.lo r.mid) r.image lib N xp) :
     Complements.Refines (Csem.semantics p)
       (Machine.semantics lib (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
   .of_backward (transf_c_program_correct p xp h entries library)
 
 omit [Cstrategy.StrategyDecisions (Csem.globalenv p)] in
-theorem closed_refines (h : transf_c_program syms N lo p = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
+theorem closed_refines (h : transf_c_program syms N lo p stub = .ok (xp, r)) (none : externals (LCC.Genv.globalenv xp) = []) :
     Complements.Refines (Csem.semantics p)
       (Machine.semantics (closed r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) r.start) :=
   .of_backward (closed_correct p xp h none)
@@ -126,10 +129,31 @@ attribute [local instance] SystemCalls.externalCalls Complements.strategyDecisio
 
 /-- A program whose external functions are system calls in the sense of
     `SystemCalls`: nothing is assumed. -/
-theorem calls_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
-    (h : transf_c_program syms N lo p = .ok (xp, r)) (only : onlyCalls xp = true) {s : MState} (launch : Launch r N s) :
+theorem calls_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {stub : ExternalFunction → List Word} {p : Csyntax.program} {xp : Asm.Program}
+    (h : transf_c_program syms N lo p stub = .ok (xp, r)) (only : onlyCalls xp = true) {s : MState} (launch : Launch r N s) :
     Complements.Refines (Csem.semantics p)
       (Machine.semantics (systemCalls r) (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) :=
   .of_backward (launch_correct p xp h rfl (systemCalls_faithful r abi.kind _ _ _ only) launch)
+
+/-- With the code of `Machine.Stubs` the program is a complete process: every
+    instruction that runs is a word in its memory, and what is trusted is the
+    description of the kernel. -/
+theorem process_correct {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    (h : transf_c_program syms N lo p Machine.stub = .ok (xp, r)) (only : onlyStubs xp = true) {s : MState}
+    (launch : Launch r N s) :
+    BackwardSimulation (Csem.semantics p) (process (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) := by
+  have library := stubs_faithful (load_stub (compiled_loads h)) abi.kind (Reserved r.lo r.mid) N only
+  obtain ⟨q, lowered, h⟩ := bind_ok.mp h
+  obtain ⟨translated, loads⟩ := MachineBackend.compile_inv h
+  exact Compiler.c_backward p (process_determinate _ s)
+    (compose_forward_simulations ((Compiler.lower_sound syms).forward lowered)
+      (compose_forward_simulations (MachineBackend.machine_forward translated library (load_launch loads rfl launch))
+        (process_forward r _ s)))
+
+theorem process_refines {syms : Asmgen.Symbols} {N lo : Nat} {r : Loading} {p : Csyntax.program} {xp : Asm.Program}
+    (h : transf_c_program syms N lo p Machine.stub = .ok (xp, r)) (only : onlyStubs xp = true) {s : MState}
+    (launch : Launch r N s) :
+    Complements.Refines (Csem.semantics p) (process (LCC.Genv.to_senv (LCC.Genv.globalenv xp)) s) :=
+  .of_backward (process_correct h only launch)
 
 end LCC.AArch64.MachineCompiler

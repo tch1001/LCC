@@ -49,9 +49,10 @@ structure Cursor where
 /-- The next multiple of 16 after `size` bytes and at least one more. -/
 def after (a size : Nat) : Nat := (a + size + 16) / 16 * 16
 
+/-- Library functions get room for sixteen instructions. -/
 def codeSize : Asm.Fundef → Nat
   | .Internal f => Expand.bytes f.fn_code
-  | .External _ => 0
+  | .External _ => 64
 
 def dataSize (v : Globvar Unit) : Nat := (init_data_list_size v.gvar_init).toNat
 

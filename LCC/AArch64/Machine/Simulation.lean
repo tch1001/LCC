@@ -107,7 +107,7 @@ theorem simulation {size : Int} {p : Asm.Program} (lib_ok : Faithful abi fixed i
     cases h with
     | @intro A _ _ _ st world pc stack =>
       have here := pc.external b ef hpc hfun
-      obtain ⟨a, ha, nz, entry⟩ := world.external b ef hfun
+      obtain ⟨a, ha, nz, entry, -⟩ := world.external b ef hfun
       cases here.symm.trans ha
       obtain ⟨A', s', sub, run, next, same, st'⟩ :=
         lib_ok.simulates reach st world (stack_aligned st stack haligned) hpc hfun ha hargs hstack hext

@@ -28,9 +28,10 @@ def placeOf (c : Cursor) : Place := placeAt c (BitVec.ofNat 64 c.data)
 /-- Constants with their addresses. -/
 abbrev Constants := List ((Bool × BitVec 64) × Address)
 
-def imageOf (ge : Genv) (A : Place) (lits : Constants) : Image where
+def imageOf (ge : Genv) (A : Place) (lits : Constants) (stub : ExternalFunction → List Word) : Image where
   address id := (LCC.Genv.find_symbol ge id).bind A
   literal dbl bits := (lits.find? (·.1 == (dbl, bits))).map (·.2)
+  stub
 
 def functions (ge : Genv) : List (Block × Function) :=
   (PTree.elements ge.genv_defs).filterMap fun
@@ -70,6 +71,13 @@ def checkFunction (r : Loading) (f : Function) (base : Address) : Bool :=
       | none => false) &&
     r.entries.all fun (a, _) => !(decide (base.toNat ≤ a.toNat) && decide (a.toNat < base.toNat + size))
 
+def holdsWords (mem : Memory) : Address → List Word → Bool
+  | _, [] => true
+  | pc, x :: l => BitVec.ofNat 32 (readBytes mem pc 4) == x && holdsWords mem (pc + 4) l
+
+def checkStub (r : Loading) (a : Address) (l : List Word) : Bool :=
+  a.toNat % 4 == 0 && decide (r.lo ≤ a.toNat) && decide (a.toNat + 4 * l.length ≤ r.mid) && holdsWords r.start.mem a l
+
 def checkConstant (r : Loading) : (Bool × BitVec 64) × Address → Bool
   | ((dbl, bits), a) =>
     let size := if dbl then 8 else 4
@@ -77,17 +85,19 @@ def checkConstant (r : Loading) : (Bool × BitVec 64) × Address → Bool
 
 def checkWorld (r : Loading) (ge : Genv) (A : Place) (lits : Constants) : Bool :=
   (functions ge).all (fun (b, f) => (A b).any (checkFunction r f)) &&
-  (externals ge).all (fun (b, ef) => (A b).any fun a => a != 0 && decide (r.entry a = some ef)) &&
+  (externals ge).all (fun (b, ef) => (A b).any fun a => a != 0 && decide (r.entry a = some ef) &&
+    checkStub r a (r.image.stub ef)) &&
   lits.all (checkConstant r)
 
 /-! ## Loading -/
 
 /-- The program with its code already in `t₀`. -/
-def build (p : Asm.Program) (lo mid data size : Nat) (lits : Constants) (t₀ : Table) : Option Loading :=
+def build (p : Asm.Program) (lo mid data size : Nat) (lits : Constants) (stub : ExternalFunction → List Word)
+    (t₀ : Table) : Option Loading :=
   let ge := LCC.Genv.globalenv p
   let c := plan p lo data
   let A := placeOf c
-  let img := imageOf ge A lits
+  let img := imageOf ge A lits stub
   (img.address p.prog_main).bind fun main =>
   (storeData A ge t₀ ⟨PTree.empty _, .xH, lo, data⟩ p.prog_defs).bind fun t =>
     let r : Loading :=
@@ -107,6 +117,10 @@ def constantOf : Instruction → Option (Bool × BitVec 64)
     if Expand.fmovImmediate32 bits then none else some (false, bits.setWidth 64)
   | _ => none
 
+def storeWords (t : Table) (pc : Address) : List Word → Table
+  | [] => t
+  | x :: l => storeWords (put t pc 4 (x.setWidth 64)) (pc + 4) l
+
 def storeCode (t : Table) (pc : Address) : List Inst → Table
   | [] => t
   | x :: l => storeCode (put t pc 4 (x.encode.setWidth 64)) (pc + 4) l
@@ -115,8 +129,9 @@ def storeCode (t : Table) (pc : Address) : List Inst → Table
     can have different permissions, and the rest for code of the library. -/
 def gap : Nat := 0x11000
 
-/-- Load `p` from address `lo` on, with `size` bytes of stack. -/
-def load (p : Asm.Program) (lo size : Nat) : Option Loading :=
+/-- Load `p` from address `lo` on, with `size` bytes of stack. Library functions
+    get the code `stub`, of at most sixteen words. -/
+def load (p : Asm.Program) (lo size : Nat) (stub : ExternalFunction → List Word := fun _ => []) : Option Loading :=
   let ge := LCC.Genv.globalenv p
   let fns := functions ge
   let codeEnd := (plan p lo 0).code
@@ -124,15 +139,16 @@ def load (p : Asm.Program) (lo size : Nat) : Option Loading :=
   let lits : Constants := constants.zipIdx.map fun (x, k) => (x, BitVec.ofNat 64 (codeEnd + 8 * k))
   let mid := after codeEnd (8 * lits.length)
   let A := placeOf (plan p lo (mid + gap))
-  let img := imageOf ge A lits
+  let img := imageOf ge A lits stub
   let t₀ := lits.foldl (fun t ((dbl, bits), a) => put t a (if dbl then 8 else 4) bits) (∅ : Table)
+  let t₀ := (externals ge).foldl (fun t (b, ef) => ((A b).map (storeWords t · (stub ef))).getD t) t₀
   (fns.foldlM (fun t (b, f) => (A b).bind fun base =>
       (lowerCode (img.env f base) base f.fn_code).map (storeCode t base)) t₀).bind
-    (build p lo mid (mid + gap) size lits)
+    (build p lo mid (mid + gap) size lits stub)
 
 /-! ## Correctness -/
 
-variable {p : Asm.Program} {lo mid data size : Nat} {lits : Constants} {t₀ : Table} {r : Loading} {ge : Genv} {A : Place} {lib : Library}
+variable {p : Asm.Program} {lo mid data size : Nat} {lits : Constants} {stub : ExternalFunction → List Word} {t₀ : Table} {r : Loading} {ge : Genv} {A : Place} {lib : Library}
 
 theorem holdsCode_ok {mem : Memory} {l : List Inst} {pc : Address} (h : holdsCode mem pc l = true) : Holds mem pc l := by
   induction l generalizing pc with
@@ -176,6 +192,32 @@ theorem checkFunction_ok {f : Function} {base : Address} (h : checkFunction r f 
       simp at this
       omega
 
+theorem holdsWords_ok {mem : Memory} {l : List Word} {pc : Address} (h : holdsWords mem pc l = true) (k : Nat) (x : Word)
+    (hx : l[k]? = some x) : BitVec.ofNat 32 (readBytes mem (pc + BitVec.ofNat 64 (4 * k)) 4) = x := by
+  induction l generalizing pc k with
+  | nil => simp at hx
+  | cons y l ih =>
+    simp only [holdsWords, Bool.and_eq_true, beq_iff_eq] at h
+    cases k with
+    | zero => cases hx; simpa using h.1
+    | succ k =>
+      have := ih h.2 k (by simpa using hx)
+      rwa [show pc + 4 + BitVec.ofNat 64 (4 * k) = pc + BitVec.ofNat 64 (4 * (k + 1)) by
+        rw [BitVec.add_assoc, show 4 * (k + 1) = 4 + 4 * k by omega, BitVec.ofNat_add]; rfl] at this
+
+theorem checkStub_ok {a : Address} {l : List Word} (h : checkStub r a l = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) :
+    Stub (Reserved r.lo r.mid) r.start.mem a l := by
+  simp only [checkStub, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨al, lower⟩, upper⟩, words⟩ := h
+  refine ⟨holdsWords_ok words, fun k hk => ?_, fun k hk => ?_⟩
+  · have e := add_toNat (k := 4 * k) upper (by omega) small
+    refine ⟨by omega, fun z => ?_⟩
+    rw [z] at e
+    change 0 = _ at e
+    omega
+  · rw [Reserved, add_toNat upper hk small]
+    omega
+
 theorem mem_functions {b : Block} {f : Function} (h : LCC.Genv.find_funct_ptr ge b = some (.Internal f)) : (b, f) ∈ functions ge :=
   List.mem_filterMap.mpr ⟨_, PTree.elements_correct _ _ _ (LCC.Genv.find_funct_ptr_iff.mp h), rfl⟩
 
@@ -183,7 +225,7 @@ theorem mem_externals {b : Block} {ef : ExternalFunction} (h : LCC.Genv.find_fun
     (b, ef) ∈ externals ge :=
   List.mem_filterMap.mpr ⟨_, PTree.elements_correct _ _ _ (LCC.Genv.find_funct_ptr_iff.mp h), rfl⟩
 
-theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) (hi : r.image = imageOf ge A lits) :
+theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (small : r.mid < 2 ^ 64) (hi : r.image = imageOf ge A lits stub) :
     World A (Reserved r.lo r.mid) r.image r.entry ge r.start.mem := by
   simp only [checkWorld, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨fns, exts⟩, consts⟩ := h
@@ -197,7 +239,7 @@ theorem checkWorld_ok (h : checkWorld r ge A lits = true) (pos : 0 < r.lo) (smal
   · intro b ef hf
     obtain ⟨a, ha, hc⟩ := (Option.any_eq_true _ _).mp (exts _ (mem_externals hf))
     simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hc
-    exact ⟨a, ha, hc⟩
+    exact ⟨a, ha, hc.1.1, hc.1.2, checkStub_ok hc.2 pos small⟩
   · intro dbl bits a ha
     rw [hi] at ha
     obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp ha
@@ -258,7 +300,7 @@ structure Launch (r : Loading) (size : Nat) (s : MState) : Prop where
   code : ∀ x : Address, r.lo ≤ x.toNat → x.toNat < r.mid → s.mem x = r.start.mem x
   data : ∀ x : Address, r.data ≤ x.toNat → x.toNat < r.limit → s.mem x = r.start.mem x
 
-theorem build_launch (h : build p lo mid data size lits t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+theorem build_launch (h : build p lo mid data size lits stub t₀ = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
     Loaded (Reserved r.lo r.mid) r.image lib size p s := by
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -326,12 +368,12 @@ theorem build_launch (h : build p lo mid data size lits t₀ = some r) (hl : lib
         exact ⟨lay.placed, lay.apart, fun b o a hp ha hx => lay.fixed b o a hp ha ⟨hx.1, Nat.lt_of_lt_of_le hx.2 le'⟩⟩
   · contradiction
 
-theorem load_launch (h : load p lo size = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
+theorem load_launch (h : load p lo size stub = some r) (hl : lib.entry = r.entry) {s : MState} (launch : Launch r size s) :
     Loaded (Reserved r.lo r.mid) r.image lib size p s := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   exact build_launch h hl launch
 
-theorem load_start (h : load p lo size = some r) : Launch r size r.start := by
+theorem load_start (h : load p lo size stub = some r) : Launch r size r.start := by
   obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -347,8 +389,17 @@ theorem load_start (h : load p lo size = some r) : Launch r size r.start := by
     omega
   · contradiction
 
-theorem load_loaded (h : load p lo size = some r) (hl : lib.entry = r.entry) :
+theorem load_loaded (h : load p lo size stub = some r) (hl : lib.entry = r.entry) :
     Loaded (Reserved r.lo r.mid) r.image lib size p r.start := load_launch h hl (load_start h)
+
+theorem load_stub (h : load p lo size stub = some r) : r.image.stub = stub := by
+  obtain ⟨t, -, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨main, hmain, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h
+  · cases h; rfl
+  · contradiction
 
 /-- A library without functions, for programs that declare none. -/
 def closed (r : Loading) : Library := ⟨r.entry, fun _ _ _ _ => False⟩

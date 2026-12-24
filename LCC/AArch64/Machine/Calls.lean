@@ -14,12 +14,19 @@ open Asm SystemCalls
 /-- The first `n` integer arguments of a call. -/
 def intArgs (s : MState) (n : Nat) : List Int32 := (List.range n).map fun i => (s.x (BitVec.ofNat 5 i)).setWidth 32
 
-/-- The state after a call that returns `r`. -/
-def answer (s : MState) (r : Int32) : MState := { s with x := upd s.x 0 (r.setWidth 64), pc := s.x 30 }
+/-- The register that holds the result `v`; without a result it is unchanged. -/
+def result (v : Val) (w : BitVec 64) : BitVec 64 :=
+  match v with
+  | .Vint n => n.setWidth 64
+  | _ => w
+
+/-- The state after a call with result `v`. -/
+def answer (s : MState) (v : Val) : MState := { s with x := upd s.x 0 (result v (s.x 0)), pc := s.x 30 }
 
 def runCall : ExternalFunction → MState → Trace → MState → Prop
-  | .EF_external name sg, s, t, s' => isCall sg = true ∧ ∃ r : Int32,
-      t = [.Event_syscall name ((intArgs s sg.sig_args.length).map .EVint) (.EVint r)] ∧ s' = answer s r
+  | .EF_external name sg, s, t, s' => ∃ sv r, service name sg = some sv ∧
+      t = [.Event_syscall name ((sv.shown (intArgs s sg.sig_args.length)).map .EVint) (.EVint r)] ∧
+      s' = answer s (sv.value (intArgs s sg.sig_args.length) r)
   | _, _, _, _ => False
 
 def systemCalls (r : Loading) : Library := ⟨r.entry, runCall⟩
@@ -46,10 +53,13 @@ theorem int_locations {l : List Xtype} {regs : List Mreg} (h : l.all (· == .Xin
       simp only [Bool.false_eq_true, if_false, List.length_cons, List.take_succ_cons, List.map_cons]
       rw [ih h (by omega) (by omega)]
 
-theorem call_arguments {sg : Signature} (h : isCall sg = true) :
+/-- Few arguments, all of type `int`. -/
+def Simple (sg : Signature) : Prop :=
+  sg.sig_args.all (· == .Xint) = true ∧ sg.sig_args.length ≤ 8 ∧ sg.sig_cc.cc_vararg = none
+
+theorem call_arguments {sg : Signature} (h : Simple sg) :
     loc_arguments abi sg = ((int_param_regs.take sg.sig_args.length).map .R).map .One := by
-  simp only [isCall, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨ints, len⟩, -⟩, va⟩ := h
+  obtain ⟨ints, len, va⟩ := h
   unfold loc_arguments arg_locations start proj_sig_args
   rw [int_locations ints (by simpa [int_param_regs] using len)]
   simp only [fixed_arguments, va]
@@ -66,11 +76,9 @@ theorem register_arguments {f : Mreg → Val} {sp : Val} {regs : List Mreg} {vs 
       cases hv with
       | extcall_arg_one _ _ hv => cases hv; rfl
 
-theorem call_values {sg : Signature} {l : List Int32} (h : isCall sg = true) (regs : Regs A rs s)
+theorem call_values {sg : Signature} {l : List Int32} (h : Simple sg) (regs : Regs A rs s)
     (hargs : extcall_arguments abi rs m sg (l.map .Vint)) : l = intArgs s sg.sig_args.length := by
-  have len : sg.sig_args.length ≤ 8 := by
-    simp only [isCall, Bool.and_eq_true, decide_eq_true_eq] at h
-    exact h.1.1.2
+  have len := h.2.1
   unfold extcall_arguments Mach.extcall_arguments at hargs
   rw [call_arguments h] at hargs
   have e := register_arguments hargs
@@ -96,48 +104,132 @@ theorem call_values {sg : Signature} {l : List Int32} (h : isCall sg = true) (re
 
 /-! ## The stack below the stack pointer -/
 
+/-- The only bytes of memory that differ are up to `n` bytes below the stack
+    pointer. -/
+def Scratch (n : Nat) (s : MState) (mem : Memory) : Prop :=
+  ∀ x, (∀ k, 0 < k → k ≤ n → x ≠ s.sp - BitVec.ofNat 64 k) → mem x = s.mem x
+
 /-- Bytes of which the program says nothing may hold anything. -/
-theorem MemRel.yield {sp : Val} (rel : MemRel A m s.mem) (lay : Layout A fixed m) (h : Expanded.yield sp m = some m₁) :
-    MemRel A m₁ s.mem ∧ Layout A fixed m₁ := by
+theorem MemRel.yield {sp : Val} {n : Nat} {mem : Memory} (rel : MemRel A m s.mem) (lay : Layout A fixed m)
+    (hsp : Rep A sp s.sp) (h : Expanded.yield sp m = some m₁) (hn : (n : Int) ≤ Expanded.libraryStack)
+    (scratch : Scratch n s mem) : MemRel A m₁ mem ∧ Layout A fixed m₁ ∧
+      ∀ k, 0 < k → k ≤ n → ¬ fixed (s.sp - BitVec.ofNat 64 k) := by
   unfold Expanded.yield at h
   split at h <;> try contradiction
   split at h <;> try contradiction
-  rename_i b ofs _
+  rename_i b ofs room
+  obtain ⟨a, ha, hsp⟩ := hsp
   have acc := Mem.storebytes_access _ _ _ _ _ h
   have contents := Mem.storebytes_mem_contents _ _ _ _ _ h
+  have range := Mem.storebytes_range_perm _ _ _ _ _ h
   have perm : ∀ b o p, Mem.perm m₁ b o .Cur p ↔ Mem.perm m b o .Cur p := by
     intro b o p; unfold Mem.perm; rw [acc]
-  refine ⟨?_, lay.congr perm⟩
-  intro b' o a ha hp
-  rw [perm] at hp
-  unfold cell
-  rw [contents]
-  by_cases hb : b' = b
-  · subst hb
-    rw [PMap.gss]
-    by_cases inside : 0 ≤ o ∧ o < ((POfs.unsigned ofs).toNat : Int)
-    · obtain ⟨k, rfl⟩ : ∃ k : Nat, o = 0 + (k : Int) := ⟨o.toNat, by omega⟩
+  have own : ∀ k : Nat, 0 < k → k ≤ n → Mem.perm m b (POfs.unsigned ofs - k) .Cur .Writable ∧
+      s.sp - BitVec.ofNat 64 k = a + BitVec.ofInt 64 (POfs.unsigned ofs - k) := by
+    intro k pos le
+    refine ⟨range _ ?_, ?_⟩
+    · rw [List.length_replicate]; omega
+    · rw [hsp, BitVec.sub_eq_add_neg, BitVec.add_assoc]
+      congr 1
+      have small : ofs.toNat < 2 ^ 64 := ofs.isLt
+      have u : POfs.unsigned ofs = (ofs.toNat : Int) := rfl
+      have limit : Expanded.libraryStack = 65536 := rfl
+      have le' : k ≤ ofs.toNat := by omega
+      have e : POfs.unsigned ofs - (k : Int) = ((ofs.toNat - k : Nat) : Int) := by omega
+      rw [e, BitVec.ofInt_natCast]
+      apply BitVec.eq_of_toNat_eq
+      rw [BitVec.toNat_add, BitVec.toNat_neg, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+      omega
+  have other : ∀ x, (∀ k : Nat, 0 < k → k ≤ n → x ≠ a + BitVec.ofInt 64 (POfs.unsigned ofs - k)) → mem x = s.mem x :=
+    fun x hx => scratch x fun k pos le => by rw [(own k pos le).2]; exact hx k pos le
+  refine ⟨?_, lay.congr perm, ?_⟩
+  · intro b' o a' ha' hp
+    rw [perm] at hp
+    unfold cell
+    rw [contents]
+    by_cases inside : b' = b ∧ 0 ≤ o ∧ o < ((POfs.unsigned ofs).toNat : Int)
+    · obtain ⟨rfl, low, high⟩ := inside
+      rw [PMap.gss]
+      obtain ⟨k, rfl⟩ : ∃ k : Nat, o = 0 + (k : Int) := ⟨o.toNat, by omega⟩
       rw [setN_get _ _ _ _ (by rw [List.length_replicate]; omega), List.getElem_replicate]
       trivial
-    · rw [Mem.setN_outside _ _ _ _ (by rw [List.length_replicate]; omega)]
-      exact rel _ _ _ ha hp
-  · rw [PMap.gso _ _ _ _ hb]
-    exact rel _ _ _ ha hp
+    · have value := rel _ _ _ ha' hp
+      rw [other]
+      · by_cases hb : b' = b
+        · subst hb
+          simp only [true_and] at inside
+          rw [PMap.gss, Mem.setN_outside _ _ _ _ (by rw [List.length_replicate]; omega)]
+          exact value
+        · rw [PMap.gso _ _ _ _ hb]
+          exact value
+      · intro k pos le e
+        have writable := (own k pos le).1
+        have p₁ := Mem.perm_implies _ _ _ _ _ .Nonempty hp (by constructor)
+        have p₂ := Mem.perm_implies _ _ _ _ _ .Nonempty writable (by constructor)
+        obtain ⟨_, h₁, -, low₁, high₁⟩ := lay.placed _ _ p₁
+        cases h₁.symm.trans ha'
+        obtain ⟨_, h₂, -, low₂, high₂⟩ := lay.placed _ _ p₂
+        cases h₂.symm.trans ha
+        have e := congrArg BitVec.toNat e
+        rw [BitVec.toNat_add, BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofInt] at e
+        have e : (a'.toNat : Int) + o = a.toNat + (POfs.unsigned ofs - k) := by omega
+        by_cases hb : b' = b
+        · subst hb
+          cases ha.symm.trans ha'
+          simp only [true_and] at inside
+          omega
+        · exact lay.apart _ _ _ _ _ _ hb p₁ p₂ ha' ha e
+  · intro k pos le
+    rw [(own k pos le).2]
+    exact lay.fixed _ _ _ (own k pos le).1 ha
+
+/-! ## Results -/
+
+/-- What the calling convention protects. -/
+structure Kept (s s' : MState) : Prop where
+  x : ∀ r c, mreg_of (.IR r) = some c → is_callee_save c = true → s'.x (xr r) = s.x (xr r)
+  d : ∀ r c, mreg_of (.FR r) = some c → is_callee_save c = true → s'.d (dr r) = s.d (dr r)
+  sp : s'.sp = s.sp
+
+theorem Regs.returned {sg : Signature} {v : Val} (h : Regs A rs s) (kept : Kept s s')
+    (res : sg.sig_res = .Xint ∨ sg.sig_res = .Xvoid) (hv : Rep A v (s'.x 0)) :
+    Regs A (set_pair (loc_external_result sg) v (undef_caller_save_regs rs)) s' := by
+  have loc : loc_external_result sg = .One (.IR .X0) := by
+    rcases res with res | res <;>
+      simp [loc_external_result, loc_result, proj_sig_res, res, proj_xtype, map_rpair, preg_of]
+  rw [loc]
+  constructor
+  · intro x
+    by_cases e : x = .X0
+    · subst e; exact hv
+    · have e' : Preg.IR x ≠ .IR .X0 := fun h => e (Preg.IR.inj h)
+      simp only [set_pair, Asm.set, e', if_false, undef_caller_save_regs]
+      split <;> (try split) <;> first | trivial | skip
+      rename_i c hc _ save
+      rw [kept.x _ _ hc save]
+      exact h.x x
+  · intro x
+    simp only [set_pair, Asm.set, reduceCtorEq, if_false, undef_caller_save_regs]
+    split <;> (try split) <;> first | trivial | skip
+    rename_i c hc _ save
+    rw [kept.d _ _ hc save]
+    exact h.d x
+  · simp only [set_pair, Asm.set, reduceCtorEq, if_false, undef_caller_save_regs]
+    rw [kept.sp]
+    exact h.sp
+  · constructor <;> intro _ h <;> cases h
+
+theorem Kept.answer (s : MState) (v : Val) : Kept s (answer s v) := by
+  refine ⟨fun r c hc save => ?_, fun _ _ _ _ => rfl, rfl⟩
+  have ne : xr r ≠ 0 := by
+    intro e
+    have : r = .X0 := xr_inj e
+    subst this
+    cases hc
+    contradiction
+  exact if_neg ne
 
 /-! ## The library -/
-
-theorem Regs.answer {sg : Signature} (h : Regs A rs s) (res : sg.sig_res = .Xint) (r : Int32) :
-    Regs A (set_pair (loc_external_result sg) (.Vint r) (undef_caller_save_regs rs)) (answer s r) := by
-  have loc : loc_external_result sg = .One (.IR .X0) := by
-    simp [loc_external_result, loc_result, proj_sig_res, res, proj_xtype, map_rpair, preg_of]
-  have undef : Regs A (undef_caller_save_regs rs) s := by
-    constructor
-    · intro x; simp only [undef_caller_save_regs]; split <;> (try split) <;> first | exact h.x x | trivial
-    · intro x; simp only [undef_caller_save_regs]; split <;> (try split) <;> first | exact h.d x | trivial
-    · exact h.sp
-    · constructor <;> intro _ h <;> cases h
-  rw [loc]
-  exact (undef.setX .X0 (Rep.int r)).congr (fun _ _ _ => rfl) rfl rfl rfl rfl
 
 attribute [local instance] externalCalls
 
@@ -154,19 +246,24 @@ theorem systemCalls_faithful {p : Asm.Program} (r : Loading) (abi : Archi.AbiKin
     cases ef <;> try contradiction
     rename_i name sg
     cases (show Sem name sg _ _ _ _ _ _ from hext) with
-    | intro l r _ call len =>
-      refine ⟨A, answer s r, fun _ _ h => h, ⟨call, r, ?_, rfl⟩, rfl, fun _ _ => rfl, ?_⟩
-      · rw [call_values call st.regs hargs]
-      · obtain ⟨mem, lay⟩ := st.mem.yield st.layout hy
-        exact ⟨st.regs.answer (isCall_result call) r, mem, lay⟩
+    | intro sv l r _ call len =>
+      cases call_values (service_args call) st.regs hargs
+      refine ⟨A, answer s (sv.value _ r), fun _ _ h => h, ⟨sv, r, call, rfl, rfl⟩, rfl, fun _ _ => rfl, ?_⟩
+      · obtain ⟨mem, lay, -⟩ := st.mem.yield (n := 0) st.layout st.regs.sp hy (by decide) fun _ _ => rfl
+        have value := service_value call (intArgs s sg.sig_args.length) r
+        refine ⟨st.regs.returned (.answer s _) (value.imp (·.1) (·.1)) ?_, mem, lay⟩
+        rcases value with ⟨-, n, e⟩ | ⟨-, e⟩ <;> rw [e]
+        · exact Rep.int n
+        · trivial
   · intro ef s s₁ s₂ t₁ t₂ h₁ h₂
     cases ef <;> try contradiction
-    obtain ⟨-, r₁, rfl, rfl⟩ := h₁
-    obtain ⟨-, r₂, rfl, rfl⟩ := h₂
-    exact ⟨.match_traces_syscall _ _ _ _ trivial trivial rfl, fun e => by cases e; rfl⟩
+    obtain ⟨sv, r₁, ok₁, rfl, rfl⟩ := h₁
+    obtain ⟨sv', r₂, ok₂, rfl, rfl⟩ := h₂
+    cases ok₁.symm.trans ok₂
+    exact ⟨match_answers, fun e => by cases e; rfl⟩
   · intro ef s s' t h
     cases ef <;> try contradiction
-    obtain ⟨-, r, rfl, -⟩ := h
+    obtain ⟨_, _, _, rfl, -⟩ := h
     exact Nat.le_refl _
 
 end LCC.AArch64.Machine

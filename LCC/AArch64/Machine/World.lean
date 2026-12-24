@@ -14,6 +14,8 @@ variable {A : Place} {fixed : Address → Prop} {rs rs' : Regset} {m m' : Mem} {
 structure Image where
   address : Ident → Option Address
   literal : Bool → BitVec 64 → Option Address
+  /-- The code of a library function, if it is loaded with the program. -/
+  stub : ExternalFunction → List Word := fun _ => []
 
 namespace Image
 
@@ -88,13 +90,20 @@ structure Placed (fixed : Address → Prop) (img : Image) (library : Address →
   fixed : ∀ k, k < Expand.bytes f.fn_code → fixed (base + BitVec.ofNat 64 k)
   inside : ∀ k, k < Expand.bytes f.fn_code → base + BitVec.ofNat 64 k ≠ 0 ∧ library (base + BitVec.ofNat 64 k) = none
 
+/-- The words `l` are at address `a`. -/
+structure Stub (fixed : Address → Prop) (mem : Memory) (a : Address) (l : List Word) : Prop where
+  word : ∀ k x, l[k]? = some x → BitVec.ofNat 32 (readBytes mem (a + BitVec.ofNat 64 (4 * k)) 4) = x
+  place : ∀ k, k < l.length → (a + BitVec.ofNat 64 (4 * k)).toNat % 4 = 0 ∧ a + BitVec.ofNat 64 (4 * k) ≠ 0
+  fixed : ∀ k, k < 4 * l.length → fixed (a + BitVec.ofNat 64 k)
+
 /-- The program is loaded at the places given by `A`. -/
 structure World (A : Place) (fixed : Address → Prop) (img : Image) (library : Address → Option ExternalFunction)
     (ge : Genv) (mem : Memory) : Prop where
   symbol : ∀ id b a, LCC.Genv.find_symbol ge id = some b → img.address id = some a → A b = some a
   internal : ∀ b f, LCC.Genv.find_funct_ptr ge b = some (.Internal f) →
     ∃ base, A b = some base ∧ Placed fixed img library mem f base
-  external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) → ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef
+  external : ∀ b ef, LCC.Genv.find_funct_ptr ge b = some (.External ef) →
+    ∃ a, A b = some a ∧ a ≠ 0 ∧ library a = some ef ∧ Stub fixed mem a (img.stub ef)
   literal : ∀ dbl bits a, img.literal dbl bits = some a →
     BitVec.ofNat 64 (readBytes mem a (if dbl then 8 else 4)) = bits ∧
       ∀ k, k < (if dbl then 8 else 4) → fixed (a + BitVec.ofNat 64 k)
@@ -123,11 +132,22 @@ theorem Placed.congr (h : Placed fixed img library mem f base) (hm : ∀ x, fixe
   have := lowerCode_length hl
   omega
 
+theorem Stub.congr {a : Address} {l : List Word} (h : Stub fixed mem a l) (hm : ∀ x, fixed x → mem' x = mem x) :
+    Stub fixed mem' a l := by
+  refine ⟨fun k x hx => ?_, h.place, h.fixed⟩
+  have := (List.getElem?_eq_some_iff.mp hx).1
+  rw [readBytes_congr, h.word k x hx]
+  intro j hj
+  rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+  exact hm _ (h.fixed _ (by omega))
+
 theorem World.congr (h : World A fixed img library ge mem) (hm : ∀ x, fixed x → mem' x = mem x) :
     World A fixed img library ge mem' := by
-  refine ⟨h.symbol, fun b f hf => ?_, h.external, fun dbl bits a ha => ?_⟩
+  refine ⟨h.symbol, fun b f hf => ?_, fun b ef hf => ?_, fun dbl bits a ha => ?_⟩
   · obtain ⟨base, hb, hp⟩ := h.internal b f hf
     exact ⟨base, hb, hp.congr hm⟩
+  · obtain ⟨a, ha, nz, own, code⟩ := h.external b ef hf
+    exact ⟨a, ha, nz, own, code.congr hm⟩
   · obtain ⟨hr, hx⟩ := h.literal dbl bits a ha
     exact ⟨by rw [readBytes_congr fun k hk => hm _ (hx k hk)]; exact hr, hx⟩
 
