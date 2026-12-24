@@ -173,6 +173,23 @@ static void lib_scientific(int precision, int strip, int alternative, int letter
   lib_put('0' + e % 10);
 }
 
+/* All binary digits of m * 2^e, without rounding. */
+static void lib_hexadecimal(unsigned long long m, int e, int upper)
+{
+  const char *digit = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+  char reversed[8];
+  int count = 0;
+  lib_put('0'); lib_put(upper ? 'X' : 'x');
+  lib_put(digit[m >> 52]);
+  m &= 0xfffffffffffffULL;
+  if (m) lib_put('.'); else if (lib_text[2] == '0') e = 0;
+  for (; m; m = m << 4 & 0xfffffffffffffULL) lib_put(digit[m >> 48]);
+  lib_put(upper ? 'P' : 'p');
+  if (e < 0) { lib_put('-'); e = -e; } else lib_put('+');
+  do { reversed[count++] = '0' + e % 10; e /= 10; } while (e);
+  while (count) lib_put(reversed[--count]);
+}
+
 static int lib_number(double x, int conversion, int precision, int alternative)
 {
   union { double d; unsigned long long n; } u;
@@ -188,6 +205,7 @@ static int lib_number(double x, int conversion, int precision, int alternative)
     return 0;
   }
   if (e) m |= 1ULL << 52; else e = 1;
+  if (conversion == 'a' || conversion == 'A') { lib_hexadecimal(m, e - 1023, upper); return 1; }
   lib_expand(m, e - 1075);
   if (precision < 0) precision = 6;
   if (upper) conversion += 'a' - 'A';
@@ -246,7 +264,7 @@ static int lib_print_formatted(const char *f, struct lib_print_arg *a)
       if (left) lib_pad(' ', width - n);
       continue;
     }
-    else if (c == 'f' || c == 'e' || c == 'g' || c == 'F' || c == 'E' || c == 'G') {
+    else if (c == 'f' || c == 'e' || c == 'g' || c == 'F' || c == 'E' || c == 'G' || c == 'a' || c == 'A') {
       union { double d; long long n; } u;
       u.d = (a++)->d;
       if (u.n < 0) { sign = '-'; u.n &= 0x7fffffffffffffffLL; }

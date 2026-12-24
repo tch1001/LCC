@@ -96,13 +96,19 @@ def reference(source, native, data, limit):
     first = Path(files[0]).read_text().split("\n", 1)[0]
     flags = first[len("// FLAGS:"):].split() if first.startswith("// FLAGS:") else []
     runtime = Path(os.environ["RUNTIME"])
-    for compiler, command in [
+    commands = [
             ("gcc", ["gcc", "-w", "-O1", "-ffp-contract=off", "-funsigned-char", "-fno-builtin",
                      *(f for f in flags if not f.startswith("-f"))]),
-            ("CompCert", [os.environ["CCOMP"], "-stdlib", runtime, "-I", runtime / "include", *flags])]:
+            ("CompCert", [os.environ["CCOMP"], "-stdlib", runtime, "-I", runtime / "include", *flags])]
+    if os.environ.get("REFERENCE") == "CompCert":
+        commands.reverse()
+    for compiler, command in commands:
         r = subprocess.run([*command, "-o", native, *files, "-lm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if r.returncode == 0:
-            r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
+            try:
+                r = subprocess.run([native], input=data, stdout=subprocess.PIPE, timeout=limit)
+            except subprocess.TimeoutExpired:
+                continue
             return compiler, (r.stdout, r.returncode & 255)
     raise RuntimeError("no native compiler accepts it")
 
