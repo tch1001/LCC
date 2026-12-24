@@ -9,6 +9,7 @@ import LCC.AArch64.Complements
 import LCC.AArch64.Dumps
 import LCC.AArch64.Pipeline
 import LCC.AArch64.Integration.AnyStack
+import LCC.AArch64.Integration.LinuxText
 import LCC.AArch64.Integration.Signal
 import LCC.AArch64.Integration.SourceExecutable
 import LCC.AArch64.Integration.SourceHeapOverflow
@@ -107,7 +108,7 @@ private def sources : List Name :=
    `compileCallsAsm_correct, `compileRun_correct, `compileConsole_correct, `compile_behaviors,
    `compileExecutable_correct, `translate_correct, `translateExecutable_correct, `translateAny_correct,
    `translateAny_every, `translateHeapAny_every, `translateAny_linux, `translateHeapAny_linux,
-   `translateAny_signal, `translateHeapAny_signal,
+   `translateAny_signal, `translateHeapAny_signal, `translateAny_process, `translateHeapAny_process,
    `translateHeap_correct, `translateHeap_library, `compileHeapRun_correct,
    `translateHeapExecutable_correct, `compileHeapExecutable_correct, `translateHeapAny_correct].map
     (`LCC.AArch64.Integration.Source ++ ·) ++

@@ -136,6 +136,7 @@ previous section, with the options and heuristics of the driver
 | `SourceHeapOverflow.lean`, `translateHeapAny_correct` | the same without a bound for the stack (`RunsHeapAny`) |
 | `AnyStack.lean` (lane aarch64-back), `translateAny_every`, `translateAny_linux`, `translateHeapAny_linux` | the two rows without a bound for every size of the stack at once, and with the rights to memory that Linux gives page by page |
 | `Signal.lean`, `translateAny_signal`, `translateHeapAny_signal` | the same with the way in which the process stops early: at an instruction that accesses memory without the right (`¬ Allowed`), for which Linux sends a signal; never at a system call with a buffer that the process may not use, where the kernel would return an error that the model does not describe. By `Rights.overflows_access` and `Rights.exhausted_access` of lane aarch64-back. `LinuxSignal.linux`: it implies the row above |
+| `LinuxText.lean`, `translateAny_process`, `translateHeapAny_process` | the strongest form (`OnLinux`): the process has the rights `Elf.linux`, that is the pages of the file, the stack, and whatever else the kernel maps (the vDSO and its data) as long as it is not at address 0 and not in the margin just below the stack (`Aside`, of lane aarch64-back). The premise `Elf.startable`, a check of the file, is gone: Linux can start each file that `translateAny` writes with any stack of at most `2 ^ 46` bytes (`translateAny_startable`, from the writer's `checkPages` and `checkRoom`). Left as premises: the text returns `r` with events `t`, the page size is 4, 16 or 64 KiB, `N` is a multiple of 16, and `N + G + P ≤ 2 ^ 46` |
 
 So each accepted text has a theorem from its characters to the process. In the
 semantics of the text `malloc` always succeeds, as in CompCert. That it does
@@ -151,10 +152,13 @@ builtins included, and no premise left. The executable files use `putchar`,
 `Enough.assumed` is chosen, which the drivers do not need any more. For the
 process, trusted are the model of the instructions (`Machine.exec`), of the
 kernel (`Machine.Kernel`, here one that writes each byte), of the state in
-which Linux starts a file (`Elf.Started`; `Elf.started_exists` shows that such a
-state exists) and of its rights to memory: at least those of the file, and
-none just below the stack or at address 0 (`Executable.Rights`). They are of
-lane aarch64-back. Trusted as well are the preprocessor semantics and the
+which Linux starts a file (`Elf.Started`; `translateAny_startable` and
+`Elf.started_exists` show that such a state exists for each written file) and
+of its rights to memory: at least those of the file, and none just below the
+stack or at address 0 (`Executable.Rights`; for `OnLinux` the pages of the
+file and the stack as `Elf.pages` gives them, and `Aside` for the rest). They
+are of lane aarch64-back, which compares them with real kernels in QEMU
+(`tests/aarch64-linux.py`). Trusted as well are the preprocessor semantics and the
 grammar of lane elab. All external functions are in one unit's program;
 several texts are not linked here. `getchar` has no meaning in the semantics
 of texts, whose functions depend on their arguments and the memory only.
