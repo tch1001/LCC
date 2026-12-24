@@ -31,6 +31,10 @@ IMPORTS |= {f"LCC.X86.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """SelectOp SelectOpproof SplitLong SplitLongproof SelectLong SelectLongproof
                 SelectDiv SelectDivproof""".split()}
 
+IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.ARM.Upper.{m}"
+            for m in """Ctypes Cop Csyntax Csem Cstrategy Clight SimplExpr SimplExprspec
+                SimplLocals Csharpminor Cshmgen Cminorgen Ctyping Initializers""".split()}
+
 REGEXES = []
 
 # Operations on values with the same definition in the ARM backend.
@@ -64,6 +68,74 @@ OFFSETS = [(r"\bI64\.", "I32.")]
 # The addressing of symbols does not depend on their relocation.
 ORACLE = [(r"omit \[SelectOp\.SymbolRelocationOracle\] in\n", ""),
           (r"\[SelectOp\.SymbolRelocationOracle\]\s*", "")]
+
+# The syntax of C types and operators is that of the x86-64 front end, so one
+# parser and elaborator can serve both.
+CTYPES = """signedness intsize floatsize attr noattr type intsize_eq signedness_eq floatsize_eq
+    attr_eq type_eq typelist_eq""".split()
+
+# The arithmetic of C, with the NaN results of the target.
+CFLOATS = [(r"\(Float\.(add|sub|mul|div) (\S+ \S+)\)", r"(Target.fp64.\1 Conf.cfg.target \2)"),
+           (r"\(Float32'\.(add|sub|mul|div) (\S+ \S+)\)", r"(Target.fp32.\1 Conf.cfg.target \2)"),
+           (r"\(Float\.(to|of)_single (\S+)\)", r"(Conf.cfg.target.\1_single \2)")]
+
+# Pointers are compared with 32-bit integers, and never with 64-bit ones.
+COMPARISONS = [
+    ("""      cases hinj₂ <;> simp_all [Archi.ptr64]
+      exact sem_cmp_ptr_inj f m m' valid_pointer_inj
+        weak_valid_pointer_inj weak_valid_pointer_no_overflow
+        valid_different_pointers_inj c v₁ (Vptrofs (ptrofs_of_int si _)) v
+        tv₁ (Vptrofs (ptrofs_of_int si _)) hsem hinj₁ (Val.inject_ptrofs f _)
+""",
+    """      cases hinj₂ with
+      | inject_int i =>
+          simp_all
+          exact sem_cmp_ptr_inj f m m' valid_pointer_inj weak_valid_pointer_inj weak_valid_pointer_no_overflow
+            valid_different_pointers_inj c v₁ (Vptrofs (ptrofs_of_int si i)) v tv₁ (Vptrofs (ptrofs_of_int si i)) hsem hinj₁
+            (Val.inject_ptrofs f _)
+      | inject_ptr b₁ ofs₁ b₂ ofs₂ delta hf heq =>
+          simp_all [Archi.ptr64]
+          exact sem_cmp_ptr_inj f m m' valid_pointer_inj weak_valid_pointer_inj weak_valid_pointer_no_overflow
+            valid_different_pointers_inj c v₁ (.Vptr b₁ ofs₁) v tv₁ (.Vptr b₂ (POfs.add ofs₁ (POfs.repr delta))) hsem hinj₁
+            (.inject_ptr _ _ _ _ _ hf rfl)
+      | _ => simp_all
+"""),
+    ("""      cases hinj₁ <;> simp_all [Archi.ptr64]
+      exact sem_cmp_ptr_inj f m m' valid_pointer_inj
+        weak_valid_pointer_inj weak_valid_pointer_no_overflow
+        valid_different_pointers_inj c (Vptrofs (ptrofs_of_int si _)) v₂ v
+        (Vptrofs (ptrofs_of_int si _)) tv₂ hsem (Val.inject_ptrofs f _) hinj₂
+""",
+    """      cases hinj₁ with
+      | inject_int i =>
+          simp_all
+          exact sem_cmp_ptr_inj f m m' valid_pointer_inj weak_valid_pointer_inj weak_valid_pointer_no_overflow
+            valid_different_pointers_inj c (Vptrofs (ptrofs_of_int si i)) v₂ v (Vptrofs (ptrofs_of_int si i)) tv₂ hsem
+            (Val.inject_ptrofs f _) hinj₂
+      | inject_ptr b₁ ofs₁ b₂ ofs₂ delta hf heq =>
+          simp_all [Archi.ptr64]
+          exact sem_cmp_ptr_inj f m m' valid_pointer_inj weak_valid_pointer_inj weak_valid_pointer_no_overflow
+            valid_different_pointers_inj c (.Vptr b₁ ofs₁) v₂ v (.Vptr b₂ (POfs.add ofs₁ (POfs.repr delta))) tv₂ hsem
+            (.inject_ptr _ _ _ _ _ hf rfl) hinj₂
+      | _ => simp_all
+"""),
+    ("""          simp_all [Archi.ptr64]
+          exact sem_cmp_ptr_inj f m m' valid_pointer_inj
+            weak_valid_pointer_inj weak_valid_pointer_no_overflow
+            valid_different_pointers_inj c v₁ (.Vptr b₁ ofs₁) v
+            tv₁ (.Vptr b₂ (POfs.add ofs₁ (POfs.repr delta))) hsem hinj₁
+            (.inject_ptr _ _ _ _ _ hf rfl)
+""",
+     "          simp_all [Archi.ptr64]\n"),
+    ("""          simp_all [Archi.ptr64]
+          exact sem_cmp_ptr_inj f m m' valid_pointer_inj
+            weak_valid_pointer_inj weak_valid_pointer_no_overflow
+            valid_different_pointers_inj c (.Vptr b₁ ofs₁) v₂ v
+            (.Vptr b₂ (POfs.add ofs₁ (POfs.repr delta))) tv₂ hsem
+            (.inject_ptr _ _ _ _ _ hf rfl) hinj₂
+""",
+     "          simp_all [Archi.ptr64]\n"),
+]
 
 # As in the backend, a block copy does not cross the end of the address space.
 MEMCPY = [
@@ -386,4 +458,60 @@ private theorem of_single_to_longu (f : Float32') (n : Int64)
                 "haveI : SelectLongproof.HelpersDeclared (opsGe tprog) := ⟨tprog, rfl, HELPERS⟩\n"
                 f"      exact SelectDivproof.eval_{op} (opsGe") for op in ("divls", "divlu", "modls", "modlu")],
     },
+    # The C front end.
+    "Ctypes": {
+        "source": "LCC/Cfrontend/Ctypes.lean",
+        "imports": ["LCC.Cfrontend.Ctypes"],
+        "drop_ranges": [("signedness", "typelist_eq")],
+        "share": """attr_of_type change_attributes remove_attributes attr_union merge_attributes
+            bitsize_intsize struct_or_union member members composite_definition name_member type_member
+            member_is_padding name_composite_def composite_def_eq composite composite_env bitfield
+            type_int32s type_bool typeconv default_argument_conversion""".split(),
+        "regexes": [(r"(?m)^open (struct_or_union|member|composite_definition|bitfield)$", r"open LCC.Ctypes.\1"),
+                    (r"(?<![\w.])(struct_or_union\.Union|composite\.mk)\b", r"LCC.Ctypes.\1"),
+                    (r"\bLCC\.((?:link_)?linkorder|(?:link_)?match_program(?:_gen)?)\b", r"LCC.ARM.Upper.\1")],
+        "edits": [("exact align_attr_two_p _ _ ⟨3, rfl⟩\n  | Tarray", "exact align_attr_two_p _ _ ⟨2, rfl⟩\n  | Tarray"),
+                  ("\nnamespace Ctypes\n", f"\nnamespace Ctypes\n\nexport LCC.Ctypes ({' '.join(CTYPES)})\n"
+                   "open LCC.Ctypes.signedness LCC.Ctypes.intsize LCC.Ctypes.floatsize LCC.Ctypes.type\n")],
+    },
+    "Cop": {
+        "source": "LCC/Cfrontend/Cop.lean",
+        "imports": ["LCC.Cfrontend.Cop"],
+        "share": ["unary_operation", "binary_operation", "incr_or_decr"],
+        "regexes": [*CFLOATS,
+                    (r"(POfs\.(?:add|sub) ofs₁ \()I64\.mul", r"\1I32.mul"),
+                    (r"I64(\.divs \(POfs\.sub)", r"I32\1"),
+                    (r"sz ≤ I64\.max_signed", "sz ≤ I32.max_signed"),
+                    (r"cast_case_l2bool\.inject_ptr", "cast_case_i2bool.inject_ptr")],
+        "edits": [("simp only [cmp_ptr, Archi.ptr64, if_true] at hsem ⊢", "simp only [cmp_ptr, Archi.ptr64, Bool.false_eq_true, if_false] at hsem ⊢"),
+                  ("cases hb : Val.cmplu_bool", "cases hb : Val.cmpu_bool"),
+                  ("Val.cmplu_bool_inject", "Val.cmpu_bool_inject"),
+                  *COMPARISONS,
+                  ("theorem sem_binarith_inject\n", "set_option maxHeartbeats 1000000 in\ntheorem sem_binarith_inject\n"),
+                  ("    | exact .val_casted_long_ptr _ _ _ rfl\n    | exact .val_casted_ptr_long _ _ _ _ rfl\n",
+                   "    | exact .val_casted_int_ptr _ _ _ rfl\n    | exact .val_casted_ptr_int _ _ _ _ rfl\n"),
+                  ("  | val_casted_int_ptr n ty a hptr => simp [Archi.ptr64] at hptr\n"
+                   "  | val_casted_ptr_int b ofs si a hptr => simp [Archi.ptr64] at hptr\n"
+                   "  | val_casted_long_ptr n ty a hptr =>\n      simp [sem_cast, classify_cast, Archi.ptr64]\n"
+                   "  | val_casted_ptr_long b ofs si a hptr =>\n      simp [sem_cast, classify_cast, Archi.ptr64]\n",
+                   "  | val_casted_int_ptr n ty a hptr => simp [sem_cast, classify_cast, Archi.ptr64]\n"
+                   "  | val_casted_ptr_int b ofs si a hptr => simp [sem_cast, classify_cast, Archi.ptr64]\n"
+                   "  | val_casted_long_ptr n ty a hptr => simp [Archi.ptr64] at hptr\n"
+                   "  | val_casted_ptr_long b ofs si a hptr => simp [Archi.ptr64] at hptr\n")],
+    },
+    "Csyntax": {"source": "LCC/Cfrontend/Csyntax.lean"},
+    "Csem": {"source": "LCC/Cfrontend/Csem.lean"},
+    "Clight": {"source": "LCC/Cfrontend/Clight.lean"},
+    "Csharpminor": {"source": "LCC/Cfrontend/Csharpminor.lean"},
+    "Cminorgen": {"source": "LCC/Cfrontend/Cminorgen.lean"},
+    "Cminorgenproof": {"source": "LCC/Cfrontend/Cminorgenproof.lean", "regexes": OFFSETS},
+    "Cstrategy": {"source": "LCC/Cfrontend/Cstrategy.lean"},
+    "Ctyping": {"source": "LCC/Cfrontend/Ctyping.lean"},
+    "SimplExpr": {"source": "LCC/Cfrontend/SimplExpr.lean"},
+    "SimplExprspec": {"source": "LCC/Cfrontend/SimplExprspec.lean"},
+    "SimplExprproof": {"source": "LCC/Cfrontend/SimplExprproof.lean"},
+    "SimplLocals": {"source": "LCC/Cfrontend/SimplLocals.lean"},
+    "SimplLocalsproof": {"source": "LCC/Cfrontend/SimplLocalsproof.lean"},
+    "Cshmgen": {"source": "LCC/Cfrontend/Cshmgen.lean"},
+    "Cshmgenproof": {"source": "LCC/Cfrontend/Cshmgenproof.lean"},
 }

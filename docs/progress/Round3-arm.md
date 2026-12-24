@@ -1,9 +1,81 @@
-# ARM: verified lowering from LTL to assembly
+# ARM: verified compilation from Cminor to assembly
 
-Continues [PostParity-arm.md](PostParity-arm.md). The verified ARM backend
-starts at LTL and ends at expanded assembly, the instructions that are
+Continues [PostParity-arm.md](PostParity-arm.md). The verified ARM compiler
+starts at Cminor and ends at expanded assembly, the instructions that are
 printed. It covers ARMv6, ARMv7-A, -R and -M, ARM and Thumb,
 both byte orders, and the soft-float and hard-float calling conventions.
+
+## 2026-12-24: Cminor and RTL
+
+`ExpandedCminor` (ExpandedCminor.lean) puts instruction selection, RTL
+generation, Tailcall, Inlining, Renumber and Unusedglob, and `ExpandedRtl`
+(ExpandedRtl.lean) register allocation, in front of the backend for LTL. In
+both files, for every success of the compiler:
+
+* `compile_forward`, `compile_backward`: simulations between the source and
+  `Expanded.semantics` in both directions, with the premise `Runnable`
+  (`main`, external functions and stack, as above);
+* `build_forward`, `build_backward`, `build_same_behaviors`: the same without
+  that premise, for programs without recursion;
+* `separate_correct`: units compiled one by one link, and the result
+  simulates the linked source. `ExpandedCminor.buildUnits` also checks the
+  conditions on the linked program (`buildUnits_correct`).
+
+The result of separate compilation from Cminor is not the compilation of the
+linked source, because Inlining and Unusedglob see one unit. The premises
+about external calls are `Agree calls` and `calls.Ok`: functions defined
+elsewhere mean the same in the two models of memory and satisfy
+`ExternalOk`. `Upper.syscalls_agree` and `Events.syscalls_ok` prove them when each
+such call is an event.
+
+Register allocation is checked translation validation: `Allocation` checks
+each answer of the allocator (`Regalloc`, ported and not trusted), and
+`Allocproof.transf_program_correct` covers every answer that the check accepts.
+Which calls are inlined, which branch falls through and where conditional
+moves replace branches are also left to functions that need no trust.
+
+Selection asks for declarations of the 64-bit runtime helpers
+(`__compcert_i64_sdiv` and so on), as CompCert does. Their meaning is that of
+`EF_runtime`: the functions of the runtime library are an assumption.
+
+### How the passes above LTL are ported
+
+The files in `LCC/Common` and `LCC/Backend` are fixed to 64-bit pointers.
+`LCC/ARM/Upper` contains their 32-bit instance: memory, values, global
+environments, linking, events, builtins, simulations, and the passes with
+their proofs. `tools/specialise.py arm_upper` generates it from the x86-64 files
+with the edits listed in `tools/specialise_arm_upper.py` and the patches in
+`tools/arm_upper`. `--check` compares with the committed files. The script
+is not trusted: the kernel checks the outputs.
+
+Written by hand for ARM are `Op`, `Conventions` and `Builtins1`,
+the smart constructors `SelectOp` with their
+proofs (`SelectOpproof`), `SelectLong`, and in `tools/arm_upper/SplitLongproof.lean` the
+proofs for 64-bit operations in pairs of registers, which are vacuous
+on a 64-bit target. The platform builtins of ARM have no operator, as in CompCert.
+
+The backend has its own memory, environments and events. `Upper/Bridge*.lean`
+connect the two: `Bridge.external_call_mem` (a call that has a meaning above has
+the same below), `Bridge.Ltl.forward` (LTL above and below), and
+`Bridge.link_eq` (linking).
+
+Not ported: Constprop, CSE and Deadcode, which only optimize.
+
+### Checks
+
+    lake build LCC                              # passes
+    lake env lean tests/ARMRtl.lean             # passes, 11 guards
+    lake env lean tests/ARMCminor.lean          # passes, 45 guards
+    python3 tools/specialise.py arm_upper --check
+    LEAN_JOB=../lean-job tests/arm-smoke.sh     # 288 emulated calls pass
+
+`tests/ARMCminor.lean` compiles Cminor programs for four configurations with
+and without inlining, runs the expanded assembly and compares the results:
+division by constants, 64-bit arithmetic, shifts and comparisons, floating
+point, stack memory, a jump table, conditional moves, calls with arguments
+in memory, two linked units, and refused programs. `tests/ARMRtl.lean` runs
+RTL and expanded assembly and includes a broken register allocator, which the
+check finds.
 
 ## 2026-12-24: Stacking and the composed backend
 
