@@ -193,13 +193,14 @@ def plainType (ρ : Scope) (register : Bool) (ss : List spec_elem) : Option (Ty 
 
 /-! ## Operators on types -/
 
-/-- The qualifiers of a pointer. -/
+/-- The qualifiers of a pointer. A hint after the `*`, as in
+    `char *__attribute__((noinline)) f(void)`, has no meaning. -/
 def pointerQuals : List cvspec → Option Quals
   | [] => some {}
   | .CV_CONST :: cs => do return (← pointerQuals cs).or { const := true }
   | .CV_VOLATILE :: cs => do return (← pointerQuals cs).or { volatile := true }
   | .CV_RESTRICT :: cs => pointerQuals cs
-  | _ => none
+  | .CV_ATTR a :: cs => if isHint a then pointerQuals cs else none
 
 /-- An array or a function as an operand is a pointer. Parameters of such a
     type are declared as pointers. -/
@@ -216,8 +217,8 @@ def isPointer (t : Ty) : Bool := match decay t with | .Tpointer .. => true | _ =
 def isFunction : Ty → Bool | .Tfunction .. => true | _ => false
 def isArray : Ty → Bool | .Tarray .. => true | _ => false
 
-/-- An array without a size, `t x[]`. It has no elements for CompCert C. No
-    other array is empty. -/
+/-- An array without a size, `t x[]`, or of size zero. It has no elements for
+    CompCert C. -/
 def isUnsized : Ty → Bool | .Tarray _ n _ => decide (n ≤ 0) | _ => false
 
 /-- A function declared without a prototype, as `t f()`. -/
@@ -421,7 +422,9 @@ def declared (ρ : Scope) (n : Option Int) (t : Ty) (c : Quals) :
       declared ρ n (.Tpointer (.Tarray t 0 Ctypes.noattr) Ctypes.noattr) (← pointerQuals cs) d
   | .ARRAY d [] false (some e) => do
       let n' ← integer (← constant ρ e)
-      guard (0 < n')
+      -- An array of size zero is an extension of GNU C that CompCert C has. It is
+      -- treated as one without a size: it has no elements and no `sizeof`.
+      guard (0 ≤ n')
       declared ρ n (.Tarray t n' Ctypes.noattr) c d
   | .PROTO d (ps, variadic) => do
       let ps ← parameters ρ ps
@@ -446,11 +449,11 @@ decreasing_by all_goals (simp_wf <;> omega)
 
 def param (ρ : Scope) (p : parameter) : Option (Option String × Ty) :=
   match p with
-  | .PARAM ss x d [] _ => do
+  | .PARAM ss x d as _ => do
+      guard (as.all isHint)
       let (t, c) ← plainType ρ true ss
       let (t, _) ← declared ρ (some 0) t c d
       return (x, decay t)
-  | _ => none
 termination_by (sizeOf p, 0)
 decreasing_by all_goals (simp_wf <;> omega)
 

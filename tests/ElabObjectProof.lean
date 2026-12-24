@@ -161,6 +161,23 @@ private def valid (path : String) : IO Unit := do
 #eval accept "infinite.c" "double huge = 1e10000; int main(void) { float y = 1e39f; return (huge > 1.7e308) * 4 + (huge == huge + 1) * 2 + (y == huge); }" 7
 #eval accept "attributes.c" "__attribute__((noinline, noreturn)) void quit(void); int f(void) __attribute__((const)); int f(void) { return 3; } int main(void) { return f(); }" 3
 
+-- An `inline` function with external linkage is called through its definition in
+-- the unit, also by its address. The values are those of gcc with -std=gnu89; under
+-- C99 the last two need an external definition, which the first one has.
+#eval accept "inline-extern.c" "inline int twice(int x) { return 2 * x; } extern int twice(int x); int (*f)(int) = twice;
+  int main(void) { return f(20) + twice(1); }" 42
+#eval accept "inline-call.c" "int n = 3; inline int inc(int x) { return x + n; } int main(void) { return inc(inc(5)); }" 11
+#eval accept "inline-address.c" "int n = 3; inline int inc(int x) { return x + n; } int (*f)(int) = inc;
+  int main(void) { return inc(f(5)); }" 11
+-- Arrays of size zero (GNU C, and CompCert C) have no elements and no sizeof.
+#eval accept "zero-length.c" "struct s { int n; int tail[0]; }; struct t { struct s s; int more[2]; } v = {{2}, {5, 6}};
+  int buf[3] = {1, 2, 3};
+  int main(void) { struct s *p = (struct s *) buf; return (int) sizeof(struct s) + v.s.n + v.more[1] + p->tail[1] * 10; }" 42
+-- A hint after the `*` of a result type.
+#eval accept "hint-pointer.c" "char *__attribute__((noinline)) pick(char *p) { return p + 1; }
+  static const char * __attribute__((noinline, noclone)) same(const char *p) { return p; }
+  int main(void) { char s[] = \"abc\"; return *pick(s) - *same(\"a\"); }" 1
+
 /-- The real elaborator and checker accept the program, but no budget has a
     value. The typed program has none either. -/
 private def undefined (name text : String) : IO Unit := do
@@ -254,6 +271,14 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "two-associations.c" "int main(void) { return _Generic(1, int: 1, signed: 3); }"
 #eval reject "two-defaults.c" "int main(void) { return _Generic(1, default: 1, default: 3); }"
 #eval reject "no-association.c" "int main(void) { return _Generic(1, long: 1); }"
+-- The limits of the cases above: only hints after a `*`, no negative size, no
+-- size of an array without elements, `inline` on functions only.
+#eval reject "weak-pointer.c" "char *__attribute__((weak)) f(void) { return 0; } int main(void) { return f() != 0; }"
+#eval reject "mode-pointer.c" "char *__attribute__((mode(byte))) f(void) { return 0; } int main(void) { return f() != 0; }"
+#eval reject "negative-size.c" "int a[-1]; int main(void) { return 0; }"
+#eval reject "zero-sizeof.c" "int a[0]; int main(void) { return sizeof a; }"
+#eval reject "zero-address.c" "int a[0]; int main(void) { return &a != 0; }"
+#eval reject "inline-object.c" "inline int x; int main(void) { return x; }"
 
 -- Elab reports the violated constraint. The source semantics does not look at
 -- `const` in an assignment to a local object and has a value here.

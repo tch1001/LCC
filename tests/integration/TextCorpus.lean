@@ -24,6 +24,7 @@
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
 import LCC.Driver.Integration.TextPerforms
+import LCC.Driver.Integration.TextBehaviors
 import LCC.Driver.PreprocessEnv
 
 #print axioms LCC.Integration.Source.translateText_correct
@@ -47,6 +48,9 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateImageRaw_performs
 #print axioms LCC.Integration.Source.translateHeapImageStatic_performs
 #print axioms LCC.Integration.Source.translateHeapImageWith_performs
+#print axioms LCC.Integration.Source.translateRaw_behaviors
+#print axioms LCC.Integration.Source.translateHeap_behaviors
+#print axioms LCC.Integration.Source.translateHeap_writer_behaviors
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)

@@ -79,7 +79,16 @@ def why (src : List Cparser.definition) (p₀ : C.program) (temps : Bool) : Stri
 def stage (opts : Pipeline.Options) (env : Cparser.Preprocess.Env) (path source candidate : String)
     (temps heap : Bool) : String := Id.run do
   let L := Source.linked Cparser.CSemantics.Objects.Model.none temps
-  let some text := Cparser.Preprocess.validate env source candidate | return "preprocessor"
+  let some text := Cparser.Preprocess.validate env source candidate |
+    -- Which part refuses: the model of the preprocessor, the reading of gcc's output, or their comparison.
+    match Cparser.Preprocess.preprocess env source, Cparser.Preprocess.candidateSpelling candidate with
+    | none, _ => return "preprocessor [no translation of the text]"
+    | _, none => return "preprocessor [the output of gcc is not read]"
+    | some expected, some actual =>
+        let same := (expected.zip actual).takeWhile fun (a, b) => a == b
+        if expected == actual then return "preprocessor [the tokens do not print as themselves]"
+        let join (ts : List String) := String.intercalate " " ts
+        return s!"preprocessor [token {same.length}: `{join ((expected.drop same.length).take 3)}` for `{join ((actual.drop same.length).take 3)}` after `{join ((expected.take same.length).reverse.take 4).reverse}`]"
   let .ok _ := Cparser.Parse.parse_string path text | return "parser"
   let some c := capture opts path candidate | return "driver"
   let some _ := Source.scan L opts env path source candidate |
