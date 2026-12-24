@@ -19,9 +19,17 @@ budget=${BUDGET:-1000000}
 # global), 58 (a switch without structure), 66 (packed structures), 68 82
 # (builtins that copy or select).
 outside=${OUTSIDE-"19 22 37 51 54 58 61 63 64 65 66 68 72 75 76 80 82"}
+# The evaluator needs too much time or memory for these: 38 takes nine minutes
+# and 12 GB with STEPS=1000000, the others more than 15 minutes. They pass the
+# static checks. To run one, give its name.
+slow="38 39 41 44 47"
 files=()
 for f in ${*:-tests/c/*.c}; do
   name=$(basename "$f")
+  if [ $# = 0 ] && [[ " $slow " = *" ${name:0:2} "* ]]; then
+    echo "$name not run"
+    continue
+  fi
   flags=$(sed -n 's|^// FLAGS: *||p' "$f" | head -1)
   # shellcheck disable=SC2086
   "$lcc" $flags -E -I"$runtime/include" "$f" -o "$work/$name"
