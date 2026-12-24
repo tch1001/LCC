@@ -119,10 +119,12 @@ abbrev RunOk (A : Act) (s : C.stmt) (t : statement) : Prop :=
 /-- One deterministic step of a statement. -/
 macro "only" : tactic => `(tactic| (intro t z hz; cases hz <;> simp_all [is_call_cont]))
 
-theorem do_exits (ok : A.Ok) (hx : full A.K a = some x) (hu : A.start ≤ u)
+theorem do_exits (ok : A.Ok) (hx : dropped A.K a = some x) (hu : A.start ≤ u)
     (hv : value A.Γ u.left a = some (v, m₁, Z)) (next : Ending A k .normal m₁ (O ++ events Z)) :
     Goes A (.Sdo x.value) k u.right O := by
   refine Runs.of_statement (.step_do_1 ..) (by only) ?_
+  replace hv := value_settled hv
+  rw [← ok.names] at hv
   obtain ⟨s, hs, _⟩ := Option.bind_eq_some_iff.mp hv
   obtain ⟨_, _, hv, _⟩ := value_plain ok.ranged hv hs
   rw [← ok.names] at hv

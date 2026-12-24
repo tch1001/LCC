@@ -488,6 +488,13 @@ structure NamesRel (σ : Ident → Ident) (a b : String → Ident) (N N' : Names
   enums : N'.enums = N.enums
 
 section
+theorem recolor_aligned (x : C.attributes) (t : Ctypes.type) :
+    recolor σ (aligned x t) = aligned x (recolor σ t) := by
+  unfold aligned
+  split
+  · cases t <;> rfl
+  · rfl
+
 variable {N N' : Names} (hr : Recoloring σ a b) (hN : NamesRel σ a b N N')
 
 section
@@ -500,17 +507,19 @@ theorem recolor_kind (k : C.ikind) : recolor σ (Scalars.kindType k) = Scalars.k
 mutual
 theorem NamesRel.type : ∀ t : C.typ, N'.type t = (N.type t).map (recolor σ)
   | .TVoid _ => rfl
-  | .TInt k x => by simp only [Names.type]; split <;> simp [recolor_kind]
-  | .TEnum _ x => by simp only [Names.type]; split <;> simp [recolor_kind]
-  | .TFloat .FFloat x | .TFloat .FDouble x => by simp only [Names.type]; split <;> simp [recolor]
+  | .TInt k x => by simp only [Names.type]; split <;> simp [recolor_aligned, recolor_kind]
+  | .TEnum _ x => by simp only [Names.type]; split <;> simp [recolor_aligned, recolor_kind]
+  | .TFloat .FFloat x | .TFloat .FDouble x => by simp only [Names.type]; split <;> simp [recolor_aligned, recolor]
   | .TFloat .FLongDouble x | .TFloat .FFloat16 x => rfl
   | .TPtr t x => by
       simp only [Names.type, NamesRel.type t]
-      cases (guard (plainAttr x = true) : Option Unit) <;> cases N.type t <;> simp [recolor]
+      cases (guard (plainAttr x = true) : Option Unit) <;> cases N.type t <;> simp [recolor_aligned, recolor]
   | .TArray t (some n) x => by
       simp only [Names.type, NamesRel.type t]
-      cases (guard (plainAttr x = true) : Option Unit) <;> cases N.type t <;> simp [recolor]
-  | .TArray t none x => rfl
+      cases (guard (plainAttr x = true) : Option Unit) <;> cases N.type t <;> simp [recolor_aligned, recolor]
+  | .TArray t none x => by
+      simp only [Names.type, NamesRel.type t]
+      cases (guard (plainAttr x = true) : Option Unit) <;> cases N.type t <;> simp [recolor_aligned, recolor]
   | .TFun r (some ps) v x => by
       simp only [Names.type, NamesRel.type r, NamesRel.params ps]
       cases (guard (x.all hint = true) : Option Unit) <;> cases N.params ps <;> cases N.type r <;> simp [recolor]
@@ -519,8 +528,8 @@ theorem NamesRel.type : ∀ t : C.typ, N'.type t = (N.type t).map (recolor σ)
       cases (guard (x.all hint = true) : Option Unit) <;> cases N.type r <;> simp [recolor, recolorList]
   | .TNamed id x => by
       simp only [Names.type, hN.types]
-      cases (guard (plainAttr x = true) : Option Unit) <;> cases N.types.lookup id.stamp <;> simp [Alias.recolor]
-  | .TStruct id x | .TUnion id x => by simp only [Names.type]; split <;> simp [recolor, hN.tag]
+      cases (guard ((plainAttr x && (alignment x).isNone) = true) : Option Unit) <;> cases N.types.lookup id.stamp <;> simp [Alias.recolor]
+  | .TStruct id x | .TUnion id x => by simp only [Names.type]; split <;> simp [recolor_aligned, recolor, hN.tag]
 
 theorem NamesRel.params : ∀ ps, N'.params ps = (N.params ps).map (recolorList σ)
   | [] => rfl
@@ -711,11 +720,11 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
         · rfl
         · exact hN.types n
   | Gcompositedef su id x fs =>
-      cases x with
-      | cons => exact .none
-      | nil =>
-        have hm := hN.members fs
-        simp only [Names.add]
+      have hm := hN.members fs
+      simp only [Names.add]
+      cases (guard (x.all aligning = true) : Option Unit) with
+      | none => exact .none
+      | some =>
         revert hm
         generalize Objects.members N fs = y
         generalize Objects.members N' fs = z
@@ -725,7 +734,8 @@ theorem NamesRel.add (g : C.globdecl) : OptRel (NamesRel σ a b) (N.add g) (N'.a
           cases su
           all_goals
             dsimp only
-            rcases recolor_define hr hN.comps.env hm (N.tag id.stamp) _ Ctypes.noattr with
+            rcases recolor_define hr hN.comps.env hm (N.tag id.stamp) _
+                { Ctypes.noattr with attr_alignas := alignment x } with
               ⟨_, _, h₁, h₂⟩ | ⟨f, f', h₁, h₂, h⟩
             · rw [h₁, h₂]
               exact .none

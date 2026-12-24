@@ -261,10 +261,10 @@ theorem validate_behaves (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc :
 
 /-! ## Units without external functions -/
 
-theorem objects_defined : ∀ {p : C.program} {os : List Object}, objects p = some os →
+theorem definitions_defined : ∀ {p : C.program} {os : List Object}, definitions p = some os →
     ∀ o ∈ os, ∀ id t, o ≠ .external id t := by
   intro p
-  fun_induction objects p with
+  fun_induction definitions p with
   | case1 => intro _ h; cases h; intro _ h; cases h
   | case2 f _ gs ih =>
     intro _ h
@@ -287,6 +287,12 @@ theorem objects_defined : ∀ {p : C.program} {os : List Object}, objects p = so
     · exact ih hs o ho id t
   | case10 => intro _ h; cases h
   | _ => assumption
+
+theorem objects_defined {p : C.program} {os : List Object} (h : objects p = some os) :
+    ∀ o ∈ os, ∀ id t, o ≠ .external id t := by
+  obtain ⟨_, hd, h⟩ := Option.bind_eq_some_iff.mp h
+  cases h
+  exact fun o ho => definitions_defined hd o (mem_unite ho)
 
 theorem calleeAt_defined {gs : List Block} {os : List Object} (h : ∀ o ∈ os, ∀ id t, o ≠ .external id t) :
     calleeAt (gs.zip os) = fun b => (functionAt (gs.zip os) b).map .defined := by
