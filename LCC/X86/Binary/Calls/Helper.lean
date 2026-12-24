@@ -326,10 +326,11 @@ theorem Waits.assisted {E : Env} {ge : genv} (good : E.Good ge) {rs m s x k} (hw
       Shows v (result k.sig t) by
     obtain ⟨t,ht,hl,hr⟩ := this
     have hm (a) : t.mem a = s.mem a := congrFun hl.mem a
+    have good' := h.renews good (mm := t.mem) fun a _ _ => hm a
     have ha := h.answered good top hr hn hl.rip hl.sp hl.kept
-      (fun a _ _ => hm a) (fun _ _ _ a _ _ _ => hm a) (fun a _ _ => hm a)
+      (fun a _ _ => hm a) (fun _ _ _ i _ _ => hm _) good'
     simp only [at_] at ht
-    exact ⟨t,rfl,ht,hl.mem,ha⟩
+    exact ⟨t,rfl,ht,hl.mem,good',ha⟩
   have hdi := h.regs .RDI
   have hx0 := h.floats .XMM0
   have inXmm {sg : Signature} (h : Open.outcome sg = .FR .XMM0) (t : State) : result sg t = t.xmm 0 := if_pos h
