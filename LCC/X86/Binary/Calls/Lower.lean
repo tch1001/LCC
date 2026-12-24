@@ -585,6 +585,18 @@ def scalars : Asm.Instruction → List Ireg
   | .Pcmpq_ri a _ => [a]
   | _ => []
 
+/-- All operands of these instructions. -/
+def sources : Asm.Instruction → List Ireg
+  | .Psubq_rr d s => [d,s]
+  | .Pcmpq_rr a b => [a,b]
+  | .Pcmpq_ri a _ => [a]
+  | _ => []
+
+/-- What is known of the operands: they are numbers or addresses in data or
+    in the backed stack, or all of them are clean. -/
+def Operands (w : World) (i : Asm.Instruction) (rs : regset) (regs : Reg → Word) : Prop :=
+  (∀ r ∈ scalars i, Spot w (rs (.IR r))) ∨ ∀ r ∈ sources i, Clean w (rs (.IR r)) (regs (num r))
+
 /-- Comparisons whose flags may depend on the layout of memory. -/
 def ordered : Asm.Instruction → Bool
   | .Pcmpq_rr .. | .Pcmpq_ri .. | .Ptestq_rr .. => true
@@ -859,7 +871,7 @@ set_option maxHeartbeats 1000000 in
 /-- Registers and flags after an accepted instruction agree with Asm. -/
 theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower i = some ops)
     (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m') (layout : ordered i = true → w.Fits ∧ ∃ mm, Data w m mm)
-    (hs : ∀ r ∈ scalars i, Spot w (rs (.IR r)))
+    (hs : Operands w i rs s.regs)
     (hj : ∀ a b, i = .Pcmpq_rr a b → Unjoined w (rs (.IR a)) (rs (.IR b)))
     (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) (hv : FloatRel w rs s.xmm) :
     Lowered w i rs rs' m m' ops s := by
@@ -958,7 +970,8 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
     exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.sub (low_wide _) (hr _) (hr _)⟩
   case Psubq_rr d r =>
     cases hl; cases hx
-    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.subl rfl (hs r (by simp [scalars])) (hr _) (hr _)⟩
+    exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,hs.elim (fun hs => .subl rfl (hs r (by simp [scalars])) (hr _) (hr _))
+      fun hs => .subl_clean rfl (hs d (by simp [sources])) (hs r (by simp [sources]))⟩
   case Psubq_ri d n =>
     cases hl; cases hx
     exact one_nf hr hv rfl fun _ _ => ⟨_,_,rfl,.subl rfl trivial (hr _) (.imm64 n)⟩
@@ -1061,12 +1074,17 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
   case Pcmpq_rr a b =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hj a b rfl) (hr _) (hr _)⟩
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,hs.elim
+      (fun hs => compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hj a b rfl) (hr _) (hr _))
+      fun hs => compare_clean_rel hw data (hs a (by simp [sources])) (hs b (by simp [sources])) (hj a b rfl)⟩
   case Pcmpq_ri a n =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial
-      (by cases rs (.IR a) <;> trivial) (hr _) (.imm64 n)⟩
+    exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ => ⟨_,rfl,hs.elim
+      (fun hs => compare_longs_rel hw data (hs a (by simp [scalars])) trivial
+        (by cases rs (.IR a) <;> trivial) (hr _) (.imm64 n))
+      fun hs => compare_clean_rel hw data (hs a (by simp [sources])) ⟨trivial,.imm64 n⟩
+        (by cases rs (.IR a) <;> trivial)⟩
   case Ptestl_rr a b =>
     cases hl; cases hx
     exact compare_shape hr hv (fun _ => rfl) rfl (fun _ => rfl) fun _ _ =>

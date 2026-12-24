@@ -14,10 +14,19 @@ theorem Env.Good.global {E : Env} {ge : genv} (good : E.Good ge) {b : LCC.Block}
   rw [(good.known x hx).2]
   rfl
 
-theorem Tame.clean {E : Env} {ge : genv} (good : E.Good ge) {v x} (h : Tame E.vars v) (hr : Rel E.w v x) :
+theorem InData.placed {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm b o} (h : InData E.vars rs m b)
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk o) (hd : Data E.w m mm) : (E.w.place b).isSome = true := by
+  rcases h with h | ⟨s,p,hs,h1,h2⟩
+  · exact good.global h
+  · rw [sp] at hs
+    cases hs
+    exact hd.made b h1 h2
+
+theorem Tame.clean {E : Env} {ge : genv} (good : E.Good ge) {rs : regset} {m mm v x o} (h : Tame E.vars rs m v)
+    (sp : rs (.IR .RSP) = .Vptr E.w.stk o) (hd : Data E.w m mm) (hr : Rel E.w v x) :
     Clean E.w v x := hr.clean fun b o e => by
   subst e
-  exact good.global h
+  exact InData.placed good h sp hd
 
 /-- An Asm offset as a distance below the return slot of the program. -/
 theorem offset_ofs (o : Ptrofs) : o = ofs (outer - POfs.unsigned o) := by
@@ -47,12 +56,12 @@ theorem ofs_inside {j : Nat} (hj : j < 2^63) (h : POfs.unsigned (ofs (j : Int)) 
 
 /-- The value loaded through any register under the condition on the run. -/
 theorem Facts.readable_value {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A e cs ch u v} {p : Word}
-    (h : Facts E rs m s f k pc A e cs) (hc : Chunk ch) (fair : Readable E.vars rs (width ch) u) (ha : Rel E.w u p)
+    (h : Facts E rs m s f k pc A e cs) (hc : Chunk ch) (fair : Readable E.vars rs m (width ch) u) (ha : Rel E.w u p)
     (hl : Mem.loadv ch m u = some v) : Rel E.w v (got ch s.mem p.toNat) := by
   cases u with
   | Vptr b o =>
     rcases fair with hg | ⟨⟨q,hs⟩,hi⟩
-    · exact (h.data.load good.fits hc (good.global hg) ha hl).rel
+    · exact (h.data.load good.fits hc (hg.placed good h.sp h.data) ha hl).rel
     · obtain ⟨rfl,_⟩ := h.stack_block hs
       have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
       have ho := offset_ofs o
@@ -124,8 +133,8 @@ theorem Facts.any_store {E : Env} {ge : genv} (good : E.Good ge)
   cases u with
   | Vptr b o =>
     rcases fair with ⟨hg,source⟩ | ⟨p,lo,hi,hs,active,h1,h2⟩
-    · exact h.data_store good formed hc code choices hop ha (.inl (good.global hg)) hv hst
-        (source.imp_right fun hs => hs.clean good hv) next
+    · exact h.data_store good formed hc code choices hop ha (.inl (hg.placed good h.sp h.data)) hv hst
+        (source.imp_right fun hs => hs.clean good h.sp h.data hv) next
     · obtain ⟨rfl,rfl⟩ := h.stack_block hs
       have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
       have hsmall := h.small good formed
@@ -175,15 +184,41 @@ theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
 
 theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
-    (formed : A.Formed) (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
-    (kind : scalars i ≠ []) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
+    (formed : A.Formed) (deep : E.Deep (.State rs m))
+    (checked : Fair E.table E.vars ge rs m A i ∨ settled E.vars A i = true) (kind : scalars i ≠ []) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
     (sp : rsp ∉ touched i ops) (blind : A.stale = true → consults i = false) (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  rcases checked with fair | hs
+  rotate_left
+  · obtain ⟨hs,hj⟩ := Bool.and_eq_true_iff.mp hs
+    refine h.lowered_step good formed low code sp blind (.inr fun r hr => ?_) (fun a b e => ?_) next hx choices
+    · rcases of_decide_eq_true (List.all_eq_true.mp hs r hr) with hr | hr
+      · exact h.clean r hr
+      · exact (h.plain r hr).clean (h.regs r)
+    · subst e
+      unfold Unjoined
+      split
+      · next c _ _ _ hp hq =>
+        rcases Bool.or_eq_true_iff.mp hj with hj | hj
+        · rcases of_decide_eq_true hj with hj | hj
+          · exact (h.plain a hj _ _ hp).elim
+          · exact (h.plain b hj _ _ hq).elim
+        · refine .inr (.inl ?_)
+          rw [good.joined]
+          cases hv : Calls.joined E.vars c with
+          | false => rfl
+          | true =>
+            obtain ⟨v,hv,he⟩ := List.any_eq_true.mp hv
+            have hb := of_decide_eq_true (Bool.and_eq_true_iff.mp he).1
+            have := List.all_eq_true.mp hj v hv
+            rw [hb] at this
+            simp_all
+      · trivial
   unfold Fair at fair
   have : access i = none := by cases i <;> first | rfl | exact absurd rfl kind
   rw [this] at fair
-  refine h.lowered_step good formed low code sp blind (fun r hr => ?_) (fun a b e => ?_) next hx choices
+  refine h.lowered_step good formed low code sp blind (.inl fun r hr => ?_) (fun a b e => ?_) next hx choices
   case refine_2 =>
     have := fair.2.2.1 a b e
     unfold Parted at this
@@ -194,12 +229,12 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
       rw [good.joined, good.joined]
       exact this
     · trivial
-  have hr : Comparable E.vars rs (rs (.IR r)) := fair.1 r hr
+  have hr : Comparable E.vars rs m (rs (.IR r)) := fair.1 r hr
   cases hv : rs (.IR r) with
   | Vptr b o =>
     rw [hv] at hr
     rcases hr with hg | ⟨p,hs,h1,h2⟩
-    · exact .inl (good.global hg)
+    · exact .inl (hg.placed good h.sp h.data)
     · obtain ⟨rfl,rfl⟩ := h.stack_block hs
       have hsmall := h.small good formed
       have := outer_eq

@@ -664,6 +664,14 @@ instance (r t1 t2 : Reg) : Decidable (Temporaries r t1 t2) := by unfold Temporar
 /-- Entry of a jump table: the signed distance from the table to the goal. -/
 def entryOf (bs : Bytes) (i : Nat) : Int := (BitVec.ofNat 32 (unsigned (((bs.drop (4*i)).take 4).map (· % 256)))).toInt
 
+/-- Compared addresses, and those whose difference is taken, are clean. Two
+    of them are not constants which may share bytes. -/
+def settled (V : List Var) (A : Abs) (i : Asm.Instruction) : Bool :=
+  (sources i).all (fun r => decide (num r ∈ A.clean ∨ num r ∈ A.plain)) &&
+    match i with
+    | .Pcmpq_rr a b => decide (num a ∈ A.plain ∨ num b ∈ A.plain) || V.all fun v => !joined V v.block
+    | _ => true
+
 /-- Evidence for one line: the bytes at its address decode to the machine
     form of the instruction, and every successor accepts the new facts. -/
 inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) :
@@ -746,7 +754,7 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
   | string {i rep n size} (checked : guard = true) (form : strings i = some (rep,n))
       (code : f.fetch pc = some ⟨size,.movs rep n⟩) (count : rep = true → (1 : Reg) ∈ A.short)
       (next : f.Reaches (k+1) (A.moved rep) (pc+size)) : Certified T V f k A pc guard [pc] i
-  | compare {i ops emits pc'} (checked : guard = true) (kind : scalars i ≠ []) (low : lower i = some ops)
+  | compare {i ops emits pc'} (checked : guard = true ∨ settled V A i = true) (kind : scalars i ≠ []) (low : lower i = some ops)
       (code : f.follows ops pc = some (emits,pc')) (sp : rsp ∉ touched i ops)
       (blind : A.stale = true → consults i = false) (next : f.Reaches (k+1) (A.after i ops) pc') : Certified T V f k A pc guard emits i
   | jump {l t size disp} (code : f.fetch pc = some ⟨size,.jmp none disp⟩)
@@ -798,7 +806,8 @@ def certifyPlain (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (emits : List Nat) (i :
     | none => false
   | none => false
 
-/-- The same without the condition on operands. -/
+/-- The same without the condition on operands, which is `settled` or depends
+    on the run. -/
 def certifyCompare (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (emits : List Nat) (i : Asm.Instruction) : Bool :=
   match lower i with
   | some ops =>
@@ -1039,7 +1048,8 @@ def certifyControl (T : List Fn) (f : Fn) (k : Nat) (A : Abs) (pc size : Nat) (o
 
 def certify (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (l : Line) : Bool :=
   certifyTable f A l.pc l.emits l.instr ||
-  certifyPlain f k A l.pc l.emits l.instr || l.guard && certifyCompare f k A l.pc l.emits l.instr ||
+  certifyPlain f k A l.pc l.emits l.instr ||
+    (l.guard || settled V A l.instr) && certifyCompare f k A l.pc l.emits l.instr ||
     decide (l.emits = [l.pc]) &&
       (certifyStack f k A l.pc l.instr || certifyData T V f k A l.pc l.instr ||
         certifyV V f k A l.pc l.guard l.instr ||
@@ -1059,8 +1069,8 @@ theorem certifyPlain_sound {T V f k A pc guard emits i} (h : certifyPlain f k A 
   obtain ⟨⟨rfl,sp,hb,hs⟩,hn⟩ := h
   exact .plain hl hf sp hb hs (Fn.reaches_sound hn)
 
-theorem certifyCompare_sound {T V f k A pc emits i} (h : certifyCompare f k A pc emits i = true) :
-    Certified T V f k A pc true emits i := by
+theorem certifyCompare_sound {T V f k A pc guard emits i} (checked : guard = true ∨ settled V A i = true)
+    (h : certifyCompare f k A pc emits i = true) : Certified T V f k A pc guard emits i := by
   unfold certifyCompare at h
   split at h <;> try contradiction
   next ops hl =>
@@ -1068,7 +1078,7 @@ theorem certifyCompare_sound {T V f k A pc emits i} (h : certifyCompare f k A pc
   next es pc' hf =>
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨rfl,sp,hb,hs⟩,hn⟩ := h
-  exact .compare rfl hs hl hf sp hb (Fn.reaches_sound hn)
+  exact .compare checked hs hl hf sp hb (Fn.reaches_sound hn)
 
 theorem certifyTable_sound {T V f k A pc guard emits i} (h : certifyTable f A pc emits i = true) :
     Certified T V f k A pc guard emits i := by
@@ -1310,8 +1320,7 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
       · exact certifyTable_sound h
       · exact certifyPlain_sound h
     · obtain ⟨hg,h⟩ := Bool.and_eq_true_iff.mp h
-      rw [hg]
-      exact certifyCompare_sound h
+      exact certifyCompare_sound (Bool.or_eq_true_iff.mp hg) h
   obtain ⟨he,h⟩ := Bool.and_eq_true_iff.mp h
   rw [of_decide_eq_true he]
   rcases Bool.or_eq_true_iff.mp h with h | h
