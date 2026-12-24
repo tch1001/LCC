@@ -623,7 +623,7 @@ private theorem flags_of {a b : Val} {x y : Word} {rs m choice}
 /-- Comparison of 64-bit integers and of addresses. Asm compares addresses
     by block and offset, and only those of permitted places. -/
 theorem compare_longs_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd : Data w m mm)
-    (sa : Spot w a) (sb : Spot w b) (ha : Rel w a x) (hb : Rel w b y) :
+    (sa : Spot w a) (sb : Spot w b) (hj : Unjoined w a b) (ha : Rel w a x) (hb : Rel w b y) :
     FlagRel (compare_longs a b rs m) (settle (subFlags x y) choice) := by
   have nat : ∀ {z : Int}, 0 < z → z < 2^64 → ((BitVec.ofInt 64 z).toNat : Int) = z := by
     intro z lo hi
@@ -669,7 +669,7 @@ theorem compare_longs_rel {w : World} {a b x y rs m mm choice} (hw : w.Fits) (hd
       split at h
       · next hc =>
         obtain ⟨h1,h2⟩ := ends hc
-        have := sa.apart hw hd sb e h1 h2
+        have := sa.apart hw hd sb e (Or.resolve_left hj e) h1 h2
         obtain ⟨lo,hi⟩ := sa.inside hw hd (Bool.or_eq_true_iff.mpr (.inl h1))
         obtain ⟨lo',hi'⟩ := sb.inside hw hd (Bool.or_eq_true_iff.mpr (.inl h2))
         refine ⟨fun e => ?_,h⟩

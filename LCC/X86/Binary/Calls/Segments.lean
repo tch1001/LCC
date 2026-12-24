@@ -175,17 +175,21 @@ theorem agrees_sound {rs a ps ys} (h : agrees rs a ps ys = true) (bias : Nat) :
 
 A call to a function of a shared library goes to an entry in the image,
 which jumps to an address in a slot of the global offset table. A relocation
-for the slot names the function. Whether the slot is filled at the start or
-by the first call is not visible to the caller. -/
+for the slot names the function. The dynamic linker fills all slots before
+the program starts, or a slot first leads to code which asks for its
+relocation by number, so that the first call fills it. -/
 
 /-- File-backed or zero bytes at a link-time address. -/
 def loadedBytes (b : ByteArray) (a n : Nat) : Option Bytes :=
   ((segments b).find? fun g => decide (g.Contains a n)).map fun g => g.bytes b a n
 
+/-- The address after ENDBR64, if it is there. -/
+def landed (b : ByteArray) (a : Nat) : Nat := if loadedBytes b a 4 = some [0xf3,0x0f,0x1e,0xfa] then a+4 else a
+
 /-- The slot through which an entry jumps: JMP through a RIP-relative
     operand, possibly after ENDBR64. -/
 def slotOf (b : ByteArray) (a : Nat) : Option Nat :=
-  let a := if loadedBytes b a 4 = some [0xf3,0x0f,0x1e,0xfa] then a+4 else a
+  let a := landed b a
   match loadedBytes b a 6 with
   | some (0xff :: 0x25 :: d) => some (((a + 6 : Nat) : Int) + Binary.signed d).toNat
   | _ => none
@@ -201,9 +205,31 @@ def Undefined (b : ByteArray) (i : Nat) (n : String) : Prop :=
 instance (b : ByteArray) (i : Nat) (n : String) : Decidable (Undefined b i n) := by
   unfold Undefined; infer_instance
 
-/-- Relocations R_X86_64_GLOB_DAT and R_X86_64_JUMP_SLOT for a name. -/
+/-- The image asks for all slots to be filled at the start: DT_BIND_NOW,
+    DF_BIND_NOW in DT_FLAGS or DF_1_NOW in DT_FLAGS_1. -/
+def eager (b : ByteArray) : Bool :=
+  (tag b 24).isSome || (tag b 30).any (fun x => decide (x / 8 % 2 = 1)) ||
+    (tag b 0x6ffffffb).any fun x => decide (x % 2 = 1)
+
+/-- The slot first holds the address of `PUSH k; JMP z`, where the code at z
+    passes the second word of the table at DT_PLTGOT and jumps through the
+    third, which the dynamic linker sets to its resolver. -/
+def Resolved (b : ByteArray) (k slot : Nat) : Prop :=
+  let a := landed b (loadedWord b slot)
+  k < 2^31 ∧ ∃ got ∈ tag b 3, ∃ x ∈ loadedBytes b a 10, x.take 6 = 0x68 :: digits 4 k ++ [0xe9] ∧
+    let z := (((a + 10 : Nat) : Int) + Binary.signed (x.drop 6)).toNat
+    ∃ y ∈ loadedBytes b z 12, y.take 2 = [0xff,0x35] ∧ ((z + 6 : Nat) : Int) + Binary.signed ((y.drop 2).take 4) = got + 8 ∧
+      (y.drop 6).take 2 = [0xff,0x25] ∧ ((z + 12 : Nat) : Int) + Binary.signed (y.drop 8) = got + 16
+
+instance (b : ByteArray) (k slot : Nat) : Decidable (Resolved b k slot) := by unfold Resolved; infer_instance
+
+/-- Relocations for a name: R_X86_64_GLOB_DAT in DT_RELA, always done at the
+    start, and R_X86_64_JUMP_SLOT in DT_JMPREL. -/
 def slots (b : ByteArray) (n : String) : List Nat :=
-  ((relocations b).filter fun r => decide (r.kind ∈ [6,7] ∧ r.addend = 0 ∧ Undefined b r.symbol n)).map Relocation.addr
+  let named (r : Relocation) := decide (r.addend = 0 ∧ Undefined b r.symbol n)
+  ((relocationsAt b (tag b 7) (tag b 8)).filter fun r => decide (r.kind = 6) && named r).map Relocation.addr ++
+  ((relocationsAt b (tag b 23) (tag b 2)).zipIdx.filter fun x =>
+    decide (x.1.kind = 7) && named x.1 && (eager b || decide (Resolved b x.2 x.1.addr))).map fun x => x.1.addr
 
 /-- The first entry of an external function in an executable segment. -/
 def door (b : ByteArray) (n : String) : Option Nat :=

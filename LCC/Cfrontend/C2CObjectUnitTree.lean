@@ -57,6 +57,10 @@ def Table.scope (T : Table) (vs : Vars) : Scope where
         let x ← T.variant id.stamp us
         return (← visible vs x.atom, x.fn)
 
+/-- The mark of functions that get the address for their result. -/
+def convention (f : C.fundef) : CallingConvention :=
+  if f.fd_attrib.any structured then { cc_default with cc_structret := true } else cc_default
+
 /-- The conversion of a function without inner declarations and without
     structure parameters. -/
 def trFun (T : Table) (f : C.fundef) : Option function := do
@@ -66,6 +70,6 @@ def trFun (T : Table) (f : C.fundef) : Option function := do
   guard ((xs ++ ys).map (·.2.1)).Nodup
   let r ← T.names.type f.fd_ret
   let s ← trS (T.scope (xs ++ ys)) f.fd_body
-  return ⟨r, cc_default, xs.map (·.2), ys.map (·.2), s⟩
+  return ⟨r, convention f, xs.map (·.2), ys.map (·.2), s⟩
 
 end LCC.Cfrontend.C2CProof.Objects

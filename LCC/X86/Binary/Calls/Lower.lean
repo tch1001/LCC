@@ -465,7 +465,7 @@ private theorem test64 {w : World} {a b : Val} {x y : Word} {rs m mm choice} (hw
   have hs : Scalar (Val.andl a b) := by
     cases a <;> cases b <;> first | exact .undef | exact .long
   rw [sub_zero_flags]
-  exact compare_longs_rel hw data hs.spot trivial (.andl rfl ha hb) rfl
+  exact compare_longs_rel hw data hs.spot trivial (by cases a <;> cases b <;> trivial) (.andl rfl ha hb) rfl
 
 theorem divl_inv {ge f r rs m rs' m'}
     (hx : exec_instr ge f (.Pdivl r) rs m = .Next rs' m') :
@@ -536,6 +536,7 @@ set_option maxHeartbeats 1000000 in
 theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower i = some ops)
     (hx : AsmexpandProof.exec ge f i rs m = .Next rs' m') (layout : ordered i = true → w.Fits ∧ ∃ mm, Data w m mm)
     (hs : ∀ r ∈ scalars i, Spot w (rs (.IR r)))
+    (hj : ∀ a b, i = .Pcmpq_rr a b → Unjoined w (rs (.IR a)) (rs (.IR b)))
     (hr : RegRel w rs s.regs) (hf : FlagRel rs s.flags) : Lowered w i rs rs' m m' ops s := by
   have cl : Counts (rs (.IR .RCX)) ((s.regs 1).toNat % 256) := Counts.cl (hr .RCX)
   cases i
@@ -735,11 +736,12 @@ theorem lower_sound {w : World} {ge f i ops rs rs' m m'} {s : State} (hl : lower
   case Pcmpq_rr a b =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hr _) (hr _)⟩
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) (hs b (by simp [scalars])) (hj a b rfl) (hr _) (hr _)⟩
   case Pcmpq_ri a n =>
     cases hl; cases hx
     obtain ⟨hw,_,data⟩ := layout rfl
-    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial (hr _) (.imm64 n)⟩
+    exact compare_shape hr (fun _ => rfl) rfl fun _ _ => ⟨_,rfl,compare_longs_rel hw data (hs a (by simp [scalars])) trivial
+      (by cases rs (.IR a) <;> trivial) (hr _) (.imm64 n)⟩
   case Ptestl_rr a b =>
     cases hl; cases hx
     exact compare_shape hr (fun _ => rfl) rfl fun _ _ =>

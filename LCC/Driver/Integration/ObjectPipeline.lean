@@ -6,7 +6,7 @@
 -/
 import LCC.Driver.Integration.ObjectLanguage
 import LCC.Driver.Integration.SourceInput
-import LCC.Driver.Integration.ObjectTyped
+import LCC.Driver.Integration.ObjectWide
 import LCC.Cparser.ObjectConsole
 
 namespace LCC.Integration.Source
@@ -137,6 +137,6 @@ theorem compileConsole_correct
     ∀ b, ProgramBehaves (Asm.semantics p) b ↔
       LinkedBehavior CSemantics.Objects.Console.model env name source b :=
   letI := CSemantics.Objects.Console.library.calls
-  fun b => ((compileLinked_correct (.library _) h).2.2 b).2
+  fun b => ((compileLinked_correct (.library _ honest_console) h).2.2 b).2
 
 end LCC.Integration.Source

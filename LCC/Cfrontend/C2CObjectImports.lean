@@ -70,6 +70,7 @@ def promoted (N : Names) (t : C.typ) : Option C.typ := do
 def variantOf (st : C2C.State) (N : Names) (n s : Nat) (c : C.ident × C.typ × List C.exp) :
     Option Variant := do
   let (id, t, as) := c
+  guard !special id.name
   let ft ← N.type t
   guard !(exact ft as.length)
   let us ← argTypes N ft as
@@ -168,8 +169,9 @@ def baseAtom (st : C2C.State) (p : C.program) (x : Variant) : Option Ident :=
 /-- The program with the imports `xs`, in which the calls go to them. -/
 def widened (st : C2C.State) (p : C.program) (xs : List Variant) (tp : Csyntax.program) :
     Csyntax.program :=
+  let ys := xs.map fun x => (x, baseAtom st p x)
   let R : Redirect := fun a us =>
-    (xs.find? fun x => baseAtom st p x = some a && x.args = us).map fun x => (x.atom, x.fn)
+    (ys.find? fun (x, b) => b = some a && x.args = us).map fun (x, _) => (x.atom, x.fn)
   { tp with
     prog_defs := tp.prog_defs.map (fun d => match d with
       | (i, .Gfun (.Internal f)) => (i, .Gfun (.Internal { f with fn_body := redirectS R f.fn_body }))

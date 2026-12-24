@@ -269,7 +269,7 @@ theorem derived_run {w : World} {ge f i d ss ops rs m rs' m'} {s : State} {P : S
       · next hr => exact hks r hr
       · trivial
     have L := lower_sound (w := w.wide) low hx₀ (fun e => by rw [plain] at e; exact nomatch e)
-      (fun r hr => (none r hr).spot) regs hf
+      (fun r hr => (none r hr).spot) (fun a b e => by subst e; exact nomatch plain) regs hf
     refine (run.and L.run).mono fun t ht => ⟨ht.1,fun _ _ _ => ?_⟩
     have := ht.2.1 d
     rwa [hp₀, ← hp] at this
@@ -320,10 +320,11 @@ theorem Facts.lowered_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
     (formed : A.Formed) (low : lower i = some ops) (code : f.follows ops pc = some (emits,pc'))
     (sp : rsp ∉ touched i ops) (spots : ∀ r ∈ scalars i, Spot E.w (rs (.IR r)))
+    (parted : ∀ a b, i = .Pcmpq_rr a b → Unjoined E.w (rs (.IR a)) (rs (.IR b)))
     (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) low hx (fun _ => ⟨good.fits,_,h.data⟩) spots h.regs h.flags
+  have L := lower_sound (w := E.w) low hx (fun _ => ⟨good.fits,_,h.data⟩) spots parted h.regs h.flags
   have R : Runs (fun t => (RegRel E.w rs' t.regs ∧ FlagRel rs' t.flags) ∧ ∀ d ss, derived i = some (d,ss) →
       (∀ r ∈ ss, num r ∈ A.clean) → Clean E.w (rs' (.IR d)) (t.regs (num d))) ops s := by
     cases hd : derived i with
@@ -404,7 +405,13 @@ theorem Facts.plain_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t :=
-  h.lowered_step good formed low code sp (fun r hr => (h.plain r (integers r hr)).spot) next hx choices
+  h.lowered_step good formed low code sp (fun r hr => (h.plain r (integers r hr)).spot) (fun a b e => by
+    subst e
+    have := h.plain a (integers a (.head _))
+    unfold Unjoined
+    split
+    · next hp _ => exact (this _ _ hp).elim
+    · trivial) next hx choices
 
 /-! ## Moving RSP -/
 
@@ -437,7 +444,7 @@ theorem Facts.enter_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     (hx : exec ge fn (.Psubq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx nofun nofun h.regs h.flags
+  have L := lower_sound (w := E.w) (i := .Psubq_ri .RSP n) rfl hx nofun nofun nofun h.regs h.flags
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := h.single good formed code L choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>
@@ -506,7 +513,7 @@ theorem Facts.leave_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A 
     (hx : exec ge fn (.Paddq_ri .RSP n) rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
       Match E (.State rs' m') t := by
-  have L := lower_sound (w := E.w) (i := .Paddq_ri .RSP n) rfl hx nofun nofun h.regs h.flags
+  have L := lower_sound (w := E.w) (i := .Paddq_ri .RSP n) rfl hx nofun nofun nofun h.regs h.flags
   obtain ⟨t,ht,hrip,hmem,hregs,hflags,hsame⟩ := h.single good formed code L choices
   refine ⟨t,ht,Facts.arrive (e := e) (cs := cs) ?_ next⟩
   have other : ∀ r : Ireg, r ≠ .RSP → rs' (.IR r) = rs (.IR r) := fun r hr =>
