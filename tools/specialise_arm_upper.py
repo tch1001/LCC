@@ -26,10 +26,12 @@ IMPORTS["LCC.Backend.Locations"] = "import LCC.ARM.Upper.LocationsOrder"
 IMPORTS |= {f"LCC.Backend.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """Registers RTL RTLtyping Liveness LTL Allocation XTL Splitting IRC
                 Regalloc Renumber Tailcall Inlining Inliningspec Unusedglob Cminor CminorSel
-                Cminortyping RTLgen RTLgenspec Selection Selectionaux""".split()}
+                Cminortyping RTLgen RTLgenspec Selection Selectionaux ValueDomain ValueAnalysis
+                NeedDomain Constprop CSEdomain CSE Deadcode""".split()}
 IMPORTS |= {f"LCC.X86.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """SelectOp SelectOpproof SplitLong SplitLongproof SelectLong SelectLongproof
-                SelectDiv SelectDivproof""".split()}
+                SelectDiv SelectDivproof ValueAOp ConstpropOp ConstpropOpproof CombineOp
+                CombineOpproof NeedOp""".split()}
 
 IMPORTS |= {f"LCC.Cfrontend.{m}": f"import LCC.ARM.Upper.{m}"
             for m in """Ctypes Cop Csyntax Csem Cstrategy Clight SimplExpr SimplExprspec
@@ -483,6 +485,49 @@ private theorem of_single_to_longu (f : Float32') (n : Int64)
                 "haveI : SelectLongproof.HelpersDeclared (opsGe tprog) := ⟨tprog, rfl, HELPERS⟩\n"
                 f"      exact SelectDivproof.eval_{op} (opsGe") for op in ("divls", "divlu", "modls", "modlu")],
     },
+    # The optimizations of RTL.
+    "ValueDomain": {
+        "regexes": [(r"binop_float Float\.(add|sub|mul|div)\n", r"binop_float (Target.fp64.\1 Conf.cfg.target)\n"),
+                    (r"binop_single Float32'\.(add|sub|mul|div)\n", r"binop_single (Target.fp32.\1 Conf.cfg.target)\n"),
+                    (r"I64\.((?:add|sub|cmpu c) ofs)", r"I32.\1"),
+                    (r"(?m)^  cases hptr : Archi\.ptr64 <;> ", "  have hptr : Archi.ptr64 = false := rfl\n  "),
+                    (r"plub, hptr,\n( +)Bool\.false_eq_true, ", r"plub, hptr,\n\1Bool.false_eq_true, Bool.not_false, ")],
+        "drop": ["cmplu_ptr_diff", "cmplu_ptr_same"],
+        "patch": "tools/arm_upper/ValueDomain.lean",
+        "edits": [*FLOATS[-2:],
+                  ("  cases Archi.ptr64 <;> cases hx <;> cases hy <;>\n    simp only [Val.add, add, ntop2, provenance, plub]",
+                   "  cases hx <;> cases hy <;>\n    simp only [Val.add, add, ntop2, provenance, plub, Archi.ptr64, Bool.false_eq_true, if_false]"),
+                  ("       | exact .vmatch_ifptr_p _ _ _ (psub_sound _ (by assumption))\n",
+                   "       | exact .vmatch_ifptr_p _ _ _ (psub_sound _ (by assumption))\n"
+                   "       | exact .vmatch_ifptr_p _ _ _ (poffset_sound (by assumption))\n"),
+                  ("    (all_goals (repeat' first | split)\n",
+                   "    (all_goals try exact .vmatch_ifptr_p _ _ _ (pmatch_lub_l (poffset_sound (by assumption)))\n"
+                   "     all_goals (repeat' first | split)\n"),
+                  ("Mint32 | Many32 => exact .vmatch_num_i i (poffset p)\n  case Mint64 => exact .vmatch_ifptr_undef p\n",
+                   "Mint32 | Many32 => exact .vmatch_ifptr_i i p\n  case Mint64 => exact .vmatch_num_undef (poffset p)\n"),
+                  *[(f"      | Vundef | Vint _{single} => rfl\n      | Vlong _ | Vfloat _{other} | Vptr _ _ =>\n",
+                     f"      | Vundef | Vint _{single} | Vptr _ _ => rfl\n      | Vlong _ | Vfloat _{other} =>\n")
+                    for single, other in (("", " | Vsingle _"), (" | Vsingle _", ""))],
+                  ("      | Vptr _ _ => simp [Val.load_result, Archi.ptr64]\n      | Vint _ | Vfloat _ | Vsingle _ =>\n",
+                   "      | Vint _ | Vfloat _ | Vsingle _ | Vptr _ _ =>\n"),
+                  ("size_chunk chunk ≤ I64.modulus", "size_chunk chunk ≤ I32.modulus"),
+                  ("I64.unsigned_range_2 ofs", "I32.unsigned_range_2 ofs")],
+    },
+    "ValueAnalysis": {},
+    "Constprop": {},
+    "Constpropproof": {},
+    "NeedDomain": {"patch": "tools/arm_upper/NeedDomain.lean",
+                   "edits": [("I64.unsigned_range_2 ofs", "I32.unsigned_range_2 ofs")]},
+    "Deadcode": {},
+    "Deadcodeproof": {},
+    "CSEdomain": {"edits": [("""        simp [Val.cmplu_bool, Archi.ptr64] at hcmp
+        obtain ⟨_, hcmp⟩ := hcmp
+        cases c <;>
+          simp_all [POfs.cmpu, I64.cmpu, I64.eq, I64.ltu,
+            BitVec.ult_eq_decide]
+""", "        simp [Val.cmplu_bool, Archi.ptr64] at hcmp\n")]},
+    "CSE": {},
+    "CSEproof": {},
     # The C front end.
     "Ctypes": {
         "source": "LCC/Cfrontend/Ctypes.lean",
