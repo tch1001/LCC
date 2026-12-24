@@ -1,7 +1,6 @@
 /-
   Registers of Mach and of the expanded program under a memory injection:
-  operations, addresses, conditions, callees and arguments of external
-  functions.
+  operations, addresses, conditions and callees.
 -/
 import LCC.X86.AsmexpandProof.Static.State
 
@@ -74,22 +73,21 @@ theorem Passed.of (h : Related j ms (rs ∘ preg_of)) (k : ∀ r, data_preg r = 
   rw [k _ (preg_of_data r) (preg_of_not_SP r) fun e => hr (preg_of_injective (r₂ := .AX) e)]
   exact h r
 
-/-- The state after a call. -/
-theorem Passed.returned (h : Passed j ms rs) {v w : Val} (hv : Val.inject j v w)
-    (hr : rs' (.IR .RAX) = w) (k : ∀ r, data_preg r = true → r ≠ .IR .RAX → r ≠ .IR .RSP →
+/-- The state after a call, whose result is in `d`. -/
+theorem Passed.returned (h : Passed j ms rs) {v w : Val} {d : mreg} (hv : Val.inject j v w)
+    (hr : rs' (preg_of d) = w) (k : ∀ r, data_preg r = true → r ≠ preg_of d → r ≠ .IR .RSP →
       rs' r = Asm.undef_caller_save_regs rs r) :
-    Related j (Mach.set_pair (.One .AX) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) := by
+    Related j (Mach.set_pair (.One d) v (Mach.undef_caller_save_regs ms)) (rs' ∘ preg_of) := by
   intro r
   simp only [Mach.set_pair, Mach.Regmap.set]
   split
   · next e =>
     subst e
-    change Val.inject j v (rs' (.IR .RAX))
+    change Val.inject j v (rs' (preg_of r))
     rwa [hr]
   · next e =>
     change Val.inject j _ (rs' (preg_of r))
-    rw [k _ (preg_of_data r) (fun e' => e (preg_of_injective (r₂ := .AX) e')) (preg_of_not_SP r)]
-    have := h r
+    rw [k _ (preg_of_data r) (fun e' => e (preg_of_injective e')) (preg_of_not_SP r)]
     simp only [Mach.undef_caller_save_regs]
     split
     · next cs =>
@@ -97,7 +95,7 @@ theorem Passed.returned (h : Passed j ms rs) {v w : Val} (hv : Val.inject j v w)
         List.mem_map_of_mem (List.mem_filter.mpr ⟨by cases r <;> decide, cs⟩)
       unfold Asm.undef_caller_save_regs
       rw [if_pos (by simp [this])]
-      exact h r e
+      exact h r fun e => by subst e; cases cs
     · exact .val_inject_undef _
 
 /-! ## Symbols, operations and conditions -/
@@ -168,42 +166,5 @@ theorem Linked.callee (link : Linked p xp)
     have := link.symbol g id POfs.zero
     simp only [Genv.symbol_address, find] at this ⊢
     exact this
-
-/-! ## Arguments of external functions -/
-
-theorem external_args {sg : Signature} {regs : List Ireg} {sp : Val} {vs : List Val} (h : Passed j ms rs)
-    (pl : Open.places sg = some regs) (args : Mach.extcall_arguments ms m sp sg vs) :
-    Val.inject_list j vs (regs.map fun r => rs (.IR r)) := by
-  unfold Open.places at pl
-  unfold Mach.extcall_arguments at args
-  have param : ∀ r, .One (.R r) ∈ loc_arguments sg → r ≠ .AX := by
-    rintro r hr rfl
-    have : _ ∨ _ := loc_arguments_elf64_charact (proj_sig_args sg) 0 0 0 _ hr ⟨0, rfl⟩
-    revert this
-    decide
-  generalize loc_arguments sg = locs at pl args param
-  induction args generalizing regs with
-  | nil =>
-    cases pl
-    exact .inject_list_nil
-  | cons arg _ ih =>
-    rw [List.mapM_cons] at pl
-    obtain ⟨r, hr, pl⟩ := Option.bind_eq_some_iff.mp pl
-    obtain ⟨regs, hregs, pl⟩ := Option.bind_eq_some_iff.mp pl
-    cases pl
-    refine .inject_list_cons ?_ (ih hregs fun r hr => param r (.tail _ hr))
-    cases arg with
-    | extcall_arg_one l v a =>
-      cases a with
-      | extcall_arg_reg r' =>
-        have := h r' (param r' (.head _))
-        dsimp only at hr
-        split at hr <;> try contradiction
-        next e =>
-        cases hr
-        change Val.inject j _ (rs (preg_of r')) at this
-        rwa [e] at this
-      | extcall_arg_stack => cases hr
-    | extcall_arg_twolong => cases hr
 
 end LCC.AsmexpandProof.Static

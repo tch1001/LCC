@@ -19,16 +19,16 @@ variable [ExternalCalls] (p : Mach.program)
 /-- Mach whose return addresses are those of the expanded code. -/
 @[reducible] def mach : Semantics := Mach.semantics returns p
 
-/-- Mach with `stackLimit` bytes for frames, and proper external calls. -/
+/-- Mach with `stackLimit` bytes for frames. -/
 def limited : Semantics :=
-  Semantics.ofGenv (fun ge s t s' => Mach.Step returns ge s t s' ∧ usage p s' ≤ stackLimit ∧ Proper p s s')
+  Semantics.ofGenv (fun ge s t s' => Mach.Step returns ge s t s' ∧ usage p s' ≤ stackLimit)
     (Mach.InitialState p) Mach.FinalState (Genv.globalenv p)
 
 /-- Every step of an execution of `p` leaves room for one more return
-    address on the stack, and calls external functions properly. -/
+    address on the stack. -/
 def Fits : Prop :=
   ∀ s₀ t s t' s', (mach p).initial_state s₀ → (mach p).Star s₀ t s → (mach p).step (mach p).globalenv s t' s' →
-    usage p s' ≤ stackLimit ∧ Proper p s s'
+    usage p s' ≤ stackLimit
 end
 
 /-- The program has a `main` with code. -/
@@ -97,7 +97,7 @@ theorem expand_limited [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) 
     (main : InternalMain p) : ForwardSimulation (limited p) (Open.semantics F xp) :=
   forward_simulation_star (fun id => link.senv.2.1 id) (Matches p xp)
     (fun _ h => matches_initial link main h) (fun _ _ _ m h => matches_final m h) waits
-    fun _ _ _ h _ m => step_run allowed link h.1 m h.2.1 h.2.2
+    fun _ _ _ h _ m => step_run allowed link h.1 m h.2
 
 /-- **The expansion is correct** for programs whose executions fit in the stack. -/
 theorem expand_forward [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)

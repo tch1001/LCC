@@ -64,10 +64,12 @@ theorem expanded_behaviors {L : CSemantics.Objects.Library} {tr : Translation} {
   exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
 
 /-- The programs of `compileWide` after the expansion, if the code passes
-    the static check. The second one is what the driver prints. -/
-def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) : Option (Asm.program × Asm.program) :=
+    the static check. The second one is what the driver prints. With
+    `temps`, functions of the unit can return structures. -/
+def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
+    Option (Asm.program × Asm.program) :=
   if opts.flags.option_g then none else
-  match compileWide opts name c with
+  match compileWide opts name c temps with
   | none => none
   | some (p', p) =>
     match expand opts (withImports c.tr (importsOf c.tr)) p', expand opts c.tr p with
@@ -82,9 +84,10 @@ def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) : Opti
     for each kind of call like `printf("%d", x)`. If the typed semantics
     gives the unit events and a result, these are the only behaviour of
     `q'`, on a stack of fixed size. -/
-theorem compileStatic_behaviors {q' q : Asm.program} (compiled : compileStatic opts name c = some (q', q))
+theorem compileStatic_behaviors {temps : Bool} {q' q : Asm.program}
+    (compiled : compileStatic opts name c temps = some (q', q))
     (h : Execution opts name text c) {L : CSemantics.Objects.Library} (hL : Honest L) (hP : Plain L.model)
-    {t : Trace} {r : Int32} (run : Objects.Behaves L.model c.typed t r) :
+    {t : Trace} {r : Int32} (run : UnitBehaves temps L.model c.typed t r) :
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
       ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q') b ↔

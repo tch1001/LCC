@@ -57,12 +57,8 @@ theorem guarded_iff : (guarded L).sem name sg ge vs m t v m' ↔
     rw [if_pos ((argsHave_iff has).mpr typed)]
     exact hr
 
-theorem numeric_number (num : numeric v sg.sig_res = true) (intg : Open.integral sg = true) : Open.number v = true := by
+theorem numeric_number (num : numeric v sg.sig_res = true) : Open.number v = true := by
   cases v with
-  | Vfloat x | Vsingle x =>
-    cases e : sg.sig_res <;> rw [e] at num <;> try cases num
-    simp [Open.integral, Asm.loc_external_result, loc_result, loc_result_64, proj_sig_res, e, Archi.ptr64, map_rpair,
-      proj_xtype, Asm.preg_of] at intg
   | Vptr => cases sg.sig_res <;> cases num
   | _ => rfl
 

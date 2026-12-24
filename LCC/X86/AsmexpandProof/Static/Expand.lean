@@ -4,6 +4,7 @@
   return address in the highest eight bytes.
 -/
 import LCC.X86.AsmexpandProof.Static.Shape
+import LCC.X86.AsmexpandProof.External
 
 namespace LCC.AsmexpandProof.Static
 open Asm Asmexpand Asmexpandaux Ireg
@@ -31,9 +32,15 @@ def coveredFunction (f : Asm.Function) : Bool :=
   f.fn_sig.sig_cc.cc_vararg.isNone && f.fn_code.all covered &&
     decide (list_length_z (expandCode f.fn_code) ≤ POfs.max_unsigned)
 
+/-- External functions whose arguments have known places. -/
+def okExternal : ExternalFunction → Bool
+  | .EF_external _ sg => (Open.places sg).isSome
+  | _ => false
+
 def coveredProgram (p : Asm.program) : Bool :=
   p.prog_defs.all fun
     | (_, .Gfun (.Internal f)) => coveredFunction f
+    | (_, .Gfun (.External ef)) => okExternal ef
     | _ => true
 
 /-- Effect of an expansion on the state of the emitter. -/

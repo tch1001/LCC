@@ -14,23 +14,8 @@ open Asm Asmgen Asmgenproof Smallstep Ireg
 
 attribute [local instance] origin
 
-/-- External functions whose arguments and results are in integer registers. -/
-def okExternal : ExternalFunction → Bool
-  | .EF_external _ sg => (Open.places sg).isSome && Open.integral sg
-  | _ => false
-
 /-- Bytes that frames may use. The rest is for the return address of the next call. -/
 def stackLimit : Int := stackSize - 16
-
-/-- A call of an external function with the calling convention of the callee. -/
-def FitCall (p : Mach.program) (sg : Signature) (fb : Block) : Prop :=
-  ∀ ef, Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
-    okExternal ef = true ∧ ((ef_sig ef).sig_cc.cc_vararg.isSome = true → sg.sig_cc.cc_vararg.isSome = true)
-
-def Proper (p : Mach.program) : Mach.State → Mach.State → Prop
-  | .State _ _ _ (.Mcall sg _ :: _) _ _, .Callstate _ fb _ _
-  | .State _ _ _ (.Mtailcall sg _ :: _) _ _, .Callstate _ fb _ _ => FitCall p sg fb
-  | _, _ => True
 
 section
 variable (p : Mach.program) (xp : Asm.program)
@@ -53,8 +38,8 @@ inductive Matches : Mach.State → Asm.State → Prop where
   | entry {stk s q j m tm fb ms} {rs : regset} (world : World p xp stk s q j m tm) (room : 8 ≤ q)
       (pass : Passed j ms rs) (sp : rs (.IR RSP) = .Vptr stk (POfs.repr (q - 8)))
       (pc : Val.inject j (.Vptr fb POfs.zero) (rs .PC)) (held : Holds tm stk (q - 8) (Mach.parent_ra s))
-      (known : ∀ ef, Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) → okExternal ef = true ∧
-        ((ef_sig ef).sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n))) :
+      (known : ∀ ef, Genv.find_funct_ptr (Genv.globalenv p) fb = some (.External ef) →
+        (ef_sig ef).sig_cc.cc_vararg.isSome = true → ∃ n : Fin 9, rs (.IR RAX) = .Vint (I32.repr n)) :
       Matches (.Callstate s fb ms m) (.State rs tm)
   | run {stk s f b δ top j m tm fb ms c before ac tf xf} {rs : regset}
       (world : Running p xp stk s f b δ top j m tm)
@@ -226,6 +211,12 @@ theorem Linked.covered (link : Linked p xp) {fb : Block} {f : Mach.Function} {tf
   cases trf.symm.trans trf'
   exact (covered_spec trf c).2
 
+theorem _root_.LCC.Mach.has_signature.external {ge : Mach.genv} {b : Block} {sg : Signature} (h : Mach.has_signature ge b sg)
+    {ef : ExternalFunction} (hf : Genv.find_funct_ptr ge b = some (.External ef)) : ef_sig ef = sg := by
+  obtain ⟨_, h, e⟩ := h
+  cases h.symm.trans hf
+  exact e
+
 /-- A call: the callee is entered with the return address on the stack. -/
 theorem Running.call {F : Open.Meaning} {xf : Asm.Function} {fb fb' : Block} {rs : regset} {sg : Signature}
     {i : Instruction} {k : code} {c : Mach.code} {ms : Mach.regset} {tf : Asm.Function} {ra : Ptrofs} {dst : Val}
@@ -238,7 +229,7 @@ theorem Running.call {F : Open.Meaning} {xf : Asm.Function} {fb fb' : Block} {rs
     (shape : group i = fixup sg ++ [i]) (hra : returns f c ra) (room : 16 ≤ δ)
     (exec_call : ∀ t : regset, (∀ r, data_preg r = true → (r ≠ .IR RAX ∨ fixup sg = []) → t r = rs r) →
       exec (Genv.globalenv xp) xf i t tm = pushReturn dst t tm)
-    (at_dst : Val.inject j (.Vptr fb' POfs.zero) dst) (fits : FitCall p sg fb') :
+    (at_dst : Val.inject j (.Vptr fb' POfs.zero) dst) (sig : Mach.has_signature (Genv.globalenv p) fb' sg) :
     ∃ t, Plus (Open.Step F) (Genv.globalenv xp) (.State rs tm) E0 t ∧
       Matches p xp (.Callstate (.Stackframe fb (.Vptr b POfs.zero) (.Vptr fb ra) c :: s) fb' ms m) t := by
   obtain ⟨t₁, run₁, next, keep₁, vec⟩ := loc.fixup (F := F) (tm := tm) shape
@@ -262,9 +253,8 @@ theorem Running.call {F : Open.Meaning} {xf : Asm.Function} {fb fb' : Block} {rs
   · rw [code]
     exact hra tf k trf small tr
   · exact (keep r (data_diff hr rfl) hs).trans (keep₁ r hr (.inl ha))
-  · obtain ⟨ok, proto⟩ := fits ef hef
-    refine ⟨ok, fun v => ?_⟩
-    obtain ⟨n, hn⟩ := vec (proto v)
+  · intro v
+    obtain ⟨n, hn⟩ := vec (sig.external hef ▸ v)
     exact ⟨n, (keep _ (by simp) (by simp)).trans hn⟩
 
 /-- A tail call: the callee returns to the caller of the current function. -/
@@ -277,7 +267,7 @@ theorem Running.tail_call {F : Open.Meaning} {xf : Asm.Function} {fb fb' : Block
     (shape : group i = fixup sg ++ [i])
     (exec_jump : ∀ t : regset, exec (Genv.globalenv xp) xf i t tm = .Next (Pregmap.set .PC (dst t) t) tm)
     (at_dst : ∀ t : regset, (∀ r, data_preg r = true → r ≠ .IR RSP → (r ≠ .IR RAX ∨ fixup sg = []) → t r = rs r) →
-      Val.inject j (.Vptr fb' POfs.zero) (dst t)) (fits : FitCall p sg fb') :
+      Val.inject j (.Vptr fb' POfs.zero) (dst t)) (sig : Mach.has_signature (Genv.globalenv p) fb' sg) :
     ∃ t, Plus (Open.Step F) (Genv.globalenv xp) (.State rs tm) E0 t ∧ Matches p xp (.Callstate s fb' ms m') t := by
   obtain ⟨world', room, holds, _⟩ := world.release slot fr
   obtain ⟨t₀, run₀, next₀, sp₀, keep₀⟩ := loc.leave (F := F) (tm := tm) sp world.frame.extent
@@ -288,8 +278,7 @@ theorem Running.tail_call {F : Open.Meaning} {xf : Asm.Function} {fb fb' : Block
     fun ef hef => ?_⟩
   · exact (Pregmap.gso _ _ _ _ (data_diff hr rfl)).trans ((keep₁ r hr (.inl ha)).trans (keep₀ r hr hs))
   · exact (keep₁ _ rfl (.inl (by simp))).trans sp₀
-  · obtain ⟨ok, proto⟩ := fits ef hef
-    exact ⟨ok, fun v => vec (proto v)⟩
+  · exact fun v => vec (sig.external hef ▸ v)
 
 /-- Run the translation of one instruction, up to the code of the rest. -/
 theorem At.straight {F : Open.Meaning} {ge : genv} {xf : Asm.Function} {fb : Block} {rs t : regset} {ac k : code}
@@ -315,7 +304,7 @@ include allowed link
 set_option maxHeartbeats 1000000 in
 theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
     (step : Mach.Step returns (Genv.globalenv p) s tr s') (match_ : Matches p xp s t)
-    (fit : usage p s' ≤ stackLimit) (proper : Proper p s s') : Simulated F p xp s s' tr t := by
+    (fit : usage p s' ≤ stackLimit) : Simulated F p xp s s' tr t := by
   cases step with
   | exec_Mlabel s fb sp lbl c ms m =>
     cases match_ with
@@ -495,7 +484,7 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
       obtain ⟨t, run, next, other⟩ := loc.table (F := F) (m := _) val nth code find'
       exact .inl ⟨_, run, .run world fn trf ht (label_covered find' (link.covered fn trf).1) small next code
         (regs.undef fun r hr h => other r hr h.1 h.2) ((other _ rfl (by simp) (by simp)).trans sp) (by simp)⟩
-  | exec_Mcall s fb sp sig ros c ms m f f' ra find hfun hra =>
+  | exec_Mcall s fb sp sig ros c ms m f f' ra find hfun hra sig' =>
     cases match_ with
     | @run _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ xf rs world fn trf tr cov small loc code regs sp cached =>
       cases fn.symm.trans hfun
@@ -512,12 +501,12 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
         cases hi
         have free := covered_register (cov (.Pcall_r r sig) (.head _))
         exact world.call fn trf hk (fun i hi => cov i (.tail _ hi)) small loc code regs sp rfl hra (by omega)
-          (fun t keep => congrArg (pushReturn · t _) (keep _ rfl free)) (ireg_of_eq hr ▸ callee) proper
+          (fun t keep => congrArg (pushReturn · t _) (keep _ rfl free)) (ireg_of_eq hr ▸ callee) (sig' trivial)
       | inr id =>
         cases hi
         exact world.call fn trf hk (fun i hi => cov i (.tail _ hi)) small loc code regs sp rfl hra (by omega)
-          (fun t _ => rfl) callee proper
-  | exec_Mtailcall s fb b o sig ros c ms m f f' m' find hfun hlink load slot free =>
+          (fun t _ => rfl) callee (sig' trivial)
+  | exec_Mtailcall s fb b o sig ros c ms m f f' m' find hfun hlink load slot free sig' =>
     cases match_ with
     | @run _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ xf rs world fn trf tr cov small loc code regs sp cached =>
       cases fn.symm.trans hfun
@@ -534,11 +523,11 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
         rw [ireg_of_eq hr] at callee
         have ne : Preg.IR r ≠ .IR RSP := ireg_of_eq hr ▸ preg_of_not_SP reg
         exact world.tail_call (dst := fun t => t (.IR r)) (slot trivial) free loc regs sp rfl (fun _ => rfl)
-          (fun t keep => keep _ rfl ne away ▸ callee) proper
+          (fun t keep => keep _ rfl ne away ▸ callee) (sig' trivial)
       | inr id =>
         cases hi
         exact world.tail_call (dst := fun _ => _) (slot trivial) free loc regs sp rfl (fun _ => rfl)
-          (fun _ _ => callee) proper
+          (fun _ _ => callee) (sig' trivial)
   | exec_Mreturn s fb b o c ms m f m' hfun hlink load slot free =>
     cases match_ with
     | @run _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ xf rs world fn trf tr cov small loc code regs sp cached =>
@@ -584,18 +573,18 @@ theorem step_run {s s' : Mach.State} {tr : Trace} {t : Asm.State}
           exact val_inject_incr _ _ _ _ kept.incr (pass r ha)
       · rw [ax]
         exact val_inject_incr _ _ _ _ kept.incr world.stack.parent_sp
-  | exec_function_external s fb ms m _ ms' ef args v m' hfun hargs call blind hrs =>
+  | exec_function_external s fb ms m _ ms' ef args v m' hfun hargs call below blind hrs =>
     subst hrs
     cases match_ with
     | @entry stk _ q j _ tm _ _ rs world room pass sp pc held known =>
-      obtain ⟨ok, vec⟩ := known ef hfun
+      have vec := known ef hfun
+      obtain ⟨ok, there⟩ := link.external _ _ hfun
       cases ef <;> try cases ok
       rename_i name sg
-      simp only [okExternal, Bool.and_eq_true] at ok
-      obtain ⟨regs, pl⟩ := Option.isSome_iff_exists.mp ok.1
+      obtain ⟨ps, pl⟩ := Option.isSome_iff_exists.mp ok
       obtain ⟨rs', tm', step, rfl, pc', sp', regs', sh, kept, spare⟩ := external_step allowed world.shared world.stack
-        world.free room held sp (code_pointer world.shared hfun pc) (link.external _ _ hfun) pl ok.2 pass vec hargs
-        call (blind trivial)
+        world.free room held sp (code_pointer world.shared hfun pc) there pl pass vec hargs
+        (below trivial) call (blind trivial)
       exact .inl ⟨_, plus_one _ step, .done ⟨sh, world.stack.keep kept (Int.le_refl _),
         fun x h₁ h₂ => spare x (world.free x h₁ h₂)⟩ regs' sp' pc'⟩
   | exec_return s fb sp ra c ms m =>
