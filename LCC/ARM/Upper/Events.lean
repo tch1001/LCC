@@ -1598,8 +1598,8 @@ inductive ExtcallMemcpySem (sz al : Int) (_ge : Senv.T) :
       (m : Mem) (bytes : List Memval) (m' : Mem)
       (hal : al = 1 ∨ al = 2 ∨ al = 4 ∨ al = 8)
       (hsz : 0 ≤ sz) (halSz : al ∣ sz)
-      (hsrcAl : 0 < sz → al ∣ POfs.unsigned osrc)
-      (hdstAl : 0 < sz → al ∣ POfs.unsigned odst)
+      (hsrcAl : 0 < sz → al ∣ POfs.unsigned osrc ∧ POfs.unsigned osrc + sz ≤ I32.modulus)
+      (hdstAl : 0 < sz → al ∣ POfs.unsigned odst ∧ POfs.unsigned odst + sz ≤ I32.modulus)
       (hsep : bsrc ≠ bdst ∨ POfs.unsigned osrc = POfs.unsigned odst ∨
         POfs.unsigned osrc + sz ≤ POfs.unsigned odst ∨
         POfs.unsigned odst + sz ≤ POfs.unsigned osrc)
@@ -1698,6 +1698,21 @@ theorem extcall_memcpy_extends {sz al ge args m t v m₂ m' args'}
                   exact ⟨hi₁, by simpa [hbytes.length_eq] using hi₂⟩
                 · exact .perm_any_N _
 
+private theorem area_top {f : Meminj} {m m' : Mem} (hinj : Mem.inject f m m') {b b' : Block} {delta sz : Int}
+    {ofs : Ptrofs} (hf : f b = some (b', delta)) (hpos : 0 < sz)
+    (hr : Mem.range_perm m b (POfs.unsigned ofs) (POfs.unsigned ofs + sz) .Cur .Nonempty)
+    (top : POfs.unsigned ofs + sz ≤ I32.modulus) :
+    POfs.unsigned ofs + delta + sz ≤ I32.modulus := by
+  have r : 0 ≤ POfs.unsigned ofs ∧ POfs.unsigned ofs ≤ I32.max_unsigned := I32.unsigned_range_2 ofs
+  have hm : I32.modulus = I32.max_unsigned + 1 := by decide
+  have e : POfs.unsigned (POfs.repr (POfs.unsigned ofs + sz - 1)) = POfs.unsigned ofs + sz - 1 :=
+    I32.unsigned_repr _ (by omega) (by omega)
+  have a := Mem.address_inject hinj (ofs := POfs.repr (POfs.unsigned ofs + sz - 1))
+    (by rw [e]; exact hr _ (by omega)) hf
+  have u := I32.unsigned_range_2 (POfs.add (POfs.repr (POfs.unsigned ofs + sz - 1)) (POfs.repr delta))
+  rw [show I32.unsigned (POfs.add (POfs.repr (POfs.unsigned ofs + sz - 1)) (POfs.repr delta)) = _ from a, e] at u
+  omega
+
 /-- `Events.extcall_memcpy_ok` memory-injection obligation. -/
 theorem extcall_memcpy_inject {f : Meminj}
     {sz al : Int} {ge₁ ge₂ : Senv.T} {args : List Val} {m : Mem}
@@ -1795,11 +1810,11 @@ theorem extcall_memcpy_inject {f : Meminj}
                 have hsrcAl' : al ∣ POfs.unsigned osrc' := by
                   rw [hsrcAddr]
                   exact Mem.aligned_area_inject hinj hal hpos halSz
-                    hrSrc (hsrcAl hpos) hfsrc
+                    hrSrc (hsrcAl hpos).1 hfsrc
                 have hdstAl' : al ∣ POfs.unsigned odst' := by
                   rw [hdstAddr]
                   exact Mem.aligned_area_inject hinj hal hpos halSz
-                    hrDst (hdstAl hpos) hfdst
+                    hrDst (hdstAl hpos).1 hfdst
                 have hsep' : bsrc' ≠ bdst' ∨
                     POfs.unsigned osrc' = POfs.unsigned odst' ∨
                     POfs.unsigned osrc' + sz ≤ POfs.unsigned odst' ∨
@@ -1813,7 +1828,9 @@ theorem extcall_memcpy_inject {f : Meminj}
                     hpos hsep
                 refine ⟨f, Vundef, m₂',
                   .intro bdst' odst' bsrc' osrc' m' bytes' m₂' hal hsz halSz
-                    (fun _ => hsrcAl') (fun _ => hdstAl') hsep' hl' hs',
+                    (fun _ => ⟨hsrcAl', by rw [hsrcAddr]; exact area_top hinj hfsrc hpos hrSrc (hsrcAl hpos).2⟩)
+                    (fun _ => ⟨hdstAl', by rw [hdstAddr]; exact area_top hinj hfdst hpos hrDst (hdstAl hpos).2⟩)
+                    hsep' hl' hs',
                   .val_inject_undef _, hinj', ?_, ?_, inject_incr_refl f, ?_⟩
                 · apply Mem.storebytes_unchanged_on (loc_unmapped f) hs
                   intro _ _ _ hunmapped

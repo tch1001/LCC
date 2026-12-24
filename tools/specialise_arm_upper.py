@@ -57,6 +57,38 @@ WIDTHS = {
 # Where a module uses I64 only for pointer offsets.
 OFFSETS = [(r"\bI64\.", "I32.")]
 
+# As in the backend, a block copy does not cross the end of the address space.
+MEMCPY = [
+    ("      (hsrcAl : 0 < sz → al ∣ POfs.unsigned osrc)\n"
+     "      (hdstAl : 0 < sz → al ∣ POfs.unsigned odst)\n",
+     "      (hsrcAl : 0 < sz → al ∣ POfs.unsigned osrc ∧ POfs.unsigned osrc + sz ≤ I32.modulus)\n"
+     "      (hdstAl : 0 < sz → al ∣ POfs.unsigned odst ∧ POfs.unsigned odst + sz ≤ I32.modulus)\n"),
+    ("/-- `Events.extcall_memcpy_ok` memory-injection obligation. -/\n",
+     """private theorem area_top {f : Meminj} {m m' : Mem} (hinj : Mem.inject f m m') {b b' : Block} {delta sz : Int}
+    {ofs : Ptrofs} (hf : f b = some (b', delta)) (hpos : 0 < sz)
+    (hr : Mem.range_perm m b (POfs.unsigned ofs) (POfs.unsigned ofs + sz) .Cur .Nonempty)
+    (top : POfs.unsigned ofs + sz ≤ I32.modulus) :
+    POfs.unsigned ofs + delta + sz ≤ I32.modulus := by
+  have r : 0 ≤ POfs.unsigned ofs ∧ POfs.unsigned ofs ≤ I32.max_unsigned := I32.unsigned_range_2 ofs
+  have hm : I32.modulus = I32.max_unsigned + 1 := by decide
+  have e : POfs.unsigned (POfs.repr (POfs.unsigned ofs + sz - 1)) = POfs.unsigned ofs + sz - 1 :=
+    I32.unsigned_repr _ (by omega) (by omega)
+  have a := Mem.address_inject hinj (ofs := POfs.repr (POfs.unsigned ofs + sz - 1))
+    (by rw [e]; exact hr _ (by omega)) hf
+  have u := I32.unsigned_range_2 (POfs.add (POfs.repr (POfs.unsigned ofs + sz - 1)) (POfs.repr delta))
+  rw [show I32.unsigned (POfs.add (POfs.repr (POfs.unsigned ofs + sz - 1)) (POfs.repr delta)) = _ from a, e] at u
+  omega
+
+/-- `Events.extcall_memcpy_ok` memory-injection obligation. -/
+"""),
+    ("(hsrcAl hpos) hfsrc", "(hsrcAl hpos).1 hfsrc"),
+    ("(hdstAl hpos) hfdst", "(hdstAl hpos).1 hfdst"),
+    ("(fun _ => hsrcAl') (fun _ => hdstAl') hsep' hl' hs'",
+     "(fun _ => ⟨hsrcAl', by rw [hsrcAddr]; exact area_top hinj hfsrc hpos hrSrc (hsrcAl hpos).2⟩)\n"
+     "                    (fun _ => ⟨hdstAl', by rw [hdstAddr]; exact area_top hinj hfdst hpos hrDst (hdstAl hpos).2⟩)\n"
+     "                    hsep' hl' hs'"),
+]
+
 MODULES = {
     # Types, signatures and external functions are shared; initialisation
     # data, programs and builtin arguments are those of LCC.ARM.
@@ -141,6 +173,7 @@ MODULES = {
             ("          | inject_long _ =>\n            have hr :=", "          | inject_int _ =>\n            have hr :="),
             ("        · simpa [Vnullptr, Archi.ptr64] using\n            (Extcall",
              "        · simpa [Vnullptr, Vzero] using\n            (Extcall"),
+            *MEMCPY,
         ],
     },
     "Smallstep": {"source": "LCC/Common/Smallstep.lean"},
