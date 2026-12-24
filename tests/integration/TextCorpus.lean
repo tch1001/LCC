@@ -24,6 +24,7 @@
   usage: TextCorpus.lean BUDGET DIR (FILE.c IMAGE...)...
 -/
 import LCC.Driver.Integration.TextPerforms
+import LCC.Driver.Integration.TextExit
 import LCC.Driver.Integration.TextBehaviors
 import LCC.Driver.PreprocessEnv
 
@@ -51,6 +52,21 @@ import LCC.Driver.PreprocessEnv
 #print axioms LCC.Integration.Source.translateRaw_behaviors
 #print axioms LCC.Integration.Source.translateHeap_behaviors
 #print axioms LCC.Integration.Source.translateHeap_writer_behaviors
+#print axioms LCC.Integration.Source.translateWriterImage_exits
+#print axioms LCC.Integration.Source.translateImageRaw_exits
+#print axioms LCC.Binary.Calls.Answers.until
+
+-- The cut of a trace at the first mark of `exit` or `abort`.
+section
+open LCC LCC.Cparser.CSemantics.Objects.Exit
+private def shown : Event := .Event_annot "printf" [.EVint (LCC.I32.repr 65)]
+#guard (ended (LCC.I32.repr 7) [shown, .Event_annot "exit" [.EVint (LCC.I32.repr 3)], shown]).2 = .exited (LCC.I32.repr 3)
+#guard (ended (LCC.I32.repr 7) [shown, .Event_annot "exit" [.EVint (LCC.I32.repr 3)], shown]).1.length = 1
+#guard (ended (LCC.I32.repr 7) [shown, shown, .Event_annot "abort" [], .Event_annot "exit" [.EVint (LCC.I32.repr 3)]]).2 = .aborted
+#guard (ended (LCC.I32.repr 7) [shown, shown]) = ([shown, shown], .returned (LCC.I32.repr 7))
+-- An event of another function with this name in its text is no mark.
+#guard (ended (LCC.I32.repr 7) [.Event_annot "exit" [], .Event_annot "abort" [.EVint (LCC.I32.repr 1)]]).2 = .returned (LCC.I32.repr 7)
+end
 
 open LCC LCC.Integration
 open Cparser.CSemantics.Objects.Console (printed)
@@ -83,19 +99,21 @@ def main (args : List String) : IO Unit := do
         ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1), ("WAVE_LEVEL", 4)]
       aliases := [("__COMPCERT_WCHAR_TYPE__", "int"), ("WAVE_NAME", "sol")]
       fuel := 1000000 }
+  let forced := ((← IO.getEnv "TEXT_FLAGS").getD "").splitOn " "
   for (path, images) in units files do
     let name := (path.splitOn "/").getLast!
     let source ← Driver.Preprocess.readText path
+    let passing := source.startsWith "// FLAGS: -fstruct-passing\n" || forced.contains "-fstruct-passing"
     let flags : Clflags := if system then
         { option_std := "c11", stdlib_path := ((System.FilePath.mk runtime).parent.getD ".").toString
           prepro_options := ["-DWAVE_LEVEL=4", "-DWAVE_NAME=sol"].reverse
-          option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+          option_fstruct_passing := passing
           option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
       else
       { use_standard_headers := false, option_std := "c11"
         prepro_options := ["-nostdinc", "-I" ++ fixtures, "-I" ++ runtime, "-DWAVE_LEVEL=4",
           "-DWAVE_NAME=sol"].reverse
-        option_fstruct_passing := source.startsWith "// FLAGS: -fstruct-passing\n"
+        option_fstruct_passing := passing
         option_funstructured_switch := source.startsWith "// FLAGS: -funstructured-switch\n" }
     let env ← if system then Driver.Preprocess.environment Configuration.defaultConfig flags path source
       else pure small
@@ -119,11 +137,35 @@ def main (args : List String) : IO Unit := do
     let writer := Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Strings.console.model
     let reads : Thunk _ := .mk fun _ => value (Cparser.CSemantics.Objects.heap console.model)
     let writes : Thunk _ := .mk fun _ => value writer
+    /- `exit` and `abort` as functions that make a mark and return. Only the
+       events before the first mark, and the mark, are about a real run. -/
+    let exits : Thunk _ := .mk fun _ =>
+      if (Source.translateHeapCode { flags } env path source candidate temps).isSome then
+        value (Cparser.CSemantics.Objects.heap Cparser.CSemantics.Objects.Exit.console.model)
+      else none
+    let ending : IO Unit := do
+      -- Without functions that write or allocate the theorem needs no run (`translateImageRaw_exits`).
+      let plain := value Cparser.CSemantics.Objects.Exit.reads.model
+      let kind := if plain.isSome then "" else ", with functions that write or allocate"
+      match (if plain.isSome then plain else exits.get) with
+      | some (r, t) =>
+          match Cparser.CSemantics.Objects.Exit.ended r t with
+          | (u, .returned r) => report (r, u)
+          | (u, .exited n) =>
+              IO.FS.writeBinFile s!"{dir}/{name}.out" (result (LCC.I32.repr (n.toInt % 256)) u)
+              say s!"{name} has a value up to `exit`{kind}"
+          | (u, .aborted) =>
+              IO.FS.writeBinFile s!"{dir}/{name}.out" (result (LCC.I32.repr 134) u)
+              say s!"{name} has a value up to `abort`{kind}"
+      | none => say s!"{name} has no value within the budget"
     /- One run of the Asm with functions under which the text has a value. -/
     let runs (image : String) (exe : ByteArray)
         (check : Unit → Option (LCC.Binary.Calls.Image × Nat)) : IO Unit := do
       let (kind, found) := if reads.get.isSome then ("", check ()) else if writes.get.isSome then
           (" with functions that write", Source.translateWriterImage Cparser.CSemantics.Objects.Strings.console
+            { flags } env path source candidate exe budget.toNat! temps)
+        else if exits.get.isSome then
+          (" with an `exit` that returns", Source.translateWriterImage Cparser.CSemantics.Objects.Exit.console
             { flags } env path source candidate exe budget.toNat! temps)
         else ("", none)
       if let some (i, _) := found then
@@ -132,7 +174,7 @@ def main (args : List String) : IO Unit := do
       match found with
       | some (_, depth) => say s!"{name} {image} accepted after a run{kind}, {depth} bytes of stack"
       | none =>
-          if writes.get.isSome then say s!"{name} {image} not accepted after a run{kind}"
+          if writes.get.isSome || exits.get.isSome then say s!"{name} {image} not accepted after a run{kind}"
           else say s!"{name} {image}: a run says nothing, since the text has no value"
     if !bounded && (Source.translateCodeRaw { flags } env path source candidate temps).isNone then
       if (Source.translateHeap { flags } env path source candidate temps).isSome then
@@ -156,7 +198,7 @@ def main (args : List String) : IO Unit := do
       if dir != "-" then
         match writes.get with
         | some r => report r
-        | none => say s!"{name} has no value within the budget"
+        | none => ending
     else
       say s!"{name} {if bounded then "accepted" else "accepted without a bound on the stack"}"
       for image in images do
@@ -178,4 +220,4 @@ def main (args : List String) : IO Unit := do
             let other := if (Source.translateHeapCode { flags } env path source candidate temps).isSome then writes.get else none
             match other with
             | some r => report r
-            | none => say s!"{name} has no value within the budget"
+            | none => ending
