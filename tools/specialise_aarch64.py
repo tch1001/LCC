@@ -512,7 +512,7 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
     ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
     ObjectConsole ObjectBuiltin
-    ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
+    ObjectMoves ObjectOrder ObjectHoist ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
     ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
@@ -536,8 +536,8 @@ IMPORTS["LCC.Cfrontend.SimplLocalsproof"] = "import LCC.AArch64.SimplLocalsproof
 IMPORTS["LCC.Driver.FrontendHook"] = "import LCC.AArch64.FrontendHook"
 
 
-# Lemmas about memory in ObjectLocal, copied with the module.
-COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask"}
+# Lemmas about memory in ObjectLocal and ObjectMoves, copied with the modules.
+COPIED_MEM = {"Agree", "Put", "Frame", "Dead", "mask", "put", "puts", "Hit"}
 
 
 def open_mem(m):
@@ -638,8 +638,9 @@ MODULES["Integration/ObjectWide"] = source_proof("Driver/Integration/ObjectWide"
 MODULES["Cfrontend/C2CStmt"]["edits"] = [
     (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
     for name in ("default", "case", "sequence", "switch")]
-MODULES["Cparser/ObjectLocal"]["edits"] = [
-    ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
+for module in ("ObjectLocal", "ObjectMoves"):
+    MODULES[f"Cparser/{module}"]["edits"] = [
+        ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
 MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]
 # This target has no builtin functions of its own with a semantics.
 MODULES["Cfrontend/C2CObjectValue"]["edits"] = [

@@ -8,6 +8,7 @@
 -/
 import LCC.AArch64.Cparser.ObjectLinkProof
 import LCC.AArch64.Cparser.ObjectLocalRun
+import LCC.AArch64.Cparser.ObjectMoves
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -316,8 +317,6 @@ open LCC.Val (Meminj)
 /-- The relation that CompCert expects of an external function. -/
 def Library.sem (L : Library) (name : String) (sg : Signature) : ExtcallSem :=
   fun _ vs m t v m' => ∃ X, L.model name sg vs m = some (v, m', X) ∧ t = events X
-
-theorem events_append (X Y : Log) : events (X ++ Y) = events X ++ events Y := List.filterMap_append ..
 
 theorem Reader.run_iff {α : Type} {vs : List Val} {m : Mem} {i : Nat} {o : Int} {k : Byte → Reader α}
     {a : α} {X : Log} : (Reader.read i o k).run vs m = some (a, X) ↔

@@ -9,6 +9,7 @@
 -/
 import LCC.AArch64.Cparser.ObjectHide
 import LCC.AArch64.Cparser.ObjectTransform
+import LCC.AArch64.Cparser.ObjectHoist
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -22,12 +23,6 @@ variable (N : Names)
 /-- A call with a structure result. -/
 def isResult : C.exp → Bool
   | .mk (.ECall f _) _ => ((N.type f.etyp).bind result).isSome
-  | _ => false
-
-/-- An object at a fixed place. -/
-def fixed : C.exp → Bool
-  | .mk (.EVar _) _ => true
-  | .mk (.EUnop (.Odot _) e) _ => fixed e
   | _ => false
 
 /-! ## The new objects -/
@@ -78,11 +73,6 @@ variable (base : Nat)
 
 /-- The new objects have the stamps from `base` on. -/
 def site (k : Nat) : C.ident := ⟨"_res", base + k⟩
-
-/-- StructPassing groups commas to the left. -/
-def commas (a : C.exp) : C.exp → C.exp
-  | .mk (.EBinop .Ocomma b c _) _ => commas (commas a b) c
-  | b => .mk (.EBinop .Ocomma a b b.etyp) b.etyp
 
 /-- A call with the address of the object for its result. -/
 def withResult (k : Nat) (t : C.typ) (f : C.exp) (as : List C.exp) : C.exp :=

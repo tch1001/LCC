@@ -68,6 +68,7 @@ def Op.writes : Op → List Reg
   | .vector k => k.writes
   | .move m _ | .rip m _ => m.writes
   | .alu _ k d _ => if k = .cmp ∨ k = .test then [] else [d]
+  | .constant k d _ => if k = some .cmp ∨ k = some .test then [] else [d]
   | .mulPair .. | .divPair .. => [0,2]
   | .extend _ => [2]
   | .store .. | .jmp .. | .jmpReg _ => []
@@ -87,6 +88,17 @@ theorem Vector.exec_writes {k : Vector} {s} {r : Reg} (hr : r ∉ k.writes) : (k
     cases double <;> cases wide <;> exact set_other fun e => hr (by simp [Vector.writes, e])
   | arith double | compare double | ofInt double => cases double <;> rfl
   | _ => rfl
+
+/-- The operation with this value as an immediate operand. -/
+def Op.fill : Op → Word → Op
+  | .constant (some k) d _, x => .alu true k d (.imm x.toInt)
+  | .constant none d _, x => .mul true d d (some x.toInt)
+  | op, _ => op
+
+theorem Op.fill_exec {k d disp next choice s} :
+    (Op.constant k d disp).exec next choice s =
+      ((Op.constant k d disp).fill (BitVec.ofNat 64 (read s.mem (next + BitVec.ofInt 64 disp).toNat 8))).exec next choice s := by
+  cases k <;> simp only [Op.fill, Op.exec, Source.value, BitVec.ofInt_toInt, if_true, Option.map_some, Option.getD_some]
 
 theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = some t)
     {r : Reg} (hr : r ∉ op.writes) : t.regs r = s.regs r := by
@@ -134,6 +146,20 @@ theorem Op.exec_writes {op : Op} {next choice s t} (h : op.exec next choice s = 
     injection h with h
     subst h
     exact set_other fun e => hr (by simp [Op.writes, e])
+  | constant k d disp =>
+    rw [Op.fill_exec] at h
+    cases k with
+    | none =>
+      simp only [Op.fill, Op.exec, if_true] at h
+      generalize multiply true _ _ = p at h
+      injection h with h; subst h; exact set_other fun e => hr (by simp [Op.writes, e])
+    | some k =>
+      cases k with
+      | cmp | test => simp only [Op.fill, Op.exec, if_true] at h; injection h with h; subst h; rfl
+      | _ =>
+        simp only [Op.fill, Op.exec, if_true] at h
+        injection h with h; subst h
+        exact set_other fun e => hr (by simp [Op.writes, e])
   | mulPair wide =>
     have h0 : r ≠ 0 := fun e => hr (by simp [Op.writes, e])
     have h2 : r ≠ 2 := fun e => hr (by simp [Op.writes, e])

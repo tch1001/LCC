@@ -4,6 +4,7 @@
   return address in the highest eight bytes.
 -/
 import LCC.X86.AsmexpandProof.Static.Shape
+import LCC.X86.AsmexpandProof.External
 
 namespace LCC.AsmexpandProof.Static
 open Asm Asmexpand Asmexpandaux Ireg
@@ -19,8 +20,11 @@ theorem frameOk_spec {size : Int} {ra link : Ptrofs} (h : frameOk size ra link =
   simp only [frameOk, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
+/-- The compiler never keeps the address of an indirect callee in RAX, which
+    the expansion may need for the bound on vector registers. -/
 def covered : Instruction → Bool
   | .Pallocframe size ra link => frameOk size ra link
+  | .Pcall_r r sg | .Pjmp_r r sg => decide (r ≠ RAX) || (fixup sg).isEmpty
   | .Pbuiltin .. => false
   | _ => true
 
@@ -28,9 +32,15 @@ def coveredFunction (f : Asm.Function) : Bool :=
   f.fn_sig.sig_cc.cc_vararg.isNone && f.fn_code.all covered &&
     decide (list_length_z (expandCode f.fn_code) ≤ POfs.max_unsigned)
 
+/-- External functions whose arguments have known places. -/
+def okExternal : ExternalFunction → Bool
+  | .EF_external _ sg => (Open.places sg).isSome
+  | _ => false
+
 def coveredProgram (p : Asm.program) : Bool :=
   p.prog_defs.all fun
     | (_, .Gfun (.Internal f)) => coveredFunction f
+    | (_, .Gfun (.External ef)) => okExternal ef
     | _ => true
 
 /-- Effect of an expansion on the state of the emitter. -/

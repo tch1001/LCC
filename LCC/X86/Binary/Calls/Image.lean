@@ -102,9 +102,9 @@ theorem Image.mem_imports {u : Image} {x : Calls.Import} : x ∈ u.imports ↔ u
       rw [if_pos h.name, h.door]
       rfl
 
-/-- Operands of vector instructions at a fixed distance from RIP: link-time
-    addresses and sizes, for the function with these bytes, by decoding one
-    instruction after the other. -/
+/-- Operands of vector instructions at a fixed distance from RIP, and 64-bit
+    immediates: link-time addresses and sizes, for the function with these
+    bytes, by decoding one instruction after the other. -/
 def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List (Nat × Nat)
   | 0, _ => []
   | fuel+1, pc => match Calls.Fn.fetch ⟨.xH,.xH,a,bytes,0,[],false,[],false,[],[]⟩ pc with
@@ -114,9 +114,10 @@ def operands (a : Nat) (bytes : Bytes) : Nat → Nat → List (Nat × Nat)
       (match i.op with
         | .rip (.loadV n _) disp => [(at_ disp,n.bytes)]
         | .rip (.mask _ _) disp => [(at_ disp,16)]
+        | .constant _ _ disp => [(at_ disp,8)]
         | _ => []) ++ operands a bytes fuel (pc + i.size)
 
-/-- Constants of the code, such as floating-point numbers and masks. The
+/-- Constants of the code: floating-point numbers, masks, 64-bit integers. The
     compiler places them outside of all variables. They are in a segment
     which is not writable, and no relocation applies to them. -/
 def Image.pool (u : Image) : List (Nat × Bytes) :=
