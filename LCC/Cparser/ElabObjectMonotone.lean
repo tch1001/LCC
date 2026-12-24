@@ -220,7 +220,7 @@ theorem test_le (h : OracleLe φ ψ) (ρ : Scope) (e : Option expression) (m : M
   unfold test
   split
   · exact .refl _
-  · exact (value_le h _ _ _).bind fun _ => .refl _
+  · exact Le.bind (.refl _) fun _ => (rvalue_le (eval_le h _ _ _)).bind fun _ => .refl _
 
 theorem deliver_le (h : OracleLe φ ψ) (ρ : Scope) (t : Ty) (e : expression) (m : Mem) :
     Le (deliver (Γ.with φ) ρ t m e) (deliver (Γ.with ψ) ρ t m e) :=

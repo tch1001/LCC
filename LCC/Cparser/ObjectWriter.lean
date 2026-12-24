@@ -511,45 +511,34 @@ structure Kin (X : Log) (m m₁ : Mem) : Prop where
   access : m₁.mem_access = m.mem_access
 
 theorem Deposit.local {w : Nat × Int × Piece} {m₁ : Mem} {X : Log} (h : Deposit vs w m m₁ X) :
-    Kin X m m₁ ∧ ∀ F m', Agree F m m' → (∀ b o, Reads X b o → F b o) →
-      ∃ m₁', Deposit vs w m' m₁' X ∧ Agree (grow F X) m₁ m₁' := by
+    Kin X m m₁ ∧ ∀ F m', Agree F m m' → (∀ b o, Reads X b o ∨ Writes X b o → F b o) →
+      ∃ m₁', Deposit vs w m' m₁' X ∧ Agree F m₁ m₁' := by
   cases h with
   | none hh =>
-    exact ⟨⟨fun _ => .refl, rfl⟩, fun F m' hs hF => ⟨m', .none (hh.agree hs hF),
-      hs.mono fun b o _ h => h.elim id fun h => absurd h (hh.silent b o)⟩⟩
+    exact ⟨⟨fun _ => .refl, rfl⟩, fun F m' hs hF => ⟨m', .none (hh.agree hs fun b o h => hF b o (.inl h)), hs⟩⟩
   | @some b q ys _ Y hh hn ht hs =>
     have hp := Mem.storebytes_put hs
     have hw : ∀ i, q ≤ i → i < q + ys.length → Writes (Y ++ [.bytes .write b q (q + ys.length)]) b i :=
       fun i h₁ h₂ => ⟨.write, _, _, by decide, by simp, h₁, h₂⟩
     refine ⟨⟨fun n => hp.frame fun i h₁ h₂ => hw i h₁ h₂, hp.access⟩, fun F m' ha hF => ?_⟩
-    obtain ⟨m₁', hs'⟩ := ha.storebytes hs
-    refine ⟨m₁', .some (hh.agree ha fun b o h => hF b o (Reads.append.mpr (.inl h))) hn ht hs',
-      hp.same (Mem.storebytes_put hs') ha fun c i hc => hc.imp id fun hc => ?_⟩
-    rcases Writes.append.mp hc with hc | ⟨_, _, _, _, hm, h₁, h₂⟩
-    · exact absurd hc (hh.silent c i)
-    · simp only [List.mem_singleton, Access.bytes.injEq] at hm
-      obtain ⟨_, rfl, rfl, rfl⟩ := hm
-      exact ⟨rfl, h₁, h₂⟩
+    obtain ⟨m₁', hs', hg⟩ := ha.storebytes hs fun i h₁ h₂ => hF b i (.inr (hw i h₁ h₂))
+    exact ⟨m₁', .some (hh.agree ha fun b o h => hF b o (.inl (Reads.append.mpr (.inl h)))) hn ht hs', hg⟩
 
 theorem deposits_local : ∀ {ws : List (Nat × Int × Piece)} {m m₁ : Mem} {X : Log}, deposits vs ws m = some (m₁, X) →
-    Kin X m m₁ ∧ ∀ F m', Agree F m m' → (∀ b o, Reads X b o → F b o) →
-      ∃ m₁', deposits vs ws m' = some (m₁', X) ∧ Agree (grow F X) m₁ m₁'
+    Kin X m m₁ ∧ ∀ F m', Agree F m m' → (∀ b o, Reads X b o ∨ Writes X b o → F b o) →
+      ∃ m₁', deposits vs ws m' = some (m₁', X) ∧ Agree F m₁ m₁'
   | [], _, _, _, h => by
       cases h
-      exact ⟨⟨fun _ => .refl, rfl⟩, fun F m' hs _ => ⟨m', rfl, hs.mono fun b o _ h => h.elim id fun h =>
-        absurd h Writes.nil⟩⟩
+      exact ⟨⟨fun _ => .refl, rfl⟩, fun F m' hs _ => ⟨m', rfl, hs⟩⟩
   | w :: ws, m, m₁, _, h => by
       obtain ⟨m₂, X, Y, h₁, h₂, rfl⟩ := deposits_cons.mp h
       obtain ⟨k₁, s₁⟩ := h₁.local
       obtain ⟨k₂, s₂⟩ := deposits_local h₂
       refine ⟨⟨fun n => ((k₁.frame n).trans (k₂.frame n)).mono fun _ _ _ => Writes.append.mpr,
         k₂.access.trans k₁.access⟩, fun F m' hs hF => ?_⟩
-      obtain ⟨m₂', h₁', hs₂⟩ := s₁ F m' hs fun b o h => hF b o (Reads.append.mpr (.inl h))
-      obtain ⟨m₁', h₂', hs₁⟩ := s₂ _ m₂' hs₂ fun b o h => .inl (hF b o (Reads.append.mpr (.inr h)))
-      refine ⟨m₁', deposits_cons.mpr ⟨m₂', X, Y, h₁', h₂', rfl⟩, hs₁.mono fun b o _ h => ?_⟩
-      rcases h with h | h
-      · exact .inl (.inl h)
-      · exact (Writes.append.mp h).elim (fun h => .inl (.inr h)) .inr
+      obtain ⟨m₂', h₁', hs₂⟩ := s₁ F m' hs fun b o h => hF b o (h.imp (Reads.append.mpr <| .inl ·) (Writes.append.mpr <| .inl ·))
+      obtain ⟨m₁', h₂', hs₁⟩ := s₂ F m₂' hs₂ fun b o h => hF b o (h.imp (Reads.append.mpr <| .inr ·) (Writes.append.mpr <| .inr ·))
+      exact ⟨m₁', deposits_cons.mpr ⟨m₂', X, Y, h₁', h₂', rfl⟩, hs₁⟩
 
 theorem Effect.log_silent (e : Effect) : (∀ b j, ¬ Reads e.log b j) ∧ ∀ b j, ¬ Writes e.log b j :=
   Answer.log_silent ⟨.Vundef, e.output⟩
@@ -559,18 +548,14 @@ theorem Writer.local (W : Writer) : W.model.Local := by
   intro name sg vs m v m₁ Z h
   obtain ⟨as, e, X, Y, has, hr, hv, hd, rfl⟩ := Writer.model_iff.mp h
   obtain ⟨k, s⟩ := deposits_local hd
-  have silent := (Reader.run_agree (F := fun _ _ => True) (m' := m) ⟨rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩ _ hr
-    fun _ _ _ => trivial).2
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil,
     fun n _ => (k.frame n).rest.mono fun b o _ h => Writes.append.mpr (.inl (Writes.append.mpr (.inr h))),
-    fun _ => .of_access k.access, fun _ => .of_access k.access, fun F m' hs hF _ => ?_⟩
+    fun _ => .of_access k.access, fun _ => .of_access k.access, fun F m' hs hF => ?_⟩
   obtain ⟨hr', -⟩ := Reader.run_agree hs _ hr fun b j h =>
-    hF b j (Reads.append.mpr (.inl (Reads.append.mpr (.inl h))))
-  obtain ⟨m₁', hd', hs'⟩ := s F m' hs fun b j h => hF b j (Reads.append.mpr (.inl (Reads.append.mpr (.inr h))))
-  refine ⟨m₁', Writer.model_iff.mpr ⟨as, e, X, Y, has, hr', hv, hd', rfl⟩, hs'.mono fun b o _ h => h.imp id fun h => ?_⟩
-  rcases Writes.append.mp h with h | h
-  · exact (Writes.append.mp h).elim (fun h => absurd h (silent _ _)) id
-  · exact absurd h (e.log_silent.2 _ _)
+    hF b j (.inl (Reads.append.mpr (.inl (Reads.append.mpr (.inl h)))))
+  obtain ⟨m₁', hd', hs'⟩ := s F m' hs fun b j h =>
+    hF b j (h.imp (Reads.append.mpr <| .inl <| Reads.append.mpr <| .inr ·) (Writes.append.mpr <| .inl <| Writes.append.mpr <| .inr ·))
+  exact ⟨m₁', Writer.model_iff.mpr ⟨as, e, X, Y, has, hr', hv, hd', rfl⟩, hs'⟩
 
 /-! ## The laws of external calls -/
 

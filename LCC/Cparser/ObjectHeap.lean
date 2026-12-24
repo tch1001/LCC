@@ -253,12 +253,13 @@ theorem Heap.malloc_local (n : Ptrofs) (hc : calm.dead = false) : Local (Heap.ma
     · exact h.elim
     · subst h hb; exact absurd (Pos.lt_le_trans hc hk) (Pos.lt_irrefl _)
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => (hframe k hk).rest,
-    fun _ => (hframe _ (Pos.le_refl _)).access, fun h => (by rw [hc] at h; cases h), fun F m' hs _ _ => ?_⟩
+    fun _ => (hframe _ (Pos.le_refl _)).access, fun h => (by rw [hc] at h; cases h), fun F m' hs _ => ?_⟩
+  have hs : Mem.Agree (fun b o => F b o ∨ ¬ valid_block m b) m m' :=
+    hs.mono fun _ _ hv h => h.resolve_right fun h => h hv
   obtain ⟨hs₁, he⟩ := alloc_same hs (-margin) (POfs.unsigned n)
   rw [← ha₁, ha] at *
-  obtain ⟨m₂', hst'⟩ := hs₁.store hst
-  refine ⟨m₂', Heap.malloc_iff.mpr ⟨_, b, Prod.ext rfl he, hst', rfl, rfl⟩, ?_⟩
-  exact hput.same (Mem.store_put hst') hs₁ fun c i h => .inl (h.resolve_right Writes.nil)
+  obtain ⟨m₂', hst', hs₂⟩ := hs₁.store hst fun _ _ _ => .inr (hb ▸ Pos.lt_irrefl _)
+  exact ⟨m₂', Heap.malloc_iff.mpr ⟨_, b, Prod.ext rfl he, hst', rfl, rfl⟩, hs₂.mono fun _ _ _ h => .inl h⟩
 
 theorem free_reads {b c : Block} {n o : Int} (h : -margin ≤ o ∧ o < 0) (e : c = b) :
     Reads [.bytes .read b (-margin) 0, .bytes .write b (-margin) n] c o :=
@@ -288,7 +289,7 @@ theorem Heap.free_local (b : Block) (hc : calm.same = false) : Local (Heap.free 
   have hother : ∀ c, c ≠ b → PMap.get c m₁.mem_access = PMap.get c m.mem_access := fun c hc => by
     rw [he]; simp only [Mem.unchecked_free, PMap.gso _ _ _ _ hc]
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun k hk => ⟨?_, ?_, ?_, ?_, ?_⟩,
-    fun h => (by rw [hc] at h; cases h), fun _ c hc => ?_, fun F m' hs hF _ => ?_⟩
+    fun h => (by rw [hc] at h; cases h), fun _ c hc => ?_, fun F m' hs hF => ?_⟩
   · rw [he]; exact Pos.le_refl _
   · intro c _ h
     exact hother c fun e => h (free_writes.mpr ⟨e, Int.le_refl _, by change _ < POfs.unsigned n; change 0 ≤ POfs.unsigned n at hn; omega⟩)
@@ -306,14 +307,11 @@ theorem Heap.free_local (b : Block) (hc : calm.same = false) : Local (Heap.free 
   · intro c o _ _; rw [he]; rfl
   · rw [hother c fun e => hc (e ▸ hv)]
     exact Mem.Dead.refl m c hc
-  · obtain ⟨m₁', hf', h₁⟩ := free_same hs hf
-    refine ⟨m₁', Heap.free_iff.mpr ⟨n, ?_, hf', rfl, rfl⟩, ?_⟩
-    · rw [hs.load fun i h₁ h₂ => hF b i (free_reads ⟨h₁, ?_⟩ rfl)]
-      · exact hl
-      · change i < -margin + margin at h₂; omega
-    · refine ⟨h₁.next, h₁.access, fun c o hc h => h.elim (h₁.contents c o hc) fun h => ?_⟩
-      obtain ⟨rfl, hin⟩ := free_writes.mp h
-      exact absurd hc (Mem.perm_free_2 _ _ _ _ _ hf _ _ _ hin)
+  · obtain ⟨m₁', hf', h₁⟩ := free_same hs hf fun o h₁ h₂ => hF b o (.inr (free_writes.mpr ⟨rfl, h₁, h₂⟩))
+    refine ⟨m₁', Heap.free_iff.mpr ⟨n, ?_, hf', rfl, rfl⟩, h₁⟩
+    rw [hs.load fun i h₁ h₂ => hF b i (.inl (free_reads ⟨h₁, ?_⟩ rfl))]
+    · exact hl
+    · change i < -margin + margin at h₂; omega
 
 /-- A weaker property than that of `X`. -/
 theorem Model.Local.weaken {calm' : Calm} (hX : X.Local calm) (h₁ : calm'.same = true → calm.same = true)

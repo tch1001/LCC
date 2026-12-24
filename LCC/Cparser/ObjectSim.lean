@@ -480,7 +480,7 @@ theorem evalUnary_sim (op : C.unary_operator) {r r' : Option (Out Item)} (h : Si
       refine keep_fits (r := u.rel)
         (fun _ hr => Cop.sem_unary_operation_inject _ _ _ _ _ _ _ _ hr hv u.inj) ?_
       exact fun _ _ hr => Sim.done hu hX (.value hr)
-    · refine (rvalue_sim h).bind ?_
+    · refine (load_sim h).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       exact Sim.done hu hX (.value hv)
     · refine h.bind ?_
@@ -829,9 +829,9 @@ theorem valueAt_sim (h : CtxRel w Γ Γ') (t : Ctypes.type) (e : C.exp) :
 
 theorem test_sim (h : CtxRel w Γ Γ') (e : C.exp) :
     Sim w Same (test Γ w.left e) (test Γ' w.right e) := by
-  simp only [test, h.type]
-  refine (value_sim h e).bind ?_
+  simp only [test, h.names, h.type]
+  refine Fits.step fun _ _ => (rvalue_sim (eval_sim e w Γ Γ' h)).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
-  refine Fits.step fun _ _ => (truth_fits hv _).bind fun _ _ hb => Sim.done hu hX hb
+  exact (truth_fits hv _).bind fun _ _ hb => Sim.done hu hX hb
 
 end LCC.Cparser.CSemantics.Objects

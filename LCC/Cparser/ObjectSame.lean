@@ -278,9 +278,9 @@ theorem valueAt (t : Ctypes.type) (m : Mem) : valueAt (Γ.renamed N' ρ) t m b =
   simp only [Ctx.type, Ctx.renamed, h.type, hK]
 
 theorem test (m : Mem) : test (Γ.renamed N' ρ) m b = test Γ m a := by
-  simp only [Objects.test, h.value hK hΓ]
+  simp only [Objects.test, h.eval Γ _ hΓ]
   obtain ⟨hN, hs⟩ := hΓ; subst hN
-  simp only [Ctx.type, Ctx.renamed, h.type]
+  simp only [Ctx.type, Ctx.renamed, h.type, hK]
 
 omit hK in
 theorem ctype : (Γ.renamed N' ρ).type b = Γ.type a := by

@@ -280,7 +280,7 @@ theorem assign_place (he : S.env = K.env)
     Reach S m (fun σ σ' X W T => Store S.base S.env t σ b o .Full v v σ' X W ∧ T = []) m₁ Z := by
   obtain ⟨hn, hacc⟩ := assign_keeps h
   have hg : Grows m m₁ := .of_access hn hacc
-  refine ⟨hg, fun b' i hb' hn' => ((assign_local _ _ _ _ h).2.2.1 _ (Pos.le_refl _)).contents b' i hb' hn', fun hM _ σ hσ => ?_⟩
+  refine ⟨hg, fun b' i hb' hn' => (assign_local.frame h (Pos.le_refl _)).contents b' i hb' hn', fun hM _ σ hσ => ?_⟩
   have valid : ∀ {c}, valid_block m₁ c → valid_block m c := fun h => by unfold Mem.valid_block at *; rwa [← hn]
   have hM := hg.trans hM
   unfold assign at h
@@ -430,7 +430,7 @@ theorem store_item {i : Item} {f : bitfield} {w : Val} (hi : spot i = some (b, o
   · rename_i sz sg pos width
     obtain ⟨hn, hacc⟩ := store_keeps h
     have hg : Grows m m₁ := .of_access hn hacc
-    refine ⟨hg, fun b' i hb' hn' => ((store_local _ _ _ _ h).2.2.1 _ (Pos.le_refl _)).contents b' i hb' hn', fun hM _ σ hσ => ?_⟩
+    refine ⟨hg, fun b' i hb' hn' => (store_local.frame h (Pos.le_refl _)).contents b' i hb' hn', fun hM _ σ hσ => ?_⟩
     have valid : ∀ {c}, valid_block m₁ c → valid_block m c := fun h => by unfold Mem.valid_block at *; rwa [← hn]
     have hM := hg.trans hM
     unfold store at h

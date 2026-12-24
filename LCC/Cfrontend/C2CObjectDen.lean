@@ -56,12 +56,20 @@ def Fine (S : Site) (j : Val.Meminj) (m : Mem) (x : Side) (r : Option (Out Item)
 def Ends (good : Mem → Prop) (r : Option (Out Item)) : Prop :=
   ∀ i m₁ Z, r = some (i, m₁, Z) → good m₁
 
+theorem Ends.load {N : Composites} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
+    (h : Ends good r) (hr : load N t r = some (v, m₁, Z)) : good m₁ :=
+  let ⟨_, _, _, hi, _⟩ := load_iff.mp hr; h _ _ _ hi
+
 theorem Ends.value {N : Composites} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
-    (h : Ends good r) (hr : rvalue N t r = some (v, m₁, Z)) : good m₁ := by
-  obtain ⟨⟨i, m₂, X⟩, hi, hr⟩ := Option.bind_eq_some_iff.mp hr
-  obtain ⟨⟨w, Y⟩, _, hr⟩ := Option.bind_eq_some_iff.mp hr
-  cases hr
-  exact h _ _ _ hi
+    (h : Ends good r) (hr : rvalue N t r = some (v, m₁, Z)) : good m₁ :=
+  let ⟨_, _, hl, _⟩ := rvalue_iff.mp hr; h.load hl
+
+theorem Ends.operand {N : Composites} {r : Option (Out Item)} {s t : Ctypes.type} {v : Val}
+    (h : Ends good r) (hr : operand N s t r = some (v, m₁, Z)) : good m₁ := by
+  unfold CSemantics.Objects.operand at hr
+  split at hr
+  · exact h.value hr
+  · exact h.load hr
 
 theorem join_no (W : Foot) : join W no = W := by funext b o; simp [join, no]
 
@@ -76,8 +84,14 @@ theorem guard_inv {β : Type} {p : Prop} [Decidable p] {k : Unit → Option β} 
   · exact ⟨hp, by simpa [guard, hp] using h⟩
   · simp [guard, hp] at h
 
-theorem Fine.value {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
-    (h : Fine S j m x r) (ht : typeof x.value = t) (hr : rvalue N (calm t) r = some (v, m₁, Z)) :
+/-- The use of a value has no effect. -/
+theorem Reach.look {P : Effect} {t : Ctypes.type} {v : Val} {Y : Log} (h : Reach S m P m₁ Y)
+    (hl : look t v = some Z) : Reach S m P m₁ (Y ++ Z) :=
+  h.log (fun _ _ h => Reads.append.mpr (.inl h)) (fun _ _ h => Writes.append.mpr (.inl h))
+    (by rw [events_append, events_look hl, List.append_nil])
+
+theorem Fine.load {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
+    (h : Fine S j m x r) (ht : typeof x.value = t) (hr : load N (calm t) r = some (v, m₁, Z)) :
     Reach S m (fun σ σ' X W T => Den S j σ .RV x.value v σ' X W T) m₁ Z := by
   obtain ⟨⟨i, m₂, X⟩, hi, hr⟩ := bind_inv hr
   obtain ⟨⟨w, Y⟩, hf, hr⟩ := bind_inv hr
@@ -98,6 +112,20 @@ theorem Fine.value {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctyp
     obtain ⟨r, rfl, hr⟩ := hs
     cases hf
     rwa [List.append_nil]
+
+theorem Fine.value {N : Composites} {x : Side} {r : Option (Out Item)} {t : Ctypes.type} {v : Val}
+    (h : Fine S j m x r) (ht : typeof x.value = t) (hr : rvalue N (calm t) r = some (v, m₁, Z)) :
+    Reach S m (fun σ σ' X W T => Den S j σ .RV x.value v σ' X W T) m₁ Z := by
+  obtain ⟨_, _, hv, hl, rfl⟩ := rvalue_iff.mp hr
+  exact (h.load ht hv).look hl
+
+theorem Fine.operand {N : Composites} {x : Side} {r : Option (Out Item)} {s t : Ctypes.type} {v : Val}
+    (h : Fine S j m x r) (ht : typeof x.value = s) (hr : operand N (calm s) t r = some (v, m₁, Z)) :
+    Reach S m (fun σ σ' X W T => Den S j σ .RV x.value v σ' X W T) m₁ Z := by
+  unfold CSemantics.Objects.operand at hr
+  split at hr
+  · exact h.value ht hr
+  · exact h.load ht hr
 
 /-- An operand that denotes an object or bit-field. -/
 theorem Fine.spot {x : Side} {r : Option (Out Item)} {i : Item} {l : expr}
@@ -284,7 +312,7 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
     obtain ⟨i', hi, hr⟩ := bind_inv hr
     cases hr
     cases v <;> cases hi
-    exact ⟨_, _, _, _, rfl, rfl, trivial, (h.value hx hv).map fun _ _ _ _ _ _ hd => .deref hd⟩
+    exact ⟨_, _, _, _, rfl, rfl, trivial, (h.load hx hv).map fun _ _ _ _ _ _ hd => .deref hd⟩
   | Oaddrof =>
     obtain ⟨l, hl, ht⟩ := bind_inv ht
     cases ht
@@ -317,13 +345,13 @@ theorem unary_fine {N : Names} {op : C.unary_operator} {s t : Ctypes.type} {x y 
       rw [calm_typeconv, hs] at hr
       obtain ⟨i', hi, hr⟩ := bind_inv hr
       cases hr
-      exact dot ((h.value hx hv).map fun _ _ _ _ _ _ hd => .deref (ty := u) hd) rfl hc hi
+      exact dot ((h.load hx hv).map fun _ _ _ _ _ _ hd => .deref (ty := u) hd) rfl hc hi
     | _ => contradiction
   | Oplus =>
     cases ht
     obtain ⟨⟨v, m₂, X⟩, hv, hr⟩ := bind_inv hr
     cases hr
-    exact ⟨_, rfl, h.value hx hv⟩
+    exact ⟨_, rfl, h.load hx hv⟩
   | Ominus | Olognot | Onot => cases ht; exact value rfl
   | Opreincr | Opredecr =>
     obtain ⟨l, hl, ht⟩ := bind_inv ht
@@ -449,8 +477,8 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
     obtain ⟨c, hc, hr⟩ := bind_inv hr
     obtain ⟨i', hi, hr⟩ := bind_inv hr
     cases hr
-    have h₁ := h.value hx hv
-    have h₂ := (hy m₁ (hg.value hv)).value hty hw
+    have h₁ := h.load hx hv
+    have h₂ := (hy m₁ (hg.load hv)).value hty hw
     rw [calm_binary] at hc
     cases c <;> cases hi
     exact ⟨_, _, _, _, rfl, rfl, trivial, h₁.pair (PX v) (PY w) h₂ hap (hb hm h₁.past hw hap)
@@ -461,8 +489,8 @@ theorem binary_fine {op : C.binary_operator} {o p : Option Ctypes.type} {z z' : 
     obtain ⟨⟨v, m₁, X⟩, hv, hr⟩ := bind_inv hr
     obtain ⟨⟨w, m₂, Y⟩, hw, hr⟩ := bind_inv hr
     cases hr
-    have h₁ := h.value hx hv
-    have h₂ := (hy m₁ (hg.value hv)).value hty hw
+    have h₁ := h.load hx hv
+    have h₂ := (hy m₁ (hg.load hv)).load hty hw
     exact ⟨_, rfl, (h₁.seq h₂ fun _ σ σ₁ σ₂ A B C D T U ha hb hd => .comma ha rfl hb hd).settle⟩
   | Ologand =>
     cases ht
@@ -534,7 +562,7 @@ theorem converted_reach {e : Option (Out Item)} (h : Fine S j m x e)
   obtain ⟨⟨w, m₂, Y⟩, hv, hc⟩ := bind_inv hc
   obtain ⟨u, hu, hc⟩ := bind_inv hc
   cases hc
-  have h₁ := h.value hx hv
+  have h₁ := h.operand hx hv
   rw [calm_cast_left] at hu
   exact h₁.map fun hM _ _ _ _ _ hd => ⟨w, hd, cast_grow hM.pointer hu⟩
 
@@ -589,9 +617,9 @@ theorem more_fine (hS : Local S) {e : Option (Out Item)}
   obtain ⟨⟨v, m₃, X'⟩, hv, hw⟩ := bind_inv hw
   obtain ⟨u, hu, hw⟩ := bind_inv hw
   cases hw
-  have h₁ := h.value hx hv
+  have h₁ := h.operand hx hv
   rw [calm_cast_left] at hu
-  have h₂ := hs _ (hg.value hv) _ _ _ hws
+  have h₂ := hs _ (hg.operand hv) _ _ _ hws
   exact h₁.pair (Proper.den hS .RV x.value v) (Proper.args hS el ts ws) h₂ hap (hb h₁.past hws hap)
     fun hM σ σ₁ σ₂ A B C D T U ha hb hd =>
       .cons ha (by rw [hx]; exact cast_grow (h₂.grows.trans hM).pointer hu) hb hd
@@ -621,10 +649,10 @@ theorem call_fine {φ : Oracle} (hS : Local S)
     obtain ⟨hap, hr⟩ := guard_inv hr
     obtain ⟨⟨w, m₃, Z⟩, hw, hr⟩ := bind_inv hr
     cases hr
-    have h₁ := h.value hx hv
-    have h₂ := hs _ _ (hg.value hv) _ _ _ hvs
+    have h₁ := h.load hx hv
+    have h₂ := hs _ _ (hg.load hv) _ _ _ hvs
     refine ⟨_, rfl, ((h₁.both (Proper.den hS .RV _ _) (Proper.args hS _ _ _) h₂ hap
-      (hb h₁.past hvs hap)).seq (hφ (ha (hg.value hv) hvs) hw) ?_).settle⟩
+      (hb h₁.past hvs hap)).seq (hφ (ha (hg.load hv) hvs) hw) ?_).settle⟩
     rintro _ σ _ σ₂ _ _ C D _ _ ⟨σa, σb, A, B, A', B', T, U, ha, hb, hd, rfl, rfl, rfl, rfl⟩ hG hd'
     exact .call ha (by rw [hx]; exact hc) hb hd hG hd'
   | _ => contradiction

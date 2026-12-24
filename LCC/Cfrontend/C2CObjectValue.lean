@@ -34,13 +34,17 @@ def Calls (ge : genv) (r : Int32 × Trace) (X : Model) (N : Names) (Λ' : Layout
 def Finds (ge : genv) (e : env) (a : Ident) (t : Ctypes.type) (b : Block) : Prop :=
   PTree.get a e = some (b, t) ∨ PTree.get a e = none ∧ Genv.find_symbol ge.genv_genv a = some b
 
+/-- `malloc` and `free` have a meaning in CompCert's memory. -/
+def allocating (name : String) : Bool := name == "malloc" || name == "free"
+
 /-- The functions that CompCert knows by name. -/
 def special (name : String) : Bool :=
-  builtinNames.contains name || (standard_builtin_table.map (·.1)).contains name ||
+  allocating name || builtinNames.contains name || (standard_builtin_table.map (·.1)).contains name ||
     (platform_builtin_table.map (·.1)).contains name
 
 /-- What C2C makes of the declaration of a function that is not defined. -/
 def extern (name : String) (sg : Signature) : ExternalFunction :=
+  if name == "malloc" then .EF_malloc else if name == "free" then .EF_free else
   if special name then .EF_builtin name sg else .EF_external name sg
 
 /-- The meaning of an external function depends on its arguments and not on
@@ -72,7 +76,7 @@ structure Setting (ge : genv) (r : Int32 × Trace) (X : Model) (K : Scope) (Λ' 
   still : Realizes.Still ge
   flat : Flat code'
   natural : X.Natural
-  local_ : X.Local
+  local_ : X.Local ⟨true, false⟩
   name : ∀ {id : C.ident} {t a b}, K.name id t = some a → Γ'.find id.stamp = some b → Finds ge e a t b
   literal : ∀ {c t a b}, K.literal c = some a → Γ'.layout.literal c = some b → Finds ge e a t b
   calls : Calls ge r X K.names Λ' code' n
@@ -107,7 +111,7 @@ def site (ge : genv) (e : env) (w : World) (Γ : Ctx) (M : Mem) (k : Int) : Site
   find a t b := ∃ b', w.map b = some (b', 0) ∧ Finds ge e a t b'
   call b t vs σ v σ' X W T := ∃ (u : World) (vs₀ : List Val) (L₁ : Mem) (Z : Log), w ≤ u ∧
     Grows u.left L₁ ∧ Grows L₁ M ∧ ListRel u vs vs₀ ∧ Γ.call b t vs u.left = some (v, L₁, Z) ∧
-    (∀ c i, valid_block u.left c → Reads Z c i → σ c i = contents u.left c i) ∧
+    (∀ c i, valid_block u.left c → Touches Z c i → σ c i = contents u.left c i) ∧
     σ' = merge (Wr u.left L₁ Z) (contents L₁) σ ∧ X = Rd u.left L₁ Z ∧ W = Wr u.left L₁ Z ∧ T = events Z
 
 variable {M : Mem} {k : Int}
@@ -121,7 +125,7 @@ theorem site_local (hk : k < 0) : Local (site ge e w Γ M k) := by
     exact if_neg h
   · rintro b t vs σ v σ' X W T ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, h₄, h₅, h₆, rfl, rfl, rfl, rfl⟩ τ ht
     refine ⟨u, vs₀, L₁, Z, h₁, h₂, h₃, h₄, h₅, fun c i hv hr => ?_, merge_twice .., rfl, rfl, rfl⟩
-    rw [ht c i (.inl ⟨hv, .inl hr⟩)]
+    rw [ht c i (.inl ⟨hv, hr⟩)]
     exact h₆ c i hv hr
 
 /-- Memories that the evaluation reaches. -/
@@ -134,14 +138,16 @@ def Closed (w : World) (m : Mem) (vs : List Val) : Prop :=
 omit [ExternalCalls] in
 /-- What a local computation leaves of the old memory. -/
 theorem local_past {α : Type} {c : Mem → Option (Out α)} {a : α} {m : Mem}
-    (hc : Cparser.CSemantics.Objects.Local c) (h : c m = some (a, m₁, Z)) : Past m m₁ Z :=
-  let ⟨_, _, hframe, _, _⟩ := hc _ _ _ _ h
-  let hf := hframe _ (Pos.le_refl _)
+    {calm : Calm} (hc : Cparser.CSemantics.Objects.Local c calm) (hs : calm.same = true)
+    (h : c m = some (a, m₁, Z)) : Past m m₁ Z :=
+  let ⟨_, _, hframe, hsame, _⟩ := hc _ _ _ _ h
+  let hf := (hframe _ (Pos.le_refl _)).frame (hsame hs) (Pos.le_refl _)
   ⟨⟨hf.next, hf.access⟩, hf.contents⟩
 
 omit [ExternalCalls] in
 /-- The calls of an active context are local. -/
-theorem Active.oracle (hX : X.Local) (hp : Flat code') (A : Active X K Λ' code' n Γ' w Γ) : LocalOracle Γ.call := by
+theorem Active.oracle {calm : Calm} (hX : X.Local calm) (hp : Flat code') (A : Active X K Λ' code' n Γ' w Γ) :
+    LocalOracle Γ.call calm := by
   obtain ⟨code, hg, hcall⟩ := A.code
   rw [hcall]
   exact callWith_local hX (hg.flat hp) n
@@ -178,7 +184,7 @@ theorem site_serves (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) :
     ⟨b', hm, T.literal hc hb⟩
   call := by
     rintro b t vs m v m₁ Z ⟨u, vs₀, hu, rfl, hvs⟩ hc
-    have hp := local_past (A.oracle T.local_ T.flat b t vs) hc
+    have hp := local_past (A.oracle T.local_ T.flat b t vs) rfl hc
     refine ⟨hp.grows, hp.same, fun hM _ σ hσ => ⟨_, _, _, ⟨u, vs₀, m₁, Z, hu, hp.grows, hM, hvs, hc,
       fun c i hv _ => hσ c i hv, rfl, rfl, rfl, rfl⟩, fun c i hv => ?_, fun _ _ h => h, fun _ _ h => h⟩⟩
     unfold merge
@@ -245,7 +251,7 @@ theorem site_arena (hk : k < 0) (A : Active X K Λ' code' n Γ' w Γ) : Arena (s
     rintro j σ m b t vs v σ' X W T' b' vs' hm ⟨u, vs₀, L₁, Z, hu, hL, hM₁, hvs, hc, hσ, rfl, rfl, rfl, rfl⟩ hb hv
     obtain ⟨code, hg, hcall⟩ := A.code
     rw [hcall] at hc
-    obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, hZ, back⟩ := call_moved hm T.natural T.local_ T.flat hu hL hM₁ hg hvs hv hb hc hσ
+    obtain ⟨vs₂, v₂, M₁, Z', hvs₂, hM, hZ, back⟩ := call_moved hm T.natural T.local_ rfl T.flat hu hL hM₁ hg hvs hv hb hc hσ
     have hown := hg.own (m := m) fun h => hm.right h
     have hb' : (own m).maps b' b' := if_pos (hm.valid hb)
     obtain ⟨fd, h₁, h₂, h₃⟩ := T.calls (own m) Λ' code' b' b' t vs₂ vs' v₂ M₁ Z' hown hb' hvs₂ hM
@@ -265,7 +271,7 @@ theorem expr_runs (A : Active X K Λ' code' n Γ' w Γ) {a : C.exp} {x : Side} {
   have hs := site_serves (M := m₁) (ge := ge) (e := e) T hk₀ A
   have ht : K.names.type a.etyp = some t := by rw [T.names, ← A.rel.names]; exact ht
   cases (tr_calm hx).symm.trans ht
-  have hreach := Fine.value (j := w.map) (tr_fine hs a x hx w.left ⟨w, w.le_refl, rfl⟩) rfl hv
+  have hreach := Fine.load (j := w.map) (tr_fine hs a x hx w.left ⟨w, w.le_refl, rfl⟩) rfl hv
   have hk : Grows w.left m₁ := hreach.grows
   obtain ⟨σ', X, W, hd, hl, _, hW⟩ := hreach.effect (.refl m₁) hlow (contents w.left) fun _ _ _ => rfl
   refine hd.runs (site_arena T hk₀ A) (start w hk fun _ _ _ => rfl) ?_ ?_

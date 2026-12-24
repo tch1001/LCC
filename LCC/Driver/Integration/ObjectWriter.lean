@@ -1,10 +1,12 @@
 /-
-  From a raw source text to CompCert's Asm, for external functions that also
-  write memory, such as `memcpy` and `strcpy`. The Asm here is that of
-  CompCert's theorem, before the expansion of its pseudo instructions. The
-  later stages (`ObjectText`) know only functions that read memory.
+  From a raw source text to the expanded Asm, for external functions that also
+  write memory, such as `memcpy` and `strcpy`. The checks are those for
+  programs with `malloc`, which know nothing about the functions.
+
+  `translateAsm` ends before the expansion of CompCert's pseudo instructions
+  and has a theorem for every instance of `ExternalCalls`.
 -/
-import LCC.Driver.Integration.ObjectText
+import LCC.Driver.Integration.HeapText
 import LCC.Cparser.ObjectString
 
 namespace LCC.Integration
@@ -14,19 +16,27 @@ open Cparser Cparser.CSemantics.Objects Cfrontend.C2CProof.Objects
 /-! ## The external calls that come with a writer -/
 
 /-- Where the functions give a value to a function that CompCert evaluates by
-    itself, it is the value that CompCert has. As `Honest` for libraries. -/
-def HonestModel (X : Model) : Prop := ∀ (name : String) (sg : Signature) (f : builtin_function),
-  lookup_builtin_function name sg = some f → ∀ (vs : List Val) (m m' : Mem) (v : Val) (Z : Log),
-    X name sg vs m = some (v, m', Z) → builtin_function_sem f vs = some v ∧ m' = m ∧ Z = []
+    itself, it is the value that CompCert has, and they leave `malloc` and
+    `free` alone. As `Honest` for libraries. -/
+structure HonestModel (X : Model) : Prop where
+  known : ∀ (name : String) (sg : Signature) (f : builtin_function), lookup_builtin_function name sg = some f →
+    ∀ (vs : List Val) (m m' : Mem) (v : Val) (Z : Log), X name sg vs m = some (v, m', Z) →
+      builtin_function_sem f vs = some v ∧ m' = m ∧ Z = []
+  memory : ∀ (name : String) (sg : Signature) (vs : List Val) (m : Mem), allocating name → X name sg vs m = none
 
 theorem agrees_writer (W : Writer) (hW : HonestModel W.model) : @Agrees W.calls W.model := by
   letI := W.calls
-  refine ⟨W.natural, W.local, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  refine ⟨W.natural, W.local, rfl, fun {name sg _ _ _ _ _} h ge t v₁ m₁ => ?_⟩
+  have other : ¬ allocating name := fun hn => by
+    rw [hW.memory _ _ _ _ hn] at h
+    cases h
+  rw [allocating_iff, not_or] at other
   unfold extern
+  rw [if_neg (by simpa using other.1), if_neg (by simpa using other.2)]
   split
   · cases hf : lookup_builtin_function name sg with
     | some f =>
-      obtain ⟨hv, rfl, rfl⟩ := hW _ _ _ hf _ _ _ _ _ h
+      obtain ⟨hv, rfl, rfl⟩ := hW.known _ _ _ hf _ _ _ _ _ h
       simp only [external_call, builtin_or_external_sem, hf]
       constructor
       · intro hs
@@ -60,10 +70,17 @@ theorem plain_writer {W : Writer}
 /-- A writer that leaves the builtin functions alone. -/
 theorem honest_of_fail {W : Writer} (h : ∀ name sg as, special name → W name sg as = .fail) :
     HonestModel W.model := by
-  intro name sg f hf vs m m' v Z hm
-  obtain ⟨as, e, X, Y, _, hr, _⟩ := Writer.model_iff.mp hm
-  rw [h name sg as (special_of_known hf)] at hr
-  cases hr
+  have fails : ∀ {name sg vs m}, special name → W.model name sg vs m = none := by
+    intro name sg vs m hs
+    cases hm : W.model name sg vs m with
+    | none => rfl
+    | some r =>
+      obtain ⟨as, e, X, Y, _, hr, _⟩ := Writer.model_iff.mp hm
+      rw [h name sg as hs] at hr
+      cases hr
+  refine ⟨fun name sg f hf vs m m' v Z hm => ?_, fun name sg vs m hn => fails (by simp [special, hn])⟩
+  rw [fails (special_of_known hf)] at hm
+  cases hm
 
 /-! ## From the text -/
 
@@ -105,6 +122,42 @@ theorem translateAsm_writer {W : Writer} (h : translateAsm opts env name source 
     ∀ b, ProgramBehaves (Asm.semantics p') b ↔ b = .Terminates t r :=
   letI := W.calls
   (translateAsm_correct h (agrees_writer W hW) hP run).1
+
+open AsmexpandProof (Write.semantics Write.Overflows Open.change)
+open AsmexpandProof.Static (marks)
+
+/-- **From raw text to expanded Asm, for all functions that read and write
+    memory.** If the text returns `r` with the events `t`, then this is the
+    only behavior of the expanded code, on a stack of fixed size. A call of
+    the function `name` does what `W` says. The unit can also call `malloc`. -/
+theorem translateHeap_writer {q' q : Asm.program} {W : Writer}
+    (h : translateHeap opts env name source candidate temps = some (c, p', q', q))
+    (hW : HonestModel W.model) (hP : Plain W.model) (run : Returns (linked (Cparser.CSemantics.Objects.allocator W.model) temps) env name source (r, t)) :
+    (∀ b, ProgramBehaves (Write.semantics (Open.change W) (marks p') q') b ↔ b = .Terminates t r) ∧
+      ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q := by
+  obtain ⟨n, input, compiled⟩ := translateHeap_inv h run
+  letI := W.calls
+  obtain ⟨quiet, p, hc, hs', hs, -, check⟩ := compileMarked_inv compiled
+  obtain ⟨hp, _, csem, _⟩ := compileWide_runs input.execution (AgreesAs.allocator (agrees_writer W hW)) (plain_allocator hP)
+    (fun h => by cases h) (unitBehaves_iff.mpr ⟨n, input.typed⟩) hc
+  obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
+  exact ⟨write_expanded_behaviors quiet hp' check hs' csem, p, hp, hs⟩
+
+/-- **The same without a bound on the stack**: this is the only behavior, or
+    the execution runs out of stack after a part of the events. -/
+theorem translateHeapCode_writer {q' q : Asm.program} {W : Writer}
+    (h : translateHeapCode opts env name source candidate temps = some (c, p', q', q))
+    (hW : HonestModel W.model) (hP : Plain W.model) (run : Returns (linked (Cparser.CSemantics.Objects.allocator W.model) temps) env name source (r, t)) :
+    ((∀ b, ProgramBehaves (Write.semantics (Open.change W) (marks p') q') b ↔ b = .Terminates t r) ∨
+        ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Write.Overflows (Open.change W) (marks p') q' t₁) ∧
+      ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q := by
+  obtain ⟨n, input, compiled⟩ := translateHeapCode_inv h run
+  letI := W.calls
+  obtain ⟨quiet, p, hc, hs', hs, -, check⟩ := compileMarked_inv compiled
+  obtain ⟨hp, _, csem, _⟩ := compileWide_runs input.execution (AgreesAs.allocator (agrees_writer W hW)) (plain_allocator hP)
+    (fun h => by cases h) (unitBehaves_iff.mpr ⟨n, input.typed⟩) hc
+  obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
+  exact ⟨write_expanded_or_overflows quiet hp' check hs' csem, p, hp, hs⟩
 
 end Source
 

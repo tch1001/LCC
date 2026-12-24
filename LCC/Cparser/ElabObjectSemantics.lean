@@ -267,8 +267,9 @@ def valueAt (Γ : Ctx) (ρ : Scope) (t : Ty) (m : Mem) (e : expression) : Option
 def test (Γ : Ctx) (ρ : Scope) (m : Mem) : Option expression → Option (Out Bool)
   | none => some (true, m, [])
   | some e => do
-      let (v, m, X) ← value Γ ρ m e
-      return (← Cop.bool_val v (← typeOf Γ.env ρ e) m, m, X)
+      let t ← typeOf Γ.env ρ e
+      let (v, m, X) ← rvalue (layout Γ.env) t (eval Γ ρ m e)
+      return (← Cop.bool_val v t m, m, X)
 
 /-! ## Initializers -/
 

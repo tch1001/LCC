@@ -225,7 +225,7 @@ private def expect (source : String) (p : Asm.program) (marks : Option Asmexpand
   let H := marks.getD AsmexpandProof.Raw.nowhere
   let some st := AsmexpandProof.start p | fail "no startup state"
   let (sts,last,tr) := follow H (Genv.globalenv p) st #[] #[]
-  let some n := AsmexpandProof.exitResult last | fail s!"expanded Asm did not return for {source}"
+  let some n := AsmexpandProof.exitAt (Genv.globalenv p).genv_next last | fail s!"expanded Asm did not return for {source}"
   let measured fuel := if «open» || marks.isSome then External.survey (fun _ => true) console p fuel H else depthOf p fuel
   let some depth := measured (sts.size+1) | fail "no depth"
   let .State _ memory := last

@@ -281,11 +281,9 @@ theorem Library.local (L : Library) : L.model.Local := by
   intro name sg vs m v m₁ X h
   obtain ⟨as, a, Y, has, hr, hn, rfl, rfl, rfl⟩ := Library.model_iff.mp h
   refine ⟨fun _ _ h => absurd h Reads.nil, fun _ _ h => absurd h Writes.nil, fun _ _ => .refl, fun _ _ _ => rfl,
-    fun _ => .refl _, fun F m' hs hF _ => ?_⟩
-  obtain ⟨hr', hw⟩ := Reader.run_agree hs _ hr fun b j h => hF b j (Reads.append.mpr (.inl h))
-  refine ⟨m', Library.model_iff.mpr ⟨as, a, Y, has, hr', hn, rfl, rfl, rfl⟩,
-    hs.mono fun b o _ h => h.elim id fun h => ?_⟩
-  exact (Writes.append.mp h).elim (fun h => absurd h (hw _ _)) fun h => absurd h (a.log_silent.2 _ _)
+    fun _ => .refl _, fun F m' hs hF => ?_⟩
+  have hr' := (Reader.run_agree hs _ hr fun b j h => hF b j (.inl (Reads.append.mpr (.inl h)))).1
+  exact ⟨m', Library.model_iff.mpr ⟨as, a, Y, has, hr', hn, rfl, rfl, rfl⟩, hs⟩
 
 /-- Every call is local, with external functions too. -/
 theorem callWith_local {X : Model} {calm : Calm} (hX : X.Local calm) {N : Names} {Λ : Layout} {code : Block → Option Callee}

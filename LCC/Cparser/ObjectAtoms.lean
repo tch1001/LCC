@@ -410,7 +410,7 @@ theorem recolor_evalUnary (op : C.unary_operator) (t : Ctypes.type) (r : Option 
   · simp only [recolor_member hr hK]
   · simp only [recolor_load hr hK, recolor_typeconv]
     cases Ctypes.typeconv t <;> simp only [recolor, recolor_member hr hK]
-  · simp only [recolor_rvalue hr hK, recolor_unary, recolor_fetch hr hK, recolor_stepped hr hK,
+  · simp only [recolor_load hr hK, recolor_rvalue hr hK, recolor_unary, recolor_fetch hr hK, recolor_stepped hr hK,
       recolor_store hr hK]
 
 theorem recolor_evalSecond (t : Ctypes.type) (X : Log) (r : Option (Out Item)) :

@@ -479,7 +479,7 @@ theorem clear_avoids (hv : ∀ i c, i ≠ x → Γ.find i = some c → c ≠ b)
           · refine Avoids.after ih.rvalue fun v m X i m' Y _ e => ?_
             obtain ⟨_, _, e⟩ := Option.bind_eq_some_iff.mp e
             cases e; exact ⟨fun _ _ h => h, _, rfl⟩
-          · refine Avoids.after ih.rvalue fun v m X i m' Y _ e => ?_
+          · refine Avoids.after ih.load fun v m X i m' Y _ e => ?_
             cases e; exact ⟨fun _ _ h => h, _, rfl⟩
           · rename_i hs; simp [hs] at h
           · exact .none
