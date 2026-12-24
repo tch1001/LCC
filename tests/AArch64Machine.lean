@@ -99,6 +99,13 @@ namespace LCC.AArch64
 #print axioms Executable.linux_units_process
 #print axioms Executable.linux_heap_process
 #print axioms Executable.linux_units_heap_process
+#print axioms Machine.Elf.starts
+#print axioms Executable.executable_starts
+#print axioms Executable.heap_starts
+#print axioms Executable.units_starts
+#print axioms Executable.units_heap_starts
+#print axioms Executable.linux_process_run
+#print axioms Executable.linux_heap_process_run
 
 namespace Machine
 open Asm

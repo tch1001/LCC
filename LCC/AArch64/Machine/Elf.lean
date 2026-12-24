@@ -186,10 +186,14 @@ def checkPages (f : ByteArray) : Bool :=
       decide (e.segments.Pairwise fun a b =>
         a.address + a.size ≤ b.address / 0x10000 * 0x10000 ∨ b.address + b.size ≤ a.address / 0x10000 * 0x10000)
 
+/-- The segments end below `2 ^ 46`, so there is room for a stack above them. -/
+def checkRoom (f : ByteArray) : Bool :=
+  (parse f).any fun e => e.segments.all fun g => decide (g.address + g.size ≤ 2 ^ 46)
+
 /-- The executable file of a loaded program, with an arena if it wants one. -/
 def write (r : Loading) (heap : Bool := false) : Option ByteArray :=
   let f := assemble r heap
-  if checkFile r f && (!heap || checkHeap r f) && checkPages f then some f else none
+  if checkFile r f && (!heap || checkHeap r f) && checkPages f && checkRoom f then some f else none
 
 /-! ## Correctness -/
 
@@ -215,16 +219,23 @@ theorem write_ok (h : write r heap = some f) : checkFile r f = true := by
   dsimp only at h
   split at h <;> cases h
   rename_i ok
-  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1
+  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).1
 
 theorem write_heap (h : write r true = some f) : checkHeap r f = true := by
   unfold write at h
   dsimp only at h
   split at h <;> cases h
   rename_i ok
-  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).2
 
 theorem write_pages (h : write r heap = some f) : checkPages f = true := by
+  unfold write at h
+  dsimp only at h
+  split at h <;> cases h
+  rename_i ok
+  exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+
+theorem write_room (h : write r heap = some f) : checkRoom f = true := by
   unfold write at h
   dsimp only at h
   split at h <;> cases h
