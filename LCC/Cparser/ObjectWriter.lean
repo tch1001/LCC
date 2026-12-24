@@ -436,7 +436,7 @@ theorem LogRel.effect {w : World} (e : Effect) : LogRel w e.log e.log := by
 theorem Writer.natural (W : Writer) : W.model.Natural := by
   rintro name sg w vs vs' hvs ⟨v, m, Z⟩ h
   obtain ⟨v', m', X, X', e, h', rfl, hX, hv, hm, hk, hk', -, -⟩ := Writer.model_inject w.inj hvs h
-  obtain ⟨u, hu, hmap, rfl, rfl⟩ := w.write hm hk.next hk'.next fun b o k p => (hk'.perm b o k p).mpr
+  obtain ⟨u, hu, hmap, rfl, rfl⟩ := w.write hm hk.next hk'.next fun b o k p => (hk'.perm b o k p)
   exact ⟨(v', u.right, X' ++ e.log), h', u, hu, rfl, rfl, (hX.log.append (.effect e)).mono hu,
     by unfold World.rel; rw [hmap]; exact hv⟩
 
