@@ -1,8 +1,8 @@
-/- An AMD64 long-mode integer decoder for whole call graphs. It consumes
+/- An AMD64 long-mode decoder for whole call graphs. It consumes
    only bytes: no Asm instruction, label, symbol or relocation is visible
    here. All sixteen integer registers, base+index*scale+disp and
    RIP-relative operands, 8, 16, 32 and 64-bit loads and stores, near CALL
-   and RET are covered. A successful decode never changes when further
+   and RET, and scalar SSE2 are covered. A successful decode never changes when further
    bytes are appended. -/
 import LCC.X86.Binary.Loop.Decode
 
@@ -46,11 +46,35 @@ inductive Size where
   deriving DecidableEq, Repr
 
 /-- What is done with a computed address. A load of fewer than eight bytes
-    writes a 32-bit register, with zero or sign extension. -/
+    writes a 32-bit register, with zero or sign extension. The last three
+    are for vector registers, of which only the low 64 bits are modelled: a
+    scalar load clears the rest, `mask` combines with 16 bytes in memory by
+    XOR or AND. -/
 inductive Move where
   | load (n : Size) (sign : Bool) (dst : Reg)
   | store (n : Size) (src : Reg)
   | lea (dst : Reg)
+  | loadV (n : Size) (dst : Reg)
+  | storeV (n : Size) (src : Reg)
+  | mask (xor : Bool) (dst : Reg)
+  deriving DecidableEq, Repr
+
+inductive Calc where
+  | add | mul | sub | div
+  deriving DecidableEq, Repr
+
+/-- Scalar operations on vector registers, in double or single precision. -/
+inductive Vector where
+  | copy (dst src : Reg)
+  | xor (dst src : Reg)
+  | arith (double : Bool) (kind : Calc) (dst src : Reg)
+  | sqrt (dst src : Reg)
+  | compare (double : Bool) (a b : Reg)
+  | toSingle (dst src : Reg)
+  | toDouble (dst src : Reg)
+  /-- Between integer and vector registers. -/
+  | ofInt (double wide : Bool) (dst src : Reg)
+  | toInt (double wide : Bool) (dst src : Reg)
   deriving DecidableEq, Repr
 
 /-- `wide` selects 64-bit operands. Address computation is always 64 bits
@@ -77,6 +101,8 @@ inductive Op where
   | move (m : Move) (a : Address)
   | rip (m : Move) (disp : Int)
   | movslq (dst src : Reg)
+  | shld (dst src : Reg) (n : Nat)
+  | vector (k : Vector)
   | jmp (cc : Option Nat) (disp : Int)
   | call (disp : Int)
   | callReg (src : Reg)
@@ -212,6 +238,46 @@ def extension : Nat → Option (Size × Bool)
   | 0xbe => some (.b1,true) | 0xbf => some (.b2,true)
   | _ => none
 
+def calculation : Nat → Option Calc
+  | 0x58 => some .add | 0x59 => some .mul | 0x5c => some .sub | 0x5e => some .div
+  | _ => none
+
+/-- Two-byte opcodes after a prefix 66, F2 or F3, which selects packed
+    double, scalar double or scalar single precision. -/
+def decodeVector (p j rex : Nat) : Parse Instruction := do
+  let op ← octet j
+  let mr ← octet (j+1)
+  let double := decide (p = 0xf2)
+  let n : Size := if double then .b8 else .b4
+  if mr / 64 < 3 then
+    need (rex < 8)
+    if p = 0x66 then
+      need (op = 0x57 ∨ op = 0x54)
+      let xor := decide (op = 0x57)
+      memory (j+1) rex (.mask xor) fun r => .move (.mask xor r)
+    else if op = 0x10 then memory (j+1) rex (.loadV n) fun r => .move (.loadV n r)
+    else
+      need (op = 0x11)
+      memory (j+1) rex (.storeV n) fun r => .move (.storeV n r)
+  else
+  let rm := register (mr % 8 + (rex % 2) * 8)
+  let r := register (mr / 8 % 8 + (rex / 4 % 2) * 8)
+  let next := j+2
+  if p = 0x66 then
+    need (rex < 8)
+    if op = 0x28 then return ⟨next,.vector (.copy r rm)⟩
+    if op = 0x57 then return ⟨next,.vector (.xor r rm)⟩
+    need (op = 0x2f)
+    return ⟨next,.vector (.compare true r rm)⟩
+  if op = 0x2a then return ⟨next,.vector (.ofInt double (decide (8 ≤ rex)) r rm)⟩
+  if op = 0x2c then return ⟨next,.vector (.toInt double (decide (8 ≤ rex)) r rm)⟩
+  need (rex < 8)
+  if op = 0x5a then return ⟨next,.vector (if double then .toSingle r rm else .toDouble r rm)⟩
+  if op = 0x51 then
+    need (double = true)
+    return ⟨next,.vector (.sqrt r rm)⟩
+  return ⟨next,.vector (.arith double (← lift (calculation op)) r rm)⟩
+
 /-- Two-byte opcodes. `j` is the position following the 0F escape. -/
 def decodeEscape (j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
   let op ← octet j
@@ -228,6 +294,12 @@ def decodeEscape (j rex : Nat) (hasRex wide : Bool) : Parse Instruction := do
   if 0x40 ≤ op ∧ op < 0x50 then
     need (wide = true)
     return ⟨next,.cmov (op % 16) r rm⟩
+  if op = 0x2f then
+    need (wide = false)
+    return ⟨next,.vector (.compare false r rm)⟩
+  if op = 0xa4 then
+    need (wide = false)
+    return ⟨next+1,.shld rm r (← octet next)⟩
   -- Without REX, byte registers four to seven are AH to BH.
   need (hasRex = true ∨ mr % 8 < 4 ∨ op = 0xaf ∨ op = 0xb7 ∨ op = 0xbf)
   if 0x90 ≤ op ∧ op < 0xa0 then return ⟨next,.setcc (op % 16) rm⟩
@@ -309,13 +381,17 @@ def decode : Parse Instruction := do
     need ((← octet j) = 0x8d)
     let (r,a,n) ← operand (j+1) (if hasRex then r % 16 else 0)
     return ⟨j+1+n,.lea32 r a⟩
-  if b = 0x66 then
-    -- Only a 16-bit store uses an operand-size override.
+  if b = 0x66 ∨ b = 0xf2 ∨ b = 0xf3 then
     let r ← octet 1
-    let hasRex := 0x40 ≤ r ∧ r < 0x48
+    let hasRex := 0x40 ≤ r ∧ r < 0x50
     let j := if hasRex then 2 else 1
-    need ((← octet j) = 0x89)
-    memory (j+1) (if hasRex then r % 16 else 0) (.store .b2) fun r => .move (.store .b2 r)
+    let rex := if hasRex then r % 16 else 0
+    let op ← octet j
+    if op = 0x0f then decodeVector b (j+1) rex
+    else
+      -- Among the others only a 16-bit store has an operand-size override.
+      need (b = 0x66 ∧ op = 0x89 ∧ rex < 8)
+      memory (j+1) rex (.store .b2) fun r => .move (.store .b2 r)
   else
   let hasRex := decide (0x40 ≤ b ∧ b < 0x50)
   let rex := if hasRex then b % 16 else 0

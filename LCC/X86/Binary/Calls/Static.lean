@@ -106,6 +106,13 @@ structure Fn where
   fixed : Bool := false
   /-- External functions which it may call. -/
   imports : List Import := []
+  /-- Read-only constants which belong to no variable, by link-time address. -/
+  pool : List (Nat × Bytes) := []
+
+/-- Bytes which never change. -/
+def Fn.texts (f : Fn) : List (Nat × Bytes) := (f.addr,f.body) :: f.pool
+
+theorem Fn.main_text (f : Fn) : (f.addr,f.body) ∈ f.texts := .head _
 
 /-- Initial contents of a variable: one byte, or eight bytes which hold the
     loaded address of something at the given link-time address. -/
@@ -227,7 +234,8 @@ def integral : Asm.Instruction → List Ireg
   | .Psall_ri d _ | .Pshrl_ri d _ | .Psarl_ri d _ | .Prorl_ri d _ | .Prorq_ri d _
   | .Pandl_ri d _ | .Pandl_rr d _ | .Porl_ri d _ | .Porl_rr d _ | .Pxorl_ri d _ | .Pxorl_rr d _
   | .Pandq_ri d _ | .Pandq_rr d _ | .Porq_ri d _ | .Porq_rr d _ | .Pxorq_ri d _ | .Pxorq_rr d _
-  | .Pnegq d | .Pnotq d | .Psetcc _ d => [d]
+  | .Pnegq d | .Pnotq d | .Psetcc _ d | .Pshld_ri d _ _
+  | .Pcvttsd2si_rf d _ | .Pcvttsd2sl_rf d _ | .Pcvttss2si_rf d _ | .Pcvttss2sl_rf d _ => [d]
   | .Pcltd | .Pcqto => [.RDX]
   | .Pimull_r _ | .Pimulq_r _ | .Pmull_r _ | .Pmulq_r _
   | .Pdivl _ | .Pdivq _ | .Pidivl _ | .Pidivq _ => [.RAX,.RDX]
@@ -280,6 +288,10 @@ def Abs.stored (A : Abs) (ch : MemoryChunk) (r : Ireg) (o : Nat) : Abs :=
     spill := if small ch then A.spill else if num r ∈ A.clean then o :: A.spill
       else A.spill.filter fun p => decide (o + 8 ≤ p ∨ p + 8 ≤ o) }
 
+/-- After a store of a value about which nothing is known. -/
+def Abs.spilled (A : Abs) (ch : MemoryChunk) (o : Nat) : Abs :=
+  { A with spill := if small ch then A.spill else A.spill.filter fun p => decide (o + 8 ≤ p ∨ p + 8 ≤ o) }
+
 /-- After a call only the registers of the caller are known, and RAX if the
     callee promises it. -/
 def Abs.called (A : Abs) (result : Bool) : Abs :=
@@ -305,6 +317,30 @@ def access : Asm.Instruction → Option (Access × Addrmode)
   | .Pmovl_mr a r => some (.store r .Mint32,a)
   | .Pmovq_mr a r => some (.store r .Mint64,a)
   | .Pmov_mr_a a r => some (.store r .Many64,a)
+  | _ => none
+
+/-- The same for vector registers. The flag marks a load. -/
+def accessV : Asm.Instruction → Option (Bool × Freg × MemoryChunk × Addrmode)
+  | .Pmovsd_fm d a => some (true,d,.Mfloat64,a)
+  | .Pmovss_fm d a => some (true,d,.Mfloat32,a)
+  | .Pmovsd_fm_a d a => some (true,d,.Many64,a)
+  | .Pmovsd_mf a r => some (false,r,.Mfloat64,a)
+  | .Pmovss_mf a r => some (false,r,.Mfloat32,a)
+  | .Pmovsd_mf_a a r => some (false,r,.Many64,a)
+  | _ => none
+
+def moveV (load : Bool) (ch : MemoryChunk) (r : Freg) : Move :=
+  if load then .loadV (piece ch).1 (fnum r) else .storeV (piece ch).1 (fnum r)
+
+/-- Instructions with a constant operand in memory: the machine form, and
+    how many bytes of the operand matter, with their value. -/
+def pooled : Asm.Instruction → Option (Move × Size × Word)
+  | .Pmovsd_fi d x => some (.loadV .b8 (fnum d),.b8,Float.to_bits x)
+  | .Pmovss_fi d x => some (.loadV .b4 (fnum d),.b4,(Float32'.to_bits x).setWidth 64)
+  | .Pnegd d => some (.mask true (fnum d),.b8,0x8000000000000000)
+  | .Pabsd d => some (.mask false (fnum d),.b8,0x7fffffffffffffff)
+  | .Pnegs d => some (.mask true (fnum d),.b4,0x80000000)
+  | .Pabss d => some (.mask false (fnum d),.b4,0x7fffffff)
   | _ => none
 
 /-- Calls and jumps through a register. The flag marks a jump. -/
@@ -380,6 +416,29 @@ theorem Refers.variable {T V f id o pc disp} (h : Refers [] V f id o pc disp) : 
   obtain ⟨a,ha,he⟩ := h
   exact ⟨a,.inl (ha.resolve_right fun ⟨_,h,_⟩ => nomatch h),he⟩
 
+/-- Evidence that the address of an operand is in a variable. -/
+inductive Global (T : List Fn) (V : List Var) (f : Fn) (A : Abs) (next : Nat) (m : Move) : Addrmode → Op → Prop
+  | data {a x} (place : address a = some x) (clean : ∀ r ∈ parts a, num r ∈ A.clean) :
+      Global T V f A next m a (.move m x)
+  | symbol {id o disp} (place : Refers T V f id o next disp) :
+      Global T V f A next m (.Addrmode none none (.inr (id,o))) (.rip m disp)
+
+/-- Evidence that n bytes at an operand can be read: in the frame, in the
+    arguments of the function, or in a variable. -/
+inductive Local (T : List Fn) (V : List Var) (f : Fn) (A : Abs) (next : Nat) (n : Nat) (m : Move) : Addrmode → Op → Prop
+  | own {o : Nat} (inside : o + n ≤ A.frame) :
+      Local T V f A next n m (.Addrmode (some .RSP) none (.inl o)) (.move m ⟨some rsp,none,o⟩)
+  | argument {o : Nat} (linked : A.link = true) (inside : o + n ≤ f.args) :
+      Local T V f A next n m (.Addrmode (some .RAX) none (.inl o)) (.move m ⟨some 0,none,o⟩)
+  | global {a op} (h : Global T V f A next m a op) : Local T V f A next n m a op
+
+/-- The operand of an instruction ending at `next` is a constant. -/
+def Holds (f : Fn) (next : Nat) (disp : Int) (n : Nat) (x : Word) : Prop :=
+  ∃ c ∈ f.pool, (f.addr : Int) + next + disp = c.1 ∧ c.2.take n = digits n x.toNat
+
+instance (f : Fn) (next : Nat) (disp : Int) (n : Nat) (x : Word) : Decidable (Holds f next disp n x) := by
+  unfold Holds; infer_instance
+
 /-- Whether every function returns a clean RAX. -/
 def allClean (T : List Fn) : Bool := T.all Fn.result
 
@@ -450,6 +509,22 @@ inductive Certified (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (p
   | writeAny {i r ch a x size} (checked : guard = true) (form : access i = some (.store r ch,a))
       (place : address a = some x) (code : f.fetch pc = some ⟨size,storeOp ch x (num r)⟩)
       (next : f.Reaches (k+1) A (pc+size)) : Certified T V f k A pc guard [pc] i
+  | loadV {i d ch a op size} (form : accessV i = some (true,d,ch,a)) (code : f.fetch pc = some ⟨size,op⟩)
+      (place : Local T V f A (pc+size) (width ch) (moveV true ch d) a op)
+      (next : f.Reaches (k+1) A (pc+size)) : Certified T V f k A pc guard [pc] i
+  | spillV {i r ch o size} (form : accessV i = some (false,r,ch,.Addrmode (some .RSP) none (.inl (o : Nat))))
+      (code : f.fetch pc = some ⟨size,.move (moveV false ch r) ⟨some rsp,none,(o : Nat)⟩⟩)
+      (clear : A.Clear o (width ch))
+      (next : f.Reaches (k+1) (A.spilled ch o) (pc+size)) : Certified T V f k A pc guard [pc] i
+  | storeV {i r ch a op size} (form : accessV i = some (false,r,ch,a)) (code : f.fetch pc = some ⟨size,op⟩)
+      (place : Global T V f A (pc+size) (moveV false ch r) a op) (source : small ch = true)
+      (next : f.Reaches (k+1) A (pc+size)) : Certified T V f k A pc guard [pc] i
+  | anyV {i load r ch a x size} (checked : guard = true) (form : accessV i = some (load,r,ch,a))
+      (place : address a = some x) (code : f.fetch pc = some ⟨size,.move (moveV load ch r) x⟩)
+      (next : f.Reaches (k+1) A (pc+size)) : Certified T V f k A pc guard [pc] i
+  | constant {i m n x disp size} (form : pooled i = some (m,n,x)) (code : f.fetch pc = some ⟨size,.rip m disp⟩)
+      (place : Calls.Holds f (pc+size) disp n.bytes x) (next : f.Reaches (k+1) A (pc+size)) :
+      Certified T V f k A pc guard [pc] i
   | compare {i ops emits pc'} (checked : guard = true) (kind : scalars i ≠ []) (low : lower i = some ops)
       (code : f.follows ops pc = some (emits,pc')) (sp : rsp ∉ touched i ops)
       (next : f.Reaches (k+1) (A.after i ops) pc') : Certified T V f k A pc guard emits i
@@ -568,6 +643,48 @@ def certifyAny (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (i : Asm.Instruction) : B
     | none => false
   | _, _ => false
 
+def certifyGlobal (V : List Var) (f : Fn) (A : Abs) (next : Nat) (m : Move) (a : Addrmode) (op : Op) : Bool :=
+  match a, op with
+  | .Addrmode none none (.inr (id,o)), .rip m' disp => decide (m' = m) && refers [] V f id o next disp
+  | a, op =>
+    match address a with
+    | some x => decide (op = .move m x ∧ ∀ r ∈ parts a, num r ∈ A.clean)
+    | none => false
+
+def certifyLocal (V : List Var) (f : Fn) (A : Abs) (next n : Nat) (m : Move) (a : Addrmode) (op : Op) : Bool :=
+  certifyGlobal V f A next m a op ||
+    match a with
+    | .Addrmode (some .RSP) none (.inl o) => decide (0 ≤ o ∧ o.toNat + n ≤ A.frame ∧ op = .move m ⟨some rsp,none,o⟩)
+    | .Addrmode (some .RAX) none (.inl o) =>
+      decide (0 ≤ o ∧ A.link = true ∧ o.toNat + n ≤ f.args ∧ op = .move m ⟨some 0,none,o⟩)
+    | _ => false
+
+/-- Loads, stores and constants of vector registers. -/
+def certifyV (V : List Var) (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) (i : Asm.Instruction) : Bool :=
+  match f.fetch pc with
+  | none => false
+  | some ⟨size,op⟩ =>
+    match accessV i, pooled i with
+    | some (true,d,ch,a), _ => certifyLocal V f A (pc+size) (width ch) (moveV true ch d) a op &&
+        f.reaches (k+1) A (pc+size) || any f k A pc guard size op true d ch a
+    | some (false,r,ch,a), _ => small ch && certifyGlobal V f A (pc+size) (moveV false ch r) a op &&
+        f.reaches (k+1) A (pc+size) || any f k A pc guard size op false r ch a ||
+        match a with
+        | .Addrmode (some .RSP) none (.inl o) => decide (0 ≤ o ∧ A.Clear o.toNat (width ch) ∧
+            op = .move (moveV false ch r) ⟨some rsp,none,o⟩) && f.reaches (k+1) (A.spilled ch o.toNat) (pc+size)
+        | _ => false
+    | none, some (m,n,x) =>
+      match op with
+      | .rip m' disp => decide (m' = m ∧ Calls.Holds f (pc+size) disp n.bytes x) && f.reaches (k+1) A (pc+size)
+      | _ => false
+    | none, none => false
+where
+  any (f : Fn) (k : Nat) (A : Abs) (pc : Nat) (guard : Bool) (size : Nat) (op : Op) (load : Bool) (r : Freg)
+      (ch : MemoryChunk) (a : Addrmode) : Bool :=
+    match address a with
+    | some x => guard && decide (op = .move (moveV load ch r) x) && f.reaches (k+1) A (pc+size)
+    | none => false
+
 inductive Control where
   | enter (n : LCC.Int64) | leave (n : LCC.Int64)
   | jump (l : label) | branch (c : Testcond) (l : label)
@@ -653,7 +770,7 @@ def certify (T : List Fn) (V : List Var) (f : Fn) (k : Nat) (A : Abs) (l : Line)
   certifyPlain f k A l.pc l.emits l.instr || l.guard && certifyCompare f k A l.pc l.emits l.instr ||
     decide (l.emits = [l.pc]) &&
       (certifyStack f k A l.pc l.instr || certifyData T V f k A l.pc l.instr ||
-        l.guard && certifyAny f k A l.pc l.instr ||
+        certifyV V f k A l.pc l.guard l.instr || l.guard && certifyAny f k A l.pc l.instr ||
         match f.fetch l.pc, control l.instr with
         | some i, some c => certifyControl T f k A l.pc i.size i.op l.guard c
         | _, _ => false)
@@ -760,6 +877,69 @@ theorem certifyData_sound {T V f k A pc guard i} (h : certifyData T V f k A pc i
       obtain ⟨⟨rfl,rfl,hx,sp⟩,hn⟩ := h
       exact .absolute hf (named_sound ha) hx sp (Fn.reaches_sound hn)
 
+theorem certifyGlobal_sound {T V f A next m a op} (h : certifyGlobal V f A next m a op = true) :
+    Global T V f A next m a op := by
+  unfold certifyGlobal at h
+  split at h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl,h⟩ := h
+    exact .symbol (refers_sound h).variable
+  · split at h <;> try contradiction
+    next x hx =>
+    obtain ⟨rfl,hc⟩ := of_decide_eq_true h
+    exact .data hx hc
+
+theorem certifyLocal_sound {T V f A next n m a op} (h : certifyLocal V f A next n m a op = true) :
+    Local T V f A next n m a op := by
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · exact .global (certifyGlobal_sound h)
+  · split at h <;> try contradiction
+    · obtain ⟨lo,hi,rfl⟩ := of_decide_eq_true h
+      obtain ⟨o,rfl⟩ := Int.eq_ofNat_of_zero_le lo
+      exact .own hi
+    · obtain ⟨lo,hl,hi,rfl⟩ := of_decide_eq_true h
+      obtain ⟨o,rfl⟩ := Int.eq_ofNat_of_zero_le lo
+      exact .argument hl hi
+
+theorem certifyV_sound {T V f k A pc guard i} (h : certifyV V f k A pc guard i = true) :
+    Certified T V f k A pc guard [pc] i := by
+  have any : ∀ {size op load r ch a}, accessV i = some (load,r,ch,a) → f.fetch pc = some ⟨size,op⟩ →
+      certifyV.any f k A pc guard size op load r ch a = true → Certified T V f k A pc guard [pc] i := by
+    intro size op load r ch a ha hf h
+    unfold certifyV.any at h
+    split at h <;> try contradiction
+    next x hx =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hg,rfl⟩,hn⟩ := h
+    exact .anyV hg ha hx hf (Fn.reaches_sound hn)
+  unfold certifyV at h
+  split at h <;> try contradiction
+  next size op hf =>
+  split at h
+  · next ha =>
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · obtain ⟨h,hn⟩ := Bool.and_eq_true_iff.mp h
+      exact .loadV ha hf (certifyLocal_sound h) (Fn.reaches_sound hn)
+    · exact any ha hf h
+  · next ha =>
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · rcases Bool.or_eq_true_iff.mp h with h | h
+      · obtain ⟨h,hn⟩ := Bool.and_eq_true_iff.mp h
+        obtain ⟨hs,h⟩ := Bool.and_eq_true_iff.mp h
+        exact .storeV ha hf (certifyGlobal_sound h) hs (Fn.reaches_sound hn)
+      · exact any ha hf h
+    · split at h <;> try contradiction
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨lo,hc,rfl⟩,hn⟩ := h
+      obtain ⟨o,rfl⟩ := Int.eq_ofNat_of_zero_le lo
+      exact .spillV ha hf hc (Fn.reaches_sound hn)
+  · next hp =>
+    split at h <;> try contradiction
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,hc⟩,hn⟩ := h
+    exact .constant hp hf hc (Fn.reaches_sound hn)
+  · contradiction
+
 theorem certifyControl_sound {T V f k A pc guard size op c} (hf : f.fetch pc = some ⟨size,op⟩)
     (h : certifyControl T f k A pc size op guard c = true) : Certified T V f k A pc guard [pc] c.instr := by
   cases c <;> simp only [certifyControl] at h
@@ -836,8 +1016,10 @@ theorem certify_sound {T V f k A l} (h : certify T V f k A l = true) :
   rcases Bool.or_eq_true_iff.mp h with h | h
   · rcases Bool.or_eq_true_iff.mp h with h | h
     · rcases Bool.or_eq_true_iff.mp h with h | h
-      · exact certifyStack_sound h
-      · exact certifyData_sound h
+      · rcases Bool.or_eq_true_iff.mp h with h | h
+        · exact certifyStack_sound h
+        · exact certifyData_sound h
+      · exact certifyV_sound h
     · obtain ⟨hg,h⟩ := Bool.and_eq_true_iff.mp h
       rw [hg]
       exact certifyAny_sound h

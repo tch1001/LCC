@@ -115,11 +115,13 @@ structure Describes (u : Input) (f : Fn) (s : Location) (fn : Asm.Function) : Pr
   free : f.fixed = false
   /-- Only the validator of the image alone supports calls to them. -/
   closed : f.imports = []
+  /-- The same holds for constants outside of the variables. -/
+  empty : f.pool = []
 
 /-- Offsets of the machine instructions of one line. -/
 def emitted (bytes : Bytes) (pc next : Nat) (i : Asm.Instruction) : List Nat :=
   if next = pc then [] else
-    let f : Fn := ⟨.xH,.xH,0,bytes,0,[],false,[],false,[]⟩
+    let f : Fn := ⟨.xH,.xH,0,bytes,0,[],false,[],false,[],[]⟩
     match lower i with
     | some ops => ((f.follows ops pc).map Prod.fst).getD [pc]
     | none => [pc]
@@ -145,8 +147,8 @@ def describe (u : Input) (ps : List Proposal) (id : Ident) :
         let bytes := s.exe.bytes u.exe
         let ls := makeLines bytes fn.fn_code pcs p.facts
         if h : fn.fn_code = ls.map Line.instr ∧ ls.map Line.pc = pcs then
-          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,false,[]⟩,rfl,s,fn,
-            hs,hf,h.1,hl,rfl,rfl,by rw [h.2]; exact hp,rfl,rfl⟩
+          some ⟨⟨id,b,s.exe.addr,bytes,argumentBytes fn.fn_code p.facts,p.given,p.result,ls,false,[],[]⟩,rfl,s,fn,
+            hs,hf,h.1,hl,rfl,rfl,by rw [h.2]; exact hp,rfl,rfl,rfl⟩
         else none
     | _, _, _ => none
 

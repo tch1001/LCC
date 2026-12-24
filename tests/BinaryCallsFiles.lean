@@ -66,7 +66,8 @@ private def invoke (x : Import) (seed lo : Nat) (s : State) : Option (State × T
   let mem := s.mem
   return (⟨BitVec.ofNat 64 (LCC.Binary.Calls.read mem sp 8),
     fun r => if r = rsp then BitVec.ofNat 64 (sp+8) else if r = 0 then v else if r ∈ callee then s.regs r else junk r.val,
-    flagPattern (seed*5+3),fun b => if lo ≤ b ∧ b < sp then free.getD (b-lo) 0 else mem b⟩,Cparser.CSemantics.Objects.events a.log)
+    flagPattern (seed*5+3),fun b => if lo ≤ b ∧ b < sp then free.getD (b-lo) 0 else mem b,
+    fun r => junk (r.val + 100)⟩,Cparser.CSemantics.Objects.events a.log)
 
 /-- Memory outside the given regions of `old`, inside them from arrays. -/
 @[noinline] private def region (old : Machine.Mem) (parts : List (Nat × Array Nat)) (a : Nat) : Nat :=
@@ -82,9 +83,11 @@ private def tabulateMem (m : Machine.Mem) (ranges : List (Nat × Nat)) : List (N
 /-- Tabulate registers and flags, which are functions as well. -/
 private def tabulated (s : Calls.State) : Calls.State :=
   let regs := (Array.range 16).map fun i => s.regs (Fin.ofNat 16 i)
+  let xmm := (Array.range 16).map fun i => s.xmm (Fin.ofNat 16 i)
   let flags := #[s.flags .ZF,s.flags .CF,s.flags .PF,s.flags .SF,s.flags .OF]
   { s with
     regs := fun r => regs.getD r.val 0
+    xmm := fun r => xmm.getD r.val 0
     flags := fun | .ZF => flags.getD 0 false | .CF => flags.getD 1 false | .PF => flags.getD 2 false
                  | .SF => flags.getD 3 false | .OF => flags.getD 4 false }
 
@@ -99,7 +102,8 @@ private def replay (T : List Fn) (V : List Var) (main : Fn) (last : LCC.Mem) (pc
   let sp := 0x7fffffffe008 - seed*(if main.imports.isEmpty then 24 else 48)
   let ra := 0x7fff00001234 + seed
   let junk (i : Nat) : LCC.Int64 := BitVec.ofNat 64 ((seed+i) * 0x9e3779b97f4a7c15)
-  let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256⟩
+  let before : State := ⟨0,fun r => junk r.val,flagPattern (seed*7),fun a => (a*37 + seed) % 256,
+    fun r => junk (r.val + 50)⟩
   let entry := callerState (pieces T V bias) main.addr bias sp ra before
   let lo := sp - depth
   let data := V.map fun v => (bias + v.addr,v.size)

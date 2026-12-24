@@ -114,13 +114,14 @@ structure Domain.Fits (D : Domain) (L : Parts) (bias depth : Nat) (s : State) : 
   data : ∀ x, D.owns x → ¬ L.Owned bias x
   aligned : (s.regs rsp).toNat % 16 = 8
 
-/-- A word holds a number. Nothing is said about pointers. -/
+/-- A word holds a number. The low half counts for 32-bit ones. Nothing is said about pointers. -/
 def Shows : Val → Word → Prop
   | .Vundef, _ => True
   | .Vint n, x => low x = n
   | .Vlong n, x => x = n
   | .Vptr _ _, _ => True
-  | _, _ => False
+  | .Vfloat f, x => x = Float.to_bits f
+  | .Vsingle f, x => low x = Float32'.to_bits f
 
 /-- An abstract view of argument words and of visible memory: numbers agree,
     and every defined byte at a constant distance from a pointer argument is
@@ -313,19 +314,19 @@ theorem Stack.eight {E : Env} {m mm e cs args result} (h : Stack E m mm e cs arg
 
 /-- Another memory outside of the program and its stack. -/
 theorem Env.Good.renew {E : Env} {ge : genv} (good : E.Good ge) {mm : Machine.Mem}
-    (h : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, E.bias + f.addr ≤ a ∧
-      a < E.bias + f.addr + f.body.length) → mm a = E.entry.mem a) : (E.renew mm).Good ge := by
+    (h : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, ∃ x ∈ f.texts, E.bias + x.1 ≤ a ∧
+      a < E.bias + x.1 + x.2.length) → mm a = E.entry.mem a) : (E.renew mm).Good ge := by
   refine ⟨good.fits,good.sound,good.found,good.distinct,good.foreign,good.entry,good.still,good.known,good.joined,
-    fun f hf => ?_,good.range,good.apart,good.constant,good.imports⟩
-  have hl := good.loaded f hf
+    fun f hf x hx => ?_,good.range,good.apart,good.constant,good.imports⟩
+  have hl := good.loaded f hf x hx
   unfold Machine.Holds at hl ⊢
   refine Eq.trans ?_ hl
   apply List.map_congr_left
   intro a ha
   have := List.mem_range.mp ha
-  have := good.apart f hf
-  change mm (E.bias + f.addr + a) = E.entry.mem (E.bias + f.addr + a)
-  exact h _ (by omega) ⟨f,hf,by omega,by omega⟩
+  have := good.apart f hf x hx
+  change mm (E.bias + x.1 + a) = E.entry.mem (E.bias + x.1 + a)
+  exact h _ (by omega) ⟨f,hf,x,hx,by omega,by omega⟩
 
 private theorem saved_same {rs : regset} {r : Ireg} (h : num r ∈ callee) :
     undef_caller_save_regs rs (.IR r) = rs (.IR r) := by
@@ -338,6 +339,9 @@ private theorem others_lost {rs : regset} {r : Ireg} (h : num r ∉ callee) (hs 
 private theorem flags_lost {rs : regset} (c : crbit) : undef_caller_save_regs rs (.CR c) = .Vundef := by
   cases c <;> rfl
 
+private theorem floats_lost {rs : regset} (r : Freg) : undef_caller_save_regs rs (.FR r) = .Vundef := by
+  cases r <;> rfl
+
 /-- The function has returned to an active function or to the caller. -/
 theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v ra t}
     (h : Entered E rs m s e cs 0 true) (top : Mem.loadv Mptr m (.Vptr E.w.stk (ofs (e : Int))) = some ra)
@@ -346,8 +350,8 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     (sp : t.regs rsp = s.regs rsp + 8) (kept : ∀ r ∈ callee, t.regs r = s.regs r)
     (region : ∀ a, E.w.top - e ≤ a → a < E.w.top + 8 → t.mem a = s.mem a)
     (data : ∀ b a n x, E.w.place b = some (a,n) → a ≤ x → x < a + n → t.mem x = s.mem x)
-    (code : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, E.bias + f.addr ≤ a ∧
-      a < E.bias + f.addr + f.body.length) → t.mem a = s.mem a) :
+    (code : ∀ a, a < E.w.top - E.w.depth ∨ E.w.top ≤ a → (∃ f ∈ E.table, ∃ x ∈ f.texts, E.bias + x.1 ≤ a ∧
+      a < E.bias + x.1 + x.2.length) → t.mem a = s.mem a) :
     (E.renew t.mem).Good ge ∧ Arrives (E.renew t.mem) (Open.resumed v ra E.w.stk (ofs (e : Int)) rs m) t := by
   have fits := good.fits
   have room := fits.room
@@ -411,9 +415,9 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     rw [cells _ _ (.inl hb), data _ _ _ _ hpl (by omega) (by omega)]
     exact h.data.clean _ _ _ hpl i hi
   have good' := good.renew (mm := t.mem) fun a h1 h2 => (code a h1 h2).trans (by
-    obtain ⟨f,hf,_⟩ := h2
+    obtain ⟨f,hf,y,hy,_⟩ := h2
     refine h.outside a h1 fun b x n hp => ?_
-    have := good.constant f hf b x n hp
+    have := good.constant f hf y hy b x n hp
     omega)
   refine ⟨good',?_⟩
   have stack := (h.stack.above good above hlow).renew t.mem
@@ -432,7 +436,7 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     have h2 : r ≠ .RAX := fun e => absurd (e ▸ hr) (by decide)
     simp only [Pregmap.set, reduceCtorEq, Preg.IR.injEq, h1, h2, if_false]
     exact saved_same hr
-  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ rfl hmem h.bounded hdata
+  refine stack.resume good' (ra := ra) ?_ (if_pos rfl) rfl ?_ (sp.trans hw) ?_ ?_ ?_ rfl hmem h.bounded hdata
     (fun _ _ _ => rfl) hlow ⟨fun r hr => (kept r hr).trans (h.kept.1 r hr),fun r hr => (keep hr).trans (h.kept.2 r hr)⟩
     fun _ => value.clean number
   · rcases h.stack.eight with h8 | rfl
@@ -459,5 +463,9 @@ theorem Entered.answered {E : Env} {ge : genv} (good : E.Good ge) {rs m s e cs v
     simp only [Pregmap.set, reduceCtorEq, if_false] at hc
     rw [flags_lost] at hc
     exact nomatch hc
+  · intro r
+    simp only [Pregmap.set, reduceCtorEq, if_false]
+    rw [floats_lost]
+    trivial
 
 end LCC.Binary.Calls

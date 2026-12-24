@@ -45,6 +45,25 @@ theorem ofs_inside {j : Nat} (hj : j < 2^63) (h : POfs.unsigned (ofs (j : Int)) 
       omega
     omega
 
+/-- The value loaded through any register under the condition on the run. -/
+theorem Facts.readable_value {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k pc A e cs ch u v} {p : Word}
+    (h : Facts E rs m s f k pc A e cs) (hc : Chunk ch) (fair : Readable E.vars rs (width ch) u) (ha : Rel E.w u p)
+    (hl : Mem.loadv ch m u = some v) : Rel E.w v (got ch s.mem p.toNat) := by
+  cases u with
+  | Vptr b o =>
+    rcases fair with hg | ⟨⟨q,hs⟩,hi⟩
+    · exact (h.data.load good.fits hc (good.global hg) ha hl).rel
+    · obtain ⟨rfl,_⟩ := h.stack_block hs
+      have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
+      have ho := offset_ofs o
+      generalize hk : outer - POfs.unsigned o = j at ho
+      subst ho
+      rw [Rel.stack, slot_ofs] at ha
+      rw [ha]
+      have := outer_eq
+      exact h.mem.stack_load good.fits h.bounded hc (by omega) (by omega) hl
+  | _ => exact fair.elim
+
 theorem Facts.readAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc size : Nat} {i d ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
     (fair : Fair E.table E.vars ge rs m A i) (form : access i = some (.load d ch,a)) (place : address a = some x)
@@ -60,21 +79,7 @@ theorem Facts.readAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
   dsimp only at fair
   have ha := address_eval ge place h.regs
   generalize eval_addrmode64 ge a rs = u at hl fair ha
-  have hv : Rel E.w v (got ch s.mem (x.eval s.regs).toNat) := by
-    cases u with
-    | Vptr b o =>
-      rcases fair with hg | ⟨⟨p,hs⟩,hi⟩
-      · exact (h.data.load good.fits hc (good.global hg) ha hl).rel
-      · obtain ⟨rfl,_⟩ := h.stack_block hs
-        have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
-        have ho := offset_ofs o
-        generalize hk : outer - POfs.unsigned o = j at ho
-        subst ho
-        rw [Rel.stack, slot_ofs] at ha
-        rw [ha]
-        have := outer_eq
-        exact h.mem.stack_load good.fits h.bounded hc (by omega) (by omega) hl
-    | _ => exact fair.elim
+  have hv : Rel E.w v (got ch s.mem (x.eval s.regs).toNat) := h.readable_value good hc fair ha hl
   have hsmall : e + A.frame < 2^63 := Nat.lt_of_lt_of_le (h.small good formed) (by decide)
   have scalar : Calls.small ch = true → Scalar v := fun hs => by
     cases u with
@@ -103,27 +108,24 @@ theorem Facts.readAny_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
       · exact .inr ⟨rfl,(scalar hs).clean hv⟩
       · exact nomatch he
 
-theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
-    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs fn}
-    {pc size : Nat} {i r ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
-    (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
-    (form : access i = some (.store r ch,a)) (place : address a = some x)
-    (code : f.fetch pc = some ⟨size,storeOp ch x (num r)⟩) (next : f.Reaches (k+1) A (pc+size))
-    (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
-    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  obtain ⟨hc,hex⟩ := access_store form
-  rw [hex] at hx
-  obtain ⟨hst,rfl⟩ := exec_store_inv hx
-  unfold Fair at fair
-  rw [form] at fair
-  dsimp only at fair
-  have ha := address_eval ge place h.regs
-  generalize eval_addrmode64 ge a rs = u at hst fair ha
+/-- A store through any register under the condition on the run. -/
+theorem Facts.any_store {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs}
+    {pc size : Nat} {op : Op} {ch u v m'} {x y : Word} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (deep : E.Deep (.State rs m)) (hc : Chunk ch) (fair : Writable E.table E.vars rs m A ch v u)
+    (code : f.fetch pc = some ⟨size,op⟩) (choices : Nat → Flags)
+    (hop : op.exec (E.at f (pc+size)) (choices 0) s = some { s with
+      rip := E.at f (pc+size)
+      mem := write s.mem x.toNat (digits (width ch) y.toNat) })
+    (ha : Rel E.w u x) (hv : Rel E.w v y) (hst : Mem.storev ch m u v = some m')
+    (next : f.Reaches (k+1) A (pc+size)) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧
+      Match E (.State (nextinstr_nf rs) m') t := by
   cases u with
   | Vptr b o =>
     rcases fair with ⟨hg,source⟩ | ⟨p,lo,hi,hs,active,h1,h2⟩
-    · exact h.data_store good formed hc code choices (storeOp_exec hc) ha (.inl (good.global hg)) hst
-        (source.imp_right fun hs => hs.clean good (h.regs r)) next
+    · exact h.data_store good formed hc code choices hop ha (.inl (good.global hg)) hv hst
+        (source.imp_right fun hs => hs.clean good hv) next
     · obtain ⟨rfl,rfl⟩ := h.stack_block hs
       have hu : 0 ≤ POfs.unsigned o := Int.natCast_nonneg _
       have hsmall := h.small good formed
@@ -139,20 +141,37 @@ theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
       generalize hj : (outer - POfs.unsigned o).toNat = j at ho
       rw [ho] at hst ha
       have hd : j ≤ E.w.depth := h.backed good formed deep (by omega) hst
-      have hx : (x.eval s.regs).toNat = E.w.top - j := by
+      have hx : x.toNat = E.w.top - j := by
         rw [Rel.stack, slot_ofs] at ha
         rw [ha, position_toNat good.fits hd]
-      obtain ⟨w1,w2,w3,w4,_⟩ := written good h.mem h.bounded h.data h.outside hc (by omega) hd (h.regs r) hst
-      obtain ⟨fr,st⟩ := active.write good len (n := width ch) (xs := digits (width ch) (s.regs (num r)).toNat)
+      obtain ⟨w1,w2,w3,w4,_⟩ := written good h.mem h.bounded h.data h.outside hc (by omega) hd hv hst
+      obtain ⟨fr,st⟩ := active.write good len (n := width ch) (xs := digits (width ch) y.toNat)
         h.bounded hst hz (digits_length ..) hd (by omega) (by omega) hp.2 formed h.low h.frame h.stack
       have go := run_one (choices := choices) good h.table (show e + A.frame < 2^63 by omega) code h.outside h.rip
-        h.rsp_eq (storeOp_exec hc)
+        h.rsp_eq hop
       rw [hx] at go
       refine ⟨_,go,Facts.arrive (e := e) (cs := cs) ?_ next⟩
-      refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,w1,w2,w3,w4,st,h.low,fr,h.kept,h.link,h.plain,h.clean⟩
+      refine ⟨h.table,?_,h.sp,rfl,regs_nf h.regs,clear_flags,floats_nf h.floats,w1,w2,w3,w4,st,h.low,fr,h.kept,
+        h.link,h.plain,h.clean⟩
       change Val.offset_ptr (rs .PC) _ = _
       rw [h.pc, next_index]
   | _ => exact fair.elim
+
+theorem Facts.writeAny_step {E : Env} {ge : genv} (good : E.Good ge)
+    (len : ∀ f ∈ E.table, f.lines.length < 2^64) {rs m s f k A e cs fn}
+    {pc size : Nat} {i r ch a x rs' m'} (h : Facts E rs m s f k pc A e cs) (formed : A.Formed)
+    (deep : E.Deep (.State rs m)) (fair : Fair E.table E.vars ge rs m A i)
+    (form : access i = some (.store r ch,a)) (place : address a = some x)
+    (code : f.fetch pc = some ⟨size,storeOp ch x (num r)⟩) (next : f.Reaches (k+1) A (pc+size))
+    (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
+    ∃ t, Steps E.Stop choices s ([pc].map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
+  obtain ⟨hc,hex⟩ := access_store form
+  rw [hex] at hx
+  obtain ⟨hst,rfl⟩ := exec_store_inv hx
+  unfold Fair at fair
+  rw [form] at fair
+  exact h.any_store good len formed deep hc fair code choices (storeOp_exec hc) (address_eval ge place h.regs)
+    (h.regs r) hst next
 
 theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k A e cs fn}
     {pc : Nat} {i : Asm.Instruction} {ops emits pc' rs' m'} (h : Facts E rs m s f k pc A e cs)
@@ -166,7 +185,7 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
   rw [this] at fair
   refine h.lowered_step good formed low code sp (fun r hr => ?_) (fun a b e => ?_) next hx choices
   case refine_2 =>
-    have := fair.2.2 a b e
+    have := fair.2.2.1 a b e
     unfold Parted at this
     unfold Unjoined
     split

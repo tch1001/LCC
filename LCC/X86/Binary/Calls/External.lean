@@ -180,7 +180,7 @@ theorem not_gate {p : Asm.program} {T V} {L : Parts} (h : Linked p T V) (lists :
       have := h.inside g hg l (List.mem_of_getElem? hl) n hn
       have := (h.gates f hf x hx).1
       have := (h.gates f hf x hx).2.1 g hg
-      have := h.bounded g hg
+      have : g.addr + g.body.length ≤ 2^45 := h.bounded g hg _ g.main_text
       have := congrArg BitVec.toNat he
       rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at this
       omega
@@ -191,12 +191,12 @@ theorem not_gate {p : Asm.program} {T V} {L : Parts} (h : Linked p T V) (lists :
 /-- The domain is apart from a table with its caller. -/
 structure Remote (D : Domain) (E : Env) : Prop where
   stack : ∀ x, D.owns x → x < E.w.top - E.w.depth ∨ E.w.top + 8 ≤ x
-  code : ∀ x, D.owns x → ∀ f ∈ E.table, x < E.bias + f.addr ∨ E.bias + f.addr + f.body.length ≤ x
+  code : ∀ x, D.owns x → ∀ f ∈ E.table, ∀ y ∈ f.texts, x < E.bias + y.1 ∨ E.bias + y.1 + y.2.length ≤ x
   data : ∀ x, D.owns x → E.w.Free x
 
 theorem Remote.of_fits {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V) {D : Domain} {bias depth s b full}
     (caller : Caller L bias depth s) (h : D.Fits L bias depth s) : Remote D (env T V b bias depth s full) := by
-  refine ⟨h.stack,fun x hx f hf => h.code x _ _ hx ((lists.code _ _).mpr ⟨f,hf,rfl,rfl⟩),fun x hx b' a n hp => ?_⟩
+  refine ⟨h.stack,fun x hx f hf y hy => h.code x _ _ hx ((lists.code _ _).mpr ⟨f,hf,hy⟩),fun x hx b' a n hp => ?_⟩
   have hd := h.data x hx
   rw [← lists.owned caller.still] at hd
   obtain ⟨v,hv,_,rfl,rfl⟩ := placed_inv hp
@@ -272,13 +272,13 @@ theorem Waits.advance {p : Asm.program} {T V} {L : Parts} (lists : L.Lists p T V
       refine keep y (by omega) fun ho => ?_
       have := remote.data y ho _ _ _ hp
       omega)
-    (fun a h1 ⟨g,hg,h2,h3⟩ => by
+    (fun a h1 ⟨g,hg,y,hy,h2,h3⟩ => by
       change a < (s₀.regs rsp).toNat - depth ∨ (s₀.regs rsp).toNat ≤ a at h1
       refine keep a (by omega) fun ho => ?_
-      have := remote.code a ho g hg
-      change bias + g.addr ≤ a at h2
-      change a < bias + g.addr + g.body.length at h3
-      change a < bias + g.addr ∨ bias + g.addr + g.body.length ≤ a at this
+      have := remote.code a ho g hg y hy
+      change bias + y.1 ≤ a at h2
+      change a < bias + y.1 + y.2.length at h3
+      change a < bias + y.1 ∨ bias + y.1 + y.2.length ≤ a at this
       omega)
   refine ⟨not_stop (E := env T V b bias depth s₀ true) good.fits (j := e) (by omega) hreg,events,ans.ready,good',arr,?_⟩
   intro a ha hfree ho
