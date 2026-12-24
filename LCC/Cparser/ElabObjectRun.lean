@@ -100,7 +100,7 @@ def introduceNames (s : Specifier) (ρ : Scope) : List init_name → Option (Sco
 /-- The variables of a declaration in a block, and the scope after it. -/
 def introduce (ρ : Scope) : definition → Option (Scope × List Local)
   | .DECDEF (ss, ns) l => do
-      let (σ, ds, ss') ← defineAll ρ ss
+      let (σ, ds, ss') ← defineSpecifiers ρ ss
       let s ← specifier ss'
       guard (!s.inline)
       let (τ, ls) ← introduceNames s σ ns

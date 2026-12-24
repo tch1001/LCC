@@ -210,18 +210,20 @@ def hiddenParam (t : Ty) (ps : List (Option String × Ty)) : Option Ty × List (
   | none => (none, ps)
 
 /-- The static objects of a function are defined before it. An inline
-    function must have internal linkage. -/
+    function with external linkage is called through its definition in the
+    unit, which 6.7.4 allows for every call in the unit. The standard also
+    asks for an external definition somewhere in the program, of which a
+    unit knows nothing. CompCert C has only this definition. -/
 def Table.item (T : Table) : definition → Option Table
   | .DECDEF (ss, ns) _ => do
-      let (ρ, ds, ss) ← defineAll T.scope ss
+      let (ρ, ds, ss) ← defineSpecifiers T.scope ss
       ns.foldlM (Table.name (← specifier ss)) { T with scope := ρ, defs := T.defs ++ ds }
   | .FUNDEF ss (.Name f d as _) old body l => do
       guard (as.all isHint)
-      let (ρ, ds, ss) ← defineAll T.scope ss
+      let (ρ, ds, ss) ← defineSpecifiers T.scope ss
       let s ← specifier ss
       guard (s.aligns.isEmpty && s.storage ∈ [.plain, .static, .extern])
       let hidden := if s.storage = .static then f :: T.hidden else T.hidden
-      guard (!s.inline || hidden.contains f)
       let (t, c) ← s.type ρ
       let (d, body) ← modern ρ old (opened f l body) l d
       let (.Tfunction ts r cc, _) ← declared ρ none t c d | none
