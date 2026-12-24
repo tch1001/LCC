@@ -416,7 +416,7 @@ theorem boundedStack_fits [ExternalCalls] (gen : Asmgenproof.match_prog p tp)
 theorem static_forward [ExternalCalls] [CompilerOptions] [Asmexpandaux.InternStringOracle] {F : Open.Meaning}
     (allowed : Allowed F) (quiet : debug () = false) {hooks : Asmexpandaux.DebugHooks} {xp : Asm.program}
     (gen : Asmgenproof.match_prog p tp) (check : staticCheck tp = true)
-    (exp : Asmexpand.expand_program hooks tp = .ok xp) : ForwardSimulation (mach p) (Open.semantics F xp) := by
+    (exp : Asmexpand.expand_program hooks tp = .ok xp) : ForwardSimulation (mach p) (Raw.semantics F (marks tp) xp) := by
   simp only [staticCheck, Bool.and_eq_true] at check
   exact expand_forward allowed (linked quiet gen check.1.1.1 exp) (internalMain_spec gen check.1.1.2)
     (boundedStack_fits gen check.2) (proper_calls gen check.1.2)

@@ -9,6 +9,12 @@
 
   Recursive programs have no static bound. `compileCode` accepts them, and
   its theorem has a second case: the execution runs out of stack.
+
+  The compiler copies a small structure with loads and stores of up to 8
+  bytes. Such bytes need not be a value, and `Raw.semantics` moves them in
+  one step. `compileStaticRaw` and `compileCodeRaw` return the positions of
+  these copies with the program. `compileStatic` and `compileCode` accept
+  the units without such copies, for which `Open.semantics` is enough.
 -/
 import LCC.Driver.ExpandedCompiler
 import LCC.Driver.Integration.ObjectWide
@@ -18,6 +24,8 @@ namespace LCC.Integration
 open Cparser Cfrontend Driver.FrontendHook Diagnostics
 open Cparser.CSemantics (Objects.Behaves)
 open C2CProof.Objects (Honest Plain baseAtom)
+open AsmexpandProof (Raw.semantics Raw.Marks Raw.Overflows)
+open AsmexpandProof.Static (marks wholeValues marks_nowhere)
 
 variable {opts : Pipeline.Options} {name text : String} {c : Capture}
 
@@ -53,7 +61,7 @@ include quiet compiled
 theorem expanded_behaviors
     (check : AsmexpandProof.Static.staticCheck p = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
-    ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q) b ↔ b = .Terminates t r := by
+    ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r := by
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
   letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
@@ -64,10 +72,10 @@ theorem expanded_behaviors
   letI : Allocation.RegallocOracle := ⟨Regalloc.regalloc_with_config (allocator tr)⟩
   letI : Asmexpandaux.InternStringOracle := Atoms.Table.toOracle tr.c2cState.atoms
   have back := ExpandedCompiler.backward L (show debug () = false from quiet) (traceResult_chain compiled) check exp
-  have only : ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q) b →
+  have only : ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b →
       b = .Terminates t r := fun b hb =>
     (csem b).mp (backward_simulation_same_safe_behavior back (fun b hb => by rw [(csem b).mp hb]; trivial) hb)
-  obtain ⟨b, hb⟩ := program_behaves_exists (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q)
+  obtain ⟨b, hb⟩ := program_behaves_exists (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q)
   exact fun b' => ⟨only b', fun eq => by rw [eq, ← only b hb]; exact hb⟩
 
 /-- **Without a bound on the stack:** the expanded program behaves like the
@@ -75,8 +83,8 @@ theorem expanded_behaviors
 theorem expanded_or_overflows
     (check : AsmexpandProof.Static.codeCheck p = true) (exp : expand opts tr p = .ok q) {t : Trace} {r : Int32}
     (csem : ∀ b, ProgramBehaves (@Csem.semantics L.calls tr.csyntax) b ↔ b = .Terminates t r) :
-    (∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q) b ↔ b = .Terminates t r) ∨
-      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ AsmexpandProof.Open.Overflows (AsmexpandProof.Open.meaning L) q t₁ := by
+    (∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) (marks p) q) b ↔ b = .Terminates t r) ∨
+      ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows (AsmexpandProof.Open.meaning L) (marks p) q t₁ := by
   letI : CompilerOptions := Clflags.compilerOptions opts.flags
   letI : SelectOp.SymbolRelocationOracle := ⟨Pipeline.symbolIsRelocatable opts tr.c2cState.decl_atom⟩
   letI : Selection.IfConversionHeuristic := Backend.Selectionaux.mkIfConversionHeuristic
@@ -92,36 +100,47 @@ theorem expanded_or_overflows
 end
 
 /-- The programs of `compileWide` after the expansion, if the code passes
-    a check. The second one is what the driver prints. With `temps`,
-    functions of the unit can return structures. -/
-def compileChecked (check : Asm.program → Bool) (opts : Pipeline.Options) (name : String) (c : Capture)
-    (temps : Bool := false) : Option (Asm.program × Asm.program) :=
+    a check. The last one is what the driver prints. The marks are the
+    positions of small copies in both. With `temps`, functions of the unit
+    can return structures. -/
+def compileMarked (check : Asm.program → Bool) (opts : Pipeline.Options) (name : String) (c : Capture)
+    (temps : Bool := false) : Option (Raw.Marks × Asm.program × Asm.program) :=
   if opts.flags.option_g then none else
   match compileWide opts name c temps with
   | none => none
   | some (p', p) =>
     match expand opts (withImports c.tr (importsOf c.tr)) p', expand opts c.tr p with
     | .ok q', .ok q =>
-      if restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧ check p' then some (q', q)
+      if restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧ check p' then some (marks p', q', q)
       else none
     | _, _ => none
 
 /-- With a static bound on the stack. -/
-def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
-    Option (Asm.program × Asm.program) :=
-  compileChecked AsmexpandProof.Static.staticCheck opts name c temps
+def compileStaticRaw (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
+    Option (Raw.Marks × Asm.program × Asm.program) :=
+  compileMarked AsmexpandProof.Static.staticCheck opts name c temps
 
 /-- Without a bound on the stack. -/
+def compileCodeRaw (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
+    Option (Raw.Marks × Asm.program × Asm.program) :=
+  compileMarked AsmexpandProof.Static.codeCheck opts name c temps
+
+/-- `compileStaticRaw` for units without small copies of structures. -/
+def compileStatic (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
+    Option (Asm.program × Asm.program) :=
+  (compileMarked (fun p => AsmexpandProof.Static.staticCheck p && wholeValues p) opts name c temps).map (·.2)
+
+/-- `compileCodeRaw` for units without small copies of structures. -/
 def compileCode (opts : Pipeline.Options) (name : String) (c : Capture) (temps : Bool := false) :
     Option (Asm.program × Asm.program) :=
-  compileChecked AsmexpandProof.Static.codeCheck opts name c temps
+  (compileMarked (fun p => AsmexpandProof.Static.codeCheck p && wholeValues p) opts name c temps).map (·.2)
 
-theorem compileChecked_inv {check : Asm.program → Bool} {temps : Bool} {q' q : Asm.program}
-    (compiled : compileChecked check opts name c temps = some (q', q)) :
+theorem compileMarked_inv {check : Asm.program → Bool} {temps : Bool} {H : Raw.Marks} {q' q : Asm.program}
+    (compiled : compileMarked check opts name c temps = some (H, q', q)) :
     opts.flags.option_g = false ∧ ∃ p' p, compileWide opts name c temps = some (p', p) ∧
       expand opts (withImports c.tr (importsOf c.tr)) p' = .ok q' ∧ expand opts c.tr p = .ok q ∧
-      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧ check p' = true := by
-  unfold compileChecked at compiled
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧ check p' = true ∧ marks p' = H := by
+  unfold compileMarked at compiled
   split at compiled <;> try contradiction
   rename_i quiet
   split at compiled <;> try contradiction
@@ -131,23 +150,24 @@ theorem compileChecked_inv {check : Asm.program → Bool} {temps : Bool} {q' q :
   split at compiled <;> try contradiction
   rename_i hq
   cases compiled
-  exact ⟨by simpa using quiet, p', p, hc, hs', hs, hq⟩
+  exact ⟨by simpa using quiet, p', p, hc, hs', hs, hq.1, hq.2, rfl⟩
+
+section
+variable {temps : Bool} {H : Raw.Marks} {q' q : Asm.program} {L : CSemantics.Objects.Library} {t : Trace} {r : Int32}
 
 /-- **From the source to the printed Asm, for every library.** `q` is the
     driver's Asm after the expansion, and `q'` the same code with an import
     for each kind of call like `printf("%d", x)`. If the typed semantics
     gives the unit events and a result, these are the only behaviour of
-    `q'`, on a stack of fixed size. -/
-theorem compileStatic_behaviors {temps : Bool} {q' q : Asm.program}
-    (compiled : compileStatic opts name c temps = some (q', q))
-    (h : Execution opts name text c) {L : CSemantics.Objects.Library} (hL : Honest L) (hP : Plain L.model)
-    {t : Trace} {r : Int32} (run : UnitBehaves temps L.model c.typed t r) :
+    `q'`, on a stack of fixed size. The loads and stores at the marks `H`
+    copy bytes. -/
+theorem compileStaticRaw_behaviors (compiled : compileStaticRaw opts name c temps = some (H, q', q))
+    (h : Execution opts name text c) (hL : Honest L) (hP : Plain L.model) (run : UnitBehaves temps L.model c.typed t r) :
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
-      ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q') b ↔
-        b = .Terminates t r := by
+      ∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) H q') b ↔ b = .Terminates t r := by
   letI := L.calls
-  obtain ⟨quiet, p', p, hc, hs', hs, hq, check⟩ := compileChecked_inv compiled
+  obtain ⟨quiet, p', p, hc, hs', hs, hq, check, rfl⟩ := compileMarked_inv compiled
   obtain ⟨hp, _, csem, _⟩ := compileWide_behaviors h (.library L hL) hP run hc
   obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
   exact ⟨p, hp, hs, hq, expanded_behaviors quiet hp' check hs' csem⟩
@@ -155,19 +175,48 @@ theorem compileStatic_behaviors {temps : Bool} {q' q : Asm.program}
 /-- **The same for programs without a bound on the stack**, such as recursive
     ones: the typed events and result are the only behaviour, or the
     execution runs out of stack after a part of the events. -/
-theorem compileCode_behaviors {temps : Bool} {q' q : Asm.program}
-    (compiled : compileCode opts name c temps = some (q', q))
-    (h : Execution opts name text c) {L : CSemantics.Objects.Library} (hL : Honest L) (hP : Plain L.model)
-    {t : Trace} {r : Int32} (run : UnitBehaves temps L.model c.typed t r) :
+theorem compileCodeRaw_behaviors (compiled : compileCodeRaw opts name c temps = some (H, q', q))
+    (h : Execution opts name text c) (hL : Honest L) (hP : Plain L.model) (run : UnitBehaves temps L.model c.typed t r) :
+    ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      ((∀ b, ProgramBehaves (Raw.semantics (AsmexpandProof.Open.meaning L) H q') b ↔ b = .Terminates t r) ∨
+        ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows (AsmexpandProof.Open.meaning L) H q' t₁) := by
+  letI := L.calls
+  obtain ⟨quiet, p', p, hc, hs', hs, hq, check, rfl⟩ := compileMarked_inv compiled
+  obtain ⟨hp, _, csem, _⟩ := compileWide_behaviors h (.library L hL) hP run hc
+  obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
+  exact ⟨p, hp, hs, hq, expanded_or_overflows quiet hp' check hs' csem⟩
+
+theorem whole_marked {check : Asm.program → Bool}
+    (compiled : (compileMarked (fun p => check p && wholeValues p) opts name c temps).map (·.2) = some (q', q)) :
+    compileMarked check opts name c temps = some (AsmexpandProof.Raw.nowhere, q', q) := by
+  obtain ⟨⟨H, _⟩, hm, rfl⟩ := Option.map_eq_some_iff.mp compiled
+  obtain ⟨quiet, p', p, hc, hs', hs, hq, checked, rfl⟩ := compileMarked_inv hm
+  obtain ⟨checked, whole⟩ := Bool.and_eq_true_iff.mp checked
+  simp only [compileMarked, quiet, hc, hs', hs, hq, checked, marks_nowhere whole]
+  rfl
+
+/-- **Without small copies of structures**, the expanded program runs in
+    `Open.semantics`, where every step is one instruction. -/
+theorem compileStatic_behaviors (compiled : compileStatic opts name c temps = some (q', q))
+    (h : Execution opts name text c) (hL : Honest L) (hP : Plain L.model) (run : UnitBehaves temps L.model c.typed t r) :
+    ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
+      restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
+      ∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q') b ↔
+        b = .Terminates t r := by
+  have := compileStaticRaw_behaviors (whole_marked compiled) h hL hP run
+  rwa [AsmexpandProof.Raw.semantics_nowhere] at this
+
+theorem compileCode_behaviors (compiled : compileCode opts name c temps = some (q', q))
+    (h : Execution opts name text c) (hL : Honest L) (hP : Plain L.model) (run : UnitBehaves temps L.model c.typed t r) :
     ∃ p, traceResult opts c.tr = .ok p ∧ expand opts c.tr p = .ok q ∧
       restore (baseAtom c.tr.c2cState c.tr.cAst) (importsOf c.tr) q' = q ∧
       ((∀ b, ProgramBehaves (AsmexpandProof.Open.semantics (AsmexpandProof.Open.meaning L) q') b ↔
           b = .Terminates t r) ∨
         ∃ t₁ t₂, t = t₁ ++ t₂ ∧ AsmexpandProof.Open.Overflows (AsmexpandProof.Open.meaning L) q' t₁) := by
-  letI := L.calls
-  obtain ⟨quiet, p', p, hc, hs', hs, hq, check⟩ := compileChecked_inv compiled
-  obtain ⟨hp, _, csem, _⟩ := compileWide_behaviors h (.library L hL) hP run hc
-  obtain ⟨_, _, hp', _⟩ := compileWide_iff.mp hc
-  exact ⟨p, hp, hs, hq, expanded_or_overflows quiet hp' check hs' csem⟩
+  have := compileCodeRaw_behaviors (whole_marked compiled) h hL hP run
+  simpa only [AsmexpandProof.Raw.semantics_nowhere, AsmexpandProof.Raw.overflows_nowhere] using this
+
+end
 
 end LCC.Integration

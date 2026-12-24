@@ -11,10 +11,10 @@ trap 'rm -rf "$work"' EXIT
 lcc=${LCC:-.lake/build/bin/lcc}
 runtime=${RUNTIME:-${COMPCERT_ROOT:-..}/runtime}
 steps=${STEPS:-100000}
-budget=${BUDGET:-0}
-# varargs definitions: 22 51 65 75 76, structures by value: 11 53 58 62 66 77 78 21,
-# volatile objects: 74 80 81, malloc: 37 49, others: see docs/progress/Round3-c2c.md
-outside=${OUTSIDE-"11 19 21 22 37 49 51 53 54 58 61 62 63 64 65 66 67 68 72 74 75 76 77 78 80 81 82"}
+budget=${BUDGET:-1000000}
+# varargs definitions: 22 51 65 75 76, volatile objects: 61 74 80 81, malloc: 37 49,
+# others: see docs/progress/Round3-c2c.md
+outside=${OUTSIDE-"19 21 22 37 49 51 54 58 61 62 63 64 65 66 67 68 72 74 75 76 80 81 82"}
 files=()
 for f in ${*:-tests/c/*.c}; do
   name=$(basename "$f")

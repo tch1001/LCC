@@ -622,6 +622,9 @@ import LCC.X86.Binary.Calls.Image
 import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.AsmexpandProof.Library
 import LCC.X86.AsmexpandProof.OpenCheck
+import LCC.X86.AsmexpandProof.Raw
+import LCC.X86.AsmexpandProof.Static.Builtin
+import LCC.X86.AsmexpandProof.Static.Copy
 import LCC.X86.AsmexpandProof.Static.Bound
 import LCC.X86.AsmexpandProof.Static.Overflow
 import LCC.X86.AsmexpandProof.Static.Typed

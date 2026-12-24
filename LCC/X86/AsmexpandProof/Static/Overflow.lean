@@ -24,14 +24,26 @@ def Overflows (F : Meaning) (q : Asm.program) (t : Trace) : Prop :=
 
 end Open
 
+/-- The same with copies of bytes at the marked positions. -/
+def Raw.Overflows (F : Open.Meaning) (H : Raw.Marks) (q : Asm.program) (t : Trace) : Prop :=
+  ∃ s₀ s, start q = some s₀ ∧ Star (Raw.Step F H) (Genv.globalenv q) s₀ t s ∧ Open.Exhausted q s
+
+theorem Raw.overflows_nowhere {F : Open.Meaning} {q : Asm.program} {t : Trace} :
+    Raw.Overflows F Raw.nowhere q t ↔ Open.Overflows F q t := by
+  have : Raw.Step F Raw.nowhere = Open.Step F := by
+    funext ge s t s'
+    exact congrArg (· = some (s', t)) (Raw.tick_nowhere s)
+  unfold Raw.Overflows Open.Overflows
+  rw [this]
+
 namespace Static
 open Asmgen Asmgenproof
 
 attribute [local instance] origin
 
-variable {p : Mach.program} {tp xp : Asm.program}
+variable {p : Mach.program} {H : Raw.Marks} {tp xp : Asm.program}
 
-theorem frameBytes_nonneg [ExternalCalls] (link : Linked p xp) (fb : Block) : 0 ≤ frameBytes p fb := by
+theorem frameBytes_nonneg [ExternalCalls] (link : Linked p H xp) (fb : Block) : 0 ≤ frameBytes p fb := by
   unfold frameBytes
   split
   · rename_i f hf
@@ -42,7 +54,7 @@ theorem frameBytes_nonneg [ExternalCalls] (link : Linked p xp) (fb : Block) : 0 
   · exact Int.le_refl _
 
 /-- Only the start of a function needs more stack. -/
-theorem usage_step [ExternalCalls] (link : Linked p xp) {s s' : Mach.State} {t : Trace}
+theorem usage_step [ExternalCalls] (link : Linked p H xp) {s s' : Mach.State} {t : Trace}
     (step : Mach.Step returns (Genv.globalenv p) s t s') (small : usage p s ≤ stackLimit)
     (large : ¬ usage p s' ≤ stackLimit) :
     ∃ st fb ms m f, s = .Callstate st fb ms m ∧ Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f) ∧
@@ -62,8 +74,8 @@ theorem usage_step [ExternalCalls] (link : Linked p xp) {s s' : Mach.State} {t :
   | _ => exact absurd small (by simpa only [usage, stackBytes] using large)
 
 /-- A state at the start of a function that does not fit. -/
-theorem exhausted [ExternalCalls] (link : Linked p xp) {s : List Mach.Stackframe} {fb : Block} {ms : Mach.regset}
-    {m : Mem} {t : Asm.State} {f : Mach.Function} (match_ : Matches p xp (.Callstate s fb ms m) t)
+theorem exhausted [ExternalCalls] (link : Linked p H xp) {s : List Mach.Stackframe} {fb : Block} {ms : Mach.regset}
+    {m : Mem} {t : Asm.State} {f : Mach.Function} (match_ : Matches p H xp (.Callstate s fb ms m) t)
     (fn : Genv.find_funct_ptr (Genv.globalenv p) fb = some (.Internal f))
     (large : stackLimit < extent f.fn_stacksize + stackBytes p s) : Open.Exhausted xp t := by
   cases match_ with
@@ -80,7 +92,7 @@ theorem exhausted [ExternalCalls] (link : Linked p xp) {s : List Mach.Stackframe
     have adj : extent f.fn_stacksize = adjustment f.fn_stacksize + 8 := rfl
     refine ⟨fb, xf, I64.repr (adjustment f.fn_stacksize),
       (prologue f.fn_stacksize f.fn_link_ofs).tail ++ expandCode ac, stk, _, code_pointer world.shared fn pc, fn', ?_, sp, ?_⟩
-    · rw [code, shape, expandCode_cons]
+    · rw [code.text, shape, expandCode_cons]
       rfl
     · rw [show POfs.unsigned (POfs.repr (q - 8)) = q - 8 from I64.unsigned_repr _ (by omega) (by omega),
         I64.unsigned_repr _ (by omega) ?_]
@@ -92,12 +104,12 @@ theorem exhausted [ExternalCalls] (link : Linked p xp) {s : List Mach.Stackframe
         omega
 
 /-- **The simulation of an execution**, as long as there is stack. -/
-theorem star_run [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)
+theorem star_run [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
     (proper : ProperCalls p) {s₀ s s' : Mach.State} {t₀ t : Trace} (init : Mach.InitialState p s₀)
-    (reach : (mach p).Star s₀ t₀ s) (run : (mach p).Star s t s') {x : Asm.State} (match_ : Matches p xp s x)
+    (reach : (mach p).Star s₀ t₀ s) (run : (mach p).Star s t s') {x : Asm.State} (match_ : Matches p H xp s x)
     (small : usage p s ≤ stackLimit) :
-    (∃ x', Star (Open.Step F) (Genv.globalenv xp) x t x' ∧ Matches p xp s' x' ∧ usage p s' ≤ stackLimit) ∨
-      ∃ t₁ t₂ x', Star (Open.Step F) (Genv.globalenv xp) x t₁ x' ∧ Open.Exhausted xp x' ∧ t = t₁ ++ t₂ := by
+    (∃ x', Star (Raw.Step F H) (Genv.globalenv xp) x t x' ∧ Matches p H xp s' x' ∧ usage p s' ≤ stackLimit) ∨
+      ∃ t₁ t₂ x', Star (Raw.Step F H) (Genv.globalenv xp) x t₁ x' ∧ Open.Exhausted xp x' ∧ t = t₁ ++ t₂ := by
   change Star (Mach.Step returns) (Genv.globalenv p) s t s' at run
   induction run generalizing x t₀ with
   | refl => exact .inl ⟨x, .refl _, match_, small⟩
@@ -105,7 +117,7 @@ theorem star_run [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link 
     subst eq
     by_cases fit : usage p s₁ ≤ stackLimit
     · have reach' : (mach p).Star s₀ (t₀ ++ t₁) s₁ := star_right _ reach step rfl
-      obtain ⟨x₁, run₁, match₁⟩ : ∃ x₁, Star (Open.Step F) (Genv.globalenv xp) x t₁ x₁ ∧ Matches p xp s₁ x₁ := by
+      obtain ⟨x₁, run₁, match₁⟩ : ∃ x₁, Star (Raw.Step F H) (Genv.globalenv xp) x t₁ x₁ ∧ Matches p H xp s₁ x₁ := by
         rcases step_run (F := F) allowed link step match_ fit (proper _ _ _ _ _ init reach step) with
           ⟨x₁, run, m⟩ | ⟨_, rfl, m⟩
         · exact ⟨x₁, plus_star _ run, m⟩
@@ -122,10 +134,10 @@ theorem initial_usage {s : Mach.State} (init : Mach.InitialState p s) : usage p 
 
 /-- An execution of the source that terminates is one of the target, or the
     target runs out of stack after a part of the events. -/
-theorem terminates_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)
+theorem terminates_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
     (main : InternalMain p) (proper : ProperCalls p) {t : Trace} {r : Int32}
     (h : ProgramBehaves (mach p) (.Terminates t r)) :
-    ProgramBehaves (Open.semantics F xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Open.Overflows F xp t₁ := by
+    ProgramBehaves (Raw.semantics F H xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows F H xp t₁ := by
   cases h with
   | program_runs _ _ init h =>
     cases h with
@@ -138,8 +150,8 @@ theorem terminates_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Al
 
 /-- **Without a bound on the stack** the expansion of a covered program is
     correct, or its execution runs out of stack. -/
-theorem fits_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p xp)
-    (main : InternalMain p) (proper : ProperCalls p) : Fits p ∨ ∃ t, Open.Overflows F xp t := by
+theorem fits_or_overflows [ExternalCalls] {F : Open.Meaning} (allowed : Allowed F) (link : Linked p H xp)
+    (main : InternalMain p) (proper : ProperCalls p) : Fits p ∨ ∃ t, Raw.Overflows F H xp t := by
   refine Classical.or_iff_not_imp_right.mpr fun none s₀ t s t' s' init run step => ?_
   obtain ⟨x, start, match_⟩ := matches_initial link main init
   rcases star_run (F := F) allowed link proper init (.refl _) (star_right _ run step rfl) match_ (initial_usage init) with
@@ -166,7 +178,7 @@ include allowed quiet gen check exp
 
 /-- **The expansion of a covered program is correct, or its execution runs
     out of stack.** -/
-theorem code_forward : ForwardSimulation (mach p) (Open.semantics F xp) ∨ ∃ t, Open.Overflows F xp t := by
+theorem code_forward : ForwardSimulation (mach p) (Raw.semantics F (marks tp) xp) ∨ ∃ t, Raw.Overflows F (marks tp) xp t := by
   simp only [codeCheck, Bool.and_eq_true] at check
   have link := linked quiet gen check.1.1 exp
   have main := internalMain_spec gen check.1.2
@@ -174,7 +186,7 @@ theorem code_forward : ForwardSimulation (mach p) (Open.semantics F xp) ∨ ∃ 
   exact (fits_or_overflows allowed link main proper).imp_left fun fits => expand_forward allowed link main fits proper
 
 theorem code_terminates {t : Trace} {r : Int32} (h : ProgramBehaves (mach p) (.Terminates t r)) :
-    ProgramBehaves (Open.semantics F xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Open.Overflows F xp t₁ := by
+    ProgramBehaves (Raw.semantics F (marks tp) xp) (.Terminates t r) ∨ ∃ t₁ t₂, t = t₁ ++ t₂ ∧ Raw.Overflows F (marks tp) xp t₁ := by
   simp only [codeCheck, Bool.and_eq_true] at check
   exact terminates_or_overflows allowed (linked quiet gen check.1.1 exp) (internalMain_spec gen check.1.2)
     (proper_calls gen check.2) h
