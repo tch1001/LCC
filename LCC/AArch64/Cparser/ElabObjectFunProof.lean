@@ -168,6 +168,20 @@ theorem bindParams_eq {N : Names} {ce} (layout : N.toComposites = layout ce)
       rw [CSemantics.Objects.bindParams, bindParams, ht, layout]
       simp only [bind, Option.bind_some, ih hts same.2]
 
+theorem paramReads_eq {N : Names} {ce} (layout : N.toComposites = layout ce)
+    {ps : List (C.ident × C.typ)} {ts : List Ty} (types : ps.mapM (fun p => N.type p.2) = some ts)
+    (vs : List Val) : CSemantics.Objects.paramReads N ps vs = paramReads ce ts vs := by
+  induction ps generalizing ts vs with
+  | nil => cases types; cases vs <;> rfl
+  | cons p ps ih =>
+      rw [List.mapM_cons] at types
+      simp only [bind, Option.bind_eq_some_iff] at types
+      obtain ⟨t, ht, ts, hts, eq⟩ := types
+      cases eq
+      cases vs with
+      | nil => rfl
+      | cons v vs => rw [CSemantics.Objects.paramReads, paramReads, ht, layout, ih hts]
+
 /-! ## The end of an activation -/
 
 theorem finish_other {d : Function} (h : d.name ≠ "main") {enter enter' : String → Mem → Option (Out Flow)}
@@ -291,7 +305,7 @@ theorem TypedFunction.run {d f} (h : TypedFunction W d f) {symbol literal Λ}
       (E'.take ps.length).map (fun s => (s.2.1, (0 : Int), s.2.2)) := by
     have := congrArg (fun x => (x.take d.params.length).map fun s => (s.1, (0 : Int), s.2)) same
     simpa [len, ← List.map_take, Function.comp_def] using this
-  rw [bindParams_eq P.layout params same]
+  rw [bindParams_eq P.layout params same, paramReads_eq P.layout params]
   cases bindParams W.env d.params E vs m₁ with
   | none => rfl
   | some m₂ =>

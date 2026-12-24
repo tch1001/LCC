@@ -265,6 +265,13 @@ theorem NamesRel.bindParams : ∀ (ps : List (C.ident × C.typ)) (E : List (Nat 
       simp only [Objects.bindParams, hN.type, NamesRel.bindParams ps]
       cases N.type t <;> simp [recolor_assign hr hN.comps]
 
+theorem NamesRel.paramReads : ∀ (ps : List (C.ident × C.typ)) (vs : List Val),
+    paramReads N' ps vs = paramReads N ps vs
+  | [], _ | _ :: _, [] => rfl
+  | (_, t) :: ps, v :: vs => by
+      simp only [Objects.paramReads, hN.type, NamesRel.paramReads ps]
+      cases N.type t <;> simp [copied, recolor_size hN.comps, recolor_mode]
+
 omit hr hN in
 theorem bind_next {α β : Type} {x : Option α} {f g : α → Option β} (h : ∀ a, f a = g a) :
     x.bind f = x.bind g := congrArg _ (funext h)
@@ -281,7 +288,7 @@ def activate (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (v
     (← run Γ R n m₂ f.fd_body)
   let m₄ ← Mem.free_list (exit ((E.drop ds.length).map (·.2.1)) m₃)
     ((E.take ds.length).map fun s => (s.2.1, 0, s.2.2))
-  return (v, m₄, settle (before m.nextblock X))
+  return (v, m₄, settle (before m.nextblock (Objects.paramReads N f.fd_params vs ++ X)))
 
 omit hr hN in
 theorem runFun_eq (N : Names) (Λ : Layout) (φ : Oracle) (n : Nat) (f : C.fundef) (vs : List Val)
@@ -303,7 +310,7 @@ theorem NamesRel.activate (Λ : Layout) {φ ψ : Oracle} (hφ : OracleEq σ φ �
   rw [recolor_run hr (hΓ _)]
   refine bind_next fun r => ?_
   simp only [recolor_resume hr (hΓ _)]
-  rw [recolor_finish hr]
+  rw [recolor_finish hr, hN.paramReads hr]
 
 theorem NamesRel.runFun (Λ : Layout) {φ ψ : Oracle} (hφ : OracleEq σ φ ψ) (n : Nat) (f : C.fundef)
     (vs : List Val) (m : Mem) : runFun N' Λ ψ n f vs m = runFun N Λ φ n f vs m := by

@@ -529,7 +529,7 @@ TYPED = """TransformDriverProof CallDriverProof
     ObjectStart ObjectTransform ObjectDriverProof ObjectLocal ObjectLocalRun ObjectMove
     ObjectAtoms ObjectAtomsRun ObjectLink ObjectLinkProof ObjectLinkAtoms ObjectModel
     ObjectConsole ObjectBuiltin
-    ObjectMoves ObjectOrder ObjectHoist ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
+    ObjectTempFrame ObjectTempLiteral ObjectTempPass ObjectMoves ObjectOrder ObjectHoist ObjectPass ObjectTemp ObjectHide ObjectTempSim ObjectTempMemory ObjectTempExpr ObjectTempStmt
     ObjectTempCall ObjectTempProof ObjectTempAtoms ObjectTempDriver ObjectMode
     ElabScalarTypes ElabScalarSemantics ElabScalarCheck ElabScalarExprProof ElabScalarStmtProof
     ElabScalarMonotone ElabScalarProof
@@ -655,7 +655,7 @@ MODULES["Integration/ObjectWide"] = source_proof("Driver/Integration/ObjectWide"
 MODULES["Cfrontend/C2CStmt"]["edits"] = [
     (f"private theorem {name}_size", f"omit abi in\nprivate theorem {name}_size")
     for name in ("default", "case", "sequence", "switch")]
-for module in ("ObjectLocal", "ObjectMoves"):
+for module in ("ObjectLocal", "ObjectMoves", "ObjectTempFrame"):
     MODULES[f"Cparser/{module}"]["edits"] = [
         ("\nnamespace LCC.AArch64.Mem\n", "\nnamespace LCC.AArch64.Mem\nopen LCC.Mem\n")]
 MODULES["Cparser/ObjectMove"]["edits"] = [("\nnamespace Mem\n", "\nnamespace Mem\nopen LCC.Mem\n")]

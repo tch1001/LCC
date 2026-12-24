@@ -2,7 +2,7 @@
   Compiles an unedited C file for AArch64 with the functions of the theorems
   that go from the raw text to expanded assembly or to an executable file.
 
-    aarch64-source (linux|apple) FILE.c [FLAG ...]
+    aarch64-source (linux|apple) FILE.c [--static] [FLAG ...]
     aarch64-source (linux|apple) FILE.c --elf OUT [--static] [FLAG ...]
 
   Run it from the project root.
@@ -25,13 +25,15 @@
   Status 125 with a reason means that the text is refused. The external
   functions are those of `console`.
 
+  With --static the text is not evaluated and Source.translate decides. The
+  verdict is "translated N", there is no output, and the status is 0.
+
   With --elf, Source.compileExecutable writes a file for Linux, and the verdict
   is "executable N". The external functions are `putchar` and `exit`. If the
   call graph gives no bound for the stack, N is eight megabytes, and a run of
   the Mach program must show that they are enough. If it does not, the verdict
-  is "executable N, if the stack is enough". With --static the source is not
-  evaluated (Source.translateExecutable): the verdict is "translated N", there
-  is no output, and the status is 0.
+  is "executable N, if the stack is enough". With --static it is
+  Source.translateExecutable, and the verdict begins with "translated".
 
   The checked preprocessor gets the headers of tests/preprocess/include, of
   CCOMP_INCLUDE and of the directories given with -I; gcc provides the
@@ -184,6 +186,26 @@ def translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preproc
     | none => .error (missing opts temps name c)
   | none => .error (reason (Source.linked .none temps) opts env name source candidate)
 
+/-- `Source.translate_correct` applies. -/
+structure Translated [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env) (name source candidate : String) where
+  stack : Int
+  capture : Capture
+  code : Asm.Program × Asm.Program
+  equation : Source.translate opts [] stack env name source candidate temps = some (capture, code)
+
+def translatedText [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess.Env)
+    (name source candidate : String) : Except String (Translated opts temps env name source candidate) :=
+  match h : Source.scan (Source.linked .none temps) opts env name source candidate with
+  | some c =>
+    let N := stackSize opts (wideSource c.tr)
+    match h' : compileWide (Pipeline.expanded (pipeline opts []) · N) opts name c temps with
+    | some q => .ok ⟨N, c, q, by simp [Source.translate, h, h']⟩
+    | none => .error <|
+      if (compileWide (Pipeline.unbounded (pipeline opts [])) opts name c temps).isSome then "no static bound for the stack"
+      else if (compileWide (Pipeline.compile (pipeline opts [])) opts name c temps).isSome then "expansion"
+      else if unitPasses temps opts name c then "C2C" else "C-to-C passes"
+  | none => .error (reason (Source.linked .none temps) opts env name source candidate)
+
 def printed (t : Trace) : ByteArray :=
   (Cparser.CSemantics.Objects.Console.printed t).foldl (fun a n => a.push (.ofNat n)) .empty
 
@@ -280,6 +302,15 @@ def main (args : List String) : IO UInt32 := do
       match executable opts true env path source candidate with
       | .ok x => write x
       | .error why => refuse why
+  else if static then
+    let done {temps} (x : Translated opts temps env path source candidate) : IO UInt32 :=
+      accept s!"translated {x.stack}" 0 .empty
+    match translatedText opts false env path source candidate with
+    | .ok x => done x
+    | .error _ =>
+    match translatedText opts true env path source candidate with
+    | .ok x => done x
+    | .error why => refuse why
   else
     let show_ {temps} (v : Verdict opts temps env path source candidate) : IO UInt32 :=
       let results := if temps then "results, " else ""

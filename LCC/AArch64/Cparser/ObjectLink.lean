@@ -60,14 +60,13 @@ def mentions : C.exp → List (C.ident × C.typ)
   | .mk (.EBinop _ a b _) _ => mentions a ++ mentions b
   | .mk (.EConditional a b c) _ => mentions a ++ mentions b ++ mentions c
   | .mk (.ECall f as) _ => mentions f ++ mentionsList as
+  | .mk (.ECompound _ i) _ => initMentions i
   | _ => []
 
 def mentionsList : List C.exp → List (C.ident × C.typ)
   | [] => []
   | e :: es => mentions e ++ mentionsList es
-end
 
-mutual
 def initMentions : C.init → List (C.ident × C.typ)
   | .Init_single e => mentions e
   | .Init_array is => initMentionsList is

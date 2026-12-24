@@ -6,7 +6,7 @@
   results in the function. The right side may access them on its own, since
   they lose their partners at the end of each part of a loop.
 -/
-import LCC.AArch64.Cparser.ObjectTempExpr
+import LCC.AArch64.Cparser.ObjectTempPass
 
 open LCC LCC.Cparser LCC.Cparser.CSemantics
 variable [abi : LCC.AArch64.ABI]
@@ -24,7 +24,7 @@ variable {N : Names} {base : Nat}
 
 theorem passDos_locals (k : Nat) : ∀ es, locals (passDos N base k es) = []
   | [] => rfl
-  | e :: es => by simpa [passDos, passDo, locals, here] using passDos_locals k es
+  | e :: es => by simpa [passDos, locals, here] using passDos_locals k es
 
 theorem passDecl_locals (k : Nat) (d : C.decl) : locals (passDecl N base k d) = [] := by
   rcases d with ⟨s, id, ty, i⟩
@@ -57,7 +57,7 @@ end
 
 theorem passDos_nested (k : Nat) : ∀ es, nestedList (passDos N base k es) = []
   | [] => rfl
-  | e :: es => by simpa [passDos, passDo, nestedList, nested, here] using passDos_nested k es
+  | e :: es => by simpa [passDos, nestedList, nested, here] using passDos_nested k es
 
 theorem passDecl_nested (k : Nat) (d : C.decl) : nestedList (passDecl N base k d) = [] := by
   rcases d with ⟨s, id, ty, i⟩
@@ -94,7 +94,7 @@ end
 
 theorem passDos_holds (t : Cparser.CSemantics.Scalars.Target) (k : Nat) : ∀ es, holdsList t (passDos N base k es) = false
   | [] => rfl
-  | e :: es => by simpa [passDos, passDo, holdsList, holds, here] using passDos_holds t k es
+  | e :: es => by simpa [passDos, holdsList, holds, here] using passDos_holds t k es
 
 theorem passDecl_holds (t : Cparser.CSemantics.Scalars.Target) (k : Nat) (d : C.decl) :
     holdsList t (passDecl N base k d) = false := by
@@ -274,23 +274,49 @@ theorem leave_simT (bs : List Block) (ss : List C.stmt) {o o' : Out Flow}
 
 theorem no_sub : ∀ b, no b → S b := fun _ h => h.elim
 
+theorem full_value (hN : N = Γ.names) (e : C.exp) (m : Mem) :
+    Ref (Objects.value Γ m e) (Objects.value Γ m (full N e)) := by subst hN; exact full_ref e m
+
+theorem full_convert (hN : N = Γ.names) (e : C.exp) (t : Ctypes.type) (m : Mem) :
+    Ref (Objects.valueAt Γ t m e) (Objects.valueAt Γ t m (full N e)) := by subst hN; exact full_valueAt e t m
+
+/-- A step of an initializer has the same value. -/
+theorem step_ref (hN : N = Γ.names) (e : C.exp) (m : Mem) :
+    Ref (Objects.value Γ m e) (Objects.value Γ m (step N e)) := by
+  subst hN
+  unfold step
+  split
+  · exact edge_spec _ m
+  · exact full_ref _ m
+
 theorem value_simT (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e)) :
     SimT no (Sites Γ' base k (temps Γ.names e).length) w World.rel (value Γ w.left e)
-      (Objects.value Γ' w.right (pass Γ.names base k e)) := by
+      (Objects.value Γ' w.right (passFull Γ.names base k e)) := by
+  refine SimT.ref ?_ (full_value h.names _ _)
   simp only [value, Objects.value, Ctx.type, pass_etyp, ← h.names]
   exact Fits.step fun t ht => rvalue_simT (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩).1
 
 theorem valueAt_simT (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e))
     (t : Ctypes.type) :
     SimT no (Sites Γ' base k (temps Γ.names e).length) w World.rel (valueAt Γ t w.left e)
-      (Objects.valueAt Γ' t w.right (pass Γ.names base k e)) := by
+      (Objects.valueAt Γ' t w.right (passFull Γ.names base k e)) := by
+  refine SimT.ref ?_ (full_convert h.names _ _ _)
   simp only [valueAt, Objects.valueAt, Ctx.type, pass_etyp, ← h.names]
   exact Fits.step fun t ht => converted_simT (pass_sim e k w Γ Γ' h hR ⟨t, ht⟩).1
 
+theorem passFull_type (h : Γ.names = Γ'.names) (e : C.exp) :
+    Γ'.names.type (passFull Γ.names base k e).etyp = Γ.names.type e.etyp := by
+  have := full_type (Γ := Γ') (pass Γ.names base k e)
+  simp only [Ctx.type, pass_etyp, ← h] at this
+  rw [passFull, ← h, this]
+
+theorem passFull_same (e : C.exp) :
+    Γ.names.type (passFull Γ.names base k e).etyp = Γ.names.type e.etyp := passFull_type (Γ' := Γ) rfl e
+
 theorem test_simT (h : CtxT w Γ Γ') {e : C.exp} (hR : Ready w Γ' base k (temps Γ.names e)) :
     SimT no (Sites Γ' base k (temps Γ.names e).length) w Same (test Γ w.left e)
-      (Objects.test Γ' w.right (pass Γ.names base k e)) := by
-  simp only [test, Objects.test, Ctx.type, pass_etyp, ← h.names]
+      (Objects.test Γ' w.right (passFull Γ.names base k e)) := by
+  simp only [test, Objects.test, Ctx.type, passFull_type h.names]
   refine (value_simT h hR).bind ?_
   rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
   exact Fits.step fun _ _ => (truth_fits hv _).bind fun _ _ hb => SimT.done hu hX hb
@@ -313,7 +339,7 @@ theorem action_simT (h : CtxT w Γ Γ') : ∀ {j : C.stmt}, Ready w Γ' base k (
       | Sdo e =>
         simp only [stmtTemps] at hR ⊢
         simp only [action, passAction, passDo, here, Objects.action, perform, Objects.perform]
-        refine (effect_value h hR).bind ?_
+        refine ((effect_value h hR).ref (full_value h.names _ _)).bind ?_
         rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, _⟩
         exact after_simT hu (fun _ h => h) (T := no) no_sub hX (SimT.done .refl .nil rfl)
       | _ => simp only [action]; exact .none
@@ -336,14 +362,15 @@ theorem passDos_sim : ∀ (es : List C.exp) (w : World), CtxT w Γ Γ' →
       change after X (perform Γ es m₁) = _ at hp
       obtain ⟨⟨_, _, Y⟩, hq, ho⟩ := (Option.bind_eq_some_iff (x := perform Γ es m₁)).mp hp
       cases ho
-      obtain ⟨⟨v', _, X'⟩, hv', u, hu, rfl, rfl, hX, _⟩ := effect_value h hR.snd _ hv
+      obtain ⟨⟨v', _, X'⟩, hv', u, hu, rfl, rfl, hX, _⟩ :=
+        (effect_value h hR.snd).ref (step_ref h.names _ _) _ hv
       obtain ⟨⟨o', _, Y'⟩, hp', u₂, hu₂, h₁, rfl, hY, ho'⟩ := passDos_sim es u (h.mono hu.toExt)
         (hR.fst.later h hu (Sites.apart h (.inr (Nat.le_refl _)))) (.normal, _, Y) (by rw [hq]; rfl)
       cases ho'
       refine ⟨(.normal, u₂.right, X' ++ Y'), ?_, u₂,
         hu.then hu₂ snd_sites fst_sites (by marks) (by marks), h₁, rfl, (hX.ext hu₂.toExt).append hY,
         .normal⟩
-      simp only [passDos, passDo, here, Objects.runList, Objects.run, hv', Option.bind_eq_bind,
+      simp only [passDos, here, Objects.runList, Objects.run, hv', Option.bind_eq_bind,
         Option.bind_some, Option.pure_def, andThen, after, hp']
 
 theorem passDecl_sim (h : CtxT w Γ Γ') {d : C.decl} {l : C.location}
@@ -397,7 +424,7 @@ theorem slots_rooms (h : CtxT w Γ Γ') : ∀ {ds : List (C.ident × C.typ)} {bs
 theorem head_simT (h : CtxT w Γ Γ') {a : C.exp} (hR : Ready w Γ' base k (temps Γ.names a))
     (hE : ∀ b, Sites Γ' base k (temps Γ.names a).length b → E b) :
     NextE E w Same (fun m => confine (test Γ m a))
-      (fun m => Objects.test Γ' m (pass Γ.names base k a)) := fun _ hu =>
+      (fun m => Objects.test Γ' m (passFull Γ.names base k a)) := fun _ hu =>
   confine_simT ((test_simT (h.mono (.of hu)) (hR.le h hu)).weaken no_sub fun _ h => h)
     (Sites.valid (h.mono (.of hu))) hE fun _ _ _ _ _ h => h
 
@@ -437,7 +464,7 @@ theorem run_pass (hn : n ≤ n') : ∀ s k, ∀ w : World, CtxT w Γ Γ' →
   | .mk (.Sdo e) _, k, w, h, hR, hE => by
       simp only [stmtTemps] at hR ⊢
       simp only [run, passStmt, passDo, runList_single, here, Objects.run]
-      refine (effect_value h hR).bind ?_
+      refine ((effect_value h hR).ref (full_value h.names _ _)).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, _⟩
       exact SimT.done hu (hX.mono no_sub fun h => h) .normal
   | .mk (.Sdecl d) _, k, w, h, hR, _ => by
@@ -494,8 +521,8 @@ theorem run_pass (hn : n ≤ n') : ∀ s k, ∀ w : World, CtxT w Γ Γ' →
           (next_simT h' hj fun b hb => hE b (snd_sites b (fst_sites b hb))) hn u u.le_refl)
   | .mk (.Sswitch e b) _, k, w, h, hR, hE => by
       simp only [stmtTemps] at hR hE ⊢
-      simp only [run, passStmt, runList_single, here, Objects.run, select_pass, Ctx.type, pass_etyp,
-        ← h.names]
+      simp only [run, passStmt, runList_single, here, Objects.run, select_pass, Ctx.type, ← h.names,
+        passFull_same]
       refine (value_simT h hR.snd).bind ?_
       rintro ⟨v, _, X⟩ ⟨v', _, X'⟩ ⟨u, hu, rfl, rfl, hX, hv⟩
       have hX := hX.mono (S := E) no_sub fun h => h

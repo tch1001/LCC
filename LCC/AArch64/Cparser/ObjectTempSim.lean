@@ -385,6 +385,24 @@ theorem SimT.weaken {F : Block → Prop} {x : Option (Out α)} {y : Option (Out 
   h.mono fun _ _ ⟨u, hu, h₁, h₂, hX, hp⟩ => ⟨u, hu.weaken hS (.refl _), h₁, h₂,
     hX.mono hE fun h => h, hp⟩
 
+/-- The right side may do less. -/
+theorem LogSub.less {X' X'' : Log} (h : LogSub E w X X') (k : Less X' X'') : LogSub E w X X'' where
+  cover c hc := by
+    rcases k.cover c hc with hc | ⟨b, lo, hi, rfl, hp⟩
+    · exact h.cover c hc
+    · refine (h.cover _ hp).imp (fun ⟨a, ha, hr⟩ => ⟨a, ha, ?_⟩) fun ⟨_, _, _, _, e, he⟩ => ⟨_, _, _, _, rfl, ?_⟩
+      · cases hr with
+        | same hr => cases hr with | bytes hb => exact .done hb
+      · cases e; exact he
+  events := k.events.trans h.events
+
+theorem SimT.ref {x : Option (Out α)} {y z : Option (Out β)} (h : SimT E S w P x y) (k : Ref y z) :
+    SimT E S w P x z := by
+  intro o ho
+  obtain ⟨⟨b, m, X'⟩, hy, u, hu, h₁, h₂, hX, hp⟩ := h o ho
+  obtain ⟨X'', hz, hl⟩ := k b m X' hy
+  exact ⟨_, hz, u, hu, h₁, h₂, hX.less hl, hp⟩
+
 /-- An operand that is evaluated in a later world. -/
 abbrev NextT (E S T : Block → Prop) (w : World) (P : World → α → β → Prop) (r : Mem → Option (Out α))
     (r' : Mem → Option (Out β)) : Prop := ∀ u X, Into S X w u → SimT E T u P (r u.left) (r' u.right)

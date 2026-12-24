@@ -23,14 +23,13 @@ def literals : C.exp → List C.constant
   | .mk (.EBinop _ a b _) _ => literals a ++ literals b
   | .mk (.EConditional a b c) _ => literals a ++ literals b ++ literals c
   | .mk (.ECall f as) _ => literals f ++ literalsList as
+  | .mk (.ECompound _ i) _ => initLiterals i
   | _ => []
 
 def literalsList : List C.exp → List C.constant
   | [] => []
   | e :: es => literals e ++ literalsList es
-end
 
-mutual
 def initLiterals : C.init → List C.constant
   | .Init_single e => literals e
   | .Init_array is => initLiteralsList is

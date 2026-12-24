@@ -179,8 +179,8 @@ theorem finish_local {e : String → Mem → Option (Out Flow)} (he : ∀ l, Loc
 
 variable {N : Names} {Λ : Layout} {φ : Oracle} {F W : Block → Int → Prop}
 
-/-- Parameters are not structures. The driver replaces such parameters
-    under `-fstruct-passing`, and C2C refuses them otherwise. -/
+/-- Parameters are not structures. On targets that pass structures by
+    value in registers, the driver replaces such parameters. -/
 def flatParams (N : Names) (f : C.fundef) : Bool :=
   f.fd_params.all fun p => match N.type p.2 with
     | some t => Ctypes.access_mode t != .By_copy
@@ -314,12 +314,33 @@ theorem assign_log {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {
     · contradiction
   · contradiction
 
+/-- An assignment to a parameter reads the bytes that the caller sees. -/
+theorem assign_reads {K : Composites} {t : Ctypes.type} {b : Block} {o : Ptrofs} {v : Val} {m m₁ : Mem}
+    {Z : Log} (h : assign K t b o v m = some ((), m₁, Z)) {c : Block} {i : Int} (hr : Reads Z c i) :
+    Reads (copied K t v) c i := by
+  unfold assign at h
+  unfold copied
+  split at h
+  · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    exact absurd hr Reads.of_pending
+  · rename_i ha
+    rw [ha]
+    split at h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      exact (Reads.append.mp hr).resolve_right Reads.of_pending
+    · contradiction
+  · contradiction
+
 theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × Block × Int)}
     {vs : List Val} {m m₁ : Mem}, bindParams N ps E vs m = some m₁ →
     (∀ n, Pos.le n m.nextblock → (∀ s ∈ E, ¬ Pos.lt s.2.1 n) → Frame n W m m₁) ∧
-    ((ps.all fun p => match N.type p.2 with
-        | some t => Ctypes.access_mode t != .By_copy
-        | none => true) → ∀ m', Agree F m m' → ∃ m₁', bindParams N ps E vs m' = some m₁' ∧ Agree F m₁ m₁')
+    ((∀ b o, Reads (paramReads N ps vs) b o → F b o) → ∀ m', Agree F m m' →
+      ∃ m₁', bindParams N ps E vs m' = some m₁' ∧ Agree F m₁ m₁')
   | [], E, vs, m, m₁, h => by
       cases vs with
       | nil => simp only [bindParams] at h ⊢; cases h; exact ⟨fun _ _ _ => .refl, fun _ m' hs => ⟨m', rfl, hs⟩⟩
@@ -341,13 +362,56 @@ theorem bindParams_local : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
           · exact absurd (hw c i h ▸ hc) (hE _ (List.mem_cons_self ..))
           · exact h
         · intro hp m' hs
-          simp only [List.all_cons, ht, Bool.and_eq_true, bne_iff_ne, ne_eq] at hp
-          obtain ⟨m₂', e₁, hs₂⟩ := s₁ F m' hs (fun c i h => absurd h (hr hp.1 c i))
+          simp only [paramReads, ht] at hp
+          obtain ⟨m₂', e₁, hs₂⟩ := s₁ F m' hs (fun c i h => hp c i (Reads.append.mpr (.inl (assign_reads ha h))))
             (fun _ _ h => absurd h Writes.nil)
-          obtain ⟨m₁', e₂, hs₁⟩ := s₂ hp.2 m₂' (hs₂.mono fun _ _ _ h => .inl h)
+          obtain ⟨m₁', e₂, hs₁⟩ := s₂ (fun c i h => hp c i (Reads.append.mpr (.inr h))) m₂' (hs₂.mono fun _ _ _ h => .inl h)
           exact ⟨m₁', Option.bind_eq_some_iff.mpr ⟨t, ht, Option.bind_eq_some_iff.mpr ⟨_, e₁, e₂⟩⟩, hs₁⟩
       | [], _, h => simp [bindParams] at h
       | _ :: _, [], h => simp [bindParams] at h
+
+/-- The initialization of parameters only reads. -/
+theorem paramReads_writes : ∀ (ps : List (C.ident × C.typ)) (vs : List Val) {b : Block} {o : Int},
+    ¬ Writes (paramReads N ps vs) b o
+  | [], _, _, _ | _ :: _, [], _, _ => Writes.nil
+  | (_, t) :: ps, v :: vs, b, o => by
+      simp only [paramReads]
+      refine fun h => (Writes.append.mp h).elim (fun h => ?_) (paramReads_writes ps vs)
+      split at h
+      · unfold copied at h
+        split at h
+        · exact Writes.of_read h
+        · exact Writes.nil h
+      · exact Writes.nil h
+
+theorem copied_flat {K : Composites} {t : Ctypes.type} {v : Val} (h : Ctypes.access_mode t ≠ .By_copy) :
+    copied K t v = [] := by
+  unfold copied
+  split
+  · contradiction
+  · rfl
+
+/-- Without structure parameters, the caller sees nothing of their
+    initialization. -/
+theorem paramReads_flat {f : C.fundef} (h : flatParams N f) (vs : List Val) :
+    paramReads N f.fd_params vs = [] := by
+  unfold flatParams at h
+  revert vs h
+  induction f.fd_params with
+  | nil => intro h vs; rfl
+  | cons p ps ih =>
+    intro h vs
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    cases vs with
+    | nil => rfl
+    | cons v vs =>
+      simp only [paramReads, ih h.2, List.append_nil]
+      cases ht : N.type p.2 with
+      | none => rfl
+      | some t =>
+        have h := h.1
+        simp only [ht, bne_iff_ne, ne_eq] at h
+        exact copied_flat h
 
 theorem bindParams_keeps : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × Block × Int)}
     {vs : List Val} {m m₁ : Mem}, bindParams N ps E vs m = some m₁ →
@@ -369,8 +433,7 @@ theorem bindParams_keeps : ∀ (ps : List (C.ident × C.typ)) {E : List (Nat × 
       | _ :: _, [], h => simp [bindParams] at h
 
 /-- A call of a function without inner lifetimes is local: it only depends on the old bytes in its log. -/
-theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_body = [])
-    (hp : flatParams N f) (n : Nat) (vs : List Val) : Local (runFun N Λ φ n f vs) := by
+theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_body = []) (n : Nat) (vs : List Val) : Local (runFun N Λ φ n f vs) := by
   intro m v m₄ L h
   unfold runFun at h
   obtain ⟨_, hh, h⟩ := Option.bind_eq_some_iff.mp h
@@ -416,7 +479,7 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
       exact hnew k hk s (List.mem_of_mem_take hs)) hf
     refine (((h₁.trans h₂).trans h₃).trans h₄).mono fun b o hb h => ?_
     exact Writes.settle.mpr (Writes.before.mpr
-      ⟨by simpa using h, Pos.lt_le_trans hb hk⟩)
+      ⟨Writes.append.mpr (.inr (by simpa using h)), Pos.lt_le_trans hb hk⟩)
   · have none : ∀ o k p, ¬ Mem.perm m₄ b o k p := by
       intro o k p hp
       obtain ⟨hp, hout⟩ := Mem.perm_free_list hf hp
@@ -438,10 +501,13 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
   · let G : Block → Int → Prop := fun b o => F b o ∨ ¬ Pos.lt b m.nextblock
     have hG : Agree G m m' := hs.mono fun b o hv h => h.resolve_right fun h => h hv
     obtain ⟨g₁, e₁⟩ := ag₁ G m' hG
-    obtain ⟨m₂', e₂, g₂⟩ := (bindParams_local (W := fun _ _ => False) f.fd_params hb).2 hp _ g₁
+    obtain ⟨m₂', e₂, g₂⟩ := (bindParams_local (W := fun _ _ => False) f.fd_params hb).2 (fun b o h => by
+        by_cases hv : Pos.lt b m.nextblock
+        · exact .inl (hr b o (Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inl h), hv⟩)))
+        · exact .inr hv) _ g₁
     obtain ⟨m₃', e₃, g₃⟩ := ag₃ G m₂' g₂ (fun b o h => by
         by_cases hv : Pos.lt b m.nextblock
-        · exact .inl (hr b o (Reads.settle.mpr (Reads.before.mpr ⟨h, hv⟩)))
+        · exact .inl (hr b o (Reads.settle.mpr (Reads.before.mpr ⟨Reads.append.mpr (.inr h), hv⟩)))
         · exact .inr hv) (fun _ _ h => absurd h Writes.nil)
     obtain ⟨o', ho', hx'⟩ := Option.bind_eq_some_iff.mp e₃
     obtain ⟨m₄', e₄, g₄⟩ := free_list_same g₃ hf
@@ -456,19 +522,19 @@ theorem runFun_local (hφ : LocalOracle φ) {f : C.fundef} (hn : nested f.fd_bod
       rw [hd]
       exact Option.bind_eq_some_iff.mpr ⟨_, e₄, rfl⟩
     · rcases Writes.before.mp (Writes.settle.mp h) with ⟨h, _⟩
-      exact .inr h
+      exact .inr ((Writes.append.mp h).resolve_left (paramReads_writes _ _))
 
 /-- The functions that a unit has after the passes. -/
-def Plain (N : Names) (code : Block → Option C.fundef) : Prop :=
-  ∀ b f, code b = some f → nested f.fd_body = [] ∧ flatParams N f
+def Plain (code : Block → Option C.fundef) : Prop :=
+  ∀ b f, code b = some f → nested f.fd_body = []
 
 /-- Every call by a budgeted oracle is local. -/
-theorem call_local {code : Block → Option C.fundef} (hc : Plain N code) :
+theorem call_local {code : Block → Option C.fundef} (hc : Plain code) :
     ∀ n, LocalOracle (call N Λ code n)
   | 0 => fun _ _ _ => .none
   | n+1 => fun b _ vs => by
       simp only [call]
       refine After.fixed fun f hf => After.fixed fun _ _ => ?_
-      exact runFun_local (call_local hc n) (hc b f hf).1 (hc b f hf).2 n vs
+      exact runFun_local (call_local hc n) (hc b f hf) n vs
 
 end LCC.AArch64.Cparser.CSemantics.Objects

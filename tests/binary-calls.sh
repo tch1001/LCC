@@ -6,11 +6,12 @@
 # the validator of the linked image alone supports, after -run and -run-image
 # those which need conditions on the run of the Asm, as stores through
 # pointers to local variables and calls through function pointers do. After
-# -print and -run-print come those which call functions of the C library. The
-# default covers calls, recursion, switch, 64-bit arithmetic, global
+# -print and -run-print come those which call functions of the C library,
+# after -static those with a long run, which is not made here. The default
+# covers calls, recursion, switch, 64-bit arithmetic, floating point, global
 # variables with addresses in their initializers, arrays and structures on
-# the stack, pointers into them, tables of functions and the earlier single
-# functions.
+# the stack, pointers into them, tables of functions, calls of printf and the
+# earlier single functions. The test is compiled, see tests/lean-native.sh.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 lcc=${LCC:-.lake/build/bin/lcc}
@@ -19,13 +20,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 if [ $# = 0 ]; then set -- 01 02 03 04 05 06 07 08 16 17 20 24 26 29 32 34 \
-  tests/binary/pc32.c -image 13 23 25 28 33 35 -run 10 12 -run-image 09 31 \
-  -print 14 -run-print 27 30; fi
+  tests/binary/pc32.c -image 13 18 23 25 28 33 35 -run 10 12 -run-image 09 31 \
+  -print 14 15 56 59 64 69 73 83 -run-print 27 30 36 52 70 71 74 81 \
+  -static 38 40 41 43 47 60; fi
 lake env lean tests/BinaryCalls.lean
+tests/lean-native.sh tests/BinaryCallsFiles.lean "$work/check"
 pairs=()
 mode=pair
 for number in "$@"; do
-  case $number in -pair|-image|-run|-run-image|-print|-run-print) mode=${number#-}; continue ;; esac
+  case $number in -pair|-image|-run|-run-image|-print|-run-print|-static) mode=${number#-}; continue ;; esac
   case $number in
     *.c) src=$number ;;
     *) src=$(ls tests/c/"$number"_*.c) ;;
@@ -37,9 +40,9 @@ for number in "$@"; do
     image="$path$model"
     "$lcc" -stdlib "$runtime" "$model" "$path.o" -o "$image"
     status=0
-    "$image" > "$image.out" || status=$?
+    [ $mode = static ] || "$image" > "$image.out" || status=$?
     printf '%d\n' "$status" > "$image.status"
     pairs+=("$mode" "$src" "$path.i" "$path.o" "$image" "$image.status" "$image.out")
   done
 done
-lake env lean --run tests/BinaryCallsFiles.lean "${pairs[@]}"
+"$work/check" "${pairs[@]}"
