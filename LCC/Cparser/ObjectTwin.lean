@@ -109,27 +109,52 @@ end LCC.Mem
 namespace LCC.Cparser.CSemantics.Objects.Temp
 open Mem (perm valid_block Beside Kept Wrote)
 
-/-- The new block `b` of `n` bytes holds what `a` holds from `d` on. -/
-structure Twin (w : World) (a b : Block) (d n : Int) (m m' : Mem) : Prop where
+/-- `b` is a block of `n` bytes that the right side does not have. -/
+structure New (w : World) (b : Block) (n : Int) (m : Mem) : Prop where
   inj : Mem.inject w.map m w.right
   old : ∀ c, valid_block w.left c → valid_block m c
   fresh : w.map b = none
   valid : valid_block m b
   room : ∀ o k p, perm m b o k p → 0 ≤ o ∧ o < n
+
+/-- The new block `b` of `n` bytes holds what `a` holds from `d` on. -/
+structure Twin (w : World) (a b : Block) (d n : Int) (m m' : Mem) : Prop extends New w b n m where
   right : Beside a w.right m'
   same : ∀ o, 0 ≤ o → o < n → memval_inject w.map (ZMap.get o (PMap.get b m.mem_contents))
     (ZMap.get (o + d) (PMap.get a m'.mem_contents))
 
 variable {w : World} {a b c : Block} {d n q : Int} {m m₁ m₂ m' m₁' : Mem} {vl vl' : List Memval}
 
+theorem New.kept (h : New w b n m) (hk : Kept b m m₁) : New w b n m₁ where
+  inj := hk.inject w.ren h.inj h.fresh
+  old c hc := hk.blocks c (h.old c hc)
+  fresh := h.fresh
+  valid := hk.blocks b h.valid
+  room o k p hp := h.room o k p ((hk.perm h.valid).mp hp)
+
+/-- A block that was just made. -/
+theorem New.alloc (h : New w b n m) {k : Int} (ha : Mem.alloc m 0 k = (m₁, c)) : New w c k m₁ where
+  inj := (Kept.fresh ha (.refl c m₁) b).inject w.ren h.inj h.fresh
+  old e he := Mem.valid_block_alloc _ _ _ _ _ ha e (h.old e he)
+  fresh := h.inj.mi_freeblocks c (Mem.fresh_block_alloc _ _ _ _ _ ha)
+  valid := Mem.valid_new_block _ _ _ _ _ ha
+  room o p' p hp := by
+    have := Mem.perm_alloc_inv _ _ _ _ _ ha _ _ _ _ hp
+    rwa [if_pos rfl] at this
+
+/-- Nothing is written to it yet. -/
+theorem New.twin (h : New w c n m₁) {k : Int} (ha : Mem.alloc m 0 k = (m₁, c)) (hr : Beside a w.right m') (d : Int) :
+    Twin w a c d n m₁ m' where
+  toNew := h
+  right := hr
+  same o _ _ := by
+    rw [Mem.alloc_contents _ _ _ _ _ ha, Mem.alloc_result _ _ _ _ _ ha, PMap.gss, ZMap.gi]
+    exact .undef _
+
 /-- The same bytes are written to both. -/
 theorem Twin.write (h : Twin w a b d n m m') (hl : Wrote m b q vl m₁) (hr : Wrote m' a (q + d) vl' m₁')
     (hv : ListForall2 (memval_inject w.map) vl vl') : Twin w a b d n m₁ m₁' where
-  inj := hl.beside.kept.inject w.ren h.inj h.fresh
-  old c hc := hl.beside.kept.blocks c (h.old c hc)
-  fresh := h.fresh
-  valid := hl.beside.kept.blocks b h.valid
-  room o k p hp := h.room o k p (hl.beside.perm.mp hp)
+  toNew := h.toNew.kept hl.beside.kept
   right := h.right.trans hr.beside
   same o h₁ h₂ := by
     rw [hl.contents, hr.contents, PMap.gss, PMap.gss]
