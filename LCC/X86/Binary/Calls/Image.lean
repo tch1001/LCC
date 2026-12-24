@@ -181,7 +181,15 @@ def Image.pieces (u : Image) (init : List InitData) (a : Nat) (ys : Bytes) :
       some ⟨ps,fun bias hb => by rw [hb h.1]; exact h.2⟩
     else none
 
-def Image.allocate (u : Image) (id : Ident) :
+/-- Constants which share bytes with others, by the symbol table. The linker
+    keeps one copy of equal strings and of equal ends of strings. -/
+def Image.merged (u : Image) : List Ident :=
+  let xs := u.program.prog_defs.filterMap fun d => match d.2 with
+    | .Gvar v => if v.gvar_readonly then (u.at 1 d.1).map fun x => (d.1,x.val.1.addr,x.val.1.size) else none
+    | _ => none
+  (xs.filter fun x => xs.any fun y => decide (y.1 ≠ x.1 ∧ ¬ Separate x.2.1 x.2.2 y.2.1 y.2.2)).map Prod.fst
+
+def Image.allocate (u : Image) (merged : List Ident) (id : Ident) :
     Option {v : Calls.Var // v.id = id ∧ v.Holds u.program ∧ ∃ s g, u.Var v s g} :=
   match hs : Genv.find_symbol (Genv.globalenv u.program) id with
   | none => none
@@ -193,7 +201,7 @@ def Image.allocate (u : Image) (id : Ident) :
       | some ⟨ps,hp⟩ =>
         if h : (x.gvar_volatile = false ∧ (x.gvar_readonly = false → g.flags = 6)) ∧
             ∀ r ∈ relocations u.exe, r.kind ≠ 8 → Separate s.addr s.size r.addr 8 then
-          some ⟨⟨id,b,s.addr,x.gvar_init,ps⟩,rfl,⟨hs,x,hg,h.1.1,rfl⟩,s,g,hl,
+          some ⟨⟨id,b,s.addr,x.gvar_init,ps,decide (id ∈ merged)⟩,rfl,⟨hs,x,hg,h.1.1,rfl⟩,s,g,hl,
             fun y hy hr => by
               have : some x = some y := hg.symm.trans hy
               cases this
@@ -224,7 +232,7 @@ structure Image.Table (u : Image) (T : List Calls.Fn) (V : List Calls.Var) : Pro
 
 def Image.table (u : Image) : Option (List Calls.Fn × List Calls.Var) :=
   match collect (key := Fn.id) (u.describe (proposals u.program) ⟨u.imports,rfl⟩) (definedIds u.program),
-      collect (key := Var.id) u.allocate (variableIds u.program) with
+      collect (key := Var.id) (u.allocate u.merged) (variableIds u.program) with
   | some T, some V => if certified u.program T.val V.val then some (T.val,V.val) else none
   | _, _ => none
 

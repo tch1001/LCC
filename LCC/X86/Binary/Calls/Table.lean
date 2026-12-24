@@ -179,7 +179,7 @@ def allocate (u : Input) (id : Ident) :
     match hg : Genv.find_var_info (Genv.globalenv u.program) b, locateData u id with
     | some g, some ⟨s,hl⟩ =>
       if h : g.gvar_volatile = false then
-        some ⟨⟨id,b,s.exe.addr,g.gvar_init,plain (s.exe.bytes u.exe)⟩,rfl,⟨hs,g,hg,h,rfl⟩,s,hl,rfl,rfl⟩
+        some ⟨⟨id,b,s.exe.addr,g.gvar_init,plain (s.exe.bytes u.exe),false⟩,rfl,⟨hs,g,hg,h,rfl⟩,s,hl,rfl,rfl⟩
       else none
     | _, _ => none
 

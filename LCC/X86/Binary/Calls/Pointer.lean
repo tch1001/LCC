@@ -161,12 +161,21 @@ theorem Facts.compare_step {E : Env} {ge : genv} (good : E.Good ge) {rs m s f k 
     (sp : rsp ∉ touched i ops) (next : f.Reaches (k+1) (A.after i ops) pc')
     (hx : exec ge fn i rs m = .Next rs' m') (choices : Nat → Flags) :
     ∃ t, Steps E.Stop choices s (emits.map fun p : Nat => E.at f p) t ∧ Match E (.State rs' m') t := by
-  refine h.lowered_step good formed low code sp (fun r hr => ?_) next hx choices
-  have hr : Comparable E.vars rs (rs (.IR r)) := by
-    unfold Fair at fair
-    have : access i = none := by cases i <;> first | rfl | exact absurd rfl kind
-    rw [this] at fair
-    exact fair.1 r hr
+  unfold Fair at fair
+  have : access i = none := by cases i <;> first | rfl | exact absurd rfl kind
+  rw [this] at fair
+  refine h.lowered_step good formed low code sp (fun r hr => ?_) (fun a b e => ?_) next hx choices
+  case refine_2 =>
+    have := fair.2.2 a b e
+    unfold Parted at this
+    unfold Unjoined
+    split
+    · next hp hq =>
+      rw [hp, hq] at this
+      rw [good.joined, good.joined]
+      exact this
+    · trivial
+  have hr : Comparable E.vars rs (rs (.IR r)) := fair.1 r hr
   cases hv : rs (.IR r) with
   | Vptr b o =>
     rw [hv] at hr
