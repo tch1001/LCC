@@ -48,6 +48,25 @@ example {σ σ₁ σ₂ σ₃ : Cells} {W : Foot} {R Q : Slots} {r : Slot} {d e 
   obtain ⟨d', hd, h₃⟩ := h.moved r hr hq
   exact (h₃.trans (F d' (h₁.symm.trans hd)).symm).trans (by rw [← bump_add]; exact h₂.shift d)
 
+/-- A memory with the integer of a slot moved shows the moved cells, and
+    two moves are one. -/
+example (r : Slot) (d e : Int) (m : Mem) : view (shift r e (shift r d m)) = view (shift r (d + e) m) := by
+  rw [view_shift, view_shift, view_shift, bump_add]
+
+/-- Moving an integer changes no permission and creates no block. -/
+example (r : Slot) (d : Int) (m : Mem) :
+    (shift r d m).mem_access = m.mem_access ∧ (shift r d m).nextblock = m.nextblock :=
+  ⟨shift_access r d m, shift_next r d m⟩
+
+/-- A slot that a log only updates is not in the footprint of the bytes
+    read or set, and is among the bytes modified. -/
+example (m m₁ : Mem) (Z : Cparser.CSemantics.Objects.Log) (r : Slot) (h : Ups m Z r) (b : Block) (o : Int)
+    (hb : r.has b o) : Wr m m₁ Z b o := Ups.cov b o ⟨r, h, hb⟩
+
+/-- Two logs without a conflict update the same slots or disjoint ones. -/
+example (X Y : Cparser.CSemantics.Objects.Log) (h : Cparser.CSemantics.Objects.apart X Y = true) (r q : Slot)
+    (hr : Upd X r) (hq : Upd Y q) (hm : Meets r q) : r = q := apart_slots h hr hq hm
+
 end LCC.Cfrontend.C2CProof.Objects.SlotTests
 
 open LCC.Cfrontend.C2CProof.Objects in
@@ -72,3 +91,29 @@ open LCC.Cfrontend.C2CProof.Objects in
 #print axioms tr_fine
 open LCC.Cfrontend.C2CProof.Objects in
 #print axioms expr_runs
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms Carried.exists
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms Carried.rebase
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms Carried.merged
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms cover_at
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms cover_keep
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms view_shift
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms unseen_of
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms call_shifts
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms call_bumped
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms Realizes.cong
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms site_local
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms site_serves
+open LCC.Cfrontend.C2CProof.Objects in
+#print axioms site_arena
