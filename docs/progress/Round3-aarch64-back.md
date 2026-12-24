@@ -148,7 +148,7 @@ single encodings with LLVM's.
 
 | check | result |
 |---|---|
-| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel | 90 programs: 85 compiled (12 of them without a static stack bound), 77 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
+| `tests/aarch64-elf.sh`: `tests/c` and `tests/aarch64-elf` to ELF files without assembler and linker, run in Unicorn (QEMU's CPU) with a small kernel | 89 programs: 85 compiled (12 of them without a static stack bound), 77 agree with gcc, 5 with CompCert for x86-64, 3 differ; 4 refused |
 | `tests/aarch64-executable.sh`: the same from raw text with a proved output | 8 programs accepted (lane `aarch64-front` added 3), all agree |
 | `tests/aarch64-words.py`: words against LLVM's for the printed text, 88 programs | Linux 35,698 words agree, macOS 36,084, none differ |
 | `tests/aarch64-exec.py`: single random instructions against Unicorn, 3 runs of 150,000 | 105,097 agree in the last run, none differ in any; the rest is undecodable, faults in Unicorn, or is BFM, which is undefined here and never emitted |
