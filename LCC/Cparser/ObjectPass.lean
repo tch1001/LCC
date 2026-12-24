@@ -519,8 +519,8 @@ def fits (p : C.program) (os : List Object) : Bool :=
   let used := os.flatMap Object.mentions
   let used' := (os.map (lowerObject N base)).flatMap Object.mentions
   all.all (fun o => decide (o.stamp < base)) && (functions p).all (placed N base) &&
-    ((all.map (lowerObject N base)).flatMap objectLiterals).eraseDups ==
-      (all.flatMap objectLiterals).eraseDups &&
+    distinct ((all.map (lowerObject N base)).flatMap objectLiterals) ==
+      distinct (all.flatMap objectLiterals) &&
     ((declarations p).all fun i =>
       (used'.map (·.1.stamp)).contains i == (used.map (·.1.stamp)).contains i) &&
     let seen := (os ++ imported (used.map (·.1.stamp)) (os.map Object.stamp) p).map Object.stamp

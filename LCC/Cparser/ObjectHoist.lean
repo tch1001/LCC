@@ -56,6 +56,19 @@ def number : C.exp → Bool
   | .mk (.ESizeof _) _ | .mk (.EAlignof _) _ => true
   | _ => false
 
+def isBool : Ctypes.type → Bool
+  | .Tint .IBool _ _ => true
+  | _ => false
+
+/-- No argument becomes a `_Bool`, so that no conversion uses a pointer. -/
+def direct (t : C.typ) : Bool :=
+  match (N.type t).map Cop.classify_fun with
+  | some (.fun_case_f ts _ _) => ts.all (!isBool ·)
+  | _ => false
+
+/-- The conversion of the argument to its parameter does not depend on the memory. -/
+def steady (plain : Bool) (a : C.exp) : Bool := number a || (plain && quiet N a)
+
 /-- The operator stores in the left operand. -/
 def stores (op : C.binary_operator) : Bool :=
   match Scalars.binary op with
@@ -97,16 +110,17 @@ def out : C.exp → List C.exp × C.exp
   | .mk (.EConditional c a b) t =>
       ((out c).1, .mk (.EConditional (out c).2 (settled N a (out a)) (settled N b (out b))) t)
   | .mk (.ECall f as) t =>
-      if cross (quiet N (out f).2) [] (out f).2 (outList as).1 then
-        ((out f).1 ++ (outList as).1, .mk (.ECall (out f).2 (outList as).2) t)
+      if cross (quiet N (out f).2) [] (out f).2 (outList (direct N f.etyp) as).1 then
+        ((out f).1 ++ (outList (direct N f.etyp) as).1, .mk (.ECall (out f).2 (outList (direct N f.etyp) as).2) t)
       else ([], .mk (.ECall f as) t)
   | e => ([], e)
 
-def outList : List C.exp → List C.exp × List C.exp
+/-- `plain` arguments do not become a `_Bool`. -/
+def outList (plain : Bool) : List C.exp → List C.exp × List C.exp
   | [] => ([], [])
   | a :: as =>
-      if cross (number (out a).2) (out a).1 (out a).2 (outList as).1 then
-        ((outList as).1 ++ (out a).1, (out a).2 :: (outList as).2)
+      if cross (steady N plain (out a).2) (out a).1 (out a).2 (outList plain as).1 then
+        ((outList plain as).1 ++ (out a).1, (out a).2 :: (outList plain as).2)
       else ([], a :: as)
 
 /-- The assignments to a literal and its object. -/
@@ -701,7 +715,8 @@ theorem more_hoisted {xs ys : List C.exp} {q q' : Mem → Option (Out Val)}
 
 theorem call_hoisted {φ : Oracle} {t : Ctypes.type} {xs ys : List C.exp} {f f' : Mem → Option (Out Item)}
     {as as' : Mem → List Ctypes.type → Option (Out (List Val))} (hf : Hoisted Γ xs f f')
-    (ha : ∀ ts, Hoisted Γ ys (as · ts) (as' · ts)) (hc : Cross [] (fun m => rvalue K t (f' m)) ys) :
+    (ha : ∀ ts r cc, Cop.classify_fun t = .fun_case_f ts r cc → Hoisted Γ ys (as · ts) (as' · ts))
+    (hc : Cross [] (fun m => rvalue K t (f' m)) ys) :
     Hoisted Γ (xs ++ ys) (fun m => evalCall K φ t (f m) as) (fun m => evalCall K φ t (f' m) as') := by
   intro m i m₂ Z h
   obtain ⟨⟨v, m₁, X⟩, h₁, h⟩ := Option.bind_eq_some_iff.mp h
@@ -717,7 +732,7 @@ theorem call_hoisted {φ : Oracle} {t : Ctypes.type} {xs ys : List C.exp} {f f' 
       obtain ⟨h, hap⟩ := of_guard id h
       obtain ⟨⟨w, _, W⟩, h₆, h⟩ := Option.bind_eq_some_iff.mp h
       cases h
-      obtain ⟨m₃, L₂, Y', p₂, h₄, hY⟩ := ha ts m₁ _ _ _ h₂
+      obtain ⟨m₃, L₂, Y', p₂, h₄, hY⟩ := ha ts r cc hcl m₁ _ _ _ h₂
       have ha' : apart (settle [] ++ X') L₂ := apart_settled
         (apart_less hX.drop (fun a h => hY.cover a (List.mem_append_left _ h)) hap)
       obtain ⟨m₄, m₅, L, X'', q₁, q₂, h₅, hlog, he⟩ := hc.run (m := m₀) rfl h₃ p₂ ha'
@@ -838,6 +853,57 @@ theorem number_converted {a : C.exp} (h : number a) (s t : Ctypes.type) :
     revert e; unfold Vptrofs; split <;> exact nofun
   | _ => simp [number] at h
 
+/-- Only a conversion to `_Bool` looks at the memory. -/
+theorem cast_quiet {t : Ctypes.type} (ht : isBool t = false) (v : Val) (s : Ctypes.type) (m m' : Mem) :
+    Cop.sem_cast v s t m = Cop.sem_cast v s t m' := by
+  cases v with
+  | Vptr b o =>
+    have : Cop.classify_cast s t ≠ .cast_case_i2bool ∧ Cop.classify_cast s t ≠ .cast_case_l2bool := by
+      unfold Cop.classify_cast
+      split <;> (repeat' split) <;> simp_all [isBool]
+    simp only [Cop.sem_cast]
+    split <;> simp_all
+  | _ => simp only [Cop.sem_cast]
+
+theorem quiet_converted {a : C.exp} (h : quiet Γ.names a) {s t : Ctypes.type} (hs : Γ.type a = some s)
+    (ht : isBool t = false) : Quiet (fun m => converted Γ.names.toComposites s t (eval Γ m a)) := by
+  obtain ⟨r, hr⟩ := quiet_quiet h hs
+  refine ⟨r.bind fun v => Cop.sem_cast v s t Mem.empty, fun m => ?_⟩
+  have hr := hr m
+  dsimp only at hr ⊢
+  simp only [converted, hr]
+  cases r with
+  | none => rfl
+  | some v =>
+    simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, cast_quiet ht v s m Mem.empty]
+    cases Cop.sem_cast v s t Mem.empty <;> rfl
+
+/-- The default conversions give no `_Bool`. -/
+theorem further_direct {t : Ctypes.type} {as : List C.exp} {us : List Ctypes.type} (h : Γ.further t as = some us) :
+    us.all (!isBool ·) := by
+  have key : ∀ (es : List C.exp) us, es.mapM (fun e => (Γ.type e).map Ctypes.default_argument_conversion) = some us →
+      us.all (!isBool ·) := by
+    intro es
+    induction es with
+    | nil => intro us h; cases h; rfl
+    | cons e es ih =>
+      intro us h
+      rw [List.mapM_cons] at h
+      obtain ⟨u, hu, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨us, hus, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      obtain ⟨x, _, rfl⟩ := Option.map_eq_some_iff.mp hu
+      rw [List.all_cons, ih us hus, Bool.and_true]
+      cases x with
+      | Tint sz _ _ => cases sz <;> rfl
+      | _ => rfl
+  unfold Ctx.further at h
+  split at h
+  · split at h
+    · exact key _ _ h
+    · cases h; rfl
+  · cases h; rfl
+
 /-- A part that does not depend on the memory. -/
 theorem Hoisted.step {γ : Type} {x : Option γ} {xs : List C.exp} {c c' : γ → Mem → Option (Out α)}
     (h : ∀ a, x = some a → Hoisted Γ xs (c a) (c' a)) :
@@ -930,35 +996,45 @@ theorem out_spec : ∀ e : C.exp, Γ.type (out Γ.names e).2 = Γ.type e ∧
         · rw [if_neg hc]; exact ⟨rfl, .none _⟩
   | .mk (.ECall f as) t => by
       obtain ⟨hf, h₁⟩ := out_spec f
-      obtain ⟨ha, h₂⟩ := outList_spec as
+      obtain ⟨ha, h₂⟩ := outList_spec (direct Γ.names f.etyp) as
       simp only [out]
       split
       · rename_i hc
         refine ⟨rfl, ?_⟩
         simp only [eval, hf, further_map, ha]
-        refine .step fun tf ht => .step fun us _ => call_hoisted h₁ (fun ts => h₂ _)
+        refine .step fun tf ht => .step fun us hu => call_hoisted h₁ (fun ts _ _ hts => h₂ _ fun hd => by
+            simp only [direct, show Γ.names.type f.etyp = some tf from ht, Option.map_some, hts] at hd
+            rw [List.all_append, hd, further_direct ((further_map Γ tf as).trans hu)]; rfl)
           (cross_run hc (fun h => rvalue_moves (eval_moves _ h)) fun h => quiet_quiet h (hf.trans ht))
       · exact ⟨rfl, .none _⟩
 
-theorem outList_spec : ∀ as : List C.exp, (outList Γ.names as).2.map (fun e => Γ.names.type e.etyp) =
+theorem outList_spec (plain : Bool) : ∀ as : List C.exp, (outList Γ.names plain as).2.map (fun e => Γ.names.type e.etyp) =
       as.map (fun e => Γ.names.type e.etyp) ∧
-    ∀ ts, Hoisted Γ (outList Γ.names as).1 (evalArgs Γ · as ts) (evalArgs Γ · (outList Γ.names as).2 ts)
-  | [] => by simp only [outList]; exact ⟨by trivial, fun _ => .none _⟩
+    ∀ ts, (plain = true → ts.all (!isBool ·) = true) →
+      Hoisted Γ (outList Γ.names plain as).1 (evalArgs Γ · as ts) (evalArgs Γ · (outList Γ.names plain as).2 ts)
+  | [] => by simp only [outList]; exact ⟨by trivial, fun _ _ => .none _⟩
   | a :: as => by
       obtain ⟨ha, h₁⟩ := out_spec a
-      obtain ⟨hs, h₂⟩ := outList_spec as
+      obtain ⟨hs, h₂⟩ := outList_spec plain as
       simp only [outList]
       split
       · rename_i hc
-        refine ⟨by simp only [List.map_cons, hs]; congr 1, fun ts => ?_⟩
+        refine ⟨by simp only [List.map_cons, hs]; congr 1, fun ts hp => ?_⟩
         cases ts with
         | nil => simp only [evalArgs]; exact fun _ _ _ _ h => nomatch h
         | cons t ts =>
           simp only [evalArgs, ha]
           refine .step fun s hs => more_hoisted
-            (h₁.op (f := converted _ s t) (fun _ _ _ h => converted_ref h) rfl) (h₂ ts)
-            (cross_run hc (fun h => converted_moves (eval_moves _ h)) fun h => number_converted h s t)
-      · exact ⟨rfl, fun _ => .none _⟩
+            (h₁.op (f := converted _ s t) (fun _ _ _ h => converted_ref h) rfl)
+            (h₂ ts fun h => by have := hp h; rw [List.all_cons, Bool.and_eq_true] at this; exact this.2)
+            (cross_run hc (fun h => converted_moves (eval_moves _ h)) fun h => by
+              simp only [steady, Bool.or_eq_true, Bool.and_eq_true] at h
+              rcases h with h | ⟨h', h⟩
+              · exact number_converted h s t
+              · have := hp h'
+                rw [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at this
+                exact quiet_converted h (ha.trans hs) this.1)
+      · exact ⟨rfl, fun _ _ => .none _⟩
 
 theorem outLiteral_spec : ∀ (e : C.exp) (xs : List C.exp) (id : C.ident),
     outLiteral Γ.names e = some (xs, id) → ∀ t, Hoisted Γ xs (fun m => rvalue Γ.names.toComposites t (eval Γ m e))

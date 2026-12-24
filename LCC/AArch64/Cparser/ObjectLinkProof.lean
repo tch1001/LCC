@@ -237,8 +237,8 @@ theorem validate_runLinked (hX : X.Natural) {p q : C.program} {N₀ : Names} (hc
       simp only [List.flatMap_eq_nil_iff, builtins, List.mem_filterMap, Option.map_eq_some_iff]
       rintro _ ⟨_, _, _, _, rfl⟩
       rfl
-    have hl : ((as ++ externals p as).flatMap objectLiterals).eraseDups =
-        ((bs ++ externals q bs).flatMap objectLiterals).eraseDups := by
+    have hl : distinct ((as ++ externals p as).flatMap objectLiterals) =
+        distinct ((bs ++ externals q bs).flatMap objectLiterals) := by
       simp only [List.flatMap_append, none, List.append_nil, hl]
     obtain ⟨I, f, hI, hf, h⟩ := runLinked_iff.mp h
     have hI₀ := hI

@@ -14,7 +14,9 @@
 # With LIBRARY=1 the default is tests/c, and the text includes the C library of
 # tests/aarch64-elf/include/start.h, such as printf and malloc, and then the
 # program. No run of the source. tests/aarch64-executable.txt lists the
-# programs that are accepted.
+# programs that are accepted. Two of them convert numbers that are too large to
+# int. C leaves this undefined and the processors differ, so nothing is
+# compared.
 #
 #   JOBS=<n>   compilations in parallel (default 4)
 set -uo pipefail
@@ -80,7 +82,14 @@ if [ "$all" = 1 ]; then
   diff "$repo/tests/aarch64-executable.txt" <(printf '%s\n' "${programs[@]%%=*}") ||
     { echo "tests/aarch64-executable.txt has other programs"; bad=1; }
 fi
-python3 "$repo/tests/aarch64-elf.py" "$work" "${programs[@]}" || bad=1
+defined=()
+for item in "${programs[@]}"; do
+  case $LIBRARY${item%%=*} in
+    147_spectralnorm|157_floatconv) echo "${item%%=*}: undefined conversion, not compared" ;;
+    *) defined+=("$item") ;;
+  esac
+done
+python3 "$repo/tests/aarch64-elf.py" "$work" "${defined[@]}" || bad=1
 # Programs for any stack, with little of it.
 free=()
 for item in "${programs[@]}"; do

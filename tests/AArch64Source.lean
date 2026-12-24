@@ -194,9 +194,45 @@ def because [ABI] (T : AArch64.Cfrontend.C2CProof.Objects.Table) (f : C.fundef) 
   | _, _ => "the type of a variable"
 end
 
+section
+open AArch64.Cparser.CSemantics (Objects.names Objects.objects Objects.externals Objects.functions Objects.distinct
+  Objects.validateObject Objects.objectLiterals)
+open AArch64.Cparser.CSemantics.Objects.Temp
+open FrontendHook LCC.Cparser.Diagnostics
+
+/-- Where the driver's passes and the normal form of `Objects.Temp` differ. -/
+def unlike [ABI] (opts : FrontendHook.Options) (name : String) (c : Capture) : List String := Id.run do
+  let .ok (_, d) := Diag.run ((AArch64.Cparser.Elab.elab_file c.parsed).run (elabInput opts.flags name))
+    (DiagState.reset { opts.diagnostics with messages := #[] }) | return ["Elab"]
+  let .ok (t, _) := traceTransforms opts.flags initialEnvironment.1 c.tr.elabState c.typed d | return ["the passes"]
+  let some N := Objects.names c.typed {} | return ["types"]
+  let p := hide N c.typed
+  let some N := Objects.names p {} | return ["types"]
+  let some os := Objects.objects p | return ["definitions"]
+  let base : Plan := ⟨top p, true⟩
+  let all := os ++ Objects.externals p os
+  let mut out := []
+  for f in Objects.functions p do
+    unless placed N base f do out := s!"the objects of {f.fd_name.name}" :: out
+  unless Objects.distinct ((all.map (lowerObject N base)).flatMap Objects.objectLiterals) ==
+      Objects.distinct (all.flatMap Objects.objectLiterals) do out := "literals" :: out
+  if out != [] then return out.reverse
+  unless fits N base p os do return ["functions that are called"]
+  let r := lowerProgram N base p
+  match Objects.names r {}, Objects.names t.result.program {}, Objects.objects r, Objects.objects t.result.program with
+  | some N, some N', some as, some bs =>
+    for (a, b) in as.zip bs do
+      unless Objects.validateObject N N' a b do out := (match a with
+        | .function f => f.fd_name.name
+        | .variable x .. | .external x _ => x.name) :: out
+    return out.reverse
+  | _, _, _, _ => return ["types"]
+end
+
 /-- What `linkedPasses` does not accept. -/
 def rejected [ABI] (opts : FrontendHook.Options) (temps : Bool) (name : String) (c : Capture) : String :=
-  if !unitPasses temps opts name c then "C-to-C passes" else
+  if !unitPasses temps opts name c then
+    "C-to-C passes" ++ (if temps then ": " ++ ", ".intercalate (unlike opts name c) else "") else
   let T := Cfrontend.C2CProof.Objects.tableOf c.tr.c2cState c.tr.cAst
     (Cfrontend.C2CProof.Objects.interned c.tr.c2cState.atoms c.tr.cAst)
   let functions := match Cparser.CSemantics.Objects.names c.tr.cAst T.names with

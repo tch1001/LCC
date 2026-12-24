@@ -96,8 +96,8 @@
 56_overflow linux calls, expanded 65584
 57_floatconv apple refused: undefined, or a function without a model
 57_floatconv linux refused: undefined, or a function without a model
-58_switch apple refused: C-to-C passes
-58_switch linux refused: C-to-C passes
+58_switch apple refused: C-to-C passes: duff
+58_switch linux refused: C-to-C passes: duff
 59_statemachine apple calls, expanded 65632
 59_statemachine linux calls, expanded 65600
 60_recursion apple refused: undefined, or a function without a model

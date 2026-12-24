@@ -12,7 +12,7 @@ import LCC.Cparser.ObjectProgram
 
 namespace LCC.Cparser.ElabProof.Objects
 
-open CSemantics.Objects (Out Model reserve protect bytes events builtinNames)
+open CSemantics.Objects (Out Model reserve protect bytes distinct events builtinNames)
 open Scalars (machineType)
 
 /-! ## Declarations at file scope -/
@@ -497,7 +497,7 @@ def calleeAt (bs : List (Block × Object)) (b : Block) : Option Callee :=
 def Table.image (T : Table) (os : List Object) : Option Image := do
   let ce ← ok (Ctypes.build_composite_env T.defs)
   guard (os.map Object.symbol).Nodup
-  let cs := (os.flatMap (Object.literals ce)).eraseDups
+  let cs := distinct (os.flatMap (Object.literals ce))
   let ts ← cs.mapM bytes
   let ps := os.map (Object.extent ce)
   let (bs, m) ← reserve (ps.map (·.1) ++ ts.map fun t => (t.length : Int)) Mem.empty

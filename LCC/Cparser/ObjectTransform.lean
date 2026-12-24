@@ -65,7 +65,7 @@ def validate (p q : C.program) (N₀ : Names := {}) : Bool :=
   | some N, some N', some as, some bs =>
       N.defs == N'.defs && validateObjects N N' as bs &&
         validateObjects N N' (externals p as) (externals q bs) &&
-        (as.flatMap objectLiterals).eraseDups == (bs.flatMap objectLiterals).eraseDups &&
+        distinct (as.flatMap objectLiterals) == distinct (bs.flatMap objectLiterals) &&
         match mains p, mains q with
         | [f], [g] => validateFun N N' f g
         | _, _ => false
@@ -387,7 +387,7 @@ theorem functionAt_same {as bs : List Object} (h : validateObjects N N' as bs) (
 
 include hK in
 theorem place_same {as bs : List Object} (h : validateObjects N N' as bs)
-    (hl : (as.flatMap objectLiterals).eraseDups = (bs.flatMap objectLiterals).eraseDups) :
+    (hl : distinct (as.flatMap objectLiterals) = distinct (bs.flatMap objectLiterals)) :
     place N' bs = place N as := by
   have hlen : bs.length = as.length := by
     simpa using congrArg List.length (validateObjects_stamps h)
@@ -418,7 +418,7 @@ theorem image_same {p q : C.program} {N₀ N N' : Names} {as bs : List Object}
     (hp : names p N₀ = some N) (hq : names q N₀ = some N') (ha : objects p = some as)
     (hb : objects q = some bs) (hK : N'.toComposites = N.toComposites)
     (h : validateObjects N N' as bs)
-    (hl : (as.flatMap objectLiterals).eraseDups = (bs.flatMap objectLiterals).eraseDups)
+    (hl : distinct (as.flatMap objectLiterals) = distinct (bs.flatMap objectLiterals))
     {I : Image} (hI : image p N₀ = some I) :
     ∃ I', image q N₀ = some I' ∧ I.names = N ∧ I'.names = N' ∧ I'.layout = I.layout ∧
       I'.mem = I.mem ∧ ∀ n, call N' I.layout I'.code n = call N I.layout I.lowered.code n := by

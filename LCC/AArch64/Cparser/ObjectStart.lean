@@ -182,7 +182,7 @@ theorem place_steady {N : Names} {os : List Object} {gs : List Block} {Λ : Layo
   cases h
   have hsym : ∀ i b, ((os.map Object.stamp).zip (bs.take os.length)).lookup i = some b → b ∈ bs :=
     fun i b h => List.mem_of_mem_take (lookup_zip h)
-  have hlit : ∀ c b, (((os.flatMap objectLiterals).eraseDups).zip (bs.drop os.length)).lookup c =
+  have hlit : ∀ c b, ((distinct (os.flatMap objectLiterals)).zip (bs.drop os.length)).lookup c =
       some b → b ∈ bs := fun c b h => List.mem_of_mem_drop (lookup_zip h)
   have h₁ : Steady bs m₁ :=
     (reserve_steady _ steady_empty hr).subset fun b h => by simpa using h
