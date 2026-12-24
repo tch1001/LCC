@@ -633,6 +633,7 @@ import LCC.Driver.Integration.ObjectText
 import LCC.Driver.Integration.HeapText
 import LCC.Driver.Integration.HeapImage
 import LCC.Driver.Integration.ObjectWriter
+import LCC.Driver.Integration.WriterImage
 import LCC.Driver.PreprocessEnv
 import LCC.X86.Binary.Calls.Visit
 import LCC.X86.Binary.Calls.Image
@@ -640,6 +641,7 @@ import LCC.X86.Binary.Calls.ImageExternal
 import LCC.X86.Binary.Calls.Allocator
 import LCC.X86.Binary.Calls.Effect
 import LCC.X86.Binary.Calls.Change
+import LCC.X86.Binary.Calls.Strings
 import LCC.X86.AsmexpandProof.Library
 import LCC.X86.AsmexpandProof.OpenCheck
 import LCC.X86.AsmexpandProof.Raw

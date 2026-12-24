@@ -18,6 +18,7 @@
                  arguments than the function has parameters
     run, expanded N     Source.compileRun, as the call graph gives no bound for
                  the stack, and a run of the Mach program does
+    malloc, run, expanded N   Source.compileHeapRun, for texts that call malloc
     assembly     only Source.compileAsm accepts it, as a builtin function has no
                  expansion proof
     calls, assembly     the same for Source.compileCallsAsm
@@ -52,6 +53,7 @@ import LCC.AArch64.Integration.SourceExecutable
 import LCC.AArch64.Integration.SourceHeapOverflow
 import LCC.AArch64.Integration.SourceOverflow
 import LCC.Driver.Preprocess
+import LCC.Driver.PreprocessEnv
 
 namespace LCC.AArch64.SourceTest
 open LCC.AArch64.Integration LCC.Cparser
@@ -60,6 +62,10 @@ def budget : Nat := 1000000
 
 /-- For runs of the Mach program. -/
 def steps : Nat := 1000000000
+
+/-- `console` with `malloc` and `free`. -/
+def consoleHeap : LCC.AArch64.Cparser.CSemantics.Objects.Model :=
+  LCC.AArch64.Cparser.CSemantics.Objects.heap console.model
 
 /-- An accepted text comes with the equation that the theorem needs. -/
 inductive Verdict [ABI] (opts : FrontendHook.Options) (temps : Bool)
@@ -74,6 +80,9 @@ inductive Verdict [ABI] (opts : FrontendHook.Options) (temps : Bool)
   /-- `Source.compileRun_correct` applies. -/
   | run (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
       (_ : Source.compileRun console.model opts [] budget steps N env name source candidate temps = some (c, q, r, t))
+  /-- `Source.compileHeapRun_correct` applies. -/
+  | heap (N : Int) (c : Capture) (q : Asm.Program × Asm.Program) (r : Int32) (t : Trace)
+      (_ : Source.compileHeapRun opts [] budget steps N env name source candidate temps = some (c, q, r, t))
   /-- `Source.compileAsm_correct` applies. -/
   | assembly (c : Capture) (q : Asm.Program) (r : Int32) (t : Trace)
       (_ : Source.compileAsm console.model opts [] budget env name source candidate temps = some (c, q, r, t))
@@ -278,6 +287,13 @@ def verdict [ABI] (opts : FrontendHook.Options) (temps : Bool) (env : Preprocess
     match h' : compileWide (Pipeline.compile (pipeline opts [])) opts name c temps with
     | some q => .callsAssembly c q r t (Source.through_iff.mpr ⟨h, h'⟩)
     | none => .refused (rejected opts temps name c)
+  | none =>
+  match h : Source.read (Source.linked consoleHeap temps) opts budget env name source candidate with
+  | some (c, r, t) =>
+    let N := ((Stack.need consoleHeap steps (pipeline opts []) (wideSource c.tr)).getD 0 + 15) / 16 * 16
+    match h' : compileRun consoleHeap opts [] name c steps N temps (late := false) with
+    | some q => .heap N c q r t (Source.through_iff.mpr ⟨h, h'⟩)
+    | none => .refused (rejected opts temps name c)
   | none => .refused (reason (Source.linked console.model temps) temps opts env name source candidate)
 
 def megabyte : Nat := 1048576
@@ -438,16 +454,16 @@ def flag (env : Preprocess.Env) (flags : Clflags) (f : String) :
     return (env, { flags with prepro_options := f :: flags.prepro_options })
 
 /-- The files of a directory, under the names with which they are included, and
-    the headers of the directory above. -/
-def included (dir : String) : IO Preprocess.Headers := do
+    the headers of the directory above, each with its path and text. -/
+def included (dir : String) : IO (List (String × String × String)) := do
   let mut headers := []
   for entry in ← System.FilePath.readDir (dir ++ "/..") do
     if entry.fileName.endsWith ".h" then
-      headers := (s!"\"../{entry.fileName}\"", ← IO.FS.readFile entry.path) :: headers
+      headers := (s!"\"../{entry.fileName}\"", entry.path.toString, ← LCC.Driver.Preprocess.readText entry.path) :: headers
   for entry in ← System.FilePath.readDir dir do
     if entry.fileName.endsWith ".c" || entry.fileName.endsWith ".h" then
-      let text ← IO.FS.readFile entry.path
-      headers := (s!"\"{entry.path}\"", text) :: (s!"\"{entry.fileName}\"", text) :: (s!"<{entry.fileName}>", text) :: headers
+      let file := (entry.path.toString, ← LCC.Driver.Preprocess.readText entry.path)
+      headers := (s!"\"{entry.path}\"", file) :: (s!"\"{entry.fileName}\"", file) :: (s!"<{entry.fileName}>", file) :: headers
   return headers
 
 /-- Macros of gcc about the data model, which AArch64 Linux shares with the
@@ -482,8 +498,11 @@ def main (args : List String) : IO UInt32 := do
   let runtime := (← IO.getEnv "CCOMP_INCLUDE").getD "../runtime/include"
   let fixtures := "tests/preprocess/include"
   let standard := ((← included fixtures) ++ (← included runtime)).filter (·.1.startsWith "<")
+  let files := (← dirs.mapM included).flatten ++ standard
   let env : Preprocess.Env :=
-    { headers := (← dirs.mapM included).flatten ++ standard
+    { headers := files.map fun (key, _, text) => (key, text)
+      file := some path
+      paths := files.map fun (key, name, _) => (key, name)
       predefined := [("__STDC__", 1), ("__STDC_HOSTED__", 1), ("__STDC_VERSION__", 201112), ("__COMPCERT__", 1),
         ("__aarch64__", 1)]
       aliases := [("__COMPCERT_WCHAR_TYPE__", wchar)] }
@@ -499,7 +518,7 @@ def main (args : List String) : IO UInt32 := do
   let some macros := Preprocess.definitions ("\n".intercalate ((host.splitOn "\n").filter dataModel) ++ "\n")
     | throw (.userError "a predefined macro is not supported")
   let env := { env with macros, fuel := 1000000 }
-  let source ← IO.FS.readFile path
+  let source ← LCC.Driver.Preprocess.readText path
   let _ : ABI := ⟨abi⟩
   let accept (what : String) (r : Int32) (output : ByteArray) : IO UInt32 := do
     (← IO.getStdout).write output
@@ -556,6 +575,7 @@ def main (args : List String) : IO UInt32 := do
       | .expanded N _ _ r t _ => accept s!"{results}expanded {N}" r (printed t)
       | .calls N _ _ r t _ => accept s!"{results}calls, expanded {N}" r (printed t)
       | .run N _ _ r t _ => accept s!"{results}run, expanded {N}" r (printed t)
+      | .heap N _ _ r t _ => accept s!"{results}malloc, run, expanded {N}" r (printed t)
       | .assembly _ _ r t _ => accept s!"{results}assembly" r (printed t)
       | .callsAssembly _ _ r t _ => accept s!"{results}calls, assembly" r (printed t)
     match verdict opts false env path source candidate with
