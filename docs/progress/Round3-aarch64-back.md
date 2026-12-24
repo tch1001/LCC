@@ -132,11 +132,26 @@ with CompCert's passes from C:
   unfinished executions. The file is the same for each size of the stack (`executable_resize`).
   In the proof, the program runs with a stack that includes the `G` bytes. If it needs still more, some frame's back link
   goes there (`Expand.touches_run`, `ExpandOverflow.lean`). Up to the first use of them, the two processes are the same
-  (`Follow.lean`, `Machine/Restrict.lean`).
+  (`Follow.lean`, `Machine/Restrict.lean`). `Follow.follow_process` is this argument for any semantics that a process simulates.
 - `ExecutableUnits.lean`: `Executable.transf_c_units` compiles several C units one by one to expanded assembly, links them and writes
   the ELF file. `units_correct` and `units_overflow` are the theorems above for the C program that is the link of the units in the
   sense of CompCert (`link_list`), without another premise. No assembly text or object file is in between. CompCert's notion of linking is narrower than
   a linker's: `extern T a[];` and `T a[3]` have different types and do not link, nor do structures with the same tag and other members.
+- `ExecutableHeap.lean`: `transf_c_heap` (and `transf_c_units_heap` for several units) compiles programs that call `malloc` and `free`.
+  The file has code for both (`Machine/HeapCode.lean`: 13 instructions and `ret`) and an arena of 1 GB as a third segment. `malloc`
+  takes the next bytes of the arena, `free` gives nothing back. In CompCert's semantics `malloc` always succeeds, so the theorem has a
+  second case: `executable_heap` says that each behavior of the process is one of the C program, up to undefined behavior, or its
+  beginning up to an instruction of `malloc` that stores at address 0 since the arena is full (`HeapFull`), which ends the process.
+  A null pointer as the result would be a behavior that CompCert's semantics does not have. The blocks of the program get their
+  addresses while it runs: the map from blocks to addresses in `Layout`, `World` and `Matches` grows with each `malloc`
+  (`Machine/Heap.lean`, `Machine/HeapStep.lean`: `heap_simulation`, `heap_full`; `Machine/HeapSemantics.lean`: the program with the
+  number of bytes in use).
+- `ExecutableHeapOverflow.lean`: the same for any stack. `executable_heap_overflow` has no premise about the memory that the program
+  needs: the process does what the program does, or its beginning until it needs more stack or `malloc` has nothing left (`Exhausted`).
+- `LinuxProcess.lean`: the theorems above for a process as Linux makes it. They use the exact rights of the file, `Elf.zones f N sp`, but Linux
+  gives rights to whole pages and maps more. `linux_correct` and `linux_defined` hold for any rights that include those of the file;
+  `linux_overflow`, `linux_units`, `linux_heap` and `linux_units_heap` want in addition that nothing is mapped in the `G` bytes below the stack,
+  and that address 0 may not be written (`Rights`). `Integration/ProcessOverflow.lean`: `process_linux`, for `translateAny_correct`.
 - `SafeEnding.lean`: a program without undefined behavior in CompCert's semantics, where `exit` returns, has none in the semantics where
   `exit` ends the program (`csem_safe`). So `executable_defined` and `overflow_defined` have the usual premise.
 - `Integration/SourceExecutable.lean` (lane `aarch64-front`, on top of this) starts from the raw source text:
@@ -161,7 +176,8 @@ single encodings with LLVM's.
   fit its field are refused.
 - `Faithful` cannot hold for a library function whose events tell an address from the integer with the same bits,
   nor for one that calls back into the program, which CompCert's semantics does not have.
-- The loader aligns variables to 16 bytes; `_Alignas(32)` is not honoured (`tests/c/72_c11_alignas.c` prints the address).
+- `free` gives no memory back, so a program may take 1 GB in all of its calls of `malloc` together. `calloc` and `realloc` are C code on top
+  (`tests/aarch64-elf/include/start.h`).
 - A static stack bound does not exist for recursion and calls through pointers. For such programs `executable_overflow` applies, and it
   cannot exclude the fault.
 - The machine is sequential, with the general and the low halves of the vector registers. Floating-point results are those of
