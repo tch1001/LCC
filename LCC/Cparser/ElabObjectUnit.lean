@@ -80,9 +80,9 @@ def Table.name (s : Specifier) (T : Table) : init_name → Option Table
   | .Init_name (.Name x d as _) i => do
       let hidden := if s.storage = .static then x :: T.hidden else T.hidden
       match (do
-        guard (as.all isHint)
         let (t, c) ← s.type T.scope
-        T.scope.named (decide (s.storage = Storage.extern)) x t c d i) with
+        let (t, c) ← T.scope.named (decide (s.storage = Storage.extern)) x t c d i
+        return (← T.scope.aligned (s.aligns ++ (← alignings as)) t, c)) with
       | none =>
           guard (isBare i && (s.storage = .typedef || s.storage = .extern || declaresFunction d))
           return { T with scope := ← T.scope.declare x .unknown, hidden }
@@ -198,7 +198,7 @@ def Table.item (T : Table) : definition → Option Table
       guard (as.all isHint)
       let (ρ, ds, ss) ← defineAll T.scope ss
       let s ← specifier ss
-      guard (s.storage ∈ [.plain, .static, .extern])
+      guard (s.aligns.isEmpty && s.storage ∈ [.plain, .static, .extern])
       let hidden := if s.storage = .static then f :: T.hidden else T.hidden
       guard (!s.inline || hidden.contains f)
       let (t, c) ← s.type ρ

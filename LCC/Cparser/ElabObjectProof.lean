@@ -258,10 +258,9 @@ theorem names_atom {p N N'} (h : CSemantics.Objects.names p N = some N') : N'.at
         obtain ⟨_, _, h₁⟩ := h₁
         cases h₁; rfl
       · simp only [bind, Option.bind_eq_some_iff] at h₁
-        obtain ⟨_, _, h₁⟩ := h₁
+        obtain ⟨_, _, _, _, h₁⟩ := h₁
         split at h₁ <;> cases h₁
         rfl
-      · cases h₁
       · cases h₁; rfl
       · split at h₁ <;> cases h₁
         rfl

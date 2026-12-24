@@ -151,6 +151,10 @@ private def valid (path : String) : IO Unit := do
 #eval accept "unsized-pointer.c" "int (*p)[]; int a[3] = {1, 2, 3}; int main(void) { p = &a; return (*p)[1]; }" 2
 #eval accept "flexible.c" "struct b { int n; char d[]; } *q; union { int a[4]; struct b b; } u; int main(void) { q = &u.b; q->n = 2; q->d[1] = 5; return ((char *) &u)[5] * 10 + sizeof(struct b); }" 54
 #eval accept "no-prototype.c" "int f(); int f(void) { return 7; } int (*g)() = 0; int main(void) { g = f; return (g == f) + f(); }" 8
+#eval accept "alignments.c" "_Alignas(32) char t[3] = {1, 2}; struct B { char c; _Alignas(16) int x; } b; int main(void) { short a[2] __attribute__((aligned(16))) = {5, 6}; return sizeof b + _Alignof(struct B) + t[1] + a[1]; }" 56
+#eval accept "aligned-structure.c" "struct __attribute__((aligned(8))) B { int x; char y; }; struct C { char c; struct B b; } v; int main(void) { return sizeof(struct C) * 10 + _Alignof(struct B); }" 168
+#eval accept "aligned-type.c" "typedef int T __attribute__((aligned(16))); struct B { char c; T x; } b; int main(void) { return sizeof b; }" 32
+#eval accept "alignment-of-type.c" "_Alignas(0) char c; struct B { char a; _Alignas(long) _Alignas(int) char c; } b; int main(void) { return sizeof b; }" 16
 #eval accept "attributes.c" "__attribute__((noinline, noreturn)) void quit(void); int f(void) __attribute__((const)); int f(void) { return 3; } int main(void) { return f(); }" 3
 
 /-- The real elaborator and checker accept the program, but no budget has a
@@ -213,6 +217,9 @@ private def reject (name text : String) : IO Unit := do
 #eval reject "no-anonymous-field.c" "struct p { struct { int x; }; int y; }; int main(void) { struct p a = {1}; return a.z; }"
 #eval reject "narrow-prototype.c" "int f(char x) { return x; } int main(void) { int f(); return f(1); }"
 #eval reject "wide-escape.c" "int main(void) { return u'\\x10000'; }"
+#eval reject "alignment.c" "_Alignas(3) int x; int main(void) { return x; }"
+#eval reject "aligned-parameter.c" "int f(_Alignas(16) int x) { return x; } int main(void) { return f(1); }"
+#eval reject "packed.c" "struct __attribute__((packed)) B { char c; int x; } b; int main(void) { return sizeof b; }"
 #eval reject "two-definitions.c" "int x = 1; int x = 2; int main(void) { return x; }"
 #eval reject "other-type.c" "int x; long x; int main(void) { return x; }"
 #eval reject "static-then-extern.c" "static int x; int x; int main(void) { return x; }"
@@ -322,6 +329,10 @@ int main(void) { struct p s = {1, 2}; int x = 5, y = 3; int *u = &x; " ++ s ++ "
 #eval altered "bit-enumeration.c" "enum e { A, B }; struct p { enum e x : 1; } a; int main(void) { return a.x; }" "enum e { A, B = -1 }; struct p { enum e x : 1; } a; int main(void) { return a.x; }"
 #eval altered "bit-member.c" "struct p { int x : 3, y : 3; } a; int main(void) { a.x = 1; return 0; }" "struct p { int x : 3, y : 3; } a; int main(void) { a.y = 1; return 0; }"
 
+#eval altered "alignment.c" "_Alignas(32) int x; int main(void) { return x; }" "_Alignas(16) int x; int main(void) { return x; }"
+#eval altered "aligned-member.c" "struct B { char c; _Alignas(16) int x; } b; int main(void) { return b.x; }" "struct B { _Alignas(16) char c; int x; } b; int main(void) { return b.x; }"
+#eval altered "aligned-tag.c" "struct __attribute__((aligned(16))) B { int x; } b; int main(void) { return b.x; }" "struct B { int x; } b; int main(void) { return b.x; }"
+#eval altered "aligned-local.c" "int main(void) { _Alignas(16) int x = 1; return x; }" "int main(void) { int x = 1; return x; }"
 #eval altered "tentative-value.c" "int x; int x = 3; int main(void) { return x; }" "int x; int x = 4; int main(void) { return x; }"
 #eval altered "tentative-size.c" "extern int a[]; int a[3]; int main(void) { return a[0]; }" "extern int a[]; int a[4]; int main(void) { return a[0]; }"
 #eval altered "flexible-size.c" "struct b { int n; char d[]; } a; int main(void) { return a.n; }" "struct b { int n; char d[1]; } a; int main(void) { return a.n; }"
