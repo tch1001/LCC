@@ -51,6 +51,12 @@ def escape : Chars → Chars
 def stringize (arg : Tokens) : String :=
   quoted (String.ofList (escape (String.join (squeeze false (trimmed arg))).toList))
 
+/-- A macro may be defined again in the same way, up to the amount of white space. -/
+def Macro.same : Macro → Macro → Bool
+  | .object a, .object b => squeeze false a == squeeze false b
+  | .function ps a, .function qs b => ps == qs && squeeze false a == squeeze false b
+  | _, _ => false
+
 /-! ## Replacement lists -/
 
 /-- What `##` joins: a token of the list, an argument, or its spelling. -/
@@ -66,7 +72,8 @@ inductive Item where
   | operand (o : Operand)
   deriving Repr, DecidableEq
 
-/-- The flag says that the last token was `#`, which needs a parameter. -/
+/-- The flag says that the last token was `#`, which needs a parameter.
+    Tokens without a meaning here, such as `_Pragma`, only matter in the text. -/
 def items (params : Tokens) : Bool → Tokens → Option (List Item)
   | hash, [] => if hash then none else some []
   | true, t :: ts =>
@@ -78,8 +85,8 @@ def items (params : Tokens) : Bool → Tokens → Option (List Item)
     else if t == "##" || t == "%:%:" then (items params false ts).map (.paste :: ·)
     else if t == "#" || t == "%:" then items params true ts
     else if params.contains t then (items params false ts).map (.operand (.formal t) :: ·)
-    else if ordinaryToken t then (items params false ts).map (.operand (.token t) :: ·)
-    else none
+    else if t == "__VA_ARGS__" || t == "__VA_OPT__" then none
+    else (items params false ts).map (.operand (.token t) :: ·)
 
 /-- `x ## y ## …` is one piece, with the white space next to the operators. -/
 inductive Piece where

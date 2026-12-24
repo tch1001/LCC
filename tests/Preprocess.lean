@@ -148,3 +148,20 @@ private def exampleEnv : Env :=
 #guard run {} "#if 0\nF(\n#endif\n1\n" == some "1\n"
 -- An argument that is not used, or only as an operand, may name anything.
 #guard run {} "#define F(a) a\n#define NONE(x) 0\n#define S(x) #x\nNONE(F) S(F) S(#)\n" == some "0 \"F\" \"#\"\n"
+
+/-! ## Headers of the system -/
+
+-- Only the use of an operator without a meaning here is refused.
+#guard run {} "#define W(x) _Pragma(#x)\n#define L __LINE__\n1\n" == some "1\n"
+#guard run {} "#define L __LINE__\nL\n" == none
+-- Skipped directives need no meaning, except for the conditional ones.
+#guard run {} "#if 0\n#pragma once\n#warning no\n#include X\n#define 1\n#frob\n#else\n1\n#endif\n" == some "1\n"
+#guard run {} "#if 0\n#if\n#endif\n#endif\n" == none
+#guard run {} "#warning no\n" == none
+#guard run {} "#include X\n" == none
+-- The same definition again, and another one.
+#guard run {} "#define A (  1 )\n#define A ( 1 )\nA\n" == some "( 1 )\n"
+#guard run {} "#define A (1)\n#define A ( 1 )\nA\n" == none
+#guard run {} "#define F(x) x\n#define F(y) y\n" == none
+#guard run {} "#define F(x) x\n#define F(x) x\nF(1)\n" == some "1\n"
+#guard run {} "#define F() 1\n#define F 1\n" == none

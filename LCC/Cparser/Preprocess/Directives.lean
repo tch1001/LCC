@@ -93,10 +93,12 @@ inductive Directive where
   | elif (test : Condition)
   | otherwise
   | finish
+  /-- `#error`, and a directive without a meaning here. It has to be skipped. -/
   | error
   deriving Repr, DecidableEq
 
-def control (keyword : String) (args : Tokens) : Option Directive := do
+/-- The directives that a skipped group ignores. -/
+def simple (keyword : String) (args : Tokens) : Option Directive := do
   match keyword, compact args with
   | "define", _ =>
     let name :: afterName := trimLeft args | none
@@ -104,14 +106,19 @@ def control (keyword : String) (args : Tokens) : Option Directive := do
     return .define name (← definition afterName)
   | "undef", [name] => guard (macroName name); return .undef name
   | "include", _ => return .includeFile (← header args)
-  | "ifdef", [name] => guard (macroName name); return .start (false, .defined name)
-  | "ifndef", [name] => guard (macroName name); return .start (true, .defined name)
-  | "if", ts => return .start (← condition ts)
-  | "elif", ts => return .elif (← condition ts)
-  | "else", [] => return .otherwise
-  | "endif", [] => return .finish
-  | "error", _ => return .error
   | _, _ => none
+
+def control (keyword : String) (args : Tokens) : Option Directive := do
+  if ["ifdef", "ifndef", "if", "elif", "else", "endif"].contains keyword then
+    match keyword, compact args with
+    | "ifdef", [name] => guard (macroName name); return .start (false, .defined name)
+    | "ifndef", [name] => guard (macroName name); return .start (true, .defined name)
+    | "if", ts => return .start (← condition ts)
+    | "elif", ts => return .elif (← condition ts)
+    | "else", [] => return .otherwise
+    | "endif", [] => return .finish
+    | _, _ => none
+  else return (simple keyword args).getD .error
 
 def line (ts : Tokens) : Option Directive :=
   match trimLeft ts with
@@ -235,8 +242,9 @@ def step (fuel : Nat) (s : State) (d : Directive) : Option (State × Action) := 
     | .text ls => return (s, .emit (compact (← expandLines fuel s.defs ls)))
     | .null => return (s, .emit [])
     | .define name value =>
-      guard (s.defs.lookup name).isNone
-      return ({s with defs := (name, value) :: s.defs}, .emit [])
+      match s.defs.lookup name with
+      | none => return ({s with defs := (name, value) :: s.defs}, .emit [])
+      | some old => guard (old.same value); return (s, .emit [])
     | .undef name =>
       return ({s with defs := s.defs.filter (·.1 != name)}, .emit [])
     | .includeFile name => return (s, .includeFile name)

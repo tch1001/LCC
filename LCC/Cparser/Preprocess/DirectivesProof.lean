@@ -75,7 +75,7 @@ inductive Skippable : Directive → Prop
 
 /-- Local operational semantics. Entering and leaving included sources
     is handled by the file semantics. No rule accepts an active #error,
-    a stray branch, a second #else or an existing macro's redefinition. -/
+    a stray branch, a second #else or another definition of an existing macro. -/
 inductive Step : State → Directive → State → Action → Prop
   | skip : active s.stack = false → Skippable d → Step s d s (.emit [])
   | text : active s.stack = true → Expands s.defs [] (joined ls) out →
@@ -83,6 +83,8 @@ inductive Step : State → Directive → State → Action → Prop
   | null : active s.stack = true → Step s .null s (.emit [])
   | define : active st = true → defs.lookup name = none →
       Step ⟨defs, st⟩ (.define name value) ⟨(name, value) :: defs, st⟩ (.emit [])
+  | again : active s.stack = true → s.defs.lookup name = some old → old.same value = true →
+      Step s (.define name value) s (.emit [])
   | undef : active st = true →
       Step ⟨defs, st⟩ (.undef name) ⟨defs.filter (·.1 != name), st⟩ (.emit [])
   | includeFile : active s.stack = true →
@@ -139,7 +141,11 @@ theorem step_sound (h : step fuel s d = some (s', act)) : Step s d s' act := by
         simp [defn] at h
         obtain ⟨rfl, rfl⟩ := h
         exact .define a defn
-      | some => simp [defn] at h; contradiction
+      | some old =>
+        cases same : old.same value <;> simp [defn, same] at h
+        · contradiction
+        · obtain ⟨rfl, rfl⟩ := h
+          exact .again a defn same
   | undef name =>
     cases a : active stack <;> simp [step, a] at h <;> obtain ⟨rfl, rfl⟩ := h
     · exact .skip a .undef
